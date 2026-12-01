@@ -2,7 +2,7 @@
 
 # YUMRAM 5.27.1 — Stability and reliability fixes
 
-- **More accurate stability results on low-memory PCs:** if Windows cannot allocate the RAM test block, YUMRAM reports that RAM was not tested instead of implying a pass or faulty RAM. CPU and RAM errors already detected remain visible even if the test is cancelled or RAM allocation fails.
+- **More reliable RAM stability testing:** the RAM test uses 64 MiB blocks instead of one potentially oversized .NET Framework array, so the full requested amount can be checked on Windows PowerShell 5.1 without the default single-object size limit. If Windows genuinely cannot allocate the blocks, YUMRAM reports RAM as not tested instead of implying a pass or faulty RAM. CPU and RAM errors already detected remain visible if the test is cancelled or RAM allocation fails.
 - **More consistent duplicate cleanup:** metadata is refreshed before choosing the retained copy; exact duplicates are ordered by UTC creation time with a full-path tie-breaker, so the same original is kept when filesystem timestamps have coarse precision.
 - **Safer release packaging:** staged file paths are normalized and checked against the staging directory before being added to the ZIP. Regression tests verify that the launcher and app script are present and that user configuration, statistics, and intelligence data are excluded.
 

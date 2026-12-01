@@ -166,18 +166,49 @@ public static class YumStress {
             th.IsBackground = true; th.Priority = ThreadPriority.BelowNormal; th.Start();
         }
     }
+    static long RamValue(int pass, long index, ref ulong state) {
+        if (pass % 3 == 0) return index ^ 0x5A5A5A5A5A5A5A5AL;
+        if (pass % 3 == 1) return ~index;
+        state ^= state << 13; state ^= state >> 7; state ^= state << 17;
+        return (long)state;
+    }
     public static void StartRam(Run r, int mb, int passes) {
         var th = new Thread(() => {
+            if (r.Cancel || mb <= 0 || passes <= 0) { r.RamDone = true; return; }
             try {
-                long n = (long)mb * 1024 * 1024 / 8; var a = new long[n]; r.RamMB = mb;
+                // Windows PowerShell 5.1 uses .NET Framework, which limits a single array to 2 GB by default.
+                // Keep each long[] at 64 MiB and test the requested total as consecutive blocks instead.
+                const long chunkElements = 8L * 1024L * 1024L;
+                long n = (long)mb * 1024 * 1024 / 8;
+                int chunkCount = (int)((n + chunkElements - 1) / chunkElements);
+                var blocks = new long[chunkCount][];
+                for (int c = 0; c < chunkCount; c++) {
+                    if (r.Cancel) break;
+                    long remaining = n - (long)c * chunkElements;
+                    int length = (int)Math.Min(chunkElements, remaining);
+                    blocks[c] = new long[length];
+                }
+                if (r.Cancel) { r.RamDone = true; return; }
+                r.RamMB = mb;
                 for (int p = 0; p < passes && !r.Cancel; p++) {
                     ulong x = 88172645463325252UL ^ (ulong)(p * 7919);
-                    for (long i = 0; i < n; i++) { long v; if (p % 3 == 0) v = i ^ 0x5A5A5A5A5A5A5A5AL; else if (p % 3 == 1) v = ~i; else { x ^= x << 13; x ^= x >> 7; x ^= x << 17; v = (long)x; } a[i] = v; }
+                    for (int c = 0; c < blocks.Length && !r.Cancel; c++) {
+                        long offset = (long)c * chunkElements;
+                        long[] block = blocks[c];
+                        for (int j = 0; j < block.Length; j++) block[j] = RamValue(p, offset + j, ref x);
+                    }
+                    if (r.Cancel) break;
                     x = 88172645463325252UL ^ (ulong)(p * 7919);
-                    for (long i = 0; i < n; i++) { long v; if (p % 3 == 0) v = i ^ 0x5A5A5A5A5A5A5A5AL; else if (p % 3 == 1) v = ~i; else { x ^= x << 13; x ^= x >> 7; x ^= x << 17; v = (long)x; } if (a[i] != v) Interlocked.Increment(ref r.RamErrors); }
-                    Interlocked.Increment(ref r.RamPasses);
+                    for (int c = 0; c < blocks.Length && !r.Cancel; c++) {
+                        long offset = (long)c * chunkElements;
+                        long[] block = blocks[c];
+                        for (int j = 0; j < block.Length; j++) {
+                            if (block[j] != RamValue(p, offset + j, ref x)) Interlocked.Increment(ref r.RamErrors);
+                        }
+                    }
+                    if (!r.Cancel) Interlocked.Increment(ref r.RamPasses);
                 }
-                a = null; GC.Collect();
+                blocks = null; GC.Collect();
             } catch (OutOfMemoryException) { r.RamMB = 0; r.RamAllocationFailed = true; }
             r.RamDone = true;
         });
