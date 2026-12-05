@@ -14,7 +14,8 @@
   and falls back to Wikipedia. *Ask Google AI* opens Google AI Mode in the browser.
 - **Disk cleanup** (user: "remove the bottom file finder, make it professional"): one full-height list and a
   details pane, an administrator info bar, and *Open in File Explorer* in the header. The Usage, Duplicates and
-  Tidy tabs are gone; the Disk space page covers that.
+  Tidy tabs are gone; *Open in File Explorer* covers that. The Disk space page from 5.27.3 is removed
+  too (File Explorer does that job). Page headers are one line (details behind the (i)), in sentence case.
 - **Overview**: the right column is regrouped into Free up RAM, Automatic care (one *Turn on / Turn off* button,
   memory goal and mode) and CPU care.
 - **Loading bar** (user: "move top loading bar under small boxes"): it sits under the page's summary cards.
