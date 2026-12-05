@@ -128,7 +128,7 @@ Assert-That ($d -match 'web browser' -and $d -match 'Google LLC\.' -and $d -notm
 # 5.19.2: a framework name ("Electron") or the program's own name again is not a description.
 foreach($c in @(@('Electron','GitHub Desktop'),@('Java(TM) Platform SE binary','Minecraft Launcher'),@('Squirrel','Discord'),@('GitHub Desktop','GitHub Desktop 3.6.11'),@('Steam Client Bootstrapper','Steam'),@('Setup','Foo'),@('CPU-Z Application','CPUID CPU-Z 3.02'),@('LGHUB','Logitech G HUB'))){ Assert-That (-not (Test-YumUsefulFileDescription -Description $c[0] -Name $c[1])) ('"{0}" is not a useful description of {1}' -f $c[0],$c[1]) }
 Assert-That (Test-YumUsefulFileDescription -Description 'Logitech G HUB' -Name 'LGHUB') 'A real description is still shown.'
-Assert-That ((Get-YumProgramSearchUrl 'CurseForge 1.328.0-43478' 'Overwolf') -match '^https://duckduckgo\.com/\?q=CurseForge%20Overwolf') 'Web search uses the name without the version number.'
+Assert-That ((Get-YumProgramSearchUrl 'CurseForge 1.328.0-43478' 'Overwolf') -match '^https://www\.google\.com/search\?udm=50&q=CurseForge%20Overwolf') 'Web search uses the name without the version number.'
 $ux=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Uninstaller.xaml')); $mx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\MainWindow.xaml'))
 Assert-That ($mx -match 'x:Name="Uninstaller"' -and $ux -match 'x:Name="RemoveLeftovers"') 'Sidebar button and leftovers panel exist.'
 Write-Host ('UninstallerTest passed. {0} programs listed in {1} ms; fake program uninstalled, leftovers found, removed and restorable.' -f $all.Count,$ms)

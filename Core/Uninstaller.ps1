@@ -121,11 +121,39 @@ function Get-YumProgramDescription {
     $kind=Get-YumProgramKind -Name $name -Publisher $pub
     if($kind){ $parts+=$kind.Text }
     if($pub){ $parts+=('Made by {0}.' -f $pub.Trim().TrimEnd('.')) }
-    if(-not $parts.Count){ $parts+='YUMRAM has no description for this one - use "Look it up" or "Search the web".' }
+    if(-not $parts.Count){ $parts+='YUMRAM has no description for this one - use "Look it up" or "Ask Google AI".' }
     return ($parts -join ' ')
 }
 
 function Get-YumProgramInfoCachePath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'program-info-cache.json') }
+
+function Get-YumProgramAiSummary {
+    # 5.27.4 (user: "use an AI instead of Wikipedia ... needs to be free"): a short plain answer from Pollinations'
+    # free, keyless text service (OpenAI-compatible, anonymous tier, best effort). Only the program's name and
+    # publisher are sent, only when you press "Look it up" with online lookups on. Returns @{Ok; Text} or Ok=$false.
+    param([string]$Name,[string]$Publisher='',[int]$TimeoutSec=25)
+    $fail=[pscustomobject]@{Ok=$false;Text='';RetryAfter=0}
+    if(-not $Name){ return $fail }
+    $who=if($Publisher){ ' (publisher: {0})' -f $Publisher }else{ '' }
+    $body=@{model='openai';private=$true;messages=@(
+        @{role='system';content='You help ordinary Windows users decide whether to keep or uninstall programs. Answer in plain English, at most 3 short sentences, no lists, no markdown: what the program is and who makes it, what it is used for, and whether removing it is safe or breaks something. If you do not recognise the program, reply exactly: UNKNOWN'},
+        @{role='user';content=('Windows program: "{0}"{1}' -f $Name,$who)})} | ConvertTo-Json -Depth 5 -Compress
+    try{
+        [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+        $r=Invoke-RestMethod -Uri 'https://text.pollinations.ai/openai' -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -Headers @{'User-Agent'='YUMRAM-PC-care'} -TimeoutSec $TimeoutSec -UseBasicParsing
+        $txt=[string]@($r.choices)[0].message.content
+        $txt=($txt -replace '[\*#`_]+','' -replace '\s+',' ').Trim()
+        if(-not $txt -or $txt -match '^\W*UNKNOWN\W*$' -or $txt.Length -lt 25){ return $fail }
+        if($txt.Length -gt 600){ $txt=$txt.Substring(0,597).TrimEnd()+'...' }
+        return [pscustomobject]@{Ok=$true;Text=$txt;RetryAfter=0}
+    }catch{
+        # The free tier answers one question every 45 seconds per internet connection (HTTP 402 FREE_LIMIT).
+        $msg=$_.Exception.Message; try{ if($_.ErrorDetails -and [string]$_.ErrorDetails.Message){ $msg=[string]$_.ErrorDetails.Message } }catch{}; if($msg -notmatch 'FREE_LIMIT') { try{ $resp=$_.Exception.Response; if($null -ne $resp){ $sr=New-Object IO.StreamReader($resp.GetResponseStream()); $msg=$sr.ReadToEnd(); $sr.Dispose() } }catch{} }
+        if($msg -match 'FREE_LIMIT'){ $fail.RetryAfter=$(if($msg -match '(?i)retry after (\d+)\s*s'){[int]$Matches[1]}else{45}) }
+        try{ Write-YumLog ('AI lookup unavailable: {0}' -f ($msg -replace '\s+',' ').Substring(0,[Math]::Min(200,($msg -replace '\s+',' ').Length))) }catch{}
+        return $fail
+    }
+}
 
 function Get-YumProgramOnlineSummary {
     # A short Wikipedia summary - only the program's name goes out, only when you ask. The article must really be
@@ -136,8 +164,14 @@ function Get-YumProgramOnlineSummary {
     $cachePath=Get-YumProgramInfoCachePath; $cache=@{}
     try{ if([IO.File]::Exists($cachePath)){ $j=Get-Content -LiteralPath $cachePath -Raw | ConvertFrom-Json; foreach($p in $j.PSObject.Properties){ $cache[$p.Name]=$p.Value } } }catch{}
     $key=$clean.ToLowerInvariant()
-    if($cache.ContainsKey($key)){ $c=$cache[$key]; try{ if(((Get-Date)-[datetime]$c.At).TotalDays -lt 30){ return [pscustomobject]@{Ok=[bool]$c.Ok;Text=[string]$c.Text;Url=[string]$c.Url;Title=[string]$c.Title} } }catch{} }
-    $result=[pscustomobject]@{Ok=$false;Text=('Wikipedia has no article that is clearly about "{0}". Try "Search the web".' -f $clean);Url='';Title=''}
+    if($cache.ContainsKey($key)){ $c=$cache[$key]; try{ if(((Get-Date)-[datetime]$c.At).TotalDays -lt 30 -and ([bool]$c.Ok -or ((Get-Date)-[datetime]$c.At).TotalDays -lt 1)){ $src=''; if($c.PSObject.Properties['Source']){ $src=[string]$c.Source }elseif([string]$c.Url){ $src='Wikipedia' }; return [pscustomobject]@{Ok=[bool]$c.Ok;Text=[string]$c.Text;Url=[string]$c.Url;Title=[string]$c.Title;Source=$src} } }catch{} }   # a "no answer" is retried after a day
+    $ai=Get-YumProgramAiSummary -Name $clean -Publisher (ConvertTo-YumCleanPublisher $Publisher)
+    if($ai.Ok){
+        $result=[pscustomobject]@{Ok=$true;Text=$ai.Text;Url='';Title='';Source='AI'}
+        try{ $cache[$key]=@{Ok=$true;Text=$result.Text;Url='';Title='';Source='AI';At=(Get-Date).ToString('o')}; ($cache | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $cachePath -Encoding UTF8 }catch{}
+        return $result
+    }
+    $result=[pscustomobject]@{Ok=$false;Text=$(if([int]$ai.RetryAfter -gt 0){'The free AI answers one question every 45 seconds - try again in {0} s, or use "Ask Google AI".' -f [int]$ai.RetryAfter}else{'No clear answer about "{0}". Try "Ask Google AI".' -f $clean});Url='';Title='';Source=''}
     try{
         [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
         $headers=@{'User-Agent'='YUMRAM-PC-care/5.18'}
@@ -153,21 +187,23 @@ function Get-YumProgramOnlineSummary {
                     if([string]$sum.type -eq 'disambiguation' -or -not [string]$sum.extract){ continue }
                     $sent=@([regex]::Split([string]$sum.extract,'(?<=[.!?])\s+') | Select-Object -First 3) -join ' '
                     if($sent.Length -gt 520){ $sent=$sent.Substring(0,517)+'...' }
-                    $result=[pscustomobject]@{Ok=$true;Text=$sent;Url=[string]$sum.content_urls.desktop.page;Title=$title}
+                    $result=[pscustomobject]@{Ok=$true;Text=$sent;Url=[string]$sum.content_urls.desktop.page;Title=$title;Source='Wikipedia'}
                     break
                 }
             }
             if($result.Ok){ break }
         }
-    }catch{ return [pscustomobject]@{Ok=$false;Text=('Could not reach Wikipedia ({0}).' -f $_.Exception.Message);Url='';Title=''} }
-    try{ $cache[$key]=@{Ok=$result.Ok;Text=$result.Text;Url=$result.Url;Title=$result.Title;At=(Get-Date).ToString('o')}; ($cache | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $cachePath -Encoding UTF8 }catch{}
+    }catch{ return [pscustomobject]@{Ok=$false;Text=('Could not get an answer online ({0}). Try "Ask Google AI".' -f $_.Exception.Message);Url='';Title='';Source=''} }
+    if(-not $result.Ok -and [int]$ai.RetryAfter -gt 0){ return $result }   # busy, not "unknown": nothing saved
+    try{ $cache[$key]=@{Ok=$result.Ok;Text=$result.Text;Url=$result.Url;Title=$result.Title;Source=[string]$result.Source;At=(Get-Date).ToString('o')}; ($cache | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $cachePath -Encoding UTF8 }catch{}
     return $result
 }
 
 function Get-YumProgramSearchUrl {
     param([string]$Name,[string]$Publisher='')
     $q=('{0} {1} what is it, is it safe to uninstall' -f ((ConvertTo-YumCleanProgramName $Name) -replace '\s+v?\d[\w\.\-]*$',''),(ConvertTo-YumCleanPublisher $Publisher)).Replace('  ',' ')
-    return ('https://duckduckgo.com/?q={0}' -f [uri]::EscapeDataString($q))
+    # 5.27.4 (user: "search on Google then use AI mode"): Google's AI Mode (udm=50) answers the question in the browser.
+    return ('https://www.google.com/search?udm=50&q={0}' -f [uri]::EscapeDataString($q))
 }
 
 function Get-YumMsiProductState {

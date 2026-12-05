@@ -423,10 +423,11 @@ function Start-YumLeftoverRemoval {
 }
 
 function Start-YumProgramLookup {
-    # 5.18.1: a short Wikipedia summary of the selected program, read in the background (only its name is sent).
+    # 5.18.1: a short summary of the selected program, read in the background (only its name and publisher are sent).
+    # 5.27.4: a free AI answer first (Pollinations), Wikipedia if that has none; "Ask Google AI" opens Google's AI Mode.
     param([hashtable]$State)
     $ui=$State.Ui; $p=$ui.Items.SelectedItem; if($null -eq $p){return}
-    if(-not [bool]$script:Yum.Config['EnableOnlineResearch']){ $ui.OnlineText.Text='Online lookups are off (Settings > Intelligence > online research). "Search the web" still works.'; $ui.OnlineText.Visibility='Visible'; return }
+    if(-not [bool]$script:Yum.Config['EnableOnlineResearch']){ $ui.OnlineText.Text='Online lookups are off (Settings > Intelligence > online research). "Ask Google AI" still works.'; $ui.OnlineText.Visibility='Visible'; return }
     $ui.LookUp.IsEnabled=$false; $ui.OnlineText.Text='Looking it up…'; $ui.OnlineText.Visibility='Visible'; $ui.OnlineSource.Visibility='Collapsed'
     $ps=[powershell]::Create()
     [void]$ps.AddScript({ param([string]$Root,$Y,[string]$N,[string]$Pub) foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Get-YumProgramOnlineSummary -Name $N -Publisher $Pub }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string]$p.Name).AddArgument([string]$p.Publisher)
@@ -437,9 +438,11 @@ function Start-YumProgramLookup {
         $r=$null; try{ $r=@($j.Ps.EndInvoke($j.Handle))[0] }catch{}; try{$j.Ps.Dispose()}catch{}
         $ui=$j.State.Ui; $ui.LookUp.IsEnabled=$true
         if($ui.Items.SelectedItem -ne $j.Program){ return }   # you picked another program meanwhile
-        if($null -eq $r){ $ui.OnlineText.Text='The lookup did not work - try "Search the web".'; return }
+        if($null -eq $r){ $ui.OnlineText.Text='The lookup did not work - try "Ask Google AI".'; return }
         $ui.OnlineText.Text=[string]$r.Text
-        if($r.Ok -and [string]$r.Url){ $ui.OnlineSource.Text=('Source: Wikipedia - {0} ›' -f $r.Title); $ui.OnlineSource.ToolTip=[string]$r.Url; $ui.OnlineSource.Visibility='Visible' }
+        $src=''; try{ $src=[string]$r.Source }catch{}
+        if($r.Ok -and $src -eq 'AI'){ $ui.OnlineSource.Text='Free AI answer - can be wrong. Double-check ›'; $ui.OnlineSource.ToolTip=(Get-YumProgramSearchUrl -Name ([string]$j.Program.Name) -Publisher ([string]$j.Program.Publisher)); $ui.OnlineSource.Visibility='Visible' }
+        elseif($r.Ok -and [string]$r.Url){ $ui.OnlineSource.Text=('Source: Wikipedia - {0} ›' -f $r.Title); $ui.OnlineSource.ToolTip=[string]$r.Url; $ui.OnlineSource.Visibility='Visible' }
     })
     $t.Start()
 }

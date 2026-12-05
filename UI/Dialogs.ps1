@@ -1570,8 +1570,8 @@ $stateLabel=if($null -ne $r.StateText){[string]$r.StateText}else{if($r.Live){'LI
         $state.SearchOnline.Add_Click({param($s,$e) try{
             $r=$s.Tag.ListView.SelectedItem; if($null -eq $r){return}
             $n=[string]$r.Name; $pub=''; try{ $pub=[string]$r.Publisher }catch{}; if($pub -eq 'Unknown'){$pub=''}
-            $q=('"{0}" {1} what is it' -f ($n -replace '\.exe$',''),$pub).Trim()
-            Start-Process ('https://www.bing.com/search?q='+[uri]::EscapeDataString($q))
+            $q=('What is "{0}" {1} on Windows, and is it safe?' -f ($n -replace '\.exe$',''),$pub).Replace('  ',' ')
+            Start-Process ('https://www.google.com/search?udm=50&q='+[uri]::EscapeDataString($q))   # 5.27.4: Google's AI Mode answers it
         }catch{ Write-YumLogException -Context 'Look it up online failed' -Exception $_.Exception } })
         $state.ResearchSelected.Add_Click({param($s,$e)try{
             $ctx=$s.Tag;$item=$ctx.ListView.SelectedItem
