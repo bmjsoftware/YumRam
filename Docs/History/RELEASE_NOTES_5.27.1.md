@@ -4,7 +4,7 @@ This is a maintenance release focused on correctness and safer packaging.
 
 ## Fixes
 
-- **Stability test on low-memory systems:** When Windows cannot allocate the memory block for the RAM portion, YUMRAM marks that portion as **Not tested**. It no longer reports a misleading zero-error pass or implies that RAM hardware is faulty. CPU or RAM calculation errors already detected remain visible when the test is cancelled or when RAM allocation fails.
+- **More reliable RAM stability test:** the RAM test uses 64 MiB blocks rather than one potentially oversized .NET Framework array, allowing the full test size to be checked under Windows PowerShell 5.1. If Windows genuinely cannot allocate the blocks, YUMRAM marks RAM as **Not tested** instead of reporting a misleading zero-error pass or implying faulty RAM. CPU or RAM calculation errors already detected remain visible if the test is cancelled or RAM allocation fails.
 - **Duplicate-file retention:** YUMRAM refreshes file metadata and orders identical copies by UTC creation time, then by full path. This makes the retained oldest copy deterministic on filesystems with coarse timestamp precision.
 - **Release archive integrity:** The ZIP builder derives entry names from normalized full paths and rejects any file outside its staging directory. Release tests verify the executable and application script are included and that user configuration, statistics, and intelligence data are not packaged.
 

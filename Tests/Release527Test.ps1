@@ -55,6 +55,22 @@ try{
     $stPassed=($st.Ok -and $st.CpuErrors -eq 0 -and $st.RamErrors -eq 0 -and $stItem.Name -match 'passed')
     $stSkippedForMemory=($st.RamAllocationFailed -and -not $st.RamTestCompleted -and -not $st.Ok -and $st.CpuErrors -eq 0 -and $st.RamErrors -eq 0 -and $stItem.State -eq 'Info' -and $stItem.StateText -eq 'Not tested' -and $stItem.Name -match 'incomplete')
     Assert-That ($stPassed -or $stSkippedForMemory) ('Stability test result is accurate: {0}' -f $stItem.Name)
+
+    # Exercise more than one 64 MiB allocation, including the final partial block, through all three patterns.
+    $ramProbe=New-Object YumStress+Run
+    [YumStress]::StartRam($ramProbe,65,3)
+    $ramDeadline=[datetime]::UtcNow.AddSeconds(60)
+    while(-not $ramProbe.RamDone -and [datetime]::UtcNow -lt $ramDeadline){ Start-Sleep -Milliseconds 50 }
+    Assert-That ($ramProbe.RamDone) 'The chunked RAM test finishes within 60 seconds.'
+    Assert-That (-not $ramProbe.RamAllocationFailed -and $ramProbe.RamMB -eq 65 -and $ramProbe.RamPasses -eq 3 -and $ramProbe.RamErrors -eq 0) ('The 65 MiB three-pattern RAM test crosses a chunk boundary without errors. MB={0}; passes={1}; errors={2}; allocation failed={3}.' -f $ramProbe.RamMB,$ramProbe.RamPasses,$ramProbe.RamErrors,$ramProbe.RamAllocationFailed)
+
+    # Cancelling before the RAM phase must not reserve the (potentially large) test allocation.
+    $cancelledRam=New-Object YumStress+Run
+    $cancelledRam.Cancel=$true
+    [YumStress]::StartRam($cancelledRam,2048,1)
+    $cancelDeadline=[datetime]::UtcNow.AddSeconds(10)
+    while(-not $cancelledRam.RamDone -and [datetime]::UtcNow -lt $cancelDeadline){ Start-Sleep -Milliseconds 25 }
+    Assert-That ($cancelledRam.RamDone -and $cancelledRam.RamMB -eq 0 -and -not $cancelledRam.RamAllocationFailed) 'A cancelled RAM test exits without allocating memory.'
     # --- Simple / Detailed view
     $hp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\HealthPage.ps1'))
     Assert-That ($hp -match 'function Select-YumSimpleRows' -and $hp -match 'function Switch-YumViewMode' -and [IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1')) -match 'Select-YumSimpleRows') 'Simple / Detailed view on Health and Security.'

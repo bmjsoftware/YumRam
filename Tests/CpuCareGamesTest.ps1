@@ -48,13 +48,14 @@ $script:Yum['CpuBalance']=$null
 
 # 3. Real checks in a user session against a test hog: services are intentionally protected.
 $currentSessionId=[int](Get-Process -Id $PID).SessionId
+$cpuIntegrationSummary='interactive user-session process-priority integration exercised'
 if($currentSessionId -eq 0){
     $policySettings=Get-YumCpuBalanceSettings
     $candidate=[pscustomobject]@{Name='yum-test-hog';Id=2147483000;SessionId=1;Priority='Normal';Path=''}
     $serviceCandidate=[pscustomobject]@{Name='yum-test-hog';Id=2147483001;SessionId=0;Priority='Normal';Path=''}
     Assert-That ((Test-YumCpuBalanceEligible -P $serviceCandidate -ForegroundPid 0 -ForegroundName '' -GamePid 0 -Settings $policySettings) -eq 'service') 'Session 0 service processes remain protected.'
     Assert-That ((Test-YumCpuBalanceEligible -P $candidate -ForegroundPid 0 -ForegroundName '' -GamePid 0 -Settings $policySettings) -eq '') 'An ordinary user-session process is eligible for CPU care.'
-    Write-Host 'CPU care integration scenario skipped: GitHub Actions is running this job in session 0, and YUMRAM correctly protects service-session processes.'
+    $cpuIntegrationSummary='session-0 policy checks only; live process-priority integration skipped'
 }else{
     # 3. Real checks in strict mode against a test hog: it is held back, room is made for the "game", no errors.
     $src=Join-Path $tmp 'hog.cs'
@@ -113,4 +114,4 @@ $cb=[IO.File]::ReadAllText((Join-Path $root 'Core\CpuBalance.ps1'))
 Assert-That ($cb -notmatch 'Get-CimInstance Win32_Process\b') 'No per-program WMI query in CPU care any more.'
 Assert-That ($cb -match 'warm up while the PC is') 'The worker warms up at start.'
 Assert-That ($cb -match '\$strong=\(\$effLevel -eq ''Strong''\)') 'Holding back uses the effective (learned) level.'
-Write-Host 'CpuCareGamesTest passed.'
+Write-Host ('CpuCareGamesTest passed. Runner session {0}; {1}.' -f $currentSessionId,$cpuIntegrationSummary)
