@@ -19,6 +19,8 @@ try{
     $old=(Get-Date).AddDays(-3)
     foreach($f in 'a.tmp','sub\b.tmp','sub\deeper\c.log','thumbcache_1.db','other.db'){ $p=Join-Path $box $f; Set-Content -LiteralPath $p -Value ('x'*1000); (Get-Item -LiteralPath $p).LastWriteTime=$old }
     Set-Content -LiteralPath (Join-Path $box 'new.tmp') -Value 'fresh'   # written now: younger than the age limit
+    # 5.27.4: empty folders go only when they are older than the limit too (a folder holding day-old files is at least that old).
+    foreach($d in 'sub\deeper','sub'){ (Get-Item -LiteralPath (Join-Path $box $d)).CreationTime=$old }
 
     $m=[YumDiskWalk]::Walk($box,[string[]]@(),24,$false)
     Assert-That ($m.Files -eq 5) ('Measure should count the 5 old files (not the new one, not behind the junction), got {0}' -f $m.Files)

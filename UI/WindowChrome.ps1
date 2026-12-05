@@ -70,10 +70,59 @@ $script:YumAppId='YUMRAM.App'
 $script:YumWindowIcon=$null
 
 function Get-YumColorRef([string]$Hex){
-    $h=$Hex.TrimStart('#'); $r=[Convert]::ToInt32($h.Substring(0,2),16); $g=[Convert]::ToInt32($h.Substring(2,2),16); $b=[Convert]::ToInt32($h.Substring(4,2),16)
+    $h=$Hex.TrimStart('#'); if($h.Length -eq 8){ $h=$h.Substring(2) }; $r=[Convert]::ToInt32($h.Substring(0,2),16); $g=[Convert]::ToInt32($h.Substring(2,2),16); $b=[Convert]::ToInt32($h.Substring(4,2),16)
     return [int]($r -bor ($g -shl 8) -bor ($b -shl 16))
 }
 
+function ConvertTo-YumThemedIcon {
+    # Rotates the icon's colours from the Classic purple to the theme's accent (white and transparent stay). Hue only,
+    # so the gradient keeps its look. Returns $null for the Classic theme (nothing to change).
+    param($Frames,$Frame)
+    $acc=Convert-YumThemeHex '#A855F7'
+    if($acc -eq '#A855F7' -or $acc -notmatch '^#?([0-9A-Fa-f]{2})?([0-9A-Fa-f]{6})$'){ return $null }
+    $h=$Matches[2]; $c=[System.Drawing.Color]::FromArgb([Convert]::ToInt32($h.Substring(0,2),16),[Convert]::ToInt32($h.Substring(2,2),16),[Convert]::ToInt32($h.Substring(4,2),16))
+    $shift=$c.GetHue()-[System.Drawing.Color]::FromArgb(168,85,247).GetHue(); $satK=[math]::Min(1.0,[math]::Max(0.35,$c.GetSaturation()/0.91))
+    $src=$Frame; if($null -eq $src){ $src=@($Frames | Where-Object { $_.PixelWidth -le 64 } | Sort-Object PixelWidth -Descending)[0]; if($null -eq $src){ $src=$Frames[0] } }
+    $bmp=New-Object System.Windows.Media.Imaging.FormatConvertedBitmap($src,[System.Windows.Media.PixelFormats]::Bgra32,$null,0)
+    $w=$bmp.PixelWidth; $hh=$bmp.PixelHeight; $stride=$w*4; $px=New-Object byte[] ($stride*$hh); $bmp.CopyPixels($px,$stride,0)
+    for($i=0;$i -lt $px.Length;$i+=4){
+        if($px[$i+3] -eq 0){ continue }
+        $b=$px[$i]/255.0; $g=$px[$i+1]/255.0; $r=$px[$i+2]/255.0
+        $mx=[math]::Max($r,[math]::Max($g,$b)); $mn=[math]::Min($r,[math]::Min($g,$b)); $d=$mx-$mn; if($d -lt 0.08){ continue }   # white / grey: keep
+        $l=($mx+$mn)/2; $s=if($l -lt 0.5){$d/($mx+$mn)}else{$d/(2-$mx-$mn)}
+        $hu=if($mx -eq $r){60*((($g-$b)/$d)%6)}elseif($mx -eq $g){60*((($b-$r)/$d)+2)}else{60*((($r-$g)/$d)+4)}
+        $hu=($hu+$shift+720)%360; $s=$s*$satK
+        $q=if($l -lt 0.5){$l*(1+$s)}else{$l+$s-$l*$s}; $p2=2*$l-$q
+        $ch=foreach($o in 120,0,-120){ $tt=(($hu+$o)/360.0+1)%1; if($tt -lt 1/6){$p2+($q-$p2)*6*$tt}elseif($tt -lt 0.5){$q}elseif($tt -lt 2/3){$p2+($q-$p2)*(2/3-$tt)*6}else{$p2} }
+        $px[$i+2]=[byte][math]::Round(255*$ch[0]); $px[$i+1]=[byte][math]::Round(255*$ch[1]); $px[$i]=[byte][math]::Round(255*$ch[2])
+    }
+    $out=[System.Windows.Media.Imaging.BitmapSource]::Create($w,$hh,96,96,[System.Windows.Media.PixelFormats]::Bgra32,$null,$px,$stride); $out.Freeze()
+    return $out
+}
+function Get-YumThemedIconFile {
+    # The app icon in the theme's accent as an .ico file (PNG frames 16-256), made once per accent colour in the
+    # settings folder. $null for the Classic purple theme (the icon inside YUMRAM.exe is already right).
+    param([string]$Source)
+    $acc=(Convert-YumThemeHex '#A855F7').TrimStart('#'); if($acc.Length -eq 8){ $acc=$acc.Substring(2) }
+    if($acc -eq 'A855F7' -or -not [IO.File]::Exists($Source)){ return $null }
+    $dir=[string]$script:Yum.ConfigDirectory; if(-not $dir -or -not [IO.Directory]::Exists($dir)){ return $null }
+    $out=Join-Path $dir ('icon-{0}.ico' -f $acc.ToUpperInvariant())
+    if([IO.File]::Exists($out)){ return $out }
+    $dec=New-Object System.Windows.Media.Imaging.IconBitmapDecoder((New-Object Uri($Source)),[System.Windows.Media.Imaging.BitmapCreateOptions]::None,[System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
+    $pngs=New-Object System.Collections.Generic.List[object]
+    foreach($fr in @($dec.Frames | Sort-Object PixelWidth)){
+        $bs=ConvertTo-YumThemedIcon -Frame $fr; if($null -eq $bs){ return $null }
+        $enc=New-Object System.Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($bs))
+        $ms=New-Object IO.MemoryStream; $enc.Save($ms); $pngs.Add(@([int]$bs.PixelWidth,$ms.ToArray()))
+    }
+    $ms=New-Object IO.MemoryStream; $bw=New-Object IO.BinaryWriter($ms)
+    $bw.Write([uint16]0); $bw.Write([uint16]1); $bw.Write([uint16]$pngs.Count)
+    $offset=6+16*$pngs.Count
+    foreach($pg in $pngs){ $sz=[int]$pg[0]; $bw.Write([byte]$(if($sz -ge 256){0}else{$sz})); $bw.Write([byte]$(if($sz -ge 256){0}else{$sz})); $bw.Write([byte]0); $bw.Write([byte]0); $bw.Write([uint16]1); $bw.Write([uint16]32); $bw.Write([uint32]$pg[1].Length); $bw.Write([uint32]$offset); $offset+=$pg[1].Length }
+    foreach($pg in $pngs){ $bw.Write([byte[]]$pg[1]) }
+    $bw.Flush(); $tmp=$out+'.tmp'; [IO.File]::WriteAllBytes($tmp,$ms.ToArray()); Move-Item -LiteralPath $tmp -Destination $out -Force
+    return $out
+}
 function Get-YumWindowIcon {
     if($null -ne $script:YumWindowIcon){ return $script:YumWindowIcon }
     try{
@@ -82,6 +131,9 @@ function Get-YumWindowIcon {
             $dec=New-Object System.Windows.Media.Imaging.IconBitmapDecoder((New-Object Uri($ico)),[System.Windows.Media.Imaging.BitmapCreateOptions]::None,[System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
             # The largest frame; Windows scales it for the title bar and taskbar.
             $script:YumWindowIcon=@($dec.Frames | Sort-Object PixelWidth -Descending)[0]
+            # 5.27.4 (user: "the icon ... with themes"; "still purple in the taskbar"): the icon in the theme's accent,
+            # saved once per colour as an .ico that the taskbar uses too (Set-YumWindowLook -Main).
+            try{ $f=Get-YumThemedIconFile -Source $ico; if($f){ $d2=New-Object System.Windows.Media.Imaging.IconBitmapDecoder((New-Object Uri($f)),[System.Windows.Media.Imaging.BitmapCreateOptions]::None,[System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad); $script:YumWindowIcon=@($d2.Frames | Sort-Object PixelWidth -Descending)[0] } }catch{}
         }
     }catch{}
     return $script:YumWindowIcon
@@ -100,11 +152,14 @@ function Set-YumWindowLook {
     try{
         $hwnd=(New-Object System.Windows.Interop.WindowInteropHelper($Window)).Handle
         if($hwnd -eq [IntPtr]::Zero){return}
-        [YumWindowChrome]::SetCaption($hwnd,(Get-YumColorRef '#1B1224'),(Get-YumColorRef '#F4EEFB'),(Get-YumColorRef '#A855F7'))
+        # 5.27.4 (user: "purple outline of the program"): title bar, its text and the window outline in the theme's colours.
+        $cap=@('#1B1224','#F4EEFB','#A855F7') | ForEach-Object { $h=$_; try{ $h=Convert-YumThemeHex $_ }catch{}; Get-YumColorRef $h }
+        [YumWindowChrome]::SetCaption($hwnd,$cap[0],$cap[1],$cap[2])
         if($Main){
             $exe=Join-Path $script:Yum.Root 'YUMRAM.exe'
             $cmd=if([IO.File]::Exists($exe)){'"'+$exe+'"'}else{''}
-            [void][YumWindowChrome]::SetWindowIdentity($hwnd,$script:YumAppId,$cmd,'YUMRAM',$(if($cmd){$exe+',0'}else{''}))
+            $iconRes=if($cmd){$exe+',0'}else{''}; try{ $ti=Get-YumThemedIconFile -Source (Join-Path $script:Yum.Root 'Launcher\YUMRAM.ico'); if($ti){ $iconRes=$ti+',0' } }catch{}   # 5.27.4: the taskbar shows the theme's icon
+            [void][YumWindowChrome]::SetWindowIdentity($hwnd,$script:YumAppId,$cmd,'YUMRAM',$iconRes)
         }
     }catch{}
 }

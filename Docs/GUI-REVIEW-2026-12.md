@@ -49,9 +49,16 @@ YUMRAM's screens compared with the programs people use instead, and with Microso
 6. **Heavy emphasis:** bold purple titles, an accent border round the Health score, and accent-coloured detail
    titles. → Plain semibold titles (part 1), and the score card uses a normal border.
 7. **Corners of 6, 8, 10 and 12 px mixed.** → 4 px on controls and 8 px on cards, as Microsoft specifies (part 1).
-8. *(Later)* Warnings such as "Not administrator…" float as yellow text next to the title. Fluent would use an
-   InfoBar under the header.
+8. Warnings such as "Not administrator…" floated as yellow text next to the title. → Disk cleanup now has an info
+   bar under the header (warning icon, one sentence, "Restart as administrator"). *(Later: the other pages.)*
 9. *(Later)* The status bar at the bottom repeats the sidebar's RAM status.
+10. **Disk cleanup tried to be two programs.** A junk cleaner on top and a file finder (biggest folders and files, file
+    types, duplicates, tidy up) squeezed underneath, each list half-height. → The file finder was removed (File
+    Explorer does that job; "Open in File Explorer" sits in the header). The "Safe to clean" list fills the page next
+    to the details pane, and "Done" became a plain button so "Clean selected" is the only filled one.
+11. **Overview's right column was five cards of different shapes** that scrolled off the screen (the memory goal was
+    below the fold). → Three cards, one job each: *Free up RAM* (button, result, RAM freed), *Automatic care*
+    (on/off, goal, mode, game running) and *CPU care*. Labels and controls sit in rows like Windows Settings.
 
 ## Do
 

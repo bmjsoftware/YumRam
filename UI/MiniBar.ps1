@@ -10,10 +10,21 @@ $script:YumMiniXaml=@'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="YUMRAM mini" WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
         Topmost="True" ShowInTaskbar="False" SizeToContent="WidthAndHeight" ShowActivated="False">
-  <Border x:Name="Shell" Background="#F01A1024" BorderBrush="#5B3B7A" BorderThickness="1" CornerRadius="12" Padding="10,7" Cursor="SizeAll"
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Foreground" Value="#F4EEFB"/><Setter Property="Background" Value="#2A1C3A"/><Setter Property="BorderBrush" Value="#4C3470"/><Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+          <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="#2E2040"/><Setter TargetName="Bd" Property="BorderBrush" Value="#A855F7"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+  </Window.Resources>
+  <Border x:Name="Shell" Background="#F01A1024" BorderBrush="#4C3470" BorderThickness="1" CornerRadius="8" Padding="10,7" Cursor="SizeAll"
           ToolTip="YUMRAM mini bar. Drag to move, double-click to open YUMRAM, right-click to choose what it shows.">
     <StackPanel Orientation="Horizontal">
-      <TextBlock Text="YUM" FontWeight="Bold" Foreground="#C084FC" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="12"/>
+      <TextBlock Text="YUM" FontWeight="SemiBold" Foreground="#C084FC" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="12"/>
       <StackPanel x:Name="Stats" Orientation="Horizontal" VerticalAlignment="Center"/>
       <StackPanel x:Name="Buttons" Orientation="Horizontal" VerticalAlignment="Center">
       <Button x:Name="MiniFree" Content="Free RAM" Margin="10,0,0,0" Padding="9,3" FontSize="11.5" Cursor="Hand" ToolTip="Free RAM now (same as the main button)"/>
@@ -40,7 +51,8 @@ function New-YumMiniStat {
 
 function Initialize-YumMiniBar {
     if($null -ne $script:Yum['MiniBar']){return $script:Yum['MiniBar']}
-    $w=[Windows.Markup.XamlReader]::Parse($script:YumMiniXaml)
+    $x=$script:YumMiniXaml; try{ $x=Convert-YumThemeText $x }catch{}   # 5.27.4: the mini bar follows the theme too
+    $w=[Windows.Markup.XamlReader]::Parse($x)
     $stats=$w.FindName('Stats')
     $m=@{Window=$w;Ram=(New-YumMiniStat 'RAM' '#CFA8FF');Cpu=(New-YumMiniStat 'CPU' '#FF9ECD');Gpu=(New-YumMiniStat 'GPU' '#B7E3FF');Disk=(New-YumMiniStat 'Disk' '#7DD3FC');Net=(New-YumMiniStat 'Net' '#86EFAC')}
     foreach($k in 'Ram','Cpu','Gpu','Disk','Net'){ [void]$stats.Children.Add($m[$k].Panel) }

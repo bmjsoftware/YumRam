@@ -74,7 +74,7 @@ $script:Steps=@(
  # 5.15.2: Disk cleanup - measures only (never cleans the real PC in the probe), explains, analyses a folder.
  { Click $script:Yum.Ui.DiskCleanup },   # the real sidebar button (5.15.2: it was not registered, clicks did nothing)
  { if((PW 'DiskCleanup') -and (PW 'DiskCleanup').Tag.Busy -and $script:WaitD++ -lt 25){ $script:I-- } },
- { $st=(PW 'DiskCleanup').Tag; Check ($null -ne $st -and -not $st.Busy -and @($st.Rows).Count -ge 8) ("Disk cleanup measured {0} categories ({1}; can free {2})" -f @($st.Rows).Count,$st.Ui.Details.Text,$st.Ui.SumJunk.Text); $st.Ui.Junk.SelectedIndex=0; Check ($st.Ui.ExplainBody.Visibility -eq 'Visible' -and $st.Ui.ExplainEffect.Text.Length -gt 10) "Disk cleanup explains: $($st.Ui.ExplainTitle.Text)"; Start-YumDiskUsage -State $st -Path (Join-Path $script:Yum.Root 'Tests') },
+ { $st=(PW 'DiskCleanup').Tag; Check ($null -ne $st -and -not $st.Busy -and @($st.Rows).Count -ge 8) ("Disk cleanup measured {0} categories ({1}; can free {2})" -f @($st.Rows).Count,$st.Ui.Details.Text,$st.Ui.SumJunk.Text); $st.Ui.Junk.SelectedIndex=0; Check ($st.Ui.ExplainBody.Visibility -eq 'Visible' -and $st.Ui.ExplainEffect.Text.Length -gt 10) "Disk cleanup explains: $($st.Ui.ExplainTitle.Text)" },
  # 5.16.2/5.16.3: Select all ticks every unlocked category - checked on the real tick boxes on screen, scrolling through
  # the list row by row like a user (the list reuses row visuals while scrolling).
  { $st=(PW 'DiskCleanup').Tag; $lv=$st.Ui.Junk; $st.Ui.PickAll.IsChecked=$true; $st.Ui.PickAll.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
@@ -86,8 +86,8 @@ $script:Steps=@(
    $st.Ui.PickAll.IsChecked=$false; $st.Ui.PickAll.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
    $on=0; for($r=0;$r -lt $rows.Count;$r++){ $lv.ScrollIntoView($rows[$r]); $lv.UpdateLayout(); $c=$lv.ItemContainerGenerator.ContainerFromIndex($r); if($null -eq $c){continue}; $stack=New-Object System.Collections.Generic.Stack[object]; $stack.Push($c); while($stack.Count){ $el=$stack.Pop(); if($el -is [System.Windows.Controls.CheckBox]){ if([bool]$el.IsChecked){$on++}; break }; for($k=0;$k -lt [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($el);$k++){ $stack.Push([System.Windows.Media.VisualTreeHelper]::GetChild($el,$k)) } } }
    Check ($on -eq 0 -and $st.Picked.Count -eq 0) "Select all again unticks every box on screen ($on left)" },
- { $t=(PW 'DiskCleanup').Tag; if((($t.Busy) -or ($null -ne $t['Usage'])) -and $script:WaitE++ -lt 40){ $script:I-- } },
- { $st=(PW 'DiskCleanup').Tag; Check (@($st.Ui.UsageFolders.ItemsSource).Count -ge 1 -and @($st.Ui.UsageFiles.ItemsSource).Count -ge 1) "What's using my disk: $($st.Ui.Details.Text)"; Shot 'p-disk' },
+ { $t=(PW 'DiskCleanup').Tag; if($t.Busy -and $script:WaitE++ -lt 40){ $script:I-- } },
+ { $st=(PW 'DiskCleanup').Tag; Check ($null -eq $st.Window.FindName('UsageTabs') -and $null -eq $st.Window.FindName('DupScan') -and [string]$st.Ui.UsageExplorer.Content -match 'File Explorer' -and $st.Ui.Junk.ActualHeight -gt 250) ("Disk cleanup: one full-height list ({0:N0} px), file finder gone, File Explorer in the header" -f $st.Ui.Junk.ActualHeight); Shot 'p-disk' },
  # 5.17.1: clean progress strip. First a picture of it mid-clean, then a real run of the clean flow on categories that
  # need administrator (skipped without touching files when not elevated; elevated, no categories) - the strip must end
  # "finished" and the list must re-measure by itself.
@@ -100,7 +100,7 @@ $script:Steps=@(
  { $st=(PW 'DiskCleanup').Tag; if([bool]$st.Busy -and $script:WaitDS++ -lt 90){ $script:I--; return }; Check ($st.Ui.CleanProgress.Visibility -eq 'Collapsed') 'Measuring strip hides when the list is ready' },
  { $t=(PW 'DiskCleanup').Tag; if($t.Busy -and $script:WaitG++ -lt 40){ $script:I-- } },
  # 5.17.0: Uninstall programs - list, details, search, sort (nothing is uninstalled here).
- { Go 'Uninstaller' }, { }, { },
+ { Go 'Uninstaller' }, { }, { if($script:Yum.CurrentPage -ne 'Uninstaller' -and $script:WaitU0++ -lt 40){ $script:I-- } },
  { $st=(PW 'Uninstaller').Tag; Set-YumUninstallBusy -State $st -Busy $true -Text 'Probe: working'; $v1=($st.Ui.BusyStrip.Visibility -eq 'Visible' -and $st.Ui.BusyBar.IsIndeterminate -and $st.Ui.BusyText.Text -eq 'Probe: working'); Set-YumUninstallBusy -State $st -Busy $false; Check ($v1 -and $st.Ui.BusyStrip.Visibility -eq 'Collapsed') 'Uninstall page: progress strip shows while busy, hides after' },
  { $w=PW 'Uninstaller'; $st=$w.Tag; Check ($null -ne $w -and $script:Yum.CurrentPage -eq 'Uninstaller') 'Uninstall programs page open'; Check (@($st.Shown).Count -ge 10) ("Installed programs listed: {0} ({1})" -f @($st.Shown).Count,$st.Ui.SumCount.Text); $st.Ui.Items.SelectedIndex=0; Check ($st.Ui.ExplainBody.Visibility -eq 'Visible' -and $st.Ui.ExplainTitle.Text -ne 'Click a program') ("Program explained: {0}" -f $st.Ui.ExplainTitle.Text); Check (@($st.All | Where-Object { $_.Kind -eq 'Store' }).Count -ge 1) 'Store apps merged in'; $st.Ui.Search.Text='zzqqxx-nothing'; Check (@($st.Shown).Count -eq 0) 'Search filters the list'; $st.Ui.Search.Text=''; $st.Ui.SortBy.SelectedIndex=1; $names=@($st.Shown | Select-Object -First 5 | ForEach-Object Name); Check (($names -join '|') -eq ((@($names | Sort-Object)) -join '|')) 'Sort by name'; $st.Ui.SortBy.SelectedIndex=0; Shot 'p-uninstall' },
  # 5.18.1: what is it? - plain description at once, Wikipedia summary on "Look it up".
@@ -186,21 +186,6 @@ $script:Steps=@(
  { Go 'Overview' },
  { $keep=$script:Yum.IntelligenceDbFile; $script:Yum.Config['IntelligenceIntroDone']=$false; $script:Yum.IntelligenceDbFile=(Join-Path $tmp 'no-db.json'); $script:Yum.Ui.IntelBanner.Visibility=$(if(Test-YumIntelligenceIntroDue){'Visible'}else{'Collapsed'}); $v=($script:Yum.Ui.IntelBanner.Visibility -eq 'Visible'); Click $script:Yum.Ui.IntelLater; Check ($v -and $script:Yum.Ui.IntelBanner.Visibility -eq 'Collapsed' -and [bool]$script:Yum.Config['IntelligenceIntroDone'] -and -not (Test-YumIntelligenceIntroDue)) 'First-run Intelligence offer shows, and Not now hides it for good'; $script:Yum.IntelligenceDbFile=$keep },
  { $script:Yum['LastHealthLink']=[datetime]::MinValue; Update-YumHealthLink; $c=[string]$script:Yum.Ui.HealthLink.Content; Check ($c -match '^Health \d+ · ') ("Overview health link: '{0}'" -f $c); Shot 'p-overview-health' },
- # 5.21.0 Duplicates (Disk cleanup): true copies only, the oldest kept, copies ticked. Nothing is removed here.
- { $script:DupDir=Join-Path $tmp 'dups'; New-Item -ItemType Directory "$script:DupDir\a","$script:DupDir\b" | Out-Null; $bb=New-Object byte[] (1500000); (New-Object Random 5).NextBytes($bb); [IO.File]::WriteAllBytes("$script:DupDir\a\holiday.jpg",$bb); Start-Sleep -Milliseconds 30; [IO.File]::WriteAllBytes("$script:DupDir\b\holiday (copy).jpg",$bb); Go 'DiskCleanup' },
- { $st=(PW 'DiskCleanup').Tag; $st.Ui.UsagePath.Text=$script:DupDir; $tab=$st.Ui.DupList; while($tab -and -not ($tab -is [System.Windows.Controls.TabItem])){ $tab=[System.Windows.Media.VisualTreeHelper]::GetParent($tab) }; if(-not $tab){ $tab=$st.Window.FindName('UsageTabs').Items[2] }; $tab.IsSelected=$true; Start-YumDuplicateScan -State $st },
- { $st=(PW 'DiskCleanup').Tag; if($null -ne $st['DupPs'] -and $script:WaitL++ -lt 60){ $script:I-- } },
- { $st=(PW 'DiskCleanup').Tag; $rows=@($st.DupRows); Check ($rows.Count -eq 2 -and -not $rows[0].Selected -and $rows[1].Selected -and $st.Ui.DupRemove.IsEnabled -and [string]$st.Ui.DupRemove.Content -match 'Move 1 copy') ("Duplicates: {0} rows, button '{1}'" -f $rows.Count,$st.Ui.DupRemove.Content); Shot 'p-dups' },
- # 5.22.1 Tidy up (Czkawka-style): broken shortcuts ticked, empty folders not ticked. Find only - nothing removed here.
- { $st=(PW 'DiskCleanup').Tag; New-Item -ItemType Directory "$script:DupDir\empty\inner" -Force | Out-Null; $tab=$st.Window.FindName('UsageTabs').Items | Where-Object { [string]$_.Header -eq 'Tidy up' } | Select-Object -First 1; if($tab){ $tab.IsSelected=$true }; Start-YumTidyScan -State $st },
- { $st=(PW 'DiskCleanup').Tag; if($null -ne $st['TidyPs'] -and $script:WaitL++ -lt 120){ $script:I-- } },
- { $st=(PW 'DiskCleanup').Tag; $rows=@($st.TidyRows); $ef=@($rows | Where-Object { $_.Kind -eq 'Empty folder' }); $bs=@($rows | Where-Object { $_.Kind -eq 'Broken shortcut' })
-   Check ($ef.Count -ge 1 -and @($ef | Where-Object { [bool]$_.Selected }).Count -eq 0 -and @($bs | Where-Object { -not [bool]$_.Selected }).Count -eq 0) ("Tidy up: {0} broken shortcuts (ticked), {1} empty folders (not ticked)" -f $bs.Count,$ef.Count); Shot 'p-tidy' },
- # 5.24.0 File types (TreeSize-style): measure the test folder and group its files by kind.
- { $st=(PW 'DiskCleanup').Tag; Start-YumDiskUsage -State $st -Path $script:DupDir },
- { $st=(PW 'DiskCleanup').Tag; if($null -ne $st['Usage'] -and $script:WaitT2++ -lt 60){ $script:I-- } },
- { $st=(PW 'DiskCleanup').Tag; $tab=$st.Window.FindName('UsageTabs').Items | Where-Object { [string]$_.Header -eq 'File types' } | Select-Object -First 1; if($tab){ $tab.IsSelected=$true }; $k=@($st.Ui.UsageTypes.ItemsSource | Where-Object { $null -ne $_ })
-   Check ($tab -and $k.Count -ge 1 -and [string]$k[0].Name -eq 'Pictures' -and [string]$k[0].SizeText) ("File types: {0} | {1}" -f (($k | ForEach-Object { '{0} {1}' -f $_.Name,$_.SizeText }) -join ', '),$st.Ui.UsageStatus.Text); Shot 'p-filetypes' },
  # 5.24.0 programs Windows does not list (forced uninstall) and services for missing hardware.
  { Go 'Uninstaller' }, { }, { },
  { $st=(PW 'Uninstaller').Tag; if(([bool]$st['StoreLoading'] -or [bool]$st['UnlistedLoading']) -and $script:WaitU2++ -lt 120){ $script:I--; return }; $un=@($st.All | Where-Object { $_.Kind -eq 'Unlisted' }); Note ("Not in Windows' list: {0}" -f (($un | ForEach-Object { '{0} ({1})' -f $_.Name,$_.SizeText }) -join ', '))

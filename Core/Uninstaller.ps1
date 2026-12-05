@@ -422,6 +422,51 @@ function Get-YumFolderSizeMB {
     return [math]::Round($s/1MB,1)
 }
 
+function Get-YumProgramLauncher {
+    # 5.27.4 (user: Call of Duty "said to follow the uninstaller, it opens Steam but Steam shows it's not installed"):
+    # the game launcher that manages a program, from its uninstall command or entry name; '' when none.
+    param($Program)
+    $u=[string]$Program.UninstallString; $k=[string]$Program.KeyName
+    if($u -match '(?i)^"?steam://' -or $u -match '(?i)steam\.exe"?\s+steam://uninstall' -or $k -match '^Steam App \d+$'){ return 'Steam' }
+    if($u -match '(?i)com\.epicgames\.launcher://'){ return 'Epic Games Launcher' }
+    if($u -match '(?i)battle\.net(\.exe)?|Blizzard Uninstaller|battlenet://'){ return 'Battle.net' }
+    if($u -match '(?i)uplay://|ubisoft connect|upc\.exe'){ return 'Ubisoft Connect' }
+    if($u -match '(?i)origin2?://|EADesktop|EA Desktop|EAInstaller|eadm'){ return 'EA app' }
+    if($u -match '(?i)goggalaxy://|GalaxyClient'){ return 'GOG Galaxy' }
+    if($u -match '(?i)RiotClientServices'){ return 'Riot Client' }
+    return ''
+}
+
+function Find-YumSteamGameFolder {
+    # A Steam game's folder when Windows' entry does not name one. Steam's own record (appmanifest_<id>.acf, its
+    # "installdir") wins; without it (Steam then says "not installed"), the one folder in a library's steamapps\common
+    # whose name starts with the game's name, if no other Steam game owns that folder. Returns @{Folder; Manifest}.
+    param([string]$AppId,[string]$Name)
+    $steam=''; foreach($k in 'HKCU:\Software\Valve\Steam','HKLM:\SOFTWARE\WOW6432Node\Valve\Steam','HKLM:\SOFTWARE\Valve\Steam'){ try{ $v=(Get-ItemProperty -LiteralPath $k -ErrorAction Stop); $s=[string]$(if($v.PSObject.Properties['SteamPath']){$v.SteamPath}elseif($v.PSObject.Properties['InstallPath']){$v.InstallPath}); if($s){ $steam=$s.Replace('/','\'); break } }catch{} }
+    if(-not $steam){ $steam=Join-Path ${env:ProgramFiles(x86)} 'Steam' }
+    $libs=New-Object System.Collections.Generic.List[string]
+    try{ $vdf=Join-Path $steam 'steamapps\libraryfolders.vdf'; if([IO.File]::Exists($vdf)){ foreach($m in [regex]::Matches([IO.File]::ReadAllText($vdf),'"path"\s+"([^"]+)"')){ $libs.Add($m.Groups[1].Value.Replace('\\','\')) } } }catch{}; $libs.Add($steam)   # last: the library file spells the path as it is on disk
+    $owned=@{}; $candidates=New-Object System.Collections.Generic.List[string]
+    $clean=(ConvertTo-YumCleanProgramName $Name) -replace '[^\w\s\-\.]',''; $clean=$clean.Trim()
+    $libSeen=@{}   # case-insensitive: the registry gives "c:/program files (x86)/steam", the library file "C:\Program Files (x86)\Steam"
+    foreach($l in @($libs)){ try{ $key=([IO.Path]::GetFullPath($l)).TrimEnd('\').ToLowerInvariant() }catch{ continue }; if($libSeen.ContainsKey($key)){ continue }; $libSeen[$key]=$true
+        try{
+            $apps=Join-Path $l 'steamapps'; if(-not [IO.Directory]::Exists($apps)){ continue }
+            foreach($acf in [IO.Directory]::GetFiles($apps,'appmanifest_*.acf')){
+                $txt=''; try{ $txt=[IO.File]::ReadAllText($acf) }catch{ continue }
+                if($txt -match '"installdir"\s+"([^"]+)"'){ $dir=Join-Path (Join-Path $apps 'common') $Matches[1]
+                    if([IO.Path]::GetFileName($acf) -eq ('appmanifest_{0}.acf' -f $AppId)){ return @{Folder=$(if([IO.Directory]::Exists($dir)){$dir}else{''});Manifest=$acf} }
+                    $owned[$dir.ToLowerInvariant()]=$true }
+            }
+            $common=Join-Path $apps 'common'
+            if($clean.Length -ge 4 -and [IO.Directory]::Exists($common)){ foreach($d in [IO.Directory]::GetDirectories($common)){ $leaf=[IO.Path]::GetFileName($d); if($leaf -eq $clean -or $leaf.StartsWith($clean+' ',[StringComparison]::OrdinalIgnoreCase) -or $leaf -eq ($clean -replace '\s','')){ $candidates.Add($d) } } }
+        }catch{}
+    }
+    $free=@($candidates | Where-Object { -not $owned.ContainsKey($_.ToLowerInvariant()) })
+    if($free.Count -eq 1){ return @{Folder=$free[0];Manifest=''} }
+    return @{Folder='';Manifest=''}
+}
+
 function Find-YumProgramLeftovers {
     # What an uninstalled program left behind - strict name matches only. Returns rows
     # @{Type=Folder|Shortcut|Registry; Path; Display; SizeMB; Ticked; Note}.
@@ -451,7 +496,10 @@ function Find-YumProgramLeftovers {
             if($low.StartsWith(($env:windir).ToLowerInvariant()+'\')){return}
             if($script:YumUninstallNeverNames -contains ([IO.Path]::GetFileName($full)).ToLowerInvariant()){return}
             try{ if(([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint) -ne 0){return} }catch{return}
-            foreach($u in $used){ if($u -eq $low -or $u.StartsWith($low+'\') -or $low.StartsWith($u+'\')){ return } }
+            # 5.27.4: a forced removal's own install folder may sit inside another program's folder (Steam games live in
+            # Steam\steamapps\common); only a program installed in it (or in a folder below it) still protects it.
+            $inside=($Why -eq 'its install folder' -and $Program.PSObject.Properties['Forced'] -and [bool]$Program.Forced)
+            foreach($u in $used){ if($u -eq $low -or $u.StartsWith($low+'\') -or (-not $inside -and $low.StartsWith($u+'\'))){ return } }
             foreach($r in $running){ if($r.StartsWith($low+'\')){ return } }
             $seen[$low]=$true
             # AppData folders hold its settings and sometimes your own files (templates, saves): listed, not ticked.
@@ -460,6 +508,10 @@ function Find-YumProgramLeftovers {
         }catch{}
     }
     if([string]$Program.Kind -ne 'Store' -and [string]$Program.InstallLocation){ & $addFolder ([string]$Program.InstallLocation) 'its install folder' }
+    # 5.27.4: a Steam game whose entry names no folder (Call of Duty) - find it in the Steam libraries.
+    elseif([string]$Program.KeyName -match '^Steam App (\d+)$'){ try{ $sg=Find-YumSteamGameFolder -AppId $Matches[1] -Name ([string]$Program.Name); if($sg.Folder){ & $addFolder ([string]$sg.Folder) 'its install folder' }; if($sg.Manifest -and [IO.File]::Exists($sg.Manifest)){ [void]$rows.Add([pscustomobject]@{Type='Shortcut';Path=$sg.Manifest;Display=$sg.Manifest;SizeMB=0;Ticked=$true;Note='Steam''s record of the game'}) } }catch{} }
+    # 5.27.4: a Steam game also has Steam's record of it (appmanifest_<id>.acf) in the library's steamapps folder.
+    try{ if([string]$Program.KeyName -match '^Steam App (\d+)$' -and [string]$Program.InstallLocation -match '(?i)^(.+\\steamapps)\\common\\'){ $acf=Join-Path $Matches[1] ('appmanifest_{0}.acf' -f ([string]$Program.KeyName -replace '\D','')); if([IO.File]::Exists($acf)){ [void]$rows.Add([pscustomobject]@{Type='Shortcut';Path=$acf;Display=$acf;SizeMB=0;Ticked=$true;Note='Steam''s record of the game'}) } } }catch{}
     $roots=@($env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramData,$env:APPDATA,$env:LOCALAPPDATA,(Join-Path $env:LOCALAPPDATA 'Programs'),(Join-Path $env:USERPROFILE 'AppData\LocalLow')) | Where-Object { $_ } | Select-Object -Unique
     foreach($root in $roots){
         foreach($n in $names){
@@ -503,13 +555,13 @@ function Find-YumProgramLeftovers {
     # Its entries in the installed-programs list that are still there (5.18.0: also the second copy many installers
     # write, and entries whose program Windows Installer already removed - those are safe to remove and ticked).
     if([string]$Program.Kind -ne 'Store'){
-        $gone=(-not (Test-YumProgramStillInstalled -Program $Program)) -or ($Program.PSObject.Properties['Broken'] -and [bool]$Program.Broken)
+        $gone=(-not (Test-YumProgramStillInstalled -Program $Program)) -or ($Program.PSObject.Properties['Broken'] -and [bool]$Program.Broken) -or ($Program.PSObject.Properties['Forced'] -and [bool]$Program.Forced)
         $entries=@(@($(if($Program.PSObject.Properties['EntryPath'] -and $Program.EntryPath){[string]$Program.EntryPath}else{[string]$Program.RegistryPath}))+@($(if($Program.PSObject.Properties['OtherEntries']){$Program.OtherEntries}else{@()})) | Where-Object { $_ } | Select-Object -Unique)
         foreach($e in $entries){
             try{
                 if(-not (Test-Path -LiteralPath ('Registry::'+$e.Replace('HKCU\','HKEY_CURRENT_USER\').Replace('HKLM\','HKEY_LOCAL_MACHINE\')))){ continue }
                 [void]$rows.Add([pscustomobject]@{Type='Registry';Path=$e;Display=($e+'  (its entry in the installed-programs list)');SizeMB=0;Ticked=$gone
-                    Note=$(if($gone){'its entry in the installed-programs list - the program itself is gone'}else{'still listed as installed - tick only if its uninstaller finished'})})
+                    Note=$(if($Program.PSObject.Properties['Forced'] -and [bool]$Program.Forced){'its entry in the installed-programs list (backed up first)'}elseif($gone){'its entry in the installed-programs list - the program itself is gone'}else{'still listed as installed - tick only if its uninstaller finished'})})
             }catch{}
         }
     }

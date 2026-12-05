@@ -83,7 +83,7 @@ Screenshots shown here were captured with YUMRAM 5.23.0 using `Tools\Capture-Scr
 1. Download **`YUMRAM-Setup-<version>.exe`** from [Releases](https://github.com/bmjsoftware/YumRam/releases/latest).
 2. Run it. It installs for your user only (no administrator needed), adds YUMRAM to the Start menu and
    to **Settings › Apps** (where you can uninstall it).
-3. Set your memory goal on the Overview and press **Start Monitoring**.
+3. Set your memory goal on the Overview and press **Turn on** under *Automatic care*.
 
 > The installer is not code-signed yet, so Windows SmartScreen may say *"Windows protected your PC"*.
 > Choose **More info › Run anyway**. Every release lists SHA-256 checksums in `SHA256SUMS.txt`.

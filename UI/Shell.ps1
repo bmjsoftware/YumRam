@@ -92,6 +92,23 @@ function Get-YumPageBusyInfo {
     return [pscustomobject]@{Key=$Key;Title=(Get-YumPageTitle -Key $Key);Text=$text;Percent=$pct;OwnBar=$own}
 }
 
+function Set-YumPageBusyBarPlace {
+    # Puts the shared page loading bar in the gap under the page's row of summary cards (the first visible
+    # UniformGrid of cards), lined up with them. Pages without cards keep it at the top.
+    param($Bar)
+    $root=$Bar.Parent; if($null -eq $root){ return }
+    $found=$null; $q=New-Object System.Collections.Generic.Queue[object]; $q.Enqueue($root); $n=0
+    while($q.Count -and $n -lt 4000){
+        $el=$q.Dequeue(); $n++
+        if($el -is [System.Windows.Controls.Primitives.UniformGrid] -and $el.IsVisible -and $el.ActualHeight -gt 40 -and $el.ActualWidth -gt 400){ $found=$el; break }
+        $c=[System.Windows.Media.VisualTreeHelper]::GetChildrenCount($el); for($i=0;$i -lt $c;$i++){ $q.Enqueue([System.Windows.Media.VisualTreeHelper]::GetChild($el,$i)) }
+    }
+    if($null -eq $found){ $Bar.Margin='20,4,20,0'; return }
+    $pt=$found.TransformToAncestor($root).Transform((New-Object System.Windows.Point(0,0)))
+    $gap=[double]$found.Margin.Bottom; if($gap -lt 6){ $gap=12 }
+    $right=[math]::Max(0,$root.ActualWidth-($pt.X+$found.ActualWidth)-[math]::Min(0,[double]$found.Margin.Right))   # cards rows use a negative right margin to cancel the last card's gap
+    $Bar.Margin=New-Object System.Windows.Thickness($pt.X,[math]::Round($pt.Y+$found.ActualHeight+($gap-$(if([double]::IsNaN($Bar.Height)){6}else{$Bar.Height}))/2),$right,0)
+}
 function Update-YumPageBusyUi {
     # Same loading bar, same place, every page: a strip at the top of the page while the page on screen works;
     # a dot after the sidebar name of every other page that is still working; the sidebar panel says what.
@@ -106,6 +123,7 @@ function Update-YumPageBusyUi {
             if($null -ne $bar){
                 if($null -eq $info -or [bool]$info.OwnBar){ if($bar.Visibility -ne 'Collapsed'){ $bar.Visibility='Collapsed' } }
                 else{
+                    try{ Set-YumPageBusyBarPlace -Bar $bar }catch{}   # 5.27.4 (user): under the summary cards, above the list that is loading
                     $bar.Visibility='Visible'
                     if($info.Percent -ge 0){ $bar.IsIndeterminate=$false; $bar.Value=$info.Percent }else{ if(-not $bar.IsIndeterminate){ $bar.IsIndeterminate=$true } }
                 }

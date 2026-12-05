@@ -1,7 +1,9 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <!--
-  Disk cleanup (5.15.2). Names used by Show-YumDiskCleanup in UI\DiskCleanupPage.ps1.
-  Layout: header -> summary cards -> [junk categories | what's using my disk] | details panel -> footer.
+  Disk cleanup (5.15.2, re-laid out in 5.27.4). Names used by Show-YumDiskCleanup in UI\DiskCleanupPage.ps1.
+  Layout: header -> admin info bar -> summary cards -> [safe to clean list | details pane] -> footer.
+  5.27.4 (user: "remove the bottom section for finding files ... it doesn't feel professional"): the file finder
+  (biggest folders / files, file types, duplicates, tidy up) was removed; "Open in File Explorer" in the header does that job.
   Only caches and leftovers that rebuild themselves; nothing personal. Sizes are shown before anything is removed.
 -->
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -9,19 +11,16 @@
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
     <Style x:Key="Answer" TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,2,0,0"/><Setter Property="LineHeight" Value="20"/></Style>
-    <Style x:Key="Question" TargetType="TextBlock" BasedOn="{StaticResource StatLabel}"><Setter Property="Margin" Value="0,14,0,2"/></Style>
+    <Style x:Key="Question" TargetType="TextBlock" BasedOn="{StaticResource StatLabel}"><Setter Property="Margin" Value="0,16,0,2"/></Style>
   </Window.Resources>
   <Grid Margin="20,16,20,14">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
-    <!-- Header -->
+    <!-- Header: title and one line, actions on the right -->
     <DockPanel Margin="0,0,0,12">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
-        <Border x:Name="AdminPill" Style="{StaticResource Pill}" Margin="0,0,10,0" VerticalAlignment="Center">
-          <TextBlock x:Name="AdminText" Text="" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Warning}"/>
-        </Border>
-        <Button x:Name="RestartAdmin" Content="Restart as administrator" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Restarts YUMRAM with administrator rights so Windows' own files (old updates, logs, Windows.old) can be cleaned too. Uses your no-prompt setup if you have one, otherwise Windows asks once."/>
-        <Button x:Name="Reload" Content="  Check again" Style="{StaticResource ScanButton}" ToolTip="Measure every category again."/>
+        <Button x:Name="UsageExplorer" Content="&#xE838;  Open in File Explorer" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Open This PC in File Explorer to see what is using each drive.&#10;Tip: in a folder, sort by Size, or use Windows Settings, System, Storage."/>
+        <Button x:Name="Reload" Content="  Check again" Style="{StaticResource ScanButton}" ToolTip="Measure every category again."/>
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Disk cleanup" Style="{StaticResource AppTitle}"/>
@@ -29,210 +28,110 @@
       </StackPanel>
     </DockPanel>
 
+    <!-- Not administrator: an info bar under the header (Fluent InfoBar) instead of yellow text beside the title -->
+    <Border x:Name="AdminPill" Grid.Row="1" Margin="0,0,0,12" Padding="14,8,8,8" CornerRadius="4" Background="{StaticResource Surface}" BorderBrush="{StaticResource Warning}" BorderThickness="1">
+      <DockPanel>
+        <Button x:Name="RestartAdmin" DockPanel.Dock="Right" Content="Restart as administrator" Style="{StaticResource GhostButton}" VerticalAlignment="Center" ToolTip="Restarts YUMRAM with administrator rights so Windows' own files (old updates, logs, Windows.old) can be cleaned too. Uses your no-prompt setup if you have one, otherwise Windows asks once."/>
+        <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="16" Foreground="{StaticResource Warning}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+        <TextBlock x:Name="AdminText" Text="" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
+      </DockPanel>
+    </Border>
+
     <!-- Summary -->
-    <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,-8,12">
-      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Can be freed now" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumJunk" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
-      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Windows drive free" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumDrive" Text="--" Style="{StaticResource StatValue}" FontSize="22"/><ProgressBar x:Name="SumDriveBar" Margin="0,4,0,0" Maximum="100"/><TextBlock x:Name="SumDrivesMore" Visibility="Collapsed" Margin="0,5,0,0" FontSize="11.5" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
-      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Freed by YUMRAM" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumFreed" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
-      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0" ToolTip="Once a week YUMRAM removes only the safest leftovers: old temporary files, crash reports and Windows Update downloads older than 10 days. Off until you turn it on.">
-        <StackPanel><TextBlock Text="Automatic weekly clean" Style="{StaticResource StatLabel}"/><CheckBox x:Name="AutoClean" Content="On" Margin="0,8,0,0"/><TextBlock x:Name="AutoLast" Text="" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
-          <!-- 5.15.5: Windows' own automatic cleaner (old Downloads / Recycle Bin, OneDrive files online-only) - shown, not duplicated --></StackPanel></Border>
+    <UniformGrid Grid.Row="2" Columns="4" Margin="0,0,-12,12">
+      <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,12,0"><StackPanel><TextBlock Text="Can be freed now" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumJunk" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
+      <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,12,0"><StackPanel><TextBlock Text="Windows drive free" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumDrive" Text="--" Style="{StaticResource StatValue}" FontSize="22"/><ProgressBar x:Name="SumDriveBar" Margin="0,4,0,0" Maximum="100"/><TextBlock x:Name="SumDrivesMore" Visibility="Collapsed" Margin="0,6,0,0" FontSize="12" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
+      <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,12,0"><StackPanel><TextBlock Text="Freed by YUMRAM" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumFreed" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
+      <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,12,0" ToolTip="Once a week YUMRAM removes only the safest leftovers: old temporary files, crash reports and Windows Update downloads older than 10 days. Off until you turn it on.">
+        <StackPanel><TextBlock Text="Automatic weekly clean" Style="{StaticResource StatLabel}"/><CheckBox x:Name="AutoClean" Content="On" Margin="0,8,0,0"/><TextBlock x:Name="AutoLast" Text="" Style="{StaticResource Caption}" Margin="0,4,0,0"/></StackPanel></Border>
     </UniformGrid>
 
-    <Grid Grid.Row="2">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="360"/></Grid.ColumnDefinitions>
-      <Grid Margin="0,0,12,0">
-        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="12"/><RowDefinition Height="1.3*"/></Grid.RowDefinitions>
+    <Grid Grid.Row="3">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="340"/></Grid.ColumnDefinitions>
 
-        <!-- Junk categories -->
-        <Border Style="{StaticResource Card}" Padding="0">
-          <DockPanel>
-            <DockPanel DockPanel.Dock="Top" Margin="14,10,10,6">
-              <CheckBox x:Name="PickAll" DockPanel.Dock="Right" Content="Select all" VerticalAlignment="Center" Margin="16,0,4,0" ToolTip="Tick every category that can be cleaned now (click again to untick all). You still confirm the total before anything is removed."/>
-              <Button x:Name="CleanSelected" DockPanel.Dock="Right" Content="Clean selected" Style="{StaticResource PrimaryButton}" Padding="14,4" ToolTip="Removes the ticked categories after you confirm the total."/>
-              <DockPanel>
-                <TextBlock Text="Safe to clean" DockPanel.Dock="Left" Style="{StaticResource StatLabel}" VerticalAlignment="Center"/>
-                <!-- 5.17.1 (user: "loading bar indicating when clean is finished, then update automatically"). In the header
-                     line so the list keeps its room. -->
-                <Border x:Name="CleanProgress" Visibility="Collapsed" Margin="14,0,4,0" Padding="10,4,10,5" CornerRadius="6" Background="#1AA855F7" BorderBrush="#40A855F7" BorderThickness="1" VerticalAlignment="Center">
-                  <StackPanel>
-                    <DockPanel>
-                      <TextBlock x:Name="CleanProgressCount" DockPanel.Dock="Right" Text="" FontSize="11.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-                      <TextBlock x:Name="CleanProgressText" Text="" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                    </DockPanel>
-                    <ProgressBar x:Name="CleanProgressBar" Margin="0,4,0,0" Maximum="100" Foreground="#A855F7"/>
+      <!-- Safe to clean: the page's one list, full height -->
+      <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,12,0">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="16,12,12,8">
+            <CheckBox x:Name="PickAll" DockPanel.Dock="Right" Content="Select all" VerticalAlignment="Center" Margin="12,0,4,0" ToolTip="Tick every category that can be cleaned now (click again to untick all). You still confirm the total before anything is removed."/>
+            <Button x:Name="CleanSelected" DockPanel.Dock="Right" Content="Clean selected" Style="{StaticResource PrimaryButton}" Padding="14,4" ToolTip="Removes the ticked categories after you confirm the total."/>
+            <DockPanel>
+              <TextBlock Text="Safe to clean" DockPanel.Dock="Left" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+              <!-- 5.17.1: progress of a clean, in the header line so the list keeps its room. -->
+              <Border x:Name="CleanProgress" Visibility="Collapsed" Margin="16,0,4,0" Padding="10,4,10,5" CornerRadius="4" Background="{StaticResource Surface2}" BorderBrush="{StaticResource Line}" BorderThickness="1" VerticalAlignment="Center">
+                <StackPanel>
+                  <DockPanel>
+                    <TextBlock x:Name="CleanProgressCount" DockPanel.Dock="Right" Text="" FontSize="12" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                    <TextBlock x:Name="CleanProgressText" Text="" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                  </DockPanel>
+                  <ProgressBar x:Name="CleanProgressBar" Margin="0,4,0,0" Maximum="100"/>
+                </StackPanel>
+              </Border>
+            </DockPanel>
+          </DockPanel>
+          <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource Line}"/>
+          <ListView x:Name="Junk" BorderThickness="0" Background="Transparent" Margin="4,0,4,4" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListView.View><GridView>
+              <GridViewColumn Header="" Width="40">
+                <GridViewColumn.CellTemplate><DataTemplate><CheckBox x:Name="Pick" IsChecked="{Binding Selected, Mode=OneWay}" Tag="{Binding Key}" VerticalAlignment="Center"/>
+                  <DataTemplate.Triggers><DataTrigger Binding="{Binding Locked}" Value="True"><Setter TargetName="Pick" Property="IsEnabled" Value="False"/></DataTrigger></DataTemplate.Triggers>
+                </DataTemplate></GridViewColumn.CellTemplate>
+              </GridViewColumn>
+              <GridViewColumn Header="What" Width="380">
+                <GridViewColumn.CellTemplate><DataTemplate>
+                  <StackPanel Margin="0,4">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding SubTitle}" FontSize="12" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/>
                   </StackPanel>
-                </Border>
-              </DockPanel>
-            </DockPanel>
-            <ListView x:Name="Junk" BorderThickness="0" Background="Transparent" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-              <ListView.View><GridView>
-                <GridViewColumn Header="" Width="40">
-                  <GridViewColumn.CellTemplate><DataTemplate><CheckBox x:Name="Pick" IsChecked="{Binding Selected, Mode=OneWay}" Tag="{Binding Key}" VerticalAlignment="Center"/>
-                    <DataTemplate.Triggers><DataTrigger Binding="{Binding Locked}" Value="True"><Setter TargetName="Pick" Property="IsEnabled" Value="False"/></DataTrigger></DataTemplate.Triggers>
-                  </DataTemplate></GridViewColumn.CellTemplate>
-                </GridViewColumn>
-                <GridViewColumn Header="Our advice" Width="150">
-                  <GridViewColumn.CellTemplate><DataTemplate>
-                    <Border CornerRadius="3" Padding="8,1" Background="{StaticResource Surface2}" HorizontalAlignment="Left">
-                      <TextBlock x:Name="AdviceText" Text="Your call" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Info}"/>
-                    </Border>
-                    <DataTemplate.Triggers><DataTrigger Binding="{Binding Advice}" Value="Clean"><Setter TargetName="AdviceText" Property="Foreground" Value="{StaticResource Success}"/><Setter TargetName="AdviceText" Property="Text" Value="Clean (recommended)"/></DataTrigger></DataTemplate.Triggers>
-                  </DataTemplate></GridViewColumn.CellTemplate>
-                </GridViewColumn>
-                <GridViewColumn Header="What" Width="300">
-                  <GridViewColumn.CellTemplate><DataTemplate>
-                    <StackPanel Margin="0,2">
-                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                      <TextBlock Text="{Binding SubTitle}" FontSize="12" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
-                  </DataTemplate></GridViewColumn.CellTemplate>
-                </GridViewColumn>
-                <GridViewColumn Header="Size" Width="100">
-                  <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" HorizontalAlignment="Right"/></DataTemplate></GridViewColumn.CellTemplate>
-                </GridViewColumn>
-              </GridView></ListView.View>
-            </ListView>
-          </DockPanel>
-        </Border>
+                </DataTemplate></GridViewColumn.CellTemplate>
+              </GridViewColumn>
+              <GridViewColumn Header="Our advice" Width="160">
+                <GridViewColumn.CellTemplate><DataTemplate>
+                  <Border CornerRadius="4" Padding="8,1" Background="{StaticResource Surface2}" HorizontalAlignment="Left">
+                    <TextBlock x:Name="AdviceText" Text="Your call" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Info}"/>
+                  </Border>
+                  <DataTemplate.Triggers><DataTrigger Binding="{Binding Advice}" Value="Clean"><Setter TargetName="AdviceText" Property="Foreground" Value="{StaticResource Success}"/><Setter TargetName="AdviceText" Property="Text" Value="Clean (recommended)"/></DataTrigger></DataTemplate.Triggers>
+                </DataTemplate></GridViewColumn.CellTemplate>
+              </GridViewColumn>
+              <GridViewColumn Header="Size" Width="100">
+                <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" HorizontalAlignment="Right"/></DataTemplate></GridViewColumn.CellTemplate>
+              </GridViewColumn>
+            </GridView></ListView.View>
+          </ListView>
+        </DockPanel>
+      </Border>
 
-        <!-- What's using my disk -->
-        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0">
-          <DockPanel>
-            <DockPanel DockPanel.Dock="Top" Margin="14,10,10,6">
-              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <Button x:Name="UsageExplorer" Content="  Open in File Explorer" Style="{StaticResource GhostButton}" Padding="10,3" Margin="0,0,6,0" ToolTip="Open This PC in File Explorer to look through every drive and folder."/>
-                <Button x:Name="UsageUp" Content=" Up" Style="{StaticResource GhostButton}" Padding="10,3" Margin="0,0,6,0" ToolTip="Go to the folder above."/>
-                <Button x:Name="UsageScan" Content="Scan" Style="{StaticResource GhostButton}" Padding="10,3" Margin="0,0,6,0" ToolTip="Measure every folder below the path on the left (a full drive can take a minute or two)."/>
-                <Button x:Name="UsageOpen" Content="Open location" Style="{StaticResource GhostButton}" Padding="10,3" ToolTip="Show the selected folder or file in File Explorer. YUMRAM never deletes your files; you decide there."/>
-              </StackPanel>
-              <TextBlock Text="What's using my disk" Style="{StaticResource StatLabel}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-              <TextBox x:Name="UsagePath" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="Folder or drive to measure, e.g. C:\ or your user folder."/>
-            </DockPanel>
-            <TextBlock x:Name="UsageStatus" DockPanel.Dock="Top" Text="" Style="{StaticResource Caption}" Margin="14,0,14,4" TextWrapping="Wrap"/>
-            <TabControl x:Name="UsageTabs" Margin="8,0,8,8" Background="Transparent" BorderThickness="0">
-              <TabItem Header="Biggest folders">
-                <ListView x:Name="UsageFolders" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ToolTip="Double-click a folder to look inside it.">
-                  <ListView.View><GridView>
-                    <GridViewColumn Header="Folder" Width="250">
-                      <GridViewColumn.CellTemplate><DataTemplate><DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding FilesText}" FontSize="11.5" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}"/><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/></DockPanel></DataTemplate></GridViewColumn.CellTemplate>
-                    </GridViewColumn>
-                    <GridViewColumn Header="Share" Width="170">
-                      <GridViewColumn.CellTemplate><DataTemplate><Grid Width="150"><ProgressBar Height="8" Maximum="100" Value="{Binding Share, Mode=OneWay}" Foreground="#7DD3FC"/></Grid></DataTemplate></GridViewColumn.CellTemplate>
-                    </GridViewColumn>
-                    <GridViewColumn Header="Size" Width="100">
-                      <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" HorizontalAlignment="Right"/></DataTemplate></GridViewColumn.CellTemplate>
-                    </GridViewColumn>
-                  </GridView></ListView.View>
-                </ListView>
-              </TabItem>
-              <TabItem Header="Biggest files">
-                <ListView x:Name="UsageFiles" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                  <ListView.View><GridView>
-                    <GridViewColumn Header="File" Width="330">
-                      <GridViewColumn.CellTemplate><DataTemplate><StackPanel><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Folder}" FontSize="11.5" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/></StackPanel></DataTemplate></GridViewColumn.CellTemplate>
-                    </GridViewColumn>
-                    <GridViewColumn Header="Changed" Width="95" DisplayMemberBinding="{Binding Modified}"/>
-                    <GridViewColumn Header="Size" Width="95">
-                      <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" HorizontalAlignment="Right"/></DataTemplate></GridViewColumn.CellTemplate>
-                    </GridViewColumn>
-                  </GridView></ListView.View>
-                </ListView>
-              </TabItem>
-              <!-- 5.24.0: TreeSize-style breakdown - what kinds of files fill the folder above. -->
-              <TabItem Header="File types">
-                <ListView x:Name="UsageTypes" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ToolTip="Every file in the folder above, grouped by kind (from its file extension).">
-                  <ListView.View><GridView>
-                    <GridViewColumn Header="Kind" Width="230">
-                      <GridViewColumn.CellTemplate><DataTemplate><DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding FilesText}" FontSize="11.5" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}"/><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/></DockPanel></DataTemplate></GridViewColumn.CellTemplate>
-                    </GridViewColumn>
-                    <GridViewColumn Header="Share" Width="190">
-                      <GridViewColumn.CellTemplate><DataTemplate><DockPanel Width="170"><TextBlock DockPanel.Dock="Right" Text="{Binding ShareText}" FontSize="11.5" Margin="6,0,0,0" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"/><ProgressBar Height="8" Maximum="100" Value="{Binding Share, Mode=OneWay}" Foreground="#C4B5FD"/></DockPanel></DataTemplate></GridViewColumn.CellTemplate>
-                    </GridViewColumn>
-                    <GridViewColumn Header="Size" Width="100">
-                      <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" HorizontalAlignment="Right"/></DataTemplate></GridViewColumn.CellTemplate>
-                    </GridViewColumn>
-                  </GridView></ListView.View>
-                </ListView>
-              </TabItem>
-              <!-- 5.21.0: duplicate files (true copies: same size, same SHA-256). One copy of each is always kept. -->
-              <TabItem Header="Duplicates">
-                <DockPanel>
-                  <DockPanel DockPanel.Dock="Top" Margin="2,6,2,6">
-                    <Button x:Name="DupRemove" DockPanel.Dock="Right" Content="Move ticked copies to Recycle Bin" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0" IsEnabled="False" ToolTip="The ticked copies go to the Recycle Bin (you can restore them). One copy of every file is always kept."/>
-                    <Button x:Name="DupScan" DockPanel.Dock="Right" Content="Find duplicates" Style="{StaticResource GhostButton}" ToolTip="Looks for files that are exactly the same (same size and same SHA-256) in the folder above. Files under 1 MB, Windows and program folders are skipped."/>
-                    <TextBlock x:Name="DupStatus" Text="Finds exact copies of files (1 MB and bigger) in the folder above - photos, videos, downloads saved twice." Style="{StaticResource Caption}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                  </DockPanel>
-                  <ListView x:Name="DupList" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                    <ListView.View><GridView>
-                      <GridViewColumn Header="" Width="36">
-                        <GridViewColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Selected, Mode=OneWay}" Tag="{Binding Key}" VerticalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>
-                      </GridViewColumn>
-                      <GridViewColumn Header="File" Width="300">
-                        <GridViewColumn.CellTemplate><DataTemplate><StackPanel><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Folder}" FontSize="11.5" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/></StackPanel></DataTemplate></GridViewColumn.CellTemplate>
-                      </GridViewColumn>
-                      <GridViewColumn Header="" Width="90" DisplayMemberBinding="{Binding Note}"/>
-                      <GridViewColumn Header="Changed" Width="90" DisplayMemberBinding="{Binding Modified}"/>
-                      <GridViewColumn Header="Size" Width="110">
-                        <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" HorizontalAlignment="Right"/></DataTemplate></GridViewColumn.CellTemplate>
-                      </GridViewColumn>
-                    </GridView></ListView.View>
-                  </ListView>
-                </DockPanel>
-              </TabItem>
-              <!-- 5.22.1 (Czkawka-style): broken shortcuts (ticked) and empty folders (not ticked - programs may expect them). -->
-              <TabItem Header="Tidy up">
-                <DockPanel>
-                  <DockPanel DockPanel.Dock="Top" Margin="2,6,2,6">
-                    <Button x:Name="TidyRemove" DockPanel.Dock="Right" Content="Move ticked to Recycle Bin" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0" IsEnabled="False" ToolTip="The ticked shortcuts and folders go to the Recycle Bin (you can restore them)."/>
-                    <Button x:Name="TidyScan" DockPanel.Dock="Right" Content="Find" Style="{StaticResource GhostButton}" ToolTip="Broken shortcuts on the Desktop and in the Start menu, and empty folders in the folder above (program and app-data folders are skipped)."/>
-                    <TextBlock x:Name="TidyStatus" Text="Finds shortcuts whose program is gone (Desktop, Start menu) and empty folders in the folder above." Style="{StaticResource Caption}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                  </DockPanel>
-                  <ListView x:Name="TidyList" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                    <ListView.View><GridView>
-                      <GridViewColumn Header="" Width="36">
-                        <GridViewColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Selected, Mode=OneWay}" Tag="{Binding Path}" VerticalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>
-                      </GridViewColumn>
-                      <GridViewColumn Header="What" Width="120" DisplayMemberBinding="{Binding Kind}"/>
-                      <GridViewColumn Header="Name" Width="420">
-                        <GridViewColumn.CellTemplate><DataTemplate><StackPanel><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Detail}" FontSize="11.5" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/></StackPanel></DataTemplate></GridViewColumn.CellTemplate>
-                      </GridViewColumn>
-                      <GridViewColumn Header="Changed" Width="90" DisplayMemberBinding="{Binding Modified}"/>
-                    </GridView></ListView.View>
-                  </ListView>
-                </DockPanel>
-              </TabItem>
-            </TabControl>
-          </DockPanel>
-        </Border>
-      </Grid>
-
-      <!-- Details -->
-      <Border Grid.Column="1" Style="{StaticResource Card}">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-          <StackPanel>
-            <TextBlock Text="What is it?" Style="{StaticResource StatLabel}"/>
-            <TextBlock x:Name="ExplainTitle" Text="Click a category" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-            <TextBlock x:Name="ExplainSub" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
-            <TextBlock x:Name="ExplainWhy" Text="Pick a category to see what it is, what removing it changes and our advice. Tick the ones you want and press Clean selected." Style="{StaticResource Answer}" Margin="0,10,0,0"/>
-            <StackPanel x:Name="ExplainBody" Visibility="Collapsed">
-              <TextBlock Text="What happens if I clean it?" Style="{StaticResource Question}"/>
-              <TextBlock x:Name="ExplainEffect" Style="{StaticResource Answer}"/>
-              <TextBlock Text="Can I undo it?" Style="{StaticResource Question}"/>
-              <TextBlock x:Name="ExplainUndo" Style="{StaticResource Answer}"/>
-              <Button x:Name="OpenFolder" Content="Open folder - look before cleaning" Style="{StaticResource GhostButton}" Padding="10,3" Margin="0,12,0,0" HorizontalAlignment="Left" ToolTip="Opens this category's folder in File Explorer so you can see exactly what is there. Nothing is deleted until you press Clean selected."/>
-            </StackPanel>
-            <TextBlock Text="Last clean" Style="{StaticResource Question}" Margin="0,22,0,2"/>
-            <TextBlock x:Name="LastResult" Text="Nothing cleaned yet." Style="{StaticResource Answer}"/>
+      <!-- Details: what it is, what happens, can I undo it; then the last clean -->
+      <Border Grid.Column="1" Style="{StaticResource Card}" Padding="16">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Bottom">
+            <Border Height="1" Background="{StaticResource Line}" Margin="0,12,0,12"/>
+            <TextBlock Text="Last clean" Style="{StaticResource StatLabel}"/>
+            <TextBlock x:Name="LastResult" Text="Nothing cleaned yet." Style="{StaticResource Answer}" MaxHeight="120" TextTrimming="CharacterEllipsis"/>
             <Button x:Name="SeeDeleted" Content="See what was deleted" Style="{StaticResource GhostButton}" Padding="10,3" Margin="0,8,0,0" HorizontalAlignment="Left" ToolTip="Opens the exact list of files the last clean removed (category, file, size)."/>
           </StackPanel>
-        </ScrollViewer>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+              <TextBlock Text="What is it?" Style="{StaticResource StatLabel}"/>
+              <TextBlock x:Name="ExplainTitle" Text="Click a category" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+              <TextBlock x:Name="ExplainSub" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+              <TextBlock x:Name="ExplainWhy" Text="Pick a category to see what it is, what removing it changes and our advice. Tick the ones you want and press Clean selected." Style="{StaticResource Answer}" Margin="0,10,0,0"/>
+              <StackPanel x:Name="ExplainBody" Visibility="Collapsed">
+                <TextBlock Text="What happens if I clean it?" Style="{StaticResource Question}"/>
+                <TextBlock x:Name="ExplainEffect" Style="{StaticResource Answer}"/>
+                <TextBlock Text="Can I undo it?" Style="{StaticResource Question}"/>
+                <TextBlock x:Name="ExplainUndo" Style="{StaticResource Answer}"/>
+                <Button x:Name="OpenFolder" Content="&#xE838;  Look in the folder first" Style="{StaticResource GhostButton}" Padding="10,3" Margin="0,12,0,0" HorizontalAlignment="Left" ToolTip="Opens this category's folder in File Explorer so you can see exactly what is there. Nothing is deleted until you press Clean selected."/>
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
       </Border>
     </Grid>
 
     <!-- Footer -->
-    <DockPanel Grid.Row="3" Margin="0,12,0,0">
-      <Button x:Name="Close" DockPanel.Dock="Right" Content="Done" Style="{StaticResource PrimaryButton}" MinWidth="90"/>
+    <DockPanel Grid.Row="4" Margin="0,12,0,0">
+      <Button x:Name="Close" DockPanel.Dock="Right" Content="Done" Style="{StaticResource GhostButton}" MinWidth="90"/>
       <TextBlock x:Name="Details" Text="" Style="{StaticResource Caption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,0,16,0"/>
     </DockPanel>
   </Grid>

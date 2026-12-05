@@ -382,86 +382,87 @@
             <StackPanel>
               <StackPanel Visibility="Collapsed"><TextBlock x:Name="Memory" Text="--%"/><TextBlock x:Name="CPU" Text="--%"/></StackPanel>
 
-              <!-- Free RAM + automatic care -->
-              <Border Style="{StaticResource Card}" Margin="0,0,0,12" Padding="14,12">
+              <!-- 5.27.4 (user: "the right column is not really organised"): three cards, each one job, title + control rows
+                   like Windows Settings. 1 Free up RAM (action, result, what it freed) 2 Automatic care (on/off, goal, mode, game)
+                   3 CPU care. Game protection options stay in the expander below. -->
+              <Border Style="{StaticResource Card}" Margin="0,0,0,12" Padding="16,14">
                 <StackPanel>
-                  <TextBlock Text="Free up RAM" Style="{StaticResource StatLabel}" Margin="0,0,0,8"/>
-                  <Button x:Name="FreeRam" Content="Free RAM now" Style="{StaticResource PrimaryButton}" MinHeight="38"
-                          ToolTip="Takes back memory that idle programs are not using. Protected programs, the window you are using and games are never touched."/>
-                  <Button x:Name="DeepReclaim" Content="Deep reclaim" Margin="0,8,0,0"
-                          ToolTip="Free RAM now, plus emptying Windows' memory cache (needs administrator). Programs may feel slower for a few seconds. Skipped while a game runs."/>
-                  <TextBlock x:Name="ReclaimStatus" Text="Results are measured after Windows settles (about 2 s)." Style="{StaticResource Caption}" Margin="2,6,0,0" MaxHeight="52" TextTrimming="CharacterEllipsis" TextWrapping="Wrap"/>
-                  <Separator Margin="0,12,0,10" Opacity="0.4"/>
-                  <DockPanel>
-                    <Border DockPanel.Dock="Right" Style="{StaticResource Pill}">
-                      <TextBlock x:Name="QuickMonitorStatus" Text="Paused" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Warning}"/>
-                    </Border>
-                    <TextBlock Text="Automatic care" Style="{StaticResource StatLabel}" VerticalAlignment="Center" ToolTip="On: YUMRAM keeps free RAM above your goal by itself."/>
-                  </DockPanel>
-                  <Button x:Name="Monitor" Content=" Start Monitoring" Margin="0,6,0,0" FontWeight="SemiBold"
-                          ToolTip="On: YUMRAM keeps free RAM above your goal automatically. Off: nothing happens automatically."/>
-                  <TextBlock x:Name="QuickMonitorTelemetry" Text="" Style="{StaticResource Caption}" Margin="2,4,0,0" Visibility="Collapsed"/>
-                  <DockPanel Margin="0,10,0,0">
-                    <TextBlock x:Name="Game" DockPanel.Dock="Right" Text="None" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="190"/>
-                    <TextBlock Text="Game running" Style="{StaticResource StatLabel}" VerticalAlignment="Center" ToolTip="The game YUMRAM detected. It is protected while it runs."/>
-                  </DockPanel>
-                </StackPanel>
-              </Border>
-
-              <!-- 5.6: RAM freed by YUMRAM (measured Available gain, not trimmed working set) -->
-              <Border Style="{StaticResource Card}" Margin="0,0,0,12" Padding="14,12"
-                      ToolTip="RAM YUMRAM actually gave back, measured after Windows settles. Memory that Windows immediately took back is not counted.">
-                <StackPanel>
-                  <TextBlock Text="RAM freed by YUMRAM" Style="{StaticResource StatLabel}" Margin="0,0,0,8"/>
-                  <UniformGrid Columns="2">
+                  <TextBlock Text="Free up RAM" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Button x:Name="FreeRam" Content="Free RAM now" Style="{StaticResource PrimaryButton}" MinHeight="36" Margin="0,0,8,0"
+                            ToolTip="Takes back memory that idle programs are not using. Protected programs, the window you are using and games are never touched."/>
+                    <Button x:Name="DeepReclaim" Grid.Column="1" Content="Deep" MinHeight="36" Padding="14,4"
+                            ToolTip="Deep reclaim: Free RAM now, plus emptying Windows' memory cache (needs administrator). Programs may feel slower for a few seconds. Skipped while a game runs."/>
+                  </Grid>
+                  <TextBlock x:Name="ReclaimStatus" Text="Results are measured after Windows settles (about 2 s)." Style="{StaticResource Caption}" Margin="0,8,0,0" MaxHeight="48" TextTrimming="CharacterEllipsis" TextWrapping="Wrap"/>
+                  <Border Height="1" Background="{StaticResource Line}" Margin="0,12,0,10"/>
+                  <!-- 5.6: RAM freed by YUMRAM (measured Available gain, not trimmed working set) -->
+                  <UniformGrid Columns="2" ToolTip="RAM YUMRAM actually gave back, measured after Windows settles. Memory that Windows immediately took back is not counted.">
                     <StackPanel Margin="0,0,8,0">
-                      <TextBlock x:Name="FreedToday" Text="0.0 GB" Style="{StaticResource StatValue}" Foreground="{StaticResource SeriesAvailable}"/>
+                      <TextBlock x:Name="FreedToday" Text="0.0 GB" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
                       <TextBlock x:Name="FreedTodayRuns" Text="today" Style="{StaticResource Caption}"/>
                     </StackPanel>
                     <StackPanel>
-                      <TextBlock x:Name="FreedTotal" Text="0.0 GB" Style="{StaticResource StatValue}"/>
+                      <TextBlock x:Name="FreedTotal" Text="0.0 GB" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
                       <TextBlock x:Name="FreedTotalRuns" Text="all time" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
                     </StackPanel>
                   </UniformGrid>
                 </StackPanel>
               </Border>
 
+              <Border Style="{StaticResource Card}" Margin="0,0,0,12" Padding="16,14">
+                <StackPanel>
+                  <DockPanel>
+                    <Button x:Name="Monitor" DockPanel.Dock="Right" Content=" Turn on" Padding="10,4" VerticalAlignment="Center"
+                            ToolTip="On: YUMRAM keeps free RAM above your goal automatically. Off: nothing happens automatically."/>
+                    <TextBlock Text="Automatic care" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" ToolTip="On: YUMRAM keeps free RAM above your goal by itself."/>
+                  </DockPanel>
+                  <TextBlock x:Name="QuickMonitorStatus" Text="Off: nothing happens automatically" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Warning}" Margin="0,2,0,0"/>
+                  <TextBlock x:Name="QuickMonitorTelemetry" Text="" Style="{StaticResource Caption}" Margin="0,4,0,0" Visibility="Collapsed"/>
+                  <Border Height="1" Background="{StaticResource Line}" Margin="0,12,0,10"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="64"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Text="Memory goal"/>
+                      <TextBlock Text="GB to keep free" Style="{StaticResource Caption}"/>
+                    </StackPanel>
+                    <TextBox x:Name="TargetBox" Grid.Column="1" Margin="0,0,8,0" VerticalAlignment="Center" AutomationProperties.Name="Memory goal in gigabytes"/>
+                    <Button x:Name="Apply" Grid.Column="2" Content="Apply" MinWidth="64" VerticalAlignment="Center"/>
+                  </Grid>
+                  <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <TextBlock Text="Mode" VerticalAlignment="Center" Margin="0,0,16,0"/>
+                    <ComboBox x:Name="ModeBox" Grid.Column="1" AutomationProperties.Name="Mode">
+                      <ComboBoxItem Content="Safe — minimal intervention" Tag="Safe"/>
+                      <ComboBoxItem Content="Balanced — recommended" Tag="Balanced"/>
+                      <ComboBoxItem Content="Aggressive — maximum reclaim" Tag="Aggressive"/>
+                    </ComboBox>
+                  </Grid>
+                  <TextBlock x:Name="ModeHelp" Text="Balanced: recommended." Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                  <Border Height="1" Background="{StaticResource Line}" Margin="0,12,0,10"/>
+                  <DockPanel>
+                    <TextBlock x:Name="Game" DockPanel.Dock="Right" Text="None" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="170"/>
+                    <TextBlock Text="Game running" VerticalAlignment="Center" ToolTip="The game YUMRAM detected. It is protected while it runs."/>
+                  </DockPanel>
+                </StackPanel>
+              </Border>
+
               <!-- 5.8/5.11: CPU care -->
-              <Border Style="{StaticResource Card}" Margin="0,0,0,12" Padding="14,12"
+              <Border Style="{StaticResource Card}" Margin="0,0,0,12" Padding="16,14"
                       ToolTip="When the PC is busy and a background program hogs the CPU, YUMRAM briefly lowers that program's priority so the app you are using stays smooth. It is put back as soon as it calms down. The app you are using and your game are never touched.">
                 <StackPanel>
                   <DockPanel Margin="0,0,0,6">
                     <CheckBox x:Name="CpuBalanceToggle" DockPanel.Dock="Right" Content="On" VerticalAlignment="Center" AutomationProperties.Name="CPU balance"/>
                     <Border x:Name="CpuBalancePill" DockPanel.Dock="Right" Style="{StaticResource Pill}" Margin="0,0,8,0" Visibility="Collapsed">
-                      <TextBlock Text="Active" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Warning}"/>
+                      <TextBlock Text="Active" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Warning}"/>
                     </Border>
-                    <TextBlock x:Name="CpuCareTitle" Text="CPU care" Style="{StaticResource StatLabel}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="CpuCareTitle" Text="CPU care" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                   </DockPanel>
                   <TextBlock x:Name="CpuBalanceText" Text="Starting…" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
                   <TextBlock x:Name="CpuBalanceCount" Text="" Style="{StaticResource Caption}" Foreground="{StaticResource TextFaint}" Margin="0,4,0,0"/>
                 </StackPanel>
               </Border>
-
-              <!-- Memory goal -->
-              <Border Style="{StaticResource Card}" Margin="0,0,0,12">
-                <StackPanel>
-                  <TextBlock Text="Memory goal" Style="{StaticResource SectionTitle}"/>
-                  <TextBlock Text="Keep at least this much RAM free (GB)" Style="{StaticResource Caption}" Margin="0,0,0,6"/>
-                  <Grid>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <TextBox x:Name="TargetBox" Margin="0,0,8,0" AutomationProperties.Name="Memory goal in gigabytes"/>
-                    <Button x:Name="Apply" Grid.Column="1" Content="Apply" MinWidth="72"/>
-                  </Grid>
-                  <TextBlock Text="Mode" Style="{StaticResource Caption}" Margin="0,12,0,6"/>
-                  <ComboBox x:Name="ModeBox" AutomationProperties.Name="Mode">
-                    <ComboBoxItem Content="Safe — minimal intervention" Tag="Safe"/>
-                    <ComboBoxItem Content="Balanced — recommended" Tag="Balanced"/>
-                    <ComboBoxItem Content="Aggressive — maximum reclaim" Tag="Aggressive"/>
-                  </ComboBox>
-                  <TextBlock x:Name="ModeHelp" Text="Balanced: recommended." Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"/>
-                </StackPanel>
-              </Border>
-
               <!-- Game protection -->
               <Expander Header="Game protection" IsExpanded="False" Margin="0,0,0,12">
                 <StackPanel>

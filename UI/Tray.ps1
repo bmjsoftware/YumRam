@@ -43,7 +43,7 @@ function New-YumTrayIconHandle {
         $g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
         $g.TextRenderingHint=[System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
         $g.Clear([System.Drawing.Color]::Transparent)
-        $bg=switch($Level){'High'{[System.Drawing.Color]::FromArgb(248,113,113)}'Elevated'{[System.Drawing.Color]::FromArgb(251,191,36)}default{[System.Drawing.Color]::FromArgb(168,85,247)}}
+        $bg=switch($Level){'High'{[System.Drawing.Color]::FromArgb(248,113,113)}'Elevated'{[System.Drawing.Color]::FromArgb(251,191,36)}default{ $ah=(Convert-YumThemeHex '#A855F7').TrimStart('#'); if($ah.Length -eq 8){$ah=$ah.Substring(2)}; [System.Drawing.Color]::FromArgb([Convert]::ToInt32($ah.Substring(0,2),16),[Convert]::ToInt32($ah.Substring(2,2),16),[Convert]::ToInt32($ah.Substring(4,2),16)) }}   # 5.27.4: the theme's accent
         $fg=if($Level -eq 'Elevated'){[System.Drawing.Color]::FromArgb(17,10,23)}else{[System.Drawing.Color]::White}
         $r=[math]::Max(3,[int]($size/4))
         $path=New-Object System.Drawing.Drawing2D.GraphicsPath

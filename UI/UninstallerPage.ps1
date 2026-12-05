@@ -188,6 +188,15 @@ function Start-YumUninstallFlow {
         if($ans -eq [System.Windows.MessageBoxResult]::OK){ Start-YumLeftoverSearch -State $State -Program $p }
         return
     }
+    # 5.27.4: a game managed by a launcher (Steam, Battle.net, Epic…). The launcher's uninstall is best, but when the
+    # launcher says the game is not installed (or nothing happens), YUMRAM can remove it itself.
+    $launcher=''; try{ $launcher=Get-YumProgramLauncher -Program $p }catch{}
+    if($launcher){
+        $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("""$($p.Name)"" is managed by $launcher.`n`nYes:  open $launcher to uninstall it (best when $launcher still knows the game).`n`nNo:  $launcher says it is not installed, or its uninstall does nothing. YUMRAM removes it itself: its folder, its entry in the installed-programs list and its leftovers. You see the list before anything is removed; files go to the Recycle Bin and registry keys are backed up.`n`nCancel:  do nothing."),'YUMRAM - Uninstall',[System.Windows.MessageBoxButton]::YesNoCancel,[System.Windows.MessageBoxImage]::Question)
+        if($ans -eq [System.Windows.MessageBoxResult]::No){ Start-YumForcedRemoval -State $State -Program $p; return }
+        if($ans -ne [System.Windows.MessageBoxResult]::Yes){ return }
+        $State.RestoreNote=''; Start-YumUninstallRun -State $State -Program $p; return
+    }
     $msg=if([string]$p.Kind -eq 'Store'){ "Remove the Store app ""$($p.Name)""?`n`nYou can get it back from the Microsoft Store." }else{ "Uninstall ""$($p.Name)""?`n`nIts own uninstaller opens now - follow its steps (Windows may ask for permission). When it is done, YUMRAM looks for what it left behind and shows it before removing anything." }
     if([string]$p.Advice -eq 'Careful'){ $msg+="`n`nCareful: $($p.Why)" }
     $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,$msg,'YUMRAM - Uninstall',[System.Windows.MessageBoxButton]::OKCancel,$(if([string]$p.Advice -eq 'Careful'){[System.Windows.MessageBoxImage]::Warning}else{[System.Windows.MessageBoxImage]::Question}))
@@ -270,14 +279,35 @@ function Stop-YumUninstallWait {
     $State.Current=$null
     Set-YumUninstallBusy -State $State -Busy $false -Text $(if($p){ '{0}: stopped waiting. If it is still installed, nothing else was changed.' -f $p.Name }else{''})
     $State.Ui.PanelLabel.Text='What is it?'
+    # 5.27.4 (user: "any way YUMRAM can override and delete the thing it's supposed to?"): its uninstaller (or launcher)
+    # did not remove it - offer to remove it with YUMRAM instead.
+    $still=$false; try{ $still=($null -ne $p -and [string]$p.Kind -ne 'Store' -and (Test-YumProgramStillInstalled -Program $p)) }catch{}
+    if($still){
+        $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("""$($p.Name)"" is still installed.`n`nIf its uninstaller (or $(if(($l=Get-YumProgramLauncher -Program $p)){$l}else{'launcher'})) did not work, YUMRAM can remove it itself: its folder, its entry in the installed-programs list and its leftovers. You see the list before anything is removed; files go to the Recycle Bin and registry keys are backed up.`n`nRemove it with YUMRAM?"),'YUMRAM - Remove it anyway?',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question)
+        if($ans -eq [System.Windows.MessageBoxResult]::Yes){ Start-YumForcedRemoval -State $State -Program $p; return }
+    }
     Start-YumUninstallLoad -State $State
+}
+
+function Start-YumForcedRemoval {
+    # Removes a program without its uninstaller: the leftover search with its install folder and list entry ticked.
+    param([hashtable]$State,$Program)
+    $low=([string]$Program.InstallLocation).TrimEnd('\').ToLowerInvariant()
+    if($low.Length -gt 3){
+        $open=@(Get-Process -ErrorAction SilentlyContinue | Where-Object { try{ ([string]$_.Path).ToLowerInvariant().StartsWith($low+'\') }catch{ $false } })
+        if($open.Count){ [void][System.Windows.MessageBox]::Show($script:Yum.Window,("Close ""$($Program.Name)"" first - it is running ($((@($open | ForEach-Object { $_.ProcessName } | Select-Object -Unique) -join ', ')))."),'YUMRAM - Remove program',[System.Windows.MessageBoxButton]::OK,[System.Windows.MessageBoxImage]::Information); return }
+    }
+    $c=$Program.PSObject.Copy(); $c | Add-Member -NotePropertyName Forced -NotePropertyValue $true -Force
+    Write-YumLog ('Uninstall: removing {0} with YUMRAM (forced; its uninstaller did not remove it).' -f $Program.Name)
+    Start-YumLeftoverSearch -State $State -Program $c
 }
 
 function Start-YumLeftoverSearch {
     param([hashtable]$State,$Program)
     $ui=$State.Ui
-    Set-YumUninstallBusy -State $State -Busy $true -Text ('{0} was uninstalled. Looking for what it left behind…' -f $Program.Name)
-    $ui.PanelLabel.Text='Uninstalled'; $ui.ExplainTitle.Text=[string]$Program.Name; $ui.ExplainSub.Text='uninstalled'
+    $forced=($Program.PSObject.Properties['Forced'] -and [bool]$Program.Forced)
+    Set-YumUninstallBusy -State $State -Busy $true -Text $(if($forced){'Finding everything that belongs to {0}…' -f $Program.Name}else{'{0} was uninstalled. Looking for what it left behind…' -f $Program.Name})
+    $ui.PanelLabel.Text='Uninstalled'; $ui.ExplainTitle.Text=[string]$Program.Name; $ui.ExplainSub.Text=$(if($forced){'removing with YUMRAM'}else{'uninstalled'})
     $ui.ExplainAdvice.Text='Looking for folders, shortcuts and registry entries it left behind…'; $ui.ExplainBody.Visibility='Collapsed'
     $ps=[powershell]::Create()
     [void]$ps.AddScript({ param([string]$Root,$P) . (Join-Path $Root 'Core\Uninstaller.ps1'); @(Find-YumProgramLeftovers -Program $P) }).AddArgument([string]$script:Yum.Root).AddArgument($Program)

@@ -40,6 +40,12 @@ try{
     Assert-That ([bool]$done[0].Removed -and $done[0].Result -match 'already gone') ("Report: {0}" -f $done[0].Result)
 
     Assert-That (-not (Test-YumUninstallHelperRunning) -or $true) 'Helper check runs'
+    # Games managed by a launcher get "remove with YUMRAM" (Call of Duty: Steam said it was not installed).
+    Assert-That ((Get-YumProgramLauncher -Program ([pscustomobject]@{UninstallString='"C:\Program Files (x86)\Steam\steam.exe" steam://uninstall/1938090';KeyName='Steam App 1938090'})) -eq 'Steam') 'Steam game detected'
+    Assert-That ((Get-YumProgramLauncher -Program ([pscustomobject]@{UninstallString='"C:\ProgramData\Battle.net\Agent\Blizzard Uninstaller.exe" --lang=enUS --uid=odin';KeyName='Call of Duty'})) -eq 'Battle.net') 'Battle.net game detected'
+    Assert-That ((Get-YumProgramLauncher -Program ([pscustomobject]@{UninstallString='"C:\Program Files\7-Zip\Uninstall.exe"';KeyName='7-Zip'})) -eq '') 'Normal program is not a launcher game'
+    $ui=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\UninstallerPage.ps1'))
+    Assert-That ($ui -match 'function Start-YumForcedRemoval' -and $ui -match 'Remove it anyway\?' -and $ui -match 'is managed by \$launcher') 'Forced removal is offered for launcher games and after "Stop waiting"'
 
     # Disk cleanup: an empty folder made just now is kept; an empty folder older than the cutoff goes.
     . (Join-Path $repoRoot 'Core\DiskCleanup.ps1'); Initialize-YumDiskWalkType

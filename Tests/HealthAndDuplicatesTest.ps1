@@ -60,6 +60,6 @@ try{
     $sh2=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Shell.ps1'))
     Assert-That ($sh2 -match "'Health'\{Show-YumHealth\}" -and $sh2 -match "YumPersistentPages=@\('Health'") 'Health page reachable and kept alive.'
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\MainWindow.xaml')) -match 'x:Name="Health"') 'Sidebar button exists.'
-    $dx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml')); foreach($n in 'DupScan','DupRemove','DupStatus','DupList'){ Assert-That ($dx -match ('x:Name="{0}"' -f $n)) "Disk cleanup has $n" }
+    $dx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml')); foreach($n in 'DupScan','UsageTabs','TidyScan'){ Assert-That ($dx -notmatch ('x:Name="{0}"' -f $n)) "5.27.4: the file finder ($n) left Disk cleanup; File Explorer does that job" }
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host ("HealthAndDuplicatesTest passed. Offline health check: score {0} ({1}), {2} items in {3} ms; duplicates found and one copy kept." -f $r.Score,$r.Label,@($r.Items).Count,$ms)
