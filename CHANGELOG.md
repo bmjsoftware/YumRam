@@ -1,5 +1,25 @@
 # Changelog
 
+# YUMRAM 5.27.4 — Themes everywhere, remove stuck launcher games, free AI lookups
+
+- **Themes everywhere** (user: "overlay … icon and like purple outline of program … missed with themes"; "icon still
+  showing purple in task bar after clicking forest"): the DWM caption and border colour, the window, taskbar and
+  tray icons (hue-shifted to the theme accent, cached as `icon-<ACCENT>.ico`) and the mini bar follow the theme.
+- **Forced removal of launcher games** (user: "call of duty … opens steam but steam shows it's not installed"):
+  Steam, Epic, Battle.net, Ubisoft Connect, EA app, GOG Galaxy and Riot Client entries are recognised. YUMRAM offers
+  to open the launcher or remove the game itself; Steam games are found through every library's appmanifest or,
+  without one, the matching `steamapps\common` folder. The entry is backed up before it is removed.
+- **Free AI lookups** (user: "use an AI instead of Wikipedia … needs to be free … otherwise Google AI Mode"):
+  *Look it up* asks Pollinations' keyless free tier (one answer per 45 s, labelled as possibly wrong, cached 30 days)
+  and falls back to Wikipedia. *Ask Google AI* opens Google AI Mode in the browser.
+- **Disk cleanup** (user: "remove the bottom file finder, make it professional"): one full-height list and a
+  details pane, an administrator info bar, and *Open in File Explorer* in the header. The Usage, Duplicates and
+  Tidy tabs are gone; the Disk space page covers that.
+- **Overview**: the right column is regrouped into Free up RAM, Automatic care (one *Turn on / Turn off* button,
+  memory goal and mode) and CPU care.
+- **Loading bar** (user: "move top loading bar under small boxes"): it sits under the page's summary cards.
+- GitHub: PR #6 (chunked RAM stability test) and PR #8 (roadmap docs) were merged, and the threat-db workflow's
+  checkout is pinned to a commit SHA.
 # YUMRAM 5.27.3 — Disk space explorer, leftovers of removed programs, every drive
 
 - **Disk space** (user: "a better way to view files, like Windows Explorer"; "investigate TreeSize"): a new page that
