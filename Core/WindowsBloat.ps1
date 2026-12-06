@@ -172,7 +172,70 @@ $script:YumBloatTweaks=@(
         @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='ShowRecommendationsEnabled';Value=0})}
     @{Id='ChromeBackground';Name='Chrome running after you close it';Scope='Machine';Suggest='Your call';When='Next time Chrome starts';Why='Chrome stops staying in memory after its last window closes. Chrome will then say "managed by your organization" - that is this policy (needs administrator).';Values=@(
         @{Path='SOFTWARE\Policies\Google\Chrome';Name='BackgroundModeEnabled';Value=0})}
+    # 5.27.8 (research: Raphire/Win11Debloat 2026, Microsoft's WindowsAI / Edge / Chrome / Brave policy lists): AI features
+    # and ads Windows and the browsers added in 2025-2026. Needs = shown only when that program is installed.
+    @{Id='ClickToDo';Name='Click to Do (AI actions on screen content)';Scope='User';Suggest='Your call';When='After you sign out and back in';Why='Turns off Click to Do, the Copilot+ PC tool that reads what is on your screen to suggest AI actions (Win+click). Harmless on other PCs.';Values=@(
+        @{Path='Software\Policies\Microsoft\Windows\WindowsAI';Name='DisableClickToDo';Value=1})}
+    @{Id='NotepadAI';Name='AI in Notepad (Copilot rewrite and summarize)';Scope='Machine';Suggest='Your call';When='Next time Notepad starts';Why='Removes Copilot, Rewrite and Summarize from Notepad - plain Notepad stays. A Notepad policy (needs administrator).';Values=@(
+        @{Path='SOFTWARE\Policies\WindowsNotepad';Name='DisableAIFeatures';Value=1})}
+    @{Id='PaintAI';Name='AI in Paint (Cocreator, Image Creator, generative fill and erase)';Scope='Machine';Suggest='Your call';When='Next time Paint starts';Why='Turns off Paint''s AI tools (they need a Microsoft account and send your picture and prompt online). Drawing, layers and the rest of Paint stay. Paint policies (needs administrator).';Values=@(
+        @{Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint';Name='DisableCocreator';Value=1}
+        @{Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint';Name='DisableImageCreator';Value=1}
+        @{Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint';Name='DisableGenerativeFill';Value=1}
+        @{Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint';Name='DisableGenerativeErase';Value=1}
+        @{Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint';Name='DisableRemoveBackground';Value=1})}
+    @{Id='Settings365Ads';Name='Microsoft 365 and account ads on Settings Home';Scope='Machine';Suggest='Recommended';When='Next time you open Settings';Why='Stops the Microsoft 365, OneDrive storage and Game Pass promotions on the Settings home page (a Windows policy, needs administrator).';Values=@(
+        @{Path='SOFTWARE\Policies\Microsoft\Windows\CloudContent';Name='DisableConsumerAccountStateContent';Value=1})}
+    @{Id='PhoneLinkStart';Name='Phone Link panel in Start';Scope='User';Suggest='Your call';When='Next time you open Start';Why='Removes the "your phone" side panel from the Start menu. Phone Link itself still works.';Values=@(
+        @{Path='Software\Microsoft\Windows\CurrentVersion\Start\Companions\Microsoft.YourPhone_8wekyb3d8bbwe';Name='IsEnabled';Value=0})}
+    @{Id='DeliveryOptimization';Name='Uploading Windows updates to other PCs';Scope='Machine';Suggest='Your call';When='From now on';Why='Windows can share downloaded updates with other PCs, which uses your upload bandwidth (noticeable in online games). With this, updates come only from Microsoft. A Windows policy (needs administrator).';Values=@(
+        @{Path='SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization';Name='DODownloadMode';Value=0})}
+    @{Id='EdgeAI';Name='Copilot and AI features in Edge';Scope='Machine';Suggest='Your call';When='Next time Edge starts';Why='Copilot can no longer read the page you are on, and the Copilot icon, AI history search, "help me write" and the on-device AI model download are turned off. Edge policies (needs administrator).';Values=@(
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='CopilotPageContext';Value=0}
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='CopilotCDPPageContext';Value=0}
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='Microsoft365CopilotChatIconEnabled';Value=0}
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='EdgeHistoryAISearchEnabled';Value=0}
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='ComposeInlineEnabled';Value=0}
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='NewTabPageBingChatEnabled';Value=0}
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='GenAILocalFoundationalModelSettings';Value=1})}
+    @{Id='EdgeAds';Name='Ads, news feed and nags in Edge';Scope='Machine';Suggest='Recommended';When='Next time Edge starts';Why='Removes the MSN news feed on new tabs, Microsoft Rewards, first-run and "make Edge your default" prompts, feedback pop-ups and promoted extras. Edge policies (needs administrator).';Values=@(
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='NewTabPageContentEnabled';Value=0}
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='ShowMicrosoftRewards';Value=0}
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='HideFirstRunExperience';Value=1}
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='UserFeedbackAllowed';Value=0}
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='DefaultBrowserSettingsCampaignEnabled';Value=0}
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='SpotlightExperiencesAndRecommendationsEnabled';Value=0}
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='ShowAcrobatSubscriptionButton';Value=0}
+        @{Path='SOFTWARE\Policies\Microsoft\Edge';Name='WalletDonationEnabled';Value=0})}
+    @{Id='ChromeAI';Name='Gemini and AI features in Chrome';Scope='Machine';Suggest='Your call';When='Next time Chrome starts';Why='Turns off Gemini in Chrome, AI Mode, "help me write", tab compare, AI history search and AI themes, and stops Chrome downloading its on-device AI model (several GB on disk). Chrome policies (needs administrator).';Needs=@('%ProgramFiles%\Google\Chrome\Application\chrome.exe','%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe','%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe');Values=@(
+        @{Path='SOFTWARE\Policies\Google\Chrome';Name='GeminiSettings';Value=1}
+        @{Path='SOFTWARE\Policies\Google\Chrome';Name='AIModeSettings';Value=1}
+        @{Path='SOFTWARE\Policies\Google\Chrome';Name='HelpMeWriteSettings';Value=2}
+        @{Path='SOFTWARE\Policies\Google\Chrome';Name='TabCompareSettings';Value=2}
+        @{Path='SOFTWARE\Policies\Google\Chrome';Name='HistorySearchSettings';Value=2}
+        @{Path='SOFTWARE\Policies\Google\Chrome';Name='CreateThemesSettings';Value=2}
+        @{Path='SOFTWARE\Policies\Google\Chrome';Name='GenAILocalFoundationalModelSettings';Value=1})}
+    @{Id='BraveExtras';Name='Brave Rewards, Wallet, VPN, Leo AI and News';Scope='Machine';Suggest='Your call';When='Next time Brave starts';Why='Hides Brave''s crypto rewards, crypto wallet, paid VPN, Leo AI chat, Talk and News - browsing and the ad blocker stay. Brave policies (needs administrator).';Needs=@('%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe','%ProgramFiles(x86)%\BraveSoftware\Brave-Browser\Application\brave.exe','%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe');Values=@(
+        @{Path='SOFTWARE\Policies\BraveSoftware\Brave';Name='BraveRewardsDisabled';Value=1}
+        @{Path='SOFTWARE\Policies\BraveSoftware\Brave';Name='BraveWalletDisabled';Value=1}
+        @{Path='SOFTWARE\Policies\BraveSoftware\Brave';Name='BraveVPNDisabled';Value=1}
+        @{Path='SOFTWARE\Policies\BraveSoftware\Brave';Name='BraveAIChatEnabled';Value=0}
+        @{Path='SOFTWARE\Policies\BraveSoftware\Brave';Name='BraveTalkDisabled';Value=1}
+        @{Path='SOFTWARE\Policies\BraveSoftware\Brave';Name='BraveNewsDisabled';Value=1})}
 )
+
+function Test-YumBloatTweakNeeded {
+    # A tweak with Needs (program files like %ProgramFiles%\...\chrome.exe, or registry keys under HKLM / HKCU) is shown only when one exists.
+    param($Tweak)
+    $needs=$null
+    if($Tweak -is [hashtable]){ $needs=$Tweak['Needs'] } elseif($Tweak.PSObject.Properties['Needs']){ $needs=$Tweak.Needs }   # strict mode: other rows have no Needs
+    if(-not $needs){ return $true }
+    foreach($n in @($needs)){
+        if($n -like '%*'){ if([IO.File]::Exists([Environment]::ExpandEnvironmentVariables($n))){ return $true }; continue }   # a program file
+        foreach($h in 'HKLM:\','HKCU:\'){ if(Test-Path -LiteralPath ($h+$n)){ return $true } }   # a registry key
+    }
+    return $false
+}
 
 function Get-YumBloatUndoPath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'windows-bloat-undo.json') }
 function Get-YumBloatHistoryPath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'windows-bloat-history.json') }
@@ -349,6 +412,7 @@ function Test-YumBloatTweakUndoable {
 function Get-YumWindowsBloatTweakRows {
     param([object[]]$Tweaks=$script:YumBloatTweaks)
     foreach($t in $Tweaks){
+        if(-not (Test-YumBloatTweakNeeded $t) -and -not (Test-YumBloatTweakUndoable -Tweak $t)){ continue }   # 5.27.8: browser not installed (kept while it can be undone)
         $state=Get-YumBloatTweakState -Tweak $t
         [pscustomobject]@{Kind='Setting';Key=('set|'+$t.Id);Tweak=$t;Name=[string]$t.Name;Suggest=[string]$t.Suggest;Why=[string]$t.Why;When=[string]$t.When;Scope=[string]$t.Scope;State=$(if($state -eq 'Done'){'Off'}elseif($state -eq 'Partly'){'Partly off'}else{'On'});Undoable=(Test-YumBloatTweakUndoable -Tweak $t)}
     }

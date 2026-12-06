@@ -13,6 +13,15 @@
   the larger list loads fast and uses little memory.
 - **Health check**: the *ClamAV* item is now *Virus scan*: it warns when the threat database is over a week old or no
   scan has run for two weeks.
+- **Windows bloat: the 2025-2026 AI features and ads** (researched against Win11Debloat and Microsoft's, Google's and
+  Brave's policy lists): new switches for Click to Do, AI in Notepad, AI in Paint (Cocreator, Image Creator,
+  generative fill and erase), Microsoft 365 ads on Settings Home, the Phone Link panel in Start, uploading Windows
+  updates to other PCs, Copilot and AI in Edge, Edge's news feed / Rewards / default-browser nags, Gemini and AI in
+  Chrome (also stops its multi-GB on-device model) and Brave's Rewards / Wallet / VPN / Leo. Chrome and Brave switches
+  appear only when that browser is installed. Every switch can be undone.
+- **More known-malware fingerprints**: PRODAFT (MIT) and Mandiant (BSD-2-Clause) reports join the threat database.
+  Sophos and Volexity publish fingerprints too, but without a clear licence, so they are left out. The build unpacks
+  only text from these reports, never the sample programs some of them include.
 - **YUMRAM Guard knows all 135,000 fingerprints**: Guard checked new programs only against the MalwareBazaar list,
   which is empty without an abuse.ch key. Now every new program outside the Windows folder is compared with all of
   YUMRAM's known-malware fingerprints (SHA-256 and MD5), and a match is flagged wherever it runs, with the malware's

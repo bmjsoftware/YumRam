@@ -107,7 +107,9 @@ if($ClamScan -and (Test-Path -LiteralPath $ClamScan)){
 # --- 4a. 5.27.8: known-malware hashes from published threat reports (no key needed) -----------------------------------
 # User: "it should just be our antivirus". ClamAV's strength is its millions of hashes; these open sources give YUMRAM's
 # own engine hashes too: Neo23x0 signature-base (DRL 1.1), ESET malware-ioc (BSD-2-Clause), Cisco Talos IOCs (CC0-1.0)
-# and Palo Alto Unit 42 IOCs (MIT). A hash that matches a clean Windows file is dropped.
+# Palo Alto Unit 42 IOCs (MIT), PRODAFT malware-ioc (MIT) and Mandiant red_team_tool_countermeasures (BSD-2-Clause).
+# Sophos and Volexity publish IOCs too but without a clear licence, so they are left out. A hash that matches a clean
+# Windows file is dropped.
 $iocHashes=@{}
 $iocCount=[ordered]@{}
 function Add-IocHash([string]$Hash,[string]$Source,[string]$Family){
@@ -125,15 +127,19 @@ $feeds=@(
     @{Name='ESET';Zip='https://github.com/eset/malware-ioc/archive/refs/heads/master.zip';All=$true}
     @{Name='Talos';Zip='https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip';All=$false}
     @{Name='Unit42';Zip='https://github.com/pan-unit42/iocs/archive/refs/heads/master.zip';All=$false;Skip='^cryptocurrency_miners$'}   # a 2018 list of 629,000 miner samples: big and stale
+    @{Name='Prodaft';Zip='https://github.com/prodaft/malware-ioc/archive/refs/heads/master.zip';All=$false}   # MIT; 5.27.8
+    @{Name='Mandiant';Zip='https://github.com/mandiant/red_team_tool_countermeasures/archive/refs/heads/master.zip';All=$false}   # BSD-2-Clause; stolen red-team tools (2020), 5.27.8
 )
 foreach($fd in $feeds){
     try{
         $zip=Join-Path $work ('ioc-'+$fd.Name+'.zip'); $dir=Join-Path $work ('ioc-'+$fd.Name)
         Note ('Downloading {0} …' -f $fd.Zip)
         $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-ThreatDb'; try{ $wc.DownloadFile($fd.Zip,$zip) } finally { $wc.Dispose() }
-        Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($zip,$dir)
+        # Only text is unpacked: some reports ship sample programs (e.g. ransomware decryptors) that an antivirus on the build machine would block.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem; $za=[IO.Compression.ZipFile]::OpenRead($zip)
+        try{ foreach($en in $za.Entries){ if(-not $en.Name -or $en.Length -ge 50MB -or [IO.Path]::GetExtension($en.Name).ToLowerInvariant() -notin '.txt','.csv','.md','.json','.yar','.yara','.rules','.ioc','.sha256','.md5','.sha1','.xml','.html','.tsv',''){ continue }; $out=Join-Path $dir $en.FullName; [void][IO.Directory]::CreateDirectory((Split-Path $out)); try{ [IO.Compression.ZipFileExtensions]::ExtractToFile($en,$out,$true) }catch{} } } finally { $za.Dispose() }
         $top=@(Get-ChildItem -LiteralPath $dir -Directory)[0].FullName
-        foreach($f in @(Get-ChildItem -LiteralPath $top -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 50MB -and $_.Extension -notin '.zip','.png','.jpg','.gif','.pdf','.7z','.gz' })){
+        foreach($f in @(Get-ChildItem -LiteralPath $top -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 50MB -and $_.Extension -notin '.zip','.png','.jpg','.gif','.pdf','.7z','.gz','.exe','.dll','.bin','.apk' })){
             $fam=Get-TopFolder $top $f.FullName
             if($fd['Skip'] -and $fam -match $fd.Skip){ continue }
             if($fam -eq $f.Name){ $fam=[IO.Path]::GetFileNameWithoutExtension($f.Name) }

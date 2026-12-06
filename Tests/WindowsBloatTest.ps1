@@ -84,11 +84,16 @@ try{
         foreach($v in @($t.Values)){
             # Software\... only - plus the one documented Game DVR switch (5.18.0), and only for this account.
             Assert-That (([string]$v.Path -match '^(Software|SOFTWARE)\\') -or ($t.Scope -eq 'User' -and [string]$v.Path -eq 'System\GameConfigStore')) ("Bad path in {0}" -f $t.Id)
-            if($t.Scope -eq 'Machine'){ Assert-That ([string]$v.Path -match '^SOFTWARE\\Policies\\') ("Machine changes must be policies: {0}" -f $t.Id) }
+            if($t.Scope -eq 'Machine'){ Assert-That ([string]$v.Path -match '^SOFTWARE\\(Policies|Microsoft\\Windows\\CurrentVersion\\Policies)\\') ("Machine changes must be policies: {0}" -f $t.Id) }
             Assert-That ($v.Value -is [int]) ("Value must be a DWORD int: {0}/{1}" -f $t.Id,$v.Name)
         }
     }
-    Assert-That (@(Get-YumWindowsBloatTweakRows).Count -eq $script:YumBloatTweaks.Count) 'Every setting gets a row.'
+    Assert-That (@(Get-YumWindowsBloatTweakRows).Count -eq @($script:YumBloatTweaks | Where-Object { (Test-YumBloatTweakNeeded $_) -or (Test-YumBloatTweakUndoable -Tweak $_) }).Count) 'Every setting gets a row (browser settings only when that browser is installed).'
+    # 5.27.8: research additions (AI features and ads, 2025-2026).
+    foreach($id in 'ClickToDo','NotepadAI','PaintAI','Settings365Ads','PhoneLinkStart','DeliveryOptimization','EdgeAI','EdgeAds','ChromeAI','BraveExtras'){ Assert-That (@($script:YumBloatTweaks | Where-Object { $_.Id -eq $id }).Count -eq 1) "Setting $id exists" }
+    Assert-That (Test-YumBloatTweakNeeded @{Id='x'}) 'A setting without Needs is always shown.'
+    Assert-That (-not (Test-YumBloatTweakNeeded @{Id='x';Needs=@('SOFTWARE\YUMRAM-test-not-installed-'+[guid]::NewGuid().ToString('N'))})) 'A setting for a program that is not installed is hidden.'
+    $ids=@($script:YumBloatTweaks | ForEach-Object { $_.Id }); Assert-That (@($ids | Sort-Object -Unique).Count -eq $ids.Count) 'Setting ids are unique.'
 
     # 7. Wiring.
     $boot=[IO.File]::ReadAllText((Join-Path $repoRoot 'App\Bootstrap.ps1'))
