@@ -59,5 +59,10 @@ jobs:
             if (Test-Path $notes) { gh release create $env:TAG --title "YUMRAM $v" --notes-file $notes }
             else { gh release create $env:TAG --title "YUMRAM $v" --generate-notes }
           }
-          gh release upload $env:TAG @files --clobber
+          # Published files are final (winget and the updater pin their SHA-256): never replace one. Only files
+          # the release does not have yet are attached; a release published from a PC is left as it is.
+          $have = @(gh release view $env:TAG --json assets --jq '.assets[].name')
+          $new = @($files | Where-Object { $have -notcontains (Split-Path $_ -Leaf) })
+          if ($new.Count -lt $files.Count) { "Already attached, left unchanged: " + (($files | Where-Object { $new -notcontains $_ } | ForEach-Object { Split-Path $_ -Leaf }) -join ', ') }
+          if ($new.Count) { gh release upload $env:TAG @new }
           Get-Content dist\SHA256SUMS.txt
