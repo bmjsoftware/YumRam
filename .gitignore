@@ -43,3 +43,6 @@ program-info-cache.json
 clamav/
 health-last.json
 /icon-*.ico
+/last-yumram-scan.txt
+/threat-db/
+/scan-quarantine/
