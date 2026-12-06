@@ -15,7 +15,7 @@ Assert-That ($b -match 'Compile check' -and $b -match 'Clean-corpus check' -and 
 Assert-That ($b -match "\(crime\|mal\)_" -and $b -match 'generic') 'Only malware-family rules are collected (no generic / hacking-tool rules).'
 $wf=[IO.File]::ReadAllText((Join-Path $repoRoot '.github\workflows\threat-db.yml'))
 Assert-That ($wf -match "cron:" -and $wf -match '--prerelease' -and $wf -match '--latest=false' -and $wf -match 'digest') 'Built daily, published as a pre-release that is never "latest", ClamAV download checked.'
-$own=[IO.File]::ReadAllText((Join-Path $repoRoot 'Tools\ThreatDb\yumram-own.yar'))
+$own=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Rules\yumram-own.yar'))   # 5.27.6: moved from Tools\ThreatDb
 Assert-That ($own -match 'rule YUMRAM_CoinMiner_XMRig_Config' -and $own -match 'and \$a and \$b and \$c and \$d') 'YUMRAM''s own rule needs all its strings together.'
 # --- install side: only SHA-256-checked downloads, only YUMRAM rule files
 $c=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\ClamAv.ps1'))
@@ -26,7 +26,7 @@ $cl=Find-YumClamAv
 if($cl){
     $d=Join-Path $env:TEMP ('yum5272-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $d | Out-Null
     try{
-        Copy-Item (Join-Path $repoRoot 'Tools\ThreatDb\yumram-own.yar') (Join-Path $d 'yumram_own.yar')
+        Copy-Item (Join-Path $repoRoot 'Core\Rules\yumram-own.yar') (Join-Path $d 'yumram_own.yar')
         [IO.File]::WriteAllText((Join-Path $d 'miner.bin'),'{"url":"stratum+tcp://pool.example:3333","donate-level":1,"algo":"randomx"} XMRig')
         [IO.File]::WriteAllText((Join-Path $d 'note.txt'),'xmrig is mentioned here only')
         $ErrorActionPreference='Continue'; $out=@(& $cl.ClamScan --no-summary ('--database='+(Join-Path $d 'yumram_own.yar')) (Join-Path $d 'miner.bin') (Join-Path $d 'note.txt') 2>&1 | ForEach-Object { [string]$_ }); $ErrorActionPreference='Stop'

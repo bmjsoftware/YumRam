@@ -1,0 +1,70 @@
+﻿#requires -Version 5.1
+# Copyright (C) 2026 BMJ Software
+# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
+# 5.27.6 (user: "we want to create our own antivirus ... remove whatever we are temporarily using ... once ours
+# surpasses theirs"): YUMRAM's own scanner. The engine (Core\ScanEngine.cs) is YUMRAM's code: known-malware hashes,
+# a YARA-language rule engine and zip archives - no ClamAV, no YARA library, no Microsoft Defender. Rules: YUMRAM's own
+# (Core\Rules) plus the daily-built YUMRAM threat database (<settings>\threat-db). ClamAV stays until this engine
+# catches more in Tools\Compare-ScanEngines.ps1.
+
+$script:YumScanEngine=$null; $script:YumScanEngineStamp=''
+
+function Get-YumScanEngineSource { return (Join-Path $PSScriptRoot 'ScanEngine.cs') }
+
+function Initialize-YumScanEngine {
+    # Builds (or reuses) the engine with every rule and hash file loaded. Cached until a rule file changes.
+    param([switch]$Force)
+    if(-not ('YumScan.Engine' -as [type])){
+        Add-YumCompiledType -TypeName 'YumScan.Engine' -Source ([IO.File]::ReadAllText((Get-YumScanEngineSource))) -ReferencedAssemblies @('System.IO.Compression')
+    }
+    $files=@()
+    $own=Join-Path $PSScriptRoot 'Rules'
+    if([IO.Directory]::Exists($own)){ $files+=@(Get-ChildItem -LiteralPath $own -File -Include *.yar,*.yara,*.hsb,*.hdb -Recurse) }
+    $db=$null; try{ $db=Get-YumThreatDbFolder }catch{}
+    if($db -and [IO.Directory]::Exists($db)){ $files+=@(Get-ChildItem -LiteralPath $db -File | Where-Object { $_.Name -match '^yumram_.+\.(yar|yara|hsb|hdb)$' -and $_.Name -ne 'yumram_own.yar' }) }
+    $stamp=(@($files | Sort-Object FullName | ForEach-Object { '{0}|{1}|{2}' -f $_.FullName,$_.Length,$_.LastWriteTimeUtc.Ticks }) -join ';')
+    if(-not $Force -and $script:YumScanEngine -and $script:YumScanEngineStamp -eq $stamp){ return $script:YumScanEngine }
+    $e=New-Object YumScan.Engine
+    foreach($f in $files){
+        try{ if($f.Extension -in '.hsb','.hdb'){ $e.LoadHashFile($f.FullName) } else { $e.LoadRulesFile($f.FullName) } }
+        catch{ [void]$e.Report.Problems.Add(('{0}: {1}' -f $f.Name,$_.Exception.Message)) }
+    }
+    $script:YumScanEngine=$e; $script:YumScanEngineStamp=$stamp
+    return $e
+}
+
+function Get-YumScanEngineInfo {
+    $e=Initialize-YumScanEngine
+    return [pscustomobject]@{Rules=$e.RuleCount;Skipped=$e.Report.Skipped;Hashes=$e.HashCount;Files=$e.Report.Files;Problems=@($e.Report.Problems)}
+}
+
+function Test-YumScanFile {
+    # One file: @(@{Path;Threat;Layer;Detail}).
+    param([Parameter(Mandatory=$true)][string]$Path)
+    $e=Initialize-YumScanEngine
+    return @($e.ScanFile($Path))
+}
+
+function Invoke-YumOwnScan {
+    # Same shape as Invoke-YumClamScan, so the Security page can run either: $Shared gets Files, Current, Phase and
+    # Found (Path, Threat); returns @{Success;Files;Found;Message;Log;Errors;Seconds}.
+    param([string[]]$Targets,$Shared)
+    if($null -eq $Shared){ $Shared=[hashtable]::Synchronized(@{Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))}) }
+    if($null -eq $Shared['Found']){ $Shared['Found']=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)) }
+    $Shared.Phase='Loading YUMRAM''s rules…'; $Shared.Files=0; $Shared.Started=Get-Date
+    $sw=[Diagnostics.Stopwatch]::StartNew()
+    $e=Initialize-YumScanEngine
+    $exclude=@()
+    try{ $exclude+=(Get-YumClamAvPaths).Quarantine }catch{}
+    try{ $exclude+=(Join-Path $script:Yum.ConfigDirectory 'scan-quarantine') }catch{}
+    $e.ScanTree([string[]]$Targets,$Shared,[string[]]$exclude)
+    $found=@($Shared.Found)
+    $log=$null
+    try{
+        $log=Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'
+        $lines=@(('YUMRAM scan {0:u} - engine: {1:N0} rules, {2:N0} hashes' -f (Get-Date),$e.RuleCount,$e.HashCount),('Scanned: '+($Targets -join '; ')),('Files: {0:N0}, found: {1}, unreadable: {2}, skipped (empty or over 200 MB): {3}, {4:N1} s' -f [int]$Shared.Files,$found.Count,$e.Errors,$e.Skipped,$sw.Elapsed.TotalSeconds))
+        foreach($h in $found){ $lines+=('{0}: {1} ({2})' -f $h.Path,$h.Threat,$h.Layer) }
+        [IO.File]::WriteAllLines($log,[string[]]$lines)
+    }catch{}
+    return [pscustomobject]@{Success=$true;Files=[int]$Shared.Files;Found=$found;Message=$(if($Shared['Cancel']){'Stopped.'}else{''});Log=$log;Errors=$e.Errors;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1)}
+}

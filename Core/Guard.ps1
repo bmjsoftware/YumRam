@@ -45,7 +45,8 @@ function Get-YumGuardDownloadSource {
 function Get-YumGuardMalwareHashes {
     # SHA-256 list from YUMRAM's own threat rules (yumram_malwarebazaar.hsb), reloaded when the file changes.
     try{
-        $f=Join-Path $script:Yum.ConfigDirectory 'clamav\database\yumram_malwarebazaar.hsb'
+        $f=Join-Path $script:Yum.ConfigDirectory 'threat-db\yumram_malwarebazaar.hsb'   # 5.27.6: own folder
+        if(-not [IO.File]::Exists($f)){ $f=Join-Path $script:Yum.ConfigDirectory 'clamav\database\yumram_malwarebazaar.hsb' }
         if(-not [IO.File]::Exists($f)){ return $null }
         $stamp=[string](New-Object IO.FileInfo $f).LastWriteTimeUtc.Ticks
         if($stamp -ne [string]$script:Yum.GuardHashStamp -or $null -eq $script:Yum.GuardHashSet){
