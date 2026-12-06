@@ -278,17 +278,77 @@ static class YumramLauncher
             if (ours) Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM", false);
         }
         catch { }
+        // 5.27.8 (audit): the free VPN's device is forgotten at Cloudflare (needs this user's key, so before the files go),
+        // and YUMRAM's tunnels - services, keys and status in ProgramData - are stopped and removed (one administrator prompt).
+        string vpnNote = RemoveVpn(rootFull, silent);
         foreach (var d in OwnDirs) { try { string p = Path.Combine(rootFull, d); if (Directory.Exists(p)) Directory.Delete(p, true); } catch { } }
         foreach (var f in OwnFiles) { try { string p = Path.Combine(rootFull, f); if (File.Exists(p)) File.Delete(p); } catch { } }
+        foreach (var pat in OwnFilePatterns) { try { foreach (string p in Directory.GetFiles(rootFull, pat, SearchOption.TopDirectoryOnly)) { try { File.Delete(p); } catch { } } } catch { } }
         // This exe cannot delete itself while running: a short-lived cmd removes it, then the folder only if empty.
         try { Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 3 127.0.0.1 >nul & del /f /q \"" + exePath + "\" & rmdir \"" + rootFull + "\"") { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Path.GetTempPath() }); } catch { }
-        if (!silent) MessageBox.Show("YUMRAM has been removed.", "Uninstall YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (!silent) MessageBox.Show("YUMRAM has been removed." + vpnNote, "Uninstall YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
         return 0;
     }
 
+    static bool HasOwnTunnels()
+    {
+        try { using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services")) { if (k != null) foreach (string n in k.GetSubKeyNames()) { if (n.StartsWith("YumTunnel$", StringComparison.OrdinalIgnoreCase)) return true; } } } catch { }
+        string pd = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        foreach (string d in new[] { @"YUMRAM\Vpn", @"YUMRAM\VpnStatus", @"YUMRAM\WireGuard" }) { if (Directory.Exists(Path.Combine(pd, d))) return true; }
+        return false;
+    }
+
+    // Returns a note for the final message ("" when all went well).
+    static string RemoveVpn(string rootFull, bool silent)
+    {
+        string note = "";
+        string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        // 1. The free VPN (Cloudflare WARP): YUMRAM's own code sends the delete request with the stored, user-encrypted token.
+        if (File.Exists(Path.Combine(rootFull, "warp-device.dat")) && File.Exists(Path.Combine(rootFull, @"App\Bootstrap.ps1")))
+        {
+            try
+            {
+                string boot = Path.Combine(rootFull, @"App\Bootstrap.ps1").Replace("'", "''");
+                string cmd = "$ErrorActionPreference='SilentlyContinue'; . '" + boot + "'; Initialize-YumConfig; Remove-YumWarpRegistration";
+                var p = Process.Start(new ProcessStartInfo(ps, "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(cmd))) { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
+                if (p != null && !p.WaitForExit(30000)) { try { p.Kill(); } catch { } }
+            }
+            catch { }
+        }
+        // 2. YUMRAM's own tunnels: services YumTunnel$<name> (SYSTEM), their keys and status under ProgramData.
+        if (!HasOwnTunnels()) return note;
+        string script =
+            "$ErrorActionPreference='SilentlyContinue'\n" +
+            "Get-Service -Name 'YumTunnel$*' | ForEach-Object { Stop-Service -Name $_.Name -Force; & sc.exe delete $_.Name | Out-Null }\n" +
+            "$pd=Join-Path $env:ProgramData 'YUMRAM'\n" +
+            "foreach($d in 'Vpn','VpnStatus','WireGuard'){ $p=Join-Path $pd $d; if(Test-Path -LiteralPath $p){ Remove-Item -LiteralPath $p -Recurse -Force } }\n" +
+            "if((Test-Path -LiteralPath $pd) -and -not (Get-ChildItem -LiteralPath $pd -Force)){ Remove-Item -LiteralPath $pd -Force }\n";
+        try
+        {
+            var p = Process.Start(new ProcessStartInfo(ps, "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script))) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
+            if (p != null) p.WaitForExit(60000);
+            if (HasOwnTunnels()) note = "\n\nYUMRAM's VPN tunnels could not all be removed. Restart the PC and run the uninstall again, or remove the YumTunnel services as an administrator.";
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            note = "\n\nYUMRAM's VPN tunnels were not removed because the administrator prompt was declined. They stay on until you restart, and their files stay in C:\\ProgramData\\YUMRAM. Run the uninstall again and choose Yes at the prompt to remove them.";
+        }
+        catch { }
+        return note;
+    }
+
     // Everything a YUMRAM install contains or creates (release package + runtime data). Nothing else is deleted.
-    static readonly string[] OwnDirs = { "App", "Config", "Core", "UI", "Launcher", "Tools", "Runtime", ".previous", "cpu-bench" };
-    static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "YUMRAM.exe.old",
+    // 5.27.8 (audit): every data file and folder YUMRAM writes next to itself (Tests\UninstallListTest.ps1 fails when a new
+    // one is missing here), plus the themed icons (icon-<colour>.ico).
+    static readonly string[] OwnDirs = { "App", "Config", "Core", "UI", "Launcher", "Tools", "Runtime", ".previous", "cpu-bench",
+        "threat-db", "clamav", "uninstall-backups", "scan-quarantine", "dist" };
+    static readonly string[] OwnFilePatterns = { "icon-*.ico" };
+    static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "LICENSE", "YUMRAM.exe.old",
+        "warp-device.dat", "wireguard-tunnels.json", "vpn-state.json", "uninstall-history.txt", "uninstall-last.txt",
+        "disk-cleanup-last.txt", "disk-usage-last.json", "health-known.json", "health-last.json", "last-yumram-scan.txt",
+        "last-scan.txt", "last-update.txt", "scan-list.txt", "scan-request.txt", "program-info-cache.json",
+        "defender-boost-undo.json", "delayed-start.json", "dns-undo.json", "game-sessions.json", "install-choices.json",
+        "ready-after-signin.json",
         "config.json", "state.json", "stats.json", "history.json", "cpu-balance.json", "reclaim-learning.json", "intelligence-db.json",
         "manual-organizations.json", "research-cache.json", "research-history.json", "research-status.json",
         "research-live-results.json", "research-live-results.tmp", "YUMRAM.log", "YUMRAM.old.log", "Research-Diagnostics.log",
