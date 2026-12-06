@@ -1,6 +1,6 @@
 # Changelog
 
-# YUMRAM 5.27.7 (in progress) — Signed updates, VPN countries, a new Security page and its own VPN page, readable themes, more disk cleanup
+# YUMRAM 5.27.7 — Signed updates, VPN countries, a new Security page and its own VPN page, readable themes, more disk cleanup
 
 - **More disk cleanup** (user: "research multiple disk cleaners, at least 8, one being BleachBit"): compared with
   BleachBit, CCleaner, Microsoft PC Manager, Windows Storage Sense, Wise Disk Cleaner, PrivaZer, Glary Utilities,
