@@ -47,5 +47,21 @@ try{
     Assert-That ($sp -match "'vpncheck'" -and $sp -match "'vpnapp'" -and $sp -match 'function Invoke-YumOpenWifiWatch') 'Security page wired.'
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')) -match 'Invoke-YumOpenWifiWatch') 'Open Wi-Fi watch runs from the window timer.'
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'App\Bootstrap.ps1')) -match 'Core\\Vpn\.ps1') 'VPN module loads.'
+
+    # 5.27.8: internet speed test - pure parts only (no network in tests).
+    $ps=Get-YumPingStats -Values @(50,52,48,7000,51,49,53,50)
+    Assert-That ($ps.Ping -ge 49 -and $ps.Ping -le 52 -and $ps.Jitter -lt 10) ('One stalled ping must not blow up jitter: {0} / {1}' -f $ps.Ping,$ps.Jitter)
+    Assert-That ((Get-YumMedian -Values @(3,1,2)) -eq 2 -and (Get-YumMedian -Values @(1,2,3,4)) -eq 2.5) 'Median.'
+    $fast=[pscustomobject]@{Ok=$true;DownMbps=300;UpMbps=40;PingMs=12;JitterMs=2;Colo='YYZ';MB=200;Message=''}
+    $v=Get-YumSpeedVerdict -Result $fast
+    Assert-That ($v.State -eq 'Good' -and $v.Text -match '4K video' -and $v.Text -match 'online games' -and $v.Text -match 'YYZ' -and $v.Text -notmatch 'Not enough') ('Fast line: {0}' -f $v.Text)
+    $slow=[pscustomobject]@{Ok=$true;DownMbps=2;UpMbps=0.5;PingMs=180;JitterMs=40;Colo='';MB=5;Message=''}
+    $v=Get-YumSpeedVerdict -Result $slow -VpnOn $true
+    Assert-That ($v.State -eq 'Warning' -and $v.Text -match 'Not enough for HD video' -and $v.Text -match 'video calls' -and $v.Text -match 'through your VPN') ('Slow line: {0}' -f $v.Text)
+    $v=Get-YumSpeedVerdict -Result ([pscustomobject]@{Ok=$false;Message='The speed test did not finish: offline'})
+    Assert-That ($v.State -eq 'Info' -and $v.Text -match 'did not finish') 'A failed test says so.'
+    $r0=New-YumSpeedRow; Assert-That ($r0.Action -eq 'speedtest' -and $r0.Name -eq 'Internet speed' -and $r0.StateText -eq 'Not tested') 'Speed row before a test.'
+    $r1=New-YumSpeedRow -Result $fast; Assert-That ($r1.ActionText -eq 'Test again' -and $r1.StateText -eq '300 Mbps') ('Speed row after a test: {0}' -f $r1.StateText)
+    Assert-That ($sp -match "'speedtest'" -and $sp -match "State\['Speed'\]" -and [IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml')) -match 'x:Name="HeroSpeed"') 'Speed test wired into the VPN page.'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host ("VpnTest passed. Network: {0}, {1}; VPN tunnels up: {2}; VPN app: {3}." -f $(if($pl.Wifi){'Wi-Fi'}else{'wired/other'}),$(if($pl.Open){'open'}else{'password'}),$t.Count,$(if($a){$a.Name}else{'none'}))

@@ -1,0 +1,79 @@
+# YUMRAM to-do list
+
+The working list. New ideas are added as they come up; finished items move to "Done" with the week they shipped.
+
+## How releases work now (from 2026-12-06)
+
+- **One update a week.** Improvements are committed during the week and pushed together once a week, as one release.
+- The plan: **keep improving every section, and keep comparing YUMRAM against more than 10 competing programs** (the
+  table below). Every gap a competitor covers and YUMRAM doesn't goes on this list, and stays free.
+- YUMRAM is free forever and meant to be the one program a PC needs: no paid tiers, no locks, no sign-ups.
+
+## Next weekly push (planned: week of 2026-12-13)
+
+Committed locally, waiting for the weekly push:
+
+- [x] Internet speed test on the VPN page (download, upload, ping, jitter, what the line is good for)
+
+## To do
+
+### Gaps found against competitors
+
+- [ ] **File shredder**: delete a file so it can't be recovered (Eraser, CCleaner Drive Wiper, Glary). Right-click
+      *Shred with YUMRAM*. SSDs: explain that TRIM already handles it; overwrite only on hard drives.
+- [ ] **Undelete**: find recently deleted files on a drive and bring them back (Recuva, Glary File Undelete).
+- [ ] **Right-click menu cleaner**: list the shell extensions and *Open with* entries that other programs add, and switch
+      them off (CCleaner, ShellExView, Glary Context Menu Manager). Uses `Shell Extensions\Blocked`; undoable.
+- [ ] **Disk space map**: which folders take the space, largest first, fast (WizTree, TreeSize, WinDirStat).
+- [ ] **Driver updates check**: show outdated drivers from Windows Update's own driver catalog (IObit Driver Booster,
+      Snappy Driver Installer). No third-party driver downloads.
+- [ ] **Program updater**: review and update apps with winget, holding apps you skip (Patch My PC, Ninite, UniGetUI).
+      Check how much of this the Updates page already covers.
+- [ ] **Hosts-file ad and tracker blocking** as a switch, with undo (AdGuard, Wise Care 365 privacy).
+- [ ] **Temperature and fan readings** where Windows exposes them (HWiNFO, Core Temp, Speccy).
+- [ ] **Scheduled cleanup**: run the safe cleanup every week, on its own (CCleaner Smart Cleaning, Glary).
+- [ ] **Startup impact**: how much time each startup program adds to boot (Autoruns, Advanced SystemCare).
+- [ ] **Browser privacy cleanup**: cookies and history per browser, keep-list for sites you stay signed in to
+      (CCleaner, BleachBit).
+- [ ] **Ransomware folder guard**: warn when a program changes many files in Documents/Pictures quickly
+      (Malwarebytes, Bitdefender Free).
+- [ ] **Web protection**: block known malicious sites with the threat database's URL lists (Malwarebytes Browser Guard,
+      Avast Web Shield).
+
+### Ongoing
+
+- [ ] Keep the threat database growing (more open, key-free feeds; check each licence).
+- [ ] Re-research Windows bloat each Windows release (new AI features, new ads) and add switches.
+- [ ] Refresh screenshots for the website and store pages.
+- [ ] Rework how programs are identified on the CPU and RAM pages.
+- [ ] Offline backup of the update-signing key.
+- [ ] 5.27.8 release: sign the manifest, push Signatures\, send hashes to the business side.
+
+## Competitors we compare against
+
+| Program | What it does well | YUMRAM status |
+|---|---|---|
+| CCleaner | Cleanup, browser cleanup, right-click menu, drive wiper, scheduled cleaning | Cleanup ✓ · right-click menu, wiper, schedule: to do |
+| BleachBit | Deep app-cache cleaning, shredder | App caches ✓ · shredder: to do |
+| Glary Utilities | All-in-one: undelete, shredder, context menu, duplicates | Duplicates ✓ · undelete, shredder: to do |
+| Wise Care 365 | Cleanup, privacy, startup, system tune-up | Mostly ✓ · hosts blocking: to do |
+| IObit Advanced SystemCare | One-click care, driver updates, startup boot time | One click ✓ · drivers, boot time: to do |
+| Revo Uninstaller | Uninstall plus leftovers | ✓ (leftovers found and restorable) |
+| Malwarebytes Free | Malware scan, browser guard, ransomware | Own engine ✓ · web and ransomware protection: to do |
+| Avast / AVG Free | Antivirus, web shield, Wi-Fi inspector | Own engine + Guard ✓ · web shield: to do |
+| Bitdefender Free | Antivirus, ransomware remediation | Own engine ✓ · ransomware: to do |
+| Microsoft PC Manager | Boost, cleanup, Defender status | ✓ |
+| O&O ShutUp10++ / Win11Debloat | Privacy and bloat switches | ✓ (bloat switches, all undoable) |
+| Proton VPN Free / Cloudflare WARP | Free VPN | ✓ (built-in free VPN) |
+| Speedtest by Ookla | Speed test | ✓ (from this week) |
+| Patch My PC / Ninite / UniGetUI | App updates | Updates page · check gaps |
+| WizTree / TreeSize | Disk space map | To do |
+| Recuva | Undelete | To do |
+| HWiNFO / CrystalDiskInfo | Sensors, drive health | Drive and battery health ✓ · temperatures: to do |
+| Autoruns / Process Explorer | Startup and process detail | Startup ✓ · boot impact: to do |
+| Process Lasso | CPU scheduling | CPU care ✓ |
+
+## Done
+
+- Week of 2026-12-06: own antivirus only (ClamAV retired), 135,000 malware fingerprints, Guard checks them, Quick scan
+  checks startup programs, AI and ads switches for Windows, Edge, Chrome and Brave, known-malicious browser extensions.

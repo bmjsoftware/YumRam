@@ -100,7 +100,7 @@ function Update-YumSecurityList {
         # there) and not when the connected adapter is just one of YUMRAM's own tunnels.
         $ours=@($State['Wg'] | Where-Object { [string]$_.Action -eq 'wgdisconnect' }).Count
         $app=@($State['VpnApp'] | Where-Object { $null -ne $_ -and [string]$_.Text -ne 'No VPN installed.' -and -not ($_.State -eq 'Good' -and $ours) })
-        $rows=@(@($State['Wg'])+@($app)+@($State['Net'])+@($State['Dns']) | Where-Object { $null -ne $_ })
+        $rows=@(@($State['Wg'])+@($app)+@($State['Net'])+@($State['Speed'])+@($State['Dns']) | Where-Object { $null -ne $_ })
         foreach($r in $rows){ $r | Add-Member -NotePropertyName Group -NotePropertyValue (Get-YumVpnRowGroup $r) -Force }
         $order=@{'Your VPN'=0;'Network'=1;'Settings'=2}
         $rows=@($rows | Sort-Object @{Expression={ $order[[string]$_.Group] }},@{Expression={ [array]::IndexOf($rows,$_) }})
@@ -460,6 +460,22 @@ function Invoke-YumSecurityAction {
                     $st.Message=$v.Text; $st.Ui.Details.Text=$v.Text
                     Update-YumSecurityList -State $st
                     $row=$st.Net | Where-Object { $_.Name -eq 'What websites see' } | Select-Object -First 1; if($row){ $st.Ui.Items.SelectedItem=$row }
+                }
+            }
+            'speedtest' {
+                # 5.27.8: internet speed test (Cloudflare's public endpoints, only on this click).
+                if($State['SpeedBusy']){ return }
+                $State['SpeedBusy']=$true
+                $ui.Details.Text='Testing your internet speed - ping, then download, then upload (about 15 seconds)…'; $State.Message=''
+                try{ if($ui.Contains('HeroSpeed')){ $ui.HeroSpeed.IsEnabled=$false } }catch{}
+                Start-YumSecurityJob -State $State -Work { param($a) [pscustomobject]@{Result=(Measure-YumInternetSpeed);VpnOn=[bool]@(Get-YumVpnTunnels).Count} } -Done {
+                    param($st,$res) $st['SpeedBusy']=$false
+                    try{ if($st.Ui.Contains('HeroSpeed')){ $st.Ui.HeroSpeed.IsEnabled=$true } }catch{}
+                    $r=$res | Select-Object -First 1; if($null -eq $r){ return }
+                    $row=New-YumSpeedRow -Result $r.Result -VpnOn ([bool]$r.VpnOn)
+                    $st['Speed']=@($row); $st.Message=[string]$row.Text; $st.Ui.Details.Text=[string]$row.Text
+                    Update-YumSecurityList -State $st
+                    foreach($x in @($st.Ui.Items.ItemsSource)){ if([string]$x.Name -eq 'Internet speed'){ $st.Ui.Items.SelectedItem=$x; break } }
                 }
             }
             'quarantine' {
@@ -899,10 +915,10 @@ function Show-YumVpn {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Vpn.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroCountry','HeroCheck','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
-        $state=@{Mode='Vpn';Window=$window;Ui=$ui;Net=@();Wg=@();VpnApp=@();Dns=@();Conn=$null;DnsJob=$null;WgJob=$null;Jobs=0;Busy=$false;Message=''}
+        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroCountry','HeroCheck','HeroSpeed','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
+        $state=@{Mode='Vpn';Window=$window;Ui=$ui;Net=@();Wg=@();VpnApp=@();Dns=@();Speed=@(New-YumSpeedRow);SpeedBusy=$false;Conn=$null;DnsJob=$null;WgJob=$null;Jobs=0;Busy=$false;Message=''}
         $window.Tag=$state; $script:YumVpnPageState=$state
-        foreach($c in 'Items','Reload','Act','Act2','Close','HeroCountry','HeroCheck'){ $ui[$c].Tag=$state }; $ui.HeroAct.DataContext=$state   # HeroAct.Tag is the row it stands for
+        foreach($c in 'Items','Reload','Act','Act2','Close','HeroCountry','HeroCheck','HeroSpeed'){ $ui[$c].Tag=$state }; $ui.HeroAct.DataContext=$state   # HeroAct.Tag is the row it stands for
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumSecurityExplanation -State $s.Tag }catch{} })
         $ui.Act.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag }catch{} })
         $ui.Act2.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Second }catch{} })
@@ -913,6 +929,7 @@ function Show-YumVpn {
         $ui.HeroAct.Add_Click({param($s,$e) try{ $st=$s.DataContext; $row=$s.Tag; if($null -ne $row){ foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$row.Name){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st } }catch{} })
         $ui.HeroCountry.Add_Click({param($s,$e) try{ Show-YumVpnCountryMenu -State $s.Tag }catch{} })
         $ui.HeroCheck.Add_Click({param($s,$e) try{ $st=$s.Tag; foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq 'What websites see'){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st -Action 'vpncheck' }catch{} })
+        $ui.HeroSpeed.Add_Click({param($s,$e) try{ $st=$s.Tag; foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq 'Internet speed'){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st -Action 'speedtest' }catch{} })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Start-YumSecurityLoad -State $state
         if(-not (Enter-YumPage -Key 'Vpn' -Window $window -Persistent)){

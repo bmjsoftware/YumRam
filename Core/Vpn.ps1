@@ -80,6 +80,107 @@ function Get-YumPublicConnection {
     }catch{ return [pscustomobject]@{Ok=$false;Ip='';Country='';City='';Org='';MullvadExit=$false;Blacklisted=$false;Message=('No answer from the connection check ({0}).' -f $_.Exception.Message)} }
 }
 
+# 5.27.8 (user: "an all in one program for the computer"): an internet speed test, so nobody needs a separate speed-test
+# app. Uses Cloudflare's public speed-test endpoints (the ones speed.cloudflare.com itself uses; no account, no ads):
+# plain downloads of random bytes and uploads of zeros - nothing about the PC is sent. Only when you press the button.
+$script:YumSpeedBase='https://speed.cloudflare.com'
+
+function Get-YumMedian { param([double[]]$Values) $s=@($Values | Sort-Object); if(-not $s.Count){ return 0 }; $m=[int][math]::Floor($s.Count/2); if($s.Count % 2){ return $s[$m] }; return ($s[$m-1]+$s[$m])/2 }
+
+function Get-YumPingStats {
+    # Median ping and jitter (mean change between neighbouring pings). One stalled request (a Wi-Fi hiccup, a 7 s
+    # retry seen on a real PC) must not turn jitter into seconds, so pings over 3x the median (and +200 ms) are dropped.
+    param([double[]]$Values)
+    $med=Get-YumMedian -Values $Values
+    $keep=@($Values | Where-Object { $_ -le [math]::Max(3*$med,$med+200) })
+    $jit=0.0; for($i=1;$i -lt $keep.Count;$i++){ $jit+=[math]::Abs($keep[$i]-$keep[$i-1]) }; if($keep.Count -gt 1){ $jit=$jit/($keep.Count-1) }
+    return [pscustomobject]@{Ping=$med;Jitter=$jit}
+}
+
+function Get-YumSpeedColo {
+    # The Cloudflare site that answered (airport code like YYZ): the 'colo' header, else the end of CF-RAY. Only this
+    # is kept - the other location headers Cloudflare echoes back are ignored.
+    param($Headers)
+    foreach($h in 'colo','cf-meta-colo'){ try{ $v=[string](@($Headers.GetValues($h))[0]); if($v -match '^[A-Z]{3}$'){ return $v } }catch{} }
+    try{ $r=[string](@($Headers.GetValues('CF-RAY'))[0]); if($r -match '-([A-Z]{3})$'){ return $Matches[1] } }catch{}
+    return ''
+}
+
+function Measure-YumInternetSpeed {
+    # @{Ok;DownMbps;UpMbps;PingMs;JitterMs;Colo;MB;Message}. About 8-15 s; sizes adapt so a slow line is not flooded
+    # (a 20 Mbps line uses ~25 MB, a 500 Mbps line ~300 MB at most).
+    param([int]$Streams=4,[double]$SecondsPerPhase=4)
+    try{
+        [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        # .NET Framework allows only 2 connections per host by default - the parallel streams need their own.
+        if([Net.ServicePointManager]::DefaultConnectionLimit -lt ($Streams+2)){ [Net.ServicePointManager]::DefaultConnectionLimit=$Streams+2 }
+        Add-Type -AssemblyName System.Net.Http
+        $hc=New-Object Net.Http.HttpClient; $hc.Timeout=[TimeSpan]::FromSeconds(40); [void]$hc.DefaultRequestHeaders.UserAgent.ParseAdd('YUMRAM-PC-care')
+        try{
+            # Latency: tiny requests on a warm connection (the first one also opens it).
+            $pings=New-Object Collections.Generic.List[double]; $colo=''
+            for($i=0;$i -lt 9;$i++){
+                $sw=[Diagnostics.Stopwatch]::StartNew(); $resp=$hc.GetAsync($script:YumSpeedBase+'/__down?bytes=0').Result; [void]$resp.Content.ReadAsByteArrayAsync().Result; $sw.Stop()
+                if($i -eq 0){ $colo=Get-YumSpeedColo -Headers $resp.Headers } else { $pings.Add($sw.Elapsed.TotalMilliseconds) }
+                $resp.Dispose()
+            }
+            $pj=Get-YumPingStats -Values $pings.ToArray(); $ping=$pj.Ping; $jit=$pj.Jitter
+            $total=0L
+            # Download: a 2 MB probe, then $Streams parallel downloads sized to take about $SecondsPerPhase.
+            $sw=[Diagnostics.Stopwatch]::StartNew(); $probe=$hc.GetByteArrayAsync($script:YumSpeedBase+'/__down?bytes=2000000').Result; $sw.Stop(); $total+=$probe.Length
+            $bps=[math]::Max(50000,$probe.Length/[math]::Max(0.05,$sw.Elapsed.TotalSeconds-$ping/1000))
+            $each=[long][math]::Min(60MB,[math]::Max(1MB,$bps*$SecondsPerPhase*1.5/$Streams))
+            $sw=[Diagnostics.Stopwatch]::StartNew()
+            $tasks=@(1..$Streams | ForEach-Object { $hc.GetByteArrayAsync(('{0}/__down?bytes={1}' -f $script:YumSpeedBase,$each)) })
+            [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]$tasks); $sw.Stop()
+            $got=0L; foreach($t in $tasks){ $got+=$t.Result.Length }; $total+=$got
+            $down=($got*8/1e6)/$sw.Elapsed.TotalSeconds
+            # Upload: a 1 MB probe, then parallel uploads (zeros) sized the same way.
+            $buf=New-Object byte[] 1000000
+            $sw=[Diagnostics.Stopwatch]::StartNew(); $u=$hc.PostAsync($script:YumSpeedBase+'/__up',(New-Object Net.Http.ByteArrayContent(,$buf))).Result; $u.Dispose(); $sw.Stop(); $total+=$buf.Length
+            $ubps=[math]::Max(50000,$buf.Length/[math]::Max(0.05,$sw.Elapsed.TotalSeconds-$ping/1000))
+            $ueach=[int][math]::Min(25MB,[math]::Max(500KB,$ubps*$SecondsPerPhase*1.5/$Streams))
+            $ub=New-Object byte[] $ueach
+            $sw=[Diagnostics.Stopwatch]::StartNew()
+            $ut=@(1..$Streams | ForEach-Object { $hc.PostAsync($script:YumSpeedBase+'/__up',(New-Object Net.Http.ByteArrayContent(,$ub))) })
+            [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]$ut); $sw.Stop()
+            foreach($t in $ut){ try{ $t.Result.Dispose() }catch{} }
+            $total+=[long]$ueach*$Streams
+            $up=([long]$ueach*$Streams*8/1e6)/$sw.Elapsed.TotalSeconds
+            return [pscustomobject]@{Ok=$true;DownMbps=[math]::Round($down,1);UpMbps=[math]::Round($up,1);PingMs=[math]::Round($ping);JitterMs=[math]::Round($jit,1);Colo=$colo;MB=[math]::Round($total/1MB);Message=''}
+        } finally { $hc.Dispose() }
+    }catch{
+        $m=$_.Exception; while($m.InnerException){ $m=$m.InnerException }
+        return [pscustomobject]@{Ok=$false;DownMbps=0;UpMbps=0;PingMs=0;JitterMs=0;Colo='';MB=0;Message=('The speed test did not finish: {0}' -f $m.Message)}
+    }
+}
+
+function Get-YumSpeedVerdict {
+    # Pure logic (tested): what the measured speed is good for, in plain words.
+    param($Result,[bool]$VpnOn=$false)
+    if(-not $Result.Ok){ return [pscustomobject]@{State='Info';StateText='No result';Text=[string]$Result.Message} }
+    $d=[double]$Result.DownMbps; $u=[double]$Result.UpMbps; $p=[double]$Result.PingMs
+    $good=@(); $not=@()
+    if($d -ge 25){ $good+='4K video' } elseif($d -ge 5){ $good+='HD video'; $not+='4K video (needs 25 Mbps)' } else { $not+='HD video (needs 5 Mbps)' }
+    if($d -ge 3 -and $u -ge 3){ $good+='video calls' } else { $not+='smooth video calls (needs 3 Mbps both ways)' }
+    if($p -le 50 -and [double]$Result.JitterMs -le 15){ $good+='online games' } elseif($p -le 100){ $good+='most online games' } else { $not+=('fast online games (ping {0} ms)' -f $p) }
+    if($u -ge 10){ $good+='streaming yourself' }
+    $state=if($d -lt 5 -or $p -gt 150){'Warning'}else{'Good'}
+    $txt=('Download {0:N1} Mbps, upload {1:N1} Mbps, ping {2:N0} ms (jitter {3:N1} ms){4}.' -f $d,$u,$p,[double]$Result.JitterMs,$(if($Result.Colo){' via Cloudflare '+$Result.Colo}else{''}))
+    if($good.Count){ $txt+=' Good for '+($good -join ', ')+'.' }
+    if($not.Count){ $txt+=' Not enough for '+($not -join ', ')+'.' }
+    if($VpnOn){ $txt+=' Measured through your VPN - turn it off to see your line''s own speed.' }
+    $txt+=(' Used about {0:N0} MB.' -f [double]$Result.MB)
+    return [pscustomobject]@{State=$state;StateText=('{0:N0} Mbps' -f $d);Text=$txt}
+}
+
+function New-YumSpeedRow {
+    param($Result=$null,[bool]$VpnOn=$false)
+    if($null -eq $Result){ return (New-YumSecurityRow -Area 'Network' -Name 'Internet speed' -State 'Info' -Text 'Press "Test my speed" to measure download, upload and ping (about 15 seconds; uses Cloudflare''s public speed test).' -Advice 'Measures your connection the way speed-test sites do - download, upload, ping and jitter - and says what it is good enough for (4K video, video calls, online games). Nothing about your PC is sent; it only downloads and uploads test data. Uses roughly 25-300 MB depending on your speed.' -Action 'speedtest' -ActionText 'Test my speed' -StateText 'Not tested') }
+    $v=Get-YumSpeedVerdict -Result $Result -VpnOn $VpnOn
+    return (New-YumSecurityRow -Area 'Network' -Name 'Internet speed' -State $v.State -Text $v.Text -Advice 'Speeds vary through the day and over Wi-Fi; a cable or 5 GHz Wi-Fi close to the router gives the truest number. Test again any time.' -Action 'speedtest' -ActionText 'Test again' -StateText $v.StateText)
+}
+
 function Get-YumVpnVerdict {
     # Pure logic (tested): turns a connection check into a row state and a sentence.
     param($Conn,[string[]]$Tunnels,[string[]]$HomeOrgs)

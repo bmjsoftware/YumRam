@@ -24,6 +24,10 @@
   CC BY 4.0). A match is *Fix this*, even when it came from the store, because many were pulled from the store only
   after people installed them. YUMRAM ships a copy and the daily threat database update brings the newest list (a small
   separate file, checked against GitHub's SHA-256; only extension IDs are accepted).
+- **Internet speed test** on the VPN page: *Test my speed* measures download, upload, ping and jitter in about 15
+  seconds and says in plain words what your connection is good for (4K video, video calls, online games, streaming).
+  It uses Cloudflare's public speed test (no account, no ads) and runs only when you press the button. Sizes adapt to
+  your speed, so a slow line is not flooded. If a VPN is on, it says the result is through the VPN.
 - **More known-malware fingerprints**: PRODAFT (MIT) and Mandiant (BSD-2-Clause) reports join the threat database.
   Sophos and Volexity publish fingerprints too, but without a clear licence, so they are left out. The build unpacks
   only text from these reports, never the sample programs some of them include.

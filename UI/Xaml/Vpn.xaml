@@ -40,6 +40,7 @@
           <Button x:Name="HeroAct" Style="{StaticResource PrimaryButton}" MinWidth="140" Margin="6,0,0,0" Visibility="Collapsed"/>
           <Button x:Name="HeroCountry" Content="&#xE909;  Choose a country" Margin="6,0,0,0" Visibility="Collapsed" ToolTip="Proton VPN's free plan: 10 countries, no data limit."/>
           <Button x:Name="HeroCheck" Content="Check my connection" Style="{StaticResource GhostButton}" Margin="6,0,0,0" ToolTip="Asks Mullvad's public connection check which country and provider websites see (only on this click)."/>
+          <Button x:Name="HeroSpeed" Content="&#xEC4A;  Test my speed" Style="{StaticResource GhostButton}" Margin="6,0,0,0" ToolTip="Measures download, upload and ping with Cloudflare's public speed test (about 15 seconds, only on this click)."/>
         </WrapPanel>
       </Grid>
     </Border>
