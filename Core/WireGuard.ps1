@@ -80,8 +80,12 @@ function Get-YumWireGuardTunnels {
     # YUMRAM's tunnels: the details kept here plus whether Windows has the service and it is connected.
     $out=@()
     foreach($t in @(Get-YumWireGuardList)){
-        $svc=$null; try{ $svc=Get-Service -Name ('WireGuardTunnel$'+[string]$t.Name) -ErrorAction Stop }catch{}
-        $out+=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Server=[string]$t.Server;Provider=[string]$t.Provider;KillSwitch=[bool]$t.KillSwitch;Installed=($null -ne $svc);Running=($null -ne $svc -and [string]$svc.Status -eq 'Running');Status=$(if($svc){[string]$svc.Status}else{'Missing'})}
+        # 5.27.6: a tunnel runs on YUMRAM's own engine (service YumTunnel$<name>) or on the WireGuard app.
+        $engine=if($t.PSObject.Properties['Engine'] -and [string]$t.Engine){[string]$t.Engine}else{'WireGuard'}
+        $svc=$null; try{ $svc=Get-Service -Name (Get-YumTunnelServiceName $t) -ErrorAction Stop }catch{}
+        $running=($null -ne $svc -and [string]$svc.Status -eq 'Running'); $err=''; $hs=$null
+        if($engine -eq 'YUMRAM'){ $st=Get-YumOwnTunnelStatus -Name ([string]$t.Name); if($st){ if($running -and [string]$st.State -eq 'Failed'){ $err=[string]$st.Error }; try{ if([string]$st.LastHandshake){ $hs=[datetime]::Parse([string]$st.LastHandshake).ToLocalTime() } }catch{} } }
+        $out+=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Server=[string]$t.Server;Provider=[string]$t.Provider;KillSwitch=[bool]$t.KillSwitch;Engine=$engine;Installed=($null -ne $svc);Running=($running -and -not $err);Status=$(if($svc){[string]$svc.Status}else{'Missing'});Error=$err;LastHandshake=$hs}
     }
     return $out
 }
@@ -114,6 +118,7 @@ function New-YumWireGuardRemoveScript {
         '$err=@()'
         'try{ if($Exe -and [IO.File]::Exists($Exe)){ Start-Process -FilePath $Exe -ArgumentList ''/uninstalltunnelservice'',$Name -Wait -WindowStyle Hidden } }catch{ $err+=$_.Exception.Message }'
         'try{ $c=Join-Path $env:ProgramData (''YUMRAM\WireGuard\''+$Name+''.conf''); if([IO.File]::Exists($c)){ Remove-Item -LiteralPath $c -Force } }catch{ $err+=$_.Exception.Message }'
+    )+@(New-YumVpnRemoveLines)+@(   # 5.27.6: YUMRAM's own tunnel service too
         '[IO.File]::WriteAllText($ResultFile,(([pscustomobject]@{Ok=($err.Count -eq 0);Errors=@($err)}) | ConvertTo-Json),(New-Object Text.UTF8Encoding $false))'
     )
     return ($lines -join "`r`n")
@@ -133,7 +138,8 @@ function Start-YumWireGuardElevated {
 function Start-YumWireGuardAdd {
     # Checks the config, copies it to a private temp file for the administrator script, starts the script.
     param([Parameter(Mandatory=$true)][string]$Path)
-    $exe=Find-YumWireGuard; if(-not $exe){ throw 'WireGuard is not installed.' }
+    $engine=Get-YumVpnEngine
+    $exe=Find-YumWireGuard; if($engine -eq 'WireGuard' -and -not $exe){ throw 'WireGuard is not installed.' }
     $text=[IO.File]::ReadAllText($Path)
     $info=ConvertFrom-YumWireGuardConfig -Text $text
     if(-not $info.Valid){ throw ($info.Problems -join ' ') }
@@ -142,7 +148,15 @@ function Start-YumWireGuardAdd {
     $src=Join-Path $dir ($name+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.conf')
     [IO.File]::WriteAllText($src,$text,(New-Object Text.UTF8Encoding $false))
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    try{ $job=Start-YumWireGuardElevated -ScriptText (New-YumWireGuardAddScript) -Arguments @('-Exe',('"{0}"' -f $exe),'-Source',('"{0}"' -f $src),'-Name',$name,'-UserSid',$sid) }
+    $info | Add-Member -NotePropertyName Engine -NotePropertyValue $engine -Force
+    try{
+        if($engine -eq 'YUMRAM'){
+            $lan=$(if($script:Yum.Config['VpnAllowLan'] -eq $false){'false'}else{'true'})
+            $job=Start-YumWireGuardElevated -ScriptText (New-YumVpnAddScript) -Arguments @('-Source',('"{0}"' -f $src),'-Name',$name,'-UserSid',$sid,'-AppRoot',('"{0}"' -f ([string]$script:Yum.Root).TrimEnd('\')),'-Index',$script:YumWgNtIndex,'-Fallback',$script:YumWgNtFallback,'-AllowLan',$lan)
+        } else {
+            $job=Start-YumWireGuardElevated -ScriptText (New-YumWireGuardAddScript) -Arguments @('-Exe',('"{0}"' -f $exe),'-Source',('"{0}"' -f $src),'-Name',$name,'-UserSid',$sid)
+        }
+    }
     catch{ Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue; throw }
     return [pscustomobject]@{Job=$job;Name=$name;Info=$info;Source=$Path;Label=$(if($info.Provider){'{0} ({1})' -f $info.Provider,$info.Server}else{$info.Server});Temp=$src}
 }
@@ -150,7 +164,8 @@ function Start-YumWireGuardAdd {
 function Add-YumWireGuardListItem {
     param([string]$Name,[string]$Label,$Info)
     $items=@(Get-YumWireGuardList | Where-Object { [string]$_.Name -ne $Name })
-    $items+=[pscustomobject]@{Name=$Name;Label=$Label;Server=[string]$Info.Server;Provider=[string]$Info.Provider;KillSwitch=[bool]$Info.KillSwitch;Added=(Get-Date).ToString('o')}
+    $engine='WireGuard'; try{ if($Info.PSObject.Properties['Engine'] -and [string]$Info.Engine){ $engine=[string]$Info.Engine } }catch{}
+    $items+=[pscustomobject]@{Name=$Name;Label=$Label;Server=[string]$Info.Server;Provider=[string]$Info.Provider;KillSwitch=[bool]$Info.KillSwitch;Engine=$engine;Added=(Get-Date).ToString('o')}
     Save-YumWireGuardList -Items $items
 }
 function Remove-YumWireGuardListItem { param([string]$Name) Save-YumWireGuardList -Items @(Get-YumWireGuardList | Where-Object { [string]$_.Name -ne $Name }) }
@@ -161,7 +176,9 @@ function Set-YumWireGuardTunnelState {
     param([Parameter(Mandatory=$true)][string]$Name,[bool]$Connect)
     try{
         Add-Type -AssemblyName System.ServiceProcess -ErrorAction SilentlyContinue
-        $sc=New-Object System.ServiceProcess.ServiceController ('WireGuardTunnel$'+$Name)
+        $t=@(Get-YumWireGuardList | Where-Object { [string]$_.Name -eq $Name }) | Select-Object -First 1
+        $svcName=if($t){ Get-YumTunnelServiceName $t }else{ 'WireGuardTunnel$'+$Name }
+        $sc=New-Object System.ServiceProcess.ServiceController ($svcName)
         try{
             if($Connect){ if($sc.Status -ne 'Running'){ $sc.Start(); $sc.WaitForStatus('Running',[TimeSpan]::FromSeconds(15)) } }
             else{ if($sc.Status -ne 'Stopped'){ $sc.Stop(); $sc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15)) } }
@@ -204,23 +221,23 @@ function New-YumWireGuardRows {
     $rows=@()
     $exe=Find-YumWireGuard
     $why='A VPN needs servers, so YUMRAM brings the app side: it connects a WireGuard config you get for free from Proton VPN (account.protonvpn.com > Downloads > WireGuard configuration, free servers included), from Mullvad, or from your own server. WireGuard (open source, wireguard.com) does the encryption; YUMRAM adds it with one administrator prompt, then connects and disconnects with one click - and by itself on open Wi-Fi.'
-    if(-not $exe){
-        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Your own VPN tunnel (WireGuard)' -State 'Info' -Text 'WireGuard is not installed. With it, YUMRAM can run your VPN for you - no extra VPN app needed.' -Advice ($why+"`n`n"+'Install opens Windows'' own package manager (winget) for the official WireGuard app; you confirm there.') -Action 'wginstall' -ActionText 'Install WireGuard (official)' -StateText 'Not set up'
-        return $rows
-    }
+    # 5.27.6: no VPN app needed - YUMRAM's own engine runs WireGuard's signed driver itself (the WireGuard app is
+    # used only for tunnels added with it earlier, or when chosen in config: VpnEngine = WireGuard).
+    $own=((Get-YumVpnEngine) -eq 'YUMRAM')
+    if($own){ $why='A VPN needs servers, so YUMRAM brings everything else: add a WireGuard config you get for free from Proton VPN (account.protonvpn.com > Downloads > WireGuard configuration, free servers included), from Mullvad, or from your own server. YUMRAM''s own VPN engine runs it with WireGuard''s signed driver - no VPN app to install - with a kill switch (nothing leaks if the tunnel drops), DNS leak blocking, and your home network (printers, TV) still reachable. One administrator prompt to add a tunnel (the first time YUMRAM also fetches WireGuard''s driver, about 1 MB, signature checked), then one click to connect - and by itself on open Wi-Fi.' }
     $tunnels=@(Get-YumWireGuardTunnels)
     foreach($t in $tunnels){
         $ks=if($t.KillSwitch){'kill switch on (nothing leaks if the tunnel drops)'}else{'kill switch off (only some traffic goes through it)'}
         if(-not $t.Installed){
-            $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $t.Label) -State 'Warning' -Text 'This tunnel is no longer in WireGuard (removed outside YUMRAM). Add the config again.' -Advice $why -Action 'wgforget' -ActionText 'Remove from the list' -Data $t -StateText 'Missing'
+            $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $t.Label) -State 'Warning' -Text 'This tunnel was removed outside YUMRAM. Add the config again.' -Advice $why -Action 'wgforget' -ActionText 'Remove from the list' -Data $t -StateText 'Missing'
             continue
         }
-        $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $t.Label) -State $(if($t.Running){'Good'}else{'Info'}) -Text $(if($t.Running){'Connected - {0}.' -f $ks}else{'Not connected - {0}.' -f $ks}) -Advice ($why+"`n`nAfter connecting, press Check my connection to see that websites now see the VPN's country.") -Action $(if($t.Running){'wgdisconnect'}else{'wgconnect'}) -ActionText $(if($t.Running){'Disconnect'}else{'Connect'}) -Data $t -StateText $(if($t.Running){'Connected'}else{'Off'})
+        $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $t.Label) -State $(if($t.Running){'Good'}else{'Info'}) -Text $(if($t.Error){'Did not connect: {0}' -f $t.Error}elseif($t.Running){'Connected - {0}{1}.' -f $ks,$(if($t.LastHandshake){', server answered {0:t}' -f $t.LastHandshake}else{''})}else{'Not connected - {0}.' -f $ks}) -Advice ($why+"`n`nAfter connecting, press Check my connection to see that websites now see the VPN's country.") -Action $(if($t.Running){'wgdisconnect'}else{'wgconnect'}) -ActionText $(if($t.Running){'Disconnect'}else{'Connect'}) -Data $t -StateText $(if($t.Running){'Connected'}else{'Off'})
     }
     if($tunnels.Count){
         $auto=($script:Yum.Config['VpnAutoConnectOpenWifi'] -ne $false)
         $rows+=New-YumSecurityRow -Area 'Network' -Name 'Connect on open Wi-Fi' -State 'Info' -Text $(if($auto){'On: when you join a Wi-Fi without a password, YUMRAM connects your tunnel by itself.'}else{'Off: YUMRAM only warns on open Wi-Fi.'}) -Advice 'Cafés, hotels and airports: anyone nearby can read what is not encrypted on an open Wi-Fi.' -Action 'wgauto' -ActionText $(if($auto){'Turn off'}else{'Turn on'}) -StateText $(if($auto){'On'}else{'Off'})
     }
-    $rows+=New-YumSecurityRow -Area 'Network' -Name $(if($tunnels.Count){'Add another VPN tunnel'}else{'Your own VPN tunnel (WireGuard)'}) -State 'Info' -Text $(if($tunnels.Count){'Add a config for another server or country.'}else{'WireGuard is installed. Add a config file (.conf) and YUMRAM connects it for you.'}) -Advice $why -Action 'wgadd' -ActionText 'Add a WireGuard config…' -StateText $(if($tunnels.Count){'Info'}else{'Not set up'})
+    $rows+=New-YumSecurityRow -Area 'Network' -Name $(if($tunnels.Count){'Add another VPN tunnel'}else{'Your own VPN tunnel (WireGuard)'}) -State 'Info' -Text $(if($tunnels.Count){'Add a config for another server or country.'}else{ if($own){'Add a WireGuard config file (.conf) and YUMRAM connects it with its own VPN engine - no VPN app needed.'}else{'WireGuard is installed. Add a config file (.conf) and YUMRAM connects it for you.'} }) -Advice $why -Action 'wgadd' -ActionText 'Add a WireGuard config…' -StateText $(if($tunnels.Count){'Info'}else{'Not set up'})
     return $rows
 }

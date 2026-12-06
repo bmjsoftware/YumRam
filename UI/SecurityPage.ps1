@@ -11,7 +11,7 @@ function Start-YumSecurityJob {
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
         param([string]$Root,$Y,[string]$WorkText,$Arg)
-        foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Defender.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\ClamAv.ps1','Core\Dns.ps1'){ . (Join-Path $Root $m) }
+        foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Defender.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\YumVpn.ps1','Core\ClamAv.ps1','Core\Dns.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Y
         & ([scriptblock]::Create($WorkText)) $Arg
     }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Argument)
@@ -85,6 +85,19 @@ function Update-YumSecurityList {
         if(@($State.Quarantine).Count){ $parts+=('{0} in quarantine' -f @($State.Quarantine).Count) }
         $ui.Details.Text=('{0}  •  {1:T}' -f ($parts -join '  •  '),(Get-Date))
     }
+}
+
+function New-YumScanFindRow {
+    # One scan find as a Security row. 5.27.6: heuristic finds of YUMRAM's own engine are "Suspicious" (a warning,
+    # with why), not "Virus" - no signature names them, so a false alarm is likelier.
+    param($Find,[string]$Engine)
+    if([string]::IsNullOrEmpty($Engine)){ $Engine='ClamAV' }
+    $name=[IO.Path]::GetFileName(([string]$Find.Path -split '>')[-1])
+    $heur=($Find.PSObject.Properties['Layer'] -and [string]$Find.Layer -eq 'heuristic')
+    if($heur){
+        return (New-YumSecurityRow -Area 'Virus scan' -Name ('Suspicious file: {0}' -f $name) -State 'Warning' -Text ('{0} in {1} - {2}' -f $Find.Threat,$Find.Path,$Find.Detail) -Advice 'No virus list names this file, but it behaves like malware often does. If you do not know where it came from, move it to quarantine (you can put it back). If you trust it, check it at virustotal.com.' -Action 'quarantine' -ActionText 'Move to quarantine' -Data $Find -StateText 'Suspicious')
+    }
+    return (New-YumSecurityRow -Area 'Virus scan' -Name ('{1} found: {0}' -f $name,$Engine) -State 'Bad' -Text ('{0} in {1}' -f $Find.Threat,$Find.Path) -Advice 'Move it to quarantine: it cannot run from there, and you can put it back if it turns out to be a false alarm. If you know the file and trust it, check it at virustotal.com.' -Action 'quarantine' -ActionText 'Move to quarantine' -Data $Find -StateText 'Virus')
 }
 
 function Update-YumClamPanel {
@@ -365,7 +378,7 @@ function Invoke-YumSecurityAction {
                 }
             }
             'quarantine' {
-                $res=Move-YumToQuarantine -Path ([string]$r.Data.Path) -Threat ([string]$r.Data.Threat)
+                $res=Move-YumToQuarantine -Path (([string]$r.Data.Path -split ">")[0]) -Threat ([string]$r.Data.Threat)
                 $ui.Details.Text=[string]$res.Message; $State.Message=[string]$res.Message
                 if($res.Success){ $State.ClamFound=@($State.ClamFound | Where-Object { [string]$_.Data.Path -ne [string]$r.Data.Path }); $State.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $State; try{ Show-YumToast -Text 'Moved to quarantine' }catch{} }
             }
@@ -412,7 +425,7 @@ function Invoke-YumClamBackground {
                     $sec=$script:Yum.Pages['Security']
                     if($null -ne $sec -and $null -ne $sec.Window.Tag){
                         $st=$sec.Window.Tag
-                        $st.ClamFound=@(@($st.ClamFound)+@($found | ForEach-Object { New-YumSecurityRow -Area 'Virus scan' -Name ('{1} found: {0}' -f [IO.Path]::GetFileName([string]$_.Path),$st.ScanEngineName) -State 'Bad' -Text ('{0} in {1} ({2})' -f $_.Threat,$_.Path,$what) -Advice 'Move it to quarantine: it cannot run from there, and you can put it back if it turns out to be a false alarm.' -Action 'quarantine' -ActionText 'Move to quarantine' -Data $_ -StateText 'Virus' }))
+                        $st.ClamFound=@(@($st.ClamFound)+@($found | ForEach-Object { New-YumSecurityRow -Area 'Virus scan' -Name ('ClamAV found: {0}' -f [IO.Path]::GetFileName([string]$_.Path)) -State 'Bad' -Text ('{0} in {1} ({2})' -f $_.Threat,$_.Path,$what) -Advice 'Move it to quarantine: it cannot run from there, and you can put it back if it turns out to be a false alarm.' -Action 'quarantine' -ActionText 'Move to quarantine' -Data $_ -StateText 'Virus' }))
                         try{ Update-YumSecurityList -State $st }catch{}
                     }
                     $script:Yum['ClamWatchFound']=@(@($script:Yum['ClamWatchFound'])+$found | Where-Object { $null -ne $_ })
@@ -667,10 +680,10 @@ function Start-YumClamScanRun {
         $cur=[string]$S.Current; if($cur.Length -gt 70){ $cur='…'+$cur.Substring($cur.Length-69) }
         $ui.ClamStatus.Text=if([string]$S.Phase -ne 'Scanning'){'{0}: {1} ({2} s{3})' -f $st.ClamLabel,$S.Phase,$secs,$(if($st.ScanEngineName -eq 'ClamAV'){' - ClamAV loads ~10 million signatures first'}else{''})}else{'{0}: {1:N0} files checked, {2} found  •  {3}' -f $st.ClamLabel,[int]$S.Files,$S.Found.Count,$cur}
         $ui.Details.Text=('{0}: {1:N0} files checked, {2} found  •  {3} s' -f $st.ClamLabel,[int]$S.Files,$S.Found.Count,$secs)
-        if($S.Found.Count -ne @($st.ClamFound).Count){ $st.ClamFound=@($S.Found | ForEach-Object { New-YumSecurityRow -Area 'Virus scan' -Name ('{1} found: {0}' -f [IO.Path]::GetFileName([string]$_.Path),$st.ScanEngineName) -State 'Bad' -Text ('{0} in {1}' -f $_.Threat,$_.Path) -Advice 'Move it to quarantine: it cannot run from there, and you can put it back if it turns out to be a false alarm. If you know the file and trust it, check it at virustotal.com.' -Action 'quarantine' -ActionText 'Move to quarantine' -Data $_ -StateText 'Virus' }); Update-YumSecurityList -State $st }
+        if($S.Found.Count -ne @($st.ClamFound).Count){ $st.ClamFound=@($S.Found | ForEach-Object { New-YumScanFindRow -Find $_ -Engine $st.ScanEngineName }); Update-YumSecurityList -State $st }
     } -Done {
         param($st,$r)
-        $st.ClamFound=@(@($r.Found) | ForEach-Object { New-YumSecurityRow -Area 'Virus scan' -Name ('{1} found: {0}' -f [IO.Path]::GetFileName([string]$_.Path),$st.ScanEngineName) -State 'Bad' -Text ('{0} in {1}' -f $_.Threat,$_.Path) -Advice 'Move it to quarantine: it cannot run from there, and you can put it back if it turns out to be a false alarm. If you know the file and trust it, check it at virustotal.com.' -Action 'quarantine' -ActionText 'Move to quarantine' -Data $_ -StateText 'Virus' })
+        $st.ClamFound=@(@($r.Found) | ForEach-Object { New-YumScanFindRow -Find $_ -Engine $st.ScanEngineName })
         $n=@($st.ClamFound).Count
         $skip=0; try{ $skip=[int]$r.Errors }catch{}
         $st.Message=if($r.Message){('{0}: {1}' -f $st.ClamLabel,$r.Message)}else{('{0} finished: {1:N0} files checked, {2}{3}. Report: {4}' -f $st.ClamLabel,[int]$r.Files,$(if($n){'{0} found - see the list' -f $n}else{'nothing found'}),$(if($skip){' ({0} file{1} could not be read - in use or protected)' -f $skip,$(if($skip -eq 1){''}else{'s'})}else{''}),$r.Log)}

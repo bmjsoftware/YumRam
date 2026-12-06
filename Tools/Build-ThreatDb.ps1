@@ -76,7 +76,10 @@ if(-not $ok.Count){ throw 'No rule file loads in the YUMRAM engine - nothing to 
 $clean=@(foreach($d in $CleanDir){ if(Test-Path -LiteralPath $d){ Get-ChildItem -LiteralPath $d -File -Include *.exe,*.dll,*.sys -Recurse -ErrorAction SilentlyContinue | Select-Object -First ([int]($CleanMaxFiles/[math]::Max(1,$CleanDir.Count))) | ForEach-Object FullName } })
 $all=New-Object YumScan.Engine; foreach($n in $ok){ try{ $all.LoadRulesFile((Join-Path $rules $n)) }catch{} }
 $fp=@{}
-foreach($f in $clean){ try{ foreach($h in $all.ScanFile($f)){ if(-not $fp.ContainsKey($h.Threat)){ $fp[$h.Threat]=$f } } }catch{} }
+$all.UseHeuristics=$false; $all.RegexBudgetMs=2000   # rules only; a generous regex budget so a false alarm is not missed
+$swc=[Diagnostics.Stopwatch]::StartNew()
+foreach($h in @($all.ScanFilesParallel([string[]]$clean))){ if(-not $fp.ContainsKey($h.Threat)){ $fp[$h.Threat]=$h.Path } }
+Note ('Clean scan: {0:N0} files in {1:N0} s on {2} processors; {3} regex strings without a literal anchor, regex budget reached on {4} files.' -f $clean.Count,$swc.Elapsed.TotalSeconds,[Environment]::ProcessorCount,$all.RegexAlwaysCount,$all.RegexBudgetHits)
 $fp.Remove('YUMRAM_Test_EICAR')
 [IO.File]::WriteAllLines((Join-Path $rules 'yumram_disabled.txt'),[string[]]@($fp.Keys | Sort-Object))
 foreach($r in ($fp.Keys | Sort-Object)){ Note ('  switched off {0}: flagged clean {1}' -f $r,$fp[$r]) }

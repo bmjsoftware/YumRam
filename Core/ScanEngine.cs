@@ -9,6 +9,8 @@
 //                        filesize, uintN() reads and rule references. Rules using modules (pe., math.) or "for" loops
 //                        are skipped and counted, never half-evaluated.
 //   3. Containers      - files inside .zip archives (one level, size-capped).
+//   4. Heuristics      - suspicious traits no signature names yet (see class Heuristics): disguised file names,
+//                        packed / self-modifying programs with injection imports, script download-and-run chains.
 // Fast path: every literal piece of every string gives a 4-byte anchor; one pass over the file looks anchors up in a
 // hash table (a 64K bitmap rejects most positions first), and only anchor hits are verified in full.
 // C# 5 (the compiler in Windows PowerShell 5.1).
@@ -295,7 +297,7 @@ namespace YumScan
     {
         public long Machine, NumberOfSections, Timestamp, Characteristics, EntryPoint = -1, EntryPointRva, ImageBase, Subsystem, DllCharacteristics;
         public long SizeOfImage, SizeOfHeaders, Checksum, LinkerMajor, LinkerMinor, NumberOfSignatures, NumberOfResources, OverlayOffset, OverlaySize;
-        public bool Is64;
+        public bool Is64, IsDotNet;
         public List<PeSection> Sections = new List<PeSection>();
         public List<string[]> Imports = new List<string[]>();   // { dll (lower), function or "", ordinal or "" }
         public List<string> Exports = new List<string>();
@@ -372,6 +374,7 @@ namespace YumScan
                     long ed = p.RvaToOffset(exp[0]); long nNames = p.U32(ed + 24), names = p.RvaToOffset(p.U32(ed + 32));
                     for (int i = 0; ed >= 0 && names >= 0 && i < Math.Min(nNames, 20000); i++) { string n = p.CStr(p.RvaToOffset(p.U32(names + i * 4)), 512); if (n != null) p.Exports.Add(n); }
                 }
+                long[] clr = dir(14); p.IsDotNet = clr[0] > 0 && clr[1] > 0;
                 long[] sec = dir(4); p.NumberOfSignatures = (sec[0] > 0 && sec[1] > 0) ? 1 : 0;
                 long[] res = dir(2); if (res[0] > 0 && res[1] > 0) { long ro = p.RvaToOffset(res[0]); if (ro >= 0) p.NumberOfResources = p.CountResources(ro, ro, 0); }
                 return p;
@@ -1117,6 +1120,144 @@ namespace YumScan
     }
 
     // ------------------------------------------------------------------ engine
+    // ------------------------------------------------------------------ layer 4: heuristics
+    // Traits real-world malware shows before any signature exists, scored so that one trait alone is never enough
+    // (apart from name tricks nothing legitimate uses). Ideas from how other scanners do it: ClamAV's heuristic
+    // alerts (broken/packed executables), Microsoft Defender's attack-surface-reduction rules (obfuscated scripts,
+    // scripts that download and launch, tampering with the antivirus, deleting shadow copies) and MITRE ATT&CK
+    // (T1036 masquerading, T1027 obfuscation, T1055 process injection, T1490 inhibit recovery).
+    // Indicator strings are kept reversed so this source file itself does not look like what it detects.
+    internal static class Heuristics
+    {
+        public const int Threshold = 6;
+        static string R(string x) { char[] c = x.ToCharArray(); Array.Reverse(c); return new string(c); }
+
+        static readonly Regex DoubleExt = new Regex(@"\.(pdf|docx?|xlsx?|pptx?|rtf|txt|jpe?g|png|gif|bmp|mp3|mp4|avi|mov|wav|zip|rar|7z|html?)[\s_]*\.(exe|scr|pif|com|bat|cmd|vbs|vbe|js|jse|wsf|wsh|hta|lnk|ps1|msi|jar)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex PadExt = new Regex(@"\s{6,}\.(exe|scr|pif|com|bat|cmd|vbs|js|hta|lnk|ps1)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly string[] ScriptExt = { ".ps1", ".psm1", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".lnk", ".sct" };
+        static readonly string[] Packers = { "upx0", "upx1", ".aspack", ".adata", ".petite", ".mpress1", ".mpress2", ".themida", ".winlice", ".vmp0", ".vmp1", ".enigma1", ".enigma2", "pec2", ".nsp0", ".nsp1", ".packed", ".y0da", "kkrunchy", ".perplex", ".spack", ".svkp", "pebundle", ".boom", ".ccg", ".charmve", ".ecode", ".edata2" };
+        static readonly Regex B64Run = new Regex(@"-(e|ec|en|enc|enco|encod|encodedcommand)\s+[A-Za-z0-9+/=]{40,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex LongB64 = new Regex(@"[A-Za-z0-9+/]{2000,}={0,2}", RegexOptions.CultureInvariant);
+        static readonly Regex Hidden = new Regex(@"-(w|wi|win|window|windowstyle)\s+(hidden|1)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        public static ScanHit Check(string name, byte[] buf, int len)
+        {
+            string file = name; int gt = file.LastIndexOf('>'); if (gt >= 0) file = file.Substring(gt + 1);
+            int sl = Math.Max(file.LastIndexOf('\\'), file.LastIndexOf('/')); if (sl >= 0) file = file.Substring(sl + 1);
+            bool isPe = len > 64 && buf[0] == 'M' && buf[1] == 'Z';
+            // Name tricks (T1036): right-to-left override characters, or a document name hiding a program.
+            if (file.IndexOf('\u202E') >= 0 || file.IndexOf('\u202D') >= 0 || file.IndexOf('\u202B') >= 0)
+                return Hit(name, "YUMRAM.Heur.NameTrick.RightToLeft", 10, "file name uses a hidden right-to-left character to fake its extension");
+            if (DoubleExt.IsMatch(file) || PadExt.IsMatch(file))
+            {
+                string ext = Path.GetExtension(file).ToLowerInvariant();
+                bool real = isPe || Array.IndexOf(ScriptExt, ext) >= 0 || ext == ".jar" || ext == ".msi";
+                if (real) return Hit(name, "YUMRAM.Heur.NameTrick.DoubleExtension", 8, "a program named like a document or picture (" + file + ")");
+            }
+            if (isPe) return CheckPe(name, buf, len);
+            string e2 = Path.GetExtension(file).ToLowerInvariant();
+            if (Array.IndexOf(ScriptExt, e2) >= 0 && len <= 4 * 1024 * 1024) return CheckScript(name, e2, buf, len);
+            return null;
+        }
+
+        static ScanHit Hit(string name, string threat, int score, string why)
+        {
+            var h = new ScanHit(); h.Path = name; h.Threat = threat; h.Layer = "heuristic"; h.Detail = "suspicious (score " + score + "): " + why; return h;
+        }
+
+        static double Entropy(byte[] b, long off, long n)
+        {
+            if (off < 0 || n <= 0) return 0; long end = Math.Min(b.Length, off + n); if (end <= off) return 0;
+            var f = new long[256]; for (long i = off; i < end; i++) f[b[i]]++;
+            double t = end - off, h = 0; foreach (long c in f) if (c > 0) { double q = c / t; h -= q * Math.Log(q, 2); }
+            return h;
+        }
+
+        static ScanHit CheckPe(string name, byte[] buf, int len)
+        {
+            PeInfo p = PeInfo.Parse(buf, len); if (p == null) return null;
+            int score = 0; var why = new List<string>();
+            var fns = new HashSet<string>(StringComparer.OrdinalIgnoreCase); foreach (string[] im in p.Imports) if (im[1].Length > 0) fns.Add(im[1]);
+            Func<string[], bool> any = delegate (string[] xs) { foreach (string x in xs) if (fns.Contains(x)) return true; return false; };
+            // T1055 process injection: allocate + write in another process + start code there.
+            if (any(new[] { "VirtualAllocEx", "NtAllocateVirtualMemory", "ZwAllocateVirtualMemory" }) && any(new[] { "WriteProcessMemory", "NtWriteVirtualMemory", "ZwWriteVirtualMemory" })
+                && any(new[] { "CreateRemoteThread", "CreateRemoteThreadEx", "NtCreateThreadEx", "RtlCreateUserThread", "QueueUserAPC", "NtQueueApcThread", "SetThreadContext", "NtSetContextThread" }))
+            { score += 3; why.Add("imports for injecting code into other programs"); }
+            if (!p.IsDotNet)
+            {
+                PeSection ep = null; int epi = -1;
+                for (int i = 0; i < p.Sections.Count; i++) { PeSection sc = p.Sections[i]; if (p.EntryPointRva >= sc.VirtualAddress && p.EntryPointRva < sc.VirtualAddress + Math.Max(sc.VirtualSize, sc.RawSize)) { ep = sc; epi = i; break; } }
+                if (ep != null && (ep.Characteristics & 0x80000000L) != 0 && (ep.Characteristics & 0x20000000L) != 0) { score += 3; why.Add("starts in a section that is both writable and executable (self-modifying)"); }
+                if (ep == null && p.EntryPointRva > 0 && (p.Characteristics & 0x2000) == 0) { score += 2; why.Add("start address outside every section"); }
+                else if (ep != null && epi == p.Sections.Count - 1 && p.Sections.Count > 2) { score += 1; why.Add("starts in the last section"); }
+                foreach (PeSection sc in p.Sections) { if (Array.IndexOf(Packers, sc.Name.ToLowerInvariant()) >= 0) { score += 2; why.Add("packed with " + sc.Name); break; } }
+                if (ep != null && ep.RawSize >= 4096 && Entropy(buf, ep.RawOffset, ep.RawSize) > 7.3) { score += 2; why.Add("program code is encrypted or compressed"); }
+                if (fns.Count > 0 && fns.Count <= 6 && fns.Contains("GetProcAddress") && (fns.Contains("LoadLibraryA") || fns.Contains("LoadLibraryW") || fns.Contains("LoadLibraryExA") || fns.Contains("LoadLibraryExW")))
+                { score += 2; why.Add("hides what it uses (only " + fns.Count + " imports, looked up at run time)"); }
+                if (p.Imports.Count == 0 && p.Subsystem != 1 && (p.Characteristics & 0x2000) == 0) { score += 1; why.Add("no imports"); }
+            }
+            if (p.NumberOfSignatures > 0) { score -= 4; why.Add("carries a digital signature (-4)"); }
+            if (score < Threshold) return null;
+            return Hit(name, p.IsDotNet ? "YUMRAM.Heur.Suspicious.DotNet" : "YUMRAM.Heur.Suspicious.Program", score, string.Join("; ", why));
+        }
+
+        static ScanHit CheckScript(string name, string ext, byte[] buf, int len)
+        {
+            // Text as ASCII plus, when it looks like UTF-16 (PowerShell, shortcuts), the UTF-16 reading.
+            string t = Encoding.ASCII.GetString(buf, 0, len);
+            int zeros = 0; for (int i = 1; i < Math.Min(len, 4096); i += 2) if (buf[i] == 0) zeros++;
+            if (zeros > 64 || ext == ".lnk") t += "\n" + Encoding.Unicode.GetString(buf, 0, len & ~1);
+            string l = t.ToLowerInvariant();
+            int score = 0; var why = new List<string>();
+            Func<string, bool> has = delegate (string x) { return l.IndexOf(x, StringComparison.Ordinal) >= 0; };
+            Func<string[], bool> any = delegate (string[] xs) { foreach (string x in xs) if (l.IndexOf(x, StringComparison.Ordinal) >= 0) return true; return false; };
+            bool ps = has("powershell") || has("pwsh") || ext == ".ps1" || ext == ".psm1";
+            // Download-and-run, hidden start and certutil only count when they sit on the same line (one command):
+            // big legitimate scripts (YUMRAM's own included) mention downloading and starting things far apart.
+            // Lines that are detection patterns (a regex listing these very commands, as security tools have) are not commands.
+            var cmdLines = new List<string>();
+            foreach (string ln in l.Split('\n')) { int bars = 0; foreach (char ch in ln) if (ch == '|') bars++; if (bars > 8 || ln.Contains("(?i)") || ln.Contains("\\b")) continue; cmdLines.Add(ln); }
+            string[] lines = cmdLines.ToArray();
+            Func<string[], string[], bool> sameLine = delegate (string[] a, string[] b)
+            {
+                foreach (string ln in lines) { bool x = false, y = false; foreach (string s in a) if (ln.IndexOf(s, StringComparison.Ordinal) >= 0) { x = true; break; } if (!x) continue; foreach (string s in b) if (ln.IndexOf(s, StringComparison.Ordinal) >= 0) { y = true; break; } if (y) return true; }
+                return false;
+            };
+            string[] runW = { "iex", "invoke-expression", "scriptblock]::create", ".invoke()", "start-process", ".run(", "shellexecute", "rundll32", "regsvr32", "mshta", "wscript", "cscript", "start \"\"", "&& start", "& start " };
+            string[] dlW = { "downloadstring", "downloaddata", "downloadfile", "invoke-webrequest", "invoke-restmethod", " iwr ", " irm ", "(iwr ", "(irm ", "|iwr ", "|irm ", "net.webclient", "start-bitstransfer", "bitsadmin /transfer", "urlcache", "msxml2.xmlhttp", "winhttp.winhttprequest", "curl ", "wget " };
+            bool run = any(runW);
+            bool download = any(new[] { "downloadstring", "downloaddata", "downloadfile", "invoke-webrequest", "invoke-restmethod", " iwr ", " irm ", "(iwr ", "(irm ", "net.webclient", "start-bitstransfer", "bitsadmin /transfer", "urlcache", "msxml2.xmlhttp", "winhttp.winhttprequest", "adodb.stream", "curl ", "wget " });
+            if (ps && B64Run.IsMatch(t)) { score += 4; why.Add("runs a hidden base64-encoded PowerShell command"); }
+            if (has("frombase64string") && (has("iex") || has("invoke-expression") || has("scriptblock]::create") || has("load("))) { score += 4; why.Add("decodes base64 and runs it"); }
+            if (download && run && sameLine(dlW, runW)) { score += 4; why.Add("downloads something and runs it"); }
+            bool hid = false; foreach (string ln in lines) if (Hidden.IsMatch(ln) && (ln.Contains("-nop") || ln.Contains("-noprofile") || ln.Contains("bypass") || ln.Contains("-noni"))) { hid = true; break; }
+            if (hid) { score += 2; why.Add("starts PowerShell hidden, without profile or policy"); }
+            if (has(R("slitUismA").ToLowerInvariant()) || has(R("deliaFtinIisma").ToLowerInvariant()) || has(R("reffuBnacSismA").ToLowerInvariant())) { score += 5; why.Add("tries to switch off Windows' script scanning (AMSI)"); }
+            if ((has(R("ecnereferPpM-tes").ToLowerInvariant()) && (has(R("gnirotinoMemitlaeRelbasid").ToLowerInvariant()) || has(R("gnirotinoMroivaheBelbasid").ToLowerInvariant()))) || has(R("htaPnoisulcxE- ecnereferPpM-dda").ToLowerInvariant()) || has(R("ssecorPnoisulcxE- ecnereferPpM-dda").ToLowerInvariant()))
+            { score += 4; why.Add("switches off or blinds the antivirus"); }
+            // T1490: each recovery-wiping command counts; two together (or wiping every shadow copy) is ransomware's routine.
+            int wipe = 0;
+            if (sameLine(new[] { R("eteled nimdassv") }, new[] { R("swodahs") })) wipe += sameLine(new[] { R("eteled nimdassv") }, new[] { "/all" }) ? 2 : 1;
+            if (has(R("eteled ypocwodahs cimw")) || (has("win32_shadowcopy") && has(".delete("))) wipe++;
+            if (has(R("golatac eteled nimdabw"))) wipe++;
+            if (sameLine(new[] { "bcdedit" }, new[] { R("on delbaneyrevocer"), R("seruliafllaerongi") })) wipe++;
+            if (wipe > 0) { score += wipe >= 2 ? 6 + 2 * (wipe - 2) : 4; why.Add("deletes Windows' backup copies or recovery (ransomware does this)"); }
+            if (has("mshta") && (has("mshta http") || has("mshta vbscript:") || has("mshta javascript:") || has("mshta.exe http"))) { score += 3; why.Add("runs a script from the web through mshta"); }
+            if (has("regsvr32") && (has("/i:http") || has("scrobj.dll"))) { score += 4; why.Add("loads a remote script through regsvr32"); }
+            if (has("rundll32") && has("javascript:")) { score += 4; why.Add("runs JavaScript through rundll32"); }
+            if (sameLine(new[] { "certutil" }, new[] { "-decode", "-urlcache" })) { score += 2; why.Add("uses certutil to download or decode files"); }
+            int chr = Count(l, "chr("), fcc = Count(l, "fromcharcode"), conc = Count(l, "\"+\"") + Count(l, "'+'");
+            if ((chr > 60 || fcc > 20 || conc > 120) && any(new[] { "execute", "eval(", "iex", "invoke-expression", ".run(" })) { score += 3; why.Add("heavily obfuscated text that is then executed"); }
+            if (LongB64.IsMatch(t) && run) { score += 2; why.Add("carries a long encoded blob"); }
+            if (ext == ".lnk" && ps && score > 0) { score += 2; why.Add("a shortcut that launches PowerShell"); }
+            if (ext == ".hta" || ext == ".sct") { if (download) { score += 1; why.Add("an HTML application that downloads"); } }
+            if (score < Threshold) return null;
+            return Hit(name, "YUMRAM.Heur.Suspicious.Script", score, string.Join("; ", why));
+        }
+
+        static int Count(string s, string x) { int n = 0, i = 0; while ((i = s.IndexOf(x, i, StringComparison.Ordinal)) >= 0) { n++; i += x.Length; if (n > 1000) break; } return n; }
+    }
+
     public class Engine
     {
         List<Rule> rules = new List<Rule>();
@@ -1294,6 +1435,17 @@ namespace YumScan
             }
         }
 
+        // Many files on every processor (the daily build's clean-corpus check). The engine is read-only while scanning.
+        public List<ScanHit> ScanFilesParallel(string[] files)
+        {
+            var all = new List<ScanHit>();
+            System.Threading.Tasks.Parallel.ForEach(files, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, f =>
+            {
+                try { var h = ScanFile(f); if (h.Count > 0) lock (all) all.AddRange(h); } catch (Exception) { }
+            });
+            return all;
+        }
+
         public List<ScanHit> ScanBytes(string name, byte[] buf) { var hits = new List<ScanHit>(); ScanBuffer(name, buf, buf.Length, buf.Length, hits); return hits; }
 
         public string Sha256Of(byte[] b) { using (var s = new SHA256CryptoServiceProvider()) return Hex(s.ComputeHash(b)); }
@@ -1347,8 +1499,15 @@ namespace YumScan
                 }
             }
             foreach (Anchor a in shortAnchors) ScanShort(a, buf, len, found);
-            foreach (StrDef s in rxCandidates) RunRegex(s, buf, len, found);
-            if (len <= 4 * 1024 * 1024) foreach (StrDef s in regexAlways) RunRegex(s, buf, len, found);
+            // The file as text is decoded once per file (not once per regex), and regexes without a literal anchor share a
+            // time budget per file - thousands of them must not make one file take seconds.
+            var rt = new RxText(buf, len);
+            foreach (StrDef s in rxCandidates) RunRegex(s, buf, len, found, rt);
+            if (len <= 4 * 1024 * 1024 && regexAlways.Count > 0)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                foreach (StrDef s in regexAlways) { if (sw.ElapsedMilliseconds > RegexBudgetMs) { System.Threading.Interlocked.Increment(ref RegexBudgetHits); break; } RunRegex(s, buf, len, found, rt); }
+            }
             var ctx = new Ctx(); ctx.Buf = buf; ctx.Len = len; ctx.FileSize = fileSize; ctx.Hits = found; ctx.E = this;
             foreach (Rule r in rules)
             {
@@ -1357,7 +1516,15 @@ namespace YumScan
                 bool ok; try { ok = RuleMatches(r, ctx); } catch (Exception) { ok = false; }
                 if (ok) { var h = new ScanHit(); h.Path = name; h.Threat = r.Name; h.Layer = "rule"; h.Detail = r.Description; hits.Add(h); }
             }
+            if (UseHeuristics)
+            {
+                bool named = false; foreach (ScanHit x in hits) if (x.Path == name) { named = true; break; }
+                if (!named) { ScanHit hh = Heuristics.Check(name, buf, len); if (hh != null) hits.Add(hh); }
+            }
         }
+
+        // Layer 4 on/off (on by default). Heuristic finds are "suspicious", never "known malware": the page says so.
+        public bool UseHeuristics = true;
 
         // A rule whose condition can only be true when one of its strings was found is skipped when none was -
         // most files then cost one table pass. Anything unsure (not, or with a non-string side, none of) is evaluated.
@@ -1469,13 +1636,23 @@ namespace YumScan
         }
 
         static readonly Encoding latin1 = Encoding.GetEncoding(28591);
-        void RunRegex(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found)
+        // Regexes without a literal piece run on every file up to 4 MB; together they get this many ms per file.
+        public int RegexBudgetMs = 400; public int RegexBudgetHits;
+        public int RegexAlwaysCount { get { return regexAlways.Count; } }
+        internal class RxText
+        {
+            readonly byte[] b; readonly int n; string a; string[] w = new string[2];
+            public RxText(byte[] buf, int len) { b = buf; n = len; }
+            public string Ascii { get { if (a == null) a = latin1.GetString(b, 0, n); return a; } }
+            public string Wide(int align) { if (w[align] == null) w[align] = Encoding.Unicode.GetString(b, align, (n - align) & ~1); return w[align]; }
+        }
+        void RunRegex(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
         {
             try
             {
                 if (s.RxAscii)
                 {
-                    string text = latin1.GetString(buf, 0, len); int n = 0;
+                    string text = rt.Ascii; int n = 0;
                     for (Match m = s.Rx.Match(text); m.Success && n < 1000; m = m.NextMatch(), n++)
                     { if (!s.FullWord || WordBounded(buf, len, m.Index, m.Index + m.Length)) AddHit(found, s, m.Index); }
                 }
@@ -1484,7 +1661,7 @@ namespace YumScan
                     for (int align = 0; align < 2; align++)
                     {
                         if (len - align < 2) continue;
-                        string text = Encoding.Unicode.GetString(buf, align, (len - align) & ~1); int n = 0;
+                        string text = rt.Wide(align); int n = 0;
                         for (Match m = s.Rx.Match(text); m.Success && n < 1000; m = m.NextMatch(), n++) AddHit(found, s, align + m.Index * 2);
                     }
                 }
