@@ -13,6 +13,10 @@
   the larger list loads fast and uses little memory.
 - **Health check**: the *ClamAV* item is now *Virus scan*: it warns when the threat database is over a week old or no
   scan has run for two weeks.
+- **YUMRAM Guard knows all 135,000 fingerprints**: Guard checked new programs only against the MalwareBazaar list,
+  which is empty without an abuse.ch key. Now every new program outside the Windows folder is compared with all of
+  YUMRAM's known-malware fingerprints (SHA-256 and MD5), and a match is flagged wherever it runs, with the malware's
+  name. Each program file is hashed once; the list takes about 6 MB of memory.
 - **Quick scan checks where malware hides**: besides Downloads, Desktop, Temp and Startup, a Quick scan now checks
   the files behind Run and RunOnce entries, programs running right now, scheduled tasks and services (Windows' own
   files are skipped). For a script or DLL started by a Windows host (wscript, PowerShell, rundll32) it checks the

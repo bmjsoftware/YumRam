@@ -123,11 +123,19 @@ try{
     Assert-That ($null -ne $v -and $v.Severity -eq 'Medium' -and $v.Why -match 'not signed' -and $v.Sha256.Length -eq 64) 'An unsigned program in Downloads is flagged.'
     $signed=Join-Path $dl 'signed.exe'; Copy-Item (Join-Path $env:windir 'System32\whoami.exe') $signed
     Assert-That ($null -eq (Test-YumGuardFile -Path $signed)) 'A signed program in Downloads is not flagged.'
-    New-Item -ItemType Directory -Path (Join-Path $tmp2 'clamav\database') -Force | Out-Null
-    [IO.File]::WriteAllText((Join-Path $tmp2 'clamav\database\yumram_malwarebazaar.hsb'),('{0}:*:YUMRAM.Test:73' -f $v.Sha256)+"`n")
-    $script:Yum.GuardCache.Clear(); $v2=Test-YumGuardFile -Path $exe
-    Assert-That ($v2.Severity -eq 'High' -and $v2.Why -match 'MalwareBazaar') 'A file in YUMRAM''s malware hash list is High.'
-    Remove-Item (Join-Path $tmp2 'clamav') -Recurse -Force; $script:Yum.GuardHashSet=$null; $script:Yum.GuardCache.Clear()
+    # 5.27.8: every known-malware fingerprint (SHA-256 or MD5, any yumram_*.hsb) is High - wherever the program runs.
+    New-Item -ItemType Directory -Path (Join-Path $tmp2 'threat-db') -Force | Out-Null
+    $apps=Join-Path $env:LOCALAPPDATA ('yumguard-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $apps -Force | Out-Null
+    $other=Join-Path $apps 'other.exe'; [IO.File]::WriteAllBytes($other,[byte[]](1..200)); $omd5=(Get-FileHash $other -Algorithm MD5).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText((Join-Path $tmp2 'threat-db\yumram_iocs.hsb'),(('{0}:*:YUMRAM.IOC.Test.Family:73' -f $v.Sha256)+"`n"+('{0}:*:YUMRAM.IOC.Test.Md5:73' -f $omd5)+"`n"))
+    $script:Yum.GuardCache.Clear(); $script:Yum.GuardHashSet=$null; $v2=Test-YumGuardFile -Path $exe
+    Assert-That ($v2.Severity -eq 'High' -and $v2.Why -match 'known malware sample \(YUMRAM\.IOC\.Test\.Family\) and it runs from') ('A file in YUMRAM''s malware fingerprints is High: {0}' -f $v2.Why)
+    $inApps=Join-Path $apps 'tool.exe'; Copy-Item $exe $inApps
+    $v3=Test-YumGuardFile -Path $inApps; Assert-That ($v3.Severity -eq 'High' -and $v3.Why -notmatch ' and ') ('Known malware is flagged outside the usual drop places too: {0}' -f $v3.Why)
+    $v4=Test-YumGuardFile -Path $other; Assert-That ($v4.Severity -eq 'High' -and $v4.Why -match 'Md5') 'An MD5 fingerprint matches too.'
+    Assert-That ($null -eq (Test-YumGuardFile -Path (Join-Path $env:windir 'System32\whoami.exe'))) 'Windows'' own programs are not checked.'
+    Assert-That ($script:Yum.GuardHashSet.Count -ge 2) 'Fingerprints loaded compactly.'
+    Remove-Item (Join-Path $tmp2 'threat-db'),$apps -Recurse -Force; $script:Yum.GuardHashSet=$null; $script:Yum.GuardCache.Clear()
     # A real start: seed, start the probe, next tick raises one alert.
     $script:Yum.Config.GuardEnabled=$true; $script:Yum.GameSession=$null; $script:Yum.GameWasRunning=$false
     $script:Yum.GuardKnown=@{}; $script:Yum.GuardAlerts.Clear(); $script:Yum.LastGuardTick=[datetime]::MinValue; Invoke-YumGuardTick
