@@ -503,6 +503,39 @@ function Find-YumSteamGameFolder {
     return @{Folder='';Manifest=''}
 }
 
+function Get-YumLeftoverForbiddenFolders {
+    # Folders leftover cleanup never removes as a whole (lower case, no trailing \).
+    $up=$env:USERPROFILE
+    $list=@($env:windir,$env:SystemDrive,$env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramW6432,$env:ProgramData,$env:APPDATA,$env:LOCALAPPDATA,$up,$env:PUBLIC,$env:OneDrive,
+        (Join-Path $env:LOCALAPPDATA 'Programs'),(Split-Path -Parent $up),
+        (Join-Path $up 'AppData'),(Join-Path $up 'AppData\LocalLow'),(Join-Path $up 'Desktop'),(Join-Path $up 'Documents'),(Join-Path $up 'Downloads'),(Join-Path $up 'Pictures'),(Join-Path $up 'Music'),(Join-Path $up 'Videos'),(Join-Path $up 'Saved Games'))
+    foreach($pf in @($env:ProgramFiles,${env:ProgramFiles(x86)})){ if($pf){ $list+=(Join-Path $pf 'Common Files'); $list+=(Join-Path $pf 'WindowsApps') } }
+    foreach($k in 'Desktop','MyDocuments','MyPictures','MyMusic','MyVideos','CommonDesktopDirectory','CommonDocuments','StartMenu','CommonStartMenu','Programs','CommonPrograms'){ try{ $list+=[Environment]::GetFolderPath($k) }catch{} }
+    return @($list | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimEnd('\').ToLowerInvariant() } | Select-Object -Unique)
+}
+
+function Get-YumFolderDepth {
+    # D:\ -> 0, D:\Games -> 1, D:\Games\Foo -> 2 (UNC: \server\share counts as the root).
+    param([string]$Full)
+    $root=[IO.Path]::GetPathRoot($Full); if(-not $root){ return 0 }
+    $rest=$Full.Substring($root.Length).Trim('\')
+    if(-not $rest){ return 0 }
+    return @($rest.Split('\') | Where-Object { $_ }).Count
+}
+
+function Test-YumLeftoverFolderAllowed {
+    # 5.27.8 (audit): may this folder be offered as a leftover at all?
+    param([string]$Full,[string[]]$Forbidden=@(Get-YumLeftoverForbiddenFolders))
+    $low=$Full.TrimEnd('\').ToLowerInvariant()
+    if((Get-YumFolderDepth -Full $low) -lt 1){ return $false }                                   # a drive root or share
+    if($Forbidden -contains $low){ return $false }
+    foreach($p in $Forbidden){ if($p.StartsWith($low+'\')){ return $false } }                 # holds a protected folder
+    $leaf=[IO.Path]::GetFileName($low)
+    if($leaf -in 'steamapps','common','steamlibrary','steam','games','program files','program files (x86)','users','windows','windowsapps','xboxgames','epic games','gog games','riot games'){ return $false }
+    if($low -like '*\steamapps' -or $low -like '*\steamapps\common' -or $low -like '*\steamlibrary'){ return $false }
+    return $true
+}
+
 function Find-YumProgramLeftovers {
     # What an uninstalled program left behind - strict name matches only. Returns rows
     # @{Type=Folder|Shortcut|Registry; Path; Display; SizeMB; Ticked; Note}.
@@ -522,13 +555,16 @@ function Find-YumProgramLeftovers {
         foreach($p in @([string]$o.InstallLocation,[string]$o.DisplayIcon,[string](Split-YumCommandLine -Command ([string]$o.UninstallString)).File)){ if($p -and $p.Length -gt 3){ try{ [void]$used.Add(([IO.Path]::GetFullPath($p.Trim('"'))).TrimEnd('\').ToLowerInvariant()) }catch{} } }
     }
     $running=@(); try{ $running=@(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { try{ ([string]$_.Path).ToLowerInvariant() }catch{} } | Where-Object { $_ }) }catch{}
-    $forbidden=@($env:windir,$env:SystemDrive+'\',$env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramData,$env:APPDATA,$env:LOCALAPPDATA,$env:USERPROFILE,(Join-Path $env:USERPROFILE 'Desktop'),(Join-Path $env:USERPROFILE 'Documents'),(Join-Path $env:USERPROFILE 'Downloads')) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\').ToLowerInvariant() }
+    $forbidden=@(Get-YumLeftoverForbiddenFolders)
     $addFolder={ param([string]$Path,[string]$Why)
         try{
             if(-not $Path -or -not [IO.Directory]::Exists($Path)){return}
             $full=([IO.Path]::GetFullPath($Path)).TrimEnd('\'); $low=$full.ToLowerInvariant()
             if($seen.ContainsKey($low)){return}
             if($forbidden -contains $low){return}
+            # 5.27.8 (audit): never a drive root (an entry whose install folder is "D:\"), never a folder that holds a
+            # protected one (C:\Users), never a game library or shared component root.
+            if(-not (Test-YumLeftoverFolderAllowed -Full $full -Forbidden $forbidden)){return}
             if($low.StartsWith(($env:windir).ToLowerInvariant()+'\')){return}
             if($script:YumUninstallNeverNames -contains ([IO.Path]::GetFileName($full)).ToLowerInvariant()){return}
             try{ if(([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint) -ne 0){return} }catch{return}
@@ -540,7 +576,9 @@ function Find-YumProgramLeftovers {
             $seen[$low]=$true
             # AppData folders hold its settings and sometimes your own files (templates, saves): listed, not ticked.
             $userData=($low.StartsWith(([string]$env:APPDATA).ToLowerInvariant()+'\') -or $low.StartsWith(([string]$env:LOCALAPPDATA).ToLowerInvariant()+'\') -or $low.StartsWith((Join-Path $env:USERPROFILE 'AppData\LocalLow').ToLowerInvariant()+'\')) -and $Why -ne 'its install folder' -and -not $low.StartsWith((Join-Path $env:LOCALAPPDATA 'Programs').ToLowerInvariant()+'\')
-            [void]$rows.Add([pscustomobject]@{Type='Folder';Path=$full;Display=$full;SizeMB=(Get-YumFolderSizeMB -Path $full);Ticked=(-not $userData);Note=$(if($userData){'its settings and data - may include your own files; tick if you are sure'}else{$Why})})
+            # 5.27.8 (audit): a folder right at the top of a drive (D:\Games) may hold more than this program: listed, not ticked.
+            $topLevel=(Get-YumFolderDepth -Full $full) -lt 2
+            [void]$rows.Add([pscustomobject]@{Type='Folder';Path=$full;Display=$full;SizeMB=(Get-YumFolderSizeMB -Path $full);Ticked=(-not $userData -and -not $topLevel);Note=$(if($userData){'its settings and data - may include your own files; tick if you are sure'}elseif($topLevel){'a folder at the top of a drive - check it holds only this program before ticking'}else{$Why})})
         }catch{}
     }
     if([string]$Program.Kind -ne 'Store' -and [string]$Program.InstallLocation){ & $addFolder ([string]$Program.InstallLocation) 'its install folder' }
