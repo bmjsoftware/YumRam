@@ -161,7 +161,8 @@ function Get-YumDiskJunkCategories {
     $moreApps=@((Join-Path $env:APPDATA 'Slack\Cache'),(Join-Path $env:APPDATA 'Slack\Code Cache'),(Join-Path $env:APPDATA 'Slack\GPUCache'),
         (Join-Path $env:APPDATA 'Claude\Cache'),(Join-Path $env:APPDATA 'Claude\Code Cache'),(Join-Path $env:APPDATA 'Claude\GPUCache'),
         (Join-Path $env:USERPROFILE 'AppData\LocalLow\Sun\Java\Deployment\cache'),(Join-Path $env:APPDATA 'Sun\Java\Deployment\cache'),
-        (Join-Path $env:APPDATA 'vlc\art'),(Join-Path $env:APPDATA 'Zoom\logs'),(Join-Path $env:LOCALAPPDATA 'Microsoft\Office\OffDiag'))
+        (Join-Path $env:APPDATA 'vlc\art'),(Join-Path $env:APPDATA 'Zoom\logs'),(Join-Path $env:LOCALAPPDATA 'Microsoft\Office\OffDiag'),
+        (Join-Path $env:LOCALAPPDATA 'Battle.net\BrowserCaches'),(Join-Path $env:ProgramData 'GOG.com\Galaxy\webcache'))   # 5.27.7: game launchers' web caches (never GOG's support folder)
     # Store (MSIX) copy of the Claude app keeps its Electron caches inside its package folder.
     try{ foreach($pk in [IO.Directory]::GetDirectories((Join-Path $env:LOCALAPPDATA 'Packages'),'Claude_*')){ foreach($sub in 'Cache','Code Cache','GPUCache'){ $x=Join-Path $pk ('LocalCache\Roaming\Claude\'+$sub); if([IO.Directory]::Exists($x)){ $moreApps+=$x } } } }catch{}
     foreach($pat in @((Join-Path $env:LOCALAPPDATA 'Adobe\Acrobat'),(Join-Path $env:APPDATA 'GIMP'))){
@@ -183,6 +184,9 @@ function Get-YumDiskJunkCategories {
     $steam=@(); try{ $sp=[string](Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -Name SteamPath -ErrorAction Stop).SteamPath; if($sp){ $sp=$sp.Replace('/','\'); $steam=@((Join-Path $sp 'logs'),(Join-Path $sp 'dumps')) } }catch{}
     $storeTemp=@(); try{ $pk=Join-Path $la 'Packages'; if([IO.Directory]::Exists($pk)){ foreach($p in [IO.Directory]::GetDirectories($pk)){ foreach($s in 'AC\Temp','AC\INetCache'){ $x=Join-Path $p $s; if([IO.Directory]::Exists($x)){ $storeTemp+=$x } } } } }catch{}
     $pf86=${env:ProgramFiles(x86)}; if(-not $pf86){ $pf86=$env:ProgramFiles }
+    # 5.27.7: Android Studio keeps caches and logs per version (AndroidStudio2024.2 ...).
+    $studio=@(); try{ $g=Join-Path $la 'Google'; if([IO.Directory]::Exists($g)){ foreach($v in [IO.Directory]::GetDirectories($g,'AndroidStudio*')){ foreach($s in 'caches','log'){ $x=Join-Path $v $s; if([IO.Directory]::Exists($x)){ $studio+=$x } } } } }catch{}
+    $dl=Join-Path $env:USERPROFILE 'Downloads'; try{ $k=Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction Stop; $p=[Environment]::ExpandEnvironmentVariables([string]$k.'{374DE290-123F-4565-9164-39C4925E467B}'); if($p -and [IO.Directory]::Exists($p)){ $dl=$p } }catch{}
     @(
         [pscustomobject]@{Key='UserTemp';Name='Temporary files (your account)';Advice='Clean';Admin=$false;Auto=$true;MinAgeHours=24;Patterns=@();SkipExt=$script:YumTempKeepExt;SkipDirs=$script:YumTempKeepDirs;Roots=@($env:TEMP)
             Why='Leftover files programs and installers put in your Temp folder and forgot to delete.';Effect='Nothing you will notice. Never touched here: files from the last 24 hours, files still in use, documents, pictures, videos, music and archives (you may have opened them from an e-mail), and files Windows unpacked when you opened a zip.'}
@@ -203,13 +207,14 @@ function Get-YumDiskJunkCategories {
         # 5.15.2 (user: "disk cleanup needs to be better, do research"): app caches, driver installer leftovers, old
         # Windows logs, and Windows' own deep clean-up (component store, old drivers, previous Windows) - the same tools
         # Microsoft documents for Disk Cleanup / DISM, never hand-deleting system folders.
-        [pscustomobject]@{Key='AppCache';Name='App caches (Discord, Steam, Epic, Teams, VS Code, Slack, Claude, Java, Adobe Reader, GIMP, VLC, Zoom, Office)';Advice='Clean';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@()
+        [pscustomobject]@{Key='AppCache';Name='App caches (Discord, Steam, Epic, Battle.net, GOG Galaxy, Teams, VS Code, Slack, Claude, Java, Adobe Reader, GIMP, VLC, Zoom, Office)';Advice='Clean';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@()
             Roots=@((Join-Path $env:APPDATA 'discord\Cache'),(Join-Path $env:APPDATA 'discord\Code Cache'),(Join-Path $env:APPDATA 'discord\GPUCache'),(Join-Path $la 'Steam\htmlcache\Cache'),(Join-Path $la 'Steam\htmlcache\Code Cache'),(Join-Path $la 'Steam\htmlcache\GPUCache'),(Join-Path $la 'EpicGamesLauncher\Saved\webcache'),(Join-Path $la 'EpicGamesLauncher\Saved\webcache_4430'),(Join-Path $la 'EpicGamesLauncher\Saved\webcache_4147'),(Join-Path $la 'Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\Default\Cache'),(Join-Path $env:APPDATA 'Code\Cache'),(Join-Path $env:APPDATA 'Code\CachedData'),(Join-Path $env:APPDATA 'Code\Code Cache'),(Join-Path $env:APPDATA 'Microsoft\Teams\Cache'),(Join-Path $env:APPDATA 'Microsoft\Teams\Code Cache'),(Join-Path $env:APPDATA 'Microsoft\Teams\GPUCache'))+$steam+$moreApps
             Why='Web pictures and scripts these apps saved to open faster, plus Steam''s own log files and crash reports. Only caches: never your messages, logins, downloads, games, saves or settings. (Spotify is left out on purpose: its folder can hold the songs you downloaded for offline listening.)';Effect='The apps load things again the first time. Close the apps first for the biggest result; files in use are skipped.'}
         [pscustomobject]@{Key='StoreTemp';Name='Store app temporary files';Advice='Clean';Admin=$false;Auto=$false;MinAgeHours=24;Patterns=@();Roots=@($storeTemp)
             Why='Temporary files and web caches of apps from the Microsoft Store (Photos, Widgets, Xbox, Teams and others) - only their Temp and web-cache folders, never the apps'' data or settings.';Effect='Nothing you will notice. Files from the last 24 hours and files in use are skipped.'}
-        [pscustomobject]@{Key='DevCaches';Name='Developer download caches (pip, NuGet, npm, pnpm, Yarn, Go)';Advice='YourCall';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@()
-            Roots=@((Join-Path $la 'pip\Cache'),(Join-Path $la 'NuGet\v3-cache'),(Join-Path $la 'NuGet\plugins-cache'),(Join-Path $la 'npm-cache'),(Join-Path $la 'pnpm-cache'),(Join-Path $la 'Yarn\Cache'),(Join-Path $la 'go-build'))
+        [pscustomobject]@{Key='DevCaches';Name='Developer download caches (pip, NuGet, npm, pnpm, Yarn, Go, Android Studio, Docker Desktop)';Advice='YourCall';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@()
+            Roots=@(@((Join-Path $la 'pip\Cache'),(Join-Path $la 'NuGet\v3-cache'),(Join-Path $la 'NuGet\plugins-cache'),(Join-Path $la 'npm-cache'),(Join-Path $la 'pnpm-cache'),(Join-Path $la 'Yarn\Cache'),(Join-Path $la 'go-build'),
+                (Join-Path $env:APPDATA 'Docker Desktop\Cache'),(Join-Path $env:APPDATA 'Docker Desktop\Code Cache'),(Join-Path $env:APPDATA 'Docker Desktop\GPUCache'))+$studio)
             Why='Copies of packages that programming tools downloaded, and Go''s build cache. Only download/build caches: never your projects, installed packages or the pnpm store your projects link to.';Effect='Your call: the next build or install downloads or compiles those packages again, so it is slower once. Only shown if you have these tools.'}
         [pscustomobject]@{Key='UpdaterDownloads';Name='Old app updater downloads (Edge, Chrome)';Advice='Clean';Admin=$true;Auto=$false;MinAgeHours=168;Patterns=@()
             Roots=@((Join-Path $pf86 'Microsoft\EdgeUpdate\Download'),(Join-Path $pf86 'Google\Update\Download'))
@@ -218,8 +223,17 @@ function Get-YumDiskJunkCategories {
             Roots=@((Join-Path $env:SystemDrive 'NVIDIA'),(Join-Path $env:SystemDrive 'AMD'),(Join-Path $pd 'NVIDIA Corporation\Downloader'))
             Why='Copies of NVIDIA / AMD driver installers that were unpacked or downloaded during driver updates (C:\NVIDIA, C:\AMD).';Effect='Your call: the installed driver is not touched. Use Open folder first - if you ever saved your own files in C:\AMD or C:\NVIDIA, do not clean this.'}
         [pscustomobject]@{Key='Logs';Name='Old Windows log files';Advice='Clean';Admin=$true;Auto=$true;MinAgeHours=720;Patterns=@('*.log','*.cab','*.etl')
-            Roots=@((Join-Path $win 'Logs\CBS'),(Join-Path $win 'Logs\DISM'),(Join-Path $win 'Logs\MoSetup'),(Join-Path $win 'Panther\UnattendGC'))
-            Why='Logs Windows writes while installing updates and features.';Effect='Nothing you will notice. Only logs older than 30 days.'}
+            Roots=@((Join-Path $win 'Logs\CBS'),(Join-Path $win 'Logs\DISM'),(Join-Path $win 'Logs\MoSetup'),(Join-Path $win 'Panther\UnattendGC'),(Join-Path $win 'Logs\WindowsUpdate'),(Join-Path $win 'Panther\NewOs\Panther'),(Join-Path $pd 'Microsoft\Windows Defender\Support'))
+            Why='Logs Windows writes while installing updates and features, Windows Update''s trace files, and Microsoft Defender''s own support logs.';Effect='Nothing you will notice. Only logs older than 30 days.'}
+        # 5.27.7 (user: research more disk cleaners - BleachBit's windows_defender cleaner): the copy of the previous
+        # virus list Defender keeps after each update. Never its quarantine, history or current virus list.
+        [pscustomobject]@{Key='DefenderBackup';Name='Microsoft Defender: backup of the previous virus list';Advice='Clean';Admin=$true;Auto=$false;MinAgeHours=24;Patterns=@();Roots=@((Join-Path $pd 'Microsoft\Windows Defender\Definition Updates\Backup'))
+            Why='After every virus-list update, Microsoft Defender keeps a copy of the previous list in case the new one has to be rolled back.';Effect='Nothing you will notice: your current virus list and protection are not touched, and Defender keeps a new copy at its next update. Files from the last 24 hours are kept.'}
+        # 5.27.7 (Storage Sense, PC Manager, Czkawka: old downloads): installers you already ran. Only files directly in
+        # Downloads (never inside a folder - an unzipped program keeps its .exe there), older than 30 days, and they go to
+        # the Recycle Bin, not deleted for good.
+        [pscustomobject]@{Key='OldInstallers';Name='Old installers in Downloads (to the Recycle Bin)';Advice='YourCall';Admin=$false;Auto=$false;MinAgeHours=720;Patterns=@('*.exe','*.msi','*.msix','*.msixbundle','*.appx','*.appxbundle');Roots=@($dl);TopOnly=$true;Recycle=$true
+            Why='Setup files (.exe, .msi, .msix) you downloaded more than 30 days ago - usually installers for programs that are already installed.';Effect='Your call: they go to the Recycle Bin, so you can put one back (the space comes free when the Recycle Bin is emptied). Only files directly in Downloads; programs inside folders (unzipped tools) are never touched. Use Open folder to look first.'}
         # 5.18.0 (owner: no cleaning by Windows' own tools): Windows' component-store and driver-store clean-up categories
         # are gone - the component store (WinSxS) and the driver store must never be cleaned by deleting files (that
         # breaks Windows Update and drivers), so YUMRAM leaves them alone instead of handing them to Windows.
@@ -348,13 +362,28 @@ function Get-YumOpenCacheApps {
     param([string[]]$Keys)
     $map=@{
         Browser=@(@('chrome','Chrome'),@('msedge','Edge'),@('brave','Brave'),@('opera','Opera'),@('vivaldi','Vivaldi'),@('firefox','Firefox'))
-        AppCache=@(@('slack','Slack'),@('claude','Claude'),@('Zoom','Zoom'),@('AcroRd32','Adobe Reader'),@('Acrobat','Adobe Acrobat'),@('vlc','VLC'),@('gimp-2.10','GIMP'),@('gimp-3.0','GIMP'),@('discord','Discord'),@('spotify','Spotify'),@('steamwebhelper','Steam'),@('EpicGamesLauncher','Epic Games'),@('ms-teams','Teams'),@('Teams','Teams (classic)'),@('steam','Steam'),@('Code','VS Code'))
-        DevCaches=@(@('node','Node.js'),@('dotnet','.NET'),@('pip','pip'),@('go','Go'))
+        AppCache=@(@('slack','Slack'),@('claude','Claude'),@('Zoom','Zoom'),@('AcroRd32','Adobe Reader'),@('Acrobat','Adobe Acrobat'),@('vlc','VLC'),@('gimp-2.10','GIMP'),@('gimp-3.0','GIMP'),@('discord','Discord'),@('spotify','Spotify'),@('steamwebhelper','Steam'),@('Battle.net','Battle.net'),@('GalaxyClient','GOG Galaxy'),@('EpicGamesLauncher','Epic Games'),@('ms-teams','Teams'),@('Teams','Teams (classic)'),@('steam','Steam'),@('Code','VS Code'))
+        DevCaches=@(@('node','Node.js'),@('dotnet','.NET'),@('pip','pip'),@('go','Go'),@('studio64','Android Studio'),@('Docker Desktop','Docker Desktop'))
         SteamLibraries=@(@('steam','Steam'))
     }
     $running=@{}; foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){ $running[$p.ProcessName.ToLowerInvariant()]=$true }
     $names=foreach($k in @($Keys)){ foreach($e in @($map[$k])){ if($null -ne $e -and $running.ContainsKey(([string]$e[0]).ToLowerInvariant())){ $e[1] } } }
     return @($names | Select-Object -Unique)
+}
+
+function Get-YumTopLevelFiles {
+    # 5.27.7: the files directly in a category's folders (no sub-folders) that match its patterns and age.
+    param($Category)
+    $cut=(Get-Date).AddHours(-[double]$Category.MinAgeHours)
+    foreach($r in @($Category.Roots)){
+        if(-not $r -or -not [IO.Directory]::Exists([string]$r)){ continue }
+        foreach($p in @($Category.Patterns)){
+            foreach($fi in @((New-Object IO.DirectoryInfo ([string]$r)).GetFiles([string]$p))){
+                if(($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($fi.Attributes -band [IO.FileAttributes]::System)){ continue }
+                if($fi.LastWriteTime -le $cut -and $fi.Extension -ieq [IO.Path]::GetExtension([string]$p)){ $fi }   # *.exe also matches .exe_ in .NET: the extension must be exact
+            }
+        }
+    }
 }
 
 function Measure-YumDiskJunk {
@@ -370,7 +399,8 @@ function Measure-YumDiskJunk {
         if($null -ne $Progress){ $Progress.Current=[string]$c.Name }
         $bytes=0L;$files=0L
         # 5.18.0: every category is measured by YUMRAM's own walker (the Recycle Bin too - its folders on each drive).
-        foreach($r in @($c.Roots)){ if(-not $r){continue}; $w=[YumDiskWalk]::WalkEx([string]$r,[string[]]@($c.Patterns),[double]$c.MinAgeHours,$false,(Get-YumCatList $c 'SkipExt'),(Get-YumCatList $c 'SkipDirs')); $bytes+=$w.Bytes; $files+=$w.Files }
+        if($c.PSObject.Properties['TopOnly'] -and [bool]$c.TopOnly){ foreach($fi in @(Get-YumTopLevelFiles -Category $c)){ $bytes+=$fi.Length; $files++ } }
+        else{ foreach($r in @($c.Roots)){ if(-not $r){continue}; $w=[YumDiskWalk]::WalkEx([string]$r,[string[]]@($c.Patterns),[double]$c.MinAgeHours,$false,(Get-YumCatList $c 'SkipExt'),(Get-YumCatList $c 'SkipDirs')); $bytes+=$w.Bytes; $files+=$w.Files } }
         $locked=([bool]$c.Admin -and -not $admin)
         $special=if($c.PSObject.Properties['Special']){[string]$c.Special}else{''}
         $windowsSizes=($special -and @($c.Roots).Count -eq 0)   # Windows works the size out itself while cleaning
@@ -422,7 +452,13 @@ function Invoke-YumDiskCleanup {
         try{
             # 5.18.0 (owner: "I want the program to do it, not Windows"): no Windows tools any more - every category
             # (Recycle Bin and Delivery Optimization included) is cleaned by YUMRAM's own code.
-            if($c.PSObject.Properties['Owned'] -and [bool]$c.Owned){
+            if($c.PSObject.Properties['Recycle'] -and [bool]$c.Recycle){
+                Add-Type -AssemblyName Microsoft.VisualBasic
+                foreach($fi in @(Get-YumTopLevelFiles -Category $c)){
+                    try{ $len=$fi.Length; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($fi.FullName,[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin); $freed+=$len; $del++; [void]$deletedList.Add(('{0}	{1}	{2}' -f $c.Name,$fi.FullName,$len)) }catch{ $skip++ }
+                }
+            }
+            elseif($c.PSObject.Properties['Owned'] -and [bool]$c.Owned){
                 # Windows.old and upgrade leftovers: removed by YUMRAM, taking ownership where Windows locked them.
                 Initialize-YumOwnedDeleteType
                 foreach($r in @($c.Roots)){ if(-not $r -or -not [IO.Directory]::Exists([string]$r)){continue}; $w=[YumOwnedDelete]::Delete([string]$r,$true); $freed+=$w.Freed; $del+=$w.Deleted; $skip+=$w.Skipped; foreach($dp in $w.DeletedPaths){ [void]$deletedList.Add(('{0}	{1}' -f $c.Name,$dp)) } }

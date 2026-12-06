@@ -69,7 +69,15 @@ try{
 # Categories: only known cache / temp folders, nothing personal.
 $cats=@(Get-YumDiskJunkCategories)
 Assert-That ($cats.Count -ge 8) 'Expected the cleanup categories.'
-$bad=@($cats | ForEach-Object { @($_.Roots) } | Where-Object { $_ -match '(?i)\\(Documents|Desktop|Downloads|Pictures|Music|Videos)(\\|$)|Cookies|Login Data|History|Bookmarks' })
+# 5.27.7: the one exception is "Old installers in Downloads" - only files directly in Downloads, only setup files, to the
+# Recycle Bin (not deleted), never automatic and never ticked. Anything else pointing at a personal folder still fails.
+$recycled=@($cats | Where-Object { $_.PSObject.Properties['Recycle'] -and [bool]$_.Recycle })
+foreach($rc in $recycled){
+    Assert-That ([bool]$rc.TopOnly -and -not [bool]$rc.Auto -and $rc.Advice -eq 'YourCall') ('{0}: a Recycle Bin category must be top-level only, your call, never automatic' -f $rc.Key)
+    Assert-That (@($rc.Roots).Count -eq 1 -and (Split-Path -Leaf ([string]$rc.Roots[0])) -ne '') ('{0}: one folder only' -f $rc.Key)
+    Assert-That (@($rc.Patterns | Where-Object { $_ -notmatch '^\*\.(exe|msi|msix|msixbundle|appx|appxbundle)$' }).Count -eq 0) ('{0}: only setup files' -f $rc.Key)
+}
+$bad=@($cats | Where-Object { -not ($_.PSObject.Properties['Recycle'] -and [bool]$_.Recycle) } | ForEach-Object { @($_.Roots) } | Where-Object { $_ -match '(?i)\\(Documents|Desktop|Downloads|Pictures|Music|Videos)(\\|$)|Cookies|Login Data|History|Bookmarks' })
 Assert-That ($bad.Count -eq 0) ('A category points at personal data: {0}' -f ($bad -join ', '))
 foreach($c in $cats){ Assert-That ([string]$c.Why -and [string]$c.Effect -and $c.Advice -in @('Clean','YourCall')) ('Category {0} needs a plain explanation and advice.' -f $c.Key) }
 Assert-That (@($cats | Where-Object { $_.Auto -and $_.Key -in @('Recycle','Browser','Shaders') }).Count -eq 0) 'The weekly automatic clean never empties the Recycle Bin, browser or game caches.'

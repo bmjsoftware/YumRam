@@ -1,7 +1,16 @@
 # Changelog
 
-# YUMRAM 5.27.7 (in progress) — Signed updates, VPN countries, a new Security page and its own VPN page, readable themes
+# YUMRAM 5.27.7 (in progress) — Signed updates, VPN countries, a new Security page and its own VPN page, readable themes, more disk cleanup
 
+- **More disk cleanup** (user: "research multiple disk cleaners, at least 8, one being BleachBit"): compared with
+  BleachBit, CCleaner, Microsoft PC Manager, Windows Storage Sense, Wise Disk Cleaner, PrivaZer, Glary Utilities,
+  Czkawka, WizTree and the winapp2 list. New: Battle.net and GOG Galaxy web caches (App caches); Android Studio
+  and Docker Desktop caches (Developer caches); Windows Update traces, upgrade setup logs and Microsoft
+  Defender's support logs older than 30 days (Old Windows logs); *Microsoft Defender: backup of the previous virus
+  list* (never its protection history or quarantine); and *Old installers in Downloads* - setup files older than 30
+  days, only directly in Downloads (never inside a folder), moved to the Recycle Bin, never ticked for you.
+  Left out on purpose: the hibernation file (needs a Windows tool), Prefetch (cleaning it slows start-up), WinSxS and
+  the Installer folder (unsafe), and Office's upload cache (can hold unsynced files).
 - **Signed updates** (#9): the updater installs a release only after its manifest checks out against BMJ Software's
   own signing key (ECDSA P-256, two keys built in). The manifest is stored next to the code on GitHub, separately from
   the release files. An unsigned, tampered, replayed or wrong-version manifest is refused, and so is a download whose
