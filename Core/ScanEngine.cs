@@ -53,7 +53,7 @@ namespace YumScan
     internal class Rule
     {
         public string Name; public string Description = ""; public bool Private; public bool Global;
-        public List<StrDef> Strings = new List<StrDef>(); public Node Cond; public int Index;
+        public List<StrDef> Strings = new List<StrDef>(); public Node Cond; public int Index; public bool NeedsString;
     }
 
     internal class Anchor
@@ -62,24 +62,70 @@ namespace YumScan
     }
 
     // ------------------------------------------------------------------ condition tree
-    internal abstract class Node { public abstract long Eval(Ctx c); }
+    // YARA semantics: a value that does not exist (pe.* on a file that is not a program, an offset past the end) is
+    // "undefined"; it makes the comparison around it false, and "a or b" is still true when one side is.
+    internal class Undef : Exception { }
+
+    internal abstract class Node
+    {
+        public abstract long Eval(Ctx c);
+        public virtual bool IsStr { get { return false; } }
+        public virtual string EvalStr(Ctx c) { return Eval(c).ToString(); }
+        public virtual double EvalDbl(Ctx c) { return Eval(c); }
+        public virtual bool IsDbl { get { return false; } }
+    }
 
     internal class Ctx
     {
         public byte[] Buf; public int Len; public long FileSize;
         public Dictionary<StrDef, List<int>> Hits; public Engine E; public Dictionary<Rule, bool> RuleDone = new Dictionary<Rule, bool>();
-        public List<int> HitsOf(StrDef s) { List<int> l; return Hits.TryGetValue(s, out l) ? l : null; }
+        public Dictionary<string, object> Vars = new Dictionary<string, object>(StringComparer.Ordinal);
+        public StrDef CurStr;   // "$" inside "for ... of ... : ( ... )"
+        PeInfo pe; bool peDone;
+        public PeInfo Pe { get { if (!peDone) { pe = PeInfo.Parse(Buf, Len); peDone = true; } return pe; } }
+        public PeInfo PeOrUndef { get { PeInfo p = Pe; if (p == null) throw new Undef(); return p; } }
+        public List<int> HitsOf(StrDef s) { if (s == null) s = CurStr; List<int> l; return s != null && Hits.TryGetValue(s, out l) ? l : null; }
     }
 
     internal class Num : Node { public long V; public Num(long v) { V = v; } public override long Eval(Ctx c) { return V; } }
+    internal class Dbl : Node { public double V; public Dbl(double v) { V = v; } public override long Eval(Ctx c) { return (long)V; } public override double EvalDbl(Ctx c) { return V; } public override bool IsDbl { get { return true; } } }
+    internal class StrLit : Node { public string V; public StrLit(string v) { V = v; } public override long Eval(Ctx c) { return V.Length > 0 ? 1 : 0; } public override bool IsStr { get { return true; } } public override string EvalStr(Ctx c) { return V; } }
     internal class FileSizeN : Node { public override long Eval(Ctx c) { return c.FileSize; } }
     internal class Bin : Node
     {
         public string Op; public Node A, B;
+        static bool Truth(Node n, Ctx c) { try { return n.Eval(c) != 0; } catch (Undef) { return false; } }
         public override long Eval(Ctx c)
         {
-            if (Op == "and") return (A.Eval(c) != 0 && B.Eval(c) != 0) ? 1 : 0;
-            if (Op == "or") return (A.Eval(c) != 0 || B.Eval(c) != 0) ? 1 : 0;
+            if (Op == "and") return (Truth(A, c) && Truth(B, c)) ? 1 : 0;
+            if (Op == "or") return (Truth(A, c) || Truth(B, c)) ? 1 : 0;
+            if (A.IsStr || B.IsStr)
+            {
+                string x = A.EvalStr(c), y = B.EvalStr(c);
+                switch (Op)
+                {
+                    case "==": return string.Equals(x, y, StringComparison.Ordinal) ? 1 : 0;
+                    case "!=": return string.Equals(x, y, StringComparison.Ordinal) ? 0 : 1;
+                    case "iequals": return string.Equals(x, y, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+                    case "contains": return x.IndexOf(y, StringComparison.Ordinal) >= 0 ? 1 : 0;
+                    case "icontains": return x.IndexOf(y, StringComparison.OrdinalIgnoreCase) >= 0 ? 1 : 0;
+                    case "startswith": return x.StartsWith(y, StringComparison.Ordinal) ? 1 : 0;
+                    case "istartswith": return x.StartsWith(y, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+                    case "endswith": return x.EndsWith(y, StringComparison.Ordinal) ? 1 : 0;
+                    case "iendswith": return x.EndsWith(y, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+                }
+                return 0;
+            }
+            if (A.IsDbl || B.IsDbl)
+            {
+                double x = A.EvalDbl(c), y = B.EvalDbl(c);
+                switch (Op)
+                {
+                    case "==": return x == y ? 1 : 0; case "!=": return x != y ? 1 : 0;
+                    case "<": return x < y ? 1 : 0; case ">": return x > y ? 1 : 0;
+                    case "<=": return x <= y ? 1 : 0; case ">=": return x >= y ? 1 : 0;
+                }
+            }
             long a = A.Eval(c), b = B.Eval(c);
             switch (Op)
             {
@@ -87,17 +133,33 @@ namespace YumScan
                 case "<": return a < b ? 1 : 0; case ">": return a > b ? 1 : 0;
                 case "<=": return a <= b ? 1 : 0; case ">=": return a >= b ? 1 : 0;
                 case "+": return a + b; case "-": return a - b; case "*": return a * b;
-                case "\\": return b == 0 ? 0 : a / b; case "%": return b == 0 ? 0 : a % b;
+                case "\\": if (b == 0) throw new Undef(); return a / b;
+                case "%": if (b == 0) throw new Undef(); return a % b;
                 case "&": return a & b; case "|": return a | b; case "^": return a ^ b;
                 case "<<": return a << (int)b; case ">>": return a >> (int)b;
             }
             return 0;
         }
+        public override bool IsDbl { get { return (Op == "+" || Op == "-" || Op == "*" || Op == "\\") && (A.IsDbl || B.IsDbl); } }
+        public override double EvalDbl(Ctx c)
+        {
+            if (!IsDbl) return Eval(c);
+            double a = A.EvalDbl(c), b = B.EvalDbl(c);
+            switch (Op) { case "+": return a + b; case "-": return a - b; case "*": return a * b; case "\\": if (b == 0) throw new Undef(); return a / b; }
+            return 0;
+        }
+    }
+    internal class MatchesN : Node
+    {
+        public Node A; public Regex Rx;
+        public override long Eval(Ctx c) { try { return Rx.IsMatch(A.EvalStr(c)) ? 1 : 0; } catch (RegexMatchTimeoutException) { return 0; } }
     }
     internal class Un : Node
     {
         public string Op; public Node A;
         public override long Eval(Ctx c) { long a = A.Eval(c); if (Op == "not") return a == 0 ? 1 : 0; if (Op == "-") return -a; if (Op == "~") return ~a; return a; }
+        public override bool IsDbl { get { return Op == "-" && A.IsDbl; } }
+        public override double EvalDbl(Ctx c) { return Op == "-" ? -A.EvalDbl(c) : Eval(c); }
     }
     internal class StrRef : Node
     {
@@ -123,14 +185,14 @@ namespace YumScan
     internal class StrOffset : Node
     {
         public StrDef S; public Node I;
-        public override long Eval(Ctx c) { List<int> h = c.HitsOf(S); long i = I == null ? 1 : I.Eval(c); if (h == null || i < 1 || i > h.Count) return -1; return h[(int)i - 1]; }
+        public override long Eval(Ctx c) { List<int> h = c.HitsOf(S); long i = I == null ? 1 : I.Eval(c); if (h == null || i < 1 || i > h.Count) throw new Undef(); return h[(int)i - 1]; }
     }
     internal class ReadInt : Node
     {
         public int Size; public bool Signed; public bool Big; public Node Off;
         public override long Eval(Ctx c)
         {
-            long o = Off.Eval(c); if (o < 0 || o + Size > c.Len) return 0;
+            long o = Off.Eval(c); if (o < 0 || o + Size > c.Len) throw new Undef();
             ulong v = 0;
             for (int i = 0; i < Size; i++) { int k = Big ? i : Size - 1 - i; v = (v << 8) | c.Buf[o + k]; }
             if (!Signed) return (long)v;
@@ -141,21 +203,356 @@ namespace YumScan
     {
         public Node Quant; public int Mode; // 0 number, 1 any, 2 all, 3 none ; percent when Percent
         public bool Percent; public List<StrDef> Set; public List<Rule> RuleSet;
+        public Node Body;   // "for <quant> of <set> : ( body )" - body is evaluated with "$" bound to each string
         public override long Eval(Ctx c)
         {
             int total = Set != null ? Set.Count : RuleSet.Count, n = 0;
-            if (Set != null) { foreach (StrDef s in Set) { List<int> h = c.HitsOf(s); if (h != null && h.Count > 0) n++; } }
+            if (Set != null)
+            {
+                foreach (StrDef s in Set)
+                {
+                    if (Body == null) { List<int> h = c.HitsOf(s); if (h != null && h.Count > 0) n++; continue; }
+                    StrDef keep = c.CurStr; c.CurStr = s;
+                    try { if (Body.Eval(c) != 0) n++; } catch (Undef) { } finally { c.CurStr = keep; }
+                }
+            }
             else { foreach (Rule r in RuleSet) if (c.E.RuleMatches(r, c)) n++; }
-            if (Mode == 1) return n >= 1 ? 1 : 0;
-            if (Mode == 2) return (n == total && total > 0) ? 1 : 0;
-            if (Mode == 3) return n == 0 ? 1 : 0;
-            long q = Quant.Eval(c); if (Percent) q = (long)Math.Ceiling(total * q / 100.0);
+            return Quantify(Mode, Quant, Percent, n, total, c);
+        }
+        internal static long Quantify(int mode, Node quant, bool percent, int n, int total, Ctx c)
+        {
+            if (mode == 1) return n >= 1 ? 1 : 0;
+            if (mode == 2) return (n == total && total > 0) ? 1 : 0;
+            if (mode == 3) return n == 0 ? 1 : 0;
+            long q = quant.Eval(c); if (percent) q = (long)Math.Ceiling(total * q / 100.0);
             return n >= q ? 1 : 0;
+        }
+    }
+    // for <quant> <var> in (<lo>..<hi>) : ( body )   and   for <quant> <var> in pe.sections : ( body )
+    internal class ForIn : Node
+    {
+        public int Mode; public Node Quant; public bool Percent; public string Var; public Node Lo, Hi; public bool Sections; public List<Node> Items; public Node Body;
+        public override long Eval(Ctx c)
+        {
+            var values = new List<object>();
+            if (Sections) { foreach (PeSection s in c.PeOrUndef.Sections) values.Add(s); }
+            else if (Items != null) { foreach (Node it in Items) values.Add(it.IsStr ? (object)it.EvalStr(c) : (object)it.Eval(c)); }
+            else { long lo = Lo.Eval(c), hi = Hi.Eval(c); if (hi - lo > 100000) throw new Undef(); for (long i = lo; i <= hi; i++) values.Add(i); }
+            int n = 0; object keep; bool had = c.Vars.TryGetValue(Var, out keep);
+            try
+            {
+                foreach (object v in values)
+                {
+                    c.Vars[Var] = v;
+                    try { if (Body.Eval(c) != 0) n++; } catch (Undef) { }
+                    if (Mode == 1 && n > 0) break;
+                }
+            }
+            finally { if (had) c.Vars[Var] = keep; else c.Vars.Remove(Var); }
+            return OfN.Quantify(Mode, Quant, Percent, n, values.Count, c);
+        }
+    }
+    internal class VarRef : Node
+    {
+        public string Name; public string Field;   // Field: section field when the variable is a pe section
+        object Get(Ctx c) { object v; if (!c.Vars.TryGetValue(Name, out v)) throw new Undef(); return v; }
+        public override long Eval(Ctx c)
+        {
+            object v = Get(c);
+            if (Field != null) { PeSection s = v as PeSection; if (s == null) throw new Undef(); return s.Num(Field); }
+            if (v is long) return (long)v; if (v is string) return ((string)v).Length > 0 ? 1 : 0; throw new Undef();
+        }
+        public bool StrHint;
+        public override bool IsStr { get { return StrHint || Field == "name"; } }
+        public override string EvalStr(Ctx c)
+        {
+            object v = Get(c);
+            if (Field != null) { PeSection s = v as PeSection; if (s == null) throw new Undef(); if (Field == "name") return s.Name; return s.Num(Field).ToString(); }
+            return v.ToString();
         }
     }
     internal class RuleRef : Node { public Rule R; public override long Eval(Ctx c) { return c.E.RuleMatches(R, c) ? 1 : 0; } }
 
     internal class Unsupported : Exception { public Unsupported(string m) : base(m) { } }
+
+    // ------------------------------------------------------------------ modules: pe, math, hash
+    internal class PeSection
+    {
+        public string Name = ""; public long VirtualAddress, VirtualSize, RawOffset, RawSize, Characteristics;
+        public long Num(string f)
+        {
+            switch (f)
+            {
+                case "virtual_address": return VirtualAddress; case "virtual_size": return VirtualSize;
+                case "raw_data_offset": return RawOffset; case "raw_data_size": return RawSize; case "characteristics": return Characteristics;
+            }
+            throw new Undef();
+        }
+    }
+
+    // A careful reader of Windows program files (every offset checked). Only what rules ask about.
+    internal class PeInfo
+    {
+        public long Machine, NumberOfSections, Timestamp, Characteristics, EntryPoint = -1, EntryPointRva, ImageBase, Subsystem, DllCharacteristics;
+        public long SizeOfImage, SizeOfHeaders, Checksum, LinkerMajor, LinkerMinor, NumberOfSignatures, NumberOfResources, OverlayOffset, OverlaySize;
+        public bool Is64;
+        public List<PeSection> Sections = new List<PeSection>();
+        public List<string[]> Imports = new List<string[]>();   // { dll (lower), function or "", ordinal or "" }
+        public List<string> Exports = new List<string>();
+        public int ImportedDlls;
+        string imphash;
+        byte[] b; int len;
+
+        long U16(long o) { return o >= 0 && o + 2 <= len ? (long)(b[o] | b[o + 1] << 8) : -1; }
+        long U32(long o) { return o >= 0 && o + 4 <= len ? (long)(uint)(b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) : -1; }
+        long U64(long o) { long lo = U32(o), hi = U32(o + 4); return lo < 0 || hi < 0 ? -1 : (long)((ulong)lo | (ulong)hi << 32); }
+        string CStr(long o, int max) { if (o < 0 || o >= len) return null; int e = (int)o; while (e < len && e - o < max && b[e] != 0) e++; return Encoding.ASCII.GetString(b, (int)o, e - (int)o); }
+
+        public long RvaToOffset(long rva)
+        {
+            if (rva < 0) return -1;
+            foreach (PeSection s in Sections)
+            {
+                long size = Math.Max(s.VirtualSize, s.RawSize);
+                if (rva >= s.VirtualAddress && rva < s.VirtualAddress + size) { long o = s.RawOffset + (rva - s.VirtualAddress); return o < len ? o : -1; }
+            }
+            return rva < SizeOfHeaders && rva < len ? rva : -1;
+        }
+
+        public static PeInfo Parse(byte[] buf, int len)
+        {
+            try
+            {
+                if (len < 64 || buf[0] != 'M' || buf[1] != 'Z') return null;
+                var p = new PeInfo(); p.b = buf; p.len = len;
+                long e = p.U32(0x3C); if (e < 0 || e + 24 > len || buf[e] != 'P' || buf[e + 1] != 'E' || buf[e + 2] != 0 || buf[e + 3] != 0) return null;
+                p.Machine = p.U16(e + 4); p.NumberOfSections = p.U16(e + 6); p.Timestamp = p.U32(e + 8);
+                long optSize = p.U16(e + 20); p.Characteristics = p.U16(e + 22);
+                long opt = e + 24; long magic = p.U16(opt); p.Is64 = magic == 0x20B;
+                p.LinkerMajor = opt + 2 < len ? buf[opt + 2] : 0; p.LinkerMinor = opt + 3 < len ? buf[opt + 3] : 0;
+                p.EntryPointRva = p.U32(opt + 16);
+                p.ImageBase = p.Is64 ? p.U64(opt + 24) : p.U32(opt + 28);
+                p.SizeOfImage = p.U32(opt + 56); p.SizeOfHeaders = p.U32(opt + 60); p.Checksum = p.U32(opt + 64);
+                p.Subsystem = p.U16(opt + 68); p.DllCharacteristics = p.U16(opt + 70);
+                long nDirs = p.Is64 ? p.U32(opt + 108) : p.U32(opt + 92); long dirs = p.Is64 ? opt + 112 : opt + 96;
+                long secTab = opt + optSize; long lastRawEnd = p.SizeOfHeaders;
+                for (int i = 0; i < Math.Min(p.NumberOfSections, 96); i++)
+                {
+                    long so = secTab + i * 40; if (so + 40 > len) break;
+                    var s = new PeSection(); s.Name = p.CStr(so, 8) ?? "";
+                    s.VirtualSize = p.U32(so + 8); s.VirtualAddress = p.U32(so + 12); s.RawSize = p.U32(so + 16); s.RawOffset = p.U32(so + 20); s.Characteristics = p.U32(so + 36);
+                    p.Sections.Add(s); if (s.RawOffset + s.RawSize > lastRawEnd) lastRawEnd = s.RawOffset + s.RawSize;
+                }
+                p.EntryPoint = p.RvaToOffset(p.EntryPointRva);
+                if (lastRawEnd < len) { p.OverlayOffset = lastRawEnd; p.OverlaySize = len - lastRawEnd; }
+                Func<int, long[]> dir = delegate (int i) { if (i >= nDirs) return new long[] { 0, 0 }; return new long[] { p.U32(dirs + i * 8), p.U32(dirs + i * 8 + 4) }; };
+                // imports
+                long[] imp = dir(1);
+                if (imp[0] > 0 && imp[1] > 0)
+                {
+                    long d = p.RvaToOffset(imp[0]);
+                    for (int i = 0; d >= 0 && i < 512; i++, d += 20)
+                    {
+                        long oft = p.U32(d), nameRva = p.U32(d + 12), ft = p.U32(d + 16); if (nameRva <= 0 && oft <= 0 && ft <= 0) break;
+                        string dll = p.CStr(p.RvaToOffset(nameRva), 256); if (dll == null) break; dll = dll.ToLowerInvariant(); p.ImportedDlls++;
+                        long th = p.RvaToOffset(oft > 0 ? oft : ft); int step = p.Is64 ? 8 : 4;
+                        for (int k = 0; th >= 0 && k < 4096; k++, th += step)
+                        {
+                            long v = p.Is64 ? p.U64(th) : p.U32(th); if (v == 0 || v == -1) break;
+                            bool byOrd = p.Is64 ? (v & long.MinValue) != 0 : (v & 0x80000000L) != 0;
+                            if (byOrd) p.Imports.Add(new[] { dll, "", (v & 0xFFFF).ToString() });
+                            else { string fn = p.CStr(p.RvaToOffset(v & 0x7FFFFFFF) + 2, 512); if (fn != null) p.Imports.Add(new[] { dll, fn, "" }); }
+                        }
+                    }
+                }
+                // exports
+                long[] exp = dir(0);
+                if (exp[0] > 0 && exp[1] > 0)
+                {
+                    long ed = p.RvaToOffset(exp[0]); long nNames = p.U32(ed + 24), names = p.RvaToOffset(p.U32(ed + 32));
+                    for (int i = 0; ed >= 0 && names >= 0 && i < Math.Min(nNames, 20000); i++) { string n = p.CStr(p.RvaToOffset(p.U32(names + i * 4)), 512); if (n != null) p.Exports.Add(n); }
+                }
+                long[] sec = dir(4); p.NumberOfSignatures = (sec[0] > 0 && sec[1] > 0) ? 1 : 0;
+                long[] res = dir(2); if (res[0] > 0 && res[1] > 0) { long ro = p.RvaToOffset(res[0]); if (ro >= 0) p.NumberOfResources = p.CountResources(ro, ro, 0); }
+                return p;
+            }
+            catch (Exception) { return null; }
+        }
+
+        long CountResources(long root, long dirOff, int depth)
+        {
+            if (depth > 3) return 0;
+            long n = U16(dirOff + 12) + U16(dirOff + 14); if (n < 0 || n > 4096) return 0; long count = 0;
+            for (int i = 0; i < n; i++)
+            {
+                long off = U32(dirOff + 16 + i * 8 + 4); if (off < 0) break;
+                if ((off & 0x80000000L) != 0) count += CountResources(root, root + (off & 0x7FFFFFFF), depth + 1); else count++;
+            }
+            return count;
+        }
+
+        public string ImpHash()
+        {
+            if (imphash != null) return imphash;
+            var parts = new List<string>();
+            foreach (string[] im in Imports)
+            {
+                string lib = im[0]; foreach (string x in new[] { ".dll", ".ocx", ".sys" }) if (lib.EndsWith(x)) { lib = lib.Substring(0, lib.Length - 4); break; }
+                parts.Add(lib + "." + (im[1].Length > 0 ? im[1].ToLowerInvariant() : "ord" + im[2]));
+            }
+            using (var m = new MD5CryptoServiceProvider()) { var sb = new StringBuilder(); foreach (byte x in m.ComputeHash(Encoding.ASCII.GetBytes(string.Join(",", parts)))) sb.Append(x.ToString("x2")); imphash = sb.ToString(); }
+            return imphash;
+        }
+
+        public static readonly Dictionary<string, long> Constants = new Dictionary<string, long>(StringComparer.Ordinal)
+        {
+            {"MACHINE_UNKNOWN",0},{"MACHINE_I386",0x14c},{"MACHINE_AMD64",0x8664},{"MACHINE_ARM",0x1c0},{"MACHINE_ARMNT",0x1c4},{"MACHINE_ARM64",0xaa64},{"MACHINE_IA64",0x200},
+            {"RELOCS_STRIPPED",0x1},{"EXECUTABLE_IMAGE",0x2},{"LINE_NUMS_STRIPPED",0x4},{"LOCAL_SYMS_STRIPPED",0x8},{"AGGRESIVE_WS_TRIM",0x10},{"LARGE_ADDRESS_AWARE",0x20},
+            {"BYTES_REVERSED_LO",0x80},{"MACHINE_32BIT",0x100},{"DEBUG_STRIPPED",0x200},{"REMOVABLE_RUN_FROM_SWAP",0x400},{"NET_RUN_FROM_SWAP",0x800},{"SYSTEM",0x1000},{"DLL",0x2000},{"UP_SYSTEM_ONLY",0x4000},{"BYTES_REVERSED_HI",0x8000},
+            {"SUBSYSTEM_UNKNOWN",0},{"SUBSYSTEM_NATIVE",1},{"SUBSYSTEM_WINDOWS_GUI",2},{"SUBSYSTEM_WINDOWS_CUI",3},{"SUBSYSTEM_OS2_CUI",5},{"SUBSYSTEM_POSIX_CUI",7},{"SUBSYSTEM_EFI_APPLICATION",10},
+            {"DYNAMIC_BASE",0x40},{"FORCE_INTEGRITY",0x80},{"NX_COMPAT",0x100},{"NO_ISOLATION",0x200},{"NO_SEH",0x400},{"NO_BIND",0x800},{"WDM_DRIVER",0x2000},{"TERMINAL_SERVER_AWARE",0x8000},{"HIGH_ENTROPY_VA",0x20},{"GUARD_CF",0x4000},
+            {"SECTION_CNT_CODE",0x20},{"SECTION_CNT_INITIALIZED_DATA",0x40},{"SECTION_CNT_UNINITIALIZED_DATA",0x80},{"SECTION_MEM_DISCARDABLE",0x2000000},{"SECTION_MEM_NOT_CACHED",0x4000000},
+            {"SECTION_MEM_NOT_PAGED",0x8000000},{"SECTION_MEM_SHARED",0x10000000},{"SECTION_MEM_EXECUTE",0x20000000},{"SECTION_MEM_READ",0x40000000},{"SECTION_MEM_WRITE",unchecked((long)0x80000000L)},
+            {"IMAGE_DIRECTORY_ENTRY_EXPORT",0},{"IMAGE_DIRECTORY_ENTRY_IMPORT",1},{"IMAGE_DIRECTORY_ENTRY_RESOURCE",2},{"IMAGE_DIRECTORY_ENTRY_SECURITY",4},
+        };
+
+        public long Field(string f)
+        {
+            switch (f)
+            {
+                case "machine": return Machine; case "number_of_sections": return NumberOfSections; case "timestamp": return Timestamp;
+                case "characteristics": return Characteristics; case "entry_point": if (EntryPoint < 0) throw new Undef(); return EntryPoint;
+                case "entry_point_raw": return EntryPointRva; case "image_base": return ImageBase; case "subsystem": return Subsystem;
+                case "dll_characteristics": return DllCharacteristics; case "size_of_image": return SizeOfImage; case "size_of_headers": return SizeOfHeaders;
+                case "checksum": return Checksum; case "number_of_signatures": return NumberOfSignatures; case "is_signed": return NumberOfSignatures > 0 ? 1 : 0;
+                case "number_of_resources": return NumberOfResources; case "number_of_imports": return ImportedDlls; case "number_of_imported_functions": return Imports.Count;
+                case "number_of_exports": return Exports.Count; case "linker_version.major": return LinkerMajor; case "linker_version.minor": return LinkerMinor;
+                case "overlay.offset": return OverlayOffset; case "overlay.size": return OverlaySize; case "is_pe": return 1;
+            }
+            long k; if (Constants.TryGetValue(f, out k)) return k;
+            throw new Undef();
+        }
+        public static bool KnownField(string f)
+        {
+            return Constants.ContainsKey(f) || Array.IndexOf(new[] { "machine", "number_of_sections", "timestamp", "characteristics", "entry_point", "entry_point_raw", "image_base", "subsystem", "dll_characteristics", "size_of_image", "size_of_headers", "checksum", "number_of_signatures", "is_signed", "number_of_resources", "number_of_imports", "number_of_imported_functions", "number_of_exports", "linker_version.major", "linker_version.minor", "overlay.offset", "overlay.size", "is_pe" }, f) >= 0;
+        }
+    }
+
+    internal class PeField : Node
+    {
+        public string F;
+        public override long Eval(Ctx c)
+        {
+            if (F == "is_pe") return c.Pe != null ? 1 : 0;
+            long k; if (PeInfo.Constants.TryGetValue(F, out k)) return k;   // constants exist for every file
+            return c.PeOrUndef.Field(F);
+        }
+    }
+    internal class PeSectionField : Node
+    {
+        public Node Index; public string F;
+        PeSection Sec(Ctx c) { PeInfo p = c.PeOrUndef; long i = Index.Eval(c); if (i < 0 || i >= p.Sections.Count) throw new Undef(); return p.Sections[(int)i]; }
+        public override long Eval(Ctx c) { return Sec(c).Num(F); }
+        public override bool IsStr { get { return F == "name"; } }
+        public override string EvalStr(Ctx c) { PeSection s = Sec(c); return F == "name" ? s.Name : s.Num(F).ToString(); }
+    }
+    internal class PeFunc : Node
+    {
+        public string F; public List<Node> Args = new List<Node>(); public Regex Rx1, Rx2;
+        public override bool IsStr { get { return F == "imphash"; } }
+        public override string EvalStr(Ctx c) { if (F == "imphash") return c.PeOrUndef.ImpHash(); return Eval(c).ToString(); }
+        public override long Eval(Ctx c)
+        {
+            PeInfo p = c.PeOrUndef;
+            switch (F)
+            {
+                case "is_dll": return (p.Characteristics & 0x2000) != 0 ? 1 : 0;
+                case "is_32bit": return !p.Is64 ? 1 : 0;
+                case "is_64bit": return p.Is64 ? 1 : 0;
+                case "imports":
+                    {
+                        if (Rx1 != null)
+                        {
+                            int n = 0; foreach (string[] im in p.Imports) if (Rx1.IsMatch(im[0]) && (Rx2 == null || Rx2.IsMatch(im[1]))) n++;
+                            return n;
+                        }
+                        string dll = Args[0].EvalStr(c).ToLowerInvariant();
+                        if (Args.Count == 1) { foreach (string[] im in p.Imports) if (im[0] == dll) return 1; return 0; }
+                        if (Args[1].IsStr) { string fn = Args[1].EvalStr(c); foreach (string[] im in p.Imports) if (im[0] == dll && string.Equals(im[1], fn, StringComparison.OrdinalIgnoreCase)) return 1; return 0; }
+                        string ord = Args[1].Eval(c).ToString(); foreach (string[] im in p.Imports) if (im[0] == dll && im[2] == ord) return 1; return 0;
+                    }
+                case "exports":
+                    {
+                        if (Rx1 != null) { foreach (string e in p.Exports) if (Rx1.IsMatch(e)) return 1; return 0; }
+                        string n = Args[0].EvalStr(c); foreach (string e in p.Exports) if (string.Equals(e, n, StringComparison.OrdinalIgnoreCase)) return 1; return 0;
+                    }
+                case "section_index":
+                    {
+                        if (Args[0].IsStr) { string n = Args[0].EvalStr(c); for (int i = 0; i < p.Sections.Count; i++) if (p.Sections[i].Name == n) return i; throw new Undef(); }
+                        long a = Args[0].Eval(c); for (int i = 0; i < p.Sections.Count; i++) { var s = p.Sections[i]; if (a >= s.RawOffset && a < s.RawOffset + s.RawSize) return i; } throw new Undef();
+                    }
+                case "rva_to_offset": { long o = p.RvaToOffset(Args[0].Eval(c)); if (o < 0) throw new Undef(); return o; }
+                case "imphash": return p.ImpHash().Length > 0 ? 1 : 0;
+            }
+            throw new Undef();
+        }
+    }
+    internal class MathFunc : Node
+    {
+        public string F; public List<Node> Args = new List<Node>();
+        public override bool IsDbl { get { return F == "entropy" || F == "mean" || F == "deviation" || F == "serial_correlation" || F == "monte_carlo_pi"; } }
+        byte[] Data(Ctx c, out int off, out int n)
+        {
+            if (Args[0].IsStr) { byte[] s = Encoding.GetEncoding(28591).GetBytes(Args[0].EvalStr(c)); off = 0; n = s.Length; return s; }
+            long o = Args[0].Eval(c), z = Args[1].Eval(c); if (o < 0 || z < 0 || o > c.Len) throw new Undef();
+            off = (int)o; n = (int)Math.Min(z, c.Len - o); return c.Buf;
+        }
+        public override long Eval(Ctx c)
+        {
+            switch (F)
+            {
+                case "max": return Math.Max(Args[0].Eval(c), Args[1].Eval(c));
+                case "min": return Math.Min(Args[0].Eval(c), Args[1].Eval(c));
+                case "abs": return Math.Abs(Args[0].Eval(c));
+                case "to_number": return Args[0].Eval(c) != 0 ? 1 : 0;
+            }
+            return (long)EvalDbl(c);
+        }
+        public override double EvalDbl(Ctx c)
+        {
+            if (!IsDbl) return Eval(c);
+            int off, n; byte[] d = Data(c, out off, out n); if (n <= 0) throw new Undef();
+            var cnt = new long[256]; for (int i = 0; i < n; i++) cnt[d[off + i]]++;
+            if (F == "entropy") { double e = 0; foreach (long k in cnt) if (k > 0) { double q = (double)k / n; e -= q * Math.Log(q, 2); } return e; }
+            if (F == "mean") { double s = 0; for (int i = 0; i < 256; i++) s += i * (double)cnt[i]; return s / n; }
+            if (F == "deviation") { double m = Args[Args[0].IsStr ? 1 : 2].EvalDbl(c), s = 0; for (int i = 0; i < 256; i++) s += Math.Abs(i - m) * cnt[i]; return s / n; }
+            throw new Undef();
+        }
+    }
+    internal class HashFunc : Node
+    {
+        public string F; public List<Node> Args = new List<Node>();
+        public override bool IsStr { get { return F != "crc32" && F != "checksum32"; } }
+        byte[] Data(Ctx c)
+        {
+            if (Args[0].IsStr) return Encoding.GetEncoding(28591).GetBytes(Args[0].EvalStr(c));
+            long o = Args[0].Eval(c), z = Args[1].Eval(c); if (o < 0 || z < 0 || o > c.Len) throw new Undef();
+            int n = (int)Math.Min(z, c.Len - o); var r = new byte[n]; Buffer.BlockCopy(c.Buf, (int)o, r, 0, n); return r;
+        }
+        public override string EvalStr(Ctx c)
+        {
+            byte[] d = Data(c); HashAlgorithm h;
+            if (F == "md5") h = new MD5CryptoServiceProvider(); else if (F == "sha1") h = new SHA1CryptoServiceProvider(); else if (F == "sha256") h = new SHA256CryptoServiceProvider(); else return Eval(c).ToString();
+            using (h) { var sb = new StringBuilder(); foreach (byte x in h.ComputeHash(d)) sb.Append(x.ToString("x2")); return sb.ToString(); }
+        }
+        public override long Eval(Ctx c)
+        {
+            byte[] d = Data(c);
+            if (F == "checksum32") { long s = 0; foreach (byte x in d) s = (s + x) & 0xFFFFFFFF; return s; }
+            if (F == "crc32") { uint crc = 0xFFFFFFFF; foreach (byte x in d) { crc ^= x; for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320u & (uint)-(int)(crc & 1)); } return ~crc; }
+            return EvalStr(c).Length > 0 ? 1 : 0;
+        }
+    }
 
     // ------------------------------------------------------------------ tokenizer and parser
     internal class Tok { public int T; public string S; public byte[] Raw; } // T: 0 ident,1 number,2 string,3 hex,4 regex,5 op,6 end
@@ -218,7 +615,13 @@ namespace YumScan
             if (char.IsDigit(ch))
             {
                 int q = p; if (ch == '0' && p + 1 < src.Length && (src[p + 1] == 'x' || src[p + 1] == 'X')) { q += 2; while (q < src.Length && Uri.IsHexDigit(src[q])) q++; t.S = src.Substring(p, q - p); }
-                else { while (q < src.Length && char.IsDigit(src[q])) q++; t.S = src.Substring(p, q - p); if (q + 1 < src.Length && (src.Substring(q, 2) == "KB" || src.Substring(q, 2) == "MB")) { t.S += src.Substring(q, 2); q += 2; } }
+                else
+                {
+                    while (q < src.Length && char.IsDigit(src[q])) q++;
+                    if (q + 1 < src.Length && src[q] == '.' && char.IsDigit(src[q + 1])) { q++; while (q < src.Length && char.IsDigit(src[q])) q++; }
+                    t.S = src.Substring(p, q - p);
+                    if (q + 1 < src.Length && (src.Substring(q, 2) == "KB" || src.Substring(q, 2) == "MB")) { t.S += src.Substring(q, 2); q += 2; }
+                }
                 p = q; t.T = 1; return t;
             }
             if (IsId(ch) || ch == '$' || ch == '#' || ch == '@' || ch == '!' && p + 1 < src.Length && (IsId(src[p + 1])))
@@ -226,7 +629,7 @@ namespace YumScan
                 int q = p + 1; while (q < src.Length && (IsId(src[q]) || src[q] == '*' || (src[q] == '.' && q + 1 < src.Length && char.IsLetter(src[q + 1])))) q++;
                 t.T = 0; t.S = src.Substring(p, q - p); p = q; return t;
             }
-            string[] ops = { "==", "!=", "<=", ">=", "<<", ">>", "..", "(", ")", "[", "]", "{", "}", ",", ":", "=", "<", ">", "+", "-", "*", "\\", "%", "&", "|", "^", "~", "!" };
+            string[] ops = { "==", "!=", "<=", ">=", "<<", ">>", "..", "(", ")", "[", "]", "{", "}", ",", ":", "=", "<", ">", "+", "-", "*", "\\", "%", "&", "|", "^", "~", "!", "." };
             foreach (string o in ops) if (string.CompareOrdinal(src, p, o, 0, o.Length) == 0) { t.T = 5; t.S = o; p += o.Length; return t; }
             throw new Unsupported("unexpected character '" + ch + "'");
         }
@@ -446,15 +849,18 @@ namespace YumScan
 
         // ---------------- condition
         Rule cur; Dictionary<string, StrDef> curStrings; Dictionary<string, Rule> curRules; Tok la; bool haveLa;
+        Dictionary<string, bool> loopVars = new Dictionary<string, bool>(StringComparer.Ordinal);   // name -> is a pe section
+        int inForOf; HashSet<string> strVars = new HashSet<string>(StringComparer.Ordinal);
 
         Tok Peek() { if (!haveLa) { la = Next(false); haveLa = true; } return la; }
         Tok Take() { Tok t = Peek(); haveLa = false; return t; }
         bool Is(string s) { Tok t = Peek(); return (t.T == 0 || t.T == 5) && t.S == s; }
         void Expect(string s) { Tok t = Take(); if (t.S != s) throw new Unsupported("expected '" + s + "' in condition"); }
+        static readonly Encoding latin1 = Encoding.GetEncoding(28591);
 
         Node ParseCondition(Rule r, Dictionary<string, StrDef> strings, Dictionary<string, Rule> rules)
         {
-            cur = r; curStrings = strings; curRules = rules; haveLa = false;
+            cur = r; curStrings = strings; curRules = rules; haveLa = false; loopVars.Clear(); inForOf = 0;
             Node n = Or();
             Tok t = Peek();
             if (!(t.T == 5 && t.S == "}")) throw new Unsupported("unsupported condition near '" + t.S + "'");
@@ -466,14 +872,25 @@ namespace YumScan
         Node Or() { Node a = And(); while (Is("or")) { Take(); var b = new Bin(); b.Op = "or"; b.A = a; b.B = And(); a = b; } return a; }
         Node And() { Node a = Not(); while (Is("and")) { Take(); var b = new Bin(); b.Op = "and"; b.A = a; b.B = Not(); a = b; } return a; }
         Node Not() { if (Is("not")) { Take(); var u = new Un(); u.Op = "not"; u.A = Not(); return u; } return Cmp(); }
+        static readonly string[] strOps = { "contains", "icontains", "startswith", "istartswith", "endswith", "iendswith", "iequals" };
         Node Cmp()
         {
             Node a = BitOr();
             foreach (string op in new[] { "==", "!=", "<=", ">=", "<", ">" })
                 if (Is(op)) { Take(); var b = new Bin(); b.Op = op; b.A = a; b.B = BitOr(); return b; }
-            if (Is("contains") || Is("icontains") || Is("startswith") || Is("matches")) throw new Unsupported("string operators");
+            foreach (string op in strOps)
+                if (Is(op)) { Take(); var b = new Bin(); b.Op = op; b.A = a; b.B = BitOr(); if (!a.IsStr && !b.B.IsStr) throw new Unsupported("string operator on numbers"); return b; }
+            if (Is("matches")) { Take(); Regex rx = RegexArg(); var m = new MatchesN(); m.A = a; m.Rx = rx; return m; }
             return a;
         }
+        Regex RegexArg()
+        {
+            haveLa = false; Tok t = Next(true); if (t.T != 4) throw new Unsupported("expected a regular expression");
+            string flags = Encoding.ASCII.GetString(t.Raw); var opt = RegexOptions.CultureInvariant;
+            if (flags.Contains("i")) opt |= RegexOptions.IgnoreCase; if (flags.Contains("s")) opt |= RegexOptions.Singleline;
+            try { return new Regex(t.S.Replace("\\/", "/"), opt, TimeSpan.FromMilliseconds(250)); } catch (Exception) { throw new Unsupported("regex .NET cannot read"); }
+        }
+        bool NextIsRegex() { if (haveLa) return false; SkipWs(); return p < src.Length && src[p] == '/'; }
         Node BitOr() { Node a = BitXor(); while (Is("|")) { Take(); var b = new Bin(); b.Op = "|"; b.A = a; b.B = BitXor(); a = b; } return a; }
         Node BitXor() { Node a = BitAnd(); while (Is("^")) { Take(); var b = new Bin(); b.Op = "^"; b.A = a; b.B = BitAnd(); a = b; } return a; }
         Node BitAnd() { Node a = Shift(); while (Is("&")) { Take(); var b = new Bin(); b.Op = "&"; b.A = a; b.B = Shift(); a = b; } return a; }
@@ -482,46 +899,86 @@ namespace YumScan
         Node Mul() { Node a = Unary(); while (Is("*") || Is("\\") || Is("%")) { string op = Take().S; var b = new Bin(); b.Op = op; b.A = a; b.B = Unary(); a = b; } return a; }
         Node Unary() { if (Is("-") || Is("~")) { string op = Take().S; var u = new Un(); u.Op = op; u.A = Unary(); return u; } return OfOrPrimary(); }
 
-        Node OfOrPrimary()
+        // quantifier: any | all | none | <expr> [%]
+        void Quantifier(out int mode, out Node quant, out bool percent)
         {
-            int mode = -1; Node quant = null;
+            mode = -1; quant = null; percent = false;
             if (Is("any")) { Take(); mode = 1; } else if (Is("all")) { Take(); mode = 2; } else if (Is("none")) { Take(); mode = 3; }
             else quant = Primary();
-            bool percent = false;
             if (quant != null && Is("%")) { Take(); percent = true; }
+        }
+
+        void StringOrRuleSet(OfN of)
+        {
+            if (Is("them")) { Take(); of.Set = new List<StrDef>(cur.Strings); return; }
+            Expect("(");
+            var set = new List<StrDef>(); var rset = new List<Rule>();
+            while (true)
+            {
+                Tok t = Take();
+                if (t.T != 0) throw new Unsupported("bad set");
+                if (t.S.StartsWith("$")) { foreach (StrDef s in Match(t.S)) if (!set.Contains(s)) set.Add(s); }
+                else
+                {
+                    bool any = false;
+                    foreach (var kv in curRules) if (Wild(t.S, kv.Key)) { rset.Add(kv.Value); any = true; }
+                    if (!any) throw new Unsupported("unknown rule in set");
+                }
+                if (Is(",")) { Take(); continue; }
+                Expect(")"); break;
+            }
+            if (set.Count > 0 && rset.Count > 0) throw new Unsupported("mixed set");
+            if (rset.Count > 0) of.RuleSet = rset; else of.Set = set;
+            if ((of.Set == null || of.Set.Count == 0) && of.RuleSet == null) throw new Unsupported("empty set");
+        }
+
+        Node OfOrPrimary()
+        {
+            int mode; Node quant; bool percent;
+            Quantifier(out mode, out quant, out percent);
             if (mode >= 0 || Is("of"))
             {
                 if (!Is("of")) throw new Unsupported("expected 'of'");
                 Take();
                 var of = new OfN(); of.Mode = mode < 0 ? 0 : mode; of.Quant = quant; of.Percent = percent;
-                if (Is("them")) { Take(); of.Set = new List<StrDef>(cur.Strings); }
-                else
-                {
-                    Expect("(");
-                    var set = new List<StrDef>(); var rset = new List<Rule>();
-                    while (true)
-                    {
-                        Tok t = Take();
-                        if (t.T != 0) throw new Unsupported("bad set");
-                        if (t.S.StartsWith("$")) { foreach (StrDef s in Match(t.S)) if (!set.Contains(s)) set.Add(s); }
-                        else
-                        {
-                            bool any = false;
-                            foreach (var kv in curRules) if (Wild(t.S, kv.Key)) { rset.Add(kv.Value); any = true; }
-                            if (!any) throw new Unsupported("unknown rule in set");
-                        }
-                        if (Is(",")) { Take(); continue; }
-                        Expect(")"); break;
-                    }
-                    if (set.Count > 0 && rset.Count > 0) throw new Unsupported("mixed set");
-                    if (rset.Count > 0) of.RuleSet = rset; else of.Set = set;
-                }
+                StringOrRuleSet(of);
                 if (Is("in") || Is("at")) throw new Unsupported("'of' with range");
-                if ((of.Set == null || of.Set.Count == 0) && of.RuleSet == null) throw new Unsupported("empty set");
                 return of;
             }
             if (percent) throw new Unsupported("stray %");
             return quant;
+        }
+
+        Node ParseFor()
+        {
+            int mode; Node quant; bool percent;
+            Quantifier(out mode, out quant, out percent);
+            if (Is("of"))
+            {
+                Take(); var of = new OfN(); of.Mode = mode < 0 ? 0 : mode; of.Quant = quant; of.Percent = percent;
+                StringOrRuleSet(of); if (of.Set == null) throw new Unsupported("'for ... of' over rules");
+                Expect(":"); Expect("("); inForOf++; try { of.Body = Or(); } finally { inForOf--; } Expect(")");
+                return of;
+            }
+            Tok v = Take(); if (v.T != 0 || v.S.Contains(".")) throw new Unsupported("bad loop variable");
+            if (Is(",")) throw new Unsupported("loops over dictionaries");
+            Expect("in");
+            var f = new ForIn(); f.Mode = mode < 0 ? 0 : mode; f.Quant = quant; f.Percent = percent; f.Var = v.S;
+            if (Is("("))
+            {
+                Take(); Node first = Or();
+                if (Is("..")) { Take(); f.Lo = first; f.Hi = Or(); Expect(")"); }
+                else { f.Items = new List<Node> { first }; while (Is(",")) { Take(); f.Items.Add(Or()); } Expect(")"); }
+            }
+            else if (Is("pe.sections")) { Take(); f.Sections = true; }
+            else throw new Unsupported("loop over '" + Peek().S + "'");
+            Expect(":"); Expect("(");
+            bool had = loopVars.ContainsKey(v.S); bool keep = had && loopVars[v.S];
+            loopVars[v.S] = f.Sections;
+            bool strs = f.Items != null && f.Items.Exists(delegate (Node x) { return x.IsStr; }); if (strs) strVars.Add(v.S);
+            try { f.Body = Or(); } finally { if (had) loopVars[v.S] = keep; else loopVars.Remove(v.S); if (strs) strVars.Remove(v.S); }
+            Expect(")");
+            return f;
         }
 
         static bool Wild(string pat, string name) { return pat.EndsWith("*") ? name.StartsWith(pat.Substring(0, pat.Length - 1), StringComparison.Ordinal) : pat == name; }
@@ -535,18 +992,91 @@ namespace YumScan
             return l;
         }
 
-        StrDef One(string id) { StrDef s; if (curStrings.TryGetValue(id, out s)) return s; throw new Unsupported("unknown string " + id); }
+        StrDef One(string id)
+        {
+            if (id == "$") { if (inForOf > 0) return null; throw new Unsupported("'$' outside 'for ... of'"); }
+            StrDef s; if (curStrings.TryGetValue(id, out s)) return s; throw new Unsupported("unknown string " + id);
+        }
+
+        List<Node> Args()
+        {
+            var l = new List<Node>(); Expect("(");
+            if (Is(")")) { Take(); return l; }
+            while (true) { l.Add(Or()); if (Is(",")) { Take(); continue; } Expect(")"); break; }
+            return l;
+        }
+
+        static readonly string[] peFuncs = { "is_dll", "is_32bit", "is_64bit", "imports", "exports", "section_index", "rva_to_offset", "imphash" };
+
+        Node Module(string s)
+        {
+            if (s.StartsWith("pe."))
+            {
+                string f = s.Substring(3);
+                if (f == "sections")
+                {
+                    Expect("["); var sf = new PeSectionField(); sf.Index = Or(); Expect("]"); Expect(".");
+                    Tok fld = Take(); sf.F = fld.S;
+                    if (Array.IndexOf(new[] { "name", "virtual_address", "virtual_size", "raw_data_offset", "raw_data_size", "characteristics" }, sf.F) < 0) throw new Unsupported("pe.sections[]." + sf.F);
+                    return sf;
+                }
+                if (Array.IndexOf(peFuncs, f) >= 0)
+                {
+                    var fn = new PeFunc(); fn.F = f;
+                    if ((f == "imports" || f == "exports"))
+                    {
+                        Expect("(");
+                        if (NextIsRegex())
+                        {
+                            fn.Rx1 = RegexArg();
+                            if (Is(",")) { Take(); if (!NextIsRegex()) throw new Unsupported("pe.imports(regex, non-regex)"); fn.Rx2 = RegexArg(); }
+                            Expect(")"); return fn;
+                        }
+                        while (true) { fn.Args.Add(Or()); if (Is(",")) { Take(); continue; } Expect(")"); break; }
+                        if (fn.Args.Count == 0 || fn.Args.Count > 2 || (f == "exports" && fn.Args.Count != 1)) throw new Unsupported("pe." + f + " arguments");
+                        if (!fn.Args[0].IsStr) throw new Unsupported("pe." + f + " by ordinal");
+                        return fn;
+                    }
+                    fn.Args = Args(); return fn;
+                }
+                if (PeInfo.KnownField(f)) { var pf = new PeField(); pf.F = f; return pf; }
+                throw new Unsupported("'" + s + "' not supported yet");
+            }
+            if (s.StartsWith("math."))
+            {
+                string f = s.Substring(5);
+                if (Array.IndexOf(new[] { "entropy", "mean", "deviation", "max", "min", "abs", "to_number" }, f) < 0) throw new Unsupported("'" + s + "' not supported yet");
+                var mf = new MathFunc(); mf.F = f; mf.Args = Args(); return mf;
+            }
+            if (s.StartsWith("hash."))
+            {
+                string f = s.Substring(5);
+                if (Array.IndexOf(new[] { "md5", "sha1", "sha256", "crc32", "checksum32" }, f) < 0) throw new Unsupported("'" + s + "' not supported yet");
+                var hf = new HashFunc(); hf.F = f; hf.Args = Args(); return hf;
+            }
+            int dot = s.IndexOf('.');
+            if (dot > 0)
+            {
+                string vn = s.Substring(0, dot); bool isSec;
+                if (loopVars.TryGetValue(vn, out isSec) && isSec) { var vr = new VarRef(); vr.Name = vn; vr.Field = s.Substring(dot + 1); if (Array.IndexOf(new[] { "name", "virtual_address", "virtual_size", "raw_data_offset", "raw_data_size", "characteristics" }, vr.Field) < 0) throw new Unsupported(s); return vr; }
+            }
+            throw new Unsupported("'" + s + "' (module) not supported yet");
+        }
 
         Node Primary()
         {
             Tok t = Take();
-            if (t.T == 1) return new Num(ParseNum(t.S));
+            if (t.T == 1) return t.S.Contains(".") ? (Node)new Dbl(double.Parse(t.S, System.Globalization.CultureInfo.InvariantCulture)) : new Num(ParseNum(t.S));
+            if (t.T == 2) return new StrLit(latin1.GetString(t.Raw));
             if (t.T == 5 && t.S == "(") { Node n = Or(); Expect(")"); return n; }
             if (t.T != 0) throw new Unsupported("unexpected '" + t.S + "'");
             string s = t.S;
             if (s == "true") return new Num(1); if (s == "false") return new Num(0);
             if (s == "filesize") return new FileSizeN();
-            if (s == "for" || s == "entrypoint" || s.Contains(".")) throw new Unsupported("'" + s + "' (modules, loops) not supported yet");
+            if (s == "entrypoint") { var ep = new PeField(); ep.F = "entry_point"; return ep; }
+            if (s == "for") return ParseFor();
+            if (loopVars.ContainsKey(s)) { var vr = new VarRef(); vr.Name = s; vr.StrHint = strVars.Contains(s); return vr; }
+            if (s.Contains(".")) return Module(s);
             if (s.StartsWith("$"))
             {
                 var r = new StrRef(); r.S = One(s);
@@ -621,7 +1151,7 @@ namespace YumScan
             List<Rule> got = parser.ParseFile(Report, name);
             foreach (Rule r in got)
             {
-                try { Index(r); r.Index = rules.Count; rules.Add(r); Report.Rules++; }
+                try { Index(r); r.NeedsString = r.Strings.Count > 0 && Needs(r.Cond); r.Index = rules.Count; rules.Add(r); Report.Rules++; }
                 catch (Unsupported ex) { Report.Skipped++; if (Report.Problems.Count < 200) Report.Problems.Add(Path.GetFileName(name) + ": " + r.Name + ": " + ex.Message); }
             }
         }
@@ -819,20 +1349,27 @@ namespace YumScan
             foreach (Rule r in rules)
             {
                 if (r.Private) continue;
-                bool need = r.Strings.Count == 0; foreach (StrDef s in r.Strings) if (found.ContainsKey(s)) { need = true; break; }
-                if (!need && !CondCanBeTrueWithoutStrings(r)) continue;
+                if (r.NeedsString) { bool any = false; foreach (StrDef s in r.Strings) if (found.ContainsKey(s)) { any = true; break; } if (!any) continue; }
                 bool ok; try { ok = RuleMatches(r, ctx); } catch (Exception) { ok = false; }
                 if (ok) { var h = new ScanHit(); h.Path = name; h.Threat = r.Name; h.Layer = "rule"; h.Detail = r.Description; hits.Add(h); }
             }
         }
 
-        // "not $a" style rules can match with no string found; they are rare and are evaluated anyway.
-        static bool CondCanBeTrueWithoutStrings(Rule r) { return r.Strings.Count == 0 || r.Cond is Un || HasNot(r.Cond); }
-        static bool HasNot(Node n)
+        // A rule whose condition can only be true when one of its strings was found is skipped when none was -
+        // most files then cost one table pass. Anything unsure (not, or with a non-string side, none of) is evaluated.
+        internal static bool Needs(Node n)
         {
-            if (n is Un) return ((Un)n).Op == "not" || HasNot(((Un)n).A);
-            Bin b = n as Bin; if (b != null) return HasNot(b.A) || HasNot(b.B);
-            OfN o = n as OfN; if (o != null) return o.Mode == 3;
+            if (n is StrRef) return ((StrRef)n).S != null;
+            OfN o = n as OfN;
+            if (o != null) { if (o.Set == null || o.Body != null) return false; if (o.Mode == 1 || o.Mode == 2) return true; Num q = o.Quant as Num; return o.Mode == 0 && q != null && q.V >= 1; }
+            Bin b = n as Bin;
+            if (b != null)
+            {
+                if (b.Op == "and") return Needs(b.A) || Needs(b.B);
+                if (b.Op == "or") return Needs(b.A) && Needs(b.B);
+                Num k = b.B as Num;
+                if (b.A is StrCount && ((StrCount)b.A).S != null && k != null && ((b.Op == ">" && k.V >= 0) || (b.Op == ">=" && k.V >= 1) || (b.Op == "==" && k.V >= 1))) return true;
+            }
             return false;
         }
 
@@ -840,7 +1377,8 @@ namespace YumScan
         {
             bool v; if (c.RuleDone.TryGetValue(r, out v)) return v;
             c.RuleDone[r] = false;   // a rule that refers to itself is false
-            v = r.Cond.Eval(c) != 0; c.RuleDone[r] = v; return v;
+            try { v = r.Cond.Eval(c) != 0; } catch (Undef) { v = false; }
+            c.RuleDone[r] = v; return v;
         }
 
         static void AddHit(Dictionary<StrDef, List<int>> found, StrDef s, int off)

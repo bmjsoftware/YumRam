@@ -24,11 +24,11 @@ rule ReadI { condition: uint16(0) == 0x5A4D and uint32be(4) == 0x50450001 }
 rule Rx { strings: $r = /https?:\/\/[a-z]+\.example\.com\/gate\.php/ condition: $r }
 private rule Base { strings: $m = "YUMRAM-ZIP-MARKER-7f3a" condition: $m }
 rule Ref { condition: Base and not Counts }
-rule PeMod { condition: pe.number_of_sections > 2 }
+rule PeMod { condition: pe.version_info["CompanyName"] == "x" }
 rule Some { strings: $a1 = "one" $a2 = "two" $a3 = "three" condition: 2 of ($a*) }
 rule Nib { strings: $n = { 4? 5A 90 } condition: $n }
 '@,'test.yar')
-Assert-That ($t.RuleCount -eq 10 -and $t.Report.Skipped -eq 1) ("9 test rules + EICAR load; the pe-module rule is skipped, not guessed ({0} loaded, {1} skipped)." -f $t.RuleCount,$t.Report.Skipped)
+Assert-That ($t.RuleCount -eq 10 -and $t.Report.Skipped -eq 1) ("9 test rules + EICAR load; a rule using a feature not built yet (pe.version_info) is skipped, not guessed ({0} loaded, {1} skipped)." -f $t.RuleCount,$t.Report.Skipped)
 function Find-Threat([byte[]]$Bytes){ return @($t.ScanBytes('x',$Bytes) | ForEach-Object { $_.Threat }) }
 $a=[Text.Encoding]::ASCII; $u=[Text.Encoding]::Unicode
 Assert-That ((Find-Threat ([byte[]](0x4D,0x5A,0x90,0x00,1,2,3,0x50,0x45,0x01,0x00))) -contains 'HexJump') 'Hex: wildcard, jump and alternative.'
@@ -43,6 +43,28 @@ Assert-That ((Find-Threat ([byte[]](0x47,0x5A,0x90))) -contains 'Nib') 'Nibble w
 $hit=@($t.ScanBytes('m',$a.GetBytes('..YUMRAM-ZIP-MARKER-7f3a..')))
 Assert-That ((@($hit | ForEach-Object { $_.Threat }) -contains 'Ref') -and -not (@($hit | ForEach-Object { $_.Threat }) -contains 'Base')) 'Private rules work through references and are never reported themselves.'
 Assert-That (@(Find-Threat ($a.GetBytes('hello world'))).Count -eq 0) 'A clean file matches nothing.'
+
+# pe / math / hash modules, loops and "undefined" on files that are not programs.
+$m=New-Object YumScan.Engine
+$m.LoadRulesText(@'
+import "pe"
+import "math"
+rule IsPe { condition: pe.is_pe and pe.number_of_sections >= 3 and pe.entry_point > 0 }
+rule Dll { condition: pe.is_dll() }
+rule TextSec { condition: for any section in pe.sections : ( section.name == ".text" and section.raw_data_size > 0 ) }
+rule TextIdx { condition: for any i in (0..pe.number_of_sections - 1) : ( pe.sections[i].name startswith ".te" ) }
+rule Ent { condition: math.entropy(0, filesize) > 2.5 }
+rule ForOf { strings: $a = "This program" $b = "cannot be run" condition: for all of ($a, $b) : ( $ in (0..512) ) }
+rule NotPe { condition: not pe.is_pe }
+rule UndefOr { condition: pe.number_of_sections > 100 or filesize > 10 }
+rule UndefAlone { condition: pe.number_of_sections > 0 }
+'@,'mod.yar')
+Assert-That ($m.Report.Skipped -eq 0) ('Module rules load: ' + ($m.Report.Problems -join '; '))
+$k=@($m.ScanFile((Join-Path $env:windir 'System32\kernel32.dll')) | ForEach-Object { $_.Threat })
+foreach($want in 'IsPe','Dll','TextSec','TextIdx','Ent','ForOf','UndefOr','UndefAlone'){ Assert-That ($k -contains $want) ("kernel32.dll: rule {0} (got {1})." -f $want,($k -join ',')) }
+Assert-That (-not ($k -contains 'NotPe')) 'kernel32.dll is a program.'
+$w=@($m.ScanFile((Join-Path $env:windir 'win.ini')) | ForEach-Object { $_.Threat })
+Assert-That (($w -contains 'NotPe') -and ($w -contains 'UndefOr') -and -not ($w -contains 'UndefAlone') -and -not ($w -contains 'IsPe')) ("win.ini: pe.* is undefined, 'or' still works (got {0})." -f ($w -join ','))
 
 $box=Join-Path $env:TEMP ('yumscan-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $box | Out-Null
 try{
