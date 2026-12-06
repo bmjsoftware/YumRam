@@ -13,6 +13,12 @@
   the larger list loads fast and uses little memory.
 - **Health check**: the *ClamAV* item is now *Virus scan*: it warns when the threat database is over a week old or no
   scan has run for two weeks.
+- **Quick scan checks where malware hides**: besides Downloads, Desktop, Temp and Startup, a Quick scan now checks
+  the files behind Run and RunOnce entries, programs running right now, scheduled tasks and services (Windows' own
+  files are skipped). For a script or DLL started by a Windows host (wscript, PowerShell, rundll32) it checks the
+  script or DLL itself.
+- **Fixed**: Quick and Full scans from the Security page passed their folders to the scanner as one joined path, so
+  they checked almost nothing (folder scans, the weekly scan and Watch Downloads were fine).
 - **Fixed**: *Scan with YUMRAM* in the right-click menu did nothing unless ClamAV was installed.
 - **Safer leftovers after uninstall**: YUMRAM never offers to delete a drive root, a folder that holds Windows, Program
   Files or your user folders, or a game library such as `steamapps\common`. Folders at the top of a drive are listed

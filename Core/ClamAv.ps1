@@ -104,6 +104,59 @@ function Update-YumThreatDb {
         return [pscustomobject]@{Success=$true;Changed=$true;Message=('YUMRAM threat database {0}: {1} rule files{2}.' -f $info.Version,$info.RuleFiles,$(if([int]$info.Hashes){', {0:N0} malware hashes' -f [int]$info.Hashes}else{''}))}
     }catch{ return [pscustomobject]@{Success=$false;Changed=$false;Message=('YUMRAM threat database not updated: {0}' -f $_.Exception.Message)} }
 }
+function Get-YumCommandFile {
+    # The program a command line starts: "C:\x\a.exe" -arg -> C:\x\a.exe. Script hosts and rundll32 give the script or DLL
+    # they run instead (wscript x.vbs, powershell -File x.ps1, rundll32 x.dll,Entry), because that file is what does the work.
+    param([string]$Command)
+    if([string]::IsNullOrWhiteSpace($Command)){ return $null }
+    $c=[Environment]::ExpandEnvironmentVariables($Command.Trim())
+    if($c -like '\??\*'){ $c=$c.Substring(4) }
+    if($c -match '^(?i)\\SystemRoot\\'){ $c=Join-Path $env:windir $c.Substring(12) }
+    $m=[regex]::Match($c,'^\s*"([^"]+)"|^\s*(\S+?\.(exe|com|scr|bat|cmd|pif))(\s|$)','IgnoreCase')
+    if(-not $m.Success){ $m=[regex]::Match($c,'^\s*(.+?\.(exe|com|scr|bat|cmd|pif))(\s|$)','IgnoreCase') }   # unquoted path with spaces
+    if(-not $m.Success){ return $null }
+    $exe=$(if($m.Groups[1].Success -and $m.Groups[1].Value){$m.Groups[1].Value}else{$m.Groups[2].Value})
+    $rest=$c.Substring($m.Index+$m.Length)
+    $leaf=[IO.Path]::GetFileName($exe).ToLowerInvariant()
+    if($leaf -in 'wscript.exe','cscript.exe','mshta.exe','powershell.exe','pwsh.exe','cmd.exe','rundll32.exe','regsvr32.exe'){
+        $s=[regex]::Match($rest,'"([^"]+\.(vbs|vbe|js|jse|wsf|hta|ps1|bat|cmd|dll|ocx|cpl))"|(\S+\.(vbs|vbe|js|jse|wsf|hta|ps1|bat|cmd|dll|ocx|cpl))\b','IgnoreCase')
+        if($s.Success){ $p=$(if($s.Groups[1].Value){$s.Groups[1].Value}else{$s.Groups[3].Value}); if([IO.Path]::IsPathRooted($p)){ return $p } }
+    }
+    if(-not [IO.Path]::IsPathRooted($exe)){
+        foreach($d in @((Join-Path $env:windir 'System32'),$env:windir)){ $f=Join-Path $d $exe; if([IO.File]::Exists($f)){ return $f } }
+        return $null
+    }
+    return $exe
+}
+
+function Get-YumAutorunFiles {
+    # 5.27.8: what a Quick scan checks besides the usual folders - the places malware uses to stay on a PC (as the big
+    # scanners' "threat scan" does): Run / RunOnce keys, programs running right now, scheduled tasks and services.
+    # Windows' own files (under the Windows folder) are skipped for speed; everything else is checked. Read-only.
+    $set=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $win=([string]$env:windir).TrimEnd('\')+'\'
+    $put={ param($p) if($p -and -not $p.StartsWith($win,[StringComparison]::OrdinalIgnoreCase) -and [IO.File]::Exists($p)){ [void]$set.Add($p) } }
+    foreach($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run','HKLM:\Software\Microsoft\Windows\CurrentVersion\Run','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run','HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce','HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce'){
+        try{ foreach($pr in @((Get-ItemProperty -LiteralPath $k -ErrorAction Stop).PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' })){ & $put (Get-YumCommandFile ([string]$pr.Value)) } }catch{}
+    }
+    try{ foreach($pp in @([Diagnostics.Process]::GetProcesses())){ try{ & $put $pp.MainModule.FileName }catch{} finally{ $pp.Dispose() } } }catch{}
+    try{
+        $svc=New-Object -ComObject Schedule.Service; $svc.Connect()
+        $folders=New-Object System.Collections.Generic.Queue[object]; $folders.Enqueue($svc.GetFolder('\'))
+        while($folders.Count){
+            $f=$folders.Dequeue()
+            try{ foreach($sub in @($f.GetFolders(0))){ $folders.Enqueue($sub) } }catch{}
+            try{ foreach($task in @($f.GetTasks(1))){ try{ foreach($a in @($task.Definition.Actions)){ if($a.Type -eq 0){ & $put (Get-YumCommandFile ('"{0}" {1}' -f $a.Path.Trim('"'),$a.Arguments)) } } }catch{} } }catch{}
+        }
+    }catch{}
+    try{
+        foreach($s in @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services' -ErrorAction Stop)){
+            try{ $ip=[string]$s.GetValue('ImagePath'); $ty=[int]$s.GetValue('Type'); if($ip -and ($ty -band 0x30)){ & $put (Get-YumCommandFile $ip) } }catch{}   # 0x10/0x20: programs, not drivers
+        }
+    }catch{}
+    return @($set)
+}
+
 function Get-YumClamScanTargets {
     # Quick = where downloads and malware usually land, plus every program that starts with Windows.
     # Full = every fixed drive. Folder = what you pick.
@@ -116,14 +169,11 @@ function Get-YumClamScanTargets {
         default  {
             $u=$env:USERPROFILE
             foreach($x in @((Join-Path $u 'Downloads'),(Join-Path $u 'Desktop'),$env:TEMP,(Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'),(Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Startup'),(Join-Path $env:PUBLIC 'Downloads'),(Join-Path $env:PUBLIC 'Desktop'))){ & $add $x }
-            # Programs that start with Windows (Run keys) - the files themselves.
-            foreach($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run','HKLM:\Software\Microsoft\Windows\CurrentVersion\Run','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'){
-                try{ $props=(Get-ItemProperty -LiteralPath $k -ErrorAction Stop).PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' }
-                    foreach($pr in $props){ $m=[regex]::Match([string]$pr.Value,'^\s*"?([^"]+?\.exe)'); if($m.Success){ & $add ([Environment]::ExpandEnvironmentVariables($m.Groups[1].Value)) } } }catch{}
-            }
+            # Programs that start with Windows, programs running now, scheduled tasks and services - the files themselves.
+            foreach($x in @(Get-YumAutorunFiles)){ & $add $x }
         }
     }
-    return ,$t.ToArray()
+    return $t.ToArray()   # unrolled: callers wrap it in @() (a nested array became one joined path - Quick and Full scans checked nothing)
 }
 
 function Get-YumRemovableDrives {

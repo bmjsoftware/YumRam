@@ -19,6 +19,14 @@ try{
     Assert-That (@($q | Where-Object { $_ -like '*Downloads' }).Count -ge 1 -or -not [IO.Directory]::Exists((Join-Path $env:USERPROFILE 'Downloads'))) 'Quick scan covers Downloads.'
     $f=@(Get-YumClamScanTargets -Kind Folder -Folder $tmp); Assert-That ($f.Count -eq 1 -and $f[0] -eq $tmp) 'Folder scan scans the folder.'
     Assert-That (@(Get-YumClamScanTargets -Kind Full).Count -ge 1) 'Full scan covers the fixed drives.'
+    # 5.27.8 fix: the list reaches the scanner as separate paths (it was one nested array, joined into one bogus path).
+    Assert-That (@($q | Where-Object { $_ -isnot [string] }).Count -eq 0 -and @($q | Where-Object { -not ([IO.Directory]::Exists($_) -or [IO.File]::Exists($_)) }).Count -eq 0) ('Quick targets are separate, existing paths ({0}).' -f $q.Count)
+    function Test-Bind { param([string[]]$Targets) return $Targets.Count }
+    Assert-That ((Test-Bind -Targets $q) -eq $q.Count -and $q.Count -ge 2) 'Quick targets bind to the scanner one path each.'
+    # Persistence places in a Quick scan: the file a command line runs.
+    $cmd=@{'"C:\Program Files\A B\app.exe" --min'='C:\Program Files\A B\app.exe';'C:\Program Files\A B\app.exe --min'='C:\Program Files\A B\app.exe';'wscript.exe "C:\Users\u\x.vbs"'='C:\Users\u\x.vbs';'rundll32.exe C:\Users\u\a.dll,Start'='C:\Users\u\a.dll';'powershell.exe -w hidden -File C:\Users\u\s.ps1'='C:\Users\u\s.ps1';'\??\C:\x\svc.exe'='C:\x\svc.exe'}
+    foreach($k in $cmd.Keys){ Assert-That ([string](Get-YumCommandFile $k) -eq $cmd[$k]) ("Command file of {0}: {1}" -f $k,(Get-YumCommandFile $k)) }
+    $ar=@(Get-YumAutorunFiles); Assert-That (@($ar | Where-Object { $_ -like ($env:windir+'\*') }).Count -eq 0) ('Autorun files skip Windows'' own folder ({0} files).' -f $ar.Count)
 
     # 3. Real scan with a harmless test fingerprint (SHA-256 of a random file) - no real malware involved.
     $box=Join-Path $tmp 'scanme'; New-Item -ItemType Directory $box | Out-Null

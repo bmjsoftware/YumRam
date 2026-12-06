@@ -852,14 +852,15 @@ function Start-YumClamDbUpdate {
 
 function Start-YumClamScanRun {
     param([hashtable]$State,[ValidateSet('Quick','Full','Folder')][string]$Kind,[string]$Folder)
-    $targets=@(Get-YumClamScanTargets -Kind $Kind -Folder $Folder)
+    # 5.27.8: a Quick scan finds its targets in the background (running programs, scheduled tasks and services take ~1 s).
+    $targets=$(if($Kind -eq 'Quick'){ @('Quick') }else{ @(Get-YumClamScanTargets -Kind $Kind -Folder $Folder) })
     if(-not $targets.Count){ $State.Ui.Details.Text='Nothing to scan.'; return }
     $sh=[hashtable]::Synchronized(@{Files=0;Current='';Phase='Starting…';Cancel=$false;Kind=$Kind;Found=[System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))})
     $State.ClamFound=@()
     $label=switch($Kind){'Quick'{'Quick scan'};'Full'{'Full scan'};default{'Scan of '+$Folder}}
     $State.ClamLabel=$label
     $State.ScanEngineName='YUMRAM'
-    $work={ param($a,$S) Invoke-YumOwnScan -Targets $a -Shared $S }
+    $work={ param($a,$S) if($S.Kind -eq 'Quick'){ $S.Phase='Finding programs that start with Windowsâ€¦'; $a=@(Get-YumClamScanTargets -Kind Quick) }; Invoke-YumOwnScan -Targets $a -Shared $S }
     Start-YumClamOperation -State $State -Op 'scan' -Shared $sh -Argument $targets -Work $work -Tick {
         param($st,$S) $ui=$st.Ui
         $secs=[int]((Get-Date)-[datetime]$(if($S['Started']){$S.Started}else{Get-Date})).TotalSeconds
