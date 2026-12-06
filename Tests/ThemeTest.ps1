@@ -16,7 +16,7 @@ foreach($t in Get-YumThemeList){
 [void](Initialize-YumThemeMap -Name 'Light')
 Assert-That ((Convert-YumThemeHex '#110A17') -eq '#F4F4F7' -and (Convert-YumThemeHex '#1AA855F7') -like '#1A*' -and (Convert-YumThemeHex '#1AA855F7') -ne '#1AA855F7' -and (Convert-YumThemeHex '#FFFFFF') -eq '#FFFFFF') 'Colours map, alpha is kept, white text on buttons stays white.'
 Assert-That ([bool]$script:YumThemeIsLight) 'Light is light.'
-foreach($name in 'Light','Dark','Midnight','Oled','Forest','System'){
+foreach($name in 'Light','Dark','Midnight','Oled','Forest','Pink','System'){
     [void](Initialize-YumThemeMap -Name $name)
     foreach($f in Get-ChildItem (Join-Path $repoRoot 'UI\Xaml') -Filter *.xaml){ $x=Convert-YumThemeText ([IO.File]::ReadAllText($f.FullName)); try{ [xml]$null=$x }catch{ throw ("{0} breaks in {1}: {2}" -f $f.Name,$name,$_.Exception.Message) } }
 }

@@ -90,7 +90,7 @@ foreach($k in 'LastClamBg','LastWifiWatch','LastHealthReminderTick','LastHealthL
 
 # 5. Defender boost: what is off is turned on, Undo puts back exactly the old values (fake settings, nothing applied).
 $pref=[pscustomobject]@{PUAProtection=0;EnableNetworkProtection=2;AttackSurfaceReductionRules_Ids=@('56a863a9-875e-4185-98a7-b882c64b5ce5','be9ba2d9-53ea-4cdc-84e5-9b1eeee46550');AttackSurfaceReductionRules_Actions=@(1,2)}
-$bs=Get-YumDefenderBoostStatus -Pref $pref
+$bs=Get-YumDefenderBoostStatus -Pref $pref -LsaProtected $false
 Assert-That ($bs.Total -eq 7 -and $bs.On -eq 1) ("Boost status reads PUA, network protection and 5 rules: {0}/{1}" -f $bs.On,$bs.Total)
 $plan=New-YumDefenderBoostPlan -Status $bs
 Assert-That (@($plan.Set).Count -eq 6 -and -not @($plan.Set | Where-Object { $_.Key -eq 'asr-drivers' }).Count) 'Only protections that are off are changed.'
@@ -180,9 +180,13 @@ try{
     $wr=@(New-YumWireGuardRows)
     if(Find-YumWireGuard){ Assert-That (@($wr | Where-Object { $_.Action -eq 'wgforget' }).Count -eq 1 -and @($wr | Where-Object { $_.Action -eq 'wgadd' }).Count -eq 1) 'Rows: missing tunnel and Add another.' }
     else { Assert-That ($wr.Count -eq 1 -and $wr[0].Action -eq 'wginstall') 'Without WireGuard, Security offers to install it.' }
+    Assert-That (Test-YumInternetReach) 'The traffic check sees the internet from this PC.'
     Remove-YumWireGuardListItem -Name 'yum-probe-none'; Assert-That (@(Get-YumWireGuardList).Count -eq 0) 'Removing a tunnel takes it off the list.'
 } finally { Remove-Item -LiteralPath $tmp3 -Recurse -Force -ErrorAction SilentlyContinue }
 foreach($a in "'wginstall'","'wgadd'","'wgconnect'","'wgremove'","'wgauto'"){ Assert-That ($sp -match $a) "Security page handles $a." }
 $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
 Assert-That ($sp -match 'Invoke-YumWireGuardAutoConnect' -and $sp -match "'Core\\WireGuard\.ps1'") 'Open Wi-Fi connects your tunnel; Security jobs load Core\WireGuard.ps1.'
+$bsl=Get-YumDefenderBoostStatus -Pref $pref -LsaProtected $true
+Assert-That ($bsl.On -eq 2 -and -not @((New-YumDefenderBoostPlan -Status $bsl).Set | Where-Object { $_.Key -eq 'asr-lsass' }).Count) 'With LSA protection on, the noisy LSASS rule is counted as covered and not added.'
+Assert-That ($sp -match 'Wait-YumWireGuardTraffic' -and $sp -match 'did not answer, so YUMRAM disconnected') 'Connect waits for real traffic; a silent server on open Wi-Fi is disconnected again.'
 'Release5275Test passed.'

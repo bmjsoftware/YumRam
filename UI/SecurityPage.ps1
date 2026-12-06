@@ -256,13 +256,25 @@ function Invoke-YumSecurityAction {
                 if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
                 try{ $add=Start-YumWireGuardAdd -Path $dlg.FileName }catch{ $ui.Details.Text=('Not added: {0}' -f $(if($_.Exception.Message -match '(?i)cancel'){'Windows'' administrator permission was not given.'}else{$_.Exception.Message})); return }
                 $State.WgPending=$add
-                Watch-YumWireGuardJob -State $State -Job $add.Job -Done { param($st,$res) $p=$st.WgPending; if($res -and $res.Ok){ Add-YumWireGuardListItem -Name $p.Name -Label $p.Label -Info $p.Info; 'VPN tunnel added and connected: {0}. Press Check my connection to see it working.' -f $p.Label } else { 'VPN tunnel not added: '+$(if($res){ @($res.Errors) -join ' ' }else{ 'Windows'' administrator permission was not given.' }) } }
+                Watch-YumWireGuardJob -State $State -Job $add.Job -Done { param($st,$res) $p=$st.WgPending; if($res -and $res.Ok){ Add-YumWireGuardListItem -Name $p.Name -Label $p.Label -Info $p.Info
+                        # The downloaded .conf holds the private key in plain text; offer to delete it (YUMRAM keeps its own protected copy).
+                        try{ if([IO.File]::Exists([string]$p.Source) -and [string]$p.Source -match '(?i)\\Downloads\\'){ if([System.Windows.MessageBox]::Show($script:Yum.Window,("Delete the downloaded config?`n`n{0}`n`nIt holds your VPN's private key in plain text. YUMRAM keeps its own copy where only administrators can read it; you can always download a new config from your VPN account." -f $p.Source),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question) -eq [System.Windows.MessageBoxResult]::Yes){ Remove-Item -LiteralPath ([string]$p.Source) -Force } } }catch{}
+                        'VPN tunnel added and connected: {0}. Press Check my connection to see it working.' -f $p.Label } else { 'VPN tunnel not added: '+$(if($res){ @($res.Errors) -join ' ' }else{ 'Windows'' administrator permission was not given.' }) } }
             }
             { $_ -in 'wgconnect','wgdisconnect' } {
                 $t=$r.Data; $c=($a -eq 'wgconnect')
                 $ui.Details.Text=$(if($c){'Connecting {0}…' -f $t.Label}else{'Disconnecting {0}…' -f $t.Label})
-                if(Set-YumWireGuardTunnelState -Name ([string]$t.Name) -Connect $c){ $msg=$(if($c){'VPN connected: {0}. It is ready in a few seconds - then press Check my connection.' -f $t.Label}else{'VPN disconnected'}) }else{ $msg=('Windows did not allow it. Remove the tunnel and add it again so YUMRAM can set it up.') }
-                $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}
+                $ok=Set-YumWireGuardTunnelState -Name ([string]$t.Name) -Connect $c
+                if(-not $ok){ $msg='Windows did not allow it. Remove the tunnel and add it again so YUMRAM can set it up.' }
+                elseif($c){
+                    $msg=('Connecting {0} - waiting for the server to answer…' -f $t.Label)
+                    # The tunnel counts as connected only when traffic flows (a silent server + kill switch = no internet).
+                    $State.WgConnecting=$t
+                    Start-YumSecurityJob -State $State -Work { param($a) Wait-YumWireGuardTraffic -Seconds 15 } -Done { param($st,$res) $tt=$st.WgConnecting
+                        $m=if([bool]($res | Select-Object -Last 1)){ 'VPN connected: {0}. Press Check my connection to see what websites see now.' -f $tt.Label }else{ 'The VPN server {0} is not answering, so (with the kill switch) there is no internet. Disconnect, or add a config for another server.' -f $tt.Label }
+                        $st.Ui.Details.Text=$m; try{ Show-YumToast -Text $m -Kind $(if($m -match 'not answering'){'Warn'}else{'Ok'}) -Seconds 5 }catch{}; try{ Write-YumLog ('VPN: {0}' -f $m) }catch{}; Update-YumWireGuardRows -State $st }
+                } else { $msg='VPN disconnected' }
+                $ui.Details.Text=$msg; if(-not $c -or -not $ok){ try{ Show-YumToast -Text $msg }catch{} }
                 Update-YumWireGuardRows -State $State
             }
             'wgremove' {
@@ -480,8 +492,15 @@ function Invoke-YumOpenWifiWatch {
         # 5.27.5: connect your own WireGuard tunnel by itself (every time, not once per network; no prompt).
         $t=$null; try{ $t=Invoke-YumWireGuardAutoConnect }catch{}
         if($null -ne $t){
-            $m=('Open Wi-Fi "{0}" - YUMRAM connected your VPN ({1}).' -f $pl.Name,$t.Label)
-            try{ Show-YumTrayNotice -Title 'YUMRAM - VPN connected' -Text $m }catch{}; try{ Show-YumToast -Text ('Open Wi-Fi - VPN connected ({0})' -f $t.Label) }catch{}; try{ Write-YumLog $m }catch{}
+            # Announce it only once traffic flows; a server that never answers is disconnected again so the kill
+            # switch does not leave you without internet.
+            $bg=@{Jobs=0;Tunnel=$t;Wifi=[string]$pl.Name}
+            Start-YumSecurityJob -State $bg -Work { param($a) Wait-YumWireGuardTraffic -Seconds 15 } -Done { param($st,$res)
+                $tt=$st.Tunnel
+                if([bool]($res | Select-Object -Last 1)){ $m=('Open Wi-Fi "{0}" - YUMRAM connected your VPN ({1}).' -f $st.Wifi,$tt.Label); try{ Show-YumTrayNotice -Title 'YUMRAM - VPN connected' -Text $m }catch{}; try{ Show-YumToast -Text ('Open Wi-Fi - VPN connected ({0})' -f $tt.Label) }catch{} }
+                else { [void](Set-YumWireGuardTunnelState -Name ([string]$tt.Name) -Connect $false); $m=('Open Wi-Fi "{0}": your VPN server ({1}) did not answer, so YUMRAM disconnected it again. Avoid signing in anywhere on this Wi-Fi.' -f $st.Wifi,$tt.Label); try{ Show-YumTrayNotice -Title 'YUMRAM - VPN did not connect' -Text $m }catch{}; try{ Show-YumToast -Text 'Open Wi-Fi - VPN server not answering' -Kind Warn -Seconds 6 }catch{} }
+                try{ Write-YumLog $m }catch{}
+            }
             return
         }
         $vs=Get-YumVpnState; $warned=@($vs.WarnedWifi | Where-Object { $_ })

@@ -41,14 +41,21 @@ function Get-YumAsrAction {
 
 function Get-YumDefenderBoostStatus {
     # Which boost protections are on. Reads only (works without administrator).
-    param($Pref=$(Get-YumDefenderPreference))
+    param($Pref=$(Get-YumDefenderPreference),$LsaProtected=$null)
     if($null -eq $Pref){ return $null }
     $items=New-Object System.Collections.Generic.List[object]
     $pua=0; try{ $pua=[int]$Pref.PUAProtection }catch{}
     [void]$items.Add([pscustomobject]@{Key='pua';Name='Block adware and bundleware (PUA)';Plain='blocks the junk installers sneak in';Current=$pua;On=($pua -eq 1)})
     $np=0; try{ $np=[int]$Pref.EnableNetworkProtection }catch{}
     [void]$items.Add([pscustomobject]@{Key='netprot';Name='Block dangerous websites in every app';Plain='known scam and malware sites are blocked in every program, not just Edge';Current=$np;On=($np -eq 1)})
-    foreach($r in $script:YumDefenderBoostRules){ $a=Get-YumAsrAction -Pref $Pref -Guid $r.Guid; [void]$items.Add([pscustomobject]@{Key=$r.Key;Name=$r.Name;Plain=$r.Plain;Current=$a;On=($a -eq 1);Guid=$r.Guid}) }
+    # LSA protection (RunAsPPL, on by default on new Windows 11 installs) already keeps other programs out of LSASS;
+    # Microsoft calls the LSASS rule redundant then, and it is the noisiest rule - so it is counted as covered.
+    $lsa=$LsaProtected; if($null -eq $lsa){ $lsa=$false; try{ $lsa=([int](Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -ErrorAction Stop).RunAsPPL -in 1,2) }catch{} }
+    foreach($r in $script:YumDefenderBoostRules){
+        $a=Get-YumAsrAction -Pref $Pref -Guid $r.Guid
+        if($r.Key -eq 'asr-lsass' -and $a -ne 1 -and $lsa){ [void]$items.Add([pscustomobject]@{Key=$r.Key;Name=$r.Name;Plain=($r.Plain+' (already covered: Windows LSA protection is on)');Current=$a;On=$true;Guid=$r.Guid;Covered=$true}); continue }
+        [void]$items.Add([pscustomobject]@{Key=$r.Key;Name=$r.Name;Plain=$r.Plain;Current=$a;On=($a -eq 1);Guid=$r.Guid;Covered=$false})
+    }
     $on=@($items | Where-Object On).Count
     return [pscustomobject]@{Items=$items.ToArray();On=$on;Total=$items.Count;All=($on -eq $items.Count)}
 }

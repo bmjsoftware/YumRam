@@ -144,7 +144,7 @@ function Start-YumWireGuardAdd {
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     try{ $job=Start-YumWireGuardElevated -ScriptText (New-YumWireGuardAddScript) -Arguments @('-Exe',('"{0}"' -f $exe),'-Source',('"{0}"' -f $src),'-Name',$name,'-UserSid',$sid) }
     catch{ Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue; throw }
-    return [pscustomobject]@{Job=$job;Name=$name;Info=$info;Label=$(if($info.Provider){'{0} ({1})' -f $info.Provider,$info.Server}else{$info.Server});Temp=$src}
+    return [pscustomobject]@{Job=$job;Name=$name;Info=$info;Source=$Path;Label=$(if($info.Provider){'{0} ({1})' -f $info.Provider,$info.Server}else{$info.Server});Temp=$src}
 }
 
 function Add-YumWireGuardListItem {
@@ -169,6 +169,25 @@ function Set-YumWireGuardTunnelState {
         try{ Write-YumLog ('WireGuard: {0} {1}.' -f $Name,$(if($Connect){'connected'}else{'disconnected'})) }catch{}
         return $true
     }catch{ try{ Write-YumLog ('WireGuard: {0} could not be {1}: {2}' -f $Name,$(if($Connect){'connected'}else{'disconnected'}),$_.Exception.Message) }catch{}; return $false }
+}
+
+function Test-YumInternetReach {
+    # Can this PC open a connection to the internet right now? (Cloudflare and Quad9 DNS over HTTPS ports.)
+    param([int]$TimeoutMs=1500)
+    foreach($h in '1.1.1.1','9.9.9.9'){
+        $c=New-Object Net.Sockets.TcpClient
+        try{ $ar=$c.BeginConnect($h,443,$null,$null); if($ar.AsyncWaitHandle.WaitOne($TimeoutMs) -and $c.Connected){ return $true } }catch{} finally{ $c.Close() }
+    }
+    return $false
+}
+
+function Wait-YumWireGuardTraffic {
+    # WireGuard shows a tunnel as connected before the server has answered. With the kill switch on, a server that
+    # never answers means NO internet - so after connecting, wait (in the background) until traffic really flows.
+    param([int]$Seconds=15)
+    $until=(Get-Date).AddSeconds($Seconds)
+    while((Get-Date) -lt $until){ if(Test-YumInternetReach -TimeoutMs 1500){ return $true }; Start-Sleep -Milliseconds 500 }
+    return $false
 }
 
 function Invoke-YumWireGuardAutoConnect {
