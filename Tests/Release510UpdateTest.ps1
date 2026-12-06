@@ -35,17 +35,32 @@ try{
     Assert-That (-not ($normalizedEntries | Where-Object { $_ -match '(^|/)(config|stats|intelligence-db)\.json$' })) 'The package must never contain user data.'
     $feed=Join-Path $dist 'latest.json'
     $zipUri=([uri]$zip).AbsoluteUri;$sumsUri=([uri](Join-Path $dist 'SHA256SUMS.txt')).AbsoluteUri
+    # 5.27.7 (issue #9): the release is also signed - here with a throw-away test key that only this test's YUMRAM
+    # trusts (put into its memory, never into config.json).
+    $sigDir=Join-Path $dist 'sig'; New-Item -ItemType Directory -Path $sigDir | Out-Null
+    $kp=New-Object Security.Cryptography.CngKeyCreationParameters; $kp.ExportPolicy=[Security.Cryptography.CngExportPolicies]::AllowPlaintextExport
+    $tk=[Security.Cryptography.CngKey]::Create([Security.Cryptography.CngAlgorithm]::ECDsaP256,[NullString]::Value,$kp)
+    $testPub=[Convert]::ToBase64String($tk.Export([Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob))
+    $manifest="YUMRAM update manifest v1`nversion: 9.9.9`nfile: YUMRAM-9.9.9.zip`nsha256: $((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant())`n"
+    $ec=New-Object Security.Cryptography.ECDsaCng($tk); $ec.HashAlgorithm=[Security.Cryptography.CngAlgorithm]::Sha256
+    [IO.File]::WriteAllText((Join-Path $sigDir 'YUMRAM-9.9.9.manifest'),$manifest); [IO.File]::WriteAllText((Join-Path $sigDir 'YUMRAM-9.9.9.manifest.sig'),[Convert]::ToBase64String($ec.SignData([Text.Encoding]::UTF8.GetBytes($manifest))))
+    $ec.Dispose(); $tk.Dispose()
+    $emptySig=Join-Path $dist 'nosig'; New-Item -ItemType Directory -Path $emptySig | Out-Null
     [IO.File]::WriteAllText($feed,(@{tag_name='v9.9.9';body='Test notes';html_url='https://github.com/bmjsoftware/YumRam/releases/tag/v9.9.9';assets=@(@{name='YUMRAM-9.9.9.zip';browser_download_url=$zipUri},@{name='SHA256SUMS.txt';browser_download_url=$sumsUri})} | ConvertTo-Json -Depth 4))
 
     # 3. Check + tampered install + real install, inside the installed copy (as YUMRAM would).
     $driver=Join-Path $work 'driver.ps1'
     @'
-param([string]$Installed,[string]$Feed,[string]$Mode)
+param([string]$Installed,[string]$Feed,[string]$Mode,[string]$SigDir,[string]$TestKey)
 . (Join-Path $Installed 'App\Bootstrap.ps1'); Initialize-YumConfig
 $script:Yum.Config.Logging=$true
 $script:Yum.Config['UpdateFeedUrl']=([uri]$Feed).AbsoluteUri
+$script:Yum.Config['UpdateSignatureBaseUrl']=([uri]$SigDir).AbsoluteUri
+$script:Yum['TestUpdateSigningKeys']=@($TestKey)
 $i=Get-YumUpdateInfo
 "STATUS=$($i.Status);LATEST=$($i.Latest);SHA=$($i.Sha256)"
+if($Mode -eq 'unsigned'){ $r=Install-YumUpdate -Info $i -NoRestart; "UNSIGNED=$($r.Success);$($r.Message)"; exit }
+if($Mode -eq 'untrusted'){ $script:Yum['TestUpdateSigningKeys']=@(); $r=Install-YumUpdate -Info $i -NoRestart; "UNTRUSTED=$($r.Success);$($r.Message)"; exit }
 if($Mode -eq 'tamper'){ $i.Sha256=('0'*64); $r=Install-YumUpdate -Info $i -NoRestart; "TAMPER=$($r.Success);$($r.Message)"; exit }
 if($Mode -eq 'auto'){
     # 5.15.3 automatic update path: on by default, every 6 h, never while a game runs, background download + verify.
@@ -67,16 +82,20 @@ if($Mode -eq 'auto'){
 $r=Install-YumUpdate -Info $i -NoRestart
 "INSTALL=$($r.Success);$($r.Message)"
 '@ | Set-Content -LiteralPath $driver -Encoding UTF8
-    $out=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $driver -Installed $installed -Feed $feed -Mode tamper
+    $out=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $driver -Installed $installed -Feed $feed -Mode tamper -SigDir $sigDir -TestKey $testPub
     Assert-That (($out -join "`n") -match 'STATUS=Available;LATEST=9\.9\.9;SHA=[0-9A-F]{64}') "Checker did not find the update via SHA256SUMS: $out"
     Assert-That (($out -join "`n") -match 'TAMPER=False;The download does not match') "A tampered download must be refused: $out"
+    $out=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $driver -Installed $installed -Feed $feed -Mode unsigned -SigDir $emptySig -TestKey $testPub
+    Assert-That (($out -join "`n") -match 'UNSIGNED=False;Version 9\.9\.9 is not signed yet') "A release without a signed manifest must not be installed: $out"
+    $out=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $driver -Installed $installed -Feed $feed -Mode untrusted -SigDir $sigDir -TestKey $testPub
+    Assert-That (($out -join "`n") -match 'UNTRUSTED=False;The signature of version 9\.9\.9 does not check out') "A manifest signed with a key YUMRAM does not trust must be refused: $out"
     Assert-That ((([IO.File]::ReadAllText((Join-Path $installed 'VERSION'))).Trim()) -eq $currentVersion) 'Nothing may change after a refused download.'
     # YUMRAM's own start-up merges new defaults into config.json; the updater must not change it after that.
     $userConfig=[IO.File]::ReadAllText((Join-Path $installed 'config.json'))
     $cfgObj=$userConfig | ConvertFrom-Json
     Assert-That ([double]$cfgObj.MinimumAvailableGB -eq 9.0) 'The user goal must survive YUMRAM start-up.'
 
-    $out=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $driver -Installed $installed -Feed $feed -Mode auto
+    $out=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $driver -Installed $installed -Feed $feed -Mode auto -SigDir $sigDir -TestKey $testPub
     $o=($out -join "`n")
     Assert-That ($o -match 'AUTOON=True') "Automatic install must be on by default: $o"
     Assert-That ($o -match 'DUE7=True' -and $o -match 'DUE5=False') "Checks must be due every 15 minutes: $o"

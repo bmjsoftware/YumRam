@@ -6,7 +6,9 @@
 # Check:   GET https://api.github.com/repos/<UpdateRepository>/releases/latest at most once a day (opt-out
 #          in Settings). Only a generic User-Agent is sent; nothing about you or your PC.
 # Verify:  the release must contain YUMRAM-<version>.zip and its SHA-256 (GitHub's own asset "digest",
-#          or a SHA256SUMS.txt asset). No hash = no install. The unpacked VERSION must match the tag.
+#          or a SHA256SUMS.txt asset), AND (5.27.7) a manifest signed with BMJ Software's own update key that names
+#          this version and the same SHA-256 (Signatures\ in the repository, fetched from raw.githubusercontent.com).
+#          No hash or no valid signature = no install. The unpacked VERSION must match the tag.
 # Install: download to %TEMP%, verify, unpack to a staging folder, then the new YUMRAM.exe applies it
 #          after this YUMRAM closes: backs up program files to .previous, copies the update in (your
 #          config, statistics, learned data and logs are never touched) and starts YUMRAM again.
@@ -62,6 +64,99 @@ function Invoke-YumUpdateRequest {
     $wc.Headers['User-Agent']='YUMRAM-Updater'
     $wc.Headers['Accept']='application/vnd.github+json'
     try{ if($OutFile){$wc.DownloadFile($Url,$OutFile);return $null}; return $wc.DownloadString($Url) } finally { $wc.Dispose() }
+}
+
+# --- 5.27.7 (issue #9): signed update manifests ---------------------------------------------------------------------
+# GitHub's SHA-256 "digest" and SHA256SUMS.txt live beside the zip, so whoever could replace the zip could replace them
+# too. Each release therefore also gets a manifest (version, file names, SHA-256) signed with BMJ Software's own update
+# key - an ECDSA P-256 key kept off GitHub, on the maintainer's PC (Tools\Sign-UpdateManifest.ps1). The manifest and its
+# signature are committed to the repository (Signatures\YUMRAM-<version>.manifest + .sig) and fetched from
+# raw.githubusercontent.com. YUMRAM installs an update only when the signature checks out against a key built into
+# this file, the manifest names exactly this version, and the downloaded zip has the signed SHA-256. Anything else -
+# no signature yet, a broken or foreign signature, another version, another hash - and nothing is installed.
+# Two keys are trusted: the everyday key and a backup kept offline, so losing one never strands users.
+$script:YumUpdateSigningKeys=@(
+    # Tools\New-UpdateSigningKey.ps1 (2026-12-06). Never remove one: installed copies trust exactly these.
+    'RUNTMSAAAACe0LpB+cszfVmALJgsn7HPgls35zoh/pRnESnIF94lz5pSW83O/j5v90yL+eHMpETOpCp62u71BKQwCvl5HM0W',   # everyday key (maintainer's PC)
+    'RUNTMSAAAABDwvwupbcZkumJUgUXpLC19qTttgtKi/77EyEkqvaO3tAUVWQhBb1SBkNK/GRNOcZdTeKia7CouIGsNjbTXKrN'   # backup key (kept offline)
+)
+$script:YumUpdateManifestHeader='YUMRAM update manifest v1'
+
+function Get-YumUpdateManifestUrls {
+    param([string]$Version)
+    $c=$null; try{ $c=$script:Yum.Config }catch{}
+    $override=''; try{ $override=[string]$c['UpdateSignatureBaseUrl'] }catch{}
+    $base= if($override){ $override.TrimEnd('/') } else { 'https://raw.githubusercontent.com/{0}/main/Signatures' -f $script:YumHomeRepository }
+    $n='YUMRAM-{0}.manifest' -f $Version
+    return [pscustomobject]@{ Manifest=($base+'/'+$n); Signature=($base+'/'+$n+'.sig') }
+}
+
+function ConvertFrom-YumUpdateManifest {
+    # Strict reader: the header line, one "version:" line, then "file:"/"sha256:" pairs. Anything else is refused.
+    param([string]$Text)
+    $lines=@(([string]$Text) -split "`r?`n" | Where-Object { $_ -ne '' })
+    if($lines.Count -lt 4 -or $lines[0] -ne $script:YumUpdateManifestHeader){ throw 'The update manifest is not in the expected form.' }
+    if($lines[1] -notmatch '^version: (\d+\.\d+\.\d+)$'){ throw 'The update manifest has no valid version line.' }
+    $m=[ordered]@{ Version=$Matches[1]; Files=[ordered]@{} }
+    $rest=@($lines[2..($lines.Count-1)])
+    if($rest.Count % 2){ throw 'The update manifest has an unpaired file line.' }
+    for($i=0;$i -lt $rest.Count;$i+=2){
+        if($rest[$i] -notmatch '^file: ([A-Za-z0-9._-]+)$'){ throw 'The update manifest has an invalid file line.' }; $name=$Matches[1]
+        if($rest[$i+1] -notmatch '^sha256: ([0-9a-f]{64})$'){ throw 'The update manifest has an invalid SHA-256 line.' }
+        if($m.Files.Contains($name)){ throw 'The update manifest names a file twice.' }
+        $m.Files[$name]=$Matches[1].ToUpperInvariant()
+    }
+    return [pscustomobject]$m
+}
+
+function ConvertTo-YumCanonicalManifest {
+    # The exact text that is signed: non-empty lines joined by LF, one final LF - so git's line-ending conversion or a
+    # trailing newline can never change what the signature covers.
+    param([string]$Text)
+    return ((@(([string]$Text) -split "`r?`n" | Where-Object { $_ -ne '' }) -join "`n") + "`n")
+}
+
+function Test-YumUpdateSignature {
+    # $true when $Signature (base64, IEEE P1363 r||s) is a valid ECDSA P-256/SHA-256 signature of the manifest's exact
+    # bytes (UTF-8) by one of $Keys.
+    param([string]$ManifestText,[string]$Signature,[string[]]$Keys=@(Get-YumTrustedUpdateKeys))
+    if([string]::IsNullOrWhiteSpace($Signature) -or -not @($Keys).Count){ return $false }
+    $sig=$null; try{ $sig=[Convert]::FromBase64String($Signature.Trim()) }catch{ return $false }
+    if($sig.Length -ne 64){ return $false }
+    $data=[Text.Encoding]::UTF8.GetBytes((ConvertTo-YumCanonicalManifest -Text $ManifestText))
+    foreach($k in @($Keys)){
+        $key=$null; $ec=$null
+        try{
+            $key=[Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($k),[Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+            if($key.Algorithm.Algorithm -ne 'ECDSA_P256'){ continue }
+            $ec=New-Object Security.Cryptography.ECDsaCng($key); $ec.HashAlgorithm=[Security.Cryptography.CngAlgorithm]::Sha256
+            if($ec.VerifyData($data,$sig)){ return $true }
+        }catch{}finally{ if($ec){$ec.Dispose()}; if($key){$key.Dispose()} }
+    }
+    return $false
+}
+
+function Confirm-YumUpdateManifest {
+    # Checks the signed manifest for a release; returns the SHA-256 it signs for $ZipName. Throws a plain-words reason
+    # otherwise. -ManifestText/-Signature are for tests; normally both are downloaded.
+    param([string]$Version,[string]$ZipName,[string]$ManifestText,[string]$Signature,[string[]]$Keys=@(Get-YumTrustedUpdateKeys))
+    if(-not $PSBoundParameters.ContainsKey('ManifestText')){
+        $u=Get-YumUpdateManifestUrls -Version $Version
+        try{ $ManifestText=Invoke-YumUpdateRequest -Url $u.Manifest; $Signature=Invoke-YumUpdateRequest -Url $u.Signature }
+        catch{ throw ('Version {0} is not signed yet - YUMRAM will try again later.' -f $Version) }
+    }
+    if(-not (Test-YumUpdateSignature -ManifestText $ManifestText -Signature $Signature -Keys $Keys)){ throw ('The signature of version {0} does not check out, so it was not installed.' -f $Version) }
+    $m=ConvertFrom-YumUpdateManifest -Text $ManifestText
+    if($m.Version -ne $Version){ throw ('The signed manifest is for version {0}, not {1}. Nothing was installed.' -f $m.Version,$Version) }
+    if(-not $m.Files.Contains($ZipName)){ throw ('The signed manifest does not list {0}. Nothing was installed.' -f $ZipName) }
+    return [string]$m.Files[$ZipName]
+}
+
+function Get-YumTrustedUpdateKeys {
+    # The built-in keys, plus a key a test put into the running YUMRAM's memory ($script:Yum, never config.json).
+    $k=@($script:YumUpdateSigningKeys)
+    try{ $t=$script:Yum['TestUpdateSigningKeys']; if($t){ $k+=@($t) } }catch{}
+    return @($k | Where-Object { $_ })
 }
 
 function Get-YumUpdateInfo {
@@ -174,10 +269,13 @@ function Install-YumUpdate {
     try{
         if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}
         New-Item -ItemType Directory -Path $work -Force | Out-Null
+        # 5.27.7 (issue #9): no valid signed manifest for exactly this version and file = nothing is downloaded.
+        $signedSha=Confirm-YumUpdateManifest -Version ([string]$Info.Latest) -ZipName ([string]$Info.ZipName)
         $zip=Join-Path $work ([IO.Path]::GetFileName([string]$Info.ZipName))
         Invoke-YumUpdateRequest -Url ([string]$Info.ZipUrl) -OutFile $zip | Out-Null
         $hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToUpperInvariant()
         if($hash -ne ([string]$Info.Sha256).ToUpperInvariant()){throw ('The download does not match its published SHA-256 (expected {0}, got {1}). Nothing was installed.' -f $Info.Sha256,$hash)}
+        if($hash -ne $signedSha){throw ('The download does not match its signed SHA-256 (signed {0}, got {1}). Nothing was installed.' -f $signedSha,$hash)}
         $staging=Join-Path $work 'staging'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory($zip,$staging)
