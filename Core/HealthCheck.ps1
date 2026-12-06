@@ -193,7 +193,7 @@ function Get-YumHealthReport {
     }
     & $add 'Network' {
         $pl=Get-YumNetworkPlace; $tun=@(Get-YumVpnTunnels)
-        if($pl.Open -and -not $tun.Count){ New-YumHealthItem 'Network' 'Open Wi-Fi without a VPN' 'Warning' ('"{0}" has no password.' -f $pl.Name) 'Anyone nearby can read unencrypted traffic. Connect your VPN.' 'Security' }
+        if($pl.Open -and -not $tun.Count){ New-YumHealthItem 'Network' 'Open Wi-Fi without a VPN' 'Warning' ('"{0}" has no password.' -f $pl.Name) 'Anyone nearby can read unencrypted traffic. Connect your VPN.' 'Vpn' }
     }
     if($Progress){ $Progress.Total=$checks.Count; $Progress.Done=0 }
     $items=New-Object System.Collections.Generic.List[object]

@@ -1,5 +1,34 @@
 # Changelog
 
+# YUMRAM 5.27.7 (in progress) — Signed updates, VPN countries, a new Security page and its own VPN page, readable themes
+
+- **Signed updates** (#9): the updater installs a release only after its manifest checks out against BMJ Software's
+  own signing key (ECDSA P-256, two keys built in). The manifest is stored next to the code on GitHub, separately from
+  the release files. An unsigned, tampered, replayed or wrong-version manifest is refused, and so is a download whose
+  SHA-256 does not match the signed one.
+- **Installer privacy choices**: setup shows the three features that connect on their own (update check, online
+  research, shared results), with a link to the privacy policy. Silent installs take `/NoUpdateCheck`,
+  `/NoOnlineResearch` and `/NoSharedResults`.
+- **VPN countries** (user: "adding at least 10 countrys"): *Choose a country* lists Proton VPN's 10 free countries.
+  A tunnel is named after its country, taken from the config's file name only (never looked up online). Tunnels
+  added earlier get their country too.
+- **New Security page** (user: "security tab looks unprofessional, do research"): laid out like the security suites'
+  dashboards. One status banner gives the verdict and the main scan button. Four area cards (Protection, Threats &
+  scans, Privacy, Browsers) filter the list, and problems come first. The scanner's options are folded behind
+  *Scanner settings*. Repeated Guard alerts for the same file are one line with a count; only the newest five files
+  are listed, and older alerts fold into one line you can dismiss (no file is touched).
+- **VPN page** (user: "maybe two tabs one for security one for vpn"): the VPN has its own sidebar page. A connection
+  banner shows Connect, Disconnect or Turn on the free VPN, plus Choose a country and Check my connection. Below it:
+  your tunnels and countries, this network and DNS, and settings last. An open Wi-Fi in the health check now leads
+  here.
+- **Readable in every theme** (user: "minimize overlay some are hard to read ... for every theme"): the mini bar's
+  numbers were drawn in a pale tint that vanished on light themes (contrast 1:1). They now use the theme's text
+  colour, the bar track follows the theme, and *See-through* fades only the background. Every theme's text colours
+  are now checked against every background (WCAG AA 4.5:1, 3:1 for hints). A colour that falls short, such as a pale
+  Windows accent with *Follow Windows*, is darkened or lightened until it passes.
+- **Fixed**: adding a VPN config stopped with "catch is not recognized" after a successful add (since the countries
+  change). Its error handling is back, with a test.
+
 # YUMRAM 5.27.6 — Free built-in VPN, YUMRAM's own VPN engine, YUMRAM's own scan engine (beta), more themes
 
 - **Free built-in VPN** (user: "should be programed in so user doesnt have to feel unconfortable"): *Turn on free

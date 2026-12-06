@@ -24,7 +24,7 @@ $script:YumMiniXaml=@'
   <Border x:Name="Shell" Background="#F01A1024" BorderBrush="#4C3470" BorderThickness="1" CornerRadius="8" Padding="10,7" Cursor="SizeAll"
           ToolTip="YUMRAM mini bar. Drag to move, double-click to open YUMRAM, right-click to choose what it shows.">
     <StackPanel Orientation="Horizontal">
-      <TextBlock Text="YUM" FontWeight="SemiBold" Foreground="#C084FC" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="12"/>
+      <TextBlock Text="YUM" FontWeight="SemiBold" Foreground="#D8B4FE" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="12"/>
       <StackPanel x:Name="Stats" Orientation="Horizontal" VerticalAlignment="Center"/>
       <StackPanel x:Name="Buttons" Orientation="Horizontal" VerticalAlignment="Center">
       <Button x:Name="MiniFree" Content="Free RAM" Margin="10,0,0,0" Padding="9,3" FontSize="11.5" Cursor="Hand" ToolTip="Free RAM now (same as the main button)"/>
@@ -39,12 +39,12 @@ $script:YumMiniXaml=@'
 function New-YumMiniStat {
     param([string]$Label,[string]$Hex)
     $sp=New-Object System.Windows.Controls.StackPanel; $sp.Margin='0,0,12,0'; $sp.VerticalAlignment='Center'
-    $top=New-Object System.Windows.Controls.TextBlock; $top.FontSize=11.5; $top.Foreground=Get-YumBrush '#F3E8FF'
-    $r1=New-Object System.Windows.Documents.Run ($Label+' '); $r1.Foreground=Get-YumBrush '#B8A9C9'
+    $top=New-Object System.Windows.Controls.TextBlock; $top.FontSize=11.5; $top.Foreground=Get-YumBrush '#F4EEFB'   # 5.27.7: the theme's text colour (the pale tint vanished on light themes)
+    $r1=New-Object System.Windows.Documents.Run ($Label+' '); $r1.Foreground=Get-YumBrush '#B9A9CB'
     $r2=New-Object System.Windows.Documents.Run '--'; $r2.FontWeight='SemiBold'
     [void]$top.Inlines.Add($r1); [void]$top.Inlines.Add($r2)
     $bar=New-Object System.Windows.Controls.ProgressBar; $bar.Height=3; $bar.Width=54; $bar.Minimum=0; $bar.Maximum=100; $bar.Margin='0,2,0,0'
-    $bar.Foreground=Get-YumBrush $Hex; $bar.Background=Get-YumBrush '#33FFFFFF'; $bar.BorderThickness='0'
+    $bar.Foreground=Get-YumBrush $Hex; $bar.Background=Get-YumBrush '#33244A'; $bar.BorderThickness='0'
     [void]$sp.Children.Add($top); [void]$sp.Children.Add($bar)
     return [pscustomobject]@{Panel=$sp;Value=$r2;Bar=$bar;Hex=$Hex}
 }
@@ -137,7 +137,9 @@ function Set-YumMiniBarLayout {
     $btn=($script:Yum.Config['MiniBarButtons'] -ne $false)
     $mb.Window.FindName('Buttons').Visibility=$(if($btn){'Visible'}else{'Collapsed'})
     $op=0.97; try{ if($null -ne $script:Yum.Config['MiniBarOpacity']){ $op=[math]::Min(1.0,[math]::Max(0.4,[double]$script:Yum.Config['MiniBarOpacity'])) } }catch{}
-    $mb.Window.Opacity=$op
+    # 5.27.7 (user: "some are hard to read"): see-through fades only the background - text and numbers stay solid.
+    $mb.Window.Opacity=1.0
+    try{ $sh=$mb.Window.FindName('Shell'); $c=(Get-YumBrush '#1A1024').Color; $sh.Background=New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb([byte][math]::Round(255*$op),$c.R,$c.G,$c.B)) }catch{}
     $mb.Window.FindName('Shell').Cursor=$(if([bool]$script:Yum.Config['MiniBarLocked']){'Arrow'}else{'SizeAll'})
 }
 

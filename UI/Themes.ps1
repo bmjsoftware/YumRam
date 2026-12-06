@@ -121,8 +121,50 @@ function Get-YumWindowsThemeInfo {
     return [pscustomobject]@{Light=$light;Accent=$accent}
 }
 
+function Get-YumHexLuminance {
+    # WCAG relative luminance of "RRGGBB".
+    param([string]$Hex)
+    $h=$Hex.TrimStart('#'); $c=foreach($i in 0,2,4){ $v=[Convert]::ToInt32($h.Substring($i,2),16)/255.0; if($v -le 0.03928){ $v/12.92 }else{ [math]::Pow(($v+0.055)/1.055,2.4) } }
+    return 0.2126*$c[0]+0.7152*$c[1]+0.0722*$c[2]
+}
+
+function Get-YumContrastRatio {
+    param([string]$A,[string]$B)
+    $x=Get-YumHexLuminance $A; $y=Get-YumHexLuminance $B
+    return ([math]::Max($x,$y)+0.05)/([math]::Min($x,$y)+0.05)
+}
+
+function Repair-YumThemeContrast {
+    # 5.27.7 (user: "some are hard to read ... for every theme"): every colour used for text is readable on every
+    # background it sits on - WCAG AA, 4.5:1 for text, 3:1 for faint hints. A colour that falls short (a Windows accent
+    # on a light background, a pale tint) is moved toward black on light themes or white on dark ones until it passes.
+    param([hashtable]$Roles)
+    if($null -eq $Roles -or -not $Roles['Bg2']){ return $Roles }
+    $light=((Get-YumHexLuminance $Roles.Bg2) -gt 0.4)
+    $backs=@('Bg','Bg2','Surface','Surface2','Surface3','Hover') | Where-Object { $Roles[$_] }
+    $need=[ordered]@{Text=4.5;Muted=4.5;Muted2=4.5;Brand=4.5;AccentLight=4.5;AccentLighter=4.5;Lavender=4.5;Faint=3.0;Faint2=3.0;Success=3.0;Warning=3.0;Danger=3.0;Info=3.0}
+    foreach($k in $need.Keys){
+        $c=[string]$Roles[$k]; if(-not $c){ continue }
+        for($i=0;$i -lt 20;$i++){
+            $worst=@($backs | ForEach-Object { Get-YumContrastRatio $c ([string]$Roles[$_]) } | Measure-Object -Minimum).Minimum
+            if($worst -ge $need[$k]){ break }
+            $c=ConvertTo-YumHexShade $c $(if($light){-0.12}else{0.12})
+        }
+        $Roles[$k]=$c
+    }
+    return $Roles
+}
+
 function Get-YumThemeRoles {
-    # The full set of role colours for a theme.
+    # The full set of role colours for a theme, every text colour readable (Repair-YumThemeContrast).
+    param([string]$Name)
+    $r=Get-YumThemeRoleSet -Name $Name
+    if($Name -eq 'Classic'){ return $r }   # the original design colours: the map must stay empty
+    return (Repair-YumThemeContrast -Roles ([hashtable]$r).Clone())
+}
+
+function Get-YumThemeRoleSet {
+    # The role colours as each theme defines them.
     param([string]$Name)
     $dark=@{Success='4ADE80';Success2='34D399';SuccessLight='86EFAC';Warning='FBBF24';WarningLight='FDE68A';Danger='F87171';DangerLight='FCA5A5';Info='7DD3FC';InfoLight='B7E3FF';Pink='F9A8D4';PinkStrong='FF9ECD'}
     $lightStatus=@{Success='15803D';Success2='047857';SuccessLight='16A34A';Warning='B45309';WarningLight='A16207';Danger='DC2626';DangerLight='B91C1C';Info='0369A1';InfoLight='0284C7';Pink='BE185D';PinkStrong='DB2777'}

@@ -16,7 +16,7 @@ if(-not (Get-Command Add-YumCompiledType -ErrorAction SilentlyContinue)){ . (Joi
 #    (WinUI NavigationCacheMode=Required). 5.18.2: every tool page with background work is persistent - user
 #    report: "when you click off a page in the middle of a task the screen resets".
 # Leaving a blocking page calls the tool window's Close(), so its Closed handlers (timers etc.) still run.
-$script:YumPersistentPages=@('Health','Intelligence','DiskCleanup','Security','Updates','Uninstaller','Startup','WindowsBloat')
+$script:YumPersistentPages=@('Health','Intelligence','DiskCleanup','Security','Vpn','Updates','Uninstaller','Startup','WindowsBloat')
 
 function Test-YumShellAvailable {
     try{ return ($null -ne $script:Yum.Ui -and $script:Yum.Ui.Contains('PageHost') -and $null -ne $script:Yum.Ui['PageHost'] -and $null -ne $script:Yum.Window -and $script:Yum.Window.IsLoaded) }catch{ return $false }
@@ -25,14 +25,14 @@ function Test-YumShellAvailable {
 function Get-YumPageTitle {
     param([string]$Key)
     switch($Key){
-        'Overview'{'Overview'};'Health'{'Health check'};'Processes'{"What's running"};'ReclaimCenter'{'Reclaim Center'};'Startup'{'Startup apps'};'WindowsBloat'{'Windows bloat'};'DiskCleanup'{'Disk cleanup'};'Uninstaller'{'Uninstall programs'};'Security'{'Security'};'Updates'{'Updates'};'Intelligence'{'Intelligence'};'Settings'{'Settings'};'About'{'About'}
+        'Overview'{'Overview'};'Health'{'Health check'};'Processes'{"What's running"};'ReclaimCenter'{'Reclaim Center'};'Startup'{'Startup apps'};'WindowsBloat'{'Windows bloat'};'DiskCleanup'{'Disk cleanup'};'Uninstaller'{'Uninstall programs'};'Security'{'Security'};'Vpn'{'VPN'};'Updates'{'Updates'};'Intelligence'{'Intelligence'};'Settings'{'Settings'};'About'{'About'}
         default{$Key}
     }
 }
 
 function Update-YumNavSelection {
     param([string]$Key)
-    foreach($k in @('NavOverview','Health','Processes','ReclaimCenter','Startup','WindowsBloat','DiskCleanup','Uninstaller','Security','Updates','Intelligence','Settings','About')){
+    foreach($k in @('NavOverview','Health','Processes','ReclaimCenter','Startup','WindowsBloat','DiskCleanup','Uninstaller','Security','Vpn','Updates','Intelligence','Settings','About')){
         try{
             $b=$script:Yum.Ui[$k]; if($null -eq $b){continue}
             $pageKey=if($k -eq 'NavOverview'){'Overview'}else{$k}
@@ -206,6 +206,7 @@ function Invoke-YumPageFunction {
         'DiskCleanup'{Show-YumDiskCleanup}
         'Uninstaller'{Show-YumUninstaller}
         'Security'{Show-YumSecurity}
+        'Vpn'{Show-YumVpn}
         'Updates'{Show-YumUpdates}
         'Intelligence'{Show-YumIntelligence}
         'Settings'{Show-YumSettings}
@@ -267,7 +268,7 @@ function Set-YumSidebarCompact {
         $script:Yum.SidebarCompact=$Compact
         $ui.Sidebar.Width=if($Compact){68}else{220}
         $vis=if($Compact){[System.Windows.Visibility]::Collapsed}else{[System.Windows.Visibility]::Visible}
-        foreach($k in @('NavOverview','Health','Processes','ReclaimCenter','Startup','WindowsBloat','DiskCleanup','Uninstaller','Security','Updates','Intelligence','Settings','About')){
+        foreach($k in @('NavOverview','Health','Processes','ReclaimCenter','Startup','WindowsBloat','DiskCleanup','Uninstaller','Security','Vpn','Updates','Intelligence','Settings','About')){
             $b=$ui[$k]; if($null -eq $b){continue}
             try{ $b.Content.Children[1].Visibility=$vis }catch{}
             $b.HorizontalContentAlignment=if($Compact){[System.Windows.HorizontalAlignment]::Center}else{[System.Windows.HorizontalAlignment]::Left}
@@ -338,6 +339,7 @@ function Initialize-YumShell {
     try{ $ui.DiskCleanup.Add_Click({Open-YumPage -Key 'DiskCleanup'}) }catch{}
     try{ $ui.Uninstaller.Add_Click({Open-YumPage -Key 'Uninstaller'}) }catch{}
     try{ $ui.Security.Add_Click({Open-YumPage -Key 'Security'}) }catch{}
+    try{ $ui.Vpn.Add_Click({Open-YumPage -Key 'Vpn'}) }catch{}
     try{ $ui.Updates.Add_Click({Open-YumPage -Key 'Updates'}) }catch{}
     $ui.Intelligence.Add_Click({Open-YumPage -Key 'Intelligence'})
     $ui.Settings.Add_Click({Open-YumPage -Key 'Settings'})

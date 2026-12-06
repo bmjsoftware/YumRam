@@ -152,8 +152,12 @@
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74D;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Uninstall programs" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
           <TextBlock x:Name="NavHeadProtect" Text="Protection" Style="{StaticResource NavGroup}"/>
-          <Button x:Name="Security" Style="{StaticResource NavButton}" ToolTip="Is this PC protected? Any antivirus and VPN, a threat check of the places malware hides, and apps with updates waiting." AutomationProperties.Name="Security">
+          <Button x:Name="Security" Style="{StaticResource NavButton}" ToolTip="Is this PC protected? Antivirus, virus scans, a threat check of the places malware hides, privacy and browser extensions." AutomationProperties.Name="Security">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xEA18;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Security" Style="{StaticResource NavLabel}"/><Border x:Name="BadgeSecurity" Visibility="Collapsed" Margin="8,0,0,0" Padding="6,1" CornerRadius="8" Background="{StaticResource Accent}" VerticalAlignment="Center"><TextBlock x:Name="BadgeSecurityText" Text="" FontSize="11" FontWeight="SemiBold" Foreground="White"/></Border></StackPanel>
+          </Button>
+          <!-- 5.27.7: the VPN on its own page (user: "maybe two tabs one for security one for vpn") -->
+          <Button x:Name="Vpn" Style="{StaticResource NavButton}" ToolTip="Free VPN, 10 countries, your WireGuard tunnels, what websites see and open Wi-Fi." AutomationProperties.Name="VPN">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72E;" Style="{StaticResource NavGlyph}"/><TextBlock Text="VPN" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
           <Button x:Name="Updates" Style="{StaticResource NavButton}" ToolTip="Programs, drivers and firmware with a newer version - update them from one list." AutomationProperties.Name="Updates">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE895;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Updates" Style="{StaticResource NavLabel}"/><Border x:Name="BadgeUpdates" Visibility="Collapsed" Margin="8,0,0,0" Padding="6,1" CornerRadius="8" Background="{StaticResource Accent}" VerticalAlignment="Center"><TextBlock x:Name="BadgeUpdatesText" Text="" FontSize="11" FontWeight="SemiBold" Foreground="White"/></Border></StackPanel>
