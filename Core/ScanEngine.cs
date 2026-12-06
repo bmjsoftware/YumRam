@@ -1127,6 +1127,10 @@ namespace YumScan
         HashSet<string> sha256 = new HashSet<string>(StringComparer.OrdinalIgnoreCase), sha1 = new HashSet<string>(StringComparer.OrdinalIgnoreCase), md5 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, string> hashName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public LoadReport Report = new LoadReport();
+        HashSet<string> disabled = new HashSet<string>(StringComparer.Ordinal);
+        public int DisabledCount { get { return disabled.Count; } }
+        // Rules the daily build switched off because they flagged a clean Windows file (yumram_disabled.txt).
+        public void LoadDisabledFile(string path) { foreach (string l in File.ReadAllLines(path)) { string t = l.Trim(); if (t.Length > 0 && t[0] != '#') disabled.Add(t); } }
         public int MaxReadBytes = 64 * 1024 * 1024;
         public int MaxArchiveEntryBytes = 32 * 1024 * 1024;
         public int MaxArchiveEntries = 2000;
@@ -1348,7 +1352,7 @@ namespace YumScan
             var ctx = new Ctx(); ctx.Buf = buf; ctx.Len = len; ctx.FileSize = fileSize; ctx.Hits = found; ctx.E = this;
             foreach (Rule r in rules)
             {
-                if (r.Private) continue;
+                if (r.Private || disabled.Contains(r.Name)) continue;
                 if (r.NeedsString) { bool any = false; foreach (StrDef s in r.Strings) if (found.ContainsKey(s)) { any = true; break; } if (!any) continue; }
                 bool ok; try { ok = RuleMatches(r, ctx); } catch (Exception) { ok = false; }
                 if (ok) { var h = new ScanHit(); h.Path = name; h.Threat = r.Name; h.Layer = "rule"; h.Detail = r.Description; hits.Add(h); }

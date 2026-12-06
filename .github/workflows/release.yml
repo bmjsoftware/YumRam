@@ -53,8 +53,8 @@ jobs:
           $v = $env:TAG.TrimStart('v')
           $files = @("dist\YUMRAM-$v.zip", "dist\YUMRAM-Setup-$v.exe", "dist\SHA256SUMS.txt")
           foreach ($f in $files) { if (-not (Test-Path $f)) { throw "Missing $f" } }
-          gh release view $env:TAG *> $null
-          if ($LASTEXITCODE -ne 0) {
+          $exists = $true; try { gh release view $env:TAG 2>&1 | Out-Null; if ($LASTEXITCODE -ne 0) { $exists = $false } } catch { $exists = $false }
+          if (-not $exists) {
             $notes = "Docs\History\RELEASE_NOTES_$v.md"
             if (Test-Path $notes) { gh release create $env:TAG --title "YUMRAM $v" --notes-file $notes }
             else { gh release create $env:TAG --title "YUMRAM $v" --generate-notes }

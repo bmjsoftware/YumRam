@@ -21,12 +21,12 @@ function Initialize-YumScanEngine {
     $own=Join-Path $PSScriptRoot 'Rules'
     if([IO.Directory]::Exists($own)){ $files+=@(Get-ChildItem -LiteralPath $own -File -Include *.yar,*.yara,*.hsb,*.hdb -Recurse) }
     $db=$null; try{ $db=Get-YumThreatDbFolder }catch{}
-    if($db -and [IO.Directory]::Exists($db)){ $files+=@(Get-ChildItem -LiteralPath $db -File | Where-Object { $_.Name -match '^yumram_.+\.(yar|yara|hsb|hdb)$' -and $_.Name -ne 'yumram_own.yar' }) }
+    if($db -and [IO.Directory]::Exists($db)){ $files+=@(Get-ChildItem -LiteralPath $db -File | Where-Object { ($_.Name -match '^yumram_.+\.(yar|yara|hsb|hdb)$' -and $_.Name -ne 'yumram_own.yar') -or $_.Name -eq 'yumram_disabled.txt' }) }
     $stamp=(@($files | Sort-Object FullName | ForEach-Object { '{0}|{1}|{2}' -f $_.FullName,$_.Length,$_.LastWriteTimeUtc.Ticks }) -join ';')
     if(-not $Force -and $script:YumScanEngine -and $script:YumScanEngineStamp -eq $stamp){ return $script:YumScanEngine }
     $e=New-Object YumScan.Engine
     foreach($f in $files){
-        try{ if($f.Extension -in '.hsb','.hdb'){ $e.LoadHashFile($f.FullName) } else { $e.LoadRulesFile($f.FullName) } }
+        try{ if($f.Name -eq 'yumram_disabled.txt'){ $e.LoadDisabledFile($f.FullName) } elseif($f.Extension -in '.hsb','.hdb'){ $e.LoadHashFile($f.FullName) } else { $e.LoadRulesFile($f.FullName) } }
         catch{ [void]$e.Report.Problems.Add(('{0}: {1}' -f $f.Name,$_.Exception.Message)) }
     }
     $script:YumScanEngine=$e; $script:YumScanEngineStamp=$stamp

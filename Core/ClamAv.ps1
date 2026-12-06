@@ -179,7 +179,13 @@ function Sync-YumThreatDbToClamAv {
         $db=(Get-YumClamAvPaths).Database; $src=Get-YumThreatDbFolder
         foreach($old in @(Get-ChildItem -LiteralPath $db -File -Filter 'yumram*')){ Remove-Item -LiteralPath $old.FullName -Force }
         if($script:Yum.Config['ClamYumramDb'] -eq $false){ return }
-        foreach($f in @(Get-ChildItem -LiteralPath $src -File -Filter 'yumram*')){ Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $db $f.Name) -Force }
+        # Newer databases list the files ClamAV can load (most use the pe module, which only YUMRAM's engine reads).
+        $want=$null; try{ $m=Get-YumThreatDbInfo; if($m -and $m.PSObject.Properties['ClamAvFiles']){ $want=@($m.ClamAvFiles) } }catch{}
+        foreach($f in @(Get-ChildItem -LiteralPath $src -File -Filter 'yumram*')){
+            if($f.Name -notmatch '\.(yar|hsb)$'){ continue }
+            if($null -ne $want -and $want -notcontains $f.Name){ continue }
+            Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $db $f.Name) -Force
+        }
     }catch{}
 }
 function Update-YumThreatDb {
@@ -206,7 +212,7 @@ function Update-YumThreatDb {
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $x=Join-Path $tmp 'x'; [IO.Compression.ZipFile]::ExtractToDirectory($zip,$x)
             $files=@(Get-ChildItem -LiteralPath $x -File)
-            $bad=@($files | Where-Object { $_.Name -notmatch '^(yumram_[A-Za-z0-9_-]+\.(yar|hsb)|yumram-threat-db\.json)$' })
+            $bad=@($files | Where-Object { $_.Name -notmatch '^(yumram_[A-Za-z0-9_-]+\.(yar|hsb)|yumram_disabled\.txt|yumram-threat-db\.json)$' })
             if($bad.Count -or -not @($files | Where-Object { $_.Name -eq 'yumram-threat-db.json' }).Count){ throw 'Unexpected files in the threat database - not installed.' }
             foreach($old in @(Get-ChildItem -LiteralPath $dest -File -Filter 'yumram*')){ Remove-Item -LiteralPath $old.FullName -Force }
             foreach($f in $files){ Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $dest $f.Name) -Force }
