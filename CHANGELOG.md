@@ -1,6 +1,40 @@
 # Changelog
 
-# YUMRAM 5.27.5 â€” Defender boost, YUMRAM Guard, WireGuard VPN manager, game sessions, Dark pink theme
+# YUMRAM 5.27.6 — Free built-in VPN, YUMRAM's own VPN engine, YUMRAM's own scan engine (beta), more themes
+
+- **Free built-in VPN** (user: "should be programed in so user doesnt have to feel unconfortable"): *Turn on free
+  VPN* on the Security page. YUMRAM makes a WireGuard key pair on this PC (its own X25519, checked against RFC 7748's
+  test vectors), and after the user accepts Cloudflare's terms in YUMRAM registers the public key once with
+  Cloudflare WARP (`api.cloudflareclient.com`; device type "Windows", model "PC", no name, email or hardware ID),
+  builds the config itself and runs it on YUMRAM's own engine. The device token is kept DPAPI-encrypted in
+  `warp-device.dat`; removing the free VPN also removes the device at Cloudflare. Free, no data limit, no account.
+  Live-tested: the public IP changes to Cloudflare's (`warp=on`), outside DNS is blocked, and disconnecting restores
+  the normal connection.
+- **YUMRAM's own VPN engine**: the `YumTunnel` service runs WireGuard's signed driver (WireGuardNT) directly, with a
+  kill switch and DNS leak blocking in the Windows Filtering Platform (local network reachable unless turned off).
+  No WireGuard app is needed; tunnels added under 5.27.5 keep working on the app. The driver's signature is checked
+  after it is copied into the administrators-only folder. A tunnel counts as connected only after the server's
+  handshake; a failed tunnel stops its service and keeps the reason, and *Connect* starts it fresh.
+- **One-step VPN config**: *Get a free config* opens Proton VPN's page and YUMRAM adds the `.conf` the moment it
+  lands in Downloads; *Add* offers a just-downloaded config first. Proton and other providers stay available for
+  other countries.
+- **VPN and games** (user: "make sure no vpn casue issue with gaming"): a new IP mid-match drops online games, so
+  open-Wi-Fi auto-connect waits while a game runs (and retries after it), and *Connect*/*Disconnect* ask first.
+- **YUMRAM's own scan engine (beta)**: hash database, a YARA-language rule engine (pe, math and hash modules, for
+  loops, string operators, YARA's undefined semantics), zip archives and heuristics for disguised names, packed or
+  injecting programs and hidden download-and-run scripts, all in YUMRAM's own code (no ClamAV, YARA library or
+  Defender). Quick, Full and folder scans use it when chosen or when ClamAV is not installed. Rules come from YUMRAM's
+  daily-built threat database (open YARA rule sets including YARA Forge core, false-alarm rules switched off by name,
+  MalwareBazaar hashes), stored in its own `threat-db` folder. Slow rules share a per-file time budget whose start
+  rotates per file; partly-checked files are reported in the scan log. Junk such as `# (?i)` on a malicious script
+  line no longer hides it.
+- **Themes**: pink is now a true pink (hue 328); new Rose, Bubblegum, Lavender, Ocean, Sunset and Crimson; every dark
+  theme has a light twin (Pink light, Midnight light, Paper white, ...) built from one lightness ladder. Light themes
+  get a light title bar; the taskbar pin and Start menu and desktop shortcuts take the theme's icon.
+- **Fixes**: Leftovers compares folder paths in full form (8.3 short names made an in-use folder look orphaned); the
+  release workflow never replaces published files. Tests run several at a time (full suite 371 s → 183 s).
+
+# YUMRAM 5.27.5 — Defender boost, YUMRAM Guard, WireGuard VPN manager, game sessions, Dark pink theme
 
 - **Defender boost** (user: "Guard + Defender boost"): Security offers PUA protection, network protection and five
   ASR rules (abused drivers, LSASS credential theft, WMI persistence, email executables, obfuscated scripts) in one
@@ -22,6 +56,7 @@
 - **Fixes**: the activity log is back on (tests could save Logging off into the real config); five timer keys were
   never initialised, so ClamAV background work, the Wi-Fi watch, health reminders and badges failed every tick; the
   Security page's administrator check now works in its background job.
+
 # YUMRAM 5.27.4 — Themes everywhere, remove stuck launcher games, free AI lookups
 
 - **Themes everywhere** (user: "overlay … icon and like purple outline of program … missed with themes"; "icon still
