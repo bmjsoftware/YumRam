@@ -10,7 +10,7 @@ function Start-YumSecurityJob {
     param([hashtable]$State,[scriptblock]$Work,$Argument,[scriptblock]$Done)
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
-        param([string]$Root,$Y,[string]$WorkText,$Arg)
+        param([string]$Root,$Y,[string]$WorkText,$Arg) try{ [void][YumRamBackground]::Enter() }catch{};
         foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Defender.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\YumVpn.ps1','Core\ClamAv.ps1','Core\Dns.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Y
         & ([scriptblock]::Create($WorkText)) $Arg
@@ -91,6 +91,99 @@ function Update-YumVpnHero {
     $ui.HeroCountry.Visibility=$(if(@($wg | Where-Object { [string]$_.Action -eq 'wgcountry' }).Count){'Visible'}else{'Collapsed'})
 }
 
+function Get-YumVpnPlaces {
+    # 5.27.8: the Location picker of the simple VPN view - the free VPN first ("Fastest"), then each country / tunnel.
+    # Pure (tested): rows in, [pscustomobject]@{Label;Row;On} out.
+    param([object[]]$WgRows)
+    $places=@()
+    $rows=@($WgRows | Where-Object { $null -ne $_ })
+    foreach($r in $rows){
+        if([string]$r.Action -notin 'wgconnect','wgdisconnect'){ continue }
+        $warp=$false; try{ $warp=[bool](Test-YumWarpTunnel $r.Data) }catch{}
+        $label=if($warp){'Fastest - free VPN (nearest location)'}else{([string]$r.Name -replace '^VPN tunnel: ','')}
+        $p=[pscustomobject]@{Label=$label;Row=$r;On=([string]$r.Action -eq 'wgdisconnect');Warp=$warp}
+        if($warp){ $places=@($p)+$places }else{ $places+=$p }
+    }
+    if(-not @($places | Where-Object { $_.Warp }).Count){
+        $setup=@($rows | Where-Object { [string]$_.Action -eq 'warpon' } | Select-Object -First 1)
+        if($setup.Count){ $places=@([pscustomobject]@{Label='Fastest - free VPN (nearest location)';Row=$setup[0];On=$false;Warp=$true})+$places }
+    }
+    return $places
+}
+
+function Update-YumVpnSimple {
+    # 5.27.8 (user: "SUPER USER FRIENDLY"): the simple VPN view - one big button, Location, three cards.
+    param([hashtable]$State)
+    $ui=$State.Ui; if(-not $ui.Contains('SimplePanel')){ return }
+    $simple=((Get-YumViewMode) -eq 'Simple')
+    $ui.SimplePanel.Visibility=$(if($simple){'Visible'}else{'Collapsed'})
+    $ui.DetailedPanel.Visibility=$(if($simple){'Collapsed'}else{'Visible'})
+    $ui.HeroCard.Visibility=$(if($simple){'Collapsed'}else{'Visible'})
+    $ui.ViewMode.Content=$(if($simple){'Detailed view'}else{'Simple view'})
+    if(-not $simple){ return }
+    $wg=@($State['Wg'] | Where-Object { $null -ne $_ })
+    $places=@(Get-YumVpnPlaces -WgRows $wg)
+    $on=@($places | Where-Object { $_.On } | Select-Object -First 1)
+    $other=@($State['VpnApp'] | Where-Object { $null -ne $_ -and $_.State -eq 'Good' -and -not $on.Count })
+    $loading=(-not $wg.Count -and -not @($State['Net']).Count)
+    # Location: rebuilt only when the choices change, so a choice is never lost while the page refreshes.
+    $labels=(@($places | ForEach-Object { $_.Label }) -join '|')
+    if([string]$State['PlaceLabels'] -ne $labels){
+        $State['PlaceBusy']=$true
+        try{
+            $want=$(if($on.Count){$on[0].Label}elseif($State['PlaceName']){[string]$State['PlaceName']}else{[string]$script:Yum.Config['VpnPlace']})
+            $ui.Place.ItemsSource=$null; $ui.Place.ItemsSource=@($places | ForEach-Object { [string]$_.Label })
+            $pick=@($places | Where-Object { $_.Label -eq $want } | Select-Object -First 1); if(-not $pick.Count -and $places.Count){ $pick=@($places[0]) }
+            if($pick.Count){ $ui.Place.SelectedItem=[string]$pick[0].Label }
+        } finally { $State['PlaceBusy']=$false }
+        $State['PlaceLabels']=$labels
+    } elseif($on.Count -and $ui.Place.SelectedItem -and [string]$ui.Place.SelectedItem -ne $on[0].Label){
+        $State['PlaceBusy']=$true; try{ $ui.Place.SelectedItem=[string]$on[0].Label } finally { $State['PlaceBusy']=$false }
+    }
+    $ui.Place.IsEnabled=($places.Count -gt 1)
+    $ui.MoreCountries.Visibility=$(if(@($wg | Where-Object { [string]$_.Action -eq 'wgcountry' }).Count){'Visible'}else{'Collapsed'})
+    $place=@($State['Net'] | Where-Object { $null -ne $_ -and [string]$_.Name -eq 'This network' } | Select-Object -First 1)
+    $open=($place.Count -and $place[0].State -eq 'Warning')
+    $ui.BigPower.IsEnabled=(-not $loading -and $places.Count -gt 0 -and -not $State['WgConnectingNow'])
+    if($on.Count){
+        $ui.BigPower.Background=$ui.BigState.TryFindResource('Success'); $ui.BigPower.Foreground=$ui.BigState.TryFindResource('Bg')
+        $ui.BigPowerText.Text='Disconnect'
+        $ui.BigState.Text='You''re protected'
+        $ui.BigSub.Text=('Connected: {0}. Everything this PC sends is encrypted, and websites see the VPN''s address instead of yours.' -f $on[0].Label)
+    } else {
+        $ui.BigPower.Background=$ui.BigState.TryFindResource('Accent'); $ui.BigPower.Foreground=[System.Windows.Media.Brushes]::White
+        $ui.BigPowerText.Text=$(if($State['WgConnectingNow']){'Connecting…'}else{'Connect'})
+        if($loading){ $ui.BigState.Text='Checking your connection…'; $ui.BigSub.Text='' }
+        elseif($other.Count){ $ui.BigState.Text='Protected by your VPN app'; $ui.BigSub.Text=[string]$other[0].Text }
+        elseif(-not $places.Count){ $ui.BigState.Text='VPN not available'; $ui.BigSub.Text='Switch to Detailed view to add a VPN.' }
+        else{
+            $ui.BigState.Text='You''re not protected'
+            $ui.BigSub.Text=$(if($open){'You are on an open Wi-Fi (no password) - anyone nearby can read what is not encrypted. Press Connect - it''s free.'}else{'Your internet provider and the Wi-Fi owner can see which sites you visit. Press Connect - it''s free, with no account.'})
+        }
+    }
+    $seen=@($State['Net'] | Where-Object { $null -ne $_ -and [string]$_.Name -eq 'What websites see' } | Select-Object -First 1)
+    $ui.TileSeen.Text=$(if($seen.Count -and [string]$seen[0].StateText -ne 'Not checked'){[string]$seen[0].Text}else{'Not checked yet. Check to see the country and provider websites see.'})
+    $sp=@($State['Speed'] | Where-Object { $null -ne $_ } | Select-Object -First 1)
+    $ui.TileSpeed.Text=$(if($sp.Count -and $sp[0].Data -and $sp[0].Data.Ok){ $d=$sp[0].Data; $g=@(([string]$sp[0].Text -split '\. ') | Where-Object { $_ -like 'Good for*' } | Select-Object -First 1); ('{0:N0} Mbps down  •  {1:N0} up  •  {2:N0} ms ping{3}' -f [double]$d.DownMbps,[double]$d.UpMbps,[double]$d.PingMs,$(if($g.Count){"`n"+$g[0].TrimEnd('.')+'.'}else{''})) }elseif($sp.Count -and [string]$sp[0].StateText -ne 'Not tested'){ [string]$sp[0].Text }else{'Not tested yet. About 15 seconds.'})
+    $ui.TileNet.Text=$(if($place.Count){[string]$place[0].Text}elseif($loading){'Checking…'}else{'No network with internet found right now.'})
+    $State['AutoBusy']=$true; try{ $ui.AutoOpenWifi.IsChecked=($script:Yum.Config['VpnAutoConnectOpenWifi'] -ne $false) } finally { $State['AutoBusy']=$false }
+}
+
+function Invoke-YumVpnBigPower {
+    # The big button: disconnect what is connected, else connect the chosen location (setting up the free VPN once).
+    param([hashtable]$State,$Place=$null)
+    $places=@(Get-YumVpnPlaces -WgRows @($State['Wg']))
+    $on=@($places | Where-Object { $_.On } | Select-Object -First 1)
+    $chosen=@($places | Where-Object { $_.Label -eq [string]$State.Ui.Place.SelectedItem } | Select-Object -First 1)
+    $target=$(if($null -ne $Place){$Place}elseif($on.Count){$on[0]}elseif($chosen.Count){$chosen[0]}elseif($places.Count){$places[0]}else{$null})
+    if($null -eq $target){ return }
+    $row=$target.Row
+    foreach($r in @($State.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$row.Name){ $State.Ui.Items.SelectedItem=$r } }
+    if([string]$State.Ui.Items.SelectedItem.Name -ne [string]$row.Name){ return }
+    $State['PlaceName']=[string]$target.Label; try{ if(-not $target.On){ Update-YumConfigValue -Name VpnPlace -Value ([string]$target.Label) } }catch{}
+    Invoke-YumSecurityAction -State $State
+}
+
 function Update-YumSecurityList {
     param([hashtable]$State)
     $ui=$State.Ui
@@ -108,7 +201,9 @@ function Update-YumSecurityList {
         $ui.Items.ItemsSource=$null; $ui.Items.ItemsSource=$rows
         if($null -ne $sel){ foreach($r in $rows){ if([string]$r.Name -eq [string]$sel.Name){ $ui.Items.SelectedItem=$r; break } } }
         try{ Update-YumVpnHero -State $State }catch{}
-        if(-not [bool]$State['Busy'] -and -not [string]$State['Message'] -and -not [int]$State['Jobs']){ $ui.Details.Text=('{0} tunnel{1}  •  {2:T}' -f @($State['Wg'] | Where-Object { [string]$_.Name -like 'VPN tunnel:*' }).Count,$(if(@($State['Wg'] | Where-Object { [string]$_.Name -like 'VPN tunnel:*' }).Count -eq 1){''}else{'s'}),(Get-Date)) }
+        try{ Update-YumVpnSimple -State $State }catch{ try{ Write-YumLogException -Context 'VPN simple view' -Exception $_.Exception }catch{} }
+        if(-not [bool]$State['Busy'] -and -not [string]$State['Message'] -and -not [int]$State['Jobs'] -and (Get-YumViewMode) -eq 'Simple'){ $ui.Details.Text=('Updated {0:t}' -f (Get-Date)) }
+        elseif(-not [bool]$State['Busy'] -and -not [string]$State['Message'] -and -not [int]$State['Jobs']){ $ui.Details.Text=('{0} tunnel{1}  •  {2:T}' -f @($State['Wg'] | Where-Object { [string]$_.Name -like 'VPN tunnel:*' }).Count,$(if(@($State['Wg'] | Where-Object { [string]$_.Name -like 'VPN tunnel:*' }).Count -eq 1){''}else{'s'}),(Get-Date)) }
         return
     }
     # Security: the VPN, this network and DNS are on the VPN page now.
@@ -374,8 +469,8 @@ function Invoke-YumSecurityAction {
                 elseif($c){
                     $msg=('Connecting {0} - waiting for the server to answer…' -f $t.Label)
                     # The tunnel counts as connected only when traffic flows (a silent server + kill switch = no internet).
-                    $State.WgConnecting=$t
-                    Start-YumSecurityJob -State $State -Argument ([string]$t.Name) -Work { param($a) Wait-YumWireGuardTraffic -Seconds 20 -Name $a } -Done { param($st,$res) $tt=$st.WgConnecting
+                    $State.WgConnecting=$t; $State['WgConnectingNow']=$true; try{ Update-YumVpnSimple -State $State }catch{}
+                    Start-YumSecurityJob -State $State -Argument ([string]$t.Name) -Work { param($a) Wait-YumWireGuardTraffic -Seconds 20 -Name $a } -Done { param($st,$res) $tt=$st.WgConnecting; $st['WgConnectingNow']=$false
                         $m=if([bool]($res | Select-Object -Last 1)){ 'VPN connected: {0}. Press Check my connection to see what websites see now.' -f $tt.Label }else{ 'The VPN server {0} is not answering, so (with the kill switch) there is no internet. Disconnect, or add a config for another server.' -f $tt.Label }
                         $st.Ui.Details.Text=$m; try{ Show-YumToast -Text $m -Kind $(if($m -match 'not answering'){'Warn'}else{'Ok'}) -Seconds 5 }catch{}; try{ Write-YumLog ('VPN: {0}' -f $m) }catch{}; Update-YumWireGuardRows -State $st }
                 } else { $msg='VPN disconnected' }
@@ -467,10 +562,10 @@ function Invoke-YumSecurityAction {
                 if($State['SpeedBusy']){ return }
                 $State['SpeedBusy']=$true
                 $ui.Details.Text='Testing your internet speed - ping, then download, then upload (about 15 seconds)…'; $State.Message=''
-                try{ if($ui.Contains('HeroSpeed')){ $ui.HeroSpeed.IsEnabled=$false } }catch{}
+                try{ foreach($b in 'HeroSpeed','TileSpeedBtn'){ if($ui.Contains($b)){ $ui[$b].IsEnabled=$false } } }catch{}
                 Start-YumSecurityJob -State $State -Work { param($a) [pscustomobject]@{Result=(Measure-YumInternetSpeed);VpnOn=[bool]@(Get-YumVpnTunnels).Count} } -Done {
                     param($st,$res) $st['SpeedBusy']=$false
-                    try{ if($st.Ui.Contains('HeroSpeed')){ $st.Ui.HeroSpeed.IsEnabled=$true } }catch{}
+                    try{ foreach($b in 'HeroSpeed','TileSpeedBtn'){ if($st.Ui.Contains($b)){ $st.Ui[$b].IsEnabled=$true } } }catch{}
                     $r=$res | Select-Object -First 1; if($null -eq $r){ return }
                     $row=New-YumSpeedRow -Result $r.Result -VpnOn ([bool]$r.VpnOn)
                     $st['Speed']=@($row); $st.Message=[string]$row.Text; $st.Ui.Details.Text=[string]$row.Text
@@ -541,7 +636,7 @@ function Invoke-YumClamBackground {
         $sec=$script:Yum.Pages['Security']; if($null -ne $sec -and $null -ne $sec.Window.Tag -and [bool]$sec.Window.Tag['Busy']){ return }
         $start={ param([string]$Op,[scriptblock]$Work,$Arg)
             $ps=[powershell]::Create()
-            [void]$ps.AddScript({ param([string]$Root,$Y,[string]$WorkText,$A) foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\ClamAv.ps1','Core\YumScan.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; & ([scriptblock]::Create($WorkText)) $A }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Arg)
+            [void]$ps.AddScript({ param([string]$Root,$Y,[string]$WorkText,$A) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\ClamAv.ps1','Core\YumScan.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; & ([scriptblock]::Create($WorkText)) $A }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Arg)
             $bg.Ps=$ps; $bg.Op=$Op; $bg.Handle=$ps.BeginInvoke()
         }
         # 5.27.5: nothing new starts while a game runs; pending downloads stay queued and are checked when the game closes.
@@ -840,7 +935,7 @@ function Start-YumClamOperation {
     Update-YumClamPanel -State $State
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
-        param([string]$Root,$Y,[string]$WorkText,$Arg,$S)
+        param([string]$Root,$Y,[string]$WorkText,$Arg,$S) try{ [void][YumRamBackground]::Enter() }catch{};
         foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\ClamAv.ps1','Core\YumScan.ps1'){ . (Join-Path $Root $m) }   # 5.27.6: + YUMRAM's own engine
         $script:Yum=$Y
         & ([scriptblock]::Create($WorkText)) $Arg $S
@@ -876,7 +971,7 @@ function Start-YumClamScanRun {
     $label=switch($Kind){'Quick'{'Quick scan'};'Full'{'Full scan'};default{'Scan of '+$Folder}}
     $State.ClamLabel=$label
     $State.ScanEngineName='YUMRAM'
-    $work={ param($a,$S) if($S.Kind -eq 'Quick'){ $S.Phase='Finding programs that start with Windowsâ€¦'; $a=@(Get-YumClamScanTargets -Kind Quick) }; Invoke-YumOwnScan -Targets $a -Shared $S }
+    $work={ param($a,$S) if($S.Kind -eq 'Quick'){ $S.Phase='Finding programs that start with Windows…'; $a=@(Get-YumClamScanTargets -Kind Quick) }; Invoke-YumOwnScan -Targets $a -Shared $S }
     Start-YumClamOperation -State $State -Op 'scan' -Shared $sh -Argument $targets -Work $work -Tick {
         param($st,$S) $ui=$st.Ui
         $secs=[int]((Get-Date)-[datetime]$(if($S['Started']){$S.Started}else{Get-Date})).TotalSeconds
@@ -915,10 +1010,10 @@ function Show-YumVpn {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Vpn.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroCountry','HeroCheck','HeroSpeed','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
+        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroCountry','HeroCheck','HeroSpeed','ViewMode','HeroCard','SimplePanel','DetailedPanel','BigPower','BigPowerText','BigState','BigSub','Place','MoreCountries','TileSeen','TileSeenBtn','TileSpeed','TileSpeedBtn','TileNet','AutoOpenWifi','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
         $state=@{Mode='Vpn';Window=$window;Ui=$ui;Net=@();Wg=@();VpnApp=@();Dns=@();Speed=@(New-YumSpeedRow);SpeedBusy=$false;Conn=$null;DnsJob=$null;WgJob=$null;Jobs=0;Busy=$false;Message=''}
         $window.Tag=$state; $script:YumVpnPageState=$state
-        foreach($c in 'Items','Reload','Act','Act2','Close','HeroCountry','HeroCheck','HeroSpeed'){ $ui[$c].Tag=$state }; $ui.HeroAct.DataContext=$state   # HeroAct.Tag is the row it stands for
+        foreach($c in 'Items','Reload','Act','Act2','Close','HeroCountry','HeroCheck','HeroSpeed','ViewMode','BigPower','Place','MoreCountries','TileSeenBtn','TileSpeedBtn','AutoOpenWifi'){ $ui[$c].Tag=$state }; $ui.HeroAct.DataContext=$state   # HeroAct.Tag is the row it stands for
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumSecurityExplanation -State $s.Tag }catch{} })
         $ui.Act.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag }catch{} })
         $ui.Act2.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Second }catch{} })
@@ -929,6 +1024,21 @@ function Show-YumVpn {
         $ui.HeroAct.Add_Click({param($s,$e) try{ $st=$s.DataContext; $row=$s.Tag; if($null -ne $row){ foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$row.Name){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st } }catch{} })
         $ui.HeroCountry.Add_Click({param($s,$e) try{ Show-YumVpnCountryMenu -State $s.Tag }catch{} })
         $ui.HeroCheck.Add_Click({param($s,$e) try{ $st=$s.Tag; foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq 'What websites see'){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st -Action 'vpncheck' }catch{} })
+        # 5.27.8: simple view (one big button, Location, three cards).
+        $ui.ViewMode.Add_Click({param($s,$e) try{ Switch-YumViewMode }catch{} })
+        $ui.BigPower.Add_Click({param($s,$e) try{ Invoke-YumVpnBigPower -State $s.Tag }catch{ try{ Write-YumLogException -Context 'VPN button' -Exception $_.Exception }catch{} } })
+        $ui.Place.Add_SelectionChanged({param($s,$e) try{
+            $st=$s.Tag; if($st['PlaceBusy'] -or $null -eq $s.SelectedItem){ return }
+            $p=@(Get-YumVpnPlaces -WgRows @($st['Wg']) | Where-Object { $_.Label -eq [string]$s.SelectedItem } | Select-Object -First 1); if(-not $p.Count){ return }; $p=$p[0]; $st['PlaceName']=[string]$p.Label
+            # Connected to another location: switch (disconnect, then connect the new one).
+            $on=@(Get-YumVpnPlaces -WgRows @($st['Wg']) | Where-Object { $_.On } | Select-Object -First 1)
+            if($on.Count -and $on[0].Label -ne $p.Label){ Invoke-YumVpnBigPower -State $st -Place $on[0]; Invoke-YumVpnBigPower -State $st -Place $p }
+            else{ try{ Update-YumConfigValue -Name VpnPlace -Value ([string]$p.Label) }catch{} }
+        }catch{} })
+        $ui.MoreCountries.Add_Click({param($s,$e) try{ Show-YumVpnCountryMenu -State $s.Tag }catch{} })
+        $ui.TileSeenBtn.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Action 'vpncheck' }catch{} })
+        $ui.TileSpeedBtn.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Action 'speedtest' }catch{} })
+        $ui.AutoOpenWifi.Add_Click({param($s,$e) try{ if($s.Tag['AutoBusy']){ return }; Update-YumConfigValue -Name VpnAutoConnectOpenWifi -Value ([bool]$s.IsChecked); Show-YumToast -Text $(if($s.IsChecked){'The VPN connects by itself on open Wi-Fi.'}else{'YUMRAM only warns on open Wi-Fi.'}) }catch{} })
         $ui.HeroSpeed.Add_Click({param($s,$e) try{ $st=$s.Tag; foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq 'Internet speed'){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st -Action 'speedtest' }catch{} })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Start-YumSecurityLoad -State $state

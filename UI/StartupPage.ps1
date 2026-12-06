@@ -50,7 +50,7 @@ function Start-YumStartupExtras {
     if($null -ne $State['ExtrasPs']){return}
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
-        param($Shared,[string]$Root)
+        param($Shared,[string]$Root) try{ [void][YumRamBackground]::Enter() }catch{};
         foreach($m in 'Core\Logging.ps1','Core\Native.ps1','Core\Startup.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Shared
         $byPath=@{}

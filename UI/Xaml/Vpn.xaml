@@ -17,6 +17,7 @@
     <!-- Header -->
     <DockPanel Margin="0,0,0,12">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+        <Button x:Name="ViewMode" Content="Detailed view" Style="{StaticResource GhostButton}" Margin="0,0,10,0" VerticalAlignment="Center" ToolTip="Simple view: one button and the essentials. Detailed view: every tunnel, network and DNS line."/>
         <Button x:Name="Reload" Content="  Check again" Style="{StaticResource ScanButton}" ToolTip="Read your tunnels, this network and DNS again."/>
       </StackPanel>
       <StackPanel>
@@ -26,7 +27,7 @@
     </DockPanel>
 
     <!-- Connection status -->
-    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="18,14" Margin="0,0,0,12">
+    <Border x:Name="HeroCard" Grid.Row="1" Style="{StaticResource Card}" Padding="18,14" Margin="0,0,0,12">
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <Border Width="58" Height="58" CornerRadius="29" Background="{StaticResource AccentSoft}" VerticalAlignment="Center" Margin="0,0,16,0">
@@ -45,8 +46,68 @@
       </Grid>
     </Border>
 
+    <!-- 5.27.8 (user: "SUPER USER FRIENDLY ... i dont like having a list of tunnels"): Simple view - one big button, a
+         location picker and three small cards, like the VPN apps' home screens. Detailed view keeps the full list. -->
+    <ScrollViewer x:Name="SimplePanel" Grid.Row="1" Grid.RowSpan="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+      <StackPanel MaxWidth="820" HorizontalAlignment="Center" Margin="0,4,0,0">
+        <Border Style="{StaticResource Card}" Padding="24,20">
+          <StackPanel HorizontalAlignment="Center">
+            <Button x:Name="BigPower" Width="136" Height="136" HorizontalAlignment="Center" Cursor="Hand" Background="{StaticResource Accent}" Foreground="#FFFFFF" ToolTip="Connect or disconnect the VPN">
+              <Button.Template><ControlTemplate TargetType="Button">
+                <Grid>
+                  <Ellipse x:Name="Ring" Stroke="{StaticResource LineStrong}" StrokeThickness="6" Margin="-10"/>
+                  <Ellipse x:Name="Disc" Fill="{TemplateBinding Background}"/>
+                  <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Grid>
+                <ControlTemplate.Triggers>
+                  <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Disc" Property="Opacity" Value="0.88"/></Trigger>
+                  <Trigger Property="IsPressed" Value="True"><Setter TargetName="Disc" Property="Opacity" Value="0.72"/></Trigger>
+                  <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Ring" Property="Stroke" Value="{StaticResource Brand}"/></Trigger>
+                  <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Disc" Property="Opacity" Value="0.5"/></Trigger>
+                </ControlTemplate.Triggers>
+              </ControlTemplate></Button.Template>
+              <StackPanel>
+                <TextBlock Text="&#xE7E8;" FontFamily="{StaticResource IconFont}" FontSize="38" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="BigPowerText" Text="Connect" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,8,0,0"/>
+              </StackPanel>
+            </Button>
+            <TextBlock x:Name="BigState" Text="Checking your connection…" FontSize="26" FontWeight="SemiBold" FontFamily="{StaticResource TitleFont}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,18,0,0"/>
+            <TextBlock x:Name="BigSub" Text="" Style="{StaticResource Caption}" FontSize="14" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560" Margin="0,6,0,0"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+              <TextBlock Text="Location" Style="{StaticResource StatLabel}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+              <ComboBox x:Name="Place" MinWidth="300" ToolTip="Fastest uses YUMRAM's free VPN (Cloudflare, nearest location). Countries appear here once added."/>
+            </StackPanel>
+            <Button x:Name="MoreCountries" Content="&#xE909;  Get more countries" Style="{StaticResource GhostButton}" HorizontalAlignment="Center" Padding="10,3" Margin="0,8,0,0" ToolTip="Proton VPN's free plan has 10 countries (a free Proton account once). YUMRAM adds each country by itself."/>
+          </StackPanel>
+        </Border>
+        <UniformGrid Columns="3" Margin="0,12,0,0">
+          <Border Style="{StaticResource Card}" Margin="0,0,6,0" Padding="16,12">
+            <StackPanel>
+              <TextBlock Text="WHAT WEBSITES SEE" Style="{StaticResource StatLabel}"/>
+              <TextBlock x:Name="TileSeen" Text="Not checked yet" TextWrapping="Wrap" Margin="0,6,0,0" MinHeight="38" FontSize="13"/>
+              <Button x:Name="TileSeenBtn" Content="Check" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Padding="10,3" Margin="0,8,0,0" ToolTip="Asks Mullvad's public connection check which country and provider websites see (only on this click)."/>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Margin="6,0,6,0" Padding="16,12">
+            <StackPanel>
+              <TextBlock Text="INTERNET SPEED" Style="{StaticResource StatLabel}"/>
+              <TextBlock x:Name="TileSpeed" Text="Not tested yet" TextWrapping="Wrap" Margin="0,6,0,0" MinHeight="38" FontSize="13"/>
+              <Button x:Name="TileSpeedBtn" Content="Test my speed" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Padding="10,3" Margin="0,8,0,0" ToolTip="Download, upload and ping with Cloudflare's public speed test (about 15 seconds, only on this click)."/>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Margin="6,0,0,0" Padding="16,12">
+            <StackPanel>
+              <TextBlock Text="THIS NETWORK" Style="{StaticResource StatLabel}"/>
+              <TextBlock x:Name="TileNet" Text="Checking…" TextWrapping="Wrap" Margin="0,6,0,0" MinHeight="38" FontSize="13"/>
+              <CheckBox x:Name="AutoOpenWifi" Content="Connect by itself on open Wi-Fi" Margin="0,10,0,0" ToolTip="Cafés, hotels and airports: when you join a Wi-Fi without a password, YUMRAM connects the VPN for you (never while a game runs)."/>
+            </StackPanel>
+          </Border>
+        </UniformGrid>
+      </StackPanel>
+    </ScrollViewer>
+
     <!-- List | details -->
-    <Grid Grid.Row="2">
+    <Grid x:Name="DetailedPanel" Grid.Row="2">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="360"/></Grid.ColumnDefinitions>
       <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,12,0">
         <DockPanel>

@@ -62,6 +62,18 @@ try{
     Assert-That ($v.State -eq 'Info' -and $v.Text -match 'did not finish') 'A failed test says so.'
     $r0=New-YumSpeedRow; Assert-That ($r0.Action -eq 'speedtest' -and $r0.Name -eq 'Internet speed' -and $r0.StateText -eq 'Not tested') 'Speed row before a test.'
     $r1=New-YumSpeedRow -Result $fast; Assert-That ($r1.ActionText -eq 'Test again' -and $r1.StateText -eq '300 Mbps') ('Speed row after a test: {0}' -f $r1.StateText)
+    # 5.27.8: simple VPN view - Location picker: the free VPN first as "Fastest", then countries; setup row when not added.
+    $warpName=Get-YumWireGuardTunnelName -FileName ($script:YumWarpTunnelFile+'.conf')
+    $wgRows=@((New-YumSecurityRow -Area Network -Name 'VPN tunnel: Japan - Proton VPN free' -State Info -Text 'x' -Action 'wgconnect' -Data ([pscustomobject]@{Name='JP-FREE-3'})),
+              (New-YumSecurityRow -Area Network -Name 'VPN tunnel: Free VPN - nearest location (Cloudflare)' -State Good -Text 'x' -Action 'wgdisconnect' -Data ([pscustomobject]@{Name=$warpName})),
+              (New-YumSecurityRow -Area Network -Name 'Countries (1 of 10 added)' -State Info -Text 'x' -Action 'wgcountry'))
+    $vp=@(Get-YumVpnPlaces -WgRows $wgRows)
+    Assert-That ($vp.Count -eq 2 -and $vp[0].Warp -and $vp[0].On -and $vp[0].Label -like 'Fastest*' -and $vp[1].Label -eq 'Japan - Proton VPN free' -and -not $vp[1].On) ('Places: {0}' -f (($vp | ForEach-Object Label) -join ' | '))
+    $vp=@(Get-YumVpnPlaces -WgRows @((New-YumSecurityRow -Area Network -Name 'Free VPN (built into YUMRAM)' -State Warning -Text 'x' -Action 'warpon')))
+    Assert-That ($vp.Count -eq 1 -and $vp[0].Row.Action -eq 'warpon' -and $vp[0].Label -like 'Fastest*') 'Before the free VPN is set up, Fastest sets it up.'
+    $vx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml'))
+    foreach($n in 'SimplePanel','DetailedPanel','HeroCard','BigPower','Place','TileSeen','TileSpeed','TileNet','AutoOpenWifi','ViewMode'){ Assert-That ($vx -match ('x:Name="{0}"' -f $n) -and $sp -match ("'{0}'" -f $n)) ("Simple VPN view control wired: {0}" -f $n) }
+    Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\HealthPage.ps1')) -match "Pages\['Vpn'\]") 'Switching Simple/Detailed refreshes the VPN page.'
     Assert-That ($sp -match "'speedtest'" -and $sp -match "State\['Speed'\]" -and [IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml')) -match 'x:Name="HeroSpeed"') 'Speed test wired into the VPN page.'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host ("VpnTest passed. Network: {0}, {1}; VPN tunnels up: {2}; VPN app: {3}." -f $(if($pl.Wifi){'Wi-Fi'}else{'wired/other'}),$(if($pl.Open){'open'}else{'password'}),$t.Count,$(if($a){$a.Name}else{'none'}))

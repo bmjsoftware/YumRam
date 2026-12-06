@@ -9,7 +9,7 @@ function Start-YumUpdatesJob {
     param([hashtable]$State,[scriptblock]$Work,$Argument,[scriptblock]$Done)
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
-        param([string]$Root,$Y,[string]$WorkText,$Arg)
+        param([string]$Root,$Y,[string]$WorkText,$Arg) try{ [void][YumRamBackground]::Enter() }catch{};
         foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\DeviceUpdates.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Y
         & ([scriptblock]::Create($WorkText)) $Arg
@@ -150,7 +150,7 @@ function Start-YumProgramUpdates {
     $ui.Details.Text=('Updating {0} program{1}…' -f $Apps.Count,$(if($Apps.Count -eq 1){''}else{'s'}))
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
-        param([string]$Root,[string]$Winget,$List,$P)
+        param([string]$Root,[string]$Winget,$List,$P) try{ [void][YumRamBackground]::Enter() }catch{};
         . (Join-Path $Root 'Core\DeviceUpdates.ps1')
         foreach($a in $List){
             $P.Current=[string]$a.Name
@@ -321,7 +321,7 @@ function Invoke-YumUpdatesBackground {
         if($pg -and $pg.Window.Tag){ $st=$pg.Window.Tag; $last=$st['LastChecked']; if(-not [bool]$st['Busy'] -and [int]$st['Jobs'] -eq 0 -and $last -and ((Get-Date)-[datetime]$last).TotalHours -ge 4){ Start-YumUpdatesLoad -State $st }; return }
         if($bg -and $bg.Checked -and ((Get-Date)-[datetime]$bg.Checked).TotalHours -lt 4){ return }
         $ps=[powershell]::Create()
-        [void]$ps.AddScript({ param([string]$Root)
+        [void]$ps.AddScript({ param([string]$Root) try{ [void][YumRamBackground]::Enter() }catch{};
             foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\DeviceUpdates.ps1'){ . (Join-Path $Root $m) }
             $n=0; try{ $n+=@((Get-YumOutdatedApps).Apps).Count }catch{}
             try{ $o=Get-YumWindowsUpdateOffers; if($o.Available){ $n+=@($o.Items | Where-Object { $_.Kind -in 'Driver','Firmware' }).Count } }catch{}

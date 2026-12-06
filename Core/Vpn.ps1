@@ -178,7 +178,7 @@ function New-YumSpeedRow {
     param($Result=$null,[bool]$VpnOn=$false)
     if($null -eq $Result){ return (New-YumSecurityRow -Area 'Network' -Name 'Internet speed' -State 'Info' -Text 'Press "Test my speed" to measure download, upload and ping (about 15 seconds; uses Cloudflare''s public speed test).' -Advice 'Measures your connection the way speed-test sites do - download, upload, ping and jitter - and says what it is good enough for (4K video, video calls, online games). Nothing about your PC is sent; it only downloads and uploads test data. Uses roughly 25-300 MB depending on your speed.' -Action 'speedtest' -ActionText 'Test my speed' -StateText 'Not tested') }
     $v=Get-YumSpeedVerdict -Result $Result -VpnOn $VpnOn
-    return (New-YumSecurityRow -Area 'Network' -Name 'Internet speed' -State $v.State -Text $v.Text -Advice 'Speeds vary through the day and over Wi-Fi; a cable or 5 GHz Wi-Fi close to the router gives the truest number. Test again any time.' -Action 'speedtest' -ActionText 'Test again' -StateText $v.StateText)
+    return (New-YumSecurityRow -Area 'Network' -Name 'Internet speed' -State $v.State -Text $v.Text -Advice 'Speeds vary through the day and over Wi-Fi; a cable or 5 GHz Wi-Fi close to the router gives the truest number. Test again any time.' -Action 'speedtest' -ActionText 'Test again' -StateText $v.StateText -Data $Result)
 }
 
 function Get-YumVpnVerdict {

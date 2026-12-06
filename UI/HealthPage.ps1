@@ -18,13 +18,14 @@ function Select-YumSimpleRows {
 }
 function Update-YumViewModeButtons {
     $mode=Get-YumViewMode
-    foreach($k in 'Health','Security'){ try{ $pg=$script:Yum.Pages[$k]; if($pg -and $pg.Window.Tag){ $b=$pg.Window.Tag.Ui['ViewMode']; if($b){ $b.Content=$(if($mode -eq 'Simple'){'Detailed view'}else{'Simple view'}) } } }catch{} }
+    foreach($k in 'Health','Security','Vpn'){ try{ $pg=$script:Yum.Pages[$k]; if($pg -and $pg.Window.Tag){ $b=$pg.Window.Tag.Ui['ViewMode']; if($b){ $b.Content=$(if($mode -eq 'Simple'){'Detailed view'}else{'Simple view'}) } } }catch{} }
 }
 function Switch-YumViewMode {
     $new=if((Get-YumViewMode) -eq 'Simple'){'Detailed'}else{'Simple'}
     Update-YumConfigValue -Name ViewMode -Value $new
     try{ $pg=$script:Yum.Pages['Health']; if($pg -and $pg.Window.Tag){ Update-YumHealthView -State $pg.Window.Tag } }catch{}
     try{ $pg=$script:Yum.Pages['Security']; if($pg -and $pg.Window.Tag){ Update-YumSecurityList -State $pg.Window.Tag } }catch{}
+    try{ $pg=$script:Yum.Pages['Vpn']; if($pg -and $pg.Window.Tag){ Update-YumSecurityList -State $pg.Window.Tag } }catch{}   # 5.27.8: the VPN page has a simple view too
     Update-YumViewModeButtons
     try{ Show-YumToast -Text $(if($new -eq 'Simple'){'Simple view: only what needs you'}else{'Detailed view: every check with its numbers'}) }catch{}
 }
@@ -75,7 +76,7 @@ function Start-YumHealthCheck {
     $ui.Bar.IsIndeterminate=$true; $ui.Detail.Text='Starting…'; $ui.Details.Text='Health check running…'
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
-        param([string]$Root,$Y,$P)
+        param([string]$Root,$Y,$P) try{ [void][YumRamBackground]::Enter() }catch{};
         $mods=@('Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\Intelligence.ps1','Core\Native.ps1','Core\Safety.ps1','Core\ProcessGuide.ps1','Core\Purpose.ps1','Core\Startup.ps1','Core\StartupDelay.ps1','Core\Elevation.ps1','Core\WindowsBloat.ps1','Core\DiskCleanup.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Vpn.ps1','Core\ClamAv.ps1','Core\YumScan.ps1','Core\DeviceUpdates.ps1','Core\HealthCheck.ps1')
         foreach($m in $mods){ $f=Join-Path $Root $m; if(Test-Path -LiteralPath $f){ try{ . $f }catch{} } }
         $script:Yum=$Y

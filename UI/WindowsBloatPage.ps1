@@ -11,7 +11,7 @@ function Start-YumBloatWork {
     param([hashtable]$State,[scriptblock]$Work,$Argument,[scriptblock]$Done)
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
-        param($Shared,[string]$Root,$Arg,[string]$WorkText)
+        param($Shared,[string]$Root,$Arg,[string]$WorkText) try{ [void][YumRamBackground]::Enter() }catch{};
         foreach($m in 'Core\Logging.ps1','Core\Native.ps1','Core\WindowsBloat.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Shared
         & ([scriptblock]::Create($WorkText)) $Arg

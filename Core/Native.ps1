@@ -249,3 +249,21 @@ function Invoke-YumEmptyWorkingSet {
         return [pscustomobject]@{Success=$false;Before=0;After=0;Reduced=0;Win32Error=$_.Exception.HResult;Reason=$_.Exception.Message}
     }
 }
+
+# 5.27.8 (user: "program is laggy when running scans updating or cleaning"): background work runs in Windows'
+# background mode - low CPU, disk and memory priority for that thread - so scans, updates and cleaning never make the
+# PC or YUMRAM's own window stutter (the same mode Windows' own indexer and Defender's background scans use).
+if (-not ('YumRamBackground' -as [type])) {
+    Add-YumCompiledType -TypeName 'YumRamBackground' -Source @"
+using System;
+using System.Runtime.InteropServices;
+public static class YumRamBackground
+{
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentThread();
+    [DllImport("kernel32.dll", SetLastError=true)] static extern bool SetThreadPriority(IntPtr hThread, int nPriority);
+    const int THREAD_MODE_BACKGROUND_BEGIN = 0x00010000, THREAD_MODE_BACKGROUND_END = 0x00020000;
+    public static bool Enter() { return SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN); }
+    public static bool Leave() { return SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END); }
+}
+"@
+}

@@ -57,7 +57,7 @@ function Start-YumUninstallLoad {
     $State.All=@(Get-YumInstalledPrograms | ForEach-Object { ConvertTo-YumUninstallRow $_ })
     Update-YumUninstallList -State $State -KeepKey $KeepKey
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root) . (Join-Path $Root 'Core\Uninstaller.ps1'); @(Get-YumStoreApps) }).AddArgument([string]$script:Yum.Root)
+    [void]$ps.AddScript({ param([string]$Root) try{ [void][YumRamBackground]::Enter() }catch{}; . (Join-Path $Root 'Core\Uninstaller.ps1'); @(Get-YumStoreApps) }).AddArgument([string]$script:Yum.Root)
     $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State;Keep=$KeepKey}
     $State.StoreLoading=$true
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(250); $t.Tag=$job
@@ -75,7 +75,7 @@ function Start-YumUninstallLoad {
 function Start-YumUnlistedLoad {
     param([hashtable]$State,[string]$KeepKey='')
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Registered) . (Join-Path $Root 'Core\Uninstaller.ps1'); @(Get-YumUnlistedPrograms -Registered @($Registered)) }).AddArgument([string]$script:Yum.Root).AddArgument(@($State.All))
+    [void]$ps.AddScript({ param([string]$Root,$Registered) try{ [void][YumRamBackground]::Enter() }catch{}; . (Join-Path $Root 'Core\Uninstaller.ps1'); @(Get-YumUnlistedPrograms -Registered @($Registered)) }).AddArgument([string]$script:Yum.Root).AddArgument(@($State.All))
     $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State;Keep=$KeepKey}
     $State.UnlistedLoading=$true
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(400); $t.Tag=$job
@@ -205,7 +205,7 @@ function Start-YumUninstallFlow {
     if([string]$p.Kind -ne 'Store' -and (Test-YumIsElevated)){
         Set-YumUninstallBusy -State $State -Busy $true -Text ('Making a Windows restore point before uninstalling {0}…' -f $p.Name)
         $ps=[powershell]::Create()
-        [void]$ps.AddScript({ param([string]$Root,$Y,[string]$Name) foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; New-YumRestorePoint -Description ('YUMRAM: before uninstalling '+$Name) }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string]$p.Name)
+        [void]$ps.AddScript({ param([string]$Root,$Y,[string]$Name) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; New-YumRestorePoint -Description ('YUMRAM: before uninstalling '+$Name) }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string]$p.Name)
         $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State;Program=$p}
         $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(400); $t.Tag=$job
         $t.Add_Tick({param($s,$e)
@@ -310,7 +310,7 @@ function Start-YumLeftoverSearch {
     $ui.PanelLabel.Text='Uninstalled'; $ui.ExplainTitle.Text=[string]$Program.Name; $ui.ExplainSub.Text=$(if($forced){'removing with YUMRAM'}else{'uninstalled'})
     $ui.ExplainAdvice.Text='Looking for folders, shortcuts and registry entries it left behind…'; $ui.ExplainBody.Visibility='Collapsed'
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$P) . (Join-Path $Root 'Core\Uninstaller.ps1'); @(Find-YumProgramLeftovers -Program $P) }).AddArgument([string]$script:Yum.Root).AddArgument($Program)
+    [void]$ps.AddScript({ param([string]$Root,$P) try{ [void][YumRamBackground]::Enter() }catch{}; . (Join-Path $Root 'Core\Uninstaller.ps1'); @(Find-YumProgramLeftovers -Program $P) }).AddArgument([string]$script:Yum.Root).AddArgument($Program)
     $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State;Program=$Program}
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(300); $t.Tag=$job
     $t.Add_Tick({param($s,$e)
@@ -331,7 +331,7 @@ function Start-YumOrphanSearch {
     $ui.ExplainAdvice.Text='Checking program folders, settings folders, shortcuts, scheduled tasks and start-with-Windows entries against everything still installed, running or registered…'; $ui.ExplainBody.Visibility='Collapsed'; $ui.LeftPanel.Visibility='Collapsed'
     $State.BusyProgress=[hashtable]::Synchronized(@{Total=0;Done=0;Current=''})
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,$Programs,$Progress) foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; @(Find-YumOrphanLeftovers -Programs $Programs -Progress $Progress) }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($(if(@($State.All).Count){@($State.All)}else{$null})).AddArgument($State.BusyProgress)
+    [void]$ps.AddScript({ param([string]$Root,$Y,$Programs,$Progress) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; @(Find-YumOrphanLeftovers -Programs $Programs -Progress $Progress) }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($(if(@($State.All).Count){@($State.All)}else{$null})).AddArgument($State.BusyProgress)
     $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State}
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(400); $t.Tag=$job
     $t.Add_Tick({param($s,$e)
@@ -406,7 +406,7 @@ function Start-YumLeftoverRemoval {
     $ui.RemoveLeftovers.IsEnabled=$false
     Set-YumUninstallBusy -State $State -Busy $true -Text ('Removing {0} leftovers…' -f $items.Count)
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,$P,$I) foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; @(Remove-YumProgramLeftovers -Program $P -Items $I) }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($p).AddArgument($items)
+    [void]$ps.AddScript({ param([string]$Root,$Y,$P,$I) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; @(Remove-YumProgramLeftovers -Program $P -Items $I) }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($p).AddArgument($items)
     $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State;Program=$p}
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(300); $t.Tag=$job
     $t.Add_Tick({param($s,$e)
@@ -430,7 +430,7 @@ function Start-YumProgramLookup {
     if(-not [bool]$script:Yum.Config['EnableOnlineResearch']){ $ui.OnlineText.Text='Online lookups are off (Settings > Intelligence > online research). "Ask Google AI" still works.'; $ui.OnlineText.Visibility='Visible'; return }
     $ui.LookUp.IsEnabled=$false; $ui.OnlineText.Text='Looking it up…'; $ui.OnlineText.Visibility='Visible'; $ui.OnlineSource.Visibility='Collapsed'
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,[string]$N,[string]$Pub) foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Get-YumProgramOnlineSummary -Name $N -Publisher $Pub }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string]$p.Name).AddArgument([string]$p.Publisher)
+    [void]$ps.AddScript({ param([string]$Root,$Y,[string]$N,[string]$Pub) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Get-YumProgramOnlineSummary -Name $N -Publisher $Pub }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string]$p.Name).AddArgument([string]$p.Publisher)
     $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State;Program=$p}
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(200); $t.Tag=$job
     $t.Add_Tick({param($s,$e)

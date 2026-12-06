@@ -24,6 +24,16 @@
   CC BY 4.0). A match is *Fix this*, even when it came from the store, because many were pulled from the store only
   after people installed them. YUMRAM ships a copy and the daily threat database update brings the newest list (a small
   separate file, checked against GitHub's SHA-256; only extension IDs are accepted).
+- **A much simpler VPN page** (user: "SUPER USER FRIENDLY ... i dont like having a list of tunnels"): in Simple view the
+  page is one big Connect button, a *Location* picker (*Fastest - free VPN* first, then any countries you added) and
+  three small cards: what websites see, your internet speed and this network, with *Connect by itself on open Wi-Fi*.
+  Choosing another location while connected switches over by itself. The full list is still under *Detailed view*.
+- **No more lag during scans, updates and cleaning** (user: "program is laggy when running scans updating or
+  cleaning"): all of YUMRAM's background work (scans, threat-database updates, cleaning, the shredder, app updates,
+  uninstall scans, startup and Windows bloat checks) now runs in Windows' background mode, with low CPU, disk and memory
+  priority, the way Windows' own indexer does it. Your games and programs, and YUMRAM's own window, come first. The
+  benchmarks still run at normal priority so their scores stay true.
+- Fixed: the Quick scan's status showed "Windowsâ€¦" instead of "Windows…".
 - **Internet speed test** on the VPN page: *Test my speed* measures download, upload, ping and jitter in about 15
   seconds and says in plain words what your connection is good for (4K video, video calls, online games, streaming).
   It uses Cloudflare's public speed test (no account, no ads) and runs only when you press the button. Sizes adapt to

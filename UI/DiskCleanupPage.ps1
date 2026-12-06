@@ -8,7 +8,7 @@ function Start-YumDiskWork {
     param([hashtable]$State,[scriptblock]$Work,$Argument,[scriptblock]$Done,[string]$Busy='Working…',[scriptblock]$Tick)
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
-        param($Shared,[string]$Root,$Arg,[string]$WorkText)
+        param($Shared,[string]$Root,$Arg,[string]$WorkText) try{ [void][YumRamBackground]::Enter() }catch{};
         foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Native.ps1','Core\DiskCleanup.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Shared
         & ([scriptblock]::Create($WorkText)) $Arg
@@ -269,7 +269,7 @@ function Start-YumShredRun {
     $script:Yum['ShredBusy']=$true
     try{ Show-YumToast -Text ('Shredding {0} file{1}…' -f $count,$(if($count -eq 1){''}else{'s'})) }catch{}
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,[string[]]$P) foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Shredder.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Invoke-YumShred -Paths $P }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string[]]$okPaths)
+    [void]$ps.AddScript({ param([string]$Root,$Y,[string[]]$P) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Shredder.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Invoke-YumShred -Paths $P }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string[]]$okPaths)
     $job=@{Ps=$ps;Handle=$ps.BeginInvoke()}
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(400); $t.Tag=$job
     $t.Add_Tick({param($s,$e)

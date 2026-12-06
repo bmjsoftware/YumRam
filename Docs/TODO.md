@@ -13,8 +13,25 @@ The working list. New ideas are added as they come up; finished items move to "D
 
 Committed locally, waiting for the weekly push:
 
-- [x] Internet speed test on the VPN page (download, upload, ping, jitter, what the line is good for)
-- [x] File shredder: *Shred files…* on Disk Cleanup + *Shred with YUMRAM* in the right-click menu (YUMRAM.exe rebuilt)
+- [x] Simple VPN page: one big Connect button, Location picker, three cards (no tunnel list in Simple view)
+- [x] No lag during scans, updates and cleaning: background work runs in Windows' background mode
+- [x] Fixed garbled "Windowsâ€¦" in the Quick scan status
+
+## To do
+
+### From the user (2026-12-06)
+
+- [ ] **"Says I have no internet"**: find where. YUMRAM has no such message; the PC was online when checked (Wi-Fi
+      and VPN tunnel both "Internet"). Likely Windows' own network icon while the VPN tunnel connects, or a VPN server
+      that did not answer (kill switch). Ask the user where they saw it.
+- [ ] **Free VPN keeps itself healthy**: at launch and once a day, check the Cloudflare WARP registration is still
+      valid and repair it by itself if not. Countries can't be automatic for free: every free provider ties configs to
+      an account (Proton), and the no-account WireGuard API that exists (Windscribe) is paid. Bitmask/Riseup and
+      VPN Gate are free without an account but use OpenVPN, which YUMRAM's engine doesn't run - research adding it.
+- [ ] **Security page: simpler Simple view**, like the new VPN page: one big status, one *Scan now* button, a few
+      cards, no long list.
+- [ ] **Other pages that still lag**: measure the window's own timer work during long jobs (the job timers redraw
+      every 250-400 ms).
 
 ## To do
 

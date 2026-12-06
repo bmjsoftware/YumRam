@@ -243,7 +243,7 @@ function Start-YumUpdateDownload {
     if($null -ne $script:Yum['UpdateDownloadPs']){return}
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
-        param($Shared,[string]$Root,$Info)
+        param($Shared,[string]$Root,$Info) try{ [void][YumRamBackground]::Enter() }catch{};
         foreach($m in 'Core\Logging.ps1','Core\Updates.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Shared
         Install-YumUpdate -Info $Info -NoLaunch
@@ -307,7 +307,7 @@ function Start-YumUpdateCheck {
     if(-not $Force -and -not (Test-YumUpdateCheckDue)){return}
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
-        param($Shared,[string]$Root)
+        param($Shared,[string]$Root) try{ [void][YumRamBackground]::Enter() }catch{};
         foreach($m in 'Core\Logging.ps1','Core\Updates.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Shared
         Get-YumUpdateInfo
