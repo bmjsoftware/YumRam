@@ -299,6 +299,26 @@ function Test-YumTuningTool {
     return ($script:YumTuningToolNames -contains (([string]$Name) -replace '\.exe$','').Trim().ToLowerInvariant())
 }
 
+# 5.27.7 (issue #9, SignPath's installer rule): YUMRAM-Setup.exe shows the privacy policy and lets the user switch off,
+# before YUMRAM first runs, each feature that contacts a service on its own. Setup writes the choices to
+# install-choices.json in the YUMRAM folder; they are applied here once and the file is removed. Only these keys, only
+# true/false - the file can never change anything else.
+$script:YumInstallChoiceKeys=@('UpdateCheckEnabled','EnableOnlineResearch','CommunityUseShared')
+
+function Import-YumInstallChoices {
+    $f=Join-Path $script:Yum.ConfigDirectory 'install-choices.json'
+    if(-not [IO.File]::Exists($f)){ return }
+    try{
+        $c=Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
+        foreach($k in $script:YumInstallChoiceKeys){
+            $p=$c.PSObject.Properties[$k]
+            if($null -ne $p -and $p.Value -is [bool]){ $script:Yum.Config[$k]=[bool]$p.Value }
+        }
+        try{ Write-YumLog ('Setup choices applied: ' + (($script:YumInstallChoiceKeys | ForEach-Object { '{0}={1}' -f $_,$script:Yum.Config[$_] }) -join ', ')) }catch{}
+    }catch{ try{ Write-YumLogException 'Setup choices could not be read' $_.Exception }catch{} }
+    try{ Remove-Item -LiteralPath $f -Force -ErrorAction Stop }catch{}
+}
+
 function Initialize-YumConfig {
     $script:Yum = New-YumRamRuntime
     $script:Yum.ConfigFile = Join-Path $script:Yum.ConfigDirectory 'config.json'
@@ -356,6 +376,7 @@ function Initialize-YumConfig {
     # 5.27.5 repair, once: tests used to save Logging=false into the real config.json, and Settings has no switch for
     # it, so the activity log stayed off. Turn it back on one time; a later hand edit to false is respected.
     if(-not $script:Yum.Config.Contains('LoggingRepaired5275')){ $script:Yum.Config.Logging=$true; $script:Yum.Config.LoggingRepaired5275=$true }
+    Import-YumInstallChoices
     $versionPath=Join-Path $script:Yum.Root 'VERSION'
     $runtimeVersion=''
     if(Test-Path -LiteralPath $versionPath){try{$candidateVersion=(Get-Content -LiteralPath $versionPath -Raw -ErrorAction Stop).Trim();if($candidateVersion -match '^\d+\.\d+\.\d+$'){$runtimeVersion=$candidateVersion}}catch{}}
