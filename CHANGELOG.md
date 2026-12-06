@@ -1,5 +1,27 @@
 # Changelog
 
+# YUMRAM 5.27.8 — YUMRAM's own antivirus only, 135,000 known-malware fingerprints, safer uninstall
+
+- **Our own antivirus, no more ClamAV** (user: "we are still using clam av when it should just be our antivirus"):
+  every scan now runs on YUMRAM's own engine: Quick, Full and folder scans, *Watch Downloads*, USB sticks, the weekly
+  background scan, the daily threat-database update and *Scan with YUMRAM* in the right-click menu. YUMRAM no longer
+  downloads ClamAV or its virus list. If an older version installed ClamAV, the Security page offers *Remove ClamAV*
+  to free its space; your quarantine is kept.
+- **135,000 known-malware fingerprints**: the daily threat database now adds the published file hashes from ESET,
+  Cisco Talos, Palo Alto Unit 42 and signature-base (all open, no account needed), plus ESET's malware rules. Every
+  hash is checked against thousands of clean Windows files before it ships. The engine stores hashes compactly, so
+  the larger list loads fast and uses little memory.
+- **Health check**: the *ClamAV* item is now *Virus scan*: it warns when the threat database is over a week old or no
+  scan has run for two weeks.
+- **Fixed**: *Scan with YUMRAM* in the right-click menu did nothing unless ClamAV was installed.
+- **Safer leftovers after uninstall**: YUMRAM never offers to delete a drive root, a folder that holds Windows, Program
+  Files or your user folders, or a game library such as `steamapps\common`. Folders at the top of a drive are listed
+  unticked with a note.
+- **Uninstalling YUMRAM removes everything it made**: its VPN tunnels (services and files) are stopped and removed,
+  the free VPN device is forgotten, and every data file YUMRAM writes is deleted.
+- **VPN driver check**: the WireGuard driver is trusted only when its signature is valid and signed by WireGuard LLC
+  exactly.
+
 # YUMRAM 5.27.7 — Signed updates, VPN countries, a new Security page and its own VPN page, readable themes, more disk cleanup
 
 - **More disk cleanup** (user: "research multiple disk cleaners, at least 8, one being BleachBit"): compared with

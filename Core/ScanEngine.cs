@@ -1265,6 +1265,25 @@ namespace YumScan
         static int Count(string s, string x) { int n = 0, i = 0; while ((i = s.IndexOf(x, i, StringComparison.Ordinal)) >= 0) { n++; i += x.Length; if (n > 1000) break; } return n; }
     }
 
+    // 5.27.8: a SHA-256, SHA-1 or MD5 as up to four 64-bit numbers plus its length (so an MD5 never equals the start of a
+    // SHA-256).
+    internal struct HKey : IEquatable<HKey>
+    {
+        public ulong A, B, C, D; public byte L;
+        static int Nib(char ch) { if (ch >= '0' && ch <= '9') return ch - '0'; ch = (char)(ch | 0x20); if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10; return -1; }
+        public static bool TryParse(string hex, out HKey k)
+        {
+            k = new HKey();
+            if (hex == null || (hex.Length != 64 && hex.Length != 40 && hex.Length != 32)) return false;
+            ulong[] w = new ulong[4];
+            for (int i = 0; i < hex.Length; i++) { int v = Nib(hex[i]); if (v < 0) return false; w[i / 16] = (w[i / 16] << 4) | (uint)v; }
+            k.A = w[0]; k.B = w[1]; k.C = w[2]; k.D = w[3]; k.L = (byte)hex.Length; return true;
+        }
+        public bool Equals(HKey o) { return A == o.A && B == o.B && C == o.C && D == o.D && L == o.L; }
+        public override bool Equals(object o) { return o is HKey && Equals((HKey)o); }
+        public override int GetHashCode() { return (int)A ^ (int)(A >> 32) ^ (int)B ^ L; }
+    }
+
     public class Engine
     {
         List<Rule> rules = new List<Rule>();
@@ -1272,8 +1291,11 @@ namespace YumScan
         bool[] exactPre = new bool[65536], foldedPre = new bool[65536];
         List<Anchor> shortAnchors = new List<Anchor>();   // literal pieces of 2-3 bytes (checked with IndexOf)
         List<StrDef> regexAlways = new List<StrDef>();
-        HashSet<string> sha256 = new HashSet<string>(StringComparer.OrdinalIgnoreCase), sha1 = new HashSet<string>(StringComparer.OrdinalIgnoreCase), md5 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        Dictionary<string, string> hashName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // 5.27.8: hashes are kept as binary keys (about 60 bytes each instead of ~250 as strings), so hundreds of thousands
+        // of known-malware hashes fit in a few MB. Names are shared: each family name is stored once.
+        Dictionary<HKey, int> hashes = new Dictionary<HKey, int>();
+        List<string> hashNames = new List<string>(); Dictionary<string, int> hashNameIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+        int c256, c1, c5;
         public LoadReport Report = new LoadReport();
         HashSet<string> disabled = new HashSet<string>(StringComparer.Ordinal);
         public int DisabledCount { get { return disabled.Count; } }
@@ -1283,7 +1305,8 @@ namespace YumScan
         public int MaxArchiveEntryBytes = 32 * 1024 * 1024;
         public int MaxArchiveEntries = 2000;
         public int RuleCount { get { return rules.Count; } }
-        public int HashCount { get { return sha256.Count + sha1.Count + md5.Count; } }
+        public int HashCount { get { return hashes.Count; } }
+        string HashLookup(string hex) { HKey k; int i; if (hex != null && HKey.TryParse(hex, out k) && hashes.TryGetValue(k, out i)) return hashNames[i]; return null; }
 
         static readonly byte[] lowerMap = BuildLower();
         static byte[] BuildLower() { var m = new byte[256]; for (int i = 0; i < 256; i++) m[i] = (byte)((i >= 'A' && i <= 'Z') ? i + 32 : i); return m; }
@@ -1314,8 +1337,10 @@ namespace YumScan
             {
                 string l = line.Trim(); if (l.Length == 0 || l[0] == '#') continue;
                 string[] parts = l.Split(':'); string h = parts[0]; string n = parts.Length >= 3 ? parts[2] : "Malware.Hash";
-                if (h.Length == 64) sha256.Add(h); else if (h.Length == 40) sha1.Add(h); else if (h.Length == 32) md5.Add(h); else continue;
-                hashName[h] = n; Report.Hashes++;
+                HKey k; if (!HKey.TryParse(h, out k)) continue;
+                int ni; if (!hashNameIndex.TryGetValue(n, out ni)) { ni = hashNames.Count; hashNames.Add(n); hashNameIndex[n] = ni; }
+                if (!hashes.ContainsKey(k)) { if (h.Length == 64) c256++; else if (h.Length == 40) c1++; else c5++; }
+                hashes[k] = ni; Report.Hashes++;
             }
         }
 
@@ -1375,7 +1400,7 @@ namespace YumScan
                 using (var s1 = new SHA1CryptoServiceProvider())
                 using (var m5 = new MD5CryptoServiceProvider())
                 {
-                    bool w1 = sha1.Count > 0, w5 = md5.Count > 0;
+                    bool w1 = c1 > 0, w5 = c5 > 0;
                     var chunk = new byte[1 << 20]; int read; long pos = 0;
                     while ((read = fs.Read(chunk, 0, chunk.Length)) > 0)
                     {
@@ -1389,7 +1414,7 @@ namespace YumScan
                 }
             }
             string hn = null;
-            if (sha256.Contains(h256)) hn = hashName[h256]; else if (h1 != null && sha1.Contains(h1)) hn = hashName[h1]; else if (h5 != null && md5.Contains(h5)) hn = hashName[h5];
+            hn = HashLookup(h256); if (hn == null) hn = HashLookup(h1); if (hn == null) hn = HashLookup(h5);
             if (hn != null) { var hh = new ScanHit(); hh.Path = path; hh.Threat = hn; hh.Layer = "hash"; hh.Detail = "SHA-256 " + h256; hits.Add(hh); return hits; }
             ScanBuffer(path, buf, len, fi.Length, hits);
             if (hits.Count == 0 && len > 4 && buf[0] == 'P' && buf[1] == 'K' && buf[2] == 3 && buf[3] == 4 && fi.Length <= MaxReadBytes) ScanZip(path, buf, len, hits);
@@ -1472,7 +1497,8 @@ namespace YumScan
                         byte[] inner = new byte[e.Length];
                         using (var es = e.Open()) { int off = 0, r; while (off < inner.Length && (r = es.Read(inner, off, inner.Length - off)) > 0) off += r; }
                         string name = path + ">" + e.FullName; string ih = Sha256Of(inner);
-                        if (sha256.Contains(ih)) { var hh = new ScanHit(); hh.Path = name; hh.Threat = hashName[ih]; hh.Layer = "hash"; hh.Detail = "SHA-256 " + ih; hits.Add(hh); continue; }
+                        string ihn = HashLookup(ih);
+                        if (ihn != null) { var hh = new ScanHit(); hh.Path = name; hh.Threat = ihn; hh.Layer = "hash"; hh.Detail = "SHA-256 " + ih; hits.Add(hh); continue; }
                         ScanBuffer(name, inner, inner.Length, inner.Length, hits);
                     }
                 }

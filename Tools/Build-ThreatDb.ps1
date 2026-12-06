@@ -37,6 +37,8 @@ $sources=@(
     @{Name='sigbase';Zip='https://github.com/Neo23x0/signature-base/archive/refs/heads/master.zip';Licence='Detection Rule License 1.1 (https://github.com/Neo23x0/signature-base) - author credit kept';Pick={ param($rel) $rel -match '^yara[\\/](crime|mal)_[^\\/]+\.yara?$' }}
     # 5.27.6: YARA Forge "core" - rules from 40+ public repositories, already checked for quality and false alarms.
     @{Name='yaraforge';Zip='https://github.com/YARAHQ/yara-forge/releases/latest/download/yara-forge-rules-core.zip';Licence='Each rule keeps its own author and licence in its meta (YARA Forge, https://github.com/YARAHQ/yara-forge)';Pick={ param($rel) $rel -match 'yara-rules-core\.yar$' };NoTop=$true}
+    # 5.27.8: ESET's published malware rules (BSD-2-Clause), one file per threat report.
+    @{Name='eset';Zip='https://github.com/eset/malware-ioc/archive/refs/heads/master.zip';Licence='BSD-2-Clause (https://github.com/eset/malware-ioc) - ESET, spol. s r.o.';Pick={ param($rel) $rel -match '\.yara?$' }}
 )
 $picked=@()
 foreach($s in $sources){
@@ -102,6 +104,57 @@ if($ClamScan -and (Test-Path -LiteralPath $ClamScan)){
     Note ('ClamAV copy: {0} rule files ClamAV can load without a false alarm.' -f $clamFiles.Count)
 }
 
+# --- 4a. 5.27.8: known-malware hashes from published threat reports (no key needed) -----------------------------------
+# User: "it should just be our antivirus". ClamAV's strength is its millions of hashes; these open sources give YUMRAM's
+# own engine hashes too: Neo23x0 signature-base (DRL 1.1), ESET malware-ioc (BSD-2-Clause), Cisco Talos IOCs (CC0-1.0)
+# and Palo Alto Unit 42 IOCs (MIT). A hash that matches a clean Windows file is dropped.
+$iocHashes=@{}
+$iocCount=[ordered]@{}
+function Add-IocHash([string]$Hash,[string]$Source,[string]$Family){
+    $h=$Hash.ToLowerInvariant(); if($iocHashes.ContainsKey($h)){ return }
+    $fam=($Family -replace '[^A-Za-z0-9]+','_').Trim('_'); if($fam.Length -gt 40){ $fam=$fam.Substring(0,40).Trim('_') }; if(-not $fam){ $fam='Report' }
+    $iocHashes[$h]=('YUMRAM.IOC.{0}.{1}' -f $Source,$fam); $iocCount[$Source]=1+[int]$iocCount[$Source]
+}
+function Get-TopFolder([string]$Base,[string]$Path){ $rel=$Path.Substring($Base.Length).TrimStart([char]92,[char]47); return ($rel -split '[\\/]')[0] }
+try{
+    $sbTop=@(Get-ChildItem -LiteralPath (Join-Path $work 'sigbase') -Directory)[0].FullName
+    $sbFile=Join-Path $sbTop 'iocs\hash-iocs.txt'
+    if([IO.File]::Exists($sbFile)){ foreach($l in [IO.File]::ReadLines($sbFile)){ $m=[regex]::Match($l,'^([0-9a-fA-F]{64}|[0-9a-fA-F]{40}|[0-9a-fA-F]{32});(.*)$'); if($m.Success){ Add-IocHash $m.Groups[1].Value 'SigBase' (($m.Groups[2].Value -split ' - ')[0]) } } }
+}catch{ Note ('  signature-base hashes skipped: {0}' -f $_.Exception.Message) }
+$feeds=@(
+    @{Name='ESET';Zip='https://github.com/eset/malware-ioc/archive/refs/heads/master.zip';All=$true}
+    @{Name='Talos';Zip='https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip';All=$false}
+    @{Name='Unit42';Zip='https://github.com/pan-unit42/iocs/archive/refs/heads/master.zip';All=$false;Skip='^cryptocurrency_miners$'}   # a 2018 list of 629,000 miner samples: big and stale
+)
+foreach($fd in $feeds){
+    try{
+        $zip=Join-Path $work ('ioc-'+$fd.Name+'.zip'); $dir=Join-Path $work ('ioc-'+$fd.Name)
+        Note ('Downloading {0} …' -f $fd.Zip)
+        $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-ThreatDb'; try{ $wc.DownloadFile($fd.Zip,$zip) } finally { $wc.Dispose() }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($zip,$dir)
+        $top=@(Get-ChildItem -LiteralPath $dir -Directory)[0].FullName
+        foreach($f in @(Get-ChildItem -LiteralPath $top -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 50MB -and $_.Extension -notin '.zip','.png','.jpg','.gif','.pdf','.7z','.gz' })){
+            $fam=Get-TopFolder $top $f.FullName
+            if($fd['Skip'] -and $fam -match $fd.Skip){ continue }
+            if($fam -eq $f.Name){ $fam=[IO.Path]::GetFileNameWithoutExtension($f.Name) }
+            $txt=''; try{ $txt=[IO.File]::ReadAllText($f.FullName) }catch{ continue }
+            # ESET lists md5/sha1/sha256 in files named samples.*; the others are reports, where only SHA-256 is taken
+            # (a 32-hex value there can be a mutex or GUID, never a 64-hex one).
+            $rx=if($fd.All -and $f.Name -match '^samples\.(md5|sha1)$'){'\b[0-9a-fA-F]{32}\b|\b[0-9a-fA-F]{40}\b'}else{'\b[0-9a-fA-F]{64}\b'}
+            foreach($m in [regex]::Matches($txt,$rx)){ Add-IocHash $m.Value $fd.Name $fam }
+        }
+        Note ('  {0}: {1:N0} hashes' -f $fd.Name,[int]$iocCount[$fd.Name])
+    }catch{ Note ('  {0} hashes skipped: {1}' -f $fd.Name,$_.Exception.Message) }
+}
+if($iocHashes.Count){
+    # Clean check: a hash that belongs to a clean Windows file (a report listing a legitimate file it abused) is dropped.
+    $dropped=0
+    foreach($c in $clean){ try{ $h=(Get-FileHash -LiteralPath $c -Algorithm SHA256).Hash.ToLowerInvariant(); if($iocHashes.ContainsKey($h)){ $iocHashes.Remove($h); $dropped++ } }catch{} }
+    [IO.File]::WriteAllLines((Join-Path $rules 'yumram_iocs.hsb'),[string[]]@($iocHashes.Keys | Sort-Object | ForEach-Object { '{0}:*:{1}:73' -f $_,$iocHashes[$_] }))
+    $ok+='yumram_iocs.hsb'
+    Note ('Report hashes: {0:N0} known-malware hashes from {1} ({2} dropped: they match clean Windows files).' -f $iocHashes.Count,(($iocCount.Keys | ForEach-Object { '{0} {1:N0}' -f $_,$iocCount[$_] }) -join ', '),$dropped)
+}
+
 # --- 4. Hashes (optional) and package ----------------------------------------------------------------------------------
 $hashCount=0
 if($AbuseChKey){
@@ -118,12 +171,12 @@ if($AbuseChKey){
 }
 New-Item -ItemType Directory $OutDir -Force | Out-Null
 $stamp=(Get-Date).ToUniversalTime().ToString('yyyyMMdd')
-$manifest=[ordered]@{Version=$stamp;Built=(Get-Date).ToUniversalTime().ToString('o');RuleFiles=@($ok | Where-Object { $_ -like '*.yar' }).Count;Rules=$ruleTotal;RulesSwitchedOff=$fp.Count;Hashes=$hashCount;Files=@($ok)+@('yumram_disabled.txt');ClamAvFiles=@($clamFiles);Sources=@($sources | ForEach-Object { [ordered]@{Name=$_.Name;Licence=$_.Licence} });CleanFilesScanned=$clean.Count}
+$manifest=[ordered]@{Version=$stamp;Built=(Get-Date).ToUniversalTime().ToString('o');RuleFiles=@($ok | Where-Object { $_ -like '*.yar' }).Count;Rules=$ruleTotal;RulesSwitchedOff=$fp.Count;Hashes=($hashCount+$iocHashes.Count);Files=@($ok)+@('yumram_disabled.txt');ClamAvFiles=@($clamFiles);Sources=@($sources | ForEach-Object { [ordered]@{Name=$_.Name;Licence=$_.Licence} });CleanFilesScanned=$clean.Count}
 [IO.File]::WriteAllText((Join-Path $rules 'yumram-threat-db.json'),($manifest | ConvertTo-Json -Depth 4),(New-Object Text.UTF8Encoding $false))
 $zip=Join-Path $OutDir 'yumram-threat-db.zip'; if(Test-Path -LiteralPath $zip){ Remove-Item -LiteralPath $zip -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory($rules,$zip)
 $h=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText((Join-Path $OutDir 'yumram-threat-db.sha256'),("{0}  yumram-threat-db.zip`n" -f $h))
 [IO.File]::WriteAllLines((Join-Path $OutDir 'build-log.txt'),[string[]]$log)
-Note ('Threat database {0}: {1} rule files, {2} hashes, {3:N0} KB, SHA-256 {4}' -f $stamp,$manifest.RuleFiles,$hashCount,((Get-Item $zip).Length/1KB),$h)
+Note ('Threat database {0}: {1} rule files, {2} hashes, {3:N0} KB, SHA-256 {4}' -f $stamp,$manifest.RuleFiles,$manifest.Hashes,((Get-Item $zip).Length/1KB),$h)
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

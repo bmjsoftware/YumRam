@@ -4,8 +4,8 @@
 # 5.27.6 (user: "we want to create our own antivirus ... remove whatever we are temporarily using ... once ours
 # surpasses theirs"): YUMRAM's own scanner. The engine (Core\ScanEngine.cs) is YUMRAM's code: known-malware hashes,
 # a YARA-language rule engine and zip archives - no ClamAV, no YARA library, no Microsoft Defender. Rules: YUMRAM's own
-# (Core\Rules) plus the daily-built YUMRAM threat database (<settings>\threat-db). ClamAV stays until this engine
-# catches more in Tools\Compare-ScanEngines.ps1.
+# (Core\Rules) plus the daily-built YUMRAM threat database (<settings>\threat-db). 5.27.8: the only scanner - ClamAV is
+# no longer used (user: "it should just be our antivirus").
 
 $script:YumScanEngine=$null; $script:YumScanEngineStamp=''
 
@@ -46,7 +46,7 @@ function Test-YumScanFile {
 }
 
 function Invoke-YumOwnScan {
-    # Same shape as Invoke-YumClamScan, so the Security page can run either: $Shared gets Files, Current, Phase and
+    # Runs a scan for the Security page and background jobs: $Shared gets Files, Current, Phase and
     # Found (Path, Threat); returns @{Success;Files;Found;Message;Log;Errors;Seconds}.
     param([string[]]$Targets,$Shared)
     if($null -eq $Shared){ $Shared=[hashtable]::Synchronized(@{Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))}) }
@@ -73,10 +73,9 @@ function Invoke-YumOwnScan {
 }
 
 function Test-YumOwnScanEngine {
-    # Which scanner the Security page uses: YUMRAM's own when chosen, or when ClamAV is not installed. Cheap - no engine load.
-    if([string]$script:Yum.Config['ScanEngine'] -eq 'YUMRAM'){ return $true }
-    $c=$null; try{ $c=Find-YumClamAv }catch{}
-    return ($null -eq $c)
+    # 5.27.8 (user: "we are still using clam av when it should just be our antivirus"): YUMRAM's own scanner is the only
+    # scanner. Kept as a function so older callers keep working.
+    return $true
 }
 
 function Get-YumOwnScanState {

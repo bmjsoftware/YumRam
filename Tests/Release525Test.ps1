@@ -56,5 +56,5 @@ try{
     Assert-That (@(Get-YumUsbRiskyFiles -Root $ud -MaxFiles 1).Count -eq 1) 'The USB check is capped.'
 } finally { Remove-Item -LiteralPath $ud -Recurse -Force -ErrorAction SilentlyContinue }
 Assert-That ($sp -match "ClamScanUsb" -and $sp -match "ClamWeeklyScan" -and $sp -match "PowerLineStatus" -and $sp -match 'Get-YumRemovableDrives') 'USB and weekly scans are wired, weekly only on mains power.'
-Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\ClamAv.ps1')) -match 'LastRealScan') 'The weekly scan counts from the last Quick / Full scan.'
+Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1')).Contains('-in ''Quick'',''Full'' -and -not $k.Cancel){ Set-YumClamAvState -Values @{LastRealScan')) 'The weekly scan counts from the last Quick / Full scan.'
 Write-Host 'Release525Test passed (new GitHub home with fallback, Security sections, privacy, exposure, VirusTotal).'

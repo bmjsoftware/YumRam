@@ -10,8 +10,8 @@
 #     Startup folder, T1053.005 scheduled tasks, T1543.003 services, T1546.003 WMI event subscriptions), a hijacked
 #     hosts file or proxy, browser policies that force extensions. Like Sysinternals Autoruns / FRST, in plain words.
 #     It only reports - nothing is deleted; "Startup apps" turns startup items off reversibly.
-#   - Open-source second opinion: ClamAV (Cisco Talos, GPL). Honest note: ~60% detection of commodity malware in
-#     Splunk's 2022 test, far below commercial engines - a second opinion, not your only protection.
+#   - Virus scans: YUMRAM's own scanner (Core\YumScan.ps1, 5.27.8 replaced ClamAV). Honest note: a second opinion next
+#     to your antivirus, not your only protection.
 #   - Memory integrity is shown as "your call" only: it blocks undervolting tools such as ThrottleStop.
 
 $script:YumSecurityVpnApps=@(
@@ -29,7 +29,7 @@ $script:YumSecurityVpnApps=@(
 # Non-Microsoft recommendations shown on the page (owner's preference; research above).
 $script:YumSecurityAdvice=[ordered]@{
     Antivirus='Want something other than Microsoft Defender? Bitdefender Antivirus Free uses the same engine as Bitdefender''s paid suites and scores at the top of independent lab tests. Avoid Avast / AVG (fined $16.5M by the US FTC in 2024 for selling users'' browsing data) and Kaspersky (banned in the US since 2024 - no updates there). Only ever run ONE real-time antivirus.'
-    SecondOpinion='Free second-opinion scanners (scan only, next to your antivirus): Emsisoft Emergency Kit, ESET Online Scanner, Malwarebytes AdwCleaner (adware), Trellix Stinger, and ClamAV (open source).'
+    SecondOpinion='Free second-opinion scanners (scan only, next to your antivirus): Emsisoft Emergency Kit, ESET Online Scanner, Malwarebytes AdwCleaner (adware) and Trellix Stinger.'
     Vpn='A VPN hides your traffic on public Wi-Fi and from your internet provider. Proton VPN (free, no data cap, open-source apps, audited) or Mullvad (paid, open-source app audited by Cure53, best for privacy).'
 }
 $script:YumSecurityLinks=[ordered]@{
@@ -37,7 +37,6 @@ $script:YumSecurityLinks=[ordered]@{
     'Emsisoft Emergency Kit'='https://www.emsisoft.com/en/home/emergency-kit/'
     'ESET Online Scanner'='https://www.eset.com/int/home/online-scanner/'
     'Malwarebytes AdwCleaner'='https://www.malwarebytes.com/adwcleaner'
-    'ClamAV (open source)'='https://www.clamav.net/downloads'
     'Proton VPN'='https://protonvpn.com/download'
     'Mullvad VPN'='https://mullvad.net/download'
 }
@@ -459,7 +458,7 @@ function Get-YumPrivacyRows {
         $name=if($now.Count){ '{0} in use now: {1}' -f $c.Name,(($now | ForEach-Object App) -join ', ') }else{ '{0}: {1} app{2} used it, {3} in the last 30 days' -f $c.Name,$apps.Count,$(if($apps.Count -eq 1){''}else{'s'}),$recent.Count }
         $text=('Last: {0} ({1}).' -f $apps[0].App,(Format-YumAgo $apps[0].Last))
         $adv=('Apps that used it (newest first):{0}{1}{0}{0}' -f "`n",$list)
-        $adv+=if($odd.Count){ ('Unusual: {0} ran from a temporary or download folder - spyware often does that. If you do not know it, block it in the settings and scan it with ClamAV.' -f (($odd | ForEach-Object App) -join ', ')) }else{ 'If you see an app you do not expect, block it in Windows'' privacy settings (the button) - nothing else changes.' }
+        $adv+=if($odd.Count){ ('Unusual: {0} ran from a temporary or download folder - spyware often does that. If you do not know it, block it in the settings and scan it on the Security page.' -f (($odd | ForEach-Object App) -join ', ')) }else{ 'If you see an app you do not expect, block it in Windows'' privacy settings (the button) - nothing else changes.' }
         $rows+=New-YumSecurityRow -Area 'Privacy' -Name $name -State $state -Text $text -Advice $adv -Action ('open:'+$c.Url) -ActionText ('Open {0} privacy settings ›' -f $c.Name.ToLower()) -StateText $(if($state -eq 'Good'){'Checked'}elseif($state -eq 'Info'){'In use'}else{'Worth a look'})
     }
     return $rows

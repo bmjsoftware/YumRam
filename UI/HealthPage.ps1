@@ -76,7 +76,7 @@ function Start-YumHealthCheck {
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
         param([string]$Root,$Y,$P)
-        $mods=@('Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\Intelligence.ps1','Core\Native.ps1','Core\Safety.ps1','Core\ProcessGuide.ps1','Core\Purpose.ps1','Core\Startup.ps1','Core\StartupDelay.ps1','Core\Elevation.ps1','Core\WindowsBloat.ps1','Core\DiskCleanup.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Vpn.ps1','Core\ClamAv.ps1','Core\DeviceUpdates.ps1','Core\HealthCheck.ps1')
+        $mods=@('Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\Intelligence.ps1','Core\Native.ps1','Core\Safety.ps1','Core\ProcessGuide.ps1','Core\Purpose.ps1','Core\Startup.ps1','Core\StartupDelay.ps1','Core\Elevation.ps1','Core\WindowsBloat.ps1','Core\DiskCleanup.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Vpn.ps1','Core\ClamAv.ps1','Core\YumScan.ps1','Core\DeviceUpdates.ps1','Core\HealthCheck.ps1')
         foreach($m in $mods){ $f=Join-Path $Root $m; if(Test-Path -LiteralPath $f){ try{ . $f }catch{} } }
         $script:Yum=$Y
         Get-YumHealthReport -Progress $P

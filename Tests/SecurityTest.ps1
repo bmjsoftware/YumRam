@@ -18,8 +18,6 @@ Assert-That ($ps.On -and $ps.UpToDate -and -not $ps2.On -and -not $ps3.UpToDate)
 $sample=@('Name                         Id                    Version   Available Source','----------------------------------------------------------------------------','Mozilla Firefox (x64 en-US)  Mozilla.Firefox       129.0     130.0     winget','7-Zip 24.08 (x64)            7zip.7zip             24.08     24.09     winget','2 upgrades available.')
 $wg=@(ConvertFrom-YumWingetUpgradeTable -Lines $sample)
 Assert-That ($wg.Count -eq 2 -and $wg[0].Name -eq 'Mozilla Firefox (x64 en-US)' -and $wg[0].Id -eq 'Mozilla.Firefox' -and $wg[1].Available -eq '24.09') 'winget upgrade table read (names with spaces).'
-$cl=@(ConvertFrom-YumClamScanOutput -Lines @('C:\Users\x\Downloads\bad.exe: Win.Trojan.Agent-1 FOUND','----------- SCAN SUMMARY -----------','Infected files: 1'))
-Assert-That ($cl.Count -eq 1 -and $cl[0].Threat -eq 'Win.Trojan.Agent-1' -and $cl[0].Path -like '*bad.exe') 'ClamAV results read.'
 
 # 2. Live checks (read-only).
 $sw=[Diagnostics.Stopwatch]::StartNew(); $checks=@(Get-YumSecurityChecks); $ms=$sw.ElapsedMilliseconds

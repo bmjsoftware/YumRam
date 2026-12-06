@@ -21,18 +21,6 @@ Assert-That ($own -match 'rule YUMRAM_CoinMiner_XMRig_Config' -and $own -match '
 $c=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\ClamAv.ps1'))
 Assert-That ($c -match 'function Update-YumThreatDb' -and $c -match "does not match its published SHA-256" -and $c -match '\^\(yumram_\[A-Za-z0-9_-\]\+\\\.\(yar\|hsb\)') 'The threat database installs only after the SHA-256 check and only YUMRAM rule files.'
 Assert-That ($c -match 'Update-YumThreatDb' -and $c -match 'releases/tags/threat-db') 'It comes with the virus-list update, from the threat-db release.'
-# The real ClamAV (when installed here) detects the own rule's target and nothing in plain text.
-$cl=Find-YumClamAv
-if($cl){
-    $d=Join-Path $env:TEMP ('yum5272-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $d | Out-Null
-    try{
-        Copy-Item (Join-Path $repoRoot 'Core\Rules\yumram-own.yar') (Join-Path $d 'yumram_own.yar')
-        [IO.File]::WriteAllText((Join-Path $d 'miner.bin'),'{"url":"stratum+tcp://pool.example:3333","donate-level":1,"algo":"randomx"} XMRig')
-        [IO.File]::WriteAllText((Join-Path $d 'note.txt'),'xmrig is mentioned here only')
-        $ErrorActionPreference='Continue'; $out=@(& $cl.ClamScan --no-summary ('--database='+(Join-Path $d 'yumram_own.yar')) (Join-Path $d 'miner.bin') (Join-Path $d 'note.txt') 2>&1 | ForEach-Object { [string]$_ }); $ErrorActionPreference='Stop'
-        Assert-That (@($out | Where-Object { $_ -match 'miner\.bin: YARA\.YUMRAM_CoinMiner_XMRig_Config.* FOUND' }).Count -eq 1 -and @($out | Where-Object { $_ -match 'note\.txt: OK' }).Count -eq 1) ('Own rule in ClamAV: {0}' -f ($out -join ' | '))
-    } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
-}
 # --- right-click Scan with YUMRAM
 $l=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs'))
 Assert-That ($l -match 'mode == "--scan"' -and $l -match 'scan-request\.txt' -and $l -match 'File\.Exists\(p\) \|\| Directory\.Exists\(p\)') 'YUMRAM.exe --scan only passes paths that exist.'

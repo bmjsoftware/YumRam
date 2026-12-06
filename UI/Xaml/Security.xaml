@@ -50,7 +50,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Security" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="YUMRAM reads the protection you have (any antivirus), scans for viruses with its own engine or ClamAV (open source), and looks where malware likes to hide. Nothing changes until you press a button. The VPN has its own page; program and driver updates are on the Updates page.&#10;&#10;Fix this   a real gap&#10;Worth a look   safer if you change it&#10;Good&#10;Info   your call" ToolTipService.ShowDuration="60000"><Run Text="Antivirus, threats, privacy and browsers - problems first."/><Run Text="  &#xE946;" FontSize="11"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="YUMRAM reads the protection you have (any antivirus), scans for viruses with its own engine, and looks where malware likes to hide. Nothing changes until you press a button. The VPN has its own page; program and driver updates are on the Updates page.&#10;&#10;Fix this   a real gap&#10;Worth a look   safer if you change it&#10;Good&#10;Info   your call" ToolTipService.ShowDuration="60000"><Run Text="Antivirus, threats, privacy and browsers - problems first."/><Run Text="  &#xE946;" FontSize="11"/></TextBlock>
       </StackPanel>
     </DockPanel>
 
@@ -73,14 +73,13 @@
         </StackPanel>
         <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
           <WrapPanel HorizontalAlignment="Right" MaxWidth="440">
-            <Button x:Name="ClamInstall" Content="Install ClamAV" Margin="6,0,0,6" ToolTip="Optional second scanner. Downloads the official Windows build from Cisco's GitHub (about 225 MB, about 130 MB unpacked), checks its SHA-256, then the virus list (about 110 MB). No administrator needed." Visibility="Collapsed"/>
-            <Button x:Name="ClamQuick" Content="Quick scan" Style="{StaticResource PrimaryButton}" MinWidth="120" Margin="6,0,0,6" ToolTip="Downloads, Desktop, Temp, Startup folders and every program that starts with Windows."/>
+            <Button x:Name="ClamQuick" Content="Quick scan" Style="{StaticResource PrimaryButton}" MinWidth="120" Margin="6,0,0,6" ToolTip="Downloads, Desktop, Temp, Startup folders and every program that starts with Windows - with YUMRAM's own scanner: known-malware fingerprints, malware rules and checks for disguised programs."/>
             <Button x:Name="ClamFull" Content="Full scan" Margin="6,0,0,6" ToolTip="Every file on every fixed drive. Can take an hour or more; the PC stays usable."/>
             <Button x:Name="ClamFolder" Content="Scan a folder…" Margin="6,0,0,6" ToolTip="Pick a folder or a USB drive to scan."/>
             <Button x:Name="ClamStop" Content="Stop" Style="{StaticResource GhostButton}" Margin="6,0,0,6" Visibility="Collapsed"/>
           </WrapPanel>
           <WrapPanel HorizontalAlignment="Right">
-            <Button x:Name="ClamUpdate" Content="Update virus list" Style="{StaticResource GhostButton}" Margin="6,0,0,0" ToolTip="Gets today's rules (a few MB a day)."/>
+            <Button x:Name="ClamUpdate" Content="Update threat database" Style="{StaticResource GhostButton}" Margin="6,0,0,0" ToolTip="Gets today's YUMRAM threat database: malware rules and known-malware fingerprints, built every day and tested against thousands of clean Windows files (a few MB)."/>
             <Button x:Name="ScanSettings" Content="&#xE713;  Scanner settings" Style="{StaticResource GhostButton}" Margin="6,0,0,0" ToolTip="Automatic checks (downloads, USB drives, weekly scan), the right-click menu and which engine scans."/>
           </WrapPanel>
         </StackPanel>
@@ -92,13 +91,11 @@
       <StackPanel>
         <TextBlock Text="Scanner settings" Style="{StaticResource SectionTitle}"/>
         <WrapPanel x:Name="ClamOptions">
-          <CheckBox x:Name="ClamOwnEngine" Content="Scan with YUMRAM's own engine (beta)" Margin="0,0,18,6" ToolTip="Quick, Full and folder scans use YUMRAM's own scanner instead of ClamAV: known-malware fingerprints, thousands of malware rules (with Windows program checks) and files inside zip archives. Starts in a second, uses little RAM. ClamAV stays available until YUMRAM's engine catches more in tests."/>
-          <CheckBox x:Name="ClamWatch" Content="Check new downloads automatically" Margin="0,0,18,6" ToolTip="Every new file in your Downloads folder is scanned by ClamAV a few seconds after it finishes downloading. Each check uses about 1 GB of RAM for half a minute, then gives it back."/>
-          <CheckBox x:Name="ClamAuto" Content="Update the virus list every day" Margin="0,0,18,6" ToolTip="Gets ClamAV's newest virus list once a day in the background (a few MB)."/>
-          <CheckBox x:Name="ClamUsb" Content="Check USB drives when plugged in" Margin="0,0,18,6" ToolTip="When you plug in a USB stick or memory card, ClamAV checks the files on it that can run: programs, scripts, shortcuts, autorun, Office files with macros and archives (up to 3,000 files). About 1 GB of RAM for a minute."/>
-          <CheckBox x:Name="ClamYumDb" Content="Use YUMRAM's extra threat rules" Margin="0,0,18,6" ToolTip="Malware rules from open rule sets plus YUMRAM's own, rebuilt daily and tested against thousands of clean Windows programs before they ship. Downloaded with the virus list (SHA-256 checked)."/>
+          <CheckBox x:Name="ClamWatch" Content="Check new downloads automatically" Margin="0,0,18,6" ToolTip="Every new file in your Downloads folder is scanned by YUMRAM a few seconds after it finishes downloading. Only files that arrive while YUMRAM runs; nothing is uploaded."/>
+          <CheckBox x:Name="ClamAuto" Content="Update the threat database every day" Margin="0,0,18,6" ToolTip="Gets YUMRAM's newest threat database once a day in the background (a few MB)."/>
+          <CheckBox x:Name="ClamUsb" Content="Check USB drives when plugged in" Margin="0,0,18,6" ToolTip="When you plug in a USB stick or memory card, YUMRAM checks the files on it that can run: programs, scripts, shortcuts and Office files with macros."/>
           <CheckBox x:Name="ClamMenu" Content="Add &quot;Scan with YUMRAM&quot; to the right-click menu" Margin="0,0,18,6" ToolTip="Right-click any file, folder or USB drive (Windows 11: Show more options) and choose Scan with YUMRAM - it is checked straight away. For your account only; no administrator needed. Untick to remove it."/>
-          <CheckBox x:Name="ClamWeekly" Content="Quick scan once a week" Margin="0,0,18,6" ToolTip="When the last Quick or Full scan is a week old, ClamAV runs a quick scan in the background - only on mains power, never during a game. You get a note with the result."/>
+          <CheckBox x:Name="ClamWeekly" Content="Quick scan once a week" Margin="0,0,18,6" ToolTip="When the last scan is a week old, YUMRAM runs a quick scan in the background - only on mains power, never while you play."/>
         </WrapPanel>
       </StackPanel>
     </Border>

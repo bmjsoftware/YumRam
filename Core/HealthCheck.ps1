@@ -3,7 +3,7 @@
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 # 5.21.0: one-click PC health check (what CCleaner "Health Check", Microsoft PC Manager "Health check" and Advanced
 # SystemCare's one-click scan do), built from YUMRAM's own checks: protection gaps, threat check, program / driver /
-# firmware updates, junk, free space, startup apps, Windows bloat, broken uninstall entries, ClamAV, open Wi-Fi,
+# firmware updates, junk, free space, startup apps, Windows bloat, broken uninstall entries, virus scans, open Wi-Fi,
 # a restart waiting for updates and long uptime. Read-only: every line opens the page that fixes it.
 # Deliberately NOT included: "registry cleaning" - it gives no measurable speed-up and is a known cause of breakage.
 
@@ -92,15 +92,14 @@ function Get-YumHealthReport {
         if($f.Count){ New-YumHealthItem 'Security' ('{0} suspicious startup item{1}' -f $f.Count,$(if($f.Count -eq 1){''}else{'s'})) $(if(@($f | Where-Object { $_.Severity -eq 'High' }).Count){'Bad'}else{'Warning'}) (($f | Select-Object -First 3 | ForEach-Object { $_.What }) -join ', ') 'Something starts from a place malware likes. Look at it on the Security page and scan it with ClamAV.' 'Security' -Count $f.Count }
         else{ New-YumHealthItem 'Security' 'Nothing suspicious starts with Windows' 'Good' 'Startup entries, tasks, services, the hosts file and browser policies look normal.' '' 'Security' }
     }
-    & $add 'ClamAV' {
-        $cl=Find-YumClamAv
-        if($null -eq $cl){ New-YumHealthItem 'Security' 'No virus scan with ClamAV yet' 'Info' 'ClamAV (open source) is not installed.' 'Install it on the Security page for a second opinion next to your antivirus.' 'Security' 'Optional' }
-        else{
-            $db=Get-YumClamAvDatabaseInfo; $cs=Get-YumClamAvState; $last=$null; try{ if($cs -and $cs.PSObject.Properties['LastScan'] -and $cs.LastScan){ $last=[datetime]$cs.LastScan } }catch{}
-            if(-not $db.Ready -or $db.AgeDays -gt 7){ New-YumHealthItem 'Security' 'ClamAV''s virus list is old' 'Warning' $(if($db.Ready){'Virus list {0}.' -f $db.Text}else{'No virus list yet.'}) 'Update the virus list on the Security page (or turn on the daily update).' 'Security' }
-            elseif($null -eq $last -or ((Get-Date)-$last).TotalDays -gt 14){ New-YumHealthItem 'Security' 'No ClamAV scan for a while' 'Warning' $(if($last){'Last scan {0:d}.' -f $last}else{'Never scanned.'}) 'Run a Quick scan on the Security page (a few minutes).' 'Security' }
-            else{ New-YumHealthItem 'Security' 'ClamAV scanned recently' 'Good' ('Last scan {0:d}: {1} found.' -f $last,$(if([int]$cs.LastScanFound){[int]$cs.LastScanFound}else{'nothing'})) '' 'Security' }
-        }
+    # 5.27.8 (user: "it should just be our antivirus"): YUMRAM's own scanner and its threat database, no ClamAV.
+    & $add 'Virus scan' {
+        $ys=Get-YumOwnScanState; $last=$ys.LastScan
+        $ti=$null; try{ $ti=Get-YumThreatDbInfo }catch{}
+        $age=$null; try{ if($ti -and $ti.Built){ $age=((Get-Date)-[datetime]$ti.Built).TotalDays } }catch{}
+        if($null -eq $ti -or ($null -ne $age -and $age -gt 7)){ New-YumHealthItem 'Security' 'YUMRAM''s threat database is old' 'Warning' $(if($ti){'Threat database {0}.' -f $ti.Version}else{'Not downloaded yet.'}) 'Press Update threat database on the Security page (or keep the daily update on).' 'Security' }
+        elseif($null -eq $last -or ((Get-Date)-$last).TotalDays -gt 14){ New-YumHealthItem 'Security' 'No virus scan for a while' 'Warning' $(if($last){'Last scan {0:d}.' -f $last}else{'Never scanned.'}) 'Run a Quick scan on the Security page (a few minutes).' 'Security' }
+        else{ New-YumHealthItem 'Security' 'Virus scan done recently' 'Good' ('Last scan {0:d}: {1} found.' -f $last,$(if($ys.Found){$ys.Found}else{'nothing'})) '' 'Security' }
     }
     if(-not $Offline){
         & $add 'Program updates' {
