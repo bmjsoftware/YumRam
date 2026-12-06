@@ -11,7 +11,7 @@ function Start-YumSecurityJob {
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
         param([string]$Root,$Y,[string]$WorkText,$Arg)
-        foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Vpn.ps1','Core\ClamAv.ps1','Core\Dns.ps1'){ . (Join-Path $Root $m) }
+        foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Defender.ps1','Core\Vpn.ps1','Core\ClamAv.ps1','Core\Dns.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Y
         & ([scriptblock]::Create($WorkText)) $Arg
     }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Argument)
@@ -51,7 +51,7 @@ function Get-YumSecuritySection {
 function Update-YumSecurityList {
     param([hashtable]$State)
     $ui=$State.Ui
-    $rows=@(@($State.Checks)+@($State.Net)+@($State.Exposure)+@($State.Threats)+@($State.Ext)+@($State.ClamFound)+@($State.Quarantine)+@($State.Privacy)+@($State.Dns) | Where-Object { $null -ne $_ })
+    $rows=@(@($State.Checks)+@($State['Guard'])+@($State.Net)+@($State.Exposure)+@($State.Threats)+@($State.Ext)+@($State.ClamFound)+@($State.Quarantine)+@($State.Privacy)+@($State.Dns) | Where-Object { $null -ne $_ })
     # Problems first, then the rest in their order.
     $rank=@{Bad=0;Warning=1;Info=2;Good=3}
     $rows=@($rows | Sort-Object @{Expression={ $rank[[string]$_.State] }},@{Expression={ [array]::IndexOf($rows,$_) }})
@@ -124,6 +124,7 @@ function Start-YumSecurityLoad {
     $ui=$State.Ui
     $State.Checks=@(); $State.Threats=@(); $State.ThreatDone=$null; $State.Message=''
     try{ $State.Quarantine=@(ConvertTo-YumQuarantineRows) }catch{ $State.Quarantine=@() }
+    try{ $State.Guard=@(ConvertTo-YumGuardRows) }catch{ $State.Guard=@() }
     $ui.Details.Text='Checking your protection and looking where malware hides…'
     Update-YumSecurityList -State $State
     Update-YumClamPanel -State $State
@@ -167,7 +168,7 @@ function Update-YumSecurityExplanation {
     $ui.Act.Content=[string]$r.ActionText
     $ui.Act.Tag=$State
     # Second button: delete for good (quarantine and ClamAV finds).
-    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; 'quarantine'{'Show the file'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
+    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; 'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Show the file'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
     $ui.Act2.Visibility=$(if($second){'Visible'}else{'Collapsed'}); $ui.Act2.Content=$second; $ui.Act2.Tag=$State
     $show=($r.Action -eq 'links') -or ($r.Name -in 'Antivirus','VPN') -or ($r.Area -eq 'Threat check')
     $ui.Links.ItemsSource=$(if($show){ @($script:YumSecurityLinks.GetEnumerator() | ForEach-Object { [pscustomobject]@{Name=('Open {0} website ›' -f $_.Key);Url=$_.Value} }) }else{ $null })
@@ -177,7 +178,7 @@ function Invoke-YumSecurityAction {
     param([hashtable]$State,[switch]$Second)
     $ui=$State.Ui; $r=$ui.Items.SelectedItem; if($null -eq $r){return}
     $a=[string]$r.Action
-    if($Second){ $a=switch($a){ 'restore'{'delete'}; 'quarantine'{'openloc'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
+    if($Second){ $a=switch($a){ 'restore'{'delete'}; 'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'openloc'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
     try{
         if($a -like 'open:*'){ Start-Process $a.Substring(5); return }
         switch($a){
@@ -192,6 +193,49 @@ function Invoke-YumSecurityAction {
                 $p=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','Set-MpPreference -PUAProtection Enabled' -Verb RunAs -PassThru -ErrorAction Stop
                 $p.WaitForExit(20000) | Out-Null
                 $ui.Details.Text='Blocking of adware and bundleware turned on.'; Start-YumSecurityLoad -State $State
+            }
+            'defboost' {
+                # 5.27.5: Defender boost - only what is not on yet; Undo keeps what you had.
+                $status=Get-YumDefenderBoostStatus
+                if($null -eq $status){ $ui.Details.Text='Microsoft Defender settings could not be read.'; return }
+                $plan=New-YumDefenderBoostPlan -Status $status
+                if(-not @($plan.Set).Count){ $ui.Details.Text='Every Defender boost protection is already on.'; return }
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Turn on these Microsoft Defender protections?`n`n{0}`n`nThey almost never block normal programs or games. If one ever does, Windows Security shows what it blocked, and Undo here puts back exactly what you have now. Windows asks for administrator permission." -f (($plan.Names | ForEach-Object { '• '+$_ }) -join "`n")),'YUMRAM - Defender boost',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+                if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+                Start-YumDefenderJob -State $State -Entries @($plan.Set) -Undo @($plan.Undo)
+            }
+            'defundo' {
+                $u=Get-YumDefenderUndo; if($null -eq $u -or -not @($u.Entries).Count){ $ui.Details.Text='Nothing to undo.'; return }
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Put Defender back to how it was before the boost?`n`n{0}`n`nWindows asks for administrator permission." -f ((@($u.Entries) | ForEach-Object { '• '+[string]$_.Name }) -join "`n")),'YUMRAM - Defender boost',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+                if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+                Start-YumDefenderJob -State $State -Entries @($u.Entries) -IsUndo
+            }
+            'guardtoggle' {
+                $on=-not ($script:Yum.Config['GuardEnabled'] -ne $false)
+                $script:Yum.Config['GuardEnabled']=$on; [void](Save-YumConfig)
+                if($on){ $script:Yum.GuardKnown=@{} }   # start fresh: what is already running is not re-checked
+                $msg=$(if($on){'YUMRAM Guard is on - programs are checked as they start'}else{'YUMRAM Guard is off'})
+                $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
+                $State.Guard=@(ConvertTo-YumGuardRows); Update-YumSecurityList -State $State; Update-YumSecurityExplanation -State $State
+            }
+            'guardstop' {
+                $g=$r.Data; $f=[string]$g.Path
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Stop this program and move it to quarantine?`n`n{0}`n`nGuard flagged it because {1}. You can put it back from quarantine later." -f $f,$g.Why),'YUMRAM Guard',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Warning)
+                if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+                # Stop only the process that still runs this exact file (a reused process id is left alone).
+                foreach($p in @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -eq [int]$g.ProcessId -or $_.ProcessName -eq [IO.Path]::GetFileNameWithoutExtension($f) })){
+                    try{ if([string]$p.MainModule.FileName -eq $f){ $p.Kill(); [void]$p.WaitForExit(3000) } }catch{}
+                }
+                $res=Move-YumToQuarantine -Path $f -Threat ('YUMRAM Guard: '+$g.Why)
+                $ui.Details.Text=[string]$res.Message; $State.Message=[string]$res.Message
+                if($res.Success -or -not [IO.File]::Exists($f)){ Remove-YumGuardAlert -Id ([string]$g.Id); try{ Show-YumToast -Text 'Stopped and moved to quarantine' }catch{} }
+                $State.Guard=@(ConvertTo-YumGuardRows); $State.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $State
+            }
+            'guardallow' {
+                $g=$r.Data
+                Add-YumGuardAllowed -Sha256 ([string]$g.Sha256); Remove-YumGuardAlert -Id ([string]$g.Id)
+                $ui.Details.Text=('Guard will not ask about {0} again (unless the file changes).' -f $g.Name)
+                $State.Guard=@(ConvertTo-YumGuardRows); Update-YumSecurityList -State $State
             }
             'openapp' {
                 $d=$r.Data; $exe=[string]$d.Exe
@@ -264,7 +308,7 @@ function Invoke-YumSecurityAction {
                 if($res.Success){ $State.ClamFound=@($State.ClamFound | Where-Object { [string]$_.Data.Path -ne [string]$r.Data.Path }); $State.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $State; try{ Show-YumToast -Text 'Moved to quarantine' }catch{} }
             }
             'restore' {
-                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Put this file back?`n`n{0}`n`nClamAV said: {1}. Only do this if you are sure it is a false alarm." -f $r.Data.Original,$r.Data.Threat),'YUMRAM - Quarantine',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Warning)
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Put this file back?`n`n{0}`n`nWhy it was quarantined: {1}. Only do this if you are sure it is a false alarm." -f $r.Data.Original,$r.Data.Threat),'YUMRAM - Quarantine',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Warning)
                 if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
                 $res=Restore-YumFromQuarantine -Id ([string]$r.Data.Id); $ui.Details.Text=[string]$res.Message; $State.Message=[string]$res.Message
                 $State.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $State
@@ -400,6 +444,63 @@ function Invoke-YumOpenWifiWatch {
     }catch{}
 }
 
+# ------------------------------------------------------------------ 5.27.5: YUMRAM Guard
+function ConvertTo-YumGuardRows {
+    $rows=@()
+    $on=($script:Yum.Config['GuardEnabled'] -ne $false)
+    $n=0; try{ $n=[int]$script:Yum['GuardChecked'] }catch{}
+    $adv='Guard flags a program within about 3 seconds when it is not signed by its maker and runs from a place malware drops itself (Downloads, Temp, the Public folder, the Recycle Bin), pretends to be a document (invoice.pdf.exe), or matches a known malware sample. Signed programs and anything in Program Files are skipped, and it stays quiet while you play.'+"`n`n"+'Honest note: it cannot stop a program before it starts - only antivirus makers get the Windows driver for that - so keep Microsoft Defender (or your antivirus) on. Guard is the second pair of eyes; nothing is stopped or moved without your click, and nothing leaves this PC.'
+    $rows+=New-YumSecurityRow 'Protection' 'YUMRAM Guard' $(if($on){'Good'}else{'Info'}) $(if($on){'On: programs are checked as they start ({0:N0} checked since YUMRAM started).' -f $n}else{'Off: programs are not checked as they start.'}) $adv 'guardtoggle' $(if($on){'Turn Guard off'}else{'Turn Guard on'})
+    foreach($a in @(Get-YumGuardAlerts)){
+        $running=$false; try{ $pp=[Diagnostics.Process]::GetProcessById([int]$a.ProcessId); $running=-not $pp.HasExited; $pp.Dispose() }catch{}
+        $text=('Started {0:t}: {1}{2}. {3}' -f [datetime]$a.Time,$a.Why,$(if($a.Source){' - downloaded from '+$a.Source}else{''}),$(if($running){'Still running.'}else{'Not running now.'}))
+        $advice=('File: {0}' -f $a.Path)+"`n`n"+'If you did not start it, or you do not know it: stop it and move it to quarantine (you can put it back). If it is yours, press "It''s mine" and Guard will not ask about this exact file again.'
+        $rows+=New-YumSecurityRow 'Threat check' ('Guard: {0}' -f $a.Name) $(if($a.Severity -eq 'High'){'Bad'}else{'Warning'}) $text $advice 'guardstop' $(if($running){'Stop it and quarantine'}else{'Quarantine the file'}) $a
+    }
+    return $rows
+}
+
+function Invoke-YumGuardNotify {
+    # Window timer: one notice per new Guard alert (the controller worker finds them).
+    try{
+        foreach($a in @(Get-YumGuardAlerts | Where-Object { -not $_.Shown })){
+            $a.Shown=$true
+            $msg=('{0} just started: {1}. Open Security to stop it or say it is yours.' -f $a.Name,$a.Why)
+            try{ Show-YumTrayNotice -Title 'YUMRAM Guard' -Text $msg }catch{}
+            try{ Show-YumToast -Text ('Guard: {0} looks suspicious - see Security' -f $a.Name) -Kind Warn -Seconds 6 }catch{}
+            try{ $st=$script:YumSecurityState; if($null -ne $st -and $null -ne $st['Ui']){ $st.Guard=@(ConvertTo-YumGuardRows); Update-YumSecurityList -State $st } }catch{}
+        }
+    }catch{}
+}
+
+function Start-YumDefenderJob {
+    # Runs a Defender change as administrator, then reads the settings back to see what really changed.
+    param([hashtable]$State,[object[]]$Entries,[object[]]$Undo,[switch]$IsUndo,[string[]]$Names)
+    $ui=$State.Ui
+    try{ $job=Start-YumDefenderChange -Entries $Entries }catch{ $ui.Details.Text='Not changed: Windows'' administrator permission was not given.'; return }
+    $ui.Details.Text='Waiting for Windows'' permission…'
+    $State.DefJob=@{Job=$job;Undo=@($Undo);IsUndo=[bool]$IsUndo;Want=@($Entries)}
+    $tm=New-Object System.Windows.Threading.DispatcherTimer; $tm.Interval=[TimeSpan]::FromMilliseconds(500); $tm.Tag=$State
+    $tm.Add_Tick({param($s,$e) $st=$s.Tag; $j=$st.DefJob; if(-not $j.Job.Proc.HasExited){ return }; $s.Stop()
+        $res=$null; try{ $res=Get-Content -LiteralPath $j.Job.ResultFile -Raw | ConvertFrom-Json; Remove-Item -LiteralPath $j.Job.ResultFile -Force -ErrorAction SilentlyContinue }catch{}
+        $status=Get-YumDefenderBoostStatus
+        if($null -eq $res){ $msg='Not changed: Windows'' administrator permission was not given.' }
+        elseif($j.IsUndo){
+            Clear-YumDefenderUndo; $msg='Defender is back to the settings you had before the boost.'
+        } else {
+            # Keep what you had (for Undo) only for settings that really changed.
+            $changed=@($j.Undo | Where-Object { $k=[string]$_.Key; $it=@($status.Items | Where-Object { $_.Key -eq $k }) | Select-Object -First 1; $it -and $it.On })
+            if($changed.Count){ Save-YumDefenderUndo -Entries $changed }
+            $kept=@($j.Want).Count-$changed.Count
+            $msg=if($kept -le 0){ 'Defender boost is on: {0} of {1} extra protections on.' -f $status.On,$status.Total }else{ 'Defender boost: {0} turned on; Windows kept {1} as they were (Tamper Protection or a policy manages them).' -f $changed.Count,$kept }
+        }
+        try{ Write-YumLog ('Defender: {0}' -f $msg) }catch{}
+        $st.Ui.Details.Text=$msg; $st.Message=$msg; try{ Show-YumToast -Text $msg }catch{}
+        Start-YumSecurityLoad -State $st
+    })
+    $tm.Start()
+}
+
 # ------------------------------------------------------------------ ClamAV operations (one at a time)
 function Start-YumClamOperation {
     # Runs $Work in a background runspace with $Shared (synchronized) for live progress; $Tick draws progress
@@ -485,8 +586,8 @@ function Show-YumSecurity {
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
         foreach($n in 'Items','Sections','ViewMode','Reload','AdminPill','AdminText','SumState','SumFix','SumThreat','SumClam','ClamStatus','ClamBar','ClamOptions','ClamWatch','ClamAuto','ClamUsb','ClamWeekly','ClamYumDb','ClamMenu','ClamInstall','ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Security page control missing: $n" } }
-        $state=@{Window=$window;Ui=$ui;Checks=@();Net=@();Ext=@();Conn=$null;Threats=@();ClamFound=@();Quarantine=@();Privacy=@();Exposure=@();Dns=@();DnsJob=$null;ThreatDone=$null;Jobs=0;Busy=$false;ClamOp='';Progress=$null;Message=''}
-        $window.Tag=$state
+        $state=@{Window=$window;Ui=$ui;Checks=@();Net=@();Ext=@();Conn=$null;Threats=@();ClamFound=@();Quarantine=@();Privacy=@();Exposure=@();Dns=@();DnsJob=$null;Guard=@();DefJob=$null;ThreatDone=$null;Jobs=0;Busy=$false;ClamOp='';Progress=$null;Message=''}
+        $window.Tag=$state; $script:YumSecurityState=$state   # 5.27.5: Guard alerts refresh an open page
         $ui.ViewMode.Content=$(if((Get-YumViewMode) -eq 'Simple'){'Detailed view'}else{'Simple view'}); $ui.ViewMode.Add_Click({param($s,$e) try{ Switch-YumViewMode }catch{} })
         $ui.Sections.Tag=$state; $ui.Sections.Add_SelectionChanged({param($s,$e) try{ if($e.OriginalSource -eq $s){ Update-YumSecurityList -State $s.Tag; if($s.Tag.Ui.Items.Items.Count -and $null -eq $s.Tag.Ui.Items.SelectedItem){ $s.Tag.Ui.Items.SelectedIndex=0 } } }catch{} })   # 5.25.0 sections
         foreach($c in 'Items','Reload','Act','Act2','Close','ClamInstall','ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop'){ $ui[$c].Tag=$state }

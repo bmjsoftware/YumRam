@@ -98,6 +98,14 @@ function New-YumRamRuntime {
         GameSessionLast = $null
         GamePriorityBlocked = [hashtable]::Synchronized(@{})   # games whose anti-cheat refuses a priority change
         DeviceKind = ''
+        # 5.27.5: YUMRAM Guard (Core\Guard.ps1) - written by the controller worker, read by the window.
+        GuardKnown = @{}
+        GuardCache = [hashtable]::Synchronized(@{})
+        GuardAlerts = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+        GuardChecked = 0
+        GuardHashSet = $null
+        GuardHashStamp = ''
+        LastGuardTick = [datetime]::MinValue
         CleanCount = 0
         TotalWorkingSetReduced = [int64]0
         TotalAvailableImprovement = [double]0

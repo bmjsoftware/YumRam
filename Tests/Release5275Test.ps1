@@ -87,4 +87,67 @@ Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\MainWindow.xam
 # Timer keys read as [datetime] must exist from the start ([datetime]$null throws: the feature silently never ran).
 $rt=New-YumRamRuntime
 foreach($k in 'LastClamBg','LastWifiWatch','LastHealthReminderTick','LastHealthLink','NavBadgeRefresh','LastDiskAutoCheck'){ Assert-That ($rt.Contains($k) -and $rt[$k] -is [datetime]) "Runtime starts with $k." }
+
+# 5. Defender boost: what is off is turned on, Undo puts back exactly the old values (fake settings, nothing applied).
+$pref=[pscustomobject]@{PUAProtection=0;EnableNetworkProtection=2;AttackSurfaceReductionRules_Ids=@('56a863a9-875e-4185-98a7-b882c64b5ce5','be9ba2d9-53ea-4cdc-84e5-9b1eeee46550');AttackSurfaceReductionRules_Actions=@(1,2)}
+$bs=Get-YumDefenderBoostStatus -Pref $pref
+Assert-That ($bs.Total -eq 7 -and $bs.On -eq 1) ("Boost status reads PUA, network protection and 5 rules: {0}/{1}" -f $bs.On,$bs.Total)
+$plan=New-YumDefenderBoostPlan -Status $bs
+Assert-That (@($plan.Set).Count -eq 6 -and -not @($plan.Set | Where-Object { $_.Key -eq 'asr-drivers' }).Count) 'Only protections that are off are changed.'
+$set=New-YumDefenderScript -Entries $plan.Set
+Assert-That ($set -match 'PUAProtection Enabled' -and $set -match "Add-MpPreference -AttackSurfaceReductionRules_Ids '9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2' -AttackSurfaceReductionRules_Actions Enabled") 'Boost script turns on PUA and blocks the LSASS rule.'
+$un=New-YumDefenderScript -Entries $plan.Undo
+Assert-That ($un -match 'PUAProtection Disabled' -and $un -match 'EnableNetworkProtection AuditMode' -and $un -match "Remove-MpPreference -AttackSurfaceReductionRules_Ids 'e6db77e5" -and $un -match "'be9ba2d9-53ea-4cdc-84e5-9b1eeee46550' -AttackSurfaceReductionRules_Actions AuditMode") 'Undo restores off / audit values and removes rules that were never set.'
+$e=$null; [void][System.Management.Automation.Language.Parser]::ParseInput($set,[ref]$null,[ref]$e); Assert-That (@($e).Count -eq 0) 'The boost script is valid PowerShell.'
+Assert-That (@(ConvertTo-YumDefenderLines -Entries @([pscustomobject]@{Key='asr-x';Value=1;Guid="x'; Remove-Item C:\ -Recurse #"})).Count -eq 0) 'Only real GUIDs reach the administrator script.'
+$tmp2=Join-Path $env:TEMP ('yum-5275b-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $tmp2 -Force | Out-Null
+try{
+    $script:Yum.ConfigDirectory=$tmp2; $script:Yum.ConfigFile=Join-Path $tmp2 'config.json'
+    Save-YumDefenderUndo -Entries @([pscustomobject]@{Key='pua';Value=0;Guid='';Name='PUA'})
+    Save-YumDefenderUndo -Entries @([pscustomobject]@{Key='pua';Value=1;Guid='';Name='PUA'},[pscustomobject]@{Key='netprot';Value=2;Guid='';Name='Web'})
+    $u=Get-YumDefenderUndo
+    Assert-That (@($u.Entries).Count -eq 2 -and [int](@($u.Entries | Where-Object { $_.Key -eq 'pua' })[0].Value) -eq 0) 'A second boost keeps the values from before the first one.'
+    $row=New-YumDefenderBoostRow -Status $bs
+    Assert-That ($row.Action -eq 'defboost' -and $row.Text -match '1 of 7') 'Security shows the boost line with its button.'
+    Clear-YumDefenderUndo; Assert-That ($null -eq (Get-YumDefenderUndo)) 'Undo record is cleared after Undo.'
+
+    # 6. YUMRAM Guard.
+    Assert-That ((Get-YumGuardRisk 'C:\Users\x\Downloads\tool.exe') -match 'Downloads') 'Programs from Downloads are checked.'
+    Assert-That ((Get-YumGuardRisk 'C:\Users\x\AppData\Local\Temp\is-AB12.tmp\setup.tmp') -eq '') 'Installer .tmp helpers are not flagged.'
+    Assert-That ((Get-YumGuardRisk 'C:\Program Files\App\app.exe') -eq '' -and (Get-YumGuardRisk 'C:\ProgramData\Vendor\app.exe') -eq '') 'Program Files and ProgramData subfolders are skipped.'
+    Assert-That ((Get-YumGuardRisk 'C:\ProgramData\svch0st.exe') -match 'ProgramData' -and (Get-YumGuardRisk 'C:\Users\x\Desktop\invoice.pdf.exe') -match 'double extension') 'Loose ProgramData programs and double extensions are flagged anywhere.'
+    $dl=Join-Path $tmp2 'Downloads'; New-Item -ItemType Directory -Path $dl -Force | Out-Null
+    $exe=Join-Path $dl 'yumguardprobe.exe'
+    Add-Type -TypeDefinition 'public static class P { public static void Main(){ System.Threading.Thread.Sleep(8000); } }' -OutputAssembly $exe -OutputType ConsoleApplication
+    $v=Test-YumGuardFile -Path $exe
+    Assert-That ($null -ne $v -and $v.Severity -eq 'Medium' -and $v.Why -match 'not signed' -and $v.Sha256.Length -eq 64) 'An unsigned program in Downloads is flagged.'
+    $signed=Join-Path $dl 'signed.exe'; Copy-Item (Join-Path $env:windir 'System32\whoami.exe') $signed
+    Assert-That ($null -eq (Test-YumGuardFile -Path $signed)) 'A signed program in Downloads is not flagged.'
+    New-Item -ItemType Directory -Path (Join-Path $tmp2 'clamav\database') -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $tmp2 'clamav\database\yumram_malwarebazaar.hsb'),('{0}:*:YUMRAM.Test:73' -f $v.Sha256)+"`n")
+    $script:Yum.GuardCache.Clear(); $v2=Test-YumGuardFile -Path $exe
+    Assert-That ($v2.Severity -eq 'High' -and $v2.Why -match 'MalwareBazaar') 'A file in YUMRAM''s malware hash list is High.'
+    Remove-Item (Join-Path $tmp2 'clamav') -Recurse -Force; $script:Yum.GuardHashSet=$null; $script:Yum.GuardCache.Clear()
+    # A real start: seed, start the probe, next tick raises one alert.
+    $script:Yum.Config.GuardEnabled=$true; $script:Yum.GameSession=$null; $script:Yum.GameWasRunning=$false
+    $script:Yum.GuardKnown=@{}; $script:Yum.GuardAlerts.Clear(); $script:Yum.LastGuardTick=[datetime]::MinValue; Invoke-YumGuardTick
+    $pr=Start-Process -FilePath $exe -WindowStyle Hidden -PassThru; Start-Sleep -Milliseconds 700
+    $script:Yum.LastGuardTick=[datetime]::MinValue; Invoke-YumGuardTick
+    $al=@(Get-YumGuardAlerts | Where-Object { $_.Name -eq 'yumguardprobe.exe' })
+    Assert-That ($al.Count -eq 1 -and [int]$al[0].ProcessId -eq $pr.Id) 'Guard notices the program within one tick.'
+    $gr=@(ConvertTo-YumGuardRows)
+    Assert-That ($gr[0].Name -eq 'YUMRAM Guard' -and @($gr | Where-Object { $_.Action -eq 'guardstop' -and $_.Text -match 'Still running' }).Count -eq 1) 'Security lists Guard and the alert with Stop and quarantine.'
+    $script:Yum.GameWasRunning=$true; $script:Yum.LastGuardTick=[datetime]::MinValue; $k0=$script:Yum.GuardKnown.Count; $script:Yum.GuardKnown=@{1=$true}
+    Invoke-YumGuardTick; Assert-That ($script:Yum.GuardKnown.Count -eq 1) 'Guard waits while a game runs.'
+    $script:Yum.GameWasRunning=$false
+    Add-YumGuardAllowed -Sha256 $v.Sha256; Remove-YumGuardAlert -Id $al[0].Id
+    Assert-That ($null -eq (Test-YumGuardFile -Path $exe) -and -not @(Get-YumGuardAlerts).Count) '"It''s mine" stops Guard asking about that file.'
+    try{ $pr.Kill(); [void]$pr.WaitForExit(3000) }catch{}
+} finally { Remove-Item -LiteralPath $tmp2 -Recurse -Force -ErrorAction SilentlyContinue }
+$sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
+foreach($a in "'defboost'","'defundo'","'guardstop'","'guardallow'","'guardtoggle'"){ Assert-That ($sp -match $a) "Security page handles $a." }
+Assert-That ($sp -match "'Core\\Defender\.ps1'") 'Security background jobs load Core\Defender.ps1.'
+Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Controller.ps1')) -match 'Invoke-YumGuardTick' -and (Get-YumControllerWorkerModules) -contains 'Core\Guard.ps1') 'The controller worker runs Guard.'
+Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')) -match 'Invoke-YumGuardNotify') 'The window timer shows Guard notices.'
+foreach($k in 'GuardKnown','GuardCache','GuardAlerts','GuardChecked','LastGuardTick'){ Assert-That ($rt.Contains($k)) "Runtime starts with $k." }
 'Release5275Test passed.'

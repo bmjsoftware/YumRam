@@ -71,7 +71,9 @@ function Get-YumAntivirusProducts {
 function Get-YumSecurityChecks {
     # The status rows. Read-only, ~1-3 s (runs in the background). Works without administrator; a few details need it.
     $rows=New-Object System.Collections.Generic.List[object]
-    $admin=$false; try{ $admin=Test-YumIsElevated }catch{}
+    # 5.27.5: inline check - the Security page's background runspace does not load Core\Native.ps1, so
+    # Test-YumIsElevated was missing there and the exclusions line never showed, even as administrator.
+    $admin=$false; try{ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }catch{}
     # --- Antivirus (any brand)
     $av=@(Get-YumAntivirusProducts)
     $on=@($av | Where-Object On)
@@ -98,6 +100,8 @@ function Get-YumSecurityChecks {
             [void]$rows.Add((New-YumSecurityRow 'Protection' 'Block adware and bundleware (PUA)' $(if($pua -eq 1){'Good'}else{'Warning'}) $(if($pua -eq 1){'On: unwanted apps (adware, toolbars, bundled junk) are blocked.'}elseif($pua -eq 2){'Audit only: unwanted apps are noted but not blocked.'}else{'Off: adware and bundled junk are not blocked.'}) 'Blocks the junk that installers sneak in - the same kind IObit and others warn about.' $(if($pua -ne 1){'pua'}else{''}) $(if($pua -ne 1){'Turn on (administrator)'}else{''})))
             $cfa=[int]$pref.EnableControlledFolderAccess
             [void]$rows.Add((New-YumSecurityRow 'Protection' 'Ransomware protection' $(if($cfa -eq 1){'Good'}else{'Info'}) $(if($cfa -eq 1){'Controlled folder access is on: unknown apps cannot change your documents and pictures.'}else{'Controlled folder access is off (the Windows default).'}) 'Your call: it stops ransomware from encrypting your folders, but you may need to allow some apps (games saving to Documents) once.' 'open:windowsdefender://ransomwareprotection' 'Open the setting'))
+            # 5.27.5: Defender boost (Core\Defender.ps1).
+            try{ if(Get-Command Get-YumDefenderBoostStatus -ErrorAction SilentlyContinue){ $boost=New-YumDefenderBoostRow -Status (Get-YumDefenderBoostStatus -Pref $pref); if($boost){ [void]$rows.Add($boost) } } }catch{}
             if($admin -and @($pref.ExclusionPath).Count){
                 $wide=@($pref.ExclusionPath | Where-Object { $_ -match '^[A-Za-z]:\\?$' -or $_ -match '(?i)\\(Temp|Downloads|AppData)\\?$' })
                 [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus exclusions' $(if($wide.Count){'Bad'}else{'Info'}) ('{0} folder(s) are skipped by the scanner{1}' -f @($pref.ExclusionPath).Count,$(if($wide.Count){': '+($wide -join ', ')+' - malware adds exclusions like these to hide.'}else{'.'})) 'Check that you added every exclusion yourself.' 'open:windowsdefender://threatsettings' 'Open the setting'))

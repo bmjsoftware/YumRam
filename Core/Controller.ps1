@@ -52,6 +52,8 @@ $script:YumControllerWorkerScript = {
                 if($null -ne $snap){ Update-YumGameState -Snapshot $snap }
             }
             Invoke-YumBackgroundController
+            # 5.27.5: YUMRAM Guard checks programs as they start (every 3 s, quiet during games).
+            try{ Invoke-YumGuardTick }catch{ try{Write-YumLogException -Context 'Guard tick failed' -Exception $_.Exception}catch{} }
             # 5.3.2: refresh the "reachable Available RAM" estimate: once at start, every 30 s while
             # monitoring, and right after a manual reclaim. ~0.5 s CPU (identities are cached).
             $estimateAge=([datetime]::UtcNow-[datetime]$script:Yum.ReachableEstimateUtc).TotalSeconds
@@ -89,7 +91,7 @@ function Test-YumReclaimBusy {
 }
 
 function Get-YumControllerWorkerModules {
-    @('Core\Logging.ps1','Core\Config.ps1','Core\Intelligence.ps1','Core\Native.ps1','Core\MemoryReclaim.ps1','Core\Games.ps1','Core\Safety.ps1','Core\Bloatware.ps1','Core\Scanner.ps1','Core\Telemetry.ps1','Core\Cleanup.ps1')
+    @('Core\Logging.ps1','Core\Config.ps1','Core\Intelligence.ps1','Core\Native.ps1','Core\MemoryReclaim.ps1','Core\Games.ps1','Core\Safety.ps1','Core\Bloatware.ps1','Core\Scanner.ps1','Core\Telemetry.ps1','Core\Cleanup.ps1','Core\Guard.ps1')
 }
 
 function Start-YumControllerWorker {
