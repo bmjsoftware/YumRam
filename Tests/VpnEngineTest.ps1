@@ -52,4 +52,11 @@ Assert-That ($add -match 'YumTunnel\.sha256') 'YumTunnel.exe is rebuilt when YUM
 Assert-That ((New-YumWireGuardRemoveScript) -match 'YumTunnel\$' -and (New-YumWireGuardRemoveScript) -match 'uninstalltunnelservice') 'Remove handles both engines.'
 Assert-That ((Get-YumTunnelServiceName ([pscustomobject]@{Name='x';Engine='YUMRAM'})) -eq 'YumTunnel$x' -and (Get-YumTunnelServiceName ([pscustomobject]@{Name='x'})) -eq 'WireGuardTunnel$x') 'Service names per engine (older tunnels stay on the WireGuard app).'
 Assert-That ((Get-YumVpnEngine) -in 'YUMRAM','WireGuard') 'An engine is chosen.'
+# Games: YUMRAM never switches the VPN by itself while a game runs (a new IP drops online games).
+$oldGs=$script:Yum['GameSession']; try{
+    $script:Yum['GameSession']=@{Name='Phasmophobia'}
+    Assert-That (Test-YumVpnGameRunning) 'A running game is seen.'
+    Assert-That ($null -eq (Invoke-YumWireGuardAutoConnect)) 'No automatic VPN connect during a game.'
+} finally { $script:Yum['GameSession']=$oldGs }
+Assert-That ((Get-Content (Join-Path $repoRoot 'UI\SecurityPage.ps1') -Raw) -match 'Test-YumVpnGameRunning') 'Connect / Disconnect asks first while a game runs.'
 Write-Host ('VpnEngineTest passed ({0}).' -f $layout)

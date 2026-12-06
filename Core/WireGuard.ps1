@@ -210,6 +210,9 @@ function Wait-YumWireGuardTraffic {
 function Invoke-YumWireGuardAutoConnect {
     # Open Wi-Fi and no VPN up: connect the first YUMRAM tunnel (no prompt; nothing happens if Windows refuses).
     if($script:Yum.Config['VpnAutoConnectOpenWifi'] -eq $false){ return $null }
+    # 5.27.6: never while a game runs - a new IP mid-match drops online games (lobby kicks, desyncs). The open-Wi-Fi
+    # notice still shows; the user decides.
+    if(Test-YumVpnGameRunning){ return $null }
     $t=@(Get-YumWireGuardTunnels | Where-Object { $_.Installed }) | Select-Object -First 1
     if($null -eq $t -or $t.Running){ return $null }
     if(Set-YumWireGuardTunnelState -Name $t.Name -Connect $true){ return $t }

@@ -283,6 +283,8 @@ function Invoke-YumSecurityAction {
             }
             { $_ -in 'wgconnect','wgdisconnect' } {
                 $t=$r.Data; $c=($a -eq 'wgconnect')
+                # 5.27.6: connecting (or disconnecting) changes this PC's IP - an online game that is running drops.
+                if((Test-YumVpnGameRunning) -and [System.Windows.MessageBox]::Show($script:Yum.Window,('A game is running. {0} the VPN changes this PC''s internet address, and online games (Phasmophobia, Steam lobbies, matches) usually disconnect you.{1}{1}Do it anyway?' -f $(if($c){'Connecting'}else{'Disconnecting'}),"`n"),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Warning) -ne [System.Windows.MessageBoxResult]::Yes){ return }
                 $ui.Details.Text=$(if($c){'Connecting {0}…' -f $t.Label}else{'Disconnecting {0}…' -f $t.Label})
                 $ok=Set-YumWireGuardTunnelState -Name ([string]$t.Name) -Connect $c
                 if(-not $ok){ $msg='Windows did not allow it. Remove the tunnel and add it again so YUMRAM can set it up.' }
