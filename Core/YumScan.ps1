@@ -66,5 +66,26 @@ function Invoke-YumOwnScan {
         foreach($h in $found){ $lines+=('{0}: {1} ({2})' -f $h.Path,$h.Threat,$h.Layer) }
         [IO.File]::WriteAllLines($log,[string[]]$lines)
     }catch{}
-    return [pscustomobject]@{Success=$true;Files=[int]$Shared.Files;Found=$found;Message=$(if($Shared['Cancel']){'Stopped.'}else{''});Log=$log;Errors=$e.Errors;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1)}
+    return [pscustomobject]@{Success=$true;Files=[int]$Shared.Files;Found=$found;Message=$(if($Shared['Cancel']){'Stopped.'}else{''});Log=$log;Errors=$e.Errors;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1);Rules=$e.RuleCount;Hashes=$e.HashCount}
+}
+
+function Test-YumOwnScanEngine {
+    # Which scanner the Security page uses: YUMRAM's own when chosen, or when ClamAV is not installed. Cheap - no engine load.
+    if([string]$script:Yum.Config['ScanEngine'] -eq 'YUMRAM'){ return $true }
+    $c=$null; try{ $c=Find-YumClamAv }catch{}
+    return ($null -eq $c)
+}
+
+function Get-YumOwnScanState {
+    $cfg=$script:Yum.Config; $last=$null
+    try{ if($cfg['OwnScanLast']){ $last=[datetime]::Parse([string]$cfg['OwnScanLast'],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) } }catch{}
+    return [pscustomobject]@{LastScan=$last;Files=[int]$cfg['OwnScanFiles'];Found=[int]$cfg['OwnScanFound'];Rules=[int]$cfg['OwnScanRules'];Hashes=[int]$cfg['OwnScanHashes']}
+}
+
+function Save-YumOwnScanState {
+    param([int]$Files,[int]$Found,[int]$Rules,[int]$Hashes)
+    $cfg=$script:Yum.Config
+    $cfg['OwnScanLast']=(Get-Date).ToString('o'); $cfg['OwnScanFiles']=$Files; $cfg['OwnScanFound']=$Found
+    if($Rules){ $cfg['OwnScanRules']=$Rules; $cfg['OwnScanHashes']=$Hashes }
+    [void](Save-YumConfig)
 }

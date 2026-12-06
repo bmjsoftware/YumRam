@@ -47,6 +47,7 @@
           <ProgressBar x:Name="ClamBar" Margin="0,8,0,0" Maximum="100" Visibility="Collapsed"/>
           <!-- 5.19.2: ClamAV on its own - new downloads are checked, the virus list stays current -->
           <WrapPanel x:Name="ClamOptions" Margin="0,8,0,0" Visibility="Collapsed">
+            <CheckBox x:Name="ClamOwnEngine" Content="Scan with YUMRAM's own engine (beta)" Margin="0,0,18,0" ToolTip="Quick, Full and folder scans use YUMRAM's own scanner instead of ClamAV: known-malware fingerprints, thousands of malware rules (with Windows program checks) and files inside zip archives. Starts in a second, uses little RAM. ClamAV stays available until YUMRAM's engine catches more in tests."/>
             <CheckBox x:Name="ClamWatch" Content="Check new downloads automatically" Margin="0,0,18,0" ToolTip="Every new file in your Downloads folder is scanned by ClamAV a few seconds after it finishes downloading. Each check uses about 1 GB of RAM for half a minute, then gives it back."/>
             <CheckBox x:Name="ClamAuto" Content="Update the virus list every day" Margin="0,0,18,0" ToolTip="Gets ClamAV's newest virus list once a day in the background (a few MB)."/>
             <CheckBox x:Name="ClamUsb" Content="Check USB drives when plugged in" Margin="0,0,18,0" ToolTip="When you plug in a USB stick or memory card, ClamAV checks the files on it that can run: programs, scripts, shortcuts, autorun, Office files with macros and archives (up to 3,000 files). About 1 GB of RAM for a minute."/>
