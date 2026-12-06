@@ -19,6 +19,9 @@ param([Parameter(Mandatory=$true)][string]$ClamScan,[string]$OutDir='',[string]$
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 if(-not $OutDir){ $OutDir=Join-Path $root 'dist\threat-db' }
+# 5.27.6: the workflow passes the key as an environment variable - an empty "-AbuseChKey ''" argument made
+# powershell -File stop with MissingArgument when the secret is not set, so the database was never published.
+if(-not $AbuseChKey -and $env:ABUSECH_AUTH_KEY){ $AbuseChKey=$env:ABUSECH_AUTH_KEY }
 if(-not $CleanDir.Count){ $CleanDir=@((Join-Path $env:windir 'System32'),(Join-Path $env:windir 'SysWOW64'),$env:ProgramFiles,${env:ProgramFiles(x86)}) | Where-Object { $_ } }
 [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $work=Join-Path $env:TEMP ('yum-threatdb-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $work | Out-Null
@@ -50,7 +53,7 @@ foreach($s in $sources){
     }
     Note ('  {0}: {1} candidate rule files' -f $s.Name,@($picked | Where-Object { $_ -like "yumram_$($s.Name)_*" }).Count)
 }
-$own=Join-Path $PSScriptRoot 'ThreatDb\yumram-own.yar'
+$own=Join-Path $root 'Core\Rules\yumram-own.yar'   # 5.27.6: ships with YUMRAM for its own scanner too
 if(Test-Path -LiteralPath $own){ Copy-Item -LiteralPath $own -Destination (Join-Path $rules 'yumram_own.yar'); $picked+='yumram_own.yar' }
 
 # --- 2. Compile: ClamAV must load each file on its own ----------------------------------------------------------------

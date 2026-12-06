@@ -39,7 +39,7 @@ jobs:
         shell: powershell
         env:
           ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-ThreatDb.ps1 -ClamScan $env:CLAMSCAN -OutDir dist\threat-db -AbuseChKey "$env:ABUSECH_AUTH_KEY"
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-ThreatDb.ps1 -ClamScan $env:CLAMSCAN -OutDir dist\threat-db
 
       - name: Publish (pre-release "threat-db", never latest)
         shell: powershell
