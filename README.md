@@ -4,7 +4,7 @@
 
 <b>Y</b>ume's <b>U</b>ltimate <b>M</b>achine <b>R</b>escue <b>A</b>nd <b>M</b>aintenance — named for Yume 💜
 
-**Keeps your Windows PC fast by keeping RAM free and the CPU fair — automatically.**
+**Free all-in-one PC care for Windows: RAM kept free, the CPU kept fair, junk cleaned, security checked and a free VPN — automatically.**
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE) [![Version](https://img.shields.io/badge/version-5.27.6-a855f7)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)](#requirements)
