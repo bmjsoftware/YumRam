@@ -29,6 +29,7 @@
   "GameMinimumAvailableGB": 2.0,
   "GameTopUpMinutes": 3,
   "GuardEnabled": true,
+  "VpnAutoConnectOpenWifi": true,
   "GamePriority": "KeepExisting",
   "Logging": true,
   "LogFileName": "YUMRAM.log",

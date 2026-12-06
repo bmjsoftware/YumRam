@@ -150,4 +150,39 @@ Assert-That ($sp -match "'Core\\Defender\.ps1'") 'Security background jobs load 
 Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Controller.ps1')) -match 'Invoke-YumGuardTick' -and (Get-YumControllerWorkerModules) -contains 'Core\Guard.ps1') 'The controller worker runs Guard.'
 Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')) -match 'Invoke-YumGuardNotify') 'The window timer shows Guard notices.'
 foreach($k in 'GuardKnown','GuardCache','GuardAlerts','GuardChecked','LastGuardTick'){ Assert-That ($rt.Contains($k)) "Runtime starts with $k." }
+
+# 7. Your own VPN tunnel (WireGuard). Keys below are random test bytes, not real keys.
+$k1=[Convert]::ToBase64String((1..32 | ForEach-Object { [byte](Get-Random -Maximum 256) })); $k2=[Convert]::ToBase64String((1..32 | ForEach-Object { [byte](Get-Random -Maximum 256) }))
+$conf="[Interface]`n# Key for test`nPrivateKey = $k1`nAddress = 10.2.0.2/32`nDNS = 10.2.0.1`n`n[Peer]`n# NL-FREE#1`nPublicKey = $k2`nAllowedIPs = 0.0.0.0/0, ::/0`nEndpoint = nl-free-01.protonvpn.net:51820`n"
+$wi=ConvertFrom-YumWireGuardConfig -Text $conf
+Assert-That ($wi.Valid -and $wi.KillSwitch -and $wi.Provider -eq 'Proton VPN' -and $wi.Server -eq 'nl-free-01.protonvpn.net') ("A Proton WireGuard config is understood: {0}" -f ($wi.Problems -join ' '))
+Assert-That (-not (($wi | ConvertTo-Json) -match [regex]::Escape($k1))) 'The private key is never part of what YUMRAM keeps or shows.'
+$split=ConvertFrom-YumWireGuardConfig -Text ($conf -replace '0\.0\.0\.0/0, ::/0','10.0.0.0/8')
+Assert-That ($split.Valid -and -not $split.KillSwitch) 'A split tunnel is shown without kill switch.'
+$bad=ConvertFrom-YumWireGuardConfig -Text ($conf -replace 'DNS = 10.2.0.1',"DNS = 10.2.0.1`nPostUp = powershell -c evil")
+Assert-That (-not $bad.Valid -and ($bad.Problems -join ' ') -match 'PostUp') 'Configs that run commands (as SYSTEM) are refused.'
+Assert-That (-not (ConvertFrom-YumWireGuardConfig -Text 'hello world').Valid -and -not (ConvertFrom-YumWireGuardConfig -Text ($conf -replace [regex]::Escape($k1),'short')).Valid) 'Junk and damaged keys are refused.'
+Assert-That ((Get-YumWireGuardTunnelName 'C:\x\NL-FREE#1 (udp).conf') -eq 'yum-NL-FREE-1-udp' -and (Get-YumWireGuardTunnelName ('C:\x\'+('a'*60)+'.conf')).Length -le 32) 'Tunnel names use only allowed characters, at most 32.'
+$sd='D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)'
+$nsd=Add-YumSddlAce -Sddl $sd -Ace '(A;;CCLCRPWPLORC;;;S-1-5-21-1-2-3-1001)'
+Assert-That ($nsd -match '\(A;;CCLCRPWPLORC;;;S-1-5-21-1-2-3-1001\)S:\(AU' -and (Add-YumSddlAce -Sddl $nsd -Ace '(A;;CCLCRPWPLORC;;;S-1-5-21-1-2-3-1001)') -eq $nsd) 'Start/stop right is added to the DACL once, before the audit part.'
+foreach($sc in (New-YumWireGuardAddScript),(New-YumWireGuardRemoveScript)){ $e=$null; [void][System.Management.Automation.Language.Parser]::ParseInput($sc,[ref]$null,[ref]$e); Assert-That (@($e).Count -eq 0) 'WireGuard administrator scripts are valid PowerShell.' }
+$as=New-YumWireGuardAddScript
+Assert-That ($as -match "/installtunnelservice" -and $as -match "\*S-1-5-32-544" -and $as -match 'start= demand' -and $as -match 'Remove-Item -LiteralPath \$Source') 'Add script: admin-only folder, tunnel service on demand, temp copy deleted.'
+$tmp3=Join-Path $env:TEMP ('yum-5275c-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $tmp3 -Force | Out-Null
+try{
+    $script:Yum.ConfigDirectory=$tmp3
+    Add-YumWireGuardListItem -Name 'yum-probe-none' -Label 'Proton VPN (nl)' -Info $wi
+    $tl=@(Get-YumWireGuardTunnels)
+    Assert-That ($tl.Count -eq 1 -and -not $tl[0].Installed -and $tl[0].KillSwitch) 'A tunnel removed outside YUMRAM is shown as missing.'
+    Assert-That ($null -eq (Invoke-YumWireGuardAutoConnect)) 'Auto-connect does nothing without a working tunnel.'
+    Assert-That (-not ([IO.File]::ReadAllText((Get-YumWireGuardListPath)) -match [regex]::Escape($k1))) 'The tunnel list never holds the key.'
+    $wr=@(New-YumWireGuardRows)
+    if(Find-YumWireGuard){ Assert-That (@($wr | Where-Object { $_.Action -eq 'wgforget' }).Count -eq 1 -and @($wr | Where-Object { $_.Action -eq 'wgadd' }).Count -eq 1) 'Rows: missing tunnel and Add another.' }
+    else { Assert-That ($wr.Count -eq 1 -and $wr[0].Action -eq 'wginstall') 'Without WireGuard, Security offers to install it.' }
+    Remove-YumWireGuardListItem -Name 'yum-probe-none'; Assert-That (@(Get-YumWireGuardList).Count -eq 0) 'Removing a tunnel takes it off the list.'
+} finally { Remove-Item -LiteralPath $tmp3 -Recurse -Force -ErrorAction SilentlyContinue }
+foreach($a in "'wginstall'","'wgadd'","'wgconnect'","'wgremove'","'wgauto'"){ Assert-That ($sp -match $a) "Security page handles $a." }
+$sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
+Assert-That ($sp -match 'Invoke-YumWireGuardAutoConnect' -and $sp -match "'Core\\WireGuard\.ps1'") 'Open Wi-Fi connects your tunnel; Security jobs load Core\WireGuard.ps1.'
 'Release5275Test passed.'

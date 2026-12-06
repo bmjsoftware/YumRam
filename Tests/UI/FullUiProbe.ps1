@@ -115,6 +115,7 @@ $script:Steps=@(
  { $st=(PW 'Security').Tag; $rows=@(@($st.Checks)+@($st['Guard'])); $g=$rows | Where-Object { $_.Name -eq 'YUMRAM Guard' } | Select-Object -First 1; $b=$rows | Where-Object { $_.Name -eq 'Defender boost' } | Select-Object -First 1
    Check ($null -ne $g -and $g.Action -eq 'guardtoggle') ("YUMRAM Guard line: {0}" -f $(if($g){$g.Text}else{'missing'}))
    $av=@(Get-YumAntivirusProducts | Where-Object On); if(@($av | Where-Object IsMicrosoft).Count -and -not @($av | Where-Object { -not $_.IsMicrosoft }).Count){ Check ($null -ne $b -and $b.Action -in 'defboost','defundo','') ("Defender boost line: {0}" -f $(if($b){$b.Text}else{'missing'})) }
+   $wgr=@($st['Wg']); Check ($wgr.Count -ge 1 -and @($wgr | Where-Object { $_.Action -in 'wginstall','wgadd' }).Count -ge 1) ("VPN tunnel line: {0}" -f $(if($wgr.Count){$wgr[0].Name+' - '+$wgr[0].ActionText}else{'missing'}))
    if($g){ $st.Ui.Items.SelectedItem=$g; Check ($st.Ui.Act.Visibility -eq 'Visible' -and [string]$st.Ui.Act.Content -match 'Guard') ("Guard button: {0}" -f $st.Ui.Act.Content) } },
  # 5.19.0 ClamAV: offers install when missing; with an engine (copied from this PC's YUMRAM) and a harmless test
  # signature it scans a folder with live progress, lists the find and moves it to quarantine.

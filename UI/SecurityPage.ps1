@@ -11,7 +11,7 @@ function Start-YumSecurityJob {
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
         param([string]$Root,$Y,[string]$WorkText,$Arg)
-        foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Defender.ps1','Core\Vpn.ps1','Core\ClamAv.ps1','Core\Dns.ps1'){ . (Join-Path $Root $m) }
+        foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Defender.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\ClamAv.ps1','Core\Dns.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Y
         & ([scriptblock]::Create($WorkText)) $Arg
     }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Argument)
@@ -51,7 +51,7 @@ function Get-YumSecuritySection {
 function Update-YumSecurityList {
     param([hashtable]$State)
     $ui=$State.Ui
-    $rows=@(@($State.Checks)+@($State['Guard'])+@($State.Net)+@($State.Exposure)+@($State.Threats)+@($State.Ext)+@($State.ClamFound)+@($State.Quarantine)+@($State.Privacy)+@($State.Dns) | Where-Object { $null -ne $_ })
+    $rows=@(@($State.Checks)+@($State['Guard'])+@($State.Net)+@($State['Wg'])+@($State.Exposure)+@($State.Threats)+@($State.Ext)+@($State.ClamFound)+@($State.Quarantine)+@($State.Privacy)+@($State.Dns) | Where-Object { $null -ne $_ })
     # Problems first, then the rest in their order.
     $rank=@{Bad=0;Warning=1;Info=2;Good=3}
     $rows=@($rows | Sort-Object @{Expression={ $rank[[string]$_.State] }},@{Expression={ [array]::IndexOf($rows,$_) }})
@@ -136,6 +136,8 @@ function Start-YumSecurityLoad {
     Start-YumSecurityJob -State $State -Argument $State['Conn'] -Work { param($c) $pl=Get-YumNetworkPlace; $tun=@(Get-YumVpnTunnels); $hs=@((Get-YumVpnState).HomeOrgs); @(New-YumVpnRows -Place $pl -Tunnels $tun -Conn $c -HomeOrgs $hs) } -Done {
         param($st,$res) $st.Net=@($res | Where-Object { $null -ne $_ }); Update-YumSecurityList -State $st
     }
+    # 5.27.5: your own WireGuard VPN tunnels.
+    Start-YumSecurityJob -State $State -Work { param($a) @(New-YumWireGuardRows) } -Done { param($st,$res) $st.Wg=@($res | Where-Object { $null -ne $_ }); Update-YumSecurityList -State $st }
     # 5.25.0: camera / microphone / location history, and programs that accept connections from the network.
     Start-YumSecurityJob -State $State -Work { param($a) [pscustomobject]@{Privacy=@(Get-YumPrivacyRows);Exposure=@(Get-YumNetworkExposureRows);Dns=(New-YumDnsRow)} } -Done {
         param($st,$res) $r=$res | Select-Object -Last 1; if($r){ $st.Privacy=@($r.Privacy | Where-Object { $null -ne $_ }); $st.Exposure=@($r.Exposure | Where-Object { $null -ne $_ }); if(-not @($st['Dns']).Count -or [string]@($st['Dns'])[0].Action -ne 'dnsset'){ $st.Dns=@($r.Dns | Where-Object { $null -ne $_ }) } }; Update-YumSecurityList -State $st
@@ -168,7 +170,7 @@ function Update-YumSecurityExplanation {
     $ui.Act.Content=[string]$r.ActionText
     $ui.Act.Tag=$State
     # Second button: delete for good (quarantine and ClamAV finds).
-    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; 'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Show the file'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
+    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'wgadd'{'Get a free config (Proton VPN) ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Show the file'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
     $ui.Act2.Visibility=$(if($second){'Visible'}else{'Collapsed'}); $ui.Act2.Content=$second; $ui.Act2.Tag=$State
     $show=($r.Action -eq 'links') -or ($r.Name -in 'Antivirus','VPN') -or ($r.Area -eq 'Threat check')
     $ui.Links.ItemsSource=$(if($show){ @($script:YumSecurityLinks.GetEnumerator() | ForEach-Object { [pscustomobject]@{Name=('Open {0} website ›' -f $_.Key);Url=$_.Value} }) }else{ $null })
@@ -178,7 +180,7 @@ function Invoke-YumSecurityAction {
     param([hashtable]$State,[switch]$Second)
     $ui=$State.Ui; $r=$ui.Items.SelectedItem; if($null -eq $r){return}
     $a=[string]$r.Action
-    if($Second){ $a=switch($a){ 'restore'{'delete'}; 'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'openloc'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
+    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'wgadd'{'open:https://account.protonvpn.com/downloads'}; 'wginstall'{'open:https://www.wireguard.com/install/'};'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'openloc'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
     try{
         if($a -like 'open:*'){ Start-Process $a.Substring(5); return }
         switch($a){
@@ -236,6 +238,47 @@ function Invoke-YumSecurityAction {
                 Add-YumGuardAllowed -Sha256 ([string]$g.Sha256); Remove-YumGuardAlert -Id ([string]$g.Id)
                 $ui.Details.Text=('Guard will not ask about {0} again (unless the file changes).' -f $g.Name)
                 $State.Guard=@(ConvertTo-YumGuardRows); Update-YumSecurityList -State $State
+            }
+            'wginstall' {
+                # Windows' own package manager installs the official WireGuard app; the user confirms in its window.
+                $wg=Get-Command winget.exe -ErrorAction SilentlyContinue
+                if($null -eq $wg){ Start-Process 'https://www.wireguard.com/install/'; $ui.Details.Text='Opened wireguard.com - install WireGuard, then press Check again.'; return }
+                Start-Process -FilePath $wg.Source -ArgumentList 'install','--id','WireGuard.WireGuard','--exact','--source','winget'
+                $ui.Details.Text='winget is installing WireGuard in its own window (Windows asks for permission). When it is done, press Check again.'
+            }
+            'wgadd' {
+                Add-Type -AssemblyName System.Windows.Forms
+                $dlg=New-Object System.Windows.Forms.OpenFileDialog; $dlg.Title='Pick a WireGuard config (.conf)'; $dlg.Filter='WireGuard config (*.conf)|*.conf|All files (*.*)|*.*'
+                if($dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK){ return }
+                $info=ConvertFrom-YumWireGuardConfig -Text ([IO.File]::ReadAllText($dlg.FileName))
+                if(-not $info.Valid){ [void][System.Windows.MessageBox]::Show($script:Yum.Window,("This config cannot be used:`n`n{0}" -f ($info.Problems -join "`n")),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::OK,[System.Windows.MessageBoxImage]::Warning); return }
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Add this VPN tunnel?`n`nServer: {0}{1}`nKill switch: {2}`n`nWindows asks for administrator permission once. The config (with its private key) is kept where only administrators can read it, and this Windows account may then connect and disconnect the tunnel without asking. It connects right away." -f $info.Endpoint,$(if($info.Provider){" ($($info.Provider))"}else{''}),$(if($info.KillSwitch){'on - nothing leaks if the tunnel drops'}else{'off - only some traffic goes through the tunnel'})),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+                if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+                try{ $add=Start-YumWireGuardAdd -Path $dlg.FileName }catch{ $ui.Details.Text=('Not added: {0}' -f $(if($_.Exception.Message -match '(?i)cancel'){'Windows'' administrator permission was not given.'}else{$_.Exception.Message})); return }
+                $State.WgPending=$add
+                Watch-YumWireGuardJob -State $State -Job $add.Job -Done { param($st,$res) $p=$st.WgPending; if($res -and $res.Ok){ Add-YumWireGuardListItem -Name $p.Name -Label $p.Label -Info $p.Info; 'VPN tunnel added and connected: {0}. Press Check my connection to see it working.' -f $p.Label } else { 'VPN tunnel not added: '+$(if($res){ @($res.Errors) -join ' ' }else{ 'Windows'' administrator permission was not given.' }) } }
+            }
+            { $_ -in 'wgconnect','wgdisconnect' } {
+                $t=$r.Data; $c=($a -eq 'wgconnect')
+                $ui.Details.Text=$(if($c){'Connecting {0}…' -f $t.Label}else{'Disconnecting {0}…' -f $t.Label})
+                if(Set-YumWireGuardTunnelState -Name ([string]$t.Name) -Connect $c){ $msg=$(if($c){'VPN connected: {0}' -f $t.Label}else{'VPN disconnected'}) }else{ $msg=('Windows did not allow it. Remove the tunnel and add it again so YUMRAM can set it up.') }
+                $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}
+                Update-YumWireGuardRows -State $State
+            }
+            'wgremove' {
+                $t=$r.Data
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Remove the VPN tunnel {0}?`n`nIt is disconnected and its config is deleted from this PC (keep your own copy of the .conf to add it again). Windows asks for administrator permission." -f $t.Label),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+                if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+                try{ $job=Start-YumWireGuardElevated -ScriptText (New-YumWireGuardRemoveScript) -Arguments @('-Exe',('"{0}"' -f (Find-YumWireGuard)),'-Name',[string]$t.Name) }catch{ $ui.Details.Text='Not removed: Windows'' administrator permission was not given.'; return }
+                $State.WgPending=$t
+                Watch-YumWireGuardJob -State $State -Job $job -Done { param($st,$res) if($res){ Remove-YumWireGuardListItem -Name ([string]$st.WgPending.Name); 'VPN tunnel removed.' } else { 'Not removed: Windows'' administrator permission was not given.' } }
+            }
+            'wgforget' { Remove-YumWireGuardListItem -Name ([string]$r.Data.Name); Update-YumWireGuardRows -State $State }
+            'wgauto' {
+                $on=($script:Yum.Config['VpnAutoConnectOpenWifi'] -eq $false); $script:Yum.Config['VpnAutoConnectOpenWifi']=$on; [void](Save-YumConfig)
+                $script:Yum['WifiWatchSig']=''   # look at the current network again
+                try{ Show-YumToast -Text $(if($on){'Your VPN will connect by itself on open Wi-Fi'}else{'Auto-connect on open Wi-Fi turned off'}) }catch{}
+                Update-YumWireGuardRows -State $State
             }
             'openapp' {
                 $d=$r.Data; $exe=[string]$d.Exe
@@ -434,6 +477,13 @@ function Invoke-YumOpenWifiWatch {
         $script:Yum['WifiWatchSig']=$sig
         $pl=Get-YumNetworkPlace
         if(-not $pl.Open -or @(Get-YumVpnTunnels).Count){ return }
+        # 5.27.5: connect your own WireGuard tunnel by itself (every time, not once per network; no prompt).
+        $t=$null; try{ $t=Invoke-YumWireGuardAutoConnect }catch{}
+        if($null -ne $t){
+            $m=('Open Wi-Fi "{0}" - YUMRAM connected your VPN ({1}).' -f $pl.Name,$t.Label)
+            try{ Show-YumTrayNotice -Title 'YUMRAM - VPN connected' -Text $m }catch{}; try{ Show-YumToast -Text ('Open Wi-Fi - VPN connected ({0})' -f $t.Label) }catch{}; try{ Write-YumLog $m }catch{}
+            return
+        }
         $vs=Get-YumVpnState; $warned=@($vs.WarnedWifi | Where-Object { $_ })
         if($warned -contains [string]$pl.Name){ return }
         Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=@($vs.HomeOrgs);WarnedWifi=@(@($warned)+@([string]$pl.Name) | Select-Object -Last 50)})
@@ -497,6 +547,29 @@ function Start-YumDefenderJob {
         try{ Write-YumLog ('Defender: {0}' -f $msg) }catch{}
         $st.Ui.Details.Text=$msg; $st.Message=$msg; try{ Show-YumToast -Text $msg }catch{}
         Start-YumSecurityLoad -State $st
+    })
+    $tm.Start()
+}
+
+# ------------------------------------------------------------------ 5.27.5: WireGuard VPN tunnels
+function Update-YumWireGuardRows {
+    param([hashtable]$State)
+    Start-YumSecurityJob -State $State -Work { param($a) @(New-YumWireGuardRows) } -Done { param($st,$res) $st.Wg=@($res | Where-Object { $null -ne $_ }); Update-YumSecurityList -State $st; Update-YumSecurityExplanation -State $st }
+}
+
+function Watch-YumWireGuardJob {
+    # Waits for an administrator script (add / remove a tunnel); $Done gets the result and returns the message.
+    param([hashtable]$State,$Job,[scriptblock]$Done)
+    $State.Ui.Details.Text='Waiting for Windows'' permission…'
+    $State.WgJob=@{Job=$Job;Done=$Done}
+    $tm=New-Object System.Windows.Threading.DispatcherTimer; $tm.Interval=[TimeSpan]::FromMilliseconds(500); $tm.Tag=$State
+    $tm.Add_Tick({param($s,$e) $st=$s.Tag; $j=$st.WgJob; if(-not $j.Job.Proc.HasExited){ return }; $s.Stop()
+        $res=$null; try{ if([IO.File]::Exists($j.Job.ResultFile)){ $res=Get-Content -LiteralPath $j.Job.ResultFile -Raw | ConvertFrom-Json; Remove-Item -LiteralPath $j.Job.ResultFile -Force -ErrorAction SilentlyContinue } }catch{}
+        try{ Remove-Item -LiteralPath $j.Job.Script -Force -ErrorAction SilentlyContinue }catch{}
+        $msg=''; try{ $msg=[string](& $j.Done $st $res | Select-Object -Last 1) }catch{ $msg=$_.Exception.Message }
+        try{ Write-YumLog ('VPN: {0}' -f $msg) }catch{}
+        $st.Ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}
+        Update-YumWireGuardRows -State $st
     })
     $tm.Start()
 }
@@ -586,7 +659,7 @@ function Show-YumSecurity {
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
         foreach($n in 'Items','Sections','ViewMode','Reload','AdminPill','AdminText','SumState','SumFix','SumThreat','SumClam','ClamStatus','ClamBar','ClamOptions','ClamWatch','ClamAuto','ClamUsb','ClamWeekly','ClamYumDb','ClamMenu','ClamInstall','ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Security page control missing: $n" } }
-        $state=@{Window=$window;Ui=$ui;Checks=@();Net=@();Ext=@();Conn=$null;Threats=@();ClamFound=@();Quarantine=@();Privacy=@();Exposure=@();Dns=@();DnsJob=$null;Guard=@();DefJob=$null;ThreatDone=$null;Jobs=0;Busy=$false;ClamOp='';Progress=$null;Message=''}
+        $state=@{Window=$window;Ui=$ui;Checks=@();Net=@();Ext=@();Conn=$null;Threats=@();ClamFound=@();Quarantine=@();Privacy=@();Exposure=@();Dns=@();DnsJob=$null;Guard=@();DefJob=$null;Wg=@();WgJob=$null;ThreatDone=$null;Jobs=0;Busy=$false;ClamOp='';Progress=$null;Message=''}
         $window.Tag=$state; $script:YumSecurityState=$state   # 5.27.5: Guard alerts refresh an open page
         $ui.ViewMode.Content=$(if((Get-YumViewMode) -eq 'Simple'){'Detailed view'}else{'Simple view'}); $ui.ViewMode.Add_Click({param($s,$e) try{ Switch-YumViewMode }catch{} })
         $ui.Sections.Tag=$state; $ui.Sections.Add_SelectionChanged({param($s,$e) try{ if($e.OriginalSource -eq $s){ Update-YumSecurityList -State $s.Tag; if($s.Tag.Ui.Items.Items.Count -and $null -eq $s.Tag.Ui.Items.SelectedItem){ $s.Tag.Ui.Items.SelectedIndex=0 } } }catch{} })   # 5.25.0 sections
