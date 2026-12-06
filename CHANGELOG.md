@@ -1,5 +1,27 @@
 # Changelog
 
+# YUMRAM 5.27.5 â€” Defender boost, YUMRAM Guard, WireGuard VPN manager, game sessions, Dark pink theme
+
+- **Defender boost** (user: "Guard + Defender boost"): Security offers PUA protection, network protection and five
+  ASR rules (abused drivers, LSASS credential theft, WMI persistence, email executables, obfuscated scripts) in one
+  elevated step; the values found first are saved to `defender-boost-undo.json` so *Undo* puts them back exactly.
+  The LSASS rule counts as covered when LSA protection (RunAsPPL) is on.
+- **YUMRAM Guard**: the background controller diffs the process list every 3 s and checks each new program once
+  (signature, SHA-256 against YUMRAM's MalwareBazaar list, Mark of the Web download source). Unsigned programs in
+  Downloads/Temp, double extensions and known hashes raise a notice; *Allow* remembers a file. Quiet during games.
+- **WireGuard VPN manager** (user: "wat about vpn"): add a `.conf`, which is validated (no PreUp/PostUp scripts),
+  copied to `%ProgramData%\YUMRAM\WireGuard` with an administrators-only ACL and installed as an on-demand tunnel
+  service whose DACL lets the current user start and stop it, so connect and disconnect need no elevation. A TCP
+  reachability check follows each connect; optional auto-connect on open Wi-Fi disconnects again if no traffic flows.
+  WireGuard itself is installed through winget on request.
+- **Game sessions**: measured in-game RAM goal, top-ups at most every 3 minutes, an emergency floor, regrowing
+  programs left alone, anti-cheat-aware priority changes, quiet background jobs, laptop/desktop detection with
+  charger and graphics-chip checks, and a local game report on Overview.
+- **Dark pink theme** (user: "need pink theme aswell"): Classic purple's palette rotated to pink with a hot-pink
+  F43F86 accent, checked for contrast like the other themes.
+- **Fixes**: the activity log is back on (tests could save Logging off into the real config); five timer keys were
+  never initialised, so ClamAV background work, the Wi-Fi watch, health reminders and badges failed every tick; the
+  Security page's administrator check now works in its background job.
 # YUMRAM 5.27.4 — Themes everywhere, remove stuck launcher games, free AI lookups
 
 - **Themes everywhere** (user: "overlay … icon and like purple outline of program … missed with themes"; "icon still
