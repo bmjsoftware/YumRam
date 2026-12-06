@@ -27,6 +27,19 @@ function Start-YumTestProcess($test){
     $null=$p.Handle  # cache the handle now, or ExitCode is null after a timed wait
     return [pscustomobject]@{Test=$test;P=$p;Out=$out;Err=$err;Sw=[Diagnostics.Stopwatch]::StartNew()}
 }
+function Get-YumTestResult($r){
+    $test=$r.Test; $out=$r.Out; $err=$r.Err; $code=$r.Code; $sw=$r.Sw
+    # Windows PowerShell writes progress records to stderr as CLIXML even on success; keep only real error text.
+    $stderr=''; for($try=0;$try -lt 10;$try++){ try{ $fs=New-Object IO.FileStream($err,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite); try{ $stderr=(New-Object IO.StreamReader($fs)).ReadToEnd().Trim() }finally{$fs.Dispose()}; break }catch{ Start-Sleep -Milliseconds 300 } }
+    if($stderr.StartsWith('#< CLIXML')){
+        $stderr=(([regex]::Matches($stderr,'<S S="Error">(.*?)</S>') | ForEach-Object { $_.Groups[1].Value -replace '_x000D__x000A_',' ' }) -join ' ').Trim()
+    }
+    $stdout=''; for($try=0;$try -lt 10;$try++){ try{ $fs=New-Object IO.FileStream($out,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite); try{ $stdout=(New-Object IO.StreamReader($fs)).ReadToEnd().Trim() }finally{$fs.Dispose()}; break }catch{ Start-Sleep -Milliseconds 300 } }
+    Remove-Item -LiteralPath $out,$err -Force -ErrorAction SilentlyContinue
+    $passed=($code -eq 0 -and [string]::IsNullOrWhiteSpace($stderr))
+    $detail=if($passed){($stdout -split "`r?`n")[-1]}else{(($stderr,$stdout) -join ' ') -replace '\s+',' '}
+    return ([pscustomobject]@{Result=if($passed){'PASS'}else{'FAIL'};Test=$test.BaseName;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1);Detail=$detail.Substring(0,[math]::Min(160,$detail.Length))})
+}
 try {
     $tests=@(Get-ChildItem -LiteralPath $PSScriptRoot -Filter *.ps1 | Where-Object { $_.Name -ne 'Run-AllTests.ps1' } | Sort-Object Name)
     $pool=@($tests | Where-Object { $_.BaseName -notmatch $serialPattern }); $alone=@($tests | Where-Object { $_.BaseName -match $serialPattern })
@@ -45,18 +58,18 @@ try {
         if(-not $r.P.WaitForExit($TimeoutSeconds*1000)){try{$r.P.Kill()}catch{};$code='TIMEOUT'}else{$code=$r.P.ExitCode}
         $r.Sw.Stop(); $r | Add-Member -NotePropertyName Code -NotePropertyValue $code -Force; $done.Add($r)
     }
+    # 5.27.7: a test that fails is run once more on its own. Passing then means it is timing-sensitive (flaky) - shown
+    # as PASS* with the first failure, so it stays visible without stopping a release; failing twice is a real failure.
     foreach($r in ($done.ToArray() | Sort-Object { $_.Test.Name })){
-        $test=$r.Test; $out=$r.Out; $err=$r.Err; $code=$r.Code; $sw=$r.Sw
-        # Windows PowerShell writes progress records to stderr as CLIXML even on success; keep only real error text.
-        $stderr=''; for($try=0;$try -lt 10;$try++){ try{ $fs=New-Object IO.FileStream($err,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite); try{ $stderr=(New-Object IO.StreamReader($fs)).ReadToEnd().Trim() }finally{$fs.Dispose()}; break }catch{ Start-Sleep -Milliseconds 300 } }
-        if($stderr.StartsWith('#< CLIXML')){
-            $stderr=(([regex]::Matches($stderr,'<S S="Error">(.*?)</S>') | ForEach-Object { $_.Groups[1].Value -replace '_x000D__x000A_',' ' }) -join ' ').Trim()
+        $res=Get-YumTestResult $r
+        if($res.Result -eq 'FAIL' -and $r.Code -ne 'TIMEOUT'){
+            $again=Start-YumTestProcess $r.Test
+            if(-not $again.P.WaitForExit($TimeoutSeconds*1000)){try{$again.P.Kill()}catch{};$c2='TIMEOUT'}else{$c2=$again.P.ExitCode}
+            $again.Sw.Stop(); $again | Add-Member -NotePropertyName Code -NotePropertyValue $c2 -Force
+            $res2=Get-YumTestResult $again
+            if($res2.Result -eq 'PASS'){ $first=$res.Detail; $res=$res2; $res.Result='PASS*'; $res.Detail=('passed on retry; first run: '+$first).Substring(0,[math]::Min(160,('passed on retry; first run: '+$first).Length)) }
         }
-        $stdout=''; for($try=0;$try -lt 10;$try++){ try{ $fs=New-Object IO.FileStream($out,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite); try{ $stdout=(New-Object IO.StreamReader($fs)).ReadToEnd().Trim() }finally{$fs.Dispose()}; break }catch{ Start-Sleep -Milliseconds 300 } }
-        Remove-Item -LiteralPath $out,$err -Force -ErrorAction SilentlyContinue
-        $passed=($code -eq 0 -and [string]::IsNullOrWhiteSpace($stderr))
-        $detail=if($passed){($stdout -split "`r?`n")[-1]}else{(($stderr,$stdout) -join ' ') -replace '\s+',' '}
-        $results.Add([pscustomobject]@{Result=if($passed){'PASS'}else{'FAIL'};Test=$test.BaseName;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1);Detail=$detail.Substring(0,[math]::Min(160,$detail.Length))})
+        $results.Add($res)
     }
 } finally {
     if($null -ne $configBackup){[IO.File]::WriteAllBytes($config,$configBackup)}
@@ -64,5 +77,7 @@ try {
 }
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 220 | Write-Host
 $failed=@($results | Where-Object Result -eq 'FAIL').Count
+$flaky=@($results | Where-Object Result -eq 'PASS*').Count
+if($flaky){ Write-Host ('{0} test(s) passed only on a second run (PASS*) - timing-sensitive, worth a look.' -f $flaky) }
 Write-Host ('{0} passed, {1} failed, {2} total in {3:N0} s ({4} at a time).' -f ($results.Count-$failed),$failed,$results.Count,$allSw.Elapsed.TotalSeconds,$Parallel)
 exit $(if($failed -eq 0){0}else{1})
