@@ -230,8 +230,22 @@ function Merge-YumHashtable {
     }
 }
 
+function Test-YumTestWritingRealConfig {
+    # 5.27.5: a test script (anything under ...\Tests\) must never save into the real YUMRAM folder's config.json.
+    # About 30 tests load the real settings, set Logging=$false and then save - that left the user's activity log
+    # off for good (there is no Settings switch to turn it back on).
+    try {
+        $caller = Get-PSCallStack | Where-Object { [string]$_.ScriptName -match '\\Tests\\' } | Select-Object -First 1
+        if ($null -eq $caller) { return $false }
+        $appRoot = ([string]$caller.ScriptName -replace '\\Tests\\.*$','').TrimEnd('\')
+        $dir = [IO.Path]::GetFullPath([string]$script:Yum.ConfigDirectory).TrimEnd('\')
+        return ($dir -ieq $appRoot)
+    } catch { return $false }
+}
+
 function Save-YumConfig {
     try {
+        if (Test-YumTestWritingRealConfig) { return $true }
         if (-not (Test-Path -LiteralPath $script:Yum.ConfigDirectory)) {
             New-Item -ItemType Directory -Path $script:Yum.ConfigDirectory -Force | Out-Null
         }
@@ -319,6 +333,9 @@ function Initialize-YumConfig {
             foreach($old in @($entry[1..($entry.Count-1)])){ if($current -eq [double]$old){ $script:Yum.Config[$k]=$entry[0]; break } }
         }catch{}
     }
+    # 5.27.5 repair, once: tests used to save Logging=false into the real config.json, and Settings has no switch for
+    # it, so the activity log stayed off. Turn it back on one time; a later hand edit to false is respected.
+    if(-not $script:Yum.Config.Contains('LoggingRepaired5275')){ $script:Yum.Config.Logging=$true; $script:Yum.Config.LoggingRepaired5275=$true }
     $versionPath=Join-Path $script:Yum.Root 'VERSION'
     $runtimeVersion=''
     if(Test-Path -LiteralPath $versionPath){try{$candidateVersion=(Get-Content -LiteralPath $versionPath -Raw -ErrorAction Stop).Trim();if($candidateVersion -match '^\d+\.\d+\.\d+$'){$runtimeVersion=$candidateVersion}}catch{}}
