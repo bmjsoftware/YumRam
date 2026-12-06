@@ -1,0 +1,163 @@
+﻿#requires -Version 5.1
+# Copyright (C) 2026 BMJ Software
+# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
+Set-StrictMode -Version Latest
+# 5.27.8: file shredder (competitors: Eraser, CCleaner Drive Wiper, Glary File Shredder, BleachBit). Deletes files so
+# recovery tools such as Recuva cannot bring them back: the content is overwritten with random data once (NIST SP
+# 800-88: one overwrite is enough on modern drives; 35-pass "Gutmann" runs only waste time), written through to the
+# disk, then the file is cut to zero length, renamed to a random name (so the old name is gone from the folder index
+# too) and deleted. Nothing goes to the Recycle Bin.
+# Honest limits, said in the result: an SSD may keep old copies in its spare area (whole-drive encryption is the real
+# answer there), and OneDrive keeps deleted files online for 30 days.
+# Never touches Windows, Program Files, ProgramData, YUMRAM itself, a whole drive, or the main user folders themselves.
+
+function Get-YumShredRefusal {
+    # '' when the path may be shredded, otherwise the reason in plain words. Pure path logic plus attributes (tested).
+    param([string]$Path)
+    if([string]::IsNullOrWhiteSpace($Path)){ return 'no path' }
+    try{ $full=[IO.Path]::GetFullPath($Path.Trim().Trim('"')) }catch{ return 'not a valid path' }
+    if($full.StartsWith('\\')){ return 'it is on a network drive (the server may keep copies)' }
+    $t=$full.TrimEnd('\')
+    if($t.Length -le 2){ return 'it is a whole drive' }
+    $no=@($env:windir,$env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramW6432,$env:ProgramData,[string]$script:Yum['Root'])
+    foreach($n in $no){
+        if(-not $n){ continue }; $n=$n.TrimEnd('\')
+        if($t -ieq $n -or $t.StartsWith($n+'\',[StringComparison]::OrdinalIgnoreCase)){ return ('it is inside {0}, which Windows or your programs need' -f $n) }
+    }
+    $leaf=[IO.Path]::GetFileName($t); $parent=[IO.Path]::GetDirectoryName($t)
+    if($parent -and $parent.TrimEnd('\').Length -le 2 -and ($leaf.StartsWith('$') -or $leaf -in 'System Volume Information','Recovery','Boot','EFI','Users','pagefile.sys','hiberfil.sys','swapfile.sys')){ return 'Windows needs it' }
+    $keep=@($env:USERPROFILE)
+    foreach($f in 'Desktop','MyDocuments','MyPictures','MyMusic','MyVideos'){ try{ $keep+=[Environment]::GetFolderPath($f) }catch{} }
+    if($env:USERPROFILE){ foreach($f in 'Downloads','AppData','OneDrive'){ $keep+=(Join-Path $env:USERPROFILE $f) } }
+    if($env:OneDrive){ $keep+=$env:OneDrive }
+    foreach($k in $keep){ if($k -and $t -ieq $k.TrimEnd('\')){ return 'it is one of your main folders - shred the files inside it instead' } }
+    try{
+        $item=Get-Item -LiteralPath $full -Force -ErrorAction Stop
+        if($item.Attributes -band [IO.FileAttributes]::System){ return 'it is a Windows system file' }
+    }catch{ return 'it was not found' }
+    return ''
+}
+
+function Get-YumShredDriveKind {
+    # 'SSD', 'HDD' or '' for the drive holding Path (Storage module; cached per drive letter).
+    param([string]$Path)
+    try{
+        $letter=([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path))).Substring(0,1).ToUpperInvariant()
+        if($null -eq $script:Yum['ShredDriveKind']){ $script:Yum['ShredDriveKind']=@{} }
+        $cache=$script:Yum['ShredDriveKind']; if($cache.ContainsKey($letter)){ return $cache[$letter] }
+        $kind=''
+        $part=Get-Partition -DriveLetter $letter -ErrorAction Stop | Select-Object -First 1
+        $pd=Get-PhysicalDisk -ErrorAction Stop | Where-Object { [string]$_.DeviceId -eq [string]$part.DiskNumber } | Select-Object -First 1
+        if($pd){ $m=[string]$pd.MediaType; if($m -eq 'SSD' -or [string]$pd.BusType -eq 'NVMe'){ $kind='SSD' } elseif($m -eq 'HDD'){ $kind='HDD' } }
+        $cache[$letter]=$kind; return $kind
+    }catch{ return '' }
+}
+
+function Remove-YumShredFile {
+    # Overwrite once with random data (through to the disk, up to the end of the last 4 KB cluster), cut to zero,
+    # rename to a random name, delete. Returns @{Ok;Bytes;Message}.
+    param([string]$Path)
+    $len=0L
+    try{
+        $fi=New-Object IO.FileInfo($Path)
+        if(($fi.Attributes -band [IO.FileAttributes]::ReparsePoint)){ $fi.Delete(); return [pscustomobject]@{Ok=$true;Bytes=0L;Message='link removed (its target was not touched)'} }
+        if($fi.IsReadOnly){ $fi.IsReadOnly=$false }
+        $len=$fi.Length
+        $rng=New-Object Security.Cryptography.RNGCryptoServiceProvider
+        $fs=New-Object IO.FileStream($Path,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::None,1048576,[IO.FileOptions]::WriteThrough)
+        try{
+            $buf=New-Object byte[] 1048576; $rng.GetBytes($buf)
+            $total=[long]([math]::Ceiling($len/4096.0)*4096); $done=0L; $since=0L
+            while($done -lt $total){
+                $n=[int][math]::Min($buf.Length,$total-$done)
+                $fs.Write($buf,0,$n); $done+=$n; $since+=$n
+                if($since -ge 64MB){ $rng.GetBytes($buf); $since=0L }
+            }
+            $fs.Flush($true)
+            $fs.SetLength(0); $fs.Flush($true)
+        } finally { $fs.Dispose(); $rng.Dispose() }
+        $dir=[IO.Path]::GetDirectoryName($Path)
+        $tmp=Join-Path $dir ([guid]::NewGuid().ToString('N').Substring(0,12)+'.tmp')
+        [IO.File]::Move($Path,$tmp)
+        try{ $old=[datetime]'2000-01-01'; [IO.File]::SetCreationTime($tmp,$old); [IO.File]::SetLastWriteTime($tmp,$old); [IO.File]::SetLastAccessTime($tmp,$old) }catch{}
+        [IO.File]::Delete($tmp)
+        return [pscustomobject]@{Ok=$true;Bytes=$len;Message=''}
+    }catch [IO.IOException]{
+        return [pscustomobject]@{Ok=$false;Bytes=0L;Message='it is open in another program - close it and try again'}
+    }catch [UnauthorizedAccessException]{
+        return [pscustomobject]@{Ok=$false;Bytes=0L;Message='Windows would not allow it (no permission)'}
+    }catch{
+        return [pscustomobject]@{Ok=$false;Bytes=0L;Message=$_.Exception.Message}
+    }
+}
+
+function Get-YumShredFiles {
+    # Every file under the given paths (folders recursively; links are removed, never followed). Refused paths are
+    # returned separately with their reason.
+    param([string[]]$Paths)
+    $files=New-Object Collections.Generic.List[string]; $dirs=New-Object Collections.Generic.List[string]; $refused=New-Object Collections.Generic.List[object]
+    foreach($p in @($Paths | Where-Object { $_ })){
+        $why=Get-YumShredRefusal -Path $p
+        if($why){ $refused.Add([pscustomobject]@{Path=$p;Reason=$why}); continue }
+        $full=[IO.Path]::GetFullPath($p.Trim().Trim('"'))
+        if([IO.File]::Exists($full)){ $files.Add($full); continue }
+        $dirs.Add($full)
+        $stack=New-Object Collections.Generic.Stack[string]; $stack.Push($full)
+        while($stack.Count){
+            $d=$stack.Pop()
+            try{ foreach($f in [IO.Directory]::GetFiles($d)){ $files.Add($f) } }catch{}
+            try{
+                foreach($s in [IO.Directory]::GetDirectories($d)){
+                    $di=New-Object IO.DirectoryInfo($s)
+                    if($di.Attributes -band [IO.FileAttributes]::ReparsePoint){ $files.Add('link:'+$s); continue }
+                    $dirs.Add($s); $stack.Push($s)
+                }
+            }catch{}
+        }
+    }
+    return [pscustomobject]@{Files=$files.ToArray();Folders=$dirs.ToArray();Refused=$refused.ToArray()}
+}
+
+function Invoke-YumShred {
+    # Shreds files and folders. Returns @{Shredded;Failed;Bytes;Refused;Problems;Ssd;OneDrive;Message}.
+    param([string[]]$Paths)
+    $set=Get-YumShredFiles -Paths $Paths
+    $ok=0; $bytes=0L; $problems=New-Object Collections.Generic.List[string]; $ssd=$false; $od=$false
+    foreach($f in $set.Files){
+        if($f.StartsWith('link:')){ try{ [IO.Directory]::Delete($f.Substring(5),$false); $ok++ }catch{ $problems.Add(('{0}: {1}' -f $f.Substring(5),$_.Exception.Message)) }; continue }
+        if((Get-YumShredDriveKind -Path $f) -eq 'SSD'){ $ssd=$true }
+        if($env:OneDrive -and $f.StartsWith($env:OneDrive.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){ $od=$true }
+        $r=Remove-YumShredFile -Path $f
+        if($r.Ok){ $ok++; $bytes+=[long]$r.Bytes } else { $problems.Add(('{0}: {1}' -f [IO.Path]::GetFileName($f),$r.Message)) }
+    }
+    # Folders: deepest first, only once empty (a file that could not be shredded keeps its folder).
+    foreach($d in @($set.Folders | Sort-Object { $_.Length } -Descending)){
+        try{ if(-not @([IO.Directory]::EnumerateFileSystemEntries($d)).Count){ $tmp=Join-Path ([IO.Path]::GetDirectoryName($d)) ([guid]::NewGuid().ToString('N').Substring(0,12)); [IO.Directory]::Move($d,$tmp); [IO.Directory]::Delete($tmp,$false) } }catch{}
+    }
+    $msg=('Shredded {0} file{1} ({2:N1} MB). They cannot be recovered.' -f $ok,$(if($ok -eq 1){''}else{'s'}),($bytes/1MB))
+    if($problems.Count){ $msg+=(' {0} could not be shredded: {1}' -f $problems.Count,((@($problems) | Select-Object -First 3) -join '; ')) }
+    foreach($x in $set.Refused){ $msg+=(' Not shredded: {0} - {1}.' -f $x.Path,$x.Reason) }
+    if($ssd){ $msg+=' Note: this is an SSD. SSDs move data around inside themselves, so a lab could still find old pieces in the drive''s spare area; turning on BitLocker or device encryption is what fully protects an SSD.' }
+    if($od){ $msg+=' Note: OneDrive keeps deleted files in its online recycle bin for 30 days - empty it at onedrive.live.com too.' }
+    try{ Write-YumLog ('Shredder: {0} file(s), {1:N0} bytes, {2} problem(s), {3} refused.' -f $ok,$bytes,$problems.Count,@($set.Refused).Count) }catch{}
+    return [pscustomobject]@{Shredded=$ok;Failed=$problems.Count;Bytes=$bytes;Refused=@($set.Refused);Problems=$problems.ToArray();Ssd=$ssd;OneDrive=$od;Message=$msg}
+}
+
+# Right-click "Shred with YUMRAM" (files and folders, per user, no administrator). YUMRAM.exe --shred hands the paths
+# to the running YUMRAM through shred-request.txt, and YUMRAM always asks before shredding.
+$script:YumShredMenuKeys=@('Software\Classes\*\shell\YUMRAMShred','Software\Classes\Directory\shell\YUMRAMShred')
+function Test-YumShredMenu { try{ $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($script:YumShredMenuKeys[0]+'\command'); if($k){ $k.Close(); return $true } }catch{}; return $false }
+function Set-YumShredMenu {
+    param([bool]$On)
+    $exe=Join-Path ([string]$script:Yum.Root) 'YUMRAM.exe'
+    if($On -and -not [IO.File]::Exists($exe)){ throw 'YUMRAM.exe is missing next to YUMRAM - the menu entry needs it.' }
+    foreach($p in $script:YumShredMenuKeys){
+        try{ [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($p,$false) }catch{}
+        if(-not $On){ continue }
+        $k=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($p)
+        try{ $k.SetValue('MUIVerb','Shred with YUMRAM'); $k.SetValue('Icon',('"{0}",0' -f $exe)) } finally { $k.Close() }
+        $c=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($p+'\command')
+        try{ $c.SetValue('',('"{0}" --shred "%1"' -f $exe)) } finally { $c.Close() }
+    }
+    try{ Write-YumLog ('Right-click "Shred with YUMRAM": {0}.' -f $(if($On){'added'}else{'removed'})) }catch{}
+}

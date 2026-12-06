@@ -57,7 +57,8 @@ static class YumramLauncher
             }
             if (mode == "--rollback") return Rollback(exeDir, Array.IndexOf(args, "--no-restart") < 0);
             if (mode == "--uninstall") return Uninstall(exeDir, Array.IndexOf(args, "/S") >= 0);
-            if (mode == "--scan") return ScanRequest(args, exeDir);
+            if (mode == "--scan") return ScanRequest(args, exeDir, "scan-request.txt");
+            if (mode == "--shred") return ScanRequest(args, exeDir, "shred-request.txt");
             return StartYumram(exeDir);
         }
         catch (Exception ex)
@@ -76,7 +77,8 @@ static class YumramLauncher
 
     // 5.27.2: "Scan with YUMRAM" in the right-click menu: YUMRAM.exe --scan <file, folder or drive>. The path is handed
     // to the YUMRAM that is running (a request file + its "show window" signal) or YUMRAM is started and finds it.
-    static int ScanRequest(string[] args, string exeDir)
+    // 5.27.8: "Shred with YUMRAM" uses the same hand-over with shred-request.txt; YUMRAM always asks before shredding.
+    static int ScanRequest(string[] args, string exeDir, string requestFile)
     {
         var lines = new System.Collections.Generic.List<string>();
         for (int i = 1; i < args.Length; i++)
@@ -86,7 +88,7 @@ static class YumramLauncher
             if (p.Length > 0 && (File.Exists(p) || Directory.Exists(p))) lines.Add(Path.GetFullPath(p));
         }
         if (lines.Count == 0) return 1;
-        File.AppendAllLines(Path.Combine(exeDir, "scan-request.txt"), lines, new System.Text.UTF8Encoding(false));
+        File.AppendAllLines(Path.Combine(exeDir, requestFile), lines, new System.Text.UTF8Encoding(false));
         try
         {
             using (var ev = System.Threading.EventWaitHandle.OpenExisting(@"Local\YUMRAM-V5-ShowWindow")) ev.Set();
@@ -346,7 +348,7 @@ static class YumramLauncher
     static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "LICENSE", "YUMRAM.exe.old",
         "warp-device.dat", "wireguard-tunnels.json", "vpn-state.json", "uninstall-history.txt", "uninstall-last.txt",
         "disk-cleanup-last.txt", "disk-usage-last.json", "health-known.json", "health-last.json", "last-yumram-scan.txt",
-        "last-scan.txt", "last-update.txt", "scan-list.txt", "scan-request.txt", "program-info-cache.json",
+        "last-scan.txt", "last-update.txt", "scan-list.txt", "scan-request.txt", "shred-request.txt", "program-info-cache.json",
         "defender-boost-undo.json", "delayed-start.json", "dns-undo.json", "game-sessions.json", "install-choices.json",
         "ready-after-signin.json",
         "config.json", "state.json", "stats.json", "history.json", "cpu-balance.json", "reclaim-learning.json", "intelligence-db.json",

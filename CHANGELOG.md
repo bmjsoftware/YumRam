@@ -28,6 +28,12 @@
   seconds and says in plain words what your connection is good for (4K video, video calls, online games, streaming).
   It uses Cloudflare's public speed test (no account, no ads) and runs only when you press the button. Sizes adapt to
   your speed, so a slow line is not flooded. If a VPN is on, it says the result is through the VPN.
+- **File shredder** on the Disk Cleanup page: *Shred files…* deletes files so recovery tools cannot bring them back
+  (overwritten with random data, cut to zero, renamed, then deleted - one pass, as NIST recommends for modern drives).
+  Turn on *Shred with YUMRAM in the right-click menu* to shred files and whole folders from File Explorer. YUMRAM
+  always asks first, and never shreds Windows, your programs, YUMRAM itself, a whole drive or your main folders. It
+  says honestly when a file is on an SSD (which can keep old copies inside; drive encryption covers that) or in
+  OneDrive (which keeps deleted files online for 30 days).
 - **More known-malware fingerprints**: PRODAFT (MIT) and Mandiant (BSD-2-Clause) reports join the threat database.
   Sophos and Volexity publish fingerprints too, but without a clear licence, so they are left out. The build unpacks
   only text from these reports, never the sample programs some of them include.

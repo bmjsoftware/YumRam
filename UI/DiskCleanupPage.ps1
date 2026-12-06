@@ -187,7 +187,7 @@ function Show-YumDiskCleanup {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\DiskCleanup.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'CleanProgress','CleanProgressText','CleanProgressCount','CleanProgressBar','PickAll','Junk','Reload','AdminPill','AdminText','RestartAdmin','SumJunk','SumDrive','SumDriveBar','SumDrivesMore','UsageExplorer','SumFreed','AutoClean','AutoLast','CleanSelected','ExplainTitle','ExplainSub','ExplainWhy','ExplainBody','ExplainEffect','ExplainUndo','LastResult','OpenFolder','SeeDeleted','Close','Details'){$ui[$n]=$window.FindName($n);if($null -eq $ui[$n]){throw "Disk cleanup page control missing: $n"}}
+        foreach($n in 'CleanProgress','CleanProgressText','CleanProgressCount','CleanProgressBar','PickAll','Junk','Reload','AdminPill','AdminText','RestartAdmin','SumJunk','SumDrive','SumDriveBar','SumDrivesMore','UsageExplorer','Shred','ShredMenu','SumFreed','AutoClean','AutoLast','CleanSelected','ExplainTitle','ExplainSub','ExplainWhy','ExplainBody','ExplainEffect','ExplainUndo','LastResult','OpenFolder','SeeDeleted','Close','Details'){$ui[$n]=$window.FindName($n);if($null -eq $ui[$n]){throw "Disk cleanup page control missing: $n"}}
         $state=@{Window=$window;Ui=$ui;Rows=@();Picked=@{};Busy=$false;Progress=$null}
         $window.Tag=$state
         foreach($c in 'Junk','Reload','AutoClean','CleanSelected','Close'){$ui[$c].Tag=$state}
@@ -221,6 +221,16 @@ function Show-YumDiskCleanup {
             Start-YumDiskClean -State $st -Keys ([string[]]@($rows | ForEach-Object { $_.Key }))
         })
         $ui.UsageExplorer.Add_Click({param($s,$e) try{ Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList 'shell:MyComputerFolder' }catch{} })
+        # 5.27.8: file shredder - pick files, YUMRAM asks, then shreds them in the background.
+        $ui.Shred.Add_Click({param($s,$e)
+            try{
+                $dlg=New-Object Microsoft.Win32.OpenFileDialog; $dlg.Title='Choose files to shred (they can never be recovered)'; $dlg.Multiselect=$true; $dlg.CheckFileExists=$true
+                if(-not $dlg.ShowDialog($script:Yum.Window)){ return }
+                Start-YumShredRun -Paths ([string[]]@($dlg.FileNames))
+            }catch{ try{ Write-YumLogException -Context 'Shredder failed' -Exception $_.Exception }catch{} }
+        })
+        $ui.ShredMenu.IsChecked=(Test-YumShredMenu)
+        $ui.ShredMenu.Add_Click({param($s,$e) try{ Set-YumShredMenu -On ([bool]$s.IsChecked); Show-YumToast -Text $(if($s.IsChecked){'Right-click a file or folder > Show more options > Shred with YUMRAM.'}else{'Shred with YUMRAM removed from the right-click menu.'}) }catch{ $s.IsChecked=(Test-YumShredMenu); Show-YumMessage -Message $_.Exception.Message -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Warning' } })
         $ui.OpenFolder.Tag=$state; $ui.SeeDeleted.Tag=$state
         $ui.OpenFolder.Add_Click({param($s,$e)
             try{ $it=$s.Tag.Ui.Junk.SelectedItem; if($null -eq $it){return}
@@ -238,6 +248,52 @@ function Show-YumDiskCleanup {
             [void]$window.ShowDialog()
         }
     } catch { Write-YumLogException -Context 'Disk cleanup page failed' -Exception $_.Exception; Show-YumMessage -Message ("Disk cleanup could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Disk cleanup' -Buttons 'OK' -Icon 'Error' }
+}
+
+function Start-YumShredRun {
+    # Asks first (always - shredding cannot be undone), then shreds in the background and reports the result.
+    param([string[]]$Paths)
+    $Paths=@($Paths | Where-Object { $_ } | Select-Object -Unique)
+    if(-not $Paths.Count){ return }
+    if($script:Yum['ShredBusy']){ Show-YumMessage -Message 'YUMRAM is still shredding the last files - try again in a moment.' -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Information'; return }
+    $refused=@($Paths | ForEach-Object { $w=Get-YumShredRefusal -Path $_; if($w){ '  •  {0} - {1}' -f [IO.Path]::GetFileName($_.TrimEnd('\')),$w } })
+    $okPaths=@($Paths | Where-Object { -not (Get-YumShredRefusal -Path $_) })
+    if(-not $okPaths.Count){ Show-YumMessage -Message ("YUMRAM will not shred this:`n`n{0}" -f ($refused -join "`n")) -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Warning'; return }
+    $bytes=0L; $count=0
+    # Count with the shredder's own walk (links are not followed), so the question matches what will happen.
+    foreach($f in @((Get-YumShredFiles -Paths ([string[]]$okPaths)).Files)){ $count++; if(-not $f.StartsWith('link:')){ try{ $bytes+=(New-Object IO.FileInfo($f)).Length }catch{} } }
+    $list=(@($okPaths | Select-Object -First 8 | ForEach-Object { '  •  '+$_ }) -join "`n"); if($okPaths.Count -gt 8){ $list+=("`n  …and {0} more" -f ($okPaths.Count-8)) }
+    $more=if($refused.Count){ "`n`nSkipped (YUMRAM never shreds these):`n"+($refused -join "`n") }else{''}
+    $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Shred {0} file{1} ({2})?`n`n{3}{4}`n`nShredded files can NEVER be recovered - not from the Recycle Bin, not with recovery tools, not by YUMRAM." -f $count,$(if($count -eq 1){''}else{'s'}),(Format-YumBytes $bytes),$list,$more),'YUMRAM - Shredder',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::Cancel)
+    if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+    $script:Yum['ShredBusy']=$true
+    try{ Show-YumToast -Text ('Shredding {0} file{1}…' -f $count,$(if($count -eq 1){''}else{'s'})) }catch{}
+    $ps=[powershell]::Create()
+    [void]$ps.AddScript({ param([string]$Root,$Y,[string[]]$P) foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Shredder.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Invoke-YumShred -Paths $P }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string[]]$okPaths)
+    $job=@{Ps=$ps;Handle=$ps.BeginInvoke()}
+    $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(400); $t.Tag=$job
+    $t.Add_Tick({param($s,$e)
+        $j=$s.Tag; if(-not $j.Handle.IsCompleted){ return }; $s.Stop(); $script:Yum['ShredBusy']=$false
+        $r=$null; try{ $r=@($j.Ps.EndInvoke($j.Handle)) | Select-Object -Last 1 }catch{ try{ Write-YumLogException -Context 'Shredder failed' -Exception $_.Exception }catch{} }
+        try{ $j.Ps.Dispose() }catch{}
+        if($null -eq $r){ Show-YumMessage -Message 'The shredder stopped unexpectedly - details are in YUMRAM.log.' -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Error'; return }
+        try{ Show-YumToast -Text ('Shredded {0} file{1}' -f $r.Shredded,$(if($r.Shredded -eq 1){''}else{'s'})) }catch{}
+        Show-YumMessage -Message ([string]$r.Message) -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon $(if($r.Failed){'Warning'}else{'Information'})
+    })
+    $t.Start()
+}
+
+function Invoke-YumShredRequests {
+    # Called from the window timer: paths from the right-click "Shred with YUMRAM" (YUMRAM.exe --shred). Always asks.
+    try{
+        $req=Join-Path ([string]$script:Yum.ConfigDirectory) 'shred-request.txt'
+        if(-not [IO.File]::Exists($req) -or $script:Yum['ShredBusy']){ return }
+        $lines=@([IO.File]::ReadAllLines($req) | ForEach-Object { $_.Trim() } | Where-Object { $_ -and ([IO.File]::Exists($_) -or [IO.Directory]::Exists($_)) } | Select-Object -Unique)
+        Remove-Item -LiteralPath $req -Force -ErrorAction SilentlyContinue
+        if(-not $lines.Count){ return }
+        try{ Show-YumMainWindow }catch{}
+        Start-YumShredRun -Paths ([string[]]$lines)
+    }catch{ try{ Write-YumLogException -Context 'Right-click shred failed' -Exception $_.Exception }catch{} }
 }
 
 function Invoke-YumDiskAutoCleanIfDue {

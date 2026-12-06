@@ -14,13 +14,14 @@ The working list. New ideas are added as they come up; finished items move to "D
 Committed locally, waiting for the weekly push:
 
 - [x] Internet speed test on the VPN page (download, upload, ping, jitter, what the line is good for)
+- [x] File shredder: *Shred files…* on Disk Cleanup + *Shred with YUMRAM* in the right-click menu (YUMRAM.exe rebuilt)
 
 ## To do
 
 ### Gaps found against competitors
 
-- [ ] **File shredder**: delete a file so it can't be recovered (Eraser, CCleaner Drive Wiper, Glary). Right-click
-      *Shred with YUMRAM*. SSDs: explain that TRIM already handles it; overwrite only on hard drives.
+- [ ] **Free-space wipe**: overwrite a hard drive's free space so files deleted earlier can't be recovered either
+      (CCleaner Drive Wiper, Eraser). Hard drives only; on SSDs explain encryption instead.
 - [ ] **Undelete**: find recently deleted files on a drive and bring them back (Recuva, Glary File Undelete).
 - [ ] **Right-click menu cleaner**: list the shell extensions and *Open with* entries that other programs add, and switch
       them off (CCleaner, ShellExView, Glary Context Menu Manager). Uses `Shell Extensions\Blocked`; undoable.
