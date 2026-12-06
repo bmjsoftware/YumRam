@@ -84,7 +84,8 @@ function Invoke-YumWarpApi {
     param([string]$Method,[string]$Path,$Body,[string]$Token)
     [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $h=@{'CF-Client-Version'='a-6.3-1922'}; if($Token){ $h['Authorization']='Bearer '+$Token }
-    $p=@{Method=$Method;Uri=($script:YumWarpApi+$Path);Headers=$h;UserAgent=('YUMRAM/'+[string]$script:Yum.Version);TimeoutSec=30;ContentType='application/json; charset=utf-8';UseBasicParsing=$true}
+    $ver=''; try{ $ver=[string]$script:Yum.Config['Version'] }catch{}
+    $p=@{Method=$Method;Uri=($script:YumWarpApi+$Path);Headers=$h;UserAgent=('YUMRAM/'+$ver).TrimEnd('/');TimeoutSec=30;ContentType='application/json; charset=utf-8';UseBasicParsing=$true}
     if($null -ne $Body){ $p.Body=[Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Compress -Depth 5)) }
     return (Invoke-RestMethod @p)
 }
@@ -125,7 +126,11 @@ function New-YumWarpConfigFile {
     # a private temp file for the administrator script, which moves it to the protected folder. Returns the path.
     Remove-YumWarpRegistration   # an earlier device from a setup that was not finished: not left behind at Cloudflare
     $keys=New-YumWgKeyPair
-    $reg=Invoke-YumWarpApi -Method Post -Path '/reg' -Body ([ordered]@{key=$keys.Public;install_id='';fcm_token='';tos=(Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ');model='PC';type='Android';locale='en_US'})
+    $tos=(Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); $reg=$null
+    foreach($type in 'Windows','Android'){   # honest first; the Android form is what WARP's open clients use
+        try{ $reg=Invoke-YumWarpApi -Method Post -Path '/reg' -Body ([ordered]@{key=$keys.Public;install_id='';fcm_token='';tos=$tos;model='PC';type=$type;locale='en_US'}); $script:YumWarpRegisteredAs=$type; break }
+        catch{ if($type -eq 'Android'){ throw } }
+    }
     $w=ConvertFrom-YumWarpRegistration -Reg $reg
     try{ [void](Invoke-YumWarpApi -Method Patch -Path ('/reg/'+$w.Id) -Body @{warp_enabled=$true} -Token $w.Token) }catch{}
     # The device id and token (to remove the device later) are kept for this Windows account only (DPAPI).
