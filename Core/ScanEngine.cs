@@ -1138,7 +1138,8 @@ namespace YumScan
         static readonly string[] Packers = { "upx0", "upx1", ".aspack", ".adata", ".petite", ".mpress1", ".mpress2", ".themida", ".winlice", ".vmp0", ".vmp1", ".enigma1", ".enigma2", "pec2", ".nsp0", ".nsp1", ".packed", ".y0da", "kkrunchy", ".perplex", ".spack", ".svkp", "pebundle", ".boom", ".ccg", ".charmve", ".ecode", ".edata2" };
         static readonly Regex B64Run = new Regex(@"-(e|ec|en|enc|enco|encod|encodedcommand)\s+[A-Za-z0-9+/=]{40,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex LongB64 = new Regex(@"[A-Za-z0-9+/]{2000,}={0,2}", RegexOptions.CultureInvariant);
-        static readonly Regex Hidden = new Regex(@"-(w|wi|win|window|windowstyle)\s+(hidden|1)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex Quoted = new Regex("'[^']*'|\"[^\"]*\"", RegexOptions.CultureInvariant);
+        static readonly Regex Hidden =new Regex(@"-(w|wi|win|window|windowstyle)\s+(hidden|1)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         public static ScanHit Check(string name, byte[] buf, int len)
         {
@@ -1216,7 +1217,13 @@ namespace YumScan
             // big legitimate scripts (YUMRAM's own included) mention downloading and starting things far apart.
             // Lines that are detection patterns (a regex listing these very commands, as security tools have) are not commands.
             var cmdLines = new List<string>();
-            foreach (string ln in l.Split('\n')) { int bars = 0; foreach (char ch in ln) if (ch == '|') bars++; if (bars > 8 || ln.Contains("(?i)") || ln.Contains("\\b")) continue; cmdLines.Add(ln); }
+            // On such a line only what is OUTSIDE quotes counts: a pattern keeps the words in a string, a real command
+            // does not - so tacking "# (?i)" or "||||" onto a malicious line hides nothing.
+            foreach (string ln in l.Split('\n'))
+            {
+                int bars = 0; foreach (char ch in ln) if (ch == '|') bars++;
+                cmdLines.Add(bars > 8 || ln.Contains("(?i)") || ln.Contains("\\b") ? Quoted.Replace(ln, "''") : ln);
+            }
             string[] lines = cmdLines.ToArray();
             Func<string[], string[], bool> sameLine = delegate (string[] a, string[] b)
             {
@@ -1506,7 +1513,10 @@ namespace YumScan
             if (len <= 4 * 1024 * 1024 && regexAlways.Count > 0)
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                foreach (StrDef s in regexAlways) { if (sw.ElapsedMilliseconds > RegexBudgetMs) { System.Threading.Interlocked.Increment(ref RegexBudgetHits); break; } RunRegex(s, buf, len, found, rt); }
+                // Start at a different rule for each file, so when the budget runs out it is never the same rules that
+                // are skipped for every file; files cut short are counted (RegexBudgetHits) and reported.
+                int nAlways = regexAlways.Count, first = (int)((uint)name.GetHashCode() % (uint)nAlways);
+                for (int k = 0; k < nAlways; k++) { if (sw.ElapsedMilliseconds > RegexBudgetMs) { System.Threading.Interlocked.Increment(ref RegexBudgetHits); break; } RunRegex(regexAlways[(first + k) % nAlways], buf, len, found, rt); }
             }
             var ctx = new Ctx(); ctx.Buf = buf; ctx.Len = len; ctx.FileSize = fileSize; ctx.Hits = found; ctx.E = this;
             foreach (Rule r in rules)

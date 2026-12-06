@@ -31,7 +31,7 @@ function Get-YumVpnTunnels {
         foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
             if($n.OperationalStatus -ne 'Up'){continue}
             $t=('{0} {1}' -f $n.Name,$n.Description)
-            if($n.NetworkInterfaceType -eq 'Ppp' -or $t -match '(?i)\b(vpn|wireguard|wintun|openvpn|tap-windows|proton|nordlynx|mullvad|expressvpn|surfshark|windscribe)\b'){ $up+=[string]$n.Description }
+            if($n.NetworkInterfaceType -eq 'Ppp' -or $t -match '(?i)\b(vpn|yumram|wireguard|wintun|openvpn|tap-windows|proton|nordlynx|mullvad|expressvpn|surfshark|windscribe)\b'){ $up+=[string]$n.Description }
         }
     }catch{}
     return @($up | Select-Object -Unique)

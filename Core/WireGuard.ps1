@@ -84,7 +84,7 @@ function Get-YumWireGuardTunnels {
         $engine=if($t.PSObject.Properties['Engine'] -and [string]$t.Engine){[string]$t.Engine}else{'WireGuard'}
         $svc=$null; try{ $svc=Get-Service -Name (Get-YumTunnelServiceName $t) -ErrorAction Stop }catch{}
         $running=($null -ne $svc -and [string]$svc.Status -eq 'Running'); $err=''; $hs=$null
-        if($engine -eq 'YUMRAM'){ $st=Get-YumOwnTunnelStatus -Name ([string]$t.Name); if($st){ if($running -and [string]$st.State -eq 'Failed'){ $err=[string]$st.Error }; try{ if([string]$st.LastHandshake){ $hs=[datetime]::Parse([string]$st.LastHandshake).ToLocalTime() } }catch{} } }
+        if($engine -eq 'YUMRAM'){ $st=Get-YumOwnTunnelStatus -Name ([string]$t.Name); if($st){ if([string]$st.State -eq 'Failed'){ $err=[string]$st.Error }; try{ if([string]$st.LastHandshake){ $hs=[datetime]::Parse([string]$st.LastHandshake).ToLocalTime() } }catch{} } }
         $out+=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Server=[string]$t.Server;Provider=[string]$t.Provider;KillSwitch=[bool]$t.KillSwitch;Engine=$engine;Installed=($null -ne $svc);Running=($running -and -not $err);Status=$(if($svc){[string]$svc.Status}else{'Missing'});Error=$err;LastHandshake=$hs}
     }
     return $out
@@ -180,7 +180,11 @@ function Set-YumWireGuardTunnelState {
         $svcName=if($t){ Get-YumTunnelServiceName $t }else{ 'WireGuardTunnel$'+$Name }
         $sc=New-Object System.ServiceProcess.ServiceController ($svcName)
         try{
-            if($Connect){ if($sc.Status -ne 'Running'){ $sc.Start(); $sc.WaitForStatus('Running',[TimeSpan]::FromSeconds(15)) } }
+            if($Connect){
+                # 5.27.6: a YUMRAM tunnel that failed is started fresh (never reported as connected while it is down).
+                if($sc.Status -eq 'Running' -and $svcName -like 'YumTunnel$*'){ $st=Get-YumOwnTunnelStatus -Name $Name; if($st -and [string]$st.State -eq 'Failed'){ $sc.Stop(); $sc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15)); $sc.Refresh() } }
+                if($sc.Status -ne 'Running'){ $sc.Start(); $sc.WaitForStatus('Running',[TimeSpan]::FromSeconds(15)) }
+            }
             else{ if($sc.Status -ne 'Stopped'){ $sc.Stop(); $sc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15)) } }
         } finally { $sc.Dispose() }
         try{ Write-YumLog ('WireGuard: {0} {1}.' -f $Name,$(if($Connect){'connected'}else{'disconnected'})) }catch{}
@@ -201,9 +205,20 @@ function Test-YumInternetReach {
 function Wait-YumWireGuardTraffic {
     # WireGuard shows a tunnel as connected before the server has answered. With the kill switch on, a server that
     # never answers means NO internet - so after connecting, wait (in the background) until traffic really flows.
-    param([int]$Seconds=15)
-    $until=(Get-Date).AddSeconds($Seconds)
-    while((Get-Date) -lt $until){ if(Test-YumInternetReach -TimeoutMs 1500){ return $true }; Start-Sleep -Milliseconds 500 }
+    # 5.27.6: for a tunnel on YUMRAM's own engine (-Name) the engine's own verdict counts: Connected only after the
+    # server's handshake, Failed (or the service stopped) = not connected - open internet alone proves nothing then.
+    param([int]$Seconds=15,[string]$Name='')
+    $until=(Get-Date).AddSeconds($Seconds); $own=$false; $since=(Get-Date).ToUniversalTime().AddSeconds(-30)
+    if($Name){ $t=@(Get-YumWireGuardList | Where-Object { [string]$_.Name -eq $Name }) | Select-Object -First 1; $own=($t -and (Get-YumTunnelServiceName $t) -like 'YumTunnel$*') }
+    while((Get-Date) -lt $until){
+        if($own){
+            $st=Get-YumOwnTunnelStatus -Name $Name; $svc=$null; try{ $svc=Get-Service -Name ('YumTunnel$'+$Name) -ErrorAction Stop }catch{}
+            if($null -eq $svc -or [string]$svc.Status -eq 'Stopped' -or ($st -and [string]$st.State -eq 'Failed')){ return $false }
+            $fresh=$false; try{ $fresh=($st -and [datetime]::Parse([string]$st.Started).ToUniversalTime() -gt $since) }catch{}
+            if($fresh -and [string]$st.State -eq 'Connected' -and (Test-YumInternetReach -TimeoutMs 1500)){ return $true }
+        } elseif(Test-YumInternetReach -TimeoutMs 1500){ return $true }
+        Start-Sleep -Milliseconds 500
+    }
     return $false
 }
 

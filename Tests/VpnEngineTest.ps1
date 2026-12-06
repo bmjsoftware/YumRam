@@ -58,5 +58,21 @@ $oldGs=$script:Yum['GameSession']; try{
     Assert-That (Test-YumVpnGameRunning) 'A running game is seen.'
     Assert-That ($null -eq (Invoke-YumWireGuardAutoConnect)) 'No automatic VPN connect during a game.'
 } finally { $script:Yum['GameSession']=$oldGs }
-Assert-That ((Get-Content (Join-Path $repoRoot 'UI\SecurityPage.ps1') -Raw) -match 'Test-YumVpnGameRunning') 'Connect / Disconnect asks first while a game runs.'
+$sp=Get-Content (Join-Path $repoRoot 'UI\SecurityPage.ps1') -Raw
+Assert-That ($sp -match 'Test-YumVpnGameRunning') 'Connect / Disconnect asks first while a game runs.'
+
+# One-step config: "Get a free config" watches Downloads and offers the new .conf (already-added ones are skipped).
+Assert-That ($sp -match "'wgadd'\{'wgget'\}" -and $sp -match "'wgget' \{" -and (Get-Content (Join-Path $repoRoot 'UI\MainWindow.ps1') -Raw) -match 'Invoke-YumVpnConfigWatch') 'Get a free config starts the Downloads watch from the window timer.'
+$ast=[Management.Automation.Language.Parser]::ParseInput($sp,[ref]$null,[ref]$null)
+$fn=$ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Find-YumNewVpnConfigs' },$true)
+Invoke-Expression $fn.Extent.Text
+$fake=Join-Path $env:TEMP ('yumvpn-'+[guid]::NewGuid().ToString('N').Substring(0,8)); $realProfile=$env:USERPROFILE
+try{
+    [void][IO.Directory]::CreateDirectory((Join-Path $fake 'Downloads')); $env:USERPROFILE=$fake
+    $since=(Get-Date).AddMinutes(-1)
+    $old=Join-Path $fake 'Downloads\old.conf'; [IO.File]::WriteAllText($old,'x'); [IO.File]::SetLastWriteTime($old,(Get-Date).AddDays(-3))
+    [IO.File]::WriteAllText((Join-Path $fake 'Downloads\Proton-US-FREE-1.conf'),'x'); [IO.File]::WriteAllText((Join-Path $fake 'Downloads\notes.txt'),'x')
+    $found=@(Find-YumNewVpnConfigs -Since $since)
+    Assert-That ($found.Count -eq 1 -and $found[0].Name -eq 'Proton-US-FREE-1.conf') 'Only a new .conf in Downloads is offered.'
+} finally { $env:USERPROFILE=$realProfile; Remove-Item -LiteralPath $fake -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host ('VpnEngineTest passed ({0}).' -f $layout)

@@ -77,8 +77,10 @@ try{
       $arch=switch($env:PROCESSOR_ARCHITECTURE){ 'ARM64'{'arm64'} 'x86'{'x86'} default{'amd64'} }
       $cand=@(Get-ChildItem -LiteralPath (Join-Path $tmp 'x') -Recurse -Filter wireguard.dll | Where-Object { $_.FullName -match ('\\'+$arch+'\\wireguard\.dll$') })
       if(-not $cand.Count){ throw ('The WireGuard driver download has no {0} version.' -f $arch) }
-      if(-not (& $good $cand[0].FullName)){ throw 'The downloaded WireGuard driver is not signed by WireGuard LLC - not used.' }
-      Copy-Item -LiteralPath $cand[0].FullName -Destination $dll -Force
+      # Copied into the protected folder first and checked THERE: nothing running as the user can swap it after the check.
+      $incoming=Join-Path $root 'wireguard.incoming.dll'; Copy-Item -LiteralPath $cand[0].FullName -Destination $incoming -Force
+      if(-not (& $good $incoming)){ Remove-Item -LiteralPath $incoming -Force -ErrorAction SilentlyContinue; throw 'The downloaded WireGuard driver is not signed by WireGuard LLC - not used.' }
+      Move-Item -LiteralPath $incoming -Destination $dll -Force
     } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
   }
   # The engine: built from YUMRAM's source, kept where only administrators can change it.
@@ -105,7 +107,11 @@ try{
   # Connect and wait for the engine's verdict.
   Restart-Service -Name $svc -Force -ErrorAction SilentlyContinue; if((Get-Service -Name $svc).Status -ne 'Running'){ Start-Service -Name $svc }
   $sf=Join-Path $statusDir ($Name+'.json')
-  for($i=0;$i -lt 60;$i++){ Start-Sleep -Milliseconds 500; try{ $j=Get-Content -LiteralPath $sf -Raw | ConvertFrom-Json; $state=[string]$j.State; if($state -eq 'Connected'){ break }; if($state -eq 'Failed'){ throw ('The tunnel did not start: '+[string]$j.Error) } }catch{ if($_.Exception.Message -like 'The tunnel did not start*'){ throw } } }
+  # Connected = the server answered (the engine reports it after the handshake). A server that stays silent is
+  # disconnected again: with the kill switch on it would otherwise leave the PC without internet.
+  $t0=(Get-Date).ToUniversalTime().AddSeconds(-2)
+  for($i=0;$i -lt 60;$i++){ Start-Sleep -Milliseconds 500; try{ $j=Get-Content -LiteralPath $sf -Raw | ConvertFrom-Json; if([datetime]::Parse([string]$j.Started).ToUniversalTime() -lt $t0){ continue }; $state=[string]$j.State; if($state -eq 'Connected'){ break }; if($state -eq 'Failed'){ throw ('The tunnel did not start: '+[string]$j.Error) } }catch{ if($_.Exception.Message -like 'The tunnel did not start*'){ throw } } }
+  if($state -ne 'Connected'){ Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue; $state='NoAnswer' }   # added, but off
 }catch{ $err+=$_.Exception.Message }
 finally{ try{ Remove-Item -LiteralPath $Source -Force -ErrorAction SilentlyContinue }catch{} }
 [IO.File]::WriteAllText($ResultFile,(([pscustomobject]@{Ok=($err.Count -eq 0);Errors=@($err);State=$state}) | ConvertTo-Json),(New-Object Text.UTF8Encoding $false))

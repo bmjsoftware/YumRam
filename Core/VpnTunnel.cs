@@ -405,6 +405,7 @@ namespace YumVpn
             return all.Length > 0 ? new IPEndPoint(all[0], port) : null;
         }
 
+        // "Up" = the adapter is on: Connected once the server has answered (a handshake), Connecting until then.
         void Status(string state, string error)
         {
             try
@@ -415,18 +416,25 @@ namespace YumVpn
                     uint bytes = 0; dll.GetConfig(adapter, IntPtr.Zero, ref bytes);
                     if (bytes > 0) { IntPtr m = Marshal.AllocHGlobal((int)bytes); try { if (dll.GetConfig(adapter, m, ref bytes)) { var itf = (WG_INTERFACE)Marshal.PtrToStructure(m, typeof(WG_INTERFACE)); int off = Marshal.SizeOf(typeof(WG_INTERFACE)); for (int i = 0; i < itf.PeersCount; i++) { var p = (WG_PEER)Marshal.PtrToStructure(m + off, typeof(WG_PEER)); rx += p.RxBytes; tx += p.TxBytes; if ((long)p.LastHandshake > hs) hs = (long)p.LastHandshake; off += Marshal.SizeOf(typeof(WG_PEER)) + (int)p.AllowedIPsCount * Marshal.SizeOf(typeof(WG_ALLOWED_IP)); } } } finally { for (int i = 0; i < bytes; i++) Marshal.WriteByte(m, i, 0); Marshal.FreeHGlobal(m); } }
                 }
+                if (state == "Up") state = hs > 0 ? "Connected" : "Connecting";
+                lastState = state;
                 string hsText = hs > 0 ? DateTime.FromFileTimeUtc(hs).ToString("o") : "";
                 string json = string.Format("{{\"Name\":\"{0}\",\"State\":\"{1}\",\"Error\":\"{2}\",\"Endpoint\":\"{3}\",\"Started\":\"{4}\",\"LastHandshake\":\"{5}\",\"RxBytes\":{6},\"TxBytes\":{7},\"KillSwitch\":{8},\"Updated\":\"{9}\",\"Pid\":{10}}}",
                     Esc(name), state, Esc(error ?? ""), Esc(endpointText), started.ToUniversalTime().ToString("o"), hsText, rx, tx, fw != null ? "true" : "false", DateTime.UtcNow.ToString("o"), System.Diagnostics.Process.GetCurrentProcess().Id);
                 Directory.CreateDirectory(StatusRoot); string f = Path.Combine(StatusRoot, name + ".json"), t = f + ".tmp";
-                File.WriteAllText(t, json, new UTF8Encoding(false)); if (File.Exists(f)) File.Delete(f); File.Move(t, f);
+                File.WriteAllText(t, json, new UTF8Encoding(false));
+                if (File.Exists(f)) File.Replace(t, f, null); else File.Move(t, f);   // readers never see a missing file
             }
             catch (Exception) { }
         }
         static string Esc(string s) { return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " "); }
 
-        public void Start() { started = DateTime.Now; worker = new Thread(Run); worker.IsBackground = true; worker.Start(); }
-        public void Stop() { stop.Set(); if (worker != null) worker.Join(15000); Cleanup(); Status("Stopped", ""); }
+        // Called once when the tunnel could not start or broke: the service stops itself, so a failed tunnel is never
+        // left "running" (Connect then starts it fresh) and the status keeps the reason.
+        public Action Failed; string failure; volatile string lastState = "";
+        readonly object gate = new object();
+        public void Start() { started = DateTime.Now; failure = null; worker = new Thread(Run); worker.IsBackground = true; worker.Start(); }
+        public void Stop() { stop.Set(); if (worker != null && worker != Thread.CurrentThread) worker.Join(15000); Cleanup(); Status(failure != null ? "Failed" : "Stopped", failure ?? ""); }
 
         void Run()
         {
@@ -458,18 +466,26 @@ namespace YumVpn
                 foreach (WgPeer p in c.Peers) foreach (var a in p.AllowedIPs) Net.AddRoute(luid, a.Key, a.Value);
                 Net.SetDns(luid, c.Dns, c.DnsSearch);
                 bool full = c.FullTunnel4 || c.FullTunnel6;
-                if (killSwitch && full && c.Peers.Count == 1) fw = new Firewall(luid, System.Reflection.Assembly.GetEntryAssembly().Location, c.Dns, allowLan);
+                // The kill switch permits the service's own traffic by program, so it covers every peer's server.
+                if (killSwitch && full) fw = new Firewall(luid, System.Reflection.Assembly.GetEntryAssembly().Location, c.Dns, allowLan);
                 if (!dll.SetState(adapter, 1)) throw new Exception("the tunnel could not be switched on (" + Marshal.GetLastWin32Error() + ")");
-                Status("Connected", "");
-                while (!stop.WaitOne(3000)) Status("Connected", "");
+                Status("Up", "");
+                while (!stop.WaitOne(lastState == "Connected" ? 3000 : 500)) Status("Up", "");   // quick until the server answers
             }
-            catch (Exception e) { Status("Failed", e.Message); Cleanup(); Status("Failed", e.Message); }
+            catch (Exception e)
+            {
+                failure = e.Message; Status("Failed", e.Message); Cleanup(); Status("Failed", e.Message);
+                if (Failed != null && !stop.WaitOne(0)) { try { Failed(); } catch (Exception) { } }
+            }
         }
         void Cleanup()
         {
-            try { if (fw != null) { fw.Dispose(); fw = null; } } catch (Exception) { }
-            try { if (adapter != IntPtr.Zero && dll != null) { dll.SetState(adapter, 0); dll.Close(adapter); } } catch (Exception) { }   // closing removes the adapter, its addresses and routes
-            adapter = IntPtr.Zero;
+            lock (gate)   // Stop() and a failing worker may both clean up
+            {
+                try { if (fw != null) { fw.Dispose(); fw = null; } } catch (Exception) { }
+                try { if (adapter != IntPtr.Zero && dll != null) { dll.SetState(adapter, 0); dll.Close(adapter); } } catch (Exception) { }   // closing removes the adapter, its addresses and routes
+                adapter = IntPtr.Zero;
+            }
         }
     }
 
@@ -477,7 +493,11 @@ namespace YumVpn
     public class TunnelService : ServiceBase
     {
         readonly Tunnel t;
-        public TunnelService(string name) { ServiceName = "YumTunnel$" + name; CanStop = true; CanShutdown = true; t = new Tunnel(name); }
+        public TunnelService(string name)
+        {
+            ServiceName = "YumTunnel$" + name; CanStop = true; CanShutdown = true; t = new Tunnel(name);
+            t.Failed = delegate { new Thread(delegate () { try { Stop(); } catch (Exception) { } }) { IsBackground = true }.Start(); };
+        }
         protected override void OnStart(string[] args) { t.Start(); }
         protected override void OnStop() { t.Stop(); }
         protected override void OnShutdown() { t.Stop(); }

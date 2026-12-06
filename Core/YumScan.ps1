@@ -57,16 +57,19 @@ function Invoke-YumOwnScan {
     $exclude=@()
     try{ $exclude+=(Get-YumClamAvPaths).Quarantine }catch{}
     try{ $exclude+=(Join-Path $script:Yum.ConfigDirectory 'scan-quarantine') }catch{}
+    $budget0=$e.RegexBudgetHits   # the engine is reused: count this scan only
     $e.ScanTree([string[]]$Targets,$Shared,[string[]]$exclude)
+    $partly=[int]($e.RegexBudgetHits-$budget0)
     $found=@($Shared.Found)
     $log=$null
     try{
         $log=Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'
         $lines=@(('YUMRAM scan {0:u} - engine: {1:N0} rules, {2:N0} hashes' -f (Get-Date),$e.RuleCount,$e.HashCount),('Scanned: '+($Targets -join '; ')),('Files: {0:N0}, found: {1}, unreadable: {2}, skipped (empty or over 200 MB): {3}, {4:N1} s' -f [int]$Shared.Files,$found.Count,$e.Errors,$e.Skipped,$sw.Elapsed.TotalSeconds))
+        if($partly){ $lines+=('{0:N0} large file(s) reached the time limit for the slowest rules and were checked by the rest (a different set each file).' -f $partly) }
         foreach($h in $found){ $lines+=('{0}: {1} ({2})' -f $h.Path,$h.Threat,$h.Layer) }
         [IO.File]::WriteAllLines($log,[string[]]$lines)
     }catch{}
-    return [pscustomobject]@{Success=$true;Files=[int]$Shared.Files;Found=$found;Message=$(if($Shared['Cancel']){'Stopped.'}else{''});Log=$log;Errors=$e.Errors;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1);Rules=$e.RuleCount;Hashes=$e.HashCount}
+    return [pscustomobject]@{Success=$true;Files=[int]$Shared.Files;Found=$found;Message=$(if($Shared['Cancel']){'Stopped.'}else{''});Log=$log;Errors=$e.Errors;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1);Rules=$e.RuleCount;Hashes=$e.HashCount;PartlyChecked=$partly}
 }
 
 function Test-YumOwnScanEngine {
