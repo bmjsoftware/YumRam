@@ -42,7 +42,7 @@ function Get-YumThemeList {
         [pscustomobject]@{Name='Midnight';Label='Midnight';Text='Deep blue with a sky-blue accent.'}
         [pscustomobject]@{Name='Oled';Label='OLED black';Text='True black backgrounds - saves power on OLED screens.'}
         [pscustomobject]@{Name='Forest';Label='Forest';Text='Dark green-grey with an emerald accent.'}
-        [pscustomobject]@{Name='Pink';Label='Pink';Text='Deep rose pink with a hot-pink accent.'}
+        [pscustomobject]@{Name='Pink';Label='Dark pink';Text='Dark pink with a hot-pink accent.'}
         [pscustomobject]@{Name='Classic';Label='Classic purple';Text='The original YUMRAM look.'}
     )
 }
@@ -67,7 +67,10 @@ function Get-YumThemeRoles {
         'Midnight'{ $r=@{Bg='0B1020';Bg2='0F1528';Surface='121A2E';Surface2='18213A';Surface3='1D2742';Hover='222D4A';Deep='1A2340';Line='26314F';LineStrong='38466E';Line3='46557F';Text='EEF2FB';Muted='A7B2CC';Muted2='A6B1CB';Faint='7B88A6';Faint2='7D8AA8'} + $dark + (New-YumAccentRoles '3B82F6'); $r.AccentSoft='1A2A4A' }
         'Oled'    { $r=@{Bg='000000';Bg2='050505';Surface='0A0A0B';Surface2='121214';Surface3='17171A';Hover='1C1C20';Deep='101012';Line='222226';LineStrong='38383F';Line3='48484F';Text='F5F5F7';Muted='A8A8B0';Muted2='A7A7AF';Faint='7A7A84';Faint2='7C7C86'} + $dark + (New-YumAccentRoles 'A855F7'); $r.AccentSoft='1E1430' }
         'Forest'  { $r=@{Bg='0E1412';Bg2='121A17';Surface='15201C';Surface2='1B2924';Surface3='20302A';Hover='253830';Deep='1A2621';Line='283A33';LineStrong='3B5449';Line3='4A6558';Text='EEF5F1';Muted='A6BDB2';Muted2='A5BCB1';Faint='7A9387';Faint2='7C9589'} + $dark + (New-YumAccentRoles '059669'); $r.AccentSoft='173A2E' }
-        'Pink'    { $r=@{Bg='2A101D';Bg2='321421';Surface='381727';Surface2='441D30';Surface3='4C2237';Hover='56283F';Deep='4A2035';Line='5A2E44';LineStrong='7C405E';Line3='8E506F';Text='FDEFF6';Muted='D6AEC3';Muted2='D5ADC2';Faint='AE8197';Faint2='B08399'} + $dark + (New-YumAccentRoles 'EC4899'); $r.AccentSoft='5C1F3E' }   # 5.27.5 (user: "need pink theme aswell"; "more pink less purple"): Midnight's depths at a rose-pink hue (~340°)
+        'Pink'    { $r=@{Bg='1C0C14';Bg2='2C1420';Surface='2C1621';Surface2='391D2B';Surface3='472234';Hover='4E273B';Deep='512139';Line='5A2C43';LineStrong='893F64';Line3='95486E';Text='FBEEF4';Muted='CBA9BA';Muted2='C9A9B9';Faint='A27B8E';Faint2='A37D90'} + $dark + (New-YumAccentRoles 'EC4899'); $r.AccentSoft='54203A' }
+        # 5.27.5 Pink (user: "need pink theme aswell" ... "definitely dark pink theme, just better", "not so dark"): the twin
+        # of Classic purple - each Classic colour keeps its lightness and saturation with the hue turned from purple to
+        # pink (~330 deg), backgrounds one notch lighter; accent pink-500 EC4899, the twin of Classic's purple-500 A855F7.
         'Light'   { $r=@{Bg='F4F4F7';Bg2='EDEDF2';Surface='FFFFFF';Surface2='F0F0F5';Surface3='E9E9F0';Hover='E6E3F0';Deep='ECE7F7';Line='E0DEE8';LineStrong='C9C5D6';Line3='B4AFC4';Text='1C1A22';Muted='55515F';Muted2='56525F';Faint='77727F';Faint2='78737F'} + $lightStatus + (New-YumAccentRoles '7C3AED' -Light) }
         'System'  { $w=Get-YumWindowsThemeInfo; $base=if($w.Light){'Light'}else{'Dark'}; $r=Get-YumThemeRoles -Name $base
                     if($w.Accent -match '^[0-9A-F]{6}$'){ $acc=New-YumAccentRoles $w.Accent -Light:$w.Light; foreach($k in @($acc.Keys)){ if(-not $w.Light -and $k -eq 'AccentSoft'){ continue }; $r[$k]=$acc[$k] }; if(-not $w.Light){ $r.AccentSoft=(ConvertTo-YumHexShade $w.Accent -0.75) } }
