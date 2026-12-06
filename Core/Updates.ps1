@@ -3,7 +3,7 @@
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 # 5.10: updates from GitHub Releases.
 #
-# Check:   GET https://api.github.com/repos/<UpdateRepository>/releases/latest at most once a day (opt-out
+# Check:   GET https://api.github.com/repos/<UpdateRepository>/releases/latest about every 15 minutes (opt-out
 #          in Settings). Only a generic User-Agent is sent; nothing about you or your PC.
 # Verify:  the release must contain YUMRAM-<version>.zip and its SHA-256 (GitHub's own asset "digest",
 #          or a SHA256SUMS.txt asset), AND (5.27.7) a manifest signed with BMJ Software's own update key that names

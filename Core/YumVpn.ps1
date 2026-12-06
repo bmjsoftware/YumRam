@@ -202,7 +202,9 @@ try{
   & icacls.exe $statusDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
   # The driver: WireGuard LLC's signed wireguard.dll for this PC's processor.
   $dll=Join-Path $root 'wireguard.dll'
-  $good={ param($p) $s=Get-AuthenticodeSignature -LiteralPath $p; ($s.Status -eq 'Valid' -and [string]$s.SignerCertificate.Subject -match 'WireGuard LLC') }
+  # 5.27.8 (audit): the exact publisher - the certificate's name (CN) and organisation (O) are both exactly
+  # "WireGuard LLC", not just any certificate whose subject contains the words.
+  $good={ param($p) $s=Get-AuthenticodeSignature -LiteralPath $p; if($s.Status -ne 'Valid' -or -not $s.SignerCertificate){ return $false }; $sub=[string]$s.SignerCertificate.Subject; ($s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) -ceq 'WireGuard LLC' -and $sub -cmatch '(^|, )O=WireGuard LLC(,|$)') }
   if(-not ([IO.File]::Exists($dll) -and (& $good $dll))){
     [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
     $zipName=$Fallback; try{ $list=(Invoke-WebRequest -UseBasicParsing -Uri $Index -TimeoutSec 30).Content; $m=@([regex]::Matches($list,'wireguard-nt-(\d+(?:\.\d+)*)\.zip') | ForEach-Object { $_.Value } | Sort-Object { [version](($_ -replace '^wireguard-nt-|\.zip$','') + $(if(($_ -replace '^wireguard-nt-|\.zip$','') -notmatch '\.'){'.0'}else{''})) } -Unique); if($m.Count){ $zipName=$m[-1] } }catch{}

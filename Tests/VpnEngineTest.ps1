@@ -74,6 +74,8 @@ foreach($pair in @(@('add',(New-YumVpnAddScript)),@('remove',(New-YumWireGuardRe
 }
 $add=New-YumVpnAddScript
 Assert-That ($add -match 'Get-AuthenticodeSignature' -and $add -match 'WireGuard LLC') 'The driver is used only with WireGuard LLC''s valid signature.'
+# 5.27.8 (audit): the exact name and organisation, not "subject contains WireGuard LLC".
+Assert-That ($add -match "SimpleName,\`$false\) -ceq 'WireGuard LLC'" -and $add -match 'O=WireGuard LLC' -and $add -notmatch "Subject -match 'WireGuard LLC'") 'The driver signer must be matched exactly (CN and O).'
 Assert-That ($add -match "icacls\.exe \`$root /inheritance:r" -and $add -notmatch '\$root[^\r\n]*S-1-5-32-545') 'The engine folder (keys, YumTunnel.exe) is for SYSTEM and administrators only.'
 Assert-That ($add -match 'YumTunnel\.sha256') 'YumTunnel.exe is rebuilt when YUMRAM''s engine source changes.'
 Assert-That ((New-YumWireGuardRemoveScript) -match 'YumTunnel\$' -and (New-YumWireGuardRemoveScript) -match 'uninstalltunnelservice') 'Remove handles both engines.'
