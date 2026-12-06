@@ -261,7 +261,7 @@ function Invoke-YumSecurityAction {
             { $_ -in 'wgconnect','wgdisconnect' } {
                 $t=$r.Data; $c=($a -eq 'wgconnect')
                 $ui.Details.Text=$(if($c){'Connecting {0}…' -f $t.Label}else{'Disconnecting {0}…' -f $t.Label})
-                if(Set-YumWireGuardTunnelState -Name ([string]$t.Name) -Connect $c){ $msg=$(if($c){'VPN connected: {0}' -f $t.Label}else{'VPN disconnected'}) }else{ $msg=('Windows did not allow it. Remove the tunnel and add it again so YUMRAM can set it up.') }
+                if(Set-YumWireGuardTunnelState -Name ([string]$t.Name) -Connect $c){ $msg=$(if($c){'VPN connected: {0}. It is ready in a few seconds - then press Check my connection.' -f $t.Label}else{'VPN disconnected'}) }else{ $msg=('Windows did not allow it. Remove the tunnel and add it again so YUMRAM can set it up.') }
                 $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}
                 Update-YumWireGuardRows -State $State
             }

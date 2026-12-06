@@ -1,5 +1,9 @@
 # User settings and runtime data (created on first run; never publish)
 config.json
+wireguard-tunnels.json
+defender-boost-undo.json
+game-sessions.json
+vpn-state.json
 YUMRAM.log
 *.log
 Runtime/
