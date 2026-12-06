@@ -50,8 +50,8 @@ function ConvertFrom-YumWireGuardConfig {
     if($scripts.Count){ $problems+=('It runs commands ({0}) - those would run with full system rights, so YUMRAM does not add configs with them.' -f (($scripts | Select-Object -Unique) -join ', ')) }
     $full=(@($allowed | Where-Object { $_ -in '0.0.0.0/0','::/0' }).Count -gt 0)
     $server=($endpoint -replace ':\d+$','')
-    $provider=if($server -match '(?i)protonvpn|proton\.me'){'Proton VPN'}elseif($server -match '(?i)mullvad'){'Mullvad'}elseif($Text -match '(?im)^#.*\bProton'){'Proton VPN'}elseif($Text -match '(?im)^#.*\bMullvad'){'Mullvad'}else{''}
-    return [pscustomobject]@{Valid=($problems.Count -eq 0);Problems=@($problems);Endpoint=$endpoint;Server=$server;Address=[string]$iface['address'];Dns=[string]$iface['dns'];FullTunnel=$full;KillSwitch=($full -and $peers -eq 1);Peers=$peers;Provider=$provider}
+    $provider=if($server -match '(?i)cloudflareclient\.com' -or $Text -match '(?im)^#.*\bCloudflare WARP'){'YUMRAM free VPN (Cloudflare WARP)'}elseif($server -match '(?i)protonvpn|proton\.me'){'Proton VPN'}elseif($server -match '(?i)mullvad'){'Mullvad'}elseif($Text -match '(?im)^#.*\bProton'){'Proton VPN'}elseif($Text -match '(?im)^#.*\bMullvad'){'Mullvad'}else{''}
+    return [pscustomobject]@{Valid=($problems.Count -eq 0);Problems=@($problems);Endpoint=$endpoint;Server=$server;Address=[string]$iface['address'];Dns=[string]$iface['dns'];FullTunnel=$full;KillSwitch=$(if((Get-Command Get-YumVpnEngine -ErrorAction SilentlyContinue) -and (Get-YumVpnEngine) -eq 'YUMRAM'){$full}else{($full -and $peers -eq 1)});Peers=$peers;Provider=$provider}
 }
 
 function Get-YumWireGuardTunnelName {
@@ -255,6 +255,10 @@ function New-YumWireGuardRows {
     if($tunnels.Count){
         $auto=($script:Yum.Config['VpnAutoConnectOpenWifi'] -ne $false)
         $rows+=New-YumSecurityRow -Area 'Network' -Name 'Connect on open Wi-Fi' -State 'Info' -Text $(if($auto){'On: when you join a Wi-Fi without a password, YUMRAM connects your tunnel by itself.'}else{'Off: YUMRAM only warns on open Wi-Fi.'}) -Advice 'Cafés, hotels and airports: anyone nearby can read what is not encrypted on an open Wi-Fi.' -Action 'wgauto' -ActionText $(if($auto){'Turn off'}else{'Turn on'}) -StateText $(if($auto){'On'}else{'Off'})
+    }
+    # 5.27.6: the free built-in VPN - one click, no account, no file (Cloudflare WARP through YUMRAM's own engine).
+    if($own -and -not @($tunnels | Where-Object { Test-YumWarpTunnel $_ }).Count){
+        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Free VPN (built into YUMRAM)' -State $(if($tunnels.Count){'Info'}else{'Warning'}) -Text 'One click: encrypts everything this PC sends, so the Wi-Fi owner and your internet provider cannot see what you do. Free, no account, no data limit.' -Advice ('Runs on Cloudflare WARP, a free service from Cloudflare, through YUMRAM''s own VPN engine with the kill switch and DNS leak blocking. YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent. Websites still see roughly your country; to appear in another country add a Proton VPN config below.'+"`n`n"+'Turning it on asks you to accept Cloudflare''s terms once, then Windows asks for administrator permission once. After that: one click to connect or disconnect.') -Action 'warpon' -ActionText 'Turn on free VPN' -StateText $(if($tunnels.Count){'Off'}else{'Not set up'})
     }
     $rows+=New-YumSecurityRow -Area 'Network' -Name $(if($tunnels.Count){'Add another VPN tunnel'}else{'Your own VPN tunnel (WireGuard)'}) -State 'Info' -Text $(if($tunnels.Count){'Add a config for another server or country.'}else{ if($own){'Add a WireGuard config file (.conf) and YUMRAM connects it with its own VPN engine - no VPN app needed.'}else{'WireGuard is installed. Add a config file (.conf) and YUMRAM connects it for you.'} }) -Advice $why -Action 'wgadd' -ActionText 'Add a WireGuard config…' -StateText $(if($tunnels.Count){'Info'}else{'Not set up'})
     return $rows

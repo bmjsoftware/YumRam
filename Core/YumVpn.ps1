@@ -15,9 +15,140 @@
 # by SYSTEM and administrators (the config holds your private key); YumTunnel.exe can only be replaced by them. This
 # Windows account gets the right to start and stop its tunnel service, so Connect / Disconnect need no prompt. The
 # status folder (%ProgramData%\YUMRAM\VpnStatus) is readable by users: state, handshake time and byte counts only.
+#
+# The free built-in VPN (user: "should be programmed in so the user doesn't have to do something they don't know"):
+# one click, no account, no file. It runs on Cloudflare WARP - free, no data limit - through the same WireGuard engine.
+# YUMRAM makes the key pair on this PC (the private key never leaves it), registers the public key with Cloudflare
+# once, after the user accepted Cloudflare's terms in YUMRAM, and builds the config itself.
+# Network calls: api.cloudflareclient.com - POST /reg once (public key, terms-accepted time, locale; no name, no email,
+# no hardware ID), PATCH to switch the device on, DELETE when the user removes the free VPN. The tunnel then talks to
+# Cloudflare's WARP endpoint (engage.cloudflareclient.com:2408). WARP hides traffic from the Wi-Fi and the internet
+# provider; websites still see roughly your country (for another country: a Proton VPN config).
 
 $script:YumWgNtIndex='https://download.wireguard.com/wireguard-nt/'
 $script:YumWgNtFallback='wireguard-nt-1.1.zip'
+$script:YumWarpApi='https://api.cloudflareclient.com/v0a1922'
+$script:YumWarpTermsUrl='https://www.cloudflare.com/application/terms/'
+$script:YumWarpPrivacyUrl='https://www.cloudflare.com/application/privacypolicy/'
+$script:YumWarpTunnelFile='YUMRAM-Free-VPN'
+
+# X25519 (RFC 7748) for WireGuard key pairs - .NET Framework has none. Constant structure (Montgomery ladder with a
+# conditional swap), System.Numerics only; checked against RFC 7748's test vectors by Tests\VpnEngineTest.ps1.
+$script:YumX25519Source=@'
+using System; using System.Numerics; using System.Security.Cryptography;
+namespace YumVpnKeys {
+  public static class X25519 {
+    static readonly BigInteger P = BigInteger.Pow(2, 255) - 19;
+    static BigInteger M(BigInteger v) { v %= P; return v.Sign < 0 ? v + P : v; }
+    static BigInteger Le(byte[] b) { byte[] t = new byte[33]; Array.Copy(b, t, 32); return new BigInteger(t); }
+    static byte[] ToLe(BigInteger v) { byte[] r = new byte[32]; byte[] b = v.ToByteArray(); Array.Copy(b, r, Math.Min(32, b.Length)); return r; }
+    public static byte[] ScalarMult(byte[] scalar, byte[] point) {
+      if (scalar.Length != 32 || point.Length != 32) throw new ArgumentException("32-byte inputs");
+      byte[] k = (byte[])scalar.Clone(); k[0] &= 248; k[31] &= 127; k[31] |= 64;
+      byte[] u = (byte[])point.Clone(); u[31] &= 127;
+      BigInteger x1 = M(Le(u)), x2 = 1, z2 = 0, x3 = x1, z3 = 1; int swap = 0;
+      for (int t = 254; t >= 0; t--) {
+        int kt = (k[t >> 3] >> (t & 7)) & 1; swap ^= kt;
+        if (swap == 1) { BigInteger a = x2; x2 = x3; x3 = a; a = z2; z2 = z3; z3 = a; }
+        swap = kt;
+        BigInteger A = M(x2 + z2), AA = M(A * A), B = M(x2 - z2), BB = M(B * B), E = M(AA - BB);
+        BigInteger C = M(x3 + z3), D = M(x3 - z3), DA = M(D * A), CB = M(C * B);
+        x3 = M((DA + CB) * (DA + CB)); z3 = M(x1 * M((DA - CB) * (DA - CB)));
+        x2 = M(AA * BB); z2 = M(E * M(AA + 121665 * E));
+      }
+      if (swap == 1) { BigInteger a = x2; x2 = x3; x3 = a; a = z2; z2 = z3; z3 = a; }
+      return ToLe(M(x2 * BigInteger.ModPow(z2, P - 2, P)));
+    }
+    public static byte[] PublicKey(byte[] privateKey) { byte[] nine = new byte[32]; nine[0] = 9; return ScalarMult(privateKey, nine); }
+    public static byte[] NewPrivateKey() {
+      byte[] k = new byte[32]; using (var r = new RNGCryptoServiceProvider()) r.GetBytes(k);
+      k[0] &= 248; k[31] &= 127; k[31] |= 64; return k;
+    }
+  }
+}
+'@
+
+function Initialize-YumX25519 { if(-not ('YumVpnKeys.X25519' -as [type])){ Add-Type -TypeDefinition $script:YumX25519Source -ReferencedAssemblies System.Numerics } }
+
+function New-YumWgKeyPair {
+    # A WireGuard key pair made on this PC: @{Private;Public} in base64.
+    Initialize-YumX25519
+    $k=[YumVpnKeys.X25519]::NewPrivateKey()
+    try{ return [pscustomobject]@{Private=[Convert]::ToBase64String($k);Public=[Convert]::ToBase64String([YumVpnKeys.X25519]::PublicKey($k))} }
+    finally{ [Array]::Clear($k,0,$k.Length) }
+}
+
+function Get-YumWarpAccountPath { Join-Path $script:Yum.ConfigDirectory 'warp-device.dat' }
+
+function Invoke-YumWarpApi {
+    param([string]$Method,[string]$Path,$Body,[string]$Token)
+    [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $h=@{'CF-Client-Version'='a-6.3-1922'}; if($Token){ $h['Authorization']='Bearer '+$Token }
+    $p=@{Method=$Method;Uri=($script:YumWarpApi+$Path);Headers=$h;UserAgent=('YUMRAM/'+[string]$script:Yum.Version);TimeoutSec=30;ContentType='application/json; charset=utf-8';UseBasicParsing=$true}
+    if($null -ne $Body){ $p.Body=[Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Compress -Depth 5)) }
+    return (Invoke-RestMethod @p)
+}
+
+function ConvertFrom-YumWarpRegistration {
+    # Cloudflare's answer -> what the config needs. Pure (tests use it).
+    param($Reg)
+    $cfg=$Reg.config; $peer=@($cfg.peers)[0]
+    $ep=[string]$peer.endpoint.host; if(-not $ep){ $ep='engage.cloudflareclient.com:2408' }
+    if($ep -notmatch ':\d+$'){ $ep+=':2408' }
+    $v4=[string]$cfg.interface.addresses.v4; $v6=[string]$cfg.interface.addresses.v6
+    if(-not $v4 -or [string]$peer.public_key -notmatch '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$'){ throw 'Cloudflare''s answer was not understood.' }
+    return [pscustomobject]@{Id=[string]$Reg.id;Token=[string]$Reg.token;PeerKey=[string]$peer.public_key;Endpoint=$ep;V4=$v4;V6=$v6}
+}
+
+function New-YumWarpConfigText {
+    param([string]$PrivateKey,$Warp)
+    $addr=@($Warp.V4+'/32'); if($Warp.V6){ $addr+=($Warp.V6+'/128') }
+    $dns=@('1.1.1.1','1.0.0.1'); if($Warp.V6){ $dns+='2606:4700:4700::1111' }
+    return (@(
+        '# YUMRAM free VPN (Cloudflare WARP) - made by YUMRAM on this PC'
+        '[Interface]'
+        ('PrivateKey = '+$PrivateKey)
+        ('Address = '+($addr -join ', '))
+        ('DNS = '+($dns -join ', '))
+        'MTU = 1280'
+        ''
+        '[Peer]'
+        ('PublicKey = '+$Warp.PeerKey)
+        ('AllowedIPs = 0.0.0.0/0'+$(if($Warp.V6){', ::/0'}else{''}))
+        ('Endpoint = '+$Warp.Endpoint)
+        'PersistentKeepalive = 25'
+    ) -join "`r`n")
+}
+
+function New-YumWarpConfigFile {
+    # Registers this PC with Cloudflare WARP (the user accepted Cloudflare's terms in YUMRAM) and writes the config to
+    # a private temp file for the administrator script, which moves it to the protected folder. Returns the path.
+    Remove-YumWarpRegistration   # an earlier device from a setup that was not finished: not left behind at Cloudflare
+    $keys=New-YumWgKeyPair
+    $reg=Invoke-YumWarpApi -Method Post -Path '/reg' -Body ([ordered]@{key=$keys.Public;install_id='';fcm_token='';tos=(Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ');model='PC';type='Android';locale='en_US'})
+    $w=ConvertFrom-YumWarpRegistration -Reg $reg
+    try{ [void](Invoke-YumWarpApi -Method Patch -Path ('/reg/'+$w.Id) -Body @{warp_enabled=$true} -Token $w.Token) }catch{}
+    # The device id and token (to remove the device later) are kept for this Windows account only (DPAPI).
+    try{ $sec=ConvertTo-SecureString -String ((@{Id=$w.Id;Token=$w.Token}) | ConvertTo-Json -Compress) -AsPlainText -Force; [IO.File]::WriteAllText((Get-YumWarpAccountPath),(ConvertFrom-SecureString -SecureString $sec)) }catch{}
+    $dir=Join-Path $env:TEMP 'YUMRAM-wireguard'; [void][IO.Directory]::CreateDirectory($dir)
+    $f=Join-Path $dir ($script:YumWarpTunnelFile+'.conf')
+    [IO.File]::WriteAllText($f,(New-YumWarpConfigText -PrivateKey $keys.Private -Warp $w),(New-Object Text.UTF8Encoding $false))
+    return $f
+}
+
+function Remove-YumWarpRegistration {
+    # Tells Cloudflare to forget this PC's WARP device (best effort) and deletes the stored id.
+    $p=Get-YumWarpAccountPath; if(-not [IO.File]::Exists($p)){ return }
+    try{
+        $sec=ConvertTo-SecureString -String ([IO.File]::ReadAllText($p).Trim())
+        $bstr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+        try{ $a=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) | ConvertFrom-Json } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+        if($a.Id -and $a.Token){ [void](Invoke-YumWarpApi -Method Delete -Path ('/reg/'+[string]$a.Id) -Token ([string]$a.Token)) }
+    }catch{}
+    Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+}
+
+function Test-YumWarpTunnel { param($Tunnel) return ([string]$Tunnel.Name -eq (Get-YumWireGuardTunnelName -FileName ($script:YumWarpTunnelFile+'.conf'))) }
 
 function Get-YumVpnEngineFolder { Join-Path $env:ProgramData 'YUMRAM\Vpn' }
 function Get-YumVpnStatusFolder { Join-Path $env:ProgramData 'YUMRAM\VpnStatus' }

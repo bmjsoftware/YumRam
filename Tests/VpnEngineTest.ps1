@@ -40,6 +40,33 @@ foreach($bad in @("[Interface]`nPrivateKey = $k`nAddress = 10.0.0.2/32`nPostUp =
 }
 Assert-That ([YumVpn.Tunnel]::AdapterGuid('a') -eq [YumVpn.Tunnel]::AdapterGuid('a') -and [YumVpn.Tunnel]::AdapterGuid('a') -ne [YumVpn.Tunnel]::AdapterGuid('b')) 'Each tunnel keeps one adapter GUID (one Windows network profile, not a new one per connect).'
 
+# X25519 key pairs (free built-in VPN) against RFC 7748's test vectors.
+Initialize-YumX25519
+function ConvertFrom-TestHex([string]$Hex){ [byte[]]($Hex -split '(..)' | Where-Object { $_ } | ForEach-Object { [Convert]::ToByte($_,16) }) }
+function ConvertTo-TestHex([byte[]]$Bytes){ -join ($Bytes | ForEach-Object { $_.ToString('x2') }) }
+$aliceK=ConvertFrom-TestHex '77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a'; $bobK=ConvertFrom-TestHex '5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb'
+Assert-That ((ConvertTo-TestHex ([YumVpnKeys.X25519]::PublicKey($aliceK))) -eq '8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a') 'X25519: RFC 7748 public key (Alice).'
+Assert-That ((ConvertTo-TestHex ([YumVpnKeys.X25519]::PublicKey($bobK))) -eq 'de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f') 'X25519: RFC 7748 public key (Bob).'
+Assert-That ((ConvertTo-TestHex ([YumVpnKeys.X25519]::ScalarMult($aliceK,[YumVpnKeys.X25519]::PublicKey($bobK)))) -eq '4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742') 'X25519: RFC 7748 shared secret.'
+Assert-That ((ConvertTo-TestHex ([YumVpnKeys.X25519]::ScalarMult((ConvertFrom-TestHex 'a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4'),(ConvertFrom-TestHex 'e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c')))) -eq 'c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552') 'X25519: RFC 7748 section 5.2 vector.'
+$kp=New-YumWgKeyPair; $kp2=New-YumWgKeyPair
+Assert-That ($kp.Private -ne $kp2.Private -and [Convert]::FromBase64String($kp.Public).Length -eq 32 -and (ConvertTo-TestHex ([YumVpnKeys.X25519]::PublicKey([Convert]::FromBase64String($kp.Private)))) -eq (ConvertTo-TestHex ([Convert]::FromBase64String($kp.Public)))) 'New key pairs are random and consistent.'
+
+# Free built-in VPN: Cloudflare's registration answer becomes a valid config with a kill switch (no network here).
+$fakeReg=[pscustomobject]@{id='t-1';token='tok';config=[pscustomobject]@{peers=@([pscustomobject]@{public_key=$k2;endpoint=[pscustomobject]@{host='engage.cloudflareclient.com:2408'}});interface=[pscustomobject]@{addresses=[pscustomobject]@{v4='172.16.0.2';v6='2606:4700:110:8a36::1'}}}}
+$wv=ConvertFrom-YumWarpRegistration -Reg $fakeReg
+$wtext=New-YumWarpConfigText -PrivateKey $kp.Private -Warp $wv
+$wi=ConvertFrom-YumWireGuardConfig -Text $wtext; $wc=[YumVpn.WgConfig]::Parse($wtext)
+Assert-That ($wi.Valid -and $wi.KillSwitch -and $wi.Provider -match 'Cloudflare WARP' -and $wc.FullTunnel4 -and $wc.FullTunnel6 -and $wc.Mtu -eq 1280 -and $wc.Dns.Count -eq 3) 'The free VPN config is valid, full tunnel, kill switch, MTU 1280, Cloudflare DNS.'
+Assert-That (Test-YumWarpTunnel ([pscustomobject]@{Name=(Get-YumWireGuardTunnelName -FileName 'YUMRAM-Free-VPN.conf')})) 'The free VPN tunnel is recognised.'
+if((Get-YumVpnEngine) -eq 'YUMRAM' -and -not @(Get-YumWireGuardTunnels | Where-Object { Test-YumWarpTunnel $_ }).Count){
+    Assert-That (@(New-YumWireGuardRows | Where-Object { $_.Action -eq 'warpon' }).Count -eq 1) 'Security offers the one-click free VPN.'
+}
+$spw=Get-Content (Join-Path $repoRoot 'UI\SecurityPage.ps1') -Raw
+Assert-That ($spw -match "'warpon' \{" -and $spw -match 'YumWarpTermsUrl' -and $spw -match 'Remove-YumWarpRegistration') 'Free VPN: terms shown before turning on; the Cloudflare device is removed with the tunnel.'
+$threw=$false; try{ [void](ConvertFrom-YumWarpRegistration -Reg ([pscustomobject]@{id='x';token='y';config=[pscustomobject]@{peers=@();interface=$null}})) }catch{ $threw=$true }
+Assert-That $threw 'A broken Cloudflare answer is refused.'
+
 # The administrator scripts are valid PowerShell and do what the page promises.
 foreach($pair in @(@('add',(New-YumVpnAddScript)),@('remove',(New-YumWireGuardRemoveScript)))){
     $e=$null; [void][Management.Automation.Language.Parser]::ParseInput([string]$pair[1],[ref]$null,[ref]$e)
