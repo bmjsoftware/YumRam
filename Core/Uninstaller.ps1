@@ -729,7 +729,9 @@ function Find-YumOrphanLeftovers {
         foreach($d in $dirs){
             if($sw.Elapsed.TotalSeconds -gt $MaxSeconds){ break }
             try{
-                $leaf=[IO.Path]::GetFileName($d); $low=$d.TrimEnd('\').ToLowerInvariant()
+                # 5.27.6: GetFullPath on both sides - it expands 8.3 short names (C:\Users\RUNNER~1), which the
+                # in-use list gets, so a folder an installed program uses was listed when the root was a short path.
+                $leaf=[IO.Path]::GetFileName($d); $low=([IO.Path]::GetFullPath($d)).TrimEnd('\').ToLowerInvariant()
                 if($low -eq (Join-Path $env:LOCALAPPDATA 'Programs').ToLowerInvariant()){ continue }
                 if(& $isNever $leaf){ continue }
                 if(([IO.File]::GetAttributes($d) -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::System)) -ne 0){ continue }
