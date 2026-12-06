@@ -15,6 +15,10 @@ public static class YumWindowChrome {
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
     [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
     [DllImport("ole32.dll")] static extern int PropVariantClear(ref PROPVARIANT pv);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern void SHChangeNotify(int eventId, uint flags, string item1, IntPtr item2);
+
+    // 5.27.6: after a shortcut's icon changed - the shell redraws it (taskbar, Start, desktop).
+    public static void ShortcutChanged(string path) { try { SHChangeNotify(0x00002000, 0x0005, path, IntPtr.Zero); SHChangeNotify(0x08000000, 0, null, IntPtr.Zero); } catch { } }
 
     [StructLayout(LayoutKind.Sequential, Pack = 4)] struct PROPERTYKEY { public Guid fmtid; public uint pid; public PROPERTYKEY(Guid g, uint p) { fmtid = g; pid = p; } }
     [StructLayout(LayoutKind.Explicit)] struct PROPVARIANT { [FieldOffset(0)] public ushort vt; [FieldOffset(8)] public IntPtr p; [FieldOffset(16)] public IntPtr pad; }
@@ -55,8 +59,10 @@ public static class YumWindowChrome {
     }
 
     // Dark title bar; on Windows 11 also YUMRAM's caption, text and border colours (COLORREF 0x00BBGGRR).
-    public static void SetCaption(IntPtr hwnd, int caption, int text, int border) {
-        int on = 1;
+    public static void SetCaption(IntPtr hwnd, int caption, int text, int border) { SetCaption(hwnd, caption, text, border, true); }
+    // 5.27.6: light themes get a light title bar (dark caption buttons) - otherwise Windows 11 draws white min/max/close on white.
+    public static void SetCaption(IntPtr hwnd, int caption, int text, int border, bool dark) {
+        int on = dark ? 1 : 0;
         try { if (DwmSetWindowAttribute(hwnd, 20, ref on, 4) != 0) DwmSetWindowAttribute(hwnd, 19, ref on, 4); } catch { }
         try { DwmSetWindowAttribute(hwnd, 35, ref caption, 4); } catch { }
         try { DwmSetWindowAttribute(hwnd, 36, ref text, 4); } catch { }
@@ -154,14 +160,42 @@ function Set-YumWindowLook {
         if($hwnd -eq [IntPtr]::Zero){return}
         # 5.27.4 (user: "purple outline of the program"): title bar, its text and the window outline in the theme's colours.
         $cap=@('#1B1224','#F4EEFB','#A855F7') | ForEach-Object { $h=$_; try{ $h=Convert-YumThemeHex $_ }catch{}; Get-YumColorRef $h }
-        [YumWindowChrome]::SetCaption($hwnd,$cap[0],$cap[1],$cap[2])
+        [YumWindowChrome]::SetCaption($hwnd,$cap[0],$cap[1],$cap[2],(-not [bool]$script:YumThemeIsLight))
         if($Main){
             $exe=Join-Path $script:Yum.Root 'YUMRAM.exe'
             $cmd=if([IO.File]::Exists($exe)){'"'+$exe+'"'}else{''}
             $iconRes=if($cmd){$exe+',0'}else{''}; try{ $ti=Get-YumThemedIconFile -Source (Join-Path $script:Yum.Root 'Launcher\YUMRAM.ico'); if($ti){ $iconRes=$ti+',0' } }catch{}   # 5.27.4: the taskbar shows the theme's icon
             [void][YumWindowChrome]::SetWindowIdentity($hwnd,$script:YumAppId,$cmd,'YUMRAM',$iconRes)
+            try{ Update-YumShortcutIcons }catch{}
         }
     }catch{}
+}
+
+function Update-YumShortcutIcons {
+    # 5.27.6 (user: "the taskbar bottom icon should change according to theme"): a taskbar pin, a Start menu entry or a
+    # desktop shortcut shows the icon stored in the shortcut, not the window's - so YUMRAM's own shortcuts (target
+    # YUMRAM.exe) get the theme's icon file; Classic purple puts them back to the icon inside YUMRAM.exe. Only rewrites
+    # a shortcut whose icon differs, and only YUMRAM's.
+    $themed=$null; try{ $themed=Get-YumThemedIconFile -Source (Join-Path $script:Yum.Root 'Launcher\YUMRAM.ico') }catch{}
+    $roots=@((Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'),(Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),[Environment]::GetFolderPath('Desktop'))
+    $sh=$null
+    try{
+        $sh=New-Object -ComObject WScript.Shell
+        foreach($r in $roots){
+            if(-not $r -or -not [IO.Directory]::Exists($r)){ continue }
+            $depth=if($r -like '*Start Menu*'){ [IO.SearchOption]::AllDirectories }else{ [IO.SearchOption]::TopDirectoryOnly }
+            foreach($f in [IO.Directory]::GetFiles($r,'*YUMRAM*.lnk',$depth)){
+                try{
+                    $l=$sh.CreateShortcut($f); $target=[string]$l.TargetPath
+                    if([IO.Path]::GetFileName($target) -ne 'YUMRAM.exe'){ continue }
+                    $want=if($themed){ $themed+',0' }else{ $target+',0' }
+                    if([string]$l.IconLocation -ieq $want){ continue }
+                    $l.IconLocation=$want; $l.Save(); [YumWindowChrome]::ShortcutChanged($f)
+                    Write-YumLog ('Shortcut icon follows the theme: {0}' -f $f)
+                }catch{}
+            }
+        }
+    }finally{ if($sh){ [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sh) } }
 }
 
 function Register-YumWindowLook {

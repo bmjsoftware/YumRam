@@ -33,18 +33,84 @@ function New-YumAccentRoles {
     return @{Accent=$a;AccentHover=(ConvertTo-YumHexShade $a 0.18);AccentPressed=(ConvertTo-YumHexShade $a -0.18);AccentLight=(ConvertTo-YumHexShade $a 0.25);AccentLighter=(ConvertTo-YumHexShade $a 0.45);Brand=(ConvertTo-YumHexShade $a 0.55);Lavender=(ConvertTo-YumHexShade $a 0.5);AccentTint=(ConvertTo-YumHexShade $a 0.88)}
 }
 
+function ConvertFrom-YumHsl {
+    # Hue 0-360, saturation and lightness 0-100 -> "RRGGBB".
+    param([double]$H,[double]$S,[double]$L)
+    $s1=[math]::Max(0.0,[math]::Min(1.0,$S/100)); $l1=[math]::Max(0.0,[math]::Min(1.0,$L/100)); $h1=(($H % 360)+360) % 360
+    $c=(1-[math]::Abs(2*$l1-1))*$s1; $x=$c*(1-[math]::Abs((($h1/60) % 2)-1)); $m=$l1-$c/2
+    $rgb=switch([int][math]::Floor($h1/60)){ 0{@($c,$x,0)} 1{@($x,$c,0)} 2{@(0,$c,$x)} 3{@(0,$x,$c)} 4{@($x,0,$c)} default{@($c,0,$x)} }
+    return ('{0:X2}{1:X2}{2:X2}' -f [int][math]::Round(($rgb[0]+$m)*255),[int][math]::Round(($rgb[1]+$m)*255),[int][math]::Round(($rgb[2]+$m)*255))
+}
+
+function New-YumToneRoles {
+    # 5.27.6 (user: "make light mode for every version of dark mode"): backgrounds, lines and text for a theme from
+    # one hue - the same lightness ladder for every dark theme, and its mirror for every light one, so each dark theme
+    # has a light twin that reads the same. Lift brightens a dark ladder (Pink: "not so dark").
+    param([double]$Hue,[double]$Sat,[switch]$Light,[double]$Lift=0)
+    $tone={ param($l,$sm) ConvertFrom-YumHsl $Hue ($Sat*$sm) $l }
+    if($Light){
+        return @{Bg=(& $tone 96.5 1);Bg2=(& $tone 93.5 1);Surface=(& $tone 99.6 1);Surface2=(& $tone 95.2 1);Surface3=(& $tone 92.2 1);Hover=(& $tone 90 1);Deep=(& $tone 91.5 1)
+            Line=(& $tone 87.5 0.8);LineStrong=(& $tone 78 0.6);Line3=(& $tone 70 0.5)
+            Text=(& $tone 12 0.5);Muted=(& $tone 34 0.3);Muted2=(& $tone 34.5 0.3);Faint=(& $tone 46 0.22);Faint2=(& $tone 46.5 0.22)}
+    }
+    return @{Bg=(& $tone (6.5+$Lift) 1);Bg2=(& $tone (8.5+$Lift) 1);Surface=(& $tone (10+$Lift) 1);Surface2=(& $tone (13+$Lift) 1);Surface3=(& $tone (15.5+$Lift) 1);Hover=(& $tone (17.5+$Lift) 1);Deep=(& $tone (14+$Lift) 1)
+        Line=(& $tone (18+$Lift) 0.9);LineStrong=(& $tone (27+$Lift) 0.8);Line3=(& $tone (33+$Lift) 0.7)
+        Text=(& $tone 95.5 0.6);Muted=(& $tone 73 0.35);Muted2=(& $tone 72.5 0.35);Faint=(& $tone 57 0.28);Faint2=(& $tone 57.5 0.28)}
+}
+
+# Generated themes: Name -> hue, background saturation, accent (and Lift for dark ones). Each dark theme's light twin
+# is "<Name>Light"; accents of light twins are deeper so white button text stays readable.
+$script:YumToneThemes=[ordered]@{
+    PinkLight       =@{Hue=330;Sat=62;Accent='DB2777';Light=$true}
+    Rose            =@{Hue=346;Sat=24;Accent='E5487A';Lift=2}
+    RoseLight       =@{Hue=350;Sat=48;Accent='C2335E';Light=$true}
+    Bubblegum       =@{Hue=314;Sat=38;Accent='E455AC';Lift=4}
+    BubblegumLight  =@{Hue=316;Sat=70;Accent='C9378E';Light=$true}
+    MidnightLight   =@{Hue=220;Sat=42;Accent='2563EB';Light=$true}
+    OledLight       =@{Hue=0;Sat=0;Accent='9333EA';Light=$true}
+    ForestLight     =@{Hue=150;Sat=24;Accent='047857';Light=$true}
+    ClassicLight    =@{Hue=275;Sat=42;Accent='9333EA';Light=$true}
+    Ocean           =@{Hue=188;Sat=34;Accent='0D9488'}
+    OceanLight      =@{Hue=182;Sat=38;Accent='0F766E';Light=$true}
+    Sunset          =@{Hue=18;Sat=30;Accent='EA580C'}
+    SunsetLight     =@{Hue=28;Sat=62;Accent='C2410C';Light=$true}
+    Crimson         =@{Hue=356;Sat=28;Accent='DC2626'}
+    CrimsonLight    =@{Hue=0;Sat=45;Accent='B91C1C';Light=$true}
+    Lavender        =@{Hue=252;Sat=30;Accent='7C6CF0';Lift=2}
+    LavenderLight   =@{Hue=255;Sat=52;Accent='6D5BD0';Light=$true}
+}
+
 function Get-YumThemeList {
     # Name, label, description - in the order Settings shows them.
-    @(
-        [pscustomobject]@{Name='Dark';Label='Dark';Text='Neutral graphite with a violet accent - calm and easy on the eyes.'}
-        [pscustomobject]@{Name='Light';Label='Light';Text='Bright and clean, for daytime and well-lit rooms.'}
-        [pscustomobject]@{Name='System';Label='Follow Windows';Text='Light or dark like Windows, with your Windows accent colour.'}
-        [pscustomobject]@{Name='Midnight';Label='Midnight';Text='Deep blue with a sky-blue accent.'}
-        [pscustomobject]@{Name='Oled';Label='OLED black';Text='True black backgrounds - saves power on OLED screens.'}
-        [pscustomobject]@{Name='Forest';Label='Forest';Text='Dark green-grey with an emerald accent.'}
-        [pscustomobject]@{Name='Pink';Label='Dark pink';Text='Dark pink with a hot-pink accent.'}
-        [pscustomobject]@{Name='Classic';Label='Classic purple';Text='The original YUMRAM look.'}
+    # 5.27.6: every dark theme sits next to its light twin; more pinks and four new colours.
+    $l=@(
+        ,@('System','Follow Windows','Light or dark like Windows, with your Windows accent colour.')
+        ,@('Dark','Dark','Neutral graphite with a violet accent - calm and easy on the eyes.')
+        ,@('Light','Light','Bright and clean, for daytime and well-lit rooms.')
+        ,@('Pink','Pink','Rich pink with a true pink accent.')
+        ,@('PinkLight','Pink light','Soft blush pink with a deep pink accent.')
+        ,@('Rose','Rose','Dusky rose with a warm rose accent.')
+        ,@('RoseLight','Rose light','Pale rose with a raspberry accent.')
+        ,@('Bubblegum','Bubblegum','Bright magenta-pink, playful and vivid.')
+        ,@('BubblegumLight','Bubblegum light','Candy pink with a magenta accent.')
+        ,@('Classic','Classic purple','The original YUMRAM look.')
+        ,@('ClassicLight','Classic light','The original purple, made light.')
+        ,@('Lavender','Lavender','Soft violet-grey with a lavender accent.')
+        ,@('LavenderLight','Lavender light','Pale lilac with a violet accent.')
+        ,@('Midnight','Midnight','Deep blue with a sky-blue accent.')
+        ,@('MidnightLight','Midnight light','Cool sky-blue whites with a blue accent.')
+        ,@('Ocean','Ocean','Deep teal with a turquoise accent.')
+        ,@('OceanLight','Ocean light','Sea-glass whites with a teal accent.')
+        ,@('Forest','Forest','Dark green-grey with an emerald accent.')
+        ,@('ForestLight','Forest light','Fresh mint whites with an emerald accent.')
+        ,@('Sunset','Sunset','Warm ember browns with an orange accent.')
+        ,@('SunsetLight','Sunset light','Peach whites with a burnt-orange accent.')
+        ,@('Crimson','Crimson','Dark wine with a red accent.')
+        ,@('CrimsonLight','Crimson light','Warm whites with a deep red accent.')
+        ,@('Oled','OLED black','True black backgrounds - saves power on OLED screens.')
+        ,@('OledLight','Paper white','Pure white and neutral greys - the brightest, crispest look.')
     )
+    foreach($t in $l){ [pscustomobject]@{Name=$t[0];Label=$t[1];Text=$t[2];IsLight=($t[0] -eq 'Light' -or $t[0] -like '*Light')} }
 }
 
 function Get-YumWindowsThemeInfo {
@@ -67,15 +133,20 @@ function Get-YumThemeRoles {
         'Midnight'{ $r=@{Bg='0B1020';Bg2='0F1528';Surface='121A2E';Surface2='18213A';Surface3='1D2742';Hover='222D4A';Deep='1A2340';Line='26314F';LineStrong='38466E';Line3='46557F';Text='EEF2FB';Muted='A7B2CC';Muted2='A6B1CB';Faint='7B88A6';Faint2='7D8AA8'} + $dark + (New-YumAccentRoles '3B82F6'); $r.AccentSoft='1A2A4A' }
         'Oled'    { $r=@{Bg='000000';Bg2='050505';Surface='0A0A0B';Surface2='121214';Surface3='17171A';Hover='1C1C20';Deep='101012';Line='222226';LineStrong='38383F';Line3='48484F';Text='F5F5F7';Muted='A8A8B0';Muted2='A7A7AF';Faint='7A7A84';Faint2='7C7C86'} + $dark + (New-YumAccentRoles 'A855F7'); $r.AccentSoft='1E1430' }
         'Forest'  { $r=@{Bg='0E1412';Bg2='121A17';Surface='15201C';Surface2='1B2924';Surface3='20302A';Hover='253830';Deep='1A2621';Line='283A33';LineStrong='3B5449';Line3='4A6558';Text='EEF5F1';Muted='A6BDB2';Muted2='A5BCB1';Faint='7A9387';Faint2='7C9589'} + $dark + (New-YumAccentRoles '059669'); $r.AccentSoft='173A2E' }
-        'Pink'    { $r=@{Bg='200E13';Bg2='32161F';Surface='321921';Surface2='42222B';Surface3='512734';Hover='5A2D3A';Deep='5C2636';Line='592B39';LineStrong='863E54';Line3='92475D';Text='FBEEF2';Muted='CBA9B3';Muted2='C9A9B3';Faint='B28A97';Faint2='B38C98'} + $dark + (New-YumAccentRoles 'F43F86'); $r.AccentSoft='612436' }
-        # 5.27.5 Pink (user: "need pink theme aswell" ... "definitely dark pink theme, just better", "not so dark"): the twin
-        # of Classic purple - each Classic colour keeps its lightness and saturation with the hue turned from purple to
-        # pink (~330 deg), backgrounds one notch lighter; accent pink-500 EC4899, the twin of Classic's purple-500 A855F7.
+        # 5.27.6 Pink (user: "pink theme needs to be a better pink"): the 5.27.5 pink leaned red-brown (hue ~345, maroon
+        # backgrounds). Now a true pink: backgrounds at hue 328 (pink, not red), one notch lighter ("not so dark"), and
+        # the accent pink-500 EC4899. Rose and Bubblegum are the warmer and the more magenta pinks.
+        'Pink'    { $r=(New-YumToneRoles -Hue 328 -Sat 36 -Lift 3) + $dark + (New-YumAccentRoles 'EC4899'); $r.AccentSoft=(ConvertFrom-YumHsl 328 45 22) }
         'Light'   { $r=@{Bg='F4F4F7';Bg2='EDEDF2';Surface='FFFFFF';Surface2='F0F0F5';Surface3='E9E9F0';Hover='E6E3F0';Deep='ECE7F7';Line='E0DEE8';LineStrong='C9C5D6';Line3='B4AFC4';Text='1C1A22';Muted='55515F';Muted2='56525F';Faint='77727F';Faint2='78737F'} + $lightStatus + (New-YumAccentRoles '7C3AED' -Light) }
         'System'  { $w=Get-YumWindowsThemeInfo; $base=if($w.Light){'Light'}else{'Dark'}; $r=Get-YumThemeRoles -Name $base
                     if($w.Accent -match '^[0-9A-F]{6}$'){ $acc=New-YumAccentRoles $w.Accent -Light:$w.Light; foreach($k in @($acc.Keys)){ if(-not $w.Light -and $k -eq 'AccentSoft'){ continue }; $r[$k]=$acc[$k] }; if(-not $w.Light){ $r.AccentSoft=(ConvertTo-YumHexShade $w.Accent -0.75) } }
                     return $r }
-        default   { return [hashtable]$script:YumThemeBase }
+        default   {
+            if(-not $script:YumToneThemes.Contains($Name)){ return [hashtable]$script:YumThemeBase }
+            $g=$script:YumToneThemes[$Name]; $isL=[bool]$g['Light']; $lift=0; if($g.ContainsKey('Lift')){ $lift=[double]$g.Lift }
+            $r=(New-YumToneRoles -Hue $g.Hue -Sat $g.Sat -Light:$isL -Lift $lift) + $(if($isL){$lightStatus}else{$dark}) + (New-YumAccentRoles $g.Accent -Light:$isL)
+            if(-not $isL){ $r.AccentSoft=(ConvertTo-YumHexShade $g.Accent -0.72) }
+        }
     }
     return $r
 }
@@ -88,7 +159,7 @@ function Initialize-YumThemeMap {
     $map=@{}
     foreach($k in $script:YumThemeBase.Keys){ $from=[string]$script:YumThemeBase[$k]; $to=[string]$roles[$k]; if($to -and $to -ne $from){ $map[$from]=$to.ToUpperInvariant() } }
     $script:YumThemeName=$Name; $script:YumThemeMap=$map
-    $script:YumThemeIsLight=($Name -eq 'Light' -or ($Name -eq 'System' -and [bool](Get-YumWindowsThemeInfo).Light))
+    $script:YumThemeIsLight=(($Name -eq 'Light' -or $Name -like '*Light') -or ($Name -eq 'System' -and [bool](Get-YumWindowsThemeInfo).Light))
     return $map
 }
 $script:YumThemeMap=$null; $script:YumThemeName=''; $script:YumThemeIsLight=$false
