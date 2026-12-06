@@ -178,8 +178,9 @@ try{
     Assert-That ($null -eq (Invoke-YumWireGuardAutoConnect)) 'Auto-connect does nothing without a working tunnel.'
     Assert-That (-not ([IO.File]::ReadAllText((Get-YumWireGuardListPath)) -match [regex]::Escape($k1))) 'The tunnel list never holds the key.'
     $wr=@(New-YumWireGuardRows)
-    if(Find-YumWireGuard){ Assert-That (@($wr | Where-Object { $_.Action -eq 'wgforget' }).Count -eq 1 -and @($wr | Where-Object { $_.Action -eq 'wgadd' }).Count -eq 1) 'Rows: missing tunnel and Add another.' }
-    else { Assert-That ($wr.Count -eq 1 -and $wr[0].Action -eq 'wginstall') 'Without WireGuard, Security offers to install it.' }
+    # 5.27.6: YUMRAM's own engine needs no WireGuard app - with or without it the rows are the same.
+    Assert-That (@($wr | Where-Object { $_.Action -eq 'wgforget' }).Count -eq 1 -and @($wr | Where-Object { $_.Action -eq 'wgadd' }).Count -eq 1 -and @($wr | Where-Object { $_.Action -eq 'wginstall' }).Count -eq 0) 'Rows: missing tunnel and Add another; never "install WireGuard".'
+    if((Get-YumVpnEngine) -eq 'YUMRAM'){ Assert-That (@($wr | Where-Object { $_.Action -eq 'warpon' }).Count -eq 1) 'Rows: the one-click free VPN.' }
     Assert-That (Test-YumInternetReach) 'The traffic check sees the internet from this PC.'
     Remove-YumWireGuardListItem -Name 'yum-probe-none'; Assert-That (@(Get-YumWireGuardList).Count -eq 0) 'Removing a tunnel takes it off the list.'
 } finally { Remove-Item -LiteralPath $tmp3 -Recurse -Force -ErrorAction SilentlyContinue }
