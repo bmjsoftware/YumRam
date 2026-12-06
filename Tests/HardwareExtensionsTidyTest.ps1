@@ -23,6 +23,15 @@ try{
     Assert-That ($side.Count -eq 1 -and $side[0].Name -eq 'Shady Coupons') ("Sideloaded one found with its real name: {0}" -f (($side | ForEach-Object Name) -join ','))
     $rows=@(ConvertTo-YumExtensionRows -Extensions $x)
     Assert-That ($rows.Count -eq 2 -and $rows[0].State -eq 'Warning' -and $rows[1].StateText -eq 'Not from store' -and $rows[1].Action -eq 'openloc') 'Summary line + one warning line with Show its folder.'
+    # 5.27.8: known-malicious extensions (MalExt Sentry list) are "Fix this", even from the store.
+    $good=@($x | Where-Object { $_.FromStore })[0]
+    $bad=New-Object 'System.Collections.Generic.HashSet[string]'; [void]$bad.Add([string]$good.Id)
+    $rows2=@(ConvertTo-YumExtensionRows -Extensions $x -BadIds $bad)
+    Assert-That ($rows2[0].State -eq 'Bad' -and $rows2[0].Text -match 'Known malicious') ('A listed extension is Fix this: {0}' -f $rows2[0].Name)
+    $shipped=Get-YumBadExtensionIds -Path (Join-Path $repoRoot 'Core\Rules\malicious-extensions.txt')
+    Assert-That ($shipped.Count -ge 1000) ('The shipped list loads: {0} IDs' -f $shipped.Count)
+    Assert-That ((Test-YumBadExtensionListText -Text ("# c`nabcdefghijklmnopabcdefghijklmnop`n")) -eq 1 -and (Test-YumBadExtensionListText -Text ("abcdefghijklmnopabcdefghijklmnop`n<script>")) -eq 0) 'A downloaded list must hold only extension IDs.'
+    Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Rules\malicious-extensions.txt')) -match 'CC BY 4\.0' ) 'The list keeps its CC BY 4.0 credit.'
 
     # 2. Broken shortcuts.
     Assert-That (Test-YumBrokenShortcut -Target 'C:\Definitely\Not\Here\app.exe') 'Missing local program = broken.'

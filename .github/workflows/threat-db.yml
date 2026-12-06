@@ -51,5 +51,7 @@ jobs:
           if (-not $exists) {
             gh release create threat-db --prerelease --latest=false --title 'YUMRAM threat database' --notes 'Rebuilt daily by .github/workflows/threat-db.yml. Downloaded by YUMRAM together with the ClamAV virus list - not a YUMRAM update.'
           }
-          gh release upload threat-db dist\threat-db\yumram-threat-db.zip dist\threat-db\yumram-threat-db.sha256 dist\threat-db\build-log.txt --clobber
+          $files = @('dist\threat-db\yumram-threat-db.zip', 'dist\threat-db\yumram-threat-db.sha256', 'dist\threat-db\build-log.txt')
+          if (Test-Path dist\threat-db\yumram-extensions.txt) { $files += 'dist\threat-db\yumram-extensions.txt' }   # 5.27.8: known-malicious browser extensions (separate file)
+          gh release upload threat-db @files --clobber
           Get-Content dist\threat-db\build-log.txt

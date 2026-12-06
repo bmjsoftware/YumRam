@@ -183,6 +183,18 @@ $zip=Join-Path $OutDir 'yumram-threat-db.zip'; if(Test-Path -LiteralPath $zip){ 
 Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory($rules,$zip)
 $h=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText((Join-Path $OutDir 'yumram-threat-db.sha256'),("{0}  yumram-threat-db.zip`n" -f $h))
+# --- 5. 5.27.8: known-malicious browser extensions (MalExt Sentry, CC BY 4.0) - a separate release file, NOT in the zip:
+# YUMRAM 5.27.7 and older refuse a zip with files they do not know, so the zip keeps its old shape.
+try{
+    $csv=Join-Path $work 'malext.csv'
+    Note 'Downloading the known-malicious browser extension list (MalExt Sentry) …'
+    $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-ThreatDb'; try{ $wc.DownloadFile('https://raw.githubusercontent.com/toborrm9/malicious_extension_sentry/main/Malicious-Extensions.csv',$csv) } finally { $wc.Dispose() }
+    $ids=@([regex]::Matches([IO.File]::ReadAllText($csv),'\b[a-p]{32}\b') | ForEach-Object { $_.Value } | Sort-Object -Unique)
+    if($ids.Count -lt 500){ throw ('only {0} ids - the list looks broken, not published' -f $ids.Count) }
+    $hdr=@('# Known-malicious browser extension IDs (Chrome, Edge, Brave, Opera, Vivaldi), one per line. Built '+$stamp+'.','# Extension IOC data from malext.io (malicious_extension_sentry), licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/','# Source: https://github.com/toborrm9/malicious_extension_sentry - modified: IDs only.')
+    [IO.File]::WriteAllLines((Join-Path $OutDir 'yumram-extensions.txt'),[string[]]($hdr+$ids))
+    Note ('Malicious browser extensions: {0:N0} IDs.' -f $ids.Count)
+}catch{ Note ('  Malicious extension list skipped: {0}' -f $_.Exception.Message) }
 [IO.File]::WriteAllLines((Join-Path $OutDir 'build-log.txt'),[string[]]$log)
 Note ('Threat database {0}: {1} rule files, {2} hashes, {3:N0} KB, SHA-256 {4}' -f $stamp,$manifest.RuleFiles,$manifest.Hashes,((Get-Item $zip).Length/1KB),$h)
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

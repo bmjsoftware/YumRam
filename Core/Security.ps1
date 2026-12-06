@@ -345,11 +345,33 @@ function Get-YumBrowserExtensions {
     return $out.ToArray()
 }
 
+function Get-YumBadExtensionIds {
+    # 5.27.8: known-malicious extension IDs (MalExt Sentry, CC BY 4.0 - see the file's header): the daily copy in
+    # <settings>\threat-db\extensions.txt, else the one shipped in Core\Rules. Cached until the file changes.
+    param([string]$Path)
+    if(-not $Path){
+        $Path=Join-Path $PSScriptRoot 'Rules\malicious-extensions.txt'
+        try{ $d=Join-Path ([string]$script:Yum.ConfigDirectory) 'threat-db\extensions.txt'; if([IO.File]::Exists($d)){ $Path=$d } }catch{}
+    }
+    $set=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    if(-not [IO.File]::Exists($Path)){ return ,$set }
+    $stamp=('{0}|{1}' -f $Path,(New-Object IO.FileInfo $Path).LastWriteTimeUtc.Ticks)
+    if($script:YumBadExtStamp -eq $stamp -and $null -ne $script:YumBadExtSet){ return ,$script:YumBadExtSet }
+    foreach($l in [IO.File]::ReadLines($Path)){ $t=$l.Trim(); if($t -match '^[a-p]{32}$'){ [void]$set.Add($t) } }
+    $script:YumBadExtSet=$set; $script:YumBadExtStamp=$stamp
+    return ,$set
+}
+$script:YumBadExtSet=$null; $script:YumBadExtStamp=''
+
 function ConvertTo-YumExtensionRows {
-    param([object[]]$Extensions)
+    param([object[]]$Extensions,$BadIds=$null)
+    if($null -eq $BadIds){ $BadIds=Get-YumBadExtensionIds }
     $rows=@()
+    foreach($x in @($Extensions | Where-Object { $_.Browser -ne 'Firefox' -and $BadIds.Contains([string]$_.Id) })){
+        $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $x.Browser,$x.Name) 'Bad' ('Known malicious extension  •  ID {0}  •  profile {1}' -f $x.Id,$x.Profile) 'This extension is on a public list of extensions caught stealing data, injecting ads or hijacking searches (many were removed from the store after they were installed). Remove it in the browser: open its Extensions page and click Remove, then change passwords you typed while it was installed.'
+    }
     foreach($g in @($Extensions | Group-Object Browser)){
-        $all=@($g.Group); $side=@($all | Where-Object { -not $_.FromStore })
+        $all=@($g.Group); $side=@($all | Where-Object { -not $_.FromStore -and -not $BadIds.Contains([string]$_.Id) })
         $names=(($all | Select-Object -First 8 | ForEach-Object Name) -join ', ')+$(if($all.Count -gt 8){', …'}else{''})
         $rows+=New-YumSecurityRow 'Browser' ('{0} extensions' -f $g.Name) $(if($side.Count){'Warning'}else{'Good'}) ('{0} installed: {1}' -f $all.Count,$names) $(if($side.Count){'Most extensions come from the browser''s own store. The ones listed separately did not - check them.'}else{'All come from the official store. Remove any you no longer use - every extension can read the pages you visit.'})
         foreach($x in $side){

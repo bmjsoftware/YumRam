@@ -28,6 +28,16 @@ try{
     foreach($k in $cmd.Keys){ Assert-That ([string](Get-YumCommandFile $k) -eq $cmd[$k]) ("Command file of {0}: {1}" -f $k,(Get-YumCommandFile $k)) }
     $ar=@(Get-YumAutorunFiles); Assert-That (@($ar | Where-Object { $_ -like ($env:windir+'\*') }).Count -eq 0) ('Autorun files skip Windows'' own folder ({0} files).' -f $ar.Count)
 
+    # 2b. 5.27.8: the malicious-extension list from the threat-db release - installed only when its SHA-256 matches and it
+    # holds only extension IDs (a local file stands in for the download).
+    $src=Join-Path $tmp 'ext-src.txt'; [IO.File]::WriteAllText($src,("# list`n"+((1..150 | ForEach-Object { ('{0}' -f ([string][char](97+($_ % 16)))*32) }) -join "`n")+"`n"))
+    $srcSha=(Get-FileHash $src -Algorithm SHA256).Hash.ToLowerInvariant()
+    $rel=[pscustomobject]@{assets=@([pscustomobject]@{name='yumram-extensions.txt';size=(Get-Item $src).Length;digest=('sha256:'+$srcSha);browser_download_url=([Uri]$src).AbsoluteUri})}
+    Assert-That (Update-YumBadExtensionList -Release $rel) 'Extension list installed.'
+    Assert-That ((Get-YumBadExtensionListPath) -like (Join-Path $tmp '*') -and -not (Update-YumBadExtensionList -Release $rel)) 'Installed in the threat-db folder; not downloaded again while unchanged.'
+    $rel.assets[0].digest=('sha256:'+('0'*64)); Set-YumClamAvState -Values @{ExtListSha=''}
+    $threw=$false; try{ [void](Update-YumBadExtensionList -Release $rel) }catch{ $threw=$true }; Assert-That $threw 'A list that does not match its SHA-256 is refused.'
+
     # 3. Real scan with a harmless test fingerprint (SHA-256 of a random file) - no real malware involved.
     $box=Join-Path $tmp 'scanme'; New-Item -ItemType Directory $box | Out-Null
     $bad=Join-Path $box 'test-detect.bin'; $bytes=New-Object byte[] 4096; (New-Object Random 42).NextBytes($bytes); [IO.File]::WriteAllBytes($bad,$bytes)
