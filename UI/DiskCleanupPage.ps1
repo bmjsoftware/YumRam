@@ -244,6 +244,7 @@ function Invoke-YumDiskAutoCleanIfDue {
     # Called from the UI timer. At most one check every 30 minutes; runs only when turned on and a week has passed.
     try{
         if(((Get-Date)-[datetime]$script:Yum['LastDiskAutoCheck']).TotalMinutes -lt 30){return}
+        try{ if(Test-YumGameQuiet){ return } }catch{}   # 5.27.5: never while a game runs (checked again later)
         $script:Yum['LastDiskAutoCheck']=Get-Date
         if(-not (Test-YumDiskAutoCleanDue)){return}
         if([bool]$script:Yum['DiskAutoRunning']){return}

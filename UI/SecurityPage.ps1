@@ -322,6 +322,9 @@ function Invoke-YumClamBackground {
             [void]$ps.AddScript({ param([string]$Root,$Y,[string]$WorkText,$A) foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\ClamAv.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; & ([scriptblock]::Create($WorkText)) $A }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Arg)
             $bg.Ps=$ps; $bg.Op=$Op; $bg.Handle=$ps.BeginInvoke()
         }
+        # 5.27.5: nothing new starts while a game runs (a download check loads ~1 GB for half a minute); pending
+        # downloads stay queued and are checked when the game closes.
+        try{ if(Test-YumGameQuiet){ return } }catch{}
         # 1. Daily virus list.
         if($script:Yum.Config['ClamAutoUpdate'] -ne $false -and $db.Ready -and $db.AgeDays -gt 1){
             $cs=Get-YumClamAvState; $last=[datetime]::MinValue; try{ if($cs -and $cs.PSObject.Properties['AutoUpdateTry']){ $last=[datetime]$cs.AutoUpdateTry } }catch{}

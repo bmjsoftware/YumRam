@@ -63,6 +63,14 @@ function New-YumRamRuntime {
         LiveGpuBusy = 0.0
         LastSideScanRead = [datetime]::MinValue
         LastDiskAutoCheck = [datetime]::MinValue
+        # 5.27.5: these timer keys were read as [datetime] before anything set them. [datetime]$null throws, so the
+        # ClamAV background work (daily list update, download checks), the open Wi-Fi watch, health reminders, the health
+        # link and the sidebar badges failed on every tick - unnoticed while tests had left logging off.
+        LastClamBg = [datetime]::MinValue
+        LastWifiWatch = [datetime]::MinValue
+        LastHealthReminderTick = [datetime]::MinValue
+        LastHealthLink = [datetime]::MinValue
+        NavBadgeRefresh = [datetime]::MinValue
         VramSampler = $null
         LiveSampler = $null
         LastCpuBalanceUi = [datetime]::MinValue
@@ -86,6 +94,10 @@ function New-YumRamRuntime {
         LastCleanup = [datetime]::MinValue
         LastGamePid = 0
         GameWasRunning = $false
+        GameSession = $null          # 5.27.5: the running game's session (Core\Games.ps1)
+        GameSessionLast = $null
+        GamePriorityBlocked = [hashtable]::Synchronized(@{})   # games whose anti-cheat refuses a priority change
+        DeviceKind = ''
         CleanCount = 0
         TotalWorkingSetReduced = [int64]0
         TotalAvailableImprovement = [double]0

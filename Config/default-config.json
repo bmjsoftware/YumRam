@@ -26,6 +26,8 @@
   "GameStandbyGuard": false,
   "GameStandbyGuardFreeMB": 1024,
   "GameStandbyGuardStandbyMB": 1024,
+  "GameMinimumAvailableGB": 2.0,
+  "GameTopUpMinutes": 3,
   "GamePriority": "KeepExisting",
   "Logging": true,
   "LogFileName": "YUMRAM.log",

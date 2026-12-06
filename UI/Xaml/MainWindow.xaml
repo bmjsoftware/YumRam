@@ -445,6 +445,11 @@
                     <TextBlock x:Name="Game" DockPanel.Dock="Right" Text="None" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="170"/>
                     <TextBlock Text="Game running" VerticalAlignment="Center" ToolTip="The game YUMRAM detected. It is protected while it runs."/>
                   </DockPanel>
+                  <!-- 5.27.5: game goal while playing, the last game's short report and laptop/desktop-aware advice. -->
+                  <TextBlock x:Name="GameInfo" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                  <TextBlock x:Name="GameAdvice" Style="{StaticResource Caption}" Foreground="#FDE68A" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                  <Button x:Name="GameGpuFix" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,6,0,0" Visibility="Collapsed"
+                          ToolTip="Sets this game to High performance in Windows' graphics settings (Settings › Display › Graphics). Takes effect the next time the game starts."/>
                 </StackPanel>
               </Border>
 

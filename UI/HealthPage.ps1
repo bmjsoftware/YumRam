@@ -109,7 +109,7 @@ function Start-YumSpeedTest {
     $pr=[hashtable]::Synchronized(@{Done=0;Total=6;Step='Starting…'})
     if(-not [bool]$State['Busy']){ $ui.Status.Text='Measuring speed'; try{ $ui.Status.Foreground=$ui.Status.TryFindResource('Brand') }catch{}; $ui.Bar.IsIndeterminate=$false; $ui.Bar.Value=5 }
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,$P) foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Benchmark.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Get-YumSpeedReport -Progress $P }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($pr)
+    [void]$ps.AddScript({ param([string]$Root,$Y,$P) foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Games.ps1','Core\Benchmark.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Get-YumSpeedReport -Progress $P }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($pr)
     $h=$ps.BeginInvoke()
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(300); $t.Tag=@{State=$State;Ps=$ps;Handle=$h;P=$pr}
     $t.Add_Tick({param($s,$e)

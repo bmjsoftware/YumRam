@@ -4,8 +4,8 @@
 
 function Get-YumPressureDecision {
     param([Parameter(Mandatory)]$Memory,[Parameter(Mandatory)][string]$Mode)
-    $target=[double]$script:Yum.Config.MinimumAvailableGB
-    $safeTarget=[double]$script:Yum.Config.MinimumAvailableGB
+    $target=Get-YumGoalNowGB   # 5.27.5: the game goal while a game runs
+    $safeTarget=$target
     $emergency=[double]$script:Yum.Config.EmergencyAvailableGB
     $threshold=switch($Mode){'Safe'{[double]$script:Yum.Config.SafePressurePercent};'Aggressive'{[double]$script:Yum.Config.AggressivePressurePercent};default{[double]$script:Yum.Config.BalancedPressurePercent}}
     $below=$Memory.AvailableGB -lt $target
@@ -18,6 +18,12 @@ function Get-YumPressureDecision {
     [pscustomobject]@{ShouldClean=($below -or $high -or $emergencyHit);Emergency=$emergencyHit;Reason=if($emergencyHit){'Emergency available-memory pressure'}elseif($below){'Available RAM below target'}elseif($high){'Memory usage above mode threshold'}else{'Pressure normal'};ThresholdPercent=$threshold;StopTargetGB=([math]::Min([double]$Memory.TotalGB,$safeTarget+$hyst));HysteresisGB=$hyst}
 }
 
+
+function Get-YumGoalNowGB {
+    # 5.27.5: the goal automatic care aims for now - the measured game goal while a game runs (Core\Games.ps1).
+    if(Get-Command Get-YumEffectiveGoalGB -ErrorAction SilentlyContinue){ return [double](Get-YumEffectiveGoalGB) }
+    return [double]$script:Yum.Config.MinimumAvailableGB
+}
 
 function Get-YumModeProfile {
     # 5.3.1 retune, based on measurements on a 16 GB Windows 11 machine:
@@ -245,6 +251,11 @@ function Invoke-YumCleanupCore {
         if(-not ($Force -and -not $FollowUp)){
             $eligible=@($eligible | Where-Object { -not $script:Yum.ProcessCleanupTimes.ContainsKey([string][int]$_.Process.Id) })
         }
+        # 5.27.5: while a game runs, programs that grew straight back before (learned on this PC: 2+ samples, under
+        # 10% of the trim stayed free) are left alone - trimming them only costs them page faults, mid-game.
+        if([bool]$snapshot.Game.Detected -and -not $decision.Emergency){
+            $eligible=@($eligible | Where-Object { $keep=$true; try{ $l=Get-YumReclaimLearningForProcess -Process $_.Process; if([int]$l.Samples -ge 2 -and [double]$l.EwmaGainRatio -lt 0.10){ $keep=$false } }catch{}; $keep })
+        }
         $selected=@(Get-YumTrimPlan -Candidates $eligible -AvailableGB $before -TargetGB ([double]$decision.StopTargetGB) -PassLimit $limit -MaxTrimMBPerPass $maxTrimForPass -FallbackMode:$FallbackMode)
         if($SafeOnly -and $selected.Count -eq 0){return [pscustomobject]@{Success=$true;Skipped=$false;Reason='Safe optimization found no eligible low-risk working sets within the gradual reclaim budget.';Candidates=@();BeforeAvailableGB=$before;AfterAvailableGB=$before;AvailableImprovementGB=0.0;WorkingSetReduced=0;Processes=0}}
         $gameActive=[bool]$snapshot.Game.Detected
@@ -361,8 +372,8 @@ function Invoke-YumCleanup {
 function Invoke-YumCleanupToTarget {
     param([switch]$Force,[switch]$SafeOnly)
     $snapshot=Get-YumSnapshotCopy
-    if($null -eq $snapshot -or $null -eq $snapshot.Memory){return [pscustomobject]@{Success=$false;Reason='No telemetry available';TargetReached=$false;BeforeAvailableGB=0;AfterAvailableGB=0;TargetGB=[double]$script:Yum.Config.MinimumAvailableGB;WorkingSetReduced=0;AvailableImprovementGB=0;Processes=0;Candidates=@()}}
-    $target=[double]$script:Yum.Config.MinimumAvailableGB
+    if($null -eq $snapshot -or $null -eq $snapshot.Memory){return [pscustomobject]@{Success=$false;Reason='No telemetry available';TargetReached=$false;BeforeAvailableGB=0;AfterAvailableGB=0;TargetGB=(Get-YumGoalNowGB);WorkingSetReduced=0;AvailableImprovementGB=0;Processes=0;Candidates=@()}}
+    $target=Get-YumGoalNowGB
     $before=[double]$snapshot.Memory.AvailableGB
     $safeOnlyRequested=([bool]$SafeOnly -or [bool]$script:Yum.CleanupSafeOnlyRequested)
     if($safeOnlyRequested){$profile=[pscustomobject]@{Name='Safe';PassLimit=[int]$script:Yum.Config.SafeProcessesPerPass;CandidateScoreMinimum=65.0;OptionalApps=0;OptionalServices=0;FollowUpPasses=1}}else{$profile=Get-YumModeProfile}
@@ -510,13 +521,18 @@ function Invoke-YumBackgroundController {
         if($script:Yum.Config.Contains('TargetMaintenanceEnabled') -and -not [bool]$script:Yum.Config.TargetMaintenanceEnabled){return}
         $snapshot=Get-YumSnapshotCopy
         if($null -eq $snapshot -or $null -eq $snapshot.Memory){return}
+        # 5.27.5 (in-game test, Helldivers 2 on 16 GB with an 8 GB goal): the goal could never be reached while the
+        # game held ~4.5 GB, so YUMRAM trimmed background programs about every 35 s for nothing - they grew straight
+        # back. While a game runs it works toward the measured game goal, tops up at most every few minutes and acts
+        # at once only below GameMinimumAvailableGB (Test-YumGameRamHold).
+        if(Test-YumGameRamHold -Snapshot $snapshot){return}
         $decision=Get-YumPressureDecision -Memory $snapshot.Memory -Mode $script:Yum.Config.Mode
         $profile=Get-YumModeProfile
         # Below-target memory is a cleanup condition. Hysteresis is retained as a
         # configuration value for re-engagement tuning, but it must never suppress
         # a target-driven cleanup while Available RAM is actually below target.
         $interval=[double]$script:Yum.Config.ControllerMinIntervalSeconds
-        if($snapshot.Memory.TotalGB -gt 0){$distance=[math]::Max(0,$script:Yum.Config.MinimumAvailableGB-$snapshot.Memory.AvailableGB);$ratio=[math]::Min(1,$distance/[math]::Max(1,$snapshot.Memory.TotalGB*0.15));$interval=[double]$script:Yum.Config.ControllerMaxIntervalSeconds-(([double]$script:Yum.Config.ControllerMaxIntervalSeconds-$interval)*$ratio)}
+        if($snapshot.Memory.TotalGB -gt 0){$distance=[math]::Max(0,(Get-YumGoalNowGB)-$snapshot.Memory.AvailableGB);$ratio=[math]::Min(1,$distance/[math]::Max(1,$snapshot.Memory.TotalGB*0.15));$interval=[double]$script:Yum.Config.ControllerMaxIntervalSeconds-(([double]$script:Yum.Config.ControllerMaxIntervalSeconds-$interval)*$ratio)}
         if($script:Yum.LastControllerClean -eq [datetime]::MinValue){$elapsed=99999}else{$elapsed=((Get-Date)-$script:Yum.LastControllerClean).TotalSeconds}
         # 5.3.1: no-progress backoff. With an unreachable target the controller used to restart a
         # full cleanup (process enumeration + classification) every 1-4 s indefinitely.
@@ -526,6 +542,7 @@ function Invoke-YumBackgroundController {
             $script:Yum.LastControllerClean=Get-Date
             $lastResult=Invoke-YumCleanupToTarget -Force:$false
             Publish-YumCleanupResult -Result $lastResult
+            if($null -ne $script:Yum.GameSession -and -not [bool]$lastResult.Skipped){ Add-YumGameSessionTopUp -Result $lastResult }
             $madeProgress=([bool]$lastResult.TargetReached -or [double]$lastResult.AvailableImprovementGB -ge 0.05)
             if($madeProgress){$script:Yum.ControllerBackoffSeconds=0.0}
             else{
@@ -535,6 +552,26 @@ function Invoke-YumBackgroundController {
             }
         }
     } catch {Write-YumLogException -Context 'Background controller failed' -Exception $_.Exception}
+}
+
+function Test-YumGameRamHold {
+    # 5.27.5: $true when automatic freeing should wait because a game runs (see Core\Games.ps1 "game sessions"):
+    #  - free RAM below the game floor (GameMinimumAvailableGB, 2 GB): never wait - that is real memory shortage;
+    #  - game goal not measured yet (first ~25 s, after the start-of-game clean): wait;
+    #  - at or above the game goal: wait;
+    #  - below it: at most one top-up every GameTopUpMinutes (3).
+    param($Snapshot)
+    try{
+        $s=$script:Yum.GameSession
+        if($null -eq $s -or $null -eq $Snapshot -or $null -eq $Snapshot.Memory){ return $false }
+        $avail=[double]$Snapshot.Memory.AvailableGB
+        if($avail -lt (Get-YumGameFloorGB)){ return $false }
+        if(-not [bool]$s['GoalMeasured']){ return $true }
+        if($avail -ge (Get-YumEffectiveGoalGB)){ return $true }
+        $every=3.0; try{ if($script:Yum.Config.Contains('GameTopUpMinutes')){ $every=[math]::Max(0.5,[double]$script:Yum.Config.GameTopUpMinutes) } }catch{}
+        $last=[datetime]::MinValue; try{ $last=[datetime]$s['LastTopUp'] }catch{}
+        return (((Get-Date)-$last).TotalMinutes -lt $every)
+    }catch{ return $false }
 }
 
 function Publish-YumCleanupResult {

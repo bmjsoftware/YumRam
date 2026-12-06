@@ -57,6 +57,7 @@ $script:YumControllerWorkerScript = {
             $estimateAge=([datetime]::UtcNow-[datetime]$script:Yum.ReachableEstimateUtc).TotalSeconds
             # 5.8.1: ~0.5 s CPU per estimate; every 30 s only while the Overview is on screen, else every 120 s.
             $estimateEvery=30;try{if($null -ne $script:Yum.TelemetryCache -and $script:Yum.TelemetryCache.ContainsKey('UiWantsGpu') -and -not [bool]$script:Yum.TelemetryCache['UiWantsGpu']){$estimateEvery=120}}catch{}
+            try{ if(Test-YumGameQuiet){ $estimateEvery=300 } }catch{}   # 5.27.5: quieter while a game runs
             if(-not [bool]$script:Yum.CleanupRunning -and ($null -eq $script:Yum.ReachableEstimate -or $null -ne $reclaimMode -or ([bool]$script:Yum.MonitoringActive -and $estimateAge -ge $estimateEvery))){
                 $script:Yum.ReachableEstimateUtc=[datetime]::UtcNow
                 try{ $script:Yum.ReachableEstimate=Get-YumReachableEstimate }catch{ try{Write-YumLogException -Context 'Reachable estimate failed' -Exception $_.Exception}catch{} }

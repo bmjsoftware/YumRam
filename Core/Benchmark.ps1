@@ -122,7 +122,15 @@ function Get-YumSpeedReport {
     foreach($g in $gpus){
         $narrow=($g.WidthMax -gt 0 -and $g.WidthNow -gt 0 -and $g.WidthNow -lt $g.WidthMax)
         $adv='The PCIe link is the road between the graphics card and the rest of the PC. Windows slows it down when the card is idle to save power (lower "gen" now is normal); under load it should reach its maximum.'
-        if($narrow){ $adv+=(' It is running at x{0} of x{1} lanes now. Many laptops wire the graphics card with fewer lanes on purpose; on a desktop, check the card sits in the top full-length slot.' -f $g.WidthNow,$g.WidthMax) }
+        # 5.27.5 (user: "determine if desktop or laptop"): the advice depends on which one this is.
+        $kind=''; try{ if(Get-Command Get-YumDeviceKind -ErrorAction SilentlyContinue){ $kind=Get-YumDeviceKind } }catch{}
+        if($narrow){
+            $adv+=switch($kind){
+                'Laptop'  { (' It is running at x{0} of x{1} lanes. On laptops this is usually by design (many laptop processors give the graphics chip x8) and costs only a few percent in games - nothing to fix.' -f $g.WidthNow,$g.WidthMax) }
+                'Desktop' { (' It is running at x{0} of x{1} lanes. On a desktop, check the card sits in the top full-length slot (the one closest to the processor) and that nothing in the second slot or an M.2 drive shares its lanes - see the motherboard manual.' -f $g.WidthNow,$g.WidthMax) }
+                default   { (' It is running at x{0} of x{1} lanes now. Many laptops wire the graphics card with fewer lanes on purpose; on a desktop, check the card sits in the top full-length slot.' -f $g.WidthNow,$g.WidthMax) }
+            }
+        }
         $rows+=[pscustomobject]@{Name=('Graphics link: PCIe {0}.0 x{1} (now gen {2} x{3})' -f $g.GenMax,$g.WidthMax,$g.GenNow,$g.WidthNow);Text=('{0}  •  {1:N0} GB video memory  •  memory {2:N0} MHz' -f $g.Name,($g.MemMB/1024),$g.MemMHz);Advice=$adv;State='Good';StateText='Measured';Area='Speed';Page='';ActionText='';Count=0}
     }
 
