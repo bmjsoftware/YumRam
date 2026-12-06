@@ -190,7 +190,7 @@ function Update-YumSecurityExplanation {
     $ui.Act.Content=[string]$r.ActionText
     $ui.Act.Tag=$State
     # Second button: delete for good (quarantine and ClamAV finds).
-    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'wgadd'{'Get a free config (Proton VPN) ›'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Show the file'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
+    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'wgadd'{'Get a free config (Proton VPN) ›'}; 'wgcountry'{'Add a VPN file I already have'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Show the file'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
     $ui.Act2.Visibility=$(if($second){'Visible'}else{'Collapsed'}); $ui.Act2.Content=$second; $ui.Act2.Tag=$State
     $show=($r.Action -eq 'links') -or ($r.Name -in 'Antivirus','VPN') -or ($r.Area -eq 'Threat check')
     $ui.Links.ItemsSource=$(if($show){ @($script:YumSecurityLinks.GetEnumerator() | ForEach-Object { [pscustomobject]@{Name=('Open {0} website ›' -f $_.Key);Url=$_.Value} }) }else{ $null })
@@ -200,7 +200,7 @@ function Invoke-YumSecurityAction {
     param([hashtable]$State,[switch]$Second)
     $ui=$State.Ui; $r=$ui.Items.SelectedItem; if($null -eq $r){return}
     $a=[string]$r.Action
-    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'wgadd'{'wgget'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'wginstall'{'open:https://www.wireguard.com/install/'};'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'openloc'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
+    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'wgadd'{'wgget'}; 'wgcountry'{'wgadd'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'wginstall'{'open:https://www.wireguard.com/install/'};'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'openloc'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
     try{
         if($a -like 'open:*'){ Start-Process $a.Substring(5); return }
         switch($a){
@@ -266,15 +266,7 @@ function Invoke-YumSecurityAction {
                 Start-Process -FilePath $wg.Source -ArgumentList 'install','--id','WireGuard.WireGuard','--exact','--source','winget'
                 $ui.Details.Text='winget is installing WireGuard in its own window (Windows asks for permission). When it is done, press Check again.'
             }
-            'wgadd' {
-                # 5.27.6: a config just downloaded is offered first - no file dialog to dig through.
-                $new=@(Find-YumNewVpnConfigs -Since ((Get-Date).AddDays(-2)))
-                if($new.Count -and [System.Windows.MessageBox]::Show($script:Yum.Window,("Use the config you downloaded?`n`n{0}" -f $new[0].Name),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question) -eq [System.Windows.MessageBoxResult]::Yes){ Add-YumVpnConfigFile -State $State -Path $new[0].FullName; return }
-                Add-Type -AssemblyName System.Windows.Forms
-                $dlg=New-Object System.Windows.Forms.OpenFileDialog; $dlg.Title='Pick a WireGuard config (.conf)'; $dlg.Filter='WireGuard config (*.conf)|*.conf|All files (*.*)|*.*'
-                if($dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK){ return }
-                Add-YumVpnConfigFile -State $State -Path $dlg.FileName
-            }
+            'wgadd' { Select-YumVpnConfigFile -State $State }
             'warpon' {
                 # 5.27.6: the free built-in VPN. The user accepts Cloudflare's terms here (YUMRAM never does it for them).
                 $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Turn on YUMRAM's free VPN?`n`nIt runs on Cloudflare WARP (free, no account, no data limit). YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent.`n`nBy pressing Yes you accept Cloudflare's terms and privacy policy:`n{0}`n{1}`n`nThen Windows asks for administrator permission once.{2}" -f $script:YumWarpTermsUrl,$script:YumWarpPrivacyUrl,$(if(Test-YumVpnGameRunning){"`n`nA game is running - connecting changes this PC's internet address and online games will disconnect."}else{''})),'YUMRAM - free VPN',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question)
@@ -293,6 +285,7 @@ function Invoke-YumSecurityAction {
                 $script:Yum['VpnConfigWatch']=@{Since=(Get-Date).AddSeconds(-5);Until=(Get-Date).AddMinutes(20);State=$State}
                 $ui.Details.Text='Proton VPN opened in your browser. Sign in (free account), then under WireGuard configuration: pick Windows, a free server, Create, Download. YUMRAM adds it the moment it lands in Downloads - you only do this once.'
             }
+            'wgcountry' { Show-YumVpnCountryMenu -State $State }
             { $_ -in 'wgconnect','wgdisconnect' } {
                 $t=$r.Data; $c=($a -eq 'wgconnect')
                 # 5.27.6: connecting (or disconnecting) changes this PC's IP - an online game that is running drops.
@@ -521,14 +514,16 @@ function Find-YumNewVpnConfigs {
 
 function Add-YumVpnConfigFile {
     # Check a WireGuard config, ask once, add it (one administrator prompt) and connect.
-    param([hashtable]$State,[string]$Path,[switch]$NoAsk)
+    param([hashtable]$State,[string]$Path,[switch]$NoAsk,[string]$Country)
     $ui=$State.Ui
     $info=ConvertFrom-YumWireGuardConfig -Text ([IO.File]::ReadAllText($Path))
     if(-not $info.Valid){ [void][System.Windows.MessageBox]::Show($script:Yum.Window,("This config cannot be used:`n`n{0}" -f ($info.Problems -join "`n")),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::OK,[System.Windows.MessageBoxImage]::Warning); return }
     $ans=if($NoAsk){ [System.Windows.MessageBoxResult]::OK }else{[System.Windows.MessageBox]::Show($script:Yum.Window,("Add this VPN tunnel?`n`nServer: {0}{1}`nKill switch: {2}`n`nWindows asks for administrator permission once. The config (with its private key) is kept where only administrators can read it, and from then on Connect / Disconnect is one click with no prompt - you never need the file again. It connects right away{3}." -f $info.Endpoint,$(if($info.Provider){" ($($info.Provider))"}else{''}),$(if($info.KillSwitch){'on - nothing leaks if the tunnel drops'}else{'off - only some traffic goes through the tunnel'}),$(if(Test-YumVpnGameRunning){' (a game is running - online games will disconnect)'}else{''})),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question) }
     if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
-    try{ $add=Start-YumWireGuardAdd -Path $Path }catch{ $ui.Details.Text=('Not added: {0}' -f $(if($_.Exception.Message -match '(?i)cancel'){'Windows'' administrator permission was not given.'}else{$_.Exception.Message})); return }
+    try{ $add=Start-YumWireGuardAdd -Path $Path }
     finally{ if($NoAsk){ Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue } }   # a config YUMRAM made: its own temp copy is gone either way
+    # 5.27.7: the country picked in YUMRAM names the tunnel when the file name does not say it.
+    if($add -and $Country -and -not (Get-YumVpnConfigCountry -FileName $Path) -and (Get-YumVpnCountryName $Country)){ $add.Label=('{0} - {1}' -f (Get-YumVpnCountryName $Country),$(if($add.Info.Provider){$add.Info.Provider}else{'Proton VPN free'})) }catch{ $ui.Details.Text=('Not added: {0}' -f $(if($_.Exception.Message -match '(?i)cancel'){'Windows'' administrator permission was not given.'}else{$_.Exception.Message})); return }
     $State.WgPending=$add
     Watch-YumWireGuardJob -State $State -Job $add.Job -Done { param($st,$res) $p=$st.WgPending; if($res -and $res.Ok){ Add-YumWireGuardListItem -Name $p.Name -Label $p.Label -Info $p.Info
             # The downloaded .conf holds the private key in plain text; offer to delete it (YUMRAM keeps its own protected copy).
@@ -537,6 +532,49 @@ function Add-YumVpnConfigFile {
             else { 'VPN tunnel added and connected: {0}. From now on it is one click to connect or disconnect.' -f $p.Label } } else { 'VPN tunnel not added: '+$(if($res){ @($res.Errors) -join ' ' }else{ 'Windows'' administrator permission was not given.' }) } }
 }
 
+#------------------------------------------------------------------ 5.27.7: countries (Core\WireGuard.ps1)
+function Select-YumVpnConfigFile {
+    # A config just downloaded is offered first (5.27.6); otherwise the file dialog.
+    param([hashtable]$State)
+    $new=@(Find-YumNewVpnConfigs -Since ((Get-Date).AddDays(-2)))
+    if($new.Count -and [System.Windows.MessageBox]::Show($script:Yum.Window,("Use the config you downloaded?`n`n{0}" -f $new[0].Name),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question) -eq [System.Windows.MessageBoxResult]::Yes){ Add-YumVpnConfigFile -State $State -Path $new[0].FullName; return }
+    Add-Type -AssemblyName System.Windows.Forms
+    $dlg=New-Object System.Windows.Forms.OpenFileDialog; $dlg.Title='Pick a WireGuard config (.conf)'; $dlg.Filter='WireGuard config (*.conf)|*.conf|All files (*.*)|*.*'
+    if($dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK){ return }
+    Add-YumVpnConfigFile -State $State -Path $dlg.FileName
+}
+
+function Show-YumVpnCountryMenu {
+    # "Choose a country": the 10 free countries in one small menu; added ones are ticked and connect from their row.
+    param([hashtable]$State)
+    $cs=Get-YumVpnCountryStatus
+    $script:Yum['VpnCountryMenuState']=$State   # menu clicks read it (no closures: they would not see YUMRAM's functions)
+    $cm=New-Object System.Windows.Controls.ContextMenu
+    $head=New-Object System.Windows.Controls.MenuItem; $head.Header='Free countries (Proton VPN free plan)'; $head.IsEnabled=$false; [void]$cm.Items.Add($head)
+    foreach($c in $script:YumVpnFreeCountries){
+        $mi=New-Object System.Windows.Controls.MenuItem
+        $added=($cs.Added -contains $c)
+        $mi.Header=$(if($added){'{0}  -  added' -f (Get-YumVpnCountryName $c)}else{Get-YumVpnCountryName $c})
+        $mi.IsChecked=$added; $mi.IsEnabled=(-not $added); $mi.Tag=$c
+        $mi.Add_Click({ param($s,$e) $st=$script:Yum['VpnCountryMenuState']; try{ Start-YumVpnCountryAdd -State $st -Code ([string]$s.Tag) }catch{ try{ $st.Ui.Details.Text=$_.Exception.Message }catch{} } })
+        [void]$cm.Items.Add($mi)
+    }
+    [void]$cm.Items.Add((New-Object System.Windows.Controls.Separator))
+    $own=New-Object System.Windows.Controls.MenuItem; $own.Header='Another country (paid Proton, Mullvad or my own server file)...'
+    $own.Add_Click({ param($s,$e) $st=$script:Yum['VpnCountryMenuState']; try{ $st.Ui.Details.Text='Pick the WireGuard file (.conf) from your VPN provider - YUMRAM names it after its country when the file name says it.'; Select-YumVpnConfigFile -State $st }catch{} })
+    [void]$cm.Items.Add($own)
+    $cm.Placement=[System.Windows.Controls.Primitives.PlacementMode]::MousePoint
+    $cm.IsOpen=$true
+}
+
+function Start-YumVpnCountryAdd {
+    # Opens Proton's free config page and watches Downloads (20 min) for the file; the add names it after the country.
+    param([hashtable]$State,[Parameter(Mandatory=$true)][string]$Code)
+    $name=Get-YumVpnCountryName $Code; if(-not $name){ throw "Unknown country $Code." }
+    Start-Process 'https://account.protonvpn.com/downloads'
+    $script:Yum['VpnConfigWatch']=@{Since=(Get-Date).AddSeconds(-5);Until=(Get-Date).AddMinutes(20);State=$State;Country=$Code}
+    $State.Ui.Details.Text=('{0}: Proton VPN opened in your browser. 1) Sign in (a free account, once). 2) Under WireGuard configuration choose Windows, then a {0} server from the free list ({1}-FREE-...). 3) Create, then Download. YUMRAM adds it the moment it lands in Downloads and names it "{0}".' -f $name,$Code)
+}
 function Invoke-YumVpnConfigWatch {
     # After "Get a free config": the downloaded .conf is offered the moment it lands (window timer, every few seconds).
     $w=$script:Yum['VpnConfigWatch']; if($null -eq $w){ return }
@@ -547,7 +585,7 @@ function Invoke-YumVpnConfigWatch {
     if(-not $new.Count){ return }
     $script:Yum['VpnConfigWatch']=$null
     try{ Show-YumMainWindow }catch{}
-    Add-YumVpnConfigFile -State $w.State -Path $new[0].FullName
+    Add-YumVpnConfigFile -State $w.State -Path $new[0].FullName -Country ([string]$w['Country'])
 }
 
 function Invoke-YumOpenWifiWatch {
