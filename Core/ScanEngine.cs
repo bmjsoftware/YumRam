@@ -8,9 +8,11 @@
 //                        alternatives) and regex strings; conditions with and/or/not, counts, offsets, "N of",
 //                        filesize, uintN() reads and rule references. Rules using modules (pe., math.) or "for" loops
 //                        are skipped and counted, never half-evaluated.
-//   3. Containers      - files inside .zip archives (one level, size-capped).
+//   3. Containers      - files inside .zip, .gz / .tgz, .tar and ISO / IMG disk images (5.27.9), archives inside
+//                        archives up to 3 levels deep; every top file has an entry and byte budget (zip bombs stop).
 //   4. Heuristics      - suspicious traits no signature names yet (see class Heuristics): disguised file names,
 //                        packed / self-modifying programs with injection imports, script download-and-run chains.
+//   5. Memory (5.27.9) - the rules on running programs' private executable memory (injected or unpacked code).
 // Fast path: every literal piece of every string gives a 4-byte anchor; one pass over the file looks anchors up in a
 // hash table (a 64K bitmap rejects most positions first), and only anchor hits are verified in full.
 // C# 5 (the compiler in Windows PowerShell 5.1).
@@ -1431,8 +1433,166 @@ namespace YumScan
             // malware contains, not malware - checking it against the rules flagged YUMRAM's own rules as a crypto-miner.
             if (LooksLikeRuleSource(buf, len)) return hits;
             ScanBuffer(path, buf, len, fi.Length, hits);
-            if (hits.Count == 0 && len > 4 && buf[0] == 'P' && buf[1] == 'K' && buf[2] == 3 && buf[3] == 4 && fi.Length <= MaxReadBytes) ScanZip(path, buf, len, hits);
+            if (hits.Count == 0)
+            {
+                var bud = new Budget(MaxArchiveEntries, MaxContainerBytes);
+                if (IsIso(buf, len))
+                {
+                    // Disk images are read from the file itself (they can be bigger than the 64 MB read buffer).
+                    try { using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) ScanIso(path, fs, hits, 0, bud); } catch (Exception) { }
+                }
+                else if (fi.Length <= MaxReadBytes) ScanContainer(path, buf, len, hits, 0, bud);
+            }
             return hits;
+        }
+
+        // ---- containers (5.27.9)
+        public int MaxContainerDepth = 3;
+        public long MaxContainerBytes = 256L * 1024 * 1024;   // unpacked bytes per top file
+        class Budget { public int Entries; public long Bytes; public Budget(int e, long b) { Entries = e; Bytes = b; } public bool Take(long n) { if (Entries <= 0 || Bytes < n) return false; Entries--; Bytes -= n; return true; } }
+
+        static bool IsZip(byte[] b, int len) { return len > 4 && b[0] == 'P' && b[1] == 'K' && b[2] == 3 && b[3] == 4; }
+        static bool IsGzip(byte[] b, int len) { return len > 18 && b[0] == 0x1f && b[1] == 0x8b && b[2] == 8; }
+        static bool IsTar(byte[] b, int len) { return len >= 512 && b[257] == 'u' && b[258] == 's' && b[259] == 't' && b[260] == 'a' && b[261] == 'r'; }
+        static bool IsIsoAt(byte[] b, int len) { return len >= 0x8006 && b[0x8001] == 'C' && b[0x8002] == 'D' && b[0x8003] == '0' && b[0x8004] == '0' && b[0x8005] == '1'; }
+        static bool IsIso(byte[] b, int len) { return IsIsoAt(b, len); }
+
+        void ScanContainer(string name, byte[] buf, int len, List<ScanHit> hits, int depth, Budget bud)
+        {
+            if (depth >= MaxContainerDepth) return;
+            try
+            {
+                if (IsZip(buf, len)) ScanZipInner(name, buf, len, hits, depth, bud);
+                else if (IsGzip(buf, len)) ScanGzip(name, buf, len, hits, depth, bud);
+                else if (IsTar(buf, len)) ScanTar(name, buf, len, hits, depth, bud);
+                else if (IsIso(buf, len)) using (var ms = new MemoryStream(buf, 0, len, false)) ScanIso(name, ms, hits, depth, bud);
+            }
+            catch (Exception) { }   // encrypted or damaged: nothing to say
+        }
+
+        // One file found inside a container: fingerprint, rules, heuristics - then, if clean, look inside it too.
+        void ScanInner(string name, byte[] inner, List<ScanHit> hits, int depth, Budget bud)
+        {
+            string ih = Sha256Of(inner); string ihn = HashLookup(ih);
+            if (ihn == null && (c1 > 0 || c5 > 0))
+            {
+                if (c1 > 0) using (var s1 = new SHA1CryptoServiceProvider()) ihn = HashLookup(Hex(s1.ComputeHash(inner)));
+                if (ihn == null && c5 > 0) using (var m5 = new MD5CryptoServiceProvider()) ihn = HashLookup(Hex(m5.ComputeHash(inner)));
+            }
+            if (ihn != null) { var hh = new ScanHit(); hh.Path = name; hh.Threat = ihn; hh.Layer = "hash"; hh.Detail = "SHA-256 " + ih; hits.Add(hh); return; }
+            if (LooksLikeRuleSource(inner, inner.Length)) return;
+            int before = hits.Count;
+            ScanBuffer(name, inner, inner.Length, inner.Length, hits);
+            if (hits.Count == before) ScanContainer(name, inner, inner.Length, hits, depth + 1, bud);
+        }
+
+        static byte[] ReadAll(Stream s, long want)
+        {
+            var b = new byte[want]; int off = 0, r;
+            while (off < b.Length && (r = s.Read(b, off, b.Length - off)) > 0) off += r;
+            if (off == b.Length) return b;
+            var t = new byte[off]; Buffer.BlockCopy(b, 0, t, 0, off); return t;
+        }
+
+        void ScanZipInner(string path, byte[] buf, int len, List<ScanHit> hits, int depth, Budget bud)
+        {
+            using (var ms = new MemoryStream(buf, 0, len, false))
+            using (var za = new ZipArchive(ms, ZipArchiveMode.Read))
+            {
+                foreach (ZipArchiveEntry e in za.Entries)
+                {
+                    if (e.Length <= 0 || e.Length > MaxArchiveEntryBytes) continue;
+                    if (!bud.Take(e.Length)) break;
+                    byte[] inner; using (var es = e.Open()) inner = ReadAll(es, e.Length);
+                    ScanInner(path + ">" + e.FullName, inner, hits, depth, bud);
+                }
+            }
+        }
+
+        void ScanGzip(string path, byte[] buf, int len, List<ScanHit> hits, int depth, Budget bud)
+        {
+            // The unpacked size is not known up front (the trailer lies in a bomb): read at most one entry's worth.
+            using (var ms = new MemoryStream(buf, 0, len, false))
+            using (var gz = new GZipStream(ms, CompressionMode.Decompress))
+            using (var o = new MemoryStream())
+            {
+                var chunk = new byte[1 << 16]; int r; long cap = Math.Min((long)MaxArchiveEntryBytes, bud.Bytes);
+                while ((r = gz.Read(chunk, 0, chunk.Length)) > 0) { o.Write(chunk, 0, r); if (o.Length >= cap) break; }
+                if (o.Length == 0 || !bud.Take(o.Length)) return;
+                string inner = Path.GetFileName(path); int cut = inner.LastIndexOf('.'); if (cut > 0) inner = inner.Substring(0, cut);
+                ScanInner(path + ">" + inner, o.ToArray(), hits, depth, bud);
+            }
+        }
+
+        void ScanTar(string path, byte[] buf, int len, List<ScanHit> hits, int depth, Budget bud)
+        {
+            int pos = 0;
+            while (pos + 512 <= len)
+            {
+                if (buf[pos] == 0) break;   // end of archive
+                string nm = Encoding.ASCII.GetString(buf, pos, 100).TrimEnd('\0', ' ');
+                string pre = Encoding.ASCII.GetString(buf, pos + 345, 155).TrimEnd('\0', ' ');
+                if (pre.Length > 0) nm = pre + "/" + nm;
+                long size = 0; for (int i = pos + 124; i < pos + 136; i++) { byte c = buf[i]; if (c >= '0' && c <= '7') size = size * 8 + (c - '0'); else if (c != ' ' && c != 0) break; }
+                byte type = buf[pos + 156];
+                int data = pos + 512;
+                if ((type == '0' || type == 0) && size > 0 && size <= MaxArchiveEntryBytes && data + size <= len)
+                {
+                    if (!bud.Take(size)) break;
+                    var inner = new byte[size]; Buffer.BlockCopy(buf, data, inner, 0, (int)size);
+                    ScanInner(path + ">" + nm, inner, hits, depth, bud);
+                }
+                pos = data + (int)((size + 511) / 512 * 512);
+            }
+        }
+
+        // ISO 9660 disk images (.iso, .img): malware arrives in them because files inside one lose the "downloaded from the
+        // internet" mark. The Joliet tree (long names) is used when the image has one.
+        void ScanIso(string path, Stream s, List<ScanHit> hits, int depth, Budget bud)
+        {
+            const int Sec = 2048;
+            long rootLba = -1, rootLen = 0; bool joliet = false;
+            for (int i = 16; i < 64; i++)
+            {
+                s.Position = (long)i * Sec; byte[] vd = ReadAll(s, Sec); if (vd.Length != Sec) return;
+                if (vd[1] != 'C' || vd[2] != 'D' || vd[3] != '0' || vd[4] != '0' || vd[5] != '1') return;
+                byte t = vd[0];
+                if (t == 255) break;
+                bool isJ = t == 2 && vd[88] == 0x25 && vd[89] == 0x2F && (vd[90] == 0x40 || vd[90] == 0x43 || vd[90] == 0x45);
+                if (t == 1 && rootLba < 0 || isJ) { rootLba = BitConverter.ToUInt32(vd, 156 + 2); rootLen = BitConverter.ToUInt32(vd, 156 + 10); joliet = isJ; }
+            }
+            if (rootLba <= 0) return;
+            var dirs = new Queue<KeyValuePair<long, long>>(); var seen = new HashSet<long>(); var names = new Queue<string>();
+            dirs.Enqueue(new KeyValuePair<long, long>(rootLba, rootLen)); names.Enqueue(""); seen.Add(rootLba);
+            while (dirs.Count > 0 && seen.Count < 5000)
+            {
+                var d = dirs.Dequeue(); string prefix = names.Dequeue();
+                if (d.Value <= 0 || d.Value > 16 * 1024 * 1024 || d.Key * Sec >= s.Length) continue;
+                s.Position = d.Key * Sec; byte[] dir = ReadAll(s, d.Value);
+                int p = 0;
+                while (p < dir.Length)
+                {
+                    int rl = dir[p];
+                    if (rl == 0) { p = (p / Sec + 1) * Sec; continue; }   // records never cross a sector
+                    if (p + 33 > dir.Length || rl < 34 || p + rl > dir.Length) break;
+                    long lba = BitConverter.ToUInt32(dir, p + 2), size = BitConverter.ToUInt32(dir, p + 10);
+                    int flags = dir[p + 25], nl = dir[p + 32];
+                    if (!(nl == 1 && (dir[p + 33] == 0 || dir[p + 33] == 1)) && p + 33 + nl <= dir.Length)
+                    {
+                        string nm = joliet ? Encoding.BigEndianUnicode.GetString(dir, p + 33, nl & ~1) : Encoding.ASCII.GetString(dir, p + 33, nl);
+                        int semi = nm.IndexOf(';'); if (semi >= 0) nm = nm.Substring(0, semi);
+                        string full = prefix.Length > 0 ? prefix + "/" + nm : nm;
+                        if ((flags & 2) != 0) { if (seen.Add(lba)) { dirs.Enqueue(new KeyValuePair<long, long>(lba, size)); names.Enqueue(full); } }
+                        else if (size > 0 && size <= MaxArchiveEntryBytes && lba * Sec + size <= s.Length)
+                        {
+                            if (!bud.Take(size)) return;
+                            s.Position = lba * Sec; byte[] inner = ReadAll(s, size);
+                            ScanInner(path + ">" + full, inner, hits, depth, bud);
+                        }
+                    }
+                    p += rl;
+                }
+            }
         }
 
         // Folder / drive scan with live progress for YUMRAM's page: Shared is the page's synchronized hashtable
@@ -1496,33 +1656,71 @@ namespace YumScan
 
         public string Sha256Of(byte[] b) { using (var s = new SHA256CryptoServiceProvider()) return Hex(s.ComputeHash(b)); }
 
-        void ScanZip(string path, byte[] buf, int len, List<ScanHit> hits)
+        // ---- memory of running programs (5.27.9)
+        // Malware that never touches the disk, or unpacks itself only once it runs, is visible in the program's memory.
+        // Only code nobody loaded from a file is read: private, executable memory (where injected and unpacked code
+        // lives). The rules run on it; the heuristics do not (they judge files). Programs of this user only - read-only.
+        public int MaxMemoryRegionBytes = 16 * 1024 * 1024;
+        public long MaxMemoryPerProcess = 64L * 1024 * 1024;
+        public List<ScanHit> ScanProcessMemory(int pid, string label)
         {
+            var hits = new List<ScanHit>();
+            IntPtr h = MemNative.OpenProcess(0x0400 | 0x0010, false, pid);   // query + read
+            if (h == IntPtr.Zero) return hits;
             try
             {
-                using (var ms = new MemoryStream(buf, 0, len, false))
-                using (var za = new ZipArchive(ms, ZipArchiveMode.Read))
+                long addr = 0, total = 0; MemNative.MBI m; var sz = (IntPtr)System.Runtime.InteropServices.Marshal.SizeOf(typeof(MemNative.MBI));
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                while (MemNative.VirtualQueryEx(h, (IntPtr)addr, out m, sz) != IntPtr.Zero)
                 {
-                    int n = 0;
-                    foreach (ZipArchiveEntry e in za.Entries)
+                    long b = m.BaseAddress.ToInt64(), rs = m.RegionSize.ToInt64();
+                    if (rs <= 0) break;
+                    bool exec = (m.Protect & 0xF0) != 0 && (m.Protect & 0x100) == 0 && (m.Protect & 0x01) == 0;   // execute*, not guard / no-access
+                    if (m.State == 0x1000 && m.Type == 0x20000 && exec && rs <= MaxMemoryRegionBytes)
                     {
-                        if (++n > MaxArchiveEntries) break;
-                        if (e.Length <= 0 || e.Length > MaxArchiveEntryBytes) continue;
-                        byte[] inner = new byte[e.Length];
-                        using (var es = e.Open()) { int off = 0, r; while (off < inner.Length && (r = es.Read(inner, off, inner.Length - off)) > 0) off += r; }
-                        string name = path + ">" + e.FullName; string ih = Sha256Of(inner);
-                        string ihn = HashLookup(ih);
-                        if (ihn != null) { var hh = new ScanHit(); hh.Path = name; hh.Threat = ihn; hh.Layer = "hash"; hh.Detail = "SHA-256 " + ih; hits.Add(hh); continue; }
-                        ScanBuffer(name, inner, inner.Length, inner.Length, hits);
+                        if (total + rs > MaxMemoryPerProcess) break;
+                        var buf = new byte[rs]; IntPtr read;
+                        if (MemNative.ReadProcessMemory(h, m.BaseAddress, buf, (IntPtr)rs, out read) && read.ToInt64() > 0)
+                        {
+                            total += read.ToInt64();
+                            var rh = new List<ScanHit>();
+                            ScanBuffer(label, buf, (int)read.ToInt64(), read.ToInt64(), rh, false);
+                            foreach (ScanHit x in rh) if (seen.Add(x.Threat)) { x.Layer = "memory"; x.Detail = string.Format("in the memory of process {0} at 0x{1:x}", pid, b); hits.Add(x); }
+                        }
                     }
+                    long next = b + rs; if (next <= addr) break; addr = next;
                 }
             }
-            catch (Exception) { }   // encrypted or damaged archive: nothing to say
+            catch (Exception) { }
+            finally { MemNative.CloseHandle(h); }
+            return hits;
         }
+
+        // Every program running now (but YUMRAM itself). Shared: Phase / Current / Cancel as in ScanTree; returns the finds.
+        public List<ScanHit> ScanMemory(System.Collections.Hashtable shared)
+        {
+            var all = new List<ScanHit>(); int self = System.Diagnostics.Process.GetCurrentProcess().Id;
+            foreach (var p in System.Diagnostics.Process.GetProcesses())
+            {
+                try
+                {
+                    if (shared != null) { object c = shared["Cancel"]; if (c is bool && (bool)c) break; }
+                    if (p.Id <= 4 || p.Id == self) continue;
+                    string exe = ""; try { exe = p.MainModule.FileName; } catch (Exception) { exe = p.ProcessName + ".exe"; }
+                    if (shared != null) shared["Current"] = exe;
+                    all.AddRange(ScanProcessMemory(p.Id, exe + ">memory (PID " + p.Id + ")"));
+                    MemoryProcesses++;
+                }
+                catch (Exception) { }
+                finally { p.Dispose(); }
+            }
+            return all;
+        }
+        public int MemoryProcesses;
 
         static string Hex(byte[] b) { var sb = new StringBuilder(b.Length * 2); foreach (byte x in b) sb.Append(x.ToString("x2")); return sb.ToString(); }
 
-        void ScanBuffer(string name, byte[] buf, int len, long fileSize, List<ScanHit> hits)
+        void ScanBuffer(string name, byte[] buf, int len, long fileSize, List<ScanHit> hits, bool heur = true)
         {
             var found = new Dictionary<StrDef, List<int>>();
             var rxCandidates = new HashSet<StrDef>();
@@ -1566,7 +1764,7 @@ namespace YumScan
                 bool ok; try { ok = RuleMatches(r, ctx); } catch (Exception) { ok = false; }
                 if (ok) { var h = new ScanHit(); h.Path = name; h.Threat = r.Name; h.Layer = "rule"; h.Detail = r.Description; hits.Add(h); }
             }
-            if (UseHeuristics)
+            if (UseHeuristics && heur)
             {
                 bool named = false; foreach (ScanHit x in hits) if (x.Path == name) { named = true; break; }
                 if (!named) { ScanHit hh = Heuristics.Check(name, buf, len); if (hh != null) hits.Add(hh); }
@@ -1718,5 +1916,15 @@ namespace YumScan
             }
             catch (RegexMatchTimeoutException) { }
         }
+    }
+
+    internal static class MemNative
+    {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        internal struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] internal static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] internal static extern bool CloseHandle(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] internal static extern IntPtr VirtualQueryEx(IntPtr h, IntPtr addr, out MBI info, IntPtr size);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] internal static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
     }
 }

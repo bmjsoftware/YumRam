@@ -294,6 +294,12 @@ function New-YumScanFindRow {
     if([string]::IsNullOrEmpty($Engine)){ $Engine='YUMRAM' }
     $name=[IO.Path]::GetFileName(([string]$Find.Path -split '>')[-1])
     $heur=($Find.PSObject.Properties['Layer'] -and [string]$Find.Layer -eq 'heuristic')
+    if($Find.PSObject.Properties['Layer'] -and [string]$Find.Layer -eq 'memory'){
+        # 5.27.9: malware code inside a running program. Its file may be clean (something put the code into it), so the
+        # answer is ending the program, not quarantining its file.
+        $exe=([string]$Find.Path -split '>')[0]; $pn=[IO.Path]::GetFileName($exe)
+        return (New-YumSecurityRow -Area 'Virus scan' -Name ('Malware code running inside {0}' -f $pn) -State 'Warning' -Text ('{0} - {1} ({2})' -f $Find.Threat,$Find.Detail,$exe) -Advice 'A running program holds code that matches malware - often put there by something else, so its own file can be clean. End the program, then run a Full scan and restart the PC. If it comes back, its file or what starts it is the cause.' -Action 'endproc' -ActionText 'End the program' -Data $Find -StateText 'In memory')
+    }
     if($heur){
         return (New-YumSecurityRow -Area 'Virus scan' -Name ('Suspicious file: {0}' -f $name) -State 'Warning' -Text ('{0} in {1} - {2}' -f $Find.Threat,$Find.Path,$Find.Detail) -Advice 'No virus list names this file, but it behaves like malware often does. If you do not know where it came from, move it to quarantine (you can put it back). If you trust it, check it at virustotal.com.' -Action 'quarantine' -ActionText 'Move to quarantine' -Data $Find -StateText 'Suspicious')
     }
@@ -622,6 +628,12 @@ function Invoke-YumSecurityAction {
                     foreach($x in @($st.Ui.Items.ItemsSource)){ if([string]$x.Name -eq 'Internet speed'){ $st.Ui.Items.SelectedItem=$x; break } }
                 }
             }
+            'endproc' {
+                $pidN=0; if([string]$r.Data.Path -match '\(PID (\d+)\)'){ $pidN=[int]$Matches[1] }
+                $res=Stop-YumMemoryFindProcess -ProcessId $pidN -ExePath (([string]$r.Data.Path -split '>')[0])
+                $ui.Details.Text=[string]$res.Message; $State.Message=[string]$res.Message
+                if($res.Success){ $State.ClamFound=@($State.ClamFound | Where-Object { [string]$_.Data.Path -ne [string]$r.Data.Path }); Update-YumSecurityList -State $State; try{ Show-YumToast -Text ([string]$res.Message) }catch{} }
+            }
             'quarantine' {
                 $res=Move-YumToQuarantine -Path (([string]$r.Data.Path -split ">")[0]) -Threat ([string]$r.Data.Threat)
                 $ui.Details.Text=[string]$res.Message; $State.Message=[string]$res.Message
@@ -726,7 +738,7 @@ function Invoke-YumClamBackground {
                 Set-YumClamAvState -Values @{WeeklyTry=(Get-Date).ToString('o')}
                 $sh=[hashtable]::Synchronized(@{Files=0;Current='';Phase='';Cancel=$false;Kind='Quick';Found=[System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))})
                 try{ Show-YumToast -Text 'YUMRAM weekly quick scan started (in the background)' }catch{}
-                & $start 'weekly' { param($a) Invoke-YumOwnScan -Targets (Get-YumClamScanTargets -Kind Quick) -Shared $a.Shared } @{Shared=$sh}
+                & $start 'weekly' { param($a) Invoke-YumOwnScan -Targets (Get-YumClamScanTargets -Kind Quick) -Shared $a.Shared -Memory } @{Shared=$sh}
                 return
             }
         }
@@ -989,7 +1001,7 @@ function Start-YumClamScanRun {
     $label=switch($Kind){'Quick'{'Quick scan'};'Full'{'Full scan'};default{'Scan of '+$Folder}}
     $State.ClamLabel=$label
     $State.ScanEngineName='YUMRAM'
-    $work={ param($a,$S) if($S.Kind -eq 'Quick'){ $S.Phase='Finding programs that start with Windows…'; $a=@(Get-YumClamScanTargets -Kind Quick) }; Invoke-YumOwnScan -Targets $a -Shared $S }
+    $work={ param($a,$S) if($S.Kind -eq 'Quick'){ $S.Phase='Finding programs that start with Windows…'; $a=@(Get-YumClamScanTargets -Kind Quick) }; Invoke-YumOwnScan -Targets $a -Shared $S -Memory:($S.Kind -eq 'Quick') }
     Start-YumClamOperation -State $State -Op 'scan' -Shared $sh -Argument $targets -Work $work -Tick {
         param($st,$S) $ui=$st.Ui
         $secs=[int]((Get-Date)-[datetime]$(if($S['Started']){$S.Started}else{Get-Date})).TotalSeconds
@@ -1002,7 +1014,7 @@ function Start-YumClamScanRun {
         $st.ClamFound=@(@($r.Found) | ForEach-Object { New-YumScanFindRow -Find $_ -Engine $st.ScanEngineName })
         $n=@($st.ClamFound).Count
         $skip=0; try{ $skip=[int]$r.Errors }catch{}
-        $st.Message=if($r.Message){('{0}: {1}' -f $st.ClamLabel,$r.Message)}else{('{0} finished: {1:N0} files checked, {2}{3}. Report: {4}' -f $st.ClamLabel,[int]$r.Files,$(if($n){'{0} found - see the list' -f $n}else{'nothing found'}),$(if($skip){' ({0} file{1} could not be read - in use or protected)' -f $skip,$(if($skip -eq 1){''}else{'s'})}else{''}),$r.Log)}
+        $st.Message=if($r.Message){('{0}: {1}' -f $st.ClamLabel,$r.Message)}else{('{0} finished: {1:N0} files{5} checked, {2}{3}. Report: {4}' -f $st.ClamLabel,[int]$r.Files,$(if($n){'{0} found - see the list' -f $n}else{'nothing found'}),$(if($skip){' ({0} file{1} could not be read - in use or protected)' -f $skip,$(if($skip -eq 1){''}else{'s'})}else{''}),$r.Log,$(if($r.PSObject.Properties['MemoryChecked'] -and [int]$r.MemoryChecked){' and the memory of {0:N0} running programs' -f [int]$r.MemoryChecked}else{''}))}
         $st.Ui.Details.Text=$st.Message
         Update-YumSecurityList -State $st
         if($n){ try{ $st.Ui.Items.SelectedItem=$st.ClamFound[0] }catch{} }

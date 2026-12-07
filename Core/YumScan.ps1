@@ -6,6 +6,7 @@
 # a YARA-language rule engine and zip archives - no ClamAV, no YARA library, no Microsoft Defender. Rules: YUMRAM's own
 # (Core\Rules) plus the daily-built YUMRAM threat database (<settings>\threat-db). 5.27.8: the only scanner - ClamAV is
 # no longer used (user: "it should just be our antivirus").
+# 5.27.9: a Quick scan also reads the memory of the programs running now (ScanMemory).
 
 $script:YumScanEngine=$null; $script:YumScanEngineStamp=''
 
@@ -48,7 +49,7 @@ function Test-YumScanFile {
 function Invoke-YumOwnScan {
     # Runs a scan for the Security page and background jobs: $Shared gets Files, Current, Phase and
     # Found (Path, Threat); returns @{Success;Files;Found;Message;Log;Errors;Seconds}.
-    param([string[]]$Targets,$Shared)
+    param([string[]]$Targets,$Shared,[switch]$Memory)
     if($null -eq $Shared){ $Shared=[hashtable]::Synchronized(@{Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))}) }
     if($null -eq $Shared['Found']){ $Shared['Found']=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)) }
     $Shared.Phase='Loading YUMRAM''s rules…'; $Shared.Files=0; $Shared.Started=Get-Date
@@ -62,17 +63,25 @@ function Invoke-YumOwnScan {
     try{ if($env:ProgramFiles){ $exclude+=(Join-Path $env:ProgramFiles 'WindowsApps') } }catch{}
     $budget0=$e.RegexBudgetHits   # the engine is reused: count this scan only
     $e.ScanTree([string[]]$Targets,$Shared,[string[]]$exclude)
+    # 5.27.9: a Quick scan also reads the memory of the programs running now (code that never touched the disk).
+    $memCount=0
+    if($Memory -and -not $Shared['Cancel']){
+        $Shared.Phase='Checking the programs running now (memory)…'
+        $m0=$e.MemoryProcesses; $mem=@($e.ScanMemory($Shared)); $memCount=$e.MemoryProcesses-$m0
+        foreach($h in $mem){ [void]$Shared.Found.Add($h) }
+    }
     $partly=[int]($e.RegexBudgetHits-$budget0)
     $found=@($Shared.Found)
     $log=$null
     try{
         $log=Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'
         $lines=@(('YUMRAM scan {0:u} - engine: {1:N0} rules, {2:N0} hashes' -f (Get-Date),$e.RuleCount,$e.HashCount),('Scanned: '+($Targets -join '; ')),('Files: {0:N0}, found: {1}, unreadable: {2}, skipped (empty or over 200 MB): {3}, {4:N1} s' -f [int]$Shared.Files,$found.Count,$e.Errors,$e.Skipped,$sw.Elapsed.TotalSeconds))
+        if($memCount){ $lines+=('Memory of {0:N0} running programs checked.' -f $memCount) }
         if($partly){ $lines+=('{0:N0} large file(s) reached the time limit for the slowest rules and were checked by the rest (a different set each file).' -f $partly) }
         foreach($h in $found){ $lines+=('{0}: {1} ({2})' -f $h.Path,$h.Threat,$h.Layer) }
         [IO.File]::WriteAllLines($log,[string[]]$lines)
     }catch{}
-    return [pscustomobject]@{Success=$true;Files=[int]$Shared.Files;Found=$found;Message=$(if($Shared['Cancel']){'Stopped.'}else{''});Log=$log;Errors=$e.Errors;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1);Rules=$e.RuleCount;Hashes=$e.HashCount;PartlyChecked=$partly}
+    return [pscustomobject]@{Success=$true;Files=[int]$Shared.Files;Found=$found;Message=$(if($Shared['Cancel']){'Stopped.'}else{''});Log=$log;Errors=$e.Errors;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1);Rules=$e.RuleCount;Hashes=$e.HashCount;PartlyChecked=$partly;MemoryChecked=$memCount}
 }
 
 function Test-YumOwnScanEngine {
@@ -93,4 +102,19 @@ function Save-YumOwnScanState {
     $cfg['OwnScanLast']=(Get-Date).ToString('o'); $cfg['OwnScanFiles']=$Files; $cfg['OwnScanFound']=$Found
     if($Rules){ $cfg['OwnScanRules']=$Rules; $cfg['OwnScanHashes']=$Hashes }
     [void](Save-YumConfig)
+}
+
+function Stop-YumMemoryFindProcess {
+    # 5.27.9: ends the program a memory find was in - only if that process ID still belongs to the same program (IDs are
+    # reused), never YUMRAM itself. Explorer comes back by itself (Windows restarts the desktop).
+    param([int]$ProcessId,[string]$ExePath)
+    if($ProcessId -le 4 -or $ProcessId -eq $PID){ return [pscustomobject]@{Success=$false;Message='YUMRAM does not end that one.'} }
+    $p=$null; try{ $p=Get-Process -Id $ProcessId -ErrorAction Stop }catch{ return [pscustomobject]@{Success=$true;Message='That program has already closed.'} }
+    $now=''; try{ $now=[string]$p.MainModule.FileName }catch{ $now=[string]$p.ProcessName+'.exe' }
+    if($ExePath -and $now -and -not [string]::Equals($now,$ExePath,[StringComparison]::OrdinalIgnoreCase) -and -not [string]::Equals([IO.Path]::GetFileName($now),[IO.Path]::GetFileName($ExePath),[StringComparison]::OrdinalIgnoreCase)){
+        return [pscustomobject]@{Success=$true;Message='That program has already closed (another one has its number now, so it was left alone).'}
+    }
+    try{ Stop-Process -Id $ProcessId -Force -ErrorAction Stop }catch{ return [pscustomobject]@{Success=$false;Message=('Windows did not let YUMRAM end {0}: {1} Run YUMRAM as administrator and try again.' -f [IO.Path]::GetFileName($now),$_.Exception.Message)} }
+    try{ Write-YumLog ('Virus scan: ended {0} (PID {1}) - malware code in its memory.' -f $now,$ProcessId) }catch{}
+    return [pscustomobject]@{Success=$true;Message=('{0} was ended. Run a Full scan and restart the PC.' -f [IO.Path]::GetFileName($now))}
 }

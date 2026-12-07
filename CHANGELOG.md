@@ -10,6 +10,12 @@
   one writing the most) and YUMRAM asks: end it and quarantine it, or let it carry on. Windows' core processes and YUMRAM
   are never paused; deleting a decoy is no alarm (it comes back). On by default, a switch under Scanner settings; turning
   it off or uninstalling removes the decoys.
+- **The scanner looks inside more**: ISO and IMG disk images (malware ships in them because their files lose the
+  "downloaded from the internet" mark), .gz, .tgz and .tar, and archives inside archives up to three deep. Every file
+  has a size and entry budget, so a zip bomb cannot stall a scan.
+- **Quick scan checks running programs' memory**: code that never touched the disk, or that a program unpacks only once
+  it runs, is checked with YUMRAM's rules (only code no file loaded - where injected and unpacked malware lives; YUMRAM
+  never checks itself). A find offers "End the program" - its own file may be clean.
 - **RAM Reclaim no longer says "Ready" twice**: the top line says what to press, the footer what Free RAM does.
 - **No more false "CoinMiner" alarm** (user: "wtf is coinminer ... it should never flag its own program"): the scanner
   checked YUMRAM's own rule file - a list of the words crypto-miners contain - and reported copies of it as a miner. A

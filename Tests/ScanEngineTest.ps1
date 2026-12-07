@@ -80,12 +80,75 @@ try{
     $zip=Join-Path $box 'pack.zip'; [IO.Compression.ZipFile]::CreateFromDirectory($zd,$zip)
     $zh=@($t.ScanFile($zip))
     Assert-That (@($zh | Where-Object { $_.Threat -eq 'Ref' -and $_.Path -like '*pack.zip>inner.txt' }).Count -eq 1) 'A file inside a zip is found and named.'
+    # 5.27.9: more containers - archives inside archives (3 deep, not 4), gzip, tar, .tgz and ISO disk images.
+    function New-TestZip([string]$Path,[string]$Name,[byte[]]$Bytes){ $fs=[IO.File]::Create($Path); try{ $za=New-Object IO.Compression.ZipArchive($fs,[IO.Compression.ZipArchiveMode]::Create); $es=$za.CreateEntry($Name).Open(); $es.Write($Bytes,0,$Bytes.Length); $es.Dispose(); $za.Dispose() }finally{ $fs.Dispose() } }
+    function ConvertTo-TestGzip([byte[]]$Bytes){ $ms=New-Object IO.MemoryStream; $gz=New-Object IO.Compression.GZipStream($ms,[IO.Compression.CompressionMode]::Compress); $gz.Write($Bytes,0,$Bytes.Length); $gz.Dispose(); return $ms.ToArray() }
+    function ConvertTo-TestTar([string]$Name,[byte[]]$Bytes){
+        $h=New-Object byte[] 512; $a.GetBytes($Name).CopyTo($h,0); $a.GetBytes('0000644').CopyTo($h,100); $a.GetBytes([Convert]::ToString($Bytes.Length,8).PadLeft(11,'0')).CopyTo($h,124)
+        $h[156]=[byte][char]'0'; $a.GetBytes('ustar').CopyTo($h,257); for($i=148;$i -lt 156;$i++){ $h[$i]=32 }; $sum=0; foreach($b in $h){ $sum+=$b }; $a.GetBytes([Convert]::ToString($sum,8).PadLeft(6,'0')).CopyTo($h,148)
+        $pad=[int]([math]::Ceiling($Bytes.Length/512)*512); $o=New-Object byte[] (512+$pad+1024); $h.CopyTo($o,0); $Bytes.CopyTo($o,512); return $o
+    }
+    function New-TestIsoRecord([long]$Lba,[long]$Size,[int]$Flags,[byte[]]$Name){ $l=33+$Name.Length; if($l % 2){ $l++ }; $r=New-Object byte[] $l; $r[0]=$l; [BitConverter]::GetBytes([uint32]$Lba).CopyTo($r,2); [BitConverter]::GetBytes([uint32]$Size).CopyTo($r,10); $r[25]=$Flags; $r[32]=$Name.Length; $Name.CopyTo($r,33); return ,$r }
+    function ConvertTo-TestIso([byte[]]$Bytes){
+        $S=2048; $img=New-Object byte[] ($S*21); $cd=$a.GetBytes('CD001')
+        $img[16*$S]=1; $cd.CopyTo($img,16*$S+1); $img[16*$S+6]=1; (New-TestIsoRecord 18 $S 2 ([byte[]]@(0))).CopyTo($img,16*$S+156)
+        $img[17*$S]=255; $cd.CopyTo($img,17*$S+1); $img[17*$S+6]=1
+        $p=18*$S; foreach($r in @((New-TestIsoRecord 18 $S 2 ([byte[]]@(0))),(New-TestIsoRecord 18 $S 2 ([byte[]]@(1))),(New-TestIsoRecord 19 $S 2 $a.GetBytes('DOCS')))){ $r.CopyTo($img,$p); $p+=$r.Length }
+        $p=19*$S; foreach($r in @((New-TestIsoRecord 19 $S 2 ([byte[]]@(0))),(New-TestIsoRecord 18 $S 2 ([byte[]]@(1))),(New-TestIsoRecord 20 $Bytes.Length 0 $a.GetBytes('INNER.TXT;1')))){ $r.CopyTo($img,$p); $p+=$r.Length }
+        $Bytes.CopyTo($img,20*$S); return $img
+    }
+    $mk=$a.GetBytes('..YUMRAM-ZIP-MARKER-7f3a..')
+    function Test-Found([string]$File,[string]$Like){ return (@($t.ScanFile($File) | Where-Object { $_.Threat -eq 'Ref' -and $_.Path -like $Like }).Count -eq 1) }
+    $l1=Join-Path $box 'l1.zip'; New-TestZip $l1 'inner.txt' $mk
+    $l2=Join-Path $box 'l2.zip'; New-TestZip $l2 'l1.zip' ([IO.File]::ReadAllBytes($l1))
+    $l3=Join-Path $box 'l3.zip'; New-TestZip $l3 'l2.zip' ([IO.File]::ReadAllBytes($l2))
+    $l4=Join-Path $box 'l4.zip'; New-TestZip $l4 'l3.zip' ([IO.File]::ReadAllBytes($l3))
+    Assert-That (Test-Found $l3 '*l3.zip>l2.zip>l1.zip>inner.txt') 'A file three archives deep is found and named.'
+    Assert-That (-not (Test-Found $l4 '*')) 'Four archives deep is past the limit (zip bombs nest).'
+    $gzf=Join-Path $box 'note.txt.gz'; [IO.File]::WriteAllBytes($gzf,(ConvertTo-TestGzip $mk))
+    Assert-That (Test-Found $gzf '*note.txt.gz>note.txt') 'A file inside a .gz is found.'
+    # A tar is not packed (its text is scanned as it is): the fingerprint layer shows the files inside are opened.
+    function Test-HashFound([string]$File,[string]$Like){ return (@($t.ScanFile($File) | Where-Object { $_.Threat -eq 'YUMRAM.Test.Hash' -and $_.Path -like $Like }).Count -eq 1) }
+    $tar=ConvertTo-TestTar 'docs/inner.txt' $a.GetBytes('YUMRAM hash-layer test file'); $tf=Join-Path $box 'bundle.tar'; [IO.File]::WriteAllBytes($tf,$tar)
+    Assert-That (Test-HashFound $tf '*bundle.tar>docs/inner.txt') 'A file inside a .tar is found.'
+    $tgz=Join-Path $box 'bundle.tgz'; [IO.File]::WriteAllBytes($tgz,(ConvertTo-TestGzip $tar))
+    Assert-That (Test-HashFound $tgz '*bundle.tgz>bundle>docs/inner.txt') 'A file inside a .tgz is found.'
+    $iso=Join-Path $box 'image.iso'; [IO.File]::WriteAllBytes($iso,(ConvertTo-TestIso $a.GetBytes('YUMRAM hash-layer test file')))
+    Assert-That (Test-HashFound $iso '*image.iso>DOCS/INNER.TXT') 'A file inside an ISO disk image (in a folder) is found.'
+    $iz=Join-Path $box 'image-in.zip'; New-TestZip $iz 'invoice.img' (ConvertTo-TestIso $a.GetBytes('YUMRAM hash-layer test file'))
+    Assert-That (Test-HashFound $iz '*image-in.zip>invoice.img>DOCS/INNER.TXT') 'A disk image inside a zip is opened too.'
+    $bomb=Join-Path $box 'bomb.gz'; [IO.File]::WriteAllBytes($bomb,(ConvertTo-TestGzip (New-Object byte[] (48MB))))
+    $sw=[Diagnostics.Stopwatch]::StartNew(); [void]$t.ScanFile($bomb); Assert-That ($sw.Elapsed.TotalSeconds -lt 20) ('A gzip that unpacks to more than the limit stops early ({0:N1} s).' -f $sw.Elapsed.TotalSeconds)
+    [IO.File]::WriteAllBytes((Join-Path $box 'broken.iso'),[byte[]]((ConvertTo-TestIso $mk)[0..40000])); [void]$t.ScanFile((Join-Path $box 'broken.iso'))   # cut short: no crash
     # Folder scan with progress.
     $sh=[hashtable]::Synchronized(@{Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))})
     $t.ScanTree([string[]]@($box),$sh,[string[]]@())
-    Assert-That ([int]$sh.Files -ge 4 -and @($sh.Found).Count -ge 2) ("Folder scan counts files and collects finds ({0} files, {1} found)." -f $sh.Files,@($sh.Found).Count)
+    Assert-That ([int]$sh.Files -ge 4 -and @($sh.Found).Count -ge 7) ("Folder scan counts files and collects finds ({0} files, {1} found)." -f $sh.Files,@($sh.Found).Count)
 }finally{ Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue }
 
+
+# 5.27.9: memory of running programs - code in private executable memory is checked; ordinary data is not (it holds
+# every word a program has read, e.g. YUMRAM's own rules), and YUMRAM never checks itself.
+function Start-YumMemChild([int]$Protect){
+    $c=@'
+Add-Type -Name M -Namespace W -MemberDefinition '[DllImport("kernel32.dll")] public static extern System.IntPtr VirtualAlloc(System.IntPtr a, System.IntPtr s, uint t, uint p);'
+$p=[W.M]::VirtualAlloc([IntPtr]::Zero,[IntPtr]65536,0x3000,PROTECT)
+$m=[Text.Encoding]::ASCII.GetBytes('..YUMRAM-ZIP-'+'MARKER-7f3a..'); [Runtime.InteropServices.Marshal]::Copy($m,0,[IntPtr]($p.ToInt64()+4096),$m.Length)
+Start-Sleep -Seconds 60
+'@.Replace('PROTECT',('0x{0:X}' -f $Protect))
+    return Start-Process powershell.exe -ArgumentList '-NoProfile','-EncodedCommand',([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c))) -WindowStyle Hidden -PassThru
+}
+$cx=Start-YumMemChild 0x40; $cd=Start-YumMemChild 0x04
+try{
+    $hx=@(); $end=(Get-Date).AddSeconds(25)
+    while((Get-Date) -lt $end -and -not $hx.Count){ Start-Sleep -Milliseconds 500; $hx=@($t.ScanProcessMemory($cx.Id,'child-x') | Where-Object { $_.Threat -eq 'Ref' }) }
+    Assert-That ($hx.Count -eq 1 -and $hx[0].Layer -eq 'memory' -and $hx[0].Detail -match 'memory of process') 'Malware code in a running program''s memory is found.'
+    Assert-That (@($t.ScanProcessMemory($cd.Id,'child-d') | Where-Object { $_.Threat -eq 'Ref' }).Count -eq 0) 'The same words in ordinary data memory are not reported.'
+    Assert-That (@($t.ScanProcessMemory(999999,'gone')).Count -eq 0) 'A program that is gone is skipped.'
+    $sw=[Diagnostics.Stopwatch]::StartNew(); $all=@($t.ScanMemory([hashtable]::Synchronized(@{Cancel=$false})))
+    Assert-That (@($all | Where-Object { $_.Path -match "\(PID $PID\)" }).Count -eq 0) 'YUMRAM never checks its own memory.'
+    Assert-That (@($all | Where-Object { $_.Path -match "\(PID $($cx.Id)\)" }).Count -eq 1) ('The whole-PC memory check finds it too ({0} programs in {1:N1} s).' -f $t.MemoryProcesses,$sw.Elapsed.TotalSeconds)
+}finally{ foreach($c in $cx,$cd){ try{ $c.Kill() }catch{} } }
 # Heuristics (layer 4). Samples live only in memory and their words are split, so nothing on disk looks like malware.
 $hz=New-Object YumScan.Engine; $A=[Text.Encoding]::ASCII; $ps='pow'+'ershell'; $mz=[byte[]](@(0x4D,0x5A)+(,0)*200)
 function Get-HeurThreat([string]$Name,[byte[]]$Bytes){ $h=@($hz.ScanBytes($Name,$Bytes) | Where-Object { $_.Layer -eq 'heuristic' }); if($h.Count){ $h[0].Threat }else{ '' } }
@@ -117,4 +180,4 @@ $sh=[hashtable]::Synchronized(@{Cancel=$false})
 $sample=@(Get-ChildItem (Join-Path $env:windir 'System32') -Filter *.exe -File | Select-Object -First 150 | ForEach-Object { $_.FullName })
 $r=Invoke-YumOwnScan -Targets $sample -Shared $sh
 Assert-That (@($r.Found).Count -eq 0) ('No false alarm on 150 Windows programs: ' + ((@($r.Found) | ForEach-Object { '{0} {1}' -f $_.Path,$_.Threat }) -join '; '))
-Write-Host ('ScanEngineTest passed: rule language, hashes, zip, folder scan; {0} Windows programs clean in {1} s.' -f $r.Files,$r.Seconds)
+Write-Host ('ScanEngineTest passed: rule language, hashes, zip, gzip, tar, ISO, nested archives, memory, folder scan; {0} Windows programs clean in {1} s.' -f $r.Files,$r.Seconds)
