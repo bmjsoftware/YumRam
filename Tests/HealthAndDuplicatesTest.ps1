@@ -61,5 +61,11 @@ try{
     Assert-That ($sh2 -match "'Health'\{Show-YumHealth\}" -and $sh2 -match "YumPersistentPages=@\('Health'") 'Health page reachable and kept alive.'
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\MainWindow.xaml')) -match 'x:Name="Health"') 'Sidebar button exists.'
     $dx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml')); foreach($n in 'DupScan','UsageTabs','TidyScan'){ Assert-That ($dx -notmatch ('x:Name="{0}"' -f $n)) "5.27.4: the file finder ($n) left Disk cleanup; File Explorer does that job" }
+    # 5.27.8: Simple view = cards with their own button; Detailed keeps the list and the side panel.
+    $hx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Health.xaml')); $hp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\HealthPage.ps1'))
+    Assert-That ($hx -match 'x:Name="SimpleHealth"' -and $hx -match 'x:Name="DetailHealth"' -and $hx -match 'x:Name="SimpleHealthItems"' -and $hx -match 'Content="\{Binding ActionText\}" Tag="\{Binding\}"') 'Health cards exist with their own button.'
+    Assert-That ($hp -match 'SimpleHealthItems\.AddHandler' -and $hp -match 'SimpleHealthItems\.ItemsSource=\$rows') 'Health cards are wired.'
+    [xml]$hxx=Read-YumXamlText -Path (Join-Path $repoRoot 'UI\Xaml\Health.xaml'); $hw=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $hxx))
+    Assert-That ($null -ne $hw.FindName('SimpleHealthItems')) 'The Health page loads with its cards.'; $hw.Close()
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host ("HealthAndDuplicatesTest passed. Offline health check: score {0} ({1}), {2} items in {3} ms; duplicates found and one copy kept." -f $r.Score,$r.Label,@($r.Items).Count,$ms)

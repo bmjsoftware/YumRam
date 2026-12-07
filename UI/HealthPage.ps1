@@ -42,6 +42,8 @@ function Update-YumHealthView {
     $ui.Items.ItemsSource=$null; $ui.Items.ItemsSource=$rows
     if($null -ne $sel){ $pick=$rows | Where-Object { $_.Name -eq $sel.Name } | Select-Object -First 1; if($pick){ $ui.Items.SelectedItem=$pick } }
     if($null -eq $ui.Items.SelectedItem -and $rows.Count){ $ui.Items.SelectedIndex=0 }
+    # 5.27.8: Simple view = cards with their own button; Detailed keeps the list and the side panel.
+    try{ $simple=((Get-YumViewMode) -eq 'Simple'); $ui.SimpleHealth.Visibility=$(if($simple){'Visible'}else{'Collapsed'}); $ui.DetailHealth.Visibility=$(if($simple){'Collapsed'}else{'Visible'}); $ui.SimpleHealthItems.ItemsSource=$null; if($simple){ $ui.SimpleHealthItems.ItemsSource=$rows } }catch{}
     if([bool]$State['Busy']){ return }
     if($null -eq $r){ $ui.Score.Text='--'; $ui.ScoreLabel.Text='not checked'; $ui.Status.Text='Ready'; $ui.Detail.Text='Press Run health check.'; $ui.Bar.Value=0; $ui.Counts.Text=''; return }
     $ui.Score.Text=[string]$r.Score; $ui.ScoreLabel.Text=[string]$r.Label
@@ -49,7 +51,7 @@ function Update-YumHealthView {
     try{ $ui.Score.Foreground=$ui.Score.TryFindResource($col) }catch{}
     $ui.Status.Text=$(if($r.Bad){'{0} thing{1} to fix' -f $r.Bad,$(if($r.Bad -eq 1){''}else{'s'})}elseif($r.Warning){'{0} thing{1} worth a look' -f $r.Warning,$(if($r.Warning -eq 1){''}else{'s'})}else{'All good'})
     try{ $ui.Status.Foreground=$ui.Status.TryFindResource($(if($r.Bad){'Danger'}elseif($r.Warning){'Warning'}else{'Success'})) }catch{}
-    $ui.Detail.Text=('Checked {0:g}. Click a line to see what it means and open the page that fixes it.' -f [datetime]$r.Checked)
+    $ui.Detail.Text=('Checked {0:g}. {1}' -f [datetime]$r.Checked,$(if((Get-YumViewMode) -eq 'Simple'){'Each card has a button that opens the page that fixes it.'}else{'Click a line to see what it means and open the page that fixes it.'}))
     $ui.Counts.Text=('{0} to fix  •  {1} worth a look  •  {2} good' -f $r.Bad,$r.Warning,@($r.Items | Where-Object { $_.State -eq 'Good' }).Count)
     $ui.Bar.IsIndeterminate=$false; $ui.Bar.Value=100
     $ui.Details.Text=('Health score {0} ({1}) • {2} checks • {3:T}' -f $r.Score,$r.Label,@($r.Items).Count,[datetime]$r.Checked)
@@ -194,12 +196,16 @@ function Show-YumHealth {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Health.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Reload','SpeedTest','Known','ViewMode','Score','ScoreLabel','Status','Detail','Counts','Bar','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Health page control missing: $n" } }
+        foreach($n in 'Items','Reload','SpeedTest','Known','ViewMode','SimpleHealth','DetailHealth','SimpleHealthItems','Score','ScoreLabel','Status','Detail','Counts','Bar','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Health page control missing: $n" } }
         $state=@{Window=$window;Ui=$ui;Report=$null;Busy=$false;Progress=$null;Started=(Get-Date);SpeedRows=@();SpeedBusy=$false}
         $window.Tag=$state
         foreach($c in 'Items','Reload','SpeedTest','Known','ViewMode','Act','Close'){ $ui[$c].Tag=$state }
         $ui.ViewMode.Content=$(if((Get-YumViewMode) -eq 'Simple'){'Detailed view'}else{'Simple view'}); $ui.ViewMode.Add_Click({param($s,$e) try{ Switch-YumViewMode }catch{} })
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumHealthExplanation -State $s.Tag }catch{} })
+        $ui.SimpleHealthItems.Tag=$state
+        $ui.SimpleHealthItems.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{param($s,$e)
+            try{ $b=$e.OriginalSource; if(-not ($b -is [System.Windows.Controls.Button]) -or $null -eq $b.Tag){ return }
+                 $row=$b.Tag; if([string]$row.Page){ Invoke-YumHealthAction -State $s.Tag -Item $row } }catch{ try{ Write-YumLogException -Context 'Health card button' -Exception $_.Exception }catch{} } })
         $ui.Act.Add_Click({param($s,$e) try{ $i=$s.Tag.Ui.Items.SelectedItem; if($i -and [string]$i.Page){ Invoke-YumHealthAction -State $s.Tag -Item $i } }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
         $ui.Known.Add_Click({param($s,$e) try{
             $st=$s.Tag; $i=$st.Ui.Items.SelectedItem; $r=$st['Report']; if($null -eq $i -or $null -eq $r){ return }

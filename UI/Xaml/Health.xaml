@@ -45,7 +45,37 @@
       </Grid>
     </Border>
 
-    <Grid Grid.Row="2">
+    <!-- 5.27.8: Simple view = one card per line with its own button (Detailed keeps the list and the side panel). -->
+    <ScrollViewer x:Name="SimpleHealth" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+      <ItemsControl x:Name="SimpleHealthItems">
+        <ItemsControl.ItemTemplate><DataTemplate>
+          <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,0,8">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="120"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock x:Name="HSt" Text="{Binding StateText}" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Info}" VerticalAlignment="Top" Margin="0,2,10,0" TextWrapping="Wrap"/>
+              <StackPanel Grid.Column="1" Margin="0,0,14,0">
+                <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Text}" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                <TextBlock x:Name="HAdv" Text="{Binding Advice}" FontSize="12" Foreground="{StaticResource TextFaint}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="52" Margin="0,5,0,0" ToolTip="{Binding Advice}"/>
+              </StackPanel>
+              <Button x:Name="HAct" Grid.Column="2" Content="{Binding ActionText}" Tag="{Binding}" Style="{StaticResource PrimaryButton}" Padding="14,5" MinWidth="120" VerticalAlignment="Center"/>
+            </Grid>
+          </Border>
+          <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding State}" Value="Good"><Setter TargetName="HSt" Property="Foreground" Value="{StaticResource Success}"/></DataTrigger>
+            <DataTrigger Binding="{Binding State}" Value="Warning"><Setter TargetName="HSt" Property="Foreground" Value="{StaticResource Warning}"/></DataTrigger>
+            <DataTrigger Binding="{Binding State}" Value="Bad"><Setter TargetName="HSt" Property="Foreground" Value="{StaticResource Danger}"/></DataTrigger>
+            <DataTrigger Binding="{Binding Page}" Value=""><Setter TargetName="HAct" Property="Visibility" Value="Collapsed"/></DataTrigger>
+            <DataTrigger Binding="{Binding Page}" Value="{x:Null}"><Setter TargetName="HAct" Property="Visibility" Value="Collapsed"/></DataTrigger>
+            <DataTrigger Binding="{Binding ActionText}" Value=""><Setter TargetName="HAct" Property="Visibility" Value="Collapsed"/></DataTrigger>
+            <DataTrigger Binding="{Binding Advice}" Value=""><Setter TargetName="HAdv" Property="Visibility" Value="Collapsed"/></DataTrigger>
+            <DataTrigger Binding="{Binding Advice}" Value="{x:Null}"><Setter TargetName="HAdv" Property="Visibility" Value="Collapsed"/></DataTrigger>
+          </DataTemplate.Triggers>
+        </DataTemplate></ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+
+    <Grid x:Name="DetailHealth" Grid.Row="2">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="360"/></Grid.ColumnDefinitions>
       <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,12,0">
         <ListView x:Name="Items" BorderThickness="0" Background="Transparent" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
