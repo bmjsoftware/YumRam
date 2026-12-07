@@ -66,7 +66,8 @@ try{
     if($null -eq $script:Yum.ClamBg.Ps){ foreach($k in @($script:Yum.ClamBg.Pending.Keys)){ $script:Yum.ClamBg.Pending[$k].At=(Get-Date).AddSeconds(-10) }; $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground }
     if($null -eq $script:Yum.ClamBg.Ps){ foreach($k in @($script:Yum.ClamBg.Pending.Keys)){ $script:Yum.ClamBg.Pending[$k].At=(Get-Date).AddSeconds(-10) }; $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground }
     $diag=('job={0}; files={1}; pending={2}; seen={3}; in folder={4}; game quiet={5}' -f ($null -ne $script:Yum.ClamBg.Ps),(@($script:Yum.ClamBg.Files) -join ','),(@($script:Yum.ClamBg.Pending.Keys) -join ','),(@($script:Yum.ClamBg.Seen.Keys) -join ','),(@(Get-ChildItem -LiteralPath $watch -Name) -join ','),(Test-YumGameQuiet))
-    Assert-That ($null -ne $script:Yum.ClamBg.Ps -and @($script:Yum.ClamBg.Files).Count -eq 1 -and $script:Yum.ClamBg.Files[0] -eq $newbad) ('Finished download handed to the scanner (only the new one). ' + $diag)
+    # 5.28.0: compare names - on GitHub TEMP is the short 8.3 form (RUNNER~1) while the watcher reports the long folder name.
+    Assert-That ($null -ne $script:Yum.ClamBg.Ps -and @($script:Yum.ClamBg.Files).Count -eq 1 -and [IO.Path]::GetFileName([string]$script:Yum.ClamBg.Files[0]) -eq 'new-download.bin') ('Finished download handed to the scanner (only the new one). ' + $diag)
     $dl=(Get-Date).AddSeconds(60); while(-not $script:Yum.ClamBg.Handle.IsCompleted -and (Get-Date) -lt $dl){ Start-Sleep -Milliseconds 200 }
     $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground
     Assert-That (@($script:Yum.ClamWatchFound).Count -eq 1 -and $script:Yum.ClamWatchFound[0].Path -eq $newbad) ('New download with a virus is reported: {0}' -f (@($script:Yum.ClamWatchFound) | ForEach-Object { $_.Path }))

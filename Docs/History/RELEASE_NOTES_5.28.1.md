@@ -1,4 +1,4 @@
-## YUMRAM 5.28.0 - Our own antivirus only, a much simpler VPN page, cards on Security and Health, speed test, file shredder
+## YUMRAM 5.28.1 - Our own antivirus only, a much simpler VPN page, cards on Security and Health, speed test, file shredder
 
 - **Ransomware guard**: hidden decoy files in Documents, Desktop and Pictures. A program that starts locking them is paused at once and you choose: end it and quarantine it, or let it carry on. On by default (Security page > Scanner settings).
 - **The scanner looks inside more**: ISO / IMG disk images, .gz, .tgz, .tar and archives inside archives.
