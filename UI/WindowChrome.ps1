@@ -233,6 +233,18 @@ function Update-YumShortcutIcons {
                 try{
                     $l=$sh.CreateShortcut($f); $target=[string]$l.TargetPath
                     if([IO.Path]::GetFileName($target) -ne 'YUMRAM.exe'){ continue }
+                    # 5.28.3 (user: "remove old version we only need one"): a YUMRAM shortcut whose copy was removed (its
+                    # YUMRAM.exe and folder are gone, on this PC's own AppData) did nothing when clicked - remove it.
+                    try{
+                        $tdir=[IO.Path]::GetDirectoryName($target)
+                        if(-not [IO.File]::Exists($target) -and -not [IO.Directory]::Exists($tdir) -and $env:LOCALAPPDATA -and $target.StartsWith($env:LOCALAPPDATA,[StringComparison]::OrdinalIgnoreCase)){
+                            [void][Runtime.InteropServices.Marshal]::ReleaseComObject($l); $l=$null
+                            Remove-Item -LiteralPath $f -Force; $parent=[IO.Path]::GetDirectoryName($f)
+                            if($parent -like '*Start Menu*' -and [IO.Path]::GetFileName($parent) -eq 'YUMRAM' -and -not @([IO.Directory]::GetFileSystemEntries($parent)).Count){ [IO.Directory]::Delete($parent) }
+                            [YumWindowChrome]::ShortcutChanged($f); Write-YumLog ('Removed a YUMRAM shortcut to a copy that no longer exists: {0}' -f $f)
+                            continue
+                        }
+                    }catch{}
                     # 5.27.9 (user: the taskbar icon stayed purple in a blue theme): only this copy's own shortcuts. Every
                     # copy used to rewrite every YUMRAM shortcut, so a second copy (the source folder, a test run) on another
                     # theme put the installed copy's shortcuts - and with them its taskbar icon - back to its own colour.

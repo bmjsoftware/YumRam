@@ -155,6 +155,13 @@ function Invoke-YumGuardTick {
         }catch{} finally{ $p.Dispose() }
     }
     $script:Yum.GuardKnown=$now
+    # 5.28.3 (user: "threat scan is picking up the program it should never"): a warning whose program has stopped and
+    # whose file is gone has nothing left to stop or quarantine (short-lived helpers in Temp, e.g. installers or YUMRAM's
+    # own test builds) - it drops off the list by itself; the log keeps the record.
+    $a=$script:Yum.GuardAlerts
+    foreach($x in @($a.ToArray())){
+        try{ if(-not $now.ContainsKey([int]$x.ProcessId) -and -not [IO.File]::Exists([string]$x.Path)){ $a.Remove($x); try{ Write-YumLog ('Guard: {0} ended and its file is gone - warning cleared.' -f $x.Path) }catch{} } }catch{}
+    }
 }
 
 function Get-YumGuardAlerts { return @($script:Yum.GuardAlerts.ToArray()) }

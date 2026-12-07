@@ -125,11 +125,23 @@ function Update-YumThreatDb {
     $dest=Get-YumThreatDbFolder
     try{
         [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        $r=Invoke-RestMethod -Uri $script:YumThreatDbApi -Headers @{'User-Agent'='YUMRAM-PC-care';'Accept'='application/vnd.github+json'} -TimeoutSec 30
-        try{ [void](Update-YumBadExtensionList -Release $r) }catch{}   # 5.27.8: same release, its own small file
-        $a=$r.assets | Where-Object { [string]$_.name -eq 'yumram-threat-db.zip' } | Select-Object -First 1
-        if($null -eq $a){ return [pscustomobject]@{Success=$false;Changed=$false;Message='The YUMRAM threat database is not published yet.'} }
-        $sha=''; if([string]$a.digest -match '^sha256:([0-9a-fA-F]{64})$'){ $sha=$Matches[1].ToLowerInvariant() }
+        $r=$null; $a=$null; $sha=''
+        try{ $r=Invoke-RestMethod -Uri $script:YumThreatDbApi -Headers @{'User-Agent'='YUMRAM-PC-care';'Accept'='application/vnd.github+json'} -TimeoutSec 30 }catch{ $r=$null }
+        if($null -ne $r){
+            try{ [void](Update-YumBadExtensionList -Release $r) }catch{}   # 5.27.8: same release, its own small file
+            $a=$r.assets | Where-Object { [string]$_.name -eq 'yumram-threat-db.zip' } | Select-Object -First 1
+            if($null -eq $a){ return [pscustomobject]@{Success=$false;Changed=$false;Message='The YUMRAM threat database is not published yet.'} }
+            if([string]$a.digest -match '^sha256:([0-9a-fA-F]{64})$'){ $sha=$Matches[1].ToLowerInvariant() }
+        }else{
+            # 5.28.3: GitHub's API allows 60 requests an hour per internet connection without an account and answers
+            # "403 Forbidden" after that (seen on the user's PC: the database never installed). The release files
+            # themselves have no such limit: the zip and the SHA-256 the daily build publishes next to it.
+            $base=$script:YumThreatDbApi -replace '^https://api\.github\.com/repos/([^/]+/[^/]+)/releases/tags/(.+)$','https://github.com/$1/releases/download/$2'
+            $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-PC-care'
+            try{ $sumText=$wc.DownloadString($base+'/yumram-threat-db.sha256') } finally { $wc.Dispose() }
+            if([string]$sumText -match '(?m)^([0-9a-fA-F]{64})\s+\*?yumram-threat-db\.zip\s*$'){ $sha=$Matches[1].ToLowerInvariant() }
+            $a=[pscustomobject]@{browser_download_url=($base+'/yumram-threat-db.zip')}
+        }
         if(-not $sha){ return [pscustomobject]@{Success=$false;Changed=$false;Message='GitHub gave no SHA-256 for the threat database, so it was not installed.'} }
         $st=Get-YumClamAvState; $have=''; try{ if($st -and $st.PSObject.Properties['ThreatDbSha']){ $have=[string]$st.ThreatDbSha } }catch{}
         $info=Get-YumThreatDbInfo

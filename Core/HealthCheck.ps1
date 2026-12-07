@@ -97,7 +97,11 @@ function Get-YumHealthReport {
         $ys=Get-YumOwnScanState; $last=$ys.LastScan
         $ti=$null; try{ $ti=Get-YumThreatDbInfo }catch{}
         $age=$null; try{ if($ti -and $ti.Built){ $age=((Get-Date)-[datetime]$ti.Built).TotalDays } }catch{}
-        if($null -eq $ti -or ($null -ne $age -and $age -gt 7)){ New-YumHealthItem 'Security' 'YUMRAM''s threat database is old' 'Warning' $(if($ti){'Threat database {0}.' -f $ti.Version}else{'Not downloaded yet.'}) 'Press Update threat database on the Security page (or keep the daily update on).' 'Security' }
+        if($null -eq $ti -or ($null -ne $age -and $age -gt 7)){
+            # 5.28.3: the button updates it directly (Invoke-YumHealthAction 'threatdb'), not only opens Security.
+            $hi=New-YumHealthItem 'Security' 'YUMRAM''s threat database is old' 'Warning' $(if($ti){'Threat database {0}.' -f $ti.Version}else{'Not downloaded yet.'}) 'Press Update threat database - it downloads today''s malware rules and fingerprints (a few MB).' 'threatdb'
+            $hi.ActionText='Update threat database ›'; $hi
+        }
         elseif($null -eq $last -or ((Get-Date)-$last).TotalDays -gt 14){ New-YumHealthItem 'Security' 'No virus scan for a while' 'Warning' $(if($last){'Last scan {0:d}.' -f $last}else{'Never scanned.'}) 'Run a Quick scan on the Security page (a few minutes).' 'Security' }
         else{ New-YumHealthItem 'Security' 'Virus scan done recently' 'Good' ('Last scan {0:d}: {1} found.' -f $last,$(if($ys.Found){$ys.Found}else{'nothing'})) '' 'Security' }
     }

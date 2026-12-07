@@ -321,9 +321,15 @@ function Update-YumClamPanel {
     $ui.ClamBar.Visibility='Collapsed'
     # No engine load here (it compiles and reads thousands of rules): the counts come from the last scan.
     $ys=Get-YumOwnScanState; $ti=$null; try{ $ti=Get-YumThreatDbInfo }catch{}
+    # 5.28.3 (user: "it said our database is old ... took me to security but nowhere to update"): the Update button was
+    # a faint ghost button; when the database is missing or over a week old it becomes a main button and says so.
+    $dbAge=$null; try{ if($ti -and $ti.Built){ $dbAge=((Get-Date)-[datetime]$ti.Built).TotalDays } }catch{}
+    $dbOld=($null -eq $ti -or ($null -ne $dbAge -and $dbAge -gt 7))
+    try{ $ui.ClamUpdate.Style=$ui.ClamUpdate.TryFindResource($(if($dbOld){'PrimaryButton'}else{'GhostButton'})) }catch{}
+    $ui.ClamUpdate.Content=$(if($dbOld){'Update threat database now'}else{'Update threat database'})
     $counts=if($ys.Rules){': {0:N0} malware rules, {1:N0} known-malware fingerprints' -f $ys.Rules,$ys.Hashes}elseif($ti){': {0:N0} known-malware fingerprints' -f [int]$ti.Hashes}else{''}
     $last=if($ys.LastScan){'  Last scan {0:g}: {1:N0} files, {2}.' -f $ys.LastScan,$ys.Files,$(if($ys.Found){'{0} found' -f $ys.Found}else{'nothing found'})}else{''}
-    $db=if($ti){'  •  threat database {0}' -f $ti.Version}else{'  •  press Update threat database for the daily rules and fingerprints'}
+    $db=if($ti -and $dbOld){'  •  threat database {0} is {1:N0} days old - press Update threat database now' -f $ti.Version,[math]::Floor($dbAge)}elseif($ti){'  •  threat database {0}' -f $ti.Version}else{'  •  press Update threat database for the daily rules and fingerprints'}
     $rg=''; try{ $rgs=Get-YumRansomGuardStatus; $rg=$(if(-not $rgs.On){'  •  ransomware guard off'}elseif($rgs.Running){'  •  ransomware guard on'}else{''}) }catch{}
     $ui.ClamStatus.Text=('YUMRAM virus scanner{0}.{1}{2}{3}' -f $counts,$last,$db,$rg)
     $ui.SumClamRun.Text=if($ys.LastScan){ if($ys.Found){'{0} found' -f $ys.Found}else{'Clean'} }else{'Ready - not run'}
@@ -673,6 +679,15 @@ function Invoke-YumClamBackground {
             $res=$null; try{ $res=$bg.Ps.EndInvoke($bg.Handle) | Select-Object -Last 1 }catch{}; try{ $bg.Ps.Dispose() }catch{}
             $op=$bg.Op; $bg.Ps=$null; $bg.Op=''
             if($op -eq 'update' -and $null -ne $res){ try{ Write-YumLog ([string]$res.Message) }catch{} }
+            if($op -eq 'recheck'){
+                # 5.28.3: the last scan's finds, checked again with this version's engine.
+                try{ $script:Yum.Config['OwnScanRecheckedVersion']=[string]$script:Yum.Config['Version']; if($null -ne $res){ $script:Yum.Config['OwnScanFound']=[int]$res.After }; [void](Save-YumConfig) }catch{}
+                if($null -ne $res -and [int]$res.Before -gt [int]$res.After){
+                    try{ Write-YumLog ('Last scan re-checked with YUMRAM {0}: {1} of {2} find(s) were false alarms or are gone ({3} left).' -f [string]$script:Yum.Config['Version'],([int]$res.Before-[int]$res.After),[int]$res.Before,[int]$res.After) }catch{}
+                    try{ Show-YumToast -Text $(if([int]$res.After -eq 0){'Your last virus scan''s finds were false alarms - nothing to do.'}else{'Your last virus scan was re-checked: {0} find(s) left.' -f [int]$res.After}) }catch{}
+                    $sec=$script:Yum.Pages['Security']; if($null -ne $sec -and $null -ne $sec.Window.Tag){ try{ Update-YumClamPanel -State $sec.Window.Tag }catch{} }
+                }
+            }
             if($op -in 'watch','usb','weekly' -and $null -ne $res){
                 $found=@($res.Found)
                 if($op -eq 'weekly'){ try{ Save-YumOwnScanState -Files ([int]$res.Files) -Found $found.Count -Rules ([int]$res.Rules) -Hashes ([int]$res.Hashes); Set-YumClamAvState -Values @{LastRealScan=(Get-Date).ToString('o')} }catch{} }
@@ -713,6 +728,8 @@ function Invoke-YumClamBackground {
                 return
             }
         }
+        # 5.28.3: once after an update, the last scan's finds are checked again (they may have been false alarms).
+        if(Test-YumLastScanFindsRecheck){ & $start 'recheck' { param($a) Update-YumLastScanFinds } $null; return }
         # 5.25.1: USB drives (opt-in) - a stick plugged in while YUMRAM runs gets its risky files checked.
         if($script:Yum.Config['ClamScanUsb'] -eq $true){
             $drives=@(Get-YumRemovableDrives)

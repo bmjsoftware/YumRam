@@ -1401,6 +1401,18 @@ namespace YumScan
                    System.Text.RegularExpressions.Regex.IsMatch(t, @"(?m)^\s*condition\s*:");
         }
 
+        // 5.28.3 (user: "6 found ... is that referring to yumram because its not virus"): YUMRAM's own source files - its
+        // scripts and tests, or saved copies of them (an editor's history keeps them without their names) - describe
+        // malware to catch it (a test's pretend miner config, rule words), so the pattern rules flagged them. A text file
+        // that opens with YUMRAM's licence header is YUMRAM's own source: the hash layer still checks it, the pattern
+        // rules and the suspicious-script check do not.
+        public static bool LooksLikeYumramSource(byte[] buf, int len)
+        {
+            int n = Math.Min(len, 600); if (n < 80) return false;
+            for (int i = 0; i < Math.Min(len, 65536); i++) if (buf[i] == 0) return false;
+            string t = Encoding.UTF8.GetString(buf, 0, n);
+            return System.Text.RegularExpressions.Regex.IsMatch(t, @"\A\uFEFF?(#requires[^\r\n]*\r?\n)?(#|//) Copyright \(C\) 20\d\d BMJ Software\r?\n(#|//) YUMRAM is free software under the GNU GPL v3 or later");
+        }
         public List<ScanHit> ScanFile(string path)
         {
             var hits = new List<ScanHit>();
@@ -1432,7 +1444,7 @@ namespace YumScan
             if (hn != null) { var hh = new ScanHit(); hh.Path = path; hh.Threat = hn; hh.Layer = "hash"; hh.Detail = "SHA-256 " + h256; hits.Add(hh); return hits; }
             // 5.27.9: a threat-rule file (YUMRAM's own rules, a copy of them, or any YARA rule set) is a list of the words
             // malware contains, not malware - checking it against the rules flagged YUMRAM's own rules as a crypto-miner.
-            if (LooksLikeRuleSource(buf, len)) return hits;
+            if (LooksLikeRuleSource(buf, len) || LooksLikeYumramSource(buf, len)) return hits;
             ScanBuffer(path, buf, len, fi.Length, hits);
             if (hits.Count == 0)
             {
@@ -1481,7 +1493,7 @@ namespace YumScan
                 if (ihn == null && c5 > 0) using (var m5 = new MD5CryptoServiceProvider()) ihn = HashLookup(Hex(m5.ComputeHash(inner)));
             }
             if (ihn != null) { var hh = new ScanHit(); hh.Path = name; hh.Threat = ihn; hh.Layer = "hash"; hh.Detail = "SHA-256 " + ih; hits.Add(hh); return; }
-            if (LooksLikeRuleSource(inner, inner.Length)) return;
+            if (LooksLikeRuleSource(inner, inner.Length) || LooksLikeYumramSource(inner, inner.Length)) return;
             int before = hits.Count;
             ScanBuffer(name, inner, inner.Length, inner.Length, hits);
             if (hits.Count == before) ScanContainer(name, inner, inner.Length, hits, depth + 1, bud);
@@ -1622,7 +1634,14 @@ namespace YumScan
             for (int i = targets.Length - 1; i >= 0; i--)
             {
                 string t = targets[i];
-                if (File.Exists(t)) one(t); else if (Directory.Exists(t)) stack.Push(t);
+                if (File.Exists(t))
+                {
+                    // 5.28.3: a file named on its own (quick scan, a download, a re-check) honours the skipped folders too.
+                    string lt = t.ToLowerInvariant(); bool skip = false;
+                    foreach (string x in excl) if (lt.StartsWith(x + "\\")) { skip = true; break; }
+                    if (!skip) one(t);
+                }
+                else if (Directory.Exists(t)) stack.Push(t);
             }
             while (stack.Count > 0 && !cancelled())
             {

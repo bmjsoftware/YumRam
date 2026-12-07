@@ -96,6 +96,48 @@ function Get-YumOwnScanState {
     return [pscustomobject]@{LastScan=$last;Files=[int]$cfg['OwnScanFiles'];Found=[int]$cfg['OwnScanFound'];Rules=[int]$cfg['OwnScanRules'];Hashes=[int]$cfg['OwnScanHashes']}
 }
 
+function Test-YumLastScanFindsRecheck {
+    # 5.28.3 (user: "virusscan says 6 found - is that referring to yumram"): the count on the Security page is from the
+    # last scan, and stays after an update that stops those false alarms. Once per version, the files listed in the last
+    # scan are checked again with the new engine (see Update-YumLastScanFinds).
+    $cfg=$script:Yum.Config
+    return ([int]$cfg['OwnScanFound'] -gt 0 -and [string]$cfg['OwnScanRecheckedVersion'] -ne [string]$cfg['Version'])
+}
+
+function Update-YumLastScanFinds {
+    # Re-checks every file the last scan listed with today's engine and skipped folders; a file that is gone, now clean,
+    # or a find in a program's memory (that program has since closed or restarted) is dropped. Rewrites the list in
+    # last-yumram-scan.txt and returns @{Before;After;Dropped}. Runs in the background (it loads the rules).
+    $log=Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'
+    if(-not [IO.File]::Exists($log)){ return [pscustomobject]@{Before=0;After=0;Dropped=@()} }
+    $lines=@([IO.File]::ReadAllLines($log))
+    $head=New-Object System.Collections.Generic.List[string]; $finds=New-Object System.Collections.Generic.List[object]
+    foreach($l in $lines){
+        if($l -match '^(?<p>[A-Za-z]:\\.+?|\\\\.+?): (?<t>[^:]+?) \((?<y>[a-z]+)\)$'){ $finds.Add([pscustomobject]@{Line=$l;Path=$Matches['p'];Layer=$Matches['y']}) }
+        elseif($l -match '^(?<p>.+?): (?<t>[^:]+?) \((?<y>memory)\)$'){ $finds.Add([pscustomobject]@{Line=$l;Path='';Layer='memory'}) }
+        else{ $head.Add($l) }
+    }
+    $files=@($finds | Where-Object { $_.Layer -ne 'memory' -and $_.Path -and [IO.File]::Exists($_.Path) } | ForEach-Object { $_.Path } | Select-Object -Unique)
+    $still=@{}
+    if($files.Count){
+        $sh=[hashtable]::Synchronized(@{Files=0;Current='';Phase='';Cancel=$false;Kind='Recheck';Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))})
+        $e=Initialize-YumScanEngine
+        $exclude=@(); try{ $exclude+=(Get-YumClamAvPaths).Quarantine }catch{}; try{ $exclude+=(Join-Path $script:Yum.ConfigDirectory 'scan-quarantine') }catch{}
+        try{ if($env:ProgramFiles){ $exclude+=(Join-Path $env:ProgramFiles 'WindowsApps') } }catch{}
+        $e.ScanTree([string[]]$files,$sh,[string[]]$exclude)
+        foreach($h in @($sh.Found)){ $still[[string]$h.Path]=$true }
+    }
+    $kept=@($finds | Where-Object { $_.Layer -ne 'memory' -and $_.Path -and $still.ContainsKey($_.Path) })
+    $dropped=@($finds | Where-Object { $kept -notcontains $_ })
+    try{
+        $out=New-Object System.Collections.Generic.List[string]; foreach($l in $head){ $out.Add($l) }
+        if($dropped.Count){ $out.Add(('Re-checked {0:u} with YUMRAM {1}: {2} of {3} find(s) were false alarms or are gone.' -f (Get-Date),[string]$script:Yum.Config['Version'],$dropped.Count,$finds.Count)) }
+        foreach($k in $kept){ $out.Add($k.Line) }
+        [IO.File]::WriteAllLines($log,[string[]]$out)
+    }catch{}
+    return [pscustomobject]@{Before=$finds.Count;After=$kept.Count;Dropped=@($dropped | ForEach-Object { $_.Line })}
+}
+
 function Save-YumOwnScanState {
     param([int]$Files,[int]$Found,[int]$Rules,[int]$Hashes)
     $cfg=$script:Yum.Config

@@ -10,6 +10,17 @@
 - **Fixed: the VPN page did not open** (user: "vpn page dont work"): it still looked for the country button removed in
   5.27.9. A test now checks that every control a page looks up is in its layout.
 - **Ransomware guard decoys stay out of sight** with "show hidden files" on: hidden and system now.
+- **No more false alarms on YUMRAM's own files** (user: "virusscan says 6 found ... its not virus"): copies of YUMRAM's
+  source (its licence header first) are no longer checked by the pattern rules, and a file named on its own now honours
+  skipped folders (quarantine, WindowsApps). The old "6 found" is re-checked once after updating and cleared.
+- **Threat database installs even when GitHub's API is busy**: it falls back to the direct release download and checks
+  its SHA-256, so the rule and hash lists actually reach the PC.
+- **Update threat database is easy to find** (user: "took me to security but no where to update"): when the database is
+  missing or over a week old the button becomes a main button, "Update threat database now", and the status says how old.
+  The Health check warning's button now updates it directly instead of only opening Security.
+- **Guard warnings clear themselves** (user: "picking up the program it should never"): a warning whose program has
+  ended and whose file is gone (short-lived helpers in Temp) leaves the list on its own; the log keeps the record.
+- **Old YUMRAM shortcuts tidied**: a shortcut to a removed copy (its YUMRAM.exe and folder gone) is deleted.
 
 # YUMRAM 5.28.2 — Our own antivirus only, no false alarms on YUMRAM itself, a much simpler VPN page, cards on Security and Health, speed test, file shredder
 

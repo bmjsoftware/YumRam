@@ -151,6 +151,16 @@ try{
     Add-YumGuardAllowed -Sha256 $v.Sha256; Remove-YumGuardAlert -Id $al[0].Id
     Assert-That ($null -eq (Test-YumGuardFile -Path $exe) -and -not @(Get-YumGuardAlerts).Count) '"It''s mine" stops Guard asking about that file.'
     try{ $pr.Kill(); [void]$pr.WaitForExit(3000) }catch{}
+    # 5.28.3: a warning whose program ended and whose file is gone clears itself; one whose file is still there stays.
+    $gone=Join-Path $tmp2 'gone.exe'
+    foreach($pair in @(@{P=$gone;Exists=$false},@{P=$exe;Exists=$true})){
+        if($pair.Exists){}else{ [IO.File]::WriteAllText($gone,'x') ; Remove-Item -LiteralPath $gone -Force }
+        [void](Add-YumGuardAlert -Path $pair.P -Name ([IO.Path]::GetFileName($pair.P)) -ProcessId 999999 -Verdict ([pscustomobject]@{Severity='Medium';Why='test';Sha256=('ab'+$pair.P.Length);Source='test'}))
+    }
+    $script:Yum.LastGuardTick=[datetime]::MinValue; Invoke-YumGuardTick
+    $left=@(Get-YumGuardAlerts | ForEach-Object { [string]$_.Path })
+    Assert-That (($left -notcontains $gone) -and ($left -contains $exe)) 'A Guard warning clears itself once its program ended and its file is gone; one whose file remains stays.'
+    $script:Yum.GuardAlerts.Clear()
 } finally { Remove-Item -LiteralPath $tmp2 -Recurse -Force -ErrorAction SilentlyContinue }
 $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
 foreach($a in "'defboost'","'defundo'","'guardstop'","'guardallow'","'guardtoggle'"){ Assert-That ($sp -match $a) "Security page handles $a." }

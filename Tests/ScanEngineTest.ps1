@@ -83,6 +83,22 @@ $wb=New-Object byte[] (1MB); (New-Object Random 3).NextBytes($wb); $a.GetBytes('
 $a.GetBytes(('q' * 9000) + 'QQQMARKQQQ').CopyTo($wb,200KB); $a.GetBytes('NOPEPIECE12x45').CopyTo($wb,900KB)
 $wh=@($wr.ScanBytes('w.bin',$wb) | ForEach-Object { $_.Threat })
 Assert-That (($wh -contains 'RxNear') -and ($wh -contains 'RxLong') -and -not ($wh -contains 'RxNot')) ('Pattern strings are found near their piece, a 9 KB-long match too, and a near miss is not (got: {0}).' -f ($wh -join ', '))
+# 5.28.3 (user: "6 found ... its not virus"): copies of YUMRAM's own source (its licence header first) are not checked by
+# the pattern rules - an old test with a pretend miner config was reported; and a file named on its own honours skipped folders.
+$sr=New-Object YumScan.Engine; $sr.LoadRulesText('rule PoolWord { strings: $p = "stratum+tcp://" condition: $p }','p.yar')
+$body="`$cfg='{ ""url"": ""stratum+tcp://pool.example:3333"" }'`n"
+$own=$a.GetBytes("#requires -Version 5.1`n# Copyright (C) 2026 BMJ Software`n# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.`n"+$body)
+$fo=Join-Path $env:TEMP ('yum-own-'+[guid]::NewGuid().ToString('N')); [IO.File]::WriteAllBytes($fo,$own)
+$fx=Join-Path $env:TEMP ('yum-other-'+[guid]::NewGuid().ToString('N')); [IO.File]::WriteAllBytes($fx,$a.GetBytes("# some script`n"+$body))
+try{
+    Assert-That (@($sr.ScanFile($fo)).Count -eq 0) 'A copy of YUMRAM''s own source (licence header first) is not flagged by the pattern rules.'
+    Assert-That (@($sr.ScanFile($fx)).Count -eq 1) 'The same text without YUMRAM''s header is still found.'
+    $xd=Join-Path $env:TEMP ('yum-skip-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $xd | Out-Null; $xf=Join-Path $xd 'inner.txt'; [IO.File]::WriteAllBytes($xf,$a.GetBytes("# some script`n"+$body))
+    $xs=[hashtable]::Synchronized(@{Files=0;Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))})
+    $sr.ScanTree([string[]]@($xf),$xs,[string[]]@($xd)); Assert-That (@($xs.Found).Count -eq 0) 'A file named on its own inside a skipped folder is skipped.'
+    $sr.ScanTree([string[]]@($xf),$xs,[string[]]@()); Assert-That (@($xs.Found).Count -eq 1) 'The same file is found when its folder is not skipped.'
+    Remove-Item -LiteralPath $xd -Recurse -Force
+}finally{ Remove-Item -LiteralPath $fo,$fx -Force -ErrorAction SilentlyContinue }
 try{
     # Hash layer.
     $f1=Join-Path $box 'sample.bin'; [IO.File]::WriteAllText($f1,'YUMRAM hash-layer test file')
