@@ -33,6 +33,9 @@
   uninstall scans, startup and Windows bloat checks) now runs in Windows' background mode, with low CPU, disk and memory
   priority, the way Windows' own indexer does it. Your games and programs, and YUMRAM's own window, come first. The
   benchmarks still run at normal priority so their scores stay true.
+- **No more "no internet" from a silent VPN server**: when a VPN server (for example a Proton config) does not answer
+  within 20 seconds, the kill switch used to leave the PC with no internet at all. YUMRAM now switches that tunnel
+  off by itself, so the internet comes back, and suggests the free VPN or another country.
 - Fixed: the Quick scan's status showed "Windowsâ€¦" instead of "Windows…".
 - **Internet speed test** on the VPN page: *Test my speed* measures download, upload, ping and jitter in about 15
   seconds and says in plain words what your connection is good for (4K video, video calls, online games, streaming).

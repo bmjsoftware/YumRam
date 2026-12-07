@@ -74,6 +74,7 @@ try{
     $vx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml'))
     foreach($n in 'SimplePanel','DetailedPanel','HeroCard','BigPower','Place','TileSeen','TileSpeed','TileNet','AutoOpenWifi','ViewMode'){ Assert-That ($vx -match ('x:Name="{0}"' -f $n) -and $sp -match ("'{0}'" -f $n)) ("Simple VPN view control wired: {0}" -f $n) }
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\HealthPage.ps1')) -match "Pages\['Vpn'\]") 'Switching Simple/Detailed refreshes the VPN page.'
+    Assert-That ($sp -match 'if\(-not \$ok\)\{ \$off=Set-YumWireGuardTunnelState -Name \$a -Connect \$false \}' -and $sp -match 'switched it off to give your internet back') 'A VPN server that never answers is switched off so the internet comes back.'
     Assert-That ($sp -match "'speedtest'" -and $sp -match "State\['Speed'\]" -and [IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml')) -match 'x:Name="HeroSpeed"') 'Speed test wired into the VPN page.'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host ("VpnTest passed. Network: {0}, {1}; VPN tunnels up: {2}; VPN app: {3}." -f $(if($pl.Wifi){'Wi-Fi'}else{'wired/other'}),$(if($pl.Open){'open'}else{'password'}),$t.Count,$(if($a){$a.Name}else{'none'}))

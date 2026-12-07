@@ -16,14 +16,12 @@ Committed locally, waiting for the weekly push:
 - [x] Simple VPN page: one big Connect button, Location picker, three cards (no tunnel list in Simple view)
 - [x] No lag during scans, updates and cleaning: background work runs in Windows' background mode
 - [x] Fixed garbled "Windowsâ€¦" in the Quick scan status
+- [x] A VPN server that never answers is switched off by itself, so the internet comes back
 
 ## To do
 
 ### From the user (2026-12-06)
 
-- [ ] **"Says I have no internet"**: find where. YUMRAM has no such message; the PC was online when checked (Wi-Fi
-      and VPN tunnel both "Internet"). Likely Windows' own network icon while the VPN tunnel connects, or a VPN server
-      that did not answer (kill switch). Ask the user where they saw it.
 - [ ] **Free VPN keeps itself healthy**: at launch and once a day, check the Cloudflare WARP registration is still
       valid and repair it by itself if not. Countries can't be automatic for free: every free provider ties configs to
       an account (Proton), and the no-account WireGuard API that exists (Windscribe) is paid. Bitmask/Riseup and
