@@ -91,7 +91,8 @@ $sp=Get-Content (Join-Path $repoRoot 'UI\SecurityPage.ps1') -Raw
 Assert-That ($sp -match 'Test-YumVpnGameRunning') 'Connect / Disconnect asks first while a game runs.'
 
 # One-step config: "Get a free config" watches Downloads and offers the new .conf (already-added ones are skipped).
-Assert-That ($sp -match "'wgadd'\{'wgget'\}" -and $sp -match "'wgget' \{" -and (Get-Content (Join-Path $repoRoot 'UI\MainWindow.ps1') -Raw) -match 'Invoke-YumVpnConfigWatch') 'Get a free config starts the Downloads watch from the window timer.'
+# 5.27.9: the "Get a free config (Proton VPN)" button is gone (the free VPN is the one to use); adding your own file stays.
+Assert-That ($sp -notmatch "'wgadd'{'wgget'}") 'No Proton config button.'
 $ast=[Management.Automation.Language.Parser]::ParseInput($sp,[ref]$null,[ref]$null)
 $fn=$ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Find-YumNewVpnConfigs' },$true)
 Invoke-Expression $fn.Extent.Text

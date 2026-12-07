@@ -104,7 +104,9 @@ function ConvertFrom-YumWarpRegistration {
 function New-YumWarpConfigText {
     param([string]$PrivateKey,$Warp)
     $addr=@($Warp.V4+'/32'); if($Warp.V6){ $addr+=($Warp.V6+'/128') }
-    $dns=@('1.1.1.1','1.0.0.1'); if($Warp.V6){ $dns+='2606:4700:4700::1111' }
+    # 5.27.9: Cloudflare's malware-blocking resolvers (1.1.1.1 for Families, security only - no content filter): with the free
+    # VPN on, sites Cloudflare knows serve malware do not even load. Same speed and privacy as 1.1.1.1.
+    $dns=@('1.1.1.2','1.0.0.2'); if($Warp.V6){ $dns+='2606:4700:4700::1112' }
     return (@(
         '# YUMRAM free VPN (Cloudflare WARP) - made by YUMRAM on this PC'
         '[Interface]'

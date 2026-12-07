@@ -87,4 +87,7 @@ try{
     Assert-That ($sp -match 'if\(-not \$ok\)\{ \$off=Set-YumWireGuardTunnelState -Name \$a -Connect \$false \}' -and $sp -match 'switched it off to give your internet back') 'A VPN server that never answers is switched off so the internet comes back.'
     Assert-That ($sp -match "'speedtest'" -and $sp -match "State\['Speed'\]" -and [IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml')) -match 'x:Name="HeroSpeed"') 'Speed test wired into the VPN page.'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+# 5.27.9: the free VPN looks sites up with Cloudflare's malware-blocking resolvers.
+$wt=New-YumWarpConfigText -PrivateKey 'k' -Warp ([pscustomobject]@{V4='172.16.0.2';V6='2606:4700:110::1';PeerKey='p';Endpoint='engage.cloudflareclient.com:2408'})
+Assert-That ($wt -match '(?m)^DNS = 1\.1\.1\.2, 1\.0\.0\.2, 2606:4700:4700::1112\r?$') ('Free VPN uses malware-blocking DNS: ' + (($wt -split "`n") -match '^DNS'))
 Write-Host ("VpnTest passed. Network: {0}, {1}; VPN tunnels up: {2}; VPN app: {3}." -f $(if($pl.Wifi){'Wi-Fi'}else{'wired/other'}),$(if($pl.Open){'open'}else{'password'}),$t.Count,$(if($a){$a.Name}else{'none'}))
