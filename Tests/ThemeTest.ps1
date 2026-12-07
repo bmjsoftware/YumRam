@@ -23,4 +23,8 @@ foreach($name in @(Get-YumThemeList | ForEach-Object { $_.Name })){
     foreach($f in Get-ChildItem (Join-Path $repoRoot 'UI\Xaml') -Filter *.xaml){ $x=Convert-YumThemeText ([IO.File]::ReadAllText($f.FullName)); try{ [xml]$null=$x }catch{ throw ("{0} breaks in {1}: {2}" -f $f.Name,$name,$_.Exception.Message) } }
 }
 Assert-That (@(Get-YumThemeCards).Count -eq @(Get-YumThemeList).Count) 'Settings shows a card for every theme.'
+# 5.27.9: a copy of YUMRAM recolours only its own shortcuts (another copy on another theme used to undo them).
+Assert-That (Test-YumOwnShortcutTarget -Target (Join-Path $script:Yum.Root 'YUMRAM.exe')) 'This copy''s own shortcut is recoloured.'
+Assert-That (-not (Test-YumOwnShortcutTarget -Target (Join-Path $env:LOCALAPPDATA 'Some\Other\YUMRAM\YUMRAM.exe'))) 'Another copy''s shortcut is left alone.'
+Assert-That (-not (Test-YumOwnShortcutTarget -Target '')) 'A shortcut without a target is left alone.'
 Write-Host ('ThemeTest passed ({0} themes, every XAML file maps cleanly).' -f @(Get-YumThemeList).Count)

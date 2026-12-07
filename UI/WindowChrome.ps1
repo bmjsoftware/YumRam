@@ -171,6 +171,16 @@ function Set-YumWindowLook {
     }catch{}
 }
 
+function Test-YumOwnShortcutTarget {
+    # True when a shortcut starts this copy of YUMRAM (its YUMRAM.exe), not another copy on the same PC.
+    param([string]$Target)
+    if(-not $Target){ return $false }
+    try{
+        $mine=[IO.Path]::GetFullPath((Join-Path $script:Yum.Root 'YUMRAM.exe')).TrimEnd('\')
+        return ([IO.Path]::GetFullPath($Target).TrimEnd('\') -ieq $mine)
+    }catch{ return $false }
+}
+
 function Update-YumShortcutIcons {
     # 5.27.6 (user: "the taskbar bottom icon should change according to theme"): a taskbar pin, a Start menu entry or a
     # desktop shortcut shows the icon stored in the shortcut, not the window's - so YUMRAM's own shortcuts (target
@@ -188,6 +198,10 @@ function Update-YumShortcutIcons {
                 try{
                     $l=$sh.CreateShortcut($f); $target=[string]$l.TargetPath
                     if([IO.Path]::GetFileName($target) -ne 'YUMRAM.exe'){ continue }
+                    # 5.27.9 (user: the taskbar icon stayed purple in a blue theme): only this copy's own shortcuts. Every
+                    # copy used to rewrite every YUMRAM shortcut, so a second copy (the source folder, a test run) on another
+                    # theme put the installed copy's shortcuts - and with them its taskbar icon - back to its own colour.
+                    if(-not (Test-YumOwnShortcutTarget -Target $target)){ continue }
                     $want=if($themed){ $themed+',0' }else{ $target+',0' }
                     if([string]$l.IconLocation -ieq $want){ continue }
                     $l.IconLocation=$want; $l.Save(); [YumWindowChrome]::ShortcutChanged($f)

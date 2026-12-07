@@ -42,6 +42,17 @@ function Remove-YumOldClamAv {
     return [pscustomobject]@{Success=$true;Message=('ClamAV removed - {0:N0} MB freed. YUMRAM''s own scanner does all scanning; your quarantine is kept.' -f ($info.Bytes/1MB))}
 }
 
+function Invoke-YumOldClamAvCleanup {
+    # 5.27.9 (user: "remove clam av we dont need it anymore"): the old ClamAV copy is removed by itself, once, a minute
+    # after start - no button to find. The quarantine is kept. Tries again on the next start if a file was in use.
+    if([bool]$script:Yum['OldClamAvDone']){ return }
+    if($null -eq $script:Yum['OldClamAvStart']){ $script:Yum['OldClamAvStart']=Get-Date; return }
+    if(((Get-Date)-[datetime]$script:Yum['OldClamAvStart']).TotalSeconds -lt 60){ return }
+    $script:Yum['OldClamAvDone']=$true
+    if($null -eq (Get-YumOldClamAvInfo)){ return }
+    $r=Remove-YumOldClamAv
+    if($r.Success){ try{ Show-YumToast -Text ([string]$r.Message) }catch{} }
+}
 function Get-YumClamAvState {
     $p=Get-YumClamAvPaths
     try{ if([IO.File]::Exists($p.State)){ return (Get-Content -LiteralPath $p.State -Raw | ConvertFrom-Json) } }catch{}
