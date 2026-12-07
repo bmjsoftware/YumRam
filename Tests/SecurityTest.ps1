@@ -42,4 +42,11 @@ Assert-That ($after.Count -eq 0) 'The fake entry is gone again.'
 # 4. Page files exist and the sidebar has the button.
 $x=[IO.File]::ReadAllText((Join-Path $root 'UI\Xaml\MainWindow.xaml'))
 Assert-That ($x -match 'x:Name="Security"' -and [IO.File]::Exists((Join-Path $root 'UI\Xaml\Security.xaml'))) 'Sidebar button and page exist.'
+
+# 5. 5.27.8: Simple view = cards with their own fix button; Detailed keeps the list and the side panel.
+$sx=[IO.File]::ReadAllText((Join-Path $root 'UI\Xaml\Security.xaml')); $sp=[IO.File]::ReadAllText((Join-Path $root 'UI\SecurityPage.ps1'))
+Assert-That ($sx -match 'x:Name="SimpleSec"' -and $sx -match 'x:Name="DetailSec"' -and $sx -match 'x:Name="SimpleItems"' -and $sx -match 'Content="\{Binding ActionText\}" Tag="\{Binding\}"') 'Security cards exist with their own button.'
+Assert-That ($sp -match "'SimpleSec','DetailSec','SimpleItems'" -and $sp -match 'SimpleItems\.AddHandler' -and $sp -match 'SimpleItems\.ItemsSource=\$rows') 'Security cards are wired.'
+[xml]$sxx=Read-YumXamlText -Path (Join-Path $root 'UI\Xaml\Security.xaml'); $sw=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $sxx))
+Assert-That ($null -ne $sw.FindName('SimpleItems')) 'The Security page loads with its cards.'; $sw.Close()
 Write-Host ('SecurityTest passed. {0} checks in {1} ms; threat check {2} ms; {3}' -f $checks.Count,$ms,$ms2,(($checks | ForEach-Object { '{0}={1}' -f $_.Name,$_.State }) -join ', '))

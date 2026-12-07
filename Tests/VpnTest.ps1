@@ -74,6 +74,17 @@ try{
     $vx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml'))
     foreach($n in 'SimplePanel','DetailedPanel','HeroCard','BigPower','Place','TileSeen','TileSpeed','TileNet','AutoOpenWifi','ViewMode'){ Assert-That ($vx -match ('x:Name="{0}"' -f $n) -and $sp -match ("'{0}'" -f $n)) ("Simple VPN view control wired: {0}" -f $n) }
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\HealthPage.ps1')) -match "Pages\['Vpn'\]") 'Switching Simple/Detailed refreshes the VPN page.'
+    # 5.27.8: the free VPN checks itself (launch + daily). Not set up = 'None'; a made-up device = 'Gone' when online.
+    $realCfg=$script:Yum.ConfigDirectory; $wtmp=Join-Path $env:TEMP ('yum-warp-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $wtmp | Out-Null
+    try{
+        $script:Yum.ConfigDirectory=$wtmp
+        Assert-That ((Test-YumWarpRegistration) -eq 'None') 'No free VPN set up = None.'
+        $sec=ConvertTo-SecureString -String (@{Id='00000000-0000-0000-0000-000000000000';Token='00000000-0000-0000-0000-000000000000'} | ConvertTo-Json -Compress) -AsPlainText -Force
+        [IO.File]::WriteAllText((Get-YumWarpAccountPath),(ConvertFrom-SecureString -SecureString $sec))
+        $wr=Test-YumWarpRegistration; Assert-That ($wr -in 'Gone','Unknown') ('A made-up device is never Ok: {0}' -f $wr)
+        if(Test-YumInternetReach -TimeoutMs 1500){ Assert-That ($wr -eq 'Gone') ('Online, Cloudflare says a made-up device is gone: {0}' -f $wr) }
+    } finally { $script:Yum.ConfigDirectory=$realCfg; Remove-Item -LiteralPath $wtmp -Recurse -Force -ErrorAction SilentlyContinue }
+    Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')) -match 'Invoke-YumWarpHealthWatch' -and $sp -match "'warprepair'" -and $sp -match "WarpHealth'\] -eq 'Gone'") 'The daily free-VPN check and its one-click repair are wired.'
     Assert-That ($sp -match 'if\(-not \$ok\)\{ \$off=Set-YumWireGuardTunnelState -Name \$a -Connect \$false \}' -and $sp -match 'switched it off to give your internet back') 'A VPN server that never answers is switched off so the internet comes back.'
     Assert-That ($sp -match "'speedtest'" -and $sp -match "State\['Speed'\]" -and [IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml')) -match 'x:Name="HeroSpeed"') 'Speed test wired into the VPN page.'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }

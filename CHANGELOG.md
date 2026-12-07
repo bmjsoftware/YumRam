@@ -33,6 +33,13 @@
   uninstall scans, startup and Windows bloat checks) now runs in Windows' background mode, with low CPU, disk and memory
   priority, the way Windows' own indexer does it. Your games and programs, and YUMRAM's own window, come first. The
   benchmarks still run at normal priority so their scores stay true.
+- **Security page, Simple view: one card per thing that needs you**, with its fix button right on the card (*Turn off*,
+  *Open Windows Update*…) and a short "what to do" under it - no more clicking a line and looking for the button on
+  the right. Detailed view keeps the full list and the *What is it?* panel.
+- **The free VPN looks after itself**: two minutes after YUMRAM starts and then once a day, YUMRAM asks Cloudflare (in
+  the background) whether this PC's free VPN is still registered. If Cloudflare has forgotten it, YUMRAM says so and
+  the VPN page's big button repairs it in one click (Windows asks for permission once). When offline, nothing happens.
+  New network call: one read-only request to api.cloudflareclient.com with the free VPN's own device token.
 - **No more "no internet" from a silent VPN server**: when a VPN server (for example a Proton config) does not answer
   within 20 seconds, the kill switch used to leave the PC with no internet at all. YUMRAM now switches that tunnel
   off by itself, so the internet comes back, and suggests the free VPN or another country.

@@ -158,7 +158,7 @@ function Update-YumVpnSimple {
         elseif(-not $places.Count){ $ui.BigState.Text='VPN not available'; $ui.BigSub.Text='Switch to Detailed view to add a VPN.' }
         else{
             $ui.BigState.Text='You''re not protected'
-            $ui.BigSub.Text=$(if($open){'You are on an open Wi-Fi (no password) - anyone nearby can read what is not encrypted. Press Connect - it''s free.'}else{'Your internet provider and the Wi-Fi owner can see which sites you visit. Press Connect - it''s free, with no account.'})
+            $ui.BigSub.Text=$(if([string]$script:Yum['WarpHealth'] -eq 'Gone'){'The free VPN needs a quick repair (Cloudflare no longer knows this PC). Press Connect and YUMRAM repairs it - Windows asks for permission once.'}elseif($open){'You are on an open Wi-Fi (no password) - anyone nearby can read what is not encrypted. Press Connect - it''s free.'}else{'Your internet provider and the Wi-Fi owner can see which sites you visit. Press Connect - it''s free, with no account.'})
         }
     }
     $seen=@($State['Net'] | Where-Object { $null -ne $_ -and [string]$_.Name -eq 'What websites see' } | Select-Object -First 1)
@@ -167,6 +167,33 @@ function Update-YumVpnSimple {
     $ui.TileSpeed.Text=$(if($sp.Count -and $sp[0].Data -and $sp[0].Data.Ok){ $d=$sp[0].Data; $g=@(([string]$sp[0].Text -split '\. ') | Where-Object { $_ -like 'Good for*' } | Select-Object -First 1); ('{0:N0} Mbps down  •  {1:N0} up  •  {2:N0} ms ping{3}' -f [double]$d.DownMbps,[double]$d.UpMbps,[double]$d.PingMs,$(if($g.Count){"`n"+$g[0].TrimEnd('.')+'.'}else{''})) }elseif($sp.Count -and [string]$sp[0].StateText -ne 'Not tested'){ [string]$sp[0].Text }else{'Not tested yet. About 15 seconds.'})
     $ui.TileNet.Text=$(if($place.Count){[string]$place[0].Text}elseif($loading){'Checking…'}else{'No network with internet found right now.'})
     $State['AutoBusy']=$true; try{ $ui.AutoOpenWifi.IsChecked=($script:Yum.Config['VpnAutoConnectOpenWifi'] -ne $false) } finally { $State['AutoBusy']=$false }
+}
+
+function Invoke-YumWarpHealthWatch {
+    # 5.27.8: the free VPN looks after itself - 2 minutes after YUMRAM starts and then once a day it asks Cloudflare
+    # (in the background, low priority) whether this PC's free-VPN device is still registered. Only a clear "gone" counts:
+    # then the VPN page's big button repairs it (one Windows prompt). Offline = nothing happens.
+    $now=Get-Date
+    if($null -eq $script:Yum['WarpHealthStart']){ $script:Yum['WarpHealthStart']=$now; return }
+    $job=$script:Yum['WarpHealthJob']
+    if($job){
+        if(-not $job.Handle.IsCompleted){ return }
+        $script:Yum['WarpHealthJob']=$null
+        $res='Unknown'; try{ $res=[string](@($job.Ps.EndInvoke($job.Handle)) | Select-Object -Last 1) }catch{}
+        try{ $job.Ps.Dispose() }catch{}
+        $was=[string]$script:Yum['WarpHealth']; $script:Yum['WarpHealth']=$res
+        try{ Write-YumLog ('Free VPN check: {0}.' -f $res) }catch{}
+        if($res -eq 'Gone' -and $was -ne 'Gone'){ try{ Show-YumToast -Text 'The free VPN needs a quick repair - open the VPN page and press Connect.' -Kind 'Warn' -Seconds 8 }catch{} }
+        try{ $pg=$script:Yum.Pages['Vpn']; if($pg -and $pg.Window.Tag){ Update-YumVpnSimple -State $pg.Window.Tag } }catch{}
+        return
+    }
+    if(($now-[datetime]$script:Yum['WarpHealthStart']).TotalSeconds -lt 120){ return }
+    $last=$script:Yum['WarpHealthAt']; if($last -and ($now-[datetime]$last).TotalHours -lt 24){ return }
+    $script:Yum['WarpHealthAt']=$now
+    if(-not [IO.File]::Exists((Get-YumWarpAccountPath))){ return }
+    $ps=[powershell]::Create()
+    [void]$ps.AddScript({ param([string]$Root,$Y) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\YumVpn.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Test-YumWarpRegistration }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum)
+    $script:Yum['WarpHealthJob']=@{Ps=$ps;Handle=$ps.BeginInvoke()}
 }
 
 function Invoke-YumVpnBigPower {
@@ -181,6 +208,8 @@ function Invoke-YumVpnBigPower {
     foreach($r in @($State.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$row.Name){ $State.Ui.Items.SelectedItem=$r } }
     if([string]$State.Ui.Items.SelectedItem.Name -ne [string]$row.Name){ return }
     $State['PlaceName']=[string]$target.Label; try{ if(-not $target.On){ Update-YumConfigValue -Name VpnPlace -Value ([string]$target.Label) } }catch{}
+    # The free VPN's device is gone at Cloudflare: connecting would never work, so the button repairs it instead.
+    if($target.Warp -and -not $target.On -and [string]$script:Yum['WarpHealth'] -eq 'Gone' -and [string]$row.Action -eq 'wgconnect'){ Invoke-YumSecurityAction -State $State -Action 'warprepair'; return }
     Invoke-YumSecurityAction -State $State
 }
 
@@ -225,6 +254,8 @@ function Update-YumSecurityList {
     $sel=$ui.Items.SelectedItem
     $ui.Items.ItemsSource=$null; $ui.Items.ItemsSource=$rows
     if($null -ne $sel){ foreach($r in $rows){ if([string]$r.Name -eq [string]$sel.Name -and [string]$r.Area -eq [string]$sel.Area){ $ui.Items.SelectedItem=$r; break } } }
+    # 5.27.8: Simple view shows the same rows as cards, each with its own fix button.
+    try{ if($ui['SimpleSec']){ $simple=((Get-YumViewMode) -eq 'Simple'); $ui.SimpleSec.Visibility=$(if($simple){'Visible'}else{'Collapsed'}); $ui.DetailSec.Visibility=$(if($simple){'Collapsed'}else{'Visible'}); $ui.SimpleItems.ItemsSource=$null; if($simple){ $ui.SimpleItems.ItemsSource=$rows } } }catch{}
     # 5.27.7: area cards - what needs a look in each area; the selected one is outlined.
     $count={ param($tag) @($all | Where-Object { (Get-YumSecuritySection $_) -eq $tag -and $_.State -in 'Bad','Warning' }).Count }
     $found=@($State.Threats | Where-Object { $_.State -ne 'Good' }).Count+@($State.ClamFound).Count+@($State['Guard'] | Where-Object { $_.State -in 'Bad','Warning' }).Count
@@ -448,6 +479,17 @@ function Invoke-YumSecurityAction {
                 Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Path=(New-YumWarpConfigFile);Error=''} }catch{ [pscustomobject]@{Path='';Error=$_.Exception.Message} } } -Done { param($st,$res)
                     $r2=$res | Select-Object -Last 1
                     if(-not $r2 -or -not $r2.Path){ $m='The free VPN could not be set up: '+$(if($r2){[string]$r2.Error}else{'no answer'})+' - check the internet connection and try again.'; $st.Ui.Details.Text=$m; try{ Write-YumLog ('Free VPN: '+$m) }catch{}; return }
+                    Add-YumVpnConfigFile -State $st -Path ([string]$r2.Path) -NoAsk
+                }
+            }
+            'warprepair' {
+                # 5.27.8: the daily check found the free VPN's device gone at Cloudflare. Register again (the terms were
+                # accepted when it was turned on) and replace the tunnel's config - one Windows prompt.
+                $script:Yum['WarpHealth']=$null
+                $ui.Details.Text='Repairing your free VPN…'
+                Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Path=(New-YumWarpConfigFile);Error=''} }catch{ [pscustomobject]@{Path='';Error=$_.Exception.Message} } } -Done { param($st,$res)
+                    $r2=$res | Select-Object -Last 1
+                    if(-not $r2 -or -not $r2.Path){ $m='The free VPN could not be repaired: '+$(if($r2){[string]$r2.Error}else{'no answer'})+' - check the internet connection and try again.'; $st.Ui.Details.Text=$m; try{ Write-YumLog $m }catch{}; return }
                     Add-YumVpnConfigFile -State $st -Path ([string]$r2.Path) -NoAsk
                 }
             }
@@ -1063,7 +1105,7 @@ function Show-YumSecurity {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Security.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Sections','ViewMode','Reload','AdminPill','AdminText','SumState','SumFix','SumThreat','SumClam','SumClamRun','HeroIcon','ScanSettings','ClamOptionsCard','AreaProtection','AreaThreats','AreaPrivacy','AreaBrowsers','AreaProtectionValue','AreaPrivacyValue','AreaBrowsersValue','ListTitle','ShowAll','ClamStatus','ClamBar','ClamOptions','ClamWatch','ClamAuto','ClamUsb','ClamWeekly','ClamMenu','ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Security page control missing: $n" } }
+        foreach($n in 'Items','Sections','ViewMode','Reload','SimpleSec','DetailSec','SimpleItems','AdminPill','AdminText','SumState','SumFix','SumThreat','SumClam','SumClamRun','HeroIcon','ScanSettings','ClamOptionsCard','AreaProtection','AreaThreats','AreaPrivacy','AreaBrowsers','AreaProtectionValue','AreaPrivacyValue','AreaBrowsersValue','ListTitle','ShowAll','ClamStatus','ClamBar','ClamOptions','ClamWatch','ClamAuto','ClamUsb','ClamWeekly','ClamMenu','ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Security page control missing: $n" } }
         $state=@{Mode='Security';Window=$window;Ui=$ui;Checks=@();Net=@();Ext=@();Conn=$null;Threats=@();ClamFound=@();Quarantine=@();Privacy=@();Exposure=@();Dns=@();DnsJob=$null;Guard=@();DefJob=$null;Wg=@();WgJob=$null;ThreatDone=$null;Jobs=0;Busy=$false;ClamOp='';Progress=$null;Message=''}
         $window.Tag=$state; $script:YumSecurityState=$state   # 5.27.5: Guard alerts refresh an open page
         $ui.ViewMode.Content=$(if((Get-YumViewMode) -eq 'Simple'){'Detailed view'}else{'Simple view'}); $ui.ViewMode.Add_Click({param($s,$e) try{ Switch-YumViewMode }catch{} })
@@ -1071,6 +1113,13 @@ function Show-YumSecurity {
         foreach($c in 'Items','Reload','Act','Act2','Close','ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ShowAll','ScanSettings'){ $ui[$c].Tag=$state }
         # 5.27.7: the area cards filter the list (press the selected one again, or Show everything, for all of it).
         foreach($c in 'AreaProtection','AreaThreats','AreaPrivacy','AreaBrowsers'){ $ui[$c].DataContext=$state; $ui[$c].Add_Click({param($s,$e) try{ Select-YumSecurityArea -State $s.DataContext -Area ($s.Name -replace '^Area','') }catch{} }) }
+        # 5.27.8: a card's own button runs that line's action (the line is selected first, as in Detailed view).
+        $ui.SimpleItems.Tag=$state
+        $ui.SimpleItems.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{param($s,$e)
+            try{ $b=$e.OriginalSource; if(-not ($b -is [System.Windows.Controls.Button]) -or $null -eq $b.Tag){ return }
+                 $st=$s.Tag; $row=$b.Tag
+                 foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$row.Name -and [string]$r.Area -eq [string]$row.Area){ $st.Ui.Items.SelectedItem=$r; break } }
+                 if($null -ne $st.Ui.Items.SelectedItem -and [string]$st.Ui.Items.SelectedItem.Name -eq [string]$row.Name){ Invoke-YumSecurityAction -State $st } }catch{ try{ Write-YumLogException -Context 'Security card button' -Exception $_.Exception }catch{} } })
         $ui.ShowAll.Add_Click({param($s,$e) try{ Select-YumSecurityArea -State $s.Tag -Area 'All' }catch{} })
         $ui.ScanSettings.Add_Click({param($s,$e) try{ $card=$s.Tag.Ui.ClamOptionsCard; $card.Visibility=$(if($card.Visibility -eq 'Visible'){'Collapsed'}else{'Visible'}) }catch{} })
         if(Test-YumIsElevated){ $ui.AdminPill.Visibility='Collapsed' }else{ $ui.AdminText.Text='Not administrator: a few details are hidden' }

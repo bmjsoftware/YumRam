@@ -141,16 +141,41 @@ function New-YumWarpConfigFile {
     return $f
 }
 
-function Remove-YumWarpRegistration {
-    # Tells Cloudflare to forget this PC's WARP device (best effort) and deletes the stored id.
-    $p=Get-YumWarpAccountPath; if(-not [IO.File]::Exists($p)){ return }
+function Get-YumWarpAccount {
+    # The stored free-VPN device id and token (DPAPI, this Windows account only), or $null.
+    $p=Get-YumWarpAccountPath; if(-not [IO.File]::Exists($p)){ return $null }
     try{
         $sec=ConvertTo-SecureString -String ([IO.File]::ReadAllText($p).Trim())
         $bstr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
         try{ $a=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) | ConvertFrom-Json } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
-        if($a.Id -and $a.Token){ [void](Invoke-YumWarpApi -Method Delete -Path ('/reg/'+[string]$a.Id) -Token ([string]$a.Token)) }
+        if($a.Id -and $a.Token){ return $a }
     }catch{}
+    return $null
+}
+
+function Remove-YumWarpRegistration {
+    # Tells Cloudflare to forget this PC's WARP device (best effort) and deletes the stored id.
+    $p=Get-YumWarpAccountPath; if(-not [IO.File]::Exists($p)){ return }
+    try{ $a=Get-YumWarpAccount; if($a){ [void](Invoke-YumWarpApi -Method Delete -Path ('/reg/'+[string]$a.Id) -Token ([string]$a.Token)) } }catch{}
     Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+}
+
+function Test-YumWarpRegistration {
+    # 5.27.8 (user: "every day or pc launch ... attempts to get best configs automatic"): is the free VPN's device still
+    # registered at Cloudflare? 'Ok', 'Gone' (Cloudflare no longer knows it: the VPN would never connect), 'None' (the
+    # free VPN is not set up) or 'Unknown' (no answer - offline, never treated as broken). One read-only request to
+    # api.cloudflareclient.com with the device's own token; nothing else is sent.
+    if(-not [IO.File]::Exists((Get-YumWarpAccountPath))){ return 'None' }
+    $a=Get-YumWarpAccount; if($null -eq $a){ return 'Unknown' }
+    try{
+        $r=Invoke-YumWarpApi -Method Get -Path ('/reg/'+[string]$a.Id) -Token ([string]$a.Token)
+        if($r -and [string]$r.id){ return 'Ok' }
+        return 'Unknown'
+    }catch{
+        $code=0; try{ $code=[int]$_.Exception.Response.StatusCode }catch{}
+        if($code -in 401,403,404){ return 'Gone' }
+        return 'Unknown'
+    }
 }
 
 function Test-YumWarpTunnel { param($Tunnel) return ([string]$Tunnel.Name -eq (Get-YumWireGuardTunnelName -FileName ($script:YumWarpTunnelFile+'.conf'))) }

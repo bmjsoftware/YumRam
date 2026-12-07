@@ -17,17 +17,15 @@ Committed locally, waiting for the weekly push:
 - [x] No lag during scans, updates and cleaning: background work runs in Windows' background mode
 - [x] Fixed garbled "Windowsâ€¦" in the Quick scan status
 - [x] A VPN server that never answers is switched off by itself, so the internet comes back
+- [x] Security page Simple view: cards with their own fix button
+- [x] Free VPN checks itself at launch and daily; one-click repair if Cloudflare forgot it
 
 ## To do
 
 ### From the user (2026-12-06)
 
-- [ ] **Free VPN keeps itself healthy**: at launch and once a day, check the Cloudflare WARP registration is still
-      valid and repair it by itself if not. Countries can't be automatic for free: every free provider ties configs to
-      an account (Proton), and the no-account WireGuard API that exists (Windscribe) is paid. Bitmask/Riseup and
-      VPN Gate are free without an account but use OpenVPN, which YUMRAM's engine doesn't run - research adding it.
-- [ ] **Security page: simpler Simple view**, like the new VPN page: one big status, one *Scan now* button, a few
-      cards, no long list.
+- [ ] **VPN countries without an account**: Bitmask/Riseup and VPN Gate are free with no account but use OpenVPN, which YUMRAM's engine doesn't run yet - research adding OpenVPN (licence, driver, signed binaries). Free WireGuard configs with no account don't exist (Proton needs an account; Windscribe's no-account API is paid).
+- [ ] **Health page Simple view as cards** with their own buttons, like Security and VPN.
 - [ ] **Other pages that still lag**: measure the window's own timer work during long jobs (the job timers redraw
       every 250-400 ms).
 
