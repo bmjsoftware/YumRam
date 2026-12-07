@@ -310,7 +310,7 @@ function Update-YumClamPanel {
     foreach($n in 'ClamQuick','ClamFull','ClamFolder'){ $ui[$n].Visibility='Visible'; $ui[$n].IsEnabled=-not $busy }
     $ui.ClamUpdate.Visibility='Visible'; $ui.ClamUpdate.IsEnabled=-not $busy; $ui.ClamUpdate.Content='Update threat database'
     $ui.ClamStop.Visibility=$(if($busy -and [string]$State['ClamOp'] -eq 'scan'){'Visible'}else{'Collapsed'})
-    foreach($n in 'ClamWatch','ClamAuto','ClamUsb','ClamMenu','ClamWeekly'){ if($ui[$n]){ $ui[$n].Visibility='Visible' } }
+    foreach($n in 'ClamWatch','ClamAuto','ClamUsb','ClamMenu','ClamWeekly','RansomGuardBox'){ if($ui[$n]){ $ui[$n].Visibility='Visible' } }
     if($busy){ return }   # the running operation writes the status line
     $ui.ClamBar.Visibility='Collapsed'
     # No engine load here (it compiles and reads thousands of rules): the counts come from the last scan.
@@ -318,7 +318,8 @@ function Update-YumClamPanel {
     $counts=if($ys.Rules){': {0:N0} malware rules, {1:N0} known-malware fingerprints' -f $ys.Rules,$ys.Hashes}elseif($ti){': {0:N0} known-malware fingerprints' -f [int]$ti.Hashes}else{''}
     $last=if($ys.LastScan){'  Last scan {0:g}: {1:N0} files, {2}.' -f $ys.LastScan,$ys.Files,$(if($ys.Found){'{0} found' -f $ys.Found}else{'nothing found'})}else{''}
     $db=if($ti){'  •  threat database {0}' -f $ti.Version}else{'  •  press Update threat database for the daily rules and fingerprints'}
-    $ui.ClamStatus.Text=('YUMRAM virus scanner{0}.{1}{2}' -f $counts,$last,$db)
+    $rg=''; try{ $rgs=Get-YumRansomGuardStatus; $rg=$(if(-not $rgs.On){'  •  ransomware guard off'}elseif($rgs.Running){'  •  ransomware guard on'}else{''}) }catch{}
+    $ui.ClamStatus.Text=('YUMRAM virus scanner{0}.{1}{2}{3}' -f $counts,$last,$db,$rg)
     $ui.SumClamRun.Text=if($ys.LastScan){ if($ys.Found){'{0} found' -f $ys.Found}else{'Clean'} }else{'Ready - not run'}
 }
 
@@ -1069,7 +1070,7 @@ function Show-YumSecurity {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Security.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Sections','ViewMode','Reload','SimpleSec','DetailSec','SimpleItems','AdminPill','AdminText','SumState','SumFix','SumThreat','SumClam','SumClamRun','HeroIcon','ScanSettings','ClamOptionsCard','AreaProtection','AreaThreats','AreaPrivacy','AreaBrowsers','AreaProtectionValue','AreaPrivacyValue','AreaBrowsersValue','ListTitle','ShowAll','ClamStatus','ClamBar','ClamOptions','ClamWatch','ClamAuto','ClamUsb','ClamWeekly','ClamMenu','ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Security page control missing: $n" } }
+        foreach($n in 'Items','Sections','ViewMode','Reload','SimpleSec','DetailSec','SimpleItems','AdminPill','AdminText','SumState','SumFix','SumThreat','SumClam','SumClamRun','HeroIcon','ScanSettings','ClamOptionsCard','AreaProtection','AreaThreats','AreaPrivacy','AreaBrowsers','AreaProtectionValue','AreaPrivacyValue','AreaBrowsersValue','ListTitle','ShowAll','ClamStatus','ClamBar','ClamOptions','ClamWatch','ClamAuto','ClamUsb','ClamWeekly','RansomGuardBox','ClamMenu','ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Security page control missing: $n" } }
         $state=@{Mode='Security';Window=$window;Ui=$ui;Checks=@();Net=@();Ext=@();Conn=$null;Threats=@();ClamFound=@();Quarantine=@();Privacy=@();Exposure=@();Dns=@();DnsJob=$null;Guard=@();DefJob=$null;Wg=@();WgJob=$null;ThreatDone=$null;Jobs=0;Busy=$false;ClamOp='';Progress=$null;Message=''}
         $window.Tag=$state; $script:YumSecurityState=$state   # 5.27.5: Guard alerts refresh an open page
         $ui.ViewMode.Content=$(if((Get-YumViewMode) -eq 'Simple'){'Detailed view'}else{'Simple view'}); $ui.ViewMode.Add_Click({param($s,$e) try{ Switch-YumViewMode }catch{} })
@@ -1112,6 +1113,9 @@ function Show-YumSecurity {
         $ui.ClamUsb.IsChecked=($script:Yum.Config['ClamScanUsb'] -eq $true); $ui.ClamWeekly.IsChecked=($script:Yum.Config['ClamWeeklyScan'] -eq $true)
         $ui.ClamUsb.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamScanUsb']=[bool]$s.IsChecked; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($s.IsChecked){'USB drives you plug in will be checked by YUMRAM'}else{'USB drives are no longer checked'}) }catch{} }catch{} })
         $ui.ClamWeekly.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamWeeklyScan']=[bool]$s.IsChecked; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($s.IsChecked){'YUMRAM will run a quick scan once a week'}else{'Weekly quick scan turned off'}) }catch{} }catch{} })
+        # 5.27.9: ransomware guard (on by default; off removes the decoy files).
+        $ui.RansomGuardBox.IsChecked=(Test-YumRansomGuardOn)
+        $ui.RansomGuardBox.Add_Click({param($s,$e) try{ $on=[bool]$s.IsChecked; $script:Yum.Config['RansomGuard']=$on; [void](Save-YumConfig); if($on){ $script:Yum['RansomGuardStart']=(Get-Date).AddSeconds(-30); $script:Yum['RansomGuardTried']=$false; Invoke-YumRansomGuardWatch }else{ Stop-YumRansomGuard -RemoveDecoys }; try{ Show-YumToast -Text $(if($on){'Ransomware guard on: a program that locks your files is paused'}else{'Ransomware guard off (decoy files removed)'}) }catch{} }catch{} })
         $ui.ClamStop.Add_Click({param($s,$e) try{ $sh=$s.Tag['ClamShared']; if($sh){ $sh.Cancel=$true }; $s.Tag.Ui.ClamStatus.Text='Stopping…' }catch{} })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Start-YumSecurityLoad -State $state

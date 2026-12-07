@@ -1,5 +1,6 @@
 ## YUMRAM 5.27.9 - Our own antivirus only, a much simpler VPN page, cards on Security and Health, speed test, file shredder
 
+- **Ransomware guard**: hidden decoy files in Documents, Desktop and Pictures. A program that starts locking them is paused at once and you choose: end it and quarantine it, or let it carry on. On by default (Security page > Scanner settings).
 - **No false alarms on YUMRAM itself**: copies of YUMRAM's own threat rules were reported as a crypto-miner ("CoinMiner"). Rule files are now recognised and never reported, and finds are named after the malware, not YUMRAM. Microsoft Store apps no longer set off the "suspicious script" check.
 - **ClamAV is gone for good**: the old copy an earlier YUMRAM installed (about 300 MB) is removed by itself; your quarantine is kept.
 - **VPN: one free VPN, no country list**: the 10 slower Proton countries are gone; the free VPN (Cloudflare, nearest location) is the one to use. A VPN file of your own still works.

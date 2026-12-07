@@ -98,7 +98,7 @@ function Get-YumSecurityChecks {
             $pua=[int]$pref.PUAProtection
             [void]$rows.Add((New-YumSecurityRow 'Protection' 'Block adware and bundleware (PUA)' $(if($pua -eq 1){'Good'}else{'Warning'}) $(if($pua -eq 1){'On: unwanted apps (adware, toolbars, bundled junk) are blocked.'}elseif($pua -eq 2){'Audit only: unwanted apps are noted but not blocked.'}else{'Off: adware and bundled junk are not blocked.'}) 'Blocks the junk that installers sneak in - the same kind IObit and others warn about.' $(if($pua -ne 1){'pua'}else{''}) $(if($pua -ne 1){'Turn on (administrator)'}else{''})))
             $cfa=[int]$pref.EnableControlledFolderAccess
-            [void]$rows.Add((New-YumSecurityRow 'Protection' 'Ransomware protection' $(if($cfa -eq 1){'Good'}else{'Info'}) $(if($cfa -eq 1){'Controlled folder access is on: unknown apps cannot change your documents and pictures.'}else{'Controlled folder access is off (the Windows default).'}) 'Your call: it stops ransomware from encrypting your folders, but you may need to allow some apps (games saving to Documents) once.' 'open:windowsdefender://ransomwareprotection' 'Open the setting'))
+            [void]$rows.Add((New-YumSecurityRow 'Protection' 'Windows folder lock (controlled folder access)' $(if($cfa -eq 1){'Good'}else{'Info'}) $(if($cfa -eq 1){'Controlled folder access is on: unknown apps cannot change your documents and pictures.'}else{'Controlled folder access is off (the Windows default).'}) 'Your call: it stops ransomware from encrypting your folders, but you may need to allow some apps (games saving to Documents) once.' 'open:windowsdefender://ransomwareprotection' 'Open the setting'))
             # 5.27.5: Defender boost (Core\Defender.ps1).
             try{ if(Get-Command Get-YumDefenderBoostStatus -ErrorAction SilentlyContinue){ $boost=New-YumDefenderBoostRow -Status (Get-YumDefenderBoostStatus -Pref $pref); if($boost){ [void]$rows.Add($boost) } } }catch{}
             if($admin -and @($pref.ExclusionPath).Count){
@@ -107,6 +107,8 @@ function Get-YumSecurityChecks {
             }
         }catch{}
     }
+    # 5.27.9: YUMRAM's own ransomware guard (Core\RansomGuard.ps1).
+    try{ $rgOn=(Test-YumRansomGuardOn); [void]$rows.Add((New-YumSecurityRow 'Protection' 'Ransomware guard' $(if($rgOn){'Good'}else{'Warning'}) $(if($rgOn){'On: hidden decoy files in Documents, Desktop and Pictures. A program that locks them is paused at once and you choose what happens.'}else{'Off: nothing stops a program that starts locking your files.'}) 'Ransomware locks every file it finds, the decoys too - YUMRAM pauses it before it gets far. Turn it on or off under Scanner settings on this page.' '' '')) }catch{}
     # --- Firewall
     try{
         $fw=@(Get-NetFirewallProfile -ErrorAction Stop)

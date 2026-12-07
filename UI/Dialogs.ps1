@@ -2545,9 +2545,9 @@ function Show-YumMemoryReclaim {
                 $State.Commit.Text=if($null -eq $lists){'--'}else{'{0:N2} GB' -f [double]$lists.FreeGB}
                 $State.Potential.Text='—'
                 $State.LastGain.Text='—'
-                $State.Summary.Text='Ready — no reclaim has been completed yet.'
+                $State.Summary.Text='No reclaim yet - press Free RAM now to see what YUMRAM takes back.'
                 $State.Measurement.Text='The Center intentionally does not scan processes just to open this window.'
-                $State.Footer.Text='Ready '
+                $State.Footer.Text='Free RAM now takes a few seconds and never touches what you are using.'
                 return
             }
             if($rebuild){foreach($row in @($view.Rows)){[void]$State.Items.Items.Add($row)}}

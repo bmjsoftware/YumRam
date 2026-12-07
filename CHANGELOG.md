@@ -4,6 +4,13 @@
 
 5.27.8 was built but never published (one test failed on GitHub's machine), so 5.27.9 brings everything below.
 
+- **Ransomware guard** (user: "upgrade our antivirus to professional grade"): hidden decoy files sit in Documents,
+  Desktop and Pictures, as the paid suites do. A program that changes, locks or renames them - or renames many of your
+  files to one new extension within seconds - is paused at once (YUMRAM finds the program holding the file, else the
+  one writing the most) and YUMRAM asks: end it and quarantine it, or let it carry on. Windows' core processes and YUMRAM
+  are never paused; deleting a decoy is no alarm (it comes back). On by default, a switch under Scanner settings; turning
+  it off or uninstalling removes the decoys.
+- **RAM Reclaim no longer says "Ready" twice**: the top line says what to press, the footer what Free RAM does.
 - **No more false "CoinMiner" alarm** (user: "wtf is coinminer ... it should never flag its own program"): the scanner
   checked YUMRAM's own rule file - a list of the words crypto-miners contain - and reported copies of it as a miner. A
   threat-rule file is now recognised and never reported, and YUMRAM's own tests build their pretend miner at run time.

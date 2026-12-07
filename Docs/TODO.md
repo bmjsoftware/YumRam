@@ -28,7 +28,7 @@ Committed locally, waiting for the weekly push:
 ### From the user (2026-12-06)
 
 - [ ] **VPN countries without an account**: Bitmask/Riseup and VPN Gate are free with no account but use OpenVPN, which YUMRAM's engine doesn't run yet - research adding OpenVPN (licence, driver, signed binaries). Free WireGuard configs with no account don't exist (Proton needs an account; Windscribe's no-account API is paid).
-- [ ] **Page audit leftovers (2026-12-06)**: RAM Reclaim shows "Ready" twice (under the title and in the footer); Settings has no Simple view (Cleanup timing and Monitoring are expert-only numbers); per-page empty-list wording (e.g. "Press Free RAM now" on RAM Reclaim) instead of one shared note.
+- [ ] **Page audit leftovers (2026-12-06)**: Settings has no Simple view (Cleanup timing and Monitoring are expert-only numbers); per-page empty-list wording (e.g. "Press Free RAM now" on RAM Reclaim) instead of one shared note.
 - [ ] **Other pages that still lag**: measure the window's own timer work during long jobs (the job timers redraw
       every 250-400 ms).
 
@@ -52,7 +52,7 @@ Committed locally, waiting for the weekly push:
 - [ ] **Startup impact**: how much time each startup program adds to boot (Autoruns, Advanced SystemCare).
 - [ ] **Browser privacy cleanup**: cookies and history per browser, keep-list for sites you stay signed in to
       (CCleaner, BleachBit).
-- [ ] **Ransomware folder guard**: warn when a program changes many files in Documents/Pictures quickly
+- [x] **Ransomware folder guard** (5.27.9): decoy files + rename-burst check; the program is paused and you choose
       (Malwarebytes, Bitdefender Free).
 - [ ] **Web protection**: block known malicious sites with the threat database's URL lists (Malwarebytes Browser Guard,
       Avast Web Shield).
@@ -79,9 +79,9 @@ Committed locally, waiting for the weekly push:
 | Wise Care 365 | Cleanup, privacy, startup, system tune-up | Mostly ✓ · hosts blocking: to do |
 | IObit Advanced SystemCare | One-click care, driver updates, startup boot time | One click ✓ · drivers, boot time: to do |
 | Revo Uninstaller | Uninstall plus leftovers | ✓ (leftovers found and restorable) |
-| Malwarebytes Free | Malware scan, browser guard, ransomware | Own engine ✓ · web and ransomware protection: to do |
+| Malwarebytes Free | Malware scan, browser guard, ransomware | Own engine ✓ · ransomware guard ✓ (5.27.9) · web protection: malware-blocking DNS on the free VPN ✓ |
 | Avast / AVG Free | Antivirus, web shield, Wi-Fi inspector | Own engine + Guard ✓ · web shield: to do |
-| Bitdefender Free | Antivirus, ransomware remediation | Own engine ✓ · ransomware: to do |
+| Bitdefender Free | Antivirus, ransomware remediation | Own engine ✓ · ransomware guard ✓ (5.27.9) |
 | Microsoft PC Manager | Boost, cleanup, Defender status | ✓ |
 | O&O ShutUp10++ / Win11Debloat | Privacy and bloat switches | ✓ (bloat switches, all undoable) |
 | Proton VPN Free / Cloudflare WARP | Free VPN | ✓ (built-in free VPN) |

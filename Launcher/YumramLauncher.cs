@@ -283,6 +283,10 @@ static class YumramLauncher
         // 5.27.8 (audit): the free VPN's device is forgotten at Cloudflare (needs this user's key, so before the files go),
         // and YUMRAM's tunnels - services, keys and status in ProgramData - are stopped and removed (one administrator prompt).
         string vpnNote = RemoveVpn(rootFull, silent);
+        // 5.27.9: the ransomware guard's hidden decoy files (Documents, Desktop, Pictures).
+        foreach (var sf in new[] { Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.Desktop, Environment.SpecialFolder.MyPictures })
+            foreach (var dn in new[] { "!YUMRAM guard - do not open.docx", "!YUMRAM guard - do not open.xlsx", "!YUMRAM guard - do not open.jpg" })
+            { try { string p = Path.Combine(Environment.GetFolderPath(sf), dn); if (File.Exists(p)) { File.SetAttributes(p, FileAttributes.Normal); File.Delete(p); } } catch { } }
         foreach (var d in OwnDirs) { try { string p = Path.Combine(rootFull, d); if (Directory.Exists(p)) Directory.Delete(p, true); } catch { } }
         foreach (var f in OwnFiles) { try { string p = Path.Combine(rootFull, f); if (File.Exists(p)) File.Delete(p); } catch { } }
         foreach (var pat in OwnFilePatterns) { try { foreach (string p in Directory.GetFiles(rootFull, pat, SearchOption.TopDirectoryOnly)) { try { File.Delete(p); } catch { } } } catch { } }

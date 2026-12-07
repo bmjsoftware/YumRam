@@ -22,7 +22,7 @@
       <StackPanel>
         <TextBlock Text="RAM Reclaim Center" Style="{StaticResource AppTitle}"/>
         <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Free up memory now and see exactly what was taken back from idle programs and how much more RAM programs really got." ToolTipService.ShowDuration="60000"><Run Text="Free up memory and see exactly what was taken back."/><Run Text="  &#xE946;" FontSize="11"/></TextBlock>
-        <TextBlock x:Name="Summary" Text="Ready." Foreground="{StaticResource Success}" FontWeight="SemiBold" Margin="0,8,0,0" TextWrapping="Wrap"/>
+        <TextBlock x:Name="Summary" Text="" Foreground="{StaticResource Success}" FontWeight="SemiBold" Margin="0,8,0,0" TextWrapping="Wrap"/>
       </StackPanel>
     </DockPanel>
 
@@ -117,7 +117,7 @@
 
     <DockPanel Grid.Row="3" Margin="2,10,2,0">
       <TextBlock DockPanel.Dock="Right" Text="No scan runs when this window opens." Style="{StaticResource Caption}" TextWrapping="NoWrap" Margin="16,0,0,0"/>
-      <TextBlock x:Name="Footer" Text="Ready" Style="{StaticResource Caption}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+      <TextBlock x:Name="Footer" Text="" Style="{StaticResource Caption}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
     </DockPanel>
   </Grid>
 </Window>
