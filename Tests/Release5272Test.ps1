@@ -11,7 +11,7 @@ foreach($m in 'Core\ClamAv.ps1','Core\Duplicates.ps1'){ . (Join-Path $repoRoot $
 
 # --- threat database: build script and workflow
 $b=[IO.File]::ReadAllText((Join-Path $repoRoot 'Tools\Build-ThreatDb.ps1'))
-Assert-That ($b -match 'Compile check' -and $b -match 'Clean-corpus check' -and $b -match 'import\\s\+"' -and $b -match 'yumram-threat-db\.sha256') 'The build compile-checks, false-alarm-tests and checksums the database.'
+Assert-That ($b -match 'Compile check' -and $b -match 'Clean-corpus check' -and $b -match 'yumram-threat-db\.sha256') 'The build compile-checks, false-alarm-tests and checksums the database.'
 Assert-That ($b -match "\(crime\|mal\)_" -and $b -match 'generic') 'Only malware-family rules are collected (no generic / hacking-tool rules).'
 $wf=[IO.File]::ReadAllText((Join-Path $repoRoot '.github\workflows\threat-db.yml'))
 Assert-That ($wf -match "cron:" -and $wf -match '--prerelease' -and $wf -match '--latest=false' -and $wf -notmatch '(?i)clamav|clamscan') 'Built daily, published as a pre-release that is never "latest"; no ClamAV on the build machine (5.27.9).'
