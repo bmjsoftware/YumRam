@@ -19,13 +19,16 @@ Committed locally, waiting for the weekly push:
 - [x] A VPN server that never answers is switched off by itself, so the internet comes back
 - [x] Security page Simple view: cards with their own fix button
 - [x] Free VPN checks itself at launch and daily; one-click repair if Cloudflare forgot it
+- [x] Health check Simple view: cards with their own button
+- [x] Settings: nothing saved when a box is wrong, plain-word errors, asks before throwing away changes, Reset defaults fixed
+- [x] Empty lists show a short note instead of a blank box
 
 ## To do
 
 ### From the user (2026-12-06)
 
 - [ ] **VPN countries without an account**: Bitmask/Riseup and VPN Gate are free with no account but use OpenVPN, which YUMRAM's engine doesn't run yet - research adding OpenVPN (licence, driver, signed binaries). Free WireGuard configs with no account don't exist (Proton needs an account; Windscribe's no-account API is paid).
-- [ ] **Health page Simple view as cards** with their own buttons, like Security and VPN.
+- [ ] **Page audit leftovers (2026-12-06)**: RAM Reclaim shows "Ready" twice (under the title and in the footer); Settings has no Simple view (Cleanup timing and Monitoring are expert-only numbers); per-page empty-list wording (e.g. "Press Free RAM now" on RAM Reclaim) instead of one shared note.
 - [ ] **Other pages that still lag**: measure the window's own timer work during long jobs (the job timers redraw
       every 250-400 ms).
 

@@ -163,7 +163,7 @@
             <TabItem Header="Privacy" Tag="Privacy"/>
             <TabItem Header="Browsers" Tag="Browsers"/>
           </TabControl>
-          <ListView x:Name="Items" BorderThickness="0" Background="Transparent" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListView x:Name="Items" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListView.View><GridView>
               <GridViewColumn Header="Status" Width="110">
                 <GridViewColumn.CellTemplate><DataTemplate>

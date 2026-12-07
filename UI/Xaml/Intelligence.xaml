@@ -98,7 +98,7 @@
     <Grid Grid.Row="4">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="360"/></Grid.ColumnDefinitions>
       <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,12,0">
-        <ListView x:Name="IntelligenceResults" Background="Transparent" BorderThickness="0" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+        <ListView x:Name="IntelligenceResults" Style="{StaticResource CardList}" BorderThickness="0" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Auto"
                   ScrollViewer.CanContentScroll="True" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling" ScrollViewer.IsDeferredScrollingEnabled="True">
           <ListView.View><GridView>
             <GridViewColumn Header="Item" DisplayMemberBinding="{Binding Name}" Width="210"/>

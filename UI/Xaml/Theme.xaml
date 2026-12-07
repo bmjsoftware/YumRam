@@ -380,6 +380,27 @@
     <Setter Property="VirtualizingStackPanel.IsVirtualizing" Value="True"/>
     <Setter Property="VirtualizingStackPanel.VirtualizationMode" Value="Recycling"/>
   </Style>
+  <!-- 5.27.8: a list inside a card. Transparent like the card, and when it is empty it says so instead of
+       showing a blank box (while a page is still checking, or when there is simply nothing to list). -->
+  <Style x:Key="CardList" TargetType="ListView" BasedOn="{StaticResource {x:Type ListView}}">
+    <Setter Property="Background" Value="Transparent"/>
+    <Style.Triggers>
+      <Trigger Property="HasItems" Value="False">
+        <Setter Property="Background">
+          <Setter.Value>
+            <VisualBrush Stretch="None" AlignmentX="Center" AlignmentY="Center">
+              <VisualBrush.Visual>
+                <StackPanel Width="420">
+                  <TextBlock Text="Nothing to show right now" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center"/>
+                  <TextBlock Text="This list fills in when YUMRAM checks or does its job. Empty after that means there is nothing here to deal with (a search or filter can also hide everything)." FontSize="12" Foreground="{StaticResource TextFaint}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,0"/>
+                </StackPanel>
+              </VisualBrush.Visual>
+            </VisualBrush>
+          </Setter.Value>
+        </Setter>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
   <Style TargetType="ListViewItem">
     <Setter Property="Foreground" Value="{StaticResource Text}"/>
     <Setter Property="Padding" Value="4,6"/>

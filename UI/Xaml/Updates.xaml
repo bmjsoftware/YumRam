@@ -48,7 +48,7 @@
           <Button x:Name="UpdateAll" DockPanel.Dock="Right" Content="Update all programs" Style="{StaticResource GhostButton}" ToolTip="Update every program in the list, one after another, quietly (winget)."/>
           <TextBlock Text="Updates waiting" Style="{StaticResource StatLabel}" VerticalAlignment="Center"/>
         </DockPanel>
-        <ListView x:Name="Items" BorderThickness="0" Background="Transparent" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListView x:Name="Items" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
           <ListView.View><GridView>
             <GridViewColumn Header="" Width="40">
               <GridViewColumn.CellTemplate><DataTemplate>

@@ -47,7 +47,7 @@
       <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" Margin="0,0,12,0">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Text="What the last reclaim did" Style="{StaticResource SectionTitle}" Margin="16,14,16,10"/>
-          <ListView x:Name="Items" BorderThickness="0" Background="Transparent" Margin="1,0,1,1" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListView x:Name="Items" BorderThickness="0" Style="{StaticResource CardList}" Margin="1,0,1,1" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListView.View><GridView>
               <GridViewColumn Header="Program or part of memory" DisplayMemberBinding="{Binding Process}" Width="200"/>
               <GridViewColumn Header="Type" DisplayMemberBinding="{Binding Type}" Width="100"/>

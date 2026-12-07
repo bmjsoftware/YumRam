@@ -65,7 +65,7 @@
               <ProgressBar x:Name="BusyBar" Margin="0,4,0,0" Maximum="100" Foreground="#A855F7"/>
             </StackPanel>
           </Border>
-          <ListView x:Name="Items" BorderThickness="0" Background="Transparent" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListView x:Name="Items" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListView.View><GridView>
               <GridViewColumn Header="Program" Width="330">
                 <GridViewColumn.CellTemplate><DataTemplate>
@@ -119,7 +119,7 @@
             <StackPanel x:Name="LeftPanel" Visibility="Collapsed" Margin="0,16,0,0">
               <TextBlock Text="Left behind" Style="{StaticResource StatLabel}"/>
               <TextBlock x:Name="LeftText" Text="" Style="{StaticResource Answer}"/>
-              <ListView x:Name="Leftovers" BorderThickness="0" Background="Transparent" Margin="0,8,0,0" MaxHeight="300" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+              <ListView x:Name="Leftovers" BorderThickness="0" Style="{StaticResource CardList}" Margin="0,8,0,0" MaxHeight="300" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                 <ListView.View><GridView>
                   <GridViewColumn Header="" Width="34">
                     <GridViewColumn.CellTemplate><DataTemplate><CheckBox x:Name="Pick" IsChecked="{Binding Ticked, Mode=OneWay}" Tag="{Binding Path}" VerticalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>

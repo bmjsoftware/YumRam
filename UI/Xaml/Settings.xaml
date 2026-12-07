@@ -14,7 +14,7 @@
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel>
       <TextBlock Text="Settings" Style="{StaticResource AppTitle}"/>
-      <TextBlock Text="Changes are saved to config.json next to YUMRAM when you press Apply." Style="{StaticResource Caption}" Margin="0,2,0,6"/>
+      <TextBlock Text="Press Apply to save your changes. Reset defaults puts everything back the way YUMRAM came." Style="{StaticResource Caption}" Margin="0,2,0,6"/>
     </StackPanel>
 
     <TabControl Grid.Row="1">

@@ -71,7 +71,7 @@
             </DockPanel>
           </DockPanel>
           <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource Line}"/>
-          <ListView x:Name="Junk" BorderThickness="0" Background="Transparent" Margin="4,0,4,4" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListView x:Name="Junk" BorderThickness="0" Style="{StaticResource CardList}" Margin="4,0,4,4" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListView.View><GridView>
               <GridViewColumn Header="" Width="40">
                 <GridViewColumn.CellTemplate><DataTemplate><CheckBox x:Name="Pick" IsChecked="{Binding Selected, Mode=OneWay}" Tag="{Binding Key}" VerticalAlignment="Center"/>

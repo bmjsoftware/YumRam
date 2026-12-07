@@ -57,7 +57,7 @@
               <Button x:Name="RemoveSuggested" DockPanel.Dock="Right" Content="Remove all safe ones" Style="{StaticResource GhostButton}" Padding="10,3" ToolTip="Removes every app marked Remove, after you confirm the list."/>
               <TextBlock Text="Preinstalled apps" Style="{StaticResource StatLabel}" VerticalAlignment="Center"/>
             </DockPanel>
-            <ListView x:Name="Apps" BorderThickness="0" Background="Transparent" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListView x:Name="Apps" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
               <ListView.View><GridView>
                 <GridViewColumn Header="Our advice" Width="178" CellTemplate="{StaticResource AdvicePill}"/>
                 <GridViewColumn Header="App" Width="255">
@@ -83,7 +83,7 @@
               <Button x:Name="ApplyRecommended" DockPanel.Dock="Right" Content="Turn off all recommended" Style="{StaticResource GhostButton}" Padding="10,3" ToolTip="Turns off every setting marked Recommended, after you confirm. Each can be undone."/>
               <TextBlock Text="Windows ads, tips and suggestions" Style="{StaticResource StatLabel}" VerticalAlignment="Center"/>
             </DockPanel>
-            <ListView x:Name="Settings" BorderThickness="0" Background="Transparent" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListView x:Name="Settings" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
               <ListView.View><GridView>
                 <GridViewColumn Header="Our advice" Width="178" CellTemplate="{StaticResource AdvicePill}"/>
                 <GridViewColumn Header="Setting" Width="285">

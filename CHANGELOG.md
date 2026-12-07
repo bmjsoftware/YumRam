@@ -1,7 +1,16 @@
 # Changelog
 
-# YUMRAM 5.27.8 — YUMRAM's own antivirus only, 135,000 known-malware fingerprints, safer uninstall
+# YUMRAM 5.27.8 — Our own antivirus only, a much simpler VPN page, cards on Security and Health, speed test, file shredder
 
+- **Health check Simple view = cards**: each line is a card with its own button (Open Disk cleanup, Open Updates...),
+  like the Security page. Detailed view keeps the list with the "What is it?" panel.
+- **Settings are safer to change**: Apply checks every box first and saves nothing if one is wrong (it used to save
+  the boxes before the wrong one, and could keep a Safe/Balanced/Aggressive order that made no sense). Messages name
+  the box in plain words ("Cleanup: Rest time for each program (s)") instead of an internal name. Leaving Settings
+  with changes you did not apply now asks whether to save them. Reset defaults now matches a new install (it used to
+  turn on closing background apps). Message colours follow the theme.
+- **Empty lists say so**: every list page (Updates, Startup apps, Uninstall, Disk cleanup, Windows bloat, Security,
+  VPN, Intelligence, RAM Reclaim, Health) shows a short note instead of a blank box while it is empty.
 - **Our own antivirus, no more ClamAV** (user: "we are still using clam av when it should just be our antivirus"):
   every scan now runs on YUMRAM's own engine: Quick, Full and folder scans, *Watch Downloads*, USB sticks, the weekly
   background scan, the daily threat-database update and *Scan with YUMRAM* in the right-click menu. YUMRAM no longer
