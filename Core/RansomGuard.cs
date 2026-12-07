@@ -1,4 +1,4 @@
-// Copyright (C) 2026 BMJ Software
+﻿// Copyright (C) 2026 BMJ Software
 // YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 // 5.27.9 (user: "upgrade our antivirus to professional grade"): YUMRAM's ransomware guard - the behaviour layer the paid
 // suites sell (decoy files, as Sophos CryptoGuard, Bitdefender and Malwarebytes Anti-Ransomware use). Hidden decoy files
@@ -98,17 +98,22 @@ namespace YumScan
             Raise("locked a protected decoy file", p, null);
         }
 
+        // 5.28.3 (seen on the user's desktop with 'show hidden files' on): hidden AND system, so they stay out of sight unless
+        // 'hide protected operating system files' is also turned off. Ransomware lists them all the same.
+        public const FileAttributes DecoyAttributes = FileAttributes.Hidden | FileAttributes.System | FileAttributes.NotContentIndexed;
         public static void PlaceDecoy(string path)
         {
             try
             {
                 if (System.IO.File.Exists(path))
                 {
-                    int r = ReadDecoy(path); if (r != 0) return;   // intact, or still locked (tried again later)
+                    int r = ReadDecoy(path);
+                    if (r == 1) { try { if ((System.IO.File.GetAttributes(path) & DecoyAttributes) != DecoyAttributes) System.IO.File.SetAttributes(path, DecoyAttributes); } catch { } return; }   // intact
+                    if (r != 0) return;   // still locked (tried again later)
                     System.IO.File.SetAttributes(path, FileAttributes.Normal);
                 }
                 System.IO.File.WriteAllBytes(path, DecoyBytes(Path.GetFileName(path)));
-                System.IO.File.SetAttributes(path, FileAttributes.Hidden | FileAttributes.NotContentIndexed);
+                System.IO.File.SetAttributes(path, DecoyAttributes);
             }
             catch { }
         }

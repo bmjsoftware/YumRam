@@ -18,7 +18,7 @@ try{
     $g=New-Object YumScan.RansomGuard
     Assert-That ($g.Start([string[]]@($root),$mx)) 'The guard starts.'
     Assert-That ($g.Decoys.Count -eq 3) 'Three decoys are placed.'
-    foreach($d in $g.Decoys){ Assert-That ([YumScan.RansomGuard]::IsIntact($d)) "Decoy intact: $d"; Assert-That (([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::Hidden) -ne 0) 'Decoys are hidden.'; Assert-That ((Get-Item -LiteralPath $d -Force).Length -ge 65536) 'Decoys are not tiny (ransomware skips tiny files).' }
+    foreach($d in $g.Decoys){ Assert-That ([YumScan.RansomGuard]::IsIntact($d)) "Decoy intact: $d"; Assert-That (([IO.File]::GetAttributes($d) -band ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)) -eq ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)) 'Decoys are hidden and marked as system files (out of sight even with hidden files shown).'; Assert-That ((Get-Item -LiteralPath $d -Force).Length -ge 65536) 'Decoys are not tiny (ransomware skips tiny files).' }
     $g2=New-Object YumScan.RansomGuard
     Assert-That (-not $g2.Start([string[]]@($root),$mx)) 'A second copy of YUMRAM does not guard the same folders twice.'
     $g2.Dispose(); $g2=$null

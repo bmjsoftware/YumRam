@@ -27,4 +27,24 @@ Assert-That (@(Get-YumThemeCards).Count -eq @(Get-YumThemeList).Count) 'Settings
 Assert-That (Test-YumOwnShortcutTarget -Target (Join-Path $script:Yum.Root 'YUMRAM.exe')) 'This copy''s own shortcut is recoloured.'
 Assert-That (-not (Test-YumOwnShortcutTarget -Target (Join-Path $env:LOCALAPPDATA 'Some\Other\YUMRAM\YUMRAM.exe'))) 'Another copy''s shortcut is left alone.'
 Assert-That (-not (Test-YumOwnShortcutTarget -Target '')) 'A shortcut without a target is left alone.'
+# 5.28.3 (user: "taskbar still shows purple"): Windows' taskbar remembers the icon per app ID, so each accent gets its own
+# ID; and the themed icon is recoloured from the icon's real colour, so it matches the accent (Midnight came out indigo).
+[void](Initialize-YumThemeMap -Name 'Classic'); Assert-That ((Get-YumAppId) -eq 'YUMRAM.App') 'Classic keeps the plain taskbar ID.'
+[void](Initialize-YumThemeMap -Name 'Midnight'); $idMid=Get-YumAppId
+[void](Initialize-YumThemeMap -Name 'Forest'); Assert-That ($idMid -eq 'YUMRAM.App.3B82F6' -and (Get-YumAppId) -ne $idMid) ('Each accent has its own taskbar ID ({0}, {1}).' -f $idMid,(Get-YumAppId))
+Add-Type -AssemblyName System.Drawing
+$icoDir=Join-Path $env:TEMP ('yum-icon-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $icoDir | Out-Null; $oldDir=$script:Yum.ConfigDirectory
+try{
+    $script:Yum.ConfigDirectory=$icoDir
+    foreach($name in 'Midnight','Forest'){
+        [void](Initialize-YumThemeMap -Name $name); $acc=(Convert-YumThemeHex '#A855F7').TrimStart('#')
+        $f=Get-YumThemedIconFile -Source (Join-Path $repoRoot 'Launcher\YUMRAM.ico'); Assert-That ($f -and [IO.File]::Exists($f)) "$name icon file made"
+        $d=New-Object System.Windows.Media.Imaging.IconBitmapDecoder((New-Object Uri($f)),'None','OnLoad'); $fr=@($d.Frames | Where-Object { $_.PixelWidth -eq 32 })[0]
+        $b=New-Object System.Windows.Media.Imaging.FormatConvertedBitmap($fr,[System.Windows.Media.PixelFormats]::Bgra32,$null,0); $px=New-Object byte[] (32*32*4); $b.CopyPixels($px,128,0)
+        $sr=0;$sg=0;$sb=0;$n=0; for($i=0;$i -lt $px.Length;$i+=4){ if($px[$i+3] -gt 200){ $mx=[Math]::Max($px[$i+2],[Math]::Max($px[$i+1],$px[$i])); $mn=[Math]::Min($px[$i+2],[Math]::Min($px[$i+1],$px[$i])); if($mx-$mn -gt 30){ $sr+=$px[$i+2];$sg+=$px[$i+1];$sb+=$px[$i];$n++ } } }
+        $got=[System.Drawing.Color]::FromArgb([int]($sr/$n),[int]($sg/$n),[int]($sb/$n)); $want=[System.Drawing.ColorTranslator]::FromHtml('#'+$acc)
+        $dh=[Math]::Abs($got.GetHue()-$want.GetHue()); if($dh -gt 180){ $dh=360-$dh }
+        Assert-That ($dh -lt 8) ('{0}: the taskbar icon is the accent colour (hue {1:N0} vs {2:N0}).' -f $name,$got.GetHue(),$want.GetHue())
+    }
+}finally{ $script:Yum.ConfigDirectory=$oldDir; Remove-Item -LiteralPath $icoDir -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host ('ThemeTest passed ({0} themes, every XAML file maps cleanly).' -f @(Get-YumThemeList).Count)

@@ -20,6 +20,29 @@ public static class YumWindowChrome {
     // 5.27.6: after a shortcut's icon changed - the shell redraws it (taskbar, Start, desktop).
     public static void ShortcutChanged(string path) { try { SHChangeNotify(0x00002000, 0x0005, path, IntPtr.Zero); SHChangeNotify(0x08000000, 0, null, IntPtr.Zero); } catch { } }
 
+    // 5.28.3: a shortcut's taskbar identity (System.AppUserModel.ID), so a pin groups with the running window.
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHGetPropertyStoreFromParsingName(string path, IntPtr bindCtx, int flags, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+    public static string GetShortcutAppId(string path) {
+        IPropertyStore store = null;
+        try {
+            Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+            if (SHGetPropertyStoreFromParsingName(path, IntPtr.Zero, 0, ref iid, out store) != 0 || store == null) return null;
+            var key = new PROPERTYKEY(AppModel, 5); PROPVARIANT pv;
+            if (store.GetValue(ref key, out pv) != 0) return null;
+            try { return pv.vt == 31 ? Marshal.PtrToStringUni(pv.p) : null; } finally { PropVariantClear(ref pv); }
+        } catch { return null; }
+        finally { if (store != null) Marshal.ReleaseComObject(store); }
+    }
+    public static bool SetShortcutAppId(string path, string appId) {
+        IPropertyStore store = null;
+        try {
+            Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+            if (SHGetPropertyStoreFromParsingName(path, IntPtr.Zero, 2, ref iid, out store) != 0 || store == null) return false;
+            Set(store, 5, appId); store.Commit(); return true;
+        } catch { return false; }
+        finally { if (store != null) Marshal.ReleaseComObject(store); }
+    }
+
     [StructLayout(LayoutKind.Sequential, Pack = 4)] struct PROPERTYKEY { public Guid fmtid; public uint pid; public PROPERTYKEY(Guid g, uint p) { fmtid = g; pid = p; } }
     [StructLayout(LayoutKind.Explicit)] struct PROPVARIANT { [FieldOffset(0)] public ushort vt; [FieldOffset(8)] public IntPtr p; [FieldOffset(16)] public IntPtr pad; }
     [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -73,6 +96,13 @@ public static class YumWindowChrome {
 }
 
 $script:YumAppId='YUMRAM.App'
+function Get-YumAppId {
+    # 5.28.3 (user: "taskbar still shows purple"): Windows' taskbar remembers the icon per app ID and kept showing the
+    # first one it saw (Classic purple) whatever the theme. Each accent colour gets its own ID, so a theme's icon shows.
+    $acc='A855F7'; try{ $acc=(Convert-YumThemeHex '#A855F7').TrimStart('#'); if($acc.Length -eq 8){ $acc=$acc.Substring(2) } }catch{}
+    if($acc -ieq 'A855F7' -or $acc -notmatch '^[0-9A-Fa-f]{6}$'){ return $script:YumAppId }
+    return ($script:YumAppId+'.'+$acc.ToUpperInvariant())
+}
 $script:YumWindowIcon=$null
 
 function Get-YumColorRef([string]$Hex){
@@ -87,17 +117,22 @@ function ConvertTo-YumThemedIcon {
     $acc=Convert-YumThemeHex '#A855F7'
     if($acc -eq '#A855F7' -or $acc -notmatch '^#?([0-9A-Fa-f]{2})?([0-9A-Fa-f]{6})$'){ return $null }
     $h=$Matches[2]; $c=[System.Drawing.Color]::FromArgb([Convert]::ToInt32($h.Substring(0,2),16),[Convert]::ToInt32($h.Substring(2,2),16),[Convert]::ToInt32($h.Substring(4,2),16))
-    $shift=$c.GetHue()-[System.Drawing.Color]::FromArgb(168,85,247).GetHue(); $satK=[math]::Min(1.0,[math]::Max(0.35,$c.GetSaturation()/0.91))
     $src=$Frame; if($null -eq $src){ $src=@($Frames | Where-Object { $_.PixelWidth -le 64 } | Sort-Object PixelWidth -Descending)[0]; if($null -eq $src){ $src=$Frames[0] } }
     $bmp=New-Object System.Windows.Media.Imaging.FormatConvertedBitmap($src,[System.Windows.Media.PixelFormats]::Bgra32,$null,0)
     $w=$bmp.PixelWidth; $hh=$bmp.PixelHeight; $stride=$w*4; $px=New-Object byte[] ($stride*$hh); $bmp.CopyPixels($px,$stride,0)
+    # 5.28.3: shift from the icon's own average colour (magenta, about 202,80,201), not from #A855F7 - shifting from
+    # #A855F7 left every theme's icon off-colour (Midnight blue came out indigo). Lightness moves toward the accent too.
+    $sr=0.0; $sg=0.0; $sb=0.0; $sn=0
+    for($i=0;$i -lt $px.Length;$i+=4){ if($px[$i+3] -lt 200){ continue }; $mx=[math]::Max($px[$i+2],[math]::Max($px[$i+1],$px[$i])); $mn=[math]::Min($px[$i+2],[math]::Min($px[$i+1],$px[$i])); if($mx-$mn -lt 30){ continue }; $sr+=$px[$i+2]; $sg+=$px[$i+1]; $sb+=$px[$i]; $sn++ }
+    $base=if($sn -gt 0){ [System.Drawing.Color]::FromArgb([int]($sr/$sn),[int]($sg/$sn),[int]($sb/$sn)) }else{ [System.Drawing.Color]::FromArgb(168,85,247) }
+    $shift=$c.GetHue()-$base.GetHue(); $satK=[math]::Min(1.6,[math]::Max(0.35,$c.GetSaturation()/[math]::Max(0.2,$base.GetSaturation()))); $lShift=$c.GetBrightness()-$base.GetBrightness()
     for($i=0;$i -lt $px.Length;$i+=4){
         if($px[$i+3] -eq 0){ continue }
         $b=$px[$i]/255.0; $g=$px[$i+1]/255.0; $r=$px[$i+2]/255.0
         $mx=[math]::Max($r,[math]::Max($g,$b)); $mn=[math]::Min($r,[math]::Min($g,$b)); $d=$mx-$mn; if($d -lt 0.08){ continue }   # white / grey: keep
         $l=($mx+$mn)/2; $s=if($l -lt 0.5){$d/($mx+$mn)}else{$d/(2-$mx-$mn)}
         $hu=if($mx -eq $r){60*((($g-$b)/$d)%6)}elseif($mx -eq $g){60*((($b-$r)/$d)+2)}else{60*((($r-$g)/$d)+4)}
-        $hu=($hu+$shift+720)%360; $s=$s*$satK
+        $hu=($hu+$shift+720)%360; $s=[math]::Min(1.0,$s*$satK); $l=[math]::Min(0.95,[math]::Max(0.05,$l+$lShift))
         $q=if($l -lt 0.5){$l*(1+$s)}else{$l+$s-$l*$s}; $p2=2*$l-$q
         $ch=foreach($o in 120,0,-120){ $tt=(($hu+$o)/360.0+1)%1; if($tt -lt 1/6){$p2+($q-$p2)*6*$tt}elseif($tt -lt 0.5){$q}elseif($tt -lt 2/3){$p2+($q-$p2)*(2/3-$tt)*6}else{$p2} }
         $px[$i+2]=[byte][math]::Round(255*$ch[0]); $px[$i+1]=[byte][math]::Round(255*$ch[1]); $px[$i]=[byte][math]::Round(255*$ch[2])
@@ -112,7 +147,7 @@ function Get-YumThemedIconFile {
     $acc=(Convert-YumThemeHex '#A855F7').TrimStart('#'); if($acc.Length -eq 8){ $acc=$acc.Substring(2) }
     if($acc -eq 'A855F7' -or -not [IO.File]::Exists($Source)){ return $null }
     $dir=[string]$script:Yum.ConfigDirectory; if(-not $dir -or -not [IO.Directory]::Exists($dir)){ return $null }
-    $out=Join-Path $dir ('icon-{0}.ico' -f $acc.ToUpperInvariant())
+    $out=Join-Path $dir ('icon-v2-{0}.ico' -f $acc.ToUpperInvariant())   # 5.28.3: v2 = recoloured from the icon's real colour (the first ones came out indigo)
     if([IO.File]::Exists($out)){ return $out }
     $dec=New-Object System.Windows.Media.Imaging.IconBitmapDecoder((New-Object Uri($Source)),[System.Windows.Media.Imaging.BitmapCreateOptions]::None,[System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
     $pngs=New-Object System.Collections.Generic.List[object]
@@ -147,7 +182,7 @@ function Get-YumWindowIcon {
 
 function Set-YumProcessIdentity {
     # Before the first window: the taskbar groups YUMRAM's windows as "YUMRAM", not with PowerShell.
-    try{ [void][YumWindowChrome]::SetProcessAppId($script:YumAppId) }catch{}
+    try{ [void][YumWindowChrome]::SetProcessAppId((Get-YumAppId)) }catch{}
 }
 
 function Set-YumWindowLook {
@@ -165,7 +200,7 @@ function Set-YumWindowLook {
             $exe=Join-Path $script:Yum.Root 'YUMRAM.exe'
             $cmd=if([IO.File]::Exists($exe)){'"'+$exe+'"'}else{''}
             $iconRes=if($cmd){$exe+',0'}else{''}; try{ $ti=Get-YumThemedIconFile -Source (Join-Path $script:Yum.Root 'Launcher\YUMRAM.ico'); if($ti){ $iconRes=$ti+',0' } }catch{}   # 5.27.4: the taskbar shows the theme's icon
-            [void][YumWindowChrome]::SetWindowIdentity($hwnd,$script:YumAppId,$cmd,'YUMRAM',$iconRes)
+            [void][YumWindowChrome]::SetWindowIdentity($hwnd,(Get-YumAppId),$cmd,'YUMRAM',$iconRes)
             try{ Update-YumShortcutIcons }catch{}
         }
     }catch{}
@@ -203,8 +238,15 @@ function Update-YumShortcutIcons {
                     # theme put the installed copy's shortcuts - and with them its taskbar icon - back to its own colour.
                     if(-not (Test-YumOwnShortcutTarget -Target $target)){ continue }
                     $want=if($themed){ $themed+',0' }else{ $target+',0' }
-                    if([string]$l.IconLocation -ieq $want){ continue }
-                    $l.IconLocation=$want; $l.Save(); [YumWindowChrome]::ShortcutChanged($f)
+                    $changed=$false
+                    if([string]$l.IconLocation -ine $want){ $l.IconLocation=$want; $l.Save(); $changed=$true }
+                    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($l); $l=$null
+                    # 5.28.3: the shortcut carries the theme's taskbar ID too (Get-YumAppId), so a pin shows the same icon
+                    # and groups with the running window instead of a second, old-coloured button.
+                    $id=Get-YumAppId
+                    if([string][YumWindowChrome]::GetShortcutAppId($f) -cne $id){ if([YumWindowChrome]::SetShortcutAppId($f,$id)){ $changed=$true } }
+                    if(-not $changed){ continue }
+                    [YumWindowChrome]::ShortcutChanged($f)
                     Write-YumLog ('Shortcut icon follows the theme: {0}' -f $f)
                 }catch{}
             }
