@@ -1,4 +1,4 @@
-// Copyright (C) 2026 BMJ Software
+﻿// Copyright (C) 2026 BMJ Software
 // YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 //
 // 5.27.6: YUMRAM's own scan engine (user: "we want to create our own antivirus ... once ours surpasses theirs").
@@ -52,6 +52,7 @@ namespace YumScan
         public List<Variant> Variants = new List<Variant>();
         public Regex Rx; public bool RxWide; public bool RxAscii = true; public byte[] RxAnchor; public bool RxAnchorNoCase;
         public bool FullWord;
+        public bool RxLongReach;   // a {n,m} bound over 1024: may reach past the window around its literal piece
     }
 
     internal class Rule
@@ -744,7 +745,7 @@ namespace YumScan
                 var opt = RegexOptions.CultureInvariant; if (flags.Contains("i") || nocase) opt |= RegexOptions.IgnoreCase; if (flags.Contains("s")) opt |= RegexOptions.Singleline;
                 string pat = v.S.Replace("\\/", "/");
                 try { sd.Rx = new Regex(pat, opt, TimeSpan.FromMilliseconds(250)); } catch (Exception) { throw new Unsupported("regex .NET cannot read"); }
-                sd.RxWide = wide; sd.RxAscii = ascii; sd.RxAnchorNoCase = (opt & RegexOptions.IgnoreCase) != 0;
+                sd.RxWide = wide; sd.RxAscii = ascii; sd.RxLongReach = Engine.LongReach(pat); sd.RxAnchorNoCase = (opt & RegexOptions.IgnoreCase) != 0;
                 string lit = LongestLiteral(pat); if (lit.Length >= 4) sd.RxAnchor = Encoding.ASCII.GetBytes(sd.RxAnchorNoCase ? lit.ToLowerInvariant() : lit);
             }
             else throw new Unsupported("bad string value");
@@ -1085,7 +1086,7 @@ namespace YumScan
             if (s.StartsWith("$"))
             {
                 var r = new StrRef(); r.S = One(s);
-                if (Is("at")) { Take(); r.At = Unary(); }
+                if (Is("at")) { Take(); r.At = BitOr(); }   // 5.27.9: YARA reads "$a at @b[1] + 16" as at (@b[1] + 16) - it was (at @b[1]) + 16, always true
                 else if (Is("in")) { Take(); Expect("("); r.InLo = Or(); Expect(".."); r.InHi = Or(); Expect(")"); }
                 return r;
             }
@@ -1669,8 +1670,13 @@ namespace YumScan
             if (h == IntPtr.Zero) return hits;
             try
             {
+                // Regions are joined into one block per program (a browser has thousands of small code regions, and each
+                // separate pass costs a walk over every rule - 57 s for a PC); a region that starts with a program header
+                // (an injected program) is also checked on its own, so rules about "the file starts with MZ" still work.
                 long addr = 0, total = 0; MemNative.MBI m; var sz = (IntPtr)System.Runtime.InteropServices.Marshal.SizeOf(typeof(MemNative.MBI));
                 var seen = new HashSet<string>(StringComparer.Ordinal);
+                var joined = new MemoryStream(); var gap = new byte[64];
+                Action<List<ScanHit>, string> take = delegate (List<ScanHit> rh, string where) { foreach (ScanHit x in rh) if (seen.Add(x.Threat)) { x.Layer = "memory"; x.Detail = "in the memory of process " + pid + where; hits.Add(x); } };
                 while (MemNative.VirtualQueryEx(h, (IntPtr)addr, out m, sz) != IntPtr.Zero)
                 {
                     long b = m.BaseAddress.ToInt64(), rs = m.RegionSize.ToInt64();
@@ -1682,13 +1688,23 @@ namespace YumScan
                         var buf = new byte[rs]; IntPtr read;
                         if (MemNative.ReadProcessMemory(h, m.BaseAddress, buf, (IntPtr)rs, out read) && read.ToInt64() > 0)
                         {
-                            total += read.ToInt64();
-                            var rh = new List<ScanHit>();
-                            ScanBuffer(label, buf, (int)read.ToInt64(), read.ToInt64(), rh, false);
-                            foreach (ScanHit x in rh) if (seen.Add(x.Threat)) { x.Layer = "memory"; x.Detail = string.Format("in the memory of process {0} at 0x{1:x}", pid, b); hits.Add(x); }
+                            int n = (int)read.ToInt64(); total += n; System.Threading.Interlocked.Add(ref MemoryBytes, n);
+                            if (n > 64 && buf[0] == 'M' && buf[1] == 'Z')
+                            {
+                                var rh = new List<ScanHit>(); ScanBuffer(label, buf, n, n, rh, false, false);
+                                take(rh, string.Format(" (a program placed at 0x{0:x})", b));
+                            }
+                            joined.Write(buf, 0, n); joined.Write(gap, 0, gap.Length);
                         }
                     }
                     long next = b + rs; if (next <= addr) break; addr = next;
+                }
+                if (joined.Length > 0)
+                {
+                    // Regexes with no literal anchor are left out: on tens of MB of code they only run into their time
+                    // limit. Every other rule runs.
+                    var rh = new List<ScanHit>(); ScanBuffer(label, joined.GetBuffer(), (int)joined.Length, joined.Length, rh, false, false);
+                    take(rh, "");
                 }
             }
             catch (Exception) { }
@@ -1716,17 +1732,27 @@ namespace YumScan
             }
             return all;
         }
-        public int MemoryProcesses;
+        public int MemoryProcesses; public long MemoryBytes;
 
         static string Hex(byte[] b) { var sb = new StringBuilder(b.Length * 2); foreach (byte x in b) sb.Append(x.ToString("x2")); return sb.ToString(); }
 
-        void ScanBuffer(string name, byte[] buf, int len, long fileSize, List<ScanHit> hits, bool heur = true)
+        void ScanBuffer(string name, byte[] buf, int len, long fileSize, List<ScanHit> hits, bool heur = true, bool rxAll = true)
         {
             var found = new Dictionary<StrDef, List<int>>();
-            var rxCandidates = new HashSet<StrDef>();
+            var rxCandidates = new Dictionary<StrDef, List<int>>();   // regex strings whose literal piece was seen, and where
             bool anyFolded = folded.Count > 0;
+            // 5.27.9: inside a long run of one byte (zeros in memory, padding in programs) the same 4-byte key repeats at
+            // every position, and every string anchored on it was checked at every one - 16 MB of zeros took 21 s. A string
+            // can only match near the run's ends (its other bytes differ), so the middle of a run is skipped.
+            int runByte = -1, runStart = 0, runEnd = 0;
             for (int i = 0; i + 3 < len; i++)
             {
+                byte x0 = buf[i];
+                if (x0 == buf[i + 1] && x0 == buf[i + 2] && x0 == buf[i + 3])
+                {
+                    if (runByte != x0 || i >= runEnd) { runByte = x0; runStart = i; runEnd = i + 4; while (runEnd < len && buf[runEnd] == x0) runEnd++; }
+                    if (i - runStart > RunEdge && runEnd - (i + 4) > RunEdge) continue;
+                }
                 int k16 = buf[i] | buf[i + 1] << 8;
                 if (exactPre[k16])
                 {
@@ -1743,12 +1769,12 @@ namespace YumScan
                     }
                 }
             }
-            foreach (Anchor a in shortAnchors) ScanShort(a, buf, len, found);
+            ScanShortAll(buf, len, found);
             // The file as text is decoded once per file (not once per regex), and regexes without a literal anchor share a
             // time budget per file - thousands of them must not make one file take seconds.
             var rt = new RxText(buf, len);
-            foreach (StrDef s in rxCandidates) RunRegex(s, buf, len, found, rt);
-            if (len <= 4 * 1024 * 1024 && regexAlways.Count > 0)
+            foreach (var kv in rxCandidates) RunRegexNear(kv.Key, kv.Value, buf, len, found, rt);
+            if (rxAll && len <= 4 * 1024 * 1024 && regexAlways.Count > 0)
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 // Start at a different rule for each file, so when the budget runs out it is never the same rules that
@@ -1806,9 +1832,9 @@ namespace YumScan
             if (l.Count < 1000 && !l.Contains(off)) l.Add(off);
         }
 
-        void Verify(Anchor a, byte[] buf, int len, int pos, Dictionary<StrDef, List<int>> found, HashSet<StrDef> rx)
+        void Verify(Anchor a, byte[] buf, int len, int pos, Dictionary<StrDef, List<int>> found, Dictionary<StrDef, List<int>> rx)
         {
-            if (a.V == null) { rx.Add(a.S); return; }
+            if (a.V == null) { List<int> pl; if (!rx.TryGetValue(a.S, out pl)) { pl = new List<int>(); rx[a.S] = pl; } if (pl.Count < 1000) pl.Add(pos); return; }
             Variant v = a.V; Seg seg = v.Segs[a.Seg];
             int segStart = pos - a.Off; if (segStart < 0 || segStart + seg.B.Length > len) return;
             if (!SegAt(seg, buf, segStart, v.NoCase)) return;
@@ -1868,18 +1894,49 @@ namespace YumScan
             return true;
         }
 
-        void ScanShort(Anchor a, byte[] buf, int len, Dictionary<StrDef, List<int>> found)
+        public int RunEdge = 256;
+
+        // 5.27.9: the 2-3 byte pieces were each searched with their own pass over the file (400 passes - 16 MB took 8 s).
+        // Now one pass: each byte looks up the pieces that start with it.
+        List<Anchor>[] shortByByte; int shortIndexed = -1; readonly object shortLock = new object();
+        List<Anchor>[] ShortIndex()
         {
-            Seg seg = a.V.Segs[a.Seg]; byte b0 = seg.B[a.Off]; int n = 0;
-            for (int i = 0; i + a.Len <= len; i++)
+            var idx = shortByByte;
+            if (idx != null && shortIndexed == shortAnchors.Count) return idx;
+            lock (shortLock)
             {
-                byte c0 = a.V.NoCase ? lowerMap[buf[i]] : buf[i]; if (c0 != b0) continue;
-                int segStart = i - a.Off; if (segStart < 0) continue;
-                if (!SegAt(seg, buf, segStart, a.V.NoCase)) continue;
-                int first = MatchBack(a.V, a.Seg - 1, buf, segStart); if (first < 0) continue;
-                if (!MatchForward(a.V, a.Seg + 1, buf, len, segStart + seg.B.Length)) continue;
-                if (a.V.FullWord && !WordBounded(buf, len, first, segStart + seg.B.Length)) continue;
-                AddHit(found, a.S, first); if (++n >= 1000) break;
+                if (shortByByte != null && shortIndexed == shortAnchors.Count) return shortByByte;
+                var t = new List<Anchor>[256];
+                foreach (Anchor a in shortAnchors) { byte b0 = a.V.Segs[a.Seg].B[a.Off]; int k = a.V.NoCase ? lowerMap[b0] : b0; if (t[k] == null) t[k] = new List<Anchor>(); t[k].Add(a); }
+                shortByByte = t; shortIndexed = shortAnchors.Count; return t;
+            }
+        }
+
+        void ScanShortAll(byte[] buf, int len, Dictionary<StrDef, List<int>> found)
+        {
+            if (shortAnchors.Count == 0) return;
+            var idx = ShortIndex(); Dictionary<Anchor, int> count = null;
+            for (int i = 0; i < len; i++)
+            {
+                byte c = buf[i]; var l = idx[c]; var lf = idx[lowerMap[c]];
+                if (l == null && lf == null) continue;
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    var list = pass == 0 ? l : (lf == l ? null : lf); if (list == null) continue;
+                    foreach (Anchor a in list)
+                    {
+                        if (i + a.Len > len) continue;
+                        byte c0 = a.V.NoCase ? lowerMap[c] : c; Seg seg = a.V.Segs[a.Seg]; if (c0 != seg.B[a.Off]) continue;
+                        int segStart = i - a.Off; if (segStart < 0) continue;
+                        if (!SegAt(seg, buf, segStart, a.V.NoCase)) continue;
+                        int first = MatchBack(a.V, a.Seg - 1, buf, segStart); if (first < 0) continue;
+                        if (!MatchForward(a.V, a.Seg + 1, buf, len, segStart + seg.B.Length)) continue;
+                        if (a.V.FullWord && !WordBounded(buf, len, first, segStart + seg.B.Length)) continue;
+                        if (count == null) count = new Dictionary<Anchor, int>();
+                        int n; count.TryGetValue(a, out n); if (n >= 1000) continue; count[a] = n + 1;
+                        AddHit(found, a.S, first);
+                    }
+                }
             }
         }
 
@@ -1893,6 +1950,71 @@ namespace YumScan
             public RxText(byte[] buf, int len) { b = buf; n = len; }
             public string Ascii { get { if (a == null) a = latin1.GetString(b, 0, n); return a; } }
             public string Wide(int align) { if (w[align] == null) w[align] = Encoding.Unicode.GetString(b, align, (n - align) & ~1); return w[align]; }
+        }
+        internal static bool LongReach(string pat)
+        {
+            foreach (Match q in Regex.Matches(pat, @"\{(\d+)(,(\d*))?\}"))
+            {
+                int lo, hi;
+                if (!int.TryParse(q.Groups[1].Value, out lo) || lo > 1024) return true;
+                if (q.Groups[2].Success && (q.Groups[3].Value.Length == 0 ? false : (!int.TryParse(q.Groups[3].Value, out hi) || hi > 1024))) return true;
+            }
+            return false;
+        }
+        // 5.27.9: a regex string is only worth running where its literal piece turned up. Run it in a
+        // window around those spots (merged when close) instead of over the whole file. A match that
+        // comes near a window edge might really be longer, or rest on ^ $ \b or a look-behind - then,
+        // or when the piece turned up too often, the whole text is searched as before.
+        const int RxWin = 4096, RxEdge = 64, RxMaxSpots = 64;
+        void RunRegexNear(StrDef s, List<int> spots, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
+        {
+            if (spots.Count > RxMaxSpots || s.RxLongReach || len <= RxWin * 4) { RunRegex(s, buf, len, found, rt); return; }
+            spots.Sort();
+            var wins = new List<int[]>();
+            foreach (int p in spots)
+            {
+                int lo = Math.Max(0, p - RxWin), hi = Math.Min(len, p + RxWin);
+                if (wins.Count > 0 && lo <= wins[wins.Count - 1][1]) wins[wins.Count - 1][1] = Math.Max(wins[wins.Count - 1][1], hi);
+                else wins.Add(new int[] { lo, hi });
+            }
+            var hits = new List<int>();
+            try
+            {
+                foreach (int[] w in wins)
+                {
+                    if (s.RxAscii)
+                    {
+                        string text = rt.Ascii;
+                        if (!WindowMatches(s, text, w[0], w[1], hits, buf, len, -1)) { RunRegex(s, buf, len, found, rt); return; }
+                    }
+                    if (s.RxWide)
+                    {
+                        for (int align = 0; align < 2; align++)
+                        {
+                            if (len - align < 2) continue;
+                            string text = rt.Wide(align);
+                            int clo = Math.Max(0, (w[0] - align) / 2), chi = Math.Min(text.Length, (w[1] - align + 1) / 2);
+                            if (chi <= clo) continue;
+                            if (!WindowMatches(s, text, clo, chi, hits, buf, len, align)) { RunRegex(s, buf, len, found, rt); return; }
+                        }
+                    }
+                }
+            }
+            catch (RegexMatchTimeoutException) { return; }
+            int n = 0;
+            foreach (int h in hits) { if (n++ >= 1000) break; AddHit(found, s, h); }
+        }
+        // false = a match came near a window edge: the caller searches the whole text instead.
+        bool WindowMatches(StrDef s, string text, int lo, int hi, List<int> hits, byte[] buf, int len, int align)
+        {
+            int n = 0;
+            for (Match m = s.Rx.Match(text, lo, hi - lo); m.Success && n < 1000; m = m.NextMatch(), n++)
+            {
+                if ((lo > 0 && m.Index < lo + RxEdge) || (hi < text.Length && m.Index + m.Length > hi - RxEdge)) return false;
+                if (align < 0) { if (!s.FullWord || WordBounded(buf, len, m.Index, m.Index + m.Length)) hits.Add(m.Index); }
+                else hits.Add(align + m.Index * 2);
+            }
+            return true;
         }
         void RunRegex(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
         {

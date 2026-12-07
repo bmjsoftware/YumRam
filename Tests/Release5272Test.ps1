@@ -14,7 +14,7 @@ $b=[IO.File]::ReadAllText((Join-Path $repoRoot 'Tools\Build-ThreatDb.ps1'))
 Assert-That ($b -match 'Compile check' -and $b -match 'Clean-corpus check' -and $b -match 'import\\s\+"' -and $b -match 'yumram-threat-db\.sha256') 'The build compile-checks, false-alarm-tests and checksums the database.'
 Assert-That ($b -match "\(crime\|mal\)_" -and $b -match 'generic') 'Only malware-family rules are collected (no generic / hacking-tool rules).'
 $wf=[IO.File]::ReadAllText((Join-Path $repoRoot '.github\workflows\threat-db.yml'))
-Assert-That ($wf -match "cron:" -and $wf -match '--prerelease' -and $wf -match '--latest=false' -and $wf -match 'digest') 'Built daily, published as a pre-release that is never "latest", ClamAV download checked.'
+Assert-That ($wf -match "cron:" -and $wf -match '--prerelease' -and $wf -match '--latest=false' -and $wf -notmatch '(?i)clamav|clamscan') 'Built daily, published as a pre-release that is never "latest"; no ClamAV on the build machine (5.27.9).'
 $own=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Rules\yumram-own.yar'))   # 5.27.6: moved from Tools\ThreatDb
 Assert-That ($own -match 'rule Miner_XMRig_HiddenConfig' -and $own -match 'and \$a and \$b and \$c and \$d') 'YUMRAM''s own rule needs all its strings together.'
 # --- install side: only SHA-256-checked downloads, only YUMRAM rule files

@@ -16,6 +16,12 @@
 - **Quick scan checks running programs' memory**: code that never touched the disk, or that a program unpacks only once
   it runs, is checked with YUMRAM's rules (only code no file loaded - where injected and unpacked malware lives; YUMRAM
   never checks itself). A find offers "End the program" - its own file may be clean.
+- **Scans are faster with the full threat database**: long runs of zeros, 2-3 byte pieces and pattern rules (now run
+  only around where their fixed part turned up) no longer slow big files down - 150 Windows programs went from 56 s to
+  37 s, the memory of every running program takes about 16 s, and a 16 MB file of zeros 21 s to under 2 s. Checked
+  against the old engine on 150 test blocks: the same finds, nothing lost. Tried with the full database: no false alarm
+  on any running program.
+- **Fixed**: a rule written "$a at @b[1] + 16" was read as "($a at @b[1]) + 16" and matched far too easily.
 - **RAM Reclaim no longer says "Ready" twice**: the top line says what to press, the footer what Free RAM does.
 - **No more false "CoinMiner" alarm** (user: "wtf is coinminer ... it should never flag its own program"): the scanner
   checked YUMRAM's own rule file - a list of the words crypto-miners contain - and reported copies of it as a miner. A

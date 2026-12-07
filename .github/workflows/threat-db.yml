@@ -1,7 +1,7 @@
 name: threat-db
 
 # YUMRAM's own threat database, rebuilt every day (Tools/Build-ThreatDb.ps1): malware-family YARA rules from open rule
-# sets that load in ClamAV and raise no false alarm on a clean Windows install, plus YUMRAM's own rules and - when the
+# sets that YUMRAM's own engine reads and that raise no false alarm on a clean Windows install, plus YUMRAM's own rules and - when the
 # ABUSECH_AUTH_KEY secret is set (free key from https://auth.abuse.ch/) - MalwareBazaar's recent malware hashes.
 # Published as a pre-release "threat-db" (never "latest", so it is never offered as a YUMRAM update). YUMRAM downloads
 # it with the virus list and checks its SHA-256.
@@ -20,26 +20,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Get the official ClamAV for Windows (checked against GitHub's SHA-256)
-        shell: powershell
-        run: |
-          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/Cisco-Talos/clamav/releases/latest' -Headers @{ 'User-Agent' = 'YUMRAM-ThreatDb' }
-          $a = $rel.assets | Where-Object { $_.name -match '\.win\.x64\.zip$' } | Select-Object -First 1
-          if (-not $a) { throw 'No ClamAV Windows build in the latest release.' }
-          Invoke-WebRequest -UseBasicParsing -Uri $a.browser_download_url -OutFile clamav.zip
-          $h = (Get-FileHash clamav.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($a.digest -and ('sha256:' + $h) -ne $a.digest) { throw "ClamAV download does not match its SHA-256 ($h vs $($a.digest))." }
-          Expand-Archive clamav.zip -DestinationPath clamav
-          $scan = Get-ChildItem clamav -Recurse -Filter clamscan.exe | Select-Object -First 1
-          "CLAMSCAN=$($scan.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "ClamAV $($rel.tag_name): $($scan.FullName)"
-
       - name: Build the threat database
         shell: powershell
         env:
           ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-ThreatDb.ps1 -ClamScan $env:CLAMSCAN -OutDir dist\threat-db
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-ThreatDb.ps1 -OutDir dist\threat-db
 
       - name: Publish (pre-release "threat-db", never latest)
         shell: powershell
@@ -49,7 +34,7 @@ jobs:
           # gh writes "release not found" to stderr, which stops a GitHub PowerShell step - so check inside try/catch.
           $exists = $true; try { gh release view threat-db 2>&1 | Out-Null; if ($LASTEXITCODE -ne 0) { $exists = $false } } catch { $exists = $false }
           if (-not $exists) {
-            gh release create threat-db --prerelease --latest=false --title 'YUMRAM threat database' --notes 'Rebuilt daily by .github/workflows/threat-db.yml. Downloaded by YUMRAM together with the ClamAV virus list - not a YUMRAM update.'
+            gh release create threat-db --prerelease --latest=false --title 'YUMRAM threat database' --notes 'Rebuilt daily by .github/workflows/threat-db.yml. Downloaded by YUMRAM for its own scanner - not a YUMRAM update.'
           }
           $files = @('dist\threat-db\yumram-threat-db.zip', 'dist\threat-db\yumram-threat-db.sha256', 'dist\threat-db\build-log.txt')
           if (Test-Path dist\threat-db\yumram-extensions.txt) { $files += 'dist\threat-db\yumram-extensions.txt' }   # 5.27.8: known-malicious browser extensions (separate file)

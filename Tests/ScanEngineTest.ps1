@@ -67,6 +67,22 @@ $w=@($m.ScanFile((Join-Path $env:windir 'win.ini')) | ForEach-Object { $_.Threat
 Assert-That (($w -contains 'NotPe') -and ($w -contains 'UndefOr') -and -not ($w -contains 'UndefAlone') -and -not ($w -contains 'IsPe')) ("win.ini: pe.* is undefined, 'or' still works (got {0})." -f ($w -join ','))
 
 $box=Join-Path $env:TEMP ('yumscan-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $box | Out-Null
+# 5.27.9: "$a at @b[1] + 16" means at (@b[1] + 16) - it was read as (at @b[1]) + 16, always true (a false alarm on any file).
+$ar=New-Object YumScan.Engine; $ar.LoadRulesText('rule AtSum { strings: $crc = { 32 56 27 e2 } $name = "iden.doc" condition: $name at @crc [ 1 ] + 16 }','at.yar')
+function Test-AtSum([bool]$Crc,[bool]$Name){ $b=New-Object byte[] 4096; if($Crc){ ([byte[]](0x32,0x56,0x27,0xe2)).CopyTo($b,100) }; if($Name){ $a.GetBytes('iden.doc').CopyTo($b,116) }; return (@($ar.ScanBytes('x',$b)).Count -eq 1) }
+Assert-That ((Test-AtSum $true $true) -and -not (Test-AtSum $true $false) -and -not (Test-AtSum $false $true) -and -not (Test-AtSum $false $false)) '"at" takes the whole sum: the rule matches only with both strings in place.'
+# 5.27.9: long runs of one byte (zeros) and 2-3 byte pieces no longer make big files slow - and nothing at a run's edge is missed.
+$zr=New-Object YumScan.Engine; $zr.LoadRulesText('rule ZeroEdge { strings: $z = { 00 00 00 00 41 42 43 44 } condition: $z } rule ShortPiece { strings: $s = { 51 7A 52 } condition: $s }','z.yar')
+$zb=New-Object byte[] (16MB); $a.GetBytes('ABCD').CopyTo($zb,8MB); ([byte[]](0x51,0x7A,0x52)).CopyTo($zb,12MB)
+$sw=[Diagnostics.Stopwatch]::StartNew(); $zh=@($zr.ScanBytes('z.bin',$zb) | ForEach-Object { $_.Threat })
+Assert-That (($zh -contains 'ZeroEdge') -and ($zh -contains 'ShortPiece')) ('A string at the end of a long zero run and a 3-byte piece are found (got: {0}).' -f ($zh -join ', '))
+Assert-That ($sw.Elapsed.TotalSeconds -lt 6) ('16 MB of zeros scans in seconds ({0:N1} s; it took 21 s).' -f $sw.Elapsed.TotalSeconds)
+# 5.27.9: pattern (regex) strings run only around where their literal piece turned up - a match that runs past that window is still found.
+$wr=New-Object YumScan.Engine; $wr.LoadRulesText('rule RxNear { strings: $r = /EVILPIECE[a-z]{3}\d{3}/ condition: $r } rule RxLong { strings: $r = /[a-z]+QQQMARKQQQ/ condition: $r } rule RxNot { strings: $r = /NOPEPIECE\d{5}/ condition: $r }','w.yar')
+$wb=New-Object byte[] (1MB); (New-Object Random 3).NextBytes($wb); $a.GetBytes('EVILPIECEabc123').CopyTo($wb,600KB)
+$a.GetBytes(('q' * 9000) + 'QQQMARKQQQ').CopyTo($wb,200KB); $a.GetBytes('NOPEPIECE12x45').CopyTo($wb,900KB)
+$wh=@($wr.ScanBytes('w.bin',$wb) | ForEach-Object { $_.Threat })
+Assert-That (($wh -contains 'RxNear') -and ($wh -contains 'RxLong') -and -not ($wh -contains 'RxNot')) ('Pattern strings are found near their piece, a 9 KB-long match too, and a near miss is not (got: {0}).' -f ($wh -join ', '))
 try{
     # Hash layer.
     $f1=Join-Path $box 'sample.bin'; [IO.File]::WriteAllText($f1,'YUMRAM hash-layer test file')

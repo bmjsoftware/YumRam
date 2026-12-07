@@ -3,21 +3,21 @@
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 <#
 5.27.2 (user: "why don't we create our own base from these open sources"): builds YUMRAM's own threat database - extra
-detection rules that ClamAV loads next to its official virus list. Run daily by .github/workflows/threat-db.yml.
+detection rules for YUMRAM's own scanner (Core\ScanEngine.cs). Run daily by .github/workflows/threat-db.yml.
 
   1. Collect  - malware-family YARA rules from open rule sets (Yara-Rules: GPL-2.0; Neo23x0 signature-base: DRL 1.1,
                 credit kept in each file). Generic "suspicious", hacking-tool and exploit rules are left out on purpose:
                 they flag legitimate admin tools.
   2. Compile  - 5.27.6: YUMRAM's own engine (Core\ScanEngine.cs) must read at least one rule of each file.
   3. Clean    - the whole set scans a clean corpus (Windows' own programs) with YUMRAM's engine; a rule that flags a clean
-                file is switched off (yumram_disabled.txt). ClamAV, while YUMRAM still ships it, gets only the files it
-                can load without a false alarm (manifest: ClamAvFiles).
+                file is switched off (yumram_disabled.txt). 5.27.9: ClamAV is no longer used anywhere (user: "remove clam av
+                from program completely") - not here either.
   4. Package  - plus YUMRAM's own rules (Core\Rules\yumram-own.yar) and, when an abuse.ch Auth-Key is given,
                 MalwareBazaar's recent malware hashes; zipped with a manifest and SHA-256.
 
-  powershell -File Tools\Build-ThreatDb.ps1 [-ClamScan <clamscan.exe>] -OutDir dist\threat-db [-AbuseChKey <key>] [-CleanDir C:\Windows\System32]
+  powershell -File Tools\Build-ThreatDb.ps1 -OutDir dist\threat-db [-AbuseChKey <key>] [-CleanDir C:\Windows\System32]
 #>
-param([string]$ClamScan='',[string]$OutDir='',[string]$AbuseChKey='',[string[]]$CleanDir=@(),[int]$CleanMaxFiles=12000)
+param([string]$OutDir='',[string]$AbuseChKey='',[string[]]$CleanDir=@(),[int]$CleanMaxFiles=12000)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 if(-not $OutDir){ $OutDir=Join-Path $root 'dist\threat-db' }
@@ -51,7 +51,7 @@ foreach($s in $sources){
         $rel=$f.FullName.Substring($top.Length+1)
         if(-not (& $s.Pick $rel)){ continue }
         $txt=[IO.File]::ReadAllText($f.FullName)
-        # 5.27.6: rules that use modules (pe, math, hash) are kept - YUMRAM's own engine reads them; ClamAV gets the rest.
+        # 5.27.6: rules that use modules (pe, math, hash) are kept - YUMRAM's own engine reads them.
         $name=('yumram_{0}_{1}.yar' -f $s.Name,([IO.Path]::GetFileNameWithoutExtension($f.Name) -replace '[^A-Za-z0-9_-]','_'))
         $header="// From {0}`r`n// Licence: {1}`r`n// Original file: {2}`r`n" -f $s.Name,$s.Licence,($rel -replace '\\','/')
         [IO.File]::WriteAllText((Join-Path $rules $name),$header+$txt,(New-Object Text.UTF8Encoding $false))
@@ -86,23 +86,6 @@ $fp.Remove('EICAR_Test_File')
 [IO.File]::WriteAllLines((Join-Path $rules 'yumram_disabled.txt'),[string[]]@($fp.Keys | Sort-Object))
 foreach($r in ($fp.Keys | Sort-Object)){ Note ('  switched off {0}: flagged clean {1}' -f $r,$fp[$r]) }
 Note ('Clean-corpus check: {0} clean Windows files scanned, {1} rule(s) switched off for false alarms.' -f $clean.Count,$fp.Count)
-
-# --- 3b. ClamAV (while YUMRAM still ships it): which files ClamAV can load, and none with a false alarm --------------------
-$clamFiles=@()
-if($ClamScan -and (Test-Path -LiteralPath $ClamScan)){
-    $probe=Join-Path $work 'probe.txt'; [IO.File]::WriteAllText($probe,'YUMRAM threat database load test')
-    foreach($n in @($ok | Where-Object { $_ -like '*.yar' })){
-        $p=Join-Path $rules $n
-        if([IO.File]::ReadAllText($p) -match '(?m)^\s*import\s+"'){ continue }
-        $ErrorActionPreference='Continue'; $out=@(& $ClamScan --no-summary ('--database='+$p) $probe 2>&1 | ForEach-Object { [string]$_ }); $ErrorActionPreference='Stop'
-        if($LASTEXITCODE -in 0,1 -and -not (@($out) -match '(?i)error|malformed|can''t')){ $clamFiles+=$n }
-    }
-    $cdir=Join-Path $work 'clam'; New-Item -ItemType Directory $cdir | Out-Null; foreach($n in $clamFiles){ Copy-Item (Join-Path $rules $n) $cdir }
-    $list=Join-Path $work 'clean.txt'; [IO.File]::WriteAllLines($list,[string[]]$clean)
-    $ErrorActionPreference='Continue'; $out=@(& $ClamScan --no-summary --infected ('--database='+$cdir) ('--file-list='+$list) 2>&1 | ForEach-Object { [string]$_ }); $ErrorActionPreference='Stop'
-    foreach($l in @($out)){ $m=[regex]::Match([string]$l,'^(.+?):\s+YARA\.([^.\s]+)\S*\s+FOUND'); if($m.Success){ $rule=$m.Groups[2].Value; $clamFiles=@($clamFiles | Where-Object { [IO.File]::ReadAllText((Join-Path $rules $_)) -notmatch ('(?m)^\s*(private\s+|global\s+)*rule\s+'+[regex]::Escape($rule)+'\b') }) } }
-    Note ('ClamAV copy: {0} rule files ClamAV can load without a false alarm.' -f $clamFiles.Count)
-}
 
 # --- 4a. 5.27.8: known-malware hashes from published threat reports (no key needed) -----------------------------------
 # User: "it should just be our antivirus". ClamAV's strength is its millions of hashes; these open sources give YUMRAM's
@@ -169,15 +152,15 @@ if($AbuseChKey){
         $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-ThreatDb'; $wc.Headers['Auth-Key']=$AbuseChKey
         $txt=$wc.DownloadString('https://bazaar.abuse.ch/export/txt/sha256/recent/'); $wc.Dispose()
         $hashes=@($txt -split "`r?`n" | Where-Object { $_ -match '^[0-9a-fA-F]{64}$' } | Select-Object -Unique)
-        # ClamAV hash database, size unknown: sha256:*:name:73 (needs engine level 73+, ClamAV 0.98.7 and newer).
+        # sha256:*:name:73 lines (the .hsb layout YUMRAM's engine reads).
         [IO.File]::WriteAllLines((Join-Path $rules 'yumram_malwarebazaar.hsb'),[string[]]@($hashes | ForEach-Object { '{0}:*:YUMRAM.MalwareBazaar.{1}:73' -f $_.ToLowerInvariant(),$_.Substring(0,12).ToLowerInvariant() }))
-        $hashCount=$hashes.Count; $ok+='yumram_malwarebazaar.hsb'; $clamFiles+='yumram_malwarebazaar.hsb'
+        $hashCount=$hashes.Count; $ok+='yumram_malwarebazaar.hsb'
         Note ('  {0} malware hashes added.' -f $hashCount)
     }catch{ Note ('  MalwareBazaar skipped: {0}' -f $_.Exception.Message) }
 }
 New-Item -ItemType Directory $OutDir -Force | Out-Null
 $stamp=(Get-Date).ToUniversalTime().ToString('yyyyMMdd')
-$manifest=[ordered]@{Version=$stamp;Built=(Get-Date).ToUniversalTime().ToString('o');RuleFiles=@($ok | Where-Object { $_ -like '*.yar' }).Count;Rules=$ruleTotal;RulesSwitchedOff=$fp.Count;Hashes=($hashCount+$iocHashes.Count);Files=@($ok)+@('yumram_disabled.txt');ClamAvFiles=@($clamFiles);Sources=@($sources | ForEach-Object { [ordered]@{Name=$_.Name;Licence=$_.Licence} });CleanFilesScanned=$clean.Count}
+$manifest=[ordered]@{Version=$stamp;Built=(Get-Date).ToUniversalTime().ToString('o');RuleFiles=@($ok | Where-Object { $_ -like '*.yar' }).Count;Rules=$ruleTotal;RulesSwitchedOff=$fp.Count;Hashes=($hashCount+$iocHashes.Count);Files=@($ok)+@('yumram_disabled.txt');Sources=@($sources | ForEach-Object { [ordered]@{Name=$_.Name;Licence=$_.Licence} });CleanFilesScanned=$clean.Count}
 [IO.File]::WriteAllText((Join-Path $rules 'yumram-threat-db.json'),($manifest | ConvertTo-Json -Depth 4),(New-Object Text.UTF8Encoding $false))
 $zip=Join-Path $OutDir 'yumram-threat-db.zip'; if(Test-Path -LiteralPath $zip){ Remove-Item -LiteralPath $zip -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory($rules,$zip)
