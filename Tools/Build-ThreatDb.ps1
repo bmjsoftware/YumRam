@@ -82,7 +82,7 @@ $all.UseHeuristics=$false; $all.RegexBudgetMs=2000   # rules only; a generous re
 $swc=[Diagnostics.Stopwatch]::StartNew()
 foreach($h in @($all.ScanFilesParallel([string[]]$clean))){ if(-not $fp.ContainsKey($h.Threat)){ $fp[$h.Threat]=$h.Path } }
 Note ('Clean scan: {0:N0} files in {1:N0} s on {2} processors; {3} regex strings without a literal anchor, regex budget reached on {4} files.' -f $clean.Count,$swc.Elapsed.TotalSeconds,[Environment]::ProcessorCount,$all.RegexAlwaysCount,$all.RegexBudgetHits)
-$fp.Remove('YUMRAM_Test_EICAR')
+$fp.Remove('EICAR_Test_File')
 [IO.File]::WriteAllLines((Join-Path $rules 'yumram_disabled.txt'),[string[]]@($fp.Keys | Sort-Object))
 foreach($r in ($fp.Keys | Sort-Object)){ Note ('  switched off {0}: flagged clean {1}' -f $r,$fp[$r]) }
 Note ('Clean-corpus check: {0} clean Windows files scanned, {1} rule(s) switched off for false alarms.' -f $clean.Count,$fp.Count)

@@ -57,6 +57,9 @@ function Invoke-YumOwnScan {
     $exclude=@()
     try{ $exclude+=(Get-YumClamAvPaths).Quarantine }catch{}
     try{ $exclude+=(Join-Path $script:Yum.ConfigDirectory 'scan-quarantine') }catch{}
+    # 5.27.9: Microsoft Store apps live in WindowsApps, which only Windows can write to (signed packages only); their scripts
+    # set off the "suspicious script" check (slideshowNative.js). Nothing else can put a file there.
+    try{ if($env:ProgramFiles){ $exclude+=(Join-Path $env:ProgramFiles 'WindowsApps') } }catch{}
     $budget0=$e.RegexBudgetHits   # the engine is reused: count this scan only
     $e.ScanTree([string[]]$Targets,$Shared,[string[]]$exclude)
     $partly=[int]($e.RegexBudgetHits-$budget0)

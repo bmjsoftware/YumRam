@@ -2,7 +2,7 @@
 // Each rule must be specific enough to never match a normal program: the daily build drops any rule that flags a clean
 // Windows file. Add rules for threats YUMRAM users actually meet (cracked-game droppers, hidden miners, fake installers).
 
-rule YUMRAM_CoinMiner_XMRig_Config
+rule Miner_XMRig_HiddenConfig
 {
     meta:
         description = "Hidden XMRig crypto-miner (common in cracked games): miner pool settings built into the file"

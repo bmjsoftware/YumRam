@@ -16,7 +16,7 @@ Assert-That ($b -match "\(crime\|mal\)_" -and $b -match 'generic') 'Only malware
 $wf=[IO.File]::ReadAllText((Join-Path $repoRoot '.github\workflows\threat-db.yml'))
 Assert-That ($wf -match "cron:" -and $wf -match '--prerelease' -and $wf -match '--latest=false' -and $wf -match 'digest') 'Built daily, published as a pre-release that is never "latest", ClamAV download checked.'
 $own=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Rules\yumram-own.yar'))   # 5.27.6: moved from Tools\ThreatDb
-Assert-That ($own -match 'rule YUMRAM_CoinMiner_XMRig_Config' -and $own -match 'and \$a and \$b and \$c and \$d') 'YUMRAM''s own rule needs all its strings together.'
+Assert-That ($own -match 'rule Miner_XMRig_HiddenConfig' -and $own -match 'and \$a and \$b and \$c and \$d') 'YUMRAM''s own rule needs all its strings together.'
 # --- install side: only SHA-256-checked downloads, only YUMRAM rule files
 $c=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\ClamAv.ps1'))
 Assert-That ($c -match 'function Update-YumThreatDb' -and $c -match "does not match its published SHA-256" -and $c -match '\^\(yumram_\[A-Za-z0-9_-\]\+\\\.\(yar\|hsb\)') 'The threat database installs only after the SHA-256 check and only YUMRAM rule files.'

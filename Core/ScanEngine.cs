@@ -1148,12 +1148,12 @@ namespace YumScan
             bool isPe = len > 64 && buf[0] == 'M' && buf[1] == 'Z';
             // Name tricks (T1036): right-to-left override characters, or a document name hiding a program.
             if (file.IndexOf('\u202E') >= 0 || file.IndexOf('\u202D') >= 0 || file.IndexOf('\u202B') >= 0)
-                return Hit(name, "YUMRAM.Heur.NameTrick.RightToLeft", 10, "file name uses a hidden right-to-left character to fake its extension");
+                return Hit(name, "Heuristic.NameTrick.RightToLeft", 10, "file name uses a hidden right-to-left character to fake its extension");
             if (DoubleExt.IsMatch(file) || PadExt.IsMatch(file))
             {
                 string ext = Path.GetExtension(file).ToLowerInvariant();
                 bool real = isPe || Array.IndexOf(ScriptExt, ext) >= 0 || ext == ".jar" || ext == ".msi";
-                if (real) return Hit(name, "YUMRAM.Heur.NameTrick.DoubleExtension", 8, "a program named like a document or picture (" + file + ")");
+                if (real) return Hit(name, "Heuristic.NameTrick.DoubleExtension", 8, "a program named like a document or picture (" + file + ")");
             }
             if (isPe) return CheckPe(name, buf, len);
             string e2 = Path.GetExtension(file).ToLowerInvariant();
@@ -1199,7 +1199,7 @@ namespace YumScan
             }
             if (p.NumberOfSignatures > 0) { score -= 4; why.Add("carries a digital signature (-4)"); }
             if (score < Threshold) return null;
-            return Hit(name, p.IsDotNet ? "YUMRAM.Heur.Suspicious.DotNet" : "YUMRAM.Heur.Suspicious.Program", score, string.Join("; ", why));
+            return Hit(name, p.IsDotNet ? "Heuristic.Suspicious.DotNet" : "Heuristic.Suspicious.Program", score, string.Join("; ", why));
         }
 
         static ScanHit CheckScript(string name, string ext, byte[] buf, int len)
@@ -1259,7 +1259,7 @@ namespace YumScan
             if (ext == ".lnk" && ps && score > 0) { score += 2; why.Add("a shortcut that launches PowerShell"); }
             if (ext == ".hta" || ext == ".sct") { if (download) { score += 1; why.Add("an HTML application that downloads"); } }
             if (score < Threshold) return null;
-            return Hit(name, "YUMRAM.Heur.Suspicious.Script", score, string.Join("; ", why));
+            return Hit(name, "Heuristic.Suspicious.Script", score, string.Join("; ", why));
         }
 
         static int Count(string s, string x) { int n = 0, i = 0; while ((i = s.IndexOf(x, i, StringComparison.Ordinal)) >= 0) { n++; i += x.Length; if (n > 1000) break; } return n; }
@@ -1315,7 +1315,7 @@ namespace YumScan
         public Engine()
         {
             // Built in: the EICAR anti-virus test file, so every install can prove the engine works.
-            LoadRulesText("rule YUMRAM_Test_EICAR { meta: description = \"EICAR anti-virus test file (harmless)\" strings: $a = \"X5O!P%@AP[4\\\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*\" condition: $a at 0 and filesize < 256 }", "builtin");
+            LoadRulesText("rule EICAR_Test_File { meta: description = \"EICAR anti-virus test file (harmless)\" strings: $a = \"X5O!P%@AP[4\\\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*\" condition: $a at 0 and filesize < 256 }", "builtin");
         }
 
         public void LoadRulesFile(string path) { LoadRulesText(File.ReadAllText(path), path); }
@@ -1387,6 +1387,17 @@ namespace YumScan
         }
 
         // ------------------------------------------------ scanning
+        // True for plain text that defines YARA rules: "rule Name {" followed by a "condition:" section, with no NUL bytes
+        // in the first 64 KB (so a program or a document is never treated as one).
+        public static bool LooksLikeRuleSource(byte[] buf, int len)
+        {
+            int n = Math.Min(len, 65536); if (n < 20) return false;
+            for (int i = 0; i < n; i++) if (buf[i] == 0) return false;
+            string t = Encoding.UTF8.GetString(buf, 0, n);
+            return System.Text.RegularExpressions.Regex.IsMatch(t, @"(?m)^\s*(private\s+|global\s+)*rule\s+[A-Za-z_][A-Za-z0-9_]*\s*(:[^{\r\n]*)?\{?\s*$") &&
+                   System.Text.RegularExpressions.Regex.IsMatch(t, @"(?m)^\s*condition\s*:");
+        }
+
         public List<ScanHit> ScanFile(string path)
         {
             var hits = new List<ScanHit>();
@@ -1416,6 +1427,9 @@ namespace YumScan
             string hn = null;
             hn = HashLookup(h256); if (hn == null) hn = HashLookup(h1); if (hn == null) hn = HashLookup(h5);
             if (hn != null) { var hh = new ScanHit(); hh.Path = path; hh.Threat = hn; hh.Layer = "hash"; hh.Detail = "SHA-256 " + h256; hits.Add(hh); return hits; }
+            // 5.27.9: a threat-rule file (YUMRAM's own rules, a copy of them, or any YARA rule set) is a list of the words
+            // malware contains, not malware - checking it against the rules flagged YUMRAM's own rules as a crypto-miner.
+            if (LooksLikeRuleSource(buf, len)) return hits;
             ScanBuffer(path, buf, len, fi.Length, hits);
             if (hits.Count == 0 && len > 4 && buf[0] == 'P' && buf[1] == 'K' && buf[2] == 3 && buf[3] == 4 && fi.Length <= MaxReadBytes) ScanZip(path, buf, len, hits);
             return hits;
