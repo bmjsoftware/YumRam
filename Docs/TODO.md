@@ -57,6 +57,9 @@ Committed locally, waiting for the weekly push:
 - [ ] **Web protection**: block known malicious sites with the threat database's URL lists (Malwarebytes Browser Guard,
       Avast Web Shield).
 
+- [ ] **Existing free VPN setups: switch their DNS to 1.1.1.2** (malware blocking). The tunnel file is in ProgramData (administrator only), so it needs the elevated tunnel helper; today only new setups and repairs get it.
+- [ ] **Antivirus, professional grade (user 2026-12-06)**: research and add, free and key-free - archive formats beyond zip (7z/rar), scanning a running program's memory, a behaviour blocker for ransomware (mass file renames), AMSI script scanning, boot-time scan of startup files, cloud hash reputation without a key.
+
 ### Ongoing
 
 - [ ] Keep the threat database growing (more open, key-free feeds; check each licence).

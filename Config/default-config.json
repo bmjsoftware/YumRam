@@ -2,7 +2,7 @@
   "DonateUrl": "https://donatr.ee/bmjsoftware/",
   "DonateGoalText": "Help us reach Goal 1: our own domain ($20)",
   "SupportNotes": true,
-  "Version": "5.27.8",
+  "Version": "5.27.9",
   "TelemetryIntervalSeconds": 0.5,
   "UIRefreshIntervalSeconds": 0.25,
   "GPUIntervalSeconds": 5.0,
@@ -399,7 +399,7 @@
     "GitHub Repository Corroboration",
     "Reddit Community Context"
   ],
-  "ResearchEngineVersion": "5.27.8",
+  "ResearchEngineVersion": "5.27.9",
   "CleanupStepDelayMs": 200,
   "CleanupMaxPassMilliseconds": 750,
   "CleanupMaxTrimMBPerPass": 384,

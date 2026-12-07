@@ -1,6 +1,26 @@
 # Changelog
 
-# YUMRAM 5.27.8 — Our own antivirus only, a much simpler VPN page, cards on Security and Health, speed test, file shredder
+# YUMRAM 5.27.9 — Our own antivirus only, no false alarms on YUMRAM itself, a much simpler VPN page, cards on Security and Health, speed test, file shredder
+
+5.27.8 was built but never published (one test failed on GitHub's machine), so 5.27.9 brings everything below.
+
+- **No more false "CoinMiner" alarm** (user: "wtf is coinminer ... it should never flag its own program"): the scanner
+  checked YUMRAM's own rule file - a list of the words crypto-miners contain - and reported copies of it as a miner. A
+  threat-rule file is now recognised and never reported, and YUMRAM's own tests build their pretend miner at run time.
+  Finds are named after the malware (*Miner_XMRig_HiddenConfig*, *Heuristic.Suspicious.Script*), not "YUMRAM_...".
+- **No false alarm on Microsoft Store apps**: the WindowsApps folder (signed packages only Windows can write to) is
+  skipped - its scripts set off the "suspicious script" check.
+- **ClamAV is gone for good** (user: "remove clam av we dont need it anymore"): the old ClamAV copy an earlier YUMRAM
+  installed (about 300 MB) is removed by itself a minute after start - no button to find; your quarantine is kept. No
+  message mentions ClamAV scanning any more.
+- **VPN: the 10 free countries are gone** (user: "thers all slow incompared to cloudflare"): no country menu, no Proton
+  sign-up. The free VPN (Cloudflare, nearest location) is the one to use; a VPN file of your own still works.
+- **The free VPN blocks known malware sites**: it now looks sites up with Cloudflare's malware-blocking DNS
+  (1.1.1.2 - same speed and privacy as 1.1.1.1, no content filter). For new free VPN setups and after a repair.
+- **Taskbar icon follows the theme again**: each copy of YUMRAM recolours only its own shortcuts. A second copy on
+  another theme (or a test run) used to put the installed copy's shortcuts - and with them its taskbar icon - back to
+  its own colour.
+
 
 - **Health check Simple view = cards**: each line is a card with its own button (Open Disk cleanup, Open Updates...),
   like the Security page. Detailed view keeps the list with the "What is it?" panel.
