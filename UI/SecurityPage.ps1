@@ -366,7 +366,7 @@ function Start-YumSecurityLoad {
 function ConvertTo-YumThreatRow {
     param($F)
     $st=switch([string]$F.Severity){'High'{'Bad'};'Medium'{'Warning'};default{'Info'}}
-    New-YumSecurityRow 'Threat check' ('{0}: {1}' -f $F.Where,$F.What) $st ('Looks suspicious: {0}.' -f $F.Why) $(if($F.Where -like 'Starts with Windows*' -or $F.Where -eq 'Startup folder'){'Turn it off in Startup apps (reversible), then scan the file with ClamAV (Scan a folder) or a second-opinion scanner. If you know the program, it is fine.'}elseif($F.Where -eq 'hosts file'){'Open the hosts file and remove the line if you did not add it (needs administrator).'}else{'If you do not recognise it, scan it with ClamAV or a second-opinion scanner (links below) before removing anything.'}) $(if($F.Path){'openloc'}else{'links'}) $(if($F.Path){'Show the file'}else{'Second-opinion scanners'}) $F
+    New-YumSecurityRow 'Threat check' ('{0}: {1}' -f $F.Where,$F.What) $st ('Looks suspicious: {0}.' -f $F.Why) $(if($F.Where -like 'Starts with Windows*' -or $F.Where -eq 'Startup folder'){'Turn it off in Startup apps (reversible), then scan the file with YUMRAM (Scan a folder) or a second-opinion scanner. If you know the program, it is fine.'}elseif($F.Where -eq 'hosts file'){'Open the hosts file and remove the line if you did not add it (needs administrator).'}else{'If you do not recognise it, scan it with YUMRAM (Scan a folder) or a second-opinion scanner (links below) before removing anything.'}) $(if($F.Path){'openloc'}else{'links'}) $(if($F.Path){'Show the file'}else{'Second-opinion scanners'}) $F
 }
 
 function Update-YumSecurityExplanation {
@@ -1103,15 +1103,15 @@ function Show-YumSecurity {
             $dlg=New-Object System.Windows.Forms.FolderBrowserDialog; $dlg.Description='Pick a folder or drive for YUMRAM to scan'; $dlg.ShowNewFolderButton=$false
             if($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath){ Start-YumClamScanRun -State $s.Tag -Kind Folder -Folder $dlg.SelectedPath } }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
         $ui.ClamWatch.IsChecked=($script:Yum.Config['ClamWatchDownloads'] -eq $true); $ui.ClamAuto.IsChecked=($script:Yum.Config['ClamAutoUpdate'] -ne $false)
-        $ui.ClamWatch.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamWatchDownloads']=[bool]$s.IsChecked; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($s.IsChecked){'New downloads will be checked by ClamAV'}else{'New downloads are no longer checked'}) }catch{} }catch{} })
+        $ui.ClamWatch.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamWatchDownloads']=[bool]$s.IsChecked; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($s.IsChecked){'New downloads will be checked by YUMRAM'}else{'New downloads are no longer checked'}) }catch{} }catch{} })
         $ui.ClamAuto.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamAutoUpdate']=[bool]$s.IsChecked; [void](Save-YumConfig) }catch{} })
         # 5.25.1: USB drives and a weekly quick scan (both opt-in).
         $ui.ClamMenu.IsChecked=(Test-YumScanMenu); $ui.ClamMenu.Tag=$state
         $ui.ClamMenu.Add_Click({param($s,$e) try{ Set-YumScanMenu -On ([bool]$s.IsChecked); try{ Show-YumToast -Text $(if($s.IsChecked){'Right-click a file, folder or drive > Show more options > Scan with YUMRAM'}else{'Scan with YUMRAM removed from the right-click menu'}) }catch{} }catch{ $s.IsChecked=(Test-YumScanMenu); $s.Tag.Ui.Details.Text=$_.Exception.Message } })   # 5.27.2
         # Scanner switches (5.27.8: YUMRAM's own engine is the only scanner).
         $ui.ClamUsb.IsChecked=($script:Yum.Config['ClamScanUsb'] -eq $true); $ui.ClamWeekly.IsChecked=($script:Yum.Config['ClamWeeklyScan'] -eq $true)
-        $ui.ClamUsb.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamScanUsb']=[bool]$s.IsChecked; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($s.IsChecked){'USB drives you plug in will be checked by ClamAV'}else{'USB drives are no longer checked'}) }catch{} }catch{} })
-        $ui.ClamWeekly.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamWeeklyScan']=[bool]$s.IsChecked; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($s.IsChecked){'ClamAV will run a quick scan once a week'}else{'Weekly quick scan turned off'}) }catch{} }catch{} })
+        $ui.ClamUsb.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamScanUsb']=[bool]$s.IsChecked; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($s.IsChecked){'USB drives you plug in will be checked by YUMRAM'}else{'USB drives are no longer checked'}) }catch{} }catch{} })
+        $ui.ClamWeekly.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamWeeklyScan']=[bool]$s.IsChecked; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($s.IsChecked){'YUMRAM will run a quick scan once a week'}else{'Weekly quick scan turned off'}) }catch{} }catch{} })
         $ui.ClamStop.Add_Click({param($s,$e) try{ $sh=$s.Tag['ClamShared']; if($sh){ $sh.Cancel=$true }; $s.Tag.Ui.ClamStatus.Text='Stopping…' }catch{} })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Start-YumSecurityLoad -State $state

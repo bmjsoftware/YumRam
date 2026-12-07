@@ -89,7 +89,7 @@ function Get-YumHealthReport {
     }
     & $add 'Threat check' {
         $f=@(Get-YumThreatFindings | Where-Object { $_.Severity -in 'High','Medium' })
-        if($f.Count){ New-YumHealthItem 'Security' ('{0} suspicious startup item{1}' -f $f.Count,$(if($f.Count -eq 1){''}else{'s'})) $(if(@($f | Where-Object { $_.Severity -eq 'High' }).Count){'Bad'}else{'Warning'}) (($f | Select-Object -First 3 | ForEach-Object { $_.What }) -join ', ') 'Something starts from a place malware likes. Look at it on the Security page and scan it with ClamAV.' 'Security' -Count $f.Count }
+        if($f.Count){ New-YumHealthItem 'Security' ('{0} suspicious startup item{1}' -f $f.Count,$(if($f.Count -eq 1){''}else{'s'})) $(if(@($f | Where-Object { $_.Severity -eq 'High' }).Count){'Bad'}else{'Warning'}) (($f | Select-Object -First 3 | ForEach-Object { $_.What }) -join ', ') 'Something starts from a place malware likes. Look at it on the Security page and scan it with YUMRAM.' 'Security' -Count $f.Count }
         else{ New-YumHealthItem 'Security' 'Nothing suspicious starts with Windows' 'Good' 'Startup entries, tasks, services, the hosts file and browser policies look normal.' '' 'Security' }
     }
     # 5.27.8 (user: "it should just be our antivirus"): YUMRAM's own scanner and its threat database, no ClamAV.

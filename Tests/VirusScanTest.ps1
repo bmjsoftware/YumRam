@@ -93,6 +93,16 @@ try{
     $sx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Security.xaml'))
     foreach($n in 'ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ClamBar','SumClam','Act2'){ Assert-That ($sx -match ('x:Name="{0}"' -f $n)) "Security page has $n" }
     Assert-That ($sx -notmatch 'ClamInstall|ClamYumDb|ClamOwnEngine') 'No ClamAV install or engine switch on the Security page (5.27.8).'
+    # 5.27.9 (user: "remove clam av from program completely"): nothing tells you ClamAV checks or scans anything, and the old
+    # copy an earlier YUMRAM installed is removed by itself a minute after start (the quarantine is kept).
+    $said=@(foreach($f in 'UI\SecurityPage.ps1','Core\HealthCheck.ps1','Core\Security.ps1'){ [regex]::Matches([IO.File]::ReadAllText((Join-Path $repoRoot $f)),"(?i)(checked by|scan (it |the file )?with|run a|will run a)[^']{0,30}ClamAV|ClamAV will") | ForEach-Object { $f+': '+$_.Value } })
+    Assert-That ($said.Count -eq 0) ('No message says ClamAV scans: ' + ($said -join '; '))
+    New-Item -ItemType Directory (Join-Path $p.Base 'engine') -Force | Out-Null; [IO.File]::WriteAllText((Join-Path $p.Base 'engine\clamscan.exe'),'old')
+    [IO.File]::WriteAllText((Join-Path $p.Quarantine 'kept.bin'),'q')
+    $script:Yum['OldClamAvDone']=$false; $script:Yum['OldClamAvStart']=$null
+    Invoke-YumOldClamAvCleanup; Assert-That ([IO.Directory]::Exists((Join-Path $p.Base 'engine'))) 'Not removed in the first minute.'
+    $script:Yum['OldClamAvStart']=(Get-Date).AddMinutes(-2); Invoke-YumOldClamAvCleanup
+    Assert-That (-not [IO.Directory]::Exists((Join-Path $p.Base 'engine')) -and [IO.File]::Exists((Join-Path $p.Quarantine 'kept.bin'))) 'The old ClamAV is removed by itself; the quarantine is kept.'
 }finally{
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -375,7 +375,7 @@ function ConvertTo-YumExtensionRows {
         $names=(($all | Select-Object -First 8 | ForEach-Object Name) -join ', ')+$(if($all.Count -gt 8){', …'}else{''})
         $rows+=New-YumSecurityRow 'Browser' ('{0} extensions' -f $g.Name) $(if($side.Count){'Warning'}else{'Good'}) ('{0} installed: {1}' -f $all.Count,$names) $(if($side.Count){'Most extensions come from the browser''s own store. The ones listed separately did not - check them.'}else{'All come from the official store. Remove any you no longer use - every extension can read the pages you visit.'})
         foreach($x in $side){
-            $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $g.Name,$x.Name) 'Warning' ('Not from the official store  •  version {0}  •  profile {1}' -f $x.Version,$x.Profile) ('Sideloaded extensions are a common way adware and data-stealers get in. If you did not add it yourself (for example as a developer), remove it in the browser''s extensions page, then run a ClamAV scan.') 'openloc' 'Show its folder' ([pscustomobject]@{Path=(Join-Path $x.Path 'manifest.json')}) 'Not from store'
+            $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $g.Name,$x.Name) 'Warning' ('Not from the official store  •  version {0}  •  profile {1}' -f $x.Version,$x.Profile) ('Sideloaded extensions are a common way adware and data-stealers get in. If you did not add it yourself (for example as a developer), remove it in the browser''s extensions page, then run a YUMRAM scan.') 'openloc' 'Show its folder' ([pscustomobject]@{Path=(Join-Path $x.Path 'manifest.json')}) 'Not from store'
         }
     }
     return $rows
