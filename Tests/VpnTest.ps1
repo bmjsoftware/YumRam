@@ -65,8 +65,7 @@ try{
     # 5.27.8: simple VPN view - Location picker: the free VPN first as "Fastest", then countries; setup row when not added.
     $warpName=Get-YumWireGuardTunnelName -FileName ($script:YumWarpTunnelFile+'.conf')
     $wgRows=@((New-YumSecurityRow -Area Network -Name 'VPN tunnel: Japan - Proton VPN free' -State Info -Text 'x' -Action 'wgconnect' -Data ([pscustomobject]@{Name='JP-FREE-3'})),
-              (New-YumSecurityRow -Area Network -Name 'VPN tunnel: Free VPN - nearest location (Cloudflare)' -State Good -Text 'x' -Action 'wgdisconnect' -Data ([pscustomobject]@{Name=$warpName})),
-              (New-YumSecurityRow -Area Network -Name 'Countries (1 of 10 added)' -State Info -Text 'x' -Action 'wgcountry'))
+              (New-YumSecurityRow -Area Network -Name 'VPN tunnel: Free VPN - nearest location (Cloudflare)' -State Good -Text 'x' -Action 'wgdisconnect' -Data ([pscustomobject]@{Name=$warpName})))
     $vp=@(Get-YumVpnPlaces -WgRows $wgRows)
     Assert-That ($vp.Count -eq 2 -and $vp[0].Warp -and $vp[0].On -and $vp[0].Label -like 'Fastest*' -and $vp[1].Label -eq 'Japan - Proton VPN free' -and -not $vp[1].On) ('Places: {0}' -f (($vp | ForEach-Object Label) -join ' | '))
     $vp=@(Get-YumVpnPlaces -WgRows @((New-YumSecurityRow -Area Network -Name 'Free VPN (built into YUMRAM)' -State Warning -Text 'x' -Action 'warpon')))

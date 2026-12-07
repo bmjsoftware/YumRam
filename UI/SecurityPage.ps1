@@ -53,7 +53,7 @@ function Get-YumVpnRowGroup {
     param($Row)
     $a=[string]$Row.Action; $n=[string]$Row.Name
     if($a -eq 'wgauto'){ return 'Settings' }
-    if($n -like 'VPN tunnel:*' -or $a -in 'warpon','wgcountry','wgadd','wginstall','vpnapp' -or $n -eq 'VPN'){ return 'Your VPN' }
+    if($n -like 'VPN tunnel:*' -or $a -in 'warpon','wgadd','wginstall','vpnapp' -or $n -eq 'VPN'){ return 'Your VPN' }
     return 'Network'
 }
 
@@ -88,7 +88,6 @@ function Update-YumVpnHero {
         if($first.Count){ $ui.HeroAct.Content=('Connect {0}' -f ([string]$first[0].Name -replace '^VPN tunnel: ','' -replace ' - .*$','')); $ui.HeroAct.Tag=$first[0]; $ui.HeroAct.Visibility='Visible' }
         elseif($warp.Count){ $ui.HeroAct.Content='Turn on the free VPN'; $ui.HeroAct.Tag=$warp[0]; $ui.HeroAct.Visibility='Visible' }
     }
-    $ui.HeroCountry.Visibility=$(if(@($wg | Where-Object { [string]$_.Action -eq 'wgcountry' }).Count){'Visible'}else{'Collapsed'})
 }
 
 function Get-YumVpnPlaces {
@@ -141,7 +140,6 @@ function Update-YumVpnSimple {
         $State['PlaceBusy']=$true; try{ $ui.Place.SelectedItem=[string]$on[0].Label } finally { $State['PlaceBusy']=$false }
     }
     $ui.Place.IsEnabled=($places.Count -gt 1)
-    $ui.MoreCountries.Visibility=$(if(@($wg | Where-Object { [string]$_.Action -eq 'wgcountry' }).Count){'Visible'}else{'Collapsed'})
     $place=@($State['Net'] | Where-Object { $null -ne $_ -and [string]$_.Name -eq 'This network' } | Select-Object -First 1)
     $open=($place.Count -and $place[0].State -eq 'Warning')
     $ui.BigPower.IsEnabled=(-not $loading -and $places.Count -gt 0 -and -not $State['WgConnectingNow'])
@@ -383,7 +381,7 @@ function Update-YumSecurityExplanation {
     $ui.Act.Content=[string]$r.ActionText
     $ui.Act.Tag=$State
     # Second button: delete for good (quarantine and ClamAV finds).
-    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'wgadd'{'Get a free config (Proton VPN) ›'}; 'wgcountry'{'Add a VPN file I already have'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Show the file'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
+    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Show the file'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
     $ui.Act2.Visibility=$(if($second){'Visible'}else{'Collapsed'}); $ui.Act2.Content=$second; $ui.Act2.Tag=$State
     $show=($r.Action -eq 'links') -or ($r.Name -in 'Antivirus','VPN') -or ($r.Area -eq 'Threat check')
     $ui.Links.ItemsSource=$(if($show){ @($script:YumSecurityLinks.GetEnumerator() | ForEach-Object { [pscustomobject]@{Name=('Open {0} website ›' -f $_.Key);Url=$_.Value} }) }else{ $null })
@@ -393,7 +391,7 @@ function Invoke-YumSecurityAction {
     param([hashtable]$State,[switch]$Second,[string]$Action)
     $ui=$State.Ui; $r=$ui.Items.SelectedItem; if($null -eq $r -and -not $Action){return}
     $a=$(if($Action){$Action}else{[string]$r.Action})
-    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'wgadd'{'wgget'}; 'wgcountry'{'wgadd'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'wginstall'{'open:https://www.wireguard.com/install/'};'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'openloc'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
+    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'wginstall'{'open:https://www.wireguard.com/install/'};'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'openloc'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
     try{
         if($a -like 'open:*'){ Start-Process $a.Substring(5); return }
         switch($a){
@@ -500,7 +498,6 @@ function Invoke-YumSecurityAction {
                 $script:Yum['VpnConfigWatch']=@{Since=(Get-Date).AddSeconds(-5);Until=(Get-Date).AddMinutes(20);State=$State}
                 $ui.Details.Text='Proton VPN opened in your browser. Sign in (free account), then under WireGuard configuration: pick Windows, a free server, Create, Download. YUMRAM adds it the moment it lands in Downloads - you only do this once.'
             }
-            'wgcountry' { Show-YumVpnCountryMenu -State $State }
             { $_ -in 'wgconnect','wgdisconnect' } {
                 $t=$r.Data; $c=($a -eq 'wgconnect')
                 # 5.27.6: connecting (or disconnecting) changes this PC's IP - an online game that is running drops.
@@ -521,7 +518,7 @@ function Invoke-YumSecurityAction {
                         [pscustomobject]@{Ok=[bool]$ok;Off=[bool]$off} } -Done { param($st,$res) $tt=$st.WgConnecting; $st['WgConnectingNow']=$false
                         $rr=$res | Select-Object -Last 1; $okNow=($rr -and [bool]$rr.Ok)
                         $m=if($okNow){ 'VPN connected: {0}. Press Check my connection to see what websites see now.' -f $tt.Label }
-                           elseif($rr -and $rr.Off){ 'The VPN server {0} did not answer, so YUMRAM switched it off to give your internet back. Try Fastest (the free VPN), or another country.' -f $tt.Label }
+                           elseif($rr -and $rr.Off){ 'The VPN server {0} did not answer, so YUMRAM switched it off to give your internet back. Use Fastest (the free VPN) instead.' -f $tt.Label }
                            else{ 'The VPN server {0} is not answering, so (with the kill switch) there is no internet. Disconnect, or add a config for another server.' -f $tt.Label }
                         $st.Ui.Details.Text=$m; try{ Show-YumToast -Text $m -Kind $(if($m -match 'not answering|did not answer'){'Warn'}else{'Ok'}) -Seconds 8 }catch{}; try{ Write-YumLog ('VPN: {0}' -f $m) }catch{}; Update-YumWireGuardRows -State $st }
                 } else { $msg='VPN disconnected' }
@@ -792,37 +789,6 @@ function Select-YumVpnConfigFile {
     Add-YumVpnConfigFile -State $State -Path $dlg.FileName
 }
 
-function Show-YumVpnCountryMenu {
-    # "Choose a country": the 10 free countries in one small menu; added ones are ticked and connect from their row.
-    param([hashtable]$State)
-    $cs=Get-YumVpnCountryStatus
-    $script:Yum['VpnCountryMenuState']=$State   # menu clicks read it (no closures: they would not see YUMRAM's functions)
-    $cm=New-Object System.Windows.Controls.ContextMenu
-    $head=New-Object System.Windows.Controls.MenuItem; $head.Header='Free countries (Proton VPN free plan)'; $head.IsEnabled=$false; [void]$cm.Items.Add($head)
-    foreach($c in $script:YumVpnFreeCountries){
-        $mi=New-Object System.Windows.Controls.MenuItem
-        $added=($cs.Added -contains $c)
-        $mi.Header=$(if($added){'{0}  -  added' -f (Get-YumVpnCountryName $c)}else{Get-YumVpnCountryName $c})
-        $mi.IsChecked=$added; $mi.IsEnabled=(-not $added); $mi.Tag=$c
-        $mi.Add_Click({ param($s,$e) $st=$script:Yum['VpnCountryMenuState']; try{ Start-YumVpnCountryAdd -State $st -Code ([string]$s.Tag) }catch{ try{ $st.Ui.Details.Text=$_.Exception.Message }catch{} } })
-        [void]$cm.Items.Add($mi)
-    }
-    [void]$cm.Items.Add((New-Object System.Windows.Controls.Separator))
-    $own=New-Object System.Windows.Controls.MenuItem; $own.Header='Another country (paid Proton, Mullvad or my own server file)...'
-    $own.Add_Click({ param($s,$e) $st=$script:Yum['VpnCountryMenuState']; try{ $st.Ui.Details.Text='Pick the WireGuard file (.conf) from your VPN provider - YUMRAM names it after its country when the file name says it.'; Select-YumVpnConfigFile -State $st }catch{} })
-    [void]$cm.Items.Add($own)
-    $cm.Placement=[System.Windows.Controls.Primitives.PlacementMode]::MousePoint
-    $cm.IsOpen=$true
-}
-
-function Start-YumVpnCountryAdd {
-    # Opens Proton's free config page and watches Downloads (20 min) for the file; the add names it after the country.
-    param([hashtable]$State,[Parameter(Mandatory=$true)][string]$Code)
-    $name=Get-YumVpnCountryName $Code; if(-not $name){ throw "Unknown country $Code." }
-    Start-Process 'https://account.protonvpn.com/downloads'
-    $script:Yum['VpnConfigWatch']=@{Since=(Get-Date).AddSeconds(-5);Until=(Get-Date).AddMinutes(20);State=$State;Country=$Code}
-    $State.Ui.Details.Text=('{0}: Proton VPN opened in your browser. 1) Sign in (a free account, once). 2) Under WireGuard configuration choose Windows, then a {0} server from the free list ({1}-FREE-...). 3) Create, then Download. YUMRAM adds it the moment it lands in Downloads and names it "{0}".' -f $name,$Code)
-}
 function Invoke-YumVpnConfigWatch {
     # After "Get a free config": the downloaded .conf is offered the moment it lands (window timer, every few seconds).
     $w=$script:Yum['VpnConfigWatch']; if($null -eq $w){ return }
@@ -1061,10 +1027,10 @@ function Show-YumVpn {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Vpn.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroCountry','HeroCheck','HeroSpeed','ViewMode','HeroCard','SimplePanel','DetailedPanel','BigPower','BigPowerText','BigState','BigSub','Place','MoreCountries','TileSeen','TileSeenBtn','TileSpeed','TileSpeedBtn','TileNet','AutoOpenWifi','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
+        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroCheck','HeroSpeed','ViewMode','HeroCard','SimplePanel','DetailedPanel','BigPower','BigPowerText','BigState','BigSub','Place','MoreCountries','TileSeen','TileSeenBtn','TileSpeed','TileSpeedBtn','TileNet','AutoOpenWifi','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
         $state=@{Mode='Vpn';Window=$window;Ui=$ui;Net=@();Wg=@();VpnApp=@();Dns=@();Speed=@(New-YumSpeedRow);SpeedBusy=$false;Conn=$null;DnsJob=$null;WgJob=$null;Jobs=0;Busy=$false;Message=''}
         $window.Tag=$state; $script:YumVpnPageState=$state
-        foreach($c in 'Items','Reload','Act','Act2','Close','HeroCountry','HeroCheck','HeroSpeed','ViewMode','BigPower','Place','MoreCountries','TileSeenBtn','TileSpeedBtn','AutoOpenWifi'){ $ui[$c].Tag=$state }; $ui.HeroAct.DataContext=$state   # HeroAct.Tag is the row it stands for
+        foreach($c in 'Items','Reload','Act','Act2','Close','HeroCheck','HeroSpeed','ViewMode','BigPower','Place','TileSeenBtn','TileSpeedBtn','AutoOpenWifi'){ $ui[$c].Tag=$state }; $ui.HeroAct.DataContext=$state   # HeroAct.Tag is the row it stands for
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumSecurityExplanation -State $s.Tag }catch{} })
         $ui.Act.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag }catch{} })
         $ui.Act2.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Second }catch{} })
@@ -1073,7 +1039,6 @@ function Show-YumVpn {
         $ui.Reload.Add_Click({param($s,$e) try{ Start-YumSecurityLoad -State $s.Tag }catch{} })
         # Banner buttons: the row they stand for is selected (so its details show), then its action runs.
         $ui.HeroAct.Add_Click({param($s,$e) try{ $st=$s.DataContext; $row=$s.Tag; if($null -ne $row){ foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$row.Name){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st } }catch{} })
-        $ui.HeroCountry.Add_Click({param($s,$e) try{ Show-YumVpnCountryMenu -State $s.Tag }catch{} })
         $ui.HeroCheck.Add_Click({param($s,$e) try{ $st=$s.Tag; foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq 'What websites see'){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st -Action 'vpncheck' }catch{} })
         # 5.27.8: simple view (one big button, Location, three cards).
         $ui.ViewMode.Add_Click({param($s,$e) try{ Switch-YumViewMode }catch{} })
@@ -1086,7 +1051,6 @@ function Show-YumVpn {
             if($on.Count -and $on[0].Label -ne $p.Label){ Invoke-YumVpnBigPower -State $st -Place $on[0]; Invoke-YumVpnBigPower -State $st -Place $p }
             else{ try{ Update-YumConfigValue -Name VpnPlace -Value ([string]$p.Label) }catch{} }
         }catch{} })
-        $ui.MoreCountries.Add_Click({param($s,$e) try{ Show-YumVpnCountryMenu -State $s.Tag }catch{} })
         $ui.TileSeenBtn.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Action 'vpncheck' }catch{} })
         $ui.TileSpeedBtn.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Action 'speedtest' }catch{} })
         $ui.AutoOpenWifi.Add_Click({param($s,$e) try{ if($s.Tag['AutoBusy']){ return }; Update-YumConfigValue -Name VpnAutoConnectOpenWifi -Value ([bool]$s.IsChecked); Show-YumToast -Text $(if($s.IsChecked){'The VPN connects by itself on open Wi-Fi.'}else{'YUMRAM only warns on open Wi-Fi.'}) }catch{} })

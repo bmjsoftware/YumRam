@@ -235,13 +235,10 @@ function Invoke-YumWireGuardAutoConnect {
 }
 
 #------------------------------------------------------------------ 5.27.7: countries
-# (user: "adding at least 10 countrys"). The free built-in VPN (Cloudflare WARP) always uses the nearest Cloudflare
-# location - WARP has no country choice. For a chosen country YUMRAM uses Proton VPN's free plan, which has servers in
-# 10 countries and gives free WireGuard configs: the user picks a country in YUMRAM, signs in to Proton once, downloads
-# that country's config and YUMRAM adds it by itself (Downloads watch). Paid Proton or Mullvad configs for any other
-# country are recognised the same way. The country comes from the config's file name (Proton "US-FREE-102",
-# "DE-45", Mullvad "mullvad-se-sto-wg-001"); YUMRAM never looks the server up online.
-$script:YumVpnFreeCountries=@('US','CA','MX','NL','CH','NO','RO','PL','JP','SG')
+# Tunnel names from the country in a config's file name (Proton "US-FREE-102", "DE-45", Mullvad "mullvad-se-sto-wg-001");
+# YUMRAM never looks the server up online. 5.27.7 offered 10 free Proton countries; 5.27.9 removed that offer (user: "thers
+# all slow incompared to cloudflare") - the free built-in VPN (Cloudflare WARP, nearest location) is the one to use, and a
+# config you add yourself is still named after its country.
 $script:YumVpnCountryNames=@{
     US='United States';CA='Canada';MX='Mexico';NL='Netherlands';CH='Switzerland';NO='Norway';RO='Romania';PL='Poland';JP='Japan';SG='Singapore'
     DE='Germany';GB='United Kingdom';UK='United Kingdom';FR='France';SE='Sweden';ES='Spain';IT='Italy';AU='Australia';NZ='New Zealand';IE='Ireland'
@@ -292,14 +289,6 @@ function Get-YumVpnTunnelDisplayLabel {
     return $l
 }
 
-function Get-YumVpnCountryStatus {
-    # Which free countries already have a tunnel (by the label's country name).
-    param($Tunnels=@(Get-YumWireGuardTunnels))
-    $have=@{}
-    foreach($t in @($Tunnels)){ $lb=Get-YumVpnTunnelDisplayLabel $t; foreach($c in $script:YumVpnFreeCountries){ if($lb.StartsWith((Get-YumVpnCountryName $c)+' - ')){ $have[$c]=$true } } }
-    return [pscustomobject]@{ Added=@($script:YumVpnFreeCountries | Where-Object { $have[$_] }); Missing=@($script:YumVpnFreeCountries | Where-Object { -not $have[$_] }) }
-}
-
 function New-YumWireGuardRows {
     # Security > Network lines for the VPN manager.
     $rows=@()
@@ -323,15 +312,6 @@ function New-YumWireGuardRows {
     # 5.27.6: the free built-in VPN - one click, no account, no file (Cloudflare WARP through YUMRAM's own engine).
     if($own -and -not @($tunnels | Where-Object { Test-YumWarpTunnel $_ }).Count){
         $rows+=New-YumSecurityRow -Area 'Network' -Name 'Free VPN (built into YUMRAM)' -State $(if($tunnels.Count){'Info'}else{'Warning'}) -Text 'One click: encrypts everything this PC sends, so the Wi-Fi owner and your internet provider cannot see what you do. Free, no account, no data limit.' -Advice ('Runs on Cloudflare WARP, a free service from Cloudflare, through YUMRAM''s own VPN engine with the kill switch and DNS leak blocking. YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent. Websites still see roughly your country; to appear in another country add a Proton VPN config below.'+"`n`n"+'Turning it on asks you to accept Cloudflare''s terms once, then Windows asks for administrator permission once. After that: one click to connect or disconnect.') -Action 'warpon' -ActionText 'Turn on free VPN' -StateText $(if($tunnels.Count){'Off'}else{'Not set up'})
-    }
-    # 5.27.7: countries - one row, one menu (Security page "Choose a country"). The free VPN above has no country choice.
-    if($own){
-        $cs=Get-YumVpnCountryStatus -Tunnels $tunnels
-        $all=(@($script:YumVpnFreeCountries | ForEach-Object { Get-YumVpnCountryName $_ }) -join ', ')
-        $txt=if($cs.Added.Count -eq $script:YumVpnFreeCountries.Count){ 'All 10 free countries are added - connect any of them above.' }
-             elseif($cs.Added.Count){ 'Added: {0}. Still free to add: {1}.' -f (@($cs.Added | ForEach-Object { Get-YumVpnCountryName $_ }) -join ', '),(@($cs.Missing | ForEach-Object { Get-YumVpnCountryName $_ }) -join ', ') }
-             else{ 'The free VPN uses the nearest location. To appear in another country, add one of 10 free countries: {0}.' -f $all }
-        $rows+=New-YumSecurityRow -Area 'Network' -Name ('Countries ({0} of {1} added)' -f $cs.Added.Count,$script:YumVpnFreeCountries.Count) -State 'Info' -Text $txt -Advice 'Countries come from Proton VPN''s free plan (no data limit, no ads; a free Proton account once). Pick a country, sign in, download that country''s WireGuard file - YUMRAM adds it by itself and names it after the country. Each country is then one click to connect. Paid Proton or Mullvad files for any other country work the same way.' -Action 'wgcountry' -ActionText 'Choose a country'
     }
     $rows+=New-YumSecurityRow -Area 'Network' -Name $(if($tunnels.Count){'Add another VPN tunnel'}else{'Your own VPN tunnel (WireGuard)'}) -State 'Info' -Text $(if($tunnels.Count){'Have a WireGuard file (.conf) from any VPN provider or your own server? Add it here.'}else{ if($own){'Add a WireGuard config file (.conf) and YUMRAM connects it with its own VPN engine - no VPN app needed.'}else{'WireGuard is installed. Add a config file (.conf) and YUMRAM connects it for you.'} }) -Advice $why -Action 'wgadd' -ActionText 'Add a WireGuard config…' -StateText $(if($tunnels.Count){'Info'}else{'Not set up'})
     # Settings last.
