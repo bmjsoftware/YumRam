@@ -1,8 +1,8 @@
 # Changelog
 
-# YUMRAM 5.28.1 — Our own antivirus only, no false alarms on YUMRAM itself, a much simpler VPN page, cards on Security and Health, speed test, file shredder
+# YUMRAM 5.28.2 — Our own antivirus only, no false alarms on YUMRAM itself, a much simpler VPN page, cards on Security and Health, speed test, file shredder
 
-5.27.8, 5.27.9 and 5.28.0 were built but never published (a test failed on GitHub's machine each time), so 5.28.1 brings everything below.
+5.27.8 to 5.28.1 were built but never published (a test failed on GitHub's machine each time), so 5.28.2 brings everything below.
 
 - **Ransomware guard** (user: "upgrade our antivirus to professional grade"): hidden decoy files sit in Documents,
   Desktop and Pictures, as the paid suites do. A program that changes, locks or renames them - or renames many of your

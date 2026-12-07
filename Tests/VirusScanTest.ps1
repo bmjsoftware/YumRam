@@ -7,7 +7,8 @@ $repoRoot=Split-Path -Parent $PSScriptRoot
 Initialize-YumConfig
 $script:Yum.Config.Logging=$false
 function Assert-That([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
-$tmp=Join-Path $env:TEMP ('yum-clam-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $tmp | Out-Null
+# 5.28.1: the long form of the temp folder - on GitHub TEMP is the 8.3 short form (RUNNER~1) and the watcher reports long paths.
+$tmp=Join-Path ([IO.Path]::Combine($env:LOCALAPPDATA,'Temp')) ('yum-clam-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $tmp | Out-Null
 $script:Yum.ConfigDirectory=$tmp; $script:Yum.ConfigFile=(Join-Path $tmp 'config.json')
 $note=''
 try{
