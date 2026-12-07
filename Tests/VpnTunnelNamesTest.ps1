@@ -32,4 +32,21 @@ Assert-That ($sp -notmatch 'wgcountry|Show-YumVpnCountryMenu|Start-YumVpnCountry
 Assert-That ($sp -notmatch "Get a free config \(Proton VPN\)") 'No "get a Proton config" button.'
 Assert-That ($null -eq (Get-Variable -Scope Script -Name YumVpnFreeCountries -ErrorAction SilentlyContinue)) 'No list of free countries.'
 if((Get-YumVpnEngine) -eq 'YUMRAM'){ Assert-That (@(New-YumWireGuardRows | Where-Object { $_.Name -like 'Countries*' }).Count -eq 0) 'No Countries row on the VPN page.' }
+# 5.28.3 (user: "vpn page dont work"): the page code still asked for MoreCountries after it left Vpn.xaml, so the page
+# failed to open. Every control a page looks up must exist in its XAML (checked for every page built this way).
+$checked=0
+foreach($ps in Get-ChildItem (Join-Path $repoRoot 'UI') -Filter *.ps1){
+    $lines=[IO.File]::ReadAllLines($ps.FullName)
+    for($i=0;$i -lt $lines.Count;$i++){
+        if($lines[$i] -notmatch 'UI\\Xaml\\([A-Za-z0-9]+\.xaml)'){ continue }; $xf=Join-Path $repoRoot ('UI\Xaml\'+$Matches[1]); if(-not (Test-Path $xf)){ continue }
+        for($j=$i+1;$j -le [Math]::Min($i+6,$lines.Count-1);$j++){
+            if($lines[$j] -match "foreach\(\`$n in ('[^)]*')\)\{ \`$ui\[\`$n\]=\`$window\.FindName\(\`$n\)"){
+                $names=@([regex]::Matches($Matches[1],"'([A-Za-z0-9_]+)'") | ForEach-Object { $_.Groups[1].Value }); $xt=[IO.File]::ReadAllText($xf)
+                foreach($nm in $names){ Assert-That ($xt -match ('x:Name="{0}"' -f $nm)) ('{0} looks up "{1}", which {2} does not have - the page would not open.' -f $ps.Name,$nm,(Split-Path $xf -Leaf)) }
+                $checked++; break
+            }
+        }
+    }
+}
+Assert-That ($checked -ge 1) 'Found the VPN page''s control list to check.'
 Write-Host ('VpnTunnelNamesTest passed ({0} file-name cases; no country offer).' -f $cases.Count)

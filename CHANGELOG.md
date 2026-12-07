@@ -1,12 +1,14 @@
 # Changelog
 
-# YUMRAM 5.28.3 — Taskbar icon in your theme's colour
+# YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 
 - **The taskbar icon follows the theme for real** (user: "taskbar still shows bar purple"): Windows' taskbar remembers the
   icon per program identity and kept showing YUMRAM's first (purple) one. Each accent colour now has its own identity
   (YUMRAM.App.<colour>), and YUMRAM's own shortcuts carry it too, so pins show and group with the themed icon.
 - **Theme icons match the theme**: the icon was shifted from #A855F7 although it is magenta, so Midnight came out indigo.
   It is now shifted from its real colour (Midnight blue, Forest green, Crimson red); new files icon-v2-<colour>.ico.
+- **Fixed: the VPN page did not open** (user: "vpn page dont work"): it still looked for the country button removed in
+  5.27.9. A test now checks that every control a page looks up is in its layout.
 - **Ransomware guard decoys stay out of sight** with "show hidden files" on: hidden and system now.
 
 # YUMRAM 5.28.2 — Our own antivirus only, no false alarms on YUMRAM itself, a much simpler VPN page, cards on Security and Health, speed test, file shredder
