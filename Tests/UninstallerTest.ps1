@@ -52,6 +52,11 @@ try{
     Assert-That ($null -ne $p -and $p.Scope -eq 'This account' -and [double]$p.SizeMB -eq 2) 'The fake program is listed (this account, 2 MB).'
     Assert-That (Test-YumProgramStillInstalled -Program $p) 'It is installed before.'
     $r=Start-YumProgramUninstall -Program $p
+    if($r.PSObject.Properties['NeedsConfirm'] -and $r.NeedsConfirm){
+        # Run as administrator (GitHub): an unsigned uninstaller is not started without the user's yes.
+        Assert-That ($r.Trust.Status -eq 'Unsigned' -and $r.Reason -match 'not signed') ('An unsigned .cmd uninstaller is reported as not signed: '+$r.Reason)
+        $r=Start-YumProgramUninstall -Program $p -AllowUntrusted
+    }
     Assert-That ($r.Started -and $null -ne $r.Process) ('Its own uninstaller started ({0}).' -f $r.Reason)
     [void]$r.Process.WaitForExit(30000)
     $deadline=(Get-Date).AddSeconds(15); while((Test-YumProgramStillInstalled -Program $p) -and (Get-Date) -lt $deadline){ Start-Sleep -Milliseconds 200 }

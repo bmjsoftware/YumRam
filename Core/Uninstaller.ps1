@@ -448,7 +448,7 @@ function Get-YumUninstallerTrust {
     try{
         $s=Get-AuthenticodeSignature -LiteralPath $File -ErrorAction Stop
         if($s.Status -eq 'Valid' -and $s.SignerCertificate){ $o.Status='Valid'; $o.Signer=$s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) }
-        elseif($s.Status -eq 'NotSigned'){ $o.Status='Unsigned' }
+        elseif($s.Status -eq 'NotSigned' -or ($null -eq $s.SignerCertificate -and [string]$s.Status -in 'UnknownError','NotSupportedFileFormat')){ $o.Status='Unsigned' }   # .cmd/.bat cannot carry a signature: Windows says UnknownError
         else{ $o.Status='Invalid' }
     }catch{ $o.Status='Invalid' }
     $inWindows=$false; try{ $inWindows=([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($File)).TrimEnd('\') -ieq [Environment]::SystemDirectory.TrimEnd('\')) }catch{}
@@ -788,6 +788,9 @@ function Get-YumLeftoverRecheckProblem {
     # -Running: paths of running programs (both lower case).
     param($Item,[string[]]$Used=@(),[string[]]$Running=@(),[string[]]$Forbidden=@(Get-YumLeftoverForbiddenFolders))
     $type=[string]$Item.Type; $path=[string]$Item.Path
+    # The same spelling on both sides: GetFullPath expands 8.3 short names (C:\Users\RUNNER~1) on .NET Framework.
+    $norm={ param([string]$P) try{ ([IO.Path]::GetFullPath($P)).TrimEnd('\').ToLowerInvariant() }catch{ $P.TrimEnd('\').ToLowerInvariant() } }
+    $Used=@($Used | Where-Object { $_ } | ForEach-Object { & $norm $_ }); $Running=@($Running | Where-Object { $_ } | ForEach-Object { & $norm $_ })
     if($type -in 'Folder','Shortcut'){
         $isDir=($type -eq 'Folder')
         if(-not $(if($isDir){[IO.Directory]::Exists($path)}else{[IO.File]::Exists($path)})){ return '' }   # gone: reported as already gone

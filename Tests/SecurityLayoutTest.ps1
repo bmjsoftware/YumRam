@@ -63,7 +63,7 @@ $script:Yum.GuardAlerts.Clear()
 
 # --- a VPN add that fails is reported, and a good one is not stopped by a stray "catch" (5.27.7 regression)
 $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
-Assert-That ($sp -match 'try\{ \$add=Start-YumWireGuardAdd -Path \$Path \}catch\{') 'Adding a VPN config keeps its error handling.'
+Assert-That ($sp -match 'try\{ \$add=Start-YumWireGuardAdd -Path \$Path( -Text \$Text)? \}catch\{') 'Adding a VPN config keeps its error handling.'
 Assert-That ($sp -notmatch '\)\{ \$add\.Label=[^\r\n]*\}catch\{') 'No stray catch after the country label.'
 
 Write-Host 'SecurityLayoutTest passed.'

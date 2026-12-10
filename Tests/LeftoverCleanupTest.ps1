@@ -61,6 +61,9 @@ try{
     $plain=[pscustomobject]@{Type='Folder';Path=(Join-Path $pf 'Plain App')}
     Assert-That ((Get-YumLeftoverRecheckProblem -Item $plain -Forbidden $forb) -eq '') 'An unchanged leftover passes the check.'
     Assert-That ((Get-YumLeftoverRecheckProblem -Item $plain -Used @((Join-Path $pf 'Plain App\app.exe').ToLowerInvariant()) -Forbidden $forb) -match 'installed program') 'A folder an installed program uses now is skipped.'
+    # 8.3 short names (C:\Users\RUNNER~1 on GitHub's machines): the same folder in either spelling is recognised.
+    try{ $short=(New-Object -ComObject Scripting.FileSystemObject).GetFolder((Join-Path $pf 'Plain App')).ShortPath }catch{ $short='' }
+    if($short -and $short -ne (Join-Path $pf 'Plain App')){ Assert-That ((Get-YumLeftoverRecheckProblem -Item $plain -Used @((Join-Path $short 'app.exe')) -Forbidden $forb) -match 'installed program') ('Short-name spelling of a used folder: '+$short) }
     Assert-That ((Get-YumLeftoverRecheckProblem -Item $plain -Running @((Join-Path $pf 'Plain App\run.exe').ToLowerInvariant()) -Forbidden $forb) -match 'running') 'A folder a program runs from now is skipped.'
     Assert-That ((Get-YumLeftoverRecheckProblem -Item ([pscustomobject]@{Type='Folder';Path=$env:USERPROFILE}) -Forbidden $forb) -match 'protected') 'A protected folder is skipped.'
     Assert-That ((Get-YumLeftoverRecheckProblem -Item ([pscustomobject]@{Type='Folder';Path=(Join-Path $box 'gone')}) -Forbidden $forb) -eq '') 'A folder that is already gone is not an error.'
