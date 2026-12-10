@@ -28,7 +28,7 @@ Committed locally, waiting for the weekly push:
 ### From the user (2026-12-06)
 
 - [ ] **VPN countries without an account**: Bitmask/Riseup and VPN Gate are free with no account but use OpenVPN, which YUMRAM's engine doesn't run yet - research adding OpenVPN (licence, driver, signed binaries). Free WireGuard configs with no account don't exist (Proton needs an account; Windscribe's no-account API is paid).
-- [ ] **Page audit leftovers (2026-12-06)**: Settings has no Simple view (Cleanup timing and Monitoring are expert-only numbers); per-page empty-list wording (e.g. "Press Free RAM now" on RAM Reclaim) instead of one shared note.
+- [ ] **Page audit leftovers (2026-12-06)**: Settings has no Simple view (Cleanup timing and Monitoring are expert-only numbers). Per-page empty-list wording: done in 5.28.4 (13 lists, UI\Shell.ps1).
 - [ ] **Other pages that still lag**: measure the window's own timer work during long jobs (the job timers redraw
       every 250-400 ms).
 
@@ -41,14 +41,14 @@ Committed locally, waiting for the weekly push:
 - [ ] **Undelete**: find recently deleted files on a drive and bring them back (Recuva, Glary File Undelete).
 - [ ] **Right-click menu cleaner**: list the shell extensions and *Open with* entries that other programs add, and switch
       them off (CCleaner, ShellExView, Glary Context Menu Manager). Uses `Shell Extensions\Blocked`; undoable.
-- [ ] **Disk space map**: which folders take the space, largest first, fast (WizTree, TreeSize, WinDirStat).
-- [ ] **Driver updates check**: show outdated drivers from Windows Update's own driver catalog (IObit Driver Booster,
+- [x] **Disk space map**: already on Disk cleanup ("What's using my disk": biggest folders with drill-down and biggest files) since 5.15.2.
+- [x] **Driver updates check** (Updates page; 5.28.4 adds a restore point first, like Driver Booster): show outdated drivers from Windows Update's own driver catalog (IObit Driver Booster,
       Snappy Driver Installer). No third-party driver downloads.
-- [ ] **Program updater**: review and update apps with winget, holding apps you skip (Patch My PC, Ninite, UniGetUI).
+- [x] **Program updater**: already on the Updates page (winget, Skip this version / Never update this, history; #19).
       Check how much of this the Updates page already covers.
 - [ ] **Hosts-file ad and tracker blocking** as a switch, with undo (AdGuard, Wise Care 365 privacy).
 - [ ] **Temperature and fan readings** where Windows exposes them (HWiNFO, Core Temp, Speccy).
-- [ ] **Scheduled cleanup**: run the safe cleanup every week, on its own (CCleaner Smart Cleaning, Glary).
+- [x] **Scheduled cleanup**: already on Disk cleanup (opt-in weekly automatic clean of the safest categories) since 5.15.2.
 - [ ] **Startup impact**: how much time each startup program adds to boot (Autoruns, Advanced SystemCare).
 - [ ] **Browser privacy cleanup**: cookies and history per browser, keep-list for sites you stay signed in to
       (CCleaner, BleachBit).

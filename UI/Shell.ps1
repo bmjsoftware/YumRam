@@ -144,10 +144,50 @@ function Update-YumPageBusyUi {
     $script:Yum.SideTaskOther=$other
 }
 
+# 5.28.4 (page audit): what an empty list says, page by page - what fills it and what empty means there - instead of
+# one shared note. Key = page key, then the ListView's x:Name. The wording names the page's own buttons.
+$script:YumEmptyListText=@{
+    'Health'       =@{ Items=@('No results yet','Press Run health check. Anything that needs your attention is listed here with a fix button; an empty list after the check means everything looks fine.') }
+    'Security'     =@{ Items=@('Nothing to report','Anything about virus protection, the firewall, updates or the network that needs your attention is listed here. Press Check again to look now.') }
+    'DiskCleanup'  =@{ Junk=@('No junk listed','Press Check again to see how much space temporary files, caches and leftovers take. Nothing listed after a check means there is nothing worth cleaning.') }
+    'ReclaimCenter'=@{ Items=@('Nothing reclaimed yet','Press Free RAM now. Every program YUMRAM trims is listed here with how much memory it gave back.') }
+    'Startup'      =@{ Items=@('No startup programs listed','Programs that start by themselves when you sign in are listed here. Press Check again to look; an empty list means nothing extra starts with Windows.') }
+    'Processes'    =@{ Items=@('No programs listed yet','The programs using the most memory or processor are listed here and refresh by themselves. If it stays empty, press Refresh.') }
+    'Uninstaller'  =@{ Items=@('No programs listed','Installed programs are listed here after the check. Press Check again, and clear the search box if you typed in it.')
+                      Leftovers=@('No leftovers found','After an uninstall, files and settings the program left behind are listed here, for you to remove or keep.') }
+    'Updates'      =@{ Items=@('No updates listed','Press Check again: program, driver, firmware and Windows updates are listed here. An empty list after a check means everything is up to date.') }
+    'Vpn'          =@{ Items=@('No VPN yet','Press Connect to set up YUMRAM''s free VPN in one step, or add a WireGuard config of your own. Your VPNs are listed here.') }
+    'WindowsBloat' =@{ Apps=@('No apps to remove','Preinstalled Windows apps that are safe to remove are listed here. Press Check again; an empty list means they are already gone.')
+                      Settings=@('No settings listed','Windows settings for ads, tips and tracking are listed here, each with its own switch. Press Check again to look now.') }
+    'Intelligence' =@{ IntelligenceResults=@('No scan yet','Press Run scan. Everything running or starting on this PC is identified and listed here; clear the search box if you typed in it.') }
+}
+function Set-YumEmptyListText {
+    # Gives one list (Style CardList, UI\Xaml\Theme.xaml) its own empty-state words: a style based on the list's own,
+    # whose "no items" trigger shows these words instead of the shared note.
+    param([Parameter(Mandatory=$true)][System.Windows.Controls.ListView]$List,[string]$Title,[string]$Text)
+    $muted=$List.TryFindResource('TextMuted'); $faint=$List.TryFindResource('TextFaint')
+    $sp=New-Object System.Windows.Controls.StackPanel; $sp.Width=420
+    $h=New-Object System.Windows.Controls.TextBlock; $h.Text=$Title; $h.FontSize=15; $h.FontWeight=[System.Windows.FontWeights]::SemiBold; $h.HorizontalAlignment='Center'; $h.TextWrapping='Wrap'; $h.TextAlignment='Center'; if($muted -is [System.Windows.Media.Brush]){ $h.Foreground=$muted }
+    $b=New-Object System.Windows.Controls.TextBlock; $b.Text=$Text; $b.FontSize=12; $b.TextWrapping='Wrap'; $b.TextAlignment='Center'; $b.Margin='0,4,0,0'; if($faint -is [System.Windows.Media.Brush]){ $b.Foreground=$faint }
+    [void]$sp.Children.Add($h); [void]$sp.Children.Add($b)
+    $vb=New-Object System.Windows.Media.VisualBrush($sp); $vb.Stretch='None'; $vb.AlignmentX='Center'; $vb.AlignmentY='Center'
+    $st=New-Object System.Windows.Style([System.Windows.Controls.ListView],$List.Style)
+    $tr=New-Object System.Windows.Trigger; $tr.Property=[System.Windows.Controls.ItemsControl]::HasItemsProperty; $tr.Value=$false
+    $tr.Setters.Add((New-Object System.Windows.Setter([System.Windows.Controls.Control]::BackgroundProperty,$vb)))
+    $st.Triggers.Add($tr); $List.Style=$st
+}
+function Set-YumPageEmptyListTexts {
+    param([string]$Key,$Window)
+    $map=$script:YumEmptyListText[$Key]; if($null -eq $map -or $null -eq $Window){ return }
+    foreach($name in @($map.Keys)){
+        try{ $lv=$Window.FindName($name); if($lv -is [System.Windows.Controls.ListView]){ Set-YumEmptyListText -List $lv -Title $map[$name][0] -Text $map[$name][1] } }catch{}
+    }
+}
 function Enter-YumPage {
     # Called by a Show-* function instead of ShowDialog()/Show(). Returns $false when there is no shell
     # (tests, probes, or the main window is not up yet) so the caller falls back to a normal window.
     param([Parameter(Mandatory=$true)][string]$Key,[Parameter(Mandatory=$true)]$Window,[switch]$Persistent)
+    try{ Set-YumPageEmptyListTexts -Key $Key -Window $Window }catch{}   # 5.28.4: also when shown as a window
     if(-not (Test-YumShellAvailable)){return $false}
     $content=$Window.Content
     $Window.Content=$null
