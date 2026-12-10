@@ -106,11 +106,29 @@ try{
     Assert-That (-not [IO.File]::Exists([YumScan.RansomGuard]::LeaseFile)) 'The settled records are removed.'
     [void][YumScan.RansomGuard]::Resume($k4.Id)
     $g.Dispose(); $g=$null
+    # 5b. End quarantines only the exact program file seen at the alarm (hash + file ID read then, #15's verified move).
+    $bin=Join-Path $root 'bin'; [void][IO.Directory]::CreateDirectory($bin)
+    function Start-Fakeware([string]$Name){ $exe=Join-Path $bin $Name; Copy-Item -LiteralPath (Join-Path $env:windir 'System32\PING.EXE') -Destination $exe -Force; $p=Start-Process $exe -ArgumentList '-n','300','127.0.0.1' -WindowStyle Hidden -PassThru; $kids.Add($p); Start-Sleep -Milliseconds 600; return $p }
+    function New-Incident($p,[string]$Exe,[switch]$NoIdentity){ $i=New-Object YumScan.RansomIncident; $i.Pid=$p.Id; $i.StartTime=[YumScan.RansomGuard]::StartTimeOf($p.Id); $i.ExePath=$Exe; $i.Name=[IO.Path]::GetFileName($Exe); $i.Reason='test'
+        if(-not $NoIdentity){ $s=''; $f=''; [YumScan.RansomGuard]::ExeIdentity($Exe,[ref]$s,[ref]$f); $i.ExeSha256=$s; $i.ExeFileId=$f }; return $i }
+    $pa=Start-Fakeware 'fakeware-a.exe'; $ea=Join-Path $bin 'fakeware-a.exe'; $ia=New-Incident $pa $ea
+    Assert-That ($ia.ExeSha256 -eq (Get-FileHash -LiteralPath $ea -Algorithm SHA256).Hash -and $ia.ExeFileId -match '^[0-9A-F]{8}-[0-9A-F]{16}$') 'The running program file is identified (SHA-256 + file ID) at the alarm.'
+    $r=Invoke-YumRansomIncidentAction -Incident $ia -Action End
+    Assert-That ($pa.WaitForExit(5000) -and -not [IO.File]::Exists($ea) -and $r.Message -match 'moved to quarantine') ('End stops it and quarantines that exact file: '+$r.Message)
+    $qi=@(Get-YumQuarantine | Where-Object { $_.Original -eq $ea })[0]; Assert-That ($qi -and $qi.Sha256 -eq $ia.ExeSha256) 'The quarantine record carries the alarm-time hash.'
+    $pb=Start-Fakeware 'fakeware-b.exe'; $eb=Join-Path $bin 'fakeware-b.exe'; $ib=New-Incident $pb $eb -NoIdentity
+    $r=Invoke-YumRansomIncidentAction -Incident $ib -Action End
+    Assert-That ($pb.WaitForExit(5000) -and [IO.File]::Exists($eb) -and $r.Message -match 'not moved to quarantine') 'Without the alarm-time identity, the file is not moved (fail closed).'
+    $pc=Start-Fakeware 'fakeware-c.exe'; $ec=Join-Path $bin 'fakeware-c.exe'; $ic=New-Incident $pc $ec
+    $ic.ExeSha256=('0'*64)   # stands for: the file at that path is no longer the one that ran
+    $r=Invoke-YumRansomIncidentAction -Incident $ic -Action End
+    Assert-That ($pc.WaitForExit(5000) -and [IO.File]::Exists($ec) -and $r.Message -match 'changed or replaced') ('A replaced program file is left alone: '+$r.Message)
+    'End + quarantine: OK'
     # 6. Wiring.
     $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')); Assert-That ($mw -match 'try\{Stop-YumRansomGuard\}catch\{\}') 'Closing YUMRAM stops the guard (which resumes paused programs).'
     $ps=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\RansomGuard.ps1')); Assert-That ($ps -match 'ResumeLeased' -and $ps -match 'EndProcess' -and $ps -notmatch 'Stop-Process -Id') 'Resume and End are identity-checked.'
     $l=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs')); Assert-That ($l.Contains('"ransom-paused.txt"')) 'The uninstaller removes the lease file.'
-    Write-Host 'RansomGuardFailSafeTest passed (degraded folders, lost-rename alarm, no busiest-writer pause, leases, watchdog, crash settle, recycled IDs).'
+    Write-Host 'RansomGuardFailSafeTest passed (degraded folders, lost-rename alarm, no busiest-writer pause, leases, watchdog, crash settle, recycled IDs, identity-bound End + quarantine).'
 }finally{
     if($g){ try{ $g.Dispose() }catch{} }
     foreach($k in $kids){ try{ if(-not $k.HasExited){ [void][YumScan.RansomGuard]::Resume($k.Id); $k.Kill() } }catch{} }

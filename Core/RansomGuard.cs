@@ -34,6 +34,7 @@ namespace YumScan
         public long StartTime;                     // 5.28.4 (#18): process creation time (FILETIME) - identity with Pid
         public int LeaseSeconds;                   // a paused program carries on by itself after this many seconds
         public string SuspectName = "", SuspectPath = "";   // busiest writer when nobody held the file: named, NOT paused
+        public string ExeSha256 = "", ExeFileId = "";   // 5.28.4 (#18): the program file as it was at the alarm - End quarantines only that file
     }
 
     public class FolderHealth
@@ -355,6 +356,7 @@ namespace YumScan
                     inc.ExePath = ImagePath(inc.Pid); inc.Name = Path.GetFileName(inc.ExePath);
                     if (string.IsNullOrEmpty(inc.Name)) { try { using (var p = Process.GetProcessById(inc.Pid)) inc.Name = p.ProcessName + ".exe"; } catch { inc.Name = "PID " + inc.Pid; } }
                     inc.Paused = SuspendLeased(inc.Pid, inc.StartTime, LeaseSeconds);
+                    ExeIdentity(inc.ExePath, out inc.ExeSha256, out inc.ExeFileId);   // after the pause: stop it first, then record which file it is
                 }
                 else
                 {
@@ -526,6 +528,28 @@ namespace YumScan
             return r;
         }
 
+        // 5.28.4 (#18 + #15): SHA-256 and file identity ("volume-fileid", the same form as FileVault) read through ONE handle,
+        // so a later End quarantines only this exact file (FileVault.MoveVerified). Empty when it cannot be read.
+        public static void ExeIdentity(string path, out string sha256, out string fileId)
+        {
+            sha256 = ""; fileId = "";
+            if (string.IsNullOrEmpty(path)) return;
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16))
+                {
+                    BHFI i; if (!GetFileInformationByHandle(fs.SafeFileHandle, out i)) return;
+                    string id = string.Format("{0:X8}-{1:X8}{2:X8}", i.Volume, i.IndexHigh, i.IndexLow);
+                    using (var sha = System.Security.Cryptography.SHA256.Create())
+                    {
+                        byte[] hash = sha.ComputeHash(fs); var sb = new StringBuilder(64); foreach (byte b in hash) sb.Append(b.ToString("X2"));
+                        sha256 = sb.ToString(); fileId = id;
+                    }
+                }
+            }
+            catch { sha256 = ""; fileId = ""; }
+        }
+
         public static string ImagePath(int pid)
         {
             IntPtr h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return "";
@@ -570,6 +594,8 @@ namespace YumScan
         }
         [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [StructLayout(LayoutKind.Sequential, Pack = 4)] struct BHFI { public uint Attr; public long Created, Accessed, Written; public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, out BHFI info);
         [DllImport("kernel32.dll")] static extern bool GetProcessIoCounters(IntPtr h, out IO_COUNTERS c);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
         [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long created, out long exited, out long kernel, out long user);

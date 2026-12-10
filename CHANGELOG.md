@@ -55,7 +55,9 @@
   on by itself unless you choose End - enforced by the guard's timer, on close (YUMRAM now stops the guard when it
   exits), by a separate watchdog (Core\RansomWatchdog.ps1) if YUMRAM crashes, and from the lease file at the next start.
   A temp file or download finishing into its real name (dropping an extension) no longer counts toward a rename burst
-  (a git-style checkout raised a false alarm). Tests\RansomGuardFailSafeTest.ps1.
+  (a git-style checkout raised a false alarm). End now quarantines only the exact program file that was running at the alarm (SHA-256 and file ID
+  read right after the pause, then #15's verified move); a file replaced since then, or one that could not be read, is
+  left alone with "scan it". Tests\RansomGuardFailSafeTest.ps1.
 - **"Start without asking" no longer runs files other programs can change** (GitHub #16, part 1): the no-prompt task
   ran App\YUMRAM.ps1 from the user's own (user-writable) YUMRAM folder as administrator, so any program running as the
   user could change those files and get administrator through it. Now:
