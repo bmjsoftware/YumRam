@@ -5,6 +5,8 @@
 - **Quick scan works again** (broken since 5.27.8): starting a Quick scan, a scan of one folder (also from the right-click
   menu) or a Full scan on a PC with one drive stopped at once with "The property 'Count' cannot be found" - nothing
   was scanned. Found by the full UI test; `Tests\ScanStartTest.ps1` now starts all three the way the app does.
+- **Malware blocking for older free VPNs**: a free VPN set up before 5.27.9 gets a "Turn on malware blocking" button on
+  the VPN page. The old setup stays in place until the new one is installed, so saying no to Windows changes nothing.
 - **Wipe free space** (Disk cleanup): overwrites a hard drive's free space with Windows' own tool, so files deleted
   earlier can't be recovered either (like CCleaner Drive Wiper and Eraser). Says how long it takes, can be stopped and
   cleans up after itself. Not offered on SSDs, where Windows already erases deleted files and a wipe only wears the drive.

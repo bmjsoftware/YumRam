@@ -129,7 +129,12 @@ function New-YumWarpConfig {
     # Registers this PC with Cloudflare WARP (the user accepted Cloudflare's terms in YUMRAM) and builds the config.
     # 5.28.4 (GitHub #14): returned in memory as @{Text;FileName} - it used to be written in plain text (private key
     # included) to a temp file. It goes to the administrator helper sealed for this account (New-YumVpnStaging).
-    Remove-YumWarpRegistration   # an earlier device from a setup that was not finished: not left behind at Cloudflare
+    # 5.28.4: -Replace (malware-blocking upgrade of a working free VPN): the current device stays registered until the
+    # new config is installed (Complete-YumWarpSwap), so a declined Windows prompt leaves the VPN as it was.
+    param([switch]$Replace)
+    $old=$null
+    if($Replace){ $old=Get-YumWarpAccount; $oldTime=$null; try{ $oldTime=[IO.File]::GetLastWriteTimeUtc((Get-YumWarpAccountPath)) }catch{} }
+    else{ Remove-YumWarpRegistration }   # an earlier device from a setup that was not finished: not left behind at Cloudflare
     $keys=New-YumWgKeyPair
     $tos=(Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); $reg=$null
     foreach($type in 'Windows','Android'){   # honest first; the Android form is what WARP's open clients use
@@ -139,8 +144,38 @@ function New-YumWarpConfig {
     $w=ConvertFrom-YumWarpRegistration -Reg $reg
     try{ [void](Invoke-YumWarpApi -Method Patch -Path ('/reg/'+$w.Id) -Body @{warp_enabled=$true} -Token $w.Token) }catch{}
     # The device id and token (to remove the device later) are kept for this Windows account only (DPAPI).
-    try{ $sec=ConvertTo-SecureString -String ((@{Id=$w.Id;Token=$w.Token}) | ConvertTo-Json -Compress) -AsPlainText -Force; [IO.File]::WriteAllText((Get-YumWarpAccountPath),(ConvertFrom-SecureString -SecureString $sec)) }catch{}
-    return [pscustomobject]@{Text=(New-YumWarpConfigText -PrivateKey $keys.Private -Warp $w);FileName=($script:YumWarpTunnelFile+'.conf')}
+    Save-YumWarpAccount -Account ([pscustomobject]@{Id=$w.Id;Token=$w.Token})
+    return [pscustomobject]@{Text=(New-YumWarpConfigText -PrivateKey $keys.Private -Warp $w);FileName=($script:YumWarpTunnelFile+'.conf');Old=$old;OldTime=$(if($Replace){$oldTime}else{$null});New=[pscustomobject]@{Id=$w.Id;Token=$w.Token}}
+}
+
+function Save-YumWarpAccount {
+    # The device id and token, for this Windows account only (DPAPI). -Time keeps the file's old date (see Test-YumWarpDnsOutdated).
+    param($Account,$Time=$null)
+    try{
+        $sec=ConvertTo-SecureString -String ((@{Id=[string]$Account.Id;Token=[string]$Account.Token}) | ConvertTo-Json -Compress) -AsPlainText -Force
+        $p=Get-YumWarpAccountPath; [IO.File]::WriteAllText($p,(ConvertFrom-SecureString -SecureString $sec))
+        if($Time -is [datetime]){ [IO.File]::SetLastWriteTimeUtc($p,$Time) }
+    }catch{}
+}
+
+# 5.28.4: free VPNs set up before 5.27.9 (a9327c6) still look sites up with 1.1.1.1; since then 1.1.1.2 (malware blocking).
+# The tunnel file is administrator-only, so the date YUMRAM registered the device tells which one it has.
+$script:YumWarpMalwareDnsSince=[datetime]::SpecifyKind([datetime]'2026-12-07T04:08:09',[DateTimeKind]::Utc)
+function Test-YumWarpDnsOutdated {
+    param([string]$Path=(Get-YumWarpAccountPath))
+    try{ if(-not [IO.File]::Exists($Path)){ return $false }; return ([IO.File]::GetLastWriteTimeUtc($Path) -lt $script:YumWarpMalwareDnsSince) }catch{ return $false }
+}
+function Complete-YumWarpSwap {
+    # After a -Replace config was offered to Windows: installed -> Cloudflare forgets the old device; not installed (prompt
+    # declined, error) -> the new device is removed again and the old one is kept, file date included. Best effort.
+    param($Conf,[bool]$Installed)
+    if($null -eq $Conf){ return }
+    if($Installed){
+        if($Conf.Old -and [string]$Conf.Old.Id -ne [string]$Conf.New.Id){ try{ [void](Invoke-YumWarpApi -Method Delete -Path ('/reg/'+[string]$Conf.Old.Id) -Token ([string]$Conf.Old.Token)) }catch{} }
+        return
+    }
+    try{ [void](Invoke-YumWarpApi -Method Delete -Path ('/reg/'+[string]$Conf.New.Id) -Token ([string]$Conf.New.Token)) }catch{}
+    if($Conf.Old){ Save-YumWarpAccount -Account $Conf.Old -Time $Conf.OldTime }
 }
 
 function Get-YumWarpAccount {

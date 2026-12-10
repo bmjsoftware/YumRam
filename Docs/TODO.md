@@ -57,7 +57,7 @@ Committed locally, waiting for the weekly push:
 - [ ] **Web protection**: block known malicious sites with the threat database's URL lists (Malwarebytes Browser Guard,
       Avast Web Shield).
 
-- [ ] **Existing free VPN setups: switch their DNS to 1.1.1.2** (malware blocking). The tunnel file is in ProgramData (administrator only), so it needs the elevated tunnel helper; today only new setups and repairs get it.
+- [x] **Existing free VPN setups: switch their DNS to 1.1.1.2** (5.28.4: "Turn on malware blocking" on the VPN page; the old device is kept until the new one is installed) (malware blocking). The tunnel file is in ProgramData (administrator only), so it needs the elevated tunnel helper; today only new setups and repairs get it.
 - [ ] **Antivirus, professional grade (user 2026-12-06)**: research and add, free and key-free - done in 5.27.9: ISO/IMG, gz, tar, nested archives, running programs' memory, ransomware guard, faster matching (memory checked with the full database: no false alarms); still to do: 7z/rar (needs an LZMA/RAR decoder of our own), AMSI script scanning, boot-time scan of startup files, cloud hash reputation without a key.
 
 - [ ] Scan memory: read files over 16 MB in pieces (with overlap) instead of whole - a scan with 8 workers still peaks
