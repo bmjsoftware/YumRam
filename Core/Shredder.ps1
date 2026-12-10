@@ -161,3 +161,68 @@ function Set-YumShredMenu {
     }
     try{ Write-YumLog ('Right-click "Shred with YUMRAM": {0}.' -f $(if($On){'added'}else{'removed'})) }catch{}
 }
+
+# 5.28.4: wipe free space (CCleaner Drive Wiper, BleachBit, Eraser, Glary Tracks Eraser). Files deleted the normal way
+# stay readable on a hard drive until something overwrites them; this overwrites all free space with Windows' own tool
+# (cipher /w: zeros, ones, then random data), so recovery tools such as Recuva find nothing. Files are not touched.
+# Hard drives only: on an SSD Windows already erases deleted data (TRIM) and filling the drive only wears it.
+$script:YumWipeFolderName='EFSTMPWP'   # the folder cipher /w fills at the drive's root while it runs
+function Get-YumFreeSpaceWipeRefusal {
+    # '' when the free space of a drive of this kind and format can be wiped; otherwise the reason, in plain words.
+    param([string]$Kind,[string]$Format,[string]$Type='Fixed')
+    if($Type -notin 'Fixed','Removable'){ return 'not a drive in or plugged into this PC' }
+    if($Kind -eq 'SSD'){ return 'an SSD - Windows already erases deleted files there (TRIM), and filling it would only wear the drive' }
+    if($Format -ne 'NTFS'){ return ('formatted {0} - Windows'' wipe tool works on NTFS drives' -f $(if($Format){$Format}else{'in an unknown way'})) }
+    return ''
+}
+function Get-YumFreeSpaceWipeDrives {
+    # Every drive in the PC with its free space, kind (HDD/SSD) and the reason it cannot be wiped ('' = it can).
+    $rows=@()
+    foreach($d in [IO.DriveInfo]::GetDrives()){
+        $type=''; $fmt=''; $free=0L; $label=''
+        try{ $type=[string]$d.DriveType; if(-not $d.IsReady){ continue }; $fmt=[string]$d.DriveFormat; $free=[int64]$d.AvailableFreeSpace; $label=[string]$d.VolumeLabel }catch{ continue }
+        if($type -notin 'Fixed','Removable'){ continue }
+        $kind=Get-YumShredDriveKind -Path $d.Name
+        $rows+=[pscustomobject]@{Letter=$d.Name.Substring(0,1).ToUpperInvariant();Root=$d.Name;Free=$free;Kind=$kind;Format=$fmt;Label=$label;Refusal=(Get-YumFreeSpaceWipeRefusal -Kind $kind -Format $fmt -Type $type)}
+    }
+    return @($rows)
+}
+function Get-YumFreeSpaceWipeEstimate {
+    # Three passes over the free space at about 100 MB/s (a typical hard drive), at least a minute.
+    param([int64]$FreeBytes)
+    return [TimeSpan]::FromSeconds([Math]::Max(60,[Math]::Ceiling(3*[double]$FreeBytes/100MB)))
+}
+function Format-YumDuration {
+    param([TimeSpan]$Span)
+    if($Span.TotalMinutes -lt 60){ return ('{0} min' -f [Math]::Max(1,[int][Math]::Round($Span.TotalMinutes))) }
+    $h=[int][Math]::Floor($Span.TotalHours); $m=[int]$Span.Minutes
+    return $(if($m){ '{0} h {1} min' -f $h,$m }else{ '{0} h' -f $h })
+}
+function Start-YumFreeSpaceWipe {
+    # Starts cipher /w on one drive (no window) and returns its process. Leftovers of an earlier stopped wipe go first.
+    param([Parameter(Mandatory=$true)][string]$Letter)
+    if($Letter -notmatch '^[A-Za-z]$'){ throw 'Not a drive letter.' }
+    Remove-YumFreeSpaceWipeLeftover -Letter $Letter | Out-Null
+    $psi=New-Object Diagnostics.ProcessStartInfo((Join-Path ([Environment]::SystemDirectory) 'cipher.exe'),('/w:{0}:\' -f $Letter.ToUpperInvariant()))
+    $psi.UseShellExecute=$false; $psi.CreateNoWindow=$true; $psi.WorkingDirectory=[Environment]::SystemDirectory
+    return [Diagnostics.Process]::Start($psi)
+}
+function Remove-YumFreeSpaceWipeLeftover {
+    # A wipe that was stopped leaves its fill folder (X:\EFSTMPWP) taking the free space: removes it. Only that folder
+    # at the drive's root and the files directly in it; a link there is removed as a link, never followed.
+    param([Parameter(Mandatory=$true)][string]$Letter)
+    if($Letter -notmatch '^[A-Za-z]$'){ return $false }
+    $dir=('{0}:\{1}' -f $Letter.ToUpperInvariant(),$script:YumWipeFolderName)
+    try{
+        $di=New-Object IO.DirectoryInfo($dir); if(-not $di.Exists){ return $false }
+        if(($di.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ [IO.Directory]::Delete($dir,$false); return $true }
+        foreach($f in @($di.GetFiles())){ try{ $f.Attributes=[IO.FileAttributes]::Normal; $f.Delete() }catch{} }
+        try{ $di.Delete($false) }catch{}
+        return $true
+    }catch{ return $false }
+}
+function Stop-YumFreeSpaceWipe {
+    param($Process,[string]$Letter)
+    try{ if($Process -and -not $Process.HasExited){ $Process.Kill(); [void]$Process.WaitForExit(15000) } }catch{}
+    return (Remove-YumFreeSpaceWipeLeftover -Letter $Letter)
+}

@@ -42,7 +42,7 @@ try{
 
     # 5. Wiring.
     $page=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\DiskCleanupPage.ps1')); $xaml=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml'))
-    Assert-That ($xaml -match 'x:Name="Shred"' -and $xaml -match 'x:Name="ShredMenu"' -and $page -match "'Shred','ShredMenu'") 'Shred button and right-click switch are on the Disk Cleanup page.'
+    Assert-That ($xaml -match 'x:Name="Shred"' -and $xaml -match 'x:Name="ShredMenu"' -and $page -match "'Shred'," -and $page -match "'ShredMenu',") 'Shred button and right-click switch are on the Disk Cleanup page.'
     Assert-That ($page -match 'can NEVER be recovered' -and $page -match 'MessageBoxResult\]::Cancel\)') 'YUMRAM always asks first, with Cancel as the default.'
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')) -match 'Invoke-YumShredRequests') 'Right-click requests are picked up by the window timer.'
     $cs=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs'))

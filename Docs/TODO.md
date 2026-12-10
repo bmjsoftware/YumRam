@@ -28,7 +28,7 @@ Committed locally, waiting for the weekly push:
 ### From the user (2026-12-06)
 
 - [ ] **VPN countries without an account**: Bitmask/Riseup and VPN Gate are free with no account but use OpenVPN, which YUMRAM's engine doesn't run yet - research adding OpenVPN (licence, driver, signed binaries). Free WireGuard configs with no account don't exist (Proton needs an account; Windscribe's no-account API is paid).
-- [ ] **Page audit leftovers (2026-12-06)**: Settings has no Simple view (Cleanup timing and Monitoring are expert-only numbers). Per-page empty-list wording: done in 5.28.4 (13 lists, UI\Shell.ps1).
+- [x] **Page audit leftovers (2026-12-06)**: Settings keeps the expert-only numbers in its own Advanced section (redesign); per-page empty-list wording done in 5.28.4 (13 lists, UI\Shell.ps1).
 - [ ] **Other pages that still lag**: measure the window's own timer work during long jobs (the job timers redraw
       every 250-400 ms).
 
@@ -36,7 +36,7 @@ Committed locally, waiting for the weekly push:
 
 ### Gaps found against competitors
 
-- [ ] **Free-space wipe**: overwrite a hard drive's free space so files deleted earlier can't be recovered either
+- [x] **Free-space wipe** (5.28.4, Disk cleanup > Wipe free space; hard drives only, cipher /w): overwrite a hard drive's free space so files deleted earlier can't be recovered either
       (CCleaner Drive Wiper, Eraser). Hard drives only; on SSDs explain encryption instead.
 - [ ] **Undelete**: find recently deleted files on a drive and bring them back (Recuva, Glary File Undelete).
 - [ ] **Right-click menu cleaner**: list the shell extensions and *Open with* entries that other programs add, and switch

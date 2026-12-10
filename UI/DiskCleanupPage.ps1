@@ -187,7 +187,7 @@ function Show-YumDiskCleanup {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\DiskCleanup.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'CleanProgress','CleanProgressText','CleanProgressCount','CleanProgressBar','PickAll','Junk','Reload','AdminPill','AdminText','RestartAdmin','SumJunk','SumDrive','SumDriveBar','SumDrivesMore','UsageExplorer','Orphans','Shred','ShredMenu','SumFreed','AutoClean','AutoLast','CleanSelected','ExplainTitle','ExplainSub','ExplainWhy','ExplainBody','ExplainEffect','ExplainUndo','LastResult','OpenFolder','SeeDeleted','Close','Details'){$ui[$n]=$window.FindName($n);if($null -eq $ui[$n]){throw "Disk cleanup page control missing: $n"}}
+        foreach($n in 'CleanProgress','CleanProgressText','CleanProgressCount','CleanProgressBar','PickAll','Junk','Reload','AdminPill','AdminText','RestartAdmin','SumJunk','SumDrive','SumDriveBar','SumDrivesMore','UsageExplorer','Orphans','Shred','Wipe','ShredMenu','SumFreed','AutoClean','AutoLast','CleanSelected','ExplainTitle','ExplainSub','ExplainWhy','ExplainBody','ExplainEffect','ExplainUndo','LastResult','OpenFolder','SeeDeleted','Close','Details'){$ui[$n]=$window.FindName($n);if($null -eq $ui[$n]){throw "Disk cleanup page control missing: $n"}}
         $state=@{Window=$window;Ui=$ui;Rows=@();Picked=@{};Busy=$false;Progress=$null}
         $window.Tag=$state
         foreach($c in 'Junk','Reload','AutoClean','CleanSelected','Close'){$ui[$c].Tag=$state}
@@ -230,7 +230,9 @@ function Show-YumDiskCleanup {
                 Start-YumShredRun -Paths ([string[]]@($dlg.FileNames))
             }catch{ try{ Write-YumLogException -Context 'Shredder failed' -Exception $_.Exception }catch{} }
         })
-        $ui.ShredMenu.IsChecked=(Test-YumShredMenu)
+        # 5.28.4: wipe free space (hard drives). Pressed again while it runs, it offers to stop.
+        $ui.Wipe.Add_Click({param($s,$e) try{ Start-YumFreeSpaceWipeRun -Button $s }catch{ try{ Write-YumLogException -Context 'Free-space wipe failed' -Exception $_.Exception }catch{} } })
+        if($script:Yum['WipeJob']){ $ui.Wipe.Content=('Stop wiping {0}:' -f $script:Yum['WipeJob'].Letter) }        $ui.ShredMenu.IsChecked=(Test-YumShredMenu)
         $ui.ShredMenu.Add_Click({param($s,$e) try{ Set-YumShredMenu -On ([bool]$s.IsChecked); Show-YumToast -Text $(if($s.IsChecked){'Right-click a file or folder > Show more options > Shred with YUMRAM.'}else{'Shred with YUMRAM removed from the right-click menu.'}) }catch{ $s.IsChecked=(Test-YumShredMenu); Show-YumMessage -Message $_.Exception.Message -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Warning' } })
         $ui.OpenFolder.Tag=$state; $ui.SeeDeleted.Tag=$state
         $ui.OpenFolder.Add_Click({param($s,$e)
@@ -280,6 +282,64 @@ function Start-YumShredRun {
         if($null -eq $r){ Show-YumMessage -Message 'The shredder stopped unexpectedly - details are in YUMRAM.log.' -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Error'; return }
         try{ Show-YumToast -Text ('Shredded {0} file{1}' -f $r.Shredded,$(if($r.Shredded -eq 1){''}else{'s'})) }catch{}
         Show-YumMessage -Message ([string]$r.Message) -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon $(if($r.Failed){'Warning'}else{'Information'})
+    })
+    $t.Start()
+}
+
+function Start-YumFreeSpaceWipeRun {
+    # Wipe free space: pick a hard drive (a menu when there are several), say how long it takes, ask, run cipher /w in the
+    # background and report. While it runs the same button stops it (and removes its fill folder).
+    param($Button,[string]$Letter='')
+    $title='YUMRAM - Wipe free space'
+    $job=$script:Yum['WipeJob']
+    if($job){
+        $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Stop wiping the free space on {0}:?`n`nFiles deleted earlier may then still be recoverable. YUMRAM removes the space the wipe had filled." -f $job.Letter),$title,[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question)
+        if($ans -eq [System.Windows.MessageBoxResult]::Yes){ $job.Stopped=$true; [void](Stop-YumFreeSpaceWipe -Process $job.Process -Letter $job.Letter) }
+        return
+    }
+    $drives=@(Get-YumFreeSpaceWipeDrives)
+    $ok=@($drives | Where-Object { -not $_.Refusal })
+    if(-not $Letter){
+        if(-not $ok.Count){
+            $why=(@($drives | ForEach-Object { '  •  {0}: is {1}.' -f $_.Letter,$_.Refusal }) -join "`n")
+            Show-YumMessage -Message ("No drive here needs a free-space wipe.`n`n{0}`n`nTo make particular files unrecoverable now, use Shred files." -f $why) -Title $title -Buttons 'OK' -Icon 'Information'; return
+        }
+        if($ok.Count -gt 1 -and $Button -is [System.Windows.FrameworkElement]){
+            $menu=New-Object System.Windows.Controls.ContextMenu
+            foreach($d in $drives){
+                $mi=New-Object System.Windows.Controls.MenuItem
+                $mi.Header=$(if($d.Refusal){ '{0}:  -  {1}' -f $d.Letter,$d.Refusal }else{ '{0}:  {1}  -  {2} free, about {3}' -f $d.Letter,$(if($d.Label){$d.Label}else{'hard drive'}),(Format-YumBytes $d.Free),(Format-YumDuration (Get-YumFreeSpaceWipeEstimate $d.Free)) })
+                $mi.IsEnabled=(-not $d.Refusal); $mi.Tag=@{Letter=$d.Letter;Button=$Button}
+                $mi.Add_Click({param($s2,$e2) try{ Start-YumFreeSpaceWipeRun -Button $s2.Tag.Button -Letter $s2.Tag.Letter }catch{ try{ Write-YumLogException -Context 'Free-space wipe failed' -Exception $_.Exception }catch{} } })
+                [void]$menu.Items.Add($mi)
+            }
+            $menu.PlacementTarget=$Button; $menu.Placement='Bottom'; $menu.IsOpen=$true; return
+        }
+        $Letter=$ok[0].Letter
+    }
+    $d=@($ok | Where-Object { $_.Letter -eq $Letter.ToUpperInvariant() } | Select-Object -First 1)
+    if(-not $d.Count){ return }
+    $d=$d[0]
+    $msg=("Wipe the free space on {0}: ({1} free)?`n`nWindows' own tool overwrites all free space three times, so files deleted earlier can't be brought back by recovery tools. Your files are not touched.`n`nIt takes about {2}. While it runs the drive fills up for a while, so save your work and don't copy big files to it. You can keep using the PC, and press the button again to stop." -f $d.Letter,(Format-YumBytes $d.Free),(Format-YumDuration (Get-YumFreeSpaceWipeEstimate $d.Free)))
+    if([System.Windows.MessageBox]::Show($script:Yum.Window,$msg,$title,[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question) -ne [System.Windows.MessageBoxResult]::OK){ return }
+    $proc=Start-YumFreeSpaceWipe -Letter $d.Letter
+    $job=@{Process=$proc;Letter=$d.Letter;Started=(Get-Date);Stopped=$false;Button=$Button}
+    $script:Yum['WipeJob']=$job
+    try{ Write-YumLog ('Free-space wipe started on {0}: ({1} free)' -f $d.Letter,(Format-YumBytes $d.Free)) }catch{}
+    try{ if($Button){ $Button.Content=('Stop wiping {0}:' -f $d.Letter) } }catch{}
+    try{ Show-YumToast -Text ('Wiping the free space on {0}: - about {1}' -f $d.Letter,(Format-YumDuration (Get-YumFreeSpaceWipeEstimate $d.Free))) }catch{}
+    $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromSeconds(2); $t.Tag=$job
+    $t.Add_Tick({param($s,$e)
+        $j=$s.Tag; $done=$true; try{ $done=$j.Process.HasExited }catch{}
+        if(-not $done){ return }
+        $s.Stop(); $script:Yum['WipeJob']=$null
+        $code=-1; try{ $code=$j.Process.ExitCode }catch{}
+        [void](Remove-YumFreeSpaceWipeLeftover -Letter $j.Letter)
+        try{ $pg=$script:Yum.Pages['DiskCleanup']; $b=$(if($pg -and $pg.Window.Tag){ $pg.Window.Tag.Ui.Wipe }else{ $j.Button }); if($b){ $b.Content=[string][char]0xE75C+'  Wipe free space…' } }catch{}
+        $mins=[int]((Get-Date)-$j.Started).TotalMinutes
+        $text=$(if($j.Stopped){ 'Free-space wipe on {0}: stopped. The space it had filled is free again.' -f $j.Letter }elseif($code -eq 0){ 'Free space on {0}: wiped ({1} min). Files deleted before now can''t be recovered.' -f $j.Letter,$mins }else{ 'The free-space wipe on {0}: did not finish (Windows'' tool reported {1}). The space it had filled is free again; you can try again.' -f $j.Letter,$code })
+        try{ Write-YumLog $text }catch{}
+        try{ Show-YumToast -Text $text -Kind $(if($code -eq 0 -or $j.Stopped){'Ok'}else{'Warn'}) -Seconds 8 }catch{}
     })
     $t.Start()
 }

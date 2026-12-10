@@ -21,6 +21,7 @@
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
         <Button x:Name="Orphans" Content="&#xE74C;  Leftovers of removed programs…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Folders, shortcuts, tasks and start-with-Windows entries left by programs that are no longer installed (also ones removed without YUMRAM). You see the list and choose; never part of the automatic clean."/>
         <Button x:Name="Shred" Content="&#xE74D;  Shred files…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Delete files so they can never be recovered - not even with recovery tools. YUMRAM asks first."/>
+        <Button x:Name="Wipe" Content="&#xE75C;  Wipe free space…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Overwrite a hard drive's free space so files deleted earlier can't be recovered either. Your files are not touched. YUMRAM asks first."/>
         <Button x:Name="UsageExplorer" Content="&#xE838;  Open in File Explorer" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Open This PC in File Explorer to see what is using each drive.&#10;Tip: in a folder, sort by Size, or use Windows Settings, System, Storage."/>
         <Button x:Name="Reload" Content="  Check again" Style="{StaticResource ScanButton}" ToolTip="Measure every category again."/>
       </StackPanel>

@@ -5,6 +5,9 @@
 - **Quick scan works again** (broken since 5.27.8): starting a Quick scan, a scan of one folder (also from the right-click
   menu) or a Full scan on a PC with one drive stopped at once with "The property 'Count' cannot be found" - nothing
   was scanned. Found by the full UI test; `Tests\ScanStartTest.ps1` now starts all three the way the app does.
+- **Wipe free space** (Disk cleanup): overwrites a hard drive's free space with Windows' own tool, so files deleted
+  earlier can't be recovered either (like CCleaner Drive Wiper and Eraser). Says how long it takes, can be stopped and
+  cleans up after itself. Not offered on SSDs, where Windows already erases deleted files and a wipe only wears the drive.
 - **Empty lists explain themselves**: an empty list on 13 pages now says what fills it there and which button to press
   (e.g. "No updates listed - press Check again") instead of one shared note.
 - **Signed threat database** (GitHub #11): the daily build signs the database with its own key and YUMRAM checks the
