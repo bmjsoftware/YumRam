@@ -88,6 +88,9 @@ function Invoke-YumOwnScan {
         $lines=@(('YUMRAM scan {0:u} - engine: {1:N0} rules, {2:N0} hashes' -f (Get-Date),$e.RuleCount,$e.HashCount),('Scanned: '+($Targets -join '; ')),('Files: {0:N0}, found: {1}, unreadable: {2}, skipped (empty or over 200 MB): {3}, unchanged since checked clean: {5:N0}, {4:N1} s' -f [int]$Shared.Files,$found.Count,$e.Errors,$e.Skipped,$sw.Elapsed.TotalSeconds,$e.CleanSkipped))
         if($memCount){ $lines+=('Memory of {0:N0} running programs checked.' -f $memCount) }
         if($e.ChangedDuringScan){ $lines+=('{0:N0} file(s) changed while they were being checked (another program was writing them); they are checked again next scan and must be scanned again before quarantine.' -f $e.ChangedDuringScan) }   # 5.28.4 (#15)
+        if($e.StreamsScanned){ $lines+=('{0:N0} hidden data stream(s) (NTFS alternate data streams) checked as well.' -f $e.StreamsScanned) }
+        if($e.LinksSkipped){ $lines+=('{0:N0} link(s) or junction(s) not followed (they point to another place).' -f $e.LinksSkipped) }
+        if($e.OnlineOnlySkipped){ $lines+=('{0:N0} online-only cloud file(s) not opened (reading them would download them); they are checked once they are on this PC.' -f $e.OnlineOnlySkipped) }
         if($partly){ $lines+=('{0:N0} large file(s) reached the time limit for the slowest rules and were checked by the rest (a different set each file).' -f $partly) }
         foreach($h in $found){ $lines+=('{0}: {1} ({2})' -f $h.Path,$h.Threat,$h.Layer) }
         [IO.File]::WriteAllLines($log,[string[]]$lines)

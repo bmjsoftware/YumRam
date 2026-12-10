@@ -346,8 +346,10 @@ function Move-YumToQuarantine {
     # only that exact file is moved: if it changed or was replaced since the scan, nothing is moved.
     param([Parameter(Mandatory=$true)][string]$Path,[string]$Threat='',[string]$Sha256='',[string]$FileId='')
     try{
-        if(-not [IO.File]::Exists($Path)){ return [pscustomobject]@{Success=$false;Message='The file is not there any more.'} }
         Initialize-YumFileVault
+        # 5.28.4 (#15): a hidden data stream ("file.txt:name") is checked through its own handle.
+        $there=$(if([YumScan.FileVault]::IsStreamPath($Path)){ $null -ne [YumScan.FileVault]::IdentityOf($Path) }else{ [IO.File]::Exists($Path) })
+        if(-not $there){ return [pscustomobject]@{Success=$false;Message='The file is not there any more.'} }
         $p=Get-YumClamAvPaths
         $items=@(Get-YumQuarantine)
         $id=[guid]::NewGuid().ToString('N'); $dest=Join-Path $p.Quarantine ($id+'.quarantine')
@@ -359,12 +361,41 @@ function Move-YumToQuarantine {
             return [pscustomobject]@{Success=$false;Message=[string]$r.Message;Changed=[bool]$r.Changed}
         }
         $entry.Sha256=[string]$r.Sha256; $entry.Size=[long]$r.Size; $entry.FileId=[string]$r.FileId; $entry.State='Done'
+        [void](Protect-YumQuarantinePayload -Path $dest)
         try{ Save-YumQuarantineIndex -Items (@($items)+@($entry)) }catch{}   # if this fails, the next look settles it (Prepared + payload = Done)
         try{ Write-YumLog ('Quarantine: moved {0} ({1}, SHA-256 {2}) to quarantine{3}.' -f $Path,$Threat,$r.Sha256,$(if($r.Copied){' (copied from another drive, checked, original deleted)'}else{''})) }catch{}
         return [pscustomobject]@{Success=$true;Message='Moved to quarantine. You can put it back or delete it for good.';Id=$id}
     }catch [UnauthorizedAccessException]{
         return [pscustomobject]@{Success=$false;Message='Windows did not allow it (the file is in a protected folder or in use). Run YUMRAM as administrator, or close the program using it.'}
     }catch{ return [pscustomobject]@{Success=$false;Message=$_.Exception.Message} }
+}
+
+function Protect-YumQuarantinePayload {
+    # 5.28.4 (#15): a quarantined file gets its own permissions - you (read and delete only: it cannot be run or changed),
+    # SYSTEM and Administrators. Not inherited, so a program running as you cannot run it or quietly swap its content
+    # without first changing the permissions (which YUMRAM's hash check on put back / delete would still catch).
+    param([string]$Path)
+    try{
+        $acl=New-Object System.Security.AccessControl.FileSecurity
+        $acl.SetAccessRuleProtection($true,$false)
+        $me=[System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        $sys=New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'; $adm=New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($me,([System.Security.AccessControl.FileSystemRights]'ReadData, ReadAttributes, ReadExtendedAttributes, ReadPermissions, Delete, Synchronize'),'Allow')))
+        foreach($s in $sys,$adm){ $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($s,'FullControl','Allow'))) }
+        [IO.File]::SetAccessControl($Path,$acl)
+        return $true
+    }catch{ try{ Write-YumLog ('Quarantine: could not set permissions on {0}: {1}' -f $Path,$_.Exception.Message) }catch{}; return $false }
+}
+
+function Reset-YumRestoredPermissions {
+    # A file put back takes the permissions of the folder it is back in (the quarantine-only ones are removed).
+    param([string]$Path)
+    try{
+        $acl=[IO.File]::GetAccessControl($Path)
+        foreach($rule in @($acl.GetAccessRules($true,$false,[System.Security.Principal.SecurityIdentifier]))){ [void]$acl.RemoveAccessRuleSpecific($rule) }
+        $acl.SetAccessRuleProtection($false,$false)
+        [IO.File]::SetAccessControl($Path,$acl)
+    }catch{ try{ Write-YumLog ('Quarantine: could not reset permissions on {0}: {1}' -f $Path,$_.Exception.Message) }catch{} }
 }
 
 function Restore-YumFromQuarantine {
@@ -375,6 +406,9 @@ function Restore-YumFromQuarantine {
     try{
         Initialize-YumFileVault
         $dest=[string]$it.Original
+        # 5.28.4 (#15): a hidden data stream comes back as a normal file next to its file ("report.docx.name.restored"),
+        # never written back into the file.
+        if([YumScan.FileVault]::IsStreamPath($dest)){ $k=$dest.LastIndexOf(':'); $sn=($dest.Substring($k+1) -replace '[\\/:*?"<>|]','_'); $dest=('{0}.{1}.restored' -f $dest.Substring(0,$k),$sn) }
         # Never overwrite: a file now at the old place stays, the restored one gets " (restored)" / " (restored 2)" ...
         $n=1
         while([IO.File]::Exists($dest) -or [IO.Directory]::Exists($dest)){ $dest=Join-Path (Split-Path ([string]$it.Original)) ('{0} (restored{1}){2}' -f [IO.Path]::GetFileNameWithoutExtension([string]$it.Original),$(if($n -gt 1){' '+$n}else{''}),[IO.Path]::GetExtension([string]$it.Original)); $n++ }
@@ -382,6 +416,7 @@ function Restore-YumFromQuarantine {
         Set-YumQuarantineItemState -Items $items -Id $Id -State 'Restoring'; Save-YumQuarantineIndex -Items $items
         $r=[YumScan.FileVault]::MoveVerified((Join-Path $p.Quarantine ($Id+'.quarantine')),$dest,[string]$it.Sha256,'')
         if(-not $r.Ok){ Set-YumQuarantineItemState -Items $items -Id $Id -State 'Done'; Save-YumQuarantineIndex -Items $items; return [pscustomobject]@{Success=$false;Message=[string]$r.Message} }
+        Reset-YumRestoredPermissions -Path $dest
         try{ Save-YumQuarantineIndex -Items @($items | Where-Object { $_.Id -ne $Id }) }catch{}
         try{ Write-YumLog ('Quarantine: put back {0} (SHA-256 {1}).' -f $dest,$r.Sha256) }catch{}
         return [pscustomobject]@{Success=$true;Message=('Put back: {0}' -f $dest)}

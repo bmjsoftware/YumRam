@@ -1,0 +1,98 @@
+﻿#requires -Version 5.1
+# Copyright (C) 2026 BMJ Software
+# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
+# 5.28.4 (GitHub #15, part 2): what a scan covers is explicit.
+#  1. Hidden NTFS data streams ("file.txt:name") are scanned on their own; Mark-of-the-Web (Zone.Identifier) is metadata.
+#  2. A find in a stream is quarantined as that stream only (the file itself stays), verified; put back comes back as a
+#     separate file next to it, never written into the file.
+#  3. A quarantined file cannot be run or changed by your programs (own permissions); put back gives normal permissions.
+#  4. Junctions and file links are not followed (they would read outside what you chose); counted in the log.
+#  5. A damaged archive is "not read in full": never remembered as clean.
+# Temp folders only.
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+$repoRoot=Split-Path -Parent $PSScriptRoot
+. (Join-Path $repoRoot 'App\Bootstrap.ps1')
+Initialize-YumConfig; $script:Yum.Config.Logging=$false
+function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw $Message } }
+$tmp=Join-Path ([IO.Path]::Combine($env:LOCALAPPDATA,'Temp')) ('yum-cov-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $tmp | Out-Null
+$oldDir=$script:Yum.ConfigDirectory; $script:Yum.ConfigDirectory=$tmp
+$marker='YUMCOV-TEST-MARKER-4417'
+try{
+    Initialize-YumFileVault
+    $e=New-Object YumScan.Engine; $e.LoadRulesText(('rule YumCovTest {{ strings: $a = "{0}" condition: $a }}' -f $marker),'cov.yar')
+    $root=Join-Path $tmp 'scan'; New-Item -ItemType Directory $root | Out-Null
+    $mk={ [hashtable]::Synchronized(@{Files=0;Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))}) }
+
+    # ---- 1. Streams
+    $host1=Join-Path $root 'notes.txt'; [IO.File]::WriteAllText($host1,'just some notes')
+    Set-Content -LiteralPath $host1 -Stream 'payload' -Value ('hidden '+$marker)
+    $zone=Join-Path $root 'download.txt'; [IO.File]::WriteAllText($zone,'a download')
+    Set-Content -LiteralPath $zone -Stream 'Zone.Identifier' -Value ("[ZoneTransfer]`r`nZoneId=3`r`nReferrerUrl="+$marker)
+    $st=@([YumScan.FileVault]::NamedStreams($host1)); Assert-That ($st.Count -eq 1 -and $st[0].Key -eq 'payload') 'The hidden stream is listed by name.'
+    Assert-That (@([YumScan.FileVault]::NamedStreams($zone)).Count -eq 0) 'Mark-of-the-Web is not listed as content.'
+    $h=@($e.ScanFile($host1))
+    Assert-That ($h.Count -eq 1 -and $h[0].Path -eq ($host1+':payload') -and $h[0].Detail -match 'hidden data stream') ('A find in a hidden stream names the stream: '+$(if($h){$h[0].Path}else{'nothing'}))
+    $streamSha=(Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::ASCII.GetBytes(('hidden '+$marker)+"`r`n"))) -Algorithm SHA256).Hash
+    Assert-That ($h[0].Sha256 -eq $streamSha) 'The find carries the hash of the stream''s own bytes.'
+    Assert-That (@($e.ScanFile($zone)).Count -eq 0) 'Mark-of-the-Web is not scanned as a payload.'
+    $s=& $mk; $e.ScanTree([string[]]@($root),$s,[string[]]@())
+    Assert-That (@($s.Found).Count -eq 1 -and $e.StreamsScanned -ge 1) ('A folder scan checks streams too ({0} found, {1} streams).' -f @($s.Found).Count,$e.StreamsScanned)
+    'Streams: OK'
+
+    # ---- 2. Quarantine a stream (verified), put it back as its own file
+    $q=Move-YumToQuarantine -Path $h[0].Path -Threat 'YumCovTest' -Sha256 $h[0].Sha256 -FileId $h[0].FileId
+    Assert-That ([bool]$q.Success) ('The stream is quarantined: '+$q.Message)
+    Assert-That ([IO.File]::ReadAllText($host1) -eq 'just some notes' -and @([YumScan.FileVault]::NamedStreams($host1)).Count -eq 0) 'Only the stream was removed; the file itself is untouched.'
+    $qi=@(Get-YumQuarantine | Where-Object { $_.Id -eq $q.Id })[0]
+    Assert-That ($qi.Sha256 -eq $streamSha -and $qi.Original -eq ($host1+':payload')) 'The record names the stream and its hash.'
+    $payload=Join-Path (Get-YumClamAvPaths).Quarantine ($q.Id+'.quarantine')
+
+    # ---- 3. Payload permissions
+    $acl=[IO.File]::GetAccessControl($payload); $me=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $mine=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference -eq $me -and $_.AccessControlType -eq 'Allow' })
+    $rights=0; foreach($r in $mine){ $rights=$rights -bor [int]$r.FileSystemRights }
+    Assert-That ($acl.AreAccessRulesProtected) 'The quarantined file does not inherit the folder''s permissions.'
+    Assert-That (($rights -band 0x20) -eq 0 -and ($rights -band 0x2) -eq 0 -and ($rights -band 0x4) -eq 0 -and ($rights -band 0x10000) -ne 0) ('You can read and delete it, not run or change it (rights 0x{0:X}).' -f $rights)
+    $ex=$null; try{ [IO.File]::AppendAllText($payload,'x') }catch{ $ex=$_ }; Assert-That ($null -ne $ex) 'Writing into the quarantined file is refused.'
+    $r=Restore-YumFromQuarantine -Id $q.Id
+    $back=$host1+'.payload.restored'
+    Assert-That ([bool]$r.Success -and [IO.File]::Exists($back) -and [IO.File]::ReadAllText($back) -match $marker) ('Put back: a separate file next to it: '+$r.Message)
+    Assert-That (@([YumScan.FileVault]::NamedStreams($host1)).Count -eq 0) 'Put back never writes into the file.'
+    Assert-That (-not ([IO.File]::GetAccessControl($back)).AreAccessRulesProtected) 'A file put back has normal (inherited) permissions again.'
+    Remove-Item -LiteralPath $back -Force
+    # A changed stream is left alone.
+    Set-Content -LiteralPath $host1 -Stream 'payload' -Value ('hidden '+$marker)
+    $h2=@($e.ScanFile($host1))[0]; Set-Content -LiteralPath $host1 -Stream 'payload' -Value ('changed '+$marker)
+    $q2=Move-YumToQuarantine -Path $h2.Path -Threat 'YumCovTest' -Sha256 $h2.Sha256 -FileId $h2.FileId
+    Assert-That (-not $q2.Success -and [bool]$q2.Changed -and @([YumScan.FileVault]::NamedStreams($host1)).Count -eq 1) 'A stream changed since the scan is not moved.'
+    Remove-Item -LiteralPath $host1 -Stream 'payload'
+    'Quarantine and permissions: OK'
+
+    # ---- 4. Links
+    $outside=Join-Path $tmp 'outside'; New-Item -ItemType Directory $outside | Out-Null
+    [IO.File]::WriteAllText((Join-Path $outside 'secret.txt'),$marker)
+    New-Item -ItemType Junction -Path (Join-Path $root 'jump') -Target $outside | Out-Null
+    Assert-That ([YumScan.FileVault]::IsLink((Join-Path $root 'jump')) -and -not [YumScan.FileVault]::IsLink($root)) 'A junction is recognised as a link; a folder is not.'
+    $fileLink=$false; try{ New-Item -ItemType SymbolicLink -Path (Join-Path $root 'secret-link.txt') -Target (Join-Path $outside 'secret.txt') -ErrorAction Stop | Out-Null; $fileLink=$true }catch{}
+    $s=& $mk; $e.ScanTree([string[]]@($root),$s,[string[]]@())
+    Assert-That (@($s.Found).Count -eq 0 -and $e.LinksSkipped -ge $(if($fileLink){2}else{1})) ('Links are not followed ({0} found, {1} links skipped, file link test: {2}).' -f @($s.Found).Count,$e.LinksSkipped,$fileLink)
+    'Links: OK'
+
+    # ---- 5. A damaged archive is never remembered as clean
+    $cz=Join-Path $tmp 'cz'; New-Item -ItemType Directory $cz | Out-Null
+    $zipBytes=[byte[]](0x50,0x4B,0x03,0x04)+[byte[]](1..4000 | ForEach-Object { [byte](($_*37) % 251) })
+    [IO.File]::WriteAllBytes((Join-Path $cz 'broken.zip'),$zipBytes)
+    [IO.File]::WriteAllText((Join-Path $cz 'plain.txt'),'plain')
+    $cf=Join-Path $tmp 'clean.bin'
+    $e.LoadCleanCache($cf,'c1'); $s=& $mk; $e.ScanTree([string[]]@($cz),$s,[string[]]@()); $e.SaveCleanCache($cf)
+    $e.LoadCleanCache($cf,'c1'); $s=& $mk; $e.ScanTree([string[]]@($cz),$s,[string[]]@())
+    Assert-That ($e.CleanSkipped -eq 1) ('Only the plain file is remembered as clean; the damaged archive is read again ({0} skipped).' -f $e.CleanSkipped)
+    'Damaged archives: OK'
+
+    # ---- 6. Wiring
+    $ys=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\YumScan.ps1'))
+    Assert-That ($ys -match 'StreamsScanned' -and $ys -match 'LinksSkipped' -and $ys -match 'OnlineOnlySkipped') 'The scan log says what was checked and what was not.'
+}
+finally{ $script:Yum.ConfigDirectory=$oldDir; try{ cmd /c rmdir (Join-Path $tmp 'scan\jump') 2>$null }catch{}; Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+'ScanCoverageTest passed'

@@ -66,7 +66,11 @@ try{
     $r=Restore-YumFromQuarantine -Id $items[0].Id
     Assert-That ($r.Success -and [IO.File]::ReadAllText($orig) -eq 'user made a new file here' -and [IO.File]::Exists((Join-Path $files 'bad (restored).txt'))) 'Put back next to a new file, never over it.'
     $m=Move-YumToQuarantine -Path $orig -Threat 'T2'; $it=@(Get-YumQuarantine | Where-Object { $_.Threat -eq 'T2' })[0]
-    [IO.File]::WriteAllText((Join-Path $p.Quarantine ($it.Id+'.quarantine')),'tampered')
+    $pf=Join-Path $p.Quarantine ($it.Id+'.quarantine'); $ex=$null; try{ [IO.File]::WriteAllText($pf,'tampered') }catch{ $ex=$_ }
+    Assert-That ($null -ne $ex) 'A stored file cannot simply be overwritten (its own permissions, #15).'
+    # A program that first takes the permissions back and then swaps the content is still caught by the hash check:
+    $acl=New-Object Security.AccessControl.FileSecurity; $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User,'FullControl','Allow'))); [IO.File]::SetAccessControl($pf,$acl)
+    [IO.File]::WriteAllText($pf,'tampered')
     $r=Restore-YumFromQuarantine -Id $it.Id
     Assert-That (-not $r.Success -and -not [IO.File]::Exists($orig) -and @(Get-YumQuarantine | Where-Object { $_.Id -eq $it.Id }).Count -eq 1) 'A stored file that changed is not put back.'
     $r=Remove-YumQuarantineItem -Id $it.Id

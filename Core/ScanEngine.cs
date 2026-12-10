@@ -53,6 +53,65 @@ namespace YumScan
         const uint ATTR_REPARSE = 0x400;
         public static bool TestForceCopy;   // tests: take the other-drive path (copy, check, delete) on one drive
 
+        // 5.28.4 (GitHub #15): NTFS alternate data streams ("file.txt:hidden") and links.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        struct FINDSTREAM { public long Size; [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 296)] public string Name; }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern IntPtr FindFirstStreamW(string name, int level, out FINDSTREAM data, int flags);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern bool FindNextStreamW(IntPtr h, out FINDSTREAM data);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool FindClose(IntPtr h);
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct TAGINFO { public uint Attr; public uint Tag; }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandleEx(Microsoft.Win32.SafeHandles.SafeFileHandle h, int cls, out TAGINFO info, int size);
+        // "C:\dir\file.txt:name" - a colon after the last backslash.
+        public static bool IsStreamPath(string p)
+        {
+            if (string.IsNullOrEmpty(p)) return false;
+            int c = p.LastIndexOf(':'), s = p.LastIndexOf('\\'); return c > s && c > 1;
+        }
+        // Named data streams of a file (not the file's own content, not Mark-of-the-Web): "name" -> size. Empty when the
+        // file system has none (FAT, exFAT, network shares that do not report them).
+        public static List<KeyValuePair<string, long>> NamedStreams(string path)
+        {
+            var l = new List<KeyValuePair<string, long>>(); FINDSTREAM d;
+            IntPtr h = FindFirstStreamW(path, 0, out d, 0); if (h == new IntPtr(-1)) return l;
+            try
+            {
+                do
+                {
+                    string n = d.Name ?? "";   // "::$DATA" (the file itself) or ":name:$DATA"
+                    if (!n.EndsWith(":$DATA", StringComparison.OrdinalIgnoreCase)) continue;
+                    n = n.Substring(1, n.Length - 7); if (n.Length == 0) continue;
+                    if (string.Equals(n, "Zone.Identifier", StringComparison.OrdinalIgnoreCase)) continue;   // where it came from - metadata, not content
+                    l.Add(new KeyValuePair<string, long>(n, d.Size));
+                } while (FindNextStreamW(h, out d));
+            }
+            finally { FindClose(h); }
+            return l;
+        }
+        // A symbolic link or junction (opening it would read another place): true. Cloud files (OneDrive), deduplicated
+        // and compressed system files also carry a reparse point but are the file itself: false.
+        public static bool IsLink(string path)
+        {
+            using (var h = CreateFileW(path, 0x80, SHARE_READ | 2 | 4, IntPtr.Zero, OPEN_EXISTING, FLAG_OPEN_REPARSE_POINT | 0x02000000, IntPtr.Zero))   // FILE_READ_ATTRIBUTES; folders need BACKUP_SEMANTICS
+            {
+                TAGINFO t; if (h.IsInvalid || !GetFileInformationByHandleEx(h, 9, out t, 8)) return false;
+                if ((t.Attr & ATTR_REPARSE) == 0) return false;
+                return t.Tag == 0xA000000C || t.Tag == 0xA0000003 || t.Tag == 0x80000023;   // symlink, junction/mount point, AF_UNIX
+            }
+        }
+        // Online-only cloud file: reading it would download it.
+        public static bool IsOnlineOnly(FileAttributes a) { return ((int)a & (0x400000 | 0x1000)) != 0; }   // RECALL_ON_DATA_ACCESS, OFFLINE
+        public static FileStream OpenForScan(string path)
+        {
+            if (!IsStreamPath(path)) return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan);
+            var h = Open(path, GENERIC_READ, SHARE_READ | 2 | 4);
+            if (h.IsInvalid) { int e = System.Runtime.InteropServices.Marshal.GetLastWin32Error(); h.Dispose(); throw new IOException(new System.ComponentModel.Win32Exception(e).Message); }
+            return new FileStream(h, FileAccess.Read, 1 << 16, false);
+        }
+
         // "volume-fileid|size|written|attributes" from an open handle; null when the file system cannot say.
         public static string State(Microsoft.Win32.SafeHandles.SafeFileHandle h)
         {
@@ -122,7 +181,8 @@ namespace YumScan
                     long n; r.Sha256 = HashFrom(fs, out n); r.Size = n;
                     if (!string.IsNullOrEmpty(expectSha256) && !string.Equals(expectSha256, r.Sha256, StringComparison.OrdinalIgnoreCase)) { r.Changed = true; r.Message = "The file changed after the scan. Scan it again before moving it."; return r; }
                     if (File.Exists(dest) || Directory.Exists(dest)) { r.Message = "The destination already exists: " + dest; return r; }
-                    int err = TestForceCopy ? 17 : RenameHandle(h, dest);
+                    // A data stream cannot be renamed to another file: it is copied out, checked, and the stream deleted.
+                    int err = TestForceCopy || IsStreamPath(path) ? 17 : RenameHandle(h, dest);
                     if (err == 0) { r.Ok = true; return r; }
                     if (err != 17) { r.Message = new System.ComponentModel.Win32Exception(err).Message; return r; }
                     // Another drive: copy from this same open file, flush, check, then delete the original through the handle.
@@ -1569,18 +1629,45 @@ namespace YumScan
             var hits = ScanFileCore(path, out h256, out id, out size, out changed);
             if (changed) { tCut = true; System.Threading.Interlocked.Increment(ref ChangedDuringScan); }
             foreach (var h in hits) { h.Sha256 = h256; h.FileId = id; h.Size = size; h.Changed = changed; }
+            // 5.28.4 (#15): hidden data streams ("file:name") are checked on their own - malware can hide there behind a
+            // harmless file. Mark-of-the-Web (Zone.Identifier) is metadata and skipped. At most 16 per file, each within the
+            // read limit; anything over is "not read in full" (never remembered as clean).
+            if (ScanStreams && !FileVault.IsStreamPath(path))
+            {
+                List<KeyValuePair<string, long>> streams = null;
+                try { streams = FileVault.NamedStreams(path); } catch (Exception) { }
+                if (streams != null)
+                {
+                    int n = 0;
+                    foreach (var s in streams)
+                    {
+                        if (s.Value <= 0) continue;
+                        if (++n > 16 || s.Value > MaxReadBytes) { tCut = true; continue; }
+                        string sp = path + ":" + s.Key, sh; string sid; long ss; bool sc;
+                        try
+                        {
+                            var shits = ScanFileCore(sp, out sh, out sid, out ss, out sc);
+                            System.Threading.Interlocked.Increment(ref StreamsScanned);
+                            if (sc) { tCut = true; System.Threading.Interlocked.Increment(ref ChangedDuringScan); }
+                            foreach (var h in shits) { h.Path = sp; h.Sha256 = sh; h.FileId = sid; h.Size = ss; h.Changed = sc; h.Detail = "hidden data stream \"" + s.Key + "\"; " + h.Detail; hits.Add(h); }
+                        }
+                        catch (Exception) { tCut = true; }
+                    }
+                }
+            }
             return hits;
         }
+        public bool ScanStreams = true;
+        public int StreamsScanned, LinksSkipped, OnlineOnlySkipped;
         List<ScanHit> ScanFileCore(string path, out string h256, out string fileId, out long size, out bool changed)
         {
             var hits = new List<ScanHit>();
             h256 = null; fileId = null; size = 0; changed = false;
-            FileInfo fi = new FileInfo(path);
-            if (!fi.Exists) return hits;
+            if (!FileVault.IsStreamPath(path) && !File.Exists(path)) return hits;
             byte[] buf; int len; string h1 = null, h5 = null;
             // Shared read (other programs keep working); the file's identity, size and write time are taken from the handle
             // before and after the read - if any of them moved, the result is marked "changed during scan".
-            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan))
+            using (var fs = FileVault.OpenForScan(path))
             {
                 string before = FileVault.State(fs.SafeFileHandle); fileId = FileVault.IdOf(before);
                 long len0 = fs.Length;
@@ -1622,14 +1709,14 @@ namespace YumScan
                     // only when it is still the same, unchanged file; otherwise the result is marked changed.
                     try
                     {
-                        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                        using (var fs = FileVault.OpenForScan(path))
                         {
                             string now = FileVault.State(fs.SafeFileHandle);
                             if (now == null || FileVault.IdOf(now) != fileId || fs.Length != size) changed = true;
                             else ScanIso(path, fs, hits, 0, bud);
                         }
                     }
-                    catch (Exception) { }
+                    catch (Exception) { tCut = true; }   // 5.28.4 (#15): an image that could not be read is not "clean"
                 }
                 else if (size <= MaxReadBytes) ScanContainer(path, buf, len, hits, 0, bud);
             }
@@ -1660,7 +1747,7 @@ namespace YumScan
                 else if (IsTar(buf, len)) ScanTar(name, buf, len, hits, depth, bud);
                 else if (IsIso(buf, len)) using (var ms = new MemoryStream(buf, 0, len, false)) ScanIso(name, ms, hits, depth, bud);
             }
-            catch (Exception) { }   // encrypted or damaged: nothing to say
+            catch (Exception) { tCut = true; }   // damaged or unreadable: not read in full, so never remembered as clean (#15)
         }
 
         // One file found inside a container: fingerprint, rules, heuristics - then, if clean, look inside it too.
@@ -1794,7 +1881,7 @@ namespace YumScan
         public int Errors, Skipped;
         public void ScanTree(string[] targets, System.Collections.Hashtable shared, string[] excludeDirs)
         {
-            var found = shared["Found"] as System.Collections.IList; int files = 0; Errors = 0; Skipped = 0; CleanSkipped = 0; ChangedDuringScan = 0;
+            var found = shared["Found"] as System.Collections.IList; int files = 0; Errors = 0; Skipped = 0; CleanSkipped = 0; ChangedDuringScan = 0; StreamsScanned = 0; LinksSkipped = 0; OnlineOnlySkipped = 0;
             var excl = new List<string>(); foreach (string x in excludeDirs ?? new string[0]) if (!string.IsNullOrEmpty(x)) excl.Add(x.TrimEnd('\\').ToLowerInvariant());
             shared["Phase"] = "Scanning";
             var stack = new Stack<string>();
@@ -1810,6 +1897,10 @@ namespace YumScan
                 try
                 {
                     var fi = new FileInfo(f);
+                    // 5.28.4 (#15): a link is not opened (it would read a place outside what you chose to scan); an online-only
+                    // cloud file is not opened either (reading it would download it). Both are counted and named in the log.
+                    if (FileVault.IsOnlineOnly(fi.Attributes)) { System.Threading.Interlocked.Increment(ref OnlineOnlySkipped); goto counted; }
+                    if ((fi.Attributes & FileAttributes.ReparsePoint) != 0 && FileVault.IsLink(f)) { System.Threading.Interlocked.Increment(ref LinksSkipped); goto counted; }
                     if (fi.Length > MaxFileBytes || fi.Length == 0) { System.Threading.Interlocked.Increment(ref Skipped); }
                     else
                     {
@@ -1862,7 +1953,8 @@ namespace YumScan
                     var subs = new List<string>(Directory.EnumerateDirectories(d)); subs.Reverse();
                     foreach (string s in subs)
                     {
-                        try { if ((File.GetAttributes(s) & FileAttributes.ReparsePoint) != 0) continue; } catch (Exception) { continue; }
+                        // Junctions and folder links are not followed; a OneDrive (cloud) folder is a real folder and is.
+                        try { if ((File.GetAttributes(s) & FileAttributes.ReparsePoint) != 0 && FileVault.IsLink(s)) { System.Threading.Interlocked.Increment(ref LinksSkipped); continue; } } catch (Exception) { continue; }
                         stack.Push(s);
                     }
                 }
