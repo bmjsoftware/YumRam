@@ -39,6 +39,10 @@ Every account with these roles uses multi-factor authentication on GitHub and on
 A signing request is refused when the tests did not pass, the build did not come from the release workflow, or the files
 are not exactly the ones the workflow built.
 
+The release workflow already contains the signing steps; they switch on once the repository has the SignPath secret
+and variable (`Docs/SIGNPATH-APPLICATION.md`). They sign `YUMRAM.exe` first, build the zip and installer around the
+signed file, sign the installer, and check every signature before anything is published.
+
 ## Privacy
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or

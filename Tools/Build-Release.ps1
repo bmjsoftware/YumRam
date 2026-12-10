@@ -10,12 +10,34 @@ for every asset; YUMRAM's updater prefers that and falls back to SHA256SUMS.txt.
 
   powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1
   -Version 9.9.9 -OutDir <dir>   (tests: build a package with another version number)
+
+Code signing (GitHub #9, .github/workflows/release.yml) signs in two rounds, because YUMRAM.exe is inside the zip and
+the zip is inside the installer:
+  -ExeOnly                 build only YUMRAM.exe into -OutDir (to be signed)
+  -SignedExe <file>        build the zip and the installer around this (signed) YUMRAM.exe instead of building one
+  -SumsOnly                write SHA256SUMS.txt again for the zip and installer in -OutDir (after the installer is signed)
 #>
-param([string]$Version,[string]$OutDir,[switch]$AsInvoker)
+param([string]$Version,[string]$OutDir,[switch]$AsInvoker,[switch]$ExeOnly,[string]$SignedExe,[switch]$SumsOnly)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 if(-not $Version){$Version=([IO.File]::ReadAllText((Join-Path $root 'VERSION'))).Trim()}
 if(-not $OutDir){$OutDir=Join-Path $root 'dist'}
+function Write-YumReleaseSums([string]$Dir,[string]$Ver){
+    $z=Join-Path $Dir ('YUMRAM-{0}.zip' -f $Ver); $s=Join-Path $Dir ('YUMRAM-Setup-{0}.exe' -f $Ver)
+    foreach($f in $z,$s){ if(-not (Test-Path -LiteralPath $f)){ throw ('Missing {0}' -f $f) } }
+    $zh=(Get-FileHash -LiteralPath $z -Algorithm SHA256).Hash.ToLowerInvariant(); $sh=(Get-FileHash -LiteralPath $s -Algorithm SHA256).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText((Join-Path $Dir 'SHA256SUMS.txt'),(('{0}  {1}' -f $zh,[IO.Path]::GetFileName($z))+"`n"+('{0}  {1}' -f $sh,[IO.Path]::GetFileName($s))+"`n"))
+    return $zh
+}
+if($SumsOnly){ New-Item -ItemType Directory -Path $OutDir -Force | Out-Null; $h=Write-YumReleaseSums -Dir $OutDir -Ver $Version; Write-Host ('SHA256SUMS.txt written (zip {0}).' -f $h); return }
+if($ExeOnly){
+    New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+    $buildArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'Build-Launcher.ps1'),'-Out',(Join-Path $OutDir 'YUMRAM.exe')); if($AsInvoker){$buildArgs+='-AsInvoker'}
+    & powershell.exe @buildArgs
+    if($LASTEXITCODE -ne 0){throw 'Building YUMRAM.exe failed.'}
+    Write-Host ('YUMRAM.exe for signing: {0}' -f (Join-Path $OutDir 'YUMRAM.exe')); return
+}
+if($SignedExe -and -not (Test-Path -LiteralPath $SignedExe)){ throw ('Missing {0}' -f $SignedExe) }
 $stage=Join-Path $env:TEMP ('yumram-release-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
@@ -37,8 +59,11 @@ try{
     [IO.File]::WriteAllText($cfg,$json,(New-Object Text.UTF8Encoding($false)))
     $build=Join-Path $PSScriptRoot 'Build-Launcher.ps1'
     $buildArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$build,'-Out',(Join-Path $stage 'YUMRAM.exe'));if($AsInvoker){$buildArgs+='-AsInvoker'}
-    & powershell.exe @buildArgs
-    if($LASTEXITCODE -ne 0){throw 'Building YUMRAM.exe failed.'}
+    if($SignedExe){ Copy-Item -LiteralPath $SignedExe -Destination (Join-Path $stage 'YUMRAM.exe') -Force }
+    else{
+        & powershell.exe @buildArgs
+        if($LASTEXITCODE -ne 0){throw 'Building YUMRAM.exe failed.'}
+    }
     $zip=Join-Path $OutDir ('YUMRAM-{0}.zip' -f $Version)
     if(Test-Path -LiteralPath $zip){Remove-Item -LiteralPath $zip -Force}
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -73,9 +98,7 @@ try{
     $setupOut=& $csc @setupArgs 2>&1
     try{ Remove-Item -LiteralPath $setupVer -Force -ErrorAction SilentlyContinue }catch{}
     if($LASTEXITCODE -ne 0){throw ("Building the installer failed:`n{0}" -f ($setupOut -join "`n"))}
-    $setupHash=(Get-FileHash -LiteralPath $setupExe -Algorithm SHA256).Hash.ToLowerInvariant()
-    $hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-    [IO.File]::WriteAllText((Join-Path $OutDir 'SHA256SUMS.txt'),(('{0}  {1}' -f $hash,[IO.Path]::GetFileName($zip))+"`n"+('{0}  {1}' -f $setupHash,[IO.Path]::GetFileName($setupExe))+"`n"))
+    $hash=Write-YumReleaseSums -Dir $OutDir -Ver $Version
     Write-Host ('Installer: {0} ({1:N0} KB)' -f $setupExe,((Get-Item $setupExe).Length/1KB))
     Write-Host ('Release package: {0} ({1:N0} KB)' -f $zip,((Get-Item $zip).Length/1KB))
     Write-Host ('SHA-256: {0}' -f $hash)

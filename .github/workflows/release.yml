@@ -3,7 +3,12 @@ name: release
 # Builds a YUMRAM release on GitHub's own Windows machines (not on a PC): on a version tag (v5.26.0 ...) or by hand.
 # Checks VERSION matches the tag, runs every test, builds YUMRAM.exe, the zip and the installer, and attaches the zip,
 # YUMRAM-Setup-<version>.exe and SHA256SUMS.txt to the GitHub release (creating it from
-# Docs/History/RELEASE_NOTES_<version>.md when it does not exist yet). Code signing (SignPath) is added after acceptance.
+# Docs/History/RELEASE_NOTES_<version>.md when it does not exist yet).
+# Code signing (GitHub #9, Docs/CODE-SIGNING-POLICY.md): switches on by itself once the repository has the secret
+# SIGNPATH_API_TOKEN and the variable SIGNPATH_ORGANIZATION_ID (SignPath Foundation). Until then the release is built
+# unsigned, exactly as before. Signed in two rounds - YUMRAM.exe first (it goes inside the zip and the installer), then
+# the installer - and each signature is checked before anything is published. Every signing request is approved by
+# the maintainer in SignPath (manual approval), so a workflow run alone cannot sign anything.
 on:
   push:
     tags: ['v*']
@@ -15,6 +20,7 @@ on:
 
 permissions:
   contents: write
+  actions: read   # SignPath reads this run's artifacts to sign them
 
 jobs:
   build:
@@ -22,6 +28,7 @@ jobs:
     timeout-minutes: 45
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
+      SIGNPATH_ON: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,11 +46,100 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Run-AllTests.ps1
 
-      - name: Build YUMRAM.exe, the zip, the installer and SHA256SUMS.txt
+      - name: Build YUMRAM.exe, the zip, the installer and SHA256SUMS.txt (unsigned - no SignPath set up)
+        if: env.SIGNPATH_ON != 'true'
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -OutDir dist
 
-      # - name: Sign with SignPath (added after SignPath Foundation accepts the project)
+      # ---- Code signing (GitHub #9): only when SignPath is set up ----
+      - name: Build YUMRAM.exe for signing
+        if: env.SIGNPATH_ON == 'true'
+        shell: powershell
+        run: |
+          # SignPath checks each file's product name (YUMRAM) and version against this (Docs/SIGNPATH-APPLICATION.md).
+          Add-Content -Path $env:GITHUB_ENV -Value ("VERSION_NUM=" + $env:TAG.TrimStart('v'))
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -ExeOnly -OutDir unsigned\exe
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+
+      - name: Upload YUMRAM.exe for signing
+        if: env.SIGNPATH_ON == 'true'
+        id: upload-exe
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-exe
+          path: unsigned\exe\YUMRAM.exe
+          if-no-files-found: error
+
+      - name: Sign YUMRAM.exe with SignPath
+        if: env.SIGNPATH_ON == 'true'
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'YumRam' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_EXE_CONFIG || 'yumram-exe' }}
+          github-artifact-id: ${{ steps.upload-exe.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600   # manual approval
+          parameters: |
+            version: "${{ env.VERSION_NUM }}"
+          output-artifact-directory: signed\exe
+
+      - name: Check YUMRAM.exe's signature, then build the zip and the installer around it
+        if: env.SIGNPATH_ON == 'true'
+        shell: powershell
+        run: |
+          $s = Get-AuthenticodeSignature signed\exe\YUMRAM.exe
+          if ($s.Status -ne 'Valid') { throw "YUMRAM.exe signature is $($s.Status): $($s.StatusMessage)" }
+          "Signed by: $($s.SignerCertificate.Subject)"
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -SignedExe signed\exe\YUMRAM.exe -OutDir dist
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+
+      - name: Upload the installer for signing
+        if: env.SIGNPATH_ON == 'true'
+        id: upload-setup
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-setup
+          path: dist\YUMRAM-Setup-*.exe
+          if-no-files-found: error
+
+      - name: Sign the installer with SignPath
+        if: env.SIGNPATH_ON == 'true'
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'YumRam' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_SETUP_CONFIG || 'yumram-setup' }}
+          github-artifact-id: ${{ steps.upload-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          parameters: |
+            version: "${{ env.VERSION_NUM }}"
+          output-artifact-directory: signed\setup
+
+      - name: Check the installer's signature and write SHA256SUMS.txt
+        if: env.SIGNPATH_ON == 'true'
+        shell: powershell
+        run: |
+          $v = $env:TAG.TrimStart('v')
+          $signed = "signed\setup\YUMRAM-Setup-$v.exe"
+          $s = Get-AuthenticodeSignature $signed
+          if ($s.Status -ne 'Valid') { throw "Installer signature is $($s.Status): $($s.StatusMessage)" }
+          Copy-Item $signed "dist\YUMRAM-Setup-$v.exe" -Force
+          # The YUMRAM.exe inside the zip must be the signed one.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $za = [IO.Compression.ZipFile]::OpenRead((Resolve-Path "dist\YUMRAM-$v.zip"))
+          try {
+            $e = $za.GetEntry('YUMRAM.exe'); $tmp = Join-Path $env:RUNNER_TEMP 'zip-YUMRAM.exe'
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $tmp, $true)
+          } finally { $za.Dispose() }
+          if ((Get-AuthenticodeSignature $tmp).Status -ne 'Valid') { throw 'The YUMRAM.exe in the zip is not signed' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -SumsOnly -OutDir dist
+          if ($LASTEXITCODE -ne 0) { throw 'SHA256SUMS failed' }
 
       - name: Attach the files to the GitHub release
         shell: powershell
