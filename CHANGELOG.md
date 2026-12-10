@@ -154,6 +154,36 @@
   - Tests\LeftoverCleanupTest.ps1: which leftovers are automatic, the re-check (a junction made after the scan is not
     followed and its target is untouched, a folder another program now uses is kept and reported), the wiring, and the
     new windows loading with the app theme.
+- **Advanced startup inventory** (GitHub #26): the Startup page has an **Advanced inventory** button. It opens a
+  read-only list of everything that starts by itself or stays across restarts, in the spirit of Sysinternals Autoruns
+  (`Core\StartupInventory.ps1`, `UI\Xaml\StartupInventory.xaml`). The places it reads come from a fixed list:
+  - Sign-in: Run and RunOnce for this account, all users and 32-bit; policy Run; Startup folders (shortcuts followed);
+    Active Setup; other accounts that are signed in now (HKEY_USERS - another account's registry file is never loaded).
+  - Services that start automatically (delayed), by trigger, or are turned off, with their account, whether they run
+    now, and the DLL behind shared svchost services.
+  - Boot, system and automatic drivers.
+  - Every scheduled task, through the Task Scheduler's own reader: triggers, program and COM actions, account and
+    highest rights, on/off.
+  - Explorer context-menu handlers, icon overlays, shell service objects and browser helper objects.
+  - Winlogon (Userinit, Shell, Notify), AppInit and AppCert DLLs, debugger redirection (IFEO) and silent-exit
+    monitors, BootExecute, LSA packages, print monitors, and WMI event subscriptions.
+  - Chrome, Edge and Brave extensions forced by policy.
+  - Each entry shows its file (quotes, variables, `\SystemRoot`, `\??\`, rundll32/regsvr32 and bare names resolved),
+    signature (Valid, Unsigned, Invalid, File missing, protected folder, link not followed), publisher, version, scope
+    and exact source. 64-bit and 32-bit registry places are read explicitly, also from 32-bit PowerShell.
+  - Every category says Complete, Partial (with why, e.g. "run as administrator"), Access denied or Not available. An
+    empty list is never shown as proof that nothing is there.
+  - Filters: category, scope, search, **Hide Microsoft** (on by default; nothing is dropped), Not signed only, Turned
+    on only; sortable columns. Details: SHA-256 on request, Show the file, Copy details, Save list as CSV. The
+    Security page's own threat check (`Test-YumThreatCommand`) is shown for each entry, with a link to Security.
+    Unsigned does not mean harmful, and there is no separate verdict.
+  - Reading runs in the background, entries appear as each category finishes, there is a Stop button, and closing
+    the window stops it. It takes about 10 s on a typical PC.
+  - Look only: there are no change buttons. Tests\StartupInventoryTest.ps1 snapshots Run keys, StartupApproved, every
+    service's start type and path, and every task before and after a full scan and requires them to be identical. It
+    also checks the code has no registry, service or task write calls, and covers fixture keys (on/off flag, policy,
+    missing file, unsigned, unreadable key), services and drivers, task XML (including a malformed one), a tampered
+    signed file, and the 64-bit view.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 

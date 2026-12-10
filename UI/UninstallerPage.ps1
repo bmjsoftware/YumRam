@@ -329,8 +329,7 @@ function Start-YumLeftoverSearch {
     $ui.PanelLabel.Text='Uninstalled'; $ui.ExplainTitle.Text=[string]$Program.Name; $ui.ExplainSub.Text=$(if($forced){'removing with YUMRAM'}else{'uninstalled'})
     $ui.ExplainAdvice.Text='Looking for folders, shortcuts and registry entries it left behind…'; $ui.ExplainBody.Visibility='Collapsed'
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,$P,[bool]$A)
-        try{ [void][YumRamBackground]::Enter() }catch{}
+    [void]$ps.AddScript({ param([string]$Root,$Y,$P,[bool]$A) try{ [void][YumRamBackground]::Enter() }catch{};
         foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y
         $rows=@(Find-YumProgramLeftovers -Program $P)
         $done=@(); $ran=$false
