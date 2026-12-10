@@ -30,12 +30,16 @@ function Start-YumUpdatesJob {
 function Update-YumUpdatesList {
     param([hashtable]$State)
     $ui=$State.Ui
-    $rows=@(@($State.Apps)+@($State.Devices) | Where-Object { $null -ne $_ })
+    # 5.28.4 (#19): History shows past program updates; a program list adds "Install" rows below the updates.
+    if([bool]$State['ShowHistory']){ $rows=@(New-YumAppHistoryRows) }
+    else{ $rows=@(@($State.Apps)+@($State.Devices)+@($State['Imported']) | Where-Object { $null -ne $_ }) }
+    try{ $ui.History.Content=$(if([bool]$State['ShowHistory']){'Back to updates'}else{'History'}) }catch{}
+    try{ $hv=[bool]$State['ShowHistory']; $ui.ListTitle.Text=$(if($hv){'Update history'}else{'Updates waiting'}); foreach($c in 'UpdateAll','UpdatePicked','PickAll'){ $ui[$c].Visibility=$(if($hv){'Collapsed'}else{'Visible'}) } }catch{}
     $rank=@{Bad=0;Warning=1;Info=2;Good=3}
     # Waiting updates first - firmware, then drivers, then Windows, then programs - then the information lines.
-    $kind=@{Firmware=0;Driver=1;Windows=2;Program=3}
+    $kind=@{Firmware=0;Driver=1;Windows=2;Program=3;Install=4;History=5}
     # A row that is updating / just updated keeps its place (its colour changes, not its position).
-    $rows=@($rows | Sort-Object @{Expression={ if([string]$_.Action -in 'update','wu'){ 1 }else{ $rank[[string]$_.State] } }},@{Expression={ $kind[[string]$_.Area] }},@{Expression={ [array]::IndexOf($rows,$_) }})
+    if(-not [bool]$State['ShowHistory']){ $rows=@($rows | Sort-Object @{Expression={ if([string]$_.Action -in 'update','wu'){ 1 }else{ $rank[[string]$_.State] } }},@{Expression={ $kind[[string]$_.Area] }},@{Expression={ [array]::IndexOf($rows,$_) }}) }
     $sel=$ui.Items.SelectedItem
     foreach($r in $rows){ try{ if([bool]$r.Pickable){ $r.Selected=[bool]$State.Picked.ContainsKey([string]$r.Key) } }catch{} }
     $ui.Items.ItemsSource=$null; $ui.Items.ItemsSource=$rows
@@ -67,9 +71,10 @@ function Start-YumUpdatesLoad {
     Start-YumUpdatesJob -State $State -Work { param($a) Get-YumOutdatedApps } -Done {
         param($st,$res)
         $r=$res | Select-Object -First 1; if($null -eq $r){ $r=[pscustomobject]@{Available=$false;Apps=@();Note='The program check stopped.'} }; $st.AppsDone=$true; $st.AppsAvailable=[bool]$r.Available
-        $st.Apps=@(New-YumProgramRows -Apps $r.Apps); $st.LastChecked=Get-Date
-        if(-not $st.AppsAvailable){ $st.Apps=@(New-YumUpdateRow -Area 'Program' -Name 'Program updates need winget' -State 'Info' -Text 'winget (App Installer) is not on this PC.' -Advice 'winget is free and open source. Install "App Installer" from the Microsoft Store to let YUMRAM update programs.' -Action 'open:https://apps.microsoft.com/detail/9NBLGGH4NNS1' -ActionText 'Get App Installer ›') }
-        elseif(-not $st.Apps.Count){ $st.Apps=@(New-YumUpdateRow -Area 'Program' -Name 'Every program is up to date' -State 'Good' -Text 'winget found no newer versions.' -Advice 'Programs winget does not know (some games and tools) update themselves.' -StateText 'Up to date') }
+        $st.RawApps=@($r.Apps); $st.RawPinned=@($(if($r.PSObject.Properties['Pinned']){$r.Pinned}else{@()})); $st.LastChecked=Get-Date; $st.Publishers=@{}; $readable=$(if($r.PSObject.Properties['Readable']){[bool]$r.Readable}else{$true})
+        if(-not $st.AppsAvailable){ $st.RawApps=$null; $st.Apps=@(New-YumUpdateRow -Area 'Program' -Name 'Program updates need winget' -State 'Info' -Text 'winget (App Installer) is not on this PC.' -Advice 'winget is free and open source. Install "App Installer" from the Microsoft Store to let YUMRAM update programs.' -Action 'open:https://apps.microsoft.com/detail/9NBLGGH4NNS1' -ActionText 'Get App Installer ›') }
+        elseif(-not $readable){ $st.RawApps=$null; $st.Apps=@(New-YumUpdateRow -Area 'Program' -Name 'Program updates could not be read' -State 'Info' -StateText 'Not checked' -Text ([string]$r.Note) -Advice 'YUMRAM only updates a program when it can read exactly which package it is. Press Check again later, or run "winget upgrade" in a terminal.') }
+        else{ Update-YumProgramRowsFromState -State $st; Start-YumPublisherCheck -State $st }
         Update-YumUpdatesList -State $st
     }
     Start-YumUpdatesJob -State $State -Work { param($a) [pscustomobject]@{Offers=(Get-YumWindowsUpdateOffers);Firmware=(Get-YumFirmwareInfo);Gpus=@(Get-YumGraphicsDrivers)} } -Done {
@@ -96,6 +101,12 @@ function Update-YumUpdatesExplanation {
     $ui.Act.Content=[string]$r.ActionText
     $ui.Act.IsEnabled=-not [bool]$State['Busy']
     $ui.Act.Tag=$State
+    # 5.28.4 (#19): "Skip this version" / "Never update this" for a program waiting for an update.
+    try{
+        $canHold=($r.Area -eq 'Program' -and [string]$r.Action -in 'update','trust' -and $null -ne $r.Data -and -not [bool]$State['Busy'])
+        $ui.HoldPanel.Visibility=$(if($canHold){'Visible'}else{'Collapsed'})
+        $ui.HoldVersion.Content=$(if($canHold){'Skip {0}' -f $r.Data.Available}else{'Skip this version'})
+    }catch{}
     Update-YumUpdateBusyUi -State $State
 }
 
@@ -127,9 +138,94 @@ function Set-YumUpdateRowState {
 }
 
 function New-YumProgramRows {
-    # Rows for programs winget can update (from Get-YumOutdatedApps).
-    param([object[]]$Apps)
-    return @(@($Apps) | Where-Object { $null -ne $_ } | ForEach-Object { New-YumUpdateRow -Area 'Program' -Name $_.Name -State 'Warning' -Text ('{0} -> {1} available' -f $_.Version,$_.Available) -Advice 'winget downloads the official installer from the program''s publisher and runs it quietly. Your settings stay. The program may close while it updates. Programs installed for all users may ask Windows for permission.' -Action 'update' -ActionText ('Update to {0}' -f $_.Available) -Data $_ })
+    # Rows for programs winget can update (from Get-YumOutdatedApps). 5.28.4 (GitHub #19): every row names the exact
+    # package ID and its source; held programs stay in the list, marked; WinGet's own pins and IDs WinGet shortened are
+    # shown but never updated by YUMRAM; a publisher that changed since YUMRAM first saw the package stops the update.
+    param([object[]]$Apps,[object[]]$Pinned=@(),[hashtable]$Info=@{})
+    $holds=@(); try{ $holds=@(Get-YumAppHolds) }catch{}
+    $rows=@()
+    foreach($a in @($Apps | Where-Object { $null -ne $_ })){
+        $src=$(if($a.PSObject.Properties['Source'] -and [string]$a.Source){[string]$a.Source}else{''})
+        $prov=$(if($src){'{0} from {1}' -f $a.Id,$src}else{[string]$a.Id})
+        $srcText=switch($src){ 'winget'{'the WinGet community catalogue (checked by Microsoft''s pipeline, installers from the maker)'} 'msstore'{'the Microsoft Store'} ''{'WinGet'} default{('the "{0}" source set up on this PC' -f $src)} }
+        $adv=('YUMRAM updates exactly package {0} from {1}, to version {2} - the version you see here. Just before it starts, YUMRAM checks that the same source still offers that version; if anything changed it stops and asks you to look again. The program may close while it updates.' -f $a.Id,$srcText,$a.Available)
+        $text=('{0} -> {1}  {2}  {3}' -f $a.Version,$a.Available,[char]0x2022,$prov)
+        $i=$null; if($Info.ContainsKey([string]$a.Id)){ $i=$Info[[string]$a.Id] }
+        if($null -ne $i){ $text+=$(if([string]$i.Publisher){'  {0}  {1}' -f [char]0x2022,$i.Publisher}else{'  {0}  publisher unknown' -f [char]0x2022}) }
+        if([bool]$a.Truncated){
+            $rows+=New-YumUpdateRow -Area 'Program' -Name $a.Name -State 'Info' -StateText 'Check in WinGet' -Text $text -Advice 'WinGet shortened this program''s name or ID on this PC (it does that for very long names), so YUMRAM cannot be sure which package it is and leaves it alone. Update it with the program''s own updater, or run "winget upgrade" in a terminal.' -Data $a
+            continue
+        }
+        $h=Get-YumAppHold -App $a -Holds $holds
+        if($null -ne $h){
+            $always=([string]$h.Mode -eq 'Always')
+            $rows+=New-YumUpdateRow -Area 'Program' -Name $a.Name -State 'Info' -StateText $(if($always){'Never updated'}else{'Skipped'}) -Text $text -Advice $(if($always){'You chose to leave this program as it is. Update all, Update selected, automatic updates and the Health check leave it alone until you press the button.'}else{('You skipped version {0}. YUMRAM offers the update again when a newer version comes out, or now if you press the button.' -f $a.Available)}) -Action 'resume' -ActionText 'Update it again' -Data $a
+            continue
+        }
+        $row=New-YumUpdateRow -Area 'Program' -Name $a.Name -State 'Warning' -Text $text -Advice $adv -Action 'update' -ActionText ('Update to {0}' -f $a.Available) -Data $a
+        if($null -ne $i -and [string]$i.State -eq 'Changed'){
+            $row.State='Bad'; $row.StateText='Publisher changed'; $row.Action='trust'; $row.ActionText='I checked it - update'; $row.Pickable=$false
+            $row.Advice=('The publisher of {0} in WinGet is now "{1}"; when YUMRAM first saw it, it was "{2}". That can be a normal rename or a different maker. YUMRAM does not update it until you have checked (the program''s website, the publisher''s name) and pressed the button.' -f $a.Id,$i.Publisher,$i.Previous)
+        }
+        $rows+=$row
+    }
+    foreach($p in @($Pinned | Where-Object { $null -ne $_ })){
+        $rows+=New-YumUpdateRow -Area 'Program' -Name $p.Name -State 'Info' -StateText 'Pinned in WinGet' -Text ('{0} -> {1}  {2}  {3}' -f $p.Version,$p.Available,[char]0x2022,$p.Id) -Advice ('This program is pinned in WinGet on this PC, so WinGet holds it back and YUMRAM leaves it alone too. To allow updates again: winget pin remove --id {0}' -f $p.Id) -Data $p
+    }
+    return @($rows)
+}
+
+function New-YumAppHistoryRows {
+    # 5.28.4 (#19): the History view - every program update YUMRAM tried, newest first.
+    $rows=@()
+    foreach($h in @(Get-YumAppUpdateHistory | Select-Object -First 150)){
+        $o=[string]$h.Outcome
+        $st=switch($o){ 'Updated'{'Good'} 'Installed'{'Good'} 'NotChanged'{'Warning'} 'NotVerified'{'Warning'} default{'Bad'} }
+        $word=switch($o){ 'Updated'{'Updated'} 'Installed'{'Installed'} 'NotChanged'{'Not changed'} 'NotVerified'{'Not confirmed'} 'Removed'{'Removed'} 'Review'{'Stopped to check'} default{'Not updated'} }
+        $when=''; try{ $when=([datetime]::Parse([string]$h.Time,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)).ToLocalTime().ToString('d MMM yyyy HH:mm',[Globalization.CultureInfo]::InvariantCulture) }catch{}
+        $ver=$(if([string]$h.Now){'{0} -> {1}' -f $h.From,$h.Now}elseif([string]$h.From){'{0} -> {1} (asked)' -f $h.From,$h.To}else{[string]$h.To})
+        $how=switch([string]$h.How){ 'Automatic'{'automatic'} 'Command line'{'command line'} default{'by you'} }
+        $text=('{0}  {1}  {2}  {1}  {3}{4}  {1}  {5}' -f $when,[char]0x2022,$ver,$h.Id,$(if([string]$h.Source){' ('+$h.Source+')'}else{''}),$how)
+        $adv=@(); if([string]$h.Note){ $adv+=[string]$h.Note }; if([string]$h.Publisher){ $adv+=('Publisher: {0}.' -f $h.Publisher) }; if([string]$h.Code){ $adv+=('WinGet result {0}{1}.' -f $h.Code,$(if([int]$h.InstallerCode){', installer {0}' -f $h.InstallerCode}else{''})) }; if([bool]$h.Reboot){ $adv+='A restart finishes it.' }
+        $rows+=New-YumUpdateRow -Area 'History' -Name $(if([string]$h.Name){[string]$h.Name}else{[string]$h.Id}) -State $st -StateText $word -Text $text -Advice ($adv -join ' ')
+    }
+    if(-not $rows.Count){ $rows+=New-YumUpdateRow -Area 'History' -Name 'No program updates yet' -State 'Info' -StateText 'History' -Text 'Updates YUMRAM runs for you are listed here, with the version WinGet confirmed afterwards.' -Advice '' }
+    return $rows
+}
+
+function Update-YumProgramRowsFromState {
+    # Rebuilds the program rows from the last WinGet answer (after a hold, a resume or the publisher check).
+    param([hashtable]$State)
+    if($null -eq $State['RawApps']){ return }
+    $info=@{}; try{ if($State['Publishers']){ $info=$State.Publishers } }catch{}
+    $rows=@(New-YumProgramRows -Apps @($State.RawApps) -Pinned @($State['RawPinned']) -Info $info)
+    if(-not $rows.Count){ $rows=@(New-YumUpdateRow -Area 'Program' -Name 'Every program is up to date' -State 'Good' -Text 'winget found no newer versions.' -Advice 'Programs winget does not know (some games and tools) update themselves.' -StateText 'Up to date') }
+    foreach($k in @($State.Picked.Keys)){ if(-not @($rows | Where-Object { [string]$_.Key -eq $k -and [bool]$_.Pickable }).Count -and $k -like 'Program|*'){ [void]$State.Picked.Remove($k) } }
+    $State.Apps=$rows
+}
+
+function Start-YumPublisherCheck {
+    # Background: publisher and official page for each update (exact ID + source). The first time a package is seen its
+    # publisher is remembered; later a different publisher stops that update until you have looked.
+    param([hashtable]$State)
+    $list=@(@($State.RawApps) | Where-Object { $null -ne $_ -and -not [bool]$_.Truncated } | ForEach-Object { [pscustomobject]@{Id=[string]$_.Id;Source=[string]$_.Source} })
+    if(-not $list.Count){ return }
+    Start-YumUpdatesJob -State $State -Argument $list -Work {
+        param($a)
+        $w=Get-YumWingetPath; $out=@{}
+        foreach($p in @($a)){
+            $i=Get-YumWingetPackageInfo -Winget $w -Id $p.Id -Source $p.Source
+            $st=Get-YumAppPublisherState -Id $p.Id -Source $p.Source -Info $i
+            $prev=''; try{ $k=Get-YumAppKnown; $key=('{0}|{1}' -f $p.Source,$p.Id); if($k.PSObject.Properties[$key]){ $prev=[string]$k.$key.Publisher } }catch{}
+            if($st -eq 'New'){ try{ [void](Update-YumAppKnown -Id $p.Id -Source $p.Source -Publisher ([string]$i.Publisher) -Homepage ([string]$i.Homepage)) }catch{} }
+            $out[$p.Id]=[pscustomobject]@{Publisher=[string]$i.Publisher;Homepage=[string]$i.Homepage;InstallerType=[string]$i.InstallerType;State=$st;Previous=$prev}
+        }
+        $out
+    } -Done {
+        param($st,$res)
+        $m=$res | Select-Object -First 1; if($m -isnot [hashtable] -or [bool]$st['Busy']){ return }
+        $st.Publishers=$m; Update-YumProgramRowsFromState -State $st; Update-YumUpdatesList -State $st
+    }
 }
 
 function Start-YumProgramUpdates {
@@ -151,15 +247,24 @@ function Start-YumProgramUpdates {
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
         param([string]$Root,[string]$Winget,$List,$P) try{ [void][YumRamBackground]::Enter() }catch{};
-        . (Join-Path $Root 'Core\DeviceUpdates.ps1')
+        foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\DeviceUpdates.ps1'){ . (Join-Path $Root $m) }
         foreach($a in $List){
             $P.Current=[string]$a.Name
-            $r=$null; try{ $r=Invoke-YumWingetUpgrade -Winget $Winget -Id ([string]$a.Id) }catch{ $r=Get-YumWingetResult -Code -1 }
+            $r=$null
+            try{
+                if([string]$a.Mode -eq 'install'){ $r=Invoke-YumWingetUpgrade -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Install }
+                else{
+                    # 5.28.4 (GitHub #19): immediately before - does the same source still offer the version you reviewed?
+                    $pf=Test-YumWingetPreflight -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Version ([string]$a.Version)
+                    if(-not $pf.Ok){ $r=[pscustomobject]@{Code=-1;Hex='REVIEW';InstallerCode=0;Ok=$false;Reboot=$false;TryAdmin=$false;Text=[string]$pf.Text;Review=$true} }
+                    else{ $r=Invoke-YumWingetUpgrade -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Version ([string]$a.Version) }
+                }
+            }catch{ $r=Get-YumWingetResult -Code -1 }
             [void]$P.Results.Add($r)
             $P.Done=[int]$P.Done+1
         }
         $P.Finished=$true
-    }).AddArgument([string]$script:Yum.Root).AddArgument($w).AddArgument(@($Apps | ForEach-Object { [pscustomobject]@{Name=[string]$_.Data.Name;Id=[string]$_.Data.Id} })).AddArgument($prog)
+    }).AddArgument([string]$script:Yum.Root).AddArgument($w).AddArgument(@($Apps | ForEach-Object { [pscustomobject]@{Name=[string]$_.Data.Name;Id=[string]$_.Data.Id;Source=$(if($_.Data.PSObject.Properties['Source']){[string]$_.Data.Source}else{''});Version=$(if([string]$_.Action -eq 'install'){''}else{[string]$_.Data.Available});Mode=$(if([string]$_.Action -eq 'install'){'install'}else{'upgrade'})} })).AddArgument($prog)
     $h=$ps.BeginInvoke()
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(500)
     $t.Tag=@{State=$State;Ps=$ps;Handle=$h;Prog=$prog;Rows=$Apps;Shown=0;Phase='run';Winget=$w;Admin=$null;Final=@{}}
@@ -187,7 +292,7 @@ function Start-YumProgramUpdates {
                 $st.Ui.Details.Text=('{0} need administrator rights: {1}. Windows asks for permission once.' -f $need.Count,(($need | ForEach-Object { $_.Data.Name }) -join ', '))
                 foreach($r in $need){ Set-YumUpdateRowState -Row $r -State 'Info' -Text 'Updating as admin…' }
                 Update-YumUpdatesList -State $st; Update-YumUpdateBusyUi -State $st
-                try{ $c.Admin=Start-YumWingetElevated -Ids @($need | ForEach-Object { [string]$_.Data.Id }) -Winget $c.Winget; $c.AdminRows=$need; $c.Phase='admin'; return }
+                try{ $c.Admin=Start-YumWingetElevated -Ids @($need | ForEach-Object { '{0};{1};{2};{3}' -f [string]$_.Data.Id,$(if($_.Data.PSObject.Properties['Source']){[string]$_.Data.Source}else{''}),$(if([string]$_.Action -eq 'install'){''}else{[string]$_.Data.Available}),$(if([string]$_.Action -eq 'install'){'install'}else{''}) }) -Winget $c.Winget; $c.AdminRows=$need; $c.Phase='admin'; return }
                 catch{ foreach($r in $need){ $x=$c.Final[[string]$r.Data.Id]; $c.Final[[string]$r.Data.Id]=[pscustomobject]@{Code=$x.Code;Hex=$x.Hex;InstallerCode=$x.InstallerCode;Ok=$false;Reboot=$false;TryAdmin=$true;Text='It needs administrator rights and Windows'' permission was not given.'} } }
             }
             $c.Phase='verify'
@@ -221,18 +326,34 @@ function Start-YumProgramUpdates {
             $ok=0; $failed=@(); $reboot=$false; $doneRows=@()
             foreach($r in @($c.Rows)){
                 $id=[string]$r.Data.Id; $res1=$c.Final[$id]; $now=$null; if($inst -and $inst.ContainsKey($id)){ $now=$inst[$id] }
-                $out=if($v){ Resolve-YumUpdateOutcome -Result $res1 -Id $id -OldVersion ([string]$r.Data.Version) -Fresh $fresh -Installed $now }elseif($res1.Ok){'Updated'}else{'Failed'}
+                # 5.28.4 (GitHub #19): no success without proof. A program from a list counts once WinGet lists it as
+                # installed; an update counts once the fresh list no longer offers it (or the version changed). When the
+                # fresh list could not be read, a finished installer is "not confirmed", never "updated".
+                $isInstall=($r.Data.PSObject.Properties['Mode'] -and [string]$r.Data.Mode -eq 'install')
+                $freshOk=($null -ne $v -and [bool]$v.Fresh.Available -and (-not $v.Fresh.PSObject.Properties['Readable'] -or [bool]$v.Fresh.Readable))
+                $out=if($isInstall){ if($null -ne $now -and [string]$now -ne ''){'Installed'}elseif($res1.Ok){'NotVerified'}else{'Failed'} }
+                     elseif($freshOk){ Resolve-YumUpdateOutcome -Result $res1 -Id $id -OldVersion ([string]$r.Data.Version) -Fresh $fresh -Installed $now }
+                     elseif($null -ne $now -and [string]$now -ne '' -and [string]$now -ne [string]$r.Data.Version){'Updated'}elseif($res1.Ok){'NotVerified'}else{'Failed'}
+                try{
+                    $src=$(if($r.Data.PSObject.Properties['Source']){[string]$r.Data.Source}else{''}); $pub=''; try{ if($st2['Publishers'] -and $st2.Publishers.ContainsKey($id)){ $pub=[string]$st2.Publishers[$id].Publisher } }catch{}
+                    $hOut=$(if($res1.PSObject.Properties['Review'] -and [bool]$res1.Review){'Review'}else{$out})
+                    Add-YumAppUpdateHistory @{Id=$id;Name=[string]$r.Data.Name;Source=$src;Publisher=$pub;From=[string]$r.Data.Version;To=[string]$r.Data.Available;Now=$(if($null -ne $now){[string]$now}else{''});Outcome=$hOut;Code=$(if($res1.PSObject.Properties['Hex']){[string]$res1.Hex}else{''});InstallerCode=$(try{[int]$res1.InstallerCode}catch{0});Reboot=$(try{[bool]$res1.Reboot}catch{$false});How='You';Note=[string]$res1.Text}
+                    if($out -in 'Updated','Installed'){ [void](Update-YumAppKnown -Id $id -Source $src -Publisher $pub -Trusted) }
+                }catch{ try{ Write-YumLogException -Context 'Update history' -Exception $_.Exception }catch{} }
                 switch($out){
                     'Updated' { $ok++; if($res1.Reboot){ $reboot=$true }
                         $doneRows+=New-YumUpdateRow -Area 'Program' -Name $r.Data.Name -State 'Good' -StateText 'Updated ' -Text ('{0} -> {1}{2}' -f $r.Data.Version,$(if($now){$now}else{$r.Data.Available}),$(if($res1.Reboot){'  •  restart to finish'}else{''})) -Advice 'winget confirmed the new version is installed.' -Data $r.Data }
                     'NotChanged' { $failed+=$r.Data.Name; $c.Final[$id]=[pscustomobject]@{Ok=$false;Text='The installer ran, but the installed version did not change. This program updates itself: open it and use its own "check for updates", or get the new version from its website.'} }
                     'Removed' { $failed+=$r.Data.Name; $c.Final[$id]=[pscustomobject]@{Ok=$false;Text='The old version was removed but the new one did not install. Install it again from the program''s website (or winget install).'}
                         $doneRows+=New-YumUpdateRow -Area 'Program' -Name $r.Data.Name -State 'Bad' -StateText 'Not installed' -Text 'The update removed the old version and did not finish.' -Advice ([string]$c.Final[$id].Text) -Data $r.Data }
+                    'Installed' { $ok++; if($res1.Reboot){ $reboot=$true }
+                        foreach($im in @($st2['Imported'])){ if($null -ne $im -and [string]$im.Data.Id -eq $id){ $im.State='Good'; $im.StateText='Installed'; $im.Action=''; $im.Pickable=$false; $im.Selected=$false; $im.Text=('Installed {0}  {1}  {2}' -f $now,[char]0x2022,$im.Data.Source) } } }
+                    'NotVerified' { $failed+=$r.Data.Name; $c.Final[$id]=[pscustomobject]@{Ok=$false;Text='The installer finished, but WinGet could not confirm the new version yet. Press Check again in a minute.'} }
                     default { $failed+=$r.Data.Name }
                 }
             }
             # The list: what still waits (with the reason it did not update) + what was confirmed updated.
-            $rows=@(New-YumProgramRows -Apps $fresh)
+            $st2.RawApps=@($fresh); $rows=@(New-YumProgramRows -Apps $fresh -Pinned @($st2['RawPinned']) -Info $(if($st2['Publishers']){$st2.Publishers}else{@{}}))
             $pages=@{}; $restart=$false; try{ if($v){ $pages=$v.Pages; $restart=[bool]$v.Restart } }catch{}
             foreach($row in $rows){ $f=$c.Final[[string]$row.Data.Id]; if($f -and -not $f.Ok){
                 $why=[string]$f.Text
@@ -304,6 +425,35 @@ function Invoke-YumUpdatesBackground {
     # 5.24.0: the Updates badge in the sidebar stays current without opening the page - every 4 hours (first one
     # 3 minutes after start) YUMRAM asks winget and Windows Update, read-only, in the background. An open Updates page
     # re-reads itself every 4 hours too. Never during a game; off with UpdatesAutoCheck=false.
+    # 5.28.4 (GitHub #19): automatic program updates - only when you turned them on (Updates page), at most once a day,
+    # only while you are away (Test-YumAutoAppUpdateConditions). Every attempt goes into the history.
+    try{
+        $ab=$script:Yum['AppAutoBg']
+        if($ab -and $ab.Handle){
+            if($ab.Handle.IsCompleted){
+                $r=$null; try{ $r=@($ab.Ps.EndInvoke($ab.Handle)) | Select-Object -First 1 }catch{}; try{ $ab.Ps.Dispose() }catch{}
+                $script:Yum['AppAutoBg']=@{Handle=$null;Tried=(Get-Date)}
+                try{ Write-YumAppUpdateJson 'app-update-auto.json' ([pscustomobject]@{LastRun=(Get-Date).ToUniversalTime().ToString('o')}) }catch{}
+                if($r -and @($r.Updated).Count){ try{ Show-YumToast -Text ([string]$r.Text) }catch{}; try{ Write-YumLog ('Automatic program updates: {0}' -f $r.Text) }catch{} }
+            }
+        } elseif([bool]$script:Yum.Config['AppAutoUpdate']){
+            $tried=$(if($ab){$ab.Tried}else{$null})
+            if($null -eq $tried -or ((Get-Date)-[datetime]$tried).TotalMinutes -ge 15){
+                $script:Yum['AppAutoBg']=@{Handle=$null;Tried=(Get-Date)}
+                $last=$null; try{ $o=Read-YumAppUpdateJson 'app-update-auto.json' $null; if($o -and $o.PSObject.Properties['LastRun']){ $last=[datetime]::Parse([string]$o.LastRun,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) } }catch{}
+                $pg=$script:Yum.Pages['Updates']; $busy=($pg -and $pg.Window.Tag -and [bool]$pg.Window.Tag['Busy'])
+                if(-not $busy -and ($null -eq $last -or ((Get-Date)-$last).TotalHours -ge 20) -and (Test-YumAutoAppUpdateConditions).Ok -and (Get-YumWingetPath)){
+                    $ps=[powershell]::Create()
+                    [void]$ps.AddScript({ param([string]$Root,$Y) try{ [void][YumRamBackground]::Enter() }catch{}
+                        foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\DeviceUpdates.ps1','Core\HealthCheck.ps1'){ . (Join-Path $Root $m) }
+                        $script:Yum=$Y
+                        Invoke-YumAutoAppUpdates -Winget (Get-YumWingetPath) }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum)
+                    $script:Yum['AppAutoBg']=@{Handle=$ps.BeginInvoke();Ps=$ps;Tried=(Get-Date)}
+                    try{ Write-YumLog 'Automatic program updates started (you are away).' }catch{}
+                }
+            }
+        }
+    }catch{}
     try{
         if($script:Yum.Config['UpdatesAutoCheck'] -eq $false){ return }
         $bg=$script:Yum['UpdatesBg']
@@ -321,18 +471,20 @@ function Invoke-YumUpdatesBackground {
         if($pg -and $pg.Window.Tag){ $st=$pg.Window.Tag; $last=$st['LastChecked']; if(-not [bool]$st['Busy'] -and [int]$st['Jobs'] -eq 0 -and $last -and ((Get-Date)-[datetime]$last).TotalHours -ge 4){ Start-YumUpdatesLoad -State $st }; return }
         if($bg -and $bg.Checked -and ((Get-Date)-[datetime]$bg.Checked).TotalHours -lt 4){ return }
         $ps=[powershell]::Create()
-        [void]$ps.AddScript({ param([string]$Root) try{ [void][YumRamBackground]::Enter() }catch{};
+        [void]$ps.AddScript({ param([string]$Root,$Y) try{ [void][YumRamBackground]::Enter() }catch{};
             foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\DeviceUpdates.ps1'){ . (Join-Path $Root $m) }
-            $n=0; try{ $n+=@((Get-YumOutdatedApps).Apps).Count }catch{}
+            $script:Yum=$Y
+            # 5.28.4 (#19): programs you put on hold are not counted.
+            $n=0; try{ $hl=@(Get-YumAppHolds); $n+=@((Get-YumOutdatedApps).Apps | Where-Object { $null -eq (Get-YumAppHold -App $_ -Holds $hl) }).Count }catch{}
             try{ $o=Get-YumWindowsUpdateOffers; if($o.Available){ $n+=@($o.Items | Where-Object { $_.Kind -in 'Driver','Firmware' }).Count } }catch{}
-            $n }).AddArgument([string]$script:Yum.Root)
+            $n }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum)
         $script:Yum['UpdatesBg']=@{Handle=$ps.BeginInvoke();Ps=$ps;Checked=(Get-Date);Count=$(if($bg){[int]$bg.Count}else{-1})}
     }catch{}
 }
 
 function Set-YumUpdatesPickAll {
     param([hashtable]$State,[bool]$On)
-    foreach($r in @(@($State.Apps)+@($State.Devices) | Where-Object { $null -ne $_ -and [bool]$_.Pickable })){ $r.Selected=$On; if($On){ $State.Picked[[string]$r.Key]=$true }else{ [void]$State.Picked.Remove([string]$r.Key) } }
+    foreach($r in @(@($State.Apps)+@($State.Devices)+@($State['Imported']) | Where-Object { $null -ne $_ -and [bool]$_.Pickable })){ $r.Selected=$On; if($On){ $State.Picked[[string]$r.Key]=$true }else{ [void]$State.Picked.Remove([string]$r.Key) } }
     Update-YumUpdatesList -State $State
 }
 
@@ -343,6 +495,19 @@ function Invoke-YumUpdatesAction {
     try{
         if($a -like 'open:*'){ Start-Process $a.Substring(5); return }
         switch($a){
+            # 5.28.4 (#19): a held program back in the list; a changed publisher you have checked; a program from a list.
+            'resume' { Remove-YumAppHold -Id ([string]$r.Data.Id) -Source ([string]$r.Data.Source); Update-YumProgramRowsFromState -State $State; Update-YumUpdatesList -State $State; $ui.Details.Text=('{0} is offered for updates again.' -f $r.Data.Name) }
+            'trust' {
+                $i=$null; try{ $i=$State.Publishers[[string]$r.Data.Id] }catch{}
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("The publisher of {0} changed:`n`n  before: {1}`n  now: {2}`n`nUpdate it anyway? Only say OK if you checked that this is the same program from its real maker." -f $r.Data.Name,$(if($i){$i.Previous}else{'?'}),$(if($i){$i.Publisher}else{'?'})),'YUMRAM - Publisher changed',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Warning)
+                if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+                if($i){ [void](Update-YumAppKnown -Id ([string]$r.Data.Id) -Source ([string]$r.Data.Source) -Publisher ([string]$i.Publisher) -AcceptPublisher); $i.State='Same' }
+                $r.Action='update'; Start-YumProgramUpdates -State $State -Apps @($r)
+            }
+            'install' {
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Install {0} from {1}?`n`nWinGet downloads the newest version from the maker and installs it quietly." -f $r.Data.Id,$r.Data.Source),'YUMRAM - Install',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+                if($ans -eq [System.Windows.MessageBoxResult]::OK){ Start-YumProgramUpdates -State $State -Apps @($r) }
+            }
             'update' {
                 $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Update {0} from {1} to {2}?`n`nwinget downloads the official installer and runs it quietly. The program may close while it updates." -f $r.Data.Name,$r.Data.Version,$r.Data.Available),'YUMRAM - Update program',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
                 if($ans -eq [System.Windows.MessageBoxResult]::OK){ Start-YumProgramUpdates -State $State -Apps @($r) }
@@ -362,8 +527,8 @@ function Show-YumUpdates {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Updates.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Reload','UpdateAll','UpdatePicked','PickAll','AdminPill','AdminText','SumApps','SumDrivers','SumFirmware','SumWindows','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','ActBusy','ActBusyText','ActBusyBar','ActBusyCount','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Updates page control missing: $n" } }
-        $state=@{Window=$window;Ui=$ui;Apps=@();Devices=@();AppsDone=$null;DevicesDone=$null;AppsAvailable=$true;DevicesNote='';Busy=$false;Jobs=0;Progress=$null;Message='';WuJob=$null;BusyText='';BusyStarted=(Get-Date);Picked=@{};PendingWu=@()}
+        foreach($n in 'ListTitle','History','HoldPanel','HoldVersion','HoldAlways','AutoUpdate','ExportList','ImportList','Items','Reload','UpdateAll','UpdatePicked','PickAll','AdminPill','AdminText','SumApps','SumDrivers','SumFirmware','SumWindows','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','ActBusy','ActBusyText','ActBusyBar','ActBusyCount','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Updates page control missing: $n" } }
+        $state=@{Window=$window;Ui=$ui;Apps=@();ShowHistory=$false;Imported=@();RawApps=$null;RawPinned=@();Publishers=@{};Devices=@();AppsDone=$null;DevicesDone=$null;AppsAvailable=$true;DevicesNote='';Busy=$false;Jobs=0;Progress=$null;Message='';WuJob=$null;BusyText='';BusyStarted=(Get-Date);Picked=@{};PendingWu=@()}
         $window.Tag=$state
         foreach($c in 'Items','Reload','UpdateAll','UpdatePicked','PickAll','Act','Close'){ $ui[$c].Tag=$state }
         if(Test-YumIsElevated){ $ui.AdminPill.Visibility='Collapsed' }else{ $ui.AdminText.Text='Drivers and firmware ask Windows for permission' }
@@ -373,16 +538,16 @@ function Show-YumUpdates {
         $ui.Items.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{param($s,$e)
             try{ $cb=$e.OriginalSource; if($cb -is [System.Windows.Controls.CheckBox]){ $st=$s.Tag; $k=[string]$cb.Tag
                 if([bool]$cb.IsChecked){ $st.Picked[$k]=$true }else{ [void]$st.Picked.Remove($k) }
-                foreach($r in @(@($st.Apps)+@($st.Devices))){ if($null -ne $r -and [string]$r.Key -eq $k){ $r.Selected=[bool]$cb.IsChecked } }
-                $sel=@(@($st.Apps)+@($st.Devices) | Where-Object { $null -ne $_ -and [bool]$_.Pickable -and [bool]$_.Selected }).Count
+                foreach($r in @(@($st.Apps)+@($st.Devices)+@($st['Imported']))){ if($null -ne $r -and [string]$r.Key -eq $k){ $r.Selected=[bool]$cb.IsChecked } }
+                $sel=@(@($st.Apps)+@($st.Devices)+@($st['Imported']) | Where-Object { $null -ne $_ -and [bool]$_.Pickable -and [bool]$_.Selected }).Count
                 $st.Ui.UpdatePicked.Content=$(if($sel){'Update selected ({0})' -f $sel}else{'Update selected'}); $st.Ui.UpdatePicked.IsEnabled=($sel -gt 0 -and -not [bool]$st.Busy)
-                $all=@(@($st.Apps)+@($st.Devices) | Where-Object { $null -ne $_ -and [bool]$_.Pickable }).Count; $st.Ui.PickAll.IsChecked=($all -gt 0 -and $sel -eq $all) } }catch{} })
+                $all=@(@($st.Apps)+@($st.Devices)+@($st['Imported']) | Where-Object { $null -ne $_ -and [bool]$_.Pickable }).Count; $st.Ui.PickAll.IsChecked=($all -gt 0 -and $sel -eq $all) } }catch{} })
         $ui.PickAll.Add_Click({param($s,$e) try{ Set-YumUpdatesPickAll -State $s.Tag -On ([bool]$s.IsChecked) }catch{} })
         $ui.UpdatePicked.Add_Click({param($s,$e) try{
             $st=$s.Tag; if($st.Busy){ return }
-            $rows=@(@($st.Apps)+@($st.Devices) | Where-Object { $null -ne $_ -and [bool]$_.Pickable -and [bool]$_.Selected })
+            $rows=@(@($st.Apps)+@($st.Devices)+@($st['Imported']) | Where-Object { $null -ne $_ -and [bool]$_.Pickable -and [bool]$_.Selected })
             if(-not $rows.Count){ return }
-            $apps=@($rows | Where-Object { $_.Action -eq 'update' }); $wu=@($rows | Where-Object { $_.Action -eq 'wu' })
+            $apps=@($rows | Where-Object { $_.Action -in 'update','install' }); $wu=@($rows | Where-Object { $_.Action -eq 'wu' })
             $fw=@($wu | Where-Object { $_.Area -eq 'Firmware' }).Count
             $txt=("Install {0} update{1}?`n`n{2}{3}`n`nPrograms update one after another, quietly (winget); drivers and firmware install together afterwards (Windows asks for permission once).{4}" -f $rows.Count,$(if($rows.Count -eq 1){''}else{'s'}),(($rows | Select-Object -First 14 | ForEach-Object { '• '+$_.Name }) -join "`n"),$(if($rows.Count -gt 14){"`n• …and {0} more" -f ($rows.Count-14)}else{''}),$(if($fw){"`n`nFirmware: plug in the charger and do not turn the PC off; it will probably restart."}else{''}))
             $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,$txt,'YUMRAM - Update selected',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
@@ -393,6 +558,48 @@ function Show-YumUpdates {
             $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Update {0} programs now?`n`n{1}`n`nOne after another, quietly, with the official installers (winget). Programs may close while they update." -f $apps.Count,(($apps | Select-Object -First 12 | ForEach-Object { '• '+$_.Name }) -join "`n")),'YUMRAM - Update all programs',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
             if($ans -eq [System.Windows.MessageBoxResult]::OK){ Start-YumProgramUpdates -State $st -Apps $apps } }catch{ $s.Tag.Ui.Details.Text=('Not done: {0}' -f $_.Exception.Message) } })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
+        # 5.28.4 (GitHub #19): history, holds, automatic updates (off by default) and program lists.
+        foreach($c in 'History','HoldVersion','HoldAlways','AutoUpdate','ExportList','ImportList'){ if($null -ne $ui[$c]){ $ui[$c].Tag=$state } }
+        $ui.History.Add_Click({param($s,$e) try{ $st=$s.Tag; $st.ShowHistory=-not [bool]$st['ShowHistory']; Update-YumUpdatesList -State $st; $st.Ui.Details.Text=$(if($st.ShowHistory){'Program updates YUMRAM ran on this PC, newest first. "Updated" means WinGet confirmed the new version afterwards.'}else{''}) }catch{} })
+        $hold={param($s,$e) try{ $st=$s.Tag; $r=$st.Ui.Items.SelectedItem; if($null -eq $r -or $null -eq $r.Data){ return }
+            $always=($s.Name -eq 'HoldAlways')
+            Set-YumAppHold -Id ([string]$r.Data.Id) -Source ([string]$r.Data.Source) -Mode $(if($always){'Always'}else{'Version'}) -Version ([string]$r.Data.Available) -Name ([string]$r.Data.Name)
+            [void]$st.Picked.Remove([string]$r.Key); Update-YumProgramRowsFromState -State $st; Update-YumUpdatesList -State $st
+            $st.Ui.Details.Text=$(if($always){'{0} will be left as it is. Select it to update it again.' -f $r.Data.Name}else{'Version {0} of {1} is skipped. A newer version will be offered.' -f $r.Data.Available,$r.Data.Name}) }catch{ $s.Tag.Ui.Details.Text=('Not done: {0}' -f $_.Exception.Message) } }
+        $ui.HoldVersion.Add_Click($hold); $ui.HoldAlways.Add_Click($hold)
+        $ui.AutoUpdate.IsChecked=[bool]$script:Yum.Config['AppAutoUpdate']
+        $ui.AutoUpdate.Add_Click({param($s,$e) try{
+            $on=[bool]$s.IsChecked
+            if($on){
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Update programs automatically while you are away?`n`n- Only programs you have updated with YUMRAM before, from the same source and the same publisher.`n- Never programs on hold, programs that are open, or anything that needs you to accept new terms.`n- Only when you have been away from the PC for 10 minutes, on mains power and not during a game.`n`nEverything is in History. You can turn this off here any time.",'YUMRAM - Automatic program updates',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+                if($ans -ne [System.Windows.MessageBoxResult]::OK){ $s.IsChecked=$false; return }
+            }
+            Update-YumConfigValue -Name AppAutoUpdate -Value $on } catch{} })
+        $ui.ExportList.Add_Click({param($s,$e) try{
+            $st=$s.Tag; $w=Get-YumWingetPath; if(-not $w){ $st.Ui.Details.Text='WinGet (App Installer) is not on this PC.'; return }
+            $dlg=New-Object Microsoft.Win32.SaveFileDialog; $dlg.Filter='Program list (*.json)|*.json'; $dlg.FileName=('Programs {0}.json' -f (Get-Date -Format 'yyyy-MM-dd')); $dlg.InitialDirectory=[Environment]::GetFolderPath('Desktop')
+            if(-not $dlg.ShowDialog($st.Window)){ return }
+            $st.Ui.Details.Text='Saving the program list...'
+            Start-YumUpdatesJob -State $st -Argument @{Winget=$w;Path=$dlg.FileName} -Work { param($a) Export-YumWingetList -Winget $a.Winget -Path $a.Path } -Done { param($st2,$res) $r=$res | Select-Object -First 1; $st2.Ui.Details.Text=$(if($r -and $r.Ok){'{0} Open it on the new PC with "Install from a list".' -f $r.Text}elseif($r){'Not saved: '+$r.Text}else{'Not saved.'}) }
+        }catch{ $s.Tag.Ui.Details.Text=('Not done: {0}' -f $_.Exception.Message) } })
+        $ui.ImportList.Add_Click({param($s,$e) try{
+            $st=$s.Tag; $w=Get-YumWingetPath; if(-not $w){ $st.Ui.Details.Text='WinGet (App Installer) is not on this PC.'; return }
+            $dlg=New-Object Microsoft.Win32.OpenFileDialog; $dlg.Filter='Program list (*.json)|*.json'; $dlg.InitialDirectory=[Environment]::GetFolderPath('Desktop')
+            if(-not $dlg.ShowDialog($st.Window)){ return }
+            $st.Ui.Details.Text='Reading the list and what is installed here...'
+            Start-YumUpdatesJob -State $st -Argument @{Winget=$w;Path=$dlg.FileName} -Work { param($a) Read-YumWingetImport -Path $a.Path -Sources @(Get-YumWingetSources -Winget $a.Winget) -Installed (Get-YumWingetInstalledIds -Winget $a.Winget) } -Done {
+                param($st2,$res) $r=$res | Select-Object -First 1
+                if($null -eq $r -or -not $r.Ok){ $st2.Ui.Details.Text=('Not read: {0}' -f $(if($r){$r.Text}else{'the list could not be read.'})); return }
+                $rows=@(); foreach($p in @($r.Packages)){
+                    $data=[pscustomobject]@{Name=[string]$p.Id;Id=[string]$p.Id;Version='';Available='newest';Source=[string]$p.Source;Truncated=$false;Mode='install'}
+                    if([bool]$p.Installed){ $rows+=New-YumUpdateRow -Area 'Install' -Name $p.Id -State 'Good' -StateText 'Installed' -Text ('Already on this PC  {0}  {1}' -f [char]0x2022,$p.Source) -Advice '' -Data $data }
+                    else{ $rw=New-YumUpdateRow -Area 'Install' -Name $p.Id -State 'Info' -StateText 'From your list' -Text ('Not installed  {0}  {1} from {2}' -f [char]0x2022,$p.Id,$p.Source) -Advice ('Tick it and press Update selected, or press Install. WinGet installs the newest version of exactly {0} from {1}. Nothing from the list is installed without you choosing it.' -f $p.Id,$p.Source) -Action 'install' -ActionText 'Install' -Data $data; $rw.Pickable=$true; $rows+=$rw }
+                }
+                $st2.Imported=$rows; $st2.ShowHistory=$false; Update-YumUpdatesList -State $st2
+                $n=@($rows | Where-Object { $_.Action -eq 'install' }).Count
+                $st2.Ui.Details.Text=('{0} programs in the list, {1} not on this PC yet - tick the ones to install.{2}' -f @($rows).Count,$n,$(if(@($r.Problems).Count){' '+(@($r.Problems) -join ' ')}else{''}))
+            }
+        }catch{ $s.Tag.Ui.Details.Text=('Not done: {0}' -f $_.Exception.Message) } })
         Start-YumUpdatesLoad -State $state
         if(-not (Enter-YumPage -Key 'Updates' -Window $window -Persistent)){
             $window.Owner=$script:Yum.Window

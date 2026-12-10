@@ -19,7 +19,7 @@ never waits for input and never asks for administrator rights.
 | `status` | Free memory, commit charge, CPU load, whether YUMRAM is running, Diagnostics recording, last health check | No |
 | `health` | Runs the full health check (about 20 s) - the same checks as the Health page. `--offline` skips the online checks | No |
 | `health --last` | The summary of the last health check the app saved | No |
-| `updates check` | Is a newer YUMRAM available? `--apps`: programs with updates (WinGet), by exact package ID | No |
+| `updates check` | Is a newer YUMRAM available? `--apps`: programs with updates (WinGet) with exact package ID, source, and whether you put it on hold (`held`: `Version` or `Always`) | No |
 | `diagnostics list` | Incidents recorded by the Diagnostics page | No |
 | `diagnostics export --out <file>` | The Diagnostics report (the one the page shows), user name, profile folder and PC name replaced. `--dry-run` shows it and writes nothing; `--overwrite` replaces an existing file; `--no-hardware` skips the hardware list | Writes only the file you name |
 | `reclaim quick` / `reclaim deep` | Frees RAM from idle programs - the same engine and rules as the Free RAM buttons (foreground program, game, protected and busy programs are left alone). `--dry-run` lists what would be trimmed and changes nothing. `--timeout <s>` (5-600, default 60) | Yes, unless `--dry-run` |

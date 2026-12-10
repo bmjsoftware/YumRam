@@ -20,6 +20,7 @@
         <Border x:Name="AdminPill" Style="{StaticResource Pill}" Margin="0,0,12,0" VerticalAlignment="Center">
           <TextBlock x:Name="AdminText" Text="" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Warning}"/>
         </Border>
+        <Button x:Name="History" Content="History" Style="{StaticResource GhostButton}" Margin="0,0,8,0" VerticalAlignment="Center" ToolTip="Every program update YUMRAM tried on this PC: when, which version, and whether it was confirmed."/>
         <Button x:Name="Reload" Content="  Check again" Style="{StaticResource ScanButton}" ToolTip="Look for program, driver, firmware and Windows updates again."/>
       </StackPanel>
       <StackPanel>
@@ -46,8 +47,14 @@
           <CheckBox x:Name="PickAll" DockPanel.Dock="Right" Content="Select all" VerticalAlignment="Center" Margin="14,0,4,0" ToolTip="Tick every update in the list (click again to untick all)."/>
           <Button x:Name="UpdatePicked" DockPanel.Dock="Right" Content="Update selected" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0" ToolTip="Install the ticked updates: programs one after another (winget), then drivers and firmware together (Windows asks for permission once)."/>
           <Button x:Name="UpdateAll" DockPanel.Dock="Right" Content="Update all programs" Style="{StaticResource GhostButton}" ToolTip="Update every program in the list, one after another, quietly (winget)."/>
-          <TextBlock Text="Updates waiting" Style="{StaticResource StatLabel}" VerticalAlignment="Center"/>
+          <TextBlock x:Name="ListTitle" Text="Updates waiting" Style="{StaticResource StatLabel}" VerticalAlignment="Center"/>
         </DockPanel>
+        <!-- 5.28.4 (GitHub #19): automatic updates (off unless you turn them on) and a program list for a new PC. -->
+        <WrapPanel DockPanel.Dock="Bottom" Margin="14,6,10,10">
+          <CheckBox x:Name="AutoUpdate" Content="Update automatically while I'm away" VerticalAlignment="Center" Margin="0,0,16,4" ToolTip="Off unless you turn it on. Only programs you have updated with YUMRAM before, from the same source and publisher, not on hold and not open - and only while you are away from the PC, on mains power, not during a game. Anything new waits for you."/>
+          <Button x:Name="ExportList" Content="Save program list&#x2026;" Style="{StaticResource GhostButton}" Margin="0,0,0,4" ToolTip="Save the programs WinGet knows on this PC to a file - to set up a new PC the same way."/>
+          <Button x:Name="ImportList" Content="Install from a list&#x2026;" Style="{StaticResource GhostButton}" Margin="8,0,0,4" ToolTip="Open a program list saved on another PC. You see every program first and tick the ones to install."/>
+        </WrapPanel>
         <ListView x:Name="Items" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
           <ListView.View><GridView>
             <GridViewColumn Header="" Width="40">
@@ -89,6 +96,10 @@
             <TextBlock x:Name="ExplainAdviceLabel" Text="What should I do?" Style="{StaticResource Question}" Visibility="Collapsed"/>
             <TextBlock x:Name="ExplainAdvice" Style="{StaticResource Answer}"/>
             <Button x:Name="Act" Style="{StaticResource PrimaryButton}" Margin="0,14,0,0" Visibility="Collapsed"/>
+            <WrapPanel x:Name="HoldPanel" Margin="0,8,0,0" Visibility="Collapsed">
+              <Button x:Name="HoldVersion" Content="Skip this version" Style="{StaticResource GhostButton}" Margin="0,0,8,6" ToolTip="Not this version. YUMRAM offers it again when a newer version comes out."/>
+              <Button x:Name="HoldAlways" Content="Never update this" Style="{StaticResource GhostButton}" Margin="0,0,0,6" ToolTip="Leave this program as it is. It stays in the list, marked, and you can update it again any time."/>
+            </WrapPanel>
             <!-- 5.19.1 (user: the "Update to" button should turn into a loading bar while it updates) -->
             <Border x:Name="ActBusy" Visibility="Collapsed" Margin="0,14,0,0" Padding="12,9" CornerRadius="8" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}" BorderThickness="1">
               <StackPanel>

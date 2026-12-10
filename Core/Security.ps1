@@ -386,38 +386,126 @@ function ConvertTo-YumExtensionRows {
 # ClamAV lives in Core\ClamAv.ps1 (5.19.0).
 
 # ------------------------------------------------------------------ software updates (winget)
-function ConvertFrom-YumWingetUpgradeTable {
-    # Parses "winget upgrade" output: a header line (Name Id Version Available Source), a dashed line, then rows.
-    # Columns are found from the header positions (the text is aligned), so names with spaces work.
-    param([string[]]$Lines)
-    $rows=@()
-    $hi=-1; for($i=0;$i -lt $Lines.Count;$i++){ if($Lines[$i] -match '^\s*Name\s+Id\s+Version\s+Available'){ $hi=$i; break } }
-    if($hi -lt 0){ return $rows }
-    $h=$Lines[$hi]; $cId=$h.IndexOf('Id'); $cVer=$h.IndexOf('Version'); $cAv=$h.IndexOf('Available'); $cSrc=$h.IndexOf('Source')
-    for($i=$hi+2;$i -lt $Lines.Count;$i++){
-        $l=$Lines[$i]; if($l.Length -lt $cAv -or $l -match '^\d+ upgrades? available' -or $l -match '^-+$'){ continue }
-        try{
-            $name=$l.Substring(0,$cId).Trim(); $id=$l.Substring($cId,$cVer-$cId).Trim(); $ver=$l.Substring($cVer,$cAv-$cVer).Trim()
-            $av=if($cSrc -gt 0 -and $l.Length -gt $cSrc){ $l.Substring($cAv,$cSrc-$cAv).Trim() }else{ $l.Substring($cAv).Trim() }
-            if($name -and $id -and $id -notmatch '\s' -and $av){ $rows+=[pscustomobject]@{Name=$name;Id=$id;Version=$ver;Available=$av} }
-        }catch{}
+# 5.28.4 (GitHub #19): WinGet's tables are read without depending on the language or on character widths.
+#  - A table is the line of dashes and the header line above it; the columns start where the header words start, in
+#    WinGet's fixed order Name, Id, Version, Available, Source (any language: "Nom", "Verfügbar" ...).
+#  - Positions are display columns: Chinese, Japanese and Korean letters and emoji take two (WinGet pads by width).
+#  - A value WinGet shortened ("…") is marked Truncated - such a row is never updated, because its ID is not exact.
+#  - Output that has a table YUMRAM cannot read gives Readable=$false ("cannot verify"), never a guessed package.
+function Get-YumCellWidth {
+    param([int]$Code)
+    if($Code -ge 0x1100 -and ($Code -le 0x115F -or ($Code -ge 0x2E80 -and $Code -le 0xA4CF -and $Code -ne 0x303F) -or ($Code -ge 0xAC00 -and $Code -le 0xD7A3) -or ($Code -ge 0xF900 -and $Code -le 0xFAFF) -or ($Code -ge 0xFE30 -and $Code -le 0xFE4F) -or ($Code -ge 0xFF00 -and $Code -le 0xFF60) -or ($Code -ge 0xFFE0 -and $Code -le 0xFFE6) -or ($Code -ge 0x1F300 -and $Code -le 0x1FAFF) -or ($Code -ge 0x20000 -and $Code -le 0x3FFFD))){ return 2 }
+    return 1
+}
+function Split-YumWingetLine {
+    # Cuts one table line at display columns $Starts (ascending). Returns one trimmed string per column.
+    param([string]$Line,[int[]]$Starts)
+    $cells=New-Object string[] $Starts.Count; for($k=0;$k -lt $cells.Count;$k++){ $cells[$k]='' }
+    $col=0; $i=0; $sb=New-Object Text.StringBuilder; $cur=0
+    while($i -lt $Line.Length){
+        $cp=[int]$Line[$i]; $len=1
+        if([char]::IsHighSurrogate($Line[$i]) -and $i+1 -lt $Line.Length){ $cp=[char]::ConvertToUtf32($Line[$i],$Line[$i+1]); $len=2 }
+        while($cur+1 -lt $Starts.Count -and $col -ge $Starts[$cur+1]){ $cells[$cur]=$sb.ToString().Trim(); [void]$sb.Clear(); $cur++ }
+        [void]$sb.Append($Line,$i,$len); $col+=Get-YumCellWidth $cp; $i+=$len
     }
-    return $rows
+    $cells[$cur]=$sb.ToString().Trim()
+    return ,$cells
+}
+function Test-YumWingetRowShape {
+    # A table row has a space just before every column it reaches (WinGet always pads); a sentence does not.
+    param([string]$Line,[int[]]$Starts)
+    $need=@{}; for($k=1;$k -lt $Starts.Count;$k++){ $need[$Starts[$k]-1]=$true }
+    $col=0
+    for($i=0;$i -lt $Line.Length;$i++){
+        $wd=Get-YumCellWidth ([int]$Line[$i])
+        for($c=$col;$c -lt $col+$wd;$c++){ if($need.ContainsKey($c) -and -not [char]::IsWhiteSpace($Line[$i])){ return $false } }
+        $col+=$wd
+    }
+    return $true
+}
+function Read-YumWingetTables {
+    # Every table in WinGet's output: @{Header;Starts;Rows=@(string[])}. Lines are the printed lines (progress removed).
+    param([string[]]$Lines)
+    $tables=@()
+    for($i=1;$i -lt $Lines.Count;$i++){
+        if([string]$Lines[$i] -notmatch '^-{10,}\s*$'){ continue }
+        $h=[string]$Lines[$i-1]; if(-not $h.Trim()){ continue }
+        $starts=@(); $col=0; $prevSpace=$true
+        for($j=0;$j -lt $h.Length;$j++){ $sp=[char]::IsWhiteSpace($h[$j]); if(-not $sp -and $prevSpace){ $starts+=$col }; $prevSpace=$sp; $col+=Get-YumCellWidth ([int]$h[$j]) }
+        $rows=@()
+        for($k=$i+1;$k -lt $Lines.Count;$k++){
+            $l=[string]$Lines[$k]
+            if(-not $l.Trim()){ break }
+            if($k+1 -lt $Lines.Count -and [string]$Lines[$k+1] -match '^-{10,}\s*$'){ break }   # the next table's header
+            $w=0; foreach($ch in $l.ToCharArray()){ $w+=Get-YumCellWidth ([int]$ch) }
+            if($starts.Count -ge 2 -and $w -le $starts[1]){ break }                                   # a sentence after the table
+            if(-not (Test-YumWingetRowShape -Line $l -Starts $starts)){ break }
+            $rows+=,(Split-YumWingetLine -Line $l -Starts $starts)
+        }
+        $tables+=[pscustomobject]@{Header=$h;Starts=$starts;Rows=$rows}
+    }
+    return $tables
+}
+function ConvertTo-YumWingetPackageRows {
+    # Table -> packages (Name, Id, Version, Available, Source, Truncated). Needs at least Name, Id, Version.
+    param($Table,[string]$Source='')
+    $out=@()
+    if($null -eq $Table -or @($Table.Starts).Count -lt 3){ return $out }
+    foreach($c in @($Table.Rows)){
+        $name=[string]$c[0]; $id=[string]$c[1]; $ver=[string]$c[2]
+        # 5 columns: ... Available Source. 4: ... Available (one source, or "--source" given). 3: Name Id Version.
+        $av=$(if($c.Count -ge 4){ [string]$c[3] }else{ '' })
+        $src=$(if($c.Count -ge 5){ [string]$c[4] }else{ $Source })
+        if(-not $name -or -not $id){ continue }
+        $trunc=($name.Contains([string][char]0x2026) -or $id.Contains([string][char]0x2026) -or $ver.Contains([string][char]0x2026) -or $av.Contains([string][char]0x2026))
+        $out+=[pscustomobject]@{Name=$name;Id=$id;Version=$ver;Available=$av;Source=$src;Truncated=$trunc}
+    }
+    return $out
+}
+function ConvertFrom-YumWingetUpgradeTable {
+    # "winget upgrade" output -> the packages with an update (first table). Kept for older callers and tests.
+    param([string[]]$Lines)
+    $t=@(Read-YumWingetTables -Lines $Lines | Where-Object { @($_.Starts).Count -ge 4 })
+    if(-not $t.Count){ return @() }
+    return @(ConvertTo-YumWingetPackageRows -Table $t[0] | Where-Object { $_.Available -and $_.Id -notmatch '\s' })
+}
+
+function Get-YumWingetPath {
+    $w=Get-Command winget.exe -ErrorAction SilentlyContinue
+    if($w){ return [string]$w.Source }
+    $w=Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
+    if($w){ return [string]$w.FullName }
+    return ''
+}
+function Invoke-YumWingetRead {
+    # Runs a read-only winget command; returns @{Code;Lines} (progress removed, UTF-8).
+    param([Parameter(Mandatory=$true)][string]$Winget,[string[]]$Arguments)
+    $prev=[Console]::OutputEncoding
+    try{ [Console]::OutputEncoding=[Text.Encoding]::UTF8; $out=@(& $Winget @Arguments 2>$null); $code=$LASTEXITCODE }finally{ [Console]::OutputEncoding=$prev }
+    $lines=@($out | ForEach-Object { ([string]$_ -split "`r")[-1] })
+    return [pscustomobject]@{Code=[int]$code;Lines=$lines}
 }
 
 function Get-YumOutdatedApps {
     # Programs with a newer version (winget, built into Windows 10/11). ~5-15 s; runs in the background.
-    $w=Get-Command winget.exe -ErrorAction SilentlyContinue
-    if(-not $w){ $w=Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1 | ForEach-Object { [pscustomobject]@{Source=$_.FullName} } }   # 5.28.4 (#16): the no-prompt start keeps PATH to Windows' own folders
-    if(-not $w){ return [pscustomobject]@{Available=$false;Apps=@();Note='winget (App Installer) is not installed.'} }
+    # Apps: updates WinGet offers. Pinned: updates WinGet holds back because of a pin ("explicit targeting" table).
+    # Readable=$false: WinGet answered with something YUMRAM could not read - nothing is shown rather than guessed.
+    $w=Get-YumWingetPath
+    if(-not $w){ return [pscustomobject]@{Available=$false;Readable=$true;Apps=@();Pinned=@();Note='winget (App Installer) is not installed.'} }
     try{
-        $prev=[Console]::OutputEncoding; [Console]::OutputEncoding=[Text.Encoding]::UTF8
-        $out=@(& $w.Source upgrade --accept-source-agreements --disable-interactivity 2>$null)
-        [Console]::OutputEncoding=$prev
-        # winget prints progress with carriage returns; keep the last part of each line.
-        $lines=@($out | ForEach-Object { ([string]$_ -split "`r")[-1] })
-        return [pscustomobject]@{Available=$true;Apps=@(ConvertFrom-YumWingetUpgradeTable -Lines $lines);Note=''}
-    }catch{ return [pscustomobject]@{Available=$false;Apps=@();Note=$_.Exception.Message} }
+        $r=Invoke-YumWingetRead -Winget $w -Arguments @('upgrade','--accept-source-agreements','--disable-interactivity')
+        $tables=@(Read-YumWingetTables -Lines $r.Lines)
+        $apps=@(); $pinned=@()
+        if($tables.Count){
+            $first=$tables[0]
+            if(@($first.Starts).Count -lt 4){ return [pscustomobject]@{Available=$true;Readable=$false;Apps=@();Pinned=@();Note='YUMRAM could not read WinGet''s list on this PC, so it shows no program updates rather than guess. Use WinGet or each program''s own updater.'} }
+            $apps=@(ConvertTo-YumWingetPackageRows -Table $first)
+            if($tables.Count -ge 2){ $pinned=@(ConvertTo-YumWingetPackageRows -Table $tables[1]) }
+        } elseif($r.Code -ne 0){
+            return [pscustomobject]@{Available=$true;Readable=$false;Apps=@();Pinned=@();Note=('WinGet could not check for updates (0x{0:X8}).' -f $r.Code)}
+        }
+        return [pscustomobject]@{Available=$true;Readable=$true;Apps=@($apps | Where-Object { $_.Available });Pinned=$pinned;Note=''}
+    }catch{ return [pscustomobject]@{Available=$false;Readable=$false;Apps=@();Pinned=@();Note=$_.Exception.Message} }
 }
 
 # 5.25.0 (user: "better security page"; Windows' privacy dashboard, GlassWire, TCPView): which apps used the camera,

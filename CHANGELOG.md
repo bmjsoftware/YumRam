@@ -393,6 +393,19 @@
   (the reclaim dry run is the real engine with its two acting calls swapped). With YUMRAM open, `reclaim` is handed to
   the app so only one RAM engine acts. Never waits for input, never opens a window, never writes settings. Contract:
   `Docs\CLI.md`; tests: `Tests\CliTest.ps1`.
+- **Program updates you can trust** (GitHub #19). Each update names the exact WinGet package and its source (and the
+  publisher once read); the update is bound to that source and to the version you saw (`--source`, `--version`) and is
+  re-checked right before it starts - a different version or a vanished package stops it. WinGet tables are read by
+  column position in any display language (also wide CJK letters); shortened IDs, pinned packages and unreadable
+  output are shown but never guessed. *Skip this version* / *Never update this* per program (Update all, the Health
+  check and automatic updates respect them). A publisher that changed since YUMRAM first saw the package stops the
+  update until you have checked it. History of every attempt; "Updated" only when WinGet confirms the new version (a
+  failed re-check is now "not confirmed" instead of "updated"). *Save program list* / *Install from a list* (strict
+  reading: valid IDs from sources this PC has, nothing else from the file; every program shown and chosen by you).
+  *Update automatically while I am away* (off by default): only programs you have updated with YUMRAM before, same
+  source and publisher, not on hold, not open, no agreement accepted for you; only after 10 minutes away, on mains
+  power, no game, no pending restart or other installation. Tests: `Tests\AppUpdatesTest.ps1`. The elevated WinGet
+  helper moves to the shared broker with #16.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 

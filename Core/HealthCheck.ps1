@@ -108,6 +108,8 @@ function Get-YumHealthReport {
     if(-not $Offline){
         & $add 'Program updates' {
             $o=Get-YumOutdatedApps
+            # 5.28.4 (#19): programs you put on hold ("Skip this version", "Never update this") do not count.
+            try{ if(Get-Command Get-YumAppHold -ErrorAction SilentlyContinue){ $hl=@(Get-YumAppHolds); $o=[pscustomobject]@{Available=$o.Available;Apps=@(@($o.Apps) | Where-Object { $null -eq (Get-YumAppHold -App $_ -Holds $hl) })} } }catch{}
             if(-not $o.Available){ New-YumHealthItem 'Updates' 'Program updates not checked' 'Info' 'winget (App Installer) is not installed.' '' 'Updates' }
             elseif(@($o.Apps).Count){ New-YumHealthItem 'Updates' ('{0} program update{1} waiting' -f @($o.Apps).Count,$(if(@($o.Apps).Count -eq 1){''}else{'s'})) $(if(@($o.Apps).Count -ge 10){'Bad'}else{'Warning'}) ((@($o.Apps) | Select-Object -First 4 | ForEach-Object Name) -join ', ') 'Old versions are how most attacks get in. Tick them on the Updates page and press Update selected.' 'Updates' -Count @($o.Apps).Count }
             else{ New-YumHealthItem 'Updates' 'Programs are up to date' 'Good' 'winget found no newer versions.' '' 'Updates' }

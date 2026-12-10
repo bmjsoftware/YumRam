@@ -235,13 +235,26 @@ function Get-YumWingetInstallerCode {
 
 function Test-YumWingetId { param([string]$Id) return ([string]$Id -match '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$') }
 
+function Get-YumWingetUpgradeArguments {
+    # 5.28.4 (#19): bound to the exact ID, the source you saw and the version you reviewed. -Install: a program from a
+    # list (newest version). -Unattended (automatic updates): no agreement is accepted on your behalf.
+    param([Parameter(Mandatory=$true)][string]$Id,[string]$Source='',[string]$Version='',[switch]$Unattended,[switch]$Install)
+    $a=@($(if($Install){'install'}else{'upgrade'}),'--id',$Id,'--exact')
+    if($Source -and (Test-YumWingetSource $Source)){ $a+=@('--source',$Source) }
+    if($Version -and -not $Install -and (Test-YumWingetVersionText $Version)){ $a+=@('--version',$Version) }
+    $a+='--silent'
+    if(-not $Unattended){ $a+=@('--accept-package-agreements','--accept-source-agreements') }
+    $a+='--disable-interactivity'
+    return $a
+}
 function Invoke-YumWingetUpgrade {
     # One "winget upgrade" with its output kept, so the result can be explained. Returns Get-YumWingetResult.
-    param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string]$Id)
+    param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string]$Id,[string]$Source='',[string]$Version='',[switch]$Unattended,[switch]$Install)
     if(-not (Test-YumWingetId $Id)){ return (Get-YumWingetResult -Code 0x8A150014) }
+    if(($Source -and -not (Test-YumWingetSource $Source)) -or ($Version -and -not (Test-YumWingetVersionText $Version))){ return (Get-YumWingetResult -Code 0x8A150014) }
     $out=Join-Path $env:TEMP ('yumram-winget-{0}.txt' -f [guid]::NewGuid().ToString('N'))
     try{
-        $p=Start-Process -FilePath $Winget -ArgumentList 'upgrade','--id',$Id,'--exact','--silent','--accept-package-agreements','--accept-source-agreements','--disable-interactivity' -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput $out
+        $p=Start-Process -FilePath $Winget -ArgumentList (Get-YumWingetUpgradeArguments -Id $Id -Source $Source -Version $Version -Unattended:$Unattended -Install:$Install) -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput $out
         $text=''; try{ $text=[IO.File]::ReadAllText($out) }catch{}
         return (Get-YumWingetResult -Code $p.ExitCode -InstallerCode (Get-YumWingetInstallerCode $text))
     } finally { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue }
@@ -265,14 +278,20 @@ function Get-YumWingetElevatedScript {
     # Runs as administrator (Windows asks once): the same winget upgrades for the programs that needed it.
     return @'
 param([string]$Ids,[string]$ResultFile,[string]$Winget)
+# 5.28.4 (#19): each entry is "id;source;version" - the exact package, the source and the version you reviewed.
 $res=@()
 if(-not $Winget -or -not (Test-Path -LiteralPath $Winget)){ $c=Get-Command winget.exe -ErrorAction SilentlyContinue; if($c){ $Winget=$c.Source } }
 if(-not $Winget){ $w=Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1; if($w){ $Winget=$w.FullName } }
-foreach($id in ($Ids -split ',')){
+foreach($entry in ($Ids -split ',')){
+    $part=@($entry -split ';'); $id=$part[0]; $src=$(if($part.Count -gt 1){$part[1]}else{''}); $ver=$(if($part.Count -gt 2){$part[2]}else{''}); $mode=$(if($part.Count -gt 3){$part[3]}else{''})
+    if($mode -notin '','install'){ continue }
     if($id -notmatch '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$'){ continue }
+    if($src -and $src -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'){ continue }
+    if($ver -and $ver -notmatch '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$'){ continue }
+    $wa=@($(if($mode -eq 'install'){'install'}else{'upgrade'}),'--id',$id,'--exact'); if($src){ $wa+=@('--source',$src) }; if($ver -and $mode -ne 'install'){ $wa+=@('--version',$ver) }; $wa+=@('--silent','--accept-package-agreements','--accept-source-agreements','--disable-interactivity')
     $code=-1; $inst=0; $out=Join-Path $env:TEMP ('yumram-winget-{0}.txt' -f [guid]::NewGuid().ToString('N'))
     try{
-        $p=Start-Process -FilePath $Winget -ArgumentList 'upgrade','--id',$id,'--exact','--silent','--accept-package-agreements','--accept-source-agreements','--disable-interactivity' -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput $out
+        $p=Start-Process -FilePath $Winget -ArgumentList $wa -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput $out
         $code=$p.ExitCode; $m=[regex]::Match([IO.File]::ReadAllText($out),'(?i)exit code:\s*(-?\d+)'); if($m.Success){ $inst=[int]$m.Groups[1].Value }
     }catch{} finally{ Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue }
     $res+=[pscustomobject]@{Id=$id;Code=$code;InstallerCode=$inst}
@@ -284,7 +303,8 @@ foreach($id in ($Ids -split ',')){
 function Start-YumWingetElevated {
     # Returns @{Proc;ResultFile}; throws when Windows' permission prompt is refused.
     param([Parameter(Mandatory=$true)][string[]]$Ids,[string]$Winget='')
-    $ok=@($Ids | Where-Object { Test-YumWingetId $_ }); if(-not $ok.Count){ throw 'No valid program to update.' }
+    # 5.28.4 (#19): an entry may be "id;source;version" (bound to what you reviewed).
+    $ok=@($Ids | Where-Object { $pp=@(([string]$_) -split ';'); (Test-YumWingetId $pp[0]) -and ($pp.Count -lt 2 -or -not $pp[1] -or (Test-YumWingetSource $pp[1])) -and ($pp.Count -lt 3 -or -not $pp[2] -or (Test-YumWingetVersionText $pp[2])) -and ($pp.Count -lt 4 -or $pp[3] -in '','install') }); if(-not $ok.Count){ throw 'No valid program to update.' }
     $dir=Join-Path $env:TEMP 'YUMRAM-winget'; [void][IO.Directory]::CreateDirectory($dir)
     $script=Join-Path $dir 'upgrade.ps1'; [IO.File]::WriteAllText($script,(Get-YumWingetElevatedScript),(New-Object Text.UTF8Encoding $true))
     $result=Join-Path $dir ('result-'+[guid]::NewGuid().ToString('N')+'.json')
@@ -296,26 +316,18 @@ function Start-YumWingetElevated {
 
 function Get-YumWingetInstalledVersion {
     # The installed version winget sees now ("winget list --id X --exact"): '' when it is no longer installed,
-    # $null when winget could not answer.
+    # $null when winget could not answer. 5.28.4 (#19): read with the language-independent table reader.
     param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string]$Id)
     if(-not (Test-YumWingetId $Id)){ return $null }
     try{
-        $prev=[Console]::OutputEncoding; [Console]::OutputEncoding=[Text.Encoding]::UTF8
-        $out=@(& $Winget list --id $Id --exact --accept-source-agreements --disable-interactivity 2>$null); [Console]::OutputEncoding=$prev
-        $lines=@($out | ForEach-Object { ([string]$_ -split "`r")[-1] })
-        if(@($lines | Where-Object { $_ -match 'No installed package found' }).Count){ return '' }
-        for($i=0;$i -lt $lines.Count;$i++){
-            if($lines[$i] -notmatch '^\s*Name\s+Id\s+Version'){ continue }
-            $h=$lines[$i]; $cId=$h.IndexOf('Id'); $cVer=$h.IndexOf('Version'); $cNext=@(@($h.IndexOf('Available'),$h.IndexOf('Source')) | Where-Object { $_ -gt $cVer } | Sort-Object) | Select-Object -First 1
-            foreach($l in @($lines | Select-Object -Skip ($i+2))){
-                if($l.Length -le $cVer -or $l.Substring($cId,[math]::Min($cVer,$l.Length)-$cId).Trim() -ne $Id){ continue }
-                return $(if($cNext -and $l.Length -gt $cNext){ $l.Substring($cVer,$cNext-$cVer).Trim() }else{ $l.Substring($cVer).Trim() })
-            }
-        }
+        $r=Invoke-YumWingetRead -Winget $Winget -Arguments @('list','--id',$Id,'--exact','--accept-source-agreements','--disable-interactivity')
+        $t=@(Read-YumWingetTables -Lines $r.Lines)
+        if(-not $t.Count){ if(('0x{0:X8}' -f $r.Code) -eq '0x8A150014'){ return '' }; return $null }
+        $row=@(ConvertTo-YumWingetPackageRows -Table $t[0] | Where-Object { [string]$_.Id -eq $Id }) | Select-Object -First 1
+        if($null -ne $row -and -not [bool]$row.Truncated){ return [string]$row.Version }
     }catch{}
     return $null
 }
-
 function Resolve-YumUpdateOutcome {
     # After the run, the fresh "winget upgrade" list is the proof: a program counts as updated only when the update is
     # gone from the list AND winget sees a different installed version. $Installed: the version now ('' = no longer
@@ -331,6 +343,250 @@ function Resolve-YumUpdateOutcome {
     if([string]$still.Version -ne $OldVersion -and $Result -and $Result.Ok){ return 'Updated' }
     if($Result -and $Result.Ok){ return 'NotChanged' }
     return 'Failed'
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 5.28.4 (GitHub #19): program updates you can trust - exact package and source, your holds, a history that never
+# claims a false success, a list to take to a new PC, and (only if you turn it on) updates while you are away.
+# Files in YUMRAM's data folder: app-update-holds.json, app-update-known.json, app-update-history.json.
+# ---------------------------------------------------------------------------------------------------------------------
+function Test-YumWingetSource { param([string]$Source) return ([string]$Source -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') }
+function Test-YumWingetVersionText { param([string]$Version) return ([string]$Version -match '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$') }
+function Get-YumAppUpdatePath { param([string]$Name) return (Join-Path ([string]$script:Yum.ConfigDirectory) $Name) }
+function Read-YumAppUpdateJson {
+    param([string]$Name,$Default)
+    $p=Get-YumAppUpdatePath $Name
+    try{ if([IO.File]::Exists($p)){ $o=[IO.File]::ReadAllText($p) | ConvertFrom-Json; if($null -ne $o){ return $o } } }catch{ try{ Move-Item -LiteralPath $p -Destination ($p+'.damaged') -Force }catch{} }
+    return $Default
+}
+function Write-YumAppUpdateJson {
+    param([string]$Name,$Value)
+    $p=Get-YumAppUpdatePath $Name; $t=$p+'.tmp'
+    [IO.File]::WriteAllText($t,(ConvertTo-Json -InputObject $Value -Depth 6),(New-Object Text.UTF8Encoding($false)))
+    if([IO.File]::Exists($p)){ [IO.File]::Replace($t,$p,[NullString]::Value) }else{ [IO.File]::Move($t,$p) }
+}
+
+# ---- Holds: "Skip this version" (until a newer one comes) and "Never update this" - for the buttons, Update all,
+# the automatic run and the Health check alike.
+function Get-YumAppHolds { return @(@(Read-YumAppUpdateJson 'app-update-holds.json' @()) | Where-Object { $null -ne $_ -and $_.PSObject.Properties['Id'] }) }
+function Set-YumAppHold {
+    param([Parameter(Mandatory=$true)][string]$Id,[string]$Source='',[ValidateSet('Version','Always')][string]$Mode='Version',[string]$Version='',[string]$Name='')
+    $list=@(Get-YumAppHolds | Where-Object { -not ([string]$_.Id -eq $Id -and [string]$_.Source -eq $Source) })
+    $list+=[pscustomobject]@{Id=$Id;Source=$Source;Mode=$Mode;Version=$Version;Name=$Name;Since=(Get-Date).ToUniversalTime().ToString('o')}
+    Write-YumAppUpdateJson 'app-update-holds.json' @($list)
+}
+function Remove-YumAppHold {
+    param([Parameter(Mandatory=$true)][string]$Id,[string]$Source='')
+    Write-YumAppUpdateJson 'app-update-holds.json' @(Get-YumAppHolds | Where-Object { -not ([string]$_.Id -eq $Id -and [string]$_.Source -eq $Source) })
+}
+function Get-YumAppHold {
+    # The hold that applies to this update now, or $null. "This version" ends by itself when a newer version comes.
+    param($App,[object[]]$Holds=$null)
+    if($null -eq $Holds){ $Holds=@(Get-YumAppHolds) }
+    foreach($h in @($Holds)){
+        if([string]$h.Id -ne [string]$App.Id -or [string]$h.Source -ne [string]$App.Source){ continue }
+        if([string]$h.Mode -eq 'Always' -or [string]$h.Version -eq [string]$App.Available){ return $h }
+    }
+    return $null
+}
+
+# ---- Package identity: publisher and official page from WinGet's catalogue for the exact ID and source.
+function Get-YumWingetPackageInfo {
+    # Read=$false when WinGet's answer could not be read (other display language, no answer): shown as "unknown".
+    param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string]$Id,[string]$Source='')
+    $info=[ordered]@{Read=$false;Publisher='';Homepage='';InstallerType='';Version=''}
+    if(-not (Test-YumWingetId $Id) -or ($Source -and -not (Test-YumWingetSource $Source))){ return [pscustomobject]$info }
+    try{
+        $a=@('show','--id',$Id,'--exact'); if($Source){ $a+=@('--source',$Source) }; $a+=@('--accept-source-agreements','--disable-interactivity')
+        $r=Invoke-YumWingetRead -Winget $Winget -Arguments $a
+        if($r.Code -ne 0){ return [pscustomobject]$info }
+        foreach($l in @($r.Lines)){
+            $m=[regex]::Match([string]$l,'^(Publisher|Homepage|Publisher Url|Version|Installer Type|  Installer Type):\s*(.+?)\s*$')
+            if(-not $m.Success){ continue }
+            switch($m.Groups[1].Value.Trim()){
+                'Publisher' { if(-not $info.Publisher){ $info.Publisher=$m.Groups[2].Value } }
+                'Version' { if(-not $info.Version){ $info.Version=$m.Groups[2].Value } }
+                'Installer Type' { if(-not $info.InstallerType){ $info.InstallerType=$m.Groups[2].Value } }
+                default { if(-not $info.Homepage -and $m.Groups[2].Value -match '^https://\S+$'){ $info.Homepage=$m.Groups[2].Value } }
+            }
+        }
+        $info.Read=[bool]($info.Publisher -and $info.Version)
+    }catch{}
+    return [pscustomobject]$info
+}
+function Get-YumAppKnown { $o=Read-YumAppUpdateJson 'app-update-known.json' $null; if($null -eq $o){ return [pscustomobject]@{} }; return $o }
+function Update-YumAppKnown {
+    # Remembers the publisher of a package the first time it is seen; -Trusted once you updated it yourself.
+    param([Parameter(Mandatory=$true)][string]$Id,[string]$Source='',[string]$Publisher='',[string]$Homepage='',[switch]$Trusted,[switch]$AcceptPublisher)
+    $k=Get-YumAppKnown; $key=('{0}|{1}' -f $Source,$Id)
+    $cur=$null; if($k.PSObject.Properties[$key]){ $cur=$k.$key }
+    if($null -eq $cur){ $cur=[pscustomobject]@{Publisher=$Publisher;Homepage=$Homepage;Seen=(Get-Date).ToUniversalTime().ToString('o');Trusted=$false}; $k | Add-Member -NotePropertyName $key -NotePropertyValue $cur -Force }
+    if($AcceptPublisher -and $Publisher){ $cur.Publisher=$Publisher }
+    if(-not [string]$cur.Publisher -and $Publisher){ $cur.Publisher=$Publisher }
+    if($Homepage){ $cur.Homepage=$Homepage }
+    if($Trusted){ $cur.Trusted=$true }
+    Write-YumAppUpdateJson 'app-update-known.json' $k
+    return $cur
+}
+function Get-YumAppPublisherState {
+    # 'New' (first time), 'Same', 'Changed' (stop: review first) or 'Unknown' (WinGet's answer could not be read).
+    param([Parameter(Mandatory=$true)][string]$Id,[string]$Source='',$Info)
+    if($null -eq $Info -or -not [bool]$Info.Read){ return 'Unknown' }
+    $k=Get-YumAppKnown; $key=('{0}|{1}' -f $Source,$Id)
+    if(-not $k.PSObject.Properties[$key] -or -not [string]$k.$key.Publisher){ return 'New' }
+    if(([string]$k.$key.Publisher).Trim() -eq ([string]$Info.Publisher).Trim()){ return 'Same' }
+    return 'Changed'
+}
+
+# ---- Immediately before installing: is the reviewed version still what the same source offers?
+function Test-YumWingetPreflight {
+    param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string]$Id,[string]$Source='',[string]$Version='')
+    $res=[ordered]@{Ok=$false;Reason='Unreadable';Available='';Text='WinGet''s answer could not be read, so the update was not started.'}
+    if(-not (Test-YumWingetId $Id) -or ($Source -and -not (Test-YumWingetSource $Source))){ $res.Reason='Invalid'; $res.Text='Not a valid package.'; return [pscustomobject]$res }
+    try{
+        $a=@('list','--id',$Id,'--exact'); if($Source){ $a+=@('--source',$Source) }; $a+=@('--upgrade-available','--accept-source-agreements','--disable-interactivity')
+        $r=Invoke-YumWingetRead -Winget $Winget -Arguments $a
+        $t=@(Read-YumWingetTables -Lines $r.Lines)
+        if(-not $t.Count){ if($r.Code -eq 0 -or ('0x{0:X8}' -f $r.Code) -eq '0x8A150014'){ $res.Reason='Gone'; $res.Text='WinGet no longer offers this update from this source. Press Check again.' }; return [pscustomobject]$res }
+        $row=@(ConvertTo-YumWingetPackageRows -Table $t[0] -Source $Source | Where-Object { [string]$_.Id -eq $Id }) | Select-Object -First 1
+        if($null -eq $row){ $res.Reason='Gone'; $res.Text='WinGet no longer offers this update from this source. Press Check again.'; return [pscustomobject]$res }
+        $res.Available=[string]$row.Available
+        if($Version -and [string]$row.Available -ne $Version){ $res.Reason='Changed'; $res.Text=('WinGet now offers version {0} instead of {1}. Press Check again and look at it before updating.' -f $row.Available,$Version); return [pscustomobject]$res }
+        $res.Ok=$true; $res.Reason=''; $res.Text=''
+    }catch{}
+    return [pscustomobject]$res
+}
+
+# ---- History: one line per attempt, kept on this PC (300 newest). Never "Updated" without the version check.
+function Add-YumAppUpdateHistory {
+    param([Parameter(Mandatory=$true)][hashtable]$Entry)
+    $e=[ordered]@{Time=(Get-Date).ToUniversalTime().ToString('o');Id='';Name='';Source='';Publisher='';From='';To='';Now='';Outcome='';Code='';InstallerCode=0;Reboot=$false;How='You';Note=''}
+    foreach($k in @($Entry.Keys)){ if($e.Contains($k)){ $e[$k]=$Entry[$k] } }
+    $e.Note=([string]$e.Note -replace '[A-Za-z]:\\Users\\[^\\\s]+','%USERPROFILE%')
+    $list=@(@(Read-YumAppUpdateJson 'app-update-history.json' @()) | Where-Object { $null -ne $_ })
+    $list=@($list+[pscustomobject]$e | Select-Object -Last 300)
+    Write-YumAppUpdateJson 'app-update-history.json' @($list)
+}
+function Get-YumAppUpdateHistory { return @(@(Read-YumAppUpdateJson 'app-update-history.json' @()) | Where-Object { $null -ne $_ -and $_.PSObject.Properties['Outcome'] } | Sort-Object { [string]$_.Time } -Descending) }
+
+# ---- A list of this PC's programs (WinGet export) and installing from such a list - every package shown first.
+function Get-YumWingetSources {
+    param([Parameter(Mandatory=$true)][string]$Winget)
+    try{ $r=Invoke-YumWingetRead -Winget $Winget -Arguments @('source','list','--disable-interactivity'); $t=@(Read-YumWingetTables -Lines $r.Lines); if($t.Count){ return @($t[0].Rows | ForEach-Object { [string]$_[0] } | Where-Object { Test-YumWingetSource $_ }) } }catch{}
+    return @()
+}
+function Export-YumWingetList {
+    param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string]$Path)
+    $tmp=Join-Path $env:TEMP ('yumram-export-{0}.json' -f [guid]::NewGuid().ToString('N'))
+    try{
+        $r=Invoke-YumWingetRead -Winget $Winget -Arguments @('export','-o',$tmp,'--include-versions','--accept-source-agreements','--disable-interactivity')
+        if(-not [IO.File]::Exists($tmp)){ return [pscustomobject]@{Ok=$false;Count=0;Text=('WinGet could not write the list (0x{0:X8}).' -f $r.Code)} }
+        $chk=Read-YumWingetImport -Path $tmp
+        if(-not $chk.Ok){ return [pscustomobject]@{Ok=$false;Count=0;Text=$chk.Text} }
+        Copy-Item -LiteralPath $tmp -Destination $Path -Force
+        return [pscustomobject]@{Ok=$true;Count=@($chk.Packages).Count;Text=('{0} programs saved.' -f @($chk.Packages).Count)}
+    } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+}
+function Read-YumWingetImport {
+    # Reads a WinGet package list strictly: only package IDs and source names that look right, at most 500 packages,
+    # nothing else is used (no scripts, no installer addresses). -Sources: the sources this PC has (others are refused).
+    param([Parameter(Mandatory=$true)][string]$Path,[string[]]$Sources=@(),[hashtable]$Installed=@{})
+    $bad={ param($t) [pscustomobject]@{Ok=$false;Packages=@();Problems=@();Text=$t} }
+    try{ $fi=New-Object IO.FileInfo $Path; if(-not $fi.Exists){ return (& $bad 'The file does not exist.') }; if($fi.Length -gt 1MB){ return (& $bad 'The file is too big for a program list.') } }catch{ return (& $bad 'The file could not be opened.') }
+    $j=$null; try{ $j=[IO.File]::ReadAllText($Path) | ConvertFrom-Json }catch{ return (& $bad 'This is not a WinGet program list (not valid JSON).') }
+    if($null -eq $j -or -not $j.PSObject.Properties['Sources']){ return (& $bad 'This is not a WinGet program list (no "Sources").') }
+    $pk=@(); $problems=@(); $seen=@{}
+    foreach($s in @($j.Sources)){
+        $sn=''; try{ $sn=[string]$s.SourceDetails.Name }catch{}
+        if(-not (Test-YumWingetSource $sn)){ $problems+='A source without a valid name was skipped.'; continue }
+        if($Sources.Count -and $Sources -notcontains $sn){ $problems+=('Source "{0}" is not set up on this PC - its programs were skipped.' -f $sn); continue }
+        foreach($p in @($(if($s.PSObject.Properties['Packages']){$s.Packages}else{@()}))){
+            $id=''; try{ $id=[string]$p.PackageIdentifier }catch{}
+            if(-not (Test-YumWingetId $id)){ $problems+=('Skipped an entry with an invalid package ID.'); continue }
+            $key=$sn+'|'+$id; if($seen.ContainsKey($key)){ continue }; $seen[$key]=$true
+            $ver=''; try{ if($p.PSObject.Properties['Version']){ $ver=[string]$p.Version } }catch{}
+            if($ver -and -not (Test-YumWingetVersionText $ver)){ $ver='' }
+            $pk+=[pscustomobject]@{Id=$id;Source=$sn;Version=$ver;Installed=$Installed.ContainsKey($id)}
+            if($pk.Count -ge 500){ $problems+='Only the first 500 programs are used.'; break }
+        }
+        if($pk.Count -ge 500){ break }
+    }
+    if(-not $pk.Count){ return [pscustomobject]@{Ok=$false;Packages=@();Problems=$problems;Text='The list has no programs YUMRAM can use.'} }
+    return [pscustomobject]@{Ok=$true;Packages=$pk;Problems=@($problems | Select-Object -Unique);Text=('{0} programs in the list.' -f $pk.Count)}
+}
+function Get-YumWingetInstalledIds {
+    param([Parameter(Mandatory=$true)][string]$Winget)
+    $h=@{}
+    try{ $r=Invoke-YumWingetRead -Winget $Winget -Arguments @('list','--accept-source-agreements','--disable-interactivity'); foreach($t in @(Read-YumWingetTables -Lines $r.Lines)){ foreach($row in @(ConvertTo-YumWingetPackageRows -Table $t)){ if(Test-YumWingetId $row.Id){ $h[[string]$row.Id]=[string]$row.Version } } } }catch{}
+    return $h
+}
+
+# ---- Updates while you are away (Settings > Updates, off unless you turn it on).
+function Get-YumIdleSeconds {
+    try{ return [double][YumAppIdle]::Seconds() }catch{}
+    try{
+        Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class YumAppIdle {
+    [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+    public static double Seconds() { LASTINPUTINFO i = new LASTINPUTINFO(); i.cbSize = (uint)Marshal.SizeOf(i); if (!GetLastInputInfo(ref i)) return -1; return ((uint)Environment.TickCount - i.dwTime) / 1000.0; }
+}
+'@ -ErrorAction Stop
+        return [double][YumAppIdle]::Seconds()
+    }catch{ return -1 }
+}
+function Test-YumAutoAppUpdateConditions {
+    # @{Ok;Reason}. Only while you are away, on mains power, not during a game, no restart or other installation waiting.
+    param([int]$IdleMinutes=10)
+    try{ if($script:Yum.Snapshot -and $script:Yum.Snapshot.Game -and [bool]$script:Yum.Snapshot.Game.Detected){ return [pscustomobject]@{Ok=$false;Reason='a game is running'} } }catch{}
+    $idle=Get-YumIdleSeconds; if($idle -lt 0 -or $idle -lt $IdleMinutes*60){ return [pscustomobject]@{Ok=$false;Reason='you are using the PC'} }
+    try{ Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue; if([string][System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq 'Offline'){ return [pscustomobject]@{Ok=$false;Reason='on battery'} } }catch{}
+    try{ if(Get-Command Test-YumRestartPending -ErrorAction SilentlyContinue){ if(Test-YumRestartPending){ return [pscustomobject]@{Ok=$false;Reason='Windows waits for a restart'} } } }catch{}
+    if(@(Get-Process -Name msiexec -ErrorAction SilentlyContinue).Count -gt 1){ return [pscustomobject]@{Ok=$false;Reason='another installation is running'} }
+    return [pscustomobject]@{Ok=$true;Reason=''}
+}
+function Test-YumAppRunningByName {
+    # Is a program from this package's install folder running? (The uninstall entry with the same name tells the folder.)
+    param([string]$Name)
+    $dirs=@()
+    foreach($k in 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'){
+        foreach($e in @(Get-ItemProperty -Path $k -ErrorAction SilentlyContinue)){
+            $dn=''; $loc=''; try{ $dn=[string]$e.DisplayName; $loc=[string]$e.InstallLocation }catch{}
+            if($dn -and $dn -eq $Name -and $loc -and [IO.Directory]::Exists($loc.Trim('"'))){ $dirs+=[IO.Path]::GetFullPath($loc.Trim('"')).TrimEnd('\')+'\' }
+        }
+    }
+    if(-not $dirs.Count){ return $false }
+    foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){ $path=''; try{ $path=[string]$p.Path }catch{}; if(-not $path){ continue }; foreach($d in $dirs){ if($path.StartsWith($d,[StringComparison]::OrdinalIgnoreCase)){ return $true } } }
+    return $false
+}
+function Invoke-YumAutoAppUpdates {
+    # One unattended pass (background). Only programs you have updated with YUMRAM yourself before, from the same
+    # source and the same publisher, not on hold, not open right now. No agreement is accepted on your behalf: a
+    # program that needs one waits for you. Every attempt goes into the history. Returns @{Updated;Skipped;Text}.
+    param([Parameter(Mandatory=$true)][string]$Winget,[int]$Max=10)
+    $sum=[ordered]@{Updated=@();Waiting=@();Text=''}
+    $o=Get-YumOutdatedApps; if(-not $o.Available -or -not $o.Readable){ $sum.Text=[string]$o.Note; return [pscustomobject]$sum }
+    $holds=@(Get-YumAppHolds); $known=Get-YumAppKnown; $n=0
+    foreach($a in @($o.Apps)){
+        if($n -ge $Max){ break }
+        if([bool]$a.Truncated -or -not (Test-YumWingetId $a.Id) -or $null -ne (Get-YumAppHold -App $a -Holds $holds)){ continue }
+        $key=('{0}|{1}' -f $a.Source,$a.Id); if(-not $known.PSObject.Properties[$key] -or -not [bool]$known.$key.Trusted){ $sum.Waiting+=$a.Name; continue }
+        $c=Test-YumAutoAppUpdateConditions; if(-not $c.Ok){ $sum.Text=('Stopped: {0}.' -f $c.Reason); break }
+        $info=Get-YumWingetPackageInfo -Winget $Winget -Id $a.Id -Source $a.Source
+        if((Get-YumAppPublisherState -Id $a.Id -Source $a.Source -Info $info) -ne 'Same'){ $sum.Waiting+=$a.Name; continue }
+        if(Test-YumAppRunningByName -Name $a.Name){ $sum.Waiting+=$a.Name; continue }
+        $pf=Test-YumWingetPreflight -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available
+        if(-not $pf.Ok){ continue }
+        $n++
+        $r=Invoke-YumWingetUpgrade -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available -Unattended
+        $now=Get-YumWingetInstalledVersion -Winget $Winget -Id $a.Id
+        $out=if($r.Ok -and $null -ne $now -and [string]$now -ne '' -and [string]$now -ne [string]$a.Version){'Updated'}elseif($r.Ok -and $null -eq $now){'NotVerified'}elseif($r.Ok){'NotChanged'}elseif($null -ne $now -and [string]$now -eq ''){'Removed'}else{'Failed'}
+        try{ Add-YumAppUpdateHistory @{Id=$a.Id;Name=$a.Name;Source=$a.Source;Publisher=[string]$info.Publisher;From=$a.Version;To=$a.Available;Now=[string]$now;Outcome=$out;Code=[string]$r.Hex;InstallerCode=[int]$r.InstallerCode;Reboot=[bool]$r.Reboot;How='Automatic';Note=[string]$r.Text} }catch{}
+        if($out -eq 'Updated'){ $sum.Updated+=$a.Name }else{ $sum.Waiting+=$a.Name }
+    }
+    $sum.Text=$(if(@($sum.Updated).Count){ 'Updated while you were away: {0}.' -f (@($sum.Updated) -join ', ') }else{ [string]$sum.Text })
+    return [pscustomobject]$sum
 }
 
 function New-YumUpdateRow {

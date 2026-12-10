@@ -61,7 +61,7 @@ was fixed because of this review. Earlier version of this review: 5.4 (its roadm
 |---|---|---|
 | Security status | Windows Security, Norton/IObit "security scans" | Any antivirus and VPN; firewall, UAC, Secure Boot, encryption, RDP, SMBv1, updates; honest "your call" for memory integrity (blocks undervolting) |
 | Malware hiding places | Sysinternals Autoruns, FRST | Own threat check of Run keys, Startup folders, tasks, services, WMI triggers, hosts, proxy, forced extensions - reports only |
-| Software updater | Patch My PC, IObit Software Updater | Lists winget updates, updates on request |
+| Software updater | Patch My PC, IObit Software Updater | WinGet updates bound to exact ID, source and reviewed version; skip/never per program; history; program lists; optional updates while away (5.28.4) |
 | Second opinion | Emsisoft Emergency Kit, ESET Online Scanner | Optional ClamAV scan (open source; ~60% detection per Splunk 2022 - labelled as a second opinion) |
 | Broken / orphaned programs | BCUninstaller (orphans), Geek (forced removal) | "Broken entry" detection via Windows Installer state and missing uninstallers; clean-up with .reg backup |
 | Safety net | Revo (restore point before uninstall, history) | Restore point as administrator; uninstall history |
@@ -187,7 +187,7 @@ There are more than twenty relevant products here. They are not all direct one-f
 | Disk usage / duplicates | Live folder/file scan, largest-first results, SHA-256 exact duplicates | WizTree, WinDirStat | Improve scan speed, filtering and saved comparisons; preserve cryptographic confirmation before deleting exact duplicates. |
 | Startup / persistence | Startup apps, delayed start, task/service and threat-persistence checks | Autoruns, CCleaner | Done in 5.28.4 (GitHub #26): read-only Advanced inventory (services, drivers, tasks, Explorer add-ons, Windows hooks, WMI, policy extensions) with signatures and Hide Microsoft. Still: no new disable switches without per-location backup and undo. |
 | Uninstall | Desktop/Store inventory, vendor uninstall, conservative leftovers, registry backup, history | Revo, BCUninstaller, IObit Uninstaller | Improve detection and bulk workflow; do not weaken exact-match safeguards or add forced removal by default. |
-| App updates | WinGet upgrades with result checking | Patch My PC, Ninite, IObit Software Updater | Broaden catalogue safely, add schedules and skip policy, retain source/publisher/version visibility and update history. |
+| App updates | WinGet upgrades bound to ID, source and version, re-checked before install, verified after; holds; publisher-change stop; history; export/import; opt-in unattended updates (5.28.4) | Patch My PC, Ninite, IObit Software Updater | Broaden the catalogue (portable apps) without an unreviewed mirror. |
 | Driver / firmware | Windows Update offers, selected install, BIOS and GPU support links | CCleaner Driver Updater, IObit Driver Booster | Stay conservative with Microsoft/OEM sources; add clear backup/rollback guidance instead of arbitrary driver packs. |
 | Privacy / debloat | Curated settings and app list with undo | O&O ShutUp10++, WinUtil | Version-aware privacy profiles, export/import, and impact warnings; don't chase a raw setting count. |
 | Hardware telemetry | CPU/GPU/VRAM/disk readings and limited temperature/drive health | HWiNFO | Improve sensor-source transparency and historical graphs; do not install kernel drivers just to claim sensor coverage. |

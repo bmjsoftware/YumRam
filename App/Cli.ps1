@@ -156,11 +156,15 @@ switch($verb){
         $apps=$null
         if($cliArgs -contains '--apps'){
             Write-YumCliError 'Asking WinGet for program updates...'
-            try{ $apps=@(Get-YumOutdatedApps | ForEach-Object { [ordered]@{name=[string]$_.Name;id=[string]$_.Id;installed=[string]$_.Version;available=[string]$_.Available} }) }
+            try{
+                $o=Get-YumOutdatedApps; $hl=@(Get-YumAppHolds)
+                if(-not $o.Available -or ($o.PSObject.Properties['Readable'] -and -not [bool]$o.Readable)){ $un+=('Program updates (WinGet): '+[string]$o.Note) }
+                else{ $apps=@(@($o.Apps) | ForEach-Object { $h=Get-YumAppHold -App $_ -Holds $hl; [ordered]@{name=[string]$_.Name;id=[string]$_.Id;source=[string]$_.Source;installed=[string]$_.Version;available=[string]$_.Available;held=$(if($h){[string]$h.Mode}else{$null});exactId=(-not [bool]$_.Truncated)} }) }
+            }
             catch{ $un+=('Program updates (WinGet): '+$_.Exception.Message) }
         }
         $txt=@($(switch([string]$u.Status){ 'Available'{'A newer YUMRAM is available: {0} (you have {1})' -f $u.Latest,$u.Current } 'UpToDate'{'YUMRAM {0} is up to date' -f $u.Current } default{'YUMRAM update check: '+[string]$u.Message} }))
-        if($null -ne $apps){ $txt+=('{0} program update(s)' -f $apps.Count); $txt+=@($apps | ForEach-Object { '  {0}  {1} -> {2}' -f $_.name,$_.installed,$_.available }) }
+        if($null -ne $apps){ $txt+=('{0} program update(s)' -f $apps.Count); $txt+=@($apps | ForEach-Object { '  {0}  {1} -> {2}  ({3}{4}){5}' -f $_.name,$_.installed,$_.available,$_.id,$(if($_.source){', '+$_.source}else{''}),$(if($_.held){'  [on hold]'}else{''}) }) }
         $code=$(if($un.Count -and [string]$u.Status -eq 'Error' -and ($null -eq $apps -or -not ($cliArgs -contains '--apps'))){4}elseif($un.Count){3}else{0})
         Write-YumCliResult -Command 'updates check' -Code $code -Data ([ordered]@{yumram=$self;apps=$apps}) -Unavailable $un -Text ($txt -join "`r`n")
     }
