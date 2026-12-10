@@ -4,8 +4,17 @@
 // suites sell (decoy files, as Sophos CryptoGuard, Bitdefender and Malwarebytes Anti-Ransomware use). Hidden decoy files
 // sit in the folders ransomware goes for first. Nothing a person does touches them; ransomware locks every file it finds.
 // When a decoy is changed, renamed or copied to a locked version - or many files are renamed to one new extension within
-// seconds - the guard finds the program doing it (who holds the file, else who is writing the most right now), pauses it,
-// and reports it so YUMRAM can ask you: end it and quarantine it, or let it carry on. Deleting a decoy is not an alarm
+// seconds - the guard finds the program doing it (Windows' Restart Manager: who holds the file), pauses it, and reports it
+// so YUMRAM can ask you: end it and quarantine it, or let it carry on.
+// 5.28.4 (GitHub #18): fail-safe. (1) Each folder's watcher reports lost changes (buffer overflow / errors): the folder is
+// shown as "degraded", the watcher is rebuilt with growing pauses, and the decoys are re-checked - a decoy that vanished
+// while changes were lost is looked for under a new name instead of being quietly put back. (2) A program is paused only
+// when Windows says it holds the affected file - never because it was "the busiest writer" (that is only named as a
+// suspect, nothing is paused). Every incident is tied to the process ID AND its start time, re-checked right before
+// pause, resume and end, so a recycled ID is never touched. (3) Every pause is a lease: the program carries on by itself
+// after LeaseSeconds unless you chose End - checked by the guard's timer, on Dispose, and by a separate watchdog process
+// (Core\RansomWatchdog.ps1) that resumes it even if YUMRAM crashes; leases are written to a file and settled at the
+// next start too. Deleting a decoy is not an alarm
 // (you may tidy up); it just comes back. Windows' own core processes and YUMRAM itself are never paused.
 using System;
 using System.Collections.Concurrent;
@@ -22,6 +31,16 @@ namespace YumScan
     {
         public DateTime Time; public string Reason = ""; public string File = ""; public int Pid; public string Name = "";
         public string ExePath = ""; public bool Paused; public string How = "";
+        public long StartTime;                     // 5.28.4 (#18): process creation time (FILETIME) - identity with Pid
+        public int LeaseSeconds;                   // a paused program carries on by itself after this many seconds
+        public string SuspectName = "", SuspectPath = "";   // busiest writer when nobody held the file: named, NOT paused
+    }
+
+    public class FolderHealth
+    {
+        public string Root = ""; public string State = "Healthy"; public string Detail = ""; public DateTime Since = DateTime.Now;
+        public int Lost; public int Retries; public bool Network;
+        internal FileSystemWatcher Watcher; internal DateTime NextTry = DateTime.MaxValue;
     }
 
     public class RansomGuard : IDisposable
@@ -31,13 +50,17 @@ namespace YumScan
         public readonly List<string> Decoys = new List<string>();
         public int RenameBurst = 12;            // files renamed to one new extension ...
         public double RenameWindowSeconds = 10; // ... within this many seconds
-        public int MinWrites = 8;               // the busiest writer needs at least this many writes in the sample to be paused
-        public bool Running { get { return watchers.Count > 0; } }
-        public int IncidentCount;
-        readonly List<FileSystemWatcher> watchers = new List<FileSystemWatcher>();
+        public int MinWrites = 8;               // the busiest writer needs this many writes in the sample to be named as a suspect
+        public int LeaseSeconds = 120;          // 5.28.4 (#18): a paused program carries on after this, unless you chose End
+        public bool Running { get { return started; } }
+        public int IncidentCount, DecoyRestores, WatcherErrors;
+        public readonly List<FolderHealth> Folders = new List<FolderHealth>();
+        public readonly ConcurrentQueue<string> Notes = new ConcurrentQueue<string>();   // for the log (decoy put back, watcher rebuilt)
+        bool started;
+        readonly HashSet<string> reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // renamed decoys already reported
         readonly HashSet<string> decoySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly object gate = new object();
-        readonly Dictionary<string, Queue<DateTime>> renames = new Dictionary<string, Queue<DateTime>>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, Queue<KeyValuePair<DateTime, string>>> renames = new Dictionary<string, Queue<KeyValuePair<DateTime, string>>>(StringComparer.OrdinalIgnoreCase);
         DateTime lastIncident = DateTime.MinValue;
         int busy;
         Semaphore mutex; bool ownsMutex;   // a semaphore, not a mutex: a mutex lets the same thread in twice
@@ -147,20 +170,70 @@ namespace YumScan
                     string p = Path.Combine(folder, DecoyNames[i]);
                     PlaceDecoy(p); if (System.IO.File.Exists(p) && decoySet.Add(p)) Decoys.Add(p);
                 }
-                try
-                {
-                    var w = new FileSystemWatcher(folder);
-                    w.IncludeSubdirectories = true; w.InternalBufferSize = 65536;
-                    w.NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size;
-                    w.Changed += OnChanged; w.Created += OnCreated; w.Deleted += OnDeleted; w.Renamed += OnRenamed;
-                    w.EnableRaisingEvents = true; watchers.Add(w);
-                }
-                catch { }
+                var fh = new FolderHealth(); fh.Root = folder;
+                try { fh.Network = folder.StartsWith(@"\\") || new DriveInfo(Path.GetPathRoot(folder)).DriveType == DriveType.Network; } catch { }
+                lock (Folders) Folders.Add(fh);
+                if (!Watch(fh)) { fh.NextTry = DateTime.UtcNow.AddSeconds(2); }
             }
+            lock (Folders) started = Folders.Count > 0;
+            if (!started) { ReleaseMutex(); return false; }
+            SettleLeaseFile();   // pauses left by a YUMRAM that stopped unexpectedly
             // Windows reports writes through a file that stays open only when it closes: the decoys are also checked
             // every 2 s (nine small files read from the cache - no measurable cost).
-            if (Running) poll = new Timer(delegate { Poll(); }, null, 2000, 2000);
-            return Running;
+            poll = new Timer(delegate { Poll(); }, null, 2000, 2000);
+            return true;
+        }
+
+        bool Watch(FolderHealth fh)
+        {
+            try
+            {
+                var w = new FileSystemWatcher(fh.Root);
+                w.IncludeSubdirectories = true; w.InternalBufferSize = 65536;
+                w.NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size;
+                w.Changed += OnChanged; w.Created += OnCreated; w.Deleted += OnDeleted; w.Renamed += OnRenamed;
+                w.Error += delegate(object s, ErrorEventArgs e) { OnWatcherError(fh, e.GetException()); };
+                w.EnableRaisingEvents = true;
+                fh.Watcher = w; fh.NextTry = DateTime.MaxValue;
+                if (fh.State != "Healthy") { Notes.Enqueue("Ransomware guard: watching " + fh.Root + " again (" + fh.State.ToLowerInvariant() + ": " + fh.Detail + ")."); }
+                fh.State = fh.Network ? "Limited" : "Healthy"; fh.Detail = fh.Network ? "a network folder: Windows can miss changes there" : ""; fh.Since = DateTime.Now; fh.Retries = 0;
+                return true;
+            }
+            catch (Exception ex) { SetDegraded(fh, "Unavailable", "cannot be watched: " + ex.Message); return false; }
+        }
+
+        void SetDegraded(FolderHealth fh, string state, string detail)
+        {
+            fh.State = state; fh.Detail = detail; fh.Since = DateTime.Now;
+            int wait = Math.Min(300, 2 << Math.Min(fh.Retries, 8)); fh.Retries++;   // 2, 4, 8 ... s, at most 5 min
+            fh.NextTry = DateTime.UtcNow.AddSeconds(wait);
+            if (fh.Retries > 5) fh.State = "Unavailable";
+        }
+
+        // FileSystemWatcher.Error: the change buffer overflowed or the folder went away - changes were missed.
+        void OnWatcherError(FolderHealth fh, Exception ex)
+        {
+            Interlocked.Increment(ref WatcherErrors); fh.Lost++;
+            var w = fh.Watcher; fh.Watcher = null;
+            if (w != null) { try { w.EnableRaisingEvents = false; w.Dispose(); } catch { } }
+            SetDegraded(fh, "Degraded", ex is InternalBufferOverflowException ? "too many changes at once - some were missed" : "watching stopped (" + (ex == null ? "unknown error" : ex.GetType().Name + ": " + ex.Message) + ")");
+            Notes.Enqueue("Ransomware guard: " + fh.Root + " - " + fh.Detail + "; re-checking the decoys and watching again shortly.");
+            lock (gate) renames.Clear();   // counts across a gap would be wrong either way
+            ThreadPool.QueueUserWorkItem(delegate { Reconcile(); });
+        }
+
+        // Tests: the same path a real overflow takes.
+        public void SimulateWatcherError(int folder) { FolderHealth fh; lock (Folders) fh = Folders[folder]; OnWatcherError(fh, new InternalBufferOverflowException("simulated")); }
+
+        // "Healthy" when every folder is watched, "Degraded" when changes may be missed somewhere, "Off" when not started.
+        public string Health
+        {
+            get
+            {
+                if (!started) return "Off";
+                lock (Folders) { foreach (var f in Folders) if (f.State == "Degraded" || f.State == "Unavailable") return "Degraded"; foreach (var f in Folders) if (f.State == "Limited") return "Limited"; }
+                return "Healthy";
+            }
         }
 
         Timer poll; int polling;
@@ -169,24 +242,45 @@ namespace YumScan
             if (Interlocked.CompareExchange(ref polling, 1, 0) != 0) return;
             try
             {
-                foreach (string d in Decoys.ToArray())
-                {
-                    int r = ReadDecoy(d);
-                    if (r == 0 && System.IO.File.Exists(d)) { Raise("changed a protected decoy file", d, null); break; }
-                    if (r == -1) { CheckDecoy(d); break; }
-                    if (r == 0) PlaceDecoy(d);   // gone without a Deleted event (moved away): back it comes
-                }
+                ExpireLeases();
+                FolderHealth[] fs; lock (Folders) fs = Folders.ToArray();
+                foreach (var fh in fs) if (fh.Watcher == null && DateTime.UtcNow >= fh.NextTry && Directory.Exists(fh.Root)) { if (Watch(fh)) Reconcile(); }
+                Reconcile();
             }
             catch { }
             finally { Interlocked.Exchange(ref polling, 0); }
         }
 
+        // Every decoy: there, intact, hidden. One that vanished is looked for under a new name first (a rename whose event
+        // was lost is still an alarm); only a plain delete is put back quietly - and noted.
+        void Reconcile()
+        {
+            foreach (string d in Decoys.ToArray())
+            {
+                int r = ReadDecoy(d);
+                if (r == 0 && System.IO.File.Exists(d)) { Raise("changed a protected decoy file", d, null); return; }
+                if (r == -1) { CheckDecoy(d); return; }
+                if (r == 0)
+                {
+                    string renamed = null;
+                    try { foreach (string f in Directory.GetFiles(Path.GetDirectoryName(d), Path.GetFileName(d) + ".*")) { bool isNew; lock (reported) isNew = reported.Add(f); if (!string.Equals(f, d, StringComparison.OrdinalIgnoreCase) && isNew) { renamed = f; break; } } } catch { }
+                    if (renamed != null) { Raise("renamed a protected decoy file to " + Path.GetFileName(renamed), d, renamed); return; }
+                    PlaceDecoy(d); Interlocked.Increment(ref DecoyRestores);
+                    Notes.Enqueue("Ransomware guard: decoy " + d + " was gone (deleted or moved) - put back.");
+                }
+            }
+        }
+
+        void ReleaseMutex() { if (mutex != null) { try { if (ownsMutex) mutex.Release(); } catch { } mutex.Dispose(); mutex = null; ownsMutex = false; } }
+
         public void Dispose()
         {
             if (poll != null) { poll.Dispose(); poll = null; }
-            foreach (var w in watchers) { try { w.EnableRaisingEvents = false; w.Dispose(); } catch { } }
-            watchers.Clear();
-            if (mutex != null) { try { if (ownsMutex) mutex.Release(); } catch { } mutex.Dispose(); mutex = null; ownsMutex = false; }
+            FolderHealth[] fs; lock (Folders) fs = Folders.ToArray();
+            foreach (var fh in fs) { var w = fh.Watcher; fh.Watcher = null; if (w != null) { try { w.EnableRaisingEvents = false; w.Dispose(); } catch { } } }
+            started = false;
+            ResumeAllLeases();   // never leave a program paused because the guard stopped
+            ReleaseMutex();
         }
 
         // ---- events (thread pool)
@@ -201,14 +295,14 @@ namespace YumScan
         {
             // "decoy.docx.locked" next to the decoy: an encrypted copy (the original is deleted afterwards).
             foreach (string d in Decoys)
-                if (e.FullPath.Length > d.Length && e.FullPath.StartsWith(d + ".", StringComparison.OrdinalIgnoreCase)) { Raise("made a locked copy of a protected decoy file", d, e.FullPath); return; }
+                if (e.FullPath.Length > d.Length && e.FullPath.StartsWith(d + ".", StringComparison.OrdinalIgnoreCase)) { lock (reported) reported.Add(e.FullPath); Raise("made a locked copy of a protected decoy file", d, e.FullPath); return; }
         }
 
         void OnDeleted(object s, FileSystemEventArgs e)
         {
             if (!decoySet.Contains(e.FullPath)) return;
             string p = e.FullPath;
-            ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(3000); PlaceDecoy(p); });   // not an alarm: it comes back
+            ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(3000); PlaceDecoy(p); Interlocked.Increment(ref DecoyRestores); });   // not an alarm: it comes back
         }
 
         static bool TempLike(string path)
@@ -219,37 +313,54 @@ namespace YumScan
 
         void OnRenamed(object s, RenamedEventArgs e)
         {
-            if (decoySet.Contains(e.OldFullPath)) { Raise("renamed a protected decoy file to " + Path.GetFileName(e.FullPath), e.OldFullPath, e.FullPath); return; }
+            if (decoySet.Contains(e.OldFullPath)) { lock (reported) reported.Add(e.FullPath); Raise("renamed a protected decoy file to " + Path.GetFileName(e.FullPath), e.OldFullPath, e.FullPath); return; }
             string ox = Path.GetExtension(e.OldFullPath) ?? "", nx = Path.GetExtension(e.FullPath) ?? "";
             if (string.Equals(ox, nx, StringComparison.OrdinalIgnoreCase) || TempLike(e.OldFullPath) || TempLike(e.FullPath)) return;
-            int count;
+            // 5.28.4 (#18, found by the bulk-work test): a temp file or download finishing into its real name drops an extension
+            // ("file.cs.lock" / ".file.cs.tmp" -> "file.cs"); ransomware adds or swaps one. Finishing is not counted.
+            string on = (Path.GetFileName(e.OldFullPath) ?? "").TrimStart('.', '~'), nn = Path.GetFileName(e.FullPath) ?? "";
+            if (nn.Length > 0 && on.StartsWith(nn + ".", StringComparison.OrdinalIgnoreCase)) return;
+            int count; string[] recent = null;
+            string key = ((FileSystemWatcher)s).Path + "|" + nx;   // 5.28.4 (#18): per watched folder and extension
             lock (gate)
             {
-                Queue<DateTime> q; if (!renames.TryGetValue(nx, out q)) { q = new Queue<DateTime>(); renames[nx] = q; }
-                DateTime now = DateTime.UtcNow; q.Enqueue(now);
-                while (q.Count > 0 && (now - q.Peek()).TotalSeconds > RenameWindowSeconds) q.Dequeue();
-                count = q.Count; if (count >= RenameBurst) q.Clear();
+                Queue<KeyValuePair<DateTime, string>> q; if (!renames.TryGetValue(key, out q)) { q = new Queue<KeyValuePair<DateTime, string>>(); renames[key] = q; }
+                DateTime now = DateTime.UtcNow; q.Enqueue(new KeyValuePair<DateTime, string>(now, e.FullPath));
+                while (q.Count > 0 && (now - q.Peek().Key).TotalSeconds > RenameWindowSeconds) q.Dequeue();
+                count = q.Count;
+                if (count >= RenameBurst) { var l = new List<string>(); foreach (var kv in q) l.Add(kv.Value); recent = l.GetRange(Math.Max(0, l.Count - 16), Math.Min(16, l.Count)).ToArray(); q.Clear(); }
             }
-            if (count >= RenameBurst) Raise(string.Format("renamed {0} of your files to \"{1}\" within seconds", count, nx), e.FullPath, null);
+            if (recent != null) RaiseMany(string.Format("renamed {0} of your files to \"{1}\" within seconds", count, nx), e.FullPath, recent);
         }
 
         // ---- finding and pausing the program
-        void Raise(string reason, string file, string other)
+        void Raise(string reason, string file, string other) { RaiseMany(reason, file, other != null ? new[] { file, other } : new[] { file }); }
+
+        void RaiseMany(string reason, string file, string[] evidence)
         {
             if (Interlocked.CompareExchange(ref busy, 1, 0) != 0) return;
             try
             {
                 // One alarm per attack, not one per file; meanwhile the decoys are put back as soon as they are free.
                 if ((DateTime.UtcNow - lastIncident).TotalSeconds < 20) { foreach (string d in Decoys) PlaceDecoy(d); return; }
-                var inc = new RansomIncident(); inc.Time = DateTime.Now; inc.Reason = reason; inc.File = file;
-                int pid = 0;
-                foreach (int h in Holders(other != null ? new[] { file, other } : new[] { file })) { if (Eligible(h)) { pid = h; inc.How = "had the file open"; break; } }
-                if (pid == 0) { pid = BusiestWriter(); if (pid != 0) inc.How = "was writing more files than any other program"; }
-                if (pid != 0)
+                var inc = new RansomIncident(); inc.Time = DateTime.Now; inc.Reason = reason; inc.File = file; inc.LeaseSeconds = LeaseSeconds;
+                // Only a program Windows says holds one of these files is paused (Restart Manager gives its ID and start time).
+                foreach (var h in Holders(evidence))
                 {
-                    inc.Pid = pid; inc.ExePath = ImagePath(pid); inc.Name = Path.GetFileName(inc.ExePath);
-                    if (string.IsNullOrEmpty(inc.Name)) { try { using (var p = Process.GetProcessById(pid)) inc.Name = p.ProcessName + ".exe"; } catch { inc.Name = "PID " + pid; } }
-                    inc.Paused = Suspend(pid);
+                    if (!Eligible(h.Key)) continue;
+                    inc.Pid = h.Key; inc.StartTime = h.Value; inc.How = "had the file open"; break;
+                }
+                if (inc.Pid != 0)
+                {
+                    inc.ExePath = ImagePath(inc.Pid); inc.Name = Path.GetFileName(inc.ExePath);
+                    if (string.IsNullOrEmpty(inc.Name)) { try { using (var p = Process.GetProcessById(inc.Pid)) inc.Name = p.ProcessName + ".exe"; } catch { inc.Name = "PID " + inc.Pid; } }
+                    inc.Paused = SuspendLeased(inc.Pid, inc.StartTime, LeaseSeconds);
+                }
+                else
+                {
+                    // Nobody held the files: the busiest writer is only a suspect (it may be a backup or a game update).
+                    int b = BusiestWriter();
+                    if (b != 0) { inc.SuspectPath = ImagePath(b); inc.SuspectName = Path.GetFileName(inc.SuspectPath); if (string.IsNullOrEmpty(inc.SuspectName)) inc.SuspectName = "PID " + b; }
                 }
                 lastIncident = DateTime.UtcNow; Interlocked.Increment(ref IncidentCount);
                 Incidents.Enqueue(inc);
@@ -259,6 +370,114 @@ namespace YumScan
             finally { Interlocked.Exchange(ref busy, 0); }
         }
 
+        // ---- process identity and leased pauses (5.28.4, #18)
+        public static string LeaseFile;          // <settings>\ransom-paused.txt: "pid|starttime|deadline-utc-ticks" per paused program
+        public static string WatchdogScript;     // Core\RansomWatchdog.ps1 - resumes the program even if YUMRAM is gone
+        static readonly object leaseGate = new object();
+        static readonly Dictionary<string, DateTime> leases = new Dictionary<string, DateTime>();
+        static string LeaseKey(int pid, long start) { return pid + "|" + start; }
+
+        // Start time of the process now behind this ID (FILETIME), 0 when it cannot be read.
+        public static long StartTimeOf(int pid)
+        {
+            IntPtr h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return 0;
+            try { long c, e, k, u; return GetProcessTimes(h, out c, out e, out k, out u) ? c : 0; } finally { CloseHandle(h); }
+        }
+
+        // Opens the process and acts only if it is still the same instance (same start time) - on that same handle.
+        static bool OnSame(int pid, long start, int access, Func<IntPtr, bool> act)
+        {
+            if (pid <= 4 || start == 0) return false;
+            IntPtr h = OpenProcess(access | 0x1000, false, pid); if (h == IntPtr.Zero) return false;
+            try { long c, e, k, u; if (!GetProcessTimes(h, out c, out e, out k, out u) || c != start) return false; return act(h); }
+            finally { CloseHandle(h); }
+        }
+
+        public bool SuspendLeased(int pid, long start, int seconds)
+        {
+            if (!OnSame(pid, start, 0x0800, h => NtSuspendProcess(h) == 0)) return false;
+            lock (leaseGate) { leases[LeaseKey(pid, start)] = DateTime.UtcNow.AddSeconds(seconds); SaveLeases(); }
+            StartWatchdog(pid, start, seconds);
+            return true;
+        }
+
+        public static bool HasLease(int pid, long start) { lock (leaseGate) return leases.ContainsKey(LeaseKey(pid, start)); }
+
+        // "Let it carry on": resumes only a program this guard paused and still holds a lease on (never a recycled ID).
+        public static bool ResumeLeased(int pid, long start)
+        {
+            bool had; lock (leaseGate) { had = leases.Remove(LeaseKey(pid, start)); if (had) SaveLeases(); }
+            if (!had) return true;   // already carrying on (the lease ran out)
+            return OnSame(pid, start, 0x0800, h => NtResumeProcess(h) == 0);
+        }
+
+        // "End it": only the same process instance; the lease is dropped so nothing resumes it afterwards.
+        public static bool EndProcess(int pid, long start)
+        {
+            bool ok = OnSame(pid, start, 0x0001, h => TerminateProcess(h, 1));
+            lock (leaseGate) { if (leases.Remove(LeaseKey(pid, start))) SaveLeases(); }
+            return ok;
+        }
+
+        static void ExpireLeases()
+        {
+            var due = new List<string>();
+            lock (leaseGate) { foreach (var kv in leases) if (DateTime.UtcNow >= kv.Value) due.Add(kv.Key); }
+            foreach (string k in due) { string[] p = k.Split('|'); ResumeLeased(int.Parse(p[0]), long.Parse(p[1])); }
+        }
+
+        static void ResumeAllLeases()
+        {
+            string[] keys; lock (leaseGate) { keys = new string[leases.Count]; leases.Keys.CopyTo(keys, 0); }
+            foreach (string k in keys) { string[] p = k.Split('|'); ResumeLeased(int.Parse(p[0]), long.Parse(p[1])); }
+        }
+
+        static void SaveLeases()
+        {
+            if (string.IsNullOrEmpty(LeaseFile)) return;
+            try
+            {
+                var lines = new List<string>(); foreach (var kv in leases) lines.Add(kv.Key + "|" + kv.Value.Ticks);
+                if (lines.Count == 0) { if (System.IO.File.Exists(LeaseFile)) System.IO.File.Delete(LeaseFile); return; }
+                string tmp = LeaseFile + ".tmp"; System.IO.File.WriteAllLines(tmp, lines.ToArray());
+                if (System.IO.File.Exists(LeaseFile)) System.IO.File.Replace(tmp, LeaseFile, null); else System.IO.File.Move(tmp, LeaseFile);
+            }
+            catch { }
+        }
+
+        // At start: a program still paused by a YUMRAM that stopped unexpectedly is resumed - only if it is the same instance.
+        public static int SettleLeaseFile()
+        {
+            int n = 0;
+            if (string.IsNullOrEmpty(LeaseFile) || !System.IO.File.Exists(LeaseFile)) return 0;
+            try
+            {
+                foreach (string line in System.IO.File.ReadAllLines(LeaseFile))
+                {
+                    string[] p = line.Split('|'); int pid; long start;
+                    if (p.Length < 2 || !int.TryParse(p[0], out pid) || !long.TryParse(p[1], out start)) continue;
+                    lock (leaseGate) { if (leases.ContainsKey(LeaseKey(pid, start))) continue; }   // one of ours, still deciding
+                    if (OnSame(pid, start, 0x0800, h => NtResumeProcess(h) == 0)) n++;
+                }
+                lock (leaseGate) SaveLeases();
+            }
+            catch { }
+            return n;
+        }
+
+        static void StartWatchdog(int pid, long start, int seconds)
+        {
+            if (string.IsNullOrEmpty(WatchdogScript) || !System.IO.File.Exists(WatchdogScript) || string.IsNullOrEmpty(LeaseFile)) return;
+            try
+            {
+                var si = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+                    string.Format("-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{0}\" -Parent {1} -TargetPid {2} -StartTime {3} -Seconds {4} -LeaseFile \"{5}\"",
+                        WatchdogScript, Process.GetCurrentProcess().Id, pid, start, seconds, LeaseFile));
+                si.UseShellExecute = false; si.CreateNoWindow = true;
+                using (Process.Start(si)) { }
+            }
+            catch { }
+        }
         static readonly HashSet<string> Core = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "system", "registry", "idle", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso", "svchost", "dwm", "explorer",
             "fontdrvhost", "sihost", "ctfmon", "taskhostw", "runtimebroker", "searchindexer", "searchprotocolhost", "searchfilterhost",
@@ -314,13 +533,13 @@ namespace YumScan
             finally { CloseHandle(h); }
         }
 
-        public static bool Suspend(int pid) { IntPtr h = OpenProcess(0x0800, false, pid); if (h == IntPtr.Zero) return false; try { return NtSuspendProcess(h) == 0; } finally { CloseHandle(h); } }
+        // Tests / last-resort clean-up only; the guard itself uses SuspendLeased / ResumeLeased / EndProcess (identity-checked).
         public static bool Resume(int pid) { IntPtr h = OpenProcess(0x0800, false, pid); if (h == IntPtr.Zero) return false; try { return NtResumeProcess(h) == 0; } finally { CloseHandle(h); } }
 
-        public static List<int> Holders(string[] files)
+        public static List<KeyValuePair<int, long>> Holders(string[] files)
         {
-            // Windows' Restart Manager lists the programs that have these files open.
-            var r = new List<int>(); uint session; var key = new StringBuilder(64);
+            // Windows' Restart Manager lists the programs that have these files open - with each one's start time.
+            var r = new List<KeyValuePair<int, long>>(); uint session; var key = new StringBuilder(64);
             if (RmStartSession(out session, 0, key) != 0) return r;
             try
             {
@@ -330,7 +549,7 @@ namespace YumScan
                 if (rc == 234 && need > 0)
                 {
                     var info = new RM_PROCESS_INFO[need]; have = need;
-                    if (RmGetList(session, out need, ref have, info, ref reasons) == 0) for (int i = 0; i < have; i++) r.Add(info[i].Process.dwProcessId);
+                    if (RmGetList(session, out need, ref have, info, ref reasons) == 0) for (int i = 0; i < have; i++) r.Add(new KeyValuePair<int, long>(info[i].Process.dwProcessId, ((long)(uint)info[i].Process.ProcessStartTime.dwHighDateTime << 32) | (uint)info[i].Process.ProcessStartTime.dwLowDateTime));
                 }
             }
             catch { }
@@ -353,6 +572,8 @@ namespace YumScan
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
         [DllImport("kernel32.dll")] static extern bool GetProcessIoCounters(IntPtr h, out IO_COUNTERS c);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
+        [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long created, out long exited, out long kernel, out long user);
+        [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr h, uint code);
         [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr h);
         [DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr h);
         [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmStartSession(out uint session, int flags, StringBuilder key);

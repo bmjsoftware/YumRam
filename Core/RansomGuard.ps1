@@ -5,6 +5,9 @@
 # ransomware guard (Core\RansomGuard.cs) - hidden decoy files in Documents, Desktop and Pictures. A program that locks
 # them is paused straight away and you choose: end it and quarantine it, or let it carry on. On by default; one switch on
 # the Security page turns it off (the decoys are removed then, and when YUMRAM is uninstalled).
+# 5.28.4 (GitHub #18): fail-safe - lost changes are shown per folder and recovered; only a program Windows says holds the
+# file is paused, tied to its start time; every pause runs out by itself after 2 minutes (guard timer, a watchdog process,
+# and the next start), and closing YUMRAM resumes it.
 
 $script:YumRansomGuard=$null
 
@@ -20,6 +23,8 @@ function Initialize-YumRansomGuardType {
     if(-not ('YumScan.RansomGuard' -as [type])){
         Add-YumCompiledType -TypeName 'YumScan.RansomGuard' -Source ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RansomGuard.cs')))
     }
+    try{ [YumScan.RansomGuard]::LeaseFile=(Join-Path $script:Yum.ConfigDirectory 'ransom-paused.txt') }catch{}
+    [YumScan.RansomGuard]::WatchdogScript=(Join-Path $PSScriptRoot 'RansomWatchdog.ps1')
 }
 
 function Test-YumRansomGuardOn { return ($script:Yum.Config['RansomGuard'] -ne $false) }
@@ -44,7 +49,9 @@ function Stop-YumRansomGuard {
 
 function Get-YumRansomGuardStatus {
     $g=$script:YumRansomGuard
-    return [pscustomobject]@{On=(Test-YumRansomGuardOn);Running=[bool]($g -and $g.Running);Decoys=$(if($g){$g.Decoys.Count}else{0});Alarms=$(if($g){$g.IncidentCount}else{0})}
+    # 5.28.4 (#18): Health is Healthy / Limited (a network folder) / Degraded (changes were missed; being watched again) / Off.
+    $folders=@(); if($g){ $folders=@($g.Folders.ToArray() | ForEach-Object { [pscustomobject]@{Folder=[string]$_.Root;State=[string]$_.State;Detail=[string]$_.Detail;Lost=[int]$_.Lost} }) }
+    return [pscustomobject]@{On=(Test-YumRansomGuardOn);Running=[bool]($g -and $g.Running);Health=$(if($g){[string]$g.Health}else{'Off'});Folders=$folders;Decoys=$(if($g){$g.Decoys.Count}else{0});Alarms=$(if($g){$g.IncidentCount}else{0});DecoyRestores=$(if($g){$g.DecoyRestores}else{0})}
 }
 
 function Invoke-YumRansomGuardWatch {
@@ -58,6 +65,7 @@ function Invoke-YumRansomGuardWatch {
         try{ [void](Start-YumRansomGuard) }catch{ try{ Write-YumLogException -Context 'Ransomware guard did not start' -Exception $_.Exception }catch{} }
         return
     }
+    $note=$null; while($script:YumRansomGuard.Notes.TryDequeue([ref]$note)){ try{ Write-YumLog $note }catch{} }
     if([bool]$script:Yum['RansomDialogOpen']){ return }   # the timer keeps ticking while the question is open
     $inc=$null
     if(-not $script:YumRansomGuard.Incidents.TryDequeue([ref]$inc)){ return }
@@ -69,12 +77,15 @@ function Get-YumRansomIncidentText {
     param($Incident)
     $folder=Split-Path -Parent ([string]$Incident.File)
     if($Incident.Pid -and $Incident.Paused){
-        return ("YUMRAM paused a program that is acting like ransomware.`n`n{0}`n{1}`n`nIt {2} in {3} - ransomware does this while it locks your files. It {4}.`n`nYes: end it and move it to quarantine (you can put it back later).`nNo: it is yours - let it carry on." -f $Incident.Name,$Incident.ExePath,$Incident.Reason,$folder,$Incident.How)
+        $mins=[math]::Max(1,[math]::Round([int]$Incident.LeaseSeconds/60))
+        return ("YUMRAM paused a program that is acting like ransomware.`n`n{0}`n{1}`n`nIt {2} in {3} - ransomware does this while it locks your files. It {4}.`n`nYes: end it and move it to quarantine (you can put it back later).`nNo: it is yours - let it carry on.`n`nIf you do not answer within {5} minute(s), it carries on by itself." -f $Incident.Name,$Incident.ExePath,$Incident.Reason,$folder,$Incident.How,$mins)
     }
     if($Incident.Pid){
         return ("A program is acting like ransomware and YUMRAM could not pause it.`n`n{0}`n{1}`n`nIt {2} in {3}.`n`nYes: end it and move it to quarantine.`nNo: leave it." -f $Incident.Name,$Incident.ExePath,$Incident.Reason,$folder)
     }
-    return ("Something {0} in {1}, and no program was busy writing files when YUMRAM looked.`n`nIf you did not do this yourself, run a Full scan on the Security page and keep a backup of your files." -f $Incident.Reason,$folder)
+    # 5.28.4 (#18): nobody held the files, so nothing was paused. The busiest writer is only named - it may be innocent.
+    $sus=$(if($Incident.SuspectName){"`n`nThe program writing the most files at that moment was {0} ({1}). That alone does not prove it did this, so YUMRAM did not pause it." -f $Incident.SuspectName,$Incident.SuspectPath}else{''})
+    return ("Something {0} in {1}. YUMRAM could not tell which program did it, so nothing was paused.{2}`n`nIf you did not do this yourself, run a Full scan on the Security page and keep a backup of your files." -f $Incident.Reason,$folder,$sus)
 }
 
 function Invoke-YumRansomIncidentAction {
@@ -82,17 +93,18 @@ function Invoke-YumRansomIncidentAction {
     param($Incident,[ValidateSet('End','Resume')][string]$Action)
     if(-not $Incident.Pid){ return [pscustomobject]@{Success=$true;Message=''} }
     if($Action -eq 'Resume'){
-        $ok=$true; if($Incident.Paused){ $ok=[YumScan.RansomGuard]::Resume([int]$Incident.Pid) }
+        $ok=$true; if($Incident.Paused){ $ok=[YumScan.RansomGuard]::ResumeLeased([int]$Incident.Pid,[long]$Incident.StartTime) }   # only that same program instance
         try{ Write-YumLog ('Ransomware guard: you let {0} carry on.' -f $Incident.ExePath) }catch{}
         return [pscustomobject]@{Success=$ok;Message=$(if($ok){'{0} carries on.' -f $Incident.Name}else{'{0} could not be resumed - it may have closed.' -f $Incident.Name})}
     }
-    try{ Stop-Process -Id ([int]$Incident.Pid) -Force -ErrorAction Stop }catch{}
+    # 5.28.4 (#18): only the same program instance (ID + start time) - never one that reused the ID.
+    $ended=[YumScan.RansomGuard]::EndProcess([int]$Incident.Pid,[long]$Incident.StartTime)
     $path=[string]$Incident.ExePath; $win=([string]$env:windir).TrimEnd('\')+'\'
-    $msg='{0} was ended.' -f $Incident.Name
+    $msg=$(if($ended){'{0} was ended.' -f $Incident.Name}else{'{0} had already closed (nothing else was ended).' -f $Incident.Name})
     if($path -and -not $path.StartsWith($win,[StringComparison]::OrdinalIgnoreCase) -and [IO.File]::Exists($path)){
         Start-Sleep -Milliseconds 500
         $q=Move-YumToQuarantine -Path $path -Threat 'Ransomware behaviour (decoy files)'
-        $msg=$(if($q.Success){'{0} was ended and moved to quarantine.' -f $Incident.Name}else{'{0} was ended. Quarantine: {1}' -f $Incident.Name,$q.Message})
+        $msg=$(if($q.Success){'{0} and moved to quarantine.' -f $msg.TrimEnd('.')}else{'{0} Quarantine: {1}' -f $msg,$q.Message})
     }
     try{ Write-YumLog ('Ransomware guard: {0}' -f $msg) }catch{}
     return [pscustomobject]@{Success=$true;Message=$msg}
@@ -108,4 +120,15 @@ function Show-YumRansomIncident {
     $a=[System.Windows.MessageBox]::Show($text,'YUMRAM ransomware guard','YesNo','Warning')
     $r=Invoke-YumRansomIncidentAction -Incident $Incident -Action $(if([string]$a -eq 'Yes'){'End'}else{'Resume'})
     try{ Show-YumToast -Text ([string]$r.Message) -Kind $(if([string]$a -eq 'Yes'){'Ok'}else{'Warn'}) }catch{}
+}
+
+function Get-YumRansomGuardHealthText {
+    # 5.28.4 (#18): the strip on the Security page says what is really covered - never "on" for a folder whose changes were lost.
+    param($Status=(Get-YumRansomGuardStatus))
+    $name={ param($f) $n=[IO.Path]::GetFileName(([string]$f).TrimEnd('\')); if($n){$n}else{[string]$f} }
+    $bad=@($Status.Folders | Where-Object { $_.State -in 'Degraded','Unavailable' })
+    $lim=@($Status.Folders | Where-Object { $_.State -eq 'Limited' })
+    if($bad.Count){ return ('  •  ransomware guard on - {0}: {1} (watching again shortly; decoys are still checked every 2 s)' -f (($bad | ForEach-Object { & $name $_.Folder }) -join ', '),$bad[0].Detail) }
+    if($lim.Count){ return ('  •  ransomware guard on ({0}: network folder, changes can be missed)' -f (($lim | ForEach-Object { & $name $_.Folder }) -join ', ')) }
+    return ('  •  ransomware guard on ({0})' -f ((@($Status.Folders) | ForEach-Object { & $name $_.Folder }) -join ', '))
 }

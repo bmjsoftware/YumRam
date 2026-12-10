@@ -46,6 +46,16 @@
   next look, a payload without a record shows as "recovered" (delete button) instead of vanishing, and a damaged index
   is read from its backup. Put back and delete check the stored hash first; put back never overwrites. Links are not
   quarantined. Tests\QuarantineSafetyTest.ps1.
+- **Ransomware guard fails safe** (GitHub #18): each folder's watcher now reports lost changes (buffer overflow or
+  errors): the folder shows as degraded on the Security page, the watcher is rebuilt with growing pauses, and the decoys
+  are re-checked - a decoy renamed while changes were lost is still an alarm instead of being quietly put back. A program
+  is paused only when Windows' Restart Manager says it holds the affected file - never for being "the busiest writer"
+  (now only named as a suspect, nothing paused). Every incident is tied to the process ID and its start time, re-checked
+  before pause, resume and end, so a recycled ID is never touched. Every pause is a 2-minute lease: the program carries
+  on by itself unless you choose End - enforced by the guard's timer, on close (YUMRAM now stops the guard when it
+  exits), by a separate watchdog (Core\RansomWatchdog.ps1) if YUMRAM crashes, and from the lease file at the next start.
+  A temp file or download finishing into its real name (dropping an extension) no longer counts toward a rename burst
+  (a git-style checkout raised a false alarm). Tests\RansomGuardFailSafeTest.ps1.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 
