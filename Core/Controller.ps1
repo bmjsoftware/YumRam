@@ -51,6 +51,8 @@ $script:YumControllerWorkerScript = {
                 $snap = Get-YumSnapshotCopy
                 if($null -ne $snap){ Update-YumGameState -Snapshot $snap }
             }
+            # 5.28.4 (GitHub #27): Gaming power mode - a picked power plan while a game runs, the old one back after.
+            try{ Invoke-YumGamePowerTick }catch{ try{Write-YumLogException -Context 'Gaming power mode tick failed' -Exception $_.Exception}catch{} }
             Invoke-YumBackgroundController
             # 5.27.5: YUMRAM Guard checks programs as they start (every 3 s, quiet during games).
             try{ Invoke-YumGuardTick }catch{ try{Write-YumLogException -Context 'Guard tick failed' -Exception $_.Exception}catch{} }
@@ -91,7 +93,7 @@ function Test-YumReclaimBusy {
 }
 
 function Get-YumControllerWorkerModules {
-    @('Core\Logging.ps1','Core\Config.ps1','Core\Intelligence.ps1','Core\Native.ps1','Core\MemoryReclaim.ps1','Core\Games.ps1','Core\Safety.ps1','Core\Bloatware.ps1','Core\Scanner.ps1','Core\Telemetry.ps1','Core\Cleanup.ps1','Core\Guard.ps1')
+    @('Core\Logging.ps1','Core\Config.ps1','Core\Intelligence.ps1','Core\Native.ps1','Core\MemoryReclaim.ps1','Core\Games.ps1','Core\GamePower.ps1','Core\Safety.ps1','Core\Bloatware.ps1','Core\Scanner.ps1','Core\Telemetry.ps1','Core\Cleanup.ps1','Core\Guard.ps1')
 }
 
 function Start-YumControllerWorker {

@@ -129,7 +129,10 @@ Assert-That ((Test-YumCpuBalanceEligible -P ([pscustomobject]@{Name='somehog';Id
 $allCode=(Get-ChildItem (Join-Path $root 'Core'),(Join-Path $root 'UI') -Filter *.ps1 | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
 # 5.22.1: the only powercfg use allowed is the read-only battery report (Health check); anything else fails.
 $planCode=$allCode -replace '(?i)powercfg\.exe /batteryreport /xml /output',''
-Assert-That ($planCode -notmatch '(?i)powercfg|PowerSetActiveScheme|PowerWrite(AC|DC)Value') 'YUMRAM never changes power plans (clocks and voltages stay yours).'
+Assert-That ($planCode -notmatch '(?i)powercfg|PowerWrite(AC|DC)Value|PowerDuplicateScheme|PowerDeleteScheme|PowerSetActiveOverlayScheme') 'YUMRAM never edits power plans or their hidden settings (clocks and voltages stay yours).'
+# 5.28.4 (GitHub #27): picking which installed plan is active is allowed only in Gaming power mode (off by default).
+$pickers=@(Get-ChildItem (Join-Path $root 'Core'),(Join-Path $root 'UI') -Filter *.ps1 | Where-Object { [IO.File]::ReadAllText($_.FullName) -match 'PowerSetActiveScheme' } | ForEach-Object { $_.Name })
+Assert-That (($pickers -join ',') -eq 'GamePower.ps1') ('Only Gaming power mode picks the active power plan: '+($pickers -join ', '))
 
 # 9. 5.16.1: name lists in config.json keep their shape (a list once saved as {} showed up in Settings as
 #    "system.collections.specialized.ordereddictionary" and was saved back as a "never hold back" entry).

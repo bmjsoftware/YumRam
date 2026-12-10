@@ -184,6 +184,29 @@
     also checks the code has no registry, service or task write calls, and covers fixture keys (on/off flag, policy,
     missing file, unsigned, unreadable key), services and drivers, task XML (including a malformed one), a tampered
     signed file, and the 64-bit view.
+- **Gaming power mode** (GitHub #27): Settings > Gaming has a new opt-in switch (off by default) that uses a faster
+  Windows power plan while a detected game runs (`Core\GamePower.ps1`).
+  - Choose from the plans Windows already has: High performance is suggested when installed, and a separate plan can
+    be set for battery (default: no change on battery). PCs with only Balanced are told so and pointed to Windows'
+    own Power mode. YUMRAM never creates, deletes or edits plans or hidden processor settings.
+  - Plans are identified by GUID through powrprof (`PowerGetActiveScheme` / `PowerSetActiveScheme` /
+    `PowerEnumerate`), never by localized names.
+  - The plan from before is written to `game-power.json` before switching. When the last game closes, YUMRAM puts
+    it back, but only if it still owns the change: a plan picked by the user or another program during the game
+    wins, and YUMRAM does not switch again for that game.
+  - Unplugging mid-game puts the user's plan back unless a battery plan was picked; plugging in again reapplies.
+  - Closing YUMRAM restores the plan. After a crash or forced close, the next start restores it, or keeps managing
+    if the game is still running. A damaged state file is dropped.
+  - A switch Windows refuses is tried once and reported, never retried during that game. A plan that is missing is
+    never applied.
+  - The Overview game card shows the plan in use for the game and a **Put my power plan back now** button (it
+    stays back for the rest of that game). Each switch or restore shows a short note and is logged.
+  - The uninstall removes `game-power.json`. The old rule "YUMRAM never changes power plans" is narrowed: only
+    Gaming power mode may pick the active plan, and nothing may edit plans (Tests\ResponsivenessTest.ps1).
+  - Tests\GamePowerModeTest.ps1 runs every case against a simulated PC and only reads the real plan: off by default,
+    exact restore, plan already in use, user change mid-game, battery and charger, two games, crash, damaged file,
+    turned off mid-game, YUMRAM closing, put back now, missing plan, refused switch, old plan deleted. It also checks
+    Settings with this PC's real plans.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 

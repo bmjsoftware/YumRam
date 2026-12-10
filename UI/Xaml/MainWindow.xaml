@@ -454,6 +454,8 @@
                   <TextBlock x:Name="GameAdvice" Style="{StaticResource Caption}" Foreground="#FDE68A" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
                   <Button x:Name="GameGpuFix" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,6,0,0" Visibility="Collapsed"
                           ToolTip="Sets this game to High performance in Windows' graphics settings (Settings › Display › Graphics). Takes effect the next time the game starts."/>
+                  <Button x:Name="GamePowerRestore" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,6,0,0" Visibility="Collapsed" Content="Put my power plan back now"
+                          ToolTip="Gaming power mode switched Windows to a faster power plan for this game. This puts your own plan back now and leaves it for the rest of this game."/>
                 </StackPanel>
               </Border>
 

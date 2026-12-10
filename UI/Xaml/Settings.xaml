@@ -148,6 +148,19 @@
             <Grid Style="{StaticResource Row}" Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="Game CPU priority" Style="{StaticResource RowLabel}"/><TextBlock Text="CPU scheduling only; this does not add RAM or GPU power." Style="{StaticResource RowHint}"/></StackPanel>
               <ComboBox x:Name="GamePriority" Grid.Column="1" VerticalAlignment="Top"><ComboBoxItem Content="Keep existing"/><ComboBoxItem Content="Normal (default)"/><ComboBoxItem Content="Above normal (game preference)"/><ComboBoxItem Content="High (advanced)"/></ComboBox></Grid>
+            <Border Background="{StaticResource Bg}" CornerRadius="8" Padding="12,10" Margin="0,14,0,0">
+              <StackPanel>
+                <CheckBox x:Name="GamePowerMode" Content="Gaming power mode: use a faster Windows power plan while I play, and put my plan back after"/>
+                <TextBlock x:Name="GamePowerHint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="Off unless you turn it on. A faster plan keeps the processor at higher speeds while a detected game runs: more heat, fan noise and power use, and on a laptop less battery time. It does not promise more FPS. YUMRAM only picks a plan Windows already has; it never changes the plans themselves. If you pick another plan during a game, YUMRAM leaves your choice."/>
+                <Grid Style="{StaticResource Row}" Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
+                  <StackPanel><TextBlock Text="Plan while I play" Style="{StaticResource RowLabel}"/><TextBlock Text="Plugged in (or a desktop PC)." Style="{StaticResource RowHint}"/></StackPanel>
+                  <ComboBox x:Name="GamePowerPlan" Grid.Column="1" VerticalAlignment="Top"/></Grid>
+                <Grid x:Name="GamePowerBatteryRow" Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
+                  <StackPanel><TextBlock Text="On battery" Style="{StaticResource RowLabel}"/><TextBlock Text="A faster plan drains the battery quickly." Style="{StaticResource RowHint}"/></StackPanel>
+                  <ComboBox x:Name="GamePowerPlanBattery" Grid.Column="1" VerticalAlignment="Top"/></Grid>
+                <TextBlock x:Name="GamePowerNow" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+              </StackPanel>
+            </Border>
           </StackPanel></Border>
         </ScrollViewer>
       </TabItem>
