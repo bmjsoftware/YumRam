@@ -4,7 +4,7 @@ name: threat-db
 # sets that YUMRAM's own engine reads and that raise no false alarm on a clean Windows install, plus YUMRAM's own rules and - when the
 # ABUSECH_AUTH_KEY secret is set (free key from https://auth.abuse.ch/) - MalwareBazaar's recent malware hashes.
 # Published as a pre-release "threat-db" (never "latest", so it is never offered as a YUMRAM update). YUMRAM downloads
-# it with the virus list and checks its SHA-256.
+# it with the virus list and checks its SHA-256 and - once the THREATDB_SIGNING_KEY secret is set - its signature.
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -26,6 +26,12 @@ jobs:
           ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-ThreatDb.ps1 -OutDir dist\threat-db
 
+      - name: Sign the threat database (GitHub #11)
+        shell: powershell
+        env:
+          THREATDB_SIGNING_KEY: ${{ secrets.THREATDB_SIGNING_KEY }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Sign-ThreatDb.ps1 -Zip dist\threat-db\yumram-threat-db.zip
+
       - name: Publish (pre-release "threat-db", never latest)
         shell: powershell
         env:
@@ -37,6 +43,7 @@ jobs:
             gh release create threat-db --prerelease --latest=false --title 'YUMRAM threat database' --notes 'Rebuilt daily by .github/workflows/threat-db.yml. Downloaded by YUMRAM for its own scanner - not a YUMRAM update.'
           }
           $files = @('dist\threat-db\yumram-threat-db.zip', 'dist\threat-db\yumram-threat-db.sha256', 'dist\threat-db\build-log.txt')
+          if (Test-Path dist\threat-db\yumram-threat-db.sig) { $files += 'dist\threat-db\yumram-threat-db.sig' }   # 5.28.4: signature (only once THREATDB_SIGNING_KEY is set)
           if (Test-Path dist\threat-db\yumram-extensions.txt) { $files += 'dist\threat-db\yumram-extensions.txt' }   # 5.27.8: known-malicious browser extensions (separate file)
           gh release upload threat-db @files --clobber
           Get-Content dist\threat-db\build-log.txt

@@ -5,6 +5,9 @@
 - **Quick scan works again** (broken since 5.27.8): starting a Quick scan, a scan of one folder (also from the right-click
   menu) or a Full scan on a PC with one drive stopped at once with "The property 'Count' cannot be found" - nothing
   was scanned. Found by the full UI test; `Tests\ScanStartTest.ps1` now starts all three the way the app does.
+- **Signed threat database** (GitHub #11): the daily build signs the database with its own key and YUMRAM checks the
+  signature, the SHA-256 and the build time before installing; an older database is never installed over a newer one,
+  and once a signed database has been seen an unsigned one is refused. (Signing starts once the build key is set up.)
 - **One scan at a time**: starting a scan while another was still stopping renamed the running scan and cleared its
   finds; now it says "A scan is still running" and leaves the running scan alone.
 - **A restore point before a driver or firmware update** (like IObit Driver Booster): the Updates page asks Windows

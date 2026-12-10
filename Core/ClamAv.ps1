@@ -71,6 +71,59 @@ function Set-YumClamAvState {
 # 5.27.2 (user: "create our own base from these open sources"): YUMRAM's own threat database - malware rules built and
 # false-alarm-tested every day on GitHub (Tools\Build-ThreatDb.ps1), loaded by YUMRAM's own scanner.
 $script:YumThreatDbApi='https://api.github.com/repos/bmjsoftware/YumRam/releases/tags/threat-db'
+# 5.28.4 (GitHub #11): the daily threat database is signed (Tools\Sign-ThreatDb.ps1, the THREATDB_SIGNING_KEY secret in
+# GitHub Actions). Trusted: the database key, and the two update-signing keys (Core\Updates.ps1) so the maintainer can
+# sign a database by hand if the build key is ever lost. A signed database is installed only when its signature, its
+# SHA-256 and its build time check out and it is not older than the one installed. Once a signed database has been
+# seen, an unsigned one is refused; before that (the key not set up yet) the published SHA-256 is checked, as before.
+$script:YumThreatDbSigningKeys=@(
+    'RUNTMSAAAAAEJ4R/4aT9BxMxy4BibZUt/8C0vgMUfhYS0pOKCmk39ROS/daaebl/1X0OHYZ05ajROb0njD62Ma3dN97kqncw',   # threat-db build key (GitHub secret)
+    'RUNTMSAAAACe0LpB+cszfVmALJgsn7HPgls35zoh/pRnESnIF94lz5pSW83O/j5v90yL+eHMpETOpCp62u71BKQwCvl5HM0W',   # update key (maintainer's PC)
+    'RUNTMSAAAABDwvwupbcZkumJUgUXpLC19qTttgtKi/77EyEkqvaO3tAUVWQhBb1SBkNK/GRNOcZdTeKia7CouIGsNjbTXKrN'    # update backup key (offline)
+)
+function Confirm-YumThreatDbSignature {
+    # Returns the signed build time (UTC) when $Text is a valid signature file for a zip with SHA-256 $Sha; throws a
+    # plain-words reason otherwise.
+    param([string]$Text,[string]$Sha,[string[]]$Keys=$script:YumThreatDbSigningKeys)
+    $lines=@(([string]$Text) -split "`r?`n" | Where-Object { $_ -ne '' })
+    if($lines.Count -ne 4 -or $lines[0] -ne 'YUMRAM threat database v1' -or $lines[1] -notmatch '^sha256: ([0-9a-f]{64})$'){ throw 'The threat database signature is not in the expected form.' }
+    $signedSha=$Matches[1]
+    if($lines[2] -notmatch '^built: (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$'){ throw 'The threat database signature has no valid build time.' }
+    $built=[datetime]::ParseExact($Matches[1],'yyyy-MM-ddTHH:mm:ssZ',[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal)
+    if($lines[3] -notmatch '^signature: ([A-Za-z0-9+/=]+)$'){ throw 'The threat database signature line is missing.' }
+    $sig=$null; try{ $sig=[Convert]::FromBase64String($Matches[1]) }catch{}
+    if($null -eq $sig -or $sig.Length -ne 64){ throw 'The threat database signature is damaged.' }
+    $data=[Text.Encoding]::UTF8.GetBytes((($lines[0..2]) -join "`n")+"`n")
+    $ok=$false
+    foreach($k in @($Keys)){
+        $key=$null; $ec=$null
+        try{
+            $key=[Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($k),[Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+            if($key.Algorithm.Algorithm -ne 'ECDSA_P256'){ continue }
+            $ec=New-Object Security.Cryptography.ECDsaCng($key); $ec.HashAlgorithm=[Security.Cryptography.CngAlgorithm]::Sha256
+            if($ec.VerifyData($data,$sig)){ $ok=$true; break }
+        }catch{}finally{ if($ec){$ec.Dispose()}; if($key){$key.Dispose()} }
+    }
+    if(-not $ok){ throw 'The threat database signature does not check out - not installed.' }
+    if($signedSha -ne ([string]$Sha).ToLowerInvariant()){ throw 'The threat database signature is for another download - not installed.' }
+    if($built -gt [datetime]::UtcNow.AddDays(2)){ throw 'The threat database signature has a build time in the future - not installed.' }
+    return $built
+}
+function Test-YumThreatDbSignaturePolicy {
+    # Decides about one download: $SigText ('' = none published), $Sha of the zip, and what was installed before
+    # ($SignedSeen, $LastBuilt). Returns @{Signed;Built}; throws a plain-words reason to refuse it.
+    param([string]$SigText,[string]$Sha,[bool]$SignedSeen,[string]$LastBuilt)
+    if([string]::IsNullOrWhiteSpace($SigText)){
+        if($SignedSeen){ throw 'This threat database is not signed, but the ones before it were - not installed.' }
+        return [pscustomobject]@{Signed=$false;Built=$null}
+    }
+    $built=Confirm-YumThreatDbSignature -Text $SigText -Sha $Sha
+    if($LastBuilt){
+        $prev=[datetime]::MinValue
+        if([datetime]::TryParse($LastBuilt,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal,[ref]$prev) -and $built -lt $prev){ throw 'This threat database is older than the one installed - not installed.' }
+    }
+    return [pscustomobject]@{Signed=$true;Built=$built}
+}
 function Get-YumThreatDbFolder {
     # 5.27.6: the threat database has its own folder - YUMRAM's own scanner reads it.
     # 5.28.4 (GitHub #11): an update swaps whole folders (threat-db.new -> threat-db, the old one kept as
@@ -219,10 +272,16 @@ function Update-YumThreatDb {
             $zip=Join-Path $tmp 'db.zip'
             $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-PC-care'; try{ $wc.DownloadFile([string]$a.browser_download_url,$zip) } finally { $wc.Dispose() }
             if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha){ throw 'The download does not match its published SHA-256 - not installed.' }
+            # 5.28.4 (#11): the signature published next to it (none yet = the build key is not set up).
+            $sigUrl=$(if($null -ne $r){ $sa=@($r.assets | Where-Object { [string]$_.name -eq 'yumram-threat-db.sig' } | Select-Object -First 1); if($sa.Count){ [string]$sa[0].browser_download_url }else{ '' } }else{ ([string]$a.browser_download_url) -replace 'yumram-threat-db\.zip$','yumram-threat-db.sig' })
+            $sigText=''; if($sigUrl){ try{ $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-PC-care'; try{ $sigText=$wc.DownloadString($sigUrl) } finally { $wc.Dispose() } }catch{ $sigText='' } }
+            $seen=$false; $lastBuilt=''; try{ if($st -and $st.PSObject.Properties['ThreatDbSignedSeen']){ $seen=[bool]$st.ThreatDbSignedSeen }; if($st -and $st.PSObject.Properties['ThreatDbBuilt']){ $lastBuilt=[string]$st.ThreatDbBuilt } }catch{}
+            $pol=Test-YumThreatDbSignaturePolicy -SigText $sigText -Sha $sha -SignedSeen $seen -LastBuilt $lastBuilt
             # Checked as a whole and swapped in all at once (Install-YumThreatDbZip); the database in use stays until then.
             [void](Install-YumThreatDbZip -Zip $zip)
         } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
         Set-YumClamAvState -Values @{ThreatDbSha=$sha;ThreatDbChecked=(Get-Date).ToString('o')}
+        if($pol.Signed){ Set-YumClamAvState -Values @{ThreatDbSignedSeen=$true;ThreatDbBuilt=$pol.Built.ToString('o')} }
         $info=Get-YumThreatDbInfo
         return [pscustomobject]@{Success=$true;Changed=$true;Message=('YUMRAM threat database {0}: {1} rule files{2}.' -f $info.Version,$info.RuleFiles,$(if([int]$info.Hashes){', {0:N0} malware hashes' -f [int]$info.Hashes}else{''}))}
     }catch{ return [pscustomobject]@{Success=$false;Changed=$false;Message=('YUMRAM threat database not updated: {0}' -f $_.Exception.Message)} }

@@ -58,8 +58,10 @@ administrator rights and has no journal gaps to get wrong.)
   fingerprint file must load in YUMRAM's scanner. Only then is the whole folder swapped in. The database in use is
   untouched until that moment and is kept as the last known good copy (`threat-db.previous`); an update cut off in the
   middle of the swap is undone at the next start.
-- Not yet: the database is not signed with YUMRAM's update key, because it is built by GitHub every day and that key
-  never leaves the maintainer's PC. Its integrity rests on GitHub (HTTPS) and the published SHA-256.
+- Signed (5.28.4): the daily build signs it with its own key (an ECDSA P-256 key kept as a GitHub Actions secret, not
+  the update key, which never leaves the maintainer's PC). YUMRAM installs a signed database only when the signature,
+  the SHA-256 and the build time check out and it is not older than the one installed; once it has seen a signed
+  database it refuses unsigned ones. Until the build key is set up, the published SHA-256 over HTTPS is what is checked.
 
 ## YUMRAM checks itself
 

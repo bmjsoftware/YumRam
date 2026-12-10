@@ -68,8 +68,9 @@ Committed locally, waiting for the weekly push:
 - [ ] **Code signing** (#9): SignPath Foundation written eligibility ruling (or another provider), maintainer MFA and
       named reviewers, published signing policy, then the signed-artifact step in `release.yml` and clean-machine
       tests on Windows 10/11 (SmartScreen, install/upgrade/rollback).
-- [ ] **Sign the threat database** (#11): needs its own key as a GitHub Actions secret (the update key never leaves the
-      maintainer's PC); then YUMRAM checks that signature before installing a database.
+- [ ] **Sign the threat database** (#11): code done in 5.28.4 (build signs, YUMRAM checks, no rollback). Owner: paste
+      the key from `Projects\YUMRAM-signing\THREATDB_SIGNING_KEY.txt` into the repository secret THREATDB_SIGNING_KEY,
+      run the threat-db workflow once, then delete the file. A later release can then require the signature always.
 - [ ] **Real-time blocking** (#11): WESP needs MVI membership + an Artifact Signing WESP profile; an AMSI provider
       needs code signing. Revisit once #9 is done (Docs/PROTECTION.md).
 - [ ] **Independent test** of the scanner by an outside lab (#11).
