@@ -8,6 +8,18 @@
 - **Clean files are remembered**: a file found clean is not read again until it changes (path, size, change and creation
   time), the threat database is updated or YUMRAM is updated - the second full scan mostly reads what is new. Files only
   partly checked (time or archive limits) are never remembered. 8 bytes per file in scan-clean.bin.
+- **Start later can no longer strand or elevate an app** (GitHub #25):
+  - the record (with Windows' exact previous StartupApproved bytes, and the program's signer or SHA-256) is saved,
+    read back and swapped in atomically *before* the Windows entry is switched off; if Windows refuses, it is taken back;
+  - "Start normally" restores those exact bytes; a damaged list falls back to the copy from the last good save;
+  - a YUMRAM that starts more than 8 minutes after sign-in still opens the apps (once per sign-in - a restart does not
+    open them twice);
+  - turning off "Start YUMRAM with Windows", and uninstalling YUMRAM, put every delayed app back to normal startup;
+  - before opening, the startup entry must still have the same command and the program the same signer (or hash),
+    otherwise the app is given back to Windows instead;
+  - an elevated YUMRAM opens the apps with the desktop user's normal token (CreateProcessWithTokenW from Explorer's
+    token), never its own administrator token; if that is not possible, the app goes back to Windows.
+  - Tests\StartLaterSafetyTest.ps1 covers all of the above.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 

@@ -70,6 +70,13 @@ function Set-YumElevationChoice {
     param([ValidateSet('Ask','NoPrompt','Never')][string]$Mode,[bool]$StartWithWindows)
     $runKey='Software\Microsoft\Windows\CurrentVersion\Run'
     $exe=Join-Path ([string]$script:Yum.Root) 'YUMRAM.exe'
+    # 5.28.4 (#25): apps set to "Start later" rely on YUMRAM starting with Windows - before that is turned off they go
+    # back to normal Windows startup, so none is left switched off with nobody to open it.
+    $restored=$null
+    if(-not $StartWithWindows -and (Get-Command Restore-YumAllDelayedStarts -ErrorAction SilentlyContinue)){
+        try{ $restored=Restore-YumAllDelayedStarts -Why 'YUMRAM no longer starts with Windows' }catch{}
+        if($restored -and $restored.Failed){ return [pscustomobject]@{Success=$false;Message=('{0} app(s) set to "Start later" could not be put back to normal Windows startup (they start for all users - run YUMRAM as administrator), so YUMRAM still starts with Windows to open them. Use "Start normally" on the Startup page first.' -f $restored.Failed)} }
+    }
     $setRun={param([bool]$On) $k=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($runKey); try{ if($On -and (Test-Path -LiteralPath $exe)){$k.SetValue('YUMRAM',('"{0}"' -f $exe))}else{$k.DeleteValue('YUMRAM',$false)} }finally{$k.Close()} }
     if($Mode -eq 'NoPrompt'){
         $r=Install-YumElevatedTask -AtLogon:$StartWithWindows
@@ -82,7 +89,9 @@ function Set-YumElevationChoice {
     }
     Update-YumConfigValue -Name ElevationMode -Value $Mode
     Update-YumConfigValue -Name StartWithWindows -Value $StartWithWindows
-    return [pscustomobject]@{Success=$true;Message=(Get-YumElevationHint -Mode $Mode)}
+    $msg=Get-YumElevationHint -Mode $Mode
+    if($restored -and $restored.Restored){ $msg=('{0} {1} now start(s) with Windows normally again (Start later needs YUMRAM to start with Windows).' -f $msg,($restored.Names -join ', ')) }
+    return [pscustomobject]@{Success=$true;Message=$msg}
 }
 
 function Start-YumViaElevatedTask {

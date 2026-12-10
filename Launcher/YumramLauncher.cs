@@ -260,6 +260,7 @@ static class YumramLauncher
         // entry, task and Apps entry, and only YUMRAM's own files are deleted - never the whole folder, which
         // could be Downloads or the Desktop when the portable zip was extracted "here".
         string rootFull = Path.GetFullPath(root).TrimEnd('\\');
+        RestoreDelayedApps(rootFull);
         string exePath = Path.Combine(rootFull, "YUMRAM.exe");
         foreach (var f in new[] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.DesktopDirectory })
         { try { string lnk = Path.Combine(Environment.GetFolderPath(f), "YUMRAM.lnk"); if (File.Exists(lnk) && PointsInto(ShortcutTarget(lnk), rootFull)) File.Delete(lnk); } catch { } }
@@ -343,6 +344,46 @@ static class YumramLauncher
         return note;
     }
 
+    // 5.28.4 (#25): apps set to "Start later" were switched off in Windows' startup list and opened by YUMRAM - with
+    // YUMRAM gone nobody would open them, so they go back exactly as Windows had them (the StartupApproved bytes saved in
+    // delayed-start.json, or no value). Only this user's entries (HKCU); all-users entries need administrator.
+    static void RestoreDelayedApps(string root)
+    {
+        foreach (string name in new[] { "delayed-start.json", "delayed-start.json.bak" })
+        {
+            string text;
+            try { string f = Path.Combine(root, name); if (!File.Exists(f)) continue; text = File.ReadAllText(f); } catch { continue; }
+            var objs = System.Text.RegularExpressions.Regex.Matches(text, @"\{[^{}]*\}");
+            if (objs.Count == 0 && text.Trim().Length > 2) continue;   // unreadable: try the backup
+            foreach (System.Text.RegularExpressions.Match o in objs)
+            {
+                try
+                {
+                    string key = JsonField(o.Value, "Key"); if (key == null) continue;
+                    string[] p = key.Split(new[] { '|' }, 3);
+                    string hive = JsonField(o.Value, "HiveName") ?? p[0], approved = JsonField(o.Value, "ApprovedKey") ?? (p.Length > 1 ? p[1] : null), val = JsonField(o.Value, "Name") ?? (p.Length > 2 ? p[2] : null);
+                    if (hive != "HKCU" || string.IsNullOrEmpty(approved) || string.IsNullOrEmpty(val) || approved == "StoreTask" || approved == "ScheduledTask") continue;
+                    string prev = JsonField(o.Value, "PrevApproved");
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\" + approved))
+                    {
+                        byte[] b = null; try { if (!string.IsNullOrEmpty(prev)) b = Convert.FromBase64String(prev); } catch { }
+                        if (b != null && b.Length > 0 && b[0] != 3) k.SetValue(val, b, Microsoft.Win32.RegistryValueKind.Binary);
+                        else if (prev != null && prev.Length == 0) k.DeleteValue(val, false);
+                        else { var on = new byte[12]; on[0] = 2; k.SetValue(val, on, Microsoft.Win32.RegistryValueKind.Binary); }
+                    }
+                }
+                catch { }
+            }
+            return;
+        }
+    }
+    static string JsonField(string obj, string field)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(obj, "\"" + field + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+        if (!m.Success) return null;
+        try { return System.Text.RegularExpressions.Regex.Unescape(m.Groups[1].Value); } catch { return m.Groups[1].Value; }
+    }
+
     // Everything a YUMRAM install contains or creates (release package + runtime data). Nothing else is deleted.
     // 5.27.8 (audit): every data file and folder YUMRAM writes next to itself (Tests\UninstallListTest.ps1 fails when a new
     // one is missing here), plus the themed icons (icon-<colour>.ico).
@@ -354,7 +395,7 @@ static class YumramLauncher
         "disk-cleanup-last.txt", "disk-usage-last.json", "health-known.json", "health-last.json", "last-yumram-scan.txt",
         "last-scan.txt", "last-update.txt", "scan-list.txt", "scan-request.txt", "shred-request.txt", "program-info-cache.json",
         "defender-boost-undo.json", "delayed-start.json", "dns-undo.json", "game-sessions.json", "install-choices.json",
-        "ready-after-signin.json",
+        "ready-after-signin.json", "delayed-start.json.tmp", "delayed-start.json.bak", "delayed-start-session.txt", "scan-clean.bin", "scan-clean.bin.tmp",
         "config.json", "state.json", "stats.json", "history.json", "cpu-balance.json", "reclaim-learning.json", "intelligence-db.json",
         "manual-organizations.json", "research-cache.json", "research-history.json", "research-status.json",
         "research-live-results.json", "research-live-results.tmp", "YUMRAM.log", "YUMRAM.old.log", "Research-Diagnostics.log",

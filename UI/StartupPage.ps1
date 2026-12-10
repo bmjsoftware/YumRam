@@ -12,7 +12,7 @@ function ConvertTo-YumStartupRow {
     $mem=if($App.Running){if([double]$App.MemoryMB -ge 1024){'{0:N1} GB' -f ([double]$App.MemoryMB/1024)}else{'{0:N0} MB' -f [double]$App.MemoryMB}}else{'—'}
     # 5.27.0: an app YUMRAM opens a minute after sign-in is off in Windows' list, but it still starts - say so.
     $late=$false; try{ $late=Test-YumAppDelayed $App }catch{}
-    if($late){ $sub+='YUMRAM opens it 1 minute after sign-in' }
+    if($late){ $sub+=$(if($script:Yum.Config['StartWithWindows'] -eq $false){'Start later needs YUMRAM to start with Windows - press Start normally'}else{'YUMRAM opens it 1 minute after sign-in'}) }   # 5.28.4 (#25)
     $App | Add-Member -NotePropertyName Delayed -NotePropertyValue $late -Force
     $App | Add-Member -NotePropertyName StateText -NotePropertyValue $(if($late){'Later'}elseif($App.Enabled){'On'}else{'Off'}) -Force
     $App | Add-Member -NotePropertyName SubTitle -NotePropertyValue ($sub -join '  •  ') -Force
