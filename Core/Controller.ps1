@@ -94,6 +94,36 @@ function Test-YumReclaimBusy {
     return ([bool]$script:Yum.ReclaimRunning -or [bool]$script:Yum['ReclaimTaken'] -or $null -ne $script:Yum.ReclaimRequest)
 }
 
+function Invoke-YumCliRequests {
+    # 5.28.4 (GitHub #20): "yumram reclaim quick|deep" while YUMRAM runs hands the work to this app (cli-request.json),
+    # so only one RAM engine acts. Only these two actions are accepted - the same as the Free RAM buttons, which pick
+    # nothing themselves - and a request older than 2 minutes is ignored. Called from the window timer.
+    $dir=[string]$script:Yum.ConfigDirectory
+    $req=Join-Path $dir 'cli-request.json'; $res=Join-Path $dir 'cli-result.json'
+    $writeResult={ param($o) try{ $t=$res+'.tmp'; [IO.File]::WriteAllText($t,(ConvertTo-Json -InputObject $o -Depth 4),(New-Object Text.UTF8Encoding($false))); if([IO.File]::Exists($res)){ [IO.File]::Delete($res) }; [IO.File]::Move($t,$res) }catch{} }
+    $pending=$script:Yum['CliPending']
+    if($null -ne $pending){
+        if([int]$script:Yum.ReclaimResultVersion -ne [int]$pending.Version -and -not (Test-YumReclaimBusy)){
+            $r=$script:Yum.LastReclaim; $script:Yum['CliPending']=$null
+            $ok=($null -ne $r -and -not ($r.PSObject.Properties['Skipped'] -and [bool]$r.Skipped))
+            $trimmed=0; try{ $trimmed=@($r.Rows | Where-Object { $_.Type -eq 'Process' -and $_.Result -eq 'Completed' }).Count }catch{}
+            & $writeResult ([ordered]@{schema=1;id=[string]$pending.Id;status=$(if($ok){'done'}else{'failed'});summary=$(if($ok){[string]$r.Summary}else{'RAM reclaim did not finish.'})
+                availableBeforeGB=$(try{[math]::Round([double]$r.Before.AvailableGB,2)}catch{$null});availableAfterGB=$(try{[math]::Round([double]$r.After.AvailableGB,2)}catch{$null});programsTrimmed=$trimmed})
+        } elseif(((Get-Date)-[datetime]$pending.At).TotalMinutes -gt 10){ $script:Yum['CliPending']=$null }
+        return
+    }
+    if(-not [IO.File]::Exists($req)){ return }
+    $j=$null; try{ $j=[IO.File]::ReadAllText($req) | ConvertFrom-Json }catch{}
+    try{ [IO.File]::Delete($req) }catch{ return }
+    if($null -eq $j -or -not $j.PSObject.Properties['id'] -or -not $j.PSObject.Properties['verb'] -or -not $j.PSObject.Properties['mode']){ return }
+    $id=[string]$j.id; if($id -notmatch '^[0-9a-f]{32}$' -or [string]$j.verb -ne 'reclaim' -or [string]$j.mode -notin 'Quick','Deep'){ return }
+    $when=[datetime]::MinValue; try{ $when=[datetime]::Parse([string]$j.requestedUtc,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AdjustToUniversal) }catch{}
+    if([math]::Abs(([datetime]::UtcNow-$when).TotalMinutes) -gt 2){ return }
+    $version=[int]$script:Yum.ReclaimResultVersion
+    if(-not (Request-YumMemoryReclaim -Mode ([string]$j.mode))){ & $writeResult ([ordered]@{schema=1;id=$id;status='busy';summary='YUMRAM is already freeing RAM.'}); return }
+    try{ Write-YumLog ('Command line asked for {0} RAM reclaim.' -f [string]$j.mode) }catch{}
+    $script:Yum['CliPending']=@{Id=$id;Version=$version;At=(Get-Date)}
+}
 function Get-YumControllerWorkerModules {
     @('Core\Logging.ps1','Core\Config.ps1','Core\Intelligence.ps1','Core\Native.ps1','Core\MemoryReclaim.ps1','Core\Games.ps1','Core\GamePower.ps1','Core\GameCpuProfiles.ps1','Core\Safety.ps1','Core\Bloatware.ps1','Core\Scanner.ps1','Core\Telemetry.ps1','Core\Cleanup.ps1','Core\Guard.ps1')
 }

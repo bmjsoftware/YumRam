@@ -387,6 +387,12 @@
   - Tests\NetworkInventoryTest.ps1 fails when a file starts using the network without being added to that
     inventory, when a sharing switch is on by default or an upload endpoint is configured, and when Diagnostics,
     the live readings or the problem report gain a network call.
+- **Command line for scripts and support tools** (GitHub #20). `App\yumram.cmd` with `version`, `status`, `health`,
+  `updates check`, `diagnostics list|export` and `reclaim quick|deep`; `--json` gives one schema-1 document on standard
+  output (UTC times, `null` + `unavailable` instead of fake zeros), fixed exit codes, `--dry-run` for every change
+  (the reclaim dry run is the real engine with its two acting calls swapped). With YUMRAM open, `reclaim` is handed to
+  the app so only one RAM engine acts. Never waits for input, never opens a window, never writes settings. Contract:
+  `Docs\CLI.md`; tests: `Tests\CliTest.ps1`.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 

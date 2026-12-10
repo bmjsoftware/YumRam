@@ -41,7 +41,7 @@ was fixed because of this review. Earlier version of this review: 5.4 (its roadm
 | Fast whole-drive "what's using my disk" | WizTree (reads the NTFS file table, seconds) | 5.16.4: results appear live while scanning; a full NTFS reader is not planned (needs raw disk access) |
 | Exact CPU core temperatures | HWiNFO, Core Temp (kernel drivers) | By design: Windows' thermal zone only - no kernel drivers (WinRing0 is flagged by Windows) |
 | Signed program, WinGet / Scoop listing | WinMemoryCleaner, Process Lasso | Open (needs a code-signing certificate - an owner decision) |
-| Command-line actions (e.g. a "Free RAM" shortcut) | WinMemoryCleaner, Mem Reduct | Open - next candidate |
+| Command-line actions (e.g. a "Free RAM" shortcut) | WinMemoryCleaner, Mem Reduct | Done in 5.28.4 (`yumram reclaim quick\|deep`, status, health, diagnostics export; JSON and exit codes) |
 | Uninstall programs from the same window, with leftover clean-up | IObit Uninstaller, Revo, CCleaner, PC Manager | **Added in 5.17.0** (own uninstaller, then leftovers to the Recycle Bin, registry backed up first). Not planned: install monitoring / snapshots (Revo Pro) and forced removal of broken programs without an uninstaller |
 | Real-time per-app rules (CPU affinity, priority classes) | Process Lasso | Done for games (5.28.4, #13): per-game CPU profiles with CPU Sets or hard affinity, priority (never Real-time), import/export and an A/B test; per-app rules beyond games not planned |
 | Native look and start-up time | All compiled tools start in < 1 s | Improved (5.16.0 helper cache, 5.16.2 own icon and title bar); PowerShell + WPF still needs ~3 s |
@@ -51,7 +51,7 @@ was fixed because of this review. Earlier version of this review: 5.4 (its roadm
 1. Tray icon with live RAM % - **done**.
 2. Standby-list guard for gaming (ISLC-style) - **done in 5.16.4**.
 3. Choose reclaim areas in Settings - **done**.
-4. Command-line switches - open.
+4. Command-line switches - done in 5.28.4 (Docs/CLI.md).
 5. ProBalance-style CPU care - **done** (CPU care, with self-check and undo).
 6. Code signing / WinGet - open (owner decision).
 
@@ -194,7 +194,7 @@ There are more than twenty relevant products here. They are not all direct one-f
 | Security | AV/firewall/UAC/security posture, threat-persistence checks, optional ClamAV second opinion | Defender, Malwarebytes, Bitdefender | Complement active AV; strengthen status, update, and hand-off guidance. No "YUMRAM antivirus" claim. |
 | Network / VPN | DNS benchmark/change, VPN presence and public-IP/leak checks, open-Wi-Fi warning | Proton VPN and dedicated network diagnostics | Add local gateway, packet loss, latency/jitter and DNS-route checks; do not claim to provide a VPN. |
 | Backup / recovery | Targeted undo, registry exports, logs, selected restore-point use | Macrium Reflect | Improve recovery plan and pre-change checkpoints; integrate or recommend imaging rather than build a backup engine. |
-| Automation / support | Automatic RAM care/update checks, in-app problem report, local logs | WinMemoryCleaner, WinUtil, Ninite, Patch My PC | Add a documented, safe CLI/JSON interface and repeatable diagnostic reports. |
+| Automation / support | Automatic RAM care/update checks, in-app problem report, local logs | WinMemoryCleaner, WinUtil, Ninite, Patch My PC | Done in 5.28.4: documented CLI with JSON schema 1, fixed exit codes and dry-run; the Diagnostics report is exportable from it. |
 | Trust / distribution | GitHub release assets and SHA-256 verification | WinMemoryCleaner signing, established vendors' signed distribution | Sign executables and installers, sign the update manifest independently, publish provenance/SBOM, and add package-manager distribution only after signing and release gates are mature. |
 
 ## Strategic decisions
