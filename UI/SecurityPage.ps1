@@ -494,10 +494,10 @@ function Invoke-YumSecurityAction {
                 $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Turn on YUMRAM's free VPN?`n`nIt runs on Cloudflare WARP (free, no account, no data limit). YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent.`n`nBy pressing Yes you accept Cloudflare's terms and privacy policy:`n{0}`n{1}`n`nThen Windows asks for administrator permission once.{2}" -f $script:YumWarpTermsUrl,$script:YumWarpPrivacyUrl,$(if(Test-YumVpnGameRunning){"`n`nA game is running - connecting changes this PC's internet address and online games will disconnect."}else{''})),'YUMRAM - free VPN',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question)
                 if($ans -ne [System.Windows.MessageBoxResult]::Yes){ return }
                 $ui.Details.Text='Setting up your free VPN…'
-                Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Path=(New-YumWarpConfigFile);Error=''} }catch{ [pscustomobject]@{Path='';Error=$_.Exception.Message} } } -Done { param($st,$res)
+                Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Conf=(New-YumWarpConfig);Error=''} }catch{ [pscustomobject]@{Conf=$null;Error=$_.Exception.Message} } } -Done { param($st,$res)
                     $r2=$res | Select-Object -Last 1
-                    if(-not $r2 -or -not $r2.Path){ $m='The free VPN could not be set up: '+$(if($r2){[string]$r2.Error}else{'no answer'})+' - check the internet connection and try again.'; $st.Ui.Details.Text=$m; try{ Write-YumLog ('Free VPN: '+$m) }catch{}; return }
-                    Add-YumVpnConfigFile -State $st -Path ([string]$r2.Path) -NoAsk
+                    if(-not $r2 -or -not $r2.Conf){ $m='The free VPN could not be set up: '+$(if($r2){[string]$r2.Error}else{'no answer'})+' - check the internet connection and try again.'; $st.Ui.Details.Text=$m; try{ Write-YumLog ('Free VPN: '+$m) }catch{}; return }
+                    Add-YumVpnConfigFile -State $st -Path ([string]$r2.Conf.FileName) -Text ([string]$r2.Conf.Text) -NoAsk
                 }
             }
             'warprepair' {
@@ -505,10 +505,10 @@ function Invoke-YumSecurityAction {
                 # accepted when it was turned on) and replace the tunnel's config - one Windows prompt.
                 $script:Yum['WarpHealth']=$null
                 $ui.Details.Text='Repairing your free VPN…'
-                Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Path=(New-YumWarpConfigFile);Error=''} }catch{ [pscustomobject]@{Path='';Error=$_.Exception.Message} } } -Done { param($st,$res)
+                Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Conf=(New-YumWarpConfig);Error=''} }catch{ [pscustomobject]@{Conf=$null;Error=$_.Exception.Message} } } -Done { param($st,$res)
                     $r2=$res | Select-Object -Last 1
-                    if(-not $r2 -or -not $r2.Path){ $m='The free VPN could not be repaired: '+$(if($r2){[string]$r2.Error}else{'no answer'})+' - check the internet connection and try again.'; $st.Ui.Details.Text=$m; try{ Write-YumLog $m }catch{}; return }
-                    Add-YumVpnConfigFile -State $st -Path ([string]$r2.Path) -NoAsk
+                    if(-not $r2 -or -not $r2.Conf){ $m='The free VPN could not be repaired: '+$(if($r2){[string]$r2.Error}else{'no answer'})+' - check the internet connection and try again.'; $st.Ui.Details.Text=$m; try{ Write-YumLog $m }catch{}; return }
+                    Add-YumVpnConfigFile -State $st -Path ([string]$r2.Conf.FileName) -Text ([string]$r2.Conf.Text) -NoAsk
                 }
             }
             'wgget' {
@@ -549,9 +549,9 @@ function Invoke-YumSecurityAction {
                 $t=$r.Data
                 $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Remove the VPN tunnel {0}?`n`nIt is disconnected and its config is deleted from this PC (keep your own copy of the .conf to add it again). Windows asks for administrator permission." -f $t.Label),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
                 if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
-                try{ $job=Start-YumWireGuardElevated -ScriptText (New-YumWireGuardRemoveScript) -Arguments @('-Exe',('"{0}"' -f (Find-YumWireGuard)),'-Name',[string]$t.Name) }catch{ $ui.Details.Text='Not removed: Windows'' administrator permission was not given.'; return }
+                try{ $job=Start-YumVpnAdmin -Action Remove -Parameters @{Name=[string]$t.Name;Exe=[string](Find-YumWireGuard)} }catch{ $ui.Details.Text='Not removed: Windows'' administrator permission was not given.'; return }
                 $State.WgPending=$t
-                Watch-YumWireGuardJob -State $State -Job $job -Done { param($st,$res) if($res){ Remove-YumWireGuardListItem -Name ([string]$st.WgPending.Name); if(Test-YumWarpTunnel $st.WgPending){ Remove-YumWarpRegistration }; 'VPN tunnel removed.' } else { 'Not removed: Windows'' administrator permission was not given.' } }
+                Watch-YumWireGuardJob -State $State -Job $job -Done { param($st,$res) if($res -and -not $res.PSObject.Properties['NotRun']){ Remove-YumWireGuardListItem -Name ([string]$st.WgPending.Name); if(Test-YumWarpTunnel $st.WgPending){ Remove-YumWarpRegistration }; 'VPN tunnel removed.' } elseif($res){ 'Not removed: '+(@($res.Errors) -join ' ') } else { 'Not removed: Windows'' administrator permission was not given.' } }
             }
             'wgforget' { Remove-YumWireGuardListItem -Name ([string]$r.Data.Name); Update-YumWireGuardRows -State $State }
             'wgauto' {
@@ -797,14 +797,18 @@ function Find-YumNewVpnConfigs {
 
 function Add-YumVpnConfigFile {
     # Check a WireGuard config, ask once, add it (one administrator prompt) and connect.
-    param([hashtable]$State,[string]$Path,[switch]$NoAsk,[string]$Country)
+    # 5.28.4 (GitHub #14): -Text is a config YUMRAM made (the free VPN), kept in memory only; -Path then just names it.
+    param([hashtable]$State,[string]$Path,[switch]$NoAsk,[string]$Country,[string]$Text)
     $ui=$State.Ui
-    $info=ConvertFrom-YumWireGuardConfig -Text ([IO.File]::ReadAllText($Path))
+    if(-not $PSBoundParameters.ContainsKey('Text')){
+        if((New-Object IO.FileInfo $Path).Length -gt 65536){ [void][System.Windows.MessageBox]::Show($script:Yum.Window,'This file is too big to be a WireGuard config.','YUMRAM - VPN',[System.Windows.MessageBoxButton]::OK,[System.Windows.MessageBoxImage]::Warning); return }
+        $Text=[IO.File]::ReadAllText($Path)
+    }
+    $info=ConvertFrom-YumWireGuardConfig -Text $Text
     if(-not $info.Valid){ [void][System.Windows.MessageBox]::Show($script:Yum.Window,("This config cannot be used:`n`n{0}" -f ($info.Problems -join "`n")),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::OK,[System.Windows.MessageBoxImage]::Warning); return }
     $ans=if($NoAsk){ [System.Windows.MessageBoxResult]::OK }else{[System.Windows.MessageBox]::Show($script:Yum.Window,("Add this VPN tunnel?`n`nServer: {0}{1}`nKill switch: {2}`n`nWindows asks for administrator permission once. The config (with its private key) is kept where only administrators can read it, and from then on Connect / Disconnect is one click with no prompt - you never need the file again. It connects right away{3}." -f $info.Endpoint,$(if($info.Provider){" ($($info.Provider))"}else{''}),$(if($info.KillSwitch){'on - nothing leaks if the tunnel drops'}else{'off - only some traffic goes through the tunnel'}),$(if(Test-YumVpnGameRunning){' (a game is running - online games will disconnect)'}else{''})),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question) }
     if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
-    try{ $add=Start-YumWireGuardAdd -Path $Path }catch{ $ui.Details.Text=('Not added: {0}' -f $(if($_.Exception.Message -match '(?i)cancel'){'Windows'' administrator permission was not given.'}else{$_.Exception.Message})); return }
-    finally{ if($NoAsk){ Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue } }   # a config YUMRAM made: its own temp copy is gone either way
+    try{ $add=Start-YumWireGuardAdd -Path $Path -Text $Text }catch{ $ui.Details.Text=('Not added: {0}' -f $(if($_.Exception.Message -match '(?i)cancel'){'Windows'' administrator permission was not given.'}else{$_.Exception.Message})); return }
     # 5.27.7: the country picked in YUMRAM names the tunnel when the file name does not say it.
     if($add -and $Country -and -not (Get-YumVpnConfigCountry -FileName $Path) -and (Get-YumVpnCountryName $Country)){ $add.Label=('{0} - {1}' -f (Get-YumVpnCountryName $Country),$(if($add.Info.Provider){$add.Info.Provider}else{'Proton VPN free'})) }
     $State.WgPending=$add
@@ -968,8 +972,9 @@ function Watch-YumWireGuardJob {
     $State.WgJob=@{Job=$Job;Done=$Done}
     $tm=New-Object System.Windows.Threading.DispatcherTimer; $tm.Interval=[TimeSpan]::FromMilliseconds(500); $tm.Tag=$State
     $tm.Add_Tick({param($s,$e) $st=$s.Tag; $j=$st.WgJob; if(-not $j.Job.Proc.HasExited){ return }; $s.Stop()
-        $res=$null; try{ if([IO.File]::Exists($j.Job.ResultFile)){ $res=Get-Content -LiteralPath $j.Job.ResultFile -Raw | ConvertFrom-Json; Remove-Item -LiteralPath $j.Job.ResultFile -Force -ErrorAction SilentlyContinue } }catch{}
-        try{ Remove-Item -LiteralPath $j.Job.Script -Force -ErrorAction SilentlyContinue }catch{}
+        # 5.28.4 (#14): the helper's report (in the admin-only status folder; it tidies those itself), and the sealed
+        # settings are deleted here, by this account - never by the administrator helper.
+        $res=Read-YumVpnAdminResult -Job $j.Job; Remove-YumVpnStaging -Job $j.Job
         $msg=''; try{ $msg=[string](& $j.Done $st $res | Select-Object -Last 1) }catch{ $msg=$_.Exception.Message }
         try{ Write-YumLog ('VPN: {0}' -f $msg) }catch{}
         $st.Ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}

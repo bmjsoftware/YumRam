@@ -67,18 +67,17 @@ Assert-That ($spw -match "'warpon' \{" -and $spw -match 'YumWarpTermsUrl' -and $
 $threw=$false; try{ [void](ConvertFrom-YumWarpRegistration -Reg ([pscustomobject]@{id='x';token='y';config=[pscustomobject]@{peers=@();interface=$null}})) }catch{ $threw=$true }
 Assert-That $threw 'A broken Cloudflare answer is refused.'
 
-# The administrator scripts are valid PowerShell and do what the page promises.
-foreach($pair in @(@('add',(New-YumVpnAddScript)),@('remove',(New-YumWireGuardRemoveScript)))){
-    $e=$null; [void][Management.Automation.Language.Parser]::ParseInput([string]$pair[1],[ref]$null,[ref]$e)
-    Assert-That (@($e).Count -eq 0) ("The {0} script parses: {1}" -f $pair[0],(@($e) -join '; '))
-}
-$add=New-YumVpnAddScript
+# 5.28.4 (GitHub #14): the administrator work is the fixed helper Core\Admin\VpnAdmin.ps1 (Tests\VpnAdminSafetyTest.ps1
+# covers it in depth). It is valid PowerShell and does what the page promises.
+$add=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\VpnAdmin.ps1'))
+$e=$null; [void][Management.Automation.Language.Parser]::ParseInput($add,[ref]$null,[ref]$e)
+Assert-That (@($e).Count -eq 0) ('The VPN administrator helper parses: {0}' -f (@($e) -join '; '))
 Assert-That ($add -match 'Get-AuthenticodeSignature' -and $add -match 'WireGuard LLC') 'The driver is used only with WireGuard LLC''s valid signature.'
 # 5.27.8 (audit): the exact name and organisation, not "subject contains WireGuard LLC".
 Assert-That ($add -match "SimpleName,\`$false\) -ceq 'WireGuard LLC'" -and $add -match 'O=WireGuard LLC' -and $add -notmatch "Subject -match 'WireGuard LLC'") 'The driver signer must be matched exactly (CN and O).'
-Assert-That ($add -match "icacls\.exe \`$root /inheritance:r" -and $add -notmatch '\$root[^\r\n]*S-1-5-32-545') 'The engine folder (keys, YumTunnel.exe) is for SYSTEM and administrators only.'
-Assert-That ($add -match 'YumTunnel\.sha256') 'YumTunnel.exe is rebuilt when YUMRAM''s engine source changes.'
-Assert-That ((New-YumWireGuardRemoveScript) -match 'YumTunnel\$' -and (New-YumWireGuardRemoveScript) -match 'uninstalltunnelservice') 'Remove handles both engines.'
+Assert-That ($add -match 'Protect-VpnFolder -Path \$script:VpnRoot\r?\n' -and $add -notmatch 'Protect-VpnFolder -Path \$script:VpnRoot -UsersRead') 'The engine folder (keys, YumTunnel.exe) is for SYSTEM and administrators only.'
+Assert-That ($add -match 'Install-VpnEngine -Source' -and $add -notmatch 'Add-Type -TypeDefinition' -and $add -notmatch 'OutputAssembly') 'YumTunnel.exe comes from the release (hash-checked), never compiled as administrator.'
+Assert-That ($add -match 'function Remove-VpnTunnel' -and $add -match "'YumTunnel\`$'\+\`$Name" -and $add -match 'uninstalltunnelservice') 'Remove handles both engines.'
 Assert-That ((Get-YumTunnelServiceName ([pscustomobject]@{Name='x';Engine='YUMRAM'})) -eq 'YumTunnel$x' -and (Get-YumTunnelServiceName ([pscustomobject]@{Name='x'})) -eq 'WireGuardTunnel$x') 'Service names per engine (older tunnels stay on the WireGuard app).'
 Assert-That ((Get-YumVpnEngine) -in 'YUMRAM','WireGuard') 'An engine is chosen.'
 # Games: YUMRAM never switches the VPN by itself while a game runs (a new IP drops online games).

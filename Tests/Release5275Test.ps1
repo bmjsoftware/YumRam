@@ -184,9 +184,10 @@ Assert-That ((Get-YumWireGuardTunnelName 'C:\x\NL-FREE#1 (udp).conf') -eq 'yum-N
 $sd='D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)'
 $nsd=Add-YumSddlAce -Sddl $sd -Ace '(A;;CCLCRPWPLORC;;;S-1-5-21-1-2-3-1001)'
 Assert-That ($nsd -match '\(A;;CCLCRPWPLORC;;;S-1-5-21-1-2-3-1001\)S:\(AU' -and (Add-YumSddlAce -Sddl $nsd -Ace '(A;;CCLCRPWPLORC;;;S-1-5-21-1-2-3-1001)') -eq $nsd) 'Start/stop right is added to the DACL once, before the audit part.'
-foreach($sc in (New-YumWireGuardAddScript),(New-YumWireGuardRemoveScript)){ $e=$null; [void][System.Management.Automation.Language.Parser]::ParseInput($sc,[ref]$null,[ref]$e); Assert-That (@($e).Count -eq 0) 'WireGuard administrator scripts are valid PowerShell.' }
-$as=New-YumWireGuardAddScript
-Assert-That ($as -match "/installtunnelservice" -and $as -match "\*S-1-5-32-544" -and $as -match 'start= demand' -and $as -match 'Remove-Item -LiteralPath \$Source') 'Add script: admin-only folder, tunnel service on demand, temp copy deleted.'
+# 5.28.4 (GitHub #14): the fixed administrator helper replaced the generated scripts.
+$as=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\VpnAdmin.ps1'))
+$e=$null; [void][System.Management.Automation.Language.Parser]::ParseInput($as,[ref]$null,[ref]$e); Assert-That (@($e).Count -eq 0) 'The WireGuard administrator helper is valid PowerShell.'
+Assert-That ($as -match "/installtunnelservice" -and $as -match "S-1-5-32-544" -and $as -match 'start= demand' -and $as -notmatch 'Delete\(\$Staging') 'Add: admin-only folder, tunnel service on demand; the sealed settings are deleted by YUMRAM, never by the administrator helper.'
 $tmp3=Join-Path $env:TEMP ('yum-5275c-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $tmp3 -Force | Out-Null
 try{
     $script:Yum.ConfigDirectory=$tmp3

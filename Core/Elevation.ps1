@@ -414,3 +414,38 @@ function Start-YumInstalledCopyForRepair {
         return $true
     }catch{ try{ Write-YumLog ('No-prompt start: could not hand over to your YUMRAM ({0}); running the admin-only copy as it is.' -f $_.Exception.Message) }catch{}; return $false }
 }
+
+# ------------------------------------------------------------------ 5.28.4 (GitHub #14, part of #16): checked helpers
+# Administrator work runs from fixed helper scripts shipped in Core\Admin, never from a script written to TEMP. The
+# administrator PowerShell is given a short command (below) that reads the helper ONCE, checks its SHA-256 against
+# the hash taken here before Windows asks, and runs exactly the bytes it checked - nothing is read twice, so a file
+# swapped while the prompt is open is refused (exit code 87). Parameters travel inside the command as base64 JSON
+# (no quoting tricks), all as text. PSModulePath is set to Windows' own modules before any command is loaded.
+function Get-YumAdminScriptCommand {
+    param([Parameter(Mandatory=$true)][string]$File,[Parameter(Mandatory=$true)][string]$Hash,[hashtable]$Parameters=@{})
+    if($Hash -notmatch '^[0-9A-Fa-f]{64}$'){ throw 'Not a SHA-256 hash.' }
+    if($File.Contains('"')){ throw 'Not a usable path.' }
+    $p=[ordered]@{}; foreach($k in @($Parameters.Keys | Sort-Object)){ if([string]$k -notmatch '^[A-Za-z]+$'){ throw 'Not a usable parameter name.' }; $p[[string]$k]=[string]$Parameters[$k] }
+    $b64=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject ([pscustomobject]$p) -Compress)))
+    return ("`$ErrorActionPreference='Stop';`$env:PSModulePath=[IO.Path]::Combine([Environment]::SystemDirectory,'WindowsPowerShell\v1.0\Modules');" +
+        "`$b=[IO.File]::ReadAllBytes('{0}');`$s=[Security.Cryptography.SHA256]::Create();" +
+        "if([BitConverter]::ToString(`$s.ComputeHash(`$b)).Replace('-','') -ne '{1}'){{exit 87}};" +
+        "`$p=@{{}};foreach(`$q in ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{2}')) | ConvertFrom-Json).PSObject.Properties){{`$p[`$q.Name]=[string]`$q.Value}};" +
+        "& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString(`$b).TrimStart([char]0xFEFF))) @p;exit `$LASTEXITCODE") -f $File.Replace("'","''"),$Hash.ToUpperInvariant(),$b64
+}
+
+function Start-YumVerifiedAdminScript {
+    # Starts Core\Admin\<Name> as administrator (Windows asks unless YUMRAM already is). Returns the process.
+    # -NoElevate: tests only (runs the same command without administrator rights).
+    param([Parameter(Mandatory=$true)][string]$Name,[hashtable]$Parameters=@{},[switch]$NoElevate,[string]$Root)
+    if($Name -notmatch '^[A-Za-z]+\.ps1$'){ throw 'Not a YUMRAM helper.' }
+    if(-not $Root){ $Root=[string]$script:Yum.Root }
+    $file=Join-Path $Root ('Core\Admin\'+$Name)
+    $bytes=[IO.File]::ReadAllBytes($file)
+    $s=[Security.Cryptography.SHA256]::Create(); try{ $hash=[BitConverter]::ToString($s.ComputeHash($bytes)).Replace('-','') } finally { $s.Dispose() }
+    $cmd=Get-YumAdminScriptCommand -File $file -Hash $hash -Parameters $Parameters
+    $ps=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    $a=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-Command',('"{0}"' -f $cmd))
+    if($NoElevate){ return (Start-Process -FilePath $ps -ArgumentList $a -WindowStyle Hidden -PassThru -ErrorAction Stop) }
+    return (Start-Process -FilePath $ps -ArgumentList $a -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop)
+}

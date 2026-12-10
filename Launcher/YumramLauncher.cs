@@ -382,12 +382,16 @@ static class YumramLauncher
         }
         // 2. YUMRAM's own tunnels: services YumTunnel$<name> (SYSTEM), their keys and status under ProgramData.
         if (!HasOwnTunnels()) return note;
+        // 5.28.4 (GitHub #14): folders come from Windows (not environment variables), tools by full path, and folders
+        // are deleted with rd /s /q, which removes a folder link without going into it (Windows PowerShell's
+        // Remove-Item -Recurse can follow one and delete what it points to).
         string script =
             "$ErrorActionPreference='SilentlyContinue'\n" +
-            "Get-Service -Name 'YumTunnel$*' | ForEach-Object { Stop-Service -Name $_.Name -Force; & sc.exe delete $_.Name | Out-Null }\n" +
-            "$pd=Join-Path $env:ProgramData 'YUMRAM'\n" +
-            "foreach($d in 'Vpn','VpnStatus','WireGuard'){ $p=Join-Path $pd $d; if(Test-Path -LiteralPath $p){ Remove-Item -LiteralPath $p -Recurse -Force } }\n" +
-            "if((Test-Path -LiteralPath $pd) -and -not (Get-ChildItem -LiteralPath $pd -Force)){ Remove-Item -LiteralPath $pd -Force }\n";
+            "$sys=[Environment]::SystemDirectory\n" +
+            "Get-Service -Name 'YumTunnel$*' | ForEach-Object { Stop-Service -Name $_.Name -Force; & (Join-Path $sys 'sc.exe') delete $_.Name | Out-Null }\n" +
+            "$pd=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM'\n" +
+            "foreach($d in 'Vpn','VpnStatus','WireGuard'){ $p=Join-Path $pd $d; if([IO.Directory]::Exists($p)){ & (Join-Path $sys 'cmd.exe') /d /c rd /s /q \"$p\" } }\n" +
+            "if([IO.Directory]::Exists($pd) -and -not [IO.Directory]::EnumerateFileSystemEntries($pd).GetEnumerator().MoveNext()){ [IO.Directory]::Delete($pd,$false) }\n";
         try
         {
             var p = Process.Start(new ProcessStartInfo(ps, "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script))) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });

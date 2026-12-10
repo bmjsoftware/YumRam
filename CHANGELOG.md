@@ -84,8 +84,53 @@
     start file (really run with planted variables), the program/data split, refusals, the update path and uninstaller
     trust. The `-Elevated` part, run on a real PC as administrator, covers setup and read-back, a normal-rights process
     failing to change the task or the copy, every task and copy field tampered one at a time and refused, and removal.
-  - Still open in #16: the full signed broker for the per-feature helper scripts (needs signing, #9), a separate
+  - Still open in #16 (after #14 below): the full signed broker for the per-feature helper scripts (needs signing, #9), a separate
     administrator path for leftover removal and shredding, and the residual that the copy reads the user's settings files.
+- **VPN setup as administrator runs only checked, fixed code** (GitHub #14):
+  - **Fixed helper:** adding or removing a tunnel used to write a generated PowerShell script to TEMP and run it as
+    administrator. It also compiled the tunnel service from the program folder, and staged the config (private key
+    included) as plain text in TEMP. All of that is now one fixed helper, `Core\Admin\VpnAdmin.ps1`, started through
+    `Start-YumVerifiedAdminScript` (Core\Elevation.ps1). The administrator PowerShell reads the helper once, checks its
+    SHA-256 against the hash taken before Windows asked, and runs exactly those bytes. A helper changed in between
+    exits with 87 and does nothing. Parameters travel as base64 JSON, and PSModulePath is reset to Windows' own.
+  - **Prebuilt engine:** `YumTunnel.exe` is built with the release (`Tools\Build-VpnEngine.ps1` writes
+    Core\YumTunnel.exe and Core\YumTunnel.source-sha256.txt) and is no longer compiled as administrator, which also
+    closes the compiler's temp-file race in the user's TEMP. It is copied into the admin-only folder and used only if
+    its SHA-256 there matches. The old version is kept as YumTunnel.previous.exe until the swap is done.
+  - **Sealed config:** the config goes to the helper sealed for this Windows account (DPAPI with a one-time 32-byte
+    key), with its SHA-256, in a staging folder limited to this account, SYSTEM and administrators. The helper unseals
+    it in memory and refuses it if the hash differs. The free VPN's config now stays in memory and is never written to
+    a file. Plain-text configs and scripts left in TEMP by earlier versions are removed. The administrator helper never
+    deletes anything in the user's folders, since that could be redirected; YUMRAM deletes the sealed file itself.
+  - **Strict config check:** `Test-YumWgConfigText` is the same text in Core\WireGuard.ps1 (before the prompt) and
+    in the helper (on the exact text installed), and a test fails if they differ. It allows only the settings both
+    engines understand: PrivateKey, ListenPort, Address, DNS, MTU, PublicKey, PresharedKey, AllowedIPs, Endpoint and
+    PersistentKeepalive. Each value must be valid (keys, CIDRs, IPs or DNS search domains, host:port, port and MTU
+    ranges). It refuses PreUp/PostUp/PreDown/PostDown, unknown settings or sections, duplicates, a second [Interface],
+    configs over 64 KB and binary data. Tunnel names must match WireGuard's `[A-Za-z0-9_=+.-]{1,32}`.
+  - **Folders:** every folder the helper writes (ProgramData\YUMRAM, \Vpn, \VpnStatus, \WireGuard) is made
+    admin-owned with explicit, non-inherited rights, then read back. Any user can create folders in ProgramData, so a
+    folder made by someone else first is taken over: links in it are removed, never followed, and items not owned by
+    administrators are given to Administrators with only the folder's rights.
+  - **Driver and app:** the driver is downloaded from a fixed address (no longer a parameter) into the admin-only
+    folder and checked for WireGuard LLC's signature there. The WireGuard app is run as administrator only from Program
+    Files and with WireGuard LLC's signature. Folders come from Windows, not environment variables, and tools run by
+    full path.
+  - **Service:** it is created with `obj= LocalSystem` set explicitly (adapter creation and the kill switch's firewall
+    filters need it; WireGuard's own tunnel services run the same way) and a properly quoted program path. Its rights
+    are set fresh: this account may only query, start and stop it. The program path, account, rights and registry key
+    rights are read back.
+  - **Results:** the helper reports into the admin-only status folder. If it writes no report, the page says why
+    (changed helper, folder that could not be made safe).
+  - **Uninstall:** YUMRAM.exe removes the VPN folders with `rd /s /q`, which deletes a folder link without going into it.
+  - Tests\VpnAdminSafetyTest.ps1 has two parts. The normal-user part covers the helper's contents, the config check
+    (19 bad configs refused, the same text in both places), sealed transfer (no plain key, hash or swap refused,
+    one-time key needed), the hash-checked start (parameters arrive exactly, a changed helper is not run), service
+    rights rules, the prebuilt engine matching its source, and the wiring. The `-Elevated` part (run as administrator, not yet run at this commit) uses test folders and
+    a test service: a trap set up by a normal-rights program is defused, a normal-rights program cannot change
+    anything, and the service reads back correctly with tampering caught.
+  - Still open in #14: Authenticode signing of YumTunnel.exe and the helper (needs #9); a less privileged service
+    account than LocalSystem was not adopted (not measured as workable for adapter and filter creation).
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 

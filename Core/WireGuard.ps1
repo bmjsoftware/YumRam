@@ -25,33 +25,90 @@ function Find-YumWireGuard {
 
 function ConvertFrom-YumWireGuardConfig {
     # Checks a wg-quick config. Returns what it does - never the keys. Pure text (tests use it).
+    # 5.28.4 (GitHub #14): the problems come from Test-YumWgConfigText, the strict check the administrator helper
+    # runs again on the exact text it installs.
     param([string]$Text)
-    $sec=''; $peers=0; $iface=@{}; $allowed=@(); $endpoint=''; $problems=@(); $scripts=@(); $hasPub=$false
-    foreach($raw in ($Text -split "`r?`n")){
+    $sec=''; $peers=0; $iface=@{}; $allowed=@(); $endpoint=''
+    foreach($raw in ([string]$Text -split "`r?`n")){
         $l=($raw -replace '#.*$','').Trim(); if(-not $l){ continue }
-        if($l -match '^\[(\w+)\]$'){ $sec=$Matches[1].ToLowerInvariant(); if($sec -eq 'peer'){ $peers++ }; continue }
-        if($l -notmatch '^([A-Za-z]+)\s*=\s*(.*)$'){ $problems+=('Line not understood: {0}' -f ($l.Substring(0,[Math]::Min(30,$l.Length)))); continue }
+        if($l -match '^\[\s*(\w+)\s*\]$'){ $sec=$Matches[1].ToLowerInvariant(); if($sec -eq 'peer'){ $peers++ }; continue }
+        if($l -notmatch '^([A-Za-z]+)\s*=\s*(.*)$'){ continue }
         $k=$Matches[1].ToLowerInvariant(); $v=$Matches[2].Trim()
-        if($k -in 'preup','postup','predown','postdown'){ $scripts+=$Matches[1]; continue }
         if($sec -eq 'interface'){ $iface[$k]=$v }
         elseif($sec -eq 'peer'){
             if($k -eq 'allowedips'){ $allowed+=@($v -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
             elseif($k -eq 'endpoint' -and -not $endpoint){ $endpoint=$v }
-            elseif($k -eq 'publickey'){ $hasPub=($v -match '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$') }
         }
     }
-    $key=[string]$iface['privatekey']
-    if(-not $iface.Count){ $problems+='There is no [Interface] section - this is not a WireGuard config.' }
-    elseif($key -notmatch '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$'){ $problems+='The private key is missing or damaged.' }
-    if(-not [string]$iface['address']){ $problems+='The [Interface] has no Address.' }
-    if($peers -eq 0){ $problems+='There is no [Peer] (server) in it.' }
-    elseif(-not $hasPub){ $problems+='The server''s public key is missing or damaged.' }
-    if(-not $endpoint){ $problems+='The server address (Endpoint) is missing.' }
-    if($scripts.Count){ $problems+=('It runs commands ({0}) - those would run with full system rights, so YUMRAM does not add configs with them.' -f (($scripts | Select-Object -Unique) -join ', ')) }
+    $problems=@(Test-YumWgConfigText -Text $Text)
     $full=(@($allowed | Where-Object { $_ -in '0.0.0.0/0','::/0' }).Count -gt 0)
     $server=($endpoint -replace ':\d+$','')
     $provider=if($server -match '(?i)cloudflareclient\.com' -or $Text -match '(?im)^#.*\bCloudflare WARP'){'YUMRAM free VPN (Cloudflare WARP)'}elseif($server -match '(?i)protonvpn|proton\.me'){'Proton VPN'}elseif($server -match '(?i)mullvad'){'Mullvad'}elseif($Text -match '(?im)^#.*\bProton'){'Proton VPN'}elseif($Text -match '(?im)^#.*\bMullvad'){'Mullvad'}else{''}
     return [pscustomobject]@{Valid=($problems.Count -eq 0);Problems=@($problems);Endpoint=$endpoint;Server=$server;Address=[string]$iface['address'];Dns=[string]$iface['dns'];FullTunnel=$full;KillSwitch=$(if((Get-Command Get-YumVpnEngine -ErrorAction SilentlyContinue) -and (Get-YumVpnEngine) -eq 'YUMRAM'){$full}else{($full -and $peers -eq 1)});Peers=$peers;Provider=$provider}
+}
+
+function Test-YumWgConfigText {
+    # 5.28.4 (GitHub #14): the strict check of a WireGuard config. The SAME text is in Core\WireGuard.ps1 (checked before
+    # Windows asks) and Core\Admin\VpnAdmin.ps1 (checked again as administrator, on the exact text that is installed);
+    # Tests\VpnAdminSafetyTest.ps1 fails if they differ. Only the settings YUMRAM's engine and WireGuard for Windows both
+    # understand are accepted, each with a valid value; anything else is refused. Returns the problems (none = usable).
+    param([string]$Text)
+    if([string]::IsNullOrEmpty($Text)){ return @('The config is empty.') }
+    if($Text.Length -gt 65536){ return @('The config is too big for a WireGuard config (more than 64 KB).') }
+    if($Text.IndexOf([char]0) -ge 0){ return @('The config holds binary data - it is not a WireGuard config.') }
+    $p=New-Object 'System.Collections.Generic.List[string]'
+    $keyRx='^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$'
+    $known=@{ interface=@('privatekey','listenport','address','dns','mtu'); peer=@('publickey','presharedkey','allowedips','endpoint','persistentkeepalive') }
+    $ipOk={ param([string]$a) $ip=$null
+        if($a -match '^\d{1,3}(\.\d{1,3}){3}$'){ return [Net.IPAddress]::TryParse($a,[ref]$ip) }
+        if($a -match '^[0-9A-Fa-f:.]+$' -and $a.Contains(':')){ return [Net.IPAddress]::TryParse($a,[ref]$ip) }
+        return $false }
+    $cidrOk={ param([string]$a) if($a -notmatch '^([^/]+)(/(\d{1,3}))?$'){ return $false }; $h=$Matches[1]; $b=$Matches[3]
+        if(-not (& $ipOk $h)){ return $false }; if(-not $b){ return $true }
+        return ([int]$b -le $(if($h.Contains(':')){128}else{32})) }
+    $sec=''; $ifaces=0; $peers=New-Object System.Collections.ArrayList; $cur=$null; $iface=@{}; $scripts=@()
+    foreach($raw in ($Text -split "`r?`n")){
+        $l=($raw -replace '#.*$','').Trim(); if(-not $l){ continue }
+        if($l -match '^\[\s*([A-Za-z]+)\s*\]$'){
+            $sec=$Matches[1].ToLowerInvariant()
+            if($sec -eq 'interface'){ $ifaces++; $cur=$iface }
+            elseif($sec -eq 'peer'){ $cur=@{}; [void]$peers.Add($cur) }
+            else{ $p.Add(('[{0}] is not a WireGuard section.' -f $Matches[1])); $cur=$null }
+            continue
+        }
+        if($l -notmatch '^([A-Za-z]+)\s*=\s*(.*)$'){ $p.Add(('Line not understood: {0}' -f ($l.Substring(0,[Math]::Min(30,$l.Length))))); continue }
+        $name=$Matches[1]; $k=$name.ToLowerInvariant(); $v=$Matches[2].Trim()
+        if($k -in 'preup','postup','predown','postdown'){ $scripts+=$name; continue }
+        if($null -eq $cur -or -not $known.ContainsKey($sec)){ $p.Add(('{0} is outside [Interface] and [Peer].' -f $name)); continue }
+        if($k -notin $known[$sec]){ $p.Add(('"{0}" is not a setting YUMRAM supports in [{1}], so the config is not used.' -f $name,$(if($sec -eq 'peer'){'Peer'}else{'Interface'}))); continue }
+        if($cur.ContainsKey($k) -and $k -notin 'address','dns','allowedips'){ $p.Add(('{0} is in the same section twice.' -f $name)); continue }
+        $cur[$k]=$true
+        $bad=$false
+        switch($k){
+            { $_ -in 'privatekey','publickey','presharedkey' } { $bad=($v -cnotmatch $keyRx); if($k -eq 'privatekey'){ $iface['key']=-not $bad }; if($k -eq 'publickey'){ $cur['keyok']=-not $bad } }
+            'listenport' { $bad=($v -notmatch '^\d{1,5}$' -or [int]$v -lt 1 -or [int]$v -gt 65535) }
+            'mtu' { $bad=($v -notmatch '^\d{3,5}$' -or [int]$v -lt 576 -or [int]$v -gt 65535) }
+            'persistentkeepalive' { $bad=($v -ne 'off' -and ($v -notmatch '^\d{1,5}$' -or [int]$v -gt 65535)) }
+            { $_ -in 'address','allowedips' } { $items=@($v -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }); $bad=(-not $items.Count -or @($items | Where-Object { -not (& $cidrOk $_) }).Count -gt 0) }
+            'dns' { $items=@($v -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }); $bad=(-not $items.Count -or @($items | Where-Object { -not (& $ipOk $_) -and $_ -notmatch '^[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*\.?$' }).Count -gt 0) }
+            'endpoint' { if($v -match '^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?):(\d{1,5})$'){ $port=[int]$Matches[3]; $h=$Matches[1].Trim('[',']'); $bad=($port -lt 1 -or $port -gt 65535 -or ($Matches[1].StartsWith('[') -and -not (& $ipOk $h))) } else { $bad=$true } }
+        }
+        if($bad){ $p.Add(('{0} has a value YUMRAM cannot use.' -f $name)) }
+    }
+    if($ifaces -eq 0){ $p.Insert(0,'There is no [Interface] section - this is not a WireGuard config.') }
+    elseif($ifaces -gt 1){ $p.Add('There is more than one [Interface] section.') }
+    else{
+        if(-not $iface['key']){ $p.Add('The private key is missing or damaged.') }
+        if(-not $iface.ContainsKey('address')){ $p.Add('The [Interface] has no Address.') }
+    }
+    if($peers.Count -eq 0){ $p.Add('There is no [Peer] (server) in it.') }
+    else{
+        if(@($peers | Where-Object { -not $_['keyok'] }).Count){ $p.Add('The server''s public key is missing or damaged.') }
+        if(-not @($peers | Where-Object { $_.ContainsKey('endpoint') }).Count){ $p.Add('The server address (Endpoint) is missing.') }
+        if(@($peers | Where-Object { -not $_.ContainsKey('allowedips') }).Count){ $p.Add('A [Peer] has no AllowedIPs.') }
+    }
+    if($scripts.Count){ $p.Add(('It runs commands ({0}) - those would run with full system rights, so YUMRAM does not add configs with them.' -f (($scripts | Select-Object -Unique) -join ', '))) }
+    return @($p | Select-Object -Unique)
 }
 
 function Get-YumWireGuardTunnelName {
@@ -71,7 +128,7 @@ function Add-YumSddlAce {
     return $Sddl.Substring(0,$i)+$Ace+$Sddl.Substring($i)
 }
 
-function Get-YumWireGuardStorePath { Join-Path $env:ProgramData 'YUMRAM\WireGuard' }
+function Get-YumWireGuardStorePath { Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM\WireGuard' }
 function Get-YumWireGuardListPath { Join-Path $script:Yum.ConfigDirectory 'wireguard-tunnels.json' }
 function Get-YumWireGuardList { try{ $p=Get-YumWireGuardListPath; if([IO.File]::Exists($p)){ return @((Get-Content -LiteralPath $p -Raw | ConvertFrom-Json) | Where-Object { $null -ne $_ }) } }catch{}; return @() }
 function Save-YumWireGuardList { param([object[]]$Items) try{ ConvertTo-Json -InputObject @($Items) -Depth 3 | Set-Content -LiteralPath (Get-YumWireGuardListPath) -Encoding UTF8 }catch{} }
@@ -90,75 +147,100 @@ function Get-YumWireGuardTunnels {
     return $out
 }
 
-function New-YumWireGuardAddScript {
-    # The administrator script that stores the config, adds the tunnel service and lets this account start/stop it.
-    $lines=@(
-        'param([string]$Exe,[string]$Source,[string]$Name,[string]$UserSid,[string]$ResultFile)'
-        '$err=@(); $store=Join-Path $env:ProgramData ''YUMRAM\WireGuard'''
-        'try{'
-        '  [void][IO.Directory]::CreateDirectory($store)'
-        '  & icacls.exe $store /inheritance:r /grant:r ''*S-1-5-18:(OI)(CI)F'' ''*S-1-5-32-544:(OI)(CI)F'' | Out-Null'
-        '  $conf=Join-Path $store ($Name+''.conf''); Copy-Item -LiteralPath $Source -Destination $conf -Force'
-        '  $p=Start-Process -FilePath $Exe -ArgumentList ''/installtunnelservice'',(''"{0}"'' -f $conf) -Wait -PassThru -WindowStyle Hidden'
-        '  $svc=''WireGuardTunnel$''+$Name; $ok=$false; for($i=0;$i -lt 40 -and -not $ok;$i++){ try{ [void](Get-Service -Name $svc -ErrorAction Stop); $ok=$true }catch{ Start-Sleep -Milliseconds 250 } }'
-        '  if(-not $ok){ throw (''WireGuard did not add the tunnel (exit code {0}).'' -f $p.ExitCode) }'
-        '  & sc.exe config $svc start= demand | Out-Null'
-        '  $sd=((& sc.exe sdshow $svc) | Where-Object { $_ -match ''^D:'' } | Select-Object -First 1)'
-        '  if($sd -and $UserSid -match ''^S-1-5-21-[\d-]+$''){ $ace=''(A;;CCLCRPWPLORC;;;''+$UserSid+'')''; if(-not $sd.Contains($ace)){ $i=$sd.IndexOf(''S:''); $nsd=if($i -lt 0){$sd+$ace}else{$sd.Substring(0,$i)+$ace+$sd.Substring($i)}; & sc.exe sdset $svc $nsd | Out-Null } }'
-        '}catch{ $err+=$_.Exception.Message }'
-        'finally{ try{ Remove-Item -LiteralPath $Source -Force -ErrorAction SilentlyContinue }catch{} }'
-        '[IO.File]::WriteAllText($ResultFile,(([pscustomobject]@{Ok=($err.Count -eq 0);Errors=@($err)}) | ConvertTo-Json),(New-Object Text.UTF8Encoding $false))'
-    )
-    return ($lines -join "`r`n")
+# ------------------------------------------------------------------ 5.28.4 (GitHub #14): adding and removing tunnels
+# All administrator work is in Core\Admin\VpnAdmin.ps1, a fixed helper started through Start-YumVerifiedAdminScript
+# (its SHA-256 is checked; nothing is generated or written to TEMP as a script). The config goes to it sealed for
+# this Windows account (DPAPI with a one-time key) with its SHA-256 - never as a plain-text file - and YumTunnel.exe
+# (built with the release) goes with its SHA-256. The helper reports into the admin-only status folder.
+
+function Get-YumVpnStagingFolder {
+    # YUMRAM's folder for sealed tunnel settings: this account, SYSTEM and administrators only, no inherited rights.
+    $dir=Join-Path ([IO.Path]::GetTempPath()) 'YUMRAM-wireguard'
+    if([IO.Directory]::Exists($dir) -and (([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) -ne 0)){ [IO.Directory]::Delete($dir,$false) }
+    [void][IO.Directory]::CreateDirectory($dir)
+    try{
+        $inh=[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'; $np=[Security.AccessControl.PropagationFlags]::None
+        $ds=New-Object Security.AccessControl.DirectorySecurity; $ds.SetAccessRuleProtection($true,$false)
+        foreach($sid in @([Security.Principal.WindowsIdentity]::GetCurrent().User,(New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'),(New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))){
+            $ds.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl',$inh,$np,'Allow'))) }
+        [IO.Directory]::SetAccessControl($dir,$ds)
+    }catch{}
+    # 5.28.3 and earlier left plain-text configs (with private keys) and administrator scripts here: removed now.
+    foreach($f in [IO.Directory]::GetFiles($dir)){ try{ if($f -match '(?i)\.(conf|ps1|json)$' -or ([datetime]::UtcNow-[IO.File]::GetLastWriteTimeUtc($f)).TotalHours -gt 1){ [IO.File]::Delete($f) } }catch{} }
+    return $dir
 }
 
-function New-YumWireGuardRemoveScript {
-    $lines=@(
-        'param([string]$Exe,[string]$Name,[string]$ResultFile)'
-        '$err=@()'
-        'try{ if($Exe -and [IO.File]::Exists($Exe)){ Start-Process -FilePath $Exe -ArgumentList ''/uninstalltunnelservice'',$Name -Wait -WindowStyle Hidden } }catch{ $err+=$_.Exception.Message }'
-        'try{ $c=Join-Path $env:ProgramData (''YUMRAM\WireGuard\''+$Name+''.conf''); if([IO.File]::Exists($c)){ Remove-Item -LiteralPath $c -Force } }catch{ $err+=$_.Exception.Message }'
-    )+@(New-YumVpnRemoveLines)+@(   # 5.27.6: YUMRAM's own tunnel service too
-        '[IO.File]::WriteAllText($ResultFile,(([pscustomobject]@{Ok=($err.Count -eq 0);Errors=@($err)}) | ConvertTo-Json),(New-Object Text.UTF8Encoding $false))'
-    )
-    return ($lines -join "`r`n")
+function New-YumVpnStaging {
+    # Seals $Text for this Windows account (DPAPI, one-time extra key) into the staging folder. The plain bytes are
+    # wiped after use. Returns @{Path;Hash;Entropy}: the hash and key go to the helper in its parameters.
+    param([string]$Text)
+    Add-Type -AssemblyName System.Security
+    $plain=(New-Object Text.UTF8Encoding $false).GetBytes($Text); $ent=New-Object byte[] 32
+    try{
+        $s=[Security.Cryptography.SHA256]::Create(); try{ $hash=[BitConverter]::ToString($s.ComputeHash($plain)).Replace('-','') } finally { $s.Dispose() }
+        $rng=[Security.Cryptography.RandomNumberGenerator]::Create(); try{ $rng.GetBytes($ent) } finally { $rng.Dispose() }
+        $sealed=[Security.Cryptography.ProtectedData]::Protect($plain,$ent,[Security.Cryptography.DataProtectionScope]::CurrentUser)
+    } finally { [Array]::Clear($plain,0,$plain.Length) }
+    $path=Join-Path (Get-YumVpnStagingFolder) ([guid]::NewGuid().ToString('N')+'.sealed')
+    $fs=New-Object IO.FileStream($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{ $b=[Text.Encoding]::ASCII.GetBytes([Convert]::ToBase64String($sealed)); $fs.Write($b,0,$b.Length) } finally { $fs.Dispose() }
+    return [pscustomobject]@{Path=$path;Hash=$hash;Entropy=[Convert]::ToBase64String($ent)}
 }
 
-function Start-YumWireGuardElevated {
-    # Runs one of the scripts above as administrator. Returns @{Proc;ResultFile}.
-    param([string]$ScriptText,[string[]]$Arguments)
-    $dir=Join-Path $env:TEMP 'YUMRAM-wireguard'; [void][IO.Directory]::CreateDirectory($dir)
-    $file=Join-Path $dir ('run-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.ps1'); [IO.File]::WriteAllText($file,$ScriptText,(New-Object Text.UTF8Encoding $true))
-    $result=Join-Path $dir ('result-'+[guid]::NewGuid().ToString('N')+'.json')
-    $args2=@('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',('"{0}"' -f $file))+@($Arguments)+@('-ResultFile',('"{0}"' -f $result))
-    $p=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $args2 -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop
-    return [pscustomobject]@{Proc=$p;ResultFile=$result;Script=$file}
+function Start-YumVpnAdmin {
+    # Starts the VPN helper as administrator (Windows asks). Returns @{Proc;ResultFile;Staging}; throws when refused.
+    param([ValidateSet('Add','AddWireGuard','Remove')][string]$Action,[hashtable]$Parameters=@{},[string]$Staging='')
+    $id=[guid]::NewGuid().ToString('N')
+    $p=@{Action=$Action;ResultId=$id}; foreach($k in @($Parameters.Keys)){ $p[[string]$k]=[string]$Parameters[$k] }
+    $proc=Start-YumVerifiedAdminScript -Name 'VpnAdmin.ps1' -Parameters $p
+    return [pscustomobject]@{Proc=$proc;ResultFile=(Join-Path (Get-YumVpnStatusFolder) ('result-'+$id+'.json'));Staging=$Staging}
 }
+
+function Read-YumVpnAdminResult {
+    # What the helper reported. When it wrote nothing, why (from its exit code), marked NotRun; $null if unknown.
+    param($Job)
+    try{ if([IO.File]::Exists([string]$Job.ResultFile)){ return (Get-Content -LiteralPath $Job.ResultFile -Raw | ConvertFrom-Json) } }catch{}
+    $code=$null; try{ if($Job.Proc.HasExited){ $code=[int]$Job.Proc.ExitCode } }catch{}
+    if($null -eq $code){ return $null }
+    $why=if($code -eq 87){ 'YUMRAM''s administrator helper changed after YUMRAM checked it, so nothing was done. Reinstall YUMRAM if this happens again.' }
+         elseif($code -eq 4){ 'YUMRAM''s folder in ProgramData was made by another program and could not be made safe, so nothing was done.' }
+         else{ 'The administrator step stopped before it finished (code {0}).' -f $code }
+    return [pscustomobject]@{Ok=$false;Errors=@($why);State='';NotRun=$true}
+}
+
+function Remove-YumVpnStaging { param($Job) try{ $f=[string]$Job.Staging; if($f -and [IO.File]::Exists($f)){ [IO.File]::Delete($f) } }catch{} }
 
 function Start-YumWireGuardAdd {
-    # Checks the config, copies it to a private temp file for the administrator script, starts the script.
-    param([Parameter(Mandatory=$true)][string]$Path)
+    # Checks the config, seals it for the administrator helper and starts the helper (one Windows prompt).
+    # -Text: a config YUMRAM made itself (the free VPN) - it is never written anywhere in plain text; -Path names it.
+    param([string]$Path,[string]$Text)
     $engine=Get-YumVpnEngine
     $exe=Find-YumWireGuard; if($engine -eq 'WireGuard' -and -not $exe){ throw 'WireGuard is not installed.' }
-    $text=[IO.File]::ReadAllText($Path)
-    $info=ConvertFrom-YumWireGuardConfig -Text $text
+    if(-not $PSBoundParameters.ContainsKey('Text')){
+        if((New-Object IO.FileInfo $Path).Length -gt 65536){ throw 'This file is too big to be a WireGuard config.' }
+        $Text=[IO.File]::ReadAllText($Path)
+    }
+    $info=ConvertFrom-YumWireGuardConfig -Text $Text
     if(-not $info.Valid){ throw ($info.Problems -join ' ') }
     $name=Get-YumWireGuardTunnelName -FileName $Path
-    $dir=Join-Path $env:TEMP 'YUMRAM-wireguard'; [void][IO.Directory]::CreateDirectory($dir)
-    $src=Join-Path $dir ($name+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.conf')
-    [IO.File]::WriteAllText($src,$text,(New-Object Text.UTF8Encoding $false))
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $info | Add-Member -NotePropertyName Engine -NotePropertyValue $engine -Force
+    $st=New-YumVpnStaging -Text $Text
+    $par=@{Name=$name;UserSid=$sid;Staging=$st.Path;StagingHash=$st.Hash;Entropy=$st.Entropy}
     try{
         if($engine -eq 'YUMRAM'){
-            $lan=$(if($script:Yum.Config['VpnAllowLan'] -eq $false){'false'}else{'true'})
-            $job=Start-YumWireGuardElevated -ScriptText (New-YumVpnAddScript) -Arguments @('-Source',('"{0}"' -f $src),'-Name',$name,'-UserSid',$sid,'-AppRoot',('"{0}"' -f ([string]$script:Yum.Root).TrimEnd('\')),'-Index',$script:YumWgNtIndex,'-Fallback',$script:YumWgNtFallback,'-AllowLan',$lan)
+            $ef=Join-Path ([string]$script:Yum.Root) 'Core\YumTunnel.exe'
+            if(-not [IO.File]::Exists($ef)){ throw 'YUMRAM''s VPN engine (Core\YumTunnel.exe) is missing. Reinstall YUMRAM.' }
+            $par['EngineFile']=$ef; $par['EngineHash']=(Get-FileHash -LiteralPath $ef -Algorithm SHA256).Hash
+            $par['AllowLan']=$(if($script:Yum.Config['VpnAllowLan'] -eq $false){'false'}else{'true'})
+            $job=Start-YumVpnAdmin -Action Add -Parameters $par -Staging $st.Path
         } else {
-            $job=Start-YumWireGuardElevated -ScriptText (New-YumWireGuardAddScript) -Arguments @('-Exe',('"{0}"' -f $exe),'-Source',('"{0}"' -f $src),'-Name',$name,'-UserSid',$sid)
+            $par['Exe']=[string]$exe
+            $job=Start-YumVpnAdmin -Action AddWireGuard -Parameters $par -Staging $st.Path
         }
     }
-    catch{ Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue; throw }
-    return [pscustomobject]@{Job=$job;Name=$name;Info=$info;Source=$Path;Label=(Get-YumVpnTunnelLabel -Info $info -FileName $Path);Temp=$src}
+    catch{ try{ [IO.File]::Delete($st.Path) }catch{}; throw }
+    return [pscustomobject]@{Job=$job;Name=$name;Info=$info;Source=$Path;Label=(Get-YumVpnTunnelLabel -Info $info -FileName $Path)}
 }
 
 function Add-YumWireGuardListItem {
