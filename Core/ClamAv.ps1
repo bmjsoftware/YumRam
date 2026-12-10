@@ -73,9 +73,75 @@ function Set-YumClamAvState {
 $script:YumThreatDbApi='https://api.github.com/repos/bmjsoftware/YumRam/releases/tags/threat-db'
 function Get-YumThreatDbFolder {
     # 5.27.6: the threat database has its own folder - YUMRAM's own scanner reads it.
+    # 5.28.4 (GitHub #11): an update swaps whole folders (threat-db.new -> threat-db, the old one kept as
+    # threat-db.previous). When an update stopped between the two renames, the last good database is put back here.
     $d=Join-Path $script:Yum.ConfigDirectory 'threat-db'
-    if(-not [IO.Directory]::Exists($d)){ [void][IO.Directory]::CreateDirectory($d) }
+    if(-not [IO.Directory]::Exists($d)){
+        $prev=$d+'.previous'
+        if([IO.Directory]::Exists($prev)){ try{ [IO.Directory]::Move($prev,$d); try{ Write-YumLog 'Threat database: an interrupted update was undone; the last good database is back.' }catch{} }catch{} }
+        if(-not [IO.Directory]::Exists($d)){ [void][IO.Directory]::CreateDirectory($d) }
+    }
     return $d
+}
+
+function Install-YumThreatDbZip {
+    # 5.28.4 (GitHub #11): installs a downloaded (SHA-256-checked) threat database all or nothing. The new files are
+    # checked first - only YUMRAM's file names, exactly the files the manifest lists, every rule and hash file loads in
+    # YUMRAM's scanner - and then the whole folder is swapped in. The database in use stays untouched until the new
+    # one is complete; the old one is kept as threat-db.previous (last known good). Throws when nothing was changed.
+    param([Parameter(Mandatory=$true)][string]$Zip)
+    $live=Get-YumThreatDbFolder; $fresh=$live+'.new'; $prev=$live+'.previous'
+    $tmp=Join-Path $env:TEMP ('yum-tdb-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $tmp | Out-Null
+    try{
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $x=Join-Path $tmp 'x'; [IO.Compression.ZipFile]::ExtractToDirectory($Zip,$x)
+        if(@(Get-ChildItem -LiteralPath $x -Directory -Force).Count){ throw 'Unexpected folders in the threat database - not installed.' }
+        $files=@(Get-ChildItem -LiteralPath $x -File -Force)
+        $bad=@($files | Where-Object { $_.Name -notmatch '^(yumram_[A-Za-z0-9_-]+\.(yar|hsb)|yumram_disabled\.txt|yumram-threat-db\.json)$' })
+        if($bad.Count -or -not @($files | Where-Object { $_.Name -eq 'yumram-threat-db.json' }).Count){ throw 'Unexpected files in the threat database - not installed.' }
+        $m=$null; try{ $m=[IO.File]::ReadAllText((Join-Path $x 'yumram-threat-db.json')) | ConvertFrom-Json }catch{}
+        if($null -eq $m -or -not $m.PSObject.Properties['Version'] -or -not [string]$m.Version){ throw 'The threat database has no readable manifest - not installed.' }
+        if($m.PSObject.Properties['Files']){
+            $listed=@($m.Files | ForEach-Object { [string]$_ }); $have=@($files | Where-Object { $_.Name -ne 'yumram-threat-db.json' } | ForEach-Object { $_.Name })
+            foreach($n in $listed){ if($have -notcontains $n){ throw ('The threat database is incomplete ({0} missing) - not installed.' -f $n) } }
+            foreach($n in $have){ if($listed -notcontains $n){ throw ('The threat database has a file its manifest does not list ({0}) - not installed.' -f $n) } }
+        }
+        $rules=@($files | Where-Object { $_.Name -match '\.(yar|hsb)$' })
+        if(-not $rules.Count){ throw 'The threat database has no rule or hash files - not installed.' }
+        if(Get-Command Get-YumScanEngineSource -ErrorAction SilentlyContinue){
+            if(-not ('YumScan.Engine' -as [type])){ Add-YumCompiledType -TypeName 'YumScan.Engine' -Source ([IO.File]::ReadAllText((Get-YumScanEngineSource))) -ReferencedAssemblies @('System.IO.Compression') }
+            $e=New-Object YumScan.Engine
+            foreach($f in $files){
+                # Every published rule file loads at least one rule (Tools\Build-ThreatDb.ps1 drops any that do not), every
+                # hash file at least one hash; single rules the scanner does not support are skipped and counted, as before.
+                $r0=[int]$e.RuleCount; $h0=[int]$e.HashCount
+                try{ if($f.Name -eq 'yumram_disabled.txt'){ $e.LoadDisabledFile($f.FullName) } elseif($f.Extension -eq '.hsb'){ $e.LoadHashFile($f.FullName) } elseif($f.Extension -eq '.yar'){ $e.LoadRulesFile($f.FullName) } }
+                catch{ throw ('{0} does not load in the scanner ({1}) - not installed.' -f $f.Name,$_.Exception.Message) }
+                if(($f.Extension -eq '.yar' -and [int]$e.RuleCount -le $r0) -or ($f.Extension -eq '.hsb' -and [int]$e.HashCount -le $h0)){ throw ('{0} loads nothing in the scanner - not installed.' -f $f.Name) }
+            }
+            if(([int]$e.RuleCount + [int]$e.HashCount) -le 0){ throw 'The new threat database loads no rules - not installed.' }
+        }
+        # Build the complete new folder next to the live one (same drive, so the swap is two renames).
+        if([IO.Directory]::Exists($fresh)){ [IO.Directory]::Delete($fresh,$true) }
+        [void][IO.Directory]::CreateDirectory($fresh)
+        foreach($f in $files){ [IO.File]::Copy($f.FullName,(Join-Path $fresh $f.Name)) }
+        foreach($keep in @(Get-ChildItem -LiteralPath $live -File -Force | Where-Object { $_.Name -notmatch '^yumram' })){ [IO.File]::Copy($keep.FullName,(Join-Path $fresh $keep.Name)) }   # e.g. extensions.txt
+        foreach($f in $files){ $c=Join-Path $fresh $f.Name; if((Get-FileHash -LiteralPath $c -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash){ throw ('{0} was not copied correctly - not installed.' -f $f.Name) } }
+        if([IO.Directory]::Exists($prev)){ [IO.Directory]::Delete($prev,$true) }
+        [IO.Directory]::Move($live,$prev)
+        try{
+            $failAt=$null; try{ $failAt=$script:Yum['TestThreatDbFailAt'] }catch{}
+            if($failAt -eq 'swap'){ throw 'Test: stopped during the swap.' }
+            [IO.Directory]::Move($fresh,$live)
+        }catch{
+            if(-not [IO.Directory]::Exists($live)){ [IO.Directory]::Move($prev,$live) }
+            throw ('The new threat database could not be put in place ({0}); the previous one is still in use.' -f $_.Exception.Message)
+        }
+        return $m
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        if([IO.Directory]::Exists($fresh)){ try{ [IO.Directory]::Delete($fresh,$true) }catch{} }
+    }
 }
 function Get-YumThreatDbInfo {
     # What is installed: @{Version;RuleFiles;Hashes;Built} from its manifest, or $null.
@@ -151,13 +217,8 @@ function Update-YumThreatDb {
             $zip=Join-Path $tmp 'db.zip'
             $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-PC-care'; try{ $wc.DownloadFile([string]$a.browser_download_url,$zip) } finally { $wc.Dispose() }
             if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha){ throw 'The download does not match its published SHA-256 - not installed.' }
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            $x=Join-Path $tmp 'x'; [IO.Compression.ZipFile]::ExtractToDirectory($zip,$x)
-            $files=@(Get-ChildItem -LiteralPath $x -File)
-            $bad=@($files | Where-Object { $_.Name -notmatch '^(yumram_[A-Za-z0-9_-]+\.(yar|hsb)|yumram_disabled\.txt|yumram-threat-db\.json)$' })
-            if($bad.Count -or -not @($files | Where-Object { $_.Name -eq 'yumram-threat-db.json' }).Count){ throw 'Unexpected files in the threat database - not installed.' }
-            foreach($old in @(Get-ChildItem -LiteralPath $dest -File -Filter 'yumram*')){ Remove-Item -LiteralPath $old.FullName -Force }
-            foreach($f in $files){ Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $dest $f.Name) -Force }
+            # Checked as a whole and swapped in all at once (Install-YumThreatDbZip); the database in use stays until then.
+            [void](Install-YumThreatDbZip -Zip $zip)
         } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
         Set-YumClamAvState -Values @{ThreatDbSha=$sha;ThreatDbChecked=(Get-Date).ToString('o')}
         $info=Get-YumThreatDbInfo

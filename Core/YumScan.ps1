@@ -82,6 +82,10 @@ function Invoke-YumOwnScan {
     }
     $partly=[int]($e.RegexBudgetHits-$budget0)
     $found=@($Shared.Found)
+    $detFiles=@($found | Where-Object { [string]$_.Layer -ne 'memory' } | ForEach-Object { [string]$_.Path } | Select-Object -Unique).Count
+    $skippedAll=[int]$e.Skipped+[int]$e.LinksSkipped+[int]$e.OnlineOnlySkipped
+    $cov=[pscustomobject]@{Detected=$detFiles;Partly=[int]$e.PartlyRead;Unreadable=[int]$e.Errors;Skipped=$skippedAll;Excluded=[int]$e.Excluded;UnsupportedRules=[int]$e.Report.Skipped
+        Clean=[Math]::Max(0,[int]$Shared.Files-$detFiles-[int]$e.PartlyRead-[int]$e.Errors-$skippedAll)}
     $log=$null
     try{
         $log=Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'
@@ -92,10 +96,15 @@ function Invoke-YumOwnScan {
         if($e.LinksSkipped){ $lines+=('{0:N0} link(s) or junction(s) not followed (they point to another place).' -f $e.LinksSkipped) }
         if($e.OnlineOnlySkipped){ $lines+=('{0:N0} online-only cloud file(s) not opened (reading them would download them); they are checked once they are on this PC.' -f $e.OnlineOnlySkipped) }
         if($partly){ $lines+=('{0:N0} large file(s) reached the time limit for the slowest rules and were checked by the rest (a different set each file).' -f $partly) }
+        # 5.28.4 (GitHub #11): every file ends in one of these groups - no file is called clean that was not read in full.
+        if($e.PartlyRead){ $lines+=('{0:N0} file(s) were checked only in part (very large or damaged archives, unreadable parts, or the rule time limit): nothing was found in what was read, but they are not counted as clean and are read again next scan.' -f $e.PartlyRead) }
+        if($e.Excluded){ $lines+=('{0:N0} folder(s) or file(s) skipped on purpose (YUMRAM''s quarantine, Microsoft Store apps).' -f $e.Excluded) }
+        if($e.Report.Skipped){ $lines+=('{0:N0} rule(s) in the threat database use features YUMRAM''s scanner does not support and were left out ({1:N0} rules in use).' -f $e.Report.Skipped,$e.RuleCount) }
+        $lines+=('Result: {0:N0} clean, {1:N0} with a find, {2:N0} partly checked, {3:N0} unreadable, {4:N0} skipped (empty or over 200 MB, links, online-only), {5:N0} excluded.' -f $cov.Clean,$cov.Detected,$cov.Partly,$cov.Unreadable,$cov.Skipped,$cov.Excluded)
         foreach($h in $found){ $lines+=('{0}: {1} ({2})' -f $h.Path,$h.Threat,$h.Layer) }
         [IO.File]::WriteAllLines($log,[string[]]$lines)
     }catch{}
-    return [pscustomobject]@{Success=$true;Files=[int]$Shared.Files;Found=$found;Message=$(if($Shared['Cancel']){'Stopped.'}else{''});Log=$log;Errors=$e.Errors;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1);Rules=$e.RuleCount;Hashes=$e.HashCount;PartlyChecked=$partly;MemoryChecked=$memCount}
+    return [pscustomobject]@{Success=$true;Files=[int]$Shared.Files;Found=$found;Message=$(if($Shared['Cancel']){'Stopped.'}else{''});Log=$log;Errors=$e.Errors;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1);Rules=$e.RuleCount;Hashes=$e.HashCount;PartlyChecked=$partly;MemoryChecked=$memCount;Coverage=$cov}
 }
 
 function Test-YumOwnScanEngine {

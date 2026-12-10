@@ -1659,6 +1659,9 @@ namespace YumScan
         }
         public bool ScanStreams = true;
         public int StreamsScanned, LinksSkipped, OnlineOnlySkipped;
+        // 5.28.4 (GitHub #11): files in which nothing was found but that were not read in full (archive limits, damaged or
+        // unreadable parts, the rule time limit) - reported as "partly checked", never as clean; and skipped (excluded) items.
+        public int PartlyRead, Excluded;
         List<ScanHit> ScanFileCore(string path, out string h256, out string fileId, out long size, out bool changed)
         {
             var hits = new List<ScanHit>();
@@ -1881,7 +1884,7 @@ namespace YumScan
         public int Errors, Skipped;
         public void ScanTree(string[] targets, System.Collections.Hashtable shared, string[] excludeDirs)
         {
-            var found = shared["Found"] as System.Collections.IList; int files = 0; Errors = 0; Skipped = 0; CleanSkipped = 0; ChangedDuringScan = 0; StreamsScanned = 0; LinksSkipped = 0; OnlineOnlySkipped = 0;
+            var found = shared["Found"] as System.Collections.IList; int files = 0; Errors = 0; Skipped = 0; CleanSkipped = 0; ChangedDuringScan = 0; StreamsScanned = 0; LinksSkipped = 0; OnlineOnlySkipped = 0; PartlyRead = 0; Excluded = 0;
             var excl = new List<string>(); foreach (string x in excludeDirs ?? new string[0]) if (!string.IsNullOrEmpty(x)) excl.Add(x.TrimEnd('\\').ToLowerInvariant());
             shared["Phase"] = "Scanning";
             var stack = new Stack<string>();
@@ -1911,6 +1914,7 @@ namespace YumScan
                         try { tCut = false; hits = ScanFile(f); } finally { if (isBig) big.Release(); }
                         foreach (ScanHit h in hits) { if (found != null) lock (found.SyncRoot) found.Add(h); }
                         if (useCache && hits.Count == 0 && !tCut) lock (clean) { if (clean.Add(key)) cleanDirty = true; }
+                        if (hits.Count == 0 && tCut) System.Threading.Interlocked.Increment(ref PartlyRead);
                     }
                 }
                 catch (Exception) { System.Threading.Interlocked.Increment(ref Errors); }
@@ -1939,14 +1943,14 @@ namespace YumScan
                     // 5.28.3: a file named on its own (quick scan, a download, a re-check) honours the skipped folders too.
                     string lt = t.ToLowerInvariant(); bool skip = false;
                     foreach (string x in excl) if (lt.StartsWith(x + "\\")) { skip = true; break; }
-                    if (!skip) add(t);
+                    if (!skip) add(t); else Excluded++;
                 }
                 else if (Directory.Exists(t)) stack.Push(t);
             }
             while (stack.Count > 0 && !cancelled())
             {
                 string d = stack.Pop();
-                if (excl.Contains(d.TrimEnd('\\').ToLowerInvariant())) continue;
+                if (excl.Contains(d.TrimEnd('\\').ToLowerInvariant())) { Excluded++; continue; }
                 try
                 {
                     foreach (string f in Directory.EnumerateFiles(d)) { if (cancelled()) break; add(f); }

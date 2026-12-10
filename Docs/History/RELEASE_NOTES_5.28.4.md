@@ -22,3 +22,4 @@
 - **Scans see hidden data streams** (GitHub #15): malware hidden in a file's NTFS side stream is found and quarantined on its own; links are not followed; quarantined files cannot be run.
 - **Administrator changes run fixed, checked code** (GitHub #16): Windows Update, program updates, Defender and DNS changes no longer write a script to TEMP; one shipped helper is hash-checked and checks every request again.
 - **YUMRAM updates install exactly what was checked** (GitHub #9): every file of a downloaded update is checked again right before and after installing, so nothing on your PC can swap a file in between.
+- **Virus list updates can't break scanning** (GitHub #11): a new virus list is checked as a whole and swapped in at once; if anything goes wrong, the last good list stays in use. Scan reports now also say which files were only partly checked.

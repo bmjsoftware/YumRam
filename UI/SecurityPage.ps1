@@ -1044,7 +1044,10 @@ function Start-YumClamScanRun {
         $st.ClamFound=@(@($r.Found) | ForEach-Object { New-YumScanFindRow -Find $_ -Engine $st.ScanEngineName })
         $n=@($st.ClamFound).Count
         $skip=0; try{ $skip=[int]$r.Errors }catch{}
-        $st.Message=if($r.Message){('{0}: {1}' -f $st.ClamLabel,$r.Message)}else{('{0} finished: {1:N0} files{5} checked, {2}{3}. Report: {4}' -f $st.ClamLabel,[int]$r.Files,$(if($n){'{0} found - see the list' -f $n}else{'nothing found'}),$(if($skip){' ({0} file{1} could not be read - in use or protected)' -f $skip,$(if($skip -eq 1){''}else{'s'})}else{''}),$r.Log,$(if($r.PSObject.Properties['MemoryChecked'] -and [int]$r.MemoryChecked){' and the memory of {0:N0} running programs' -f [int]$r.MemoryChecked}else{''}))}
+        # 5.28.4 (GitHub #11): files read only in part are named, never counted as clean.
+        $part=0; try{ if($r.PSObject.Properties['Coverage'] -and $r.Coverage){ $part=[int]$r.Coverage.Partly } }catch{}
+        $partText=$(if($part){' ({0:N0} only partly checked - see the report)' -f $part}else{''})
+        $st.Message=if($r.Message){('{0}: {1}' -f $st.ClamLabel,$r.Message)}else{('{0} finished: {1:N0} files{5} checked, {2}{3}{6}. Report: {4}' -f $st.ClamLabel,[int]$r.Files,$(if($n){'{0} found - see the list' -f $n}else{'nothing found'}),$(if($skip){' ({0} file{1} could not be read - in use or protected)' -f $skip,$(if($skip -eq 1){''}else{'s'})}else{''}),$r.Log,$(if($r.PSObject.Properties['MemoryChecked'] -and [int]$r.MemoryChecked){' and the memory of {0:N0} running programs' -f [int]$r.MemoryChecked}else{''}),$partText)}
         $st.Ui.Details.Text=$st.Message
         Update-YumSecurityList -State $st
         if($n){ try{ $st.Ui.Items.SelectedItem=$st.ClamFound[0] }catch{} }

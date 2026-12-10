@@ -7,7 +7,7 @@
 #     separate file next to it, never written into the file.
 #  3. A quarantined file cannot be run or changed by your programs (own permissions); put back gives normal permissions.
 #  4. Junctions and file links are not followed (they would read outside what you chose); counted in the log.
-#  5. A damaged archive is "not read in full": never remembered as clean.
+#  5. A damaged archive is "not read in full": never remembered as clean, counted as partly checked (#11).
 # Temp folders only.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -88,7 +88,24 @@ try{
     $e.LoadCleanCache($cf,'c1'); $s=& $mk; $e.ScanTree([string[]]@($cz),$s,[string[]]@()); $e.SaveCleanCache($cf)
     $e.LoadCleanCache($cf,'c1'); $s=& $mk; $e.ScanTree([string[]]@($cz),$s,[string[]]@())
     Assert-That ($e.CleanSkipped -eq 1) ('Only the plain file is remembered as clean; the damaged archive is read again ({0} skipped).' -f $e.CleanSkipped)
+    Assert-That ($e.PartlyRead -eq 1) ('The damaged archive is counted as partly checked ({0}).' -f $e.PartlyRead)
+    $s=& $mk; $e.ScanTree([string[]]@($cz,(Join-Path $cz 'plain.txt')),$s,[string[]]@($cz))
+    Assert-That ($e.Excluded -eq 2 -and [int]$s.Files -eq 0) ('Excluded folders and files are counted, not scanned ({0}).' -f $e.Excluded)
     'Damaged archives: OK'
+
+    # ---- 5b. (GitHub #11) The scan result puts every file in one group, and the finish message names partly checked files.
+    $r=Invoke-YumOwnScan -Targets @($cz)
+    $cv=$r.Coverage
+    Assert-That ($cv.Clean -eq 1 -and $cv.Partly -eq 1 -and $cv.Detected -eq 0 -and $cv.Unreadable -eq 0) ('Coverage: {0}' -f ($cv | ConvertTo-Json -Compress))
+    $logText=[IO.File]::ReadAllText($r.Log)
+    Assert-That ($logText.Contains('Result: 1 clean, 0 with a find, 1 partly checked') -and $logText.Contains('checked only in part')) "The report lists the groups: $logText"
+    $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
+    $a=$sp.IndexOf('        $skip=0; try{ $skip=[int]$r.Errors }catch{}'); $b=$sp.IndexOf("`n",$sp.IndexOf('$st.Message=if($r.Message)',$a))
+    Assert-That ($a -ge 0 -and $b -gt $a) 'The finish message code is where it was.'
+    $st=@{ClamLabel='Virus scan'}; $n=0
+    . ([scriptblock]::Create($sp.Substring($a,$b-$a)))
+    Assert-That ($st.Message -like 'Virus scan finished: * files checked, nothing found (1 only partly checked - see the report). Report: *') ('Finish message: {0}' -f $st.Message)
+    'Coverage groups: OK'
 
     # ---- 6. Wiring
     $ys=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\YumScan.ps1'))

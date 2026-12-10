@@ -114,6 +114,17 @@
   current version. SECURITY.md now describes the signed manifest, the real update-check interval (about every 15
   minutes, can be turned off) and how the two update keys are kept, rotated and replaced. Code signing with a
   certificate is still open in #9. Tests\Release510UpdateTest.ps1.
+- **Threat database updates are all or nothing** (GitHub #11): a new database used to be copied over the old one file
+  by file, so an update that stopped halfway (power cut, full disk, a file in use) could leave half a database. Now the
+  whole new database is checked first - only YUMRAM's file names, exactly the files its manifest lists, every rule and
+  hash file loads in YUMRAM's scanner - then swapped in as one folder. The one in use stays untouched until then and is
+  kept as the last known good copy (threat-db.previous); an update cut off in the middle of the swap is undone at the
+  next start. The database's sources and licences stay in its manifest. Tests\ThreatDbInstallTest.ps1 (failure
+  injection: bad, incomplete, unloadable, interrupted).
+- **A scan says exactly what it covered** (GitHub #11): the report ends with one line that puts every file in a group -
+  clean, with a find, partly checked, unreadable, skipped, excluded - and also counts the rules the scanner cannot run.
+  "Partly checked" (very large or damaged archives, unreadable parts, the rule time limit) is never counted as clean,
+  and the finish message names it. Tests\ScanCoverageTest.ps1.
 - **VPN setup as administrator runs only checked, fixed code** (GitHub #14):
   - **Fixed helper:** adding or removing a tunnel used to write a generated PowerShell script to TEMP and run it as
     administrator. It also compiled the tunnel service from the program folder, and staged the config (private key
