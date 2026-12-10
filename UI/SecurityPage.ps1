@@ -1024,7 +1024,9 @@ function Start-YumClamDbUpdate {
 function Start-YumClamScanRun {
     param([hashtable]$State,[ValidateSet('Quick','Full','Folder')][string]$Kind,[string]$Folder)
     # 5.27.8: a Quick scan finds its targets in the background (running programs, scheduled tasks and services take ~1 s).
-    $targets=$(if($Kind -eq 'Quick'){ @('Quick') }else{ @(Get-YumClamScanTargets -Kind $Kind -Folder $Folder) })
+    # 5.28.4: @( ), not $( ) - $( ) turned a single target into plain text and strict mode stopped every Quick scan,
+    # one-folder scan and one-drive Full scan at .Count (broken since 5.27.8).
+    $targets=@(if($Kind -eq 'Quick'){ 'Quick' }else{ Get-YumClamScanTargets -Kind $Kind -Folder $Folder })
     if(-not $targets.Count){ $State.Ui.Details.Text='Nothing to scan.'; return }
     $sh=[hashtable]::Synchronized(@{Files=0;Current='';Phase='Starting…';Cancel=$false;Kind=$Kind;Found=[System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))})
     $State.ClamFound=@()

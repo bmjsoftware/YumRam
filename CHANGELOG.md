@@ -2,6 +2,9 @@
 
 # YUMRAM 5.28.4 — Much faster virus scans
 
+- **Quick scan works again** (broken since 5.27.8): starting a Quick scan, a scan of one folder (also from the right-click
+  menu) or a Full scan on a PC with one drive stopped at once with "The property 'Count' cannot be found" - nothing
+  was scanned. Found by the full UI test; `Tests\ScanStartTest.ps1` now starts all three the way the app does.
 - **Scans use several processor cores** (user: "can we make full scan fast"): the folder walk feeds up to 8 workers
   (one core left free, below-normal priority so the PC stays usable; big files one at a time). Program Files\Common
   Files with the full rule set: 39.9 s on one core, 7.9 s now; the 150-program check went from 37.8 s to 8.7 s.
