@@ -32,7 +32,7 @@ Assert-That ((Get-YumVendorSupportUrl -Manufacturer 'Unknown Maker' -Model 'Box 
 Assert-That ((Get-YumGpuVendorUrl -Name 'AMD Radeon RX 6600') -like 'https://www.amd.com*') 'AMD link.'
 
 # 3. Install script: valid PowerShell, only GUIDs accepted (nothing is installed by this test).
-$e=$null; [void][System.Management.Automation.Language.Parser]::ParseInput((Get-YumWuInstallScript),[ref]$null,[ref]$e)
+$e=$null; [void][System.Management.Automation.Language.Parser]::ParseInput(([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\SystemAdmin.ps1'))),[ref]$null,[ref]$e)   # 5.28.4 (#16): the fixed administrator helper
 Assert-That ($e.Count -eq 0) 'Install script parses.'
 $threw=$false; try{ [void](Start-YumWuInstall -UpdateIds @("x';calc;'")) }catch{ $threw=$true }
 Assert-That $threw 'Anything but an update ID is refused before Windows is asked.'

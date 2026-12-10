@@ -68,34 +68,15 @@ function Get-YumDnsBenchmark {
 
 function Get-YumDnsUndoPath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'dns-undo.json') }
 
-function Get-YumDnsSetScript {
-    # Run as administrator (Windows asks): sets or resets the DNS servers of one network adapter, then clears the cache.
-    return @'
-param([int]$Index,[string]$Servers,[string]$ResultFile)
-$r=[ordered]@{Ok=$false;Message=''}
-try{
-    if($Servers -eq 'reset'){ Set-DnsClientServerAddress -InterfaceIndex $Index -ResetServerAddresses -ErrorAction Stop }
-    else{
-        $list=@($Servers -split ',' | Where-Object { $ip=$null; [System.Net.IPAddress]::TryParse($_,[ref]$ip) })
-        if(-not $list.Count){ throw 'No valid DNS server.' }
-        Set-DnsClientServerAddress -InterfaceIndex $Index -ServerAddresses $list -ErrorAction Stop
-    }
-    Clear-DnsClientCache -ErrorAction SilentlyContinue
-    $r.Ok=$true
-}catch{ $r.Message=$_.Exception.Message }
-($r | ConvertTo-Json) | Set-Content -LiteralPath $ResultFile -Encoding UTF8
-'@
-}
+
 
 function Start-YumDnsChange {
     # Returns @{Proc;ResultFile}. $Servers: two addresses, or 'reset' (back to automatic from the router).
+    # 5.28.4 (#16): runs the fixed, hash-checked Core\Admin\SystemAdmin.ps1 (Dns), which checks the addresses again.
     param([Parameter(Mandatory=$true)][int]$Index,[Parameter(Mandatory=$true)][string[]]$Servers)
     $arg=if(@($Servers).Count -eq 1 -and $Servers[0] -eq 'reset'){ 'reset' }else{ $ok=@($Servers | Where-Object { Test-YumIpAddress $_ }); if(-not $ok.Count){ throw 'No valid DNS server.' }; $ok -join ',' }
-    $dir=Join-Path $env:TEMP 'YUMRAM-dns'; [void][IO.Directory]::CreateDirectory($dir)
-    $script=Join-Path $dir 'set.ps1'; [IO.File]::WriteAllText($script,(Get-YumDnsSetScript),(New-Object Text.UTF8Encoding $true))
-    $result=Join-Path $dir ('result-'+[guid]::NewGuid().ToString('N')+'.json')
-    $p=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',('"{0}"' -f $script),'-Index',[string]$Index,'-Servers',$arg,'-ResultFile',('"{0}"' -f $result) -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop
-    return [pscustomobject]@{Proc=$p;ResultFile=$result}
+    if($Index -lt 1){ throw 'Not a network adapter.' }
+    return (Start-YumSystemAdmin -Action Dns -Parameters @{Index=[string]$Index;Servers=$arg})
 }
 
 function Save-YumDnsUndo {

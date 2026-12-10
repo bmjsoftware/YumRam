@@ -406,7 +406,7 @@ static class YumramLauncher
             "$sys=[Environment]::SystemDirectory\n" +
             "Get-Service -Name 'YumTunnel$*' | ForEach-Object { Stop-Service -Name $_.Name -Force; & (Join-Path $sys 'sc.exe') delete $_.Name | Out-Null }\n" +
             "$pd=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM'\n" +
-            "foreach($d in 'Vpn','VpnStatus','WireGuard'){ $p=Join-Path $pd $d; if([IO.Directory]::Exists($p)){ & (Join-Path $sys 'cmd.exe') /d /c rd /s /q \"$p\" } }\n" +
+            "foreach($d in 'Vpn','VpnStatus','WireGuard','Results','Work'){ $p=Join-Path $pd $d; if([IO.Directory]::Exists($p)){ & (Join-Path $sys 'cmd.exe') /d /c rd /s /q \"$p\" } }\n" +
             "if([IO.Directory]::Exists($pd) -and -not [IO.Directory]::EnumerateFileSystemEntries($pd).GetEnumerator().MoveNext()){ [IO.Directory]::Delete($pd,$false) }\n";
         try
         {

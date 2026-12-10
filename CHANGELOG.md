@@ -95,8 +95,17 @@
     start file (really run with planted variables), the program/data split, refusals, the update path and uninstaller
     trust. The `-Elevated` part, run on a real PC as administrator, covers setup and read-back, a normal-rights process
     failing to change the task or the copy, every task and copy field tampered one at a time and refused, and removal.
-  - Still open in #16 (after #14 below): the full signed broker for the per-feature helper scripts (needs signing, #9), a separate
-    administrator path for leftover removal and shredding, and the residual that the copy reads the user's settings files.
+  - Part 2 (below) moves the per-feature administrator scripts to one fixed, hash-checked helper; signing it is #9.
+- **Every administrator change runs fixed, checked code** (GitHub #16, part 2): Windows Update installs, WinGet
+  updates, the Defender boost and DNS changes used to write a small script to TEMP and run it as administrator - a
+  script any program running as you could swap while Windows' prompt was open. They now run one fixed helper shipped
+  with YUMRAM (Core\Admin\SystemAdmin.ps1) through the same hash-checked start as the VPN helper (read once, SHA-256
+  checked, exactly those bytes run). The helper checks every entry again (update IDs, package IDs, sources, versions,
+  Defender settings and values, rule GUIDs, IP addresses), runs WinGet only from Windows' App Installer folder with
+  Microsoft's signature (a program path passed in is no longer used), writes nothing into your TEMP, and puts its
+  result in an admin-only folder (ProgramData\YUMRAM\Results, readable by you). Without administrator rights it
+  refuses to work in folders it cannot secure. Uninstall removes those folders. Signing the helpers with a code-signing
+  certificate is part of #9. Tests\SystemAdminHelperTest.ps1.
 - **VPN setup as administrator runs only checked, fixed code** (GitHub #14):
   - **Fixed helper:** adding or removing a tunnel used to write a generated PowerShell script to TEMP and run it as
     administrator. It also compiled the tunnel service from the program folder, and staged the config (private key

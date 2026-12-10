@@ -12,7 +12,7 @@ foreach($m in 'Core\Security.ps1','Core\Vpn.ps1','Core\Dns.ps1'){ . (Join-Path $
 
 Assert-That ((Test-YumIpAddress '1.1.1.1') -and (Test-YumIpAddress '2606:4700:4700::1111') -and -not (Test-YumIpAddress '1.1.1.1; rm') -and -not (Test-YumIpAddress 'evil.example')) 'Only real IP addresses count.'
 Assert-That ((Measure-YumDnsServer -Server 'not-an-ip') -eq -1) 'A bad server address is never queried.'
-$s=Get-YumDnsSetScript
+$s=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\SystemAdmin.ps1'))   # 5.28.4 (#16): the fixed administrator helper
 Assert-That ($s -match 'TryParse' -and $s -match 'ResetServerAddresses' -and $s -match 'Clear-DnsClientCache') 'The elevated script re-checks every address, can reset to automatic and clears the cache.'
 $threw=$false; try{ $null=Start-YumDnsChange -Index 1 -Servers @('nope') }catch{ $threw=$true }
 Assert-That $threw 'No change is started without a valid address.'

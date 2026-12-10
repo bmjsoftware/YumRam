@@ -153,38 +153,15 @@ function Get-YumWindowsUpdateOffers {
     }
 }
 
-function Get-YumWuInstallScript {
-    # A small script run as administrator (Windows asks first): installs exactly the picked updates by their ID.
-    return @'
-param([string]$Ids,[string]$ResultFile)
-$res=[ordered]@{Done=0;Failed=0;Reboot=$false;Message=''}
-try{
-    $s=New-Object -ComObject Microsoft.Update.Session; $s.ClientApplicationID='YUMRAM'
-    $q=$s.CreateUpdateSearcher(); $q.Online=$true
-    $coll=New-Object -ComObject Microsoft.Update.UpdateColl
-    foreach($id in ($Ids -split ',')){ if(-not $id){continue}; $r=$q.Search("UpdateID='$id'"); foreach($u in $r.Updates){ if(-not $u.EulaAccepted){ $u.AcceptEula() }; [void]$coll.Add($u) } }
-    if($coll.Count -eq 0){ $res.Message='Windows Update no longer offers it (already installed?).' }
-    else{
-        $d=$s.CreateUpdateDownloader(); $d.Updates=$coll; [void]$d.Download()
-        $i=$s.CreateUpdateInstaller(); $i.Updates=$coll; $r=$i.Install()
-        for($k=0;$k -lt $coll.Count;$k++){ $c=$r.GetUpdateResult($k).ResultCode; if($c -eq 2 -or $c -eq 3){ $res.Done++ }else{ $res.Failed++ } }
-        $res.Reboot=[bool]$r.RebootRequired
-    }
-}catch{ $res.Message=$_.Exception.Message }
-($res | ConvertTo-Json) | Set-Content -LiteralPath $ResultFile -Encoding UTF8
-'@
-}
+
 
 function Start-YumWuInstall {
-    # Returns @{Proc;ResultFile} - the caller waits for Proc and reads the result file.
+    # Returns @{Proc;ResultFile} - the caller waits for Proc and reads the result file. 5.28.4 (#16): runs the fixed,
+    # hash-checked Core\Admin\SystemAdmin.ps1 (WindowsUpdate), which checks every ID again.
     param([Parameter(Mandatory=$true)][string[]]$UpdateIds)
-    $dir=Join-Path $env:TEMP 'YUMRAM-wu'; [void][IO.Directory]::CreateDirectory($dir)
-    $script=Join-Path $dir 'install.ps1'; [IO.File]::WriteAllText($script,(Get-YumWuInstallScript),(New-Object Text.UTF8Encoding $true))
-    $result=Join-Path $dir ('result-'+[guid]::NewGuid().ToString('N')+'.json')
-    $ids=($UpdateIds | Where-Object { $_ -match '^[0-9a-fA-F-]{36}$' }) -join ','
+    $ids=($UpdateIds | Where-Object { $_ -match '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' }) -join ','
     if(-not $ids){ throw 'No valid update to install.' }
-    $p=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',('"{0}"' -f $script),'-Ids',$ids,'-ResultFile',('"{0}"' -f $result) -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop
-    return [pscustomobject]@{Proc=$p;ResultFile=$result}
+    return (Start-YumSystemAdmin -Action WindowsUpdate -Parameters @{Ids=$ids})
 }
 
 # 5.24.0 (user: "open office wont update", "TranslucentTB ... attempted 3 times ... showed wasn't updated then gone",
@@ -274,44 +251,14 @@ function Get-YumWingetHomepage {
     return ''
 }
 
-function Get-YumWingetElevatedScript {
-    # Runs as administrator (Windows asks once): the same winget upgrades for the programs that needed it.
-    return @'
-param([string]$Ids,[string]$ResultFile,[string]$Winget)
-# 5.28.4 (#19): each entry is "id;source;version" - the exact package, the source and the version you reviewed.
-$res=@()
-if(-not $Winget -or -not (Test-Path -LiteralPath $Winget)){ $c=Get-Command winget.exe -ErrorAction SilentlyContinue; if($c){ $Winget=$c.Source } }
-if(-not $Winget){ $w=Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1; if($w){ $Winget=$w.FullName } }
-foreach($entry in ($Ids -split ',')){
-    $part=@($entry -split ';'); $id=$part[0]; $src=$(if($part.Count -gt 1){$part[1]}else{''}); $ver=$(if($part.Count -gt 2){$part[2]}else{''}); $mode=$(if($part.Count -gt 3){$part[3]}else{''})
-    if($mode -notin '','install'){ continue }
-    if($id -notmatch '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$'){ continue }
-    if($src -and $src -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'){ continue }
-    if($ver -and $ver -notmatch '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$'){ continue }
-    $wa=@($(if($mode -eq 'install'){'install'}else{'upgrade'}),'--id',$id,'--exact'); if($src){ $wa+=@('--source',$src) }; if($ver -and $mode -ne 'install'){ $wa+=@('--version',$ver) }; $wa+=@('--silent','--accept-package-agreements','--accept-source-agreements','--disable-interactivity')
-    $code=-1; $inst=0; $out=Join-Path $env:TEMP ('yumram-winget-{0}.txt' -f [guid]::NewGuid().ToString('N'))
-    try{
-        $p=Start-Process -FilePath $Winget -ArgumentList $wa -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput $out
-        $code=$p.ExitCode; $m=[regex]::Match([IO.File]::ReadAllText($out),'(?i)exit code:\s*(-?\d+)'); if($m.Success){ $inst=[int]$m.Groups[1].Value }
-    }catch{} finally{ Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue }
-    $res+=[pscustomobject]@{Id=$id;Code=$code;InstallerCode=$inst}
-}
-(ConvertTo-Json -InputObject @($res) -Depth 3) | Set-Content -LiteralPath $ResultFile -Encoding UTF8
-'@
-}
-
 function Start-YumWingetElevated {
-    # Returns @{Proc;ResultFile}; throws when Windows' permission prompt is refused.
+    # Returns @{Proc;ResultFile}; throws when Windows' permission prompt is refused. 5.28.4 (#16): runs the fixed,
+    # hash-checked Core\Admin\SystemAdmin.ps1 (Winget), which checks every entry again and runs only WinGet from
+    # Windows' App Installer folder with Microsoft's signature (-Winget is not passed on).
     param([Parameter(Mandatory=$true)][string[]]$Ids,[string]$Winget='')
-    # 5.28.4 (#19): an entry may be "id;source;version" (bound to what you reviewed).
-    $ok=@($Ids | Where-Object { $pp=@(([string]$_) -split ';'); (Test-YumWingetId $pp[0]) -and ($pp.Count -lt 2 -or -not $pp[1] -or (Test-YumWingetSource $pp[1])) -and ($pp.Count -lt 3 -or -not $pp[2] -or (Test-YumWingetVersionText $pp[2])) -and ($pp.Count -lt 4 -or $pp[3] -in '','install') }); if(-not $ok.Count){ throw 'No valid program to update.' }
-    $dir=Join-Path $env:TEMP 'YUMRAM-winget'; [void][IO.Directory]::CreateDirectory($dir)
-    $script=Join-Path $dir 'upgrade.ps1'; [IO.File]::WriteAllText($script,(Get-YumWingetElevatedScript),(New-Object Text.UTF8Encoding $true))
-    $result=Join-Path $dir ('result-'+[guid]::NewGuid().ToString('N')+'.json')
-    $a=@('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',('"{0}"' -f $script),'-Ids',($ok -join ','),'-ResultFile',('"{0}"' -f $result))
-    if($Winget){ $a+=@('-Winget',('"{0}"' -f $Winget)) }
-    $p=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $a -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop
-    return [pscustomobject]@{Proc=$p;ResultFile=$result}
+    # 5.28.4 (#19): an entry may be "id;source;version;mode" (bound to what you reviewed).
+    $ok=@($Ids | Where-Object { $pp=@(([string]$_) -split ';'); $pp.Count -le 4 -and (Test-YumWingetId $pp[0]) -and ($pp.Count -lt 2 -or -not $pp[1] -or (Test-YumWingetSource $pp[1])) -and ($pp.Count -lt 3 -or -not $pp[2] -or (Test-YumWingetVersionText $pp[2])) -and ($pp.Count -lt 4 -or $pp[3] -in '','install') }); if(-not $ok.Count){ throw 'No valid program to update.' }
+    return (Start-YumSystemAdmin -Action Winget -Parameters @{Ids=($ok -join ',')})
 }
 
 function Get-YumWingetInstalledVersion {

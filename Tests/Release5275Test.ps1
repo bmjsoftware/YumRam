@@ -94,12 +94,12 @@ $bs=Get-YumDefenderBoostStatus -Pref $pref -LsaProtected $false
 Assert-That ($bs.Total -eq 7 -and $bs.On -eq 1) ("Boost status reads PUA, network protection and 5 rules: {0}/{1}" -f $bs.On,$bs.Total)
 $plan=New-YumDefenderBoostPlan -Status $bs
 Assert-That (@($plan.Set).Count -eq 6 -and -not @($plan.Set | Where-Object { $_.Key -eq 'asr-drivers' }).Count) 'Only protections that are off are changed.'
-$set=New-YumDefenderScript -Entries $plan.Set
-Assert-That ($set -match 'PUAProtection Enabled' -and $set -match "Add-MpPreference -AttackSurfaceReductionRules_Ids '9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2' -AttackSurfaceReductionRules_Actions Enabled") 'Boost script turns on PUA and blocks the LSASS rule.'
-$un=New-YumDefenderScript -Entries $plan.Undo
-Assert-That ($un -match 'PUAProtection Disabled' -and $un -match 'EnableNetworkProtection AuditMode' -and $un -match "Remove-MpPreference -AttackSurfaceReductionRules_Ids 'e6db77e5" -and $un -match "'be9ba2d9-53ea-4cdc-84e5-9b1eeee46550' -AttackSurfaceReductionRules_Actions AuditMode") 'Undo restores off / audit values and removes rules that were never set.'
-$e=$null; [void][System.Management.Automation.Language.Parser]::ParseInput($set,[ref]$null,[ref]$e); Assert-That (@($e).Count -eq 0) 'The boost script is valid PowerShell.'
-Assert-That (@(ConvertTo-YumDefenderLines -Entries @([pscustomobject]@{Key='asr-x';Value=1;Guid="x'; Remove-Item C:\ -Recurse #"})).Count -eq 0) 'Only real GUIDs reach the administrator script.'
+# 5.28.4 (#16): the changes travel as checked "key;value;guid" entries to Core\Admin\SystemAdmin.ps1 (no script is written).
+$set=@(ConvertTo-YumDefenderEntries -Entries $plan.Set)
+Assert-That ($set -contains 'pua;1;' -and $set -contains 'asr-lsass;1;9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2') ('Boost turns on PUA and blocks the LSASS rule: '+($set -join ' '))
+$un=@(ConvertTo-YumDefenderEntries -Entries $plan.Undo)
+Assert-That ($un -contains 'pua;0;' -and $un -contains 'netprot;2;' -and @($un | Where-Object { $_ -match '^asr-wmi;-1;e6db77e5' }).Count -eq 1 -and $un -contains 'asr-email;2;be9ba2d9-53ea-4cdc-84e5-9b1eeee46550') ('Undo restores off / audit values and removes rules that were never set: '+($un -join ' '))
+Assert-That (@(ConvertTo-YumDefenderEntries -Entries @([pscustomobject]@{Key='asr-x';Value=1;Guid="x'; Remove-Item C:\ -Recurse #"})).Count -eq 0) 'Only real GUIDs reach the administrator helper.'
 $tmp2=Join-Path $env:TEMP ('yum-5275b-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $tmp2 -Force | Out-Null
 try{
     $script:Yum.ConfigDirectory=$tmp2; $script:Yum.ConfigFile=Join-Path $tmp2 'config.json'

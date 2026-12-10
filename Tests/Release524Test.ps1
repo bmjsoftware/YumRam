@@ -19,7 +19,8 @@ Assert-That (-not $inUse.Ok -and -not $inUse.TryAdmin -and $inUse.Text -match 'o
 Assert-That ((Get-YumWingetResult -Code ([int]0x8A150109 -bor 0)).Reboot) 'Reboot-to-finish counts as installed with a restart.'
 Assert-That ((Get-YumWingetInstallerCode 'Installer failed with exit code: 1603') -eq 1603) 'The installer''s own code is read from winget''s output.'
 Assert-That (-not (Test-YumWingetId 'a;b') -and (Test-YumWingetId 'Apache.OpenOffice')) 'Only plain winget IDs reach a command line.'
-Assert-That ((Get-YumWingetElevatedScript) -match 'ResultFile' -and (Get-YumWingetElevatedScript) -match "\^\[A-Za-z0-9\]") 'The elevated script re-checks every ID.'
+$sa=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\SystemAdmin.ps1'))
+Assert-That ($sa -match 'function Test-SysWingetId' -and $sa -match "\^\[A-Za-z0-9\]") 'The administrator helper re-checks every ID (5.28.4: Core\Admin\SystemAdmin.ps1).'
 
 # --- nothing is "Updated" until the version is read again
 $ok=Get-YumWingetResult 0; $bad=Get-YumWingetResult -Code ([int]0x8A150006 -bor 0) -InstallerCode 1603

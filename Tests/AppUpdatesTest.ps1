@@ -102,8 +102,8 @@ try{
     Assert-That ($a[0] -eq 'install' -and $a -notcontains '--version') 'From a list: install the newest version.'
     Assert-That (-not (Invoke-YumWingetUpgrade -Winget 'C:\nope\winget.exe' -Id 'Mozilla.Firefox' -Source 'win get;x').Ok) 'An invalid source never reaches WinGet.'
     Assert-That (-not (Invoke-YumWingetUpgrade -Winget 'C:\nope\winget.exe' -Id 'Mozilla.Firefox' -Version '1 & calc').Ok) 'An invalid version never reaches WinGet.'
-    $el=Get-YumWingetElevatedScript
-    Assert-That ($el -match "\`$src -notmatch" -and $el -match "\`$ver -notmatch" -and $el -match "\`$mode -notin") 'The administrator helper checks ID, source, version and mode itself.'
+    $el=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\SystemAdmin.ps1'))
+    Assert-That ($el.Contains('Test-SysWingetText $src') -and $el.Contains('Test-SysWingetText $ver') -and $el.Contains('$mode -notin')) 'The administrator helper checks ID, source, version and mode itself.'
     'Bound command: OK'
 
     # ---- 6. History

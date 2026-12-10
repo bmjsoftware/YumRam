@@ -449,3 +449,14 @@ function Start-YumVerifiedAdminScript {
     if($NoElevate){ return (Start-Process -FilePath $ps -ArgumentList $a -WindowStyle Hidden -PassThru -ErrorAction Stop) }
     return (Start-Process -FilePath $ps -ArgumentList $a -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop)
 }
+# 5.28.4 (GitHub #16): Windows Update, WinGet, Defender and DNS changes run Core\Admin\SystemAdmin.ps1 - one fixed,
+# hash-checked helper - instead of a script written to TEMP. Its result is in an admin-only folder you can read.
+function Get-YumAdminResultsFolder { return (Join-Path (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM') 'Results') }
+function Start-YumSystemAdmin {
+    # Returns @{Proc;ResultFile}; throws when Windows' permission prompt is refused.
+    param([Parameter(Mandatory=$true)][ValidateSet('WindowsUpdate','Winget','Defender','Dns')][string]$Action,[hashtable]$Parameters=@{},[switch]$NoElevate)
+    $id=[guid]::NewGuid().ToString('N'); $p=@{Action=$Action;ResultId=$id}; foreach($k in $Parameters.Keys){ $p[$k]=[string]$Parameters[$k] }
+    $proc=Start-YumVerifiedAdminScript -Name 'SystemAdmin.ps1' -Parameters $p -NoElevate:$NoElevate
+    return [pscustomobject]@{Proc=$proc;ResultFile=(Join-Path (Get-YumAdminResultsFolder) ('result-'+$id+'.json'))}
+}
+

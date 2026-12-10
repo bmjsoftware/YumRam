@@ -72,21 +72,19 @@ function Save-YumDefenderUndo {
     try{ ([pscustomobject]@{Saved=(Get-Date).ToString('o');Entries=@($all)} | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath (Get-YumDefenderUndoPath) -Encoding UTF8 }catch{}
 }
 
-function ConvertTo-YumDefenderLines {
-    # The PowerShell lines that put each entry (Key, Value, Guid) in place. Value -1 for a rule = remove it.
+function ConvertTo-YumDefenderEntries {
+    # 5.28.4 (#16): the changes as "key;value;guid" text for Core\Admin\SystemAdmin.ps1 (which checks them again). Only
+    # known settings, known values and real GUIDs are passed on. Value -1 for a rule = remove it.
     param([object[]]$Entries)
-    $lines=New-Object System.Collections.Generic.List[string]
+    $out=New-Object System.Collections.Generic.List[string]
     foreach($e in @($Entries)){
-        $v=[int]$e.Value; $n=$script:YumMpActionNames[$v]; if(-not $n){ $n='Disabled' }
-        $cmd=switch([string]$e.Key){
-            'pua' { 'Set-MpPreference -PUAProtection {0}' -f $n }
-            'netprot' { 'Set-MpPreference -EnableNetworkProtection {0}' -f $n }
-            default { if($v -lt 0){ "Remove-MpPreference -AttackSurfaceReductionRules_Ids '{0}'" -f $e.Guid }else{ "Add-MpPreference -AttackSurfaceReductionRules_Ids '{0}' -AttackSurfaceReductionRules_Actions {1}" -f $e.Guid,$n } }
-        }
-        if([string]$e.Guid -and [string]$e.Guid -notmatch '^[0-9a-fA-F-]{36}$'){ continue }   # only real GUIDs reach the script
-        [void]$lines.Add(("try{{ {0} -ErrorAction Stop }}catch{{ `$err+=('{1}: '+`$_.Exception.Message) }}" -f $cmd,$e.Key))
+        $k=[string]$e.Key; $v=[int]$e.Value; $g=$(if($e.PSObject.Properties['Guid']){[string]$e.Guid}else{''})
+        if($v -ne -1 -and -not $script:YumMpActionNames.ContainsKey($v)){ continue }
+        if($k -in 'pua','netprot'){ if($v -lt 0){ continue }; [void]$out.Add(('{0};{1};' -f $k,$v)); continue }
+        if($k -notmatch '^asr-[a-z0-9]{1,24}$' -or $g -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'){ continue }   # only real GUIDs reach the helper
+        [void]$out.Add(('{0};{1};{2}' -f $k,$v,$g))
     }
-    return $lines.ToArray()
+    return $out.ToArray()
 }
 
 function New-YumDefenderBoostPlan {
@@ -101,21 +99,15 @@ function New-YumDefenderBoostPlan {
     return [pscustomobject]@{Set=@($set);Undo=@($undo);Names=@($Status.Items | Where-Object { -not $_.On } | ForEach-Object Name)}
 }
 
-function New-YumDefenderScript {
-    param([object[]]$Entries)
-    $body=@('param([string]$ResultFile)','$err=@()')+@(ConvertTo-YumDefenderLines -Entries $Entries)+@('[IO.File]::WriteAllText($ResultFile,(([pscustomobject]@{Ok=($err.Count -eq 0);Errors=@($err)}) | ConvertTo-Json),(New-Object Text.UTF8Encoding $false))')
-    return ($body -join "`r`n")
-}
+
 
 function Start-YumDefenderChange {
-    # Runs the change as administrator (Windows asks). Returns @{Proc;ResultFile}.
+    # Runs the change as administrator (Windows asks). Returns @{Proc;ResultFile}. 5.28.4 (#16): through the fixed,
+    # hash-checked Core\Admin\SystemAdmin.ps1 (Defender) - no script is written anywhere.
     param([object[]]$Entries=@())
-    if(-not @($Entries).Count){ throw 'Nothing to change.' }
-    $dir=Join-Path $env:TEMP 'YUMRAM-defender'; [void][IO.Directory]::CreateDirectory($dir)
-    $file=Join-Path $dir 'change.ps1'; [IO.File]::WriteAllText($file,(New-YumDefenderScript -Entries $Entries),(New-Object Text.UTF8Encoding $true))
-    $result=Join-Path $dir ('result-'+[guid]::NewGuid().ToString('N')+'.json')
-    $p=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',('"{0}"' -f $file),'-ResultFile',('"{0}"' -f $result) -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop
-    return [pscustomobject]@{Proc=$p;ResultFile=$result}
+    $list=@(ConvertTo-YumDefenderEntries -Entries $Entries)
+    if(-not $list.Count){ throw 'Nothing to change.' }
+    return (Start-YumSystemAdmin -Action Defender -Parameters @{Entries=($list -join ',')})
 }
 
 function New-YumDefenderBoostRow {
