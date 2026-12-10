@@ -2,6 +2,12 @@
 
 # YUMRAM 5.28.4 — Much faster virus scans
 
+- **New files are checked the moment they arrive** (GitHub #11): programs, scripts, installers, disk images and
+  archives that land in Downloads, on the desktop, in temporary folders, the Public folder or the Startup folders are
+  scanned by YUMRAM's full scanner about 2 seconds after they finish writing - before you open them. Known malware goes
+  straight to quarantine (you can put it back); anything else the scanner finds shows up in Guard with a Quarantine
+  button. On by default ("Check new files as they arrive" on the Security page), costs nothing while no files arrive,
+  frees its memory after 10 quiet minutes and waits while you play.
 - **Quick scan works again** (broken since 5.27.8): starting a Quick scan, a scan of one folder (also from the right-click
   menu) or a Full scan on a PC with one drive stopped at once with "The property 'Count' cannot be found" - nothing
   was scanned. Found by the full UI test; `Tests\ScanStartTest.ps1` now starts all three the way the app does.

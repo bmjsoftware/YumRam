@@ -51,7 +51,7 @@ try{
     $note=('own scan: {0} files, 1 found in {1} ms' -f $r.Files,$sw.ElapsedMilliseconds)
     # 3b. 5.19.2 / 5.27.8: background jobs - a new file in the watched folder is scanned by YUMRAM's own engine once it stops changing (a test fingerprint in the throw-away threat-db folder).
     $watch=Join-Path $tmp 'watched'; New-Item -ItemType Directory $watch | Out-Null
-    $script:Yum['ClamWatchFolder']=$watch; $script:Yum.Config['ClamWatchDownloads']=$true; $script:Yum.Config['ClamAutoUpdate']=$false; $script:Yum['ClamBg']=$null; $script:Yum['ClamWatchFound']=@()
+    $script:Yum['ClamWatchFolder']=$watch; $script:Yum.Config['ClamWatchDownloads']=$true; $script:Yum.Config['GuardFiles']=$false; $script:Yum.Config['ClamAutoUpdate']=$false; $script:Yum['ClamBg']=$null; $script:Yum['ClamWatchFound']=@()
     $script:Yum.Pages=@{}
     $old=Join-Path $watch 'already-here.bin'; [IO.File]::WriteAllBytes($old,$bytes)   # was there before: not scanned
     $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground

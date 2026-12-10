@@ -73,6 +73,7 @@ $script:YumControllerWorkerScript = {
             try { Write-YumLogException -Context 'Controller worker tick failed' -Exception $_.Exception } catch {}
         }
     }
+    try { Stop-YumFileGuard } catch {}   # 5.28.4 (#11): file watchers and the scanner thread
     try { Write-YumLog 'Controller worker stopped.' } catch {}
 }
 

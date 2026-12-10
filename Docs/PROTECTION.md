@@ -6,9 +6,12 @@ It replaces the old plan in `ROADMAP-SECURITY-SUITE.md`, which was written while
 
 ## In one paragraph
 
-YUMRAM has its own virus scanner, a program watcher, a ransomware guard, quarantine and a free VPN. It is **not a
-real-time antivirus**: nothing on Windows lets an ordinary program block a file *before* it runs or opens without a
-kernel driver or Microsoft's antivirus programme (see "Real-time blocking" below). So keep **Microsoft Defender** (or
+YUMRAM has its own virus scanner, a real-time file check, a program watcher, a ransomware guard, quarantine and a
+free VPN. The file check reads new programs, scripts, installers and archives the moment they land in the places
+malware arrives, and moves known malware to quarantine before you open it. Still, YUMRAM is **not a
+real-time antivirus**: nothing on Windows lets an ordinary program block a file *at the moment* it runs or opens without a
+kernel driver or Microsoft's antivirus programme (see "Real-time blocking" below), so a file that is run straight away,
+or arrives somewhere YUMRAM does not watch, is not stopped by YUMRAM. So keep **Microsoft Defender** (or
 another real-time antivirus) on. YUMRAM never turns it off, and its Defender boost only turns extra Defender
 protections on.
 
@@ -17,6 +20,7 @@ protections on.
 | Part | What it does | What it does not do |
 |---|---|---|
 | **Virus scanner** (Security > Scan) | Reads files on request or on a schedule (Quick, Full, a folder, USB sticks, new downloads) and checks them against YUMRAM's malware rules (YARA) and known-malware fingerprints (SHA-256/MD5). Looks inside zip, gzip, tar, ISO and nested archives, and NTFS hidden data streams. A Quick scan also reads the memory of running programs. | Does not stop a file from opening or running. Does not follow links or junctions, and does not download online-only cloud files to read them. |
+| **Real-time file check** (Guard, 5.28.4) | Windows tells YUMRAM about every new or changed file in Downloads, on the desktop (not its subfolders), in the temporary folders, the Public folder and the Startup folders (no polling). Programs, scripts, installers, disk images, archives and macro documents are scanned with the full scanner once they stop changing (about 2 seconds after a download finishes). An exact known-malware fingerprint is moved to quarantine at once (restorable; can be switched to ask first); a rule or behaviour match becomes a Guard alert with a one-click Quarantine. The scanner loads on the first new file and is freed after 10 quiet minutes; while a game runs, files wait until it closes; more than 400 new files in 10 minutes (an install) are left to the next scan. | Does not lock the file while it checks, so a file opened within those seconds can still run. Does not watch other folders or drives (USB sticks have their own check). Never moves a file on a rule match without your click. |
 | **Program watcher** (Guard) | Sees a newly started program within about 3 seconds and checks it: known-malware fingerprints anywhere outside the Windows folder, unsigned programs started from places malware drops itself, `name.pdf.exe` tricks. Offers to stop and quarantine it. | Cannot block before the program starts. Never stops or moves anything without your click. |
 | **Ransomware guard** | Watches your document folders and decoy files. A program that encrypts or renames files in bulk is paused (only one Windows confirms is touching those files) and you decide. | Not a backup. A network folder can miss changes, and the strip on the Security page says so. |
 | **Quarantine** | Moves exactly the file that was found (checked by SHA-256 and file ID) into a folder your programs cannot run or change. Put back restores it. | Does not "clean" an infected file; it moves it. |
@@ -87,6 +91,10 @@ Blocking a file before it opens or runs needs Windows' help at the kernel level.
   provider registered for every user. Waits for code signing (#9).
 - **A file-system minifilter driver** - a separate, large kernel project that needs Microsoft's driver signing and
   the kind of crash and compatibility testing a small free project cannot honestly promise. Not planned.
+
+What YUMRAM does instead, in user mode (5.28.4): the real-time file check above. It uses Windows' own file change
+notifications, so it costs nothing while no files arrive, and it acts in the seconds after a file is written - before
+most people open a download - but it cannot hold a file closed while it looks.
 
 Until one of these is in place, YUMRAM will not describe itself as real-time antivirus protection, and it leaves
 Microsoft Defender in charge of real-time blocking. YUMRAM does not register with Windows Security Center, so it never

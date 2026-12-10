@@ -105,6 +105,7 @@ function New-YumRamRuntime {
         GuardKnown = @{}
         GuardCache = [hashtable]::Synchronized(@{})
         GuardAlerts = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+        GuardNotices = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
         GuardChecked = 0
         GuardHashSet = $null
         GuardHashStamp = ''

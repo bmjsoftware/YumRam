@@ -70,8 +70,8 @@ Committed locally, waiting for the weekly push:
       tests on Windows 10/11 (SmartScreen, install/upgrade/rollback).
 - [ ] **Sign the threat database** (#11): code done in 5.28.4 (build signs, YUMRAM checks, no rollback). Owner: paste
       the key from `Projects\YUMRAM-signing\THREATDB_SIGNING_KEY.txt` into the repository secret THREATDB_SIGNING_KEY,
-      run the threat-db workflow once, then delete the file. A later release can then require the signature always.
-- [ ] **Real-time blocking** (#11): WESP needs MVI membership + an Artifact Signing WESP profile; an AMSI provider
+- [ ] **Blocking at the moment a file opens** (#11; the user-mode real-time file check is done in 5.28.4): WESP needs MVI membership + an Artifact Signing WESP profile; an AMSI provider
+      needs code signing; a minifilter driver is not planned. Revisit once #9 is done (Docs/PROTECTION.md).
       needs code signing. Revisit once #9 is done (Docs/PROTECTION.md).
 - [ ] **Independent test** of the scanner by an outside lab (#11).
 

@@ -458,7 +458,7 @@ function Invoke-YumSecurityAction {
             }
             'guardstop' {
                 $g=$r.Data; $f=[string]$g.Path
-                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Stop this program and move it to quarantine?`n`n{0}`n`nGuard flagged it because {1}. You can put it back from quarantine later." -f $f,$g.Why),'YUMRAM Guard',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Warning)
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("{2} to quarantine?`n`n{0}`n`nGuard flagged it because {1}. You can put it back from quarantine later." -f $f,$g.Why,$(if([int]$g.ProcessId -le 0){'Move this file'}else{'Stop this program and move it'})),'YUMRAM Guard',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Warning)
                 if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
                 # Stop only the process that still runs this exact file (a reused process id is left alone).
                 foreach($p in @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -eq [int]$g.ProcessId -or $_.ProcessName -eq [IO.Path]::GetFileNameWithoutExtension($f) })){
@@ -786,7 +786,10 @@ function Invoke-YumClamBackground {
             }
         }
         # 2. New downloads.
+        # 5.28.4 (#11): the real-time file check (Core\Guard.ps1) covers Downloads and more, as files arrive - this older
+        # 10-second look at the top of Downloads runs only when that is off and this was switched on.
         if($script:Yum.Config['ClamWatchDownloads'] -ne $true){ return }
+        if($script:Yum.Config['GuardEnabled'] -ne $false -and $script:Yum.Config['GuardFiles'] -ne $false){ return }
         $dl=if([string]$script:Yum['ClamWatchFolder']){[string]$script:Yum['ClamWatchFolder']}else{Join-Path $env:USERPROFILE 'Downloads'}; if(-not [IO.Directory]::Exists($dl)){ return }
         $now=Get-Date; $ready=@()
         foreach($f in @([IO.DirectoryInfo]::new($dl).GetFiles())){
@@ -909,8 +912,9 @@ function ConvertTo-YumGuardRows {
     $rows=@()
     $on=($script:Yum.Config['GuardEnabled'] -ne $false)
     $n=0; try{ $n=[int]$script:Yum['GuardChecked'] }catch{}
-    $adv='Guard flags a program within about 3 seconds when it is not signed by its maker and runs from a place malware drops itself (Downloads, Temp, the Public folder, the Recycle Bin), pretends to be a document (invoice.pdf.exe), or matches a known malware sample. Signed programs and anything in Program Files are skipped, and it stays quiet while you play.'+"`n`n"+'Honest note: it cannot stop a program before it starts - only antivirus makers get the Windows driver for that - so keep Microsoft Defender (or your antivirus) on. Guard is the second pair of eyes; nothing is stopped or moved without your click, and nothing leaves this PC.'
-    $rows+=New-YumSecurityRow 'Protection' 'YUMRAM Guard' $(if($on){'Good'}else{'Info'}) $(if($on){'On: programs are checked as they start ({0:N0} checked since YUMRAM started).' -f $n}else{'Off: programs are not checked as they start.'}) $adv 'guardtoggle' $(if($on){'Turn Guard off'}else{'Turn Guard on'})
+    $nf=0; try{ $fg=$script:Yum['FileGuard']; if($fg){ $nf=[int]$fg.Checked } }catch{}
+    $adv='Guard works in two ways. New files: programs, scripts, installers, disk images and archives that land in Downloads, on the desktop, in temporary folders, the Public folder or the Startup folders are checked with YUMRAM''s full scanner the moment they finish writing - before you open them. Known malware (an exact fingerprint match) goes straight to quarantine, where you can put it back; anything else the scanner finds is shown here with a Quarantine button. Programs: Guard flags a program within about 3 seconds when it is not signed by its maker and runs from a place malware drops itself, pretends to be a document (invoice.pdf.exe), or matches a known malware sample. Signed programs and anything in Program Files are skipped, and it stays quiet while you play.'+"`n`n"+'Honest note: blocking a program at the very moment Windows starts it needs a driver that only antivirus makers in Microsoft''s programme get, so keep Microsoft Defender (or your antivirus) on. Nothing leaves this PC.'
+    $rows+=New-YumSecurityRow 'Protection' 'YUMRAM Guard' $(if($on){'Good'}else{'Info'}) $(if($on){'On: new files are checked as they arrive and programs as they start ({0:N0} files and {1:N0} programs checked since YUMRAM started).' -f $nf,$n}else{'Off: new files and starting programs are not checked.'}) $adv 'guardtoggle' $(if($on){'Turn Guard off'}else{'Turn Guard on'})
     # 5.27.7 (user: the list looked unprofessional with many alerts): the same file started again is one line, and only
     # the newest 5 files are listed - older alerts fold into one line you can dismiss (files are never touched by that).
     $alerts=@(Get-YumGuardAlerts | Sort-Object @{Expression={ try{ [datetime]$_.Time }catch{ [datetime]::MinValue } }} -Descending)
@@ -920,8 +924,10 @@ function ConvertTo-YumGuardRows {
         if(@($rows).Count -gt 5){ $older+=@($grp.Group); continue }
         $a=$grp.Group[0] | Select-Object *
         $a | Add-Member -NotePropertyName AllIds -NotePropertyValue @($grp.Group | ForEach-Object { [string]$_.Id }) -Force
-        $running=$false; try{ $pp=[Diagnostics.Process]::GetProcessById([int]$a.ProcessId); $running=-not $pp.HasExited; $pp.Dispose() }catch{}
-        $text=('Started {0:t}{4}: {1}{2}. {3}' -f [datetime]$a.Time,$a.Why,$(if($a.Source){' - downloaded from '+$a.Source}else{''}),$(if($running){'Still running.'}else{'Not running now.'}),$(if($grp.Count -gt 1){' ({0} times)' -f $grp.Count}else{''}))
+        # 5.28.4 (#11): ProcessId 0 = found by the real-time file check when the file arrived (not started).
+        $isFile=([int]$a.ProcessId -le 0)
+        $running=$false; if(-not $isFile){ try{ $pp=[Diagnostics.Process]::GetProcessById([int]$a.ProcessId); $running=-not $pp.HasExited; $pp.Dispose() }catch{} }
+        $text=('{5} {0:t}{4}: {1}{2}. {3}' -f [datetime]$a.Time,$a.Why,$(if($a.Source){' - downloaded from '+$a.Source}else{''}),$(if($isFile){'Checked before it was opened.'}elseif($running){'Still running.'}else{'Not running now.'}),$(if($grp.Count -gt 1){' ({0} times)' -f $grp.Count}else{''}),$(if($isFile){'New file'}else{'Started'}))
         $advice=('File: {0}' -f $a.Path)+"`n`n"+'If you did not start it, or you do not know it: stop it and move it to quarantine (you can put it back). If it is yours, press "It''s mine" and Guard will not ask about this exact file again.'
         $rows+=New-YumSecurityRow 'Threat check' ('Guard: {0}' -f $a.Name) $(if($a.Severity -eq 'High'){'Bad'}else{'Warning'}) $text $advice 'guardstop' $(if($running){'Stop it and quarantine'}else{'Quarantine the file'}) $a
     }
@@ -944,11 +950,20 @@ function Invoke-YumGuardNotify {
     try{
         foreach($a in @(Get-YumGuardAlerts | Where-Object { -not $_.Shown })){
             $a.Shown=$true
-            $msg=('{0} just started: {1}. Open Security to stop it or say it is yours.' -f $a.Name,$a.Why)
+            $msg=$(if([int]$a.ProcessId -le 0){ '{0} just arrived: {1}. Don''t open it - open Security to quarantine it or say it is yours.' -f $a.Name,$a.Why }else{ '{0} just started: {1}. Open Security to stop it or say it is yours.' -f $a.Name,$a.Why })
             try{ Show-YumTrayNotice -Title 'YUMRAM Guard' -Text $msg }catch{}
             try{ Show-YumToast -Text ('Guard: {0} looks suspicious - see Security' -f $a.Name) -Kind Warn -Seconds 6 }catch{}
             try{ $st=$script:YumSecurityState; if($null -ne $st -and $null -ne $st['Ui']){ $st.Guard=@(ConvertTo-YumGuardRows); Update-YumSecurityList -State $st } }catch{}
         }
+        # 5.28.4 (#11): known malware the real-time file check already moved to quarantine.
+        foreach($q in @($script:Yum.GuardNotices.ToArray() | Where-Object { -not $_.Shown })){
+            $q.Shown=$true
+            $msg=('{0} is known malware ({1}). YUMRAM moved it to quarantine before it was opened - you can put it back from Security if you are sure it is safe.' -f $q.Name,$q.Threat)
+            try{ Show-YumTrayNotice -Title 'YUMRAM Guard' -Text $msg }catch{}
+            try{ Show-YumToast -Text ('Guard: {0} moved to quarantine' -f $q.Name) -Kind Warn -Seconds 6 }catch{}
+            try{ $st=$script:YumSecurityState; if($null -ne $st -and $null -ne $st['Ui']){ $st.Guard=@(ConvertTo-YumGuardRows); $st.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $st } }catch{}
+        }
+        while($script:Yum.GuardNotices.Count -gt 20){ $script:Yum.GuardNotices.RemoveAt(0) }
     }catch{}
 }
 
@@ -1173,8 +1188,10 @@ function Show-YumSecurity {
             Add-Type -AssemblyName System.Windows.Forms
             $dlg=New-Object System.Windows.Forms.FolderBrowserDialog; $dlg.Description='Pick a folder or drive for YUMRAM to scan'; $dlg.ShowNewFolderButton=$false
             if($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath){ Start-YumClamScanRun -State $s.Tag -Kind Folder -Folder $dlg.SelectedPath } }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
-        $ui.ClamWatch.IsChecked=($script:Yum.Config['ClamWatchDownloads'] -eq $true); $ui.ClamAuto.IsChecked=($script:Yum.Config['ClamAutoUpdate'] -ne $false)
-        $ui.ClamWatch.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamWatchDownloads']=[bool]$s.IsChecked; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($s.IsChecked){'New downloads will be checked by YUMRAM'}else{'New downloads are no longer checked'}) }catch{} }catch{} })
+        # 5.28.4 (#11): this switch is now the real-time file check (on by default; Core\Guard.ps1).
+        $ui.ClamWatch.IsChecked=($script:Yum.Config['GuardFiles'] -ne $false -and $script:Yum.Config['GuardEnabled'] -ne $false); $ui.ClamAuto.IsChecked=($script:Yum.Config['ClamAutoUpdate'] -ne $false)
+        $ui.ClamWatch.Add_Click({param($s,$e) try{ $on=[bool]$s.IsChecked; $script:Yum.Config['GuardFiles']=$on; if($on){ $script:Yum.Config['GuardEnabled']=$true }; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($on){'New files are checked as they arrive'}else{'New files are no longer checked as they arrive'}) }catch{}; try{ $s.Tag.Guard=@(ConvertTo-YumGuardRows); Update-YumSecurityList -State $s.Tag }catch{} }catch{} })
+        $ui.ClamWatch.Tag=$state
         $ui.ClamAuto.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamAutoUpdate']=[bool]$s.IsChecked; [void](Save-YumConfig) }catch{} })
         # 5.25.1: USB drives and a weekly quick scan (both opt-in).
         $ui.ClamMenu.IsChecked=(Test-YumScanMenu); $ui.ClamMenu.Tag=$state

@@ -137,9 +137,10 @@ function Add-YumGuardAlert {
 
 function Invoke-YumGuardTick {
     # Called by the controller worker every second; does its work every 3 s.
-    if($script:Yum.Config['GuardEnabled'] -eq $false){ return }
+    if($script:Yum.Config['GuardEnabled'] -eq $false){ try{ Stop-YumFileGuard }catch{}; return }
     if(((Get-Date)-[datetime]$script:Yum.LastGuardTick).TotalSeconds -lt 3){ return }
     $script:Yum.LastGuardTick=Get-Date
+    try{ Invoke-YumFileGuardTick }catch{ try{ Write-YumLogException -Context 'Real-time file check tick failed' -Exception $_.Exception }catch{} }   # 5.28.4 (#11)
     try{ if(Test-YumGameQuiet){ return } }catch{}
     $known=$script:Yum.GuardKnown; $first=($known.Count -eq 0)
     $now=@{}
@@ -160,7 +161,7 @@ function Invoke-YumGuardTick {
     # own test builds) - it drops off the list by itself; the log keeps the record.
     $a=$script:Yum.GuardAlerts
     foreach($x in @($a.ToArray())){
-        try{ if(-not $now.ContainsKey([int]$x.ProcessId) -and -not [IO.File]::Exists([string]$x.Path)){ $a.Remove($x); try{ Write-YumLog ('Guard: {0} ended and its file is gone - warning cleared.' -f $x.Path) }catch{} } }catch{}
+        try{ if(([int]$x.ProcessId -le 0 -or -not $now.ContainsKey([int]$x.ProcessId)) -and -not [IO.File]::Exists([string]$x.Path)){ $a.Remove($x); try{ Write-YumLog ('Guard: {0} ended and its file is gone - warning cleared.' -f $x.Path) }catch{} } }catch{}
     }
 }
 
@@ -180,4 +181,220 @@ function Add-YumGuardAllowed {
     if($list -notcontains $Sha256){ $script:Yum.Config['GuardAllowed']=@($list+$Sha256 | Select-Object -Last 200) }
     $script:Yum.GuardCache.Clear()
     try{ [void](Save-YumConfig) }catch{}
+}
+
+# ------------------------------------------------------------------ 5.28.4 (GitHub #11): real-time file check
+# New files are checked the moment they land, before anyone opens them - the on-access layer #11 asks for, in user mode.
+# Research (GitHub #11, workstream D): blocking a file before Windows opens it needs a kernel minifilter (driver signing
+# by Microsoft, a separate major project) or WESP (preview, Microsoft Virus Initiative members only); an AMSI provider
+# only sees scripts as they run. What user mode can do well: Windows' own change notifications (no polling) on the
+# places malware arrives - Downloads, the desktop, temporary folders, the Public folder and the Startup folders -
+# limited to programs, scripts, installers, disk images and archives, and checked with YUMRAM's full scanner (the same
+# rules and fingerprints as a scan). Files are checked once they stop changing (a download in progress is not read).
+#   - Exact known-malware fingerprint (SHA-256): moved to quarantine at once (restorable) - no false alarms possible
+#     short of a hash collision. Turn off with GuardAutoQuarantine=false.
+#   - A rule match: a Guard alert with a one-click Quarantine - rules can misfire on legitimate installers, so YUMRAM
+#     never moves those by itself.
+#   - The scanner loads on the first new file (about 6 s, ~30 MB) in its own low-priority thread and is freed after
+#     10 quiet minutes. Install storms are capped; while a game runs, files wait until it closes.
+#   - Microsoft Defender keeps scanning too; this reads files only after they are written, so the two don't collide.
+if(-not (Get-Command Add-YumCompiledType -ErrorAction SilentlyContinue)){ . (Join-Path $PSScriptRoot 'TypeCache.ps1') }
+$script:YumFileGuardExtensions=@('.exe','.dll','.scr','.com','.pif','.cpl','.sys','.msi','.msix','.appx','.appxbundle','.bat','.cmd','.ps1','.psm1','.vbs','.vbe','.js','.jse','.wsf','.wsh','.hta','.jar','.lnk','.url','.iso','.img','.vhd','.vhdx','.zip','.rar','.7z','.gz','.tar','.cab','.docm','.xlsm','.pptm','.one','.chm','.reg')
+$script:YumFileGuardIdleMinutes=10; $script:YumFileGuardMaxPer10Min=400
+
+function Initialize-YumFileWatchType {
+    if('YumFileWatch' -as [type]){ return }
+    Add-YumCompiledType -TypeName 'YumFileWatch' -Source @'
+using System; using System.IO; using System.Threading; using System.Collections.Generic;
+public sealed class YumFileWatch : IDisposable {
+    readonly List<FileSystemWatcher> _w = new List<FileSystemWatcher>();
+    readonly Dictionary<string, DateTime> _pending = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+    readonly object _lock = new object();
+    readonly HashSet<string> _ext;
+    readonly List<string> _folders = new List<string>();
+    public long Events, Dropped, Overflows;
+    public YumFileWatch(string[] folders, bool[] subdirs, string[] extensions) {
+        _ext = new HashSet<string>(extensions, StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < folders.Length; i++) {
+            string f = folders[i];
+            if (string.IsNullOrEmpty(f) || !Directory.Exists(f)) continue;
+            try {
+                var w = new FileSystemWatcher(f);
+                w.IncludeSubdirectories = subdirs[i];
+                w.NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size;
+                w.InternalBufferSize = 65536;
+                w.Created += OnEvent; w.Changed += OnEvent; w.Renamed += OnRenamed;
+                w.Error += delegate(object s, ErrorEventArgs e) { Interlocked.Increment(ref Overflows); };
+                w.EnableRaisingEvents = true;
+                _w.Add(w); _folders.Add(f);
+            } catch { }
+        }
+    }
+    public string[] Folders { get { return _folders.ToArray(); } }
+    public int Pending { get { lock (_lock) { return _pending.Count; } } }
+    void OnRenamed(object s, RenamedEventArgs e) { Add(e.FullPath); }
+    void OnEvent(object s, FileSystemEventArgs e) { Add(e.FullPath); }
+    public void Add(string p) {
+        Interlocked.Increment(ref Events);
+        string ext;
+        try { ext = Path.GetExtension(p); } catch { return; }
+        if (string.IsNullOrEmpty(ext) || !_ext.Contains(ext)) return;
+        lock (_lock) {
+            if (_pending.Count >= 5000 && !_pending.ContainsKey(p)) { Dropped++; return; }
+            _pending[p] = DateTime.UtcNow;   // every change restarts the quiet time
+        }
+    }
+    // Paths that have not changed for quietMs (a download or copy still being written is left for later).
+    public string[] TakeSettled(int quietMs) {
+        DateTime now = DateTime.UtcNow; var r = new List<string>();
+        lock (_lock) {
+            foreach (var kv in _pending) if ((now - kv.Value).TotalMilliseconds >= quietMs) r.Add(kv.Key);
+            foreach (string k in r) _pending.Remove(k);
+        }
+        return r.ToArray();
+    }
+    public void Dispose() { foreach (var w in _w) { try { w.EnableRaisingEvents = false; w.Dispose(); } catch { } } _w.Clear(); }
+}
+'@
+}
+
+function Get-YumFileGuardFolders {
+    # The places malware arrives: @(@{Path;Sub}). Downloads from the user's own shell folder setting (it can be moved).
+    $dl=''; try{ $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'); if($k){ $dl=[Environment]::ExpandEnvironmentVariables([string]$k.GetValue('{374DE290-123F-4565-9164-39C4925E467B}','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)); $k.Close() } }catch{}
+    if(-not $dl){ $dl=Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads' }
+    $pub=''; try{ $pub=[Environment]::GetEnvironmentVariable('PUBLIC') }catch{}
+    $list=@(
+        @{Path=$dl;Sub=$true},
+        @{Path=[Environment]::GetFolderPath('Desktop');Sub=$false},   # top level only: folders on the desktop are often the user's own projects
+        @{Path=[IO.Path]::GetTempPath().TrimEnd('\');Sub=$true},
+        @{Path=[Environment]::GetFolderPath('Startup');Sub=$false},
+        @{Path=[Environment]::GetFolderPath('CommonStartup');Sub=$false}
+    )
+    if($pub){ $list+=@{Path=$pub;Sub=$true} }
+    $seen=@{}; $out=@()
+    foreach($f in $list){ $p=[string]$f.Path; if(-not $p -or $seen.ContainsKey($p.ToLowerInvariant())){ continue }; $seen[$p.ToLowerInvariant()]=$true; $out+=[pscustomobject]$f }
+    return @($out)
+}
+
+function Test-YumFileGuardCandidate {
+    # Should this changed file be scanned? '' = yes; otherwise why not (tests use it).
+    param([string]$Path,[string[]]$Exclude=@())
+    if([string]::IsNullOrWhiteSpace($Path)){ return 'no path' }
+    foreach($x in $Exclude){ if($x -and $Path.StartsWith($x.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){ return 'YUMRAM''s own folder' } }
+    $ext=''; try{ $ext=[IO.Path]::GetExtension($Path) }catch{ return 'bad name' }
+    if($script:YumFileGuardExtensions -notcontains $ext.ToLowerInvariant()){ return 'not a kind malware uses' }
+    $fi=$null; try{ $fi=New-Object IO.FileInfo $Path }catch{ return 'bad name' }
+    if(-not $fi.Exists){ return 'gone' }
+    if($fi.Length -le 0){ return 'empty' }
+    if($fi.Length -gt 200MB){ return 'over 200 MB' }
+    if(($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ return 'a link' }
+    if(($fi.Attributes -band [IO.FileAttributes]::Offline) -ne 0 -or ([int]$fi.Attributes -band 0x400000) -ne 0){ return 'online-only' }
+    return ''
+}
+
+function Get-YumFileGuardExclusions {
+    $x=@()
+    try{ $x+=[string]$script:Yum.ConfigDirectory }catch{}
+    try{ $x+=[string]$script:Yum.Root }catch{}
+    try{ $x+=(Get-YumClamAvPaths).Quarantine }catch{}
+    return @($x | Where-Object { $_ })
+}
+
+function Start-YumFileGuardScan {
+    # Scans the files in the file guard's own runspace (kept between batches so the scanner loads once).
+    param([string[]]$Paths)
+    $fg=$script:Yum['FileGuard']
+    if($null -eq $fg.Runspace){
+        $rs=[runspacefactory]::CreateRunspace(); $rs.ApartmentState='MTA'; $rs.ThreadOptions='ReuseThread'; $rs.Open(); $fg.Runspace=$rs
+    }
+    $ps=[powershell]::Create(); $ps.Runspace=$fg.Runspace
+    [void]$ps.AddScript({
+        param([string]$Root,$Y,[string[]]$Paths,[bool]$AutoQuarantine)
+        try{ [void][YumRamBackground]::Enter() }catch{}
+        if(-not (Get-Command Test-YumScanFile -ErrorAction SilentlyContinue)){ foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\ClamAv.ps1','Core\YumScan.ps1'){ . (Join-Path $Root $m) } }
+        $script:Yum=$Y
+        $out=New-Object System.Collections.ArrayList
+        foreach($p in $Paths){
+            $hits=@(); try{ $hits=@(Test-YumScanFile -Path $p) }catch{ [void]$out.Add([pscustomobject]@{Path=$p;Error=$_.Exception.Message}); continue }
+            if(-not $hits.Count){ [void]$out.Add([pscustomobject]@{Path=$p;Clean=$true}); continue }
+            $sha=''; try{ $sha=(Get-FileHash -LiteralPath $p -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() }catch{}
+            $hash=@($hits | Where-Object { [string]$_.Layer -eq 'hash' } | Select-Object -First 1)
+            $top=$(if($hash.Count){ $hash[0] }else{ $hits[0] })
+            $q=$null
+            if($AutoQuarantine -and $hash.Count -and $sha){ $q=Move-YumToQuarantine -Path $p -Threat ('YUMRAM real-time check: '+[string]$top.Threat) -Sha256 $sha }
+            [void]$out.Add([pscustomobject]@{Path=$p;Threat=[string]$top.Threat;Layer=[string]$top.Layer;Sha256=$sha;Quarantined=[bool]($q -and $q.Success);Message=$(if($q){[string]$q.Message}else{''})})
+        }
+        return $out
+    }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string[]]$Paths).AddArgument([bool]($script:Yum.Config['GuardAutoQuarantine'] -ne $false))
+    $fg.Job=@{Ps=$ps;Handle=$ps.BeginInvoke();Paths=$Paths;Started=[datetime]::UtcNow}
+}
+
+function Complete-YumFileGuardScan {
+    # Turns finished results into Guard alerts (a rule match) or quarantine notices (known malware, already moved).
+    param($Results)
+    $fg=$script:Yum['FileGuard']
+    foreach($r in @($Results)){
+        if($null -eq $r){ continue }
+        if($r.PSObject.Properties['Clean']){ $fg.Checked=[int]$fg.Checked+1; continue }
+        if($r.PSObject.Properties['Error']){
+            # Still being written or locked: try again a few times (a big download finishing, an installer at work).
+            $n=0; if($fg.Retry.ContainsKey($r.Path)){ $n=[int]$fg.Retry[$r.Path] }
+            if($n -lt 5){ $fg.Retry[$r.Path]=$n+1; try{ $fg.Watch.Add([string]$r.Path) }catch{} } else { [void]$fg.Retry.Remove($r.Path) }
+            continue
+        }
+        $fg.Checked=[int]$fg.Checked+1; [void]$fg.Retry.Remove($r.Path)
+        $name=[IO.Path]::GetFileName([string]$r.Path)
+        if($r.Quarantined){
+            [void]$script:Yum.GuardNotices.Add([pscustomobject]@{Time=Get-Date;Path=[string]$r.Path;Name=$name;Threat=[string]$r.Threat;Shown=$false})
+            try{ Write-YumLog ('Real-time check: {0} is known malware ({1}) - moved to quarantine.' -f $r.Path,$r.Threat) }catch{}
+            continue
+        }
+        $allowed=@(); try{ $allowed=@($script:Yum.Config['GuardAllowed'] | Where-Object { $_ }) }catch{}
+        if($r.Layer -ne 'hash' -and $r.Sha256 -and $allowed -contains [string]$r.Sha256){ continue }   # "It's mine" earlier (a fingerprint match is never waved through)
+        $src=''; try{ $src=Get-YumGuardDownloadSource -Path ([string]$r.Path) }catch{}
+        $why=$(if($r.Layer -eq 'hash'){ 'it is known malware ({0})' -f $r.Threat }else{ 'YUMRAM''s scanner found {0} in it' -f $r.Threat })
+        [void](Add-YumGuardAlert -Path ([string]$r.Path) -Name $name -ProcessId 0 -Verdict ([pscustomobject]@{Severity=$(if($r.Layer -eq 'heuristic'){'Medium'}else{'High'});Why=$why;Sha256=[string]$r.Sha256;Source=$src}))
+    }
+}
+
+function Stop-YumFileGuard {
+    $fg=$script:Yum['FileGuard']; if($null -eq $fg){ return }
+    try{ if($fg.Watch){ $fg.Watch.Dispose() } }catch{}; $fg.Watch=$null
+    try{ if($fg.Job){ $fg.Job.Ps.Stop(); $fg.Job.Ps.Dispose() } }catch{}; $fg.Job=$null
+    try{ if($fg.Runspace){ $fg.Runspace.Dispose() } }catch{}; $fg.Runspace=$null
+}
+
+function Invoke-YumFileGuardTick {
+    # Called from the Guard tick (controller worker, every 3 s).
+    if($script:Yum.Config['GuardEnabled'] -eq $false -or $script:Yum.Config['GuardFiles'] -eq $false){ Stop-YumFileGuard; return }
+    if($null -eq $script:Yum['FileGuard']){ $script:Yum['FileGuard']=@{Watch=$null;Runspace=$null;Job=$null;Checked=0;Retry=@{};LastWork=[datetime]::UtcNow;Window=[datetime]::UtcNow;InWindow=0;CapLogged=$false;Exclude=@()} }
+    $fg=$script:Yum['FileGuard']
+    if($null -eq $fg.Watch){
+        Initialize-YumFileWatchType
+        $folders=@(Get-YumFileGuardFolders)
+        $fg.Watch=New-Object YumFileWatch(([string[]]@($folders | ForEach-Object { [string]$_.Path })),([bool[]]@($folders | ForEach-Object { [bool]$_.Sub })),([string[]]$script:YumFileGuardExtensions))
+        $fg.Exclude=@(Get-YumFileGuardExclusions)
+        try{ Write-YumLog ('Real-time file check on: {0}.' -f ($fg.Watch.Folders -join '; ')) }catch{}
+    }
+    # A finished batch.
+    if($fg.Job -and $fg.Job.Handle.IsCompleted){
+        $res=$null; try{ $res=$fg.Job.Ps.EndInvoke($fg.Job.Handle) }catch{ try{ Write-YumLogException -Context 'Real-time file check failed' -Exception $_.Exception }catch{} }
+        try{ $fg.Job.Ps.Dispose() }catch{}; $fg.Job=$null; $fg.LastWork=[datetime]::UtcNow
+        Complete-YumFileGuardScan -Results @($res)
+    }
+    if($fg.Job){
+        if(([datetime]::UtcNow-[datetime]$fg.Job.Started).TotalMinutes -gt 5){ try{ Write-YumLog 'Real-time file check: a batch took over 5 minutes - stopped.' }catch{}; Stop-YumFileGuard }   # watchdog
+        return
+    }
+    try{ if(Test-YumGameQuiet){ return } }catch{}   # files wait (in the watch list) until the game closes
+    $todo=@()
+    foreach($p in @($fg.Watch.TakeSettled(2000))){ if(-not (Test-YumFileGuardCandidate -Path $p -Exclude $fg.Exclude)){ $todo+=$p } }
+    if(([datetime]::UtcNow-[datetime]$fg.Window).TotalMinutes -ge 10){ $fg.Window=[datetime]::UtcNow; $fg.InWindow=0; $fg.CapLogged=$false }
+    if($todo.Count){
+        $room=[Math]::Max(0,$script:YumFileGuardMaxPer10Min-[int]$fg.InWindow)
+        if($todo.Count -gt $room){ if(-not $fg.CapLogged){ $fg.CapLogged=$true; try{ Write-YumLog ('Real-time file check: over {0} new files in 10 minutes (an install or unpacking) - the rest are left to the next scan.' -f $script:YumFileGuardMaxPer10Min) }catch{} }; $todo=@($todo | Select-Object -First $room) }
+        if($todo.Count){ $fg.InWindow=[int]$fg.InWindow+$todo.Count; Start-YumFileGuardScan -Paths ([string[]]$todo); return }
+    }
+    # Idle: free the scanner after a quiet while.
+    if($fg.Runspace -and ([datetime]::UtcNow-[datetime]$fg.LastWork).TotalMinutes -ge $script:YumFileGuardIdleMinutes){ try{ $fg.Runspace.Dispose() }catch{}; $fg.Runspace=$null }
 }
