@@ -8,7 +8,32 @@
 - **Clean files are remembered**: a file found clean is not read again until it changes (path, size, change and creation
   time), the threat database is updated or YUMRAM is updated - the second full scan mostly reads what is new. Files only
   partly checked (time or archive limits) are never remembered. 8 bytes per file in scan-clean.bin.
-- **Start later can no longer strand or elevate an app** (GitHub #25):
+- **Each file is checked about 2.6x faster** (GitHub #11; found by the new speed check, `Tools\Measure-ScanSpeed.ps1`):
+  - regex rules made of alternatives (`(a|b)\.zip`) used to run over every whole file - 60% of the time, and 1 file in
+    6 ran out of the regex time budget and was only partly checked; now each alternative is an anchor (150 -> 8 regexes
+    run everywhere) and 1 file in 4,000 runs out of time;
+  - only rules whose strings were found are evaluated (was: all ~6,000 for every file); section hashes are worked out
+    once per file; 2-3 byte pieces are looked up by two bytes, not one;
+  - YARA's `{,n}` ("0 to n times") was read by .NET as the text "{,n}" - those rules could never match; fixed.
+  - 1,000 Windows and Program Files files with every rule on: 177 s -> 68 s, identical findings; 4,000 files from
+    System32 and Program Files: 358 s on one worker before, 206 s now, 43 s with 8 workers (8x), 16 s on a repeat scan.
+    Method and numbers: `Docs\SCAN-BENCHMARK.md`.
+- **The scanned-file count could come out too low** with several workers (35 of 41 under load); fixed.
+- **Less memory while scanning**: a regex checked near its anchor turned the whole file into text three times (150 MB
+  more for a 30 MB program, several at once with 8 workers); now only the few KB around the anchor are. And .NET kept
+  the freed blocks of big files after a scan (YUMRAM stayed 1.25 GB bigger); they are handed back when a scan ends
+  (0.6 GB). While a scan reads big files with 8 workers it can still use about 1.2 GB.
+- **Fewer files only partly checked, and none silently**: a regex that hit its 250 ms limit gave up quietly and the
+  file was counted - and remembered - as clean; it is now "partly checked". The cause was mostly size, not runaway
+  regexes: over a whole big file a plain regex needs longer, so text over 1 million characters gets 4 s. Regexes near
+  their anchor use windows up to the 1,000-spot cap (was: over 64 spots meant the whole file). The per-file budget
+  counts the scan thread's own processor time, so a busy PC (8 workers) is not cut short sooner.
+- **Switched-off rules cost nothing**: their anchor-less regexes still ran on every file (PoetRat_Python alone: 53 s on
+  4,000 files) - now skipped, unless another rule names the switched-off one.
+- **Three false alarms switched off** (found by the speed check on this PC): "Warp"/"WarpStrings" flagged Java's Welsh
+  locale data (the word "wyle"), "Cerberus" flagged DTS's signed audio driver (the word "cerberus"). New
+  `Core\Rules\yumram-false-alarms.txt`: read at every start and merged by the daily database build, which now also
+  checks Java archives (.jar) on its clean machine.- **Start later can no longer strand or elevate an app** (GitHub #25):
   - the record (with Windows' exact previous StartupApproved bytes, and the program's signer or SHA-256) is saved,
     read back and swapped in atomically *before* the Windows entry is switched off; if Windows refuses, it is taken back;
   - "Start normally" restores those exact bytes; a damaged list falls back to the copy from the last good save;

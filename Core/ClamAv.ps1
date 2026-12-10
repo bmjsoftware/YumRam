@@ -128,13 +128,15 @@ function Install-YumThreatDbZip {
         foreach($keep in @(Get-ChildItem -LiteralPath $live -File -Force | Where-Object { $_.Name -notmatch '^yumram' })){ [IO.File]::Copy($keep.FullName,(Join-Path $fresh $keep.Name)) }   # e.g. extensions.txt
         foreach($f in $files){ $c=Join-Path $fresh $f.Name; if((Get-FileHash -LiteralPath $c -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash){ throw ('{0} was not copied correctly - not installed.' -f $f.Name) } }
         if([IO.Directory]::Exists($prev)){ [IO.Directory]::Delete($prev,$true) }
-        [IO.Directory]::Move($live,$prev)
+        # Another program (an antivirus reading the new files, Explorer) can hold a file open for a moment: try a few times.
+        $moveDir={ param($a,$b) for($i=1;;$i++){ try{ [IO.Directory]::Move($a,$b); return }catch [IO.IOException]{ if($i -ge 5){ throw }; Start-Sleep -Milliseconds 400 } catch [UnauthorizedAccessException]{ if($i -ge 5){ throw }; Start-Sleep -Milliseconds 400 } } }
+        & $moveDir $live $prev
         try{
             $failAt=$null; try{ $failAt=$script:Yum['TestThreatDbFailAt'] }catch{}
             if($failAt -eq 'swap'){ throw 'Test: stopped during the swap.' }
-            [IO.Directory]::Move($fresh,$live)
+            & $moveDir $fresh $live
         }catch{
-            if(-not [IO.Directory]::Exists($live)){ [IO.Directory]::Move($prev,$live) }
+            if(-not [IO.Directory]::Exists($live)){ & $moveDir $prev $live }
             throw ('The new threat database could not be put in place ({0}); the previous one is still in use.' -f $_.Exception.Message)
         }
         return $m

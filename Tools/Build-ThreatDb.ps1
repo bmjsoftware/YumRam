@@ -75,7 +75,7 @@ Note ('Compile check (YUMRAM engine): {0} rule files, {1:N0} rules read, {2:N0} 
 if(-not $ok.Count){ throw 'No rule file loads in the YUMRAM engine - nothing to publish.' }
 
 # --- 3. Clean corpus: a rule that flags a clean Windows program is switched off (yumram_disabled.txt) ----------------------
-$clean=@(foreach($d in $CleanDir){ if(Test-Path -LiteralPath $d){ Get-ChildItem -LiteralPath $d -File -Include *.exe,*.dll,*.sys -Recurse -ErrorAction SilentlyContinue | Select-Object -First ([int]($CleanMaxFiles/[math]::Max(1,$CleanDir.Count))) | ForEach-Object FullName } })
+$clean=@(foreach($d in $CleanDir){ if(Test-Path -LiteralPath $d){ Get-ChildItem -LiteralPath $d -File -Include *.exe,*.dll,*.sys,*.jar -Recurse -ErrorAction SilentlyContinue | Select-Object -First ([int]($CleanMaxFiles/[math]::Max(1,$CleanDir.Count))) | ForEach-Object FullName } })
 $all=New-Object YumScan.Engine; foreach($n in $ok){ try{ $all.LoadRulesFile((Join-Path $rules $n)) }catch{} }
 $fp=@{}
 $all.UseHeuristics=$false; $all.RegexBudgetMs=2000   # rules only; a generous regex budget so a false alarm is not missed

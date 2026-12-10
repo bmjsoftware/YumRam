@@ -1,0 +1,15 @@
+# YUMRAM: threat-database rules switched off because they flag clean files on real PCs.
+# The daily database build switches off rules that flag the clean Windows programs on its own build machine
+# (yumram_disabled.txt); this list adds the ones found elsewhere. YUMRAM reads it at every start, and the daily build
+# copies it into yumram_disabled.txt. One rule name per line; lines starting with # are notes.
+# Add a rule only with the clean file it flagged and why the match is wrong.
+
+# 2026-12-10 (GitHub #11, scan speed check): "wyle" is a Welsh word - flagged Java's own locale data
+# (Program Files\Java\...\lib\ext\cldrdata.jar > LocaleNames_cy.class). Warp fires whenever WarpStrings does.
+# WarpCode (the malware's code bytes) stays on.
+WarpStrings
+Warp
+
+# 2026-12-10 (GitHub #11, scan speed check): any file containing the word "cerberus" (any case) - flagged
+# System32\sltech64.dll, DTS's audio driver (validly signed by DTS, Inc.).
+Cerberus

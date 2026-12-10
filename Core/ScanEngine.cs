@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2026 BMJ Software
+// Copyright (C) 2026 BMJ Software
 // YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 //
 // 5.27.6: YUMRAM's own scan engine (user: "we want to create our own antivirus ... once ours surpasses theirs").
@@ -256,7 +256,7 @@ namespace YumScan
     {
         public string Id; public int Kind; // 0 literal (text/hex), 1 regex
         public List<Variant> Variants = new List<Variant>();
-        public Regex Rx; public bool RxWide; public bool RxAscii = true; public byte[] RxAnchor; public bool RxAnchorNoCase;
+        public Regex Rx; public Regex RxBig; public bool RxWide; public bool RxAscii = true; public List<byte[]> RxAnchors; public bool RxAnchorNoCase;
         public bool FullWord;
         public bool RxLongReach;   // a {n,m} bound over 1024: may reach past the window around its literal piece
     }
@@ -265,6 +265,7 @@ namespace YumScan
     {
         public string Name; public string Description = ""; public bool Private; public bool Global;
         public List<StrDef> Strings = new List<StrDef>(); public Node Cond; public int Index; public bool NeedsString;
+        public bool Referenced;   // another rule names this one in its condition
     }
 
     internal class Anchor
@@ -292,6 +293,9 @@ namespace YumScan
         public Dictionary<StrDef, List<int>> Hits; public Engine E; public Dictionary<Rule, bool> RuleDone = new Dictionary<Rule, bool>();
         public Dictionary<string, object> Vars = new Dictionary<string, object>(StringComparer.Ordinal);
         public StrDef CurStr;   // "$" inside "for ... of ... : ( ... )"
+        // 5.28.4 (GitHub #11): hash.md5(offset, size) and friends, worked out once per file. Rules that compare every PE
+        // section's hash with a list asked for the same hash up to 9 times each - 200 ms for some programs.
+        public Dictionary<string, string> HashMemo = new Dictionary<string, string>(StringComparer.Ordinal);
         PeInfo pe; bool peDone;
         public PeInfo Pe { get { if (!peDone) { pe = PeInfo.Parse(Buf, Len); peDone = true; } return pe; } }
         public PeInfo PeOrUndef { get { PeInfo p = Pe; if (p == null) throw new Undef(); return p; } }
@@ -363,7 +367,7 @@ namespace YumScan
     internal class MatchesN : Node
     {
         public Node A; public Regex Rx;
-        public override long Eval(Ctx c) { try { return Rx.IsMatch(A.EvalStr(c)) ? 1 : 0; } catch (RegexMatchTimeoutException) { return 0; } }
+        public override long Eval(Ctx c) { try { return Rx.IsMatch(A.EvalStr(c)) ? 1 : 0; } catch (RegexMatchTimeoutException) { Engine.tCut = true; return 0; } }
     }
     internal class Un : Node
     {
@@ -753,9 +757,19 @@ namespace YumScan
         }
         public override string EvalStr(Ctx c)
         {
-            byte[] d = Data(c); HashAlgorithm h;
-            if (F == "md5") h = new MD5CryptoServiceProvider(); else if (F == "sha1") h = new SHA1CryptoServiceProvider(); else if (F == "sha256") h = new SHA256CryptoServiceProvider(); else return Eval(c).ToString();
-            using (h) { var sb = new StringBuilder(); foreach (byte x in h.ComputeHash(d)) sb.Append(x.ToString("x2")); return sb.ToString(); }
+            if (F != "md5" && F != "sha1" && F != "sha256") return Eval(c).ToString();
+            byte[] d; int off = 0, n; string key = null;
+            if (Args[0].IsStr) { d = Data(c); n = d.Length; }
+            else
+            {
+                long o = Args[0].Eval(c), z = Args[1].Eval(c); if (o < 0 || z < 0 || o > c.Len) throw new Undef();
+                d = c.Buf; off = (int)o; n = (int)Math.Min(z, c.Len - o);
+                key = F + ":" + off + ":" + n; string got; if (c.HashMemo.TryGetValue(key, out got)) return got;
+            }
+            HashAlgorithm h = F == "md5" ? (HashAlgorithm)new MD5CryptoServiceProvider() : F == "sha1" ? (HashAlgorithm)new SHA1CryptoServiceProvider() : new SHA256CryptoServiceProvider();
+            string r; using (h) { var sb = new StringBuilder(); foreach (byte x in h.ComputeHash(d, off, n)) sb.Append(x.ToString("x2")); r = sb.ToString(); }
+            if (key != null) c.HashMemo[key] = r;
+            return r;
         }
         public override long Eval(Ctx c)
         {
@@ -950,9 +964,16 @@ namespace YumScan
                 sd.Kind = 1; string flags = Encoding.ASCII.GetString(v.Raw);
                 var opt = RegexOptions.CultureInvariant; if (flags.Contains("i") || nocase) opt |= RegexOptions.IgnoreCase; if (flags.Contains("s")) opt |= RegexOptions.Singleline;
                 string pat = v.S.Replace("\\/", "/");
+                // YARA reads x{,5} as "0 to 5 times"; .NET would look for the text "{,5}".
+                pat = Regex.Replace(pat, @"(?<!\\)\{,(\d+)\}", "{0,$1}");
                 try { sd.Rx = new Regex(pat, opt, TimeSpan.FromMilliseconds(250)); } catch (Exception) { throw new Unsupported("regex .NET cannot read"); }
+                // 5.28.4 (GitHub #11): over a whole big file even a plain regex needs more than 250 ms - 50 of 4,000 files were
+                // only partly checked for that alone. Text over 1 million characters gets 4 s; a regex that runs away still stops.
+                sd.RxBig = new Regex(pat, opt, TimeSpan.FromSeconds(4));
                 sd.RxWide = wide; sd.RxAscii = ascii; sd.RxLongReach = Engine.LongReach(pat); sd.RxAnchorNoCase = (opt & RegexOptions.IgnoreCase) != 0;
-                string lit = LongestLiteral(pat); if (lit.Length >= 4) sd.RxAnchor = Encoding.ASCII.GetBytes(sd.RxAnchorNoCase ? lit.ToLowerInvariant() : lit);
+                List<string> lits = RequiredLiterals(pat);
+                if (lits == null) { string lit = LongestLiteral(pat); if (lit.Length >= 4) lits = new List<string> { lit }; }
+                if (lits != null) { sd.RxAnchors = new List<byte[]>(); var seen = new HashSet<string>(StringComparer.Ordinal); var keys = new List<string>(); foreach (string l in lits) keys.Add(sd.RxAnchorNoCase ? l.ToLowerInvariant() : l); foreach (string l in keys) { string k = RareWindow(l, keys); if (seen.Add(k)) sd.RxAnchors.Add(Encoding.ASCII.GetBytes(k)); } }
             }
             else throw new Unsupported("bad string value");
             return sd;
@@ -985,6 +1006,156 @@ namespace YumScan
             }
             if (cur.Length > best.Length) best = cur;
             return best;
+        }
+
+        // 5.28.4 (GitHub #11): literals one of which every match of a regex must contain, each at least 4 characters.
+        // A regex built from alternatives - (edge|chrome|opera)\.zip, (babuk|babyk)\s(ransomware|locker) - has no single
+        // literal, so it used to run over every whole file: on Windows' own files that was 60% of the scan time, and one
+        // file in six ran out of the regex time budget (and was only partly checked). Now each alternative is an anchor
+        // and the regex only runs near one. Plain-text groups join the text around them: (ldap|dns):// gives "ldap://"
+        // and "dns://". null = not sure (inline options, a branch that needs no literal): the regex then runs over the
+        // whole file, as before.
+        // The 4 characters of a literal least likely to turn up in ordinary files: the anchor table looks up 4 bytes, so
+        // for (edge|chrome)\.zip the anchor is ".zip" (rare), not "edge" and "chro" (in many Windows programs).
+        internal static string RareWindow(string s) { return RareWindow(s, null); }
+        // Equally rare windows: the one most of the other alternatives share wins, so (edge|chrome|opera)\.zip gets the
+        // single anchor ".zip" (was "dge.", "me.z", ... - "dge." is in every "bridge." and "edge.").
+        internal static string RareWindow(string s, List<string> all)
+        {
+            if (s.Length <= 4) return s;
+            int best = 0, bestCost = int.MaxValue, bestShared = -1;
+            for (int i = 0; i + 4 <= s.Length; i++)
+            {
+                int cost = 0;
+                for (int j = i; j < i + 4; j++)
+                {
+                    char ch = s[j];
+                    if (ch == '\0') cost += 4; else if (ch == ' ' || ch == '\xFF') cost += 2;
+                    else if ("etaoinsr".IndexOf(char.ToLowerInvariant(ch)) >= 0) cost += char.IsUpper(ch) ? 2 : 3;
+                    else if (ch >= 'a' && ch <= 'z') cost += 2; else if (char.IsLetterOrDigit(ch)) cost += 1;
+                }
+                int shared = 0; string w = s.Substring(i, 4);
+                if (all != null) foreach (string o in all) if (o.IndexOf(w, StringComparison.Ordinal) >= 0) shared++;
+                if (cost < bestCost || (cost == bestCost && shared > bestShared)) { bestCost = cost; best = i; bestShared = shared; }
+            }
+            return s.Substring(best, 4);
+        }
+        internal static List<string> RequiredLiterals(string pat)
+        {
+            if (Regex.IsMatch(pat, @"\(\?(?!:)")) return null;
+            try
+            {
+                var rp = new RxReq(pat); List<string> whole; List<string> r = rp.Alt(0, out whole);
+                if (rp.I != pat.Length || r == null || r.Count == 0 || r.Count > 64) return null;
+                return r;
+            }
+            catch (FormatException) { return null; }
+        }
+
+        internal class RxReq
+        {
+            readonly string p; public int I;
+            public RxReq(string pat) { p = pat; }
+
+            // The required set of the alternatives; whole = every text they can be when all are plain text (else null).
+            public List<string> Alt(int depth, out List<string> whole)
+            {
+                if (depth > 30) throw new FormatException();
+                var all = new List<string>(); bool unknown = false; whole = new List<string>();
+                while (true)
+                {
+                    List<string> w; List<string> b = Seq(depth, out w);
+                    if (b == null) unknown = true; else foreach (string x in b) if (!all.Contains(x)) all.Add(x);
+                    if (w == null) whole = null; else if (whole != null) foreach (string x in w) if (!whole.Contains(x)) whole.Add(x);
+                    if (I < p.Length && p[I] == '|') { I++; continue; }
+                    break;
+                }
+                if (whole != null && whole.Count > 64) whole = null;
+                return unknown ? null : all;
+            }
+
+            static int Shortest(List<string> s) { int m = int.MaxValue; foreach (string x in s) m = Math.Min(m, x.Length); return m; }
+            static List<string> Better(List<string> best, List<string> c)
+            {
+                if (c == null || c.Count == 0 || c.Count > 64 || Shortest(c) < 4) return best;
+                if (best == null) return c;
+                int a = Shortest(best), b = Shortest(c);
+                if (b > a || (b == a && c.Count < best.Count)) return c;
+                return best;
+            }
+            static List<string> Fresh() { return new List<string> { "" }; }
+
+            // Reads a quantifier after an atom, if there is one; true when it allows zero repeats.
+            bool Quant(out bool any)
+            {
+                any = false; if (I >= p.Length) return false;
+                char c = p[I]; bool zero = false;
+                if (c == '*' || c == '?') { zero = true; any = true; I++; }
+                else if (c == '+') { any = true; I++; }
+                else if (c == '{')
+                {
+                    Match m = Regex.Match(p.Substring(I), @"^\{(\d*)(,\d*)?\}");
+                    if (!m.Success || (m.Groups[1].Value.Length == 0 && !m.Groups[2].Success)) return false;
+                    any = true; I += m.Length; int n; zero = m.Groups[1].Value.Length == 0 || (int.TryParse(m.Groups[1].Value, out n) && n == 0);
+                }
+                if (any && I < p.Length && (p[I] == '?' || p[I] == '+')) I++;   // lazy / possessive
+                return zero;
+            }
+
+            public List<string> Seq(int depth, out List<string> whole)
+            {
+                List<string> best = null; List<string> cur = Fresh(); bool pure = true;
+                while (I < p.Length && p[I] != '|' && p[I] != ')')
+                {
+                    char ch = p[I]; bool any;
+                    if (ch == '(')
+                    {
+                        I++; if (I + 1 < p.Length && p[I] == '?' && p[I + 1] == ':') I += 2;
+                        List<string> gw; List<string> g = Alt(depth + 1, out gw);
+                        if (I >= p.Length || p[I] != ')') throw new FormatException();
+                        I++; bool zero = Quant(out any);
+                        if (!any && gw != null && cur.Count * gw.Count <= 64)
+                        {
+                            var x = new List<string>(); foreach (string a in cur) foreach (string b in gw) if (!x.Contains(a + b)) x.Add(a + b);
+                            cur = x; continue;
+                        }
+                        pure = false; best = Better(best, cur); cur = Fresh();
+                        if (!zero) best = Better(best, g);
+                        continue;
+                    }
+                    if (ch == '[')
+                    {
+                        I++; if (I < p.Length && p[I] == '^') I++; if (I < p.Length && p[I] == ']') I++;
+                        while (I < p.Length && p[I] != ']') { if (p[I] == '\\') I++; else if (p[I] == '-' && I + 1 < p.Length && p[I + 1] == '[') throw new FormatException(); I++; }
+                        if (I >= p.Length) throw new FormatException();
+                        I++; pure = false; best = Better(best, cur); cur = Fresh(); Quant(out any); continue;
+                    }
+                    if (ch == '*' || ch == '+' || ch == '?') throw new FormatException();
+                    string lit = null;
+                    if (ch == '.' || ch == '^' || ch == '$') I++;
+                    else if (ch == '\\')
+                    {
+                        if (I + 1 >= p.Length) throw new FormatException();
+                        char e = p[I + 1];
+                        if (e == 'x' && I + 3 < p.Length && Uri.IsHexDigit(p[I + 2]) && Uri.IsHexDigit(p[I + 3]))
+                        { int v = Convert.ToInt32(p.Substring(I + 2, 2), 16); if (v < 128) lit = ((char)v).ToString(); I += 4; }
+                        else if (e == 't') { lit = "\t"; I += 2; }
+                        else if (e == 'n') { lit = "\n"; I += 2; }
+                        else if (e == 'r') { lit = "\r"; I += 2; }
+                        else if (e == 'u' && I + 5 < p.Length && Regex.IsMatch(p.Substring(I + 2, 4), "^[0-9A-Fa-f]{4}$")) { int v = Convert.ToInt32(p.Substring(I + 2, 4), 16); if (v < 128) lit = ((char)v).ToString(); I += 6; }
+                        else if (!char.IsLetterOrDigit(e) && e < 128) { lit = e.ToString(); I += 2; }
+                        else if ("dDwWsSbBAZzGfvea".IndexOf(e) >= 0) I += 2;   // a class or a position: not one known character
+                        else throw new FormatException();   // \1 \012 \p{..} \k<..> \cX ...: not sure, so no anchor
+                    }
+                    else { if (ch < 128) lit = ch.ToString(); I++; }
+                    bool z = Quant(out any);
+                    if (lit == null || z) { pure = false; best = Better(best, cur); cur = Fresh(); continue; }
+                    for (int k = 0; k < cur.Count; k++) cur[k] += lit;
+                    if (any) { pure = false; best = Better(best, cur); cur = Fresh(); }   // a+ : "a" is needed, what follows may not touch it
+                }
+                whole = pure ? cur : null;
+                return Better(best, cur);
+            }
         }
 
         // Hex string -> one or more variants (alternatives expanded, at most 64), each a list of segments with gaps.
@@ -1315,7 +1486,7 @@ namespace YumScan
                 var ri = new ReadInt(); ri.Signed = m.Groups[1].Value == ""; ri.Size = int.Parse(m.Groups[2].Value) / 8; ri.Big = m.Groups[3].Value == "be";
                 Expect("("); ri.Off = Or(); Expect(")"); return ri;
             }
-            Rule rr; if (curRules.TryGetValue(s, out rr)) { var n = new RuleRef(); n.R = rr; return n; }
+            Rule rr; if (curRules.TryGetValue(s, out rr)) { var n = new RuleRef(); n.R = rr; rr.Referenced = true; return n; }
             throw new Unsupported("unknown identifier '" + s + "'");
         }
 
@@ -1559,9 +1730,12 @@ namespace YumScan
             {
                 if (s.Kind == 1)
                 {
-                    if (s.RxAnchor == null) { regexAlways.Add(s); continue; }
-                    if (s.RxAscii) AddAnchor(s, null, 0, 0, s.RxAnchor, s.RxAnchorNoCase);
-                    if (s.RxWide) AddAnchor(s, null, 0, 0, new byte[] { s.RxAnchor[0], 0, s.RxAnchor[1], 0 }, s.RxAnchorNoCase);
+                    if (s.RxAnchors == null) { regexAlways.Add(s); continue; }
+                    foreach (byte[] ra in s.RxAnchors)
+                    {
+                        if (s.RxAscii) AddAnchor(s, null, 0, 0, ra, s.RxAnchorNoCase);
+                        if (s.RxWide) AddAnchor(s, null, 0, 0, new byte[] { ra[0], 0, ra[1], 0 }, s.RxAnchorNoCase);
+                    }
                     continue;
                 }
                 foreach (Variant v in s.Variants)
@@ -1732,7 +1906,7 @@ namespace YumScan
         class Budget { public int Entries; public long Bytes; public Budget(int e, long b) { Entries = e; Bytes = b; } public bool Take(long n) { if (Entries <= 0 || Bytes < n) { tCut = true; return false; } Entries--; Bytes -= n; return true; } }
         // 5.28.4: set when this thread's current file was not read in full (archive or regex budget ran out) - such a file
         // is never remembered as clean.
-        [ThreadStatic] static bool tCut;
+        [ThreadStatic] internal static bool tCut;
 
         static bool IsZip(byte[] b, int len) { return len > 4 && b[0] == 'P' && b[1] == 'K' && b[2] == 3 && b[3] == 4; }
         static bool IsGzip(byte[] b, int len) { return len > 18 && b[0] == 0x1f && b[1] == 0x8b && b[2] == 8; }
@@ -1884,7 +2058,7 @@ namespace YumScan
         public int Errors, Skipped;
         public void ScanTree(string[] targets, System.Collections.Hashtable shared, string[] excludeDirs)
         {
-            var found = shared["Found"] as System.Collections.IList; int files = 0; Errors = 0; Skipped = 0; CleanSkipped = 0; ChangedDuringScan = 0; StreamsScanned = 0; LinksSkipped = 0; OnlineOnlySkipped = 0; PartlyRead = 0; Excluded = 0;
+            var found = shared["Found"] as System.Collections.IList; int files = 0; var filesShown = new int[1]; Errors = 0; Skipped = 0; CleanSkipped = 0; ChangedDuringScan = 0; StreamsScanned = 0; LinksSkipped = 0; OnlineOnlySkipped = 0; PartlyRead = 0; Excluded = 0;
             var excl = new List<string>(); foreach (string x in excludeDirs ?? new string[0]) if (!string.IsNullOrEmpty(x)) excl.Add(x.TrimEnd('\\').ToLowerInvariant());
             shared["Phase"] = "Scanning";
             var stack = new Stack<string>();
@@ -1919,7 +2093,10 @@ namespace YumScan
                 }
                 catch (Exception) { System.Threading.Interlocked.Increment(ref Errors); }
                 counted:
-                shared["Files"] = System.Threading.Interlocked.Increment(ref files);
+                // The count shown only goes up: workers finish out of order, and a late write of a smaller number made the
+                // total wrong (35 of 41 files under load). The exact total is written again when all workers are done.
+                int done = System.Threading.Interlocked.Increment(ref files);
+                lock (filesShown) { if (done > filesShown[0]) { filesShown[0] = done; shared["Files"] = done; } }
             };
             int nWork = Math.Max(1, Math.Min(ScanThreads > 0 ? ScanThreads : Environment.ProcessorCount - 1, 8));
             var queue = new System.Collections.Concurrent.BlockingCollection<string>(4096);
@@ -1965,7 +2142,16 @@ namespace YumScan
                 catch (Exception) { System.Threading.Interlocked.Increment(ref Errors); }
             }
             }
-            finally { queue.CompleteAdding(); foreach (var th in workers) th.Join(); queue.Dispose(); big.Dispose(); }
+            finally { queue.CompleteAdding(); foreach (var th in workers) th.Join(); queue.Dispose(); big.Dispose(); shared["Files"] = files; TidyMemory(); }
+        }
+
+        // 5.28.4 (GitHub #11): a big file needs several times its size while it is checked (a 40 MB program: 170 MB at
+        // the peak), and .NET keeps the freed large blocks as gaps instead of handing them back - YUMRAM stayed at 1.2 GB
+        // after a scan of 4,000 files. At the end of every scan the large blocks are compacted and the memory goes back to
+        // Windows (1.2 GB -> 0.46 GB in that test). Doing it during the scan made the peak higher, not lower.
+        static void TidyMemory()
+        {
+            try { System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce; GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); } catch (Exception) { }
         }
 
         // ---- clean-file memory (5.28.4)
@@ -2110,6 +2296,7 @@ namespace YumScan
 
         void ScanBuffer(string name, byte[] buf, int len, long fileSize, List<ScanHit> hits, bool heur = true, bool rxAll = true)
         {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             var found = new Dictionary<StrDef, List<int>>();
             var rxCandidates = new Dictionary<StrDef, List<int>>();   // regex strings whose literal piece was seen, and where
             bool anyFolded = folded.Count > 0;
@@ -2141,27 +2328,41 @@ namespace YumScan
                     }
                 }
             }
+            long t1 = System.Diagnostics.Stopwatch.GetTimestamp(); System.Threading.Interlocked.Add(ref PhaseTicks[0], t1 - t0);
             ScanShortAll(buf, len, found);
+            long t2 = System.Diagnostics.Stopwatch.GetTimestamp(); System.Threading.Interlocked.Add(ref PhaseTicks[1], t2 - t1);
             // The file as text is decoded once per file (not once per regex), and regexes without a literal anchor share a
             // time budget per file - thousands of them must not make one file take seconds.
             var rt = new RxText(buf, len);
-            foreach (var kv in rxCandidates) RunRegexNear(kv.Key, kv.Value, buf, len, found, rt);
-            if (rxAll && len <= 4 * 1024 * 1024 && regexAlways.Count > 0)
+            foreach (var kv in rxCandidates)
             {
-                var sw = System.Diagnostics.Stopwatch.StartNew();
+                long c0 = Cost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                RunRegexNear(kv.Key, kv.Value, buf, len, found, rt);
+                if (Cost != null) AddCost("near " + kv.Key.Rx + " spots=" + (kv.Value.Count > 50 ? "many" : "few"), c0);
+            }
+            long t3 = System.Diagnostics.Stopwatch.GetTimestamp(); System.Threading.Interlocked.Add(ref PhaseTicks[2], t3 - t2);
+            List<StrDef> live = rxAll && len <= 4 * 1024 * 1024 ? LiveAlways() : null;
+            if (live != null && live.Count > 0)
+            {
+                // 5.28.4 (GitHub #11): the budget counts this thread's own processor time, so a busy PC (8 workers) does not
+                // run out of it sooner and report more files as partly checked; 10x the budget in real time is the backstop.
+                var sw = System.Diagnostics.Stopwatch.StartNew(); long cpu0 = ThreadCpuMs();
                 // Start at a different rule for each file, so when the budget runs out it is never the same rules that
                 // are skipped for every file; files cut short are counted (RegexBudgetHits) and reported.
-                int nAlways = regexAlways.Count, first = (int)((uint)name.GetHashCode() % (uint)nAlways);
-                for (int k = 0; k < nAlways; k++) { if (sw.ElapsedMilliseconds > RegexBudgetMs) { System.Threading.Interlocked.Increment(ref RegexBudgetHits); tCut = true; break; } RunRegex(regexAlways[(first + k) % nAlways], buf, len, found, rt); }
+                int nAlways = live.Count, first = (int)((uint)name.GetHashCode() % (uint)nAlways);
+                for (int k = 0; k < nAlways; k++) { if ((cpu0 >= 0 ? ThreadCpuMs() - cpu0 : sw.ElapsedMilliseconds) > RegexBudgetMs || sw.ElapsedMilliseconds > RegexBudgetMs * 10L) { System.Threading.Interlocked.Increment(ref RegexBudgetHits); tCut = true; break; } long a0 = Cost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; RunRegex(live[(first + k) % nAlways], buf, len, found, rt); if (Cost != null) AddCost("always " + live[(first + k) % nAlways].Rx, a0); }
             }
+            long t4 = System.Diagnostics.Stopwatch.GetTimestamp(); System.Threading.Interlocked.Add(ref PhaseTicks[3], t4 - t3);
             var ctx = new Ctx(); ctx.Buf = buf; ctx.Len = len; ctx.FileSize = fileSize; ctx.Hits = found; ctx.E = this;
-            foreach (Rule r in rules)
+            foreach (Rule r in RulesToCheck(found))
             {
-                if (r.Private || disabled.Contains(r.Name)) continue;
-                if (r.NeedsString) { bool any = false; foreach (StrDef s in r.Strings) if (found.ContainsKey(s)) { any = true; break; } if (!any) continue; }
+                if (disabled.Contains(r.Name)) continue;
+                long r0 = Cost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 bool ok; try { ok = RuleMatches(r, ctx); } catch (Exception) { ok = false; }
+                if (Cost != null) AddCost("rule " + r.Name, r0);
                 if (ok) { var h = new ScanHit(); h.Path = name; h.Threat = r.Name; h.Layer = "rule"; h.Detail = r.Description; hits.Add(h); }
             }
+            long t5 = System.Diagnostics.Stopwatch.GetTimestamp(); System.Threading.Interlocked.Add(ref PhaseTicks[4], t5 - t4);
             if (UseHeuristics && heur)
             {
                 bool named = false; foreach (ScanHit x in hits) if (x.Path == name) { named = true; break; }
@@ -2169,6 +2370,14 @@ namespace YumScan
             }
         }
 
+        // 5.28.4 (GitHub #11): time spent in each step of the pattern check, for Tools\Measure-ScanSpeed.ps1 (Stopwatch ticks):
+        // 0 anchor pass, 1 short pieces, 2 regexes near their anchor, 3 regexes with no anchor, 4 rule conditions.
+        public long[] PhaseTicks = new long[5];
+        // Set to an empty dictionary to see what each regex and rule costs (Stopwatch ticks); null (the default) = off.
+        public Dictionary<string, long> Cost;
+        // With Cost on, each regex time-out adds one to "timeout ..." (a count, not ticks).
+        void NoteTimeout(string what) { if (Cost == null) return; lock (Cost) { long v; Cost.TryGetValue("timeout " + what, out v); Cost["timeout " + what] = v + 1; } }
+        void AddCost(string k, long t0) { long d = System.Diagnostics.Stopwatch.GetTimestamp() - t0; lock (Cost) { long v; Cost.TryGetValue(k, out v); Cost[k] = v + d; } }
         // Layer 4 on/off (on by default). Heuristic finds are "suspicious", never "known malware": the page says so.
         public bool UseHeuristics = true;
 
@@ -2269,36 +2478,44 @@ namespace YumScan
         public int RunEdge = 256;
 
         // 5.27.9: the 2-3 byte pieces were each searched with their own pass over the file (400 passes - 16 MB took 8 s).
-        // Now one pass: each byte looks up the pieces that start with it.
-        List<Anchor>[] shortByByte; int shortIndexed = -1; readonly object shortLock = new object();
-        List<Anchor>[] ShortIndex()
+        // Now one pass. 5.28.4 (GitHub #11): looked up by their first two bytes (was: the first byte - 77 pieces start
+        // with "M", so every "M" in a file checked 77 of them).
+        List<Anchor>[] shortExact, shortFold; int shortIndexed = -1; readonly object shortLock = new object();
+        void ShortIndex(out List<Anchor>[] ex, out List<Anchor>[] fo)
         {
-            var idx = shortByByte;
-            if (idx != null && shortIndexed == shortAnchors.Count) return idx;
+            ex = shortExact; fo = shortFold;
+            if (ex != null && fo != null && shortIndexed == shortAnchors.Count) return;
             lock (shortLock)
             {
-                if (shortByByte != null && shortIndexed == shortAnchors.Count) return shortByByte;
-                var t = new List<Anchor>[256];
-                foreach (Anchor a in shortAnchors) { byte b0 = a.V.Segs[a.Seg].B[a.Off]; int k = a.V.NoCase ? lowerMap[b0] : b0; if (t[k] == null) t[k] = new List<Anchor>(); t[k].Add(a); }
-                shortByByte = t; shortIndexed = shortAnchors.Count; return t;
+                if (shortExact == null || shortIndexed != shortAnchors.Count)
+                {
+                    var te = new List<Anchor>[65536]; var tf = new List<Anchor>[65536];
+                    foreach (Anchor a in shortAnchors)
+                    {
+                        byte[] b = a.V.Segs[a.Seg].B; int k = b[a.Off] | b[a.Off + 1] << 8;   // pieces are 2-3 known bytes
+                        var t = a.V.NoCase ? tf : te; if (t[k] == null) t[k] = new List<Anchor>(); t[k].Add(a);
+                    }
+                    shortFold = tf; shortExact = te; shortIndexed = shortAnchors.Count;
+                }
+                ex = shortExact; fo = shortFold;
             }
         }
 
         void ScanShortAll(byte[] buf, int len, Dictionary<StrDef, List<int>> found)
         {
             if (shortAnchors.Count == 0) return;
-            var idx = ShortIndex(); Dictionary<Anchor, int> count = null;
-            for (int i = 0; i < len; i++)
+            List<Anchor>[] ex, fo; ShortIndex(out ex, out fo); Dictionary<Anchor, int> count = null;
+            for (int i = 0; i + 1 < len; i++)
             {
-                byte c = buf[i]; var l = idx[c]; var lf = idx[lowerMap[c]];
+                List<Anchor> l = ex[buf[i] | buf[i + 1] << 8], lf = fo[lowerMap[buf[i]] | lowerMap[buf[i + 1]] << 8];
                 if (l == null && lf == null) continue;
                 for (int pass = 0; pass < 2; pass++)
                 {
-                    var list = pass == 0 ? l : (lf == l ? null : lf); if (list == null) continue;
+                    var list = pass == 0 ? l : lf; if (list == null) continue;
                     foreach (Anchor a in list)
                     {
                         if (i + a.Len > len) continue;
-                        byte c0 = a.V.NoCase ? lowerMap[c] : c; Seg seg = a.V.Segs[a.Seg]; if (c0 != seg.B[a.Off]) continue;
+                        Seg seg = a.V.Segs[a.Seg];
                         int segStart = i - a.Off; if (segStart < 0) continue;
                         if (!SegAt(seg, buf, segStart, a.V.NoCase)) continue;
                         int first = MatchBack(a.V, a.Seg - 1, buf, segStart); if (first < 0) continue;
@@ -2312,9 +2529,58 @@ namespace YumScan
             }
         }
 
+        // 5.28.4 (GitHub #11): only the rules that can be true are looked at - those with a string that was found, and
+        // those that need no string. Going through all ~6,000 rules for every file was a quarter of the scan time.
+        // 5.28.4 (GitHub #11): regexes with no anchor that belong only to switched-off rules are not run - PoetRat_Python
+        // (switched off for false alarms) still cost 53 s on 4,000 files. A switched-off rule another rule names stays.
+        List<StrDef> liveAlways; int liveKey = -1; readonly object liveLock = new object();
+        List<StrDef> LiveAlways()
+        {
+            lock (liveLock)
+            {
+                int key = rules.Count * 7919 + disabled.Count * 31 + regexAlways.Count;
+                if (liveAlways == null || liveKey != key)
+                {
+                    var dead = new HashSet<StrDef>();
+                    foreach (Rule r in rules) if (disabled.Contains(r.Name) && !r.Referenced) foreach (StrDef s in r.Strings) dead.Add(s);
+                    var l = new List<StrDef>(); foreach (StrDef s in regexAlways) if (!dead.Contains(s)) l.Add(s);
+                    liveAlways = l; liveKey = key;
+                }
+                return liveAlways;
+            }
+        }
+        public int RegexAlwaysLiveCount { get { return LiveAlways().Count; } }
+        Dictionary<StrDef, List<Rule>> rulesByString; List<Rule> rulesNoString; int rulesIndexed = -1; readonly object rulesLock = new object();
+        List<Rule> RulesToCheck(Dictionary<StrDef, List<int>> found)
+        {
+            Dictionary<StrDef, List<Rule>> byS; List<Rule> none;
+            lock (rulesLock)
+            {
+                if (rulesByString == null || rulesIndexed != rules.Count)
+                {
+                    var m = new Dictionary<StrDef, List<Rule>>(); var n = new List<Rule>();
+                    foreach (Rule r in rules)
+                    {
+                        if (r.Private) continue;
+                        if (!r.NeedsString) { n.Add(r); continue; }
+                        foreach (StrDef s in r.Strings) { List<Rule> l; if (!m.TryGetValue(s, out l)) { l = new List<Rule>(); m[s] = l; } if (!l.Contains(r)) l.Add(r); }
+                    }
+                    rulesNoString = n; rulesByString = m; rulesIndexed = rules.Count;
+                }
+                byS = rulesByString; none = rulesNoString;
+            }
+            if (found.Count == 0) return none;
+            var pick = new HashSet<Rule>(none);
+            foreach (StrDef s in found.Keys) { List<Rule> l; if (byS.TryGetValue(s, out l)) foreach (Rule r in l) pick.Add(r); }
+            var res = new List<Rule>(pick); res.Sort(delegate (Rule a, Rule b) { return a.Index.CompareTo(b.Index); }); return res;
+        }
+
         static readonly Encoding latin1 = Encoding.GetEncoding(28591);
         // Regexes without a literal piece run on every file up to 4 MB; together they get this many ms per file.
         public int RegexBudgetMs = 400; public int RegexBudgetHits;
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr GetCurrentThread();
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GetThreadTimes(IntPtr h, out long created, out long exited, out long kernel, out long user);
+        static long ThreadCpuMs() { long c, e, k, u; return GetThreadTimes(GetCurrentThread(), out c, out e, out k, out u) ? (k + u) / 10000 : -1; }
         public int RegexAlwaysCount { get { return regexAlways.Count; } }
         internal class RxText
         {
@@ -2337,10 +2603,12 @@ namespace YumScan
         // window around those spots (merged when close) instead of over the whole file. A match that
         // comes near a window edge might really be longer, or rest on ^ $ \b or a look-behind - then,
         // or when the piece turned up too often, the whole text is searched as before.
-        const int RxWin = 4096, RxEdge = 64, RxMaxSpots = 64;
+        const int RxWin = 4096, RxEdge = 64, RxMaxSpots = 1000;
         void RunRegexNear(StrDef s, List<int> spots, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
         {
-            if (spots.Count > RxMaxSpots || s.RxLongReach || len <= RxWin * 4) { RunRegex(s, buf, len, found, rt); return; }
+            // Up to 1,000 anchor spots are recorded (Verify); at the cap there may be more, so the whole file is searched.
+            // Below it the windows are used however many there are (was: over 64 meant the whole file, 40 s on 4,000 files).
+            if (spots.Count >= RxMaxSpots || s.RxLongReach || len <= RxWin * 4) { RunRegex(s, buf, len, found, rt); return; }
             spots.Sort();
             var wins = new List<int[]>();
             foreach (int p in spots)
@@ -2349,6 +2617,8 @@ namespace YumScan
                 if (wins.Count > 0 && lo <= wins[wins.Count - 1][1]) wins[wins.Count - 1][1] = Math.Max(wins[wins.Count - 1][1], hi);
                 else wins.Add(new int[] { lo, hi });
             }
+            // 5.28.4 (GitHub #11): only the window is turned into text (was: the whole file, three times - plain and two
+            // UTF-16 alignments: 150 MB more for a 30 MB program, several at once with 8 workers).
             var hits = new List<int>();
             try
             {
@@ -2356,46 +2626,46 @@ namespace YumScan
                 {
                     if (s.RxAscii)
                     {
-                        string text = rt.Ascii;
-                        if (!WindowMatches(s, text, w[0], w[1], hits, buf, len, -1)) { RunRegex(s, buf, len, found, rt); return; }
+                        string text = latin1.GetString(buf, w[0], w[1] - w[0]);
+                        if (!WindowMatches(s, text, w[0] == 0, w[1] == len, w[0], hits, buf, len, -1)) { RunRegex(s, buf, len, found, rt); return; }
                     }
                     if (s.RxWide)
                     {
                         for (int align = 0; align < 2; align++)
                         {
                             if (len - align < 2) continue;
-                            string text = rt.Wide(align);
-                            int clo = Math.Max(0, (w[0] - align) / 2), chi = Math.Min(text.Length, (w[1] - align + 1) / 2);
+                            int total = (len - align) / 2;
+                            int clo = Math.Max(0, (w[0] - align) / 2), chi = Math.Min(total, (w[1] - align + 1) / 2);
                             if (chi <= clo) continue;
-                            if (!WindowMatches(s, text, clo, chi, hits, buf, len, align)) { RunRegex(s, buf, len, found, rt); return; }
+                            string text = Encoding.Unicode.GetString(buf, align + clo * 2, (chi - clo) * 2);
+                            if (!WindowMatches(s, text, clo == 0, chi == total, clo, hits, buf, len, align)) { RunRegex(s, buf, len, found, rt); return; }
                         }
                     }
                 }
             }
-            catch (RegexMatchTimeoutException) { return; }
+            catch (RegexMatchTimeoutException) { tCut = true; NoteTimeout("near " + s.Rx); return; }   // not fully checked: never remembered as clean
             int n = 0;
             foreach (int h in hits) { if (n++ >= 1000) break; AddHit(found, s, h); }
         }
         // false = a match came near a window edge: the caller searches the whole text instead.
-        bool WindowMatches(StrDef s, string text, int lo, int hi, List<int> hits, byte[] buf, int len, int align)
+        bool WindowMatches(StrDef s, string text, bool atStart, bool atEnd, int baseOff, List<int> hits, byte[] buf, int len, int align)
         {
             int n = 0;
-            for (Match m = s.Rx.Match(text, lo, hi - lo); m.Success && n < 1000; m = m.NextMatch(), n++)
+            for (Match m = s.Rx.Match(text); m.Success && n < 1000; m = m.NextMatch(), n++)
             {
-                if ((lo > 0 && m.Index < lo + RxEdge) || (hi < text.Length && m.Index + m.Length > hi - RxEdge)) return false;
-                if (align < 0) { if (!s.FullWord || WordBounded(buf, len, m.Index, m.Index + m.Length)) hits.Add(m.Index); }
-                else hits.Add(align + m.Index * 2);
+                if ((!atStart && m.Index < RxEdge) || (!atEnd && m.Index + m.Length > text.Length - RxEdge)) return false;
+                if (align < 0) { int off = baseOff + m.Index; if (!s.FullWord || WordBounded(buf, len, off, off + m.Length)) hits.Add(off); }
+                else hits.Add(align + (baseOff + m.Index) * 2);
             }
             return true;
-        }
-        void RunRegex(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
+        }        void RunRegex(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
         {
             try
             {
                 if (s.RxAscii)
                 {
-                    string text = rt.Ascii; int n = 0;
-                    for (Match m = s.Rx.Match(text); m.Success && n < 1000; m = m.NextMatch(), n++)
+                    string text = rt.Ascii; int n = 0; Regex rx = text.Length > 1000000 ? s.RxBig : s.Rx;
+                    for (Match m = rx.Match(text); m.Success && n < 1000; m = m.NextMatch(), n++)
                     { if (!s.FullWord || WordBounded(buf, len, m.Index, m.Index + m.Length)) AddHit(found, s, m.Index); }
                 }
                 if (s.RxWide)
@@ -2403,12 +2673,12 @@ namespace YumScan
                     for (int align = 0; align < 2; align++)
                     {
                         if (len - align < 2) continue;
-                        string text = rt.Wide(align); int n = 0;
-                        for (Match m = s.Rx.Match(text); m.Success && n < 1000; m = m.NextMatch(), n++) AddHit(found, s, align + m.Index * 2);
+                        string text = rt.Wide(align); int n = 0; Regex rx = text.Length > 1000000 ? s.RxBig : s.Rx;
+                        for (Match m = rx.Match(text); m.Success && n < 1000; m = m.NextMatch(), n++) AddHit(found, s, align + m.Index * 2);
                     }
                 }
             }
-            catch (RegexMatchTimeoutException) { }
+            catch (RegexMatchTimeoutException) { tCut = true; NoteTimeout("full " + s.Rx); }
         }
     }
 

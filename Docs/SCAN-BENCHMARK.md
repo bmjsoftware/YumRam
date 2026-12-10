@@ -1,0 +1,75 @@
+# Scan speed (GitHub #11)
+
+How fast YUMRAM's virus scanner is, how to measure it on any PC, and what was found and fixed by measuring.
+
+## How to measure
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Measure-ScanSpeed.ps1 -Out scan-speed.md
+```
+
+- Read only: it scans, it never moves anything.
+- Default folders: `Windows\System32` and `Program Files` (every PC has them). They hold 100,000+ files, so an evenly
+  spread sample of 4,000 is scanned (sorted by path, every n-th file); `-MaxFiles 0` scans everything (hours on one
+  worker), `-Folder` picks other folders.
+- Three runs with the same engine and threat database: **1 worker** (how 5.28.3 and earlier scanned: one file at a
+  time), **the normal worker count** (5.28.4: up to 8, one core left free), and a **repeat scan** that uses the
+  clean-file memory (unchanged clean files are not read again).
+- It reports files, seconds, files per second, peak extra memory, files only partly checked, unreadable files and files
+  taken from the clean-file memory, checks that all three runs found exactly the same things (exit 1 if not), and
+  shows where the pattern-check time went.
+- A progress line every 30 seconds; each run's line is written as soon as it finishes.
+
+## Results
+
+On the PC YUMRAM is built on (Windows 11, 4,000-file sample, full threat database of 5,917 rules), 10 December 2026:
+
+| Run | Files | Seconds | Files/s | Peak extra memory | Partly checked | Unreadable | From clean-file memory |
+|---|---|---|---|---|---|---|---|
+| 1 worker, 5.28.3 engine | 4,000 | 358 | 11 | 1,764 MB | 0 | 11 | 0 |
+| 1 worker | 4,000 | 205.7 | 19 | 1,128 MB | 1 | 11 | 0 |
+| 8 workers | 4,000 | 43.4 | 92 | 1,154 MB | 0 | 11 | 0 |
+| 8 workers, repeat scan | 4,000 | 15.9 | 251 | 42 MB | 0 | 11 | 3,983 |
+
+Same findings in all runs (none: the three false alarms the first run found are switched off, see below). 8 workers
+are 4.7x faster than 1 worker of the new engine and 8.2x faster than 5.28.3; a repeat scan 22x.
+
+Where the time goes on 1 worker (seconds): anchor pass 99.6, 2-3 byte pieces 14.3, regexes near their anchor 51.3,
+regexes with no anchor 20.5, rule conditions 8.6.
+
+Memory: the peak comes from the biggest files - checking a 40 MB program needs about 170 MB at once, an 89 MB driver
+blob 284 MB. YUMRAM now hands that memory back when a scan ends (1.25 GB -> 0.6 GB extra right after an 8-worker scan
+of the sample); during the scan the peak is still about 1.2 GB. Reading big files in pieces instead of whole would
+lower it and is on the list (Docs\TODO.md).
+
+## What the measuring found (all fixed in 5.28.4)
+
+The first run did not finish: about 2 files a second on one worker, so 70,000 files would have taken 10 hours. Profiling
+each step of the pattern check showed why:
+
+| Problem | Cost | Fix |
+|---|---|---|
+| 150 regex rules made of alternatives (`(a\|b)\.zip`) had no literal anchor, so each ran over every whole file | 60% of scan time; 1 file in 6 ran out of the regex time budget | One anchor per alternative (150 -> 8 regexes run everywhere); among equally rare pieces the one the alternatives share is chosen |
+| Every one of the ~6,000 rules was looked at for every file | 23% | Only rules with a string that was found, plus rules that need none |
+| 2-3 byte pieces were looked up by their first byte (77 start with "M") | 18% | Looked up by two bytes |
+| Rules hashing every program section asked for the same hash up to 9 times | up to 200 ms per program | Each hash worked out once per file |
+| A regex near its anchor turned the whole file into text three times | 150 MB more for a 30 MB program | Only the window around the anchor |
+| Over 64 anchor spots meant searching the whole file | 40 s on 4,000 files for one regex | Windows up to the 1,000-spot cap |
+| A regex that hit its 250 ms limit was silently counted as clean | 50 files of 4,000 not fully checked, and remembered as clean | Marked "partly checked"; text over 1 million characters gets 4 s |
+| The per-file regex budget used clock time | a busy PC (8 workers) checked less | The scan thread's own processor time |
+| Regexes of switched-off rules still ran | 53 s on 4,000 files (PoetRat_Python) | Skipped, unless another rule names the rule |
+| Big files' memory was kept after the scan | YUMRAM stayed 1.25 GB bigger | Handed back when a scan ends (0.6 GB) |
+| YARA's `{,n}` was read by .NET as the text "{,n}" | those rules could never match | Read as "0 to n times" |
+| The scanned-file count with several workers | 35 of 41 under load | Exact total written when the workers are done |
+
+It also found three false alarms on clean files (Java's Welsh locale data, DTS's signed audio driver); they are
+switched off in `Core\Rules\yumram-false-alarms.txt`, which the daily database build now merges in.
+
+## How the findings were kept the same
+
+- The old and the new engine scanned the same 1,000 files (Windows programs, Program Files scripts and programs, INF
+  files) with every rule on, including the ones switched off for false alarms: identical findings.
+- Every match of every anchored regex in the real database over those files (10,055 matches, 26 regexes) was checked to
+  contain one of its anchors: none was missed.
+- `Tests\ScanAnchorTest.ps1`: anchors for alternatives, joined groups, `{,n}`, wide and nocase text far inside a big
+  file, equal-rarity tie-breaking, hash reuse, the false-alarm list and switched-off regexes.

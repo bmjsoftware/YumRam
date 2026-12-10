@@ -60,6 +60,20 @@ Committed locally, waiting for the weekly push:
 - [ ] **Existing free VPN setups: switch their DNS to 1.1.1.2** (malware blocking). The tunnel file is in ProgramData (administrator only), so it needs the elevated tunnel helper; today only new setups and repairs get it.
 - [ ] **Antivirus, professional grade (user 2026-12-06)**: research and add, free and key-free - done in 5.27.9: ISO/IMG, gz, tar, nested archives, running programs' memory, ransomware guard, faster matching (memory checked with the full database: no false alarms); still to do: 7z/rar (needs an LZMA/RAR decoder of our own), AMSI script scanning, boot-time scan of startup files, cloud hash reputation without a key.
 
+- [ ] Scan memory: read files over 16 MB in pieces (with overlap) instead of whole - a scan with 8 workers still peaks
+  near 1.2 GB on big programs and driver blobs (Docs\SCAN-BENCHMARK.md). Must keep findings identical.
+
+### Waiting on the owner or an outside party (GitHub #9, #11 - code side done 2026-12-10)
+
+- [ ] **Code signing** (#9): SignPath Foundation written eligibility ruling (or another provider), maintainer MFA and
+      named reviewers, published signing policy, then the signed-artifact step in `release.yml` and clean-machine
+      tests on Windows 10/11 (SmartScreen, install/upgrade/rollback).
+- [ ] **Sign the threat database** (#11): needs its own key as a GitHub Actions secret (the update key never leaves the
+      maintainer's PC); then YUMRAM checks that signature before installing a database.
+- [ ] **Real-time blocking** (#11): WESP needs MVI membership + an Artifact Signing WESP profile; an AMSI provider
+      needs code signing. Revisit once #9 is done (Docs/PROTECTION.md).
+- [ ] **Independent test** of the scanner by an outside lab (#11).
+
 ### Ongoing
 
 - [ ] Keep the threat database growing (more open, key-free feeds; check each licence).
