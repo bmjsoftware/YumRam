@@ -703,7 +703,121 @@ function Find-YumProgramLeftovers {
     }
     foreach($t in @(Get-YumTaskLaunches)){ if(& $isMine $t.File $t.Name){ [void]$rows.Add((New-YumTaskLeftoverRow -Task $t -Note 'a scheduled task that starts it')) } }
     foreach($r in @(Get-YumRunEntries)){ if(& $isMine $r.File $r.Value){ [void]$rows.Add((New-YumRunLeftoverRow -Entry $r -Note 'starts it with Windows')) } }
+    Set-YumLeftoverAutoFlags -Rows $rows.ToArray()
     return $rows.ToArray()
+}
+
+$script:YumPersonalFileStrong=@('.sav','.save','.savegame','.sl2','.ess','.doc','.docx','.xls','.xlsx','.ppt','.pptx','.odt','.ods','.psd','.kdbx','.pst','.ost')
+$script:YumPersonalFileWeak=@('.txt','.rtf','.csv','.pdf','.mp4','.mov','.jpg','.jpeg','.heic','.raw','.wav','.mp3','.flac','.zip','.7z','.rar')
+function Get-YumFolderPersonalHint {
+    # 5.28.4 (GitHub #21): may a program folder hold the user's own things? 'Strong': saves, office documents, password
+    # databases, mail, or a Saves / Screenshots folder. 'Weak': pictures, video, music, text, archives, a Profiles /
+    # Backups / Mods folder, or more than 4000 entries (too many to judge). '' = nothing like that. Unreadable = 'Strong'.
+    param([string]$Path)
+    try{
+        if(-not [IO.Directory]::Exists($Path)){ return '' }
+        $n=0; $weak=$false
+        foreach($f in [IO.Directory]::EnumerateFileSystemEntries($Path,'*',[IO.SearchOption]::AllDirectories)){
+            $n++; if($n -gt 4000){ return 'Weak' }
+            $leaf=[IO.Path]::GetFileName($f)
+            if([IO.Directory]::Exists($f)){
+                if($leaf -match '^(saves?|savegames?|saved ?games|my documents|screenshots)$'){ return 'Strong' }
+                if($leaf -match '^(saved|profiles?|userdata|user data|documents|backups?|mods)$'){ $weak=$true }
+                continue
+            }
+            $ext=[IO.Path]::GetExtension($f).ToLowerInvariant()
+            if($script:YumPersonalFileStrong -contains $ext){ return 'Strong' }
+            if($script:YumPersonalFileWeak -contains $ext -and $leaf -notmatch '^(readme|license|licence|eula|changelog|changes|notice|copying|third.?party|credits|history|version)'){ $weak=$true }
+        }
+        return $(if($weak){'Weak'}else{''})
+    }catch{ return 'Strong' }
+}
+
+function Set-YumLeftoverAutoFlags {
+    # 5.28.4 (GitHub #21): which leftovers "Also remove the safe leftovers" removes without a second question. Only what
+    # is clearly this program's and holds nothing personal: its install folder (or a folder named after it) inside
+    # Program Files or AppData\Local\Programs, its Start menu folder and shortcuts, its scheduled tasks and start-with-
+    # Windows entries, and its entry in the installed-programs list. Settings folders (AppData, ProgramData), registry
+    # settings, top-of-drive and shared folders, and folders with saves or documents always stay for review.
+    param($Rows)
+    $progRoots=@(@($env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramW6432,(Join-Path $env:LOCALAPPDATA 'Programs')) | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimEnd('\').ToLowerInvariant()+'\' })
+    $menuRoots=@(@((Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'),(Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs')) | ForEach-Object { ([string]$_).TrimEnd('\').ToLowerInvariant()+'\' })
+    foreach($r in @($Rows)){
+        $auto=$false
+        try{
+            $low=([string]$r.Path).ToLowerInvariant()
+            if([string]$r.Type -eq 'Folder'){
+                $inProg=@($progRoots | Where-Object { $low.StartsWith($_) }).Count -gt 0
+                $inMenu=@($menuRoots | Where-Object { $low.StartsWith($_) }).Count -gt 0
+                $hint=''; if($inProg -or $inMenu){ $hint=Get-YumFolderPersonalHint -Path ([string]$r.Path) }
+                if($hint -eq 'Strong'){
+                    # Saves or documents inside: not ticked, never removed without a look.
+                    $r.Ticked=$false; $r.Note=([string]$r.Note+' - it holds saves or documents that may be yours: look first')
+                }
+                $auto=[bool]$r.Ticked -and ($inProg -or $inMenu) -and -not $hint
+            }
+            elseif([string]$r.Type -eq 'Shortcut'){ $auto=[bool]$r.Ticked -and $low.EndsWith('.lnk') }
+            elseif([string]$r.Type -in 'Task','Startup'){ $auto=[bool]$r.Ticked }
+            elseif([string]$r.Type -eq 'Registry'){ $auto=[bool]$r.Ticked -and ([string]$r.Display -like '*(its entry in the installed-programs list)*') }
+        }catch{ $auto=$false }
+        $r | Add-Member -NotePropertyName Auto -NotePropertyValue $auto -Force
+    }
+}
+
+function Add-YumLeftoverRowText {
+    # Display text for leftover rows (Uninstaller panel and Disk cleanup's leftover window): ShortPath, Line2, Kind.
+    param($Rows)
+    foreach($r in @($Rows)){
+        $short=[string]$r.Path; foreach($pair in @(@($env:LOCALAPPDATA,'%LOCALAPPDATA%'),@($env:APPDATA,'%APPDATA%'),@($env:ProgramData,'%ProgramData%'),@($env:USERPROFILE,'%USERPROFILE%'))){ if($pair[0] -and $short.StartsWith($pair[0],[StringComparison]::OrdinalIgnoreCase)){ $short=$pair[1]+$short.Substring($pair[0].Length); break } }
+        if([string]$r.Type -in 'Task','Startup'){ $short=[string]$r.Display }
+        $kind=switch([string]$r.Type){'Folder'{'Folder'};'Shortcut'{'Shortcut'};'Task'{'Scheduled task'};'Startup'{'Start-with-Windows entry'};default{'Registry'}}
+        # 5.27.3: how much is inside a folder (IObit lists every file; YUMRAM shows the count and size per folder).
+        $files=if($r.PSObject.Properties['Files'] -and [int]$r.Files -gt 0){'{0:N0} files, ' -f [int]$r.Files}elseif([string]$r.Type -eq 'Folder' -and [double]$r.SizeMB -le 0){'empty, '}else{''}
+        $size=if([double]$r.SizeMB -gt 0){'{0:N1} MB' -f [double]$r.SizeMB}else{''}
+        $inner=('{0}{1}' -f $files,$size).Trim(' ',',')
+        $r | Add-Member -NotePropertyName ShortPath -NotePropertyValue $short -Force
+        $r | Add-Member -NotePropertyName Kind -NotePropertyValue $kind -Force
+        $r | Add-Member -NotePropertyName SizeText -NotePropertyValue $(if([double]$r.SizeMB -gt 0){'{0:N1} MB' -f [double]$r.SizeMB}else{''}) -Force
+        $r | Add-Member -NotePropertyName Line2 -NotePropertyValue ('{0}{1} - {2}' -f $kind,$(if($inner){' ('+$inner+')'}else{''}),$r.Note) -Force
+    }
+}
+
+function Get-YumLeftoverRecheckProblem {
+    # 5.28.4 (GitHub #21): checks one leftover again right before it is removed (time passes between the scan and the
+    # click). Returns '' when it is still safe, otherwise why it is skipped. -Used: folders installed programs use;
+    # -Running: paths of running programs (both lower case).
+    param($Item,[string[]]$Used=@(),[string[]]$Running=@(),[string[]]$Forbidden=@(Get-YumLeftoverForbiddenFolders))
+    $type=[string]$Item.Type; $path=[string]$Item.Path
+    if($type -in 'Folder','Shortcut'){
+        $isDir=($type -eq 'Folder')
+        if(-not $(if($isDir){[IO.Directory]::Exists($path)}else{[IO.File]::Exists($path)})){ return '' }   # gone: reported as already gone
+        try{ if(([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ return 'skipped: it became a link to another place since the scan' } }catch{ return 'skipped: it can no longer be read' }
+        if($isDir){
+            $full=''; try{ $full=([IO.Path]::GetFullPath($path)).TrimEnd('\') }catch{ return 'skipped: not a valid folder any more' }
+            $low=$full.ToLowerInvariant()
+            if(-not (Test-YumLeftoverFolderAllowed -Full $full -Forbidden $Forbidden)){ return 'skipped: a protected or shared folder' }
+            if($low.StartsWith(([string]$env:windir).ToLowerInvariant()+'\')){ return 'skipped: a Windows folder' }
+            foreach($u in @($Used)){ if($u -eq $low -or $u.StartsWith($low+'\')){ return 'skipped: an installed program uses it now' } }
+            $run=@($Running | Where-Object { $_.StartsWith($low+'\') } | ForEach-Object { [IO.Path]::GetFileName($_) } | Select-Object -Unique)
+            if($run.Count){ return ('skipped: {0} is running from it' -f ($run -join ', ')) }
+        }
+    }
+    return ''
+}
+
+function Get-YumLeftoverUsedFolders {
+    # Folders that installed programs (other than -Except) use: install folders, uninstallers, icons (lower case).
+    param($Except=$null,$Programs=$null)
+    if($null -eq $Programs){ $Programs=@(Get-YumInstalledPrograms) }
+    $used=New-Object System.Collections.Generic.List[string]
+    foreach($o in @($Programs)){
+        if($null -ne $Except -and $Except.PSObject.Properties['RegistryPath'] -and $o.PSObject.Properties['RegistryPath'] -and [string]$o.RegistryPath -eq [string]$Except.RegistryPath -and [string]$o.Name -eq [string]$Except.Name){ continue }
+        $get={ param([string]$N) if($o.PSObject.Properties[$N]){ [string]$o.$N }else{ '' } }
+        foreach($p in @((& $get 'InstallLocation'),((& $get 'DisplayIcon') -replace ',\s*-?\d+$',''),[string](Split-YumCommandLine -Command (& $get 'UninstallString')).File)){
+            if($p -and $p.Length -gt 3){ try{ [void]$used.Add(([IO.Path]::GetFullPath($p.Trim('"'))).TrimEnd('\').ToLowerInvariant()) }catch{} }
+        }
+    }
+    return $used.ToArray()
 }
 
 #------------------------------------------------------------------ 5.27.3: leftovers of programs removed earlier
@@ -962,7 +1076,7 @@ function Remove-YumPathToRecycleBin {
         if($i -lt $Tries){ Start-Sleep -Seconds $WaitSeconds }
     }
     if($lock.Count -gt 0){
-        return [pscustomobject]@{Ok=$false;Why=('not removed: a file in it is in use by {0}. Close it (or restart Windows), then use "Leftovers of removed programs".' -f ($lock -join ', '))}
+        return [pscustomobject]@{Ok=$false;Why=('not removed: a file in it is in use by {0}. Close it (or restart Windows), then use Disk cleanup > "Leftovers of removed programs".' -f ($lock -join ', '))}
     }
     try{
         if($File){ [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($Path,[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin) }
@@ -990,14 +1104,23 @@ function Test-YumUninstallHelperRunning {
 
 function Remove-YumProgramLeftovers {
     # Folders / shortcuts -> Recycle Bin; registry keys -> exported to a .reg backup, then removed. Returns a report.
-    param($Program,$Items)
+    # 5.28.4 (GitHub #21): every item is checked again first (link, protected folder, now used by an installed or running
+    # program); skipped, locked or refused items are reported as not removed. -OtherPrograms: the installed list (tests).
+    param($Program,$Items,$OtherPrograms=$null)
     Add-Type -AssemblyName Microsoft.VisualBasic
     $stamp=Get-Date -Format 'yyyyMMdd-HHmmss'
     $safe=(([string]$Program.Name) -replace '[^\w\.\- ]','_').Trim(); if($safe.Length -gt 40){$safe=$safe.Substring(0,40)}
     $bdir=Join-Path (Get-YumUninstallBackupDirectory) ('{0} {1}' -f $stamp,$safe)
     $done=New-Object System.Collections.Generic.List[object]
+    $used=@(); $running=@(); $forbidden=@(Get-YumLeftoverForbiddenFolders)
+    if(@($Items | Where-Object { [string]$_.Type -eq 'Folder' }).Count){
+        $used=@(Get-YumLeftoverUsedFolders -Except $Program -Programs $OtherPrograms)
+        try{ $running=@(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { try{ ([string]$_.Path).ToLowerInvariant() }catch{} } | Where-Object { $_ }) }catch{}
+    }
     foreach($it in @($Items)){
         $ok=$false;$why=''
+        $problem=Get-YumLeftoverRecheckProblem -Item $it -Used $used -Running $running -Forbidden $forbidden
+        if($problem){ [void]$done.Add([pscustomobject]@{Type=$it.Type;Path=$it.Path;Removed=$false;Result=$problem}); continue }
         try{
             switch([string]$it.Type){
                 'Folder'   { $rr=Remove-YumPathToRecycleBin -Path ([string]$it.Path); $ok=[bool]$rr.Ok; $why=[string]$rr.Why }

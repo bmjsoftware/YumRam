@@ -19,6 +19,31 @@ function Show-YumMessage {
     ) | Out-Null
 }
 
+function Show-YumConfirmOption {
+    # 5.28.4 (GitHub #21): a question with one tick box. Returns @{Ok=$true/$false; Checked=$true/$false}.
+    # Falls back to Windows' message box (tick box on) if the window cannot be built.
+    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message,[string]$Option,[string]$OptionNote='',[bool]$Checked=$true,[string]$OkText='OK',[switch]$Warning)
+    try{
+        [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ConfirmOption.xaml')
+        $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+        $w.Title=$Title
+        $w.FindName('Heading').Text=$Heading; $w.FindName('Message').Text=$Message
+        $w.FindName('OptionText').Text=$Option; $w.FindName('Option').IsChecked=$Checked
+        $note=$w.FindName('OptionNote'); $note.Text=$OptionNote; if(-not $OptionNote){ $note.Visibility='Collapsed' }
+        if(-not $Message){ $w.FindName('Message').Visibility='Collapsed' }
+        if($Warning){ $i=$w.FindName('Icon'); $i.Text=[string][char]0xE7BA; try{ $i.Foreground=$w.FindResource('Warning') }catch{} }
+        $ok=$w.FindName('Ok'); $ok.Content=$OkText; $ok.Tag=$w
+        $ok.Add_Click({param($s,$e) $s.Tag.DialogResult=$true })
+        try{ $w.Owner=$script:Yum.Window }catch{}
+        $res=$w.ShowDialog()
+        return [pscustomobject]@{Ok=[bool]$res;Checked=[bool]$w.FindName('Option').IsChecked}
+    }catch{
+        try{ Write-YumLogException -Context 'Question window failed' -Exception $_.Exception }catch{}
+        $a=[System.Windows.MessageBox]::Show($script:Yum.Window,(($Heading,$Message,$Option) -join "`n`n"),$Title,[System.Windows.MessageBoxButton]::OKCancel,$(if($Warning){[System.Windows.MessageBoxImage]::Warning}else{[System.Windows.MessageBoxImage]::Question}))
+        return [pscustomobject]@{Ok=($a -eq [System.Windows.MessageBoxResult]::OK);Checked=$Checked}
+    }
+}
+
 function Update-YumDialogList {
     param(
         [Parameter(Mandatory = $true)][hashtable]$State

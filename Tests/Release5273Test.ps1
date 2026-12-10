@@ -52,8 +52,9 @@ Assert-That (-not (Test-YumLocalFileMissing -Path '\\server\share\app.exe') -and
 $u=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Uninstaller.ps1'))
 Assert-That ($u -match "'Task' \{" -and $u -match 'Export-ScheduledTask' -and $u -match "'Startup' \{" -and $u -match 'Remove-ItemProperty') 'Tasks and startup entries are backed up before removal.'
 Assert-That (@(Get-YumRunEntries).Count -ge 0 -and @(Get-YumTaskLaunches | Where-Object { $_.TaskPath -like '\Microsoft\*' }).Count -eq 0) 'Windows'' own tasks are never considered.'
-$x=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Uninstaller.xaml')); $pg=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\UninstallerPage.ps1'))
-Assert-That ($x -match 'x:Name="FindOrphans"' -and $pg -match 'function Start-YumOrphanSearch' -and $pg -match 'files, ') 'The Uninstaller page has the leftover scan and shows file counts.'
+# 5.28.4 (GitHub #21): the leftover scan moved from the Uninstaller page to Disk cleanup.
+$x=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml')); $pg=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\DiskCleanupPage.ps1'))
+Assert-That ($x -match 'x:Name="Orphans"' -and $pg -match 'function Show-YumOrphanLeftovers' -and $u -match 'files, ') 'Disk cleanup has the leftover scan and shows file counts.'
 # Disk cleanup on every drive: Steam libraries (from Steam's own list) and chkdsk fragments; measuring reports progress.
 . (Join-Path $repoRoot 'Core\DiskCleanup.ps1')
 $cats=@(Get-YumDiskJunkCategories); Assert-That (@($cats | Where-Object Key -eq 'SteamLibraries').Count -eq 1 -and @($cats | Where-Object Key -eq 'DiskCheck').Count -eq 1) 'Every-drive categories exist.'

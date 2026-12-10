@@ -22,7 +22,6 @@
         <Border x:Name="AdminPill" Style="{StaticResource Pill}" Margin="0,0,12,0" VerticalAlignment="Center">
           <TextBlock x:Name="AdminText" Text="" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Warning}"/>
         </Border>
-        <Button x:Name="FindOrphans" Content="  Leftovers of removed programs" Margin="0,0,6,0" ToolTip="Like IObit Uninstaller's leftover scan: folders, shortcuts, scheduled tasks and start-with-Windows entries that programs removed earlier left behind. Only what nothing installed or running uses is listed."/>
         <Button x:Name="History" Content="History" Style="{StaticResource GhostButton}" Margin="0,0,6,0" ToolTip="Everything uninstalled and cleaned up with YUMRAM (uninstall-history.txt)."/>
             <Button x:Name="Reload" Content="  Check again" Style="{StaticResource ScanButton}" ToolTip="Read the list of installed programs again."/>
       </StackPanel>

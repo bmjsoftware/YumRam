@@ -131,6 +131,29 @@
     anything, and the service reads back correctly with tampering caught.
   - Still open in #14: Authenticode signing of YumTunnel.exe and the helper (needs #9); a less privileged service
     account than LocalSystem was not adopted (not measured as workable for adapter and filter creation).
+- **Uninstall: one tick box removes the safe leftovers; the old-leftovers scan moved to Disk cleanup** (GitHub #21):
+  - The uninstall question has **Also remove the safe leftovers it leaves behind**, on by default and only for this
+    uninstall (UI\Xaml\ConfirmOption.xaml, `Show-YumConfirmOption`). Nothing extra happens until Windows no longer lists
+    the program; the background job checks that once more before removing anything. If the uninstaller is cancelled or
+    fails, or the program is still registered, nothing is cleaned.
+  - Removed automatically (`Set-YumLeftoverAutoFlags`): only what is clearly the program's and holds nothing personal.
+    That is its folder inside Program Files or AppData\Local\Programs, its Start menu folder and shortcuts, its tasks
+    and start-with-Windows entries, and its installed-programs entry. Program folders are looked into first
+    (`Get-YumFolderPersonalHint`). Saves, office documents, password databases or a Saves/Screenshots folder mean
+    "not ticked, look first". Pictures, music, text or archives, or too many files to judge, mean "ticked but not
+    automatic".
+  - Always left for review: AppData/ProgramData settings folders, registry settings, top-of-drive and shared folders.
+    The panel says what was removed, what was skipped and why, and lists the rest for a decision.
+  - Every removal, automatic or ticked by hand, checks each item again first (`Get-YumLeftoverRecheckProblem`). An
+    item is skipped and reported as not removed if it has become a link, is a protected folder, or an installed
+    program now uses it, or a program runs from it. Locked and refused items were already reported that way.
+    Folders and shortcuts still go to the Recycle Bin, and registry entries, tasks and startup values are still backed up.
+  - **Leftovers of removed programs** is now in Disk cleanup (header button, UI\Xaml\Leftovers.xaml). Its list can be
+    sorted by location, type, program and size. The scan runs only when you start it, never in the weekly automatic
+    clean. The Uninstaller page no longer has its own copy.
+  - Tests\LeftoverCleanupTest.ps1: which leftovers are automatic, the re-check (a junction made after the scan is not
+    followed and its target is untouched, a folder another program now uses is kept and reported), the wiring, and the
+    new windows loading with the app theme.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 
