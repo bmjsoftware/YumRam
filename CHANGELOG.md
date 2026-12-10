@@ -36,6 +36,16 @@
   .previous-new before replacing .previous, then copies in; if copying fails the old version is put back. Links /
   junctions in the way are refused. Tests\InstallerSafetyTest.ps1 (unsafe names, collisions, junction, zip bomb, an
   upgrade keeping user data, a locked file rolling back).
+- **Quarantine moves only the exact file that was found, and survives being interrupted** (GitHub #15, part 1): every
+  scan find carries the SHA-256 of the bytes the rules checked, the file's identity (volume + file ID) and size; a file
+  that changes while it is read is marked "changed during scan" (never remembered as clean, counted in the scan log).
+  Quarantine (Core\ScanEngine.cs FileVault) opens the file once, proves it is that file with that hash, and moves the
+  open file - a file replaced or edited since the scan is left alone with "scan again". Across drives it copies from the
+  same handle, flushes, re-hashes, and only then deletes the original. index.json is journaled (Prepared / Done /
+  Restoring / Deleting), written via temp file + read-back + replace with a .bak; an interrupted step is settled on the
+  next look, a payload without a record shows as "recovered" (delete button) instead of vanishing, and a damaged index
+  is read from its backup. Put back and delete check the stored hash first; put back never overwrites. Links are not
+  quarantined. Tests\QuarantineSafetyTest.ps1.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 

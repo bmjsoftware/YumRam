@@ -262,32 +262,105 @@ function Get-YumUsbRiskyFiles {
 }
 
 # ------------------------------------------------------------------ quarantine
-function Get-YumQuarantine {
+# 5.28.4 (GitHub #15): quarantine is a small journaled transaction. Every item in index.json has a State:
+#   Prepared  - written BEFORE the file is touched;  Done - moved and verified;  Restoring / Deleting - written before
+#   the payload is moved back or deleted. The index is written to a temp file, read back, and swapped in with a .bak copy
+#   (never overwritten in place). If YUMRAM stops at any point, Repair-YumQuarantine settles every item on the next look:
+#   a payload that arrived is kept (Done), one that never arrived is dropped (the file is still where it was), and a
+#   payload file with no index entry is shown as "recovered" instead of disappearing. Moves go through
+#   YumScan.FileVault (Core\ScanEngine.cs): the file is opened once, proven to be the scanned file (file ID + SHA-256),
+#   and that open file is moved - so a file swapped in at the same path after the scan is never moved for the old find.
+# Honest limit: the quarantine folder is in your user profile, so a program running as you could still change it; the
+# hash recorded for every item is checked before anything is put back or deleted.
+function Initialize-YumFileVault {
+    if('YumScan.FileVault' -as [type]){ return }
+    Add-YumCompiledType -TypeName 'YumScan.Engine' -Source ([IO.File]::ReadAllText((Get-YumScanEngineSource))) -ReferencedAssemblies @('System.IO.Compression')
+}
+
+function Read-YumQuarantineIndexFile {
+    param([string]$File)
+    if(-not [IO.File]::Exists($File)){ return $null }
+    $raw=[IO.File]::ReadAllText($File)
+    if([string]::IsNullOrWhiteSpace($raw)){ return @() }
+    $j=ConvertFrom-Json -InputObject $raw
+    return @(@($j) | Where-Object { $null -ne $_ -and $_.PSObject.Properties['Id'] -and ([string]$_.Id) -match '^[0-9a-f]{32}$' })
+}
+
+function Get-YumQuarantineIndex {
+    # Every index entry (any state). A damaged index falls back to the .bak copy.
     $p=Get-YumClamAvPaths
-    try{ if([IO.File]::Exists($p.QuarantineIndex)){ return @((Get-Content -LiteralPath $p.QuarantineIndex -Raw | ConvertFrom-Json) | Where-Object { $null -ne $_ -and [IO.File]::Exists((Join-Path $p.Quarantine ([string]$_.Id+'.quarantine'))) }) } }catch{}
+    foreach($f in $p.QuarantineIndex,($p.QuarantineIndex+'.bak')){
+        try{ $r=Read-YumQuarantineIndexFile -File $f; if($null -ne $r){ return @($r) } }catch{ try{ Write-YumLog ('Quarantine: {0} could not be read ({1}).' -f $f,$_.Exception.Message) }catch{} }
+    }
     return @()
 }
 
 function Save-YumQuarantineIndex {
     param([object[]]$Items)
-    $p=Get-YumClamAvPaths
-    ConvertTo-Json -InputObject @($Items) -Depth 3 | Set-Content -LiteralPath $p.QuarantineIndex -Encoding UTF8
+    $p=Get-YumClamAvPaths; $f=$p.QuarantineIndex; $tmp=$f+'.tmp'
+    $json=ConvertTo-Json -InputObject @($Items) -Depth 3
+    [IO.File]::WriteAllText($tmp,$json,(New-Object Text.UTF8Encoding $false))
+    [void](Read-YumQuarantineIndexFile -File $tmp)   # throws if it did not land complete
+    if([IO.File]::Exists($f)){ [IO.File]::Replace($tmp,$f,($f+'.bak')) } else { [IO.File]::Move($tmp,$f) }
+}
+
+function Get-YumQuarantineItemState { param($Item) if($Item.PSObject.Properties['State'] -and $Item.State){ return [string]$Item.State }; return 'Done' }
+
+function Set-YumQuarantineItemState {
+    param([object[]]$Items,[string]$Id,[string]$State)
+    foreach($x in $Items){ if([string]$x.Id -eq $Id){ if($x.PSObject.Properties['State']){ $x.State=$State } else { $x | Add-Member -NotePropertyName State -NotePropertyValue $State } } }
+}
+
+function Repair-YumQuarantine {
+    # Settles interrupted quarantine / restore / delete steps and lists payloads that lost their index entry.
+    $p=Get-YumClamAvPaths; $items=@(Get-YumQuarantineIndex); $changed=$false
+    $keep=New-Object System.Collections.Generic.List[object]
+    foreach($x in $items){
+        $payload=Join-Path $p.Quarantine ([string]$x.Id+'.quarantine'); $has=[IO.File]::Exists($payload)
+        $st=Get-YumQuarantineItemState -Item $x
+        if($st -eq 'Done'){ if($has){ $keep.Add($x) } else { $changed=$true; try{ Write-YumLog ('Quarantine: {0} is no longer in quarantine (its file is gone).' -f $x.Original) }catch{} }; continue }
+        $changed=$true
+        if($has){
+            # Prepared: it arrived (YUMRAM stopped before writing "Done"). Restoring / Deleting: it never left. Either way it is in quarantine.
+            Set-YumQuarantineItemState -Items @($x) -Id ([string]$x.Id) -State 'Done'; $keep.Add($x)
+        }
+        try{ [IO.File]::Delete($payload+'.partial') }catch{}
+    }
+    $known=@{}; foreach($x in $keep){ $known[[string]$x.Id]=$true }
+    foreach($f in @([IO.Directory]::GetFiles($p.Quarantine,'*.quarantine'))){
+        $id=[IO.Path]::GetFileNameWithoutExtension($f)
+        if($id -notmatch '^[0-9a-f]{32}$' -or $known.ContainsKey($id)){ continue }
+        $hash=''; try{ Initialize-YumFileVault; $hash=[string][YumScan.FileVault]::HashOf($f) }catch{}
+        $keep.Add([pscustomobject]@{Id=$id;Original='';Threat='Recovered after an interrupted quarantine';Size=[long](New-Object IO.FileInfo $f).Length;Sha256=$hash;Date=(Get-Date).ToString('o');State='Done';Recovered=$true}); $changed=$true
+    }
+    if($changed){ try{ Save-YumQuarantineIndex -Items $keep.ToArray() }catch{} }
+    return $keep.ToArray()
+}
+
+function Get-YumQuarantine {
+    try{ return @(Repair-YumQuarantine) }catch{ return @() }
 }
 
 function Move-YumToQuarantine {
-    # Moves the file into YUMRAM's quarantine with a harmless name (it cannot run from there). Restorable.
-    param([Parameter(Mandatory=$true)][string]$Path,[string]$Threat='')
+    # Moves the file into YUMRAM's quarantine with a harmless name. Restorable. With -Sha256 / -FileId (from the scan),
+    # only that exact file is moved: if it changed or was replaced since the scan, nothing is moved.
+    param([Parameter(Mandatory=$true)][string]$Path,[string]$Threat='',[string]$Sha256='',[string]$FileId='')
     try{
         if(-not [IO.File]::Exists($Path)){ return [pscustomobject]@{Success=$false;Message='The file is not there any more.'} }
+        Initialize-YumFileVault
         $p=Get-YumClamAvPaths
-        $id=[guid]::NewGuid().ToString('N')
-        $fi=Get-Item -LiteralPath $Path -Force
-        $hash=''; try{ $hash=(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }catch{}
-        if($fi.Attributes -band [IO.FileAttributes]::ReadOnly){ $fi.Attributes=$fi.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly) }
-        [IO.File]::Move($Path,(Join-Path $p.Quarantine ($id+'.quarantine')))
-        $items=@(Get-YumQuarantine)+@([pscustomobject]@{Id=$id;Original=$Path;Threat=$Threat;Size=[long]$fi.Length;Sha256=$hash;Date=(Get-Date).ToString('o')})
-        Save-YumQuarantineIndex -Items $items
-        try{ Write-YumLog ('Quarantine: moved {0} ({1}) to quarantine.' -f $Path,$Threat) }catch{}
+        $items=@(Get-YumQuarantine)
+        $id=[guid]::NewGuid().ToString('N'); $dest=Join-Path $p.Quarantine ($id+'.quarantine')
+        $entry=[pscustomobject]@{Id=$id;Original=$Path;Threat=$Threat;Size=[long]0;Sha256=$Sha256;FileId=$FileId;Date=(Get-Date).ToString('o');State='Prepared'}
+        Save-YumQuarantineIndex -Items (@($items)+@($entry))
+        $r=[YumScan.FileVault]::MoveVerified($Path,$dest,$Sha256,$FileId)
+        if(-not $r.Ok){
+            Save-YumQuarantineIndex -Items $items
+            return [pscustomobject]@{Success=$false;Message=[string]$r.Message;Changed=[bool]$r.Changed}
+        }
+        $entry.Sha256=[string]$r.Sha256; $entry.Size=[long]$r.Size; $entry.FileId=[string]$r.FileId; $entry.State='Done'
+        try{ Save-YumQuarantineIndex -Items (@($items)+@($entry)) }catch{}   # if this fails, the next look settles it (Prepared + payload = Done)
+        try{ Write-YumLog ('Quarantine: moved {0} ({1}, SHA-256 {2}) to quarantine{3}.' -f $Path,$Threat,$r.Sha256,$(if($r.Copied){' (copied from another drive, checked, original deleted)'}else{''})) }catch{}
         return [pscustomobject]@{Success=$true;Message='Moved to quarantine. You can put it back or delete it for good.';Id=$id}
     }catch [UnauthorizedAccessException]{
         return [pscustomobject]@{Success=$false;Message='Windows did not allow it (the file is in a protected folder or in use). Run YUMRAM as administrator, or close the program using it.'}
@@ -298,22 +371,34 @@ function Restore-YumFromQuarantine {
     param([Parameter(Mandatory=$true)][string]$Id)
     $p=Get-YumClamAvPaths; $items=@(Get-YumQuarantine); $it=$items | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
     if($null -eq $it){ return [pscustomobject]@{Success=$false;Message='Not in quarantine.'} }
+    if([string]::IsNullOrEmpty([string]$it.Original)){ return [pscustomobject]@{Success=$false;Message='Where this file came from is not known (it was recovered after an interrupted quarantine), so it cannot be put back. You can delete it for good.'} }
     try{
+        Initialize-YumFileVault
         $dest=[string]$it.Original
-        if([IO.File]::Exists($dest)){ $dest=Join-Path (Split-Path $dest) ('{0} (restored){1}' -f [IO.Path]::GetFileNameWithoutExtension($dest),[IO.Path]::GetExtension($dest)) }
+        # Never overwrite: a file now at the old place stays, the restored one gets " (restored)" / " (restored 2)" ...
+        $n=1
+        while([IO.File]::Exists($dest) -or [IO.Directory]::Exists($dest)){ $dest=Join-Path (Split-Path ([string]$it.Original)) ('{0} (restored{1}){2}' -f [IO.Path]::GetFileNameWithoutExtension([string]$it.Original),$(if($n -gt 1){' '+$n}else{''}),[IO.Path]::GetExtension([string]$it.Original)); $n++ }
         [void][IO.Directory]::CreateDirectory((Split-Path $dest))
-        [IO.File]::Move((Join-Path $p.Quarantine ($Id+'.quarantine')),$dest)
-        Save-YumQuarantineIndex -Items @($items | Where-Object { $_.Id -ne $Id })
+        Set-YumQuarantineItemState -Items $items -Id $Id -State 'Restoring'; Save-YumQuarantineIndex -Items $items
+        $r=[YumScan.FileVault]::MoveVerified((Join-Path $p.Quarantine ($Id+'.quarantine')),$dest,[string]$it.Sha256,'')
+        if(-not $r.Ok){ Set-YumQuarantineItemState -Items $items -Id $Id -State 'Done'; Save-YumQuarantineIndex -Items $items; return [pscustomobject]@{Success=$false;Message=[string]$r.Message} }
+        try{ Save-YumQuarantineIndex -Items @($items | Where-Object { $_.Id -ne $Id }) }catch{}
+        try{ Write-YumLog ('Quarantine: put back {0} (SHA-256 {1}).' -f $dest,$r.Sha256) }catch{}
         return [pscustomobject]@{Success=$true;Message=('Put back: {0}' -f $dest)}
     }catch{ return [pscustomobject]@{Success=$false;Message=$_.Exception.Message} }
 }
 
 function Remove-YumQuarantineItem {
     param([Parameter(Mandatory=$true)][string]$Id)
-    $p=Get-YumClamAvPaths; $items=@(Get-YumQuarantine)
+    $p=Get-YumClamAvPaths; $items=@(Get-YumQuarantine); $it=$items | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
+    if($null -eq $it){ return [pscustomobject]@{Success=$false;Message='Not in quarantine.'} }
     try{
-        $f=Join-Path $p.Quarantine ($Id+'.quarantine'); if([IO.File]::Exists($f)){ [IO.File]::Delete($f) }
-        Save-YumQuarantineIndex -Items @($items | Where-Object { $_.Id -ne $Id })
+        Initialize-YumFileVault
+        Set-YumQuarantineItemState -Items $items -Id $Id -State 'Deleting'; Save-YumQuarantineIndex -Items $items
+        $r=[YumScan.FileVault]::DeleteVerified((Join-Path $p.Quarantine ($Id+'.quarantine')),[string]$it.Sha256)
+        if(-not $r.Ok){ Set-YumQuarantineItemState -Items $items -Id $Id -State 'Done'; Save-YumQuarantineIndex -Items $items; return [pscustomobject]@{Success=$false;Message=[string]$r.Message} }
+        try{ Save-YumQuarantineIndex -Items @($items | Where-Object { $_.Id -ne $Id }) }catch{}
         return [pscustomobject]@{Success=$true;Message='Deleted for good.'}
     }catch{ return [pscustomobject]@{Success=$false;Message=$_.Exception.Message} }
 }
+

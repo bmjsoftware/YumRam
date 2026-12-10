@@ -29,6 +29,152 @@ namespace YumScan
     public class ScanHit
     {
         public string Path; public string Threat; public string Layer; public string Detail;
+        // 5.28.4 (GitHub #15): what exactly was found - checked again before quarantine.
+        public string Sha256; public string FileId; public long Size; public bool Changed;
+    }
+
+    // 5.28.4 (GitHub #15): file identity and handle-based quarantine moves. A quarantine opens the file once (other programs
+    // may still read it but not change, rename or delete it), proves it is the same file object (volume + file ID) with the
+    // same SHA-256 the scan found, and then moves THAT open file - never "whatever is at this path now". Across drives the
+    // bytes are copied from the same handle, flushed, re-hashed, and only then is the original deleted through the handle.
+    public class VaultResult { public bool Ok; public string Message; public string Sha256; public string FileId; public long Size; public bool Copied; public bool InUse; public bool Changed; }
+
+    public static class FileVault
+    {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 4)]
+        struct BHFI { public uint Attr; public long Created, Accessed, Written; public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, out BHFI info);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, int cls, byte[] info, int size);
+        const uint GENERIC_READ = 0x80000000, DELETE = 0x10000, SHARE_READ = 1, OPEN_EXISTING = 3, FLAG_OPEN_REPARSE_POINT = 0x200000, FLAG_SEQUENTIAL = 0x08000000;
+        const uint ATTR_REPARSE = 0x400;
+        public static bool TestForceCopy;   // tests: take the other-drive path (copy, check, delete) on one drive
+
+        // "volume-fileid|size|written|attributes" from an open handle; null when the file system cannot say.
+        public static string State(Microsoft.Win32.SafeHandles.SafeFileHandle h)
+        {
+            BHFI i; if (h == null || h.IsInvalid || !GetFileInformationByHandle(h, out i)) return null;
+            return string.Format("{0:X8}-{1:X8}{2:X8}|{3}|{4}|{5}", i.Volume, i.IndexHigh, i.IndexLow, ((long)i.SizeHigh << 32) | i.SizeLow, i.Written, i.Attr & ~0x20u);
+        }
+        public static string IdOf(string state) { if (state == null) return null; int k = state.IndexOf('|'); return k < 0 ? state : state.Substring(0, k); }
+        static uint AttrOf(string state) { if (state == null) return 0; string[] p = state.Split('|'); uint a; return p.Length > 3 && uint.TryParse(p[3], out a) ? a : 0; }
+        public static string IdentityOf(string path)
+        {
+            using (var h = Open(path, GENERIC_READ, SHARE_READ | 2 | 4)) return h.IsInvalid ? null : IdOf(State(h));
+        }
+
+        static Microsoft.Win32.SafeHandles.SafeFileHandle Open(string path, uint access, uint share)
+        {
+            return CreateFileW(path, access, share, IntPtr.Zero, OPEN_EXISTING, FLAG_OPEN_REPARSE_POINT | FLAG_SEQUENTIAL, IntPtr.Zero);
+        }
+
+        static string HashFrom(Stream s, out long n)
+        {
+            s.Position = 0; n = 0;
+            using (var sha = new SHA256CryptoServiceProvider())
+            {
+                var b = new byte[1 << 20]; int r;
+                while ((r = s.Read(b, 0, b.Length)) > 0) { sha.TransformBlock(b, 0, r, null, 0); n += r; }
+                sha.TransformFinalBlock(new byte[0], 0, 0);
+                var sb = new StringBuilder(64); foreach (byte x in sha.Hash) sb.Append(x.ToString("X2")); return sb.ToString();
+            }
+        }
+
+        // FILE_RENAME_INFO for the open handle (no overwrite). Error 17 = the destination is on another drive.
+        static int RenameHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, string dest)
+        {
+            byte[] name = Encoding.Unicode.GetBytes(dest);
+            int off = IntPtr.Size == 8 ? 20 : 12;
+            var info = new byte[off + name.Length + 2];
+            BitConverter.GetBytes(name.Length).CopyTo(info, off - 4);
+            name.CopyTo(info, off);
+            return SetFileInformationByHandle(h, 3, info, info.Length) ? 0 : System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+        }
+        // Deletes the open file (FileDispositionInfoEx, ignoring read-only; falls back to FileDispositionInfo).
+        static bool DeleteHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h)
+        {
+            if (SetFileInformationByHandle(h, 21, BitConverter.GetBytes(0x1 | 0x10), 4)) return true;
+            return SetFileInformationByHandle(h, 4, new byte[] { 1, 0, 0, 0 }, 4);
+        }
+
+        // Moves the file at 'path' to 'dest' (which must not exist) only if it is still the object the scan found.
+        // expectSha256 / expectFileId may be empty (no scan result to compare with, e.g. Guard or ransomware protection).
+        public static VaultResult MoveVerified(string path, string dest, string expectSha256, string expectFileId)
+        {
+            var r = new VaultResult();
+            using (var h = Open(path, GENERIC_READ | DELETE, SHARE_READ))
+            {
+                if (h.IsInvalid)
+                {
+                    int e = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+                    r.InUse = e == 32 || e == 33;
+                    r.Message = e == 2 || e == 3 ? "The file is not there any more." : r.InUse ? "The file is in use by another program. Close that program (or restart the PC) and try again." : e == 5 ? "Windows did not allow it (the file is in a protected folder). Run YUMRAM as administrator." : new System.ComponentModel.Win32Exception(e).Message;
+                    return r;
+                }
+                string st = State(h); r.FileId = IdOf(st);
+                if ((AttrOf(st) & ATTR_REPARSE) != 0) { r.Message = "This is a link to another file, not the file itself. Scan the folder it points to."; return r; }
+                if (!string.IsNullOrEmpty(expectFileId) && r.FileId != null && !string.Equals(expectFileId, r.FileId, StringComparison.OrdinalIgnoreCase)) { r.Changed = true; r.Message = "A different file is at this place now. Scan again before moving anything."; return r; }
+                using (var fs = new FileStream(h, FileAccess.Read, 1 << 16, false))
+                {
+                    long n; r.Sha256 = HashFrom(fs, out n); r.Size = n;
+                    if (!string.IsNullOrEmpty(expectSha256) && !string.Equals(expectSha256, r.Sha256, StringComparison.OrdinalIgnoreCase)) { r.Changed = true; r.Message = "The file changed after the scan. Scan it again before moving it."; return r; }
+                    if (File.Exists(dest) || Directory.Exists(dest)) { r.Message = "The destination already exists: " + dest; return r; }
+                    int err = TestForceCopy ? 17 : RenameHandle(h, dest);
+                    if (err == 0) { r.Ok = true; return r; }
+                    if (err != 17) { r.Message = new System.ComponentModel.Win32Exception(err).Message; return r; }
+                    // Another drive: copy from this same open file, flush, check, then delete the original through the handle.
+                    string tmp = dest + ".partial";
+                    try
+                    {
+                        using (var o = new FileStream(tmp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                        {
+                            fs.Position = 0; fs.CopyTo(o); o.Flush(true);
+                            long m; string got = HashFrom(o, out m);
+                            if (got != r.Sha256 || m != r.Size) throw new IOException("the copy in quarantine does not match the original");
+                        }
+                        File.Move(tmp, dest);
+                    }
+                    catch (Exception ex) { try { File.Delete(tmp); } catch { } r.Message = "Copying into quarantine failed: " + ex.Message; return r; }
+                    if (!DeleteHandle(h))
+                    {
+                        int e = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+                        try { File.Delete(dest); } catch { }
+                        r.Message = "The original could not be removed (" + new System.ComponentModel.Win32Exception(e).Message + "). Nothing was changed."; return r;
+                    }
+                    r.Ok = true; r.Copied = true; return r;
+                }
+            }
+        }
+
+        // Hash of a stored quarantine file (null when it cannot be opened).
+        public static string HashOf(string path)
+        {
+            using (var h = Open(path, GENERIC_READ, SHARE_READ))
+            {
+                if (h.IsInvalid) return null;
+                using (var fs = new FileStream(h, FileAccess.Read, 1 << 16, false)) { long n; return HashFrom(fs, out n); }
+            }
+        }
+
+        // Deletes a stored quarantine file only if it still has the recorded hash (or none was recorded).
+        public static VaultResult DeleteVerified(string path, string expectSha256)
+        {
+            var r = new VaultResult();
+            using (var h = Open(path, GENERIC_READ | DELETE, SHARE_READ))
+            {
+                if (h.IsInvalid) { int e = System.Runtime.InteropServices.Marshal.GetLastWin32Error(); r.Ok = e == 2; r.Message = e == 2 ? "Already gone." : new System.ComponentModel.Win32Exception(e).Message; return r; }
+                using (var fs = new FileStream(h, FileAccess.Read, 1 << 16, false))
+                {
+                    long n; r.Sha256 = HashFrom(fs, out n); r.Size = n;
+                    if (!string.IsNullOrEmpty(expectSha256) && !string.Equals(expectSha256, r.Sha256, StringComparison.OrdinalIgnoreCase)) { r.Changed = true; r.Message = "The file in quarantine is not the one that was put there; it was left alone."; return r; }
+                    if (!DeleteHandle(h)) { r.Message = new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error()).Message; return r; }
+                    r.Ok = true; return r;
+                }
+            }
+        }
     }
 
     public class LoadReport
@@ -1413,15 +1559,32 @@ namespace YumScan
             string t = Encoding.UTF8.GetString(buf, 0, n);
             return System.Text.RegularExpressions.Regex.IsMatch(t, @"\A\uFEFF?(#requires[^\r\n]*\r?\n)?(#|//) Copyright \(C\) 20\d\d BMJ Software\r?\n(#|//) YUMRAM is free software under the GNU GPL v3 or later");
         }
+        // 5.28.4 (GitHub #15): files whose content or identity changed while they were read (never cached as clean).
+        public int ChangedDuringScan;
+        // Every find carries the SHA-256 of the exact bytes the rules looked at, the file's identity (volume + file ID) and
+        // size, and whether it changed while being read - quarantine checks them again before it moves anything.
         public List<ScanHit> ScanFile(string path)
         {
+            string h256, id; long size; bool changed;
+            var hits = ScanFileCore(path, out h256, out id, out size, out changed);
+            if (changed) { tCut = true; System.Threading.Interlocked.Increment(ref ChangedDuringScan); }
+            foreach (var h in hits) { h.Sha256 = h256; h.FileId = id; h.Size = size; h.Changed = changed; }
+            return hits;
+        }
+        List<ScanHit> ScanFileCore(string path, out string h256, out string fileId, out long size, out bool changed)
+        {
             var hits = new List<ScanHit>();
+            h256 = null; fileId = null; size = 0; changed = false;
             FileInfo fi = new FileInfo(path);
             if (!fi.Exists) return hits;
-            byte[] buf; int len; string h256 = null, h1 = null, h5 = null;
+            byte[] buf; int len; string h1 = null, h5 = null;
+            // Shared read (other programs keep working); the file's identity, size and write time are taken from the handle
+            // before and after the read - if any of them moved, the result is marked "changed during scan".
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan))
             {
-                len = (int)Math.Min(fs.Length, (long)MaxReadBytes); buf = new byte[len];
+                string before = FileVault.State(fs.SafeFileHandle); fileId = FileVault.IdOf(before);
+                long len0 = fs.Length;
+                len = (int)Math.Min(len0, (long)MaxReadBytes); buf = new byte[len];
                 using (var s256 = new SHA256CryptoServiceProvider())
                 using (var s1 = new SHA1CryptoServiceProvider())
                 using (var m5 = new MD5CryptoServiceProvider())
@@ -1437,7 +1600,11 @@ namespace YumScan
                     s256.TransformFinalBlock(new byte[0], 0, 0); h256 = Hex(s256.Hash);
                     if (w1) { s1.TransformFinalBlock(new byte[0], 0, 0); h1 = Hex(s1.Hash); }
                     if (w5) { m5.TransformFinalBlock(new byte[0], 0, 0); h5 = Hex(m5.Hash); }
+                    size = pos;
                 }
+                string after = FileVault.State(fs.SafeFileHandle);
+                changed = before == null || after != before || size != len0;
+                if (size < len) len = (int)size;   // truncated while read: only the bytes really read are analysed
             }
             string hn = null;
             hn = HashLookup(h256); if (hn == null) hn = HashLookup(h1); if (hn == null) hn = HashLookup(h5);
@@ -1445,16 +1612,26 @@ namespace YumScan
             // 5.27.9: a threat-rule file (YUMRAM's own rules, a copy of them, or any YARA rule set) is a list of the words
             // malware contains, not malware - checking it against the rules flagged YUMRAM's own rules as a crypto-miner.
             if (LooksLikeRuleSource(buf, len) || LooksLikeYumramSource(buf, len)) return hits;
-            ScanBuffer(path, buf, len, fi.Length, hits);
+            ScanBuffer(path, buf, len, size, hits);
             if (hits.Count == 0)
             {
                 var bud = new Budget(MaxArchiveEntries, MaxContainerBytes);
                 if (IsIso(buf, len))
                 {
-                    // Disk images are read from the file itself (they can be bigger than the 64 MB read buffer).
-                    try { using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) ScanIso(path, fs, hits, 0, bud); } catch (Exception) { }
+                    // Disk images are read from the file itself (they can be bigger than the 64 MB read buffer). 5.28.4 (#15):
+                    // only when it is still the same, unchanged file; otherwise the result is marked changed.
+                    try
+                    {
+                        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                        {
+                            string now = FileVault.State(fs.SafeFileHandle);
+                            if (now == null || FileVault.IdOf(now) != fileId || fs.Length != size) changed = true;
+                            else ScanIso(path, fs, hits, 0, bud);
+                        }
+                    }
+                    catch (Exception) { }
                 }
-                else if (fi.Length <= MaxReadBytes) ScanContainer(path, buf, len, hits, 0, bud);
+                else if (size <= MaxReadBytes) ScanContainer(path, buf, len, hits, 0, bud);
             }
             return hits;
         }
@@ -1617,7 +1794,7 @@ namespace YumScan
         public int Errors, Skipped;
         public void ScanTree(string[] targets, System.Collections.Hashtable shared, string[] excludeDirs)
         {
-            var found = shared["Found"] as System.Collections.IList; int files = 0; Errors = 0; Skipped = 0; CleanSkipped = 0;
+            var found = shared["Found"] as System.Collections.IList; int files = 0; Errors = 0; Skipped = 0; CleanSkipped = 0; ChangedDuringScan = 0;
             var excl = new List<string>(); foreach (string x in excludeDirs ?? new string[0]) if (!string.IsNullOrEmpty(x)) excl.Add(x.TrimEnd('\\').ToLowerInvariant());
             shared["Phase"] = "Scanning";
             var stack = new Stack<string>();

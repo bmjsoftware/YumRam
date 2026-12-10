@@ -31,7 +31,13 @@ function Start-YumSecurityJob {
 function ConvertTo-YumQuarantineRows {
     @(Get-YumQuarantine | ForEach-Object {
         $d=$null; try{ $d=[datetime]$_.Date }catch{}
-        New-YumSecurityRow -Area 'Quarantine' -Name ('In quarantine: {0}' -f [IO.Path]::GetFileName([string]$_.Original)) -State 'Info' -Text ('{0}  •  was in {1}{2}' -f $_.Threat,(Split-Path ([string]$_.Original)),$(if($d){'  •  {0:g}' -f $d}else{''})) -Advice 'It cannot run from quarantine. Delete it for good, or put it back if you are sure it is a false alarm (check it at virustotal.com first).' -Action 'restore' -ActionText 'Put it back' -Data $_
+        $when=$(if($d){'  •  {0:g}' -f $d}else{''})
+        if([string]::IsNullOrEmpty([string]$_.Original)){
+            # 5.28.4 (#15): a file found in quarantine without its record (YUMRAM was stopped mid-way). Where it came from is unknown.
+            New-YumSecurityRow -Area 'Quarantine' -Name 'In quarantine: recovered file' -State 'Info' -Text ('{0}  •  SHA-256 {1}{2}' -f $_.Threat,$_.Sha256,$when) -Advice 'This file was found in quarantine after YUMRAM was stopped while moving it. Where it came from is not known, so it cannot be put back. Delete it for good.' -Action 'delete' -ActionText 'Delete for good' -Data $_
+        } else {
+            New-YumSecurityRow -Area 'Quarantine' -Name ('In quarantine: {0}' -f [IO.Path]::GetFileName([string]$_.Original)) -State 'Info' -Text ('{0}  •  was in {1}{2}' -f $_.Threat,(Split-Path ([string]$_.Original)),$when) -Advice 'It cannot run from quarantine. Delete it for good, or put it back if you are sure it is a false alarm (check it at virustotal.com first).' -Action 'restore' -ActionText 'Put it back' -Data $_
+        }
     })
 }
 
@@ -458,7 +464,8 @@ function Invoke-YumSecurityAction {
                 foreach($p in @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -eq [int]$g.ProcessId -or $_.ProcessName -eq [IO.Path]::GetFileNameWithoutExtension($f) })){
                     try{ if([string]$p.MainModule.FileName -eq $f){ $p.Kill(); [void]$p.WaitForExit(3000) } }catch{}
                 }
-                $res=Move-YumToQuarantine -Path $f -Threat ('YUMRAM Guard: '+$g.Why)
+                $gs=''; if($g.PSObject.Properties['Sha256']){ $gs=[string]$g.Sha256 }   # 5.28.4 (#15): only the exact file Guard flagged
+                $res=Move-YumToQuarantine -Path $f -Threat ('YUMRAM Guard: '+$g.Why) -Sha256 $gs
                 $ui.Details.Text=[string]$res.Message; $State.Message=[string]$res.Message
                 if($res.Success -or -not [IO.File]::Exists($f)){ Remove-YumGuardAlertRow $g; try{ Show-YumToast -Text 'Stopped and moved to quarantine' }catch{} }
                 $State.Guard=@(ConvertTo-YumGuardRows); $State.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $State
@@ -641,7 +648,8 @@ function Invoke-YumSecurityAction {
                 if($res.Success){ $State.ClamFound=@($State.ClamFound | Where-Object { [string]$_.Data.Path -ne [string]$r.Data.Path }); Update-YumSecurityList -State $State; try{ Show-YumToast -Text ([string]$res.Message) }catch{} }
             }
             'quarantine' {
-                $res=Move-YumToQuarantine -Path (([string]$r.Data.Path -split ">")[0]) -Threat ([string]$r.Data.Threat)
+                $qs=''; $qi=''; if($r.Data.PSObject.Properties['Sha256']){ $qs=[string]$r.Data.Sha256 }; if($r.Data.PSObject.Properties['FileId']){ $qi=[string]$r.Data.FileId }   # 5.28.4 (#15): only the exact file the scan found
+                $res=Move-YumToQuarantine -Path (([string]$r.Data.Path -split ">")[0]) -Threat ([string]$r.Data.Threat) -Sha256 $qs -FileId $qi
                 $ui.Details.Text=[string]$res.Message; $State.Message=[string]$res.Message
                 if($res.Success){ $State.ClamFound=@($State.ClamFound | Where-Object { [string]$_.Data.Path -ne [string]$r.Data.Path }); $State.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $State; try{ Show-YumToast -Text 'Moved to quarantine' }catch{} }
             }
