@@ -1,87 +1,105 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<!-- About YUMRAM (5.7). Names used by Show-YumAbout: Version, HotkeyKeys, HotkeyText, OpenFolder, OpenLog, OpenProject, Close. -->
+<!-- About YUMRAM (5.28.4, GitHub #23): who made it, this copy, updates, privacy, licence - short and factual.
+     Names used by Show-YumAbout in UI\Dialogs.ps1: Version, NameMeaning, Dedication, DonateGoal, SupportNotes,
+     CheckUpdates, UpdateStatus, Integrity, Capabilities, SupportInfo, CopyInfo, PrivacyState, PrivacyDetails,
+     PrivacySettings, HotkeyKeys, HotkeyText, OpenFolder, OpenLog, OpenProject, ReportProblem, Donate, Close. -->
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="About YUMRAM" Width="700" Height="600" MinWidth="600" MinHeight="520" WindowStartupLocation="CenterOwner"
+        Title="About YUMRAM" Width="760" Height="640" MinWidth="620" MinHeight="520" WindowStartupLocation="CenterOwner"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
-    <Style x:Key="Tile" TargetType="Border" BasedOn="{StaticResource Card}"><Setter Property="Margin" Value="0,0,10,10"/><Setter Property="Padding" Value="14,12"/></Style>
+    <Style x:Key="GroupTitle" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="{StaticResource Brand}"/><Setter Property="Margin" Value="2,4,0,6"/></Style>
+    <Style x:Key="Group" TargetType="Border" BasedOn="{StaticResource Card}"><Setter Property="Margin" Value="0,0,4,14"/><Setter Property="Padding" Value="16,12"/></Style>
+    <Style x:Key="Body" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="TextWrapping" Value="Wrap"/></Style>
   </Window.Resources>
   <Grid Margin="22,18,22,16">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
-      <Border Width="56" Height="56" CornerRadius="14" Background="{StaticResource Accent}" Margin="0,0,14,0">
+
+    <!-- Identity -->
+    <Grid Margin="0,0,0,14">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Border Width="56" Height="56" CornerRadius="14" Background="{StaticResource Accent}" Margin="0,0,14,0" VerticalAlignment="Top">
         <TextBlock Text="" FontSize="28" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
-      <StackPanel VerticalAlignment="Center">
+      <StackPanel Grid.Column="1" VerticalAlignment="Center">
         <TextBlock Text="YUMRAM" Style="{StaticResource AppTitle}"/>
-        <TextBlock x:Name="Version" Text="Version" Style="{StaticResource Caption}"/>
         <TextBlock x:Name="NameMeaning" Text="Yume's Ultimate Machine Rescue And Maintenance" Style="{StaticResource Caption}" FontWeight="SemiBold" Foreground="{StaticResource Brand}"/>
-        <TextBlock x:Name="Dedication" Text="Named for Yume " Style="{StaticResource Caption}"/><TextBlock Text="© 2026 BMJ Software  •  Free software under the GNU GPL v3 or later - no warranty" Style="{StaticResource Caption}" ToolTip="You may use, study, share and change YUMRAM. Shared changes must stay free under the same licence. See the LICENSE file in the YUMRAM folder."/>
+        <TextBlock x:Name="Version" Text="Version" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+        <TextBlock x:Name="Dedication" Text="Named for Yume" Style="{StaticResource Caption}"/>
         <TextBlock x:Name="DonateGoal" Text="" Style="{StaticResource Caption}" Foreground="{StaticResource Brand}" Visibility="Collapsed" Margin="0,2,0,0"/>
-        <CheckBox x:Name="SupportNotes" Content="Show a short support note now and then (at most once a week, after YUMRAM frees memory)" Margin="0,4,0,0" FontSize="12" ToolTip="YUMRAM is free and has no ads. The note never appears at start-up and nothing is sent anywhere."/>
-        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-          <Button x:Name="CheckUpdates" Content="⟳  Check for updates" Style="{StaticResource GhostButton}" Padding="8,3" ToolTip="Ask GitHub whether a newer YUMRAM release exists. Nothing about you or your PC is sent."/>
-          <TextBlock x:Name="UpdateStatus" Text="" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="8,0,0,0" TextWrapping="Wrap" MaxWidth="520"/>
-        </StackPanel>
       </StackPanel>
-    </StackPanel>
+    </Grid>
 
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel>
-        <UniformGrid Columns="2" Margin="0,0,-10,0">
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  Keeps RAM free" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="Set a goal and YUMRAM keeps that much RAM free, taking memory back from idle programs only when needed."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  Safe by design" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="Windows, security, drivers, your game and the app you are using are never trimmed."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  Knows your programs" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="Identifies every program, service and app from Windows' own records, signatures and optional web research, says what each one is for (which device or feature) and gives one clear piece of advice: Keep, Turn off is fine, Your call or Careful."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  Honest numbers" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="Every reclaim is measured after Windows settles and re-checked at 5, 15 and 30 seconds. The RAM freed counter only counts memory Windows really gave back."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  Startup apps" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="See what starts with Windows - programs, Store apps and sign-in tasks - and what it costs in RAM. Turning one off uses the same switch as Task Manager, so nothing is deleted."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  CPU care" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="When a background program hogs the CPU, YUMRAM lets the app or game you are using go first and gives it whole cores, checks that it helped, then puts everything back. Adapts to your CPU, laptop or desktop, battery or plugged in."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  Stays on your PC" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="No account and no telemetry. Settings and statistics live in the YUMRAM folder; nothing is sent unless you allow it (update check, online research, opt-in game results)."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  One window" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="Every tool is a page in the sidebar. The X button keeps YUMRAM working in the background (Exit is in the tray menu), or shrink it to the floating mini bar."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  Disk cleanup" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="Frees disk space from caches and leftovers that rebuild themselves, showing every size first. Never your files, cookies or passwords. Also shows what is using your disk."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  Live readings" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="RAM, CPU, graphics (with VRAM) and disk as four rings on the Overview, like Task Manager, with temperatures - even while automatic care is off."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  Uninstall programs" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="Every program and Store app with its size and date. Runs its own uninstaller, then cleans up what it left behind - to the Recycle Bin, with registry settings backed up first."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  Health check" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="One click checks protection, updates, drivers, junk, free space, startup and bloat, gives one score, and each line opens the page that fixes it."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  Security and virus scans" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="Virus scans with YUMRAM's own scanner and quarantine, any antivirus and VPN, where malware hides, and what websites see of you."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  Updates" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="Programs, drivers and firmware with a newer version in one list - update one, the ones you tick, or all. Also your BIOS and graphics driver with the makers' pages."/></StackPanel></Border>
-          <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="  Windows bloat" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="Removes preinstalled apps you do not need and turns off Windows ads, tips and nags. Everything can be undone."/></StackPanel></Border>
-        </UniformGrid>
+        <TextBlock Text="Updates" Style="{StaticResource GroupTitle}"/>
+        <Border Style="{StaticResource Group}"><StackPanel>
+          <DockPanel>
+            <Button x:Name="CheckUpdates" DockPanel.Dock="Right" Content="Check for updates" Style="{StaticResource GhostButton}" Margin="12,0,0,0" VerticalAlignment="Top" ToolTip="Ask GitHub whether a newer YUMRAM release exists. Nothing about you or your PC is sent."/>
+            <TextBlock x:Name="UpdateStatus" Text="" TextWrapping="Wrap" VerticalAlignment="Center"/>
+          </DockPanel>
+          <TextBlock x:Name="Integrity" Style="{StaticResource Body}" Margin="0,8,0,0" Text="An update is installed only when its SHA-256 matches the list signed with BMJ Software's own update key. The YUMRAM program files are not yet signed with a code-signing certificate, so Windows SmartScreen may warn when you first install."/>
+        </StackPanel></Border>
 
-        <Border Style="{StaticResource Card}" Margin="0,4,0,10" Padding="14,12">
-          <StackPanel>
-            <TextBlock Text="Keyboard shortcuts" Style="{StaticResource StatLabel}" Margin="0,0,0,8"/>
-            <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition/></Grid.ColumnDefinitions>
-              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-              <TextBlock x:Name="HotkeyKeys" Text="Ctrl+Alt+R" FontWeight="SemiBold" Foreground="{StaticResource Brand}" Margin="0,0,0,6"/>
-              <TextBlock x:Name="HotkeyText" Grid.Column="1" Text="Free RAM now, from anywhere (even from a game or the tray)" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+        <TextBlock Text="What YUMRAM does" Style="{StaticResource GroupTitle}"/>
+        <Border Style="{StaticResource Group}"><StackPanel x:Name="Capabilities">
+          <TextBlock Style="{StaticResource Body}" Text="One free program to keep a Windows PC fast, clean and safe - with no account, no ads and nothing that runs behind your back."/>
+          <TextBlock Style="{StaticResource Body}" Margin="0,8,0,0" Text="•  Keeps RAM and CPU free for the app or game you are using; Windows, security software and your game are never touched."/>
+          <TextBlock Style="{StaticResource Body}" Margin="0,3,0,0" Text="•  Cleans disk space, removes programs with their leftovers, and turns off Windows bloat - with undo."/>
+          <TextBlock Style="{StaticResource Body}" Margin="0,3,0,0" Text="•  Startup apps, updates for programs and drivers, and a one-click health check."/>
+          <TextBlock Style="{StaticResource Body}" Margin="0,3,0,0" Text="•  Its own virus scanner, protection against ransomware, and a free built-in VPN."/>
+          <TextBlock Style="{StaticResource Body}" Margin="0,3,0,0" Text="•  Honest numbers: everything it frees is measured, and it says when something could not be checked."/>
+        </StackPanel></Border>
+
+        <TextBlock Text="Privacy" Style="{StaticResource GroupTitle}"/>
+        <Border Style="{StaticResource Group}"><StackPanel>
+          <TextBlock Style="{StaticResource Body}" Text="No tracking, analytics or ads. Settings, logs, statistics and learned data stay in the YUMRAM folder on this PC. YUMRAM goes online only for features that need it, each with its own switch or only when you click it."/>
+          <TextBlock x:Name="PrivacyState" Style="{StaticResource Body}" Margin="0,8,0,0" Text=""/>
+          <WrapPanel Margin="0,10,0,0">
+            <Button x:Name="PrivacyDetails" Content="Read the privacy policy" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="https://bmjsoftware.github.io/privacy.html - every network feature, who it contacts and what is sent."/>
+            <Button x:Name="PrivacySettings" Content="Change in Settings" Style="{StaticResource GhostButton}"/>
+          </WrapPanel>
+        </StackPanel></Border>
+
+        <TextBlock Text="This copy" Style="{StaticResource GroupTitle}"/>
+        <Border Style="{StaticResource Group}"><StackPanel>
+          <TextBlock x:Name="SupportInfo" Style="{StaticResource Body}" Text="" FontFamily="Consolas" FontSize="12.5"/>
+          <WrapPanel Margin="0,10,0,0">
+            <Button x:Name="CopyInfo" Content="Copy these details" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="For a bug report or support e-mail. Your user name and PC name are not included."/>
+            <Button x:Name="OpenFolder" Content="Open the YUMRAM folder" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Settings, logs and learned data, in File Explorer."/>
+            <Button x:Name="OpenLog" Content="Open the log" Style="{StaticResource GhostButton}" ToolTip="Open YUMRAM.log."/>
+          </WrapPanel>
+        </StackPanel></Border>
+
+        <TextBlock Text="Keyboard shortcuts" Style="{StaticResource GroupTitle}"/>
+        <Border Style="{StaticResource Group}">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <TextBlock x:Name="HotkeyKeys" Text="Ctrl+Alt+R" FontWeight="SemiBold" Foreground="{StaticResource Brand}" Margin="0,0,0,6"/>
+            <TextBlock x:Name="HotkeyText" Grid.Column="1" Text="Free RAM now, from anywhere (even from a game or the tray)" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,6"/>
               <TextBlock Grid.Row="1" Text="Ctrl+1 … Ctrl+0" FontWeight="SemiBold" Foreground="{StaticResource Brand}" Margin="0,0,0,6"/>
               <TextBlock Grid.Row="1" Grid.Column="1" Text="Overview · What's running · Reclaim Center · Startup apps · Windows bloat (Ctrl+8) · Disk cleanup (Ctrl+9) · Uninstall programs (Ctrl+0) · Security · Updates · Intelligence · Settings · About" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,6"/>
               <TextBlock Grid.Row="2" Text="" FontWeight="SemiBold" Foreground="{StaticResource Brand}"/>
               <TextBlock Grid.Row="2" Grid.Column="1" Text="Show or hide the page names in the sidebar" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
-            </Grid>
-          </StackPanel>
+          </Grid>
         </Border>
 
-        <Expander Header="Good to know" IsExpanded="False" Margin="0,0,0,0">
-          <StackPanel>
-            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,6" Text="• Trimming moves memory a program is not using out of RAM; the program keeps running and pages it back in if it needs it."/>
-            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,6" Text="• Game priority changes CPU scheduling only. It does not add RAM or GPU power."/>
-            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,6" Text="• Run YUMRAM as administrator for the full reclaim (file cache, memory lists) and to change startup apps that start for all users."/>
-            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Text="• Settings, logs, statistics and learned data stay in the YUMRAM folder and are never uploaded. Online research (optional, in Settings) sends the name, publisher and product of programs YUMRAM cannot identify to Bing search and opens up to 4 trustworthy result pages to check the answer - nothing else."/>
-          </StackPanel>
-        </Expander>
+        <TextBlock Text="Licence and credits" Style="{StaticResource GroupTitle}"/>
+        <Border Style="{StaticResource Group}"><StackPanel>
+          <TextBlock Style="{StaticResource Body}" Text="© 2026 BMJ Software  •  Free software under the GNU GPL v3 or later - no warranty. You may use, study, share and change YUMRAM; shared changes must stay free under the same licence (see LICENSE in the YUMRAM folder)."/>
+          <TextBlock Style="{StaticResource Body}" Margin="0,8,0,0" Text="Built on Windows' own parts: Windows PowerShell, .NET Framework and WPF. The VPN downloads WireGuard's driver (wireguard-nt, from download.wireguard.com) the first time you add a tunnel; WireGuard is a registered trademark of Jason A. Donenfeld. The free VPN uses Cloudflare WARP's service. Neither is made by BMJ Software."/>
+        </StackPanel></Border>
       </StackPanel>
     </ScrollViewer>
 
-    <DockPanel Grid.Row="2" Margin="0,14,0,0">
-      <Button x:Name="Close" DockPanel.Dock="Right" Content="Done" Style="{StaticResource PrimaryButton}" MinWidth="90"/>
-      <StackPanel Orientation="Horizontal">
-        <Button x:Name="OpenFolder" Content="  YUMRAM folder" Style="{StaticResource GhostButton}" ToolTip="Open the folder with YUMRAM's settings, logs and learned data in File Explorer."/>
-        <Button x:Name="OpenLog" Content="  Log" Style="{StaticResource GhostButton}" ToolTip="Open YUMRAM.log."/>
-        <Button x:Name="OpenProject" Content="  Project page" Style="{StaticResource GhostButton}" ToolTip="github.com/bmjsoftware/YumRam"/>
-        <Button x:Name="ReportProblem" Content="  Report a problem" Style="{StaticResource GhostButton}" ToolTip="Opens GitHub's bug-report form in your browser, filled in with YUMRAM's version, your Windows version, CPU, RAM and the last lines of the log (your user name, PC name and user folder are removed). You can read and edit everything there; nothing is posted until you press Create."/>
-        <Button x:Name="Donate" Content="  Support YUMRAM" Style="{StaticResource PrimaryButton}" Margin="12,0,0,0" Visibility="Collapsed" ToolTip="YUMRAM is free. If it helps you, you can support its development."/>
-      </StackPanel>
+    <DockPanel Grid.Row="2" Margin="0,12,0,0">
+      <Button x:Name="Close" DockPanel.Dock="Right" Content="Done" Style="{StaticResource PrimaryButton}" MinWidth="90" VerticalAlignment="Center"/>
+      <WrapPanel VerticalAlignment="Center">
+        <Button x:Name="ReportProblem" Content="Report a problem" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Opens GitHub's bug-report form in your browser, filled in with YUMRAM's version, your Windows version, CPU, RAM and the last lines of the log (your user name, PC name and user folder are removed). You can read and edit everything there; nothing is posted until you press Create."/>
+        <Button x:Name="OpenProject" Content="Project page" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="github.com/bmjsoftware/YumRam"/>
+        <Button x:Name="Donate" Content="Support YUMRAM" Style="{StaticResource PrimaryButton}" Margin="4,0,8,0" Visibility="Collapsed" ToolTip="YUMRAM is free. If it helps you, you can support its development."/>
+        <CheckBox x:Name="SupportNotes" Content="Show a short support note now and then" VerticalAlignment="Center" FontSize="12" ToolTip="At most once a week, after YUMRAM frees memory. Never at start-up; nothing is sent anywhere."/>
+      </WrapPanel>
     </DockPanel>
   </Grid>
 </Window>

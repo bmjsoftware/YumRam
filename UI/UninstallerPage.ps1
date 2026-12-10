@@ -439,7 +439,7 @@ function Start-YumProgramLookup {
     # 5.27.4: a free AI answer first (Pollinations), Wikipedia if that has none; "Ask Google AI" opens Google's AI Mode.
     param([hashtable]$State)
     $ui=$State.Ui; $p=$ui.Items.SelectedItem; if($null -eq $p){return}
-    if(-not [bool]$script:Yum.Config['EnableOnlineResearch']){ $ui.OnlineText.Text='Online lookups are off (Settings > Intelligence > online research). "Ask Google AI" still works.'; $ui.OnlineText.Visibility='Visible'; return }
+    if(-not [bool]$script:Yum.Config['EnableOnlineResearch']){ $ui.OnlineText.Text='Online lookups are off (Settings > Privacy and data > Online research). "Ask Google AI" still works.'; $ui.OnlineText.Visibility='Visible'; return }
     $ui.LookUp.IsEnabled=$false; $ui.OnlineText.Text='Looking it up…'; $ui.OnlineText.Visibility='Visible'; $ui.OnlineSource.Visibility='Collapsed'
     $ps=[powershell]::Create()
     [void]$ps.AddScript({ param([string]$Root,$Y,[string]$N,[string]$Pub) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Get-YumProgramOnlineSummary -Name $N -Publisher $Pub }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string]$p.Name).AddArgument([string]$p.Publisher)

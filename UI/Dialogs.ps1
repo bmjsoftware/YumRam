@@ -760,7 +760,7 @@ function Show-YumTopProcesses {
 function Get-YumSettingLabel {
     # 5.27.8: the box's own name (tab: label) for messages, instead of the config key.
     param([string]$Key)
-    $m=@{MinimumAvailableGB='General: Memory goal (GB)';TargetHysteresisGB='Cleanup: Extra margin above the goal (GB)';MinimumCleanIntervalSeconds='Cleanup: Minimum time between cleanups (s)';ProcessCooldownSeconds='Cleanup: Rest time for each program (s)';TelemetryIntervalSeconds='Monitoring: RAM and CPU (seconds)';GPUIntervalSeconds='Monitoring: GPU (seconds)';GameDetectionIntervalSeconds='Monitoring: Game detection (seconds)';SafePressurePercent='Cleanup: Safe - starts at % RAM used';BalancedPressurePercent='Cleanup: Balanced - starts at % RAM used';AggressivePressurePercent='Cleanup: Aggressive - starts at % RAM used';SafeProcessesPerPass='Cleanup: Safe - programs per round';BalancedProcessesPerPass='Cleanup: Balanced - programs per round';AggressiveProcessesPerPass='Cleanup: Aggressive - programs per round';ScannerMaxItems='Privacy & scanner: Most items per kind'}
+    $m=@{MinimumAvailableGB='Memory: Memory goal (GB)';TargetHysteresisGB='Advanced: Extra margin above the goal (GB)';MinimumCleanIntervalSeconds='Advanced: Minimum time between cleanups (s)';ProcessCooldownSeconds='Advanced: Rest time for each program (s)';TelemetryIntervalSeconds='Advanced: RAM and CPU (seconds)';GPUIntervalSeconds='Advanced: GPU (seconds)';GameDetectionIntervalSeconds='Advanced: Game detection (seconds)';SafePressurePercent='Advanced: Safe - starts at % RAM used';BalancedPressurePercent='Advanced: Balanced - starts at % RAM used';AggressivePressurePercent='Advanced: Aggressive - starts at % RAM used';SafeProcessesPerPass='Advanced: Safe - programs per round';BalancedProcessesPerPass='Advanced: Balanced - programs per round';AggressiveProcessesPerPass='Advanced: Aggressive - programs per round';ScannerMaxItems='Advanced: Most items per kind'}
     if($m.Contains($Key)){ return [string]$m[$Key] }; return $Key
 }
 
@@ -775,7 +775,7 @@ function Get-YumSettingsSnapshot {
 }
 
 function Initialize-YumGamePowerSettings {
-    # 5.28.4 (GitHub #27): Settings > Gaming - the installed Windows power plans to pick from, and what is in use now.
+    # 5.28.4 (GitHub #27): Settings > CPU and gaming - the installed Windows power plans to pick from, and what is in use now.
     param([hashtable]$Ui)
     if($null -eq $Ui['GamePowerMode']){ return }
     $cfg=$script:Yum.Config
@@ -803,6 +803,138 @@ function Initialize-YumGamePowerSettings {
     $Ui.GamePowerNow.Text=$now.Trim()
 }
 
+function Get-YumSettingsPageOf {
+    # The settings page (TabItem) a control sits on, or $null.
+    param($Element)
+    $p=$Element
+    while($null -ne $p){ if($p -is [System.Windows.Controls.TabItem]){ return $p }; $p=[System.Windows.LogicalTreeHelper]::GetParent($p) }
+    return $null
+}
+
+function Test-YumSettingsShown {
+    # $false when the control or a parent is collapsed (hidden settings never show up in search).
+    param($Element)
+    $p=$Element
+    while($null -ne $p -and -not ($p -is [System.Windows.Controls.TabItem])){ if($p -is [System.Windows.UIElement] -and $p.Visibility -ne 'Visible'){ return $false }; $p=[System.Windows.LogicalTreeHelper]::GetParent($p) }
+    return $true
+}
+
+function Get-YumSettingsSearchIndex {
+    # 5.28.4 (GitHub #23): every setting a person can see, with its page and explanation, for Settings search.
+    param($Pages)
+    $out=New-Object System.Collections.Generic.List[object]
+    $i=0
+    foreach($tab in @($Pages.Items)){
+        $page=[string]$tab.Header; $stack=New-Object System.Collections.Stack; $stack.Push($tab.Content)
+        $group=''
+        $all=New-Object System.Collections.Generic.List[object]
+        # Depth-first in document order.
+        $walk={ param($n) if($null -eq $n){ return }; [void]$all.Add($n); foreach($c in @([System.Windows.LogicalTreeHelper]::GetChildren($n))){ if($c -is [System.Windows.DependencyObject]){ & $walk $c } } }
+        & $walk $tab.Content
+        foreach($n in $all){
+            if(-not (Test-YumSettingsShown $n)){ continue }
+            $name=''; $text=''; $target=$n
+            if($n -is [System.Windows.Controls.CheckBox] -and $n.Content -is [string]){ $name=[string]$n.Content; $text=$name+' '+[string]$n.ToolTip
+                # The explanation line right under a tick box counts too ("bing" finds online research).
+                $par=[System.Windows.LogicalTreeHelper]::GetParent($n); if($par -is [System.Windows.Controls.Panel]){ $k=$par.Children.IndexOf($n); if($k -ge 0 -and $k+1 -lt $par.Children.Count -and $par.Children[$k+1] -is [System.Windows.Controls.TextBlock]){ $text+=' '+[string]$par.Children[$k+1].Text } } }
+            elseif($n -is [System.Windows.Controls.Button] -and $n.Content -is [string] -and $n.Name -notin 'Apply','Close','Reset'){ $name=([string]$n.Content).TrimEnd([char]0x2026); $text=$name+' '+[string]$n.ToolTip }
+            elseif($n -is [System.Windows.Controls.TextBlock] -and $null -ne $n.Style -and $n.Style -eq $tab.TryFindResource('GroupTitle')){ $group=[string]$n.Text; continue }
+            elseif($n -is [System.Windows.Controls.TextBlock] -and $null -ne $n.Style -and $n.Style -eq $tab.TryFindResource('RowLabel')){
+                $name=[string]$n.Text; $text=$name
+                $par=[System.Windows.LogicalTreeHelper]::GetParent($n)
+                if($par -is [System.Windows.Controls.Panel]){ foreach($c in $par.Children){ if($c -is [System.Windows.Controls.TextBlock] -and $c -ne $n){ $text+=' '+[string]$c.Text } }; $g=[System.Windows.LogicalTreeHelper]::GetParent($par); if($g -is [System.Windows.Controls.Grid]){ $target=$g } }
+            }
+            if(-not $name){ continue }
+            [void]$out.Add([pscustomobject]@{Name=$name;Page=$(if($group){'{0} > {1}' -f $page,$group}else{$page});Index=$i;Target=$target;Hay=(($name+' '+$text+' '+$group+' '+$page).ToLowerInvariant())})
+        }
+        $i++
+    }
+    return $out.ToArray()
+}
+
+function Show-YumSettingsTarget {
+    # Opens the page of a setting, scrolls it into view and puts the keyboard focus on it.
+    param($Shell,$Entry)
+    $Shell.Nav.SelectedIndex=[int]$Entry.Index
+    $t=$Entry.Target
+    [void]$Shell.Pages.Dispatcher.BeginInvoke([Action]{
+        try{
+            $t.BringIntoView()
+            $f=$t; if($f -is [System.Windows.Controls.Grid]){ foreach($c in $f.Children){ if($c -is [System.Windows.Controls.Control] -and $c.Focusable){ $f=$c } } }
+            if($f -is [System.Windows.Controls.Control]){ [void]$f.Focus() }
+        }catch{}
+    }.GetNewClosure(),[System.Windows.Threading.DispatcherPriority]::Background)
+}
+
+function Update-YumSettingsUnsaved {
+    param($State)
+    try{
+        $changed=((Get-YumSettingsSnapshot -Ui $State.Ui) -ne [string]$State.Snapshot)
+        $State.Shell.Unsaved.Visibility=$(if($changed){'Visible'}else{'Collapsed'})
+        if($null -ne $State.Shell.PrivacyUpdates){ $State.Shell.PrivacyUpdates.Text=('Update checks are {0} - set under General > Updates.' -f $(if([bool]$State.Ui.UpdateCheckEnabled.IsChecked){'on'}else{'off'})) }
+    }catch{}
+}
+
+function Initialize-YumSettingsShell {
+    # 5.28.4 (GitHub #23): the category list, search, "unsaved changes" and the privacy-page buttons.
+    param($Window,$State)
+    $sh=@{}; foreach($n in 'Pages','Nav','SettingsSearch','SettingsSearchHint','SearchResults','SearchNone','UnsavedNote','PrivacyUpdates','GoUpdates','PrivacyDetails','OpenDataFolder'){ $sh[$n]=$Window.FindName($n) }
+    $sh.Unsaved=$sh.UnsavedNote
+    $State.Shell=$sh
+    if($null -eq $sh.Pages -or $null -eq $sh.Nav){ return }
+    $sh.Nav.Tag=$sh
+    $sh.Nav.Add_SelectionChanged({param($s,$e) try{ $it=$s.SelectedItem; if($null -ne $it){ $s.Tag.Pages.SelectedIndex=[int]$it.Tag; $script:Yum['SettingsPage']=[int]$it.Tag } }catch{} })
+    $last=0; try{ if($null -ne $script:Yum['SettingsPage']){ $last=[int]$script:Yum['SettingsPage'] } }catch{}
+    if($last -lt 0 -or $last -ge $sh.Nav.Items.Count){ $last=0 }
+    $sh.Nav.SelectedIndex=$last; $sh.Pages.SelectedIndex=$last
+    $sh.Index=@(Get-YumSettingsSearchIndex -Pages $sh.Pages)
+    $sh.SettingsSearch.Tag=$sh
+    $sh.SettingsSearch.Add_TextChanged({param($s,$e) try{
+        $x=$s.Tag; $q=([string]$s.Text).Trim().ToLowerInvariant()
+        $x.SettingsSearchHint.Visibility=$(if($s.Text){'Collapsed'}else{'Visible'})
+        if(-not $q){ $x.Nav.Visibility='Visible'; $x.SearchResults.Visibility='Collapsed'; $x.SearchNone.Visibility='Collapsed'; return }
+        $words=@($q -split '\s+' | Where-Object { $_ })
+        $hits=@($x.Index | Where-Object { $h=$_.Hay; @($words | Where-Object { -not $h.Contains($_) }).Count -eq 0 })
+        $hits=@(@($hits | Where-Object { $_.Name.ToLowerInvariant().Contains($q) })+@($hits | Where-Object { -not $_.Name.ToLowerInvariant().Contains($q) }))   # name matches first
+        $x.SearchResults.ItemsSource=$hits
+        $x.Nav.Visibility='Collapsed'; $x.SearchResults.Visibility=$(if($hits.Count){'Visible'}else{'Collapsed'}); $x.SearchNone.Visibility=$(if($hits.Count){'Collapsed'}else{'Visible'})
+    }catch{} })
+    $sh.SettingsSearch.Add_KeyDown({param($s,$e) try{ $x=$s.Tag; if($e.Key -eq 'Escape'){ $s.Text=''; $e.Handled=$true } elseif($e.Key -eq 'Down' -and $x.SearchResults.Items.Count){ $x.SearchResults.SelectedIndex=0; [void]$x.SearchResults.Focus(); $e.Handled=$true } elseif($e.Key -eq 'Return' -and $x.SearchResults.Items.Count){ Show-YumSettingsTarget -Shell $x -Entry $x.SearchResults.Items[0]; $e.Handled=$true } }catch{} })
+    $sh.SearchResults.Tag=$sh
+    $sh.SearchResults.Add_MouseLeftButtonUp({param($s,$e) try{ if($null -ne $s.SelectedItem){ Show-YumSettingsTarget -Shell $s.Tag -Entry $s.SelectedItem } }catch{} })
+    $sh.SearchResults.Add_KeyDown({param($s,$e) try{ if($e.Key -eq 'Return' -and $null -ne $s.SelectedItem){ Show-YumSettingsTarget -Shell $s.Tag -Entry $s.SelectedItem; $e.Handled=$true } }catch{} })
+    # Unsaved changes: every box, tick and choice updates the marker.
+    foreach($c in @($State.Ui.Values)){
+        if($c -is [System.Windows.Controls.TextBox]){ $c.Add_TextChanged({param($s,$e) Update-YumSettingsUnsaved -State $script:Yum['SettingsState'] }) }
+        elseif($c -is [System.Windows.Controls.CheckBox]){ $c.Add_Click({param($s,$e) Update-YumSettingsUnsaved -State $script:Yum['SettingsState'] }) }
+        elseif($c -is [System.Windows.Controls.ComboBox]){ $c.Add_SelectionChanged({param($s,$e) Update-YumSettingsUnsaved -State $script:Yum['SettingsState'] }) }
+    }
+    $script:Yum['SettingsState']=$State
+    if($null -ne $sh.GoUpdates){ $sh.GoUpdates.Tag=$sh; $sh.GoUpdates.Add_Click({param($s,$e) try{ $x=$s.Tag; $hit=@($x.Index | Where-Object { $_.Target.Name -eq 'UpdateCheckEnabled' } | Select-Object -First 1); if($hit.Count){ Show-YumSettingsTarget -Shell $x -Entry $hit[0] } }catch{} }) }
+    if($null -ne $sh.PrivacyDetails){ $sh.PrivacyDetails.Add_Click({ try{ Start-Process 'https://bmjsoftware.github.io/privacy.html' }catch{} }) }
+    if($null -ne $sh.OpenDataFolder){ $sh.OpenDataFolder.Add_Click({ try{ Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f [string]$script:Yum.ConfigDirectory) }catch{} }) }
+    Update-YumSettingsUnsaved -State $State
+}
+
+function Reset-YumSettingsPage {
+    # 5.28.4 (GitHub #23): Reset asks first, and can reset only the page you are on. Nothing is saved until Apply.
+    param($State)
+    $sh=$State.Shell; $u=$State.Ui
+    $tab=$null; try{ $tab=$sh.Pages.SelectedItem }catch{}
+    $pageName=if($null -ne $tab){ [string]$tab.Header }else{ 'this page' }
+    $r=Show-YumConfirmOption -Title 'Reset settings' -Heading 'Put settings back to the defaults?' -Message ('The boxes are filled with the values YUMRAM comes with. Nothing is saved until you press Apply, and Close without Apply keeps your current settings. Your theme, administrator choice and "Start YUMRAM when I sign in" are not changed.') -Option ('Only the {0} page' -f $pageName) -Checked $true -OkText 'Reset'
+    if(-not $r.Ok){ return }
+    $keep=@{}
+    if($r.Checked -and $null -ne $tab){
+        foreach($k in @($u.Keys)){ $c=$u[$k]; if($null -eq $c){ continue }; if((Get-YumSettingsPageOf $c) -eq $tab){ continue }
+            if($c -is [System.Windows.Controls.TextBox]){ $keep[$k]=@('Text',$c.Text) } elseif($c -is [System.Windows.Controls.CheckBox]){ $keep[$k]=@('IsChecked',$c.IsChecked) } elseif($c -is [System.Windows.Controls.ComboBox]){ $keep[$k]=@('SelectedIndex',$c.SelectedIndex) } }
+    }
+    & $State.LoadDefaults $u
+    foreach($k in $keep.Keys){ $p=$keep[$k]; $u[$k].($p[0])=$p[1] }
+    $u.Validation.Text=$(if($r.Checked){ 'Defaults loaded on the {0} page. Press Apply to save them.' -f $pageName }else{ 'Defaults loaded on every page. Press Apply to save them.' })
+    Update-YumSettingsUnsaved -State $State
+}
+
 function Show-YumSettings {
     try {
         $path=Join-Path $script:Yum.Root 'UI\Xaml\Settings.xaml';[xml]$xaml=Read-YumXamlText -Path $path;$reader=New-Object System.Xml.XmlNodeReader $xaml;$window=[Windows.Markup.XamlReader]::Load($reader)
@@ -817,6 +949,7 @@ function Show-YumSettings {
         $state=@{Window=$window;Ui=$ui;TimingAtOpen=('{0}|{1}|{2}' -f $cfg.TelemetryIntervalSeconds,$cfg.GPUIntervalSeconds,$cfg.GameDetectionIntervalSeconds)};$ui.Apply.Tag=$state;$ui.Reset.Tag=$state;$ui.Close.Tag=$state
         # 5.27.8: leaving with changes that were not applied asks once (they used to be thrown away without a word).
         $state.Snapshot=Get-YumSettingsSnapshot -Ui $ui; $window.Tag=$state
+        try{ Initialize-YumSettingsShell -Window $window -State $state }catch{ Write-YumLogException -Context 'Settings categories and search failed' -Exception $_.Exception }
         $window.Add_Closing({param($s,$e) try{
             $st=$s.Tag; if($null -eq $st -or [bool]$st.Asked){ return }
             if((Get-YumSettingsSnapshot -Ui $st.Ui) -eq [string]$st.Snapshot){ return }
@@ -849,7 +982,8 @@ function Show-YumSettings {
             foreach($k in $d.Keys){$u.$k.Text=$d[$k]};$modeItems=@($u.Mode.Items);for($i=0;$i -lt $modeItems.Count;$i++){if([string]$modeItems[$i].Tag -eq 'Balanced'){$u.Mode.SelectedIndex=$i;break}};$u.GamePriority.SelectedIndex=0;$u.AutoDetectGames.IsChecked=$true;$u.ProtectGame.IsChecked=$true;$u.AutoCleanOnGameStart.IsChecked=$false;$u.EnableOptionalBackground.IsChecked=$false;$u.EnableOptionalServices.IsChecked=$false;try{$u.GameStandbyGuard.IsChecked=$false}catch{};$u.StartMonitoringAutomatically.IsChecked=$false;$u.EnableSystemScanner.IsChecked=$true;$u.EnableOnlineResearch.IsChecked=$true;try{$u.CpuCareAdaptive.IsChecked=$true;$u.CommunityShareEnabled.IsChecked=$false;$u.CommunityUseShared.IsChecked=$true}catch{};$u.ShowTrayIcon.IsChecked=$true;$u.MinimizeToTray.IsChecked=$true;if($null -ne $u.CloseToBackground){$u.CloseToBackground.IsChecked=$true};if($null -ne $u.MiniBarOnMinimize){$u.MiniBarOnMinimize.IsChecked=$false};if($null -ne $u.UpdateCheckEnabled){$u.UpdateCheckEnabled.IsChecked=$true};if($null -ne $u.UpdateAutoInstall){$u.UpdateAutoInstall.IsChecked=$true};if($null -ne $u.GlobalHotkeyEnabled){$u.GlobalHotkeyEnabled.IsChecked=$true;$u.GlobalHotkey.Text='Ctrl+Alt+R'};if($null -ne $u.CpuBalanceEnabled){$u.CpuBalanceEnabled.IsChecked=$true;$u.CpuSystemPercent.Text='70';$u.CpuProcessPercent.Text='10';$u.CpuExclusions.Text='';if($null -ne $u.CpuCareLevel){$u.CpuCareLevel.SelectedIndex=1;$u.CpuCareStrongOnBattery.IsChecked=$true}};try{$u.Validation.Foreground=$u.Validation.TryFindResource('Warning')}catch{};$u.Validation.Text='Defaults loaded. Press Apply to save them.'
             try{ $u.GamePowerMode.IsChecked=$false; $u.GamePowerPlanBattery.SelectedIndex=0 }catch{}
         }
-        $ui.Reset.Add_Click({param($sender,$e)& $loadDefaults $sender.Tag.Ui})
+        $state.LoadDefaults=$loadDefaults
+        $ui.Reset.Add_Click({param($sender,$e) try{ Reset-YumSettingsPage -State $sender.Tag }catch{ Write-YumLogException -Context 'Settings reset failed' -Exception $_.Exception } })
         $ui.CommunityShareNow.Tag=$ui.CommunityShareEnabled
         $ui.CommunityShareNow.Add_Click({param($s,$e) try{ [void](Show-YumCommunityShareDialog); try{ $s.Tag.IsChecked=[bool](Get-YumCommunityConfig).Share }catch{} }catch{ Write-YumLogException -Context 'Share results failed' -Exception $_.Exception } })
         $ui.CpuBench.Add_Click({param($s,$e) try{ $r=Start-YumCpuBenchmark; if($null -ne $r){ try{Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason)}catch{} } }catch{ Write-YumLogException -Context 'CPU benchmark start failed' -Exception $_.Exception } })
@@ -863,9 +997,9 @@ function Show-YumSettings {
                 # half-way with the boxes before it already saved), and name the box in plain words.
                 $vals=@{}
                 foreach($kv in $fields.GetEnumerator()){$d=0.0;$nm=Get-YumSettingLabel -Key $kv.Key;if(-not [double]::TryParse(([string]$kv.Value[0]).Trim().Replace(',','.'),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$d)){throw ('"{0}" needs a number.' -f $nm)};if($d -lt $kv.Value[1] -or $d -gt $kv.Value[2]){throw ('"{0}" must be between {1} and {2}.' -f $nm,$kv.Value[1],$kv.Value[2])};$vals[$kv.Key]=if($kv.Key -match 'Pass|Items'){[int][math]::Round($d)}elseif($kv.Key -match 'Seconds|Interval'){[math]::Round($d,2)}else{[math]::Round($d,1)}}
-                if($vals.SafePressurePercent -lt $vals.BalancedPressurePercent){throw 'Cleanup tab: Safe should start at the same or a higher % than Balanced.'};if($vals.BalancedPressurePercent -lt $vals.AggressivePressurePercent){throw 'Cleanup tab: Balanced should start at the same or a higher % than Aggressive.'}
-                if($null -ne $u.CpuBalanceEnabled){$t=0.0;if(-not [double]::TryParse([string]$u.CpuSystemPercent.Text,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$t) -or $t -lt 30 -or $t -gt 100){throw 'CPU tab: "whole PC" must be between 30 and 100 %.'};if(-not [double]::TryParse([string]$u.CpuProcessPercent.Text,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$t) -or $t -lt 2 -or $t -gt 100){throw 'CPU tab: "one background program" must be between 2 and 100 %.'}}
-                if($null -ne $u.GlobalHotkeyEnabled -and [bool]$u.GlobalHotkeyEnabled.IsChecked -and $null -eq (ConvertFrom-YumHotkeyText -Text ([string]$u.GlobalHotkey.Text))){throw 'General tab: the shortcut is not valid. Use something like Ctrl+Alt+R (at least one of Ctrl, Alt, Shift or Win, plus one key).'}
+                if($vals.SafePressurePercent -lt $vals.BalancedPressurePercent){throw 'Advanced: Safe should start at the same or a higher % than Balanced.'};if($vals.BalancedPressurePercent -lt $vals.AggressivePressurePercent){throw 'Advanced: Balanced should start at the same or a higher % than Aggressive.'}
+                if($null -ne $u.CpuBalanceEnabled){$t=0.0;if(-not [double]::TryParse([string]$u.CpuSystemPercent.Text,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$t) -or $t -lt 30 -or $t -gt 100){throw 'Advanced: "whole PC" must be between 30 and 100 %.'};if(-not [double]::TryParse([string]$u.CpuProcessPercent.Text,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$t) -or $t -lt 2 -or $t -gt 100){throw 'Advanced: "one background program" must be between 2 and 100 %.'}}
+                if($null -ne $u.GlobalHotkeyEnabled -and [bool]$u.GlobalHotkeyEnabled.IsChecked -and $null -eq (ConvertFrom-YumHotkeyText -Text ([string]$u.GlobalHotkey.Text))){throw 'General: the shortcut is not valid. Use something like Ctrl+Alt+R (at least one of Ctrl, Alt, Shift or Win, plus one key).'}
                 foreach($k in $vals.Keys){Update-YumConfigValue -Name $k -Value $vals[$k]};Update-YumConfigValue -Name CleanupTargetAvailableGB -Value ([double]$script:Yum.Config.MinimumAvailableGB)
                 foreach($pair in @(@('Mode',[string]$u.Mode.SelectedItem.Tag),@('AutoDetectGames',[bool]$u.AutoDetectGames.IsChecked),@('ProtectGame',[bool]$u.ProtectGame.IsChecked),@('AutoCleanOnGameStart',[bool]$u.AutoCleanOnGameStart.IsChecked),@('GameStandbyGuard',[bool]$u.GameStandbyGuard.IsChecked),@('AutoCloseOptionalApps',[bool]$u.EnableOptionalBackground.IsChecked),@('CpuCareAdaptive',[bool]$u.CpuCareAdaptive.IsChecked),@('CommunityShareEnabled',[bool]$u.CommunityShareEnabled.IsChecked),@('CommunityUseShared',[bool]$u.CommunityUseShared.IsChecked),@('EnableOptionalBackgroundCleanup',$true),@('EnableOptionalServiceCleanup',[bool]$u.EnableOptionalServices.IsChecked),@('StartMonitoringAutomatically',[bool]$u.StartMonitoringAutomatically.IsChecked),@('EnableOnlineResearch',[bool]$u.EnableOnlineResearch.IsChecked),@('ShowTrayIcon',[bool]$u.ShowTrayIcon.IsChecked),@('MinimizeToTray',[bool]$u.MinimizeToTray.IsChecked),@('CloseToBackground',[bool]$u.CloseToBackground.IsChecked),@('MiniBarOnMinimize',[bool]$u.MiniBarOnMinimize.IsChecked),@('EnableSystemScanner',[bool]$u.EnableSystemScanner.IsChecked))){Update-YumConfigValue -Name $pair[0] -Value $pair[1]};$choice=[string]$u.GamePriority.SelectedItem.Content;$stored=switch -Regex ($choice){'^Keep Existing'{'KeepExisting'};'^Above Normal'{'AboveNormal'};'^High'{'High'};default{'Normal'}};Update-YumConfigValue -Name GamePriority -Value $stored
                 if($null -ne $u.GamePowerMode){ Update-YumConfigValue -Name GamePowerMode -Value ([bool]$u.GamePowerMode.IsChecked); Update-YumConfigValue -Name GamePowerPlan -Value $(if($null -ne $u.GamePowerPlan.SelectedItem){[string]$u.GamePowerPlan.SelectedItem.Tag}else{''}); Update-YumConfigValue -Name GamePowerPlanBattery -Value $(if($null -ne $u.GamePowerPlanBattery.SelectedItem){[string]$u.GamePowerPlanBattery.SelectedItem.Tag}else{''}) }
@@ -909,7 +1043,7 @@ function Show-YumSettings {
                 $restarted=$false
                 if($timingNow -ne [string]$sender.Tag.TimingAtOpen -and $null -ne $script:Yum.TelemetryTimer){try{Stop-YumMonitoring;Start-YumMonitoring;$restarted=$true}catch{Write-YumLogException -Context 'Monitoring restart after settings failed' -Exception $_.Exception}}
                 $sender.Tag.TimingAtOpen=$timingNow
-                $sender.Tag.Snapshot=Get-YumSettingsSnapshot -Ui $u;try{$u.Validation.Foreground=$u.Validation.TryFindResource('Success')}catch{};$u.Validation.Text=if($restarted){'Settings saved and applied. Monitoring restarted with the new sampling intervals.'}else{'Settings saved and applied.'};Apply-YumUiConfig;try{Show-YumToast -Text ([string]$u.Validation.Text)}catch{}
+                $sender.Tag.Snapshot=Get-YumSettingsSnapshot -Ui $u;Update-YumSettingsUnsaved -State $sender.Tag;try{$u.Validation.Foreground=$u.Validation.TryFindResource('Success')}catch{};$u.Validation.Text=if($restarted){'Settings saved and applied. Monitoring restarted with the new sampling intervals.'}else{'Settings saved and applied.'};Apply-YumUiConfig;try{Show-YumToast -Text ([string]$u.Validation.Text)}catch{}
             }catch{try{$u.Validation.Foreground=$u.Validation.TryFindResource('Danger')}catch{};$u.Validation.Text=$_.Exception.Message;Write-YumLogException -Context 'Settings apply failed' -Exception $_.Exception}
         })
         if(-not (Enter-YumPage -Key 'Settings' -Window $window)){$window.Owner=$script:Yum.Window;[void]$window.ShowDialog()}
@@ -961,6 +1095,33 @@ function Get-YumDonateUrl {
     return $uri.AbsoluteUri
 }
 
+function Get-YumAboutSupportText {
+    # 5.28.4 (GitHub #23): "This copy" on the About page - for support. The user folder is shown as %USERPROFILE%, so a
+    # copied text carries no user name; the PC name is never included.
+    $hide={ param([string]$P) if($P -and $env:USERPROFILE -and $P.StartsWith($env:USERPROFILE,[StringComparison]::OrdinalIgnoreCase)){ '%USERPROFILE%'+$P.Substring($env:USERPROFILE.Length) }else{ $P } }
+    $win=''
+    try{ $k=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop; $build=[int]$k.CurrentBuildNumber; $name=$(if($build -ge 22000){'Windows 11'}else{'Windows 10'}); $win=('{0} {1} (build {2}.{3})' -f $name,[string]$k.DisplayVersion,$build,[string]$k.UBR) }catch{ $win=[Environment]::OSVersion.VersionString }
+    $net=''; try{ $rel=[int](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction Stop).Release; $net=$(if($rel -ge 533320){'4.8.1'}elseif($rel -ge 528040){'4.8'}elseif($rel -ge 461808){'4.7.2'}else{'4.x ('+$rel+')'}) }catch{}
+    $mode=''; try{ $mode=switch(Get-YumElevationMode){ 'NoPrompt'{'starts without asking'} 'Never'{'never'} default{'asks each time'} } }catch{}
+    $admin=$(if(Test-YumIsElevated){'yes'}else{'no'})
+    $lines=@(
+        ('Version        {0}' -f [string]$script:Yum.Config.Version),
+        ('Installed in   {0}' -f (& $hide ([string]$script:Yum.Root))),
+        ('Settings/logs  {0}' -f (& $hide ([string]$script:Yum.ConfigDirectory))),
+        ('Administrator  running as administrator: {0}; at start: {1}' -f $admin,$mode),
+        ('Windows        {0}, {1}-bit' -f $win,$(if([Environment]::Is64BitOperatingSystem){64}else{32})),
+        ('Runtime        Windows PowerShell {0}, .NET Framework {1}' -f $PSVersionTable.PSVersion.ToString(),$net)
+    )
+    return ($lines -join [Environment]::NewLine)
+}
+
+function Get-YumAboutPrivacyText {
+    # The switches that send something, as they are set on this PC right now.
+    $c=$script:Yum.Config
+    $on={ param($n,[bool]$d) try{ if($c.Contains($n) -and $null -ne $c[$n]){ return $(if([bool]$c[$n]){'on'}else{'off'}) } }catch{}; return $(if($d){'on'}else{'off'}) }
+    return ('On this PC now: update checks {0}  •  online research for unknown programs {1}  •  downloading shared game results {2}  •  sharing your game results {3}.' -f (& $on 'UpdateCheckEnabled' $true),(& $on 'EnableOnlineResearch' $true),(& $on 'CommunityUseShared' $true),(& $on 'CommunityShareEnabled' $false))
+}
+
 function Show-YumAbout {
     # 5.5: own window (feature tiles + quick links) instead of a plain text list.
     try{
@@ -979,6 +1140,14 @@ function Show-YumAbout {
         $window.FindName('OpenLog').Add_Click({try{$log=[string](Get-YumLogPath);if(Test-Path -LiteralPath $log){Start-Process -FilePath 'notepad.exe' -ArgumentList ('"{0}"' -f $log)}else{Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f [string]$script:Yum.ConfigDirectory)}}catch{Write-YumLogException -Context 'Open log failed' -Exception $_.Exception}})
         $window.FindName('OpenProject').Add_Click({try{Start-Process 'https://github.com/bmjsoftware/YumRam'}catch{}})
         $rp=$window.FindName('ReportProblem');if($null -ne $rp){$rp.Add_Click({[void](Open-YumReportProblem)})}
+        # 5.28.4 (GitHub #23): this copy, privacy as set now, and the way to the privacy settings.
+        try{
+            $si=$window.FindName('SupportInfo'); if($null -ne $si){ $si.Text=Get-YumAboutSupportText }
+            $ci=$window.FindName('CopyInfo'); if($null -ne $ci){ $ci.Tag=$si; $ci.Add_Click({param($s,$e) try{ [System.Windows.Clipboard]::SetText([string]$s.Tag.Text); Show-YumToast -Text 'Copied - paste it into your bug report or e-mail.' }catch{} }) }
+            $ps=$window.FindName('PrivacyState'); if($null -ne $ps){ $ps.Text=Get-YumAboutPrivacyText }
+            $pd=$window.FindName('PrivacyDetails'); if($null -ne $pd){ $pd.Add_Click({ try{ Start-Process 'https://bmjsoftware.github.io/privacy.html' }catch{} }) }
+            $pg=$window.FindName('PrivacySettings'); if($null -ne $pg){ $pg.Add_Click({ try{ $script:Yum['SettingsPage']=4; Open-YumPage -Key 'Settings' }catch{} }) }
+        }catch{ Write-YumLogException -Context 'About details failed' -Exception $_.Exception }
         # 5.21.1: donation button - only shown when a donation link is set (Config DonateUrl), only known donation sites.
         # 5.27.0 (business side: first donations matter): the current goal, worded in config (DonateGoalText), and the
         # switch for the occasional support note.
@@ -988,7 +1157,7 @@ function Show-YumAbout {
         try{
             $us=$window.FindName('UpdateStatus');$cu=$window.FindName('CheckUpdates')
             $known=$script:Yum['UpdateInfo']
-            $us.Text=if($null -ne $known){[string]$known.Message}elseif([bool]$script:Yum.Config['UpdateCheckEnabled']){'Checks GitHub once a day.'}else{'Automatic update checks are off (Settings › General).'}
+            $us.Text=if($null -ne $known){[string]$known.Message}elseif([bool]$script:Yum.Config['UpdateCheckEnabled']){'YUMRAM checks GitHub for a new version about every 15 minutes.'}else{'Automatic update checks are off (Settings › General).'}
             $cu.Tag=$us
             $cu.Add_Click({param($s,$e)$s.Tag.Text='Checking GitHub…';try{Start-YumUpdateCheck -Force}catch{$s.Tag.Text=$_.Exception.Message}})
         }catch{}

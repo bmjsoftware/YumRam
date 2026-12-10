@@ -184,7 +184,7 @@
     also checks the code has no registry, service or task write calls, and covers fixture keys (on/off flag, policy,
     missing file, unsigned, unreadable key), services and drivers, task XML (including a malformed one), a tampered
     signed file, and the 64-bit view.
-- **Gaming power mode** (GitHub #27): Settings > Gaming has a new opt-in switch (off by default) that uses a faster
+- **Gaming power mode** (GitHub #27): Settings > CPU and gaming has a new opt-in switch (off by default) that uses a faster
   Windows power plan while a detected game runs (`Core\GamePower.ps1`).
   - Choose from the plans Windows already has: High performance is suggested when installed, and a separate plan can
     be set for battery (default: no change on battery). PCs with only Balanced are told so and pointed to Windows'
@@ -207,6 +207,41 @@
     exact restore, plan already in use, user change mid-game, battery and charger, two games, crash, damaged file,
     turned off mid-game, YUMRAM closing, put back now, missing plan, refused switch, old plan deleted. It also checks
     Settings with this PC's real plans.
+- **Settings and About, redesigned** (GitHub #23).
+  - **Settings** now has six categories in a list on the left, with search:
+    - General: start and close, shortcut, administrator rights, updates.
+    - Appearance.
+    - Memory.
+    - CPU and gaming.
+    - Privacy and data: each online purpose has its own switch and its own explanation, plus the privacy policy, the
+      update setting and the YUMRAM folder.
+    - Advanced: cleanup timing, the per-mode thresholds, CPU care thresholds and sampling intervals (these used to
+      sit among everyday choices).
+  - Search matches a setting's name, its explanation, its group and its page. Name matches come first. Picking a
+    result opens the page, scrolls to the setting and focuses it. Escape clears the search, Down moves into the
+    results and Enter opens one.
+  - An "Unsaved changes" marker follows every edit and clears on Apply or on undo.
+  - **Reset…** asks first and can reset only the page you are on, or every page. Nothing is saved until Apply. The
+    theme, the administrator choice and "Start with Windows" are never reset. The theme is labelled as saved when
+    picked.
+  - Every text box and choice has a screen-reader name, and defaults are shown in the explanations.
+  - All control names and setting keys are unchanged, so nothing is migrated and nothing is reset.
+  - **About** is short and factual: identity, then Updates (check now, plus the true integrity state: signed update
+    list and SHA-256, and the program files are not code-signed yet, see #9), then What YUMRAM does (five lines
+    instead of fourteen tiles), then Privacy.
+    - Privacy shows the switches as they are set on this PC now, links to the privacy policy and has a "Change in
+      Settings" button.
+    - "This copy" gives the version, folders (as %USERPROFILE%), administrator state, Windows build, PowerShell and
+      .NET, with a Copy button. The user and PC names are never included.
+    - It also has the shortcuts, and the licence and credits (WireGuard driver, Cloudflare WARP).
+    - The old "Checks GitHub once a day" text was wrong: it is about every 15 minutes.
+  - Tests\SettingsAboutLayoutTest.ps1 drives both pages in real WPF:
+    - Every control is present.
+    - Categories and placements are as listed above.
+    - Search reaches every visible setting.
+    - The unsaved-changes marker and both reset modes behave as described.
+    - Screen-reader names are set and the minimum size is usable.
+    - The About details contain no user or PC name, privacy matches the settings, and there are no signing claims.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 

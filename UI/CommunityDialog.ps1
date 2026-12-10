@@ -9,7 +9,7 @@ function Show-YumCommunityShareDialog {
     try{
         $kn=Get-YumCpuKnowledge
         $payload=New-YumCommunityPayload -Knowledge $kn
-        if($null -eq $payload){ Show-YumMessage -Message 'There are no game benchmark results on this PC yet. Run Settings › CPU › "Measure games on this PC" first.' -Title 'YUMRAM - Share results' -Buttons 'OK' -Icon 'Information'; return $false }
+        if($null -eq $payload){ Show-YumMessage -Message 'There are no game benchmark results on this PC yet. Run Settings › CPU and gaming › "Measure games on this PC" first.' -Title 'YUMRAM - Share results' -Buttons 'OK' -Icon 'Information'; return $false }
         $text=ConvertTo-YumCommunityText -Payload $payload
         $cfg=Get-YumCommunityConfig
         $how=if($cfg.Endpoint -match '^https://'){'It is sent to the YUMRAM results server over HTTPS.'}else{'Your browser opens a pre-filled GitHub issue; press Create there to share (a GitHub account is needed).'}
@@ -25,7 +25,7 @@ function Show-YumCommunityShareDialog {
       <TextBlock Text="EXACTLY WHAT WOULD BE SHARED" Style="{StaticResource StatLabel}" Margin="0,0,0,4"/>
     </StackPanel>
     <TextBox x:Name="Data" Grid.Row="1" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Surface2}" Foreground="{StaticResource Text}" BorderThickness="0" Padding="8"/>
-    <CheckBox x:Name="Always" Grid.Row="2" Content="Always share my results after a game benchmark (you can turn this off in Settings › Privacy)" Margin="0,10,0,0" Foreground="{StaticResource Text}"/>
+    <CheckBox x:Name="Always" Grid.Row="2" Content="Always share my results after a game benchmark (you can turn this off in Settings › Privacy and data)" Margin="0,10,0,0" Foreground="{StaticResource Text}"/>
     <DockPanel Grid.Row="3" Margin="0,12,0,0">
       <Button x:Name="Share" DockPanel.Dock="Right" Content="Share" Style="{StaticResource PrimaryButton}" MinWidth="100" Margin="8,0,0,0"/>
       <Button x:Name="NotNow" DockPanel.Dock="Right" Content="Not now" MinWidth="100"/>

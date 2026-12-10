@@ -10,7 +10,7 @@ Initialize-YumConfig
 $script:Yum.Config.Logging=$false
 function Assert-That([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
 
-Assert-That ((Get-YumSettingLabel -Key 'SafePressurePercent') -like 'Cleanup:*Safe*') 'Errors name the box, not the config key.'
+Assert-That ((Get-YumSettingLabel -Key 'SafePressurePercent') -like 'Advanced:*Safe*') 'Errors name the box, not the config key.'
 Assert-That ((Get-YumSettingLabel -Key 'Unknown') -eq 'Unknown') 'An unknown key is shown as it is.'
 
 [xml]$x=Read-YumXamlText -Path (Join-Path $root 'UI\Xaml\Settings.xaml'); $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $x))

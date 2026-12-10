@@ -199,7 +199,7 @@ function Invoke-YumGamePowerTick {
         if(-not $want){ [void](Restore-YumGamePower -Reason 'On battery'); return }   # unplugged: back to the user's plan
     } elseif(-not $want -or $want -eq $active){ return }
     if(-not (@(& $script:YumPowerApi.List) -contains $want)){
-        $st.Failed=$true; Set-YumGamePowerNote ('the chosen plan is no longer on this PC - pick another one in Settings > Gaming.') 'Warn'; return
+        $st.Failed=$true; Set-YumGamePowerNote ('the chosen plan is no longer on this PC - pick another one in Settings > CPU and gaming.') 'Warn'; return
     }
     if(-not [bool]$st.Owned){ $st.Previous=$active; $st.Since=(Get-Date).ToString('o') }
     $st.Applied=$want; $st.Owned=$true

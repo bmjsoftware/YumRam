@@ -161,7 +161,7 @@ Assert-That ($null -ne $tw.Icon) 'A YUMRAM window gets YUMRAM''s icon.'; $tw.Clo
 # 11. 5.16.4: anti-stutter (ISLC-style) is opt-in, needs a game and administrator, and never blocks the window.
 $dflt2=Get-Content (Join-Path $repoRoot 'Config\default-config.json') -Raw | ConvertFrom-Json
 Assert-That (-not [bool]$dflt2.GameStandbyGuard -and [int]$dflt2.GameStandbyGuardFreeMB -eq 1024 -and [int]$dflt2.GameStandbyGuardStandbyMB -eq 1024) 'Anti-stutter is off by default with ISLC''s 1 GB / 1 GB rule.'
-Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Settings.xaml')) -match 'x:Name="GameStandbyGuard"') 'Settings > Gaming has the anti-stutter switch.'
+Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Settings.xaml')) -match 'x:Name="GameStandbyGuard"') 'Settings > CPU and gaming has the anti-stutter switch.'
 $script:Yum.Config['GameStandbyGuard']=$true; $script:YumStandbyGuard.LastCheck=[datetime]::MinValue; $script:Yum.Snapshot=[pscustomobject]@{Game=[pscustomobject]@{Detected=$false;ProcessName=''}}
 $c0=[int]$script:YumStandbyGuard.Count; Invoke-YumGameStandbyGuard; Assert-That ([int]$script:YumStandbyGuard.Count -eq $c0) 'No game running: anti-stutter does nothing.'
 $script:Yum.Config['GameStandbyGuard']=$false
