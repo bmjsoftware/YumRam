@@ -63,7 +63,7 @@ try{
     Assert-That ((Get-YumLeftoverRecheckProblem -Item $plain -Used @((Join-Path $pf 'Plain App\app.exe').ToLowerInvariant()) -Forbidden $forb) -match 'installed program') 'A folder an installed program uses now is skipped.'
     # 8.3 short names (C:\Users\RUNNER~1 on GitHub's machines): the same folder in either spelling is recognised.
     $pfShort=''; try{ $pfShort=(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:ProgramFiles).ShortPath }catch{}
-    if($pfShort -and $pfShort -ne $env:ProgramFiles){ Assert-That ((Get-YumLongPath (Join-Path $pfShort 'Gone App\x.exe')) -eq (Join-Path $env:ProgramFiles 'Gone App\x.exe')) ('Short names become long, also for paths that are gone: '+$pfShort) }
+    if($pfShort -and $pfShort -ne $env:ProgramFiles){ $gone=Get-YumLongPath (Join-Path $pfShort 'Gone App\x.exe'); Assert-That ($gone -notmatch '~' -and $gone -eq (Join-Path (Get-YumLongPath $env:ProgramFiles) 'Gone App\x.exe')) ('Short names become long, also for paths that are gone: '+$pfShort) }
     try{ $short=(New-Object -ComObject Scripting.FileSystemObject).GetFolder((Join-Path $pf 'Plain App')).ShortPath }catch{ $short='' }
     if($short -and $short -ne (Join-Path $pf 'Plain App')){ Assert-That ((Get-YumLeftoverRecheckProblem -Item $plain -Used @((Join-Path $short 'app.exe')) -Forbidden $forb) -match 'installed program') ('Short-name spelling of a used folder: '+$short) }
     Assert-That ((Get-YumLeftoverRecheckProblem -Item $plain -Running @((Join-Path $pf 'Plain App\run.exe').ToLowerInvariant()) -Forbidden $forb) -match 'running') 'A folder a program runs from now is skipped.'
