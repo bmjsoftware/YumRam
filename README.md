@@ -175,7 +175,7 @@ Core/       memory engine, CPU care, safety,        UI/         WPF pages (XAML)
 Config/     shipped defaults                        Tests/      test suite + full UI probe
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md) and [SECURITY.md](SECURITY.md). Every release is measured against the previous one (`Tools\Compare-Versions.ps1`).
+See [CONTRIBUTING.md](CONTRIBUTING.md), [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md) and [SECURITY.md](SECURITY.md) and the [code signing policy](Docs/CODE-SIGNING-POLICY.md). Every release is measured against the previous one (`Tools\Compare-Versions.ps1`).
 
 ## Status
 
