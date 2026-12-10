@@ -1139,7 +1139,7 @@ function Show-YumAbout {
         $window.FindName('Version').Text=('Version {0} beta  •  {1}' -f [string]$script:Yum.Config.Version,$admin)
         try{
             if([bool]$script:Yum.Config['GlobalHotkeyEnabled'] -and $null -ne $script:Yum.Hotkey){$window.FindName('HotkeyKeys').Text=[string]$script:Yum.HotkeyText}
-            else{$window.FindName('HotkeyKeys').Text='(off)';$window.FindName('HotkeyText').Text=('Global Free RAM shortcut: {0}. Turn it on in Settings › General.' -f [string]$script:Yum.HotkeyStatus)}
+            else{$window.FindName('HotkeyKeys').Text='Off';$window.FindName('HotkeyText').Text=('Global Free RAM shortcut: {0}. Turn it on in Settings › General.' -f [string]$script:Yum.HotkeyStatus)}
         }catch{}
         # The button's own window is the main window when About is hosted as a page, so close via Tag.
         $closeButton=$window.FindName('Close');$closeButton.Tag=$window
@@ -1147,12 +1147,15 @@ function Show-YumAbout {
         $window.FindName('OpenFolder').Add_Click({try{Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f [string]$script:Yum.ConfigDirectory)}catch{Write-YumLogException -Context 'Open YUMRAM folder failed' -Exception $_.Exception}})
         $window.FindName('OpenLog').Add_Click({try{$log=[string](Get-YumLogPath);if(Test-Path -LiteralPath $log){Start-Process -FilePath 'notepad.exe' -ArgumentList ('"{0}"' -f $log)}else{Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f [string]$script:Yum.ConfigDirectory)}}catch{Write-YumLogException -Context 'Open log failed' -Exception $_.Exception}})
         $window.FindName('OpenProject').Add_Click({try{Start-Process 'https://github.com/bmjsoftware/YumRam'}catch{}})
+        # 5.28.4: What's new - the release notes (Chrome, Firefox and PowerToys all offer them on About).
+        $wn=$window.FindName('WhatsNew');if($null -ne $wn){$wn.Add_Click({try{Start-Process 'https://github.com/bmjsoftware/YumRam/releases'}catch{}})}
         $rp=$window.FindName('ReportProblem');if($null -ne $rp){$rp.Add_Click({[void](Open-YumReportProblem)})}
         # 5.28.4 (GitHub #23): this copy, privacy as set now, and the way to the privacy settings.
         try{
             $si=$window.FindName('SupportInfo'); if($null -ne $si){ $si.Text=Get-YumAboutSupportText }
             $ci=$window.FindName('CopyInfo'); if($null -ne $ci){ $ci.Tag=$si; $ci.Add_Click({param($s,$e) try{ [System.Windows.Clipboard]::SetText([string]$s.Tag.Text); Show-YumToast -Text 'Copied - paste it into your bug report or e-mail.' }catch{} }) }
-            $ps=$window.FindName('PrivacyState'); if($null -ne $ps){ $ps.Text=Get-YumAboutPrivacyText }
+            $ps=$window.FindName('PrivacyState'); if($null -ne $ps){ $ps.Text=((Get-YumAboutPrivacyText) -replace '^On this PC now:\s*','' -replace '\s+•\s+',"
+" -replace '\.\s*$','') }   # one switch per line under the box's own label
             $pd=$window.FindName('PrivacyDetails'); if($null -ne $pd){ $pd.Add_Click({ try{ Start-Process 'https://bmjsoftware.github.io/privacy.html' }catch{} }) }
             $pg=$window.FindName('PrivacySettings'); if($null -ne $pg){ $pg.Add_Click({ try{ $script:Yum['SettingsPage']=4; Open-YumPage -Key 'Settings' }catch{} }) }
         }catch{ Write-YumLogException -Context 'About details failed' -Exception $_.Exception }

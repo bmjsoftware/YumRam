@@ -74,7 +74,7 @@ try{
     # --- About ---
     Show-YumAbout
     $a=$global:YumTestWindow
-    foreach($n in 'Version','NameMeaning','Dedication','DonateGoal','SupportNotes','CheckUpdates','UpdateStatus','Integrity','Capabilities','SupportInfo','CopyInfo','PrivacyState','PrivacyDetails','PrivacySettings','HotkeyKeys','HotkeyText','OpenFolder','OpenLog','OpenProject','ReportProblem','Donate','Close'){ Assert-That ($null -ne $a.FindName($n)) "About.xaml: $n" }
+    foreach($n in 'Version','NameMeaning','Dedication','DonateGoal','SupportNotes','CheckUpdates','UpdateStatus','Integrity','Capabilities','SupportInfo','CopyInfo','PrivacyState','PrivacyDetails','PrivacySettings','HotkeyKeys','HotkeyText','OpenFolder','OpenLog','OpenProject','ReportProblem','WhatsNew','Donate','Close'){ Assert-That ($null -ne $a.FindName($n)) "About.xaml: $n" }
     $info=[string]$a.FindName('SupportInfo').Text
     Assert-That ($info -match [regex]::Escape([string]$script:Yum.Config.Version) -and $info -match 'Windows (10|11)' -and $info -match 'PowerShell 5\.1' -and $info -match 'administrator') ('This copy: '+$info)
     Assert-That (-not ($env:USERNAME -and $info -match [regex]::Escape('\'+$env:USERNAME+'\')) -and $info -notmatch [regex]::Escape([string]$env:COMPUTERNAME)) 'No user name or PC name in the support details.'

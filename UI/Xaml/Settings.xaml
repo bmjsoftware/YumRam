@@ -1,63 +1,146 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<!-- Settings (5.28.4, GitHub #23): categories on the left with search, everyday choices first, expert numbers under
-     Advanced. Styles: UI\Xaml\Theme.xaml. All x:Name values are used by Show-YumSettings in UI\Dialogs.ps1 (FindName
-     works across pages); the setting keys did not change. -->
+<!-- Settings (5.28.4, GitHub #23; look redone in 5.28.4 - user: "it just doesnt look good"): categories with icons on the
+     left, On/Off switches on the right of each line (like Windows 11 Settings), calm cards, a fixed footer for Apply.
+     Styles: UI\Xaml\Theme.xaml plus the ones below. All x:Name values are used by Show-YumSettings in UI\Dialogs.ps1
+     (FindName works across pages); tick-box texts, GroupTitle and RowLabel feed Settings search - keep them. -->
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="YUMRAM - Settings" Width="920" Height="660" MinWidth="760" MinHeight="560" WindowStartupLocation="CenterOwner"
+        Title="YUMRAM - Settings" Width="960" Height="680" MinWidth="760" MinHeight="560" WindowStartupLocation="CenterOwner"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
-    <!-- One settings row: name + one-line explanation on the left, control on the right. -->
-    <Style x:Key="RowLabel" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
-    <Style x:Key="RowHint" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="Margin" Value="0,2,16,0"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
-    <Style x:Key="Row" TargetType="Grid"><Setter Property="Margin" Value="0,0,0,14"/></Style>
-    <Style x:Key="PageTitle" TargetType="TextBlock"><Setter Property="FontSize" Value="20"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,0,0,2"/></Style>
-    <Style x:Key="PageIntro" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,0,0,14"/></Style>
-    <Style x:Key="GroupTitle" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="{StaticResource Brand}"/><Setter Property="Margin" Value="2,6,0,6"/></Style>
-    <Style x:Key="Group" TargetType="Border" BasedOn="{StaticResource Card}"><Setter Property="Margin" Value="0,0,4,16"/><Setter Property="Padding" Value="16,14"/></Style>
-    <Style x:Key="Detail" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="27,2,0,0"/></Style>
-    <Style x:Key="Gap" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}"><Setter Property="Margin" Value="0,12,0,0"/></Style>
+    <!-- Every tick box on these pages is an On/Off switch: what it does on the left, the switch on the right. -->
+    <Style TargetType="CheckBox">
+      <Setter Property="Foreground" Value="{StaticResource Text}"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Margin" Value="0,2"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value><ControlTemplate TargetType="CheckBox">
+          <Grid Background="Transparent">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <ContentPresenter VerticalAlignment="Center" Margin="0,0,20,0" RecognizesAccessKey="False">
+              <ContentPresenter.Resources><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style></ContentPresenter.Resources>
+            </ContentPresenter>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock x:Name="State" Text="Off" Width="26" FontSize="12.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" TextAlignment="Right" Margin="0,0,10,0"/>
+              <Border x:Name="Track" Width="44" Height="22" CornerRadius="11" Background="{StaticResource Bg}" BorderBrush="{StaticResource LineStrong}" BorderThickness="1.5">
+                <Ellipse x:Name="Thumb" Width="12" Height="12" Fill="{StaticResource TextMuted}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,0,0"/>
+              </Border>
+            </StackPanel>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource TextMuted}"/>
+              <Setter TargetName="Thumb" Property="Fill" Value="{StaticResource Text}"/>
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Track" Property="Background" Value="{StaticResource Accent}"/>
+              <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource Accent}"/>
+              <Setter TargetName="Thumb" Property="Fill" Value="White"/>
+              <Setter TargetName="Thumb" Property="Width" Value="14"/>
+              <Setter TargetName="Thumb" Property="Height" Value="14"/>
+              <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+              <Setter TargetName="Thumb" Property="Margin" Value="0,0,3,0"/>
+              <Setter TargetName="State" Property="Text" Value="On"/>
+              <Setter TargetName="State" Property="Foreground" Value="{StaticResource Text}"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource Text}"/>
+              <Setter TargetName="Track" Property="BorderThickness" Value="2"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Gap" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}"><Setter Property="Margin" Value="0,18,0,2"/></Style>
+    <!-- One settings line with a box or a choice: name + short explanation on the left, the control on the right. -->
+    <Style x:Key="RowLabel" TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    <Style x:Key="RowHint" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="Margin" Value="0,3,20,0"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    <Style x:Key="Row" TargetType="Grid"><Setter Property="Margin" Value="0,0,0,18"/></Style>
+    <Style x:Key="PageTitle" TargetType="TextBlock"><Setter Property="FontSize" Value="26"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,0,0,4"/></Style>
+    <Style x:Key="PageIntro" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,0,24,22"/><Setter Property="FontSize" Value="13.5"/></Style>
+    <Style x:Key="GroupTitle" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="15"/><Setter Property="Margin" Value="2,4,0,10"/></Style>
+    <Style x:Key="Group" TargetType="Border" BasedOn="{StaticResource Card}"><Setter Property="Margin" Value="0,0,8,26"/><Setter Property="Padding" Value="22,18"/></Style>
+    <!-- Explanation under a switch: kept clear of the switch column. -->
+    <Style x:Key="Detail" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,3,90,0"/></Style>
+    <Style x:Key="SubDetail" TargetType="TextBlock" BasedOn="{StaticResource Detail}"><Setter Property="Margin" Value="28,3,90,0"/></Style>
+    <!-- A grey panel inside a card for "this PC" facts and extra choices. -->
+    <Style x:Key="Inset" TargetType="Border"><Setter Property="Background" Value="{StaticResource Bg}"/><Setter Property="CornerRadius" Value="10"/><Setter Property="Padding" Value="16,14"/></Style>
+    <!-- Categories: icon, name and a hint; the open one gets a tinted background and an accent bar. -->
+    <Style x:Key="NavItem" TargetType="ListBoxItem">
+      <Setter Property="Foreground" Value="{StaticResource Text}"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Margin" Value="0,0,0,3"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value><ControlTemplate TargetType="ListBoxItem">
+          <Border x:Name="Bd" CornerRadius="8" Background="Transparent" Padding="0,9,10,9">
+            <DockPanel>
+              <Border x:Name="Bar" DockPanel.Dock="Left" Width="3" Height="18" CornerRadius="2" Background="{StaticResource Accent}" Margin="2,0,9,0" Visibility="Hidden" VerticalAlignment="Center"/>
+              <ContentPresenter VerticalAlignment="Center"/>
+            </DockPanel>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{StaticResource SurfaceHover}"/></Trigger>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentSoft}"/>
+              <Setter TargetName="Bar" Property="Visibility" Value="Visible"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource LineStrong}"/><Setter TargetName="Bd" Property="BorderThickness" Value="1"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="NavIcon" TargetType="TextBlock"><Setter Property="FontFamily" Value="{StaticResource IconFont}"/><Setter Property="FontSize" Value="17"/><Setter Property="Width" Value="30"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Foreground" Value="{StaticResource Brand}"/></Style>
+    <Style x:Key="NavName" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style x:Key="NavHint" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="FontSize" Value="11.5"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/></Style>
   </Window.Resources>
   <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="230"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="260"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
     <!-- ============ Categories and search ============ -->
-    <Border Grid.RowSpan="2" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" Padding="14,16,10,14">
+    <Border Grid.RowSpan="2" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" Padding="14,20,12,14">
       <DockPanel>
-        <TextBlock DockPanel.Dock="Top" Text="Settings" Style="{StaticResource AppTitle}" Margin="4,0,0,12"/>
-        <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
-          <TextBox x:Name="SettingsSearch" AutomationProperties.Name="Search settings" ToolTip="Type part of a setting's name or explanation."/>
-          <TextBlock x:Name="SettingsSearchHint" Text="Search settings" Style="{StaticResource Caption}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="9,0,0,0"/>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,16">
+          <TextBlock Text="&#xE713;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="{StaticResource Brand}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+          <TextBlock Text="Settings" Style="{StaticResource AppTitle}" VerticalAlignment="Center"/>
+        </StackPanel>
+        <Grid DockPanel.Dock="Top" Margin="0,0,0,14">
+          <TextBox x:Name="SettingsSearch" Padding="8,6,30,6" AutomationProperties.Name="Search settings" ToolTip="Type part of a setting's name or explanation."/>
+          <TextBlock x:Name="SettingsSearchHint" Text="Find a setting" Style="{StaticResource Caption}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="11,0,0,0"/>
+          <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="13" Foreground="{StaticResource TextMuted}" IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,11,0"/>
         </Grid>
-        <TextBlock x:Name="SearchNone" DockPanel.Dock="Top" Text="No setting matches. Try another word." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="4,4,0,0" Visibility="Collapsed"/>
+        <TextBlock x:Name="SearchNone" DockPanel.Dock="Top" Text="No setting matches. Try another word." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="6,4,0,0" Visibility="Collapsed"/>
         <Grid>
-          <ListBox x:Name="Nav" BorderThickness="0" Background="Transparent" AutomationProperties.Name="Settings categories" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-            <ListBoxItem Tag="0" Padding="10,8" AutomationProperties.Name="General"><StackPanel><TextBlock Text="General" FontWeight="SemiBold"/><TextBlock Text="Start, close, shortcut, admin, updates" Style="{StaticResource Caption}" FontSize="11.5"/></StackPanel></ListBoxItem>
-            <ListBoxItem Tag="1" Padding="10,8" AutomationProperties.Name="Appearance"><StackPanel><TextBlock Text="Appearance" FontWeight="SemiBold"/><TextBlock Text="Theme" Style="{StaticResource Caption}" FontSize="11.5"/></StackPanel></ListBoxItem>
-            <ListBoxItem Tag="2" Padding="10,8" AutomationProperties.Name="Memory"><StackPanel><TextBlock Text="Memory" FontWeight="SemiBold"/><TextBlock Text="RAM goal, how far it may go" Style="{StaticResource Caption}" FontSize="11.5"/></StackPanel></ListBoxItem>
-            <ListBoxItem Tag="3" Padding="10,8" AutomationProperties.Name="CPU and gaming"><StackPanel><TextBlock Text="CPU and gaming" FontWeight="SemiBold"/><TextBlock Text="CPU care, games, power plan" Style="{StaticResource Caption}" FontSize="11.5"/></StackPanel></ListBoxItem>
-            <ListBoxItem Tag="4" Padding="10,8" AutomationProperties.Name="Privacy and data"><StackPanel><TextBlock Text="Privacy and data" FontWeight="SemiBold"/><TextBlock Text="What goes online, local data" Style="{StaticResource Caption}" FontSize="11.5"/></StackPanel></ListBoxItem>
-            <ListBoxItem Tag="5" Padding="10,8" AutomationProperties.Name="Advanced"><StackPanel><TextBlock Text="Advanced" FontWeight="SemiBold"/><TextBlock Text="Thresholds and timing" Style="{StaticResource Caption}" FontSize="11.5"/></StackPanel></ListBoxItem>
+          <ListBox x:Name="Nav" BorderThickness="0" Background="Transparent" AutomationProperties.Name="Settings categories" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource NavItem}">
+            <ListBoxItem Tag="0" AutomationProperties.Name="General"><DockPanel><TextBlock Text="&#xE713;" Style="{StaticResource NavIcon}"/><StackPanel><TextBlock Text="General" Style="{StaticResource NavName}"/><TextBlock Text="Start, close, shortcut, updates" Style="{StaticResource NavHint}"/></StackPanel></DockPanel></ListBoxItem>
+            <ListBoxItem Tag="1" AutomationProperties.Name="Appearance"><DockPanel><TextBlock Text="&#xE790;" Style="{StaticResource NavIcon}"/><StackPanel><TextBlock Text="Appearance" Style="{StaticResource NavName}"/><TextBlock Text="Theme" Style="{StaticResource NavHint}"/></StackPanel></DockPanel></ListBoxItem>
+            <ListBoxItem Tag="2" AutomationProperties.Name="Memory"><DockPanel><TextBlock Text="&#xE9D9;" Style="{StaticResource NavIcon}"/><StackPanel><TextBlock Text="Memory" Style="{StaticResource NavName}"/><TextBlock Text="RAM goal, how far it may go" Style="{StaticResource NavHint}"/></StackPanel></DockPanel></ListBoxItem>
+            <ListBoxItem Tag="3" AutomationProperties.Name="CPU and gaming"><DockPanel><TextBlock Text="&#xE7FC;" Style="{StaticResource NavIcon}"/><StackPanel><TextBlock Text="CPU and gaming" Style="{StaticResource NavName}"/><TextBlock Text="CPU care, games, power plan" Style="{StaticResource NavHint}"/></StackPanel></DockPanel></ListBoxItem>
+            <ListBoxItem Tag="4" AutomationProperties.Name="Privacy and data"><DockPanel><TextBlock Text="&#xE72E;" Style="{StaticResource NavIcon}"/><StackPanel><TextBlock Text="Privacy and data" Style="{StaticResource NavName}"/><TextBlock Text="What goes online, local data" Style="{StaticResource NavHint}"/></StackPanel></DockPanel></ListBoxItem>
+            <ListBoxItem Tag="5" AutomationProperties.Name="Advanced"><DockPanel><TextBlock Text="&#xE9E9;" Style="{StaticResource NavIcon}"/><StackPanel><TextBlock Text="Advanced" Style="{StaticResource NavName}"/><TextBlock Text="Thresholds and timing" Style="{StaticResource NavHint}"/></StackPanel></DockPanel></ListBoxItem>
           </ListBox>
-          <ListBox x:Name="SearchResults" BorderThickness="0" Background="Transparent" Visibility="Collapsed" AutomationProperties.Name="Matching settings" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-            <ListBox.ItemTemplate><DataTemplate><StackPanel Margin="2,3"><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock Text="{Binding Page}" Style="{StaticResource Caption}" FontSize="11.5"/></StackPanel></DataTemplate></ListBox.ItemTemplate>
+          <ListBox x:Name="SearchResults" BorderThickness="0" Background="Transparent" Visibility="Collapsed" AutomationProperties.Name="Matching settings" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource NavItem}">
+            <ListBox.ItemTemplate><DataTemplate><StackPanel Margin="4,0,0,0"><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock Text="{Binding Page}" Style="{StaticResource NavHint}"/></StackPanel></DataTemplate></ListBox.ItemTemplate>
           </ListBox>
         </Grid>
       </DockPanel>
     </Border>
 
     <!-- ============ Pages (headers hidden: the list on the left picks the page) ============ -->
-    <TabControl x:Name="Pages" Grid.Column="1" BorderThickness="0" Background="Transparent" Padding="0" Margin="20,16,14,0">
+    <TabControl x:Name="Pages" Grid.Column="1" BorderThickness="0" Background="Transparent" Padding="0" Margin="32,24,16,0">
       <TabControl.ItemContainerStyle><Style TargetType="TabItem"><Setter Property="Visibility" Value="Collapsed"/><Setter Property="Foreground" Value="{StaticResource Text}"/></Style></TabControl.ItemContainerStyle>
 
       <!-- General -->
       <TabItem Header="General">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="820" HorizontalAlignment="Left">
           <TextBlock Text="General" Style="{StaticResource PageTitle}"/>
           <TextBlock Text="How YUMRAM starts, closes and stays up to date." Style="{StaticResource PageIntro}"/>
           <TextBlock Text="Starting and closing" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <CheckBox x:Name="StartWithWindows" Content="Start YUMRAM when I sign in to Windows"/>
+            <CheckBox x:Name="StartWithWindows" Content="Start YUMRAM when I sign in to Windows" Margin="0"/>
             <CheckBox x:Name="StartMonitoringAutomatically" Content="Start looking after memory as soon as YUMRAM opens" Style="{StaticResource Gap}"/>
             <CheckBox x:Name="CloseToBackground" Content="The X button keeps YUMRAM running in the background" Style="{StaticResource Gap}" ToolTip="On: closing the window hides it and YUMRAM keeps protecting your RAM and games. Right-click the tray icon (near the clock) and choose Exit YUMRAM to quit fully."/>
             <TextBlock Text="To quit fully: right-click the tray icon near the clock and choose Exit YUMRAM. Recommended: on." Style="{StaticResource Detail}"/>
@@ -67,14 +150,14 @@
           </StackPanel></Border>
           <TextBlock Text="Keyboard shortcut" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <CheckBox x:Name="GlobalHotkeyEnabled" Content="Free RAM now with a shortcut that works everywhere (even in a game)"/>
-            <Grid Margin="27,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="160"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <CheckBox x:Name="GlobalHotkeyEnabled" Content="Free RAM now with a shortcut that works everywhere (even in a game)" Margin="0"/>
+            <Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition/></Grid.ColumnDefinitions>
               <TextBox x:Name="GlobalHotkey" ToolTip="For example Ctrl+Alt+R or Ctrl+Shift+F9. Needs at least one of Ctrl, Alt, Shift or Win." AutomationProperties.Name="Global shortcut"/>
-              <TextBlock x:Name="HotkeyState" Grid.Column="1" Text="" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap"/></Grid>
+              <TextBlock x:Name="HotkeyState" Grid.Column="1" Text="" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/></Grid>
           </StackPanel></Border>
           <TextBlock Text="Administrator rights" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <Grid Style="{StaticResource Row}" Margin="0,0,0,6"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="270"/></Grid.ColumnDefinitions>
+            <Grid Style="{StaticResource Row}" Margin="0,0,0,6"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="280"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="When YUMRAM starts" Style="{StaticResource RowLabel}"/>
                 <TextBlock Text="Needed for Deep reclaim, cleaning Windows' own files, naming hidden system programs and 'all users' startup apps. Setting up 'Start without asking' shows one Windows prompt when you press Apply." Style="{StaticResource RowHint}"/></StackPanel>
               <ComboBox x:Name="ElevationMode" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Administrator rights when YUMRAM starts">
@@ -86,26 +169,26 @@
           </StackPanel></Border>
           <TextBlock Text="Updates" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <CheckBox x:Name="UpdateCheckEnabled" Content="Check GitHub for a new YUMRAM (about every 15 minutes)"/>
+            <CheckBox x:Name="UpdateCheckEnabled" Content="Check GitHub for a new YUMRAM (about every 15 minutes)" Margin="0"/>
             <TextBlock Text="Asks GitHub for the latest release; nothing about you or your PC is sent. Recommended: on." Style="{StaticResource Detail}"/>
-            <CheckBox x:Name="UpdateAutoInstall" Content="Install new versions as soon as they come out" Margin="27,10,0,0" ToolTip="Off: you see a banner and choose when to install."/>
-            <TextBlock Text="Each download is checked against its SHA-256 and YUMRAM's update signature before it is used. Never while you play; your settings are kept." Style="{StaticResource Detail}" Margin="54,2,0,0"/>
+            <CheckBox x:Name="UpdateAutoInstall" Content="Install new versions as soon as they come out" Margin="28,18,0,2" ToolTip="Off: you see a banner and choose when to install."/>
+            <TextBlock Text="Each download is checked against its SHA-256 and YUMRAM's update signature before it is used. Never while you play; your settings are kept." Style="{StaticResource SubDetail}"/>
           </StackPanel></Border>
         </StackPanel></ScrollViewer>
       </TabItem>
 
       <!-- Appearance -->
       <TabItem Header="Appearance">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="820" HorizontalAlignment="Left">
           <TextBlock Text="Appearance" Style="{StaticResource PageTitle}"/>
           <TextBlock Text="Pick how YUMRAM looks. Your pick is saved at once (no Apply needed) and used from the next start - Restart now shows it straight away." Style="{StaticResource PageIntro}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <TextBlock Text="Theme" Style="{StaticResource RowLabel}" Margin="0,0,0,10"/>
+            <TextBlock Text="Theme" Style="{StaticResource RowLabel}" FontWeight="SemiBold" Margin="0,0,0,12"/>
             <ListBox x:Name="ThemeList" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Themes">
               <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
               <ListBox.ItemTemplate>
                 <DataTemplate>
-                  <Border Width="230" Margin="0,0,10,10" CornerRadius="8" BorderThickness="1" BorderBrush="{Binding SwLine}" Background="{Binding SwBg}" Padding="10" AutomationProperties.Name="{Binding Label}">
+                  <Border Width="230" Margin="0,0,10,10" CornerRadius="10" BorderThickness="1" BorderBrush="{Binding SwLine}" Background="{Binding SwBg}" Padding="10" AutomationProperties.Name="{Binding Label}">
                     <StackPanel>
                       <Border CornerRadius="6" Background="{Binding SwSurface}" Padding="8" Height="66">
                         <StackPanel>
@@ -135,9 +218,10 @@
 
       <!-- Memory -->
       <TabItem Header="Memory">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="820" HorizontalAlignment="Left">
           <TextBlock Text="Memory" Style="{StaticResource PageTitle}"/>
           <TextBlock Text="How much RAM YUMRAM keeps free and how far it may go to get there. Windows, security software, drivers, your game and the app you are using are never touched." Style="{StaticResource PageIntro}"/>
+          <TextBlock Text="Goal" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="Memory goal (GB)" Style="{StaticResource RowLabel}"/><TextBlock Text="Keep at least this much RAM available. The Overview shows what is reachable on this PC next to the goal. Default 4." Style="{StaticResource RowHint}"/></StackPanel>
@@ -152,23 +236,23 @@
           </StackPanel></Border>
           <TextBlock Text="Extras when RAM is low" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <CheckBox x:Name="EnableOptionalBackground" Content="Close approved optional background apps when RAM is low"/>
+            <CheckBox x:Name="EnableOptionalBackground" Content="Close approved optional background apps when RAM is low" Margin="0"/>
             <TextBlock Text="Only apps you approved. They are asked to close, never killed." Style="{StaticResource Detail}"/>
             <CheckBox x:Name="EnableOptionalServices" Content="Temporarily stop approved optional services (restarted when YUMRAM exits)" Style="{StaticResource Gap}"/>
           </StackPanel></Border>
-          <TextBlock Text="When automatic care starts and how long it waits: Advanced." Style="{StaticResource Caption}" Margin="2,0,0,0"/>
+          <TextBlock Text="When automatic care starts and how long it waits: Advanced." Style="{StaticResource Caption}" Margin="2,0,0,8"/>
         </StackPanel></ScrollViewer>
       </TabItem>
 
       <!-- CPU and gaming -->
       <TabItem Header="CPU and gaming">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="820" HorizontalAlignment="Left">
           <TextBlock Text="CPU and gaming" Style="{StaticResource PageTitle}"/>
           <TextBlock Text="Keep the app or game you are using smooth when something in the background gets busy." Style="{StaticResource PageIntro}"/>
           <TextBlock Text="CPU care" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <CheckBox x:Name="CpuBalanceEnabled" Content="Keep the app I am using smooth when a background program hogs the CPU"/>
-            <TextBlock Text="The busy background program is briefly lowered and put back as soon as it calms down. The app you are using, your game, Windows and services are never touched. Works with or without memory care." Style="{StaticResource Detail}" Margin="27,2,0,14"/>
+            <CheckBox x:Name="CpuBalanceEnabled" Content="Keep the app I am using smooth when a background program hogs the CPU" Margin="0"/>
+            <TextBlock Text="The busy background program is briefly lowered and put back as soon as it calms down. The app you are using, your game, Windows and services are never touched. Works with or without memory care." Style="{StaticResource Detail}" Margin="0,3,90,20"/>
             <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="How strong" Style="{StaticResource RowLabel}"/>
                 <TextBlock Text="Gentle: it waits its turn. Balanced (recommended): also keeps it off part of the CPU and undoes that if it did not help. Strong: Windows' Efficiency mode, steps in sooner - best on battery." Style="{StaticResource RowHint}"/></StackPanel>
@@ -177,38 +261,38 @@
                 <ComboBoxItem Content="Balanced — recommended" Tag="Balanced"/>
                 <ComboBoxItem Content="Strong" Tag="Strong"/>
               </ComboBox></Grid>
-            <CheckBox x:Name="CpuCareStrongOnBattery" Content="Use Strong automatically on a laptop running on battery (saves power and heat)" Margin="0,0,0,12"/>
+            <CheckBox x:Name="CpuCareStrongOnBattery" Content="Use Strong automatically on a laptop running on battery (saves power and heat)" Margin="0,0,0,18"/>
             <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="Never hold back" Style="{StaticResource RowLabel}"/><TextBlock Text="Program names separated by commas, e.g. handbrake, obs64" Style="{StaticResource RowHint}"/></StackPanel>
               <TextBox x:Name="CpuExclusions" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Programs CPU balance never holds back"/></Grid>
-            <Border Background="{StaticResource Bg}" CornerRadius="8" Padding="12,10">
+            <Border Style="{StaticResource Inset}">
               <StackPanel>
                 <TextBlock Text="THIS PC" Style="{StaticResource StatLabel}"/>
                 <TextBlock x:Name="CpuProfileText" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                <CheckBox x:Name="CpuCareAdaptive" Content="While I play, use the level this PC's game benchmark found best" Margin="0,12,0,0" ToolTip="Only while a detected game is in front, and only when the benchmark showed the other level clearly better (10 % or more on repeated runs) for that kind of game and background load."/>
-                <TextBlock x:Name="CpuKnowledgeText" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                <Button x:Name="CpuBench" Content="Measure games on this PC (about 15 min)" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,8,0,0" ToolTip="Runs YUMRAM's own test game next to test background loads with every CPU care level. Your programs are not touched. Close games and keep the laptop plugged in."/>
+                <CheckBox x:Name="CpuCareAdaptive" Content="While I play, use the level this PC's game benchmark found best" Margin="0,14,0,0" ToolTip="Only while a detected game is in front, and only when the benchmark showed the other level clearly better (10 % or more on repeated runs) for that kind of game and background load."/>
+                <TextBlock x:Name="CpuKnowledgeText" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,90,0"/>
+                <Button x:Name="CpuBench" Content="Measure games on this PC (about 15 min)" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,12,0,0" ToolTip="Runs YUMRAM's own test game next to test background loads with every CPU care level. Your programs are not touched. Close games and keep the laptop plugged in."/>
               </StackPanel>
             </Border>
           </StackPanel></Border>
           <TextBlock Text="Games" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <CheckBox x:Name="AutoDetectGames" Content="Detect games automatically"/>
+            <CheckBox x:Name="AutoDetectGames" Content="Detect games automatically" Margin="0"/>
             <CheckBox x:Name="ProtectGame" Content="Never trim the active game" Style="{StaticResource Gap}"/>
             <CheckBox x:Name="AutoCleanOnGameStart" Content="Light RAM clean when a game is noticed" Style="{StaticResource Gap}" ToolTip="Runs after YUMRAM notices a game that is already running (a normal, light clean). To prepare memory BEFORE a game starts, use Play with YUMRAM below."/>
             <CheckBox x:Name="GameStandbyGuard" Content="Anti-stutter while I play: empty Windows' standby cache when free memory runs low" Style="{StaticResource Gap}" ToolTip="Like ISLC: while a game runs, when free memory is below 1 GB and the standby cache is above 1 GB, YUMRAM empties the standby cache (at most every 30 s). Helps some games that stutter when Windows is slow to hand out memory. Off by default."/>
             <TextBlock Text="Needs YUMRAM to run as administrator. Off by default." Style="{StaticResource Detail}"/>
-            <Grid Style="{StaticResource Row}" Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
+            <Grid Style="{StaticResource Row}" Margin="0,20,0,18"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="Game CPU priority" Style="{StaticResource RowLabel}"/><TextBlock Text="CPU scheduling only; this does not add RAM or GPU power." Style="{StaticResource RowHint}"/></StackPanel>
               <ComboBox x:Name="GamePriority" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Game CPU priority"><ComboBoxItem Content="Keep existing"/><ComboBoxItem Content="Normal (default)"/><ComboBoxItem Content="Above normal (game preference)"/><ComboBoxItem Content="High (advanced)"/></ComboBox></Grid>
-            <Border Background="{StaticResource Bg}" CornerRadius="8" Padding="12,10">
+            <Border Style="{StaticResource Inset}">
               <StackPanel>
-                <CheckBox x:Name="GamePowerMode" Content="Gaming power mode: use a faster Windows power plan while I play, and put my plan back after"/>
-                <TextBlock x:Name="GamePowerHint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="Off unless you turn it on. A faster plan keeps the processor at higher speeds while a detected game runs: more heat, fan noise and power use, and on a laptop less battery time. It does not promise more FPS. YUMRAM only picks a plan Windows already has; it never changes the plans themselves. If you pick another plan during a game, YUMRAM leaves your choice."/>
-                <Grid Style="{StaticResource Row}" Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
+                <CheckBox x:Name="GamePowerMode" Content="Gaming power mode: use a faster Windows power plan while I play, and put my plan back after" Margin="0"/>
+                <TextBlock x:Name="GamePowerHint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,90,0" Text="Off unless you turn it on. A faster plan keeps the processor at higher speeds while a detected game runs: more heat, fan noise and power use, and on a laptop less battery time. It does not promise more FPS. YUMRAM only picks a plan Windows already has; it never changes the plans themselves. If you pick another plan during a game, YUMRAM leaves your choice."/>
+                <Grid Style="{StaticResource Row}" Margin="0,16,0,14"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
                   <StackPanel><TextBlock Text="Plan while I play" Style="{StaticResource RowLabel}"/><TextBlock Text="Plugged in (or a desktop PC)." Style="{StaticResource RowHint}"/></StackPanel>
                   <ComboBox x:Name="GamePowerPlan" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Power plan while I play"/></Grid>
-                <Grid x:Name="GamePowerBatteryRow" Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
+                <Grid x:Name="GamePowerBatteryRow" Style="{StaticResource Row}" Margin="0,0,0,10"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
                   <StackPanel><TextBlock Text="On battery" Style="{StaticResource RowLabel}"/><TextBlock Text="A faster plan drains the battery quickly." Style="{StaticResource RowHint}"/></StackPanel>
                   <ComboBox x:Name="GamePowerPlanBattery" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Power plan on battery"/></Grid>
                 <TextBlock x:Name="GamePowerNow" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"/>
@@ -218,16 +302,16 @@
           <TextBlock Text="Play with YUMRAM" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <TextBlock Style="{StaticResource Detail}" Margin="0" Text="Start a game from YUMRAM (or from a desktop shortcut it makes) and it first takes memory back from programs that are idle right now, then starts the game. Your launcher's own shortcuts are never changed."/>
-            <DockPanel Margin="0,10,0,0">
-              <Button x:Name="GamePlayOpen" DockPanel.Dock="Left" Content="Play with YUMRAMâ€¦" Style="{StaticResource GhostButton}" Margin="0,0,12,0" ToolTip="Add your games, play them, or put a shortcut on the desktop."/>
+            <DockPanel Margin="0,14,0,0">
+              <Button x:Name="GamePlayOpen" DockPanel.Dock="Left" Content="Play with YUMRAM…" Style="{StaticResource GhostButton}" Margin="0,0,14,0" ToolTip="Add your games, play them, or put a shortcut on the desktop."/>
               <TextBlock x:Name="GamePlayNow" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center"/>
             </DockPanel>
           </StackPanel></Border>
           <TextBlock Text="Per-game CPU profiles (advanced)" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <TextBlock Style="{StaticResource Detail}" Margin="0" Text="For a game that runs better on particular processors (for example without CPU 0, one thread per core, only the performance cores or the large-cache die) or with another priority. YUMRAM applies it each time the game starts and puts everything back when it closes. Windows' own scheduling is usually best - only change it for a game you have tested."/>
-            <DockPanel Margin="0,10,0,0">
-              <Button x:Name="GameCpuProfilesOpen" DockPanel.Dock="Left" Content="Per-game CPU profiles…" Style="{StaticResource GhostButton}" Margin="0,0,12,0" ToolTip="Make, change, test, import or export profiles, with a map of this PC's processors."/>
+            <DockPanel Margin="0,14,0,0">
+              <Button x:Name="GameCpuProfilesOpen" DockPanel.Dock="Left" Content="Per-game CPU profiles…" Style="{StaticResource GhostButton}" Margin="0,0,14,0" ToolTip="Make, change, test, import or export profiles, with a map of this PC's processors."/>
               <TextBlock x:Name="GameCpuProfilesNow" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center"/>
             </DockPanel>
           </StackPanel></Border>
@@ -236,28 +320,28 @@
 
       <!-- Privacy and data -->
       <TabItem Header="Privacy and data">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="820" HorizontalAlignment="Left">
           <TextBlock Text="Privacy and data" Style="{StaticResource PageTitle}"/>
           <TextBlock Text="YUMRAM has no tracking, analytics or ads and no account. Everything it measures stays on this PC. Each feature that goes online has its own switch below, and each one does only what its text says." Style="{StaticResource PageIntro}"/>
           <TextBlock Text="Naming programs YUMRAM does not know" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <CheckBox x:Name="EnableOnlineResearch" Content="Online research for unidentified programs"/>
+            <CheckBox x:Name="EnableOnlineResearch" Content="Online research for unidentified programs" Margin="0"/>
             <TextBlock Text="Sends the program, publisher and product name to Bing search, then opens up to 4 of the most trustworthy result pages (for example the publisher's own site) - those sites see an ordinary page visit. When off, programs are still identified locally (signatures, installed-software records, services, Store packages)." Style="{StaticResource Detail}"/>
           </StackPanel></Border>
           <TextBlock Text="Game benchmark results" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <CheckBox x:Name="CommunityUseShared" Content="Use game results shared by other people with the same CPU"/>
+            <CheckBox x:Name="CommunityUseShared" Content="Use game results shared by other people with the same CPU" Margin="0"/>
             <TextBlock Text="Once a week YUMRAM downloads a public file of shared results from GitHub (the request carries nothing about you). Used only while you play, only when at least 3 people with your CPU agree, and only until this PC has measured games itself." Style="{StaticResource Detail}"/>
             <CheckBox x:Name="CommunityShareEnabled" Content="Share my game benchmark results (opt-in)" Style="{StaticResource Gap}"/>
             <TextBlock Text="Off unless you turn it on. After &quot;Measure games&quot; YUMRAM shares your CPU model and layout, laptop or desktop, Windows build, YUMRAM version and the frame rates its own test game reached - nothing else (no program names, files, user or PC names, no ID). You see the exact text first." Style="{StaticResource Detail}"/>
-            <Button x:Name="CommunityShareNow" Content="See and share my results now…" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="27,8,0,0"/>
+            <Button x:Name="CommunityShareNow" Content="See and share my results now…" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
           </StackPanel></Border>
           <TextBlock Text="Everything else" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <TextBlock x:Name="PrivacyUpdates" Text="Update checks: set under General › Updates." TextWrapping="Wrap"/>
             <TextBlock Text="The VPN, speed tests, DNS test, VirusTotal look-ups and Report a problem go online only when you use them. The privacy policy lists every one, what it contacts and what is sent." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
             <TextBlock Text="Settings, logs, statistics and learned data stay in the YUMRAM folder on this PC and are never uploaded." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-            <WrapPanel Margin="0,10,0,0">
+            <WrapPanel Margin="0,14,0,0">
               <Button x:Name="GoUpdates" Content="Update settings" Style="{StaticResource GhostButton}" Margin="0,0,8,0"/>
               <Button x:Name="PrivacyDetails" Content="Read the privacy policy" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="https://bmjsoftware.github.io/privacy.html - opens in your browser."/>
               <Button x:Name="OpenDataFolder" Content="Open the YUMRAM folder" Style="{StaticResource GhostButton}"/>
@@ -268,7 +352,7 @@
 
       <!-- Advanced -->
       <TabItem Header="Advanced">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="820" HorizontalAlignment="Left">
           <TextBlock Text="Advanced" Style="{StaticResource PageTitle}"/>
           <TextBlock Text="Fine-tuning for experts. The defaults suit almost every PC; Reset on this page puts them back." Style="{StaticResource PageIntro}"/>
           <TextBlock Text="Automatic memory care" Style="{StaticResource GroupTitle}"/>
@@ -282,12 +366,13 @@
             <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="140"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="Extra margin above the goal (GB)" Style="{StaticResource RowLabel}"/><TextBlock Text="Once automatic care starts, it aims this much above the goal (0 to 2 GB), so it is not triggered again a moment later. Default 0.3." Style="{StaticResource RowHint}"/></StackPanel>
               <TextBox x:Name="Hysteresis" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Extra margin above the goal in GB"/></Grid>
-            <TextBlock Text="When automatic care starts (% of RAM in use) and how many programs it handles per round, for each mode" Style="{StaticResource RowLabel}" Margin="0,4,0,8"/>
+            <TextBlock Text="When automatic care starts (% of RAM in use) and how many programs it handles per round, for each mode" Style="{StaticResource RowLabel}" Margin="0,4,0,10"/>
+            <Border Style="{StaticResource Inset}">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="140"/><ColumnDefinition Width="12"/><ColumnDefinition Width="140"/></Grid.ColumnDefinitions>
               <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-              <TextBlock Grid.Column="1" Text="Starts at % RAM used" Style="{StaticResource StatLabel}" Margin="0,0,0,6"/>
-              <TextBlock Grid.Column="3" Text="Programs per round" Style="{StaticResource StatLabel}" Margin="0,0,0,6"/>
+              <TextBlock Grid.Column="1" Text="Starts at % RAM used" Style="{StaticResource StatLabel}" Margin="0,0,0,8"/>
+              <TextBlock Grid.Column="3" Text="Programs per round" Style="{StaticResource StatLabel}" Margin="0,0,0,8"/>
               <TextBlock Grid.Row="1" Text="Safe" VerticalAlignment="Center"/>
               <TextBox x:Name="SafePressure" Grid.Row="1" Grid.Column="1" Margin="0,0,0,8" AutomationProperties.Name="Safe: starts at percent RAM used"/><TextBox x:Name="SafePass" Grid.Row="1" Grid.Column="3" Margin="0,0,0,8" AutomationProperties.Name="Safe: programs per round"/>
               <TextBlock Grid.Row="2" Text="Balanced" VerticalAlignment="Center"/>
@@ -295,6 +380,7 @@
               <TextBlock Grid.Row="3" Text="Aggressive" VerticalAlignment="Center"/>
               <TextBox x:Name="AggressivePressure" Grid.Row="3" Grid.Column="1" AutomationProperties.Name="Aggressive: starts at percent RAM used"/><TextBox x:Name="AggressivePass" Grid.Row="3" Grid.Column="3" AutomationProperties.Name="Aggressive: programs per round"/>
             </Grid>
+            </Border>
           </StackPanel></Border>
           <TextBlock Text="When CPU care steps in" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
@@ -307,7 +393,7 @@
           </StackPanel></Border>
           <TextBlock Text="How often YUMRAM takes readings (sampling)" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <TextBlock Text="Lower is more responsive but uses more CPU. Readings restart by themselves when you apply a change." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+            <TextBlock Text="Lower is more responsive but uses more CPU. Readings restart by themselves when you apply a change." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,16"/>
             <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="140"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="RAM and CPU (seconds)" Style="{StaticResource RowLabel}"/><TextBlock Text="Default 0.5." Style="{StaticResource RowHint}"/></StackPanel>
               <TextBox x:Name="TelemetryInterval" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="RAM and CPU reading interval in seconds"/></Grid>
@@ -329,14 +415,15 @@
     </TabControl>
 
     <!-- ============ Footer: unsaved state, message, actions ============ -->
-    <DockPanel Grid.Row="1" Grid.Column="1" Margin="20,10,14,14">
+    <Border Grid.Row="1" Grid.Column="1" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="32,12,16,12">
+    <DockPanel>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
         <Button x:Name="Reset" Content="Reset…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Put this page, or every page, back to YUMRAM's defaults. Nothing is saved until you press Apply."/>
         <Button x:Name="Close" Content="Close" Margin="0,0,8,0" MinWidth="80"/>
-        <Button x:Name="Apply" Content="Apply" Style="{StaticResource PrimaryButton}" MinWidth="90"/>
+        <Button x:Name="Apply" Content="Apply" Style="{StaticResource PrimaryButton}" MinWidth="110"/>
       </StackPanel>
-      <TextBlock x:Name="UnsavedNote" DockPanel.Dock="Left" Text="● Unsaved changes" Foreground="{StaticResource Warning}" VerticalAlignment="Center" Margin="0,0,12,0" Visibility="Collapsed" AutomationProperties.Name="You have unsaved changes"/>
-      <Border VerticalAlignment="Center" Margin="0,0,12,0" Padding="10,6" CornerRadius="8" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+      <TextBlock x:Name="UnsavedNote" DockPanel.Dock="Left" Text="● Unsaved changes" Foreground="{StaticResource Warning}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0" Visibility="Collapsed" AutomationProperties.Name="You have unsaved changes"/>
+      <Border VerticalAlignment="Center" Margin="0,0,12,0" Padding="10,6" CornerRadius="8" Background="{StaticResource Bg}" BorderBrush="{StaticResource Warning}" BorderThickness="1">
         <Border.Style><Style TargetType="Border"><Style.Triggers>
           <DataTrigger Binding="{Binding Text, ElementName=Validation}" Value=""><Setter Property="Visibility" Value="Hidden"/></DataTrigger>
           <DataTrigger Binding="{Binding Text, ElementName=Validation}" Value="{x:Null}"><Setter Property="Visibility" Value="Hidden"/></DataTrigger>
@@ -344,5 +431,6 @@
         <TextBlock x:Name="Validation" Foreground="{StaticResource Warning}" TextWrapping="Wrap" MaxHeight="40" TextTrimming="CharacterEllipsis"/>
       </Border>
     </DockPanel>
+    </Border>
   </Grid>
 </Window>

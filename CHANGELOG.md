@@ -5,6 +5,16 @@
 - **Quick scan works again** (broken since 5.27.8): starting a Quick scan, a scan of one folder (also from the right-click
   menu) or a Full scan on a PC with one drive stopped at once with "The property 'Count' cannot be found" - nothing
   was scanned. Found by the full UI test; `Tests\ScanStartTest.ps1` now starts all three the way the app does.
+- **New Settings, About and Diagnostics pages** (user: "needs whole redesign"; compared with Windows 11 Settings,
+  PowerToys, Chrome, Firefox, VS Code, Malwarebytes, CCleaner 7, Bitdefender, Discord, Steam, Spotify, Reliability
+  Monitor, HWiNFO, WhoCrashed and OCCT):
+  - Settings: a sidebar with icons, each page in titled groups, On/Off switches instead of tick boxes, wider spacing and
+    a footer that stays put; every setting, search and Reset work as before. Fixed the garbled "Play with YUMRAM…".
+  - About: name, version and update status together with one "Check for updates" button; large links for What's new
+    (new: the release notes), Report a problem, Privacy policy and Project page; privacy switches one per line; the
+    Ctrl+number list showed the wrong pages (Security, Updates…) - it now shows what each key really opens.
+  - Diagnostics: a status line in words and colour, tiles with icons, real tabs, friendly empty lists, each graph with
+    its value now in big next to its name, and each test showing how long it takes and how hard it works the PC.
 - **Scans use several processor cores** (user: "can we make full scan fast"): the folder walk feeds up to 8 workers
   (one core left free, below-normal priority so the PC stays usable; big files one at a time). Program Files\Common
   Files with the full rule set: 39.9 s on one core, 7.9 s now; the 150-program check went from 37.8 s to 8.7 s.

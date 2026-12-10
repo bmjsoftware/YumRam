@@ -320,15 +320,22 @@ function Show-YumDiagIncident {
 function New-YumDiagChart {
     param($Metric,$Data,$Latest,$Coverage)
     $st=$script:Yum['DiagPage']; $host_=$st.Ui.ChartHost
-    $card=New-Object System.Windows.Controls.Border; try{ $card.Style=$host_.TryFindResource('Card') }catch{}; $card.Padding='14,10'; $card.Margin='0,0,0,10'
+    $card=New-Object System.Windows.Controls.Border; try{ $card.Style=$host_.TryFindResource('Card') }catch{}; $card.Padding='20,14'; $card.Margin='0,0,0,12'
     $sp=New-Object System.Windows.Controls.StackPanel; $card.Child=$sp
     $key=[string]$Metric.Key; $unit=[string]$Metric.Unit
     $rows=@($Data.Rows | Where-Object { $null -ne $_.$key })
     $now=$null; if($null -ne $Latest){ $now=$Latest.$key }
     $fmt={ param($v) if($null -eq $v){ return 'not available' }; if($unit -eq 'MB' -and [double]$v -ge 1024){ return ('{0:N1} GB' -f ([double]$v/1024)) }; return ('{0:N0} {1}' -f [double]$v,$unit) }
-    $head='{0}  -  now {1}' -f $Metric.Title,(& $fmt $now)
-    if($rows.Count){ $head+=('  ·  highest {0} in this window' -f (& $fmt (($rows | Measure-Object $key -Maximum).Maximum))) }
-    [void]$sp.Children.Add((New-YumDiagText -Text $head -Bold -Margin '0'))
+    # 5.28.4: the value now, big and in the graph's colour next to the name (as HWiNFO, HWMonitor and Task Manager show it).
+    $series=$null; try{ $series=$host_.TryFindResource($(switch($key){ 'CpuPct'{'SeriesCpu'} 'GpuPct'{'SeriesGpu'} 'VramMB'{'SeriesGpu'} 'MemPct'{'SeriesMemory'} 'CommitPct'{'SeriesMemory'} default{'Brand'} })) }catch{}
+    $hd=New-Object System.Windows.Controls.DockPanel
+    $nowSp=New-Object System.Windows.Controls.StackPanel; $nowSp.Margin='16,0,0,0'; [System.Windows.Controls.DockPanel]::SetDock($nowSp,'Right')
+    $big=New-Object System.Windows.Controls.TextBlock; $big.Text=$(if($null -eq $now){ '--' }else{ & $fmt $now }); $big.FontSize=22; $big.FontWeight=[System.Windows.FontWeights]::SemiBold; $big.HorizontalAlignment='Right'; if($null -ne $now -and $null -ne $series){ $big.Foreground=$series }
+    [void]$nowSp.Children.Add($big)
+    $hi=$(if($rows.Count){ 'highest {0}' -f (& $fmt (($rows | Measure-Object $key -Maximum).Maximum)) }else{ 'no readings yet' }); $hiTb=New-YumDiagText -Text $hi -Caption -Margin '0'; $hiTb.HorizontalAlignment='Right'; [void]$nowSp.Children.Add($hiTb)
+    [void]$hd.Children.Add($nowSp)
+    $ttl=New-YumDiagText -Text ([string]$Metric.Title) -Bold -Margin '0'; $ttl.FontSize=15; $ttl.VerticalAlignment='Center'; [void]$hd.Children.Add($ttl)
+    [void]$sp.Children.Add($hd)
     $last=$(if($rows.Count){ ([datetime]$rows[-1].Time).ToLocalTime().ToString('T') }else{ 'none' })
     [void]$sp.Children.Add((New-YumDiagText -Text ('Source: {0} · unit {1} · every {2} s{3} · last reading {4}' -f $Metric.Source,$unit,[int]$Data.Step,$(if([int]$Data.Step -gt 10){' (highest value per point)'}else{''}),$last) -Caption -Margin '0,2,0,6'))
     if(-not $rows.Count){
