@@ -67,28 +67,65 @@ static class YumramSetup
         }
     }
 
+    // 5.28.4 (GitHub #17): the package is checked and unpacked into a fresh folder next to the install (Launcher\SafeZip.cs:
+    // no entry can land outside it, nothing is written if one entry is unsafe), its VERSION and main files are checked,
+    // the current program files are backed up to .previous (built as .previous-new first, so the last good backup is
+    // never deleted before the new one is complete), and only then copied in. If copying fails, the backup is put back:
+    // the result is the old complete version or the new complete version, never a mix. User data is never overwritten.
+    static readonly string[] SkipTop = { ".previous", ".previous-new", ".git", "Runtime", "cpu-bench" };
+    static bool IsRootUserData(string rel) { return rel.IndexOf('\\') < 0 && (rel.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".log", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".dat", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)); }
+    static void CopyTree(string from, string to, bool userDataToo, bool renameRunningExe)   // userDataToo=false: user data is left out (backup) or kept (install)
+    {
+        foreach (string file in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+        {
+            string rel = file.Substring(from.Length).TrimStart('\\');
+            if (Array.IndexOf(SkipTop, rel.Split('\\')[0]) >= 0 || rel.EndsWith(".old", StringComparison.OrdinalIgnoreCase)) continue;
+            string dest = Path.Combine(to, rel);
+            if (IsRootUserData(rel) && (!userDataToo || File.Exists(dest))) continue;   // user data: never copied over, never part of the backup
+            if (YumZip.SafeZip.HasReparsePoint(Path.GetDirectoryName(dest), to)) throw new IOException("a link inside the install folder: " + Path.GetDirectoryName(dest));
+            Directory.CreateDirectory(Path.GetDirectoryName(dest));
+            if (renameRunningExe && File.Exists(dest) && string.Equals(Path.GetFileName(dest), "YUMRAM.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                try { if (File.Exists(dest + ".old")) File.Delete(dest + ".old"); } catch { }
+                File.Move(dest, dest + ".old"); // works even while YUMRAM.exe runs
+            }
+            File.Copy(file, dest, true);
+        }
+    }
+
     public static void Install(string dir, bool startMenu, bool desktop, bool register)
     {
-        Directory.CreateDirectory(dir);
-        using (var z = new ZipArchive(Payload(), ZipArchiveMode.Read))
+        dir = Path.GetFullPath(dir).TrimEnd('\\');
+        string parent = Path.GetDirectoryName(dir);
+        if (parent != null) Directory.CreateDirectory(parent);
+        if (Directory.Exists(dir) && YumZip.SafeZip.HasReparsePoint(dir, Path.GetPathRoot(dir))) throw new IOException("The install folder is a link (junction); choose another folder: " + dir);
+        string staging = dir + ".setup-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        try
         {
-            foreach (var e in z.Entries)
+            YumZip.SafeZip.ExtractToNewFolder(Payload(), staging);
+            foreach (string need in new[] { "VERSION", "YUMRAM.exe", @"App\YUMRAM.ps1" })
+                if (!File.Exists(Path.Combine(staging, need))) throw new InvalidDataException("The installer package is incomplete (" + need + " missing). Nothing was changed.");
+            string v = File.ReadAllText(Path.Combine(staging, "VERSION")).Trim();
+            if (Version != "?" && Version != "" && v != Version) throw new InvalidDataException("The package says version " + v + " but the installer is " + Version + ". Nothing was changed.");
+            Directory.CreateDirectory(dir);
+            bool upgrade = File.Exists(Path.Combine(dir, @"App\YUMRAM.ps1"));
+            string previous = Path.Combine(dir, ".previous"), fresh = Path.Combine(dir, ".previous-new");
+            if (upgrade)
             {
-                if (string.IsNullOrEmpty(e.Name)) continue;
-                string rel = e.FullName.Replace('/', '\\');
-                string dest = Path.GetFullPath(Path.Combine(dir, rel));
-                if (!dest.StartsWith(Path.GetFullPath(dir), StringComparison.OrdinalIgnoreCase)) continue; // zip-slip guard
-                bool rootUserData = rel.IndexOf('\\') < 0 && (rel.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".log", StringComparison.OrdinalIgnoreCase));
-                if (rootUserData && File.Exists(dest)) continue; // keep the user's settings and data
-                Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                if (File.Exists(dest) && dest.EndsWith("YUMRAM.exe", StringComparison.OrdinalIgnoreCase))
-                {
-                    try { if (File.Exists(dest + ".old")) File.Delete(dest + ".old"); } catch { }
-                    File.Move(dest, dest + ".old"); // works even while YUMRAM.exe runs
-                }
-                e.ExtractToFile(dest, true);
+                if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
+                CopyTree(dir, fresh, false, false);
+                if (!File.Exists(Path.Combine(fresh, @"App\YUMRAM.ps1"))) throw new IOException("The backup of the current version is incomplete. Nothing was changed.");
+                if (Directory.Exists(previous)) Directory.Delete(previous, true);
+                Directory.Move(fresh, previous);
+            }
+            try { CopyTree(staging, dir, false, true); }
+            catch
+            {
+                if (upgrade) { try { CopyTree(previous, dir, false, true); } catch { } }
+                throw;
             }
         }
+        finally { try { if (Directory.Exists(staging)) Directory.Delete(staging, true); } catch { } }
         string exe = Path.Combine(dir, "YUMRAM.exe");
         if (startMenu) Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "YUMRAM.lnk"), exe, dir);
         if (desktop) Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "YUMRAM.lnk"), exe, dir);

@@ -20,14 +20,14 @@ try{
 
     # --- build a setup with a tiny payload (VERSION + a stand-in YUMRAM.exe)
     $payload=Join-Path $work 'payload'; New-Item -ItemType Directory -Path $payload | Out-Null
-    [IO.File]::WriteAllText((Join-Path $payload 'VERSION'),"9.9.9`r`n"); [IO.File]::WriteAllText((Join-Path $payload 'YUMRAM.exe'),'stand-in')
+    [IO.File]::WriteAllText((Join-Path $payload 'VERSION'),"9.9.9`r`n"); [IO.File]::WriteAllText((Join-Path $payload 'YUMRAM.exe'),'stand-in'); New-Item -ItemType Directory (Join-Path $payload 'App') | Out-Null; [IO.File]::WriteAllText((Join-Path $payload 'App\YUMRAM.ps1'),'# stand-in')
     $zip=Join-Path $work 'payload.zip'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($payload,$zip)
     $exe=Join-Path $work 'setup.exe'
     $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $refs=@('System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll','Microsoft.CSharp.dll','System.Core.dll') | ForEach-Object { '/reference:'+$_ }
-    $out=& $csc /nologo /target:winexe ('/out:'+$exe) ('/resource:'+$zip+',YUMRAM.zip') @refs (Join-Path $repoRoot 'Launcher\YumramSetup.cs') 2>&1
+    $out=& $csc /nologo /target:winexe ('/out:'+$exe) ('/resource:'+$zip+',YUMRAM.zip') @refs (Join-Path $repoRoot 'Launcher\YumramSetup.cs') (Join-Path $repoRoot 'Launcher\SafeZip.cs') 2>&1
     Assert-That ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $exe)) ('Setup compiles ' + (($out | Out-String).Trim()))
 
     function Invoke-TestSetup { param([string]$Dir,[string[]]$Switches)

@@ -31,7 +31,7 @@ static class YumramLauncher
 {
     // Root-level files that belong to the user and are never replaced or removed by an update.
     static readonly string[] UserDataExtensions = { ".json", ".log", ".tmp" };
-    static readonly string[] SkipDirs = { ".previous", ".git", "Runtime", "cpu-bench" };
+    static readonly string[] SkipDirs = { ".previous", ".previous-new", ".git", "Runtime", "cpu-bench" };
 
     [STAThread]
     static int Main(string[] args)
@@ -140,11 +140,22 @@ static class YumramLauncher
         }
         Log(target, "Updater: applying update from " + staging);
 
-        // 1) Back up the current program files (not user data) to .previous.
-        string previous = Path.Combine(target, ".previous");
+        // 5.28.4 (GitHub #17): neither the staged update nor the install folder may be (or sit behind) a link / junction,
+        // and the staged files must be a complete package before anything in the install is touched.
+        if (YumZip.SafeZip.HasReparsePoint(staging, Path.GetPathRoot(staging))) throw new InvalidOperationException("The update folder is behind a link; nothing was changed.");
+        if (YumZip.SafeZip.HasReparsePoint(target, Path.GetPathRoot(target))) throw new InvalidOperationException("The YUMRAM folder is a link; nothing was changed.");
+        foreach (string need in new[] { "VERSION", "YUMRAM.exe", @"App\YUMRAM.ps1" }) if (!File.Exists(Path.Combine(staging, need))) throw new InvalidOperationException("The update package is incomplete (" + need + " missing); nothing was changed.");
+        foreach (string d in Directory.GetDirectories(staging, "*", SearchOption.AllDirectories)) if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) throw new InvalidOperationException("The update package contains a link (" + d + "); nothing was changed.");
+
+        // 1) Back up the current program files (not user data) to .previous. 5.28.4 (#17): built as .previous-new and
+        // checked first - the last good backup is only replaced once the new one is complete.
+        string previous = Path.Combine(target, ".previous"), fresh = Path.Combine(target, ".previous-new");
+        if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
+        Directory.CreateDirectory(fresh);
+        CopyProgramFiles(target, fresh, true);
+        if (!File.Exists(Path.Combine(fresh, @"App\YUMRAM.ps1"))) throw new InvalidOperationException("The backup of the current version is incomplete; nothing was changed.");
         if (Directory.Exists(previous)) Directory.Delete(previous, true);
-        Directory.CreateDirectory(previous);
-        CopyProgramFiles(target, previous, true);
+        Directory.Move(fresh, previous);
 
         // 2) Copy the update in. The running YUMRAM.exe cannot be overwritten, but it can be renamed.
         try
@@ -388,7 +399,7 @@ static class YumramLauncher
     // 5.27.8 (audit): every data file and folder YUMRAM writes next to itself (Tests\UninstallListTest.ps1 fails when a new
     // one is missing here), plus the themed icons (icon-<colour>.ico).
     static readonly string[] OwnDirs = { "App", "Config", "Core", "UI", "Launcher", "Tools", "Runtime", ".previous", "cpu-bench",
-        "threat-db", "clamav", "uninstall-backups", "scan-quarantine", "dist" };
+        "threat-db", "clamav", "uninstall-backups", "scan-quarantine", "dist", ".previous-new" };
     static readonly string[] OwnFilePatterns = { "icon-*.ico" };
     static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "LICENSE", "YUMRAM.exe.old",
         "warp-device.dat", "wireguard-tunnels.json", "vpn-state.json", "uninstall-history.txt", "uninstall-last.txt",

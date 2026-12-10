@@ -261,6 +261,16 @@ function Receive-YumUpdateDownload {
     return $r
 }
 
+function Get-YumSafeZipType {
+    # 5.28.4 (#17): Launcher\SafeZip.cs, compiled once per session. $false only when the file is missing (old copies).
+    if('YumZip.SafeZip' -as [type]){ return $true }
+    $src=Join-Path ([string]$script:Yum.Root) 'Launcher\SafeZip.cs'
+    if(-not [IO.File]::Exists($src)){ return $false }
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -Path $src -ReferencedAssemblies 'System.IO.Compression'
+    return $true
+}
+
 function Install-YumUpdate {
     # Downloads, verifies and stages the update, then hands over to the new YUMRAM.exe.
     # Returns @{Success;Message;Staging}. With -NoLaunch (tests) it only stages.
@@ -278,7 +288,10 @@ function Install-YumUpdate {
         if($hash -ne $signedSha){throw ('The download does not match its signed SHA-256 (signed {0}, got {1}). Nothing was installed.' -f $signedSha,$hash)}
         $staging=Join-Path $work 'staging'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [IO.Compression.ZipFile]::ExtractToDirectory($zip,$staging)
+        # 5.28.4 (GitHub #17): unpacked with YUMRAM's checked extraction (Launcher\SafeZip.cs) into a fresh folder - no
+        # entry can land outside it and nothing is written when one entry is unsafe.
+        if(Get-YumSafeZipType){ [void][YumZip.SafeZip]::ExtractToNewFolder($zip,$staging) }
+        else{ [IO.Compression.ZipFile]::ExtractToDirectory($zip,$staging) }
         # Accept a zip with a single top-level folder.
         if(-not (Test-Path -LiteralPath (Join-Path $staging 'App\YUMRAM.ps1'))){
             $dirs=@(Get-ChildItem -LiteralPath $staging -Directory)

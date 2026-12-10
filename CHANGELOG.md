@@ -27,6 +27,15 @@
   try ("needs administrator rights"). A service that is gone, already running, disabled, reconfigured since, or from
   before a restart is left as it is. The file is treated as untrusted (size, names, duplicates, 64 entries max).
   Tests\ServiceRecoveryTest.ps1.
+- **Installer and updater unpack safely and upgrade all-or-nothing** (GitHub #17): new Launcher\SafeZip.cs, used by
+  YUMRAM-Setup.exe, YUMRAM.exe and the in-app updater. Every entry is checked before anything is written (no rooted,
+  drive, UNC or device paths, no "..", no ":" streams, no reserved names, no control/invalid characters, no trailing
+  dot/space, no duplicates or case/file-folder clashes; limits on count, size, ratio, depth and path length) and the
+  containment check uses a trailing separator (the old prefix check let "...\YUMRAM-backup\x" pass as inside
+  "...\YUMRAM"). Setup unpacks into a fresh folder, checks VERSION and the main files, builds the backup as
+  .previous-new before replacing .previous, then copies in; if copying fails the old version is put back. Links /
+  junctions in the way are refused. Tests\InstallerSafetyTest.ps1 (unsafe names, collisions, junction, zip bomb, an
+  upgrade keeping user data, a locked file rolling back).
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 

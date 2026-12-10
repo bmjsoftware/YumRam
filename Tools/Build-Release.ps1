@@ -24,7 +24,7 @@ try{
     # 5.12: only what runs YUMRAM. Build scripts, launcher sources, tests and docs stay in the repository.
     $include=@('App','Config','Core','UI')
     foreach($d in $include){ Copy-Item -LiteralPath (Join-Path $root $d) -Destination (Join-Path $stage $d) -Recurse -Force }
-    New-Item -ItemType Directory -Path (Join-Path $stage 'Launcher') -Force | Out-Null; Copy-Item -LiteralPath (Join-Path $root 'Launcher\YUMRAM.ico') -Destination (Join-Path $stage 'Launcher')
+    New-Item -ItemType Directory -Path (Join-Path $stage 'Launcher') -Force | Out-Null; Copy-Item -LiteralPath (Join-Path $root 'Launcher\YUMRAM.ico') -Destination (Join-Path $stage 'Launcher'); Copy-Item -LiteralPath (Join-Path $root 'Launcher\SafeZip.cs') -Destination (Join-Path $stage 'Launcher')   # 5.28.4 (#17): the in-app updater unpacks with it
     # 5.15: the game benchmark (Settings > CPU > Measure games on this PC) ships with the program.
     New-Item -ItemType Directory -Path (Join-Path $stage 'Tools') -Force | Out-Null; Copy-Item -LiteralPath (Join-Path $root 'Tools\Bench-CpuCare.ps1') -Destination (Join-Path $stage 'Tools')
     foreach($f in 'README.md','CHANGELOG.md','LICENSE'){   # GPL: the licence text ships with every copy
@@ -69,7 +69,7 @@ try{
     $setupExe=Join-Path $OutDir ('YUMRAM-Setup-{0}.exe' -f $Version)
     $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $refs=@('System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll','Microsoft.CSharp.dll','System.Core.dll') | ForEach-Object { '/reference:'+$_ }
-    $setupArgs=@('/nologo','/target:winexe','/optimize+',('/out:"{0}"' -f $setupExe),('/win32icon:"{0}"' -f (Join-Path $root 'Launcher\YUMRAM.ico')),('/resource:"{0}",YUMRAM.zip' -f $zip))+$refs+@(('"{0}"' -f (Join-Path $root 'Launcher\YumramSetup.cs')),('"{0}"' -f ($setupVer=& (Join-Path $PSScriptRoot 'New-VersionInfo.ps1') -Version $Version)))
+    $setupArgs=@('/nologo','/target:winexe','/optimize+',('/out:"{0}"' -f $setupExe),('/win32icon:"{0}"' -f (Join-Path $root 'Launcher\YUMRAM.ico')),('/resource:"{0}",YUMRAM.zip' -f $zip))+$refs+@(('"{0}"' -f (Join-Path $root 'Launcher\YumramSetup.cs')),('"{0}"' -f (Join-Path $root 'Launcher\SafeZip.cs')),('"{0}"' -f ($setupVer=& (Join-Path $PSScriptRoot 'New-VersionInfo.ps1') -Version $Version)))
     $setupOut=& $csc @setupArgs 2>&1
     try{ Remove-Item -LiteralPath $setupVer -Force -ErrorAction SilentlyContinue }catch{}
     if($LASTEXITCODE -ne 0){throw ("Building the installer failed:`n{0}" -f ($setupOut -join "`n"))}
