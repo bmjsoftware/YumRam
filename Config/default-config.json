@@ -443,6 +443,7 @@
   "ReclaimLowPriorityStandby": true,
   "ReclaimStandbyList": true,
   "ReclaimSystemWorkingSet": true,
+  "ReclaimAllowFullEmpty": false,
   "ReclaimHistoryLimit": 20,
   "ReclaimModifiedPageList": true,
   "ReclaimSystemFileCache": true,

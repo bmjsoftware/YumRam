@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
 
 # YUMRAM
 
@@ -34,7 +34,8 @@ Most "RAM cleaners" flush everything and show a big number. YUMRAM is different:
 | | |
 |---|---|
 | **Automatic care** | Keeps Available RAM above your goal with small, paced trims; backs off when the goal is out of reach. |
-| **Free RAM now / Deep reclaim** | One click or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> from anywhere. Deep also empties memory lists and merges identical pages. |
+| **Free RAM now / Deep reclaim** | One click or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> from anywhere. Only programs that are idle right now are trimmed: CPU and disk activity are checked just before acting, in every mode. Each one gives back part of its memory (bounded), not all of it, and its identity is checked again right before the trim. Deep looks at more programs, trims more, and also empties memory lists and merges identical pages, but never the cache while a game runs. Every result shows what was trimmed, what was left alone and why, and how much was still free 5, 15 and 30 s later. |
+| **Play with YUMRAM** | Add a game once (its program, its shortcut, or a Steam / Epic / Battle.net link) and press *Play*, or use the desktop shortcut YUMRAM makes. YUMRAM first takes memory back from programs that are idle right now, then starts the game. It never touches the game, its launcher, voice chat, overlays or anti-cheat, and treats programs it cannot identify as protected. It does none of the global operations: no whole-cache purge, no emptying every program, no modified-list flush, no file-cache trim, no memory combining. Preparation has a time budget; if it is busy, fails or takes too long, the game starts anyway. A game started elsewhere is only noticed after it starts; YUMRAM says so and never calls that a preparation. Your launcher's own shortcuts are never changed. |
 | **CPU care** | ProBalance-style priority, plus *making room* on whole cores for your app or game. Adapts to your CPU (cores, SMT, efficiency cores, cache groups), laptop or desktop, battery or plugged in. |
 | **Health check** | One click checks everything YUMRAM knows - protection, threats, program and driver updates, junk, free space, startup apps, Windows bloat, broken uninstall entries, ClamAV, a restart waiting for updates, **battery wear and drive health** - and gives one score; every line opens the page that fixes it (like CCleaner's Health Check or Microsoft PC Manager, without the "registry cleaning"). |
 | **What's running** | Live RAM and CPU per program, sortable, explained in plain words, with your own rules (*never trim*, *never hold back*). |

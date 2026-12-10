@@ -59,6 +59,7 @@ static class YumramLauncher
             if (mode == "--uninstall") return Uninstall(exeDir, Array.IndexOf(args, "/S") >= 0);
             if (mode == "--scan") return ScanRequest(args, exeDir, "scan-request.txt");
             if (mode == "--shred") return ScanRequest(args, exeDir, "shred-request.txt");
+            if (mode == "--play") return PlayRequest(args, exeDir);
             return StartYumram(exeDir);
         }
         catch (Exception ex)
@@ -116,6 +117,21 @@ static class YumramLauncher
         catch (System.Threading.WaitHandleCannotBeOpenedException) { }
         catch (UnauthorizedAccessException) { }
         return StartYumram(exeDir);
+    }
+
+    // 5.28.4 (GitHub #12): the "<game> (prepared by YUMRAM)" desktop shortcut: YUMRAM.exe --play "<name>". The name goes
+    // to the running YUMRAM through play-request.txt (its window timer reads it, without showing the window); if YUMRAM
+    // is not running it is started and finds the request. YUMRAM prepares memory, then starts the game.
+    static int PlayRequest(string[] args, string exeDir)
+    {
+        string name = args.Length > 1 ? (args[1] ?? "").Trim().Trim('"') : "";
+        if (name.Length == 0 || name.Length > 60 || name.IndexOfAny(new[] { '\r', '\n' }) >= 0) return 1;
+        try { File.WriteAllText(Path.Combine(exeDir, "play-request.txt"), name + Environment.NewLine, new System.Text.UTF8Encoding(false)); } catch { return 1; }
+        bool running = false;
+        try { using (System.Threading.Mutex.OpenExisting(@"Local\YUMRAM-V5-SingleInstance")) running = true; }
+        catch (System.Threading.WaitHandleCannotBeOpenedException) { }
+        catch (UnauthorizedAccessException) { running = true; }
+        return running ? 0 : StartYumram(exeDir);
     }
 
     static int StartYumram(string root)
@@ -455,7 +471,7 @@ static class YumramLauncher
     static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "LICENSE", "YUMRAM.exe.old",
         "warp-device.dat", "wireguard-tunnels.json", "vpn-state.json", "uninstall-history.txt", "uninstall-last.txt",
         "disk-cleanup-last.txt", "disk-usage-last.json", "health-known.json", "health-last.json", "last-yumram-scan.txt",
-        "last-scan.txt", "last-update.txt", "scan-list.txt", "scan-request.txt", "shred-request.txt", "program-info-cache.json",
+        "last-scan.txt", "last-update.txt", "scan-list.txt", "scan-request.txt", "shred-request.txt", "play-request.txt", "game-launches.json", "program-info-cache.json",
         "defender-boost-undo.json", "delayed-start.json", "dns-undo.json", "game-sessions.json", "game-power.json", "game-cpu-profiles.json", "game-cpu-state.json", "install-choices.json",
         "ready-after-signin.json", "delayed-start.json.tmp", "delayed-start.json.bak", "delayed-start-session.txt", "scan-clean.bin", "scan-clean.bin.tmp", "ransom-paused.txt", "ransom-paused.txt.tmp",
         "config.json", "state.json", "stats.json", "history.json", "cpu-balance.json", "reclaim-learning.json", "intelligence-db.json",

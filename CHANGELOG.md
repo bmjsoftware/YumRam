@@ -292,6 +292,56 @@
 
   Limit: the A/B test uses YUMRAM's test game, not your game (no GPU, driver or anti-cheat). Real-game frame-time
   capture (PresentMon) is not built in.
+- **RAM reclaim engine reworked; Play with YUMRAM prepares memory before a game starts** (GitHub #12).
+  - **One shared engine:** Free RAM now, Deep RAM trim and Game preparation use the same engine
+    (`Core\MemoryReclaim.ps1`). Each mode is only a policy (`Get-YumReclaimPolicy`): how many programs, how big a
+    trim, how strict.
+  - **Recent activity, not lifetime averages:**
+    - CPU time and read/write bytes of every candidate are sampled over 0.5-0.75 s right before acting.
+    - A program that is busy now is left alone in every mode. Deep no longer bypasses this when started by hand.
+    - A program whose activity cannot be read counts as busy.
+  - **Partial trims:** the existing `Invoke-YumReduceWorkingSet` was checked and is now the default.
+    - Each program gives back a bounded share: Free RAM 25 % (at most 512 MB), Deep 50 % (2 GB), Game preparation
+      40 % (1 GB). Half of that for a program that pulled its memory straight back last time.
+    - Emptying a whole working set is an exception: Deep only, with the new `ReclaimAllowFullEmpty` setting (off), and
+      only for a program that held a trim well before.
+  - **Identity:** PID, creation time and executable path are checked again immediately before each trim. The game
+    state, the foreground app and the protection rules are checked again too.
+  - **Kept in every mode:** overlays, capture/streaming tools and GPU tools.
+  - **Kept in Game preparation:** voice chat, launchers and their helpers, anti-cheat, and programs YUMRAM cannot
+    classify.
+  - **Results:** every row says what was trimmed (what was asked and what was given back) or why a program was left
+    alone.
+  - **Deep while a game runs:** the standby cache is now kept too, like the file cache and the modified list already
+    were.
+  - **Play with YUMRAM** (main window > Game protection, and Settings > CPU and gaming):
+    - Add a game once: a program, a .lnk/.url shortcut, or a Steam / Epic / Battle.net / Ubisoft / EA / GOG / Riot
+      link. Each launch method is checked, and launcher shortcuts are never rewritten.
+    - *Play* runs Game preparation on the controller worker, then starts the game with the user's normal rights. That
+      means idle programs only, partial trims and an 8 s budget, with no whole-cache purge, no emptying every
+      program, no modified-list flush, no file-cache trim and no memory combining.
+    - It fails open: if preparation is busy, fails or takes over 12 s, the game starts anyway. It never prepares
+      while a game already runs.
+    - *Put a shortcut on my desktop* makes `YUMRAM.exe --play "<name>"`. YUMRAM.exe hands the name to the running
+      copy through `play-request.txt`, or starts YUMRAM, with no UAC prompt.
+  - **Games started anywhere else:** the old *Free RAM when a game starts* is now *Light RAM clean when a game is
+    noticed*. It runs after the game started, is logged as post-start detection, and is skipped when Play prepared
+    memory for that launch.
+  - **Anti-stutter while I play:** still opt-in, now bounded.
+    - The wait between purges doubles (up to 8 min) when a purge did not hold for 90 s, or when page reads jumped
+      afterwards.
+    - It relaxes after 5 quiet minutes and stops after 20 purges in one game.
+  - **Measuring on a real game:** `Docs\GAME-PREP-BENCHMARK.md` describes the real-game A/B procedure (PresentMon,
+    WPR, randomized cold/warm launches) and the rule for adding a global operation.
+  - **Tests:** the new Tests\GamePrepTest.ps1 covers:
+    - busy, unreadable, PID-reused and swapped programs, and the kept programs;
+    - the time budget and action limit;
+    - no global operations in Game preparation, and serialization;
+    - Play's fail-open, no-second-preparation and plain-start paths, bad targets, and the shortcut request;
+    - a real partial trim on this PC.
+
+  Limit: frame times have not yet been measured on real games. Until they are, Game preparation stays the
+  conservative version described above.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 

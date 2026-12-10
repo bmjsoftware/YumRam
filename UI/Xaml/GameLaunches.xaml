@@ -1,0 +1,76 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- 5.28.4 (GitHub #12): Play with YUMRAM. Names used by Show-YumGameLaunches in UI\GameLaunchDialog.ps1:
+     GameList, AddGame, RemoveGame, Editor, Empty, GameName, GameTarget, BrowseTarget, TargetHelp, GameArgs, GameExe,
+     GamePrepare, Play, Shortcut, Problem, Save, Close. -->
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Play with YUMRAM" Width="860" Height="600" MinWidth="700" MinHeight="480" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
+  <Window.Resources>
+    <Style x:Key="Label" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,14,0,4"/></Style>
+    <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,3,0,0"/></Style>
+  </Window.Resources>
+  <Grid Margin="20,16,20,14">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+    <StackPanel Margin="0,0,0,12">
+      <TextBlock Text="Play with YUMRAM" FontSize="22" FontWeight="SemiBold"/>
+      <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"
+                 Text="Press Play and YUMRAM first takes memory back from programs that are idle right now, then starts the game - so it loads into room that is ready. It never touches the game, its launcher, voice chat, overlays or anti-cheat, and it never empties the whole cache (the game would read it back from disk). If preparing takes longer than a few seconds, the game starts anyway."/>
+    </StackPanel>
+
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="220"/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+          <Button x:Name="AddGame" Content="Add a game…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Pick the game's program or its shortcut (a Steam or Epic desktop shortcut works too)."/>
+          <Button x:Name="RemoveGame" Content="Remove" Style="{StaticResource GhostButton}"/>
+        </StackPanel>
+        <Border Style="{StaticResource Card}" Padding="4">
+          <ListBox x:Name="GameList" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Text}" AutomationProperties.Name="Games" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+        </Border>
+      </DockPanel>
+
+      <Border Grid.Column="2" Style="{StaticResource Card}" Padding="18,6,18,14">
+        <Grid>
+          <TextBlock x:Name="Empty" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="420"
+                     Text="No games yet. Press &quot;Add a game…&quot; and pick the game's program or the shortcut you start it with."/>
+          <ScrollViewer x:Name="Editor" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+            <StackPanel Margin="0,0,6,0">
+              <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                <Button x:Name="Play" Content="Play" Style="{StaticResource PrimaryButton}" MinWidth="110" Margin="0,0,10,0"/>
+                <Button x:Name="Shortcut" Content="Put a shortcut on my desktop" Style="{StaticResource GhostButton}"
+                        ToolTip="A desktop shortcut that does the same as Play: prepare, then start the game. YUMRAM starts too if it is not running."/>
+              </StackPanel>
+              <TextBlock Text="Name" Style="{StaticResource Label}"/>
+              <TextBox x:Name="GameName" MaxLength="60" AutomationProperties.Name="Game name"/>
+
+              <TextBlock Text="How the game starts" Style="{StaticResource Label}"/>
+              <DockPanel>
+                <Button x:Name="BrowseTarget" DockPanel.Dock="Right" Content="Browse…" Style="{StaticResource GhostButton}" Margin="8,0,0,0"/>
+                <TextBox x:Name="GameTarget" AutomationProperties.Name="Game program, shortcut or launcher link"/>
+              </DockPanel>
+              <TextBlock x:Name="TargetHelp" Style="{StaticResource Hint}" Text="The game's program (.exe), its shortcut (.lnk / .url), or a launcher link such as steam://rungameid/730. Your launcher's own shortcuts are never changed."/>
+
+              <TextBlock Text="Extra options (optional)" Style="{StaticResource Label}"/>
+              <TextBox x:Name="GameArgs" AutomationProperties.Name="Extra options"/>
+              <TextBlock Style="{StaticResource Hint}" Text="Only for a program: what the game's own shortcut adds after the program name, for example -dx12."/>
+
+              <TextBlock Text="Game program name (optional)" Style="{StaticResource Label}"/>
+              <TextBox x:Name="GameExe" AutomationProperties.Name="Game program name"/>
+              <TextBlock Style="{StaticResource Hint}" Text="For a shortcut or launcher link: the game's .exe name, so YUMRAM keeps it ready if it is already open. Filled in for you when you pick a program."/>
+
+              <CheckBox x:Name="GamePrepare" Content="Prepare memory before starting it" Margin="0,16,0,0" IsChecked="True"/>
+
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <DockPanel Grid.Row="2" Margin="0,12,0,0">
+      <Button x:Name="Close" DockPanel.Dock="Right" Content="Close" Style="{StaticResource GhostButton}" MinWidth="90" Margin="8,0,0,0" IsCancel="True"/>
+      <Button x:Name="Save" DockPanel.Dock="Right" Content="Save" Style="{StaticResource GhostButton}" MinWidth="90"/>
+      <TextBlock x:Name="Problem" Foreground="{StaticResource Warning}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
+    </DockPanel>
+  </Grid>
+</Window>

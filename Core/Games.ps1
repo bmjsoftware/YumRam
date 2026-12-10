@@ -306,7 +306,13 @@ function Update-YumGameState {
                 if($null -ne $script:Yum.GameSession){ Stop-YumGameSession }
                 Start-YumGameSession -Snapshot $Snapshot
                 try{$gp=Get-Process -Id ([int]$Snapshot.Game.ProcessId) -ErrorAction Stop;[void](Set-YumGamePriority -Process $gp)}catch{}
-                if([bool]$script:Yum.Config.AutoCleanOnGameStart){[void](Request-YumCleanup -Force)}
+                # 5.28.4 (#12): this runs AFTER the game started (post-start detection), so it is the normal light clean,
+                # never a preparation - and none at all when Play with YUMRAM prepared memory for this launch already.
+                if([bool]$script:Yum.Config.AutoCleanOnGameStart){
+                    $prepAge=9999.0; try{ if($null -ne $script:Yum['LastGamePrepUtc']){ $prepAge=([datetime]::UtcNow-[datetime]$script:Yum['LastGamePrepUtc']).TotalSeconds } }catch{}
+                    if($prepAge -lt 300){ Write-YumLog 'Game noticed after Play with YUMRAM prepared memory: no second clean.' }
+                    else{ Write-YumLog 'Game noticed after it started (post-start detection): a light RAM clean, not a pre-launch preparation.'; [void](Request-YumCleanup -Force) }
+                }
             }
             Update-YumGameSession -Snapshot $Snapshot
         } else {

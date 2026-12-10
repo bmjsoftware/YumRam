@@ -247,7 +247,8 @@ function Get-YumFastReclaimCandidates {
         [int]$TopN=12,
         [int]$ForegroundPid=0,
         [int]$GamePid=0,
-        [int]$MinimumWorkingSetMB=128
+        [int]$MinimumWorkingSetMB=128,
+        [switch]$StrictUnknown   # 5.28.4 (#12) Game preparation: a program YUMRAM cannot classify is left alone
     )
     $rows=New-Object System.Collections.Generic.List[object]
     $protectedNames=@($script:Yum.Config.ProtectedProcesses | ForEach-Object {([string]$_ -replace '\.exe$','').ToLowerInvariant()})+@($script:YumTuningToolNames)   # 5.16.1: + overclock / undervolt tools
@@ -286,6 +287,7 @@ function Get-YumFastReclaimCandidates {
                 # Free RAM / Deep Reclaim only checked a name list and trimmed e.g. steamwebhelper,
                 # which Intelligence classifies as a Protected game launcher (overlay hitches).
                 # Identity results are cached per executable, and this now runs on the worker thread.
+                if($StrictUnknown -and [string]::IsNullOrWhiteSpace($manual) -and -not (Get-Command Get-YumIntelligenceClassification -ErrorAction SilentlyContinue)){continue}
                 if([string]::IsNullOrWhiteSpace($manual) -and (Get-Command Get-YumIntelligenceClassification -ErrorAction SilentlyContinue)){
                     try {
                         if(-not $path){try{$path=$p.MainModule.FileName}catch{}}
@@ -293,7 +295,7 @@ function Get-YumFastReclaimCandidates {
                         $cls=Get-YumIntelligenceClassification -Process $p -Identity $identity -ForegroundPid $ForegroundPid -GamePid $GamePid -Cpu $cpu -MemoryMB ([math]::Round($wsMB))
                         if([string]$cls.Risk -in @('Protected','Unknown')){continue}
                         if([string]$cls.Category -match '(?i)security|driver|hardware|game|launcher|overlay|anti-?cheat'){continue}
-                    } catch {}
+                    } catch { if($StrictUnknown){continue} }
                 }
                 $idleScore=[math]::Max(0,20.0-[math]::Min(20.0,$cpu))
                 $sizeScore=[math]::Min(45.0,$wsMB/64.0)
@@ -385,49 +387,149 @@ function Update-YumReclaimVerification {
     } catch {try{$Result.VerificationStatus='Verification error: '+$_.Exception.Message}catch{};return $false}
 }
 
+# 5.28.4 (GitHub #12): one shared engine for Free RAM now, Deep RAM trim and Game preparation. Each mode is only a
+# policy (how many programs, how big a trim, how strict); the candidate search, activity check, identity check, trim
+# and result are shared.
+#  - Recent activity, not lifetime averages: CPU time and I/O are sampled over a short window right before acting.
+#    A program working now is left alone in every mode (Deep no longer bypasses this). Unreadable = not idle.
+#  - Partial trims (Invoke-YumReduceWorkingSet): part of a program's memory goes to the standby list and it keeps
+#    the rest, instead of emptying it all and paying it back in page faults. Emptying a whole working set is an
+#    exception: Deep only, ReclaimAllowFullEmpty on, and only for a program that held a trim well before.
+#  - Identity: PID + creation time + executable path are checked again immediately before each trim.
+if (-not ('YumRamProcActivity' -as [type])) {
+    Add-YumCompiledType -TypeName 'YumRamProcActivity' -Source @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class YumRamProcActivity {
+    [StructLayout(LayoutKind.Sequential)] struct IO { public ulong RO, WO, OO, RB, WB, OB; }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint a, bool i, int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long c, out long e, out long k, out long u);
+    [DllImport("kernel32.dll")] static extern bool GetProcessIoCounters(IntPtr h, out IO io);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr h, int f, StringBuilder s, ref int n);
+    // { creation FILETIME, CPU time (100 ns), read+write bytes or -1 } - null when Windows does not allow reading it.
+    public static long[] Sample(int pid) {
+        IntPtr h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return null;
+        try { long c, e, k, u; if (!GetProcessTimes(h, out c, out e, out k, out u)) return null; IO io; long b = -1; if (GetProcessIoCounters(h, out io)) b = (long)(io.RB + io.WB); return new long[] { c, k + u, b }; }
+        finally { CloseHandle(h); }
+    }
+    public static string ImagePath(int pid) {
+        IntPtr h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return "";
+        try { var s = new StringBuilder(1024); int n = s.Capacity; return QueryFullProcessImageNameW(h, 0, s, ref n) ? s.ToString() : ""; }
+        finally { CloseHandle(h); }
+    }
+}
+"@
+}
+# Swappable for tests (Tests\GamePrepTest.ps1); the real calls otherwise.
+$script:YumReclaimApi=@{
+    Candidates={ param($TopN,$ForegroundPid,$GamePid,$MinimumWorkingSetMB,$StrictUnknown) Get-YumFastReclaimCandidates -TopN $TopN -ForegroundPid $ForegroundPid -GamePid $GamePid -MinimumWorkingSetMB $MinimumWorkingSetMB -StrictUnknown:$StrictUnknown }
+    Sample={ param([int]$Id) [YumRamProcActivity]::Sample($Id) }
+    ImagePath={ param([int]$Id) [YumRamProcActivity]::ImagePath($Id) }
+    Open={ param([int]$Id) [System.Diagnostics.Process]::GetProcessById($Id) }
+    Trim={ param($Process,[int64]$ReduceBytes) Invoke-YumReduceWorkingSet -Process $Process -ReduceBytes $ReduceBytes }
+    Empty={ param($Process) Invoke-YumEmptyWorkingSet -Process $Process }
+    Wait={ param([int]$Ms) Start-Sleep -Milliseconds $Ms }
+}
+# Overlays, capture / streaming and GPU tools: never trimmed in any mode (a trimmed overlay hitches on screen).
+$script:YumReclaimKeepNames=@('obs64','obs32','obs','streamlabs obs','streamlabs','xsplit.core','xsplitbroadcaster','nvcontainer','nvidia share','nvidia overlay','nvidia app','nvsphelper64','amdrsserv','radeonsoftware','amdow','rtss','rtsshooksloader64','msiafterburner','medal','overwolf','gamebar','gamebarftserver','gamebarpresencewriter','xboxgamebar','xboxpcapp','fpsmonitor','presentmon','action_x64','bdcam','shadowplay','nahimic3','nahimicsvc64','sonarstudio','steelseriesgg','lghub','lghub_agent','icue','razer synapse service','razercentral','armourycrate.service','voicemeeter','voicemeeter8x64')
+# Game preparation also keeps voice chat and launchers' helpers: the game will talk to them in a moment.
+$script:YumGamePrepKeepNames=@('discord','teamspeak','ts3client_win64','mumble','steam','steamwebhelper','steamservice','epicgameslauncher','epicwebhelper','battle.net','agent','eadesktop','eabackgroundservice','origin','ubisoftconnect','upc','uplaywebcore','galaxyclient','galaxyclient helper','riotclientservices','riotclientux','vanguard','vgc','vgtray','easyanticheat','easyanticheat_eos','beservice','battleye','faceit','faceitclient','xboxapp','gamingservices','gamingservicesnet')
+
+function Get-YumReclaimPolicy {
+    param([ValidateSet('Quick','Deep','GamePrep')][string]$Mode='Quick')
+    $cfgMax=1;try{$cfgMax=[math]::Max(1,[int]$script:Yum.Config.ReclaimMaxProcessActions)}catch{}
+    $fullEmpty=$false;try{$fullEmpty=[bool]$script:Yum.Config['ReclaimAllowFullEmpty']}catch{}
+    switch($Mode){
+        'Deep'     { return @{Mode='Deep';TopN=32;MaxActions=[math]::Max(16,$cfgMax*2);Fraction=0.5;CapMB=2048;SampleMs=750;CpuPct=2.0;IoMBps=1.0;StrictUnknown=$false;FullEmpty=$fullEmpty;Keep=@($script:YumReclaimKeepNames)} }
+        'GamePrep' { return @{Mode='GamePrep';TopN=32;MaxActions=16;Fraction=0.4;CapMB=1024;SampleMs=750;CpuPct=1.5;IoMBps=0.5;StrictUnknown=$true;FullEmpty=$false;Keep=@($script:YumReclaimKeepNames)+@($script:YumGamePrepKeepNames)} }
+        default    { return @{Mode='Quick';TopN=24;MaxActions=[math]::Max(12,$cfgMax);Fraction=0.25;CapMB=512;SampleMs=500;CpuPct=2.0;IoMBps=1.0;StrictUnknown=$false;FullEmpty=$false;Keep=@($script:YumReclaimKeepNames)} }
+    }
+}
+
+function Get-YumReclaimTrimBytes {
+    # The trim planner: how much of a program's memory to hand back. Bounded by the mode's share and cap; half as
+    # much for a program that pulled its memory straight back last time.
+    param([int64]$WorkingSetBytes,[hashtable]$Policy,$Learning=$null)
+    $f=[double]$Policy.Fraction
+    try{ if($null -ne $Learning -and [int]$Learning.Samples -ge 2 -and [double]$Learning.EwmaGainRatio -lt 0.03){ $f=$f/2 } }catch{}
+    return [int64][math]::Min([double]$Policy.CapMB*1MB,[math]::Floor([double]$WorkingSetBytes*$f))
+}
+
 function Invoke-YumReclaimProcessPass {
     param(
-        [int]$TopN=8,
-        [int]$MaxActions=3,
+        [ValidateSet('Quick','Deep','GamePrep')][string]$Mode='Quick',
+        [int]$TopN=0,
+        [int]$MaxActions=0,
         [int]$MinimumWorkingSetMB=128,
-        [switch]$AllowActive
+        [string[]]$ProtectNames=@(),
+        [datetime]$Deadline=[datetime]::MaxValue
     )
+    $api=$script:YumReclaimApi
+    $pol=Get-YumReclaimPolicy -Mode $Mode
+    if($TopN -le 0){$TopN=[int]$pol.TopN}; if($MaxActions -le 0){$MaxActions=[int]$pol.MaxActions}
     $before=Get-YumMemoryReclaimSnapshot
     $snapshot=Get-YumSnapshotCopy
     $fg=if($snapshot){[int]$snapshot.ForegroundProcessId}else{Get-YumForegroundProcessId}
     $game=if($snapshot -and $snapshot.Game -and $snapshot.Game.Detected){[int]$snapshot.Game.ProcessId}else{0}
-    $candidates=@(Get-YumFastReclaimCandidates -TopN $TopN -ForegroundPid $fg -GamePid $game -MinimumWorkingSetMB $MinimumWorkingSetMB)
+    $keep=@(@($pol.Keep)+@($ProtectNames | ForEach-Object { ([string]$_ -replace '\.exe$','').ToLowerInvariant() }) | Where-Object { $_ })
     $rows=New-Object System.Collections.Generic.List[object]
     $trimmed=New-Object System.Collections.Generic.List[object]
+    $skip={ param($c,[string]$why,$cpu='—') [void]$rows.Add([pscustomobject]@{Type='Process';PID=[int]$c.PID;Process=[string]$c.ProcessName;BeforeMB=$c.WorkingSetMB;AfterMB='—';ReducedMB=0;AvailableGainMB=0;Action='Left alone';Result='Skipped';Reason=$why;CPU=$cpu;Score=$c.Score;HistoricalEffectiveness=$c.HistoricalEffectiveness;HistoricalSamples=$c.HistoricalSamples}) }
+    $all=@(& $api.Candidates $TopN $fg $game $MinimumWorkingSetMB ([bool]$pol.StrictUnknown))
+    $candidates=New-Object System.Collections.Generic.List[object]
+    foreach($c in $all){ if($keep -contains ([string]$c.ProcessName).ToLowerInvariant()){ & $skip $c $(if($Mode -eq 'GamePrep'){'Kept ready for the game (overlay, voice chat, launcher or anti-cheat).'}else{'Overlay, capture or graphics tool: trimming it would hitch on screen.'}) }else{ [void]$candidates.Add($c) } }
+    # Recent activity: two samples over a short window (one wait for all candidates).
+    $s0=@{};$paths=@{}
+    foreach($c in $candidates){ try{ $s0[[int]$c.PID]=& $api.Sample ([int]$c.PID); $paths[[int]$c.PID]=[string](& $api.ImagePath ([int]$c.PID)) }catch{} }
+    $sw=[Diagnostics.Stopwatch]::StartNew()
+    if($candidates.Count){ & $api.Wait ([int]$pol.SampleMs) }
+    $s1=@{};foreach($c in $candidates){ try{ $s1[[int]$c.PID]=& $api.Sample ([int]$c.PID) }catch{} }
+    $windowS=[math]::Max(0.05,$sw.Elapsed.TotalSeconds)
     $used=0
     foreach($candidate in $candidates){
-        if($used -ge $MaxActions){break}
-        $p=$candidate.Process
+        if($used -ge $MaxActions){ & $skip $candidate 'Enough trimmed this time.'; continue }
+        if((Get-Date) -gt $Deadline){ & $skip $candidate 'Time budget used up.'; continue }
+        $id=[int]$candidate.PID
         try {
-            if(Test-YumProtectedProcess -Process $p -ForegroundPid $fg -GamePid $game){continue}
-            if(-not $AllowActive -and [double]$candidate.CPU -ge 5.0){continue}
+            $a=$s0[$id];$b=$s1[$id]
+            if($null -eq $a -or $null -eq $b -or [int64]$a[2] -lt 0 -or [int64]$b[2] -lt 0){ & $skip $candidate 'Could not see what it is doing right now, so it is treated as busy.'; continue }
+            if([int64]$a[0] -ne [int64]$b[0]){ & $skip $candidate 'It closed and another program took its number.'; continue }
+            $cpuPct=[math]::Round(([double]([int64]$b[1]-[int64]$a[1])/10000.0)/($windowS*1000.0)*100.0,1)
+            $ioMBps=[math]::Round(([double]([int64]$b[2]-[int64]$a[2])/1MB)/$windowS,2)
+            if($cpuPct -ge [double]$pol.CpuPct){ & $skip $candidate ('Busy right now ({0:N1} % of a core).' -f $cpuPct) $cpuPct; continue }
+            if($ioMBps -ge [double]$pol.IoMBps){ & $skip $candidate ('Reading or writing right now ({0:N1} MB/s).' -f $ioMBps) $cpuPct; continue }
+            # Identity again, immediately before acting: same creation time and same executable.
+            $now=& $api.Sample $id
+            if($null -eq $now -or [int64]$now[0] -ne [int64]$a[0] -or [string](& $api.ImagePath $id) -ne [string]$paths[$id]){ & $skip $candidate 'It closed or changed meanwhile.' $cpuPct; continue }
+            $p=& $api.Open $id
+            $snapNow=Get-YumSnapshotCopy
+            $gameNow=if($snapNow -and $snapNow.Game -and $snapNow.Game.Detected){[int]$snapNow.Game.ProcessId}else{$game}
+            $fgNow=Get-YumForegroundProcessId
+            if($id -eq $fgNow -or $id -eq $gameNow -or (Test-YumProtectedProcess -Process $p -ForegroundPid $fgNow -GamePid $gameNow)){ & $skip $candidate 'In use or protected.' $cpuPct; continue }
             $start=[int64]$p.WorkingSet64
-            $r=Invoke-YumEmptyWorkingSet -Process $p
+            $learning=$null;try{$learning=Get-YumReclaimLearningForProcess -Process $p}catch{}
+            $full=([bool]$pol.FullEmpty -and $null -ne $learning -and [int]$learning.Samples -ge 3 -and [double]$learning.EwmaGainRatio -ge 0.5)
+            $want=Get-YumReclaimTrimBytes -WorkingSetBytes $start -Policy $pol -Learning $learning
+            $r=if($full){& $api.Empty $p}else{& $api.Trim $p $want}
             $after=[int64]$start
             try{$p.Refresh();$after=[int64]$p.WorkingSet64}catch{}
             $reduced=[math]::Max(0,$start-$after)
             $row=[pscustomobject]@{
-                Type='Process';PID=[int]$p.Id;Process=[string]$p.ProcessName;BeforeMB=[math]::Round($start/1MB,0);AfterMB=[math]::Round($after/1MB,0);ReducedMB=[math]::Round($reduced/1MB,0);AvailableGainMB=0;Action='Trim working set';Result=if($r.Success){'Completed'}else{'Failed'};Reason=if($r.Success){$candidate.Reason}else{$r.Reason};CPU=$candidate.CPU;Score=$candidate.Score;HistoricalEffectiveness=$candidate.HistoricalEffectiveness;HistoricalSamples=$candidate.HistoricalSamples
+                Type='Process';PID=$id;Process=[string]$p.ProcessName;BeforeMB=[math]::Round($start/1MB,0);AfterMB=[math]::Round($after/1MB,0);ReducedMB=[math]::Round($reduced/1MB,0);AvailableGainMB=0
+                Action=$(if($full){'Emptied working set'}else{('Trimmed part ({0:N0} of {1:N0} MB asked)' -f ($want/1MB),($start/1MB))});Result=if($r.Success){'Completed'}else{'Failed'}
+                Reason=if($r.Success){('{0}. Right now: {1:N1} % CPU, {2:N1} MB/s.' -f ([string]$candidate.Reason).TrimEnd('.'),$cpuPct,$ioMBps)}else{$r.Reason};CPU=$cpuPct;Score=$candidate.Score;HistoricalEffectiveness=$candidate.HistoricalEffectiveness;HistoricalSamples=$candidate.HistoricalSamples;RequestedMB=[math]::Round($want/1MB,0)
             }
             [void]$rows.Add($row)
             if($r.Success){$used++;[void]$trimmed.Add([pscustomobject]@{Process=$p;Start=$start;AfterTrim=$after;Row=$row})}
         } catch {
-            [void]$rows.Add([pscustomobject]@{Type='Process';PID=$candidate.PID;Process=$candidate.ProcessName;BeforeMB=$candidate.WorkingSetMB;AfterMB='—';ReducedMB=0;Action='Trim working set';Result='Failed';Reason=$_.Exception.Message;CPU=$candidate.CPU;Score=$candidate.Score})
+            [void]$rows.Add([pscustomobject]@{Type='Process';PID=$candidate.PID;Process=$candidate.ProcessName;BeforeMB=$candidate.WorkingSetMB;AfterMB='—';ReducedMB=0;AvailableGainMB=0;Action='Trim working set';Result='Failed';Reason=$_.Exception.Message;CPU='—';Score=$candidate.Score;HistoricalEffectiveness=$candidate.HistoricalEffectiveness;HistoricalSamples=$candidate.HistoricalSamples})
         }
     }
-    # 5.3.1: measure after the trimmed pages settle (~1-2 s on Windows 10/11; memory compression and
-    # the modified-page writer move them into Available). Per-process learning records how much of
-    # each trim was still trimmed after settling: hot processes that immediately fault their pages
-    # back in get deprioritized. The old per-trim Available delta was ~0 for every process, which
-    # made learning penalize everything after two samples.
+    # 5.3.1: measure after the trimmed pages settle (~1-2 s on Windows 10/11). Per-process learning records how much
+    # of each trim was still trimmed after settling: programs that pull their pages straight back go last next time.
     if($trimmed.Count -gt 0){
         $settleMs=1500;try{if($null -ne $script:Yum.Config['ReclaimSettleMilliseconds']){$settleMs=[int]$script:Yum.Config['ReclaimSettleMilliseconds']}}catch{}
-        Start-Sleep -Milliseconds ([math]::Min(5000,[math]::Max(0,$settleMs)))
+        & $api.Wait ([math]::Min(5000,[math]::Max(0,$settleMs)))
         foreach($t in $trimmed.ToArray()){
             try{
                 $t.Process.Refresh();$nowWs=[int64]$t.Process.WorkingSet64
@@ -447,13 +549,15 @@ function Invoke-YumReclaimProcessPass {
     # Plain loop: Measure-Object on an empty pipeline has no .Sum under StrictMode.
     $actualWorkingSet=0.0
     foreach($row in $rows.ToArray()){try{$actualWorkingSet+=[double]$row.ReducedMB}catch{}}
-    [pscustomobject]@{Before=$before;After=$afterSnap;Candidates=$candidates;Rows=$rows.ToArray();Actions=$used;WorkingSetReducedMB=[double]$actualWorkingSet;AvailableGainedGB=$actualAvailable}
+    [pscustomobject]@{Before=$before;After=$afterSnap;Candidates=@($all);Rows=$rows.ToArray();Actions=$used;WorkingSetReducedMB=[double]$actualWorkingSet;AvailableGainedGB=$actualAvailable;Policy=$pol}
 }
 
 function Invoke-YumMemoryReclaim {
     param(
-        [ValidateSet('Quick','Deep')][string]$Mode='Quick',
-        [switch]$Force
+        [ValidateSet('Quick','Deep','GamePrep')][string]$Mode='Quick',
+        [switch]$Force,
+        [string[]]$ProtectNames=@(),   # GamePrep: the game being started and its launcher
+        [int]$BudgetSeconds=8          # GamePrep: the game starts after this at the latest (Start-YumPreparedGame)
     )
     $lockEntered=$false
     try {
@@ -485,13 +589,34 @@ function Invoke-YumMemoryReclaim {
             [void]$rows.Add([pscustomobject]@{Type='Memory Area';PID='—';Process=$Label;BeforeMB=[math]::Round([double]$areaBefore.AvailableGB*1024,0);AfterMB=[math]::Round([double]$areaAfter.AvailableGB*1024,0);ReducedMB=[math]::Round($gain*1024,0);Action='Purge';Result=$areaResult;Reason=$areaReason;CPU='—';Score=0})
             if(-not $r.Success -and $areaResult -ne 'Skipped'){[void]$notes.Add(('{0} was unavailable or denied.' -f $Label))}
         }
+        # 5.28.4 (#12) Game preparation: idle background programs only, partial trims, a time budget - and none of
+        # the global memory operations (whole standby purge, every working set, modified-list flush, file-cache trim,
+        # memory combining): none of them has been shown to make a game load or run better, and several make it
+        # read back from disk what it is about to need.
+        if($Mode -eq 'GamePrep'){
+            $deadline=(Get-Date).AddSeconds([math]::Max(2,[math]::Min(30,$BudgetSeconds)))
+            $pp=Invoke-YumReclaimProcessPass -Mode GamePrep -MinimumWorkingSetMB ([int]$script:Yum.Config.ReclaimMinimumWorkingSetMB) -ProtectNames $ProtectNames -Deadline $deadline
+            foreach($r in @($pp.Rows)){[void]$rows.Add($r)}
+            if($gameActive){[void]$notes.Add('A game was already running, so this was a light pass only.')}
+            [void]$notes.Add('Game preparation never empties the whole cache or every program''s memory: the game would read it back from disk.')
+            $after=Get-YumMemoryReclaimSnapshot
+            $gain=[math]::Max(0.0,$after.AvailableGB-$before.AvailableGB)
+            $done=@($rows|Where-Object{$_.Result -eq 'Completed'}).Count; $left=@($rows|Where-Object{$_.Result -eq 'Skipped'}).Count
+            $result=[pscustomobject]@{Success=$true;Skipped=$false;Mode=$Mode;Before=$before;After=$after;AvailableGainGB=$gain;WorkingSetReducedMB=[double]$pp.WorkingSetReducedMB;Actions=$rows.Count;Rows=$rows.ToArray();Notes=$notes.ToArray();Timestamp=Get-Date
+                FreeBeforeGB=$(if($listsBefore){$listsBefore.FreeGB}else{$null});FreeAfterGB=$null;FreeJumpGB=0.0;StandbyBeforeGB=$(if($listsBefore){$listsBefore.StandbyGB}else{$null});StandbyAfterGB=$null
+                Summary=('Game preparation: took {0:N0} MB back from {1} idle program(s); {2} left alone. Free RAM {3:N2} -> {4:N2} GB.' -f [double]$pp.WorkingSetReducedMB,$done,$left,$before.AvailableGB,$after.AvailableGB)}
+            try{ $script:Yum.LastReclaim=$result; $script:Yum.ReclaimHistory.Enqueue($result); while($script:Yum.ReclaimHistory.Count -gt [int]$script:Yum.Config.ReclaimHistoryLimit){[void]$script:Yum.ReclaimHistory.Dequeue()}; $script:Yum.ReclaimResult=$result; $script:Yum.ReclaimResultVersion++ }catch{}
+            $script:Yum['LastGamePrepUtc']=[datetime]::UtcNow
+            try{Save-YumReclaimLearning|Out-Null}catch{}
+            Start-YumReclaimEffectivenessMonitor -Result $result
+            Write-YumLog ('RAM reclaim GamePrep: {0}' -f $result.Summary)
+            return $result
+        }
         if([bool]$script:Yum.Config.ReclaimLowPriorityStandby){ & $runMemoryArea 'PurgeLowPriorityStandby' 'Old cache (low priority)' }
 
-        # 5.3.0: was "-TopN (if(...){16}else{10})" which PowerShell runs as a command named 'if'.
-        $maxActions=[math]::Max(1,[int]$script:Yum.Config.ReclaimMaxProcessActions)
-        # 5.4: Free RAM Now considers more processes (24 / 12 actions, was 16 / 8).
-        if($Mode -eq 'Deep'){$topN=32;$maxActions=[math]::Max(16,$maxActions*2)}else{$topN=24;$maxActions=[math]::Max(12,$maxActions)}
-        $processPass=Invoke-YumReclaimProcessPass -TopN $topN -MaxActions $maxActions -MinimumWorkingSetMB ([int]$script:Yum.Config.ReclaimMinimumWorkingSetMB) -AllowActive:($Force -and $Mode -eq 'Deep')
+        # 5.28.4 (#12): the mode's policy sets how many programs and how big a trim (Get-YumReclaimPolicy). Deep no
+        # longer skips the "busy right now" check (it used to trim active programs when started by hand).
+        $processPass=Invoke-YumReclaimProcessPass -Mode $Mode -MinimumWorkingSetMB ([int]$script:Yum.Config.ReclaimMinimumWorkingSetMB)
         foreach($r in @($processPass.Rows)){[void]$rows.Add($r)}
 
         # 5.4: both modes now trim the system file cache and flush the modified list (no cache is lost:
@@ -510,7 +635,9 @@ function Invoke-YumMemoryReclaim {
             [void]$rows.Add([pscustomobject]@{Type='Memory Area';PID='—';Process='Duplicate memory combined';BeforeMB='—';AfterMB='—';ReducedMB=[math]::Round([double]$cb.SavedMB,0);Action='Combine';Result=$(if($cb.Success){'Completed'}else{'Skipped'});Reason=[string]$cb.Reason;CPU='—';Score=0})
         }
         if(-not $elevated){[void]$notes.Add('Not running as administrator: the system file cache and Windows memory lists were skipped (process trimming only).')}
-        if($Mode -eq 'Deep' -and [bool]$script:Yum.Config.ReclaimStandbyList){ & $runMemoryArea 'PurgeStandby' 'All cache (standby)' }
+        # 5.28.4 (#12): never while a game runs (it would read its own files back from disk) - same rule as the file
+        # cache trim and the modified-list flush above.
+        if($Mode -eq 'Deep' -and [bool]$script:Yum.Config.ReclaimStandbyList){ if($gameActive){ [void]$notes.Add('The cache was kept because a game is running.') }else{ & $runMemoryArea 'PurgeStandby' 'All cache (standby)' } }
 
         # A manual deep reclaim can optionally clear system working sets last.
         # It is intentionally not part of automatic monitoring because it is more
@@ -592,7 +719,11 @@ function Invoke-YumDeepRamReclaim { Invoke-YumMemoryReclaim -Mode Deep -Force }
 # Opt-in "Anti-stutter while I play": while a game runs and YUMRAM is administrator, when free memory is below
 # GameStandbyGuardFreeMB (1 GB) and the standby cache is above GameStandbyGuardStandbyMB (1 GB), the standby cache
 # is emptied - at most every 30 s. Same rule as ISLC's defaults. Cheap counters (read every 5 s, only while gaming).
-$script:YumStandbyGuard=@{Free=$null;Standby=@();LastCheck=[datetime]::MinValue;LastPurge=[datetime]::MinValue;Count=0;Job=$null;Opening=$null}
+# 5.28.4 (#12): it stays opt-in and is now bounded. The wait between purges starts at 30 s and doubles (up to 8 min)
+# when a purge did not hold (needed again within 90 s) or Windows had to read clearly more from disk right after it
+# (Memory\Page Reads/sec over 3x the level before and above 200/s); it relaxes back after 5 quiet minutes. After 20
+# purges in one game it stops for that game. Full standby purging is never a default.
+$script:YumStandbyGuard=@{Free=$null;Standby=@();Reads=$null;LastCheck=[datetime]::MinValue;LastPurge=[datetime]::MinValue;Count=0;Job=$null;Opening=$null;Cooldown=30;GamePid=0;GameCount=0;Paused=$false;ReadsBefore=0.0;Checked=$true}
 function Invoke-YumGameStandbyGuard {
     try{
         if(-not [bool]$script:Yum.Config['GameStandbyGuard']){ return }
@@ -601,7 +732,15 @@ function Invoke-YumGameStandbyGuard {
         $g.LastCheck=Get-Date
         $s=$script:Yum.Snapshot; if($null -eq $s -or $null -eq $s.Game -or -not [bool]$s.Game.Detected){ return }
         if(-not (Test-YumIsElevated)){ return }
-        if(((Get-Date)-[datetime]$g.LastPurge).TotalSeconds -lt 30){ return }
+        if([int]$g.GamePid -ne [int]$s.Game.ProcessId){ $g.GamePid=[int]$s.Game.ProcessId; $g.Cooldown=30; $g.GameCount=0; $g.Paused=$false; $g.Checked=$true }
+        if([bool]$g.Paused){ return }
+        $reads=$null; try{ if($null -ne $g['Reads']){ $reads=[double]$g.Reads.NextValue() } }catch{}
+        $since=((Get-Date)-[datetime]$g.LastPurge).TotalSeconds
+        if(-not [bool]$g.Checked -and $null -ne $reads -and $since -le 15){
+            $g.Checked=$true
+            if($reads -gt 200 -and $reads -gt 3*[double]$g.ReadsBefore){ $g.Cooldown=[math]::Min(480,[int]$g.Cooldown*2); Write-YumLog ('Anti-stutter: after emptying the cache Windows read {0:N0} pages/s back from disk (before: {1:N0}); waiting {2} s before the next time.' -f $reads,[double]$g.ReadsBefore,$g.Cooldown) }
+        }
+        if($since -lt [int]$g.Cooldown){ return }
         if($null -eq $g.Free){
             # Windows opens these counters slowly the first time (~1.3 s measured): done in the background; the
             # guard starts checking on a later tick once they are ready.
@@ -610,6 +749,7 @@ function Invoke-YumGameStandbyGuard {
                 [void]$ps.AddScript({ param($G)
                     $sb=@(foreach($n in 'Standby Cache Core Bytes','Standby Cache Normal Priority Bytes','Standby Cache Reserve Bytes'){ $c=New-Object System.Diagnostics.PerformanceCounter('Memory',$n); [void]$c.NextValue(); $c })
                     $f=New-Object System.Diagnostics.PerformanceCounter('Memory','Free & Zero Page List Bytes'); [void]$f.NextValue()
+                    try{ $rd=New-Object System.Diagnostics.PerformanceCounter('Memory','Page Reads/sec'); [void]$rd.NextValue(); $G.Reads=$rd }catch{}
                     $G.Standby=$sb; $G.Free=$f
                 }).AddArgument($g)
                 $g.Opening=@{Ps=$ps;Handle=$ps.BeginInvoke()}
@@ -621,8 +761,12 @@ function Invoke-YumGameStandbyGuard {
         $wantFree=[double]$script:Yum.Config['GameStandbyGuardFreeMB']; if($wantFree -le 0){ $wantFree=1024 }
         $wantStandby=[double]$script:Yum.Config['GameStandbyGuardStandbyMB']; if($wantStandby -le 0){ $wantStandby=1024 }
         if($freeMB -ge $wantFree -or $standbyMB -le $wantStandby){ return }
+        if($since -lt 90){ $g.Cooldown=[math]::Min(480,[int]$g.Cooldown*2) }elseif($since -ge 300){ $g.Cooldown=30 }
+        $g.GameCount=[int]$g.GameCount+1
+        if([int]$g.GameCount -gt 20){ $g.Paused=$true; Write-YumLog ('Anti-stutter: stopped for {0} - emptying the cache 20 times did not keep enough memory free, so it is not helping this game.' -f [string]$s.Game.ProcessName); return }
         $g.LastPurge=Get-Date
         $g.Count=[int]$g.Count+1
+        $g.ReadsBefore=$(if($null -ne $reads){$reads}else{0.0}); $g.Checked=($null -eq $reads)
         Write-YumLog ('Anti-stutter: free memory {0:N0} MB, standby cache {1:N0} MB while playing {2} - emptying the standby cache.' -f $freeMB,$standbyMB,[string]$s.Game.ProcessName)
         # Emptying takes ~1-2 s (measured 1.6 s for 4.3 GB): done in the background so YUMRAM never freezes.
         try{ if($null -ne $g['Job'] -and $g.Job.Handle.IsCompleted){ try{$g.Job.Ps.Dispose()}catch{}; $g.Job=$null } }catch{}

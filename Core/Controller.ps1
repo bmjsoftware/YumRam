@@ -43,7 +43,7 @@ $script:YumControllerWorkerScript = {
             [System.Threading.Monitor]::Enter($script:Yum.RequestLock)
             try{$reclaimMode=$script:Yum.ReclaimRequest;$script:Yum.ReclaimRequest=$null;if($null -ne $reclaimMode){$script:Yum.ReclaimTaken=$true}}finally{[System.Threading.Monitor]::Exit($script:Yum.RequestLock)}
             if($null -ne $reclaimMode){
-                try{ [void](Invoke-YumMemoryReclaim -Mode $reclaimMode -Force) }
+                try{ if($reclaimMode -eq 'GamePrep'){ $gp=$script:Yum['GamePrepRequest']; [void](Invoke-YumMemoryReclaim -Mode GamePrep -Force -ProtectNames @($(if($gp){$gp.Protect}else{@()})) -BudgetSeconds $(if($gp){[int]$gp.Budget}else{8})) }else{ [void](Invoke-YumMemoryReclaim -Mode $reclaimMode -Force) } }
                 catch{ try{Write-YumLogException -Context 'Queued RAM reclaim failed' -Exception $_.Exception}catch{} }
                 finally{ $script:Yum.ReclaimTaken=$false; $script:Yum.ReclaimResultVersion++ }
             }
@@ -78,7 +78,7 @@ $script:YumControllerWorkerScript = {
 
 function Request-YumMemoryReclaim {
     # Queue a manual reclaim for the controller worker so the UI never blocks on it.
-    param([ValidateSet('Quick','Deep')][string]$Mode='Quick')
+    param([ValidateSet('Quick','Deep','GamePrep')][string]$Mode='Quick')
     [System.Threading.Monitor]::Enter($script:Yum.RequestLock)
     try{
         if([bool]$script:Yum.ReclaimRunning -or [bool]$script:Yum['ReclaimTaken'] -or $null -ne $script:Yum.ReclaimRequest){return $false}

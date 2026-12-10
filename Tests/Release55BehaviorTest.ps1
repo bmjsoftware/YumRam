@@ -48,7 +48,7 @@ $script:Yum.Config.Mode='Balanced';$script:Yum.Config.BalancedProcessesPerPass=1
 Assert-That ((Get-YumModeProfile).PassLimit -eq 12) 'Balanced must honour 12 processes per pass (was silently capped at 6).'
 $mr=Get-Content -Raw (Join-Path $root 'Core\MemoryReclaim.ps1')
 Assert-That ($mr -match "runMemoryArea 'TrimSystemFileCache'") 'Free RAM Now must trim the system file cache.'
-Assert-That ($mr -match '\$topN=24') 'Free RAM Now must consider 24 processes.'
+Assert-That ([int](Get-YumReclaimPolicy -Mode Quick).TopN -eq 24) 'Free RAM Now must consider 24 processes (5.28.4: in the shared policy).'
 $cl=Get-Content -Raw (Join-Path $root 'Core\Cleanup.ps1')
 Assert-That ($cl -match 'Memory-area assist') 'Automatic maintenance must include the memory-area assist.'
 Write-Host 'Release 5.5 behaviour test passed.'
