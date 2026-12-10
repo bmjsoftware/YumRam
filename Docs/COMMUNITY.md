@@ -52,4 +52,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowled
 The server stores only the cleaned JSON; the IP address is never stored (it is hashed with a daily salt only
 to limit each address to 5 submissions a day). Every submission is checked for plausible values on the
 client, on the server and again by the builder; the builder stores medians, so one odd or fake result cannot
-move a CPU's advice.
+move a CPU's advice. From GitHub, one account counts once per CPU (its newest result), so a single account
+cannot reach the 3-contributor bar alone, and issues a maintainer closes as "not planned" (spam) are skipped.

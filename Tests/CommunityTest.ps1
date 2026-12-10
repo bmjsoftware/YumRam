@@ -83,6 +83,15 @@ try{
     Assert-That ($c.Contributors -eq 3) ('Duplicate and junk not counted: {0} contributors.' -f $c.Contributors)
     $med=[double](@($c.Knowledge | Where-Object { $_.Load -eq 'Saturating' })[0].Low1.Strong)
     Assert-That ($med -eq 100) ('Median keeps one odd result (400) from moving the advice: {0}.' -f $med)
+    # 7b. From GitHub issues: one account counts once per CPU; spam closed as "not planned" and pasted junk are skipped.
+    $mk={ param($login,$v,$reason) $s=ConvertTo-Json -InputObject $p -Depth 6 | ConvertFrom-Json; $s.Results[0].Low1.Strong=$v; $s.Machine.Cpu='Test CPU 9000'; [pscustomobject]@{user=[pscustomobject]@{login=$login};state_reason=$reason;body=("### Results`n`n" + '```json' + "`n" + (ConvertTo-Json -InputObject $s -Depth 8) + "`n" + '```')} }
+    $iss=@((& $mk 'Spammer' 101 $null),(& $mk 'spammer' 102 $null),(& $mk 'SPAMMER' 103 $null),(& $mk 'alice' 104 'not_planned'),[pscustomobject]@{user=[pscustomobject]@{login='junk'};state_reason=$null;body="### Results`n`n" + '```json' + "`nimport asyncio`n" + '```'})
+    $if=Join-Path $tmp 'issues.json'; ConvertTo-Json -InputObject $iss -Depth 10 | Set-Content -LiteralPath $if -Encoding UTF8
+    $out2=Join-Path $tmp 'community2.json'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Tools\Build-CommunityKnowledge.ps1') -IssuesFile $if -Out $out2 | Out-Null
+    $c2=@((Get-Content -LiteralPath $out2 -Raw | ConvertFrom-Json).Cpus)[0]
+    Assert-That ($c2.Contributors -eq 1 -and [double](@($c2.Knowledge)[0].Low1.Strong) -eq 101) ('One account cannot reach 3 contributors alone: {0}.' -f $c2.Contributors)
+
 
     # 8. Wiring.
     $xaml=[IO.File]::ReadAllText((Join-Path $root 'UI\Xaml\Settings.xaml'))
