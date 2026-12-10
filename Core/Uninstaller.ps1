@@ -782,21 +782,47 @@ function Add-YumLeftoverRowText {
     }
 }
 
+if(-not ('YumRamLongPath' -as [type])){
+    if(-not (Get-Command Add-YumCompiledType -ErrorAction SilentlyContinue)){ . (Join-Path $PSScriptRoot 'TypeCache.ps1') }
+    Add-YumCompiledType -TypeName 'YumRamLongPath' -Source @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class YumRamLongPath {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern uint GetLongPathNameW(string s, StringBuilder b, uint n);
+    public static string Get(string p) { StringBuilder b = new StringBuilder(1024); uint r = GetLongPathNameW(p, b, 1024); return (r > 0 && r < 1024) ? b.ToString() : null; }
+}
+"@
+}
+function Get-YumLongPath {
+    # C:\Users\RUNNER~1\x -> C:\Users\runneradmin\x. Works for paths that no longer exist too (the part that exists is
+    # expanded, the rest kept). Returns the full path unchanged when there is no short name in it.
+    param([string]$Path)
+    if(-not $Path){ return '' }
+    $full=$Path; try{ $full=[IO.Path]::GetFullPath($Path) }catch{ return $Path }
+    if($full -notmatch '~'){ return $full }
+    $head=$full.TrimEnd('\'); $tail=''
+    while($head -and $head.Length -gt 3){
+        $l=$null; try{ $l=[YumRamLongPath]::Get($head) }catch{}
+        if($l){ return $(if($tail){ Join-Path $l $tail }else{ $l }) }
+        $leaf=[IO.Path]::GetFileName($head); $tail=$(if($tail){ Join-Path $leaf $tail }else{ $leaf }); $head=[IO.Path]::GetDirectoryName($head)
+    }
+    return $full
+}
+
 function Get-YumLeftoverRecheckProblem {
     # 5.28.4 (GitHub #21): checks one leftover again right before it is removed (time passes between the scan and the
     # click). Returns '' when it is still safe, otherwise why it is skipped. -Used: folders installed programs use;
     # -Running: paths of running programs (both lower case).
     param($Item,[string[]]$Used=@(),[string[]]$Running=@(),[string[]]$Forbidden=@(Get-YumLeftoverForbiddenFolders))
     $type=[string]$Item.Type; $path=[string]$Item.Path
-    # The same spelling on both sides: GetFullPath expands 8.3 short names (C:\Users\RUNNER~1) on .NET Framework.
-    $norm={ param([string]$P) try{ ([IO.Path]::GetFullPath($P)).TrimEnd('\').ToLowerInvariant() }catch{ $P.TrimEnd('\').ToLowerInvariant() } }
+    # The same spelling on both sides: 8.3 short names (C:\Users\RUNNER~1) become long names.
+    $norm={ param([string]$P) (Get-YumLongPath $P).TrimEnd('\').ToLowerInvariant() }
     $Used=@($Used | Where-Object { $_ } | ForEach-Object { & $norm $_ }); $Running=@($Running | Where-Object { $_ } | ForEach-Object { & $norm $_ })
     if($type -in 'Folder','Shortcut'){
         $isDir=($type -eq 'Folder')
         if(-not $(if($isDir){[IO.Directory]::Exists($path)}else{[IO.File]::Exists($path)})){ return '' }   # gone: reported as already gone
         try{ if(([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ return 'skipped: it became a link to another place since the scan' } }catch{ return 'skipped: it can no longer be read' }
         if($isDir){
-            $full=''; try{ $full=([IO.Path]::GetFullPath($path)).TrimEnd('\') }catch{ return 'skipped: not a valid folder any more' }
+            $full=''; try{ $full=(Get-YumLongPath ([IO.Path]::GetFullPath($path))).TrimEnd('\') }catch{ return 'skipped: not a valid folder any more' }
             $low=$full.ToLowerInvariant()
             if(-not (Test-YumLeftoverFolderAllowed -Full $full -Forbidden $Forbidden)){ return 'skipped: a protected or shared folder' }
             if($low.StartsWith(([string]$env:windir).ToLowerInvariant()+'\')){ return 'skipped: a Windows folder' }

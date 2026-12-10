@@ -32,7 +32,7 @@ Assert-That ($patterns -contains 'icon-*.ico') 'Themed icons (icon-<colour>.ico)
 
 # The VPN: tunnels stopped and removed, the free VPN's device forgotten, a declined prompt explained.
 Assert-That ($cs -match 'RemoveVpn\(rootFull') 'Uninstall must call RemoveVpn'
-Assert-That ($cs -match "YumTunnel\$\*" -and $cs -match 'sc\.exe delete') 'Uninstall must stop and delete the YumTunnel services'
+Assert-That ($cs -match "YumTunnel\$\*" -and $cs -match "sc\.exe'?\)? delete") 'Uninstall must stop and delete the YumTunnel services'
 Assert-That ($cs -match 'Remove-YumWarpRegistration') 'Uninstall must forget the free VPN device at Cloudflare'
 Assert-That ($cs -match 'administrator prompt was declined') 'A declined administrator prompt must be explained'
 # The release package's files are removed too.
