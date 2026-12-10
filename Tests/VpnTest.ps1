@@ -90,4 +90,19 @@ try{
 # 5.27.9: the free VPN looks sites up with Cloudflare's malware-blocking resolvers.
 $wt=New-YumWarpConfigText -PrivateKey 'k' -Warp ([pscustomobject]@{V4='172.16.0.2';V6='2606:4700:110::1';PeerKey='p';Endpoint='engage.cloudflareclient.com:2408'})
 Assert-That ($wt -match '(?m)^DNS = 1\.1\.1\.2, 1\.0\.0\.2, 2606:4700:4700::1112\r?$') ('Free VPN uses malware-blocking DNS: ' + (($wt -split "`n") -match '^DNS'))
+# 5.28.4 (GitHub #11): "Connected" only while the server answers.
+$now=Get-Date
+$tn={ param($run,$hs,$st,$eng,$ks) [pscustomobject]@{Name='t';Engine='YUMRAM';KillSwitch=$ks;Running=$run;Error='';LastHandshake=$hs;Started=$st;EngineState=$eng} }
+$l=Get-YumTunnelLiveness -Tunnel (& $tn $true $now.AddSeconds(-40) $now.AddMinutes(-10) 'Connected' $true) -Now $now
+Assert-That ($l.Level -eq 'Good' -and $l.StateText -eq 'Connected' -and $l.Text -match 'server answered') ('Recent handshake: connected. {0}' -f $l.Text)
+$l=Get-YumTunnelLiveness -Tunnel (& $tn $true $now.AddMinutes(-9) $now.AddMinutes(-30) 'Connected' $true) -Now $now
+Assert-That ($l.Level -eq 'Warning' -and $l.StateText -eq 'No answer' -and $l.Text -match 'no internet until it does') ('Old handshake: no answer, kill switch blocks. {0}' -f $l.Text)
+$l=Get-YumTunnelLiveness -Tunnel (& $tn $true $null $now.AddSeconds(-20) 'Connecting' $true) -Now $now
+Assert-That ($l.Level -eq 'Info' -and $l.StateText -eq 'Connecting') ('Just started: connecting. {0}' -f $l.Text)
+$l=Get-YumTunnelLiveness -Tunnel (& $tn $true $null $now.AddMinutes(-3) 'Connecting' $false) -Now $now
+Assert-That ($l.Level -eq 'Warning' -and $l.StateText -eq 'No answer' -and $l.Text -notmatch 'kill switch') ('Never answered: warning. {0}' -f $l.Text)
+$l=Get-YumTunnelLiveness -Tunnel (& $tn $false $null $null '' $true) -Now $now
+Assert-That ($l.StateText -eq 'Off' -and $l.Text -match '^Not connected') 'Stopped: off.'
+$w=& $tn $true $null $null '' $true; $w.Engine='WireGuard'
+Assert-That ((Get-YumTunnelLiveness -Tunnel $w -Now $now).StateText -eq 'Connected') 'A WireGuard-app tunnel reports no handshake: service state only.'
 Write-Host ("VpnTest passed. Network: {0}, {1}; VPN tunnels up: {2}; VPN app: {3}." -f $(if($pl.Wifi){'Wi-Fi'}else{'wired/other'}),$(if($pl.Open){'open'}else{'password'}),$t.Count,$(if($a){$a.Name}else{'none'}))

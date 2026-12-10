@@ -140,11 +140,34 @@ function Get-YumWireGuardTunnels {
         # 5.27.6: a tunnel runs on YUMRAM's own engine (service YumTunnel$<name>) or on the WireGuard app.
         $engine=if($t.PSObject.Properties['Engine'] -and [string]$t.Engine){[string]$t.Engine}else{'WireGuard'}
         $svc=$null; try{ $svc=Get-Service -Name (Get-YumTunnelServiceName $t) -ErrorAction Stop }catch{}
-        $running=($null -ne $svc -and [string]$svc.Status -eq 'Running'); $err=''; $hs=$null
-        if($engine -eq 'YUMRAM'){ $st=Get-YumOwnTunnelStatus -Name ([string]$t.Name); if($st){ if([string]$st.State -eq 'Failed'){ $err=[string]$st.Error }; try{ if([string]$st.LastHandshake){ $hs=[datetime]::Parse([string]$st.LastHandshake).ToLocalTime() } }catch{} } }
-        $out+=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Server=[string]$t.Server;Provider=[string]$t.Provider;KillSwitch=[bool]$t.KillSwitch;Engine=$engine;Installed=($null -ne $svc);Running=($running -and -not $err);Status=$(if($svc){[string]$svc.Status}else{'Missing'});Error=$err;LastHandshake=$hs}
+        $running=($null -ne $svc -and [string]$svc.Status -eq 'Running'); $err=''; $hs=$null; $own=''; $started=$null
+        if($engine -eq 'YUMRAM'){ $st=Get-YumOwnTunnelStatus -Name ([string]$t.Name); if($st){ if([string]$st.State -eq 'Failed'){ $err=[string]$st.Error }; try{ if([string]$st.LastHandshake){ $hs=[datetime]::Parse([string]$st.LastHandshake).ToLocalTime() } }catch{}; $own=[string]$st.State; try{ if($st.PSObject.Properties['Started'] -and [string]$st.Started){ $started=[datetime]::Parse([string]$st.Started).ToLocalTime() } }catch{} } }
+        $out+=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Server=[string]$t.Server;Provider=[string]$t.Provider;KillSwitch=[bool]$t.KillSwitch;Engine=$engine;Installed=($null -ne $svc);Running=($running -and -not $err);Status=$(if($svc){[string]$svc.Status}else{'Missing'});Error=$err;LastHandshake=$hs;EngineState=$own;Started=$started}
     }
     return $out
+}
+
+function Get-YumTunnelLiveness {
+    # 5.28.4 (GitHub #11): "Connected" only while the server really answers. WireGuard renews its handshake at least
+    # every 2 minutes while the tunnel is used (YUMRAM's engine writes the time every 3 s), so no answer for 5 minutes,
+    # or none 60 s after starting, means nothing gets through - and with the kill switch on, nothing gets out at all.
+    # Returns @{Level=Good|Info|Warning; StateText; Text}. Tunnels on the WireGuard app report no handshake: service state only.
+    param($Tunnel,[datetime]$Now=(Get-Date))
+    $ks=if($Tunnel.KillSwitch){'kill switch on (nothing leaks if the tunnel drops)'}else{'kill switch off (only some traffic goes through it)'}
+    if($Tunnel.Error){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Did not connect: {0}' -f $Tunnel.Error)} }
+    if(-not $Tunnel.Running){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Not connected - {0}.' -f $ks)} }
+    $hs=$null; try{ if($Tunnel.LastHandshake){ $hs=[datetime]$Tunnel.LastHandshake } }catch{}
+    $st=$null; try{ if($Tunnel.PSObject.Properties['Started'] -and $Tunnel.Started){ $st=[datetime]$Tunnel.Started } }catch{}
+    $eng=''; try{ if($Tunnel.PSObject.Properties['EngineState']){ $eng=[string]$Tunnel.EngineState } }catch{}
+    $block=$(if($Tunnel.KillSwitch){' With the kill switch on, this PC has no internet until it does.'}else{''})
+    if([string]$Tunnel.Engine -eq 'YUMRAM'){
+        if($null -eq $hs -or $eng -eq 'Connecting'){
+            if($null -ne $st -and ($Now-$st).TotalSeconds -gt 60){ return [pscustomobject]@{Level='Warning';StateText='No answer';Text=('On, but the VPN server has not answered since {0:t}.{1} Disconnect, check the internet, and connect again.' -f $st,$block)} }
+            return [pscustomobject]@{Level='Info';StateText='Connecting';Text=('Connecting - waiting for the VPN server to answer.{0}' -f $block)}
+        }
+        if(($Now-$hs).TotalMinutes -gt 5){ return [pscustomobject]@{Level='Warning';StateText='No answer';Text=('On, but the VPN server last answered at {0:t}.{1} Disconnect and connect again.' -f $hs,$block)} }
+    }
+    return [pscustomobject]@{Level='Good';StateText='Connected';Text=('Connected - {0}{1}.' -f $ks,$(if($hs){', server answered {0:t}' -f $hs}else{''}))}
 }
 
 # ------------------------------------------------------------------ 5.28.4 (GitHub #14): adding and removing tunnels
@@ -389,7 +412,8 @@ function New-YumWireGuardRows {
             $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $shown) -State 'Warning' -Text 'This tunnel was removed outside YUMRAM. Add the config again.' -Advice $why -Action 'wgforget' -ActionText 'Remove from the list' -Data $t -StateText 'Missing'
             continue
         }
-        $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $shown) -State $(if($t.Running){'Good'}else{'Info'}) -Text $(if($t.Error){'Did not connect: {0}' -f $t.Error}elseif($t.Running){'Connected - {0}{1}.' -f $ks,$(if($t.LastHandshake){', server answered {0:t}' -f $t.LastHandshake}else{''})}else{'Not connected - {0}.' -f $ks}) -Advice ($why+"`n`nAfter connecting, press Check my connection to see that websites now see the VPN's country.") -Action $(if($t.Running){'wgdisconnect'}else{'wgconnect'}) -ActionText $(if($t.Running){'Disconnect'}else{'Connect'}) -Data $t -StateText $(if($t.Running){'Connected'}else{'Off'})
+        $live=Get-YumTunnelLiveness -Tunnel $t
+        $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $shown) -State $live.Level -Text $live.Text -Advice ($why+"`n`nAfter connecting, press Check my connection to see that websites now see the VPN's country.") -Action $(if($t.Running){'wgdisconnect'}else{'wgconnect'}) -ActionText $(if($t.Running){'Disconnect'}else{'Connect'}) -Data $t -StateText $live.StateText
     }
     # 5.27.6: the free built-in VPN - one click, no account, no file (Cloudflare WARP through YUMRAM's own engine).
     if($own -and -not @($tunnels | Where-Object { Test-YumWarpTunnel $_ }).Count){

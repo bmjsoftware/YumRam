@@ -134,6 +134,14 @@
   the Security page; it now says "starting", "runs in your other YUMRAM window", or that it could not start and why
   (it tries again every 10 minutes). `yumram.cmd status` reports the threat database version, age and last good copy,
   the last scan and whether the guard is on.
+- **The VPN says "Connected" only while the server answers** (GitHub #11): a tunnel used to show Connected whenever its
+  Windows service ran, even when the VPN server had stopped answering - and with the kill switch on, the PC then had no
+  internet at all. YUMRAM's engine records the server's last answer every 3 s; no answer for 5 minutes (or none a minute
+  after connecting) now shows "No answer" with what to do, and a fresh connection shows "Connecting". Tests\VpnTest.ps1.
+- **Microsoft Defender and Windows Security Center stay intact** (GitHub #11): a new test checks the shipped code never
+  switches a Defender protection off or adds an exclusion, only reads Windows Security Center (registering there would
+  make Windows turn Defender off), and that no text claims real-time antivirus protection, anonymity or a country choice
+  YUMRAM does not offer. Tests\ProtectionClaimsTest.ps1.
 - **VPN setup as administrator runs only checked, fixed code** (GitHub #14):
   - **Fixed helper:** adding or removing a tunnel used to write a generated PowerShell script to TEMP and run it as
     administrator. It also compiled the tunnel service from the program folder, and staged the config (private key
