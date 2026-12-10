@@ -48,3 +48,5 @@ health-last.json
 /scan-quarantine/
 # Free VPN: this PC's Cloudflare device token (DPAPI, per user) - never commit
 warp-device.dat
+scan-clean.bin
+scan-clean.bin.tmp

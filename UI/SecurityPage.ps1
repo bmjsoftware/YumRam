@@ -1126,7 +1126,7 @@ function Show-YumSecurity {
         $ui.ClamUpdate.Add_Click({param($s,$e) try{ Start-YumClamDbUpdate -State $s.Tag }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
         $ui.ClamQuick.Add_Click({param($s,$e) try{ Start-YumClamScanRun -State $s.Tag -Kind Quick }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
         $ui.ClamFull.Add_Click({param($s,$e) try{
-            $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Scan every file on every drive?`n`nThis can take an hour or more and uses about 1 GB of RAM while it runs. The PC stays usable, and you can stop it any time.",'YUMRAM - Full scan',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+            $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Scan every file on every drive?`n`nIt uses several processor cores, so it is much quicker than before; the first full scan takes longest, later ones skip files already found clean that have not changed. The PC stays usable, and you can stop it any time.",'YUMRAM - Full scan',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
             if($ans -eq [System.Windows.MessageBoxResult]::OK){ Start-YumClamScanRun -State $s.Tag -Kind Full } }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
         $ui.ClamFolder.Add_Click({param($s,$e) try{
             Add-Type -AssemblyName System.Windows.Forms

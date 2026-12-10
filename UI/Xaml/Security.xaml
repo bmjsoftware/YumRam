@@ -74,7 +74,7 @@
         <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
           <WrapPanel HorizontalAlignment="Right" MaxWidth="440">
             <Button x:Name="ClamQuick" Content="Quick scan" Style="{StaticResource PrimaryButton}" MinWidth="120" Margin="6,0,0,6" ToolTip="Downloads, Desktop, Temp, Startup folders and every program that starts with Windows - with YUMRAM's own scanner: known-malware fingerprints, malware rules and checks for disguised programs."/>
-            <Button x:Name="ClamFull" Content="Full scan" Margin="6,0,0,6" ToolTip="Every file on every fixed drive. Can take an hour or more; the PC stays usable."/>
+            <Button x:Name="ClamFull" Content="Full scan" Margin="6,0,0,6" ToolTip="Every file on every fixed drive, on several processor cores at once. The first full scan takes longest; later ones skip files already found clean that have not changed since. The PC stays usable."/>
             <Button x:Name="ClamFolder" Content="Scan a folder…" Margin="6,0,0,6" ToolTip="Pick a folder or a USB drive to scan."/>
             <Button x:Name="ClamStop" Content="Stop" Style="{StaticResource GhostButton}" Margin="6,0,0,6" Visibility="Collapsed"/>
           </WrapPanel>

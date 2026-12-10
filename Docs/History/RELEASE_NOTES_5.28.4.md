@@ -1,0 +1,4 @@
+## YUMRAM 5.28.4 - Much faster virus scans
+
+- **Scans run on several processor cores at once**: about 5 times faster on a typical PC, and your PC stays usable while it runs.
+- **Later full scans are quicker still**: files already found clean that have not changed are skipped. After a threat database update or a YUMRAM update, everything is checked again.

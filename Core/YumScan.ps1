@@ -62,7 +62,17 @@ function Invoke-YumOwnScan {
     # set off the "suspicious script" check (slideshowNative.js). Nothing else can put a file there.
     try{ if($env:ProgramFiles){ $exclude+=(Join-Path $env:ProgramFiles 'WindowsApps') } }catch{}
     $budget0=$e.RegexBudgetHits   # the engine is reused: count this scan only
+    # 5.28.4 (user: "can we make full scan fast"): files found clean before, unchanged since, with the same threat
+    # database and YUMRAM version, are not read again (Core\ScanEngine.cs, clean-file memory).
+    $cleanFile=$null
+    try{
+        $cleanFile=Join-Path $script:Yum.ConfigDirectory 'scan-clean.bin'
+        $ti=$null; try{ $ti=Get-YumThreatDbInfo }catch{}
+        $stamp='{0}|{1}|{2}|{3}|{4}' -f [string]$script:Yum.Config['Version'],$e.RuleCount,$e.HashCount,$(if($ti){[string]$ti.Version}else{''}),$(if($ti){[string]$ti.Built}else{''})
+        $e.LoadCleanCache($cleanFile,$stamp)
+    }catch{ $cleanFile=$null; try{ $e.ForgetCleanCache() }catch{} }
     $e.ScanTree([string[]]$Targets,$Shared,[string[]]$exclude)
+    if($cleanFile){ try{ $e.SaveCleanCache($cleanFile) }catch{} }
     # 5.27.9: a Quick scan also reads the memory of the programs running now (code that never touched the disk).
     $memCount=0
     if($Memory -and -not $Shared['Cancel']){
@@ -75,7 +85,7 @@ function Invoke-YumOwnScan {
     $log=$null
     try{
         $log=Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'
-        $lines=@(('YUMRAM scan {0:u} - engine: {1:N0} rules, {2:N0} hashes' -f (Get-Date),$e.RuleCount,$e.HashCount),('Scanned: '+($Targets -join '; ')),('Files: {0:N0}, found: {1}, unreadable: {2}, skipped (empty or over 200 MB): {3}, {4:N1} s' -f [int]$Shared.Files,$found.Count,$e.Errors,$e.Skipped,$sw.Elapsed.TotalSeconds))
+        $lines=@(('YUMRAM scan {0:u} - engine: {1:N0} rules, {2:N0} hashes' -f (Get-Date),$e.RuleCount,$e.HashCount),('Scanned: '+($Targets -join '; ')),('Files: {0:N0}, found: {1}, unreadable: {2}, skipped (empty or over 200 MB): {3}, unchanged since checked clean: {5:N0}, {4:N1} s' -f [int]$Shared.Files,$found.Count,$e.Errors,$e.Skipped,$sw.Elapsed.TotalSeconds,$e.CleanSkipped))
         if($memCount){ $lines+=('Memory of {0:N0} running programs checked.' -f $memCount) }
         if($partly){ $lines+=('{0:N0} large file(s) reached the time limit for the slowest rules and were checked by the rest (a different set each file).' -f $partly) }
         foreach($h in $found){ $lines+=('{0}: {1} ({2})' -f $h.Path,$h.Threat,$h.Layer) }

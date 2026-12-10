@@ -1,5 +1,14 @@
 # Changelog
 
+# YUMRAM 5.28.4 — Much faster virus scans
+
+- **Scans use several processor cores** (user: "can we make full scan fast"): the folder walk feeds up to 8 workers
+  (one core left free, below-normal priority so the PC stays usable; big files one at a time). Program Files\Common
+  Files with the full rule set: 39.9 s on one core, 7.9 s now; the 150-program check went from 37.8 s to 8.7 s.
+- **Clean files are remembered**: a file found clean is not read again until it changes (path, size, change and creation
+  time), the threat database is updated or YUMRAM is updated - the second full scan mostly reads what is new. Files only
+  partly checked (time or archive limits) are never remembered. 8 bytes per file in scan-clean.bin.
+
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 
 - **The taskbar icon follows the theme for real** (user: "taskbar still shows bar purple"): Windows' taskbar remembers the

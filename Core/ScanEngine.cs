@@ -1462,7 +1462,10 @@ namespace YumScan
         // ---- containers (5.27.9)
         public int MaxContainerDepth = 3;
         public long MaxContainerBytes = 256L * 1024 * 1024;   // unpacked bytes per top file
-        class Budget { public int Entries; public long Bytes; public Budget(int e, long b) { Entries = e; Bytes = b; } public bool Take(long n) { if (Entries <= 0 || Bytes < n) return false; Entries--; Bytes -= n; return true; } }
+        class Budget { public int Entries; public long Bytes; public Budget(int e, long b) { Entries = e; Bytes = b; } public bool Take(long n) { if (Entries <= 0 || Bytes < n) { tCut = true; return false; } Entries--; Bytes -= n; return true; } }
+        // 5.28.4: set when this thread's current file was not read in full (archive or regex budget ran out) - such a file
+        // is never remembered as clean.
+        [ThreadStatic] static bool tCut;
 
         static bool IsZip(byte[] b, int len) { return len > 4 && b[0] == 'P' && b[1] == 'K' && b[2] == 3 && b[3] == 4; }
         static bool IsGzip(byte[] b, int len) { return len > 18 && b[0] == 0x1f && b[1] == 0x8b && b[2] == 8; }
@@ -1614,23 +1617,52 @@ namespace YumScan
         public int Errors, Skipped;
         public void ScanTree(string[] targets, System.Collections.Hashtable shared, string[] excludeDirs)
         {
-            var found = shared["Found"] as System.Collections.IList; int files = 0; Errors = 0; Skipped = 0;
+            var found = shared["Found"] as System.Collections.IList; int files = 0; Errors = 0; Skipped = 0; CleanSkipped = 0;
             var excl = new List<string>(); foreach (string x in excludeDirs ?? new string[0]) if (!string.IsNullOrEmpty(x)) excl.Add(x.TrimEnd('\\').ToLowerInvariant());
             shared["Phase"] = "Scanning";
             var stack = new Stack<string>();
             Func<bool> cancelled = delegate () { object c = shared["Cancel"]; return c is bool && (bool)c; };
+            // 5.28.4 (user: "can we make full scan fast"): files are scanned on several processors while this thread walks
+            // the folders; one core is left free and the workers run below normal priority, so the PC stays usable. Big
+            // files go one at a time (memory). A file already found clean, unchanged since and with the same threat
+            // database, is not read again (LoadCleanCache).
+            var big = new System.Threading.SemaphoreSlim(1);
             Action<string> one = delegate (string f)
             {
                 shared["Current"] = f;
                 try
                 {
                     var fi = new FileInfo(f);
-                    if (fi.Length > MaxFileBytes || fi.Length == 0) { Skipped++; }
-                    else foreach (ScanHit h in ScanFile(f)) { if (found != null) lock (found.SyncRoot) found.Add(h); }
+                    if (fi.Length > MaxFileBytes || fi.Length == 0) { System.Threading.Interlocked.Increment(ref Skipped); }
+                    else
+                    {
+                        ulong key = 0; bool useCache = clean != null && fi.Length <= MaxReadBytes;
+                        if (useCache) { key = CleanKey(f, fi.Length, fi.LastWriteTimeUtc.Ticks, fi.CreationTimeUtc.Ticks); bool known; lock (clean) known = clean.Contains(key); if (known) { System.Threading.Interlocked.Increment(ref CleanSkipped); goto counted; } }
+                        bool isBig = fi.Length > 32L * 1024 * 1024; if (isBig) big.Wait();
+                        List<ScanHit> hits;
+                        try { tCut = false; hits = ScanFile(f); } finally { if (isBig) big.Release(); }
+                        foreach (ScanHit h in hits) { if (found != null) lock (found.SyncRoot) found.Add(h); }
+                        if (useCache && hits.Count == 0 && !tCut) lock (clean) { if (clean.Add(key)) cleanDirty = true; }
+                    }
                 }
-                catch (Exception) { Errors++; }
-                files++; shared["Files"] = files;
+                catch (Exception) { System.Threading.Interlocked.Increment(ref Errors); }
+                counted:
+                shared["Files"] = System.Threading.Interlocked.Increment(ref files);
             };
+            int nWork = Math.Max(1, Math.Min(ScanThreads > 0 ? ScanThreads : Environment.ProcessorCount - 1, 8));
+            var queue = new System.Collections.Concurrent.BlockingCollection<string>(4096);
+            var workers = new List<System.Threading.Thread>();
+            for (int w = 0; w < nWork; w++)
+            {
+                var th = new System.Threading.Thread(delegate ()
+                {
+                    foreach (string f in queue.GetConsumingEnumerable()) { if (cancelled()) continue; one(f); }
+                }, 4 * 1024 * 1024);
+                th.IsBackground = true; th.Priority = System.Threading.ThreadPriority.BelowNormal; th.Start(); workers.Add(th);
+            }
+            Action<string> add = delegate (string f) { while (!queue.TryAdd(f, 200)) if (cancelled()) return; };
+            try
+            {
             for (int i = targets.Length - 1; i >= 0; i--)
             {
                 string t = targets[i];
@@ -1639,7 +1671,7 @@ namespace YumScan
                     // 5.28.3: a file named on its own (quick scan, a download, a re-check) honours the skipped folders too.
                     string lt = t.ToLowerInvariant(); bool skip = false;
                     foreach (string x in excl) if (lt.StartsWith(x + "\\")) { skip = true; break; }
-                    if (!skip) one(t);
+                    if (!skip) add(t);
                 }
                 else if (Directory.Exists(t)) stack.Push(t);
             }
@@ -1649,7 +1681,7 @@ namespace YumScan
                 if (excl.Contains(d.TrimEnd('\\').ToLowerInvariant())) continue;
                 try
                 {
-                    foreach (string f in Directory.EnumerateFiles(d)) { if (cancelled()) break; one(f); }
+                    foreach (string f in Directory.EnumerateFiles(d)) { if (cancelled()) break; add(f); }
                     var subs = new List<string>(Directory.EnumerateDirectories(d)); subs.Reverse();
                     foreach (string s in subs)
                     {
@@ -1657,9 +1689,57 @@ namespace YumScan
                         stack.Push(s);
                     }
                 }
-                catch (Exception) { Errors++; }
+                catch (Exception) { System.Threading.Interlocked.Increment(ref Errors); }
             }
+            }
+            finally { queue.CompleteAdding(); foreach (var th in workers) th.Join(); queue.Dispose(); big.Dispose(); }
         }
+
+        // ---- clean-file memory (5.28.4)
+        // 8 bytes per file: a 64-bit fingerprint of path, size, change and creation time. Kept only while the threat
+        // database and engine are the same (stamp); any change to a file gives it a new fingerprint, so it is read again.
+        public int ScanThreads;          // 0 = processors - 1 (at most 8)
+        public int CleanSkipped;
+        HashSet<ulong> clean; string cleanStamp; bool cleanDirty;
+        public int CleanCount { get { return clean == null ? 0 : clean.Count; } }
+        static ulong CleanKey(string path, long len, long mtime, long ctime)
+        {
+            ulong h = 14695981039346656037UL;
+            foreach (char ch in path.ToLowerInvariant()) { h ^= ch; h *= 1099511628211UL; }
+            foreach (long v in new[] { len, mtime, ctime }) for (int i = 0; i < 8; i++) { h ^= (byte)(v >> (8 * i)); h *= 1099511628211UL; }
+            return h;
+        }
+        public void LoadCleanCache(string file, string stamp)
+        {
+            clean = new HashSet<ulong>(); cleanStamp = stamp ?? ""; cleanDirty = false;
+            try
+            {
+                if (!File.Exists(file)) return;
+                using (var r = new BinaryReader(File.OpenRead(file)))
+                {
+                    if (new string(r.ReadChars(4)) != "YCC1" || r.ReadString() != cleanStamp) { cleanDirty = true; return; }
+                    int n = r.ReadInt32(); if (n < 0 || n > 20000000) return;
+                    for (int i = 0; i < n; i++) clean.Add(r.ReadUInt64());
+                }
+            }
+            catch (Exception) { clean.Clear(); cleanDirty = true; }
+        }
+        public void SaveCleanCache(string file)
+        {
+            if (clean == null || !cleanDirty) return;
+            string tmp = file + ".tmp";
+            lock (clean)
+            {
+                using (var w = new BinaryWriter(File.Create(tmp)))
+                {
+                    w.Write("YCC1".ToCharArray()); w.Write(cleanStamp); w.Write(clean.Count);
+                    foreach (ulong k in clean) w.Write(k);
+                }
+            }
+            if (File.Exists(file)) File.Delete(file);
+            File.Move(tmp, file); cleanDirty = false;
+        }
+        public void ForgetCleanCache() { clean = null; }
 
         // Many files on every processor (the daily build's clean-corpus check). The engine is read-only while scanning.
         public List<ScanHit> ScanFilesParallel(string[] files)
@@ -1799,7 +1879,7 @@ namespace YumScan
                 // Start at a different rule for each file, so when the budget runs out it is never the same rules that
                 // are skipped for every file; files cut short are counted (RegexBudgetHits) and reported.
                 int nAlways = regexAlways.Count, first = (int)((uint)name.GetHashCode() % (uint)nAlways);
-                for (int k = 0; k < nAlways; k++) { if (sw.ElapsedMilliseconds > RegexBudgetMs) { System.Threading.Interlocked.Increment(ref RegexBudgetHits); break; } RunRegex(regexAlways[(first + k) % nAlways], buf, len, found, rt); }
+                for (int k = 0; k < nAlways; k++) { if (sw.ElapsedMilliseconds > RegexBudgetMs) { System.Threading.Interlocked.Increment(ref RegexBudgetHits); tCut = true; break; } RunRegex(regexAlways[(first + k) % nAlways], buf, len, found, rt); }
             }
             var ctx = new Ctx(); ctx.Buf = buf; ctx.Len = len; ctx.FileSize = fileSize; ctx.Hits = found; ctx.E = this;
             foreach (Rule r in rules)

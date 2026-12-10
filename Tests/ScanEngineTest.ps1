@@ -90,6 +90,27 @@ $body="`$cfg='{ ""url"": ""stratum+tcp://pool.example:3333"" }'`n"
 $own=$a.GetBytes("#requires -Version 5.1`n# Copyright (C) 2026 BMJ Software`n# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.`n"+$body)
 $fo=Join-Path $env:TEMP ('yum-own-'+[guid]::NewGuid().ToString('N')); [IO.File]::WriteAllBytes($fo,$own)
 $fx=Join-Path $env:TEMP ('yum-other-'+[guid]::NewGuid().ToString('N')); [IO.File]::WriteAllBytes($fx,$a.GetBytes("# some script`n"+$body))
+# 5.28.4 (user: "can we make full scan fast"): several workers at once, and a clean-file memory - an unchanged clean file
+# is not read again; a changed file, or another threat database (stamp), is.
+$ce=New-Object YumScan.Engine; $ce.LoadRulesText('rule PoolWord2 { strings: $p = "stratum+tcp://" condition: $p }','p.yar')
+$cd=Join-Path $env:TEMP ('yum-clean-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $cd | Out-Null
+try{
+    1..40 | ForEach-Object { [IO.File]::WriteAllText((Join-Path $cd "ok$_.txt"),"plain text $_") }
+    $bad=Join-Path $cd 'bad.txt'; [IO.File]::WriteAllText($bad,'x stratum+tcp://pool.example:3333')
+    $cf=Join-Path $cd 'clean.bin'
+    $mk={ [hashtable]::Synchronized(@{Files=0;Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))}) }
+    $ce.LoadCleanCache($cf,'s1'); $s1=& $mk; $ce.ScanTree([string[]]@($cd),$s1,[string[]]@()); $ce.SaveCleanCache($cf)
+    Assert-That ([int]$s1.Files -eq 41 -and @($s1.Found).Count -eq 1 -and $ce.CleanSkipped -eq 0) ('First scan reads every file on several workers: {0} files, {1} found.' -f $s1.Files,@($s1.Found).Count)
+    $ce.LoadCleanCache($cf,'s1'); $s2=& $mk; $ce.ScanTree([string[]]@($cd),$s2,[string[]]@())
+    Assert-That ($ce.CleanSkipped -eq 40 -and @($s2.Found).Count -eq 1) ('Second scan skips the 40 unchanged clean files, still finds the bad one (skipped {0}).' -f $ce.CleanSkipped)
+    [IO.File]::WriteAllText((Join-Path $cd 'ok1.txt'),'now stratum+tcp://changed.example:1')
+    $s3=& $mk; $ce.ScanTree([string[]]@($cd),$s3,[string[]]@())
+    Assert-That (@($s3.Found).Count -eq 2) 'A clean file that changed is read again and its new content found.'
+    $ce.LoadCleanCache($cf,'s2'); $s4=& $mk; $ce.ScanTree([string[]]@($cd),$s4,[string[]]@())
+    Assert-That ($ce.CleanSkipped -eq 0) 'A new threat database (stamp) reads every file again.'
+    $s5=& $mk; $s5.Cancel=$true; $ce.ScanTree([string[]]@($cd),$s5,[string[]]@()); Assert-That ([int]$s5.Files -eq 0) 'Stop works before any file.'
+    $ce.ForgetCleanCache()
+}finally{ Remove-Item -LiteralPath $cd -Recurse -Force -ErrorAction SilentlyContinue }
 try{
     Assert-That (@($sr.ScanFile($fo)).Count -eq 0) 'A copy of YUMRAM''s own source (licence header first) is not flagged by the pattern rules.'
     Assert-That (@($sr.ScanFile($fx)).Count -eq 1) 'The same text without YUMRAM''s header is still found.'
