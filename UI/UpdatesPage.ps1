@@ -444,7 +444,7 @@ function Invoke-YumUpdatesBackground {
                 $pg=$script:Yum.Pages['Updates']; $busy=($pg -and $pg.Window.Tag -and [bool]$pg.Window.Tag['Busy'])
                 if(-not $busy -and ($null -eq $last -or ((Get-Date)-$last).TotalHours -ge 20) -and (Test-YumAutoAppUpdateConditions).Ok -and (Get-YumWingetPath)){
                     $ps=[powershell]::Create()
-                    [void]$ps.AddScript({ param([string]$Root,$Y) try{ [void][YumRamBackground]::Enter() }catch{}
+                    [void]$ps.AddScript({ param([string]$Root,$Y) try{ [void][YumRamBackground]::Enter() }catch{};
                         foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\DeviceUpdates.ps1','Core\HealthCheck.ps1'){ . (Join-Path $Root $m) }
                         $script:Yum=$Y
                         Invoke-YumAutoAppUpdates -Winget (Get-YumWingetPath) }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum)

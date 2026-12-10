@@ -142,6 +142,8 @@
   switches a Defender protection off or adds an exclusion, only reads Windows Security Center (registering there would
   make Windows turn Defender off), and that no text claims real-time antivirus protection, anonymity or a country choice
   YUMRAM does not offer. Tests\ProtectionClaimsTest.ps1.
+- **The Diagnostics button in the sidebar works** (GitHub #10 follow-up): the new Diagnostics button was not in the main
+  window's control list, so clicking it did nothing. Tests\IdentifyAndAdviceTest.ps1 checks every sidebar button.
 - **VPN setup as administrator runs only checked, fixed code** (GitHub #14):
   - **Fixed helper:** adding or removing a tunnel used to write a generated PowerShell script to TEMP and run it as
     administrator. It also compiled the tunnel service from the program folder, and staged the config (private key

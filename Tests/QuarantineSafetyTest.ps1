@@ -66,8 +66,16 @@ try{
     $r=Restore-YumFromQuarantine -Id $items[0].Id
     Assert-That ($r.Success -and [IO.File]::ReadAllText($orig) -eq 'user made a new file here' -and [IO.File]::Exists((Join-Path $files 'bad (restored).txt'))) 'Put back next to a new file, never over it.'
     $m=Move-YumToQuarantine -Path $orig -Threat 'T2'; $it=@(Get-YumQuarantine | Where-Object { $_.Threat -eq 'T2' })[0]
-    $pf=Join-Path $p.Quarantine ($it.Id+'.quarantine'); $ex=$null; try{ [IO.File]::WriteAllText($pf,'tampered') }catch{ $ex=$_ }
-    Assert-That ($null -ne $ex) 'A stored file cannot simply be overwritten (its own permissions, #15).'
+    $pf=Join-Path $p.Quarantine ($it.Id+'.quarantine')
+    if(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){
+        # GitHub's test machine runs as administrator, who keeps full control by design: check the permissions themselves.
+        $qa=[IO.File]::GetAccessControl($pf); $me=[Security.Principal.WindowsIdentity]::GetCurrent().User; $rt=0
+        foreach($r in @($qa.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference -eq $me -and $_.AccessControlType -eq 'Allow' })){ $rt=$rt -bor [int]$r.FileSystemRights }
+        Assert-That ($qa.AreAccessRulesProtected -and ($rt -band 0x2) -eq 0 -and ($rt -band 0x4) -eq 0) ('A stored file cannot simply be overwritten by your programs (rights 0x{0:X}, #15).' -f $rt)
+    } else {
+        $ex=$null; try{ [IO.File]::WriteAllText($pf,'tampered') }catch{ $ex=$_ }
+        Assert-That ($null -ne $ex) 'A stored file cannot simply be overwritten (its own permissions, #15).'
+    }
     # A program that first takes the permissions back and then swaps the content is still caught by the hash check:
     $acl=New-Object Security.AccessControl.FileSecurity; $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User,'FullControl','Allow'))); [IO.File]::SetAccessControl($pf,$acl)
     [IO.File]::WriteAllText($pf,'tampered')
