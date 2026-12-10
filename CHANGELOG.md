@@ -106,6 +106,14 @@
   result in an admin-only folder (ProgramData\YUMRAM\Results, readable by you). Without administrator rights it
   refuses to work in folders it cannot secure. Uninstall removes those folders. Signing the helpers with a code-signing
   certificate is part of #9. Tests\SystemAdminHelperTest.ps1.
+- **An update is installed exactly as it was checked** (GitHub #9): the download was checked against the signed
+  manifest, but the unpacked files then sat in TEMP until installing, where another program running as you could swap
+  one. Now the SHA-256 of every file is read from the verified download itself and compared with what was unpacked; the
+  new YUMRAM.exe is checked and held open until it starts; and it checks every file again right before installing and
+  again after copying. A file changed, missing or added in between stops the update and keeps (or puts back) the
+  current version. SECURITY.md now describes the signed manifest, the real update-check interval (about every 15
+  minutes, can be turned off) and how the two update keys are kept, rotated and replaced. Code signing with a
+  certificate is still open in #9. Tests\Release510UpdateTest.ps1.
 - **VPN setup as administrator runs only checked, fixed code** (GitHub #14):
   - **Fixed helper:** adding or removing a tunnel used to write a generated PowerShell script to TEMP and run it as
     administrator. It also compiled the tunnel service from the program folder, and staged the config (private key

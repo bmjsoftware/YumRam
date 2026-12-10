@@ -76,7 +76,8 @@ if($Mode -eq 'auto'){
     $sw=[Diagnostics.Stopwatch]::StartNew(); Start-YumUpdateDownload -Info $i; "STARTMS=$($sw.ElapsedMilliseconds)"
     $d=$null; $t=(Get-Date).AddSeconds(90); while($null -eq $d -and (Get-Date) -lt $t){ Start-Sleep -Milliseconds 300; $d=Receive-YumUpdateDownload }
     "STAGED=$($d.Success)"
-    Invoke-YumApplyStagedUpdate -Staging ([string]$d.Staging) -NoRestart
+    "FILES=$($d.FileList)|$($d.FileListSha256)|$($d.ExeSha256)"
+    Invoke-YumApplyStagedUpdate -Staging ([string]$d.Staging) -NoRestart -FileList ([string]$d.FileList) -FileListSha256 ([string]$d.FileListSha256) -ExeSha256 ([string]$d.ExeSha256)
     "INSTALL=True"; exit
 }
 $r=Install-YumUpdate -Info $i -NoRestart
@@ -110,10 +111,15 @@ $r=Install-YumUpdate -Info $i -NoRestart
     while((Get-Date) -lt $deadline -and (([IO.File]::ReadAllText((Join-Path $installed 'VERSION'))).Trim()) -ne '9.9.9'){Start-Sleep -Milliseconds 500}
     Start-Sleep -Seconds 2
     Assert-That ((([IO.File]::ReadAllText((Join-Path $installed 'VERSION'))).Trim()) -eq '9.9.9') 'The update was not applied.'
+    $deadline=(Get-Date).AddSeconds(60); while((Get-Date) -lt $deadline -and (Get-Content (Join-Path $installed 'YUMRAM.log') -Raw) -notmatch 'Updater: update applied'){ Start-Sleep -Milliseconds 300 }   # 5.28.4: the files are checked again after copying
     Assert-That ([IO.File]::ReadAllText((Join-Path $installed 'config.json')) -eq $userConfig) 'config.json must survive an update unchanged.'
     Assert-That ([IO.File]::ReadAllText((Join-Path $installed 'stats.json')) -eq '{"TotalGB": 42.0}') 'stats.json must survive an update unchanged.'
     Assert-That ((([IO.File]::ReadAllText((Join-Path $installed '.previous\VERSION'))).Trim()) -eq $currentVersion) 'The previous version must be kept in .previous.'
-    Assert-That ((Get-Content (Join-Path $installed 'YUMRAM.log') -Raw) -match 'Updater: update applied') 'The updater must log what it did.'
+    Assert-That ((Get-Content (Join-Path $installed 'YUMRAM.log') -Raw) -match 'Updater: update applied') ('The updater must log what it did: '+((Get-Content (Join-Path $installed 'YUMRAM.log') -Tail 8) -join ' / '))
+    # 5.28.4 (GitHub #9): the new YUMRAM.exe re-checks every staged file against the list made from the verified download.
+    Assert-That ($o -match 'FILES=([^|\r\n]+)\|([0-9A-F]{64})\|([0-9A-F]{64})') "The staged update carries its checked file list: $o"
+    $flPath=$Matches[1]; $flSha=$Matches[2]
+    Assert-That ((Get-Content (Join-Path $installed 'YUMRAM.log') -Raw) -match 'staged files match the checked download') 'The updater re-checked every staged file.'
 
     # 4. Rollback.
     $p=Start-Process -FilePath (Join-Path $installed 'YUMRAM.exe') -ArgumentList '--rollback','--no-restart' -PassThru -Wait
@@ -137,6 +143,20 @@ $r=Install-YumUpdate -Info $i -NoRestart
     $u=Start-Process -FilePath $stagedExe.FullName -ArgumentList @('--apply-update',('"{0}"' -f $staging),'--target',('"{0}"' -f $installed),'--wait-pid','0','--no-restart') -WindowStyle Hidden -PassThru -Wait
     Assert-That ($u.ExitCode -eq 0 -and (([IO.File]::ReadAllText((Join-Path $installed 'VERSION'))).Trim()) -eq '9.9.9') ('PID 0 must just mean "nothing to wait for" (exit {0}).' -f $u.ExitCode)
     $p=Start-Process -FilePath (Join-Path $installed 'YUMRAM.exe') -ArgumentList '--rollback','--no-restart' -PassThru -Wait
+    # 5.28.4 (#9): a staged file changed after the check, a file added, or a changed list: nothing is installed.
+    foreach($case in 'changed','added','list'){
+        $tw=Join-Path $work ('tamper-'+$case); Copy-Item -LiteralPath $staging -Destination $tw -Recurse
+        $useSha=$flSha
+        switch($case){
+            'changed' { Add-Content -LiteralPath (Join-Path $tw 'App\YUMRAM.ps1') -Value '# swapped after the check' }
+            'added'   { Set-Content -LiteralPath (Join-Path $tw 'Core\Extra.ps1') -Value 'Write-Host planted' }
+            'list'    { $useSha=('0'*64) }
+        }
+        $u=Start-Process -FilePath (Join-Path $tw 'YUMRAM.exe') -ArgumentList @('--apply-update',('"{0}"' -f $tw),'--target',('"{0}"' -f $installed),'--wait-pid','0','--no-restart','--files',('"{0}"' -f $flPath),'--files-sha256',$useSha) -WindowStyle Hidden -PassThru -Wait
+        Assert-That ($u.ExitCode -eq 1 -and (([IO.File]::ReadAllText((Join-Path $installed 'VERSION'))).Trim()) -eq $currentVersion) ('A {0} staged update is refused and nothing changes (exit {1}).' -f $case,$u.ExitCode)
+    }
+    $lg=Get-Content (Join-Path $installed 'YUMRAM.log') -Raw
+    Assert-That ($lg -match 'App\\YUMRAM\.ps1 is not the file that was checked' -and $lg -match 'Core\\Extra\.ps1 was added after the update was checked' -and $lg -match 'list of checked update files was changed') 'Each refusal says what was wrong.'
     # A broken update leaves the installed version untouched and says so (and would start it again without --no-restart).
     $bad=Join-Path $work 'bad-staging'; Copy-Item -LiteralPath $staging -Destination $bad -Recurse; Remove-Item -LiteralPath (Join-Path $bad 'App\YUMRAM.ps1') -Force
     $u=Start-Process -FilePath (Join-Path $bad 'YUMRAM.exe') -ArgumentList @('--apply-update',('"{0}"' -f $bad),'--target',('"{0}"' -f $installed),'--wait-pid','0','--no-restart') -WindowStyle Hidden -PassThru -Wait

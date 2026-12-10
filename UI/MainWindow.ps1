@@ -545,7 +545,7 @@ function Update-YumAutoUpdate {
         $info=$script:Yum['UpdateInfo']; if($null -eq $info -or [string]$info.Status -ne 'Available'){return}
         $done=Receive-YumUpdateDownload
         if($null -ne $done){
-            if([bool]$done.Success){ $script:Yum['UpdateStaged']=[string]$done.Staging; $script:Yum['UpdateStagedVersion']=[string]$info.Latest; Write-YumLog ('Automatic update: {0} downloaded and verified; installing now unless a game is running.' -f $info.Latest) }
+            if([bool]$done.Success){ $script:Yum['UpdateStaged']=[string]$done.Staging; try{ $script:Yum['UpdateStagedFiles']=@([string]$done.FileList,[string]$done.FileListSha256,[string]$done.ExeSha256) }catch{ $script:Yum['UpdateStagedFiles']=$null }; $script:Yum['UpdateStagedVersion']=[string]$info.Latest; Write-YumLog ('Automatic update: {0} downloaded and verified; installing now unless a game is running.' -f $info.Latest) }
             else { $script:Yum['UpdateFailures']=[int]$script:Yum['UpdateFailures']+1; Write-YumLog ('Automatic update download failed: {0}' -f [string]$done.Message); try{ $script:Yum.Ui.UpdateText.Text=('Automatic update could not be downloaded: {0}. It is tried again later; Install and restart works too.' -f $done.Message) }catch{} }
         }
         $staged=[string]$script:Yum['UpdateStaged']
@@ -566,7 +566,7 @@ function Update-YumAutoUpdate {
         Update-YumConfigValue -Name StartHiddenOnce -Value $hidden
         Write-YumLog ('Automatic update: installing {0} now (YUMRAM restarts{1}).' -f $info.Latest,$(if($hidden){' hidden in the tray'}else{''}))
         try{ Show-YumTrayNotice -Title ('Updating YUMRAM to {0}' -f $info.Latest) -Text 'Back in a few seconds with your settings kept. What''s new: About > Check for updates, or the GitHub release page.' }catch{}
-        Invoke-YumApplyStagedUpdate -Staging $staged
+        $sf=@($script:Yum['UpdateStagedFiles']); if($sf.Count -eq 3){ Invoke-YumApplyStagedUpdate -Staging $staged -FileList $sf[0] -FileListSha256 $sf[1] -ExeSha256 $sf[2] } else { Invoke-YumApplyStagedUpdate -Staging $staged }
         Exit-YumApp
     }catch{ Write-YumLogException -Context 'Automatic update failed' -Exception $_.Exception }
 }

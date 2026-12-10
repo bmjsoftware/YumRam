@@ -76,7 +76,7 @@ function Invoke-YumUpdateRequest {
 # no signature yet, a broken or foreign signature, another version, another hash - and nothing is installed.
 # Two keys are trusted: the everyday key and a backup kept offline, so losing one never strands users.
 $script:YumUpdateSigningKeys=@(
-    # Tools\New-UpdateSigningKey.ps1 (2026-12-06). Never remove one: installed copies trust exactly these.
+    # Tools\New-UpdateSigningKey.ps1 (2026-12-06). Never remove one: installed copies trust exactly these (the only exception: retiring a key that was exposed - SECURITY.md, "Update signing keys").
     'RUNTMSAAAACe0LpB+cszfVmALJgsn7HPgls35zoh/pRnESnIF94lz5pSW83O/j5v90yL+eHMpETOpCp62u71BKQwCvl5HM0W',   # everyday key (maintainer's PC)
     'RUNTMSAAAABDwvwupbcZkumJUgUXpLC19qTttgtKi/77EyEkqvaO3tAUVWQhBb1SBkNK/GRNOcZdTeKia7CouIGsNjbTXKrN'   # backup key (kept offline)
 )
@@ -212,10 +212,46 @@ function Test-YumUpdateCheckDue {
     return (((Get-Date)-$last).TotalMinutes -ge 15)
 }
 
+function New-YumUpdateFileList {
+    # 5.28.4 (GitHub #9 / #17): the SHA-256 of every file, read from the verified download itself (not from the unpacked
+    # folder), and compared with what was unpacked - a file changed or added in between stops the update. The list goes
+    # to <work>\files.sha256 ("HASH relative\path" per line); its own SHA-256 is kept in memory and handed to the new
+    # YUMRAM.exe, which checks every file again right before and right after installing.
+    param([Parameter(Mandatory=$true)][string]$Zip,[Parameter(Mandatory=$true)][string]$Staging,[Parameter(Mandatory=$true)][string]$Out)
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $root=[IO.Path]::GetFullPath($Staging).TrimEnd('\'); $map=[ordered]@{}
+    $za=[IO.Compression.ZipFile]::OpenRead($Zip)
+    try{
+        $names=@($za.Entries | Where-Object { -not $_.FullName.EndsWith('/') } | ForEach-Object { $_.FullName.Replace('/','\') })
+        $prefix=''
+        if(-not ($names -contains 'App\YUMRAM.ps1')){ $top=@($names | ForEach-Object { ($_ -split '\\')[0] } | Select-Object -Unique); if($top.Count -eq 1){ $prefix=$top[0]+'\' } }
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try{
+            foreach($e in @($za.Entries)){
+                if($e.FullName.EndsWith('/')){ continue }
+                $rel=$e.FullName.Replace('/','\'); if($prefix){ if(-not $rel.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){ throw ('Unexpected file in the package: {0}' -f $rel) }; $rel=$rel.Substring($prefix.Length) }
+                $s=$e.Open(); try{ $h=[BitConverter]::ToString($sha.ComputeHash($s)).Replace('-','') } finally { $s.Dispose() }
+                $map[$rel]=$h
+            }
+        } finally { $sha.Dispose() }
+    } finally { $za.Dispose() }
+    $onDisk=@(Get-ChildItem -LiteralPath $root -Recurse -File -Force)
+    if($onDisk.Count -ne $map.Count){ throw ('The unpacked update has {0} files, the package {1}. Nothing was installed.' -f $onDisk.Count,$map.Count) }
+    foreach($k in $map.Keys){
+        $f=Join-Path $root $k
+        if(-not [IO.File]::Exists($f) -or (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne $map[$k]){ throw ('{0} changed after it was unpacked. Nothing was installed.' -f $k) }
+    }
+    $text=(@($map.Keys | ForEach-Object { '{0} {1}' -f $map[$_],$_ }) -join "`n")+"`n"
+    $bytes=(New-Object Text.UTF8Encoding $false).GetBytes($text)
+    [IO.File]::WriteAllBytes($Out,$bytes)
+    $s2=[Security.Cryptography.SHA256]::Create(); try{ $listSha=[BitConverter]::ToString($s2.ComputeHash($bytes)).Replace('-','') } finally { $s2.Dispose() }
+    return [pscustomobject]@{Path=$Out;Sha256=$listSha;Files=$map.Count;Exe=[string]$map['YUMRAM.exe']}
+}
+
 function Invoke-YumApplyStagedUpdate {
     # Hands a downloaded, verified update to the new YUMRAM.exe, which waits for this process to exit, swaps the
     # files (keeping settings and data) and starts YUMRAM again.
-    param([Parameter(Mandatory=$true)][string]$Staging,[switch]$NoRestart)
+    param([Parameter(Mandatory=$true)][string]$Staging,[switch]$NoRestart,[string]$FileList='',[string]$FileListSha256='',[string]$ExeSha256='')
     $exe=Join-Path $Staging 'YUMRAM.exe'
     if(-not (Test-Path -LiteralPath $exe)){throw 'The staged update has no YUMRAM.exe.'}
     if(Test-YumSourceCheckout){throw 'This YUMRAM runs from a source (git) folder - update it with git; the updater never overwrites it.'}
@@ -228,7 +264,19 @@ function Invoke-YumApplyStagedUpdate {
         [void](Install-YumProtectedCopy -Source $Staging)
         $argList+=@('--restart-root',('"{0}"' -f [string]$script:Yum.Root))
     }
-    Start-Process -FilePath $exe -ArgumentList $argList -WorkingDirectory $Staging | Out-Null
+    # 5.28.4 (#9): the new YUMRAM.exe re-checks every file against the list made from the verified download. The exe
+    # itself is checked here and held open (others may read it, nobody may change or replace it) until it has started.
+    $hold=$null
+    if($FileList -and $FileListSha256 -match '^[0-9A-Fa-f]{64}$'){
+        $argList+=@('--files',('"{0}"' -f $FileList),'--files-sha256',$FileListSha256)
+        if($ExeSha256){
+            $hold=New-Object IO.FileStream($exe,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+            $s=[Security.Cryptography.SHA256]::Create(); try{ $h=[BitConverter]::ToString($s.ComputeHash($hold)).Replace('-','') } finally { $s.Dispose() }
+            if($h -ne $ExeSha256.ToUpperInvariant()){ $hold.Dispose(); throw 'The new YUMRAM.exe changed after it was checked. Nothing was installed.' }
+        }
+    }
+    try{ Start-Process -FilePath $exe -ArgumentList $argList -WorkingDirectory $Staging | Out-Null }
+    finally{ if($hold){ $hold.Dispose() } }
 }
 
 function Test-YumSourceCheckout {
@@ -309,10 +357,11 @@ function Install-YumUpdate {
         if([string]$ver -ne [string]$Info.Latest){throw ('The package says version {0}, but the release is {1}. Nothing was installed.' -f $ver,$Info.Latest)}
         $exe=Join-Path $staging 'YUMRAM.exe'
         if(-not (Test-Path -LiteralPath $exe)){throw 'The update package does not contain YUMRAM.exe.'}
-        try{Write-YumLog ('Update {0} downloaded and verified (SHA-256 {1}); staged in {2}.' -f $Info.Latest,$hash,$staging)}catch{}
-        if($NoLaunch){return [pscustomobject]@{Success=$true;Message='Staged.';Staging=$staging}}
-        Invoke-YumApplyStagedUpdate -Staging $staging -NoRestart:$NoRestart
-        return [pscustomobject]@{Success=$true;Message=('Installing {0}: YUMRAM closes now and opens again in a few seconds.' -f $Info.Latest);Staging=$staging}
+        $fl=New-YumUpdateFileList -Zip $zip -Staging $staging -Out (Join-Path $work 'files.sha256')
+        try{Write-YumLog ('Update {0} downloaded and verified (SHA-256 {1}, {3} files checked); staged in {2}.' -f $Info.Latest,$hash,$staging,$fl.Files)}catch{}
+        if($NoLaunch){return [pscustomobject]@{Success=$true;Message='Staged.';Staging=$staging;FileList=$fl.Path;FileListSha256=$fl.Sha256;ExeSha256=$fl.Exe}}
+        Invoke-YumApplyStagedUpdate -Staging $staging -NoRestart:$NoRestart -FileList $fl.Path -FileListSha256 $fl.Sha256 -ExeSha256 $fl.Exe
+        return [pscustomobject]@{Success=$true;Message=('Installing {0}: YUMRAM closes now and opens again in a few seconds.' -f $Info.Latest);Staging=$staging;FileList=$fl.Path;FileListSha256=$fl.Sha256;ExeSha256=$fl.Exe}
     }catch{
         try{Write-YumLog ('Update failed: {0}' -f $_.Exception.Message)}catch{}
         return [pscustomobject]@{Success=$false;Message=$_.Exception.Message;Staging=''}

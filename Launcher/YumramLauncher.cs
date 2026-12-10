@@ -185,6 +185,16 @@ static class YumramLauncher
         if (YumZip.SafeZip.HasReparsePoint(target, Path.GetPathRoot(target))) throw new InvalidOperationException("The YUMRAM folder is a link; nothing was changed.");
         foreach (string need in new[] { "VERSION", "YUMRAM.exe", @"App\YUMRAM.ps1" }) if (!File.Exists(Path.Combine(staging, need))) throw new InvalidOperationException("The update package is incomplete (" + need + " missing); nothing was changed.");
         foreach (string d in Directory.GetDirectories(staging, "*", SearchOption.AllDirectories)) if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) throw new InvalidOperationException("The update package contains a link (" + d + "); nothing was changed.");
+        // 5.28.4 (GitHub #9): every staged file must still be the one the updater checked against the signed download -
+        // no file changed, missing or added since (the list's own SHA-256 comes on the command line).
+        Dictionary<string, string> checkedFiles = null;
+        string fileList = Arg(args, "--files");
+        if (!string.IsNullOrEmpty(fileList))
+        {
+            checkedFiles = ReadFileList(fileList, Arg(args, "--files-sha256"));
+            VerifyFiles(staging, checkedFiles, true, "Before installing");
+            Log(target, "Updater: " + checkedFiles.Count + " staged files match the checked download.");
+        }
 
         // 1) Back up the current program files (not user data) to .previous. 5.28.4 (#17): built as .previous-new and
         // checked first - the last good backup is only replaced once the new one is complete.
@@ -200,6 +210,7 @@ static class YumramLauncher
         try
         {
             CopyProgramFiles(staging, target, false);
+            if (checkedFiles != null) VerifyFiles(target, checkedFiles, false, "After installing");   // 5.28.4 (#9): what landed is what was checked
         }
         catch (Exception ex)
         {
@@ -246,6 +257,57 @@ static class YumramLauncher
         Log(root, "Updater: rolled back to the previous version.");
         if (restart) StartYumram(root);
         return 0;
+    }
+
+    // 5.28.4 (GitHub #9): "SHA256 relative\path" per line, written by the updater from the verified download. The file is
+    // read once; its bytes must have the SHA-256 given on the command line before anything in it is used.
+    static Dictionary<string, string> ReadFileList(string path, string expectSha256)
+    {
+        if (string.IsNullOrEmpty(expectSha256) || expectSha256.Length != 64) throw new InvalidOperationException("The list of checked update files has no fingerprint; nothing was changed.");
+        byte[] bytes = File.ReadAllBytes(path);
+        if (!string.Equals(Sha256Hex(bytes), expectSha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("The list of checked update files was changed; nothing was changed.");
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string raw in System.Text.Encoding.UTF8.GetString(bytes).Split('\n'))
+        {
+            string l = raw.TrimEnd('\r'); if (l.Length == 0) continue;
+            if (l.Length < 66 || l[64] != ' ') throw new InvalidOperationException("The list of checked update files is damaged; nothing was changed.");
+            string rel = l.Substring(65);
+            if (rel.StartsWith("\\") || rel.Contains("..") || rel.Contains(":")) throw new InvalidOperationException("The list of checked update files is damaged; nothing was changed.");
+            map[rel] = l.Substring(0, 64);
+        }
+        if (map.Count == 0) throw new InvalidOperationException("The list of checked update files is empty; nothing was changed.");
+        return map;
+    }
+
+    static string Sha256Hex(byte[] b)
+    {
+        using (var s = System.Security.Cryptography.SHA256.Create()) return BitConverter.ToString(s.ComputeHash(b)).Replace("-", "");
+    }
+
+    static string FileSha256(string path)
+    {
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (var s = System.Security.Cryptography.SHA256.Create()) return BitConverter.ToString(s.ComputeHash(fs)).Replace("-", "");
+    }
+
+    // exact: no other file may be there (the staged package). Otherwise only the files the copy puts in place are checked.
+    static void VerifyFiles(string root, Dictionary<string, string> map, bool exact, string when)
+    {
+        foreach (var kv in map)
+        {
+            if (!exact && !IsCopied(kv.Key)) continue;
+            string f = Path.Combine(root, kv.Key);
+            if (!File.Exists(f)) throw new InvalidOperationException(when + ": " + kv.Key + " is missing; nothing was changed.");
+            if (!string.Equals(FileSha256(f), kv.Value, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(when + ": " + kv.Key + " is not the file that was checked; nothing was changed.");
+        }
+        if (exact)
+            foreach (string f in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+                if (!map.ContainsKey(f.Substring(root.Length).TrimStart('\\'))) throw new InvalidOperationException(when + ": " + f.Substring(root.Length).TrimStart('\\') + " was added after the update was checked; nothing was changed.");
+    }
+
+    static bool IsCopied(string rel)
+    {
+        return Array.IndexOf(SkipDirs, rel.Split('\\')[0]) < 0 && !IsUserData(rel) && !rel.EndsWith(".old", StringComparison.OrdinalIgnoreCase);
     }
 
     static bool IsUserData(string relative)
