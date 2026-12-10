@@ -23,7 +23,7 @@ Limits (stated in the report): a synthetic game is not a real game engine (no GP
 laptop temperature drifts during a long run; one PC. Treat results as this PC's tendencies, not universal truth.
 #>
 param([string]$OutDir=(Join-Path $env:TEMP 'yum-bench'),[int]$Seconds=12,[switch]$Quick,[string]$KnowledgeDir='',[string]$FromResults='',[switch]$Validate,
-      [int]$Repeat=3,[ValidateSet('Full','User','Quick')][string]$Profile='Full',[string]$CodeRoot='',[int64]$PerMs=0,[string]$OnlyGame='',[string]$OnlyHog='')
+      [int]$Repeat=3,[ValidateSet('Full','User','Quick')][string]$Profile='Full',[string]$CodeRoot='',[int64]$PerMs=0,[string]$OnlyGame='',[string]$OnlyHog='',[string]$CpuProfileTest='')
 # -FromResults <cpu-bench.json>  rebuild knowledge/report from an earlier run without measuring again
 # -Validate  afterwards replay every case where the knowledge picks another level than Balanced, with the
 #            user level Balanced and adaptation ON, to check the learned level really helps
@@ -31,6 +31,9 @@ param([string]$OutDir=(Join-Path $env:TEMP 'yum-bench'),[int]$Seconds=12,[switch
 #            single 12 s runs are too noisy to choose between Balanced and Strong (same case: 12, 16, 54 FPS 1 % low).
 # -Profile   Full (4 game sizes x 3 loads), User (3 x 2, Settings button, ~15 min with -Repeat 2), Quick (2 x 2)
 # -CodeRoot  run another YUMRAM version's CPU care code (e.g. the previous release) - Tools\Compare-Versions.ps1
+# -CpuProfileTest <json>  5.28.4 (GitHub #13): A/B test of a per-game CPU profile's processor choice against "Windows
+#            decides" (Settings > CPU and gaming > Per-game CPU profiles > Test this profile). CPU care off, random order
+#            per round, Medium and Heavy test games, no load and half-CPU load; verdict by Get-YumCpuProfileVerdict.
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 if($CodeRoot){$root=(Resolve-Path $CodeRoot).Path}
@@ -118,7 +121,7 @@ if($OnlyHog){ $hogs=@($hogs | Where-Object { $_.Key -in @('None',$OnlyHog) }) }
 $levels=@('Off','Gentle','Balanced','Strong')
 
 function Measure-YumBenchRun {
-    param($Game,$Hog,[string]$Level)
+    param($Game,$Hog,[string]$Level,$Choice=$null)
     $script:Yum['CpuBalance']=$null;$script:Yum['CpuProfile']=$prof
     $script:Yum.Config['CpuBalanceEnabled']=($Level -ne 'Off')
     if($Level -ne 'Off'){$script:Yum.Config['CpuCareLevel']=$Level}
@@ -127,6 +130,9 @@ function Measure-YumBenchRun {
     $frames=Join-Path $OutDir ('frames-{0}.txt' -f [guid]::NewGuid().ToString('N'))
     $gameP=Start-Process -FilePath $gameExe -ArgumentList @([string]$Game.Threads,[string]$Seconds,('"{0}"' -f $frames),[string]$perMs) -PassThru -WindowStyle Hidden
     $script:Yum['CpuCareForegroundOverride']=$gameP.Id;$script:Yum['CpuCareGameOverride']=$gameP.Id
+    if($null -ne $Choice){   # the profile's processors, on the test game only (as YUMRAM does for the real game)
+        if([string]$Choice.Mode -eq 'Affinity'){ [void][YumRamCpuSets]::SetAffinity($gameP.Id,[uint64]$Choice.Mask) }else{ [void][YumRamCpuSets]::SetSets($gameP.Id,[uint32[]]@($Choice.Ids | ForEach-Object { [uint32]$_ })) }
+    }
     $hogCpu0=$(if($hogP){try{$hogP.TotalProcessorTime.TotalMilliseconds}catch{0}}else{0});$t0=Get-Date
     $tickMs=New-Object System.Collections.Generic.List[double]
     while(-not $gameP.HasExited){ $tw=[Diagnostics.Stopwatch]::StartNew(); try{ Invoke-YumCpuBalanceTick }catch{}; $tickMs.Add($tw.Elapsed.TotalMilliseconds); Start-Sleep -Milliseconds ([math]::Max(50,1000-[int]$tw.Elapsed.TotalMilliseconds)) }
@@ -156,6 +162,28 @@ function Measure-YumBenchRun {
         Restrained=$acts.Restrained;RoomKept=$acts.RoomKept;RoomUndone=$acts.RoomUndone;TickMsAvg=[math]::Round((($tickMs | Measure-Object -Average).Average),0);ActedAfterS=$firstAct}
 }
 
+
+if($CpuProfileTest){
+    $choice=Get-Content -LiteralPath $CpuProfileTest -Raw | ConvertFrom-Json
+    $tg=@($games | Where-Object { $_.Key -in 'Medium','Heavy' }); $th=@($hogs | Where-Object { $_.Key -in 'None','Half' })
+    $rows=New-Object System.Collections.Generic.List[object]; $rnd=New-Object System.Random
+    $plan=@(); foreach($g in $tg){ foreach($h in $th){ foreach($c in 'Default','Profile'){ $plan+=,@($g,$h,$c) } } }
+    $n=0; $all=$plan.Count*[math]::Max(1,$Repeat)
+    for($rep=1;$rep -le [math]::Max(1,$Repeat);$rep++){
+        foreach($r in @($plan | Sort-Object { $rnd.Next() })){
+            $n++
+            $m=Measure-YumBenchRun -Game $r[0] -Hog $r[1] -Level 'Off' -Choice $(if($r[2] -eq 'Profile'){$choice}else{$null})
+            $case=('{0}, {1}' -f $r[0].Name,$(if($r[1].Key -eq 'None'){'no background load'}else{'background load'}))
+            [void]$rows.Add([pscustomobject]@{Case=$case;Candidate=$r[2];Low1Fps=$m.Low1Fps;AvgFps=$m.AvgFps;P99Ms=$m.P99Ms;Rep=$rep})
+            Write-Host ('[{0}/{1}] {2} - {3}: {4} FPS 1% low, {5} FPS avg' -f $n,$all,$case,$(if($r[2] -eq 'Profile'){[string]$choice.Label}else{'Windows decides'}),$m.Low1Fps,$m.AvgFps)
+        }
+    }
+    $v=Get-YumCpuProfileVerdict -Rows @($rows.ToArray())
+    $doc=[ordered]@{Version=1;Created=(Get-Date).ToString('s');Profile=[string]$choice.Name;Choice=[string]$choice.Label;Machine=$prof.Summary;OnBattery=[bool](Get-YumOnBattery);Repeat=$Repeat;SecondsPerRun=$Seconds;Overall=$v.Overall;Text=$v.Text;Cases=@($v.Cases);Runs=@($rows.ToArray())}
+    ConvertTo-Json -InputObject $doc -Depth 5 | Set-Content -LiteralPath ([string]$choice.Out) -Encoding UTF8
+    Write-Host ''; Write-Host $v.Text; foreach($c in $v.Cases){ Write-Host ('  {0}: {1} -> {2} FPS 1% low ({3} %, {4})' -f $c.Case,$c.Default,$c.Profile,$c.Change,$c.Verdict) }
+    return
+}
 $results=New-Object System.Collections.Generic.List[object]
 $runs=@(); for($rep=1;$rep -le [math]::Max(1,$Repeat);$rep++){ foreach($g in $games){ foreach($h in $hogs){ if($h.Key -eq 'None'){$runs+=,@($g,$h,'Off',$rep)} else { foreach($l in $levels){$runs+=,@($g,$h,$l,$rep)} } } } }
 if($FromResults){

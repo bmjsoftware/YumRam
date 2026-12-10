@@ -259,6 +259,7 @@ function Test-YumCpuBalanceEligible {
     if([int]$P.Id -le 4 -or [int]$P.Id -eq $PID -or [int]$P.Id -eq $ForegroundPid -or ($GamePid -gt 0 -and [int]$P.Id -eq $GamePid)){return 'protected-id'}
     if($ForegroundName -and $n -eq $ForegroundName.ToLowerInvariant()){return 'same app as foreground'}
     if([int]$P.SessionId -eq 0){return 'service'}
+    try{ $gc=$script:Yum['GameCpu']; if($null -ne $gc -and $gc.Pids.ContainsKey([int]$P.Id)){return 'per-game CPU profile'} }catch{}   # 5.28.4 (#13): the profile owns it
     if([string]$P.Priority -ne 'Normal'){return 'own priority'}
     if($script:YumCpuBalanceCoreNames -contains $n){return 'windows core'}
     if(@($Settings.Exclusions) -contains $n){return 'excluded'}
@@ -598,7 +599,10 @@ function Invoke-YumCpuBalanceTick {
                 try{Write-YumLog ('CPU care: room for {0} kept - {1} gets {2:N0}% CPU (was {3:N0}%).' -f $r.Name,$fgName,[double]$afterAvg,[double]$r.FgBefore)}catch{}
             }
         }
-    if($effLevel -ne 'Gentle' -and [uint64]$prof.HogMask -ne 0 -and $total -ge $(if($gaming){$busyAt}else{85})){
+    # 5.28.4 (GitHub #13): while a per-game CPU profile limits a game's processors, no "make room" core moves - its core
+    # choice could put busy programs exactly where the profile put the game. Priority lowering still works.
+    $profileOwnsCores=$false; try{ $profileOwnsCores=[bool]$script:Yum['GameCpuRestricts'] }catch{}
+    if(-not $profileOwnsCores -and $effLevel -ne 'Gentle' -and [uint64]$prof.HogMask -ne 0 -and $total -ge $(if($gaming){$busyAt}else{85})){
         $after=if($gaming){1}elseif($effLevel -eq 'Strong'){3}else{8}
         if($fgBusy -ge 3.0 -or $gaming){
             foreach($r in @($st.Restrained.Values)){

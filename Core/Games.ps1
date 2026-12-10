@@ -41,6 +41,8 @@ function Set-YumGamePriority {
     param([System.Diagnostics.Process]$Process)
     if ($null -eq $Process) { return $false }
     $preference = [string]$script:Yum.Config.GamePriority
+    # 5.28.4 (GitHub #13): a per-game CPU profile that sets a priority owns it for that game (one owner per process).
+    try { $gp = Get-YumGameCpuProfileFor -Name ([string]$Process.ProcessName); if ($null -ne $gp -and [string]$gp.Priority -ne 'Unchanged') { Set-YumGameSessionValue 'Priority' 'Profile'; return $true } } catch { }
     if ($preference -eq 'KeepExisting') { Set-YumGameSessionValue 'Priority' 'Kept'; return $true }
     # 5.27.5: anti-cheat (Easy Anti-Cheat, BattlEye, nProtect GameGuard...) strips the "set information" right from
     # every handle to the game, so the change is refused (access denied). Remembered per game: asked once, then

@@ -246,6 +246,52 @@
   account now counts once per CPU (its newest result), so no single account can reach the 3-contributor bar alone.
   Issues closed as "not planned" (spam) are skipped. Seven junk "[Benchmark]" issues (pasted code, never valid
   results) were closed. CommunityTest covers it.
+- **Per-game CPU profiles** (GitHub #13). Advanced, under Settings > CPU and gaming > *Per-game CPU profiles…*, off
+  until you make one (`Core\GameCpuProfiles.ps1`, `UI\GameCpuProfilesDialog.ps1`).
+  - **Topology** is read from Windows: GetSystemCpuSetInformation for group, logical processor, core, cache group,
+    NUMA node, efficiency class and parked state, and GetLogicalProcessorInformationEx for L3 sizes. The editor
+    shows it as a map of cores. Nothing is inferred from CPU numbering, and a preset appears only when the layout
+    has it:
+    - all but CPU 0, and all but CPU 0 + 1 (named "the whole first core" when they are SMT siblings);
+    - one thread per core (only with SMT);
+    - performance or efficiency cores (only on hybrid CPUs);
+    - each cache group, with the large-cache (X3D) die found by its size;
+    - your own pick.
+  - **How it is applied:** CPU Sets (recommended, soft) and hard affinity (advanced, one processor group) are
+    separate choices. Priority is unchanged by default; Below normal, Normal and Above normal are available, and
+    High asks first. Real-time is refused by validation, has no entry in the priority list, and is refused by the
+    native helper as well. A wait after start (0-300 s) handles games that reset their settings while loading.
+    Programs are matched by exact .exe name, and helper programs can be listed too.
+  - **Safety:**
+    - Originals are written to `game-cpu-state.json` before each change, keyed by PID plus process start time, so a
+      reused PID is never touched.
+    - Settings are put back when the program closes, when the profile is turned off, edited or deleted, when YUMRAM
+      closes, and at the next start after a crash.
+    - Only values YUMRAM set are restored. If the game or another tool changes one, YUMRAM reports it and leaves it.
+    - Each process gets one attempt; YUMRAM never reapplies in a loop.
+    - If Windows refuses, YUMRAM reports "protected by its anti-cheat", leaves nothing half-done, and never injects
+      or bypasses anything.
+  - **One owner per process:**
+    - CPU care leaves profile programs alone, and makes no "make room" core moves while a profile limits a game.
+    - A profile's priority replaces the global game priority for that game.
+  - **Test this profile…** runs `Tools\Bench-CpuCare.ps1 -CpuProfileTest` in about 7 minutes. YUMRAM's own test
+    game runs with Windows deciding and with the profile's processors:
+    - CPU care is off, so only one thing changes.
+    - Runs are in random order each round, 3 rounds, with and without a background load.
+    - Results are judged by 1 % lows. A result counts only if the difference is at least 10 % and the runs do not
+      overlap. One run per side never decides, and "no clear difference" is said plainly.
+    - Nothing is adopted automatically.
+  - Profiles can be imported and exported as readable JSON (schema 1). Each imported profile is checked before
+    use, and a damaged file is skipped.
+  - Tests\GameCpuProfilesTest.ps1 covers:
+    - simulated hybrid, X3D (large cache on the second die), no-SMT and two-group PCs;
+    - every validation rule and the import/export round trip;
+    - the engine: waiting, ownership, PID reuse, anti-cheat, live edits and crash recovery;
+    - CPU care and game-priority precedence, and the verdict rules;
+    - a real round trip on a throwaway ping.exe.
+
+  Limit: the A/B test uses YUMRAM's test game, not your game (no GPU, driver or anti-cheat). Real-game frame-time
+  capture (PresentMon) is not built in.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 

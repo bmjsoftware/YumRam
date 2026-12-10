@@ -42,7 +42,7 @@ was fixed because of this review. Earlier version of this review: 5.4 (its roadm
 | Signed program, WinGet / Scoop listing | WinMemoryCleaner, Process Lasso | Open (needs a code-signing certificate - an owner decision) |
 | Command-line actions (e.g. a "Free RAM" shortcut) | WinMemoryCleaner, Mem Reduct | Open - next candidate |
 | Uninstall programs from the same window, with leftover clean-up | IObit Uninstaller, Revo, CCleaner, PC Manager | **Added in 5.17.0** (own uninstaller, then leftovers to the Recycle Bin, registry backed up first). Not planned: install monitoring / snapshots (Revo Pro) and forced removal of broken programs without an uninstaller |
-| Real-time per-app rules (CPU affinity, priority classes) | Process Lasso | Partly: "never trim" / "never hold back" rules; full rules not planned |
+| Real-time per-app rules (CPU affinity, priority classes) | Process Lasso | Done for games (5.28.4, #13): per-game CPU profiles with CPU Sets or hard affinity, priority (never Real-time), import/export and an A/B test; per-app rules beyond games not planned |
 | Native look and start-up time | All compiled tools start in < 1 s | Improved (5.16.0 helper cache, 5.16.2 own icon and title bar); PowerShell + WPF still needs ~3 s |
 
 ## 5.4 roadmap - where it stands
@@ -178,7 +178,7 @@ There are more than twenty relevant products here. They are not all direct one-f
 | Feature area | YUMRAM today | Strongest specialist benchmark | Gap / recommendation |
 |---|---|---|---|
 | RAM management | Goal-based automatic care, protected process classes, back-off, manual/deep reclaim, delayed measurement | Mem Reduct, WinMemoryCleaner, ISLC | Keep the safer policy model; improve CLI, diagnostics and user-visible evidence. |
-| CPU fairness | Dynamic restraint, foreground restore, game awareness, local game benchmark | Process Lasso | Move toward soft CPU Sets, richer per-process rules, and better integration tests. |
+| CPU fairness | Dynamic restraint, foreground restore, game awareness, local game benchmark | Process Lasso | Per-game CPU Sets / affinity / priority profiles with ownership-safe restore done (5.28.4, #13); next: real-game frame-time capture for the A/B test. |
 | Gaming | Game detection, opt-in standby-list guard, CPU care and learned game profile | Razer Cortex, ISLC, Process Lasso | Add per-game action history and before/after performance evidence; never promise FPS gains without measurement. |
 | Health / diagnostics | Broad one-click health report with actions and a score | Microsoft PC Manager, CCleaner, Advanced SystemCare | Show evidence, severity rationale, last checked, source, and safe fix; avoid score inflation and cosmetic "optimizations". |
 | Disk cleanup | Measured categories, review before clean, deleted-file log, conservative exclusions | CCleaner, Glary, Windows Storage Sense | Keep safe defaults; improve scheduling and disk-space trend history. |

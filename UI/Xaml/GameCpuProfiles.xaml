@@ -1,0 +1,98 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- 5.28.4 (GitHub #13): per-game CPU profiles. Names used by Show-YumGameCpuProfiles in UI\GameCpuProfilesDialog.ps1:
+     Topology, ProfileList, NewProfile, DeleteProfile, Editor, Empty, ProfName, ProfEnabled, ProfPrograms, UseRunningGame,
+     ProfPreset, PresetHelp, ModeCpuSets, ModeAffinity, ModeNone, CpuMap, ProfPriority, PriorityHelp, ProfDelay,
+     ProfStatus, TestProfile, TestResult, Problem, ImportProfiles, ExportProfiles, Save, Close. -->
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Per-game CPU profiles - YUMRAM" Width="980" Height="720" MinWidth="780" MinHeight="560" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
+  <Window.Resources>
+    <Style x:Key="Label" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,14,0,4"/></Style>
+    <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,3,0,0"/></Style>
+  </Window.Resources>
+  <Grid Margin="20,16,20,14">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+    <StackPanel Margin="0,0,0,12">
+      <TextBlock Text="Per-game CPU profiles" FontSize="22" FontWeight="SemiBold"/>
+      <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Text="Applied each time the game starts, put back when it closes. Windows' own scheduling is usually best: change one thing at a time and keep it only if the game is really smoother. Games protected by anti-cheat may refuse - YUMRAM then says so and never tries to get around it."/>
+      <TextBlock x:Name="Topology" Style="{StaticResource Caption}" Foreground="{StaticResource Brand}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+    </StackPanel>
+
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="240"/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+          <Button x:Name="NewProfile" Content="New profile" Style="{StaticResource GhostButton}" Margin="0,0,8,0"/>
+          <Button x:Name="DeleteProfile" Content="Delete" Style="{StaticResource GhostButton}"/>
+        </StackPanel>
+        <Border Style="{StaticResource Card}" Padding="4">
+          <ListBox x:Name="ProfileList" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Text}" AutomationProperties.Name="Profiles" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+        </Border>
+      </DockPanel>
+
+      <Border Grid.Column="2" Style="{StaticResource Card}" Padding="18,6,18,14">
+        <Grid>
+          <TextBlock x:Name="Empty" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="420"
+                     Text="No profiles yet. Start the game, then press New profile - YUMRAM fills in the game's name for you."/>
+          <ScrollViewer x:Name="Editor" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+            <StackPanel Margin="0,0,6,0">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel>
+                  <TextBlock Text="Name" Style="{StaticResource Label}"/>
+                  <TextBox x:Name="ProfName" MaxLength="60" AutomationProperties.Name="Profile name"/>
+                </StackPanel>
+                <CheckBox x:Name="ProfEnabled" Grid.Column="1" Content="Use this profile" VerticalAlignment="Bottom" Margin="16,0,0,6"/>
+              </Grid>
+
+              <TextBlock Text="Programs" Style="{StaticResource Label}"/>
+              <DockPanel>
+                <Button x:Name="UseRunningGame" DockPanel.Dock="Right" Content="Use the game running now" Style="{StaticResource GhostButton}" Margin="8,0,0,0"/>
+                <TextBox x:Name="ProfPrograms" AutomationProperties.Name="Program names"/>
+              </DockPanel>
+              <TextBlock Style="{StaticResource Hint}" Text="The game's .exe name (for example Overwatch). Add helper programs separated by commas. Exact names only - a launcher that also starts other games is better left out."/>
+
+              <TextBlock Text="Processors" Style="{StaticResource Label}"/>
+              <ComboBox x:Name="ProfPreset" AutomationProperties.Name="Processors"/>
+              <TextBlock x:Name="PresetHelp" Style="{StaticResource Hint}"/>
+              <StackPanel Margin="0,10,0,0">
+                <RadioButton x:Name="ModeCpuSets" GroupName="Mode" Content="CPU Sets (recommended): a preference - Windows may still use other processors when it must" Foreground="{StaticResource Text}" Margin="0,0,0,4"/>
+                <RadioButton x:Name="ModeAffinity" GroupName="Mode" Content="Hard affinity (advanced): the game may run only on these processors" Foreground="{StaticResource Text}" Margin="0,0,0,4"/>
+                <RadioButton x:Name="ModeNone" GroupName="Mode" Content="Leave processors alone (only change the priority)" Foreground="{StaticResource Text}"/>
+              </StackPanel>
+              <TextBlock Style="{StaticResource Hint}" Text="Ticked processors are used. Each box is one physical core; P / E and the cache group are as Windows reports them."/>
+              <WrapPanel x:Name="CpuMap" Margin="0,6,0,0"/>
+
+              <TextBlock Text="Priority" Style="{StaticResource Label}"/>
+              <ComboBox x:Name="ProfPriority" AutomationProperties.Name="Priority" HorizontalAlignment="Left" MinWidth="320"/>
+              <TextBlock x:Name="PriorityHelp" Style="{StaticResource Hint}" Text="Raising a game's priority rarely helps and can make sound or input stutter. Real-time is never used."/>
+
+              <TextBlock Text="Wait after the game starts (seconds)" Style="{StaticResource Label}"/>
+              <TextBox x:Name="ProfDelay" Width="90" HorizontalAlignment="Left" AutomationProperties.Name="Wait after the game starts, in seconds"/>
+              <TextBlock Style="{StaticResource Hint}" Text="0 to 300. Some games reset their own settings while loading; a short wait lets the profile stick."/>
+
+              <TextBlock x:Name="ProfStatus" Style="{StaticResource Hint}" Foreground="{StaticResource Brand}" Margin="0,14,0,0"/>
+              <TextBlock Text="Does it help on this PC?" Style="{StaticResource Label}"/>
+              <DockPanel>
+                <Button x:Name="TestProfile" DockPanel.Dock="Left" Content="Test this profileâ€¦" Style="{StaticResource GhostButton}" VerticalAlignment="Top" Margin="0,0,12,0"
+                        ToolTip="About 7 minutes: YUMRAM's own test game with Windows deciding and with these processors, in turns, with and without a background load. Compares the 1 % lows."/>
+                <TextBlock x:Name="TestResult" Style="{StaticResource Hint}" Margin="0,4,0,0" Text="Not tested yet. The test uses YUMRAM's own test game, so check the result in the real game too."/>
+              </DockPanel>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <DockPanel Grid.Row="2" Margin="0,12,0,0">
+      <Button x:Name="Close" DockPanel.Dock="Right" Content="Close" Style="{StaticResource GhostButton}" MinWidth="90" Margin="8,0,0,0" IsCancel="True"/>
+      <Button x:Name="Save" DockPanel.Dock="Right" Content="Save" Style="{StaticResource PrimaryButton}" MinWidth="90"/>
+      <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+        <Button x:Name="ImportProfiles" Content="Import…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Read profiles from a file someone shared (checked before anything is used)."/>
+        <Button x:Name="ExportProfiles" Content="Export…" Style="{StaticResource GhostButton}" Margin="0,0,12,0" ToolTip="Save all profiles to a readable JSON file."/>
+      </StackPanel>
+      <TextBlock x:Name="Problem" Foreground="{StaticResource Warning}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
+    </DockPanel>
+  </Grid>
+</Window>
