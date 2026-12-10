@@ -46,6 +46,15 @@
   next look, a payload without a record shows as "recovered" (delete button) instead of vanishing, and a damaged index
   is read from its backup. Put back and delete check the stored hash first; put back never overwrites. Links are not
   quarantined. Tests\QuarantineSafetyTest.ps1.
+- **The scan covers hidden data streams and says what it did not read** (GitHub #15, part 2): NTFS alternate data
+  streams ("file.txt:hidden") are scanned on their own (Mark-of-the-Web is metadata and skipped); a find there is
+  quarantined as that stream only - copied out, checked against the scan's hash, then removed - and put back as a
+  separate "<file>.<stream>.restored" file, never written into the file. Junctions and file links are no longer
+  followed (they could read outside what you chose to scan; OneDrive folders are real folders and are still scanned);
+  online-only cloud files are not opened (that would download them). A damaged archive or disk image is "not read in
+  full" and never remembered as clean. Quarantined files get their own permissions: you can read and delete them, not
+  run or change them (a program that takes the permissions back is still caught by the hash check). The scan log counts
+  streams checked, links not followed and online-only files. Tests\ScanCoverageTest.ps1.
 - **Ransomware guard fails safe** (GitHub #18): each folder's watcher now reports lost changes (buffer overflow or
   errors): the folder shows as degraded on the Security page, the watcher is rebuilt with growing pauses, and the decoys
   are re-checked - a decoy renamed while changes were lost is still an alarm instead of being quietly put back. A program
