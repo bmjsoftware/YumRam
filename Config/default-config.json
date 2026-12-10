@@ -444,6 +444,8 @@
   "ReclaimStandbyList": true,
   "ReclaimSystemWorkingSet": true,
   "ReclaimAllowFullEmpty": false,
+  "DiagnosticsRecording": true,
+  "DiagnosticsRetentionDays": 7,
   "ReclaimHistoryLimit": 20,
   "ReclaimModifiedPageList": true,
   "ReclaimSystemFileCache": true,

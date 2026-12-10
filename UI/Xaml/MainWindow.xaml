@@ -169,6 +169,10 @@
           <Button x:Name="Intelligence" Style="{StaticResource NavButton}" ToolTip="Identify every program, service and app; unknown items are researched automatically. (Ctrl+5)" AutomationProperties.Name="Intelligence">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xEA80;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Intelligence" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
+          <!-- 5.28.4 (#10): crashes, freezes, black screens and restarts - recorded locally, explained after the restart -->
+          <Button x:Name="Diagnostics" Style="{StaticResource NavButton}" ToolTip="Understand crashes, freezes, black screens and hardware problems: what Windows recorded, what it could mean and what to try. Recorded locally only." AutomationProperties.Name="Diagnostics">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Diagnostics" Style="{StaticResource NavLabel}"/></StackPanel>
+          </Button>
         </StackPanel>
         </ScrollViewer>
       </DockPanel>
@@ -234,6 +238,19 @@
             <StackPanel VerticalAlignment="Center">
               <TextBlock Text="New here? Let YUMRAM get to know your PC first" FontWeight="SemiBold"/>
               <TextBlock Text="One scan (a minute or two) learns every program, service and startup entry on this PC and what each one is, so Free RAM, Startup apps and Windows bloat can tell what is safe to touch. Nothing is changed or removed." Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
+        <!-- 5.28.4 (#10): shown when the previous session ended without YUMRAM's clean-end marker and Windows left no clear answer. -->
+        <Border x:Name="DiagBanner" Visibility="Collapsed" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,12">
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button x:Name="DiagLater" Content="Not now" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Hide this. You can answer later on the Diagnostics page."/>
+              <Button x:Name="DiagAnswer" Content="  Tell YUMRAM what happened" Style="{StaticResource PrimaryButton}" MinWidth="200"/>
+            </StackPanel>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="YUMRAM couldn't confirm how the previous session ended" FontWeight="SemiBold"/>
+              <TextBlock Text="The PC restarted or switched off without shutting down normally. One click tells YUMRAM what you saw (a blue screen, a black screen, a freeze...), and Diagnostics shows what Windows recorded and what to try." Style="{StaticResource Caption}" TextWrapping="Wrap"/>
             </StackPanel>
           </DockPanel>
         </Border>

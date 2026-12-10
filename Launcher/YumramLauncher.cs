@@ -466,7 +466,7 @@ static class YumramLauncher
     // 5.27.8 (audit): every data file and folder YUMRAM writes next to itself (Tests\UninstallListTest.ps1 fails when a new
     // one is missing here), plus the themed icons (icon-<colour>.ico).
     static readonly string[] OwnDirs = { "App", "Config", "Core", "UI", "Launcher", "Tools", "Runtime", ".previous", "cpu-bench",
-        "threat-db", "clamav", "uninstall-backups", "scan-quarantine", "dist", ".previous-new" };
+        "threat-db", "clamav", "uninstall-backups", "scan-quarantine", "dist", ".previous-new", "diagnostics" };
     static readonly string[] OwnFilePatterns = { "icon-*.ico" };
     static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "LICENSE", "YUMRAM.exe.old",
         "warp-device.dat", "wireguard-tunnels.json", "vpn-state.json", "uninstall-history.txt", "uninstall-last.txt",

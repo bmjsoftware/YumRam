@@ -16,7 +16,7 @@ $tmp=Join-Path $env:TEMP ('yum-full-'+[guid]::NewGuid().ToString('N'));New-Item 
 Get-ChildItem $Root -Filter *.json | Copy-Item -Destination $tmp
 $script:Yum.ConfigDirectory=$tmp;$script:Yum.ConfigFile=(Join-Path $tmp 'config.json');$script:Yum.Config.LogFileName=(Join-Path $tmp 'probe.log')
 $script:Yum.Config.StartMonitoringAutomatically=$false; $script:Yum.Config['UpdateCheckEnabled']=$false; $script:Yum.Config['ViewMode']='Detailed'; $script:Yum.Config['DiskAutoClean']=$false   # 5.27.4: the probe never runs the real weekly clean   # 5.27.0: the probe checks every line; Simple view is tested on its own
-$script:R=New-Object System.Collections.Generic.List[string];$script:Fails=0;$script:WaitN=0;$script:WaitD=0;$script:WaitE=0;$script:WaitG=0;$script:WaitF=0;$script:WaitH=0;$script:WaitS=0;$script:WaitU=0;$script:WaitL=0;$script:WaitS2=0;$script:WaitT2=0;$script:WaitU2=0;$script:WaitB2=0;$script:WaitP2=0;$script:WaitD2=0;$script:WaitR2=0;$script:WaitUL=0;$script:WaitDS=0
+$script:R=New-Object System.Collections.Generic.List[string];$script:Fails=0;$script:WaitDg=0;$script:WaitDg2=0;$script:WaitN=0;$script:WaitD=0;$script:WaitE=0;$script:WaitG=0;$script:WaitF=0;$script:WaitH=0;$script:WaitS=0;$script:WaitU=0;$script:WaitL=0;$script:WaitS2=0;$script:WaitT2=0;$script:WaitU2=0;$script:WaitB2=0;$script:WaitP2=0;$script:WaitD2=0;$script:WaitR2=0;$script:WaitUL=0;$script:WaitDS=0
 function Check([bool]$c,[string]$m){ if($c){$script:R.Add("PASS  $m")}else{$script:R.Add("FAIL  $m");$script:Fails++} }
 function Note([string]$m){ $script:R.Add("      $m") }
 function Click($b){ $b.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Button]::ClickEvent))) }
@@ -199,6 +199,13 @@ $script:Steps=@(
  { Go 'WindowsBloat' }, { }, { }, { },
  { $st=(PW 'WindowsBloat').Tag; if([bool]$st.Busy -and $script:WaitB2++ -lt 80){ $script:I--; return }; $idle=@($st.Settings | Where-Object { [string]$_.SubTitle -match 'runs for nothing' }); Note ("Runs for nothing: {0}" -f (($idle | ForEach-Object Name) -join ', '))
    Check (@($st.Settings).Count -ge 5) ("Windows bloat settings: {0} ({1} for missing hardware)" -f @($st.Settings).Count,$idle.Count); if($idle.Count){ $st.Focus='Settings'; $st.Ui.Settings.SelectedItem=$idle[0]; $st.Ui.Settings.ScrollIntoView($idle[0]); Shot 'p-idle-services' } },
+ # 5.28.4 (#10): Diagnostics - the recorder belongs to the app; the page shows it, every tab works, it is kept while away.
+ { Check ($null -ne $script:Yum['DiagRecorder']) 'Diagnostics recorder started with the app'; Go 'Diagnostics' },
+ { $st=(PW 'Diagnostics').Tag; if(($null -eq $st -or $null -eq $st.Hardware) -and $script:WaitDg++ -lt 60){ $script:I--; return }; Check ($null -ne $st -and $st.Ui.RecTitle.Text -match 'Recording|Starting') "Diagnostics: $($st.Ui.RecTitle.Text)"; Check ($null -ne $st.Hardware -and $st.Ui.SnapText.Text -notmatch 'Reading') 'Diagnostics: hardware snapshot read in the background'; Shot 'diagnostics' },
+ { foreach($t in 'Incidents','Hardware','Tests','Overview','Monitoring'){ Set-YumDiagTab $t } },
+ { $st=(PW 'Diagnostics').Tag; if($null -eq $st.Samples -and $script:WaitDg2++ -lt 60){ $script:I--; return }; Check ($st.Ui.ChartHost.Children.Count -eq 9) "Diagnostics graphs: $($st.Ui.ChartHost.Children.Count)"; $script:DiagWin=(PW 'Diagnostics'); Go 'Overview' },
+ { Go 'Diagnostics' },
+ { Check ([object]::ReferenceEquals((PW 'Diagnostics'),$script:DiagWin)) 'Diagnostics page kept while away (persistent)'; $script:Yum['DiagAsk']='probe'; Update-YumDiagBanner; Check ($script:Yum.Ui.DiagBanner.Visibility -eq 'Visible') 'Unclear-end question shown'; Click $script:Yum.Ui.DiagLater; Check ($script:Yum.Ui.DiagBanner.Visibility -eq 'Collapsed' -and -not [string]$script:Yum['DiagAsk']) 'Not now hides it' },
  { Go 'Intelligence' },
  { }, { },
  { $st=$script:Yum.IntelligenceWindow.Tag; Check ([string]$st.RefreshView.Content -match 'Re-check all') ("Intelligence second button: '{0}'" -f $st.RefreshView.Content) },

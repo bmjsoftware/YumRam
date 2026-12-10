@@ -14,6 +14,7 @@ was fixed because of this review. Earlier version of this review: 5.4 (its roadm
 | Disk cleanup | Windows Disk Cleanup / Storage Sense, BleachBit, CCleaner |
 | What's using my disk | WinDirStat, WizTree, TreeSize |
 | Live readings and temperatures | Task Manager, HWiNFO, MSI Afterburner, Core Temp |
+| Crashes, freezes, blue screens | Windows Reliability Monitor, Event Viewer, BlueScreenView, WhoCrashed, WinDbg, HWiNFO logging, OCCT, Microsoft PC Manager, CrystalDiskInfo, MemTest86 |
 | Windows bloat | WinUtil, O&O ShutUp10++ |
 | Uninstall programs + leftovers | IObit Uninstaller, Revo Uninstaller, Geek Uninstaller, Windows Settings > Apps |
 
@@ -181,6 +182,7 @@ There are more than twenty relevant products here. They are not all direct one-f
 | CPU fairness | Dynamic restraint, foreground restore, game awareness, local game benchmark | Process Lasso | Per-game CPU Sets / affinity / priority profiles with ownership-safe restore done (5.28.4, #13); next: real-game frame-time capture for the A/B test. |
 | Gaming | Game detection, opt-in standby-list guard, CPU care and learned game profile | Razer Cortex, ISLC, Process Lasso | Add per-game action history and before/after performance evidence; never promise FPS gains without measurement. |
 | Health / diagnostics | Broad one-click health report with actions and a score | Microsoft PC Manager, CCleaner, Advanced SystemCare | Show evidence, severity rationale, last checked, source, and safe fix; avoid score inflation and cosmetic "optimizations". |
+| Crash / incident diagnostics | Done in 5.28.4 (GitHub #10): background recorder, unclean-session detection, Windows evidence correlation (Kernel-Power 41, bug checks, WHEA, display resets, storage, driver/update changes, dump metadata), confidence levels, user symptom kept apart, redacted export | Reliability Monitor + Event Viewer (raw, no explanation), BlueScreenView / WhoCrashed (blue screens only, dump analysis), HWiNFO (sensor logs, no correlation) | Ahead on correlation and plain language; behind WhoCrashed/WinDbg on dump stack analysis (dumps are listed, not parsed) and HWiNFO on sensor coverage (no kernel driver by design). Next: read minidump headers for the faulting driver, and record GPU clocks/power where the driver offers them. |
 | Disk cleanup | Measured categories, review before clean, deleted-file log, conservative exclusions | CCleaner, Glary, Windows Storage Sense | Keep safe defaults; improve scheduling and disk-space trend history. |
 | Disk usage / duplicates | Live folder/file scan, largest-first results, SHA-256 exact duplicates | WizTree, WinDirStat | Improve scan speed, filtering and saved comparisons; preserve cryptographic confirmation before deleting exact duplicates. |
 | Startup / persistence | Startup apps, delayed start, task/service and threat-persistence checks | Autoruns, CCleaner | Done in 5.28.4 (GitHub #26): read-only Advanced inventory (services, drivers, tasks, Explorer add-ons, Windows hooks, WMI, policy extensions) with signatures and Hide Microsoft. Still: no new disable switches without per-location backup and undo. |

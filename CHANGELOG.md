@@ -342,6 +342,51 @@
 
   Limit: frame times have not yet been measured on real games. Until they are, Game preparation stays the
   conservative version described above.
+- **Diagnostics page: crashes, freezes, black screens and restarts, explained** (GitHub #10). New page in the sidebar's
+  Insight group, next to Intelligence. Health check (one-shot snapshot) and Updates (installing drivers) stay as they are.
+  - **Recorder** (Core\Diagnostics.ps1): its own background runspace, owned by the app - it keeps going on every other
+    page and in the tray, and never touches the CPU/RAM care workers or the Overview sampler. Every 10 s it reads CPU,
+    memory, committed memory, graphics load and memory, drive activity and response time, and the CPU-area and NVIDIA
+    temperatures through the live-reading functions; every 30 s it appends them to a daily CSV. A reading the PC does not
+    offer is an empty field, never 0. Measured on the test laptop: about 30-50 ms per reading at below-normal priority.
+    Kept 7 days (1-30) and at most 25 MB; damaged lines and files are skipped or set aside.
+  - **Sessions:** start, heartbeat and a clean-end marker (exit, update, Windows signing out or shutting down). At the
+    next start a session without its marker is examined with Windows' own records: Kernel-Power 41 (bug check code,
+    power button), bug check 1001, unexpected (6008) and planned (1074, 6006, Kernel-General 13) shutdowns, WHEA,
+    display resets (4101, LiveKernelEvent), disk/NVMe/NTFS errors, driver installs and Windows updates in the 3 days
+    before, crash dump files (name, time and size only) and the last 10 minutes of readings.
+  - **Honest results:** each incident keeps what was recorded (with its source), the user's own answer, possible
+    explanations (with what supports and what contradicts them), what is not known, and ordered next steps - with a
+    confidence: Confirmed, Strong evidence, Possible or Insufficient evidence. A planned restart or a YUMRAM update is
+    no incident; YUMRAM ending while Windows kept running is told apart; Kernel-Power 41 alone is never a cause.
+  - **One small question** when the end is unclear (a banner on Overview and a card on the page, never a pop-up):
+    Blue screen / black screen / froze / restarted / powered off / only YUMRAM closed / something else / not sure.
+    The answer is stored apart from the evidence and only adds matching next steps.
+  - **While YUMRAM runs:** every 10 minutes new WHEA, graphics-reset, drive and program-crash records become incidents;
+    a burst is one incident, a program that keeps crashing is one incident that counts, single retried reads are not.
+  - **Tabs:** Overview (recording state, incidents, evidence coverage as "x of y sources", system snapshot),
+    Monitoring (15 min / 1 h / 24 h graphs with source, unit, interval and last reading; gaps are drawn as gaps),
+    Incidents (timeline and technical details), Hardware & drivers (inventory and 30 days of driver/update changes,
+    links to Updates) and Tests (the existing speed, stability and OCCT tests on Health check, and Windows Memory
+    Diagnostic - all started by the user).
+  - **Private:** nothing is uploaded. *Export report* shows exactly what the file contains (user name, profile folder
+    and PC name replaced) and the user chooses where to save it. *Delete recorded readings and incidents* in Manage
+    recording.
+  - **Tests:** Tests\DiagnosticsTest.ps1 (sessions, storage, retention, every classification rule, live incidents, the
+    user's answer, recovery and the event scan through swappable sources, redaction, and the recorder on the real PC);
+    Tests\UI\FullUiProbe.ps1 opens the page, its tabs and graphs, leaves and comes back, and checks the question banner.
+
+  Limit: recording runs while YUMRAM runs. A total freeze or a power cut can stop it before the last readings are
+  saved, and Windows itself may not get to write its records - then the page says what is missing.
+- **Still no telemetry - now guarded by a test; opt-in statistics designed, not built** (GitHub #22).
+  - Docs\PRIVACY-DIAGNOSTICS-DESIGN.md: every feature that uses the network today, what it sends and its own switch;
+    the proposed *Share anonymous reliability statistics* programme (off for everyone, daily summary only, an
+    allow-list data dictionary of bands and counts mapped to six product questions, exact-bytes preview, bounded queue,
+    no device id, receipts for deletion, 30-day raw retention); and what must be decided and tested before anything
+    is enabled.
+  - Tests\NetworkInventoryTest.ps1 fails when a file starts using the network without being added to that
+    inventory, when a sharing switch is on by default or an upload endpoint is configured, and when Diagnostics,
+    the live readings or the problem report gain a network call.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 
