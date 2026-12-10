@@ -24,6 +24,10 @@ try{
     Assert-That ((@($global:YumStarted.Argument)).Count -ge 1) 'Full scan has its drives.'
     $st=New-TestState; $global:YumStarted=$null; Start-YumClamScanRun -State $st -Kind Folder -Folder $tmp
     Assert-That (@($global:YumStarted.Argument).Count -eq 1 -and @($global:YumStarted.Argument)[0] -eq $tmp) 'A one-folder scan scans exactly that folder.'
+    # One scan at a time: a second start while one runs changes nothing about the running scan.
+    $st=New-TestState; $st.Busy=$true; $st.ClamLabel='Quick scan'; $st.ClamFound=@('keep'); $global:YumStarted=$null
+    Start-YumClamScanRun -State $st -Kind Folder -Folder $tmp
+    Assert-That ($null -eq $global:YumStarted -and $st.ClamLabel -eq 'Quick scan' -and @($st.ClamFound).Count -eq 1 -and $st.Ui.Details.Text -match 'still running') 'A second scan does not relabel or clear the running one.'
     'ScanStartTest passed: Quick, one-folder and Full scans start under strict mode'
 }
 finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }

@@ -5,6 +5,8 @@
 - **Quick scan works again** (broken since 5.27.8): starting a Quick scan, a scan of one folder (also from the right-click
   menu) or a Full scan on a PC with one drive stopped at once with "The property 'Count' cannot be found" - nothing
   was scanned. Found by the full UI test; `Tests\ScanStartTest.ps1` now starts all three the way the app does.
+- **One scan at a time**: starting a scan while another was still stopping renamed the running scan and cleared its
+  finds; now it says "A scan is still running" and leaves the running scan alone.
 - **A restore point before a driver or firmware update** (like IObit Driver Booster): the Updates page asks Windows
   for one before it installs, so a bad driver can be undone with System Restore. It never blocks the install; the result
   says whether one was made (Windows makes at most one a day, and none when System Restore is off).

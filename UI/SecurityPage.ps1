@@ -1023,6 +1023,8 @@ function Start-YumClamDbUpdate {
 
 function Start-YumClamScanRun {
     param([hashtable]$State,[ValidateSet('Quick','Full','Folder')][string]$Kind,[string]$Folder)
+    # 5.28.4: one scan at a time - starting another used to relabel the running scan and clear its finds.
+    if([bool]$State['Busy']){ try{ $State.Ui.Details.Text='A scan is still running. Wait for it to finish, or press Stop first.' }catch{}; return }
     # 5.27.8: a Quick scan finds its targets in the background (running programs, scheduled tasks and services take ~1 s).
     # 5.28.4: @( ), not $( ) - $( ) turned a single target into plain text and strict mode stopped every Quick scan,
     # one-folder scan and one-drive Full scan at .Count (broken since 5.27.8).
