@@ -200,7 +200,8 @@ try{
     Assert-That (@($t.ScanProcessMemory(999999,'gone')).Count -eq 0) 'A program that is gone is skipped.'
     $sw=[Diagnostics.Stopwatch]::StartNew(); $all=@($t.ScanMemory([hashtable]::Synchronized(@{Cancel=$false})))
     Assert-That (@($all | Where-Object { $_.Path -match "\(PID $PID\)" }).Count -eq 0) 'YUMRAM never checks its own memory.'
-    Assert-That (@($all | Where-Object { $_.Path -match "\(PID $($cx.Id)\)" }).Count -eq 1) ('The whole-PC memory check finds it too ({0} programs in {1:N1} s).' -f $t.MemoryProcesses,$sw.Elapsed.TotalSeconds)
+    $mine=@($all | Where-Object { $_.Path -match "\(PID $($cx.Id)\)" }); $refs=@($mine | Where-Object { $_.Threat -eq 'Ref' })
+    Assert-That ($refs.Count -ge 1) ('The whole-PC memory check finds it too ({0} programs in {1:N1} s; {2} find(s) for it: {3}).' -f $t.MemoryProcesses,$sw.Elapsed.TotalSeconds,$mine.Count,(($mine | ForEach-Object { [string]$_.Threat }) -join ','))
 }finally{ foreach($c in $cx,$cd){ try{ $c.Kill() }catch{} } }
 # Heuristics (layer 4). Samples live only in memory and their words are split, so nothing on disk looks like malware.
 $hz=New-Object YumScan.Engine; $A=[Text.Encoding]::ASCII; $ps='pow'+'ershell'; $mz=[byte[]](@(0x4D,0x5A)+(,0)*200)

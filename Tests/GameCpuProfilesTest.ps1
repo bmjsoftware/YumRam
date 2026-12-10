@@ -202,14 +202,17 @@ try{
         $p=Start-Process -FilePath (Join-Path $env:WINDIR 'System32\PING.EXE') -ArgumentList '-n','30','127.0.0.1' -WindowStyle Hidden -PassThru
         try{
             Start-Sleep -Milliseconds 300
-            $prof=[pscustomobject]@{Name='Real';Enabled=$true;Programs=@('ping');Mode='CpuSets';Preset=$(if(@($t.Cpus).Count -gt 1){'NoCpu0'}else{'All'});Cpus=@();Priority='BelowNormal';DelaySeconds=0}
+            # What it started with (a CI runner can start child programs at another priority, or with CPU Sets).
+            $p.Refresh(); $prio0=[string]$p.PriorityClass; $sets0=(@((& $script:YumCpuApi.GetSets $p.Id).Ids) | Sort-Object) -join ','
+            $want=$(if($prio0 -eq 'BelowNormal'){'AboveNormal'}else{'BelowNormal'})
+            $prof=[pscustomobject]@{Name='Real';Enabled=$true;Programs=@('ping');Mode='CpuSets';Preset=$(if(@($t.Cpus).Count -gt 1){'NoCpu0'}else{'All'});Cpus=@();Priority=$want;DelaySeconds=0}
             $r=Invoke-YumGameCpuApply -GameProfile $prof -ProcessId $p.Id -Name 'ping' -Topology $t
             Assert-That ($null -ne $r) ('Applied for real: '+(Get-YumGameCpuStatus 'Real').Text)
-            $p.Refresh(); Assert-That ($p.PriorityClass -eq 'BelowNormal') 'Priority really changed.'
+            $p.Refresh(); Assert-That ([string]$p.PriorityClass -eq $want) ('Priority really changed: {0} -> {1}.' -f $prio0,$p.PriorityClass)
             if(@($t.Cpus).Count -gt 1){ $c=& $script:YumCpuApi.GetSets $p.Id; Assert-That (@($c.Ids).Count -eq @($t.Cpus).Count-1) 'CPU Sets really set.' }
             [void](Restore-YumGameCpuRecord -Record $r); $p.Refresh()
             $c=& $script:YumCpuApi.GetSets $p.Id
-            Assert-That ($p.PriorityClass -eq 'Normal' -and @($c.Ids).Count -eq 0) 'Everything back for real.'
+            Assert-That ([string]$p.PriorityClass -eq $prio0 -and ((@($c.Ids) | Sort-Object) -join ',') -eq $sets0) ('Everything back for real: priority {0} (was {1}), CPU Sets [{2}] (was [{3}]).' -f $p.PriorityClass,$prio0,(@($c.Ids) -join ','),$sets0)
             if($t.Groups -eq 1 -and @($t.Cpus).Count -gt 1){
                 $prof.Mode='Affinity'; $prof.Priority='Unchanged'; $before=[uint64][int64]$p.ProcessorAffinity
                 $r=Invoke-YumGameCpuApply -GameProfile $prof -ProcessId $p.Id -Name 'ping' -Topology $t; $p.Refresh()
