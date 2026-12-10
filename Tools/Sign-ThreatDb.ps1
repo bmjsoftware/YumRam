@@ -1,4 +1,4 @@
-# Copyright (C) 2026 BMJ Software
+﻿# Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 #
 # 5.28.4 (GitHub #11): signs the daily threat database. Run by .github/workflows/threat-db.yml after the build.

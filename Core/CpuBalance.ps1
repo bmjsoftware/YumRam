@@ -482,7 +482,7 @@ function Invoke-YumCpuBalanceTick {
     # cpu-knowledge.json). Only while a detected game is in front, only when the benchmark showed the other
     # level clearly better (>= 10 % higher median 1 % lows, not lower average FPS) for this kind of game and background load. No file = no change.
     $effLevel=$level
-    $gamingNow=($gamePid -gt 0 -and ($fgPid -eq $gamePid -or ($fgName -and $byId.ContainsKey($gamePid) -and [string]$byId[$gamePid].ProcessName -ieq $fgName)))
+    $gamingNow=($gamePid -gt 0 -and $byId.ContainsKey($gamePid) -and ($fgPid -eq $gamePid -or ($fgName -and [string]$byId[$gamePid].ProcessName -ieq $fgName)))   # 5.28.4: the game must be in this reading (it can exit between the two)
     if($gamingNow){
         $gName=[string]$byId[$gamePid].ProcessName
         $gUse=0.0;foreach($k in $usage.Keys){if($byId.ContainsKey($k) -and [string]$byId[$k].ProcessName -ieq $gName){$gUse+=[double]$usage[$k]}}
