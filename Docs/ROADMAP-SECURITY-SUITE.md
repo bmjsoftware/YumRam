@@ -1,3 +1,6 @@
+> **Replaced.** This was the plan while YUMRAM used ClamAV (retired 2026-12-06). What YUMRAM's protection does today,
+> and what it does not, is in [PROTECTION.md](PROTECTION.md).
+
 # YUMRAM security suite - plan (ClamAV built in, stronger scanning, VPN)
 
 Goal: YUMRAM is the one program for PC care *and* protection. ClamAV comes with YUMRAM, YUMRAM makes it stronger,

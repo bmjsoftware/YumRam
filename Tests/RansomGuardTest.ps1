@@ -76,4 +76,9 @@ $x=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Security.xaml')); Assert
 $m=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')); Assert-That ($m -match 'Invoke-YumRansomGuardWatch') 'The window timer runs the guard.'
 $l=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs')); foreach($n in [YumScan.RansomGuard]::DecoyNames){ Assert-That ($l.Contains($n)) "The uninstaller removes $n." }
 $s=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Security.ps1')); Assert-That ($s -match "'Ransomware guard'") 'The Security list shows the guard.'
-Write-Host 'RansomGuardTest passed (decoys, one guard per user, locker found and paused, rename burst, safe processes).'
+# 5.28.4 (GitHub #11): on but not running is never shown as on - starting, another window, or the reason it failed.
+Assert-That ((Get-YumRansomGuardOffText -Problem $null -Started (Get-Date)) -match 'starting') 'Just switched on: starting.'
+Assert-That ((Get-YumRansomGuardOffText -Problem 'another' -Started (Get-Date).AddMinutes(-5)) -match 'other YUMRAM window') 'Another copy guards.'
+Assert-That ((Get-YumRansomGuardOffText -Problem 'Access is denied.' -Started (Get-Date).AddMinutes(-5)) -match 'NOT running \(Access is denied\) - YUMRAM tries again') 'A failed start says why and that it retries.'
+$sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1')); Assert-That ($sp.Contains('else{ Get-YumRansomGuardOffText })')) 'The Security page shows it.'
+Write-Host 'RansomGuardTest passed (decoys, one guard per user, locker found and paused, rename burst, safe processes, not-running state).'

@@ -16,7 +16,7 @@ never waits for input and never asks for administrator rights.
 | Command | What it does | Changes anything? |
 |---|---|---|
 | `version` | YUMRAM version, command line schema, PowerShell and Windows version | No |
-| `status` | Free memory, commit charge, CPU load, whether YUMRAM is running, Diagnostics recording, last health check | No |
+| `status` | Free memory, commit charge, CPU load, whether YUMRAM is running, Diagnostics recording, last health check, protection (threat database version, age and whether a last-known-good copy is kept; last virus scan; ransomware guard setting) | No |
 | `health` | Runs the full health check (about 20 s) - the same checks as the Health page. `--offline` skips the online checks | No |
 | `health --last` | The summary of the last health check the app saved | No |
 | `updates check` | Is a newer YUMRAM available? `--apps`: programs with updates (WinGet) with exact package ID, source, and whether you put it on hold (`held`: `Version` or `Always`) | No |

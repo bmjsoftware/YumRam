@@ -62,7 +62,9 @@ function Invoke-YumRansomGuardWatch {
         if(((Get-Date)-[datetime]$script:Yum['RansomGuardStart']).TotalSeconds -lt 20){ return }
         if(((Get-Date)-[datetime]$script:Yum['RansomGuardStart']).TotalSeconds -lt 600 -and [bool]$script:Yum['RansomGuardTried']){ return }
         $script:Yum['RansomGuardTried']=$true; $script:Yum['RansomGuardStart']=Get-Date   # another copy guards: try again in 10 min
-        try{ [void](Start-YumRansomGuard) }catch{ try{ Write-YumLogException -Context 'Ransomware guard did not start' -Exception $_.Exception }catch{} }
+        # 5.28.4 (GitHub #11): why it is not running is kept, so the Security page never shows a guard that is off as on.
+        try{ if(Start-YumRansomGuard){ $script:Yum['RansomGuardProblem']=$null } else { $script:Yum['RansomGuardProblem']='another' } }
+        catch{ $script:Yum['RansomGuardProblem']=[string]$_.Exception.Message; try{ Write-YumLogException -Context 'Ransomware guard did not start' -Exception $_.Exception }catch{} }
         return
     }
     $note=$null; while($script:YumRansomGuard.Notes.TryDequeue([ref]$note)){ try{ Write-YumLog $note }catch{} }
@@ -136,4 +138,15 @@ function Get-YumRansomGuardHealthText {
     if($bad.Count){ return ('  •  ransomware guard on - {0}: {1} (watching again shortly; decoys are still checked every 2 s)' -f (($bad | ForEach-Object { & $name $_.Folder }) -join ', '),$bad[0].Detail) }
     if($lim.Count){ return ('  •  ransomware guard on ({0}: network folder, changes can be missed)' -f (($lim | ForEach-Object { & $name $_.Folder }) -join ', ')) }
     return ('  •  ransomware guard on ({0})' -f ((@($Status.Folders) | ForEach-Object { & $name $_.Folder }) -join ', '))
+}
+function Get-YumRansomGuardOffText {
+    # 5.28.4 (GitHub #11): switched on but not running - say so, and why (it keeps trying by itself).
+    param([object]$Problem=$script:Yum['RansomGuardProblem'],$Started=$script:Yum['RansomGuardStart'])
+    $dot=[string][char]0x2022
+    if($null -eq $Problem -or [string]$Problem -eq ''){
+        if($null -eq $Started -or ((Get-Date)-[datetime]$Started).TotalSeconds -lt 60){ return ('  {0}  ransomware guard starting' -f $dot) }
+        return ('  {0}  ransomware guard on, not running yet - trying again shortly' -f $dot)
+    }
+    if([string]$Problem -eq 'another'){ return ('  {0}  ransomware guard runs in your other YUMRAM window' -f $dot) }
+    return ('  {0}  ransomware guard NOT running ({1}) - YUMRAM tries again every 10 minutes' -f $dot,([string]$Problem).TrimEnd('.'))
 }

@@ -125,6 +125,15 @@
   clean, with a find, partly checked, unreadable, skipped, excluded - and also counts the rules the scanner cannot run.
   "Partly checked" (very large or damaged archives, unreadable parts, the rule time limit) is never counted as clean,
   and the finish message names it. Tests\ScanCoverageTest.ps1.
+- **YUMRAM says plainly what protects you** (GitHub #11): a new page, Docs/PROTECTION.md, says what the scanner,
+  program watcher, ransomware guard, quarantine and free VPN do and do not do (no blocking before a file runs, so keep
+  Microsoft Defender on; the VPN is not anonymity and has no country choice or split tunnelling), how a scan reports its
+  coverage, how the threat database is installed, and why real-time blocking (WESP, an AMSI provider, a minifilter)
+  waits for code signing (#9) and Microsoft's antivirus programme. The README no longer says ClamAV is built in.
+- **A ransomware guard that is not running says so** (GitHub #11): switched on but not running used to show nothing on
+  the Security page; it now says "starting", "runs in your other YUMRAM window", or that it could not start and why
+  (it tries again every 10 minutes). `yumram.cmd status` reports the threat database version, age and last good copy,
+  the last scan and whether the guard is on.
 - **VPN setup as administrator runs only checked, fixed code** (GitHub #14):
   - **Fixed helper:** adding or removing a tunnel used to write a generated PowerShell script to TEMP and run it as
     administrator. It also compiled the tunnel service from the program folder, and staged the config (private key

@@ -119,15 +119,26 @@ switch($verb){
         $inc=@(); try{ $inc=@(Get-YumDiagIncidents) }catch{}
         $last30=@($inc | Where-Object { ([datetime]$_.FromUtc).ToUniversalTime() -ge [datetime]::UtcNow.AddDays(-30) }).Count
         $health=$null; try{ $h=Get-YumHealthLast; if($null -ne $h){ $health=[ordered]@{score=$h.Score;label=[string]$h.Label;checkedUtc=(ConvertTo-YumCliTime $h.Checked)} } }catch{}
+        # 5.28.4 (GitHub #11): what protects this PC, read only (nothing is created or repaired from the command line).
+        $prot=$null
+        try{
+            $tdDir=Join-Path ([string]$script:Yum.ConfigDirectory) 'threat-db'; $mf=Join-Path $tdDir 'yumram-threat-db.json'
+            $td=[ordered]@{state='missing';version=$null;builtUtc=$null;ageDays=$null;lastKnownGood=[IO.Directory]::Exists($tdDir+'.previous')}
+            if([IO.File]::Exists($mf)){ $ti=[IO.File]::ReadAllText($mf) | ConvertFrom-Json; $td.version=[string]$ti.Version; if($ti.PSObject.Properties['Built'] -and $ti.Built){ $b=[datetime]$ti.Built; $td.builtUtc=(ConvertTo-YumCliTime $b); $td.ageDays=[math]::Round(((Get-Date)-$b).TotalDays,1) }; $td.state=$(if($null -ne $td.ageDays -and $td.ageDays -gt 7){'old'}else{'current'}) }
+            $cfg=$script:Yum.Config; $ls=$null
+            if($cfg['OwnScanLast']){ $ls=[ordered]@{timeUtc=(ConvertTo-YumCliTime ([datetime]$cfg['OwnScanLast']));files=[int]$cfg['OwnScanFiles'];found=[int]$cfg['OwnScanFound']} }
+            $prot=[ordered]@{threatDatabase=$td;lastScan=$ls;ransomwareGuardEnabled=($cfg['RansomGuard'] -ne $false)}
+        }catch{ $un+='protection' }
         $running=Test-YumCliAppRunning
         $data=[ordered]@{version=$version;yumramRunning=$running;administrator=$isAdmin;memory=$mem;cpuPercent=$cpu
             diagnostics=[ordered]@{recordingEnabled=[bool](Get-YumDiagSettings).Enabled;lastHeartbeatUtc=$(if($sess){ConvertTo-YumCliTime $sess.Heartbeat}else{$null});incidentsLast30Days=$last30}
-            lastHealthCheck=$health}
+            lastHealthCheck=$health;protection=$prot}
         $txt=@(('YUMRAM {0} - {1}' -f $version,$(if($running){'running'}else{'not running'})))
         if($mem){ $txt+=('Memory: {0:N1} of {1:N1} GB free ({2} % in use, committed {3} %)' -f ($mem.availableMB/1024),($mem.totalMB/1024),$mem.loadPercent,$mem.commitPercent) }
         if($null -ne $cpu){ $txt+=('CPU: {0:N0} %' -f $cpu) }
         $txt+=('Diagnostics: recording {0}, {1} incident(s) in 30 days' -f $(if($data.diagnostics.recordingEnabled){'on'}else{'off'}),$last30)
         $txt+=$(if($health){ 'Last health check: {0} ({1}), {2}' -f $health.score,$health.label,$health.checkedUtc }else{ 'Last health check: none saved' })
+        if($prot){ $td=$prot.threatDatabase; $txt+=$(if($td.state -eq 'missing'){'Threat database: not installed yet (open YUMRAM > Security > Update threat database)'}else{'Threat database: {0} ({1}, {2} days old{3})' -f $td.version,$td.state,$td.ageDays,$(if($td.lastKnownGood){', previous copy kept'}else{''})}); $txt+=$(if($prot.lastScan){'Last virus scan: {0}, {1:N0} files, {2} found' -f $prot.lastScan.timeUtc,$prot.lastScan.files,$prot.lastScan.found}else{'Last virus scan: none'}) }
         Write-YumCliResult -Command 'status' -Code $(if($un.Count){3}else{0}) -Data $data -Unavailable $un -Text ($txt -join "`r`n")
     }
     'health' {
