@@ -5,9 +5,12 @@
 - **Quick scan works again** (broken since 5.27.8): starting a Quick scan, a scan of one folder (also from the right-click
   menu) or a Full scan on a PC with one drive stopped at once with "The property 'Count' cannot be found" - nothing
   was scanned. Found by the full UI test; `Tests\ScanStartTest.ps1` now starts all three the way the app does.
+- **A restore point before a driver or firmware update** (like IObit Driver Booster): the Updates page asks Windows
+  for one before it installs, so a bad driver can be undone with System Restore. It never blocks the install; the result
+  says whether one was made (Windows makes at most one a day, and none when System Restore is off).
 - **New Settings, About and Diagnostics pages** (user: "needs whole redesign"; compared with Windows 11 Settings,
   PowerToys, Chrome, Firefox, VS Code, Malwarebytes, CCleaner 7, Bitdefender, Discord, Steam, Spotify, Reliability
-  Monitor, HWiNFO, WhoCrashed and OCCT):
+  Monitor, HWiNFO, WhoCrashed, OCCT and IObit Advanced SystemCare, Driver Booster and Uninstaller):
   - Settings: a sidebar with icons, each page in titled groups, On/Off switches instead of tick boxes, wider spacing and
     a footer that stays put; every setting, search and Reset work as before. Fixed the garbled "Play with YUMRAM…".
   - About: name, version and update status together with one "Check for updates" button; large links for What's new

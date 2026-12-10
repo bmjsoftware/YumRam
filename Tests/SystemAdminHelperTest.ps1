@@ -49,6 +49,9 @@ try{
     $Index='3'; $Servers='reset'; $script:Calls.Clear(); [void](Invoke-SysDns); Assert-That ($script:Calls[0] -eq 'Dns 3  True') 'DNS: reset to automatic.'
 
     $Ids="x';calc;'"; $r=Invoke-SysWindowsUpdate; Assert-That ($r.Message -match 'No valid update' -and $r.Done -eq 0) 'Windows Update: anything but an update ID is refused.'
+    # 5.28.4 (like IObit Driver Booster): a restore point before drivers are installed - before the download, never instead of it.
+    $sa=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\SystemAdmin.ps1')); $wu=$sa.Substring($sa.IndexOf('function Invoke-SysWindowsUpdate'))
+    Assert-That ($wu.IndexOf('Get-SysRestorePoint') -gt 0 -and $wu.IndexOf('Get-SysRestorePoint') -lt $wu.IndexOf('CreateUpdateDownloader') -and $sa -match 'DEVICE_DRIVER_INSTALL') 'A restore point is made before a driver update is installed.'
 
     $script:Runs=New-Object System.Collections.Generic.List[object]
     function Get-SysWinget { return 'C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_1.0.0.0_x64__8wekyb3d8bbwe\winget.exe' }

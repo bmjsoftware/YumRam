@@ -116,8 +116,21 @@ function Get-SysWinget {
 }
 
 # ------------------------------------------------------------------ actions
+function Get-SysRestorePoint {
+    # Returns a sentence for the user: made, skipped by Windows (one a day), or why not.
+    try{
+        $before=@(Get-ComputerRestorePoint -ErrorAction SilentlyContinue).Count
+        Checkpoint-Computer -Description 'YUMRAM: before a driver update' -RestorePointType DEVICE_DRIVER_INSTALL -ErrorAction Stop -WarningAction SilentlyContinue
+        if(@(Get-ComputerRestorePoint -ErrorAction SilentlyContinue).Count -gt $before){ return 'Restore point made first.' }
+        return 'Windows skipped the restore point (it makes at most one a day) - the latest one is the safety net.'
+    }catch{
+        if($_.Exception.Message -match '(?i)disabled|service|turned off'){ return 'No restore point: System Restore is off on this PC.' }
+        return ('No restore point: {0}' -f $_.Exception.Message)
+    }
+}
+
 function Invoke-SysWindowsUpdate {
-    $res=[ordered]@{Done=0;Failed=0;Reboot=$false;Message=''}
+    $res=[ordered]@{Done=0;Failed=0;Reboot=$false;Message='';RestorePoint=''}
     $list=@(([string]$Ids -split ',') | Where-Object { Test-SysGuid $_ } | Select-Object -Unique)
     if(-not $list.Count){ $res.Message='No valid update to install.'; return $res }
     try{
@@ -127,6 +140,9 @@ function Invoke-SysWindowsUpdate {
         foreach($id in $list){ $r=$q.Search("UpdateID='$id'"); foreach($u in $r.Updates){ if(-not $u.EulaAccepted){ $u.AcceptEula() }; [void]$coll.Add($u) } }
         if($coll.Count -eq 0){ $res.Message='Windows Update no longer offers it (already installed?).' }
         else{
+            # 5.28.4 (like IObit Driver Booster): a Windows restore point before a driver or firmware is installed, so a bad
+            # driver can be undone with System Restore. Never blocks the install; Windows makes at most one a day.
+            $res.RestorePoint=Get-SysRestorePoint
             $d=$s.CreateUpdateDownloader(); $d.Updates=$coll; [void]$d.Download()
             $i=$s.CreateUpdateInstaller(); $i.Updates=$coll; $r=$i.Install()
             for($k=0;$k -lt $coll.Count;$k++){ $c=$r.GetUpdateResult($k).ResultCode; if($c -eq 2 -or $c -eq 3){ $res.Done++ }else{ $res.Failed++ } }

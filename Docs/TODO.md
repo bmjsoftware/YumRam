@@ -91,7 +91,10 @@ Committed locally, waiting for the weekly push:
 | BleachBit | Deep app-cache cleaning, shredder | App caches ✓ · shredder: to do |
 | Glary Utilities | All-in-one: undelete, shredder, context menu, duplicates | Duplicates ✓ · undelete, shredder: to do |
 | Wise Care 365 | Cleanup, privacy, startup, system tune-up | Mostly ✓ · hosts blocking: to do |
-| IObit Advanced SystemCare | One-click care, driver updates, startup boot time | One click ✓ · drivers, boot time: to do |
+| IObit Advanced SystemCare | One-click care, startup boot time, light/dark skins. Reviewers dislike its Pro upsell and "install our other programs" buttons | One click ✓ · themes ✓ · no upsell or bundled offers ✓ · boot time: to do |
+| IObit Driver Booster | Outdated drivers in one list, restore point before installing, scan on start (can be turned off) | Drivers and firmware from Windows Update ✓ · restore point first ✓ (5.28.4) · no third-party driver sites (on purpose) |
+| IObit Uninstaller | Uninstall with leftovers, bundled-software and browser-plugin removal, install monitor | Leftovers ✓ · browser extensions: check · install monitor: to do |
+| IObit Malware Fighter | Malware scan, browser and ransomware guard | Own engine ✓ · ransomware guard ✓ · browser guard: malware-blocking DNS ✓ |
 | Revo Uninstaller | Uninstall plus leftovers | ✓ (leftovers found and restorable) |
 | Malwarebytes Free | Malware scan, browser guard, ransomware | Own engine ✓ · ransomware guard ✓ (5.27.9) · web protection: malware-blocking DNS on the free VPN ✓ |
 | Avast / AVG Free | Antivirus, web shield, Wi-Fi inspector | Own engine + Guard ✓ · web shield: to do |
