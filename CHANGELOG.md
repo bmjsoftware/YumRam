@@ -20,6 +20,13 @@
   - an elevated YUMRAM opens the apps with the desktop user's normal token (CreateProcessWithTokenW from Explorer's
     token), never its own administrator token; if that is not possible, the app goes back to Windows.
   - Tests\StartLaterSafetyTest.ps1 covers all of the above.
+- **Services stopped for a moment are always started again** (GitHub #24): a recovery journal (state.json, written
+  atomically) keeps one entry per service - when it was stopped, its start type then and the Windows boot. Recovery runs
+  in the YUMRAM that keeps running (after the administrator relaunch), not the short-lived first instance that used to
+  use the record up without rights; each entry is removed only once its service runs again, failures stay for the next
+  try ("needs administrator rights"). A service that is gone, already running, disabled, reconfigured since, or from
+  before a restart is left as it is. The file is treated as untrusted (size, names, duplicates, 64 entries max).
+  Tests\ServiceRecoveryTest.ps1.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 

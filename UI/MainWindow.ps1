@@ -906,9 +906,6 @@ function Start-YumRamApplication {
         Write-YumLogException -Context 'Startup research module load failed' -Exception $_.Exception
     }
 
-    Write-YumLog 'Startup phase: restoring interrupted state.'
-    Restore-YumInterruptedServiceStops
-    Write-YumLog 'Startup phase: interrupted state restored.'
     Write-YumLog 'Startup phase: elevation check.'
 
     if(-not (Start-YumElevated)){
@@ -920,6 +917,13 @@ function Start-YumRamApplication {
     if(-not (Test-YumSingleInstance)){
         return
     }
+
+    # 5.28.4 (GitHub #24): services stopped by a YUMRAM that did not close normally are started again here - in the
+    # instance that keeps running, after the administrator relaunch - so the record is never used up by the short-lived
+    # first (not elevated) instance. What cannot be started yet stays in the journal for the next start.
+    Write-YumLog 'Startup phase: restoring interrupted state.'
+    Restore-YumInterruptedServiceStops
+    Write-YumLog 'Startup phase: interrupted state restored.'
 
     Write-YumLog ("YUMRAM {0} starting." -f $script:Yum.Config.Version)
     Write-YumLog 'Startup phase: loading main UI.'
