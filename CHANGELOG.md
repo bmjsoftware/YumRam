@@ -56,6 +56,36 @@
   exits), by a separate watchdog (Core\RansomWatchdog.ps1) if YUMRAM crashes, and from the lease file at the next start.
   A temp file or download finishing into its real name (dropping an extension) no longer counts toward a rename burst
   (a git-style checkout raised a false alarm). Tests\RansomGuardFailSafeTest.ps1.
+- **"Start without asking" no longer runs files other programs can change** (GitHub #16, part 1): the no-prompt task
+  ran App\YUMRAM.ps1 from the user's own (user-writable) YUMRAM folder as administrator, so any program running as the
+  user could change those files and get administrator through it. Now:
+  - Setup (one Windows prompt) copies only the program files to an admin-only folder,
+    Program Files\BMJ Software\YUMRAM NoPrompt\<user SID>. The folder has explicit, non-inherited permissions (SYSTEM
+    and Administrators full control, Users read/run), which are read back after they are set. Settings, logs and data
+    stay in the user's folder (install-root.txt); no code is loaded from there.
+  - The task runs `cmd.exe /d` on the copy's start.cmd. This clears what a program running as the user could plant to
+    load code into the administrator PowerShell (.NET profiler/loader variables, PSModulePath, PATH, Temp, COMSPEC,
+    the Windows folder names, the compatibility layer), then starts the copy. The copy keeps Temp in its own folder,
+    so its helper scripts are admin-only too.
+  - Before every no-prompt start, YUMRAM checks the task's program, arguments, folder, account, sign-in type, run
+    level, triggers, on/off state and permissions, plus the copy's folder and file permissions, start file, owner
+    folder and version. Anything different is not started: Windows asks once instead, and that administrator start
+    repairs it. The old task (5.28.3 and earlier) is replaced automatically at its next start.
+  - The task's permissions are set to owner Administrators, with the account allowed only to read and run it.
+  - In-app updates refresh the copy from the downloaded, signature-checked package (in the copy's admin-only Temp),
+    then update the user's folder and restart the copy (YUMRAM.exe `--restart-root`). A YUMRAM changed another way
+    no longer matches, so the copy hands over and Windows asks once.
+  - Uninstall removes the task and the copy.
+  - When YUMRAM runs as administrator, a program registered for this account only gets its uninstaller started with
+    the account's normal rights. Any other uninstaller must have a valid signature that matches its listed publisher
+    (Windows' msiexec/rundll32 count as matching), otherwise the Uninstaller page shows the file and signer and asks first.
+  - winget is also found in Program Files when PATH is limited.
+  - Tests\NoPromptSafetyTest.ps1 has two parts. The normal-user part (also on GitHub) covers the permission rules, the
+    start file (really run with planted variables), the program/data split, refusals, the update path and uninstaller
+    trust. The `-Elevated` part, run on a real PC as administrator, covers setup and read-back, a normal-rights process
+    failing to change the task or the copy, every task and copy field tampered one at a time and refused, and removal.
+  - Still open in #16: the full signed broker for the per-feature helper scripts (needs signing, #9), a separate
+    administrator path for leftover removal and shredding, and the residual that the copy reads the user's settings files.
 
 # YUMRAM 5.28.3 — VPN page opens again, taskbar icon in your theme's colour
 

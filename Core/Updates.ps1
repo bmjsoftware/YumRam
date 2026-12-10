@@ -219,15 +219,22 @@ function Invoke-YumApplyStagedUpdate {
     $exe=Join-Path $Staging 'YUMRAM.exe'
     if(-not (Test-Path -LiteralPath $exe)){throw 'The staged update has no YUMRAM.exe.'}
     if(Test-YumSourceCheckout){throw 'This YUMRAM runs from a source (git) folder - update it with git; the updater never overwrites it.'}
-    $argList=@('--apply-update',('"{0}"' -f $Staging),'--target',('"{0}"' -f [string]$script:Yum.Root),'--wait-pid',[string]$PID)
+    $argList=@('--apply-update',('"{0}"' -f $Staging),'--target',('"{0}"' -f (Get-YumInstallRoot)),'--wait-pid',[string]$PID)
     if($NoRestart){$argList+='--no-restart'}
+    # 5.28.4 (GitHub #16): in the no-prompt admin-only copy, the checked package (downloaded into the copy's own
+    # admin-only Temp) refreshes the copy first; the user's folder is updated next, and the admin-only copy - not the
+    # user's folder - is what starts again as administrator.
+    if((Get-Command Test-YumRunningProtected -ErrorAction SilentlyContinue) -and (Test-YumRunningProtected)){
+        [void](Install-YumProtectedCopy -Source $Staging)
+        $argList+=@('--restart-root',('"{0}"' -f [string]$script:Yum.Root))
+    }
     Start-Process -FilePath $exe -ArgumentList $argList -WorkingDirectory $Staging | Out-Null
 }
 
 function Test-YumSourceCheckout {
     # 5.18.2: YUMRAM running from a developer's git folder must never be overwritten by an update - the release
     # zip replaced work that was not committed yet. Updates there come from git, not from the updater.
-    param([string]$Root=[string]$script:Yum.Root)
+    param([string]$Root=(Get-YumInstallRoot))
     try{ return ([bool]$Root -and (Test-Path -LiteralPath (Join-Path $Root '.git'))) }catch{ return $false }
 }
 

@@ -1169,7 +1169,7 @@ $script:YumScanMenuKeys=@('Software\Classes\*\shell\YUMRAMScan','Software\Classe
 function Test-YumScanMenu { try{ $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($script:YumScanMenuKeys[0]+'\command'); if($k){ $k.Close(); return $true } }catch{}; return $false }
 function Set-YumScanMenu {
     param([bool]$On)
-    $exe=Join-Path ([string]$script:Yum.Root) 'YUMRAM.exe'
+    $exe=Join-Path (Get-YumInstallRoot) 'YUMRAM.exe'
     if($On -and -not [IO.File]::Exists($exe)){ throw 'YUMRAM.exe is missing next to YUMRAM - the menu entry needs it.' }
     foreach($p in $script:YumScanMenuKeys){
         try{ [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($p,$false) }catch{}

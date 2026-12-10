@@ -306,7 +306,7 @@ function Start-YumSystemScanAsync {
         [void]$worker.AddScript({param($root,$config,$max,$fg,$gamePid)
             $ErrorActionPreference='Stop'
             try {
-                $script:Yum=[pscustomobject]@{Root=$root;ConfigDirectory=$root;Config=$config}
+                $script:Yum=[pscustomobject]@{Root=$root;ConfigDirectory=$(if($env:YUMRAM_DATA -and [IO.File]::Exists((Join-Path $root 'install-root.txt'))){$env:YUMRAM_DATA}else{$root});Config=$config}
                 $loggingPath=Join-Path $root 'Core\Logging.ps1';if(Test-Path -LiteralPath $loggingPath){. $loggingPath | Out-Null}
                 . (Join-Path $root 'Core\Scanner.ps1') | Out-Null
                 $researchPath=Join-Path $root 'Core\Research.ps1'; if(Test-Path -LiteralPath $researchPath){. $researchPath | Out-Null}
@@ -1960,7 +1960,7 @@ function Start-YumIntelligenceResearchAsync {
                 $recordsJson=Get-Content -LiteralPath $recordsPath -Raw -ErrorAction Stop
                 $configObj=$configJson | ConvertFrom-Json -ErrorAction Stop
                 $recordObj=$recordsJson | ConvertFrom-Json -ErrorAction Stop
-                $script:Yum=[pscustomobject]@{Root=$root;ConfigDirectory=$root;Config=$configObj}
+                $script:Yum=[pscustomobject]@{Root=$root;ConfigDirectory=$(if($env:YUMRAM_DATA -and [IO.File]::Exists((Join-Path $root 'install-root.txt'))){$env:YUMRAM_DATA}else{$root});Config=$configObj}
                 $loggingPath=Join-Path $root 'Core\Logging.ps1';if(Test-Path -LiteralPath $loggingPath){. $loggingPath | Out-Null}
                 $researchPath=Join-Path $root 'Core\Research.ps1';if(-not (Test-Path -LiteralPath $researchPath)){throw "Research module not found: $researchPath"};. $researchPath | Out-Null
                 $workerRecords=@($recordObj | Where-Object { $null -ne $_ })
@@ -2185,7 +2185,7 @@ function Start-YumIntelligenceScanAsync {
         [void]$worker.AddScript({param($root,$max,$fg,$gamePid,$knownGames,$optionalApps,$config)
             $ErrorActionPreference='Stop'
             try {
-                $script:Yum=[pscustomobject]@{Root=$root;ConfigDirectory=$root;Config=$config}
+                $script:Yum=[pscustomobject]@{Root=$root;ConfigDirectory=$(if($env:YUMRAM_DATA -and [IO.File]::Exists((Join-Path $root 'install-root.txt'))){$env:YUMRAM_DATA}else{$root});Config=$config}
                 $loggingPath=Join-Path $root 'Core\Logging.ps1';if(Test-Path -LiteralPath $loggingPath){. $loggingPath | Out-Null}
                 $scannerPath=Join-Path $root 'Core\Scanner.ps1'
                 if(-not (Test-Path -LiteralPath $scannerPath)){throw "Scanner module not found: $scannerPath"}

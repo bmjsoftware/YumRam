@@ -19,7 +19,7 @@ function Get-YumShredRefusal {
     if($full.StartsWith('\\')){ return 'it is on a network drive (the server may keep copies)' }
     $t=$full.TrimEnd('\')
     if($t.Length -le 2){ return 'it is a whole drive' }
-    $no=@($env:windir,$env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramW6432,$env:ProgramData,[string]$script:Yum['Root'])
+    $no=@($env:windir,$env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramW6432,$env:ProgramData,[string]$script:Yum['Root'],$(try{Get-YumInstallRoot}catch{''}))
     foreach($n in $no){
         if(-not $n){ continue }; $n=$n.TrimEnd('\')
         if($t -ieq $n -or $t.StartsWith($n+'\',[StringComparison]::OrdinalIgnoreCase)){ return ('it is inside {0}, which Windows or your programs need' -f $n) }
@@ -149,7 +149,7 @@ $script:YumShredMenuKeys=@('Software\Classes\*\shell\YUMRAMShred','Software\Clas
 function Test-YumShredMenu { try{ $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($script:YumShredMenuKeys[0]+'\command'); if($k){ $k.Close(); return $true } }catch{}; return $false }
 function Set-YumShredMenu {
     param([bool]$On)
-    $exe=Join-Path ([string]$script:Yum.Root) 'YUMRAM.exe'
+    $exe=Join-Path (Get-YumInstallRoot) 'YUMRAM.exe'
     if($On -and -not [IO.File]::Exists($exe)){ throw 'YUMRAM.exe is missing next to YUMRAM - the menu entry needs it.' }
     foreach($p in $script:YumShredMenuKeys){
         try{ [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($p,$false) }catch{}

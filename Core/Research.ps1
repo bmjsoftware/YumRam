@@ -461,6 +461,7 @@ function Get-YumWinGetInventory {
     $script:YumResearchWinGetInventory=$inv
     try {
         $cmd=Get-Command winget.exe -ErrorAction SilentlyContinue
+        if($null -eq $cmd){ $cmd=Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1 | ForEach-Object { [pscustomobject]@{Source=$_.FullName} } }   # 5.28.4 (#16): the no-prompt start keeps PATH to Windows' own folders
         if($null -eq $cmd){return ,$inv}
         # Capture raw lines; Out-String would re-wrap the wide table to the console width and break the columns.
         $lines=@(& $cmd.Source list --accept-source-agreements --disable-interactivity 2>$null | ForEach-Object { ([string]$_ -split "`r")[-1] })

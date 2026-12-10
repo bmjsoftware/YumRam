@@ -35,14 +35,20 @@ function Test-YumAdministrator {
     try{$id=[Security.Principal.WindowsIdentity]::GetCurrent();$p=New-Object Security.Principal.WindowsPrincipal($id);return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)}catch{return $false}
 }
 function Start-YumElevated {
-    if(Test-YumAdministrator){return $true}
+    if(Test-YumAdministrator){
+        # 5.28.4 (GitHub #16): the admin-only copy hands over to the user's YUMRAM when it no longer matches it; an
+        # administrator start of the user's YUMRAM sets up, repairs or refreshes the no-prompt copy (Core\Elevation.ps1).
+        try{ if((Test-YumRunningProtected) -and (Start-YumInstalledCopyForRepair)){ return $false } }catch{}
+        try{ Invoke-YumElevationUpkeep }catch{}
+        return $true
+    }
     # 5.12: no UAC prompt every time. NoPrompt: start through the highest-privilege scheduled task (set up once
     # in Settings). Never: keep running without administrator (admin-only reclaim steps are skipped).
     $mode='Ask';try{$mode=Get-YumElevationMode}catch{}
     if($mode -eq 'Never'){Write-YumLog 'Starting without administrator (Settings: never ask).';return $true}
-    if($mode -eq 'NoPrompt' -or (Test-YumElevatedTaskCurrent)){
+    if($mode -eq 'NoPrompt' -or $null -ne (Get-YumElevatedTask)){
         if(Start-YumViaElevatedTask){Write-YumLog 'Started the administrator instance through the YUMRAM scheduled task (no prompt).';return $false}
-        Write-YumLog 'No-prompt task missing or points elsewhere; asking Windows instead.'
+        Write-YumLog 'No-prompt start not available right now; asking Windows once instead (that start repairs it).'
     }
     try{
         $scriptPath=Join-Path $script:Yum.Root 'App\YUMRAM.ps1'

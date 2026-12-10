@@ -4,7 +4,24 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-$log=Join-Path $root 'YUMRAM.log'
+# 5.28.4 (GitHub #16): the no-prompt administrator start runs an admin-only copy of YUMRAM's program files (Program
+# Files, written once from Settings). That copy names the user's YUMRAM folder in install-root.txt: settings, logs and
+# data stay there, and no code is ever loaded from it. Programs running as the user could otherwise steer this
+# administrator PowerShell through their environment, so module paths and Temp point at Windows' own and the
+# admin-only copy's folders before anything is loaded (start.cmd already cleared .NET loader variables).
+$dataRoot=$root
+try {
+    $marker=Join-Path $root 'install-root.txt'
+    if([IO.File]::Exists($marker)){
+        $d=([IO.File]::ReadAllText($marker)).Trim()
+        if($d -and [IO.Path]::IsPathRooted($d) -and [IO.Directory]::Exists($d)){ $dataRoot=[IO.Path]::GetFullPath($d).TrimEnd('\') }
+        $env:PSModulePath=(Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\Modules')
+        $tmp=Join-Path $root 'Runtime\Temp'; if(-not [IO.Directory]::Exists($tmp)){ [void][IO.Directory]::CreateDirectory($tmp) }
+        $env:TEMP=$tmp; $env:TMP=$tmp
+    }
+} catch {}
+$env:YUMRAM_DATA=$dataRoot
+$log=Join-Path $dataRoot 'YUMRAM.log'
 
 try {
 Add-Type -MemberDefinition @'

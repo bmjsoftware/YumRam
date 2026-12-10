@@ -197,7 +197,7 @@ function Set-YumWindowLook {
         $cap=@('#1B1224','#F4EEFB','#A855F7') | ForEach-Object { $h=$_; try{ $h=Convert-YumThemeHex $_ }catch{}; Get-YumColorRef $h }
         [YumWindowChrome]::SetCaption($hwnd,$cap[0],$cap[1],$cap[2],(-not [bool]$script:YumThemeIsLight))
         if($Main){
-            $exe=Join-Path $script:Yum.Root 'YUMRAM.exe'
+            $exe=Join-Path (Get-YumInstallRoot) 'YUMRAM.exe'
             $cmd=if([IO.File]::Exists($exe)){'"'+$exe+'"'}else{''}
             $iconRes=if($cmd){$exe+',0'}else{''}; try{ $ti=Get-YumThemedIconFile -Source (Join-Path $script:Yum.Root 'Launcher\YUMRAM.ico'); if($ti){ $iconRes=$ti+',0' } }catch{}   # 5.27.4: the taskbar shows the theme's icon
             [void][YumWindowChrome]::SetWindowIdentity($hwnd,(Get-YumAppId),$cmd,'YUMRAM',$iconRes)
@@ -211,7 +211,7 @@ function Test-YumOwnShortcutTarget {
     param([string]$Target)
     if(-not $Target){ return $false }
     try{
-        $mine=[IO.Path]::GetFullPath((Join-Path $script:Yum.Root 'YUMRAM.exe')).TrimEnd('\')
+        $mine=[IO.Path]::GetFullPath((Join-Path (Get-YumInstallRoot) 'YUMRAM.exe')).TrimEnd('\')
         return ([IO.Path]::GetFullPath($Target).TrimEnd('\') -ieq $mine)
     }catch{ return $false }
 }

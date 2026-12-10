@@ -8,7 +8,7 @@
 //
 //   YUMRAM.exe                     start YUMRAM (no console window). The manifest asks for
 //                                  administrator, so the UAC prompt says "YUMRAM".
-//   YUMRAM.exe --apply-update <staging> --target <folder> --wait-pid <pid> [--no-restart]
+//   YUMRAM.exe --apply-update <staging> --target <folder> --wait-pid <pid> [--no-restart] [--restart-root <folder>]
 //                                  wait for YUMRAM to close, back up the current program files to
 //                                  <folder>\.previous, copy the verified update in (user data is
 //                                  never overwritten), then start YUMRAM again.
@@ -51,7 +51,7 @@ static class YumramLauncher
                     string target = Arg(args, "--target");
                     string logDir = string.IsNullOrEmpty(target) ? exeDir : target.Trim('"');
                     Log(logDir, "Updater: update not applied (" + ex.Message + "); starting the installed version again.");
-                    try { if (Array.IndexOf(args, "--no-restart") < 0 && File.Exists(Path.Combine(logDir, @"App\YUMRAM.ps1"))) StartYumram(logDir); } catch { }
+                    try { if (Array.IndexOf(args, "--no-restart") < 0 && File.Exists(Path.Combine(logDir, @"App\YUMRAM.ps1"))) StartYumram(RestartRoot(args, logDir)); } catch { }
                     return 1;
                 }
             }
@@ -73,6 +73,25 @@ static class YumramLauncher
     {
         for (int i = 0; i < args.Length - 1; i++) if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase)) return args[i + 1];
         return null;
+    }
+
+    // 5.28.4 (GitHub #16): after an update made by the no-prompt admin-only copy, that copy starts again (already
+    // refreshed from the same checked package), never the user's folder with administrator rights.
+    static string RestartRoot(string[] args, string target)
+    {
+        try
+        {
+            string r = Arg(args, "--restart-root");
+            if (string.IsNullOrEmpty(r)) return target;
+            r = Path.GetFullPath(r.Trim('"')).TrimEnd('\\');
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles).TrimEnd('\\') + @"\BMJ Software\YUMRAM NoPrompt\";
+            string ir = Path.Combine(r, "install-root.txt");
+            if (r.StartsWith(pf, StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(r, "start.cmd")) && File.Exists(ir)
+                && string.Equals(File.ReadAllText(ir).Trim().TrimEnd('\\'), Path.GetFullPath(target.Trim('"')).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                return r;
+        }
+        catch { }
+        return target;
     }
 
     // 5.27.2: "Scan with YUMRAM" in the right-click menu: YUMRAM.exe --scan <file, folder or drive>. The path is handed
@@ -106,6 +125,10 @@ static class YumramLauncher
         if (!File.Exists(script)) throw new FileNotFoundException("App\\YUMRAM.ps1 is missing next to YUMRAM.exe.", script);
         if (!File.Exists(ps)) throw new FileNotFoundException("Windows PowerShell 5.1 was not found.", ps);
         var psi = new ProcessStartInfo(ps, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"");
+        // 5.28.4 (GitHub #16): the no-prompt admin-only copy starts through its own start.cmd (clears loader variables).
+        string startCmd = Path.Combine(root, "start.cmd");
+        if (File.Exists(startCmd) && File.Exists(Path.Combine(root, "install-root.txt")))
+            psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c \"\"" + startCmd + "\"\"");
         psi.UseShellExecute = false;
         psi.CreateNoWindow = true;
         psi.WorkingDirectory = root;
@@ -171,7 +194,7 @@ static class YumramLauncher
         Log(target, "Updater: update applied. Previous version kept in .previous (YUMRAM.exe --rollback).");
         // 5.12: keep Settings > Apps showing the right version after an in-app update.
         try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM", true)) { if (k != null && string.Equals(((string)k.GetValue("InstallLocation", "")).TrimEnd('\\'), target, StringComparison.OrdinalIgnoreCase)) k.SetValue("DisplayVersion", File.ReadAllText(Path.Combine(target, "VERSION")).Trim()); } } catch { }
-        if (restart) StartYumram(target);
+        if (restart) StartYumram(RestartRoot(args, target));
         return 0;
     }
 
@@ -237,6 +260,17 @@ static class YumramLauncher
         }
     }
 
+    // 5.28.4 (GitHub #16): the admin-only copy a no-prompt task runs (its working folder), or null when it is not one.
+    static string ProtectedCopyOf(string taskXml)
+    {
+        int a = taskXml.IndexOf("<WorkingDirectory>", StringComparison.OrdinalIgnoreCase), b = taskXml.IndexOf("</WorkingDirectory>", StringComparison.OrdinalIgnoreCase);
+        if (a < 0 || b <= a) return null;
+        string wd = taskXml.Substring(a + 18, b - a - 18).Trim().TrimEnd('\\');
+        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles).TrimEnd('\\') + @"\BMJ Software\YUMRAM NoPrompt\";
+        if (!wd.StartsWith(pf, StringComparison.OrdinalIgnoreCase) || wd.IndexOf('"') >= 0 || wd.Substring(pf.Length).IndexOf('\\') >= 0) return null;
+        return File.Exists(Path.Combine(wd, "install-root.txt")) ? wd : null;
+    }
+
     static void CleanupOldExe(string dir)
     {
         try { string old = Path.Combine(dir, "YUMRAM.exe.old"); if (File.Exists(old)) File.Delete(old); } catch { }
@@ -282,6 +316,19 @@ static class YumramLauncher
             string xml = q.StandardOutput.ReadToEnd();
             q.WaitForExit(10000);
             if (q.ExitCode == 0 && xml.IndexOf(script, StringComparison.OrdinalIgnoreCase) >= 0) { var d = Process.Start(new ProcessStartInfo("schtasks.exe", "/Delete /TN YUMRAM /F") { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden }); d.WaitForExit(30000); }
+            else if (q.ExitCode == 0)
+            {
+                // 5.28.4 (GitHub #16): the no-prompt task runs an admin-only copy in Program Files\BMJ Software\YUMRAM
+                // NoPrompt\<SID>, which names this folder in install-root.txt. Task and copy go together (one prompt).
+                string prot = ProtectedCopyOf(xml);
+                if (prot != null && string.Equals(File.ReadAllText(Path.Combine(prot, "install-root.txt")).Trim().TrimEnd('\\'), rootFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    string sys = Environment.SystemDirectory;
+                    string cmd = "/d /c \"\"" + Path.Combine(sys, "schtasks.exe") + "\" /End /TN YUMRAM >nul 2>&1 & \"" + Path.Combine(sys, "schtasks.exe") + "\" /Delete /TN YUMRAM /F & rd /s /q \"" + prot + "\"\"";
+                    var d = Process.Start(new ProcessStartInfo(Path.Combine(sys, "cmd.exe"), cmd) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
+                    d.WaitForExit(30000);
+                }
+            }
         }
         catch { }
         try

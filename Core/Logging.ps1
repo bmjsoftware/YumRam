@@ -1,6 +1,13 @@
 ﻿# Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 $script:YumLogWrites = 0   # 5.15: line counter for log rotation (must exist: the app runs in strict mode)
+function Get-YumInstallRoot {
+    # 5.28.4 (GitHub #16): the user's own YUMRAM folder (YUMRAM.exe, shortcuts, updates). The same as the program
+    # folder, except when the no-prompt start runs the admin-only copy of the program files.
+    $r=''; try{ $r=[string]$script:Yum['InstallRoot'] }catch{}
+    if(-not $r){ try{ $r=[string]$script:Yum.Root }catch{} }
+    return $r
+}
 function Get-YumLogPath {
     try {
         if ($null -eq $script:Yum) { return $null }

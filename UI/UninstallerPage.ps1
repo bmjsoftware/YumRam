@@ -226,6 +226,15 @@ function Start-YumUninstallRun {
     param([hashtable]$State,$Program)
     $ui=$State.Ui; $p=$Program
     $r=Start-YumProgramUninstall -Program $p
+    # 5.28.4 (GitHub #16): YUMRAM runs as administrator and this uninstaller is not signed by its listed publisher -
+    # say exactly what would run and let the user decide (Windows' own Apps settings stay an alternative).
+    if(-not $r.Started -and $r.PSObject.Properties['NeedsConfirm'] -and $r.NeedsConfirm){
+        $t=$r.Trust
+        $q=("{0}`n`nFile: {1}`nListed publisher: {2}`n`nYUMRAM is running as administrator, so the uninstaller would run as administrator too. Only choose Yes if you trust this program. (No: nothing runs - you can still uninstall it from Windows Settings > Apps.)`n`nStart it?" -f [string]$r.Reason,[string]$t.File,$(if([string]$t.Publisher){[string]$t.Publisher}else{'(none)'}))
+        $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,$q,'YUMRAM - check this uninstaller','YesNo','Warning')
+        if([string]$ans -ne 'Yes'){ $ui.Details.Text=('Not started. {0}' -f [string]$r.Reason); return }
+        $r=Start-YumProgramUninstall -Program $p -AllowUntrusted
+    }
     if([string]$State['RestoreNote']){ $r.Reason=('{0} {1}' -f $State.RestoreNote,$r.Reason) }
     if(-not $r.Started){
         $ui.Details.Text=[string]$r.Reason

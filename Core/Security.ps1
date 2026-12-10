@@ -408,6 +408,7 @@ function ConvertFrom-YumWingetUpgradeTable {
 function Get-YumOutdatedApps {
     # Programs with a newer version (winget, built into Windows 10/11). ~5-15 s; runs in the background.
     $w=Get-Command winget.exe -ErrorAction SilentlyContinue
+    if(-not $w){ $w=Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1 | ForEach-Object { [pscustomobject]@{Source=$_.FullName} } }   # 5.28.4 (#16): the no-prompt start keeps PATH to Windows' own folders
     if(-not $w){ return [pscustomobject]@{Available=$false;Apps=@();Note='winget (App Installer) is not installed.'} }
     try{
         $prev=[Console]::OutputEncoding; [Console]::OutputEncoding=[Text.Encoding]::UTF8

@@ -3,7 +3,10 @@
 function New-YumRamRuntime {
     [ordered]@{
         Root = $script:Root
-        ConfigDirectory = $script:Root
+        # 5.28.4 (#16): settings/data and the user's own YUMRAM folder (YUMRAM.exe, updates). Not Root only in the
+        # admin-only copy that the no-prompt start runs.
+        ConfigDirectory = $(if((Get-Variable -Name DataRoot -Scope Script -ValueOnly -ErrorAction SilentlyContinue)){$script:DataRoot}else{$script:Root})
+        InstallRoot = $(if((Get-Variable -Name DataRoot -Scope Script -ValueOnly -ErrorAction SilentlyContinue)){$script:DataRoot}else{$script:Root})
         ConfigFile = $null
         StateFile = $null
         IntelligenceDbFile = $null

@@ -427,10 +427,48 @@ function Test-YumProgramStillInstalled {
     }catch{ return $true }
 }
 
+function Test-YumPublisherMatch {
+    # 5.28.4 (GitHub #16): does the signer name agree with the publisher Windows lists (a shared real word)?
+    # $true when either has no usable words (nothing to compare).
+    param([string]$Publisher,[string]$Signer)
+    $norm={ param($t) @((([string]$t).ToLowerInvariant() -replace '[^a-z0-9]',' ') -split '\s+' | Where-Object { $_.Length -ge 3 -and $_ -notin @('inc','corp','corporation','ltd','llc','gmbh','limited','the','and','software','technologies','technology','company','sas','srl','pty','plc','group','games','studio','studios','labs','systems') }) }
+    $a=@(& $norm $Publisher); $b=@(& $norm $Signer)
+    if(-not $a.Count -or -not $b.Count){ return $true }
+    foreach($w in $a){ if($b -contains $w){ return $true } }
+    return $false
+}
+
+function Get-YumUninstallerTrust {
+    # 5.28.4 (GitHub #16): who really signed the uninstaller file - the registry's Publisher is only text anyone can
+    # write. Checked right before it starts. Status: Valid / Unsigned / Invalid / Missing; Trusted: a valid signature
+    # that agrees with the listed publisher (or Windows' own msiexec/rundll32, which run the registered package).
+    param($Program,[string]$File)
+    $o=[pscustomobject]@{File=$File;Status='Missing';Signer='';Publisher=[string]$Program.Publisher;Trusted=$false;Text='its file is missing'}
+    if(-not $File -or -not [IO.File]::Exists($File)){ return $o }
+    try{
+        $s=Get-AuthenticodeSignature -LiteralPath $File -ErrorAction Stop
+        if($s.Status -eq 'Valid' -and $s.SignerCertificate){ $o.Status='Valid'; $o.Signer=$s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) }
+        elseif($s.Status -eq 'NotSigned'){ $o.Status='Unsigned' }
+        else{ $o.Status='Invalid' }
+    }catch{ $o.Status='Invalid' }
+    $inWindows=$false; try{ $inWindows=([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($File)).TrimEnd('\') -ieq [Environment]::SystemDirectory.TrimEnd('\')) }catch{}
+    $match=($o.Status -eq 'Valid') -and ($inWindows -or (Test-YumPublisherMatch -Publisher $o.Publisher -Signer $o.Signer))
+    $o.Trusted=$match
+    $o.Text=switch($o.Status){
+        'Valid'{ if($match){ 'signed by {0}' -f $o.Signer }else{ 'signed by {0}, but Windows lists its publisher as "{1}"' -f $o.Signer,$o.Publisher } }
+        'Unsigned'{ 'not signed, so nobody vouches for who made it' }
+        default{ 'signed, but the signature does not check out (the file was changed or damaged)' }
+    }
+    return $o
+}
+
 function Start-YumProgramUninstall {
     # Starts the program's own uninstaller (Windows asks for permission when it needs administrator).
     # Returns @{Process; Started; Reason}. Store apps are removed in the background.
-    param($Program)
+    # 5.28.4 (GitHub #16): when YUMRAM runs as administrator, an uninstaller would inherit that. A program registered for
+    # this account only gets its uninstaller started with the account's normal rights; any other uninstaller must have
+    # a valid signature that matches its listed publisher, or the result asks first (NeedsConfirm; -AllowUntrusted).
+    param($Program,[switch]$AllowUntrusted)
     if([string]$Program.Kind -eq 'Store'){
         $ps=[powershell]::Create()
         [void]$ps.AddScript({ param($Full) Remove-AppxPackage -Package $Full -ErrorAction Stop }).AddArgument([string]$Program.PackageFullName)
@@ -441,7 +479,23 @@ function Start-YumProgramUninstall {
     if($null -eq $cmd -or [string]::IsNullOrWhiteSpace([string]$cmd.File)){ return [pscustomobject]@{Started=$false;Process=$null;Job=$null;Reason='This program has no uninstaller registered with Windows.'} }
     try{
         $file=[Environment]::ExpandEnvironmentVariables([string]$cmd.File)
+        if($file -match '^(?i)(msiexec|rundll32)(\.exe)?$'){ $file=Join-Path ([Environment]::SystemDirectory) ($file.ToLowerInvariant().Replace('.exe','')+'.exe') }
         if(-not [IO.File]::Exists($file) -and $file -notmatch '(?i)msiexec'){ return [pscustomobject]@{Started=$false;Process=$null;Job=$null;Reason=('Its uninstaller is missing ({0}). The program may already be gone - YUMRAM can still look for leftovers.' -f $file)} }
+        if(Test-YumIsElevated){
+            if(([string]$Program.RegistryPath -like 'HKCU\*') -and (Get-Command Start-YumAsDesktopUser -ErrorAction SilentlyContinue)){
+                $dpid=0; try{ $dpid=Start-YumAsDesktopUser -File $file -Arguments ([string]$cmd.Arguments) -WorkingDirectory ([IO.Path]::GetDirectoryName($file)) }catch{ $dpid=0 }
+                if($dpid){
+                    $dp=$null; try{ $dp=Get-Process -Id $dpid -ErrorAction Stop }catch{}
+                    Write-YumLog ('Uninstall: started the uninstaller of {0} with your normal rights - it is registered for this account only ({1} {2}).' -f $Program.Name,$file,$cmd.Arguments)
+                    return [pscustomobject]@{Started=$true;Process=$dp;Job=$null;Reason=('{0}''s uninstaller is open - follow its steps.' -f $Program.Name)}
+                }
+            }
+            $trust=Get-YumUninstallerTrust -Program $Program -File $file
+            if(-not $trust.Trusted -and -not $AllowUntrusted){
+                return [pscustomobject]@{Started=$false;Process=$null;Job=$null;NeedsConfirm=$true;Trust=$trust;Reason=('{0}''s uninstaller is {1}.' -f $Program.Name,$trust.Text)}
+            }
+            if(-not $trust.Trusted){ Write-YumLog ('Uninstall: you chose to start the uninstaller of {0} although it is {1} ({2}).' -f $Program.Name,$trust.Text,$file) }
+        }
         $p=if([string]::IsNullOrWhiteSpace([string]$cmd.Arguments)){ Start-Process -FilePath $file -PassThru -ErrorAction Stop }else{ Start-Process -FilePath $file -ArgumentList ([string]$cmd.Arguments) -PassThru -ErrorAction Stop }
         Write-YumLog ('Uninstall: started the uninstaller of {0} ({1} {2}).' -f $Program.Name,$file,$cmd.Arguments)
         return [pscustomobject]@{Started=$true;Process=$p;Job=$null;Reason=('{0}''s uninstaller is open - follow its steps.' -f $Program.Name)}
