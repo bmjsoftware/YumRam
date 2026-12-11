@@ -195,8 +195,15 @@ function Set-YumContextMenuEntry {
 
 function Restart-YumFileExplorer {
     # Explorer reads shell extensions when it starts; Windows starts it again by itself (YUMRAM checks after 4 s).
+    # 5.28.5: -NoWait only stops it - the page checks after 4 s without freezing its window (Start-YumFileExplorerIfGone).
+    param([switch]$NoWait)
     try{ Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq (Get-Process -Id $PID).SessionId } | Stop-Process -Force -ErrorAction SilentlyContinue }catch{}
+    if($NoWait){ return }
     $end=(Get-Date).AddSeconds(4)
     while((Get-Date) -lt $end){ Start-Sleep -Milliseconds 250; if(Get-Process -Name explorer -ErrorAction SilentlyContinue){ return } }
     Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe')
+}
+
+function Start-YumFileExplorerIfGone {
+    if(-not (Get-Process -Name explorer -ErrorAction SilentlyContinue)){ Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe') }
 }

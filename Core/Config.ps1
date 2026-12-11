@@ -472,7 +472,20 @@ function Initialize-YumConfig {
 function Update-YumConfigValue {
     param([Parameter(Mandatory)][string]$Name,$Value)
     $script:Yum.Config[$Name] = $Value
+    # 5.28.5: inside Use-YumConfigBatch the file is written once at the end (Settings Apply wrote it ~40 times).
+    if ($script:Yum['ConfigSaveHeld']) { $script:Yum['ConfigSaveDirty'] = $true; return }
     [void](Save-YumConfig)
+}
+
+function Use-YumConfigBatch {
+    # Runs Work with config saves held, then saves once (also when Work throws - what was set before stays set).
+    param([Parameter(Mandatory)][scriptblock]$Work)
+    $outer = [bool]$script:Yum['ConfigSaveHeld']
+    $script:Yum['ConfigSaveHeld'] = $true
+    try { . $Work }
+    finally {
+        if (-not $outer) { $script:Yum['ConfigSaveHeld'] = $false; if ($script:Yum['ConfigSaveDirty']) { $script:Yum['ConfigSaveDirty'] = $false; [void](Save-YumConfig) } }
+    }
 }
 
 function Add-YumConfiguredName {

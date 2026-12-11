@@ -545,12 +545,14 @@ function Update-YumAutoUpdate {
         if(((Get-Date)-[datetime]$script:Yum['LastAutoUpdateTick']).TotalSeconds -lt 5){return}
         $script:Yum['LastAutoUpdateTick']=Get-Date
         if(((Get-Date)-[datetime]$script:Yum['LastUpdateCheckAsk']).TotalMinutes -ge 5){ $script:Yum['LastUpdateCheckAsk']=Get-Date; try{ Start-YumUpdateCheck }catch{} }
-        if(-not (Test-YumAutoUpdateEnabled)){return}
-        $info=$script:Yum['UpdateInfo']; if($null -eq $info -or [string]$info.Status -ne 'Available'){return}
+        # 5.28.5: $manual = the user pressed Install and restart (downloads in the background too, then installs at once).
+        $manual=[bool]$script:Yum['UpdateInstallNow']
+        if(-not $manual -and -not (Test-YumAutoUpdateEnabled)){return}
+        $info=$script:Yum['UpdateInfo']; if($null -eq $info -or [string]$info.Status -ne 'Available'){ $script:Yum['UpdateInstallNow']=$false; return }
         # 5.28.5: when it cannot install here (OneDrive / linked folder, or it failed twice), say so once and stop -
         # it used to download, try, fail and restart YUMRAM every ~15 minutes.
         $block=Get-YumUpdateInstallBlock -Version ([string]$info.Latest)
-        if($block){
+        if($block -and -not $manual){
             if([string]$script:Yum['UpdateBlockShown'] -ne [string]$info.Latest){
                 $script:Yum['UpdateBlockShown']=[string]$info.Latest
                 Write-YumLog ('Automatic update to {0} not tried: {1}.' -f $info.Latest,$block)
@@ -561,7 +563,8 @@ function Update-YumAutoUpdate {
         $done=Receive-YumUpdateDownload
         if($null -ne $done){
             if([bool]$done.Success){ $script:Yum['UpdateStaged']=[string]$done.Staging; try{ $script:Yum['UpdateStagedFiles']=@([string]$done.FileList,[string]$done.FileListSha256,[string]$done.ExeSha256) }catch{ $script:Yum['UpdateStagedFiles']=$null }; $script:Yum['UpdateStagedVersion']=[string]$info.Latest; Write-YumLog ('Automatic update: {0} downloaded and verified; installing now unless a game is running.' -f $info.Latest) }
-            else { $script:Yum['UpdateFailures']=[int]$script:Yum['UpdateFailures']+1; Write-YumLog ('Automatic update download failed: {0}' -f [string]$done.Message); try{ $script:Yum.Ui.UpdateText.Text=('Automatic update could not be downloaded: {0}. It is tried again later; Install and restart works too.' -f $done.Message) }catch{} }
+            else { $script:Yum['UpdateFailures']=[int]$script:Yum['UpdateFailures']+1; Write-YumLog ('Automatic update download failed: {0}' -f [string]$done.Message); try{ $script:Yum.Ui.UpdateText.Text=('Automatic update could not be downloaded: {0}. It is tried again later; Install and restart works too.' -f $done.Message) }catch{}
+                if($manual){ $script:Yum['UpdateInstallNow']=$false; try{ $script:Yum.Ui.UpdateInstall.IsEnabled=$true; $script:Yum.Ui.UpdateText.Text=('Not installed: {0}' -f $done.Message); Set-YumFooter (' Update not installed: '+[string]$done.Message) }catch{} } }
         }
         $staged=[string]$script:Yum['UpdateStaged']
         if(-not $staged -or [string]$script:Yum['UpdateStagedVersion'] -ne [string]$info.Latest -or -not (Test-Path -LiteralPath $staged)){
@@ -569,10 +572,10 @@ function Update-YumAutoUpdate {
             return
         }
         $why=Get-YumUpdateBlocker
-        if($why){ $script:Yum['UpdateHeadsUpAt']=[datetime]::MinValue; try{ $script:Yum.Ui.UpdateText.Text=('YUMRAM {0} is downloaded and checked. It installs automatically as soon as {1} has finished - or press Install and restart.' -f $info.Latest,$why) }catch{}; return }
+        if($why -and -not $manual){ $script:Yum['UpdateHeadsUpAt']=[datetime]::MinValue; try{ $script:Yum.Ui.UpdateText.Text=('YUMRAM {0} is downloaded and checked. It installs automatically as soon as {1} has finished - or press Install and restart.' -f $info.Latest,$why) }catch{}; return }
         # 5.15.6: no waiting for "a quiet moment" any more - only gaming (and YUMRAM's own work) delays it. If the window
         # is open, a 10-second heads-up first so nobody is surprised mid-click.
-        if($script:Yum.Window.IsVisible){
+        if($script:Yum.Window.IsVisible -and -not $manual){
             $hu=[datetime]$script:Yum['UpdateHeadsUpAt']
             if($hu -eq [datetime]::MinValue){ $script:Yum['UpdateHeadsUpAt']=Get-Date; try{ Show-YumToast -Text ('Updating YUMRAM to {0} in a few seconds - back right after with your settings.' -f $info.Latest) -Seconds 8 }catch{}; return }
             if(((Get-Date)-$hu).TotalSeconds -lt 10){ return }
@@ -593,12 +596,15 @@ function Invoke-YumInstallUpdate {
     # 5.28.5: where YUMRAM cannot replace its own files (OneDrive / linked folder), the button opens the release page.
     $block=Get-YumUpdateInstallBlock -Version ([string]$info.Latest)
     if($block -match 'OneDrive'){ try{ if([string]$info.PageUrl -match '^https://github\.com/'){ Start-Process ([string]$info.PageUrl) }; $script:Yum.Ui.UpdateText.Text=('YUMRAM {0} cannot update itself here ({1}). Download it from the release page that just opened.' -f $info.Latest,$block) }catch{}; return }
-    $script:Yum.Ui.UpdateInstall.IsEnabled=$false;$script:Yum.Ui.UpdateText.Text='Downloading and verifying…'
-    Set-YumFooter 'Downloading the update…'
-    $script:Yum.Window.Dispatcher.Invoke([action]{},[System.Windows.Threading.DispatcherPriority]::Background)
-    $r=Install-YumUpdate -Info $info
-    if($r.Success){Set-YumFooter ([string]$r.Message);$script:Yum.Ui.UpdateText.Text=[string]$r.Message;Exit-YumApp}
-    else{$script:Yum.Ui.UpdateInstall.IsEnabled=$true;$script:Yum.Ui.UpdateText.Text=('Not installed: {0}' -f $r.Message);Set-YumFooter (' Update not installed: '+[string]$r.Message)}
+    # 5.28.5: the download and check ran on the window's thread and froze YUMRAM for up to a minute ("Not responding").
+    # Now it downloads in the background; the window timer (Update-YumAutoUpdate) installs it the moment it is checked.
+    $script:Yum.Ui.UpdateInstall.IsEnabled=$false
+    $script:Yum.Ui.UpdateText.Text=('Downloading and checking YUMRAM {0}. YUMRAM restarts by itself when it is ready - keep using it meanwhile.' -f $info.Latest)
+    Set-YumFooter 'Downloading the update...'
+    $script:Yum['UpdateInstallNow']=$true; $script:Yum['LastAutoUpdateTick']=[datetime]::MinValue
+    $st=[string]$script:Yum['UpdateStaged']
+    if($null -eq $script:Yum['UpdateDownloadPs'] -and -not ($st -and [string]$script:Yum['UpdateStagedVersion'] -eq [string]$info.Latest -and (Test-Path -LiteralPath $st))){ Start-YumUpdateDownload -Info $info }
+    Update-YumAutoUpdate
 }
 function Update-YumNoticesUi {
     # 5.12: leak alerts (queued by the CPU care worker) and a low-RAM warning, shown as tray notices.

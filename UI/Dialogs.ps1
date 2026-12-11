@@ -996,8 +996,8 @@ function Show-YumSettings {
         $ui.CommunityShareNow.Add_Click({param($s,$e) try{ [void](Show-YumCommunityShareDialog); try{ $s.Tag.IsChecked=[bool](Get-YumCommunityConfig).Share }catch{} }catch{ Write-YumLogException -Context 'Share results failed' -Exception $_.Exception } })
         $ui.CpuBench.Add_Click({param($s,$e) try{ $r=Start-YumCpuBenchmark; if($null -ne $r){ try{Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason)}catch{} } }catch{ Write-YumLogException -Context 'CPU benchmark start failed' -Exception $_.Exception } })
         $ui.Apply.Add_Click({param($sender,$e)
-            try{
-                $u=$sender.Tag.Ui
+            try{ $u=$sender.Tag.Ui
+              Use-YumConfigBatch {   # 5.28.5: config written once, not ~40 times
                 $fields=@{
                     MinimumAvailableGB=@($u.MinimumAvailable.Text,0.1,1000);TargetHysteresisGB=@($u.Hysteresis.Text,0.0,2.0);MinimumCleanIntervalSeconds=@($u.CleanInterval.Text,0.0,3600);ProcessCooldownSeconds=@($u.ProcessCooldown.Text,0.0,86400);TelemetryIntervalSeconds=@($u.TelemetryInterval.Text,0.25,10);GPUIntervalSeconds=@($u.GpuInterval.Text,5,60);GameDetectionIntervalSeconds=@($u.GameInterval.Text,0.5,30);SafePressurePercent=@($u.SafePressure.Text,50,99);BalancedPressurePercent=@($u.BalancedPressure.Text,50,99);AggressivePressurePercent=@($u.AggressivePressure.Text,50,99);SafeProcessesPerPass=@($u.SafePass.Text,1,10);BalancedProcessesPerPass=@($u.BalancedPass.Text,1,16);AggressiveProcessesPerPass=@($u.AggressivePass.Text,1,24);ScannerMaxItems=@($u.ScannerMaxItems.Text,10,500)
                 }
@@ -1013,7 +1013,9 @@ function Show-YumSettings {
                 if($null -ne $u.GamePowerMode){ Update-YumConfigValue -Name GamePowerMode -Value ([bool]$u.GamePowerMode.IsChecked); Update-YumConfigValue -Name GamePowerPlan -Value $(if($null -ne $u.GamePowerPlan.SelectedItem){[string]$u.GamePowerPlan.SelectedItem.Tag}else{''}); Update-YumConfigValue -Name GamePowerPlanBattery -Value $(if($null -ne $u.GamePowerPlanBattery.SelectedItem){[string]$u.GamePowerPlanBattery.SelectedItem.Tag}else{''}) }
                 if($null -ne $u.UpdateCheckEnabled){Update-YumConfigValue -Name UpdateCheckEnabled -Value ([bool]$u.UpdateCheckEnabled.IsChecked)}
                 if($null -ne $u.UpdateAutoInstall){Update-YumConfigValue -Name UpdateAutoInstall -Value ([bool]$u.UpdateAutoInstall.IsChecked)}
-                if($null -ne $u.ElevationMode -and $null -ne $u.ElevationMode.SelectedItem){
+                # 5.28.5: the administrator task is set up again only when this choice changed (or the task is missing) -
+                # every Apply used to re-register it, a few seconds of frozen window each time.
+                if($null -ne $u.ElevationMode -and $null -ne $u.ElevationMode.SelectedItem -and ([string]$u.ElevationMode.SelectedItem.Tag -ne [string]$script:Yum.Config['ElevationMode'] -or [bool]$u.StartWithWindows.IsChecked -ne [bool]$script:Yum.Config['StartWithWindows'] -or ([string]$u.ElevationMode.SelectedItem.Tag -eq 'NoPrompt' -and $null -eq (Get-YumElevatedTask)))){
                     $r=Set-YumElevationChoice -Mode ([string]$u.ElevationMode.SelectedItem.Tag) -StartWithWindows ([bool]$u.StartWithWindows.IsChecked)
                     $u.ElevationHint.Text=[string]$r.Message
                     # 5.15.2: an administrator choice that needs admin rights no longer blocks every other setting
@@ -1052,6 +1054,7 @@ function Show-YumSettings {
                 if($timingNow -ne [string]$sender.Tag.TimingAtOpen -and $null -ne $script:Yum.TelemetryTimer){try{Stop-YumMonitoring;Start-YumMonitoring;$restarted=$true}catch{Write-YumLogException -Context 'Monitoring restart after settings failed' -Exception $_.Exception}}
                 $sender.Tag.TimingAtOpen=$timingNow
                 $sender.Tag.Snapshot=Get-YumSettingsSnapshot -Ui $u;Update-YumSettingsUnsaved -State $sender.Tag;try{$u.Validation.Foreground=$u.Validation.TryFindResource('Success')}catch{};$u.Validation.Text=if($restarted){'Settings saved and applied. Monitoring restarted with the new sampling intervals.'}else{'Settings saved and applied.'};Apply-YumUiConfig;try{Show-YumToast -Text ([string]$u.Validation.Text)}catch{}
+              }
             }catch{try{$u.Validation.Foreground=$u.Validation.TryFindResource('Danger')}catch{};$u.Validation.Text=$_.Exception.Message;Write-YumLogException -Context 'Settings apply failed' -Exception $_.Exception}
         })
         if(-not (Enter-YumPage -Key 'Settings' -Window $window)){$window.Owner=$script:Yum.Window;[void]$window.ShowDialog()}

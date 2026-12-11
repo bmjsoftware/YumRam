@@ -90,7 +90,15 @@ function Show-YumContextMenuCleaner {
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumMenuDetails -State $s.Tag }catch{} })
         $ui.Toggle.Add_Click({param($s,$e) try{ Invoke-YumMenuToggle -State $s.Tag }catch{ Write-YumLogException -Context 'Right-click menu change failed' -Exception $_.Exception } })
         $ui.OpenLocation.Add_Click({param($s,$e) $r=$s.Tag.Ui.Items.SelectedItem; if($r -and [IO.File]::Exists([string]$r.File)){ Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList ('/select,"{0}"' -f $r.File) } })
-        $ui.RestartExplorer.Add_Click({param($s,$e) try{ Restart-YumFileExplorer; $s.Tag.Ui.Details.Text='File Explorer restarted - the right-click menu is up to date.'; $s.Visibility='Collapsed' }catch{ $s.Tag.Ui.Details.Text=('Could not restart File Explorer: {0}' -f $_.Exception.Message) } })
+        # 5.28.5: ask first (it closes every folder window and stops copies in progress), and no frozen window while it restarts.
+        $ui.RestartExplorer.Add_Click({param($s,$e) try{
+            $ans=[System.Windows.MessageBox]::Show([System.Windows.Window]::GetWindow($s),"Restart File Explorer now?`n`nOpen folder windows close, and a file copy or move that is still running stops. The taskbar disappears for a few seconds and comes back by itself.`n`nWait until copies have finished, then press OK.",'YUMRAM - Right-click menu',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+            if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+            Restart-YumFileExplorer -NoWait; $s.IsEnabled=$false; $s.Tag.Ui.Details.Text='Restarting File Explorer…'
+            $tm=New-Object System.Windows.Threading.DispatcherTimer; $tm.Interval=[TimeSpan]::FromSeconds(4); $tm.Tag=$s
+            $tm.Add_Tick({param($x,$y) $x.Stop(); $b=$x.Tag; try{ Start-YumFileExplorerIfGone; $b.Tag.Ui.Details.Text='File Explorer restarted - the right-click menu is up to date.'; $b.Visibility='Collapsed' }catch{ $b.Tag.Ui.Details.Text=('Could not restart File Explorer: {0}' -f $_.Exception.Message) }; $b.IsEnabled=$true })
+            $tm.Start()
+        }catch{ $s.Tag.Ui.Details.Text=('Could not restart File Explorer: {0}' -f $_.Exception.Message) } })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         $window.Tag=$state
         $window.Add_Closed({param($s,$e) $st=$s.Tag; try{ if($st.Timer){ $st.Timer.Stop() }; if($st.Job){ $st.Job.Ps.Stop(); $st.Job.Ps.Dispose() } }catch{} })

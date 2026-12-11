@@ -34,6 +34,8 @@ Committed locally, waiting for the weekly push:
       alone and said so; free-space wipe refuses USB sticks and memory cards; a failed DNS change keeps your original
       DNS for Undo; no update loop from OneDrive folders (and a version that failed twice is not retried); the launcher
       and Setup never roll back, update, uninstall or install over a git folder or worktree
+- [x] No more frozen window on VPN connect/disconnect, Install and restart, Settings Apply or Restart File Explorer
+      (which now asks first, as it closes folder windows and stops copies)
 
 ## To do
 
@@ -90,7 +92,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
       (Core\Shredder.ps1:173-175). Allow HDD only.
 - [x] (fixed for 5.28.5) **DNS undo record deleted** when a later DNS change fails or is cancelled (UI\SecurityPage.ps1:611, Core\Dns.ps1:82-88).
 - [ ] **Ransom guard resumes a paused suspect after 120 s** even when nobody answered (Core\RansomGuard.cs:55, 398-435).
-- [ ] **Window freezes**: VPN connect/disconnect (15-30 s, SecurityPage.ps1:543-569), "Install and restart"
+- [x] (fixed for 5.28.5) **Window freezes**: VPN connect/disconnect (15-30 s, SecurityPage.ps1:543-569), "Install and restart"
       (MainWindow.ps1:574-583), every Settings Apply re-registers the elevation task and saves config ~40 times
       (Dialogs.ps1:1011-1032), Restart Explorer (ContextMenu.ps1:196-201).
 - [ ] **winget update can hang forever** (Start-Process -Wait waits for the app the installer relaunches; no timeout,
@@ -129,7 +131,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
       Security.xaml:82), Add a game / New profile / Save (GameLaunches.xaml:23, 70, GameCpuProfiles.xaml:25).
 - [ ] **Disk cleanup promises are wrong for some categories**: "Nothing to undo / your files are never here" also on
       Windows.old, FOUND.000, C:\AMD, C:\NVIDIA (DiskCleanupPage.ps1:182, 219).
-- [ ] **Restart File Explorer without asking** (closes all folder windows, aborts copies) (ContextMenuDialog.ps1:93-94).
+- [x] (fixed for 5.28.5) **Restart File Explorer without asking** (closes all folder windows, aborts copies) (ContextMenuDialog.ps1:93-94).
 - [ ] **Intelligence uses two names for the same thing** (cards "Not checked yet" vs list "Review Queue") (Intelligence.xaml:81, 196).
 - [ ] **Warnings lost when the tray icon is off** (Tray.ps1:216); "Share" needs a GitHub account (Community.ps1:87-94).
 

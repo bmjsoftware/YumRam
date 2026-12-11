@@ -559,28 +559,32 @@ function Invoke-YumSecurityAction {
                 $t=$r.Data; $c=($a -eq 'wgconnect')
                 # 5.27.6: connecting (or disconnecting) changes this PC's IP - an online game that is running drops.
                 if((Test-YumVpnGameRunning) -and [System.Windows.MessageBox]::Show($script:Yum.Window,('A game is running. {0} the VPN changes this PC''s internet address, and online games (Phasmophobia, Steam lobbies, matches) usually disconnect you.{1}{1}Do it anyway?' -f $(if($c){'Connecting'}else{'Disconnecting'}),"`n"),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Warning) -ne [System.Windows.MessageBoxResult]::Yes){ return }
+                # 5.28.5: starting / stopping the tunnel service waits up to 15 s per step - it ran on the window's thread
+                # and froze YUMRAM ("Not responding"). Now it all runs in the background. Switching location (disconnect,
+                # then connect) queues the second step until the first has finished.
+                if($State['WgConnectingNow']){ $State['WgQueued']=[pscustomobject]@{Row=$r;Action=$a}; return }
                 $ui.Details.Text=$(if($c){'Connecting {0}…' -f $t.Label}else{'Disconnecting {0}…' -f $t.Label})
-                $ok=Set-YumWireGuardTunnelState -Name ([string]$t.Name) -Connect $c
-                if(-not $ok){ $msg='Windows did not allow it. Remove the tunnel and add it again so YUMRAM can set it up.' }
-                elseif($c){
-                    $msg=('Connecting {0} - waiting for the server to answer…' -f $t.Label)
-                    # The tunnel counts as connected only when traffic flows (a silent server + kill switch = no internet).
-                    $State.WgConnecting=$t; $State['WgConnectingNow']=$true; try{ Update-YumVpnSimple -State $State }catch{}
-                    Start-YumSecurityJob -State $State -Argument ([string]$t.Name) -Work { param($a)
-                        # 5.27.8 (user testing a Proton config: "says i have no internet"): a server that never answers +
-                        # the kill switch = no internet at all. YUMRAM switches that tunnel off by itself so the internet
-                        # comes back, and says so.
-                        $ok=Wait-YumWireGuardTraffic -Seconds 20 -Name $a
-                        $off=$false; if(-not $ok){ $off=Set-YumWireGuardTunnelState -Name $a -Connect $false }
-                        [pscustomobject]@{Ok=[bool]$ok;Off=[bool]$off} } -Done { param($st,$res) $tt=$st.WgConnecting; $st['WgConnectingNow']=$false
-                        $rr=$res | Select-Object -Last 1; $okNow=($rr -and [bool]$rr.Ok)
-                        $m=if($okNow){ 'VPN connected: {0}. Press Check my connection to see what websites see now.' -f $tt.Label }
-                           elseif($rr -and $rr.Off){ 'The VPN server {0} did not answer, so YUMRAM switched it off to give your internet back. Use Fastest (the free VPN) instead.' -f $tt.Label }
-                           else{ 'The VPN server {0} is not answering, so (with the kill switch) there is no internet. Disconnect, or add a config for another server.' -f $tt.Label }
-                        $st.Ui.Details.Text=$m; try{ Show-YumToast -Text $m -Kind $(if($m -match 'not answering|did not answer'){'Warn'}else{'Ok'}) -Seconds 8 }catch{}; try{ Write-YumLog ('VPN: {0}' -f $m) }catch{}; Update-YumWireGuardRows -State $st }
-                } else { $msg='VPN disconnected' }
-                $ui.Details.Text=$msg; if(-not $c -or -not $ok){ try{ Show-YumToast -Text $msg }catch{} }
-                Update-YumWireGuardRows -State $State
+                $State.WgConnecting=$t; $State['WgConnectingNow']=$true; try{ Update-YumVpnSimple -State $State }catch{}
+                Start-YumSecurityJob -State $State -Argument ([pscustomobject]@{Name=[string]$t.Name;Connect=$c}) -Work { param($a)
+                    if(-not (Set-YumWireGuardTunnelState -Name $a.Name -Connect $a.Connect)){ return [pscustomobject]@{Changed=$false;Connect=$a.Connect;Ok=$false;Off=$false} }
+                    if(-not $a.Connect){ return [pscustomobject]@{Changed=$true;Connect=$false;Ok=$true;Off=$false} }
+                    # 5.27.8 (user testing a Proton config: "says i have no internet"): a server that never answers +
+                    # the kill switch = no internet at all. YUMRAM switches that tunnel off by itself so the internet
+                    # comes back, and says so. The tunnel counts as connected only when traffic flows.
+                    $ok=Wait-YumWireGuardTraffic -Seconds 20 -Name $a.Name
+                    $off=$false; if(-not $ok){ $off=Set-YumWireGuardTunnelState -Name $a.Name -Connect $false }
+                    [pscustomobject]@{Changed=$true;Connect=$true;Ok=[bool]$ok;Off=[bool]$off} } -Done { param($st,$res) $tt=$st.WgConnecting; $st['WgConnectingNow']=$false
+                    $rr=$res | Select-Object -Last 1
+                    $m=if($null -eq $rr -or -not [bool]$rr.Changed){ 'Windows did not allow it. Remove the tunnel and add it again so YUMRAM can set it up.' }
+                       elseif(-not [bool]$rr.Connect){ 'VPN disconnected' }
+                       elseif([bool]$rr.Ok){ 'VPN connected: {0}. Press Check my connection to see what websites see now.' -f $tt.Label }
+                       elseif([bool]$rr.Off){ 'The VPN server {0} did not answer, so YUMRAM switched it off to give your internet back. Use Fastest (the free VPN) instead.' -f $tt.Label }
+                       else{ 'The VPN server {0} is not answering, so (with the kill switch) there is no internet. Disconnect, or add a config for another server.' -f $tt.Label }
+                    $st.Ui.Details.Text=$m; try{ Show-YumToast -Text $m -Kind $(if($m -match 'not answering|did not answer|did not allow'){'Warn'}else{'Ok'}) -Seconds 8 }catch{}; try{ Write-YumLog ('VPN: {0}' -f $m) }catch{}
+                    try{ Update-YumVpnSimple -State $st }catch{}
+                    $q=$st['WgQueued']; $st['WgQueued']=$null
+                    if($null -ne $q){ try{ foreach($x in @($st.Ui.Items.ItemsSource)){ if([string]$x.Name -eq [string]$q.Row.Name){ $st.Ui.Items.SelectedItem=$x } }; Invoke-YumSecurityAction -State $st -Action ([string]$q.Action) }catch{ try{ Write-YumLogException -Context 'Queued VPN step' -Exception $_.Exception }catch{} } }
+                    else{ Update-YumWireGuardRows -State $st } }
             }
             'wgremove' {
                 $t=$r.Data

@@ -84,7 +84,7 @@ try{
         if(Test-YumInternetReach -TimeoutMs 1500){ Assert-That ($wr -eq 'Gone') ('Online, Cloudflare says a made-up device is gone: {0}' -f $wr) }
     } finally { $script:Yum.ConfigDirectory=$realCfg; Remove-Item -LiteralPath $wtmp -Recurse -Force -ErrorAction SilentlyContinue }
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')) -match 'Invoke-YumWarpHealthWatch' -and $sp -match "'warprepair'" -and $sp -match "WarpHealth'\] -eq 'Gone'") 'The daily free-VPN check and its one-click repair are wired.'
-    Assert-That ($sp -match 'if\(-not \$ok\)\{ \$off=Set-YumWireGuardTunnelState -Name \$a -Connect \$false \}' -and $sp -match 'switched it off to give your internet back') 'A VPN server that never answers is switched off so the internet comes back.'
+    Assert-That ($sp -match 'if\(-not \$ok\)\{ \$off=Set-YumWireGuardTunnelState -Name \$a\.Name -Connect \$false \}' -and $sp -match 'switched it off to give your internet back') 'A VPN server that never answers is switched off so the internet comes back.'
     Assert-That ($sp -match "'speedtest'" -and $sp -match "State\['Speed'\]" -and [IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml')) -match 'x:Name="HeroSpeed"') 'Speed test wired into the VPN page.'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 # 5.27.9: the free VPN looks sites up with Cloudflare's malware-blocking resolvers.
