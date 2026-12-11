@@ -22,6 +22,7 @@
         <Border x:Name="AdminPill" Style="{StaticResource Pill}" Margin="0,0,12,0" VerticalAlignment="Center">
           <TextBlock x:Name="AdminText" Text="" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Warning}"/>
         </Border>
+        <Button x:Name="AllLeftovers" Content="Leftovers of removed programs" Style="{StaticResource GhostButton}" Margin="0,0,6,0" ToolTip="Folders, shortcuts and entries left by programs that are no longer installed - also ones removed without YUMRAM. The same list as Disk cleanup."/>
         <Button x:Name="History" Content="History" Style="{StaticResource GhostButton}" Margin="0,0,6,0" ToolTip="Everything uninstalled and cleaned up with YUMRAM (uninstall-history.txt)."/>
             <Button x:Name="Reload" Content="  Check again" Style="{StaticResource ScanButton}" ToolTip="Read the list of installed programs again."/>
       </StackPanel>
@@ -97,14 +98,6 @@
       <Border Grid.Column="1" Style="{StaticResource Card}">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel>
-            <!-- 5.28.4 (tester feedback): what an uninstall left behind is its own card, never under another program's description -->
-            <Border x:Name="LeftWaiting" Visibility="Collapsed" Background="{StaticResource Surface2}" CornerRadius="6" Padding="10,8" Margin="0,0,0,12" BorderBrush="{StaticResource Brand}" BorderThickness="3,0,0,0">
-              <DockPanel>
-                <Button x:Name="BackToLeftovers" DockPanel.Dock="Right" Content="Show them" Style="{StaticResource GhostButton}" VerticalAlignment="Center" Margin="8,0,0,0"/>
-                <TextBlock x:Name="LeftWaitingText" Text="" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center"/>
-              </DockPanel>
-            </Border>
-            <StackPanel x:Name="InfoPart">
             <TextBlock x:Name="PanelLabel" Text="What is it?" Style="{StaticResource StatLabel}"/>
             <TextBlock x:Name="ExplainTitle" Text="Click a program" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextWrapping="Wrap" Margin="0,4,0,0"/>
             <TextBlock x:Name="ExplainSub" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
@@ -122,33 +115,6 @@
               <Button x:Name="Uninstall" Content="Uninstall…" Style="{StaticResource PrimaryButton}" Margin="0,14,0,0" MinHeight="38"/>
               <Button x:Name="OpenLocation" Content="  Show in File Explorer" Margin="0,8,0,0" ToolTip="Open the folder this program is installed in."/>
             </StackPanel>
-            </StackPanel>
-            <!-- After an uninstall: what it left behind (its own card; the program description is hidden meanwhile) -->
-            <Border x:Name="LeftPanel" Visibility="Collapsed" Background="{StaticResource Surface2}" CornerRadius="6" Padding="14,12" BorderBrush="{StaticResource Brand}" BorderThickness="3,0,0,0">
-            <StackPanel>
-              <TextBlock Text="LEFT BEHIND AFTER THE UNINSTALL" Style="{StaticResource StatLabel}"/>
-              <TextBlock x:Name="LeftTitle" Text="" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-              <TextBlock x:Name="LeftText" Text="" Style="{StaticResource Answer}" Margin="0,8,0,0"/>
-              <ListView x:Name="Leftovers" BorderThickness="0" Style="{StaticResource CardList}" Margin="0,8,0,0" MaxHeight="300" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                <ListView.View><GridView>
-                  <GridViewColumn Header="" Width="34">
-                    <GridViewColumn.CellTemplate><DataTemplate><CheckBox x:Name="Pick" IsChecked="{Binding Ticked, Mode=OneWay}" Tag="{Binding Path}" VerticalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>
-                  </GridViewColumn>
-                  <GridViewColumn Header="What" Width="280">
-                    <GridViewColumn.CellTemplate><DataTemplate>
-                      <StackPanel Margin="0,2" ToolTip="{Binding Path}">
-                        <TextBlock Text="{Binding ShortPath}" FontSize="12" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding Line2}" FontSize="11.5" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap"/>
-                      </StackPanel>
-                    </DataTemplate></GridViewColumn.CellTemplate>
-                  </GridViewColumn>
-                </GridView></ListView.View>
-              </ListView>
-              <Button x:Name="RemoveLeftovers" Content="Remove ticked leftovers" Style="{StaticResource PrimaryButton}" Margin="0,10,0,0" MinHeight="36"/>
-              <Button x:Name="SkipLeftovers" Content="Keep them" Style="{StaticResource GhostButton}" Margin="0,6,0,0"/>
-              <Button x:Name="OpenBackups" Content="Open the backup folder" Style="{StaticResource GhostButton}" Margin="0,6,0,0" Visibility="Collapsed" ToolTip="Registry backups (.reg): double-click one to put those settings back."/>
-            </StackPanel>
-            </Border>
           </StackPanel>
         </ScrollViewer>
       </Border>

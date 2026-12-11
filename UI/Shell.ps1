@@ -153,8 +153,7 @@ $script:YumEmptyListText=@{
     'ReclaimCenter'=@{ Items=@('Nothing reclaimed yet','Press Free RAM now. Every program YUMRAM trims is listed here with how much memory it gave back.') }
     'Startup'      =@{ Items=@('No startup programs listed','Programs that start by themselves when you sign in are listed here. Press Check again to look; an empty list means nothing extra starts with Windows.') }
     'Processes'    =@{ Items=@('No programs listed yet','The programs using the most memory or processor are listed here and refresh by themselves. If it stays empty, press Refresh.') }
-    'Uninstaller'  =@{ Items=@('No programs listed','Installed programs are listed here after the check. Press Check again, and clear the search box if you typed in it.')
-                      Leftovers=@('No leftovers found','After an uninstall, files and settings the program left behind are listed here, for you to remove or keep.') }
+    'Uninstaller'  =@{ Items=@('No programs listed','Installed programs are listed here after the check. Press Check again, and clear the search box if you typed in it.') }
     'Updates'      =@{ Items=@('No updates listed','Press Check again: program, driver, firmware and Windows updates are listed here. An empty list after a check means everything is up to date.') }
     'Vpn'          =@{ Items=@('No VPN yet','Press Connect to set up YUMRAM''s free VPN in one step, or add a WireGuard config of your own. Your VPNs are listed here.') }
     'WindowsBloat' =@{ Apps=@('No apps to remove','Preinstalled Windows apps that are safe to remove are listed here. Press Check again; an empty list means they are already gone.')

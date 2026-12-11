@@ -90,25 +90,11 @@ function Start-YumUnlistedLoad {
     $t.Start()
 }
 
-function Set-YumLeftoverView {
-    # 5.28.4 (tester feedback: "I thought it was part of the app description"): what an uninstall left behind is its
-    # own card and the program description is hidden meanwhile. Clicking another program shows that program, with a
-    # banner to get back to the open leftovers - they never sit under another program's description.
-    param([hashtable]$State,[bool]$Show)
-    $ui=$State.Ui; $pending=[bool]$State['LeftPending']
-    $ui.InfoPart.Visibility=$(if($Show -and $pending){'Collapsed'}else{'Visible'})
-    $ui.LeftPanel.Visibility=$(if($Show -and $pending){'Visible'}else{'Collapsed'})
-    $ui.LeftWaiting.Visibility=$(if(-not $Show -and $pending){'Visible'}else{'Collapsed'})
-    if($pending -and $null -ne $State.LeftProgram){ $ui.LeftWaitingText.Text=('What {0} left behind is still open.' -f [string]$State.LeftProgram.Name) }
-}
-
 function Update-YumUninstallExplanation {
     param([hashtable]$State)
     $ui=$State.Ui
     if($State.Busy){ return }
     $p=$ui.Items.SelectedItem
-    if($null -eq $p -and [bool]$State['LeftPending']){ Set-YumLeftoverView -State $State -Show $true; return }
-    Set-YumLeftoverView -State $State -Show $false
     if($null -eq $p){
         $ui.ExplainTitle.Text='Click a program'; $ui.ExplainSub.Text=''
         $ui.ExplainAdvice.Text='Pick a program to see what it is, how much space it uses, and to uninstall it. YUMRAM runs its own uninstaller and then cleans up what it leaves behind.'
@@ -223,7 +209,6 @@ function Start-YumUninstallFlow {
         -OkText $(if($store){'Remove'}else{'Uninstall'}) -Warning:([string]$p.Advice -eq 'Careful')
     if(-not $ans.Ok){ return }
     $State.AutoLeftovers=[bool]$ans.Checked
-    $State.LeftPending=$false; Set-YumLeftoverView -State $State -Show $false   # 5.28.4: a new uninstall closes the previous leftovers card
     # 5.18.0 (like Revo): as administrator, a restore point first (in the background; ~5-30 s), then the uninstaller.
     if([string]$p.Kind -ne 'Store' -and (Test-YumIsElevated)){
         Set-YumUninstallBusy -State $State -Busy $true -Text ('Making a Windows restore point before uninstalling {0}…' -f $p.Name)
@@ -382,76 +367,44 @@ function Get-YumLeftoverReport {
 }
 
 function Show-YumLeftovers {
+    # 5.28.4 (tester: "I thought it was part of the app description"; like Revo, Geek Uninstaller and IObit): what an
+    # uninstall left behind opens in its own window, grouped Safe to remove / Check first - and only when something needs
+    # a decision. When the tick box already removed the safe leftovers and nothing else is left, a line says so.
     param([hashtable]$State,$Program,$Rows,$AutoDone=@(),[switch]$AutoRan)
     $ui=$State.Ui
-    Add-YumLeftoverRowText -Rows $Rows
     # After the automatic part: what is left to decide = everything not removed automatically, plus anything the
-    # automatic part had to skip (locked, changed) - ticked again so one click retries it.
+    # automatic part had to skip (locked, changed) - listed unticked, with the reason.
     $removed=@{}; $skipped=@()
     foreach($d in @($AutoDone)){ if($d.Removed){ $removed[[string]$d.Path]=$true }else{ $skipped+=$d } }
     $review=@($Rows | Where-Object { -not $removed.ContainsKey([string]$_.Path) })
-    foreach($r in $review){ foreach($k in $skipped){ if([string]$k.Path -eq [string]$r.Path){ $r.Ticked=$false; $r.Line2=('{0} - {1}' -f $r.Line2,$k.Result) } } }
-    $State.Leftovers=@($review)
-    $State.LeftProgram=$Program
+    foreach($r in $review){ $r | Add-Member -NotePropertyName Safe -NotePropertyValue ([bool]$r.Ticked) -Force }
+    foreach($r in $review){ foreach($k in $skipped){ if([string]$k.Path -eq [string]$r.Path){ $r.Ticked=$false; $r.Note=('{0} - {1}' -f $r.Note,$k.Result) } } }
     Set-YumUninstallBusy -State $State -Busy $false -Text ''
-    $State.LeftPending=$true
-    $ui.LeftTitle.Text=$(if([string]$Program.Name -like 'Leftovers*'){[string]$Program.Name}else{'{0}' -f [string]$Program.Name})
-    $ui.Items.SelectedItem=$null
-    Set-YumLeftoverView -State $State -Show $true
-    $ui.OpenBackups.Visibility=$(if(@($AutoDone | Where-Object { $_.Type -in 'Registry','Task','Startup' -and $_.Removed }).Count){'Visible'}else{'Collapsed'})
     $auto=''
     if($AutoRan){
         $what=Get-YumLeftoverReport -Done $AutoDone
         $auto=if($what){ 'Removed automatically: {0} (folders and shortcuts are in the Recycle Bin, entries backed up).' -f $what }else{ 'Nothing it left behind was safe to remove without asking.' }
         if($skipped.Count){ $auto+=(' Not removed: {0}.' -f (($skipped | ForEach-Object { '{0} ({1})' -f [IO.Path]::GetFileName(([string]$_.Path).TrimEnd('\')),($_.Result -replace '^(skipped|not removed): ','') }) -join '; ')) }
     }
+    $name=[string]$Program.Name
+    $ui.PanelLabel.Text='Uninstalled'; $ui.ExplainTitle.Text=$name; $ui.ExplainSub.Text='uninstalled'; $ui.ExplainBody.Visibility='Collapsed'
     if(@($review).Count -eq 0){
-        $ui.LeftText.Text=$(if($AutoRan){ $auto+' Nothing else is left.' }else{ 'Nothing left behind - it removed itself completely.' })
-        # 5.18.0 (user report): no empty table with only its header when nothing was left behind.
-        $ui.Leftovers.ItemsSource=$null; $ui.Leftovers.Visibility='Collapsed'; $ui.RemoveLeftovers.Visibility='Collapsed'; $ui.SkipLeftovers.Content='OK'
-        $ui.ExplainAdvice.Text=('{0} is gone.' -f $Program.Name)
-        $ui.Details.Text=$(if($AutoRan -and @($AutoDone | Where-Object Removed).Count){ '{0} was uninstalled and its leftovers removed. The list is in uninstall-last.txt in the YUMRAM folder.' -f $Program.Name }else{ '{0} was uninstalled; nothing was left behind.' -f $Program.Name })
+        $ui.ExplainAdvice.Text=$(if($AutoRan){ $auto+' Nothing else is left.' }else{ 'Nothing left behind - it removed itself completely.' })
+        $ui.Details.Text=$(if($AutoRan -and @($AutoDone | Where-Object Removed).Count){ '{0} was uninstalled and its leftovers removed. The list is in uninstall-last.txt in the YUMRAM folder.' -f $name }else{ '{0} was uninstalled; nothing was left behind.' -f $name })
     } else {
         $mb=[double](@($review | Measure-Object -Property SizeMB -Sum).Sum)
-        $rest=if($AutoRan){ ('{0} more {1} your look{2}: ticked ones are safe; unticked ones may hold your settings, saves or documents - tick them only if you are sure.' -f @($review).Count,$(if(@($review).Count -eq 1){'needs'}else{'need'}),$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''})) }
-                else{ ('{0} things it left behind{1}. Ticked ones are safe to remove; folders and shortcuts go to the Recycle Bin and registry entries are backed up first. Unticked: its settings in your account (may include your own files) - tick them if you are sure.' -f @($review).Count,$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''})) }
-        $ui.LeftText.Text=(($auto,$rest) | Where-Object { $_ }) -join ' '
-        $ui.Leftovers.Visibility='Visible'; $ui.Leftovers.ItemsSource=$null; $ui.Leftovers.ItemsSource=@($review)
-        $ui.RemoveLeftovers.Visibility='Visible'; $ui.RemoveLeftovers.IsEnabled=$true; $ui.SkipLeftovers.Content='Keep them'
-        $ui.ExplainAdvice.Text=('{0} is gone. Below is what it left behind.' -f $Program.Name)
-        $ui.Details.Text=('{0} was uninstalled. {1} things are left for you to decide - see the panel on the right.' -f $Program.Name,@($review).Count)
+        $rest=('{0} {1} left for you to decide{2}. Ticked ones are safe to remove. The ones under Check first may hold your settings, saves or files - tick them only if you are sure.' -f @($review).Count,$(if(@($review).Count -eq 1){'thing is'}else{'things are'}),$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''}))
+        $ui.ExplainAdvice.Text=('{0} is uninstalled. What it left behind is open in its own window.' -f $name)
+        $res=$null
+        try{ $res=Show-YumLeftoverWindow -Program $Program -Rows $review -Summary ((($auto,$rest) | Where-Object { $_ }) -join ' ') -ShowBackups:(@($AutoDone | Where-Object { $_.Type -in 'Registry','Task','Startup' -and $_.Removed }).Count -gt 0) }
+        catch{ Write-YumLogException -Context 'Leftovers window failed' -Exception $_.Exception }
+        $gone=0; $kept=@($review).Count; if($null -ne $res){ $gone=[int]$res.RemovedCount; $kept=@($res.Rows).Count }
+        $after=if($gone -gt 0 -and $kept -eq 0){ 'All its leftovers were removed.' }elseif($gone -gt 0){ '{0} leftovers removed, {1} kept.' -f $gone,$kept }else{ 'Its leftovers were kept.' }
+        $ui.ExplainAdvice.Text=('{0} is uninstalled. {1}' -f $name,$after)
+        $ui.Details.Text=('{0} was uninstalled. {1}' -f $name,$after)
     }
     Start-YumUninstallLoad -State $State
 }
-
-function Start-YumLeftoverRemoval {
-    param([hashtable]$State)
-    $ui=$State.Ui; $p=$State.LeftProgram
-    $items=@($State.Leftovers | Where-Object { [bool]$_.Ticked })
-    if($items.Count -eq 0){ $ui.Details.Text='Nothing is ticked.'; return }
-    $mb=[double](@($items | Measure-Object -Property SizeMB -Sum).Sum)
-    $msg=('Remove {0} leftovers{1}{2}?{3}{3}Folders and shortcuts go to the Recycle Bin. Registry entries, scheduled tasks and start-with-Windows entries are saved to a backup file first.' -f $items.Count,$(if([string]$p.Name -like 'Leftovers*'){' of removed programs'}else{' of '+$p.Name}),$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''}),[Environment]::NewLine)
-    $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,$msg,'YUMRAM - Remove leftovers',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
-    if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
-    $ui.RemoveLeftovers.IsEnabled=$false
-    Set-YumUninstallBusy -State $State -Busy $true -Text ('Removing {0} leftovers…' -f $items.Count)
-    $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,$P,$I) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; @(Remove-YumProgramLeftovers -Program $P -Items $I) }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($p).AddArgument($items)
-    $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State;Program=$p}
-    $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(300); $t.Tag=$job
-    $t.Add_Tick({param($s,$e)
-        $j=$s.Tag; if(-not $j.Handle.IsCompleted){return}; $s.Stop()
-        $res=@(); try{ $res=@($j.Ps.EndInvoke($j.Handle) | Where-Object { $null -ne $_ }) }catch{ try{Write-YumLogException -Context 'Leftover removal failed' -Exception $_.Exception}catch{} }; try{$j.Ps.Dispose()}catch{}
-        $st=$j.State; Set-YumUninstallBusy -State $st -Busy $false -Text ''
-        $ok=@($res | Where-Object { $_.Removed }).Count; $bad=@($res | Where-Object { -not $_.Removed })
-        $st.Ui.LeftText.Text=('Removed {0} of {1}.{2}{3}' -f $ok,$res.Count,$(if($bad.Count){' Not removed: '+(($bad | ForEach-Object { '{0} ({1})' -f [IO.Path]::GetFileName([string]$_.Path),$_.Result }) -join '; ')}else{''}),' Folders and shortcuts are in the Recycle Bin.')
-        $st.Ui.Leftovers.ItemsSource=$null; $st.Ui.Leftovers.Visibility='Collapsed'; $st.Ui.RemoveLeftovers.Visibility='Collapsed'; $st.Ui.SkipLeftovers.Content='OK'
-        $st.Ui.OpenBackups.Visibility=$(if(@($res | Where-Object { $_.Type -in 'Registry','Task','Startup' -and $_.Removed }).Count){'Visible'}else{'Collapsed'})
-        $st.Ui.Details.Text=('{0}: {1} leftovers removed. The list of what was removed is in uninstall-last.txt in the YUMRAM folder.' -f $j.Program.Name,$ok)
-    })
-    $t.Start()
-}
-
 function Start-YumProgramLookup {
     # 5.18.1: a short summary of the selected program, read in the background (only its name and publisher are sent).
     # 5.27.4: a free AI answer first (Pollinations), Wikipedia if that has none; "Ask Google AI" opens Google's AI Mode.
@@ -482,28 +435,22 @@ function Show-YumUninstaller {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Uninstaller.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Reload','BusyStrip','BusyText','BusyCount','BusyBar','AdminPill','AdminText','SumCount','SumSize','SumRecent','SumBiggest','Search','SearchHint','SortBy','PanelLabel','ExplainTitle','ExplainSub','ExplainAdvice','ExplainBody','ExplainPath','Uninstall','OpenLocation','LeftPanel','InfoPart','LeftWaiting','LeftWaitingText','BackToLeftovers','LeftTitle','LeftText','Leftovers','RemoveLeftovers','SkipLeftovers','OpenBackups','Close','Details','History','LookUp','WebSearch','OnlineText','OnlineSource'){ $ui[$n]=$window.FindName($n) }
-        $state=@{Window=$window;Ui=$ui;All=@();Shown=@();Busy=$false;Current=$null;WaitTimer=$null;Leftovers=@();LeftProgram=$null}
+        foreach($n in 'Items','AllLeftovers','Reload','BusyStrip','BusyText','BusyCount','BusyBar','AdminPill','AdminText','SumCount','SumSize','SumRecent','SumBiggest','Search','SearchHint','SortBy','PanelLabel','ExplainTitle','ExplainSub','ExplainAdvice','ExplainBody','ExplainPath','Uninstall','OpenLocation','Close','Details','History','LookUp','WebSearch','OnlineText','OnlineSource'){ $ui[$n]=$window.FindName($n) }
+        $state=@{Window=$window;Ui=$ui;All=@();Shown=@();Busy=$false;Current=$null;WaitTimer=$null}
         $window.Tag=$state
-        foreach($c in 'Items','Reload','Search','SortBy','Uninstall','OpenLocation','Leftovers','RemoveLeftovers','SkipLeftovers','BackToLeftovers','OpenBackups','Close','LookUp','WebSearch','OnlineSource'){ $ui[$c].Tag=$state }
+        foreach($c in 'Items','AllLeftovers','Reload','Search','SortBy','Uninstall','OpenLocation','Close','LookUp','WebSearch','OnlineSource'){ $ui[$c].Tag=$state }
         $ui.WebSearch.Add_Click({param($s,$e) try{ $p=$s.Tag.Ui.Items.SelectedItem; if($p){ Start-Process (Get-YumProgramSearchUrl -Name ([string]$p.Name) -Publisher ([string]$p.Publisher)) } }catch{} })
         $ui.OnlineSource.Add_MouseLeftButtonUp({param($s,$e) try{ if([string]$s.ToolTip -match '^https://'){ Start-Process ([string]$s.ToolTip) } }catch{} })
         $ui.LookUp.Add_Click({param($s,$e) try{ Start-YumProgramLookup -State $s.Tag }catch{} })
-        if(Test-YumIsElevated){ $ui.AdminPill.Visibility='Collapsed' }else{ $ui.AdminText.Text='Not administrator: Windows asks before uninstalling "all users" programs' }
+        if(Test-YumIsElevated){ $ui.AdminPill.Visibility='Collapsed' }else{ $ui.AdminText.Text='Windows may ask for permission'; $ui.AdminPill.ToolTip='YUMRAM is not running as administrator, so Windows asks for permission before uninstalling programs installed for all users.' }   # 5.28.4: shorter, room for the leftovers link
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumUninstallExplanation -State $s.Tag }catch{} })
         $ui.Search.Add_TextChanged({param($s,$e) try{ $s.Tag.Ui.SearchHint.Visibility=$(if([string]$s.Text){'Collapsed'}else{'Visible'}); Update-YumUninstallList -State $s.Tag }catch{} })
         $ui.History.Add_Click({ try{ $f=Join-Path $script:Yum.ConfigDirectory 'uninstall-history.txt'; if([IO.File]::Exists($f)){ Start-Process notepad.exe -ArgumentList ('"{0}"' -f $f) } else { [void][System.Windows.MessageBox]::Show($script:Yum.Window,'Nothing uninstalled with YUMRAM yet.','YUMRAM - Uninstall history') } }catch{} })
+        $ui.AllLeftovers.Add_Click({param($s,$e) try{ Show-YumOrphanLeftovers }catch{ Write-YumLogException -Context 'Leftovers window failed' -Exception $_.Exception } })   # 5.28.4: the list of all leftovers, from here too
         $ui.SortBy.Add_SelectionChanged({param($s,$e) try{ if($null -ne $s.Tag){ Update-YumUninstallList -State $s.Tag } }catch{} })
         $ui.Reload.Add_Click({param($s,$e) try{ $sel=$s.Tag.Ui.Items.SelectedItem; Start-YumUninstallLoad -State $s.Tag -KeepKey $(if($sel){'{0}|{1}' -f $sel.Name,$sel.RegistryPath}else{''}) }catch{} })
         $ui.Uninstall.Add_Click({param($s,$e) try{ if($null -ne $s.Tag.Current){ Stop-YumUninstallWait -State $s.Tag } else { Start-YumUninstallFlow -State $s.Tag } }catch{ Write-YumLogException -Context 'Uninstall failed' -Exception $_.Exception } })
         $ui.OpenLocation.Add_Click({param($s,$e) try{ $p=$s.Tag.Ui.Items.SelectedItem; if($null -ne $p -and [IO.Directory]::Exists([string]$p.InstallLocation)){ Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f $p.InstallLocation) } }catch{} })
-        # Leftover tick boxes: the row remembers the tick (the list reuses row visuals while scrolling).
-        $ui.Leftovers.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{param($s,$e)
-            try{ $cb=$e.OriginalSource; if($cb -is [System.Windows.Controls.CheckBox]){ foreach($r in @($s.Tag.Leftovers)){ if([string]$r.Path -eq [string]$cb.Tag){ $r.Ticked=[bool]$cb.IsChecked } } } }catch{} })
-        $ui.RemoveLeftovers.Add_Click({param($s,$e) try{ Start-YumLeftoverRemoval -State $s.Tag }catch{ Write-YumLogException -Context 'Leftover removal failed' -Exception $_.Exception } })
-        $ui.SkipLeftovers.Add_Click({param($s,$e) $st=$s.Tag; $st.LeftPending=$false; $st.Ui.LeftPanel.Visibility='Collapsed'; $st.Leftovers=@(); $st.Ui.PanelLabel.Text='What is it?'; Update-YumUninstallExplanation -State $st })
-        $ui.BackToLeftovers.Add_Click({param($s,$e) try{ $st=$s.Tag; $st.Ui.Items.SelectedItem=$null; Update-YumUninstallExplanation -State $st }catch{} })   # 5.28.4
-        $ui.OpenBackups.Add_Click({param($s,$e) try{ Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f (Get-YumUninstallBackupDirectory)) }catch{} })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Start-YumUninstallLoad -State $state
         if(-not (Enter-YumPage -Key 'Uninstaller' -Window $window -Persistent)){

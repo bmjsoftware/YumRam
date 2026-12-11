@@ -260,10 +260,17 @@
     anything, and the service reads back correctly with tampering caught.
   - Still open in #14: Authenticode signing of YumTunnel.exe and the helper (needs #9); a less privileged service
     account than LocalSystem was not adopted (not measured as workable for adapter and filter creation).
-- **Uninstall: what a program left behind gets its own card** (tester feedback: "I thought it was part of the app
-  description"): after an uninstall the right panel shows only a clearly marked *Left behind after the uninstall* card
-  with the program's name; its description is hidden meanwhile. Clicking another program shows that program, with a
-  banner *What X left behind is still open* and a **Show them** button - leftovers never sit under another program.
+- **Uninstall: what a program left behind opens in its own window** (tester feedback: "I thought it was part of the app
+  description"; researched against Revo, IObit, Geek Uninstaller, Advanced Uninstaller PRO, BCUninstaller, Wise, HiBit,
+  AppCleaner and Pearcleaner - most give leftovers their own step):
+  - Right after an uninstall, only when something needs your decision, *What X left behind* opens - the same window as
+    Disk cleanup's leftovers. When the tick box already removed everything safe, one line says so and nothing opens.
+  - Two labelled groups with their size, like BCUninstaller and Pearcleaner: **Safe to remove** (ticked) and **Check
+    first - may hold your settings, saves or files**. A row keeps its group when you tick or untick it.
+  - No extra "Remove N leftovers?" question for safe items: folders go to the Recycle Bin and entries are backed up, so
+    it can be undone (Nielsen Norman Group: confirm only what matters). Ticked *Check first* items are asked about by name.
+  - **Leftovers of removed programs** is now also a link at the top of the Uninstall page (the list of all leftovers,
+    also ones removed without YUMRAM). The "not administrator" note there is shorter, with the details in its tooltip.
 - **Uninstall: one tick box removes the safe leftovers; the old-leftovers scan moved to Disk cleanup** (GitHub #21):
   - The uninstall question has **Also remove the safe leftovers it leaves behind**, on by default and only for this
     uninstall (UI\Xaml\ConfirmOption.xaml, `Show-YumConfirmOption`). Nothing extra happens until Windows no longer lists

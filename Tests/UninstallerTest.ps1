@@ -135,5 +135,5 @@ foreach($c in @(@('Electron','GitHub Desktop'),@('Java(TM) Platform SE binary','
 Assert-That (Test-YumUsefulFileDescription -Description 'Logitech G HUB' -Name 'LGHUB') 'A real description is still shown.'
 Assert-That ((Get-YumProgramSearchUrl 'CurseForge 1.328.0-43478' 'Overwolf') -match '^https://www\.google\.com/search\?udm=50&q=CurseForge%20Overwolf') 'Web search uses the name without the version number.'
 $ux=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Uninstaller.xaml')); $mx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\MainWindow.xaml'))
-Assert-That ($mx -match 'x:Name="Uninstaller"' -and $ux -match 'x:Name="RemoveLeftovers"') 'Sidebar button and leftovers panel exist.'
+Assert-That ($mx -match 'x:Name="Uninstaller"' -and $ux -match 'x:Name="AllLeftovers"' -and $ux -notmatch 'x:Name="LeftPanel"') 'Sidebar button and the link to all leftovers exist; leftovers open in their own window.'
 Write-Host ('UninstallerTest passed. {0} programs listed in {1} ms; fake program uninstalled, leftovers found, removed and restorable.' -f $all.Count,$ms)

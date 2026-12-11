@@ -32,5 +32,5 @@ foreach($key in @($script:YumEmptyListText.Keys)){
     }
     $w.Close()
 }
-Assert-That ($checked -ge 13) "All lists covered ($checked)."
+Assert-That ($checked -ge 12) "All lists covered ($checked)."   # 5.28.4: 12 - the Uninstaller's leftovers list became its own window
 "EmptyListTextTest passed ($checked lists)."

@@ -1,7 +1,7 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <!--
   5.28.4 (GitHub #21): "Leftovers of removed programs" - opened from Disk cleanup (it used to be on the Uninstaller page).
-  Names used by Show-YumOrphanLeftovers in UI\DiskCleanupPage.ps1. Only ever started by the user; never part of the
+  Names used by Show-YumLeftoverWindow in UI\DiskCleanupPage.ps1 - also opened right after an uninstall (5.28.4). Only ever started by the user; never part of the
   automatic weekly clean. Folders go to the Recycle Bin; registry entries, tasks and start-with-Windows entries are backed up.
 -->
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -13,8 +13,8 @@
     <DockPanel Margin="0,0,0,12">
       <Button x:Name="Scan" DockPanel.Dock="Right" Content="  Find leftovers" Style="{StaticResource ScanButton}" VerticalAlignment="Top" ToolTip="Look for what programs removed earlier left behind (about a minute). Nothing is removed until you choose."/>
       <StackPanel>
-        <TextBlock Text="Leftovers of removed programs" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" Text="Folders, shortcuts, scheduled tasks and start-with-Windows entries left by programs that are no longer installed - also ones removed without YUMRAM. Only listed when nothing installed, running or registered uses them."/>
+        <TextBlock x:Name="Heading" Text="Leftovers of removed programs" Style="{StaticResource AppTitle}" TextWrapping="Wrap"/>
+        <TextBlock x:Name="Intro" Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" Text="Folders, shortcuts, scheduled tasks and start-with-Windows entries left by programs that are no longer installed - also ones removed without YUMRAM. Only listed when nothing installed, running or registered uses them."/>
       </StackPanel>
     </DockPanel>
 
@@ -30,6 +30,14 @@
         <TextBlock x:Name="Summary" DockPanel.Dock="Top" Margin="16,12,16,8" TextWrapping="Wrap" Text="Press Find leftovers to look. Nothing is removed until you choose."/>
         <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource Line}"/>
         <ListView x:Name="Items" BorderThickness="0" Style="{StaticResource CardList}" Margin="4,0,4,4" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <!-- 5.28.4 (like BCUninstaller and Pearcleaner): two labelled groups - Safe to remove / Check first -->
+          <ListView.GroupStyle>
+            <GroupStyle>
+              <GroupStyle.HeaderTemplate><DataTemplate>
+                <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Brand}" Margin="8,12,0,4"/>
+              </DataTemplate></GroupStyle.HeaderTemplate>
+            </GroupStyle>
+          </ListView.GroupStyle>
           <ListView.View><GridView>
             <GridViewColumn Header="" Width="40">
               <GridViewColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Ticked, Mode=OneWay}" Tag="{Binding Path}" VerticalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>

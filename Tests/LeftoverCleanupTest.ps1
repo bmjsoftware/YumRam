@@ -104,28 +104,23 @@ $auto=[regex]::Match($dp,'(?s)function Invoke-YumDiskAutoCleanIfDue \{.*?\r?\n\}
 Assert-That ($auto.Length -gt 0 -and $auto -notmatch 'Orphan|ProgramLeftovers') 'The automatic clean never runs the leftover scan.'
 foreach($x in 'Leftovers.xaml','ConfirmOption.xaml','DiskCleanup.xaml','Uninstaller.xaml'){ [void][xml][IO.File]::ReadAllText((Join-Path $repoRoot ('UI\Xaml\'+$x))) }
 # The windows load with the app's theme and have every name the code uses.
-$need=@{'Leftovers.xaml'=@('Scan','BusyStrip','BusyText','BusyBar','Summary','Items','Close','OpenBackups','Remove','Details');'ConfirmOption.xaml'=@('Icon','Heading','Message','Option','OptionText','OptionNote','Ok','Cancel');'DiskCleanup.xaml'=@('Orphans','Shred')}
+$need=@{'Leftovers.xaml'=@('Heading','Intro','Scan','BusyStrip','BusyText','BusyBar','Summary','Items','Close','OpenBackups','Remove','Details');'ConfirmOption.xaml'=@('Icon','Heading','Message','Option','OptionText','OptionNote','Ok','Cancel');'DiskCleanup.xaml'=@('Orphans','Shred')}
 foreach($k in $need.Keys){
     [xml]$xx=Read-YumXamlText -Path (Join-Path $repoRoot ('UI\Xaml\'+$k)); $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xx))
     foreach($n in $need[$k]){ Assert-That ($null -ne $w.FindName($n)) "$k has $n" }
 }
-# 5.28.4 (tester: "I thought it was part of the app description"): what an uninstall left behind is its own card,
-# the program description is hidden meanwhile, and clicking another program shows that program with a way back.
-[xml]$xx=Read-YumXamlText -Path (Join-Path $repoRoot 'UI\Xaml\Uninstaller.xaml'); $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xx))
-$names=[regex]::Match($pg,"foreach\(\`$n in ('Items','Reload','BusyStrip'[^)]+)\)").Groups[1].Value -split ',' | ForEach-Object { $_.Trim("' ") }
-$u=@{}; foreach($n in $names){ $u[$n]=$w.FindName($n); Assert-That ($null -ne $u[$n]) "Uninstaller.xaml has $n" }
-$inside=$false; $e=$u.LeftPanel; while($null -ne $e){ if([object]::ReferenceEquals($e,$u.InfoPart)){ $inside=$true }; $e=[Windows.Media.VisualTreeHelper]::GetParent($e); if($null -eq $e){ break } }
-$e=[Windows.LogicalTreeHelper]::GetParent($u.LeftPanel); while($null -ne $e){ if([object]::ReferenceEquals($e,$u.InfoPart)){ $inside=$true }; $e=[Windows.LogicalTreeHelper]::GetParent($e) }
-Assert-That (-not $inside) 'The leftovers card is not part of the program description.'
-$prog=[pscustomobject]@{Name='Other App';SubTitle='Maker';SizeText='9 MB';DateText='2026-11-02';Advice='Safe to remove';Why='Not needed.';InstallLocation='';UninstallString='';Kind='Win32';RegistryPath='x';DescText='An app.'}
-$u.Items.ItemsSource=@($prog)
-$st=@{Window=$w;Ui=$u;Busy=$false;Leftovers=@();LeftProgram=[pscustomobject]@{Name='Gone App'};LeftPending=$true}
-$u.Items.SelectedItem=$null; Update-YumUninstallExplanation -State $st
-Assert-That ($u.LeftPanel.Visibility -eq 'Visible' -and $u.InfoPart.Visibility -eq 'Collapsed' -and $u.LeftWaiting.Visibility -eq 'Collapsed') 'After an uninstall only the leftovers card shows.'
-$u.Items.SelectedItem=$prog; Update-YumUninstallExplanation -State $st
-Assert-That ($u.LeftPanel.Visibility -eq 'Collapsed' -and $u.InfoPart.Visibility -eq 'Visible' -and $u.LeftWaiting.Visibility -eq 'Visible' -and $u.LeftWaitingText.Text -match 'Gone App' -and $u.ExplainTitle.Text -eq 'Other App') 'Clicking another program shows that program, with a banner back to the open leftovers.'
-$st.LeftPending=$false; Update-YumUninstallExplanation -State $st
-Assert-That ($u.LeftWaiting.Visibility -eq 'Collapsed' -and $u.LeftPanel.Visibility -eq 'Collapsed') 'Once dealt with, the leftovers card and banner are gone.'
-Assert-That ($pg -match 'BackToLeftovers\.Add_Click' -and $pg -match 'LeftPending=\$false; Set-YumLeftoverView') 'Show them goes back; a new uninstall closes the old card.'
+# 5.28.4 (tester: "I thought it was part of the app description"): after an uninstall the leftovers open in their own
+# window (the same one as Disk cleanup's), grouped Safe to remove / Check first, and only when there is something to decide.
+$mkRow={ param($p,$tick,$mb) [pscustomobject]@{Path=$p;Type='Folder';Ticked=$tick;SizeMB=$mb;Note='test';Files=0} }
+$wr=@((& $mkRow 'C:\Test\Gone App' $true 41),(& $mkRow 'C:\Users\x\AppData\Roaming\Gone App' $false 2),(& $mkRow 'C:\Test\Gone App 2' $true 0))
+$ws=Show-YumLeftoverWindow -Program ([pscustomobject]@{Name='Gone App';Version='';Publisher=''}) -Rows $wr -Summary 'Summary here.' -NoShow
+Assert-That ($ws.Ui.Heading.Text -eq 'What Gone App left behind' -and $ws.Ui.Scan.Visibility -eq 'Collapsed' -and $ws.Ui.Summary.Text -eq 'Summary here.' -and $ws.RemovedCount -eq 0) 'After an uninstall: its own window, named after the program, no scan button.'
+$gv=[System.Windows.Data.CollectionViewSource]::GetDefaultView($ws.Ui.Items.ItemsSource)
+Assert-That ($gv.Groups.Count -eq 2 -and [string]$gv.Groups[0].Name -like 'SAFE TO REMOVE*(2 items, 41.0 MB)' -and [string]$gv.Groups[1].Name -like 'CHECK FIRST*(1 item, 2.0 MB)') 'Two labelled groups with counts and sizes, safe first.'
+$wr[0].Ticked=$false; Set-YumOrphanRows -State $ws -Rows @($ws.Rows)
+Assert-That (@($ws.Rows | Where-Object { [bool]$_.Safe }).Count -eq 2) 'Unticking does not move a row to the other group.'
+Assert-That ($dp -match '\$risky=@\(\$items \| Where-Object \{ -not \[bool\]\$_\.Safe \}\)' -and $dp -notmatch 'Remove \{0\} leftovers of removed programs\{1\}\?') 'No extra question for safe leftovers; only ticked Check first items are asked about.'
+Assert-That ($pg -match 'if\(@\(\$review\)\.Count -eq 0\)' -and $pg -match 'Show-YumLeftoverWindow -Program \$Program' -and $ux -notmatch 'x:Name="LeftPanel"' -and $pg -match 'AllLeftovers\.Add_Click\(\{param\(\$s,\$e\) try\{ Show-YumOrphanLeftovers') 'The Uninstaller opens the window only when something is left, and links to all leftovers.'
+
 Note 'Wiring: OK'
 'LeftoverCleanupTest passed'
