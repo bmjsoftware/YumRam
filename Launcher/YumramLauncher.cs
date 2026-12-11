@@ -420,6 +420,7 @@ static class YumramLauncher
         // 5.27.8 (audit): the free VPN's device is forgotten at Cloudflare (needs this user's key, so before the files go),
         // and YUMRAM's tunnels - services, keys and status in ProgramData - are stopped and removed (one administrator prompt).
         string vpnNote = RemoveVpn(rootFull, silent);
+        vpnNote += RemoveHostsBlock();   // 5.28.4
         // 5.27.9: the ransomware guard's hidden decoy files (Documents, Desktop, Pictures).
         foreach (var sf in new[] { Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.Desktop, Environment.SpecialFolder.MyPictures })
             foreach (var dn in new[] { "!YUMRAM guard - do not open.docx", "!YUMRAM guard - do not open.xlsx", "!YUMRAM guard - do not open.jpg" })
@@ -482,6 +483,38 @@ static class YumramLauncher
         }
         catch { }
         return note;
+    }
+
+    // 5.28.4: ad and tracker blocking - YUMRAM's block in the hosts file goes too (one administrator prompt, only when
+    // the block is there). Same rule as Core\Admin\SystemAdmin.ps1: a block without its end line stops at the first
+    // line that is not one of its own, and everything else in the file stays byte for byte.
+    const string HostsBlockStart = "# >>> YUMRAM ad and tracker blocking - start";
+    static string RemoveHostsBlock()
+    {
+        string hosts = Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts");
+        try { if (!File.Exists(hosts) || !File.ReadAllText(hosts, System.Text.Encoding.GetEncoding(28591)).Contains(HostsBlockStart)) return ""; }
+        catch { return ""; }
+        string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        string script =
+            "$ErrorActionPreference='Stop'\n" +
+            "$h=Join-Path ([Environment]::SystemDirectory) 'drivers\\etc\\hosts'\n" +
+            "if(([IO.File]::GetAttributes($h) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ exit 2 }\n" +
+            "$e=[Text.Encoding]::GetEncoding(28591); $t=$e.GetString([IO.File]::ReadAllBytes($h))\n" +
+            "$o=New-Object System.Collections.Generic.List[string]; $s=$false\n" +
+            "foreach($l in ($t -split \"`r?`n\")){ if($l.StartsWith('# >>> YUMRAM ad and tracker blocking')){ $s=$true; continue }; if($s){ if($l.StartsWith('# <<< YUMRAM ad and tracker blocking')){ $s=$false; continue }; if($l -match '^(0\\.0\\.0\\.0[ \\t]+\\S+|#.*|[ \\t]*)$'){ continue }; $s=$false }; $o.Add($l) }\n" +
+            "[IO.File]::WriteAllBytes($h,$e.GetBytes((($o -join \"`r`n\").TrimEnd()+\"`r`n\")))\n" +
+            "try{ Clear-DnsClientCache }catch{}\n";
+        try
+        {
+            var p = Process.Start(new ProcessStartInfo(ps, "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script))) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
+            if (p != null) p.WaitForExit(60000);
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return "\n\nYUMRAM's ad and tracker blocking stays in the hosts file because the administrator prompt was declined. To remove it, open C:\\Windows\\System32\\drivers\\etc\\hosts as an administrator and delete everything from the \"YUMRAM ad and tracker blocking - start\" line to the \"end\" line.";
+        }
+        catch { }
+        return "";
     }
 
     // 5.28.4 (#25): apps set to "Start later" were switched off in Windows' startup list and opened by YUMRAM - with

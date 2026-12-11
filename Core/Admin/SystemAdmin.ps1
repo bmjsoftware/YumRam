@@ -17,6 +17,7 @@
 #   Defender       turn Microsoft Defender protections on or back (PUA, network protection, attack surface rules):
 #                  "key;value;guid" entries, checked against the known settings and values here.
 #   Dns            set (or reset) the DNS servers of one network adapter (IP addresses only), then clear the cache.
+#   Hosts          ad and tracker blocking on or off (Mode): YUMRAM's block in the hosts file, lists from fixed addresses.
 #
 # What it trusts, and how:
 #   - Every parameter is text and is checked here again; YUMRAM's own checks before Windows asked do not count.
@@ -25,7 +26,7 @@
 #     first is taken over and links in it are removed - never followed. Nothing is written into your TEMP or profile.
 #   - System tools come from Windows' own folders, never from PATH or environment variables.
 #   - The result goes to Results\result-<id>.json (id: 32 hex characters) and is read by YUMRAM as you.
-param([string]$Action,[string]$Ids,[string]$Entries,[string]$Index,[string]$Servers,[string]$ResultId)
+param([string]$Action,[string]$Ids,[string]$Entries,[string]$Index,[string]$Servers,[string]$Mode,[string]$ResultId)
 $ErrorActionPreference='Stop'
 
 $script:SysAdminSids=@('S-1-5-18','S-1-5-32-544')
@@ -209,6 +210,106 @@ function Invoke-SysDns {
     return $r
 }
 
+# ------------------------------------------------------------------ 5.28.4: ad and tracker blocking (hosts file)
+# Downloads two well-known block lists from fixed addresses (only here, never an address passed in), keeps only lines
+# that send a valid domain name to 0.0.0.0 (nowhere) - never a redirect to another address - skips sites Windows,
+# updates, YUMRAM and its VPN need, and writes them between YUMRAM's markers in the hosts file. Everything else in
+# the file stays byte for byte. The hosts file as it was before YUMRAM's first change is kept in Work.
+$script:SysHostsStart='# >>> YUMRAM ad and tracker blocking - start'
+$script:SysHostsEnd='# <<< YUMRAM ad and tracker blocking - end'
+$script:SysHostsSources=@(
+    @{Name='Peter Lowe''s ad and tracking server list (pgl.yoyo.org)';Url='https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext'}
+    @{Name='AdAway default blocklist (adaway.org, CC BY 3.0)';Url='https://adaway.org/hosts.txt'}
+)
+$script:SysHostsNever='(?i)(^|\.)(microsoft\.com|windows\.com|windows\.net|windowsupdate\.com|msftconnecttest\.com|msftncsi\.com|microsoftonline\.com|live\.com|office\.com|office\.net|skype\.com|xbox\.com|xboxlive\.com|bing\.com|msn\.com|github\.com|githubusercontent\.com|githubassets\.com|github\.io|cloudflare\.com|cloudflareclient\.com|cloudflare-dns\.com|one\.one\.one\.one|protonvpn\.com|proton\.me|wireguard\.com|yoyo\.org|adaway\.org|digicert\.com|letsencrypt\.org|sectigo\.com|globalsign\.com|verisign\.com|virustotal\.com|abuse\.ch)$'
+
+function Get-SysHostsDomains {
+    # Valid domain names sent to 0.0.0.0 / 127.0.0.1 in hosts-format lists, lower case, sorted, never-block list removed.
+    param([string[]]$Texts)
+    $set=New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach($t in @($Texts)){
+        foreach($m in [regex]::Matches([string]$t,'(?m)^[ \t]*(?:0\.0\.0\.0|127\.0\.0\.1)[ \t]+([^\s#]+)')){
+            $d=$m.Groups[1].Value.ToLowerInvariant().TrimEnd('.')
+            if($d.Length -gt 253 -or $d -notmatch '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{1,59})$'){ continue }
+            if($d -match '^(localhost|localhost\.localdomain|local|broadcasthost|ip6-[a-z]+)$' -or $d -match $script:SysHostsNever){ continue }
+            [void]$set.Add($d)
+        }
+    }
+    $list=New-Object 'System.Collections.Generic.List[string]' (,$set); $list.Sort([StringComparer]::Ordinal)
+    return $list.ToArray()
+}
+
+function Remove-SysHostsBlock {
+    # The hosts text without YUMRAM's block. A block whose end line is missing stops at the first line that is not
+    # one of its own (0.0.0.0 entries, comments, blank lines), so nothing of yours is ever removed.
+    param([string]$Text)
+    $out=New-Object System.Collections.Generic.List[string]; $skip=$false; $found=$false
+    foreach($l in ([string]$Text -split "`r?`n")){
+        if($l.StartsWith($script:SysHostsStart)){ $skip=$true; $found=$true; continue }
+        if($skip){
+            if($l.StartsWith($script:SysHostsEnd)){ $skip=$false; continue }
+            if($l -match '^(0\.0\.0\.0[ \t]+\S+|#.*|[ \t]*)$'){ continue }
+            $skip=$false
+        }
+        $out.Add($l)
+    }
+    if(-not $found){ return [string]$Text }
+    return (($out -join "`r`n").TrimEnd()+"`r`n")
+}
+
+function Add-SysHostsBlock {
+    param([string]$Text,[string[]]$Domains,[string[]]$Sources,[datetime]$When=(Get-Date))
+    $sb=New-Object System.Text.StringBuilder
+    $base=(Remove-SysHostsBlock -Text $Text).TrimEnd()
+    if($base){ [void]$sb.Append($base).Append("`r`n`r`n") }
+    [void]$sb.Append($script:SysHostsStart).Append("`r`n")
+    [void]$sb.Append(('# Added by YUMRAM on {0:yyyy-MM-dd} ({1} sites). Turn it off in YUMRAM (VPN page), or delete everything' -f $When,@($Domains).Count)).Append("`r`n")
+    [void]$sb.Append('# from the "start" line to the "end" line.').Append("`r`n")
+    foreach($s in @($Sources)){ [void]$sb.Append('# List: ').Append($s).Append("`r`n") }
+    foreach($d in @($Domains)){ [void]$sb.Append('0.0.0.0 ').Append($d).Append("`r`n") }
+    [void]$sb.Append($script:SysHostsEnd).Append("`r`n")
+    return $sb.ToString()
+}
+
+function Invoke-SysHosts {
+    $r=[ordered]@{Ok=$false;Message='';Count=0;Sources=@()}
+    try{
+        if($Mode -notin 'on','off'){ throw 'Not a mode.' }
+        $path=Join-Path ([Environment]::SystemDirectory) 'drivers\etc\hosts'
+        $enc=[Text.Encoding]::GetEncoding(28591)   # byte for byte: everything outside YUMRAM's block stays exactly as it was
+        $text=''; if([IO.File]::Exists($path)){
+            if(([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ throw 'The hosts file is a link - YUMRAM does not change it.' }
+            $text=$enc.GetString([IO.File]::ReadAllBytes($path))
+        }
+        if($Mode -eq 'on'){
+            [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+            $texts=New-Object System.Collections.Generic.List[string]; $used=New-Object System.Collections.Generic.List[string]
+            foreach($s in $script:SysHostsSources){
+                try{
+                    $resp=Invoke-WebRequest -Uri $s.Url -UseBasicParsing -TimeoutSec 60 -MaximumRedirection 2 -UserAgent 'YUMRAM' -ErrorAction Stop
+                    $body=[string]$resp.Content
+                    if($body.Length -gt 8MB){ continue }
+                    if(@(Get-SysHostsDomains -Texts @($body)).Count -ge 500){ $texts.Add($body); $used.Add($s.Name) }
+                }catch{}
+            }
+            $domains=@(Get-SysHostsDomains -Texts $texts.ToArray())
+            if($domains.Count -lt 1000){ throw 'The block lists could not be downloaded. Check the internet connection and try again.' }
+            $new=Add-SysHostsBlock -Text $text -Domains $domains -Sources $used.ToArray()
+            $r.Count=$domains.Count; $r.Sources=$used.ToArray()
+        } else {
+            $new=Remove-SysHostsBlock -Text $text
+            if($new -eq $text){ $r.Ok=$true; return $r }
+        }
+        $backup=Join-Path $script:SysWork 'hosts.before-yumram'
+        if([IO.File]::Exists($path) -and -not [IO.File]::Exists($backup)){ Write-SysFile -Path $backup -Bytes ([IO.File]::ReadAllBytes($path)) }
+        if([IO.File]::Exists($path) -and ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReadOnly)){ throw 'The hosts file is locked (read-only) - another program protects it. YUMRAM leaves it alone.' }
+        [IO.File]::WriteAllBytes($path,$enc.GetBytes($new))   # in place: the file keeps its owner and permissions
+        try{ Clear-DnsClientCache -ErrorAction Stop }catch{}
+        $r.Ok=$true
+    }catch{ $r.Message=$_.Exception.Message }
+    return $r
+}
+
 # ------------------------------------------------------------------ run (only when started with an action)
 if($Action){
     if($ResultId -cnotmatch '^[0-9a-f]{32}$'){ exit 3 }
@@ -222,6 +323,7 @@ if($Action){
         'Winget'        { ,@(Invoke-SysWinget) }
         'Defender'      { Invoke-SysDefender }
         'Dns'           { Invoke-SysDns }
+        'Hosts'         { Invoke-SysHosts }
         default         { exit 2 }
     }
     try{

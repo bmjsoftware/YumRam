@@ -454,7 +454,7 @@ function Start-YumVerifiedAdminScript {
 function Get-YumAdminResultsFolder { return (Join-Path (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM') 'Results') }
 function Start-YumSystemAdmin {
     # Returns @{Proc;ResultFile}; throws when Windows' permission prompt is refused.
-    param([Parameter(Mandatory=$true)][ValidateSet('WindowsUpdate','Winget','Defender','Dns')][string]$Action,[hashtable]$Parameters=@{},[switch]$NoElevate)
+    param([Parameter(Mandatory=$true)][ValidateSet('WindowsUpdate','Winget','Defender','Dns','Hosts')][string]$Action,[hashtable]$Parameters=@{},[switch]$NoElevate)
     $id=[guid]::NewGuid().ToString('N'); $p=@{Action=$Action;ResultId=$id}; foreach($k in $Parameters.Keys){ $p[$k]=[string]$Parameters[$k] }
     $proc=Start-YumVerifiedAdminScript -Name 'SystemAdmin.ps1' -Parameters $p -NoElevate:$NoElevate
     return [pscustomobject]@{Proc=$proc;ResultFile=(Join-Path (Get-YumAdminResultsFolder) ('result-'+$id+'.json'))}

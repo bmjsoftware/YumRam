@@ -119,7 +119,7 @@ function Show-YumStartupApps {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Startup.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Inventory','Reload','AdminPill','AdminText','SumOn','SumOff','SumRam','SumSuggest','ExplainTitle','ExplainSub','ExplainAdvice','ExplainBody','ExplainNow','ExplainEffect','ExplainPath','Toggle','StartLater','OpenLocation','Close','Details'){$ui[$n]=$window.FindName($n);if($null -eq $ui[$n]){throw "Startup page control missing: $n"}}
+        foreach($n in 'Items','Inventory','RightClick','Reload','AdminPill','AdminText','SumOn','SumOff','SumRam','SumSuggest','ExplainTitle','ExplainSub','ExplainAdvice','ExplainBody','ExplainNow','ExplainEffect','ExplainPath','Toggle','StartLater','OpenLocation','Close','Details'){$ui[$n]=$window.FindName($n);if($null -eq $ui[$n]){throw "Startup page control missing: $n"}}
         $state=@{Window=$window;Ui=$ui;Apps=@()}
         $window.Tag=$state
         foreach($c in 'Items','Reload','Toggle','StartLater','OpenLocation','Close'){$ui[$c].Tag=$state}
@@ -127,6 +127,7 @@ function Show-YumStartupApps {
         if(Test-YumIsElevated){$ui.AdminPill.Visibility='Collapsed'}else{$ui.AdminText.Text='Not administrator: "all users" apps are read-only'}
         $ui.Items.Add_SelectionChanged({param($s,$e)try{Update-YumStartupExplanation -State $s.Tag}catch{}})
         $ui.Inventory.Add_Click({ try{ Show-YumStartupInventory }catch{ Write-YumLogException -Context 'Startup inventory failed' -Exception $_.Exception } })
+        $ui.RightClick.Add_Click({ try{ Show-YumContextMenuCleaner }catch{ Write-YumLogException -Context 'Right-click menu failed' -Exception $_.Exception } })   # 5.28.4
         $ui.Reload.Add_Click({param($s,$e)try{$sel=$s.Tag.Ui.Items.SelectedItem;$k=if($sel){'{0}|{1}|{2}' -f $sel.HiveName,$sel.ApprovedKey,$sel.Name}else{''};Update-YumStartupList -State $s.Tag -KeepName $k;Start-YumStartupExtras -State $s.Tag -KeepName $k}catch{Write-YumLogException -Context 'Startup list reload failed' -Exception $_.Exception}})
         $ui.Toggle.Add_Click({param($s,$e)
             $st=$s.Tag;$a=$st.Ui.Items.SelectedItem;if($null -eq $a){return}

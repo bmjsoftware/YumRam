@@ -2,6 +2,14 @@
 
 # YUMRAM 5.28.4 — Much faster virus scans
 
+- **Right-click menu cleaner** (Startup page > Right-click menu): everything programs add when you right-click a file,
+  a folder or the desktop - Git, Notepad++, NVIDIA, antivirus scanners, Store apps - in one list, with what it is and
+  who made it. Turn off what you never use: only your account changes, no administrator prompt, nothing is deleted,
+  and Turn on puts it back exactly. Leftovers of removed programs are pointed out. Windows' own entries are not listed.
+- **Ad and tracker blocking** (VPN page): one switch blocks about 10,000 known ad, tracking and malware sites in every
+  browser and app, through Windows' hosts file - no extension, no account. Two compact, hand-checked lists (Peter
+  Lowe's and AdAway) keep lookups fast; sites Windows, updates and the VPN need are never blocked. Windows asks for
+  administrator permission; Turn off (or uninstalling YUMRAM) removes exactly YUMRAM's lines.
 - **Startup impact per program** (Startup page): a new column says how much each startup program costs when you sign
   in - High, Medium or Low, from the processor time and data it used in the first 90 seconds (Task Manager's own
   thresholds), averaged over your last 5 sign-ins. Hover it for the numbers. Measured only when YUMRAM starts with

@@ -184,4 +184,4 @@ YUMRAM is **beta** software: feature-complete for everyday use and tested on rea
 
 YUMRAM is free software, © 2026 **BMJ Software**, released under the **GNU General Public License v3.0 or later** ([LICENSE](LICENSE)).
 You may use, study, share and change it; if you share a changed version, it must stay free under the same licence with its source code.
-YUMRAM comes **without any warranty**. The threat database's rule sets and fingerprint feeds keep their own licences, listed in its manifest (`yumram-threat-db.json`).
+YUMRAM comes **without any warranty**. The threat database's rule sets and fingerprint feeds keep their own licences, listed in its manifest (`yumram-threat-db.json`). The ad and tracker block lists are downloaded from their makers only when you turn that switch on: Peter Lowe's list ([pgl.yoyo.org](https://pgl.yoyo.org/adservers/)) and AdAway ([adaway.org](https://adaway.org/), CC BY 3.0).

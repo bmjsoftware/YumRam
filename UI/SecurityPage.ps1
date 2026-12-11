@@ -170,6 +170,9 @@ function Update-YumVpnSimple {
     $sp=@($State['Speed'] | Where-Object { $null -ne $_ } | Select-Object -First 1)
     $ui.TileSpeed.Text=$(if($sp.Count -and $sp[0].Data -and $sp[0].Data.Ok){ $d=$sp[0].Data; $g=@(([string]$sp[0].Text -split '\. ') | Where-Object { $_ -like 'Good for*' } | Select-Object -First 1); ('{0:N0} Mbps down  •  {1:N0} up  •  {2:N0} ms ping{3}' -f [double]$d.DownMbps,[double]$d.UpMbps,[double]$d.PingMs,$(if($g.Count){"`n"+$g[0].TrimEnd('.')+'.'}else{''})) }elseif($sp.Count -and [string]$sp[0].StateText -ne 'Not tested'){ [string]$sp[0].Text }else{'Not tested yet. About 15 seconds.'})
     $ui.TileNet.Text=$(if($place.Count){[string]$place[0].Text}elseif($loading){'Checking…'}else{'No network with internet found right now.'})
+    # 5.28.4: ad and tracker blocking (Core\Dns.ps1): the same line as the list, one button.
+    $ab=@($State['AdBlock'] | Where-Object { $null -ne $_ } | Select-Object -First 1)
+    if($ui.Contains('TileAds')){ $ui.TileAds.Text=$(if($ab.Count){[string]$ab[0].Text}else{'Checking'+[char]0x2026}); $ui.TileAdsBtn.Content=$(if($ab.Count){[string]$ab[0].ActionText}else{'Turn on'}); $ui.TileAdsBtn.IsEnabled=[bool]$ab.Count }
     $State['AutoBusy']=$true; try{ $ui.AutoOpenWifi.IsChecked=($script:Yum.Config['VpnAutoConnectOpenWifi'] -ne $false) } finally { $State['AutoBusy']=$false }
 }
 
@@ -226,7 +229,7 @@ function Update-YumSecurityList {
         # there) and not when the connected adapter is just one of YUMRAM's own tunnels.
         $ours=@($State['Wg'] | Where-Object { [string]$_.Action -eq 'wgdisconnect' }).Count
         $app=@($State['VpnApp'] | Where-Object { $null -ne $_ -and [string]$_.Text -ne 'No VPN installed.' -and -not ($_.State -eq 'Good' -and $ours) })
-        $rows=@(@($State['Wg'])+@($app)+@($State['Net'])+@($State['Speed'])+@($State['Dns']) | Where-Object { $null -ne $_ })
+        $rows=@(@($State['Wg'])+@($app)+@($State['Net'])+@($State['Speed'])+@($State['Dns'])+@($State['AdBlock']) | Where-Object { $null -ne $_ })
         foreach($r in $rows){ $r | Add-Member -NotePropertyName Group -NotePropertyValue (Get-YumVpnRowGroup $r) -Force }
         $order=@{'Your VPN'=0;'Network'=1;'Settings'=2}
         $rows=@($rows | Sort-Object @{Expression={ $order[[string]$_.Group] }},@{Expression={ [array]::IndexOf($rows,$_) }})
@@ -353,6 +356,7 @@ function Start-YumSecurityLoad {
         Start-YumSecurityJob -State $State -Argument $State['Conn'] -Work { param($c) $pl=Get-YumNetworkPlace; $tun=@(Get-YumVpnTunnels); $hs=@((Get-YumVpnState).HomeOrgs); [pscustomobject]@{Net=@(New-YumVpnRows -Place $pl -Tunnels $tun -Conn $c -HomeOrgs $hs);App=@(Get-YumVpnStatus)} } -Done {
             param($st,$res) $r=$res | Select-Object -Last 1; if($r){ $st.Net=@($r.Net | Where-Object { $null -ne $_ }); $st.VpnApp=@($r.App | Where-Object { $null -ne $_ }) }; Update-YumSecurityList -State $st
         }
+        Start-YumSecurityJob -State $State -Work { param($a) @(New-YumHostsBlockRow) } -Done { param($st,$res) $st.AdBlock=@($res | Where-Object { $null -ne $_ }); Update-YumSecurityList -State $st }   # 5.28.4
         Start-YumSecurityJob -State $State -Work { param($a) @(New-YumDnsRow) } -Done { param($st,$res) if(-not @($st['Dns']).Count -or [string]@($st['Dns'])[0].Action -ne 'dnsset'){ $st.Dns=@($res | Where-Object { $null -ne $_ }) }; Update-YumSecurityList -State $st }
         return
     }
@@ -400,7 +404,7 @@ function Update-YumSecurityExplanation {
     $ui.Act.Content=[string]$r.ActionText
     $ui.Act.Tag=$State
     # Second button: delete for good (quarantine and ClamAV finds).
-    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Show the file'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
+    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Show the file'}; 'adblockupdate'{'Turn off'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
     $ui.Act2.Visibility=$(if($second){'Visible'}else{'Collapsed'}); $ui.Act2.Content=$second; $ui.Act2.Tag=$State
     $show=($r.Action -eq 'links') -or ($r.Name -in 'Antivirus','VPN') -or ($r.Area -eq 'Threat check')
     $ui.Links.ItemsSource=$(if($show){ @($script:YumSecurityLinks.GetEnumerator() | ForEach-Object { [pscustomobject]@{Name=('Open {0} website ›' -f $_.Key);Url=$_.Value} }) }else{ $null })
@@ -410,7 +414,7 @@ function Invoke-YumSecurityAction {
     param([hashtable]$State,[switch]$Second,[string]$Action)
     $ui=$State.Ui; $r=$ui.Items.SelectedItem; if($null -eq $r -and -not $Action){return}
     $a=$(if($Action){$Action}else{[string]$r.Action})
-    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'wginstall'{'open:https://www.wireguard.com/install/'};'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'openloc'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
+    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'wginstall'{'open:https://www.wireguard.com/install/'};'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'openloc'}; 'adblockupdate'{'adblockoff'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
     try{
         if($a -like 'open:*'){ Start-Process $a.Substring(5); return }
         switch($a){
@@ -607,6 +611,28 @@ function Invoke-YumSecurityAction {
                     if($res -and $res.Ok){ if($j.Undo){ Clear-YumDnsUndo }; $msg=$j.What; try{ Write-YumLog ('DNS: {0}' -f $msg) }catch{} } else { $msg=('DNS not changed: {0}' -f $(if($res){[string]$res.Message}else{'Windows'' permission was not given.'})); if(-not $j.Undo){ Clear-YumDnsUndo } }
                     $st.Ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}
                     Start-YumSecurityJob -State $st -Work { param($a) Get-YumDnsBenchmark } -Done { param($st2,$res2) $b=$res2 | Select-Object -Last 1; if($b){ $st2.Dns=@(New-YumDnsRow -Bench $b) }; Update-YumSecurityList -State $st2; Update-YumSecurityExplanation -State $st2 }
+                })
+                $tm.Start()
+            }
+            { $_ -in 'adblockon','adblockupdate','adblockoff' } {
+                # 5.28.4: ad and tracker blocking in the hosts file (Core\Dns.ps1, Core\Admin\SystemAdmin.ps1 Hosts).
+                $on=($a -ne 'adblockoff')
+                if($a -eq 'adblockon'){
+                    $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Block ads and trackers on this PC?`n`nYUMRAM downloads two well-known block lists (Peter Lowe's and AdAway - about 10,000 ad, tracking and malware sites) and adds them to Windows' hosts file, so they work in every browser and app.`n`nWindows asks for administrator permission. If a website stops working, turn it off here.",'YUMRAM - Ad and tracker blocking','OKCancel','Question')
+                    if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+                }
+                try{ $job=Start-YumHostsBlockChange -On $on }catch{ $ui.Details.Text='Not changed: Windows'' permission was not given.'; return }
+                $ui.Details.Text=$(if($on){'Downloading the block lists and waiting for Windows'' permission…'}else{'Waiting for Windows'' permission…'})
+                $State.AdBlockJob=@{Job=$job;On=$on;Started=Get-Date}
+                $tm=New-Object System.Windows.Threading.DispatcherTimer; $tm.Interval=[TimeSpan]::FromMilliseconds(500); $tm.Tag=$State
+                $tm.Add_Tick({param($s,$e) $st=$s.Tag; $j=$st.AdBlockJob
+                    if(-not $j.Job.Proc.HasExited -and ((Get-Date)-[datetime]$j.Started).TotalMinutes -lt 5){ return }; $s.Stop()
+                    $res=$null; try{ $res=Get-Content -LiteralPath $j.Job.ResultFile -Raw | ConvertFrom-Json; Remove-Item -LiteralPath $j.Job.ResultFile -Force -ErrorAction SilentlyContinue }catch{}
+                    $msg=if($res -and $res.Ok){ if($j.On){ 'Ad and tracker blocking is on: {0:N0} sites blocked in every browser and app.' -f [int]$res.Count }else{ 'Ad and tracker blocking is off - the hosts file is back as it was.' } }
+                         else{ 'Not changed: {0}' -f $(if($res -and [string]$res.Message){[string]$res.Message}else{'Windows'' permission was not given.'}) }
+                    try{ Write-YumLog ('Ad and tracker blocking: {0}' -f $msg) }catch{}
+                    $st.Ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}
+                    $st.AdBlock=@(New-YumHostsBlockRow); Update-YumSecurityList -State $st; try{ Update-YumSecurityExplanation -State $st }catch{}
                 })
                 $tm.Start()
             }
@@ -1113,10 +1139,10 @@ function Show-YumVpn {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Vpn.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroCheck','HeroSpeed','ViewMode','HeroCard','SimplePanel','DetailedPanel','BigPower','BigPowerText','BigState','BigSub','Place','TileSeen','TileSeenBtn','TileSpeed','TileSpeedBtn','TileNet','AutoOpenWifi','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
+        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroCheck','HeroSpeed','ViewMode','HeroCard','SimplePanel','DetailedPanel','BigPower','BigPowerText','BigState','BigSub','Place','TileSeen','TileSeenBtn','TileAds','TileAdsBtn','TileSpeed','TileSpeedBtn','TileNet','AutoOpenWifi','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
         $state=@{Mode='Vpn';Window=$window;Ui=$ui;Net=@();Wg=@();VpnApp=@();Dns=@();Speed=@(New-YumSpeedRow);SpeedBusy=$false;Conn=$null;DnsJob=$null;WgJob=$null;Jobs=0;Busy=$false;Message=''}
         $window.Tag=$state; $script:YumVpnPageState=$state
-        foreach($c in 'Items','Reload','Act','Act2','Close','HeroCheck','HeroSpeed','ViewMode','BigPower','Place','TileSeenBtn','TileSpeedBtn','AutoOpenWifi'){ $ui[$c].Tag=$state }; $ui.HeroAct.DataContext=$state   # HeroAct.Tag is the row it stands for
+        foreach($c in 'Items','Reload','Act','Act2','Close','HeroCheck','HeroSpeed','ViewMode','BigPower','Place','TileSeenBtn','TileSpeedBtn','TileAdsBtn','AutoOpenWifi'){ $ui[$c].Tag=$state }; $ui.HeroAct.DataContext=$state   # HeroAct.Tag is the row it stands for
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumSecurityExplanation -State $s.Tag }catch{} })
         $ui.Act.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag }catch{} })
         $ui.Act2.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Second }catch{} })
@@ -1139,6 +1165,7 @@ function Show-YumVpn {
         }catch{} })
         $ui.TileSeenBtn.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Action 'vpncheck' }catch{} })
         $ui.TileSpeedBtn.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Action 'speedtest' }catch{} })
+        $ui.TileAdsBtn.Add_Click({param($s,$e) try{ $r=@($s.Tag['AdBlock'])[0]; if($r -and [string]$r.Action){ Invoke-YumSecurityAction -State $s.Tag -Action ([string]$r.Action) } }catch{} })   # 5.28.4
         $ui.AutoOpenWifi.Add_Click({param($s,$e) try{ if($s.Tag['AutoBusy']){ return }; Update-YumConfigValue -Name VpnAutoConnectOpenWifi -Value ([bool]$s.IsChecked); Show-YumToast -Text $(if($s.IsChecked){'The VPN connects by itself on open Wi-Fi.'}else{'YUMRAM only warns on open Wi-Fi.'}) }catch{} })
         $ui.HeroSpeed.Add_Click({param($s,$e) try{ $st=$s.Tag; foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq 'Internet speed'){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st -Action 'speedtest' }catch{} })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })

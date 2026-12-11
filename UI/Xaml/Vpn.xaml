@@ -78,7 +78,7 @@
             </StackPanel>
           </StackPanel>
         </Border>
-        <UniformGrid Columns="3" Margin="0,12,0,0">
+        <UniformGrid Columns="4" Margin="0,12,0,0">
           <Border Style="{StaticResource Card}" Margin="0,0,6,0" Padding="16,12">
             <StackPanel>
               <TextBlock Text="WHAT WEBSITES SEE" Style="{StaticResource StatLabel}"/>
@@ -93,11 +93,18 @@
               <Button x:Name="TileSpeedBtn" Content="Test my speed" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Padding="10,3" Margin="0,8,0,0" ToolTip="Download, upload and ping with Cloudflare's public speed test (about 15 seconds, only on this click)."/>
             </StackPanel>
           </Border>
-          <Border Style="{StaticResource Card}" Margin="6,0,0,0" Padding="16,12">
+          <Border Style="{StaticResource Card}" Margin="6,0,6,0" Padding="16,12">
             <StackPanel>
               <TextBlock Text="THIS NETWORK" Style="{StaticResource StatLabel}"/>
               <TextBlock x:Name="TileNet" Text="Checking…" TextWrapping="Wrap" Margin="0,6,0,0" MinHeight="38" FontSize="13"/>
-              <CheckBox x:Name="AutoOpenWifi" Content="Connect by itself on open Wi-Fi" Margin="0,10,0,0" ToolTip="Cafés, hotels and airports: when you join a Wi-Fi without a password, YUMRAM connects the VPN for you (never while a game runs)."/>
+              <CheckBox x:Name="AutoOpenWifi" Margin="0,10,0,0" ToolTip="Cafés, hotels and airports: when you join a Wi-Fi without a password, YUMRAM connects the VPN for you (never while a game runs)."><TextBlock Text="Connect by itself on open Wi-Fi" TextWrapping="Wrap"/></CheckBox>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Margin="6,0,0,0" Padding="16,12">
+            <StackPanel>
+              <TextBlock Text="ADS AND TRACKERS" Style="{StaticResource StatLabel}"/>
+              <TextBlock x:Name="TileAds" Text="Checking…" TextWrapping="Wrap" Margin="0,6,0,0" MinHeight="38" FontSize="13"/>
+              <Button x:Name="TileAdsBtn" Content="Turn on" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Padding="10,3" Margin="0,8,0,0" ToolTip="Blocks about 10,000 known ad, tracking and malware sites in every browser and app (Windows' hosts file). Windows asks for administrator permission; turn it off here any time."/>
             </StackPanel>
           </Border>
         </UniformGrid>

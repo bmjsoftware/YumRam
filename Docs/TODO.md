@@ -39,14 +39,15 @@ Committed locally, waiting for the weekly push:
 - [x] **Free-space wipe** (5.28.4, Disk cleanup > Wipe free space; hard drives only, cipher /w): overwrite a hard drive's free space so files deleted earlier can't be recovered either
       (CCleaner Drive Wiper, Eraser). Hard drives only; on SSDs explain encryption instead.
 - [ ] **Undelete**: find recently deleted files on a drive and bring them back (Recuva, Glary File Undelete).
-- [ ] **Right-click menu cleaner**: list the shell extensions and *Open with* entries that other programs add, and switch
-      them off (CCleaner, ShellExView, Glary Context Menu Manager). Uses `Shell Extensions\Blocked`; undoable.
+- [x] **Right-click menu cleaner** (5.28.4, Startup page > Right-click menu): menu commands and menu add-ons that programs
+      add, turned off for your account (LegacyDisable / `Shell Extensions\Blocked`), Turn on puts them back. Not yet:
+      the *Open with* list and Windows 11's packaged (Store app) menu entries.
 - [x] **Disk space map**: already on Disk cleanup ("What's using my disk": biggest folders with drill-down and biggest files) since 5.15.2.
 - [x] **Driver updates check** (Updates page; 5.28.4 adds a restore point first, like Driver Booster): show outdated drivers from Windows Update's own driver catalog (IObit Driver Booster,
       Snappy Driver Installer). No third-party driver downloads.
 - [x] **Program updater**: already on the Updates page (winget, Skip this version / Never update this, history; #19).
       Check how much of this the Updates page already covers.
-- [ ] **Hosts-file ad and tracker blocking** as a switch, with undo (AdGuard, Wise Care 365 privacy).
+- [x] **Hosts-file ad and tracker blocking** (5.28.4, VPN page): one switch, about 10,000 sites (Peter Lowe + AdAway), undo and uninstall remove it (AdGuard, Wise Care 365 privacy).
 - [ ] **Temperature and fan readings** where Windows exposes them (HWiNFO, Core Temp, Speccy).
 - [x] **Scheduled cleanup**: already on Disk cleanup (opt-in weekly automatic clean of the safest categories) since 5.15.2.
 - [x] **Startup impact** (5.28.4, Startup page column; Task Manager's thresholds, last 5 sign-ins averaged): how much each startup program costs at sign-in (Autoruns, Advanced SystemCare).
@@ -88,10 +89,10 @@ Committed locally, waiting for the weekly push:
 
 | Program | What it does well | YUMRAM status |
 |---|---|---|
-| CCleaner | Cleanup, browser cleanup, right-click menu, drive wiper, scheduled cleaning | Cleanup ✓ · right-click menu, wiper, schedule: to do |
+| CCleaner | Cleanup, browser cleanup, right-click menu, drive wiper, scheduled cleaning | Cleanup ✓ · right-click menu ✓ (5.28.4) · wiper, schedule: to do |
 | BleachBit | Deep app-cache cleaning, shredder | App caches ✓ · shredder: to do |
-| Glary Utilities | All-in-one: undelete, shredder, context menu, duplicates | Duplicates ✓ · undelete, shredder: to do |
-| Wise Care 365 | Cleanup, privacy, startup, system tune-up | Mostly ✓ · hosts blocking: to do |
+| Glary Utilities | All-in-one: undelete, shredder, context menu, duplicates | Duplicates ✓ · context menu ✓ (5.28.4) · undelete, shredder: to do |
+| Wise Care 365 | Cleanup, privacy, startup, system tune-up | Mostly ✓ · hosts blocking ✓ (5.28.4) |
 | IObit Advanced SystemCare | One-click care, startup boot time, light/dark skins. Reviewers dislike its Pro upsell and "install our other programs" buttons | One click ✓ · themes ✓ · no upsell or bundled offers ✓ · boot time: to do |
 | IObit Driver Booster | Outdated drivers in one list, restore point before installing, scan on start (can be turned off) | Drivers and firmware from Windows Update ✓ · restore point first ✓ (5.28.4) · no third-party driver sites (on purpose) |
 | IObit Uninstaller | Uninstall with leftovers, bundled-software and browser-plugin removal, install monitor | Leftovers ✓ · browser extensions: check · install monitor: to do |
