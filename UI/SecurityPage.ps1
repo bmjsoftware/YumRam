@@ -475,6 +475,15 @@ function Start-YumVirusTotalCheck {
     }
 }
 
+function Update-YumClamFoundFromLog {
+    # 5.28.6 (GitHub #36): the page lists the last scan's finds after a restart (they were only counted: "3 found" and
+    # nothing to click). A scan running now fills the list itself.
+    param([hashtable]$State)
+    if([bool]$State['Busy']){ return }
+    $State.ClamFound=@(@(Get-YumLastScanFinds) | ForEach-Object { New-YumScanFindRow -Find $_ -Engine 'YUMRAM' })
+    try{ Update-YumSecurityList -State $State }catch{}
+}
+
 function Remove-YumVirusTotalCleanFinds {
     # Drops scan finds VirusTotal called clean from the list (they stay in the scan report, with why).
     param([hashtable]$State,[string[]]$Paths)
@@ -840,7 +849,7 @@ function Invoke-YumClamBackground {
                 if($null -ne $res -and [int]$res.Before -gt [int]$res.After){
                     try{ Write-YumLog ('Last scan re-checked with YUMRAM {0}: {1} of {2} find(s) were false alarms or are gone ({3} left).' -f [string]$script:Yum.Config['Version'],([int]$res.Before-[int]$res.After),[int]$res.Before,[int]$res.After) }catch{}
                     try{ Show-YumToast -Text $(if([int]$res.After -eq 0){'Your last virus scan''s finds were false alarms - nothing to do.'}else{'Your last virus scan was re-checked: {0} find(s) left.' -f [int]$res.After}) }catch{}
-                    $sec=$script:Yum.Pages['Security']; if($null -ne $sec -and $null -ne $sec.Window.Tag){ try{ Update-YumClamPanel -State $sec.Window.Tag }catch{} }
+                    $sec=$script:Yum.Pages['Security']; if($null -ne $sec -and $null -ne $sec.Window.Tag){ try{ Update-YumClamFoundFromLog -State $sec.Window.Tag; Update-YumClamPanel -State $sec.Window.Tag }catch{} }
                 }
             }
             if($op -in 'watch','usb','weekly' -and $null -ne $res){
@@ -1302,6 +1311,7 @@ function Show-YumSecurity {
         foreach($n in 'Items','Sections','ViewMode','Reload','SimpleSec','DetailSec','SimpleItems','AdminPill','AdminText','SumState','SumFix','SumThreat','SumClam','SumClamRun','HeroIcon','ScanSettings','ClamOptionsCard','AreaProtection','AreaThreats','AreaPrivacy','AreaBrowsers','AreaProtectionValue','AreaPrivacyValue','AreaBrowsersValue','ListTitle','ShowAll','ClamStatus','ClamBar','ClamOptions','ClamWatch','ClamAuto','ClamUsb','ClamWeekly','RansomGuardBox','ClamMenu','ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Security page control missing: $n" } }
         $state=@{Mode='Security';Window=$window;Ui=$ui;Checks=@();Net=@();Ext=@();Conn=$null;Threats=@();ClamFound=@();Quarantine=@();Privacy=@();Exposure=@();Dns=@();DnsJob=$null;Guard=@();DefJob=$null;Wg=@();WgJob=$null;ThreatDone=$null;Jobs=0;Busy=$false;ClamOp='';Progress=$null;Message=''}
         $window.Tag=$state; $script:YumSecurityState=$state   # 5.27.5: Guard alerts refresh an open page
+        try{ $state.ClamFound=@(@(Get-YumLastScanFinds) | ForEach-Object { New-YumScanFindRow -Find $_ -Engine 'YUMRAM' }) }catch{}   # 5.28.6 (GitHub #36): last scan's finds after a restart
         $ui.ViewMode.Content=$(if((Get-YumViewMode) -eq 'Simple'){'Detailed view'}else{'Simple view'}); $ui.ViewMode.Add_Click({param($s,$e) try{ Switch-YumViewMode }catch{} })
         $ui.Sections.Tag=$state; $ui.Sections.Add_SelectionChanged({param($s,$e) try{ if($e.OriginalSource -eq $s){ Update-YumSecurityList -State $s.Tag; if($s.Tag.Ui.Items.Items.Count -and $null -eq $s.Tag.Ui.Items.SelectedItem){ $s.Tag.Ui.Items.SelectedIndex=0 } } }catch{} })   # 5.25.0 sections
         foreach($c in 'Items','Reload','Act','Act2','Close','ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ShowAll','ScanSettings'){ $ui[$c].Tag=$state }

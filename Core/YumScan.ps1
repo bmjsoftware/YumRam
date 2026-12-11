@@ -222,20 +222,53 @@ function Test-YumLastScanFindsRecheck {
     return ([int]$cfg['OwnScanFound'] -gt 0 -and [string]$cfg['OwnScanRecheckedVersion'] -ne [string]$cfg['Version'])
 }
 
+function Get-YumScanFindHost {
+    # The file on disk that holds a find: the archive for "a.zip>b.exe", the file for a hidden stream "x.exe:s".
+    param([string]$Path)
+    $f=([string]$Path -split '>',2)[0]
+    if($f -match '^(?<h>[A-Za-z]:\\[^:]+):[^\\]+$'){ $f=$Matches['h'] }
+    return $f
+}
+
+function Read-YumLastScanLog {
+    # The last scan report split into its head lines and its finds (Line, Path, Threat, Layer).
+    param([string]$Path=(Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'))
+    $head=New-Object System.Collections.Generic.List[string]; $finds=New-Object System.Collections.Generic.List[object]
+    if([IO.File]::Exists($Path)){
+        foreach($l in @([IO.File]::ReadAllLines($Path))){
+            if($l -match '^(?<p>[A-Za-z]:\\.+?|\\\\.+?): (?<t>[^:]+?) \((?<y>[a-z]+)\)$'){ $finds.Add([pscustomobject]@{Line=$l;Path=$Matches['p'];Threat=$Matches['t'];Layer=$Matches['y']}) }
+            elseif($l -match '^(?<p>.+?): (?<t>[^:]+?) \((?<y>memory)\)$'){ $finds.Add([pscustomobject]@{Line=$l;Path='';Threat=$Matches['t'];Layer='memory'}) }
+            else{ $head.Add($l) }
+        }
+    }
+    return [pscustomobject]@{Head=[string[]]$head.ToArray();Finds=[object[]]$finds.ToArray()}
+}
+
+function Get-YumLastScanFinds {
+    # 5.28.6 (GitHub #36): the last scan's finds as scan finds (Path, Threat, Layer, Detail), so the Security page lists
+    # them - with Quarantine and VirusTotal buttons - after YUMRAM restarts, not only "N found". Finds in a program's
+    # memory (it has restarted since) and finds whose file is gone are left out.
+    $out=New-Object System.Collections.Generic.List[object]
+    foreach($f in @((Read-YumLastScanLog).Finds)){
+        if([string]$f.Layer -eq 'memory' -or -not $f.Path){ continue }
+        $h=Get-YumScanFindHost -Path $f.Path; if(-not $h -or -not [IO.File]::Exists($h)){ continue }
+        $out.Add([pscustomobject]@{Path=[string]$f.Path;Threat=[string]$f.Threat;Layer=[string]$f.Layer;Detail=''})
+    }
+    return $out.ToArray()
+}
+
 function Update-YumLastScanFinds {
     # Re-checks every file the last scan listed with today's engine and skipped folders; a file that is gone, now clean,
     # or a find in a program's memory (that program has since closed or restarted) is dropped. Rewrites the list in
     # last-yumram-scan.txt and returns @{Before;After;Dropped}. Runs in the background (it loads the rules).
     $log=Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'
     if(-not [IO.File]::Exists($log)){ return [pscustomobject]@{Before=0;After=0;Dropped=@()} }
-    $lines=@([IO.File]::ReadAllLines($log))
-    $head=New-Object System.Collections.Generic.List[string]; $finds=New-Object System.Collections.Generic.List[object]
-    foreach($l in $lines){
-        if($l -match '^(?<p>[A-Za-z]:\\.+?|\\\\.+?): (?<t>[^:]+?) \((?<y>[a-z]+)\)$'){ $finds.Add([pscustomobject]@{Line=$l;Path=$Matches['p'];Layer=$Matches['y']}) }
-        elseif($l -match '^(?<p>.+?): (?<t>[^:]+?) \((?<y>memory)\)$'){ $finds.Add([pscustomobject]@{Line=$l;Path='';Layer='memory'}) }
-        else{ $head.Add($l) }
-    }
-    $files=@($finds | Where-Object { $_.Layer -ne 'memory' -and $_.Path -and [IO.File]::Exists($_.Path) } | ForEach-Object { $_.Path } | Select-Object -Unique)
+    $parsed=Read-YumLastScanLog -Path $log
+    $head=$parsed.Head; $finds=$parsed.Finds
+    # 5.28.6 (GitHub #36): a find inside an archive ("a.zip>b.exe") or a hidden data stream ("x.exe:s") is re-checked by
+    # scanning the file that holds it - checking that the find's own path exists dropped it as "gone" while the malware
+    # was still there.
+    $files=@($finds | Where-Object { $_.Layer -ne 'memory' -and $_.Path } | ForEach-Object { Get-YumScanFindHost -Path $_.Path } | Where-Object { $_ -and [IO.File]::Exists($_) } | Select-Object -Unique)
     $still=@{}
     if($files.Count){
         $sh=[hashtable]::Synchronized(@{Files=0;Current='';Phase='';Cancel=$false;Kind='Recheck';Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))})
@@ -246,6 +279,16 @@ function Update-YumLastScanFinds {
         foreach($h in @((Select-YumCountedScanFinds -Found @($sh.Found)).Kept)){ $still[[string]$h.Path]=$true }   # 5.28.5: same rule as a scan
     }
     $kept=@($finds | Where-Object { $_.Layer -ne 'memory' -and $_.Path -and $still.ContainsKey($_.Path) })
+    # 5.28.6 (GitHub #36): a file VirusTotal already called a false alarm (its answer is cached) stays off the list.
+    if($kept.Count -and (Get-Command Test-YumVirusTotalClean -ErrorAction SilentlyContinue)){
+        $vt=$null; try{ $vt=Get-YumVirusTotalCache }catch{}
+        if($vt -and $vt.Count){
+            $kept=@($kept | Where-Object {
+                $p=[string]$_.Path; if($p -match '>' -or $p -match '^[A-Za-z]:\\.*:' -or -not [IO.File]::Exists($p)){ return $true }
+                $sha=''; try{ $sha=(Get-FileHash -LiteralPath $p -Algorithm SHA256 -ErrorAction Stop).Hash }catch{ return $true }
+                -not (Test-YumVirusTotalClean -Sha256 $sha -Cache $vt) })
+        }
+    }
     $dropped=@($finds | Where-Object { $kept -notcontains $_ })
     try{
         $out=New-Object System.Collections.Generic.List[string]; foreach($l in $head){ $out.Add($l) }

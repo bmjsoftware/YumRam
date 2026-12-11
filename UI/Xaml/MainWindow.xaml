@@ -269,9 +269,9 @@
                 <Ellipse x:Name="MemoryRingTrack" Stroke="{StaticResource SeriesMemory}" StrokeThickness="8" Opacity="0.22"/>
                 <Path x:Name="MemoryRing" Stroke="{StaticResource SeriesMemory}" StrokeThickness="8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                  <TextBlock Text="used" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="10"/>
+                  <TextBlock Text="used" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="12"/>
                   <TextBlock x:Name="MemoryRingText" Text="--%" FontSize="17" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
-                  <TextBlock x:Name="MemoryRingState" Text="" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="10"/>
+                  <TextBlock x:Name="MemoryRingState" Text="" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="12"/>
                 </StackPanel>
               </Grid>
               <StackPanel Grid.Column="1" VerticalAlignment="Center">
@@ -296,9 +296,9 @@
                 <Ellipse x:Name="CpuRingTrack" Stroke="{StaticResource SeriesCpu}" StrokeThickness="8" Opacity="0.22"/>
                 <Path x:Name="CpuRing" Stroke="{StaticResource SeriesCpu}" StrokeThickness="8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                  <TextBlock Text="busy" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="10"/>
+                  <TextBlock Text="busy" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="12"/>
                   <TextBlock x:Name="CpuRingText" Text="--%" FontSize="17" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
-                  <TextBlock x:Name="CpuRingState" Text="" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="10"/>
+                  <TextBlock x:Name="CpuRingState" Text="" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="12"/>
                 </StackPanel>
               </Grid>
               <StackPanel Grid.Column="1" VerticalAlignment="Center">
@@ -322,9 +322,9 @@
                 <Ellipse x:Name="GpuRingTrack" Stroke="{StaticResource SeriesGpu}" StrokeThickness="8" Opacity="0.22"/>
                 <Path x:Name="GpuRing" Stroke="{StaticResource SeriesGpu}" StrokeThickness="8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                  <TextBlock Text="busy" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="10"/>
+                  <TextBlock Text="busy" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="12"/>
                   <TextBlock x:Name="GPU" Text="--%" FontSize="17" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
-                  <TextBlock x:Name="GpuRingState" Text="" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="10"/>
+                  <TextBlock x:Name="GpuRingState" Text="" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="12"/>
                 </StackPanel>
               </Grid>
               <StackPanel Grid.Column="1" VerticalAlignment="Center">
@@ -344,9 +344,9 @@
                 <Ellipse x:Name="DiskRingTrack" Stroke="#7DD3FC" StrokeThickness="8" Opacity="0.22"/>
                 <Path x:Name="DiskRing" Stroke="#7DD3FC" StrokeThickness="8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                  <TextBlock Text="busy" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="10"/>
+                  <TextBlock Text="busy" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="12"/>
                   <TextBlock x:Name="DiskBusy" Text="--%" FontSize="17" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
-                  <TextBlock x:Name="DiskRingState" Text="" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="10"/>
+                  <TextBlock x:Name="DiskRingState" Text="" Style="{StaticResource Caption}" HorizontalAlignment="Center" FontSize="12"/>
                 </StackPanel>
               </Grid>
               <StackPanel Grid.Column="1" VerticalAlignment="Center">

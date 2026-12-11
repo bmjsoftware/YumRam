@@ -12,6 +12,8 @@
 
 [Download](https://github.com/bmjsoftware/YumRam/releases/latest) · [Website](https://bmjsoftware.github.io/yumram/) · [What's new](CHANGELOG.md) · [How it works](#how-it-works) · [FAQ](#faq)
 
+If YUMRAM helped you, a ⭐ [star on GitHub](https://github.com/bmjsoftware/YumRam) helps other people find it, and helps us get the installer code-signed.
+
 </div>
 
 > [!IMPORTANT]
