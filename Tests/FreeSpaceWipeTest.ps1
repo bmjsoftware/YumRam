@@ -9,7 +9,8 @@ $script:Yum.Config.Logging=$false
 
 # Which drives can be wiped.
 Assert-That ((Get-YumFreeSpaceWipeRefusal -Kind 'HDD' -Format 'NTFS') -eq '') 'An NTFS hard drive can be wiped.'
-Assert-That ((Get-YumFreeSpaceWipeRefusal -Kind '' -Format 'NTFS' -Type 'Removable') -eq '') 'An NTFS USB drive of unknown kind can be wiped.'
+Assert-That ((Get-YumFreeSpaceWipeRefusal -Kind '' -Format 'NTFS' -Type 'Removable') -match 'USB stick') '5.28.5: a USB stick or memory card (Removable, kind unknown) is refused - flash wears out.'
+Assert-That ((Get-YumFreeSpaceWipeRefusal -Kind '' -Format 'NTFS' -Type 'Fixed') -eq '') 'An external USB hard drive (Fixed, kind unknown) can still be wiped.'
 Assert-That ((Get-YumFreeSpaceWipeRefusal -Kind 'SSD' -Format 'NTFS') -match 'SSD.*TRIM') 'An SSD is refused, with the reason.'
 Assert-That ((Get-YumFreeSpaceWipeRefusal -Kind 'HDD' -Format 'FAT32') -match 'FAT32') 'A FAT32 drive is refused.'
 Assert-That ((Get-YumFreeSpaceWipeRefusal -Kind 'HDD' -Format 'NTFS' -Type 'Network') -ne '') 'A network drive is refused.'

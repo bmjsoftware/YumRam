@@ -612,18 +612,18 @@ function Invoke-YumSecurityAction {
                     $tg=$d.Target; if($null -eq $tg -or $null -eq $tg.Choice){ return }
                     $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Use {0} for {1}?`n`n{2}`n`nWindows asks for administrator permission. Undo puts back exactly what you have now ({3})." -f $tg.Choice.Name,$ad.Alias,$tg.Choice.Note,$(if($ad.Static){$ad.Servers -join ', '}else{'automatic from your router'})),'YUMRAM - DNS',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
                     if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
-                    Save-YumDnsUndo -Adapter $ad
+                    $madeUndo=[bool](Save-YumDnsUndo -Adapter $ad)
                     $job=Start-YumDnsChange -Index $ad.Index -Servers @($tg.Choice.Primary,$tg.Choice.Secondary); $what=('Now using {0}.' -f $tg.Choice.Name)
                 } else {
-                    $u=Get-YumDnsUndo; if($null -eq $u){ return }
+                    $madeUndo=$false; $u=Get-YumDnsUndo; if($null -eq $u){ return }
                     $job=Start-YumDnsChange -Index ([int]$u.Index) -Servers $(if([bool]$u.Static -and @($u.Servers).Count){ @($u.Servers) }else{ @('reset') }); $what='DNS is back to what you had.'
                 }
                 $ui.Details.Text='Waiting for Windows'' permission…'
-                $State.DnsJob=@{Job=$job;Undo=($a -eq 'dnsundo');What=$what}
+                $State.DnsJob=@{Job=$job;Undo=($a -eq 'dnsundo');What=$what;MadeUndo=$madeUndo}
                 $tm=New-Object System.Windows.Threading.DispatcherTimer; $tm.Interval=[TimeSpan]::FromMilliseconds(500); $tm.Tag=$State
                 $tm.Add_Tick({param($s,$e) $st=$s.Tag; $j=$st.DnsJob; if(-not $j.Job.Proc.HasExited){ return }; $s.Stop()
                     $res=$null; try{ $res=Get-Content -LiteralPath $j.Job.ResultFile -Raw | ConvertFrom-Json; Remove-Item -LiteralPath $j.Job.ResultFile -Force -ErrorAction SilentlyContinue }catch{}
-                    if($res -and $res.Ok){ if($j.Undo){ Clear-YumDnsUndo }; $msg=$j.What; try{ Write-YumLog ('DNS: {0}' -f $msg) }catch{} } else { $msg=('DNS not changed: {0}' -f $(if($res){[string]$res.Message}else{'Windows'' permission was not given.'})); if(-not $j.Undo){ Clear-YumDnsUndo } }
+                    if($res -and $res.Ok){ if($j.Undo){ Clear-YumDnsUndo }; $msg=$j.What; try{ Write-YumLog ('DNS: {0}' -f $msg) }catch{} } else { $msg=('DNS not changed: {0}' -f $(if($res){[string]$res.Message}else{'Windows'' permission was not given.'})); if(-not $j.Undo -and $j['MadeUndo']){ Clear-YumDnsUndo } }   # 5.28.5: only a record this change made
                     $st.Ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}
                     Start-YumSecurityJob -State $st -Work { param($a) Get-YumDnsBenchmark } -Done { param($st2,$res2) $b=$res2 | Select-Object -Last 1; if($b){ $st2.Dns=@(New-YumDnsRow -Bench $b) }; Update-YumSecurityList -State $st2; Update-YumSecurityExplanation -State $st2 }
                 })

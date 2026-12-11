@@ -33,6 +33,16 @@ Assert-That ($ok.State -eq 'Good' -and $ok.ActionText -eq 'Use Quad9 (blocks mal
 $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
 Assert-That ($sp -match "'dnstest'" -and $sp -match "'dnsset','dnsundo'" -and $sp -match 'Save-YumDnsUndo' -and $sp -match 'Undo the DNS change') 'Test, switch and Undo are wired on the Security page.'
 Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'App\Bootstrap.ps1')) -match 'Core\\Dns\.ps1') 'The DNS module is loaded.'
+# 5.28.5: a second change that fails must not delete the record of your original DNS (only one it made itself).
+$oldDir=$script:Yum.ConfigDirectory; $dd=Join-Path $env:TEMP ('yum-dns-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $dd | Out-Null
+try{
+    $script:Yum.ConfigDirectory=$dd
+    $orig=[pscustomobject]@{Index=7;Alias='Wi-Fi';Static=$true;Servers=@('192.168.1.53')}
+    Assert-That ([bool](Save-YumDnsUndo -Adapter $orig)) 'The first change makes the undo record.'
+    Assert-That (-not [bool](Save-YumDnsUndo -Adapter ([pscustomobject]@{Index=7;Alias='Wi-Fi';Static=$true;Servers=@('8.8.8.8')}))) 'A later change does not make (or replace) it.'
+    Assert-That (@((Get-YumDnsUndo).Servers) -contains '192.168.1.53') 'The original DNS is what Undo restores.'
+    Assert-That ($sp -match "if\(-not \`$j\.Undo -and \`$j\['MadeUndo'\]\)\{ Clear-YumDnsUndo \}") 'A failed change clears only a record it made.'
+}finally{ $script:Yum.ConfigDirectory=$oldDir; Remove-Item -LiteralPath $dd -Recurse -Force -ErrorAction SilentlyContinue }
 # --- build and repo: version details, CI release, wording, funding
 $vc=& (Join-Path $repoRoot 'Tools\New-VersionInfo.ps1') -Version '1.2.3'
 try{ $vt=[IO.File]::ReadAllText($vc); Assert-That ($vt -match 'AssemblyVersion\("1\.2\.3\.0"\)' -and $vt -match 'AssemblyFileVersion\("1\.2\.3\.0"\)' -and $vt -match 'BMJ Software') 'Version details are generated from VERSION.' } finally { Remove-Item -LiteralPath $vc -Force -ErrorAction SilentlyContinue }

@@ -1107,6 +1107,9 @@ function Remove-YumPathToRecycleBin {
     if($lock.Count -gt 0){
         return [pscustomobject]@{Ok=$false;Why=('not removed: a file in it is in use by {0}. Close it (or restart Windows), then use Disk cleanup > "Leftovers of removed programs".' -f ($lock -join ', '))}
     }
+    # 5.28.5: what cannot go to the Recycle Bin is not removed (Windows would delete it for good without asking).
+    $room=Get-YumRecycleBinRoom -Path $Path
+    if(-not $room.Fits){ return [pscustomobject]@{Ok=$false;Why=('not removed: {0}, so removing it could not be undone. If you are sure, delete it yourself in File Explorer.' -f $room.Why)} }
     try{
         if($File){ [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($Path,[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin) }
         else{ [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($Path,[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin) }

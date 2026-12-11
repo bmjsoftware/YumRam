@@ -254,6 +254,55 @@ function Merge-YumHashtable {
     }
 }
 
+function Get-YumRecycleBinRoom {
+    # 5.28.5: can Path (Bytes, or measured) really go to the Recycle Bin? Windows deletes for good - silently, with the
+    # "only error dialogs" option YUMRAM uses - what is too big for the bin, or on a drive without one, or when the bin
+    # is set to "don't move files to the Recycle Bin". Callers then refuse instead of calling that "moved to the
+    # Recycle Bin". Here (Config.ps1) because every background job loads this file. Returns @{Fits;Why}.
+    param([string]$Path,[long]$Bytes=-1)
+    try{
+        $full=[IO.Path]::GetFullPath($Path); $root=[IO.Path]::GetPathRoot($full)
+        if(-not $root -or $root.StartsWith('\\')){ return [pscustomobject]@{Fits=$false;Why='it is on a network drive, which has no Recycle Bin'} }
+        $drive=New-Object IO.DriveInfo($root)
+        if($drive.DriveType -ne [IO.DriveType]::Fixed){ return [pscustomobject]@{Fits=$false;Why='this drive has no Recycle Bin'} }
+        if($null -eq (Get-Variable -Name YumRecycleBinCache -Scope Script -ValueOnly -ErrorAction SilentlyContinue)){ $script:YumRecycleBinCache=@{} }
+        $letter=$root.Substring(0,2).ToUpperInvariant()
+        if(-not $script:YumRecycleBinCache.ContainsKey($letter)){
+            $nuke=$false; $capMB=-1.0
+            try{
+                $vol=Get-CimInstance Win32_Volume -Filter ("DriveLetter='{0}'" -f $letter) -ErrorAction Stop | Select-Object -First 1
+                $guid=[regex]::Match([string]$vol.DeviceID,'\{[0-9A-Fa-f-]+\}').Value
+                if($guid){
+                    $k=Get-ItemProperty -LiteralPath ('HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\'+$guid) -ErrorAction Stop
+                    if($k.PSObject.Properties['NukeOnDelete'] -and [int]$k.NukeOnDelete -eq 1){ $nuke=$true }
+                    if($k.PSObject.Properties['MaxCapacity']){ $capMB=[double]$k.MaxCapacity }
+                }
+            }catch{}
+            if($capMB -le 0){ $capMB=[double]$drive.TotalSize*0.05/1MB }   # Windows' default size: about 5% of the drive
+            $script:YumRecycleBinCache[$letter]=[pscustomobject]@{Nuke=$nuke;CapBytes=[double]$capMB*1MB}
+        }
+        $bin=$script:YumRecycleBinCache[$letter]
+        if($bin.Nuke){ return [pscustomobject]@{Fits=$false;Why='the Recycle Bin is turned off for this drive'} }
+        if($Bytes -lt 0){
+            # Measure, stopping as soon as it is clearly too big.
+            $Bytes=0L
+            if([IO.File]::Exists($full)){ $Bytes=(New-Object IO.FileInfo($full)).Length }
+            else{
+                $stack=New-Object Collections.Generic.Stack[string]; $stack.Push($full)
+                while($stack.Count -and $Bytes -le $bin.CapBytes){
+                    $d=$stack.Pop()
+                    try{ foreach($f in (New-Object IO.DirectoryInfo($d)).GetFiles()){ $Bytes+=$f.Length } }catch{}
+                    try{ foreach($s in (New-Object IO.DirectoryInfo($d)).GetDirectories()){ if(-not ($s.Attributes -band [IO.FileAttributes]::ReparsePoint)){ $stack.Push($s.FullName) } } }catch{}
+                }
+            }
+        }
+        if([double]$Bytes -gt $bin.CapBytes){ return [pscustomobject]@{Fits=$false;Why=('it is too big for the Recycle Bin ({0:N1} GB)' -f ($Bytes/1GB))} }
+        return [pscustomobject]@{Fits=$true;Why=''}
+    }catch{
+        return [pscustomobject]@{Fits=$true;Why=''}   # could not tell: same as before 5.28.5
+    }
+}
+
 function Test-YumTestWritingRealConfig {
     # 5.27.5: a test script (anything under ...\Tests\) must never save into the real YUMRAM folder's config.json.
     # About 30 tests load the real settings, set Logging=$false and then save - that left the user's activity log

@@ -163,6 +163,7 @@ static class YumramLauncher
         target = Path.GetFullPath(target).TrimEnd('\\');
         if (!File.Exists(Path.Combine(staging, @"App\YUMRAM.ps1"))) throw new InvalidOperationException("The update package is incomplete (App\\YUMRAM.ps1 missing).");
         if (!File.Exists(Path.Combine(target, @"App\YUMRAM.ps1"))) throw new InvalidOperationException("The target folder is not a YUMRAM folder: " + target);
+        if (IsDevCopy(target)) throw new InvalidOperationException("The target folder is a development copy (git folder); nothing was changed.");   // 5.28.5
 
         int pid;
         int waitSeconds = 30; int ws; if (int.TryParse(Arg(args, "--wait-seconds"), out ws) && ws > 0) waitSeconds = ws;
@@ -241,8 +242,22 @@ static class YumramLauncher
         return false;
     }
 
+    // 5.28.5: a development copy (a git folder, or a git worktree where .git is a file) is never overwritten or removed
+    // by the launcher - an auto-update once overwrote work in the repo YUMRAM runs from.
+    internal static bool IsDevCopy(string dir)
+    {
+        try { string g = Path.Combine(dir.Trim('"').TrimEnd('\\'), ".git"); return Directory.Exists(g) || File.Exists(g); }
+        catch { return false; }
+    }
+
     static int Rollback(string root, bool restart)
     {
+        if (IsDevCopy(root))
+        {
+            Log(root, "Rollback refused: this is a development copy (git folder).");
+            if (restart) MessageBox.Show("This is a development copy of YUMRAM (a git folder). Nothing was changed - use git to go back.", "YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 3;
+        }
         string previous = Path.Combine(root, ".previous");
         if (!File.Exists(Path.Combine(previous, @"App\YUMRAM.ps1")))
         {
@@ -359,9 +374,9 @@ static class YumramLauncher
     static int Uninstall(string root, bool silent)
     {
         string script = Path.Combine(root, @"App\YUMRAM.ps1");
-        if (!File.Exists(script) || Directory.Exists(Path.Combine(root, ".git")))
+        if (!File.Exists(script) || IsDevCopy(root))
         {
-            if (!silent) MessageBox.Show(Directory.Exists(Path.Combine(root, ".git")) ? "This is a development copy of YUMRAM (a git folder). Nothing was removed." : "This folder does not look like a YUMRAM install. Nothing was removed.", "Uninstall YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (!silent) MessageBox.Show(IsDevCopy(root) ? "This is a development copy of YUMRAM (a git folder). Nothing was removed." : "This folder does not look like a YUMRAM install. Nothing was removed.", "Uninstall YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 3;
         }
         // 5.15: Windows settings turned off on the Windows bloat page stay off after uninstalling (that is usually

@@ -176,6 +176,9 @@ function Get-YumFreeSpaceWipeRefusal {
     param([string]$Kind,[string]$Format,[string]$Type='Fixed')
     if($Type -notin 'Fixed','Removable'){ return 'not a drive in or plugged into this PC' }
     if($Kind -eq 'SSD'){ return 'an SSD - Windows already erases deleted files there (TRIM), and filling it would only wear the drive' }
+    # 5.28.5: USB sticks and memory cards (Windows calls them Removable; their kind is unknown) are flash memory, and
+    # three passes over them only wear them out. External USB hard drives show as Fixed and stay allowed.
+    if($Kind -ne 'HDD' -and $Type -eq 'Removable'){ return 'a USB stick or memory card - flash memory, where wiping only wears it out' }
     if($Format -ne 'NTFS'){ return ('formatted {0} - Windows'' wipe tool works on NTFS drives' -f $(if($Format){$Format}else{'in an unknown way'})) }
     return ''
 }

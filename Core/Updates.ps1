@@ -326,6 +326,33 @@ function Get-YumSafeZipType {
     return $true
 }
 
+function Get-YumUpdateInstallBlock {
+    # 5.28.5: '' when YUMRAM can install Version over itself; otherwise why not, in plain words. The updater (YUMRAM.exe)
+    # refuses a YUMRAM folder that is - or sits inside - a link, which every OneDrive folder is. The failure count was
+    # kept in memory only, so each restart downloaded, tried, failed and restarted again: a loop every ~15 minutes.
+    param([string]$Version,[string]$Root=[string]$script:Yum.Root)
+    try{
+        $d=New-Object IO.DirectoryInfo([IO.Path]::GetFullPath($Root))
+        while($null -ne $d){
+            if($d.Exists -and ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)){ return 'YUMRAM is in a OneDrive or linked folder, where it cannot replace its own files' }
+            $d=$d.Parent
+        }
+    }catch{}
+    $a=Get-YumUpdateAttempts
+    if($a -and [string]$a.Version -eq $Version -and [int]$a.Count -ge 2){ return 'installing it did not work twice' }
+    return ''
+}
+function Get-YumUpdateAttemptsPath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'update-attempts.json') }
+function Get-YumUpdateAttempts { try{ $p=Get-YumUpdateAttemptsPath; if([IO.File]::Exists($p)){ return (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json) } }catch{}; return $null }
+function Add-YumUpdateAttempt {
+    # Counts automatic installs of one version (kept across restarts): a version that never lands is not tried forever.
+    param([string]$Version)
+    try{
+        $a=Get-YumUpdateAttempts; $n=if($a -and [string]$a.Version -eq $Version){ [int]$a.Count+1 }else{ 1 }
+        ([pscustomobject]@{Version=$Version;Count=$n;Last=(Get-Date).ToString('o')} | ConvertTo-Json) | Set-Content -LiteralPath (Get-YumUpdateAttemptsPath) -Encoding UTF8
+    }catch{}
+}
+
 function Install-YumUpdate {
     # Downloads, verifies and stages the update, then hands over to the new YUMRAM.exe.
     # Returns @{Success;Message;Staging}. With -NoLaunch (tests) it only stages.

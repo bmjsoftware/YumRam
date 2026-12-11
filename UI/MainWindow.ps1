@@ -547,6 +547,17 @@ function Update-YumAutoUpdate {
         if(((Get-Date)-[datetime]$script:Yum['LastUpdateCheckAsk']).TotalMinutes -ge 5){ $script:Yum['LastUpdateCheckAsk']=Get-Date; try{ Start-YumUpdateCheck }catch{} }
         if(-not (Test-YumAutoUpdateEnabled)){return}
         $info=$script:Yum['UpdateInfo']; if($null -eq $info -or [string]$info.Status -ne 'Available'){return}
+        # 5.28.5: when it cannot install here (OneDrive / linked folder, or it failed twice), say so once and stop -
+        # it used to download, try, fail and restart YUMRAM every ~15 minutes.
+        $block=Get-YumUpdateInstallBlock -Version ([string]$info.Latest)
+        if($block){
+            if([string]$script:Yum['UpdateBlockShown'] -ne [string]$info.Latest){
+                $script:Yum['UpdateBlockShown']=[string]$info.Latest
+                Write-YumLog ('Automatic update to {0} not tried: {1}.' -f $info.Latest,$block)
+                try{ $script:Yum.Ui.UpdateText.Text=('YUMRAM {0} is out, but it cannot update itself: {1}. Press "What''s new" to download it from the release page.' -f $info.Latest,$block) }catch{}
+            }
+            return
+        }
         $done=Receive-YumUpdateDownload
         if($null -ne $done){
             if([bool]$done.Success){ $script:Yum['UpdateStaged']=[string]$done.Staging; try{ $script:Yum['UpdateStagedFiles']=@([string]$done.FileList,[string]$done.FileListSha256,[string]$done.ExeSha256) }catch{ $script:Yum['UpdateStagedFiles']=$null }; $script:Yum['UpdateStagedVersion']=[string]$info.Latest; Write-YumLog ('Automatic update: {0} downloaded and verified; installing now unless a game is running.' -f $info.Latest) }
@@ -570,6 +581,7 @@ function Update-YumAutoUpdate {
         Update-YumConfigValue -Name StartHiddenOnce -Value $hidden
         Write-YumLog ('Automatic update: installing {0} now (YUMRAM restarts{1}).' -f $info.Latest,$(if($hidden){' hidden in the tray'}else{''}))
         try{ Show-YumTrayNotice -Title ('Updating YUMRAM to {0}' -f $info.Latest) -Text 'Back in a few seconds with your settings kept. What''s new: About > Check for updates, or the GitHub release page.' }catch{}
+        Add-YumUpdateAttempt -Version ([string]$info.Latest)   # 5.28.5: remembered across the restart
         $sf=@($script:Yum['UpdateStagedFiles']); if($sf.Count -eq 3){ Invoke-YumApplyStagedUpdate -Staging $staged -FileList $sf[0] -FileListSha256 $sf[1] -ExeSha256 $sf[2] } else { Invoke-YumApplyStagedUpdate -Staging $staged }
         Exit-YumApp
     }catch{ Write-YumLogException -Context 'Automatic update failed' -Exception $_.Exception }
@@ -578,6 +590,9 @@ function Update-YumAutoUpdate {
 function Invoke-YumInstallUpdate {
     $info=$script:Yum['UpdateInfo']
     if($null -eq $info -or [string]$info.Status -ne 'Available'){return}
+    # 5.28.5: where YUMRAM cannot replace its own files (OneDrive / linked folder), the button opens the release page.
+    $block=Get-YumUpdateInstallBlock -Version ([string]$info.Latest)
+    if($block -match 'OneDrive'){ try{ if([string]$info.PageUrl -match '^https://github\.com/'){ Start-Process ([string]$info.PageUrl) }; $script:Yum.Ui.UpdateText.Text=('YUMRAM {0} cannot update itself here ({1}). Download it from the release page that just opened.' -f $info.Latest,$block) }catch{}; return }
     $script:Yum.Ui.UpdateInstall.IsEnabled=$false;$script:Yum.Ui.UpdateText.Text='Downloading and verifying…'
     Set-YumFooter 'Downloading the update…'
     $script:Yum.Window.Dispatcher.Invoke([action]{},[System.Windows.Threading.DispatcherPriority]::Background)

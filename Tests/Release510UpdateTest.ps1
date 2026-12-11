@@ -125,6 +125,14 @@ $r=Install-YumUpdate -Info $i -NoRestart
     $p=Start-Process -FilePath (Join-Path $installed 'YUMRAM.exe') -ArgumentList '--rollback','--no-restart' -PassThru -Wait
     Assert-That ((([IO.File]::ReadAllText((Join-Path $installed 'VERSION'))).Trim()) -eq $currentVersion) 'Rollback must restore the previous version.'
     Assert-That ([IO.File]::ReadAllText((Join-Path $installed 'config.json')) -eq $userConfig) 'Rollback must not touch config.json.'
+    # 5.28.5: never in a development copy - a git folder, or a git worktree where .git is a file.
+    [IO.File]::WriteAllText((Join-Path $installed '.git'),'gitdir: C:/somewhere/.git/worktrees/x')
+    $verBefore=([IO.File]::ReadAllText((Join-Path $installed 'VERSION'))).Trim()
+    $p=Start-Process -FilePath (Join-Path $installed 'YUMRAM.exe') -ArgumentList '--rollback','--no-restart' -PassThru -Wait
+    Assert-That ($p.ExitCode -eq 3 -and (([IO.File]::ReadAllText((Join-Path $installed 'VERSION'))).Trim()) -eq $verBefore) ('Rollback refuses a development copy (exit {0}).' -f $p.ExitCode)
+    Remove-Item -LiteralPath (Join-Path $installed '.git') -Force
+    $lc=[IO.File]::ReadAllText((Join-Path $root 'Launcher\YumramLauncher.cs')); $sc=[IO.File]::ReadAllText((Join-Path $root 'Launcher\YumramSetup.cs'))
+    Assert-That (([regex]::Matches($lc,'IsDevCopy\((root|target)\)')).Count -ge 4 -and $sc -match 'File\.Exists\(Path\.Combine\(dir, "\.git"\)\)') 'Apply-update, uninstall and Setup refuse a development copy too.'
     # 5. 5.15.7 real-PC failure: the old YUMRAM's process stayed alive after its window closed; the updater gave up
     #    after 60 s and the user was left with no YUMRAM. Now it ends the lingering process and installs anyway.
     # 5.28.5: the work folder has a random name (YUMRAM-update-<version>-<random>); take the newest.

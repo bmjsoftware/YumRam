@@ -81,8 +81,10 @@ function Start-YumDnsChange {
 
 function Save-YumDnsUndo {
     # What the adapter had before YUMRAM's first change (kept until Undo).
+    # 5.28.5: returns $true only when this call made the record, so a failed change removes only a record it made itself -
+    # never the original one from an earlier change (Undo could not restore your own DNS after a declined second change).
     param($Adapter)
-    try{ $p=Get-YumDnsUndoPath; if([IO.File]::Exists($p)){ return }; ([pscustomobject]@{Index=$Adapter.Index;Alias=$Adapter.Alias;Static=[bool]$Adapter.Static;Servers=@($Adapter.Servers);Saved=(Get-Date).ToString('o')} | ConvertTo-Json) | Set-Content -LiteralPath $p -Encoding UTF8 }catch{}
+    try{ $p=Get-YumDnsUndoPath; if([IO.File]::Exists($p)){ return $false }; ([pscustomobject]@{Index=$Adapter.Index;Alias=$Adapter.Alias;Static=[bool]$Adapter.Static;Servers=@($Adapter.Servers);Saved=(Get-Date).ToString('o')} | ConvertTo-Json) | Set-Content -LiteralPath $p -Encoding UTF8; return $true }catch{ return $false }
 }
 function Get-YumDnsUndo { try{ $p=Get-YumDnsUndoPath; if([IO.File]::Exists($p)){ return (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json) } }catch{}; return $null }
 function Clear-YumDnsUndo { try{ Remove-Item -LiteralPath (Get-YumDnsUndoPath) -Force -ErrorAction SilentlyContinue }catch{} }

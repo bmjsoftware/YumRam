@@ -99,6 +99,8 @@ static class YumramSetup
         string parent = Path.GetDirectoryName(dir);
         if (parent != null) Directory.CreateDirectory(parent);
         if (Directory.Exists(dir) && YumZip.SafeZip.HasReparsePoint(dir, Path.GetPathRoot(dir))) throw new IOException("The install folder is a link (junction); choose another folder: " + dir);
+        // 5.28.5: never install over a development copy (a git folder, or a worktree where .git is a file).
+        if (Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git"))) throw new IOException("This folder is a development copy of YUMRAM (git); choose another folder. Nothing was changed: " + dir);
         string staging = dir + ".setup-" + Guid.NewGuid().ToString("N").Substring(0, 8);
         try
         {

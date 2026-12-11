@@ -30,6 +30,10 @@ Committed locally, waiting for the weekly push:
 - [x] Leftovers: only what is clearly the program's and holds nothing personal is under "Safe to remove"; the VPN page says
       "VPN not working - Turn off VPN" when the server stops answering (re-checked every 30 s); opening YUMRAM while it
       runs brings its window back without an administrator prompt, and saying No to that prompt opens YUMRAM without it
+- [x] Nothing too big for the Recycle Bin (or on a drive without one) is "moved to the Recycle Bin" any more - it is left
+      alone and said so; free-space wipe refuses USB sticks and memory cards; a failed DNS change keeps your original
+      DNS for Undo; no update loop from OneDrive folders (and a version that failed twice is not retried); the launcher
+      and Setup never roll back, update, uninstall or install over a git folder or worktree
 
 ## To do
 
@@ -68,9 +72,9 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (fixed for 5.28.5) **Opening YUMRAM while it's in the tray**: elevation runs before the single-instance check, so the window never
       comes back (no-prompt mode) or the UAC prompt appears every click (UI\MainWindow.ps1:937-945). Saying No to UAC
       shows "Startup Error" with raw .NET text and quits (:53-67). Fix: signal the running copy first; on No, run without admin.
-- [ ] **Updater loops forever from a OneDrive folder**: the launcher refuses reparse-point paths, the failure count
+- [x] (fixed for 5.28.5) **Updater loops forever from a OneDrive folder**: the launcher refuses reparse-point paths, the failure count
       is in memory only, so it re-downloads and restarts every ~15 min (Launcher\YumramLauncher.cs:48-55, 185).
-- [ ] **Rollback/apply/uninstall from the repo**: `--rollback`, `--apply-update` and Setup /D= have no .git check,
+- [x] (fixed for 5.28.5) **Rollback/apply/uninstall from the repo**: `--rollback`, `--apply-update` and Setup /D= have no .git check,
       Uninstall misses a worktree's .git file (Launcher\YumramLauncher.cs:155-165, 244-260, 362; YumramSetup.cs:96-121).
 
 **Bugs**
@@ -80,11 +84,11 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
       last-game history (Core\Games.ps1:255-265). Fix: assign first, as CpuBalance.ps1:337 does.
 - [x] (V, fixed for 5.28.5) **"Research this item again" greys out for good** after one use; only RunResearch is re-enabled
       (UI\Dialogs.ps1:1849 vs 2661).
-- [ ] **"Recycle Bin" can be a silent permanent delete** for items bigger than the bin (OnlyErrorDialogs)
+- [x] (fixed for 5.28.5) **"Recycle Bin" can be a silent permanent delete** for items bigger than the bin (OnlyErrorDialogs)
       (Core\Uninstaller.ps1:1111-1113, Core\DiskCleanup.ps1:458).
-- [ ] **Free-space wipe allowed on unknown drive types and USB sticks**: only Kind 'SSD' is refused
+- [x] (fixed for 5.28.5) **Free-space wipe allowed on unknown drive types and USB sticks**: only Kind 'SSD' is refused
       (Core\Shredder.ps1:173-175). Allow HDD only.
-- [ ] **DNS undo record deleted** when a later DNS change fails or is cancelled (UI\SecurityPage.ps1:611, Core\Dns.ps1:82-88).
+- [x] (fixed for 5.28.5) **DNS undo record deleted** when a later DNS change fails or is cancelled (UI\SecurityPage.ps1:611, Core\Dns.ps1:82-88).
 - [ ] **Ransom guard resumes a paused suspect after 120 s** even when nobody answered (Core\RansomGuard.cs:55, 398-435).
 - [ ] **Window freezes**: VPN connect/disconnect (15-30 s, SecurityPage.ps1:543-569), "Install and restart"
       (MainWindow.ps1:574-583), every Settings Apply re-registers the elevation task and saves config ~40 times
