@@ -133,6 +133,30 @@ function Get-YumGraphicsDrivers {
 function Get-YumWindowsUpdateOffers {
     # What Windows Update has waiting for this PC: drivers, firmware and Windows' own updates. Read-only; works
     # without administrator. ~5-30 s (it asks Microsoft's servers). Returns @{Available;Items;Note}.
+    # 5.28.6 (GitHub #35): Windows Update's search has no time limit of its own and could keep the Updates page and the
+    # health check waiting for ever. It runs on its own thread and gives up after -TimeoutSeconds (0 = in this thread).
+    param([int]$TimeoutSeconds=90)
+    if($TimeoutSeconds -le 0){ return (Get-YumWindowsUpdateOffersNow) }
+    $ps=[powershell]::Create()
+    try{
+        [void]$ps.AddScript(${function:Get-YumWindowsUpdateOffersNow}.ToString())
+        $h=$ps.BeginInvoke()
+        if($h.AsyncWaitHandle.WaitOne([int]$TimeoutSeconds*1000)){
+            $out=@($ps.EndInvoke($h)); $ps.Dispose(); $ps=$null
+            if($out.Count -and $null -ne $out[0]){ return $out[0] }
+            return [pscustomobject]@{Available=$false;Items=@();Note='Windows Update gave no answer.'}
+        }
+        # Still searching: stop waiting (the search ends on its own; its thread is closed then).
+        try{ [void]$ps.BeginStop({ param($r) try{ $r.AsyncState.Dispose() }catch{} },$ps) }catch{}
+        $ps=$null
+        return [pscustomobject]@{Available=$false;Items=@();Note=('Windows Update did not answer within {0} seconds. Try again later.' -f $TimeoutSeconds)}
+    }catch{
+        return [pscustomobject]@{Available=$false;Items=@();Note=[string]$_.Exception.Message}
+    }finally{ if($null -ne $ps){ try{ $ps.Dispose() }catch{} } }
+}
+
+function Get-YumWindowsUpdateOffersNow {
+    # The search itself (self-contained: it also runs on its own thread, see above).
     try{
         $s=New-Object -ComObject Microsoft.Update.Session; $s.ClientApplicationID='YUMRAM'
         $q=$s.CreateUpdateSearcher(); $q.Online=$true

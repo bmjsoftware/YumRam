@@ -6,8 +6,10 @@ $repoRoot=Split-Path -Parent $PSScriptRoot
 Initialize-YumConfig
 $script:Yum.Config.Logging=$false
 function Assert-That([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
-$tmp=Join-Path $env:TEMP ('yum-hd-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory "$tmp\a","$tmp\b","$tmp\c" | Out-Null
+$tmp=Join-Path $env:TEMP ('yum-hd-'+[guid]::NewGuid().ToString('N'))
 try{
+# 5.28.6 (GitHub #35): the folder is made inside the try, so the finally always removes it.
+New-Item -ItemType Directory "$tmp\a","$tmp\b","$tmp\c" | Out-Null
     # 1. Score.
     $g=New-YumHealthItem 'Disk' 'ok' 'Good' 'x'; $w=New-YumHealthItem 'Disk' 'w' 'Warning' 'x' '' 'DiskCleanup'; $b=New-YumHealthItem 'Security' 'b' 'Bad' 'x' '' 'Security'
     Assert-That ((Get-YumHealthScore -Items @($g,$g)).Score -eq 100) 'All good = 100.'

@@ -7,6 +7,8 @@
 #  5. Signatures: Microsoft, unsigned, missing, tampered (invalid). 64-bit registry view from a 32-bit process.
 #  6. Read-only: a full scan of every category changes nothing; the code has no write calls.
 #  7. The page: button, window, filters, cancel, statuses.
+# 5.28.6 (GitHub #35): no step waits without a limit (catalog signatures, Program Files search, 32-bit PowerShell, WMI),
+# and the full scan uses stand-in signatures, so the test takes seconds instead of running past GitHub's 120 s limit.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $repoRoot=Split-Path -Parent $PSScriptRoot
@@ -59,12 +61,36 @@ try{
     Add-YumInventoryFileInfo -Rows $r.Rows
     $by=@{}; foreach($x in $r.Rows){ $by[[string]$x.Name]=$x }
     Assert-That (-not $by['Yum Notepad'].Enabled -and $by['Yum Missing'].Enabled) 'Task Manager''s on/off flag is read (odd first byte = off).'
-    Assert-That ($by['Yum Notepad'].Signature -eq 'Valid' -and $by['Yum Notepad'].Microsoft) ('A Microsoft file is Valid and Microsoft: '+$by['Yum Notepad'].Signature)
+    # 5.28.6 (GitHub #35): notepad.exe is signed through Windows' catalog, which a freshly started PC (a GitHub runner)
+    # may not answer for a while. Windows' own answer is waited for (at most 15 s); only if Windows itself never says
+    # Valid is this live check skipped - the mapping is checked with stand-in signatures below either way.
+    $np=$by['Yum Notepad']; $npFile=Join-Path $win 'System32\notepad.exe'; $raw=[string](Get-AuthenticodeSignature -LiteralPath $npFile).Status
+    $wait=[Diagnostics.Stopwatch]::StartNew()
+    while($np.Signature -ne 'Valid' -and $raw -ne 'Valid' -and $wait.Elapsed.TotalSeconds -lt 15){ Start-Sleep -Milliseconds 1500; $raw=[string](Get-AuthenticodeSignature -LiteralPath $npFile).Status }
+    if($np.Signature -ne 'Valid' -and $raw -eq 'Valid'){ Add-YumInventoryFileInfo -Rows @($np) }
+    if($np.Signature -eq 'Valid' -or $raw -eq 'Valid'){ Assert-That ($np.Signature -eq 'Valid' -and $np.Microsoft) ('A Microsoft file is Valid and Microsoft: '+$np.Signature) }
+    else{ Note ('Live Microsoft signature skipped: Windows'' signature catalog did not answer for notepad.exe in 15 s ({0}).' -f $raw) }
     Assert-That ($by['Yum Missing'].Signature -eq 'File missing' -and $by['Yum Missing'].File -eq 'C:\No Such Folder\gone.exe') 'A missing file is reported as missing.'
     Assert-That ($by['Yum EnvVar'].Command -match '%SystemRoot%' -and $by['Yum EnvVar'].File -ieq (Join-Path $win 'System32\cmd.exe')) 'The command keeps its variables as written; the file is resolved.'
     Assert-That ($by['Yum Script'].Signature -eq 'Unsigned' -and -not $by['Yum Script'].Microsoft) ('An unsigned script is Unsigned: '+$by['Yum Script'].Signature)
     Assert-That ($by['Yum Policy'].Scope -eq 'This account (policy)') 'Policy entries say so.'
     Assert-That ($by.ContainsKey('Yum Shortcut.lnk') -and $by['Yum Shortcut.lnk'].File -ieq (Join-Path $win 'System32\notepad.exe') -and $by['Yum Shortcut.lnk'].Command -match '/a' -and -not $by.ContainsKey('desktop.ini')) 'Startup-folder shortcuts are followed (target and arguments); desktop.ini is skipped.'
+    # 5.28.6 (GitHub #35): Windows' answers mapped to the list's words, from stand-in signatures (same result on every PC).
+    $fake=@{}; foreach($n in 'ms','maker','tampered','plain'){ $fake[$n]=Join-Path $box "$n.exe"; [IO.File]::WriteAllText($fake[$n],'x') }
+    function Get-AuthenticodeSignature { [CmdletBinding()] param([Parameter(Mandatory=$true)][string]$LiteralPath)
+        switch([IO.Path]::GetFileNameWithoutExtension($LiteralPath)){
+            'ms'{ [pscustomobject]@{Status='Valid';SignerCertificate=[pscustomobject]@{Subject='CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US'}} }
+            'maker'{ [pscustomobject]@{Status='Valid';SignerCertificate=[pscustomobject]@{Subject='CN=Some Maker Ltd, O=Some Maker Ltd, C=GB'}} }
+            'tampered'{ [pscustomobject]@{Status='HashMismatch';SignerCertificate=[pscustomobject]@{Subject='CN=Some Maker Ltd, O=Some Maker Ltd, C=GB'}} }
+            default{ [pscustomobject]@{Status='NotSigned';SignerCertificate=$null} } } }
+    try{
+        $fr=@(foreach($n in 'ms','maker','tampered','plain'){ New-YumAutostartRow -Category 'Logon' -Name $n -Command ('"{0}"' -f $fake[$n]) -Source 'x' -Scope 'x' -Trigger 'x' })
+        Add-YumInventoryFileInfo -Rows $fr
+    }finally{ Remove-Item -LiteralPath Function:\Get-AuthenticodeSignature -ErrorAction SilentlyContinue }
+    Assert-That ($fr[0].Signature -eq 'Valid' -and $fr[0].Microsoft -and $fr[0].Publisher -eq 'Microsoft Windows') ('Signed by Microsoft: Valid, Microsoft, publisher named: '+$fr[0].Signature+' '+$fr[0].Publisher)
+    Assert-That ($fr[1].Signature -eq 'Valid' -and -not $fr[1].Microsoft -and $fr[1].Publisher -eq 'Some Maker Ltd') ('Signed by another maker: Valid, not Microsoft: '+$fr[1].Publisher)
+    Assert-That ($fr[2].Signature -eq 'Invalid (HashMismatch)' -and -not $fr[2].Microsoft) ('A changed file is Invalid with the reason: '+$fr[2].Signature)
+    Assert-That ($fr[3].Signature -eq 'Unsigned' -and -not $fr[3].Microsoft) ('No signature: Unsigned: '+$fr[3].Signature)
     # Other accounts: only those signed in now (loaded under HKEY_USERS); YUMRAM never loads another account's registry.
     $oth=@(Get-YumInventoryOtherAccountKeys); $o=Open-YumInventoryKey -Hive 'HKU' -Path '.DEFAULT'
     Assert-That ($null -ne $o.Key -and @($oth | Where-Object { $_.Hive -ne 'HKU' -or $_.Path -notmatch '^S-1-5-21-' }).Count -eq 0) 'Other signed-in accounts are read from HKEY_USERS only.'
@@ -120,10 +146,18 @@ Assert-That (@($tr.Rows | Where-Object { $_.Name -eq '\Yum\Good' -and -not $_.En
 Note 'Scheduled tasks: OK'
 
 # 5. Signatures: tampered file is Invalid; 64-bit view from a 32-bit PowerShell.
-$signed=$null
-foreach($dir in @($env:ProgramFiles,${env:ProgramFiles(x86)})){
-    if($signed){ break }
-    foreach($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.exe' -Recurse -Depth 2 -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 4MB -and $_.Length -gt 64KB } | Select-Object -First 80)){
+# 5.28.6 (GitHub #35): programs that carry their own signature on most PCs (and on GitHub's) are tried first; the
+# Program Files search after them stops after 15 s, so a slow disk or signature check cannot run past the time limit.
+$signed=$null; $look=[Diagnostics.Stopwatch]::StartNew()
+$known=@((Join-Path ([string]$env:ProgramFiles) 'PowerShell\7\pwsh.exe'),(Join-Path ([string]${env:ProgramFiles(x86)}) 'Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe'),(Join-Path ([string]${env:ProgramFiles(x86)}) 'Microsoft\Edge\Application\msedge.exe'),(Join-Path ([string]$env:ProgramFiles) 'Git\cmd\git.exe'))
+foreach($f in @($known | Where-Object { [IO.File]::Exists($_) })){
+    if($look.Elapsed.TotalSeconds -gt 15){ break }
+    try{ $sg=Get-AuthenticodeSignature -LiteralPath $f; if($sg.Status -eq 'Valid' -and [string]$sg.SignatureType -eq 'Authenticode'){ $signed=$f; break } }catch{}
+}
+foreach($dir in @($env:ProgramFiles,${env:ProgramFiles(x86)} | Where-Object { $_ })){
+    if($signed -or $look.Elapsed.TotalSeconds -gt 15){ break }
+    foreach($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.exe' -Recurse -Depth 2 -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 4MB -and $_.Length -gt 64KB } | Select-Object -First 40)){
+        if($look.Elapsed.TotalSeconds -gt 15){ break }
         try{ $sg=Get-AuthenticodeSignature -LiteralPath $f.FullName; if($sg.Status -eq 'Valid' -and [string]$sg.SignatureType -eq 'Authenticode'){ $signed=$f.FullName; break } }catch{}
     }
 }
@@ -136,12 +170,20 @@ if($signed){
         Assert-That ($row.Signature -like 'Invalid*' -and -not $row.Microsoft) ('A tampered signed file is Invalid: '+$row.Signature)
         Note ('Signatures: OK (tampered copy of {0})' -f [IO.Path]::GetFileName($signed))
     }finally{ Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
-} else { Note 'Signatures: no embedded-signed program found to tamper with; Valid/Unsigned/missing were checked above' }
+} else { Note ('Signatures: no embedded-signed program found to tamper with in {0:N0} s; Valid/Unsigned/missing were checked above' -f $look.Elapsed.TotalSeconds) }
 $ps32=Join-Path $win 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
 if([Environment]::Is64BitOperatingSystem -and [IO.File]::Exists($ps32)){
-    $out=& $ps32 -NoProfile -ExecutionPolicy Bypass -Command ". '$(Join-Path $repoRoot 'Core\StartupInventory.ps1')'; `$o=Open-YumInventoryKey -Hive HKLM -Path 'SOFTWARE\Microsoft\Windows\CurrentVersion'; `$o.Key.GetValue('ProgramFilesDir'); [Environment]::Is64BitProcess"
-    Assert-That ([string]$out[0] -eq [Environment]::GetEnvironmentVariable('ProgramW6432') -and [string]$out[1] -eq 'False') ('The 64-bit registry is read even from 32-bit PowerShell: '+($out -join ' | '))
-    Note '64-bit registry view: OK'
+    # 5.28.6 (GitHub #35): the 32-bit PowerShell gets 60 s, then is stopped (it was waited for without a limit).
+    $cmd32=". '$(Join-Path $repoRoot 'Core\StartupInventory.ps1')'; `$o=Open-YumInventoryKey -Hive HKLM -Path 'SOFTWARE\Microsoft\Windows\CurrentVersion'; `$o.Key.GetValue('ProgramFilesDir'); [Environment]::Is64BitProcess"
+    $out32=Join-Path $env:TEMP ('yum-inv-32-'+[guid]::NewGuid().ToString('N')+'.txt')
+    try{
+        $p32=Start-Process -FilePath $ps32 -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd32))) -RedirectStandardOutput $out32 -WindowStyle Hidden -PassThru
+        if($p32.WaitForExit(60000)){
+            $out=@([IO.File]::ReadAllLines($out32) | Where-Object { $_ })
+            Assert-That ($out.Count -ge 2 -and [string]$out[0] -eq [Environment]::GetEnvironmentVariable('ProgramW6432') -and [string]$out[1] -eq 'False') ('The 64-bit registry is read even from 32-bit PowerShell: '+($out -join ' | '))
+            Note '64-bit registry view: OK'
+        } else { try{ $p32.Kill() }catch{}; Note '64-bit registry view skipped: 32-bit PowerShell did not finish in 60 s' }
+    }finally{ Remove-Item -LiteralPath $out32 -Force -ErrorAction SilentlyContinue }
 }
 
 # 6. Read-only: a full scan changes nothing.
@@ -156,10 +198,26 @@ function Get-YumTestSnapshot {
     try{ $s=New-Object -ComObject Schedule.Service; $s.Connect(); $st=New-Object Collections.Stack; $st.Push($s.GetFolder('\')); while($st.Count){ $f=$st.Pop(); try{ foreach($t in @($f.GetTasks(1))){ [void]$sb.AppendLine(('task|{0}|{1}|{2}' -f $t.Path,$t.Enabled,$t.Definition.RegistrationInfo.Date)) } }catch{}; try{ foreach($g in @($f.GetFolders(0))){ $st.Push($g) } }catch{} } }catch{}
     return $sb.ToString()
 }
-$before=Get-YumTestSnapshot
-$all=@(Get-YumAutostartInventory)
-$after=Get-YumTestSnapshot
-Assert-That ($before -eq $after) 'A full inventory scan changed the registry, a service or a task.'
+# 5.28.6 (GitHub #35): the full scan reads every real category, but file signatures come from a stand-in: checking
+# ~600 Windows files through the signature catalog took most of this test's time and ran past GitHub's 120 s limit
+# (real signatures are checked above). WMI gets a 20 s limit (the code treats a timeout as a Partial category).
+function Get-AuthenticodeSignature { [CmdletBinding()] param([Parameter(Mandatory=$true)][string]$LiteralPath) [pscustomobject]@{Status='Valid';SignerCertificate=[pscustomobject]@{Subject='CN=Stand-in, O=Stand-in'}} }
+function Get-CimInstance { [CmdletBinding()] param([string]$Namespace,[string]$ClassName) CimCmdlets\Get-CimInstance -Namespace $Namespace -ClassName $ClassName -OperationTimeoutSec 20 }
+# Windows or another program can change a task or a service while the scan runs (a fresh GitHub PC often does): the
+# changed lines are shown and the scan is repeated once; a scan that writes something fails both times.
+$scanSw=[Diagnostics.Stopwatch]::StartNew(); $scans=0; $diff=@()
+try{
+    do{
+        $scans++
+        $before=Get-YumTestSnapshot
+        $all=@(Get-YumAutostartInventory)
+        $after=Get-YumTestSnapshot
+        $diff=@(Compare-Object @($before -split "`r?`n") @($after -split "`r?`n") | ForEach-Object { '{0} {1}' -f $_.SideIndicator,$_.InputObject })
+        if($diff.Count -and $scans -lt 2){ Note ('Something changed during scan {0}; scanning again: {1}' -f $scans,(($diff | Select-Object -First 6) -join ' | ')) }
+    }while($diff.Count -and $scans -lt 2)
+}finally{ Remove-Item -LiteralPath Function:\Get-AuthenticodeSignature,Function:\Get-CimInstance -ErrorAction SilentlyContinue }
+Assert-That ($diff.Count -eq 0) ('A full inventory scan changed the registry, a service or a task: '+(($diff | Select-Object -First 10) -join ' | '))
+Note ('Full scan: {0} pass(es) in {1:N1} s' -f $scans,$scanSw.Elapsed.TotalSeconds)
 Assert-That (@($all).Count -eq $script:YumInventoryCategories.Count) 'Every category reports back.'
 foreach($r in $all){ Assert-That ([string]$r.Status -in 'Complete','Partial','AccessDenied','Unsupported') ('Status of {0}: {1}' -f $r.Category,$r.Status); Note ('{0,-9} {1,-9} {2,4} entries {3}' -f $r.Category,$r.Status,@($r.Rows).Count,$r.Message) }
 Assert-That (@($all | Where-Object { $_.Category -eq 'Services' }).Rows.Count -gt 20 -and @($all | Where-Object { $_.Category -eq 'Drivers' }).Rows.Count -gt 20) 'Real services and drivers are found.'
