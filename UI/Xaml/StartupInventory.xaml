@@ -68,7 +68,7 @@
                 <GridViewColumn.CellTemplate><DataTemplate>
                   <StackPanel Margin="0,2">
                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock Text="{Binding File}" FontSize="11.5" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding File}" FontSize="12" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/>
                   </StackPanel>
                 </DataTemplate></GridViewColumn.CellTemplate>
               </GridViewColumn>

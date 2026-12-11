@@ -53,14 +53,60 @@ function Get-YumShredDriveKind {
     }catch{ return '' }
 }
 
+function Get-YumShredReparseTag {
+    # 5.28.6 (GitHub #37): the reparse tag of a file or folder (0 when it has none or it cannot be read). Read with
+    # FindFirstFile, which never opens the item - so a cloud file is not downloaded just to look at it.
+    param([string]$Path)
+    if(-not ('YumShredReparse' -as [type])){
+        $src=@'
+using System; using System.Runtime.InteropServices;
+public static class YumShredReparse {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct FindData { public uint Attributes; public uint C1, C2, A1, A2, W1, W2; public uint SizeHigh, SizeLow, Reserved0, Reserved1;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr FindFirstFileW(string name, out FindData data);
+    [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr handle);
+    public static uint Tag(string path) {
+        FindData d; IntPtr h = FindFirstFileW(path.TrimEnd('\\'), out d);
+        if (h == new IntPtr(-1)) return 0;
+        FindClose(h);
+        return (d.Attributes & 0x400) != 0 ? d.Reserved0 : 0;
+    }
+}
+'@
+        if(Get-Command Add-YumCompiledType -ErrorAction SilentlyContinue){ Add-YumCompiledType -TypeName 'YumShredReparse' -Source $src } else { Add-Type -TypeDefinition $src }
+    }
+    try{ return [uint32][YumShredReparse]::Tag($Path) }catch{ return [uint32]0 }
+}
+
+function Get-YumShredItemKind {
+    # 5.28.6 (GitHub #37): every OneDrive file carries the ReparsePoint attribute, so "ReparsePoint = link" only deleted
+    # OneDrive files (no overwrite) while saying they "cannot be recovered". Pure logic (tested):
+    #   'link'      - a symbolic link (tag 0xA000000C) or junction / mount point (0xA0000003), or a reparse point whose
+    #                 tag cannot be read: removed as a link, never followed or overwritten.
+    #   'cloudonly' - a cloud file whose data is not on this PC (online-only: Offline, RecallOnOpen or
+    #                 RecallOnDataAccess): only deleted - opening it would download it first - and the result says so.
+    #   'file'      - everything else, including OneDrive files that are on this PC: overwritten, then deleted.
+    param([int64]$Attributes,[uint32]$Tag)
+    if(($Attributes -band 0x400) -ne 0){
+        if($Tag -eq [uint32]2684354572 -or $Tag -eq [uint32]2684354563 -or $Tag -eq [uint32]0){ return 'link' }   # 0xA000000C, 0xA0000003
+    }
+    if(($Attributes -band (0x1000 -bor 0x40000 -bor 0x400000)) -ne 0){ return 'cloudonly' }
+    return 'file'
+}
+
 function Remove-YumShredFile {
     # Overwrite once with random data (through to the disk, up to the end of the last 4 KB cluster), cut to zero,
-    # rename to a random name, delete. Returns @{Ok;Bytes;Message}.
+    # rename to a random name, delete. Returns @{Ok;Bytes;Message;CloudOnly}.
     param([string]$Path)
     $len=0L
     try{
         $fi=New-Object IO.FileInfo($Path)
-        if(($fi.Attributes -band [IO.FileAttributes]::ReparsePoint)){ $fi.Delete(); return [pscustomobject]@{Ok=$true;Bytes=0L;Message='link removed (its target was not touched)'} }
+        $tag=[uint32]0; if(($fi.Attributes -band [IO.FileAttributes]::ReparsePoint)){ $tag=Get-YumShredReparseTag -Path $Path }
+        $kind=Get-YumShredItemKind -Attributes ([int64][int]$fi.Attributes) -Tag $tag
+        if($kind -eq 'link'){ $fi.Delete(); return [pscustomobject]@{Ok=$true;Bytes=0L;Message='link removed (its target was not touched)';CloudOnly=$false} }
+        # 5.28.6 (GitHub #37): an online-only cloud file has nothing on this PC to overwrite: deleted, and said so.
+        if($kind -eq 'cloudonly'){ if($fi.IsReadOnly){ $fi.IsReadOnly=$false }; $fi.Delete(); return [pscustomobject]@{Ok=$true;Bytes=0L;Message='online-only file: deleted, not overwritten';CloudOnly=$true} }
         if($fi.IsReadOnly){ $fi.IsReadOnly=$false }
         $len=$fi.Length
         $rng=New-Object Security.Cryptography.RNGCryptoServiceProvider
@@ -81,14 +127,21 @@ function Remove-YumShredFile {
         [IO.File]::Move($Path,$tmp)
         try{ $old=[datetime]'2000-01-01'; [IO.File]::SetCreationTime($tmp,$old); [IO.File]::SetLastWriteTime($tmp,$old); [IO.File]::SetLastAccessTime($tmp,$old) }catch{}
         [IO.File]::Delete($tmp)
-        return [pscustomobject]@{Ok=$true;Bytes=$len;Message=''}
+        return [pscustomobject]@{Ok=$true;Bytes=$len;Message='';CloudOnly=$false}
     }catch [IO.IOException]{
-        return [pscustomobject]@{Ok=$false;Bytes=0L;Message='it is open in another program - close it and try again'}
+        return [pscustomobject]@{Ok=$false;Bytes=0L;Message='it is open in another program - close it and try again';CloudOnly=$false}
     }catch [UnauthorizedAccessException]{
-        return [pscustomobject]@{Ok=$false;Bytes=0L;Message='Windows would not allow it (no permission)'}
+        return [pscustomobject]@{Ok=$false;Bytes=0L;Message='Windows would not allow it (no permission)';CloudOnly=$false}
     }catch{
-        return [pscustomobject]@{Ok=$false;Bytes=0L;Message=$_.Exception.Message}
+        return [pscustomobject]@{Ok=$false;Bytes=0L;Message=$_.Exception.Message;CloudOnly=$false}
     }
+}
+
+function Test-YumShredFolderLink {
+    # A folder that is a symbolic link or junction (or a reparse point whose tag cannot be read): never walked.
+    param([IO.DirectoryInfo]$Folder)
+    if(-not ($Folder.Attributes -band [IO.FileAttributes]::ReparsePoint)){ return $false }
+    return ((Get-YumShredItemKind -Attributes ([int64][int]$Folder.Attributes) -Tag (Get-YumShredReparseTag -Path $Folder.FullName)) -eq 'link')
 }
 
 function Get-YumShredFiles {
@@ -103,8 +156,9 @@ function Get-YumShredFiles {
         if([IO.File]::Exists($full)){ $files.Add($full); continue }
         # The picked folder itself may be a link (a junction to a game moved to another drive): only the link is
         # removed. Walking it would shred the real folder behind it.
+        # 5.28.6 (GitHub #37): only a real link counts - OneDrive folders carry the ReparsePoint attribute too.
         $top=New-Object IO.DirectoryInfo($full)
-        if($top.Exists -and ($top.Attributes -band [IO.FileAttributes]::ReparsePoint)){ $files.Add('link:'+$full); continue }
+        if($top.Exists -and (Test-YumShredFolderLink -Folder $top)){ $files.Add('link:'+$full); continue }
         $dirs.Add($full)
         $stack=New-Object Collections.Generic.Stack[string]; $stack.Push($full)
         while($stack.Count){
@@ -113,7 +167,7 @@ function Get-YumShredFiles {
             try{
                 foreach($s in [IO.Directory]::GetDirectories($d)){
                     $di=New-Object IO.DirectoryInfo($s)
-                    if($di.Attributes -band [IO.FileAttributes]::ReparsePoint){ $files.Add('link:'+$s); continue }
+                    if(Test-YumShredFolderLink -Folder $di){ $files.Add('link:'+$s); continue }
                     $dirs.Add($s); $stack.Push($s)
                 }
             }catch{}
@@ -126,25 +180,28 @@ function Invoke-YumShred {
     # Shreds files and folders. Returns @{Shredded;Failed;Bytes;Refused;Problems;Ssd;OneDrive;Message}.
     param([string[]]$Paths)
     $set=Get-YumShredFiles -Paths $Paths
-    $ok=0; $bytes=0L; $problems=New-Object Collections.Generic.List[string]; $ssd=$false; $od=$false
+    $ok=0; $bytes=0L; $problems=New-Object Collections.Generic.List[string]; $ssd=$false; $od=$false; $cloud=0
     foreach($f in $set.Files){
         if($f.StartsWith('link:')){ try{ [IO.Directory]::Delete($f.Substring(5),$false); $ok++ }catch{ $problems.Add(('{0}: {1}' -f $f.Substring(5),$_.Exception.Message)) }; continue }
         if((Get-YumShredDriveKind -Path $f) -eq 'SSD'){ $ssd=$true }
         if($env:OneDrive -and $f.StartsWith($env:OneDrive.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){ $od=$true }
         $r=Remove-YumShredFile -Path $f
-        if($r.Ok){ $ok++; $bytes+=[long]$r.Bytes } else { $problems.Add(('{0}: {1}' -f [IO.Path]::GetFileName($f),$r.Message)) }
+        # 5.28.6 (GitHub #37): online-only cloud files are only deleted - counted apart, never called "shredded".
+        if($r.Ok -and $r.PSObject.Properties['CloudOnly'] -and [bool]$r.CloudOnly){ $cloud++; $od=$true }
+        elseif($r.Ok){ $ok++; $bytes+=[long]$r.Bytes } else { $problems.Add(('{0}: {1}' -f [IO.Path]::GetFileName($f),$r.Message)) }
     }
     # Folders: deepest first, only once empty (a file that could not be shredded keeps its folder).
     foreach($d in @($set.Folders | Sort-Object { $_.Length } -Descending)){
         try{ if(-not @([IO.Directory]::EnumerateFileSystemEntries($d)).Count){ $tmp=Join-Path ([IO.Path]::GetDirectoryName($d)) ([guid]::NewGuid().ToString('N').Substring(0,12)); [IO.Directory]::Move($d,$tmp); [IO.Directory]::Delete($tmp,$false) } }catch{}
     }
-    $msg=('Shredded {0} file{1} ({2:N1} MB). They cannot be recovered.' -f $ok,$(if($ok -eq 1){''}else{'s'}),($bytes/1MB))
+    $msg=if($ok -gt 0 -or $cloud -eq 0){ 'Shredded {0} file{1} ({2:N1} MB). They cannot be recovered.' -f $ok,$(if($ok -eq 1){''}else{'s'}),($bytes/1MB) }else{ '' }
+    if($cloud){ $msg=($msg+(' Only deleted, not shredded: {0} file{1} stored online only (in OneDrive or another cloud), so there was nothing on this PC to overwrite. A copy stays in the cloud''s online recycle bin - empty it there to remove {2} for good.' -f $cloud,$(if($cloud -eq 1){''}else{'s'}),$(if($cloud -eq 1){'it'}else{'them'}))).Trim() }
     if($problems.Count){ $msg+=(' {0} could not be shredded: {1}' -f $problems.Count,((@($problems) | Select-Object -First 3) -join '; ')) }
     foreach($x in $set.Refused){ $msg+=(' Not shredded: {0} - {1}.' -f $x.Path,$x.Reason) }
     if($ssd){ $msg+=' Note: this is an SSD. SSDs move data around inside themselves, so a lab could still find old pieces in the drive''s spare area; turning on BitLocker or device encryption is what fully protects an SSD.' }
-    if($od){ $msg+=' Note: OneDrive keeps deleted files in its online recycle bin for 30 days - empty it at onedrive.live.com too.' }
-    try{ Write-YumLog ('Shredder: {0} file(s), {1:N0} bytes, {2} problem(s), {3} refused.' -f $ok,$bytes,$problems.Count,@($set.Refused).Count) }catch{}
-    return [pscustomobject]@{Shredded=$ok;Failed=$problems.Count;Bytes=$bytes;Refused=@($set.Refused);Problems=$problems.ToArray();Ssd=$ssd;OneDrive=$od;Message=$msg}
+    if($od -and -not $cloud){ $msg+=' Note: OneDrive keeps deleted files in its online recycle bin for 30 days - empty it at onedrive.live.com too.' }
+    try{ Write-YumLog ('Shredder: {0} file(s), {1:N0} bytes, {2} online-only deleted, {3} problem(s), {4} refused.' -f $ok,$bytes,$cloud,$problems.Count,@($set.Refused).Count) }catch{}
+    return [pscustomobject]@{Shredded=$ok;CloudOnly=$cloud;Failed=$problems.Count;Bytes=$bytes;Refused=@($set.Refused);Problems=$problems.ToArray();Ssd=$ssd;OneDrive=$od;Message=$msg}
 }
 
 # Right-click "Shred with YUMRAM" (files and folders, per user, no administrator). YUMRAM.exe --shred hands the paths

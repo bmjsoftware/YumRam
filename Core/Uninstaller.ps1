@@ -969,8 +969,14 @@ function Find-YumOrphanLeftovers {
     foreach($t in $tasks){ & $addUsed $t.File }; foreach($r in $runs){ & $addUsed $r.File }
     try{ foreach($pr in @(Get-Process -ErrorAction SilentlyContinue)){ try{ & $addUsed ([string]$pr.Path) }catch{} } }catch{}
     # Programs YUMRAM uninstalled before (uninstall-history.txt): a folder with that name is surely theirs.
+    # 5.28.6 (GitHub #37): with the time of the newest uninstall, so a folder that changed after it (the program came
+    # back) is no longer treated as "left by a program that was uninstalled".
     $removed=@{}
-    try{ $h=Join-Path ([string]$script:Yum.ConfigDirectory) 'uninstall-history.txt'; if([IO.File]::Exists($h)){ foreach($line in [IO.File]::ReadAllLines($h)){ $parts=$line -split "`t"; if($parts.Count -ge 2){ $nm=ConvertTo-YumCleanProgramName $parts[1]; $k=ConvertTo-YumNameKey $nm; if($k.Length -ge 4){ $removed[$k]=$nm } } } } }catch{}
+    try{ $h=Join-Path ([string]$script:Yum.ConfigDirectory) 'uninstall-history.txt'; if([IO.File]::Exists($h)){ foreach($line in [IO.File]::ReadAllLines($h)){ $parts=$line -split "`t"; if($parts.Count -ge 2){ $nm=ConvertTo-YumCleanProgramName $parts[1]; $k=ConvertTo-YumNameKey $nm; if($k.Length -ge 4){
+        # Written with Get-Date -Format, so the time separator follows the PC's language: invariant first, then local.
+        $when=[datetime]::MinValue; $ds=([string]$parts[0]).Trim()
+        try{ $when=[datetime]::ParseExact($ds,'yyyy-MM-dd HH:mm',[Globalization.CultureInfo]::InvariantCulture) }catch{ try{ $when=[datetime]::ParseExact($ds,'yyyy-MM-dd HH:mm',[Globalization.CultureInfo]::CurrentCulture) }catch{} }
+        if(-not $removed.ContainsKey($k) -or $when -gt $removed[$k].When){ $removed[$k]=[pscustomobject]@{Name=$nm;When=$when} } } } } } }catch{}
     $isNever={ param([string]$Leaf) $l=$Leaf.ToLowerInvariant(); if($l.StartsWith('.') -or $l.StartsWith('{')){ return $true }; if($script:YumUninstallNeverNames -contains $l){ return $true }; foreach($pre in $script:YumOrphanNeverPrefixes){ if($l.StartsWith($pre)){ return $true } }; return $false }
     $matchesInstalled={ param([string]$Leaf) $k=ConvertTo-YumNameKey $Leaf; if($k.Length -lt 3){ return $true }; foreach($i in $keys){ if($i.Contains($k) -or ($k.Length -ge 5 -and $k.Contains($i))){ return $true } }; return $false }
     $inUse={ param([string]$Low) foreach($u in $used){ if($u -eq $Low -or $u.StartsWith($Low+'\') -or $Low.StartsWith($u+'\')){ return $true } }; return $false }
@@ -996,20 +1002,25 @@ function Find-YumOrphanLeftovers {
                 if($low -eq (Join-Path $env:LOCALAPPDATA 'Programs').ToLowerInvariant()){ continue }
                 if(& $isNever $leaf){ continue }
                 if(([IO.File]::GetAttributes($d) -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::System)) -ne 0){ continue }
-                $key=ConvertTo-YumNameKey $leaf; $byHistory=$removed.ContainsKey($key)
-                if(-not $byHistory -and (& $matchesInstalled $leaf)){ continue }
+                # 5.28.6 (GitHub #37): a name in the uninstall history no longer skips the installed-program check: a
+                # program that was reinstalled is installed again, so its folders are its live files, never leftovers.
+                $key=ConvertTo-YumNameKey $leaf
+                if(& $matchesInstalled $leaf){ continue }
                 if(& $inUse $low){ continue }
                 $st=Get-YumFolderStats -Path $d
+                # The history only counts while nothing in the folder changed after that uninstall (an hour's grace for
+                # the uninstaller itself); otherwise the usual age checks below apply.
+                $byHistory=($removed.ContainsKey($key) -and $removed[$key].When -gt [datetime]::MinValue -and $st.Newest -le $removed[$key].When.AddHours(1))
                 $age=($now-$st.Newest).TotalDays
                 if($r.Kind -eq 'Program'){
                     if($age -lt 30 -and -not $byHistory){ continue }
                     $tick=($st.Exe -eq 0 -and -not $st.Capped)
-                    $note=if($byHistory){'left by {0}, which was uninstalled' -f $removed[$key]}elseif($st.Exe -gt 0){'holds programs that no installed program owns - maybe one copied here without installing: check before removing'}else{'program folder no installed program owns'}
+                    $note=if($byHistory){'left by {0}, which was uninstalled' -f $removed[$key].Name}elseif($st.Exe -gt 0){'holds programs that no installed program owns - maybe one copied here without installing: check before removing'}else{'program folder no installed program owns'}
                 } else {
                     if($age -lt 180 -and -not $byHistory){ continue }
                     if($st.SizeMB -lt 0.05 -and $st.Files -gt 0 -and -not $byHistory){ continue }
                     $tick=$false
-                    $note=if($byHistory){'settings of {0}, which was uninstalled - may include your own files' -f $removed[$key]}else{'settings no installed program owns, unchanged for {0} - may include your own files (saves, templates): tick if you are sure' -f $(if($age -ge 365){'{0:N0} years' -f [math]::Floor($age/365)}else{'{0:N0} months' -f [math]::Floor($age/30)})}
+                    $note=if($byHistory){'settings of {0}, which was uninstalled - may include your own files' -f $removed[$key].Name}else{'settings no installed program owns, unchanged for {0} - may include your own files (saves, templates): tick if you are sure' -f $(if($age -ge 365){'{0:N0} years' -f [math]::Floor($age/365)}else{'{0:N0} months' -f [math]::Floor($age/30)})}
                 }
                 [void]$rows.Add([pscustomobject]@{Type='Folder';Path=$d;Display=$d;SizeMB=$st.SizeMB;Files=$st.Files;Ticked=$tick;Note=$note})
             }catch{}

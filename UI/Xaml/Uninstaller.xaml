@@ -28,7 +28,7 @@
       </StackPanel>
         <TextBlock Text="Uninstall programs" Style="{StaticResource AppTitle}" VerticalAlignment="Top"/>
     </DockPanel>
-        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Every program and Store app installed on this PC. Uninstall runs the program's own uninstaller (the same one Settings &gt; Apps uses); afterwards YUMRAM finds what it left behind. Leftovers go to the Recycle Bin and registry entries are backed up first, so nothing is lost for good.&#10;&#10;Our advice:  Your call remove it if you do not use it&#10;Careful other programs, games or your devices may need it&#10;Broken entry the program is already gone - only its entry is left" ToolTipService.ShowDuration="60000"><Run Text="Every program and Store app - uninstalled, then its leftovers cleaned up."/><Run Text="  &#xE946;" FontSize="11"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Every program and Store app installed on this PC. Uninstall runs the program's own uninstaller (the same one Settings &gt; Apps uses); afterwards YUMRAM finds what it left behind. Leftovers go to the Recycle Bin and registry entries are backed up first, so nothing is lost for good.&#10;&#10;Our advice:  Your call remove it if you do not use it&#10;Careful other programs, games or your devices may need it&#10;Broken entry the program is already gone - only its entry is left" ToolTipService.ShowDuration="60000"><Run Text="Every program and Store app - uninstalled, then its leftovers cleaned up."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
     </StackPanel>
 
     <!-- Summary -->
@@ -59,7 +59,7 @@
           <Border x:Name="BusyStrip" DockPanel.Dock="Top" Visibility="Collapsed" Margin="12,0,12,8" Padding="10,4,10,5" CornerRadius="6" Background="#1AA855F7" BorderBrush="#40A855F7" BorderThickness="1">
             <StackPanel>
               <DockPanel>
-                <TextBlock x:Name="BusyCount" DockPanel.Dock="Right" Text="" FontSize="11.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                <TextBlock x:Name="BusyCount" DockPanel.Dock="Right" Text="" FontSize="12" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="10,0,0,0"/>
                 <TextBlock x:Name="BusyText" Text="" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
               </DockPanel>
               <ProgressBar x:Name="BusyBar" Margin="0,4,0,0" Maximum="100" Foreground="#A855F7"/>
@@ -109,7 +109,22 @@
                 <Button x:Name="WebSearch" Content="Ask Google AI ›" Style="{StaticResource GhostButton}" ToolTip="Opens Google's AI Mode in your browser with the question &quot;what is it, is it safe to uninstall?&quot;"/>
               </WrapPanel>
               <TextBlock x:Name="OnlineText" Style="{StaticResource Answer}" Margin="0,8,0,0" Visibility="Collapsed"/>
-              <TextBlock x:Name="OnlineSource" FontSize="11.5" Foreground="{StaticResource Info}" Cursor="Hand" TextDecorations="Underline" Margin="0,4,0,0" Visibility="Collapsed"/>
+              <!-- 5.28.6 (GitHub #37): a real button that looks like a link - Tab reaches it, Enter/Space opens it, and
+                   screen readers read its text (it was a mouse-only TextBlock at 11.5 px). -->
+              <Button x:Name="OnlineSource" HorizontalAlignment="Left" Cursor="Hand" MinHeight="0" Padding="0" Margin="-3,2,0,0" Visibility="Collapsed" IsTabStop="True" Focusable="True"
+                      AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}" AutomationProperties.HelpText="Opens the source of this answer in your browser">
+                <Button.Template>
+                  <ControlTemplate TargetType="Button">
+                    <Border x:Name="LinkBorder" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="3" Padding="2,1">
+                      <TextBlock x:Name="LinkText" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" FontSize="12.5" Foreground="{StaticResource Info}" TextDecorations="Underline" TextWrapping="Wrap"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="LinkText" Property="Foreground" Value="{StaticResource Brand}"/></Trigger>
+                      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="LinkText" Property="Foreground" Value="{StaticResource Brand}"/><Setter TargetName="LinkBorder" Property="BorderBrush" Value="{StaticResource AccentHover}"/></Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Button.Template>
+              </Button>
               <TextBlock Text="Where is it?" Style="{StaticResource Question}"/>
               <TextBlock x:Name="ExplainPath" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
               <Button x:Name="Uninstall" Content="Uninstall…" Style="{StaticResource PrimaryButton}" Margin="0,14,0,0" MinHeight="38"/>

@@ -203,7 +203,7 @@ function Get-YumDiskJunkCategories {
         [pscustomobject]@{Key='Update';Name='Windows Update downloads';Advice='Clean';Admin=$true;Auto=$true;MinAgeHours=240;Patterns=@();Roots=@((Join-Path $win 'SoftwareDistribution\Download'))
             Why='Update files Windows already installed. Windows downloads again whatever it still needs.';Effect='Nothing you will notice. Only files older than 10 days, so an update in progress is never touched.'}
         [pscustomobject]@{Key='Delivery';Name='Delivery Optimization cache';Advice='Clean';Admin=$true;Auto=$false;MinAgeHours=0;Patterns=@();Roots=@((Join-Path $win 'ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache'))
-            Why='Pieces of Windows and Store updates kept to share with other PCs.';Effect='Nothing you will notice. Windows'' own clean-up command is used (same as Disk Cleanup).'}
+            Why='Pieces of Windows and Store updates kept to share with other PCs.';Effect='Nothing you will notice. Windows downloads again whatever it still needs. YUMRAM empties the folder itself.'}
         # 5.15.2 (user: "disk cleanup needs to be better, do research"): app caches, driver installer leftovers, old
         # Windows logs, and Windows' own deep clean-up (component store, old drivers, previous Windows) - the same tools
         # Microsoft documents for Disk Cleanup / DISM, never hand-deleting system folders.
@@ -246,7 +246,7 @@ function Get-YumDiskJunkCategories {
         [pscustomobject]@{Key='DiskCheck';Name='Disk check fragments (FOUND.000) on every drive';Advice='YourCall';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@();Roots=@(Get-YumDiskCheckFolders)
             Why='Pieces of broken files that Windows'' disk check (chkdsk) rescued after a crash or power cut, saved as FILE0000.CHK files in FOUND.000 folders at the top of a drive.';Effect='Your call: they are almost never usable - open the folder first if you lost something after a crash.'}
         [pscustomobject]@{Key='Recycle';Name='Recycle Bin';Advice='YourCall';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@();Roots=@(Get-YumRecycleBinFolders)
-            Why='Files you deleted. They stay in the Recycle Bin until it is emptied.';Effect='Your call: emptying it is permanent - check there is nothing you still want first. YUMRAM empties your own Recycle Bin on every drive itself; other accounts'' are not touched.'}
+            Why='Files you deleted. They stay in the Recycle Bin until it is emptied.';Effect='Your call: emptying it is permanent - check there is nothing you still want first. YUMRAM empties your own Recycle Bin on every drive itself; other accounts'' are not touched. It is emptied first, so files another ticked category sends to the Recycle Bin in the same clean are kept there.'}
     )
 }
 
@@ -434,6 +434,15 @@ function Format-YumBytes {
     return ('{0:N0} bytes' -f $Bytes)
 }
 
+function Get-YumDiskCleanOrder {
+    # 5.28.6 (GitHub #37): the categories used to run in list order, so "Old installers" went to the Recycle Bin and
+    # "Recycle Bin" (later in the list) then emptied it in the same clean - the installers were lost for good. The
+    # Recycle Bin is now always emptied FIRST; categories that send files to it run after, so those files stay there.
+    param($Categories)
+    $list=@($Categories | Where-Object { $null -ne $_ })
+    @($list | Where-Object { [string]$_.Key -eq 'Recycle' }) + @($list | Where-Object { [string]$_.Key -ne 'Recycle' })
+}
+
 function Invoke-YumDiskCleanup {
     # Cleans the given categories. Returns one row per category with what was freed and what was skipped.
     # -Progress (5.17.1): a synchronized hashtable the page reads while this runs: Done / Total categories, Current
@@ -443,7 +452,7 @@ function Invoke-YumDiskCleanup {
     $admin=$false; try{ $admin=Test-YumIsElevated }catch{}
     $free0=0L; try{ $free0=[long](New-Object IO.DriveInfo ($env:SystemDrive)).AvailableFreeSpace }catch{}
     $deletedList=New-Object System.Collections.Generic.List[string]
-    $cats=@(Get-YumDiskJunkCategories | Where-Object { $Keys -contains $_.Key })
+    $cats=@(Get-YumDiskCleanOrder -Categories @(Get-YumDiskJunkCategories | Where-Object { $Keys -contains $_.Key }))
     if($null -ne $Progress){ $Progress.Total=$cats.Count; $Progress.Done=0; $Progress.Freed=0L; $Progress.Finished=$false }
     $out=foreach($c in $cats){
         if($null -ne $Progress){ $Progress.Current=[string]$c.Name; $Progress.Slow=[bool]($c.PSObject.Properties['Owned'] -and [bool]$c.Owned) }

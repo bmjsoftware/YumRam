@@ -288,7 +288,8 @@ function Start-YumProgramUpdates {
             for($i=0;$i -lt @($c.Rows).Count;$i++){ $c.Final[[string]$c.Rows[$i].Data.Id]=$(if($i -lt @($p.Results).Count){$p.Results[$i]}else{Get-YumWingetResult -Code -1}) }
             # Installers that need administrator rights (per-machine MSI such as OpenOffice): one permission prompt for all.
             $need=@($c.Rows | Where-Object { $r=$c.Final[[string]$_.Data.Id]; -not $r.Ok -and $r.TryAdmin })
-            if($need.Count -and -not (Test-YumIsElevated)){
+            # 5.28.6 (GitHub #37): after Stop, nothing new starts - no administrator retry either.
+            if($need.Count -and -not (Test-YumIsElevated) -and -not [bool]$p['Stop']){
                 $st.Progress=$null; $st.BusyStarted=Get-Date
                 $st.BusyText=('Windows asks for permission to finish {0} update{1}…' -f $need.Count,$(if($need.Count -eq 1){''}else{'s'}))
                 $st.Ui.Details.Text=('{0} need administrator rights: {1}. Windows asks for permission once.' -f $need.Count,(($need | ForEach-Object { $_.Data.Name }) -join ', '))
@@ -301,7 +302,9 @@ function Start-YumProgramUpdates {
         }
         if($c.Phase -eq 'admin'){
             if(-not $c.Admin.Proc.HasExited){ Update-YumUpdateBusyUi -State $st; return }
-            $res=@(); try{ $res=@(Get-Content -LiteralPath $c.Admin.ResultFile -Raw | ConvertFrom-Json); Remove-Item -LiteralPath $c.Admin.ResultFile -Force -ErrorAction SilentlyContinue }catch{}
+            # 5.28.6 (GitHub #37): @(... | ConvertFrom-Json) keeps a JSON array as ONE item in PowerShell 5.1, so with
+            # two or more admin retries no result was ever matched. ForEach-Object unrolls it into one item per program.
+            $res=@(); try{ $res=@(Get-Content -LiteralPath $c.Admin.ResultFile -Raw | ConvertFrom-Json | ForEach-Object { $_ }); Remove-Item -LiteralPath $c.Admin.ResultFile -Force -ErrorAction SilentlyContinue }catch{}
             foreach($r in @($c.AdminRows)){ $id=[string]$r.Data.Id; $hit=@($res | Where-Object { [string]$_.Id -eq $id }) | Select-Object -First 1
                 if($hit){ $c.Final[$id]=Get-YumWingetResult -Code ([int]$hit.Code) -InstallerCode ([int]$hit.InstallerCode) } }
             $c.Phase='verify'
@@ -377,7 +380,14 @@ function Start-YumProgramUpdates {
             try{ Show-YumToast -Text ('{0} of {1} programs updated' -f $ok,@($c.Rows).Count) }catch{}
             try{ Write-YumLog ('Program updates: {0}' -f $msg) }catch{}
             # Ticked driver / firmware updates go next (one Windows permission prompt).
-            $wu=@($st2['PendingWu'] | Where-Object { $null -ne $_ }); $st2.PendingWu=@(); if($wu.Count){ Start-YumWuInstallRun -State $st2 -Rows $wu }
+            # 5.28.6 (GitHub #37): not after Stop - a firmware install can restart the PC, and Stop means "nothing more".
+            $wu=@($st2['PendingWu'] | Where-Object { $null -ne $_ }); $st2.PendingWu=@()
+            if($wu.Count -and [bool]$c.Prog['Stop']){
+                $msg+=(' Stopped: the {0} driver / firmware update{1} you ticked did not start - press Update again to install {2}.' -f $wu.Count,$(if($wu.Count -eq 1){''}else{'s'}),$(if($wu.Count -eq 1){'it'}else{'them'}))
+                $st2.Message=$msg; $st2.Ui.Details.Text=$msg
+                try{ Write-YumLog 'Program updates stopped: the ticked driver / firmware updates were not started.' }catch{}
+            }
+            elseif($wu.Count){ Start-YumWuInstallRun -State $st2 -Rows $wu }
         }
     })
     $t.Start()

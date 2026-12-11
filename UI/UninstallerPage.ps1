@@ -433,8 +433,8 @@ function Start-YumProgramLookup {
         if($null -eq $r){ $ui.OnlineText.Text='The lookup did not work - try "Ask Google AI".'; return }
         $ui.OnlineText.Text=[string]$r.Text
         $src=''; try{ $src=[string]$r.Source }catch{}
-        if($r.Ok -and $src -eq 'AI'){ $ui.OnlineSource.Text='Free AI answer - can be wrong. Double-check ›'; $ui.OnlineSource.ToolTip=(Get-YumProgramSearchUrl -Name ([string]$j.Program.Name) -Publisher ([string]$j.Program.Publisher)); $ui.OnlineSource.Visibility='Visible' }
-        elseif($r.Ok -and [string]$r.Url){ $ui.OnlineSource.Text=('Source: Wikipedia - {0} ›' -f $r.Title); $ui.OnlineSource.ToolTip=[string]$r.Url; $ui.OnlineSource.Visibility='Visible' }
+        if($r.Ok -and $src -eq 'AI'){ $ui.OnlineSource.Content='Free AI answer - can be wrong. Double-check ›'; $ui.OnlineSource.ToolTip=(Get-YumProgramSearchUrl -Name ([string]$j.Program.Name) -Publisher ([string]$j.Program.Publisher)); $ui.OnlineSource.Visibility='Visible' }
+        elseif($r.Ok -and [string]$r.Url){ $ui.OnlineSource.Content=('Source: Wikipedia - {0} ›' -f $r.Title); $ui.OnlineSource.ToolTip=[string]$r.Url; $ui.OnlineSource.Visibility='Visible' }
     })
     $t.Start()
 }
@@ -449,7 +449,8 @@ function Show-YumUninstaller {
         $window.Tag=$state
         foreach($c in 'Items','AllLeftovers','Reload','Search','SortBy','Uninstall','OpenLocation','Close','LookUp','WebSearch','OnlineSource'){ $ui[$c].Tag=$state }
         $ui.WebSearch.Add_Click({param($s,$e) try{ $p=$s.Tag.Ui.Items.SelectedItem; if($p){ Start-Process (Get-YumProgramSearchUrl -Name ([string]$p.Name) -Publisher ([string]$p.Publisher)) } }catch{} })
-        $ui.OnlineSource.Add_MouseLeftButtonUp({param($s,$e) try{ if([string]$s.ToolTip -match '^https://'){ Start-Process ([string]$s.ToolTip) } }catch{} })
+        # 5.28.6 (GitHub #37): the source link is a button now - mouse, Enter and Space all open it.
+        $ui.OnlineSource.Add_Click({param($s,$e) try{ if([string]$s.ToolTip -match '^https://'){ Start-Process ([string]$s.ToolTip) } }catch{} })
         $ui.LookUp.Add_Click({param($s,$e) try{ Start-YumProgramLookup -State $s.Tag }catch{} })
         if(Test-YumIsElevated){ $ui.AdminPill.Visibility='Collapsed' }else{ $ui.AdminText.Text='Windows may ask for permission'; $ui.AdminPill.ToolTip='YUMRAM is not running as administrator, so Windows asks for permission before uninstalling programs installed for all users.' }   # 5.28.4: shorter, room for the leftovers link
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumUninstallExplanation -State $s.Tag }catch{} })
