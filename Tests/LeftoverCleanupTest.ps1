@@ -109,5 +109,23 @@ foreach($k in $need.Keys){
     [xml]$xx=Read-YumXamlText -Path (Join-Path $repoRoot ('UI\Xaml\'+$k)); $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xx))
     foreach($n in $need[$k]){ Assert-That ($null -ne $w.FindName($n)) "$k has $n" }
 }
+# 5.28.4 (tester: "I thought it was part of the app description"): what an uninstall left behind is its own card,
+# the program description is hidden meanwhile, and clicking another program shows that program with a way back.
+[xml]$xx=Read-YumXamlText -Path (Join-Path $repoRoot 'UI\Xaml\Uninstaller.xaml'); $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xx))
+$names=[regex]::Match($pg,"foreach\(\`$n in ('Items','Reload','BusyStrip'[^)]+)\)").Groups[1].Value -split ',' | ForEach-Object { $_.Trim("' ") }
+$u=@{}; foreach($n in $names){ $u[$n]=$w.FindName($n); Assert-That ($null -ne $u[$n]) "Uninstaller.xaml has $n" }
+$inside=$false; $e=$u.LeftPanel; while($null -ne $e){ if([object]::ReferenceEquals($e,$u.InfoPart)){ $inside=$true }; $e=[Windows.Media.VisualTreeHelper]::GetParent($e); if($null -eq $e){ break } }
+$e=[Windows.LogicalTreeHelper]::GetParent($u.LeftPanel); while($null -ne $e){ if([object]::ReferenceEquals($e,$u.InfoPart)){ $inside=$true }; $e=[Windows.LogicalTreeHelper]::GetParent($e) }
+Assert-That (-not $inside) 'The leftovers card is not part of the program description.'
+$prog=[pscustomobject]@{Name='Other App';SubTitle='Maker';SizeText='9 MB';DateText='2026-11-02';Advice='Safe to remove';Why='Not needed.';InstallLocation='';UninstallString='';Kind='Win32';RegistryPath='x';DescText='An app.'}
+$u.Items.ItemsSource=@($prog)
+$st=@{Window=$w;Ui=$u;Busy=$false;Leftovers=@();LeftProgram=[pscustomobject]@{Name='Gone App'};LeftPending=$true}
+$u.Items.SelectedItem=$null; Update-YumUninstallExplanation -State $st
+Assert-That ($u.LeftPanel.Visibility -eq 'Visible' -and $u.InfoPart.Visibility -eq 'Collapsed' -and $u.LeftWaiting.Visibility -eq 'Collapsed') 'After an uninstall only the leftovers card shows.'
+$u.Items.SelectedItem=$prog; Update-YumUninstallExplanation -State $st
+Assert-That ($u.LeftPanel.Visibility -eq 'Collapsed' -and $u.InfoPart.Visibility -eq 'Visible' -and $u.LeftWaiting.Visibility -eq 'Visible' -and $u.LeftWaitingText.Text -match 'Gone App' -and $u.ExplainTitle.Text -eq 'Other App') 'Clicking another program shows that program, with a banner back to the open leftovers.'
+$st.LeftPending=$false; Update-YumUninstallExplanation -State $st
+Assert-That ($u.LeftWaiting.Visibility -eq 'Collapsed' -and $u.LeftPanel.Visibility -eq 'Collapsed') 'Once dealt with, the leftovers card and banner are gone.'
+Assert-That ($pg -match 'BackToLeftovers\.Add_Click' -and $pg -match 'LeftPending=\$false; Set-YumLeftoverView') 'Show them goes back; a new uninstall closes the old card.'
 Note 'Wiring: OK'
 'LeftoverCleanupTest passed'

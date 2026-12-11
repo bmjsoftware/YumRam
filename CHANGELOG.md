@@ -260,6 +260,10 @@
     anything, and the service reads back correctly with tampering caught.
   - Still open in #14: Authenticode signing of YumTunnel.exe and the helper (needs #9); a less privileged service
     account than LocalSystem was not adopted (not measured as workable for adapter and filter creation).
+- **Uninstall: what a program left behind gets its own card** (tester feedback: "I thought it was part of the app
+  description"): after an uninstall the right panel shows only a clearly marked *Left behind after the uninstall* card
+  with the program's name; its description is hidden meanwhile. Clicking another program shows that program, with a
+  banner *What X left behind is still open* and a **Show them** button - leftovers never sit under another program.
 - **Uninstall: one tick box removes the safe leftovers; the old-leftovers scan moved to Disk cleanup** (GitHub #21):
   - The uninstall question has **Also remove the safe leftovers it leaves behind**, on by default and only for this
     uninstall (UI\Xaml\ConfirmOption.xaml, `Show-YumConfirmOption`). Nothing extra happens until Windows no longer lists

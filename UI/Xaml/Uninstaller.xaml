@@ -97,6 +97,14 @@
       <Border Grid.Column="1" Style="{StaticResource Card}">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel>
+            <!-- 5.28.4 (tester feedback): what an uninstall left behind is its own card, never under another program's description -->
+            <Border x:Name="LeftWaiting" Visibility="Collapsed" Background="{StaticResource Surface2}" CornerRadius="6" Padding="10,8" Margin="0,0,0,12" BorderBrush="{StaticResource Brand}" BorderThickness="3,0,0,0">
+              <DockPanel>
+                <Button x:Name="BackToLeftovers" DockPanel.Dock="Right" Content="Show them" Style="{StaticResource GhostButton}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                <TextBlock x:Name="LeftWaitingText" Text="" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center"/>
+              </DockPanel>
+            </Border>
+            <StackPanel x:Name="InfoPart">
             <TextBlock x:Name="PanelLabel" Text="What is it?" Style="{StaticResource StatLabel}"/>
             <TextBlock x:Name="ExplainTitle" Text="Click a program" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextWrapping="Wrap" Margin="0,4,0,0"/>
             <TextBlock x:Name="ExplainSub" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
@@ -114,10 +122,13 @@
               <Button x:Name="Uninstall" Content="Uninstall…" Style="{StaticResource PrimaryButton}" Margin="0,14,0,0" MinHeight="38"/>
               <Button x:Name="OpenLocation" Content="  Show in File Explorer" Margin="0,8,0,0" ToolTip="Open the folder this program is installed in."/>
             </StackPanel>
-            <!-- After an uninstall: what it left behind -->
-            <StackPanel x:Name="LeftPanel" Visibility="Collapsed" Margin="0,16,0,0">
-              <TextBlock Text="Left behind" Style="{StaticResource StatLabel}"/>
-              <TextBlock x:Name="LeftText" Text="" Style="{StaticResource Answer}"/>
+            </StackPanel>
+            <!-- After an uninstall: what it left behind (its own card; the program description is hidden meanwhile) -->
+            <Border x:Name="LeftPanel" Visibility="Collapsed" Background="{StaticResource Surface2}" CornerRadius="6" Padding="14,12" BorderBrush="{StaticResource Brand}" BorderThickness="3,0,0,0">
+            <StackPanel>
+              <TextBlock Text="LEFT BEHIND AFTER THE UNINSTALL" Style="{StaticResource StatLabel}"/>
+              <TextBlock x:Name="LeftTitle" Text="" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+              <TextBlock x:Name="LeftText" Text="" Style="{StaticResource Answer}" Margin="0,8,0,0"/>
               <ListView x:Name="Leftovers" BorderThickness="0" Style="{StaticResource CardList}" Margin="0,8,0,0" MaxHeight="300" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                 <ListView.View><GridView>
                   <GridViewColumn Header="" Width="34">
@@ -137,6 +148,7 @@
               <Button x:Name="SkipLeftovers" Content="Keep them" Style="{StaticResource GhostButton}" Margin="0,6,0,0"/>
               <Button x:Name="OpenBackups" Content="Open the backup folder" Style="{StaticResource GhostButton}" Margin="0,6,0,0" Visibility="Collapsed" ToolTip="Registry backups (.reg): double-click one to put those settings back."/>
             </StackPanel>
+            </Border>
           </StackPanel>
         </ScrollViewer>
       </Border>

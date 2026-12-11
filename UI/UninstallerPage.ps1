@@ -90,11 +90,25 @@ function Start-YumUnlistedLoad {
     $t.Start()
 }
 
+function Set-YumLeftoverView {
+    # 5.28.4 (tester feedback: "I thought it was part of the app description"): what an uninstall left behind is its
+    # own card and the program description is hidden meanwhile. Clicking another program shows that program, with a
+    # banner to get back to the open leftovers - they never sit under another program's description.
+    param([hashtable]$State,[bool]$Show)
+    $ui=$State.Ui; $pending=[bool]$State['LeftPending']
+    $ui.InfoPart.Visibility=$(if($Show -and $pending){'Collapsed'}else{'Visible'})
+    $ui.LeftPanel.Visibility=$(if($Show -and $pending){'Visible'}else{'Collapsed'})
+    $ui.LeftWaiting.Visibility=$(if(-not $Show -and $pending){'Visible'}else{'Collapsed'})
+    if($pending -and $null -ne $State.LeftProgram){ $ui.LeftWaitingText.Text=('What {0} left behind is still open.' -f [string]$State.LeftProgram.Name) }
+}
+
 function Update-YumUninstallExplanation {
     param([hashtable]$State)
     $ui=$State.Ui
     if($State.Busy){ return }
     $p=$ui.Items.SelectedItem
+    if($null -eq $p -and [bool]$State['LeftPending']){ Set-YumLeftoverView -State $State -Show $true; return }
+    Set-YumLeftoverView -State $State -Show $false
     if($null -eq $p){
         $ui.ExplainTitle.Text='Click a program'; $ui.ExplainSub.Text=''
         $ui.ExplainAdvice.Text='Pick a program to see what it is, how much space it uses, and to uninstall it. YUMRAM runs its own uninstaller and then cleans up what it leaves behind.'
@@ -209,6 +223,7 @@ function Start-YumUninstallFlow {
         -OkText $(if($store){'Remove'}else{'Uninstall'}) -Warning:([string]$p.Advice -eq 'Careful')
     if(-not $ans.Ok){ return }
     $State.AutoLeftovers=[bool]$ans.Checked
+    $State.LeftPending=$false; Set-YumLeftoverView -State $State -Show $false   # 5.28.4: a new uninstall closes the previous leftovers card
     # 5.18.0 (like Revo): as administrator, a restore point first (in the background; ~5-30 s), then the uninstaller.
     if([string]$p.Kind -ne 'Store' -and (Test-YumIsElevated)){
         Set-YumUninstallBusy -State $State -Busy $true -Text ('Making a Windows restore point before uninstalling {0}…' -f $p.Name)
@@ -379,7 +394,10 @@ function Show-YumLeftovers {
     $State.Leftovers=@($review)
     $State.LeftProgram=$Program
     Set-YumUninstallBusy -State $State -Busy $false -Text ''
-    $ui.LeftPanel.Visibility='Visible'
+    $State.LeftPending=$true
+    $ui.LeftTitle.Text=$(if([string]$Program.Name -like 'Leftovers*'){[string]$Program.Name}else{'{0}' -f [string]$Program.Name})
+    $ui.Items.SelectedItem=$null
+    Set-YumLeftoverView -State $State -Show $true
     $ui.OpenBackups.Visibility=$(if(@($AutoDone | Where-Object { $_.Type -in 'Registry','Task','Startup' -and $_.Removed }).Count){'Visible'}else{'Collapsed'})
     $auto=''
     if($AutoRan){
@@ -464,10 +482,10 @@ function Show-YumUninstaller {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Uninstaller.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Reload','BusyStrip','BusyText','BusyCount','BusyBar','AdminPill','AdminText','SumCount','SumSize','SumRecent','SumBiggest','Search','SearchHint','SortBy','PanelLabel','ExplainTitle','ExplainSub','ExplainAdvice','ExplainBody','ExplainPath','Uninstall','OpenLocation','LeftPanel','LeftText','Leftovers','RemoveLeftovers','SkipLeftovers','OpenBackups','Close','Details','History','LookUp','WebSearch','OnlineText','OnlineSource'){ $ui[$n]=$window.FindName($n) }
+        foreach($n in 'Items','Reload','BusyStrip','BusyText','BusyCount','BusyBar','AdminPill','AdminText','SumCount','SumSize','SumRecent','SumBiggest','Search','SearchHint','SortBy','PanelLabel','ExplainTitle','ExplainSub','ExplainAdvice','ExplainBody','ExplainPath','Uninstall','OpenLocation','LeftPanel','InfoPart','LeftWaiting','LeftWaitingText','BackToLeftovers','LeftTitle','LeftText','Leftovers','RemoveLeftovers','SkipLeftovers','OpenBackups','Close','Details','History','LookUp','WebSearch','OnlineText','OnlineSource'){ $ui[$n]=$window.FindName($n) }
         $state=@{Window=$window;Ui=$ui;All=@();Shown=@();Busy=$false;Current=$null;WaitTimer=$null;Leftovers=@();LeftProgram=$null}
         $window.Tag=$state
-        foreach($c in 'Items','Reload','Search','SortBy','Uninstall','OpenLocation','Leftovers','RemoveLeftovers','SkipLeftovers','OpenBackups','Close','LookUp','WebSearch','OnlineSource'){ $ui[$c].Tag=$state }
+        foreach($c in 'Items','Reload','Search','SortBy','Uninstall','OpenLocation','Leftovers','RemoveLeftovers','SkipLeftovers','BackToLeftovers','OpenBackups','Close','LookUp','WebSearch','OnlineSource'){ $ui[$c].Tag=$state }
         $ui.WebSearch.Add_Click({param($s,$e) try{ $p=$s.Tag.Ui.Items.SelectedItem; if($p){ Start-Process (Get-YumProgramSearchUrl -Name ([string]$p.Name) -Publisher ([string]$p.Publisher)) } }catch{} })
         $ui.OnlineSource.Add_MouseLeftButtonUp({param($s,$e) try{ if([string]$s.ToolTip -match '^https://'){ Start-Process ([string]$s.ToolTip) } }catch{} })
         $ui.LookUp.Add_Click({param($s,$e) try{ Start-YumProgramLookup -State $s.Tag }catch{} })
@@ -483,7 +501,8 @@ function Show-YumUninstaller {
         $ui.Leftovers.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{param($s,$e)
             try{ $cb=$e.OriginalSource; if($cb -is [System.Windows.Controls.CheckBox]){ foreach($r in @($s.Tag.Leftovers)){ if([string]$r.Path -eq [string]$cb.Tag){ $r.Ticked=[bool]$cb.IsChecked } } } }catch{} })
         $ui.RemoveLeftovers.Add_Click({param($s,$e) try{ Start-YumLeftoverRemoval -State $s.Tag }catch{ Write-YumLogException -Context 'Leftover removal failed' -Exception $_.Exception } })
-        $ui.SkipLeftovers.Add_Click({param($s,$e) $st=$s.Tag; $st.Ui.LeftPanel.Visibility='Collapsed'; $st.Leftovers=@(); $st.Ui.PanelLabel.Text='What is it?'; Update-YumUninstallExplanation -State $st })
+        $ui.SkipLeftovers.Add_Click({param($s,$e) $st=$s.Tag; $st.LeftPending=$false; $st.Ui.LeftPanel.Visibility='Collapsed'; $st.Leftovers=@(); $st.Ui.PanelLabel.Text='What is it?'; Update-YumUninstallExplanation -State $st })
+        $ui.BackToLeftovers.Add_Click({param($s,$e) try{ $st=$s.Tag; $st.Ui.Items.SelectedItem=$null; Update-YumUninstallExplanation -State $st }catch{} })   # 5.28.4
         $ui.OpenBackups.Add_Click({param($s,$e) try{ Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f (Get-YumUninstallBackupDirectory)) }catch{} })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Start-YumUninstallLoad -State $state
