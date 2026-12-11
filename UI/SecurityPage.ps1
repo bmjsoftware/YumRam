@@ -277,7 +277,7 @@ function Update-YumSecurityList {
     $ui.Items.ItemsSource=$null; $ui.Items.ItemsSource=$rows
     if($null -ne $sel){ foreach($r in $rows){ if([string]$r.Name -eq [string]$sel.Name -and [string]$r.Area -eq [string]$sel.Area){ $ui.Items.SelectedItem=$r; break } } }
     # 5.27.8: Simple view shows the same rows as cards, each with its own fix button.
-    try{ if($ui['SimpleSec']){ $simple=((Get-YumViewMode) -eq 'Simple'); $ui.SimpleSec.Visibility=$(if($simple){'Visible'}else{'Collapsed'}); $ui.DetailSec.Visibility=$(if($simple){'Collapsed'}else{'Visible'}); $ui.SimpleItems.ItemsSource=$null; if($simple){ $ui.SimpleItems.ItemsSource=$rows } } }catch{}
+    try{ if($ui['SimpleSec']){ $simple=((Get-YumViewMode) -eq 'Simple'); $ui.SimpleSec.Visibility=$(if($simple){'Visible'}else{'Collapsed'}); $ui.DetailSec.Visibility=$(if($simple){'Collapsed'}else{'Visible'}); $ui.SimpleItems.ItemsSource=$null; if($simple){ foreach($sr in @($rows)){ if($null -ne $sr){ $sr | Add-Member -NotePropertyName SecondText -NotePropertyValue $(if([string]$sr.Action -eq 'guardstop'){'It''s mine - allow it'}else{''}) -Force } }; $ui.SimpleItems.ItemsSource=$rows } } }catch{}
     # 5.27.7: area cards - what needs a look in each area; the selected one is outlined.
     $count={ param($tag) @($all | Where-Object { (Get-YumSecuritySection $_) -eq $tag -and $_.State -in 'Bad','Warning' }).Count }
     $found=@($State.Threats | Where-Object { $_.State -ne 'Good' }).Count+@($State.ClamFound).Count+@($State['Guard'] | Where-Object { $_.State -in 'Bad','Warning' }).Count
@@ -973,7 +973,8 @@ function ConvertTo-YumGuardRows {
         $isFile=([int]$a.ProcessId -le 0)
         $running=$false; if(-not $isFile){ try{ $pp=[Diagnostics.Process]::GetProcessById([int]$a.ProcessId); $running=-not $pp.HasExited; $pp.Dispose() }catch{} }
         $text=('{5} {0:t}{4}: {1}{2}. {3}' -f [datetime]$a.Time,$a.Why,$(if($a.Source){' - downloaded from '+$a.Source}else{''}),$(if($isFile){'Checked before it was opened.'}elseif($running){'Still running.'}else{'Not running now.'}),$(if($grp.Count -gt 1){' ({0} times)' -f $grp.Count}else{''}),$(if($isFile){'New file'}else{'Started'}))
-        $advice=('File: {0}' -f $a.Path)+"`n`n"+'If you did not start it, or you do not know it: stop it and move it to quarantine (you can put it back). If it is yours, press "It''s mine" and Guard will not ask about this exact file again.'
+        # 5.28.5 (user feedback: "a little confusing"): the question first, both answers are buttons on the card.
+        $advice='Did you start this yourself? If not, or you are not sure: Quarantine (you can put it back later). If it is yours: It''s mine - Guard will not ask about this file again.'+"`n"+('File: {0}' -f $a.Path)
         $rows+=New-YumSecurityRow 'Threat check' ('Guard: {0}' -f $a.Name) $(if($a.Severity -eq 'High'){'Bad'}else{'Warning'}) $text $advice 'guardstop' $(if($running){'Stop it and quarantine'}else{'Quarantine the file'}) $a
     }
     if($older.Count){
@@ -1227,7 +1228,7 @@ function Show-YumSecurity {
             try{ $b=$e.OriginalSource; if(-not ($b -is [System.Windows.Controls.Button]) -or $null -eq $b.Tag){ return }
                  $st=$s.Tag; $row=$b.Tag
                  foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$row.Name -and [string]$r.Area -eq [string]$row.Area){ $st.Ui.Items.SelectedItem=$r; break } }
-                 if($null -ne $st.Ui.Items.SelectedItem -and [string]$st.Ui.Items.SelectedItem.Name -eq [string]$row.Name){ Invoke-YumSecurityAction -State $st } }catch{ try{ Write-YumLogException -Context 'Security card button' -Exception $_.Exception }catch{} } })
+                 if($null -ne $st.Ui.Items.SelectedItem -and [string]$st.Ui.Items.SelectedItem.Name -eq [string]$row.Name){ Invoke-YumSecurityAction -State $st -Second:([string]$b.Name -eq 'SAct2') } }catch{ try{ Write-YumLogException -Context 'Security card button' -Exception $_.Exception }catch{} } })
         $ui.ShowAll.Add_Click({param($s,$e) try{ Select-YumSecurityArea -State $s.Tag -Area 'All' }catch{} })
         $ui.ScanSettings.Add_Click({param($s,$e) try{ $card=$s.Tag.Ui.ClamOptionsCard; $card.Visibility=$(if($card.Visibility -eq 'Visible'){'Collapsed'}else{'Visible'}) }catch{} })
         if(Test-YumIsElevated){ $ui.AdminPill.Visibility='Collapsed' }else{ $ui.AdminText.Text='Not administrator: a few details are hidden' }

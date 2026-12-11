@@ -353,6 +353,61 @@ function Add-YumUpdateAttempt {
     }catch{}
 }
 
+function Get-YumTrustedUpdateExePath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'update-trusted.json') }
+function Get-YumTrustedUpdateExe {
+    # 5.28.5: SHA-256 of the updater programs (YUMRAM.exe) YUMRAM itself downloaded and checked against the signed list.
+    # Guard does not flag those while they run from YUMRAM's own update folder in Temp (it did: "Worth a look").
+    try{ $p=Get-YumTrustedUpdateExePath; if([IO.File]::Exists($p)){ return @(([IO.File]::ReadAllText($p) | ConvertFrom-Json) | ForEach-Object { ([string]$_).ToLowerInvariant() } | Where-Object { $_ -match '^[0-9a-f]{64}$' }) } }catch{}
+    return @()
+}
+function Add-YumTrustedUpdateExe {
+    param([string]$Sha256)
+    if([string]$Sha256 -notmatch '^[0-9A-Fa-f]{64}$'){ return }
+    try{ if((Get-Command Test-YumTestWritingRealConfig -ErrorAction SilentlyContinue) -and (Test-YumTestWritingRealConfig)){ return } }catch{}
+    try{
+        $all=@(@(Get-YumTrustedUpdateExe | Where-Object { $_ -ne $Sha256.ToLowerInvariant() }) + $Sha256.ToLowerInvariant() | Select-Object -Last 5)
+        [IO.File]::WriteAllText((Get-YumTrustedUpdateExePath),(ConvertTo-Json -InputObject @($all)))
+    }catch{}
+}
+function Test-YumUpdateWorkPath {
+    # True for a path inside one of YUMRAM's own update folders in Temp (%TEMP%\YUMRAM-update-<version>[-<12 hex>]\...).
+    param([string]$Path)
+    $t=[IO.Path]::GetFullPath([string]$env:TEMP).TrimEnd('\')+'\'
+    try{ $f=[IO.Path]::GetFullPath([string]$Path) }catch{ return $false }
+    if(-not $f.StartsWith($t,[StringComparison]::OrdinalIgnoreCase)){ return $false }
+    return ($f.Substring($t.Length) -match '^YUMRAM-update-[0-9][0-9.]*(-[0-9a-f]{12})?\\')
+}
+
+function Remove-YumOldUpdateFolders {
+    # 5.28.5: every update left its work folder (the zip + a full unpacked copy) in Temp - 35 of them on a real PC.
+    # Removes YUMRAM's own update folders older than an hour, except the one an update is staged in. Never follows a
+    # link: a link (junction / symlink) inside is removed as a link, its target is not touched.
+    param([int]$MinAgeMinutes=60)
+    $n=0
+    $keep=''; try{ $s=[string]$script:Yum['UpdateStaged']; if($s){ $keep=[IO.Path]::GetFullPath($s) } }catch{}
+    $rmTree=$null
+    $rmTree={ param([IO.DirectoryInfo]$D)
+        foreach($c in $D.GetFileSystemInfos()){
+            if($c.Attributes -band [IO.FileAttributes]::ReparsePoint){ if($c -is [IO.DirectoryInfo]){ [IO.Directory]::Delete($c.FullName,$false) }else{ $c.Delete() }; continue }
+            if($c -is [IO.DirectoryInfo]){ & $rmTree $c; continue }
+            if($c.Attributes -band [IO.FileAttributes]::ReadOnly){ $c.Attributes=[IO.FileAttributes]::Normal }
+            $c.Delete()
+        }
+        $D.Delete($false)
+    }
+    try{
+        foreach($d in @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'YUMRAM-update-*' -ErrorAction SilentlyContinue)){
+            if($d.Name -notmatch '^YUMRAM-update-[0-9][0-9.]*(-[0-9a-f]{12})?$'){ continue }
+            if($d.Attributes -band [IO.FileAttributes]::ReparsePoint){ continue }
+            if(((Get-Date)-$d.LastWriteTime).TotalMinutes -lt $MinAgeMinutes){ continue }
+            if($keep -and $keep.StartsWith($d.FullName.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){ continue }
+            try{ & $rmTree $d; $n++ }catch{}
+        }
+    }catch{}
+    if($n){ try{ Write-YumLog ('Removed {0} old update folder(s) from Temp.' -f $n) }catch{} }
+    return $n
+}
+
 function Install-YumUpdate {
     # Downloads, verifies and stages the update, then hands over to the new YUMRAM.exe.
     # Returns @{Success;Message;Staging}. With -NoLaunch (tests) it only stages.
@@ -391,6 +446,7 @@ function Install-YumUpdate {
         $exe=Join-Path $staging 'YUMRAM.exe'
         if(-not (Test-Path -LiteralPath $exe)){throw 'The update package does not contain YUMRAM.exe.'}
         $fl=New-YumUpdateFileList -Zip $zip -Staging $staging -Out (Join-Path $work 'files.sha256')
+        Add-YumTrustedUpdateExe -Sha256 ([string]$fl.Exe)   # 5.28.5: Guard knows this updater is YUMRAM's own
         try{Write-YumLog ('Update {0} downloaded and verified (SHA-256 {1}, {3} files checked); staged in {2}.' -f $Info.Latest,$hash,$staging,$fl.Files)}catch{}
         if($NoLaunch){return [pscustomobject]@{Success=$true;Message='Staged.';Staging=$staging;FileList=$fl.Path;FileListSha256=$fl.Sha256;ExeSha256=$fl.Exe}}
         Invoke-YumApplyStagedUpdate -Staging $staging -NoRestart:$NoRestart -FileList $fl.Path -FileListSha256 $fl.Sha256 -ExeSha256 $fl.Exe

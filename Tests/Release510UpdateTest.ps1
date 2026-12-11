@@ -182,4 +182,6 @@ $r=Install-YumUpdate -Info $i -NoRestart
     Write-Host ('Release 5.10 update test passed ({0} -> 9.9.9 -> {0}; tampered download refused; user data kept).' -f $currentVersion)
 }finally{
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    # 5.28.5: the fake 9.9.9 update's work folders in Temp (they showed up in Guard on a real PC). Plain folders only.
+    Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'YUMRAM-update-9.9.9*' -ErrorAction SilentlyContinue | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { try{ [IO.Directory]::Delete($_.FullName,$true) }catch{} }
 }

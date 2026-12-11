@@ -117,6 +117,7 @@ function Update-YumUpdateBusyUi {
     $ui=$State.Ui
     if(-not [bool]$State['Busy']){ if($ui.ActBusy.Visibility -ne 'Collapsed'){ $ui.ActBusy.Visibility='Collapsed' }; return }
     $ui.Act.Visibility='Collapsed'; $ui.ActBusy.Visibility='Visible'
+    try{ if($ui['ActStop']){ $pp=$State['Progress']; $ui.ActStop.Visibility=$(if($null -ne $pp){'Visible'}else{'Collapsed'}); if($null -ne $pp -and -not [bool]$pp['Stop'] -and -not $ui.ActStop.IsEnabled){ $ui.ActStop.IsEnabled=$true; $ui.ActStop.Content='Stop' } } }catch{}
     $ui.ActBusyText.Text=[string]$State['BusyText']
     $secs=0; try{ $secs=[int]((Get-Date)-[datetime]$State['BusyStarted']).TotalSeconds }catch{}
     $time=if($secs -ge 60){'{0}:{1:00}' -f [int][math]::Floor($secs/60),($secs%60)}else{'{0} s' -f $secs}
@@ -237,7 +238,7 @@ function Start-YumProgramUpdates {
     $Apps=@($Apps | Where-Object { $null -ne $_ }); if(-not $Apps.Count){ return }
     $w=(Get-Command winget.exe -ErrorAction Stop).Source
     $State.Busy=$true; $State.BusyStarted=Get-Date
-    $prog=[hashtable]::Synchronized(@{Done=0;Total=$Apps.Count;Current='';Finished=$false;Results=[System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))})
+    $prog=[hashtable]::Synchronized(@{Stop=$false;Done=0;Total=$Apps.Count;Current='';Finished=$false;Results=[System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))})
     $State.Progress=$prog
     $State.BusyText=('Updating {0} to {1}…' -f $Apps[0].Data.Name,$Apps[0].Data.Available)
     Set-YumUpdateRowState -Row $Apps[0] -State 'Info' -Text 'Updating…'
@@ -249,15 +250,16 @@ function Start-YumProgramUpdates {
         param([string]$Root,[string]$Winget,$List,$P) try{ [void][YumRamBackground]::Enter() }catch{};
         foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\DeviceUpdates.ps1'){ . (Join-Path $Root $m) }
         foreach($a in $List){
+            if([bool]$P['Stop']){ [void]$P.Results.Add((Get-YumWingetStopResult -Why 'stopped')); $P.Done=[int]$P.Done+1; continue }   # 5.28.5: Stop skips the rest
             $P.Current=[string]$a.Name
             $r=$null
             try{
-                if([string]$a.Mode -eq 'install'){ $r=Invoke-YumWingetUpgrade -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Install }
+                if([string]$a.Mode -eq 'install'){ $r=Invoke-YumWingetUpgrade -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Install -Stop $P }
                 else{
                     # 5.28.4 (GitHub #19): immediately before - does the same source still offer the version you reviewed?
                     $pf=Test-YumWingetPreflight -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Version ([string]$a.Version)
                     if(-not $pf.Ok){ $r=[pscustomobject]@{Code=-1;Hex='REVIEW';InstallerCode=0;Ok=$false;Reboot=$false;TryAdmin=$false;Text=[string]$pf.Text;Review=$true} }
-                    else{ $r=Invoke-YumWingetUpgrade -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Version ([string]$a.Version) }
+                    else{ $r=Invoke-YumWingetUpgrade -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Version ([string]$a.Version) -Stop $P }
                 }
             }catch{ $r=Get-YumWingetResult -Code -1 }
             [void]$P.Results.Add($r)
@@ -528,7 +530,7 @@ function Show-YumUpdates {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Updates.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'ListTitle','History','HoldPanel','HoldVersion','HoldAlways','AutoUpdate','ExportList','ImportList','Items','Reload','UpdateAll','UpdatePicked','PickAll','AdminPill','AdminText','SumApps','SumDrivers','SumFirmware','SumWindows','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','ActBusy','ActBusyText','ActBusyBar','ActBusyCount','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Updates page control missing: $n" } }
+        foreach($n in 'ActStop','ListTitle','History','HoldPanel','HoldVersion','HoldAlways','AutoUpdate','ExportList','ImportList','Items','Reload','UpdateAll','UpdatePicked','PickAll','AdminPill','AdminText','SumApps','SumDrivers','SumFirmware','SumWindows','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','ActBusy','ActBusyText','ActBusyBar','ActBusyCount','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Updates page control missing: $n" } }
         $state=@{Window=$window;Ui=$ui;Apps=@();ShowHistory=$false;Imported=@();RawApps=$null;RawPinned=@();Publishers=@{};Devices=@();AppsDone=$null;DevicesDone=$null;AppsAvailable=$true;DevicesNote='';Busy=$false;Jobs=0;Progress=$null;Message='';WuJob=$null;BusyText='';BusyStarted=(Get-Date);Picked=@{};PendingWu=@()}
         $window.Tag=$state
         foreach($c in 'Items','Reload','UpdateAll','UpdatePicked','PickAll','Act','Close'){ $ui[$c].Tag=$state }
@@ -554,6 +556,8 @@ function Show-YumUpdates {
             $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,$txt,'YUMRAM - Update selected',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
             if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
             if($apps.Count){ $st.PendingWu=$wu; Start-YumProgramUpdates -State $st -Apps $apps } else { Start-YumWuInstallRun -State $st -Rows $wu } }catch{ $s.Tag.Ui.Details.Text=('Not done: {0}' -f $_.Exception.Message) } })
+        # 5.28.5: Stop ends the program now updating (winget) and skips the rest.
+        if($ui['ActStop']){ $ui.ActStop.Tag=$state; $ui.ActStop.Add_Click({param($s,$e) try{ $p=$s.Tag['Progress']; if($null -ne $p){ $p['Stop']=$true; $s.IsEnabled=$false; $s.Content='Stopping…'; $s.Tag.Ui.Details.Text='Stopping - the program now being updated is ended, the rest are skipped.' } }catch{} }) }
         $ui.UpdateAll.Add_Click({param($s,$e) try{
             $st=$s.Tag; $apps=@($st.Apps | Where-Object { $_.Action -eq 'update' }); if(-not $apps.Count -or $st.Busy){ return }
             $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Update {0} programs now?`n`n{1}`n`nOne after another, quietly, with the official installers (winget). Programs may close while they update." -f $apps.Count,(($apps | Select-Object -First 12 | ForEach-Object { '• '+$_.Name }) -join "`n")),'YUMRAM - Update all programs',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)

@@ -131,7 +131,12 @@
                 <TextBlock Text="{Binding Text}" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                 <TextBlock x:Name="SAdv" Text="{Binding Advice}" FontSize="12" Foreground="{StaticResource TextFaint}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="52" Margin="0,5,0,0" ToolTip="{Binding Advice}"/>
               </StackPanel>
-              <Button x:Name="SAct" Grid.Column="2" Content="{Binding ActionText}" Tag="{Binding}" Style="{StaticResource PrimaryButton}" Padding="14,5" MinWidth="120" VerticalAlignment="Center"/>
+              <!-- 5.28.5: a second choice on the card itself (Guard: "It's mine - allow it" next to Quarantine) - the text
+                   used to tell you to press a button that was only in Detailed view. -->
+              <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                <Button x:Name="SAct" Content="{Binding ActionText}" Tag="{Binding}" Style="{StaticResource PrimaryButton}" Padding="14,5" MinWidth="120"/>
+                <Button x:Name="SAct2" Content="{Binding SecondText}" Tag="{Binding}" Style="{StaticResource GhostButton}" Padding="14,5" MinWidth="120" Margin="0,6,0,0"/>
+              </StackPanel>
             </Grid>
           </Border>
           <DataTemplate.Triggers>
@@ -140,6 +145,8 @@
             <DataTrigger Binding="{Binding State}" Value="Bad"><Setter TargetName="SSt" Property="Foreground" Value="{StaticResource Danger}"/></DataTrigger>
             <DataTrigger Binding="{Binding ActionText}" Value=""><Setter TargetName="SAct" Property="Visibility" Value="Collapsed"/></DataTrigger>
             <DataTrigger Binding="{Binding ActionText}" Value="{x:Null}"><Setter TargetName="SAct" Property="Visibility" Value="Collapsed"/></DataTrigger>
+            <DataTrigger Binding="{Binding SecondText}" Value=""><Setter TargetName="SAct2" Property="Visibility" Value="Collapsed"/></DataTrigger>
+            <DataTrigger Binding="{Binding SecondText}" Value="{x:Null}"><Setter TargetName="SAct2" Property="Visibility" Value="Collapsed"/></DataTrigger>
             <DataTrigger Binding="{Binding Advice}" Value=""><Setter TargetName="SAdv" Property="Visibility" Value="Collapsed"/></DataTrigger>
             <DataTrigger Binding="{Binding Advice}" Value="{x:Null}"><Setter TargetName="SAdv" Property="Visibility" Value="Collapsed"/></DataTrigger>
           </DataTemplate.Triggers>

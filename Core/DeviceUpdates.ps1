@@ -202,6 +202,13 @@ function Get-YumWingetResult {
     return [pscustomobject]$r
 }
 
+function Get-YumWingetStopResult {
+    # 5.28.5: an update that was stopped (by you, or after the time limit) - in plain words, with what to do.
+    param([string]$Why,[int]$Minutes=30)
+    $t=if($Why -eq 'stopped'){ 'Stopped. The program may be half-updated - start it once; if it does not open, update it again.' }else{ ('No answer after {0} minutes, so YUMRAM stopped waiting. Its installer may still be open in the background (look for a window), or it may need you - update it again, or use the program''s own updater.' -f $Minutes) }
+    return [pscustomobject]@{Code=-1;Hex=$(if($Why -eq 'stopped'){'STOPPED'}else{'TIMEOUT'});InstallerCode=0;Ok=$false;Reboot=$false;TryAdmin=$false;Text=$t;Stopped=$true}
+}
+
 function Get-YumWingetInstallerCode {
     # The installer's own exit code, from winget's output ("Installer failed with exit code: 1603").
     param([string]$Text)
@@ -226,12 +233,21 @@ function Get-YumWingetUpgradeArguments {
 }
 function Invoke-YumWingetUpgrade {
     # One "winget upgrade" with its output kept, so the result can be explained. Returns Get-YumWingetResult.
-    param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string]$Id,[string]$Source='',[string]$Version='',[switch]$Unattended,[switch]$Install)
+    # 5.28.5: -Stop (a synchronized hashtable; Stop=$true ends it) and -TimeoutMinutes. Start-Process -Wait also waited
+    # for every program the installer started - an app it reopened kept YUMRAM "Updating..." forever. Now only winget
+    # itself is waited for, at most TimeoutMinutes.
+    param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string]$Id,[string]$Source='',[string]$Version='',[switch]$Unattended,[switch]$Install,$Stop=$null,[int]$TimeoutMinutes=30)
     if(-not (Test-YumWingetId $Id)){ return (Get-YumWingetResult -Code 0x8A150014) }
     if(($Source -and -not (Test-YumWingetSource $Source)) -or ($Version -and -not (Test-YumWingetVersionText $Version))){ return (Get-YumWingetResult -Code 0x8A150014) }
     $out=Join-Path $env:TEMP ('yumram-winget-{0}.txt' -f [guid]::NewGuid().ToString('N'))
     try{
-        $p=Start-Process -FilePath $Winget -ArgumentList (Get-YumWingetUpgradeArguments -Id $Id -Source $Source -Version $Version -Unattended:$Unattended -Install:$Install) -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput $out
+        $p=Start-Process -FilePath $Winget -ArgumentList (Get-YumWingetUpgradeArguments -Id $Id -Source $Source -Version $Version -Unattended:$Unattended -Install:$Install) -WindowStyle Hidden -PassThru -RedirectStandardOutput $out
+        $null=$p.Handle   # keeps the exit code readable after it ends
+        $until=(Get-Date).AddMinutes([math]::Max(1,$TimeoutMinutes)); $why=''
+        while(-not $p.WaitForExit(1000)){
+            if($null -ne $Stop -and [bool]$Stop['Stop']){ $why='stopped' } elseif((Get-Date) -gt $until){ $why='timeout' }
+            if($why){ try{ $p.Kill() }catch{}; try{ Write-YumLog ('winget {0}: {1}.' -f $Id,$(if($why -eq 'stopped'){'stopped by you'}else{'no answer after {0} minutes, stopped' -f $TimeoutMinutes})) }catch{}; return (Get-YumWingetStopResult -Why $why -Minutes $TimeoutMinutes) }
+        }
         $text=''; try{ $text=[IO.File]::ReadAllText($out) }catch{}
         return (Get-YumWingetResult -Code $p.ExitCode -InstallerCode (Get-YumWingetInstallerCode $text))
     } finally { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue }

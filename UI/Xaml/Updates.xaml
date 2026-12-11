@@ -104,6 +104,8 @@
             <Border x:Name="ActBusy" Visibility="Collapsed" Margin="0,14,0,0" Padding="12,9" CornerRadius="8" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}" BorderThickness="1">
               <StackPanel>
                 <DockPanel>
+                  <!-- 5.28.5: Stop - an installer that hangs (or reopens its program) no longer keeps this busy forever. -->
+                  <Button x:Name="ActStop" DockPanel.Dock="Right" Content="Stop" Style="{StaticResource GhostButton}" Padding="10,2" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Stops waiting for the program now being updated; the rest are skipped."/>
                   <TextBlock x:Name="ActBusyCount" DockPanel.Dock="Right" Text="" FontSize="12" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="8,0,0,0"/>
                   <TextBlock x:Name="ActBusyText" Text="Updating…" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>

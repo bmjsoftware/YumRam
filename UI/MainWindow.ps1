@@ -547,6 +547,7 @@ function Update-YumAutoUpdate {
         if(((Get-Date)-[datetime]$script:Yum['LastUpdateCheckAsk']).TotalMinutes -ge 5){ $script:Yum['LastUpdateCheckAsk']=Get-Date; try{ Start-YumUpdateCheck }catch{} }
         # 5.28.5: $manual = the user pressed Install and restart (downloads in the background too, then installs at once).
         $manual=[bool]$script:Yum['UpdateInstallNow']
+        if(-not $script:Yum['UpdateTempCleaned']){ $script:Yum['UpdateTempCleaned']=$true; try{ [void](Remove-YumOldUpdateFolders) }catch{} }   # 5.28.5: once per start
         if(-not $manual -and -not (Test-YumAutoUpdateEnabled)){return}
         $info=$script:Yum['UpdateInfo']; if($null -eq $info -or [string]$info.Status -ne 'Available'){ $script:Yum['UpdateInstallNow']=$false; return }
         # 5.28.5: when it cannot install here (OneDrive / linked folder, or it failed twice), say so once and stop -

@@ -114,7 +114,11 @@ function Test-YumGuardFile {
         $res=[pscustomobject]@{Severity='High';Why=('it matches a known malware sample ({0}){1}' -f $known,$where);Sha256=$sha;Source=(Get-YumGuardDownloadSource -Path $Path)}
     }elseif($risk){
         $signed=$false; try{ $signed=((Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop).Status -eq 'Valid') }catch{}
-        if(-not $signed -and -not ($sha -and $allowed -contains $sha)){
+        # 5.28.5: YUMRAM's own updater, running from its update folder in Temp with the exact SHA-256 YUMRAM checked
+        # against the signed release list, is not "Worth a look".
+        $ownUpdater=$false
+        try{ if($sha -and (Get-Command Test-YumUpdateWorkPath -ErrorAction SilentlyContinue) -and (Test-YumUpdateWorkPath -Path $Path) -and (@(Get-YumTrustedUpdateExe) -contains $sha)){ $ownUpdater=$true } }catch{}
+        if(-not $signed -and -not $ownUpdater -and -not ($sha -and $allowed -contains $sha)){
             $sev=if($risk -match 'double extension'){'High'}else{'Medium'}
             $res=[pscustomobject]@{Severity=$sev;Why=('it is not signed by its maker and '+$risk);Sha256=$sha;Source=(Get-YumGuardDownloadSource -Path $Path)}
         }

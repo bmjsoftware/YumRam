@@ -164,7 +164,9 @@ function Invoke-SysWinget {
         $wa+=@('--silent','--accept-package-agreements','--accept-source-agreements','--disable-interactivity')
         $code=-1; $inst=0; $out=Join-Path $script:SysWork ('winget-{0}.txt' -f [guid]::NewGuid().ToString('N'))
         try{
-            $p=Start-Process -FilePath $w -ArgumentList $wa -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput $out
+            # 5.28.5: wait for winget only (not for an app its installer reopens), at most 30 minutes per program.
+            $p=Start-Process -FilePath $w -ArgumentList $wa -WindowStyle Hidden -PassThru -RedirectStandardOutput $out; $null=$p.Handle
+            if(-not $p.WaitForExit(30*60*1000)){ try{ $p.Kill() }catch{}; $res+=[pscustomobject]@{Id=$id;Code=-1;InstallerCode=0;Message='No answer after 30 minutes, so YUMRAM stopped waiting.'}; continue }
             $code=$p.ExitCode; $m=[regex]::Match([IO.File]::ReadAllText($out),'(?i)exit code:\s*(-?\d+)'); if($m.Success){ $inst=[int]$m.Groups[1].Value }
         }catch{} finally{ try{ [IO.File]::Delete($out) }catch{} }
         $res+=[pscustomobject]@{Id=$id;Code=$code;InstallerCode=$inst}

@@ -223,6 +223,7 @@ function Get-YumUninstallEntryProblem {
     # "orphaned" and Geek's "forced removal" cases. Returns '' when the entry is fine.
     param([bool]$IsMsi,[string]$ProductCode,[string]$UninstallString,[string]$Location='')
     # Safety: a program whose install folder still holds files is never called broken.
+    try{ if($Location -and -not [IO.Directory]::Exists($Location) -and ([string]$Location).Trim('"') -match '^[A-Za-z]:\\' -and -not (Test-YumLocalFileMissing -Path (([string]$Location).Trim('"')))){ return '' } }catch{}   # 5.28.5: its drive is not plugged in
     try{ if($Location -and [IO.Directory]::Exists($Location) -and @([IO.Directory]::EnumerateFileSystemEntries($Location) | Select-Object -First 1).Count){ return '' } }catch{}
     $code=$ProductCode
     if(-not $code -and $UninstallString -match '(?i)msiexec(\.exe)?["]?\s+/[IX]\s*(\{[0-9A-F\-]{36}\})'){ $code=$Matches[2] }
@@ -233,7 +234,8 @@ function Get-YumUninstallEntryProblem {
     }
     try{
         $f=[Environment]::ExpandEnvironmentVariables([string](Split-YumCommandLine -Command $UninstallString).File).Trim('"')
-        if($f -and [IO.Path]::IsPathRooted($f) -and $f -notmatch '(?i)\\(msiexec|rundll32|cmd|powershell|wscript|cscript)\.exe$' -and -not [IO.File]::Exists($f)){
+        # 5.28.5: only on a fixed drive that is plugged in - a program on an unplugged USB drive (or a network drive) is not broken.
+        if($f -and (Test-YumLocalFileMissing -Path $f)){
             return 'Its uninstaller is gone - only its entry in the list is left.'
         }
     }catch{}
@@ -460,6 +462,30 @@ function Get-YumUninstallerTrust {
         default{ 'signed, but the signature does not check out (the file was changed or damaged)' }
     }
     return $o
+}
+
+function ConvertTo-YumStoreRemoveText {
+    # 5.28.5: why Windows did not remove a Store app, in plain words (it used to wait 10 minutes and say "cancelled").
+    param([string]$Message,[int]$HResult=0)
+    $m=[string]$Message; $h=('0x{0:X8}' -f $HResult)
+    if($m -match '0x80073D02' -or $h -eq '0x80073D02'){ return 'It is open right now. Close it (also in the tray), then press Uninstall again.' }
+    if($m -match '0x80073CF1' -or $h -eq '0x80073CF1'){ return 'Windows says it is already gone. Press Check again to refresh the list.' }
+    if($m -match '0x80070005|Access is denied' -or $h -eq '0x80070005'){ return 'Windows only lets an administrator remove it (it is installed for every account). Start YUMRAM as administrator, then press Uninstall again.' }
+    if($m -match '0x80073CFA|part of Windows|cannot be uninstalled|NonRemovable' -or $h -eq '0x80073CFA'){ return 'Windows does not allow removing this app - it is part of Windows (or your PC maker set it so). It can still be turned off or hidden: see the Windows bloat page.' }
+    if($m -match '0x80073D19' -or $h -eq '0x80073D19'){ return 'It is installed for other accounts too. Windows removed it for you only if it could - start YUMRAM as administrator to remove it for everyone.' }
+    $first=(($m -split '(?<=[.!?])\s|\r?\n')[0]).Trim(); if($first.Length -gt 160){ $first=$first.Substring(0,160)+'…' }
+    return $(if($first){ 'Windows did not remove it: {0}' -f $first }else{ 'Windows did not remove it and did not say why. Try again after a restart, or remove it in Settings > Apps.' })
+}
+function Receive-YumStoreRemoveError {
+    # The error of a finished Store-app removal job ('' when it finished without one). Disposes the job.
+    param($Job)
+    $msg=''; $hr=0
+    try{ [void]$Job.Ps.EndInvoke($Job.Handle) }catch{ $ex=$_.Exception; while($ex.InnerException){ $ex=$ex.InnerException }; $msg=[string]$ex.Message; $hr=[int]$ex.HResult }
+    try{ if(-not $msg -and $Job.Ps.Streams.Error.Count){ $er=$Job.Ps.Streams.Error[0]; $msg=[string]$er.Exception.Message; $hr=[int]$er.Exception.HResult } }catch{}
+    try{ $Job.Ps.Dispose() }catch{}
+    if(-not $msg){ return '' }
+    try{ Write-YumLog ('Store app removal failed: {0}' -f $msg) }catch{}
+    return (ConvertTo-YumStoreRemoveText -Message $msg -HResult $hr)
 }
 
 function Start-YumProgramUninstall {

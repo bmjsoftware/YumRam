@@ -36,6 +36,9 @@ Committed locally, waiting for the weekly push:
       and Setup never roll back, update, uninstall or install over a git folder or worktree
 - [x] No more frozen window on VPN connect/disconnect, Install and restart, Settings Apply or Restart File Explorer
       (which now asks first, as it closes folder windows and stops copies)
+- [x] Program updates have a Stop button and a 30-minute limit; Store app removal says why at once; programs on an
+      unplugged drive are no longer "broken"; Guard does not flag YUMRAM's own checked updater, old update folders
+      are cleaned from Temp, and the Guard card has both answers (Quarantine / It's mine) as buttons
 
 ## To do
 
@@ -95,10 +98,10 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (fixed for 5.28.5) **Window freezes**: VPN connect/disconnect (15-30 s, SecurityPage.ps1:543-569), "Install and restart"
       (MainWindow.ps1:574-583), every Settings Apply re-registers the elevation task and saves config ~40 times
       (Dialogs.ps1:1011-1032), Restart Explorer (ContextMenu.ps1:196-201).
-- [ ] **winget update can hang forever** (Start-Process -Wait waits for the app the installer relaunches; no timeout,
+- [x] (fixed for 5.28.5) **winget update can hang forever** (Start-Process -Wait waits for the app the installer relaunches; no timeout,
       no Stop) (Core\DeviceUpdates.ps1:234).
-- [ ] **Store app removal failure never explained** - 10 min of "waiting..." then "cancelled" (UI\UninstallerPage.ps1:262-285).
-- [ ] **Programs on an unplugged drive flagged as broken entries** and Health suggests removing them
+- [x] (fixed for 5.28.5) **Store app removal failure never explained** - 10 min of "waiting..." then "cancelled" (UI\UninstallerPage.ps1:262-285).
+- [x] (fixed for 5.28.5) **Programs on an unplugged drive flagged as broken entries** and Health suggests removing them
       (Core\Uninstaller.ps1:236). Use Test-YumLocalFileMissing.
 - [ ] **Read failures shown as "nothing found"**: right-click menu (ContextMenuDialog.ps1:54-58) and Leftovers (DiskCleanupPage.ps1:442-446).
 - [ ] **Footer messages vanish in 0.25 s** - the monitor tick overwrites them ("Free RAM failed", "Update not installed") (MainWindow.ps1:440).

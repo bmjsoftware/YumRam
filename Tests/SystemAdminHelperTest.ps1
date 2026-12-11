@@ -55,7 +55,7 @@ try{
 
     $script:Runs=New-Object System.Collections.Generic.List[object]
     function Get-SysWinget { return 'C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_1.0.0.0_x64__8wekyb3d8bbwe\winget.exe' }
-    function Start-Process { param($FilePath,$ArgumentList,$WindowStyle,[switch]$PassThru,[switch]$Wait,$RedirectStandardOutput) $script:Runs.Add([pscustomobject]@{File=$FilePath;Args=(@($ArgumentList) -join ' ')}); [IO.File]::WriteAllText($RedirectStandardOutput,'Installer failed with exit code: 1603'); [pscustomobject]@{ExitCode=0} }
+    function Start-Process { param($FilePath,$ArgumentList,$WindowStyle,[switch]$PassThru,[switch]$Wait,$RedirectStandardOutput) $script:Runs.Add([pscustomobject]@{File=$FilePath;Args=(@($ArgumentList) -join ' ')}); [IO.File]::WriteAllText($RedirectStandardOutput,'Installer failed with exit code: 1603'); $o=[pscustomobject]@{ExitCode=0;Handle=1}; $o | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($ms) $true }; $o | Add-Member -MemberType ScriptMethod -Name Kill -Value { }; $o }   # 5.28.5: waited with WaitForExit (time limit)
     $Ids='Mozilla.Firefox;winget;130.0,Git.Git;winget;;install,bad id;winget,Vendor.Tool;win get,Vendor.Tool;winget;1 & calc,A.B;winget;1;evil,A.B;winget;1;;x'
     $r=@(Invoke-SysWinget)
     Assert-That ($script:Runs.Count -eq 2 -and $r.Count -eq 2) ('WinGet: only the two valid entries run ({0}).' -f $script:Runs.Count)

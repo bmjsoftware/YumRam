@@ -1,0 +1,57 @@
+﻿#requires -Version 5.1
+# Copyright (C) 2026 BMJ Software
+# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
+# 5.28.5 (user's screen: Security "Worth a look - Guard: YUMRAM.exe ... runs from a temporary folder"):
+#  - YUMRAM's own updater, checked against the signed release list, is not flagged while it runs from Temp;
+#  - old update work folders are removed (35 were left in a real Temp folder), never following a link inside.
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+$repoRoot=Split-Path -Parent $PSScriptRoot
+. (Join-Path $repoRoot 'App\Bootstrap.ps1'); Initialize-YumConfig
+$script:Yum.Config.Logging=$false
+function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw $Message } }
+$tmp=[IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
+Assert-That (Test-YumUpdateWorkPath -Path "$tmp\YUMRAM-update-5.28.5-0123456789ab\staging\YUMRAM.exe") 'The update folder is recognised.'
+Assert-That (Test-YumUpdateWorkPath -Path "$tmp\YUMRAM-update-5.27.2\staging\YUMRAM.exe") 'Older update folders too.'
+Assert-That (-not (Test-YumUpdateWorkPath -Path "$tmp\evil\YUMRAM.exe")) 'Any other Temp folder is not.'
+Assert-That (-not (Test-YumUpdateWorkPath -Path "$tmp\YUMRAM-update-5.28.5-0123456789ab..\..\x.exe")) 'No climbing out with ..'
+
+$cfg=Join-Path $env:TEMP ('yum-updtmp-cfg-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $cfg | Out-Null
+$old=$script:Yum.ConfigDirectory; $made=@(); $target=$null
+try{
+    $script:Yum.ConfigDirectory=$cfg
+    # Guard: an unsigned YUMRAM.exe in an update folder is flagged unless it is the exact updater YUMRAM checked.
+    $wd=Join-Path $env:TEMP ('YUMRAM-update-0.0.1-{0}' -f [guid]::NewGuid().ToString('N').Substring(0,12)); $made+=$wd
+    New-Item -ItemType Directory "$wd\staging" | Out-Null; $exe="$wd\staging\YUMRAM.exe"; [IO.File]::WriteAllBytes($exe,[byte[]](1..64))
+    $sha=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    $script:Yum.GuardCache=@{}
+    Assert-That ($null -ne (Test-YumGuardFile -Path $exe)) 'An unknown unsigned program in an update folder is still flagged.'
+    [IO.File]::WriteAllText((Get-YumTrustedUpdateExePath),(ConvertTo-Json -InputObject @($sha.ToLowerInvariant())))
+    $script:Yum.GuardCache=@{}
+    Assert-That ($null -eq (Test-YumGuardFile -Path $exe)) 'YUMRAM''s own checked updater is not flagged.'
+    $copy="$tmp\yum-not-update-$([guid]::NewGuid().ToString('N')).exe"; Copy-Item $exe $copy; $made+=$copy
+    $script:Yum.GuardCache=@{}
+    Assert-That ($null -ne (Test-YumGuardFile -Path $copy)) 'The same file anywhere else in Temp is still flagged.'
+
+    # Cleanup: old folders go, a young one and the staged one stay, a link inside is removed without emptying its target.
+    $target=Join-Path $env:TEMP ('yum-updtmp-target-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $target | Out-Null; 'keep me' | Set-Content "$target\precious.txt"
+    $oldD=Join-Path $env:TEMP ('YUMRAM-update-0.0.2-{0}' -f [guid]::NewGuid().ToString('N').Substring(0,12)); $made+=$oldD
+    New-Item -ItemType Directory "$oldD\staging\App" | Out-Null; 'x' | Set-Content "$oldD\staging\App\a.ps1"; Set-ItemProperty "$oldD\staging\App\a.ps1" -Name IsReadOnly -Value $true
+    cmd /c mklink /J "$oldD\staging\link" "$target" | Out-Null
+    (Get-Item $oldD).LastWriteTime=(Get-Date).AddHours(-3)
+    $young=Join-Path $env:TEMP ('YUMRAM-update-0.0.3-{0}' -f [guid]::NewGuid().ToString('N').Substring(0,12)); $made+=$young; New-Item -ItemType Directory $young | Out-Null
+    (Get-Item $wd).LastWriteTime=(Get-Date).AddHours(-3); $script:Yum['UpdateStaged']="$wd\staging"
+    [void](Remove-YumOldUpdateFolders)
+    Assert-That (-not (Test-Path -LiteralPath $oldD)) 'An old update folder is removed.'
+    Assert-That ((Test-Path -LiteralPath "$target\precious.txt")) 'A link inside it is removed as a link - its target keeps its files.'
+    Assert-That ((Test-Path -LiteralPath $young) -and (Test-Path -LiteralPath $exe)) 'A new folder and the staged update stay.'
+}finally{
+    $script:Yum.ConfigDirectory=$old; $script:Yum['UpdateStaged']=$null
+    foreach($m in $made){ if(Test-Path -LiteralPath "$m\staging\link"){ cmd /c rmdir "$m\staging\link" 2>$null }; Remove-Item -LiteralPath $m -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach($x in $cfg,$target){ if($x){ Remove-Item -LiteralPath $x -Recurse -Force -ErrorAction SilentlyContinue } }
+}
+# The Guard card: both answers are buttons on it, and it asks the question first (user: "a little confusing").
+$sx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Security.xaml')); $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
+Assert-That ($sx.Contains('x:Name="SAct2" Content="{Binding SecondText}"') -and $sp.Contains('-Second:([string]$b.Name -eq ''SAct2'')') -and $sp.Contains('-eq ''guardstop''){''It''''s mine - allow it''}')) 'Quarantine and It''s mine are both on the Guard card.'
+Assert-That ($sp.Contains('$advice=''Did you start this yourself?')) 'The Guard card asks first, the file path comes after.'
+Write-Host 'UpdateTempTest passed.'
