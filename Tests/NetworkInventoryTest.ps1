@@ -12,7 +12,7 @@ $root=Split-Path -Parent $PSScriptRoot
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw $Message } }
 
 $net='Invoke-RestMethod|Invoke-WebRequest|Net\.WebClient|New-Object\s+System\.Net\.WebClient|HttpClient|DownloadString|DownloadFile|UploadString|UploadData|HttpWebRequest|WebRequest\]::Create|Start-BitsTransfer|TcpClient|UdpClient'
-$approved=@('Core\Admin\VpnAdmin.ps1','Core\ClamAv.ps1','Core\Community.ps1','Core\DeviceUpdates.ps1','Core\Research.ps1','Core\Uninstaller.ps1','Core\Updates.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\YumVpn.ps1')
+$approved=@('Core\Admin\SystemAdmin.ps1','Core\Admin\VpnAdmin.ps1','Core\ClamAv.ps1','Core\Community.ps1','Core\DeviceUpdates.ps1','Core\Research.ps1','Core\Uninstaller.ps1','Core\Updates.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\YumVpn.ps1')
 
 # ---- 1. Only reviewed files use the network
 # Core\ScanEngine.cs only names these APIs inside malware-detection patterns (it never connects anywhere).

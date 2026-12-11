@@ -16,12 +16,13 @@ another.
 | Feature | Where | What is sent | Control (default) |
 |---|---|---|---|
 | Check for YUMRAM updates | `Core\Updates.ps1` | A request for public GitHub release information (api.github.com); downloads the signed update when the user installs it | Settings > General > Updates (on) |
-| Threat database updates | `Core\ClamAv.ps1` | A request for the public `threat-db` release on GitHub; download only | Security page, when the threat database is updated (download only) |
+| Threat database updates | `Core\ClamAv.ps1` | A request for the public `threat-db` release on GitHub; download only (the database and its signature file, `yumram-threat-db.sig`) | Security page, when the threat database is updated (download only) |
 | Online research for unidentified programs | `Core\Research.ps1`, `Core\Uninstaller.ps1` | The program, publisher and product names of an item YUMRAM cannot identify (search and encyclopedia queries); never files, paths or the user's name | Settings > Privacy and data (on; the setting says exactly what is sent) |
 | Community game benchmarks - share | `Core\Community.ps1` | A benchmark result (CPU model and bands, Windows build, frame rates) the user sees first; with no endpoint configured (releases) it opens a pre-filled GitHub issue the user submits themselves | Settings > Privacy and data (off; asked once after a game measurement, with a preview) |
 | Community game benchmarks - use shared results | `Core\Community.ps1` | A weekly download of the public results file from GitHub | Settings > Privacy and data (on; download only) |
 | Driver and BIOS updates | `Core\DeviceUpdates.ps1` | Windows Update queries through Windows; maker support pages open in the browser | Updates page (on demand) |
 | VPN and speed test | `Core\Vpn.ps1`, `Core\YumVpn.ps1`, `Core\WireGuard.ps1`, `Core\Admin\VpnAdmin.ps1` | Free VPN registration and tunnel; a connection check to 1.1.1.1 and 9.9.9.9 (port 443, no data sent) before and after connecting; speed test against Cloudflare's public test endpoints | VPN page (on demand) |
+| Ad and tracker blocking (5.28.4) | `Core\Dns.ps1`, `Core\Admin\SystemAdmin.ps1` | Nothing about the user: when the user turns it on or presses Update the list, the administrator helper downloads two public block lists from fixed addresses (pgl.yoyo.org, adaway.org) and writes them to the hosts file | VPN page (off) |
 | Report a problem | `Core\Report.ps1` | Nothing by itself: it opens a pre-filled GitHub issue in the browser; the user reads it and presses GitHub's own button | About (on demand) |
 | Diagnostics (crash and freeze recorder, #10) | `Core\Diagnostics.ps1` | **Nothing.** Local files only; export saves a text file the user chooses where to put | Diagnostics page |
 
