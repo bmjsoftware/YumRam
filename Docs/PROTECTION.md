@@ -65,7 +65,7 @@ administrator rights and has no journal gaps to get wrong.)
 - Signed (5.28.4): the daily build signs it with its own key (an ECDSA P-256 key kept as a GitHub Actions secret, not
   the update key, which never leaves the maintainer's PC). YUMRAM installs a signed database only when the signature,
   the SHA-256 and the build time check out and it is not older than the one installed; once it has seen a signed
-  database it refuses unsigned ones. Until the build key is set up, the published SHA-256 over HTTPS is what is checked.
+  database it refuses unsigned ones. Every daily build has been signed since 2026-12-10.
 
 ## YUMRAM checks itself
 

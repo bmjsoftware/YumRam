@@ -68,8 +68,8 @@ Committed locally, waiting for the weekly push:
 - [ ] **Code signing** (#9): code side done (signing policy, gated SignPath steps in `release.yml`, `Tests/CodeSigningWorkflowTest.ps1`). Applied to SignPath Foundation 2026-12-10 - waiting for their answer.
       Owner: apply with the answers in `Docs/SIGNPATH-APPLICATION.md`, set up SignPath, add SIGNPATH_API_TOKEN and
       SIGNPATH_ORGANIZATION_ID, then clean-machine tests on Windows 10/11 (SmartScreen, install/upgrade/rollback).
-- [ ] **Sign the threat database** (#11): code done in 5.28.4 (build signs, YUMRAM checks, no rollback). Owner: paste
-      the key from `Projects\YUMRAM-signing\THREATDB_SIGNING_KEY.txt` into the repository secret THREATDB_SIGNING_KEY,
+- [x] **Sign the threat database** (#11): done 2026-12-10 - secret added, threat-db run #10 published the first
+      signed database (checked with YUMRAM's own code). Keep the key file offline (USB stick or password manager).
 - [ ] **Blocking at the moment a file opens** (#11; the user-mode real-time file check is done in 5.28.4): WESP needs MVI membership + an Artifact Signing WESP profile; an AMSI provider
       needs code signing; a minifilter driver is not planned. Revisit once #9 is done (Docs/PROTECTION.md).
       needs code signing. Revisit once #9 is done (Docs/PROTECTION.md).
