@@ -336,6 +336,12 @@
             <TextBlock Text="Off unless you turn it on. After &quot;Measure games&quot; YUMRAM shares your CPU model and layout, laptop or desktop, Windows build, YUMRAM version and the frame rates its own test game reached - nothing else (no program names, files, user or PC names, no ID). You see the exact text first." Style="{StaticResource Detail}"/>
             <Button x:Name="CommunityShareNow" Content="See and share my results now…" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
           </StackPanel></Border>
+          <TextBlock Text="Virus scan second opinion (VirusTotal)" Style="{StaticResource GroupTitle}"/>
+          <Border Style="{StaticResource Group}"><StackPanel>
+            <TextBlock x:Name="VirusTotalKeyText" Text="" TextWrapping="Wrap" FontWeight="SemiBold"/>
+            <TextBlock Text="Off unless you add your own free VirusTotal key. Then, after each scan, YUMRAM sends only the SHA-256 fingerprint of up to 8 flagged files (never the file, its name or its path) and takes off the list the ones about 70 antivirus engines all call clean. VirusTotal sees your internet address and your key. Remove the key to stop the lookups." Style="{StaticResource Detail}"/>
+            <Button x:Name="VirusTotalKey" Content="Add or remove VirusTotal key…" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+          </StackPanel></Border>
           <TextBlock Text="Everything else" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <TextBlock x:Name="PrivacyUpdates" Text="Update checks: set under General › Updates." TextWrapping="Wrap"/>

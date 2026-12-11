@@ -87,6 +87,8 @@ try{
     Assert-That ($sp -match "'quarantine'\{'Check with VirusTotal'\}" -and $sp -match "'quarantine'\{'virustotal'\}") 'Scan finds have a Check with VirusTotal button.'
     Assert-That ($sp -match 'Start-YumVirusTotalAfterScan -State') 'After a scan, finds are checked (with a key).'
     [xml]$x=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\VirusTotalKey.xaml'))
+    $sx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Settings.xaml')); $dl=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
+    Assert-That ($sx -match 'x:Name="VirusTotalKey"' -and $dl -match 'Show-YumVirusTotalKeyDialog -FromSettings' -and $sp -match "FindName\('Remove'\)") 'Settings > Privacy and data can add or remove the key (removing stops the lookups).'
     'UI: OK'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 'VirusTotalTest passed'

@@ -938,7 +938,7 @@ function Reset-YumSettingsPage {
 function Show-YumSettings {
     try {
         $path=Join-Path $script:Yum.Root 'UI\Xaml\Settings.xaml';[xml]$xaml=Read-YumXamlText -Path $path;$reader=New-Object System.Xml.XmlNodeReader $xaml;$window=[Windows.Markup.XamlReader]::Load($reader)
-        $names=@('MinimumAvailable','CleanupTarget','Hysteresis','CleanInterval','ProcessCooldown','Mode','TelemetryInterval','GpuInterval','GameInterval','SafePressure','BalancedPressure','AggressivePressure','SafePass','BalancedPass','AggressivePass','AutoDetectGames','ProtectGame','AutoCleanOnGameStart','GameStandbyGuard','GamePriority','GamePowerMode','GamePowerHint','GamePowerPlan','GamePowerPlanBattery','GamePowerBatteryRow','GamePowerNow','EnableOptionalBackground','EnableOptionalServices','StartMonitoringAutomatically','ScannerMaxItems','EnableSystemScanner','EnableOnlineResearch','ShowTrayIcon','MinimizeToTray','CloseToBackground','MiniBarOnMinimize','GlobalHotkeyEnabled','GlobalHotkey','HotkeyState','CpuBalanceEnabled','CpuSystemPercent','CpuProcessPercent','CpuExclusions','CpuCareLevel','CpuCareStrongOnBattery','CpuProfileText','CpuCareAdaptive','CpuKnowledgeText','CpuBench','CommunityShareEnabled','CommunityShareNow','CommunityUseShared','ElevationMode','ElevationHint','StartWithWindows','UpdateCheckEnabled','UpdateAutoInstall','Validation','Apply','Reset','Close','GameCpuProfilesOpen','GameCpuProfilesNow','GamePlayOpen','GamePlayNow')
+        $names=@('MinimumAvailable','CleanupTarget','Hysteresis','CleanInterval','ProcessCooldown','Mode','TelemetryInterval','GpuInterval','GameInterval','SafePressure','BalancedPressure','AggressivePressure','SafePass','BalancedPass','AggressivePass','AutoDetectGames','ProtectGame','AutoCleanOnGameStart','GameStandbyGuard','GamePriority','GamePowerMode','GamePowerHint','GamePowerPlan','GamePowerPlanBattery','GamePowerBatteryRow','GamePowerNow','EnableOptionalBackground','EnableOptionalServices','StartMonitoringAutomatically','ScannerMaxItems','EnableSystemScanner','EnableOnlineResearch','ShowTrayIcon','MinimizeToTray','CloseToBackground','MiniBarOnMinimize','GlobalHotkeyEnabled','GlobalHotkey','HotkeyState','CpuBalanceEnabled','CpuSystemPercent','CpuProcessPercent','CpuExclusions','CpuCareLevel','CpuCareStrongOnBattery','CpuProfileText','CpuCareAdaptive','CpuKnowledgeText','CpuBench','CommunityShareEnabled','CommunityShareNow','CommunityUseShared','VirusTotalKey','VirusTotalKeyText','ElevationMode','ElevationHint','StartWithWindows','UpdateCheckEnabled','UpdateAutoInstall','Validation','Apply','Reset','Close','GameCpuProfilesOpen','GameCpuProfilesNow','GamePlayOpen','GamePlayNow')
         $ui=@{};foreach($n in $names){$ui[$n]=$window.FindName($n)}
         $cfg=$script:Yum.Config
         foreach($pair in @(
@@ -992,7 +992,12 @@ function Show-YumSettings {
         }
         $state.LoadDefaults=$loadDefaults
         $ui.Reset.Add_Click({param($sender,$e) try{ Reset-YumSettingsPage -State $sender.Tag }catch{ Write-YumLogException -Context 'Settings reset failed' -Exception $_.Exception } })
-        $ui.CommunityShareNow.Tag=$ui.CommunityShareEnabled
+        # 5.28.5: the user's own VirusTotal key - add or remove it (removing stops every lookup).
+    $vtShow={ param($t) try{ $t.Text=$(if(Test-YumVirusTotalReady){'On - your VirusTotal key is saved (encrypted).'}else{'Off - no VirusTotal key.'}) }catch{} }
+    & $vtShow $ui.VirusTotalKeyText
+    $ui.VirusTotalKey.Tag=@{Text=$ui.VirusTotalKeyText;Show=$vtShow}
+    $ui.VirusTotalKey.Add_Click({param($s,$e) try{ [void](Show-YumVirusTotalKeyDialog -FromSettings); & $s.Tag.Show $s.Tag.Text }catch{ Write-YumLogException -Context 'VirusTotal key failed' -Exception $_.Exception } })
+    $ui.CommunityShareNow.Tag=$ui.CommunityShareEnabled
         $ui.CommunityShareNow.Add_Click({param($s,$e) try{ [void](Show-YumCommunityShareDialog); try{ $s.Tag.IsChecked=[bool](Get-YumCommunityConfig).Share }catch{} }catch{ Write-YumLogException -Context 'Share results failed' -Exception $_.Exception } })
         $ui.CpuBench.Add_Click({param($s,$e) try{ $r=Start-YumCpuBenchmark; if($null -ne $r){ try{Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason)}catch{} } }catch{ Write-YumLogException -Context 'CPU benchmark start failed' -Exception $_.Exception } })
         $ui.Apply.Add_Click({param($sender,$e)

@@ -428,11 +428,14 @@ function Update-YumSecurityExplanation {
 function Show-YumVirusTotalKeyDialog {
     # 5.28.5: add (or remove) the user's own VirusTotal key. Returns 'saved', 'removed', 'web' or '' (closed).
     # The buttons find the window through their Tag (no closures: a closure cannot see YUMRAM's functions).
+    # -FromSettings: no "Just open the website" (there is no file to look up), and Save just saves.
+    param([switch]$FromSettings)
     try{
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\VirusTotalKey.xaml')
         $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ctx=@{Pick='';Window=$w;Box=$w.FindName('Key');Problem=$w.FindName('Problem')}
         if(Test-YumVirusTotalReady){ $w.FindName('Remove').Visibility='Visible' }
+        if($FromSettings){ $w.FindName('Web').Visibility='Collapsed'; $w.FindName('Save').Content='Save' }
         foreach($n in 'GetKey','Web','Remove','Save'){ $w.FindName($n).Tag=$ctx }
         $w.FindName('GetKey').Add_Click({ try{ Start-Process $script:YumVtKeyPage }catch{} })
         $w.FindName('Web').Add_Click({ param($s,$e) $s.Tag.Pick='web'; $s.Tag.Window.Close() })
