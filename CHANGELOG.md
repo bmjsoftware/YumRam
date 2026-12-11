@@ -1,5 +1,40 @@
 # Changelog
 
+# YUMRAM 5.28.5 — Far fewer false virus alarms, and a bug sweep
+
+- **Far fewer false alarms in virus scans** (user: "our virus scanner said found 100 so virus which is incorrect"):
+  every one of the 102 finds on a clean PC was checked by hand, and the scanner was fixed for each kind. Five rules that
+  matched ordinary files (RAR game packs mentioning ".js", compressed programs, words like "index.html", Tor's state
+  file) are switched off. A pattern rule or a heuristic guess alone no longer counts against a program its maker
+  validly signed (Chrome, Overwolf, GPU-Z, ASUS, HidHide's updater). Copies of YUMRAM's own virus database, YUMRAM's
+  own test files and library files such as `node_modules\...\Iterator.zip.js` are not reported. Known-malware
+  fingerprints always count, wherever the file is. Every find that is not counted is listed in the scan report with why.
+- **Check with VirusTotal**: every file a scan flags has a "Check with VirusTotal" button that opens that file's page on
+  VirusTotal (about 70 antivirus programs) in one click - no account. Only the file's SHA-256 fingerprint is sent, never
+  the file. Optional: with your own free VirusTotal key (Settings > Privacy and data) YUMRAM asks VirusTotal by itself
+  after each scan and takes false alarms off the list.
+- **No frozen window**: connecting or disconnecting the VPN, Install and restart, Settings > Apply and Restart File
+  Explorer now run in the background.
+- **Program updates can't hang forever**: a 30-minute limit per update and a Stop button on the progress bar. Store apps
+  Windows refuses to remove say why straight away.
+- **Recycle Bin honesty**: leftovers and old installers on a drive without a Recycle Bin (USB sticks, network drives, or
+  a bin that is off or too small) are left alone with the reason, instead of being deleted for good while YUMRAM said
+  "moved to the Recycle Bin".
+- **Your settings are never silently reset**: a damaged settings file is kept as config.damaged-<time>.json and you are
+  told, instead of being overwritten with defaults.
+- **Uninstall leftovers**: "Safe to remove" holds only what is clearly the program's; registry settings and ProgramData
+  folders that may hold your files are under "Check first". The window no longer fails to open when one group is empty.
+- **VPN not working is shown**: a tunnel that is on but whose server stopped answering shows "VPN not working" with a
+  "Turn off VPN" button, instead of "You're protected".
+- **Opening YUMRAM from the tray or a shortcut** shows the running window before any administrator prompt; saying no
+  to Windows opens YUMRAM without administrator instead of an error.
+- **Safety fixes**: the file shredder only unlinks a folder link (junction) and never shreds what it points to; a
+  crafted .tar file can no longer make a scan spin forever; the update folder in Temp has a random name and a planted
+  link there can't empty another folder; a free-space wipe is refused on USB sticks and memory cards (flash only wears
+  out); a failed DNS change never clears the undo record of an earlier change.
+- **Updates**: no endless restart loop when YUMRAM sits in a OneDrive folder - a version that failed to install twice is
+  not tried again. Uninstall also removes YUMRAM's new update and VirusTotal files.
+
 # YUMRAM 5.28.4 — Much faster virus scans
 
 - **Right-click menu cleaner** (Startup page > Right-click menu): everything programs add when you right-click a file,
