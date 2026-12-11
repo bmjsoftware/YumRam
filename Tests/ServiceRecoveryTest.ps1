@@ -62,6 +62,10 @@ try{
     $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1'))
     $iRec=$mw.IndexOf('Restore-YumInterruptedServiceStops'); $iEl=$mw.IndexOf('if(-not (Start-YumElevated))'); $iSi=$mw.IndexOf('if(-not (Test-YumSingleInstance))')
     Assert-That ($iRec -gt $iEl -and $iRec -gt $iSi) 'Interrupted-service recovery runs after the elevation relaunch and the single-instance check.'
+    # 5.28.5: "already running?" comes before asking Windows for administrator (clicking YUMRAM in the tray prompted every time).
+    $iShow=$mw.IndexOf('if(Send-YumShowToRunning){ return }')
+    Assert-That ($iShow -gt 0 -and $iShow -lt $iEl) 'A running YUMRAM is asked to show itself before any administrator prompt.'
+    Assert-That ($mw -notmatch "'YUMRAM - Startup Error'") 'Declining the administrator prompt no longer ends in "Startup Error".'
 
     # 7. YUMRAM closing uses the same rules (a failure keeps its entry).
     $script:elevated=$false; New-Fake 'Close1' -denied $true

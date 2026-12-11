@@ -377,7 +377,9 @@ function Show-YumLeftovers {
     $removed=@{}; $skipped=@()
     foreach($d in @($AutoDone)){ if($d.Removed){ $removed[[string]$d.Path]=$true }else{ $skipped+=$d } }
     $review=@($Rows | Where-Object { -not $removed.ContainsKey([string]$_.Path) })
-    foreach($r in $review){ $r | Add-Member -NotePropertyName Safe -NotePropertyValue ([bool]$r.Ticked) -Force }
+    # 5.28.5: the Safe group is what is clearly the program's and holds nothing personal (Auto), not everything ticked.
+    # Ticked registry settings and ProgramData folders stay ticked, but under Check first, where removing asks first.
+    foreach($r in $review){ $r | Add-Member -NotePropertyName Safe -NotePropertyValue ([bool]($r.PSObject.Properties['Auto'] -and $r.Auto)) -Force }
     foreach($r in $review){ foreach($k in $skipped){ if([string]$k.Path -eq [string]$r.Path){ $r.Ticked=$false; $r.Note=('{0} - {1}' -f $r.Note,$k.Result) } } }
     Set-YumUninstallBusy -State $State -Busy $false -Text ''
     $auto=''

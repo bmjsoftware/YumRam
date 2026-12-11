@@ -111,7 +111,7 @@ foreach($k in $need.Keys){
 }
 # 5.28.4 (tester: "I thought it was part of the app description"): after an uninstall the leftovers open in their own
 # window (the same one as Disk cleanup's), grouped Safe to remove / Check first, and only when there is something to decide.
-$mkRow={ param($p,$tick,$mb) [pscustomobject]@{Path=$p;Type='Folder';Ticked=$tick;SizeMB=$mb;Note='test';Files=0} }
+$mkRow={ param($p,$tick,$mb,$auto=$tick) [pscustomobject]@{Path=$p;Type='Folder';Ticked=$tick;Auto=$auto;SizeMB=$mb;Note='test';Files=0} }
 $wr=@((& $mkRow 'C:\Test\Gone App' $true 41),(& $mkRow 'C:\Users\x\AppData\Roaming\Gone App' $false 2),(& $mkRow 'C:\Test\Gone App 2' $true 0))
 $ws=Show-YumLeftoverWindow -Program ([pscustomobject]@{Name='Gone App';Version='';Publisher=''}) -Rows $wr -Summary 'Summary here.' -NoShow
 Assert-That ($ws.Ui.Heading.Text -eq 'What Gone App left behind' -and $ws.Ui.Scan.Visibility -eq 'Collapsed' -and $ws.Ui.Summary.Text -eq 'Summary here.' -and $ws.RemovedCount -eq 0) 'After an uninstall: its own window, named after the program, no scan button.'
@@ -119,6 +119,10 @@ $gv=[System.Windows.Data.CollectionViewSource]::GetDefaultView($ws.Ui.Items.Item
 Assert-That ($gv.Groups.Count -eq 2 -and [string]$gv.Groups[0].Name -like 'SAFE TO REMOVE*(2 items, 41.0 MB)' -and [string]$gv.Groups[1].Name -like 'CHECK FIRST*(1 item, 2.0 MB)') 'Two labelled groups with counts and sizes, safe first.'
 $wr[0].Ticked=$false; Set-YumOrphanRows -State $ws -Rows @($ws.Rows)
 Assert-That (@($ws.Rows | Where-Object { [bool]$_.Safe }).Count -eq 2) 'Unticking does not move a row to the other group.'
+# 5.28.5: ticked but not clearly safe (registry settings, ProgramData) goes under Check first, where removing asks first.
+$mix=Show-YumLeftoverWindow -Program ([pscustomobject]@{Name='Gone App';Version='';Publisher=''}) -Rows @((& $mkRow 'C:\Test\Gone App' $true 41),(& $mkRow 'C:\ProgramData\Gone App' $true 3 $false)) -Summary 'Mixed.' -NoShow
+$pd=@($mix.Rows | Where-Object { $_.Path -eq 'C:\ProgramData\Gone App' }) | Select-Object -First 1
+Assert-That ($null -ne $pd -and -not [bool]$pd.Safe -and [bool]$pd.Ticked) 'A ticked leftover that is not clearly safe is listed under Check first (still ticked).'
 # 5.28.5: one empty group (only an AppData folder left) or nothing ticked threw under strict mode (Measure-Object .Sum).
 $one=Show-YumLeftoverWindow -Program ([pscustomobject]@{Name='Gone App';Version='';Publisher=''}) -Rows @((& $mkRow 'C:\Users\x\AppData\Roaming\Gone App' $false 2)) -Summary 'Only one.' -NoShow
 Assert-That (@($one.Rows).Count -eq 1) 'A window with one empty group opens.'

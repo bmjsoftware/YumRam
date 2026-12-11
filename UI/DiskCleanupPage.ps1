@@ -400,7 +400,10 @@ function Set-YumOrphanRows {
     foreach($r in @($Rows)){
         $who=switch([string]$r.Type){ 'Folder'{ [IO.Path]::GetFileName(([string]$r.Path).TrimEnd('\')) } 'Shortcut'{ [IO.Path]::GetFileNameWithoutExtension([string]$r.Path) } 'Task'{ [string]$r.TaskName } 'Startup'{ [string]$r.Value } default{ [IO.Path]::GetFileName([string]$r.Path) } }
         $r | Add-Member -NotePropertyName Who -NotePropertyValue ([string]$who) -Force
-        if(-not $r.PSObject.Properties['Safe']){ $r | Add-Member -NotePropertyName Safe -NotePropertyValue ([bool]$r.Ticked) -Force }
+        # 5.28.5: "Safe to remove" is only what Set-YumLeftoverAutoFlags found clearly the program's and holding nothing
+        # personal (Auto). It was "ticked", which put registry settings and ProgramData folders in the Safe group, where
+        # the "may hold your files" question is skipped.
+        if(-not $r.PSObject.Properties['Safe']){ $r | Add-Member -NotePropertyName Safe -NotePropertyValue ([bool]($r.PSObject.Properties['Auto'] -and $r.Auto)) -Force }
     }
     # 5.28.4 (like BCUninstaller and Pearcleaner): two labelled groups with their size, not ticked and unticked rows alone.
     # A row keeps its group when you tick or untick it, or when a removal fails.
@@ -429,7 +432,7 @@ function Start-YumOrphanScan {
     $State.Ui.Summary.Text='Looking for what programs removed earlier left behind (about a minute)…'
     $State.Progress=[hashtable]::Synchronized(@{Total=0;Done=0;Current=''})
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,$Progress) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; @(Find-YumOrphanLeftovers -Progress $Progress) }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($State.Progress)
+    [void]$ps.AddScript({ param([string]$Root,$Y,$Progress) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; $o=@(Find-YumOrphanLeftovers -Progress $Progress); if($o.Count){ Set-YumLeftoverAutoFlags -Rows $o }; $o }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($State.Progress)
     $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State}
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(400); $t.Tag=$job
     $t.Add_Tick({param($s,$e)

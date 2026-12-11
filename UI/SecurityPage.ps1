@@ -7,7 +7,8 @@
 # scan with live progress, quarantine (put back or delete). Program updates moved to the Updates page.
 
 function Start-YumSecurityJob {
-    param([hashtable]$State,[scriptblock]$Work,$Argument,[scriptblock]$Done)
+    # -Quiet (5.28.5): a background re-check that does not mark the page busy (the VPN liveness check every 30 s).
+    param([hashtable]$State,[scriptblock]$Work,$Argument,[scriptblock]$Done,[switch]$Quiet)
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
         param([string]$Root,$Y,[string]$WorkText,$Arg) try{ [void][YumRamBackground]::Enter() }catch{};
@@ -15,12 +16,12 @@ function Start-YumSecurityJob {
         $script:Yum=$Y
         & ([scriptblock]::Create($WorkText)) $Arg
     }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Argument)
-    $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State;Done=$Done}
-    $State.Jobs=[int]$State['Jobs']+1   # 5.18.2: the shell shows the page as busy while any job runs
+    $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State;Done=$Done;Counted=(-not $Quiet)}
+    if(-not $Quiet){ $State.Jobs=[int]$State['Jobs']+1 }   # 5.18.2: the shell shows the page as busy while any job runs
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(300); $t.Tag=$job
     $t.Add_Tick({param($s,$e)
         $j=$s.Tag; if(-not $j.Handle.IsCompleted){return}; $s.Stop()
-        $j.State.Jobs=[math]::Max(0,[int]$j.State['Jobs']-1)
+        if($j.Counted){ $j.State.Jobs=[math]::Max(0,[int]$j.State['Jobs']-1) }
         $res=@(); try{ $res=@($j.Ps.EndInvoke($j.Handle)) }catch{ try{Write-YumLogException -Context 'Security background work failed' -Exception $_.Exception}catch{} }
         try{$j.Ps.Dispose()}catch{}
         try{ & $j.Done $j.State $res }catch{ try{Write-YumLogException -Context 'Security page update failed' -Exception $_.Exception}catch{} }
@@ -75,7 +76,14 @@ function Update-YumVpnHero {
     $place=@($State['Net'] | Where-Object { $null -ne $_ -and [string]$_.Name -eq 'This network' } | Select-Object -First 1)
     $open=($place.Count -and $place[0].State -eq 'Warning')
     $ui.HeroAct.Visibility='Collapsed'; $ui.HeroAct.Tag=$null
-    if($on.Count){
+    if($on.Count -and [string]$on[0].State -eq 'Warning'){
+        # 5.28.5: on, but the server stopped answering (after sleep, or an outage). With the kill switch on this PC has
+        # no internet, so it must not say "Connected". The one button turns it off, which gives the internet back.
+        $ui.SumState.Text='VPN not working'
+        $ui.SumFix.Text='The VPN server stopped answering, so websites may not load. Turn the VPN off to get your internet back, then connect again.'
+        $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource('Warning')
+        $ui.HeroAct.Content='Turn off VPN'; $ui.HeroAct.Tag=$on[0]; $ui.HeroAct.Visibility='Visible'
+    } elseif($on.Count){
         $ui.SumState.Text=('Connected - {0}' -f ([string]$on[0].Name -replace '^VPN tunnel: ',''))
         $ui.SumFix.Text='Everything this PC sends is encrypted. Websites see the VPN''s address, not yours.'
         $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource('Success')
@@ -149,7 +157,14 @@ function Update-YumVpnSimple {
     $place=@($State['Net'] | Where-Object { $null -ne $_ -and [string]$_.Name -eq 'This network' } | Select-Object -First 1)
     $open=($place.Count -and $place[0].State -eq 'Warning')
     $ui.BigPower.IsEnabled=(-not $loading -and $places.Count -gt 0 -and -not $State['WgConnectingNow'])
-    if($on.Count){
+    $dead=($on.Count -and [string]$on[0].Row.State -eq 'Warning')
+    if($dead){
+        # 5.28.5: see Update-YumVpnHero - on, but the server stopped answering.
+        $ui.BigPower.Background=$ui.BigState.TryFindResource('Warning'); $ui.BigPower.Foreground=$ui.BigState.TryFindResource('Bg')
+        $ui.BigPowerText.Text='Turn off'
+        $ui.BigState.Text='VPN not working'
+        $ui.BigSub.Text='The VPN server stopped answering, so websites may not load. Turn the VPN off to get your internet back, then connect again.'
+    } elseif($on.Count){
         $ui.BigPower.Background=$ui.BigState.TryFindResource('Success'); $ui.BigPower.Foreground=$ui.BigState.TryFindResource('Bg')
         $ui.BigPowerText.Text='Disconnect'
         $ui.BigState.Text='You''re protected'
@@ -1170,6 +1185,18 @@ function Show-YumVpn {
         $ui.HeroSpeed.Add_Click({param($s,$e) try{ $st=$s.Tag; foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq 'Internet speed'){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st -Action 'speedtest' }catch{} })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Start-YumSecurityLoad -State $state
+        # 5.28.5: while a tunnel is on, re-read it every 30 s (quietly, off the window's thread), so "VPN not working"
+        # shows when the server stops answering - the page used to keep saying "Connected" until it was reopened.
+        $live=New-Object System.Windows.Threading.DispatcherTimer; $live.Interval=[TimeSpan]::FromSeconds(30); $live.Tag=$state
+        $live.Add_Tick({param($s,$e) try{
+            $st=$s.Tag
+            if(-not $st.Window.IsVisible -or $st['WgLiveBusy'] -or $st['WgConnectingNow']){ return }
+            if(-not @($st['Wg'] | Where-Object { $null -ne $_ -and [string]$_.Action -eq 'wgdisconnect' }).Count){ return }
+            $st['WgLiveBusy']=$true
+            Start-YumSecurityJob -State $st -Quiet -Work { param($a) @(New-YumWireGuardRows) } -Done { param($st2,$res) $st2['WgLiveBusy']=$false; $rows=@($res | Where-Object { $null -ne $_ }); if($rows.Count){ $st2.Wg=$rows; Update-YumSecurityList -State $st2 } }
+        }catch{ try{ $s.Tag['WgLiveBusy']=$false }catch{} } })
+        $live.Start(); $state['WgLiveTimer']=$live
+        $window.Add_Closed({param($s,$e) try{ $s.Tag['WgLiveTimer'].Stop() }catch{} })
         if(-not (Enter-YumPage -Key 'Vpn' -Window $window -Persistent)){
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()

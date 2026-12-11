@@ -44,6 +44,12 @@ Update-YumSecurityList -State $vst
 $g=@($vui.Items.ItemsSource | ForEach-Object { $_.Group })
 Assert-That (($g -join ',') -eq 'Your VPN,Network,Settings') ('VPN groups in order (got {0}); "No VPN installed" is left out.' -f ($g -join ','))
 Assert-That ($vui.SumState.Text -eq 'Connected - Netherlands - Proton VPN free' -and [string]$vui.HeroAct.Content -eq 'Disconnect') ('The banner shows the connected tunnel (got "{0}").' -f $vui.SumState.Text)
+# 5.28.5: on, but the server stopped answering (Get-YumTunnelLiveness: Warning) - never "Connected"; one button turns it off.
+$dead=New-YumSecurityRow 'Network' 'VPN tunnel: Netherlands - Proton VPN free' 'Warning' 'On, but the VPN server last answered at 10:02.' -Action 'wgdisconnect'
+$vst.Wg=@((New-YumSecurityRow 'Network' 'Connect on open Wi-Fi' 'Info' 'x' -Action 'wgauto'),$dead)
+Update-YumSecurityList -State $vst
+Assert-That ($vui.SumState.Text -eq 'VPN not working' -and [string]$vui.HeroAct.Content -eq 'Turn off VPN' -and $vui.HeroAct.Tag -eq $dead) ('A tunnel that stopped answering is not shown as connected (got "{0}").' -f $vui.SumState.Text)
+$vst.Wg=@((New-YumSecurityRow 'Network' 'Connect on open Wi-Fi' 'Info' 'x' -Action 'wgauto'),$on)
 
 # --- Guard: one line per file, at most 5 files, older alerts folded into one line
 $script:Yum.GuardAlerts.Clear()

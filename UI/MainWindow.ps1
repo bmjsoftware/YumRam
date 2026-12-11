@@ -62,9 +62,13 @@ function Start-YumElevated {
         Write-YumLog ('Elevated process launched successfully. PID={0}' -f $proc.Id)
         return $false
     }catch{
-        Write-YumLogException -Context 'Elevation launch failed' -Exception $_.Exception
-        try{[System.Windows.MessageBox]::Show(("YUMRAM could not start the elevated instance.`n`n{0}" -f $_.Exception.Message),'YUMRAM - Startup Error','OK','Error')|Out-Null}catch{}
-        return $false
+        # 5.28.5: saying No to Windows' question (or any failure here) used to show "Startup Error" with technical text
+        # and quit, so YUMRAM never opened. Now it opens without administrator and says so in plain words.
+        Write-YumLogException -Context 'Elevation launch failed; continuing without administrator' -Exception $_.Exception
+        $declined=$false; try{ $declined=([int]$_.Exception.NativeErrorCode -eq 1223) }catch{}
+        if(-not $declined){ try{ $declined=($_.Exception.InnerException -and [int]$_.Exception.InnerException.NativeErrorCode -eq 1223) }catch{} }
+        $script:Yum['ElevationNotice']=$(if($declined){'YUMRAM is running without administrator rights, so a few deep-cleaning steps are skipped. Settings > General can stop Windows asking.'}else{'Windows did not start YUMRAM as administrator, so it runs without it and a few deep-cleaning steps are skipped.'})
+        return $true
     }
 }
 function Get-YumBrush {param([string]$Hex) try{ $Hex=Convert-YumThemeHex $Hex }catch{}; if($script:Yum.BrushCache.Contains($Hex)){return $script:Yum.BrushCache[$Hex]} $b=New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString($Hex));try{$b.Freeze()}catch{};$script:Yum.BrushCache[$Hex]=$b;return $b}
@@ -739,7 +743,47 @@ function Stop-YumMonitoring {
 function Invoke-YumApplyTarget {
     try{$v=0.0;$ok=[double]::TryParse($script:Yum.Ui.TargetBox.Text.Trim(),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$v);if(-not $ok -or $v -le 0){Show-YumMessage -Message 'Enter a valid Available RAM target greater than 0 GB.' -Title 'YUMRAM - Invalid Target' -Buttons 'OK' -Icon 'Warning';return};$s=Get-YumSnapshotCopy;$m=if($s){$s.Memory}else{Get-YumMemoryTelemetry};if($null -eq $m -or $v -gt $m.TotalGB){Show-YumMessage -Message 'The target must be greater than 0 and no more than installed RAM.' -Title 'YUMRAM - Invalid Target' -Buttons 'OK' -Icon 'Warning';return};$v=[math]::Round($v,1);Update-YumConfigValue -Name MinimumAvailableGB -Value $v;Update-YumConfigValue -Name CleanupTargetAvailableGB -Value $v;$script:Yum.Ui.TargetBox.Text=$v.ToString('0.##');$script:Yum.ControllerBackoffSeconds=0.0;Update-YumTargetUi;$est=$script:Yum.ReachableEstimate;if($null -ne $est -and $v -gt ([double]$m.AvailableGB+[double]$est.ReclaimableGB+0.1)){Set-YumFooter ("Target set to {0} GB  — note: about {1:N1} GB is reachable right now on this PC; YUMRAM will keep working toward it and back off between attempts." -f $v,([double]$m.AvailableGB+[double]$est.ReclaimableGB));Show-YumToast -Kind Warn -Text ("Memory goal set to {0} GB. About {1:N1} GB is reachable right now - YUMRAM keeps working toward it." -f $v,([double]$m.AvailableGB+[double]$est.ReclaimableGB))}else{Set-YumFooter "Target updated to $v GB ";Show-YumToast -Text ("Memory goal set to {0} GB." -f $v)};Write-YumLog "Minimum Available RAM target changed to $v GB."}catch{Write-YumLogException -Context 'Target apply failed' -Exception $_.Exception}
 }
-function Test-YumSingleInstance {try{$mutex=New-Object System.Threading.Mutex($false,'Local\YUMRAM-V5-SingleInstance');$owned=$false;try{$owned=$mutex.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$owned=$true};if(-not $owned){$mutex.Dispose();$shown=$false;try{$ev=[System.Threading.EventWaitHandle]::OpenExisting('Local\YUMRAM-V5-ShowWindow');[void]$ev.Set();$ev.Dispose();$shown=$true}catch{};if(-not $shown){[System.Windows.MessageBox]::Show('YUMRAM is already running. Look for its icon near the clock.','YUMRAM','OK','Information')|Out-Null};return $false};try{$script:Yum['ShowSignal']=New-Object System.Threading.EventWaitHandle($false,[System.Threading.EventResetMode]::AutoReset,'Local\YUMRAM-V5-ShowWindow')}catch{};$script:Yum.SingleInstanceMutex=$mutex;$script:Yum.SingleInstanceOwned=$true;return $true}catch{Write-YumLogException -Context 'Single instance check failed' -Exception $_.Exception;return $true}}
+function New-YumShowSignal {
+    # 5.28.5: the "show your window" signal. The YUMRAM that runs as administrator made it with default permissions,
+    # which a normal start (and YUMRAM.exe) cannot open - so double-clicking YUMRAM while it sat in the tray did nothing,
+    # or asked for administrator again. Your own account may now signal it (nothing more: show the window).
+    $name='Local\YUMRAM-V5-ShowWindow'
+    try{
+        $rights=[System.Security.AccessControl.EventWaitHandleRights]
+        $sec=New-Object System.Security.AccessControl.EventWaitHandleSecurity
+        $me=[System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        $sec.AddAccessRule((New-Object System.Security.AccessControl.EventWaitHandleAccessRule($me,($rights::Modify -bor $rights::Synchronize -bor $rights::ReadPermissions),[System.Security.AccessControl.AccessControlType]::Allow)))
+        foreach($sid in 'S-1-5-18','S-1-5-32-544'){ $sec.AddAccessRule((New-Object System.Security.AccessControl.EventWaitHandleAccessRule((New-Object System.Security.Principal.SecurityIdentifier($sid)),$rights::FullControl,[System.Security.AccessControl.AccessControlType]::Allow))) }
+        $created=$false
+        return [System.Threading.EventWaitHandle]::new($false,[System.Threading.EventResetMode]::AutoReset,$name,[ref]$created,$sec)
+    }catch{
+        Write-YumLogException -Context 'Show signal with permissions failed; plain one used' -Exception $_.Exception
+        return New-Object System.Threading.EventWaitHandle($false,[System.Threading.EventResetMode]::AutoReset,$name)
+    }
+}
+
+function Send-YumShowToRunning {
+    # 5.28.5: $true when a YUMRAM is already running - it is asked to show its window, and this start stops here,
+    # BEFORE asking Windows for administrator (that used to come first: a prompt on every click, or nothing at all).
+    $exists=$false
+    try{ $m=[System.Threading.Mutex]::OpenExisting('Local\YUMRAM-V5-SingleInstance',[System.Security.AccessControl.MutexRights]::Synchronize); $m.Dispose(); $exists=$true }
+    catch [System.Threading.WaitHandleCannotBeOpenedException]{ return $false }
+    catch [System.UnauthorizedAccessException]{ $exists=$true }   # made by the administrator YUMRAM: it is running
+    catch{ return $false }
+    if(-not $exists){ return $false }
+    try{
+        $ev=[System.Threading.EventWaitHandle]::OpenExisting('Local\YUMRAM-V5-ShowWindow',[System.Security.AccessControl.EventWaitHandleRights]::Modify)
+        try{ [void]$ev.Set() } finally { $ev.Dispose() }
+        Write-YumLog 'YUMRAM is already running; asked it to show its window.'
+    }catch{
+        # An older YUMRAM (before 5.28.5) made the signal with permissions this start cannot use.
+        Write-YumLog 'YUMRAM is already running, but its window signal could not be reached.'
+        try{[System.Windows.MessageBox]::Show('YUMRAM is already running. Click its icon near the clock to open it.','YUMRAM','OK','Information')|Out-Null}catch{}
+    }
+    return $true
+}
+
+function Test-YumSingleInstance {try{$mutex=New-Object System.Threading.Mutex($false,'Local\YUMRAM-V5-SingleInstance');$owned=$false;try{$owned=$mutex.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$owned=$true};if(-not $owned){$mutex.Dispose();$shown=$false;try{$ev=[System.Threading.EventWaitHandle]::OpenExisting('Local\YUMRAM-V5-ShowWindow');[void]$ev.Set();$ev.Dispose();$shown=$true}catch{};if(-not $shown){[System.Windows.MessageBox]::Show('YUMRAM is already running. Look for its icon near the clock.','YUMRAM','OK','Information')|Out-Null};return $false};try{$script:Yum['ShowSignal']=New-YumShowSignal}catch{};$script:Yum.SingleInstanceMutex=$mutex;$script:Yum.SingleInstanceOwned=$true;return $true}catch{Write-YumLogException -Context 'Single instance check failed' -Exception $_.Exception;return $true}}
 function Stop-YumSingleInstance {try{if($script:Yum.SingleInstanceOwned -and $script:Yum.SingleInstanceMutex){try{$script:Yum.SingleInstanceMutex.ReleaseMutex()}catch{};$script:Yum.SingleInstanceMutex.Dispose()}}catch{}finally{$script:Yum.SingleInstanceMutex=$null;$script:Yum.SingleInstanceOwned=$false}}
 function Start-YumApplicationUi {
     $path=Join-Path $script:Yum.Root 'UI\Xaml\MainWindow.xaml';if(-not(Test-Path -LiteralPath $path)){throw "Missing main window XAML: $path"};[xml]$xaml=Read-YumXamlText -Path $path;$reader=New-Object System.Xml.XmlNodeReader $xaml;$script:Yum.Window=[Windows.Markup.XamlReader]::Load($reader);$script:Yum.Ui=[ordered]@{};foreach($n in @('Intelligence','Diagnostics','GameInfo','GameAdvice','GameGpuFix','GamePowerRestore','GamePlayOpen','TelemetryStatus','QuickMonitorStatus','QuickMonitorTelemetry','ModeHelp','Mode','Status','Available','Memory','CPU','GPU','GpuVram','MiniBarButton','GpuName','CpuTemp','GpuTemp','DiskTemp','GpuRing','GpuRingTrack','GpuRingState','DiskCard','DiskRing','DiskRingTrack','DiskRingState','DiskFree','DiskBusy','DiskSpeed','DiskDetail','DiskSpaceBar','DiskSpaceText','SideScanPanel','SideScanText','SideScanBar','PageBusyBar','Game','Usage','MemoryBar','Target','TargetStatus','TargetBar','Graph','FreeRam','DeepReclaim','ReclaimCenter','ReclaimStatus','Monitor','ModeBox','TargetBox','Apply','AutoGame','ProtectGame','AutoClean','PriorityBox','Processes','Settings','About','Footer','VersionStatus','MemoryRing','MemoryRingText','MemoryRingTrack','MemoryRingState','CpuRing','CpuRingText','CpuRingTrack','CpuRingState','CpuSpeed','CpuDetails','CpuBusiest','CpuCareStatus','Range30s','Range5m','Range1h','Range12h','GraphCaption','NavOverview','Health','HealthLink','NavHeadHome','NavHeadPerf','NavHeadStorage','NavHeadProtect','NavHeadKnow','BadgeHealth','BadgeHealthText','BadgeSecurity','BadgeSecurityText','BadgeUpdates','BadgeUpdatesText','Startup','WindowsBloat','DiskCleanup','Uninstaller','Security','Vpn','Updates','PageHost','OverviewPage','Sidebar','SidebarToggle','SideBrand','SideVersion','SideStatusPanel','SideRamText','SideRamBar','SideRamCompact','HotkeyHint','FreedToday','FreedTodayRuns','FreedTotal','FreedTotalRuns','CpuBalanceToggle','CpuBalanceText','CpuBalanceCount','CpuBalancePill','CpuCareTitle','UpdateBanner','UpdateNotes','UpdateInstall','UpdateTitle','UpdateText','IntelBanner','IntelRun','IntelLater','DiagBanner','DiagAnswer','DiagLater')){$script:Yum.Ui[$n]=$script:Yum.Window.FindName($n)};Apply-YumUiConfig;if($null -ne $script:Yum.Ui.VersionStatus){$script:Yum.Ui.VersionStatus.Text=('YUMRAM V{0}' -f [string]$script:Yum.Config.Version)};if($null -ne $script:Yum.Ui.SideVersion){$script:Yum.Ui.SideVersion.Text=('version {0} beta' -f [string]$script:Yum.Config.Version)}
@@ -808,6 +852,8 @@ function Start-YumApplicationUi {
     }catch{ Write-YumLogException -Context 'Diagnostics banner failed' -Exception $_.Exception }
     # 5.28.5: a damaged config.json is kept aside and the user is told once (Initialize-YumConfig).
     if([string]$script:Yum['ConfigResetNotice']){ $script:Yum.Window.Add_ContentRendered({ try{ if([string]$script:Yum['ConfigResetNotice']){ Show-YumToast -Kind Warn -Seconds 12 -Text ([string]$script:Yum['ConfigResetNotice']); $script:Yum['ConfigResetNotice']='' } }catch{} }) }
+    # 5.28.5: started without administrator because Windows' question was declined (Start-YumElevated).
+    elseif([string]$script:Yum['ElevationNotice']){ $script:Yum.Window.Add_ContentRendered({ try{ if([string]$script:Yum['ElevationNotice']){ Show-YumToast -Kind Warn -Seconds 10 -Text ([string]$script:Yum['ElevationNotice']); $script:Yum['ElevationNotice']='' } }catch{} }) }
     $script:Yum.Ui.UpdateInstall.Add_Click({Invoke-YumInstallUpdate})
     if($null -ne $script:Yum.Ui['MiniBarButton']){ $script:Yum.Ui.MiniBarButton.Add_Click({ Show-YumMiniBar }) }
     if($null -ne $script:Yum.Ui['HealthLink']){ $script:Yum.Ui.HealthLink.Add_Click({ try{ Open-YumPage -Key 'Health' }catch{} }); try{ Update-YumHealthLink }catch{} }
@@ -933,6 +979,9 @@ function Start-YumRamApplication {
     catch {
         Write-YumLogException -Context 'Startup research module load failed' -Exception $_.Exception
     }
+
+    Write-YumLog 'Startup phase: already running?'
+    if(Send-YumShowToRunning){ return }
 
     Write-YumLog 'Startup phase: elevation check.'
 

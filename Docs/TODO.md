@@ -27,6 +27,9 @@ Committed locally, waiting for the weekly push:
       aside with a notice and a non-number setting falls back to its default; the update work folder has a random name;
       game CPU profiles restore every process after a crash and the game history reads (and repairs) correctly;
       "Research this item again" comes back after research
+- [x] Leftovers: only what is clearly the program's and holds nothing personal is under "Safe to remove"; the VPN page says
+      "VPN not working - Turn off VPN" when the server stops answering (re-checked every 30 s); opening YUMRAM while it
+      runs brings its window back without an administrator prompt, and saying No to that prompt opens YUMRAM without it
 
 ## To do
 
@@ -51,7 +54,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (V, fixed for 5.28.5) **Leftovers window crashes when a group is empty**: `@(empty | Measure-Object -Property SizeMB -Sum).Sum`
       throws under strict mode (repro in PS 5.1). UI\DiskCleanupPage.ps1:392, 420, 444; UI\UninstallerPage.ps1:399-400;
       UI\StartupPage.ps1:44. Fix: sum with a plain loop; add an empty-group test to LeftoverCleanupTest.
-- [ ] **Leftovers "Safe to remove" uses Ticked instead of Auto**: registry settings keys and ProgramData folders land
+- [x] (fixed for 5.28.5) **Leftovers "Safe to remove" uses Ticked instead of Auto**: registry settings keys and ProgramData folders land
       in the Safe group and skip the "may hold your files" question (UI\UninstallerPage.ps1:380, UI\DiskCleanupPage.ps1:403).
 - [x] (V, fixed for 5.28.5) **Damaged config.json is overwritten with defaults**: load failure only logs, then Save-YumConfig writes
       defaults over it (Core\Config.ps1:338-342, 397); a non-number in MinimumAvailableGB throws uncaught at :393 and
@@ -59,10 +62,10 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (V, fixed for 5.28.5) **Update work folder in Temp has a guessable name** and is cleared with Remove-Item -Recurse -Force while
       elevated: a junction planted there gets its target emptied (Core\Updates.ps1:333-335). Fix: random name under
       Runtime\Temp, refuse links, delete with [IO.Directory]::Delete.
-- [ ] **VPN says "You're protected" when the tunnel is dead** (after sleep or a WARP outage, kill switch blocks the
+- [x] (fixed for 5.28.5) **VPN says "You're protected" when the tunnel is dead** (after sleep or a WARP outage, kill switch blocks the
       internet): hero and Simple view never look at Get-YumTunnelLiveness (UI\SecurityPage.ps1:78-82, 152-156).
       Fix: "VPN not working - Reconnect / Turn off".
-- [ ] **Opening YUMRAM while it's in the tray**: elevation runs before the single-instance check, so the window never
+- [x] (fixed for 5.28.5) **Opening YUMRAM while it's in the tray**: elevation runs before the single-instance check, so the window never
       comes back (no-prompt mode) or the UAC prompt appears every click (UI\MainWindow.ps1:937-945). Saying No to UAC
       shows "Startup Error" with raw .NET text and quits (:53-67). Fix: signal the running copy first; on No, run without admin.
 - [ ] **Updater loops forever from a OneDrive folder**: the launcher refuses reparse-point paths, the failure count
