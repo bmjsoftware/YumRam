@@ -23,11 +23,13 @@ Get-ChildItem $Root -Filter *.json | Copy-Item -Destination $tmp
 $script:Yum.ConfigDirectory=$tmp; $script:Yum.ConfigFile=(Join-Path $tmp 'config.json'); $script:Yum.Config.LogFileName=(Join-Path $tmp 'shots.log')
 $script:Yum.Config.StartMonitoringAutomatically=$true; $script:Yum.Config['UpdateCheckEnabled']=$false; $script:Yum.Config['GlobalHotkeyEnabled']=$false
 $script:Taken=New-Object System.Collections.Generic.List[string]
+# 5.28.4: the VPN page shows the network you are on - its Wi-Fi name is replaced too.
+$script:WifiName=''; try{ $m=@(netsh wlan show interfaces) | Select-String -Pattern '^\s*SSID\s*:\s*(.+)$' | Select-Object -First 1; if($m){ $script:WifiName=$m.Matches[0].Groups[1].Value.Trim() } }catch{}
 
 function Hide-YumPersonalText {
     # Replace the user and computer name in every visible text of a window (throw-away copy only).
     param($Root)
-    $names=@(@([string]$env:USERNAME,'User'),@([string]$env:COMPUTERNAME,'PC')) | Where-Object { $_[0].Length -ge 2 }
+    $names=@(@([string]$env:USERNAME,'User'),@([string]$env:COMPUTERNAME,'PC'),@([string]$script:WifiName,'Home Wi-Fi')) | Where-Object { $_[0].Length -ge 2 }
     $stack=New-Object System.Collections.Generic.Stack[object]; $stack.Push($Root)
     while($stack.Count -gt 0){
         $el=$stack.Pop()
@@ -67,12 +69,12 @@ $script:Steps+=@(
  { Go 'Startup' }, { }, { }, { }, { Save-YumShot 'StartupApps' },
  { Go 'WindowsBloat' }, { }, { }, { }, { Save-YumShot 'WindowsBloat' },
  { Go 'DiskCleanup' }, { }, { Hold { (PW 'DiskCleanup') -and (PW 'DiskCleanup').Tag.Busy } 40 },
- { $st=(PW 'DiskCleanup').Tag; $st.Ui.Junk.SelectedIndex=0; Start-YumDiskUsage -State $st -Path ${env:ProgramFiles} }, { },
- { Hold { $x=(PW 'DiskCleanup').Tag; $x.Busy -or ($null -ne $x['Usage']) } 150 }, { }, { Save-YumShot 'DiskCleanup' },
+ { $st=(PW 'DiskCleanup').Tag; if(@($st.Ui.Junk.Items).Count){ $st.Ui.Junk.SelectedIndex=0 } }, { }, { Save-YumShot 'DiskCleanup' },   # 5.28.4: the folder-size view left this page
  { Go 'Uninstaller' }, { }, { Hold { $x=(PW 'Uninstaller'); (-not $x) -or $x.Tag.Busy -or @($x.Tag.All | Where-Object { $_.Kind -eq 'Store' }).Count -eq 0 } 20 },
  { $st=(PW 'Uninstaller').Tag; if(@($st.Ui.Items.Items).Count){ $st.Ui.Items.SelectedIndex=0 } }, { }, { Save-YumShot 'Uninstaller' },
  { Go 'Security' }, { }, { Hold { $x=(PW 'Security'); (-not $x) -or $null -eq $x.Tag['ThreatDone'] } 40 },
  { $st=(PW 'Security').Tag; if(@($st.Ui.Items.Items).Count){ $st.Ui.Items.SelectedIndex=0 } }, { }, { Save-YumShot 'Security' },
+ { Go 'Vpn' }, { }, { }, { }, { }, { Save-YumShot 'Vpn' },   # 5.28.4: free VPN, ad and tracker blocking, network check
  { Go 'Health' }, { }, { Hold { $x=(PW 'Health'); (-not $x) -or [bool]$x.Tag['Busy'] } 150 }, { }, { Save-YumShot 'HealthCheck' },
  { Go 'Updates' }, { }, { Hold { $x=(PW 'Updates'); (-not $x) -or $null -eq $x.Tag['AppsDone'] -or $null -eq $x.Tag['DevicesDone'] } 80 },
  { $st=(PW 'Updates').Tag; if(@($st.Ui.Items.Items).Count){ $st.Ui.Items.SelectedIndex=0 } }, { }, { Save-YumShot 'Updates' },

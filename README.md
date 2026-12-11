@@ -12,6 +12,16 @@
 
 [Download](https://github.com/bmjsoftware/YumRam/releases/latest) · [Website](https://bmjsoftware.github.io/yumram/) · [What's new](CHANGELOG.md) · [How it works](#how-it-works) · [FAQ](#faq)
 
+</div>
+
+> [!IMPORTANT]
+> **Windows may say "Windows protected your PC" the first time you run the installer. YUMRAM is not a virus.**
+> Windows shows this for every new program that is not code-signed yet (signing is applied for and free for open source,
+> but not approved yet). Click **More info**, then **Run anyway**. Microsoft Defender finds nothing in YUMRAM; you can
+> check the download against `SHA256SUMS.txt` on the release page, and all the code is here to read.
+
+<div align="center">
+
 <img src="Docs/Screenshots/Overview.png" alt="YUMRAM Overview: RAM and CPU rings, usage graph, one-click reclaim" width="880">
 
 </div>
@@ -80,7 +90,7 @@ YUMRAM is free, with no ads, no account and no tracking. If it helps you, a tip 
 | **Health check** | **Updates** |
 | <img src="Docs/Screenshots/HealthCheck.png" width="430" alt="Health check: one score from every check, each line opens its page"> | <img src="Docs/Screenshots/Updates.png" width="430" alt="Updates: programs, drivers, firmware and BIOS in one list"> |
 | **About** | |
-| <img src="Docs/Screenshots/About.png" width="430" alt="About YUMRAM"> | |
+| <img src="Docs/Screenshots/Vpn.png" width="430" alt="Free VPN with ad and tracker blocking, no account"> | <img src="Docs/Screenshots/About.png" width="430" alt="About YUMRAM"> |
 
 Screenshots shown here were captured with YUMRAM 5.23.0 using `Tools\Capture-Screenshots.ps1` (user and computer name hidden). They may differ from the current 5.27.0 interface.
 

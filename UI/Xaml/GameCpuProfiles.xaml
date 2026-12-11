@@ -75,7 +75,7 @@
               <TextBlock x:Name="ProfStatus" Style="{StaticResource Hint}" Foreground="{StaticResource Brand}" Margin="0,14,0,0"/>
               <TextBlock Text="Does it help on this PC?" Style="{StaticResource Label}"/>
               <DockPanel>
-                <Button x:Name="TestProfile" DockPanel.Dock="Left" Content="Test this profileâ€¦" Style="{StaticResource GhostButton}" VerticalAlignment="Top" Margin="0,0,12,0"
+                <Button x:Name="TestProfile" DockPanel.Dock="Left" Content="Test this profile…" Style="{StaticResource GhostButton}" VerticalAlignment="Top" Margin="0,0,12,0"
                         ToolTip="About 7 minutes: YUMRAM's own test game with Windows deciding and with these processors, in turns, with and without a background load. Compares the 1 % lows."/>
                 <TextBlock x:Name="TestResult" Style="{StaticResource Hint}" Margin="0,4,0,0" Text="Not tested yet. The test uses YUMRAM's own test game, so check the result in the real game too."/>
               </DockPanel>

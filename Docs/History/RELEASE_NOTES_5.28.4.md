@@ -1,5 +1,13 @@
-## YUMRAM 5.28.4 - Much faster virus scans
+## YUMRAM 5.28.4 - Much faster virus scans, ad blocking, right-click menu cleaner
 
+> **Windows may say "Windows protected your PC" when you run the installer. YUMRAM is not a virus.** Windows shows this for new programs that are not code-signed yet (signing is applied for). Click **More info**, then **Run anyway**. You can check the files against `SHA256SUMS.txt` below.
+
+- **Ad and tracker blocking** (VPN page): one switch blocks about 10,000 known ad, tracking and malware sites in every browser and app. Turning it off gives your hosts file back exactly as it was.
+- **Right-click menu cleaner** (Startup page > Right-click menu): see everything programs add to the right-click menu and switch entries off. Every change can be undone.
+- **Startup impact per program**: the Startup page says how much each startup program slows down signing in.
+- **New files are checked the moment they arrive** (GitHub #11): programs, scripts, installers and disk images that land in Downloads and other common folders are scanned straight away.
+- **Uninstall leftovers in their own window**: after an uninstall, what the program left behind opens in its own window, in two groups: *Safe to remove* and *Check first*. The Uninstall page also has a "Leftovers of removed programs" link.
+- **Wipe free space** (Disk cleanup), and **a restore point before driver or firmware updates**.
 - **Scans run on several processor cores at once**: about 5 times faster on a typical PC, and your PC stays usable while it runs.
 - **Later full scans are quicker still**: files already found clean that have not changed are skipped. After a threat database update or a YUMRAM update, everything is checked again.
 - **Start later is safer** (GitHub #25): an app set to start later can no longer end up not starting at all. That covers YUMRAM starting late, its own Windows start being turned off, an uninstall, or a save failing. Apps are also always opened with your normal rights, never as administrator.
