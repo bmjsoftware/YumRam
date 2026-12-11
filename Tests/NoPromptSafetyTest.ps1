@@ -96,7 +96,14 @@ if(-not $Elevated){
     # Present task: an older YUMRAM's task (it runs the user's folder) is not used - read-only check, nothing started.
     if($null -ne (Get-YumElevatedTask)){
         $why=Get-YumElevatedTaskProblem
-        Assert-That ([bool]$why) 'The task on this PC is not accepted unless it is exactly the admin-only one.'
+        # 5.28.5: a PC that already has the correct task (made by an installed 5.28.x) passes the check - then the task
+        # must really start the admin-only copy in Program Files. Any other task is refused.
+        if($why){ Assert-That ([bool]$why) 'The task on this PC is not accepted unless it is exactly the admin-only one.' }
+        else{
+            $svc=New-Object -ComObject Schedule.Service; $svc.Connect(); $tk=$svc.GetFolder('\').GetTask($script:YumElevatedTaskName)
+            $acts=@($tk.Definition.Actions); $exp=Get-YumTaskExpectation -ProtectedRoot (Get-YumProtectedRoot)
+            Assert-That ($acts.Count -eq 1 -and [string]$acts[0].Path -ieq $exp.Execute -and [string]$acts[0].Arguments -ceq $exp.Arguments -and ([string]$exp.WorkingDirectory).StartsWith([string]$env:ProgramFiles,[StringComparison]::OrdinalIgnoreCase)) 'The task on this PC is accepted only because it is exactly the admin-only one (Program Files copy).'
+        }
         Note ('This PC''s current YUMRAM task: refused as expected ({0}).' -f $why)
     }
     $saved=$script:YumElevatedTaskName; $script:YumElevatedTaskName='YUMRAM-test-missing-'+[guid]::NewGuid().ToString('N')

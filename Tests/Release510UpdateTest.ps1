@@ -5,10 +5,11 @@
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 function Assert-That([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
-$work=Join-Path $env:TEMP ('yum-update-test-'+[guid]::NewGuid().ToString('N'))
-$installed=Join-Path $work 'installed';$dist=Join-Path $work 'dist'
-New-Item -ItemType Directory -Path $installed,$dist -Force | Out-Null
+$work=$null; $linger=$null
 try{
+    $work=Join-Path $env:TEMP ('yum-update-test-'+[guid]::NewGuid().ToString('N'))
+    $installed=Join-Path $work 'installed';$dist=Join-Path $work 'dist'
+    New-Item -ItemType Directory -Path $installed,$dist -Force | Out-Null
     # 1. A "current" install (this tree) with user data in it.
     foreach($d in 'App','Config','Core','UI','Launcher','Tools'){Copy-Item -LiteralPath (Join-Path $root $d) -Destination (Join-Path $installed $d) -Recurse}
     Copy-Item -LiteralPath (Join-Path $root 'VERSION') -Destination $installed
@@ -181,7 +182,14 @@ $r=Install-YumUpdate -Info $i -NoRestart
 
     Write-Host ('Release 5.10 update test passed ({0} -> 9.9.9 -> {0}; tampered download refused; user data kept).' -f $currentVersion)
 }finally{
-    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    # A check that fails midway can leave the stand-in "old YUMRAM" or a test YUMRAM.exe (started from inside the work
+    # folder) running, which keeps files open and the folder behind. Only processes started from the work folder are ended.
+    if($linger){ try{ if(-not $linger.HasExited){ $linger.Kill() } }catch{} }
+    if($work){
+        foreach($pr in @(Get-Process -Name 'YUMRAM' -ErrorAction SilentlyContinue)){ try{ $pp=[string]$pr.Path; if($pp -and $pp.StartsWith($work+'\',[StringComparison]::OrdinalIgnoreCase)){ $pr.Kill(); [void]$pr.WaitForExit(5000) } }catch{} }
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        if(Test-Path -LiteralPath $work){ Start-Sleep -Seconds 1; try{ [IO.Directory]::Delete($work,$true) }catch{} }
+    }
     # 5.28.5: the fake 9.9.9 update's work folders in Temp (they showed up in Guard on a real PC). Plain folders only.
     Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'YUMRAM-update-9.9.9*' -ErrorAction SilentlyContinue | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { try{ [IO.Directory]::Delete($_.FullName,$true) }catch{} }
 }

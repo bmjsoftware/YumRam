@@ -12,6 +12,11 @@ param([string]$Root,[string]$Out)
 $ErrorActionPreference='Stop'
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
 . (Join-Path $Root 'App\Bootstrap.ps1'); Initialize-YumConfig; . (Join-Path $Root 'Core\Research.ps1')
+$tmp=$null; $script:ProbeDone=$false; $script:Fails=0
+# The temp settings copy (threat database, quarantined test file) is removed in the finally at the end, pass or fail:
+# 85 yum-full-* folders of 26 MB piled up in Temp and showed up in YUMRAM's own scans. On a failure probe.log is copied
+# to -Out first (next to the pictures) so the failure can still be looked at.
+try{
 $tmp=Join-Path $env:TEMP ('yum-full-'+[guid]::NewGuid().ToString('N'));New-Item -ItemType Directory $tmp|Out-Null
 Get-ChildItem $Root -Filter *.json | Copy-Item -Destination $tmp
 $script:Yum.ConfigDirectory=$tmp;$script:Yum.ConfigFile=(Join-Path $tmp 'config.json');$script:Yum.Config.LogFileName=(Join-Path $tmp 'probe.log')
@@ -290,3 +295,12 @@ $t.Start()
 $sw=[Diagnostics.Stopwatch]::StartNew(); Start-YumApplicationUi
 Check ($script:I -ge $script:Steps.Count) "Ran $script:I of $($script:Steps.Count) steps; app exited via tray Exit after $([int]$sw.Elapsed.TotalSeconds)s"
 $script:R; "FAILS: $script:Fails"
+$script:ProbeDone=$true
+}finally{
+    if($tmp){
+        $plog=Join-Path $tmp 'probe.log'
+        if((-not $script:ProbeDone -or $script:Fails -gt 0) -and (Test-Path -LiteralPath $plog)){ try{ Copy-Item -LiteralPath $plog -Destination (Join-Path $Out 'probe.log') -Force; "probe.log kept in $Out" }catch{} }
+        # Remove-Item -Force cannot delete the quarantined test file (locked permissions); Directory.Delete needs only delete.
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue; if(Test-Path -LiteralPath $tmp){ try{ [IO.Directory]::Delete($tmp,$true) }catch{} }
+    }
+}

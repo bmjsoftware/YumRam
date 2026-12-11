@@ -62,6 +62,32 @@ function Test-YumInsideYumramCopy {
     return $false
 }
 
+function Test-YumThreatDbCopy {
+    # 5.28.5: True for a copy of YUMRAM's threat database somewhere else (a backup, an older download): a file named
+    # yumram-threat-db.json, or yumram-threat-db.zip whose entries are all rule and fingerprint lists (no programs or
+    # scripts), or a find inside such a zip. Those files list virus signatures on purpose; they cannot run.
+    param([string]$Path)
+    $file=([string]$Path -split '>',2)[0]
+    $n=[IO.Path]::GetFileName($file)
+    if($n -ieq 'yumram-threat-db.json'){ return $true }
+    if($n -ine 'yumram-threat-db.zip'){ return $false }
+    try{
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+        $z=[IO.Compression.ZipFile]::OpenRead($file)
+        try{ foreach($en in $z.Entries){ if($en.Name -and $en.Name -notmatch '(?i)\.(json|yar|yara|hsb|hdb|txt|md)$'){ return $false } }; return $true }finally{ $z.Dispose() }
+    }catch{ return $false }
+}
+
+function Get-YumScanSigner {
+    # The signer's name when a file carries a valid Authenticode signature, else ''. -Cache: a hashtable reused per scan.
+    param([string]$Path,[hashtable]$Cache)
+    if($Cache -and $Cache.ContainsKey($Path)){ return [string]$Cache[$Path] }
+    $by=''
+    try{ $s=Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop; if($s.Status -eq 'Valid' -and $s.SignerCertificate){ $cn=[string]$s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false); $by=$(if($cn){$cn}else{'its maker'}) } }catch{}
+    if($Cache){ $Cache[$Path]=$by }
+    return $by
+}
+
 function Select-YumCountedScanFinds {
     # 5.28.5 (user: "it's catching a lot of stuff that aren't viruses" - 102 finds on a clean PC, none real). A RULE find
     # is not counted when:
@@ -83,13 +109,27 @@ function Select-YumCountedScanFinds {
             # Another YUMRAM copy (a developer's folder, old release zips): only its scripts, text and archives - a program
             # file there is still counted.
             if(-not $why -and (Test-YumInsideYumramCopy -Path $path)){ $why='part of a YUMRAM copy (its scripts hold attack examples for its own tests)' }
+            if(-not $why -and (Test-YumThreatDbCopy -Path $path)){ $why='a copy of YUMRAM''s threat database (it holds virus signatures on purpose)' }
             # The file itself (not a file inside an archive, not a hidden stream) - its signature.
             if(-not $why -and $path -notmatch '>' -and $path -notmatch '^[A-Za-z]:\\.*:' -and $path -match '(?i)\.(exe|dll|sys|msi|ocx|scr|cpl)$'){
-                if(-not $sig.ContainsKey($path)){
-                    $sig[$path]=''
-                    try{ $s=Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop; if($s.Status -eq 'Valid' -and $s.SignerCertificate){ $cn=[string]$s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false); $sig[$path]=$(if($cn){$cn}else{'its maker'}) } }catch{}
+                $by=Get-YumScanSigner -Path $path -Cache $sig
+                if($by){ $why=('validly signed by {0} - a pattern rule alone is not enough against a signed program' -f $by) }
+            }
+        }elseif([string]$h.Layer -eq 'heuristic'){
+            # 5.28.5 (user: "our virus scanner said found 100 so virus which is incorrect"): a heuristic is a guess from
+            # traits (a packed section, an odd name) - not counted against a program its maker validly signed, nor against
+            # a hidden data stream of such a program in Program Files (only an administrator can write there; HidHide's
+            # updater keeps its updater.dll that way). Fingerprints and rules still count there.
+            $path=[string]$h.Path
+            if($path -notmatch '>'){
+                $host1=$path; $stream=$false
+                if($path -match '^(?<f>[A-Za-z]:\\[^:]+):[^\\]+$'){ $host1=$Matches['f']; $stream=$true }
+                $pf=@(); foreach($v in @($env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramW6432)){ if($v){ $pf+=($v.TrimEnd('\')+'\') } }
+                $inPf=$false; foreach($o in $pf){ if($host1.StartsWith($o,[StringComparison]::OrdinalIgnoreCase)){ $inPf=$true } }
+                if($host1 -match '(?i)\.(exe|dll|sys|msi|ocx|scr|cpl)$' -and (-not $stream -or $inPf)){
+                    $by=Get-YumScanSigner -Path $host1 -Cache $sig
+                    if($by){ $why=$(if($stream){ 'a hidden part of a program validly signed by {0} in Program Files - a heuristic guess alone is not enough there' -f $by }else{ 'validly signed by {0} - a heuristic guess alone is not enough against a signed program' -f $by }) }
                 }
-                if($sig[$path]){ $why=('validly signed by {0} - a pattern rule alone is not enough against a signed program' -f $sig[$path]) }
             }
         }
         if($why){ $dropped.Add(($h | Select-Object *,@{n='Why';e={$why}})) }else{ $kept.Add($h) }

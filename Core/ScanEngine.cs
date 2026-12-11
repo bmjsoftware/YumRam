@@ -1529,7 +1529,11 @@ namespace YumScan
             // Name tricks (T1036): right-to-left override characters, or a document name hiding a program.
             if (file.IndexOf('\u202E') >= 0 || file.IndexOf('\u202D') >= 0 || file.IndexOf('\u202B') >= 0)
                 return Hit(name, "Heuristic.NameTrick.RightToLeft", 10, "file name uses a hidden right-to-left character to fake its extension");
-            if (DoubleExt.IsMatch(file) || PadExt.IsMatch(file))
+            // 5.28.5: a library file inside a package folder (node_modules, Python site-packages) is run by its tool, never
+            // double-clicked, and test files there have names like "Iterator.zip.js" - not a name trick.
+            bool package = name.IndexOf("\\node_modules\\", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("/node_modules/", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("\\site-packages\\", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!package && (DoubleExt.IsMatch(file) || PadExt.IsMatch(file)))
             {
                 string ext = Path.GetExtension(file).ToLowerInvariant();
                 bool real = isPe || Array.IndexOf(ScriptExt, ext) >= 0 || ext == ".jar" || ext == ".msi";

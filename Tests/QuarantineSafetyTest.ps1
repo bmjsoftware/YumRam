@@ -11,9 +11,10 @@ $repoRoot=Split-Path -Parent $PSScriptRoot
 Initialize-YumConfig
 $script:Yum.Config.Logging=$false
 function Assert-That([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
-$tmp=Join-Path ([IO.Path]::Combine($env:LOCALAPPDATA,'Temp')) ('yum-q-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $tmp | Out-Null
-$script:Yum.ConfigDirectory=$tmp; $script:Yum.ConfigFile=(Join-Path $tmp 'config.json')
+$tmp=$null
 try{
+    $tmp=Join-Path ([IO.Path]::Combine($env:LOCALAPPDATA,'Temp')) ('yum-q-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $tmp | Out-Null
+    $script:Yum.ConfigDirectory=$tmp; $script:Yum.ConfigFile=(Join-Path $tmp 'config.json')
     $p=Get-YumClamAvPaths
     Initialize-YumFileVault
     $files=Join-Path $tmp 'files'; New-Item -ItemType Directory $files | Out-Null
@@ -117,4 +118,8 @@ try{
     $ui=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
     Assert-That ($ui -match '-Sha256 \$qs -FileId \$qi' -and $ui -match '-Sha256 \$gs') 'The Security page passes the scan / Guard fingerprint to quarantine.'
     Write-Host 'QuarantineSafetyTest passed.'
-} finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+} finally {
+    # Quarantined files keep their locked permissions (read + delete only). Remove-Item -Force first resets file
+    # attributes, which those permissions refuse, so it silently left the folder behind; Directory.Delete needs only delete.
+    if($tmp){ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue; if(Test-Path -LiteralPath $tmp){ try{ [IO.Directory]::Delete($tmp,$true) }catch{} } }
+}

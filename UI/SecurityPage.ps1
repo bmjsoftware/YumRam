@@ -737,11 +737,13 @@ function Invoke-YumSecurityAction {
                 $f=[string]$r.Data.Path
                 if(-not $f -or -not [IO.File]::Exists($f)){ $ui.Details.Text=('The file is not there any more: {0}' -f $f); return }
                 $h=(Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant()
-                # 5.28.5: with the user's own VirusTotal key YUMRAM asks by itself and shows the answer here; without one,
-                # a small window offers to add a key or just open the website.
+                # 5.28.5: with the user's own VirusTotal key (optional, Settings > Privacy and data) YUMRAM asks by itself and
+                # shows the answer here. Without one it opens the file's VirusTotal page straight away - no account, no key
+                # window (user: "it needs to work for everyone").
                 if(-not (Test-YumVirusTotalReady)){
-                    $pick=Show-YumVirusTotalKeyDialog
-                    if($pick -eq 'web' -or $pick -eq ''){ if($pick -eq 'web'){ Start-Process ('https://www.virustotal.com/gui/file/{0}' -f $h); $ui.Details.Text=('Opened VirusTotal for {0} (only its SHA-256 was sent). "Not found" there means nobody has uploaded this exact file yet.' -f [IO.Path]::GetFileName($f)) }; return }
+                    Start-Process ('https://www.virustotal.com/gui/file/{0}' -f $h)
+                    $ui.Details.Text=('Opened VirusTotal for {0} (only its fingerprint was sent, not the file). "Not found" there means nobody has uploaded this exact file yet.' -f [IO.Path]::GetFileName($f))
+                    return
                 }
                 Start-YumVirusTotalCheck -State $State -Row $r -Path $f -Sha256 $h
             }

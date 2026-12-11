@@ -18,6 +18,9 @@ $Root=Split-Path -Parent $PSScriptRoot
 if(-not $Out){ $Out=Join-Path $Root 'Docs\Screenshots' }
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
 . (Join-Path $Root 'App\Bootstrap.ps1'); Initialize-YumConfig; . (Join-Path $Root 'Core\Research.ps1')
+$tmp=$null
+# The throw-away settings copy is removed in the finally at the end, also when a step or the app throws (yum-shots-* piled up in Temp).
+try{
 $tmp=Join-Path $env:TEMP ('yum-shots-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $tmp | Out-Null
 Get-ChildItem $Root -Filter *.json | Copy-Item -Destination $tmp
 $script:Yum.ConfigDirectory=$tmp; $script:Yum.ConfigFile=(Join-Path $tmp 'config.json'); $script:Yum.Config.LogFileName=(Join-Path $tmp 'shots.log')
@@ -92,5 +95,8 @@ $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::
 $t.Add_Tick({ if($script:I -ge $script:Steps.Count){$t.Stop();return}; $s=$script:Steps[$script:I]; $script:I++; try{ & $s }catch{ Write-Host ("step {0}: {1}" -f $script:I,$_.Exception.Message) } })
 $t.Start()
 Start-YumApplicationUi
-Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}finally{
+    # Remove-Item -Force cannot delete files with locked permissions (e.g. quarantine); Directory.Delete needs only delete.
+    if($tmp){ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue; if(Test-Path -LiteralPath $tmp){ try{ [IO.Directory]::Delete($tmp,$true) }catch{} } }
+}
 "Saved {0} pictures to {1}: {2}" -f $script:Taken.Count,$Out,($script:Taken -join ', ')

@@ -9,15 +9,16 @@ Initialize-YumConfig
 $script:Yum.Config.Logging=$false
 function Assert-That([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
 $base=[IO.Path]::Combine($env:LOCALAPPDATA,'Temp')   # long form (GitHub's TEMP is the 8.3 short form)
-$tmp=Join-Path $base ('yum-fg-cfg-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $tmp | Out-Null
-$watch=Join-Path $base ('yum-fg-watch-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $watch | Out-Null
-$script:Yum.ConfigDirectory=$tmp; $script:Yum.ConfigFile=(Join-Path $tmp 'config.json')
+$tmp=$null; $watch=$null
 function Wait-Until([scriptblock]$Done,[int]$Seconds=90){
     $end=(Get-Date).AddSeconds($Seconds)
     while((Get-Date) -lt $end){ $script:Yum.LastGuardTick=[datetime]::MinValue; Invoke-YumFileGuardTick; if(& $Done){ return $true }; Start-Sleep -Milliseconds 400 }
     return $false
 }
 try{
+    $tmp=Join-Path $base ('yum-fg-cfg-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $tmp | Out-Null
+    $watch=Join-Path $base ('yum-fg-watch-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $watch | Out-Null
+    $script:Yum.ConfigDirectory=$tmp; $script:Yum.ConfigFile=(Join-Path $tmp 'config.json')
     # 1. Which files are worth a look.
     $exe=Join-Path $watch 'setup.exe'; [IO.File]::WriteAllBytes($exe,[byte[]](1..64))
     $txt=Join-Path $watch 'notes.txt'; [IO.File]::WriteAllText($txt,'hi')
@@ -91,5 +92,7 @@ try{
     Write-Host ('PASS FileGuardTest (quarantined in {0} ms incl. loading the scanner; next alert in {1} ms)' -f $first,$second)
 }finally{
     try{ Stop-YumFileGuard }catch{}
-    Remove-Item -LiteralPath $tmp,$watch -Recurse -Force -ErrorAction SilentlyContinue
+    # Quarantined files keep their locked permissions (read + delete only). Remove-Item -Force first resets file
+    # attributes, which those permissions refuse, so it silently left yum-fg-cfg-* behind; Directory.Delete needs only delete.
+    foreach($d in @($tmp,$watch)){ if($d){ Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue; if(Test-Path -LiteralPath $d){ try{ [IO.Directory]::Delete($d,$true) }catch{} } } }
 }

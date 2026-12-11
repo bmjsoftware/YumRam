@@ -100,8 +100,9 @@ Assert-That ($set -contains 'pua;1;' -and $set -contains 'asr-lsass;1;9e6c4e1f-7
 $un=@(ConvertTo-YumDefenderEntries -Entries $plan.Undo)
 Assert-That ($un -contains 'pua;0;' -and $un -contains 'netprot;2;' -and @($un | Where-Object { $_ -match '^asr-wmi;-1;e6db77e5' }).Count -eq 1 -and $un -contains 'asr-email;2;be9ba2d9-53ea-4cdc-84e5-9b1eeee46550') ('Undo restores off / audit values and removes rules that were never set: '+($un -join ' '))
 Assert-That (@(ConvertTo-YumDefenderEntries -Entries @([pscustomobject]@{Key='asr-x';Value=1;Guid="x'; Remove-Item C:\ -Recurse #"})).Count -eq 0) 'Only real GUIDs reach the administrator helper.'
-$tmp2=Join-Path $env:TEMP ('yum-5275b-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $tmp2 -Force | Out-Null
+$tmp2=$null; $apps=$null; $pr=$null
 try{
+    $tmp2=Join-Path $env:TEMP ('yum-5275b-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $tmp2 -Force | Out-Null
     $script:Yum.ConfigDirectory=$tmp2; $script:Yum.ConfigFile=Join-Path $tmp2 'config.json'
     Save-YumDefenderUndo -Entries @([pscustomobject]@{Key='pua';Value=0;Guid='';Name='PUA'})
     Save-YumDefenderUndo -Entries @([pscustomobject]@{Key='pua';Value=1;Guid='';Name='PUA'},[pscustomobject]@{Key='netprot';Value=2;Guid='';Name='Web'})
@@ -161,7 +162,11 @@ try{
     $left=@(Get-YumGuardAlerts | ForEach-Object { [string]$_.Path })
     Assert-That (($left -notcontains $gone) -and ($left -contains $exe)) 'A Guard warning clears itself once its program ended and its file is gone; one whose file remains stays.'
     $script:Yum.GuardAlerts.Clear()
-} finally { Remove-Item -LiteralPath $tmp2 -Recurse -Force -ErrorAction SilentlyContinue }
+} finally {
+    # A failed check before the Kill above left yumguardprobe.exe running (8 s), which locked it and kept the folder.
+    if($pr){ try{ if(-not $pr.HasExited){ $pr.Kill() }; [void]$pr.WaitForExit(3000) }catch{} }
+    foreach($d in @($tmp2,$apps)){ if($d){ Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue; if(Test-Path -LiteralPath $d){ try{ [IO.Directory]::Delete($d,$true) }catch{} } } }
+}
 $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
 foreach($a in "'defboost'","'defundo'","'guardstop'","'guardallow'","'guardtoggle'"){ Assert-That ($sp -match $a) "Security page handles $a." }
 Assert-That ($sp -match "'Core\\Defender\.ps1'") 'Security background jobs load Core\Defender.ps1.'

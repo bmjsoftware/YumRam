@@ -14,10 +14,11 @@ function Wait-YumIncident($g,[int]$Seconds=10){ $inc=$null; $end=(Get-Date).AddS
 function Wait-Until([scriptblock]$Cond,[int]$Seconds=10){ $end=(Get-Date).AddSeconds($Seconds); while((Get-Date) -lt $end){ if(& $Cond){ return $true }; Start-Sleep -Milliseconds 200 }; return [bool](& $Cond) }
 function Test-Suspended([int]$Id){ try{ $p=Get-Process -Id $Id -ErrorAction Stop; $th=@($p.Threads); return ($th.Count -gt 0 -and @($th | Where-Object { $_.ThreadState -ne 'Wait' -or [string]$_.WaitReason -ne 'Suspended' }).Count -eq 0) }catch{ return $false } }
 function Start-Sleeper { return (Start-Process powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 300' -WindowStyle Hidden -PassThru) }
-$root=Join-Path ([IO.Path]::GetTempPath()) ('yum-rgfs-'+[guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($root)
-$cfg=Join-Path $root 'settings'; [void][IO.Directory]::CreateDirectory($cfg); $script:Yum.ConfigDirectory=$cfg
+$root=$null
 $kids=New-Object System.Collections.Generic.List[object]; $g=$null
 try{
+    $root=Join-Path ([IO.Path]::GetTempPath()) ('yum-rgfs-'+[guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($root)
+    $cfg=Join-Path $root 'settings'; [void][IO.Directory]::CreateDirectory($cfg); $script:Yum.ConfigDirectory=$cfg
     Initialize-YumRansomGuardType
     Assert-That ([YumScan.RansomGuard]::LeaseFile -eq (Join-Path $cfg 'ransom-paused.txt') -and [IO.File]::Exists([YumScan.RansomGuard]::WatchdogScript)) 'The lease file and the watchdog are set up.'
     $mx='Local\YUMRAM-RansomGuard-FS-'+$PID
@@ -132,6 +133,9 @@ try{
 }finally{
     if($g){ try{ $g.Dispose() }catch{} }
     foreach($k in $kids){ try{ if(-not $k.HasExited){ [void][YumScan.RansomGuard]::Resume($k.Id); $k.Kill() } }catch{} }
+    foreach($k in $kids){ try{ [void]$k.WaitForExit(3000) }catch{} }   # the fakeware copies in bin\ stay locked until they exit
     $script:YumRansomGuard=$null
-    Start-Sleep -Milliseconds 300; try{ Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop }catch{}
+    # The quarantined fakeware keeps its locked permissions (read + delete only). Remove-Item -Force first resets file
+    # attributes, which those permissions refuse, so the folder was left behind; Directory.Delete needs only delete.
+    if($root){ Start-Sleep -Milliseconds 300; Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue; if(Test-Path -LiteralPath $root){ try{ [IO.Directory]::Delete($root,$true) }catch{} } }
 }
