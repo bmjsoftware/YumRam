@@ -149,7 +149,7 @@ function Get-YumHealthReport {
     }
     & $add 'Junk files' {
         $j=@(Measure-YumDiskJunk | Where-Object { $_.Advice -eq 'Clean' -and -not $_.Locked })
-        $b=[long](($j | Measure-Object Bytes -Sum).Sum)
+        $b=[long](Get-YumSum -Items $j -Property Bytes)
         $txt=Format-YumBytes $b
         if($b -ge 2GB){ New-YumHealthItem 'Disk' ('{0} of junk can be cleaned' -f $txt) 'Warning' 'Temporary files and caches that rebuild themselves.' 'Clean it on the Disk cleanup page - you see every size first.' 'DiskCleanup' }
         elseif($b -ge 300MB){ New-YumHealthItem 'Disk' ('{0} of junk can be cleaned' -f $txt) 'Info' 'Temporary files and caches that rebuild themselves.' '' 'DiskCleanup' 'Optional' }

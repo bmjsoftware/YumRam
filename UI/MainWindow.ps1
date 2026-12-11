@@ -806,6 +806,8 @@ function Start-YumApplicationUi {
         $script:Yum.Ui.DiagAnswer.Add_Click({ try{ $script:Yum['DiagOpenIncident']=[string]$script:Yum['DiagAsk']; $script:Yum['DiagAsk']=''; $script:Yum.Ui.DiagBanner.Visibility='Collapsed'; Open-YumPage -Key 'Diagnostics' }catch{ Write-YumLogException -Context 'Diagnostics banner' -Exception $_.Exception } })
         $script:Yum.Ui.DiagLater.Add_Click({ $script:Yum['DiagAsk']=''; $script:Yum.Ui.DiagBanner.Visibility='Collapsed' })
     }catch{ Write-YumLogException -Context 'Diagnostics banner failed' -Exception $_.Exception }
+    # 5.28.5: a damaged config.json is kept aside and the user is told once (Initialize-YumConfig).
+    if([string]$script:Yum['ConfigResetNotice']){ $script:Yum.Window.Add_ContentRendered({ try{ if([string]$script:Yum['ConfigResetNotice']){ Show-YumToast -Kind Warn -Seconds 12 -Text ([string]$script:Yum['ConfigResetNotice']); $script:Yum['ConfigResetNotice']='' } }catch{} }) }
     $script:Yum.Ui.UpdateInstall.Add_Click({Invoke-YumInstallUpdate})
     if($null -ne $script:Yum.Ui['MiniBarButton']){ $script:Yum.Ui.MiniBarButton.Add_Click({ Show-YumMiniBar }) }
     if($null -ne $script:Yum.Ui['HealthLink']){ $script:Yum.Ui.HealthLink.Add_Click({ try{ Open-YumPage -Key 'Health' }catch{} }); try{ Update-YumHealthLink }catch{} }

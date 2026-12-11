@@ -37,6 +37,11 @@ try{
     Assert-That ((Test-Path "$tmp\keep\k.txt") -and (Get-Content "$tmp\keep\k.txt") -eq 'keep me') 'A junction is removed, never followed.'
     Assert-That (@($res.Refused).Count -eq 1 -and $res.Message -match 'whole drive') 'The drive was refused and the result says so.'
     Assert-That ($res.Bytes -ge 5000000 -and $res.Message -match 'cannot be recovered') ('Result: {0}' -f $res.Message)
+    # 4b. The picked folder itself is a junction (a game moved to another drive): only the link goes.
+    cmd /c mklink /J "$tmp\toplink" "$tmp\keep" | Out-Null
+    $res2=Invoke-YumShred -Paths @("$tmp\toplink")
+    Assert-That (-not (Test-Path "$tmp\toplink")) ('The picked link is removed: {0}' -f $res2.Message)
+    Assert-That ((Test-Path "$tmp\keep\k.txt") -and (Get-Content "$tmp\keep\k.txt") -eq 'keep me') 'A picked junction is never followed: its target stays.'
     $k=Get-YumShredDriveKind -Path $tmp; Assert-That ($k -in 'SSD','HDD','') ('Drive kind: {0}' -f $k)
     if($k -eq 'SSD'){ Assert-That ($res.Ssd -and $res.Message -match 'SSD') 'SSD limits are explained.' }
 

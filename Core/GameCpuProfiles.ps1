@@ -494,7 +494,7 @@ function Restore-YumGameCpuInterrupted {
     # (same PID AND start time) and still have exactly what YUMRAM set.
     $st=Get-YumGameCpuState; $path=Get-YumGameCpuStatePath
     if(-not (Test-Path -LiteralPath $path)){ return 0 }
-    $list=@(); try{ $list=@(Get-Content -LiteralPath $path -Raw | ConvertFrom-Json) }catch{ try{ Remove-Item -LiteralPath $path -Force }catch{}; return 0 }
+    $list=@(); try{ $list=@(Read-YumJsonList -Path $path) }catch{ try{ Remove-Item -LiteralPath $path -Force }catch{}; return 0 }
     $n=0
     foreach($r in $list){
         try{

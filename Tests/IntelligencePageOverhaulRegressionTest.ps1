@@ -21,6 +21,8 @@ $text = Get-Content -LiteralPath $dialogs -Raw
 foreach($needle in @('Get-YumIntelligenceMergedRecords','Refresh-YumIntelligenceView','Set-YumManualOrganization','Save-YumIntelligenceDb','ResearchSelected','ApplyOrganization')){
     if($text.IndexOf($needle,[System.StringComparison]::Ordinal) -lt 0){ throw "Missing Intelligence page contract: $needle" }
 }
+# 5.28.5: "Research this item again" turned itself off and was never turned back on.
+if(([regex]::Matches($text,'ResearchSelected\.IsEnabled\s*=\s*(\$true|\(-not)')).Count -lt 3){ throw '"Research this item again" is not re-enabled when research ends, times out or cannot start.' }
 
 $cfg = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
 if([string]$cfg.Version -ne $version){ throw "Config Version does not match canonical VERSION $version" }

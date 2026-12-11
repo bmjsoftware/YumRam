@@ -50,4 +50,28 @@ try {
     if([double]$script:Yum.Config.MinimumAvailableGB -ne [double]$defaults.MinimumAvailableGB){throw 'Fresh config does not use the default target.'}
     if([string]$script:Yum.Config.Version -ne (Get-Content (Join-Path $repoRoot 'VERSION') -Raw).Trim()){throw 'Fresh config version does not match VERSION.'}
 } finally { Remove-Item -LiteralPath $fresh -Recurse -Force -ErrorAction SilentlyContinue }
+
+# 5.28.5: a damaged config.json is kept (not silently overwritten) and the user is told; a non-number in a number
+# setting goes back to its default instead of stopping YUMRAM from starting.
+$bad=Join-Path $env:TEMP ('yumram-bad-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path (Join-Path $bad 'Config') -Force | Out-Null
+try {
+    Copy-Item (Join-Path $repoRoot 'Config\default-config.json') (Join-Path $bad 'Config\default-config.json')
+    Copy-Item (Join-Path $repoRoot 'VERSION') (Join-Path $bad 'VERSION')
+    Set-Content (Join-Path $bad 'config.json') -Value '{ "MinimumAvailableGB": 7.5, "Mode": ' -Encoding UTF8
+    $script:Root=$bad; $script:Yum=$null
+    Initialize-YumConfig
+    $kept=@(Get-ChildItem -LiteralPath $bad -Filter 'config.damaged-*.json')
+    if($kept.Count -ne 1){throw 'A damaged config.json was not kept aside.'}
+    if((Get-Content -LiteralPath $kept[0].FullName -Raw) -notmatch '"Mode":\s*$'){throw 'The kept copy is not the damaged file.'}
+    if(-not [string]$script:Yum['ConfigResetNotice']){throw 'The user is not told that settings were reset.'}
+
+    $user=Get-Content (Join-Path $repoRoot 'Config\default-config.json') -Raw | ConvertFrom-Json
+    $user.MinimumAvailableGB='abc'; $user.Mode='Safe'
+    $user | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $bad 'config.json') -Encoding UTF8
+    Initialize-YumConfig
+    $defaults=Get-Content (Join-Path $repoRoot 'Config\default-config.json') -Raw | ConvertFrom-Json
+    if([double]$script:Yum.Config.MinimumAvailableGB -ne [double]$defaults.MinimumAvailableGB){throw "A non-number target did not fall back to the default: $($script:Yum.Config.MinimumAvailableGB)"}
+    if([string]$script:Yum.Config.Mode -ne 'Safe'){throw 'The other saved settings were lost along with the bad one.'}
+} finally { Remove-Item -LiteralPath $bad -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Output 'PASS: saved settings load at startup, persist across restart, only old defaults migrate, and a fresh download creates its config.'

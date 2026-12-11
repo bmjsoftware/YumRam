@@ -330,10 +330,16 @@ function Install-YumUpdate {
     # Downloads, verifies and stages the update, then hands over to the new YUMRAM.exe.
     # Returns @{Success;Message;Staging}. With -NoLaunch (tests) it only stages.
     param([Parameter(Mandatory=$true)]$Info,[switch]$NoLaunch,[switch]$NoRestart)
-    $work=Join-Path $env:TEMP ('YUMRAM-update-'+[string]$Info.Latest)
+    # 5.28.5: a fresh folder with a random name. The fixed name 'YUMRAM-update-<version>' was cleared with
+    # Remove-Item -Recurse while running as administrator, so a link planted there by any program had its target emptied.
+    # An existing path is never deleted now; a new name is picked instead.
+    $work=''
     try{
-        if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}
-        New-Item -ItemType Directory -Path $work -Force | Out-Null
+        for($try=0;$try -lt 5 -and -not $work;$try++){
+            $cand=Join-Path $env:TEMP ('YUMRAM-update-{0}-{1}' -f [string]$Info.Latest,[guid]::NewGuid().ToString('N').Substring(0,12))
+            if(-not (Test-Path -LiteralPath $cand)){ $di=[IO.Directory]::CreateDirectory($cand); if(-not ($di.Attributes -band [IO.FileAttributes]::ReparsePoint)){ $work=$cand } }
+        }
+        if(-not $work){throw 'Could not make a work folder for the update.'}
         # 5.27.7 (issue #9): no valid signed manifest for exactly this version and file = nothing is downloaded.
         $signedSha=Confirm-YumUpdateManifest -Version ([string]$Info.Latest) -ZipName ([string]$Info.ZipName)
         $zip=Join-Path $work ([IO.Path]::GetFileName([string]$Info.ZipName))

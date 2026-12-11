@@ -149,7 +149,7 @@ function Invoke-YumDiagRetention {
     $files=@(Get-ChildItem -LiteralPath $dir -Filter 'diag-samples-*.csv' -File -ErrorAction SilentlyContinue | Sort-Object Name)
     foreach($f in $files){ $dt=[datetime]::MinValue; if([datetime]::TryParseExact(($f.BaseName -replace '^diag-samples-',''),'yyyyMMdd',[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$dt) -and $dt -lt $cut){ Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue } }
     $files=@(Get-ChildItem -LiteralPath $dir -Filter 'diag-samples-*.csv' -File -ErrorAction SilentlyContinue | Sort-Object Name)
-    $total=[int64](($files | Measure-Object Length -Sum).Sum + 0)
+    $total=0L; foreach($f in $files){ $total+=[int64]$f.Length }   # Measure-Object has no .Sum on an empty list (strict mode)
     $i=0; while($total -gt [int64]$MaxMB*1MB -and $i -lt $files.Count-1){ $total-=$files[$i].Length; Remove-Item -LiteralPath $files[$i].FullName -Force -ErrorAction SilentlyContinue; $i++ }
 }
 function Get-YumDiagStorageMB {

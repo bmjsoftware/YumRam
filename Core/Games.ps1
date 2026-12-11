@@ -252,7 +252,7 @@ function Stop-YumGameSession {
         $script:Yum.GameSessionLast=$r
         if($mins -ge 1){
             $path=Get-YumGameSessionPath; $list=@()
-            if(Test-Path -LiteralPath $path){ try{ $list=@(Get-Content -LiteralPath $path -Raw | ConvertFrom-Json) }catch{ $list=@() } }
+            if(Test-Path -LiteralPath $path){ try{ $list=@(Read-YumJsonList -Path $path) }catch{ $list=@() } }
             $list=@(@($list)+@($r) | Select-Object -Last 20)
             $tmp="$path.tmp"; ConvertTo-Json -InputObject @($list) -Depth 4 | Set-Content -LiteralPath $tmp -Encoding UTF8; Move-Item -LiteralPath $tmp -Destination $path -Force
         }
@@ -260,9 +260,30 @@ function Stop-YumGameSession {
     }catch{ try{ Write-YumLogException 'Game session report failed' $_.Exception }catch{} }
 }
 
+function Read-YumJsonList {
+    # 5.28.5: the items of a JSON array file. In Windows PowerShell 5.1, @(Get-Content | ConvertFrom-Json) wraps the
+    # whole array as ONE item, so appending and saving wrote {"value":[...],"Count":n} and the history got garbled.
+    # Files already written that way are unwrapped (however deep) so their sessions come back.
+    param([string]$Path)
+    $d=Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    $out=New-Object Collections.Generic.List[object]
+    $todo=New-Object Collections.Generic.Stack[object]
+    $items=@($d | ForEach-Object { $_ }); [array]::Reverse($items); foreach($i in $items){ $todo.Push($i) }
+    while($todo.Count){
+        $x=$todo.Pop()
+        if($null -eq $x){ continue }
+        $names=@($x.PSObject.Properties | ForEach-Object { $_.Name })
+        if($names.Count -eq 2 -and $names -contains 'value' -and $names -contains 'Count'){
+            $inner=@($x.value | ForEach-Object { $_ }); [array]::Reverse($inner); foreach($i in $inner){ $todo.Push($i) }; continue
+        }
+        $out.Add($x)
+    }
+    return $out.ToArray()   # callers wrap in @(); a leading comma would wrap the list again
+}
+
 function Get-YumLastGameSession {
     try{ if($null -ne $script:Yum.GameSessionLast){ return $script:Yum.GameSessionLast } }catch{}
-    try{ $path=Get-YumGameSessionPath; if(Test-Path -LiteralPath $path){ $l=@(Get-Content -LiteralPath $path -Raw | ConvertFrom-Json); if($l.Count){ $script:Yum.GameSessionLast=$l[-1]; return $l[-1] } } }catch{}
+    try{ $path=Get-YumGameSessionPath; if(Test-Path -LiteralPath $path){ $l=@(Read-YumJsonList -Path $path); if($l.Count){ $script:Yum.GameSessionLast=$l[-1]; return $l[-1] } } }catch{}
     return $null
 }
 

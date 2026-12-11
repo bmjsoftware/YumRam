@@ -333,10 +333,33 @@ function Initialize-YumConfig {
     if (Test-Path -LiteralPath $script:Yum.ConfigFile) {
         try {
             $current = ConvertTo-YumHashtable ((Get-Content -LiteralPath $script:Yum.ConfigFile -Raw) | ConvertFrom-Json)
+            if ($null -eq $current -or -not ($current -is [System.Collections.IDictionary])) { throw 'config.json does not hold settings' }
+            # 5.28.5: a value that should be a number but is not (a hand edit) used to stop YUMRAM starting at all,
+            # silently. That one setting goes back to its default instead.
+            foreach ($nk in @($current.Keys)) {
+                if (-not $defaults.Contains($nk)) { continue }
+                $dv = $defaults[$nk]
+                if (-not ($dv -is [int] -or $dv -is [long] -or $dv -is [double] -or $dv -is [decimal])) { continue }
+                $cv = $current[$nk]
+                if ($cv -is [int] -or $cv -is [long] -or $cv -is [double] -or $cv -is [decimal]) { continue }
+                $num = 0.0
+                if (-not [double]::TryParse([string]$current[$nk], [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$num)) {
+                    Write-YumLog ('Config: {0}="{1}" is not a number; its default {2} is used.' -f $nk, [string]$current[$nk], $dv)
+                    $current.Remove($nk)
+                }
+            }
             Merge-YumHashtable -Base $defaults -Override $current
             $loaded = $true
         } catch {
             Write-YumLogException 'Config load failed; defaults used' $_.Exception
+            # 5.28.5: the damaged file used to be overwritten with defaults below, losing every setting with no trace.
+            # Keep it next to config.json and tell the user once the window is up.
+            $kept = ''
+            try {
+                $kept = Join-Path $script:Yum.ConfigDirectory ('config.damaged-{0}.json' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+                Copy-Item -LiteralPath $script:Yum.ConfigFile -Destination $kept -Force -ErrorAction Stop
+            } catch { $kept = '' }
+            $script:Yum['ConfigResetNotice'] = if ($kept) { 'Your settings file was damaged, so YUMRAM started with its normal settings. The old file was kept as {0}.' -f [IO.Path]::GetFileName($kept) } else { 'Your settings file was damaged, so YUMRAM started with its normal settings.' }
         }
     }
     $script:Yum.Config = $defaults

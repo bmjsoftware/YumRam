@@ -22,6 +22,11 @@ Committed locally, waiting for the weekly push:
 - [x] Health check Simple view: cards with their own button
 - [x] Settings: nothing saved when a box is wrong, plain-word errors, asks before throwing away changes, Reset defaults fixed
 - [x] Empty lists show a short note instead of a blank box
+- [x] Bug sweep fixes (2026-12-10): shredder never follows a picked folder link; crafted .tar no longer hangs the
+      scanner; Leftovers/Startup/Health "Junk files" no longer crash on an empty list; a damaged config.json is kept
+      aside with a notice and a non-number setting falls back to its default; the update work folder has a random name;
+      game CPU profiles restore every process after a crash and the game history reads (and repairs) correctly;
+      "Research this item again" comes back after research
 
 ## To do
 
@@ -31,6 +36,108 @@ Committed locally, waiting for the weekly push:
 - [x] **Page audit leftovers (2026-12-06)**: Settings keeps the expert-only numbers in its own Advanced section (redesign); per-page empty-list wording done in 5.28.4 (13 lists, UI\Shell.ps1).
 - [ ] **Other pages that still lag**: measure the window's own timer work during long jobs (the job timers redraw
       every 250-400 ms).
+
+### Bug and ease-of-use sweep (2026-12-10, whole program, 5.28.4)
+
+Code review of every page (nothing was run). (V) = checked by hand, with a PowerShell 5.1 repro where it says so.
+
+**Fix first: can destroy data, hang, or break security**
+
+- [x] (V, fixed for 5.28.5) **Shredder follows a linked folder**: picking a junction (e.g. a game moved to another drive) shreds the real
+      folder behind it. Get-YumShredRefusal/Get-YumShredFiles never check the picked folder itself for ReparsePoint
+      (Core\Shredder.ps1:34-37, 102-105). Fix: a link is only unlinked, never walked.
+- [x] (V, fixed for 5.28.5) **Scanner hangs forever on a crafted .tar**: entry size 37777777000 (octal) casts to -512, pos never moves
+      (Core\ScanEngine.cs:2002). The guard core stays stuck and later files go unscanned. Fix: long math, stop when pos does not move forward.
+- [x] (V, fixed for 5.28.5) **Leftovers window crashes when a group is empty**: `@(empty | Measure-Object -Property SizeMB -Sum).Sum`
+      throws under strict mode (repro in PS 5.1). UI\DiskCleanupPage.ps1:392, 420, 444; UI\UninstallerPage.ps1:399-400;
+      UI\StartupPage.ps1:44. Fix: sum with a plain loop; add an empty-group test to LeftoverCleanupTest.
+- [ ] **Leftovers "Safe to remove" uses Ticked instead of Auto**: registry settings keys and ProgramData folders land
+      in the Safe group and skip the "may hold your files" question (UI\UninstallerPage.ps1:380, UI\DiskCleanupPage.ps1:403).
+- [x] (V, fixed for 5.28.5) **Damaged config.json is overwritten with defaults**: load failure only logs, then Save-YumConfig writes
+      defaults over it (Core\Config.ps1:338-342, 397); a non-number in MinimumAvailableGB throws uncaught at :393 and
+      YUMRAM silently does not start. Fix: keep config.corrupt-<date>.json, toast "Settings were reset", validate numbers.
+- [x] (V, fixed for 5.28.5) **Update work folder in Temp has a guessable name** and is cleared with Remove-Item -Recurse -Force while
+      elevated: a junction planted there gets its target emptied (Core\Updates.ps1:333-335). Fix: random name under
+      Runtime\Temp, refuse links, delete with [IO.Directory]::Delete.
+- [ ] **VPN says "You're protected" when the tunnel is dead** (after sleep or a WARP outage, kill switch blocks the
+      internet): hero and Simple view never look at Get-YumTunnelLiveness (UI\SecurityPage.ps1:78-82, 152-156).
+      Fix: "VPN not working - Reconnect / Turn off".
+- [ ] **Opening YUMRAM while it's in the tray**: elevation runs before the single-instance check, so the window never
+      comes back (no-prompt mode) or the UAC prompt appears every click (UI\MainWindow.ps1:937-945). Saying No to UAC
+      shows "Startup Error" with raw .NET text and quits (:53-67). Fix: signal the running copy first; on No, run without admin.
+- [ ] **Updater loops forever from a OneDrive folder**: the launcher refuses reparse-point paths, the failure count
+      is in memory only, so it re-downloads and restarts every ~15 min (Launcher\YumramLauncher.cs:48-55, 185).
+- [ ] **Rollback/apply/uninstall from the repo**: `--rollback`, `--apply-update` and Setup /D= have no .git check,
+      Uninstall misses a worktree's .git file (Launcher\YumramLauncher.cs:155-165, 244-260, 362; YumramSetup.cs:96-121).
+
+**Bugs**
+
+- [x] (V, fixed for 5.28.5) **Game CPU profiles not restored after a crash** with 2+ game processes: `@(... | ConvertFrom-Json)` wraps
+      the array as one item in PS 5.1 (repro: count=1) (Core\GameCpuProfiles.ps1:497). Same bug garbles the
+      last-game history (Core\Games.ps1:255-265). Fix: assign first, as CpuBalance.ps1:337 does.
+- [x] (V, fixed for 5.28.5) **"Research this item again" greys out for good** after one use; only RunResearch is re-enabled
+      (UI\Dialogs.ps1:1849 vs 2661).
+- [ ] **"Recycle Bin" can be a silent permanent delete** for items bigger than the bin (OnlyErrorDialogs)
+      (Core\Uninstaller.ps1:1111-1113, Core\DiskCleanup.ps1:458).
+- [ ] **Free-space wipe allowed on unknown drive types and USB sticks**: only Kind 'SSD' is refused
+      (Core\Shredder.ps1:173-175). Allow HDD only.
+- [ ] **DNS undo record deleted** when a later DNS change fails or is cancelled (UI\SecurityPage.ps1:611, Core\Dns.ps1:82-88).
+- [ ] **Ransom guard resumes a paused suspect after 120 s** even when nobody answered (Core\RansomGuard.cs:55, 398-435).
+- [ ] **Window freezes**: VPN connect/disconnect (15-30 s, SecurityPage.ps1:543-569), "Install and restart"
+      (MainWindow.ps1:574-583), every Settings Apply re-registers the elevation task and saves config ~40 times
+      (Dialogs.ps1:1011-1032), Restart Explorer (ContextMenu.ps1:196-201).
+- [ ] **winget update can hang forever** (Start-Process -Wait waits for the app the installer relaunches; no timeout,
+      no Stop) (Core\DeviceUpdates.ps1:234).
+- [ ] **Store app removal failure never explained** - 10 min of "waiting..." then "cancelled" (UI\UninstallerPage.ps1:262-285).
+- [ ] **Programs on an unplugged drive flagged as broken entries** and Health suggests removing them
+      (Core\Uninstaller.ps1:236). Use Test-YumLocalFileMissing.
+- [ ] **Read failures shown as "nothing found"**: right-click menu (ContextMenuDialog.ps1:54-58) and Leftovers (DiskCleanupPage.ps1:442-446).
+- [ ] **Footer messages vanish in 0.25 s** - the monitor tick overwrites them ("Free RAM failed", "Update not installed") (MainWindow.ps1:440).
+- [ ] **Memory goal breaks on comma-decimal Windows** ("4,5") (MainWindow.ps1:740). Settings already handles it (Dialogs.ps1:1007).
+- [ ] **"Always share my results" saved even on Not now** (UI\CommunityDialog.ps1:66-67).
+- [ ] **Setup's privacy choices lost** if the first run is a CLI call (Cli.ps1 stubs Save-YumConfig, install-choices.json is still deleted) (Core\Config.ps1:312-324).
+- [ ] **Game Launch window drops unsaved changes** on close when the entry has a problem; Remove has no confirm (GameLaunchDialog.ps1:34-39, 61-62).
+- [ ] **Security leftovers from the old engines**: Defender rows/boost/PUA/exclusions still shown and Defender.ps1 +
+      ClamAv.ps1 still loaded by every security job (SecurityPage.ps1:14, 407, 427-454, 996-1022; Security.ps1:89-109).
+- [ ] **Smaller**: CPU card reads Restrained.Values without a lock (MainWindow.ps1:698); Guard watchdog Ps.Stop() can
+      block (Guard.ps1:386); one access-denied folder skips the whole subtree in ScanEngine.cs:2133; kill switch only
+      for /0 routes (VpnTunnel.cs:468-470); unsigned threat-db accepted until a signed one was seen, CI signer
+      publishes unsigned if the key is missing (ClamAv.ps1:116-118, Sign-ThreatDb.ps1:16); Sign-UpdateManifest signs
+      whatever GitHub serves without comparing to a local build; old-repo update fallback on any error and file: URLs
+      accepted (Updates.ps1:53-61, 170-191); GamePower drops the record if restoring the plan fails (GamePower.ps1:153-162);
+      four dialogs in Dialogs.ps1:135-416, 1185-1426 are never opened (delete or wire up).
+
+**Ease of use (owner rule: every warning has an obvious fix button, plain words)**
+
+- [ ] **Warnings with no fix button**: Antivirus "Bad" only links to other products and doesn't count YUMRAM Guard
+      (Security.ps1:31-42, 79-80); ransomware guard off, bad browser extension, open Wi-Fi (Security.ps1:111, 373,
+      Vpn.ps1:218); restart pending, drive failing (HealthCheck.ps1:127-135); "Not administrator: steps skipped" and
+      Deep without admin (Dialogs.ps1:2757, MemoryReclaim.ps1:637); "Start without asking" not elevated (Dialogs.ps1:1017-1021).
+- [ ] **Raw errors and jargon shown to users**: VPN error codes (WireGuard.ps1:157, 230, VpnTunnel.cs:459-471),
+      update failures with hashes (Updates.ps1:202, 342-343), NTSTATUS/SetProcessWorkingSetSizeEx in reclaim rows
+      (MemoryReclaim.ps1:324, 525), research stack traces and "Complete: True" (Dialogs.ps1:1787, 2216, 2235), "PID",
+      "WS reduced | Shortfall", "candidates/passes", "check YUMRAM.log" with no button (9 places in Dialogs.ps1).
+- [ ] **Main actions styled as faint ghost buttons**: power plan restore, graphics-chip fix, Play a game, Run a
+      health check (MainWindow.xaml:209, 472-476), Check my connection, Update threat database (Vpn.xaml:42,
+      Security.xaml:82), Add a game / New profile / Save (GameLaunches.xaml:23, 70, GameCpuProfiles.xaml:25).
+- [ ] **Disk cleanup promises are wrong for some categories**: "Nothing to undo / your files are never here" also on
+      Windows.old, FOUND.000, C:\AMD, C:\NVIDIA (DiskCleanupPage.ps1:182, 219).
+- [ ] **Restart File Explorer without asking** (closes all folder windows, aborts copies) (ContextMenuDialog.ps1:93-94).
+- [ ] **Intelligence uses two names for the same thing** (cards "Not checked yet" vs list "Review Queue") (Intelligence.xaml:81, 196).
+- [ ] **Warnings lost when the tray icon is off** (Tray.ps1:216); "Share" needs a GitHub account (Community.ps1:87-94).
+
+**Accessibility**
+
+- [ ] **White on accent fails contrast** in every theme (Dark 4.23:1, Classic 3.96, hover 2.97, Bubblegum 3.39,
+      Midnight 3.68; need 4.5) (Theme.xaml:132-144). Add an on-accent text colour checked to 4.5:1.
+- [ ] **Window does not fit at 150% on 1080p or 125% on 768p**: MinWidth 1060 / MinHeight 720 and no Overview
+      scroll (MainWindow.xaml:12, Shell.ps1:405-406). Lower to ~900x560, add a ScrollViewer.
+- [ ] **Text under 12px** (ring captions 10px, graph axis 9.5px, badges 11px, mini bar 11.5px) (MainWindow.xaml:272-349, MiniBar.ps1:30-42).
+- [ ] **Keyboard/screen reader**: Intelligence summary cards and the sidebar "still working" panel are mouse-only;
+      VPN power button and mini bar "-" have no AutomationProperties.Name; list-row checkboxes unnamed
+      (DiskCleanup.xaml:79, Leftovers.xaml:41-43, Updates.xaml:62); Security cards and CheckBox template have no
+      focus ring (Security.xaml:22, Theme.xaml:243-264); organize menu right-click only; Escape doesn't close
+      InfoDialog/Community; footer status lines cut off (NoWrap).
 
 ## To do
 

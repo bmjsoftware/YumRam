@@ -164,6 +164,11 @@ try{
     function Test-HashFound([string]$File,[string]$Like){ return (@($t.ScanFile($File) | Where-Object { $_.Threat -eq 'YUMRAM.Test.Hash' -and $_.Path -like $Like }).Count -eq 1) }
     $tar=ConvertTo-TestTar 'docs/inner.txt' $a.GetBytes('YUMRAM hash-layer test file'); $tf=Join-Path $box 'bundle.tar'; [IO.File]::WriteAllBytes($tf,$tar)
     Assert-That (Test-HashFound $tf '*bundle.tar>docs/inner.txt') 'A file inside a .tar is found.'
+    # 5.28.5: a crafted size (octal 37777777000 -> -512 as int) made the tar loop spin forever. It must end at once.
+    $evil=ConvertTo-TestTar 'docs/inner.txt' $a.GetBytes('x'); $a.GetBytes('37777777000').CopyTo($evil,124)
+    $ef=Join-Path $box 'evil.tar'; [IO.File]::WriteAllBytes($ef,$evil)
+    $sw=[Diagnostics.Stopwatch]::StartNew(); [void]@($t.ScanFile($ef)); $sw.Stop()
+    Assert-That ($sw.ElapsedMilliseconds -lt 10000) ('A tar with a crafted size ends (took {0} ms).' -f $sw.ElapsedMilliseconds)
     $tgz=Join-Path $box 'bundle.tgz'; [IO.File]::WriteAllBytes($tgz,(ConvertTo-TestGzip $tar))
     Assert-That (Test-HashFound $tgz '*bundle.tgz>bundle>docs/inner.txt') 'A file inside a .tgz is found.'
     $iso=Join-Path $box 'image.iso'; [IO.File]::WriteAllBytes($iso,(ConvertTo-TestIso $a.GetBytes('YUMRAM hash-layer test file')))

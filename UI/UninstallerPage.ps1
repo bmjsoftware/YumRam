@@ -35,7 +35,7 @@ function Update-YumUninstallList {
     $ui.Items.ItemsSource=$rows
     $all=@($State.All)
     $ui.SumCount.Text=('{0}' -f $all.Count)
-    $mb=[double](@($all | Where-Object { $null -ne $_.SizeMB } | Measure-Object -Property SizeMB -Sum).Sum)
+    $mb=Get-YumSum -Items $all -Property SizeMB
     $ui.SumSize.Text=if($mb -ge 1024){'{0:N1} GB' -f ($mb/1024)}else{'{0:N0} MB' -f $mb}
     # Desktop programs only: for Store apps Windows reports the date of their last automatic update.
     $ui.SumRecent.Text=('{0}' -f @($all | Where-Object { $_.Kind -ne 'Store' -and $null -ne $_.InstallDate -and ((Get-Date)-[datetime]$_.InstallDate).TotalDays -le 30 }).Count)
@@ -392,7 +392,7 @@ function Show-YumLeftovers {
         $ui.ExplainAdvice.Text=$(if($AutoRan){ $auto+' Nothing else is left.' }else{ 'Nothing left behind - it removed itself completely.' })
         $ui.Details.Text=$(if($AutoRan -and @($AutoDone | Where-Object Removed).Count){ '{0} was uninstalled and its leftovers removed. The list is in uninstall-last.txt in the YUMRAM folder.' -f $name }else{ '{0} was uninstalled; nothing was left behind.' -f $name })
     } else {
-        $mb=[double](@($review | Measure-Object -Property SizeMB -Sum).Sum)
+        $mb=Get-YumSum -Items $review -Property SizeMB
         $rest=('{0} {1} left for you to decide{2}. Ticked ones are safe to remove. The ones under Check first may hold your settings, saves or files - tick them only if you are sure.' -f @($review).Count,$(if(@($review).Count -eq 1){'thing is'}else{'things are'}),$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''}))
         $ui.ExplainAdvice.Text=('{0} is uninstalled. What it left behind is open in its own window.' -f $name)
         $res=$null

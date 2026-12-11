@@ -101,6 +101,10 @@ function Get-YumShredFiles {
         if($why){ $refused.Add([pscustomobject]@{Path=$p;Reason=$why}); continue }
         $full=[IO.Path]::GetFullPath($p.Trim().Trim('"'))
         if([IO.File]::Exists($full)){ $files.Add($full); continue }
+        # The picked folder itself may be a link (a junction to a game moved to another drive): only the link is
+        # removed. Walking it would shred the real folder behind it.
+        $top=New-Object IO.DirectoryInfo($full)
+        if($top.Exists -and ($top.Attributes -band [IO.FileAttributes]::ReparsePoint)){ $files.Add('link:'+$full); continue }
         $dirs.Add($full)
         $stack=New-Object Collections.Generic.Stack[string]; $stack.Push($full)
         while($stack.Count){

@@ -41,7 +41,7 @@ function Update-YumStartupList {
     $on=@($apps|Where-Object{$_.Enabled})
     $ui.SumOn.Text=[string]$on.Count
     $ui.SumOff.Text=[string]@($apps|Where-Object{-not $_.Enabled}).Count
-    $ramMB=[double](@($on|Measure-Object -Property MemoryMB -Sum).Sum)
+    $ramMB=Get-YumSum -Items $on -Property MemoryMB
     $ui.SumRam.Text=if($ramMB -ge 1024){'{0:N1} GB' -f ($ramMB/1024)}else{'{0:N0} MB' -f $ramMB}
     $ui.SumSuggest.Text=[string]@($on|Where-Object{$_.Suggestion -eq 'Turn off'}).Count
     $ready=$null; try{ $ready=Get-YumReadySummary }catch{}

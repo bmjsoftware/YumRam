@@ -1999,7 +1999,11 @@ namespace YumScan
                     var inner = new byte[size]; Buffer.BlockCopy(buf, data, inner, 0, (int)size);
                     ScanInner(path + ">" + nm, inner, hits, depth, bud);
                 }
-                pos = data + (int)((size + 511) / 512 * 512);
+                // In long: a crafted size (e.g. octal 37777777000) cast to int was -512, so pos never moved and the scan
+                // spun forever. A size past the end of the buffer ends the archive.
+                long next = (long)data + (size + 511) / 512 * 512;
+                if (next <= pos || next > len) break;
+                pos = (int)next;
             }
         }
 

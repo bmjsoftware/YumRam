@@ -221,6 +221,15 @@ try{
             }
         }finally{ try{ Stop-Process -Id $p.Id -ErrorAction SilentlyContinue }catch{} }
     }
+    # 5.28.5: @(Get-Content | ConvertFrom-Json) wrapped a JSON array as ONE item in PS 5.1, so a crash with 2+ game
+    # processes restored nothing and the game history got garbled. Read-YumJsonList reads every item and unwraps old files.
+    $jl=Join-Path $tmp 'list.json'
+    '[{"Pid":1},{"Pid":2}]' | Set-Content $jl
+    if(@(Read-YumJsonList -Path $jl).Count -ne 2){ throw 'A JSON list with two records must read as two.' }
+    '{"value":[{"value":[{"Pid":1},{"Pid":2}],"Count":2},{"Pid":3}],"Count":2}' | Set-Content $jl
+    if((@(Read-YumJsonList -Path $jl) | ForEach-Object { $_.Pid }) -join ',' -ne '1,2,3'){ throw 'A history garbled by the old bug must be unwrapped in order.' }
+    '[]' | Set-Content $jl
+    if(@(Read-YumJsonList -Path $jl).Count -ne 0){ throw 'An empty list reads as empty.' }
     'GameCpuProfilesTest passed'
 }finally{
     $script:YumCpuApi=$realApi; $script:Yum.ConfigDirectory=$oldDir; Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

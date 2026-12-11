@@ -389,7 +389,7 @@ function Set-YumOrphanBusy {
 function Update-YumOrphanSummary {
     param([hashtable]$State)
     $rows=@($State.Rows); $tick=@($rows | Where-Object { [bool]$_.Ticked })
-    $mb=[double](@($tick | Measure-Object -Property SizeMB -Sum).Sum)
+    $mb=Get-YumSum -Items $tick -Property SizeMB
     $State.Ui.Remove.IsEnabled=(-not $State.Busy -and $tick.Count -gt 0)
     $State.Ui.Remove.Content=$(if($tick.Count){ 'Remove {0} ticked{1}' -f $tick.Count,$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''}) }else{ 'Remove ticked' })
 }
@@ -417,7 +417,7 @@ function Set-YumOrphanRows {
 
 function Get-YumLeftoverGroupName {
     param([string]$Title,$Rows)
-    $n=@($Rows).Count; $mb=[double](@($Rows | Measure-Object -Property SizeMB -Sum).Sum)
+    $n=@($Rows).Count; $mb=Get-YumSum -Items $Rows -Property SizeMB
     return ('{0}   ({1} {2}{3})' -f $Title,$n,$(if($n -eq 1){'item'}else{'items'}),$(if($mb -ge 0.1){', {0:N1} MB' -f $mb}else{''}))
 }
 
@@ -445,7 +445,7 @@ function Start-YumOrphanScan {
         if($rows.Count -eq 0){
             $st.Ui.Summary.Text='Nothing found - programs removed earlier cleaned up after themselves.'
         } else {
-            $mb=[double](@($rows | Measure-Object -Property SizeMB -Sum).Sum)
+            $mb=Get-YumSum -Items $rows -Property SizeMB
             $st.Ui.Summary.Text=('{0} things left by removed programs{1}. Ticked: safe - empty program folders, and shortcuts, tasks and start-with-Windows entries whose program is gone. Unticked: settings folders (they can hold game saves or your own files) and folders with programs in them - tick only what you recognise. Click a column title to sort.' -f $rows.Count,$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''}))
         }
         $st.Ui.Details.Text=('Leftover scan: {0} found.' -f $rows.Count)

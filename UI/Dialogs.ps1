@@ -2268,6 +2268,7 @@ function Start-YumIntelligenceResearchAsync {
                     $ctx.State.Summary.Text=if($pending){'Research timed out. Starting the queued manual retry.'}else{'Scan complete; automatic research timed out. Current scan results remain usable; automatic research can retry on the next scan.'}
                     $timeoutFooter = if($pending){' Research timed out • starting queued manual retry.'}else{' Research timed out; automatic research can retry on the next scan.'}
                     Set-YumFooter $timeoutFooter
+try{$ctx.State.RunResearch.IsEnabled=$true;$ctx.State.ResearchSelected.IsEnabled=$true;$ctx.State.Refresh.IsEnabled=$true}catch{}
                     if($pending){
                         try{
                             $retry=@($ctx.State.Data.Records|Where-Object{Test-YumResearchUnresolved -Record $_})
@@ -2351,7 +2352,7 @@ function Start-YumIntelligenceResearchAsync {
             } finally {
                 $pendingManual=$false
                 try{$pendingManual=[bool]$ctx.State.ResearchPendingManual}catch{}
-                $ctx.State.ResearchBusy=$false;$ctx.State.ResearchRunId='';$ctx.State.ResearchProgressCount=0;$ctx.State.ResearchProgressText='Ready';$ctx.State.ResearchPendingManual=$false;try{$ctx.State.RunResearch.Content='  RUN RESEARCH';$ctx.State.Refresh.IsEnabled=$true;$ctx.State.ActivityStatus.Text='Ready';$ctx.State.ActivityDetail.Text=('Saved knowledge • unresolved items are researched automatically during Run Scan.' );$ctx.State.ActivityProgress.IsIndeterminate=$false;$ctx.State.ActivityProgress.Value=0}catch{}
+                $ctx.State.ResearchBusy=$false;$ctx.State.ResearchRunId='';$ctx.State.ResearchProgressCount=0;$ctx.State.ResearchProgressText='Ready';$ctx.State.ResearchPendingManual=$false;try{$ctx.State.RunResearch.Content='  RUN RESEARCH';$ctx.State.Refresh.IsEnabled=$true;$ctx.State.ResearchSelected.IsEnabled=$true;$ctx.State.ActivityStatus.Text='Ready';$ctx.State.ActivityDetail.Text=('Saved knowledge • unresolved items are researched automatically during Run Scan.' );$ctx.State.ActivityProgress.IsIndeterminate=$false;$ctx.State.ActivityProgress.Value=0}catch{}
                 try{if(Test-Path -LiteralPath $ctx.QueuePath){Remove-Item -LiteralPath $ctx.QueuePath -Force -ErrorAction SilentlyContinue}}catch{}
                 try{if(Test-Path -LiteralPath $ctx.ConfigPath){Remove-Item -LiteralPath $ctx.ConfigPath -Force -ErrorAction SilentlyContinue}}catch{}
                 try{$ctx.Worker.Dispose()}catch{}
@@ -2372,6 +2373,7 @@ function Start-YumIntelligenceResearchAsync {
     } catch {
         try{$worker.Dispose()}catch{}
         $State.ResearchBusy=$false
+        try{$State.RunResearch.IsEnabled=$true;$State.ResearchSelected.IsEnabled=$true;$State.Refresh.IsEnabled=$true}catch{}
         Write-YumLogException -Context 'Intelligence research worker could not start' -Exception $_.Exception
     }
 }
@@ -2659,6 +2661,8 @@ function Update-YumIntelligenceList {
     # Keep the manual research control clickable whenever Intelligence has records loaded.
     # The click handler performs the final queue calculation and reports a clear no-op when appropriate.
     try{$State.RunResearch.IsEnabled=(-not $State.Busy -and -not $State.ResearchBusy -and $all.Count -gt 0)}catch{}
+    # 5.28.5: "Research this item again" turned itself off on click and nothing turned it back on.
+    try{$State.ResearchSelected.IsEnabled=(-not $State.Busy -and -not $State.ResearchBusy -and $all.Count -gt 0)}catch{}
     $query=''; try{$query=$State.Search.Text.Trim().ToLowerInvariant()}catch{}
     $filter='All Items'; try{$filter=[string]$State.Filter.SelectedItem.Content}catch{}
     $rows=$all

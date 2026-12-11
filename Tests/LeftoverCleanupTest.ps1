@@ -119,6 +119,11 @@ $gv=[System.Windows.Data.CollectionViewSource]::GetDefaultView($ws.Ui.Items.Item
 Assert-That ($gv.Groups.Count -eq 2 -and [string]$gv.Groups[0].Name -like 'SAFE TO REMOVE*(2 items, 41.0 MB)' -and [string]$gv.Groups[1].Name -like 'CHECK FIRST*(1 item, 2.0 MB)') 'Two labelled groups with counts and sizes, safe first.'
 $wr[0].Ticked=$false; Set-YumOrphanRows -State $ws -Rows @($ws.Rows)
 Assert-That (@($ws.Rows | Where-Object { [bool]$_.Safe }).Count -eq 2) 'Unticking does not move a row to the other group.'
+# 5.28.5: one empty group (only an AppData folder left) or nothing ticked threw under strict mode (Measure-Object .Sum).
+$one=Show-YumLeftoverWindow -Program ([pscustomobject]@{Name='Gone App';Version='';Publisher=''}) -Rows @((& $mkRow 'C:\Users\x\AppData\Roaming\Gone App' $false 2)) -Summary 'Only one.' -NoShow
+Assert-That (@($one.Rows).Count -eq 1) 'A window with one empty group opens.'
+foreach($r in $one.Rows){ $r.Ticked=$false }; Set-YumOrphanRows -State $one -Rows @($one.Rows)
+Assert-That ((Get-YumLeftoverGroupName -Title 'SAFE TO REMOVE' -Rows @()) -like 'SAFE TO REMOVE*(0 items)') 'An empty group is named without a crash.'
 Assert-That ($dp -match '\$risky=@\(\$items \| Where-Object \{ -not \[bool\]\$_\.Safe \}\)' -and $dp -notmatch 'Remove \{0\} leftovers of removed programs\{1\}\?') 'No extra question for safe leftovers; only ticked Check first items are asked about.'
 Assert-That ($pg -match 'if\(@\(\$review\)\.Count -eq 0\)' -and $pg -match 'Show-YumLeftoverWindow -Program \$Program' -and $ux -notmatch 'x:Name="LeftPanel"' -and $pg -match 'AllLeftovers\.Add_Click\(\{param\(\$s,\$e\) try\{ Show-YumOrphanLeftovers') 'The Uninstaller opens the window only when something is left, and links to all leftovers.'
 

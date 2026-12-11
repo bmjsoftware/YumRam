@@ -127,7 +127,9 @@ $r=Install-YumUpdate -Info $i -NoRestart
     Assert-That ([IO.File]::ReadAllText((Join-Path $installed 'config.json')) -eq $userConfig) 'Rollback must not touch config.json.'
     # 5. 5.15.7 real-PC failure: the old YUMRAM's process stayed alive after its window closed; the updater gave up
     #    after 60 s and the user was left with no YUMRAM. Now it ends the lingering process and installs anyway.
-    $stagedExe=Get-ChildItem -LiteralPath (Join-Path $env:TEMP 'YUMRAM-update-9.9.9') -Recurse -Filter 'YUMRAM.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+    # 5.28.5: the work folder has a random name (YUMRAM-update-<version>-<random>); take the newest.
+    $stagedDir=Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'YUMRAM-update-9.9.9-*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $stagedExe=if($stagedDir){ Get-ChildItem -LiteralPath $stagedDir.FullName -Recurse -Filter 'YUMRAM.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 }else{ $null }
     Assert-That ($null -ne $stagedExe) 'The automatic path should have left a staged 9.9.9 update.'
     $staging=$stagedExe.DirectoryName
     $linger=Start-Process powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 120' -WindowStyle Hidden -PassThru
