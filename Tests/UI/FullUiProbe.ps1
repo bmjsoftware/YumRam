@@ -232,7 +232,7 @@ $script:Steps=@(
    if($cnt -eq 0){ Note ("Intelligence list still empty after {0} ticks: items={1} result='{2}' data={3}" -f $script:WaitI5,$cnt,$st.ResultCount.Text,$hasData) } },
  { $st=$script:Yum.IntelligenceWindow.Tag; $res=$st.ListView; if(@($res.Items).Count -gt 0){$res.SelectedIndex=0} },
  { },   # QA 5.28.6: the details panel fills on the next tick
- { $st=$script:Yum.IntelligenceWindow.Tag; Check ($st.SelectedName.Text -ne 'Nothing selected') "Select item -> $($st.SelectedName.Text)"; Check ($st.DecisionCard.IsEnabled) 'Decision card enabled on selection'; Check ($st.SelectedAdvice.Text -in @('Keep','Your call','Turn off is fine','Careful')) "Our advice shown ($($st.SelectedAdvice.Text))"; Shot 'p-intel' },
+ { $st=$script:Yum.IntelligenceWindow.Tag; if(@($st.ListView.Items).Count -eq 0){ Note 'Intelligence has no records (clean checkout, no intelligence-db.json) - item selection checks skipped'; return }; Check ($st.SelectedName.Text -ne 'Nothing selected') "Select item -> $($st.SelectedName.Text)"; Check ($st.DecisionCard.IsEnabled) 'Decision card enabled on selection'; Check ($st.SelectedAdvice.Text -in @('Keep','Your call','Turn off is fine','Careful')) "Our advice shown ($($st.SelectedAdvice.Text))"; Shot 'p-intel' },
  # 5.15.2: a running scan is easy to see (simulated busy state - no real scan / online research in the probe).
  { $st=$script:Yum.IntelligenceWindow.Tag; if([bool]$st['ResearchBusy'] -and $script:WaitR2++ -lt 240){ $script:I--; return } },   # 5.24.0: saved items are researched too - let that real run finish first (and its last progress updates)
  { }, { }, { }, { },
