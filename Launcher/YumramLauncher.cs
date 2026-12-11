@@ -535,7 +535,7 @@ static class YumramLauncher
         "disk-cleanup-last.txt", "disk-usage-last.json", "health-known.json", "health-last.json", "last-yumram-scan.txt",
         "last-scan.txt", "last-update.txt", "scan-list.txt", "scan-request.txt", "shred-request.txt", "play-request.txt", "game-launches.json", "program-info-cache.json",
         "defender-boost-undo.json", "delayed-start.json", "dns-undo.json", "game-sessions.json", "game-power.json", "game-cpu-profiles.json", "game-cpu-state.json", "install-choices.json",
-        "ready-after-signin.json", "delayed-start.json.tmp", "delayed-start.json.bak", "delayed-start-session.txt", "scan-clean.bin", "scan-clean.bin.tmp", "ransom-paused.txt", "ransom-paused.txt.tmp",
+        "ready-after-signin.json", "startup-impact.json", "delayed-start.json.tmp", "delayed-start.json.bak", "delayed-start-session.txt", "scan-clean.bin", "scan-clean.bin.tmp", "ransom-paused.txt", "ransom-paused.txt.tmp",
         "config.json", "state.json", "stats.json", "history.json", "cpu-balance.json", "reclaim-learning.json", "intelligence-db.json",
         "manual-organizations.json", "research-cache.json", "research-history.json", "research-status.json",
         "research-live-results.json", "research-live-results.tmp", "YUMRAM.log", "YUMRAM.old.log", "Research-Diagnostics.log",

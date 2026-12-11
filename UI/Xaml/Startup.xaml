@@ -53,7 +53,7 @@
                 </DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
-            <GridViewColumn Header="Program" Width="270">
+            <GridViewColumn Header="Program" Width="240">
               <GridViewColumn.CellTemplate><DataTemplate>
                 <StackPanel Margin="0,2">
                   <TextBlock Text="{Binding Friendly}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -64,6 +64,15 @@
             <GridViewColumn Header="RAM now" Width="100">
               <GridViewColumn.CellTemplate><DataTemplate>
                 <TextBlock Text="{Binding MemoryText}" FontWeight="SemiBold" HorizontalAlignment="Right" MinWidth="80" TextAlignment="Right"/>
+              </DataTemplate></GridViewColumn.CellTemplate>
+            </GridViewColumn>
+            <GridViewColumn Header="Startup impact" Width="112">
+              <GridViewColumn.CellTemplate><DataTemplate>
+                <TextBlock x:Name="ImpactText" Text="{Binding ImpactText}" ToolTip="{Binding ImpactTip}" Foreground="{StaticResource TextMuted}" Margin="12,0,0,0"/>
+                <DataTemplate.Triggers>
+                  <DataTrigger Binding="{Binding ImpactLevel}" Value="High"><Setter TargetName="ImpactText" Property="Foreground" Value="{StaticResource Warning}"/><Setter TargetName="ImpactText" Property="FontWeight" Value="SemiBold"/></DataTrigger>
+                  <DataTrigger Binding="{Binding ImpactLevel}" Value="Medium"><Setter TargetName="ImpactText" Property="Foreground" Value="{StaticResource Text}"/></DataTrigger>
+                </DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
             <GridViewColumn Header="Our advice" Width="175">

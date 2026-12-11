@@ -2,6 +2,10 @@
 
 # YUMRAM 5.28.4 — Much faster virus scans
 
+- **Startup impact per program** (Startup page): a new column says how much each startup program costs when you sign
+  in - High, Medium or Low, from the processor time and data it used in the first 90 seconds (Task Manager's own
+  thresholds), averaged over your last 5 sign-ins. Hover it for the numbers. Measured only when YUMRAM starts with
+  Windows; nothing is sent anywhere.
 - **New files are checked the moment they arrive** (GitHub #11): programs, scripts, installers, disk images and
   archives that land in Downloads, on the desktop, in temporary folders, the Public folder or the Startup folders are
   scanned by YUMRAM's full scanner about 2 seconds after they finish writing - before you open them. Known malware goes

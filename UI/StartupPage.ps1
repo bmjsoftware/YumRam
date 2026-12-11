@@ -4,7 +4,7 @@
 # 5.7: Startup apps page (Core\Startup.ps1 does the work). Hosted in the main window like the other pages.
 
 function ConvertTo-YumStartupRow {
-    param($App)
+    param($App,$Impact=$null)
     $sub=@($App.Publisher)
     if($App.Scope -eq 'All users'){$sub+='all users'}
     if($App.ApprovedKey -eq 'StoreTask'){$sub+='Store app'}elseif($App.ApprovedKey -eq 'ScheduledTask'){$sub+='runs when you sign in (task)'}
@@ -17,6 +17,11 @@ function ConvertTo-YumStartupRow {
     $App | Add-Member -NotePropertyName StateText -NotePropertyValue $(if($late){'Later'}elseif($App.Enabled){'On'}else{'Off'}) -Force
     $App | Add-Member -NotePropertyName SubTitle -NotePropertyValue ($sub -join '  •  ') -Force
     $App | Add-Member -NotePropertyName MemoryText -NotePropertyValue $mem -Force
+    # 5.28.4: what it costs at sign-in (Core\StartupDelay.ps1, measured about 90 s after sign-in).
+    $im=$null; try{ $im=Get-YumStartupImpactFor -Map $Impact -ExePath ([string]$App.ExePath) }catch{}
+    $App | Add-Member -NotePropertyName ImpactLevel -NotePropertyValue $(if($im){[string]$im.Level}else{''}) -Force
+    $App | Add-Member -NotePropertyName ImpactText -NotePropertyValue $(if($im){[string]$im.Level}elseif($null -eq $Impact){'Not measured'}else{'—'}) -Force
+    $App | Add-Member -NotePropertyName ImpactTip -NotePropertyValue $(if($im){'{0:N1} s of processor time and {1:N1} MB read and written in the first 90 seconds after sign-in (average of {2} of the last {3} sign-ins).' -f ([double]$im.CpuMs/1000),[double]$im.IoMB,[int]$im.Seen,[int]$im.Of}elseif($null -eq $Impact){'Measured about 90 seconds after you sign in, when YUMRAM starts with Windows. Restart your PC to see it.'}else{'Did not run in the first 90 seconds of the last sign-ins.'}) -Force
     # 5.15.2: say plainly what to do (user report: hard to tell recommended / your call / keep).
     $label=switch([string]$App.Suggestion){'Turn off'{'Turn off (recommended)'};'Keep'{'Keep on (required)'};'Careful'{'Keep on (device)'};default{'Your call'}}
     $App | Add-Member -NotePropertyName AdviceLabel -NotePropertyValue $label -Force
@@ -28,7 +33,8 @@ function Update-YumStartupList {
     $ui=$State.Ui
     # 5.15: Run keys + Startup folders at once; Store apps and sign-in tasks come from a background read.
     $all=@(Get-YumStartupApps -SkipExtras)+@($State['Extras'] | Where-Object { $null -ne $_ })
-    $apps=@($all | Sort-Object @{Expression={[int](-not $_.Enabled)}},@{Expression={-[double]$_.MemoryMB}},Friendly | ForEach-Object { ConvertTo-YumStartupRow -App $_ })
+    $impactMap=$null; try{ $impactMap=Get-YumStartupImpactMap }catch{}
+    $apps=@($all | Sort-Object @{Expression={[int](-not $_.Enabled)}},@{Expression={-[double]$_.MemoryMB}},Friendly | ForEach-Object { ConvertTo-YumStartupRow -App $_ -Impact $impactMap })
     $State.Apps=$apps
     $ui.Items.ItemsSource=$null
     $ui.Items.ItemsSource=$apps
@@ -81,6 +87,7 @@ function Update-YumStartupExplanation {
     # 5.15.2: what it is for (which device / feature), so the advice makes sense.
     try{ $pp=Get-YumPurpose -Name ([string]$a.Name) -Path ([string]$a.ExePath) -Publisher ([string]$a.Publisher) -DisplayName ([string]$a.Friendly); if($pp.Text){ $ui.ExplainAdvice.Text=('{0}{1}{1}{2}' -f $pp.Text,[Environment]::NewLine,[string]$a.Advice) } }catch{}
     $ui.ExplainNow.Text=if($a.Running){('Running and using {0} of RAM ({1} process{2}).' -f $a.MemoryText,$a.ProcessCount,$(if([int]$a.ProcessCount -eq 1){''}else{'es'}))}else{'Not running right now, so it is not using any RAM.'}
+    if([string]$a.ImpactLevel){ $ui.ExplainNow.Text+=(' Startup impact: {0} - {1}' -f $a.ImpactLevel,[string]$a.ImpactTip) }
     $ui.ExplainEffect.Text=if($a.Enabled){'It will not open by itself next time you sign in, so it will not use RAM in the background. It stays installed - open it from the Start menu whenever you want. It keeps running until then if it is open now.'}else{'It is already off. Turning it back on makes it start by itself next time you sign in.'}
     $ui.ExplainPath.Text=if($a.ExePath){[string]$a.ExePath}else{[string]$a.Command}
     $ui.OpenLocation.IsEnabled=($a.FileExists -eq $true)

@@ -49,7 +49,7 @@ Committed locally, waiting for the weekly push:
 - [ ] **Hosts-file ad and tracker blocking** as a switch, with undo (AdGuard, Wise Care 365 privacy).
 - [ ] **Temperature and fan readings** where Windows exposes them (HWiNFO, Core Temp, Speccy).
 - [x] **Scheduled cleanup**: already on Disk cleanup (opt-in weekly automatic clean of the safest categories) since 5.15.2.
-- [ ] **Startup impact**: how much time each startup program adds to boot (Autoruns, Advanced SystemCare).
+- [x] **Startup impact** (5.28.4, Startup page column; Task Manager's thresholds, last 5 sign-ins averaged): how much each startup program costs at sign-in (Autoruns, Advanced SystemCare).
 - [ ] **Browser privacy cleanup**: cookies and history per browser, keep-list for sites you stay signed in to
       (CCleaner, BleachBit).
 - [x] **Ransomware folder guard** (5.27.9): decoy files + rename-burst check; the program is paused and you choose
@@ -65,7 +65,7 @@ Committed locally, waiting for the weekly push:
 
 ### Waiting on the owner or an outside party (GitHub #9, #11 - code side done 2026-12-10)
 
-- [ ] **Code signing** (#9): code side done (signing policy, gated SignPath steps in `release.yml`, `Tests/CodeSigningWorkflowTest.ps1`).
+- [ ] **Code signing** (#9): code side done (signing policy, gated SignPath steps in `release.yml`, `Tests/CodeSigningWorkflowTest.ps1`). Applied to SignPath Foundation 2026-12-10 - waiting for their answer.
       Owner: apply with the answers in `Docs/SIGNPATH-APPLICATION.md`, set up SignPath, add SIGNPATH_API_TOKEN and
       SIGNPATH_ORGANIZATION_ID, then clean-machine tests on Windows 10/11 (SmartScreen, install/upgrade/rollback).
 - [ ] **Sign the threat database** (#11): code done in 5.28.4 (build signs, YUMRAM checks, no rollback). Owner: paste

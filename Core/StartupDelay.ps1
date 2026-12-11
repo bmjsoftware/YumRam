@@ -189,7 +189,7 @@ function Invoke-YumStartupWatch {
         if($null -eq $w){
             $signIn=Get-YumSignInTime
             $fresh=($null -ne $signIn -and ((Get-Date)-$signIn).TotalMinutes -lt 8)
-            $w=@{Done=($null -eq $signIn);SignIn=$signIn;Calm=0;CalmSince=$null;Ready=$(if($fresh){$null}else{-1});Next=0;Queue=@();Started=@();LastSample=[datetime]::MinValue;Late=(-not $fresh);Apps=$null}
+            $w=@{Done=($null -eq $signIn);SignIn=$signIn;Calm=0;CalmSince=$null;Ready=$(if($fresh){$null}else{-1});Next=0;Queue=@();Started=@();LastSample=[datetime]::MinValue;Late=(-not $fresh);Apps=$null;ImpactDone=(-not $fresh);ImpactJob=$null}
             # 5.28.4 (#25): the delayed apps are opened once per sign-in - also when YUMRAM itself starts late (it used to
             # skip them after 8 minutes, so they did not start at all that day). A YUMRAM restart (an update) in the
             # same session does not open them a second time.
@@ -223,7 +223,9 @@ function Invoke-YumStartupWatch {
                 if($null -eq $w.Apps){ $w.Apps=@(); try{ $w.Apps=@(Get-YumStartupApps -SkipExtras) }catch{} }; Start-YumDelayedApp -Item $due -Apps $(if(@($w.Apps).Count){$w.Apps}else{$null})
             }
         }
-        if($null -ne $w.Ready -and -not @($w.Queue).Count){ $w.Done=$true }
+        # 3. 5.28.4: startup impact per program, read once about 90 s after sign-in.
+        $impactDone=$true; try{ $impactDone=Invoke-YumStartupImpactStep -Watch $w -Since $since }catch{ $w.ImpactDone=$true }
+        if($null -ne $w.Ready -and -not @($w.Queue).Count -and $impactDone){ $w.Done=$true }
     }catch{ try{ Write-YumLogException -Context 'Startup watch failed' -Exception $_.Exception }catch{} }
 }
 
@@ -314,4 +316,97 @@ public static class DesktopUser {
 '@
     }
     return [YumStart.DesktopUser]::Start($File,$Arguments,$WorkingDirectory)
+}
+
+# ------------------------------------------------------------------ 5.28.4: startup impact per program
+# What each startup program costs at sign-in, like Task Manager's "Startup impact" (Autoruns and Advanced SystemCare
+# show the same idea). About 90 seconds after you sign in (only when YUMRAM itself started with Windows), YUMRAM reads,
+# for every program started since sign-in, the processor time it used and the data it read and wrote. Task Manager's
+# own thresholds turn that into High / Medium / Low; the last 5 sign-ins are averaged, so one slow start does not
+# label a program for good. Read in a background thread (one Windows query), kept in startup-impact.json, nothing sent.
+$script:YumStartupImpactKeep=5
+function Get-YumStartupImpactPath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'startup-impact.json') }
+
+function Get-YumStartupImpactLevel {
+    # Task Manager: High = over 1 s of CPU or over 3 MB of disk I/O; Medium = 300 ms-1 s or 300 KB-3 MB; Low = less.
+    param([double]$CpuMs,[double]$IoMB)
+    if($CpuMs -gt 1000 -or $IoMB -gt 3){ return 'High' }
+    if($CpuMs -ge 300 -or $IoMB -ge 0.3){ return 'Medium' }
+    return 'Low'
+}
+
+function Get-YumStartupImpactHistory {
+    $p=Get-YumStartupImpactPath
+    try{ if([IO.File]::Exists($p)){ $o=[IO.File]::ReadAllText($p) | ConvertFrom-Json; return @(@($o) | ForEach-Object { $_ } | Where-Object { $null -ne $_ -and $_.PSObject.Properties['Programs'] }) } }catch{}
+    return @()
+}
+
+function Add-YumStartupImpactHistory {
+    param([string]$SignIn,[object[]]$Programs)
+    $h=@(Get-YumStartupImpactHistory | Where-Object { [string]$_.SignIn -ne $SignIn })+@([pscustomobject]@{SignIn=$SignIn;Programs=@($Programs)})
+    $h=@($h | Select-Object -Last $script:YumStartupImpactKeep)
+    try{ [IO.File]::WriteAllText((Get-YumStartupImpactPath),(ConvertTo-Json -InputObject @($h) -Depth 4 -Compress),(New-Object Text.UTF8Encoding $false)) }catch{}
+}
+
+$script:YumStartupCostScript={
+    # Runs in a background thread: @(@{Path;CpuMs;IoMB}) for the programs started since -Since (one row per program file).
+    param([datetime]$Since)
+    $by=@{}
+    foreach($p in @(Get-CimInstance -ClassName Win32_Process -Property ExecutablePath,CreationDate,KernelModeTime,UserModeTime,ReadTransferCount,WriteTransferCount -ErrorAction SilentlyContinue)){
+        try{
+            $path=[string]$p.ExecutablePath; if(-not $path -or $null -eq $p.CreationDate -or [datetime]$p.CreationDate -lt $Since){ continue }
+            $k=$path.ToLowerInvariant()
+            if(-not $by.ContainsKey($k)){ $by[$k]=@{Path=$path;Cpu=[double]0;Io=[double]0} }
+            $by[$k].Cpu+=([double]$p.KernelModeTime+[double]$p.UserModeTime)/10000   # 100-ns units -> ms
+            $by[$k].Io+=([double]$p.ReadTransferCount+[double]$p.WriteTransferCount)/1MB
+        }catch{}
+    }
+    foreach($v in $by.Values){ [pscustomobject]@{Path=$v.Path;CpuMs=[math]::Round($v.Cpu);IoMB=[math]::Round($v.Io,2)} }
+}
+
+function Get-YumStartupImpactMap {
+    # path (lower case) -> @{Level;CpuMs;IoMB;Seen;Of}; averages over the sign-ins where the program ran. $null = never measured.
+    $h=@(Get-YumStartupImpactHistory)
+    if(-not $h.Count){ return $null }
+    $sum=@{}
+    foreach($s in $h){ foreach($p in @($s.Programs)){ try{ $k=([string]$p.Path).ToLowerInvariant(); if(-not $sum.ContainsKey($k)){ $sum[$k]=@{Cpu=0.0;Io=0.0;Seen=0} }; $sum[$k].Cpu+=[double]$p.CpuMs; $sum[$k].Io+=[double]$p.IoMB; $sum[$k].Seen++ }catch{} } }
+    $map=@{}
+    foreach($k in $sum.Keys){ $v=$sum[$k]; $cpu=$v.Cpu/$v.Seen; $io=$v.Io/$v.Seen; $map[$k]=[pscustomobject]@{Level=(Get-YumStartupImpactLevel -CpuMs $cpu -IoMB $io);CpuMs=[math]::Round($cpu);IoMB=[math]::Round($io,1);Seen=$v.Seen;Of=$h.Count} }
+    $map['?signins']=$h.Count
+    return $map
+}
+
+function Get-YumStartupImpactFor {
+    # One startup entry: its measured impact, or $null. A folder (Store apps) counts every program inside it.
+    param($Map,[string]$ExePath)
+    if($null -eq $Map -or -not $ExePath){ return $null }
+    $k=$ExePath.ToLowerInvariant()
+    if($Map.ContainsKey($k)){ return $Map[$k] }
+    $pre=$k.TrimEnd('\')+'\'; $cpu=0.0; $io=0.0; $seen=0; $of=1
+    foreach($x in $Map.Keys){ if($x -ne '?signins' -and $x.StartsWith($pre)){ $v=$Map[$x]; $cpu+=[double]$v.CpuMs; $io+=[double]$v.IoMB; $seen=[math]::Max($seen,[int]$v.Seen); $of=[int]$v.Of } }
+    if($seen -eq 0){ return $null }
+    return [pscustomobject]@{Level=(Get-YumStartupImpactLevel -CpuMs $cpu -IoMB $io);CpuMs=[math]::Round($cpu);IoMB=[math]::Round($io,1);Seen=$seen;Of=$of}
+}
+
+function Invoke-YumStartupImpactStep {
+    # Part of the startup watch: starts the reading 90 s after sign-in and saves it when it is back. $true = finished.
+    param($Watch,[double]$Since)
+    if($Watch.ImpactDone){ return $true }
+    $j=$Watch['ImpactJob']
+    if($null -eq $j){
+        if($Since -lt 90){ return $false }
+        if($Since -gt 240){ $Watch.ImpactDone=$true; return $true }   # too late: the numbers would include normal use
+        $ps=[powershell]::Create(); [void]$ps.AddScript($script:YumStartupCostScript.ToString()).AddArgument(([datetime]$Watch.SignIn).AddSeconds(-30))
+        $Watch['ImpactJob']=@{Ps=$ps;Handle=$ps.BeginInvoke();Started=Get-Date}
+        return $false
+    }
+    if(-not $j.Handle.IsCompleted){ if(((Get-Date)-[datetime]$j.Started).TotalSeconds -gt 60){ try{ $j.Ps.Stop(); $j.Ps.Dispose() }catch{}; $Watch.ImpactDone=$true; return $true }; return $false }
+    $rows=@(); try{ $rows=@($j.Ps.EndInvoke($j.Handle) | Where-Object { $null -ne $_ }) }catch{}
+    try{ $j.Ps.Dispose() }catch{}
+    $Watch.ImpactDone=$true
+    if($rows.Count){
+        Add-YumStartupImpactHistory -SignIn (([datetime]$Watch.SignIn).ToString('o')) -Programs $rows
+        try{ Write-YumLog ('Startup impact measured for {0} program(s) started after sign-in.' -f $rows.Count) }catch{}
+    }
+    return $true
 }
