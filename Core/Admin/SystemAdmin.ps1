@@ -240,28 +240,32 @@ function Get-SysHostsDomains {
 }
 
 function Remove-SysHostsBlock {
-    # The hosts text without YUMRAM's block. A block whose end line is missing stops at the first line that is not
-    # one of its own (0.0.0.0 entries, comments, blank lines), so nothing of yours is ever removed.
+    # The hosts text without YUMRAM's block: exactly the block's own lines are cut and every other byte stays as it
+    # was (your blank lines, line endings and anything after the block too). A block whose end line is missing stops
+    # at the first line that is not one of its own (0.0.0.0 entries and comments), so nothing of yours is removed.
     param([string]$Text)
-    $out=New-Object System.Collections.Generic.List[string]; $skip=$false; $found=$false
-    foreach($l in ([string]$Text -split "`r?`n")){
-        if($l.StartsWith($script:SysHostsStart)){ $skip=$true; $found=$true; continue }
+    $t=[string]$Text; if(-not $t.Contains($script:SysHostsStart)){ return $t }
+    $sb=New-Object System.Text.StringBuilder; $pos=0; $skip=$false
+    while($pos -lt $t.Length){
+        $nl=$t.IndexOf([char]10,$pos); $end=$(if($nl -lt 0){$t.Length}else{$nl+1})
+        $raw=$t.Substring($pos,$end-$pos); $l=$raw.TrimEnd([char]13,[char]10); $pos=$end
+        if(-not $skip -and $l.StartsWith($script:SysHostsStart)){ $skip=$true; continue }
         if($skip){
             if($l.StartsWith($script:SysHostsEnd)){ $skip=$false; continue }
-            if($l -match '^(0\.0\.0\.0[ \t]+\S+|#.*|[ \t]*)$'){ continue }
+            if($l -match '^(0\.0\.0\.0[ \t]+\S+|#.*)$'){ continue }
             $skip=$false
         }
-        $out.Add($l)
+        [void]$sb.Append($raw)
     }
-    if(-not $found){ return [string]$Text }
-    return (($out -join "`r`n").TrimEnd()+"`r`n")
+    return $sb.ToString()
 }
-
 function Add-SysHostsBlock {
     param([string]$Text,[string[]]$Domains,[string[]]$Sources,[datetime]$When=(Get-Date))
     $sb=New-Object System.Text.StringBuilder
-    $base=(Remove-SysHostsBlock -Text $Text).TrimEnd()
-    if($base){ [void]$sb.Append($base).Append("`r`n`r`n") }
+    # Your text stays exactly as it is, so Turn off gives it back byte for byte; only a missing last line break is added.
+    $base=Remove-SysHostsBlock -Text $Text
+    if($base.Length -gt 0 -and -not $base.EndsWith("`n")){ $base+="`r`n" }
+    [void]$sb.Append($base)
     [void]$sb.Append($script:SysHostsStart).Append("`r`n")
     [void]$sb.Append(('# Added by YUMRAM on {0:yyyy-MM-dd} ({1} sites). Turn it off in YUMRAM (VPN page), or delete everything' -f $When,@($Domains).Count)).Append("`r`n")
     [void]$sb.Append('# from the "start" line to the "end" line.').Append("`r`n")

@@ -500,10 +500,9 @@ static class YumramLauncher
             "$h=Join-Path ([Environment]::SystemDirectory) 'drivers\\etc\\hosts'\n" +
             "if(([IO.File]::GetAttributes($h) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ exit 2 }\n" +
             "$e=[Text.Encoding]::GetEncoding(28591); $t=$e.GetString([IO.File]::ReadAllBytes($h))\n" +
-            "$o=New-Object System.Collections.Generic.List[string]; $s=$false\n" +
-            "foreach($l in ($t -split \"`r?`n\")){ if($l.StartsWith('# >>> YUMRAM ad and tracker blocking')){ $s=$true; continue }; if($s){ if($l.StartsWith('# <<< YUMRAM ad and tracker blocking')){ $s=$false; continue }; if($l -match '^(0\\.0\\.0\\.0[ \\t]+\\S+|#.*|[ \\t]*)$'){ continue }; $s=$false }; $o.Add($l) }\n" +
-            "[IO.File]::WriteAllBytes($h,$e.GetBytes((($o -join \"`r`n\").TrimEnd()+\"`r`n\")))\n" +
-            "try{ Clear-DnsClientCache }catch{}\n";
+            "$b=New-Object Text.StringBuilder; $i=0; $s=$false\n" +
+            "while($i -lt $t.Length){ $n=$t.IndexOf([char]10,$i); $j=$(if($n -lt 0){$t.Length}else{$n+1}); $r=$t.Substring($i,$j-$i); $l=$r.TrimEnd([char]13,[char]10); $i=$j; if(-not $s -and $l.StartsWith('# >>> YUMRAM ad and tracker blocking')){ $s=$true; continue }; if($s){ if($l.StartsWith('# <<< YUMRAM ad and tracker blocking')){ $s=$false; continue }; if($l -match '^(0\\.0\\.0\\.0[ \\t]+\\S+|#.*)$'){ continue }; $s=$false }; [void]$b.Append($r) }\n" +
+            "[IO.File]::WriteAllBytes($h,$e.GetBytes($b.ToString()))\n" +            "try{ Clear-DnsClientCache }catch{}\n";
         try
         {
             var p = Process.Start(new ProcessStartInfo(ps, "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script))) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
