@@ -19,15 +19,15 @@
     <!-- Header: title and one line, actions on the right -->
     <DockPanel Margin="0,0,0,12">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
-        <Button x:Name="Orphans" Content="&#xE74C;  Leftovers of removed programs…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Folders, shortcuts, tasks and start-with-Windows entries left by programs that are no longer installed (also ones removed without YUMRAM). You see the list and choose; never part of the automatic clean."/>
+        <Button x:Name="Orphans" VerticalAlignment="Top" Content="&#xE74C;  Leftovers of removed programs…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Folders, shortcuts, tasks and start-with-Windows entries left by programs that are no longer installed (also ones removed without YUMRAM). You see the list and choose; never part of the automatic clean."/>
         <!-- 5.28.6 (GitHub #40): the right-click switch sits under "Shred files…" (it was in the weekly clean card, cut off). -->
-        <StackPanel Margin="0,0,8,0">
+        <StackPanel Margin="0,0,8,0" VerticalAlignment="Top">
           <Button x:Name="Shred" Content="&#xE74D;  Shred files…" Style="{StaticResource GhostButton}" ToolTip="Delete files so they can never be recovered - not even with recovery tools. YUMRAM asks first."/>
           <CheckBox x:Name="ShredMenu" Margin="2,6,0,0" MaxWidth="150" HorizontalAlignment="Left" ToolTip="Right-click any file or folder (Windows 11: Show more options) to shred it. YUMRAM always asks first."><TextBlock Text="Also in the right-click menu" TextWrapping="Wrap" FontSize="12"/></CheckBox>
         </StackPanel>
-        <Button x:Name="Wipe" Content="&#xE75C;  Wipe free space…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Overwrite a hard drive's free space so files deleted earlier can't be recovered either. Your files are not touched. YUMRAM asks first."/>
-        <Button x:Name="UsageExplorer" Content="&#xE838;  Open in File Explorer" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Open This PC in File Explorer to see what is using each drive.&#10;Tip: in a folder, sort by Size, or use Windows Settings, System, Storage."/>
-        <Button x:Name="Reload" Content="  Check again" Style="{StaticResource ScanButton}" ToolTip="Measure every category again."/>
+        <Button x:Name="Wipe" VerticalAlignment="Top" Content="&#xE75C;  Wipe free space…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Overwrite a hard drive's free space so files deleted earlier can't be recovered either. Your files are not touched. YUMRAM asks first."/>
+        <Button x:Name="UsageExplorer" VerticalAlignment="Top" Content="&#xE838;  Open in File Explorer" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Open This PC in File Explorer to see what is using each drive.&#10;Tip: in a folder, sort by Size, or use Windows Settings, System, Storage."/>
+        <Button x:Name="Reload" VerticalAlignment="Top" Content="  Check again" Style="{StaticResource ScanButton}" ToolTip="Measure every category again."/>
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Disk cleanup" Style="{StaticResource AppTitle}"/>

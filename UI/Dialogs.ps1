@@ -956,10 +956,10 @@ function Show-YumSettings {
         }catch{ Write-YumLogException -Context 'Per-game CPU profile settings failed' -Exception $_.Exception }
         $state=@{Window=$window;Ui=$ui;TimingAtOpen=('{0}|{1}|{2}' -f $cfg.TelemetryIntervalSeconds,$cfg.GPUIntervalSeconds,$cfg.GameDetectionIntervalSeconds)};$ui.Apply.Tag=$state;$ui.Reset.Tag=$state;$ui.Close.Tag=$state
         # 5.27.8: leaving with changes that were not applied asks once (they used to be thrown away without a word).
-        $state.Snapshot=Get-YumSettingsSnapshot -Ui $ui; $window.Tag=$state
+        $state.Snapshot=Get-YumSettingsSnapshot -Ui $ui; $state.Asked=$false; $window.Tag=$state   # 5.28.6: Asked must exist (strict mode threw, so the question was never asked)
         try{ Initialize-YumSettingsShell -Window $window -State $state }catch{ Write-YumLogException -Context 'Settings categories and search failed' -Exception $_.Exception }
         $window.Add_Closing({param($s,$e) try{
-            $st=$s.Tag; if($null -eq $st -or [bool]$st.Asked){ return }
+            $st=$s.Tag; if(-not ($st -is [hashtable]) -or [bool]$st['Asked']){ return }
             if((Get-YumSettingsSnapshot -Ui $st.Ui) -eq [string]$st.Snapshot){ return }
             $st.Asked=$true
             $a=[System.Windows.MessageBox]::Show($script:Yum.Window,'You changed some settings but did not press Apply. Save them now?','YUMRAM - Settings','YesNo','Question')

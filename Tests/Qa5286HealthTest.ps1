@@ -178,4 +178,10 @@ try{
     Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue
     if(Test-Path -LiteralPath $box){ try{ [IO.Directory]::Delete($box,$true) }catch{} }
 }
+# QA 5.28.6: Settings asks about unapplied changes again (Asked existed only after the first ask, so strict mode threw).
+$dlg=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
+Assert-That ($dlg.Contains('$state.Asked=$false; $window.Tag=$state') -and $dlg.Contains('[bool]$st[''Asked'']')) 'Settings leave check works under strict mode.'
+# QA 5.28.6: the Disk cleanup header buttons stay on one line with the two-line Shred block.
+$dcx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml'))
+foreach($nm in 'Orphans','Wipe','UsageExplorer','Reload'){ Assert-That ($dcx -match ('x:Name="{0}" VerticalAlignment="Top"' -f $nm)) ("Disk cleanup header button {0} is top-aligned." -f $nm) }
 'Qa5286HealthTest passed'
