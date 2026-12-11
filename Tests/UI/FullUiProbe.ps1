@@ -227,7 +227,9 @@ $script:Steps=@(
  { },
  { $st=$script:Yum.IntelligenceWindow.Tag; Check ($st.ResultCount.Text -match '^\d') "Search 'microsoft' -> $($st.ResultCount.Text)"; $st.Search.Text=''; try{ $st.SearchTimer.Stop() }catch{}; Update-YumIntelligenceList -State $st -Force },   # the box refreshes 250 ms later; do it now so it can't clear the selection below
  # QA 5.28.6: the list fills again after the search is cleared - wait for it before selecting (flaky on slower PCs).
- { $st=$script:Yum.IntelligenceWindow.Tag; if(@($st.ListView.Items).Count -eq 0 -and $script:WaitI5++ -lt 20){ $script:I-- } },
+ { $st=$script:Yum.IntelligenceWindow.Tag; $hasData=($null -ne $st['Data']); $cnt=@($st.ListView.Items).Count   # QA 5.28.6: on a busy PC the data is still being built (the list stays empty until then)
+   if((-not $hasData -or $cnt -eq 0) -and $script:WaitI5++ -lt 120){ if($hasData -and $cnt -eq 0){ try{ $st.SearchTimer.Stop() }catch{}; try{ Update-YumIntelligenceList -State $st -Force }catch{} }; $script:I--; return }
+   if($cnt -eq 0){ Note ("Intelligence list still empty after {0} ticks: items={1} result='{2}' data={3}" -f $script:WaitI5,$cnt,$st.ResultCount.Text,$hasData) } },
  { $st=$script:Yum.IntelligenceWindow.Tag; $res=$st.ListView; if(@($res.Items).Count -gt 0){$res.SelectedIndex=0} },
  { },   # QA 5.28.6: the details panel fills on the next tick
  { $st=$script:Yum.IntelligenceWindow.Tag; Check ($st.SelectedName.Text -ne 'Nothing selected') "Select item -> $($st.SelectedName.Text)"; Check ($st.DecisionCard.IsEnabled) 'Decision card enabled on selection'; Check ($st.SelectedAdvice.Text -in @('Keep','Your call','Turn off is fine','Careful')) "Our advice shown ($($st.SelectedAdvice.Text))"; Shot 'p-intel' },
