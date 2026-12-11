@@ -876,7 +876,7 @@ function Invoke-YumClamBackground {
         $sec=$script:Yum.Pages['Security']; if($null -ne $sec -and $null -ne $sec.Window.Tag -and [bool]$sec.Window.Tag['Busy']){ return }
         $start={ param([string]$Op,[scriptblock]$Work,$Arg)
             $ps=[powershell]::Create()
-            [void]$ps.AddScript({ param([string]$Root,$Y,[string]$WorkText,$A) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\ClamAv.ps1','Core\YumScan.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; & ([scriptblock]::Create($WorkText)) $A }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Arg)
+            [void]$ps.AddScript({ param([string]$Root,$Y,[string]$WorkText,$A) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\ClamAv.ps1','Core\YumScan.ps1','Core\VirusTotal.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; & ([scriptblock]::Create($WorkText)) $A }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Arg)
             $bg.Ps=$ps; $bg.Op=$Op; $bg.Handle=$ps.BeginInvoke()
         }
         # 5.27.5: nothing new starts while a game runs; pending downloads stay queued and are checked when the game closes.
@@ -1171,7 +1171,7 @@ function Start-YumClamOperation {
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
         param([string]$Root,$Y,[string]$WorkText,$Arg,$S) try{ [void][YumRamBackground]::Enter() }catch{};
-        foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\ClamAv.ps1','Core\YumScan.ps1'){ . (Join-Path $Root $m) }   # 5.27.6: + YUMRAM's own engine
+        foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\ClamAv.ps1','Core\YumScan.ps1','Core\VirusTotal.ps1'){ . (Join-Path $Root $m) }   # 5.27.6: + YUMRAM's own engine
         $script:Yum=$Y
         & ([scriptblock]::Create($WorkText)) $Arg $S
     }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Argument).AddArgument($Shared)

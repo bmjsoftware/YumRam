@@ -56,7 +56,20 @@ try{
     $c=@{}; $c[$sha]=$rep; Save-YumVirusTotalCache -Cache $c
     Assert-That (Test-YumVirusTotalClean -Sha256 $sha) 'The cached VirusTotal answer calls the loose file clean.'
     [IO.File]::WriteAllLines($log,[string[]]$lines)
-    $r2=Update-YumLastScanFinds
+    # QA: the app runs this re-check in the background runspace, which loads only a few modules - run it the same way
+    # (with the module list read from the Security page), so a missing module there fails this test.
+    $sec=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
+    $mm=[regex]::Match($sec,'param\(\[string\]\$Root,\$Y,\[string\]\$WorkText,\$A\)[^\n]*?foreach\(\$m in (?<l>[^)]+)\)')
+    Assert-That $mm.Success 'The background runspace module list is found.'
+    $mods=@([regex]::Matches($mm.Groups['l'].Value,"'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+    Assert-That ($mods -contains 'Core\VirusTotal.ps1') 'The background runspace loads VirusTotal (the re-check uses its cached answers).'
+    $ps=[powershell]::Create()
+    try{
+        [void]$ps.AddScript({ param([string]$Root,$Y,[string[]]$Mods) foreach($m in $Mods){ . (Join-Path $Root $m) }; $script:Yum=$Y; Update-YumLastScanFinds }).AddArgument($repoRoot).AddArgument($script:Yum).AddArgument([string[]]$mods)
+        $r2=@($ps.Invoke()) | Select-Object -Last 1
+        if($ps.HadErrors){ foreach($er in $ps.Streams.Error){ Write-Host ('runspace error: '+$er) } }
+    }finally{ $ps.Dispose() }
+    Assert-That ($null -ne $r2) 'The re-check returns a result in the background runspace.'
     Assert-That ([int]$r2.After -eq 1) ('A file VirusTotal called clean is not brought back by the re-check (after {0}).' -f $r2.After)
     $after2=[IO.File]::ReadAllText($log)
     Assert-That ($after2.Contains($zip+'>config.json') -and -not $after2.Contains($loose+': Miner')) 'The report keeps the zip find and drops the VirusTotal-clean file.'
@@ -70,4 +83,12 @@ Assert-That ($sp -match '\$state\.ClamFound=@\(@\(Get-YumLastScanFinds\)' -and $
 # Accessibility: the Overview ring captions and state lines are readable (12, not 10).
 $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\MainWindow.xaml'))
 Assert-That (-not ($mw -match 'StaticResource Caption\}" HorizontalAlignment="Center" FontSize="10"')) 'Ring captions and state lines are not 10 pt.'
-'LastScanFindsTest passed'
+# QA: at 12 pt every ring word fits inside the ring (about 52 px across at that line).
+Add-Type -AssemblyName PresentationCore
+$mws=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1'))
+$words=@('used','paused')+@([regex]::Matches($mws,"Words @\(([^)]*)\)") | ForEach-Object { [regex]::Matches($_.Groups[1].Value,"'([^']+)'") } | ForEach-Object { $_.Groups[1].Value }) | Select-Object -Unique
+$tf=New-Object Windows.Media.Typeface 'Segoe UI'
+foreach($w in $words){
+    $ft=New-Object Windows.Media.FormattedText($w,[Globalization.CultureInfo]::InvariantCulture,[Windows.FlowDirection]::LeftToRight,$tf,12,[Windows.Media.Brushes]::Black)
+    Assert-That ($ft.WidthIncludingTrailingWhitespace -le 44) ('The ring word "{0}" fits inside the ring at 12 pt ({1:N0} px).' -f $w,$ft.WidthIncludingTrailingWhitespace)
+}'LastScanFindsTest passed'

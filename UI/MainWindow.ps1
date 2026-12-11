@@ -314,12 +314,12 @@ function Update-YumRing {
 function Update-YumGpuRing {
     # 5.15.2: GPU tile ring (user: "give them all circle graphs at the top"). Text is set by the caller.
     param([double]$Percent)
-    try{ $u=$script:Yum.Ui; if($null -ne $u['GpuRing']){ Update-YumRing -Ring $u.GpuRing -Label $null -StateLabel $u.GpuRingState -Track $u.GpuRingTrack -Percent $Percent -NormalHex '#B7E3FF' -Warn 70 -Danger 95 -Words @('calm','busy','maxed out') } }catch{}
+    try{ $u=$script:Yum.Ui; if($null -ne $u['GpuRing']){ Update-YumRing -Ring $u.GpuRing -Label $null -StateLabel $u.GpuRingState -Track $u.GpuRingTrack -Percent $Percent -NormalHex '#B7E3FF' -Warn 70 -Danger 95 -Words @('calm','busy','maxed') } }catch{}
 }
 function Update-YumMemoryRing {
     # 5.4: RAM-in-use gauge. Draws an arc from 12 o'clock clockwise, sized to the ring's Grid.
     param([double]$Percent)
-    try{ if($null -ne $script:Yum.Ui['MemoryRingTrack']){ Update-YumRing -Ring $script:Yum.Ui.MemoryRing -Label $script:Yum.Ui.MemoryRingText -StateLabel $script:Yum.Ui.MemoryRingState -Track $script:Yum.Ui.MemoryRingTrack -Percent $Percent -NormalHex '#CFA8FF' -Warn 70 -Danger 85 -Words @('comfy','filling up','very full'); return } }catch{}
+    try{ if($null -ne $script:Yum.Ui['MemoryRingTrack']){ Update-YumRing -Ring $script:Yum.Ui.MemoryRing -Label $script:Yum.Ui.MemoryRingText -StateLabel $script:Yum.Ui.MemoryRingState -Track $script:Yum.Ui.MemoryRingTrack -Percent $Percent -NormalHex '#CFA8FF' -Warn 70 -Danger 85 -Words @('comfy','filling','full'); return } }catch{}
     try{
         $ring=$script:Yum.Ui.MemoryRing;$label=$script:Yum.Ui.MemoryRingText
         if($null -eq $ring){return}
@@ -406,7 +406,7 @@ function Update-YumUiFromSnapshot {
             $script:Yum.Ui.Usage.Text='{0:N2} / {1:N2} GB  •  Available {2:N2} GB ({3:N1}%)' -f $m.UsedGB,$m.TotalGB,$m.AvailableGB,$availablePct
             $script:Yum.Ui.MemoryBar.Value=[math]::Min(100,[math]::Max(0,$m.UsedPercent))
             Update-YumMemoryRing -Percent ([double]$m.UsedPercent)
-            Update-YumRing -Ring $script:Yum.Ui.CpuRing -Label $script:Yum.Ui.CpuRingText -StateLabel $script:Yum.Ui.CpuRingState -Track $script:Yum.Ui.CpuRingTrack -Percent $cpuNow -NormalHex '#FF9ECD' -Warn 70 -Danger 90 -Words @('calm','busy','maxed out')
+            Update-YumRing -Ring $script:Yum.Ui.CpuRing -Label $script:Yum.Ui.CpuRingText -StateLabel $script:Yum.Ui.CpuRingState -Track $script:Yum.Ui.CpuRingTrack -Percent $cpuNow -NormalHex '#FF9ECD' -Warn 70 -Danger 90 -Words @('calm','busy','maxed')
             Update-YumTray -Percent ([double]$m.UsedPercent) -AvailableGB ([double]$m.AvailableGB)
             Update-YumSidebarStatus -UsedPercent ([double]$m.UsedPercent) -AvailableGB ([double]$m.AvailableGB) -TotalGB ([double]$m.TotalGB)
             if(-not $forcedRefresh){[void]$script:Yum.GraphMemory.Add([double]$m.UsedPercent)};while($script:Yum.GraphMemory.Count -gt $script:Yum.GraphPointsLimit){$script:Yum.GraphMemory.RemoveAt(0)}
@@ -672,7 +672,7 @@ function Update-YumLiveReadingsUi {
         $d=Get-YumLiveReading -Kind Disk
         if($null -ne $ui['DiskBusy'] -and $null -ne $d){
             $ui.DiskBusy.Text=if($null -ne $d.Busiest){'{0:N0}%' -f $d.Busiest}else{'--%'}
-            if($null -ne $d.Busiest -and $null -ne $ui['DiskRing']){ Update-YumRing -Ring $ui.DiskRing -Label $null -StateLabel $ui.DiskRingState -Track $ui.DiskRingTrack -Percent ([double]$d.Busiest) -NormalHex '#7DD3FC' -Warn 60 -Danger 90 -Words @('calm','busy','maxed out') }
+            if($null -ne $d.Busiest -and $null -ne $ui['DiskRing']){ Update-YumRing -Ring $ui.DiskRing -Label $null -StateLabel $ui.DiskRingState -Track $ui.DiskRingTrack -Percent ([double]$d.Busiest) -NormalHex '#7DD3FC' -Warn 60 -Danger 90 -Words @('calm','busy','maxed') }
             $ui.DiskSpeed.Text=('Read {0} · Write {1}' -f (Format-YumDiskSpeed $d.ReadMBs),(Format-YumDiskSpeed $d.WriteMBs))
             $ui.DiskDetail.Text=Format-YumDiskLines $d -SkipDrive $env:SystemDrive
             if($null -ne $ui['DiskCard']){ $ui.DiskCard.ToolTip=("Busy = how much of the time your disk is working (Task Manager calls it 'Active time'). Near 100 % for a long time means programs wait for the disk. ms = how long the disk takes to answer (lower is better).`n`n{0}" -f (Format-YumDiskLines $d)) }
@@ -694,7 +694,7 @@ function Update-YumLiveReadingsUi {
         }
         if($null -ne $c){
             $ui.CPU.Text='{0:N1}%' -f [double]$c.Percent
-            Update-YumRing -Ring $ui.CpuRing -Label $ui.CpuRingText -StateLabel $ui.CpuRingState -Track $ui.CpuRingTrack -Percent ([double]$c.Percent) -NormalHex '#FF9ECD' -Warn 70 -Danger 90 -Words @('calm','busy','maxed out')
+            Update-YumRing -Ring $ui.CpuRing -Label $ui.CpuRingText -StateLabel $ui.CpuRingState -Track $ui.CpuRingTrack -Percent ([double]$c.Percent) -NormalHex '#FF9ECD' -Warn 70 -Danger 90 -Words @('calm','busy','maxed')
             $ui.CpuRing.ToolTip='Live CPU use (monitoring is off, so CPU care and automatic RAM care are not acting).'
         }
         Update-YumCpuCardUi
