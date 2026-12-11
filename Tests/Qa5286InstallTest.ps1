@@ -209,6 +209,11 @@ try{
     $script:Yum=$null
     Initialize-YumConfig
     Assert-That (-not [string]$script:Yum['ConfigResetNotice']) 'It is shown only once.'
+    # Rollback is reachable without the command line: About has a "Go back" button that asks first.
+    $ab=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\About.xaml')); $dl=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
+    Assert-That ($ab -match 'x:Name="Rollback"' -and $dl -match "FindName\('Rollback'\)" -and $dl -match 'Invoke-YumRollback' -and $dl -match 'OKCancel') 'About offers "Go back to the previous version" and asks first.'
+    $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1'))
+    Assert-That ($mw -match 'went back from' -and $mw -match 'Install and restart" when you want it again') 'After going back, the update line says to press Install and restart.'
     Write-Host 'Qa5286InstallTest passed.'
 }finally{
     $env:OneDrive=$oldOneDrive

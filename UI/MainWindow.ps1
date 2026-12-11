@@ -565,7 +565,9 @@ function Update-YumAutoUpdate {
             if([string]$script:Yum['UpdateBlockShown'] -ne [string]$info.Latest){
                 $script:Yum['UpdateBlockShown']=[string]$info.Latest
                 Write-YumLog ('Automatic update to {0} not tried: {1}.' -f $info.Latest,$block)
-                try{ $script:Yum.Ui.UpdateText.Text=('YUMRAM {0} is out, but it cannot update itself: {1}. Press "What''s new" to download it from the release page.' -f $info.Latest,$block) }catch{}
+                # 5.28.6 (GitHub #39): after going back to an older version the newer one waits for a press, not a download.
+                $tail=$(if($block -match 'went back from'){'Press "Install and restart" when you want it again.'}else{'Press "What''s new" to download it from the release page.'})
+                try{ $script:Yum.Ui.UpdateText.Text=('YUMRAM {0} is out, but {1}. {2}' -f $info.Latest,$(if($block -match 'went back from'){$block}else{'it cannot update itself: '+$block}),$tail) }catch{}
             }
             return
         }

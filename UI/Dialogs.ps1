@@ -1181,6 +1181,18 @@ function Show-YumAbout {
             $us.Text=if($null -ne $known){[string]$known.Message}elseif([bool]$script:Yum.Config['UpdateCheckEnabled']){'YUMRAM checks GitHub for a new version about every 15 minutes.'}else{'Automatic update checks are off (Settings › General).'}
             $cu.Tag=$us
             $cu.Add_Click({param($s,$e)$s.Tag.Text='Checking GitHub…';try{Start-YumUpdateCheck -Force}catch{$s.Tag.Text=$_.Exception.Message}})
+            # 5.28.6 (GitHub #39): going back to the previous version was only a command-line switch. Shown only when
+            # there is a previous version to go back to; asks first.
+            $rb=$window.FindName('Rollback'); $rv=''; try{ $rv=[string](Get-YumRollbackVersion) }catch{}
+            if($null -ne $rb -and $rv){
+                $rb.Content=('Go back to version {0}' -f $rv); $rb.Visibility='Visible'; $rb.Tag=@{Status=$us;Version=$rv}
+                $rb.Add_Click({param($s,$e) try{
+                    $v=[string]$s.Tag.Version
+                    $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Go back to YUMRAM {0}?`n`nYUMRAM closes and opens again as version {0} in a few seconds. Your settings and data stay as they are. The newer version is then only installed when you press Install and restart." -f $v),'Go back to the previous version','OKCancel','Question')
+                    if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+                    $res=Invoke-YumRollback; $s.Tag.Status.Text=[string]$res.Message; if($res.Success){ $s.IsEnabled=$false }
+                }catch{ $s.Tag.Status.Text=$_.Exception.Message } })
+            }
         }catch{}
         if(-not (Enter-YumPage -Key 'About' -Window $window)){
             $window.Owner=$script:Yum.Window

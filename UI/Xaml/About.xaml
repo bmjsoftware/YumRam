@@ -82,7 +82,10 @@
                   <TextBlock x:Name="UpdateStatus" Text="" TextWrapping="Wrap" FontWeight="SemiBold"/>
                   <TextBlock x:Name="Integrity" Style="{StaticResource Body}" Margin="0,4,0,0" Text="An update is installed only when its SHA-256 matches the list signed with BMJ Software's own update key. The YUMRAM program files are not yet signed with a code-signing certificate, so Windows SmartScreen may warn when you first install."/>
                 </StackPanel>
-                <Button x:Name="CheckUpdates" Grid.Column="2" Content="Check for updates" Style="{StaticResource PrimaryButton}" Margin="20,0,0,0" VerticalAlignment="Top" MinWidth="150" ToolTip="Ask GitHub whether a newer YUMRAM release exists. Nothing about you or your PC is sent."/>
+                <StackPanel Grid.Column="2" Margin="20,0,0,0" VerticalAlignment="Top">
+                  <Button x:Name="CheckUpdates" Content="Check for updates" Style="{StaticResource PrimaryButton}" VerticalAlignment="Top" MinWidth="150" ToolTip="Ask GitHub whether a newer YUMRAM release exists. Nothing about you or your PC is sent."/>
+                  <Button x:Name="Rollback" Content="Go back to the previous version" Style="{StaticResource GhostButton}" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.Name="Go back to the previous version of YUMRAM" ToolTip="Puts back the YUMRAM version you had before the last update. Your settings and data stay as they are."/>
+                </StackPanel>
               </Grid>
             </StackPanel>
           </Border>

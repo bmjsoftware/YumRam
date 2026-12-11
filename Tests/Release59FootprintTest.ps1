@@ -6,7 +6,8 @@ function Assert-That([bool]$Condition,[string]$Message){if(-not $Condition){thro
 $tw=Get-Content -Raw (Join-Path $root 'Core\TelemetryWorker.ps1')
 Assert-That ($tw -match "UiWantsGpu" -and $tw -match '\$uiWantsGpu -and') 'GPU sampling must be skipped while the Overview is not on screen.'
 $mw=Get-Content -Raw (Join-Path $root 'UI\MainWindow.ps1')
-Assert-That ($mw -match "TelemetryCache\['UiWantsGpu'\]=\`$overviewShown") 'The UI must tell telemetry whether the Overview is on screen.'
+# 5.28.6 (GitHub #40): the GPU is also read about every 15 s during a game (for the last-game report), even with the Overview hidden.
+Assert-That ($mw -match '\$wantGpu=\$overviewShown' -and $mw -match "TelemetryCache\['UiWantsGpu'\]=\`$wantGpu" -and $mw -match 'GameSession[^\r\n]*LastGpu[^\r\n]*-ge 15') 'The UI must tell telemetry whether the Overview is on screen (or a game needs a GPU reading).'
 Assert-That ($mw -match 'if\(\$newSnapshot -and -not \$overviewShown\)') 'Nothing may be redrawn while hidden / on another page.'
 Assert-That ($mw -notmatch 'Measure-Object -Minimum') 'The graph must not use pipelines every refresh.'
 Assert-That ($mw -match 'FromSeconds\(1\)') 'The screen timer must slow down while hidden.'
