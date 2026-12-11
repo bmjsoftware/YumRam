@@ -51,7 +51,8 @@
       <StackPanel MaxWidth="820" HorizontalAlignment="Center" Margin="0,4,0,0">
         <Border Style="{StaticResource Card}" Padding="24,20">
           <StackPanel HorizontalAlignment="Center">
-            <Button x:Name="BigPower" Width="136" Height="136" HorizontalAlignment="Center" Cursor="Hand" Background="{StaticResource Accent}" Foreground="#FFFFFF" ToolTip="Connect or disconnect the VPN">
+            <!-- 5.28.6 (GitHub #38): screen readers name the big button and the Location picker (they only said "button"). -->
+            <Button x:Name="BigPower" AutomationProperties.Name="Connect or disconnect the VPN" Width="136" Height="136" HorizontalAlignment="Center" Cursor="Hand" Background="{StaticResource Accent}" Foreground="#FFFFFF" ToolTip="Connect or disconnect the VPN">
               <Button.Template><ControlTemplate TargetType="Button">
                 <Grid>
                   <Ellipse x:Name="Ring" Stroke="{StaticResource LineStrong}" StrokeThickness="6" Margin="-10"/>
@@ -74,7 +75,7 @@
             <TextBlock x:Name="BigSub" Text="" Style="{StaticResource Caption}" FontSize="14" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560" Margin="0,6,0,0"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
               <TextBlock Text="Location" Style="{StaticResource StatLabel}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-              <ComboBox x:Name="Place" MinWidth="300" ToolTip="Fastest uses YUMRAM's free VPN (Cloudflare, nearest location). A VPN tunnel of your own appears here too."/>
+              <ComboBox x:Name="Place" AutomationProperties.Name="VPN location" MinWidth="300" ToolTip="Fastest uses YUMRAM's free VPN (Cloudflare, nearest location). A VPN tunnel of your own appears here too."/>
             </StackPanel>
           </StackPanel>
         </Border>

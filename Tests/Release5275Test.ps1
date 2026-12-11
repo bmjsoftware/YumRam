@@ -213,5 +213,5 @@ $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
 Assert-That ($sp -match 'Invoke-YumWireGuardAutoConnect' -and $sp -match "'Core\\WireGuard\.ps1'") 'Open Wi-Fi connects your tunnel; Security jobs load Core\WireGuard.ps1.'
 $bsl=Get-YumDefenderBoostStatus -Pref $pref -LsaProtected $true
 Assert-That ($bsl.On -eq 2 -and -not @((New-YumDefenderBoostPlan -Status $bsl).Set | Where-Object { $_.Key -eq 'asr-lsass' }).Count) 'With LSA protection on, the noisy LSASS rule is counted as covered and not added.'
-Assert-That ($sp -match 'Wait-YumWireGuardTraffic' -and $sp -match 'did not answer, so YUMRAM disconnected') 'Connect waits for real traffic; a silent server on open Wi-Fi is disconnected again.'
+Assert-That ($sp -match 'Wait-YumWireGuardTraffic' -and $sp -match 'did not answer, so YUMRAM turned it off again') 'Connect waits for real traffic; a silent server on open Wi-Fi is disconnected again (5.28.6 #38 wording).'
 'Release5275Test passed.'

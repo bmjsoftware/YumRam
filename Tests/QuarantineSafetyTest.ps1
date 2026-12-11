@@ -116,7 +116,8 @@ try{
 
     # 7. Wiring.
     $ui=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
-    Assert-That ($ui -match '-Sha256 \$qs -FileId \$qi' -and $ui -match '-Sha256 \$gs') 'The Security page passes the scan / Guard fingerprint to quarantine.'
+    # 5.28.6 (GitHub #38): the move runs in the background (Start-YumFileWork); the fingerprint goes with it.
+    Assert-That ($ui -match 'Sha256=\$qs;FileId=\$qi' -and $ui -match 'Sha256=\$gs' -and $ui -match '-Sha256 \$x\.Sha256 -FileId \$x\.FileId') 'The Security page passes the scan / Guard fingerprint to quarantine.'
     Write-Host 'QuarantineSafetyTest passed.'
 } finally {
     # Quarantined files keep their locked permissions (read + delete only). Remove-Item -Force first resets file

@@ -22,7 +22,9 @@ try{
     $side=@($x | Where-Object { -not $_.FromStore })
     Assert-That ($side.Count -eq 1 -and $side[0].Name -eq 'Shady Coupons') ("Sideloaded one found with its real name: {0}" -f (($side | ForEach-Object Name) -join ','))
     $rows=@(ConvertTo-YumExtensionRows -Extensions $x)
-    Assert-That ($rows.Count -eq 2 -and $rows[0].State -eq 'Warning' -and $rows[1].StateText -eq 'Not from store' -and $rows[1].Action -eq 'openloc') 'Summary line + one warning line with Show its folder.'
+    # 5.28.6 (GitHub #38): the summary is Info, so one sideloaded extension counts once (its own Warning line).
+    Assert-That ($rows.Count -eq 2 -and $rows[0].State -eq 'Info' -and $rows[1].State -eq 'Warning' -and $rows[1].StateText -eq 'Not from store' -and $rows[1].Action -eq 'openloc') 'Summary line + one warning line with Show its folder.'
+    Assert-That (@($rows | Where-Object { $_.State -in 'Bad','Warning' }).Count -eq 1) 'One sideloaded extension is counted once.'
     # 5.27.8: known-malicious extensions (MalExt Sentry list) are "Fix this", even from the store.
     $good=@($x | Where-Object { $_.FromStore })[0]
     $bad=New-Object 'System.Collections.Generic.HashSet[string]'; [void]$bad.Add([string]$good.Id)

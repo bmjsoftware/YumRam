@@ -239,6 +239,31 @@ function Update-YumBadExtensionList {
     return $true
 }
 
+function ConvertTo-YumPlainError {
+    # 5.28.6 (GitHub #38): an error as one plain sentence. Offline, the threat database update, the VPN setup, the
+    # connection check and the speed test showed .NET text such as 'Exception calling "DownloadString" with "1"
+    # argument(s): ...'. Network trouble says so in plain words; YUMRAM's own messages pass through unchanged.
+    # Loaded wherever those run (the window, the Security page's background jobs and the scanner's background work).
+    param($ErrorInfo)
+    $ex=$null; $text=''
+    if($ErrorInfo -is [Management.Automation.ErrorRecord]){ $ex=$ErrorInfo.Exception } elseif($ErrorInfo -is [Exception]){ $ex=$ErrorInfo } else { $text=[string]$ErrorInfo }
+    $msgs=New-Object System.Collections.Generic.List[string]; $net=$false
+    for($e=$ex; $null -ne $e; $e=$e.InnerException){
+        $msgs.Add([string]$e.Message)
+        if($e -is [Net.WebException] -or $e -is [Net.Sockets.SocketException] -or $e.GetType().FullName -in 'System.Net.Http.HttpRequestException','System.Threading.Tasks.TaskCanceledException','System.TimeoutException'){ $net=$true }
+    }
+    if(-not $msgs.Count){ $msgs.Add($text) }
+    $all=($msgs.ToArray() -join ' ')
+    if($all -cmatch '\((401|403)\)|\b(Forbidden|Unauthorized)\b'){ return 'The server turned the request down. Try again later.' }
+    if($all -cmatch '\(404\)|\bNot Found\b'){ return 'The server does not have it right now. Try again later.' }
+    if($all -cmatch '\(429\)|Too Many Requests'){ return 'The server is busy right now. Try again in a few minutes.' }
+    if($all -match '\(5\d\d\)'){ return 'The server has a problem right now. Try again later.' }
+    if($net -or $all -match '(?i)remote name could not be resolved|unable to connect|timed? ?out|underlying connection was closed|no such host|could not establish|actively refused|network is unreachable|no connection could be made|error occurred while sending the request|task was canceled'){ return 'Couldn''t reach the internet. Check your connection and try again.' }
+    $m=([string]$msgs[0] -replace '^Exception calling "[^"]+" with "\d+" argument\(s\): ','').Trim().Trim('"').Trim()
+    if(-not $m){ return 'Something went wrong. Try again.' }
+    return $m
+}
+
 function Update-YumThreatDb {
     # Downloads the newest YUMRAM threat database when it changed. Only yumram_*.yar / .hsb files and the manifest are
     # accepted, after the SHA-256 GitHub publishes for the download matches. Returns @{Success;Message;Changed}.
@@ -284,7 +309,7 @@ function Update-YumThreatDb {
         if($pol.Signed){ Set-YumClamAvState -Values @{ThreatDbSignedSeen=$true;ThreatDbBuilt=$pol.Built.ToString('o')} }
         $info=Get-YumThreatDbInfo
         return [pscustomobject]@{Success=$true;Changed=$true;Message=('YUMRAM threat database {0}: {1} rule files{2}.' -f $info.Version,$info.RuleFiles,$(if([int]$info.Hashes){', {0:N0} malware hashes' -f [int]$info.Hashes}else{''}))}
-    }catch{ return [pscustomobject]@{Success=$false;Changed=$false;Message=('YUMRAM threat database not updated: {0}' -f $_.Exception.Message)} }
+    }catch{ return [pscustomobject]@{Success=$false;Changed=$false;Message=('YUMRAM threat database not updated. {0}' -f (ConvertTo-YumPlainError $_))} }   # 5.28.6 (#38): plain words
 }
 function Get-YumCommandFile {
     # The program a command line starts: "C:\x\a.exe" -arg -> C:\x\a.exe. Script hosts and rundll32 give the script or DLL

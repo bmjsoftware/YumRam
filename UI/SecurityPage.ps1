@@ -8,14 +8,16 @@
 
 function Start-YumSecurityJob {
     # -Quiet (5.28.5): a background re-check that does not mark the page busy (the VPN liveness check every 30 s).
-    param([hashtable]$State,[scriptblock]$Work,$Argument,[scriptblock]$Done,[switch]$Quiet)
+    # 5.28.6 (GitHub #38): + Core\RansomGuard.ps1 - Get-YumSecurityChecks asks Test-YumRansomGuardOn, and without it the
+    # "Ransomware guard" line was silently dropped. -More adds modules one job needs (quarantine: the scan engine).
+    param([hashtable]$State,[scriptblock]$Work,$Argument,[scriptblock]$Done,[switch]$Quiet,[string[]]$More=@())
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
-        param([string]$Root,$Y,[string]$WorkText,$Arg) try{ [void][YumRamBackground]::Enter() }catch{};
-        foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Defender.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\YumVpn.ps1','Core\ClamAv.ps1','Core\Dns.ps1','Core\VirusTotal.ps1'){ . (Join-Path $Root $m) }
+        param([string]$Root,$Y,[string]$WorkText,$Arg,[string[]]$More) try{ [void][YumRamBackground]::Enter() }catch{};
+        foreach($m in @('Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Defender.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\YumVpn.ps1','Core\ClamAv.ps1','Core\Dns.ps1','Core\VirusTotal.ps1','Core\RansomGuard.ps1')+@($More | Where-Object { $_ })){ . (Join-Path $Root $m) }
         $script:Yum=$Y
         & ([scriptblock]::Create($WorkText)) $Arg
-    }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Argument)
+    }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Argument).AddArgument([string[]]@($More))
     $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State;Done=$Done;Counted=(-not $Quiet)}
     if(-not $Quiet){ $State.Jobs=[int]$State['Jobs']+1 }   # 5.18.2: the shell shows the page as busy while any job runs
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(300); $t.Tag=$job
@@ -180,6 +182,8 @@ function Update-YumVpnSimple {
             $ui.BigSub.Text=$(if([string]$script:Yum['WarpHealth'] -eq 'Gone'){'The free VPN needs a quick repair (Cloudflare no longer knows this PC). Press Connect and YUMRAM repairs it - Windows asks for permission once.'}elseif($open){'You are on an open Wi-Fi (no password) - anyone nearby can read what is not encrypted. Press Connect - it''s free.'}else{'Your internet provider and the Wi-Fi owner can see which sites you visit. Press Connect - it''s free, with no account.'})
         }
     }
+    # 5.28.6 (GitHub #38): screen readers say what the big button does now ("Connect the VPN", "Disconnect the VPN").
+    try{ [System.Windows.Automation.AutomationProperties]::SetName($ui.BigPower,('{0} the VPN' -f ([string]$ui.BigPowerText.Text).TrimEnd([char]0x2026))) }catch{}
     $seen=@($State['Net'] | Where-Object { $null -ne $_ -and [string]$_.Name -eq 'What websites see' } | Select-Object -First 1)
     $ui.TileSeen.Text=$(if($seen.Count -and [string]$seen[0].StateText -ne 'Not checked'){[string]$seen[0].Text}else{'Not checked yet. Check to see the country and provider websites see.'})
     $sp=@($State['Speed'] | Where-Object { $null -ne $_ } | Select-Object -First 1)
@@ -280,10 +284,13 @@ function Update-YumSecurityList {
     try{ if($ui['SimpleSec']){ $simple=((Get-YumViewMode) -eq 'Simple'); $ui.SimpleSec.Visibility=$(if($simple){'Visible'}else{'Collapsed'}); $ui.DetailSec.Visibility=$(if($simple){'Collapsed'}else{'Visible'}); $ui.SimpleItems.ItemsSource=$null; if($simple){ foreach($sr in @($rows)){ if($null -ne $sr){ $sr | Add-Member -NotePropertyName SecondText -NotePropertyValue $(switch([string]$sr.Action){ 'guardstop'{'It''s mine - allow it'}; 'quarantine'{'Check with VirusTotal'}; default{''} }) -Force } }; $ui.SimpleItems.ItemsSource=$rows } } }catch{}
     # 5.27.7: area cards - what needs a look in each area; the selected one is outlined.
     $count={ param($tag) @($all | Where-Object { (Get-YumSecuritySection $_) -eq $tag -and $_.State -in 'Bad','Warning' }).Count }
-    $found=@($State.Threats | Where-Object { $_.State -ne 'Good' }).Count+@($State.ClamFound).Count+@($State['Guard'] | Where-Object { $_.State -in 'Bad','Warning' }).Count
+    # 5.28.6 (GitHub #38): a low-risk threat-check find (Info) made the banner red while it said "found nothing". Only
+    # Bad / Warning finds count as found; low-risk ones are named as such.
+    $found=@($State.Threats | Where-Object { $_.State -in 'Bad','Warning' }).Count+@($State.ClamFound).Count+@($State['Guard'] | Where-Object { $_.State -in 'Bad','Warning' }).Count
+    $low=@($State.Threats | Where-Object { $_.State -eq 'Info' }).Count
     $areas=[ordered]@{
         Protection=@{Btn='AreaProtection';Val='AreaProtectionValue';Text={ param($n) if(-not @($State.Checks).Count){'checking…'}elseif($n){'{0} to fix or look at' -f $n}else{'All on'} }}
-        Threats=@{Btn='AreaThreats';Val='SumThreat';Text={ param($n) if($null -eq $State['ThreatDone']){'checking…'}elseif($found){'{0} found' -f $found}elseif(@($State.Quarantine).Count){'Nothing found  •  {0} in quarantine' -f @($State.Quarantine).Count}else{'Nothing found'} }}
+        Threats=@{Btn='AreaThreats';Val='SumThreat';Text={ param($n) if($null -eq $State['ThreatDone']){'checking…'}elseif($found){'{0} found' -f $found}elseif($low){'Nothing urgent  •  {0} low-risk to look at' -f $low}elseif(@($State.Quarantine).Count){'Nothing found  •  {0} in quarantine' -f @($State.Quarantine).Count}else{'Nothing found'} }}
         Privacy=@{Btn='AreaPrivacy';Val='AreaPrivacyValue';Text={ param($n) if(-not @($State.Privacy).Count){'checking…'}elseif($n){'{0} to look at' -f $n}else{'Nothing unusual'} }}
         Browsers=@{Btn='AreaBrowsers';Val='AreaBrowsersValue';Text={ param($n) if(-not @($State.Ext).Count){'checking…'}elseif($n){'{0} not from the store' -f $n}else{'Extensions look fine'} }}
     }
@@ -300,12 +307,12 @@ function Update-YumSecurityList {
     $bad=@($checks | Where-Object { $_.State -eq 'Bad' }).Count; $warn=@($checks | Where-Object { $_.State -eq 'Warning' }).Count
     $todo=@($all | Where-Object { $_.State -in 'Bad','Warning' }).Count
     $ui.SumState.Text=if(-not @($State.Checks).Count){'Checking your protection…'}elseif($bad -or $found){'Your PC needs attention'}elseif($todo){'Protected - a few things to look at'}else{'Your PC is protected'}
-    $ui.SumFix.Text=if(-not @($State.Checks).Count){'Reading your antivirus, firewall and Windows protections.'}elseif($todo){'{0} thing{1} to fix or look at - {2}.' -f $todo,$(if($todo -eq 1){''}else{'s'}),$(if($bad -or $found){'start with the red ones at the top of the list'}else{'none of them is urgent'})}else{'Antivirus, firewall and Windows protections are on, and the threat check found nothing.'}
+    $ui.SumFix.Text=if(-not @($State.Checks).Count){'Reading your antivirus, firewall and Windows protections.'}elseif($todo){'{0} thing{1} to fix or look at - {2}.' -f $todo,$(if($todo -eq 1){''}else{'s'}),$(if($bad -or $found){'start with the red ones at the top of the list'}else{'none of them is urgent'})}elseif($low){'Antivirus, firewall and Windows protections are on, and the threat check found nothing urgent ({0} low-risk line{1} to look at under Threats).' -f $low,$(if($low -eq 1){''}else{'s'})}else{'Antivirus, firewall and Windows protections are on, and the threat check found nothing.'}
     try{ $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource($(if(-not @($State.Checks).Count){'Brand'}elseif($bad -or $found){'Danger'}elseif($todo){'Warning'}else{'Success'})) }catch{}
     if(-not [bool]$State['Busy'] -and -not [string]$State['Message']){
         $parts=@()
         if(@($State.Checks).Count){ $parts+=('{0} checks' -f @($State.Checks).Count) }else{ $parts+='checking protection…' }
-        $parts+=$(if($null -eq $State['ThreatDone']){'threat check running…'}elseif($found){'threat check: {0} to look at' -f $found}else{'threat check: nothing suspicious'})
+        $parts+=$(if($null -eq $State['ThreatDone']){'threat check running…'}elseif($found){'threat check: {0} to look at' -f $found}elseif($low){'threat check: {0} low-risk' -f $low}else{'threat check: nothing suspicious'})
         if(@($State.Quarantine).Count){ $parts+=('{0} in quarantine' -f @($State.Quarantine).Count) }
         $ui.Details.Text=('{0}  •  {1:T}' -f ($parts -join '  •  '),(Get-Date))
     }
@@ -422,7 +429,29 @@ function Update-YumSecurityExplanation {
     $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Check with VirusTotal'}; 'adblockupdate'{'Turn off'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
     $ui.Act2.Visibility=$(if($second){'Visible'}else{'Collapsed'}); $ui.Act2.Content=$second; $ui.Act2.Tag=$State
     $show=($r.Action -eq 'links') -or ($r.Name -in 'Antivirus','VPN') -or ($r.Area -eq 'Threat check')
-    $ui.Links.ItemsSource=$(if($show){ @($script:YumSecurityLinks.GetEnumerator() | ForEach-Object { [pscustomobject]@{Name=('Open {0} website ›' -f $_.Key);Url=$_.Value} }) }else{ $null })
+    $ui.Links.ItemsSource=$(if($show){ @(Get-YumSecurityLinkItems) }else{ $null })
+}
+
+function Get-YumSecurityLinkItems {
+    # The websites the "What is it?" panel lists (antivirus, second-opinion scanners, VPNs) - 5.28.6 (GitHub #38): the
+    # Simple view's "links" buttons show the same list, as a menu.
+    return @($script:YumSecurityLinks.GetEnumerator() | ForEach-Object { [pscustomobject]@{Name=('Open {0} website ›' -f $_.Key);Url=[string]$_.Value} })
+}
+
+function Show-YumSecurityLinksMenu {
+    # 5.28.6 (GitHub #38): rows whose action is 'links' ("Choose an antivirus", "Second-opinion scanners", "VPN options")
+    # had a button on their Simple-view card that did nothing. It opens a menu of the same websites Detailed view lists.
+    param($Button)
+    $menu=New-Object System.Windows.Controls.ContextMenu
+    foreach($l in @(Get-YumSecurityLinkItems)){
+        $mi=New-Object System.Windows.Controls.MenuItem; $mi.Header=[string]$l.Name; $mi.Tag=[string]$l.Url
+        $mi.Add_Click({param($s,$e) try{ if([string]$s.Tag -match '^https://'){ Start-Process ([string]$s.Tag) } }catch{} })
+        [void]$menu.Items.Add($mi)
+    }
+    if($null -ne $Button){ $menu.PlacementTarget=$Button; $menu.Placement=[System.Windows.Controls.Primitives.PlacementMode]::Bottom }
+    else{ $menu.Placement=[System.Windows.Controls.Primitives.PlacementMode]::MousePoint }
+    $menu.IsOpen=$true
+    return $menu
 }
 
 function Show-YumVirusTotalKeyDialog {
@@ -454,11 +483,49 @@ function Show-YumVirusTotalKeyDialog {
     }
 }
 
+function Get-YumTryAgainText {
+    # 5.28.6 (GitHub #38): the end of a "could not" message - the plain reason (ConvertTo-YumPlainError) and what to do,
+    # said once ("...try again. - check the internet connection and try again." read twice).
+    param([string]$Reason)
+    $r=([string]$Reason).Trim(); if(-not $r){ $r='No answer came back.' }
+    if($r -notmatch '[.!?]$'){ $r+='.' }
+    if($r -notmatch '(?i)try again'){ $r+=' Check the internet connection and try again.' }
+    return $r
+}
+
+function Get-YumFindFileName {
+    # 5.28.6 (GitHub #38): the name of a find, also inside a zip ("a.zip>in\b.exe") or a hidden stream ("x.exe:s").
+    # [IO.Path]::GetFileName throws on the ">" in .NET Framework.
+    param([string]$Path)
+    $n=([string]$Path -split '>')[-1]
+    return $n.Substring($n.LastIndexOf([char]92)+1)
+}
+
+function Start-YumFileWork {
+    # 5.28.6 (GitHub #38): hashing (VirusTotal) and moving to quarantine read the whole file, and ran on the window's
+    # thread - a big find froze YUMRAM. They run in the background now (Start-YumSecurityJob, with the scan engine for
+    # the quarantine), one at a time, and the button that was pressed says it is working until they are done.
+    param([hashtable]$State,$Button,[string]$Busy,$Argument,[scriptblock]$Work,[scriptblock]$Done)
+    if($State['FileBusy']){ $State.Ui.Details.Text='YUMRAM is still working on the last file - one moment.'; return }
+    $State['FileBusy']=$true; $State['FileDone']=$Done
+    $old=$null; if($null -ne $Button){ try{ $old=$Button.Content; $Button.Content=$Busy; $Button.IsEnabled=$false }catch{} }
+    $State['FileButton']=@{Button=$Button;Content=$old}
+    $State.Ui.Details.Text=$Busy
+    try{ Start-YumSecurityJob -State $State -More 'Core\TypeCache.ps1','Core\YumScan.ps1' -Argument $Argument -Work $Work -Done { param($st,$res)
+        $st['FileBusy']=$false
+        $b=$st['FileButton']; $st['FileButton']=$null
+        if($b -and $null -ne $b.Button){ try{ $b.Button.Content=$b.Content; $b.Button.IsEnabled=$true }catch{} }
+        try{ Update-YumSecurityExplanation -State $st }catch{}   # the panel's buttons show the line selected now
+        $d=$st['FileDone']; $st['FileDone']=$null
+        if($d){ & $d $st $res }
+    } }catch{ $State['FileBusy']=$false; if($null -ne $Button){ try{ $Button.Content=$old; $Button.IsEnabled=$true }catch{} }; throw }
+}
+
 function Start-YumVirusTotalCheck {
     # 5.28.5: asks VirusTotal about one flagged file (in the background) and shows the answer in plain words. When every
     # engine says clean, the find is no longer counted.
     param([hashtable]$State,$Row,[string]$Path,[string]$Sha256)
-    $State.Ui.Details.Text=('Asking VirusTotal about {0}… (only its fingerprint is sent)' -f [IO.Path]::GetFileName($Path))
+    $State.Ui.Details.Text=('Asking VirusTotal about {0}… (only its fingerprint is sent)' -f (Get-YumFindFileName $Path))
     Start-YumSecurityJob -State $State -Argument ([pscustomobject]@{Sha256=$Sha256;Path=$Path}) -Work {
         param($a) $r=Invoke-YumVirusTotalLookup -Sha256 $a.Sha256
         if(-not $r.Ok){ return [pscustomobject]@{Path=$a.Path;Ok=$false;Clean=$false;Text=[string]$r.Text} }
@@ -469,7 +536,7 @@ function Start-YumVirusTotalCheck {
         $o=@($res | Where-Object { $_ -and $_.PSObject.Properties['Clean'] } | Select-Object -Last 1)
         if(-not $o.Count){ $st.Ui.Details.Text='VirusTotal could not be asked - try again in a minute.'; return }
         $o=$o[0]
-        $st.Ui.Details.Text=('{0}: {1}' -f [IO.Path]::GetFileName([string]$o.Path),[string]$o.Text)
+        $st.Ui.Details.Text=('{0}: {1}' -f (Get-YumFindFileName ([string]$o.Path)),[string]$o.Text)
         try{ $st.Ui.ExplainAdvice.Text=[string]$o.Text }catch{}
         if($o.Clean){ Remove-YumVirusTotalCleanFinds -State $st -Paths @([string]$o.Path) }
     }
@@ -513,12 +580,15 @@ function Start-YumVirusTotalAfterScan {
 
 function Invoke-YumSecurityAction {
     param([hashtable]$State,[switch]$Second,[string]$Action)
-    $ui=$State.Ui; $r=$ui.Items.SelectedItem; if($null -eq $r -and -not $Action){return}
+    $ui=$State.Ui; $r=$ui.Items.SelectedItem
+    $btn=$State['ClickButton']; $State['ClickButton']=$null   # 5.28.6 (#38): the button pressed (it shows "working…")
+    if($null -eq $r -and -not $Action){return}
     $a=$(if($Action){$Action}else{[string]$r.Action})
     if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'wginstall'{'open:https://www.wireguard.com/install/'};'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'virustotal'}; 'adblockupdate'{'adblockoff'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
     try{
         if($a -like 'open:*'){ Start-Process $a.Substring(5); return }
         switch($a){
+            'links' { [void](Show-YumSecurityLinksMenu -Button $btn); $ui.Details.Text='Pick a website - it opens in your browser.' }   # 5.28.6 (GitHub #38)
             'clamremove' {
                 # 5.27.8: the ClamAV copy YUMRAM installed earlier - engine and virus list only; the quarantine stays.
                 $r2=Remove-YumOldClamAv
@@ -570,10 +640,17 @@ function Invoke-YumSecurityAction {
                     try{ if([string]$p.MainModule.FileName -eq $f){ $p.Kill(); [void]$p.WaitForExit(3000) } }catch{}
                 }
                 $gs=''; if($g.PSObject.Properties['Sha256']){ $gs=[string]$g.Sha256 }   # 5.28.4 (#15): only the exact file Guard flagged
-                $res=Move-YumToQuarantine -Path $f -Threat ('YUMRAM Guard: '+$g.Why) -Sha256 $gs
-                $ui.Details.Text=[string]$res.Message; $State.Message=[string]$res.Message
-                if($res.Success -or -not [IO.File]::Exists($f)){ Remove-YumGuardAlertRow $g; try{ Show-YumToast -Text 'Stopped and moved to quarantine' }catch{} }
-                $State.Guard=@(ConvertTo-YumGuardRows); $State.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $State
+                # 5.28.6 (GitHub #38): the file is checked and moved in the background (Start-YumFileWork).
+                Start-YumFileWork -State $State -Button $btn -Busy 'Moving to quarantine…' -Argument ([pscustomobject]@{Path=$f;Threat=('YUMRAM Guard: '+$g.Why);Sha256=$gs;Alert=$g}) -Work {
+                    param($x) $q=Move-YumToQuarantine -Path $x.Path -Threat $x.Threat -Sha256 $x.Sha256
+                    [pscustomobject]@{Path=$x.Path;Alert=$x.Alert;Success=[bool]$q.Success;Message=[string]$q.Message}
+                } -Done { param($st,$res)
+                    $o=@($res | Where-Object { $_ -and $_.PSObject.Properties['Success'] } | Select-Object -Last 1)
+                    if(-not $o.Count){ $st.Ui.Details.Text='Not moved: YUMRAM could not finish. Try again.'; return }
+                    $o=$o[0]; $st.Ui.Details.Text=[string]$o.Message; $st.Message=[string]$o.Message
+                    if($o.Success -or -not [IO.File]::Exists([string]$o.Path)){ Remove-YumGuardAlertRow $o.Alert; try{ Show-YumToast -Text 'Stopped and moved to quarantine' }catch{} }
+                    $st.Guard=@(ConvertTo-YumGuardRows); $st.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $st
+                }
             }
             'guardallow' {
                 $g=$r.Data
@@ -599,9 +676,9 @@ function Invoke-YumSecurityAction {
                 $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Turn on YUMRAM's free VPN?`n`nIt runs on Cloudflare WARP (free, no account, no data limit). YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent.`n`nBy pressing Yes you accept Cloudflare's terms and privacy policy:`n{0}`n{1}`n`nThen Windows asks for administrator permission once.{2}" -f $script:YumWarpTermsUrl,$script:YumWarpPrivacyUrl,$(if(Test-YumVpnGameRunning){"`n`nA game is running - connecting changes this PC's internet address and online games will disconnect."}else{''})),'YUMRAM - free VPN',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question)
                 if($ans -ne [System.Windows.MessageBoxResult]::Yes){ return }
                 $ui.Details.Text='Setting up your free VPN…'
-                Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Conf=(New-YumWarpConfig);Error=''} }catch{ [pscustomobject]@{Conf=$null;Error=$_.Exception.Message} } } -Done { param($st,$res)
+                Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Conf=(New-YumWarpConfig);Error=''} }catch{ [pscustomobject]@{Conf=$null;Error=(ConvertTo-YumPlainError $_)} } } -Done { param($st,$res)
                     $r2=$res | Select-Object -Last 1
-                    if(-not $r2 -or -not $r2.Conf){ $m='The free VPN could not be set up: '+$(if($r2){[string]$r2.Error}else{'no answer'})+' - check the internet connection and try again.'; $st.Ui.Details.Text=$m; try{ Write-YumLog ('Free VPN: '+$m) }catch{}; return }
+                    if(-not $r2 -or -not $r2.Conf){ $m='The free VPN could not be set up. '+(Get-YumTryAgainText $(if($r2){[string]$r2.Error}else{''})); $st.Ui.Details.Text=$m; try{ Write-YumLog ('Free VPN: '+$m) }catch{}; return }
                     Add-YumVpnConfigFile -State $st -Path ([string]$r2.Conf.FileName) -Text ([string]$r2.Conf.Text) -NoAsk
                 }
             }
@@ -610,9 +687,9 @@ function Invoke-YumSecurityAction {
                 # accepted when it was turned on) and replace the tunnel's config - one Windows prompt.
                 $script:Yum['WarpHealth']=$null
                 $ui.Details.Text='Repairing your free VPN…'
-                Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Conf=(New-YumWarpConfig);Error=''} }catch{ [pscustomobject]@{Conf=$null;Error=$_.Exception.Message} } } -Done { param($st,$res)
+                Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Conf=(New-YumWarpConfig);Error=''} }catch{ [pscustomobject]@{Conf=$null;Error=(ConvertTo-YumPlainError $_)} } } -Done { param($st,$res)
                     $r2=$res | Select-Object -Last 1
-                    if(-not $r2 -or -not $r2.Conf){ $m='The free VPN could not be repaired: '+$(if($r2){[string]$r2.Error}else{'no answer'})+' - check the internet connection and try again.'; $st.Ui.Details.Text=$m; try{ Write-YumLog $m }catch{}; return }
+                    if(-not $r2 -or -not $r2.Conf){ $m='The free VPN could not be repaired. '+(Get-YumTryAgainText $(if($r2){[string]$r2.Error}else{''})); $st.Ui.Details.Text=$m; try{ Write-YumLog $m }catch{}; return }
                     Add-YumVpnConfigFile -State $st -Path ([string]$r2.Conf.FileName) -Text ([string]$r2.Conf.Text) -NoAsk
                 }
             }
@@ -620,9 +697,9 @@ function Invoke-YumSecurityAction {
                 # 5.28.4: a free VPN set up before 5.27.9 gets Cloudflare's malware-blocking DNS. A new device is registered
                 # and installed first; only then does Cloudflare forget the old one (declined prompt = VPN unchanged).
                 $ui.Details.Text='Turning on malware blocking for your free VPN…'
-                Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Conf=(New-YumWarpConfig -Replace);Error=''} }catch{ [pscustomobject]@{Conf=$null;Error=$_.Exception.Message} } } -Done { param($st,$res)
+                Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Conf=(New-YumWarpConfig -Replace);Error=''} }catch{ [pscustomobject]@{Conf=$null;Error=(ConvertTo-YumPlainError $_)} } } -Done { param($st,$res)
                     $r2=$res | Select-Object -Last 1
-                    if(-not $r2 -or -not $r2.Conf){ $m='Malware blocking could not be turned on: '+$(if($r2){[string]$r2.Error}else{'no answer'})+' - your free VPN is unchanged. Check the internet connection and try again.'; $st.Ui.Details.Text=$m; try{ Write-YumLog $m }catch{}; return }
+                    if(-not $r2 -or -not $r2.Conf){ $m='Malware blocking could not be turned on - your free VPN is unchanged. '+(Get-YumTryAgainText $(if($r2){[string]$r2.Error}else{''})); $st.Ui.Details.Text=$m; try{ Write-YumLog $m }catch{}; return }
                     $st['WarpSwap']=$r2.Conf
                     Add-YumVpnConfigFile -State $st -Path ([string]$r2.Conf.FileName) -Text ([string]$r2.Conf.Text) -NoAsk -OnResult { param($st2,[bool]$ok)
                         $conf=$st2['WarpSwap']; $st2['WarpSwap']=$null
@@ -649,6 +726,8 @@ function Invoke-YumSecurityAction {
                 # and froze YUMRAM ("Not responding"). Now it all runs in the background. Switching location (disconnect,
                 # then connect) queues the second step until the first has finished.
                 if($State['WgConnectingNow']){ $State['WgQueued']=[pscustomobject]@{Row=$r;Action=$a}; return }
+                # 5.28.6 (GitHub #38): turned off by you = it stays off on this network (open-Wi-Fi auto-connect waits for another one).
+                if(-not $c){ Set-YumVpnAutoHold -Why 'off' }
                 $ui.Details.Text=$(if($c){'Connecting {0}…' -f $t.Label}else{'Disconnecting {0}…' -f $t.Label})
                 $State.WgConnecting=$t; $State['WgConnectingNow']=$true; try{ Update-YumVpnSimple -State $State }catch{}
                 Start-YumSecurityJob -State $State -Argument ([pscustomobject]@{Name=[string]$t.Name;Connect=$c}) -Work { param($a)
@@ -667,6 +746,8 @@ function Invoke-YumSecurityAction {
                        elseif([bool]$rr.Off){ 'The VPN server {0} did not answer, so YUMRAM switched it off to give your internet back. Use Fastest (the free VPN) instead.' -f $tt.Label }
                        else{ 'The VPN server {0} is not answering, so (with the kill switch) there is no internet. Disconnect, or add a config for another server.' -f $tt.Label }
                     $st.Ui.Details.Text=$m; try{ Show-YumToast -Text $m -Kind $(if($m -match 'not answering|did not answer|did not allow'){'Warn'}else{'Ok'}) -Seconds 8 }catch{}; try{ Write-YumLog ('VPN: {0}' -f $m) }catch{}
+                    # 5.28.6 (GitHub #38): a server that did not answer is not tried again by itself on this network.
+                    try{ if($rr -and [bool]$rr.Connect -and -not [bool]$rr.Ok){ Set-YumVpnAutoHold -Why 'failed' } elseif($rr -and [bool]$rr.Connect){ $script:Yum['VpnAutoFail']=$null } }catch{}
                     try{ Update-YumVpnSimple -State $st }catch{}
                     $q=$st['WgQueued']; $st['WgQueued']=$null
                     if($null -ne $q){ try{ foreach($x in @($st.Ui.Items.ItemsSource)){ if([string]$x.Name -eq [string]$q.Row.Name){ $st.Ui.Items.SelectedItem=$x } }; Invoke-YumSecurityAction -State $st -Action ([string]$q.Action) }catch{ try{ Write-YumLogException -Context 'Queued VPN step' -Exception $_.Exception }catch{} } }
@@ -684,6 +765,7 @@ function Invoke-YumSecurityAction {
             'wgauto' {
                 $on=($script:Yum.Config['VpnAutoConnectOpenWifi'] -eq $false); $script:Yum.Config['VpnAutoConnectOpenWifi']=$on; [void](Save-YumConfig)
                 $script:Yum['WifiWatchSig']=''   # look at the current network again
+                Clear-YumVpnAutoHold   # 5.28.6 (#38): switched on by you = try on this network again
                 try{ Show-YumToast -Text $(if($on){'Your VPN will connect by itself on open Wi-Fi'}else{'Auto-connect on open Wi-Fi turned off'}) }catch{}
                 Update-YumWireGuardRows -State $State
             }
@@ -743,18 +825,28 @@ function Invoke-YumSecurityAction {
             }
             'virustotal' {
                 # 5.25.0: only the file's SHA-256 leaves the PC (in the address), and only on this click.
-                $f=[string]$r.Data.Path
-                if(-not $f -or -not [IO.File]::Exists($f)){ $ui.Details.Text=('The file is not there any more: {0}' -f $f); return }
-                $h=(Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant()
-                # 5.28.5: with the user's own VirusTotal key (optional, Settings > Privacy and data) YUMRAM asks by itself and
-                # shows the answer here. Without one it opens the file's VirusTotal page straight away - no account, no key
-                # window (user: "it needs to work for everyone").
-                if(-not (Test-YumVirusTotalReady)){
-                    Start-Process ('https://www.virustotal.com/gui/file/{0}' -f $h)
-                    $ui.Details.Text=('Opened VirusTotal for {0} (only its fingerprint was sent, not the file). "Not found" there means nobody has uploaded this exact file yet.' -f [IO.Path]::GetFileName($f))
-                    return
+                # 5.28.6 (GitHub #38): a find inside a zip or a hidden stream is looked up by the file that holds it (it said
+                # "not there any more"), and the file is hashed in the background (a big one froze the window).
+                $find=[string]$r.Data.Path
+                $f=$(if($find){ Get-YumScanFindHost -Path $find }else{ '' })
+                if(-not $f -or -not [IO.File]::Exists($f)){ $ui.Details.Text=('The file is not there any more: {0}' -f $find); return }
+                Start-YumFileWork -State $State -Button $btn -Busy ('Reading the fingerprint of {0}…' -f (Get-YumFindFileName $f)) -Argument ([pscustomobject]@{File=$f;Find=$find}) -Work {
+                    param($x) $h=''; try{ $h=(Get-FileHash -LiteralPath $x.File -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() }catch{}
+                    [pscustomobject]@{File=$x.File;Find=$x.Find;Sha256=$h}
+                } -Done { param($st,$res)
+                    $o=@($res | Where-Object { $_ -and $_.PSObject.Properties['Sha256'] } | Select-Object -Last 1)
+                    if(-not $o.Count -or -not [string]$o[0].Sha256){ $st.Ui.Details.Text='YUMRAM could not read the file (it is in use or protected). Try again in a moment.'; return }
+                    $o=$o[0]
+                    # 5.28.5: with the user's own VirusTotal key (optional, Settings > Privacy and data) YUMRAM asks by itself and
+                    # shows the answer here. Without one it opens the file's VirusTotal page straight away - no account, no key
+                    # window (user: "it needs to work for everyone").
+                    if(-not (Test-YumVirusTotalReady)){
+                        Start-Process ('https://www.virustotal.com/gui/file/{0}' -f [string]$o.Sha256)
+                        $st.Ui.Details.Text=('Opened VirusTotal for {0} (only its fingerprint was sent, not the file). "Not found" there means nobody has uploaded this exact file yet.' -f (Get-YumFindFileName ([string]$o.File)))
+                        return
+                    }
+                    Start-YumVirusTotalCheck -State $st -Row $null -Path ([string]$o.Find) -Sha256 ([string]$o.Sha256)
                 }
-                Start-YumVirusTotalCheck -State $State -Row $r -Path $f -Sha256 $h
             }
             'openloc' {
                 $f=[string]$r.Data.Path
@@ -805,9 +897,16 @@ function Invoke-YumSecurityAction {
             }
             'quarantine' {
                 $qs=''; $qi=''; if($r.Data.PSObject.Properties['Sha256']){ $qs=[string]$r.Data.Sha256 }; if($r.Data.PSObject.Properties['FileId']){ $qi=[string]$r.Data.FileId }   # 5.28.4 (#15): only the exact file the scan found
-                $res=Move-YumToQuarantine -Path (([string]$r.Data.Path -split ">")[0]) -Threat ([string]$r.Data.Threat) -Sha256 $qs -FileId $qi
-                $ui.Details.Text=[string]$res.Message; $State.Message=[string]$res.Message
-                if($res.Success){ $State.ClamFound=@($State.ClamFound | Where-Object { [string]$_.Data.Path -ne [string]$r.Data.Path }); $State.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $State; try{ Show-YumToast -Text 'Moved to quarantine' }catch{} }
+                # 5.28.6 (GitHub #38): checked and moved in the background - a big file froze the window (Start-YumFileWork).
+                Start-YumFileWork -State $State -Button $btn -Busy 'Moving to quarantine…' -Argument ([pscustomobject]@{Path=(([string]$r.Data.Path -split ">")[0]);Find=[string]$r.Data.Path;Threat=[string]$r.Data.Threat;Sha256=$qs;FileId=$qi}) -Work {
+                    param($x) $q=Move-YumToQuarantine -Path $x.Path -Threat $x.Threat -Sha256 $x.Sha256 -FileId $x.FileId
+                    [pscustomobject]@{Find=$x.Find;Success=[bool]$q.Success;Message=[string]$q.Message}
+                } -Done { param($st,$res)
+                    $o=@($res | Where-Object { $_ -and $_.PSObject.Properties['Success'] } | Select-Object -Last 1)
+                    if(-not $o.Count){ $st.Ui.Details.Text='Not moved: YUMRAM could not finish. Try again.'; return }
+                    $o=$o[0]; $st.Ui.Details.Text=[string]$o.Message; $st.Message=[string]$o.Message
+                    if($o.Success){ $st.ClamFound=@($st.ClamFound | Where-Object { [string]$_.Data.Path -ne [string]$o.Find }); $st.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $st; try{ Show-YumToast -Text 'Moved to quarantine' }catch{} }
+                }
             }
             'restore' {
                 $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Put this file back?`n`n{0}`n`nWhy it was quarantined: {1}. Only do this if you are sure it is a false alarm." -f $r.Data.Original,$r.Data.Threat),'YUMRAM - Quarantine',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Warning)
@@ -822,7 +921,7 @@ function Invoke-YumSecurityAction {
                 $State.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $State
             }
         }
-    }catch{ $ui.Details.Text=('Not done: {0}' -f $_.Exception.Message) }
+    }catch{ $ui.Details.Text=('Not done. {0}' -f (ConvertTo-YumPlainError $_)) }   # 5.28.6 (#38): plain words
 }
 
 function Invoke-YumClamBackground {
@@ -970,7 +1069,7 @@ function Add-YumVpnConfigFile {
     if(-not $info.Valid){ & $tell $State $false; [void][System.Windows.MessageBox]::Show($script:Yum.Window,("This config cannot be used:`n`n{0}" -f ($info.Problems -join "`n")),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::OK,[System.Windows.MessageBoxImage]::Warning); return }
     $ans=if($NoAsk){ [System.Windows.MessageBoxResult]::OK }else{[System.Windows.MessageBox]::Show($script:Yum.Window,("Add this VPN tunnel?`n`nServer: {0}{1}`nKill switch: {2}`n`nWindows asks for administrator permission once. The config (with its private key) is kept where only administrators can read it, and from then on Connect / Disconnect is one click with no prompt - you never need the file again. It connects right away{3}." -f $info.Endpoint,$(if($info.Provider){" ($($info.Provider))"}else{''}),$(if($info.KillSwitch){'on - nothing leaks if the tunnel drops'}else{'off - only some traffic goes through the tunnel'}),$(if(Test-YumVpnGameRunning){' (a game is running - online games will disconnect)'}else{''})),'YUMRAM - VPN',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question) }
     if($ans -ne [System.Windows.MessageBoxResult]::OK){ & $tell $State $false; return }
-    try{ $add=Start-YumWireGuardAdd -Path $Path -Text $Text }catch{ & $tell $State $false; $ui.Details.Text=('Not added: {0}' -f $(if($_.Exception.Message -match '(?i)cancel'){'Windows'' administrator permission was not given.'}else{$_.Exception.Message})); return }
+    try{ $add=Start-YumWireGuardAdd -Path $Path -Text $Text }catch{ & $tell $State $false; $ui.Details.Text=('Not added: {0}' -f $(if($_.Exception.Message -match '(?i)cancel'){'Windows'' administrator permission was not given.'}else{ConvertTo-YumPlainError $_})); return }
     # 5.27.7: the country picked in YUMRAM names the tunnel when the file name does not say it.
     if($add -and $Country -and -not (Get-YumVpnConfigCountry -FileName $Path) -and (Get-YumVpnCountryName $Country)){ $add.Label=('{0} - {1}' -f (Get-YumVpnCountryName $Country),$(if($add.Info.Provider){$add.Info.Provider}else{'Proton VPN free'})) }
     $State.WgPending=$add
@@ -1006,43 +1105,155 @@ function Invoke-YumVpnConfigWatch {
     Add-YumVpnConfigFile -State $w.State -Path $new[0].FullName -Country ([string]$w['Country'])
 }
 
+function Get-YumRealNetworkSig {
+    # 5.28.6 (GitHub #38): the network this PC is really on - each adapter that is up, except loopback and VPN tunnels
+    # (any brand, YUMRAM's own included, and private networks such as Tailscale): its id, IPv4 addresses and gateways.
+    # The tunnel's own adapter used to be part of it, so turning the VPN off looked like a new network and open-Wi-Fi
+    # auto-connect turned it straight back on (and a dead server connected and disconnected every 35-40 s).
+    # -Adapters (tests): @{Id;Name;Description;Type;Addresses;Gateways}.
+    param([object[]]$Adapters=$null)
+    if($null -eq $Adapters){
+        $Adapters=@(foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
+            if([string]$n.OperationalStatus -ne 'Up'){ continue }
+            $ip=$null; try{ $ip=$n.GetIPProperties() }catch{}
+            [pscustomobject]@{Id=[string]$n.Id;Name=[string]$n.Name;Description=[string]$n.Description;Type=[string]$n.NetworkInterfaceType
+                Addresses=@(if($ip){ $ip.UnicastAddresses | Where-Object { [string]$_.Address.AddressFamily -eq 'InterNetwork' } | ForEach-Object { [string]$_.Address } })
+                Gateways=@(if($ip){ $ip.GatewayAddresses | Where-Object { [string]$_.Address.AddressFamily -eq 'InterNetwork' } | ForEach-Object { [string]$_.Address } })}
+        })
+    }
+    $parts=@(foreach($a in @($Adapters)){
+        if($null -eq $a -or [string]$a.Type -in 'Loopback','Tunnel'){ continue }
+        $t=('{0} {1}' -f $a.Name,$a.Description)
+        if((Get-YumVpnAdapterKind -Text $t -Type ([string]$a.Type)) -or $t -match '(?i)\byumram\b'){ continue }
+        '{0}={1}/{2}' -f $a.Id,((@($a.Addresses) | Sort-Object) -join ','),((@($a.Gateways) | Sort-Object) -join ',')
+    })
+    return ((@($parts) | Sort-Object) -join '|')
+}
+
+function Get-YumOpenVpnPageState {
+    # The VPN page's state when it has been opened, else $null (strict mode: never an unset variable).
+    try{ $vp=$script:Yum.Pages['Vpn']; if($vp -and $vp.Window -and $vp.Window.Tag -is [hashtable]){ return $vp.Window.Tag } }catch{}
+    return $null
+}
+
+function Set-YumVpnAutoHold {
+    # 5.28.6 (GitHub #38): open-Wi-Fi auto-connect leaves this network alone - the VPN was turned off here ('off') or its
+    # server did not answer ('failed'). It connects by itself again only on another network, or when you switch
+    # auto-connect on again.
+    param([ValidateSet('off','failed')][string]$Why,[string]$Sig=(Get-YumRealNetworkSig))
+    $script:Yum['VpnAutoHold']=@{Sig=$Sig;Why=$Why;At=(Get-Date)}
+}
+
+function Clear-YumVpnAutoHold { $script:Yum['VpnAutoHold']=$null; $script:Yum['VpnAutoFail']=$null }
+
+function Test-YumVpnAutoHeld {
+    # True while auto-connect must leave this network alone. Records of another network are dropped (it really changed).
+    param([string]$Sig)
+    foreach($k in 'VpnAutoHold','VpnAutoFail'){ $h=$script:Yum[$k]; if($h -and [string]$h.Sig -ne $Sig){ $script:Yum[$k]=$null } }
+    $h=$script:Yum['VpnAutoHold']
+    return [bool]($h -and [string]$h.Sig -eq $Sig)
+}
+
+function Register-YumVpnAutoFailure {
+    # A failed auto-connect backs off: one more try on this network 2 minutes later; a second failure stops it there
+    # (held) and is the only one said out loud. Returns @{Count;GiveUp}.
+    param([string]$Sig,[datetime]$Now=(Get-Date))
+    $f=$script:Yum['VpnAutoFail']
+    if($null -eq $f -or [string]$f.Sig -ne $Sig){ $f=@{Sig=$Sig;Count=0;RetryAt=$null} }
+    $f.Count=[int]$f.Count+1
+    $give=($f.Count -ge 2)
+    $f.RetryAt=$(if($give){$null}else{$Now.AddMinutes(2)})
+    $script:Yum['VpnAutoFail']=$f
+    if($give){ Set-YumVpnAutoHold -Why 'failed' -Sig $Sig }
+    return [pscustomobject]@{Count=[int]$f.Count;GiveUp=[bool]$give}
+}
+
+function Test-YumVpnAutoRetryDue {
+    # The one more try after a failed auto-connect is due (used once).
+    param([string]$Sig,[datetime]$Now=(Get-Date))
+    $f=$script:Yum['VpnAutoFail']
+    if($null -eq $f -or [string]$f.Sig -ne $Sig -or $null -eq $f.RetryAt){ return $false }
+    if($Now -lt [datetime]$f.RetryAt){ return $false }
+    $f.RetryAt=$null
+    return $true
+}
+
 function Invoke-YumOpenWifiWatch {
-    # 5.19.2: joined an open Wi-Fi (no password) with no VPN connected -> one notice per network. Cheap: the network
-    # details (netsh) are read only when the network actually changes; called from the window timer.
+    # 5.19.2: joined an open Wi-Fi (no password) with no VPN connected -> one notice per network. Called from the window
+    # timer; cheap: the network details are read only when the network really changes.
+    # 5.28.6 (GitHub #38): (1) the network is the real one (Get-YumRealNetworkSig), not the VPN's own adapter; (2) a VPN
+    # you turned off - or whose server did not answer twice - stays off on this network (Set-YumVpnAutoHold); (3) all
+    # the slow work (netsh, starting the tunnel, waiting for the server: up to about 35 s) runs in the background, the
+    # way the VPN page's buttons do since 5.28.5 (Start-YumSecurityJob). It ran on the window's thread and froze YUMRAM.
     try{
         if($script:Yum.Config['OpenWifiWarning'] -eq $false){ return }
         if(((Get-Date)-[datetime]$script:Yum['LastWifiWatch']).TotalSeconds -lt 15){ return }
         $script:Yum['LastWifiWatch']=Get-Date
+        if($script:Yum['WifiWatchBusy']){ try{ if(((Get-Date)-[datetime]$script:Yum['WifiWatchBusyAt']).TotalMinutes -lt 2){ return } }catch{ return } }   # the last look is still running
         # 5.27.6: auto-connect waited for a game - once the game is closed, look at this network again.
         if($script:Yum['WifiWatchGameSkip'] -and -not (Test-YumVpnGameRunning)){ $script:Yum['WifiWatchGameSkip']=$false; $script:Yum['WifiWatchSig']='' }
-        $sig=@([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -ne 'Loopback' } | ForEach-Object { $_.Id+':'+(@($_.GetIPProperties().UnicastAddresses | ForEach-Object { [string]$_.Address }) -join ',') }) -join '|'
-        if($sig -eq [string]$script:Yum['WifiWatchSig']){ return }
+        $sig=Get-YumRealNetworkSig
+        $retry=Test-YumVpnAutoRetryDue -Sig $sig
+        if($sig -eq [string]$script:Yum['WifiWatchSig'] -and -not $retry){ return }
+        # The VPN page is connecting or disconnecting right now: look again next time.
+        $pg=Get-YumOpenVpnPageState; if($pg -and $pg['WgConnectingNow']){ return }
         $script:Yum['WifiWatchSig']=$sig
-        $pl=Get-YumNetworkPlace
-        if(-not $pl.Open -or @(Get-YumVpnTunnels).Count){ return }
-        # 5.27.5: connect your own WireGuard tunnel by itself (every time, not once per network; no prompt).
-        $t=$null; try{ $t=Invoke-YumWireGuardAutoConnect }catch{}
-        if($null -eq $t -and (Test-YumVpnGameRunning)){ $script:Yum['WifiWatchGameSkip']=$true }
-        if($null -ne $t){
-            # Announce it only once traffic flows; a server that never answers is disconnected again so the kill
-            # switch does not leave you without internet.
-            $bg=@{Jobs=0;Tunnel=$t;Wifi=[string]$pl.Name}
-            Start-YumSecurityJob -State $bg -Argument ([string]$t.Name) -Work { param($a) Wait-YumWireGuardTraffic -Seconds 20 -Name $a } -Done { param($st,$res)
-                $tt=$st.Tunnel
-                if([bool]($res | Select-Object -Last 1)){ $m=('Open Wi-Fi "{0}" - YUMRAM connected your VPN ({1}).' -f $st.Wifi,$tt.Label); try{ Show-YumTrayNotice -Title 'YUMRAM - VPN connected' -Text $m }catch{}; try{ Show-YumToast -Text ('Open Wi-Fi - VPN connected ({0})' -f $tt.Label) }catch{} }
-                else { [void](Set-YumWireGuardTunnelState -Name ([string]$tt.Name) -Connect $false); $m=('Open Wi-Fi "{0}": your VPN server ({1}) did not answer, so YUMRAM disconnected it again. Avoid signing in anywhere on this Wi-Fi.' -f $st.Wifi,$tt.Label); try{ Show-YumTrayNotice -Title 'YUMRAM - VPN did not connect' -Text $m }catch{}; try{ Show-YumToast -Text 'Open Wi-Fi - VPN server not answering' -Kind Warn -Seconds 6 }catch{} }
-                try{ Write-YumLog $m }catch{}
+        $auto=(($script:Yum.Config['VpnAutoConnectOpenWifi'] -ne $false) -and -not (Test-YumVpnAutoHeld -Sig $sig))
+        if($auto -and (Test-YumVpnGameRunning)){ $auto=$false; $script:Yum['WifiWatchGameSkip']=$true }
+        $script:Yum['WifiWatchBusy']=$true; $script:Yum['WifiWatchBusyAt']=Get-Date
+        Start-YumSecurityJob -State @{Jobs=0;Sig=$sig} -Quiet -Argument ([pscustomobject]@{Auto=[bool]$auto}) -Work { param($a)
+            $pl=Get-YumNetworkPlace
+            $o=[pscustomobject]@{Place=$pl;VpnUp=$false;Tried=$false;Tunnel=$null;Ok=$false;Off=$false}
+            if(-not $pl.Open){ return $o }
+            if(@(Get-YumVpnTunnels).Count){ $o.VpnUp=$true; return $o }
+            if(-not $a.Auto){ return $o }
+            # 5.27.5: connect your own tunnel by itself (no prompt). It counts only once traffic flows; a server that never
+            # answers is switched off again so the kill switch does not leave you without internet.
+            $t=Invoke-YumWireGuardAutoConnect
+            if($null -eq $t){ return $o }
+            $o.Tried=$true; $o.Tunnel=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label}
+            $o.Ok=[bool](Wait-YumWireGuardTraffic -Seconds 20 -Name ([string]$t.Name))
+            if(-not $o.Ok){ $o.Off=[bool](Set-YumWireGuardTunnelState -Name ([string]$t.Name) -Connect $false) }
+            return $o
+        } -Done { param($st,$res) Complete-YumOpenWifiWatch -Sig ([string]$st.Sig) -Result (@($res | Where-Object { $_ -and $_.PSObject.Properties['Tried'] }) | Select-Object -Last 1) }
+    }catch{ $script:Yum['WifiWatchBusy']=$false; try{ Write-YumLogException -Context 'Open Wi-Fi watch failed' -Exception $_.Exception }catch{} }
+}
+
+function Complete-YumOpenWifiWatch {
+    # 5.28.6 (GitHub #38): the background look is done (window thread) - say what happened, once.
+    param([string]$Sig,$Result)
+    $script:Yum['WifiWatchBusy']=$false
+    if($null -eq $Result -or $null -eq $Result.Place -or -not $Result.Place.Open -or $Result.VpnUp){ return }
+    $wifi=[string]$Result.Place.Name
+    if($Result.Tried){
+        $label=[string]$Result.Tunnel.Label; $m=''
+        if($Result.Ok){
+            $script:Yum['VpnAutoFail']=$null
+            $m=('Open Wi-Fi "{0}" - YUMRAM connected your VPN ({1}).' -f $wifi,$label)
+            try{ Show-YumTrayNotice -Title 'YUMRAM - VPN connected' -Text $m }catch{}; try{ Show-YumToast -Text ('Open Wi-Fi - VPN connected ({0})' -f $label) }catch{}
+        } else {
+            $f=Register-YumVpnAutoFailure -Sig $Sig
+            if($f.GiveUp -or -not $Result.Off){
+                # Said once: after this, no more tries and no more notices on this network.
+                if(-not $Result.Off){ Set-YumVpnAutoHold -Why 'failed' -Sig $Sig }
+                $m=$(if($Result.Off){ 'Open Wi-Fi "{0}": your VPN server ({1}) did not answer, so YUMRAM stopped trying on this Wi-Fi. Press Connect on the VPN page to try again - and avoid signing in anywhere until the VPN is on.' -f $wifi,$label }else{ 'Open Wi-Fi "{0}": your VPN server ({1}) did not answer and YUMRAM could not turn it off. Open the VPN page and press Turn off VPN to get your internet back.' -f $wifi,$label })
+                try{ Show-YumTrayNotice -Title 'YUMRAM - VPN did not connect' -Text $m }catch{}; try{ Show-YumToast -Text 'Open Wi-Fi - VPN server not answering' -Kind Warn -Seconds 6 }catch{}
+            } else {
+                $m=('Open Wi-Fi "{0}": your VPN server ({1}) did not answer, so YUMRAM turned it off again. It tries once more in 2 minutes.' -f $wifi,$label)
             }
-            return
         }
-        $vs=Get-YumVpnState; $warned=@($vs.WarnedWifi | Where-Object { $_ })
-        if($warned -contains [string]$pl.Name){ return }
-        Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=@($vs.HomeOrgs);WarnedWifi=@(@($warned)+@([string]$pl.Name) | Select-Object -Last 50)})
-        $msg=('"{0}" is an open Wi-Fi (no password) and no VPN is on. Anyone nearby can read what is not encrypted - connect your VPN first.' -f $pl.Name)
-        try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text $msg }catch{}
-        try{ Show-YumToast -Text ('Open Wi-Fi "{0}" - turn on your VPN' -f $pl.Name) }catch{}
-        try{ Write-YumLog ('Open Wi-Fi warning: {0}' -f $pl.Name) }catch{}
-    }catch{}
+        try{ Write-YumLog $m }catch{}
+        try{ $pg=Get-YumOpenVpnPageState; if($pg -and $pg['Ui']){ Update-YumWireGuardRows -State $pg } }catch{}
+        return
+    }
+    # Not connected by YUMRAM (auto-connect off or held here, a game running, no tunnel): one notice per Wi-Fi name.
+    $vs=Get-YumVpnState; $warned=@($vs.WarnedWifi | Where-Object { $_ })
+    if($warned -contains $wifi){ return }
+    Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=@($vs.HomeOrgs);WarnedWifi=@(@($warned)+@($wifi) | Select-Object -Last 50)})
+    $msg=('"{0}" is an open Wi-Fi (no password) and no VPN is on. Anyone nearby can read what is not encrypted - connect your VPN first.' -f $wifi)
+    try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text $msg }catch{}
+    try{ Show-YumToast -Text ('Open Wi-Fi "{0}" - turn on your VPN' -f $wifi) }catch{}
+    try{ Write-YumLog ('Open Wi-Fi warning: {0}' -f $wifi) }catch{}
 }
 
 # ------------------------------------------------------------------ 5.27.5: YUMRAM Guard
@@ -1150,7 +1361,7 @@ function Watch-YumWireGuardJob {
         # 5.28.4 (#14): the helper's report (in the admin-only status folder; it tidies those itself), and the sealed
         # settings are deleted here, by this account - never by the administrator helper.
         $res=Read-YumVpnAdminResult -Job $j.Job; Remove-YumVpnStaging -Job $j.Job
-        $msg=''; try{ $msg=[string](& $j.Done $st $res | Select-Object -Last 1) }catch{ $msg=$_.Exception.Message }
+        $msg=''; try{ $msg=[string](& $j.Done $st $res | Select-Object -Last 1) }catch{ $msg=(ConvertTo-YumPlainError $_) }
         try{ Write-YumLog ('VPN: {0}' -f $msg) }catch{}
         $st.Ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}
         Update-YumWireGuardRows -State $st
@@ -1181,7 +1392,7 @@ function Start-YumClamOperation {
         $c=$s.Tag; $st=$c.State
         if(-not $c.Handle.IsCompleted){ try{ & $c.Tick $st $c.Shared }catch{}; return }
         $s.Stop()
-        $res=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1; if($null -eq $res){ $res=[pscustomobject]@{Success=$false;Message='it stopped without an answer.';Found=@();Files=0;Log=''} } }catch{ $res=[pscustomobject]@{Success=$false;Message=$_.Exception.Message} }
+        $res=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1; if($null -eq $res){ $res=[pscustomobject]@{Success=$false;Message='it stopped without an answer.';Found=@();Files=0;Log=''} } }catch{ $res=[pscustomobject]@{Success=$false;Message=(ConvertTo-YumPlainError $_)} }
         try{ $c.Ps.Dispose() }catch{}
         $st.Busy=$false; $st.ClamOp=''; $st.Progress=$null
         try{ & $c.Done $st $res }catch{ try{Write-YumLogException -Context 'ClamAV page update failed' -Exception $_.Exception}catch{} }
@@ -1258,8 +1469,8 @@ function Show-YumVpn {
         $window.Tag=$state; $script:YumVpnPageState=$state
         foreach($c in 'Items','Reload','Act','Act2','Close','HeroCheck','HeroSpeed','ViewMode','BigPower','Place','TileSeenBtn','TileSpeedBtn','TileAdsBtn','AutoOpenWifi'){ $ui[$c].Tag=$state }; $ui.HeroAct.DataContext=$state   # HeroAct.Tag is the row it stands for
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumSecurityExplanation -State $s.Tag }catch{} })
-        $ui.Act.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag }catch{} })
-        $ui.Act2.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Second }catch{} })
+        $ui.Act.Add_Click({param($s,$e) try{ $s.Tag['ClickButton']=$s; Invoke-YumSecurityAction -State $s.Tag }catch{} })
+        $ui.Act2.Add_Click({param($s,$e) try{ $s.Tag['ClickButton']=$s; Invoke-YumSecurityAction -State $s.Tag -Second }catch{} })
         $ui.Links.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{param($s,$e)
             try{ $b=$e.OriginalSource; if($b -is [System.Windows.Controls.Button] -and [string]$b.Tag -match '^https://'){ Start-Process ([string]$b.Tag) } }catch{} })
         $ui.Reload.Add_Click({param($s,$e) try{ Start-YumSecurityLoad -State $s.Tag }catch{} })
@@ -1280,7 +1491,7 @@ function Show-YumVpn {
         $ui.TileSeenBtn.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Action 'vpncheck' }catch{} })
         $ui.TileSpeedBtn.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Action 'speedtest' }catch{} })
         $ui.TileAdsBtn.Add_Click({param($s,$e) try{ $r=@($s.Tag['AdBlock'])[0]; if($r -and [string]$r.Action){ Invoke-YumSecurityAction -State $s.Tag -Action ([string]$r.Action) } }catch{} })   # 5.28.4
-        $ui.AutoOpenWifi.Add_Click({param($s,$e) try{ if($s.Tag['AutoBusy']){ return }; Update-YumConfigValue -Name VpnAutoConnectOpenWifi -Value ([bool]$s.IsChecked); Show-YumToast -Text $(if($s.IsChecked){'The VPN connects by itself on open Wi-Fi.'}else{'YUMRAM only warns on open Wi-Fi.'}) }catch{} })
+        $ui.AutoOpenWifi.Add_Click({param($s,$e) try{ if($s.Tag['AutoBusy']){ return }; Update-YumConfigValue -Name VpnAutoConnectOpenWifi -Value ([bool]$s.IsChecked); if($s.IsChecked){ Clear-YumVpnAutoHold; $script:Yum['WifiWatchSig']='' }; Show-YumToast -Text $(if($s.IsChecked){'The VPN connects by itself on open Wi-Fi.'}else{'YUMRAM only warns on open Wi-Fi.'}) }catch{} })
         $ui.HeroSpeed.Add_Click({param($s,$e) try{ $st=$s.Tag; foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq 'Internet speed'){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st -Action 'speedtest' }catch{} })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Start-YumSecurityLoad -State $state
@@ -1323,25 +1534,25 @@ function Show-YumSecurity {
             try{ $b=$e.OriginalSource; if(-not ($b -is [System.Windows.Controls.Button]) -or $null -eq $b.Tag){ return }
                  $st=$s.Tag; $row=$b.Tag
                  foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$row.Name -and [string]$r.Area -eq [string]$row.Area){ $st.Ui.Items.SelectedItem=$r; break } }
-                 if($null -ne $st.Ui.Items.SelectedItem -and [string]$st.Ui.Items.SelectedItem.Name -eq [string]$row.Name){ Invoke-YumSecurityAction -State $st -Second:([string]$b.Name -eq 'SAct2') } }catch{ try{ Write-YumLogException -Context 'Security card button' -Exception $_.Exception }catch{} } })
+                 if($null -ne $st.Ui.Items.SelectedItem -and [string]$st.Ui.Items.SelectedItem.Name -eq [string]$row.Name){ $st['ClickButton']=$b; Invoke-YumSecurityAction -State $st -Second:([string]$b.Name -eq 'SAct2') } }catch{ try{ Write-YumLogException -Context 'Security card button' -Exception $_.Exception }catch{} } })
         $ui.ShowAll.Add_Click({param($s,$e) try{ Select-YumSecurityArea -State $s.Tag -Area 'All' }catch{} })
         $ui.ScanSettings.Add_Click({param($s,$e) try{ $card=$s.Tag.Ui.ClamOptionsCard; $card.Visibility=$(if($card.Visibility -eq 'Visible'){'Collapsed'}else{'Visible'}) }catch{} })
         if(Test-YumIsElevated){ $ui.AdminPill.Visibility='Collapsed' }else{ $ui.AdminText.Text='Not administrator: a few details are hidden' }
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumSecurityExplanation -State $s.Tag }catch{} })
-        $ui.Act.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag }catch{} })
-        $ui.Act2.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Second }catch{} })
+        $ui.Act.Add_Click({param($s,$e) try{ $s.Tag['ClickButton']=$s; Invoke-YumSecurityAction -State $s.Tag }catch{} })
+        $ui.Act2.Add_Click({param($s,$e) try{ $s.Tag['ClickButton']=$s; Invoke-YumSecurityAction -State $s.Tag -Second }catch{} })
         $ui.Links.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{param($s,$e)
             try{ $b=$e.OriginalSource; if($b -is [System.Windows.Controls.Button] -and [string]$b.Tag -match '^https://'){ Start-Process ([string]$b.Tag) } }catch{} })
         $ui.Reload.Add_Click({param($s,$e) try{ Start-YumSecurityLoad -State $s.Tag }catch{} })
-        $ui.ClamUpdate.Add_Click({param($s,$e) try{ Start-YumClamDbUpdate -State $s.Tag }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
-        $ui.ClamQuick.Add_Click({param($s,$e) try{ Start-YumClamScanRun -State $s.Tag -Kind Quick }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
+        $ui.ClamUpdate.Add_Click({param($s,$e) try{ Start-YumClamDbUpdate -State $s.Tag }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
+        $ui.ClamQuick.Add_Click({param($s,$e) try{ Start-YumClamScanRun -State $s.Tag -Kind Quick }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
         $ui.ClamFull.Add_Click({param($s,$e) try{
             $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Scan every file on every drive?`n`nIt uses several processor cores, so it is much quicker than before; the first full scan takes longest, later ones skip files already found clean that have not changed. The PC stays usable, and you can stop it any time.",'YUMRAM - Full scan',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
-            if($ans -eq [System.Windows.MessageBoxResult]::OK){ Start-YumClamScanRun -State $s.Tag -Kind Full } }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
+            if($ans -eq [System.Windows.MessageBoxResult]::OK){ Start-YumClamScanRun -State $s.Tag -Kind Full } }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
         $ui.ClamFolder.Add_Click({param($s,$e) try{
             Add-Type -AssemblyName System.Windows.Forms
             $dlg=New-Object System.Windows.Forms.FolderBrowserDialog; $dlg.Description='Pick a folder or drive for YUMRAM to scan'; $dlg.ShowNewFolderButton=$false
-            if($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath){ Start-YumClamScanRun -State $s.Tag -Kind Folder -Folder $dlg.SelectedPath } }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
+            if($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath){ Start-YumClamScanRun -State $s.Tag -Kind Folder -Folder $dlg.SelectedPath } }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
         # 5.28.4 (#11): this switch is now the real-time file check (on by default; Core\Guard.ps1).
         $ui.ClamWatch.IsChecked=($script:Yum.Config['GuardFiles'] -ne $false -and $script:Yum.Config['GuardEnabled'] -ne $false); $ui.ClamAuto.IsChecked=($script:Yum.Config['ClamAutoUpdate'] -ne $false)
         $ui.ClamWatch.Add_Click({param($s,$e) try{ $on=[bool]$s.IsChecked; $script:Yum.Config['GuardFiles']=$on; if($on){ $script:Yum.Config['GuardEnabled']=$true }; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($on){'New files are checked as they arrive'}else{'New files are no longer checked as they arrive'}) }catch{}; try{ $s.Tag.Guard=@(ConvertTo-YumGuardRows); Update-YumSecurityList -State $s.Tag }catch{} }catch{} })
@@ -1349,7 +1560,7 @@ function Show-YumSecurity {
         $ui.ClamAuto.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamAutoUpdate']=[bool]$s.IsChecked; [void](Save-YumConfig) }catch{} })
         # 5.25.1: USB drives and a weekly quick scan (both opt-in).
         $ui.ClamMenu.IsChecked=(Test-YumScanMenu); $ui.ClamMenu.Tag=$state
-        $ui.ClamMenu.Add_Click({param($s,$e) try{ Set-YumScanMenu -On ([bool]$s.IsChecked); try{ Show-YumToast -Text $(if($s.IsChecked){'Right-click a file, folder or drive > Show more options > Scan with YUMRAM'}else{'Scan with YUMRAM removed from the right-click menu'}) }catch{} }catch{ $s.IsChecked=(Test-YumScanMenu); $s.Tag.Ui.Details.Text=$_.Exception.Message } })   # 5.27.2
+        $ui.ClamMenu.Add_Click({param($s,$e) try{ Set-YumScanMenu -On ([bool]$s.IsChecked); try{ Show-YumToast -Text $(if($s.IsChecked){'Right-click a file, folder or drive > Show more options > Scan with YUMRAM'}else{'Scan with YUMRAM removed from the right-click menu'}) }catch{} }catch{ $s.IsChecked=(Test-YumScanMenu); $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })   # 5.27.2
         # Scanner switches (5.27.8: YUMRAM's own engine is the only scanner).
         $ui.ClamUsb.IsChecked=($script:Yum.Config['ClamScanUsb'] -eq $true); $ui.ClamWeekly.IsChecked=($script:Yum.Config['ClamWeeklyScan'] -eq $true)
         $ui.ClamUsb.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamScanUsb']=[bool]$s.IsChecked; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($s.IsChecked){'USB drives you plug in will be checked by YUMRAM'}else{'USB drives are no longer checked'}) }catch{} }catch{} })

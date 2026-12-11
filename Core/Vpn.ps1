@@ -31,6 +31,7 @@ function Get-YumVpnTunnels {
         foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
             if($n.OperationalStatus -ne 'Up'){continue}
             $t=('{0} {1}' -f $n.Name,$n.Description)
+            if($t -match '(?i)\b(tailscale|zerotier)\b'){ continue }   # 5.28.6 (GitHub #38): a private network, not a VPN (Get-YumVpnAdapterKind)
             if($n.NetworkInterfaceType -eq 'Ppp' -or $t -match '(?i)\b(vpn|yumram|wireguard|wintun|openvpn|tap-windows|proton|nordlynx|mullvad|expressvpn|surfshark|windscribe)\b'){ $up+=[string]$n.Description }
         }
     }catch{}
@@ -77,7 +78,11 @@ function Get-YumPublicConnection {
     try{
         $r=Invoke-RestMethod -Uri $script:YumVpnCheckUrl -Headers @{'User-Agent'='YUMRAM-PC-care'} -TimeoutSec 15
         return [pscustomobject]@{Ok=$true;Ip=[string]$r.ip;Country=[string]$r.country;City=[string]$r.city;Org=[string]$r.organization;MullvadExit=[bool]$r.mullvad_exit_ip;Blacklisted=$(try{[bool]$r.blacklisted.blacklisted}catch{$false});Message=''}
-    }catch{ return [pscustomobject]@{Ok=$false;Ip='';Country='';City='';Org='';MullvadExit=$false;Blacklisted=$false;Message=('No answer from the connection check ({0}).' -f $_.Exception.Message)} }
+    }catch{
+        # 5.28.6 (GitHub #38): plain words, not .NET text (ConvertTo-YumPlainError, Core\ClamAv.ps1).
+        $why=[string]$_.Exception.Message; try{ $why=ConvertTo-YumPlainError $_ }catch{}
+        return [pscustomobject]@{Ok=$false;Ip='';Country='';City='';Org='';MullvadExit=$false;Blacklisted=$false;Message=('The connection check did not answer. {0}' -f $why)}
+    }
 }
 
 # 5.27.8 (user: "an all in one program for the computer"): an internet speed test, so nobody needs a separate speed-test
@@ -150,8 +155,10 @@ function Measure-YumInternetSpeed {
             return [pscustomobject]@{Ok=$true;DownMbps=[math]::Round($down,1);UpMbps=[math]::Round($up,1);PingMs=[math]::Round($ping);JitterMs=[math]::Round($jit,1);Colo=$colo;MB=[math]::Round($total/1MB);Message=''}
         } finally { $hc.Dispose() }
     }catch{
+        # 5.28.6 (GitHub #38): plain words, not .NET text (ConvertTo-YumPlainError, Core\ClamAv.ps1).
         $m=$_.Exception; while($m.InnerException){ $m=$m.InnerException }
-        return [pscustomobject]@{Ok=$false;DownMbps=0;UpMbps=0;PingMs=0;JitterMs=0;Colo='';MB=0;Message=('The speed test did not finish: {0}' -f $m.Message)}
+        $why=[string]$m.Message; try{ $why=ConvertTo-YumPlainError $_ }catch{}
+        return [pscustomobject]@{Ok=$false;DownMbps=0;UpMbps=0;PingMs=0;JitterMs=0;Colo='';MB=0;Message=('The speed test did not finish. {0}' -f $why)}
     }
 }
 

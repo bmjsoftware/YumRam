@@ -107,10 +107,11 @@ function Invoke-YumRansomIncidentAction {
         Start-Sleep -Milliseconds 500
         # 5.28.4 (#18 + #15): only the exact file that was running at the alarm (hash + file ID read then) is moved.
         $sha=$(if($Incident.PSObject.Properties['ExeSha256']){[string]$Incident.ExeSha256}else{''}); $fid=$(if($Incident.PSObject.Properties['ExeFileId']){[string]$Incident.ExeFileId}else{''})
-        if(-not $sha -or -not $fid){ $msg='{0} It was not moved to quarantine: YUMRAM could not read which file it was at the alarm. Scan {1} with System scan.' -f $msg,$path }
+        # 5.28.6 (GitHub #38): the messages named a scan button that does not exist - the real one is "Scan a folder".
+        if(-not $sha -or -not $fid){ $msg='{0} It was not moved to quarantine: YUMRAM could not read which file it was at the alarm. Scan its folder with "Scan a folder" on the Security page: {1}' -f $msg,$path }
         else{
             $q=Move-YumToQuarantine -Path $path -Threat 'Ransomware behaviour (decoy files)' -Sha256 $sha -FileId $fid
-            $msg=$(if($q.Success){'{0} and moved to quarantine.' -f $msg.TrimEnd('.')}elseif($q.PSObject.Properties['Changed'] -and [bool]$q.Changed){'{0} Its file was changed or replaced since the alarm, so it was left alone - scan {1} with System scan.' -f $msg,$path}else{'{0} Quarantine: {1}' -f $msg,$q.Message})
+            $msg=$(if($q.Success){'{0} and moved to quarantine.' -f $msg.TrimEnd('.')}elseif($q.PSObject.Properties['Changed'] -and [bool]$q.Changed){'{0} Its file was changed or replaced since the alarm, so it was left alone - scan its folder with "Scan a folder" on the Security page: {1}' -f $msg,$path}else{'{0} Quarantine: {1}' -f $msg,$q.Message})
         }
     }
     try{ Write-YumLog ('Ransomware guard: {0}' -f $msg) }catch{}

@@ -153,25 +153,45 @@ function Get-YumSecurityChecks {
     return $rows.ToArray()
 }
 
+function Get-YumVpnAdapterKind {
+    # 5.28.6 (GitHub #38): what a network adapter is. Tailscale and ZeroTier are private networks between your own
+    # devices, not privacy VPNs - web traffic does not go through them - so they never count as "Protected by your VPN
+    # app". Pure (tested): 'Vpn', 'Private' or ''.
+    param([string]$Text,[string]$Type='')
+    if($Text -match '(?i)\b(tailscale|zerotier)\b'){ return 'Private' }
+    if($Type -eq 'Ppp' -or $Text -match '(?i)\b(vpn|wireguard|wintun|openvpn|tap-windows|proton|nordlynx|mullvad|expressvpn|surfshark|windscribe)\b'){ return 'Vpn' }
+    return ''
+}
+
 function Get-YumVpnStatus {
     # Connected VPN tunnels (any brand) and VPN apps installed but not connected.
+    # 5.28.6 (GitHub #38): -Adapters (@{Name;Description;Type}) and -Programs let the tests pass their own. Tailscale /
+    # ZeroTier alone are an Info line (a private network), never "Connected".
+    param([object[]]$Adapters=$null,[object[]]$Programs=$null)
     $rows=@()
-    $up=@()
+    $up=@(); $priv=@()
     try{
-        foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
-            if($n.OperationalStatus -ne 'Up'){continue}
+        if($null -eq $Adapters){ $Adapters=@([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { [string]$_.OperationalStatus -eq 'Up' } | ForEach-Object { [pscustomobject]@{Name=[string]$_.Name;Description=[string]$_.Description;Type=[string]$_.NetworkInterfaceType} }) }
+        foreach($n in @($Adapters)){
             $t=('{0} {1}' -f $n.Name,$n.Description)
-            if($n.NetworkInterfaceType -eq 'Ppp' -or $t -match '(?i)\b(vpn|wireguard|wintun|openvpn|tap-windows|proton|nordlynx|mullvad|expressvpn|surfshark|windscribe|tailscale|zerotier)\b'){ $up+=$n.Description }
+            switch(Get-YumVpnAdapterKind -Text $t -Type ([string]$n.Type)){
+                'Vpn' { $up+=[string]$n.Description }
+                'Private' { $priv+=$(if($t -match '(?i)zerotier'){'ZeroTier'}else{'Tailscale'}) }
+            }
         }
     }catch{}
+    $priv=@($priv | Select-Object -Unique)
+    $privNote=$(if($priv.Count){' {0} is on too: a private network between your own devices, not a privacy VPN - web traffic does not go through it.' -f ($priv -join ' and ')}else{''})
     $apps=@()
-    try{ foreach($p in @(Get-YumInstalledPrograms)){ foreach($v in $script:YumSecurityVpnApps){ if([string]$p.Name -match $v.M){ $apps+=[pscustomobject]@{Name=$v.N;Exe=[string]$p.DisplayIcon;Location=[string]$p.InstallLocation} } } } }catch{}
+    try{ if($null -eq $Programs){ $Programs=@(Get-YumInstalledPrograms) }; foreach($p in @($Programs)){ foreach($v in $script:YumSecurityVpnApps){ if([string]$p.Name -match $v.M){ $apps+=[pscustomobject]@{Name=$v.N;Exe=[string]$p.DisplayIcon;Location=[string]$p.InstallLocation} } } } }catch{}
     $apps=@($apps | Sort-Object Name -Unique)
     if($up.Count){
         $rows+=New-YumSecurityRow 'Network' 'VPN' 'Good' ('Connected: {0}.' -f (($up | Select-Object -Unique) -join ', ')) $script:YumSecurityAdvice.Vpn
     } elseif($apps.Count){
         $a=$apps[0]
-        $rows+=New-YumSecurityRow 'Network' 'VPN' 'Info' ('{0} is installed but not connected.' -f (($apps | ForEach-Object Name) -join ', ')) ('Connect on public Wi-Fi (cafés, hotels, airports) or whenever you want privacy. '+$script:YumSecurityAdvice.Vpn) 'vpnapp' $(if([IO.File]::Exists((Join-Path $env:ProgramFiles 'Mullvad VPN\resources\mullvad.exe'))){'Connect Mullvad VPN'}else{'Open '+$a.Name}) $a
+        $rows+=New-YumSecurityRow 'Network' 'VPN' 'Info' (('{0} is installed but not connected.' -f (($apps | ForEach-Object Name) -join ', '))+$privNote) ('Connect on public Wi-Fi (cafés, hotels, airports) or whenever you want privacy. '+$script:YumSecurityAdvice.Vpn) 'vpnapp' $(if([IO.File]::Exists((Join-Path $env:ProgramFiles 'Mullvad VPN\resources\mullvad.exe'))){'Connect Mullvad VPN'}else{'Open '+$a.Name}) $a
+    } elseif($priv.Count){
+        $rows+=New-YumSecurityRow 'Network' 'VPN' 'Info' ('{0} is on: a private network between your own devices, not a privacy VPN. Web traffic does not go through it, so websites and your internet provider still see your own connection.' -f ($priv -join ' and ')) ('It connects your own PCs and phones to each other. To hide your browsing on public Wi-Fi, use a VPN as well. '+$script:YumSecurityAdvice.Vpn) 'links' 'VPN options' $null 'Private network'
     } else {
         $rows+=New-YumSecurityRow 'Network' 'VPN' 'Info' 'No VPN installed.' $script:YumSecurityAdvice.Vpn 'links' 'VPN options'
     }
@@ -375,7 +395,8 @@ function ConvertTo-YumExtensionRows {
     foreach($g in @($Extensions | Group-Object Browser)){
         $all=@($g.Group); $side=@($all | Where-Object { -not $_.FromStore -and -not $BadIds.Contains([string]$_.Id) })
         $names=(($all | Select-Object -First 8 | ForEach-Object Name) -join ', ')+$(if($all.Count -gt 8){', …'}else{''})
-        $rows+=New-YumSecurityRow 'Browser' ('{0} extensions' -f $g.Name) $(if($side.Count){'Warning'}else{'Good'}) ('{0} installed: {1}' -f $all.Count,$names) $(if($side.Count){'Most extensions come from the browser''s own store. The ones listed separately did not - check them.'}else{'All come from the official store. Remove any you no longer use - every extension can read the pages you visit.'})
+        # 5.28.6 (GitHub #38): the summary is Info - one sideloaded extension was counted twice (this line and its own).
+        $rows+=New-YumSecurityRow 'Browser' ('{0} extensions' -f $g.Name) $(if($side.Count){'Info'}else{'Good'}) ('{0} installed: {1}' -f $all.Count,$names) $(if($side.Count){'Most extensions come from the browser''s own store. The ones listed separately did not - check them.'}else{'All come from the official store. Remove any you no longer use - every extension can read the pages you visit.'}) '' '' $null $(if($side.Count){'{0} not from store' -f $side.Count}else{''})
         foreach($x in $side){
             $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $g.Name,$x.Name) 'Warning' ('Not from the official store  •  version {0}  •  profile {1}' -f $x.Version,$x.Profile) ('Sideloaded extensions are a common way adware and data-stealers get in. If you did not add it yourself (for example as a developer), remove it in the browser''s extensions page, then run a YUMRAM scan.') 'openloc' 'Show its folder' ([pscustomobject]@{Path=(Join-Path $x.Path 'manifest.json')}) 'Not from store'
         }
@@ -578,10 +599,13 @@ function Get-YumPrivacyRows {
 }
 function Get-YumNetworkExposure {
     # Programs that accept connections from other computers (listening on a network address, not only on this PC).
+    # 5.28.6 (GitHub #38): -Listeners (@{LocalAddress;LocalPort;OwningProcess}) lets the tests pass their own.
+    param([object[]]$Listeners=$null)
     $windows=@('system','svchost','lsass','wininit','services','spoolsv','mdnsresponder','searchindexer')
     $by=@{}
     try{
-        foreach($c in @(Get-NetTCPConnection -State Listen -ErrorAction Stop)){
+        if($null -eq $Listeners){ $Listeners=@(Get-NetTCPConnection -State Listen -ErrorAction Stop) }
+        foreach($c in @($Listeners)){
             if([string]$c.LocalAddress -in '127.0.0.1','::1'){ continue }
             $p=$null; try{ $p=Get-Process -Id $c.OwningProcess -ErrorAction Stop }catch{}
             $n=if($p){$p.ProcessName}else{'pid '+$c.OwningProcess}
@@ -591,14 +615,19 @@ function Get-YumNetworkExposure {
             if(-not $by[$n].Ports.Contains([int]$c.LocalPort)){ [void]$by[$n].Ports.Add([int]$c.LocalPort) }
         }
     }catch{ return $null }
-    return @($by.Values | Sort-Object Name)
+    # 5.28.6 (GitHub #38): ,@() - with no program listening, @() came back as $null (= "could not read") and the
+    # "no program accepts connections" line never showed.
+    return ,@($by.Values | Sort-Object Name)
 }
 function Get-YumNetworkExposureRows {
-    $ex=Get-YumNetworkExposure
+    param([object[]]$Listeners=$null)
+    $ex=$(if($PSBoundParameters.ContainsKey('Listeners')){ Get-YumNetworkExposure -Listeners $Listeners }else{ Get-YumNetworkExposure })
     if($null -eq $ex){ return @() }
     $ex=@($ex)
     if(-not $ex.Count){ return @(New-YumSecurityRow -Area 'Network' -Name 'This PC: no program accepts connections from the network' -State 'Good' -Text 'Only Windows'' own services are listening (local check of this PC).' -Advice 'Nothing to do - other computers cannot connect to your programs.') }
-    $odd=@($ex | Where-Object { (Test-YumOddProgramPlace $_.Path) -or -not $_.Path })
+    # 5.28.6 (GitHub #38): a program whose path Windows does not show (a SYSTEM service, without administrator) is not
+    # "from a temporary or download folder" - only a path that really is there counts.
+    $odd=@($ex | Where-Object { $_.Path -and (Test-YumOddProgramPlace $_.Path) })
     $list=(@($ex | ForEach-Object { '{0} - port {1}{2}' -f $_.Name,(($_.Ports | Sort-Object) -join ', '),$(if($_.Company){'  ({0})' -f $_.Company}else{''}) }) -join "`n")
     $state=if($odd.Count){'Warning'}else{'Info'}
     return @(New-YumSecurityRow -Area 'Network' -Name ('This PC: {0} program{1} accept{2} connections from the network' -f $ex.Count,$(if($ex.Count -eq 1){''}else{'s'}),$(if($ex.Count -eq 1){'s'}else{''})) -State $state -Text ((@($ex | Select-Object -First 4 | ForEach-Object Name)) -join ', ') -Advice ('A local, read-only check of this PC: YUMRAM reads Windows'' own list of programs on this computer that wait for connections - it never contacts or probes other computers.{0}{0}Listening on this PC:{0}{1}{0}{0}Games, Steam, Spotify and sharing apps do this for local features (Steam downloads from your other PCs, casting). Your firewall still decides who may connect. If you do not know a program here, look it up in Intelligence or close it.{2}' -f "`n",$list,$(if($odd.Count){' Unusual: {0} runs from a temporary or download folder.' -f (($odd | ForEach-Object Name) -join ', ')}else{''})) -Action 'open:ms-settings:windowsdefender' -ActionText 'Open Windows Security ›' -StateText $(if($state -eq 'Info'){'Your call'}else{'Worth a look'}))
