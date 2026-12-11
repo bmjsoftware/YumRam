@@ -12,7 +12,8 @@
 //                                  wait for YUMRAM to close, back up the current program files to
 //                                  <folder>\.previous, copy the verified update in (user data is
 //                                  never overwritten), then start YUMRAM again.
-//   YUMRAM.exe --rollback          put the files from .previous back.
+//   YUMRAM.exe --rollback          close YUMRAM, put the program files from .previous back and note the version gone
+//                                  back from (update-rollback.json), so it is not installed again automatically.
 //
 // Build: Tools\Build-Launcher.ps1 (uses the C# compiler that ships with .NET Framework 4).
 using System;
@@ -29,9 +30,17 @@ using System.Windows.Forms;
 
 static class YumramLauncher
 {
-    // Root-level files that belong to the user and are never replaced or removed by an update.
-    static readonly string[] UserDataExtensions = { ".json", ".log", ".tmp" };
-    static readonly string[] SkipDirs = { ".previous", ".previous-new", ".git", "Runtime", "cpu-bench" };
+    // 5.28.6 (GitHub #39): what an update backs up to .previous, installs, and a rollback puts back - program files only.
+    // Everything else in the YUMRAM folder is the user's (settings, logs, threat-db, uninstall-backups, diagnostics, the
+    // VPN registration warp-device.dat, scan-clean.bin, uninstall-history.txt...): it used to be copied into .previous on
+    // every update and put back - stale - by a rollback. Launcher\YumramSetup.cs has the same two lists
+    // (Tests\Qa5286InstallTest.ps1 checks that they match).
+    static readonly string[] ProgramDirs = { "App", "Config", "Core", "UI", "Launcher", "Tools" };
+    static readonly string[] ProgramRootExtensions = { "", ".md", ".exe" };   // VERSION, LICENSE, README.md, CHANGELOG.md, YUMRAM.exe
+    // 5.28.6 (GitHub #39): YUMRAM.exe --rollback notes the version it went back from here, so the automatic update does
+    // not install that version again (Core\Updates.ps1 Get-YumUpdateRollback).
+    const string RollbackNote = "update-rollback.json";
+    const string QuitSignal = @"Local\YUMRAM-V5-Quit";   // a running YUMRAM closes normally when this is set (Core\Updates.ps1)
 
     [STAThread]
     static int Main(string[] args)
@@ -43,6 +52,7 @@ static class YumramLauncher
             string mode = args.Length > 0 ? args[0].ToLowerInvariant() : "";
             if (mode == "--apply-update")
             {
+                SignalStarted(args);   // 5.28.6 (GitHub #39)
                 // 5.15.7: an update that cannot be applied must never leave the user without YUMRAM. Log it and start the
                 // version that is installed (no blocking error box - the in-app updater tries again later).
                 try { return ApplyUpdate(args, exeDir); }
@@ -68,6 +78,15 @@ static class YumramLauncher
             MessageBox.Show("YUMRAM could not start.\n\n" + ex.Message + "\n\nDetails: YUMRAM.log", "YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
+    }
+
+    // 5.28.6 (GitHub #39): tells the YUMRAM that started this updater that it really runs. Antivirus can stop a new updater
+    // the moment it starts; that YUMRAM then stays open instead of closing (Core\Updates.ps1 Invoke-YumApplyStagedUpdate).
+    static void SignalStarted(string[] args)
+    {
+        string name = Arg(args, "--started-signal");
+        if (string.IsNullOrEmpty(name) || name.Length > 100 || !name.StartsWith(@"Local\YUMRAM-V5-UpdaterStarted-", StringComparison.Ordinal)) return;
+        try { using (var ev = System.Threading.EventWaitHandle.OpenExisting(name)) ev.Set(); } catch { }
     }
 
     static string Arg(string[] args, string name)
@@ -220,10 +239,193 @@ static class YumramLauncher
             throw;
         }
         Log(target, "Updater: update applied. Previous version kept in .previous (YUMRAM.exe --rollback).");
-        // 5.12: keep Settings > Apps showing the right version after an in-app update.
-        try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM", true)) { if (k != null && string.Equals(((string)k.GetValue("InstallLocation", "")).TrimEnd('\\'), target, StringComparison.OrdinalIgnoreCase)) k.SetValue("DisplayVersion", File.ReadAllText(Path.Combine(target, "VERSION")).Trim()); } } catch { }
+        // 5.28.6 (GitHub #39): an install that worked is not a failed attempt, and a version installed on purpose ends
+        // "went back from this version".
+        foreach (string note in new[] { "update-attempts.json", RollbackNote }) { try { string p = Path.Combine(target, note); if (File.Exists(p)) File.Delete(p); } catch { } }
+        SetAppsVersion(target);
         if (restart) StartYumram(RestartRoot(args, target));
         return 0;
+    }
+
+    // 5.12: keep Settings > Apps showing the right version after an in-app update (5.28.6: and after going back).
+    static void SetAppsVersion(string target)
+    {
+        try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM", true)) { if (k != null && string.Equals(((string)k.GetValue("InstallLocation", "")).TrimEnd('\\'), target.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) k.SetValue("DisplayVersion", File.ReadAllText(Path.Combine(target, "VERSION")).Trim()); } } catch { }
+    }
+
+    static string ReadVersion(string dir)
+    {
+        try
+        {
+            string v = File.ReadAllText(Path.Combine(dir, "VERSION")).Trim();
+            var sb = new System.Text.StringBuilder();
+            foreach (char c in v) { if ((c >= '0' && c <= '9') || c == '.') sb.Append(c); else break; }
+            Version parsed; return Version.TryParse(sb.ToString(), out parsed) ? sb.ToString() : "";
+        }
+        catch { return ""; }
+    }
+
+    // 5.28.6 (GitHub #39): the version gone back from. Going back twice keeps the newest one noted (the second rollback
+    // goes from the old version to itself), so the automatic update still leaves that version alone.
+    static void WriteRollbackNote(string root, string from, string to)
+    {
+        Version f, old;
+        if (!Version.TryParse(from, out f)) return;
+        string path = Path.Combine(root, RollbackNote);
+        try
+        {
+            if (File.Exists(path))
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(path), "\"From\"\\s*:\\s*\"([0-9.]+)\"");
+                if (m.Success && Version.TryParse(m.Groups[1].Value, out old) && old > f) { from = m.Groups[1].Value; }
+            }
+        }
+        catch { }
+        File.WriteAllText(path, "{\r\n  \"From\": \"" + from + "\",\r\n  \"To\": \"" + to + "\",\r\n  \"At\": \"" + DateTime.Now.ToString("o") + "\"\r\n}\r\n", new System.Text.UTF8Encoding(false));
+    }
+
+    // --- 5.28.6 (GitHub #39): closing a running YUMRAM before uninstalling or going back ---------------------------------
+    // The administrator YUMRAM's command line is hidden from WMI for a normal program, and a YUMRAM hidden in the tray has
+    // no main window - so the uninstaller found nothing, and YUMRAM kept running from a half-deleted folder. Now every
+    // Windows PowerShell is asked for its command line with the query a normal program may make of an administrator
+    // process of the same user; YUMRAM is the one running this folder's App\YUMRAM.ps1 (or the no-prompt admin-only copy
+    // that names this folder). It is first asked to close normally (QuitSignal: it saves and puts back what it changed),
+    // then ended; an administrator YUMRAM that a normal program may not end is ended after one Windows prompt.
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+    [System.Runtime.InteropServices.DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr process, int infoClass, IntPtr info, int length, out int returned);
+
+    static string CommandLineOf(int pid)
+    {
+        IntPtr h = OpenProcess(0x1000, false, pid);   // PROCESS_QUERY_LIMITED_INFORMATION
+        if (h == IntPtr.Zero) return null;
+        try
+        {
+            int len;
+            NtQueryInformationProcess(h, 60, IntPtr.Zero, 0, out len);   // 60 = ProcessCommandLineInformation (Windows 8.1+)
+            if (len <= 0 || len > 1 << 20) return null;
+            IntPtr buf = System.Runtime.InteropServices.Marshal.AllocHGlobal(len);
+            try
+            {
+                if (NtQueryInformationProcess(h, 60, buf, len, out len) != 0) return null;
+                int chars = (ushort)System.Runtime.InteropServices.Marshal.ReadInt16(buf) / 2;
+                IntPtr text = System.Runtime.InteropServices.Marshal.ReadIntPtr(buf, IntPtr.Size);   // UNICODE_STRING.Buffer
+                return text == IntPtr.Zero ? null : System.Runtime.InteropServices.Marshal.PtrToStringUni(text, chars);
+            }
+            finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(buf); }
+        }
+        catch { return null; }
+        finally { CloseHandle(h); }
+    }
+
+    static string WmiCommandLine(int pid)
+    {
+        try
+        {
+            using (var s = new System.Management.ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE ProcessId=" + pid))
+                foreach (System.Management.ManagementObject o in s.Get()) return o["CommandLine"] as string;
+        }
+        catch { }
+        return null;
+    }
+
+    // True when the command line starts the App\YUMRAM.ps1 of this YUMRAM folder, or of the no-prompt admin-only copy
+    // whose install-root.txt names this folder.
+    internal static bool RunsYumram(string commandLine, string rootFull)
+    {
+        if (string.IsNullOrEmpty(commandLine)) return false;
+        const string tail = @"\App\YUMRAM.ps1";
+        int at = 0;
+        while ((at = commandLine.IndexOf(tail, at, StringComparison.OrdinalIgnoreCase)) > 0)
+        {
+            int end = at + tail.Length;
+            if (end == commandLine.Length || commandLine[end] == '"' || commandLine[end] == ' ')
+            {
+                // Every place the folder could start (a drive letter or \\server), back to the opening quote.
+                for (int i = at - 1; i >= 0 && commandLine[i] != '"'; i--)
+                {
+                    bool drive = i + 2 < at && char.IsLetter(commandLine[i]) && commandLine[i + 1] == ':' && commandLine[i + 2] == '\\';
+                    bool unc = i + 1 < at && commandLine[i] == '\\' && commandLine[i + 1] == '\\' && (i == 0 || commandLine[i - 1] != '\\');
+                    if ((drive || unc) && IsThisYumram(commandLine.Substring(i, at - i), rootFull)) return true;
+                }
+            }
+            at = end;
+        }
+        return false;
+    }
+
+    static bool IsThisYumram(string scriptRoot, string rootFull)
+    {
+        try
+        {
+            scriptRoot = Path.GetFullPath(scriptRoot).TrimEnd('\\');
+            if (string.Equals(scriptRoot, rootFull, StringComparison.OrdinalIgnoreCase)) return true;
+            string ir = Path.Combine(scriptRoot, "install-root.txt");
+            return File.Exists(ir) && string.Equals(File.ReadAllText(ir).Trim().TrimEnd('\\'), rootFull, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    static List<int> FindRunningYumram(string rootFull)
+    {
+        var found = new List<int>();
+        foreach (var p in Process.GetProcessesByName("powershell"))
+        {
+            try
+            {
+                if (p.Id == Process.GetCurrentProcess().Id) continue;
+                string cl = CommandLineOf(p.Id) ?? WmiCommandLine(p.Id);
+                if (RunsYumram(cl, rootFull)) found.Add(p.Id);
+            }
+            catch { }
+            finally { p.Dispose(); }
+        }
+        return found;
+    }
+
+    static List<int> StillRunning(List<int> pids)
+    {
+        var alive = new List<int>();
+        foreach (int pid in pids) { try { using (var p = Process.GetProcessById(pid)) { if (!p.HasExited) alive.Add(pid); } } catch (ArgumentException) { } catch { alive.Add(pid); } }
+        return alive;
+    }
+
+    static List<int> WaitGone(List<int> pids, int timeoutMs)
+    {
+        var sw = Stopwatch.StartNew();
+        var alive = StillRunning(pids);
+        while (alive.Count > 0 && sw.ElapsedMilliseconds < timeoutMs) { System.Threading.Thread.Sleep(300); alive = StillRunning(alive); }
+        return alive;
+    }
+
+    // True when no YUMRAM of this folder is running any more. mayAsk: Windows may ask once to end an administrator YUMRAM.
+    internal static bool CloseRunningYumram(string rootFull, bool mayAsk)
+    {
+        var pids = FindRunningYumram(rootFull);
+        if (pids.Count == 0) return true;
+        Log(rootFull, "Closing the running YUMRAM (process " + string.Join(", ", pids) + ").");
+        try { using (var ev = System.Threading.EventWaitHandle.OpenExisting(QuitSignal, System.Security.AccessControl.EventWaitHandleRights.Modify)) ev.Set(); }
+        catch { }
+        var alive = WaitGone(pids, 20000);
+        foreach (int pid in alive) { try { using (var p = Process.GetProcessById(pid)) { p.Kill(); p.WaitForExit(5000); } } catch { } }
+        alive = StillRunning(alive);
+        if (alive.Count > 0 && mayAsk)
+        {
+            var a = new System.Text.StringBuilder("/F /T");
+            foreach (int pid in alive) a.Append(" /PID ").Append(pid);
+            try
+            {
+                var k = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "taskkill.exe"), a.ToString()) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
+                if (k != null) k.WaitForExit(30000);
+            }
+            catch { }
+            alive = WaitGone(alive, 10000);
+        }
+        if (alive.Count > 0) Log(rootFull, "YUMRAM is still running (process " + string.Join(", ", alive) + ").");
+        return alive.Count == 0;
     }
 
     // True when the process is gone (or cannot be found). Works even when the process may not be opened (e.g. an
@@ -261,15 +463,25 @@ static class YumramLauncher
         string previous = Path.Combine(root, ".previous");
         if (!File.Exists(Path.Combine(previous, @"App\YUMRAM.ps1")))
         {
-            MessageBox.Show("There is no previous version to go back to.", "YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (restart) MessageBox.Show("There is no previous version to go back to.", "YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);   // 5.28.6: none with --no-restart
             return 2;
         }
-        foreach (var p in Process.GetProcessesByName("powershell"))
+        // 5.28.6 (GitHub #39): the running YUMRAM is found and closed also when it runs as administrator or hidden in the
+        // tray (it used to look for a visible window titled YUMRAM only); nothing is changed while it still runs.
+        string rootFull = Path.GetFullPath(root).TrimEnd('\\');
+        if (!CloseRunningYumram(rootFull, true))
         {
-            try { if (p.MainWindowTitle.StartsWith("YUMRAM")) { p.CloseMainWindow(); p.WaitForExit(15000); } } catch { }
+            if (restart) MessageBox.Show("YUMRAM is still running, so nothing was changed.\n\nClose YUMRAM (right-click its icon near the clock > Exit) and try again.", "YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 4;
         }
+        string from = ReadVersion(rootFull), to = ReadVersion(previous);
         CopyProgramFiles(previous, root, false);
-        Log(root, "Updater: rolled back to the previous version.");
+        // 5.28.6 (GitHub #39): remember the version gone back from - the automatic update installed it again at its next
+        // check - and start the attempt count afresh (the install that worked had been counted as a failed one).
+        try { WriteRollbackNote(rootFull, from, to); } catch (Exception ex) { Log(root, "Updater: could not note the version gone back from (" + ex.Message + ")."); }
+        try { string att = Path.Combine(rootFull, "update-attempts.json"); if (File.Exists(att)) File.Delete(att); } catch { }
+        SetAppsVersion(rootFull);
+        Log(root, "Updater: rolled back to the previous version" + (to.Length > 0 ? " (" + (from.Length > 0 ? from + " -> " : "") + to + ")" : "") + ".");
         if (restart) StartYumram(root);
         return 0;
     }
@@ -320,27 +532,37 @@ static class YumramLauncher
                 if (!map.ContainsKey(f.Substring(root.Length).TrimStart('\\'))) throw new InvalidOperationException(when + ": " + f.Substring(root.Length).TrimStart('\\') + " was added after the update was checked; nothing was changed.");
     }
 
-    static bool IsCopied(string rel)
+    static bool IsCopied(string rel) { return IsProgramFile(rel); }
+
+    // 5.28.6 (GitHub #39): a file in one of the program folders, or a program file at the top (no extension, .md, .exe).
+    internal static bool IsProgramFile(string relative)
     {
-        return Array.IndexOf(SkipDirs, rel.Split('\\')[0]) < 0 && !IsUserData(rel) && !rel.EndsWith(".old", StringComparison.OrdinalIgnoreCase);
+        int slash = relative.IndexOf('\\');
+        if (slash >= 0)
+        {
+            string top = relative.Substring(0, slash);
+            foreach (string d in ProgramDirs) if (string.Equals(d, top, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+        string ext = Path.GetExtension(relative);
+        foreach (string e in ProgramRootExtensions) if (string.Equals(e, ext, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
-    static bool IsUserData(string relative)
+    // The program files of a folder: the top-level files and the program folders (user data folders are not even walked).
+    static List<string> ProgramFilesIn(string root)
     {
-        if (relative.IndexOf('\\') >= 0) return false;   // only root-level files are user data
-        string ext = Path.GetExtension(relative).ToLowerInvariant();
-        return Array.IndexOf(UserDataExtensions, ext) >= 0;
+        var list = new List<string>(Directory.GetFiles(root, "*", SearchOption.TopDirectoryOnly));
+        foreach (string d in ProgramDirs) { string p = Path.Combine(root, d); if (Directory.Exists(p)) list.AddRange(Directory.GetFiles(p, "*", SearchOption.AllDirectories)); }
+        return list;
     }
 
     static void CopyProgramFiles(string from, string to, bool backup)
     {
-        foreach (string file in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+        foreach (string file in ProgramFilesIn(from))
         {
             string rel = file.Substring(from.Length).TrimStart('\\');
-            string top = rel.Split('\\')[0];
-            if (Array.IndexOf(SkipDirs, top) >= 0) continue;
-            if (IsUserData(rel)) continue;
-            if (rel.EndsWith(".old", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!IsProgramFile(rel)) continue;
             string dest = Path.Combine(to, rel);
             Directory.CreateDirectory(Path.GetDirectoryName(dest));
             if (!backup && File.Exists(dest) && string.Equals(Path.GetFileName(dest), "YUMRAM.exe", StringComparison.OrdinalIgnoreCase))
@@ -384,25 +606,24 @@ static class YumramLauncher
         string bloatNote = "";
         try { string u = Path.Combine(root, "windows-bloat-undo.json"); if (File.Exists(u) && new FileInfo(u).Length > 10) bloatNote = "\n\nWindows settings you turned off on the Windows bloat page stay off. To turn them back on, choose No, open YUMRAM > Windows bloat and press Undo first."; } catch { }
         if (!silent && MessageBox.Show("Remove YUMRAM and its settings from this PC?" + bloatNote, "Uninstall YUMRAM", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 2;
-        try
-        {
-            using (var s = new System.Management.ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='powershell.exe'"))
-                foreach (System.Management.ManagementObject o in s.Get())
-                {
-                    string cl = (o["CommandLine"] as string) ?? "";
-                    if (cl.IndexOf(script, StringComparison.OrdinalIgnoreCase) >= 0) { try { var p = Process.GetProcessById(Convert.ToInt32(o["ProcessId"])); p.CloseMainWindow(); if (!p.WaitForExit(8000)) p.Kill(); } catch { } }
-                }
-        }
-        catch { }
         // 5.12.1: touch only THIS copy. Another install (or a portable copy) keeps its shortcuts, sign-in
         // entry, task and Apps entry, and only YUMRAM's own files are deleted - never the whole folder, which
         // could be Downloads or the Desktop when the portable zip was extracted "here".
         string rootFull = Path.GetFullPath(root).TrimEnd('\\');
+        // 5.28.6 (GitHub #39): YUMRAM is closed first - also when it runs as administrator or hidden in the tray, which the
+        // old check (WMI command line + main window) could not see. While it still runs nothing is removed.
+        if (!CloseRunningYumram(rootFull, true))
+        {
+            if (!silent) MessageBox.Show("YUMRAM is still running, so nothing was removed.\n\nClose YUMRAM (right-click its icon near the clock > Exit) and run the uninstall again.", "Uninstall YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 4;
+        }
         RestoreDelayedApps(rootFull);
         string exePath = Path.Combine(rootFull, "YUMRAM.exe");
         foreach (var f in new[] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.DesktopDirectory })
         { try { string lnk = Path.Combine(Environment.GetFolderPath(f), "YUMRAM.lnk"); if (File.Exists(lnk) && PointsInto(ShortcutTarget(lnk), rootFull)) File.Delete(lnk); } catch { } }
         try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) { if (k != null && ((k.GetValue("YUMRAM") as string) ?? "").IndexOf(rootFull, StringComparison.OrdinalIgnoreCase) >= 0) k.DeleteValue("YUMRAM", false); } } catch { }
+        RemoveMenuEntries(exePath);    // 5.28.6 (GitHub #39)
+        RemoveGameShortcuts(rootFull); // 5.28.6 (GitHub #39)
         try
         {
             var q = Process.Start(new ProcessStartInfo("schtasks.exe", "/Query /TN YUMRAM /XML") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true });
@@ -449,6 +670,58 @@ static class YumramLauncher
         return 0;
     }
 
+    // 5.28.6 (GitHub #39): "Scan with YUMRAM" (UI\SecurityPage.ps1 YumScanMenuKeys) and "Shred with YUMRAM"
+    // (Core\Shredder.ps1 YumShredMenuKeys) in Explorer's right-click menu - this account's entries only, and only those
+    // that start THIS YUMRAM.exe (another copy keeps its own).
+    internal static readonly string[] MenuKeys = {
+        @"Software\Classes\*\shell\YUMRAMScan", @"Software\Classes\Directory\shell\YUMRAMScan", @"Software\Classes\Drive\shell\YUMRAMScan",
+        @"Software\Classes\*\shell\YUMRAMShred", @"Software\Classes\Directory\shell\YUMRAMShred" };
+    internal static void RemoveMenuEntries(string exePath)
+    {
+        foreach (string key in MenuKeys)
+        {
+            try
+            {
+                bool ours = false;
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key))
+                {
+                    if (k == null) continue;
+                    string icon = (k.GetValue("Icon") as string) ?? "", cmd = "";
+                    using (var c = k.OpenSubKey("command")) { if (c != null) cmd = (c.GetValue("") as string) ?? ""; }
+                    ours = cmd.IndexOf(exePath, StringComparison.OrdinalIgnoreCase) >= 0 || (cmd.Length == 0 && icon.IndexOf(exePath, StringComparison.OrdinalIgnoreCase) >= 0);
+                }
+                if (ours) Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, false);
+            }
+            catch { }
+        }
+    }
+
+    // 5.28.6 (GitHub #39): the "<game> (prepared by YUMRAM).lnk" desktop shortcuts (Core\GameLaunch.ps1
+    // New-YumGameShortcut) - only that name, only on this account's desktop, only when it starts THIS YUMRAM.exe.
+    internal const string GameShortcutSuffix = " (prepared by YUMRAM).lnk";
+    internal static void RemoveGameShortcuts(string rootFull)
+    {
+        try
+        {
+            string desk = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+            if (string.IsNullOrEmpty(desk) || !Directory.Exists(desk)) return;
+            foreach (string lnk in Directory.GetFiles(desk, "*" + GameShortcutSuffix, SearchOption.TopDirectoryOnly))
+            {
+                try { if (Path.GetFileName(lnk).EndsWith(GameShortcutSuffix, StringComparison.OrdinalIgnoreCase) && PointsInto(ShortcutTarget(lnk), rootFull)) File.Delete(lnk); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    // 5.28.6 (GitHub #39): results of the checked administrator helper (Core\Elevation.ps1 Get-YumAdminResultsFolder) and
+    // its work folder - admin-only, so they go with the same administrator step as the VPN tunnels.
+    static bool HasAdminLeftovers()
+    {
+        string pd = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        foreach (string d in new[] { @"YUMRAM\Results", @"YUMRAM\Work" }) { if (Directory.Exists(Path.Combine(pd, d))) return true; }
+        return false;
+    }
+
     static bool HasOwnTunnels()
     {
         try { using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services")) { if (k != null) foreach (string n in k.GetSubKeyNames()) { if (n.StartsWith("YumTunnel$", StringComparison.OrdinalIgnoreCase)) return true; } } } catch { }
@@ -475,7 +748,8 @@ static class YumramLauncher
             catch { }
         }
         // 2. YUMRAM's own tunnels: services YumTunnel$<name> (SYSTEM), their keys and status under ProgramData.
-        if (!HasOwnTunnels()) return note;
+        bool tunnels = HasOwnTunnels();
+        if (!tunnels && !HasAdminLeftovers()) return note;   // 5.28.6 (GitHub #39): also ProgramData\YUMRAM\Results and Work
         // 5.28.4 (GitHub #14): folders come from Windows (not environment variables), tools by full path, and folders
         // are deleted with rd /s /q, which removes a folder link without going into it (Windows PowerShell's
         // Remove-Item -Recurse can follow one and delete what it points to).
@@ -494,7 +768,9 @@ static class YumramLauncher
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            note = "\n\nYUMRAM's VPN tunnels were not removed because the administrator prompt was declined. They stay on until you restart, and their files stay in C:\\ProgramData\\YUMRAM. Run the uninstall again and choose Yes at the prompt to remove them.";
+            note = tunnels
+                ? "\n\nYUMRAM's VPN tunnels were not removed because the administrator prompt was declined. They stay on until you restart, and their files stay in C:\\ProgramData\\YUMRAM. Run the uninstall again and choose Yes at the prompt to remove them."
+                : "\n\nA few YUMRAM files stay in C:\\ProgramData\\YUMRAM because the administrator prompt was declined. Run the uninstall again and choose Yes at the prompt to remove them.";
         }
         catch { }
         return note;
@@ -574,10 +850,13 @@ static class YumramLauncher
     // Everything a YUMRAM install contains or creates (release package + runtime data). Nothing else is deleted.
     // 5.27.8 (audit): every data file and folder YUMRAM writes next to itself (Tests\UninstallListTest.ps1 fails when a new
     // one is missing here), plus the themed icons (icon-<colour>.ico).
+    // 5.28.6 (GitHub #39): + threat-db.previous / threat-db.new (Core\ClamAv.ps1 builds them as $d+'.previous'), kept damaged
+    // settings (config.damaged-<time>.json), unfinished saves (*.tmp), CPU profile tests, the rollback note and the
+    // damaged-settings notice - the YUMRAM folder was never removed because of them.
     static readonly string[] OwnDirs = { "App", "Config", "Core", "UI", "Launcher", "Tools", "Runtime", ".previous", "cpu-bench",
-        "threat-db", "clamav", "uninstall-backups", "scan-quarantine", "dist", ".previous-new", "diagnostics" };
-    static readonly string[] OwnFilePatterns = { "icon-*.ico" };
-    static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "LICENSE", "YUMRAM.exe.old", "cli-request.json", "cli-result.json", "cli-result.json.tmp", "app-update-holds.json", "app-update-known.json", "app-update-history.json", "app-update-auto.json",
+        "threat-db", "clamav", "uninstall-backups", "scan-quarantine", "dist", ".previous-new", "diagnostics", "threat-db.previous", "threat-db.new" };
+    static readonly string[] OwnFilePatterns = { "icon-*.ico", "config.damaged-*.json", "*.tmp", "cpu-profile-test-*.json" };
+    static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "LICENSE", "YUMRAM.exe.old", "update-rollback.json", "config-reset-notice.txt", "cli-request.json", "cli-result.json", "cli-result.json.tmp", "app-update-holds.json", "app-update-known.json", "app-update-history.json", "app-update-auto.json",
         "warp-device.dat", "wireguard-tunnels.json", "vpn-state.json", "uninstall-history.txt", "uninstall-last.txt",
         "disk-cleanup-last.txt", "disk-usage-last.json", "health-known.json", "health-last.json", "last-yumram-scan.txt", "update-attempts.json", "update-trusted.json", "virustotal-cache.json",
         "last-scan.txt", "last-update.txt", "scan-list.txt", "scan-request.txt", "shred-request.txt", "play-request.txt", "game-launches.json", "program-info-cache.json",

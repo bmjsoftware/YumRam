@@ -22,6 +22,41 @@ foreach($f in @(Get-ChildItem -LiteralPath (Join-Path $root 'Core'),(Join-Path $
     foreach($m in $rx.Matches([IO.File]::ReadAllText($f.FullName))){ [void]$names.Add(($m.Groups[2].Value -split '[\\/]')[0].ToLowerInvariant()) }
 }
 Assert-That ($names.Count -ge 20) ('Expected many settings-folder names, found {0} - the pattern no longer matches the code' -f $names.Count)
+# 5.28.6 (GitHub #39): names built from a settings-folder path were missed - threat-db.previous and threat-db.new come from
+# $d=Join-Path ... 'threat-db' (or a function returning it) followed by $d+'.previous'; config.damaged-<time>.json and
+# cpu-profile-test-<game>.json from ('name-{0}.json' -f ...). A {n} placeholder becomes * and must match a pattern.
+$cfgJoin="Join-Path\s+\(?(?:\[string\])?\`$script:Yum\.ConfigDirectory\)?\s+"
+$rxFmt=[regex]($cfgJoin+"\('([^']+)'\s+-f")
+$rxVarJoin=[regex]('\$(\w+)\s*=\s*'+$cfgJoin+"'([^'\\]+)'")
+$built=New-Object System.Collections.Generic.HashSet[string]
+$srcFiles=@(Get-ChildItem -LiteralPath (Join-Path $root 'Core'),(Join-Path $root 'UI'),(Join-Path $root 'App') -Recurse -File -Filter *.ps1)
+$fnName=@{}   # function -> settings-folder name it returns
+foreach($f in $srcFiles){
+    $t=[IO.File]::ReadAllText($f.FullName)
+    foreach($m in $rxFmt.Matches($t)){ [void]$built.Add((($m.Groups[1].Value -split '[\\/]')[0] -replace '\{\d+(:[^}]*)?\}','*').ToLowerInvariant()) }
+    foreach($fm in [regex]::Matches($t,'(?ms)^function\s+([\w-]+)\s*\{(.*?)^\}')){
+        $vj=$rxVarJoin.Match($fm.Groups[2].Value)
+        if($vj.Success -and $fm.Groups[2].Value -match ('return\s+\$'+$vj.Groups[1].Value+'\b')){ $fnName[$fm.Groups[1].Value]=$vj.Groups[2].Value.ToLowerInvariant() }
+    }
+}
+foreach($f in $srcFiles){
+    $t=[IO.File]::ReadAllText($f.FullName)
+    # Each "$var + 'suffix'" is read with the latest assignment of $var before it in the same file.
+    $assign=New-Object System.Collections.Generic.List[object]
+    foreach($m in $rxVarJoin.Matches($t)){ $assign.Add([pscustomobject]@{At=$m.Index;Var=$m.Groups[1].Value;Name=$m.Groups[2].Value.ToLowerInvariant()}) }
+    foreach($fn in $fnName.Keys){ foreach($m in [regex]::Matches($t,'\$(\w+)\s*=\s*'+[regex]::Escape($fn)+'\b')){ $assign.Add([pscustomobject]@{At=$m.Index;Var=$m.Groups[1].Value;Name=$fnName[$fn]}) } }
+    foreach($m in [regex]::Matches($t,"\`$(\w+)\s*\+\s*'([^']+)'")){
+        $a=@($assign | Where-Object { $_.Var -eq $m.Groups[1].Value -and $_.At -lt $m.Index } | Sort-Object At | Select-Object -Last 1)
+        if($a.Count){ [void]$built.Add(((($a[0].Name+$m.Groups[2].Value) -split '[\\/]')[0]).ToLowerInvariant()) }   # only the first part counts
+    }
+}
+Assert-That ($built.Contains('threat-db.previous') -and $built.Contains('threat-db.new')) ('Names built with + are found (threat-db.previous, threat-db.new); found: {0}' -f (@($built) -join ', '))
+Assert-That ($built.Contains('config.damaged-*.json')) 'Names built with -f are found (config.damaged-*.json).'
+$missingBuilt=@(foreach($n in $built){ if($files -contains $n -or $dirs -contains $n){ continue }; if(@($patterns | Where-Object { $n -like $_ -or $_ -eq $n }).Count){ continue }; $n })
+Assert-That ($missingBuilt.Count -eq 0) ('Uninstall would leave these built names behind - add them to OwnFiles/OwnDirs/OwnFilePatterns in Launcher\YumramLauncher.cs: {0}' -f ($missingBuilt -join ', '))
+foreach($n in 'threat-db.previous','threat-db.new'){ Assert-That ($dirs -contains $n) ('OwnDirs is missing {0}' -f $n) }
+foreach($n in 'config.damaged-*.json','*.tmp'){ Assert-That ($patterns -contains $n) ('OwnFilePatterns is missing {0}' -f $n) }
+Assert-That ($cs -match 'HasAdminLeftovers\(\)' -and $cs -match "'Vpn','VpnStatus','WireGuard','Results','Work'") 'ProgramData\YUMRAM\Results and Work go too (with the administrator step).'
 $missing=@(foreach($n in $names){ if($files -contains $n -or $dirs -contains $n){ continue }; if(@($patterns | Where-Object { $n -like $_ }).Count){ continue }; $n })
 Assert-That ($missing.Count -eq 0) ('Uninstall would leave these behind - add them to OwnFiles/OwnDirs in Launcher\YumramLauncher.cs: {0}' -f ($missing -join ', '))
 
@@ -38,4 +73,4 @@ Assert-That ($cs -match 'administrator prompt was declined') 'A declined adminis
 # The release package's files are removed too.
 $rel=[IO.File]::ReadAllText((Join-Path $root 'Tools\Build-Release.ps1'))
 foreach($n in 'README.md','CHANGELOG.md','LICENSE'){ if($rel -match [regex]::Escape("'"+$n+"'")){ Assert-That ($files -contains $n.ToLowerInvariant()) ('The release ships {0} but uninstall does not remove it' -f $n) } }
-'UninstallListTest passed ({0} settings-folder names checked)' -f $names.Count
+'UninstallListTest passed ({0} settings-folder names and {1} built names checked)' -f $names.Count,$built.Count

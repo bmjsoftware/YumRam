@@ -372,6 +372,17 @@ function Import-YumInstallChoices {
     try{ Remove-Item -LiteralPath $f -Force -ErrorAction Stop }catch{}
 }
 
+function Get-YumConfigResetNoticePath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'config-reset-notice.txt') }
+function Clear-YumShownConfigResetNotice {
+    # 5.28.6 (GitHub #39): the window clears ConfigResetNotice once it has shown it; then the kept notice goes too. Only
+    # in the YUMRAM that runs (holds the "already running" lock) - the short first start leaves it for that one.
+    try {
+        if (-not [bool]$script:Yum.SingleInstanceOwned -or [string]$script:Yum['ConfigResetNotice']) { return }
+        $nf = Get-YumConfigResetNoticePath
+        if ([IO.File]::Exists($nf)) { [IO.File]::Delete($nf) }
+    } catch { }
+}
+
 function Initialize-YumConfig {
     $script:Yum = New-YumRamRuntime
     $script:Yum.ConfigFile = Join-Path $script:Yum.ConfigDirectory 'config.json'
@@ -409,7 +420,15 @@ function Initialize-YumConfig {
                 Copy-Item -LiteralPath $script:Yum.ConfigFile -Destination $kept -Force -ErrorAction Stop
             } catch { $kept = '' }
             $script:Yum['ConfigResetNotice'] = if ($kept) { 'Your settings file was damaged, so YUMRAM started with its normal settings. The old file was kept as {0}.' -f [IO.Path]::GetFileName($kept) } else { 'Your settings file was damaged, so YUMRAM started with its normal settings.' }
+            # 5.28.6 (GitHub #39): the first start (not administrator) finds the damage and then starts YUMRAM again as
+            # administrator - the notice lived only in its memory and was never shown. It is kept in a small file until
+            # the window has shown it (Clear-YumShownConfigResetNotice).
+            try { if (-not (Test-YumTestWritingRealConfig)) { [IO.File]::WriteAllText((Get-YumConfigResetNoticePath), [string]$script:Yum['ConfigResetNotice'], (New-Object Text.UTF8Encoding $false)) } } catch { }
         }
+    }
+    # 5.28.6 (GitHub #39): a notice an earlier start of YUMRAM kept for this one.
+    if (-not [string]$script:Yum['ConfigResetNotice']) {
+        try { $nf = Get-YumConfigResetNoticePath; if ([IO.File]::Exists($nf)) { $t = ([IO.File]::ReadAllText($nf)).Trim(); if ($t) { $script:Yum['ConfigResetNotice'] = $(if ($t.Length -gt 400) { $t.Substring(0, 400) } else { $t }) } } } catch { }
     }
     $script:Yum.Config = $defaults
     # 5.16.1 repair: name lists must hold names. A list once saved as {} was shown in Settings as

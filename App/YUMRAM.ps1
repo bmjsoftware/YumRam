@@ -42,6 +42,17 @@ try {
     try { Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') + ' BOOTSTRAP ERROR: ' + $_.Exception.ToString()) -Encoding UTF8 } catch {}
     exit 1
 }
+# 5.28.6 (GitHub #39): YUMRAM.exe --uninstall / --rollback ask the running YUMRAM to close through a signal, which works
+# also when it runs as administrator or sits hidden in the tray. Checked every second on the window's thread (only while
+# the window runs); the same tick removes a damaged-settings notice the window has shown.
+try {
+    $script:YumQuitSignal=New-YumQuitSignal
+    Add-Type -AssemblyName WindowsBase
+    $script:YumQuitTimer=New-Object System.Windows.Threading.DispatcherTimer
+    $script:YumQuitTimer.Interval=[TimeSpan]::FromSeconds(1)
+    $script:YumQuitTimer.Add_Tick({ try { [void](Receive-YumQuitSignal -Signal $script:YumQuitSignal) } catch {}; try { Clear-YumShownConfigResetNotice } catch {} })
+    $script:YumQuitTimer.Start()
+} catch { try { Add-Content -LiteralPath $log -Value ('[{0}] Close signal not available: {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'),$_.Exception.Message) -Encoding UTF8 } catch {} }
 try { Start-YumRamApplication } catch { try { $line=("[{0}] STARTUP ERROR: {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'),$_.Exception.ToString()); Add-Content -LiteralPath $log -Value $line -Encoding UTF8; $tempCopy=Join-Path $env:TEMP 'YUMRAM-app-startup-error.log'; Copy-Item -LiteralPath $log -Destination $tempCopy -Force -ErrorAction SilentlyContinue; Add-Content -LiteralPath (Join-Path $env:TEMP 'YUMRAM-startup.log') -Value $line -Encoding UTF8 } catch {}; exit 1 }
 # 5.15.7 (real-PC test): after the window closed, background helper threads kept this process alive for over a minute,
 # so the updater timed out and Windows' "start without asking" task would not start YUMRAM again. Everything is saved

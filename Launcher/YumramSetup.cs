@@ -72,16 +72,33 @@ static class YumramSetup
     // the current program files are backed up to .previous (built as .previous-new first, so the last good backup is
     // never deleted before the new one is complete), and only then copied in. If copying fails, the backup is put back:
     // the result is the old complete version or the new complete version, never a mix. User data is never overwritten.
-    static readonly string[] SkipTop = { ".previous", ".previous-new", ".git", "Runtime", "cpu-bench" };
-    static bool IsRootUserData(string rel) { return rel.IndexOf('\\') < 0 && (rel.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".log", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".dat", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)); }
-    static void CopyTree(string from, string to, bool userDataToo, bool renameRunningExe)   // userDataToo=false: user data is left out (backup) or kept (install)
+    // 5.28.6 (GitHub #39): program files only - the same two lists as Launcher\YumramLauncher.cs (the in-app updater and
+    // its rollback; Tests\Qa5286InstallTest.ps1 checks that they match). Everything else in the folder is the user's and is
+    // never copied over, never part of the backup and never put back.
+    static readonly string[] ProgramDirs = { "App", "Config", "Core", "UI", "Launcher", "Tools" };
+    static readonly string[] ProgramRootExtensions = { "", ".md", ".exe" };   // VERSION, LICENSE, README.md, CHANGELOG.md, YUMRAM.exe
+    internal static bool IsProgramFile(string relative)
     {
-        foreach (string file in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+        int slash = relative.IndexOf('\\');
+        if (slash >= 0)
+        {
+            string top = relative.Substring(0, slash);
+            foreach (string d in ProgramDirs) if (string.Equals(d, top, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+        string ext = Path.GetExtension(relative);
+        foreach (string e in ProgramRootExtensions) if (string.Equals(e, ext, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+    static void CopyTree(string from, string to, bool renameRunningExe)
+    {
+        var files = new System.Collections.Generic.List<string>(Directory.GetFiles(from, "*", SearchOption.TopDirectoryOnly));
+        foreach (string d in ProgramDirs) { string p = Path.Combine(from, d); if (Directory.Exists(p)) files.AddRange(Directory.GetFiles(p, "*", SearchOption.AllDirectories)); }
+        foreach (string file in files)
         {
             string rel = file.Substring(from.Length).TrimStart('\\');
-            if (Array.IndexOf(SkipTop, rel.Split('\\')[0]) >= 0 || rel.EndsWith(".old", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!IsProgramFile(rel)) continue;
             string dest = Path.Combine(to, rel);
-            if (IsRootUserData(rel) && (!userDataToo || File.Exists(dest))) continue;   // user data: never copied over, never part of the backup
             if (YumZip.SafeZip.HasReparsePoint(Path.GetDirectoryName(dest), to)) throw new IOException("a link inside the install folder: " + Path.GetDirectoryName(dest));
             Directory.CreateDirectory(Path.GetDirectoryName(dest));
             if (renameRunningExe && File.Exists(dest) && string.Equals(Path.GetFileName(dest), "YUMRAM.exe", StringComparison.OrdinalIgnoreCase))
@@ -96,9 +113,12 @@ static class YumramSetup
     public static void Install(string dir, bool startMenu, bool desktop, bool register)
     {
         dir = Path.GetFullPath(dir).TrimEnd('\\');
+        // 5.28.6 (GitHub #39): a first install only looked at the folder itself, which did not exist yet - so YUMRAM could
+        // go into OneDrive (or a linked folder), where it can never update itself. Its parent folders count too.
+        string why = InstallFolderProblem(dir);
+        if (why != null) throw new IOException(why);
         string parent = Path.GetDirectoryName(dir);
         if (parent != null) Directory.CreateDirectory(parent);
-        if (Directory.Exists(dir) && YumZip.SafeZip.HasReparsePoint(dir, Path.GetPathRoot(dir))) throw new IOException("The install folder is a link (junction); choose another folder: " + dir);
         // 5.28.5: never install over a development copy (a git folder, or a worktree where .git is a file).
         if (Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git"))) throw new IOException("This folder is a development copy of YUMRAM (git); choose another folder. Nothing was changed: " + dir);
         string staging = dir + ".setup-" + Guid.NewGuid().ToString("N").Substring(0, 8);
@@ -115,15 +135,15 @@ static class YumramSetup
             if (upgrade)
             {
                 if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
-                CopyTree(dir, fresh, false, false);
+                CopyTree(dir, fresh, false);
                 if (!File.Exists(Path.Combine(fresh, @"App\YUMRAM.ps1"))) throw new IOException("The backup of the current version is incomplete. Nothing was changed.");
                 if (Directory.Exists(previous)) Directory.Delete(previous, true);
                 Directory.Move(fresh, previous);
             }
-            try { CopyTree(staging, dir, false, true); }
+            try { CopyTree(staging, dir, true); }
             catch
             {
-                if (upgrade) { try { CopyTree(previous, dir, false, true); } catch { } }
+                if (upgrade) { try { CopyTree(previous, dir, true); } catch { } }
                 throw;
             }
         }
@@ -149,6 +169,26 @@ static class YumramSetup
                 k.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
             }
         }
+    }
+
+    // 5.28.6 (GitHub #39): null when YUMRAM can be installed (and later update itself) in this folder; otherwise why not, in
+    // plain words. Refused: a OneDrive folder (also before it exists) and a folder that is - or sits inside - a link.
+    public static string InstallFolderProblem(string dir)
+    {
+        const string pick = "Please choose another folder.";
+        string full;
+        try { full = Path.GetFullPath(dir).TrimEnd('\\'); } catch { return "This is not a usable folder. " + pick; }
+        foreach (string v in new[] { "OneDrive", "OneDriveConsumer", "OneDriveCommercial" })
+        {
+            string od = Environment.GetEnvironmentVariable(v);
+            if (string.IsNullOrEmpty(od)) continue;
+            try { od = Path.GetFullPath(od).TrimEnd('\\'); } catch { continue; }
+            if (od.Length > 3 && (string.Equals(full, od, StringComparison.OrdinalIgnoreCase) || full.StartsWith(od + "\\", StringComparison.OrdinalIgnoreCase)))
+                return "YUMRAM cannot go in OneDrive: it could not update itself there. " + pick;
+        }
+        try { if (YumZip.SafeZip.HasReparsePoint(full, Path.GetPathRoot(full))) return "This folder is in OneDrive or behind a link, where YUMRAM could not update itself. " + pick; }
+        catch { }
+        return null;
     }
 
     // Only true/false for the three known keys; null = leave that setting as it is.
@@ -214,7 +254,7 @@ static class YumramSetup
             var note = new Label { Text = "Sharing your own results stays off unless you choose it. The VPN, virus scanner and look-ups only connect when you use them.", AutoSize = false, Size = new Size(470, 36), Location = new Point(26, 362), ForeColor = Color.FromArgb(190, 180, 205) };
             var policy = new LinkLabel { Text = "Read the privacy policy", AutoSize = true, Location = new Point(26, 400), LinkColor = Color.FromArgb(207, 168, 255), ActiveLinkColor = Color.White };
             policy.LinkClicked += (s, e) => { try { Process.Start(new ProcessStartInfo(PrivacyUrl) { UseShellExecute = true }); } catch { } };
-            status = new Label { Text = "", AutoSize = false, Size = new Size(300, 40), Location = new Point(26, 436), ForeColor = Color.FromArgb(134, 239, 172) };
+            status = new Label { Text = "", AutoSize = false, Size = new Size(300, 52), Location = new Point(26, 436), ForeColor = Color.FromArgb(134, 239, 172) };
             go = new Button { Text = "Install", Location = new Point(330, 438), Size = new Size(80, 32), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(168, 85, 247), ForeColor = Color.White };
             cancel = new Button { Text = "Cancel", Location = new Point(416, 438), Size = new Size(80, 32), FlatStyle = FlatStyle.Flat };
             cancel.Click += (s, e) => Close();

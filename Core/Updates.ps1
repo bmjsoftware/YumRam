@@ -251,7 +251,7 @@ function New-YumUpdateFileList {
 function Invoke-YumApplyStagedUpdate {
     # Hands a downloaded, verified update to the new YUMRAM.exe, which waits for this process to exit, swaps the
     # files (keeping settings and data) and starts YUMRAM again.
-    param([Parameter(Mandatory=$true)][string]$Staging,[switch]$NoRestart,[string]$FileList='',[string]$FileListSha256='',[string]$ExeSha256='')
+    param([Parameter(Mandatory=$true)][string]$Staging,[switch]$NoRestart,[string]$FileList='',[string]$FileListSha256='',[string]$ExeSha256='',[int]$WaitMs=5000)
     $exe=Join-Path $Staging 'YUMRAM.exe'
     if(-not (Test-Path -LiteralPath $exe)){throw 'The staged update has no YUMRAM.exe.'}
     if(Test-YumSourceCheckout){throw 'This YUMRAM runs from a source (git) folder - update it with git; the updater never overwrites it.'}
@@ -275,8 +275,54 @@ function Invoke-YumApplyStagedUpdate {
             if($h -ne $ExeSha256.ToUpperInvariant()){ $hold.Dispose(); throw 'The new YUMRAM.exe changed after it was checked. Nothing was installed.' }
         }
     }
-    try{ Start-Process -FilePath $exe -ArgumentList $argList -WorkingDirectory $Staging | Out-Null }
+    # 5.28.6 (GitHub #39): antivirus can stop the new, not yet known updater the moment it starts from Temp (Windows then
+    # says "could not be started"). YUMRAM used to close anyway and the user was left with no YUMRAM and no update. Now
+    # this waits (at most -WaitMs) until the updater says it runs its own code (a one-time signal) or is still running;
+    # if it stopped early, YUMRAM stays open and says so, and that version counts as failed (no retry loop).
+    $sigName='Local\YUMRAM-V5-UpdaterStarted-'+[guid]::NewGuid().ToString('N'); $started=$null
+    try{ $started=New-Object System.Threading.EventWaitHandle($false,[System.Threading.EventResetMode]::ManualReset,$sigName); $argList+=@('--started-signal',$sigName) }catch{ $started=$null }
+    $proc=$null; $problem=''
+    try{ $proc=Start-Process -FilePath $exe -ArgumentList $argList -WorkingDirectory $Staging -PassThru }
+    catch{ $problem=Get-YumUpdaterStartProblem -HasExited $true -ExitCode $(if([int]$_.Exception.HResult -ne 0){ [int]$_.Exception.HResult }else{ 1 }) -Refused }
     finally{ if($hold){ $hold.Dispose() } }
+    try{
+        if($proc -and -not $problem){
+            $sw=[Diagnostics.Stopwatch]::StartNew()
+            while($sw.ElapsedMilliseconds -lt $WaitMs){
+                if($proc.HasExited){ break }
+                if($started){ if($started.WaitOne(100)){ break } } else { Start-Sleep -Milliseconds 100 }
+            }
+            $exited=$false; $code=0; try{ $exited=$proc.HasExited; if($exited){ $code=[int]$proc.ExitCode } }catch{}
+            $problem=Get-YumUpdaterStartProblem -HasExited $exited -ExitCode $code
+        }
+    } finally { if($started){ $started.Dispose() } }
+    if($problem){ Register-YumUpdaterFailure -Staging $Staging -Message $problem; throw $problem }
+}
+
+function Get-YumUpdaterStartProblem {
+    # 5.28.6 (GitHub #39): '' when the updater is running; otherwise what to tell the user. Any early stop counts;
+    # -2146232576 (0x80131700) is Windows' "this application could not be started" (the file was taken away at start).
+    param([bool]$HasExited,[int]$ExitCode=0,[switch]$Refused)
+    if(-not $HasExited){ return '' }
+    if($Refused -or $ExitCode -eq -2146232576){ return 'Windows security stopped the YUMRAM updater before it could start. YUMRAM is still the old version and keeps working. You can update from the website.' }
+    return ('The YUMRAM updater stopped before it could install the update (code {0}). YUMRAM is still the old version and keeps working. You can update from the website.' -f $ExitCode)
+}
+
+function Register-YumUpdaterFailure {
+    # 5.28.6 (GitHub #39): the staged version counts as failed at once (it would be stopped again), the staged copy is not
+    # tried again, and the Updates text says what happened.
+    param([string]$Staging,[string]$Message)
+    try{ Write-YumLog ('Update not started: {0}' -f $Message) }catch{}
+    $ver=$null; try{ $ver=ConvertTo-YumVersion ([IO.File]::ReadAllText((Join-Path $Staging 'VERSION'))) }catch{}
+    if($null -ne $ver){
+        $why=$(if($Message -match '^Windows security'){ 'Windows security stopped its updater before it could start' }else{ 'its updater stopped before it could install the update' })
+        try{
+            $n=2; $a=Get-YumUpdateAttempts; if($a -and [string]$a.Version -eq [string]$ver -and $a.PSObject.Properties['Count']){ $n=[math]::Max(2,[int]$a.Count) }
+            ([pscustomobject]@{Version=[string]$ver;Count=$n;Last=(Get-Date).ToString('o');Reason=$why} | ConvertTo-Json) | Set-Content -LiteralPath (Get-YumUpdateAttemptsPath) -Encoding UTF8
+        }catch{}
+    }
+    try{ $script:Yum['UpdateInstallNow']=$false; $script:Yum['UpdateStaged']='' }catch{}
+    try{ $script:Yum.Ui.UpdateText.Text=$Message; $script:Yum.Ui.UpdateInstall.IsEnabled=$true }catch{}
 }
 
 function Test-YumSourceCheckout {
@@ -330,7 +376,9 @@ function Get-YumUpdateInstallBlock {
     # 5.28.5: '' when YUMRAM can install Version over itself; otherwise why not, in plain words. The updater (YUMRAM.exe)
     # refuses a YUMRAM folder that is - or sits inside - a link, which every OneDrive folder is. The failure count was
     # kept in memory only, so each restart downloaded, tried, failed and restarted again: a loop every ~15 minutes.
-    param([string]$Version,[string]$Root=[string]$script:Yum.Root)
+    # 5.28.6 (GitHub #39): the user's own YUMRAM folder. The no-prompt start runs an admin-only copy in Program Files
+    # ($script:Yum.Root), which is never a link - so a YUMRAM in OneDrive downloaded, failed and asked for administrator again.
+    param([string]$Version,[string]$Root=(Get-YumInstallRoot))
     try{
         $d=New-Object IO.DirectoryInfo([IO.Path]::GetFullPath($Root))
         while($null -ne $d){
@@ -338,18 +386,116 @@ function Get-YumUpdateInstallBlock {
             $d=$d.Parent
         }
     }catch{}
+    # 5.28.6 (GitHub #39): after going back to the previous version, that version (and older ones) waits for Install and restart.
+    $rb=Get-YumUpdateRollback
+    if($null -ne $rb){ $v=ConvertTo-YumVersion $Version; if($null -ne $v -and $v -le [version]$rb.From){ return ('you went back from version {0}, so it is only installed when you press Install and restart' -f $rb.From) } }
     $a=Get-YumUpdateAttempts
-    if($a -and [string]$a.Version -eq $Version -and [int]$a.Count -ge 2){ return 'installing it did not work twice' }
+    if($a -and [string]$a.Version -eq $Version -and [int]$a.Count -ge 2){ if($a.PSObject.Properties['Reason'] -and [string]$a.Reason){ return [string]$a.Reason }; return 'installing it did not work twice' }
     return ''
 }
+function Remove-YumUpdateNote {
+    # Deletes one of the updater's notes - never the real YUMRAM folder's from a test.
+    param([string]$Path)
+    try{ if((Get-Command Test-YumTestWritingRealConfig -ErrorAction SilentlyContinue) -and (Test-YumTestWritingRealConfig)){ return }; if([IO.File]::Exists($Path)){ [IO.File]::Delete($Path) } }catch{}
+}
 function Get-YumUpdateAttemptsPath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'update-attempts.json') }
-function Get-YumUpdateAttempts { try{ $p=Get-YumUpdateAttemptsPath; if([IO.File]::Exists($p)){ return (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json) } }catch{}; return $null }
+function Get-YumUpdateAttempts {
+    try{
+        $p=Get-YumUpdateAttemptsPath
+        if([IO.File]::Exists($p)){
+            $a=Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
+            # 5.28.6 (GitHub #39): YUMRAM now runs that version (or a newer one), so the install worked - it is not a failed
+            # attempt. It was counted as one: going back twice then said "installing it did not work twice".
+            $v=$null; if($a -and $a.PSObject.Properties['Version']){ $v=ConvertTo-YumVersion ([string]$a.Version) }
+            $cur=ConvertTo-YumVersion ([string]$script:Yum.Config['Version'])
+            if($null -ne $v -and $null -ne $cur -and $cur -ge $v){ Remove-YumUpdateNote -Path $p; return $null }
+            return $a
+        }
+    }catch{}
+    return $null
+}
+
+# --- 5.28.6 (GitHub #39): going back to the previous version ---------------------------------------------------------
+# YUMRAM.exe --rollback closes YUMRAM, puts the program files from .previous back (never settings or data) and writes
+# update-rollback.json with the version it went back from. That version - or an older one - is then not installed
+# automatically (the next check used to install it straight away); a newer version is, and Install and restart always
+# is. Once YUMRAM runs that version or a newer one again, the note is removed.
+function Get-YumUpdateRollbackPath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'update-rollback.json') }
+function Get-YumUpdateRollback {
+    try{
+        $p=Get-YumUpdateRollbackPath
+        if(-not [IO.File]::Exists($p)){ return $null }
+        $r=[IO.File]::ReadAllText($p) | ConvertFrom-Json
+        $from=$null; if($r -and $r.PSObject.Properties['From']){ $from=ConvertTo-YumVersion ([string]$r.From) }
+        if($null -eq $from){ return $null }
+        $cur=ConvertTo-YumVersion ([string]$script:Yum.Config['Version'])
+        if($null -ne $cur -and $cur -ge $from){ Remove-YumUpdateNote -Path $p; return $null }
+        $to=''; if($r.PSObject.Properties['To']){ $to=[string]$r.To }
+        return [pscustomobject]@{From=[string]$from;To=$to}
+    }catch{ return $null }
+}
+function Get-YumRollbackVersion {
+    # The version "Go back to the previous version" would put back, or '' when there is none.
+    param([string]$Root=(Get-YumInstallRoot))
+    try{
+        $p=Join-Path $Root '.previous'
+        if(-not [IO.File]::Exists((Join-Path $p 'App\YUMRAM.ps1')) -or -not [IO.File]::Exists((Join-Path $p 'VERSION'))){ return '' }
+        $v=ConvertTo-YumVersion ([IO.File]::ReadAllText((Join-Path $p 'VERSION'))); if($null -eq $v){ return '' }
+        return [string]$v
+    }catch{ return '' }
+}
+function Invoke-YumRollback {
+    # For a "Go back to the previous version" button: starts YUMRAM.exe --rollback, which closes this YUMRAM (it saves
+    # and puts back what it changed), restores the previous version and starts it. Returns @{Success;Message}.
+    $ir=Get-YumInstallRoot
+    if(Test-YumSourceCheckout -Root $ir){ return [pscustomobject]@{Success=$false;Message='This YUMRAM runs from a source (git) folder - go back with git.'} }
+    $v=Get-YumRollbackVersion -Root $ir
+    if(-not $v){ return [pscustomobject]@{Success=$false;Message='There is no previous version to go back to.'} }
+    $exe=Join-Path $ir 'YUMRAM.exe'
+    if(-not [IO.File]::Exists($exe)){ return [pscustomobject]@{Success=$false;Message='YUMRAM.exe is missing from the YUMRAM folder, so it cannot go back.'} }
+    try{ Write-YumLog ('Going back to version {0}.' -f $v) }catch{}
+    try{ Start-Process -FilePath $exe -ArgumentList '--rollback' -WorkingDirectory $ir | Out-Null }
+    catch{ return [pscustomobject]@{Success=$false;Message=('Could not go back: {0}' -f $_.Exception.Message)} }
+    return [pscustomobject]@{Success=$true;Message=('Going back to version {0}: YUMRAM closes now and opens again in a few seconds.' -f $v)}
+}
+
+# --- 5.28.6 (GitHub #39): "please close" from YUMRAM.exe --------------------------------------------------------------
+# The uninstaller and the rollback could not close a YUMRAM that runs as administrator or sits hidden in the tray. A
+# running YUMRAM now listens for this signal (App\YUMRAM.ps1 checks it every second) and closes normally - saving and
+# putting back what it changed, as "Exit YUMRAM" does. Your own account may set it (nothing more: close YUMRAM).
+$script:YumQuitSignalName='Local\YUMRAM-V5-Quit'
+function New-YumQuitSignal {
+    try{
+        $rights=[System.Security.AccessControl.EventWaitHandleRights]
+        $sec=New-Object System.Security.AccessControl.EventWaitHandleSecurity
+        $me=[System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        $sec.AddAccessRule((New-Object System.Security.AccessControl.EventWaitHandleAccessRule($me,($rights::Modify -bor $rights::Synchronize -bor $rights::ReadPermissions),[System.Security.AccessControl.AccessControlType]::Allow)))
+        foreach($sid in 'S-1-5-18','S-1-5-32-544'){ $sec.AddAccessRule((New-Object System.Security.AccessControl.EventWaitHandleAccessRule((New-Object System.Security.Principal.SecurityIdentifier($sid)),$rights::FullControl,[System.Security.AccessControl.AccessControlType]::Allow))) }
+        $created=$false
+        return [System.Threading.EventWaitHandle]::new($false,[System.Threading.EventResetMode]::AutoReset,$script:YumQuitSignalName,[ref]$created,$sec)
+    }catch{
+        try{ return New-Object System.Threading.EventWaitHandle($false,[System.Threading.EventResetMode]::AutoReset,$script:YumQuitSignalName) }catch{ return $null }
+    }
+}
+function Receive-YumQuitSignal {
+    # Only the YUMRAM that holds the "already running" lock answers; $true when it is closing.
+    param($Signal)
+    if($null -eq $Signal){ return $false }
+    $own=$false; try{ $own=[bool]$script:Yum.SingleInstanceOwned }catch{}
+    if(-not $own){ return $false }
+    if(-not $Signal.WaitOne(0)){ return $false }
+    try{ Write-YumLog 'Asked to close by YUMRAM.exe (uninstall or going back to the previous version); closing.' }catch{}
+    try{ Exit-YumApp }catch{}
+    return $true
+}
 function Add-YumUpdateAttempt {
     # Counts automatic installs of one version (kept across restarts): a version that never lands is not tried forever.
     param([string]$Version)
     try{
         $a=Get-YumUpdateAttempts; $n=if($a -and [string]$a.Version -eq $Version){ [int]$a.Count+1 }else{ 1 }
-        ([pscustomobject]@{Version=$Version;Count=$n;Last=(Get-Date).ToString('o')} | ConvertTo-Json) | Set-Content -LiteralPath (Get-YumUpdateAttemptsPath) -Encoding UTF8
+        $o=[ordered]@{Version=$Version;Count=$n;Last=(Get-Date).ToString('o')}
+        if($a -and [string]$a.Version -eq $Version -and $a.PSObject.Properties['Reason']){ $o.Reason=[string]$a.Reason }   # 5.28.6 (GitHub #39)
+        ([pscustomobject]$o | ConvertTo-Json) | Set-Content -LiteralPath (Get-YumUpdateAttemptsPath) -Encoding UTF8
     }catch{}
 }
 
