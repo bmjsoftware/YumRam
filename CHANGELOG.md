@@ -1,5 +1,42 @@
 # Changelog
 
+# YUMRAM 5.28.6 — A full bug sweep: cleanup, VPN, updates and uninstall
+
+A usability review went through every page and found 42 problems (GitHub #37-#41); all are fixed.
+
+- **Disk cleanup never loses your old installers** (#37): old installers went to the Recycle Bin and were then emptied
+  with it in the same clean. The Recycle Bin is now emptied first. Program updates that need administrator are matched
+  again, Stop no longer starts queued Windows Update installs, the shredder is honest about OneDrive (online-only)
+  files and links, and the Windows tools and keyboard links say what they do.
+- **VPN on open Wi-Fi** (#38): once you turn the VPN off on a network it stays off there; a server that doesn't answer
+  is tried once more after 2 minutes, then left with one notice instead of reconnecting over and over. Connecting on
+  its own no longer freezes the window for 15 s. Tailscale and ZeroTier are shown as private networks, not as
+  "Protected by your VPN".
+- **Security page** (#38): Simple-view buttons that did nothing (Choose an antivirus, Second-opinion scanners) work,
+  the Ransomware guard line shows again, a low-risk find no longer turns the banner red, and moving a find to
+  quarantine or checking it with VirusTotal runs in the background (big finds froze the window). Errors are in plain
+  words.
+- **Go back to the previous version** (#39): a new button in About. A version you went back from is not installed again
+  until you press Install.
+- **Uninstalling YUMRAM is complete** (#39): the "Scan with YUMRAM" and "Shred with YUMRAM" right-click entries and the
+  game shortcuts YUMRAM made are removed, the update and leftover files go too, and a running YUMRAM is closed first
+  (nothing is removed while it still runs).
+- **Updates are safer** (#39): Setup, the updater and going back share one list of program files, so your data is never
+  copied into (or restored from) the backup of the old version. If Windows security stops the new launcher, YUMRAM
+  stays open on the old version, says so and counts a failed try. Setup refuses OneDrive folders. The "settings file
+  was damaged" notice is kept until it has been shown.
+- **Settings asks before losing changes** (#41): leaving Settings with changes you didn't apply asks again (an error
+  had silently skipped the question).
+- **Health, Overview and Diagnostics** (#40): "Mark as known" works in Simple view, the Diagnostics test buttons start
+  the first time, the memory goal can't be set above your RAM, "Virus scan done recently" is no longer Good when the
+  scan found threats, the "Play with YUMRAM" shortcut tells you when YUMRAM is in the tray, and the after-game report
+  has a real graphics reading.
+- **Easier to read** (#40): faint text reaches 4.5:1 contrast in all 25 themes; the Overview ring words fit.
+- **Nothing waits for ever** (#35): the Windows Update check gives up after 90 seconds with a plain message (it had no
+  time limit and could keep the Updates page and the health check waiting).
+- **Tests** (#35): UpdatesTest and StartupInventoryTest no longer depend on the internet or slow Windows answers (13 s ->
+  4 s and 21 s -> 7 s), so they can't fail a release build again.
+
 # YUMRAM 5.28.5 — Far fewer false virus alarms, and a bug sweep
 
 - **Far fewer false alarms in virus scans** (user: "our virus scanner said found 100 so virus which is incorrect"):
