@@ -58,7 +58,11 @@
                 <TextBlock Text="{Binding Text}" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                 <TextBlock x:Name="HAdv" Text="{Binding Advice}" FontSize="12" Foreground="{StaticResource TextFaint}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="52" Margin="0,5,0,0" ToolTip="{Binding Advice}"/>
               </StackPanel>
-              <Button x:Name="HAct" Grid.Column="2" Content="{Binding ActionText}" Tag="{Binding}" Style="{StaticResource PrimaryButton}" Padding="14,5" MinWidth="120" VerticalAlignment="Center"/>
+              <!-- 5.28.6 (GitHub #40): "Mark as known" on the cards too, like the Detailed view's side panel. -->
+              <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                <Button x:Name="HAct" Content="{Binding ActionText}" Tag="{Binding}" Style="{StaticResource PrimaryButton}" Padding="14,5" MinWidth="120"/>
+                <Button x:Name="HKnown" Content="Mark as known" Tag="{Binding}" Padding="14,4" MinWidth="120" Margin="0,6,0,0" Visibility="Collapsed" ToolTip="For a problem you cannot fix right now (a worn battery): it stays in the list as a known problem but no longer lowers the health score. Press again to count it."/>
+              </StackPanel>
             </Grid>
           </Border>
           <DataTemplate.Triggers>
@@ -70,6 +74,9 @@
             <DataTrigger Binding="{Binding ActionText}" Value=""><Setter TargetName="HAct" Property="Visibility" Value="Collapsed"/></DataTrigger>
             <DataTrigger Binding="{Binding Advice}" Value=""><Setter TargetName="HAdv" Property="Visibility" Value="Collapsed"/></DataTrigger>
             <DataTrigger Binding="{Binding Advice}" Value="{x:Null}"><Setter TargetName="HAdv" Property="Visibility" Value="Collapsed"/></DataTrigger>
+            <DataTrigger Binding="{Binding OriginalState}" Value="Bad"><Setter TargetName="HKnown" Property="Visibility" Value="Visible"/></DataTrigger>
+            <DataTrigger Binding="{Binding OriginalState}" Value="Warning"><Setter TargetName="HKnown" Property="Visibility" Value="Visible"/></DataTrigger>
+            <DataTrigger Binding="{Binding Known}" Value="True"><Setter TargetName="HKnown" Property="Visibility" Value="Visible"/><Setter TargetName="HKnown" Property="Content" Value="Count it again"/></DataTrigger>
           </DataTemplate.Triggers>
         </DataTemplate></ItemsControl.ItemTemplate>
       </ItemsControl>

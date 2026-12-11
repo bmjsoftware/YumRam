@@ -190,7 +190,7 @@ function Start-YumGameSession {
     $s=[hashtable]::Synchronized(@{
         Name=[string]$Snapshot.Game.ProcessName; ProcessId=[int]$Snapshot.Game.ProcessId; Started=(Get-Date)
         UserGoalGB=[double]$script:Yum.Config.MinimumAvailableGB; GoalGB=$null; GoalMeasured=$false
-        StartAvailableGB=$avail; MinAvailableGB=$avail; Samples=0; CpuSum=0.0; CpuMax=0.0; GpuMax=0.0; MaxTempC=$null
+        StartAvailableGB=$avail; MinAvailableGB=$avail; Samples=0; CpuSum=0.0; CpuMax=0.0; GpuMax=0.0; GpuSamples=0; MaxTempC=$null
         TopUps=0; FreedGB=0.0; LastTopUp=[datetime]::MinValue; Priority=''; Device=''; OnBattery=$false; Gpu=$null; NextSample=(Get-Date).AddSeconds(5); Checked=$false })
     $script:Yum.GameSession=$s
 }
@@ -213,7 +213,9 @@ function Update-YumGameSession {
         $avail=[double]$Snapshot.Memory.AvailableGB
         $s.Samples=[int]$s.Samples+1
         $cpu=0.0; try{ $cpu=[double]$Snapshot.CPU }catch{}; $s.CpuSum=[double]$s.CpuSum+$cpu; if($cpu -gt [double]$s.CpuMax){ $s.CpuMax=$cpu }
-        try{ $g=[double]$Snapshot.GPU3D; if($g -gt [double]$s.GpuMax){ $s.GpuMax=$g } }catch{}
+        # 5.28.6 (GitHub #40): the graphics reading is only taken while it is wanted (Overview on screen, or a game running -
+        # UI\MainWindow.ps1), so an older one could be left from before the game. Only readings taken during the game count.
+        try{ $lg=$null; if($null -ne $script:Yum.TelemetryCache){ $lg=$script:Yum.TelemetryCache['LastGpu'] }; if($null -ne $lg -and [datetime]$lg -gt [datetime]$s.Started){ $g=[double]$Snapshot.GPU3D; $s.GpuSamples=[int]$s.GpuSamples+1; if($g -gt [double]$s.GpuMax){ $s.GpuMax=$g } } }catch{}
         if($avail -lt [double]$s.MinAvailableGB){ $s.MinAvailableGB=$avail }
         if(([int]$s.Samples % 3) -eq 1){ $t=Get-YumCpuZoneTempC; if($null -ne $t -and ($null -eq $s.MaxTempC -or $t -gt [double]$s.MaxTempC)){ $s.MaxTempC=$t } }
         $floor=Get-YumGameFloorGB; $user=[double]$script:Yum.Config.MinimumAvailableGB; $s.UserGoalGB=$user
@@ -246,7 +248,7 @@ function Stop-YumGameSession {
             UserGoalGB=[double]$s.UserGoalGB; GameGoalGB=$(if($null -ne $s.GoalGB){[double]$s.GoalGB}else{$null})
             StartAvailableGB=[math]::Round([double]$s.StartAvailableGB,2); MinAvailableGB=[math]::Round([double]$s.MinAvailableGB,2)
             TopUps=[int]$s.TopUps; FreedGB=[math]::Round([double]$s.FreedGB,2)
-            CpuAvg=$(if([int]$s.Samples -gt 0){[math]::Round([double]$s.CpuSum/[int]$s.Samples,0)}else{$null}); CpuMax=[math]::Round([double]$s.CpuMax,0); GpuMax=[math]::Round([double]$s.GpuMax,0)
+            CpuAvg=$(if([int]$s.Samples -gt 0){[math]::Round([double]$s.CpuSum/[int]$s.Samples,0)}else{$null}); CpuMax=[math]::Round([double]$s.CpuMax,0); GpuMax=$(if([int]$s.GpuSamples -gt 0){[math]::Round([double]$s.GpuMax,0)}else{$null})
             MaxTempC=$s.MaxTempC; Priority=[string]$s.Priority; Device=[string]$s.Device; OnBattery=[bool]$s.OnBattery
             GpuState=$gpuState; GpuText=$gpuText; GpuPath=$gpuPath }
         $script:Yum.GameSessionLast=$r

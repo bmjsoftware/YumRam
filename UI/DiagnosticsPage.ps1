@@ -404,7 +404,13 @@ function Invoke-YumDiagHealthTest {
         Open-YumPage -Key 'Health'
         $pg=$script:Yum.Pages['Health']; if($null -eq $pg){ return }
         $hs=$pg.Window.Tag
-        if([bool]$hs['Busy'] -or [bool]$hs['SpeedBusy']){ $hs.Ui.Details.Text='The health check is running. When it finishes, press "Speed & latency test" (its results also offer the stability test and OCCT).'; return }
+        # 5.28.6 (GitHub #40): opening Health check starts a full check, so the test used to be dropped. It is queued and
+        # starts by itself when the check (or the test already running) is done (Start-YumHealthPendingTest).
+        if([bool]$hs['Busy'] -or [bool]$hs['SpeedBusy']){
+            $hs['PendingTest']=$Which
+            $hs.Ui.Details.Text=$(if($Which -eq 'stability'){'The stability test starts as soon as the check running now is done.'}else{'The speed & latency test starts as soon as the check running now is done (its results offer OCCT for a full stress test).'})
+            return
+        }
         if($Which -eq 'stability'){ Start-YumStabilityRun -State $hs } else { Start-YumSpeedTest -State $hs }
     }catch{ try{ Write-YumLogException -Context 'Diagnostics test' -Exception $_.Exception }catch{} }
 }

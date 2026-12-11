@@ -49,6 +49,27 @@ function New-YumMiniStat {
     return [pscustomobject]@{Panel=$sp;Value=$r2;Bar=$bar;Hex=$Hex}
 }
 
+# 5.28.6 (GitHub #40): the remembered spot was checked against the main screen only, so a mini bar on a second monitor
+# jumped back to the main screen at every start. Every screen's work area counts now.
+function Get-YumScreenWorkAreas {
+    # Each screen's work area (without the taskbar) in WPF units; the main screen's alone if the screens can't be read.
+    $out=@()
+    try{
+        Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+        $px=[double][System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width; $dip=[double][System.Windows.SystemParameters]::PrimaryScreenWidth
+        $k=if($px -gt 0 -and $dip -gt 0){ $dip/$px }else{ 1.0 }   # pixels -> WPF units (display scaling)
+        foreach($s in [System.Windows.Forms.Screen]::AllScreens){ $a=$s.WorkingArea; $out+=[pscustomobject]@{Left=$a.Left*$k;Top=$a.Top*$k;Right=$a.Right*$k;Bottom=$a.Bottom*$k} }
+    }catch{}
+    if(-not $out.Count){ $wa=[System.Windows.SystemParameters]::WorkArea; $out+=[pscustomobject]@{Left=$wa.Left;Top=$wa.Top;Right=$wa.Right;Bottom=$wa.Bottom} }
+    return ,$out
+}
+function Test-YumMiniBarSpot {
+    # True when a remembered position is on one of the screens (enough of the bar shows to grab it).
+    param([double]$Left,[double]$Top,[object[]]$Areas)
+    foreach($a in @($Areas)){ if($null -eq $a){ continue }; if($Left -ge [double]$a.Left -and $Left -lt ([double]$a.Right-60) -and $Top -ge [double]$a.Top -and $Top -lt ([double]$a.Bottom-30)){ return $true } }
+    return $false
+}
+
 function Initialize-YumMiniBar {
     if($null -ne $script:Yum['MiniBar']){return $script:Yum['MiniBar']}
     $x=$script:YumMiniXaml; try{ $x=Convert-YumThemeText $x }catch{}   # 5.27.4: the mini bar follows the theme too
@@ -61,7 +82,7 @@ function Initialize-YumMiniBar {
     $wa=[System.Windows.SystemParameters]::WorkArea
     $left=$null;$top=$null; try{ $left=$script:Yum.Config['MiniBarLeft'];$top=$script:Yum.Config['MiniBarTop'] }catch{}
     $w.WindowStartupLocation='Manual'
-    if($null -ne $left -and $null -ne $top -and [double]$left -ge $wa.Left -and [double]$left -lt ($wa.Right-60) -and [double]$top -ge $wa.Top -and [double]$top -lt ($wa.Bottom-30)){ $w.Left=[double]$left; $w.Top=[double]$top }
+    if($null -ne $left -and $null -ne $top -and (Test-YumMiniBarSpot -Left ([double]$left) -Top ([double]$top) -Areas (Get-YumScreenWorkAreas))){ $w.Left=[double]$left; $w.Top=[double]$top }
     else { $w.Left=$wa.Right-560; $w.Top=$wa.Bottom-70 }
     $w.FindName('Shell').Add_MouseLeftButtonDown({ param($s,$e)
         try{ if($e.ClickCount -ge 2){ Show-YumFromMiniBar; return }; if([bool]$script:Yum.Config['MiniBarLocked']){ return }; $script:Yum['MiniBar'].Window.DragMove()

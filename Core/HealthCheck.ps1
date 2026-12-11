@@ -7,10 +7,19 @@
 # a restart waiting for updates and long uptime. Read-only: every line opens the page that fixes it.
 # Deliberately NOT included: "registry cleaning" - it gives no measurable speed-up and is a known cause of breakage.
 
+# 5.28.6 (GitHub #40): the background health job does not load UI\Shell.ps1, so Get-YumPageTitle is missing there and
+# the button read "Open DiskCleanup ›". The same friendly names, built in.
+function Get-YumHealthPageName {
+    param([string]$Key)
+    $names=@{Overview='Overview';Health='Health check';Processes="What's running";ReclaimCenter='Reclaim Center';Startup='Startup apps';WindowsBloat='Windows bloat';DiskCleanup='Disk cleanup';Uninstaller='Uninstall programs';Security='Security';Vpn='VPN';Updates='Updates';Intelligence='Intelligence';Diagnostics='Diagnostics';Settings='Settings';About='About'}
+    if($Key -and $names.ContainsKey($Key)){ return $names[$Key] }
+    return $Key
+}
+
 function New-YumHealthItem {
     param([string]$Area,[string]$Name,[string]$State,[string]$Text,[string]$Advice='',[string]$Page='',[string]$StateText='',[int]$Count=0)
     if(-not $StateText){ $StateText=switch($State){'Good'{'Good'};'Warning'{'Worth a look'};'Bad'{'Fix this'};default{'Info'}} }
-    $pt=if($Page -and (Get-Command Get-YumPageTitle -ErrorAction SilentlyContinue)){ Get-YumPageTitle -Key $Page }else{ $Page }
+    $pt=if($Page -and (Get-Command Get-YumPageTitle -ErrorAction SilentlyContinue)){ Get-YumPageTitle -Key $Page }else{ Get-YumHealthPageName -Key $Page }
     [pscustomobject]@{Area=$Area;Name=$Name;State=$State;StateText=$StateText;Text=$Text;Advice=$Advice;Page=$Page;ActionText=$(if($Page){'Open {0} ›' -f $pt}else{''});Count=$Count;Known=$false;OriginalState=$State;OriginalStateText=$StateText;OriginalAdvice=$Advice}
 }
 
@@ -103,7 +112,9 @@ function Get-YumHealthReport {
             $hi.ActionText='Update threat database ›'; $hi
         }
         elseif($null -eq $last -or ((Get-Date)-$last).TotalDays -gt 14){ New-YumHealthItem 'Security' 'No virus scan for a while' 'Warning' $(if($last){'Last scan {0:d}.' -f $last}else{'Never scanned.'}) 'Run a Quick scan on the Security page (a few minutes).' 'Security' }
-        else{ New-YumHealthItem 'Security' 'Virus scan done recently' 'Good' ('Last scan {0:d}: {1} found.' -f $last,$(if($ys.Found){$ys.Found}else{'nothing'})) '' 'Security' }
+        # 5.28.6 (GitHub #40): a recent scan that found something is not "Good" - it needs a look on the Security page.
+        elseif([int]$ys.Found -gt 0){ New-YumHealthItem 'Security' ('The last virus scan found {0} thing{1}' -f [int]$ys.Found,$(if([int]$ys.Found -eq 1){''}else{'s'})) 'Warning' ('Last scan {0:d}: {1} found.' -f $last,[int]$ys.Found) 'Open Security to see what was found, then remove it or keep it if you trust it.' 'Security' -Count ([int]$ys.Found) }
+        else{ New-YumHealthItem 'Security' 'Virus scan done recently' 'Good' ('Last scan {0:d}: nothing found.' -f $last) '' 'Security' }
     }
     if(-not $Offline){
         & $add 'Program updates' {
@@ -217,20 +228,29 @@ function Get-YumHealthReport {
 # 5.27.0 (user: "battery being worn is an issue I can't fix right now - an ignore button, or mark it so the user knows it
 # is a problem but it should not affect PC health"; like Windows Security's Dismiss and CCleaner's Ignore): a problem you
 # mark as known stays in the list, labelled "Known problem", but no longer lowers the score. One click counts it again.
-function Get-YumHealthItemKey { param($Item) return ('{0}|{1}' -f [string]$Item.Area,(([string]$Item.Name) -replace '[\d.,%]+','#').Trim()).ToLowerInvariant() }
+# 5.28.6 (GitHub #40): "1 protection gap" and "3 protection gaps" gave different keys, so a known problem stopped being
+# known when its count changed. Keys now drop plurals too ("gaps" -> "gap", "entries" -> "entry"); keys saved by older
+# versions go through the same step when they are read, so they keep matching.
+function ConvertTo-YumHealthKey {
+    param([string]$Key)
+    $k=(([string]$Key) -replace '\d[\d.,%]*','#' -replace '#(\s*#)+','#').Trim().ToLowerInvariant()
+    return [regex]::Replace($k,'[a-z]+',{ param($m) $w=$m.Value; if($w.Length -ge 5 -and $w.EndsWith('ies')){ $w.Substring(0,$w.Length-3)+'y' }elseif($w.Length -ge 4 -and $w.EndsWith('s') -and -not $w.EndsWith('ss')){ $w.Substring(0,$w.Length-1) }else{ $w } })
+}
+function Get-YumHealthItemLegacyKey { param($Item) return ('{0}|{1}' -f [string]$Item.Area,(([string]$Item.Name) -replace '[\d.,%]+','#').Trim()).ToLowerInvariant() }
+function Get-YumHealthItemKey { param($Item) return (ConvertTo-YumHealthKey (Get-YumHealthItemLegacyKey $Item)) }
 function Get-YumHealthKnownPath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'health-known.json') }
 function Get-YumHealthKnown { try{ $p=Get-YumHealthKnownPath; if([IO.File]::Exists($p)){ $o=Get-Content -LiteralPath $p -Raw | ConvertFrom-Json; return @(@($o) | ForEach-Object { $_ } | Where-Object { $null -ne $_ }) } }catch{}; return @() }
 function Set-YumHealthKnown {
     param([Parameter(Mandatory=$true)]$Item,[bool]$Known=$true)
     $k=Get-YumHealthItemKey $Item
-    $list=@(Get-YumHealthKnown | Where-Object { [string]$_.Key -ne $k })
+    $list=@(Get-YumHealthKnown | Where-Object { (ConvertTo-YumHealthKey ([string]$_.Key)) -ne $k })   # old and new key forms
     if($Known){ $list+=[pscustomobject]@{Key=$k;Name=[string]$Item.Name;Since=(Get-Date).ToString('o')} }
     [IO.File]::WriteAllText((Get-YumHealthKnownPath),(ConvertTo-Json -InputObject @($list) -Depth 3),(New-Object Text.UTF8Encoding $false))
 }
 function Set-YumHealthKnownStates {
     # Marks matching problems as known (State Info, "Known problem") and un-marks the rest; returns the items.
     param([object[]]$Items)
-    $known=@{}; foreach($x in @(Get-YumHealthKnown)){ $known[[string]$x.Key]=$x }
+    $known=@{}; foreach($x in @(Get-YumHealthKnown)){ $known[(ConvertTo-YumHealthKey ([string]$x.Key))]=$x }   # 5.28.6: old saved keys match too
     foreach($i in @($Items)){
         if($null -eq $i){ continue }
         foreach($n in 'Known','OriginalState','OriginalStateText','OriginalAdvice'){ if($null -eq $i.PSObject.Properties[$n]){ $i | Add-Member -NotePropertyName $n -NotePropertyValue $(if($n -eq 'Known'){$false}elseif($n -eq 'OriginalState'){[string]$i.State}elseif($n -eq 'OriginalAdvice'){[string]$i.Advice}else{[string]$i.StateText}) -Force } }

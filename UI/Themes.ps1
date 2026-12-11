@@ -10,7 +10,7 @@ $script:YumThemeBase=[ordered]@{
     Bg='110A17'; Bg2='1A1024'; Surface='1B1224'; Surface2='24182F'; Surface3='2A1C3A'; Hover='2E2040'; AccentSoft='2C1A45'; Deep='321B42'
     Line='33244A'; LineStrong='4C3470'; Line3='5B3B7A'
     Accent='A855F7'; AccentHover='B977FA'; AccentPressed='8B3FD9'; AccentLight='C084FC'; AccentLighter='CFA8FF'; Brand='D8B4FE'; Lavender='C4B5FD'; AccentTint='F3E8FF'
-    Text='F4EEFB'; Muted='B9A9CB'; Muted2='B8A9C9'; Faint='8D7BA2'; Faint2='8E7DA3'
+    Text='F4EEFB'; Muted='B9A9CB'; Muted2='B8A9C9'; Faint='9787AA'; Faint2='9888AB'
     Success='4ADE80'; Success2='34D399'; SuccessLight='86EFAC'; Warning='FBBF24'; WarningLight='FDE68A'; Danger='F87171'; DangerLight='FCA5A5'
     Info='7DD3FC'; InfoLight='B7E3FF'; Pink='F9A8D4'; PinkStrong='FF9ECD'
 }
@@ -136,19 +136,22 @@ function Get-YumContrastRatio {
 
 function Repair-YumThemeContrast {
     # 5.27.7 (user: "some are hard to read ... for every theme"): every colour used for text is readable on every
-    # background it sits on - WCAG AA, 4.5:1 for text, 3:1 for faint hints. A colour that falls short (a Windows accent
-    # on a light background, a pale tint) is moved toward black on light themes or white on dark ones until it passes.
+    # background it sits on - WCAG AA, 4.5:1 for text. A colour that falls short (a Windows accent on a light
+    # background, a pale tint) is moved toward black on light themes or white on dark ones until it passes.
+    # 5.28.6 (GitHub #40): faint text was allowed 3:1, but it is 12 px body text (Health advice, sidebar headings), so it
+    # needs 4.5:1 too. It moves in small steps so it stays a little quieter than the muted text.
     param([hashtable]$Roles)
     if($null -eq $Roles -or -not $Roles['Bg2']){ return $Roles }
     $light=((Get-YumHexLuminance $Roles.Bg2) -gt 0.4)
     $backs=@('Bg','Bg2','Surface','Surface2','Surface3','Hover') | Where-Object { $Roles[$_] }
-    $need=[ordered]@{Text=4.5;Muted=4.5;Muted2=4.5;Brand=4.5;AccentLight=4.5;AccentLighter=4.5;Lavender=4.5;Faint=3.0;Faint2=3.0;Success=3.0;Warning=3.0;Danger=3.0;Info=3.0}
+    $need=[ordered]@{Text=4.5;Muted=4.5;Muted2=4.5;Brand=4.5;AccentLight=4.5;AccentLighter=4.5;Lavender=4.5;Faint=4.5;Faint2=4.5;Success=3.0;Warning=3.0;Danger=3.0;Info=3.0}
     foreach($k in $need.Keys){
         $c=[string]$Roles[$k]; if(-not $c){ continue }
-        for($i=0;$i -lt 20;$i++){
+        $step=if($k -like 'Faint*'){0.04}else{0.12}
+        for($i=0;$i -lt 40;$i++){
             $worst=@($backs | ForEach-Object { Get-YumContrastRatio $c ([string]$Roles[$_]) } | Measure-Object -Minimum).Minimum
             if($worst -ge $need[$k]){ break }
-            $c=ConvertTo-YumHexShade $c $(if($light){-0.12}else{0.12})
+            $c=ConvertTo-YumHexShade $c $(if($light){-$step}else{$step})
         }
         $Roles[$k]=$c
     }

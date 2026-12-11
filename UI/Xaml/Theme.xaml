@@ -26,7 +26,7 @@
   <SolidColorBrush x:Key="AccentSoft" Color="#2C1A45"/>
   <SolidColorBrush x:Key="Text" Color="#F4EEFB"/>
   <SolidColorBrush x:Key="TextMuted" Color="#B9A9CB"/>
-  <SolidColorBrush x:Key="TextFaint" Color="#8D7BA2"/>
+  <SolidColorBrush x:Key="TextFaint" Color="#9787AA"/>
   <SolidColorBrush x:Key="Brand" Color="#D8B4FE"/>
   <SolidColorBrush x:Key="Success" Color="#4ADE80"/>
   <SolidColorBrush x:Key="Warning" Color="#FBBF24"/>

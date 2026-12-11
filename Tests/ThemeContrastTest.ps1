@@ -10,8 +10,9 @@ function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ th
 . (Join-Path $repoRoot 'App\Bootstrap.ps1'); Initialize-YumConfig
 
 Assert-That ([math]::Round((Get-YumContrastRatio 'FFFFFF' '000000'),1) -eq 21) 'Contrast ratio: white on black is 21.'
-$need=[ordered]@{Text=4.5;Muted=4.5;Muted2=4.5;Brand=4.5;AccentLight=4.5;Faint=3.0;Success=3.0;Warning=3.0;Danger=3.0;Info=3.0}
-$backs='Bg','Bg2','Surface','Surface2','Surface3'
+# 5.28.6 (GitHub #40): faint text is 12 px body text (Health advice, sidebar headings), so it needs 4.5:1 like the rest.
+$need=[ordered]@{Text=4.5;Muted=4.5;Muted2=4.5;Brand=4.5;AccentLight=4.5;Faint=4.5;Faint2=4.5;Success=3.0;Warning=3.0;Danger=3.0;Info=3.0}
+$backs='Bg','Bg2','Surface','Surface2','Surface3','Hover'
 $checked=0
 foreach($t in Get-YumThemeList){
     $r=Get-YumThemeRoles -Name $t.Name

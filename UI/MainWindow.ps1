@@ -178,7 +178,7 @@ function Update-YumGraph {
                 foreach($pc in @(0,50,100)){
                     $y=$lane[0]+$lane[1]-($pc/100.0)*$lane[1]
                     $ln=New-Object System.Windows.Shapes.Line;$ln.X1=$labelW;$ln.X2=$w-4;$ln.Y1=$y;$ln.Y2=$y;$ln.Stroke=Get-YumBrush '#321B42';$ln.StrokeThickness=1;[void]$canvas.Children.Add($ln)
-                    [void]$canvas.Children.Add((New-YumGraphText -Text ('{0}%' -f $pc) -X 0 -Y ($y-7) -Hex '#8E7DA3' -Size 9.5))
+                    [void]$canvas.Children.Add((New-YumGraphText -Text ('{0}%' -f $pc) -X 0 -Y ($y-7) -Hex '#9888AB' -Size 9.5))
                 }
                 [void]$canvas.Children.Add((New-YumGraphText -Text $lane[2] -X ($labelW+2) -Y ($lane[0]-15) -Hex '#B8A9C9' -Size 10.5))
             }
@@ -379,7 +379,12 @@ function Update-YumUiFromSnapshot {
         # when you come back. Telemetry reads this flag to skip GPU sampling (display-only, ~0.25 s CPU).
         $windowShown=$false;try{$windowShown=[bool]$script:Yum.Window.IsVisible -and $script:Yum.Window.WindowState -ne [System.Windows.WindowState]::Minimized}catch{}
         $overviewShown=($windowShown -and [string]$script:Yum.CurrentPage -eq 'Overview')
-        try{ if($null -ne $script:Yum.TelemetryCache){ $script:Yum.TelemetryCache['UiWantsGpu']=$overviewShown } }catch{}
+        # 5.28.6 (GitHub #40): during a game YUMRAM is usually hidden, so the last-game report's "graphics up to N%" was
+        # a stale reading. While a game runs: one graphics reading about every 15 s (the reading is the average since the
+        # one before), even when hidden. Core\Games.ps1 only counts readings taken during the game.
+        $wantGpu=$overviewShown
+        try{ if(-not $wantGpu -and $null -ne $script:Yum.GameSession -and $null -ne $script:Yum.TelemetryCache){ $lg=$script:Yum.TelemetryCache['LastGpu']; $wantGpu=($null -eq $lg -or ((Get-Date)-[datetime]$lg).TotalSeconds -ge 15) } }catch{}
+        try{ if($null -ne $script:Yum.TelemetryCache){ $script:Yum.TelemetryCache['UiWantsGpu']=$wantGpu } }catch{}
         if($newSnapshot -and -not $overviewShown){
             $script:Yum.LastUiSnapshotVersion=$script:Yum.SnapshotVersion
             $availablePctH=if([double]$m.TotalGB -gt 0){([double]$m.AvailableGB/[double]$m.TotalGB)*100}else{0}
@@ -464,7 +469,9 @@ function Update-YumGameCard {
             $info='Last game: '+(Format-YumGameSessionLine -Session $last)
             $tip=@(('Played {0:N0} min, started {1}.' -f [double]$last.Minutes,([datetime]$last.Started).ToString('g')))
             if($null -ne $last.GameGoalGB){ $tip+=('Game goal {0:N1} GB free (normal goal {1:N1} GB); lowest free {2:N1} GB.' -f [double]$last.GameGoalGB,[double]$last.UserGoalGB,[double]$last.MinAvailableGB) }
-            if($null -ne $last.CpuAvg){ $tip+=('Processor {0}% on average, {1}% at most; graphics up to {2}%.' -f $last.CpuAvg,$last.CpuMax,$last.GpuMax) }
+            # 5.28.6 (GitHub #40): graphics only when it was measured during the game.
+            $gm=$null; try{ if($null -ne $last.PSObject.Properties['GpuMax']){ $gm=$last.GpuMax } }catch{}
+            if($null -ne $last.CpuAvg){ $tip+=('Processor {0}% on average, {1}% at most{2}.' -f $last.CpuAvg,$last.CpuMax,$(if($null -ne $gm){'; graphics up to {0}%' -f $gm}else{''})) }
             $tip+=('Device: {0}. Stored on this PC only (game-sessions.json).' -f $(if($last.Device){$last.Device}else{'unknown'}))
             $ui.GameInfo.ToolTip=($tip -join [Environment]::NewLine)
             $advice=@(Get-YumGameSessionAdvice -Session $last)
@@ -487,18 +494,19 @@ function Update-YumGameCard {
     $ui.GameAdvice.Text=($advice -join [Environment]::NewLine); $ui.GameAdvice.Visibility=$(if($advice.Count){'Visible'}else{'Collapsed'})
     if($gpuPath){ $short=($gpuName -replace '(?i)^NVIDIA GeForce |^AMD |Laptop GPU$','').Trim(); if(-not $short){ $short='fast graphics chip' }; $ui.GameGpuFix.Content=('Use the {0} for this game' -f $short); $ui.GameGpuFix.Tag=$gpuPath; $ui.GameGpuFix.Visibility='Visible' } else { $ui.GameGpuFix.Visibility='Collapsed' }
 }
+function Get-YumGamePriorityIndex {
+    # The Overview game-priority box's row for a saved choice. 5.28.6 (GitHub #40): saying No to "High" puts the box
+    # back on this saved choice; it used to reset to "Keep Existing" and save that over the user's choice.
+    param([string]$Stored)
+    $priorityDisplay=@('Keep Existing','Normal (Default)','Above Normal (Game Preference)','High (Advanced)')
+    $priorityLabel=switch($Stored){ 'KeepExisting'{'Keep Existing'}; 'AboveNormal'{'Above Normal (Game Preference)'}; 'High'{'High (Advanced)'}; default{'Normal (Default)'} }
+    return [array]::IndexOf($priorityDisplay,$priorityLabel)
+}
 function Apply-YumUiConfig {
     $script:Yum.SuppressUiEvents=$true
     try{
         $modeTags=@('Safe','Balanced','Aggressive');$modeItems=@($script:Yum.Ui.ModeBox.Items);for($i=0;$i -lt $modeItems.Count;$i++){if([string]$modeItems[$i].Tag -eq [string]$script:Yum.Config.Mode){$script:Yum.Ui.ModeBox.SelectedIndex=$i;break}}
-        $priorityDisplay=@('Keep Existing','Normal (Default)','Above Normal (Game Preference)','High (Advanced)')
-        $priorityLabel = switch ([string]$script:Yum.Config.GamePriority) {
-            'KeepExisting' { 'Keep Existing' }
-            'AboveNormal' { 'Above Normal (Game Preference)' }
-            'High' { 'High (Advanced)' }
-            default { 'Normal (Default)' }
-        }
-        $script:Yum.Ui.PriorityBox.SelectedIndex=[array]::IndexOf($priorityDisplay,$priorityLabel)
+        $script:Yum.Ui.PriorityBox.SelectedIndex=Get-YumGamePriorityIndex -Stored ([string]$script:Yum.Config.GamePriority)
         if($null -ne $script:Yum.Ui.ModeHelp){$script:Yum.Ui.ModeHelp.Text=switch([string]$script:Yum.Config.Mode){'Safe'{'Minimal intervention — low-risk candidates only, up to 8 follow-up passes, no optional apps/services.'};'Aggressive'{'Maximum reclaim — broader known-safe candidates, approved optional apps/services, repeated passes toward the target.'};default{'Recommended balance — moderate candidates and repeated passes toward the target without touching protected/unknown items.'}}}
         $script:Yum.Ui.TargetBox.Text=$script:Yum.Config.MinimumAvailableGB.ToString('0.##',[Globalization.CultureInfo]::InvariantCulture)
         # 5.7: the sidebar Mode badge followed only telemetry ticks, so a mode change in Settings looked ignored.
@@ -664,7 +672,7 @@ function Update-YumLiveReadingsUi {
                     $el=$ui[$pair[0]]; if($null -eq $el){continue}
                     $f=Format-YumTemp $pair[1] $pair[2] $pair[3]
                     if($null -ne $f){ $el.Text=$f.Text; $el.Foreground=Get-YumBrush $f.Hex; $el.ToolTip=$pair[4] }
-                    elseif($pair[0] -eq 'GpuTemp' -and [bool]$tp.GpuAsleep){ $el.Text='asleep'; $el.Foreground=Get-YumBrush '#8E7DA3'; $el.ToolTip='The NVIDIA chip is asleep (saving battery). YUMRAM does not wake it just to read its temperature.' }
+                    elseif($pair[0] -eq 'GpuTemp' -and [bool]$tp.GpuAsleep){ $el.Text='asleep'; $el.Foreground=Get-YumBrush '#9888AB'; $el.ToolTip='The NVIDIA chip is asleep (saving battery). YUMRAM does not wake it just to read its temperature.' }
                     else{ $el.Text='' }
                 }
             }
@@ -762,8 +770,20 @@ function Stop-YumMonitoring {
     $script:Yum.MonitoringActive=$false
     Stop-YumTelemetry;$script:Yum.Ui.Monitor.Content=' Turn on';$script:Yum.Ui.Status.Text='● Paused';if($null -ne $script:Yum.Ui.QuickMonitorStatus){$script:Yum.Ui.QuickMonitorStatus.Text='Off: nothing happens automatically';$script:Yum.Ui.QuickMonitorStatus.Foreground=Get-YumBrush '#FDE68A'};$script:Yum.Ui.Status.Foreground=Get-YumBrush '#FDE68A';Write-YumLog 'Monitoring stopped.'
 }
+# 5.28.6 (GitHub #40): the Overview box refused a memory goal above the installed RAM but Settings took up to 1000 GB.
+# One check for both (UI\Dialogs.ps1 Settings > Apply uses it too).
+function Get-YumInstalledRamInfo {
+    # The memory reading the goal is checked against (TotalGB = installed RAM), or $null when it cannot be read.
+    $s=$null; try{ $s=Get-YumSnapshotCopy }catch{}
+    if($null -ne $s -and $null -ne $s.Memory){ return $s.Memory }
+    try{ return (Get-YumMemoryTelemetry) }catch{ return $null }
+}
+function Test-YumGoalFitsRam {
+    param([double]$GB,$Memory=(Get-YumInstalledRamInfo))
+    return ($null -ne $Memory -and $GB -gt 0 -and $GB -le [double]$Memory.TotalGB)
+}
 function Invoke-YumApplyTarget {
-    try{$v=0.0;$ok=[double]::TryParse($script:Yum.Ui.TargetBox.Text.Trim(),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$v);if(-not $ok -or $v -le 0){Show-YumMessage -Message 'Enter a valid Available RAM target greater than 0 GB.' -Title 'YUMRAM - Invalid Target' -Buttons 'OK' -Icon 'Warning';return};$s=Get-YumSnapshotCopy;$m=if($s){$s.Memory}else{Get-YumMemoryTelemetry};if($null -eq $m -or $v -gt $m.TotalGB){Show-YumMessage -Message 'The target must be greater than 0 and no more than installed RAM.' -Title 'YUMRAM - Invalid Target' -Buttons 'OK' -Icon 'Warning';return};$v=[math]::Round($v,1);Update-YumConfigValue -Name MinimumAvailableGB -Value $v;Update-YumConfigValue -Name CleanupTargetAvailableGB -Value $v;$script:Yum.Ui.TargetBox.Text=$v.ToString('0.##');$script:Yum.ControllerBackoffSeconds=0.0;Update-YumTargetUi;$est=$script:Yum.ReachableEstimate;if($null -ne $est -and $v -gt ([double]$m.AvailableGB+[double]$est.ReclaimableGB+0.1)){Set-YumFooter ("Target set to {0} GB  — note: about {1:N1} GB is reachable right now on this PC; YUMRAM will keep working toward it and back off between attempts." -f $v,([double]$m.AvailableGB+[double]$est.ReclaimableGB));Show-YumToast -Kind Warn -Text ("Memory goal set to {0} GB. About {1:N1} GB is reachable right now - YUMRAM keeps working toward it." -f $v,([double]$m.AvailableGB+[double]$est.ReclaimableGB))}else{Set-YumFooter "Target updated to $v GB ";Show-YumToast -Text ("Memory goal set to {0} GB." -f $v)};Write-YumLog "Minimum Available RAM target changed to $v GB."}catch{Write-YumLogException -Context 'Target apply failed' -Exception $_.Exception}
+    try{$v=0.0;$ok=[double]::TryParse($script:Yum.Ui.TargetBox.Text.Trim(),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$v);if(-not $ok -or $v -le 0){Show-YumMessage -Message 'Enter a valid Available RAM target greater than 0 GB.' -Title 'YUMRAM - Invalid Target' -Buttons 'OK' -Icon 'Warning';return};$m=Get-YumInstalledRamInfo;if(-not (Test-YumGoalFitsRam -GB $v -Memory $m)){Show-YumMessage -Message 'The target must be greater than 0 and no more than installed RAM.' -Title 'YUMRAM - Invalid Target' -Buttons 'OK' -Icon 'Warning';return};$v=[math]::Round($v,1);Update-YumConfigValue -Name MinimumAvailableGB -Value $v;Update-YumConfigValue -Name CleanupTargetAvailableGB -Value $v;$script:Yum.Ui.TargetBox.Text=$v.ToString('0.##');$script:Yum.ControllerBackoffSeconds=0.0;Update-YumTargetUi;$est=$script:Yum.ReachableEstimate;if($null -ne $est -and $v -gt ([double]$m.AvailableGB+[double]$est.ReclaimableGB+0.1)){Set-YumFooter ("Target set to {0} GB  — note: about {1:N1} GB is reachable right now on this PC; YUMRAM will keep working toward it and back off between attempts." -f $v,([double]$m.AvailableGB+[double]$est.ReclaimableGB));Show-YumToast -Kind Warn -Text ("Memory goal set to {0} GB. About {1:N1} GB is reachable right now - YUMRAM keeps working toward it." -f $v,([double]$m.AvailableGB+[double]$est.ReclaimableGB))}else{Set-YumFooter "Target updated to $v GB ";Show-YumToast -Text ("Memory goal set to {0} GB." -f $v)};Write-YumLog "Minimum Available RAM target changed to $v GB."}catch{Write-YumLogException -Context 'Target apply failed' -Exception $_.Exception}
 }
 function New-YumShowSignal {
     # 5.28.5: the "show your window" signal. The YUMRAM that runs as administrator made it with default permissions,
@@ -858,7 +878,7 @@ function Start-YumApplicationUi {
             }
         }
     })
-    $script:Yum.Ui.PriorityBox.Add_SelectionChanged({if(-not $script:Yum.SuppressUiEvents -and $script:Yum.Ui.PriorityBox.SelectedItem){$choice=[string]$script:Yum.Ui.PriorityBox.SelectedItem.Content;if($choice -like 'High*'){$answer=[System.Windows.MessageBox]::Show($script:Yum.Window,"High priority gives the game more CPU scheduling preference. It does not increase RAM or GPU capacity, and Microsoft recommends using High with care because a CPU-bound high-priority process can consume most available CPU time.`n`nApply High priority to detected games?",'YUMRAM - Game Priority','YesNo','Warning');if($answer -ne [System.Windows.MessageBoxResult]::Yes){$script:Yum.SuppressUiEvents=$true;try{$script:Yum.Ui.PriorityBox.SelectedIndex=0}catch{}finally{$script:Yum.SuppressUiEvents=$false};Update-YumConfigValue -Name GamePriority -Value 'KeepExisting';return}}$stored=switch -Regex ($choice){'^Keep Existing'{'KeepExisting'};'^Above Normal'{'AboveNormal'};'^High'{'High'};default{'Normal'}};Update-YumConfigValue -Name GamePriority -Value $stored}})
+    $script:Yum.Ui.PriorityBox.Add_SelectionChanged({if(-not $script:Yum.SuppressUiEvents -and $script:Yum.Ui.PriorityBox.SelectedItem){$choice=[string]$script:Yum.Ui.PriorityBox.SelectedItem.Content;if($choice -like 'High*'){$answer=[System.Windows.MessageBox]::Show($script:Yum.Window,"High priority gives the game more CPU scheduling preference. It does not increase RAM or GPU capacity, and Microsoft recommends using High with care because a CPU-bound high-priority process can consume most available CPU time.`n`nApply High priority to detected games?",'YUMRAM - Game Priority','YesNo','Warning');if($answer -ne [System.Windows.MessageBoxResult]::Yes){$script:Yum.SuppressUiEvents=$true;try{$script:Yum.Ui.PriorityBox.SelectedIndex=(Get-YumGamePriorityIndex -Stored ([string]$script:Yum.Config.GamePriority))}catch{}finally{$script:Yum.SuppressUiEvents=$false};return}}$stored=switch -Regex ($choice){'^Keep Existing'{'KeepExisting'};'^Above Normal'{'AboveNormal'};'^High'{'High'};default{'Normal'}};Update-YumConfigValue -Name GamePriority -Value $stored}})
     $script:Yum.Ui.AutoGame.Add_Click({if(-not $script:Yum.SuppressUiEvents){Update-YumConfigValue -Name AutoDetectGames -Value ([bool]$script:Yum.Ui.AutoGame.IsChecked)}})
     $script:Yum.Ui.ProtectGame.Add_Click({if(-not $script:Yum.SuppressUiEvents){Update-YumConfigValue -Name ProtectGame -Value ([bool]$script:Yum.Ui.ProtectGame.IsChecked)}})
     # 5.27.3: first-run offer to run Intelligence (one click; never started without asking - it researches online).

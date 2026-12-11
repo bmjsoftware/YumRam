@@ -100,8 +100,33 @@ function Start-YumHealthCheck {
         if($null -ne $res){ $st.Report=$res; try{ Save-YumHealthLast -Report $res }catch{}; $script:Yum['LastHealthLink']=[datetime]::MinValue; try{ Update-YumHealthLink }catch{} } else { $ui.Status.Text='Not checked'; $ui.Detail.Text='The health check stopped - see the log, then try again.' }
         Update-YumHealthView -State $st
         try{ if($null -ne $res){ Show-YumToast -Text ('Health score {0} - {1}' -f $res.Score,$res.Label) } }catch{}
+        Start-YumHealthPendingTest -State $st
     })
     $t.Start()
+}
+
+function Start-YumHealthPendingTest {
+    # 5.28.6 (GitHub #40): Diagnostics > Tests opens Health check, which starts a full check first - the test asked for
+    # waited for it and was then dropped. It is queued (State.PendingTest) and starts as soon as the check is done.
+    param([hashtable]$State)
+    try{
+        $want=[string]$State['PendingTest']; if(-not $want -or [bool]$State['Busy'] -or [bool]$State['SpeedBusy']){ return }
+        $State['PendingTest']=$null
+        if($want -eq 'stability'){ Start-YumStabilityRun -State $State }else{ Start-YumSpeedTest -State $State }
+    }catch{ try{ Write-YumLogException -Context 'Queued health test' -Exception $_.Exception }catch{} }
+}
+
+function Switch-YumHealthKnown {
+    # Mark a problem as known / count it again - the Detailed side panel and (5.28.6, GitHub #40) the Simple cards.
+    param([hashtable]$State,$Item)
+    $r=$State['Report']; if($null -eq $Item -or $null -eq $r){ return }
+    $mark=-not [bool]$Item.Known
+    Set-YumHealthKnown -Item $Item -Known $mark
+    $items=@(Set-YumHealthKnownStates -Items @($r.Items)); $sc=Get-YumHealthScore -Items $items
+    $State.Report=[pscustomobject]@{Items=$items;Score=$sc.Score;Label=$sc.Label;Bad=$sc.Bad;Warning=$sc.Warning;Checked=$r.Checked}
+    try{ Save-YumHealthLast -Report $State.Report }catch{}; $script:Yum['LastHealthLink']=[datetime]::MinValue; try{ Update-YumHealthLink }catch{}; try{ $script:Yum['NavBadgeRefresh']=[datetime]::MinValue; Update-YumNavBadges }catch{}
+    Update-YumHealthView -State $State; Update-YumHealthExplanation -State $State
+    $State.Ui.Details.Text=$(if($mark){'"{0}" is marked as a known problem - health score now {1}.' -f $Item.Name,$sc.Score}else{'"{0}" counts again - health score now {1}.' -f $Item.Name,$sc.Score})
 }
 
 function Start-YumSpeedTest {
@@ -125,6 +150,7 @@ function Start-YumSpeedTest {
         if($null -ne $res){ $st.SpeedRows=@($res.Items); $ui.Details.Text=('Speed test {0:T}: RAM {1:N0} ns • L1 {2:N1} • L2 {3:N1} • L3 {4:N0} ns' -f $res.Checked,$res.RamNs,$res.L1,$res.L2,$res.L3) } else { $ui.Details.Text='The speed test stopped - see the log.' }
         Update-YumHealthView -State $st
         try{ $first=@($st.SpeedRows)[0]; if($first){ $ui.Items.SelectedItem=$first; $ui.Items.ScrollIntoView($first) } }catch{}
+        Start-YumHealthPendingTest -State $st
     })
     $t.Start()
 }
@@ -156,6 +182,7 @@ function Start-YumStabilityRun {
         } else { $ui.Details.Text='The stability test stopped - see the log.' }
         Update-YumHealthView -State $st
         try{ $first=@($st.SpeedRows)[0]; if($first){ $ui.Items.SelectedItem=$first; $ui.Items.ScrollIntoView($first) } }catch{}
+        Start-YumHealthPendingTest -State $st
     })
     $t.Start()
 }
@@ -213,18 +240,12 @@ function Show-YumHealth {
         $ui.SimpleHealthItems.Tag=$state
         $ui.SimpleHealthItems.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{param($s,$e)
             try{ $b=$e.OriginalSource; if(-not ($b -is [System.Windows.Controls.Button]) -or $null -eq $b.Tag){ return }
-                 $row=$b.Tag; if([string]$row.Page){ Invoke-YumHealthAction -State $s.Tag -Item $row } }catch{ try{ Write-YumLogException -Context 'Health card button' -Exception $_.Exception }catch{} } })
+                 $row=$b.Tag
+                 # 5.28.6 (GitHub #40): the cards' own "Mark as known" button (a worn battery had no button at all).
+                 if([string]$b.Name -eq 'HKnown'){ Switch-YumHealthKnown -State $s.Tag -Item $row; return }
+                 if([string]$row.Page){ Invoke-YumHealthAction -State $s.Tag -Item $row } }catch{ try{ Write-YumLogException -Context 'Health card button' -Exception $_.Exception }catch{} } })
         $ui.Act.Add_Click({param($s,$e) try{ $i=$s.Tag.Ui.Items.SelectedItem; if($i -and [string]$i.Page){ Invoke-YumHealthAction -State $s.Tag -Item $i } }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
-        $ui.Known.Add_Click({param($s,$e) try{
-            $st=$s.Tag; $i=$st.Ui.Items.SelectedItem; $r=$st['Report']; if($null -eq $i -or $null -eq $r){ return }
-            $mark=-not [bool]$i.Known
-            Set-YumHealthKnown -Item $i -Known $mark
-            $items=@(Set-YumHealthKnownStates -Items @($r.Items)); $sc=Get-YumHealthScore -Items $items
-            $st.Report=[pscustomobject]@{Items=$items;Score=$sc.Score;Label=$sc.Label;Bad=$sc.Bad;Warning=$sc.Warning;Checked=$r.Checked}
-            try{ Save-YumHealthLast -Report $st.Report }catch{}; $script:Yum['LastHealthLink']=[datetime]::MinValue; try{ Update-YumHealthLink }catch{}; try{ $script:Yum['NavBadgeRefresh']=[datetime]::MinValue; Update-YumNavBadges }catch{}
-            Update-YumHealthView -State $st; Update-YumHealthExplanation -State $st
-            $st.Ui.Details.Text=$(if($mark){'"{0}" is marked as a known problem - health score now {1}.' -f $i.Name,$sc.Score}else{'"{0}" counts again - health score now {1}.' -f $i.Name,$sc.Score})
-        }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
+        $ui.Known.Add_Click({param($s,$e) try{ Switch-YumHealthKnown -State $s.Tag -Item $s.Tag.Ui.Items.SelectedItem }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
         $ui.SpeedTest.Add_Click({param($s,$e) try{ Start-YumSpeedTest -State $s.Tag }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
         $ui.Reload.Add_Click({param($s,$e) try{ Start-YumHealthCheck -State $s.Tag }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
