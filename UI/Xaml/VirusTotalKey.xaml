@@ -1,0 +1,32 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- 5.28.5: VirusTotal second opinion - paste your own free key, or just open the website.
+     Names used by Show-YumVirusTotalKeyDialog in UI\SecurityPage.ps1: Key, GetKey, Save, Web, Remove, Problem. -->
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="YUMRAM - VirusTotal" Width="560" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
+  <Grid Margin="22,18,22,16">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <DockPanel>
+      <TextBlock DockPanel.Dock="Left" Text="&#xE9CE;" FontFamily="{StaticResource IconFont}" FontSize="22" Foreground="{StaticResource Info}" VerticalAlignment="Top" Margin="0,2,14,0"/>
+      <TextBlock Text="Ask about 70 other antivirus programs" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+    </DockPanel>
+    <TextBlock Grid.Row="1" TextWrapping="Wrap" LineHeight="20" Margin="36,10,0,0"
+               Text="VirusTotal checks a file against about 70 antivirus programs. With your own free VirusTotal key, YUMRAM asks it by itself after every scan and stops counting files they all say are clean. Only the file's fingerprint (SHA-256) is sent - never the file, its name or where it is."/>
+    <Border Grid.Row="2" Margin="36,14,0,0" Padding="12,10" CornerRadius="6" Background="{StaticResource Surface2}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+      <StackPanel>
+        <TextBlock Text="Your VirusTotal API key" FontWeight="SemiBold"/>
+        <PasswordBox x:Name="Key" Margin="0,6,0,0" Padding="6,4" AutomationProperties.Name="Your VirusTotal API key"/>
+        <TextBlock FontSize="12" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,6,0,0"
+                   Text="Free: sign in at virustotal.com, open your name (top right) > API key, and copy it. Kept encrypted for your Windows account. Free keys allow 4 checks a minute, 500 a day, for personal use."/>
+        <TextBlock x:Name="Problem" Text="" Foreground="{StaticResource Warning}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
+        <Button x:Name="GetKey" Content="Get a free key ›" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+      </StackPanel>
+    </Border>
+    <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+      <Button x:Name="Remove" Content="Remove key" Style="{StaticResource GhostButton}" MinWidth="90" Margin="0,0,8,0" Visibility="Collapsed"/>
+      <Button x:Name="Web" Content="Just open the website" Style="{StaticResource GhostButton}" MinWidth="90" Margin="0,0,8,0"/>
+      <Button x:Name="Save" Content="Save and check" Style="{StaticResource PrimaryButton}" MinWidth="120" Margin="0,0,8,0" IsDefault="True"/>
+      <Button x:Name="Cancel" Content="Cancel" Style="{StaticResource GhostButton}" MinWidth="80" IsCancel="True"/>
+    </StackPanel>
+  </Grid>
+</Window>

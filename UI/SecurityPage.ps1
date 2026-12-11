@@ -12,7 +12,7 @@ function Start-YumSecurityJob {
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
         param([string]$Root,$Y,[string]$WorkText,$Arg) try{ [void][YumRamBackground]::Enter() }catch{};
-        foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Defender.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\YumVpn.ps1','Core\ClamAv.ps1','Core\Dns.ps1'){ . (Join-Path $Root $m) }
+        foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Defender.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\YumVpn.ps1','Core\ClamAv.ps1','Core\Dns.ps1','Core\VirusTotal.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Y
         & ([scriptblock]::Create($WorkText)) $Arg
     }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Argument)
@@ -277,7 +277,7 @@ function Update-YumSecurityList {
     $ui.Items.ItemsSource=$null; $ui.Items.ItemsSource=$rows
     if($null -ne $sel){ foreach($r in $rows){ if([string]$r.Name -eq [string]$sel.Name -and [string]$r.Area -eq [string]$sel.Area){ $ui.Items.SelectedItem=$r; break } } }
     # 5.27.8: Simple view shows the same rows as cards, each with its own fix button.
-    try{ if($ui['SimpleSec']){ $simple=((Get-YumViewMode) -eq 'Simple'); $ui.SimpleSec.Visibility=$(if($simple){'Visible'}else{'Collapsed'}); $ui.DetailSec.Visibility=$(if($simple){'Collapsed'}else{'Visible'}); $ui.SimpleItems.ItemsSource=$null; if($simple){ foreach($sr in @($rows)){ if($null -ne $sr){ $sr | Add-Member -NotePropertyName SecondText -NotePropertyValue $(if([string]$sr.Action -eq 'guardstop'){'It''s mine - allow it'}else{''}) -Force } }; $ui.SimpleItems.ItemsSource=$rows } } }catch{}
+    try{ if($ui['SimpleSec']){ $simple=((Get-YumViewMode) -eq 'Simple'); $ui.SimpleSec.Visibility=$(if($simple){'Visible'}else{'Collapsed'}); $ui.DetailSec.Visibility=$(if($simple){'Collapsed'}else{'Visible'}); $ui.SimpleItems.ItemsSource=$null; if($simple){ foreach($sr in @($rows)){ if($null -ne $sr){ $sr | Add-Member -NotePropertyName SecondText -NotePropertyValue $(switch([string]$sr.Action){ 'guardstop'{'It''s mine - allow it'}; 'quarantine'{'Check with VirusTotal'}; default{''} }) -Force } }; $ui.SimpleItems.ItemsSource=$rows } } }catch{}
     # 5.27.7: area cards - what needs a look in each area; the selected one is outlined.
     $count={ param($tag) @($all | Where-Object { (Get-YumSecuritySection $_) -eq $tag -and $_.State -in 'Bad','Warning' }).Count }
     $found=@($State.Threats | Where-Object { $_.State -ne 'Good' }).Count+@($State.ClamFound).Count+@($State['Guard'] | Where-Object { $_.State -in 'Bad','Warning' }).Count
@@ -419,17 +419,91 @@ function Update-YumSecurityExplanation {
     $ui.Act.Content=[string]$r.ActionText
     $ui.Act.Tag=$State
     # Second button: delete for good (quarantine and ClamAV finds).
-    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Show the file'}; 'adblockupdate'{'Turn off'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
+    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Check with VirusTotal'}; 'adblockupdate'{'Turn off'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
     $ui.Act2.Visibility=$(if($second){'Visible'}else{'Collapsed'}); $ui.Act2.Content=$second; $ui.Act2.Tag=$State
     $show=($r.Action -eq 'links') -or ($r.Name -in 'Antivirus','VPN') -or ($r.Area -eq 'Threat check')
     $ui.Links.ItemsSource=$(if($show){ @($script:YumSecurityLinks.GetEnumerator() | ForEach-Object { [pscustomobject]@{Name=('Open {0} website ›' -f $_.Key);Url=$_.Value} }) }else{ $null })
+}
+
+function Show-YumVirusTotalKeyDialog {
+    # 5.28.5: add (or remove) the user's own VirusTotal key. Returns 'saved', 'removed', 'web' or '' (closed).
+    # The buttons find the window through their Tag (no closures: a closure cannot see YUMRAM's functions).
+    try{
+        [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\VirusTotalKey.xaml')
+        $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+        $ctx=@{Pick='';Window=$w;Box=$w.FindName('Key');Problem=$w.FindName('Problem')}
+        if(Test-YumVirusTotalReady){ $w.FindName('Remove').Visibility='Visible' }
+        foreach($n in 'GetKey','Web','Remove','Save'){ $w.FindName($n).Tag=$ctx }
+        $w.FindName('GetKey').Add_Click({ try{ Start-Process $script:YumVtKeyPage }catch{} })
+        $w.FindName('Web').Add_Click({ param($s,$e) $s.Tag.Pick='web'; $s.Tag.Window.Close() })
+        $w.FindName('Remove').Add_Click({ param($s,$e) [void](Set-YumVirusTotalKey -Key ''); $s.Tag.Pick='removed'; $s.Tag.Window.Close() })
+        $w.FindName('Save').Add_Click({ param($s,$e)
+            $c=$s.Tag; $r=Set-YumVirusTotalKey -Key ([string]$c.Box.Password)
+            if($r.Ok){ $c.Pick='saved'; $c.Window.Close() }else{ $c.Problem.Text=[string]$r.Text; $c.Problem.Visibility='Visible'; [void]$c.Box.Focus() }
+        })
+        try{ $w.Owner=$script:Yum.Window }catch{}
+        $w.Add_ContentRendered({ param($s,$e) try{ [void]$s.FindName('Key').Focus() }catch{} })
+        [void]$w.ShowDialog()
+        return [string]$ctx.Pick
+    }catch{
+        try{ Write-YumLogException -Context 'VirusTotal key window failed' -Exception $_.Exception }catch{}
+        return 'web'
+    }
+}
+
+function Start-YumVirusTotalCheck {
+    # 5.28.5: asks VirusTotal about one flagged file (in the background) and shows the answer in plain words. When every
+    # engine says clean, the find is no longer counted.
+    param([hashtable]$State,$Row,[string]$Path,[string]$Sha256)
+    $State.Ui.Details.Text=('Asking VirusTotal about {0}… (only its fingerprint is sent)' -f [IO.Path]::GetFileName($Path))
+    Start-YumSecurityJob -State $State -Argument ([pscustomobject]@{Sha256=$Sha256;Path=$Path}) -Work {
+        param($a) $r=Invoke-YumVirusTotalLookup -Sha256 $a.Sha256
+        if(-not $r.Ok){ return [pscustomobject]@{Path=$a.Path;Ok=$false;Clean=$false;Text=[string]$r.Text} }
+        $v=Get-YumVirusTotalVerdict -Report $r.Report
+        return [pscustomobject]@{Path=$a.Path;Ok=$true;Clean=[bool]$v.Clean;Text=[string]$v.Text}
+    } -Done {
+        param($st,$res)
+        $o=@($res | Where-Object { $_ -and $_.PSObject.Properties['Clean'] } | Select-Object -Last 1)
+        if(-not $o.Count){ $st.Ui.Details.Text='VirusTotal could not be asked - try again in a minute.'; return }
+        $o=$o[0]
+        $st.Ui.Details.Text=('{0}: {1}' -f [IO.Path]::GetFileName([string]$o.Path),[string]$o.Text)
+        try{ $st.Ui.ExplainAdvice.Text=[string]$o.Text }catch{}
+        if($o.Clean){ Remove-YumVirusTotalCleanFinds -State $st -Paths @([string]$o.Path) }
+    }
+}
+
+function Remove-YumVirusTotalCleanFinds {
+    # Drops scan finds VirusTotal called clean from the list (they stay in the scan report, with why).
+    param([hashtable]$State,[string[]]$Paths)
+    $set=@{}; foreach($p in @($Paths)){ if($p){ $set[$p.ToLowerInvariant()]=$true } }
+    $before=@($State.ClamFound).Count
+    $State.ClamFound=@(@($State.ClamFound) | Where-Object { -not ($_.Data -and $_.Data.PSObject.Properties['Path'] -and $set.ContainsKey(([string]$_.Data.Path).ToLowerInvariant())) })
+    if(@($State.ClamFound).Count -ne $before){ Update-YumSecurityList -State $State; try{ $ys=Get-YumOwnScanState; if($ys -and $ys.LastScan){ Save-YumOwnScanState -Files ([int]$ys.Files) -Found @($State.ClamFound).Count -Rules ([int]$ys.Rules) -Hashes ([int]$ys.Hashes) } }catch{} }
+}
+
+function Start-YumVirusTotalAfterScan {
+    # 5.28.5: with the user's own key, YUMRAM asks VirusTotal about up to 8 finds after a scan (4 a minute - about two
+    # minutes, in the background) and stops counting the ones every engine calls clean.
+    param([hashtable]$State,[object[]]$Found)
+    if(-not @($Found).Count -or -not (Test-YumVirusTotalReady)){ return }
+    Start-YumSecurityJob -State $State -Quiet -Argument ([pscustomobject]@{Found=@($Found | Select-Object Path,Threat,Layer)}) -Work {
+        param($a) Invoke-YumVirusTotalForFinds -Found @($a.Found)
+    } -Done {
+        param($st,$res)
+        $all=@($res | Where-Object { $_ -and $_.PSObject.Properties['Clean'] })
+        $clean=@($all | Where-Object { $_.Clean })
+        if($clean.Count){ Remove-YumVirusTotalCleanFinds -State $st -Paths @($clean | ForEach-Object { [string]$_.Path }) }
+        $bad=@($all | Where-Object { $_.Bad }).Count; $fail=@($all | Where-Object { -not $_.Ok } | Select-Object -First 1)
+        $msg=if($fail){ [string]$fail.Text }else{ 'VirusTotal checked {0} find(s): {1} false alarm(s) taken off the list{2}.' -f $all.Count,$clean.Count,$(if($bad){', {0} confirmed by other antivirus programs - quarantine them' -f $bad}else{''}) }
+        if($all.Count){ $st.Ui.Details.Text=$msg }
+    }
 }
 
 function Invoke-YumSecurityAction {
     param([hashtable]$State,[switch]$Second,[string]$Action)
     $ui=$State.Ui; $r=$ui.Items.SelectedItem; if($null -eq $r -and -not $Action){return}
     $a=$(if($Action){$Action}else{[string]$r.Action})
-    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'wginstall'{'open:https://www.wireguard.com/install/'};'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'openloc'}; 'adblockupdate'{'adblockoff'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
+    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'wginstall'{'open:https://www.wireguard.com/install/'};'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'virustotal'}; 'adblockupdate'{'adblockoff'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
     try{
         if($a -like 'open:*'){ Start-Process $a.Substring(5); return }
         switch($a){
@@ -660,8 +734,13 @@ function Invoke-YumSecurityAction {
                 $f=[string]$r.Data.Path
                 if(-not $f -or -not [IO.File]::Exists($f)){ $ui.Details.Text=('The file is not there any more: {0}' -f $f); return }
                 $h=(Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant()
-                Start-Process ('https://www.virustotal.com/gui/file/{0}' -f $h)
-                $ui.Details.Text=('Opened VirusTotal for {0} (only its SHA-256 was sent). "Not found" there means nobody has uploaded this exact file yet.' -f [IO.Path]::GetFileName($f))
+                # 5.28.5: with the user's own VirusTotal key YUMRAM asks by itself and shows the answer here; without one,
+                # a small window offers to add a key or just open the website.
+                if(-not (Test-YumVirusTotalReady)){
+                    $pick=Show-YumVirusTotalKeyDialog
+                    if($pick -eq 'web' -or $pick -eq ''){ if($pick -eq 'web'){ Start-Process ('https://www.virustotal.com/gui/file/{0}' -f $h); $ui.Details.Text=('Opened VirusTotal for {0} (only its SHA-256 was sent). "Not found" there means nobody has uploaded this exact file yet.' -f [IO.Path]::GetFileName($f)) }; return }
+                }
+                Start-YumVirusTotalCheck -State $State -Row $r -Path $f -Sha256 $h
             }
             'openloc' {
                 $f=[string]$r.Data.Path
@@ -1137,6 +1216,7 @@ function Start-YumClamScanRun {
         $st.Ui.Details.Text=$st.Message
         Update-YumSecurityList -State $st
         if($n){ try{ $st.Ui.Items.SelectedItem=$st.ClamFound[0] }catch{} }
+        try{ Start-YumVirusTotalAfterScan -State $st -Found @($r.Found) }catch{}   # 5.28.5: with the user's own key
         try{ Save-YumOwnScanState -Files ([int]$r.Files) -Found $n -Rules ([int]$r.Rules) -Hashes ([int]$r.Hashes) }catch{}
         try{ $k=$st['ClamShared']; if($k -and [string]$k.Kind -in 'Quick','Full' -and -not $k.Cancel){ Set-YumClamAvState -Values @{LastRealScan=(Get-Date).ToString('o')} } }catch{}   # 5.25.1: the weekly scan counts from here
         try{ Show-YumToast -Text $(if($n){'{2} found {0} threat{1}' -f $n,$(if($n -eq 1){''}else{'s'}),$st.ScanEngineName}else{'{0}: nothing found' -f $st.ScanEngineName}) }catch{}

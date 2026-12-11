@@ -374,6 +374,7 @@
   "CpuCareLevel": "Balanced",
   "CpuCareAdaptive": true,
   "CommunityShareEnabled": false,
+  "VirusTotalKeyProtected": "",
   "CommunityAsked": false,
   "CommunityUseShared": true,
   "CommunityEndpoint": "",

@@ -13,3 +13,16 @@ Warp
 # 2026-12-10 (GitHub #11, scan speed check): any file containing the word "cerberus" (any case) - flagged
 # System32\sltech64.dll, DTS's audio driver (validly signed by DTS, Inc.).
 Cerberus
+
+# 2026-12-11 (5.28.5, user: "it's catching a lot of stuff that aren't viruses" - 102 finds on a clean PC):
+# rar_with_js (MALW_Rockloader): any RAR file that contains the text ".js" anywhere - flagged game image packs.
+rar_with_js
+# UPX (RAT_Ratdecoders) and suspicious_packer_section (MALW_PE_sections): a program compressed with a packer, not
+# malware - flagged GPU-Z, the HidHide updater and an ASUS BIOS update file. The scanner's own packer check stays.
+UPX
+suspicious_packer_section
+# Bolonyokte (2012 RAT campaign): common words such as "index.html", "UploadFile", "Backup.zip" - flagged Chrome's
+# PlatformExperienceHelper (signed by Google) and YUMRAM's own threat database.
+Bolonyokte
+# memory_shylock (MALW_Miscelanea): "id=" or "pipe\" followed by 32 hex characters - flagged Tor Browser's state file.
+memory_shylock

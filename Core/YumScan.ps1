@@ -46,6 +46,57 @@ function Test-YumScanFile {
     return @($e.ScanFile($Path))
 }
 
+function Test-YumInsideYumramCopy {
+    # True for a script, text or archive file (or a file inside such an archive) in a folder that is a YUMRAM copy:
+    # it (or a folder up to 6 levels above) holds App\YUMRAM.ps1 and Core\YumScan.ps1.
+    param([string]$Path)
+    $file=([string]$Path -split '>',2)[0]
+    if($file -notmatch '(?i)\.(ps1|psm1|psd1|xaml|cs|json|txt|md|yar|yara|zip|log)$'){ return $false }
+    try{
+        $d=[IO.Path]::GetDirectoryName($file)
+        for($i=0;$i -lt 7 -and $d;$i++){
+            if([IO.File]::Exists((Join-Path $d 'App\YUMRAM.ps1')) -and [IO.File]::Exists((Join-Path $d 'Core\YumScan.ps1'))){ return $true }
+            $d=[IO.Path]::GetDirectoryName($d)
+        }
+    }catch{}
+    return $false
+}
+
+function Select-YumCountedScanFinds {
+    # 5.28.5 (user: "it's catching a lot of stuff that aren't viruses" - 102 finds on a clean PC, none real). A RULE find
+    # is not counted when:
+    #  - the program is validly signed by its maker (Authenticode) - a pattern rule alone is weak evidence against a
+    #    signed program (Chrome's helper, Overwolf's updater); a known-malware FINGERPRINT (hash) always counts;
+    #  - it is in YUMRAM's own folder or its threat database, whose files hold virus signatures and attack examples on
+    #    purpose (its tests, old release zips, the rules themselves).
+    # Returns @{Kept;Dropped} - Dropped items carry Why.
+    param([object[]]$Found)
+    $kept=New-Object System.Collections.Generic.List[object]; $dropped=New-Object System.Collections.Generic.List[object]
+    $own=@(); foreach($p in @([string]$script:Yum.Root,(Join-Path ([string]$script:Yum.ConfigDirectory) 'threat-db'))){ try{ if($p){ $own+=([IO.Path]::GetFullPath($p).TrimEnd('\')+'\') } }catch{} }
+    $sig=@{}
+    foreach($h in @($Found)){
+        if($null -eq $h){ continue }
+        $why=''
+        if([string]$h.Layer -eq 'rule'){
+            $path=[string]$h.Path
+            foreach($o in $own){ if($path.StartsWith($o,[StringComparison]::OrdinalIgnoreCase)){ $why='part of YUMRAM itself (its own files hold virus signatures and test examples)'; break } }
+            # Another YUMRAM copy (a developer's folder, old release zips): only its scripts, text and archives - a program
+            # file there is still counted.
+            if(-not $why -and (Test-YumInsideYumramCopy -Path $path)){ $why='part of a YUMRAM copy (its scripts hold attack examples for its own tests)' }
+            # The file itself (not a file inside an archive, not a hidden stream) - its signature.
+            if(-not $why -and $path -notmatch '>' -and $path -notmatch '^[A-Za-z]:\\.*:' -and $path -match '(?i)\.(exe|dll|sys|msi|ocx|scr|cpl)$'){
+                if(-not $sig.ContainsKey($path)){
+                    $sig[$path]=''
+                    try{ $s=Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop; if($s.Status -eq 'Valid' -and $s.SignerCertificate){ $cn=[string]$s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false); $sig[$path]=$(if($cn){$cn}else{'its maker'}) } }catch{}
+                }
+                if($sig[$path]){ $why=('validly signed by {0} - a pattern rule alone is not enough against a signed program' -f $sig[$path]) }
+            }
+        }
+        if($why){ $dropped.Add(($h | Select-Object *,@{n='Why';e={$why}})) }else{ $kept.Add($h) }
+    }
+    return [pscustomobject]@{Kept=$kept.ToArray();Dropped=$dropped.ToArray()}
+}
+
 function Invoke-YumOwnScan {
     # Runs a scan for the Security page and background jobs: $Shared gets Files, Current, Phase and
     # Found (Path, Threat); returns @{Success;Files;Found;Message;Log;Errors;Seconds}.
@@ -81,7 +132,10 @@ function Invoke-YumOwnScan {
         foreach($h in $mem){ [void]$Shared.Found.Add($h) }
     }
     $partly=[int]($e.RegexBudgetHits-$budget0)
-    $found=@($Shared.Found)
+    # 5.28.5: rule finds on signed programs and in YUMRAM's own folder are not counted (listed in the report instead).
+    $sel=Select-YumCountedScanFinds -Found @($Shared.Found)
+    foreach($d in @($sel.Dropped)){ foreach($x in @($Shared.Found.ToArray())){ if([string]$x.Path -eq [string]$d.Path -and [string]$x.Threat -eq [string]$d.Threat){ $Shared.Found.Remove($x) } } }
+    $found=@($sel.Kept)
     $detFiles=@($found | Where-Object { [string]$_.Layer -ne 'memory' } | ForEach-Object { [string]$_.Path } | Select-Object -Unique).Count
     $skippedAll=[int]$e.Skipped+[int]$e.LinksSkipped+[int]$e.OnlineOnlySkipped
     $cov=[pscustomobject]@{Detected=$detFiles;Partly=[int]$e.PartlyRead;Unreadable=[int]$e.Errors;Skipped=$skippedAll;Excluded=[int]$e.Excluded;UnsupportedRules=[int]$e.Report.Skipped
@@ -102,6 +156,7 @@ function Invoke-YumOwnScan {
         if($e.Report.Skipped){ $lines+=('{0:N0} rule(s) in the threat database use features YUMRAM''s scanner does not support and were left out ({1:N0} rules in use).' -f $e.Report.Skipped,$e.RuleCount) }
         $lines+=('Result: {0:N0} clean, {1:N0} with a find, {2:N0} partly checked, {3:N0} unreadable, {4:N0} skipped (empty or over 200 MB, links, online-only), {5:N0} excluded.' -f $cov.Clean,$cov.Detected,$cov.Partly,$cov.Unreadable,$cov.Skipped,$cov.Excluded)
         foreach($h in $found){ $lines+=('{0}: {1} ({2})' -f $h.Path,$h.Threat,$h.Layer) }
+        if(@($sel.Dropped).Count){ $lines+=('Not counted ({0}): a rule matched, but -' -f @($sel.Dropped).Count); foreach($h in @($sel.Dropped)){ $lines+=('  {0} [{1}]: {2}' -f $h.Path,$h.Threat,$h.Why) } }
         [IO.File]::WriteAllLines($log,[string[]]$lines)
     }catch{}
     return [pscustomobject]@{Success=$true;Files=[int]$Shared.Files;Found=$found;Message=$(if($Shared['Cancel']){'Stopped.'}else{''});Log=$log;Errors=$e.Errors;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1);Rules=$e.RuleCount;Hashes=$e.HashCount;PartlyChecked=$partly;MemoryChecked=$memCount;Coverage=$cov}
@@ -148,7 +203,7 @@ function Update-YumLastScanFinds {
         $exclude=@(); try{ $exclude+=(Get-YumClamAvPaths).Quarantine }catch{}; try{ $exclude+=(Join-Path $script:Yum.ConfigDirectory 'scan-quarantine') }catch{}
         try{ if($env:ProgramFiles){ $exclude+=(Join-Path $env:ProgramFiles 'WindowsApps') } }catch{}
         $e.ScanTree([string[]]$files,$sh,[string[]]$exclude)
-        foreach($h in @($sh.Found)){ $still[[string]$h.Path]=$true }
+        foreach($h in @((Select-YumCountedScanFinds -Found @($sh.Found)).Kept)){ $still[[string]$h.Path]=$true }   # 5.28.5: same rule as a scan
     }
     $kept=@($finds | Where-Object { $_.Layer -ne 'memory' -and $_.Path -and $still.ContainsKey($_.Path) })
     $dropped=@($finds | Where-Object { $kept -notcontains $_ })

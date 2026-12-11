@@ -53,6 +53,15 @@ Committed locally, waiting for the weekly push:
 
 Code review of every page (nothing was run). (V) = checked by hand, with a PowerShell 5.1 repro where it says so.
 
+- [x] (5.28.5) **Virus scan false alarms** (user: "it's catching a lot of stuff that aren't viruses" - 102 finds on a clean PC,
+      none real): rar_with_js, UPX, suspicious_packer_section, Bolonyokte and memory_shylock switched off (Core\Rules\yumram-false-alarms.txt);
+      a pattern-rule find on a validly signed program, or in a YUMRAM copy's own scripts/zips, is not counted (listed in the report
+      with why; known-malware fingerprints always count). Re-check of the 23 flagged files: 1 left (a heuristic on the HidHide updater).
+- [x] (5.28.5) **VirusTotal second opinion** (user: "add VirusTotal too"): opt-in with the user's own free key (encrypted, DPAPI),
+      SHA-256 only, never uploads. Scan finds get "Check with VirusTotal"; with a key, up to 8 finds are checked after each scan
+      and the ones every engine calls clean drop off the list. Privacy inventory updated (Core\VirusTotal.ps1). Not yet tried
+      against the real VirusTotal API (no key on the build PC).
+
 **Fix first: can destroy data, hang, or break security**
 
 - [x] (V, fixed for 5.28.5) **Shredder follows a linked folder**: picking a junction (e.g. a game moved to another drive) shreds the real

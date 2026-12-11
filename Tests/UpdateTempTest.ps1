@@ -52,6 +52,6 @@ try{
 }
 # The Guard card: both answers are buttons on it, and it asks the question first (user: "a little confusing").
 $sx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Security.xaml')); $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
-Assert-That ($sx.Contains('x:Name="SAct2" Content="{Binding SecondText}"') -and $sp.Contains('-Second:([string]$b.Name -eq ''SAct2'')') -and $sp.Contains('-eq ''guardstop''){''It''''s mine - allow it''}')) 'Quarantine and It''s mine are both on the Guard card.'
+Assert-That ($sx.Contains('x:Name="SAct2" Content="{Binding SecondText}"') -and $sp.Contains('-Second:([string]$b.Name -eq ''SAct2'')') -and $sp.Contains('''guardstop''{''It''''s mine - allow it''}; ''quarantine''{''Check with VirusTotal''}')) 'Quarantine and It''s mine are both on the Guard card.'
 Assert-That ($sp.Contains('$advice=''Did you start this yourself?')) 'The Guard card asks first, the file path comes after.'
 Write-Host 'UpdateTempTest passed.'

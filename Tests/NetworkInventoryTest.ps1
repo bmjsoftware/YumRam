@@ -12,7 +12,7 @@ $root=Split-Path -Parent $PSScriptRoot
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw $Message } }
 
 $net='Invoke-RestMethod|Invoke-WebRequest|Net\.WebClient|New-Object\s+System\.Net\.WebClient|HttpClient|DownloadString|DownloadFile|UploadString|UploadData|HttpWebRequest|WebRequest\]::Create|Start-BitsTransfer|TcpClient|UdpClient'
-$approved=@('Core\Admin\SystemAdmin.ps1','Core\Admin\VpnAdmin.ps1','Core\ClamAv.ps1','Core\Community.ps1','Core\DeviceUpdates.ps1','Core\Research.ps1','Core\Uninstaller.ps1','Core\Updates.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\YumVpn.ps1')
+$approved=@('Core\Admin\SystemAdmin.ps1','Core\Admin\VpnAdmin.ps1','Core\ClamAv.ps1','Core\Community.ps1','Core\DeviceUpdates.ps1','Core\Research.ps1','Core\Uninstaller.ps1','Core\Updates.ps1','Core\VirusTotal.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\YumVpn.ps1')
 
 # ---- 1. Only reviewed files use the network
 # Core\ScanEngine.cs only names these APIs inside malware-detection patterns (it never connects anywhere).
@@ -40,6 +40,7 @@ Assert-That ($doc -match 'design only' -and $doc -match 'Nothing in this documen
 $cfg=[IO.File]::ReadAllText((Join-Path $root 'Config\default-config.json')) | ConvertFrom-Json
 Assert-That (-not [bool]$cfg.CommunityShareEnabled) 'Sharing game results is off by default.'
 Assert-That ([string]::IsNullOrWhiteSpace([string]$cfg.CommunityEndpoint)) 'No results server is configured in releases.'
+Assert-That ([string]::IsNullOrWhiteSpace([string]$cfg.VirusTotalKeyProtected)) 'No VirusTotal key ships with YUMRAM (each user adds their own).'
 $names=@($cfg.PSObject.Properties | ForEach-Object Name)
 $stats=@($names | Where-Object { $_ -match '(?i)telemetry.*(share|upload|send)|analytics|usage.?stat|reliability.?stat|crash.?upload|diagnostics?.?(share|upload|send)' })
 foreach($n in $stats){ Assert-That (-not [bool]$cfg.$n) ("{0} must be off by default." -f $n) }
