@@ -1858,7 +1858,8 @@ namespace YumScan
                 using (var m5 = new MD5CryptoServiceProvider())
                 {
                     bool w1 = c1 > 0, w5 = c5 > 0;
-                    var chunk = new byte[1 << 20]; int read; long pos = 0;
+                    // 5.28.6 (GitHub #35): one 1 MB read buffer per worker thread, reused (was a new one for every file).
+                    var chunk = tChunk ?? (tChunk = new byte[1 << 20]); int read; long pos = 0;
                     while ((read = fs.Read(chunk, 0, chunk.Length)) > 0)
                     {
                         if (pos < len) Buffer.BlockCopy(chunk, 0, buf, (int)pos, (int)Math.Min(read, len - pos));
@@ -1911,6 +1912,7 @@ namespace YumScan
         // 5.28.4: set when this thread's current file was not read in full (archive or regex budget ran out) - such a file
         // is never remembered as clean.
         [ThreadStatic] internal static bool tCut;
+        [ThreadStatic] static byte[] tChunk;
 
         static bool IsZip(byte[] b, int len) { return len > 4 && b[0] == 'P' && b[1] == 'K' && b[2] == 3 && b[3] == 4; }
         static bool IsGzip(byte[] b, int len) { return len > 18 && b[0] == 0x1f && b[1] == 0x8b && b[2] == 8; }
@@ -2075,7 +2077,7 @@ namespace YumScan
             // the folders; one core is left free and the workers run below normal priority, so the PC stays usable. Big
             // files go one at a time (memory). A file already found clean, unchanged since and with the same threat
             // database, is not read again (LoadCleanCache).
-            var big = new System.Threading.SemaphoreSlim(1);
+            var gate = new MemoryGate(ScanMemoryBudget);
             Action<string> one = delegate (string f)
             {
                 shared["Current"] = f;
@@ -2091,9 +2093,25 @@ namespace YumScan
                     {
                         ulong key = 0; bool useCache = clean != null && fi.Length <= MaxReadBytes;
                         if (useCache) { key = CleanKey(f, fi.Length, fi.LastWriteTimeUtc.Ticks, fi.CreationTimeUtc.Ticks); bool known; lock (clean) known = clean.Contains(key); if (known) { System.Threading.Interlocked.Increment(ref CleanSkipped); goto counted; } }
-                        bool isBig = fi.Length > 32L * 1024 * 1024; if (isBig) big.Wait();
+                        // 5.28.6 (GitHub #35): a whole-PC scan grew to 3 GB. Each file takes about 5x its size while it is
+                        // checked (read buffer, text copies for the patterns), so a file starts only while the files being
+                        // checked fit the memory budget together; one bigger than the budget runs on its own. Only the order
+                        // changes, never what is found.
+                        long cost = ScanCost(f, fi.Length);
+                        gate.Enter(cost);
                         List<ScanHit> hits;
-                        try { tCut = false; hits = ScanFile(f); } finally { if (isBig) big.Release(); }
+                        try { tCut = false; hits = ScanFile(f); }
+                        finally
+                        {
+                            gate.Exit(cost);
+                            // Freed big blocks are kept as gaps by .NET: ask for them to be packed at the next collection
+                            // .NET makes on its own (forcing one during the scan made the peak higher - TidyMemory).
+                            if (cost >= CompactAfterBytes && CompactAfterBytes > 0)
+                            {
+                                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                                if (ForceCompact) GC.Collect();
+                            }
+                        }
                         foreach (ScanHit h in hits) { if (found != null) lock (found.SyncRoot) found.Add(h); }
                         if (useCache && hits.Count == 0 && !tCut) lock (clean) { if (clean.Add(key)) cleanDirty = true; }
                         if (hits.Count == 0 && tCut) System.Threading.Interlocked.Increment(ref PartlyRead);
@@ -2150,7 +2168,43 @@ namespace YumScan
                 catch (Exception) { System.Threading.Interlocked.Increment(ref Errors); }
             }
             }
-            finally { queue.CompleteAdding(); foreach (var th in workers) th.Join(); queue.Dispose(); big.Dispose(); shared["Files"] = files; TidyMemory(); }
+            finally { queue.CompleteAdding(); foreach (var th in workers) th.Join(); queue.Dispose(); shared["Files"] = files; TidyMemory(); }
+        }
+
+        // ---- memory budget (5.28.6, GitHub #35)
+        // About how much memory checking a file needs at its peak: the bytes read, plus up to two text copies of them for
+        // the patterns (Latin-1 text: 2 bytes per byte; UTF-16 text at two alignments: 1 byte per byte), plus hashing and
+        // rule bookkeeping. An archive (by name) may also unpack one entry of up to MaxArchiveEntryBytes and check it.
+        public long ScanMemoryBudget = 384L * 1024 * 1024;
+        public long CompactAfterBytes = 32L * 1024 * 1024;
+        public bool ForceCompact;   // tests: also collect at once (off: measured slower, no lower)
+        static readonly HashSet<string> archiveExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            ".zip", ".jar", ".war", ".ear", ".apk", ".aab", ".xpi", ".crx", ".vsix", ".nupkg", ".whl", ".egg", ".epub",
+            ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", ".odt", ".ods", ".odp", ".appx", ".msix", ".appxbundle",
+            ".msixbundle", ".gz", ".tgz", ".tar", ".iso", ".img", ".kmz", ".mcpack", ".mcworld", ".pak", ".3mf", ".xps" };
+        internal long ScanCost(string path, long length)
+        {
+            long read = Math.Min(length, (long)MaxReadBytes);
+            long cost = read * 5 + 2L * 1024 * 1024;
+            string ext = null; try { ext = Path.GetExtension(path); } catch (Exception) { }
+            if (ext != null && archiveExt.Contains(ext)) cost += Math.Min((long)MaxArchiveEntryBytes, Math.Max(read, 1L) * 8) * 5;
+            return cost;
+        }
+        internal sealed class MemoryGate
+        {
+            readonly long budget; long inUse; int running; readonly object sync = new object();
+            public MemoryGate(long budget) { this.budget = Math.Max(1, budget); }
+            public void Enter(long cost)
+            {
+                lock (sync)
+                {
+                    // Waits while others run and this file would not fit with them; alone, any file may run.
+                    while (running > 0 && inUse + cost > budget) System.Threading.Monitor.Wait(sync);
+                    inUse += cost; running++;
+                }
+            }
+            public void Exit(long cost) { lock (sync) { inUse -= cost; running--; System.Threading.Monitor.PulseAll(sync); } }
+            public long InUse { get { lock (sync) return inUse; } }
         }
 
         // 5.28.4 (GitHub #11): a big file needs several times its size while it is checked (a 40 MB program: 170 MB at
@@ -2659,14 +2713,62 @@ namespace YumScan
         bool WindowMatches(StrDef s, string text, bool atStart, bool atEnd, int baseOff, List<int> hits, byte[] buf, int len, int align)
         {
             int n = 0;
-            for (Match m = s.Rx.Match(text); m.Success && n < 1000; m = m.NextMatch(), n++)
+            try
             {
-                if ((!atStart && m.Index < RxEdge) || (!atEnd && m.Index + m.Length > text.Length - RxEdge)) return false;
-                if (align < 0) { int off = baseOff + m.Index; if (!s.FullWord || WordBounded(buf, len, off, off + m.Length)) hits.Add(off); }
-                else hits.Add(align + (baseOff + m.Index) * 2);
+                for (Match m = s.Rx.Match(text); m.Success && n < 1000; m = m.NextMatch(), n++)
+                {
+                    if ((!atStart && m.Index < RxEdge) || (!atEnd && m.Index + m.Length > text.Length - RxEdge)) return false;
+                    if (align < 0) { int off = baseOff + m.Index; if (!s.FullWord || WordBounded(buf, len, off, off + m.Length)) hits.Add(off); }
+                    else hits.Add(align + (baseOff + m.Index) * 2);
+                }
+                return true;
             }
-            return true;
-        }        void RunRegex(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
+            finally { ReleaseText(s.Rx, text.Length); }
+        }
+        // 5.28.7 (GitHub #35): .NET Framework's Regex keeps the last text it searched alive until its next search: its one
+        // cached runner holds the text (runtext) and, after a search that found nothing, its spare Match holds it too
+        // (Match._text). Hundreds of rules each holding a different big file's text kept 0.4 GB after a scan of 15 big
+        // files and 3-6 GB during a whole-PC scan. Right after a search over a big text, the runner is taken the way
+        // Regex itself takes it (ExclusiveReference.Get, so never while another thread uses it), both references are
+        // cleared and it is handed back. An empty search alone was not enough: it clears runtext, but the Match is only
+        // reset when a search gets past its first-character check. If this .NET has other inner names, the empty search
+        // is still done.
+        static readonly System.Reflection.FieldInfo rxRunnerRef, rxRunText, rxRunMatch;
+        static readonly System.Reflection.MethodInfo rxRefGet, rxRefRelease;
+        static Engine()
+        {
+            try
+            {
+                const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var rr = typeof(Regex).GetField("runnerref", F);
+                var rt = typeof(RegexRunner).GetField("runtext", F);
+                var rm = typeof(RegexRunner).GetField("runmatch", F);
+                if (rr == null || rt == null || rm == null) return;
+                var g = rr.FieldType.GetMethod("Get", F, null, Type.EmptyTypes, null);
+                var r = rr.FieldType.GetMethod("Release", F, null, new[] { typeof(object) }, null);
+                if (g == null || r == null) return;
+                rxRunnerRef = rr; rxRunText = rt; rxRunMatch = rm; rxRefGet = g; rxRefRelease = r;
+            }
+            catch (Exception) { }
+        }
+        internal static bool CanDropRegexText { get { return rxRefGet != null; } }
+        internal static void ReleaseText(Regex rx, int textLength)
+        {
+            if (rx == null || textLength < 64 * 1024) return;
+            try { rx.Match(string.Empty); } catch (Exception) { }
+            if (rxRefGet == null) return;
+            try
+            {
+                object er = rxRunnerRef.GetValue(rx); if (er == null) return;
+                object runner = rxRefGet.Invoke(er, null);   // null: another thread is using it right now - it is left alone
+                if (runner == null) return;
+                try { rxRunText.SetValue(runner, null); rxRunMatch.SetValue(runner, null); }
+                finally { rxRefRelease.Invoke(er, new[] { runner }); }
+            }
+            catch (Exception) { }
+        }
+
+        void RunRegex(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
         {
             try
             {
@@ -2687,6 +2789,7 @@ namespace YumScan
                 }
             }
             catch (RegexMatchTimeoutException) { tCut = true; NoteTimeout("full " + s.Rx); }
+            finally { ReleaseText(s.Rx, len); ReleaseText(s.RxBig, len); }   // 5.28.6 (#35)
         }
     }
 

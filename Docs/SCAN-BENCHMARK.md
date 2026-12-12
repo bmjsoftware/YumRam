@@ -73,3 +73,21 @@ switched off in `Core\Rules\yumram-false-alarms.txt`, which the daily database b
   contain one of its anchors: none was missed.
 - `Tests\ScanAnchorTest.ps1`: anchors for alternatives, joined groups, `{,n}`, wide and nocase text far inside a big
   file, equal-rarity tie-breaking, hash reuse, the false-alarm list and switched-off regexes.
+
+## Memory (5.28.7, GitHub #35)
+
+A whole-PC scan used 3-6 GB of RAM. Measured on the 155 biggest files of this PC (8 MB to 64 MB each, 8 workers):
+
+| | Peak extra RAM | Left after the scan | Time |
+|---|---|---|---|
+| Before | 6,234 MB | 3,521 MB | 1,592 s |
+| After | 1,717 MB | 70 MB | 1,540 s |
+
+Cause: after a pattern search that finds nothing, .NET Framework's `Regex` keeps the whole searched text in its cached
+runner (`runtext`, and the last `Match` keeps it too). With hundreds of rules, that added up to gigabytes of old file
+text that could not be freed. The engine now clears both after each search of a large text (`ReleaseText` in
+`Core\ScanEngine.cs`; it skips a runner another thread is using). Findings were the same except the rules switched off
+for false alarms the same day. `Tests\ScanEngineTest.ps1` checks that a scanned 40 MB text file is not kept in memory.
+
+Still to do: the peak (1.7 GB) comes from 8 workers each holding a big file and its text copies at once; reading big
+files in pieces would bring it under 1 GB.

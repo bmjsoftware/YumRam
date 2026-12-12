@@ -257,6 +257,18 @@ try{ $mh=@($e2.ScanFile($miner)); Assert-That ($mh.Count -eq 1 -and $mh[0].Threa
 Assert-That (-not [YumScan.Engine]::LooksLikeRuleSource([Text.Encoding]::ASCII.GetBytes("MZ`0`0rule X {`ncondition: true"),20)) 'A program is never treated as a rule file.'
 $sh=[hashtable]::Synchronized(@{Cancel=$false})
 $sample=@(Get-ChildItem (Join-Path $env:windir 'System32') -Filter *.exe -File | Select-Object -First 150 | ForEach-Object { $_.FullName })
+# 5.28.7 (#35): after a pattern search that finds nothing, .NET keeps the whole searched text in the regex's cached runner
+# (runtext / Match._text) - 3-6 GB on a whole-PC scan. The engine drops it; a scanned 40 MB text file must not stay in memory.
+Assert-That ([bool]([YumScan.Engine].GetProperty('CanDropRegexText',[Reflection.BindingFlags]'Static,NonPublic').GetValue($null))) 'The engine can release searched text from .NET''s regex cache on this .NET version.'
+$bigDir=Join-Path $env:TEMP ('yum-rxmem-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $bigDir | Out-Null
+try{
+    $big=Join-Path $bigDir 'big.txt'; $sb=New-Object Text.StringBuilder; $line=('abcdefghij' * 10)+"`n"; while($sb.Length -lt 40MB){ [void]$sb.Append($line) }; [IO.File]::WriteAllText($big,$sb.ToString()); $sb=$null
+    $rm=New-Object YumScan.Engine; $rm.LoadRulesText('rule RxMiss { strings: $r = /QZX[0-9]{4}QZX/ condition: $r } rule RxWide { strings: $w = /ZZQ[a-f]{3}ZZQ/ wide condition: $w }','m.yar')
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect(); $before=[GC]::GetTotalMemory($true)
+    for($i=0;$i -lt 3;$i++){ [void]@($rm.ScanFile($big)) }
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect(); $kept=([GC]::GetTotalMemory($true)-$before)/1MB
+    Assert-That ($kept -lt 40) ('A scanned 40 MB text file is not kept in memory afterwards ({0:N0} MB kept).' -f $kept)
+} finally { Remove-Item -LiteralPath $bigDir -Recurse -Force -ErrorAction SilentlyContinue }
 $r=Invoke-YumOwnScan -Targets $sample -Shared $sh
 Assert-That (@($r.Found).Count -eq 0) ('No false alarm on 150 Windows programs: ' + ((@($r.Found) | ForEach-Object { '{0} {1}' -f $_.Path,$_.Threat }) -join '; '))
 Write-Host ('ScanEngineTest passed: rule language, hashes, zip, gzip, tar, ISO, nested archives, memory, folder scan; {0} Windows programs clean in {1} s.' -f $r.Files,$r.Seconds)

@@ -221,8 +221,8 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] **Existing free VPN setups: switch their DNS to 1.1.1.2** (5.28.4: "Turn on malware blocking" on the VPN page; the old device is kept until the new one is installed) (malware blocking). The tunnel file is in ProgramData (administrator only), so it needs the elevated tunnel helper; today only new setups and repairs get it.
 - [ ] **Antivirus, professional grade (user 2026-12-06)**: research and add, free and key-free - done in 5.27.9: ISO/IMG, gz, tar, nested archives, running programs' memory, ransomware guard, faster matching (memory checked with the full database: no false alarms); still to do: 7z/rar (needs an LZMA/RAR decoder of our own), AMSI script scanning, boot-time scan of startup files, cloud hash reputation without a key.
 
-- [ ] Scan memory: read files over 16 MB in pieces (with overlap) instead of whole - a scan with 8 workers still peaks
-  near 1.2 GB on big programs and driver blobs (Docs\SCAN-BENCHMARK.md). Must keep findings identical.
+- [ ] Scan memory: 5.28.7 (#35) fixed the 3-6 GB leak (left after a scan: 3,521 MB -> 70 MB); the peak is still 1.7 GB on the
+  biggest files - read files over 16 MB in pieces (with overlap) to get under 1 GB (Docs\SCAN-BENCHMARK.md). Findings must stay identical.
 
 ### Waiting on the owner or an outside party (GitHub #9, #11 - code side done 2026-12-10)
 
