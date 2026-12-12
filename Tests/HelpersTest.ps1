@@ -81,6 +81,7 @@ Add-Type -AssemblyName PresentationFramework
 Assert-That ((Set-YumAboutCredits -Window $aw) -eq $cr.Count) 'Thanks shows everyone.'; Pass
 $blk=@($aw.FindName('CreditsList').Children); $in=@($blk[0].Inlines)
 Assert-That ($blk.Count -eq $cr.Count -and $in[0].Text -eq $cr[0].Handle -and $in[0].FontWeight.ToString() -eq 'SemiBold' -and $in[1].Text -eq (' · '+$cr[0].Where) -and $in[1].FontWeight.ToString() -ne 'SemiBold' -and $in[2] -is [System.Windows.Documents.LineBreak] -and $in[3].Text -eq $cr[0].How) 'One block per person: handle bold, site and help plain.'; Pass
+Assert-That ($in[0].Foreground -eq $aw.TryFindResource('Text') -and $in[1].Foreground -eq $aw.TryFindResource('TextMuted')) 'The name is in the main text colour, the site muted.'; Pass
 Assert-That ([System.Windows.Automation.AutomationProperties]::GetName($blk[0]) -match [regex]::Escape($cr[0].Handle)) 'Narrator reads each person by name.'; Pass
 function Get-YumCredits { @() }
 Assert-That ((Set-YumAboutCredits -Window $aw) -eq 0 -and $aw.FindName('CreditsCard').Visibility -eq 'Collapsed' -and $aw.FindName('CreditsTitle').Visibility -eq 'Collapsed' -and @($aw.FindName('CreditsList').Children).Count -eq 0) 'Nobody to thank: the card is hidden, not empty.'; Pass

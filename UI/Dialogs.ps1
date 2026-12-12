@@ -1174,12 +1174,12 @@ function Set-YumAboutCredits {
     $panel.Children.Clear(); $people=@(Get-YumCredits)
     $show=if($people.Count){'Visible'}else{'Collapsed'}
     foreach($n in 'CreditsTitle','CreditsCard'){ $e=$Window.FindName($n); if($null -ne $e){ $e.Visibility=$show } }
-    $muted=$Window.TryFindResource('TextMuted'); $body=$Window.TryFindResource('Body')
+    $muted=$Window.TryFindResource('TextMuted'); $body=$Window.TryFindResource('Body'); $text=$Window.TryFindResource('Text')   # Body is muted; the name stands out in the main text colour (QA 2026-12-12)
     $first=$true
     foreach($p in $people){
         $tb=New-Object System.Windows.Controls.TextBlock
         if($null -ne $body){ $tb.Style=$body }; $tb.TextWrapping='Wrap'; $tb.Margin=$(if($first){'0,10,0,0'}else{'0,8,0,0'}); $first=$false
-        $h=New-Object System.Windows.Documents.Run ([string]$p.Handle); $h.FontWeight='SemiBold'; [void]$tb.Inlines.Add($h)
+        $h=New-Object System.Windows.Documents.Run ([string]$p.Handle); $h.FontWeight='SemiBold'; if($null -ne $text){ $h.Foreground=$text }; [void]$tb.Inlines.Add($h)
         $w=New-Object System.Windows.Documents.Run (' · '+[string]$p.Where); if($null -ne $muted){ $w.Foreground=$muted }; [void]$tb.Inlines.Add($w)
         [void]$tb.Inlines.Add((New-Object System.Windows.Documents.LineBreak))
         [void]$tb.Inlines.Add((New-Object System.Windows.Documents.Run ([string]$p.How)))
