@@ -310,14 +310,10 @@ New-YumRunLeftoverRow
 New-YumTaskLeftoverRow
 # Core\Updates.ps1
 Add-YumTrustedUpdateExe
-Get-YumSafeZipType
 Get-YumTrustedUpdateExe
 Get-YumUpdateAttemptsPath
-Get-YumUpdateFeedUrl
-Get-YumUpdateRepository
 Get-YumUpdateRollbackPath
 Invoke-YumUpdateRequest
-New-YumUpdateFileList
 Receive-YumUpdateCheck
 Remove-YumUpdateNote
 Start-YumUpdateCheck
@@ -376,7 +372,6 @@ Invoke-YumMenuToggle
 Start-YumMenuLoad
 # UI\DiagnosticsPage.ps1
 Complete-YumDiagPageJobs
-ConvertTo-YumDiagRow
 New-YumDiagChart
 New-YumDiagText
 Save-YumDiagExport
@@ -399,8 +394,6 @@ Update-YumDiagPageTick
 Update-YumDiagStatusView
 # UI\Dialogs.ps1
 Add-YumOrganizationContextMenu
-ConvertTo-YumPlainHashtable
-Get-YumAboutSupportText
 Get-YumResearchStatusForUi
 Get-YumSettingsSearchIndex
 Initialize-YumSettingsShell
@@ -432,7 +425,6 @@ Update-YumProcessVramText
 Update-YumServiceInventoryList
 Update-YumSystemScanList
 # UI\DiskCleanupPage.ps1
-ConvertTo-YumTidyRows
 Get-YumDiskPickable
 Get-YumDuplicateWhereChoices
 Set-YumCleanProgress
@@ -494,7 +486,6 @@ Start-YumApplicationUi
 Start-YumFirstIntelligenceScan
 Stop-YumSingleInstance
 Test-YumAdministrator
-Test-YumIntelligenceIntroDue
 Update-YumAutoUpdate
 Update-YumCleanupResultUI
 Update-YumCpuBalanceUi
@@ -519,8 +510,6 @@ Set-YumMiniStat
 Show-YumFromMiniBar
 Show-YumMiniBar
 # UI\SecurityPage.ps1
-ConvertTo-YumQuarantineRows
-ConvertTo-YumThreatRow
 Invoke-YumVpnBigPower
 Invoke-YumVpnConfigWatch
 New-YumScanFindRow
