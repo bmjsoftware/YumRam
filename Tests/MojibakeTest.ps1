@@ -15,6 +15,7 @@ $bad=@(
 $files=@()
 foreach($d in 'App','Config','Core','UI','Launcher'){ $files+=@(Get-ChildItem -LiteralPath (Join-Path $repoRoot $d) -Recurse -File -Include *.ps1,*.psm1,*.xaml,*.json,*.cs,*.txt,*.md,*.cmd) }
 $files+=@(Get-Item -LiteralPath (Join-Path $repoRoot 'README.md'))
+$files+=@(Get-Item -LiteralPath (Join-Path $repoRoot 'CHANGELOG.md'))   # shown on the GitHub page (5.28.7's heading was garbled)
 $files+=@(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'Docs\History') -Filter 'RELEASE_NOTES_*.md' | Where-Object { $_.Name -match '_5\.(2[89]|[3-9]\d)\.' })
 $found=New-Object System.Collections.Generic.List[string]
 foreach($f in $files){

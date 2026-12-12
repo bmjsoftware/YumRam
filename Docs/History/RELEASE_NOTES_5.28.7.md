@@ -6,7 +6,7 @@
 - **Whole-PC virus scans use far less memory**: they no longer grow to several gigabytes, and the peak on the biggest files is under 1 GB.
 - **Fewer false alarms** on text files, while the real finds in them still count.
 - **Stability test, all our own**: a graphics card test plus 15-minute and 1-hour runs, with no outside program needed. A graphics driver reset fails the test, and Stop keeps what was already finished.
-- **VPN**: our own connection and leak check (no outside site), no false IPv6 or DNS leak warnings with YUMRAM's own VPN, adding a tunnel works again, and the free VPN repairs itself when its server doesn't answer.
+- **VPN**: our own connection and leak check (no third-party test website), no false IPv6 or DNS leak warnings with YUMRAM's own VPN, adding a tunnel works again, and the free VPN repairs itself when its server doesn't answer.
 - **Recycle Bin moves are safe**: nothing is deleted for good while YUMRAM says "moved", paths Windows can't keep a copy of are left alone, and Windows' "Access Denied" box no longer appears.
 - **Find duplicates is back** in its own window, and it never keeps only the Windows.old copy.
 - **Uninstaller: Look it up** opens a window that says what a program is, and closing it never waits.

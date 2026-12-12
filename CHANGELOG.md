@@ -1,6 +1,6 @@
 # Changelog
 
-# YUMRAM 5.28.7 â€” Updates that start, a lighter virus scan, our own stability and VPN checks
+# YUMRAM 5.28.7 — Updates that start, a lighter virus scan, our own stability and VPN checks
 
 - **Update all and Update work again** (#43) when YUMRAM starts without the Windows prompt: that copy could not find
   winget for the update step. winget is found the same way everywhere, and as administrator only Microsoft's signed
@@ -18,7 +18,7 @@
 - **Recycle Bin** (#46): nothing is deleted for good while saying "moved"; paths of 260+ characters and drive letters
   that point to a folder are left alone; Windows' "Access Denied" box no longer appears, and as administrator a locked
   leftover folder is unlocked and moved.
-- **VPN** (#47, #52): YUMRAM's own connection and leak check (no outside site); no false IPv6 or DNS leak with YUMRAM's
+- **VPN** (#47, #52): YUMRAM's own connection and leak check (no third-party test website); no false IPv6 or DNS leak with YUMRAM's
   own VPN, and your own provider's DNS always counts. Adding a tunnel works again (a check of the tunnel service's
   permissions failed on every PC), and the free VPN repairs itself when its server doesn't answer.
 - **Find duplicates is back** (#48) in its own window: it never keeps only the Windows.old copy, skips launchers and
@@ -768,7 +768,7 @@ A usability review went through every page and found 42 problems (GitHub #37-#41
 - **No more "no internet" from a silent VPN server**: when a VPN server (for example a Proton config) does not answer
   within 20 seconds, the kill switch used to leave the PC with no internet at all. YUMRAM now switches that tunnel
   off by itself, so the internet comes back, and suggests the free VPN or another country.
-- Fixed: the Quick scan's status showed "Windowsâ€¦" instead of "Windows…".
+- Fixed: the Quick scan's status showed garbled characters instead of "Windows…".
 - **Internet speed test** on the VPN page: *Test my speed* measures download, upload, ping and jitter in about 15
   seconds and says in plain words what your connection is good for (4K video, video calls, online games, streaming).
   It uses Cloudflare's public speed test (no account, no ads) and runs only when you press the button. Sizes adapt to
