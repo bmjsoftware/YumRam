@@ -244,8 +244,8 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [ ] **5.28.9 or later (CEO 2026-12-12, approved; reader idea on the false-alarms article, no public date promised)** -
   order: the regression set FIRST (target 5.28.9, Dec 24), then the drivers (5.28.9 or 5.29.0, after Design #1 and #2).
   Record the LOLDrivers licence result here before importing anything; if unclear, ship with Microsoft's list only.
-  QA confirms "no privacy page change" when it checks that release.
-  - **Signed but vulnerable drivers.** Today Select-YumCountedScanFinds drops a rule match on a validly signed file to
+  QA confirms "no privacy page change" when it checks that release. CHANGELOG + release notes of the release that ships
+  - **Signed but vulnerable drivers** (idea from userxnom (dev.to)). Today Select-YumCountedScanFinds drops a rule match on a validly signed file to
     "Not counted" (report only). A signature says who made a file, not that it is safe. For .sys drivers: check the file's
     hash against (a) Microsoft's vulnerable-driver blocklist - Windows already keeps it on every PC at
     C:\Windows\System32\CodeIntegrity\driversipolicy.p7b (signed policy, needs parsing) and Microsoft publishes the XML -
@@ -253,7 +253,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
     Tools/Build-ThreatDb.ps1 into the signed threat database, so user PCs make no new network call. A match shows on
     Security as "Worth a look" (not counted, not red) with Show in folder / It's fine, hide it. Size: about 2-3 days
     (1 import + DB field, 0.5 scan + Security row, 0.5-1 tests incl. a signed-driver case and the privacy-page check).
-  - **Permanent false-alarm regression set.** On every rules update (where the daily clean-Windows set is already
+  - **Permanent false-alarm regression set** (idea from userxnom (dev.to)). On every rules update (where the daily clean-Windows set is already
     scanned), also scan a fixed set that looks like the old false alarms: public copies or synthetic equivalents,
     nothing from the owner's PC (QA's 2026-12-11 export stays local; it only shows the kinds: signed updaters like
     Overwolf's and HidHide's, and YUMRAM's own scripts and old release zips). The rules update fails if any is counted
