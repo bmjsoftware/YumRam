@@ -1,5 +1,41 @@
 # Changelog
 
+# YUMRAM 5.28.7 â€” Updates that start, a lighter virus scan, our own stability and VPN checks
+
+- **Update all and Update work again** (#43) when YUMRAM starts without the Windows prompt: that copy could not find
+  winget for the update step. winget is found the same way everywhere, and as administrator only Microsoft's signed
+  App Installer copy is used. An update that can't start shows a yellow notice for 7 seconds and is logged.
+- **Whole-PC virus scans use far less memory** (#35): .NET's pattern search kept every searched file's text, so a
+  whole-PC scan grew to 3-6 GB; that text is now dropped. Freed memory is handed back during the scan when it really
+  grew, so the peak on the 30 biggest program files fell from 1,360 MB to about 750 MB. What is found is unchanged.
+- **Fewer false alarms on text files** (#35), three weak rules switched off; test-virus and other real finds in text
+  files still count.
+- **Stability test, all our own** (#44): a graphics card test and 15-minute / 1-hour runs, with no outside program. A
+  graphics driver reset fails the test, a card that overruns its time is told apart from Stop, and Stop keeps the
+  finished parts.
+- **Security** (#45): the Antivirus and VPN rows count YUMRAM's own protection and say which part is off; the master
+  switch off is fully off.
+- **Recycle Bin** (#46): nothing is deleted for good while saying "moved"; paths of 260+ characters and drive letters
+  that point to a folder are left alone; Windows' "Access Denied" box no longer appears, and as administrator a locked
+  leftover folder is unlocked and moved.
+- **VPN** (#47, #52): YUMRAM's own connection and leak check (no outside site); no false IPv6 or DNS leak with YUMRAM's
+  own VPN, and your own provider's DNS always counts. Adding a tunnel works again (a check of the tunnel service's
+  permissions failed on every PC), and the free VPN repairs itself when its server doesn't answer.
+- **Find duplicates is back** (#48) in its own window: it never keeps only the Windows.old copy, skips launchers and
+  unpacked programs, never skips a searched folder as a program, and hard links (which free nothing) are not offered.
+- **Disk cleanup** (#49): header buttons move under the title when the window is narrow; on/off settings are switches.
+- **Play with YUMRAM** (#50): the desktop shortcut swap only takes the game's own shortcut (same program and
+  arguments), keeps it when the game is renamed, and puts the original back.
+- **Uninstaller: Look it up** (#51) opens a window that says what a program is; closing it never waits, and Chrome and
+  the Visual C++ 2015-2022 runtimes find their right entry.
+- **Games** (#53): Steam, Epic and Xbox games are noticed (launchers and mod tools are not games). Sharing how your
+  games run is optional, has its own switch in Settings > Privacy and data, and is off by default.
+- **Shared results stay private**: shared game and benchmark results go only to YUMRAM's own results server; nothing
+  is sent until that server is live (Share no longer opens a public GitHub page), and the public file lists only
+  combined numbers from 3 or more PCs.
+- **Easier to use**: buttons look like buttons, a cleaner check mark, shorter Disk cleanup labels, and a theme only
+  asks to restart when it is new (#52).
+- **Tests** pass on GitHub again (six checks assumed a normal user and long folder names).
 # YUMRAM 5.28.6 — A full bug sweep: cleanup, VPN, updates and uninstall
 
 A usability review went through every page and found 42 problems (GitHub #37-#41); all are fixed.
