@@ -134,7 +134,11 @@ function Get-GameSnapshot {
         foreach($p in $all){
             try {
                 if($p.Id -eq $PID -or $p.Id -le 4){continue}
-                if($script:KnownGameSet.Contains($p.ProcessName)){ return [pscustomobject]@{ProcessId=[int]$p.Id;ProcessName=$p.ProcessName;Detected=$true} }
+                if($script:KnownGameSet.Contains($p.ProcessName)){
+                    # 5.28.7 (#53): a known name inside a launcher folder is the launcher (Minecraft Launcher\Minecraft.exe)
+                    if(([string](Get-GameImagePath -ProcessId ([int]$p.Id))) -notmatch '(?i)\\[^\\]*launcher[^\\]*\\'){ return [pscustomobject]@{ProcessId=[int]$p.Id;ProcessName=$p.ProcessName;Detected=$true} }
+                    continue
+                }
                 if(-not $byFolder -or $null -ne $folderHit){ continue }
                 # cached per process id; the name is stored with it so a reused id is looked up again
                 $seen=$null

@@ -1001,8 +1001,16 @@ function Show-YumSettings {
     & $vtShow $ui.VirusTotalKeyText
     $ui.VirusTotalKey.Tag=@{Text=$ui.VirusTotalKeyText;Show=$vtShow}
     $ui.VirusTotalKey.Add_Click({param($s,$e) try{ [void](Show-YumVirusTotalKeyDialog -FromSettings); & $s.Tag.Show $s.Tag.Text }catch{ Write-YumLogException -Context 'VirusTotal key failed' -Exception $_.Exception } })
-    $ui.CommunityShareNow.Tag=$ui.CommunityShareEnabled
-        $ui.CommunityShareNow.Add_Click({param($s,$e) try{ [void](Show-YumCommunityShareDialog); try{ $s.Tag.IsChecked=[bool](Get-YumCommunityConfig).Share }catch{} }catch{ Write-YumLogException -Context 'Share results failed' -Exception $_.Exception } })
+    $ui.CommunityShareNow.Tag=@{Bench=$ui.CommunityShareEnabled;Games=$ui.CommunityGamesShareEnabled}
+        $ui.CommunityShareNow.Add_Click({param($s,$e) try{ [void](Show-YumCommunityShareDialog); try{ $cc=Get-YumCommunityConfig; $s.Tag.Bench.IsChecked=[bool]$cc.Share; $s.Tag.Games.IsChecked=[bool]$cc.GamesShare }catch{} }catch{ Write-YumLogException -Context 'Share results failed' -Exception $_.Exception } })
+        # 5.28.7 (#53): ticking "Share how my games run" shows the exact text first when there are games to show.
+        $ui.CommunityGamesShareEnabled.Add_Click({param($s,$e) try{
+            if(-not [bool]$s.IsChecked){ return }
+            $pl=$null; try{ $pl=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing) }catch{}
+            if($null -eq $pl){ return }
+            [void](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what would be shared.')
+            $s.IsChecked=[bool](Get-YumCommunityConfig).GamesShare
+        }catch{ Write-YumLogException -Context 'Share how games run failed' -Exception $_.Exception } })
         $ui.CpuBench.Add_Click({param($s,$e) try{ $r=Start-YumCpuBenchmark; if($null -ne $r){ try{Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason)}catch{} } }catch{ Write-YumLogException -Context 'CPU benchmark start failed' -Exception $_.Exception } })
         $ui.Apply.Add_Click({param($sender,$e)
             try{ $u=$sender.Tag.Ui
