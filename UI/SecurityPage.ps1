@@ -665,9 +665,9 @@ function Invoke-YumSecurityAction {
             }
             'wginstall' {
                 # Windows' own package manager installs the official WireGuard app; the user confirms in its window.
-                $wg=Get-Command winget.exe -ErrorAction SilentlyContinue
-                if($null -eq $wg){ Start-Process 'https://www.wireguard.com/install/'; $ui.Details.Text='Opened wireguard.com - install WireGuard, then press Check again.'; return }
-                Start-Process -FilePath $wg.Source -ArgumentList 'install','--id','WireGuard.WireGuard','--exact','--source','winget'
+                $wg=Get-YumWingetPath   # 5.28.7: also found when YUMRAM runs as administrator (PATH cut to Windows' folders)
+                if(-not $wg){ Start-Process 'https://www.wireguard.com/install/'; $ui.Details.Text='Opened wireguard.com - install WireGuard, then press Check again.'; return }
+                Start-Process -FilePath $wg -ArgumentList 'install','--id','WireGuard.WireGuard','--exact','--source','winget'
                 $ui.Details.Text='winget is installing WireGuard in its own window (Windows asks for permission). When it is done, press Check again.'
             }
             'wgadd' { Select-YumVpnConfigFile -State $State }

@@ -491,12 +491,31 @@ function ConvertFrom-YumWingetUpgradeTable {
     return @(ConvertTo-YumWingetPackageRows -Table $t[0] | Where-Object { $_.Available -and $_.Id -notmatch '\s' })
 }
 
+function Get-YumSignedWingetPath {
+    # 5.28.7: winget.exe inside Windows' App Installer package (Program Files\WindowsApps, an admin-only folder) with
+    # Microsoft's valid signature - the same rule as the administrator helper (Get-SysWinget, Core\Admin\SystemAdmin.ps1).
+    $apps=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps'
+    $cand=@()
+    try{ $cand+=@(Get-AppxPackage -Name 'Microsoft.DesktopAppInstaller' -ErrorAction Stop | Where-Object { $_.Publisher -match '(^|, )O=Microsoft Corporation(,|$)' } | Sort-Object Version -Descending | ForEach-Object { [string]$_.InstallLocation }) }catch{}
+    try{ $cand+=@([IO.Directory]::GetDirectories($apps,'Microsoft.DesktopAppInstaller_*_8wekyb3d8bbwe') | Sort-Object -Descending) }catch{}
+    foreach($d in $cand){
+        if(-not $d -or -not $d.StartsWith($apps+'\',[StringComparison]::OrdinalIgnoreCase)){ continue }
+        $w=Join-Path $d 'winget.exe'
+        if(-not [IO.File]::Exists($w)){ continue }
+        try{ $sig=Get-AuthenticodeSignature -LiteralPath $w; if($sig.Status -eq 'Valid' -and $sig.SignerCertificate -and $sig.SignerCertificate.Subject -match '(^|, )O=Microsoft Corporation(,|$)'){ return $w } }catch{}
+    }
+    return ''
+}
 function Get-YumWingetPath {
+    # 5.28.7 (user: "update all - nothing"): YUMRAM started without a prompt as administrator runs with PATH cut to
+    # Windows' own folders, so "winget.exe" from PATH is not there. As administrator winget is taken only from Windows'
+    # signed App Installer package, never from PATH (that would be the per-user alias in your profile, which any program
+    # running as you can replace). As you: PATH first (the normal alias), then the package.
+    $admin=$false; try{ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }catch{}
+    if($admin){ return (Get-YumSignedWingetPath) }
     $w=Get-Command winget.exe -ErrorAction SilentlyContinue
     if($w){ return [string]$w.Source }
-    $w=Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
-    if($w){ return [string]$w.FullName }
-    return ''
+    return (Get-YumSignedWingetPath)
 }
 function Invoke-YumWingetRead {
     # Runs a read-only winget command; returns @{Code;Lines} (progress removed, UTF-8).

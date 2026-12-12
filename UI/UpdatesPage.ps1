@@ -236,7 +236,12 @@ function Start-YumProgramUpdates {
     # before confirming updates completion"). Failures say why, in plain words.
     param([hashtable]$State,[object[]]$Apps)
     $Apps=@($Apps | Where-Object { $null -ne $_ }); if(-not $Apps.Count){ return }
-    $w=(Get-Command winget.exe -ErrorAction Stop).Source
+    # 5.28.7 (user: "update all - nothing, update one - nothing"): YUMRAM started without a Windows prompt (the
+    # administrator copy, GitHub #16) runs with PATH cut to Windows' own folders, so "winget.exe" alone was not found and
+    # the update stopped with only a line of small print. The list was fine - it already used Get-YumWingetPath, which
+    # also finds winget in Windows' signed App Installer folder.
+    $w=Get-YumWingetPath
+    if(-not $w){ throw 'winget (App Installer) was not found. Install "App Installer" from the Microsoft Store, then press Check again.' }
     $State.Busy=$true; $State.BusyStarted=Get-Date
     $prog=[hashtable]::Synchronized(@{Stop=$false;Done=0;Total=$Apps.Count;Current='';Finished=$false;Results=[System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))})
     $State.Progress=$prog
@@ -501,6 +506,17 @@ function Set-YumUpdatesPickAll {
     Update-YumUpdatesList -State $State
 }
 
+# 5.28.7: an update that cannot start says so where you look - the status line, a notice and the log (it was the
+# status line only, easy to miss: "update all - nothing"). Nothing is left marked as busy.
+function Show-YumUpdatesFailure {
+    param([hashtable]$State,[Exception]$Exception)
+    $m=('Update not started: {0}' -f $Exception.Message)
+    try{ if([bool]$State['Busy'] -and $null -eq $State['Progress'] -and $null -eq $State['WuJob']){ $State.Busy=$false } }catch{}
+    try{ $State.Message=$m; $State.Ui.Details.Text=$m }catch{}
+    try{ Show-YumToast -Text $m }catch{}
+    try{ Write-YumLog ('Updates page: {0}' -f $m) }catch{}
+}
+
 function Invoke-YumUpdatesAction {
     param([hashtable]$State)
     $ui=$State.Ui; $r=$ui.Items.SelectedItem; if($null -eq $r){return}
@@ -532,7 +548,7 @@ function Invoke-YumUpdatesAction {
                 if($ans -eq [System.Windows.MessageBoxResult]::OK){ Start-YumWuInstallRun -State $State -Rows @($r) }
             }
         }
-    }catch{ $ui.Details.Text=('Not done: {0}' -f $_.Exception.Message); $State.Busy=$false }
+    }catch{ Show-YumUpdatesFailure -State $State -Exception $_.Exception }
 }
 
 function Show-YumUpdates {
@@ -565,13 +581,13 @@ function Show-YumUpdates {
             $txt=("Install {0} update{1}?`n`n{2}{3}`n`nPrograms update one after another, quietly (winget); drivers and firmware install together afterwards (Windows asks for permission once).{4}" -f $rows.Count,$(if($rows.Count -eq 1){''}else{'s'}),(($rows | Select-Object -First 14 | ForEach-Object { '• '+$_.Name }) -join "`n"),$(if($rows.Count -gt 14){"`n• …and {0} more" -f ($rows.Count-14)}else{''}),$(if($fw){"`n`nFirmware: plug in the charger and do not turn the PC off; it will probably restart."}else{''}))
             $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,$txt,'YUMRAM - Update selected',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
             if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
-            if($apps.Count){ $st.PendingWu=$wu; Start-YumProgramUpdates -State $st -Apps $apps } else { Start-YumWuInstallRun -State $st -Rows $wu } }catch{ $s.Tag.Ui.Details.Text=('Not done: {0}' -f $_.Exception.Message) } })
+            if($apps.Count){ $st.PendingWu=$wu; Start-YumProgramUpdates -State $st -Apps $apps } else { Start-YumWuInstallRun -State $st -Rows $wu } }catch{ Show-YumUpdatesFailure -State $s.Tag -Exception $_.Exception } })
         # 5.28.5: Stop ends the program now updating (winget) and skips the rest.
         if($ui['ActStop']){ $ui.ActStop.Tag=$state; $ui.ActStop.Add_Click({param($s,$e) try{ $p=$s.Tag['Progress']; if($null -ne $p){ $p['Stop']=$true; $s.IsEnabled=$false; $s.Content='Stopping…'; $s.Tag.Ui.Details.Text='Stopping - the program now being updated is ended, the rest are skipped.' } }catch{} }) }
         $ui.UpdateAll.Add_Click({param($s,$e) try{
             $st=$s.Tag; $apps=@($st.Apps | Where-Object { $_.Action -eq 'update' }); if(-not $apps.Count -or $st.Busy){ return }
             $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Update {0} programs now?`n`n{1}`n`nOne after another, quietly, with the official installers (winget). Programs may close while they update." -f $apps.Count,(($apps | Select-Object -First 12 | ForEach-Object { '• '+$_.Name }) -join "`n")),'YUMRAM - Update all programs',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
-            if($ans -eq [System.Windows.MessageBoxResult]::OK){ Start-YumProgramUpdates -State $st -Apps $apps } }catch{ $s.Tag.Ui.Details.Text=('Not done: {0}' -f $_.Exception.Message) } })
+            if($ans -eq [System.Windows.MessageBoxResult]::OK){ Start-YumProgramUpdates -State $st -Apps $apps } }catch{ Show-YumUpdatesFailure -State $s.Tag -Exception $_.Exception } })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         # 5.28.4 (GitHub #19): history, holds, automatic updates (off by default) and program lists.
         foreach($c in 'History','HoldVersion','HoldAlways','AutoUpdate','ExportList','ImportList'){ if($null -ne $ui[$c]){ $ui[$c].Tag=$state } }

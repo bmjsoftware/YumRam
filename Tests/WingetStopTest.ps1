@@ -24,6 +24,14 @@ try{
     $du=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\DeviceUpdates.ps1')); $sa=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\SystemAdmin.ps1'))
     Assert-That (-not ($du -match 'Start-Process -FilePath \$Winget[^\r\n]*-Wait') -and -not ($sa -match 'Start-Process -FilePath \$w [^\r\n]*-Wait') -and $sa -match 'WaitForExit\(30\*60\*1000\)') 'Neither winget run waits for the programs an installer starts.'
     $up=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\UpdatesPage.ps1')); $ux=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Updates.xaml'))
+    # 5.28.7 (user: "update all - nothing"): every page finds winget the same way - also as administrator, where PATH
+    # is cut to Windows' folders - and an update that cannot start says so (notice + log), not only in small print.
+    $ui=(@('UI\UpdatesPage.ps1','UI\HealthPage.ps1','UI\SecurityPage.ps1') | ForEach-Object { [IO.File]::ReadAllText((Join-Path $repoRoot $_)) }) -join "`n"
+    Assert-That ($ui -notmatch 'Get-Command winget') 'No page looks for winget on PATH alone.'
+    Assert-That ($up -match '\$w=Get-YumWingetPath' -and $up -match 'function Show-YumUpdatesFailure' -and $up -match 'Show-YumToast -Text \$m' -and ([regex]::Matches($up,'catch\{ Show-YumUpdatesFailure -State')).Count -ge 3) 'Updates start with Get-YumWingetPath and failures are shown and logged.'
+    $sec=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Security.ps1'))
+    Assert-That ($sec -match 'if\(\$admin\)\{ return \(Get-YumSignedWingetPath\) \}' -and $sec -match "Get-AuthenticodeSignature -LiteralPath \`$w") 'As administrator winget comes only from the signed App Installer package.'
+    $wp=Get-YumWingetPath; if($wp){ Assert-That ([IO.File]::Exists($wp)) 'The winget path found exists.' }
     Assert-That ($ux -match 'x:Name="ActStop"' -and $up -match "-Stop \`$P \}" -and $up -match "\`$p\['Stop'\]=\`$true") 'The Updates page has a Stop button that reaches the running update.'
 }finally{
     Get-CimInstance Win32_Process -Filter "Name='PING.EXE'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match '-n 20 127\.0\.0\.1' } | ForEach-Object { try{ Stop-Process -Id $_.ProcessId -Force }catch{} }

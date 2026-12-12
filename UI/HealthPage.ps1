@@ -204,11 +204,11 @@ function Invoke-YumHealthAction {
     }
     if($pg -like 'winget:*'){
         $id=$pg.Substring(7); if($id -notmatch '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$'){ return }
-        $w=Get-Command winget.exe -ErrorAction SilentlyContinue
+        $w=Get-YumWingetPath   # 5.28.7: also found when YUMRAM runs as administrator (PATH cut to Windows' folders)
         if(-not $w){ Start-Process 'https://www.ocbase.com/download'; return }
         $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Install {0} with winget?`n`nwinget downloads the official installer from the publisher. A window shows the progress; Windows may ask for permission." -f [string]$Item.Name.Replace('Stress test: get ','').Replace(' (free)','')),'YUMRAM - Install',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
         if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
-        Start-Process -FilePath $w.Source -ArgumentList 'install','--id',$id,'--exact','--accept-package-agreements','--accept-source-agreements'
+        Start-Process -FilePath $w -ArgumentList 'install','--id',$id,'--exact','--accept-package-agreements','--accept-source-agreements'
         $State.Ui.Details.Text='Installing with winget - when it finishes, run the speed test again to open it from here.'
         return
     }
