@@ -26,7 +26,7 @@ function Show-YumDiagnostics {
         foreach($n in @('RecPill','Export','TabOverview','TabMonitoring','TabIncidents','TabHardware','TabTests','AskCard','AskLater','AskDetail','AskChoices','ManageRec','RecTitle','RecDetail','ManagePanel','RecOn','RetentionBox','DeleteData',
                         'IncCount','LastInc','LastIncWhen','CoverageCount','AllIncidents','RecentList','RecentEmpty','SnapText','CoverageList','Range15','Range60','Range1440','MonInfo','ChartHost','IncList','IncEmpty',
                         'DetailBack','DetailExport','DConfidence','DTitle','DWhen','DSummary','DSymptom','DAsk','DAskChoices','DFacts','DGaps','DPossible','DSteps','DTimeline','DTech',
-                        'HwReload','OpenUpdates','HwStatus','HwHost','TestSpeed','TestStability','TestMemDiag','TestOcct','ExportText','ExportCancel','ExportSave','Close','Details')+$script:YumDiagPanels){ $ui[$n]=$window.FindName($n) }
+                        'HwReload','OpenUpdates','HwStatus','HwHost','TestSpeed','TestStability','TestMemDiag','ExportText','ExportCancel','ExportSave','Close','Details')+$script:YumDiagPanels){ $ui[$n]=$window.FindName($n) }
         $state=@{Window=$window;Ui=$ui;Tab='Overview';Range=60;Jobs=0;Busy=$false;JobList=(New-Object System.Collections.ArrayList);Incidents=@();Hardware=$null;Current=$null;ExportFrom='PanelOverview';ExportText='';IncVersion=-1;AskHidden=$false
                  LastStatus=[datetime]::MinValue;Samples=$null;SamplesRange=0;SamplesAt=[datetime]::MinValue;SamplesLoading=$false;HwLoading=$false;Loading=$true;CoverageSig='';Timer=$null}
         $window.Tag=$state; $script:Yum['DiagPage']=$state
@@ -53,7 +53,7 @@ function Show-YumDiagnostics {
         $ui.ExportSave.Add_Click({ try{ Save-YumDiagExport }catch{ $script:Yum['DiagPage'].Ui.Details.Text=('The report could not be saved: {0}' -f $_.Exception.Message) } })
         $ui.HwReload.Add_Click({ Start-YumDiagHardwareJob })
         $ui.OpenUpdates.Add_Click({ try{ Open-YumPage -Key 'Updates' }catch{} })
-        $ui.TestSpeed.Add_Click({ Invoke-YumDiagHealthTest -Which 'speed' }); $ui.TestOcct.Add_Click({ Invoke-YumDiagHealthTest -Which 'speed' }); $ui.TestStability.Add_Click({ Invoke-YumDiagHealthTest -Which 'stability' })
+        $ui.TestSpeed.Add_Click({ Invoke-YumDiagHealthTest -Which 'speed' }); $ui.TestStability.Add_Click({ Invoke-YumDiagHealthTest -Which 'stability' })
         $ui.TestMemDiag.Add_Click({ try{
             $ans=[System.Windows.MessageBox]::Show("Open Windows Memory Diagnostic?`n`nWindows asks whether to restart now or at the next start. The test then runs before Windows starts (15-30 minutes or more) and shows its result after you sign in. Save your work first.",'YUMRAM - Diagnostics','OKCancel','Information')
             if($ans -eq 'OK'){ Start-Process -FilePath (Join-Path $env:WINDIR 'System32\mdsched.exe'); $script:Yum['DiagPage'].Ui.Details.Text='Windows Memory Diagnostic was opened.' }
@@ -408,7 +408,7 @@ function Invoke-YumDiagHealthTest {
         # starts by itself when the check (or the test already running) is done (Start-YumHealthPendingTest).
         if([bool]$hs['Busy'] -or [bool]$hs['SpeedBusy']){
             $hs['PendingTest']=$Which
-            $hs.Ui.Details.Text=$(if($Which -eq 'stability'){'The stability test starts as soon as the check running now is done.'}else{'The speed & latency test starts as soon as the check running now is done (its results offer OCCT for a full stress test).'})
+            $hs.Ui.Details.Text=$(if($Which -eq 'stability'){'The stability test starts as soon as the check running now is done.'}else{'The speed & latency test starts as soon as the check running now is done (for a full stress test, use the stability test).'})
             return
         }
         if($Which -eq 'stability'){ Start-YumStabilityRun -State $hs } else { Start-YumSpeedTest -State $hs }

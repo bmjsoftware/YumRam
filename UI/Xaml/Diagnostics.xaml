@@ -328,9 +328,9 @@
               <Button x:Name="TestStability" DockPanel.Dock="Right" Content="Open in Health check ›" Style="{StaticResource GhostButton}" VerticalAlignment="Center" Margin="16,0,0,0"/>
               <Border Style="{StaticResource IconDot}"><TextBlock Text="&#xE945;" Style="{StaticResource Glyph}" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
               <StackPanel>
-                <TextBlock Text="CPU and memory stability test" FontWeight="SemiBold" FontSize="15"/>
-                <WrapPanel Margin="0,6,0,6"><Border Style="{StaticResource Chip}"><TextBlock Text="As long as you choose" Style="{StaticResource ChipText}"/></Border><Border Style="{StaticResource Chip}"><TextBlock Text="Full load, warm and loud" Style="{StaticResource ChipText}"/></Border><Border Style="{StaticResource Chip}"><TextBlock Text="Built into YUMRAM" Style="{StaticResource ChipText}"/></Border></WrapPanel>
-                <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Text="Full load on every core and a large part of the memory. Finds unstable overclocks, undervolts and memory settings - a common cause of freezes, WHEA errors and blue screens. You start and stop it."/>
+                <TextBlock Text="CPU, memory and graphics card stability test" FontWeight="SemiBold" FontSize="15"/>
+                <WrapPanel Margin="0,6,0,6"><Border Style="{StaticResource Chip}"><TextBlock Text="2 minutes, 15 minutes or 1 hour" Style="{StaticResource ChipText}"/></Border><Border Style="{StaticResource Chip}"><TextBlock Text="Full load, warm and loud" Style="{StaticResource ChipText}"/></Border><Border Style="{StaticResource Chip}"><TextBlock Text="Built into YUMRAM" Style="{StaticResource ChipText}"/></Border></WrapPanel>
+                <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Text="Full load on every core, part of the memory and the graphics card with its own memory, every answer checked. Finds overheating and unstable overclocks, undervolts and memory settings - a common cause of freezes, game crashes, WHEA errors and blue screens. The longer tests load the processor and graphics card together, which also checks the power supply. You start and stop it."/>
               </StackPanel>
             </DockPanel>
           </Border>
@@ -342,17 +342,6 @@
                 <TextBlock Text="Windows Memory Diagnostic" FontWeight="SemiBold" FontSize="15"/>
                 <WrapPanel Margin="0,6,0,6"><Border Style="{StaticResource Chip}"><TextBlock Text="15-30 minutes or more" Style="{StaticResource ChipText}"/></Border><Border Style="{StaticResource Chip}"><TextBlock Text="Needs a restart" Style="{StaticResource ChipText}"/></Border><Border Style="{StaticResource Chip}"><TextBlock Text="Part of Windows" Style="{StaticResource ChipText}"/></Border></WrapPanel>
                 <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Text="Tests the RAM itself outside Windows. Windows asks you whether to restart now or at the next start; save your work first."/>
-              </StackPanel>
-            </DockPanel>
-          </Border>
-          <Border Style="{StaticResource Panel}" Margin="0,0,0,12">
-            <DockPanel>
-              <Button x:Name="TestOcct" DockPanel.Dock="Right" Content="Open in Health check ›" Style="{StaticResource GhostButton}" VerticalAlignment="Center" Margin="16,0,0,0"/>
-              <Border Style="{StaticResource IconDot}"><TextBlock Text="&#xE7F4;" Style="{StaticResource Glyph}" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-              <StackPanel>
-                <TextBlock Text="OCCT (graphics, power and more)" FontWeight="SemiBold" FontSize="15"/>
-                <WrapPanel Margin="0,6,0,6"><Border Style="{StaticResource Chip}"><TextBlock Text="Very high load and heat" Style="{StaticResource ChipText}"/></Border><Border Style="{StaticResource Chip}"><TextBlock Text="Separate free program" Style="{StaticResource ChipText}"/></Border></WrapPanel>
-                <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Text="Heavier stress tests, including the graphics card and power supply. Health check's Speed &amp; latency test offers it; it is downloaded from its maker only when you ask."/>
               </StackPanel>
             </DockPanel>
           </Border>

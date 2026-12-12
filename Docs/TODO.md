@@ -42,6 +42,38 @@ Committed locally, waiting for the weekly push:
 
 ## To do
 
+### Do it ourselves (user 2026-12-11: "whole point of the program is to do it itself like OCCT ... not rely on other programs")
+
+Audit of every place YUMRAM hands a job to another program or product (Windows' own parts - winget, Windows Update,
+Memory Diagnostic - are fine). Most visible first.
+
+- [x] **Stress test**: OCCT no longer found, offered or installed. YUMRAM's own test now covers CPU, RAM, the graphics
+      card and its memory (Direct3D 11 compute, every answer checked) and both together (power supply), for 2 minutes,
+      15 minutes or 1 hour, with a Stop button (Core\Benchmark.ps1, UI\HealthPage.ps1, Tests\OwnStressTest.ps1).
+- [ ] **Antivirus row recommends other products** (Bitdefender, Avast, AVG, Kaspersky) with "Choose an antivirus" and
+      "Open X website ›" links (Core\Security.ps1:17-42, 80-87; UI\SecurityPage.ps1:431-455). YUMRAM has its own
+      antivirus: count YUMRAM Guard + scanner as the antivirus and drop the product links.
+- [ ] **"Second-opinion scanners" button** on the threat check (Emsisoft, ESET, AdwCleaner) (UI\SecurityPage.ps1:406, 414).
+- [ ] **VPN row recommends Proton / Mullvad / Windscribe** and launches their apps ("Open Proton VPN", "Connect Mullvad
+      VPN") (Core\Security.ps1:17-33, 189-196; Core\Vpn.ps1:206-214; UI\SecurityPage.ps1:855-860). YUMRAM has its own VPN.
+- [ ] **Old WireGuard-app paths**: `wginstall` (winget install WireGuard / wireguard.com), `wgget` (Proton sign-in),
+      the WireGuard-app engine (Core\WireGuard.ps1, VpnAdmin.ps1:409-431), Proton/Mullvad config advice
+      (WireGuard.ps1:401-424, SecurityPage.ps1:1074).
+- [ ] **VPN page checks use Mullvad's site** ("Check my connection" = am.i.mullvad.net, "Full leak test" opens
+      mullvad.net) (Core\Vpn.ps1:12, 76-84; SecurityPage.ps1:587): do our own IP + DNS leak check.
+- [ ] **VirusTotal** on every scan find ("Check on VirusTotal ›", key dialog, Settings section; its verdict can drop a
+      find) (Core\VirusTotal.ps1, Core\YumScan.ps1:292-299, UI\SecurityPage.ps1:429, 524-578, 587, 843-845).
+- [ ] **Graphics driver "Open driver download page ›"** (NVIDIA / AMD / Intel DSA) (Core\DeviceUpdates.ps1:76-83, 621):
+      find and install the newest driver from the maker ourselves.
+- [ ] **Battery charge limit advice names MyASUS / Lenovo Vantage / Dell Power Manager** (Core\HealthCheck.ps1:154-156):
+      set the limit ourselves where the laptop's firmware allows it.
+- [ ] **Graphics link read with nvidia-smi** (Core\Benchmark.ps1:66-73, NVIDIA only): read the PCIe link speed/width
+      from Windows' device properties for every graphics card.
+- [ ] **"Ask Google AI ›" / "Look it up online"** (Uninstaller, Intelligence) and the Wikipedia / Pollinations lookups.
+- [ ] Startup tooltips "like CCleaner's Context Menu tool", "like Sysinternals Autoruns" (UI\Xaml\Startup.xaml:23-24).
+- Stays (no way around it): BIOS files come from the PC maker; the free VPN's servers (Cloudflare WARP) and the
+  WireGuardNT driver it loads; block lists and DNS services are data, not programs.
+
 ### From the user (2026-12-06)
 
 - [ ] **VPN countries without an account**: Bitmask/Riseup and VPN Gate are free with no account but use OpenVPN, which YUMRAM's engine doesn't run yet - research adding OpenVPN (licence, driver, signed binaries). Free WireGuard configs with no account don't exist (Proton needs an account; Windscribe's no-account API is paid).
@@ -211,7 +243,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [ ] Refresh screenshots for the website and store pages.
 - [ ] Rework how programs are identified on the CPU and RAM pages.
 - [ ] Offline backup of the update-signing key.
-- [ ] 5.27.8 release: sign the manifest, push Signatures\, send hashes to the business side.
+- [x] Every release: sign the manifest, push Signatures\, tell the business side (done each release since 5.27.8).
 
 ## Competitors we compare against
 

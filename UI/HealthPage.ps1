@@ -130,7 +130,7 @@ function Switch-YumHealthKnown {
 }
 
 function Start-YumSpeedTest {
-    # 5.24.0: RAM / CPU cache latency, RAM and graphics-link facts, OCCT - in the background, ~8 s.
+    # 5.24.0: RAM / CPU cache latency, RAM and graphics-link facts - in the background, ~8 s.
     param([hashtable]$State)
     if([bool]$State['SpeedBusy']){ return }
     $ui=$State.Ui; $State.SpeedBusy=$true; $ui.SpeedTest.IsEnabled=$false; $ui.SpeedTest.Content='  Measuring…'
@@ -155,24 +155,71 @@ function Start-YumSpeedTest {
     $t.Start()
 }
 
+function Show-YumStabilityChoice {
+    # 5.28.7 (user: "do it itself like OCCT"): one click picks how long YUMRAM's own test runs - 2 minutes, 15 minutes or
+    # 1 hour (OCCT and Prime95 offer the same short / long split). Returns the minutes, or 0 for Cancel.
+    $xaml=@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="YUMRAM - Stability test" Width="540" SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14">
+  <StackPanel Margin="22,18,22,16">
+    <TextBlock Text="How long should the test run?" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource Text}"/>
+    <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,14" Text="The processor, graphics card and part of the free memory run at full load and every answer is checked. Fans get loud and the PC is slow meanwhile. Save your work first; you can stop the test at any time."/>
+    <Button x:Name="Q2" Style="{StaticResource PrimaryButton}" HorizontalContentAlignment="Left" Padding="16,10" Margin="0,0,0,8">
+      <StackPanel Width="460"><TextBlock Text="2 minutes - quick check" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="Recommended. Finds most overheating and unstable settings." TextWrapping="Wrap" FontWeight="Normal" Opacity="0.92"/></StackPanel>
+    </Button>
+    <Button x:Name="Q15" HorizontalContentAlignment="Left" Padding="16,10" Margin="0,0,0,8">
+      <StackPanel Width="460"><TextBlock Text="15 minutes - thorough" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="After a RAM upgrade, a BIOS change or new parts." TextWrapping="Wrap" Style="{StaticResource Caption}"/></StackPanel>
+    </Button>
+    <Button x:Name="Q60" HorizontalContentAlignment="Left" Padding="16,10" Margin="0,0,0,8">
+      <StackPanel Width="460"><TextBlock Text="1 hour - crash hunting" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="For an overclock or undervolt, or crashes that only come after a while. Also checks the power supply." TextWrapping="Wrap" Style="{StaticResource Caption}"/></StackPanel>
+    </Button>
+    <Button x:Name="Cancel" Content="Cancel" HorizontalAlignment="Right" MinWidth="100" Margin="0,6,0,0" IsCancel="True"/>
+  </StackPanel>
+</Window>
+'@
+    try{
+        $w=[Windows.Markup.XamlReader]::Parse($xaml)
+        $pick=@{Minutes=0;Window=$w}
+        foreach($n in 'Q2','Q15','Q60'){ $b=$w.FindName($n); $b.Tag=@{Pick=$pick;Minutes=[int]$n.Substring(1)}; $b.Add_Click({param($s,$e) $s.Tag.Pick.Minutes=$s.Tag.Minutes; $s.Tag.Pick.Window.Close() }) }
+        $w.FindName('Cancel').Tag=$w; $w.FindName('Cancel').Add_Click({param($s,$e) $s.Tag.Close() })
+        try{ $w.Owner=$script:Yum.Window }catch{}
+        [void]$w.ShowDialog()
+        return [int]$pick.Minutes
+    }catch{
+        try{ Write-YumLogException -Context 'Stability test length choice' -Exception $_.Exception }catch{}
+        $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Run the 2-minute stability test now?`n`nThe processor, graphics card and part of the free RAM run at full load (fans get loud). Save your work first.",'YUMRAM - Stability test',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+        return $(if($ans -eq [System.Windows.MessageBoxResult]::OK){2}else{0})
+    }
+}
+
 function Start-YumStabilityRun {
     # 5.27.0: YUMRAM's own CPU / RAM stability test in the background; the score card's bar shows its progress.
-    param([hashtable]$State)
+    # 5.28.7: also the graphics card, and 2 minutes / 15 minutes / 1 hour (Show-YumStabilityChoice).
+    param([hashtable]$State,[int]$Minutes=0)
     if([bool]$State['SpeedBusy'] -or [bool]$State['Busy']){ return }
-    $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Run the stability test now?`n`nFor about 2 minutes the processor runs at full load (fans get loud) and part of the free RAM is tested. Save your work first; you can keep using the PC, it will just be slow.",'YUMRAM - Stability test',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
-    if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
-    $ui=$State.Ui; $State.SpeedBusy=$true; $ui.SpeedTest.IsEnabled=$false; $ui.Reload.IsEnabled=$false
+    if($Minutes -le 0){ $Minutes=Show-YumStabilityChoice }
+    if($Minutes -le 0){ return }
+    $ui=$State.Ui; $State.SpeedBusy=$true; $ui.Reload.IsEnabled=$false
     $pr=[hashtable]::Synchronized(@{Done=0;Total=100;Step='Starting…';Cancel=$false})
+    # 5.28.7: while it runs, the Speed & latency button is the Stop button (a 1-hour test must be stoppable).
+    $State.StabilityP=$pr; $ui.SpeedTest.Content='  Stop stability test'; $ui.SpeedTest.IsEnabled=$true
     $ui.Status.Text='Stability test running'; try{ $ui.Status.Foreground=$ui.Status.TryFindResource('Brand') }catch{}; $ui.Bar.IsIndeterminate=$false; $ui.Bar.Value=2
+    try{ Write-YumLog ('Stability test started: {0} min' -f $Minutes) }catch{}
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,$P) foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\LiveReadings.ps1','Core\Benchmark.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Invoke-YumStabilityTest -Progress $P }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($pr)
+    [void]$ps.AddScript({ param([string]$Root,$Y,$P,[int]$M) foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\LiveReadings.ps1','Core\Benchmark.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Invoke-YumStabilityTest -Progress $P -Minutes $M }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($pr).AddArgument($Minutes)
     $h=$ps.BeginInvoke()
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(500); $t.Tag=@{State=$State;Ps=$ps;Handle=$h;P=$pr}
     $t.Add_Tick({param($s,$e)
         $c=$s.Tag; $st=$c.State; $ui=$st.Ui
-        if(-not $c.Handle.IsCompleted){ $ui.Bar.Value=[math]::Min(98,100.0*[int]$c.P.Done/[math]::Max(1,[int]$c.P.Total)); $ui.Detail.Text=('Stability test: {0}  ({1} s)' -f $c.P.Step,[int]$c.P.Done); return }
+        if(-not $c.Handle.IsCompleted){
+            $ui.Bar.Value=[math]::Min(98,100.0*[int]$c.P.Done/[math]::Max(1,[int]$c.P.Total))
+            $left=[math]::Max(0,[int]$c.P.Total-[int]$c.P.Done)
+            $ui.Detail.Text=('Stability test: {0}  •  about {1} left' -f $c.P.Step,$(if($left -ge 120){'{0} min' -f [math]::Ceiling($left/60)}else{'{0} s' -f $left}))
+            return
+        }
         $s.Stop(); $res=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ try{ Write-YumLogException -Context 'Stability test failed' -Exception $_.Exception }catch{} }; try{ $c.Ps.Dispose() }catch{}
-        $st.SpeedBusy=$false; $ui.SpeedTest.IsEnabled=$true; $ui.Reload.IsEnabled=$true
+        $st.SpeedBusy=$false; $st.StabilityP=$null; $ui.SpeedTest.IsEnabled=$true; $ui.SpeedTest.Content='  Speed & latency test'; $ui.Reload.IsEnabled=$true
         if($null -ne $res){
             $keep=@($st['SpeedRows'] | Where-Object { $null -ne $_ -and [string]$_.Page -ne 'stability' -and [string]$_.Name -notmatch '^(Stability test|Under full load)' })
             $st.SpeedRows=@(@($res.Items)+$keep)
@@ -202,16 +249,7 @@ function Invoke-YumHealthAction {
         if($null -ne $st -and $null -ne $st['Ui']){ Start-YumClamDbUpdate -State $st }
         return
     }
-    if($pg -like 'winget:*'){
-        $id=$pg.Substring(7); if($id -notmatch '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$'){ return }
-        $w=Get-YumWingetPath   # 5.28.7: also found when YUMRAM runs as administrator (PATH cut to Windows' folders)
-        if(-not $w){ Start-Process 'https://www.ocbase.com/download'; return }
-        $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Install {0} with winget?`n`nwinget downloads the official installer from the publisher. A window shows the progress; Windows may ask for permission." -f [string]$Item.Name.Replace('Stress test: get ','').Replace(' (free)','')),'YUMRAM - Install',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
-        if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
-        Start-Process -FilePath $w -ArgumentList 'install','--id',$id,'--exact','--accept-package-agreements','--accept-source-agreements'
-        $State.Ui.Details.Text='Installing with winget - when it finishes, run the speed test again to open it from here.'
-        return
-    }
+    # 5.28.7: the 'winget:' button (it installed OCCT) is gone - YUMRAM's own stability test covers the graphics card too.
     Open-YumPage -Key $pg
 }
 
@@ -246,7 +284,10 @@ function Show-YumHealth {
                  if([string]$row.Page){ Invoke-YumHealthAction -State $s.Tag -Item $row } }catch{ try{ Write-YumLogException -Context 'Health card button' -Exception $_.Exception }catch{} } })
         $ui.Act.Add_Click({param($s,$e) try{ $i=$s.Tag.Ui.Items.SelectedItem; if($i -and [string]$i.Page){ Invoke-YumHealthAction -State $s.Tag -Item $i } }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
         $ui.Known.Add_Click({param($s,$e) try{ Switch-YumHealthKnown -State $s.Tag -Item $s.Tag.Ui.Items.SelectedItem }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
-        $ui.SpeedTest.Add_Click({param($s,$e) try{ Start-YumSpeedTest -State $s.Tag }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
+        $ui.SpeedTest.Add_Click({param($s,$e) try{
+            $p=$s.Tag['StabilityP']; if($null -ne $p){ $p.Cancel=$true; $s.Content='  Stopping…'; $s.IsEnabled=$false; $s.Tag.Ui.Details.Text='Stopping the stability test - the results so far are shown in a moment.'; return }
+            Start-YumSpeedTest -State $s.Tag
+        }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
         $ui.Reload.Add_Click({param($s,$e) try{ Start-YumHealthCheck -State $s.Tag }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Update-YumHealthView -State $state
