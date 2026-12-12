@@ -112,7 +112,7 @@ function Get-YumScanFindFileKind {
     $leaf=($parts[-1] -replace '^.*[\\/]','') -replace ':.*$',''
     $ext=[IO.Path]::GetExtension($leaf).TrimStart('.').ToLowerInvariant()
     if($ext -match '^(php\d?|phtml|phar|inc|aspx?|ashx|asmx|jspx?|cfm|cgi|pl|pm|m?js|cjs|s?html?|xhtml|hta|svg|eml|msg|mbox)$'){ return 'Web' }
-    if($ext -match '^(exe|dll|sys|scr|cpl|ocx|com|pif|msi|msp|mst|msix|appx|appxbundle|efi|drv|mui|bat|cmd|ps1|psm1|psd1|ps1xml|vbs|vbe|jse|wsf|wsh|wsc|sct|lnk|url|scf|reg|inf|jar|class|pyw?|py[cdoz]|rb|lua|sh|bash|so|ko|dylib|elf|apk|dex|mht|mhtml|xml|xslt?|do[ct][mx]?|xl[stam]|xls[bmx]|xlt[mx]|xlam|pp[ast][mx]?|pptx|potm|ppsx|ppam|rtf|pdf|one|onepkg|chm|hlp|iso|img|vhdx?|zip|rar|7z|cab|gz|tgz|tar|bz2|xz|lzh|arj|ace|swf|xll|wll|iqy|slk|application|appref-ms|settingcontent-ms|library-ms|search-ms|gadget|xbap|msc|diagcab|website|job)$'){ return 'Run' }
+    if($ext -match '^(exe|dll|sys|scr|cpl|ocx|com|pif|msi|msp|mst|msix|appx|appxbundle|efi|drv|mui|bat|cmd|ps1|psm1|psd1|ps1xml|vbs|vbe|jse|wsf|wsh|wsc|sct|lnk|url|scf|reg|inf|jar|class|pyw?|py[cdoz]|rb|lua|sh|bash|so|ko|dylib|elf|apk|dex|mht|mhtml|xml|xslt?|do[ct][mx]?|xl[stam]|xls[bmx]|xlt[mx]|xlam|pp[ast][mx]?|pptx|potm|ppsx|ppam|rtf|pdf|one|onepkg|chm|hlp|iso|img|vhdx?|zip|rar|7z|asar|crx|xpi|vsix|nupkg|whl|egg|cab|gz|tgz|tar|bz2|xz|lzh|arj|ace|swf|xll|wll|iqy|slk|application|appref-ms|settingcontent-ms|library-ms|search-ms|gadget|xbap|msc|diagcab|website|job)$'){ return 'Run' }
     # A name with no known kind: the file itself is checked by its first bytes. Inside a container, only when the
     # container is itself a data file (a browser cache entry that holds compressed text); a file in a real archive
     # (.zip, .jar...) or a hidden stream is counted as before.
@@ -159,16 +159,23 @@ function Select-YumCountedScanFinds {
             }
             # 5.28.8 (GitHub #35, whole-PC scan): rules written for searching a running program's memory (JPCERT's
             # MalConfScan, "memory" rules) match ordinary code and data in files.
-            if(-not $why -and $h.PSObject.Properties['MemoryRule'] -and [bool]$h.MemoryRule){ $why='a rule written for searching a program''s memory while it runs - on a file it matches ordinary code' }
-            if(-not $why -and [string]$h.Threat -notmatch '(?i)eicar' -and -not $minerConf){
+            # QA (5.28.8): code with no file header (shellcode, a beacon) is kept in a .bin or .dat and read by a side-loaded
+            # DLL - a rule that names such a payload still counts on a data file, and a memory rule (a raw payload looks
+            # like memory) does too. On run2's 872,235 files no such rule hit a data file.
+            $kind=''; $payload=(('{0} {1}' -f $h.Threat,$h.Detail) -match '(?i)shellcode|beacon|stager|payload|meterpreter|loader')
+            if(-not $why -and $h.PSObject.Properties['MemoryRule'] -and [bool]$h.MemoryRule){
                 $kind=Get-YumScanFindFileKind -Path $path
+                if(-not ($payload -and $kind -eq 'Data')){ $why='a rule written for searching a program''s memory while it runs - on a file it matches ordinary code' }
+            }
+            if(-not $why -and [string]$h.Threat -notmatch '(?i)eicar' -and -not $minerConf){
+                if(-not $kind){ $kind=Get-YumScanFindFileKind -Path $path }
                 $rf=$(if($h.PSObject.Properties['RuleFile']){ [string]$h.RuleFile }else{ '' })
                 # Website and e-mail rules (Magento shop skimmers, PHP mailers): "eval(", "base64_decode(", "X-PHP-Script"
                 # are everyday words in Python, Vim and Perl files - they count only on website code and e-mails.
                 if($rf -match '(?i)_(Magento_[a-z]+|Mailers)\.yara?$' -and $kind -ne 'Web'){ $why='a rule for website code or e-mails - this file is neither' }
                 # A file that is not a program by its name or its first bytes cannot run: a picture, a database, a browser
                 # cache, game data or a dictionary holding words a rule looks for is not a threat.
-                elseif($kind -eq 'Data'){ $why='a data file (not a program or script) - it cannot run, so words in it that a rule looks for are not a threat' }
+                elseif($kind -eq 'Data' -and -not $payload){ $why='a data file (not a program or script) - it cannot run, so words in it that a rule looks for are not a threat' }
             }
             # The file itself (not a file inside an archive, not a hidden stream) - its signature.
             if(-not $why -and $path -notmatch '>' -and $path -notmatch '^[A-Za-z]:\\.*:' -and $path -match '(?i)\.(exe|dll|sys|msi|ocx|scr|cpl)$'){

@@ -84,6 +84,17 @@ try{
     Assert-That ($k2 -notcontains "$pe|Datper|rule" -and $k2 -contains "$pe|Datper|memory") 'A memory rule does not count on a file; in a running program''s memory it does.'
     Assert-That ($k2 -notcontains "$tmp\lib\utils.py|php_obf_malfunctions|rule" -and $k2 -contains "$tmp\shop\index.php|php_malfunctions|rule") 'Website rules count on website code only.'
     Assert-That ($k2 -contains "$tmp\x.zip>a.ps1|GEN_PowerShell|rule") 'A real script still counts.'
+    # QA: Electron's packed code and browser/editor add-ons can run; a headerless payload is named by its rule.
+    $sc="$tmp\update.dat"; [IO.File]::WriteAllBytes($sc,[byte[]](0xFC,0x48,0x83,0xE4,0xF0,0xE8,0xC0,0,0,0))
+    Assert-That (@('app.asar','ext.crx','addon.xpi','tool.vsix' | Where-Object { (Get-YumScanFindFileKind -Path "$tmp\$_") -ne 'Run' }).Count -eq 0) 'app.asar, .crx, .xpi and .vsix can run.'
+    $f3=@(
+        [pscustomobject]@{Path=$sc;Threat='Some_Shellcode_Rule';Layer='rule';Detail='';RuleFile='x.yar';MemoryRule=$false},
+        [pscustomobject]@{Path=$sc;Threat='CobaltStrike';Layer='rule';Detail='detect CobaltStrike Beacon in memory';RuleFile='x.yar';MemoryRule=$true},
+        [pscustomobject]@{Path=$sc;Threat='Surtr_Like';Layer='rule';Detail='Strings for a family';RuleFile='x.yar';MemoryRule=$false},
+        [pscustomobject]@{Path=$pe;Threat='CobaltStrike';Layer='rule';Detail='detect CobaltStrike Beacon in memory';RuleFile='x.yar';MemoryRule=$true}
+    )
+    $k3=@((Select-YumCountedScanFinds -Found $f3).Kept | ForEach-Object { '{0}|{1}' -f $_.Path,$_.Threat })
+    Assert-That ($k3 -contains "$sc|Some_Shellcode_Rule" -and $k3 -contains "$sc|CobaltStrike" -and $k3 -notcontains "$sc|Surtr_Like" -and $k3 -notcontains "$pe|CobaltStrike") ('A payload rule counts on a headerless file; other rules there do not; a memory rule on a program does not: {0}' -f ($k3 -join ', '))
     # The engine: rule file and memory flag on each find; Windows' recent-items shortcuts are not a name trick.
     if(-not ('YumScan.Engine' -as [type])){ Add-YumCompiledType -TypeName 'YumScan.Engine' -Source ([IO.File]::ReadAllText((Get-YumScanEngineSource))) -ReferencedAssemblies @('System.IO.Compression') }
     $eng=New-Object YumScan.Engine
