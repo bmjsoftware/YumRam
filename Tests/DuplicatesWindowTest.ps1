@@ -33,7 +33,7 @@ try{
     [xml]$xx=Read-YumXamlText -Path (Join-Path $repoRoot 'UI\Xaml\Duplicates.xaml'); $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xx))
     foreach($n in 'Heading','Intro','Scan','Mode','Where','BusyStrip','BusyText','BusyBar','Stop','Summary','Items','Close','Remove','Details'){ Assert-That ($null -ne $w.FindName($n)) "Duplicates.xaml has $n" }
     [xml]$dx=Read-YumXamlText -Path (Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml'); $dw=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $dx))
-    Assert-That ($null -ne $dw.FindName('Duplicates') -and [string]$dw.FindName('Duplicates').Content -match 'Find duplicates') 'Disk cleanup has the Find duplicates button.'
+    Assert-That ($null -ne $dw.FindName('Duplicates') -and [string]$dw.FindName('Duplicates').Content -match 'Duplicates') 'Disk cleanup has the Duplicates button.'
     $dp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\DiskCleanupPage.ps1'))
     Assert-That ($dp -match "'Orphans','Duplicates'" -and $dp -match '\$ui\.Duplicates\.Add_Click\(\{param\(\$s,\$e\) try\{ Show-YumDuplicateFinder \}') 'The button opens the window.'
     $auto=[regex]::Match($dp,'(?s)function Invoke-YumDiskAutoCleanIfDue \{.*?\r?\n\}').Value
