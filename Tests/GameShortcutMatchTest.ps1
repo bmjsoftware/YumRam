@@ -67,9 +67,57 @@ try{
     Assert-That ($r.Replaced) 'K swapped.'
     [IO.File]::Delete($r.Path)
     Assert-That ((Restore-YumGameDesktopShortcut -Name 'K' -Game $k) -eq 1 -and (Get-YumShortcutInfo -Path (Join-Path $d1 'Kgame.lnk') -Shell $sh).Arguments -eq '-k' -and @(Get-ChildItem -LiteralPath (Join-Path $kept 'Desktop')).Count -eq 0) 'The kept original comes back and nothing is left in the backup folder.'
+
+    # 5. Steam (5.28.8): a game added by its program in steamapps\common is the same game as its Steam desktop
+    # shortcut (steam://rungameid/<id>), and the other way round. The real program is found; another game's link is not
+    # taken; a library on a drive that is not there is no error.
+    $lib=Join-Path $tmp 'SteamLib'; $apps=Join-Path $lib 'steamapps'; $gf=Join-Path $apps 'common\Far Game'
+    foreach($d in (Join-Path $gf 'Engine\Binaries\Win64'),(Join-Path $gf 'Far\Binaries\Win64')){ [void][IO.Directory]::CreateDirectory($d) }
+    [IO.File]::WriteAllText((Join-Path $gf 'FarGame.exe'),'stand-in')
+    [IO.File]::WriteAllText((Join-Path $gf 'Engine\Binaries\Win64\CrashReportClient.exe'),('x'*5000))
+    [IO.File]::WriteAllText((Join-Path $gf 'Far\Binaries\Win64\Far-Win64-Shipping.exe'),('x'*3000))
+    [IO.File]::WriteAllText((Join-Path $apps 'appmanifest_4242.acf'),"`"AppState`"`n{`n`t`"appid`"`t`t`"4242`"`n`t`"name`"`t`t`"Far Game`"`n`t`"installdir`"`t`t`"Far Game`"`n}")
+    $script:Yum['TestSteamLibraries']=@($lib)
+    Assert-That ((Find-YumGameMainExe -Folder $gf) -eq 'Far-Win64-Shipping.exe') 'The program that really runs is found (not the crash reporter or the small starter).'
+    $sg=Get-YumSteamGameForTarget -Target (Join-Path $gf 'FarGame.exe') -Shell $sh
+    Assert-That ($null -ne $sg -and $sg.AppId -eq '4242' -and $sg.Name -eq 'Far Game') 'A program in steamapps\common is known as its Steam game.'
+    [IO.File]::WriteAllText((Join-Path $d1 'Far Game.url'),"[InternetShortcut]`r`nURL=steam://rungameid/4242`r`n")
+    [IO.File]::WriteAllText((Join-Path $d1 'Other Game.url'),"[InternetShortcut]`r`nURL=steam://rungameid/42420`r`n")
+    $sg2=Get-YumSteamGameForTarget -Target (Join-Path $d1 'Far Game.url') -Shell $sh
+    Assert-That ($sg2.AppId -eq '4242' -and $sg2.Folder -eq $gf) 'A Steam desktop shortcut leads to the game''s folder.'
+    $fg=ConvertTo-YumGameLaunch ([pscustomobject]@{Name='Far Game';Target=(Join-Path $gf 'FarGame.exe');GameExe='Far-Win64-Shipping.exe'})
+    $r=New-YumGameShortcut -Game $fg
+    Assert-That ($r.Replaced -and $r.Path -eq (Join-Path $d1 'Far Game.lnk') -and -not [IO.File]::Exists((Join-Path $d1 'Far Game.url'))) 'Added by its program: the Steam desktop shortcut is the one swapped (no second icon).'
+    Assert-That ([IO.File]::Exists((Join-Path $d1 'Other Game.url'))) 'Another Steam game''s shortcut (4242 vs 42420) is left alone.'
+    Assert-That ((Restore-YumGameDesktopShortcut -Name 'Far Game' -Game $fg) -eq 1 -and [IO.File]::Exists((Join-Path $d1 'Far Game.url'))) 'Removing it puts the Steam shortcut back.'
+    $script:Yum['TestSteamLibraries']=@($lib,'Q:\NotPluggedIn\SteamLibrary')
+    Assert-That ($null -eq (Get-YumSteamGameForTarget -Target 'Q:\NotPluggedIn\SteamLibrary\steamapps\common\X\x.exe' -Shell $sh)) 'A library on a missing drive is no error.'
+    $nl=Get-YumSteamGameForTarget -Target 'steam://rungameid/999' -Shell $sh
+    Assert-That ($nl.AppId -eq '999' -and -not $nl.Folder) 'A Steam game that is not installed here is still known by its number.'
+    # What the window shows when a Steam game is added: the game's own name, its real program, and a plain sentence
+    # (no Steam file names or numbers). Not installed: says so plainly instead of guessing.
+    $det=Get-YumGameLaunchSteamDetails -Target (Join-Path $d1 'Far Game.url')
+    Assert-That ($det.Name -eq 'Far Game' -and $det.Exe -eq 'Far-Win64-Shipping.exe') ('Adding the Steam shortcut fills in the name and the program: {0} / {1}' -f $det.Name,$det.Exe)
+    Assert-That ($det.Note -eq 'Found Far Game in your Steam library - it runs as Far-Win64-Shipping.exe.' -and $det.Note -notmatch '(?i)appid|acf|steamapps|rungameid|manifest|null') ('The note is plain words: {0}' -f $det.Note)
+    $miss=Get-YumGameLaunchSteamDetails -Target 'steam://rungameid/999'
+    Assert-That (-not $miss.Exe -and $miss.Note -match 'not installed here' -and $miss.Note -match 'plugged in') ('Not installed: said plainly: {0}' -f $miss.Note)
+    $none=Get-YumGameLaunchSteamDetails -Target (Join-Path $gf 'nothing.txt')
+    Assert-That (-not $none.Name -and -not $none.Exe -and -not $none.Note) 'Not a Steam game: nothing is added to the window.'
+    $plain=ConvertTo-YumGameLaunch ([pscustomobject]@{Name=$det.Name;Target=(Join-Path $d1 'Far Game.url');GameExe=$det.Exe})
+    Assert-That ($plain.GameExe -eq 'Far-Win64-Shipping.exe') 'The program found is accepted as the game program.'
+    # A Unity game: the one program next to UnityCrashHandler64.exe (which is bigger but never the game).
+    $uf=Join-Path $apps 'common\Unity Game'; [void][IO.Directory]::CreateDirectory($uf)
+    [IO.File]::WriteAllText((Join-Path $uf 'Unity Game.exe'),'x'); [IO.File]::WriteAllText((Join-Path $uf 'UnityCrashHandler64.exe'),('x'*4000))
+    Assert-That ((Find-YumGameMainExe -Folder $uf) -eq 'Unity Game.exe') 'A Unity game''s program is found, not its crash handler.'
+    Assert-That ((Find-YumGameMainExe -Folder (Join-Path $apps 'common\Not There')) -eq '') 'No folder: no program, no error.'
+    # Quick enough to do while the window is open: 300 games in the library, looked up by program and by link.
+    for($i=1;$i -le 300;$i++){ [IO.File]::WriteAllText((Join-Path $apps ('appmanifest_{0}.acf' -f (90000+$i))),("`"AppState`"`n{{`n`t`"name`"`t`t`"G{0}`"`n`t`"installdir`"`t`t`"G{0}`"`n}}" -f $i)) }
+    $sw=[Diagnostics.Stopwatch]::StartNew()
+    $q1=Get-YumSteamGameForTarget -Target (Join-Path $gf 'FarGame.exe') -Shell $sh; $q2=Get-YumGameLaunchSteamDetails -Target (Join-Path $d1 'Far Game.url'); $sw.Stop()
+    Assert-That ($q1.AppId -eq '4242' -and $q2.Exe -eq 'Far-Win64-Shipping.exe' -and $sw.ElapsedMilliseconds -lt 3000) ('Lookup with 300 games in the library takes {0} ms (must be under 3 s).' -f $sw.ElapsedMilliseconds)
 } finally {
     try{ [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sh) }catch{}
-    $script:Yum.Remove('TestGameDesktops')
+    $script:Yum.Remove('TestGameDesktops'); $script:Yum.Remove('TestSteamLibraries')
     try{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }catch{}
 }
 # 5. The window: a rename is remembered and applied on save; Remove uses the saved name and the game.

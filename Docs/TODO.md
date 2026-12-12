@@ -225,6 +225,13 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   (1,360 MB -> 610 MB on the 30 biggest program files) by handing freed memory back during the scan. Reading big files in
   pieces was tried and dropped: no lower peak, 46% slower, and patterns with an open length could match differently
   (Docs\SCAN-BENCHMARK.md).
+- [ ] **A test for everything (user 2026-12-12: "there should be a test for everything ... runs efficiently, looks as
+  expected, user friendly") - 5.28.8**: measured 2026-12-12: 563 of 1,392 functions (40%) are never named by any test,
+  most in the windows (Dialogs 33, MainWindow 24, DiagnosticsPage 22, DiskCleanupPage 22, SecurityPage 18, Shell 16,
+  UninstallerPage 15) and Diagnostics 18, Uninstaller 18, Updates 14, Research 14. Plan: (1) a CoverageTest that fails
+  when a new function has no test (with a short allow-list for thin wrappers), (2) per page: every button does what it
+  says, every message is plain words (no codes, no file names unless asked), every list has its empty text, (3) a time
+  limit on every user-facing action, (4) real-data checks like the Steam library one (D:/E: libraries not plugged in).
 - [ ] **Update all: what the real run on 5.28.7 showed (QA 2026-12-12, #43 passed: 3 of 7 updated) - 5.28.8**:
   (1) Deno and FFmpeg-for-yt-dlp fail every time with 0x8A15007D (winget: not allowed from an administrator context for
   packages installed for one user). The no-prompt copy always runs as administrator, so run winget for user-scope packages

@@ -334,6 +334,8 @@ function Get-YumFixedDriveRoots {
 
 function Get-YumSteamLibraries {
     # 5.27.3: every Steam library folder, from Steam's own steamapps\libraryfolders.vdf ("path" lines), on any drive.
+    # Also used by Play with YUMRAM (Core\GameLaunch.ps1). A library on a drive that is not plugged in is skipped.
+    if($script:Yum -and $script:Yum['TestSteamLibraries']){ return @($script:Yum['TestSteamLibraries']) }   # tests: temporary folders
     $steam=''
     try{ $steam=[string](Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -Name SteamPath -ErrorAction Stop).SteamPath }catch{}
     if(-not $steam){ $pf86=${env:ProgramFiles(x86)}; if($pf86){ $steam=Join-Path $pf86 'Steam' } }

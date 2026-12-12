@@ -201,6 +201,61 @@ function Get-YumShortcutInfo {
     }catch{ return $null }
 }
 
+function Get-YumSteamGameForTarget {
+    # 5.28.8: which Steam game a game entry is - from a steam://rungameid/<id> link, a Steam desktop shortcut (.url),
+    # or a program inside a Steam library's steamapps\common\<game folder>. Returns @{AppId;Name;Folder} or $null.
+    param([string]$Target,$Shell)
+    $t=([string]$Target).Trim().Trim('"'); if(-not $t){ return $null }
+    $id=''; $exeTarget=''
+    try{
+        if($t -match '(?i)\.url$' -and [IO.File]::Exists($t)){ foreach($l in [IO.File]::ReadAllLines($t)){ if($l -match '^\s*URL\s*=\s*(.+)$'){ $t=$Matches[1].Trim(); break } } }
+        elseif($t -match '(?i)\.lnk$' -and [IO.File]::Exists($t) -and $null -ne $Shell){ $s=$Shell.CreateShortcut($t); $t=[string]$s.TargetPath; if(-not $t){ return $null } }
+    }catch{ return $null }
+    if($t -match '(?i)^steam://(?:rungameid|run|launch)/(\d+)'){ $id=$Matches[1] }
+    elseif($t -match '(?i)\.exe$'){ $exeTarget=$t }
+    else{ return $null }
+    foreach($lib in @(Get-YumSteamLibraries)){
+        $apps=[IO.Path]::Combine($lib,'steamapps'); $common=[IO.Path]::Combine($apps,'common')
+        $inDir=''
+        if($exeTarget){
+            if(-not $exeTarget.StartsWith($common+'\',[StringComparison]::OrdinalIgnoreCase)){ continue }
+            $inDir=($exeTarget.Substring($common.Length+1) -split '\\')[0]
+        }
+        $acfs=@(); try{ $acfs=@([IO.Directory]::GetFiles($apps,$(if($id){'appmanifest_{0}.acf' -f $id}else{'appmanifest_*.acf'}))) }catch{}
+        foreach($acf in $acfs){
+            $txt=''; try{ $txt=[IO.File]::ReadAllText($acf) }catch{ continue }
+            $dir=[regex]::Match($txt,'"installdir"\s+"([^"]+)"').Groups[1].Value; if(-not $dir){ continue }
+            if($inDir -and $dir -ine $inDir){ continue }
+            $folder=[IO.Path]::Combine($common,$dir)
+            return @{AppId=[regex]::Match([IO.Path]::GetFileName($acf),'\d+').Value;Name=[regex]::Match($txt,'"name"\s+"([^"]+)"').Groups[1].Value;Folder=$(if([IO.Directory]::Exists($folder)){$folder}else{''})}
+        }
+    }
+    if($id){ return @{AppId=$id;Name='';Folder=''} }   # a Steam link whose game is not installed (or on a drive that is not there)
+    return $null
+}
+
+function Find-YumGameMainExe {
+    # 5.28.8: the program that really runs in a game folder: an Unreal game's "<name>-Win64-Shipping.exe", else the
+    # biggest program in the folder itself, else the biggest one below it. Crash reporters, installers, anti-cheat,
+    # editors and servers are never it. '' when there is none.
+    param([string]$Folder)
+    if(-not $Folder -or -not [IO.Directory]::Exists($Folder)){ return '' }
+    $skip='(?i)crash|unins|setup|install|redist|dxsetup|directx|dotnet|prereq|helper|report|easyanticheat|eac_|battleye|beservice|be_service|cefprocess|webhelper|updater|patcher|uploader|benchmark|server|editor|python|java'
+    $all=New-Object System.Collections.Generic.List[IO.FileInfo]
+    $todo=New-Object System.Collections.Generic.Queue[object]; $todo.Enqueue(@($Folder,0))
+    while($todo.Count -and $all.Count -lt 400){
+        $cur=$todo.Dequeue()
+        try{ foreach($f in [IO.Directory]::GetFiles([string]$cur[0],'*.exe')){ $fi=New-Object IO.FileInfo $f; if($fi.Name -notmatch $skip -and $fi.Name -match '^[\w .\-()]+\.exe$'){ $all.Add($fi) } } }catch{}
+        if([int]$cur[1] -lt 4){ try{ foreach($d in [IO.Directory]::GetDirectories([string]$cur[0])){ $todo.Enqueue(@($d,([int]$cur[1]+1))) } }catch{} }
+    }
+    if(-not $all.Count){ return '' }
+    $ship=@($all | Where-Object { $_.Name -match '(?i)-Win64-Shipping\.exe$' } | Sort-Object Length -Descending)
+    if($ship.Count){ return $ship[0].Name }
+    $top=@($all | Where-Object { [string]::Equals($_.DirectoryName.TrimEnd('\'),$Folder.TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase) } | Sort-Object Length -Descending)
+    if($top.Count){ return $top[0].Name }
+    return @($all | Sort-Object Length -Descending)[0].Name
+}
+
 function Test-YumPlayShortcut {
     # Is this one of YUMRAM's own "--play" shortcuts (for this game, when -Name is given)?
     param($Info,[string]$Name='')
@@ -213,12 +268,18 @@ function Test-YumGameShortcutMatch {
     # 5.28.7 (GitHub #50): does this desktop shortcut start exactly this game? Same program AND same arguments (a
     # launcher shared by several games is told apart by its arguments), the same .lnk/.url the game was added with,
     # or the game's own program inside the game's own folder. A shortcut to another folder's "Launcher.exe" never counts.
-    param($Info,$Game,$Want)
+    # 5.28.8: a Steam game is also found when it was added one way (its program in steamapps\common) and its desktop
+    # shortcut is the other (steam://rungameid/<id>), or the other way round - $Steam is Get-YumSteamGameForTarget's answer.
+    param($Info,$Game,$Want,$Steam)
     if($null -eq $Info){ return $false }
     $t=([string]$Game.Target).Trim().Trim('"'); $a=([string]$Game.Arguments).Trim(); $exe=[string]$Game.GameExe
-    if($Info.Url){ return ($Info.Url -ieq $t -or ($null -ne $Want -and $Want.Url -and $Info.Url -ieq $Want.Url)) }
+    if($Info.Url){
+        if($Info.Url -ieq $t -or ($null -ne $Want -and $Want.Url -and $Info.Url -ieq $Want.Url)){ return $true }
+        return ($null -ne $Steam -and $Steam.AppId -and $Info.Url -match ('(?i)^steam://(?:rungameid|run|launch)/{0}(?:$|[/?])' -f [regex]::Escape([string]$Steam.AppId)))
+    }
     if(-not $Info.Target){ return $false }
     $ia=([string]$Info.Arguments).Trim()
+    if($null -ne $Steam -and $Steam.Folder -and $exe -and [IO.Path]::GetFileName($Info.Target) -ieq $exe -and -not $ia -and $Info.Target.StartsWith(([string]$Steam.Folder).TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){ return $true }
     if($t -match '\.exe$' -and $Info.Target -ieq $t){ return ($ia -eq $a) }
     if($null -ne $Want -and $Want.Target -and $Info.Target -ieq $Want.Target){ return ($ia -eq ([string]$Want.Arguments).Trim()) }
     if($exe -and $t -match '\.exe$' -and [IO.Path]::GetFileName($Info.Target) -ieq $exe -and $ia -eq $a){
@@ -234,12 +295,13 @@ function Find-YumGameDesktopShortcut {
     param([Parameter(Mandatory)]$Game,$Shell)
     $t=([string]$Game.Target).Trim().Trim('"'); $exe=[string]$Game.GameExe
     $want=$null; if($t -match '\.(lnk|url)$' -and [IO.File]::Exists($t)){ $want=Get-YumShortcutInfo -Path $t -Shell $Shell }
+    $steam=$null; try{ $steam=Get-YumSteamGameForTarget -Target $t -Shell $Shell }catch{}
     foreach($d in @(Get-YumGameDesktopFolders)){
         foreach($f in @([IO.Directory]::GetFiles($d.Path,'*.lnk'))+@([IO.Directory]::GetFiles($d.Path,'*.url'))){
             if([string]::Equals($f,$t,[StringComparison]::OrdinalIgnoreCase)){ return [pscustomobject]@{Path=$f;Folder=$d} }
             $i=Get-YumShortcutInfo -Path $f -Shell $Shell
             if($null -eq $i -or (Test-YumPlayShortcut -Info $i)){ continue }
-            if(Test-YumGameShortcutMatch -Info $i -Game $Game -Want $want){ return [pscustomobject]@{Path=$f;Folder=$d} }
+            if(Test-YumGameShortcutMatch -Info $i -Game $Game -Want $want -Steam $steam){ return [pscustomobject]@{Path=$f;Folder=$d} }
         }
     }
     return $null

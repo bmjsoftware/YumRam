@@ -25,11 +25,13 @@ function Show-YumGameLaunches {
     $ui.AddGame.Add_Click({ param($sender,$e)
         $st=$sender.Tag.Tag; if(-not (Save-YumGameLaunchEditor -State $st)){ return }
         $file=Select-YumGameLaunchFile -Owner $st.Window; if(-not $file){ return }
-        $base=[IO.Path]::GetFileNameWithoutExtension($file) -replace '["\\/:*?<>|]',''; if(-not $base){ $base='Game' }; if($base.Length -gt 50){ $base=$base.Substring(0,50) }
+        $found=Get-YumGameLaunchSteamDetails -Target $file   # 5.28.8: a Steam game gets its own name and its real program
+        $base=$(if($found.Name){ $found.Name }else{ [IO.Path]::GetFileNameWithoutExtension($file) }) -replace '["\\/:*?<>|\r\n]',''; $base=$base.Trim(); if(-not $base){ $base='Game' }; if($base.Length -gt 50){ $base=$base.Substring(0,50).Trim() }
         $name=$base; $i=2; while(@($st.Games | Where-Object { $_.Name -ieq $name }).Count){ $name=('{0} {1}' -f $base,$i); $i++ }
-        $g=ConvertTo-YumGameLaunch ([pscustomobject]@{Name=$name;Target=$file;Prepare=$true})
+        $g=ConvertTo-YumGameLaunch ([pscustomobject]@{Name=$name;Target=$file;GameExe=$found.Exe;Prepare=$true})
         [void]$st.Games.Add($g); Update-YumGameLaunchList -State $st -Select ($st.Games.Count-1)
-        $chk=Test-YumGameLaunchTarget -Target $file; Set-YumGameLaunchNote -State $st -Text $(if($chk.Ok){''}else{$chk.Reason})
+        $chk=Test-YumGameLaunchTarget -Target $file
+        if(-not $chk.Ok){ Set-YumGameLaunchNote -State $st -Text $chk.Reason } elseif($found.Note){ Set-YumGameLaunchNote -State $st -Ok -Text $found.Note } else { Set-YumGameLaunchNote -State $st -Text '' }
     })
     $ui.RemoveGame.Add_Click({ param($sender,$e)
         $st=$sender.Tag.Tag; if($st.Index -lt 0){ return }
@@ -44,7 +46,9 @@ function Show-YumGameLaunches {
     $ui.BrowseTarget.Add_Click({ param($sender,$e)
         $st=$sender.Tag.Tag; $file=Select-YumGameLaunchFile -Owner $st.Window; if(-not $file){ return }
         $st.Ui.GameTarget.Text=$file
-        if($file -match '\.exe$'){ $st.Ui.GameExe.Text=[IO.Path]::GetFileName($file) }
+        $found=Get-YumGameLaunchSteamDetails -Target $file
+        if($found.Exe){ $st.Ui.GameExe.Text=$found.Exe } elseif($file -match '\.exe$'){ $st.Ui.GameExe.Text=[IO.Path]::GetFileName($file) }
+        if($found.Note){ Set-YumGameLaunchNote -State $st -Ok -Text $found.Note }
     })
     $ui.GameTarget.Add_LostFocus({ param($sender,$e) $st=$sender.Tag.Tag; $chk=Test-YumGameLaunchTarget -Target $sender.Text; Set-YumGameLaunchNote -State $st -Text $(if($chk.Ok -or -not $sender.Text){''}else{$chk.Reason}) })
     # 5.28.7: Save used to save without a sign, so it looked like nothing happened. It now saves and closes (the
@@ -78,6 +82,23 @@ function Show-YumGameLaunches {
     })
     Update-YumGameLaunchList -State $s -Select $(if($s.Games.Count){0}else{-1})
     [void]$w.ShowDialog()
+}
+
+function Get-YumGameLaunchSteamDetails {
+    # 5.28.8: a Steam game picked by its desktop shortcut, its steam:// link or its program: the game's own name, the
+    # program that really runs (so preparing memory leaves it alone), and a line saying what was found.
+    param([string]$Target)
+    $out=@{Name='';Exe='';Note=''}
+    try{
+        $sh=New-Object -ComObject WScript.Shell
+        try{ $sg=Get-YumSteamGameForTarget -Target $Target -Shell $sh }finally{ try{ [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sh) }catch{} }
+        if($null -eq $sg){ return $out }
+        $out.Name=[string]$sg.Name
+        if($sg.Folder){ $out.Exe=Find-YumGameMainExe -Folder $sg.Folder }
+        $label=$(if($out.Name){ $out.Name }else{ 'this game' })
+        $out.Note=$(if($out.Exe){ 'Found {0} in your Steam library - it runs as {1}.' -f $label,$out.Exe }elseif($sg.Folder){ 'Found {0} in your Steam library.' -f $label }else{ 'A Steam game that is not installed here (or is on a drive that is not plugged in).' })
+    }catch{ try{ Write-YumLogException -Context 'Play with YUMRAM: Steam game lookup failed' -Exception $_.Exception }catch{} }
+    return $out
 }
 
 function Select-YumGameLaunchFile {
