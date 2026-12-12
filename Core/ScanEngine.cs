@@ -1521,7 +1521,8 @@ namespace YumScan
         static readonly Regex PadExt = new Regex(@"\s{6,}\.(exe|scr|pif|com|bat|cmd|vbs|js|hta|lnk|ps1)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly string[] ScriptExt = { ".ps1", ".psm1", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".lnk", ".sct" };
         static readonly string[] Packers = { "upx0", "upx1", ".aspack", ".adata", ".petite", ".mpress1", ".mpress2", ".themida", ".winlice", ".vmp0", ".vmp1", ".enigma1", ".enigma2", "pec2", ".nsp0", ".nsp1", ".packed", ".y0da", "kkrunchy", ".perplex", ".spack", ".svkp", "pebundle", ".boom", ".ccg", ".charmve", ".ecode", ".edata2" };
-        static readonly Regex B64Run = new Regex(@"-(e|ec|en|enc|enco|encod|encodedcommand)\s+[A-Za-z0-9+/=]{40,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        // 5.28.8 (QA): the encoded command may be in quotes (-Enc "...") - the old GEN_PowerShell rule caught that form.
+        static readonly Regex B64Run = new Regex(@"-(e|ec|en|enc|enco|encod|encodedcommand)\s+[""']?[A-Za-z0-9+/=]{40,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex LongB64 = new Regex(@"[A-Za-z0-9+/]{2000,}={0,2}", RegexOptions.CultureInvariant);
         static readonly Regex Quoted = new Regex("'[^']*'|\"[^\"]*\"", RegexOptions.CultureInvariant);
         static readonly Regex Hidden =new Regex(@"-(w|wi|win|window|windowstyle)\s+(hidden|1)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
