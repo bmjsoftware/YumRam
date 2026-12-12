@@ -310,7 +310,7 @@ function Update-YumHealthLink {
     $age=999; try{ $age=((Get-Date)-[datetime]$h.Checked).TotalDays }catch{}
     $what=if([int]$h.Bad){'{0} to fix' -f [int]$h.Bad}elseif([int]$h.Warning){'{0} to look at' -f [int]$h.Warning}else{'all good'}
     $b.Content=if($age -gt 7){'Health {0} · checked {1:N0} days ago ›' -f [int]$h.Score,$age}else{'Health {0} · {1} ›' -f [int]$h.Score,$what}
-    try{ $b.Foreground=$b.TryFindResource($(if([int]$h.Bad -or $age -gt 7){'Warning'}else{'TextMuted'})) }catch{}
+    try{ $b.Foreground=$b.TryFindResource($(if([int]$h.Bad -or $age -gt 7){'Warning'}else{'Text'})) }catch{}
 }
 
 function Get-YumNavCounts {

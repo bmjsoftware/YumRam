@@ -21,8 +21,8 @@
           <TextBlock x:Name="LiveText" Text="● LIVE" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Success}"/>
         </Border>
         <TextBlock Text="Sort by" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-        <Button x:Name="SortRam" Content="RAM" Style="{StaticResource GhostButton}" FontWeight="SemiBold" ToolTip="Biggest memory users first."/>
-        <Button x:Name="SortCpu" Content="CPU" Style="{StaticResource GhostButton}" Margin="0,0,10,0" ToolTip="Busiest programs first."/>
+        <Button x:Name="SortRam" Content="RAM" Style="{StaticResource QuietButton}" FontWeight="SemiBold" ToolTip="Biggest memory users first."/>
+        <Button x:Name="SortCpu" Content="CPU" Style="{StaticResource QuietButton}" Margin="0,0,10,0" ToolTip="Busiest programs first."/>
         <Button x:Name="Pause" Content="Pause" Style="{StaticResource GhostButton}" ToolTip="Stop the list from updating so it holds still."/>
         <Button x:Name="Refresh" Visibility="Collapsed" Content="Refresh"/>
       </StackPanel>

@@ -148,8 +148,19 @@
       </ControlTemplate></Setter.Value>
     </Setter>
   </Style>
-  <!-- Quiet button for secondary/navigation actions. -->
+  <!-- Secondary action button (5.28.7). It was see-through with grey text, so header actions like "Mini bar" and
+       "Health 80 ›" looked like loose words, not buttons. Nielsen Norman Group's eyetracking found buttons without a
+       visible box take about 22% longer to find; Fluent 2's default ("secondary") button has a fill and a border.
+       Now every secondary button is a filled box with a border and semi-bold text, next to the page's accent-coloured
+       ScanButton (Check again). -->
   <Style x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+    <Setter Property="Foreground" Value="{StaticResource Text}"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Padding" Value="14,6"/>
+  </Style>
+  <!-- See-through text button: only for small pickers where the chosen one is shown bold (graph range 30 s / 5 min,
+       sort by RAM / CPU). -->
+  <Style x:Key="QuietButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
     <Setter Property="Background" Value="Transparent"/>
     <Setter Property="BorderBrush" Value="Transparent"/>
     <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>

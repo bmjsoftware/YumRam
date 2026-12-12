@@ -206,10 +206,10 @@
             <TextBlock Text="Live memory and CPU, what happened and what you can do." Style="{StaticResource Caption}"/>
           </StackPanel>
           <!-- 5.21.1: last health check score; click opens the Health check page -->
-          <Button x:Name="HealthLink" DockPanel.Dock="Right" Content="Run a health check ›" Style="{StaticResource GhostButton}" Padding="10,3" Margin="12,0,0,0" VerticalAlignment="Bottom" ToolTip="Open the Health check: one score from every check YUMRAM has."/>
-          <Button x:Name="MiniBarButton" DockPanel.Dock="Right" Content="Mini bar" Style="{StaticResource GhostButton}" Padding="10,3" Margin="12,0,0,0" VerticalAlignment="Bottom"
+          <Button x:Name="HealthLink" DockPanel.Dock="Right" Content="Run a health check ›" Style="{StaticResource GhostButton}" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Open the Health check: one score from every check YUMRAM has."/>
+          <Button x:Name="MiniBarButton" DockPanel.Dock="Right" Content="&#xE73F;  Mini bar" Style="{StaticResource GhostButton}" Margin="8,0,0,0" VerticalAlignment="Center"
                   ToolTip="Shrink YUMRAM to a small floating bar (RAM, CPU, GPU, disk) you can drag anywhere. Double-click it or press Open to come back."/>
-          <TextBlock x:Name="HotkeyHint" DockPanel.Dock="Right" Text="" Style="{StaticResource Caption}" VerticalAlignment="Bottom"
+          <TextBlock x:Name="HotkeyHint" DockPanel.Dock="Right" Text="" Style="{StaticResource Caption}" VerticalAlignment="Center"
                      ToolTip="Global shortcut for Free RAM now. Works even when YUMRAM is hidden in the tray. Change it in Settings."/>
         </DockPanel>
 
@@ -372,10 +372,10 @@
               <DockPanel Margin="0,0,0,10">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                   <TextBlock x:Name="GraphCaption" Text="last 30 seconds" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                  <Button x:Name="Range30s" Content="30 s" Style="{StaticResource GhostButton}" Padding="8,2" ToolTip="Live: last 30 seconds"/>
-                  <Button x:Name="Range5m" Content="5 min" Style="{StaticResource GhostButton}" Padding="8,2" ToolTip="Last 5 minutes"/>
-                  <Button x:Name="Range1h" Content="1 h" Style="{StaticResource GhostButton}" Padding="8,2" ToolTip="Last hour"/>
-                  <Button x:Name="Range12h" Content="12 h" Style="{StaticResource GhostButton}" Padding="8,2" ToolTip="Last 12 hours - kept across restarts as 1-minute averages"/>
+                  <Button x:Name="Range30s" Content="30 s" Style="{StaticResource QuietButton}" Padding="8,2" ToolTip="Live: last 30 seconds"/>
+                  <Button x:Name="Range5m" Content="5 min" Style="{StaticResource QuietButton}" Padding="8,2" ToolTip="Last 5 minutes"/>
+                  <Button x:Name="Range1h" Content="1 h" Style="{StaticResource QuietButton}" Padding="8,2" ToolTip="Last hour"/>
+                  <Button x:Name="Range12h" Content="12 h" Style="{StaticResource QuietButton}" Padding="8,2" ToolTip="Last 12 hours - kept across restarts as 1-minute averages"/>
                 </StackPanel>
                 <TextBlock Text="History" Style="{StaticResource SectionTitle}" Margin="0" ToolTip="Top: free RAM with your goal as a dashed line. Bottom: CPU and GPU. Both 0-100 %."/>
               </DockPanel>
