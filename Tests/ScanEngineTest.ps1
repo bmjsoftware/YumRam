@@ -271,7 +271,7 @@ try{
     # 5.28.7 (#35): freed memory of big files waited for .NET's own late collection - the whole-PC scan peak was mostly
     # that (1,360 MB -> 610 MB on the 30 biggest program files). A folder scan now collects every CollectAfterBytes.
     Assert-That ((New-Object YumScan.Engine).CollectAfterBytes -gt 0) 'Folder scans hand freed memory back as they go (on by default).'
-    $ct=New-Object YumScan.Engine; $ct.LoadRulesText('rule RxMiss3 { strings: $r = /QZX[0-9]{4}QZX/ condition: $r }','c.yar'); $ct.CollectAfterBytes=64MB
+    $ct=New-Object YumScan.Engine; $ct.LoadRulesText('rule RxMiss3 { strings: $r = /QZX[0-9]{4}QZX/ condition: $r }','c.yar'); $ct.CollectAfterBytes=8MB
     $cs=[hashtable]::Synchronized(@{Files=0;Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))})
     $ct.ScanTree([string[]]@($bigDir),$cs,[string[]]@())
     Assert-That ($ct.Collections -ge 1 -and [int]$cs.Files -eq 1 -and $cs.Found.Count -eq 0) ('A folder scan of a 40 MB file hands its memory back (collections {0}, files {1}, found {2}).' -f $ct.Collections,$cs.Files,$cs.Found.Count)

@@ -102,7 +102,7 @@ threat database, nothing found in any run):
 
 Most of the peak was memory already freed - big files' read buffers and text copies - waiting for .NET's own full
 collection, which comes late. Folder scans now collect each time the files checked since the last one add up to
-`CollectAfterBytes` (384 MB of estimated scan memory, the same as the memory budget). Only memory goes back sooner;
+`CollectAfterBytes` (384 MB of estimated scan memory, the same as the memory budget) and the memory in use really grew that much since the scan started. Without that second condition folders of small files got full collections they did not need (1-2 s each with the whole threat database loaded); with it, 20,000 small files got 4-5 instead of 10-11, and the 30 biggest files still peaked at 749 MB. Only memory goes back sooner;
 what is read and checked is unchanged, so the findings are the same by construction.
 
 Reading big files in pieces was dropped: every 4 MB piece is a new large block, which set off many extra collections

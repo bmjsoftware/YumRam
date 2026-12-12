@@ -2078,6 +2078,7 @@ namespace YumScan
             // files go one at a time (memory). A file already found clean, unchanged since and with the same threat
             // database, is not read again (LoadCleanCache).
             var gate = new MemoryGate(ScanMemoryBudget);
+            long heapAtStart = GC.GetTotalMemory(false);
             Action<string> one = delegate (string f)
             {
                 shared["Current"] = f;
@@ -2111,10 +2112,13 @@ namespace YumScan
                             // collected - big files' read buffers and text copies wait for .NET's next full collection,
                             // which comes late. On the 30 biggest program files of this PC (8 workers): 1,360 MB at the
                             // peak, 393 MB with a collection after each big file, 8% more time. A collection now runs
-                            // each time the files checked since the last one add up to CollectAfterBytes of scan memory.
-                            // Only memory is handed back sooner: what is read and checked is the same.
+                            // when the files checked since the last one add up to CollectAfterBytes of scan memory AND
+                            // the memory in use really grew that much since the scan started - folders of small files
+                            // are tidied by .NET's own cheap collections, and a full one (1-2 s with the whole threat
+                            // database loaded) made them 15-25% slower. Only memory is handed back sooner: what is read
+                            // and checked is the same.
                             long since = System.Threading.Interlocked.Add(ref costSinceCollect, cost - 2L * 1024 * 1024);
-                            if (ForceCompact || (CollectAfterBytes > 0 && since >= CollectAfterBytes))
+                            if (ForceCompact || (CollectAfterBytes > 0 && since >= CollectAfterBytes && GC.GetTotalMemory(false) - heapAtStart >= CollectAfterBytes))
                             {
                                 System.Threading.Interlocked.Exchange(ref costSinceCollect, 0);
                                 System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
