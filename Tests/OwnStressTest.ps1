@@ -71,7 +71,7 @@ if($chips.Count){
 }
 # QA #44: running the test again replaces its graphics lines (the speed test's "Graphics link" line stays).
 $hpKeep=[regex]::Match([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\HealthPage.ps1')),"\[string\]\`$_\.Name -notmatch '(\^\(Stability test[^']+)'").Groups[1].Value
-Assert-That ($hpKeep -and 'Graphics card stable: X' -match $hpKeep -and 'Graphics card FAILED: X' -match $hpKeep -and 'Graphics card: X - not tested' -match $hpKeep -and 'Graphics card FOUND ERRORS: X' -match $hpKeep -and 'Graphics link: PCIe 4.0 x16' -notmatch $hpKeep) ('Re-runs replace the graphics lines, keep the graphics link line ({0}).' -f $hpKeep)
+Assert-That ($hpKeep -and 'Graphics card stable: X' -match $hpKeep -and 'Graphics card FAILED: X' -match $hpKeep -and 'Graphics card: X - not tested' -match $hpKeep -and 'Graphics card FOUND ERRORS: X' -match $hpKeep -and 'Graphics card did not finish in time: X' -match $hpKeep -and 'Graphics link: PCIe 4.0 x16' -notmatch $hpKeep) ('Re-runs replace the graphics lines, keep the graphics link line ({0}).' -f $hpKeep)
 
 # 2. Lengths; the RAM part can run for a set time.
 $p2=Get-YumStabilityPlan -Minutes 2; $p15=Get-YumStabilityPlan -Minutes 15; $p60=Get-YumStabilityPlan -Minutes 60

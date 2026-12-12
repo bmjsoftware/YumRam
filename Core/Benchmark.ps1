@@ -451,12 +451,14 @@ function Invoke-YumStabilityTest {
     if($gpu){
         if($run.Cancel){ $gpu.Cancel=$true }
         $gw=[Diagnostics.Stopwatch]::StartNew(); while(-not $gpu.AllDone -and $gw.Elapsed.TotalSeconds -lt 30){ Start-Sleep -Milliseconds 250 }
-        if(-not $gpu.AllDone){ $gpu.Cancel=$true }
+        # QA: a chip still busy 30 s after its time (a stuck driver) is told apart from a user's Stop.
+        if(-not $gpu.AllDone){ $gpuLate=@($gpu.Gpus | Where-Object { -not $_.Done } | ForEach-Object { [string]$_.Name }); $gpu.Cancel=$true }
     }
     if($null -ne $Progress){ $Progress.Step=$(if($RamSeconds -gt 0){'RAM: {0:N0} MB, patterns for {1} min' -f $ramMB,[math]::Round($RamSeconds/60)}else{'RAM: {0:N0} MB, {1} patterns' -f $ramMB,$RamPasses}) }
     [YumStress]::StartRam($run,$ramMB,$RamPasses,$RamSeconds)
     while(-not $run.RamDone){ Start-Sleep -Milliseconds 1000; if($null -ne $Progress){ $Progress.Done=[int]$sw.Elapsed.TotalSeconds; if($Progress['Cancel']){ $run.Cancel=$true } } }
     $cpuErr=[int64]$run.CpuErrors; $ramErr=[int64]$run.RamErrors
+    if($null -eq (Get-Variable -Name gpuLate -ValueOnly -ErrorAction SilentlyContinue)){ $gpuLate=@() }
     $gpuErr=[int64]0; $gpuCrash=0; if($gpuOn){ foreach($x in $gpu.Gpus){ $gpuErr+=[int64]$x.Errors+[int64]$x.VramErrors; if([string]$x.Problem -and [int64]$x.Rounds -gt 0){ $gpuCrash++ } } }
     $maxT=if($temps.Count){ ($temps | Measure-Object -Maximum).Maximum }else{ $null }
     $avgM=if($mhz.Count){ ($mhz | Measure-Object -Average).Average }else{ 0 }; $minM=if($mhz.Count){ ($mhz | Measure-Object -Minimum).Minimum }else{ 0 }
@@ -491,6 +493,11 @@ function Invoke-YumStabilityTest {
             } elseif([string]$x.Problem -and [int64]$x.Rounds -eq 0){
                 $rows+=[pscustomobject]@{Name=('Graphics card: {0} - not tested' -f $x.Name);Text=[string]$x.Problem;Advice='Direct3D could not run the test on this graphics chip. Update its driver (Updates page) and try again.';State='Info';StateText='Not tested';Area='Speed';Page='';ActionText='';Count=0;Known=$false;OriginalState='Good';OriginalStateText=''}
             } else {
+                $late=($bad -eq 0 -and @($gpuLate) -contains [string]$x.Name)
+                if($late){
+                    $rows+=[pscustomobject]@{Name=('Graphics card did not finish in time: {0}' -f $x.Name);Text=('{0:N0} checked rounds of calculations ({1:N0} wrong) before that  •  {2}' -f [int64]$x.Rounds,[int64]$x.Errors,$vr);Advice='The graphics card was still busy 30 seconds after its part of the test should have ended - its driver may be stuck. Restart the PC, update the graphics driver (Updates page) and run the test again.';State='Info';StateText='Not finished';Area='Speed';Page='';ActionText='';Count=0;Known=$false;OriginalState='Good';OriginalStateText=''}
+                    continue
+                }
                 $cut=([bool]$gpu.Cancel -and $bad -eq 0)   # stopped before the graphics part ended (a Stop in the RAM part leaves it "stable")
                 $rows+=[pscustomobject]@{Name=$(if($bad -gt 0){'Graphics card FOUND ERRORS: {0}' -f $x.Name}elseif($cut){'Graphics card: no errors so far (stopped): {0}' -f $x.Name}else{'Graphics card stable: {0}' -f $x.Name});Text=('{0:N0} checked rounds of calculations ({1:N0} wrong)  •  {2}' -f [int64]$x.Rounds,[int64]$x.Errors,$vr);Advice=$(if($bad -gt 0){'The graphics card gave wrong answers or its memory read back wrong values under full load. That causes game crashes, driver resets ("display driver stopped responding") and graphics glitches. Usual causes: too hot (clean the fans), a graphics card overclock (reset it in the tuning app), or failing hardware. Update the driver and run the test again.'}else{'Every calculation matched and every graphics memory pattern read back correctly while the card was at full load.'});State=$(if($bad -gt 0){'Bad'}elseif($cut){'Info'}else{'Good'});StateText=$(if($bad -gt 0){'Errors'}elseif($cut){'Stopped'}else{'Stable'});Area='Speed';Page='';ActionText='';Count=0;Known=$false;OriginalState='Good';OriginalStateText=''}
             }

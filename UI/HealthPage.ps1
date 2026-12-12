@@ -221,7 +221,7 @@ function Start-YumStabilityRun {
         $s.Stop(); $res=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ try{ Write-YumLogException -Context 'Stability test failed' -Exception $_.Exception }catch{} }; try{ $c.Ps.Dispose() }catch{}
         $st.SpeedBusy=$false; $st.StabilityP=$null; $ui.SpeedTest.IsEnabled=$true; $ui.SpeedTest.Content='  Speed & latency test'; $ui.Reload.IsEnabled=$true
         if($null -ne $res){
-            $keep=@($st['SpeedRows'] | Where-Object { $null -ne $_ -and [string]$_.Page -ne 'stability' -and [string]$_.Name -notmatch '^(Stability test|Under full load|Graphics card(:| stable| FOUND| FAILED))' })
+            $keep=@($st['SpeedRows'] | Where-Object { $null -ne $_ -and [string]$_.Page -ne 'stability' -and [string]$_.Name -notmatch '^(Stability test|Under full load|Graphics card(:| stable| FOUND| FAILED| did not finish))' })
             $st.SpeedRows=@(@($res.Items)+$keep)
             $ui.Details.Text=[string]@($res.Items)[0].Name
             try{ Show-YumToast -Text ([string]@($res.Items)[0].Name) }catch{}
