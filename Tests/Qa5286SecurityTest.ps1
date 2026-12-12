@@ -43,7 +43,6 @@ $ts=@(Get-YumVpnStatus -Adapters @([pscustomobject]@{Name='Tailscale';Descriptio
 Assert-That ($ts.Count -eq 1 -and $ts[0].State -eq 'Info' -and $ts[0].Text -match 'private network' -and $ts[0].Text -match 'does not go through it' -and $ts[0].StateText -eq 'Private network') ('Tailscale alone is an Info line: {0} / {1}' -f $ts[0].State,$ts[0].Text)
 $pv=@(Get-YumVpnStatus -Adapters @([pscustomobject]@{Name='Tailscale';Description='Tailscale Tunnel';Type='Unknown'},[pscustomobject]@{Name='Mullvad';Description='Mullvad Tunnel';Type='Unknown'}) -Programs @())
 Assert-That ($pv[0].State -eq 'Good' -and $pv[0].Text -match 'Mullvad' -and $pv[0].Text -notmatch 'Tailscale') 'A real VPN next to Tailscale is the connected one.'
-Assert-That (@(Get-YumVpnStatus -Adapters @() -Programs @())[0].Text -eq 'No VPN installed.') 'Nothing installed is still "No VPN installed".'
 Assert-That ((Get-FunctionText $vp 'Get-YumVpnTunnels') -match '\(tailscale\|zerotier\)') 'Get-YumVpnTunnels skips private networks.'
 $hero=Get-FunctionText $sp 'Update-YumVpnHero'
 Assert-That ($hero -match "\`$_.State -eq 'Good'") 'Only a Good (connected) app line says "Protected by your VPN app".'
@@ -81,15 +80,29 @@ $con=$sp.Substring($sp.IndexOf("{ `$_ -in 'wgconnect','wgdisconnect' } {")); $co
 Assert-That ($con -match "if\(-not \`$c\)\{ Set-YumVpnAutoHold -Why 'off' \}" -and $con -match "Set-YumVpnAutoHold -Why 'failed'") 'Turning off by hand, or a server that did not answer, holds this network.'
 Assert-That ((Get-FunctionText $sp 'Invoke-YumSecurityAction') -match 'Clear-YumVpnAutoHold' -and $sp -match 'if\(\$s\.IsChecked\)\{ Clear-YumVpnAutoHold') 'Switching auto-connect on clears the hold.'
 
-# 4. Simple view: 'links' rows do something.
+# 4. 5.28.7 (user: "do it itself ... not rely on other programs"): the Antivirus and VPN rows offer YUMRAM's own
+#    protection and VPN; no other products or their websites; every row button has a handler.
 $act=Get-FunctionText $sp 'Invoke-YumSecurityAction'
-Assert-That ($act -match "'links' \{ \[void\]\(Show-YumSecurityLinksMenu -Button \`$btn\)") 'The links action opens the websites menu.'
-$items=@(Get-YumSecurityLinkItems)
-Assert-That ($items.Count -ge 4 -and @($items | Where-Object { [string]$_.Url -notmatch '^https://' }).Count -eq 0) 'The menu lists the same https websites as Detailed view.'
-Assert-That ((Get-FunctionText $sp 'Update-YumSecurityExplanation') -match 'Get-YumSecurityLinkItems') 'Detailed view lists them from the same place.'
+foreach($k in 'guardon','openvpn','ownquick'){ Assert-That ($act -match ("'{0}' \{{" -f $k)) ("The '{0}' button does something." -f $k) }
+Assert-That ($act -notmatch "'links'" -and $sp -notmatch 'Show-YumSecurityLinksMenu|Get-YumSecurityLinkItems|ui\.Links') 'No website list or menu of other products.'
+$secText=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Security.ps1'))
+Assert-That ($secText -notmatch '(?i)bitdefender\.com|protonvpn\.com|mullvad\.net/download|emsisoft\.com|eset\.com|malwarebytes\.com|windscribe\.com|wireguard\.com/install' -and $secText -notmatch 'YumSecurityLinks') 'Security offers no other product''s download page.'
+Assert-That ($sp -notmatch '(?i)second-opinion') 'No "second-opinion scanners" button or advice.'
+$keepG=$script:Yum.Config['GuardEnabled']; $keepF=$script:Yum.Config['GuardFiles']
+try{
+    $script:Yum.Config['GuardEnabled']=$true; $script:Yum.Config['GuardFiles']=$true
+    $avOn=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Antivirus' })[0]
+    Assert-That ($avOn.Text -match 'YUMRAM''s own antivirus' -and $avOn.State -in 'Good','Warning' -and -not [string]$avOn.Action) ('With YUMRAM protection on, the Antivirus row counts it: {0}' -f $avOn.Text)
+    $script:Yum.Config['GuardFiles']=$false
+    $avOff=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Antivirus' })[0]
+    Assert-That ($avOff.State -in 'Warning','Bad' -and [string]$avOff.Action -eq 'guardon' -and [string]$avOff.ActionText -eq 'Turn on YUMRAM protection') ('With it off, the row has one button that turns it on: {0} / {1}' -f $avOff.State,$avOff.ActionText)
+    Assert-That ([string]$avOff.Advice -notmatch '(?i)bitdefender|avast|kaspersky') 'The advice names no other antivirus.'
+} finally { $script:Yum.Config['GuardEnabled']=$keepG; $script:Yum.Config['GuardFiles']=$keepF }
+$none=@(Get-YumVpnStatus -Adapters @() -Programs @())[0]
+Assert-That ($none.Text -eq 'Not connected.' -and $none.Action -eq 'openvpn' -and $none.ActionText -eq 'Open YUMRAM VPN ›') 'No VPN connected: the button opens YUMRAM''s own VPN.'
+$other=@(Get-YumVpnStatus -Adapters @() -Programs @([pscustomobject]@{Name='Proton VPN';DisplayIcon='';InstallLocation=''}))[0]
+Assert-That ($other.Text -match 'Proton VPN is installed too' -and $other.Action -eq 'openvpn' -and $other.Advice -notmatch '(?i)mullvad|proton') 'Another VPN app is mentioned, not opened or recommended.'
 Assert-That ($sp -match "\`$st\['ClickButton'\]=\`$b; Invoke-YumSecurityAction") 'A card button tells the action which button was pressed.'
-$lm=Get-FunctionText $sp 'Show-YumSecurityLinksMenu'
-Assert-That ($lm -match 'Get-YumSecurityLinkItems' -and $lm -match '\^https://' -and $lm -match 'PlacementTarget=\$Button') 'The menu lists those websites at the pressed button and opens only https links.'
 
 # 5. Ransomware guard line, banner.
 $job=Get-FunctionText $sp 'Start-YumSecurityJob'

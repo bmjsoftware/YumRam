@@ -207,11 +207,6 @@
             <TextBlock x:Name="ExplainAdvice" Style="{StaticResource Answer}"/>
             <Button x:Name="Act" Style="{StaticResource PrimaryButton}" Margin="0,14,0,0" Visibility="Collapsed"/>
             <Button x:Name="Act2" Margin="0,8,0,0" Visibility="Collapsed"/>
-            <ItemsControl x:Name="Links" Margin="0,12,0,0">
-              <ItemsControl.ItemTemplate><DataTemplate>
-                <Button Content="{Binding Name}" Tag="{Binding Url}" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Padding="8,3" ToolTip="{Binding Url}"/>
-              </DataTemplate></ItemsControl.ItemTemplate>
-            </ItemsControl>
           </StackPanel>
         </ScrollViewer>
       </Border>

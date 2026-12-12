@@ -39,12 +39,12 @@ try{
     $s=Get-YumVpnState; Assert-That (@($s.HomeOrgs) -contains 'Home ISP Inc' -and @($s.WarnedWifi) -contains 'Airport Free WiFi') 'VPN state saved.'
 
     # 5. Live, read-only.
-    $pl=Get-YumNetworkPlace; $t=@(Get-YumVpnTunnels); $a=Get-YumVpnApp
+    $pl=Get-YumNetworkPlace; $t=@(Get-YumVpnTunnels)
     Assert-That ($null -ne $pl) 'Network read.'
 
     # 6. Wiring.
     $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
-    Assert-That ($sp -match "'vpncheck'" -and $sp -match "'vpnapp'" -and $sp -match 'function Invoke-YumOpenWifiWatch') 'Security page wired.'
+    Assert-That ($sp -match "'vpncheck'" -and $sp -match "'openvpn' { Open-YumPage -Key 'Vpn' }" -and $sp -cnotmatch "'vpnapp'" -and $sp -match 'function Invoke-YumOpenWifiWatch') 'Security page wired.'
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')) -match 'Invoke-YumOpenWifiWatch') 'Open Wi-Fi watch runs from the window timer.'
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'App\Bootstrap.ps1')) -match 'Core\\Vpn\.ps1') 'VPN module loads.'
 
@@ -105,4 +105,4 @@ $l=Get-YumTunnelLiveness -Tunnel (& $tn $false $null $null '' $true) -Now $now
 Assert-That ($l.StateText -eq 'Off' -and $l.Text -match '^Not connected') 'Stopped: off.'
 $w=& $tn $true $null $null '' $true; $w.Engine='WireGuard'
 Assert-That ((Get-YumTunnelLiveness -Tunnel $w -Now $now).StateText -eq 'Connected') 'A WireGuard-app tunnel reports no handshake: service state only.'
-Write-Host ("VpnTest passed. Network: {0}, {1}; VPN tunnels up: {2}; VPN app: {3}." -f $(if($pl.Wifi){'Wi-Fi'}else{'wired/other'}),$(if($pl.Open){'open'}else{'password'}),$t.Count,$(if($a){$a.Name}else{'none'}))
+Write-Host ("VpnTest passed. Network: {0}, {1}; VPN tunnels up: {2}." -f $(if($pl.Wifi){'Wi-Fi'}else{'wired/other'}),$(if($pl.Open){'open'}else{'password'}),$t.Count)

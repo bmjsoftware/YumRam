@@ -14,7 +14,7 @@ Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 $sx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Security.xaml'))
 $vx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml'))
 foreach($n in 'HeroIcon','SumState','SumFix','SumClamRun','ScanSettings','ClamOptionsCard','AreaProtection','AreaThreats','AreaPrivacy','AreaBrowsers','ListTitle','ShowAll','Sections','ClamQuick','ClamOptions'){ Assert-That ($sx -match ('x:Name="{0}"' -f $n)) "Security page has $n." }
-foreach($n in 'HeroIcon','SumState','SumFix','HeroAct','HeroCheck','Items','Act','Act2','Links','Details'){ Assert-That ($vx -match ('x:Name="{0}"' -f $n)) "VPN page has $n." }
+foreach($n in 'HeroIcon','SumState','SumFix','HeroAct','HeroCheck','Items','Act','Act2','Details'){ Assert-That ($vx -match ('x:Name="{0}"' -f $n)) "VPN page has $n." }
 Assert-That ($sx -notmatch 'Tag="Network"') 'Security has no Network section any more (the VPN page has it).'
 foreach($f in 'Security.xaml','Vpn.xaml'){ [xml]$x=Read-YumXamlText -Path (Join-Path $repoRoot "UI\Xaml\$f"); $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $x)); Assert-That ($null -ne $w) "$f loads."; $w.Close() }
 $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\MainWindow.xaml')); $sh=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Shell.ps1'))
@@ -39,10 +39,10 @@ Assert-That ($ui.SumState.Text -eq 'Your PC needs attention') ('A protection gap
 # --- the VPN page: groups in order, the banner says connected or not
 $vui=@{Items=(New-Object System.Windows.Controls.ListView);SumState=(New-Object System.Windows.Controls.TextBlock);SumFix=(New-Object System.Windows.Controls.TextBlock);HeroIcon=(New-Object System.Windows.Controls.TextBlock);Details=(New-Object System.Windows.Controls.TextBlock);HeroAct=(New-Object System.Windows.Controls.Button)}
 $on=New-YumSecurityRow 'Network' 'VPN tunnel: Netherlands - Proton VPN free' 'Good' 'Connected' -Action 'wgdisconnect'
-$vst=@{Mode='Vpn';Ui=$vui;Wg=@((New-YumSecurityRow 'Network' 'Connect on open Wi-Fi' 'Info' 'x' -Action 'wgauto'),$on);VpnApp=@((New-YumSecurityRow 'Network' 'VPN' 'Info' 'No VPN installed.'));Net=@((New-YumSecurityRow 'Network' 'This network' 'Good' 'x'));Dns=@();Jobs=0;Busy=$false;Message=''}
+$vst=@{Mode='Vpn';Ui=$vui;Wg=@((New-YumSecurityRow 'Network' 'Connect on open Wi-Fi' 'Info' 'x' -Action 'wgauto'),$on);VpnApp=@((New-YumSecurityRow 'Network' 'VPN' 'Info' 'Not connected.' -Action 'openvpn' -ActionText 'Open YUMRAM VPN ›'));Net=@((New-YumSecurityRow 'Network' 'This network' 'Good' 'x'));Dns=@();Jobs=0;Busy=$false;Message=''}
 Update-YumSecurityList -State $vst
 $g=@($vui.Items.ItemsSource | ForEach-Object { $_.Group })
-Assert-That (($g -join ',') -eq 'Your VPN,Network,Settings') ('VPN groups in order (got {0}); "No VPN installed" is left out.' -f ($g -join ','))
+Assert-That (($g -join ',') -eq 'Your VPN,Network,Settings') ('VPN groups in order (got {0}); the "Open YUMRAM VPN" pointer is left out on the VPN page itself.' -f ($g -join ','))
 Assert-That ($vui.SumState.Text -eq 'Connected - Netherlands - Proton VPN free' -and [string]$vui.HeroAct.Content -eq 'Disconnect') ('The banner shows the connected tunnel (got "{0}").' -f $vui.SumState.Text)
 # 5.28.5: on, but the server stopped answering (Get-YumTunnelLiveness: Warning) - never "Connected"; one button turns it off.
 $dead=New-YumSecurityRow 'Network' 'VPN tunnel: Netherlands - Proton VPN free' 'Warning' 'On, but the VPN server last answered at 10:02.' -Action 'wgdisconnect'

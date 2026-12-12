@@ -202,17 +202,6 @@ function Get-YumVpnVerdict {
     return [pscustomobject]@{State='Info';StateText='Not hidden';Text=('No VPN: {0} That is your real connection.' -f $seen);Leak=$false}
 }
 
-function Get-YumVpnApp {
-    # The VPN app to open (and Mullvad's command-line tool to connect directly).
-    $c=@(
-        @{Name='Proton VPN';Exe=(Join-Path $env:ProgramFiles 'Proton\VPN\ProtonVPN.Launcher.exe');Cli=''}
-        @{Name='Mullvad VPN';Exe=(Join-Path $env:ProgramFiles 'Mullvad VPN\Mullvad VPN.exe');Cli=(Join-Path $env:ProgramFiles 'Mullvad VPN\resources\mullvad.exe')}
-        @{Name='WireGuard';Exe=(Join-Path $env:ProgramFiles 'WireGuard\wireguard.exe');Cli=''}
-    )
-    foreach($a in $c){ if([IO.File]::Exists($a.Exe)){ return [pscustomobject]@{Name=$a.Name;Exe=$a.Exe;Cli=$(if($a.Cli -and [IO.File]::Exists($a.Cli)){$a.Cli}else{''})} } }
-    return $null
-}
-
 function New-YumVpnRows {
     # Rows for the Security page's Network area (besides the VPN row from Get-YumVpnStatus).
     param($Place,[string[]]$Tunnels,$Conn=$null,[string[]]$HomeOrgs=@())

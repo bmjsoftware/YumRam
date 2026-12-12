@@ -50,11 +50,11 @@ Memory Diagnostic - are fine). Most visible first.
 - [x] **Stress test**: OCCT no longer found, offered or installed. YUMRAM's own test now covers CPU, RAM, the graphics
       card and its memory (Direct3D 11 compute, every answer checked) and both together (power supply), for 2 minutes,
       15 minutes or 1 hour, with a Stop button (Core\Benchmark.ps1, UI\HealthPage.ps1, Tests\OwnStressTest.ps1).
-- [ ] **Antivirus row recommends other products** (Bitdefender, Avast, AVG, Kaspersky) with "Choose an antivirus" and
+- [x] (5.28.7) **Antivirus row recommends other products** (Bitdefender, Avast, AVG, Kaspersky) with "Choose an antivirus" and
       "Open X website ›" links (Core\Security.ps1:17-42, 80-87; UI\SecurityPage.ps1:431-455). YUMRAM has its own
-      antivirus: count YUMRAM Guard + scanner as the antivirus and drop the product links.
-- [ ] **"Second-opinion scanners" button** on the threat check (Emsisoft, ESET, AdwCleaner) (UI\SecurityPage.ps1:406, 414).
-- [ ] **VPN row recommends Proton / Mullvad / Windscribe** and launches their apps ("Open Proton VPN", "Connect Mullvad
+      antivirus: done - the row counts YUMRAM's real-time protection, its button turns it on, no product links.
+- [x] (5.28.7, now "Run a quick virus scan") **"Second-opinion scanners" button** on the threat check (Emsisoft, ESET, AdwCleaner) (UI\SecurityPage.ps1:406, 414).
+- [x] (5.28.7, now "Open YUMRAM VPN") **VPN row recommends Proton / Mullvad / Windscribe** and launches their apps ("Open Proton VPN", "Connect Mullvad
       VPN") (Core\Security.ps1:17-33, 189-196; Core\Vpn.ps1:206-214; UI\SecurityPage.ps1:855-860). YUMRAM has its own VPN.
 - [ ] **Old WireGuard-app paths**: `wginstall` (winget install WireGuard / wireguard.com), `wgget` (Proton sign-in),
       the WireGuard-app engine (Core\WireGuard.ps1, VpnAdmin.ps1:409-431), Proton/Mullvad config advice

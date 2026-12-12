@@ -62,7 +62,7 @@ function Get-YumVpnRowGroup {
     param($Row)
     $a=[string]$Row.Action; $n=[string]$Row.Name
     if($a -eq 'wgauto'){ return 'Settings' }
-    if($n -like 'VPN tunnel:*' -or $a -in 'warpon','warpdns','wgadd','wginstall','vpnapp' -or $n -eq 'VPN'){ return 'Your VPN' }
+    if($n -like 'VPN tunnel:*' -or $a -in 'warpon','warpdns','wgadd','wginstall','openvpn' -or $n -eq 'VPN'){ return 'Your VPN' }
     return 'Network'
 }
 
@@ -247,7 +247,7 @@ function Update-YumSecurityList {
         # Another VPN app: shown when it is installed or connected - not "no VPN installed" (the free VPN is right
         # there) and not when the connected adapter is just one of YUMRAM's own tunnels.
         $ours=@($State['Wg'] | Where-Object { [string]$_.Action -eq 'wgdisconnect' }).Count
-        $app=@($State['VpnApp'] | Where-Object { $null -ne $_ -and [string]$_.Text -ne 'No VPN installed.' -and -not ($_.State -eq 'Good' -and $ours) })
+        $app=@($State['VpnApp'] | Where-Object { $null -ne $_ -and [string]$_.Action -ne 'openvpn' -and -not ($_.State -eq 'Good' -and $ours) })
         $rows=@(@($State['Wg'])+@($app)+@($State['Net'])+@($State['Speed'])+@($State['Dns'])+@($State['AdBlock']) | Where-Object { $null -ne $_ })
         foreach($r in $rows){ $r | Add-Member -NotePropertyName Group -NotePropertyValue (Get-YumVpnRowGroup $r) -Force }
         $order=@{'Your VPN'=0;'Network'=1;'Settings'=2}
@@ -403,7 +403,7 @@ function Start-YumSecurityLoad {
     Start-YumSecurityJob -State $State -Work { param($a) @(Get-YumThreatFindings) } -Done {
         param($st,$res)
         $st.Threats=@($res | Where-Object { $null -ne $_ } | ForEach-Object { ConvertTo-YumThreatRow $_ })
-        if(-not $st.Threats.Count){ $st.Threats=@(New-YumSecurityRow 'Threat check' 'Threat check: nothing suspicious' 'Good' 'Startup entries, scheduled tasks, services, hidden WMI triggers, the hosts file, proxy settings and forced browser extensions look normal.' 'This is not a virus scan of your files - run a Quick scan above for that.' 'links' 'Second-opinion scanners') }
+        if(-not $st.Threats.Count){ $st.Threats=@(New-YumSecurityRow 'Threat check' 'Threat check: nothing suspicious' 'Good' 'Startup entries, scheduled tasks, services, hidden WMI triggers, the hosts file, proxy settings and forced browser extensions look normal.' 'This is not a virus scan of your files - the button runs YUMRAM''s quick virus scan.' 'ownquick' 'Run a quick virus scan') }
         $st.ThreatDone=$true; Update-YumSecurityList -State $st
     }
 }
@@ -411,7 +411,7 @@ function Start-YumSecurityLoad {
 function ConvertTo-YumThreatRow {
     param($F)
     $st=switch([string]$F.Severity){'High'{'Bad'};'Medium'{'Warning'};default{'Info'}}
-    New-YumSecurityRow 'Threat check' ('{0}: {1}' -f $F.Where,$F.What) $st ('Looks suspicious: {0}.' -f $F.Why) $(if($F.Where -like 'Starts with Windows*' -or $F.Where -eq 'Startup folder'){'Turn it off in Startup apps (reversible), then scan the file with YUMRAM (Scan a folder) or a second-opinion scanner. If you know the program, it is fine.'}elseif($F.Where -eq 'hosts file'){'Open the hosts file and remove the line if you did not add it (needs administrator).'}else{'If you do not recognise it, scan it with YUMRAM (Scan a folder) or a second-opinion scanner (links below) before removing anything.'}) $(if($F.Path){'openloc'}else{'links'}) $(if($F.Path){'Show the file'}else{'Second-opinion scanners'}) $F
+    New-YumSecurityRow 'Threat check' ('{0}: {1}' -f $F.Where,$F.What) $st ('Looks suspicious: {0}.' -f $F.Why) $(if($F.Where -like 'Starts with Windows*' -or $F.Where -eq 'Startup folder'){'Turn it off in Startup apps (reversible), then scan the file with YUMRAM (Scan a folder). If you know the program, it is fine.'}elseif($F.Where -eq 'hosts file'){'Open the hosts file and remove the line if you did not add it (needs administrator).'}else{'If you do not recognise it, run a YUMRAM virus scan before removing anything.'}) $(if($F.Path){'openloc'}else{'ownquick'}) $(if($F.Path){'Show the file'}else{'Run a quick virus scan'}) $F
 }
 
 function Update-YumSecurityExplanation {
@@ -422,36 +422,12 @@ function Update-YumSecurityExplanation {
     $ui.ExplainText.Text=[string]$r.Text
     $ui.ExplainAdviceLabel.Visibility=$(if([string]$r.Advice){'Visible'}else{'Collapsed'})
     $ui.ExplainAdvice.Text=[string]$r.Advice
-    $ui.Act.Visibility=$(if([string]$r.Action -and $r.Action -ne 'links'){'Visible'}else{'Collapsed'})
+    $ui.Act.Visibility=$(if([string]$r.Action){'Visible'}else{'Collapsed'})
     $ui.Act.Content=[string]$r.ActionText
     $ui.Act.Tag=$State
     # Second button: delete for good (quarantine and ClamAV finds).
     $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Check with VirusTotal'}; 'adblockupdate'{'Turn off'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
     $ui.Act2.Visibility=$(if($second){'Visible'}else{'Collapsed'}); $ui.Act2.Content=$second; $ui.Act2.Tag=$State
-    $show=($r.Action -eq 'links') -or ($r.Name -in 'Antivirus','VPN') -or ($r.Area -eq 'Threat check')
-    $ui.Links.ItemsSource=$(if($show){ @(Get-YumSecurityLinkItems) }else{ $null })
-}
-
-function Get-YumSecurityLinkItems {
-    # The websites the "What is it?" panel lists (antivirus, second-opinion scanners, VPNs) - 5.28.6 (GitHub #38): the
-    # Simple view's "links" buttons show the same list, as a menu.
-    return @($script:YumSecurityLinks.GetEnumerator() | ForEach-Object { [pscustomobject]@{Name=('Open {0} website ›' -f $_.Key);Url=[string]$_.Value} })
-}
-
-function Show-YumSecurityLinksMenu {
-    # 5.28.6 (GitHub #38): rows whose action is 'links' ("Choose an antivirus", "Second-opinion scanners", "VPN options")
-    # had a button on their Simple-view card that did nothing. It opens a menu of the same websites Detailed view lists.
-    param($Button)
-    $menu=New-Object System.Windows.Controls.ContextMenu
-    foreach($l in @(Get-YumSecurityLinkItems)){
-        $mi=New-Object System.Windows.Controls.MenuItem; $mi.Header=[string]$l.Name; $mi.Tag=[string]$l.Url
-        $mi.Add_Click({param($s,$e) try{ if([string]$s.Tag -match '^https://'){ Start-Process ([string]$s.Tag) } }catch{} })
-        [void]$menu.Items.Add($mi)
-    }
-    if($null -ne $Button){ $menu.PlacementTarget=$Button; $menu.Placement=[System.Windows.Controls.Primitives.PlacementMode]::Bottom }
-    else{ $menu.Placement=[System.Windows.Controls.Primitives.PlacementMode]::MousePoint }
-    $menu.IsOpen=$true
-    return $menu
 }
 
 function Show-YumVirusTotalKeyDialog {
@@ -588,7 +564,16 @@ function Invoke-YumSecurityAction {
     try{
         if($a -like 'open:*'){ Start-Process $a.Substring(5); return }
         switch($a){
-            'links' { [void](Show-YumSecurityLinksMenu -Button $btn); $ui.Details.Text='Pick a website - it opens in your browser.' }   # 5.28.6 (GitHub #38)
+            'guardon' {
+                # 5.28.7: the Antivirus row's button - YUMRAM's own real-time protection (new files + starting programs).
+                $script:Yum.Config['GuardEnabled']=$true; $script:Yum.Config['GuardFiles']=$true; [void](Save-YumConfig)
+                $script:Yum.GuardKnown=@{}
+                $msg='YUMRAM protection is on - new files are checked as they arrive and programs as they start'
+                $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
+                $State.Guard=@(ConvertTo-YumGuardRows); Start-YumSecurityLoad -State $State
+            }
+            'openvpn' { Open-YumPage -Key 'Vpn' }   # 5.28.7: YUMRAM's own VPN, not another app
+            'ownquick' { Start-YumClamScanRun -State $State -Kind Quick }   # 5.28.7: YUMRAM's own scan, not another scanner
             'clamremove' {
                 # 5.27.8: the ClamAV copy YUMRAM installed earlier - engine and virus list only; the quarantine stays.
                 $r2=Remove-YumOldClamAv
@@ -851,12 +836,6 @@ function Invoke-YumSecurityAction {
             'openloc' {
                 $f=[string]$r.Data.Path
                 if($f -and [IO.File]::Exists($f)){ Start-Process explorer.exe -ArgumentList ('/select,"{0}"' -f $f) } elseif($f){ $ui.Details.Text=('The file is not there any more: {0}' -f $f) }
-            }
-            'vpnapp' {
-                $app=Get-YumVpnApp
-                if($null -eq $app){ $ui.Details.Text='The VPN app was not found in Program Files.'; return }
-                if($app.Cli){ $p=Start-Process -FilePath $app.Cli -ArgumentList 'connect' -WindowStyle Hidden -PassThru; $ui.Details.Text='Mullvad VPN is connecting… press Check again in a few seconds.' }
-                else{ Start-Process -FilePath $app.Exe; $ui.Details.Text=('{0} opened - connect there, then press Check again here.' -f $app.Name) }
             }
             'vpncheck' {
                 $ui.Details.Text='Asking what websites see (Mullvad''s public connection check)…'; $State.Message=''
@@ -1464,15 +1443,13 @@ function Show-YumVpn {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Vpn.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroCheck','HeroSpeed','ViewMode','HeroCard','SimplePanel','DetailedPanel','BigPower','BigPowerText','BigState','BigSub','Place','TileSeen','TileSeenBtn','TileAds','TileAdsBtn','TileSpeed','TileSpeedBtn','TileNet','AutoOpenWifi','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
+        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroCheck','HeroSpeed','ViewMode','HeroCard','SimplePanel','DetailedPanel','BigPower','BigPowerText','BigState','BigSub','Place','TileSeen','TileSeenBtn','TileAds','TileAdsBtn','TileSpeed','TileSpeedBtn','TileNet','AutoOpenWifi','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
         $state=@{Mode='Vpn';Window=$window;Ui=$ui;Net=@();Wg=@();VpnApp=@();Dns=@();Speed=@(New-YumSpeedRow);SpeedBusy=$false;Conn=$null;DnsJob=$null;WgJob=$null;Jobs=0;Busy=$false;Message=''}
         $window.Tag=$state; $script:YumVpnPageState=$state
         foreach($c in 'Items','Reload','Act','Act2','Close','HeroCheck','HeroSpeed','ViewMode','BigPower','Place','TileSeenBtn','TileSpeedBtn','TileAdsBtn','AutoOpenWifi'){ $ui[$c].Tag=$state }; $ui.HeroAct.DataContext=$state   # HeroAct.Tag is the row it stands for
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumSecurityExplanation -State $s.Tag }catch{} })
         $ui.Act.Add_Click({param($s,$e) try{ $s.Tag['ClickButton']=$s; Invoke-YumSecurityAction -State $s.Tag }catch{} })
         $ui.Act2.Add_Click({param($s,$e) try{ $s.Tag['ClickButton']=$s; Invoke-YumSecurityAction -State $s.Tag -Second }catch{} })
-        $ui.Links.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{param($s,$e)
-            try{ $b=$e.OriginalSource; if($b -is [System.Windows.Controls.Button] -and [string]$b.Tag -match '^https://'){ Start-Process ([string]$b.Tag) } }catch{} })
         $ui.Reload.Add_Click({param($s,$e) try{ Start-YumSecurityLoad -State $s.Tag }catch{} })
         # Banner buttons: the row they stand for is selected (so its details show), then its action runs.
         $ui.HeroAct.Add_Click({param($s,$e) try{ $st=$s.DataContext; $row=$s.Tag; if($null -ne $row){ foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$row.Name){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st } }catch{} })
@@ -1519,7 +1496,7 @@ function Show-YumSecurity {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Security.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Sections','ViewMode','Reload','SimpleSec','DetailSec','SimpleItems','AdminPill','AdminText','SumState','SumFix','SumThreat','SumClam','SumClamRun','HeroIcon','ScanSettings','ClamOptionsCard','AreaProtection','AreaThreats','AreaPrivacy','AreaBrowsers','AreaProtectionValue','AreaPrivacyValue','AreaBrowsersValue','ListTitle','ShowAll','ClamStatus','ClamBar','ClamOptions','ClamWatch','ClamAuto','ClamUsb','ClamWeekly','RansomGuardBox','ClamMenu','ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Links','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Security page control missing: $n" } }
+        foreach($n in 'Items','Sections','ViewMode','Reload','SimpleSec','DetailSec','SimpleItems','AdminPill','AdminText','SumState','SumFix','SumThreat','SumClam','SumClamRun','HeroIcon','ScanSettings','ClamOptionsCard','AreaProtection','AreaThreats','AreaPrivacy','AreaBrowsers','AreaProtectionValue','AreaPrivacyValue','AreaBrowsersValue','ListTitle','ShowAll','ClamStatus','ClamBar','ClamOptions','ClamWatch','ClamAuto','ClamUsb','ClamWeekly','RansomGuardBox','ClamMenu','ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Security page control missing: $n" } }
         $state=@{Mode='Security';Window=$window;Ui=$ui;Checks=@();Net=@();Ext=@();Conn=$null;Threats=@();ClamFound=@();Quarantine=@();Privacy=@();Exposure=@();Dns=@();DnsJob=$null;Guard=@();DefJob=$null;Wg=@();WgJob=$null;ThreatDone=$null;Jobs=0;Busy=$false;ClamOp='';Progress=$null;Message=''}
         $window.Tag=$state; $script:YumSecurityState=$state   # 5.27.5: Guard alerts refresh an open page
         try{ $state.ClamFound=@(@(Get-YumLastScanFinds) | ForEach-Object { New-YumScanFindRow -Find $_ -Engine 'YUMRAM' }) }catch{}   # 5.28.6 (GitHub #36): last scan's finds after a restart
@@ -1541,8 +1518,6 @@ function Show-YumSecurity {
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumSecurityExplanation -State $s.Tag }catch{} })
         $ui.Act.Add_Click({param($s,$e) try{ $s.Tag['ClickButton']=$s; Invoke-YumSecurityAction -State $s.Tag }catch{} })
         $ui.Act2.Add_Click({param($s,$e) try{ $s.Tag['ClickButton']=$s; Invoke-YumSecurityAction -State $s.Tag -Second }catch{} })
-        $ui.Links.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{param($s,$e)
-            try{ $b=$e.OriginalSource; if($b -is [System.Windows.Controls.Button] -and [string]$b.Tag -match '^https://'){ Start-Process ([string]$b.Tag) } }catch{} })
         $ui.Reload.Add_Click({param($s,$e) try{ Start-YumSecurityLoad -State $s.Tag }catch{} })
         $ui.ClamUpdate.Add_Click({param($s,$e) try{ Start-YumClamDbUpdate -State $s.Tag }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
         $ui.ClamQuick.Add_Click({param($s,$e) try{ Start-YumClamScanRun -State $s.Tag -Kind Quick }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })

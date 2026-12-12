@@ -4,43 +4,35 @@
 # 5.18.0: Security - is this PC protected, and is anything hiding where malware hides?
 #
 # Research (Docs/COMPETITIVE-REVIEW.md, November 2026):
-#   - YUMRAM is not an antivirus or a VPN (those need a kernel driver, daily signatures and servers). It reads the
-#     protection you have - ANY brand, through Windows Security Center - and says what to fix.
+#   - 5.28.7: YUMRAM has its own antivirus (real-time file and program checks, scanner, daily threat database,
+#     ransomware guard) and its own free VPN; the Antivirus and VPN rows show those and only list other products
+#     you already have (Windows Security Center) - nothing else is recommended or linked.
 #   - Own threat check (no outside engine): the persistence places malware uses (MITRE ATT&CK T1547.001 Run keys /
 #     Startup folder, T1053.005 scheduled tasks, T1543.003 services, T1546.003 WMI event subscriptions), a hijacked
 #     hosts file or proxy, browser policies that force extensions. Like Sysinternals Autoruns / FRST, in plain words.
 #     It only reports - nothing is deleted; "Startup apps" turns startup items off reversibly.
-#   - Virus scans: YUMRAM's own scanner (Core\YumScan.ps1, 5.27.8 replaced ClamAV). Honest note: a second opinion next
-#     to your antivirus, not your only protection.
+#   - Virus scans: YUMRAM's own scanner (Core\YumScan.ps1, 5.27.8 replaced ClamAV).
 #   - Memory integrity is shown as "your call" only: it blocks undervolting tools such as ThrottleStop.
 
+# Other VPN apps YUMRAM recognises (to say what is installed or connected - YUMRAM has its own VPN, so it does not
+# recommend or open them; 5.28.7, user: "do it itself ... not rely on other programs").
 $script:YumSecurityVpnApps=@(
-    @{M='(?i)^Proton ?VPN';N='Proton VPN';Url='https://protonvpn.com/download';Note='Open-source apps, audited no-logs policy, free plan without a data cap.'}
-    @{M='(?i)^Mullvad VPN';N='Mullvad VPN';Url='https://mullvad.net/download';Note='Open-source app (audited by Cure53), no account email needed.'}
-    @{M='(?i)^WireGuard';N='WireGuard';Url='https://www.wireguard.com/install/';Note='Open-source VPN protocol and app; works with configs from Proton, Mullvad and others.'}
-    @{M='(?i)^Windscribe';N='Windscribe';Url='https://windscribe.com/download';Note='Free plan with 10 GB a month.'}
-    @{M='(?i)^NordVPN';N='NordVPN';Url='';Note=''}
-    @{M='(?i)^ExpressVPN';N='ExpressVPN';Url='';Note=''}
-    @{M='(?i)^Surfshark';N='Surfshark';Url='';Note=''}
-    @{M='(?i)Private Internet Access';N='Private Internet Access';Url='';Note=''}
-    @{M='(?i)^OpenVPN';N='OpenVPN';Url='';Note=''}
+    @{M='(?i)^Proton ?VPN';N='Proton VPN'}
+    @{M='(?i)^Mullvad VPN';N='Mullvad VPN'}
+    @{M='(?i)^WireGuard';N='WireGuard'}
+    @{M='(?i)^Windscribe';N='Windscribe'}
+    @{M='(?i)^NordVPN';N='NordVPN'}
+    @{M='(?i)^ExpressVPN';N='ExpressVPN'}
+    @{M='(?i)^Surfshark';N='Surfshark'}
+    @{M='(?i)Private Internet Access';N='Private Internet Access'}
+    @{M='(?i)^OpenVPN';N='OpenVPN'}
 )
 
-# Non-Microsoft recommendations shown on the page (owner's preference; research above).
+# 5.28.7: YUMRAM's own protection and VPN are what the page offers - no other products or their websites.
 $script:YumSecurityAdvice=[ordered]@{
-    Antivirus='Want something other than Microsoft Defender? Bitdefender Antivirus Free uses the same engine as Bitdefender''s paid suites and scores at the top of independent lab tests. Avoid Avast / AVG (fined $16.5M by the US FTC in 2024 for selling users'' browsing data) and Kaspersky (banned in the US since 2024 - no updates there). Only ever run ONE real-time antivirus.'
-    SecondOpinion='Free second-opinion scanners (scan only, next to your antivirus): Emsisoft Emergency Kit, ESET Online Scanner, Malwarebytes AdwCleaner (adware) and Trellix Stinger.'
-    Vpn='A VPN hides your traffic on public Wi-Fi and from your internet provider. Proton VPN (free, no data cap, open-source apps, audited) or Mullvad (paid, open-source app audited by Cure53, best for privacy).'
+    Antivirus='YUMRAM''s own antivirus is built in and free, with no account: new files are checked as they arrive (Downloads, desktop, temporary and startup folders), programs are checked as they start, the virus scanner uses a threat database updated every day, and the ransomware guard pauses a program that starts locking your files. Microsoft Defender, built into Windows, can keep running next to it.'
+    Vpn='A VPN hides your traffic on public Wi-Fi and from your internet provider. YUMRAM has its own free VPN - no account, no data cap - on the VPN page: one click connects.'
 }
-$script:YumSecurityLinks=[ordered]@{
-    'Bitdefender Antivirus Free'='https://www.bitdefender.com/en-us/solutions/free'
-    'Emsisoft Emergency Kit'='https://www.emsisoft.com/en/home/emergency-kit/'
-    'ESET Online Scanner'='https://www.eset.com/int/home/online-scanner/'
-    'Malwarebytes AdwCleaner'='https://www.malwarebytes.com/adwcleaner'
-    'Proton VPN'='https://protonvpn.com/download'
-    'Mullvad VPN'='https://mullvad.net/download'
-}
-
 function New-YumSecurityRow {
     param([string]$Area,[string]$Name,[string]$State,[string]$Text,[string]$Advice='',[string]$Action='',[string]$ActionText='',$Data=$null,[string]$StateText='')
     # State: Good / Warning / Bad / Info. Action: an id the page knows how to run (never runs by itself).
@@ -73,18 +65,22 @@ function Get-YumSecurityChecks {
     # 5.27.5: inline check - the Security page's background runspace does not load Core\Native.ps1, so
     # Test-YumIsElevated was missing there and the exclusions line never showed, even as administrator.
     $admin=$false; try{ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }catch{}
-    # --- Antivirus (any brand)
+    # --- Antivirus: YUMRAM's own (5.28.7, user: "do it itself") - real-time file check + program check (YUMRAM Guard),
+    # the scanner and the ransomware guard. Other antivirus programs registered with Windows are listed, never offered.
     $av=@(Get-YumAntivirusProducts)
     $on=@($av | Where-Object On)
-    if($on.Count -eq 0){
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' 'Bad' 'No antivirus is protecting this PC right now.' $script:YumSecurityAdvice.Antivirus 'links' 'Choose an antivirus'))
+    $yOn=($script:Yum.Config['GuardEnabled'] -ne $false -and $script:Yum.Config['GuardFiles'] -ne $false)
+    $third=@($on | Where-Object { -not $_.IsMicrosoft })
+    $stale=@($on | Where-Object { -not $_.UpToDate })
+    $names=@($on | ForEach-Object { if($_.IsMicrosoft){'Microsoft Defender (built into Windows)'}else{$_.Name} })
+    $also=$(if($names.Count){' Also on: {0}.{1}' -f ($names -join ', '),$(if($stale.Count){' Its virus list is out of date - open it and update.'}else{''})}else{''})
+    $clash=$(if($third.Count -gt 1){' Two other real-time antivirus programs fight each other and slow the PC - keep one.'}else{''})
+    if($yOn){
+        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($clash -or $stale.Count){'Warning'}else{'Good'}) ('On: YUMRAM''s own antivirus checks new files as they arrive and programs as they start.'+$also+$clash) $script:YumSecurityAdvice.Antivirus))
+    } elseif($on.Count){
+        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ('YUMRAM''s own real-time protection is off.'+$also+$clash) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
     } else {
-        $stale=@($on | Where-Object { -not $_.UpToDate })
-        $names=($on | ForEach-Object { if($_.IsMicrosoft){'Microsoft Defender (built into Windows)'}else{$_.Name} }) -join ', '
-        $state=if($stale.Count){'Warning'}elseif($on.Count -gt 1 -and @($on | Where-Object { -not $_.IsMicrosoft }).Count -gt 1){'Warning'}else{'Good'}
-        $text=('On: {0}.{1}{2}' -f $names,$(if($stale.Count){' Its virus list is out of date - open it and update.'}else{' Virus list up to date.'}),$(if(@($on | Where-Object { -not $_.IsMicrosoft }).Count -gt 1){' Two real-time antivirus programs fight each other and slow the PC - keep one.'}else{''}))
-        $adv=if(@($on | Where-Object { -not $_.IsMicrosoft }).Count -eq 0){ $script:YumSecurityAdvice.Antivirus }else{ 'A third-party antivirus is protecting you; Windows turns Defender''s real-time scanning off by itself.' }
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $state $text $adv 'links' 'Other antivirus options'))
+        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' 'Bad' 'No antivirus is protecting this PC right now - YUMRAM''s own real-time protection is off.' $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
     }
     # --- Microsoft Defender details (only when it is the one protecting you)
     if(@($on | Where-Object IsMicrosoft).Count -and -not @($on | Where-Object { -not $_.IsMicrosoft }).Count){
@@ -188,12 +184,11 @@ function Get-YumVpnStatus {
     if($up.Count){
         $rows+=New-YumSecurityRow 'Network' 'VPN' 'Good' ('Connected: {0}.' -f (($up | Select-Object -Unique) -join ', ')) $script:YumSecurityAdvice.Vpn
     } elseif($apps.Count){
-        $a=$apps[0]
-        $rows+=New-YumSecurityRow 'Network' 'VPN' 'Info' (('{0} is installed but not connected.' -f (($apps | ForEach-Object Name) -join ', '))+$privNote) ('Connect on public Wi-Fi (cafés, hotels, airports) or whenever you want privacy. '+$script:YumSecurityAdvice.Vpn) 'vpnapp' $(if([IO.File]::Exists((Join-Path $env:ProgramFiles 'Mullvad VPN\resources\mullvad.exe'))){'Connect Mullvad VPN'}else{'Open '+$a.Name}) $a
+        $rows+=New-YumSecurityRow 'Network' 'VPN' 'Info' (('Not connected. {0} is installed too.' -f (($apps | ForEach-Object Name) -join ', '))+$privNote) ('Connect on public Wi-Fi (cafés, hotels, airports) or whenever you want privacy. '+$script:YumSecurityAdvice.Vpn) 'openvpn' 'Open YUMRAM VPN ›'
     } elseif($priv.Count){
-        $rows+=New-YumSecurityRow 'Network' 'VPN' 'Info' ('{0} is on: a private network between your own devices, not a privacy VPN. Web traffic does not go through it, so websites and your internet provider still see your own connection.' -f ($priv -join ' and ')) ('It connects your own PCs and phones to each other. To hide your browsing on public Wi-Fi, use a VPN as well. '+$script:YumSecurityAdvice.Vpn) 'links' 'VPN options' $null 'Private network'
+        $rows+=New-YumSecurityRow 'Network' 'VPN' 'Info' ('{0} is on: a private network between your own devices, not a privacy VPN. Web traffic does not go through it, so websites and your internet provider still see your own connection.' -f ($priv -join ' and ')) ('It connects your own PCs and phones to each other. To hide your browsing on public Wi-Fi, use a VPN as well. '+$script:YumSecurityAdvice.Vpn) 'openvpn' 'Open YUMRAM VPN ›' $null 'Private network'
     } else {
-        $rows+=New-YumSecurityRow 'Network' 'VPN' 'Info' 'No VPN installed.' $script:YumSecurityAdvice.Vpn 'links' 'VPN options'
+        $rows+=New-YumSecurityRow 'Network' 'VPN' 'Info' 'Not connected.' $script:YumSecurityAdvice.Vpn 'openvpn' 'Open YUMRAM VPN ›'
     }
     return $rows
 }
