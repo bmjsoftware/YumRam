@@ -208,6 +208,8 @@ function New-YumRamRuntime {
         CpuCareGameOverride = 0
         CommunityKnowledge = $null
         CommunityPromptPending = $false
+        CommunityGamesPending = $false
+        CommunityGamesNextTry = [datetime]::MinValue
         CommunityFetchPs = $null
         CommunityFetchAsync = $null
         LastMemoryCombine = $null

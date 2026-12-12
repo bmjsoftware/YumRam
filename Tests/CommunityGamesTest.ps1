@@ -1,0 +1,203 @@
+﻿#requires -Version 5.1
+# 5.28.7: real game results (opt-in) and the game detection they depend on.
+#  1. Games in Steam / Epic / Xbox / "Games" folders are noticed by the live loop; launchers, crash reporters,
+#     installers and helpers are not.
+#  2. Only the needed numbers are shared: no paths, times of day, user or PC names; names are cleaned; the check
+#     rejects anything else.
+#  3. Opted in with a results server: shared quietly, at most once a day, never the same sessions twice; without a
+#     server it never opens the browser by itself. Not decided: asked once, after 3 games, only when the window shows.
+#  4. The results server keeps only the listed fields (when Node.js is available).
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+try{ (Get-Process -Id $PID).PriorityClass='Idle' }catch{}
+$repo=Split-Path -Parent $PSScriptRoot
+. (Join-Path $repo 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false
+function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw $Message } }
+$tmp=Join-Path $env:TEMP ('yum-cg-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $tmp | Out-Null
+try{
+    # ---- 1. game folders (the worker's own functions, loaded from its text)
+    $wt=[IO.File]::ReadAllText((Join-Path $repo 'Core\TelemetryWorker.ps1'))
+    foreach($fn in 'Test-GameFolderPath','Get-GameImagePath'){
+        $m=[regex]::Match($wt,"(?ms)^function $fn \{.*?^\}(?=\r?\n(function |\r?\n|try ))"); Assert-That $m.Success "$fn is in the telemetry worker"
+        . ([scriptblock]::Create($m.Value))
+    }
+    $games=@(
+        @('DREADMOOR','C:\Program Files (x86)\Steam\steamapps\common\DREADMOOR\DREADMOOR.exe'),
+        @('Borderlands4','D:\SteamLibrary\steamapps\common\Borderlands 4\OakGame\Binaries\Win64\Borderlands4.exe'),
+        @('FortniteClient-Win64-Shipping','C:\Program Files\Epic Games\Fortnite\FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe'),
+        @('Starfield','C:\XboxGames\Starfield\Content\Starfield.exe'),
+        @('witcher3','C:\GOG Games\The Witcher 3\bin\x64\witcher3.exe'))
+    foreach($g in $games){ Assert-That (Test-GameFolderPath -Name $g[0] -Path $g[1]) ('{0} should count as a game' -f $g[1]) }
+    $not=@(
+        @('steamwebhelper','C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe'),
+        @('UnityCrashHandler64','C:\Program Files (x86)\Steam\steamapps\common\DREADMOOR\UnityCrashHandler64.exe'),
+        @('CrashReportClient','C:\Program Files\Epic Games\Fortnite\Engine\Binaries\Win64\CrashReportClient.exe'),
+        @('VC_redist.x64','C:\Program Files (x86)\Steam\steamapps\common\Steamworks Shared\_CommonRedist\vcredist\2022\VC_redist.x64.exe'),
+        @('EpicGamesLauncher','C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe'),
+        @('EasyAntiCheat_EOS','C:\Program Files (x86)\EasyAntiCheat_EOS\EasyAntiCheat_EOS.exe'),
+        @('start_protected_game','C:\Program Files (x86)\Steam\steamapps\common\Helldivers 2\launcher\start_protected_game.exe'),
+        @('notepad','C:\Windows\System32\notepad.exe'),
+        @('Code','C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe'))
+    foreach($g in $not){ Assert-That (-not (Test-GameFolderPath -Name $g[0] -Path $g[1])) ('{0} is not a game' -f $g[1]) }
+    Assert-That (-not (Test-GameFolderPath -Name 'x' -Path '')) 'no path, no game'
+    $me=Get-GameImagePath -ProcessId $PID
+    Assert-That ($me -like '*powershell.exe') ('the path of a running process is read ({0})' -f $me)
+    # the live check runs over every process quickly (it runs every 2 s)
+    $Config=$script:Yum.Config
+    $snapFn=[regex]::Match($wt,'(?ms)^function Get-GameSnapshot \{.*?^\}(?=\r?\n(function |\r?\n|try ))').Value; . ([scriptblock]::Create($snapFn))
+    $script:KnownGameSet=$null; $script:GameFolderCache=New-Object 'System.Collections.Generic.Dictionary[int,string]'
+    $sw=[Diagnostics.Stopwatch]::StartNew(); $first=Get-GameSnapshot; $cold=$sw.ElapsedMilliseconds
+    $sw.Restart(); [void](Get-GameSnapshot); $warm=$sw.ElapsedMilliseconds
+    Assert-That ($warm -lt 400) ('a repeated game check takes {0} ms (expect well under 400)' -f $warm)
+    Assert-That ($script:GameFolderCache.Count -gt 10) 'process paths are remembered between checks'
+    "Game check on this PC: first $cold ms, then $warm ms; game running now: $([bool]$first.Detected) $($first.ProcessName)"
+
+    # ---- 2. what is shared
+    $script:Yum.ConfigDirectory=$tmp
+    $now=Get-Date
+    $mk={ param($name,$mins,$care,$ago,$cpu,$hot) [pscustomobject]@{Name=$name;Started=$now.AddHours(-$ago).ToString('o');Minutes=$mins;UserGoalGB=4;GameGoalGB=3.5;StartAvailableGB=9.1;MinAvailableGB=2.4+$ago/10;TopUps=1;FreedGB=0.6;CpuAvg=$cpu;CpuMax=$cpu+30;GpuMax=97;MaxTempC=$hot;Priority='High';Device='Desktop';OnBattery=$false;GpuState='Good';GpuText='Runs on the GPU';GpuPath='C:\Users\Jer\Games\Secret Game\game.exe';CareLevel=$care} }
+    $sessions=@((& $mk 'DREADMOOR' 42.5 'Balanced' 30 35 78),(& $mk 'DREADMOOR' 20 'Balanced' 20 45 81),(& $mk 'helldivers2' 95 'Strong' 10 60 88),(& $mk 'Bad<Name>/C:\x' 5 'Weird' 5 10 $null))
+    ConvertTo-Json -InputObject $sessions -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8
+    $machine=[pscustomobject]@{Cpu='AMD Ryzen 7 7800X3D 8-Core Processor';CpuKey='amd ryzen 7 7800x3d 8-core processor';Cores=8;Threads=16;Hybrid=$false;CacheGroups=1;Laptop=$false;Windows='Windows 11 build 26300'}
+    $all=@(Get-YumGameSessionsForSharing)
+    Assert-That ($all.Count -eq 4) ('4 sessions read ({0})' -f $all.Count)
+    Assert-That (@(Get-YumGameSessionsForSharing -Since $sessions[1].Started).Count -eq 2) 'only newer sessions after -Since'
+    $p=New-YumGameSessionsPayload -Sessions $all -Machine $machine -Gpu 'NVIDIA GeForce RTX 4070' -RamGB 32
+    Assert-That ($null -ne $p) 'a payload is made'
+    Assert-That ((Test-YumGameSessionsPayload -Payload $p) -eq '') ('the payload passes its own check: {0}' -f (Test-YumGameSessionsPayload -Payload $p))
+    $text=ConvertTo-YumCommunityText -Payload $p
+    foreach($bad in 'GpuPath','GpuText','Started','Jer','Secret','C:\\','UserGoalGB','Priority','FreedGB'){ Assert-That (-not $text.Contains($bad)) ('"{0}" is never shared' -f $bad) }
+    $allowedGame=@('Game','CareLevel','Sessions','Minutes','CpuAvg','CpuMax','GpuMax','LowestFreeGB','TopUps','HottestC','OnBattery')
+    $allowedPc=@('Cpu','CpuKey','Cores','Threads','Hybrid','Laptop','Windows','Gpu','RamGB')
+    $j=$text | ConvertFrom-Json
+    Assert-That (@(Compare-Object @($j.PSObject.Properties.Name) @('Schema','Kind','App','Day','Machine','Games')).Count -eq 0) 'top level: only Schema Kind App Day Machine Games'
+    Assert-That (@($j.Machine.PSObject.Properties.Name | Where-Object { $_ -notin $allowedPc }).Count -eq 0) 'PC: only the listed fields'
+    foreach($g in @($j.Games)){ Assert-That (@($g.PSObject.Properties.Name | Where-Object { $_ -notin $allowedGame }).Count -eq 0) ('game: only the listed fields ({0})' -f (($g.PSObject.Properties.Name) -join ',')) }
+    $dm=@($j.Games | Where-Object { $_.Game -eq 'DREADMOOR' })
+    Assert-That ($dm.Count -eq 1 -and $dm[0].Sessions -eq 2 -and $dm[0].Minutes -eq 63 -and $dm[0].CpuAvg -eq 40 -and $dm[0].HottestC -eq 81 -and $dm[0].LowestFreeGB -eq 4.4) ('DREADMOOR summed: {0}' -f (ConvertTo-Json $dm -Compress))
+    Assert-That (@($j.Games | Where-Object { $_.Game -eq 'helldivers2' -and $_.CareLevel -eq 'Strong' }).Count -eq 1) 'each CPU care level is its own row'
+    $odd=@($j.Games | Where-Object { $_.Game -like 'BadName*' })
+    Assert-That ($odd.Count -eq 1 -and $odd[0].Game -eq 'BadNameCx' -and $odd[0].CareLevel -eq 'Balanced' -and $null -eq $odd[0].HottestC) ('odd names are cleaned, unknown care levels read as Balanced: {0}' -f (ConvertTo-Json $odd -Compress))
+    # the check rejects what should not be there
+    $t1=$text | ConvertFrom-Json; $t1.Games[0].Game='C:\Users\Jer\x'; Assert-That ((Test-YumGameSessionsPayload -Payload $t1) -ne '') 'a path as a game name is rejected'
+    $t2=$text | ConvertFrom-Json; $t2.Games[0].CpuAvg=250; Assert-That ((Test-YumGameSessionsPayload -Payload $t2) -ne '') 'impossible load is rejected'
+    $t3=$text | ConvertFrom-Json; $t3.Games[0].CareLevel='Max'; Assert-That ((Test-YumGameSessionsPayload -Payload $t3) -ne '') 'unknown care level is rejected'
+    Assert-That ($null -eq (New-YumGameSessionsPayload -Sessions @() -Machine $machine -Gpu '' -RamGB 0)) 'no sessions, nothing to share'
+
+    # ---- 3. sending and asking
+    $script:Posted=@(); $script:Opened=@(); $script:Asked=0
+    $postStub={ param($url,$body) $script:Posted+=,@($url,$body); '{"ok":true}' }
+    $r=Send-YumCommunityResults -Payload $p -Poster $postStub -Opener { param($u) $script:Opened+=$u }
+    Assert-That ($r.Success -and $script:Opened.Count -eq 1 -and $script:Opened[0] -like 'https://github.com/bmjsoftware/YumRam/issues/new*' -and $script:Opened[0] -like '*Game%20results*') 'without a results server: a pre-filled GitHub page'
+    function Update-YumConfigValue { param($Name,$Value) $script:Yum.Config[$Name]=$Value }
+    function Show-YumCommunityShareDialog { param($Reason,$Payload) $script:Asked++; return $false }
+    function Get-YumCommunityMachine { $machine }
+    function Get-YumCommunityGpuName { 'NVIDIA GeForce RTX 4070' }
+    function Get-YumCommunityRamGB { 32 }
+    function Send-YumCommunityResults { param($Payload,$Poster,$Opener) $script:Posted+=,@('x',(ConvertTo-YumCommunityText -Payload $Payload)); [pscustomobject]@{Success=$true;Reason='ok'} }
+    $c=$script:Yum.Config
+    foreach($k in 'CommunityGamesAsked','CommunityGamesSentThrough','CommunityGamesLastSent','CommunityShareEnabled','CommunityEndpoint'){ $c[$k]=$null }
+    $c['CommunityShareEnabled']=$true; $c['CommunityEndpoint']=''
+    $script:Posted=@()
+    Assert-That (Invoke-YumCommunityAfterGame) 'opted in without a server: done'
+    Assert-That ($script:Posted.Count -eq 0) 'opted in without a server: nothing sent, no browser opened by itself'
+    $c['CommunityEndpoint']='https://results.example.test'
+    Assert-That (Invoke-YumCommunityAfterGame) 'opted in: done'
+    Assert-That ($script:Posted.Count -eq 1) ('opted in: shared once ({0})' -f $script:Posted.Count)
+    Assert-That ([string]$c['CommunityGamesSentThrough'] -eq $sessions[3].Started) 'the newest shared session is remembered'
+    [void](Invoke-YumCommunityAfterGame)
+    Assert-That ($script:Posted.Count -eq 1) 'the same sessions are never sent twice'
+    $more=@($sessions)+@((& $mk 'DREADMOOR' 30 'Balanced' 0 30 75)); ConvertTo-Json -InputObject $more -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8
+    [void](Invoke-YumCommunityAfterGame)
+    Assert-That ($script:Posted.Count -eq 1) 'at most once a day'
+    $c['CommunityGamesLastSent']=[datetime]::UtcNow.AddHours(-21).ToString('o')
+    [void](Invoke-YumCommunityAfterGame)
+    Assert-That ($script:Posted.Count -eq 2) 'a day later the new session is shared'
+    $sent=$script:Posted[1][1] | ConvertFrom-Json
+    Assert-That (@($sent.Games).Count -eq 1 -and $sent.Games[0].Sessions -eq 1 -and $sent.Games[0].Minutes -eq 30) ('only the new session: {0}' -f $script:Posted[1][1])
+    # not decided yet: asked once, after 3 games, only while the window is on screen and no game runs
+    foreach($k in 'CommunityGamesSentThrough','CommunityGamesLastSent'){ $c[$k]='' }; $c['CommunityShareEnabled']=$false; $script:Posted=@()
+    $script:Yum.Window=$null
+    Assert-That (-not (Invoke-YumCommunityAfterGame)) 'window hidden: try again later'
+    $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Normal}
+    $script:Yum.GameSession=@{Name='x'}
+    Assert-That (-not (Invoke-YumCommunityAfterGame)) 'a game is running: try again later'
+    $script:Yum.GameSession=$null
+    Assert-That (Invoke-YumCommunityAfterGame) 'asked'
+    Assert-That ($script:Asked -eq 1 -and $script:Posted.Count -eq 0) 'asked once, nothing sent without a yes'
+    $c['CommunityGamesAsked']=$true
+    [void](Invoke-YumCommunityAfterGame); Assert-That ($script:Asked -eq 1) 'never asked twice'
+    $c['CommunityGamesAsked']=$false
+    ConvertTo-Json -InputObject @($sessions[0],$sessions[1]) -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8
+    [void](Invoke-YumCommunityAfterGame); Assert-That ($script:Asked -eq 1) 'not asked before 3 games'
+    Assert-That (-not [bool](Get-Content -Raw (Join-Path $repo 'Config\default-config.json') | ConvertFrom-Json).CommunityShareEnabled) 'sharing is off by default'
+
+    # ---- 4. the results server keeps only the listed fields
+    $node=Get-Command node -ErrorAction SilentlyContinue
+    if($node){
+        $js=Join-Path $tmp 'worker.mjs'; Copy-Item (Join-Path $repo 'Server\community-worker.js') $js
+        $extra=$text | ConvertFrom-Json; $extra.Machine | Add-Member NoteProperty UserName 'Jer'; $extra.Games[0] | Add-Member NoteProperty Path 'C:\x'
+        $in=Join-Path $tmp 'in.json'; [IO.File]::WriteAllText($in,(ConvertTo-Json $extra -Depth 6))
+        $runner=Join-Path $tmp 'run.mjs'
+        [IO.File]::WriteAllText($runner,@'
+import w from "./worker.mjs"; import fs from "fs";
+const store = new Map(); const env = { DAILY_SALT: "s", EXPORT_TOKEN: "t", RESULTS: { get: async k => store.get(k) ?? null, put: async (k, v) => { store.set(k, v); }, list: async ({ prefix }) => ({ keys: [...store.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })), list_complete: true }) } };
+const body = fs.readFileSync(process.argv[2], "utf8");
+const r1 = await w.fetch(new Request("https://x/submit", { method: "POST", body }), env);
+const bad = JSON.parse(body); bad.Games[0].Game = "C:\\Users\\x"; const r2 = await w.fetch(new Request("https://x/submit", { method: "POST", body: JSON.stringify(bad) }), env);
+const ex = await (await w.fetch(new Request("https://x/export?token=t"), env)).json();
+console.log(JSON.stringify({ ok: r1.status, bad: r2.status, stored: ex }));
+'@)
+        Push-Location $tmp; try{ $out=& $node.Source $runner $in 2>&1 | Out-String }finally{ Pop-Location }
+        $res=$out | ConvertFrom-Json
+        Assert-That ($res.ok -eq 200 -and $res.bad -eq 400 -and @($res.stored).Count -eq 1) ('server: accepts good, rejects a path: {0}' -f $out)
+        $st=ConvertTo-Json $res.stored -Depth 6
+        Assert-That (-not $st.Contains('Jer') -and -not $st.Contains('C:\\x') -and $st.Contains('DREADMOOR')) ('server keeps only the listed fields: {0}' -f $st)
+        'Results server check: ran with Node.js'
+    }else{ 'Results server check: skipped (no Node.js)' }
+
+    # ---- 5. using shared results: the weekly file's Games section and what YUMRAM does with it
+    $mkSub={ param($cpu,$gpu,$ram,$lap,$low,$hot,$tops,$mins) [pscustomobject]@{Schema=1;Kind='yumram-game-sessions';App='5.28.7';Day='2026-12-12';Machine=[pscustomobject]@{Cpu=$cpu;CpuKey=$cpu.ToLower();Cores=8;Threads=16;Hybrid=$false;Laptop=$lap;Windows='Windows 11 build 26100';Gpu=$gpu;RamGB=$ram};Games=@([pscustomobject]@{Game='DREADMOOR';CareLevel='Balanced';Sessions=2;Minutes=$mins;CpuAvg=40;CpuMax=80;GpuMax=99;LowestFreeGB=$low;TopUps=$tops;HottestC=$hot;OnBattery=$false})} }
+    $subs=@((& $mkSub 'CPU A' 'GPU 1' 16 $true 0.9 97 3 60),(& $mkSub 'CPU B' 'GPU 2' 16 $true 1.2 96 2 60),(& $mkSub 'CPU C' 'GPU 3' 16 $false 1.0 70 2 60),(& $mkSub 'CPU A' 'GPU 1' 16 $true 1.4 80 1 30),(& $mkSub 'CPU D' 'GPU 4' 32 $false 9.5 60 0 60))
+    $kn=@(New-YumGameKnowledge -Submissions $subs)
+    Assert-That ($kn.Count -eq 1) ('only DREADMOOR on 16 GB has 3 different PCs ({0} rows)' -f $kn.Count)
+    $k=$kn[0]
+    Assert-That ($k.RamBand -eq '16' -and $k.Pcs -eq 3 -and $k.Hours -eq 3.5 -and $k.LowFreeGB -eq 1.0 -and $k.TopUpsPerHour -eq 2.29 -and $k.HotLaptopShare -eq 1 -and $k.HotDesktopShare -eq 0) ('summary: {0}' -f (ConvertTo-Json $k -Compress))
+    $doc=[pscustomobject]@{Schema=1;Cpus=@();Games=@($kn | ForEach-Object { [pscustomobject]$_ })}
+    $info=Get-YumCommunityGameInfo -Game 'DREADMOOR.exe' -TotalGB 15.7 -Doc $doc
+    Assert-That ($null -ne $info -and $info.RunsLow -and $info.HotLaptops -and -not $info.HotDesktops -and $info.Pcs -eq 3) 'this PC (16 GB) gets the 16 GB results'
+    Assert-That ($null -eq (Get-YumCommunityGameInfo -Game 'DREADMOOR' -TotalGB 31.9 -Doc $doc)) 'a 32 GB PC does not get 16 GB results'
+    Assert-That ($null -eq (Get-YumCommunityGameInfo -Game 'OtherGame' -TotalGB 16 -Doc $doc)) 'other games get nothing'
+    Assert-That ($null -eq (Get-YumCommunityGameInfo -Game 'DREADMOOR' -TotalGB 16 -Doc ([pscustomobject]@{Schema=1;Cpus=@()}))) 'an older file without Games is fine'
+    $adv=@(Get-YumGameSessionAdvice -Session ([pscustomobject]@{Name='DREADMOOR';Device='Laptop';MaxTempC=$null;Community=$info}))
+    Assert-That (@($adv | Where-Object { $_ -like '*16 GB of memory*runs low*' }).Count -eq 1 -and @($adv | Where-Object { $_ -like '*laptops run very hot*' }).Count -eq 1) ('advice: {0}' -f ($adv -join ' / '))
+    # the file YUMRAM downloads: read from disk, cached, honours "Use game results shared by other people"
+    ConvertTo-Json -InputObject $doc -Depth 6 | Set-Content -LiteralPath (Join-Path $tmp 'cpu-community.json') -Encoding UTF8
+    $script:Yum['GameCommunityCache']=$null; $script:Yum.Config['CommunityUseShared']=$true
+    Assert-That ($null -ne (Get-YumCommunityGameInfo -Game 'DREADMOOR' -TotalGB 16)) 'read from the downloaded file'
+    $script:Yum.Config['CommunityUseShared']=$false
+    Assert-That ($null -eq (Get-YumCommunityGameInfo -Game 'DREADMOOR' -TotalGB 16)) 'switched off: not used'
+    $script:Yum.Config['CommunityUseShared']=$true
+    # a game that runs low here gets a light RAM clean when it starts (automatic care), once
+    $script:Cleans=0; function Request-YumCleanup { param([switch]$Force) $script:Cleans++ }
+    function Set-YumGamePriority { param($Process) }
+    $script:Yum.Config['AutoCleanOnGameStart']=$false; $script:Yum['LastGamePrepUtc']=$null; $script:Yum.GameSession=$null; $script:Yum.GameWasRunning=$false; $script:Yum.LastGamePid=0
+    $snap=[pscustomobject]@{Game=[pscustomobject]@{Detected=$true;ProcessId=999999;ProcessName='DREADMOOR'};Memory=[pscustomobject]@{AvailableGB=5.0;TotalGB=15.7};CPU=20;GPU3D=50}
+    Update-YumGameState -Snapshot $snap; Update-YumGameState -Snapshot $snap
+    Assert-That ($script:Cleans -eq 1) ('one light RAM clean when a memory-hungry game starts ({0})' -f $script:Cleans)
+    Assert-That ($null -ne $script:Yum.GameSession.Community -and [bool]$script:Yum.GameSession.Community.RunsLow) 'the running session knows the shared results'
+    $script:Yum.GameSession=$null; $script:Yum.GameWasRunning=$false; $script:Cleans=0
+    $snap.Game.ProcessName='OtherGame'; $snap.Game.ProcessId=999998; Update-YumGameState -Snapshot $snap
+    Assert-That ($script:Cleans -eq 0) 'no clean for a game without shared results'
+    $script:Yum.GameSession=$null; $script:Yum.GameWasRunning=$false
+    # the builder end to end (from a saved copy of GitHub issues)
+    $issues=@($subs | ForEach-Object { [pscustomobject]@{state_reason=$null;user=[pscustomobject]@{login=('user-'+($_.Machine.Cpu -replace ' ',''))};body=("### Results`n`n``````json`n{0}`n``````" -f (ConvertTo-Json $_ -Depth 6))} })
+    $if=Join-Path $tmp 'issues.json'; ConvertTo-Json -InputObject $issues -Depth 8 | Set-Content -LiteralPath $if -Encoding UTF8
+    $outFile=Join-Path $tmp 'built.json'
+    $bo=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'Tools\Build-CommunityKnowledge.ps1') -IssuesFile $if -Out $outFile 2>&1 | Out-String
+    $built=Get-Content -LiteralPath $outFile -Raw | ConvertFrom-Json
+    Assert-That (@($built.Games).Count -eq 1 -and [int]$built.Games[0].Pcs -eq 3) ('builder writes the Games section: {0}' -f $bo)
+    $sh=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'Tools\Show-CommunityGames.ps1') -IssuesFile $if -Pcs 2>&1 | Out-String
+    Assert-That ($sh -match '5 shared game results read, 0 rejected, 1 games, 4 different PCs' -and $sh -match 'DREADMOOR') ('viewer: {0}' -f $sh)
+    'CommunityGamesTest passed.'
+}finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }

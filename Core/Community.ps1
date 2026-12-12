@@ -70,10 +70,137 @@ function Test-YumCommunityPayload {
 
 function ConvertTo-YumCommunityText { param($Payload) return (ConvertTo-Json -InputObject $Payload -Depth 6) }
 
+# ---------------------------------------------------------------- 5.28.7: real games people play (opt-in)
+# Only what helps tune games per kind of PC (the user's rule: collect the necessary, nothing else).
+# Per game: its name, how many sessions and minutes, CPU and graphics load, lowest free RAM, RAM top-ups, the hottest
+# reading and the CPU care level in use. Per PC: CPU, graphics card, RAM size, laptop or desktop, Windows build and
+# YUMRAM version. Never: paths, user or PC names, other programs, IDs, addresses or times of day.
+$script:YumCareLevels=@('Off','Gentle','Balanced','Strong')
+
+function ConvertTo-YumCommunityGameName {
+    # A game's process name, cleaned: letters, digits, space . _ + - only, at most 60 characters.
+    param([string]$Name)
+    $n=(([string]$Name) -replace '\.exe$','' -replace '[^A-Za-z0-9 ._+\-]','').Trim()
+    if($n.Length -gt 60){ $n=$n.Substring(0,60) }
+    return $n
+}
+
+function Get-YumCommunityGpuName {
+    # The graphics card games run on: the fast (NVIDIA / AMD / Intel Arc) one when there are two.
+    try{
+        $g=@(Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { [string]$_.Name -and [string]$_.Name -notmatch '(?i)basic display|remote|virtual|parsec|meta|idd|mirror' } | ForEach-Object { [string]$_.Name })
+        $fast=@($g | Where-Object { $_ -match '(?i)nvidia|geforce|rtx|gtx|radeon|arc a|arc b' })
+        $n=if($fast.Count){ $fast[0] }elseif($g.Count){ $g[0] }else{ '' }
+        $n=($n -replace '\((R|TM|C)\)','' -replace '\s+',' ').Trim(); if($n.Length -gt 120){ $n=$n.Substring(0,120) }
+        return $n
+    }catch{ return '' }
+}
+
+function Get-YumCommunityRamGB {
+    try{ return [int][math]::Round([double](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory/1GB,0) }catch{ return 0 }
+}
+
+function Get-YumGameSessionsForSharing {
+    # Game sessions on this PC (game-sessions.json, the last 20 of at least a minute) started after -Since.
+    param([string]$Since='')
+    $list=@()
+    try{ $p=Get-YumGameSessionPath; if(Test-Path -LiteralPath $p){ $list=@(Read-YumJsonList -Path $p) } }catch{ $list=@() }
+    $after=[datetime]::MinValue; if($Since){ try{ $after=[datetime]::Parse($Since,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) }catch{} }
+    return @($list | Where-Object { $null -ne $_ -and [double]$_.Minutes -ge 1 -and $(try{ [datetime]::Parse([string]$_.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -gt $after }catch{ $false }) })
+}
+
+function New-YumGameSessionsPayload {
+    # The exact text that would be shared about the games played on this PC, or $null when there is nothing.
+    param([object[]]$Sessions,$Machine=(Get-YumCommunityMachine),[string]$Gpu=(Get-YumCommunityGpuName),[int]$RamGB=(Get-YumCommunityRamGB))
+    $rows=New-Object System.Collections.Generic.List[object]
+    $groups=@($Sessions | Where-Object { $null -ne $_ } | Group-Object -Property { '{0}|{1}' -f (ConvertTo-YumCommunityGameName ([string]$_.Name)),$(if([string]$_.CareLevel -in $script:YumCareLevels){[string]$_.CareLevel}else{'Balanced'}) })
+    foreach($g in $groups){
+        $name,$care=$g.Name -split '\|',2
+        if(-not $name){ continue }
+        $s=@($g.Group)
+        $num={ param($prop) @($s | ForEach-Object { $_.$prop } | Where-Object { $null -ne $_ -and "$_" -ne '' } | ForEach-Object { [double]$_ }) }
+        $cpuAvg=@(& $num 'CpuAvg'); $cpuMax=@(& $num 'CpuMax'); $gpuMax=@(& $num 'GpuMax'); $low=@(& $num 'MinAvailableGB'); $hot=@(& $num 'MaxTempC')   # @(): one value comes back bare
+        $rows.Add([ordered]@{
+            Game=$name; CareLevel=$care; Sessions=$s.Count
+            Minutes=[int][math]::Round((@($s | ForEach-Object { [double]$_.Minutes }) | Measure-Object -Sum).Sum,0,[MidpointRounding]::AwayFromZero)
+            CpuAvg=$(if($cpuAvg.Count){[int][math]::Round(($cpuAvg | Measure-Object -Average).Average,0)}else{$null})
+            CpuMax=$(if($cpuMax.Count){[int]($cpuMax | Measure-Object -Maximum).Maximum}else{$null})
+            GpuMax=$(if($gpuMax.Count){[int]($gpuMax | Measure-Object -Maximum).Maximum}else{$null})
+            LowestFreeGB=$(if($low.Count){[math]::Round(($low | Measure-Object -Minimum).Minimum,1)}else{$null})
+            TopUps=[int](@($s | ForEach-Object { [int]$_.TopUps }) | Measure-Object -Sum).Sum
+            HottestC=$(if($hot.Count){[int]($hot | Measure-Object -Maximum).Maximum}else{$null})
+            OnBattery=[bool]@($s | Where-Object { [bool]$_.OnBattery }).Count })
+    }
+    if($rows.Count -eq 0){ return $null }
+    $ver='';try{$ver=[string]$script:Yum.Config.Version}catch{}
+    $m=[ordered]@{Cpu=[string]$Machine.Cpu;CpuKey=[string]$Machine.CpuKey;Cores=[int]$Machine.Cores;Threads=[int]$Machine.Threads;Hybrid=[bool]$Machine.Hybrid;Laptop=[bool]$Machine.Laptop;Windows=[string]$Machine.Windows;Gpu=$Gpu;RamGB=$RamGB}
+    return [ordered]@{Schema=$script:YumCommunitySchema;Kind='yumram-game-sessions';App=$ver;Day=(Get-Date).ToUniversalTime().ToString('yyyy-MM-dd');Machine=$m;Games=@($rows.ToArray() | Select-Object -First 40)}
+}
+
+function New-YumGameKnowledge {
+    # 5.28.7: turns shared game results into the "Games" section of the public file: per game and memory group
+    # (8/16/32/64+ GB), how many different PCs, hours, the median lowest free memory, top-ups per hour and how many
+    # laptops / desktops ran very hot. Only rows with -MinPcs different PCs are kept (one odd PC cannot move anything).
+    # $Submissions: checked "yumram-game-sessions" payloads; $AuthorOf: optional submission -> account map.
+    param([object[]]$Submissions,[hashtable]$AuthorOf=@{},[int]$MinPcs=3)
+    $flat=New-Object System.Collections.Generic.List[object]
+    foreach($s in @($Submissions)){
+        if($null -eq $s){ continue }
+        $m=$s.Machine; $author=''; try{ $author=[string]$AuthorOf[[Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($s)] }catch{}
+        $pc=if($author){ 'gh:'+$author }else{ '{0}|{1}|{2}|{3}' -f [string]$m.CpuKey,[string]$m.Gpu,[int]$m.RamGB,[bool]$m.Laptop }
+        $band=Get-YumRamBand -TotalGB ([double]$m.RamGB)
+        foreach($g in @($s.Games)){ if($band){ $flat.Add([pscustomobject]@{Key=('{0}|{1}' -f ([string]$g.Game).ToLowerInvariant(),$band);Game=[string]$g.Game;Band=$band;Pc=$pc;Laptop=[bool]$m.Laptop;G=$g}) } }
+    }
+    $med={ param($v) $x=@($v | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ } | Sort-Object); if($x.Count -eq 0){ return $null }; $i=[int][math]::Floor($x.Count/2); if($x.Count % 2){ return $x[$i] }; return ($x[$i-1]+$x[$i])/2 }
+    $rows=@()
+    foreach($grp in @($flat | Group-Object Key)){
+        $pcs=@($grp.Group | Select-Object -ExpandProperty Pc -Unique); if($pcs.Count -lt $MinPcs){ continue }
+        $mins=(@($grp.Group | ForEach-Object { [double]$_.G.Minutes }) | Measure-Object -Sum).Sum
+        $tops=(@($grp.Group | ForEach-Object { [double]$_.G.TopUps }) | Measure-Object -Sum).Sum
+        # per PC: its lowest free memory and hottest reading (so a PC that shared often counts once)
+        $perPc=@($grp.Group | Group-Object Pc | ForEach-Object {
+            $lows=@($_.Group | ForEach-Object { $_.G.LowestFreeGB } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
+            $hots=@($_.Group | ForEach-Object { $_.G.HottestC } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
+            [pscustomobject]@{Laptop=[bool]$_.Group[0].Laptop;Low=$(if($lows.Count){($lows | Measure-Object -Minimum).Minimum}else{$null});Hot=$(if($hots.Count){($hots | Measure-Object -Maximum).Maximum}else{$null})} })
+        $lap=@($perPc | Where-Object { $_.Laptop -and $null -ne $_.Hot }); $desk=@($perPc | Where-Object { -not $_.Laptop -and $null -ne $_.Hot })
+        $rows+=[ordered]@{Game=$grp.Group[0].Game;RamBand=$grp.Group[0].Band;Pcs=$pcs.Count;Hours=[math]::Round($mins/60,1)
+            LowFreeGB=$(if($null -ne ($v=& $med @($perPc | ForEach-Object { $_.Low }))){[math]::Round($v,1)}else{$null})
+            TopUpsPerHour=$(if($mins -gt 0){[math]::Round($tops/($mins/60),2)}else{0})
+            HotLaptopShare=$(if($lap.Count){[math]::Round(@($lap | Where-Object { $_.Hot -ge 95 }).Count/$lap.Count,2)}else{0})
+            HotDesktopShare=$(if($desk.Count){[math]::Round(@($desk | Where-Object { $_.Hot -ge 90 }).Count/$desk.Count,2)}else{0})}
+    }
+    return @($rows | Sort-Object { -[int]$_.Pcs },{ [string]$_.Game })
+}
+
+function Test-YumGameSessionsPayload {
+    # Rejects anything that is not plausible game-session data, or carries more than it should.
+    param($Payload)
+    try{
+        if($null -eq $Payload -or [int]$Payload.Schema -ne $script:YumCommunitySchema -or [string]$Payload.Kind -ne 'yumram-game-sessions'){return 'wrong format'}
+        $m=$Payload.Machine
+        if([string]::IsNullOrWhiteSpace([string]$m.Cpu) -or ([string]$m.Cpu).Length -gt 120){return 'CPU name missing or too long'}
+        if([int]$m.Threads -lt 1 -or [int]$m.Threads -gt 512 -or [int]$m.Cores -lt 1 -or [int]$m.Cores -gt [int]$m.Threads){return 'impossible core counts'}
+        if(([string]$m.Gpu).Length -gt 120){return 'graphics name too long'}
+        if([int]$m.RamGB -lt 0 -or [int]$m.RamGB -gt 4096){return 'impossible RAM size'}
+        $gs=@($Payload.Games); if($gs.Count -lt 1 -or $gs.Count -gt 40){return 'wrong number of games'}
+        foreach($g in $gs){
+            if([string]$g.Game -notmatch '^[A-Za-z0-9 ._+\-]{1,60}$'){return 'bad game name'}
+            if([string]$g.CareLevel -notin $script:YumCareLevels){return 'bad CPU care level'}
+            if([int]$g.Sessions -lt 1 -or [int]$g.Sessions -gt 1000){return 'bad session count'}
+            if([int]$g.Minutes -lt 1 -or [int]$g.Minutes -gt 100000){return 'bad minutes'}
+            foreach($k in 'CpuAvg','CpuMax','GpuMax'){ $v=$g.$k; if($null -ne $v -and ([double]$v -lt 0 -or [double]$v -gt 100)){return ('bad {0}' -f $k)} }
+            if($null -ne $g.HottestC -and ([double]$g.HottestC -lt 5 -or [double]$g.HottestC -gt 125)){return 'bad temperature'}
+            if($null -ne $g.LowestFreeGB -and ([double]$g.LowestFreeGB -lt 0 -or [double]$g.LowestFreeGB -gt 4096)){return 'bad free RAM'}
+        }
+        return ''
+    }catch{ return ('unreadable: {0}' -f $_.Exception.Message) }
+}
+
 function Send-YumCommunityResults {
     # Sends only what Test-YumCommunityPayload accepts. Returns @{Success;Reason}. -Opener replaces Start-Process (tests).
     param([Parameter(Mandatory)]$Payload,[scriptblock]$Poster,[scriptblock]$Opener)
-    $bad=Test-YumCommunityPayload -Payload $Payload
+    $games=([string]$Payload.Kind -eq 'yumram-game-sessions')   # 5.28.7
+    $bad=if($games){ Test-YumGameSessionsPayload -Payload $Payload }else{ Test-YumCommunityPayload -Payload $Payload }
     if($bad){ return [pscustomobject]@{Success=$false;Reason=('Not sent: {0}.' -f $bad)} }
     $cfg=Get-YumCommunityConfig
     $text=ConvertTo-YumCommunityText -Payload $Payload
@@ -81,11 +208,11 @@ function Send-YumCommunityResults {
         if($null -eq $Poster){ $Poster={ param($url,$body)
             [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
             $wc=New-Object System.Net.WebClient; try{ $wc.Headers['User-Agent']='YUMRAM-Community'; $wc.Headers['Content-Type']='application/json'; return $wc.UploadString($url,'POST',$body) }finally{$wc.Dispose()} } }
-        try{ [void](& $Poster ($cfg.Endpoint.TrimEnd('/')+'/submit') $text); try{Write-YumLog ('Community: shared game benchmark results ({0}, {1} results).' -f $Payload.Machine.Cpu,@($Payload.Results).Count)}catch{}; return [pscustomobject]@{Success=$true;Reason='Thank you - your results were shared. Everyone with a similar CPU benefits from the next community update.'} }
+        try{ [void](& $Poster ($cfg.Endpoint.TrimEnd('/')+'/submit') $text); try{Write-YumLog ('Community: shared {0} ({1}, {2} rows).' -f $(if($games){'game results'}else{'game benchmark results'}),$Payload.Machine.Cpu,@($(if($games){$Payload.Games}else{$Payload.Results})).Count)}catch{}; return [pscustomobject]@{Success=$true;Reason='Thank you - your results were shared. Everyone with a similar CPU benefits from the next community update.'} }
         catch{ return [pscustomobject]@{Success=$false;Reason=('Could not reach the YUMRAM results server: {0}' -f $_.Exception.Message)} }
     }
     # No server configured: a pre-filled GitHub issue (the user sees it and presses Create).
-    $title=('[Benchmark] {0}' -f $Payload.Machine.Cpu)
+    $title=if($games){ ('[Game results] {0} / {1}' -f $Payload.Machine.Cpu,$Payload.Machine.Gpu) }else{ ('[Benchmark] {0}' -f $Payload.Machine.Cpu) }
     $url=('https://github.com/{0}/issues/new?template=benchmark.yml&title={1}&results={2}' -f $cfg.Repo,[uri]::EscapeDataString($title),[uri]::EscapeDataString($text))
     if($url.Length -gt 8000){ $compact=ConvertTo-Json -InputObject $Payload -Depth 6 -Compress; $url=('https://github.com/{0}/issues/new?template=benchmark.yml&title={1}&results={2}' -f $cfg.Repo,[uri]::EscapeDataString($title),[uri]::EscapeDataString($compact)) }
     if($null -eq $Opener){ $Opener={ param($u) Start-Process $u } }

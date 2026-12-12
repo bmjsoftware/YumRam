@@ -1,5 +1,8 @@
 // YUMRAM results server (Cloudflare Worker + Workers KV). Free tier is enough.
-// Receives opt-in game benchmark results from YUMRAM (POST /submit) and lets the maintainer export them
+// Receives opt-in game results from YUMRAM (POST /submit) and lets the maintainer export them
+// Two kinds: "yumram-game-benchmark" (Measure games) and, from 5.28.7, "yumram-game-sessions" (real games played:
+// game name, play time, CPU/graphics load, lowest free RAM, top-ups, hottest reading, CPU care level, plus the PC's
+// CPU, graphics card, RAM size, laptop/desktop, Windows build). Only the fields listed in clean*() are ever stored.
 // (GET /export with the secret token). Deploy steps: Docs/COMMUNITY.md.
 //
 // Privacy: stores only the JSON YUMRAM showed the user. The client IP is never stored; it is only used,
@@ -12,7 +15,40 @@ const LEVELS = ["Off", "Gentle", "Balanced", "Strong"];
 
 function bad(msg, status = 400) { return new Response(JSON.stringify({ ok: false, error: msg }), { status, headers: { "content-type": "application/json" } }); }
 
+const CARE = ["Off", "Gentle", "Balanced", "Strong"];
+const num = (v, lo, hi) => v === null || v === undefined || (typeof v === "number" && v >= lo && v <= hi);
+
+function validateSessions(p) {
+  const m = p.Machine || {};
+  if (typeof m.Cpu !== "string" || !m.Cpu.trim() || m.Cpu.length > 120) return "cpu";
+  if (!(m.Threads >= 1 && m.Threads <= 512 && m.Cores >= 1 && m.Cores <= m.Threads)) return "cores";
+  if (m.Gpu !== undefined && (typeof m.Gpu !== "string" || m.Gpu.length > 120)) return "gpu";
+  if (!num(m.RamGB, 0, 4096)) return "ram";
+  const gs = Array.isArray(p.Games) ? p.Games : [];
+  if (gs.length < 1 || gs.length > 40) return "games";
+  for (const g of gs) {
+    if (typeof g.Game !== "string" || !/^[A-Za-z0-9 ._+\-]{1,60}$/.test(g.Game)) return "game";
+    if (!CARE.includes(g.CareLevel)) return "care";
+    if (!(g.Sessions >= 1 && g.Sessions <= 1000 && g.Minutes >= 1 && g.Minutes <= 100000)) return "sessions";
+    if (!num(g.CpuAvg, 0, 100) || !num(g.CpuMax, 0, 100) || !num(g.GpuMax, 0, 100)) return "load";
+    if (!num(g.HottestC, 5, 125) || !num(g.LowestFreeGB, 0, 4096) || !num(g.TopUps, 0, 100000)) return "values";
+  }
+  return null;
+}
+
+function cleanSessions(p) {
+  const m = p.Machine;
+  return {
+    Schema: 1, Kind: p.Kind, App: String(p.App || "").slice(0, 20), Day: new Date().toISOString().slice(0, 10),
+    Machine: { Cpu: m.Cpu.trim(), CpuKey: String(m.CpuKey || m.Cpu).toLowerCase().slice(0, 120), Cores: m.Cores, Threads: m.Threads, Hybrid: !!m.Hybrid, Laptop: !!m.Laptop, Windows: String(m.Windows || "").slice(0, 40), Gpu: String(m.Gpu || "").slice(0, 120), RamGB: m.RamGB | 0 },
+    Games: p.Games.map(g => ({ Game: g.Game, CareLevel: g.CareLevel, Sessions: g.Sessions | 0, Minutes: g.Minutes | 0,
+      CpuAvg: g.CpuAvg ?? null, CpuMax: g.CpuMax ?? null, GpuMax: g.GpuMax ?? null, LowestFreeGB: g.LowestFreeGB ?? null,
+      TopUps: g.TopUps | 0, HottestC: g.HottestC ?? null, OnBattery: !!g.OnBattery }))
+  };
+}
+
 function validate(p) {
+  if (p && p.Schema === 1 && p.Kind === "yumram-game-sessions") return validateSessions(p);
   if (!p || p.Schema !== 1 || p.Kind !== "yumram-game-benchmark") return "wrong format";
   const m = p.Machine || {};
   if (typeof m.Cpu !== "string" || !m.Cpu.trim() || m.Cpu.length > 120) return "cpu";
@@ -57,7 +93,7 @@ export default {
       const n = parseInt((await env.RESULTS.get(rlKey)) || "0", 10);
       if (n >= 5) return bad("daily limit reached", 429);
       await env.RESULTS.put(rlKey, String(n + 1), { expirationTtl: 172800 });
-      await env.RESULTS.put(`sub:${day}:${crypto.randomUUID()}`, JSON.stringify(clean(p)));
+      await env.RESULTS.put(`sub:${day}:${crypto.randomUUID()}`, JSON.stringify(p.Kind === "yumram-game-sessions" ? cleanSessions(p) : clean(p)));
       return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
     }
     if (req.method === "GET" && url.pathname === "/export") {

@@ -621,6 +621,8 @@ function Update-YumNoticesUi {
     # 5.12: leak alerts (queued by the CPU care worker) and a low-RAM warning, shown as tray notices.
     # 5.15: after "Measure games" finishes, share (opted in) or ask once.
     try{ if([bool]$script:Yum['CommunityPromptPending']){ $script:Yum['CommunityPromptPending']=$false; Invoke-YumCommunityAfterBenchmark } }catch{}
+    # 5.28.7: after a game session was saved - share it (opted in) or ask once; a hidden window tries again in a minute.
+    try{ if([bool]$script:Yum['CommunityGamesPending'] -and [datetime]::UtcNow -ge [datetime]$script:Yum['CommunityGamesNextTry']){ if(Invoke-YumCommunityAfterGame){ $script:Yum['CommunityGamesPending']=$false }else{ $script:Yum['CommunityGamesNextTry']=[datetime]::UtcNow.AddMinutes(1) } } }catch{}
     try{
         $st=Get-YumCpuBalanceState
         $q=$st['LeakNotices']

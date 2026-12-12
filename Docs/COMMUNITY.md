@@ -4,6 +4,28 @@ YUMRAM can learn which CPU care level gives the best game frame rates on a PC (*
 games on this PC**). Sharing those results lets everyone with a similar CPU get good settings before they
 measure anything themselves.
 
+## Real games you play (5.28.7)
+
+YUMRAM notices a game when it runs from a game library folder (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot or any
+"Games" folder) or is on the known-games list, and keeps a short record of each session on your PC. After three
+games it asks once - with the exact text - whether you want to share these numbers so YUMRAM can learn the best
+settings for each game on each kind of PC. Only what helps games run better is shared:
+
+**Per game:** its name, number of sessions and minutes played, average and highest CPU load, highest graphics load,
+lowest free memory, memory top-ups, the hottest reading and the CPU care level in use.
+**Per PC:** CPU model and layout, graphics card, memory size, laptop or desktop, Windows build, YUMRAM version.
+**Never:** files or folders, other programs, user or PC names, accounts, addresses, IDs or times of day.
+
+With "always share" on and a results server configured, new sessions are shared quietly at most once a day and never
+twice. Without a server, YUMRAM never opens the browser by itself - only when you press **Share**.
+
+To see what people shared (maintainer):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps1 -GitHubIssues -Pcs
+powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps1 -Server https://<worker-url> -Token <EXPORT_TOKEN> -Csv $env:USERPROFILE\Desktop\game-results.csv
+```
+
 ## For users — it is your choice
 
 | Setting (Settings › Privacy) | Default | What it does |
@@ -40,7 +62,8 @@ git add Community/cpu-community.json; git commit -m "Community results update"; 
 4. Worker **Settings › Variables**: add secret `EXPORT_TOKEN` (a long random string) and variable
    `DAILY_SALT` (another random string).
 5. Deploy and note the URL (e.g. `https://yumram-results.<you>.workers.dev`).
-6. Ship it as the default `CommunityEndpoint` in `Config/default-config.json` in the next release.
+6. Ship it as the default `CommunityEndpoint` in `Config/default-config.json` in the next release, and change the
+   "No results server is configured in releases" line in `Tests\NetworkInventoryTest.ps1` to expect that address.
 
 Collect and publish:
 

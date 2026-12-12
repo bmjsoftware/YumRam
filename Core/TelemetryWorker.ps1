@@ -83,6 +83,42 @@ function Get-ForegroundPid {
 }
 
 $script:KnownGameSet=$null
+# 5.28.7: games in a game library folder count too (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot, any "Games" folder).
+# Before, only the 32 names in KnownGames were noticed here, so most Steam games never started a game session -
+# the "Detect games automatically" switch only reached a helper the live loop did not use. Each new process's
+# path is looked up once (QueryFullProcessImageName, limited rights - works for games running as administrator).
+$script:GameFolderCache=New-Object 'System.Collections.Generic.Dictionary[int,string]'
+function Test-GameFolderPath {
+    # $true when an executable at $Path, called $Name, is a game (not a launcher, crash reporter, installer or helper).
+    param([string]$Name,[string]$Path)
+    if([string]::IsNullOrWhiteSpace($Path)){ return $false }
+    $lp=$Path.ToLowerInvariant()
+    if($lp -notmatch '\\steamapps\\common\\|\\epic games\\|\\gog games\\|\\gog galaxy\\games\\|\\xboxgames\\|\\ea games\\|\\ubisoft game launcher\\games\\|\\riot games\\|\\games\\'){ return $false }
+    if($lp -match '\\steamworks shared\\|\\_commonredist\\|\\redist\\|\\redistributables?\\|\\directx\\|\\prereq|\\installers?\\|\\support\\|\\riot client\\|\\launcher\\|\\steamvr\\'){ return $false }
+    if($Name -match '(?i)launcher|crash|report|anticheat|easyanticheat|^eac|beservice|battleye|setup|install|redist|unins|helper|updater|webhelper|cef|prereq|dxsetup|bootstrap|vc_?redist|dotnet|overlay|^steam$|steamerror|unitycrashhandler|epicgameslauncher|riotclient|^battle\.net|ubisoftconnect|eadesktop|galaxyclient|xboxpcapp|gamebar'){ return $false }
+    return $true
+}
+function Get-GameImagePath {
+    param([int]$ProcessId)
+    try{
+        if(-not ('YumGameProbe' -as [type])){
+            Add-Type @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class YumGameProbe {
+  [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+  [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  public static string ImagePath(int pid) {
+    IntPtr h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return "";
+    try { var sb = new StringBuilder(1024); int n = sb.Capacity; return QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString() : ""; }
+    finally { CloseHandle(h); }
+  }
+}
+"@
+        }
+        return [YumGameProbe]::ImagePath($ProcessId)
+    }catch{ return '' }
+}
 function Get-GameSnapshot {
     # 5.3.1: one case-insensitive HashSet lookup per process instead of a nested loop with a
     # regex -replace per (process x game) pair (~6x less CPU).
@@ -90,14 +126,27 @@ function Get-GameSnapshot {
         $script:KnownGameSet=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
         foreach($g in @($Config.KnownGames)){ if(-not [string]::IsNullOrWhiteSpace([string]$g)){ [void]$script:KnownGameSet.Add(([string]$g -replace '\.exe$','')) } }
     }
+    $byFolder=$true; try{ if($Config.Contains('AutoDetectGames')){ $byFolder=[bool]$Config['AutoDetectGames'] } }catch{}
+    $folderHit=$null
     try {
-        foreach($p in [System.Diagnostics.Process]::GetProcesses()){
+        $all=[System.Diagnostics.Process]::GetProcesses()
+        if($script:GameFolderCache.Count -gt 3000){ $script:GameFolderCache.Clear() }
+        foreach($p in $all){
             try {
-                if($p.Id -eq $PID){continue}
+                if($p.Id -eq $PID -or $p.Id -le 4){continue}
                 if($script:KnownGameSet.Contains($p.ProcessName)){ return [pscustomobject]@{ProcessId=[int]$p.Id;ProcessName=$p.ProcessName;Detected=$true} }
+                if(-not $byFolder -or $null -ne $folderHit){ continue }
+                # cached per process id; the name is stored with it so a reused id is looked up again
+                $seen=$null
+                if(-not $script:GameFolderCache.TryGetValue([int]$p.Id,[ref]$seen) -or -not $seen.StartsWith($p.ProcessName+'|')){
+                    $isGame=Test-GameFolderPath -Name $p.ProcessName -Path (Get-GameImagePath -ProcessId ([int]$p.Id))
+                    $seen=$p.ProcessName+'|'+$(if($isGame){'1'}else{'0'}); $script:GameFolderCache[[int]$p.Id]=$seen
+                }
+                if($seen.EndsWith('|1')){ $folderHit=[pscustomobject]@{ProcessId=[int]$p.Id;ProcessName=$p.ProcessName;Detected=$true} }
             } catch {}
         }
     } catch {}
+    if($null -ne $folderHit){ return $folderHit }
     return [pscustomobject]@{ProcessId=0;ProcessName=$null;Detected=$false}
 }
 

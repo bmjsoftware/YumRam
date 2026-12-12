@@ -191,8 +191,47 @@ function Start-YumGameSession {
         Name=[string]$Snapshot.Game.ProcessName; ProcessId=[int]$Snapshot.Game.ProcessId; Started=(Get-Date)
         UserGoalGB=[double]$script:Yum.Config.MinimumAvailableGB; GoalGB=$null; GoalMeasured=$false
         StartAvailableGB=$avail; MinAvailableGB=$avail; Samples=0; CpuSum=0.0; CpuMax=0.0; GpuMax=0.0; GpuSamples=0; MaxTempC=$null
-        TopUps=0; FreedGB=0.0; LastTopUp=[datetime]::MinValue; Priority=''; Device=''; OnBattery=$false; Gpu=$null; NextSample=(Get-Date).AddSeconds(5); Checked=$false })
+        TopUps=0; FreedGB=0.0; LastTopUp=[datetime]::MinValue; Priority=''; Device=''; OnBattery=$false; Gpu=$null; NextSample=(Get-Date).AddSeconds(5); Checked=$false
+        Community=$null })
     $script:Yum.GameSession=$s
+    # 5.28.7: what other players' shared results say about this game on PCs with as much memory as this one.
+    try{ $tot=0.0; try{ $tot=[double]$Snapshot.Memory.TotalGB }catch{}; $s.Community=Get-YumCommunityGameInfo -Game ([string]$s.Name) -TotalGB $tot }catch{}
+}
+
+function Get-YumRamBand {
+    # Memory size groups used for shared game results: 8, 16, 32 or 64+ GB.
+    param([double]$TotalGB)
+    if($TotalGB -le 0){ return '' }
+    if($TotalGB -le 9){ return '8' }; if($TotalGB -le 17){ return '16' }; if($TotalGB -le 33){ return '32' }
+    return '64+'
+}
+
+function Get-YumCommunityGameInfo {
+    # 5.28.7: the shared results for one game on PCs in this memory group, from the weekly public file (Games section),
+    # only when 3 or more different PCs agree and "Use game results shared by other people" is on. $null otherwise.
+    # RunsLow: free memory usually drops under 1.5 GB or needs 2+ top-ups an hour. HotLaptops/HotDesktops: most of them
+    # reached 95 / 90 C. No network here: the file is downloaded by Update-YumCommunityKnowledge.
+    param([string]$Game,[double]$TotalGB,[int]$MinPcs=3,$Doc=$null)
+    try{
+        if([string]::IsNullOrWhiteSpace($Game)){ return $null }
+        $use=$true; try{ if($script:Yum.Config.Contains('CommunityUseShared')){ $use=[bool]$script:Yum.Config['CommunityUseShared'] } }catch{}
+        if(-not $use -and $null -eq $Doc){ return $null }
+        if($null -eq $Doc){
+            $p=Join-Path ([string]$script:Yum.ConfigDirectory) 'cpu-community.json'
+            if(-not (Test-Path -LiteralPath $p)){ return $null }
+            $stamp=(Get-Item -LiteralPath $p).LastWriteTimeUtc.Ticks
+            $c=$script:Yum['GameCommunityCache']
+            if($null -eq $c -or [int64]$c.Stamp -ne $stamp){ $c=@{Stamp=$stamp;Doc=(Get-Content -LiteralPath $p -Raw | ConvertFrom-Json)}; $script:Yum['GameCommunityCache']=$c }
+            $Doc=$c.Doc
+        }
+        if($null -eq $Doc -or $null -eq $Doc.PSObject.Properties['Games']){ return $null }
+        $band=Get-YumRamBand -TotalGB $TotalGB; $name=($Game -replace '\.exe$','')
+        $row=@($Doc.Games | Where-Object { $null -ne $_ -and [string]$_.Game -ieq $name -and [string]$_.RamBand -eq $band -and [int]$_.Pcs -ge $MinPcs }) | Select-Object -First 1
+        if($null -eq $row){ return $null }
+        return [pscustomobject]@{Game=[string]$row.Game;RamBand=$band;Pcs=[int]$row.Pcs
+            RunsLow=([double]$row.LowFreeGB -lt 1.5 -or [double]$row.TopUpsPerHour -ge 2)
+            HotLaptops=([double]$row.HotLaptopShare -ge 0.5); HotDesktops=([double]$row.HotDesktopShare -ge 0.5)}
+    }catch{ return $null }
 }
 
 function Update-YumGameSession {
@@ -243,6 +282,8 @@ function Stop-YumGameSession {
     try{
         $mins=[math]::Round(((Get-Date)-[datetime]$s.Started).TotalMinutes,1)
         $gpuState=''; $gpuText=''; $gpuPath=''; try{ if($null -ne $s.Gpu){ $gpuState=[string]$s.Gpu.State; $gpuText=[string]$s.Gpu.Text; $gpuPath=[string]$s.Gpu.Path } }catch{}
+        # 5.28.7: the CPU care level in use, so shared game results can tell which level suits which game and PC.
+        $care='Balanced'; try{ $c=$script:Yum.Config; if($c.Contains('CpuBalanceEnabled') -and -not [bool]$c['CpuBalanceEnabled']){ $care='Off' }elseif($c.Contains('CpuCareLevel') -and [string]$c['CpuCareLevel'] -in 'Gentle','Balanced','Strong'){ $care=[string]$c['CpuCareLevel'] } }catch{}
         $r=[pscustomobject]@{
             Name=[string]$s.Name; Started=([datetime]$s.Started).ToString('o'); Minutes=$mins
             UserGoalGB=[double]$s.UserGoalGB; GameGoalGB=$(if($null -ne $s.GoalGB){[double]$s.GoalGB}else{$null})
@@ -250,13 +291,16 @@ function Stop-YumGameSession {
             TopUps=[int]$s.TopUps; FreedGB=[math]::Round([double]$s.FreedGB,2)
             CpuAvg=$(if([int]$s.Samples -gt 0){[math]::Round([double]$s.CpuSum/[int]$s.Samples,0)}else{$null}); CpuMax=[math]::Round([double]$s.CpuMax,0); GpuMax=$(if([int]$s.GpuSamples -gt 0){[math]::Round([double]$s.GpuMax,0)}else{$null})
             MaxTempC=$s.MaxTempC; Priority=[string]$s.Priority; Device=[string]$s.Device; OnBattery=[bool]$s.OnBattery
-            GpuState=$gpuState; GpuText=$gpuText; GpuPath=$gpuPath }
+            GpuState=$gpuState; GpuText=$gpuText; GpuPath=$gpuPath; CareLevel=$care
+            Community=$(if($null -ne $s.Community){ $s.Community }else{ $null }) }
         $script:Yum.GameSessionLast=$r
         if($mins -ge 1){
             $path=Get-YumGameSessionPath; $list=@()
             if(Test-Path -LiteralPath $path){ try{ $list=@(Read-YumJsonList -Path $path) }catch{ $list=@() } }
             $list=@(@($list)+@($r) | Select-Object -Last 20)
             $tmp="$path.tmp"; ConvertTo-Json -InputObject @($list) -Depth 4 | Set-Content -LiteralPath $tmp -Encoding UTF8; Move-Item -LiteralPath $tmp -Destination $path -Force
+            # 5.28.7: the window shares these (opted in) or asks once, after a few games (UI\CommunityDialog.ps1).
+            try{ $script:Yum['CommunityGamesPending']=$true }catch{}
         }
         Write-YumLog ("Game session: {0}, {1} min, {2} top-ups freed {3:N2} GB, lowest free {4:N1} GB, hottest {5}." -f $r.Name,$mins,$r.TopUps,$r.FreedGB,$r.MinAvailableGB,$(if($null -ne $r.MaxTempC){"$($r.MaxTempC) °C"}else{'n/a'}))
     }catch{ try{ Write-YumLogException 'Game session report failed' $_.Exception }catch{} }
@@ -315,6 +359,15 @@ function Get-YumGameSessionAdvice {
         $hot=if([string](& $get 'Device') -eq 'Laptop'){95}else{90}
         if([double]$t -ge $hot){ $out+=$(if([string](& $get 'Device') -eq 'Laptop'){('It reached {0} °C. Clean the vents, raise the back of the laptop and keep it on a hard surface.' -f $t)}else{('It reached {0} °C. Check the CPU cooler and case fans, and clean the dust filters.' -f $t)}) }
     }
+    # 5.28.7: what other players' shared results say about this game on PCs like this one.
+    $cm=& $get 'Community'
+    if($null -ne $cm){
+        try{
+            $low=[bool]$cm.RunsLow; $lap=([string](& $get 'Device') -eq 'Laptop'); $hotAll=if($lap){[bool]$cm.HotLaptops}else{[bool]$cm.HotDesktops}
+            if($low){ $out+=('On other PCs with {0} GB of memory this game often runs low on memory ({1} PCs shared). YUMRAM frees memory as it starts; closing browser tabs before you play helps too.' -f [string]$cm.RamBand,[int]$cm.Pcs) }
+            if($hotAll -and $null -eq $t){ $out+=$(if($lap){'Many laptops run very hot in this game. Plug in, raise the back of the laptop and keep the vents clear.'}else{'Many PCs run very hot in this game. Make sure the case fans and CPU cooler are clean.'}) }
+        }catch{}
+    }
     return $out
 }
 
@@ -335,6 +388,12 @@ function Update-YumGameState {
                     $prepAge=9999.0; try{ if($null -ne $script:Yum['LastGamePrepUtc']){ $prepAge=([datetime]::UtcNow-[datetime]$script:Yum['LastGamePrepUtc']).TotalSeconds } }catch{}
                     if($prepAge -lt 300){ Write-YumLog 'Game noticed after Play with YUMRAM prepared memory: no second clean.' }
                     else{ Write-YumLog 'Game noticed after it started (post-start detection): a light RAM clean, not a pre-launch preparation.'; [void](Request-YumCleanup -Force) }
+                }
+                # 5.28.7: other players' shared results say this game runs low on memory on PCs like this one - free
+                # memory now (automatic care is on, or this would not run), once, unless that already happened above.
+                elseif($null -ne $script:Yum.GameSession -and $null -ne $script:Yum.GameSession.Community -and [bool]$script:Yum.GameSession.Community.RunsLow){
+                    $prepAge=9999.0; try{ if($null -ne $script:Yum['LastGamePrepUtc']){ $prepAge=([datetime]::UtcNow-[datetime]$script:Yum['LastGamePrepUtc']).TotalSeconds } }catch{}
+                    if($prepAge -ge 300){ $cm=$script:Yum.GameSession.Community; Write-YumLog ('Shared results: {0} often runs low on memory on {1} GB PCs ({2} PCs) - a light RAM clean now.' -f $cm.Game,$cm.RamBand,$cm.Pcs); [void](Request-YumCleanup -Force) }
                 }
             }
             Update-YumGameSession -Snapshot $Snapshot
