@@ -105,7 +105,7 @@
             <StackPanel x:Name="ExplainBody" Visibility="Collapsed">
               <!-- 5.18.1: learn what it is without searching yourself -->
               <WrapPanel Margin="0,10,0,0">
-                <Button x:Name="LookUp" Content="  Look it up" Margin="0,0,8,0" ToolTip="A short answer shown here: from a free AI service (Pollinations), or from Wikipedia. Only the program's name and publisher are sent."/>
+                <Button x:Name="LookUp" Content="  Look it up" Margin="0,0,8,0" ToolTip="Opens a window that says what it is - from Windows' own package catalogue (winget). Only if that has nothing: a free AI answer or Wikipedia (only the name and publisher are sent)."/>
                 <Button x:Name="WebSearch" Content="Ask Google AI ›" Style="{StaticResource GhostButton}" ToolTip="Opens Google's AI Mode in your browser with the question &quot;what is it, is it safe to uninstall?&quot;"/>
               </WrapPanel>
               <TextBlock x:Name="OnlineText" Style="{StaticResource Answer}" Margin="0,8,0,0" Visibility="Collapsed"/>

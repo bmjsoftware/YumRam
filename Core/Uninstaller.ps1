@@ -199,6 +199,104 @@ function Get-YumProgramOnlineSummary {
     return $result
 }
 
+# ---- 5.28.7 (user: "look it up should show in a pop-up; I'd rather the program retrieve the information than call
+# Google, but that's a nice fallback"): what a program is, from Windows' own package catalogue (winget) - the same
+# catalogue the Updates page uses. Only when that has no description: the free AI answer / Wikipedia (online lookups
+# setting). "Ask Google AI" stays as the last resort.
+
+function Invoke-YumWingetReadTimed {
+    # A read-only winget command with a hard time limit (winget can hang on a slow source). @{Code;Lines;TimedOut}.
+    param([Parameter(Mandatory=$true)][string]$Winget,[string[]]$Arguments,[int]$TimeoutSec=25)
+    $psi=New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName=$Winget; $psi.UseShellExecute=$false; $psi.CreateNoWindow=$true
+    $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true; $psi.StandardOutputEncoding=[Text.Encoding]::UTF8
+    $psi.Arguments=(@($Arguments | ForEach-Object { if([string]$_ -match '[\s"]'){ '"{0}"' -f ([string]$_).Replace('"','') }else{ [string]$_ } }) -join ' ')
+    $pr=[Diagnostics.Process]::Start($psi)
+    try{
+        $outTask=$pr.StandardOutput.ReadToEndAsync(); [void]$pr.StandardError.ReadToEndAsync()
+        if(-not $pr.WaitForExit($TimeoutSec*1000)){ try{ $pr.Kill() }catch{}; return [pscustomobject]@{Code=-1;Lines=@();TimedOut=$true} }
+        $pr.WaitForExit()
+        $lines=@(([string]$outTask.Result) -split "`n" | ForEach-Object { ([string]$_).TrimEnd("`r") -split "`r" | Select-Object -Last 1 })
+        return [pscustomobject]@{Code=[int]$pr.ExitCode;Lines=$lines;TimedOut=$false}
+    } finally { try{ $pr.Dispose() }catch{} }
+}
+
+function ConvertFrom-YumWingetShow {
+    # "winget show" (English) -> @{Name;Id;Publisher;Author;Description;Homepage;License;Tags;Version}. Read=$false when
+    # it could not be read (another display language, no package).
+    param([string[]]$Lines)
+    $h=[ordered]@{Read=$false;Name='';Id='';Publisher='';Author='';Description='';Homepage='';PublisherUrl='';License='';Tags=@();Version=''}
+    $key=''; $desc=New-Object Collections.Generic.List[string]; $tags=New-Object Collections.Generic.List[string]
+    foreach($l in @($Lines)){
+        $l=[string]$l
+        $m=[regex]::Match($l,'^Found (?<n>.+?) \[(?<i>[^\]]+)\]\s*$'); if($m.Success){ $h.Name=$m.Groups['n'].Value; $h.Id=$m.Groups['i'].Value; continue }
+        if($l -match '^\s' -and $key){
+            $v=$l.Trim(); if(-not $v){ continue }
+            if($key -eq 'Description'){ $desc.Add($v) } elseif($key -eq 'Tags'){ $tags.Add($v) }
+            continue
+        }
+        $m=[regex]::Match($l,'^(?<k>[A-Z][A-Za-z ]+):\s*(?<v>.*)$')
+        if(-not $m.Success){ $key=''; continue }
+        $key=$m.Groups['k'].Value.Trim(); $v=$m.Groups['v'].Value.Trim()
+        switch($key){
+            'Version' { $h.Version=$v } 'Publisher' { $h.Publisher=$v } 'Author' { $h.Author=$v } 'License' { $h.License=$v }
+            'Description' { if($v){ $desc.Add($v) } } 'Short Description' { if($v -and -not $desc.Count){ $desc.Add($v) } }
+            'Homepage' { if($v -match '^https?://\S+$'){ $h.Homepage=$v } } 'Publisher Url' { if($v -match '^https?://\S+$'){ $h.PublisherUrl=$v } }
+        }
+    }
+    $d=(($desc -join ' ') -replace '\s+',' ').Trim(); if($d.Length -gt 900){ $d=$d.Substring(0,897).TrimEnd()+'...' }
+    $h.Description=$d; $h.Tags=@($tags | Select-Object -First 8)
+    $h.Read=[bool]($h.Id -and ($h.Description -or $h.Publisher))
+    return [pscustomobject]$h
+}
+
+function Get-YumProgramCatalogInfo {
+    # The installed program's entry in winget's catalogue: first "winget list --name" (what winget matched to this
+    # installed program), then "winget search --name" with the exact name only (never a guess). @{Ok;Info;Why}.
+    param([string]$Name,[string]$Publisher='',[int]$TimeoutSec=25)
+    $no={ param($w) [pscustomobject]@{Ok=$false;Info=$null;Why=$w} }
+    $clean=((ConvertTo-YumCleanProgramName $Name) -replace '\s+v?\d[\w\.\-]*$','' -replace '\s*\((x64|x86|64-bit|32-bit)\)\s*$','').Trim()
+    if(-not $clean -or $clean.Length -lt 2){ return (& $no 'No name to look up.') }
+    $w=''; try{ $w=Get-YumWingetPath }catch{}
+    if(-not $w){ return (& $no 'Windows'' package catalogue (winget / App Installer) is not on this PC.') }
+    $pick=$null; $nameL=$clean.ToLowerInvariant(); $fullL=([string]$Name).Trim().ToLowerInvariant()
+    $ok={ param($r) $r.Id -and -not $r.Truncated -and ($r.Id -match '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$') -and $r.Id -notmatch '^(ARP|MSIX)\\' }
+    $r=Invoke-YumWingetReadTimed -Winget $w -Arguments @('list','--name',$clean,'--accept-source-agreements','--disable-interactivity') -TimeoutSec $TimeoutSec
+    if($r.TimedOut){ return (& $no 'Windows'' package catalogue did not answer in time.') }
+    $rows=@(); foreach($tb in @(Read-YumWingetTables -Lines $r.Lines)){ $rows+=@(ConvertTo-YumWingetPackageRows -Table $tb) }
+    # With no update column, "winget list" prints Name Id Version Source - the source then sits where Available would.
+    foreach($x in $rows){ if(-not [string]$x.Source -and [string]$x.Available -match '^(winget|msstore)$'){ $x.Source=[string]$x.Available } }
+    $rows=@($rows | Where-Object { & $ok $_ })   # ARP\ / MSIX\ ids are only Windows' own list, not the catalogue
+    $pick=$rows | Where-Object { $_.Name.ToLowerInvariant() -in $nameL,$fullL } | Select-Object -First 1
+    if(-not $pick -and $rows.Count -eq 1){ $pick=$rows[0] }
+    if(-not $pick){
+        $r=Invoke-YumWingetReadTimed -Winget $w -Arguments @('search','--name',$clean,'--source','winget','--accept-source-agreements','--disable-interactivity') -TimeoutSec $TimeoutSec
+        if($r.TimedOut){ return (& $no 'Windows'' package catalogue did not answer in time.') }
+        $rows=@(); foreach($tb in @(Read-YumWingetTables -Lines $r.Lines)){ $rows+=@(ConvertTo-YumWingetPackageRows -Table $tb -Source 'winget') }
+        $rows=@($rows | Where-Object { & $ok $_ })
+        $pick=$rows | Where-Object { $_.Name.ToLowerInvariant() -in $nameL,$fullL } | Select-Object -First 1
+        # "search" also lists packages that only mention the name: only an exact name counts, or a single result from
+        # the same publisher.
+        if(-not $pick -and $rows.Count -eq 1 -and $Publisher -and $rows[0].Id -match ('^'+[regex]::Escape(((ConvertTo-YumCleanPublisher $Publisher) -split '\s+')[0])+'\.')){ $pick=$rows[0] }
+    }
+    if(-not $pick){ return (& $no ('"{0}" is not in Windows'' package catalogue.' -f $clean)) }
+    $a=@('show','--id',[string]$pick.Id,'--exact'); if([string]$pick.Source -and ([string]$pick.Source -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')){ $a+=@('--source',[string]$pick.Source) }
+    $r=Invoke-YumWingetReadTimed -Winget $w -Arguments ($a+@('--accept-source-agreements','--disable-interactivity')) -TimeoutSec $TimeoutSec
+    if($r.TimedOut){ return (& $no 'Windows'' package catalogue did not answer in time.') }
+    $info=ConvertFrom-YumWingetShow -Lines $r.Lines
+    if(-not $info.Read){ return (& $no 'Windows'' package catalogue has no description for it.') }
+    return [pscustomobject]@{Ok=$true;Info=$info;Why=''}
+}
+
+function Get-YumProgramInfo {
+    # Everything "Look it up" shows: the catalogue first; the free AI answer / Wikipedia only when the catalogue has no
+    # description and online lookups are on. @{Catalog; Online; OnlineOff}.
+    param([string]$Name,[string]$Publisher='',[bool]$Online=$true)
+    $cat=$null; try{ $cat=Get-YumProgramCatalogInfo -Name $Name -Publisher $Publisher }catch{ $cat=[pscustomobject]@{Ok=$false;Info=$null;Why=$_.Exception.Message} }
+    $onl=$null
+    if(-not ($cat.Ok -and [string]$cat.Info.Description) -and $Online){ try{ $onl=Get-YumProgramOnlineSummary -Name $Name -Publisher $Publisher }catch{} }
+    return [pscustomobject]@{Catalog=$cat;Online=$onl;OnlineOff=(-not $Online)}
+}
 function Get-YumProgramSearchUrl {
     param([string]$Name,[string]$Publisher='')
     $q=('{0} {1} what is it, is it safe to uninstall' -f ((ConvertTo-YumCleanProgramName $Name) -replace '\s+v?\d[\w\.\-]*$',''),(ConvertTo-YumCleanPublisher $Publisher)).Replace('  ',' ')

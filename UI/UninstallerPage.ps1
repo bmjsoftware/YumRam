@@ -415,28 +415,93 @@ function Show-YumLeftovers {
     Start-YumUninstallLoad -State $State
 }
 function Start-YumProgramLookup {
-    # 5.18.1: a short summary of the selected program, read in the background (only its name and publisher are sent).
-    # 5.27.4: a free AI answer first (Pollinations), Wikipedia if that has none; "Ask Google AI" opens Google's AI Mode.
+    # 5.28.7: "Look it up" opens its own window (it was a line of text under the buttons).
     param([hashtable]$State)
-    $ui=$State.Ui; $p=$ui.Items.SelectedItem; if($null -eq $p){return}
-    if(-not [bool]$script:Yum.Config['EnableOnlineResearch']){ $ui.OnlineText.Text='Online lookups are off (Settings > Privacy and data > Online research). "Ask Google AI" still works.'; $ui.OnlineText.Visibility='Visible'; return }
-    $ui.LookUp.IsEnabled=$false; $ui.OnlineText.Text='Looking it up…'; $ui.OnlineText.Visibility='Visible'; $ui.OnlineSource.Visibility='Collapsed'
+    try{ [void](Show-YumProgramInfoWindow -State $State) }
+    catch{ Write-YumLogException -Context 'Program info window failed' -Exception $_.Exception; Show-YumMessage -Message ("The window could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - What is it?' -Buttons 'OK' -Icon 'Error' }
+}
+
+function Show-YumProgramInfoWindow {
+    # 5.28.7 (user: "look it up should show in a pop-up; I'd rather the program retrieve the information than call
+    # Google, but it's a nice fallback"). Windows' package catalogue (winget) first, read in the background with a time
+    # limit; the free AI answer / Wikipedia only when that has no description and online lookups are on; "Ask Google
+    # AI" is the last resort. -NoShow: tests (no window, no lookup).
+    param([hashtable]$State,[switch]$NoShow)
+    $p=$State.Ui.Items.SelectedItem; if($null -eq $p){ return $null }
+    [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ProgramInfo.xaml')
+    $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+    $ui=@{}; foreach($n in 'Heading','Sub','BusyStrip','BusyText','What','Source','Facts','FactsText','Advice','Close','Homepage','Google'){ $ui[$n]=$w.FindName($n) }
+    $st=@{Window=$w;Ui=$ui;Program=$p;Ps=$null;Timer=$null;Url='';Started=(Get-Date)}
+    foreach($c in 'Close','Homepage','Google'){ $ui[$c].Tag=$st }
+    $w.Tag=$st
+    $w.Title=('YUMRAM - What is {0}?' -f [string]$p.Name)
+    $ui.Heading.Text=[string]$p.Name; $ui.Sub.Text=[string]$p.SubTitle
+    if(-not ($p.PSObject.Properties['DescText'])){ $d=''; try{ $d=Get-YumProgramDescription -Program $p }catch{}; $p | Add-Member -NotePropertyName DescText -NotePropertyValue $d -Force }
+    $ui.What.Text=[string]$p.DescText
+    $extra=@(); if([string]$p.SizeText -ne '—'){ $extra+=('It uses {0}.' -f $p.SizeText) }; if([string]$p.DateText -ne '—'){ $extra+=('Installed {0}.' -f $p.DateText) }
+    $ui.Advice.Text=(@([string]$p.Why)+$extra | Where-Object { $_ }) -join ' '
+    $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
+    $ui.Google.Add_Click({param($s,$e) try{ $q=$s.Tag.Program; Start-Process (Get-YumProgramSearchUrl -Name ([string]$q.Name) -Publisher ([string]$q.Publisher)) }catch{} })
+    $ui.Homepage.Add_Click({param($s,$e) try{ if([string]$s.Tag.Url -match '^https://'){ Start-Process ([string]$s.Tag.Url) } }catch{} })
+    if($NoShow){ return $st }
+    $online=[bool]$script:Yum.Config['EnableOnlineResearch']
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,[string]$N,[string]$Pub) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Get-YumProgramOnlineSummary -Name $N -Publisher $Pub }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string]$p.Name).AddArgument([string]$p.Publisher)
-    $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State;Program=$p}
-    $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(200); $t.Tag=$job
+    [void]$ps.AddScript({ param([string]$Root,$Y,[string]$N,[string]$Pub,[bool]$On) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Security.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Get-YumProgramInfo -Name $N -Publisher $Pub -Online $On }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string]$p.Name).AddArgument([string]$p.Publisher).AddArgument($online)
+    $st.Ps=$ps; $st.Handle=$ps.BeginInvoke()
+    $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(250); $t.Tag=$st; $st.Timer=$t
     $t.Add_Tick({param($s,$e)
-        $j=$s.Tag; if(-not $j.Handle.IsCompleted){return}; $s.Stop()
-        $r=$null; try{ $r=@($j.Ps.EndInvoke($j.Handle))[0] }catch{}; try{$j.Ps.Dispose()}catch{}
-        $ui=$j.State.Ui; $ui.LookUp.IsEnabled=$true
-        if($ui.Items.SelectedItem -ne $j.Program){ return }   # you picked another program meanwhile
-        if($null -eq $r){ $ui.OnlineText.Text='The lookup did not work - try "Ask Google AI".'; return }
-        $ui.OnlineText.Text=[string]$r.Text
-        $src=''; try{ $src=[string]$r.Source }catch{}
-        if($r.Ok -and $src -eq 'AI'){ $ui.OnlineSource.Content='Free AI answer - can be wrong. Double-check ›'; $ui.OnlineSource.ToolTip=(Get-YumProgramSearchUrl -Name ([string]$j.Program.Name) -Publisher ([string]$j.Program.Publisher)); $ui.OnlineSource.Visibility='Visible' }
-        elseif($r.Ok -and [string]$r.Url){ $ui.OnlineSource.Content=('Source: Wikipedia - {0} ›' -f $r.Title); $ui.OnlineSource.ToolTip=[string]$r.Url; $ui.OnlineSource.Visibility='Visible' }
+        $x=$s.Tag
+        if(-not $x.Handle.IsCompleted){
+            $sec=((Get-Date)-$x.Started).TotalSeconds
+            if($sec -gt 8){ $x.Ui.BusyText.Text='Still reading - Windows'' package catalogue can be slow the first time…' }
+            if($sec -lt 90){ return }
+            $s.Stop(); try{ $x.Ps.Stop() }catch{}; try{ $x.Ps.Dispose() }catch{}
+            Set-YumProgramInfoResult -State $x -Result $null -Note 'Windows'' package catalogue did not answer in time.'; return
+        }
+        $s.Stop()
+        $r=$null; try{ $r=@($x.Ps.EndInvoke($x.Handle))[-1] }catch{ try{ Write-YumLogException -Context 'Program lookup failed' -Exception $_.Exception }catch{} }; try{ $x.Ps.Dispose() }catch{}
+        Set-YumProgramInfoResult -State $x -Result $r
     })
     $t.Start()
+    $w.Add_Closed({param($s,$e) $x=$s.Tag; try{ $x.Timer.Stop() }catch{}; if($x.Ps -and -not $x.Handle.IsCompleted){ try{ $x.Ps.Stop() }catch{} } })
+    try{ if($null -ne $script:Yum.Window){ $w.Owner=$script:Yum.Window } }catch{}
+    [void]$w.ShowDialog()
+    return $st
+}
+
+function Set-YumProgramInfoResult {
+    # Fills the window from Get-YumProgramInfo's answer ($null: nothing came back).
+    param([hashtable]$State,$Result,[string]$Note='')
+    $ui=$State.Ui; $ui.BusyStrip.Visibility='Collapsed'; $nl=[Environment]::NewLine
+    $cat=$null; $onl=$null; $off=$false
+    if($null -ne $Result){ $cat=$Result.Catalog; $onl=$Result.Online; $off=[bool]$Result.OnlineOff }
+    if($null -ne $cat -and $cat.Ok -and [string]$cat.Info.Description){
+        $i=$cat.Info
+        $ui.What.Text=[string]$i.Description
+        $ui.Source.Text=('From Windows'' package catalogue (winget): {0}.' -f $i.Id)
+        $f=@()
+        $who=$(if([string]$i.Publisher){[string]$i.Publisher}else{[string]$i.Author}); if($who){ $f+=('Made by: {0}' -f $who) }
+        if([string]$i.License){ $f+=('Licence: {0}' -f $i.License) }
+        if([string]$i.Version){ $f+=('Newest version in the catalogue: {0}' -f $i.Version) }
+        if(@($i.Tags).Count){ $f+=('Tags: {0}' -f (@($i.Tags) -join ', ')) }
+        if($f.Count){ $ui.FactsText.Text=($f -join $nl); $ui.Facts.Visibility='Visible' }
+        $State.Url=$(if([string]$i.Homepage){[string]$i.Homepage}else{[string]$i.PublisherUrl})
+        if($State.Url -match '^https://'){ $ui.Homepage.Visibility='Visible'; $ui.Homepage.ToolTip=$State.Url }
+        return
+    }
+    $why=$(if($Note){$Note}elseif($null -ne $cat -and [string]$cat.Why){[string]$cat.Why}else{'Windows'' package catalogue has nothing on it.'})
+    if($null -ne $onl -and $onl.Ok){
+        $ui.What.Text=[string]$onl.Text
+        if([string]$onl.Source -eq 'AI'){ $ui.Source.Text=('{0} This is a free AI answer and can be wrong.' -f $why) }
+        else{
+            $ui.Source.Text=('{0} From Wikipedia: {1}.' -f $why,[string]$onl.Title)
+            if([string]$onl.Url -match '^https://'){ $State.Url=[string]$onl.Url; $ui.Homepage.Content='Wikipedia article ›'; $ui.Homepage.ToolTip=$State.Url; $ui.Homepage.Visibility='Visible' }
+        }
+        return
+    }
+    $more=$(if($off){' Online lookups are off (Settings > Privacy and data), so nothing else was asked.'}elseif($null -ne $onl -and [string]$onl.Text){' '+[string]$onl.Text}else{''})
+    $ui.Source.Text=('{0}{1} Above is what YUMRAM knows itself; "Ask Google AI" can search for more.' -f $why,$more)
+    try{ $ui.Google.Style=$ui.Google.TryFindResource('ScanButton') }catch{}
 }
 
 function Show-YumUninstaller {
@@ -451,7 +516,7 @@ function Show-YumUninstaller {
         $ui.WebSearch.Add_Click({param($s,$e) try{ $p=$s.Tag.Ui.Items.SelectedItem; if($p){ Start-Process (Get-YumProgramSearchUrl -Name ([string]$p.Name) -Publisher ([string]$p.Publisher)) } }catch{} })
         # 5.28.6 (GitHub #37): the source link is a button now - mouse, Enter and Space all open it.
         $ui.OnlineSource.Add_Click({param($s,$e) try{ if([string]$s.ToolTip -match '^https://'){ Start-Process ([string]$s.ToolTip) } }catch{} })
-        $ui.LookUp.Add_Click({param($s,$e) try{ Start-YumProgramLookup -State $s.Tag }catch{} })
+        $ui.LookUp.Add_Click({param($s,$e) Start-YumProgramLookup -State $s.Tag })
         if(Test-YumIsElevated){ $ui.AdminPill.Visibility='Collapsed' }else{ $ui.AdminText.Text='Windows may ask for permission'; $ui.AdminPill.ToolTip='YUMRAM is not running as administrator, so Windows asks for permission before uninstalling programs installed for all users.' }   # 5.28.4: shorter, room for the leftovers link
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumUninstallExplanation -State $s.Tag }catch{} })
         $ui.Search.Add_TextChanged({param($s,$e) try{ $s.Tag.Ui.SearchHint.Visibility=$(if([string]$s.Text){'Collapsed'}else{'Visible'}); Update-YumUninstallList -State $s.Tag }catch{} })
