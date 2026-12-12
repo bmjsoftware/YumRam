@@ -59,8 +59,8 @@ Memory Diagnostic - are fine). Most visible first.
 - [ ] **Old WireGuard-app paths**: `wginstall` (winget install WireGuard / wireguard.com), `wgget` (Proton sign-in),
       the WireGuard-app engine (Core\WireGuard.ps1, VpnAdmin.ps1:409-431), Proton/Mullvad config advice
       (WireGuard.ps1:401-424, SecurityPage.ps1:1074).
-- [ ] **VPN page checks use Mullvad's site** ("Check my connection" = am.i.mullvad.net, "Full leak test" opens
-      mullvad.net) (Core\Vpn.ps1:12, 76-84; SecurityPage.ps1:587): do our own IP + DNS leak check.
+- [x] (5.28.7) **VPN page checks use Mullvad's site** ("Check my connection" = am.i.mullvad.net, "Full leak test" opens
+      mullvad.net) (Core\Vpn.ps1:12, 76-84; SecurityPage.ps1:587): done - YUMRAM's own check: address + country (Cloudflare trace page, IPv4 and IPv6), network owner (registries' RDAP), which DNS servers answer (whoami names); finds IPv4, IPv6 and DNS leaks.
 - [ ] **VirusTotal** on every scan find ("Check on VirusTotal ›", key dialog, Settings section; its verdict can drop a
       find) (Core\VirusTotal.ps1, Core\YumScan.ps1:292-299, UI\SecurityPage.ps1:429, 524-578, 587, 843-845).
 - [ ] **Graphics driver "Open driver download page ›"** (NVIDIA / AMD / Intel DSA) (Core\DeviceUpdates.ps1:76-83, 621):

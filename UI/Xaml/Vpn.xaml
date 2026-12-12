@@ -39,7 +39,7 @@
         </StackPanel>
         <WrapPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" MaxWidth="440">
           <Button x:Name="HeroAct" Style="{StaticResource PrimaryButton}" MinWidth="140" Margin="6,0,0,0" Visibility="Collapsed"/>
-          <Button x:Name="HeroCheck" Content="Check my connection" Style="{StaticResource GhostButton}" Margin="6,0,0,0" ToolTip="Asks Mullvad's public connection check which country and provider websites see (only on this click)."/>
+          <Button x:Name="HeroCheck" Content="Check my connection" Style="{StaticResource GhostButton}" Margin="6,0,0,0" ToolTip="Checks which country and network websites see, who answers your name lookups (DNS) and whether your VPN leaks (only on this click)."/>
           <Button x:Name="HeroSpeed" Content="&#xEC4A;  Test my speed" Style="{StaticResource GhostButton}" Margin="6,0,0,0" ToolTip="Measures download, upload and ping with Cloudflare's public speed test (about 15 seconds, only on this click)."/>
         </WrapPanel>
       </Grid>
@@ -84,7 +84,7 @@
             <StackPanel>
               <TextBlock Text="WHAT WEBSITES SEE" Style="{StaticResource StatLabel}"/>
               <TextBlock x:Name="TileSeen" Text="Not checked yet" TextWrapping="Wrap" Margin="0,6,0,0" MinHeight="38" FontSize="13"/>
-              <Button x:Name="TileSeenBtn" Content="Check" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Padding="10,3" Margin="0,8,0,0" ToolTip="Asks Mullvad's public connection check which country and provider websites see (only on this click)."/>
+              <Button x:Name="TileSeenBtn" Content="Check" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Padding="10,3" Margin="0,8,0,0" ToolTip="Checks which country and network websites see, who answers your name lookups (DNS) and whether your VPN leaks (only on this click)."/>
             </StackPanel>
           </Border>
           <Border Style="{StaticResource Card}" Margin="6,0,6,0" Padding="16,12">

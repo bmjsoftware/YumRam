@@ -1,22 +1,35 @@
 ﻿#requires -Version 5.1
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
-# 5.19.2: VPN check (user: "what are we doing about VPN?"). YUMRAM does not run VPN servers - your VPN (Proton,
-# Mullvad, WireGuard, any other) does that. YUMRAM checks it actually protects you:
-#  * what websites see (your public IP's country, city and network owner) - asked from Mullvad's public connection
-#    check (am.i.mullvad.net, works for any VPN) only when you press the button;
-#  * a leak: VPN connected but websites still see your own internet provider (remembered from a check without VPN);
-#  * the network you are on: open Wi-Fi (no password) without a VPN gets a warning, once per network;
-#  * one click to open your VPN app (Mullvad: connect directly with its own command-line tool).
+# 5.19.2: VPN check (user: "what are we doing about VPN?"). YUMRAM checks your VPN (its own or any other) protects you:
+#  * what websites see (your public address's country and network owner) and who answers your name lookups (DNS) -
+#    YUMRAM's own check (5.28.7, user: "do it itself ... not rely on other programs"), only when you press the button;
+#  * a leak: VPN connected but websites still see your own internet provider (remembered from a check without VPN),
+#    IPv6 going around the VPN, or your lookups still going to the DNS servers you use without the VPN;
+#  * the network you are on: open Wi-Fi (no password) without a VPN gets a warning, once per network.
 
-$script:YumVpnCheckUrl='https://am.i.mullvad.net/json'
-$script:YumVpnFullTestUrl='https://mullvad.net/en/check'
+# Your address and country: Cloudflare's plain trace page (the same company as the free VPN and the speed test),
+# asked over IPv4 and IPv6 separately. The owner of an address: the internet registries' own lookup (RDAP; ARIN sends
+# other regions' addresses on to their registry). Who does your DNS lookups: Akamai's and Google's "who am I" names,
+# whose answer is the address of the DNS server that asked - looked up through Windows' own DNS, as every app does.
+$script:YumVpnTraceV4='https://1.1.1.1/cdn-cgi/trace'
+$script:YumVpnTraceV6='https://[2606:4700:4700::1111]/cdn-cgi/trace'
+$script:YumVpnTraceAny='https://www.cloudflare.com/cdn-cgi/trace'
+$script:YumRdapIpUrl='https://rdap.arin.net/registry/ip/{0}'
 
 function Get-YumVpnStatePath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'vpn-state.json') }
 
 function Get-YumVpnState {
-    try{ $p=Get-YumVpnStatePath; if([IO.File]::Exists($p)){ return (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json) } }catch{}
-    return [pscustomobject]@{HomeOrgs=@();WarnedWifi=@()}
+    try{
+        $p=Get-YumVpnStatePath
+        if([IO.File]::Exists($p)){
+            $s=Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
+            # 5.28.7: HomeDns is new; older files lack it (and strict mode would stop on a missing field).
+            $f={ param($n) if($s.PSObject.Properties[$n]){ @($s.$n | Where-Object { $_ }) }else{ @() } }
+            return [pscustomobject]@{HomeOrgs=(& $f 'HomeOrgs');HomeDns=(& $f 'HomeDns');WarnedWifi=(& $f 'WarnedWifi')}
+        }
+    }catch{}
+    return [pscustomobject]@{HomeOrgs=@();HomeDns=@();WarnedWifi=@()}
 }
 
 function Save-YumVpnState {
@@ -72,16 +85,84 @@ function Get-YumNetworkPlace {
     return [pscustomobject]@{Name=$(if($w.Connected -and $w.Ssid){$w.Ssid}elseif($prof){[string]$prof.Name}else{''});Wifi=[bool]$w.Connected;Open=$open;Authentication=[string]$w.Authentication;Category=$(if($prof){[string]$prof.NetworkCategory}else{''});Online=($null -ne $prof)}
 }
 
-function Get-YumPublicConnection {
-    # What websites see. Only on request; asks Mullvad's public check (no account, works with any VPN).
-    [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+function ConvertFrom-YumTraceText {
+    # Cloudflare's trace page ("ip=..." / "loc=CA" lines) -> @{Ip;Country (two-letter code)}. Pure (tested).
+    param([string]$Text)
+    $h=@{}; foreach($l in ($Text -split "`r?`n")){ if($l -match '^(\w+)=(.*)$'){ $h[$Matches[1]]=$Matches[2].Trim() } }
+    $ip=[string]$h['ip']; $parsed=$null; $ok=($ip -and [Net.IPAddress]::TryParse($ip,[ref]$parsed))
+    return [pscustomobject]@{Ip=$(if($ok){$ip}else{''});Country=[string]$h['loc']}
+}
+
+function Get-YumCountryName {
+    param([string]$Code)
+    if($Code -notmatch '^[A-Za-z]{2}$'){ return '' }
+    try{ return (New-Object Globalization.RegionInfo($Code.ToUpperInvariant())).EnglishName }catch{ return $Code.ToUpperInvariant() }
+}
+
+function ConvertFrom-YumRdapOwner {
+    # An RDAP answer -> the network owner's name. Pure (tested): the registrant, else the first name that is not an
+    # abuse / NOC / technical contact, else the network's own name.
+    param($Data)
+    $skip='(?i)abuse|\bnoc\b|contact|\birt\b|-mnt\b|\bmnt\b|hostmaster|technical'
+    $ents=New-Object Collections.Generic.List[object]
+    $todo=New-Object Collections.Generic.Queue[object]
+    if($null -ne $Data -and $Data.PSObject.Properties['entities']){ foreach($e in @($Data.entities)){ if($null -ne $e){ $todo.Enqueue($e) } } }
+    while($todo.Count -and $ents.Count -lt 50){ $e=$todo.Dequeue(); [void]$ents.Add($e); if($e.PSObject.Properties['entities']){ foreach($s in @($e.entities)){ if($null -ne $s){ $todo.Enqueue($s) } } } }
+    $name={ param($e) try{ foreach($v in @($e.vcardArray[1])){ if([string]$v[0] -eq 'fn'){ return ([string]$v[3]).Trim() } } }catch{}; return '' }
+    foreach($e in $ents){ $roles=$(if($e.PSObject.Properties['roles']){@($e.roles)}else{@()}); if($roles -contains 'registrant'){ $n=& $name $e; if($n -and $n -notmatch $skip){ return $n } } }
+    foreach($e in $ents){ $n=& $name $e; if($n -and $n -notmatch $skip){ return $n } }
+    if($null -ne $Data -and $Data.PSObject.Properties['name']){ return [string]$Data.name }
+    return ''
+}
+
+function Get-YumIpOwner {
+    # Who owns the network an address belongs to (RDAP). '' when the registry does not answer.
+    param([string]$Ip)
+    if(-not $Ip){ return '' }
+    if($null -eq (Get-Variable -Name YumIpOwnerCache -Scope Script -ValueOnly -ErrorAction SilentlyContinue)){ $script:YumIpOwnerCache=@{} }
+    if($script:YumIpOwnerCache.ContainsKey($Ip)){ return [string]$script:YumIpOwnerCache[$Ip] }
+    $o=''
+    try{ $d=Invoke-RestMethod -Uri ($script:YumRdapIpUrl -f $Ip) -Headers @{'User-Agent'='YUMRAM-PC-care'} -TimeoutSec 10; $o=ConvertFrom-YumRdapOwner -Data $d }catch{}
+    $script:YumIpOwnerCache[$Ip]=$o
+    return $o
+}
+
+function Get-YumDnsResolverIps {
+    # The DNS servers that really do this PC's lookups (their outside addresses), up to 4.
+    $ips=New-Object Collections.Generic.List[string]
+    try{ foreach($r in @(Resolve-DnsName -Name 'whoami.akamai.net' -Type A -DnsOnly -NoHostsFile -QuickTimeout -ErrorAction Stop)){ if($r.PSObject.Properties['IPAddress'] -and [string]$r.IPAddress -and -not $ips.Contains([string]$r.IPAddress)){ [void]$ips.Add([string]$r.IPAddress) } } }catch{}
     try{
-        $r=Invoke-RestMethod -Uri $script:YumVpnCheckUrl -Headers @{'User-Agent'='YUMRAM-PC-care'} -TimeoutSec 15
-        return [pscustomobject]@{Ok=$true;Ip=[string]$r.ip;Country=[string]$r.country;City=[string]$r.city;Org=[string]$r.organization;MullvadExit=[bool]$r.mullvad_exit_ip;Blacklisted=$(try{[bool]$r.blacklisted.blacklisted}catch{$false});Message=''}
+        foreach($r in @(Resolve-DnsName -Name 'o-o.myaddr.l.google.com' -Type TXT -DnsOnly -NoHostsFile -QuickTimeout -ErrorAction Stop)){
+            if(-not $r.PSObject.Properties['Strings']){ continue }
+            foreach($s in @($r.Strings)){ $x=$null; if([Net.IPAddress]::TryParse([string]$s,[ref]$x) -and -not $ips.Contains([string]$s)){ [void]$ips.Add([string]$s) } }
+        }
+    }catch{}
+    return @($ips | Select-Object -First 4)
+}
+
+function Get-YumConnValue {
+    # A field of a connection check, '' / @() when an older check does not have it (strict mode).
+    param($Conn,[string]$Name)
+    if($null -ne $Conn -and $Conn.PSObject.Properties[$Name]){ return $Conn.$Name }
+    return $(if($Name -eq 'Dns'){ ,@() }else{ '' })
+}
+
+function Get-YumPublicConnection {
+    # What websites see and who answers your lookups (DNS). Only on request; YUMRAM's own check (see the top).
+    [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference='SilentlyContinue'
+    $get={ param([string]$Url,[int]$Seconds) [string](Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $Seconds -Headers @{'User-Agent'='YUMRAM-PC-care'}).Content }
+    try{
+        $t4=$null; try{ $t4=ConvertFrom-YumTraceText -Text (& $get $script:YumVpnTraceV4 10) }catch{}
+        if($null -eq $t4 -or -not $t4.Ip){ $t4=ConvertFrom-YumTraceText -Text (& $get $script:YumVpnTraceAny 15) }   # offline: throws
+        if(-not $t4.Ip){ throw 'The answer had no address in it.' }
+        $ip6=''; try{ $t6=ConvertFrom-YumTraceText -Text (& $get $script:YumVpnTraceV6 5); if($t6.Ip -match ':'){ $ip6=$t6.Ip } }catch{}   # no IPv6 on this network: fine
+        $dns=@(foreach($d in @(Get-YumDnsResolverIps)){ [pscustomobject]@{Ip=$d;Org=(Get-YumIpOwner -Ip $d)} })
+        return [pscustomobject]@{Ok=$true;Ip=$t4.Ip;Country=(Get-YumCountryName -Code $t4.Country);City='';Org=(Get-YumIpOwner -Ip $t4.Ip);Ip6=$ip6;Org6=$(if($ip6){Get-YumIpOwner -Ip $ip6}else{''});Dns=$dns;Message=''}
     }catch{
         # 5.28.6 (GitHub #38): plain words, not .NET text (ConvertTo-YumPlainError, Core\ClamAv.ps1).
         $why=[string]$_.Exception.Message; try{ $why=ConvertTo-YumPlainError $_ }catch{}
-        return [pscustomobject]@{Ok=$false;Ip='';Country='';City='';Org='';MullvadExit=$false;Blacklisted=$false;Message=('The connection check did not answer. {0}' -f $why)}
+        return [pscustomobject]@{Ok=$false;Ip='';Country='';City='';Org='';Ip6='';Org6='';Dns=@();Message=('The connection check did not answer. {0}' -f $why)}
     }
 }
 
@@ -189,22 +270,30 @@ function New-YumSpeedRow {
 }
 
 function Get-YumVpnVerdict {
-    # Pure logic (tested): turns a connection check into a row state and a sentence.
-    param($Conn,[string[]]$Tunnels,[string[]]$HomeOrgs)
+    # Pure logic (tested): turns a connection check into a row state and a sentence. HomeOrgs: the network owners
+    # websites saw without a VPN; HomeDns: the DNS servers' owners seen without a VPN.
+    param($Conn,[string[]]$Tunnels,[string[]]$HomeOrgs,[string[]]$HomeDns=@())
     if(-not $Conn.Ok){ return [pscustomobject]@{State='Info';StateText='No answer';Text=$Conn.Message;Leak=$false} }
-    $where=(@($Conn.City,$Conn.Country) | Where-Object { $_ }) -join ', '
-    $seen=('Websites see you in {0}, on the network of {1}.' -f $(if($where){$where}else{'an unknown place'}),$(if($Conn.Org){$Conn.Org}else{'an unknown provider'}))
-    $isHome=@($HomeOrgs | Where-Object { $_ -and $_ -eq $Conn.Org }).Count -gt 0
+    $where=(@((Get-YumConnValue $Conn 'City'),$Conn.Country) | Where-Object { $_ }) -join ', '
+    $seen=('Websites see you in {0}, on the network of {1}.' -f $(if($where){$where}else{'an unknown place'}),$(if($Conn.Org){([string]$Conn.Org).TrimEnd('.')}else{'an unknown provider'}))
+    $dnsOrgs=@(@(Get-YumConnValue $Conn 'Dns') | ForEach-Object { [string]$_.Org } | Where-Object { $_ } | Select-Object -Unique)
+    $dnsText=$(if($dnsOrgs.Count){' Name lookups (DNS) are answered by {0}.' -f ($dnsOrgs -join ', ')}else{''})
+    $org6=[string](Get-YumConnValue $Conn 'Org6'); $ip6=[string](Get-YumConnValue $Conn 'Ip6')
     if(@($Tunnels).Count){
-        if($isHome){ return [pscustomobject]@{State='Bad';StateText='Leaking';Text=('Your VPN is connected, but websites still see your own internet provider ({0}). Your traffic is not going through the VPN.' -f $Conn.Org);Leak=$true} }
-        return [pscustomobject]@{State='Good';StateText='Protected';Text=('VPN working. {0}' -f $seen);Leak=$false}
+        if($Conn.Org -and @($HomeOrgs) -contains $Conn.Org){ return [pscustomobject]@{State='Bad';StateText='Leaking';Text=('Your VPN is connected, but websites still see your own internet provider ({0}). Your traffic is not going through the VPN.' -f $Conn.Org);Leak=$true} }
+        if($ip6 -and $org6 -and ((@($HomeOrgs) -contains $org6) -or ($Conn.Org -and $org6 -ne $Conn.Org))){
+            return [pscustomobject]@{State='Bad';StateText='IPv6 leak';Text=('Your VPN is connected, but IPv6 traffic goes around it: websites that use IPv6 see your address on the network of {0}.' -f $org6);Leak=$true}
+        }
+        $dnsLeak=@($dnsOrgs | Where-Object { $_ -ne $Conn.Org -and ((@($HomeOrgs) -contains $_) -or (@($HomeDns) -contains $_)) })
+        if($dnsLeak.Count){ return [pscustomobject]@{State='Bad';StateText='DNS leak';Text=('Your VPN is connected, but your name lookups (DNS) still go to {0}, the same as without the VPN - so it can see which websites you visit.' -f ($dnsLeak -join ', '));Leak=$true} }
+        return [pscustomobject]@{State='Good';StateText='Protected';Text=('VPN working. {0}{1}' -f $seen,$dnsText);Leak=$false}
     }
-    return [pscustomobject]@{State='Info';StateText='Not hidden';Text=('No VPN: {0} That is your real connection.' -f $seen);Leak=$false}
+    return [pscustomobject]@{State='Info';StateText='Not hidden';Text=('No VPN: {0} That is your real connection.{1}' -f $seen,$dnsText);Leak=$false}
 }
 
 function New-YumVpnRows {
     # Rows for the Security page's Network area (besides the VPN row from Get-YumVpnStatus).
-    param($Place,[string[]]$Tunnels,$Conn=$null,[string[]]$HomeOrgs=@())
+    param($Place,[string[]]$Tunnels,$Conn=$null,[string[]]$HomeOrgs=@(),[string[]]$HomeDns=@())
     $rows=@()
     if($Place -and $Place.Online){
         $kind=if($Place.Wifi){ if($Place.Open){'open Wi-Fi - no password'}else{'Wi-Fi with a password'} }else{'wired / other network'}
@@ -214,10 +303,10 @@ function New-YumVpnRows {
         $rows+=New-YumSecurityRow -Area 'Network' -Name 'This network' -State $st -Text $txt -Advice $adv -StateText $(if($st -eq 'Warning'){'Open Wi-Fi'}else{'Good'})
     }
     if($null -eq $Conn){
-        $rows+=New-YumSecurityRow -Area 'Network' -Name 'What websites see' -State 'Info' -Text 'Press "Check my connection" to see the country and provider websites see - and whether your VPN leaks.' -Advice ('YUMRAM asks Mullvad''s public connection check (it works with any VPN; nothing about you is kept). For a full DNS leak test, open the check in your browser.') -Action 'vpncheck' -ActionText 'Check my connection' -StateText 'Not checked'
+        $rows+=New-YumSecurityRow -Area 'Network' -Name 'What websites see' -State 'Info' -Text 'Press "Check my connection" to see the country and provider websites see, who answers your name lookups (DNS) - and whether your VPN leaks.' -Advice ('YUMRAM checks it itself, only when you press the button: your address and country (Cloudflare''s trace page), who owns that network (the internet registries'' lookup) and which DNS servers do your lookups. Nothing is kept except the names of your own provider and DNS, to spot a leak later.') -Action 'vpncheck' -ActionText 'Check my connection' -StateText 'Not checked'
     } else {
-        $v=Get-YumVpnVerdict -Conn $Conn -Tunnels $Tunnels -HomeOrgs $HomeOrgs
-        $adv=if($v.Leak){'Disconnect and connect the VPN again; turn on its Kill switch so nothing goes out when the VPN drops. Then check again.'}elseif($v.State -eq 'Good'){'Turn on Kill switch in your VPN app (it blocks the internet if the VPN drops). For a full DNS leak test, open the check in your browser.'}else{'Connect your VPN and check again to compare.'}
+        $v=Get-YumVpnVerdict -Conn $Conn -Tunnels $Tunnels -HomeOrgs $HomeOrgs -HomeDns $HomeDns
+        $adv=if($v.Leak){'Disconnect and connect the VPN again; turn on its Kill switch so nothing goes out when the VPN drops. Then check again.'}elseif($v.State -eq 'Good'){'Check again after you change networks - a VPN can stop protecting you when Wi-Fi changes or the PC wakes from sleep.'}else{'Connect your VPN and check again to compare.'}
         $rows+=New-YumSecurityRow -Area 'Network' -Name 'What websites see' -State $v.State -Text $v.Text -Advice $adv -Action 'vpncheck' -ActionText 'Check again' -StateText $v.StateText -Data $Conn
     }
     return $rows

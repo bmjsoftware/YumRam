@@ -23,6 +23,29 @@ try{
     $v=Get-YumVpnVerdict -Conn $vpn -Tunnels @('ProtonVPN Tunnel') -HomeOrgs @('Home ISP Inc'); Assert-That ($v.State -eq 'Good' -and $v.StateText -eq 'Protected') 'VPN working.'
     $v=Get-YumVpnVerdict -Conn $homeConn -Tunnels @('ProtonVPN Tunnel') -HomeOrgs @('Home ISP Inc'); Assert-That ($v.State -eq 'Bad' -and $v.Leak -and $v.Text -match 'Home ISP Inc') 'Leak: VPN on but websites see your own provider.'
     $v=Get-YumVpnVerdict -Conn ([pscustomobject]@{Ok=$false;Message='offline'}) -Tunnels @() -HomeOrgs @(); Assert-That ($v.State -eq 'Info' -and $v.StateText -eq 'No answer') 'No answer is not a verdict.'
+    # 2b. 5.28.7: YUMRAM's own check (no Mullvad): Cloudflare's trace page, the registries' owner lookup, DNS leaks.
+    $tr=ConvertFrom-YumTraceText -Text "fl=1f1`nh=1.1.1.1`nip=203.0.113.7`nts=1.2`nloc=CA`ncolo=YYZ`nwarp=off`n"
+    Assert-That ($tr.Ip -eq '203.0.113.7' -and $tr.Country -eq 'CA' -and (Get-YumCountryName -Code $tr.Country) -eq 'Canada') 'Trace page read.'
+    Assert-That ((ConvertFrom-YumTraceText -Text '<html>blocked</html>').Ip -eq '' -and (ConvertFrom-YumTraceText -Text "ip=not-an-ip`n").Ip -eq '') 'A page without a real address gives none.'
+    $arin=('{"name":"SS-2296","entities":[{"roles":["registrant"],"vcardArray":["vcard",[["version",{},"text","4.0"],["fn",{},"text","SpaceX Services, Inc."]]],"entities":[{"roles":["abuse"],"vcardArray":["vcard",[["fn",{},"text","Abuse Contact"]]]}]}]}' | ConvertFrom-Json)
+    Assert-That ((ConvertFrom-YumRdapOwner -Data $arin) -eq 'SpaceX Services, Inc.') 'Owner from an ARIN answer.'
+    $ripe=('{"name":"MULLVA-194-242-2-0","entities":[{"roles":["abuse"],"vcardArray":["vcard",[["fn",{},"text","Mullvad VPN AB abuse handling"]]]},{"roles":["registrant"],"vcardArray":["vcard",[["fn",{},"text","Mullvad VPN AB"]]]},{"roles":["technical"],"vcardArray":["vcard",[["fn",{},"text","PREFIXBROKER-MNT"]]]}]}' | ConvertFrom-Json)
+    Assert-That ((ConvertFrom-YumRdapOwner -Data $ripe) -eq 'Mullvad VPN AB') 'Owner from a RIPE answer skips the abuse contact.'
+    Assert-That ((ConvertFrom-YumRdapOwner -Data ('{"name":"NET-X"}' | ConvertFrom-Json)) -eq 'NET-X' -and (ConvertFrom-YumRdapOwner -Data $null) -eq '') 'No entities: the network name; nothing: empty.'
+    $dnsHome=@([pscustomobject]@{Ip='74.125.0.1';Org='Google LLC'})
+    $c1=[pscustomobject]@{Ok=$true;Ip='1.2.3.4';Country='Canada';City='';Org='Home ISP Inc';Ip6='';Org6='';Dns=$dnsHome;Message=''}
+    $v=Get-YumVpnVerdict -Conn $c1 -Tunnels @() -HomeOrgs @(); Assert-That ($v.Text -match 'answered by Google LLC' -and $v.Text -notmatch '\.\.') ('No VPN names the DNS: {0}' -f $v.Text)
+    $warp=[pscustomobject]@{Ok=$true;Ip='104.28.0.1';Country='Canada';City='';Org='Cloudflare, Inc.';Ip6='2a09:bac1::1';Org6='Cloudflare, Inc.';Dns=@([pscustomobject]@{Ip='172.70.0.1';Org='Cloudflare, Inc.'});Message=''}
+    $v=Get-YumVpnVerdict -Conn $warp -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc') -HomeDns @('Google LLC'); Assert-That ($v.State -eq 'Good' -and $v.Text -match 'answered by Cloudflare') ('VPN with its own DNS and IPv6 is protected: {0}' -f $v.Text)
+    $v=Get-YumVpnVerdict -Conn $warp -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc') -HomeDns @('Cloudflare, Inc.'); Assert-That ($v.State -eq 'Good') 'Home DNS by the VPN''s own company is no leak.'
+    $dl=[pscustomobject]@{Ok=$true;Ip='104.28.0.1';Country='Canada';City='';Org='Cloudflare, Inc.';Ip6='';Org6='';Dns=$dnsHome;Message=''}
+    $v=Get-YumVpnVerdict -Conn $dl -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc') -HomeDns @('Google LLC'); Assert-That ($v.State -eq 'Bad' -and $v.StateText -eq 'DNS leak' -and $v.Leak -and $v.Text -match 'Google LLC') ('DNS leak found: {0}' -f $v.Text)
+    $v6=[pscustomobject]@{Ok=$true;Ip='104.28.0.1';Country='Canada';City='';Org='Cloudflare, Inc.';Ip6='2605:59c0::1';Org6='Home ISP Inc';Dns=@();Message=''}
+    $v=Get-YumVpnVerdict -Conn $v6 -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc'); Assert-That ($v.State -eq 'Bad' -and $v.StateText -eq 'IPv6 leak' -and $v.Text -match 'Home ISP Inc') ('IPv6 leak found: {0}' -f $v.Text)
+    $vpnRows=@(New-YumVpnRows -Place $null -Tunnels @('YUMRAM') -Conn $dl -HomeOrgs @('Home ISP Inc') -HomeDns @('Google LLC'))
+    Assert-That (@($vpnRows | Where-Object { $_.Name -eq 'What websites see' -and $_.State -eq 'Bad' }).Count -eq 1) 'The row shows the DNS leak.'
+    $vpnSrc=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Vpn.ps1'))+[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))+[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml'))
+    Assert-That ($vpnSrc -notmatch '(?i)am\.i\.mullvad|mullvad\.net/en/check|YumVpnFullTestUrl|Full leak test in the browser|Mullvad''s public') 'No check or leak test from Mullvad''s site any more.'
 
     # 3. Rows.
     $open=[pscustomobject]@{Name='Airport Free WiFi';Wifi=$true;Open=$true;Authentication='Open';Category='Public';Online=$true}
@@ -37,6 +60,8 @@ try{
     # 4. State file round trip.
     Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=@('Home ISP Inc');WarnedWifi=@('Airport Free WiFi')})
     $s=Get-YumVpnState; Assert-That (@($s.HomeOrgs) -contains 'Home ISP Inc' -and @($s.WarnedWifi) -contains 'Airport Free WiFi') 'VPN state saved.'
+    Assert-That (@($s.HomeDns).Count -eq 0) 'An older state file without HomeDns still loads (5.28.7).'
+    Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=@('Home ISP Inc');HomeDns=@('Google LLC');WarnedWifi=@()}); Assert-That (@((Get-YumVpnState).HomeDns) -contains 'Google LLC') 'Home DNS remembered.'
 
     # 5. Live, read-only.
     $pl=Get-YumNetworkPlace; $t=@(Get-YumVpnTunnels)

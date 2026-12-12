@@ -375,7 +375,7 @@ function Start-YumSecurityLoad {
         $ui.Details.Text='Reading your VPN tunnels and this network…'
         Update-YumSecurityList -State $State
         Start-YumSecurityJob -State $State -Work { param($a) @(New-YumWireGuardRows) } -Done { param($st,$res) $st.Wg=@($res | Where-Object { $null -ne $_ }); Update-YumSecurityList -State $st }
-        Start-YumSecurityJob -State $State -Argument $State['Conn'] -Work { param($c) $pl=Get-YumNetworkPlace; $tun=@(Get-YumVpnTunnels); $hs=@((Get-YumVpnState).HomeOrgs); [pscustomobject]@{Net=@(New-YumVpnRows -Place $pl -Tunnels $tun -Conn $c -HomeOrgs $hs);App=@(Get-YumVpnStatus)} } -Done {
+        Start-YumSecurityJob -State $State -Argument $State['Conn'] -Work { param($c) $pl=Get-YumNetworkPlace; $tun=@(Get-YumVpnTunnels); $vst=Get-YumVpnState; [pscustomobject]@{Net=@(New-YumVpnRows -Place $pl -Tunnels $tun -Conn $c -HomeOrgs @($vst.HomeOrgs) -HomeDns @($vst.HomeDns));App=@(Get-YumVpnStatus)} } -Done {
             param($st,$res) $r=$res | Select-Object -Last 1; if($r){ $st.Net=@($r.Net | Where-Object { $null -ne $_ }); $st.VpnApp=@($r.App | Where-Object { $null -ne $_ }) }; Update-YumSecurityList -State $st
         }
         Start-YumSecurityJob -State $State -Work { param($a) @(New-YumHostsBlockRow) } -Done { param($st,$res) $st.AdBlock=@($res | Where-Object { $null -ne $_ }); Update-YumSecurityList -State $st }   # 5.28.4
@@ -426,7 +426,7 @@ function Update-YumSecurityExplanation {
     $ui.Act.Content=[string]$r.ActionText
     $ui.Act.Tag=$State
     # Second button: delete for good (quarantine and ClamAV finds).
-    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Check with VirusTotal'}; 'adblockupdate'{'Turn off'}; 'vpncheck'{'Full leak test in the browser ›'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
+    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Check with VirusTotal'}; 'adblockupdate'{'Turn off'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
     $ui.Act2.Visibility=$(if($second){'Visible'}else{'Collapsed'}); $ui.Act2.Content=$second; $ui.Act2.Tag=$State
 }
 
@@ -560,7 +560,7 @@ function Invoke-YumSecurityAction {
     $btn=$State['ClickButton']; $State['ClickButton']=$null   # 5.28.6 (#38): the button pressed (it shows "working…")
     if($null -eq $r -and -not $Action){return}
     $a=$(if($Action){$Action}else{[string]$r.Action})
-    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'wginstall'{'open:https://www.wireguard.com/install/'};'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'virustotal'}; 'adblockupdate'{'adblockoff'}; 'vpncheck'{'open:'+$script:YumVpnFullTestUrl}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
+    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'wginstall'{'open:https://www.wireguard.com/install/'};'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'virustotal'}; 'adblockupdate'{'adblockoff'}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
     try{
         if($a -like 'open:*'){ Start-Process $a.Substring(5); return }
         switch($a){
@@ -838,15 +838,20 @@ function Invoke-YumSecurityAction {
                 if($f -and [IO.File]::Exists($f)){ Start-Process explorer.exe -ArgumentList ('/select,"{0}"' -f $f) } elseif($f){ $ui.Details.Text=('The file is not there any more: {0}' -f $f) }
             }
             'vpncheck' {
-                $ui.Details.Text='Asking what websites see (Mullvad''s public connection check)…'; $State.Message=''
+                $ui.Details.Text='Checking what websites see and who answers your name lookups (DNS)…'; $State.Message=''
                 Start-YumSecurityJob -State $State -Work { param($a) [pscustomobject]@{Conn=(Get-YumPublicConnection);Tunnels=@(Get-YumVpnTunnels);Place=(Get-YumNetworkPlace)} } -Done {
                     param($st,$res) $r=$res | Select-Object -First 1; if($null -eq $r){ return }
-                    $vs=Get-YumVpnState; $homes=@($vs.HomeOrgs | Where-Object { $_ })
+                    $vs=Get-YumVpnState; $homes=@($vs.HomeOrgs | Where-Object { $_ }); $homeDns=@($vs.HomeDns | Where-Object { $_ })
                     # Without a VPN, the provider websites see is yours: remember it to spot a leak later.
-                    if($r.Conn.Ok -and -not @($r.Tunnels).Count -and $r.Conn.Org -and $homes -notcontains $r.Conn.Org){ $homes=@(@($homes)+@($r.Conn.Org) | Select-Object -Last 5); $vs=[pscustomobject]@{HomeOrgs=$homes;WarnedWifi=@($vs.WarnedWifi)}; Save-YumVpnState -State $vs }
+                    if($r.Conn.Ok -and -not @($r.Tunnels).Count){
+                        # 5.28.7: without a VPN, also remember who answers your DNS lookups - a VPN that still sends them there leaks.
+                        $dnsNow=@(@(Get-YumConnValue $r.Conn 'Dns') | ForEach-Object { [string]$_.Org } | Where-Object { $_ })
+                        $newHomes=@(@($homes)+@($r.Conn.Org) | Where-Object { $_ } | Select-Object -Unique | Select-Object -Last 5); $newDns=@(@($homeDns)+@($dnsNow) | Select-Object -Unique | Select-Object -Last 5)
+                        if($newHomes.Count -ne $homes.Count -or $newDns.Count -ne $homeDns.Count -or @(Compare-Object $newDns $homeDns).Count){ $homes=$newHomes; $homeDns=$newDns; Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=$homes;HomeDns=$homeDns;WarnedWifi=@($vs.WarnedWifi)}) }
+                    }
                     $st.Conn=$r.Conn
-                    $st.Net=@(New-YumVpnRows -Place $r.Place -Tunnels $r.Tunnels -Conn $r.Conn -HomeOrgs $homes)
-                    $v=Get-YumVpnVerdict -Conn $r.Conn -Tunnels $r.Tunnels -HomeOrgs $homes
+                    $st.Net=@(New-YumVpnRows -Place $r.Place -Tunnels $r.Tunnels -Conn $r.Conn -HomeOrgs $homes -HomeDns $homeDns)
+                    $v=Get-YumVpnVerdict -Conn $r.Conn -Tunnels $r.Tunnels -HomeOrgs $homes -HomeDns $homeDns
                     $st.Message=$v.Text; $st.Ui.Details.Text=$v.Text
                     Update-YumSecurityList -State $st
                     $row=$st.Net | Where-Object { $_.Name -eq 'What websites see' } | Select-Object -First 1; if($row){ $st.Ui.Items.SelectedItem=$row }
@@ -1228,7 +1233,7 @@ function Complete-YumOpenWifiWatch {
     # Not connected by YUMRAM (auto-connect off or held here, a game running, no tunnel): one notice per Wi-Fi name.
     $vs=Get-YumVpnState; $warned=@($vs.WarnedWifi | Where-Object { $_ })
     if($warned -contains $wifi){ return }
-    Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=@($vs.HomeOrgs);WarnedWifi=@(@($warned)+@($wifi) | Select-Object -Last 50)})
+    Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=@($vs.HomeOrgs);HomeDns=@($vs.HomeDns);WarnedWifi=@(@($warned)+@($wifi) | Select-Object -Last 50)})
     $msg=('"{0}" is an open Wi-Fi (no password) and no VPN is on. Anyone nearby can read what is not encrypted - connect your VPN first.' -f $wifi)
     try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text $msg }catch{}
     try{ Show-YumToast -Text ('Open Wi-Fi "{0}" - turn on your VPN' -f $wifi) }catch{}
