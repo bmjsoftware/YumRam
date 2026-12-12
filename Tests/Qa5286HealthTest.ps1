@@ -185,7 +185,7 @@ Assert-That ($dlg.Contains('$state.Asked=$false; $window.Tag=$state') -and $dlg.
 # QA 5.28.6, user 5.28.7 ("don't really like buttons being on top"): the Disk cleanup header buttons are one centred
 # row of equal buttons (the right-click switch moved under the title, see section 11).
 $dcx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml'))
-Assert-That ($dcx.Contains('<StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">')) 'Disk cleanup header buttons are centred.'
+Assert-That ($dcx.Contains('<WrapPanel x:Name="HeaderButtons" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"')) 'Disk cleanup header buttons are centred (and move under the title when the window is narrow, #49).'
 foreach($nm in 'Orphans','Shred','Wipe','UsageExplorer','Reload'){ Assert-That ($dcx -notmatch ('x:Name="{0}" VerticalAlignment="Top"' -f $nm)) ("Disk cleanup header button {0} is not pinned to the top." -f $nm) }
 # 5.28.7 (user: "the check mark looks junky"): the tick is centred in its box with rounded ends.
 $thx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Theme.xaml'))
