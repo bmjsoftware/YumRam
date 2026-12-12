@@ -182,6 +182,27 @@ function Update-YumDiskExplanation {
     $ui.ExplainUndo.Text=if($it.Key -eq 'Recycle'){'No. Emptying the Recycle Bin is permanent.'}else{'Nothing to undo: these are copies and leftovers that Windows or the program creates again when it needs them. Your own files are never in these folders.'}
 }
 
+function Set-YumHeaderReflow {
+    # 5.28.7 (GitHub #49): a page header with the title on the left and a row of buttons on the right. When the
+    # buttons would leave the title less than -MinText px, they move to their own row under the title (left-aligned,
+    # wrapping when even that is too narrow) and come back when the window is wider again.
+    param($Grid,$Buttons,[double]$MinText=380)
+    if($null -eq $Grid -or $null -eq $Buttons){ return }
+    $Grid.Tag=@{Buttons=$Buttons;MinText=$MinText;Below=$null}
+    $apply={ param($g)
+        $c=$g.Tag; $b=$c.Buttons; $w=[double]$g.ActualWidth; if($w -le 0){ return }
+        $b.Measure((New-Object Windows.Size ([double]::PositiveInfinity),([double]::PositiveInfinity)))
+        $below=(($w-$b.DesiredSize.Width-16) -lt $c.MinText)
+        if($below -eq $c.Below){ return }
+        $c.Below=$below
+        if($below){ [Windows.Controls.Grid]::SetRow($b,1); [Windows.Controls.Grid]::SetColumn($b,0); [Windows.Controls.Grid]::SetColumnSpan($b,2); $b.Margin=(New-Object Windows.Thickness 0,12,0,0); $b.HorizontalAlignment='Left' }
+        else{ [Windows.Controls.Grid]::SetRow($b,0); [Windows.Controls.Grid]::SetColumn($b,1); [Windows.Controls.Grid]::SetColumnSpan($b,1); $b.Margin=(New-Object Windows.Thickness 16,0,0,0); $b.HorizontalAlignment='Stretch' }
+    }
+    $Grid.Resources['YumReflow']=$apply
+    $Grid.Add_SizeChanged({ param($s,$e) try{ & $s.Resources['YumReflow'] $s }catch{} })
+    $Grid.Add_Loaded({ param($s,$e) try{ & $s.Resources['YumReflow'] $s }catch{} })
+}
+
 function Show-YumDiskCleanup {
     try {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\DiskCleanup.xaml')
@@ -190,6 +211,7 @@ function Show-YumDiskCleanup {
         foreach($n in 'CleanProgress','CleanProgressText','CleanProgressCount','CleanProgressBar','PickAll','Junk','Reload','AdminPill','AdminText','RestartAdmin','SumJunk','SumDrive','SumDriveBar','SumDrivesMore','UsageExplorer','Orphans','Duplicates','Shred','Wipe','ShredMenu','SumFreed','AutoClean','AutoLast','CleanSelected','ExplainTitle','ExplainSub','ExplainWhy','ExplainBody','ExplainEffect','ExplainUndo','LastResult','OpenFolder','SeeDeleted','Close','Details'){$ui[$n]=$window.FindName($n);if($null -eq $ui[$n]){throw "Disk cleanup page control missing: $n"}}
         $state=@{Window=$window;Ui=$ui;Rows=@();Picked=@{};Busy=$false;Progress=$null}
         $window.Tag=$state
+        try{ Set-YumHeaderReflow -Grid $window.FindName('HeaderGrid') -Buttons $window.FindName('HeaderButtons') }catch{}
         foreach($c in 'Junk','Reload','AutoClean','CleanSelected','Close'){$ui[$c].Tag=$state}
         if(Test-YumIsElevated){$ui.AdminPill.Visibility='Collapsed';$ui.RestartAdmin.Visibility='Collapsed'}else{$ui.AdminText.Text='YUMRAM is not running as administrator, so Windows'' own leftovers (old updates, logs, Windows.old) are locked.'}
         $ui.RestartAdmin.Add_Click({ try{ [void](Restart-YumAsAdministrator) }catch{} })

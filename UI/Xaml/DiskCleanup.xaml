@@ -18,23 +18,27 @@
   <Grid Margin="20,16,20,14">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
-    <!-- Header: title and one line, actions on the right -->
-    <DockPanel Margin="0,0,0,12">
-      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+    <!-- Header: title and one line, actions on the right. 5.28.7 (GitHub #49): when the window is too narrow for both
+         (the title was cut to "Disk clea" and the intro wrapped one word per line), the buttons move to their own row
+         under the title and wrap there - Set-YumHeaderReflow in UI\DiskCleanupPage.ps1. -->
+    <Grid x:Name="HeaderGrid" Margin="0,0,0,12">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <WrapPanel x:Name="HeaderButtons" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
         <Button x:Name="Orphans" Content="&#xE74C;  Leftovers…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Folders, shortcuts, tasks and start-with-Windows entries left by programs that are no longer installed (also ones removed without YUMRAM). You see the list and choose; never part of the automatic clean."/>
         <Button x:Name="Duplicates" Content="&#xE8C8;  Duplicates…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Find copies of the same file, empty folders and broken shortcuts in your folders, and move the ones you tick to the Recycle Bin. One copy of every file always stays."/>
         <Button x:Name="Shred" Content="&#xE74D;  Shred files…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Delete files so they can never be recovered - not even with recovery tools. YUMRAM asks first."/>
         <Button x:Name="Wipe" Content="&#xE75C;  Wipe free space…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Overwrite a hard drive's free space so files deleted earlier can't be recovered either. Your files are not touched. YUMRAM asks first."/>
         <Button x:Name="UsageExplorer" Content="&#xE838;  File Explorer" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Open This PC in File Explorer to see what is using each drive.&#10;Tip: in a folder, sort by Size, or use Windows Settings, System, Storage."/>
         <Button x:Name="Reload" Content="  Check again" Style="{StaticResource ScanButton}" ToolTip="Measure every category again."/>
-      </StackPanel>
-      <StackPanel>
+      </WrapPanel>
+      <StackPanel x:Name="HeaderText" Grid.Column="0">
         <TextBlock Text="Disk cleanup" Style="{StaticResource AppTitle}"/>
         <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Free disk space by removing caches and leftovers that Windows and your programs rebuild by themselves. Your own files (old installers in Downloads, the Recycle Bin) only when you tick them; never cookies, saved passwords or browser history. You see the size of everything before anything is removed.&#10;&#10;Our advice:  Clean (recommended) safe for everyone&#10;Your call safe, with a small side effect (click it to read)." ToolTipService.ShowDuration="60000"><Run Text="Free space from caches and leftovers that rebuild themselves. Your own files only when you tick them."/><Run Text="  &#xE946;" FontSize="11"/></TextBlock>
         <!-- 5.28.7: the right-click switch sits under the title (in the button row it pushed the buttons out of line). -->
         <CheckBox x:Name="ShredMenu" Style="{StaticResource Switch}" Margin="0,8,0,0" HorizontalAlignment="Left" FontSize="13" ToolTip="Right-click any file or folder (Windows 11: Show more options) to shred it. YUMRAM always asks first."><TextBlock Text="Shred files from the right-click menu" TextWrapping="Wrap"/></CheckBox>
       </StackPanel>
-    </DockPanel>
+    </Grid>
 
     <!-- Not administrator: an info bar under the header (Fluent InfoBar) instead of yellow text beside the title -->
     <Border x:Name="AdminPill" Grid.Row="1" Margin="0,0,0,12" Padding="14,8,8,8" CornerRadius="4" Background="{StaticResource Surface}" BorderBrush="{StaticResource Warning}" BorderThickness="1">
