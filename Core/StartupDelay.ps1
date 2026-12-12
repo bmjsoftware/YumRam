@@ -289,6 +289,8 @@ public static class DesktopUser {
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessWithTokenW(IntPtr t, int logon, string app, StringBuilder cmd, uint flags, IntPtr env, string dir, ref SI si, out PI pi);
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr t, int cls, out int val, int len, out int ret);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("userenv.dll", SetLastError = true)] static extern bool CreateEnvironmentBlock(out IntPtr env, IntPtr token, bool inherit);
+    [DllImport("userenv.dll")] static extern bool DestroyEnvironmentBlock(IntPtr env);
     public static int Start(string file, string args, string dir) { return Start(file, args, dir, false); }
     public static int Start(string file, string args, string dir, bool hidden)
     {
@@ -302,9 +304,13 @@ public static class DesktopUser {
             int el, ret; if (GetTokenInformation(t, 20, out el, 4, out ret) && el != 0) throw new InvalidOperationException("the desktop itself runs as administrator");
             if (!DuplicateTokenEx(t, 0x0001 | 0x0002 | 0x0008 | 0x0080 | 0x0100, IntPtr.Zero, 2, 1, out nt)) throw new Win32Exception();
             var si = new SI(); si.cb = Marshal.SizeOf(typeof(SI)); PI pi; uint flags = 0;
-            if (hidden) { si.flags = 1; si.show = 0; flags = 0x10; }   // STARTF_USESHOWWINDOW + SW_HIDE in a new, hidden console
+            IntPtr env = IntPtr.Zero;
+            if (hidden) { si.flags = 1; si.show = 0; flags = 0x10;   // STARTF_USESHOWWINDOW + SW_HIDE in a new, hidden console
+                // the user's own environment (their TEMP for downloads), not YUMRAM's administrator one
+                if (CreateEnvironmentBlock(out env, nt, false)) flags |= 0x400; else env = IntPtr.Zero; }
             var cmd = new StringBuilder("\"" + file + "\"" + (string.IsNullOrEmpty(args) ? "" : " " + args));
-            if (!CreateProcessWithTokenW(nt, 0, file, cmd, flags, IntPtr.Zero, string.IsNullOrEmpty(dir) ? null : dir, ref si, out pi)) throw new Win32Exception();
+            try { if (!CreateProcessWithTokenW(nt, 0, file, cmd, flags, env, string.IsNullOrEmpty(dir) ? null : dir, ref si, out pi)) throw new Win32Exception(); }
+            finally { if (env != IntPtr.Zero) DestroyEnvironmentBlock(env); }
             CloseHandle(pi.hT); CloseHandle(pi.hP); return pi.pid;
         }
         finally { if (nt != IntPtr.Zero) CloseHandle(nt); if (t != IntPtr.Zero) CloseHandle(t); CloseHandle(p); }

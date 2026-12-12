@@ -281,6 +281,14 @@ function Get-YumWingetArchitecture {
     switch($m.Groups[1].Value.ToLowerInvariant()){ 'x86'{'x86'} '32-bit'{'x86'} 'x64'{'x64'} 'amd64'{'x64'} '64-bit'{'x64'} 'arm64'{'arm64'} }
 }
 
+function Get-YumDesktopUserTempFolder {
+    # The signed-in user's own temp folder (%LOCALAPPDATA%\Temp), not $env:TEMP: the no-prompt copy sets TEMP to its
+    # protected Runtime\Temp under Program Files. The no-prompt copy runs as the signed-in user, so this is theirs.
+    $la=[Environment]::GetFolderPath('LocalApplicationData')
+    $t=Join-Path $la 'Temp'; if(-not [IO.Directory]::Exists($t)){ [void][IO.Directory]::CreateDirectory($t) }
+    return $t
+}
+
 function Invoke-YumWingetAsDesktopUser {
     # 5.28.8 (#56): YUMRAM's no-prompt copy runs as administrator, and winget refuses to update a program installed for
     # one Windows account from there (0x8A15007D). This runs the same winget command once more with the signed-in
@@ -290,7 +298,9 @@ function Invoke-YumWingetAsDesktopUser {
     if(-not (Get-Command Start-YumAsDesktopUser -ErrorAction SilentlyContinue)){ return $null }
     foreach($x in $Arguments){ if([string]$x -notmatch '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$' -and [string]$x -notmatch '^--[a-z-]+$'){ return $null } }   # only plain words reach cmd
     if([string]$Winget -match '["%!&|<>^]' -or -not [IO.File]::Exists($Winget)){ return $null }
-    $out=Join-Path $env:TEMP ('yumram-winget-user-{0}.txt' -f [guid]::NewGuid().ToString('N'))
+    # QA 2026-12-12: the no-prompt copy points TEMP into its own protected folder under Program Files, where the user's
+    # normal rights cannot write - the output goes to the user's own temp folder (YUMRAM only reads it).
+    $out=Join-Path (Get-YumDesktopUserTempFolder) ('yumram-winget-user-{0}.txt' -f [guid]::NewGuid().ToString('N'))
     $cmd=('/v:on /d /s /c ""{0}" {1} > "{2}" 2>&1 & echo YUMRAM-EXIT=!ERRORLEVEL!>>"{2}""' -f $Winget,($Arguments -join ' '),$out)
     try{
         $procId=0; try{ $procId=Start-YumAsDesktopUser -File (Join-Path $env:WINDIR 'System32\cmd.exe') -Arguments $cmd -Hidden }catch{ try{ Write-YumLog ('winget as the signed-in user could not start: {0}' -f $_.Exception.Message) }catch{}; return $null }
@@ -300,7 +310,7 @@ function Invoke-YumWingetAsDesktopUser {
             $text=''; try{ if([IO.File]::Exists($out)){ $text=[IO.File]::ReadAllText($out) } }catch{}
             $m=[regex]::Match($text,'YUMRAM-EXIT=(-?\d+)')
             if($m.Success){ $res=Get-YumWingetResult -Code ([int]$m.Groups[1].Value) -InstallerCode (Get-YumWingetInstallerCode $text); $res | Add-Member -NotePropertyName RanAsUser -NotePropertyValue $true -Force; return $res }
-            if($null -ne $p -and $p.HasExited){ Start-Sleep -Milliseconds 300; $text=''; try{ $text=[IO.File]::ReadAllText($out) }catch{}; $m=[regex]::Match($text,'YUMRAM-EXIT=(-?\d+)'); if($m.Success){ continue }; return (Get-YumWingetResult -Code ([int]$p.ExitCode) -InstallerCode (Get-YumWingetInstallerCode $text)) }
+            if($null -ne $p -and $p.HasExited){ Start-Sleep -Milliseconds 300; $text=''; try{ $text=[IO.File]::ReadAllText($out) }catch{}; $m=[regex]::Match($text,'YUMRAM-EXIT=(-?\d+)'); if($m.Success){ continue }; try{ Write-YumLog ('winget as the signed-in user ended without a result (cmd exit {0}).' -f $p.ExitCode) }catch{}; return $null }   # no result = the plain one-account note, never "code 1"
             if($null -ne $Stop -and [bool]$Stop['Stop']){ $why='stopped' } elseif((Get-Date) -gt $until){ $why='timeout' }
             if($why){ foreach($c in @(Get-CimInstance Win32_Process -Filter ("ParentProcessId={0}" -f [int]$procId) -ErrorAction SilentlyContinue)){ try{ Stop-Process -Id ([int]$c.ProcessId) -Force -ErrorAction Stop }catch{} }; try{ if($null -ne $p){ $p.Kill() } }catch{}; return (Get-YumWingetStopResult -Why $why -Minutes $TimeoutMinutes) }
             Start-Sleep -Milliseconds 1000

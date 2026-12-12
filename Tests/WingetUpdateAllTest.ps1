@@ -55,7 +55,18 @@ Remove-Item Function:\Test-YumIsElevated,Function:\Invoke-YumWingetAsDesktopUser
 . (Join-Path $repoRoot 'Core\DeviceUpdates.ps1'); . (Join-Path $repoRoot 'Core\Elevation.ps1')
 Assert-That ($null -eq (Invoke-YumWingetAsDesktopUser -Winget $fake -Arguments @('upgrade','--id','A&calc'))) 'Nothing but plain words reaches the command line.'; Pass
 Assert-That ($null -eq (Invoke-YumWingetAsDesktopUser -Winget 'C:\nope\"x.exe' -Arguments @('upgrade'))) 'An odd or missing winget path is refused.'; Pass
+# QA 2026-12-12: the no-prompt copy's TEMP is a protected folder under Program Files the user cannot write to.
+$saveTemp=$env:TEMP; $env:TEMP=(Join-Path $env:ProgramFiles 'BMJ Software\YUMRAM NoPrompt\S-1\Runtime\Temp')
+try{ $ut=Get-YumDesktopUserTempFolder; Assert-That (-not $ut.StartsWith($env:ProgramFiles,[StringComparison]::OrdinalIgnoreCase) -and $ut -ieq (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp')) ('The normal-rights output goes to the user''s own temp folder: {0}' -f $ut) }finally{ $env:TEMP=$saveTemp }; Pass
+$dv=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\DeviceUpdates.ps1'))
+Assert-That ($dv -match 'Join-Path \(Get-YumDesktopUserTempFolder\) \(''yumram-winget-user-' -and $dv -notmatch 'Join-Path \$env:TEMP \(''yumram-winget-user-') 'The output path never comes from YUMRAM''s own TEMP.'; Pass
+# No result from the normal-rights run (it could not write, or ended early) = the plain one-account note, not "code 1".
+$fake2=Join-Path $d 'nothing.cmd'; [IO.File]::WriteAllText($fake2,"@exit /b 1`r`n")
+function Start-YumAsDesktopUser { param($File,$Arguments,$WorkingDirectory,[switch]$Hidden) (Start-Process -FilePath $fake2 -WindowStyle Hidden -PassThru).Id }
+Assert-That ($null -eq (Invoke-YumWingetAsDesktopUser -Winget $fake -Arguments @('upgrade','--id','DenoLand.Deno') -TimeoutMinutes 1)) 'A run that leaves no result gives way to the plain one-account note.'; Pass
+Remove-Item Function:\Start-YumAsDesktopUser; . (Join-Path $repoRoot 'Core\StartupDelay.ps1')
 $sd=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\StartupDelay.ps1'))
+Assert-That ($sd -match 'CreateEnvironmentBlock\(out env, nt, false\)' -and $sd -match 'flags \|= 0x400') 'winget gets the user''s own environment (their TEMP for downloads).'; Pass
 Assert-That ($sd -match 'si\.flags = 1; si\.show = 0; flags = 0x10' -and $sd -match '\[switch\]\$Hidden') 'The normal-rights start can run winget without a window.'; Pass
 $up=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\UpdatesPage.ps1'))
 Assert-That ($up -match "'Core\\StartupDelay\.ps1'" -and ([regex]::Matches($up,'Invoke-YumWingetUpgrade [^\r\n]*-Name \(\[string\]\$a\.Name\)')).Count -eq 2) 'Update all loads the normal-rights start and passes each program''s name.'; Pass
