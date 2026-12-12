@@ -35,17 +35,17 @@ try{
     Assert-That ((Test-YumCommunityPayload -Payload $bad2) -match 'core') 'Impossible core counts are rejected.'
     Assert-That ((Test-YumCommunityPayload -Payload $null) -ne '') 'Nothing is rejected.'
 
-    # 4. Sending: GitHub route without a server, server route with one. Stand-ins, no network.
-    $script:opened='';$r=Send-YumCommunityResults -Payload $p -Opener { param($u) $script:opened=$u }
-    Assert-That ($r.Success -and $script:opened -like 'https://github.com/*/issues/new?template=benchmark.yml&title=*&results=*') 'Without a server: pre-filled GitHub issue.'
-    Assert-That ($script:opened.Length -le 8000) 'Issue link fits GitHub''s URL limit.'
+    # 4. Sending: only to the results server (5.28.7: shared results are private, never on GitHub). Stand-ins, no network.
+    function Start-Process { $script:opened='opened' }
+    $script:opened='';$r=Send-YumCommunityResults -Payload $p -Poster { param($u,$b) $script:opened='posted' }
+    Assert-That (-not $r.Success -and $r.NoServer -and $r.Reason -match 'results server is live' -and $script:opened -eq '') 'Without a server: nothing is sent and no browser opens.'
     $script:Yum.Config['CommunityEndpoint']='https://results.example.test'
     $script:posted=$null;$r2=Send-YumCommunityResults -Payload $p -Poster { param($u,$b) $script:posted=@($u,$b); 'ok' }
     Assert-That ($r2.Success -and $script:posted[0] -eq 'https://results.example.test/submit' -and $script:posted[1] -eq $text) 'With a server: exactly the shown text is POSTed to /submit.'
     $r3=Send-YumCommunityResults -Payload $p -Poster { param($u,$b) throw 'offline' }
     Assert-That (-not $r3.Success -and $r3.Reason -match 'offline') 'A failed send is reported.'
     $script:Yum.Config['CommunityEndpoint']=''
-    $script:posted=$null;$r4=Send-YumCommunityResults -Payload $bad -Poster { param($u,$b) $script:posted=1 } -Opener { param($u) $script:posted=1 }
+    $script:posted=$null;$r4=Send-YumCommunityResults -Payload $bad -Poster { param($u,$b) $script:posted=1 }
     Assert-That (-not $r4.Success -and $null -eq $script:posted) 'Invalid data is never sent.'
 
     # 5. Weekly download (stand-in), only when allowed.
@@ -75,28 +75,26 @@ try{
     # 7. Builder: medians, rejects junk, counts contributors, dedupes.
     $subs=@(); foreach($v in 90,100,400){ $s=ConvertTo-Json -InputObject $p -Depth 6 | ConvertFrom-Json; $s.Results[0].Low1.Strong=$v; $s.Machine.Cpu='Test CPU 9000'; $subs+=$s }
     $subs+=($subs[0]); $junk=ConvertTo-Json -InputObject $bad -Depth 6 | ConvertFrom-Json; $subs+=$junk
+    foreach($v in 50,60){ $s=ConvertTo-Json -InputObject $p -Depth 6 | ConvertFrom-Json; $s.Results[0].Low1.Strong=$v; $s.Machine.Cpu='Rare CPU 7'; $subs+=$s }   # only 2 PCs: stays private
     $ex=Join-Path $tmp 'export.json'; ConvertTo-Json -InputObject $subs -Depth 8 | Set-Content -LiteralPath $ex -Encoding UTF8
     $out=Join-Path $tmp 'community.json'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Tools\Build-CommunityKnowledge.ps1') -ExportFile $ex -Out $out | Out-Null
     $built=Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
     $c=@($built.Cpus)[0]
+    Assert-That (@($built.Cpus).Count -eq 1 -and -not (Get-Content -LiteralPath $out -Raw).Contains('Rare CPU')) 'A CPU with fewer than 3 contributors is not published.'
     Assert-That ($c.Contributors -eq 3) ('Duplicate and junk not counted: {0} contributors.' -f $c.Contributors)
     $med=[double](@($c.Knowledge | Where-Object { $_.Load -eq 'Saturating' })[0].Low1.Strong)
     Assert-That ($med -eq 100) ('Median keeps one odd result (400) from moving the advice: {0}.' -f $med)
-    # 7b. From GitHub issues: one account counts once per CPU; spam closed as "not planned" and pasted junk are skipped.
-    $mk={ param($login,$v,$reason) $s=ConvertTo-Json -InputObject $p -Depth 6 | ConvertFrom-Json; $s.Results[0].Low1.Strong=$v; $s.Machine.Cpu='Test CPU 9000'; [pscustomobject]@{user=[pscustomobject]@{login=$login};state_reason=$reason;body=("### Results`n`n" + '```json' + "`n" + (ConvertTo-Json -InputObject $s -Depth 8) + "`n" + '```')} }
-    $iss=@((& $mk 'Spammer' 101 $null),(& $mk 'spammer' 102 $null),(& $mk 'SPAMMER' 103 $null),(& $mk 'alice' 104 'not_planned'),[pscustomobject]@{user=[pscustomobject]@{login='junk'};state_reason=$null;body="### Results`n`n" + '```json' + "`nimport asyncio`n" + '```'})
-    $if=Join-Path $tmp 'issues.json'; ConvertTo-Json -InputObject $iss -Depth 10 | Set-Content -LiteralPath $if -Encoding UTF8
-    $out2=Join-Path $tmp 'community2.json'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Tools\Build-CommunityKnowledge.ps1') -IssuesFile $if -Out $out2 | Out-Null
-    $c2=@((Get-Content -LiteralPath $out2 -Raw | ConvertFrom-Json).Cpus)[0]
-    Assert-That ($c2.Contributors -eq 1 -and [double](@($c2.Knowledge)[0].Low1.Strong) -eq 101) ('One account cannot reach 3 contributors alone: {0}.' -f $c2.Contributors)
-
+    # 7b. Shared results are never read from or put on GitHub (5.28.7).
+    $tools=[IO.File]::ReadAllText((Join-Path $root 'Tools\Build-CommunityKnowledge.ps1'))+[IO.File]::ReadAllText((Join-Path $root 'Tools\Show-CommunityGames.ps1'))+[IO.File]::ReadAllText((Join-Path $root 'Core\Community.ps1'))
+    Assert-That (-not $tools.Contains('api.github.com') -and -not $tools.Contains('IssuesFile') -and -not $tools.Contains('issues/new')) 'No GitHub route for shared results.'
 
     # 8. Wiring.
     $xaml=[IO.File]::ReadAllText((Join-Path $root 'UI\Xaml\Settings.xaml'))
     foreach($n in 'CommunityShareEnabled','CommunityUseShared','CommunityShareNow','CpuBench','CpuCareAdaptive'){ Assert-That ($xaml -match ('x:Name="{0}"' -f $n)) ("Settings has {0}." -f $n) }
-    Assert-That (Test-Path (Join-Path $root '.github\ISSUE_TEMPLATE\benchmark.yml')) 'GitHub benchmark form exists.'
+    Assert-That (-not (Test-Path (Join-Path $root '.github\ISSUE_TEMPLATE\benchmark.yml'))) 'No GitHub form for shared results.'
+    $gi=[IO.File]::ReadAllText((Join-Path $root '.gitignore'))
+    foreach($g in 'yumram-results*.json','results-export*.json','game-results*.csv'){ Assert-That ($gi.Contains($g)) ("Raw exports are never committed: {0}." -f $g) }
     Assert-That ((Get-Content (Join-Path $root 'Community\cpu-community.json') -Raw | ConvertFrom-Json).Schema -eq 1) 'Shared file exists in the repository.'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host 'CommunityTest passed.'

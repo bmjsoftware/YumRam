@@ -114,8 +114,8 @@ try{
     # ---- 3. sending and asking
     $script:Posted=@(); $script:Opened=@(); $script:Asked=0
     $postStub={ param($url,$body) $script:Posted+=,@($url,$body); '{"ok":true}' }
-    $r=Send-YumCommunityResults -Payload $p -Poster $postStub -Opener { param($u) $script:Opened+=$u }
-    Assert-That ($r.Success -and $script:Opened.Count -eq 1 -and $script:Opened[0] -like 'https://github.com/bmjsoftware/YumRam/issues/new*' -and $script:Opened[0] -like '*Game%20results*') 'without a results server: a pre-filled GitHub page'
+    $r=Send-YumCommunityResults -Payload $p -Poster $postStub
+    Assert-That (-not $r.Success -and $r.NoServer -and $script:Posted.Count -eq 0) 'without a results server nothing is sent (never GitHub)'
     function Update-YumConfigValue { param($Name,$Value) $script:Yum.Config[$Name]=$Value }
     function Show-YumCommunityShareDialog { param($Reason,$Payload) $script:Asked++; return $false }
     function Get-YumCommunityMachine { $machine }
@@ -179,15 +179,21 @@ const store = new Map(); const ttl = {}; const env = { EXPORT_TOKEN: "t", RESULT
 const body = fs.readFileSync(process.argv[2], "utf8");
 const r1 = await w.fetch(new Request("https://x/submit", { method: "POST", body, headers: { "cf-connecting-ip": "127.0.0.1" } }), env);
 const bad = JSON.parse(body); bad.Games[0].Game = "C:\\Users\\x"; const r2 = await w.fetch(new Request("https://x/submit", { method: "POST", body: JSON.stringify(bad) }), env);
-const ex = await (await w.fetch(new Request("https://x/export?token=t"), env)).json();
+const ex = await (await w.fetch(new Request("https://x/export", { headers: { authorization: "Bearer t" } }), env)).json();
+const inUrl = (await w.fetch(new Request("https://x/export?token=t"), env)).status;
+const wrong = (await w.fetch(new Request("https://x/export", { headers: { authorization: "Bearer tt" } }), env)).status;
+const none = (await w.fetch(new Request("https://x/export"), env)).status;
 const r3 = await w.fetch(new Request("https://x/submit", { method: "POST", body, headers: { "cf-connecting-ip": "127.0.0.1" } }), env);
 const n0 = new Date(); const eod = Math.floor(Date.UTC(n0.getUTCFullYear(), n0.getUTCMonth(), n0.getUTCDate() + 1) / 1000);
 const keys = [...store.keys()]; const salts = keys.filter(k => k.startsWith("salt:")); const rl = keys.filter(k => k.startsWith("rl:")); const subs = keys.filter(k => k.startsWith("sub:"));
-console.log(JSON.stringify({ eod, ok: r1.status, bad: r2.status, stored: ex, salts: salts.length, saltTtl: ttl[salts[0]], saltLen: (store.get(salts[0]) || "").length, rl: rl.length, rlTtl: ttl[rl[0]], rlCount: store.get(rl[0]), subTtl: subs.map(k => ttl[k]), raw: [...store.values()].join("|") }));
+console.log(JSON.stringify({ eod, inUrl, wrong, none, ok: r1.status, bad: r2.status, stored: ex, salts: salts.length, saltTtl: ttl[salts[0]], saltLen: (store.get(salts[0]) || "").length, rl: rl.length, rlTtl: ttl[rl[0]], rlCount: store.get(rl[0]), subTtl: subs.map(k => ttl[k]), raw: [...store.values()].join("|") }));
 '@)
         Push-Location $tmp; try{ $out=& $node.Source $runner $in 2>&1 | Out-String }finally{ Pop-Location }
         $res=$out | ConvertFrom-Json
         Assert-That ($res.ok -eq 200 -and $res.bad -eq 400 -and @($res.stored).Count -eq 1) ('server: accepts good, rejects a path: {0}' -f $out)
+        Assert-That ($res.inUrl -eq 403 -and $res.wrong -eq 403 -and $res.none -eq 403) ('export only with the Bearer header (not in the address, not a wrong token): {0}' -f $out)
+        $wsrc=[IO.File]::ReadAllText((Join-Path $repo 'Server\community-worker.js'))
+        Assert-That ($wsrc.Contains('diff |= a[i] ^ b[i]') -and -not $wsrc.Contains('searchParams.get("token")')) 'the export token is compared in constant time'
         $eod=[int64]$res.eod
         Assert-That (($eod % 86400) -eq 0) 'the end of the UTC day is a day boundary'
         Assert-That ($res.salts -eq 1 -and [int64]$res.saltTtl -eq ($eod+86400) -and $res.saltLen -eq 64) ('one random salt for the day, gone at the end of the next UTC day: {0}' -f $out)
@@ -234,14 +240,13 @@ console.log(JSON.stringify({ eod, ok: r1.status, bad: r2.status, stored: ex, sal
     $snap.Game.ProcessName='OtherGame'; $snap.Game.ProcessId=999998; Update-YumGameState -Snapshot $snap
     Assert-That ($script:Cleans -eq 0) 'no clean for a game without shared results'
     $script:Yum.GameSession=$null; $script:Yum.GameWasRunning=$false
-    # the builder end to end (from a saved copy of GitHub issues)
-    $issues=@($subs | ForEach-Object { [pscustomobject]@{state_reason=$null;user=[pscustomobject]@{login=('user-'+($_.Machine.Cpu -replace ' ',''))};body=("### Results`n`n``````json`n{0}`n``````" -f (ConvertTo-Json $_ -Depth 6))} })
-    $if=Join-Path $tmp 'issues.json'; ConvertTo-Json -InputObject $issues -Depth 8 | Set-Content -LiteralPath $if -Encoding UTF8
+    # the builder end to end (from a saved results-server export)
+    $if=Join-Path $tmp 'export.json'; ConvertTo-Json -InputObject @($subs) -Depth 8 | Set-Content -LiteralPath $if -Encoding UTF8
     $outFile=Join-Path $tmp 'built.json'
-    $bo=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'Tools\Build-CommunityKnowledge.ps1') -IssuesFile $if -Out $outFile 2>&1 | Out-String
+    $bo=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'Tools\Build-CommunityKnowledge.ps1') -ExportFile $if -Out $outFile 2>&1 | Out-String
     $built=Get-Content -LiteralPath $outFile -Raw | ConvertFrom-Json
     Assert-That (@($built.Games).Count -eq 1 -and [int]$built.Games[0].Pcs -eq 3) ('builder writes the Games section: {0}' -f $bo)
-    $sh=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'Tools\Show-CommunityGames.ps1') -IssuesFile $if -Pcs 2>&1 | Out-String
+    $sh=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'Tools\Show-CommunityGames.ps1') -ExportFile $if -Pcs 2>&1 | Out-String
     Assert-That ($sh -match '5 shared game results read, 0 rejected, 1 games, 4 different PCs' -and $sh -match 'DREADMOOR') ('viewer: {0}' -f $sh)
     $dlg=[IO.File]::ReadAllText((Join-Path $repo 'UI\CommunityDialog.ps1'))
     Assert-That ($dlg -match 'if\(\$r\.Success -and \$st\.Games -and \(Get-YumCommunityConfig\)\.Endpoint -match') 'the GitHub page never marks sessions as sent (#53)'

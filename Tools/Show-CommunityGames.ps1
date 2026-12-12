@@ -6,46 +6,36 @@ Shows the game results people chose to share (5.28.7, kind "yumram-game-sessions
 it was played, and per CPU care level the typical CPU and graphics load, lowest free memory, top-ups and heat.
 Every row is checked with Test-YumGameSessionsPayload first, like YUMRAM does before sending.
 
+Shared results are private: they live only in the maintainer's results server and are read with the EXPORT_TOKEN.
+Keep exports and spreadsheets OUTSIDE this folder (they are never committed).
+
 Sources (any of them):
-  -Server <url> -Token <export token>   the YUMRAM results server (GET <server>/export?token=...)
-  -ExportFile <file>                    a saved copy of that export
-  -GitHubIssues                         "[Game results]" issues (label "benchmark") in the YUMRAM repository
-  -IssuesFile <file>                    a saved copy of the issues API answer (tests, offline)
+  -Server <url> [-Token <export token>]  the YUMRAM results server (token sent as "Authorization: Bearer"; without
+                                         -Token the YUMRAM_EXPORT_TOKEN environment variable is used)
+  -ExportFile <file>                     a saved copy of that export
 Options:
   -Pcs                 also list each PC (CPU, graphics card, RAM, laptop/desktop) per game
-  -Csv <file>          also save the per-game table as a spreadsheet file
+  -Csv <file>          also save the per-game table as a spreadsheet file (outside this folder)
 
-  powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps1 -GitHubIssues
+  powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps1 -Server https://<worker-url> -Pcs
 #>
-param([string]$Server='',[string]$Token='',[string]$ExportFile='',[switch]$GitHubIssues,[string]$IssuesFile='',[string]$Repo='bmjsoftware/YumRam',[switch]$Pcs,[string]$Csv='',[switch]$PassThru)
+param([string]$Server='',[string]$Token='',[string]$ExportFile='',[switch]$Pcs,[string]$Csv='',[switch]$PassThru)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $script:Yum=@{Config=@{Version=''}}
 . (Join-Path $root 'Core\Community.ps1')
 [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+if($Csv){ $full=[IO.Path]::GetFullPath($Csv); if($full.StartsWith(([IO.Path]::GetFullPath($root).TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)){ throw 'Save the spreadsheet outside the YUMRAM folder (shared results are never committed).' } }
 
 $subs=New-Object System.Collections.Generic.List[object]
 if($Server){
-    if(-not $Token){ throw 'Give -Token (the EXPORT_TOKEN you set on the results server).' }
-    foreach($x in @(Invoke-RestMethod -Uri ('{0}/export?token={1}' -f $Server.TrimEnd('/'),[uri]::EscapeDataString($Token)) -Headers @{'User-Agent'='YUMRAM-Community-Viewer'})){ $subs.Add($x) }
+    if(-not $Token){ $Token=[string]$env:YUMRAM_EXPORT_TOKEN }
+    if(-not $Token){ throw 'Give -Token or set YUMRAM_EXPORT_TOKEN (the EXPORT_TOKEN you set on the results server).' }
+    # PowerShell 5.1 hands a JSON array over as one object: store it first, then go through it.
+    $got=Invoke-RestMethod -Uri ('{0}/export' -f $Server.TrimEnd('/')) -Headers @{'User-Agent'='YUMRAM-Community-Viewer';'Authorization'=('Bearer '+$Token)}
+    foreach($x in @($got)){ $subs.Add($x) }
 }
-if($ExportFile){ foreach($x in @(Get-Content -LiteralPath $ExportFile -Raw | ConvertFrom-Json)){ $subs.Add($x) } }
-$fromIssues={ param($issues)
-    foreach($i in @($issues)){
-        if([string]$i.state_reason -eq 'not_planned'){ continue }
-        $m=[regex]::Match([string]$i.body,'(?s)```json\s*(\{.*\})\s*```'); if(-not $m.Success){ $m=[regex]::Match([string]$i.body,'(?s)(\{.*"Kind"\s*:\s*"yumram-game-sessions".*\})') }
-        if($m.Success){ try{ $subs.Add(($m.Groups[1].Value | ConvertFrom-Json)) }catch{} }
-    }
-}
-if($IssuesFile){ & $fromIssues (Get-Content -LiteralPath $IssuesFile -Raw | ConvertFrom-Json) }
-if($GitHubIssues){
-    for($page=1;$page -le 10;$page++){
-        $issues=Invoke-RestMethod -Uri ('https://api.github.com/repos/{0}/issues?labels=benchmark&state=all&per_page=100&page={1}' -f $Repo,$page) -Headers @{'User-Agent'='YUMRAM-Community-Viewer';'Accept'='application/vnd.github+json'}
-        if(@($issues).Count -eq 0){ break }
-        & $fromIssues $issues
-    }
-}
-
+if($ExportFile){ $got=Get-Content -LiteralPath $ExportFile -Raw | ConvertFrom-Json; foreach($x in @($got)){ $subs.Add($x) } }
 $ok=@(); $rejected=0
 foreach($s in $subs){ if([string]$s.Kind -ne 'yumram-game-sessions'){ continue }; if(Test-YumGameSessionsPayload -Payload $s){ $rejected++ }else{ $ok+=$s } }
 function Get-Median([object[]]$v){ $s=@($v | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ } | Sort-Object); if($s.Count -eq 0){ return $null }; $m=[int][math]::Floor($s.Count/2); if($s.Count % 2){ return [math]::Round($s[$m],1) }; return [math]::Round(($s[$m-1]+$s[$m])/2,1) }

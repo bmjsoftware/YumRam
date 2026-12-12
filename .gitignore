@@ -50,3 +50,9 @@ health-last.json
 warp-device.dat
 scan-clean.bin
 scan-clean.bin.tmp
+
+# Shared results exported from the results server are private (Docs/COMMUNITY.md): never commit them
+yumram-results*.json
+results-export*.json
+game-results*.csv
+export.json

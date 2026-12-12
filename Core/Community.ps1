@@ -9,7 +9,8 @@
 #
 # How it travels:
 #   - CommunityEndpoint set (the YUMRAM results server, Server/community-worker.js): an HTTPS POST of that text.
-#   - Otherwise: a pre-filled GitHub "Benchmark results" issue opens in the browser; the user presses Create.
+#   - Otherwise nothing is sent: sharing starts once the results server is live. (5.28.7: results are private to the
+#     maintainer - they never go to GitHub or anywhere public; only combined numbers from 3+ PCs are published.)
 # How everyone benefits: once a week YUMRAM downloads Community/cpu-community.json from GitHub (a public file;
 # the request carries nothing about you, like the update check). When this PC has not measured games itself,
 # CPU care uses the results of other people with the same CPU - only when at least 3 people agree.
@@ -198,8 +199,8 @@ function Test-YumGameSessionsPayload {
 }
 
 function Send-YumCommunityResults {
-    # Sends only what Test-YumCommunityPayload accepts. Returns @{Success;Reason}. -Opener replaces Start-Process (tests).
-    param([Parameter(Mandatory)]$Payload,[scriptblock]$Poster,[scriptblock]$Opener)
+    # Sends only what Test-YumCommunityPayload accepts, only to the YUMRAM results server. Returns @{Success;Reason}.
+    param([Parameter(Mandatory)]$Payload,[scriptblock]$Poster)
     $games=([string]$Payload.Kind -eq 'yumram-game-sessions')   # 5.28.7
     $bad=if($games){ Test-YumGameSessionsPayload -Payload $Payload }else{ Test-YumCommunityPayload -Payload $Payload }
     if($bad){ return [pscustomobject]@{Success=$false;Reason=('Not sent: {0}.' -f $bad)} }
@@ -212,14 +213,8 @@ function Send-YumCommunityResults {
         try{ [void](& $Poster ($cfg.Endpoint.TrimEnd('/')+'/submit') $text); try{Write-YumLog ('Community: shared {0} ({1}, {2} rows).' -f $(if($games){'game results'}else{'game benchmark results'}),$Payload.Machine.Cpu,@($(if($games){$Payload.Games}else{$Payload.Results})).Count)}catch{}; return [pscustomobject]@{Success=$true;Reason='Thank you - your results were shared. Everyone with a similar CPU benefits from the next community update.'} }
         catch{ return [pscustomobject]@{Success=$false;Reason=('Could not reach the YUMRAM results server: {0}' -f $_.Exception.Message)} }
     }
-    # No server configured: a pre-filled GitHub issue (the user sees it and presses Create).
-    $title=if($games){ ('[Game results] {0} / {1}' -f $Payload.Machine.Cpu,$Payload.Machine.Gpu) }else{ ('[Benchmark] {0}' -f $Payload.Machine.Cpu) }
-    $url=('https://github.com/{0}/issues/new?template=benchmark.yml&title={1}&results={2}' -f $cfg.Repo,[uri]::EscapeDataString($title),[uri]::EscapeDataString($text))
-    if($url.Length -gt 8000){ $compact=ConvertTo-Json -InputObject $Payload -Depth 6 -Compress; $url=('https://github.com/{0}/issues/new?template=benchmark.yml&title={1}&results={2}' -f $cfg.Repo,[uri]::EscapeDataString($title),[uri]::EscapeDataString($compact)) }
-    if($null -eq $Opener){ $Opener={ param($u) Start-Process $u } }
-    & $Opener $url
-    try{Write-YumLog 'Community: opened a pre-filled GitHub "Benchmark results" issue in the browser.'}catch{}
-    return [pscustomobject]@{Success=$true;Reason='Your browser shows the results on GitHub - press Create to share them (a GitHub account is needed). Thank you!'}
+    # No server configured: nothing leaves this PC (5.28.7: shared results are never put on GitHub).
+    return [pscustomobject]@{Success=$false;NoServer=$true;Reason='Sharing starts once the YUMRAM results server is live. Nothing was sent.'}
 }
 
 # ---------------------------------------------------------------- receiving: shared results for this CPU

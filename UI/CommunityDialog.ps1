@@ -17,7 +17,8 @@ function Show-YumCommunityShareDialog {
         $isGames=([string]$payload.Kind -eq 'yumram-game-sessions')
         $text=ConvertTo-YumCommunityText -Payload $payload
         $cfg=Get-YumCommunityConfig
-        $how=if($cfg.Endpoint -match '^https://'){'It is sent to the YUMRAM results server over HTTPS.'}else{'Your browser opens a pre-filled GitHub issue; press Create there to share (a GitHub account is needed).'}
+        $live=($cfg.Endpoint -match '^https://')
+        $how=if($live){'It is sent privately to the YUMRAM results server over HTTPS. Only combined numbers from 3 or more PCs are ever published.'}else{'Sharing starts once the YUMRAM results server is live - nothing is sent before that. Tick "Always share" to share automatically from then on.'}
         $xaml=@"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="YUMRAM - Help make games run better" Width="640" Height="600" WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
@@ -44,6 +45,7 @@ function Show-YumCommunityShareDialog {
         else{ $w.FindName('Intro').Text=(('{0}Other people with a CPU like yours get good game settings from these numbers before they run any benchmark. Only what is shown below is shared: your CPU model and layout, laptop or desktop, Windows build, YUMRAM version and the frame rates YUMRAM''s own test game reached. No program names, files, user or PC names, and no ID that identifies you.' -f $(if($Reason){$Reason+' '}else{''}))) }
         $w.FindName('Data').Text=$text
         $w.FindName('How').Text=$how
+        if(-not $live){ $w.FindName('Share').IsEnabled=$false; $w.FindName('NotNow').Content='Close' }
         $w.FindName('Always').IsChecked=$(if($PreTickAlways){$true}elseif($isGames){[bool]$cfg.GamesShare}else{[bool]$cfg.Share})
         $state=@{Shared=$false;Window=$w;Payload=$payload;Games=$isGames}
         foreach($n in 'Share','NotNow'){ $w.FindName($n).Tag=$state }
@@ -52,7 +54,7 @@ function Show-YumCommunityShareDialog {
             $st=$s.Tag
             $r=Send-YumCommunityResults -Payload $st.Payload
             $st.Shared=[bool]$r.Success
-            # 5.28.7 (#53): only a results server confirms it arrived; the GitHub page may never be submitted.
+            # 5.28.7: only the results server confirms it arrived.
             if($r.Success -and $st.Games -and (Get-YumCommunityConfig).Endpoint -match '^https://'){ Set-YumCommunityGamesSent }
             try{ Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason) }catch{}
             $st.Window.Close()
@@ -73,6 +75,7 @@ function Invoke-YumCommunityAfterBenchmark {
     # ask once if they never decided, otherwise stay quiet.
     try{
         $cfg=Get-YumCommunityConfig
+        if($cfg.Endpoint -notmatch '^https://'){ return }   # 5.28.7: nothing can be shared until the results server is live
         $payload=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge)
         if($null -eq $payload){return}
         if($cfg.Share){
@@ -96,7 +99,7 @@ function Set-YumCommunityGamesSent {
 
 function Invoke-YumCommunityAfterGame {
     # 5.28.7: called on the UI thread after a game session was saved. Opted in: shares the new sessions quietly (only
-    # through the YUMRAM results server, at most once a day - never opens the browser by itself). Never decided: asks
+    # through the YUMRAM results server, at most once a day - never anywhere public). Never decided: asks
     # once, after 3 or more games, when the window is on screen and no game runs. Returns $true when it is done with
     # this request ($false: try again later, e.g. the window is hidden).
     try{
@@ -116,6 +119,7 @@ function Invoke-YumCommunityAfterGame {
         }
         $asked=$false; try{ $asked=[bool]$c['CommunityGamesAsked'] }catch{}
         if($asked){ return $true }
+        if($cfg.Endpoint -notmatch '^https://'){ return $true }   # 5.28.7: no point asking before the results server is live
         if(@(Get-YumGameSessionsForSharing).Count -lt 3){ return $true }
         $w=$script:Yum.Window
         if($null -eq $w -or -not $w.IsVisible -or $w.WindowState -eq [System.Windows.WindowState]::Minimized){ return $false }

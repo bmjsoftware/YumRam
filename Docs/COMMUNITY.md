@@ -17,13 +17,13 @@ lowest free memory, memory top-ups, the hottest reading and the CPU care level i
 **Never:** files or folders, other programs, user or PC names, accounts, addresses, IDs or times of day.
 
 With "always share" on and a results server configured, new sessions are shared quietly at most once a day and never
-twice. Without a server, YUMRAM never opens the browser by itself - only when you press **Share**.
+twice. Without a server nothing is sent at all.
 
 To see what people shared (maintainer):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps1 -GitHubIssues -Pcs
-powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps1 -Server https://<worker-url> -Token <EXPORT_TOKEN> -Csv $env:USERPROFILE\Desktop\game-results.csv
+$env:YUMRAM_EXPORT_TOKEN = '<EXPORT_TOKEN>'   # sent as an Authorization header, never in the address
+powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps1 -Server https://<worker-url> -Pcs -Csv $env:USERPROFILE\Desktop\game-results.csv
 ```
 
 ## For users — it is your choice
@@ -43,17 +43,16 @@ and only until your own PC has measured games — your own measurements always w
 
 ## For the maintainer
 
-### Route 1 — GitHub (works today, no server)
-With no server configured, **Share** opens a pre-filled "Benchmark results" issue (form
-`.github/ISSUE_TEMPLATE/benchmark.yml`, label `benchmark`). The user presses Create (GitHub account needed).
-Then build and publish the shared file:
+### Privacy: who sees what
+- **Owner only:** each person's shared results. They live only in the results server's Cloudflare KV store and are
+  read only through `GET /export` with `Authorization: Bearer <EXPORT_TOKEN>` (compared in constant time; a token in the
+  address is refused). There is no other read path. Exports and spreadsheets are saved outside the repository and are
+  never committed (`.gitignore` also blocks `yumram-results*.json`, `results-export*.json`, `game-results*.csv`).
+- **Public:** `Community/cpu-community.json` holds only combined numbers (medians and counts) for CPUs and games with
+  3 or more contributing PCs. Nothing about one person or one PC.
+- Shared results never go to GitHub (5.28.7 removed the old GitHub-issue route).
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -GitHubIssues
-git add Community/cpu-community.json; git commit -m "Community results update"; git push
-```
-
-### Route 2 — results server (no GitHub account needed by users)
+### Results server (users need no account)
 `Server/community-worker.js` is a Cloudflare Worker (the free plan is enough):
 
 1. Create a free Cloudflare account (only you can do this), then **Workers & Pages › Create › Worker**.
@@ -67,8 +66,10 @@ git add Community/cpu-community.json; git commit -m "Community results update"; 
 Collect and publish:
 
 ```powershell
-Invoke-WebRequest "https://<worker-url>/export?token=<EXPORT_TOKEN>" -OutFile $env:TEMP\results.json
-powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -ExportFile $env:TEMP\results.json -GitHubIssues
+Invoke-WebRequest "https://<worker-url>/export" -Headers @{ Authorization = "Bearer $env:YUMRAM_EXPORT_TOKEN" } -OutFile $env:TEMP\yumram-results.json
+powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -ExportFile $env:TEMP\yumram-results.json
+Remove-Item $env:TEMP\yumram-results.json
+git add Community/cpu-community.json; git commit -m "Community results update"; git push
 ```
 
 The server stores only the cleaned JSON and deletes it at the end of the day it arrived plus 2 years (every expiry is
@@ -76,5 +77,4 @@ set to the end of a UTC day, so nothing stored shows a time of day); the IP addr
 with that day's own random salt, which is deleted at the end of the next UTC day like the counters, only
 to limit each address to 5 submissions a day). Every submission is checked for plausible values on the
 client, on the server and again by the builder; the builder stores medians, so one odd or fake result cannot
-move a CPU's advice. From GitHub, one account counts once per CPU (its newest result), so a single account
-cannot reach the 3-contributor bar alone, and issues a maintainer closes as "not planned" (spam) are skipped.
+move a CPU's advice.

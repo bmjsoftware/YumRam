@@ -3,7 +3,8 @@
 // Two kinds: "yumram-game-benchmark" (Measure games) and, from 5.28.7, "yumram-game-sessions" (real games played:
 // game name, play time, CPU/graphics load, lowest free RAM, top-ups, hottest reading, CPU care level, plus the PC's
 // CPU, graphics card, RAM size, laptop/desktop, Windows build). Only the fields listed in clean*() are ever stored.
-// (GET /export with the secret token). Deploy steps: Docs/COMMUNITY.md.
+// (GET /export with the secret token in an "Authorization: Bearer" header). Deploy steps: Docs/COMMUNITY.md.
+// Shared results are private: /export is the only way to read them, and only with EXPORT_TOKEN.
 //
 // Privacy: stores only the JSON YUMRAM showed the user. The client IP is never stored; it is only used,
 // hashed with that day's own random salt, to limit submissions to 5 per address per day. The salt is made by the
@@ -103,6 +104,18 @@ async function sha256(text) {
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+// True only for "Authorization: Bearer <EXPORT_TOKEN>". Both sides are hashed first and compared byte by byte without
+// stopping early, so the time taken says nothing about the token. A token in the address (?token=) is not accepted.
+async function exportAllowed(req, env) {
+  if (!env.EXPORT_TOKEN) return false;
+  const m = /^Bearer (.+)$/.exec(req.headers.get("authorization") || "");
+  if (!m) return false;
+  const [a, b] = await Promise.all([m[1], env.EXPORT_TOKEN].map(async t => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))));
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -121,14 +134,14 @@ export default {
       return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
     }
     if (req.method === "GET" && url.pathname === "/export") {
-      if (!env.EXPORT_TOKEN || url.searchParams.get("token") !== env.EXPORT_TOKEN) return bad("forbidden", 403);
+      if (!(await exportAllowed(req, env))) return bad("forbidden", 403);
       const out = []; let cursor;
       do {
         const page = await env.RESULTS.list({ prefix: "sub:", cursor });
         for (const k of page.keys) { const v = await env.RESULTS.get(k.name); if (v) out.push(JSON.parse(v)); }
         cursor = page.list_complete ? undefined : page.cursor;
       } while (cursor);
-      return new Response(JSON.stringify(out), { headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify(out), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
     return new Response("YUMRAM results server", { status: 200 });
   }
