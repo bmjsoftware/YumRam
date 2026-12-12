@@ -277,7 +277,7 @@ function Test-YumPublicDnsOwner {
     # GitHub #47: public DNS services (Google, Cloudflare, Quad9 ...) answer for home and VPN alike, so seeing one says
     # nothing about a leak - only your own provider's (or network's) DNS does. Pure (tested).
     param([string]$Owner)
-    return ($Owner -match '(?i)\b(google|cloudflare|quad9|cisco|opendns|adguard|nextdns|cleanbrowsing|control ?d|dns\.?watch|comodo|neustar|ultradns|vercara|yandex|alibaba|tencent|dnspod|mullvad|apnic|level ?3|lumen)\b')
+    return ($Owner -match '(?i)\b(google(?! fiber)|cloudflare|quad9|cisco|opendns|adguard|nextdns|cleanbrowsing|control ?d|dns\.?watch|comodo|neustar|ultradns|vercara|yandex|alibaba|tencent|dnspod|mullvad|apnic|level ?3|lumen)\b')
 }
 
 function Get-YumConnDnsOwners {
@@ -293,19 +293,20 @@ function Get-YumVpnVerdict {
     # "CLOUDFLAREWARP"), so IPv6 only counts as a leak when it is your own provider's; public DNS never counts.
     param($Conn,[string[]]$Tunnels,[string[]]$HomeOrgs,[string[]]$HomeDns=@())
     if(-not $Conn.Ok){ return [pscustomobject]@{State='Info';StateText='No answer';Text=$Conn.Message;Leak=$false} }
-    $nm={ param($s) ([string]$s).Trim().TrimEnd('.') }
+    # QA #47: names stay whole ("SpaceX Services, Inc."); a sentence that ends with one does not add a second dot.
+    $end={ param($s) $s=([string]$s).Trim(); if($s.EndsWith('.')){ $s }else{ $s+'.' } }
     $where=(@((Get-YumConnValue $Conn 'City'),$Conn.Country) | Where-Object { $_ }) -join ', '
-    $seen=('Websites see you in {0}, on the network of {1}.' -f $(if($where){$where}else{'an unknown place'}),$(if($Conn.Org){& $nm $Conn.Org}else{'an unknown provider'}))
+    $seen=& $end ('Websites see you in {0}, on the network of {1}' -f $(if($where){$where}else{'an unknown place'}),$(if($Conn.Org){[string]$Conn.Org}else{'an unknown provider'}))
     $dnsOrgs=@(Get-YumConnDnsOwners $Conn)
-    $dnsText=$(if($dnsOrgs.Count){' Name lookups (DNS) are answered by {0}.' -f ((@($dnsOrgs) | ForEach-Object { & $nm $_ }) -join ', ')}else{''})
+    $dnsText=$(if($dnsOrgs.Count){' Name lookups (DNS) are answered by '+(& $end ($dnsOrgs -join ', '))}else{''})
     $org6=[string](Get-YumConnValue $Conn 'Org6'); $ip6=[string](Get-YumConnValue $Conn 'Ip6')
     if(@($Tunnels).Count){
-        if($Conn.Org -and @($HomeOrgs) -contains $Conn.Org){ return [pscustomobject]@{State='Bad';StateText='Leaking';Text=('Your VPN is connected, but websites still see your own internet provider ({0}). Your traffic is not going through the VPN.' -f (& $nm $Conn.Org));Leak=$true} }
+        if($Conn.Org -and @($HomeOrgs) -contains $Conn.Org){ return [pscustomobject]@{State='Bad';StateText='Leaking';Text=('Your VPN is connected, but websites still see your own internet provider ({0}). Your traffic is not going through the VPN.' -f [string]$Conn.Org);Leak=$true} }
         if($ip6 -and $org6 -and $org6 -ne $Conn.Org -and @($HomeOrgs) -contains $org6){
-            return [pscustomobject]@{State='Bad';StateText='IPv6 leak';Text=('Your VPN is connected, but IPv6 traffic goes around it: websites that use IPv6 see your address on the network of {0}.' -f (& $nm $org6));Leak=$true}
+            return [pscustomobject]@{State='Bad';StateText='IPv6 leak';Text=('Your VPN is connected, but IPv6 traffic goes around it: websites that use IPv6 see your address on the network of '+(& $end $org6));Leak=$true}
         }
-        $dnsLeak=@($dnsOrgs | Where-Object { $_ -ne $Conn.Org -and -not (Test-YumPublicDnsOwner $_) -and ((@($HomeOrgs) -contains $_) -or (@($HomeDns) -contains $_)) })
-        if($dnsLeak.Count){ return [pscustomobject]@{State='Bad';StateText='DNS leak';Text=('Your VPN is connected, but your name lookups (DNS) still go to {0}, the same as without the VPN - so it can see which websites you visit.' -f ((@($dnsLeak) | ForEach-Object { & $nm $_ }) -join ', '));Leak=$true} }
+        $dnsLeak=@($dnsOrgs | Where-Object { $_ -ne $Conn.Org -and ((@($HomeOrgs) -contains $_) -or (-not (Test-YumPublicDnsOwner $_) -and @($HomeDns) -contains $_)) })
+        if($dnsLeak.Count){ return [pscustomobject]@{State='Bad';StateText='DNS leak';Text=('Your VPN is connected, but your name lookups (DNS) still go to {0}, the same as without the VPN - so it can see which websites you visit.' -f ($dnsLeak -join ', '));Leak=$true} }
         return [pscustomobject]@{State='Good';StateText='Protected';Text=('VPN working. {0}{1}' -f $seen,$dnsText);Leak=$false}
     }
     return [pscustomobject]@{State='Info';StateText='Not hidden';Text=('No VPN: {0} That is your real connection.{1}' -f $seen,$dnsText);Leak=$false}
