@@ -11,7 +11,7 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 try{ (Get-Process -Id $PID).PriorityClass='Idle' }catch{}
 $repo=Split-Path -Parent $PSScriptRoot
-. (Join-Path $repo 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false
+. (Join-Path $repo 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false; $script:Yum.Config['CommunityEndpoint']=''   # never the real results server in tests
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw $Message } }
 $tmp=Join-Path $env:TEMP ('yum-cg-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $tmp | Out-Null
 try{

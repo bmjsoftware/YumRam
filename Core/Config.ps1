@@ -627,6 +627,12 @@ function Initialize-YumConfig {
     # 5.27.5 repair, once: tests used to save Logging=false into the real config.json, and Settings has no switch for
     # it, so the activity log stayed off. Turn it back on one time; a later hand edit to false is respected.
     if(-not $script:Yum.Config.Contains('LoggingRepaired5275')){ $script:Yum.Config.Logging=$true; $script:Yum.Config.LoggingRepaired5275=$true }
+    # 5.28.7, once: YUMRAM's own results server became the default address. Saved settings still hold the old empty
+    # default, so take the new one. Sharing itself stays off unless the user turns it on; a later hand edit is respected.
+    if(-not $script:Yum.Config.Contains('CommunityEndpoint5287')){
+        try{ if([string]::IsNullOrWhiteSpace([string]$script:Yum.Config['CommunityEndpoint'])){ $dv=[string]((Get-Content -LiteralPath (Get-YumDefaultConfigPath) -Raw | ConvertFrom-Json).CommunityEndpoint); if($dv -match '^https://'){ $script:Yum.Config.CommunityEndpoint=$dv } } }catch{}
+        $script:Yum.Config.CommunityEndpoint5287=$true
+    }
     Import-YumInstallChoices
     $versionPath=Join-Path $script:Yum.Root 'VERSION'
     $runtimeVersion=''

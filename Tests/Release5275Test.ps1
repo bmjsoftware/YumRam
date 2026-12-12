@@ -27,6 +27,13 @@ try{
     $script:Yum.Config.Logging=$false; [void](Save-YumConfig)
     Initialize-YumConfig
     Assert-That (-not [bool]$script:Yum.Config.Logging) 'Logging=false set after the repair is respected.'
+    # 2b. 5.28.7: a saved empty results-server address (the old default) becomes YUMRAM's own server once.
+    $script:Yum.Config.CommunityEndpoint=''; [void]$script:Yum.Config.Remove('CommunityEndpoint5287'); [void](Save-YumConfig)
+    Initialize-YumConfig
+    Assert-That ([string]$script:Yum.Config.CommunityEndpoint -eq 'https://yumram-results.bmjsoftware.workers.dev' -and [bool]$script:Yum.Config.CommunityEndpoint5287) ('old empty address updated once: {0}' -f $script:Yum.Config.CommunityEndpoint)
+    $script:Yum.Config.CommunityEndpoint=''; [void](Save-YumConfig)
+    Initialize-YumConfig
+    Assert-That ([string]::IsNullOrEmpty([string]$script:Yum.Config.CommunityEndpoint)) 'an address emptied after the update is respected'
     # 3. A test never saves into the real YUMRAM folder; a temp folder still saves.
     Assert-That (-not (Test-YumTestWritingRealConfig)) 'Saving into a temp folder is allowed.'
     $script:Yum.ConfigDirectory=$repoRoot; $script:Yum.ConfigFile=Join-Path $repoRoot 'config.json'

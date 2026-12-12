@@ -5,6 +5,7 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'App\Bootstrap.ps1')
 Initialize-YumConfig
+$script:Yum.Config['CommunityEndpoint']=''   # never the real results server in tests
 $script:Yum.Config.Logging=$false
 function Assert-That([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
 $tmp=Join-Path $env:TEMP ('yum-comm-'+[guid]::NewGuid().ToString('N'));New-Item -ItemType Directory $tmp|Out-Null

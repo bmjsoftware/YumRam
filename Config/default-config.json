@@ -380,7 +380,7 @@
   "CommunityGamesSentThrough": "",
   "CommunityGamesLastSent": "",
   "CommunityUseShared": true,
-  "CommunityEndpoint": "",
+  "CommunityEndpoint": "https://yumram-results.bmjsoftware.workers.dev",
   "CommunityFeedUrl": "https://raw.githubusercontent.com/bmjsoftware/YumRam/main/Community/cpu-community.json",
   "CpuCareStrongOnBattery": true,
   "CpuBalanceSystemPercent": 70,

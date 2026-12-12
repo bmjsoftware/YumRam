@@ -60,9 +60,8 @@ and only until your own PC has measured games — your own measurements always w
 3. **Storage › KV › Create namespace** (e.g. `yumram-results`) and bind it to the worker as `RESULTS`.
 4. Worker **Settings › Variables**: add secret `EXPORT_TOKEN` (a long random string). Leave Workers logging off.
 5. Deploy and note the URL (e.g. `https://yumram-results.<you>.workers.dev`).
-6. Ship it as the default `CommunityEndpoint` in `Config/default-config.json` in the next release, and change the
-   "No results server is configured in releases" line in `Tests\NetworkInventoryTest.ps1` to expect that address.
-
+6. Ship it as the default `CommunityEndpoint` in `Config/default-config.json` (no path; YUMRAM adds `/submit`). Done in
+   5.28.7: `https://yumram-results.bmjsoftware.workers.dev`. `Tests\NetworkInventoryTest.ps1` allows only that address.
 Collect and publish:
 
 ```powershell
