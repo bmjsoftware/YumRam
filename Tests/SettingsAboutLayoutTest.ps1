@@ -79,7 +79,7 @@ try{
     Assert-That ($info -match [regex]::Escape([string]$script:Yum.Config.Version) -and $info -match 'Windows (10|11)' -and $info -match 'PowerShell 5\.1' -and $info -match 'administrator') ('This copy: '+$info)
     Assert-That (-not ($env:USERNAME -and $info -match [regex]::Escape('\'+$env:USERNAME+'\')) -and $info -notmatch [regex]::Escape([string]$env:COMPUTERNAME)) 'No user name or PC name in the support details.'
     $script:Yum.Config['EnableOnlineResearch']=$false; Assert-That ((Get-YumAboutPrivacyText) -match 'online research for unknown programs off') 'Privacy shows the switches as set now.'
-    $script:Yum.Config['EnableOnlineResearch']=$true;  Assert-That ((Get-YumAboutPrivacyText) -match 'online research for unknown programs on' -and (Get-YumAboutPrivacyText) -match 'sharing your game results') 'Each purpose separately.'
+    $script:Yum.Config['EnableOnlineResearch']=$true;  Assert-That ((Get-YumAboutPrivacyText) -match 'online research for unknown programs on' -and (Get-YumAboutPrivacyText) -match 'sharing your game benchmark results' -and (Get-YumAboutPrivacyText) -match 'sharing how your games run') 'Each purpose separately.'
     $ax=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\About.xaml'))
     Assert-That ($ax -match 'not yet signed with a code-signing certificate' -and $ax -notmatch '(?i)digitally signed by|Authenticode-signed') 'About does not claim code signing that is not done yet (GitHub #9).'
     Assert-That ($ax -notmatch 'Style="\{StaticResource Tile\}"') 'The wall of feature tiles is gone.'

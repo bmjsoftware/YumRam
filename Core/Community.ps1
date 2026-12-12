@@ -21,6 +21,7 @@ function Get-YumCommunityConfig {
     $get={param($n,$d) try{ if($c.Contains($n) -and $null -ne $c[$n]){ return $c[$n] } }catch{}; return $d}
     [pscustomobject]@{
         Share=[bool](& $get 'CommunityShareEnabled' $false)
+        GamesShare=[bool](& $get 'CommunityGamesShareEnabled' $false)   # 5.28.7 (#53): game results have their own switch
         UseShared=[bool](& $get 'CommunityUseShared' $true)
         Endpoint=[string](& $get 'CommunityEndpoint' '')
         FeedUrl=[string](& $get 'CommunityFeedUrl' 'https://raw.githubusercontent.com/bmjsoftware/YumRam/main/Community/cpu-community.json')

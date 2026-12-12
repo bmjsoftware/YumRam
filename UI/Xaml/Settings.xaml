@@ -329,12 +329,14 @@
             <CheckBox x:Name="EnableOnlineResearch" Content="Online research for unidentified programs" Margin="0"/>
             <TextBlock Text="Sends the program, publisher and product name to Bing search, then opens up to 4 of the most trustworthy result pages (for example the publisher's own site) - those sites see an ordinary page visit. When off, programs are still identified locally (signatures, installed-software records, services, Store packages)." Style="{StaticResource Detail}"/>
           </StackPanel></Border>
-          <TextBlock Text="Game benchmark results" Style="{StaticResource GroupTitle}"/>
+          <TextBlock Text="Game results" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <CheckBox x:Name="CommunityUseShared" Content="Use game results shared by other people with the same CPU" Margin="0"/>
             <TextBlock Text="Once a week YUMRAM downloads a public file of shared results from GitHub (the request carries nothing about you). Used only while you play, only when at least 3 people with your CPU agree, and only until this PC has measured games itself." Style="{StaticResource Detail}"/>
-            <CheckBox x:Name="CommunityShareEnabled" Content="Share my game results to help games run better (opt-in)" Style="{StaticResource Gap}"/>
+            <CheckBox x:Name="CommunityShareEnabled" Content="Share my game benchmark results (opt-in)" Style="{StaticResource Gap}"/>
             <TextBlock Text="Off unless you turn it on. After &quot;Measure games&quot; YUMRAM shares your CPU model and layout, laptop or desktop, Windows build, YUMRAM version and the frame rates its own test game reached - nothing else (no program names, files, user or PC names, no ID). You see the exact text first." Style="{StaticResource Detail}"/>
+            <CheckBox x:Name="CommunityGamesShareEnabled" Content="Share how my games run, to help games run better (opt-in)" Style="{StaticResource Gap}"/>
+            <TextBlock Text="Off unless you turn it on. For each game you play: its name, play time, CPU and graphics load, lowest free memory, memory top-ups, hottest reading and CPU care level; and your CPU, graphics card, memory size, laptop or desktop, Windows build and YUMRAM version - nothing else (no files, other programs, user or PC names, no ID). At most once a day. You see the exact text first." Style="{StaticResource Detail}"/>
             <Button x:Name="CommunityShareNow" Content="See and share my results now…" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
           </StackPanel></Border>
           <TextBlock Text="Virus scan second opinion (VirusTotal)" Style="{StaticResource GroupTitle}"/>

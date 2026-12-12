@@ -29,7 +29,7 @@ function Show-YumCommunityShareDialog {
       <TextBlock Text="EXACTLY WHAT WOULD BE SHARED" Style="{StaticResource StatLabel}" Margin="0,0,0,4"/>
     </StackPanel>
     <TextBox x:Name="Data" Grid.Row="1" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Surface2}" Foreground="{StaticResource Text}" BorderThickness="0" Padding="8"/>
-    <CheckBox x:Name="Always" Grid.Row="2" Content="Always share my game results from now on (you can turn this off in Settings › Privacy and data)" Margin="0,10,0,0" Foreground="{StaticResource Text}"/>
+    <CheckBox x:Name="Always" Grid.Row="2" Content="Always share from now on (you can turn this off in Settings › Privacy and data)" Margin="0,10,0,0" Foreground="{StaticResource Text}"/>
     <DockPanel Grid.Row="3" Margin="0,12,0,0">
       <Button x:Name="Share" DockPanel.Dock="Right" Content="Share" Style="{StaticResource PrimaryButton}" MinWidth="100" Margin="8,0,0,0"/>
       <Button x:Name="NotNow" DockPanel.Dock="Right" Content="Not now" MinWidth="100"/>
@@ -43,7 +43,7 @@ function Show-YumCommunityShareDialog {
         else{ $w.FindName('Intro').Text=(('{0}Other people with a CPU like yours get good game settings from these numbers before they run any benchmark. Only what is shown below is shared: your CPU model and layout, laptop or desktop, Windows build, YUMRAM version and the frame rates YUMRAM''s own test game reached. No program names, files, user or PC names, and no ID that identifies you.' -f $(if($Reason){$Reason+' '}else{''}))) }
         $w.FindName('Data').Text=$text
         $w.FindName('How').Text=$how
-        $w.FindName('Always').IsChecked=[bool]$cfg.Share
+        $w.FindName('Always').IsChecked=$(if($isGames){[bool]$cfg.GamesShare}else{[bool]$cfg.Share})
         $state=@{Shared=$false;Window=$w;Payload=$payload;Games=$isGames}
         foreach($n in 'Share','NotNow'){ $w.FindName($n).Tag=$state }
         $w.FindName('NotNow').Add_Click({param($s,$e) $s.Tag.Window.Close()})
@@ -51,14 +51,15 @@ function Show-YumCommunityShareDialog {
             $st=$s.Tag
             $r=Send-YumCommunityResults -Payload $st.Payload
             $st.Shared=[bool]$r.Success
-            if($r.Success -and $st.Games){ Set-YumCommunityGamesSent }
+            # 5.28.7 (#53): only a results server confirms it arrived; the GitHub page may never be submitted.
+            if($r.Success -and $st.Games -and (Get-YumCommunityConfig).Endpoint -match '^https://'){ Set-YumCommunityGamesSent }
             try{ Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason) }catch{}
             $st.Window.Close()
         })
         try{ $w.Owner=$script:Yum.Window }catch{}
         [void]$w.ShowDialog()
         if($isGames){ Update-YumConfigValue -Name CommunityGamesAsked -Value $true }else{ Update-YumConfigValue -Name CommunityAsked -Value $true }
-        Update-YumConfigValue -Name CommunityShareEnabled -Value ([bool]$w.FindName('Always').IsChecked)
+        Update-YumConfigValue -Name $(if($isGames){'CommunityGamesShareEnabled'}else{'CommunityShareEnabled'}) -Value ([bool]$w.FindName('Always').IsChecked)
         return [bool]$state.Shared
     }catch{
         Write-YumLogException -Context 'Community share dialog failed' -Exception $_.Exception
@@ -102,7 +103,7 @@ function Invoke-YumCommunityAfterGame {
         $through=''; try{ $through=[string]$c['CommunityGamesSentThrough'] }catch{}
         $new=@(Get-YumGameSessionsForSharing -Since $through)
         if($new.Count -eq 0){ return $true }
-        if($cfg.Share){
+        if($cfg.GamesShare){
             if($cfg.Endpoint -notmatch '^https://'){ return $true }
             $lastSent=[datetime]::MinValue; try{ if([string]$c['CommunityGamesLastSent']){ $lastSent=[datetime]::Parse([string]$c['CommunityGamesLastSent'],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() } }catch{}
             if(([datetime]::UtcNow-$lastSent).TotalHours -lt 20){ return $true }

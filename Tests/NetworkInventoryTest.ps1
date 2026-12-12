@@ -39,6 +39,7 @@ Assert-That ($doc -match 'design only' -and $doc -match 'Nothing in this documen
 # ---- 3. Nothing is shared by default; no upload endpoint
 $cfg=[IO.File]::ReadAllText((Join-Path $root 'Config\default-config.json')) | ConvertFrom-Json
 Assert-That (-not [bool]$cfg.CommunityShareEnabled) 'Sharing game results is off by default.'
+Assert-That (-not [bool]$cfg.CommunityGamesShareEnabled) 'Sharing how games run is off by default.'
 Assert-That ([string]::IsNullOrWhiteSpace([string]$cfg.CommunityEndpoint)) 'No results server is configured in releases.'
 Assert-That ([string]::IsNullOrWhiteSpace([string]$cfg.VirusTotalKeyProtected)) 'No VirusTotal key ships with YUMRAM (each user adds their own).'
 $names=@($cfg.PSObject.Properties | ForEach-Object Name)

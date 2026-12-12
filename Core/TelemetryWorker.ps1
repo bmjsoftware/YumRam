@@ -94,8 +94,8 @@ function Test-GameFolderPath {
     if([string]::IsNullOrWhiteSpace($Path)){ return $false }
     $lp=$Path.ToLowerInvariant()
     if($lp -notmatch '\\steamapps\\common\\|\\epic games\\|\\gog games\\|\\gog galaxy\\games\\|\\xboxgames\\|\\ea games\\|\\ubisoft game launcher\\games\\|\\riot games\\|\\games\\'){ return $false }
-    if($lp -match '\\steamworks shared\\|\\_commonredist\\|\\redist\\|\\redistributables?\\|\\directx\\|\\prereq|\\installers?\\|\\support\\|\\riot client\\|\\launcher\\|\\steamvr\\'){ return $false }
-    if($Name -match '(?i)launcher|crash|report|anticheat|easyanticheat|^eac|beservice|battleye|setup|install|redist|unins|helper|updater|webhelper|cef|prereq|dxsetup|bootstrap|vc_?redist|dotnet|overlay|^steam$|steamerror|unitycrashhandler|epicgameslauncher|riotclient|^battle\.net|ubisoftconnect|eadesktop|galaxyclient|xboxpcapp|gamebar'){ return $false }
+    if($lp -match '\\steamworks shared\\|\\_commonredist\\|\\redist\\|\\redistributables?\\|\\directx\\|\\prereq|\\installers?\\|\\support\\|\\riot client\\|\\steamvr\\|\\[^\\]*launcher[^\\]*\\|\\[^\\]*(editor|tools?|sdk|mod ?tools?|dedicated server)\\'){ return $false }   # 5.28.7 (#53): any launcher / editor / tools folder
+    if($Name -match '(?i)launcher|crash|report|anticheat|easyanticheat|^eac|beservice|battleye|setup|install|redist|unins|helper|updater|webhelper|cef|prereq|dxsetup|bootstrap|vc_?redist|dotnet|overlay|^steam$|steamerror|unitycrashhandler|epicgameslauncher|riotclient|^battle\.net|ubisoftconnect|eadesktop|galaxyclient|xboxpcapp|gamebar|editor|tool|modupload|uploader|extractor|sdk|server|dedicated|config|settings|modmanager|mod_manager|benchmark'){ return $false }
     return $true
 }
 function Get-GameImagePath {

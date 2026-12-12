@@ -37,6 +37,13 @@ try{
         @('EasyAntiCheat_EOS','C:\Program Files (x86)\EasyAntiCheat_EOS\EasyAntiCheat_EOS.exe'),
         @('start_protected_game','C:\Program Files (x86)\Steam\steamapps\common\Helldivers 2\launcher\start_protected_game.exe'),
         @('notepad','C:\Windows\System32\notepad.exe'),
+        @('Minecraft','C:\XboxGames\Minecraft Launcher\Content\Minecraft.exe'),
+        @('RoomEditor','C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth\tools\RoomEditor\RoomEditor.exe'),
+        @('ItemPoolEditor','C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth\tools\ItemPoolEditor\ItemPoolEditor.exe'),
+        @('ResourceExtractor','C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth\tools\ResourceExtractor\ResourceExtractor.exe'),
+        @('ModUploader','C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth\tools\ModUploader\ModUploader.exe'),
+        @('editor','C:\Program Files (x86)\Steam\steamapps\common\Barony\editor.exe'),
+        @('PalServer','C:\Program Files (x86)\Steam\steamapps\common\PalServer\PalServer.exe'),
         @('Code','C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe'))
     foreach($g in $not){ Assert-That (-not (Test-GameFolderPath -Name $g[0] -Path $g[1])) ('{0} is not a game' -f $g[1]) }
     Assert-That (-not (Test-GameFolderPath -Name 'x' -Path '')) 'no path, no game'
@@ -96,8 +103,12 @@ try{
     function Get-YumCommunityRamGB { 32 }
     function Send-YumCommunityResults { param($Payload,$Poster,$Opener) $script:Posted+=,@('x',(ConvertTo-YumCommunityText -Payload $Payload)); [pscustomobject]@{Success=$true;Reason='ok'} }
     $c=$script:Yum.Config
-    foreach($k in 'CommunityGamesAsked','CommunityGamesSentThrough','CommunityGamesLastSent','CommunityShareEnabled','CommunityEndpoint'){ $c[$k]=$null }
-    $c['CommunityShareEnabled']=$true; $c['CommunityEndpoint']=''
+    foreach($k in 'CommunityGamesAsked','CommunityGamesSentThrough','CommunityGamesLastSent','CommunityShareEnabled','CommunityGamesShareEnabled','CommunityEndpoint'){ $c[$k]=$null }
+    # #53: the benchmark switch alone never shares play sessions (and here the window is hidden, so nothing is asked)
+    $c['CommunityShareEnabled']=$true; $c['CommunityEndpoint']='https://results.example.test'; $script:Yum.Window=$null
+    [void](Invoke-YumCommunityAfterGame)
+    Assert-That ($script:Posted.Count -eq 0) 'the benchmark switch does not share play sessions'
+    $c['CommunityShareEnabled']=$false; $c['CommunityGamesShareEnabled']=$true; $c['CommunityEndpoint']=''
     $script:Posted=@()
     Assert-That (Invoke-YumCommunityAfterGame) 'opted in without a server: done'
     Assert-That ($script:Posted.Count -eq 0) 'opted in without a server: nothing sent, no browser opened by itself'
@@ -116,7 +127,7 @@ try{
     $sent=$script:Posted[1][1] | ConvertFrom-Json
     Assert-That (@($sent.Games).Count -eq 1 -and $sent.Games[0].Sessions -eq 1 -and $sent.Games[0].Minutes -eq 30) ('only the new session: {0}' -f $script:Posted[1][1])
     # not decided yet: asked once, after 3 games, only while the window is on screen and no game runs
-    foreach($k in 'CommunityGamesSentThrough','CommunityGamesLastSent'){ $c[$k]='' }; $c['CommunityShareEnabled']=$false; $script:Posted=@()
+    foreach($k in 'CommunityGamesSentThrough','CommunityGamesLastSent'){ $c[$k]='' }; $c['CommunityGamesShareEnabled']=$false; $script:Posted=@()
     $script:Yum.Window=$null
     Assert-That (-not (Invoke-YumCommunityAfterGame)) 'window hidden: try again later'
     $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Normal}
@@ -130,7 +141,7 @@ try{
     $c['CommunityGamesAsked']=$false
     ConvertTo-Json -InputObject @($sessions[0],$sessions[1]) -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8
     [void](Invoke-YumCommunityAfterGame); Assert-That ($script:Asked -eq 1) 'not asked before 3 games'
-    Assert-That (-not [bool](Get-Content -Raw (Join-Path $repo 'Config\default-config.json') | ConvertFrom-Json).CommunityShareEnabled) 'sharing is off by default'
+    Assert-That (-not [bool](Get-Content -Raw (Join-Path $repo 'Config\default-config.json') | ConvertFrom-Json).CommunityGamesShareEnabled) 'sharing how games run is off by default'
 
     # ---- 4. the results server keeps only the listed fields
     $node=Get-Command node -ErrorAction SilentlyContinue
@@ -205,5 +216,7 @@ console.log(JSON.stringify({ ok: r1.status, bad: r2.status, stored: ex, salts: s
     Assert-That (@($built.Games).Count -eq 1 -and [int]$built.Games[0].Pcs -eq 3) ('builder writes the Games section: {0}' -f $bo)
     $sh=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'Tools\Show-CommunityGames.ps1') -IssuesFile $if -Pcs 2>&1 | Out-String
     Assert-That ($sh -match '5 shared game results read, 0 rejected, 1 games, 4 different PCs' -and $sh -match 'DREADMOOR') ('viewer: {0}' -f $sh)
+    $dlg=[IO.File]::ReadAllText((Join-Path $repo 'UI\CommunityDialog.ps1'))
+    Assert-That ($dlg -match 'if\(\$r\.Success -and \$st\.Games -and \(Get-YumCommunityConfig\)\.Endpoint -match') 'the GitHub page never marks sessions as sent (#53)'
     'CommunityGamesTest passed.'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
