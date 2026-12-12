@@ -109,6 +109,10 @@ try{
     $uf=Join-Path $apps 'common\Unity Game'; [void][IO.Directory]::CreateDirectory($uf)
     [IO.File]::WriteAllText((Join-Path $uf 'Unity Game.exe'),'x'); [IO.File]::WriteAllText((Join-Path $uf 'UnityCrashHandler64.exe'),('x'*4000))
     Assert-That ((Find-YumGameMainExe -Folder $uf) -eq 'Unity Game.exe') 'A Unity game''s program is found, not its crash handler.'
+    # The Spell Brigade (QA 2026-12-12): a bigger Epic online-services starter sits next to the Unity program.
+    $sb=Join-Path $apps 'common\Spell Game'; [void][IO.Directory]::CreateDirectory((Join-Path $sb 'SpellGame_Data'))
+    [IO.File]::WriteAllText((Join-Path $sb 'SpellGame.exe'),'x'); [IO.File]::WriteAllText((Join-Path $sb 'EOSBootstrapper.exe'),('x'*6000)); [IO.File]::WriteAllText((Join-Path $sb 'Launcher2.exe'),('x'*5000))
+    Assert-That ((Find-YumGameMainExe -Folder $sb) -eq 'SpellGame.exe') ('A Unity program (with its _Data folder) wins over bigger helpers: {0}' -f (Find-YumGameMainExe -Folder $sb))
     Assert-That ((Find-YumGameMainExe -Folder (Join-Path $apps 'common\Not There')) -eq '') 'No folder: no program, no error.'
     # Quick enough to do while the window is open: 300 games in the library, looked up by program and by link.
     for($i=1;$i -le 300;$i++){ [IO.File]::WriteAllText((Join-Path $apps ('appmanifest_{0}.acf' -f (90000+$i))),("`"AppState`"`n{{`n`t`"name`"`t`t`"G{0}`"`n`t`"installdir`"`t`t`"G{0}`"`n}}" -f $i)) }

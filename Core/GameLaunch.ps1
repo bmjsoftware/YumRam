@@ -235,12 +235,13 @@ function Get-YumSteamGameForTarget {
 }
 
 function Find-YumGameMainExe {
-    # 5.28.8: the program that really runs in a game folder: an Unreal game's "<name>-Win64-Shipping.exe", else the
-    # biggest program in the folder itself, else the biggest one below it. Crash reporters, installers, anti-cheat,
-    # editors and servers are never it. '' when there is none.
+    # 5.28.8: the program that really runs in a game folder: an Unreal game's "<name>-Win64-Shipping.exe", else a
+    # Unity game's program (the one with "<name>_Data" beside it), else the biggest program in the folder itself, else
+    # the biggest one below it. Crash reporters, installers, anti-cheat, online-service starters (Epic's
+    # EOSBootstrapper), editors and servers are never it. '' when there is none.
     param([string]$Folder)
     if(-not $Folder -or -not [IO.Directory]::Exists($Folder)){ return '' }
-    $skip='(?i)crash|unins|setup|install|redist|dxsetup|directx|dotnet|prereq|helper|report|easyanticheat|eac_|battleye|beservice|be_service|cefprocess|webhelper|updater|patcher|uploader|benchmark|server|editor|python|java'
+    $skip='(?i)crash|unins|setup|install|redist|dxsetup|directx|dotnet|prereq|helper|report|easyanticheat|eac_|battleye|beservice|be_service|eosbootstrap|bootstrapper|eossdk|epiconlineservices|cefprocess|webhelper|updater|patcher|uploader|benchmark|server|editor|python|java'
     $all=New-Object System.Collections.Generic.List[IO.FileInfo]
     $todo=New-Object System.Collections.Generic.Queue[object]; $todo.Enqueue(@($Folder,0))
     while($todo.Count -and $all.Count -lt 400){
@@ -251,6 +252,8 @@ function Find-YumGameMainExe {
     if(-not $all.Count){ return '' }
     $ship=@($all | Where-Object { $_.Name -match '(?i)-Win64-Shipping\.exe$' } | Sort-Object Length -Descending)
     if($ship.Count){ return $ship[0].Name }
+    $unity=@($all | Where-Object { [IO.Directory]::Exists([IO.Path]::Combine($_.DirectoryName,[IO.Path]::GetFileNameWithoutExtension($_.Name)+'_Data')) } | Sort-Object { $_.DirectoryName.Length })
+    if($unity.Count){ return $unity[0].Name }
     $top=@($all | Where-Object { [string]::Equals($_.DirectoryName.TrimEnd('\'),$Folder.TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase) } | Sort-Object Length -Descending)
     if($top.Count){ return $top[0].Name }
     return @($all | Sort-Object Length -Descending)[0].Name
