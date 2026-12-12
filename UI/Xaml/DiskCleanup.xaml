@@ -4,6 +4,8 @@
   Layout: header -> admin info bar -> summary cards -> [safe to clean list | details pane] -> footer.
   5.27.4 (user: "remove the bottom section for finding files ... it doesn't feel professional"): the file finder
   (biggest folders / files, file types, duplicates, tidy up) was removed; "Open in File Explorer" in the header does that job.
+  5.28.7: duplicates and tidy-up are back as their own window ("Find duplicates…" in the header, UI\Xaml\Duplicates.xaml),
+  not as a panel on this page.
   Only caches and leftovers that rebuild themselves; nothing personal. Sizes are shown before anything is removed.
 -->
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -20,6 +22,7 @@
     <DockPanel Margin="0,0,0,12">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
         <Button x:Name="Orphans" Content="&#xE74C;  Leftovers of removed programs…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Folders, shortcuts, tasks and start-with-Windows entries left by programs that are no longer installed (also ones removed without YUMRAM). You see the list and choose; never part of the automatic clean."/>
+        <Button x:Name="Duplicates" Content="&#xE8C8;  Find duplicates…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Find copies of the same file, empty folders and broken shortcuts in your folders, and move the ones you tick to the Recycle Bin. One copy of every file always stays."/>
         <Button x:Name="Shred" Content="&#xE74D;  Shred files…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Delete files so they can never be recovered - not even with recovery tools. YUMRAM asks first."/>
         <Button x:Name="Wipe" Content="&#xE75C;  Wipe free space…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Overwrite a hard drive's free space so files deleted earlier can't be recovered either. Your files are not touched. YUMRAM asks first."/>
         <Button x:Name="UsageExplorer" Content="&#xE838;  Open in File Explorer" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Open This PC in File Explorer to see what is using each drive.&#10;Tip: in a folder, sort by Size, or use Windows Settings, System, Storage."/>

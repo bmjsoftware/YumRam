@@ -17,27 +17,60 @@ function Get-YumQuickFingerprint {
     }finally{ $fs.Dispose() }
 }
 
+function Get-YumDistinctRoots {
+    # Existing folders only, each once; a folder inside another one in the list is dropped (the outer one covers it).
+    param([string[]]$Path)
+    $full=@(foreach($p in @($Path)){ if([string]::IsNullOrWhiteSpace($p)){ continue }; try{ $f=[IO.Path]::GetFullPath($p); if([IO.Directory]::Exists($f)){ $f } }catch{} })
+    $keep=New-Object System.Collections.Generic.List[string]
+    foreach($f in @($full | Sort-Object { $_.TrimEnd('\').Length })){
+        $k=$f.TrimEnd('\')+'\'
+        $inside=$false; foreach($o in $keep){ if($k.StartsWith($o.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){ $inside=$true; break } }
+        if(-not $inside){ $keep.Add($f) }
+    }
+    return $keep.ToArray()
+}
+
+function Get-YumUserFolders {
+    # The folders where people keep their own files: Desktop, Documents, Downloads, Pictures, Videos, Music (wherever
+    # Windows has them - OneDrive too). Only folders that exist, each once.
+    $dl=''
+    try{ $v=(Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -ErrorAction Stop).'{374DE290-123F-4565-9164-39C4925E467B}'; if($v){ $dl=[Environment]::ExpandEnvironmentVariables([string]$v) } }catch{}
+    if(-not $dl -and $env:USERPROFILE){ $dl=Join-Path $env:USERPROFILE 'Downloads' }
+    $list=@([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('MyDocuments'),$dl,[Environment]::GetFolderPath('MyPictures'),[Environment]::GetFolderPath('MyVideos'),[Environment]::GetFolderPath('MyMusic'))
+    return @(Get-YumDistinctRoots -Path $list)
+}
+
 function Find-YumDuplicateFiles {
     # Returns groups @{Size;Hash;Wasted;Files=@(@{Path;Name;Folder;Modified})} biggest waste first. $Shared (synchronized)
     # gets Phase / Files / Groups / Cancel for live progress.
-    param([Parameter(Mandatory=$true)][string]$Path,[long]$MinBytes=1MB,$Shared)
+    # 5.28.7: -Path takes several folders (the window's "Your folders"). Folders inside another one are walked once, and
+    # every file and folder is visited once - the same file must never be offered as a copy of itself (removing the
+    # "copy" would remove the only one).
+    param([Parameter(Mandatory=$true)][string[]]$Path,[long]$MinBytes=1MB,$Shared)
     $skip=@($env:windir,$env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramData) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\').ToLowerInvariant() }
     $bySize=@{}; $count=0
-    $stack=New-Object System.Collections.Generic.Stack[string]; $stack.Push($Path)
+    $seenDirs=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $seenFiles=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $stack=New-Object System.Collections.Generic.Stack[string]
+    foreach($p in @(Get-YumDistinctRoots -Path $Path)){ $stack.Push($p) }
     if($Shared){ $Shared.Phase='Listing files' }
     while($stack.Count){
         if($Shared -and $Shared['Cancel']){ break }
         $d=$stack.Pop()
         $di=$null; try{ $di=[IO.DirectoryInfo]::new($d) }catch{ continue }
+        if(-not $seenDirs.Add($di.FullName.TrimEnd('\'))){ continue }
         try{
             foreach($sub in $di.EnumerateDirectories()){
                 if($sub.Attributes -band [IO.FileAttributes]::ReparsePoint){ continue }
                 if($skip -contains $sub.FullName.TrimEnd('\').ToLowerInvariant()){ continue }
-                if($sub.Name -in '$Recycle.Bin','System Volume Information','node_modules','.git'){ continue }
+                # 5.28.7: a whole drive can be searched, so program, game and app-data folders are skipped by name on
+                # every drive too - games and programs ship identical files on purpose, and removing one breaks them.
+                if($sub.Name -in '$Recycle.Bin','System Volume Information','node_modules','.git','AppData','Windows','Program Files','Program Files (x86)','ProgramData','WindowsApps','SteamLibrary','steamapps','XboxGames','Epic Games','GOG Games','Riot Games','$WinREAgent','Recovery','MSOCache'){ continue }
                 $stack.Push($sub.FullName)
             }
             foreach($f in $di.EnumerateFiles()){
                 if($f.Length -lt $MinBytes -or ($f.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::System))){ continue }
+                if(-not $seenFiles.Add($f.FullName)){ continue }
                 $count++; $k=[long]$f.Length
                 if(-not $bySize.ContainsKey($k)){ $bySize[$k]=New-Object System.Collections.Generic.List[object] }
                 $bySize[$k].Add($f)
@@ -69,14 +102,16 @@ function Find-YumDuplicateFiles {
 }
 
 function ConvertTo-YumDuplicateRows {
-    # Flat list for the screen: a header line per group, then each copy (all but the first ticked).
+    # Flat list for the screen: each copy with its group (all but the oldest ticked). GroupName is the group's heading,
+    # e.g. "3 copies of photo.jpg - 2.0 MB each - 4.0 MB can be freed".
     param([object[]]$Groups)
     $rows=New-Object System.Collections.Generic.List[object]; $g=0
     foreach($grp in $Groups){
         $g++
-        $i=0
+        $i=0; $n=@($grp.Files).Count
+        $head=('{0} copies of {1}  -  {2} each  -  {3} can be freed' -f $n,[string]@($grp.Files)[0].Name,(Format-YumBytes ([double]$grp.Size)),(Format-YumBytes ([double]$grp.Size*($n-1))))
         foreach($f in $grp.Files){
-            $rows.Add([pscustomobject]@{Group=$g;Key=$f.Path;Path=$f.Path;Name=$f.Name;Folder=$f.Folder;Modified=$f.Modified;Size=$f.Size;SizeText=$(if($i -eq 0){'{0} × {1}' -f @($grp.Files).Count,(Format-YumBytes $f.Size)}else{''});Keep=($i -eq 0);Selected=($i -gt 0);Pickable=$true;Note=$(if($i -eq 0){'kept (oldest)'}else{'copy'})})
+            $rows.Add([pscustomobject]@{Group=$g;GroupName=$head;Key=$f.Path;Path=$f.Path;Name=$f.Name;Folder=$f.Folder;Modified=$f.Modified;Size=$f.Size;SizeText=(Format-YumBytes ([double]$f.Size));Keep=($i -eq 0);Selected=($i -gt 0);Pickable=$true;Note=$(if($i -eq 0){'Oldest - stays'}else{'Newer copy'})})
             $i++
         }
     }
@@ -86,13 +121,21 @@ function ConvertTo-YumDuplicateRows {
 function Remove-YumDuplicateCopies {
     # Ticked copies -> Recycle Bin. Refuses to remove every copy of a group. Returns @{Removed;Freed;Failed}.
     param([object[]]$Rows,[switch]$NoRecycleBin)   # -NoRecycleBin: tests only (temp files)
-    Add-Type -AssemblyName Microsoft.VisualBasic
-    $picked=@($Rows | Where-Object { [bool]$_.Selected })
     $removed=0; $freed=[long]0; $failed=@()
     foreach($grp in @($Rows | Group-Object Group)){
         $left=@($grp.Group | Where-Object { -not [bool]$_.Selected -and [IO.File]::Exists($_.Path) }).Count
+        $stay=@($grp.Group | Where-Object { -not [bool]$_.Selected -and [IO.File]::Exists($_.Path) } | Select-Object -First 1)
+        $stayPrint=''; if($stay.Count){ try{ $stayPrint=Get-YumQuickFingerprint -Path $stay[0].Path -Length ([IO.FileInfo]::new($stay[0].Path).Length) }catch{} }
         foreach($r in @($grp.Group | Where-Object { [bool]$_.Selected })){
-            if($left -lt 1){ $failed+=('{0} (last copy - kept)' -f $r.Name); $left++; continue }
+            if(-not [IO.File]::Exists($r.Path)){ continue }   # already gone - it can't be the copy that stays
+            if($left -lt 1){
+                # Every copy was ticked: this one stays, and the others are compared with it.
+                $failed+=('{0} (last copy - kept)' -f $r.Name); $left++
+                if(-not $stayPrint){ try{ $stayPrint=Get-YumQuickFingerprint -Path $r.Path -Length ([IO.FileInfo]::new($r.Path).Length) }catch{} }
+                continue
+            }
+            # 5.28.7: only a file that still matches the copy that stays is removed (it may have been edited since the search).
+            if($stayPrint -and [IO.File]::Exists($r.Path)){ $same=$false; try{ $fi=[IO.FileInfo]::new($r.Path); $same=($fi.Length -eq [long]$r.Size -and (Get-YumQuickFingerprint -Path $r.Path -Length $fi.Length) -eq $stayPrint) }catch{}; if(-not $same){ $failed+=('{0} (changed since the search - kept)' -f $r.Name); continue } }
             try{ if($NoRecycleBin){ [IO.File]::Delete($r.Path) }elseif(-not (Move-YumToRecycleBin -Path $r.Path -Bytes ([long]$r.Size))){ $failed+=('{0} (removed for good - Windows could not keep a copy in the Recycle Bin)' -f $r.Name) }; $removed++; $freed+=[long]$r.Size }
             catch{ $failed+=('{0} ({1})' -f $r.Name,$_.Exception.Message) }
         }
@@ -159,7 +202,6 @@ function Find-YumBrokenShortcuts {
 function Remove-YumTidyItems {
     # Ticked empty folders / broken shortcuts -> Recycle Bin. A folder that has files again is skipped.
     param([object[]]$Rows,[switch]$NoRecycleBin)
-    Add-Type -AssemblyName Microsoft.VisualBasic
     $done=0; $failed=@()
     foreach($r in @($Rows | Where-Object { [bool]$_.Selected } | Sort-Object { ([string]$_.Path).Length } -Descending)){
         try{

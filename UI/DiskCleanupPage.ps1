@@ -187,7 +187,7 @@ function Show-YumDiskCleanup {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\DiskCleanup.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'CleanProgress','CleanProgressText','CleanProgressCount','CleanProgressBar','PickAll','Junk','Reload','AdminPill','AdminText','RestartAdmin','SumJunk','SumDrive','SumDriveBar','SumDrivesMore','UsageExplorer','Orphans','Shred','Wipe','ShredMenu','SumFreed','AutoClean','AutoLast','CleanSelected','ExplainTitle','ExplainSub','ExplainWhy','ExplainBody','ExplainEffect','ExplainUndo','LastResult','OpenFolder','SeeDeleted','Close','Details'){$ui[$n]=$window.FindName($n);if($null -eq $ui[$n]){throw "Disk cleanup page control missing: $n"}}
+        foreach($n in 'CleanProgress','CleanProgressText','CleanProgressCount','CleanProgressBar','PickAll','Junk','Reload','AdminPill','AdminText','RestartAdmin','SumJunk','SumDrive','SumDriveBar','SumDrivesMore','UsageExplorer','Orphans','Duplicates','Shred','Wipe','ShredMenu','SumFreed','AutoClean','AutoLast','CleanSelected','ExplainTitle','ExplainSub','ExplainWhy','ExplainBody','ExplainEffect','ExplainUndo','LastResult','OpenFolder','SeeDeleted','Close','Details'){$ui[$n]=$window.FindName($n);if($null -eq $ui[$n]){throw "Disk cleanup page control missing: $n"}}
         $state=@{Window=$window;Ui=$ui;Rows=@();Picked=@{};Busy=$false;Progress=$null}
         $window.Tag=$state
         foreach($c in 'Junk','Reload','AutoClean','CleanSelected','Close'){$ui[$c].Tag=$state}
@@ -220,6 +220,7 @@ function Show-YumDiskCleanup {
             Start-YumDiskClean -State $st -Keys ([string[]]@($rows | ForEach-Object { $_.Key }))
         })
         $ui.UsageExplorer.Add_Click({param($s,$e) try{ Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList 'shell:MyComputerFolder' }catch{} })
+        $ui.Duplicates.Add_Click({param($s,$e) try{ Show-YumDuplicateFinder }catch{ try{ Write-YumLogException -Context 'Find duplicates window failed' -Exception $_.Exception }catch{} } })
         $ui.Orphans.Add_Click({param($s,$e) try{ Show-YumOrphanLeftovers }catch{ try{ Write-YumLogException -Context 'Leftovers window failed' -Exception $_.Exception }catch{} } })
         # 5.27.8: file shredder - pick files, YUMRAM asks, then shreds them in the background.
         $ui.Shred.Add_Click({param($s,$e)
@@ -545,4 +546,250 @@ function Show-YumLeftoverWindow {
 
 function Show-YumOrphanLeftovers {
     try{ [void](Show-YumLeftoverWindow) }catch{ Write-YumLogException -Context 'Leftovers window failed' -Exception $_.Exception; Show-YumMessage -Message ("Leftovers of removed programs could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Leftovers' -Buttons 'OK' -Icon 'Error' }
+}
+
+# ------------------------------------------------------------------ 5.28.7: Find duplicates (its own window)
+# The duplicate finder and tidy-up left the bottom of this page in 5.27.4 ("make it professional"). They are back as one
+# "Find duplicates…" button that opens this window, like "Leftovers of removed programs". Core\Duplicates.ps1 does the work.
+
+function Get-YumDuplicateWhereChoices {
+    # "Your folders" first, then each fixed drive, then "Choose a folder…" (Kind Pick).
+    $out=New-Object System.Collections.Generic.List[object]
+    $out.Add([pscustomobject]@{Label='Your folders (Documents, Pictures and more)';Paths=@(Get-YumUserFolders);Kind='Mine'})
+    foreach($d in @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady })){
+        $name=''; try{ $name=[string]$d.VolumeLabel }catch{}
+        $out.Add([pscustomobject]@{Label=('Whole drive {0}{1}' -f $d.Name.TrimEnd('\'),$(if($name){' ('+$name+')'}else{''}));Paths=@($d.RootDirectory.FullName);Kind='Drive'})
+    }
+    $out.Add([pscustomobject]@{Label='Choose a folder…';Paths=@();Kind='Pick'})
+    return $out.ToArray()
+}
+
+function Set-YumDupBusy {
+    param([hashtable]$State,[bool]$Busy,[string]$Text='')
+    $ui=$State.Ui; $State.Busy=$Busy
+    $ui.BusyStrip.Visibility=$(if($Busy){'Visible'}else{'Collapsed'}); $ui.BusyText.Text=$Text
+    $ui.BusyBar.IsIndeterminate=$true; $ui.Stop.IsEnabled=$true
+    foreach($c in 'Scan','Mode','Where'){ $ui[$c].IsEnabled=-not $Busy }
+    Update-YumDupSummary -State $State
+}
+
+function Update-YumDupSummary {
+    # The Remove button says how many are ticked and how much space that frees.
+    param([hashtable]$State)
+    $tick=@($State.Rows | Where-Object { [bool]$_.Selected })
+    $bytes=Get-YumSum -Items $tick -Property Size
+    $State.Ui.Remove.IsEnabled=(-not $State.Busy -and $tick.Count -gt 0)
+    $State.Ui.Remove.Content=$(if($tick.Count){ 'Move {0} ticked to the Recycle Bin{1}' -f $tick.Count,$(if($bytes -gt 0){' ({0})' -f (Format-YumBytes $bytes)}else{''}) }else{ 'Move ticked to the Recycle Bin' })
+}
+
+function Set-YumDupRows {
+    # Shows rows grouped by their Group (each row carries its group's heading in GroupName).
+    param([hashtable]$State,$Rows)
+    $State.Rows=@($Rows)
+    $State.Ui.Items.ItemsSource=$null; $State.Ui.Items.ItemsSource=@($State.Rows)
+    try{ $v=[System.Windows.Data.CollectionViewSource]::GetDefaultView($State.Ui.Items.ItemsSource); if($null -ne $v -and $v.CanGroup){ $v.GroupDescriptions.Add((New-Object System.Windows.Data.PropertyGroupDescription 'Group')) } }catch{}
+    Update-YumDupSummary -State $State
+}
+
+function ConvertTo-YumTidyRows {
+    # Empty folders and broken shortcuts in two groups, all ticked (they go to the Recycle Bin, so it can be undone).
+    param($Items)
+    $empty=@($Items | Where-Object { $_.Kind -eq 'Empty folder' }); $broken=@($Items | Where-Object { $_.Kind -ne 'Empty folder' })
+    $out=New-Object System.Collections.Generic.List[object]
+    foreach($set in @(@{Rows=$empty;Group='1';Head=('EMPTY FOLDERS - {0}  (nothing inside, not even in their sub-folders)' -f $empty.Count)},@{Rows=$broken;Group='2';Head=('BROKEN SHORTCUTS - {0}  (on the desktop and Start menu, pointing to something that is gone)' -f $broken.Count)})){
+        foreach($r in $set.Rows){ $out.Add([pscustomobject]@{Group=$set.Group;GroupName=$set.Head;Kind=[string]$r.Kind;Key=[string]$r.Path;Path=[string]$r.Path;Name=[string]$r.Name;Folder=[string]$r.Folder;Modified=[string]$r.Modified;Size=[long]0;SizeText='';Keep=$false;Selected=$true;Pickable=$true;Note=[string]$r.Detail}) }
+    }
+    return $out.ToArray()
+}
+
+function Update-YumDupGroupsAfterRemoval {
+    # After a removal: drop rows that are gone, groups with one file left, and refresh each heading.
+    param($Rows)
+    $left=@($Rows | Where-Object { [IO.File]::Exists([string]$_.Path) -or [IO.Directory]::Exists([string]$_.Path) })
+    $out=New-Object System.Collections.Generic.List[object]
+    foreach($g in @($left | Group-Object Group)){
+        $rs=@($g.Group); if($rs.Count -lt 2){ continue }
+        $size=[double]$rs[0].Size
+        $head=('{0} copies of {1}  -  {2} each  -  {3} can be freed' -f $rs.Count,[string]$rs[0].Name,(Format-YumBytes $size),(Format-YumBytes ($size*($rs.Count-1))))
+        foreach($r in $rs){ $r.GroupName=$head; $out.Add($r) }
+    }
+    return $out.ToArray()
+}
+
+function Start-YumDupScan {
+    param([hashtable]$State)
+    if($State.Busy){ return }
+    $ui=$State.Ui
+    $mode=[string]$ui.Mode.SelectedItem.Tag
+    $where=$null; if($null -ne $ui.Where.SelectedItem){ $where=$ui.Where.SelectedItem.Tag }
+    $paths=@(); if($null -ne $where){ $paths=@(Get-YumDistinctRoots -Path @($where.Paths)) }
+    if($paths.Count -eq 0){ $ui.Summary.Text='That folder is not there any more - choose another one.'; return }
+    $State.Mode=$mode; $State.Stopped=$false
+    Set-YumDupRows -State $State -Rows @()
+    Set-YumDupBusy -State $State -Busy $true -Text $(if($mode -eq 'Tidy'){'Looking for empty folders…'}else{'Listing files…'})
+    $ui.Summary.Text=$(if($mode -eq 'Tidy'){'Looking for empty folders and broken shortcuts…'}else{'Looking for copies of the same file. Big folders can take a few minutes - you can press Stop at any time and see what was found so far.'})
+    $ui.Details.Text=''
+    $State.Shared=[hashtable]::Synchronized(@{Phase='';Files=0;Total=0;Done=0;Groups=0;Cancel=$false})
+    $ps=[powershell]::Create()
+    [void]$ps.AddScript({ param([string]$Root,$Y,$Sh,[string]$Mode,[string[]]$Paths)
+        try{ [void][YumRamBackground]::Enter() }catch{}
+        foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\Duplicates.ps1'){ . (Join-Path $Root $m) }
+        $script:Yum=$Y
+        if($Mode -eq 'Tidy'){
+            foreach($p in $Paths){ if($Sh['Cancel']){ break }; @(Find-YumEmptyFolders -Path $p -Shared $Sh) }
+            if(-not $Sh['Cancel']){ $Sh.Phase='Shortcuts'; @(Find-YumBrokenShortcuts) }
+        } else {
+            @(Find-YumDuplicateFiles -Path $Paths -Shared $Sh)
+        }
+    }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($State.Shared).AddArgument($mode).AddArgument([string[]]$paths)
+    $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State}
+    $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(400); $t.Tag=$job
+    $t.Add_Tick({param($s,$e)
+        $j=$s.Tag; $st=$j.State; $sh=$st.Shared
+        if(-not $j.Handle.IsCompleted){
+            try{
+                if($sh['Cancel']){ $st.Ui.BusyText.Text='Stopping…'; return }
+                if($st.Mode -eq 'Tidy'){
+                    $st.Ui.BusyText.Text=$(if([string]$sh.Phase -eq 'Shortcuts'){'Checking desktop and Start menu shortcuts…'}else{'Looking for empty folders… {0:N0} folders checked' -f [int]$sh.Files})
+                } elseif([string]$sh.Phase -eq 'Comparing files'){
+                    if([int]$sh.Total -gt 0){ $st.Ui.BusyBar.IsIndeterminate=$false; $st.Ui.BusyBar.Value=[Math]::Min(100,100*[int]$sh.Done/[int]$sh.Total) }
+                    $st.Ui.BusyText.Text=('Comparing files of the same size… {0:N0} of {1:N0} checked - {2:N0} with copies so far' -f [int]$sh.Done,[int]$sh.Total,[int]$sh.Groups)
+                } else {
+                    $st.Ui.BusyText.Text=('Listing files… {0:N0} found' -f [int]$sh.Files)
+                }
+            }catch{}
+            return
+        }
+        $s.Stop()
+        $res=@(); try{ $res=@($j.Ps.EndInvoke($j.Handle) | Where-Object { $null -ne $_ }) }catch{ try{Write-YumLogException -Context 'Duplicate search failed' -Exception $_.Exception}catch{}; $st.Ui.Details.Text=('The search stopped: {0}' -f $_.Exception.Message) }; try{$j.Ps.Dispose()}catch{}
+        $stopped=[bool]$sh['Cancel']; $st.Stopped=$stopped
+        $first=$(if($stopped){'Stopped - this is what was found so far. '}else{''})
+        if($st.Mode -eq 'Tidy'){
+            $rows=@(ConvertTo-YumTidyRows -Items $res)
+            Set-YumDupBusy -State $st -Busy $false
+            Set-YumDupRows -State $st -Rows $rows
+            $st.Ui.Summary.Text=$(if($rows.Count -eq 0){ $first+'Nothing to tidy - no empty folders or broken shortcuts.' }else{ $first+('{0} found, all ticked. They go to the Recycle Bin, so you can get any of them back. Untick what you want to keep, then press Move ticked to the Recycle Bin.' -f $rows.Count) })
+        } else {
+            $rows=@(ConvertTo-YumDuplicateRows -Groups $res)
+            Set-YumDupBusy -State $st -Busy $false
+            Set-YumDupRows -State $st -Rows $rows
+            if($rows.Count -eq 0){
+                $st.Ui.Summary.Text=$first+$(if($stopped){'No copies found before you stopped.'}else{'No duplicate files - every file of 1 MB or more here is the only one of its kind.'})
+            } else {
+                $waste=0.0; foreach($g in $res){ $waste+=[double]$g.Wasted }
+                $st.Ui.Summary.Text=$first+('{0} files have copies - the extra copies use {1}. The oldest copy of each file is not ticked, so it stays; the newer copies are ticked. Untick any copy you want to keep, then press Move ticked to the Recycle Bin.' -f $res.Count,(Format-YumBytes $waste))
+            }
+        }
+    })
+    $t.Start()
+}
+
+function Start-YumDupRemoval {
+    param([hashtable]$State)
+    if($State.Busy){ return }
+    $items=@($State.Rows | Where-Object { [bool]$_.Selected })
+    if($items.Count -eq 0){ $State.Ui.Details.Text='Nothing is ticked.'; return }
+    $nl=[Environment]::NewLine
+    if($State.Mode -eq 'Tidy'){
+        $msg=('Move {0} empty folders and broken shortcuts to the Recycle Bin?{1}{1}You can get any of them back from the Recycle Bin.' -f $items.Count,$nl)
+    } else {
+        $msg=('Move {0} copies ({1}) to the Recycle Bin?{2}{2}One copy of every file stays where it is, and you can get these back from the Recycle Bin.' -f $items.Count,(Format-YumBytes (Get-YumSum -Items $items -Property Size)),$nl)
+    }
+    if($State.Window.IsVisible){
+        $ans=[System.Windows.MessageBox]::Show($State.Window,$msg,'YUMRAM - Find duplicates',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+        if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+    }
+    Set-YumDupBusy -State $State -Busy $true -Text ('Moving {0} to the Recycle Bin…' -f $items.Count)
+    $State.Ui.Stop.IsEnabled=$false
+    $ps=[powershell]::Create()
+    [void]$ps.AddScript({ param([string]$Root,$Y,[string]$Mode,$Rows)
+        try{ [void][YumRamBackground]::Enter() }catch{}
+        foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\Duplicates.ps1'){ . (Join-Path $Root $m) }
+        $script:Yum=$Y
+        if($Mode -eq 'Tidy'){ Remove-YumTidyItems -Rows $Rows }else{ Remove-YumDuplicateCopies -Rows $Rows }
+    }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string]$State.Mode).AddArgument(@($State.Rows))
+    $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State}
+    $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(300); $t.Tag=$job
+    $t.Add_Tick({param($s,$e)
+        $j=$s.Tag; if(-not $j.Handle.IsCompleted){return}; $s.Stop()
+        $st=$j.State; $res=$null
+        try{ $res=@($j.Ps.EndInvoke($j.Handle) | Where-Object { $null -ne $_ }) | Select-Object -Last 1 }catch{ try{Write-YumLogException -Context 'Duplicate removal failed' -Exception $_.Exception}catch{}; $st.Ui.Details.Text=('Removal stopped: {0}' -f $_.Exception.Message) }; try{$j.Ps.Dispose()}catch{}
+        Set-YumDupBusy -State $st -Busy $false
+        if($st.Mode -eq 'Tidy'){
+            Set-YumDupRows -State $st -Rows @(ConvertTo-YumTidyRows -Items @($st.Rows | Where-Object { [IO.File]::Exists([string]$_.Path) -or [IO.Directory]::Exists([string]$_.Path) } | ForEach-Object { [pscustomobject]@{Kind=$_.Kind;Path=$_.Path;Name=$_.Name;Folder=$_.Folder;Detail=$_.Note;Modified=$_.Modified} }))
+        } else {
+            Set-YumDupRows -State $st -Rows @(Update-YumDupGroupsAfterRemoval -Rows $st.Rows)
+        }
+        if($null -ne $res){
+            $failed=@($res.Failed)
+            $st.RemovedCount=[int]$st['RemovedCount']+[int]$res.Removed
+            $freed=$(if($res.PSObject.Properties['Freed'] -and [double]$res.Freed -gt 0){' - {0} freed' -f (Format-YumBytes ([double]$res.Freed))}else{''})
+            $st.Ui.Summary.Text=('Moved {0} to the Recycle Bin{1}.{2}' -f [int]$res.Removed,$freed,$(if($failed.Count){' Not moved: {0} (see below).' -f $failed.Count}else{' Empty the Recycle Bin when you are sure you do not need them.'}))
+            $st.Ui.Details.Text=$(if($failed.Count){ (@($failed | Select-Object -First 3) -join '; ')+$(if($failed.Count -gt 3){'; and {0} more' -f ($failed.Count-3)}else{''}) }else{''})
+        }
+    })
+    $t.Start()
+}
+
+function Show-YumDuplicatesWindow {
+    # Returns the window's state (Rows, Mode, RemovedCount). -NoShow: tests.
+    param([switch]$NoShow)
+    [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Duplicates.xaml')
+    $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+    $ui=@{}; foreach($n in 'Heading','Intro','Scan','Mode','Where','BusyStrip','BusyText','BusyBar','Stop','Summary','Items','Close','Remove','Details'){ $ui[$n]=$window.FindName($n) }
+    $state=@{Window=$window;Ui=$ui;Rows=@();Busy=$false;Shared=$null;Mode='Dup';Stopped=$false;RemovedCount=0;LastWhere=0;Picking=$false}
+    foreach($c in 'Scan','Mode','Where','Stop','Items','Close','Remove'){ $ui[$c].Tag=$state }
+    $window.Tag=$state
+    foreach($c in @(Get-YumDuplicateWhereChoices)){ $it=New-Object System.Windows.Controls.ComboBoxItem; $it.Content=[string]$c.Label; $it.Tag=$c; [void]$ui.Where.Items.Add($it) }
+    $ui.Where.SelectedIndex=0
+    # "Choose a folder…": pick one, and it is added to the list (and chosen).
+    $ui.Where.Add_SelectionChanged({param($s,$e)
+        $st=$s.Tag; if($st.Picking){ return }
+        $c=$null; if($null -ne $s.SelectedItem){ $c=$s.SelectedItem.Tag }; if($null -eq $c){ return }
+        if([string]$c.Kind -ne 'Pick'){ $st.LastWhere=$s.SelectedIndex; return }
+        # The folder dialog opens once the list has closed (not in the middle of the choice).
+        $st.Picking=$true
+        $box=$s
+        $act={
+            $st=$box.Tag
+            try{
+                Add-Type -AssemblyName System.Windows.Forms
+                $dlg=New-Object System.Windows.Forms.FolderBrowserDialog; $dlg.Description='Choose a folder for YUMRAM to search'; $dlg.ShowNewFolderButton=$false
+                if($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath){
+                    $at=$box.Items.Count-1; $it=New-Object System.Windows.Controls.ComboBoxItem; $it.Content=$dlg.SelectedPath; $it.Tag=[pscustomobject]@{Label=$dlg.SelectedPath;Paths=@($dlg.SelectedPath);Kind='Folder'}
+                    $box.Items.Insert($at,$it)
+                    $box.SelectedIndex=$at; $st.LastWhere=$at
+                } else { $box.SelectedIndex=$st.LastWhere }
+            }catch{ try{ $box.SelectedIndex=$st.LastWhere }catch{} }
+            finally{ $st.Picking=$false }
+        }.GetNewClosure()
+        [void]$s.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background,[Action]$act)
+    })
+    $ui.Mode.Add_SelectionChanged({param($s,$e)
+        $st=$s.Tag; if($st.Busy){ return }
+        $tidy=([string]$s.SelectedItem.Tag -eq 'Tidy')
+        Set-YumDupRows -State $st -Rows @(); $st.Ui.Details.Text=''
+        $st.Ui.Intro.Text=$(if($tidy){'Finds empty folders - nothing inside, not even in their sub-folders - and desktop or Start menu shortcuts whose program is gone. Program and app-data folders are never offered.'}else{'Finds true copies of your files - the same content, whatever the name - so you can free the space. One copy of every file always stays. Windows and program folders are never searched.'})
+        $st.Ui.Summary.Text='Press Search to look. Nothing is removed until you choose.'
+    })
+    # Tick boxes: the row remembers the tick (the list reuses row visuals while scrolling).
+    $ui.Items.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{param($s,$e)
+        try{
+            $st=$s.Tag; $src=$e.OriginalSource
+            if($src -is [System.Windows.Controls.CheckBox]){ foreach($r in @($st.Rows)){ if([string]$r.Path -eq [string]$src.Tag){ $r.Selected=[bool]$src.IsChecked } }; Update-YumDupSummary -State $st }
+        }catch{} })
+    $ui.Scan.Add_Click({param($s,$e) try{ Start-YumDupScan -State $s.Tag }catch{ Write-YumLogException -Context 'Duplicate search failed' -Exception $_.Exception; $s.Tag.Ui.Details.Text=$_.Exception.Message } })
+    $ui.Stop.Add_Click({param($s,$e) try{ $sh=$s.Tag.Shared; if($null -ne $sh){ $sh.Cancel=$true }; $s.IsEnabled=$false }catch{} })
+    $ui.Remove.Add_Click({param($s,$e) try{ Start-YumDupRemoval -State $s.Tag }catch{ Write-YumLogException -Context 'Duplicate removal failed' -Exception $_.Exception; $s.Tag.Ui.Details.Text=$_.Exception.Message } })
+    $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
+    # Closing the window stops a search that is still running.
+    $window.Add_Closed({param($s,$e) try{ $sh=$s.Tag.Shared; if($null -ne $sh){ $sh.Cancel=$true } }catch{} })
+    if($NoShow){ return $state }   # tests
+    try{ if($null -ne $script:Yum.Window){ $window.Owner=$script:Yum.Window } }catch{}
+    [void]$window.ShowDialog()
+    return $state
+}
+
+function Show-YumDuplicateFinder {
+    try{ [void](Show-YumDuplicatesWindow) }catch{ Write-YumLogException -Context 'Find duplicates window failed' -Exception $_.Exception; Show-YumMessage -Message ("Find duplicates could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Find duplicates' -Buttons 'OK' -Icon 'Error' }
 }
