@@ -102,7 +102,7 @@ try{
     Assert-That ([string]$avOff.Text -match 'does not check new files as they arrive' -and $avOff.State -ne 'Bad') ('Only new-file checks off is named and not "no antivirus": {0}' -f $avOff.Text)
     $script:Yum.Config['GuardFiles']=$true; $script:Yum.Config['GuardEnabled']=$false
     $avP=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Antivirus' })[0]
-    Assert-That ([string]$avP.Text -match 'does not check programs as they start' -and [string]$avP.Action -eq 'guardon') ('Only program checks off is named: {0}' -f $avP.Text)
+    Assert-That ([string]$avP.Text -match 'real-time protection is off' -and [string]$avP.Text -notmatch 'programs as they start' -and [string]$avP.Action -eq 'guardon') ('The master switch off (files still ticked) is fully off: {0}' -f $avP.Text)
     $script:Yum.Config['GuardFiles']=$false
     $avB=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Antivirus' })[0]
     Assert-That ([string]$avB.Text -match 'real-time protection is off') ('Both off says so: {0}' -f $avB.Text)

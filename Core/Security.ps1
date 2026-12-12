@@ -70,8 +70,9 @@ function Get-YumSecurityChecks {
     $av=@(Get-YumAntivirusProducts)
     $on=@($av | Where-Object On)
     $yOn=($script:Yum.Config['GuardEnabled'] -ne $false -and $script:Yum.Config['GuardFiles'] -ne $false)
-    # 5.28.7 (QA #45): say which part is off - the Security page can turn off just one (ClamWatch: new files).
-    $yOffPart=if($script:Yum.Config['GuardEnabled'] -eq $false -and $script:Yum.Config['GuardFiles'] -eq $false){'YUMRAM''s own real-time protection is off.'}elseif($script:Yum.Config['GuardFiles'] -eq $false){'YUMRAM does not check new files as they arrive (that part of its protection is off).'}else{'YUMRAM does not check programs as they start (that part of its protection is off).'}
+    # 5.28.7 (QA #45): say which part is off. GuardEnabled is the master switch (off = nothing is checked, Guard.ps1);
+    # with it on, the Security page can turn off just the new-file checks (ClamWatch).
+    $yOffPart=if($script:Yum.Config['GuardEnabled'] -eq $false){'YUMRAM''s own real-time protection is off.'}else{'YUMRAM does not check new files as they arrive (that part of its protection is off).'}
     $third=@($on | Where-Object { -not $_.IsMicrosoft })
     $stale=@($on | Where-Object { -not $_.UpToDate })
     $names=@($on | ForEach-Object { if($_.IsMicrosoft){'Microsoft Defender (built into Windows)'}else{$_.Name} })
