@@ -70,6 +70,8 @@ function Get-YumSecurityChecks {
     $av=@(Get-YumAntivirusProducts)
     $on=@($av | Where-Object On)
     $yOn=($script:Yum.Config['GuardEnabled'] -ne $false -and $script:Yum.Config['GuardFiles'] -ne $false)
+    # 5.28.7 (QA #45): say which part is off - the Security page can turn off just one (ClamWatch: new files).
+    $yOffPart=if($script:Yum.Config['GuardEnabled'] -eq $false -and $script:Yum.Config['GuardFiles'] -eq $false){'YUMRAM''s own real-time protection is off.'}elseif($script:Yum.Config['GuardFiles'] -eq $false){'YUMRAM does not check new files as they arrive (that part of its protection is off).'}else{'YUMRAM does not check programs as they start (that part of its protection is off).'}
     $third=@($on | Where-Object { -not $_.IsMicrosoft })
     $stale=@($on | Where-Object { -not $_.UpToDate })
     $names=@($on | ForEach-Object { if($_.IsMicrosoft){'Microsoft Defender (built into Windows)'}else{$_.Name} })
@@ -78,9 +80,9 @@ function Get-YumSecurityChecks {
     if($yOn){
         [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($clash -or $stale.Count){'Warning'}else{'Good'}) ('On: YUMRAM''s own antivirus checks new files as they arrive and programs as they start.'+$also+$clash) $script:YumSecurityAdvice.Antivirus))
     } elseif($on.Count){
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ('YUMRAM''s own real-time protection is off.'+$also+$clash) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
+        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ($yOffPart+$also+$clash) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
     } else {
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' 'Bad' 'No antivirus is protecting this PC right now - YUMRAM''s own real-time protection is off.' $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
+        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($yOffPart -like '*real-time protection is off.'){'Bad'}else{'Warning'}) $(if($yOffPart -like '*real-time protection is off.'){'No antivirus is protecting this PC right now - YUMRAM''s own real-time protection is off.'}else{$yOffPart}) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
     }
     # --- Microsoft Defender details (only when it is the one protecting you)
     if(@($on | Where-Object IsMicrosoft).Count -and -not @($on | Where-Object { -not $_.IsMicrosoft }).Count){
@@ -155,7 +157,7 @@ function Get-YumVpnAdapterKind {
     # app". Pure (tested): 'Vpn', 'Private' or ''.
     param([string]$Text,[string]$Type='')
     if($Text -match '(?i)\b(tailscale|zerotier)\b'){ return 'Private' }
-    if($Type -eq 'Ppp' -or $Text -match '(?i)\b(vpn|wireguard|wintun|openvpn|tap-windows|proton|nordlynx|mullvad|expressvpn|surfshark|windscribe)\b'){ return 'Vpn' }
+    if($Type -eq 'Ppp' -or $Text -match '(?i)\b(vpn|yumram|wireguard|wintun|openvpn|tap-windows|proton|nordlynx|mullvad|expressvpn|surfshark|windscribe)\b'){ return 'Vpn' }
     return ''
 }
 

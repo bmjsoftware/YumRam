@@ -39,6 +39,7 @@ Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Security.xaml'
 # 2. Tailscale / ZeroTier: a private network, not a VPN.
 Assert-That ((Get-YumVpnAdapterKind -Text 'Tailscale Tailscale Tunnel') -eq 'Private' -and (Get-YumVpnAdapterKind -Text 'ZeroTier One [abc] ZeroTier Virtual Port') -eq 'Private') 'Tailscale and ZeroTier are private networks.'
 Assert-That ((Get-YumVpnAdapterKind -Text 'Mullvad WireGuard Tunnel') -eq 'Vpn' -and (Get-YumVpnAdapterKind -Text 'Wi-Fi Intel Wireless') -eq '') 'A real VPN is a VPN; Wi-Fi is neither.'
+Assert-That ((Get-YumVpnAdapterKind -Text 'YUMRAM Netherlands YUMRAM') -eq 'Vpn') 'YUMRAM''s own VPN adapter counts as a VPN (QA #45).'
 $ts=@(Get-YumVpnStatus -Adapters @([pscustomobject]@{Name='Tailscale';Description='Tailscale Tunnel';Type='Unknown'}) -Programs @())
 Assert-That ($ts.Count -eq 1 -and $ts[0].State -eq 'Info' -and $ts[0].Text -match 'private network' -and $ts[0].Text -match 'does not go through it' -and $ts[0].StateText -eq 'Private network') ('Tailscale alone is an Info line: {0} / {1}' -f $ts[0].State,$ts[0].Text)
 $pv=@(Get-YumVpnStatus -Adapters @([pscustomobject]@{Name='Tailscale';Description='Tailscale Tunnel';Type='Unknown'},[pscustomobject]@{Name='Mullvad';Description='Mullvad Tunnel';Type='Unknown'}) -Programs @())
@@ -97,6 +98,14 @@ try{
     $avOff=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Antivirus' })[0]
     Assert-That ($avOff.State -in 'Warning','Bad' -and [string]$avOff.Action -eq 'guardon' -and [string]$avOff.ActionText -eq 'Turn on YUMRAM protection') ('With it off, the row has one button that turns it on: {0} / {1}' -f $avOff.State,$avOff.ActionText)
     Assert-That ([string]$avOff.Advice -notmatch '(?i)bitdefender|avast|kaspersky') 'The advice names no other antivirus.'
+    # QA #45: the text says which part is off.
+    Assert-That ([string]$avOff.Text -match 'does not check new files as they arrive' -and $avOff.State -ne 'Bad') ('Only new-file checks off is named and not "no antivirus": {0}' -f $avOff.Text)
+    $script:Yum.Config['GuardFiles']=$true; $script:Yum.Config['GuardEnabled']=$false
+    $avP=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Antivirus' })[0]
+    Assert-That ([string]$avP.Text -match 'does not check programs as they start' -and [string]$avP.Action -eq 'guardon') ('Only program checks off is named: {0}' -f $avP.Text)
+    $script:Yum.Config['GuardFiles']=$false
+    $avB=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Antivirus' })[0]
+    Assert-That ([string]$avB.Text -match 'real-time protection is off') ('Both off says so: {0}' -f $avB.Text)
 } finally { $script:Yum.Config['GuardEnabled']=$keepG; $script:Yum.Config['GuardFiles']=$keepF }
 $none=@(Get-YumVpnStatus -Adapters @() -Programs @())[0]
 Assert-That ($none.Text -eq 'Not connected.' -and $none.Action -eq 'openvpn' -and $none.ActionText -eq 'Open YUMRAM VPN ›') 'No VPN connected: the button opens YUMRAM''s own VPN.'
