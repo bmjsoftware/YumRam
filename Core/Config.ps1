@@ -380,10 +380,15 @@ public static class YumRecycle {
 function Move-YumToRecycleBin {
     # 5.28.7: moves a file or folder to the Recycle Bin with no Windows box; throws a plain sentence when it could not.
     # -Unlock (administrator only): a folder a removed program locked is opened for Administrators first, if needed.
-    param([Parameter(Mandatory=$true)][string]$Path,[switch]$Unlock)
+    # GitHub #46: Windows deletes for good - silently, and still reports success - what cannot go to the Recycle Bin
+    # (too big for it, or a drive without one). That is checked first and refused, so "moved" always means it can come
+    # back. -Bytes: the size when the caller already knows it.
+    param([Parameter(Mandatory=$true)][string]$Path,[switch]$Unlock,[long]$Bytes=-1)
     Initialize-YumRecycleType
     $exists={ [IO.File]::Exists($Path) -or [IO.Directory]::Exists($Path) }
     if(-not (& $exists)){ return }
+    $room=Get-YumRecycleBinRoom -Path $Path -Bytes $Bytes
+    if(-not $room.Fits){ throw ('left alone: {0}, so removing it could not be undone' -f $room.Why) }
     $admin=$false; try{ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }catch{}
     $code=[YumRecycle]::Send($Path)
     if((& $exists) -and $Unlock -and $admin){
@@ -392,9 +397,10 @@ function Move-YumToRecycleBin {
     if(& $exists){
         $why=switch($code){
             { $_ -in 5,0x78 } { $(if($admin){'Windows refused access to part of it'}else{'Windows protects part of it - only YUMRAM running as administrator can remove it'}) }
-            { $_ -in 32,33 } { 'a file in it is in use' }
+            # 0x7C (DE_INVALIDFILES): what the Recycle Bin move says when a file is open in a program.
+            { $_ -in 32,33,0x7C } { 'a file in it is open in a program - close it and try again' }
             1223 { 'Windows stopped the move' }
-            default { 'Windows could not move it to the Recycle Bin (code 0x{0:X})' -f [int]$code }
+            default { 'Windows could not move it to the Recycle Bin' }
         }
         throw $why
     }

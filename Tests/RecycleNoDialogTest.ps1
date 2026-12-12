@@ -24,6 +24,14 @@ try{
     Assert-That (-not [IO.Directory]::Exists($a)) 'A normal folder is moved to the Recycle Bin.'
     Move-YumToRecycleBin -Path $a   # already gone: nothing to do, no error
 
+    # 1a2. GitHub #46: what cannot go to the Recycle Bin (too big, or a drive without one) is refused, never deleted
+    #      for good while reporting success.
+    $big=Join-Path $base 'big.bin'; [IO.File]::WriteAllText($big,'pretend this is 10 TB'); $bigMsg=''
+    try{ Move-YumToRecycleBin -Path $big -Bytes (10TB) }catch{ $bigMsg=[string]$_.Exception.Message }
+    Assert-That ([IO.File]::Exists($big) -and $bigMsg -match 'too big for the Recycle Bin' -and $bigMsg -match 'could not be undone') ('Too big for the Recycle Bin: left alone, said plainly ("{0}").' -f $bigMsg)
+    $cfg=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Config.ps1'))
+    Assert-That ($cfg -match '\{ \$_ -in 32,33,0x7C \}' -and $cfg -notmatch 'code 0x\{0:X\}') 'An open file is said plainly, never as a code.'
+
     # 1b. A folder with a part Windows refuses: a plain reason at once, no box, nothing half-moved.
     $b=Join-Path $base 'locked'; $c=Join-Path $b 'data'; [void][IO.Directory]::CreateDirectory($c); [IO.File]::WriteAllText((Join-Path $c 'y.txt'),'y')
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().User
