@@ -74,6 +74,14 @@ Assert-That ($cr.Count -ge 1) 'The Thanks list is not empty.'; Pass
 foreach($c in $cr){ Assert-That ($c.Handle -and $c.Where -and $c.How -and ($c.Handle+$c.Where+$c.How) -notmatch '@') ('Public handle, place and help only: {0}' -f $c.Handle); Assert-That ($md -match ('\|\s*'+[regex]::Escape($c.Handle)+'\s*\|\s*'+[regex]::Escape($c.Where)+'\s*\|')) ('CREDITS.md names {0} ({1}).' -f $c.Handle,$c.Where) }; Pass
 $rows=@([regex]::Matches($md,'(?m)^\|\s*([^|\s][^|]*?)\s*\|') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notmatch '^(Name|-+)' })
 Assert-That ($rows.Count -eq $cr.Count) ('CREDITS.md and the About page list the same people ({0} / {1}).' -f $rows.Count,$cr.Count); Pass
-Assert-That ((Get-YumCreditsText) -eq 'userxnom (dev.to): ideas for the virus scanner: a check for signed but known-dangerous drivers, and a permanent false-alarm test') 'One plain line per person.'; Pass
-Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\About.xaml')) -match 'x:Name="CreditsList"') 'The About page shows the Thanks list.'; Pass
+foreach($c in $cr){ Assert-That ($md.Contains('| '+$c.How+' |') -and $c.How -cmatch '^[A-Z]') ('CREDITS.md has the same words, starting with a capital: {0}' -f $c.How) }; Pass
+# The About window: one block per person (handle semibold, site muted, help on its own line); no names = no card.
+Add-Type -AssemblyName PresentationFramework
+[xml]$ax=Read-YumXamlText -Path (Join-Path $repoRoot 'UI\Xaml\About.xaml'); $aw=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $ax))
+Assert-That ((Set-YumAboutCredits -Window $aw) -eq $cr.Count) 'Thanks shows everyone.'; Pass
+$blk=@($aw.FindName('CreditsList').Children); $in=@($blk[0].Inlines)
+Assert-That ($blk.Count -eq $cr.Count -and $in[0].Text -eq $cr[0].Handle -and $in[0].FontWeight.ToString() -eq 'SemiBold' -and $in[1].Text -eq (' · '+$cr[0].Where) -and $in[1].FontWeight.ToString() -ne 'SemiBold' -and $in[2] -is [System.Windows.Documents.LineBreak] -and $in[3].Text -eq $cr[0].How) 'One block per person: handle bold, site and help plain.'; Pass
+Assert-That ([System.Windows.Automation.AutomationProperties]::GetName($blk[0]) -match [regex]::Escape($cr[0].Handle)) 'Narrator reads each person by name.'; Pass
+function Get-YumCredits { @() }
+Assert-That ((Set-YumAboutCredits -Window $aw) -eq 0 -and $aw.FindName('CreditsCard').Visibility -eq 'Collapsed' -and $aw.FindName('CreditsTitle').Visibility -eq 'Collapsed' -and @($aw.FindName('CreditsList').Children).Count -eq 0) 'Nobody to thank: the card is hidden, not empty.'; Pass
 "HelpersTest passed ($n checks)."

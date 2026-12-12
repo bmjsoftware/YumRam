@@ -7,7 +7,7 @@
      - licence and credits last and small.
      Names used by Show-YumAbout in UI\Dialogs.ps1: Version, NameMeaning, Dedication, DonateGoal, SupportNotes,
      CheckUpdates, UpdateStatus, Integrity, Capabilities, SupportInfo, CopyInfo, PrivacyState, PrivacyDetails,
-     PrivacySettings, CreditsList, HotkeyKeys, HotkeyText, OpenFolder, OpenLog, OpenProject, ReportProblem, WhatsNew, Donate, Close. -->
+     PrivacySettings, CreditsTitle, CreditsCard, CreditsList, HotkeyKeys, HotkeyText, OpenFolder, OpenLog, OpenProject, ReportProblem, WhatsNew, Donate, Close. -->
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="About YUMRAM" Width="900" Height="720" MinWidth="640" MinHeight="520" WindowStartupLocation="CenterOwner"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
@@ -186,10 +186,10 @@
         </StackPanel></Border>
 
         <!-- 5.28.8: Thanks - the people outside BMJ Software who helped, like game credits (filled from Get-YumCredits). -->
-        <TextBlock Text="Thanks" Style="{StaticResource GroupTitle}"/>
-        <Border Style="{StaticResource Group}"><StackPanel>
+        <TextBlock x:Name="CreditsTitle" Text="Thanks" Style="{StaticResource GroupTitle}"/>
+        <Border x:Name="CreditsCard" Style="{StaticResource Group}"><StackPanel>
           <TextBlock Style="{StaticResource Body}" Text="YUMRAM is better because of people who took the time to report a problem or share an idea. Thank you."/>
-          <TextBlock x:Name="CreditsList" Style="{StaticResource Body}" Margin="0,10,0,0" FontWeight="SemiBold" Text=""/>
+          <StackPanel x:Name="CreditsList" AutomationProperties.Name="People who helped"/>
         </StackPanel></Border>
 
         <!-- Licence and credits: last and small. -->

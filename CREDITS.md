@@ -9,6 +9,6 @@ bmjsoftware@gmail.com and we will change it right away.
 
 | Name | Where | How they helped |
 |---|---|---|
-| userxnom | dev.to | Ideas for the virus scanner: a check for signed but known-dangerous drivers, and a permanent false-alarm test |
+| userxnom | dev.to | Ideas for the virus scanner: spot drivers that are signed but known to be harmful, and a lasting test against false alarms. |
 
 Third-party software and services YUMRAM uses are listed under **About > Licence and credits** and in `LICENSE`.

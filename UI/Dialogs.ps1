@@ -1161,13 +1161,32 @@ function Get-YumCredits {
     # the program, like game credits. Public handle and where they helped only - never a real name or e-mail. The same
     # list is in CREDITS.md (HelpersTest keeps them equal); BMJ Software's ops\CONTRIBUTORS.md is the master list.
     return @(
-        [pscustomobject]@{ Handle='userxnom'; Where='dev.to'; How='ideas for the virus scanner: a check for signed but known-dangerous drivers, and a permanent false-alarm test' }
+        [pscustomobject]@{ Handle='userxnom'; Where='dev.to'; How='Ideas for the virus scanner: spot drivers that are signed but known to be harmful, and a lasting test against false alarms.' }
     )
 }
 
-function Get-YumCreditsText {
-    # One line per person for About > Thanks: "handle (where): how they helped".
-    return ((@(Get-YumCredits) | ForEach-Object { '{0} ({1}): {2}' -f $_.Handle,$_.Where,$_.How }) -join "`n")
+function Set-YumAboutCredits {
+    # About > Thanks (Design review, 2026-12-12): one text block per person, so Narrator reads each as its own item -
+    # the handle semibold, " · site" muted, how they helped on its own line in plain text, 8 px between people. With
+    # nobody to thank, the card and its title are hidden rather than showing an intro with no names.
+    param([Parameter(Mandatory)]$Window)
+    $panel=$Window.FindName('CreditsList'); if($null -eq $panel){ return 0 }
+    $panel.Children.Clear(); $people=@(Get-YumCredits)
+    $show=if($people.Count){'Visible'}else{'Collapsed'}
+    foreach($n in 'CreditsTitle','CreditsCard'){ $e=$Window.FindName($n); if($null -ne $e){ $e.Visibility=$show } }
+    $muted=$Window.TryFindResource('TextMuted'); $body=$Window.TryFindResource('Body')
+    $first=$true
+    foreach($p in $people){
+        $tb=New-Object System.Windows.Controls.TextBlock
+        if($null -ne $body){ $tb.Style=$body }; $tb.TextWrapping='Wrap'; $tb.Margin=$(if($first){'0,10,0,0'}else{'0,8,0,0'}); $first=$false
+        $h=New-Object System.Windows.Documents.Run ([string]$p.Handle); $h.FontWeight='SemiBold'; [void]$tb.Inlines.Add($h)
+        $w=New-Object System.Windows.Documents.Run (' · '+[string]$p.Where); if($null -ne $muted){ $w.Foreground=$muted }; [void]$tb.Inlines.Add($w)
+        [void]$tb.Inlines.Add((New-Object System.Windows.Documents.LineBreak))
+        [void]$tb.Inlines.Add((New-Object System.Windows.Documents.Run ([string]$p.How)))
+        [System.Windows.Automation.AutomationProperties]::SetName($tb,('{0}, {1}: {2}' -f $p.Handle,$p.Where,$p.How))
+        [void]$panel.Children.Add($tb)
+    }
+    return $people.Count
 }
 
 function Show-YumAbout {
@@ -1198,7 +1217,7 @@ function Show-YumAbout {
 " -replace '\.\s*$','') }   # one switch per line under the box's own label
             $pd=$window.FindName('PrivacyDetails'); if($null -ne $pd){ $pd.Add_Click({ try{ Start-Process 'https://bmjsoftware.github.io/privacy.html' }catch{} }) }
             $pg=$window.FindName('PrivacySettings'); if($null -ne $pg){ $pg.Add_Click({ try{ $script:Yum['SettingsPage']=4; Open-YumPage -Key 'Settings' }catch{} }) }
-            $cl=$window.FindName('CreditsList'); if($null -ne $cl){ $cl.Text=Get-YumCreditsText }
+            [void](Set-YumAboutCredits -Window $window)
         }catch{ Write-YumLogException -Context 'About details failed' -Exception $_.Exception }
         # 5.21.1: donation button - only shown when a donation link is set (Config DonateUrl), only known donation sites.
         # 5.27.0 (business side: first donations matter): the current goal, worded in config (DonateGoalText), and the
