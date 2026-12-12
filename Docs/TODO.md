@@ -241,6 +241,13 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   say "close OpenOffice and try again". (4) Windows Desktop Runtime 10.0.15 (x86) stays "NotChanged" after 10.0.16
   installs side by side - check, so it is not offered forever.
 - [x] **5.28.8 release notes must name #57** (Steam games in Play with YUMRAM: found by program or Steam shortcut, 99344b0; a Unity game's own program wins over online-service starters, 296b383). QA-verified 2026-12-12.
+- [ ] **Design picks (CEO 2026-12-12, from Docs/Design/REVIEW-2026-12.md)** - after #35, #56 and the tests, which stay first:
+  - 5.28.8: #5 readable button text in every theme (+ a theme contrast test); #3 "Restart as administrator" bar on Security,
+    Startup, Windows bloat and Reclaim center (reuse Disk cleanup's bar); #4 Simple view emphasis (filled button only on
+    "Fix this", outlined on "Worth a look", none on "Good") - the first to drop if 5.28.8 is too full (tell the CEO);
+    #6 small-laptop window size only if there is room before Wednesday's freeze.
+  - 5.28.9: #1 Health check buttons that do the fix (a confirm step before anything that deletes or installs) and
+    #2 "Let's check your PC" banner on Overview (read-only until [Fix them]), after #56 is retested.
 - [ ] **Faster full scan (user 2026-12-12: "its taking to long" - 5.28.8)**: a whole-PC scan of this PC (858,000 files, 673,000 of
   them in the user folder: WSL, Python environments, caches) ran over 2 hours and reached only 465,000 files. Measured: only
   4-6 of 16 processor threads busy, disk 3% busy, 15 workers no faster than 8, so the brake is inside the scanner. Next:
