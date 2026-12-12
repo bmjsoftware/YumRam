@@ -40,7 +40,8 @@ Assert-That ($doc -match 'design only' -and $doc -match 'Nothing in this documen
 $cfg=[IO.File]::ReadAllText((Join-Path $root 'Config\default-config.json')) | ConvertFrom-Json
 Assert-That (-not [bool]$cfg.CommunityShareEnabled) 'Sharing game results is off by default.'
 Assert-That (-not [bool]$cfg.CommunityGamesShareEnabled) 'Sharing how games run is off by default.'
-Assert-That ([string]::IsNullOrWhiteSpace([string]$cfg.CommunityEndpoint)) 'No results server is configured in releases.'
+# 5.28.7: either none, or exactly YUMRAM's own results server (owner-only storage, Docs/COMMUNITY.md).
+Assert-That (@('','https://yumram-results.bmjsoftware.workers.dev') -contains ([string]$cfg.CommunityEndpoint).Trim()) ('The only results server a release may use is YUMRAM''s own: "{0}"' -f $cfg.CommunityEndpoint)
 Assert-That ([string]::IsNullOrWhiteSpace([string]$cfg.VirusTotalKeyProtected)) 'No VirusTotal key ships with YUMRAM (each user adds their own).'
 $names=@($cfg.PSObject.Properties | ForEach-Object Name)
 $stats=@($names | Where-Object { $_ -match '(?i)telemetry.*(share|upload|send)|analytics|usage.?stat|reliability.?stat|crash.?upload|diagnostics?.?(share|upload|send)' })

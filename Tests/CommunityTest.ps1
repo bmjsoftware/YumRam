@@ -40,8 +40,10 @@ try{
     $script:opened='';$r=Send-YumCommunityResults -Payload $p -Poster { param($u,$b) $script:opened='posted' }
     Assert-That (-not $r.Success -and $r.NoServer -and $r.Reason -match 'results server is live' -and $script:opened -eq '') 'Without a server: nothing is sent and no browser opens.'
     $script:Yum.Config['CommunityEndpoint']='https://results.example.test'
-    $script:posted=$null;$r2=Send-YumCommunityResults -Payload $p -Poster { param($u,$b) $script:posted=@($u,$b); 'ok' }
+    $script:posted=$null;$r2=Send-YumCommunityResults -Payload $p -Poster { param($u,$b) $script:posted=@($u,$b); '{"ok":true}' }
     Assert-That ($r2.Success -and $script:posted[0] -eq 'https://results.example.test/submit' -and $script:posted[1] -eq $text) 'With a server: exactly the shown text is POSTed to /submit.'
+    $r5=Send-YumCommunityResults -Payload $p -Poster { param($u,$b) 'Hello World!' }
+    Assert-That (-not $r5.Success) 'Only the results server''s own answer counts as shared (not a placeholder page).'
     $r3=Send-YumCommunityResults -Payload $p -Poster { param($u,$b) throw 'offline' }
     Assert-That (-not $r3.Success -and $r3.Reason -match 'offline') 'A failed send is reported.'
     $script:Yum.Config['CommunityEndpoint']=''

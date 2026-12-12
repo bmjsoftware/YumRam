@@ -210,7 +210,10 @@ function Send-YumCommunityResults {
         if($null -eq $Poster){ $Poster={ param($url,$body)
             [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
             $wc=New-Object System.Net.WebClient; try{ $wc.Headers['User-Agent']='YUMRAM-Community'; $wc.Headers['Content-Type']='application/json'; return $wc.UploadString($url,'POST',$body) }finally{$wc.Dispose()} } }
-        try{ [void](& $Poster ($cfg.Endpoint.TrimEnd('/')+'/submit') $text); try{Write-YumLog ('Community: shared {0} ({1}, {2} rows).' -f $(if($games){'game results'}else{'game benchmark results'}),$Payload.Machine.Cpu,@($(if($games){$Payload.Games}else{$Payload.Results})).Count)}catch{}; return [pscustomobject]@{Success=$true;Reason='Thank you - your results were shared. Everyone with a similar CPU benefits from the next community update.'} }
+        try{ $resp=[string](& $Poster ($cfg.Endpoint.TrimEnd('/')+'/submit') $text)
+            # Only the YUMRAM results server's own answer counts as shared (a placeholder page answers anything).
+            if($resp -notmatch '"ok"\s*:\s*true'){ return [pscustomobject]@{Success=$false;Reason='The YUMRAM results server did not confirm it. Nothing was marked as shared.'} }
+            try{Write-YumLog ('Community: shared {0} ({1}, {2} rows).' -f $(if($games){'game results'}else{'game benchmark results'}),$Payload.Machine.Cpu,@($(if($games){$Payload.Games}else{$Payload.Results})).Count)}catch{}; return [pscustomobject]@{Success=$true;Reason='Thank you - your results were shared. Everyone with a similar CPU benefits from the next community update.'} }
         catch{ return [pscustomobject]@{Success=$false;Reason=('Could not reach the YUMRAM results server: {0}' -f $_.Exception.Message)} }
     }
     # No server configured: nothing leaves this PC (5.28.7: shared results are never put on GitHub).
