@@ -246,8 +246,10 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   as "Not counted". A signature says who made a file, not that it is safe (signed-but-vulnerable drivers are real). Show
   signed rule matches on the Security page as "Worth a look" (not counted as a threat, one-click "Show in folder" / "It's
   fine, hide it"), at least for .sys drivers; check drivers against Microsoft's vulnerable-driver blocklist (offline copy,
-  no new network call unless the privacy page says so). Plus a regression set: a hash list of the 102 files from the
-  false-alarm review and a test that none of them is counted as a threat again.
+  no new network call unless the privacy page says so). Plus a regression set (the original 102-file list was not kept):
+  QA exported the 64 "Not counted" finds of the 2026-12-11 full scan (2 third-party: Overwolf's signed updater, HidHide's
+  updater.dll; 62 YUMRAM's own copies) as a local TSV - build a test from hashes only (no local paths in the repo) that none
+  is counted as a threat; the whole-PC scan for #35 adds more third-party cases.
 - [ ] **Design picks (CEO 2026-12-12, from Docs/Design/REVIEW-2026-12.md)** - after #35, #56 and the tests, which stay first:
   - 5.28.8: #5 readable button text in every theme (+ a theme contrast test); #3 "Restart as administrator" bar on Security,
     Startup, Windows bloat and Reclaim center (reuse Disk cleanup's bar); #4 Simple view emphasis (filled button only on
