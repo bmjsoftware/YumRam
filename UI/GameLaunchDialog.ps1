@@ -10,7 +10,7 @@ function Show-YumGameLaunches {
     }catch{ Write-YumLogException -Context 'Play with YUMRAM window failed' -Exception $_.Exception; Show-YumMessage -Message 'The Play with YUMRAM window could not be opened. Details are in the log.' -Icon Warning; return }
     $ui=@{}
     foreach($n in 'GameList','AddGame','RemoveGame','Editor','Empty','GameName','GameTarget','BrowseTarget','TargetHelp','GameArgs','GameExe','GamePrepare','Play','Shortcut','Problem','Save','Close'){ $ui[$n]=$w.FindName($n) }
-    $s=@{ Window=$w; Ui=$ui; Games=(New-Object System.Collections.ArrayList); Index=-1; Loading=$false; Saved='' }
+    $s=@{ Window=$w; Ui=$ui; Games=(New-Object System.Collections.ArrayList); Index=-1; Loading=$false; Saved=''; RenameFrom=@{} }
     foreach($g in @(Get-YumGameLaunches)){ [void]$s.Games.Add($g) }
     $s.Saved=(ConvertTo-Json -InputObject @($s.Games.ToArray()) -Depth 4 -Compress)
     $w.Tag=$s
@@ -33,9 +33,11 @@ function Show-YumGameLaunches {
     })
     $ui.RemoveGame.Add_Click({ param($sender,$e)
         $st=$sender.Tag.Tag; if($st.Index -lt 0){ return }
-        $gone=[string]$st.Games[$st.Index].Name
+        $gameGone=$st.Games[$st.Index]; $gone=[string]$gameGone.Name
+        # GitHub #50: renamed but not saved yet - its shortcut still carries the saved name.
+        $was=$gone; foreach($k in @($st.RenameFrom.Keys)){ if($k -ceq $gone){ $was=[string]$st.RenameFrom[$k]; $st.RenameFrom.Remove($k) } }
         $st.Games.RemoveAt($st.Index); $st.Index=-1
-        try{ [void](Restore-YumGameDesktopShortcut -Name $gone) }catch{ Write-YumLogException -Context 'Game shortcut restore failed' -Exception $_.Exception }   # 5.28.7
+        try{ [void](Restore-YumGameDesktopShortcut -Name $was -Game $gameGone) }catch{ Write-YumLogException -Context 'Game shortcut restore failed' -Exception $_.Exception }   # 5.28.7
         Update-YumGameLaunchList -State $st -Select ([math]::Min(0,$st.Games.Count-1))
         [void](Save-YumGameLaunchAll -State $st)
     })
@@ -129,6 +131,12 @@ function Save-YumGameLaunchEditor {
     try{
         $g=ConvertTo-YumGameLaunch ([pscustomobject]@{Name=$State.Ui.GameName.Text;Target=$State.Ui.GameTarget.Text;Arguments=$State.Ui.GameArgs.Text;GameExe=$State.Ui.GameExe.Text;Prepare=[bool]$State.Ui.GamePrepare.IsChecked})
         for($i=0;$i -lt $State.Games.Count;$i++){ if($i -ne $State.Index -and $State.Games[$i].Name -ieq $g.Name){ throw 'Another game already has this name.' } }
+        # GitHub #50: remember a rename (new name -> name it was saved with); Save-YumGameLaunchAll moves its shortcut along.
+        $old=[string]$State.Games[$State.Index].Name
+        if($old -cne [string]$g.Name){
+            $orig=$old; foreach($k in @($State.RenameFrom.Keys)){ if($k -ceq $old){ $orig=[string]$State.RenameFrom[$k]; $State.RenameFrom.Remove($k) } }
+            if($orig -cne [string]$g.Name){ $State.RenameFrom[[string]$g.Name]=$orig }
+        }
         $State.Games[$State.Index]=$g
         if([string]$State.Ui.GameList.Items[$State.Index] -ne $g.Name){ $State.Loading=$true; try{ $State.Ui.GameList.Items[$State.Index]=$g.Name; $State.Ui.GameList.SelectedIndex=$State.Index }finally{ $State.Loading=$false } }
         return $true
@@ -139,6 +147,11 @@ function Save-YumGameLaunchAll {
     param($State)
     if(-not (Save-YumGameLaunchEditor -State $State)){ return $false }
     if($State.Index -ge 0){ $chk=Test-YumGameLaunchTarget -Target $State.Games[$State.Index].Target; if(-not $chk.Ok){ Set-YumGameLaunchNote -State $State -Text $chk.Reason; return $false } }
-    try{ Save-YumGameLaunches -Games @($State.Games.ToArray()); $State.Saved=(ConvertTo-Json -InputObject @($State.Games.ToArray()) -Depth 4 -Compress); Set-YumGameLaunchNote -State $State -Text ''; return $true }
+    try{
+        Save-YumGameLaunches -Games @($State.Games.ToArray()); $State.Saved=(ConvertTo-Json -InputObject @($State.Games.ToArray()) -Depth 4 -Compress); Set-YumGameLaunchNote -State $State -Text ''
+        foreach($k in @($State.RenameFrom.Keys)){ try{ [void](Rename-YumGamePlayShortcut -OldName ([string]$State.RenameFrom[$k]) -NewName ([string]$k)) }catch{ Write-YumLogException -Context 'Game shortcut rename failed' -Exception $_.Exception } }
+        $State.RenameFrom.Clear()
+        return $true
+    }
     catch{ Set-YumGameLaunchNote -State $State -Text $_.Exception.Message; return $false }
 }
