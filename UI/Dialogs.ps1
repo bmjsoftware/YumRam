@@ -1156,6 +1156,20 @@ function Get-YumAboutPrivacyText {
     return ('On this PC now: update checks {0}  •  online research for unknown programs {1}  •  downloading shared game results {2}  •  sharing your game benchmark results {3}  •  sharing how your games run {4}.' -f (& $on 'UpdateCheckEnabled' $true),(& $on 'EnableOnlineResearch' $true),(& $on 'CommunityUseShared' $true),(& $on 'CommunityShareEnabled' $false),(& $on 'CommunityGamesShareEnabled' $false))
 }
 
+function Get-YumCredits {
+    # 5.28.8 (owner's rule, 2026-12-12): everyone outside BMJ Software whose report or idea led to a change is named in
+    # the program, like game credits. Public handle and where they helped only - never a real name or e-mail. The same
+    # list is in CREDITS.md (HelpersTest keeps them equal); BMJ Software's ops\CONTRIBUTORS.md is the master list.
+    return @(
+        [pscustomobject]@{ Handle='userxnom'; Where='dev.to'; How='ideas for the virus scanner: a check for signed but known-dangerous drivers, and a permanent false-alarm test' }
+    )
+}
+
+function Get-YumCreditsText {
+    # One line per person for About > Thanks: "handle (where): how they helped".
+    return ((@(Get-YumCredits) | ForEach-Object { '{0} ({1}): {2}' -f $_.Handle,$_.Where,$_.How }) -join "`n")
+}
+
 function Show-YumAbout {
     # 5.5: own window (feature tiles + quick links) instead of a plain text list.
     try{
@@ -1184,6 +1198,7 @@ function Show-YumAbout {
 " -replace '\.\s*$','') }   # one switch per line under the box's own label
             $pd=$window.FindName('PrivacyDetails'); if($null -ne $pd){ $pd.Add_Click({ try{ Start-Process 'https://bmjsoftware.github.io/privacy.html' }catch{} }) }
             $pg=$window.FindName('PrivacySettings'); if($null -ne $pg){ $pg.Add_Click({ try{ $script:Yum['SettingsPage']=4; Open-YumPage -Key 'Settings' }catch{} }) }
+            $cl=$window.FindName('CreditsList'); if($null -ne $cl){ $cl.Text=Get-YumCreditsText }
         }catch{ Write-YumLogException -Context 'About details failed' -Exception $_.Exception }
         # 5.21.1: donation button - only shown when a donation link is set (Config DonateUrl), only known donation sites.
         # 5.27.0 (business side: first donations matter): the current goal, worded in config (DonateGoalText), and the

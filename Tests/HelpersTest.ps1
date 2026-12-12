@@ -68,4 +68,12 @@ Assert-That ((Get-YumFirstSentence -Text "  `r`n ") -eq '') 'Nothing to say: not
 # Steam libraries: every library Steam lists that is there now (tests use a stand-in list).
 $script:Yum['TestSteamLibraries']=@('C:\StandIn'); try{ Assert-That ((@(Get-YumSteamLibraries) -join '|') -eq 'C:\StandIn') 'Steam libraries can be pointed at test folders.' }finally{ $script:Yum.Remove('TestSteamLibraries') }; Pass
 
+# About > Thanks: every person is in CREDITS.md too, by public handle only, and the About page has the list.
+$cr=@(Get-YumCredits); $md=[IO.File]::ReadAllText((Join-Path $repoRoot 'CREDITS.md'))
+Assert-That ($cr.Count -ge 1) 'The Thanks list is not empty.'; Pass
+foreach($c in $cr){ Assert-That ($c.Handle -and $c.Where -and $c.How -and ($c.Handle+$c.Where+$c.How) -notmatch '@') ('Public handle, place and help only: {0}' -f $c.Handle); Assert-That ($md -match ('\|\s*'+[regex]::Escape($c.Handle)+'\s*\|\s*'+[regex]::Escape($c.Where)+'\s*\|')) ('CREDITS.md names {0} ({1}).' -f $c.Handle,$c.Where) }; Pass
+$rows=@([regex]::Matches($md,'(?m)^\|\s*([^|\s][^|]*?)\s*\|') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notmatch '^(Name|-+)' })
+Assert-That ($rows.Count -eq $cr.Count) ('CREDITS.md and the About page list the same people ({0} / {1}).' -f $rows.Count,$cr.Count); Pass
+Assert-That ((Get-YumCreditsText) -eq 'userxnom (dev.to): ideas for the virus scanner: a check for signed but known-dangerous drivers, and a permanent false-alarm test') 'One plain line per person.'; Pass
+Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\About.xaml')) -match 'x:Name="CreditsList"') 'The About page shows the Thanks list.'; Pass
 "HelpersTest passed ($n checks)."
