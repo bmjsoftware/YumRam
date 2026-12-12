@@ -141,7 +141,10 @@ try{
     $more=@($sessions)+@((& $mk 'DREADMOOR' 30 'Balanced' 0 30 75)); ConvertTo-Json -InputObject $more -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8
     [void](Invoke-YumCommunityAfterGame)
     Assert-That ($script:Posted.Count -eq 1) 'at most once a day'
-    $c['CommunityGamesLastSent']=[datetime]::UtcNow.AddHours(-21).ToString('o')
+    $c['CommunityGamesLastSent']=[datetime]::UtcNow.AddHours(-23.5).ToString('o')
+    [void](Invoke-YumCommunityAfterGame)
+    Assert-That ($script:Posted.Count -eq 1) 'not again within 24 hours'
+    $c['CommunityGamesLastSent']=[datetime]::UtcNow.AddHours(-24.5).ToString('o')
     [void](Invoke-YumCommunityAfterGame)
     Assert-That ($script:Posted.Count -eq 2) 'a day later the new session is shared'
     $sent=$script:Posted[1][1] | ConvertFrom-Json
@@ -172,21 +175,25 @@ try{
         $runner=Join-Path $tmp 'run.mjs'
         [IO.File]::WriteAllText($runner,@'
 import w from "./worker.mjs"; import fs from "fs";
-const store = new Map(); const ttl = {}; const env = { EXPORT_TOKEN: "t", RESULTS: { get: async k => store.get(k) ?? null, put: async (k, v, o) => { store.set(k, v); ttl[k] = o && o.expirationTtl; }, list: async ({ prefix }) => ({ keys: [...store.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })), list_complete: true }) } };
+const store = new Map(); const ttl = {}; const env = { EXPORT_TOKEN: "t", RESULTS: { get: async k => store.get(k) ?? null, put: async (k, v, o) => { store.set(k, v); ttl[k] = o && (o.expiration ?? ("ttl:" + o.expirationTtl)); }, list: async ({ prefix }) => ({ keys: [...store.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })), list_complete: true }) } };
 const body = fs.readFileSync(process.argv[2], "utf8");
 const r1 = await w.fetch(new Request("https://x/submit", { method: "POST", body, headers: { "cf-connecting-ip": "127.0.0.1" } }), env);
 const bad = JSON.parse(body); bad.Games[0].Game = "C:\\Users\\x"; const r2 = await w.fetch(new Request("https://x/submit", { method: "POST", body: JSON.stringify(bad) }), env);
 const ex = await (await w.fetch(new Request("https://x/export?token=t"), env)).json();
 const r3 = await w.fetch(new Request("https://x/submit", { method: "POST", body, headers: { "cf-connecting-ip": "127.0.0.1" } }), env);
+const n0 = new Date(); const eod = Math.floor(Date.UTC(n0.getUTCFullYear(), n0.getUTCMonth(), n0.getUTCDate() + 1) / 1000);
 const keys = [...store.keys()]; const salts = keys.filter(k => k.startsWith("salt:")); const rl = keys.filter(k => k.startsWith("rl:")); const subs = keys.filter(k => k.startsWith("sub:"));
-console.log(JSON.stringify({ ok: r1.status, bad: r2.status, stored: ex, salts: salts.length, saltTtl: ttl[salts[0]], saltLen: (store.get(salts[0]) || "").length, rl: rl.length, rlTtl: ttl[rl[0]], rlCount: store.get(rl[0]), subTtl: subs.map(k => ttl[k]), raw: [...store.values()].join("|") }));
+console.log(JSON.stringify({ eod, ok: r1.status, bad: r2.status, stored: ex, salts: salts.length, saltTtl: ttl[salts[0]], saltLen: (store.get(salts[0]) || "").length, rl: rl.length, rlTtl: ttl[rl[0]], rlCount: store.get(rl[0]), subTtl: subs.map(k => ttl[k]), raw: [...store.values()].join("|") }));
 '@)
         Push-Location $tmp; try{ $out=& $node.Source $runner $in 2>&1 | Out-String }finally{ Pop-Location }
         $res=$out | ConvertFrom-Json
         Assert-That ($res.ok -eq 200 -and $res.bad -eq 400 -and @($res.stored).Count -eq 1) ('server: accepts good, rejects a path: {0}' -f $out)
-        Assert-That ($res.salts -eq 1 -and $res.saltTtl -eq 172800 -and $res.saltLen -eq 64) ('one random salt for the day, deleted after 48 h: {0}' -f $out)
-        Assert-That ($res.rl -eq 1 -and $res.rlTtl -eq 172800 -and [int]$res.rlCount -eq 2) ('one counter per address and day, deleted after 48 h: {0}' -f $out)
-        Assert-That (@($res.subTtl | Where-Object { $_ -ne 63072000 }).Count -eq 0 -and @($res.subTtl).Count -eq 2) ('shared results are deleted after 2 years: {0}' -f $out)
+        $eod=[int64]$res.eod
+        Assert-That (($eod % 86400) -eq 0) 'the end of the UTC day is a day boundary'
+        Assert-That ($res.salts -eq 1 -and [int64]$res.saltTtl -eq ($eod+86400) -and $res.saltLen -eq 64) ('one random salt for the day, gone at the end of the next UTC day: {0}' -f $out)
+        Assert-That ($res.rl -eq 1 -and [int64]$res.rlTtl -eq ($eod+86400) -and [int]$res.rlCount -eq 2) ('one counter per address and day, gone at the end of the next UTC day: {0}' -f $out)
+        Assert-That (@($res.subTtl).Count -eq 2 -and @($res.subTtl | Where-Object { [int64]$_ -ne ($eod+63072000) }).Count -eq 0) ('every result of the day gets the same expiry, end of today + 2 years: {0}' -f $out)
+        Assert-That (@(@($res.saltTtl,$res.rlTtl)+@($res.subTtl) | Where-Object { ([int64]$_ % 86400) -ne 0 }).Count -eq 0) 'no expiry shows a time of day'
         Assert-That (-not ([string]$res.raw).Contains('127.0.0.1')) 'the address is never stored'
         $st=ConvertTo-Json $res.stored -Depth 6
         Assert-That (-not $st.Contains('Jer') -and -not $st.Contains('C:\\x') -and $st.Contains('DREADMOOR')) ('server keeps only the listed fields: {0}' -f $st)

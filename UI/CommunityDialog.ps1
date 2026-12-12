@@ -106,7 +106,7 @@ function Invoke-YumCommunityAfterGame {
         if($cfg.GamesShare){
             if($cfg.Endpoint -notmatch '^https://'){ return $true }
             $lastSent=[datetime]::MinValue; try{ if([string]$c['CommunityGamesLastSent']){ $lastSent=[datetime]::Parse([string]$c['CommunityGamesLastSent'],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() } }catch{}
-            if(([datetime]::UtcNow-$lastSent).TotalHours -lt 20){ return $true }
+            if(([datetime]::UtcNow-$lastSent).TotalHours -lt 24){ return $true }   # at most one send in any 24 hours
             $payload=New-YumGameSessionsPayload -Sessions $new
             if($null -eq $payload){ return $true }
             $r=Send-YumCommunityResults -Payload $payload

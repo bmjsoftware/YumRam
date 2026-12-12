@@ -71,8 +71,9 @@ Invoke-WebRequest "https://<worker-url>/export?token=<EXPORT_TOKEN>" -OutFile $e
 powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -ExportFile $env:TEMP\results.json -GitHubIssues
 ```
 
-The server stores only the cleaned JSON and deletes it after 2 years; the IP address is never stored (it is hashed
-with that day's own random salt, which is deleted after 48 hours like the counters, only
+The server stores only the cleaned JSON and deletes it at the end of the day it arrived plus 2 years (every expiry is
+set to the end of a UTC day, so nothing stored shows a time of day); the IP address is never stored (it is hashed
+with that day's own random salt, which is deleted at the end of the next UTC day like the counters, only
 to limit each address to 5 submissions a day). Every submission is checked for plausible values on the
 client, on the server and again by the builder; the builder stores medians, so one odd or fake result cannot
 move a CPU's advice. From GitHub, one account counts once per CPU (its newest result), so a single account
