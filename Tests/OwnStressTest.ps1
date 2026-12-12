@@ -62,6 +62,13 @@ Assert-That ($sw.Elapsed.TotalSeconds -lt 60) ('Stop ends the 1-hour test at onc
 $first=@($sx.Items)[0]
 Assert-That ([string]$first.Name -match 'stopped' -and [string]$first.Text -match 'RAM not tested \(stopped\)' -and [string]$first.Text -notmatch '48 min|2,880|0 MB of RAM') ('A stopped test says what really ran: {0}' -f $first.Text)
 Assert-That (-not @($sx.Items | Where-Object { [string]$_.Name -like 'Graphics card stable:*' }).Count) 'A stopped test does not call the graphics card stable.'
+# QA #44 nit: Stop during the RAM part - the graphics card already ran its full time, so it stays "stable".
+if($chips.Count){
+    $ramP=[hashtable]::Synchronized(@{Done=0;Total=0;Step='';Cancel=$false})
+    $ps=[powershell]::Create().AddScript({ param($p) Start-Sleep -Seconds 6; $p['Cancel']=$true }).AddArgument($ramP); $h=$ps.BeginInvoke()
+    try{ $rx=Invoke-YumStabilityTest -Progress $ramP -CpuSeconds 3 -RamPasses 1 -RamSeconds 60 }finally{ $ps.Dispose() }
+    Assert-That (@($rx.Items)[0].Name -match 'stopped' -and @($rx.Items | Where-Object { [string]$_.Name -like 'Graphics card stable:*' }).Count -ge 1 -and -not @($rx.Items | Where-Object { [string]$_.Name -like '*no errors so far*' }).Count) ('Stop in the RAM part keeps the finished graphics test "stable": {0}' -f ((@($rx.Items) | ForEach-Object { $_.Name }) -join ' | '))
+}
 # QA #44: running the test again replaces its graphics lines (the speed test's "Graphics link" line stays).
 $hpKeep=[regex]::Match([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\HealthPage.ps1')),"\[string\]\`$_\.Name -notmatch '(\^\(Stability test[^']+)'").Groups[1].Value
 Assert-That ($hpKeep -and 'Graphics card stable: X' -match $hpKeep -and 'Graphics card FAILED: X' -match $hpKeep -and 'Graphics card: X - not tested' -match $hpKeep -and 'Graphics card FOUND ERRORS: X' -match $hpKeep -and 'Graphics link: PCIe 4.0 x16' -notmatch $hpKeep) ('Re-runs replace the graphics lines, keep the graphics link line ({0}).' -f $hpKeep)
