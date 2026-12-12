@@ -241,6 +241,13 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   say "close OpenOffice and try again". (4) Windows Desktop Runtime 10.0.15 (x86) stays "NotChanged" after 10.0.16
   installs side by side - check, so it is not offered forever.
 - [x] **5.28.8 release notes must name #57** (Steam games in Play with YUMRAM: found by program or Steam shortcut, 99344b0; a Unity game's own program wins over online-service starters, 296b383). QA-verified 2026-12-12.
+- [ ] **Signed files that match a rule: show them, do not hide them (reader idea via QA, 2026-12-12; with #35)** - today
+  Select-YumCountedScanFinds drops a rule match on a validly signed program and it only appears in last-yumram-scan.txt
+  as "Not counted". A signature says who made a file, not that it is safe (signed-but-vulnerable drivers are real). Show
+  signed rule matches on the Security page as "Worth a look" (not counted as a threat, one-click "Show in folder" / "It's
+  fine, hide it"), at least for .sys drivers; check drivers against Microsoft's vulnerable-driver blocklist (offline copy,
+  no new network call unless the privacy page says so). Plus a regression set: a hash list of the 102 files from the
+  false-alarm review and a test that none of them is counted as a threat again.
 - [ ] **Design picks (CEO 2026-12-12, from Docs/Design/REVIEW-2026-12.md)** - after #35, #56 and the tests, which stay first:
   - 5.28.8: #5 readable button text in every theme (+ a theme contrast test); #3 "Restart as administrator" bar on Security,
     Startup, Windows bloat and Reclaim center (reuse Disk cleanup's bar); #4 Simple view emphasis (filled button only on
