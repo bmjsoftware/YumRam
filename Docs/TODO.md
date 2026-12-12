@@ -225,6 +225,14 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   (1,360 MB -> 610 MB on the 30 biggest program files) by handing freed memory back during the scan. Reading big files in
   pieces was tried and dropped: no lower peak, 46% slower, and patterns with an open length could match differently
   (Docs\SCAN-BENCHMARK.md).
+- [ ] **Faster full scan (user 2026-12-12: "its taking to long" - 5.28.8)**: a whole-PC scan of this PC (858,000 files, 673,000 of
+  them in the user folder: WSL, Python environments, caches) ran over 2 hours and reached only 465,000 files. Measured: only
+  4-6 of 16 processor threads busy, disk 3% busy, 15 workers no faster than 8, so the brake is inside the scanner. Next:
+  profile where a worker waits (the single folder-walking thread, the shared progress table written for every file, .NET
+  pauses from the many short-lived file buffers - reuse one read buffer per worker), skip files that cannot carry code
+  only where that is safe, and show a time estimate. Then rerun the whole-PC false-alarm check of #35 to the end and go
+  through its finds (215 raw finds when it was stopped; the tester's list: Wimmie / WimmieStrings on UnityPlayer.dll and
+  System.Web*.dll, win_exe_njRAT on mscorlib - signed files, dropped by the signature check but checked on every scan).
 
 ### Waiting on the owner or an outside party (GitHub #9, #11 - code side done 2026-12-10)
 

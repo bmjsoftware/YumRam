@@ -29,6 +29,10 @@ function Wait-YumTestIdle([hashtable]$State,[int]$Seconds=90){
 }
 $tmp=Join-Path $env:TEMP ('yum-dw-'+[guid]::NewGuid().ToString('N'))
 $t2=Join-Path $env:TEMP ('yum-dw2-'+[guid]::NewGuid().ToString('N'))
+# GitHub's temp folder is a short 8.3 name (C:\Users\RUNNER~1\...); the finders give paths back in long form. A shortcut
+# reads a folder back in its long form, so both test folders are made long here.
+function ConvertTo-LongTestPath([string]$Path){ [void][IO.Directory]::CreateDirectory($Path); $w=New-Object -ComObject WScript.Shell; $l=Join-Path $Path 'probe.lnk'; $s=$w.CreateShortcut($l); $s.TargetPath=$Path; $s.Save(); $r=[string]$w.CreateShortcut($l).TargetPath; [IO.File]::Delete($l); return $r }
+$tmp=ConvertTo-LongTestPath $tmp; $t2=ConvertTo-LongTestPath $t2
 try{
     New-Item -ItemType Directory "$tmp\a","$tmp\b","$tmp\a\inner","$tmp\SteamLibrary\common","$tmp\tidy\empty\deeper","$tmp\tidy\full" | Out-Null
 
