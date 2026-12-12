@@ -47,6 +47,25 @@ else{ Assert-That (@($st.Items | Where-Object { [string]$_.Name -like 'Graphics 
 $noGpu=Invoke-YumStabilityTest -CpuSeconds 2 -RamPasses 1 -GpuSeconds 0
 Assert-That (-not $noGpu.GpuTested -and -not @($noGpu.Items | Where-Object { [string]$_.Name -like 'Graphics card*' }).Count) '-GpuSeconds 0 leaves the graphics card out.'
 
+# QA #44: a graphics chip that stops working part-way (driver reset) fails the test - never "stable".
+if($chips.Count){
+    [YumGpuStress]::TestFailAfter=3
+    try{ $cr=Invoke-YumStabilityTest -CpuSeconds 3 -RamPasses 1 }finally{ [YumGpuStress]::TestFailAfter=0 }
+    $fr=@($cr.Items | Where-Object { [string]$_.Name -like 'Graphics card FAILED:*' })
+    Assert-That (-not $cr.Ok -and [int]$cr.GpuFailed -ge 1 -and $fr.Count -ge 1 -and $fr[0].State -eq 'Bad' -and [string]$fr[0].Text -match 'stopped responding' -and @($cr.Items)[0].State -eq 'Bad') ('A driver reset during the test is a failure: ok={0} failed={1} first="{2}"' -f $cr.Ok,$cr.GpuFailed,@($cr.Items)[0].Name)
+    Assert-That (-not @($cr.Items | Where-Object { [string]$_.Name -like 'Graphics card stable:*' }).Count) 'No failed chip is called stable.'
+}
+# QA #44: stopped early - real run time, "RAM not tested (stopped)", graphics "no errors so far", not "stable".
+$stopP=[hashtable]::Synchronized(@{Done=0;Total=0;Step='';Cancel=$true})
+$sw=[Diagnostics.Stopwatch]::StartNew(); $sx=Invoke-YumStabilityTest -Progress $stopP -Minutes 60; $sw.Stop()
+Assert-That ($sw.Elapsed.TotalSeconds -lt 60) ('Stop ends the 1-hour test at once ({0:N0} s).' -f $sw.Elapsed.TotalSeconds)
+$first=@($sx.Items)[0]
+Assert-That ([string]$first.Name -match 'stopped' -and [string]$first.Text -match 'RAM not tested \(stopped\)' -and [string]$first.Text -notmatch '48 min|2,880|0 MB of RAM') ('A stopped test says what really ran: {0}' -f $first.Text)
+Assert-That (-not @($sx.Items | Where-Object { [string]$_.Name -like 'Graphics card stable:*' }).Count) 'A stopped test does not call the graphics card stable.'
+# QA #44: running the test again replaces its graphics lines (the speed test's "Graphics link" line stays).
+$hpKeep=[regex]::Match([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\HealthPage.ps1')),"\[string\]\`$_\.Name -notmatch '(\^\(Stability test[^']+)'").Groups[1].Value
+Assert-That ($hpKeep -and 'Graphics card stable: X' -match $hpKeep -and 'Graphics card FAILED: X' -match $hpKeep -and 'Graphics card: X - not tested' -match $hpKeep -and 'Graphics card FOUND ERRORS: X' -match $hpKeep -and 'Graphics link: PCIe 4.0 x16' -notmatch $hpKeep) ('Re-runs replace the graphics lines, keep the graphics link line ({0}).' -f $hpKeep)
+
 # 2. Lengths; the RAM part can run for a set time.
 $p2=Get-YumStabilityPlan -Minutes 2; $p15=Get-YumStabilityPlan -Minutes 15; $p60=Get-YumStabilityPlan -Minutes 60
 Assert-That ($p2.CpuSeconds+40 -le 120 -and ($p15.CpuSeconds+$p15.RamSeconds) -eq 900 -and ($p60.CpuSeconds+$p60.RamSeconds) -eq 3600) 'The three lengths add up to about 2 minutes, 15 minutes and 1 hour.'

@@ -231,7 +231,7 @@ public static class YumGpuStress {
     }
     public sealed class Run { public volatile bool Cancel; public List<Gpu> Gpus = new List<Gpu>(); public volatile bool AllDone; public string Problem = ""; }
     // Tests only: make every Nth answer, or the memory read-back, wrong - proves that errors are caught and counted.
-    public static int TestFaultEvery; public static bool TestVramFault;
+    public static int TestFaultEvery; public static bool TestVramFault; public static int TestFailAfter;   // TestFailAfter: act like a driver reset after N rounds
 
     [DllImport("dxgi.dll")] static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr factory);
     [DllImport("d3d11.dll")] static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr software, uint flags, int[] levels, uint numLevels, uint sdkVersion, out IntPtr device, out int level, out IntPtr context);
@@ -385,6 +385,7 @@ cbuffer P : register(b0) { uint seed; uint count; uint threads; uint loops; };
                     if (reference == null || reference.Length == 0) { reference = (uint[])now.Clone(); }
                     else { long bad = 0; for (int i = 0; i < now.Length; i++) if (now[i] != reference[i]) bad++; if (bad > 0) Interlocked.Add(ref g.Errors, bad); }
                     Interlocked.Increment(ref g.Rounds);
+                    if (TestFailAfter > 0 && g.Rounds >= TestFailAfter) throw new Exception("read back failed (0x887A0005)");
                 }
                 double ms = sw.Elapsed.TotalMilliseconds / 4;
                 if (ms < 40 && loops < (1u << 20)) { loops *= 2; reference = null; continue; }   // a new amount of work needs a new reference answer
@@ -446,6 +447,7 @@ function Invoke-YumStabilityTest {
     $sw=[Diagnostics.Stopwatch]::StartNew()
     [YumStress]::StartCpu($run,$CpuSeconds,$threads)
     while(-not $run.CpuDone){ Start-Sleep -Milliseconds 1500; & $sample; if($null -ne $Progress){ $Progress.Done=[int]$sw.Elapsed.TotalSeconds; if($Progress['Cancel']){ $run.Cancel=$true; if($gpu){ $gpu.Cancel=$true } } } }
+    $cpuRan=[int][math]::Round($sw.Elapsed.TotalSeconds)
     if($gpu){
         if($run.Cancel){ $gpu.Cancel=$true }
         $gw=[Diagnostics.Stopwatch]::StartNew(); while(-not $gpu.AllDone -and $gw.Elapsed.TotalSeconds -lt 30){ Start-Sleep -Milliseconds 250 }
@@ -455,7 +457,7 @@ function Invoke-YumStabilityTest {
     [YumStress]::StartRam($run,$ramMB,$RamPasses,$RamSeconds)
     while(-not $run.RamDone){ Start-Sleep -Milliseconds 1000; if($null -ne $Progress){ $Progress.Done=[int]$sw.Elapsed.TotalSeconds; if($Progress['Cancel']){ $run.Cancel=$true } } }
     $cpuErr=[int64]$run.CpuErrors; $ramErr=[int64]$run.RamErrors
-    $gpuErr=[int64]0; if($gpuOn){ foreach($x in $gpu.Gpus){ $gpuErr+=[int64]$x.Errors+[int64]$x.VramErrors } }
+    $gpuErr=[int64]0; $gpuCrash=0; if($gpuOn){ foreach($x in $gpu.Gpus){ $gpuErr+=[int64]$x.Errors+[int64]$x.VramErrors; if([string]$x.Problem -and [int64]$x.Rounds -gt 0){ $gpuCrash++ } } }
     $maxT=if($temps.Count){ ($temps | Measure-Object -Maximum).Maximum }else{ $null }
     $avgM=if($mhz.Count){ ($mhz | Measure-Object -Average).Average }else{ 0 }; $minM=if($mhz.Count){ ($mhz | Measure-Object -Minimum).Minimum }else{ 0 }
     $throttle=($base -gt 0 -and $avgM -gt 0 -and $avgM -lt 0.8*$base)
@@ -463,18 +465,19 @@ function Invoke-YumStabilityTest {
     $rows=@()
     $ramAllocationFailed=[bool]$run.RamAllocationFailed
     $ramCompleted=([int64]$run.RamMB -gt 0 -and -not $ramAllocationFailed -and -not $run.Cancel)
-    $hasErrors=($cpuErr -gt 0 -or $ramErr -gt 0 -or $gpuErr -gt 0)
+    $hasErrors=($cpuErr -gt 0 -or $ramErr -gt 0 -or $gpuErr -gt 0 -or $gpuCrash -gt 0)
     $notCancelled=(-not $run.Cancel)
     $ok=($notCancelled -and -not $hasErrors -and $ramCompleted)
-    $len=if($CpuSeconds -ge 120){'{0:N0} min' -f ($CpuSeconds/60)}else{'{0} s' -f $CpuSeconds}
+    $len=if($cpuRan -ge 120){'{0:N0} min' -f ($cpuRan/60)}else{'{0} s' -f $cpuRan}
     $what=if($ramAllocationFailed){
         '{0:N0} CPU checks on {1} threads in {2}  •  RAM test could not allocate {3:N0} MB' -f [int64]$run.Iterations,$threads,$len,$ramMB
     }else{
-        '{0:N0} CPU checks on {1} threads in {2}  •  {3:N0} MB of RAM x {4} patterns' -f [int64]$run.Iterations,$threads,$len,[int64]$run.RamMB,[int64]$run.RamPasses
+        if($run.Cancel -and [int64]$run.RamPasses -eq 0){ '{0:N0} CPU checks on {1} threads in {2}  •  RAM not tested (stopped)' -f [int64]$run.Iterations,$threads,$len }
+        else{ '{0:N0} CPU checks on {1} threads in {2}  •  {3:N0} MB of RAM x {4} patterns' -f [int64]$run.Iterations,$threads,$len,[int64]$run.RamMB,[int64]$run.RamPasses }
     }
-    $errs={ $p=@(('CPU {0:N0}' -f $cpuErr),('RAM {0:N0}' -f $ramErr)); if($gpuOn){ $p+='graphics card {0:N0}' -f $gpuErr }; $p -join ', ' }
+    $errs={ $p=@(('CPU {0:N0}' -f $cpuErr),('RAM {0:N0}' -f $ramErr)); if($gpuOn){ $p+='graphics card {0:N0}' -f $gpuErr }; if($gpuCrash){ $p+='graphics driver stopped responding' }; $p -join ', ' }
     $name=if($run.Cancel -and $hasErrors){'Stability test stopped; errors were detected ({0})' -f (& $errs)}elseif($run.Cancel){'Stability test: stopped'}elseif($ramAllocationFailed -and $hasErrors){'Stability test incomplete; errors were detected ({0})' -f (& $errs)}elseif($ramAllocationFailed){'Stability test incomplete: not enough memory to test RAM'}elseif($ok){'Stability test passed: no errors'}else{'Stability test FOUND ERRORS: {0}' -f (& $errs)}
-    $adv=if($run.Cancel -and $hasErrors){'The test was stopped before it finished, but YUMRAM had already detected errors ({0}). Do not ignore them; check cooling and CPU or graphics card tuning, then rerun the complete test.' -f (& $errs)}elseif($run.Cancel){'The test was stopped before it finished. Run it again when the PC is idle.'}elseif($ramAllocationFailed -and $hasErrors){'Windows could not allocate enough memory to complete the RAM test. YUMRAM also detected errors ({0}); do not ignore them. Check cooling and CPU tuning, then close some programs and rerun the test.' -f (& $errs)}elseif($ramAllocationFailed){'Windows could not allocate enough memory for the RAM test, so that part did not run. The CPU checks reported no calculation errors, but RAM itself was not tested; this is not evidence of faulty RAM. Close some programs and try again.'}elseif($ok){$(if($CpuSeconds -lt 600){'Every calculation gave the right answer and every RAM pattern read back correctly. For a more thorough check (after an overclock, a RAM upgrade or crashes that only come after a while), run the 15-minute or 1-hour test.'}else{'Every calculation gave the right answer and every RAM pattern read back correctly for the whole test, with the processor and graphics card at full load together.'})}elseif($cpuErr -gt 0){'The processor gave wrong answers under full load. That makes games and programs crash. Usual causes: too hot (clean the fans, use a laptop stand), an overclock or undervolt (go back to default in the BIOS or the tuning app), or failing hardware.'}elseif($ramErr -gt 0){'RAM returned wrong values. That causes crashes, blue screens and damaged files. If a RAM overclock / XMP is on, try without it and run the test again; Windows Memory Diagnostic (search for it in Start) tests the RAM outside Windows. If errors stay, replace the faulty stick.'}elseif($gpuErr -gt 0){'The graphics card gave wrong answers under full load - see its line below.'}else{'The stability test could not complete. Close some programs and try again.'}
+    $adv=if($run.Cancel -and $hasErrors){'The test was stopped before it finished, but YUMRAM had already detected errors ({0}). Do not ignore them; check cooling and CPU or graphics card tuning, then rerun the complete test.' -f (& $errs)}elseif($run.Cancel){'The test was stopped before it finished. Run it again when the PC is idle.'}elseif($ramAllocationFailed -and $hasErrors){'Windows could not allocate enough memory to complete the RAM test. YUMRAM also detected errors ({0}); do not ignore them. Check cooling and CPU tuning, then close some programs and rerun the test.' -f (& $errs)}elseif($ramAllocationFailed){'Windows could not allocate enough memory for the RAM test, so that part did not run. The CPU checks reported no calculation errors, but RAM itself was not tested; this is not evidence of faulty RAM. Close some programs and try again.'}elseif($ok){$(if($CpuSeconds -lt 600){'Every calculation gave the right answer and every RAM pattern read back correctly. For a more thorough check (after an overclock, a RAM upgrade or crashes that only come after a while), run the 15-minute or 1-hour test.'}else{'Every calculation gave the right answer and every RAM pattern read back correctly for the whole test, with the processor and graphics card at full load together.'})}elseif($cpuErr -gt 0){'The processor gave wrong answers under full load. That makes games and programs crash. Usual causes: too hot (clean the fans, use a laptop stand), an overclock or undervolt (go back to default in the BIOS or the tuning app), or failing hardware.'}elseif($ramErr -gt 0){'RAM returned wrong values. That causes crashes, blue screens and damaged files. If a RAM overclock / XMP is on, try without it and run the test again; Windows Memory Diagnostic (search for it in Start) tests the RAM outside Windows. If errors stay, replace the faulty stick.'}elseif($gpuErr -gt 0 -or $gpuCrash){'The graphics card failed under full load - see its line below.'}else{'The stability test could not complete. Close some programs and try again.'}
     $state=if($hasErrors){'Bad'}elseif($run.Cancel){'Info'}elseif($ramAllocationFailed){'Info'}elseif($ok){'Good'}else{'Bad'}
     $stateText=if($run.Cancel -and $hasErrors){'Stopped with errors'}elseif($run.Cancel){'Stopped'}elseif($ramAllocationFailed -and $hasErrors){'Errors; RAM incomplete'}elseif($ramAllocationFailed){'Not tested'}elseif($ok){'Stable'}else{'Errors'}
     $rows+=[pscustomobject]@{Name=$name;Text=$what;Advice=$adv;State=$state;StateText=$stateText;Area='Speed';Page='';ActionText='';Count=0;Known=$false;OriginalState='Good';OriginalStateText=''}
@@ -482,10 +485,14 @@ function Invoke-YumStabilityTest {
         foreach($x in $gpu.Gpus){
             $bad=([int64]$x.Errors+[int64]$x.VramErrors)
             $vr=if([int64]$x.TestedMB -gt 0){'{0:N0} MB of graphics memory x {1:N0} patterns ({2:N0} wrong)' -f [int64]$x.TestedMB,[int64]$x.VramPasses,[int64]$x.VramErrors}else{'graphics memory not tested'}
-            if([string]$x.Problem -and [int64]$x.Rounds -eq 0){
+            # QA #44: the chip stopped working part-way (a driver reset - DXGI_ERROR_DEVICE_REMOVED): a failure, never "stable".
+            if([string]$x.Problem -and [int64]$x.Rounds -gt 0){
+                $rows+=[pscustomobject]@{Name=('Graphics card FAILED: {0}' -f $x.Name);Text=('The graphics driver stopped responding during the test ({0})  •  {1:N0} checked rounds before that ({2:N0} wrong)' -f [string]$x.Problem,[int64]$x.Rounds,[int64]$x.Errors);Advice='The graphics card stopped working under full load and Windows had to restart its driver - the same thing that makes games freeze or crash with "display driver stopped responding". Usual causes: too hot (clean the fans), a graphics card overclock or undervolt (reset it in the tuning app), a weak or failing power supply, or failing hardware. Update the graphics driver (Updates page) and run the test again.';State='Bad';StateText='Failed';Area='Speed';Page='';ActionText='';Count=0;Known=$false;OriginalState='Good';OriginalStateText=''}
+            } elseif([string]$x.Problem -and [int64]$x.Rounds -eq 0){
                 $rows+=[pscustomobject]@{Name=('Graphics card: {0} - not tested' -f $x.Name);Text=[string]$x.Problem;Advice='Direct3D could not run the test on this graphics chip. Update its driver (Updates page) and try again.';State='Info';StateText='Not tested';Area='Speed';Page='';ActionText='';Count=0;Known=$false;OriginalState='Good';OriginalStateText=''}
             } else {
-                $rows+=[pscustomobject]@{Name=$(if($bad -gt 0){'Graphics card FOUND ERRORS: {0}' -f $x.Name}else{'Graphics card stable: {0}' -f $x.Name});Text=('{0:N0} checked rounds of calculations ({1:N0} wrong)  •  {2}' -f [int64]$x.Rounds,[int64]$x.Errors,$vr);Advice=$(if($bad -gt 0){'The graphics card gave wrong answers or its memory read back wrong values under full load. That causes game crashes, driver resets ("display driver stopped responding") and graphics glitches. Usual causes: too hot (clean the fans), a graphics card overclock (reset it in the tuning app), or failing hardware. Update the driver and run the test again.'}else{'Every calculation matched and every graphics memory pattern read back correctly while the card was at full load.'});State=$(if($bad -gt 0){'Bad'}else{'Good'});StateText=$(if($bad -gt 0){'Errors'}else{'Stable'});Area='Speed';Page='';ActionText='';Count=0;Known=$false;OriginalState='Good';OriginalStateText=''}
+                $cut=([bool]$run.Cancel -and $bad -eq 0)
+                $rows+=[pscustomobject]@{Name=$(if($bad -gt 0){'Graphics card FOUND ERRORS: {0}' -f $x.Name}elseif($cut){'Graphics card: no errors so far (stopped): {0}' -f $x.Name}else{'Graphics card stable: {0}' -f $x.Name});Text=('{0:N0} checked rounds of calculations ({1:N0} wrong)  •  {2}' -f [int64]$x.Rounds,[int64]$x.Errors,$vr);Advice=$(if($bad -gt 0){'The graphics card gave wrong answers or its memory read back wrong values under full load. That causes game crashes, driver resets ("display driver stopped responding") and graphics glitches. Usual causes: too hot (clean the fans), a graphics card overclock (reset it in the tuning app), or failing hardware. Update the driver and run the test again.'}else{'Every calculation matched and every graphics memory pattern read back correctly while the card was at full load.'});State=$(if($bad -gt 0){'Bad'}elseif($cut){'Info'}else{'Good'});StateText=$(if($bad -gt 0){'Errors'}elseif($cut){'Stopped'}else{'Stable'});Area='Speed';Page='';ActionText='';Count=0;Known=$false;OriginalState='Good';OriginalStateText=''}
             }
         }
     } elseif($GpuSeconds -gt 0){
@@ -495,5 +502,5 @@ function Invoke-YumStabilityTest {
         $clock=if($avgM -gt 0){'{0:N1} GHz average (lowest {1:N1})' -f ($avgM/1000),($minM/1000)}else{'clock not readable'}
         $rows+=[pscustomobject]@{Name=('Under full load: {0}{1}' -f $clock,$(if($null -ne $maxT){', hottest {0:N0} °C' -f $maxT}else{''}));Text=$(if($throttle){'The processor slowed down under load - it is throttling (heat or power limits).'}elseif($hot){'Very hot under load.'}else{'Clock speed held up and temperatures stayed in range.'});Advice='Laptops usually run 80-95 °C under full load; above 95 °C, or a clock that drops far below the base speed, means the cooling cannot keep up: clean the vents and fans, raise the back of the laptop, keep it on a hard surface, and plug in the charger. The temperature is what Windows reports (thermal zone); the hottest single core can be a little higher.';State=$(if($throttle -or $hot){'Warning'}else{'Good'});StateText=$(if($throttle){'Throttling'}elseif($hot){'Hot'}else{'OK'});Area='Speed';Page='';ActionText='';Count=0;Known=$false;OriginalState='Good';OriginalStateText=''}
     }
-    return [pscustomobject]@{Items=$rows;Ok=$ok;CpuErrors=$cpuErr;RamErrors=$ramErr;GpuErrors=$gpuErr;GpuTested=$gpuOn;RamTestCompleted=$ramCompleted;RamAllocationFailed=$ramAllocationFailed;MaxTemp=$maxT;AvgMHz=$avgM}
+    return [pscustomobject]@{Items=$rows;Ok=$ok;CpuErrors=$cpuErr;RamErrors=$ramErr;GpuErrors=$gpuErr;GpuFailed=$gpuCrash;GpuTested=$gpuOn;RamTestCompleted=$ramCompleted;RamAllocationFailed=$ramAllocationFailed;MaxTemp=$maxT;AvgMHz=$avgM}
 }

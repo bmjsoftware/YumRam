@@ -17,7 +17,7 @@
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
         <Button x:Name="ViewMode" Content="Detailed view" Style="{StaticResource GhostButton}" Margin="0,0,10,0" VerticalAlignment="Center" ToolTip="Simple view: only what needs you, in plain words. Detailed view: every check with all the numbers. Applies to Health check and Security."/>
         <Button x:Name="SpeedTest" Content="  Speed &amp; latency test" Style="{StaticResource GhostButton}" Margin="0,0,10,0" VerticalAlignment="Center"
-                ToolTip="About 8 seconds: measures RAM and CPU cache latency, reads the RAM type, speed and channels and the graphics card's PCIe link, Read-only. For a full stress test of the processor, memory and graphics card, run the stability test."/>
+                ToolTip="About 8 seconds: measures RAM and CPU cache latency, reads the RAM type, speed and channels and the graphics card's PCIe link. Read-only. For a full stress test of the processor, memory and graphics card, run the stability test."/>
         <Button x:Name="Reload" Content="  Run health check" Style="{StaticResource ScanButton}" ToolTip="Check security, updates, drivers, junk, free space, startup, bloat and more in one go (about 20 seconds)."/>
       </StackPanel>
       <StackPanel>
