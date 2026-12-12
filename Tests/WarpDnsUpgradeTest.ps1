@@ -57,7 +57,7 @@ try{
     # The page: the row, the button, and the result reported in every case.
     $wg=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\WireGuard.ps1')); $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
     Assert-That ($wg -match "Test-YumWarpDnsOutdated" -and $wg -match "-Action 'warpdns'") 'The VPN page offers the update for an outdated free VPN.'
-    Assert-That ($sp -match "'warpdns' \{" -and $sp -match 'New-YumWarpConfig -Replace' -and $sp -match 'Complete-YumWarpSwap -Conf') 'The button upgrades with -Replace and completes the swap.'
+    Assert-That ($sp -match '\{ \$_ -in ''warpdns'',''warpfix'' \} \{' -and $sp -match 'New-YumWarpConfig -Replace' -and $sp -match 'Complete-YumWarpSwap -Conf') 'The button upgrades with -Replace and completes the swap.'
     $add=$sp.Substring($sp.IndexOf('function Add-YumVpnConfigFile')); $add=$add.Substring(0,$add.IndexOf("`nfunction "))
     Assert-That (([regex]::Matches($add,'& \$tell \$State \$false')).Count -eq 3 -and $add -match "WgOnResult'\]; \`$st\['WgOnResult'\]=\`$null; if\(\`$cb\)") 'Every way the add can end reports back (invalid, cancelled, prompt declined, finished).'
     'WarpDnsUpgradeTest passed'

@@ -305,7 +305,12 @@ function Get-VpnServiceProblem {
     if([string]$reg.ObjectName -ne 'LocalSystem'){ return ('The tunnel service runs as "{0}".' -f $reg.ObjectName) }
     $sd=((Invoke-VpnSc ('sdshow "{0}"' -f $Service)).Output -split "`r?`n" | Where-Object { $_ -match '^D:' } | Select-Object -First 1)
     $pr=Get-VpnSddlProblem -Sddl ([string]$sd); if($pr){ return ('The tunnel service''s rights are not safe: {0}' -f $pr) }
-    foreach($r in (Get-Acl -LiteralPath $key).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+    # 5.28.7: read through .NET. In Windows PowerShell 5.1 "Get-Acl -LiteralPath" says every registry key "does not
+    # exist" - in 5.28.6 that stopped every tunnel from being added (after its config had been written).
+    $rk=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Services\'+$Service,$false)
+    if($null -eq $rk){ return 'The tunnel service is missing.' }
+    try{ $acl=$rk.GetAccessControl([Security.AccessControl.AccessControlSections]::Access) } finally { $rk.Close() }
+    foreach($r in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
         $sid=[string]$r.IdentityReference.Value
         if($sid -in $script:VpnAdminSids -or $sid -in 'S-1-3-0','S-1-3-1' -or $r.AccessControlType -ne 'Allow'){ continue }
         if(([int]$r.RegistryRights -band 0x500D0006) -ne 0){ return ('{0} may change the tunnel service''s settings in the registry.' -f $sid) }
@@ -461,7 +466,15 @@ if($Action){
                 $text=Read-VpnStaging -Path $Staging -Hash $StagingHash -Entropy $Entropy
                 $probs=@(Test-YumWgConfigText -Text $text)
                 if($probs.Count){ throw ('This config cannot be used: '+($probs -join ' ')) }
-                $state=[string]($(if($Action -eq 'Add'){ Add-VpnOwnTunnel -Text $text }else{ Add-VpnWireGuardTunnel -Text $text }) | Select-Object -Last 1)
+                # 5.28.7: a tunnel that is being replaced (free VPN repair or upgrade) keeps its old config when anything
+                # fails. YUMRAM then tells Cloudflare to forget the NEW key - a new config left behind would never connect.
+                $confPath=$(if($Action -eq 'Add'){ Join-Path $script:VpnRoot ($Name+'.conf') }else{ Join-Path $script:VpnWgStore ($Name+'.conf') })
+                $old=$null; try{ if([IO.File]::Exists($confPath) -and -not (Test-VpnReparse $confPath)){ $old=[IO.File]::ReadAllBytes($confPath) } }catch{}
+                try{ $state=[string]($(if($Action -eq 'Add'){ Add-VpnOwnTunnel -Text $text }else{ Add-VpnWireGuardTunnel -Text $text }) | Select-Object -Last 1) }
+                catch{
+                    if($null -ne $old){ try{ Stop-Service -Name $(if($Action -eq 'Add'){'YumTunnel$'+$Name}else{'WireGuardTunnel$'+$Name}) -Force -ErrorAction SilentlyContinue; Write-VpnFile -Path $confPath -Bytes $old }catch{} }
+                    throw
+                } finally { if($null -ne $old){ [Array]::Clear($old,0,$old.Length) } }
                 $text=$null
             }
             'Remove' { $err+=@(Remove-VpnTunnel) }

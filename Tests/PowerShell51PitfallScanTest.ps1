@@ -35,6 +35,8 @@ foreach($f in $files){
                 if($p.ParameterName -eq 'Ascending'){Add-Finding 'SortAscending' $name $n.Extent 'Sort-Object has no -Ascending parameter (ascending is the default)'}
             }
         }
+        # 5.28.7: in PS 5.1 Get-Acl -LiteralPath reports every registry key as missing (it broke adding VPN tunnels in 5.28.6).
+        if($cmd -eq 'Get-Acl' -and $n.Extent.Text -match '-LiteralPath' -and $n.Extent.Text -match '(?i)HK(LM|CU|EY_)|Registry::|\$key\b'){Add-Finding 'GetAclRegistryLiteralPath' $name $n.Extent 'Get-Acl -LiteralPath fails on registry keys in PS 5.1; open the key with [Microsoft.Win32.Registry] and call GetAccessControl()'}
         if($cmd -eq 'New-Object' -and $n.Extent.Text -match 'System\.Timers\.Timer'){Add-Finding 'TimersTimer' $name $n.Extent 'scriptblock handlers on System.Timers.Timer never run in PS 5.1; use a runspace worker or DispatcherTimer'}
     }
 

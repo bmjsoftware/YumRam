@@ -62,7 +62,7 @@ function Get-YumVpnRowGroup {
     param($Row)
     $a=[string]$Row.Action; $n=[string]$Row.Name
     if($a -eq 'wgauto'){ return 'Settings' }
-    if($n -like 'VPN tunnel:*' -or $a -in 'warpon','warpdns','wgadd','wginstall','openvpn' -or $n -eq 'VPN'){ return 'Your VPN' }
+    if($n -like 'VPN tunnel:*' -or $a -in 'warpon','warpdns','warpfix','wgadd','wginstall','openvpn' -or $n -eq 'VPN'){ return 'Your VPN' }
     return 'Network'
 }
 
@@ -179,7 +179,7 @@ function Update-YumVpnSimple {
         elseif(-not $places.Count){ $ui.BigState.Text='VPN not available'; $ui.BigSub.Text='Switch to Detailed view to add a VPN.' }
         else{
             $ui.BigState.Text='You''re not protected'
-            $ui.BigSub.Text=$(if([string]$script:Yum['WarpHealth'] -eq 'Gone'){'The free VPN needs a quick repair (Cloudflare no longer knows this PC). Press Connect and YUMRAM repairs it - Windows asks for permission once.'}elseif($open){'You are on an open Wi-Fi (no password) - anyone nearby can read what is not encrypted. Press Connect - it''s free.'}else{'Your internet provider and the Wi-Fi owner can see which sites you visit. Press Connect - it''s free, with no account.'})
+            $ui.BigSub.Text=$(if([string]$script:Yum['WarpHealth'] -eq 'Gone'){'The free VPN needs a quick repair (Cloudflare no longer knows this PC). Press Connect and YUMRAM repairs it - Windows asks for permission once.'}elseif([string]$script:Yum['WarpHealth'] -eq 'NoAnswer'){'The free VPN got no answer last time. Press Connect and YUMRAM repairs it (a new key from Cloudflare) - Windows asks for permission once.'}elseif($open){'You are on an open Wi-Fi (no password) - anyone nearby can read what is not encrypted. Press Connect - it''s free.'}else{'Your internet provider and the Wi-Fi owner can see which sites you visit. Press Connect - it''s free, with no account.'})
         }
     }
     # 5.28.6 (GitHub #38): screen readers say what the big button does now ("Connect the VPN", "Disconnect the VPN").
@@ -678,20 +678,30 @@ function Invoke-YumSecurityAction {
                     Add-YumVpnConfigFile -State $st -Path ([string]$r2.Conf.FileName) -Text ([string]$r2.Conf.Text) -NoAsk
                 }
             }
-            'warpdns' {
+            { $_ -in 'warpdns','warpfix' } {
                 # 5.28.4: a free VPN set up before 5.27.9 gets Cloudflare's malware-blocking DNS. A new device is registered
                 # and installed first; only then does Cloudflare forget the old one (declined prompt = VPN unchanged).
-                $ui.Details.Text='Turning on malware blocking for your free VPN…'
+                # 5.28.7 'warpfix': the same swap repairs a free VPN that got no answer (user: "vpn not working" - a
+                # failed 5.28.6 upgrade had left the tunnel with a key Cloudflare was told to forget).
+                $State['WarpSwapFix']=($a -eq 'warpfix')
+                $ui.Details.Text=$(if($State['WarpSwapFix']){'Repairing your free VPN…'}else{'Turning on malware blocking for your free VPN…'})
                 Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Conf=(New-YumWarpConfig -Replace);Error=''} }catch{ [pscustomobject]@{Conf=$null;Error=(ConvertTo-YumPlainError $_)} } } -Done { param($st,$res)
                     $r2=$res | Select-Object -Last 1
-                    if(-not $r2 -or -not $r2.Conf){ $m='Malware blocking could not be turned on - your free VPN is unchanged. '+(Get-YumTryAgainText $(if($r2){[string]$r2.Error}else{''})); $st.Ui.Details.Text=$m; try{ Write-YumLog $m }catch{}; return }
+                    if(-not $r2 -or -not $r2.Conf){ $m=$(if($st['WarpSwapFix']){'The free VPN could not be repaired - nothing was changed. '}else{'Malware blocking could not be turned on - your free VPN is unchanged. '})+(Get-YumTryAgainText $(if($r2){[string]$r2.Error}else{''})); $st.Ui.Details.Text=$m; try{ Write-YumLog $m }catch{}; return }
                     $st['WarpSwap']=$r2.Conf
                     Add-YumVpnConfigFile -State $st -Path ([string]$r2.Conf.FileName) -Text ([string]$r2.Conf.Text) -NoAsk -OnResult { param($st2,[bool]$ok)
                         $conf=$st2['WarpSwap']; $st2['WarpSwap']=$null
                         Start-YumSecurityJob -State $st2 -Argument @{Conf=$conf;Ok=$ok} -Work { param($a) Complete-YumWarpSwap -Conf $a.Conf -Installed ([bool]$a.Ok); [bool]$a.Ok } -Done { param($st3,$res3)
                             $ok3=[bool]($res3 | Select-Object -Last 1)
+                            if($st3['WarpSwapFix']){
+                                if($ok3){ $script:Yum['WarpHealth']=$null; $script:Yum['WarpFixTried']=$true }
+                                $st3.Ui.Details.Text=$(if($ok3){'Your free VPN is repaired - it has a new key from Cloudflare. If it does not connect, press Connect once more.'}else{'The free VPN was not repaired - nothing was changed. Press Connect to try again.'})
+                                try{ Write-YumLog ('Free VPN repair after no answer: {0}' -f $(if($ok3){'done'}else{'not done, old device kept'})) }catch{}
+                                try{ Update-YumVpnSimple -State $st3 }catch{}
+                            } else {
                             $st3.Ui.Details.Text=$(if($ok3){'Malware blocking is on: with the free VPN connected, sites known to spread malware no longer load.'}else{'Malware blocking was not turned on - your free VPN is unchanged. Press the button again when you are ready.'})
                             try{ Write-YumLog ('Free VPN malware-blocking upgrade: {0}' -f $(if($ok3){'done'}else{'not done, old device kept'})) }catch{}
+                            }
                         }
                     }
                 }
@@ -710,6 +720,8 @@ function Invoke-YumSecurityAction {
                 # 5.28.5: starting / stopping the tunnel service waits up to 15 s per step - it ran on the window's thread
                 # and froze YUMRAM ("Not responding"). Now it all runs in the background. Switching location (disconnect,
                 # then connect) queues the second step until the first has finished.
+                # 5.28.7: the free VPN got no answer last time - Connect repairs it (new key) instead of trying the same again.
+                if($c -and [string]$script:Yum['WarpHealth'] -eq 'NoAnswer' -and -not $State['WgConnectingNow'] -and (Test-YumWarpTunnel $t)){ Invoke-YumSecurityAction -State $State -Action 'warpfix'; return }
                 if($State['WgConnectingNow']){ $State['WgQueued']=[pscustomobject]@{Row=$r;Action=$a}; return }
                 # 5.28.6 (GitHub #38): turned off by you = it stays off on this network (open-Wi-Fi auto-connect waits for another one).
                 if(-not $c){ Set-YumVpnAutoHold -Why 'off' }
@@ -728,6 +740,10 @@ function Invoke-YumSecurityAction {
                     $m=if($null -eq $rr -or -not [bool]$rr.Changed){ 'Windows did not allow it. Remove the tunnel and add it again so YUMRAM can set it up.' }
                        elseif(-not [bool]$rr.Connect){ 'VPN disconnected' }
                        elseif([bool]$rr.Ok){ 'VPN connected: {0}. Press Check my connection to see what websites see now.' -f $tt.Label }
+                       elseif([bool]$rr.Off -and $(try{ [bool](Test-YumWarpTunnel $tt) }catch{ $false })){
+                           # 5.28.7: never "use the free VPN instead" for the free VPN itself. First time: Connect repairs it.
+                           if($script:Yum['WarpFixTried']){ 'The free VPN still got no answer, so YUMRAM switched it off to give your internet back. This network may block VPNs (some work, school and hotel networks do) - try it on another network.' }
+                           else{ $script:Yum['WarpHealth']='NoAnswer'; 'The free VPN did not answer, so YUMRAM switched it off to give your internet back. Press Connect again and YUMRAM repairs it - Windows asks for permission once.' } }
                        elseif([bool]$rr.Off){ 'The VPN server {0} did not answer, so YUMRAM switched it off to give your internet back. Use Fastest (the free VPN) instead.' -f $tt.Label }
                        else{ 'The VPN server {0} is not answering, so (with the kill switch) there is no internet. Disconnect, or add a config for another server.' -f $tt.Label }
                     $st.Ui.Details.Text=$m; try{ Show-YumToast -Text $m -Kind $(if($m -match 'not answering|did not answer|did not allow'){'Warn'}else{'Ok'}) -Seconds 8 }catch{}; try{ Write-YumLog ('VPN: {0}' -f $m) }catch{}
