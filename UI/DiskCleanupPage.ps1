@@ -677,7 +677,8 @@ function Start-YumDupScan {
                 $st.Ui.Summary.Text=$first+$(if($stopped){'No copies found before you stopped.'}else{'No duplicate files - every file of 1 MB or more here is the only one of its kind.'})
             } else {
                 $waste=0.0; foreach($g in $res){ $waste+=[double]$g.Wasted }
-                $st.Ui.Summary.Text=$first+('{0} files have copies - the extra copies use {1}. The oldest copy of each file is not ticked, so it stays; the newer copies are ticked. Untick any copy you want to keep, then press Move ticked to the Recycle Bin.' -f $res.Count,(Format-YumBytes $waste))
+                $prog=@($rows | Where-Object { [bool]$_.Program -and -not [bool]$_.Keep }).Count
+                $st.Ui.Summary.Text=$first+('{0} {1} copies - the extra copies use {2}. The oldest copy of each file is not ticked, so it stays; the newer copies are ticked{3}. Untick any copy you want to keep, then press Move ticked to the Recycle Bin.' -f $res.Count,$(if($res.Count -eq 1){'file has'}else{'files have'}),(Format-YumBytes $waste),$(if($prog){' - except program files (.exe, .dll and the like), which a program may need'}else{''}))
             }
         }
     })

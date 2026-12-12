@@ -1,7 +1,9 @@
 ﻿#requires -Version 5.1
 # 5.28.7: "Find duplicates" is back as its own window, opened from Disk cleanup's header (it left the page in 5.27.4).
 #  1. The window and the button load with the app's theme and are wired; the automatic clean never runs it.
-#  2. Safety: folders inside another one are searched once, the same file is never offered as a copy of itself, game
+#  2. Safety: folders inside another one are searched once, the same file is never offered as a copy of itself, hard
+#     links are one file, Windows.old / setup / launcher / unpacked-program folders are skipped, program files are
+#     never ticked for you, game
 #     and program folders are skipped on every drive, and a copy edited since the search is never removed.
 #  3. The window searches in the background (live progress, Stop), groups copies under one heading each, ticks all but
 #     the oldest, moves ticked copies to the Recycle Bin and drops groups left with one file. Tidy-up the same way.
@@ -26,6 +28,7 @@ function Wait-YumTestIdle([hashtable]$State,[int]$Seconds=90){
     } while($State.Busy)
 }
 $tmp=Join-Path $env:TEMP ('yum-dw-'+[guid]::NewGuid().ToString('N'))
+$t2=Join-Path $env:TEMP ('yum-dw2-'+[guid]::NewGuid().ToString('N'))
 try{
     New-Item -ItemType Directory "$tmp\a","$tmp\b","$tmp\a\inner","$tmp\SteamLibrary\common","$tmp\tidy\empty\deeper","$tmp\tidy\full" | Out-Null
 
@@ -69,6 +72,37 @@ try{
     [void](Remove-YumDuplicateCopies -Rows $rows -NoRecycleBin)
     Assert-That (@($rows | Where-Object { Test-Path -LiteralPath $_.Path }).Count -eq 1) 'With every copy ticked and one already gone, one copy still stays.'
 
+    # 2b. QA (98cea65): what a whole-drive search must leave alone.
+    $big=New-Object byte[] (2MB); (New-Object Random 11).NextBytes($big)
+    New-Item -ItemType Directory "$t2\Users\me\Documents" | Out-Null
+    [IO.File]::WriteAllBytes("$t2\Users\me\Documents\tax.pdf",$big)
+    foreach($n in 'Windows.old\Users\me\Documents','$Windows.~BT\x','$SysReset\x','EA Games\x','Ubisoft\x','Battle.net\x','Rockstar Games\x','Amazon Games\x','Games\x','Program Files\App','Program Files (Arm)\App','SteamLibrary\steamapps\common\G','Epic Games\G'){
+        New-Item -ItemType Directory (Join-Path $t2 $n) -Force | Out-Null; [IO.File]::WriteAllBytes((Join-Path (Join-Path $t2 $n) 'tax.pdf'),$big)
+    }
+    [IO.File]::SetCreationTimeUtc("$t2\Windows.old\Users\me\Documents\tax.pdf",[datetime]::UtcNow.AddYears(-1))
+    # A program unpacked in Downloads: its parts and copies are left out.
+    New-Item -ItemType Directory "$t2\Downloads\Tool\data","$t2\Downloads\Tool\cache\empty" -Force | Out-Null
+    [IO.File]::WriteAllBytes("$t2\Downloads\Tool\tool.exe",[byte[]](1..10)); [IO.File]::WriteAllBytes("$t2\Downloads\Tool\a.dll",[byte[]](1..10)); [IO.File]::WriteAllBytes("$t2\Downloads\Tool\b.dll",[byte[]](1..10))
+    [IO.File]::WriteAllBytes("$t2\Downloads\Tool\data\tax.pdf",$big)
+    $g2=@(Find-YumDuplicateFiles -Path $t2)
+    Assert-That ($g2.Count -eq 0) ('Windows.old, setup folders, launchers, game libraries, Program Files on any drive and unpacked programs are skipped: {0}' -f (@($g2 | ForEach-Object { $_.Files | ForEach-Object { $_.Path } }) -join '; '))
+    # Program files found outside a program folder are listed but never ticked for you.
+    $lib=New-Object byte[] (1MB+5); (New-Object Random 12).NextBytes($lib)
+    [IO.File]::WriteAllBytes("$t2\Users\me\Documents\engine.dll",$lib); [IO.File]::WriteAllBytes("$t2\Users\me\engine.dll",$lib)
+    [IO.File]::SetCreationTimeUtc("$t2\Users\me\engine.dll",[datetime]::UtcNow.AddDays(-1))
+    $pr=@(ConvertTo-YumDuplicateRows -Groups @(Find-YumDuplicateFiles -Path $t2))
+    Assert-That ($pr.Count -eq 2 -and @($pr | Where-Object { $_.Selected }).Count -eq 0 -and $pr[1].Note -match 'Program file') ('Program files are not ticked: {0}' -f (@($pr | ForEach-Object { '{0}={1}' -f $_.Name,$_.Selected }) -join ', '))
+    Remove-Item -LiteralPath "$t2\Users\me\engine.dll","$t2\Users\me\Documents\engine.dll" -Force
+    # Hard links are one file: never a group.
+    New-Item -ItemType HardLink -Path "$t2\Users\me\tax link.pdf" -Value "$t2\Users\me\Documents\tax.pdf" | Out-Null
+    Assert-That ((Get-YumFileId -Path "$t2\Users\me\tax link.pdf") -eq (Get-YumFileId -Path "$t2\Users\me\Documents\tax.pdf") -and (Get-YumFileId -Path "$t2\Users\me\tax link.pdf") -ne (Get-YumFileId -Path "$tmp\a\inner\only.bin")) 'File IDs match for hard links only.'
+    Assert-That (@(Find-YumDuplicateFiles -Path $t2).Count -eq 0) 'A hard link is not offered as a copy (removing it frees nothing).'
+    # Tidy-up uses the same list: empty folders in skipped places, launchers or unpacked programs are never offered.
+    foreach($n in 'Windows.old\Users\me\Empty','SteamLibrary\steamapps\downloading','Epic Games\Launcher\Logs','XboxGames\G\Empty','Program Files\App\plugins','EA Games\Empty'){ New-Item -ItemType Directory (Join-Path $t2 $n) -Force | Out-Null }
+    New-Item -ItemType Directory "$t2\Users\me\Old empty" | Out-Null
+    $ef=@(Find-YumEmptyFolders -Path $t2 | ForEach-Object { $_.Path })
+    Assert-That ($ef.Count -eq 1 -and $ef[0] -eq "$t2\Users\me\Old empty") ('Tidy-up skips the same places: {0}' -f ($ef -join '; '))
+
     # 3. The window.
     [IO.File]::WriteAllBytes("$tmp\a\movie.mp4",$b2); [IO.File]::WriteAllBytes("$tmp\b\movie copy.mp4",$b2); [IO.File]::WriteAllBytes("$tmp\b\movie (2).mp4",$b2)
     [IO.File]::SetCreationTimeUtc("$tmp\a\movie.mp4",[datetime]::UtcNow.AddHours(-3))
@@ -81,7 +115,7 @@ try{
     Assert-That ($st.Busy -and $st.Ui.BusyStrip.Visibility -eq 'Visible' -and -not $st.Ui.Scan.IsEnabled -and -not $st.Ui.Where.IsEnabled) 'While searching: progress shows and the choices are locked.'
     Wait-YumTestIdle -State $st
     Assert-That ($st.Ui.BusyStrip.Visibility -eq 'Collapsed' -and $st.Ui.Scan.IsEnabled) 'Progress hides when done.'
-    Assert-That (@($st.Rows).Count -eq 3 -and $st.Ui.Summary.Text -match '^1 files have copies - the extra copies use 6 MB') ('Found: {0} rows; {1}' -f @($st.Rows).Count,$st.Ui.Summary.Text)
+    Assert-That (@($st.Rows).Count -eq 3 -and $st.Ui.Summary.Text -match '^1 file has copies - the extra copies use 6 MB') ('Found: {0} rows; {1}' -f @($st.Rows).Count,$st.Ui.Summary.Text)
     $gv=[System.Windows.Data.CollectionViewSource]::GetDefaultView($st.Ui.Items.ItemsSource)
     Assert-That ($gv.Groups.Count -eq 1) 'One heading per file.'
     Assert-That ($st.Ui.Remove.IsEnabled -and [string]$st.Ui.Remove.Content -eq 'Move 2 ticked to the Recycle Bin (6 MB)') ('Remove button: {0}' -f $st.Ui.Remove.Content)
@@ -111,5 +145,6 @@ try{
     'DuplicatesWindowTest passed.'
 } finally {
     try{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }catch{}
+    try{ Remove-Item -LiteralPath $t2 -Recurse -Force -ErrorAction SilentlyContinue }catch{}
     try{ Initialize-YumRecycleType; [void][YumRecycle]::PurgeFrom($tmp) }catch{}
 }
