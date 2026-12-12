@@ -64,7 +64,7 @@ function Get-YumFirstSentence {
     $t=([string]$Text -replace '\s+',' ').Trim()
     if(-not $t){return ''}
     $i=$t.IndexOf('. '); if($i -gt 20){$t=$t.Substring(0,$i+1)}
-    if($t.Length -gt $Max){$t=$t.Substring(0,$Max-1).TrimEnd()+'...'}
+    if($t.Length -gt $Max){$t=$t.Substring(0,[Math]::Max(1,$Max-3)).TrimEnd()+'...'}   # never longer than $Max
     return $t
 }
 

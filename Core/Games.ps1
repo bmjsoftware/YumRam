@@ -4,7 +4,8 @@ function Test-YumNameInList {
     param([string]$Name,[string[]]$List)
     if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
     $clean = $Name -replace '\.exe$',''
-    foreach ($item in @($List)) { if ($clean -ieq [string]$item) { return $true } }
+    # A hand-edited list may say "game.exe"; it is the same program as "game".
+    foreach ($item in @($List)) { if ($clean -ieq ([string]$item -replace '\.exe$','')) { return $true } }
     return $false
 }
 
@@ -129,11 +130,6 @@ function Get-YumDeviceKind {
     return $kind
 }
 
-function Get-YumOnBattery {
-    # $true when a laptop runs on its battery (Win32_Battery BatteryStatus 1 = discharging), else $false.
-    try{ foreach($b in @(Get-CimInstance Win32_Battery -ErrorAction Stop)){ if([int]$b.BatteryStatus -eq 1){ return $true } } }catch{}
-    return $false
-}
 
 function Get-YumGameGpuCheck {
     # On PCs with two graphics chips (a laptop's built-in one plus NVIDIA/AMD), Windows decides per app which one a

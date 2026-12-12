@@ -1,0 +1,620 @@
+# Functions that still have no test (Tests\CoverageTest.ps1). This list only shrinks: write a test, then delete the line.
+# Never add a line here for new code - give new code a test instead.
+# App\Bootstrap.ps1
+Write-YumBootLine
+# App\Cli.ps1
+ConvertTo-YumCliTime
+Get-YumCliOption
+Test-YumCliAppRunning
+Write-YumCliError
+Write-YumCliResult
+# Core\Benchmark.ps1
+Get-YumGpuLinkInfo
+Get-YumMemoryInfo
+Get-YumSpeedReport
+Initialize-YumStressType
+# Core\Bloatware.ps1
+Get-YumBootTime
+Get-YumOptionalBackgroundProcessCandidates
+Get-YumOptionalBackgroundProcesses
+Get-YumOptionalServiceCandidates
+Invoke-YumIntelligentStopService
+Invoke-YumStopOptionalBackgroundProcess
+Invoke-YumStopOptionalService
+Save-YumServiceJournal
+Test-YumOptionalBackgroundProcess
+Test-YumOptionalServiceSafety
+Test-YumUserApprovedOptionalServiceName
+# Core\ClamAv.ps1
+Get-YumClamAvState
+Get-YumOldClamAvInfo
+Get-YumQuarantineItemState
+Protect-YumQuarantinePayload
+Read-YumQuarantineIndexFile
+Remove-YumOldClamAv
+Repair-YumQuarantine
+Reset-YumRestoredPermissions
+Set-YumQuarantineItemState
+# Core\Cleanup.ps1
+Get-YumGoalNowGB
+Get-YumIntelligentServiceCandidates
+Get-YumPassLimit
+Invoke-YumBackgroundController
+Invoke-YumCleanup
+Invoke-YumCleanupToTarget
+Invoke-YumIntelligentServiceStops
+Publish-YumCleanupResult
+Request-YumSafeOptimization
+Update-YumSnapshotMemory
+# Core\Community.ps1
+ConvertTo-YumCommunityGameName
+Get-YumCommunityFilePath
+Start-YumCommunityFetch
+# Core\Config.ps1
+Add-YumConfiguredName
+ConvertTo-YumHashtable
+Get-YumConfigResetNoticePath
+Get-YumDefaultConfigPath
+Get-YumOptionalServices
+Get-YumRecycleBinRoom
+New-YumConfigFromDefaults
+Remove-YumConfiguredName
+# Core\ContextMenu.ps1
+Get-YumMenuClassFile
+Initialize-YumMenuNative
+Start-YumFileExplorerIfGone
+# Core\CpuBalance.ps1
+Get-YumCpuBalanceStatePath
+Get-YumCpuBalanceSummary
+Get-YumCpuKnowledge
+Get-YumCpuKnowledgePath
+Get-YumCpuKnowledgeSummary
+Get-YumOnBattery
+Get-YumRecordValue
+Start-YumCpuBenchmark
+# Core\Defender.ps1
+Get-YumAsrAction
+Get-YumDefenderPreference
+Get-YumDefenderUndoPath
+Start-YumDefenderChange
+# Core\DeviceUpdates.ps1
+Export-YumWingetList
+Get-YumAppKnown
+Get-YumAppUpdatePath
+Get-YumBiosDate
+Get-YumIdleSeconds
+Get-YumWingetInstalledIds
+New-YumUpdateRow
+Read-YumAppUpdateJson
+Test-YumWingetSource
+Test-YumWingetVersionText
+Write-YumAppUpdateJson
+# Core\Diagnostics.ps1
+Add-YumDiagFact
+Add-YumDiagPossible
+Add-YumDiagStep
+Get-YumBootTimeUtc
+Get-YumDiagCoverage
+Get-YumDiagDumps
+Get-YumDiagHardware
+Get-YumDiagSettings
+Get-YumDiagStorageMB
+Invoke-YumDiagLocked
+New-YumDiagIncident
+Save-YumDiagIncidents
+Set-YumDiagRecording
+Write-YumDiagJson
+# Core\DiskCleanup.ps1
+Get-YumCatList
+Get-YumFixedDriveRoots
+Get-YumOpenCacheApps
+Test-YumDiskAutoCleanDue
+# Core\Dns.ps1
+Get-YumDnsBenchmark
+Get-YumDnsUndoPath
+Get-YumHostsPath
+# Core\Duplicates.ps1
+Get-YumDuplicateSkipNames
+Get-YumQuickFingerprint
+Test-YumDuplicateSkipFolder
+Test-YumProgramFile
+Test-YumUnpackedProgram
+# Core\Elevation.ps1
+ConvertTo-YumSid
+Get-YumElevationHint
+Get-YumSidName
+Get-YumVersionText
+Remove-YumProtectedCopy
+Set-YumAdminOnlyAcl
+Test-YumRunningProtected
+# Core\GameCpuProfiles.ps1
+Get-YumCpuMask
+Get-YumGameCpuProfileFor
+Get-YumGameCpuSummary
+Get-YumGameCpuTestPath
+Get-YumGameCpuTestText
+New-YumGameCpuProfile
+Restore-YumGameCpuInterrupted
+Save-YumGameCpuRecords
+Set-YumGameCpuStatus
+Test-YumSameIds
+# Core\GameLaunch.ps1
+Find-YumGameDesktopShortcut
+Get-YumGameDesktopFolders
+Get-YumGameLaunchPath
+Get-YumGameShortcutExe
+Start-YumGameLaunchProcess
+Test-YumMainWindowShowing
+Write-YumPlayShortcut
+# Core\GamePower.ps1
+Get-YumGamePowerState
+Get-YumGamePowerStatePath
+Save-YumGamePowerState
+Set-YumGamePowerNote
+# Core\Games.ps1
+Find-YumGameProcess
+Get-YumCpuZoneTempC
+Get-YumGameExePath
+Get-YumGameFloorGB
+Get-YumGameSessionPath
+Get-YumGameSnapshot
+Set-YumGameGpuPreference
+Set-YumGameSessionValue
+# Core\Guard.ps1
+Complete-YumFileGuardScan
+Find-YumGuardKnownMalware
+Get-YumFileGuardExclusions
+Get-YumGuardDownloadSource
+Get-YumGuardMalwareHashes
+Initialize-YumFileWatchType
+Start-YumFileGuardScan
+# Core\HealthCheck.ps1
+Get-YumHealthItemLegacyKey
+Get-YumHealthKnownPath
+Test-YumRestartPending
+# Core\Intelligence.ps1
+Apply-YumManualOrganizationToRecord
+Get-YumCachedExecutableIdentity
+Get-YumExecutableIdentity
+Get-YumIntelligenceClassification
+Get-YumIntelligenceDbKey
+Get-YumIntelligenceDbPath
+Get-YumManualOrganizationPath
+Get-YumManualOrganizationsFromObject
+Get-YumRecordIdentityFields
+Load-YumIntelligenceDb
+Load-YumManualOrganizations
+# Core\LiveReadings.ps1
+Get-YumDiskTypes
+Get-YumGpuShortName
+Get-YumLiveTemps
+Initialize-YumGpuInfoType
+Initialize-YumNvmlType
+Start-YumLiveSampler
+# Core\Logging.ps1
+Get-YumLogPath
+Write-YumLogException
+# Core\MemoryReclaim.ps1
+Get-YumMemoryReclaimSnapshot
+Get-YumReclaimLearningKey
+Get-YumReclaimLearningPath
+Invoke-YumDeepRamReclaim
+Invoke-YumFreeRamNow
+Start-YumReclaimEffectivenessMonitor
+# Core\Native.ps1
+Enable-YumNativePrivilege
+Get-YumForegroundProcessId
+Invoke-YumSetSystemMemoryListCommand
+Invoke-YumTrimSystemFileCache
+# Core\Purpose.ps1
+Get-YumServiceDescriptionMap
+# Core\RansomGuard.ps1
+Get-YumRansomGuardFolders
+Show-YumRansomIncident
+Start-YumRansomGuard
+# Core\Research.ps1
+Add-YumResearchHistory
+Get-YumResearchFileHashCached
+Get-YumResearchHistoryPath
+Get-YumResearchKey
+Get-YumResearchOnlineProvider
+Get-YumResearchSignature
+Get-YumStartupRows
+Initialize-YumResearchSignatureCache
+Invoke-YumResearchOnlineProvider
+Load-YumResearchCache
+Save-YumResearchCache
+Set-YumResearchStatus
+Test-YumKnownSystemIdentity
+Test-YumResearchHasDurableIdentity
+# Core\Safety.ps1
+Test-YumProtectedProcess
+# Core\Scanner.ps1
+Get-YumProcessSnapshotRows
+Get-YumScannerAppRows
+Get-YumScannerProcessRows
+Get-YumScannerPublisherInfo
+Get-YumScannerServiceRows
+Get-YumServiceScanRows
+Get-YumSystemScan
+Initialize-YumScannerPublisherCache
+Invoke-YumNewSystemScan
+Test-YumScannerNameMatch
+Test-YumScannerProtectedProcess
+# Core\Security.ps1
+Get-YumAntivirusProducts
+Get-YumCellWidth
+Get-YumExtensionName
+Get-YumFileSigner
+Get-YumJsonProp
+Get-YumPrivacyAccess
+# Core\Shredder.ps1
+Get-YumShredFiles
+Set-YumShredMenu
+Test-YumShredFolderLink
+Test-YumShredMenu
+# Core\Startup.ps1
+Get-YumShortcutTarget
+New-YumStartupRow
+# Core\StartupDelay.ps1
+Get-YumApprovedValue
+Get-YumDelayedIdentity
+Get-YumDelayedRecordParts
+Get-YumReadyHistory
+Get-YumReadyHistoryPath
+Get-YumWindowsBootMs
+Read-YumDelayedStartFile
+Restore-YumDelayedApp
+# Core\StartupInventory.ps1
+Get-YumComServerFile
+Get-YumInventoryApproved
+Get-YumInventoryBrowsers
+Get-YumInventoryExplorer
+Get-YumInventoryValue
+Get-YumInventoryWindows
+New-YumInventoryResult
+Test-YumInventoryElevated
+# Core\Telemetry.ps1
+Get-YumCPU
+Get-YumGpu3D
+Get-YumProcessCpuMap
+Get-YumTelemetrySnapshot
+New-YumTelemetryRunspace
+Publish-YumSnapshot
+Start-YumControllerTimer
+Start-YumTelemetry
+Stop-YumTelemetry
+# Core\TelemetryWorker.ps1
+Fail-Worker
+Get-ForegroundPid
+Get-MemoryFast
+Publish-Aux
+Publish-Core
+# Core\Uninstaller.ps1
+Add-YumLeftoverRowText
+Add-YumUninstallHistory
+Find-YumSteamGameFolder
+Get-YumFolderPersonalHint
+Get-YumFolderSizeMB
+Get-YumFolderStats
+Get-YumLeftoverUsedFolders
+Get-YumMsiProductState
+Get-YumProgramAiSummary
+Get-YumProgramInfoCachePath
+Get-YumProgramMainExe
+Get-YumStoreApps
+Get-YumUninstallBackupDirectory
+Initialize-YumLockCheckType
+New-YumRestorePoint
+New-YumRunLeftoverRow
+New-YumTaskLeftoverRow
+# Core\Updates.ps1
+Add-YumTrustedUpdateExe
+Get-YumSafeZipType
+Get-YumTrustedUpdateExe
+Get-YumUpdateAttemptsPath
+Get-YumUpdateFeedUrl
+Get-YumUpdateRepository
+Get-YumUpdateRollbackPath
+Invoke-YumUpdateRequest
+New-YumUpdateFileList
+Receive-YumUpdateCheck
+Remove-YumUpdateNote
+Start-YumUpdateCheck
+Update-YumRepositoryMove
+# Core\VirusTotal.ps1
+Get-YumVirusTotalCache
+Get-YumVirusTotalCachePath
+# Core\Vpn.ps1
+Get-YumConnDnsOwners
+Get-YumConnValue
+Get-YumDnsResolverIps
+Get-YumIpOwner
+Get-YumSpeedColo
+Get-YumVpnStatePath
+# Core\Vram.ps1
+Get-YumGpuUndoStore
+Start-YumVramSampler
+Test-YumHybridGraphics
+# Core\WindowsBloat.ps1
+Add-YumBloatHistory
+Get-YumBloatHistoryPath
+Get-YumBloatRegistryKey
+Get-YumBloatUndoPath
+Get-YumIdleProcesses
+Get-YumPresentDeviceClasses
+Get-YumWindowsBloatApps
+Open-YumBloatStorePage
+Read-YumBloatJson
+Test-YumBloatNeverRemove
+# Core\WireGuard.ps1
+Find-YumWireGuard
+Get-YumVpnTunnelDisplayLabel
+Get-YumWireGuardStorePath
+Save-YumWireGuardList
+Start-YumVpnAdmin
+# Core\YumScan.ps1
+Get-YumScanEngineInfo
+Get-YumScanEngineSource
+Get-YumScanSigner
+Read-YumLastScanLog
+Save-YumOwnScanState
+Stop-YumMemoryFindProcess
+Test-YumLastScanFindsRecheck
+Test-YumOwnScanEngine
+Test-YumScanFile
+# Core\YumVpn.ps1
+Get-YumOwnTunnelStatus
+Get-YumVpnEngineFolder
+Get-YumVpnStatusFolder
+# UI\CommunityDialog.ps1
+Invoke-YumCommunityAfterBenchmark
+Set-YumCommunityGamesSent
+# UI\ContextMenuDialog.ps1
+Get-YumMenuEffectText
+Invoke-YumMenuToggle
+Start-YumMenuLoad
+# UI\DiagnosticsPage.ps1
+Complete-YumDiagPageJobs
+ConvertTo-YumDiagRow
+New-YumDiagChart
+New-YumDiagText
+Save-YumDiagExport
+Set-YumDiagButtonOn
+Set-YumDiagChoiceButtons
+Set-YumDiagRange
+Set-YumDiagTab
+Show-YumDiagExport
+Show-YumDiagIncident
+Show-YumDiagnostics
+Show-YumDiagPanel
+Start-YumDiagHardwareJob
+Start-YumDiagPageJob
+Start-YumDiagSamplesJob
+Update-YumDiagBanner
+Update-YumDiagCharts
+Update-YumDiagHardwareView
+Update-YumDiagIncidentsView
+Update-YumDiagPageTick
+Update-YumDiagStatusView
+# UI\Dialogs.ps1
+Add-YumOrganizationContextMenu
+ConvertTo-YumPlainHashtable
+Get-YumAboutSupportText
+Get-YumResearchStatusForUi
+Get-YumSettingsSearchIndex
+Initialize-YumSettingsShell
+Invoke-YumDialogAddSelectedItem
+Invoke-YumDialogEnterAdd
+Invoke-YumDialogRemoveSelectedItems
+Invoke-YumEndTask
+Invoke-YumServiceAdd
+Invoke-YumServiceApproveSelected
+Invoke-YumServiceRemove
+Set-YumIntelligenceFilter
+Show-YumInfoWindow
+Show-YumIntelligence
+Show-YumListManager
+Show-YumMessage
+Show-YumOrganizationMenuForItem
+Show-YumServiceManager
+Show-YumSystemScan
+Show-YumTopProcesses
+Start-YumIntelligenceScanAsync
+Start-YumSystemScanAsync
+Update-YumDialogList
+Update-YumIntelligenceActivityLook
+Update-YumIntelligenceCardHighlight
+Update-YumIntelligenceSelectionPanel
+Update-YumProcessExplanation
+Update-YumProcessRows
+Update-YumProcessVramText
+Update-YumServiceInventoryList
+Update-YumSystemScanList
+# UI\DiskCleanupPage.ps1
+ConvertTo-YumTidyRows
+Get-YumDiskPickable
+Get-YumDuplicateWhereChoices
+Set-YumCleanProgress
+Set-YumDiskPickAll
+Set-YumDiskRows
+Set-YumDupBusy
+Set-YumDupRows
+Set-YumOrphanBusy
+Show-YumDiskCleanup
+Start-YumDiskClean
+Start-YumDiskMeasure
+Start-YumDiskWork
+Start-YumOrphanRemoval
+Start-YumOrphanScan
+Start-YumShredRun
+Update-YumDiskButtons
+Update-YumDiskExplanation
+Update-YumDiskPickAll
+Update-YumDiskSummary
+Update-YumDupGroupsAfterRemoval
+Update-YumOrphanSummary
+# UI\GameCpuProfilesDialog.ps1
+Get-YumGameCpuPriorityChoices
+New-YumGameCpuMap
+Read-YumGameCpuEditor
+Save-YumGameCpuAll
+Save-YumGameCpuEditor
+Set-YumGameCpuPresetChoice
+Show-YumGameCpuProfileInEditor
+Show-YumGameCpuProfiles
+Update-YumGameCpuEditorState
+Update-YumGameCpuProfileList
+# UI\GameLaunchDialog.ps1
+Save-YumGameLaunchEditor
+Select-YumGameLaunchFile
+Show-YumGameLaunches
+Show-YumGameLaunchInEditor
+Update-YumGameLaunchList
+# UI\HealthPage.ps1
+Get-YumHealthLast
+Get-YumHealthLastPath
+Get-YumNavCounts
+Get-YumViewMode
+Invoke-YumHealthAction
+Save-YumHealthLast
+Start-YumHealthCheck
+Update-YumHealthExplanation
+Update-YumHealthLink
+Update-YumNavBadges
+Update-YumViewModeButtons
+# UI\MainWindow.ps1
+Get-YumHistoryPath
+Get-YumInstalledRamInfo
+Get-YumUiSnapshot
+Invoke-YumApplyTarget
+New-YumGraphText
+Set-YumGraphRange
+Start-YumApplicationUi
+Start-YumFirstIntelligenceScan
+Stop-YumSingleInstance
+Test-YumAdministrator
+Test-YumIntelligenceIntroDue
+Update-YumAutoUpdate
+Update-YumCleanupResultUI
+Update-YumCpuBalanceUi
+Update-YumGameCard
+Update-YumGpuRing
+Update-YumGraph
+Update-YumMemoryRing
+Update-YumNoticesUi
+Update-YumReclaimButtons
+Update-YumReclaimResultUI
+Update-YumTargetUi
+Update-YumUiFromSnapshot
+Update-YumUpdateUi
+# UI\MiniBar.ps1
+Get-YumMiniBarItems
+Hide-YumMiniBar
+Invoke-YumMiniBarMenu
+New-YumMiniBarMenu
+New-YumMiniStat
+Set-YumMiniBarLayout
+Set-YumMiniStat
+Show-YumFromMiniBar
+Show-YumMiniBar
+# UI\SecurityPage.ps1
+ConvertTo-YumQuarantineRows
+ConvertTo-YumThreatRow
+Invoke-YumVpnBigPower
+Invoke-YumVpnConfigWatch
+New-YumScanFindRow
+Remove-YumVirusTotalCleanFinds
+Select-YumSecurityArea
+Select-YumVpnConfigFile
+Set-YumScanMenu
+Show-YumSecurity
+Start-YumClamDbUpdate
+Start-YumDefenderJob
+Start-YumSecurityLoad
+Test-YumScanMenu
+Update-YumClamPanel
+Update-YumSecurityExplanation
+Update-YumWireGuardRows
+Watch-YumWireGuardJob
+# UI\Shell.ps1
+Get-YumPageBusyInfo
+Get-YumStatsPath
+Initialize-YumShell
+Invoke-YumPageFunction
+Register-YumGlobalHotkey
+Set-YumEmptyListText
+Set-YumHostContent
+Set-YumPageBusyBarPlace
+Set-YumSidebarCompact
+Test-YumPageAlive
+Test-YumPageShowing
+Update-YumFreedStatsUi
+Update-YumNavSelection
+Update-YumPageBusyUi
+Update-YumSidebarStatus
+Update-YumSideScanUi
+# UI\StartupPage.ps1
+Export-YumInventory
+Start-YumInventoryLoad
+Stop-YumInventoryLoad
+Update-YumInventoryDetails
+Update-YumInventoryList
+Update-YumStartupExplanation
+Update-YumStartupList
+# UI\Themes.ps1
+ConvertFrom-YumHsl
+ConvertTo-YumHexShade
+Get-YumHexLuminance
+Get-YumWindowsThemeInfo
+New-YumAccentRoles
+New-YumToneRoles
+# UI\Tray.ps1
+Hide-YumToTray
+Invoke-YumCloseToBackground
+New-YumTrayIconHandle
+Restart-YumAsAdministrator
+Show-YumMainWindow
+# UI\UninstallerPage.ps1
+ConvertTo-YumUninstallRow
+Get-YumLeftoverReport
+Set-YumUninstallBusy
+Show-YumLeftovers
+Show-YumUninstaller
+Start-YumLeftoverSearch
+Start-YumProgramLookup
+Start-YumUninstallFlow
+Start-YumUninstallLoad
+Start-YumUninstallRun
+Start-YumUnlistedLoad
+Stop-YumUninstallWait
+Update-YumUninstallExplanation
+Update-YumUninstallList
+Update-YumUninstallStrip
+# UI\UpdatesPage.ps1
+Invoke-YumUpdatesAction
+Set-YumUpdateRowState
+Set-YumUpdatesPickAll
+Start-YumProgramUpdates
+Start-YumPublisherCheck
+Start-YumUpdatesJob
+Start-YumUpdatesLoad
+Update-YumProgramRowsFromState
+Update-YumUpdateBusyUi
+Update-YumUpdatesExplanation
+Update-YumUpdatesList
+# UI\WindowChrome.ps1
+ConvertTo-YumThemedIcon
+Register-YumWindowLook
+Update-YumShortcutIcons
+# UI\WindowsBloatPage.ps1
+Confirm-YumBloat
+Get-YumBloatSelection
+Invoke-YumBloatRemoveApps
+Set-YumBloatAppRows
+Start-YumBloatScan
+Start-YumBloatWork
+Update-YumBloatButtons
+Update-YumBloatExplanation
+Update-YumBloatSettingsList
+Update-YumBloatSummary
