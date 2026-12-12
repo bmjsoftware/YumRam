@@ -653,8 +653,7 @@ function Start-YumDupScan {
     $ui.Details.Text=''
     $State.Shared=[hashtable]::Synchronized(@{Phase='';Files=0;Total=0;Done=0;Groups=0;Cancel=$false})
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,$Sh,[string]$Mode,[string[]]$Paths)
-        try{ [void][YumRamBackground]::Enter() }catch{}
+    [void]$ps.AddScript({ param([string]$Root,$Y,$Sh,[string]$Mode,[string[]]$Paths) try{ [void][YumRamBackground]::Enter() }catch{};
         foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\Duplicates.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Y
         if($Mode -eq 'Tidy'){
@@ -725,8 +724,7 @@ function Start-YumDupRemoval {
     Set-YumDupBusy -State $State -Busy $true -Text ('Moving {0} to the Recycle Bin…' -f $items.Count)
     $State.Ui.Stop.IsEnabled=$false
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,[string]$Mode,$Rows)
-        try{ [void][YumRamBackground]::Enter() }catch{}
+    [void]$ps.AddScript({ param([string]$Root,$Y,[string]$Mode,$Rows) try{ [void][YumRamBackground]::Enter() }catch{};
         foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\Duplicates.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Y
         if($Mode -eq 'Tidy'){ Remove-YumTidyItems -Rows $Rows }else{ Remove-YumDuplicateCopies -Rows $Rows }

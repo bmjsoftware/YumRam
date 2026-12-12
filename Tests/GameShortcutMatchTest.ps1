@@ -12,6 +12,11 @@ $repoRoot=Split-Path -Parent $PSScriptRoot
 $script:Yum.Config.Logging=$false
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
 $tmp=Join-Path $env:TEMP ('yum-gamematch-'+[guid]::NewGuid().ToString('N').Substring(0,8))
+# Windows stores shortcut targets in long form; GitHub's temp folder comes as a short 8.3 name (C:\Users\RUNNER~1\...),
+# so the test folder is turned into its long form first, the way a shortcut reads it back.
+[void][IO.Directory]::CreateDirectory($tmp)
+$probeSh=New-Object -ComObject WScript.Shell; $probe=Join-Path $tmp 'probe.lnk'; $ps0=$probeSh.CreateShortcut($probe); $ps0.TargetPath=$tmp; $ps0.Save()
+$tmp=[string]$probeSh.CreateShortcut($probe).TargetPath; [IO.File]::Delete((Join-Path $tmp 'probe.lnk'))
 $d1=Join-Path $tmp 'Desktop'; $d2=Join-Path $tmp 'Public'; $kept=Join-Path $tmp 'kept'
 foreach($d in $d1,$d2){ [void][IO.Directory]::CreateDirectory($d) }
 $script:Yum['TestGameDesktops']=@([pscustomobject]@{Path=$d1;Backup=(Join-Path $kept 'Desktop')},[pscustomobject]@{Path=$d2;Backup=(Join-Path $kept 'Public desktop')})

@@ -58,7 +58,10 @@ try{
 
     # 1c. The leftover removal turns that into "not removed: ..." (never "moved").
     $rr=Remove-YumPathToRecycleBin -Path $b -Tries 1
-    Assert-That (-not $rr.Ok -and [string]$rr.Why -match '^not removed: Windows') ('Leftovers report it as not removed: {0}' -f $rr.Why)
+    # As administrator the leftover removal may unlock the folder and remove it (4fcd8fd; GitHub's test machine runs as
+    # administrator); then it must really be gone. Otherwise it says "not removed: ..." - never "moved" while it is there.
+    if($rr.Ok){ Assert-That ($admin -and -not [IO.Directory]::Exists($b)) ('Leftovers say removed only when the folder is gone, and only as administrator: {0}' -f $rr.Why) }
+    else{ Assert-That ([string]$rr.Why -match '^not removed: Windows' -and [IO.Directory]::Exists($c)) ('Leftovers report it as not removed: {0}' -f $rr.Why) }
 
     # 3. Unlock opens nothing that is not locked, and never follows a link.
     Assert-That ([YumRecycle]::Unlock((Join-Path $base 'missing')) -eq 0) 'Unlock of a missing path does nothing.'

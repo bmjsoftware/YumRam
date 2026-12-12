@@ -44,7 +44,9 @@ try{
 
     # 2. Safety.
     $roots=@(Get-YumDistinctRoots -Path @("$tmp\a\inner","$tmp\a",$tmp,"$tmp\a","$tmp\missing",''))
-    Assert-That ($roots.Count -eq 1 -and $roots[0].TrimEnd('\') -eq $tmp) ('Nested and repeated folders become one: {0}' -f ($roots -join '; '))
+    # The temp folder may come as a short 8.3 name (GitHub: C:\Users\RUNNER~1\...); the roots are in their long form.
+    $tmpLong=@(Get-YumDistinctRoots -Path @($tmp))[0]
+    Assert-That ($roots.Count -eq 1 -and $roots[0].TrimEnd('\') -ieq ([string]$tmpLong).TrimEnd('\')) ('Nested and repeated folders become one: {0} (expected {1})' -f ($roots -join '; '),$tmpLong)
     Assert-That (@(Get-YumDistinctRoots -Path @("$tmp\a","$tmp\ab")).Count -eq 1) 'A folder that does not exist is dropped.'
     New-Item -ItemType Directory "$tmp\ab" | Out-Null
     Assert-That (@(Get-YumDistinctRoots -Path @("$tmp\a","$tmp\ab")).Count -eq 2) 'A folder whose name only starts the same is not inside the other.'

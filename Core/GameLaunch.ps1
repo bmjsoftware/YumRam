@@ -314,10 +314,10 @@ function Rename-YumGamePlayShortcut {
                 if(-not (Test-YumPlayShortcut -Info (Get-YumShortcutInfo -Path $f -Shell $sh) -Name $OldName)){ continue }
                 try{
                     $s=$sh.CreateShortcut($f); $s.Arguments=('--play "{0}"' -f $NewName); $s.Description=('Frees memory from idle programs, then starts {0}.' -f $NewName); $s.Save(); $n++
-                    $base=[IO.Path]::GetFileNameWithoutExtension($f)
-                    $kept=@(); if([IO.Directory]::Exists($d.Backup)){ $kept=@([IO.Directory]::GetFiles($d.Backup,($base+'.*'))) }
+                    $stem=[IO.Path]::GetFileNameWithoutExtension($f)
+                    $kept=@(); if([IO.Directory]::Exists($d.Backup)){ $kept=@([IO.Directory]::GetFiles($d.Backup,($stem+'.*'))) }
                     $to=Join-Path $d.Path ($NewName+'.lnk')
-                    if($base -ieq $OldName -and $kept.Count -eq 0 -and -not [IO.File]::Exists($to) -and $NewName.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -lt 0){ [IO.File]::Move($f,$to) }
+                    if($stem -ieq $OldName -and $kept.Count -eq 0 -and -not [IO.File]::Exists($to) -and $NewName.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -lt 0){ [IO.File]::Move($f,$to) }
                 }catch{ try{ Write-YumLog ('Play with YUMRAM: {0} could not be renamed: {1}' -f $f,$_.Exception.Message) }catch{} }
             }
         }
