@@ -241,15 +241,20 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   say "close OpenOffice and try again". (4) Windows Desktop Runtime 10.0.15 (x86) stays "NotChanged" after 10.0.16
   installs side by side - check, so it is not offered forever.
 - [x] **5.28.8 release notes must name #57** (Steam games in Play with YUMRAM: found by program or Steam shortcut, 99344b0; a Unity game's own program wins over online-service starters, 296b383). QA-verified 2026-12-12.
-- [ ] **Signed files that match a rule: show them, do not hide them (reader idea via QA, 2026-12-12; with #35)** - today
-  Select-YumCountedScanFinds drops a rule match on a validly signed program and it only appears in last-yumram-scan.txt
-  as "Not counted". A signature says who made a file, not that it is safe (signed-but-vulnerable drivers are real). Show
-  signed rule matches on the Security page as "Worth a look" (not counted as a threat, one-click "Show in folder" / "It's
-  fine, hide it"), at least for .sys drivers; check drivers against Microsoft's vulnerable-driver blocklist (offline copy,
-  no new network call unless the privacy page says so). Plus a regression set (the original 102-file list was not kept):
-  QA exported the 64 "Not counted" finds of the 2026-12-11 full scan (2 third-party: Overwolf's signed updater, HidHide's
-  updater.dll; 62 YUMRAM's own copies) as a local TSV - build a test from hashes only (no local paths in the repo) that none
-  is counted as a threat; the whole-PC scan for #35 adds more third-party cases.
+- [ ] **5.28.9 or later (CEO 2026-12-12; reader idea on the false-alarms article, no public date promised)**
+  - **Signed but vulnerable drivers.** Today Select-YumCountedScanFinds drops a rule match on a validly signed file to
+    "Not counted" (report only). A signature says who made a file, not that it is safe. For .sys drivers: check the file's
+    hash against (a) Microsoft's vulnerable-driver blocklist - Windows already keeps it on every PC at
+    C:\Windows\System32\CodeIntegrity\driversipolicy.p7b (signed policy, needs parsing) and Microsoft publishes the XML -
+    and/or (b) the open LOLDrivers list (check the licence before bundling). Import both at build time in
+    Tools/Build-ThreatDb.ps1 into the signed threat database, so user PCs make no new network call. A match shows on
+    Security as "Worth a look" (not counted, not red) with Show in folder / It's fine, hide it. Size: about 2-3 days
+    (1 import + DB field, 0.5 scan + Security row, 0.5-1 tests incl. a signed-driver case and the privacy-page check).
+  - **Permanent false-alarm regression set.** On every rules update (where the daily clean-Windows set is already
+    scanned), also scan a fixed set that looks like the old false alarms: public copies or synthetic equivalents,
+    nothing from the owner's PC (QA's 2026-12-11 export stays local; it only shows the kinds: signed updaters like
+    Overwolf's and HidHide's, and YUMRAM's own scripts and old release zips). The rules update fails if any is counted
+    as a threat. QA helps build it. Size: about 1-2 days.
 - [ ] **Design picks (CEO 2026-12-12, from Docs/Design/REVIEW-2026-12.md)** - after #35, #56 and the tests, which stay first:
   - 5.28.8: #5 readable button text in every theme (+ a theme contrast test); #3 "Restart as administrator" bar on Security,
     Startup, Windows bloat and Reclaim center (reuse Disk cleanup's bar); #4 Simple view emphasis (filled button only on
