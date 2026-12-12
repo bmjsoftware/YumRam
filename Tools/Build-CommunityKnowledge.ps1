@@ -29,6 +29,11 @@ foreach($s in $subs){ if([string]$s.Kind -eq 'yumram-game-sessions'){ continue }
 # The same results posted twice count once.
 $seen=@{};$unique=@();foreach($s in $ok){ $k=(ConvertTo-Json -InputObject $s.Results -Depth 5 -Compress)+'|'+[string]$s.Machine.Cpu; if(-not $seen.ContainsKey($k)){$seen[$k]=$true;$unique+=$s} }
 
+# One PC, one vote (5.28.8). There is no ID, so a PC is the hardware it shared: CPU, cores, threads, cache groups,
+# laptop or desktop and Windows build. A PC that shared many times counts once (its newest result); two identical PCs
+# on the same Windows build also count once, so the 3-PC bar can only be under-counted, never reached by one PC.
+$pcKey={ param($s) $m=$s.Machine; '{0}|{1}|{2}|{3}|{4}|{5}' -f (Get-YumCpuKey ([string]$m.Cpu)),[int]$m.Cores,[int]$m.Threads,[int]$m.CacheGroups,[bool]$m.Laptop,[string]$m.Windows }
+$unique=@($unique | Group-Object { & $pcKey $_ } | ForEach-Object { @($_.Group | Sort-Object { [string]$_.Day })[-1] })
 function Get-Median([double[]]$v){ $s=@($v | Sort-Object); if($s.Count -eq 0){return 0}; $m=[int][math]::Floor($s.Count/2); if($s.Count % 2){return $s[$m]}; return ($s[$m-1]+$s[$m])/2 }
 $cpus=@()
 foreach($g in @($unique | Group-Object { Get-YumCpuKey ([string]$_.Machine.Cpu) })){

@@ -76,7 +76,8 @@ try{
     Assert-That ($null -ne $adv -and $adv.Level -eq 'Strong' -and $adv.Reason -match 'shared by 4 people') 'Advice from shared results says where it came from.'
 
     # 7. Builder: medians, rejects junk, counts contributors, dedupes.
-    $subs=@(); foreach($v in 90,100,400){ $s=ConvertTo-Json -InputObject $p -Depth 6 | ConvertFrom-Json; $s.Results[0].Low1.Strong=$v; $s.Machine.Cpu='Test CPU 9000'; $subs+=$s }
+    $subs=@(); foreach($v in 90,100,400){ $s=ConvertTo-Json -InputObject $p -Depth 6 | ConvertFrom-Json; $s.Results[0].Low1.Strong=$v; $s.Machine.Cpu='Test CPU 9000'; $s.Machine.Windows=('Windows 11 build {0}' -f (22000+$v)); $subs+=$s }   # 3 different PCs
+    foreach($v in 70,71,72){ $s=ConvertTo-Json -InputObject $p -Depth 6 | ConvertFrom-Json; $s.Results[0].Low1.Strong=$v; $s.Machine.Cpu='One PC CPU 5'; $subs+=$s }   # one PC, 3 results: stays private
     $subs+=($subs[0]); $junk=ConvertTo-Json -InputObject $bad -Depth 6 | ConvertFrom-Json; $subs+=$junk
     foreach($v in 50,60){ $s=ConvertTo-Json -InputObject $p -Depth 6 | ConvertFrom-Json; $s.Results[0].Low1.Strong=$v; $s.Machine.Cpu='Rare CPU 7'; $subs+=$s }   # only 2 PCs: stays private
     $ex=Join-Path $tmp 'export.json'; ConvertTo-Json -InputObject $subs -Depth 8 | Set-Content -LiteralPath $ex -Encoding UTF8
@@ -84,7 +85,7 @@ try{
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Tools\Build-CommunityKnowledge.ps1') -ExportFile $ex -Out $out | Out-Null
     $built=Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
     $c=@($built.Cpus)[0]
-    Assert-That (@($built.Cpus).Count -eq 1 -and -not (Get-Content -LiteralPath $out -Raw).Contains('Rare CPU')) 'A CPU with fewer than 3 contributors is not published.'
+    Assert-That (@($built.Cpus).Count -eq 1 -and -not (Get-Content -LiteralPath $out -Raw).Contains('Rare CPU') -and -not (Get-Content -LiteralPath $out -Raw).Contains('One PC CPU')) 'A CPU with fewer than 3 different PCs is not published (one PC sharing 3 times counts once).'
     Assert-That ($c.Contributors -eq 3) ('Duplicate and junk not counted: {0} contributors.' -f $c.Contributors)
     $med=[double](@($c.Knowledge | Where-Object { $_.Load -eq 'Saturating' })[0].Low1.Strong)
     Assert-That ($med -eq 100) ('Median keeps one odd result (400) from moving the advice: {0}.' -f $med)
