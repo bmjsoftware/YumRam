@@ -16,7 +16,7 @@ function Save-YumConfig { return $true }   # never the real settings file
 
 # ---- False-alarm rules
 $fa=@(Get-Content (Join-Path $repoRoot 'Core\Rules\yumram-false-alarms.txt') | Where-Object { $_ -and $_ -notmatch '^\s*#' } | ForEach-Object { $_.Trim() })
-foreach($n in 'rar_with_js','UPX','suspicious_packer_section','Bolonyokte','memory_shylock','Cerberus','PM_Zip_with_js','Njrat','rootkit','MALPEDIA_Win_Sadbridge_Auto','xtreme_rat','lost_door','SurtrStrings','Surtr'){ Assert-That ($fa -contains $n) ("{0} is switched off." -f $n) }
+foreach($n in 'rar_with_js','UPX','suspicious_packer_section','Bolonyokte','memory_shylock','Cerberus','PM_Zip_with_js','Njrat','rootkit','MALPEDIA_Win_Sadbridge_Auto','xtreme_rat','lost_door','SurtrStrings','Surtr','GEN_PowerShell'){ Assert-That ($fa -contains $n) ("{0} is switched off." -f $n) }
 'False-alarm list: OK'
 
 # ---- Which finds count

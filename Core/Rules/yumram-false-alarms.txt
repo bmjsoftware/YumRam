@@ -55,3 +55,8 @@ lost_door
 # index. Surtr fires whenever SurtrStrings does; SurtrCode (the malware's code bytes) stays on.
 SurtrStrings
 Surtr
+# GEN_PowerShell (GEN_PowerShell): 'powershell' plus '-nop', '-w hidden' and '-enc' anywhere, any case - '-nop' is part of
+# '-NoProfile' and '-enc' of '-Encoding', so a normal setup script that writes UTF-8 logs and starts a server hidden
+# matched (an AI-chat setup script in Documents). YUMRAM's own script check still catches the real thing: '-enc'
+# followed by a long encoded command (Heuristic, B64Run).
+GEN_PowerShell
