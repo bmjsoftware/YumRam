@@ -225,6 +225,14 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   (1,360 MB -> 610 MB on the 30 biggest program files) by handing freed memory back during the scan. Reading big files in
   pieces was tried and dropped: no lower peak, 46% slower, and patterns with an open length could match differently
   (Docs\SCAN-BENCHMARK.md).
+- [ ] **Update all: what the real run on 5.28.7 showed (QA 2026-12-12, #43 passed: 3 of 7 updated) - 5.28.8**:
+  (1) Deno and FFmpeg-for-yt-dlp fail every time with 0x8A15007D (winget: not allowed from an administrator context for
+  packages installed for one user). The no-prompt copy always runs as administrator, so run winget for user-scope packages
+  un-elevated as the signed-in user, or leave them out there with a plain note - never offer something that cannot work.
+  (2) Map known winget codes to plain words plus what to do (no bare "winget reported 0x8A15007D").
+  (3) OpenOffice 0x8A150006 / 1603 says "usually it needs administrator rights" while YUMRAM already is: as administrator,
+  say "close OpenOffice and try again". (4) Windows Desktop Runtime 10.0.15 (x86) stays "NotChanged" after 10.0.16
+  installs side by side - check, so it is not offered forever.
 - [ ] **Faster full scan (user 2026-12-12: "its taking to long" - 5.28.8)**: a whole-PC scan of this PC (858,000 files, 673,000 of
   them in the user folder: WSL, Python environments, caches) ran over 2 hours and reached only 465,000 files. Measured: only
   4-6 of 16 processor threads busy, disk 3% busy, 15 workers no faster than 8, so the brake is inside the scanner. Next:
