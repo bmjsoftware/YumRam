@@ -237,6 +237,15 @@ function Get-YumThemeCards {
     }
 }
 
+function Request-YumThemeRestart {
+    # 5.28.7: after Apply with a new theme. Windows' WPF styles are fixed when a window is built, so a new theme
+    # shows after a restart (a few seconds; YUMRAM opens on the same page). The user chooses.
+    param([string]$Label)
+    $r=Show-YumConfirmOption -Title 'YUMRAM - Theme' -Heading ('Restart YUMRAM to show {0}?' -f $Label) -Message ('{0} is saved. YUMRAM shows it after a restart - it takes a few seconds and nothing else changes. Or keep going and it is used the next time YUMRAM starts.' -f $Label) -OkText 'Restart now' -CancelText 'Later'
+    if($r.Ok){ [void](Restart-YumApp) }
+    return [bool]$r.Ok
+}
+
 function Restart-YumApp {
     # 5.28: start a fresh YUMRAM (same rights as now) and close this one - used after a theme change.
     try{

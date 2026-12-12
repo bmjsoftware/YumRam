@@ -711,6 +711,38 @@ static class YumramLauncher
             }
         }
         catch { }
+        RestoreGameShortcuts(rootFull);
+    }
+
+    // 5.28.7: "Put a shortcut on my desktop" swaps a game's own desktop shortcut for one that starts it through YUMRAM
+    // (same name and picture) and keeps the original in <YUMRAM folder>\Game shortcuts\Desktop or \Public desktop
+    // (Core\GameLaunch.ps1 Get-YumGameDesktopFolders). Uninstall puts every original back and removes YUMRAM's one -
+    // only when it starts THIS YUMRAM.
+    internal static void RestoreGameShortcuts(string rootFull)
+    {
+        var places = new[] {
+            new[] { "Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) },
+            new[] { "Public desktop", Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory) } };
+        foreach (var p in places)
+        {
+            try
+            {
+                string kept = Path.Combine(Path.Combine(rootFull, "Game shortcuts"), p[0]), desk = p[1];
+                if (string.IsNullOrEmpty(desk) || !Directory.Exists(desk) || !Directory.Exists(kept)) continue;
+                foreach (string b in Directory.GetFiles(kept))
+                {
+                    try
+                    {
+                        string ours = Path.Combine(desk, Path.GetFileNameWithoutExtension(b) + ".lnk");
+                        if (File.Exists(ours) && PointsInto(ShortcutTarget(ours), rootFull)) File.Delete(ours);
+                        string back = Path.Combine(desk, Path.GetFileName(b));
+                        if (!File.Exists(back)) File.Copy(b, back);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
     }
 
     // 5.28.6 (GitHub #39): results of the checked administrator helper (Core\Elevation.ps1 Get-YumAdminResultsFolder) and

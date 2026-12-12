@@ -39,7 +39,7 @@
               <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                 <Button x:Name="Play" Content="Play" Style="{StaticResource PrimaryButton}" MinWidth="110" Margin="0,0,10,0"/>
                 <Button x:Name="Shortcut" Content="Put a shortcut on my desktop" Style="{StaticResource GhostButton}"
-                        ToolTip="A desktop shortcut that does the same as Play: prepare, then start the game. YUMRAM starts too if it is not running."/>
+                        ToolTip="Makes the game's desktop shortcut do the same as Play: prepare, then start the game (YUMRAM starts too if it is not running). Same name and picture - the original is kept and comes back if you remove the game here."/>
               </StackPanel>
               <TextBlock Text="Name" Style="{StaticResource Label}"/>
               <TextBox x:Name="GameName" MaxLength="60" AutomationProperties.Name="Game name"/>
@@ -49,7 +49,7 @@
                 <Button x:Name="BrowseTarget" DockPanel.Dock="Right" Content="Browse…" Style="{StaticResource GhostButton}" Margin="8,0,0,0"/>
                 <TextBox x:Name="GameTarget" AutomationProperties.Name="Game program, shortcut or launcher link"/>
               </DockPanel>
-              <TextBlock x:Name="TargetHelp" Style="{StaticResource Hint}" Text="The game's program (.exe), its shortcut (.lnk / .url), or a launcher link such as steam://rungameid/730. Your launcher's own shortcuts are never changed."/>
+              <TextBlock x:Name="TargetHelp" Style="{StaticResource Hint}" Text="The game's program (.exe), its shortcut (.lnk / .url), or a launcher link such as steam://rungameid/730. Your launcher is never changed."/>
 
               <TextBlock Text="Extra options (optional)" Style="{StaticResource Label}"/>
               <TextBox x:Name="GameArgs" AutomationProperties.Name="Extra options"/>
@@ -69,7 +69,7 @@
 
     <DockPanel Grid.Row="2" Margin="0,12,0,0">
       <Button x:Name="Close" DockPanel.Dock="Right" Content="Close" Style="{StaticResource GhostButton}" MinWidth="90" Margin="8,0,0,0" IsCancel="True"/>
-      <Button x:Name="Save" DockPanel.Dock="Right" Content="Save" Style="{StaticResource GhostButton}" MinWidth="90"/>
+      <Button x:Name="Save" DockPanel.Dock="Right" Content="Save and close" Style="{StaticResource PrimaryButton}" MinWidth="120"/>
       <TextBlock x:Name="Problem" Foreground="{StaticResource Warning}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
     </DockPanel>
   </Grid>

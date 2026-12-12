@@ -181,10 +181,12 @@
       <TabItem Header="Appearance">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="820" HorizontalAlignment="Left">
           <TextBlock Text="Appearance" Style="{StaticResource PageTitle}"/>
-          <TextBlock Text="Pick how YUMRAM looks. Your pick is saved at once (no Apply needed) and used from the next start - Restart now shows it straight away." Style="{StaticResource PageIntro}"/>
+          <TextBlock Text="Pick how YUMRAM looks, then press Apply. YUMRAM asks whether to restart now to show it, or use it the next time it starts." Style="{StaticResource PageIntro}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <TextBlock Text="Theme" Style="{StaticResource RowLabel}" FontWeight="SemiBold" Margin="0,0,0,12"/>
             <ListBox x:Name="ThemeList" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Themes">
+              <!-- 5.28.7: no scroll area of its own - it used to catch the mouse wheel, so the page did not scroll with the pointer over the cards -->
+              <ListBox.Template><ControlTemplate TargetType="ListBox"><ItemsPresenter/></ControlTemplate></ListBox.Template>
               <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
               <ListBox.ItemTemplate>
                 <DataTemplate>
@@ -209,7 +211,6 @@
               </ListBox.ItemTemplate>
             </ListBox>
             <DockPanel Margin="0,6,0,0">
-              <Button x:Name="ThemeRestart" DockPanel.Dock="Right" Content="Restart now" Style="{StaticResource PrimaryButton}" Visibility="Collapsed" MinWidth="130"/>
               <TextBlock x:Name="ThemeNote" Text="" Style="{StaticResource Caption}" VerticalAlignment="Center" TextWrapping="Wrap"/>
             </DockPanel>
           </StackPanel></Border>

@@ -29,11 +29,13 @@ function Show-YumGameLaunches {
         $name=$base; $i=2; while(@($st.Games | Where-Object { $_.Name -ieq $name }).Count){ $name=('{0} {1}' -f $base,$i); $i++ }
         $g=ConvertTo-YumGameLaunch ([pscustomobject]@{Name=$name;Target=$file;Prepare=$true})
         [void]$st.Games.Add($g); Update-YumGameLaunchList -State $st -Select ($st.Games.Count-1)
-        $chk=Test-YumGameLaunchTarget -Target $file; $st.Ui.Problem.Text=$(if($chk.Ok){''}else{$chk.Reason})
+        $chk=Test-YumGameLaunchTarget -Target $file; Set-YumGameLaunchNote -State $st -Text $(if($chk.Ok){''}else{$chk.Reason})
     })
     $ui.RemoveGame.Add_Click({ param($sender,$e)
         $st=$sender.Tag.Tag; if($st.Index -lt 0){ return }
+        $gone=[string]$st.Games[$st.Index].Name
         $st.Games.RemoveAt($st.Index); $st.Index=-1
+        try{ [void](Restore-YumGameDesktopShortcut -Name $gone) }catch{ Write-YumLogException -Context 'Game shortcut restore failed' -Exception $_.Exception }   # 5.28.7
         Update-YumGameLaunchList -State $st -Select ([math]::Min(0,$st.Games.Count-1))
         [void](Save-YumGameLaunchAll -State $st)
     })
@@ -42,18 +44,24 @@ function Show-YumGameLaunches {
         $st.Ui.GameTarget.Text=$file
         if($file -match '\.exe$'){ $st.Ui.GameExe.Text=[IO.Path]::GetFileName($file) }
     })
-    $ui.GameTarget.Add_LostFocus({ param($sender,$e) $st=$sender.Tag.Tag; $chk=Test-YumGameLaunchTarget -Target $sender.Text; $st.Ui.Problem.Text=$(if($chk.Ok -or -not $sender.Text){''}else{$chk.Reason}) })
-    $ui.Save.Add_Click({ param($sender,$e) $st=$sender.Tag.Tag; [void](Save-YumGameLaunchAll -State $st) })
+    $ui.GameTarget.Add_LostFocus({ param($sender,$e) $st=$sender.Tag.Tag; $chk=Test-YumGameLaunchTarget -Target $sender.Text; Set-YumGameLaunchNote -State $st -Text $(if($chk.Ok -or -not $sender.Text){''}else{$chk.Reason}) })
+    # 5.28.7: Save used to save without a sign, so it looked like nothing happened. It now saves and closes (the
+    # list is kept); a problem keeps the window open and says what is wrong.
+    $ui.Save.Add_Click({ param($sender,$e) $st=$sender.Tag.Tag; if(Save-YumGameLaunchAll -State $st){ try{ Show-YumToast -Text 'Play with YUMRAM: saved.' }catch{}; $st.Window.Close() } })
     $ui.Play.Add_Click({ param($sender,$e)
         $st=$sender.Tag.Tag; if(-not (Save-YumGameLaunchAll -State $st)){ return }
         $r=Start-YumPreparedGame -Game $st.Games[$st.Index]
-        $st.Ui.Problem.Text=$(if($r.Started){''}else{[string]$r.Text})
+        Set-YumGameLaunchNote -State $st -Text $(if($r.Started){''}else{[string]$r.Text})
         if($r.Started){ $st.Window.Close() }
     })
     $ui.Shortcut.Add_Click({ param($sender,$e)
         $st=$sender.Tag.Tag; if(-not (Save-YumGameLaunchAll -State $st)){ return }
-        try{ $l=New-YumGameShortcut -Game $st.Games[$st.Index]; $st.Ui.Problem.Text=''; try{ Show-YumToast -Text ('Shortcut on your desktop: {0}' -f [IO.Path]::GetFileNameWithoutExtension($l)) }catch{} }
-        catch{ $st.Ui.Problem.Text=('The shortcut could not be made: {0}' -f $_.Exception.Message) }
+        try{
+            $r=New-YumGameShortcut -Game $st.Games[$st.Index]; $nm=[IO.Path]::GetFileNameWithoutExtension([string]$r.Path)
+            if($r.NewTarget){ $st.Games[$st.Index].Target=[string]$r.NewTarget; $st.Loading=$true; try{ $st.Ui.GameTarget.Text=[string]$r.NewTarget }finally{ $st.Loading=$false }; [void](Save-YumGameLaunchAll -State $st) }
+            Set-YumGameLaunchNote -State $st -Ok -Text $(if($r.Replaced){ 'Done - "{0}" on your desktop now starts the game through YUMRAM. Same name and picture; the original is kept and comes back if you remove the game here.' -f $nm }else{ 'Done - "{0}" is on your desktop.' -f $nm })
+        }
+        catch{ Set-YumGameLaunchNote -State $st -Text ('The shortcut could not be made: {0}' -f $_.Exception.Message) }
     })
     $ui.Close.Add_Click({ param($sender,$e) $sender.Tag.Close() })
     $w.Add_Closing({ param($sender,$e)
@@ -107,6 +115,13 @@ function Show-YumGameLaunchInEditor {
     } finally { $State.Loading=$false }
 }
 
+function Set-YumGameLaunchNote {
+    # 5.28.7: the line next to Save - green when something worked, orange for a problem.
+    param($State,[string]$Text,[switch]$Ok)
+    $State.Ui.Problem.Text=$Text
+    try{ $State.Ui.Problem.Foreground=$State.Ui.Problem.TryFindResource($(if($Ok){'Success'}else{'Warning'})) }catch{}
+}
+
 function Save-YumGameLaunchEditor {
     # Editor -> list. $false (and the reason shown) when the entry is not usable yet.
     param($State,[switch]$Quiet)
@@ -117,13 +132,13 @@ function Save-YumGameLaunchEditor {
         $State.Games[$State.Index]=$g
         if([string]$State.Ui.GameList.Items[$State.Index] -ne $g.Name){ $State.Loading=$true; try{ $State.Ui.GameList.Items[$State.Index]=$g.Name; $State.Ui.GameList.SelectedIndex=$State.Index }finally{ $State.Loading=$false } }
         return $true
-    }catch{ if(-not $Quiet){ $State.Ui.Problem.Text=$_.Exception.Message }; return $false }
+    }catch{ if(-not $Quiet){ Set-YumGameLaunchNote -State $State -Text $_.Exception.Message }; return $false }
 }
 
 function Save-YumGameLaunchAll {
     param($State)
     if(-not (Save-YumGameLaunchEditor -State $State)){ return $false }
-    if($State.Index -ge 0){ $chk=Test-YumGameLaunchTarget -Target $State.Games[$State.Index].Target; if(-not $chk.Ok){ $State.Ui.Problem.Text=$chk.Reason; return $false } }
-    try{ Save-YumGameLaunches -Games @($State.Games.ToArray()); $State.Saved=(ConvertTo-Json -InputObject @($State.Games.ToArray()) -Depth 4 -Compress); $State.Ui.Problem.Text=''; return $true }
-    catch{ $State.Ui.Problem.Text=$_.Exception.Message; return $false }
+    if($State.Index -ge 0){ $chk=Test-YumGameLaunchTarget -Target $State.Games[$State.Index].Target; if(-not $chk.Ok){ Set-YumGameLaunchNote -State $State -Text $chk.Reason; return $false } }
+    try{ Save-YumGameLaunches -Games @($State.Games.ToArray()); $State.Saved=(ConvertTo-Json -InputObject @($State.Games.ToArray()) -Depth 4 -Compress); Set-YumGameLaunchNote -State $State -Text ''; return $true }
+    catch{ Set-YumGameLaunchNote -State $State -Text $_.Exception.Message; return $false }
 }

@@ -11,7 +11,7 @@
       <TextBlock x:Name="Heading" Text="" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
     </DockPanel>
     <TextBlock x:Name="Message" Grid.Row="1" Text="" TextWrapping="Wrap" LineHeight="20" Margin="36,10,0,0"/>
-    <Border Grid.Row="2" Margin="36,14,0,0" Padding="12,10" CornerRadius="6" Background="{StaticResource Surface2}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+    <Border x:Name="OptionBox" Grid.Row="2" Margin="36,14,0,0" Padding="12,10" CornerRadius="6" Background="{StaticResource Surface2}" BorderBrush="{StaticResource Line}" BorderThickness="1">
       <StackPanel>
         <CheckBox x:Name="Option" IsChecked="True" FontWeight="SemiBold"><TextBlock x:Name="OptionText" Text="" TextWrapping="Wrap"/></CheckBox>
         <TextBlock x:Name="OptionNote" Text="" FontSize="12" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="22,4,0,0"/>

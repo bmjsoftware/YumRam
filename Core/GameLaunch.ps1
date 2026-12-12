@@ -5,7 +5,8 @@
 #
 # Only a game started from here (the Play button or its desktop shortcut, YUMRAM.exe --play "<name>") is prepared
 # BEFORE it starts. A game started anywhere else is only noticed once it runs; that is called post-start detection
-# and never a preparation. Launcher shortcuts (Steam, Epic, Battle.net ...) are never rewritten.
+# and never a preparation. Launcher programs are never changed; 5.28.7: "Put a shortcut on my desktop" swaps the game's own
+# desktop shortcut for one that starts it through YUMRAM (same name and picture) and keeps the original to put back.
 #
 # Order: check the launch target -> Game preparation (Invoke-YumMemoryReclaim -Mode GamePrep on the controller worker,
 # idle programs only, partial trims, no global memory operations) -> start the game. The preparation has a time
@@ -158,20 +159,153 @@ function Invoke-YumPlayRequests {
     }catch{ try{ Write-YumLogException -Context 'Play request failed' -Exception $_.Exception }catch{} }
 }
 
-function New-YumGameShortcut {
-    # A desktop shortcut "<name> (prepared by YUMRAM)" -> YUMRAM.exe --play "<name>", with the game's own icon.
-    param([Parameter(Mandatory)]$Game)
+function Get-YumGameShortcutExe {
     # The protected (no-prompt) copy keeps the user-facing YUMRAM.exe in the data folder, which the user can write to.
     $exe=[IO.Path]::Combine([string]$script:Yum.ConfigDirectory,'YUMRAM.exe');   # the program itself (not a settings file)
     if(-not (Test-Path -LiteralPath $exe)){ $exe=Join-Path ([string]$script:Yum.Root) 'YUMRAM.exe' }
     if(-not (Test-Path -LiteralPath $exe)){ throw 'YUMRAM.exe was not found next to YUMRAM (a development copy?).' }
-    $desk=[Environment]::GetFolderPath('Desktop')
-    $lnk=Join-Path $desk ('{0} (prepared by YUMRAM).lnk' -f $Game.Name)
+    return $exe
+}
+
+function Get-YumGameDesktopFolders {
+    # Your desktop and the everyone desktop, each with the folder its replaced shortcuts are kept in. The uninstaller
+    # (Launcher\YumramLauncher.cs RemoveGameShortcuts) reads the same "Game shortcuts\Desktop | Public desktop" names.
+    if($script:Yum['TestGameDesktops']){ return @($script:Yum['TestGameDesktops']) }   # tests: temporary folders, never your desktop
+    $base=Join-Path ([string]$script:Yum.ConfigDirectory) 'Game shortcuts'
+    $out=@()
+    foreach($d in @(@([Environment]::GetFolderPath('Desktop'),'Desktop'),@([Environment]::GetFolderPath('CommonDesktopDirectory'),'Public desktop'))){
+        if($d[0] -and [IO.Directory]::Exists($d[0])){ $out+=[pscustomobject]@{Path=$d[0];Backup=(Join-Path $base $d[1])} }
+    }
+    return $out
+}
+
+function Get-YumShortcutInfo {
+    # What a .lnk or .url starts, and its picture ("file,index"). $null when it cannot be read.
+    param([string]$Path,$Shell)
+    try{
+        if($Path -match '\.url$'){
+            $h=[ordered]@{Target='';Arguments='';Url='';Icon=''}; $file=''; $idx=0
+            foreach($l in [IO.File]::ReadAllLines($Path)){
+                if($l -match '^\s*URL\s*=\s*(.+)$'){ $h.Url=$Matches[1].Trim() }
+                elseif($l -match '^\s*IconFile\s*=\s*(.+)$'){ $file=$Matches[1].Trim() }
+                elseif($l -match '^\s*IconIndex\s*=\s*(-?\d+)'){ $idx=[int]$Matches[1] }
+            }
+            if($file -and [IO.File]::Exists($file)){ $h.Icon=('{0},{1}' -f $file,$idx) }
+            return [pscustomobject]$h
+        }
+        if($Path -notmatch '\.lnk$' -or -not [IO.File]::Exists($Path)){ return $null }
+        $s=$Shell.CreateShortcut($Path)
+        $icon=[string]$s.IconLocation; $file=($icon -replace ',-?\d+$','').Trim()
+        if(-not $file -or -not [IO.File]::Exists([Environment]::ExpandEnvironmentVariables($file))){ $icon=$(if($s.TargetPath -and [IO.File]::Exists($s.TargetPath)){ '{0},0' -f $s.TargetPath }else{ '' }) }
+        return [pscustomobject]@{Target=[string]$s.TargetPath;Arguments=[string]$s.Arguments;Url='';Icon=$icon}
+    }catch{ return $null }
+}
+
+function Test-YumPlayShortcut {
+    # Is this one of YUMRAM's own "--play" shortcuts (for this game, when -Name is given)?
+    param($Info,[string]$Name='')
+    if($null -eq $Info -or [IO.Path]::GetFileName([string]$Info.Target) -ine 'YUMRAM.exe'){ return $false }
+    if(-not $Name){ return ([string]$Info.Arguments -match '--play') }
+    return ([string]$Info.Arguments -eq ('--play "{0}"' -f $Name))
+}
+
+function Find-YumGameDesktopShortcut {
+    # 5.28.7: the game's own shortcut on a desktop - the one it was added with, or one that starts the same program
+    # or launcher link. YUMRAM's own shortcuts are skipped. $null when there is none.
+    param([Parameter(Mandatory)]$Game,$Shell)
+    $t=([string]$Game.Target).Trim().Trim('"'); $exe=[string]$Game.GameExe
+    $want=$null; if($t -match '\.(lnk|url)$' -and [IO.File]::Exists($t)){ $want=Get-YumShortcutInfo -Path $t -Shell $Shell }
+    foreach($d in @(Get-YumGameDesktopFolders)){
+        foreach($f in @([IO.Directory]::GetFiles($d.Path,'*.lnk'))+@([IO.Directory]::GetFiles($d.Path,'*.url'))){
+            if([string]::Equals($f,$t,[StringComparison]::OrdinalIgnoreCase)){ return [pscustomobject]@{Path=$f;Folder=$d} }
+            $i=Get-YumShortcutInfo -Path $f -Shell $Shell
+            if($null -eq $i -or (Test-YumPlayShortcut -Info $i)){ continue }
+            $hit=$false
+            if($i.Url){ $hit=($i.Url -ieq $t -or ($want -and $want.Url -and $i.Url -ieq $want.Url)) }
+            elseif($i.Target){
+                $hit=(($t -match '\.exe$' -and $i.Target -ieq $t) -or ($want -and $want.Target -and $i.Target -ieq $want.Target -and $i.Arguments -eq $want.Arguments) -or ($exe -and [IO.Path]::GetFileName($i.Target) -ieq $exe))
+            }
+            if($hit){ return [pscustomobject]@{Path=$f;Folder=$d} }
+        }
+    }
+    return $null
+}
+
+function Write-YumPlayShortcut {
+    param([string]$Path,$Game,[string]$Exe,[string]$Icon,$Shell)
+    $s=$Shell.CreateShortcut($Path); $s.TargetPath=$Exe; $s.Arguments=('--play "{0}"' -f $Game.Name); $s.WorkingDirectory=[string]$script:Yum.Root
+    $s.IconLocation=$(if($Icon){ $Icon }else{ '{0},0' -f $Exe })
+    $s.Description=('Frees memory from idle programs, then starts {0}.' -f $Game.Name); $s.Save()
+}
+
+function New-YumGameShortcut {
+    # 5.28.7: the game's own desktop shortcut is swapped for one that starts it through YUMRAM (YUMRAM.exe --play
+    # "<name>") - same name, same picture, same place - so the desktop does not get a second icon. The original is
+    # kept in "<YUMRAM folder>\Game shortcuts" and put back when the game is removed here or YUMRAM is uninstalled.
+    # No shortcut on the desktop: a new one named after the game, with the game's picture.
+    # Returns @{Path; Replaced; NewTarget} - NewTarget is set when the game was started through the shortcut that was
+    # swapped: it then starts through the kept original.
+    param([Parameter(Mandatory)]$Game)
+    $exe=Get-YumGameShortcutExe
+    $desk=[string](@(Get-YumGameDesktopFolders)[0].Path)   # your own desktop
     $sh=New-Object -ComObject WScript.Shell
     try{
-        $s=$sh.CreateShortcut($lnk); $s.TargetPath=$exe; $s.Arguments=('--play "{0}"' -f $Game.Name); $s.WorkingDirectory=[string]$script:Yum.Root
-        $s.IconLocation=$(if($Game.Target -match '\.exe$' -and (Test-Path -LiteralPath $Game.Target)){ '{0},0' -f $Game.Target }else{ '{0},0' -f $exe })
-        $s.Description=('Frees memory from idle programs, then starts {0}.' -f $Game.Name); $s.Save()
+        # Already done (pressed again): keep that one.
+        foreach($d in @(Get-YumGameDesktopFolders)){ foreach($f in @([IO.Directory]::GetFiles($d.Path,'*.lnk'))){ if(Test-YumPlayShortcut -Info (Get-YumShortcutInfo -Path $f -Shell $sh) -Name $Game.Name){ return [pscustomobject]@{Path=$f;Replaced=$false;NewTarget=''} } } }
+        $found=Find-YumGameDesktopShortcut -Game $Game -Shell $sh
+        $icon=''; $newTarget=''; $replaced=$false
+        if($null -ne $found){
+            $orig=$found.Path; $info=Get-YumShortcutInfo -Path $orig -Shell $sh; if($info){ $icon=[string]$info.Icon }
+            [void][IO.Directory]::CreateDirectory($found.Folder.Backup)
+            $backup=Join-Path $found.Folder.Backup ([IO.Path]::GetFileName($orig))
+            [IO.File]::Copy($orig,$backup,$true)
+            if([string]::Equals(([string]$Game.Target).Trim().Trim('"'),$orig,[StringComparison]::OrdinalIgnoreCase)){ $newTarget=$backup }
+            $lnk=Join-Path $found.Folder.Path ([IO.Path]::GetFileNameWithoutExtension($orig)+'.lnk')
+            $tmp=Join-Path $found.Folder.Path ('~{0}.yumram-new.lnk' -f [guid]::NewGuid().ToString('N').Substring(0,8))
+            if(-not $icon -and $Game.Target -match '\.exe$' -and (Test-Path -LiteralPath $Game.Target)){ $icon=('{0},0' -f $Game.Target) }
+            try{
+                Write-YumPlayShortcut -Path $tmp -Game $Game -Exe $exe -Icon $icon -Shell $sh
+                [IO.File]::Delete($orig); if([IO.File]::Exists($lnk)){ [IO.File]::Delete($lnk) }; [IO.File]::Move($tmp,$lnk)
+                $replaced=$true
+            }catch{
+                try{ if([IO.File]::Exists($tmp)){ [IO.File]::Delete($tmp) } }catch{}
+                if(-not [IO.File]::Exists($orig)){ try{ [IO.File]::Copy($backup,$orig) }catch{} }   # never leave the desktop without it
+                # The everyone desktop needs administrator rights: then the new shortcut goes on your own desktop.
+                if([string]::Equals($found.Folder.Path,$desk,[StringComparison]::OrdinalIgnoreCase)){ throw }
+                try{ [IO.File]::Delete($backup) }catch{}
+                $newTarget=''; $lnk=Join-Path $desk ([IO.Path]::GetFileNameWithoutExtension($orig)+'.lnk')
+                Write-YumPlayShortcut -Path $lnk -Game $Game -Exe $exe -Icon $icon -Shell $sh
+            }
+        } else {
+            $lnk=Join-Path $desk ('{0}.lnk' -f $Game.Name)
+            if([IO.File]::Exists($lnk) -and -not (Test-YumPlayShortcut -Info (Get-YumShortcutInfo -Path $lnk -Shell $sh))){ $lnk=Join-Path $desk ('{0} (prepared by YUMRAM).lnk' -f $Game.Name) }
+            if($Game.Target -match '\.exe$' -and (Test-Path -LiteralPath $Game.Target)){ $icon=('{0},0' -f $Game.Target) }
+            Write-YumPlayShortcut -Path $lnk -Game $Game -Exe $exe -Icon $icon -Shell $sh
+        }
+        # A shortcut made by an older YUMRAM ("<name> (prepared by YUMRAM)") is not needed next to this one.
+        $old=Join-Path $desk ('{0} (prepared by YUMRAM).lnk' -f $Game.Name)
+        if(-not [string]::Equals($old,$lnk,[StringComparison]::OrdinalIgnoreCase) -and [IO.File]::Exists($old) -and (Test-YumPlayShortcut -Info (Get-YumShortcutInfo -Path $old -Shell $sh) -Name $Game.Name)){ try{ [IO.File]::Delete($old) }catch{} }
+        return [pscustomobject]@{Path=$lnk;Replaced=$replaced;NewTarget=$newTarget}
     } finally { try{ [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sh) }catch{} }
-    return $lnk
+}
+
+function Restore-YumGameDesktopShortcut {
+    # 5.28.7: when a game is removed from Play with YUMRAM: its YUMRAM shortcut goes, and the game's own shortcut that
+    # it replaced comes back (same place). Returns how many were put back.
+    param([Parameter(Mandatory)][string]$Name)
+    $sh=New-Object -ComObject WScript.Shell; $back=0
+    try{
+        foreach($d in @(Get-YumGameDesktopFolders)){
+            $kept=@{}; if([IO.Directory]::Exists($d.Backup)){ foreach($b in [IO.Directory]::GetFiles($d.Backup)){ $kept[[IO.Path]::GetFileNameWithoutExtension($b).ToLowerInvariant()]=$b } }
+            foreach($f in @([IO.Directory]::GetFiles($d.Path,'*.lnk'))){
+                if(-not (Test-YumPlayShortcut -Info (Get-YumShortcutInfo -Path $f -Shell $sh) -Name $Name)){ continue }
+                try{
+                    [IO.File]::Delete($f)
+                    $k=[IO.Path]::GetFileNameWithoutExtension($f).ToLowerInvariant()
+                    if($kept.ContainsKey($k)){ $to=Join-Path $d.Path ([IO.Path]::GetFileName($kept[$k])); if(-not [IO.File]::Exists($to)){ [IO.File]::Copy($kept[$k],$to) }; [IO.File]::Delete($kept[$k]); $back++ }
+                }catch{ try{ Write-YumLog ('Play with YUMRAM: {0} could not be put back: {1}' -f $f,$_.Exception.Message) }catch{} }
+            }
+        }
+    } finally { try{ [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sh) }catch{} }
+    return $back
 }
