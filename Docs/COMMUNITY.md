@@ -59,8 +59,7 @@ git add Community/cpu-community.json; git commit -m "Community results update"; 
 1. Create a free Cloudflare account (only you can do this), then **Workers & Pages › Create › Worker**.
 2. Paste `Server/community-worker.js`.
 3. **Storage › KV › Create namespace** (e.g. `yumram-results`) and bind it to the worker as `RESULTS`.
-4. Worker **Settings › Variables**: add secret `EXPORT_TOKEN` (a long random string) and variable
-   `DAILY_SALT` (another random string).
+4. Worker **Settings › Variables**: add secret `EXPORT_TOKEN` (a long random string). Leave Workers logging off.
 5. Deploy and note the URL (e.g. `https://yumram-results.<you>.workers.dev`).
 6. Ship it as the default `CommunityEndpoint` in `Config/default-config.json` in the next release, and change the
    "No results server is configured in releases" line in `Tests\NetworkInventoryTest.ps1` to expect that address.
@@ -72,7 +71,8 @@ Invoke-WebRequest "https://<worker-url>/export?token=<EXPORT_TOKEN>" -OutFile $e
 powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -ExportFile $env:TEMP\results.json -GitHubIssues
 ```
 
-The server stores only the cleaned JSON; the IP address is never stored (it is hashed with a daily salt only
+The server stores only the cleaned JSON and deletes it after 2 years; the IP address is never stored (it is hashed
+with that day's own random salt, which is deleted after 48 hours like the counters, only
 to limit each address to 5 submissions a day). Every submission is checked for plausible values on the
 client, on the server and again by the builder; the builder stores medians, so one odd or fake result cannot
 move a CPU's advice. From GitHub, one account counts once per CPU (its newest result), so a single account

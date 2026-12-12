@@ -141,16 +141,22 @@ try{
         $runner=Join-Path $tmp 'run.mjs'
         [IO.File]::WriteAllText($runner,@'
 import w from "./worker.mjs"; import fs from "fs";
-const store = new Map(); const env = { DAILY_SALT: "s", EXPORT_TOKEN: "t", RESULTS: { get: async k => store.get(k) ?? null, put: async (k, v) => { store.set(k, v); }, list: async ({ prefix }) => ({ keys: [...store.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })), list_complete: true }) } };
+const store = new Map(); const ttl = {}; const env = { EXPORT_TOKEN: "t", RESULTS: { get: async k => store.get(k) ?? null, put: async (k, v, o) => { store.set(k, v); ttl[k] = o && o.expirationTtl; }, list: async ({ prefix }) => ({ keys: [...store.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })), list_complete: true }) } };
 const body = fs.readFileSync(process.argv[2], "utf8");
-const r1 = await w.fetch(new Request("https://x/submit", { method: "POST", body }), env);
+const r1 = await w.fetch(new Request("https://x/submit", { method: "POST", body, headers: { "cf-connecting-ip": "127.0.0.1" } }), env);
 const bad = JSON.parse(body); bad.Games[0].Game = "C:\\Users\\x"; const r2 = await w.fetch(new Request("https://x/submit", { method: "POST", body: JSON.stringify(bad) }), env);
 const ex = await (await w.fetch(new Request("https://x/export?token=t"), env)).json();
-console.log(JSON.stringify({ ok: r1.status, bad: r2.status, stored: ex }));
+const r3 = await w.fetch(new Request("https://x/submit", { method: "POST", body, headers: { "cf-connecting-ip": "127.0.0.1" } }), env);
+const keys = [...store.keys()]; const salts = keys.filter(k => k.startsWith("salt:")); const rl = keys.filter(k => k.startsWith("rl:")); const subs = keys.filter(k => k.startsWith("sub:"));
+console.log(JSON.stringify({ ok: r1.status, bad: r2.status, stored: ex, salts: salts.length, saltTtl: ttl[salts[0]], saltLen: (store.get(salts[0]) || "").length, rl: rl.length, rlTtl: ttl[rl[0]], rlCount: store.get(rl[0]), subTtl: subs.map(k => ttl[k]), raw: [...store.values()].join("|") }));
 '@)
         Push-Location $tmp; try{ $out=& $node.Source $runner $in 2>&1 | Out-String }finally{ Pop-Location }
         $res=$out | ConvertFrom-Json
         Assert-That ($res.ok -eq 200 -and $res.bad -eq 400 -and @($res.stored).Count -eq 1) ('server: accepts good, rejects a path: {0}' -f $out)
+        Assert-That ($res.salts -eq 1 -and $res.saltTtl -eq 172800 -and $res.saltLen -eq 64) ('one random salt for the day, deleted after 48 h: {0}' -f $out)
+        Assert-That ($res.rl -eq 1 -and $res.rlTtl -eq 172800 -and [int]$res.rlCount -eq 2) ('one counter per address and day, deleted after 48 h: {0}' -f $out)
+        Assert-That (@($res.subTtl | Where-Object { $_ -ne 63072000 }).Count -eq 0 -and @($res.subTtl).Count -eq 2) ('shared results are deleted after 2 years: {0}' -f $out)
+        Assert-That (-not ([string]$res.raw).Contains('127.0.0.1')) 'the address is never stored'
         $st=ConvertTo-Json $res.stored -Depth 6
         Assert-That (-not $st.Contains('Jer') -and -not $st.Contains('C:\\x') -and $st.Contains('DREADMOOR')) ('server keeps only the listed fields: {0}' -f $st)
         'Results server check: ran with Node.js'

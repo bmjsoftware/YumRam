@@ -6,9 +6,12 @@
 // (GET /export with the secret token). Deploy steps: Docs/COMMUNITY.md.
 //
 // Privacy: stores only the JSON YUMRAM showed the user. The client IP is never stored; it is only used,
-// hashed with a daily salt, to limit submissions to 5 per address per day.
+// hashed with that day's own random salt, to limit submissions to 5 per address per day. The salt is made by the
+// first request of each UTC day and deleted after 48 hours, so nobody (the maintainer included) can later test an
+// address against a counter key. Counters are deleted after 48 hours; shared results after 2 years.
+// Keep Workers logging off.
 //
-// Bindings: KV namespace "RESULTS"; secret "EXPORT_TOKEN"; variable "DAILY_SALT" (any random string).
+// Bindings: KV namespace "RESULTS"; secret "EXPORT_TOKEN".
 
 const MAX_BYTES = 16384;
 const LEVELS = ["Off", "Gentle", "Balanced", "Strong"];
@@ -74,6 +77,20 @@ function clean(p) {
   };
 }
 
+const DAY_SECONDS_48H = 172800;
+const KEEP_RESULTS_SECONDS = 63072000;   // 2 years
+
+// The salt for one UTC day: 32 random bytes made by that day's first request, kept 48 hours.
+async function daySalt(env, day) {
+  const key = `salt:${day}`;
+  let s = await env.RESULTS.get(key);
+  if (!s) {
+    s = [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, "0")).join("");
+    await env.RESULTS.put(key, s, { expirationTtl: DAY_SECONDS_48H });
+  }
+  return s;
+}
+
 async function sha256(text) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
@@ -88,12 +105,12 @@ export default {
       let p; try { p = JSON.parse(body); } catch { return bad("not json"); }
       const err = validate(p); if (err) return bad(err);
       const day = new Date().toISOString().slice(0, 10);
-      const who = await sha256((req.headers.get("cf-connecting-ip") || "") + day + (env.DAILY_SALT || ""));
+      const who = await sha256((req.headers.get("cf-connecting-ip") || "") + day + (await daySalt(env, day)));
       const rlKey = `rl:${day}:${who}`;
       const n = parseInt((await env.RESULTS.get(rlKey)) || "0", 10);
       if (n >= 5) return bad("daily limit reached", 429);
-      await env.RESULTS.put(rlKey, String(n + 1), { expirationTtl: 172800 });
-      await env.RESULTS.put(`sub:${day}:${crypto.randomUUID()}`, JSON.stringify(p.Kind === "yumram-game-sessions" ? cleanSessions(p) : clean(p)));
+      await env.RESULTS.put(rlKey, String(n + 1), { expirationTtl: DAY_SECONDS_48H });
+      await env.RESULTS.put(`sub:${day}:${crypto.randomUUID()}`, JSON.stringify(p.Kind === "yumram-game-sessions" ? cleanSessions(p) : clean(p)), { expirationTtl: KEEP_RESULTS_SECONDS });
       return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
     }
     if (req.method === "GET" && url.pathname === "/export") {
