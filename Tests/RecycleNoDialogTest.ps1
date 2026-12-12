@@ -1,0 +1,63 @@
+﻿#requires -Version 5.1
+# Copyright (C) 2026 BMJ Software
+# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
+# 5.28.7 (user screenshot: Windows' "Folder Access Denied - Try Again / Cancel" box over Disk cleanup > Leftovers of
+# removed programs, while a McAfee leftover was being removed):
+#  1. Moving to the Recycle Bin never shows a Windows box: a folder Windows refuses comes back at once with a plain
+#     reason (a box would make this test hang), and a normal folder still goes to the Recycle Bin.
+#  2. Leftovers, Disk cleanup and Duplicates all use YUMRAM's own move; nothing calls the .NET one that shows boxes.
+#  3. Leftovers of removed programs (only they) may be unlocked for Administrators; the unlock never follows links.
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+$repoRoot=Split-Path -Parent $PSScriptRoot
+. (Join-Path $repoRoot 'App\Bootstrap.ps1'); Initialize-YumConfig
+$script:Yum.Config.Logging=$false
+function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
+try{ (Get-Process -Id $PID).PriorityClass='Idle' }catch{}
+
+$base=Join-Path ([IO.Path]::GetTempPath()) ('yum-recycle-'+[guid]::NewGuid().ToString('N').Substring(0,8))
+$c=$null
+try{
+    # 1a. A normal folder goes to the Recycle Bin.
+    $a=Join-Path $base 'plain'; [void][IO.Directory]::CreateDirectory($a); [IO.File]::WriteAllText((Join-Path $a 'x.txt'),'x')
+    Move-YumToRecycleBin -Path $a
+    Assert-That (-not [IO.Directory]::Exists($a)) 'A normal folder is moved to the Recycle Bin.'
+    Move-YumToRecycleBin -Path $a   # already gone: nothing to do, no error
+
+    # 1b. A folder with a part Windows refuses: a plain reason at once, no box, nothing half-moved.
+    $b=Join-Path $base 'locked'; $c=Join-Path $b 'data'; [void][IO.Directory]::CreateDirectory($c); [IO.File]::WriteAllText((Join-Path $c 'y.txt'),'y')
+    $me=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl=New-Object Security.AccessControl.DirectorySecurity; $acl.SetAccessRuleProtection($true,$false)
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($me,'FullControl','ContainerInherit,ObjectInherit','None','Deny')))
+    (New-Object IO.DirectoryInfo $c).SetAccessControl($acl)
+    $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $sw=[Diagnostics.Stopwatch]::StartNew(); $msg=''
+    try{ Move-YumToRecycleBin -Path $b }catch{ $msg=[string]$_.Exception.Message }
+    $sw.Stop()
+    Assert-That ($sw.Elapsed.TotalSeconds -lt 20) ('A refused folder comes back at once, no Windows box ({0:N1} s).' -f $sw.Elapsed.TotalSeconds)
+    Assert-That ($msg -match '^Windows (protects|refused)' -and [IO.Directory]::Exists($c)) ('Refused: a plain reason and the folder is left whole ("{0}").' -f $msg)
+    if(-not $admin){ Assert-That ($msg -match 'administrator') 'Without administrator it says that administrator can remove it.' }
+
+    # 1c. The leftover removal turns that into "not removed: ..." (never "moved").
+    $rr=Remove-YumPathToRecycleBin -Path $b -Tries 1
+    Assert-That (-not $rr.Ok -and [string]$rr.Why -match '^not removed: Windows') ('Leftovers report it as not removed: {0}' -f $rr.Why)
+
+    # 3. Unlock opens nothing that is not locked, and never follows a link.
+    Assert-That ([YumRecycle]::Unlock((Join-Path $base 'missing')) -eq 0) 'Unlock of a missing path does nothing.'
+    $n=Join-Path $base 'normal'; [void][IO.Directory]::CreateDirectory((Join-Path $n 'sub')); [IO.File]::WriteAllText((Join-Path $n 'sub\z.txt'),'z')
+    Assert-That ([YumRecycle]::Unlock($n) -eq 0) 'Unlock changes nothing in a folder that is not locked.'
+}finally{
+    try{ if($c -and [IO.Directory]::Exists($c)){ $o=New-Object Security.AccessControl.DirectorySecurity; $o.SetAccessRuleProtection($false,$false); (New-Object IO.DirectoryInfo $c).SetAccessControl($o) } }catch{}
+    try{ if([IO.Directory]::Exists($base)){ [IO.Directory]::Delete($base,$true) } }catch{}
+}
+
+# 2. Wiring.
+$code=foreach($f in @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'Core'),(Join-Path $repoRoot 'UI') -Filter *.ps1 -Recurse)){
+    foreach($l in [IO.File]::ReadAllLines($f.FullName)){ if($l -notmatch '^\s*#'){ '{0}: {1}' -f $f.Name,$l } }
+}
+Assert-That (-not @($code | Where-Object { $_ -match 'OnlyErrorDialogs|AllDialogs' }).Count) ('Nothing uses the .NET move that shows Windows boxes: {0}' -f ((@($code | Where-Object { $_ -match 'OnlyErrorDialogs|AllDialogs' }) | Select-Object -First 3) -join ' / '))
+$un=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Uninstaller.ps1'))
+Assert-That ($un -match 'Move-YumToRecycleBin -Path \$Path -Unlock:\(-not \$File\)') 'Leftover folders may be unlocked for Administrators.'
+Assert-That (@($code | Where-Object { $_ -match 'Move-YumToRecycleBin .*-Unlock' }).Count -eq 1) 'Only the leftovers of removed programs unlock anything.'
+foreach($f in 'DiskCleanup.ps1','Duplicates.ps1'){ Assert-That (@($code | Where-Object { $_ -like "${f}:*Move-YumToRecycleBin -Path*" }).Count -ge 1) ("{0} uses YUMRAM's own Recycle Bin move." -f $f) }
+Write-Host 'RecycleNoDialogTest passed.'

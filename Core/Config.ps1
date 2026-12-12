@@ -303,6 +303,103 @@ function Get-YumRecycleBinRoom {
     }
 }
 
+function Initialize-YumRecycleType {
+    # 5.28.7 (user screenshot: Windows' "Folder Access Denied - Try Again / Cancel" box over Leftovers): the Recycle Bin
+    # move .NET offers (VisualBasic FileSystem, "OnlyErrorDialogs") still shows Windows' own error boxes - and the
+    # background job waits on them until someone clicks. This is the same Windows call (SHFileOperation) with every
+    # box switched off; YUMRAM says what happened itself. As administrator, Unlock gives Administrators access where a
+    # removed program locked its leftovers (security programs often do), the same way the Windows.old cleaner does:
+    # only where access is refused, never following a link (junction) out of the folder.
+    if('YumRecycle' -as [type]){ return }
+    Add-YumCompiledType -TypeName 'YumRecycle' -Source @'
+using System; using System.IO; using System.Collections.Generic; using System.Runtime.InteropServices;
+using System.Security.AccessControl; using System.Security.Principal;
+public static class YumRecycle {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SHFILEOPSTRUCT { public IntPtr hwnd; public uint wFunc; public string pFrom; public string pTo; public ushort fFlags; public bool fAnyOperationsAborted; public IntPtr hNameMappings; public string lpszProgressTitle; }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperationW(ref SHFILEOPSTRUCT op);
+    [DllImport("ntdll.dll")] static extern int RtlAdjustPrivilege(int privilege, bool enable, bool currentThread, out bool wasEnabled);
+    const uint FO_DELETE = 3;
+    // FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI: to the Recycle Bin, no box of any kind.
+    const ushort Flags = 0x0004 | 0x0010 | 0x0040 | 0x0400;
+    public static int Send(string path) {
+        var op = new SHFILEOPSTRUCT(); op.wFunc = FO_DELETE; op.pFrom = Path.GetFullPath(path) + "\0\0"; op.fFlags = Flags;
+        int r = SHFileOperationW(ref op);
+        if (r == 0 && op.fAnyOperationsAborted) r = 1223;   // ERROR_CANCELLED
+        return r;
+    }
+    static readonly SecurityIdentifier Admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+    static bool privileges;
+    static void EnablePrivileges() { if (privileges) return; bool w; RtlAdjustPrivilege(9, true, false, out w); RtlAdjustPrivilege(17, true, false, out w); RtlAdjustPrivilege(18, true, false, out w); privileges = true; }
+    static bool Open(FileSystemInfo item) {
+        EnablePrivileges();
+        try {
+            var d = item as DirectoryInfo;
+            if (d != null) {
+                var o = new DirectorySecurity(); o.SetOwner(Admins); d.SetAccessControl(o);
+                var s = d.GetAccessControl(); s.AddAccessRule(new FileSystemAccessRule(Admins, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow)); d.SetAccessControl(s);
+            } else {
+                var f = (FileInfo)item;
+                var o = new FileSecurity(); o.SetOwner(Admins); f.SetAccessControl(o);
+                var s = f.GetAccessControl(); s.AddAccessRule(new FileSystemAccessRule(Admins, FileSystemRights.FullControl, AccessControlType.Allow)); f.SetAccessControl(s);
+            }
+            return true;
+        } catch { return false; }
+    }
+    static bool Denied(FileSystemInfo item) {
+        try { var d = item as DirectoryInfo; if (d != null) d.GetFileSystemInfos(); else using (File.Open(item.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { } return false; }
+        catch (UnauthorizedAccessException) { return true; } catch { return false; }
+    }
+    // Returns how many locked files and folders were opened up for Administrators (needs administrator).
+    public static int Unlock(string root) {
+        int opened = 0, seen = 0;
+        if (string.IsNullOrEmpty(root)) return 0;
+        FileSystemInfo top = Directory.Exists(root) ? (FileSystemInfo)new DirectoryInfo(root) : new FileInfo(root);
+        if (!top.Exists || (top.Attributes & FileAttributes.ReparsePoint) != 0) return 0;
+        if (Denied(top) && Open(top)) opened++;
+        var d0 = top as DirectoryInfo; if (d0 == null) return opened;
+        var stack = new Stack<DirectoryInfo>(); stack.Push(d0);
+        while (stack.Count > 0 && seen < 20000) {
+            var d = stack.Pop(); FileSystemInfo[] items;
+            try { items = d.GetFileSystemInfos(); }
+            catch (UnauthorizedAccessException) { if (!Open(d)) continue; opened++; try { items = d.GetFileSystemInfos(); } catch { continue; } }
+            catch { continue; }
+            foreach (var it in items) {
+                seen++;
+                if ((it.Attributes & FileAttributes.ReparsePoint) != 0) continue;   // a link: never followed
+                if (Denied(it) && Open(it)) opened++;
+                var sub = it as DirectoryInfo; if (sub != null) stack.Push(sub);
+            }
+        }
+        return opened;
+    }
+}
+'@
+}
+
+function Move-YumToRecycleBin {
+    # 5.28.7: moves a file or folder to the Recycle Bin with no Windows box; throws a plain sentence when it could not.
+    # -Unlock (administrator only): a folder a removed program locked is opened for Administrators first, if needed.
+    param([Parameter(Mandatory=$true)][string]$Path,[switch]$Unlock)
+    Initialize-YumRecycleType
+    $exists={ [IO.File]::Exists($Path) -or [IO.Directory]::Exists($Path) }
+    if(-not (& $exists)){ return }
+    $admin=$false; try{ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }catch{}
+    $code=[YumRecycle]::Send($Path)
+    if((& $exists) -and $Unlock -and $admin){
+        if([YumRecycle]::Unlock($Path) -gt 0){ $code=[YumRecycle]::Send($Path) }
+    }
+    if(& $exists){
+        $why=switch($code){
+            { $_ -in 5,0x78 } { $(if($admin){'Windows refused access to part of it'}else{'Windows protects part of it - only YUMRAM running as administrator can remove it'}) }
+            { $_ -in 32,33 } { 'a file in it is in use' }
+            1223 { 'Windows stopped the move' }
+            default { 'Windows could not move it to the Recycle Bin (code 0x{0:X})' -f [int]$code }
+        }
+        throw $why
+    }
+}
+
 function Test-YumTestWritingRealConfig {
     # 5.27.5: a test script (anything under ...\Tests\) must never save into the real YUMRAM folder's config.json.
     # About 30 tests load the real settings, set Logging=$false and then save - that left the user's activity log

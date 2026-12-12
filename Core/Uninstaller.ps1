@@ -1148,8 +1148,9 @@ function Remove-YumPathToRecycleBin {
     $room=Get-YumRecycleBinRoom -Path $Path
     if(-not $room.Fits){ return [pscustomobject]@{Ok=$false;Why=('not removed: {0}, so removing it could not be undone. If you are sure, delete it yourself in File Explorer.' -f $room.Why)} }
     try{
-        if($File){ [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($Path,[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin) }
-        else{ [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($Path,[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin) }
+        # 5.28.7: no Windows box (the old call showed "Folder Access Denied" and the job waited); a folder a removed
+        # program locked is opened for Administrators first (Move-YumToRecycleBin, Core\Config.ps1).
+        Move-YumToRecycleBin -Path $Path -Unlock:(-not $File)
         return [pscustomobject]@{Ok=$true;Why='moved to the Recycle Bin'}
     }catch{
         if(-not (& $exists)){ return [pscustomobject]@{Ok=$true;Why='already gone (its uninstaller removed it)'} }
