@@ -67,6 +67,13 @@ public static class YumFileId {
     [StructLayout(LayoutKind.Sequential)] struct Info { public uint Attr, Created1, Created2, Accessed1, Accessed2, Written1, Written2, Serial, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
     [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle h, out Info info);
+    public static int Links(string path) {
+        using (SafeFileHandle h = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (h.IsInvalid) return 0;
+            Info i; if (!GetFileInformationByHandle(h, out i)) return 0;
+            return (int)i.Links;
+        }
+    }
     public static string Get(string path) {
         using (SafeFileHandle h = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
             if (h.IsInvalid) return null;
@@ -78,6 +85,12 @@ public static class YumFileId {
 '@
         return [YumFileId]::Get($Path)
     }catch{ return $null }
+}
+
+function Get-YumFileLinkCount {
+    # How many names the file has (1 = an ordinary file). 0 when unknown.
+    param([string]$Path)
+    try{ [void](Get-YumFileId -Path $Path); return [YumFileId]::Links($Path) }catch{ return 0 }
 }
 
 function Get-YumDistinctRoots {
@@ -115,7 +128,9 @@ function Find-YumDuplicateFiles {
     $seenDirs=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     $seenFiles=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     $stack=New-Object System.Collections.Generic.Stack[string]
-    foreach($p in @(Get-YumDistinctRoots -Path $Path)){ $stack.Push($p) }
+    $roots=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach($p in @(Get-YumDistinctRoots -Path $Path)){ $stack.Push($p); [void]$roots.Add($p.TrimEnd('\')) }
+    foreach($p in @(Get-YumUserFolders)){ [void]$roots.Add($p.TrimEnd('\')) }   # your own folders, also on a whole-drive search
     if($Shared){ $Shared.Phase='Listing files' }
     while($stack.Count){
         if($Shared -and $Shared['Cancel']){ break }
@@ -124,7 +139,10 @@ function Find-YumDuplicateFiles {
         if(-not $seenDirs.Add($di.FullName.TrimEnd('\'))){ continue }
         try{
             $here=@($di.EnumerateFiles())
-            if(Test-YumUnpackedProgram -Files $here){ continue }   # a program or game unpacked here - left out whole
+            # A program or game unpacked here is left out whole - but never a folder you chose to search or one of
+            # your own folders (#48: Downloads
+            # with setup.exe and two runtime .dll files at the top was skipped, sub-folders and all).
+            if(-not $roots.Contains($di.FullName.TrimEnd('\')) -and (Test-YumUnpackedProgram -Files $here)){ continue }
             foreach($sub in $di.EnumerateDirectories()){
                 # 5.28.7: a whole drive can be searched, so the skip list applies on every drive.
                 if(Test-YumDuplicateSkipFolder -Dir $sub -Names $names){ continue }
@@ -158,8 +176,11 @@ function Find-YumDuplicateFiles {
                 $ids=New-Object 'System.Collections.Generic.HashSet[string]'
                 $ordered=@($ordered | Where-Object { $id=Get-YumFileId -Path $_.FullName; ($null -eq $id) -or $ids.Add($id) })
                 if($ordered.Count -lt 2){ continue }
-                $files=@($ordered | ForEach-Object { [pscustomobject]@{Path=$_.FullName;Name=$_.Name;Folder=$_.DirectoryName;Modified=$_.LastWriteTime.ToString('yyyy-MM-dd');Size=[long]$_.Length} })
-                $groups.Add([pscustomobject]@{Size=[long]$c.Key;Hash=[string]$e.Key;Wasted=[long]$c.Key*($files.Count-1);Files=$files})
+                # #48: a file with another name elsewhere (a hard link) frees nothing when moved - Links tells the screen.
+                $files=@($ordered | ForEach-Object { [pscustomobject]@{Path=$_.FullName;Name=$_.Name;Folder=$_.DirectoryName;Modified=$_.LastWriteTime.ToString('yyyy-MM-dd');Size=[long]$_.Length;Links=[int](Get-YumFileLinkCount -Path $_.FullName)} })
+                $free=@($files | Select-Object -Skip 1 | Where-Object { [int]$_.Links -le 1 }).Count
+                if($free -lt 1){ continue }   # nothing here would free space
+                $groups.Add([pscustomobject]@{Size=[long]$c.Key;Hash=[string]$e.Key;Wasted=[long]$c.Key*$free;Files=$files})
             }
         }
         if($Shared){ $Shared.Done=[int]$Shared.Done+1; $Shared.Groups=$groups.Count }
@@ -175,12 +196,13 @@ function ConvertTo-YumDuplicateRows {
     foreach($grp in $Groups){
         $g++
         $i=0; $n=@($grp.Files).Count
-        $head=('{0} copies of {1}  -  {2} each  -  {3} can be freed' -f $n,[string]@($grp.Files)[0].Name,(Format-YumBytes ([double]$grp.Size)),(Format-YumBytes ([double]$grp.Size*($n-1))))
+        $head=('{0} copies of {1}  -  {2} each  -  {3} can be freed' -f $n,[string]@($grp.Files)[0].Name,(Format-YumBytes ([double]$grp.Size)),(Format-YumBytes ([double]$grp.Wasted)))
         foreach($f in $grp.Files){
             # 5.28.7 (QA): program and game parts (.exe, .dll, .pak…) are never ticked for you.
             $prog=Test-YumProgramFile -Name ([string]$f.Name)
-            $note=$(if($i -eq 0){'Oldest - stays'}elseif($prog){'Program file - tick only if sure'}else{'Newer copy'})
-            $rows.Add([pscustomobject]@{Group=$g;GroupName=$head;Key=$f.Path;Path=$f.Path;Name=$f.Name;Folder=$f.Folder;Modified=$f.Modified;Size=$f.Size;SizeText=(Format-YumBytes ([double]$f.Size));Keep=($i -eq 0);Selected=($i -gt 0 -and -not $prog);Pickable=$true;Program=[bool]$prog;Note=$note})
+            $linked=($f.PSObject.Properties['Links'] -and [int]$f.Links -gt 1)   # #48: another name of this file stays - moving it frees nothing
+            $note=$(if($i -eq 0){'Oldest - stays'}elseif($linked){'Has another name - frees nothing'}elseif($prog){'Program file - tick only if sure'}else{'Newer copy'})
+            $rows.Add([pscustomobject]@{Group=$g;GroupName=$head;Key=$f.Path;Path=$f.Path;Name=$f.Name;Folder=$f.Folder;Modified=$f.Modified;Size=$f.Size;SizeText=(Format-YumBytes ([double]$f.Size));Keep=($i -eq 0);Selected=($i -gt 0 -and -not $prog -and -not $linked);Pickable=$true;Program=[bool]$prog;Note=$note})
             $i++
         }
     }
@@ -220,6 +242,7 @@ function Find-YumEmptyFolders {
     # links, hidden or system folders, and anything named like a program's own data folder that may be refilled.
     param([Parameter(Mandatory=$true)][string]$Path,$Shared)
     $names=@(Get-YumDuplicateSkipNames)   # 5.28.7 (QA): the same skip list as the duplicate search
+    $mine=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); foreach($u in @(Get-YumUserFolders)){ [void]$mine.Add($u.TrimEnd('\')) }
     $result=New-Object System.Collections.Generic.List[object]
     $walk=$null
     $walk={ param([IO.DirectoryInfo]$d,[int]$depth)
@@ -228,7 +251,8 @@ function Find-YumEmptyFolders {
         $empty=$true
         $here=@(); try{ $here=@($d.EnumerateFiles()) }catch{ return $false }
         if($here.Count){ $empty=$false }
-        if(Test-YumUnpackedProgram -Files $here){ return $false }   # a program or game unpacked here: its folders are its own
+        # A program or game unpacked here: its folders are its own - but never the folder you chose or your own folders (#48).
+        if($depth -gt 0 -and -not $mine.Contains($d.FullName.TrimEnd('\')) -and (Test-YumUnpackedProgram -Files $here)){ return $false }
         $subs=@(); try{ $subs=@($d.EnumerateDirectories()) }catch{ return $false }
         $emptyKids=New-Object System.Collections.Generic.List[object]
         foreach($s in $subs){

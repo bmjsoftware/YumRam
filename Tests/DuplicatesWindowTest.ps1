@@ -103,6 +103,26 @@ try{
     $ef=@(Find-YumEmptyFolders -Path $t2 | ForEach-Object { $_.Path })
     Assert-That ($ef.Count -eq 1 -and $ef[0] -eq "$t2\Users\me\Old empty") ('Tidy-up skips the same places: {0}' -f ($ef -join '; '))
 
+    # #48 retest: a folder you search is never skipped as a program, even with setup.exe and runtime .dll files at the top.
+    New-Item -ItemType Directory "$t2\Dl\photos","$t2\Dl\old" -Force | Out-Null
+    foreach($n in 'setup.exe','msvcp140.dll','vcruntime140.dll'){ [IO.File]::WriteAllBytes("$t2\Dl\$n",[byte[]](1..10)) }
+    $ph=New-Object byte[] (2MB); (New-Object Random 13).NextBytes($ph); [IO.File]::WriteAllBytes("$t2\Dl\photo.jpg",$ph); [IO.File]::WriteAllBytes("$t2\Dl\photos\photo.jpg",$ph)
+    Assert-That (@(Find-YumDuplicateFiles -Path "$t2\Dl").Count -eq 1) 'A searched folder with setup.exe and two .dll files at the top is still searched.'
+    Assert-That (@(Find-YumEmptyFolders -Path "$t2\Dl" | Where-Object { $_.Path -eq "$t2\Dl\old" }).Count -eq 1) 'Tidy-up searches it too.'
+    Remove-Item -LiteralPath "$t2\Dl" -Recurse -Force
+    # #48 retest: a copy that has another name (hard link) frees nothing - never ticked, not counted; a group where nothing frees space is not listed.
+    New-Item -ItemType Directory "$t2\hl\sub" -Force | Out-Null
+    $hb=New-Object byte[] (3MB); (New-Object Random 14).NextBytes($hb)
+    [IO.File]::WriteAllBytes("$t2\hl\sub\three.bin",$hb); [IO.File]::SetCreationTimeUtc("$t2\hl\sub\three.bin",[datetime]::UtcNow.AddDays(-2))
+    [IO.File]::WriteAllBytes("$t2\hl\one.bin",$hb); [IO.File]::SetCreationTimeUtc("$t2\hl\one.bin",[datetime]::UtcNow.AddDays(-1))
+    New-Item -ItemType HardLink -Path "$t2\hl\two.bin" -Value "$t2\hl\one.bin" | Out-Null
+    Assert-That ((Get-YumFileLinkCount -Path "$t2\hl\one.bin") -eq 2 -and (Get-YumFileLinkCount -Path "$t2\hl\sub\three.bin") -eq 1) 'Link counts are read.'
+    Assert-That (@(Find-YumDuplicateFiles -Path "$t2\hl").Count -eq 0) 'Only a hard-linked copy: nothing would be freed, so no group.'
+    [IO.File]::WriteAllBytes("$t2\hl\four.bin",$hb)
+    $hg=@(Find-YumDuplicateFiles -Path "$t2\hl"); $hr=@(ConvertTo-YumDuplicateRows -Groups $hg)
+    $one=@($hr | Where-Object { $_.Name -eq 'one.bin' }); $four=@($hr | Where-Object { $_.Name -eq 'four.bin' })
+    Assert-That ($hg.Count -eq 1 -and $hg[0].Wasted -eq 3MB -and $one.Count -eq 1 -and -not $one[0].Selected -and $one[0].Note -match 'another name' -and $four[0].Selected -and $hr[0].GroupName -match '3 MB can be freed$') ('Hard-linked copy not ticked or counted: {0}; {1}' -f $hr[0].GroupName,(@($hr | ForEach-Object { '{0}={1}' -f $_.Name,$_.Selected }) -join ', '))
+    Remove-Item -LiteralPath "$t2\hl" -Recurse -Force
     # 3. The window.
     [IO.File]::WriteAllBytes("$tmp\a\movie.mp4",$b2); [IO.File]::WriteAllBytes("$tmp\b\movie copy.mp4",$b2); [IO.File]::WriteAllBytes("$tmp\b\movie (2).mp4",$b2)
     [IO.File]::SetCreationTimeUtc("$tmp\a\movie.mp4",[datetime]::UtcNow.AddHours(-3))
