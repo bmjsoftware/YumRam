@@ -845,8 +845,10 @@ function Invoke-YumSecurityAction {
                     # Without a VPN, the provider websites see is yours: remember it to spot a leak later.
                     if($r.Conn.Ok -and -not @($r.Tunnels).Count){
                         # 5.28.7: without a VPN, also remember who answers your DNS lookups - a VPN that still sends them there leaks.
-                        $dnsNow=@(@(Get-YumConnValue $r.Conn 'Dns') | ForEach-Object { [string]$_.Org } | Where-Object { $_ })
-                        $newHomes=@(@($homes)+@($r.Conn.Org) | Where-Object { $_ } | Select-Object -Unique | Select-Object -Last 5); $newDns=@(@($homeDns)+@($dnsNow) | Select-Object -Unique | Select-Object -Last 5)
+                        # GitHub #47: public DNS (Google, Cloudflare ...) is not remembered - only your provider's own DNS can leak;
+                        # the IPv6 owner is remembered too (registries often name it differently from the IPv4 one).
+                        $dnsNow=@(Get-YumConnDnsOwners $r.Conn | Where-Object { -not (Test-YumPublicDnsOwner $_) })
+                        $newHomes=@(@($homes)+@($r.Conn.Org)+@([string](Get-YumConnValue $r.Conn 'Org6')) | Where-Object { $_ } | Select-Object -Unique | Select-Object -Last 5); $newDns=@(@($homeDns)+@($dnsNow) | Select-Object -Unique | Select-Object -Last 5)
                         if($newHomes.Count -ne $homes.Count -or $newDns.Count -ne $homeDns.Count -or @(Compare-Object $newDns $homeDns).Count){ $homes=$newHomes; $homeDns=$newDns; Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=$homes;HomeDns=$homeDns;WarnedWifi=@($vs.WarnedWifi)}) }
                     }
                     $st.Conn=$r.Conn

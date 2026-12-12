@@ -122,7 +122,10 @@ function Get-YumIpOwner {
     if($null -eq (Get-Variable -Name YumIpOwnerCache -Scope Script -ValueOnly -ErrorAction SilentlyContinue)){ $script:YumIpOwnerCache=@{} }
     if($script:YumIpOwnerCache.ContainsKey($Ip)){ return [string]$script:YumIpOwnerCache[$Ip] }
     $o=''
-    try{ $d=Invoke-RestMethod -Uri ($script:YumRdapIpUrl -f $Ip) -Headers @{'User-Agent'='YUMRAM-PC-care'} -TimeoutSec 10; $o=ConvertFrom-YumRdapOwner -Data $d }catch{}
+    # GitHub #47: a registry that does not answer is asked once per check (5 s), not once per address.
+    if($script:YumIpOwnerCache.ContainsKey('*down*')){ return '' }
+    try{ $d=Invoke-RestMethod -Uri ($script:YumRdapIpUrl -f $Ip) -Headers @{'User-Agent'='YUMRAM-PC-care'} -TimeoutSec 5; $o=ConvertFrom-YumRdapOwner -Data $d }
+    catch{ if($_.Exception -is [Net.WebException] -and $_.Exception.Status -ne [Net.WebExceptionStatus]::ProtocolError){ $script:YumIpOwnerCache['*down*']='' } }
     $script:YumIpOwnerCache[$Ip]=$o
     return $o
 }
@@ -151,6 +154,7 @@ function Get-YumPublicConnection {
     # What websites see and who answers your lookups (DNS). Only on request; YUMRAM's own check (see the top).
     [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $ProgressPreference='SilentlyContinue'
+    $script:YumIpOwnerCache=@{}   # fresh owners for every check (a registry that was down may answer now)
     $get={ param([string]$Url,[int]$Seconds) [string](Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $Seconds -Headers @{'User-Agent'='YUMRAM-PC-care'}).Content }
     try{
         $t4=$null; try{ $t4=ConvertFrom-YumTraceText -Text (& $get $script:YumVpnTraceV4 10) }catch{}
@@ -269,23 +273,39 @@ function New-YumSpeedRow {
     return (New-YumSecurityRow -Area 'Network' -Name 'Internet speed' -State $v.State -Text $v.Text -Advice 'Speeds vary through the day and over Wi-Fi; a cable or 5 GHz Wi-Fi close to the router gives the truest number. Test again any time.' -Action 'speedtest' -ActionText 'Test again' -StateText $v.StateText -Data $Result)
 }
 
+function Test-YumPublicDnsOwner {
+    # GitHub #47: public DNS services (Google, Cloudflare, Quad9 ...) answer for home and VPN alike, so seeing one says
+    # nothing about a leak - only your own provider's (or network's) DNS does. Pure (tested).
+    param([string]$Owner)
+    return ($Owner -match '(?i)\b(google|cloudflare|quad9|cisco|opendns|adguard|nextdns|cleanbrowsing|control ?d|dns\.?watch|comodo|neustar|ultradns|vercara|yandex|alibaba|tencent|dnspod|mullvad|apnic|level ?3|lumen)\b')
+}
+
+function Get-YumConnDnsOwners {
+    # The owners of the DNS servers a check found (never throws on an odd entry).
+    param($Conn)
+    return @(@(Get-YumConnValue $Conn 'Dns') | Where-Object { $null -ne $_ -and $_.PSObject.Properties['Org'] -and [string]$_.Org } | ForEach-Object { [string]$_.Org } | Select-Object -Unique)
+}
+
 function Get-YumVpnVerdict {
     # Pure logic (tested): turns a connection check into a row state and a sentence. HomeOrgs: the network owners
-    # websites saw without a VPN; HomeDns: the DNS servers' owners seen without a VPN.
+    # websites saw without a VPN (IPv4 and IPv6); HomeDns: the owners of your own provider's DNS seen without a VPN.
+    # GitHub #47: registries often name one company differently for its IPv4 and IPv6 addresses ("Cloudflare, Inc." /
+    # "CLOUDFLAREWARP"), so IPv6 only counts as a leak when it is your own provider's; public DNS never counts.
     param($Conn,[string[]]$Tunnels,[string[]]$HomeOrgs,[string[]]$HomeDns=@())
     if(-not $Conn.Ok){ return [pscustomobject]@{State='Info';StateText='No answer';Text=$Conn.Message;Leak=$false} }
+    $nm={ param($s) ([string]$s).Trim().TrimEnd('.') }
     $where=(@((Get-YumConnValue $Conn 'City'),$Conn.Country) | Where-Object { $_ }) -join ', '
-    $seen=('Websites see you in {0}, on the network of {1}.' -f $(if($where){$where}else{'an unknown place'}),$(if($Conn.Org){([string]$Conn.Org).TrimEnd('.')}else{'an unknown provider'}))
-    $dnsOrgs=@(@(Get-YumConnValue $Conn 'Dns') | ForEach-Object { [string]$_.Org } | Where-Object { $_ } | Select-Object -Unique)
-    $dnsText=$(if($dnsOrgs.Count){' Name lookups (DNS) are answered by {0}.' -f ($dnsOrgs -join ', ')}else{''})
+    $seen=('Websites see you in {0}, on the network of {1}.' -f $(if($where){$where}else{'an unknown place'}),$(if($Conn.Org){& $nm $Conn.Org}else{'an unknown provider'}))
+    $dnsOrgs=@(Get-YumConnDnsOwners $Conn)
+    $dnsText=$(if($dnsOrgs.Count){' Name lookups (DNS) are answered by {0}.' -f ((@($dnsOrgs) | ForEach-Object { & $nm $_ }) -join ', ')}else{''})
     $org6=[string](Get-YumConnValue $Conn 'Org6'); $ip6=[string](Get-YumConnValue $Conn 'Ip6')
     if(@($Tunnels).Count){
-        if($Conn.Org -and @($HomeOrgs) -contains $Conn.Org){ return [pscustomobject]@{State='Bad';StateText='Leaking';Text=('Your VPN is connected, but websites still see your own internet provider ({0}). Your traffic is not going through the VPN.' -f $Conn.Org);Leak=$true} }
-        if($ip6 -and $org6 -and ((@($HomeOrgs) -contains $org6) -or ($Conn.Org -and $org6 -ne $Conn.Org))){
-            return [pscustomobject]@{State='Bad';StateText='IPv6 leak';Text=('Your VPN is connected, but IPv6 traffic goes around it: websites that use IPv6 see your address on the network of {0}.' -f $org6);Leak=$true}
+        if($Conn.Org -and @($HomeOrgs) -contains $Conn.Org){ return [pscustomobject]@{State='Bad';StateText='Leaking';Text=('Your VPN is connected, but websites still see your own internet provider ({0}). Your traffic is not going through the VPN.' -f (& $nm $Conn.Org));Leak=$true} }
+        if($ip6 -and $org6 -and $org6 -ne $Conn.Org -and @($HomeOrgs) -contains $org6){
+            return [pscustomobject]@{State='Bad';StateText='IPv6 leak';Text=('Your VPN is connected, but IPv6 traffic goes around it: websites that use IPv6 see your address on the network of {0}.' -f (& $nm $org6));Leak=$true}
         }
-        $dnsLeak=@($dnsOrgs | Where-Object { $_ -ne $Conn.Org -and ((@($HomeOrgs) -contains $_) -or (@($HomeDns) -contains $_)) })
-        if($dnsLeak.Count){ return [pscustomobject]@{State='Bad';StateText='DNS leak';Text=('Your VPN is connected, but your name lookups (DNS) still go to {0}, the same as without the VPN - so it can see which websites you visit.' -f ($dnsLeak -join ', '));Leak=$true} }
+        $dnsLeak=@($dnsOrgs | Where-Object { $_ -ne $Conn.Org -and -not (Test-YumPublicDnsOwner $_) -and ((@($HomeOrgs) -contains $_) -or (@($HomeDns) -contains $_)) })
+        if($dnsLeak.Count){ return [pscustomobject]@{State='Bad';StateText='DNS leak';Text=('Your VPN is connected, but your name lookups (DNS) still go to {0}, the same as without the VPN - so it can see which websites you visit.' -f ((@($dnsLeak) | ForEach-Object { & $nm $_ }) -join ', '));Leak=$true} }
         return [pscustomobject]@{State='Good';StateText='Protected';Text=('VPN working. {0}{1}' -f $seen,$dnsText);Leak=$false}
     }
     return [pscustomobject]@{State='Info';StateText='Not hidden';Text=('No VPN: {0} That is your real connection.{1}' -f $seen,$dnsText);Leak=$false}
