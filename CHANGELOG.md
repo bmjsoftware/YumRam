@@ -30,9 +30,9 @@
   the Visual C++ 2015-2022 runtimes find their right entry.
 - **Games** (#53): Steam, Epic and Xbox games are noticed (launchers and mod tools are not games). Sharing how your
   games run is optional, has its own switch in Settings > Privacy and data, and is off by default.
-- **Shared results stay private**: shared game and benchmark results go only to YUMRAM's own results server; nothing
-  is sent until that server is live (Share no longer opens a public GitHub page), and the public file lists only
-  combined numbers from 3 or more PCs.
+- **Shared results stay private**: shared game and benchmark results go only to YUMRAM's own results server (Share no
+  longer opens a public GitHub page); sharing is off unless you turn it on, and the public file lists only combined
+  numbers from 3 or more PCs.
 - **Easier to use**: buttons look like buttons, a cleaner check mark, shorter Disk cleanup labels, and a theme only
   asks to restart when it is new (#52).
 - **Tests** pass on GitHub again (six checks assumed a normal user and long folder names).

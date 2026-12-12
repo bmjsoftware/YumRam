@@ -11,5 +11,5 @@
 - **Find duplicates is back** in its own window, and it never keeps only the Windows.old copy.
 - **Uninstaller: Look it up** opens a window that says what a program is, and closing it never waits.
 - **Play with YUMRAM** swaps only the game's own desktop shortcut, and keeps it when you rename the game.
-- **Games from Steam, Epic and Xbox are noticed.** Sharing how your games run is optional, has its own switch and is off until you turn it on. Shared game results go only to YUMRAM's own results server and stay private; nothing is sent until that server is live, and the public file lists only combined numbers from 3 or more PCs.
+- **Games from Steam, Epic and Xbox are noticed.** Sharing how your games run is optional, has its own switch and is off until you turn it on. Shared game results go only to YUMRAM's own results server and stay private - sharing is off unless you turn it on, and the public file lists only combined numbers from 3 or more PCs.
 - **Easier to use**: buttons look like buttons, a cleaner check mark, header buttons move under the title in narrow windows, and a theme only asks to restart when it is new.
