@@ -748,7 +748,7 @@ function Invoke-YumSecurityAction {
                        else{ 'The VPN server {0} is not answering, so (with the kill switch) there is no internet. Disconnect, or add a config for another server.' -f $tt.Label }
                     $st.Ui.Details.Text=$m; try{ Show-YumToast -Text $m -Kind $(if($m -match 'not answering|did not answer|did not allow'){'Warn'}else{'Ok'}) -Seconds 8 }catch{}; try{ Write-YumLog ('VPN: {0}' -f $m) }catch{}
                     # 5.28.6 (GitHub #38): a server that did not answer is not tried again by itself on this network.
-                    try{ if($rr -and [bool]$rr.Connect -and -not [bool]$rr.Ok){ Set-YumVpnAutoHold -Why 'failed' } elseif($rr -and [bool]$rr.Connect){ $script:Yum['VpnAutoFail']=$null } }catch{}
+                    try{ if($rr -and [bool]$rr.Connect -and -not [bool]$rr.Ok){ Set-YumVpnAutoHold -Why 'failed' } elseif($rr -and [bool]$rr.Connect){ $script:Yum['VpnAutoFail']=$null; if(Test-YumWarpTunnel $tt){ $script:Yum['WarpFixTried']=$null } } }catch{}   # GitHub #52: the free VPN answered - a later no-answer may be repaired again
                     try{ Update-YumVpnSimple -State $st }catch{}
                     $q=$st['WgQueued']; $st['WgQueued']=$null
                     if($null -ne $q){ try{ foreach($x in @($st.Ui.Items.ItemsSource)){ if([string]$x.Name -eq [string]$q.Row.Name){ $st.Ui.Items.SelectedItem=$x } }; Invoke-YumSecurityAction -State $st -Action ([string]$q.Action) }catch{ try{ Write-YumLogException -Context 'Queued VPN step' -Exception $_.Exception }catch{} } }

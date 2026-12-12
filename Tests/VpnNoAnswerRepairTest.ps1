@@ -44,4 +44,6 @@ Assert-That ($sp -match "if\(\`$c -and \[string\]\`$script:Yum\['WarpHealth'\] -
 Assert-That ($sp -match "\{ \`$_ -in 'warpdns','warpfix' \} \{" -and $sp -match "\`$State\['WarpSwapFix'\]=\(\`$a -eq 'warpfix'\)") 'The repair is the safe swap: new key installed first, Cloudflare forgets the old one only after that.'
 Assert-That ($sp -match "if\(\`$ok3\)\{ \`$script:Yum\['WarpHealth'\]=\`$null; \`$script:Yum\['WarpFixTried'\]=\`$true \}") 'A repair that worked clears the warning.'
 Assert-That ($sp -match "elseif\(\[string\]\`$script:Yum\['WarpHealth'\] -eq 'NoAnswer'\)\{'The free VPN got no answer last time\. Press Connect and YUMRAM repairs it") 'The big VPN button says what Connect will do.'
+# GitHub #52: once the free VPN answers again, a later no-answer can be repaired again.
+Assert-That ($sp.Contains("elseif(`$rr -and [bool]`$rr.Connect){ `$script:Yum['VpnAutoFail']=`$null; if(Test-YumWarpTunnel `$tt){ `$script:Yum['WarpFixTried']=`$null } }")) 'A free VPN that connects and answers clears the one-repair mark.'
 'VpnNoAnswerRepairTest passed.'

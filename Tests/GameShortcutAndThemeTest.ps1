@@ -90,6 +90,8 @@ Assert-That ($ia -gt 0 -and $ic -gt $ia -and $ib -gt $ic) 'Apply saves the theme
 $script:asked=$null; $script:restarted=0
 function Show-YumConfirmOption { param([string]$Title,[string]$Heading,[string]$Message,[string]$Option,[string]$OkText,[string]$CancelText) $script:asked=@{Heading=$Heading;Ok=$OkText;Cancel=$CancelText;Option=$Option}; return [pscustomobject]@{Ok=$false;Checked=$false} }
 function Restart-YumApp { $script:restarted++ }
+# GitHub #52: after "Later", only an Apply that changes the theme asks again.
+Assert-That ($dl -match '\$themeNew=\(\[string\]\$script:Yum\.Config\[''Theme''\] -ne \[string\]\$u\.ThemeList\.SelectedItem\.Name\)' -and $dl -match 'if\(\$themeNew -and \$null -ne \$tp') 'The restart question comes only when this Apply changed the theme.'
 Assert-That (-not (Request-YumThemeRestart -Label 'Light') -and $script:restarted -eq 0) 'Later: no restart.'
 Assert-That ($script:asked.Ok -eq 'Restart now' -and $script:asked.Cancel -eq 'Later' -and -not $script:asked.Option -and $script:asked.Heading -match 'Light') 'The question names the theme and offers Restart now / Later (no tick box).'
 function Show-YumConfirmOption { param([string]$Title,[string]$Heading,[string]$Message,[string]$Option,[string]$OkText,[string]$CancelText) return [pscustomobject]@{Ok=$true;Checked=$false} }
