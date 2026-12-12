@@ -77,7 +77,7 @@ try{
     $script:KnownGameSet=$kn0
     Assert-That (-not ((Get-Content -Raw (Join-Path $repo 'Config\default-config.json') | ConvertFrom-Json).KnownGames -contains 'Minecraft')) 'Minecraft (the launcher name) is not on the known games list'
     $dlgs=[IO.File]::ReadAllText((Join-Path $repo 'UI\Dialogs.ps1'))
-    Assert-That ($dlgs.Contains('$ui.CommunityGamesShareEnabled.Add_Click(') -and $dlgs.Contains('Show-YumCommunityShareDialog -Payload $pl')) 'ticking "Share how my games run" shows the exact text first (#53)'
+    Assert-That ($dlgs.Contains('$ui.CommunityGamesShareEnabled.Add_Click(') -and $dlgs.Contains('Show-YumCommunityShareDialog -Payload $pl -Reason ''This is what would be shared.'' -PreTickAlways') -and ([IO.File]::ReadAllText((Join-Path $repo 'UI\CommunityDialog.ps1'))).Contains('if($PreTickAlways){$true}')) 'ticking "Share how my games run" shows the exact text first (#53)'
     Assert-That ($dlgs.Contains('$s.Tag.Bench.IsChecked=[bool]$cc.Share; $s.Tag.Games.IsChecked=[bool]$cc.GamesShare')) 'Share now refreshes both boxes (#53)'
     # ---- 2. what is shared
     $script:Yum.ConfigDirectory=$tmp

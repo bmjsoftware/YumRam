@@ -1008,7 +1008,7 @@ function Show-YumSettings {
             if(-not [bool]$s.IsChecked){ return }
             $pl=$null; try{ $pl=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing) }catch{}
             if($null -eq $pl){ return }
-            [void](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what would be shared.')
+            [void](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what would be shared.' -PreTickAlways)
             $s.IsChecked=[bool](Get-YumCommunityConfig).GamesShare
         }catch{ Write-YumLogException -Context 'Share how games run failed' -Exception $_.Exception } })
         $ui.CpuBench.Add_Click({param($s,$e) try{ $r=Start-YumCpuBenchmark; if($null -ne $r){ try{Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason)}catch{} } }catch{ Write-YumLogException -Context 'CPU benchmark start failed' -Exception $_.Exception } })

@@ -7,7 +7,8 @@ function Show-YumCommunityShareDialog {
     # Returns $true when the user shared. -Reason explains why it is shown (after a benchmark / from Settings).
     # 5.28.7: -Payload shares the games played on this PC; without it, those games (when there are any) or else the
     # "Measure games" results.
-    param([string]$Reason='',$Payload=$null)
+    # -PreTickAlways: opened by ticking "Share how my games run" in Settings, so "Always share" starts ticked (#53).
+    param([string]$Reason='',$Payload=$null,[switch]$PreTickAlways)
     try{
         $payload=$Payload
         if($null -eq $payload){ try{ $payload=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing) }catch{ $payload=$null } }
@@ -43,7 +44,7 @@ function Show-YumCommunityShareDialog {
         else{ $w.FindName('Intro').Text=(('{0}Other people with a CPU like yours get good game settings from these numbers before they run any benchmark. Only what is shown below is shared: your CPU model and layout, laptop or desktop, Windows build, YUMRAM version and the frame rates YUMRAM''s own test game reached. No program names, files, user or PC names, and no ID that identifies you.' -f $(if($Reason){$Reason+' '}else{''}))) }
         $w.FindName('Data').Text=$text
         $w.FindName('How').Text=$how
-        $w.FindName('Always').IsChecked=$(if($isGames){[bool]$cfg.GamesShare}else{[bool]$cfg.Share})
+        $w.FindName('Always').IsChecked=$(if($PreTickAlways){$true}elseif($isGames){[bool]$cfg.GamesShare}else{[bool]$cfg.Share})
         $state=@{Shared=$false;Window=$w;Payload=$payload;Games=$isGames}
         foreach($n in 'Share','NotNow'){ $w.FindName($n).Tag=$state }
         $w.FindName('NotNow').Add_Click({param($s,$e) $s.Tag.Window.Close()})
