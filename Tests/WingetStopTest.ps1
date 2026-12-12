@@ -28,7 +28,7 @@ try{
     # is cut to Windows' folders - and an update that cannot start says so (notice + log), not only in small print.
     $ui=(@('UI\UpdatesPage.ps1','UI\HealthPage.ps1','UI\SecurityPage.ps1') | ForEach-Object { [IO.File]::ReadAllText((Join-Path $repoRoot $_)) }) -join "`n"
     Assert-That ($ui -notmatch 'Get-Command winget') 'No page looks for winget on PATH alone.'
-    Assert-That ($up -match '\$w=Get-YumWingetPath' -and $up -match 'function Show-YumUpdatesFailure' -and $up -match 'Show-YumToast -Text \$m' -and ([regex]::Matches($up,'catch\{ Show-YumUpdatesFailure -State')).Count -ge 3) 'Updates start with Get-YumWingetPath and failures are shown and logged.'
+    Assert-That ($up -match '\$w=Get-YumWingetPath' -and $up -match 'function Show-YumUpdatesFailure' -and $up -match 'Show-YumToast -Text \$m -Kind Warn -Seconds 7' -and ([regex]::Matches($up,'catch\{ Show-YumUpdatesFailure -State')).Count -ge 3) 'Updates start with Get-YumWingetPath and failures are shown and logged.'
     $sec=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Security.ps1'))
     Assert-That ($sec -match 'if\(\$admin\)\{ return \(Get-YumSignedWingetPath\) \}' -and $sec -match "Get-AuthenticodeSignature -LiteralPath \`$w") 'As administrator winget comes only from the signed App Installer package.'
     $wp=Get-YumWingetPath; if($wp){ Assert-That ([IO.File]::Exists($wp)) 'The winget path found exists.' }

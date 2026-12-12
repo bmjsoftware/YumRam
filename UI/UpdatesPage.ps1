@@ -513,7 +513,7 @@ function Show-YumUpdatesFailure {
     $m=('Update not started: {0}' -f $Exception.Message)
     try{ if([bool]$State['Busy'] -and $null -eq $State['Progress'] -and $null -eq $State['WuJob']){ $State.Busy=$false } }catch{}
     try{ $State.Message=$m; $State.Ui.Details.Text=$m }catch{}
-    try{ Show-YumToast -Text $m }catch{}
+    try{ Show-YumToast -Text $m -Kind Warn -Seconds 7 }catch{}   # QA #43: a warning, long enough to read
     try{ Write-YumLog ('Updates page: {0}' -f $m) }catch{}
 }
 
