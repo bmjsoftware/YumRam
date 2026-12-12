@@ -2104,12 +2104,21 @@ namespace YumScan
                         finally
                         {
                             gate.Exit(cost);
-                            // Freed big blocks are kept as gaps by .NET: ask for them to be packed at the next collection
-                            // .NET makes on its own (forcing one during the scan made the peak higher - TidyMemory).
+                            // Freed big blocks are kept as gaps by .NET: ask for them to be packed at the next collection.
                             if (cost >= CompactAfterBytes && CompactAfterBytes > 0)
-                            {
                                 System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-                                if (ForceCompact) GC.Collect();
+                            // 5.28.7 (GitHub #35): most of a whole-PC scan's peak was memory already freed but not yet
+                            // collected - big files' read buffers and text copies wait for .NET's next full collection,
+                            // which comes late. On the 30 biggest program files of this PC (8 workers): 1,360 MB at the
+                            // peak, 393 MB with a collection after each big file, 8% more time. A collection now runs
+                            // each time the files checked since the last one add up to CollectAfterBytes of scan memory.
+                            // Only memory is handed back sooner: what is read and checked is the same.
+                            long since = System.Threading.Interlocked.Add(ref costSinceCollect, cost - 2L * 1024 * 1024);
+                            if (ForceCompact || (CollectAfterBytes > 0 && since >= CollectAfterBytes))
+                            {
+                                System.Threading.Interlocked.Exchange(ref costSinceCollect, 0);
+                                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                                GC.Collect(); System.Threading.Interlocked.Increment(ref Collections);
                             }
                         }
                         foreach (ScanHit h in hits) { if (found != null) lock (found.SyncRoot) found.Add(h); }
@@ -2177,7 +2186,9 @@ namespace YumScan
         // rule bookkeeping. An archive (by name) may also unpack one entry of up to MaxArchiveEntryBytes and check it.
         public long ScanMemoryBudget = 384L * 1024 * 1024;
         public long CompactAfterBytes = 32L * 1024 * 1024;
-        public bool ForceCompact;   // tests: also collect at once (off: measured slower, no lower)
+        public bool ForceCompact;   // tests: collect after every file
+        public long CollectAfterBytes = 384L * 1024 * 1024;   // 5.28.7 (#35): 0 = only when .NET decides
+        long costSinceCollect; public int Collections;
         static readonly HashSet<string> archiveExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             ".zip", ".jar", ".war", ".ear", ".apk", ".aab", ".xpi", ".crx", ".vsix", ".nupkg", ".whl", ".egg", ".epub",
             ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", ".odt", ".ods", ".odp", ".appx", ".msix", ".appxbundle",

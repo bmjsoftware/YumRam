@@ -89,5 +89,23 @@ text that could not be freed. The engine now clears both after each search of a 
 `Core\ScanEngine.cs`; it skips a runner another thread is using). Findings were the same except the rules switched off
 for false alarms the same day. `Tests\ScanEngineTest.ps1` checks that a scanned 40 MB text file is not kept in memory.
 
-Still to do: the peak (1.7 GB) comes from 8 workers each holding a big file and its text copies at once; reading big
-files in pieces would bring it under 1 GB.
+The peak was next. Measured on the 30 biggest program files of this PC (8 to 64 MB each, 1,600 MB, 8 workers, full
+threat database, nothing found in any run):
+
+| | Peak extra RAM | Time |
+|---|---|---|
+| Before | 1,360 MB | 227 s |
+| Big files' text searched in 4 MB overlapping pieces, more files at once | 3,024 MB | 128 s |
+| Pieces, same number of files at once as before, collection as below | 654 MB | 331 s |
+| A collection after every big file (test setting `ForceCompact`) | 393 MB | 245 s |
+| **5.28.7: a collection each time 384 MB of scan memory was used** | **610 MB** | **175 s** |
+
+Most of the peak was memory already freed - big files' read buffers and text copies - waiting for .NET's own full
+collection, which comes late. Folder scans now collect each time the files checked since the last one add up to
+`CollectAfterBytes` (384 MB of estimated scan memory, the same as the memory budget). Only memory goes back sooner;
+what is read and checked is unchanged, so the findings are the same by construction.
+
+Reading big files in pieces was dropped: every 4 MB piece is a new large block, which set off many extra collections
+(279 instead of 18, so it was slower), and a pattern with an open length (`.*`, `+`) can match differently when the text
+is cut, so findings could change. Only one rule in the full database still needed a whole text on these files.
+`Tests\ScanEngineTest.ps1` checks that a folder scan hands memory back.
