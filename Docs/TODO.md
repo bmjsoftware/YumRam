@@ -241,7 +241,10 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   say "close OpenOffice and try again". (4) Windows Desktop Runtime 10.0.15 (x86) stays "NotChanged" after 10.0.16
   installs side by side - check, so it is not offered forever.
 - [x] **5.28.8 release notes must name #57** (Steam games in Play with YUMRAM: found by program or Steam shortcut, 99344b0; a Unity game's own program wins over online-service starters, 296b383). QA-verified 2026-12-12.
-- [ ] **5.28.9 or later (CEO 2026-12-12; reader idea on the false-alarms article, no public date promised)**
+- [ ] **5.28.9 or later (CEO 2026-12-12, approved; reader idea on the false-alarms article, no public date promised)** -
+  order: the regression set FIRST (target 5.28.9, Dec 24), then the drivers (5.28.9 or 5.29.0, after Design #1 and #2).
+  Record the LOLDrivers licence result here before importing anything; if unclear, ship with Microsoft's list only.
+  QA confirms "no privacy page change" when it checks that release.
   - **Signed but vulnerable drivers.** Today Select-YumCountedScanFinds drops a rule match on a validly signed file to
     "Not counted" (report only). A signature says who made a file, not that it is safe. For .sys drivers: check the file's
     hash against (a) Microsoft's vulnerable-driver blocklist - Windows already keeps it on every PC at
