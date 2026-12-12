@@ -16,7 +16,7 @@ function Save-YumConfig { return $true }   # never the real settings file
 
 # ---- False-alarm rules
 $fa=@(Get-Content (Join-Path $repoRoot 'Core\Rules\yumram-false-alarms.txt') | Where-Object { $_ -and $_ -notmatch '^\s*#' } | ForEach-Object { $_.Trim() })
-foreach($n in 'rar_with_js','UPX','suspicious_packer_section','Bolonyokte','memory_shylock','Cerberus','PM_Zip_with_js','Njrat','rootkit'){ Assert-That ($fa -contains $n) ("{0} is switched off." -f $n) }
+foreach($n in 'rar_with_js','UPX','suspicious_packer_section','Bolonyokte','memory_shylock','Cerberus','PM_Zip_with_js','Njrat','rootkit','MALPEDIA_Win_Sadbridge_Auto','xtreme_rat','lost_door','SurtrStrings','Surtr'){ Assert-That ($fa -contains $n) ("{0} is switched off." -f $n) }
 'False-alarm list: OK'
 
 # ---- Which finds count
@@ -37,7 +37,8 @@ try{
         [pscustomobject]@{Path="$tmp\data.json";Threat='Known.Bad';Layer='hash';Detail=''},
         [pscustomobject]@{Path="$tmp\t.zip>eicar.com.txt";Threat='EICAR_Test_File';Layer='rule';Detail=''},
         [pscustomobject]@{Path="$tmp\miner\config.json";Threat='Miner_XMRig_HiddenConfig';Layer='rule';Detail=''},
-        [pscustomobject]@{Path="$tmp\run.log";Threat='XMRIG_Miner';Layer='rule';Detail=''}
+        [pscustomobject]@{Path="$tmp\run.log";Threat='XMRIG_Miner';Layer='rule';Detail=''},
+        [pscustomobject]@{Path="$tmp\pools.txt";Threat='XMRIG_Miner';Layer='rule';Detail=''}
     )
     $sel=Select-YumCountedScanFinds -Found $finds
     $kept=@($sel.Kept | ForEach-Object { '{0}|{1}' -f $_.Path,$_.Threat })
@@ -52,11 +53,51 @@ try{
     # 5.28.7 (QA): text files that ARE the thing still count - the EICAR test file (eicar.com.txt) and miner settings.
     Assert-That ($kept -contains "$tmp\t.zip>eicar.com.txt|EICAR_Test_File") 'The EICAR test file in a .txt still counts.'
     Assert-That ($kept -contains "$tmp\miner\config.json|Miner_XMRig_HiddenConfig") 'A miner config.json still counts.'
-    Assert-That ($kept -contains "$tmp\run.log|XMRIG_Miner") 'A miner rule on a text file still counts.'
+    # 5.28.8 (GitHub #35): a miner's settings (.json, .txt...) count; a log or chat that mentions "stratum+tcp" does not.
+    Assert-That ($kept -contains "$tmp\pools.txt|XMRIG_Miner") 'A miner rule on a settings text file still counts.'
+    Assert-That ($kept -notcontains "$tmp\run.log|XMRIG_Miner") 'A log that mentions a mining pool is not counted.'
     Assert-That (@($sel.Dropped | Where-Object { -not [string]$_.Why }).Count -eq 0) 'Every dropped find says why.'
     Assert-That (Test-YumInsideYumramCopy -Path (Join-Path $repoRoot 'dist\YUMRAM-5.19.1.zip>Core\x.ps1')) 'Old release zips in a YUMRAM folder are YUMRAM''s.'
     Assert-That (-not (Test-YumInsideYumramCopy -Path (Join-Path $repoRoot 'dist\evil.exe'))) 'A program file there still counts.'
     'Counted finds: OK'
+
+    # ---- 5.28.8 (GitHub #35, scan of programs and the user's files: 213 counted finds, 7 left after these)
+    $pe="$tmp\tool.bin"; [IO.File]::WriteAllBytes($pe,[byte[]](@(0x4D,0x5A)+(1..62)))
+    $txt="$tmp\ecceab6692357ac0@v2"; [IO.File]::WriteAllText($txt,'powershell -nop -w hidden -enc AAAA')
+    $png="$tmp\poster.png"; [IO.File]::WriteAllBytes($png,[byte[]](0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A))
+    $cache="$tmp\f_0000c1"; [IO.File]::WriteAllBytes($cache,[byte[]](0x1F,0x8B,8,0,0,0,0,0))
+    Assert-That ((Test-YumScanFileIsProgram -Path $pe) -and -not (Test-YumScanFileIsProgram -Path $txt) -and -not (Test-YumScanFileIsProgram -Path $png)) 'A program is told by its first bytes, whatever its name.'
+    Assert-That ((Get-YumScanFindFileKind -Path $txt) -eq 'Data' -and (Get-YumScanFindFileKind -Path $png) -eq 'Data' -and (Get-YumScanFindFileKind -Path $pe) -eq 'Run') 'Text without a name, pictures: data; a renamed program: not.'
+    Assert-That ((Get-YumScanFindFileKind -Path "$cache>f_0000c1") -eq 'Data' -and (Get-YumScanFindFileKind -Path "$tmp\a.zip>inner") -eq 'Run') 'Inside a browser cache file: data; inside a real archive: counted.'
+    Assert-That ((Get-YumScanFindFileKind -Path "$tmp\shop\index.php") -eq 'Web' -and (Get-YumScanFindFileKind -Path "$tmp\lib\utils.py") -eq 'Run' -and (Get-YumScanFindFileKind -Path "$tmp\x.exe") -eq 'Run') 'Website code, scripts and programs are told apart.'
+    $f2=@(
+        [pscustomobject]@{Path=$txt;Threat='GEN_PowerShell';Layer='rule';Detail='';RuleFile='yumram_yararules_GEN_PowerShell.yar';MemoryRule=$false},
+        [pscustomobject]@{Path=$png;Threat='Ponmocup';Layer='rule';Detail='';RuleFile='yumram_yararules_MALW_Ponmocup.yar';MemoryRule=$true},
+        [pscustomobject]@{Path=$pe;Threat='Datper';Layer='rule';Detail='';RuleFile='yumram_yararules_MalConfScan.yar';MemoryRule=$true},
+        [pscustomobject]@{Path="$tmp\lib\utils.py";Threat='php_obf_malfunctions';Layer='rule';Detail='';RuleFile='yumram_yararules_MALW_Magento_suspicious.yar';MemoryRule=$false},
+        [pscustomobject]@{Path="$tmp\shop\index.php";Threat='php_malfunctions';Layer='rule';Detail='';RuleFile='yumram_yararules_MALW_Magento_suspicious.yar';MemoryRule=$false},
+        [pscustomobject]@{Path="$tmp\x.zip>a.ps1";Threat='GEN_PowerShell';Layer='rule';Detail='';RuleFile='yumram_yararules_GEN_PowerShell.yar';MemoryRule=$false},
+        [pscustomobject]@{Path=$pe;Threat='Datper';Layer='memory';Detail='';RuleFile='yumram_yararules_MalConfScan.yar';MemoryRule=$true}
+    )
+    $s2=Select-YumCountedScanFinds -Found $f2; $k2=@($s2.Kept | ForEach-Object { '{0}|{1}|{2}' -f $_.Path,$_.Threat,$_.Layer })
+    Assert-That ($k2 -notcontains "$txt|GEN_PowerShell|rule" -and $k2 -notcontains "$png|Ponmocup|rule") 'Data files (extensionless text, pictures) do not count.'
+    Assert-That ($k2 -notcontains "$pe|Datper|rule" -and $k2 -contains "$pe|Datper|memory") 'A memory rule does not count on a file; in a running program''s memory it does.'
+    Assert-That ($k2 -notcontains "$tmp\lib\utils.py|php_obf_malfunctions|rule" -and $k2 -contains "$tmp\shop\index.php|php_malfunctions|rule") 'Website rules count on website code only.'
+    Assert-That ($k2 -contains "$tmp\x.zip>a.ps1|GEN_PowerShell|rule") 'A real script still counts.'
+    # The engine: rule file and memory flag on each find; Windows' recent-items shortcuts are not a name trick.
+    if(-not ('YumScan.Engine' -as [type])){ Add-YumCompiledType -TypeName 'YumScan.Engine' -Source ([IO.File]::ReadAllText((Get-YumScanEngineSource))) -ReferencedAssemblies @('System.IO.Compression') }
+    $eng=New-Object YumScan.Engine
+    $eng.LoadRulesText('rule MemTest : plugins memory { strings: $a = "yum-memory-test-1" condition: $a } rule UsageTest { meta: rule_usage = "memory scan" strings: $a = "yum-memory-test-2" condition: $a } rule FileTest { strings: $a = "yum-memory-test-3" condition: $a }','yumram_test_rules.yar')
+    $tf="$tmp\probe.dat"; [IO.File]::WriteAllText($tf,'yum-memory-test-1 yum-memory-test-2 yum-memory-test-3')
+    $h=@($eng.ScanFile($tf) | Where-Object { $_.Layer -eq 'rule' })
+    $mem=@($h | Where-Object { $_.MemoryRule } | ForEach-Object { $_.Threat } | Sort-Object)
+    Assert-That ($h.Count -eq 3 -and ($mem -join ',') -eq 'MemTest,UsageTest' -and @($h | Where-Object { $_.RuleFile -ne 'yumram_test_rules.yar' }).Count -eq 0) ('Rule finds carry their file and memory flag: {0}' -f (($h | ForEach-Object { '{0}={1}/{2}' -f $_.Threat,$_.MemoryRule,$_.RuleFile }) -join ' '))
+    $rec=Join-Path $tmp 'Microsoft\Windows\Recent'; New-Item -ItemType Directory $rec -Force | Out-Null
+    $lnkBytes=[byte[]](@(0x4C,0,0,0)+(1..60))
+    [IO.File]::WriteAllBytes("$rec\photos.zip.lnk",$lnkBytes); [IO.File]::WriteAllBytes("$tmp\invoice.pdf.lnk",$lnkBytes)
+    Assert-That (@($eng.ScanFile("$rec\photos.zip.lnk") | Where-Object { $_.Threat -like '*DoubleExtension*' }).Count -eq 0) 'A shortcut Windows made in Recent is not a name trick.'
+    Assert-That (@($eng.ScanFile("$tmp\invoice.pdf.lnk") | Where-Object { $_.Threat -like '*DoubleExtension*' }).Count -eq 1) 'invoice.pdf.lnk elsewhere still is.'
+    'False alarms from the whole scan (#35): OK'
 
     # ---- VirusTotal
     $old=$script:Yum.ConfigDirectory; $script:Yum.ConfigDirectory=$tmp

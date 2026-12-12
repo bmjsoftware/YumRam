@@ -88,6 +88,40 @@ function Get-YumScanSigner {
     return $by
 }
 
+function Test-YumScanFileIsProgram {
+    # 5.28.8 (GitHub #35): True when a file's first bytes are a program's (Windows MZ, Linux ELF, Java class or macOS
+    # Mach-O) or a script with "#!" - whatever its name. Unreadable = True (count it, to be safe).
+    param([string]$Path)
+    try{
+        $fs=[IO.File]::Open($Path,'Open','Read','ReadWrite,Delete')
+        try{ $b=New-Object byte[] 4; $n=$fs.Read($b,0,4) }finally{ $fs.Dispose() }
+        if($n -lt 2){ return $false }
+        if(($b[0] -eq 0x4D -and $b[1] -eq 0x5A) -or ($b[0] -eq 0x23 -and $b[1] -eq 0x21)){ return $true }
+        if($n -ge 4){ $m=[BitConverter]::ToUInt32($b,0); if($m -in 0x464C457F,0xBEBAFECA,0xFEEDFACE,0xFEEDFACF,0xCEFAEDFE,0xCFFAEDFE){ return $true } }
+        return $false
+    }catch{ return $true }
+}
+
+function Get-YumScanFindFileKind {
+    # 5.28.8 (GitHub #35, whole-PC scan): what a rule find's file is, from its last name part (the file itself, a file
+    # inside an archive, a hidden stream's host). 'Web' = website code or e-mail; 'Run' = Windows (or a tool it ships)
+    # runs it or opens code in it - programs, scripts, shortcuts, Office and PDF files, archives; 'Data' = anything else
+    # that is not a program by its first bytes (pictures, databases, caches, game data, dictionaries, extensionless text).
+    param([string]$Path)
+    $parts=[string]$Path -split '>'
+    $leaf=($parts[-1] -replace '^.*[\\/]','') -replace ':.*$',''
+    $ext=[IO.Path]::GetExtension($leaf).TrimStart('.').ToLowerInvariant()
+    if($ext -match '^(php\d?|phtml|phar|inc|aspx?|ashx|asmx|jspx?|cfm|cgi|pl|pm|m?js|cjs|s?html?|xhtml|hta|svg|eml|msg|mbox)$'){ return 'Web' }
+    if($ext -match '^(exe|dll|sys|scr|cpl|ocx|com|pif|msi|msp|mst|msix|appx|appxbundle|efi|drv|mui|bat|cmd|ps1|psm1|psd1|ps1xml|vbs|vbe|jse|wsf|wsh|wsc|sct|lnk|url|scf|reg|inf|jar|class|pyw?|py[cdoz]|rb|lua|sh|bash|so|ko|dylib|elf|apk|dex|mht|mhtml|xml|xslt?|do[ct][mx]?|xl[stam]|xls[bmx]|xlt[mx]|xlam|pp[ast][mx]?|pptx|potm|ppsx|ppam|rtf|pdf|one|onepkg|chm|hlp|iso|img|vhdx?|zip|rar|7z|cab|gz|tgz|tar|bz2|xz|lzh|arj|ace|swf|xll|wll|iqy|slk|application|appref-ms|settingcontent-ms|library-ms|search-ms|gadget|xbap|msc|diagcab|website|job)$'){ return 'Run' }
+    # A name with no known kind: the file itself is checked by its first bytes. Inside a container, only when the
+    # container is itself a data file (a browser cache entry that holds compressed text); a file in a real archive
+    # (.zip, .jar...) or a hidden stream is counted as before.
+    if([string]$Path -match '^[A-Za-z]:\\.*:'){ return 'Run' }
+    if($parts.Count -gt 1){ if($ext -eq '' -and (Get-YumScanFindFileKind -Path $parts[0]) -eq 'Data'){ return 'Data' }; return 'Run' }
+    if(-not (Test-YumScanFileIsProgram -Path $Path)){ return 'Data' }
+    return 'Run'
+}
+
 function Select-YumCountedScanFinds {
     # 5.28.5 (user: "it's catching a lot of stuff that aren't viruses" - 102 finds on a clean PC, none real). A RULE find
     # is not counted when:
@@ -116,9 +150,25 @@ function Select-YumCountedScanFinds {
             # 5.28.7 (QA): two kinds of text file ARE the thing a rule looks for, so they always count: the EICAR antivirus
             # test file (eicar.org hands it out as eicar.com.txt) and crypto-miner settings (XMRig's is config.json, so
             # .json is not on the list at all).
-            if(-not $why -and [string]$h.Threat -notmatch '(?i)eicar|xmrig|miner|monero|cryptonight|coinhive'){
-                $leaf=(([string]$path -split '>')[-1] -replace '^.*[\\/]','') -replace ':.*$',''
+            # 5.28.8 (GitHub #35): a miner's settings file (.json, .conf...) still counts - a chat log or note that merely
+            # mentions "stratum+tcp" does not.
+            $leaf=(([string]$path -split '>')[-1] -replace '^.*[\\/]','') -replace ':.*$',''
+            $minerConf=([string]$h.Threat -match '(?i)xmrig|miner|monero|cryptonight|coinhive' -and $leaf -match '(?i)\.(json|conf|cfg|ini|ya?ml|toml|txt)$')
+            if(-not $why -and [string]$h.Threat -notmatch '(?i)eicar' -and -not $minerConf){
                 if($leaf -match '(?i)\.(txt|log|md|markdown|jsonl|ndjson|csv|tsv)$'){ $why='a text or log file - it cannot run, so words in it that a rule looks for are not a threat' }
+            }
+            # 5.28.8 (GitHub #35, whole-PC scan): rules written for searching a running program's memory (JPCERT's
+            # MalConfScan, "memory" rules) match ordinary code and data in files.
+            if(-not $why -and $h.PSObject.Properties['MemoryRule'] -and [bool]$h.MemoryRule){ $why='a rule written for searching a program''s memory while it runs - on a file it matches ordinary code' }
+            if(-not $why -and [string]$h.Threat -notmatch '(?i)eicar' -and -not $minerConf){
+                $kind=Get-YumScanFindFileKind -Path $path
+                $rf=$(if($h.PSObject.Properties['RuleFile']){ [string]$h.RuleFile }else{ '' })
+                # Website and e-mail rules (Magento shop skimmers, PHP mailers): "eval(", "base64_decode(", "X-PHP-Script"
+                # are everyday words in Python, Vim and Perl files - they count only on website code and e-mails.
+                if($rf -match '(?i)_(Magento_[a-z]+|Mailers)\.yara?$' -and $kind -ne 'Web'){ $why='a rule for website code or e-mails - this file is neither' }
+                # A file that is not a program by its name or its first bytes cannot run: a picture, a database, a browser
+                # cache, game data or a dictionary holding words a rule looks for is not a threat.
+                elseif($kind -eq 'Data'){ $why='a data file (not a program or script) - it cannot run, so words in it that a rule looks for are not a threat' }
             }
             # The file itself (not a file inside an archive, not a hidden stream) - its signature.
             if(-not $why -and $path -notmatch '>' -and $path -notmatch '^[A-Za-z]:\\.*:' -and $path -match '(?i)\.(exe|dll|sys|msi|ocx|scr|cpl)$'){

@@ -40,3 +40,18 @@ Njrat
 # rootkit (MALW_Miscelanea_Linux): Linux kernel function names (sys_write, sys_kill, list_del_init...) that every
 # Linux kernel and disk image holds - flagged Microsoft's own WSL image (Program Files\WSL\tools\artifacts.vhd).
 rootkit
+
+# 2026-12-12 (5.28.8, GitHub #35, scan of programs and the user's files, 872,235 files):
+# MALPEDIA_Win_Sadbridge_Auto (yara-signator, machine-made): code bytes that compiled C++ libraries share - flagged
+# 15 of SciPy's own modules (site-packages\scipy\...\*.pyd, installed from PyPI with pip).
+MALPEDIA_Win_Sadbridge_Auto
+# xtreme_rat (RAT_Xtreme, 2013): the one word "XTREME" in wide letters - flagged LibreHardwareMonitorLib.dll, the
+# open-source sensor library that RivaTuner Statistics Server and Universal x86 Tuning Utility ship (CPU names).
+xtreme_rat
+# lost_door (MALW_LostDoor, 2013): the one word "EDIT_SERVER" - flagged Xaero's Minecraft map mods (xaerolib).
+lost_door
+# SurtrStrings (MALW_Surtr, 2014): any one of nine short texts such as "Prod.t", "Proe.t" and "soul" - flagged NumPy's
+# own test files (.pyc), a Steam game's data (Megabonk sharedassets2.assets), Discord's cache and Windows Search's
+# index. Surtr fires whenever SurtrStrings does; SurtrCode (the malware's code bytes) stays on.
+SurtrStrings
+Surtr

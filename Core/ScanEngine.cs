@@ -31,6 +31,9 @@ namespace YumScan
         public string Path; public string Threat; public string Layer; public string Detail;
         // 5.28.4 (GitHub #15): what exactly was found - checked again before quarantine.
         public string Sha256; public string FileId; public long Size; public bool Changed;
+        // 5.28.8 (GitHub #35): which rule file a rule find came from, and whether the rule was written for memory
+        // snapshots (rule_usage "memory scan", tag "memory") - YUMRAM's false-alarm check uses both.
+        public string RuleFile = ""; public bool MemoryRule;
     }
 
     // 5.28.4 (GitHub #15): file identity and handle-based quarantine moves. A quarantine opens the file once (other programs
@@ -266,6 +269,7 @@ namespace YumScan
         public string Name; public string Description = ""; public bool Private; public bool Global;
         public List<StrDef> Strings = new List<StrDef>(); public Node Cond; public int Index; public bool NeedsString;
         public bool Referenced;   // another rule names this one in its condition
+        public string Source = ""; public bool MemoryOnly;   // 5.28.8 (#35): its rule file; written for memory snapshots
     }
 
     internal class Anchor
@@ -876,7 +880,7 @@ namespace YumScan
                     if (t.T != 0 || t.S != "rule") throw new Unsupported("expected 'rule'");
                     Tok name = Next(false); var r = new Rule(); r.Name = name.S; r.Private = priv; r.Global = glob;
                     t = Next(false);
-                    if (t.T == 5 && t.S == ":") { do { t = Next(false); } while (t.T == 0); }
+                    if (t.T == 5 && t.S == ":") { do { t = Next(false); if (t.T == 0 && string.Equals(t.S, "memory", StringComparison.OrdinalIgnoreCase)) r.MemoryOnly = true; } while (t.T == 0); }
                     if (t.T != 5 || t.S != "{") throw new Unsupported("expected '{'");
                     ParseBody(r, byName);
                     if (byName.ContainsKey(r.Name)) throw new Unsupported("duplicate rule name");
@@ -924,6 +928,7 @@ namespace YumScan
                     Next(false); // "="
                     Tok v = Next(false);
                     if (t.S == "description" && v.T == 2) r.Description = Encoding.UTF8.GetString(v.Raw);
+                    if (t.S == "rule_usage" && v.T == 2 && Encoding.UTF8.GetString(v.Raw).IndexOf("memory", StringComparison.OrdinalIgnoreCase) >= 0) r.MemoryOnly = true;
                     continue;
                 }
                 if (section == "strings")
@@ -1532,7 +1537,9 @@ namespace YumScan
             // 5.28.5: a library file inside a package folder (node_modules, Python site-packages) is run by its tool, never
             // double-clicked, and test files there have names like "Iterator.zip.js" - not a name trick.
             bool package = name.IndexOf("\\node_modules\\", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("/node_modules/", StringComparison.OrdinalIgnoreCase) >= 0
-                || name.IndexOf("\\site-packages\\", StringComparison.OrdinalIgnoreCase) >= 0;
+                || name.IndexOf("\\site-packages\\", StringComparison.OrdinalIgnoreCase) >= 0
+                // 5.28.8 (GitHub #35): Windows and Office name a recent-items shortcut after the file opened ("photo.zip.lnk")
+                || (file.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && (name.IndexOf("\\Microsoft\\Windows\\Recent\\", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("\\Microsoft\\Office\\Recent\\", StringComparison.OrdinalIgnoreCase) >= 0));
             if (!package && (DoubleExt.IsMatch(file) || PadExt.IsMatch(file)))
             {
                 string ext = Path.GetExtension(file).ToLowerInvariant();
@@ -1710,7 +1717,7 @@ namespace YumScan
             List<Rule> got = parser.ParseFile(Report, name);
             foreach (Rule r in got)
             {
-                try { Index(r); r.NeedsString = r.Strings.Count > 0 && Needs(r.Cond); r.Index = rules.Count; rules.Add(r); Report.Rules++; }
+                try { r.Source = Path.GetFileName(name ?? ""); Index(r); r.NeedsString = r.Strings.Count > 0 && Needs(r.Cond); r.Index = rules.Count; rules.Add(r); Report.Rules++; }
                 catch (Unsupported ex) { Report.Skipped++; if (Report.Problems.Count < 200) Report.Problems.Add(Path.GetFileName(name) + ": " + r.Name + ": " + ex.Message); }
             }
         }
@@ -2437,7 +2444,7 @@ namespace YumScan
                 long r0 = Cost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 bool ok; try { ok = RuleMatches(r, ctx); } catch (Exception) { ok = false; }
                 if (Cost != null) AddCost("rule " + r.Name, r0);
-                if (ok) { var h = new ScanHit(); h.Path = name; h.Threat = r.Name; h.Layer = "rule"; h.Detail = r.Description; hits.Add(h); }
+                if (ok) { var h = new ScanHit(); h.Path = name; h.Threat = r.Name; h.Layer = "rule"; h.Detail = r.Description; h.RuleFile = r.Source; h.MemoryRule = r.MemoryOnly; hits.Add(h); }
             }
             long t5 = System.Diagnostics.Stopwatch.GetTimestamp(); System.Threading.Interlocked.Add(ref PhaseTicks[4], t5 - t4);
             if (UseHeuristics && heur)
