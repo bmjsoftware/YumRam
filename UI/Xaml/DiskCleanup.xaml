@@ -18,20 +18,18 @@
 
     <!-- Header: title and one line, actions on the right -->
     <DockPanel Margin="0,0,0,12">
-      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
-        <Button x:Name="Orphans" VerticalAlignment="Top" Content="&#xE74C;  Leftovers of removed programs…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Folders, shortcuts, tasks and start-with-Windows entries left by programs that are no longer installed (also ones removed without YUMRAM). You see the list and choose; never part of the automatic clean."/>
-        <!-- 5.28.6 (GitHub #40): the right-click switch sits under "Shred files…" (it was in the weekly clean card, cut off). -->
-        <StackPanel Margin="0,0,8,0" VerticalAlignment="Top">
-          <Button x:Name="Shred" Content="&#xE74D;  Shred files…" Style="{StaticResource GhostButton}" ToolTip="Delete files so they can never be recovered - not even with recovery tools. YUMRAM asks first."/>
-          <CheckBox x:Name="ShredMenu" Margin="2,6,0,0" MaxWidth="150" HorizontalAlignment="Left" ToolTip="Right-click any file or folder (Windows 11: Show more options) to shred it. YUMRAM always asks first."><TextBlock Text="Also in the right-click menu" TextWrapping="Wrap" FontSize="12"/></CheckBox>
-        </StackPanel>
-        <Button x:Name="Wipe" VerticalAlignment="Top" Content="&#xE75C;  Wipe free space…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Overwrite a hard drive's free space so files deleted earlier can't be recovered either. Your files are not touched. YUMRAM asks first."/>
-        <Button x:Name="UsageExplorer" VerticalAlignment="Top" Content="&#xE838;  Open in File Explorer" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Open This PC in File Explorer to see what is using each drive.&#10;Tip: in a folder, sort by Size, or use Windows Settings, System, Storage."/>
-        <Button x:Name="Reload" VerticalAlignment="Top" Content="  Check again" Style="{StaticResource ScanButton}" ToolTip="Measure every category again."/>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="Orphans" Content="&#xE74C;  Leftovers of removed programs…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Folders, shortcuts, tasks and start-with-Windows entries left by programs that are no longer installed (also ones removed without YUMRAM). You see the list and choose; never part of the automatic clean."/>
+        <Button x:Name="Shred" Content="&#xE74D;  Shred files…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Delete files so they can never be recovered - not even with recovery tools. YUMRAM asks first."/>
+        <Button x:Name="Wipe" Content="&#xE75C;  Wipe free space…" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Overwrite a hard drive's free space so files deleted earlier can't be recovered either. Your files are not touched. YUMRAM asks first."/>
+        <Button x:Name="UsageExplorer" Content="&#xE838;  Open in File Explorer" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Open This PC in File Explorer to see what is using each drive.&#10;Tip: in a folder, sort by Size, or use Windows Settings, System, Storage."/>
+        <Button x:Name="Reload" Content="  Check again" Style="{StaticResource ScanButton}" ToolTip="Measure every category again."/>
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Disk cleanup" Style="{StaticResource AppTitle}"/>
         <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Free disk space by removing caches and leftovers that Windows and your programs rebuild by themselves. Your own files (old installers in Downloads, the Recycle Bin) only when you tick them; never cookies, saved passwords or browser history. You see the size of everything before anything is removed.&#10;&#10;Our advice:  Clean (recommended) safe for everyone&#10;Your call safe, with a small side effect (click it to read)." ToolTipService.ShowDuration="60000"><Run Text="Free space from caches and leftovers that rebuild themselves. Your own files only when you tick them."/><Run Text="  &#xE946;" FontSize="11"/></TextBlock>
+        <!-- 5.28.7: the right-click switch sits under the title (in the button row it pushed the buttons out of line). -->
+        <CheckBox x:Name="ShredMenu" Style="{StaticResource Switch}" Margin="0,8,0,0" HorizontalAlignment="Left" FontSize="13" ToolTip="Right-click any file or folder (Windows 11: Show more options) to shred it. YUMRAM always asks first."><TextBlock Text="Shred files from the right-click menu" TextWrapping="Wrap"/></CheckBox>
       </StackPanel>
     </DockPanel>
 
@@ -50,7 +48,7 @@
       <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,12,0"><StackPanel><TextBlock Text="Windows drive free" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumDrive" Text="--" Style="{StaticResource StatValue}" FontSize="22"/><ProgressBar x:Name="SumDriveBar" Margin="0,4,0,0" Maximum="100"/><TextBlock x:Name="SumDrivesMore" Visibility="Collapsed" Margin="0,6,0,0" FontSize="12" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
       <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,12,0"><StackPanel><TextBlock Text="Freed by YUMRAM" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumFreed" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
       <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,12,0" ToolTip="Once a week YUMRAM removes only the safest leftovers: old temporary files, crash reports and Windows Update downloads older than 10 days. Off until you turn it on.">
-        <StackPanel><TextBlock Text="Automatic weekly clean" Style="{StaticResource StatLabel}"/><CheckBox x:Name="AutoClean" Content="On" Margin="0,8,0,0"/><TextBlock x:Name="AutoLast" Text="" Style="{StaticResource Caption}" Margin="0,4,0,0"/></StackPanel></Border>
+        <StackPanel><TextBlock Text="Automatic weekly clean" Style="{StaticResource StatLabel}"/><CheckBox x:Name="AutoClean" Style="{StaticResource Switch}" Margin="0,8,0,0" ToolTip="Cleans the safe items once a week by itself, quietly."/><TextBlock x:Name="AutoLast" Text="" Style="{StaticResource Caption}" Margin="0,4,0,0"/></StackPanel></Border>
     </UniformGrid>
 
     <Grid Grid.Row="3">

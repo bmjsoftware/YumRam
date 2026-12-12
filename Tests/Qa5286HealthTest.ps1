@@ -162,7 +162,8 @@ try{
     [xml]$dx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml'))
     $ns=New-Object Xml.XmlNamespaceManager $dx.NameTable; $ns.AddNamespace('w','http://schemas.microsoft.com/winfx/2006/xaml/presentation'); $ns.AddNamespace('x','http://schemas.microsoft.com/winfx/2006/xaml')
     $sm=$dx.SelectSingleNode("//w:CheckBox[@x:Name='ShredMenu']",$ns)
-    Assert-That ($null -ne $sm -and $null -ne $sm.ParentNode.SelectSingleNode("w:Button[@x:Name='Shred']",$ns)) 'The right-click shred switch sits with "Shred files".'
+    Assert-That ($null -ne $sm -and $null -eq $sm.ParentNode.SelectSingleNode("w:Button",$ns) -and $null -ne $sm.ParentNode.SelectSingleNode("w:TextBlock[@Text='Disk cleanup']",$ns)) 'The right-click shred switch sits under the page title, out of the button row (5.28.7).'
+    Assert-That (@($dx.SelectNodes("//w:DockPanel/w:StackPanel[@DockPanel.Dock='Right']/*",$ns) | Where-Object { $_.LocalName -ne 'Button' }).Count -eq 0) 'The header row holds buttons only, in one line.'
     Assert-That ($null -eq $dx.SelectSingleNode("//w:CheckBox[@x:Name='AutoClean']/following-sibling::w:CheckBox[@x:Name='ShredMenu']",$ns)) 'It left the weekly clean card.'
     Assert-That ($null -ne $sm.SelectSingleNode(".//w:TextBlock[@TextWrapping='Wrap']",$ns)) 'Its text wraps instead of being cut off.'
     $dt=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml'))
@@ -181,7 +182,15 @@ try{
 # QA 5.28.6: Settings asks about unapplied changes again (Asked existed only after the first ask, so strict mode threw).
 $dlg=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
 Assert-That ($dlg.Contains('$state.Asked=$false; $window.Tag=$state') -and $dlg.Contains('[bool]$st[''Asked'']')) 'Settings leave check works under strict mode.'
-# QA 5.28.6: the Disk cleanup header buttons stay on one line with the two-line Shred block.
+# QA 5.28.6, user 5.28.7 ("don't really like buttons being on top"): the Disk cleanup header buttons are one centred
+# row of equal buttons (the right-click switch moved under the title, see section 11).
 $dcx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml'))
-foreach($nm in 'Orphans','Wipe','UsageExplorer','Reload'){ Assert-That ($dcx -match ('x:Name="{0}" VerticalAlignment="Top"' -f $nm)) ("Disk cleanup header button {0} is top-aligned." -f $nm) }
+Assert-That ($dcx.Contains('<StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">')) 'Disk cleanup header buttons are centred.'
+foreach($nm in 'Orphans','Shred','Wipe','UsageExplorer','Reload'){ Assert-That ($dcx -notmatch ('x:Name="{0}" VerticalAlignment="Top"' -f $nm)) ("Disk cleanup header button {0} is not pinned to the top." -f $nm) }
+# 5.28.7 (user: "the check mark looks junky"): the tick is centred in its box with rounded ends.
+$thx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Theme.xaml'))
+Assert-That ($thx -match 'x:Name="Mark"[^>]*StrokeEndLineCap="Round"[^>]*HorizontalAlignment="Center" VerticalAlignment="Center"') 'The check box tick is centred with rounded ends.'
+# 5.28.7: settings that apply at once are switches (Microsoft: a tick box is for choosing items, a switch for on/off).
+Assert-That ($thx.Contains('<Style x:Key="Switch" TargetType="CheckBox">')) 'Theme has the shared switch style.'
+foreach($nm in 'ShredMenu','AutoClean'){ Assert-That ($dcx -match ('x:Name="{0}" Style="\{{StaticResource Switch\}}"' -f $nm)) ("Disk cleanup {0} is a switch." -f $nm) }
 'Qa5286HealthTest passed'
