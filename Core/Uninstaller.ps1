@@ -211,14 +211,19 @@ function Invoke-YumWingetReadTimed {
     $psi.FileName=$Winget; $psi.UseShellExecute=$false; $psi.CreateNoWindow=$true
     $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true; $psi.StandardOutputEncoding=[Text.Encoding]::UTF8
     $psi.Arguments=(@($Arguments | ForEach-Object { if([string]$_ -match '[\s"]'){ '"{0}"' -f ([string]$_).Replace('"','') }else{ [string]$_ } }) -join ' ')
+    # GitHub #51: the "Look it up" window can cancel - it sets Cancel and kills the running winget through this slot,
+    # so closing the window never waits for winget.
+    $slot=$null; try{ $slot=$script:YumWingetSlot }catch{}
+    if($null -ne $slot -and $slot['Cancel']){ return [pscustomobject]@{Code=-1;Lines=@();TimedOut=$true;Cancelled=$true} }
     $pr=[Diagnostics.Process]::Start($psi)
     try{
+        if($null -ne $slot){ $slot['Proc']=$pr; if($slot['Cancel']){ try{ $pr.Kill() }catch{} } }
         $outTask=$pr.StandardOutput.ReadToEndAsync(); [void]$pr.StandardError.ReadToEndAsync()
         if(-not $pr.WaitForExit($TimeoutSec*1000)){ try{ $pr.Kill() }catch{}; return [pscustomobject]@{Code=-1;Lines=@();TimedOut=$true} }
         $pr.WaitForExit()
         $lines=@(([string]$outTask.Result) -split "`n" | ForEach-Object { ([string]$_).TrimEnd("`r") -split "`r" | Select-Object -Last 1 })
         return [pscustomobject]@{Code=[int]$pr.ExitCode;Lines=$lines;TimedOut=$false}
-    } finally { try{ $pr.Dispose() }catch{} }
+    } finally { if($null -ne $slot){ $slot['Proc']=$null }; try{ $pr.Dispose() }catch{} }
 }
 
 function ConvertFrom-YumWingetShow {
@@ -260,21 +265,26 @@ function Get-YumProgramCatalogInfo {
     $w=''; try{ $w=Get-YumWingetPath }catch{}
     if(-not $w){ return (& $no 'Windows'' package catalogue (winget / App Installer) is not on this PC.') }
     $pick=$null; $nameL=$clean.ToLowerInvariant(); $fullL=([string]$Name).Trim().ToLowerInvariant()
-    $ok={ param($r) $r.Id -and -not $r.Truncated -and ($r.Id -match '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$') -and $r.Id -notmatch '^(ARP|MSIX)\\' }
+    # GitHub #51: "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.40" is "... Redistributable (x64)" there.
+    $archL=$nameL; $am=[regex]::Match([string]$Name,'\((x64|x86|arm64|64-bit|32-bit)\)'); if($am.Success){ $archL=('{0} {1}' -f $nameL,$am.Value.ToLowerInvariant()) }
+    $names=@($nameL,$fullL,$archL)
+    # GitHub #51: winget list pairs stable Chrome with Google.Chrome.Dev - a test channel never stands for the normal program.
+    $preRx='(?i)\b(dev|beta|canary|nightly|preview|insiders?|ptb)\b'; $wantPre=($clean -match $preRx)
+    $ok={ param($r) $r.Id -and -not $r.Truncated -and ($r.Id -match '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$') -and $r.Id -notmatch '^(ARP|MSIX)\\' -and ($wantPre -or -not (([string]$r.Id -replace '\.',' ') -match $preRx -or [string]$r.Name -match $preRx)) }
     $r=Invoke-YumWingetReadTimed -Winget $w -Arguments @('list','--name',$clean,'--accept-source-agreements','--disable-interactivity') -TimeoutSec $TimeoutSec
     if($r.TimedOut){ return (& $no 'Windows'' package catalogue did not answer in time.') }
     $rows=@(); foreach($tb in @(Read-YumWingetTables -Lines $r.Lines)){ $rows+=@(ConvertTo-YumWingetPackageRows -Table $tb) }
     # With no update column, "winget list" prints Name Id Version Source - the source then sits where Available would.
     foreach($x in $rows){ if(-not [string]$x.Source -and [string]$x.Available -match '^(winget|msstore)$'){ $x.Source=[string]$x.Available } }
     $rows=@($rows | Where-Object { & $ok $_ })   # ARP\ / MSIX\ ids are only Windows' own list, not the catalogue
-    $pick=$rows | Where-Object { $_.Name.ToLowerInvariant() -in $nameL,$fullL } | Select-Object -First 1
+    $pick=$rows | Where-Object { $_.Name.ToLowerInvariant() -in $names } | Select-Object -First 1
     if(-not $pick -and $rows.Count -eq 1){ $pick=$rows[0] }
     if(-not $pick){
         $r=Invoke-YumWingetReadTimed -Winget $w -Arguments @('search','--name',$clean,'--source','winget','--accept-source-agreements','--disable-interactivity') -TimeoutSec $TimeoutSec
         if($r.TimedOut){ return (& $no 'Windows'' package catalogue did not answer in time.') }
         $rows=@(); foreach($tb in @(Read-YumWingetTables -Lines $r.Lines)){ $rows+=@(ConvertTo-YumWingetPackageRows -Table $tb -Source 'winget') }
         $rows=@($rows | Where-Object { & $ok $_ })
-        $pick=$rows | Where-Object { $_.Name.ToLowerInvariant() -in $nameL,$fullL } | Select-Object -First 1
+        $pick=$rows | Where-Object { $_.Name.ToLowerInvariant() -in $names } | Select-Object -First 1
         # "search" also lists packages that only mention the name: only an exact name counts, or a single result from
         # the same publisher.
         if(-not $pick -and $rows.Count -eq 1 -and $Publisher -and $rows[0].Id -match ('^'+[regex]::Escape(((ConvertTo-YumCleanPublisher $Publisher) -split '\s+')[0])+'\.')){ $pick=$rows[0] }
@@ -294,7 +304,8 @@ function Get-YumProgramInfo {
     param([string]$Name,[string]$Publisher='',[bool]$Online=$true)
     $cat=$null; try{ $cat=Get-YumProgramCatalogInfo -Name $Name -Publisher $Publisher }catch{ $cat=[pscustomobject]@{Ok=$false;Info=$null;Why=$_.Exception.Message} }
     $onl=$null
-    if(-not ($cat.Ok -and [string]$cat.Info.Description) -and $Online){ try{ $onl=Get-YumProgramOnlineSummary -Name $Name -Publisher $Publisher }catch{} }
+    $cancel=$false; try{ $cancel=[bool]($null -ne $script:YumWingetSlot -and $script:YumWingetSlot['Cancel']) }catch{}
+    if(-not ($cat.Ok -and [string]$cat.Info.Description) -and $Online -and -not $cancel){ try{ $onl=Get-YumProgramOnlineSummary -Name $Name -Publisher $Publisher }catch{} }
     return [pscustomobject]@{Catalog=$cat;Online=$onl;OnlineOff=(-not $Online)}
 }
 function Get-YumProgramSearchUrl {

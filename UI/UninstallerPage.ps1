@@ -421,6 +421,21 @@ function Start-YumProgramLookup {
     catch{ Write-YumLogException -Context 'Program info window failed' -Exception $_.Exception; Show-YumMessage -Message ("The window could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - What is it?' -Buttons 'OK' -Icon 'Error' }
 }
 
+function Stop-YumProgramInfoLookup {
+    # GitHub #51: never waits. Closing the window (or the 90 s limit) cancels the lookup: the running winget is
+    # killed, nothing further is asked, and the background job is disposed once it has ended (by a timer, not here).
+    param([hashtable]$State)
+    if($null -eq $State -or $null -eq $State.Ps -or $State['Stopping']){ return }
+    if($State.Handle.IsCompleted){ try{ $State.Ps.Dispose() }catch{}; $State.Ps=$null; return }
+    $State['Stopping']=$true
+    try{ $State.Slot['Cancel']=$true; $pr=$State.Slot['Proc']; if($null -ne $pr){ $pr.Kill() } }catch{}
+    try{ [void]$State.Ps.BeginStop($null,$null) }catch{}
+    $ps=$State.Ps; $h=$State.Handle; $State.Ps=$null
+    $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromSeconds(2); $t.Tag=@{Ps=$ps;Handle=$h;Until=(Get-Date).AddMinutes(2)}
+    $t.Add_Tick({param($s,$e) $j=$s.Tag; if($j.Handle.IsCompleted -or (Get-Date) -gt $j.Until){ $s.Stop(); if($j.Handle.IsCompleted){ try{ $j.Ps.Dispose() }catch{} } } })
+    $t.Start()
+}
+
 function Show-YumProgramInfoWindow {
     # 5.28.7 (user: "look it up should show in a pop-up; I'd rather the program retrieve the information than call
     # Google, but it's a nice fallback"). Windows' package catalogue (winget) first, read in the background with a time
@@ -431,7 +446,7 @@ function Show-YumProgramInfoWindow {
     [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ProgramInfo.xaml')
     $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
     $ui=@{}; foreach($n in 'Heading','Sub','BusyStrip','BusyText','What','Source','Facts','FactsText','Advice','Close','Homepage','Google'){ $ui[$n]=$w.FindName($n) }
-    $st=@{Window=$w;Ui=$ui;Program=$p;Ps=$null;Timer=$null;Url='';Started=(Get-Date)}
+    $st=@{Window=$w;Ui=$ui;Program=$p;Ps=$null;Timer=$null;Url='';Started=(Get-Date);Slot=[hashtable]::Synchronized(@{Cancel=$false;Proc=$null})}
     foreach($c in 'Close','Homepage','Google'){ $ui[$c].Tag=$st }
     $w.Tag=$st
     $w.Title=('YUMRAM - What is {0}?' -f [string]$p.Name)
@@ -446,7 +461,7 @@ function Show-YumProgramInfoWindow {
     if($NoShow){ return $st }
     $online=[bool]$script:Yum.Config['EnableOnlineResearch']
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,[string]$N,[string]$Pub,[bool]$On) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Security.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Get-YumProgramInfo -Name $N -Publisher $Pub -Online $On }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string]$p.Name).AddArgument([string]$p.Publisher).AddArgument($online)
+    [void]$ps.AddScript({ param([string]$Root,$Y,[string]$N,[string]$Pub,[bool]$On,$Slot) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Security.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; $script:YumWingetSlot=$Slot; Get-YumProgramInfo -Name $N -Publisher $Pub -Online $On }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string]$p.Name).AddArgument([string]$p.Publisher).AddArgument($online).AddArgument($st.Slot)
     $st.Ps=$ps; $st.Handle=$ps.BeginInvoke()
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(250); $t.Tag=$st; $st.Timer=$t
     $t.Add_Tick({param($s,$e)
@@ -455,7 +470,7 @@ function Show-YumProgramInfoWindow {
             $sec=((Get-Date)-$x.Started).TotalSeconds
             if($sec -gt 8){ $x.Ui.BusyText.Text='Still reading - Windows'' package catalogue can be slow the first time…' }
             if($sec -lt 90){ return }
-            $s.Stop(); try{ $x.Ps.Stop() }catch{}; try{ $x.Ps.Dispose() }catch{}
+            $s.Stop(); Stop-YumProgramInfoLookup -State $x
             Set-YumProgramInfoResult -State $x -Result $null -Note 'Windows'' package catalogue did not answer in time.'; return
         }
         $s.Stop()
@@ -463,7 +478,7 @@ function Show-YumProgramInfoWindow {
         Set-YumProgramInfoResult -State $x -Result $r
     })
     $t.Start()
-    $w.Add_Closed({param($s,$e) $x=$s.Tag; try{ $x.Timer.Stop() }catch{}; if($x.Ps -and -not $x.Handle.IsCompleted){ try{ $x.Ps.Stop() }catch{} } })
+    $w.Add_Closed({param($s,$e) $x=$s.Tag; try{ $x.Timer.Stop() }catch{}; Stop-YumProgramInfoLookup -State $x })
     try{ if($null -ne $script:Yum.Window){ $w.Owner=$script:Yum.Window } }catch{}
     [void]$w.ShowDialog()
     return $st

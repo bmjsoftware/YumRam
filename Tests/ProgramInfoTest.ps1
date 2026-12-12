@@ -67,7 +67,7 @@ $st=Show-YumProgramInfoWindow -State $fake -NoShow
 Set-YumProgramInfoResult -State $st -Result ([pscustomobject]@{Catalog=[pscustomobject]@{Ok=$false;Info=$null;Why='"Steam" is not in Windows'' package catalogue.'};Online=$null;OnlineOff=$true})
 Assert-That ($st.Ui.What.Text -eq 'A game store.' -and $st.Ui.Source.Text -match 'Online lookups are off' -and $st.Ui.Source.Text -match 'Ask Google AI' -and $st.Ui.Homepage.Visibility -ne 'Visible') 'Nothing found: YUMRAM''s own note stays and Ask Google AI is offered.'
 $up=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\UninstallerPage.ps1'))
-Assert-That ($up -match "ProgramInfo\.xaml" -and $up -match 'if\(\$sec -lt 90\)\{ return \}' -and $up -match '\$x\.Ps\.Stop\(\)') 'The window has a time limit and stops the lookup when closed or late.'
+Assert-That ($up -match "ProgramInfo\.xaml" -and $up -match 'if\(\$sec -lt 90\)\{ return \}' -and $up -match 'Stop-YumProgramInfoLookup -State \$x') 'The window has a time limit and stops the lookup when closed or late.'
 
 # 5. The background job's modules load on their own and have what the lookup needs.
 $ps=[powershell]::Create()
