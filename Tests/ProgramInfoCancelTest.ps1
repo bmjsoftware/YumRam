@@ -56,6 +56,12 @@ $script:answers=@{
 $x=Get-YumProgramCatalogInfo -Name 'Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.40.33810' -Publisher 'Microsoft Corporation'
 Assert-That ($x.Ok -and $script:last -match '^show --id Microsoft\.VCRedist\.2015\+\.x64 --exact') ('The x64 redistributable finds the x64 entry: {0}' -f $script:last)
 
+# The catalogue's current name for it: "Microsoft Visual C++ v14 Redistributable (x64)".
+$script:calls=@()
+function Invoke-YumWingetReadTimed { param([string]$Winget,[string[]]$Arguments,[int]$TimeoutSec=25) $script:calls+=,($Arguments -join ' '); $script:last=($Arguments -join ' '); [pscustomobject]@{Code=0;Lines=@($script:answers[$Arguments[0]]);TimedOut=$false} }
+$script:answers.search=@((Format-Row 'Name' 'Id' 'Version' 'Source'),('-'*110),(Format-Row 'Microsoft Visual C++ v14 Redistributable (x64)' 'Microsoft.VCRedist.2015+.x64' '14.44.35211' 'winget'),(Format-Row 'Microsoft Visual C++ v14 Redistributable (x86)' 'Microsoft.VCRedist.2015+.x86' '14.44.35211' 'winget'))
+$x=Get-YumProgramCatalogInfo -Name 'Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.40.33810' -Publisher 'Microsoft Corporation'
+Assert-That (@($script:calls | Where-Object { $_ -match '^search --name Microsoft Visual C\+\+ v14 Redistributable ' }).Count -eq 1 -and $script:last -match '^show --id Microsoft\.VCRedist\.2015\+\.x64 --exact') ('"2015-2022" is searched as the catalogue''s "v14" and finds the x64 entry: {0}' -f ($script:calls -join ' | '))
 # 3. The window uses it: on close and at the 90 s limit.
 $up=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\UninstallerPage.ps1'))
 Assert-That ($up -match "Add_Closed\(\{param\(\`$s,\`$e\) \`$x=\`$s\.Tag; try\{ \`$x\.Timer\.Stop\(\) \}catch\{\}; Stop-YumProgramInfoLookup -State \`$x \}\)" -and $up -match '\$s\.Stop\(\); Stop-YumProgramInfoLookup -State \$x') 'Closing and the time limit both cancel without waiting.'

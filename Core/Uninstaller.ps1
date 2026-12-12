@@ -268,6 +268,9 @@ function Get-YumProgramCatalogInfo {
     # GitHub #51: "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.40" is "... Redistributable (x64)" there.
     $archL=$nameL; $am=[regex]::Match([string]$Name,'\((x64|x86|arm64|64-bit|32-bit)\)'); if($am.Success){ $archL=('{0} {1}' -f $nameL,$am.Value.ToLowerInvariant()) }
     $names=@($nameL,$fullL,$archL)
+    # The catalogue calls the Visual C++ 2015-2019 / 2015-2022 runtime "Microsoft Visual C++ v14 Redistributable (x64)".
+    $find=$clean
+    if($nameL -match '^microsoft visual c\+\+ 2015-20(17|19|22) redistributable$'){ $find='Microsoft Visual C++ v14 Redistributable'; $names+=@('microsoft visual c++ v14 redistributable'); if($am.Success){ $names+=('microsoft visual c++ v14 redistributable {0}' -f $am.Value.ToLowerInvariant()) } }
     # GitHub #51: winget list pairs stable Chrome with Google.Chrome.Dev - a test channel never stands for the normal program.
     $preRx='(?i)\b(dev|beta|canary|nightly|preview|insiders?|ptb)\b'; $wantPre=($clean -match $preRx)
     $ok={ param($r) $r.Id -and -not $r.Truncated -and ($r.Id -match '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$') -and $r.Id -notmatch '^(ARP|MSIX)\\' -and ($wantPre -or -not (([string]$r.Id -replace '\.',' ') -match $preRx -or [string]$r.Name -match $preRx)) }
@@ -280,7 +283,7 @@ function Get-YumProgramCatalogInfo {
     $pick=$rows | Where-Object { $_.Name.ToLowerInvariant() -in $names } | Select-Object -First 1
     if(-not $pick -and $rows.Count -eq 1){ $pick=$rows[0] }
     if(-not $pick){
-        $r=Invoke-YumWingetReadTimed -Winget $w -Arguments @('search','--name',$clean,'--source','winget','--accept-source-agreements','--disable-interactivity') -TimeoutSec $TimeoutSec
+        $r=Invoke-YumWingetReadTimed -Winget $w -Arguments @('search','--name',$find,'--source','winget','--accept-source-agreements','--disable-interactivity') -TimeoutSec $TimeoutSec
         if($r.TimedOut){ return (& $no 'Windows'' package catalogue did not answer in time.') }
         $rows=@(); foreach($tb in @(Read-YumWingetTables -Lines $r.Lines)){ $rows+=@(ConvertTo-YumWingetPackageRows -Table $tb -Source 'winget') }
         $rows=@($rows | Where-Object { & $ok $_ })
