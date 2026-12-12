@@ -113,9 +113,12 @@ function Select-YumCountedScanFinds {
             # 5.28.6 (GitHub #35): a text, log or data file cannot run - a chat log or a note that mentions malware words
             # ("powershell -nop -w hidden -enc", "Hacker") matched script and malware rules. Applies to the file itself, a
             # file inside an archive and a hidden stream alike (the last part of the name). Fingerprints still count.
-            if(-not $why){
+            # 5.28.7 (QA): two kinds of text file ARE the thing a rule looks for, so they always count: the EICAR antivirus
+            # test file (eicar.org hands it out as eicar.com.txt) and crypto-miner settings (XMRig's is config.json, so
+            # .json is not on the list at all).
+            if(-not $why -and [string]$h.Threat -notmatch '(?i)eicar|xmrig|miner|monero|cryptonight|coinhive'){
                 $leaf=(([string]$path -split '>')[-1] -replace '^.*[\\/]','') -replace ':.*$',''
-                if($leaf -match '(?i)\.(txt|log|md|markdown|json|jsonl|ndjson|csv|tsv)$'){ $why='a text or data file - it cannot run, so words in it that a rule looks for are not a threat' }
+                if($leaf -match '(?i)\.(txt|log|md|markdown|jsonl|ndjson|csv|tsv)$'){ $why='a text or log file - it cannot run, so words in it that a rule looks for are not a threat' }
             }
             # The file itself (not a file inside an archive, not a hidden stream) - its signature.
             if(-not $why -and $path -notmatch '>' -and $path -notmatch '^[A-Za-z]:\\.*:' -and $path -match '(?i)\.(exe|dll|sys|msi|ocx|scr|cpl)$'){

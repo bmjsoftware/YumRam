@@ -34,7 +34,10 @@ try{
         [pscustomobject]@{Path="$tmp\x.zip>a.ps1";Threat='GEN_PowerShell';Layer='rule';Detail=''},
         [pscustomobject]@{Path="$tmp\chat.jsonl";Threat='GEN_PowerShell';Layer='rule';Detail=''},
         [pscustomobject]@{Path="$tmp\notes.zip>read me.TXT";Threat='LinuxAESDDoS';Layer='rule';Detail=''},
-        [pscustomobject]@{Path="$tmp\data.json";Threat='Known.Bad';Layer='hash';Detail=''}
+        [pscustomobject]@{Path="$tmp\data.json";Threat='Known.Bad';Layer='hash';Detail=''},
+        [pscustomobject]@{Path="$tmp\t.zip>eicar.com.txt";Threat='EICAR_Test_File';Layer='rule';Detail=''},
+        [pscustomobject]@{Path="$tmp\miner\config.json";Threat='Miner_XMRig_HiddenConfig';Layer='rule';Detail=''},
+        [pscustomobject]@{Path="$tmp\run.log";Threat='XMRIG_Miner';Layer='rule';Detail=''}
     )
     $sel=Select-YumCountedScanFinds -Found $finds
     $kept=@($sel.Kept | ForEach-Object { '{0}|{1}' -f $_.Path,$_.Threat })
@@ -46,6 +49,10 @@ try{
     # 5.28.6 (GitHub #35): words in a text, log or data file are not a threat (it cannot run); fingerprints still count.
     Assert-That ($kept -notcontains "$tmp\chat.jsonl|GEN_PowerShell" -and $kept -notcontains "$tmp\notes.zip>read me.TXT|LinuxAESDDoS") 'A rule find in a text or data file is not counted.'
     Assert-That ($kept -contains "$tmp\data.json|Known.Bad") 'A fingerprint find in a data file still counts.'
+    # 5.28.7 (QA): text files that ARE the thing still count - the EICAR test file (eicar.com.txt) and miner settings.
+    Assert-That ($kept -contains "$tmp\t.zip>eicar.com.txt|EICAR_Test_File") 'The EICAR test file in a .txt still counts.'
+    Assert-That ($kept -contains "$tmp\miner\config.json|Miner_XMRig_HiddenConfig") 'A miner config.json still counts.'
+    Assert-That ($kept -contains "$tmp\run.log|XMRIG_Miner") 'A miner rule on a text file still counts.'
     Assert-That (@($sel.Dropped | Where-Object { -not [string]$_.Why }).Count -eq 0) 'Every dropped find says why.'
     Assert-That (Test-YumInsideYumramCopy -Path (Join-Path $repoRoot 'dist\YUMRAM-5.19.1.zip>Core\x.ps1')) 'Old release zips in a YUMRAM folder are YUMRAM''s.'
     Assert-That (-not (Test-YumInsideYumramCopy -Path (Join-Path $repoRoot 'dist\evil.exe'))) 'A program file there still counts.'
