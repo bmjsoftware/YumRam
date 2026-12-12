@@ -110,6 +110,13 @@ function Select-YumCountedScanFinds {
             # file there is still counted.
             if(-not $why -and (Test-YumInsideYumramCopy -Path $path)){ $why='part of a YUMRAM copy (its scripts hold attack examples for its own tests)' }
             if(-not $why -and (Test-YumThreatDbCopy -Path $path)){ $why='a copy of YUMRAM''s threat database (it holds virus signatures on purpose)' }
+            # 5.28.6 (GitHub #35): a text, log or data file cannot run - a chat log or a note that mentions malware words
+            # ("powershell -nop -w hidden -enc", "Hacker") matched script and malware rules. Applies to the file itself, a
+            # file inside an archive and a hidden stream alike (the last part of the name). Fingerprints still count.
+            if(-not $why){
+                $leaf=(([string]$path -split '>')[-1] -replace '^.*[\\/]','') -replace ':.*$',''
+                if($leaf -match '(?i)\.(txt|log|md|markdown|json|jsonl|ndjson|csv|tsv)$'){ $why='a text or data file - it cannot run, so words in it that a rule looks for are not a threat' }
+            }
             # The file itself (not a file inside an archive, not a hidden stream) - its signature.
             if(-not $why -and $path -notmatch '>' -and $path -notmatch '^[A-Za-z]:\\.*:' -and $path -match '(?i)\.(exe|dll|sys|msi|ocx|scr|cpl)$'){
                 $by=Get-YumScanSigner -Path $path -Cache $sig

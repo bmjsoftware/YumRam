@@ -26,3 +26,17 @@ suspicious_packer_section
 Bolonyokte
 # memory_shylock (MALW_Miscelanea): "id=" or "pipe\" followed by 32 hex characters - flagged Tor Browser's state file.
 memory_shylock
+
+# 2026-12-11 (5.28.6, GitHub #35, whole-PC scan check):
+# PM_Zip_with_js (MALW_Mailers): any zip whose last entry name ends in ".js" - also ".json" - in its last 100 bytes.
+# Flagged Minecraft mods and libraries (.jar) and a Visual Studio package (payload.vsix). Meant for e-mailed zips
+# holding one script; YUMRAM opens zips and checks every script inside with the script rules anyway.
+PM_Zip_with_js
+# Njrat (RAT_Njrat): 10 of 17 strings, most of them ordinary program words (Send, Receive, Connected,
+# FromBase64String, get_MachineName, DeleteSubKey...) - flagged YUMRAM's own Linux build in WSL. njRAT is still
+# caught by nine specific rules (Bladabindi_Malware_B64, SECUINFRA_MAL_Njrat, EMBEERESEARCH_Win_Njrat_*,
+# DITEKSHEN_MALWARE_Win_Njrat, SEKOIA_Crimeware_Njrat_Strings, ...).
+Njrat
+# rootkit (MALW_Miscelanea_Linux): Linux kernel function names (sys_write, sys_kill, list_del_init...) that every
+# Linux kernel and disk image holds - flagged Microsoft's own WSL image (Program Files\WSL\tools\artifacts.vhd).
+rootkit

@@ -16,7 +16,7 @@ function Save-YumConfig { return $true }   # never the real settings file
 
 # ---- False-alarm rules
 $fa=@(Get-Content (Join-Path $repoRoot 'Core\Rules\yumram-false-alarms.txt') | Where-Object { $_ -and $_ -notmatch '^\s*#' } | ForEach-Object { $_.Trim() })
-foreach($n in 'rar_with_js','UPX','suspicious_packer_section','Bolonyokte','memory_shylock','Cerberus'){ Assert-That ($fa -contains $n) ("{0} is switched off." -f $n) }
+foreach($n in 'rar_with_js','UPX','suspicious_packer_section','Bolonyokte','memory_shylock','Cerberus','PM_Zip_with_js','Njrat','rootkit'){ Assert-That ($fa -contains $n) ("{0} is switched off." -f $n) }
 'False-alarm list: OK'
 
 # ---- Which finds count
@@ -31,7 +31,10 @@ try{
         [pscustomobject]@{Path=$signed;Threat='Known.Bad';Layer='hash';Detail=''},
         [pscustomobject]@{Path=$plain;Threat='SomeRule';Layer='rule';Detail=''},
         [pscustomobject]@{Path=$own;Threat='GEN_PowerShell';Layer='rule';Detail=''},
-        [pscustomobject]@{Path="$tmp\x.zip>a.ps1";Threat='GEN_PowerShell';Layer='rule';Detail=''}
+        [pscustomobject]@{Path="$tmp\x.zip>a.ps1";Threat='GEN_PowerShell';Layer='rule';Detail=''},
+        [pscustomobject]@{Path="$tmp\chat.jsonl";Threat='GEN_PowerShell';Layer='rule';Detail=''},
+        [pscustomobject]@{Path="$tmp\notes.zip>read me.TXT";Threat='LinuxAESDDoS';Layer='rule';Detail=''},
+        [pscustomobject]@{Path="$tmp\data.json";Threat='Known.Bad';Layer='hash';Detail=''}
     )
     $sel=Select-YumCountedScanFinds -Found $finds
     $kept=@($sel.Kept | ForEach-Object { '{0}|{1}' -f $_.Path,$_.Threat })
@@ -40,6 +43,9 @@ try{
     Assert-That ($kept -contains "$plain|SomeRule") 'A rule find on an unsigned program still counts.'
     Assert-That ($kept -notcontains "$own|GEN_PowerShell") 'YUMRAM''s own test scripts are not counted.'
     Assert-That ($kept -contains "$tmp\x.zip>a.ps1|GEN_PowerShell") 'A script elsewhere still counts.'
+    # 5.28.6 (GitHub #35): words in a text, log or data file are not a threat (it cannot run); fingerprints still count.
+    Assert-That ($kept -notcontains "$tmp\chat.jsonl|GEN_PowerShell" -and $kept -notcontains "$tmp\notes.zip>read me.TXT|LinuxAESDDoS") 'A rule find in a text or data file is not counted.'
+    Assert-That ($kept -contains "$tmp\data.json|Known.Bad") 'A fingerprint find in a data file still counts.'
     Assert-That (@($sel.Dropped | Where-Object { -not [string]$_.Why }).Count -eq 0) 'Every dropped find says why.'
     Assert-That (Test-YumInsideYumramCopy -Path (Join-Path $repoRoot 'dist\YUMRAM-5.19.1.zip>Core\x.ps1')) 'Old release zips in a YUMRAM folder are YUMRAM''s.'
     Assert-That (-not (Test-YumInsideYumramCopy -Path (Join-Path $repoRoot 'dist\evil.exe'))) 'A program file there still counts.'
