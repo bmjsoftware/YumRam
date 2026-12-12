@@ -87,6 +87,8 @@ try{
     $env:ProgramFiles=$savedPF
     try{ $l=Join-Path $box 'PF\Linked App'; if(Test-Path -LiteralPath $l){ [IO.Directory]::Delete($l) } }catch{}
     Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue
+    # QA: empty this test's own items from the user's Recycle Bin (its folders are uniquely named).
+    try{ Initialize-YumRecycleType; [void][YumRecycle]::PurgeFrom($box); [void][YumRecycle]::PurgeFrom((Join-Path $env:APPDATA ('yum-lc-test-'+[IO.Path]::GetFileName($box)))) }catch{}
     Get-ChildItem -LiteralPath $env:APPDATA -Directory -Filter 'yum-lc-test-*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }
 

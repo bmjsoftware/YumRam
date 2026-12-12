@@ -92,6 +92,8 @@ try{
     foreach($k in $ukey,$skey){ Remove-Item -Path $k -Recurse -Force -ErrorAction SilentlyContinue }
     foreach($d in $inst,$data,$other,$tmp){ Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $menu -Force -ErrorAction SilentlyContinue
+    # QA: empty this test's own items (all named YumUninstallProbe<tag>) from the user's Recycle Bin.
+    try{ Initialize-YumRecycleType; foreach($d in $inst,$data,$other,$menu){ if($d){ [void][YumRecycle]::PurgeFrom([string]$d) } } }catch{}
 }
 # 3. 5.18.0: broken entries (the program is gone, only its entry is left - user report: an uninstalled program stayed
 #    in the list). One whose uninstaller file is missing, one Windows Installer no longer knows. Both in this account.

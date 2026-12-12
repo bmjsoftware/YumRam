@@ -466,7 +466,7 @@ function Invoke-YumDiskCleanup {
                 foreach($fi in @(Get-YumTopLevelFiles -Category $c)){
                     # 5.28.5: a file too big for the Recycle Bin would be deleted for good: skipped, and said so.
                     if(-not (Get-YumRecycleBinRoom -Path $fi.FullName -Bytes $fi.Length).Fits){ $skip++; $note='some files were too big for the Recycle Bin and were left alone'; continue }
-                    try{ $len=$fi.Length; Move-YumToRecycleBin -Path $fi.FullName -Bytes $len; $freed+=$len; $del++; [void]$deletedList.Add(('{0}	{1}	{2}' -f $c.Name,$fi.FullName,$len)) }catch{ $skip++ }
+                    try{ $len=$fi.Length; if(-not (Move-YumToRecycleBin -Path $fi.FullName -Bytes $len)){ $note='Windows could not keep some files in the Recycle Bin and removed them for good' }; $freed+=$len; $del++; [void]$deletedList.Add(('{0}	{1}	{2}' -f $c.Name,$fi.FullName,$len)) }catch{ $skip++ }
                 }
             }
             elseif($c.PSObject.Properties['Owned'] -and [bool]$c.Owned){

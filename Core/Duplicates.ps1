@@ -93,7 +93,7 @@ function Remove-YumDuplicateCopies {
         $left=@($grp.Group | Where-Object { -not [bool]$_.Selected -and [IO.File]::Exists($_.Path) }).Count
         foreach($r in @($grp.Group | Where-Object { [bool]$_.Selected })){
             if($left -lt 1){ $failed+=('{0} (last copy - kept)' -f $r.Name); $left++; continue }
-            try{ if($NoRecycleBin){ [IO.File]::Delete($r.Path) }else{ Move-YumToRecycleBin -Path $r.Path -Bytes ([long]$r.Size) }; $removed++; $freed+=[long]$r.Size }
+            try{ if($NoRecycleBin){ [IO.File]::Delete($r.Path) }elseif(-not (Move-YumToRecycleBin -Path $r.Path -Bytes ([long]$r.Size))){ $failed+=('{0} (removed for good - Windows could not keep a copy in the Recycle Bin)' -f $r.Name) }; $removed++; $freed+=[long]$r.Size }
             catch{ $failed+=('{0} ({1})' -f $r.Name,$_.Exception.Message) }
         }
     }
@@ -166,10 +166,10 @@ function Remove-YumTidyItems {
             if($r.Kind -eq 'Empty folder'){
                 if(-not [IO.Directory]::Exists($r.Path)){ continue }
                 if(@([IO.Directory]::EnumerateFiles($r.Path,'*','AllDirectories')).Count){ $failed+=('{0} (has files now)' -f $r.Name); continue }
-                if($NoRecycleBin){ [IO.Directory]::Delete($r.Path,$true) }else{ Move-YumToRecycleBin -Path $r.Path }
+                if($NoRecycleBin){ [IO.Directory]::Delete($r.Path,$true) }elseif(-not (Move-YumToRecycleBin -Path $r.Path)){ $failed+=('{0} (removed for good - Windows could not keep a copy in the Recycle Bin)' -f $r.Name) }
             } else {
                 if(-not [IO.File]::Exists($r.Path)){ continue }
-                if($NoRecycleBin){ [IO.File]::Delete($r.Path) }else{ Move-YumToRecycleBin -Path $r.Path }
+                if($NoRecycleBin){ [IO.File]::Delete($r.Path) }elseif(-not (Move-YumToRecycleBin -Path $r.Path)){ $failed+=('{0} (removed for good - Windows could not keep a copy in the Recycle Bin)' -f $r.Name) }
             }
             $done++
         }catch{ $failed+=('{0} ({1})' -f $r.Name,$_.Exception.Message) }

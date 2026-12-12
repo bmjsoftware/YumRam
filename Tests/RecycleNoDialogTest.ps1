@@ -20,8 +20,18 @@ $c=$null
 try{
     # 1a. A normal folder goes to the Recycle Bin.
     $a=Join-Path $base 'plain'; [void][IO.Directory]::CreateDirectory($a); [IO.File]::WriteAllText((Join-Path $a 'x.txt'),'x')
-    Move-YumToRecycleBin -Path $a
-    Assert-That (-not [IO.Directory]::Exists($a)) 'A normal folder is moved to the Recycle Bin.'
+    $kept=Move-YumToRecycleBin -Path $a
+    Assert-That (-not [IO.Directory]::Exists($a) -and $kept -eq $true) 'A normal folder is moved to the Recycle Bin - and confirmed there (its $I record).'
+    Assert-That (@([YumRecycle]::Entries($a,[DateTime]::UtcNow.AddMinutes(-5)) | Where-Object { $_[1] -eq $a }).Count -eq 1) 'The Recycle Bin record names the folder.'
+
+    # 1a3. GitHub #46 (QA): a path of 260+ characters is refused (Windows would delete it for good).
+    $deep=Join-Path $base ('d'*120); $deep=Join-Path $deep ('e'*120); $longFile=Join-Path $deep 'long-name-file.txt'; $longOk=$false
+    try{ [void][IO.Directory]::CreateDirectory($deep); [IO.File]::WriteAllText($longFile,'x'); $longOk=[IO.File]::Exists($longFile) }catch{}
+    if($longOk){
+        $longMsg=''; try{ [void](Move-YumToRecycleBin -Path $longFile) }catch{ $longMsg=[string]$_.Exception.Message }
+        Assert-That ([IO.File]::Exists($longFile) -and $longMsg -match 'path is too long') ('A 260+ character path is left alone: {0}' -f $longMsg)
+    }
+    Assert-That (-not [YumRecycle]::IsSubst('C:\')) 'A real drive is not a subst drive.'
     Move-YumToRecycleBin -Path $a   # already gone: nothing to do, no error
 
     # 1a2. GitHub #46: what cannot go to the Recycle Bin (too big, or a drive without one) is refused, never deleted
@@ -57,6 +67,9 @@ try{
 }finally{
     try{ if($c -and [IO.Directory]::Exists($c)){ $o=New-Object Security.AccessControl.DirectorySecurity; $o.SetAccessRuleProtection($false,$false); (New-Object IO.DirectoryInfo $c).SetAccessControl($o) } }catch{}
     try{ if([IO.Directory]::Exists($base)){ [IO.Directory]::Delete($base,$true) } }catch{}
+    # QA: leave nothing of the test's own in the user's Recycle Bin.
+    try{ [void][YumRecycle]::PurgeFrom($base) }catch{}
+    try{ Assert-That (@([YumRecycle]::Entries($base,[DateTime]::MinValue) | Where-Object { $_[1] -like ($base+'*') }).Count -eq 0) 'The test emptied its own items from the Recycle Bin.' }catch{ if($_.Exception.Message -like 'FAIL:*'){ throw } }
 }
 
 # 2. Wiring.
@@ -65,7 +78,7 @@ $code=foreach($f in @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'Core'),(J
 }
 Assert-That (-not @($code | Where-Object { $_ -match 'OnlyErrorDialogs|AllDialogs' }).Count) ('Nothing uses the .NET move that shows Windows boxes: {0}' -f ((@($code | Where-Object { $_ -match 'OnlyErrorDialogs|AllDialogs' }) | Select-Object -First 3) -join ' / '))
 $un=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Uninstaller.ps1'))
-Assert-That ($un -match 'Move-YumToRecycleBin -Path \$Path -Unlock:\(-not \$File\)') 'Leftover folders may be unlocked for Administrators.'
+Assert-That ($un -match '\$kept=Move-YumToRecycleBin -Path \$Path -Unlock:\(-not \$File\)' -and $un -match 'removed for good - Windows could not keep a copy') 'Leftover folders may be unlocked for Administrators; a copy Windows did not keep is said so.'
 Assert-That (@($code | Where-Object { $_ -match 'Move-YumToRecycleBin .*-Unlock' }).Count -eq 1) 'Only the leftovers of removed programs unlock anything.'
 foreach($f in 'DiskCleanup.ps1','Duplicates.ps1'){ Assert-That (@($code | Where-Object { $_ -like "${f}:*Move-YumToRecycleBin -Path*" }).Count -ge 1) ("{0} uses YUMRAM's own Recycle Bin move." -f $f) }
 Write-Host 'RecycleNoDialogTest passed.'

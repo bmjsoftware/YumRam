@@ -350,6 +350,49 @@ public static class YumRecycle {
         try { var d = item as DirectoryInfo; if (d != null) d.GetFileSystemInfos(); else using (File.Open(item.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { } return false; }
         catch (UnauthorizedAccessException) { return true; } catch { return false; }
     }
+    // GitHub #46: where Windows keeps what it moved to the Recycle Bin - a "$I" record per item (its original path),
+    // in <drive>\$Recycle.Bin\<your account's SID>. Used to confirm an item really went there.
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint QueryDosDeviceW(string device, System.Text.StringBuilder target, int max);
+    public static bool IsSubst(string path) {
+        try { string root = Path.GetPathRoot(Path.GetFullPath(path)); if (root == null || root.Length < 2 || root[1] != ':') return false;
+              var sb = new System.Text.StringBuilder(1024); if (QueryDosDeviceW(root.Substring(0, 2), sb, sb.Capacity) == 0) return false;
+              return sb.ToString().StartsWith(@"\??\"); } catch { return false; }
+    }
+    static string BinDir(string root) { return Path.Combine(root, "$Recycle.Bin", WindowsIdentity.GetCurrent().User.Value); }
+    public static string OriginalPath(string iFile) {
+        try {
+            byte[] b = File.ReadAllBytes(iFile); if (b.Length < 28) return "";
+            long ver = BitConverter.ToInt64(b, 0);
+            if (ver == 2) { int n = BitConverter.ToInt32(b, 24); int len = Math.Min(Math.Max(n, 0) * 2, b.Length - 28); return System.Text.Encoding.Unicode.GetString(b, 28, len).TrimEnd('\0'); }
+            if (ver == 1) { int len = Math.Min(520, b.Length - 24); return System.Text.Encoding.Unicode.GetString(b, 24, len).Split('\0')[0]; }
+        } catch { }
+        return "";
+    }
+    // Every record on that drive since a time: { $I file, original path }.
+    public static List<string[]> Entries(string anyPathOnDrive, DateTime sinceUtc) {
+        var list = new List<string[]>();
+        try {
+            var d = new DirectoryInfo(BinDir(Path.GetPathRoot(Path.GetFullPath(anyPathOnDrive)))); if (!d.Exists) return list;
+            foreach (var f in d.GetFiles("$I*")) { if (f.CreationTimeUtc < sinceUtc && f.LastWriteTimeUtc < sinceUtc) continue; list.Add(new[] { f.FullName, OriginalPath(f.FullName) }); }
+        } catch { }
+        return list;
+    }
+    public static bool InBin(string fullPath, DateTime sinceUtc) {
+        string want = Path.GetFullPath(fullPath).TrimEnd('\\');
+        foreach (var e in Entries(fullPath, sinceUtc)) if (string.Equals(e[1].TrimEnd('\\'), want, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+    // Tests only: empties from the Recycle Bin the item that came from exactly this path, or from under it (a test's own
+    // uniquely named temp folder or file) - nothing else.
+    public static int PurgeFrom(string folder) {
+        int n = 0; string exact = Path.GetFullPath(folder).TrimEnd('\\'), pre = exact + "\\";
+        foreach (var e in Entries(folder, DateTime.MinValue)) {
+            string o = e[1].TrimEnd('\\'); if (!string.Equals(o, exact, StringComparison.OrdinalIgnoreCase) && !o.StartsWith(pre, StringComparison.OrdinalIgnoreCase)) continue;
+            string r = Path.Combine(Path.GetDirectoryName(e[0]), "$R" + Path.GetFileName(e[0]).Substring(2));
+            try { if (Directory.Exists(r)) Directory.Delete(r, true); else if (File.Exists(r)) File.Delete(r); File.Delete(e[0]); n++; } catch { }
+        }
+        return n;
+    }
     // Returns how many locked files and folders were opened up for Administrators (needs administrator).
     public static int Unlock(string root) {
         int opened = 0, seen = 0;
@@ -380,15 +423,22 @@ public static class YumRecycle {
 function Move-YumToRecycleBin {
     # 5.28.7: moves a file or folder to the Recycle Bin with no Windows box; throws a plain sentence when it could not.
     # -Unlock (administrator only): a folder a removed program locked is opened for Administrators first, if needed.
-    # GitHub #46: Windows deletes for good - silently, and still reports success - what cannot go to the Recycle Bin
+    # Returns $true when the item is confirmed in the Recycle Bin, $false when Windows removed it for good anyway (the
+    # caller says so). GitHub #46: Windows deletes for good - silently, and still reports success - what cannot go to the Recycle Bin
     # (too big for it, or a drive without one). That is checked first and refused, so "moved" always means it can come
     # back. -Bytes: the size when the caller already knows it.
     param([Parameter(Mandatory=$true)][string]$Path,[switch]$Unlock,[long]$Bytes=-1)
     Initialize-YumRecycleType
     $exists={ [IO.File]::Exists($Path) -or [IO.Directory]::Exists($Path) }
-    if(-not (& $exists)){ return }
+    if(-not (& $exists)){ return $true }   # already gone: nothing of yours was lost here
     $room=Get-YumRecycleBinRoom -Path $Path -Bytes $Bytes
     if(-not $room.Fits){ throw ('left alone: {0}, so removing it could not be undone' -f $room.Why) }
+    # GitHub #46 (QA): Windows also deletes for good a path of 260+ characters and anything on a drive letter that
+    # points to a folder (subst) - refused the same way.
+    $full=''; try{ $full=[IO.Path]::GetFullPath($Path) }catch [IO.PathTooLongException] { $full=('x'*300) }
+    if($full.Length -ge 260){ throw 'left alone: its path is too long for the Recycle Bin, so removing it could not be undone' }
+    if([YumRecycle]::IsSubst($full)){ throw 'left alone: this drive letter points to a folder (it has no Recycle Bin of its own), so removing it could not be undone' }
+    $since=[DateTime]::UtcNow.AddSeconds(-2)
     $admin=$false; try{ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }catch{}
     $code=[YumRecycle]::Send($Path)
     if((& $exists) -and $Unlock -and $admin){
@@ -404,6 +454,7 @@ function Move-YumToRecycleBin {
         }
         throw $why
     }
+    return [bool]([YumRecycle]::InBin($full,$since))
 }
 
 function Test-YumTestWritingRealConfig {

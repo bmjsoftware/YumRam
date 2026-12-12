@@ -1150,13 +1150,13 @@ function Remove-YumPathToRecycleBin {
     try{
         # 5.28.7: no Windows box (the old call showed "Folder Access Denied" and the job waited); a folder a removed
         # program locked is opened for Administrators first (Move-YumToRecycleBin, Core\Config.ps1).
-        Move-YumToRecycleBin -Path $Path -Unlock:(-not $File)
-        return [pscustomobject]@{Ok=$true;Why='moved to the Recycle Bin'}
+        $kept=Move-YumToRecycleBin -Path $Path -Unlock:(-not $File)
+        return [pscustomobject]@{Ok=$true;Why=$(if($kept){'moved to the Recycle Bin'}else{'removed for good - Windows could not keep a copy in the Recycle Bin'})}
     }catch{
         if(-not (& $exists)){ return [pscustomobject]@{Ok=$true;Why='already gone (its uninstaller removed it)'} }
         $lock=@(Get-YumPathLockers -Path $Path)
         if($lock.Count -gt 0){ return [pscustomobject]@{Ok=$false;Why=('not removed: in use by {0}. Close it (or restart Windows), then try again.' -f ($lock -join ', '))} }
-        return [pscustomobject]@{Ok=$false;Why=('not removed: {0}' -f $_.Exception.Message)}
+        return [pscustomobject]@{Ok=$false;Why=('not removed: {0}' -f ([string]$_.Exception.Message -replace '^left alone: ',''))}
     }
 }
 
