@@ -194,9 +194,12 @@ function Start-YumWuInstall {
 # together behind one Windows permission prompt, and nothing is marked updated until the installed version is re-read.
 function Get-YumWingetResult {
     # Turns winget's exit code (+ the installer's own code from its output) into plain words and what to do next.
-    param([int]$Code,[int]$InstallerCode=0)
+    # 5.28.8 (#56): -Elevated = YUMRAM already runs as administrator, so "it needs administrator rights" is never the
+    # answer; AsUser = winget refused because the program is installed for one Windows account (retried as that user).
+    # Codes and meanings: winget-cli doc/windows/package-manager/winget/returnCodes.md.
+    param([int]$Code,[int]$InstallerCode=0,[switch]$Elevated)
     $hex='0x{0:X8}' -f $Code
-    $r=[ordered]@{Code=$Code;Hex=$hex;InstallerCode=$InstallerCode;Ok=$false;Reboot=$false;TryAdmin=$false;Text=''}
+    $r=[ordered]@{Code=$Code;Hex=$hex;InstallerCode=$InstallerCode;Ok=$false;Reboot=$false;TryAdmin=$false;AsUser=$false;Text=''}
     switch($hex){
         '0x00000000' { $r.Ok=$true; $r.Text='The installer finished.' }
         '0x8A150109' { $r.Ok=$true; $r.Reboot=$true; $r.Text='Installed - restart the PC to finish.' }
@@ -214,15 +217,27 @@ function Get-YumWingetResult {
         '0x8A15002B' { $r.Text='winget has no update that fits this installation (it was probably installed another way). Use the program''s own updater.' }
         '0x8A150011' { $r.Text='The download did not match the expected file (the maker changed it). Try again later.' }
         '0x8A150014' { $r.Text='winget no longer finds this program.' }
-        { $_ -in '0x80070005','0x8A150056' } { $r.TryAdmin=$true; $r.Text='Access denied - it needs administrator rights.' }
+        { $_ -in '0x80070005','0x8A150019' } { $r.TryAdmin=$true; $r.Text='Access denied - it needs administrator rights.' }
+        { $_ -in '0x8A15007D','0x8A150056' } { $r.AsUser=$true; $r.Text='This program is installed for your Windows account only, and its installer will not run with administrator rights. Update it from the program itself (its own "check for updates").' }
+        { $_ -in '0x8A150008','0x8A15002E','0x8A150086','0x8A15006B' } { $r.Text='The download did not finish. Check the internet connection and update again.' }
+        '0x8A150010' { $r.Text='None of this program''s installers fits this PC (its Windows version or processor). Get the new version from the program''s own website.' }
+        { $_ -in '0x8A15002D','0x8A150060' } { $r.Text='Windows'' security check stopped this installer, so nothing was installed. Get the new version from the program''s own website.' }
+        '0x8A15003A' { $r.Text='Blocked by a policy on this PC.' }
+        '0x8A15004F' { $r.Text='The version on offer is not newer than the one you have - nothing to do.' }
+        '0x8A150068' { $r.Text='This program is pinned in WinGet on this PC, so WinGet holds it back.' }
+        '0x8A15006D' { $r.Text='A Windows service winget needs is busy. Wait a minute and update again.' }
+        { $_ -in '0x8A150041','0x8A150046' } { $r.Text='This program asks you to accept its licence first. Update it from the Updates page with the Update button.' }
+        { $_ -in '0x8A15000A','0x8A15000B','0x8A15003F','0x8A150045','0x8A15004B','0x8A150015' } { $r.Text='winget could not read its list of programs right now. Wait a few minutes and update again; if it keeps happening, restart the PC.' }
+        { $_ -in '0x8A150049','0x8A150052','0x8A150034','0x8A150065' } { $r.TryAdmin=$true; $r.Text='The installer did not finish. Close the program (also in the tray) and update again.' }
         '0x8A150006' {
             # The installer itself failed; its own code says why. 1603 / 1925 / 1730 / 5 / 740 = it needed administrator rights.
             $r.TryAdmin=($InstallerCode -in 1603,1925,1730,5,740,1632)
-            $r.Text=switch($InstallerCode){ 1603{'The installer failed (1603) - usually it needs administrator rights or the program is open.'}; 1618{'Another installation is running. Wait and update again.'}; 1638{'Another version is installed in a way this installer cannot replace.'}; 3010{'Installed - restart the PC to finish.'}; default{ if($InstallerCode){'The installer failed (code {0}).' -f $InstallerCode}else{'The installer failed.'} } }
+            $r.Text=switch($InstallerCode){ 1603{ if($Elevated){'The installer failed (1603). YUMRAM already has administrator rights, so the program is most likely open: close it (also in the tray) and update again.'}else{'The installer failed (1603) - usually it needs administrator rights or the program is open.'} }; 1618{'Another installation is running. Wait and update again.'}; 1638{'Another version is installed in a way this installer cannot replace.'}; 3010{'Installed - restart the PC to finish.'}; default{ if($InstallerCode){'The installer failed (code {0}).' -f $InstallerCode}else{'The installer failed.'} } }
             if($InstallerCode -eq 3010){ $r.Ok=$true; $r.Reboot=$true }
         }
-        default { $r.TryAdmin=$true; $r.Text=('winget reported {0}.' -f $hex) }
+        default { $r.TryAdmin=$true; $r.Text=('The update did not finish (winget code {0}). Update again later, or use the program''s own "check for updates".' -f $hex) }
     }
+    if($Elevated){ $r.TryAdmin=$false }   # already administrator: a second try "as administrator" cannot help
     return [pscustomobject]$r
 }
 
@@ -246,26 +261,68 @@ function Test-YumWingetId { param([string]$Id) return ([string]$Id -match '^[A-Z
 function Get-YumWingetUpgradeArguments {
     # 5.28.4 (#19): bound to the exact ID, the source you saw and the version you reviewed. -Install: a program from a
     # list (newest version). -Unattended (automatic updates): no agreement is accepted on your behalf.
-    param([Parameter(Mandatory=$true)][string]$Id,[string]$Source='',[string]$Version='',[switch]$Unattended,[switch]$Install)
+    # 5.28.8 (#56): -Architecture - the .NET Desktop Runtime is listed twice under one ID ("10.0.15 (x86)" and
+    # "10.0.16 (x64)"); without it winget updated the x64 one and the x86 one was offered again forever.
+    param([Parameter(Mandatory=$true)][string]$Id,[string]$Source='',[string]$Version='',[switch]$Unattended,[switch]$Install,[string]$Architecture='')
     $a=@($(if($Install){'install'}else{'upgrade'}),'--id',$Id,'--exact')
     if($Source -and (Test-YumWingetSource $Source)){ $a+=@('--source',$Source) }
+    if($Architecture -in 'x86','x64','arm64'){ $a+=@('--architecture',$Architecture) }
     if($Version -and -not $Install -and (Test-YumWingetVersionText $Version)){ $a+=@('--version',$Version) }
     $a+='--silent'
     if(-not $Unattended){ $a+=@('--accept-package-agreements','--accept-source-agreements') }
     $a+='--disable-interactivity'
     return $a
 }
+function Get-YumWingetArchitecture {
+    # 5.28.8 (#56): which build a listed program is, from its name - "... 10.0.15 (x86)" = x86. '' when it does not say.
+    param([string]$Name)
+    $m=[regex]::Match([string]$Name,'(?i)[\(\[\s](x86|x64|arm64|amd64|32-bit|64-bit)[\)\]]?\s*$')
+    if(-not $m.Success){ return '' }
+    switch($m.Groups[1].Value.ToLowerInvariant()){ 'x86'{'x86'} '32-bit'{'x86'} 'x64'{'x64'} 'amd64'{'x64'} '64-bit'{'x64'} 'arm64'{'arm64'} }
+}
+
+function Invoke-YumWingetAsDesktopUser {
+    # 5.28.8 (#56): YUMRAM's no-prompt copy runs as administrator, and winget refuses to update a program installed for
+    # one Windows account from there (0x8A15007D). This runs the same winget command once more with the signed-in
+    # user's normal rights (the desktop's own token, Start-YumAsDesktopUser), hidden, waits at most TimeoutMinutes and
+    # reads winget's code from its output. $null when it cannot be started that way.
+    param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string[]]$Arguments,$Stop=$null,[int]$TimeoutMinutes=30)
+    if(-not (Get-Command Start-YumAsDesktopUser -ErrorAction SilentlyContinue)){ return $null }
+    foreach($x in $Arguments){ if([string]$x -notmatch '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$' -and [string]$x -notmatch '^--[a-z-]+$'){ return $null } }   # only plain words reach cmd
+    if([string]$Winget -match '["%!&|<>^]' -or -not [IO.File]::Exists($Winget)){ return $null }
+    $out=Join-Path $env:TEMP ('yumram-winget-user-{0}.txt' -f [guid]::NewGuid().ToString('N'))
+    $cmd=('/v:on /d /s /c ""{0}" {1} > "{2}" 2>&1 & echo YUMRAM-EXIT=!ERRORLEVEL!>>"{2}""' -f $Winget,($Arguments -join ' '),$out)
+    try{
+        $procId=0; try{ $procId=Start-YumAsDesktopUser -File (Join-Path $env:WINDIR 'System32\cmd.exe') -Arguments $cmd -Hidden }catch{ try{ Write-YumLog ('winget as the signed-in user could not start: {0}' -f $_.Exception.Message) }catch{}; return $null }
+        $p=$null; try{ $p=[Diagnostics.Process]::GetProcessById([int]$procId); $null=$p.Handle }catch{}
+        $until=(Get-Date).AddMinutes([math]::Max(1,$TimeoutMinutes)); $why=''
+        while($true){
+            $text=''; try{ if([IO.File]::Exists($out)){ $text=[IO.File]::ReadAllText($out) } }catch{}
+            $m=[regex]::Match($text,'YUMRAM-EXIT=(-?\d+)')
+            if($m.Success){ $res=Get-YumWingetResult -Code ([int]$m.Groups[1].Value) -InstallerCode (Get-YumWingetInstallerCode $text); $res | Add-Member -NotePropertyName RanAsUser -NotePropertyValue $true -Force; return $res }
+            if($null -ne $p -and $p.HasExited){ Start-Sleep -Milliseconds 300; $text=''; try{ $text=[IO.File]::ReadAllText($out) }catch{}; $m=[regex]::Match($text,'YUMRAM-EXIT=(-?\d+)'); if($m.Success){ continue }; return (Get-YumWingetResult -Code ([int]$p.ExitCode) -InstallerCode (Get-YumWingetInstallerCode $text)) }
+            if($null -ne $Stop -and [bool]$Stop['Stop']){ $why='stopped' } elseif((Get-Date) -gt $until){ $why='timeout' }
+            if($why){ foreach($c in @(Get-CimInstance Win32_Process -Filter ("ParentProcessId={0}" -f [int]$procId) -ErrorAction SilentlyContinue)){ try{ Stop-Process -Id ([int]$c.ProcessId) -Force -ErrorAction Stop }catch{} }; try{ if($null -ne $p){ $p.Kill() } }catch{}; return (Get-YumWingetStopResult -Why $why -Minutes $TimeoutMinutes) }
+            Start-Sleep -Milliseconds 1000
+        }
+    } finally { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue }
+}
+
 function Invoke-YumWingetUpgrade {
     # One "winget upgrade" with its output kept, so the result can be explained. Returns Get-YumWingetResult.
     # 5.28.5: -Stop (a synchronized hashtable; Stop=$true ends it) and -TimeoutMinutes. Start-Process -Wait also waited
     # for every program the installer started - an app it reopened kept YUMRAM "Updating..." forever. Now only winget
     # itself is waited for, at most TimeoutMinutes.
-    param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string]$Id,[string]$Source='',[string]$Version='',[switch]$Unattended,[switch]$Install,$Stop=$null,[int]$TimeoutMinutes=30)
+    # 5.28.8 (#56): -Name picks the build (x86/x64) from the program's name; a program installed for one account is
+    # retried once with the signed-in user's normal rights when YUMRAM runs as administrator.
+    param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string]$Id,[string]$Source='',[string]$Version='',[switch]$Unattended,[switch]$Install,$Stop=$null,[int]$TimeoutMinutes=30,[string]$Name='')
+    $elev=$false; try{ $elev=[bool](Test-YumIsElevated) }catch{}
+    $wingetArgs=@(Get-YumWingetUpgradeArguments -Id $Id -Source $Source -Version $Version -Unattended:$Unattended -Install:$Install -Architecture (Get-YumWingetArchitecture -Name $Name))
     if(-not (Test-YumWingetId $Id)){ return (Get-YumWingetResult -Code 0x8A150014) }
     if(($Source -and -not (Test-YumWingetSource $Source)) -or ($Version -and -not (Test-YumWingetVersionText $Version))){ return (Get-YumWingetResult -Code 0x8A150014) }
     $out=Join-Path $env:TEMP ('yumram-winget-{0}.txt' -f [guid]::NewGuid().ToString('N'))
     try{
-        $p=Start-Process -FilePath $Winget -ArgumentList (Get-YumWingetUpgradeArguments -Id $Id -Source $Source -Version $Version -Unattended:$Unattended -Install:$Install) -WindowStyle Hidden -PassThru -RedirectStandardOutput $out
+        $p=Start-Process -FilePath $Winget -ArgumentList $wingetArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput $out
         $null=$p.Handle   # keeps the exit code readable after it ends
         $until=(Get-Date).AddMinutes([math]::Max(1,$TimeoutMinutes)); $why=''
         while(-not $p.WaitForExit(1000)){
@@ -273,7 +330,13 @@ function Invoke-YumWingetUpgrade {
             if($why){ try{ $p.Kill() }catch{}; try{ Write-YumLog ('winget {0}: {1}.' -f $Id,$(if($why -eq 'stopped'){'stopped by you'}else{'no answer after {0} minutes, stopped' -f $TimeoutMinutes})) }catch{}; return (Get-YumWingetStopResult -Why $why -Minutes $TimeoutMinutes) }
         }
         $text=''; try{ $text=[IO.File]::ReadAllText($out) }catch{}
-        return (Get-YumWingetResult -Code $p.ExitCode -InstallerCode (Get-YumWingetInstallerCode $text))
+        $res=Get-YumWingetResult -Code $p.ExitCode -InstallerCode (Get-YumWingetInstallerCode $text) -Elevated:$elev
+        if($res.AsUser -and $elev){
+            try{ Write-YumLog ('winget {0}: installed for one account only - trying again with the signed-in user''s normal rights.' -f $Id) }catch{}
+            $u=Invoke-YumWingetAsDesktopUser -Winget $Winget -Arguments $wingetArgs -Stop $Stop -TimeoutMinutes $TimeoutMinutes
+            if($null -ne $u){ return $u }
+        }
+        return $res
     } finally { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue }
 }
 
@@ -566,7 +629,7 @@ function Invoke-YumAutoAppUpdates {
         $pf=Test-YumWingetPreflight -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available
         if(-not $pf.Ok){ continue }
         $n++
-        $r=Invoke-YumWingetUpgrade -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available -Unattended
+        $r=Invoke-YumWingetUpgrade -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available -Unattended -Name ([string]$a.Name)
         $now=Get-YumWingetInstalledVersion -Winget $Winget -Id $a.Id
         $out=if($r.Ok -and $null -ne $now -and [string]$now -ne '' -and [string]$now -ne [string]$a.Version){'Updated'}elseif($r.Ok -and $null -eq $now){'NotVerified'}elseif($r.Ok){'NotChanged'}elseif($null -ne $now -and [string]$now -eq ''){'Removed'}else{'Failed'}
         try{ Add-YumAppUpdateHistory @{Id=$a.Id;Name=$a.Name;Source=$a.Source;Publisher=[string]$info.Publisher;From=$a.Version;To=$a.Available;Now=[string]$now;Outcome=$out;Code=[string]$r.Hex;InstallerCode=[int]$r.InstallerCode;Reboot=[bool]$r.Reboot;How='Automatic';Note=[string]$r.Text} }catch{}

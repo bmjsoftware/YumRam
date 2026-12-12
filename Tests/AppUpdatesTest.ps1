@@ -145,7 +145,7 @@ try{
     function Test-YumAppRunningByName { param($Name) return ($Name -eq 'Open') }
     function Test-YumWingetPreflight { param($Winget,$Id,$Source,$Version) [pscustomobject]@{Ok=$true;Reason='';Available=$Version;Text=''} }
     $script:Ran=@()
-    function Invoke-YumWingetUpgrade { param($Winget,$Id,$Source,$Version,[switch]$Unattended,[switch]$Install) $script:Ran+=[pscustomobject]@{Id=$Id;Unattended=[bool]$Unattended}; [pscustomobject]@{Ok=$true;Hex='0x00000000';InstallerCode=0;Reboot=$false;Text='The installer finished.'} }
+    function Invoke-YumWingetUpgrade { param($Winget,$Id,$Source,$Version,[switch]$Unattended,[switch]$Install,$Name) $script:Ran+=[pscustomobject]@{Id=$Id;Unattended=[bool]$Unattended}; [pscustomobject]@{Ok=$true;Hex='0x00000000';InstallerCode=0;Reboot=$false;Text='The installer finished.'} }
     function Get-YumWingetInstalledVersion { param($Winget,$Id) return '2' }
     $script:Away=$true
     function Test-YumAutoAppUpdateConditions { param([int]$IdleMinutes=10) [pscustomobject]@{Ok=$script:Away;Reason=$(if($script:Away){''}else{'you are using the PC'})} }

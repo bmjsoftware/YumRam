@@ -32,7 +32,7 @@ try{
     $sec=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Security.ps1'))
     Assert-That ($sec -match 'if\(\$admin\)\{ return \(Get-YumSignedWingetPath\) \}' -and $sec -match "Get-AuthenticodeSignature -LiteralPath \`$w") 'As administrator winget comes only from the signed App Installer package.'
     $wp=Get-YumWingetPath; if($wp){ Assert-That ([IO.File]::Exists($wp)) 'The winget path found exists.' }
-    Assert-That ($ux -match 'x:Name="ActStop"' -and $up -match "-Stop \`$P \}" -and $up -match "\`$p\['Stop'\]=\`$true") 'The Updates page has a Stop button that reaches the running update.'
+    Assert-That ($ux -match 'x:Name="ActStop"' -and $up -match "-Stop \`$P[ }]" -and $up -match "\`$p\['Stop'\]=\`$true") 'The Updates page has a Stop button that reaches the running update.'
 }finally{
     Get-CimInstance Win32_Process -Filter "Name='PING.EXE'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match '-n 20 127\.0\.0\.1' } | ForEach-Object { try{ Stop-Process -Id $_.ProcessId -Force }catch{} }
     Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue

@@ -253,18 +253,18 @@ function Start-YumProgramUpdates {
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
         param([string]$Root,[string]$Winget,$List,$P) try{ [void][YumRamBackground]::Enter() }catch{};
-        foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\DeviceUpdates.ps1'){ . (Join-Path $Root $m) }
+        foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\DeviceUpdates.ps1','Core\StartupDelay.ps1'){ . (Join-Path $Root $m) }   # 5.28.8 (#56): StartupDelay = start winget with your normal rights
         foreach($a in $List){
             if([bool]$P['Stop']){ [void]$P.Results.Add((Get-YumWingetStopResult -Why 'stopped')); $P.Done=[int]$P.Done+1; continue }   # 5.28.5: Stop skips the rest
             $P.Current=[string]$a.Name
             $r=$null
             try{
-                if([string]$a.Mode -eq 'install'){ $r=Invoke-YumWingetUpgrade -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Install -Stop $P }
+                if([string]$a.Mode -eq 'install'){ $r=Invoke-YumWingetUpgrade -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Install -Stop $P -Name ([string]$a.Name) }
                 else{
                     # 5.28.4 (GitHub #19): immediately before - does the same source still offer the version you reviewed?
                     $pf=Test-YumWingetPreflight -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Version ([string]$a.Version)
                     if(-not $pf.Ok){ $r=[pscustomobject]@{Code=-1;Hex='REVIEW';InstallerCode=0;Ok=$false;Reboot=$false;TryAdmin=$false;Text=[string]$pf.Text;Review=$true} }
-                    else{ $r=Invoke-YumWingetUpgrade -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Version ([string]$a.Version) -Stop $P }
+                    else{ $r=Invoke-YumWingetUpgrade -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Version ([string]$a.Version) -Stop $P -Name ([string]$a.Name) }
                 }
             }catch{ $r=Get-YumWingetResult -Code -1 }
             [void]$P.Results.Add($r)
