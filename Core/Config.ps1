@@ -629,7 +629,9 @@ function Initialize-YumConfig {
     if(-not $script:Yum.Config.Contains('LoggingRepaired5275')){ $script:Yum.Config.Logging=$true; $script:Yum.Config.LoggingRepaired5275=$true }
     # 5.28.7, once: YUMRAM's own results server became the default address. Saved settings still hold the old empty
     # default, so take the new one. Sharing itself stays off unless the user turns it on; a later hand edit is respected.
+    # An old "always share" meant "open a GitHub page I still submit myself", not "send quietly": ask again with the new text.
     if(-not $script:Yum.Config.Contains('CommunityEndpoint5287')){
+        $script:Yum.Config.CommunityShareEnabled=$false; $script:Yum.Config.CommunityAsked=$false
         try{ if([string]::IsNullOrWhiteSpace([string]$script:Yum.Config['CommunityEndpoint'])){ $dv=[string]((Get-Content -LiteralPath (Get-YumDefaultConfigPath) -Raw | ConvertFrom-Json).CommunityEndpoint); if($dv -match '^https://'){ $script:Yum.Config.CommunityEndpoint=$dv } } }catch{}
         $script:Yum.Config.CommunityEndpoint5287=$true
     }

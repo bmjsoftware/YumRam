@@ -28,8 +28,11 @@ try{
     Initialize-YumConfig
     Assert-That (-not [bool]$script:Yum.Config.Logging) 'Logging=false set after the repair is respected.'
     # 2b. 5.28.7: a saved empty results-server address (the old default) becomes YUMRAM's own server once.
-    $script:Yum.Config.CommunityEndpoint=''; [void]$script:Yum.Config.Remove('CommunityEndpoint5287'); [void](Save-YumConfig)
+    $script:Yum.Config.CommunityEndpoint=''; $script:Yum.Config.CommunityShareEnabled=$true; $script:Yum.Config.CommunityAsked=$true; [void]$script:Yum.Config.Remove('CommunityEndpoint5287'); [void](Save-YumConfig)
     Initialize-YumConfig
+    Assert-That (-not [bool]$script:Yum.Config.CommunityShareEnabled -and -not [bool]$script:Yum.Config.CommunityAsked) 'an old "always share" (a GitHub page) is asked again, never sent quietly'
+    $script:Yum.Config.CommunityShareEnabled=$true; [void](Save-YumConfig); Initialize-YumConfig
+    Assert-That ([bool]$script:Yum.Config.CommunityShareEnabled) 'a choice made after the update is kept'
     Assert-That ([string]$script:Yum.Config.CommunityEndpoint -eq 'https://yumram-results.bmjsoftware.workers.dev' -and [bool]$script:Yum.Config.CommunityEndpoint5287) ('old empty address updated once: {0}' -f $script:Yum.Config.CommunityEndpoint)
     $script:Yum.Config.CommunityEndpoint=''; [void](Save-YumConfig)
     Initialize-YumConfig
