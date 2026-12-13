@@ -7,13 +7,21 @@
   filler (text, program-like bytes, zero runs) with the strings of several rules put in at random places: text strings
   as written, in other letter case and as UTF-16; hex strings with their unknown bytes and jumps filled at random; the
   literal pieces of regex strings; half of the files start like a Windows program ("MZ"). Nothing here runs: the files
-  are only data for the comparison (a scanner will flag many of them - keep the folder out of real scans and delete it
-  afterwards).
-  Usage: Tools\New-RuleCorpus.ps1 -Out <empty folder> [-Files 3000] [-Seed 59]
+  are only data for the comparison (a scanner will flag many of them - delete the folder afterwards).
+  The folder must be outside a Full scan's folders (Program Files, Program Files (x86), ProgramData and the user
+  folder): QA's timed Full scan of 13 December 2026 counted about 4,800 finds in a corpus left in the user's Temp
+  folder. The default is C:\YUMRAM-testdata\rule-corpus; a folder inside those is refused.
+  Usage: Tools\New-RuleCorpus.ps1 [-Out <empty folder>] [-Files 3000] [-Seed 59]
   Then:  Tools\Compare-ScanEngines.ps1 -Folder <that folder> -AllRules
 #>
-param([Parameter(Mandatory=$true)][string]$Out,[int]$Files=3000,[int]$Seed=59,[int]$RulesPerFile=8)
+param([string]$Out='C:\YUMRAM-testdata\rule-corpus',[int]$Files=3000,[int]$Seed=59,[int]$RulesPerFile=8)
 $ErrorActionPreference='Stop'
+$Out=[IO.Path]::GetFullPath($Out)
+foreach($scope in @($env:USERPROFILE,$env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramW6432,$env:ProgramData)){
+    if(-not $scope){ continue }
+    $s=[IO.Path]::GetFullPath($scope).TrimEnd('\')+'\'
+    if(($Out.TrimEnd('\')+'\').StartsWith($s,[StringComparison]::OrdinalIgnoreCase)){ throw "The folder $Out is inside $scope, which a Full scan checks: its made-up finds would show up there. Use a folder such as C:\YUMRAM-testdata\rule-corpus." }
+}
 $repoRoot=Split-Path -Parent $PSScriptRoot
 . (Join-Path $repoRoot 'App\Bootstrap.ps1')
 Initialize-YumConfig

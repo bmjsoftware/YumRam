@@ -147,6 +147,8 @@ How the same findings were proven:
   A 20,000-file sample with `-AllRules`: identical (19,938 files, 72 with finds, 62 skipped as YUMRAM skips them).
 - `Tools\New-RuleCorpus.ps1` makes 3,000 test files that hold the threat database's own strings (text, hex with jumps,
   regex words, UTF-16, other letter case, near misses). Compared with `-AllRules`: identical, 2,758 files with 8,199 finds.
+  It writes to `C:\YUMRAM-testdata\rule-corpus` and refuses a folder a Full scan checks (Program Files, ProgramData, the
+  user folder): a corpus left in the user's Temp folder gave about 4,800 finds in QA's timed Full scan.
 - The engine's own self-check (`CheckLiteralSkips`) searches every piece the common-text check skipped anyway and counts
   any match: 0 on the 4,000-file sample and in `Tests\ScanAnchorTest.ps1`.
 

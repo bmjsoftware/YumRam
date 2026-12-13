@@ -45,5 +45,14 @@ try{
     $same=Join-Path $work 'SameEngine.cs'; [IO.File]::WriteAllText($same,$src,(New-Object Text.UTF8Encoding($true)))
     $out3=& powershell -NoProfile -ExecutionPolicy Bypass -File $tool -Folder $dir -BaseSource $same -ThreatDb $db -State (Join-Path $work 'st2') -Threads 2 2>&1 | Out-String
     Assert-That ($LASTEXITCODE -eq 0 -and $out3 -match 'IDENTICAL') "The same engine on both sides gives exit 0: $out3"
+
+    # Tools\New-RuleCorpus.ps1 makes files a scanner flags: it refuses a folder a Full scan checks, before it writes anything.
+    $inScope=Join-Path $env:USERPROFILE ('yum-corpus-test-'+[guid]::NewGuid().ToString('N'))
+    # Its error text comes on stderr, which 'Stop' would turn into a stop here; the line breaks (even inside a word) are taken out before matching.
+    $ErrorActionPreference='Continue'
+    $refuse=(& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'Tools\New-RuleCorpus.ps1') -Out $inScope -Files 1 2>&1 | Out-String) -replace '\s+',''
+    $ErrorActionPreference='Stop'
+    Assert-That ($LASTEXITCODE -ne 0 -and $refuse -match 'whichaFullscanchecks' -and -not [IO.Directory]::Exists($inScope)) "A corpus in the user folder is refused: $refuse"
+    Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'Tools\New-RuleCorpus.ps1')) -match "Out='C:\\YUMRAM-testdata\\rule-corpus'") 'The corpus goes to C:\YUMRAM-testdata by default.'
 } finally { try{ [IO.Directory]::Delete($work,$true) }catch{} }
 'CompareScanEnginesTest passed.'
