@@ -424,6 +424,17 @@
                             ToolTip="Deep reclaim: Free RAM now, plus emptying Windows' memory cache (needs administrator). Programs may feel slower for a few seconds. Skipped while a game runs."/>
                   </Grid>
                   <TextBlock x:Name="ReclaimStatus" Text="Results are measured after Windows settles (about 2 s)." Style="{StaticResource Caption}" Margin="0,8,0,0" MaxHeight="48" TextTrimming="CharacterEllipsis" TextWrapping="Wrap"/>
+                  <!-- 5.28.8 (QA/CEO): Free RAM / Deep without administrator skips Windows' cache and memory lists - said here, with its fix. -->
+                  <Border x:Name="ReclaimAdminBar" Style="{StaticResource InfoBar}" Tag="Look" Margin="0,8,0,0" Visibility="Collapsed">
+                    <DockPanel>
+                      <TextBlock Style="{StaticResource InfoBarIcon}" VerticalAlignment="Top" Margin="0,2,10,0"/>
+                      <StackPanel>
+                        <TextBlock x:Name="ReclaimAdminText" Style="{StaticResource InfoBarText}"/>
+                        <Button x:Name="ReclaimAdminRestart" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Content="Restart as administrator"
+                                ToolTip="Restarts YUMRAM with administrator rights so Free RAM and Deep can also empty Windows' file cache and memory lists. Uses your no-prompt setup if you made one, otherwise Windows asks once."/>
+                      </StackPanel>
+                    </DockPanel>
+                  </Border>
                   <Border Height="1" Background="{StaticResource Line}" Margin="0,12,0,10"/>
                   <!-- 5.6: RAM freed by YUMRAM (measured Available gain, not trimmed working set) -->
                   <UniformGrid Columns="2" ToolTip="RAM YUMRAM actually gave back, measured after Windows settles. Memory that Windows immediately took back is not counted.">

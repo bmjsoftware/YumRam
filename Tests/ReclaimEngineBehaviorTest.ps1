@@ -26,6 +26,23 @@ foreach($mode in 'Quick','Deep'){
     if($script:Yum.ReclaimRunning){throw 'ReclaimRunning flag left set.'}
 }
 
+# 5.28.8 (QA/CEO): without administrator rights Free RAM / Deep skip Windows' cache and memory lists - the Summary says
+# so (never only "Nothing left to trim"), the result carries AdminSkipped for the Overview's fix bar, and as
+# administrator the old wording stays. Elevation is faked both ways; nothing real is changed.
+$realElevated=${function:Test-YumIsElevated}
+foreach($adm in $false,$true){
+    Set-Item -Path function:Test-YumIsElevated -Value ([scriptblock]::Create('return $' + $adm.ToString().ToLowerInvariant()))
+    $ra=Invoke-YumMemoryReclaim -Mode Quick -Force
+    if($adm){
+        if([bool]$ra.AdminSkipped -or [string]$ra.Summary -match 'skipped'){ throw "As administrator nothing is skipped: $($ra.Summary)" }
+    } else {
+        if(-not [bool]$ra.AdminSkipped){ throw 'Not elevated: AdminSkipped is not set.' }
+        if([string]$ra.Summary -notmatch "Windows' cache and memory lists were skipped; YUMRAM needs to run as administrator for those\." -or [string]$ra.Summary -match 'Nothing left to trim'){ throw "Not elevated: the Summary does not say what was skipped: $($ra.Summary)" }
+    }
+}
+Set-Item -Path function:Test-YumIsElevated -Value $realElevated
+$mwx=[IO.File]::ReadAllText((Join-Path $root 'UI\Xaml\MainWindow.xaml')); $mwp=[IO.File]::ReadAllText((Join-Path $root 'UI\MainWindow.ps1'))
+if($mwx -notmatch 'x:Name="ReclaimAdminBar"' -or $mwx -notmatch 'x:Name="ReclaimAdminRestart"[^>]*Content="Restart as administrator"' -or $mwp -notmatch "ReclaimAdminRestart\.Add_Click\(\{ try\{ \[void\]\(Restart-YumAsAdministrator\)" -or $mwp -notmatch "AdminSkipped'\] -and \[bool\]\`$r\.AdminSkipped\)\{ Set-YumInfoBar -Bar \`$script:Yum\.Ui\.ReclaimAdminBar"){ throw 'The Overview has no "skipped without administrator" line with its Restart as administrator button.' }
 # Verification is sampled lazily (the 5.2.90 System.Timers.Timer verifier never ran).
 $last=$script:Yum.LastReclaim
 $last.VerificationStartedUtc=[datetime]::UtcNow.AddSeconds(-31)

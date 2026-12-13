@@ -531,7 +531,6 @@ New-YumToneRoles
 Hide-YumToTray
 Invoke-YumCloseToBackground
 New-YumTrayIconHandle
-Restart-YumAsAdministrator
 Show-YumMainWindow
 # UI\UninstallerPage.ps1
 ConvertTo-YumUninstallRow
