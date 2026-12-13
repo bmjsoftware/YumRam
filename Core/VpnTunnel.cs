@@ -9,8 +9,9 @@
 //   - the tunnel's addresses, routes, interface metric/MTU (IP Helper) and DNS servers (SetInterfaceDnsSettings);
 //   - a kill switch in the Windows Filtering Platform: while the tunnel is up nothing leaves the PC except through
 //     the tunnel (plus loopback, DHCP, IPv6 neighbour discovery and, if allowed, your own local network); DNS
-//     (port 53) only to the tunnel's DNS servers, so lookups cannot leak. The filters live in a dynamic WFP session:
-//     they vanish when the service stops. Modelled on wireguard-windows' tunnel/firewall rules.
+//     (port 53) only to the tunnel's DNS servers, so lookups cannot leak. Modelled on wireguard-windows' tunnel/firewall
+//     rules. 5.28.9 (GitHub #61): the filters are persistent, under keys made from the tunnel's name, so a crashed or
+//     killed engine leaves them in place (no leak) and Windows restarts it; a clean stop (Disconnect) removes them.
 //   - a status file (handshake, bytes) for YUMRAM's page.
 // Windows' built-in VPN client has no WireGuard, no kill switch and no DNS leak blocking.
 // C# 5 (the compiler in Windows PowerShell 5.1). Compiles as a library (tests) and as YumTunnel.exe (service).
@@ -258,6 +259,9 @@ namespace YumVpn
         [DllImport("iphlpapi.dll")] static extern int SetIpInterfaceEntry(ref MIB_IPINTERFACE_ROW row);
         [DllImport("iphlpapi.dll")] static extern int ConvertInterfaceLuidToGuid(ref ulong luid, out Guid guid);
         [DllImport("iphlpapi.dll")] static extern int ConvertInterfaceLuidToIndex(ref ulong luid, out uint index);
+        [DllImport("iphlpapi.dll", CharSet = CharSet.Unicode)] static extern int ConvertInterfaceAliasToLuid(string alias, out ulong luid);
+        // 5.28.9: the LUID of the adapter called "alias" (the tunnel adapter of an engine that runs), or 0.
+        public static ulong LuidOfAlias(string alias) { ulong l; try { return ConvertInterfaceAliasToLuid(alias, out l) == 0 ? l : 0; } catch (Exception) { return 0; } }
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         struct DNS_INTERFACE_SETTINGS { public uint Version; public ulong Flags; public string Domain, NameServer, SearchList; public uint RegistrationEnabled, RegisterAdapterName, EnableLLMNR, QueryAdapterName; public string ProfileNameServer; }
         [DllImport("iphlpapi.dll", CharSet = CharSet.Unicode, EntryPoint = "SetInterfaceDnsSettings")] static extern int SetInterfaceDnsSettings(Guid itf, ref DNS_INTERFACE_SETTINGS s);
@@ -338,18 +342,32 @@ namespace YumVpn
         [DllImport("fwpuclnt.dll")] static extern uint FwpmFilterAdd0(IntPtr engine, ref FILTER f, IntPtr sd, out ulong id);
         [DllImport("fwpuclnt.dll", CharSet = CharSet.Unicode)] static extern uint FwpmGetAppIdFromFileName0(string file, out IntPtr blob);
         [DllImport("fwpuclnt.dll")] static extern void FwpmFreeMemory0(ref IntPtr p);
+        // 5.28.9 (GitHub #61): finding and removing this tunnel's persistent filters, sublayer and provider.
+        [DllImport("fwpuclnt.dll")] static extern uint FwpmFilterCreateEnumHandle0(IntPtr engine, IntPtr template, out IntPtr handle);
+        [DllImport("fwpuclnt.dll")] static extern uint FwpmFilterEnum0(IntPtr engine, IntPtr handle, uint wanted, out IntPtr entries, out uint got);
+        [DllImport("fwpuclnt.dll")] static extern uint FwpmFilterDestroyEnumHandle0(IntPtr engine, IntPtr handle);
+        [DllImport("fwpuclnt.dll")] static extern uint FwpmFilterDeleteByKey0(IntPtr engine, ref Guid key);
+        [DllImport("fwpuclnt.dll")] static extern uint FwpmSubLayerDeleteByKey0(IntPtr engine, ref Guid key);
+        [DllImport("fwpuclnt.dll")] static extern uint FwpmProviderDeleteByKey0(IntPtr engine, ref Guid key);
+        [DllImport("fwpuclnt.dll")] static extern uint FwpmSubLayerCreateEnumHandle0(IntPtr engine, IntPtr template, out IntPtr handle);
+        [DllImport("fwpuclnt.dll")] static extern uint FwpmSubLayerEnum0(IntPtr engine, IntPtr handle, uint wanted, out IntPtr entries, out uint got);
+        [DllImport("fwpuclnt.dll")] static extern uint FwpmSubLayerDestroyEnumHandle0(IntPtr engine, IntPtr handle);
+        const uint FILTER_NOT_FOUND = 0x80320003, PROVIDER_NOT_FOUND = 0x80320005, SUBLAYER_NOT_FOUND = 0x80320007, ALREADY_EXISTS = 0x80320009;
 
         static readonly Guid L_CONNECT4 = new Guid("c38d57d1-05a7-4c33-904f-7fbceee60e82"), L_ACCEPT4 = new Guid("e1cd9fe7-f4b5-4273-96c0-592e487b8650");
         static readonly Guid L_CONNECT6 = new Guid("4a72393b-319f-44bc-84c3-ba54dcb3b6b4"), L_ACCEPT6 = new Guid("a3b42c97-9f04-4672-b87e-cee9c483257f");
         static readonly Guid C_LOCAL_IF = new Guid("4cd62a49-59c3-4969-b7f3-bda5d32890a4"), C_REMOTE_ADDR = new Guid("b235ae9a-1d64-49b8-a44c-5ff3d9095045");
         static readonly Guid C_PROTOCOL = new Guid("3971ef2b-623e-4f9a-8cb1-6e79b806b9a7"), C_LOCAL_PORT = new Guid("0c1ba1af-5765-453f-af22-a8f791ac775b");
         static readonly Guid C_REMOTE_PORT = new Guid("c35a604d-d22b-4e1a-91b4-68f674ee674b"), C_APP_ID = new Guid("d78e1e87-8644-4ea5-9437-d809ecefc971");
-        static readonly Guid C_FLAGS = new Guid("632ce23b-5167-435c-86d7-e903684aa80c");
-        const uint T_UINT8 = 1, T_UINT16 = 2, T_UINT32 = 3, T_UINT64 = 4, T_ARRAY16 = 11, T_BLOB = 12, T_V4MASK = 0x100;
+        static readonly Guid C_FLAGS = new Guid("632ce23b-5167-435c-86d7-e903684aa80c"), C_USER_ID = new Guid("af043a0a-b34d-4f86-979c-c90371af6e66");
+        const uint T_UINT8 = 1, T_UINT16 = 2, T_UINT32 = 3, T_UINT64 = 4, T_ARRAY16 = 11, T_BLOB = 12, T_SD = 14, T_V4MASK = 0x100;
         const uint M_EQUAL = 0, M_FLAGS_ALL = 6, PERMIT = 0x1002, BLOCK = 0x1001;
 
-        internal static string Sizes() { return string.Format("filter={0} cond={1} session={2} sublayer={3} provider={4}", Marshal.SizeOf(typeof(FILTER)), Marshal.SizeOf(typeof(CONDITION)), Marshal.SizeOf(typeof(SESSION)), Marshal.SizeOf(typeof(SUBLAYER)), Marshal.SizeOf(typeof(PROVIDER))); }
-        IntPtr engine; Guid provider = Guid.NewGuid(), sublayer = Guid.NewGuid(); List<IntPtr> mem = new List<IntPtr>(); public int Count;
+        internal static string Sizes() { return string.Format("filter={0} cond={1} session={2} sublayer={3} provider={4} filter.SubLayer={5} filter.Flags={6} sublayer.Flags={7} provider.Flags={8} failure={9} scaction={10}", Marshal.SizeOf(typeof(FILTER)), Marshal.SizeOf(typeof(CONDITION)), Marshal.SizeOf(typeof(SESSION)), Marshal.SizeOf(typeof(SUBLAYER)), Marshal.SizeOf(typeof(PROVIDER)),
+            Marshal.OffsetOf(typeof(FILTER), "SubLayer"), Marshal.OffsetOf(typeof(FILTER), "Flags"), Marshal.OffsetOf(typeof(SUBLAYER), "Flags"), Marshal.OffsetOf(typeof(PROVIDER), "Flags"), Marshal.SizeOf(typeof(ServiceControl.SERVICE_FAILURE_ACTIONS)), Marshal.SizeOf(typeof(ServiceControl.SC_ACTION))); }
+        // 5.28.9 (GitHub #61): one fixed YUMRAM provider; each tunnel's sublayer key comes from its name (KillSwitch), so a
+        // restarted engine finds its own leftovers.
+        IntPtr engine; readonly Guid provider = KillSwitch.Provider, sublayer; List<IntPtr> mem = new List<IntPtr>(); public int Count, Replaced;
         IntPtr Str(string s) { IntPtr p = Marshal.StringToHGlobalUni(s); mem.Add(p); return p; }
         IntPtr Alloc(int n) { IntPtr p = Marshal.AllocHGlobal(n); mem.Add(p); return p; }
         DISPLAY Disp(string n) { var d = new DISPLAY(); d.Name = Str(n); d.Description = Str("YUMRAM VPN kill switch"); return d; }
@@ -361,7 +379,7 @@ namespace YumVpn
 
         ulong Add(string name, Guid layer, byte weight, uint action, params CONDITION[] conds)
         {
-            var f = new FILTER(); f.Key = Guid.NewGuid(); f.Display = Disp(name); f.Flags = action == PERMIT ? 8u : 0u;   // CLEAR_ACTION_RIGHT on permits
+            var f = new FILTER(); f.Key = Guid.NewGuid(); f.Display = Disp(name); f.Flags = KillSwitch.FilterFlags(action == PERMIT);   // PERSISTENT; CLEAR_ACTION_RIGHT on permits
             f.ProviderKey = Alloc(16); Marshal.StructureToPtr(provider, f.ProviderKey, false);
             f.Layer = layer; f.SubLayer = sublayer; f.Weight.Type = T_UINT8; f.Weight.Value = (IntPtr)weight; f.Action.Type = action;
             f.NumConditions = (uint)conds.Length;
@@ -400,16 +418,165 @@ namespace YumVpn
         }
         public bool ServerOnlyOn { get { return serverPermit.Count > 0; } }
 
-        public Firewall(ulong luid, string exePath, List<IPAddress> dns, bool allowLan)
+        // 5.28.9 (GitHub #61): a normal (not dynamic) session, so the filters stay when the engine crashes or is killed.
+        static IntPtr OpenEngine()
         {
-            var s = new SESSION(); s.Display = Disp("YUMRAM VPN"); s.Flags = 1; s.TxnWaitTimeout = 0xFFFFFFFF;   // FWPM_SESSION_FLAG_DYNAMIC: filters go when the service stops
-            Ok(FwpmEngineOpen0(IntPtr.Zero, 10, IntPtr.Zero, ref s, out engine), "opening the filtering engine");
+            var s = new SESSION(); IntPtr name = Marshal.StringToHGlobalUni("YUMRAM VPN"), desc = Marshal.StringToHGlobalUni("YUMRAM VPN kill switch");
+            try
+            {
+                s.Display.Name = name; s.Display.Description = desc; s.Flags = 0; s.TxnWaitTimeout = 0xFFFFFFFF;
+                IntPtr e; Ok(FwpmEngineOpen0(IntPtr.Zero, 10, IntPtr.Zero, ref s, out e), "opening the filtering engine");
+                return e;
+            }
+            finally { Marshal.FreeHGlobal(name); Marshal.FreeHGlobal(desc); }
+        }
+        // The keys of every filter in one sublayer (all layers). Read before a transaction starts.
+        static List<Guid> Ours(IntPtr engine, Guid sublayer)
+        {
+            var keys = new List<Guid>(); IntPtr h; Ok(FwpmFilterCreateEnumHandle0(engine, IntPtr.Zero, out h), "listing filters");
+            try
+            {
+                int subOff = (int)Marshal.OffsetOf(typeof(FILTER), "SubLayer");
+                while (true)
+                {
+                    IntPtr entries; uint got; Ok(FwpmFilterEnum0(engine, h, 256, out entries, out got), "listing filters");
+                    try
+                    {
+                        for (int i = 0; i < got; i++)
+                        {
+                            IntPtr f = Marshal.ReadIntPtr(entries, i * IntPtr.Size); if (f == IntPtr.Zero) continue;
+                            if ((Guid)Marshal.PtrToStructure(f + subOff, typeof(Guid)) == sublayer) keys.Add((Guid)Marshal.PtrToStructure(f, typeof(Guid)));
+                        }
+                    }
+                    finally { if (entries != IntPtr.Zero) FwpmFreeMemory0(ref entries); }
+                    if (got < 256) break;
+                }
+            }
+            finally { FwpmFilterDestroyEnumHandle0(engine, h); }
+            return keys;
+        }
+        // Every sublayer under YUMRAM's provider: its key and the tunnel name kept in its data ("" when the name is not
+        // readable or does not give that key - such a sublayer is never attributed to a tunnel).
+        static List<KeyValuePair<Guid, string>> OurSublayers(IntPtr engine)
+        {
+            var list = new List<KeyValuePair<Guid, string>>(); IntPtr h; Ok(FwpmSubLayerCreateEnumHandle0(engine, IntPtr.Zero, out h), "listing sublayers");
+            try
+            {
+                int pkOff = (int)Marshal.OffsetOf(typeof(SUBLAYER), "ProviderKey"), dataOff = (int)Marshal.OffsetOf(typeof(SUBLAYER), "Data");
+                while (true)
+                {
+                    IntPtr entries; uint got; Ok(FwpmSubLayerEnum0(engine, h, 256, out entries, out got), "listing sublayers");
+                    try
+                    {
+                        for (int i = 0; i < got; i++)
+                        {
+                            IntPtr s = Marshal.ReadIntPtr(entries, i * IntPtr.Size); if (s == IntPtr.Zero) continue;
+                            IntPtr pk = Marshal.ReadIntPtr(s, pkOff); if (pk == IntPtr.Zero || (Guid)Marshal.PtrToStructure(pk, typeof(Guid)) != KillSwitch.Provider) continue;
+                            Guid key = (Guid)Marshal.PtrToStructure(s, typeof(Guid)); string nm = "";
+                            var b = (BLOB)Marshal.PtrToStructure(s + dataOff, typeof(BLOB));
+                            if (b.Data != IntPtr.Zero && b.Size >= 2 && b.Size <= 64 && b.Size % 2 == 0) nm = Marshal.PtrToStringUni(b.Data, (int)b.Size / 2);
+                            if (!KillSwitch.ValidName(nm) || KillSwitch.SublayerKey(nm) != key) nm = "";
+                            list.Add(new KeyValuePair<Guid, string>(key, nm));
+                        }
+                    }
+                    finally { if (entries != IntPtr.Zero) FwpmFreeMemory0(ref entries); }
+                    if (got < 256) break;
+                }
+            }
+            finally { FwpmSubLayerDestroyEnumHandle0(engine, h); }
+            return list;
+        }
+        // Inside a transaction: one sublayer's filters, then the sublayer. "Not found" is fine. A sublayer that cannot go
+        // is left (empty, it blocks nothing) - the filters going is what gives the internet back.
+        static int DeleteOurs(IntPtr engine, List<Guid> keys, Guid sublayer)
+        {
+            int n = 0;
+            foreach (Guid k in keys) { Guid key = k; uint e = FwpmFilterDeleteByKey0(engine, ref key); if (e == 0) n++; else if (e != FILTER_NOT_FOUND) Ok(e, "removing a filter"); }
+            Guid s = sublayer; FwpmSubLayerDeleteByKey0(engine, ref s);
+            return n;
+        }
+        static void DropProvider(IntPtr engine) { Guid p = KillSwitch.Provider; FwpmProviderDeleteByKey0(engine, ref p); }   // only when no YUMRAM sublayer is left
+        static int Remove(IntPtr engine, Guid sublayer)
+        {
+            List<Guid> keys = Ours(engine, sublayer); int others = 1;
+            try { others = 0; foreach (var s in OurSublayers(engine)) if (s.Key != sublayer) others++; } catch (Exception) { others = 1; }
+            Ok(FwpmTransactionBegin0(engine, 0), "transaction");
+            try { int n = DeleteOurs(engine, keys, sublayer); if (others == 0) DropProvider(engine); Ok(FwpmTransactionCommit0(engine), "commit"); return n; }
+            catch { FwpmTransactionAbort0(engine); throw; }
+        }
+        // 5.28.9 (GitHub #61): removes tunnel "name"'s kill switch (its filters and sublayer; YUMRAM's provider only when no
+        // other tunnel's sublayer is left) and nothing else. Used by a clean stop and by "--unblock <name>". Returns how
+        // many filters went.
+        public static int RemoveAll(string name)
+        {
+            IntPtr e = OpenEngine();
+            try { return Remove(e, KillSwitch.SublayerKey(name)); }
+            finally { FwpmEngineClose0(e); }
+        }
+        // How many filters tunnel "name" has now; -1 when that cannot be read.
+        public static int CountOurs(string name)
+        {
+            try { IntPtr e = OpenEngine(); try { return Ours(e, KillSwitch.SublayerKey(name)).Count; } finally { FwpmEngineClose0(e); } }
+            catch (Exception) { return -1; }
+        }
+        // 5.28.9 (GitHub #61): the YumTunnelUnblock service's only job. Every YUMRAM sublayer whose tunnel service is
+        // STOPPED (or gone) loses its filters and itself, one tunnel at a time under that tunnel's lock (state read, then
+        // one transaction); any other state counts as running and is never touched, nor anything outside YUMRAM's
+        // provider. removed(name) runs after a tunnel's filters are gone (its marker then goes). The provider goes when no
+        // YUMRAM sublayer is left. busy = a tunnel's lock was held too long (that tunnel was left as it is).
+        public static int RemoveStopped(Func<string, bool> serviceStopped, Action<string> log, Action<string> removed, out bool busy)
+        {
+            busy = false; IntPtr e = OpenEngine(); int n = 0;
+            try
+            {
+                var subs = OurSublayers(e); int left = 0;
+                log(subs.Count + " YUMRAM sublayer(s) found");
+                foreach (var s in subs)
+                {
+                    if (s.Value.Length == 0) { log("a YUMRAM sublayer without a readable tunnel name was left alone"); left++; continue; }
+                    using (var lk = WfpLock.Take(s.Value, WfpLock.WaitMs))
+                    {
+                        if (lk.State == WfpLock.Busy) { log(s.Value + ": " + lk.Note + " - left alone"); busy = true; left++; continue; }
+                        if (lk.State == WfpLock.Untrusted) log(s.Value + ": " + lk.Note + " - going on without it");
+                        if (!serviceStopped(s.Value)) { log(s.Value + ": its service is not stopped - left alone"); left++; continue; }
+                        try
+                        {
+                            List<Guid> keys = Ours(e, s.Key);
+                            Ok(FwpmTransactionBegin0(e, 0), "transaction");
+                            int d;
+                            try { d = DeleteOurs(e, keys, s.Key); Ok(FwpmTransactionCommit0(e), "commit"); }
+                            catch { FwpmTransactionAbort0(e); throw; }
+                            n += d; log(s.Value + ": its service is stopped - removed " + d + " filters and the sublayer");
+                            removed(s.Value);
+                        }
+                        catch (Exception ex) { log(s.Value + ": could not be removed - " + ex.Message); left++; }
+                    }
+                }
+                if (left == 0) { DropProvider(e); log("no YUMRAM sublayer left - the YUMRAM provider was removed"); }
+            }
+            finally { FwpmEngineClose0(e); }
+            return n;
+        }
+        // serviceSid: the tunnel service's own SID, when its token holds it - the service permits then need program AND
+        // service (a copy of YumTunnel.exe started by someone else matches neither). null = by program only.
+        public readonly bool BySid;
+        public Firewall(string tunnel, ulong luid, string exePath, string serviceSid, List<IPAddress> dns, bool allowLan)
+        {
+            sublayer = KillSwitch.SublayerKey(tunnel);
+            engine = OpenEngine();
+            List<Guid> old;
+            try { old = Ours(engine, sublayer); } catch { Close(); throw; }
             Ok(FwpmTransactionBegin0(engine, 0), "transaction");
             try
             {
-                var p = new PROVIDER(); p.Key = provider; p.Display = Disp("YUMRAM"); Ok(FwpmProviderAdd0(engine, ref p, IntPtr.Zero), "provider");
-                var sl = new SUBLAYER(); sl.Key = sublayer; sl.Display = Disp("YUMRAM VPN filters"); sl.ProviderKey = Alloc(16); Marshal.StructureToPtr(provider, sl.ProviderKey, false); sl.Weight = 0xFFFF;
-                Ok(FwpmSubLayerAdd0(engine, ref sl, IntPtr.Zero), "sublayer");
+                // What a crashed run (or --block) left is replaced in the same transaction: the PC is never without the kill switch.
+                Replaced = DeleteOurs(engine, old, sublayer);
+                var p = new PROVIDER(); p.Key = provider; p.Display = Disp("YUMRAM"); p.Flags = KillSwitch.ProviderFlags;
+                uint ep = FwpmProviderAdd0(engine, ref p, IntPtr.Zero); if (ep != ALREADY_EXISTS) Ok(ep, "provider");
+                // The sublayer's data is the tunnel's name, so YumTunnelUnblock can tell whose it is (checked against the key).
+                var sl = new SUBLAYER(); sl.Key = sublayer; sl.Display = Disp("YUMRAM VPN filters (" + tunnel + ")"); sl.Flags = KillSwitch.SublayerFlags; sl.ProviderKey = Alloc(16); Marshal.StructureToPtr(provider, sl.ProviderKey, false); sl.Weight = 0xFFFF;
+                byte[] nb = Encoding.Unicode.GetBytes(tunnel); sl.Data.Size = (uint)nb.Length; sl.Data.Data = Alloc(nb.Length); Marshal.Copy(nb, 0, sl.Data.Data, nb.Length);
+                uint es = FwpmSubLayerAdd0(engine, ref sl, IntPtr.Zero); if (es != ALREADY_EXISTS) Ok(es, "sublayer");
 
                 // 15: the tunnel service itself (the driver's encrypted UDP to the server goes out under this process).
                 IntPtr app; Ok(FwpmGetAppIdFromFileName0(exePath, out app), "app id");
@@ -417,7 +584,15 @@ namespace YumVpn
                 {
                     var b = (BLOB)Marshal.PtrToStructure(app, typeof(BLOB)); IntPtr copy = Alloc(16 + (int)b.Size); byte[] data = new byte[b.Size]; Marshal.Copy(b.Data, data, 0, data.Length);
                     Marshal.Copy(data, 0, copy + 16, data.Length); Marshal.WriteInt32(copy, 0, (int)b.Size); Marshal.WriteIntPtr(copy, 8, copy + 16);
-                    var c = Cond(C_APP_ID, M_EQUAL, T_BLOB, copy); Both4("Permit the YUMRAM tunnel service", 15, PERMIT, c); Both6("Permit the YUMRAM tunnel service", 15, PERMIT, c);
+                    var c = Cond(C_APP_ID, M_EQUAL, T_BLOB, copy);
+                    if (serviceSid != null)
+                    {
+                        var rsd = new System.Security.AccessControl.RawSecurityDescriptor(KillSwitch.ServiceSddl(serviceSid)); byte[] sd = new byte[rsd.BinaryLength]; rsd.GetBinaryForm(sd, 0); BySid = true;
+                        IntPtr sdb = Alloc(16 + sd.Length); Marshal.Copy(sd, 0, sdb + 16, sd.Length); Marshal.WriteInt32(sdb, 0, sd.Length); Marshal.WriteIntPtr(sdb, (int)Marshal.OffsetOf(typeof(BLOB), "Data"), sdb + 16);
+                        var u = Cond(C_USER_ID, M_EQUAL, T_SD, sdb);
+                        Both4("Permit the YUMRAM tunnel service", 15, PERMIT, c, u); Both6("Permit the YUMRAM tunnel service", 15, PERMIT, c, u);
+                    }
+                    else { Both4("Permit the YUMRAM tunnel service", 15, PERMIT, c); Both6("Permit the YUMRAM tunnel service", 15, PERMIT, c); }
                 }
                 finally { FwpmFreeMemory0(ref app); }
                 // 15/14: DNS only to the tunnel's DNS servers (no leaks through Windows asking every adapter).
@@ -433,7 +608,7 @@ namespace YumVpn
                 }
                 // 13: loopback.  12: the tunnel, DHCP, IPv6 neighbour discovery, optionally the local network.
                 var lo = Cond(C_FLAGS, M_FLAGS_ALL, T_UINT32, (IntPtr)1); Both4("Permit loopback", 13, PERMIT, lo); Both6("Permit loopback", 13, PERMIT, lo);
-                var tun = Cond(C_LOCAL_IF, M_EQUAL, T_UINT64, U64(luid)); Both4("Permit the tunnel", 12, PERMIT, tun); Both6("Permit the tunnel", 12, PERMIT, tun);
+                if (luid != 0) { var tun = Cond(C_LOCAL_IF, M_EQUAL, T_UINT64, U64(luid)); Both4("Permit the tunnel", 12, PERMIT, tun); Both6("Permit the tunnel", 12, PERMIT, tun); }   // --block: only when the adapter is there
                 var udp = Cond(C_PROTOCOL, M_EQUAL, T_UINT8, (IntPtr)17);
                 Add("Permit DHCP (out, IPv4)", L_CONNECT4, 12, PERMIT, udp, Cond(C_LOCAL_PORT, M_EQUAL, T_UINT16, (IntPtr)68), Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)67));
                 Add("Permit DHCP (in, IPv4)", L_ACCEPT4, 12, PERMIT, udp, Cond(C_LOCAL_PORT, M_EQUAL, T_UINT16, (IntPtr)68), Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)67));
@@ -447,12 +622,183 @@ namespace YumVpn
                 Both4("Block everything else", 0, BLOCK); Both6("Block everything else", 0, BLOCK);
                 Ok(FwpmTransactionCommit0(engine), "commit");
             }
-            catch { FwpmTransactionAbort0(engine); Dispose(); throw; }
+            catch { FwpmTransactionAbort0(engine); Close(); throw; }
         }
+        // --block: the filters stay (persistent) when the engine handle closes.
+        public void Keep() { Close(); }
+        void Close()
+        {
+            if (engine != IntPtr.Zero) { FwpmEngineClose0(engine); engine = IntPtr.Zero; }
+            foreach (IntPtr p in mem) Marshal.FreeHGlobal(p); mem.Clear();
+        }
+        // Clean stop: every filter of this tunnel goes (persistent filters do not go with the session), then the engine closes.
         public void Dispose()
         {
-            if (engine != IntPtr.Zero) { FwpmEngineClose0(engine); engine = IntPtr.Zero; }   // dynamic session: every filter goes with it
-            foreach (IntPtr p in mem) Marshal.FreeHGlobal(p); mem.Clear();
+            try { if (engine != IntPtr.Zero) Remove(engine, sublayer); }
+            finally { Close(); }
+        }
+    }
+
+    // ------------------------------------------------------------------ 5.28.9 (GitHub #61): kill switch keys and flags
+    public static class KillSwitch
+    {
+        public const uint FilterPersistent = 1, ClearActionRight = 8, ProviderFlags = 1, SublayerFlags = 1;   // FWPM_*_FLAG_PERSISTENT
+        public static uint FilterFlags(bool permit) { return FilterPersistent | (permit ? ClearActionRight : 0u); }
+        public static readonly Guid Provider = new Guid("e5d5446e-3811-49a0-a680-3d2a6d9918f5");   // one fixed YUMRAM provider for every tunnel
+        public static Guid SublayerKey(string name) { return NameGuid("YUMRAM VPN sublayer|" + name); }
+        static Guid NameGuid(string s)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(s)); byte[] g = new byte[16]; Array.Copy(h, g, 16);
+                g[7] = (byte)((g[7] & 0x0F) | 0x50); g[8] = (byte)((g[8] & 0x3F) | 0x80);   // a name-based GUID
+                return new Guid(g);
+            }
+        }
+        // The same names VpnAdmin.ps1 allows (Test-VpnTunnelName).
+        public static bool ValidName(string name) { return name != null && System.Text.RegularExpressions.Regex.IsMatch(name, @"\A[A-Za-z0-9_=+.-]{1,32}\z"); }
+        // A service's own SID (NT SERVICE\<name>): S-1-5-80 and the SHA-1 of the upper-case name, as Windows makes it.
+        public static string ServiceSid(string service)
+        {
+            using (var sha = System.Security.Cryptography.SHA1.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.Unicode.GetBytes(service.ToUpperInvariant())); var sb = new StringBuilder("S-1-5-80");
+                for (int i = 0; i < 5; i++) sb.Append("-").Append(BitConverter.ToUInt32(h, i * 4));
+                return sb.ToString();
+            }
+        }
+        // Who the service permits match (FWPM_CONDITION_ALE_USER_ID): only a process whose token holds that service SID.
+        public static string ServiceSddl(string sid) { return "O:SYG:SYD:(A;;CC;;;" + sid + ")"; }   // CC = FWP_ACTRL_MATCH_FILTER
+    }
+
+    // 5.28.9 (GitHub #61): one lock per tunnel (Global\YUMRAM-VPN-WFP-<name>) around every change to its kill switch - the
+    // engine's setup and clean stop, --block, --unblock, --boot-cleanup and YumTunnelUnblock - so a check and the change
+    // after it never interleave. Only SYSTEM and administrators may use it. A lock someone else made first (other owner or
+    // other rights) is never trusted or waited on: the caller goes on without it and logs that. Never waits for ever.
+    public static class WfpLock
+    {
+        public const int WaitMs = 10000, Held = 0, Busy = 1, Untrusted = 2;
+        public const string Sddl = "O:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)";
+        public static string NameOf(string tunnel) { return @"Global\YUMRAM-VPN-WFP-" + tunnel; }
+        public sealed class Lock : IDisposable
+        {
+            Mutex m; public readonly int State; public readonly string Note;
+            internal Lock(Mutex m, int state, string note) { this.m = m; State = state; Note = note; }
+            public void Dispose() { if (m != null) { if (State == Held) { try { m.ReleaseMutex(); } catch (Exception) { } } m.Dispose(); m = null; } }
+        }
+        // Owner SYSTEM or Administrators, and no one else in the rights.
+        public static bool Trusted(string sddl)
+        {
+            try
+            {
+                var sd = new System.Security.AccessControl.RawSecurityDescriptor(sddl);
+                string sy = "S-1-5-18", ba = "S-1-5-32-544";
+                if (sd.Owner == null || (sd.Owner.Value != sy && sd.Owner.Value != ba) || sd.DiscretionaryAcl == null) return false;
+                foreach (var ace in sd.DiscretionaryAcl)
+                {
+                    var k = ace as System.Security.AccessControl.KnownAce; if (k == null) return false;
+                    if (k.SecurityIdentifier.Value != sy && k.SecurityIdentifier.Value != ba) return false;
+                }
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+        public static Lock Take(string tunnel, int timeoutMs)
+        {
+            Mutex m;
+            try
+            {
+                var sec = new System.Security.AccessControl.MutexSecurity(); sec.SetSecurityDescriptorSddlForm(Sddl);
+                bool created; m = new Mutex(false, NameOf(tunnel), out created, sec);
+                if (!created)
+                {
+                    string have = m.GetAccessControl().GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Owner | System.Security.AccessControl.AccessControlSections.Access);
+                    if (!Trusted(have)) { m.Dispose(); return new Lock(null, Untrusted, "the lock " + NameOf(tunnel) + " was made by someone else (" + have + ") - not used"); }
+                }
+            }
+            catch (Exception e) { return new Lock(null, Untrusted, "the lock " + NameOf(tunnel) + " could not be opened safely (" + e.Message + ") - not used"); }
+            bool got;
+            try { got = m.WaitOne(timeoutMs); } catch (AbandonedMutexException) { got = true; }   // its holder ended: the lock is ours now
+            if (!got) { m.Dispose(); return new Lock(null, Busy, "busy: another YUMRAM step held the lock for " + (timeoutMs / 1000) + " s"); }
+            return new Lock(m, Held, "held");
+        }
+    }
+    // ------------------------------------------------------------------ 5.28.9 (GitHub #61): the service's own settings
+    // The engine (LocalSystem) sets its own service: while the kill switch is on it restarts after a crash (2 s, 5 s, 15 s)
+    // and is set to start with Windows; a clean stop sets it back to start on demand. Only crashes are restarted
+    // (no FailureActionsOnNonCrashFailures), so the engine's own stop after "no answer" stays a stop.
+    public static class ServiceControl
+    {
+        [StructLayout(LayoutKind.Sequential)] public struct SC_ACTION { public int Type; public uint Delay; }
+        [StructLayout(LayoutKind.Sequential)] public struct SERVICE_FAILURE_ACTIONS { public uint ResetPeriod; public IntPtr RebootMsg, Command; public uint Count; public IntPtr Actions; }
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr OpenSCManagerW(string machine, string database, uint access);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr OpenServiceW(IntPtr scm, string name, uint access);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool ChangeServiceConfigW(IntPtr svc, uint type, uint start, uint error, string path, string group, IntPtr tag, string deps, string user, string password, string display);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool ChangeServiceConfig2W(IntPtr svc, uint level, ref SERVICE_FAILURE_ACTIONS info);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool QueryServiceConfigW(IntPtr svc, IntPtr buffer, uint size, out uint needed);
+        [DllImport("advapi32.dll")] static extern bool CloseServiceHandle(IntPtr h);
+        const uint NO_CHANGE = 0xFFFFFFFF, SC_MANAGER_CONNECT = 1, QUERY_CONFIG = 1, CHANGE_CONFIG = 2, START = 0x10, CONFIG_FAILURE_ACTIONS = 2;
+        public const uint Auto = 2, Demand = 3, ResetSeconds = 86400;
+        public static readonly uint[] RestartDelaysMs = { 2000, 5000, 15000 };
+
+        static IntPtr Open(string service, uint access, out IntPtr scm)
+        {
+            scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
+            if (scm == IntPtr.Zero) throw new Exception("the service manager could not be opened (" + Marshal.GetLastWin32Error() + ")");
+            IntPtr h = OpenServiceW(scm, service, access);
+            if (h == IntPtr.Zero) { int e = Marshal.GetLastWin32Error(); CloseServiceHandle(scm); scm = IntPtr.Zero; throw new Exception("the service could not be opened (" + e + ")"); }
+            return h;
+        }
+        public static void SetStart(string service, uint start)
+        {
+            IntPtr scm; IntPtr h = Open(service, CHANGE_CONFIG | QUERY_CONFIG, out scm);
+            try { if (!ChangeServiceConfigW(h, NO_CHANGE, start, NO_CHANGE, null, null, IntPtr.Zero, null, null, null, null)) throw new Exception("the start type was not changed (" + Marshal.GetLastWin32Error() + ")"); }
+            finally { CloseServiceHandle(h); CloseServiceHandle(scm); }
+        }
+        public static void SetRestarts(string service)
+        {
+            IntPtr scm; IntPtr h = Open(service, CHANGE_CONFIG | QUERY_CONFIG | START, out scm);   // SERVICE_START: needed for restart actions
+            int sz = Marshal.SizeOf(typeof(SC_ACTION)); IntPtr acts = Marshal.AllocHGlobal(sz * RestartDelaysMs.Length);
+            try
+            {
+                for (int i = 0; i < RestartDelaysMs.Length; i++) { var a = new SC_ACTION(); a.Type = 1; a.Delay = RestartDelaysMs[i]; Marshal.StructureToPtr(a, acts + i * sz, false); }   // SC_ACTION_RESTART
+                var fa = new SERVICE_FAILURE_ACTIONS(); fa.ResetPeriod = ResetSeconds; fa.Count = (uint)RestartDelaysMs.Length; fa.Actions = acts;
+                if (!ChangeServiceConfig2W(h, CONFIG_FAILURE_ACTIONS, ref fa)) throw new Exception("the restart actions were not set (" + Marshal.GetLastWin32Error() + ")");
+            }
+            finally { Marshal.FreeHGlobal(acts); CloseServiceHandle(h); CloseServiceHandle(scm); }
+        }
+        [StructLayout(LayoutKind.Sequential)] public struct QUERY_SERVICE_CONFIG { public uint Type, Start, ErrorControl; public IntPtr BinaryPath, LoadOrderGroup; public uint TagId; public IntPtr Dependencies, StartName, DisplayName; }
+        static bool Query(string service, out QUERY_SERVICE_CONFIG cfg, out string path)
+        {
+            cfg = new QUERY_SERVICE_CONFIG(); path = ""; IntPtr scm; IntPtr h;
+            try { h = Open(service, QUERY_CONFIG, out scm); } catch (Exception) { return false; }
+            IntPtr buf = Marshal.AllocHGlobal(8192);
+            try
+            {
+                uint need; if (!QueryServiceConfigW(h, buf, 8192, out need)) return false;
+                cfg = (QUERY_SERVICE_CONFIG)Marshal.PtrToStructure(buf, typeof(QUERY_SERVICE_CONFIG));
+                if (cfg.BinaryPath != IntPtr.Zero) path = Marshal.PtrToStringUni(cfg.BinaryPath) ?? "";
+                return true;
+            }
+            finally { Marshal.FreeHGlobal(buf); CloseServiceHandle(h); CloseServiceHandle(scm); }
+        }
+        // The service's start type (2 = with Windows, 3 = on demand); 0 when it cannot be read.
+        public static uint StartType(string service) { QUERY_SERVICE_CONFIG c; string p; return Query(service, out c, out p) ? c.Start : 0u; }
+        // The service's command line ("" when it cannot be read).
+        public static string ImagePath(string service) { QUERY_SERVICE_CONFIG c; string p; return Query(service, out c, out p) ? p : ""; }
+        // The program part of a service command line: "C:\...\YumTunnel.exe" name -> C:\...\YumTunnel.exe
+        public static string ProgramOf(string imagePath)
+        {
+            string s = (imagePath ?? "").Trim(); if (s.Length == 0) return "";
+            if (s.StartsWith("\"")) { int q = s.IndexOf('"', 1); return q > 1 ? s.Substring(1, q - 1) : ""; }
+            int x = s.IndexOf(".exe", StringComparison.OrdinalIgnoreCase); return x > 0 ? s.Substring(0, x + 4) : s;
+        }
+        // Stopped means SERVICE_STOPPED only (starting, stopping, paused and running all count as running); a service
+        // that does not exist (a removed tunnel) counts as stopped.
+        public static bool IsStopped(string service)
+        {
+            try { using (var sc = new ServiceController(service)) { return sc.Status == ServiceControllerStatus.Stopped; } }
+            catch (InvalidOperationException e) { var w = e.InnerException as System.ComponentModel.Win32Exception; return w != null && w.NativeErrorCode == 1060; }   // ERROR_SERVICE_DOES_NOT_EXIST
         }
     }
 
@@ -516,12 +862,17 @@ namespace YumVpn
         {
             using (var md5 = System.Security.Cryptography.MD5.Create()) { byte[] h = md5.ComputeHash(Encoding.UTF8.GetBytes("YUMRAM-tunnel:" + name)); h[7] = (byte)((h[7] & 0x0F) | 0x30); h[8] = (byte)((h[8] & 0x3F) | 0x80); return new Guid(h); }
         }
+        static string HostPart(string endpoint, out int port)
+        {
+            string host = endpoint; port = 51820;
+            if (host.StartsWith("[")) { int rb = host.IndexOf(']'); port = int.Parse(host.Substring(rb + 2)); host = host.Substring(1, rb - 1); }
+            else { int c = host.LastIndexOf(':'); if (c > 0) { port = int.Parse(host.Substring(c + 1)); host = host.Substring(0, c); } }
+            return host;
+        }
         public static IPEndPoint Resolve(string endpoint)
         {
             if (string.IsNullOrEmpty(endpoint)) return null;
-            string host = endpoint; int port = 51820;
-            if (host.StartsWith("[")) { int rb = host.IndexOf(']'); port = int.Parse(host.Substring(rb + 2)); host = host.Substring(1, rb - 1); }
-            else { int c = host.LastIndexOf(':'); if (c > 0) { port = int.Parse(host.Substring(c + 1)); host = host.Substring(0, c); } }
+            int port; string host = HostPart(endpoint, out port);
             IPAddress ip; if (IPAddress.TryParse(host, out ip)) return new IPEndPoint(ip, port);
             IPAddress[] all = Dns.GetHostAddresses(host); foreach (IPAddress a in all) if (a.AddressFamily == AddressFamily.InterNetwork) return new IPEndPoint(a, port);
             return all.Length > 0 ? new IPEndPoint(all[0], port) : null;
@@ -539,7 +890,7 @@ namespace YumVpn
                     if (bytes > 0) { IntPtr m = Marshal.AllocHGlobal((int)bytes); try { if (dll.GetConfig(adapter, m, ref bytes)) { var itf = (WG_INTERFACE)Marshal.PtrToStructure(m, typeof(WG_INTERFACE)); if (itf.PrivateKey != null) Array.Clear(itf.PrivateKey, 0, itf.PrivateKey.Length); if (keyId.Length == 0) keyId = KeyId(itf.PublicKey); listenPort = itf.ListenPort; int off = Marshal.SizeOf(typeof(WG_INTERFACE)); for (int i = 0; i < itf.PeersCount; i++) { var p = (WG_PEER)Marshal.PtrToStructure(m + off, typeof(WG_PEER)); rx += p.RxBytes; tx += p.TxBytes; if ((long)p.LastHandshake > hs) hs = (long)p.LastHandshake; off += Marshal.SizeOf(typeof(WG_PEER)) + (int)p.AllowedIPsCount * Marshal.SizeOf(typeof(WG_ALLOWED_IP)); } } } finally { for (int i = 0; i < bytes; i++) Marshal.WriteByte(m, i, 0); Marshal.FreeHGlobal(m); } }
                 }
                 lastRx = rx; lastTx = tx;
-                if (state == "Up") state = hs > 0 ? "Connected" : "Connecting";
+                if (state == "Up") state = hs > 0 && hs > attemptSince ? "Connected" : "Connecting";   // after Reconnect: a new answer only
                 lastState = state;
                 string hsText = hs > 0 ? DateTime.FromFileTimeUtc(hs).ToString("o") : "";
                 string json = string.Format("{{\"Name\":\"{0}\",\"State\":\"{1}\",\"Error\":\"{2}\",\"Endpoint\":\"{3}\",\"Started\":\"{4}\",\"LastHandshake\":\"{5}\",\"RxBytes\":{6},\"TxBytes\":{7},\"KillSwitch\":{8},\"Updated\":\"{9}\",\"Pid\":{10},\"KeyId\":\"{11}\",\"Engine\":\"{12}\",\"ListenPort\":{13}}}",
@@ -559,7 +910,7 @@ namespace YumVpn
         // 5.28.8: which engine build runs (status "Engine"). An installed tunnel keeps the YumTunnel.exe it was added
         // with; YUMRAM compares this with the build it ships (Core\VpnTunnel.cs) and updates the engine on Connect.
         // Raise it with every change to this file.
-        public const string EngineBuild = "5.28.8.2";
+        public const string EngineBuild = "5.28.9.1";
         static string KeyId(byte[] publicKey)
         {
             if (publicKey == null || publicKey.Length != 32) return "";
@@ -570,28 +921,259 @@ namespace YumVpn
         }
         static string Esc(string s) { return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " "); }
 
-        // Called once when the tunnel could not start or broke: the service stops itself, so a failed tunnel is never
-        // left "running" (Connect then starts it fresh) and the status keeps the reason.
-        public Action Failed; string failure; volatile string lastState = "";
-        readonly object gate = new object();
+        // Called once when the tunnel could not start or broke, or (5.28.9) a boot start that must stay off: the service
+        // stops itself, so a failed tunnel is never left "running" (Connect then starts it fresh) and the status keeps the reason.
+        public Action SelfStop; string failure; volatile string lastState = "";
+        readonly object gate = new object(); bool closed;
         public void Start() { started = DateTime.Now; failure = null; worker = new Thread(Run); worker.IsBackground = true; worker.Start(); }
         public void Stop() { stop.Set(); if (worker != null && worker != Thread.CurrentThread) worker.Join(15000); Cleanup(); Status(failure != null ? "Failed" : "Stopped", failure ?? ""); }
+
+        // 5.28.9 (GitHub #61): sessions. Before the kill switch's filters go on, a marker (<name>.session, in the status
+        // folder: SYSTEM and administrators write, users read) records which Windows start it belongs to. On start: a
+        // marker from THIS Windows start with the kill switch still there = the engine crashed or was killed and is back (a
+        // protected session: the kill switch stays and it never gives up by itself); a marker from an EARLIER Windows start
+        // and the service set to start with Windows = a boot after a power loss or a crash: the kill switch is removed and
+        // the tunnel stays off (YUMRAM has no "connect when Windows starts" setting). The marker goes only after the filters
+        // are gone. A fresh Connect (no marker) that never gets an answer still gives up after NoAnswerSeconds, as before.
+        // Windows start = the BootId counter (Fast Startup counts as a new start; its uptime does not restart).
+        // Marker text: "bootid=<BootId> time=<UTC, for logs> boot=<UTC start, DateTime ticks> up=<uptime ms>" - the last two
+        // only decide when BootId cannot be read. "bootid=<n>" alone is enough (the update step's <name>.protect).
+        public const int ReconnectCommand = 128;   // service control code: reconnect in place (Reconnect below)
+        public static bool IsReconnect(int command) { return command == ReconnectCommand; }
+        public static readonly long SameBootSlackTicks = TimeSpan.FromMinutes(2).Ticks;   // clock corrections after the marker
+        public static long BootTicks(DateTime utcNow, long uptimeMs) { return utcNow.Ticks - uptimeMs * TimeSpan.TicksPerMillisecond; }
+        public static bool SameBoot(long markBoot, long markUptimeMs, long nowBoot, long nowUptimeMs)
+        {
+            return nowUptimeMs >= markUptimeMs && Math.Abs(nowBoot - markBoot) <= SameBootSlackTicks;   // uptime never goes back within one Windows start
+        }
+        [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
+        // Windows' boot counter (HKLM\...\Memory Management\PrefetchParameters BootId); -1 when it cannot be read.
+        public static long CurrentBootId()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters"))
+                { object v = k == null ? null : k.GetValue("BootId"); return v is int ? (long)(uint)(int)v : -1; }
+            }
+            catch (Exception) { return -1; }
+        }
+        public static string MarkerText(long bootId, DateTime utcNow, long uptimeMs)
+        {
+            return "bootid=" + bootId + " time=" + utcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + " boot=" + BootTicks(utcNow, uptimeMs) + " up=" + uptimeMs;
+        }
+        // 1 = written in this Windows start, 2 = an earlier one (or unreadable).
+        public static int MarkerAge(string text, long bootIdNow, DateTime utcNow, long uptimeMs)
+        {
+            try
+            {
+                var f = new Dictionary<string, long>();
+                foreach (string part in text.Trim().Split(' '))
+                {
+                    int eq = part.IndexOf('='); long v;
+                    if (eq > 0 && part.Substring(0, eq) != "time" && long.TryParse(part.Substring(eq + 1), out v)) f[part.Substring(0, eq)] = v;
+                }
+                if (f.ContainsKey("bootid") && f["bootid"] >= 0 && bootIdNow >= 0) return f["bootid"] == bootIdNow ? 1 : 2;
+                if (f.ContainsKey("boot") && f.ContainsKey("up")) return SameBoot(f["boot"], f["up"], BootTicks(utcNow, uptimeMs), uptimeMs) ? 1 : 2;
+                return 2;
+            }
+            catch (Exception) { return 2; }
+        }
+        static string MarkerFileOf(string tunnel) { return Path.Combine(StatusRoot, tunnel + ".session"); }
+        // 0 = no file, 1 = this Windows start, 2 = an earlier one.
+        public static int MarkerBoot(string path)
+        {
+            try { return File.Exists(path) ? MarkerAge(File.ReadAllText(path), CurrentBootId(), DateTime.UtcNow, (long)GetTickCount64()) : 0; }
+            catch (Exception) { return 2; }
+        }
+        public static void WriteMarkerFor(string tunnel)
+        {
+            Directory.CreateDirectory(StatusRoot);
+            File.WriteAllText(MarkerFileOf(tunnel), MarkerText(CurrentBootId(), DateTime.UtcNow, (long)GetTickCount64()), new UTF8Encoding(false));
+        }
+        string ServiceName { get { return "YumTunnel$" + name; } }
+        string MarkerFile { get { return MarkerFileOf(name); } }
+        // Written (as administrator) by the update step before it starts a new engine: that start is protected too.
+        string ProtectFile { get { return Path.Combine(StatusRoot, name + ".protect"); } }
+        static string ServerFileOf(string tunnel) { return Path.Combine(StatusRoot, tunnel + ".server"); }
+        string ServerFile { get { return ServerFileOf(name); } }
+        bool protectedSession; volatile bool reconnectAsked; long attemptSince; volatile IPAddress resolved; int resolving; long startBootId = -1;
+
+        void WriteMarker() { WriteMarkerFor(name); }
+        // The kill switch goes on: marker first, then the service restarts after a crash and (only with the marker) starts
+        // with Windows - a boot start without a marker would connect.
+        // No marker = no kill switch: filters nothing could find after a power loss would lock you out.
+        void Arm()
+        {
+            try { WriteMarker(); Log("session marker written: a restart in this Windows session keeps the kill switch"); }
+            catch (Exception e) { throw new Exception("the session marker could not be written, so the kill switch was not turned on - " + e.Message); }
+            try { ServiceControl.SetRestarts(ServiceName); Log("service: restarts after a crash (2 s, 5 s, 15 s; count resets after a day)"); }
+            catch (Exception e) { Log("service: the crash restarts could not be set - " + e.Message); }
+            try { ServiceControl.SetStart(ServiceName, ServiceControl.Auto); Log("service: starts with Windows until you disconnect (then it removes the kill switch and stays off)"); }
+            catch (Exception e) { Log("service: could not be set to start with Windows - " + e.Message); }
+        }
+        // Clean stop, once the filters are gone: back to start on demand, then the marker goes. Filters that could not be
+        // removed keep both, so the next Windows start removes them (the marker is from an earlier start by then).
+        void Disarm(bool removed)
+        {
+            if (!removed) { Log("the kill switch's filters are still there: the session marker and the start with Windows stay, so the next Windows start removes them"); return; }
+            try { if (ServiceControl.StartType(ServiceName) == ServiceControl.Auto) { ServiceControl.SetStart(ServiceName, ServiceControl.Demand); Log("service: back to start on demand"); } }
+            catch (Exception e) { Log("service: could not be set back to start on demand - " + e.Message); }
+            try { if (File.Exists(MarkerFile)) { File.Delete(MarkerFile); Log("session marker removed"); } }
+            catch (Exception e) { Log("the session marker could not be removed - " + e.Message); }
+        }
+        // The server's address from the last lookup: a restarted engine cannot look names up while the kill switch blocks.
+        internal static void SaveServer(string tunnel, string endpoint, IPEndPoint ep) { try { Directory.CreateDirectory(StatusRoot); File.WriteAllText(ServerFileOf(tunnel), endpoint + "\t" + ep.Address, new UTF8Encoding(false)); } catch (Exception) { } }
+        void RememberServer(string endpoint, IPEndPoint ep) { SaveServer(name, endpoint, ep); }
+        // From <name>.server, else the address the run before wrote in its status ("Endpoint", always an IP and port).
+        IPEndPoint CachedServer(string endpoint, string lastEndpoint)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(endpoint)) return null;
+                IPAddress ip; int port; HostPart(endpoint, out port);
+                if (File.Exists(ServerFile))
+                {
+                    string[] p = File.ReadAllText(ServerFile).Trim().Split('\t');
+                    if (p.Length == 2 && p[0] == endpoint && IPAddress.TryParse(p[1], out ip)) return new IPEndPoint(ip, port);
+                }
+                int lp; if (!string.IsNullOrEmpty(lastEndpoint) && IPAddress.TryParse(HostPart(lastEndpoint, out lp), out ip)) return new IPEndPoint(ip, port);
+            }
+            catch (Exception) { }
+            return null;
+        }
+        string LastStatusEndpoint()
+        {
+            try { var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Path.Combine(StatusRoot, name + ".json")), "\"Endpoint\":\"([^\"]*)\""); return m.Success ? m.Groups[1].Value : ""; }
+            catch (Exception) { return ""; }
+        }
+        public static void ReadOptions(string tunnel, out bool allowLan, out bool killSwitch)
+        {
+            allowLan = true; killSwitch = true; string opts = Path.Combine(Root, tunnel + ".options");
+            if (File.Exists(opts)) foreach (string l in File.ReadAllLines(opts)) { if (l.Trim() == "AllowLan=false") allowLan = false; if (l.Trim() == "KillSwitch=false") killSwitch = false; }
+        }
+        // A lookup in the background (it may hang while the kill switch blocks name lookups); the loop picks up the answer.
+        void StartResolve(string endpoint)
+        {
+            if (string.IsNullOrEmpty(endpoint) || Interlocked.CompareExchange(ref resolving, 1, 0) != 0) return;
+            ThreadPool.QueueUserWorkItem(delegate (object o)
+            {
+                try { IPEndPoint e = Resolve(endpoint); if (e != null) resolved = e.Address; } catch (Exception) { }
+                finally { Interlocked.Exchange(ref resolving, 0); }
+            });
+        }
+        // 5.28.9: service control code 128 (no prompt: the user's account may send it). The adapter and every filter stay;
+        // the server is looked up again and set on the peer, the port cycle starts over, the status says Connecting until
+        // the server answers again, and from then on the session is protected (never gives up while the kill switch is on).
+        // 5.28.9 (CEO): sleep, Modern Standby, hibernate and Fast Startup. With Fast Startup Windows does not stop services
+        // at shutdown - this process just goes on after power-on, so neither a stop nor a boot start happens. After every
+        // resume: a new Windows start (BootId changed, or a Kernel-Boot event 27 of type 0x0 cold / 0x1 Fast Startup since
+        // the sleep; 0x2 = back from hibernate) is cleaned up like a clean stop and the tunnel stays off. Otherwise the same
+        // session goes on (a lost network meanwhile is normal). Checked off the service's control thread.
+        public void Note(string s) { Log(s); }
+        DateTime suspendUtc = DateTime.MinValue;
+        public void Suspending() { suspendUtc = DateTime.UtcNow; Log("control: power - suspend (sleep, standby or shutdown with Fast Startup)"); }
+        public void Resumed(string how)
+        {
+            Log("control: power - " + how);
+            DateTime since = suspendUtc != DateTime.MinValue ? suspendUtc : started.ToUniversalTime();
+            new Thread(delegate () { try { CheckNewBoot(since); } catch (Exception e) { Log("after the resume: the check failed - " + e.Message); } }) { IsBackground = true }.Start();
+        }
+        public static bool NewBootAfterResume(long bootIdAtStart, long bootIdNow, bool bootEvent, int bootType)
+        {
+            if (bootIdAtStart >= 0 && bootIdNow >= 0 && bootIdAtStart != bootIdNow) return true;
+            return bootEvent && (bootType == 0 || bootType == 1);
+        }
+        void CheckNewBoot(DateTime sinceUtc)
+        {
+            long now = CurrentBootId(); int type; bool ev = KernelBootSince(sinceUtc.AddSeconds(-60), out type);
+            bool fresh = NewBootAfterResume(startBootId, now, ev, type);
+            Log(string.Format("after the resume: Windows start {0} (this run began in {1}); boot event 27 since the suspend: {2} - {3}", now, startBootId, ev ? "type 0x" + type.ToString("x") : "none",
+                fresh ? "a NEW Windows start: removing the kill switch and staying off" : "the same Windows start: the tunnel goes on"));
+            if (fresh && SelfStop != null && !stop.WaitOne(0)) { try { SelfStop(); } catch (Exception) { } }
+        }
+        // The newest Kernel-Boot event 27 since sinceUtc (at most 3 read, 5 s at most): its boot type, or false.
+        static bool KernelBootSince(DateTime sinceUtc, out int bootType)
+        {
+            int type = -1; bool found = false;
+            var th = new Thread(delegate ()
+            {
+                try
+                {
+                    string q = "*[System[Provider[@Name='Microsoft-Windows-Kernel-Boot'] and (EventID=27) and TimeCreated[@SystemTime>='" + sinceUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ") + "']]]";
+                    var query = new System.Diagnostics.Eventing.Reader.EventLogQuery("System", System.Diagnostics.Eventing.Reader.PathType.LogName, q); query.ReverseDirection = true;
+                    using (var r = new System.Diagnostics.Eventing.Reader.EventLogReader(query))
+                        for (int i = 0; i < 3 && !found; i++)
+                            using (var e = r.ReadEvent(TimeSpan.FromSeconds(4)))
+                            {
+                                if (e == null) break;
+                                int bt = BootTypeOf(e); if (bt >= 0) { type = bt; found = true; }
+                            }
+                }
+                catch (Exception) { }
+            });
+            th.IsBackground = true; th.Start();
+            bool done = th.Join(5000);
+            bootType = done ? type : -1; return done && found;
+        }
+        static int BootTypeOf(System.Diagnostics.Eventing.Reader.EventRecord e)
+        {
+            try { if (e.Properties.Count > 0 && e.Properties[0].Value != null) return Convert.ToInt32(e.Properties[0].Value); } catch (Exception) { }
+            try { var m = System.Text.RegularExpressions.Regex.Match(e.FormatDescription() ?? "", @"0x([0-9A-Fa-f]+)"); if (m.Success) return Convert.ToInt32(m.Groups[1].Value, 16); } catch (Exception) { }
+            return -1;
+        }
+
+        public void Reconnect()
+        {
+            lock (gate) { if (closed || worker == null) return; }
+            reconnectAsked = true; Log("reconnect asked (control code " + ReconnectCommand + ")");
+        }
 
         void Run()
         {
             try
             {
-                OpenLog(); Log("starting " + name);
+                OpenLog(); startBootId = CurrentBootId(); Log("starting " + name + " (engine " + EngineBuild + ", Windows start " + startBootId + ")");
+                int mark = MarkerBoot(MarkerFile), protect = MarkerBoot(ProtectFile);
+                if (protect != 0)
+                {
+                    try { File.Delete(ProtectFile); } catch (Exception) { }
+                    Log(protect == 1 ? "started by the VPN update in this Windows session: protected (the kill switch stays on and this run does not give up by itself)" : "an update marker from an earlier Windows start was removed");
+                }
+                if (mark == 2 && protect != 1)
+                {
+                    if (ServiceControl.StartType(ServiceName) == ServiceControl.Auto)
+                    {
+                        // Stop() does the rest: filters removed, start on demand, marker deleted, status Stopped.
+                        Log("Windows started this tunnel at boot after an earlier Windows start ended with it on (power loss, or a crash then a restart): removing the kill switch and staying off");
+                        if (SelfStop != null && !stop.WaitOne(0)) { try { SelfStop(); } catch (Exception) { } }
+                        return;
+                    }
+                    Log("a session marker from an earlier Windows start is there, but you started the tunnel: a new connect (the marker is replaced, or removed with the filters)");
+                    mark = 0;
+                }
+                // A marker from this Windows start counts only while its kill switch is still there (turned off by you = a new connect).
+                bool crashed = mark == 1 && Firewall.CountOurs(name) != 0;   // -1 (cannot tell) counts as there
+                if (mark == 1 && !crashed) Log("session marker from this Windows start, but its kill switch was already removed: a new connect");
+                protectedSession = crashed || protect == 1;
+                if (crashed) Log("back after the engine stopped unexpectedly in this Windows session: the kill switch stays on and this run does not give up by itself");
+                string lastEndpoint = LastStatusEndpoint();
                 Status("Connecting", "");
-                string conf = Path.Combine(Root, name + ".conf"), opts = Path.Combine(Root, name + ".options");
+                string conf = Path.Combine(Root, name + ".conf");
                 WgConfig c = WgConfig.Parse(File.ReadAllText(conf));
-                bool allowLan = true, killSwitch = true;
-                if (File.Exists(opts)) foreach (string l in File.ReadAllLines(opts)) { if (l.Trim() == "AllowLan=false") allowLan = false; if (l.Trim() == "KillSwitch=false") killSwitch = false; }
+                bool allowLan, killSwitch; ReadOptions(name, out allowLan, out killSwitch);
+                bool keepTrying = protectedSession && killSwitch;
                 var eps = new IPEndPoint[c.Peers.Count];
                 for (int i = 0; i < c.Peers.Count; i++)
                 {
-                    for (int tries = 0; tries < 10 && eps[i] == null && !stop.WaitOne(0); tries++) { try { eps[i] = Resolve(c.Peers[i].Endpoint); } catch (Exception) { stop.WaitOne(2000); } }
-                    if (i == 0 && eps[i] != null) endpointText = eps[i].ToString();
+                    string want = c.Peers[i].Endpoint; if (string.IsNullOrEmpty(want)) continue;
+                    if (i == 0 && keepTrying) { eps[0] = CachedServer(want, lastEndpoint); if (eps[0] != null) Log("using the server address from the last lookup (" + eps[0] + "): the kill switch blocks name lookups until the tunnel is up"); }
+                    // A protected run keeps trying (the kill switch from the run before still blocks); a fresh one tries 10 times.
+                    for (int tries = 0; eps[i] == null && !stop.WaitOne(0) && (keepTrying || tries < 10); tries++)
+                    {
+                        try { eps[i] = Resolve(want); } catch (Exception) { }
+                        if (eps[i] == null) stop.WaitOne(2000);
+                    }
+                    if (i == 0 && eps[i] != null) { endpointText = eps[i].ToString(); RememberServer(want, eps[i]); }
                 }
                 if (c.Peers.Count > 0 && eps[0] == null && !string.IsNullOrEmpty(c.Peers[0].Endpoint)) throw new Exception("the server name could not be looked up - is the internet on?");
                 Log("server: " + (c.Peers.Count > 0 ? c.Peers[0].Endpoint : "") + " -> " + endpointText + "; peers " + c.Peers.Count + "; kill switch " + (killSwitch ? "on" : "off") + "; local network " + (allowLan ? "allowed" : "blocked"));
@@ -615,56 +1197,122 @@ namespace YumVpn
                 foreach (WgPeer p in c.Peers) foreach (var a in p.AllowedIPs) Net.AddRoute(luid, a.Key, a.Value);
                 Net.SetDns(luid, c.Dns, c.DnsSearch);
                 bool full = c.FullTunnel4 || c.FullTunnel6;
-                // The kill switch permits the service's own traffic by program, so it covers every peer's server.
-                if (killSwitch && full) { fw = new Firewall(luid, System.Reflection.Assembly.GetEntryAssembly().Location, c.Dns, allowLan); Log("kill switch on: " + fw.Count + " filters"); }
+                // The kill switch permits the service's own traffic by program, so it covers every peer's server. Made under the
+                // lock: a Stop() that already cleaned up is never followed by new filters.
+                if (killSwitch && full)
+                {
+                    // The service permits also need this service's own SID - when Windows gives it to this process (service SID
+                    // type "unrestricted"). Without it they go by program only, as before.
+                    string sid = KillSwitch.ServiceSid(ServiceName), useSid = null;
+                    try { foreach (var gr in System.Security.Principal.WindowsIdentity.GetCurrent().Groups) if (gr.Value == sid) useSid = sid; } catch (Exception) { }
+                    lock (gate)
+                    {
+                        if (!closed)
+                        {
+                            // Taking over what a crashed run or --block left: without the lock too (the old filters stay meanwhile - safe).
+                            using (var lk = WfpLock.Take(name, WfpLock.WaitMs))
+                            {
+                                if (lk.State != WfpLock.Held) Log("kill switch lock: " + lk.Note + " - going on without it");
+                                Arm(); fw = new Firewall(name, luid, System.Reflection.Assembly.GetEntryAssembly().Location, useSid, c.Dns, allowLan);
+                            }
+                        }
+                    }
+                    if (fw != null) Log("kill switch on: " + fw.Count + " filters, kept if the engine stops unexpectedly, removed when you disconnect" + (fw.Replaced > 0 ? " (replaced " + fw.Replaced + " left from the run before)" : "") + (fw.BySid ? "; the tunnel service is allowed by program and by its service SID" : "; the tunnel service is allowed by program only (this process has no service SID - set the service's SID type to unrestricted)"));
+                }
                 // A WARP endpoint starts on the port that answered last time; the others follow if it stays silent.
-                int[] ports = c.Peers.Count > 0 && eps[0] != null ? PortOrder(eps[0].Port, RememberedPort()) : new int[0]; int pi = 0;
-                if (ports.Length > 1 && ports[0] != eps[0].Port) SwitchPort(c.Peers[0], eps[0], ports[0]);
+                IPEndPoint srv = c.Peers.Count > 0 ? eps[0] : null;   // the first peer's server, with its configured port
+                int[] ports = srv != null ? PortOrder(srv.Port, RememberedPort()) : new int[0]; int pi = 0;
+                if (ports.Length > 1 && ports[0] != srv.Port) SwitchPort(c.Peers[0], srv, ports[0]);
                 if (!dll.SetState(adapter, 1)) throw new Exception("the tunnel could not be switched on (" + Marshal.GetLastWin32Error() + ")");
                 Status("Up", ""); Log("tunnel on - waiting for the server's answer at " + endpointText);
-                DateTime upAt = DateTime.UtcNow, nextTry = upAt.AddSeconds(FirstTrySeconds), nextNote = upAt.AddSeconds(5); bool answered = false;
-                while (!stop.WaitOne(lastState == "Connected" ? 3000 : 500))   // quick until the server answers
+                DateTime upAt = DateTime.UtcNow, nextTry = upAt.AddSeconds(FirstTrySeconds), nextNote = upAt.AddSeconds(5); bool waiting = true, answered = false;
+                while (!stop.WaitOne(waiting ? 500 : 3000))   // quick until the server answers
                 {
+                    Firewall f = fw;
+                    if (reconnectAsked)
+                    {
+                        reconnectAsked = false; protectedSession = true;
+                        if (c.Peers.Count > 0) StartResolve(c.Peers[0].Endpoint);
+                        if (srv != null)
+                        {
+                            // The peer is set again (its old session goes), so "Connected" means the server answered again.
+                            pi = 0; var e2 = (IPEndPoint[])eps.Clone(); e2[0] = new IPEndPoint(srv.Address, ports.Length > 0 ? ports[0] : srv.Port);
+                            attemptSince = DateTime.UtcNow.ToFileTimeUtc(); started = DateTime.Now;
+                            byte[] rb = Blob.Build(c, e2);
+                            try { if (dll.SetConfig(adapter, rb, (uint)rb.Length)) endpointText = e2[0].ToString(); else Log("reconnect: the peer could not be set again (" + Marshal.GetLastWin32Error() + ")"); }
+                            finally { Array.Clear(rb, 0, rb.Length); }
+                            if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(e2[0]); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
+                        }
+                        DateTime t0 = DateTime.UtcNow; upAt = t0; nextTry = t0.AddSeconds(FirstTrySeconds); nextNote = t0.AddSeconds(5); waiting = true;
+                        Log("reconnecting in place: the tunnel and its kill switch stay; trying the server again at " + endpointText);
+                    }
+                    IPAddress got = resolved;
+                    if (got != null && srv != null)
+                    {
+                        resolved = null;
+                        if (!got.Equals(srv.Address))
+                        {
+                            srv = new IPEndPoint(got, srv.Port); eps[0] = srv; RememberServer(c.Peers[0].Endpoint, srv);
+                            SwitchPort(c.Peers[0], srv, ports.Length > 0 ? ports[pi] : srv.Port);
+                            if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(new IPEndPoint(srv.Address, ports.Length > 0 ? ports[pi] : srv.Port)); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
+                            Log("the server's address changed: now " + srv.Address);
+                        }
+                    }
                     Status("Up", "");
                     if (lastState == "Connected")
                     {
-                        if (!answered) { answered = true; Log(string.Format("the server answered after {0:0.0} s at {1}", (DateTime.UtcNow - upAt).TotalSeconds, endpointText)); if (ports.Length > 1) { try { File.WriteAllText(PortFile, ports[pi].ToString()); } catch (Exception) { } } }
+                        if (waiting) { waiting = false; answered = true; Log(string.Format("the server answered after {0:0.0} s at {1}", (DateTime.UtcNow - upAt).TotalSeconds, endpointText)); if (ports.Length > 1) { try { File.WriteAllText(PortFile, ports[pi].ToString()); } catch (Exception) { } } }
                         continue;
                     }
-                    if (answered) continue;   // a server that stops answering later: YUMRAM's page says so and offers Turn off
-                    DateTime now = DateTime.UtcNow;
-                    if (now >= nextNote) { Log(string.Format("no answer yet after {0:0} s: {1} bytes sent, {2} received", (now - upAt).TotalSeconds, lastTx, lastRx)); nextNote = now.AddSeconds(5); }
+                    if (!waiting) continue;   // a server that stops answering later: YUMRAM's page says so and offers Turn off
+                    DateTime now = DateTime.UtcNow; double waited = (now - upAt).TotalSeconds;
+                    // Protected (a crash restart or a Reconnect) with the kill switch on: never gives up - only you turn it off.
+                    bool keep = protectedSession && f != null;
+                    if (now >= nextNote) { Log(string.Format("no answer yet after {0:0} s: {1} bytes sent, {2} received", waited, lastTx, lastRx)); nextNote = now.AddSeconds(waited < 30 ? 5 : 60); }
                     // Nothing has left after 3 s with the kill switch on: Windows does not count the driver's packets as this
                     // service's. Only then: the server's address and the port in use, UDP only (Firewall.PermitServerOnly).
-                    if (fw != null && !fw.ServerOnlyOn && lastTx == 0 && eps.Length > 0 && eps[0] != null && (now - upAt).TotalSeconds >= 3)
+                    if (f != null && !f.ServerOnlyOn && lastTx == 0 && srv != null && waited >= 3)
                     {
-                        var cur = new IPEndPoint(eps[0].Address, ports.Length > 0 ? ports[pi] : eps[0].Port);
-                        try { fw.PermitServerOnly(cur); Log("kill switch: nothing could leave - the driver's packets are not counted as the tunnel service's on this PC. Letting UDP through to " + cur + " only."); }
+                        var cur = new IPEndPoint(srv.Address, ports.Length > 0 ? ports[pi] : srv.Port);
+                        try { f.PermitServerOnly(cur); Log("kill switch: nothing could leave - the driver's packets are not counted as the tunnel service's on this PC. Letting UDP through to " + cur + " only."); }
                         catch (Exception ex) { Log("kill switch: the server rule could not be added - " + ex.Message); }
                     }
-                    if (pi + 1 < ports.Length && now >= nextTry)
+                    if (ports.Length > 1 && now >= nextTry && (pi + 1 < ports.Length || keep))
                     {
-                        pi++; SwitchPort(c.Peers[0], eps[0], ports[pi]); nextTry = now.AddSeconds(NextTrySeconds);
-                        if (fw != null && fw.ServerOnlyOn) { try { fw.PermitServerOnly(new IPEndPoint(eps[0].Address, ports[pi])); Log("kill switch: the server rule moved to port " + ports[pi]); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
+                        pi = (pi + 1) % ports.Length; if (pi == 0) StartResolve(c.Peers[0].Endpoint);   // a protected run goes round again
+                        SwitchPort(c.Peers[0], srv, ports[pi]); nextTry = now.AddSeconds(NextTrySeconds);
+                        if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(new IPEndPoint(srv.Address, ports[pi])); Log("kill switch: the server rule moved to port " + ports[pi]); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
                     }
-                    if ((now - upAt).TotalSeconds >= NoAnswerSeconds) { Log(string.Format("giving up: {0} bytes sent, {1} received", lastTx, lastRx)); throw new Exception(NoAnswerText); }
+                    else if (keep && ports.Length == 1 && now >= nextTry) { StartResolve(c.Peers[0].Endpoint); nextTry = now.AddSeconds(60); }
+                    if (!keep && !answered && waited >= NoAnswerSeconds) { Log(string.Format("giving up: {0} bytes sent, {1} received", lastTx, lastRx)); throw new Exception(NoAnswerText); }
                 }
                 Log("stopping");
             }
             catch (Exception e)
             {
+                if (stop.WaitOne(0)) { Log("stopped while starting (" + e.Message + ")"); return; }   // Stop() cleans up
                 Log("failed: " + e.Message);
                 failure = e.Message; Status("Failed", e.Message); Cleanup(); Status("Failed", e.Message);
-                if (Failed != null && !stop.WaitOne(0)) { try { Failed(); } catch (Exception) { } }
+                if (SelfStop != null && !stop.WaitOne(0)) { try { SelfStop(); } catch (Exception) { } }
             }
         }
+        // Clean stop (Disconnect, Windows shutting down, a failed start): the kill switch's filters go - also the ones a
+        // crashed run left - then the adapter, then the service goes back to start on demand and the marker is deleted.
         void Cleanup()
         {
             lock (gate)   // Stop() and a failing worker may both clean up
             {
-                try { if (fw != null) { fw.Dispose(); fw = null; } } catch (Exception) { }
+                closed = true; bool removed = false;
+                using (var lk = WfpLock.Take(name, WfpLock.WaitMs))
+                {
+                    if (lk.State != WfpLock.Held) Log("kill switch lock: " + lk.Note + " - removing without it");
+                    try { if (fw != null) { fw.Dispose(); Log("kill switch off: its filters were removed"); } } catch (Exception e) { Log("kill switch: " + e.Message); }
+                    fw = null;
+                    try { int n = Firewall.RemoveAll(name); removed = true; if (n > 0) Log("kill switch: removed " + n + " filters an earlier run left"); } catch (Exception e) { Log("kill switch: the filters could not be removed - " + e.Message); }
+                }
                 try { if (adapter != IntPtr.Zero && dll != null) { dll.SetState(adapter, 0); dll.Close(adapter); } } catch (Exception) { }   // closing removes the adapter, its addresses and routes
                 adapter = IntPtr.Zero;
+                Disarm(removed);
             }
         }
     }
@@ -672,16 +1320,180 @@ namespace YumVpn
     // ------------------------------------------------------------------ the Windows service ("YumTunnel$<name>")
     public class TunnelService : ServiceBase
     {
+        public const int PreshutdownControl = 15;   // SERVICE_CONTROL_PRESHUTDOWN
         readonly Tunnel t;
         public TunnelService(string name)
         {
-            ServiceName = "YumTunnel$" + name; CanStop = true; CanShutdown = true; t = new Tunnel(name);
-            t.Failed = delegate { new Thread(delegate () { try { Stop(); } catch (Exception) { } }) { IsBackground = true }.Start(); };
+            ServiceName = "YumTunnel$" + name; CanStop = true; CanShutdown = true; CanHandlePowerEvent = true; t = new Tunnel(name);
+            t.SelfStop = delegate { new Thread(delegate () { try { Stop(); } catch (Exception) { } }) { IsBackground = true }.Start(); };
+            // 5.28.9 (CEO): also accept PRESHUTDOWN (.NET Framework's ServiceBase has no switch for it); it arrives as a custom
+            // control and is handled like a shutdown.
+            try
+            {
+                var fi = typeof(ServiceBase).GetField("acceptedCommands", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                if (fi != null) fi.SetValue(this, (int)fi.GetValue(this) | 0x100);   // SERVICE_ACCEPT_PRESHUTDOWN
+            }
+            catch (Exception) { }
         }
         protected override void OnStart(string[] args) { t.Start(); }
-        protected override void OnStop() { t.Stop(); }
-        protected override void OnShutdown() { t.Stop(); }
+        protected override void OnStop() { t.Note("control: stop"); t.Stop(); }
+        protected override void OnShutdown() { t.Note("control: shutdown"); t.Stop(); }
+        // 5.28.9: 128 = reconnect in place; 15 = preshutdown; any other code is ignored.
+        protected override void OnCustomCommand(int command)
+        {
+            if (command == PreshutdownControl) { t.Note("control: preshutdown - stopping as on shutdown"); try { Stop(); } catch (Exception) { t.Stop(); } return; }
+            if (Tunnel.IsReconnect(command)) t.Reconnect();
+        }
+        protected override bool OnPowerEvent(PowerBroadcastStatus s)
+        {
+            if (s == PowerBroadcastStatus.Suspend) t.Suspending();
+            else if (s == PowerBroadcastStatus.ResumeAutomatic || s == PowerBroadcastStatus.ResumeSuspend || s == PowerBroadcastStatus.ResumeCritical) t.Resumed(s.ToString());
+            return true;
+        }
     }
+
+    // ------------------------------------------------------------------ 5.28.9 (GitHub #61): administrator tools
+    // "--block", "--unblock" and "--boot-cleanup" take exactly one more argument, a tunnel name VpnAdmin.ps1 also allows,
+    // and nothing else. Their log: ProgramData\YUMRAM\VpnStatus\YumTunnel-tools.log (no keys).
+    public static class Tools
+    {
+        public const int Done = 0, Failed = 1, NothingToDo = 2;
+        public const string UnblockServiceName = "YumTunnelUnblock";
+        public static string TaskName(string tunnel) { return @"\YUMRAM\VPN boot cleanup " + tunnel; }
+        public static string ArgsProblem(string[] args)
+        {
+            if (args == null || args.Length != 2 || (args[0] != "--block" && args[0] != "--unblock" && args[0] != "--boot-cleanup")) return "use: --block, --unblock or --boot-cleanup with one tunnel name";
+            if (!KillSwitch.ValidName(args[1])) return "the tunnel name is not allowed";
+            return null;
+        }
+        static readonly object logGate = new object();
+        public static void Log(string s)
+        {
+            Console.WriteLine(s);
+            try
+            {
+                lock (logGate)
+                {
+                    Directory.CreateDirectory(Tunnel.StatusRoot); string f = Path.Combine(Tunnel.StatusRoot, "YumTunnel-tools.log");
+                    if (File.Exists(f) && new FileInfo(f).Length > 256 * 1024) { File.Copy(f, f + ".1", true); File.Delete(f); }
+                    File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "  " + s + "\r\n", new UTF8Encoding(false));
+                }
+            }
+            catch (Exception) { }
+        }
+        static string MarkerOf(string tunnel) { return Path.Combine(Tunnel.StatusRoot, tunnel + ".session"); }
+        static void DeleteMarker(string tunnel) { try { if (File.Exists(MarkerOf(tunnel))) { File.Delete(MarkerOf(tunnel)); Log(tunnel + ": session marker removed"); } } catch (Exception e) { Log(tunnel + ": the session marker could not be removed - " + e.Message); } }
+
+        // --unblock <name>: that tunnel's kill switch goes (any state), then its marker.
+        public static int Unblock(string name)
+        {
+            using (var lk = WfpLock.Take(name, WfpLock.WaitMs))
+            {
+                if (lk.State == WfpLock.Busy) { Log("BAD unblock " + name + ": " + lk.Note); return Failed; }
+                if (lk.State == WfpLock.Untrusted) Log("unblock " + name + ": " + lk.Note + " - going on without it");
+                try { int n = Firewall.RemoveAll(name); Log("OK unblock " + name + ": removed " + n + " filters"); }
+                catch (Exception e) { Log("BAD unblock " + name + ": " + e.Message); return Failed; }
+                DeleteMarker(name);
+                return Done;
+            }
+        }
+
+        // --block <name>: the tunnel's kill switch as its engine makes it, before an engine update stops the old engine, so
+        // nothing leaks meanwhile. The service is permitted by the program its service runs (an older engine that still
+        // runs from there stays allowed) - by program only: an older engine's process has no service SID. The session marker
+        // (this Windows start) is written first; the service is NOT set to start with Windows (the update step does that).
+        public static int Block(string name)
+        {
+            using (var lk = WfpLock.Take(name, WfpLock.WaitMs))
+            {
+                if (lk.State == WfpLock.Busy) { Log("BAD block " + name + ": " + lk.Note); return Failed; }
+                if (lk.State == WfpLock.Untrusted) Log("block " + name + ": " + lk.Note + " - going on without it");
+                try
+                {
+                    WgConfig c = WgConfig.Parse(File.ReadAllText(Path.Combine(Tunnel.Root, name + ".conf")));
+                    bool allowLan, killSwitch; Tunnel.ReadOptions(name, out allowLan, out killSwitch);
+                    if (!killSwitch || !(c.FullTunnel4 || c.FullTunnel6)) { Log("OK block " + name + ": this tunnel has no kill switch - nothing added"); return Done; }
+                    string exe = ServiceControl.ProgramOf(ServiceControl.ImagePath("YumTunnel$" + name));
+                    if (exe.Length == 0 || !File.Exists(exe)) throw new Exception("the tunnel's service program was not found");
+                    ulong luid = Net.LuidOfAlias("YUMRAM " + name);
+                    if (c.Peers.Count > 0 && !string.IsNullOrEmpty(c.Peers[0].Endpoint)) { try { IPEndPoint ep = Tunnel.Resolve(c.Peers[0].Endpoint); if (ep != null) Tunnel.SaveServer(name, c.Peers[0].Endpoint, ep); } catch (Exception) { } }
+                    Tunnel.WriteMarkerFor(name);
+                    var fw = new Firewall(name, luid, exe, null, c.Dns, allowLan); int n = fw.Count, old = fw.Replaced; fw.Keep();
+                    Log("OK block " + name + ": " + n + " filters (allowed: " + exe + (luid != 0 ? ", and the tunnel adapter" : "; no tunnel adapter found") + ")" + (old > 0 ? "; replaced " + old : ""));
+                    return Done;
+                }
+                catch (Exception e) { Log("BAD block " + name + ": " + e.Message); return Failed; }
+            }
+        }
+
+        // --boot-cleanup <name> (a one-time SYSTEM task at Windows start, set up by the update step): when the tunnel's
+        // marker is from an EARLIER Windows start and its service is stopped, its kill switch goes, then the marker, and the
+        // service goes back to start on demand. Otherwise nothing. The task is deleted in every case.
+        public static int BootCleanup(string name)
+        {
+            int code = NothingToDo;
+            try
+            {
+                using (var lk = WfpLock.Take(name, WfpLock.WaitMs))
+                {
+                    if (lk.State == WfpLock.Busy) { Log("boot cleanup " + name + ": " + lk.Note); code = Failed; }
+                    else
+                    {
+                        if (lk.State == WfpLock.Untrusted) Log("boot cleanup " + name + ": " + lk.Note + " - going on without it");
+                        int age = Tunnel.MarkerBoot(MarkerOf(name)); bool stopped = ServiceControl.IsStopped("YumTunnel$" + name);
+                        if (age == 2 && stopped)
+                        {
+                            int n = Firewall.RemoveAll(name);
+                            DeleteMarker(name);
+                            try { if (ServiceControl.StartType("YumTunnel$" + name) == ServiceControl.Auto) ServiceControl.SetStart("YumTunnel$" + name, ServiceControl.Demand); } catch (Exception e) { Log("boot cleanup " + name + ": start type not changed - " + e.Message); }
+                            Log("boot cleanup " + name + ": removed " + n + " filters (marker from an earlier Windows start, service stopped)");
+                            code = Done;
+                        }
+                        else Log("boot cleanup " + name + ": nothing to do (marker: " + (age == 0 ? "none" : age == 1 ? "this Windows start" : "earlier start") + ", service " + (stopped ? "stopped" : "not stopped") + ")");
+                    }
+                }
+            }
+            catch (Exception e) { Log("boot cleanup " + name + " failed: " + e.Message); code = Failed; }
+            finally
+            {
+                try
+                {
+                    var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Delete /TN \"" + TaskName(name) + "\" /F") { CreateNoWindow = true, UseShellExecute = false };
+                    var p = System.Diagnostics.Process.Start(psi);
+                    if (p != null) { if (!p.WaitForExit(30000)) { try { p.Kill(); } catch (Exception) { } Log("boot cleanup " + name + ": deleting the task timed out"); } else Log("boot cleanup " + name + ": task deleted (schtasks exit " + p.ExitCode + ")"); }
+                }
+                catch (Exception e) { Log("boot cleanup " + name + ": the task could not be deleted - " + e.Message); }
+            }
+            return code;
+        }
+    }
+
+    // ------------------------------------------------------------------ 5.28.9 (GitHub #61): "YumTunnelUnblock"
+    // A separate LocalSystem service (start on demand) the user may start: "Turn VPN off" with no prompt when filters are
+    // there but no engine runs (a failed update, a crash after the restarts ran out, an older engine). It takes no
+    // arguments and ignores start arguments; its only job is Firewall.RemoveStopped, then it stops. Only an explicit
+    // user action starts it - nothing in the engine does.
+    public class UnblockService : ServiceBase
+    {
+        public UnblockService() { ServiceName = Tools.UnblockServiceName; CanStop = false; AutoLog = false; }
+        protected override void OnStart(string[] args)   // args ignored
+        {
+            new Thread(delegate ()
+            {
+                try
+                {
+                    Tools.Log("unblock service: started");
+                    bool busy; int n = Firewall.RemoveStopped(delegate (string tunnel) { return ServiceControl.IsStopped("YumTunnel$" + tunnel); }, delegate (string s) { Tools.Log("unblock service: " + s); },
+                        delegate (string tunnel) { try { string m = Path.Combine(Tunnel.StatusRoot, tunnel + ".session"); if (File.Exists(m)) { File.Delete(m); Tools.Log("unblock service: " + tunnel + ": session marker removed"); } } catch (Exception e) { Tools.Log("unblock service: " + tunnel + ": the marker could not be removed - " + e.Message); } }, out busy);
+                    Tools.Log("unblock service: done, " + n + " filters removed" + (busy ? " (a tunnel was busy and left as it is)" : ""));
+                    if (busy) ExitCode = 1;
+                }
+                catch (Exception e) { Tools.Log("unblock service: failed - " + e.Message); ExitCode = 1; }
+                try { Stop(); } catch (Exception) { }
+            }) { IsBackground = true }.Start();
+        }
+    }
+
     public static class Program
     {
         public static int Main(string[] args)
@@ -692,7 +1504,21 @@ namespace YumVpn
                 catch (Exception e) { Console.WriteLine("BAD " + e.Message); return 1; }
             }
             if (args.Length >= 1 && args[0] == "--layout") { Console.WriteLine(Blob.Layout()); return 0; }
-            if (args.Length != 1 || args[0].IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return 2;
+            // 5.28.9 (GitHub #61): administrator tools (0 = done, 1 = failed or busy, 2 = nothing to do) and the unblock service.
+            if (args.Length >= 1 && (args[0] == "--block" || args[0] == "--unblock" || args[0] == "--boot-cleanup"))
+            {
+                string bad = Tools.ArgsProblem(args); if (bad != null) { Console.WriteLine("BAD " + bad); return Tools.Failed; }
+                if (args[0] == "--block") return Tools.Block(args[1]);
+                if (args[0] == "--unblock") return Tools.Unblock(args[1]);
+                return Tools.BootCleanup(args[1]);
+            }
+            if (args.Length >= 1 && args[0] == "--unblock-service")
+            {
+                if (args.Length != 1) return 2;
+                ServiceBase.Run(new UnblockService());
+                return 0;
+            }
+            if (args.Length != 1 || args[0].StartsWith("-") || args[0].IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return 2;
             ServiceBase.Run(new TunnelService(args[0]));
             return 0;
         }

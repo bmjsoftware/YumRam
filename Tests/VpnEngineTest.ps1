@@ -14,7 +14,7 @@ $src=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\VpnTunnel.cs'))
 if(-not ('YumVpn.Blob' -as [type])){ Add-Type -TypeDefinition $src -ReferencedAssemblies System.ServiceProcess }
 $layout=[YumVpn.Blob]::Layout()
 if([IntPtr]::Size -eq 8){
-    foreach($want in 'if=80','peer=136','aip=24','peer.Endpoint=76','peer.Tx=104','peer.AllowedIPsCount=128','if.PeersCount=72','aip.Cidr=18','aip.Flags=20','uni=80','fwd=104','ipif=168','filter=200','cond=40','session=72','sublayer=72','provider=64'){
+    foreach($want in 'if=80','peer=136','aip=24','peer.Endpoint=76','peer.Tx=104','peer.AllowedIPsCount=128','if.PeersCount=72','aip.Cidr=18','aip.Flags=20','uni=80','fwd=104','ipif=168','filter=200','cond=40','session=72','sublayer=72','provider=64','filter.SubLayer=80','filter.Flags=32','sublayer.Flags=32','provider.Flags=32','failure=40','scaction=8'){
         Assert-That ($layout -match ('(^| )'+[regex]::Escape($want)+'( |$)')) ("Native layout {0} (got: {1})" -f $want,$layout)
     }
 }
@@ -60,8 +60,50 @@ Assert-That (@(Compare-Object ([byte[]]$eb[88..119]) ([byte[]](1..32))).Count -e
 Assert-That ([YumVpn.Tunnel]::NoAnswerSeconds -eq 22 -and ([YumVpn.Tunnel]::FirstTrySeconds+3*[YumVpn.Tunnel]::NextTrySeconds) -lt [YumVpn.Tunnel]::NoAnswerSeconds -and [YumVpn.Tunnel]::NoAnswerText -match 'give your internet back') 'Every port gets its try before the engine gives the internet back at 22 s (about 30 s for the user).'
 $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
 Assert-That (([regex]::Matches($sp,'Wait-YumWireGuardTraffic -Seconds 30 ')).Count -eq 2 -and $sp -notmatch 'Wait-YumWireGuardTraffic -Seconds 20 ') 'The page waits past the engine''s own limit (30 s), on Connect and on open Wi-Fi.'
-Assert-That ($src -notmatch 'udpOnly' -and $src -match 'serverPermit\.Add\(Add\("Permit the VPN server''s address and port \(out\)", v4 \? L_CONNECT4 : L_CONNECT6, 15, PERMIT, udp, addr, port\)\)' -and $src -match '!fw\.ServerOnlyOn && lastTx == 0' -and $src -match 'throw new Exception\(NoAnswerText\)' -and $src -match 'dll\.SetLogger\(loggerKeep\)') 'Kill switch: the server''s address and port only, UDP only, and only when nothing could leave; the engine ends a silent tunnel; the driver''s messages go to the log.'Assert-That ([YumVpn.Tunnel]::AdapterGuid('a') -eq [YumVpn.Tunnel]::AdapterGuid('a') -and [YumVpn.Tunnel]::AdapterGuid('a') -ne [YumVpn.Tunnel]::AdapterGuid('b')) 'Each tunnel keeps one adapter GUID (one Windows network profile, not a new one per connect).'
+Assert-That ($src -notmatch 'udpOnly' -and $src -match 'serverPermit\.Add\(Add\("Permit the VPN server''s address and port \(out\)", v4 \? L_CONNECT4 : L_CONNECT6, 15, PERMIT, udp, addr, port\)\)' -and $src -match '!f\.ServerOnlyOn && lastTx == 0' -and $src -match 'throw new Exception\(NoAnswerText\)' -and $src -match 'dll\.SetLogger\(loggerKeep\)') 'Kill switch: the server''s address and port only, UDP only, and only when nothing could leave; the engine ends a silent tunnel; the driver''s messages go to the log.'
+Assert-That ([YumVpn.Tunnel]::AdapterGuid('a') -eq [YumVpn.Tunnel]::AdapterGuid('a') -and [YumVpn.Tunnel]::AdapterGuid('a') -ne [YumVpn.Tunnel]::AdapterGuid('b')) 'Each tunnel keeps one adapter GUID (one Windows network profile, not a new one per connect).'
 
+# 5.28.9 (GitHub #61): the kill switch outlives a crash or kill of the engine (persistent filters, removed on Disconnect).
+$ks=[YumVpn.KillSwitch]
+Assert-That ($ks::FilterFlags($true) -eq 9 -and $ks::FilterFlags($false) -eq 1 -and $ks::ProviderFlags -eq 1 -and $ks::SublayerFlags -eq 1) 'Kill switch filters, sublayer and provider are persistent; permits also clear the action right (9).'
+Assert-That ($ks::Provider -eq [guid]'e5d5446e-3811-49a0-a680-3d2a6d9918f5' -and $src -notmatch 'ProviderKey\(') 'One fixed YUMRAM provider for every tunnel.'
+Assert-That ($ks::SublayerKey('a') -eq $ks::SublayerKey('a') -and $ks::SublayerKey('a') -ne $ks::SublayerKey('b') -and $ks::SublayerKey('a') -ne $ks::Provider -and $ks::SublayerKey('a').ToString()[14] -eq '5') 'Each tunnel has its own sublayer, the same key on every run (a name-based GUID).'
+foreach($n in 'Proton-US-FREE-1','YUMRAM_Free','a.b+c=d'){ Assert-That ($ks::ValidName($n)) ("Tunnel name {0} is allowed." -f $n) }
+foreach($n in '','a b','a\b','..\x','a"b',('x'*33),"a`nb"){ Assert-That (-not $ks::ValidName($n)) ("Tunnel name [{0}] is refused." -f $n) }
+Assert-That ($ks::ServiceSid('TrustedInstaller') -eq 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464') 'The service SID of a service name matches Windows (TrustedInstaller).'
+Assert-That ($ks::ServiceSddl('S-1-5-80-1') -eq 'O:SYG:SYD:(A;;CC;;;S-1-5-80-1)') 'The service permits match that SID only.'
+Assert-That ([YumVpn.WfpLock]::NameOf('x') -eq 'Global\YUMRAM-VPN-WFP-x' -and [YumVpn.WfpLock]::WaitMs -eq 10000 -and [YumVpn.WfpLock]::Sddl -eq 'O:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)') 'One lock per tunnel, only SYSTEM and administrators, never waited on for more than 10 s.'
+Assert-That ([YumVpn.WfpLock]::Trusted('O:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)') -and [YumVpn.WfpLock]::Trusted('O:SYD:(A;;GA;;;SY)') -and -not [YumVpn.WfpLock]::Trusted('O:BAD:(A;;GA;;;SY)(A;;GA;;;WD)') -and -not [YumVpn.WfpLock]::Trusted('O:S-1-5-21-1-2-3-1001D:(A;;GA;;;SY)') -and -not [YumVpn.WfpLock]::Trusted('O:BAD:(A;;GA;;;S-1-5-21-1-2-3-1001)') -and -not [YumVpn.WfpLock]::Trusted('O:BA') -and -not [YumVpn.WfpLock]::Trusted('junk')) 'A lock made by anyone else (other owner, other rights, no rights list) is not trusted.'
+Assert-That ($src -match 'catch \(AbandonedMutexException\) \{ got = true; \}' -and $src -match 'if \(!created\)' -and $src -notmatch 'WaitOne\(\)') 'An abandoned lock counts as taken; a foreign one is never waited on; no wait without a time limit.'
+Assert-That ([YumVpn.ServiceControl]::Auto -eq 2 -and [YumVpn.ServiceControl]::Demand -eq 3 -and [YumVpn.ServiceControl]::ResetSeconds -eq 86400 -and (@([YumVpn.ServiceControl]::RestartDelaysMs) -join ',') -eq '2000,5000,15000' -and $src -notmatch 'FAILURE_ACTIONS_FLAG') 'A crashed engine restarts after 2, 5 and 15 s (count reset after a day), only after a crash (no non-crash flag).'
+Assert-That ([YumVpn.ServiceControl]::ProgramOf('"C:\Program Files\YUMRAM\YumTunnel.exe" Proton') -eq 'C:\Program Files\YUMRAM\YumTunnel.exe' -and [YumVpn.ServiceControl]::ProgramOf('C:\V\YumTunnel.exe Proton') -eq 'C:\V\YumTunnel.exe' -and [YumVpn.ServiceControl]::ProgramOf('') -eq '' -and [YumVpn.ServiceControl]::ProgramOf('"broken') -eq '') '--block permits the program the tunnel service runs.'
+Assert-That ([YumVpn.ServiceControl]::IsStopped('YumTunnel$no-such-tunnel-' + [guid]::NewGuid().ToString('N'))) 'A tunnel service that does not exist counts as stopped (YumTunnelUnblock).'
+Assert-That ($src -match 'sc\.Status == ServiceControllerStatus\.Stopped' -and $src -match 'NativeErrorCode == 1060') 'Only SERVICE_STOPPED counts as stopped; starting, stopping, paused and running count as running.'
+Assert-That ([YumVpn.Tunnel]::ReconnectCommand -eq 128 -and [YumVpn.Tunnel]::IsReconnect(128) -and -not [YumVpn.Tunnel]::IsReconnect(129) -and -not [YumVpn.Tunnel]::IsReconnect(127) -and -not [YumVpn.Tunnel]::IsReconnect(15) -and [YumVpn.TunnelService]::PreshutdownControl -eq 15) 'Reconnect in place is service control 128 and nothing else.'
+# Markers: the Windows start (BootId) decides; the uptime pair only when BootId cannot be read.
+$now=[datetime]::UtcNow; $T=[YumVpn.Tunnel]
+$m=$T::MarkerText(249,$now,600000)
+Assert-That ($m -match '^bootid=249 time=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ boot=\d+ up=600000$') ('Marker format (got {0}).' -f $m)
+Assert-That ($T::MarkerAge($m,249,$now.AddMinutes(5),900000) -eq 1 -and $T::MarkerAge($m,250,$now.AddMinutes(5),900000) -eq 2 -and $T::MarkerAge($m,249,$now.AddDays(3),5000) -eq 1) 'Same BootId = this Windows start (even with Fast Startup uptime); another BootId = an earlier start.'
+Assert-That ($T::MarkerAge('bootid=249',249,$now,1000) -eq 1 -and $T::MarkerAge('bootid=7',249,$now,1000) -eq 2) 'A protect file holding only the BootId works.'
+$old=$T::MarkerText(-1,$now,600000)
+Assert-That ($T::MarkerAge($old,-1,$now.AddMinutes(1),660000) -eq 1 -and $T::MarkerAge($old,-1,$now.AddMinutes(1),1000) -eq 2 -and $T::MarkerAge($m,-1,$now.AddMinutes(1),660000) -eq 1) 'Without a BootId the Windows start time decides (uptime that went back = a new start).'
+Assert-That ($T::MarkerAge('',249,$now,1) -eq 2 -and $T::MarkerAge('junk',249,$now,1) -eq 2 -and $T::MarkerAge('bootid=x',249,$now,1) -eq 2) 'An unreadable marker counts as an earlier start (the kill switch is removed, never kept by mistake).'
+Assert-That ($T::CurrentBootId() -gt 0) 'This PC''s BootId can be read without administrator.'
+Assert-That ($T::NewBootAfterResume(249,250,$false,-1) -and $T::NewBootAfterResume(249,249,$true,0) -and $T::NewBootAfterResume(249,249,$true,1) -and -not $T::NewBootAfterResume(249,249,$true,2) -and -not $T::NewBootAfterResume(249,249,$false,-1) -and -not $T::NewBootAfterResume(-1,-1,$false,-1)) 'After a resume: a new BootId or a cold / Fast Startup boot event = a new Windows start; hibernate (0x2), Modern Standby and sleep = the same.'
+Assert-That ($src -match 'ReverseDirection = true' -and $src -match 'th\.Join\(5000\)' -and $src -match 'EventID=27' -and $src -match 'TimeCreated\[@SystemTime>=' -and $src -match 'i < 3') 'The boot event read is bounded (time filter, newest first, 3 records, 5 s) and off the control thread.'
+Assert-That ($src -match 'CanHandlePowerEvent = true' -and $src -match '\| 0x100' -and $src -match 'control: preshutdown') 'The engine hears sleep / resume and preshutdown.'
+# Tools: one tunnel name and nothing else.
+$TL=[YumVpn.Tools]
+Assert-That ($null -eq $TL::ArgsProblem(@('--unblock','Proton-US-1')) -and $null -eq $TL::ArgsProblem(@('--block','a')) -and $null -eq $TL::ArgsProblem(@('--boot-cleanup','a'))) 'The tools take one tunnel name.'
+foreach($bad in @(@('--unblock'),@('--unblock','a','b'),@('--unblock','a b'),@('--unblock','..\x'),@('--boot-cleanup',''),@('--remove','a'),@())){ Assert-That ($null -ne $TL::ArgsProblem([string[]]$bad)) ('Refused: {0}' -f ($bad -join ' ')) }
+Assert-That ($TL::Done -eq 0 -and $TL::Failed -eq 1 -and $TL::NothingToDo -eq 2 -and $TL::TaskName('a') -eq '\YUMRAM\VPN boot cleanup a' -and $TL::UnblockServiceName -eq 'YumTunnelUnblock') 'Exit codes 0 done, 1 failed or busy, 2 nothing to do; the boot-cleanup task''s name.'
+Assert-That ($src -match '(?s)finally\s*\{\s*try\s*\{\s*var psi = new System\.Diagnostics\.ProcessStartInfo\(Path\.Combine\(Environment\.SystemDirectory, "schtasks\.exe"\)') 'The boot-cleanup task is deleted in a finally block, by the system schtasks.exe.'
+# Marker order: written before any filter; deleted only after the filters are gone.
+$iArm=$src.IndexOf('Arm(); fw = new Firewall('); $iMk=$src.IndexOf('Tunnel.WriteMarkerFor(name);'); $iBlk=$src.IndexOf('var fw = new Firewall(name, luid, exe, null')
+Assert-That ($iArm -gt 0 -and $iMk -gt 0 -and $iBlk -gt $iMk -and $src -match 'throw new Exception\("the session marker could not be written') 'The marker is written before the filters (connect and --block); no marker = no kill switch.'
+Assert-That ($src -match 'if \(!removed\) \{ Log\(' -and $src -match 'removed = true;' -and $src -match '(?s)int n = Firewall\.RemoveAll\(name\);\s*DeleteMarker\(name\);' -and $src -match '(?s)DeleteOurs\(e, keys, s\.Key\); Ok\(FwpmTransactionCommit0\(e\), "commit"\); \}.*?removed\(s\.Value\);') 'The marker goes only after the filters are gone.'
+Assert-That ($src -notmatch 'UnblockServiceName\)\.Start|"YumTunnelUnblock"\)\.Start') 'Nothing in the engine starts YumTunnelUnblock.'
 # X25519 key pairs (free built-in VPN) against RFC 7748's test vectors.
 Initialize-YumX25519
 function ConvertFrom-TestHex([string]$Hex){ [byte[]]($Hex -split '(..)' | Where-Object { $_ } | ForEach-Object { [Convert]::ToByte($_,16) }) }
