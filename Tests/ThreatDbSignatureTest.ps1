@@ -16,9 +16,9 @@ try{
     $sha=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     $k=New-TestKey; $other=New-TestKey
 
-    # The build: no secret = nothing written; with the secret = a signature file.
-    & $signer -Zip $zip -KeyBase64 '' | Out-Null
-    Assert-That (-not (Test-Path (Join-Path $tmp 'yumram-threat-db.sig'))) 'Without the secret no signature file is written.'
+    # The build: no secret = the run stops and nothing is written or published (5.28.8, QA); with the secret = a signature file.
+    $err=''; try{ & $signer -Zip $zip -KeyBase64 '' | Out-Null }catch{ $err=$_.Exception.Message }
+    Assert-That ($err -match 'not published' -and -not (Test-Path (Join-Path $tmp 'yumram-threat-db.sig'))) ('Without the secret the build stops and no signature file is written: '+$err)
     & $signer -Zip $zip -KeyBase64 $k.Private -Built ([datetime]'2026-12-10T03:17:00Z') | Out-Null
     $sig=[IO.File]::ReadAllText((Join-Path $tmp 'yumram-threat-db.sig'))
     Assert-That ($sig -match "^YUMRAM threat database v1`nsha256: $sha`nbuilt: 2026-12-10T03:17:00Z`nsignature: ") ('Signature file in the expected form: '+$sig)
@@ -81,6 +81,7 @@ try{
     foreach($pk in $script:YumThreatDbSigningKeys){ $ck=[Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($pk),[Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob); try{ Assert-That ($ck.Algorithm.Algorithm -eq 'ECDSA_P256') 'Each trusted key is ECDSA P-256.' } finally { $ck.Dispose() } }
     $wf=[IO.File]::ReadAllText((Join-Path $repoRoot '.github\workflows\threat-db.yml'))
     Assert-That ($wf -match 'Sign-ThreatDb\.ps1' -and $wf -match 'secrets\.THREATDB_SIGNING_KEY' -and $wf -match 'yumram-threat-db\.sig') 'The daily build signs and publishes the signature.'
+    Assert-That ($wf.Contains("if (-not (Test-Path dist\threat-db\yumram-threat-db.sig)) { throw 'No signature - nothing is published.' }") -and $wf.IndexOf('yumram-threat-db.sig)) { throw') -lt $wf.IndexOf('gh release upload threat-db')) 'The daily build never publishes an unsigned database.'
     'ThreatDbSignatureTest passed'
 }
 finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }

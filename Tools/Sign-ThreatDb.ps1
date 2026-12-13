@@ -8,12 +8,12 @@
 #     sha256: <SHA-256 of yumram-threat-db.zip>
 #     built: <UTC time, yyyy-MM-ddTHH:mm:ssZ>
 #     signature: <base64 ECDSA P-256/SHA-256 signature of the three lines above, LF-joined with a final LF>
-# YUMRAM (Core\ClamAv.ps1, Confirm-YumThreatDbSignature) checks it before installing. Without the secret nothing is
-# written and the build log says so - YUMRAM then still checks the published SHA-256, as before.
+# YUMRAM (Core\ClamAv.ps1, Confirm-YumThreatDbSignature) checks it before installing. 5.28.8 (QA): without the secret the
+# run fails and nothing is published - YUMRAM refuses an unsigned database anyway, and keeps the one it has.
 param([Parameter(Mandatory=$true)][string]$Zip,[string]$OutFile,[string]$KeyBase64=$env:THREATDB_SIGNING_KEY,[datetime]$Built=[datetime]::UtcNow)
 $ErrorActionPreference='Stop'
 if(-not $OutFile){ $OutFile=Join-Path (Split-Path -Parent $Zip) 'yumram-threat-db.sig' }
-if([string]::IsNullOrWhiteSpace($KeyBase64)){ Write-Host 'THREATDB_SIGNING_KEY is not set - the threat database is published unsigned (SHA-256 only).'; return }
+if([string]::IsNullOrWhiteSpace($KeyBase64)){ throw 'THREATDB_SIGNING_KEY is not set - the threat database is not signed, so it is not published (YUMRAM would refuse it).' }
 $sha=(Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
 $body="YUMRAM threat database v1`nsha256: $sha`nbuilt: $($Built.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))`n"
 $key=[Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($KeyBase64.Trim()),[Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
