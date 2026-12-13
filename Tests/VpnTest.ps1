@@ -124,7 +124,7 @@ try{
         if(Test-YumInternetReach -TimeoutMs 1500){ Assert-That ($wr -eq 'Gone') ('Online, Cloudflare says a made-up device is gone: {0}' -f $wr) }
     } finally { $script:Yum.ConfigDirectory=$realCfg; Remove-Item -LiteralPath $wtmp -Recurse -Force -ErrorAction SilentlyContinue }
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')) -match 'Invoke-YumWarpHealthWatch' -and $sp -match "'warprepair'" -and $sp -match "WarpHealth'\] -eq 'Gone'") 'The daily free-VPN check and its one-click repair are wired.'
-    Assert-That ($sp -match 'if\(-not \$ok\)\{ \$off=Set-YumWireGuardTunnelState -Name \$a\.Name -Connect \$false \}' -and $sp -match 'switched it off to give your internet back') 'A VPN server that never answers is switched off so the internet comes back.'
+    Assert-That ($sp -match 'if\(-not \$ok -and -not \$a\.Keep\)\{ \$off=Set-YumWireGuardTunnelState -Name \$a\.Name -Connect \$false \}' -and $sp -match 'switched it off to give your internet back') 'A fresh Connect to a VPN server that never answers is switched off so the internet comes back (5.28.9: not a Reconnect with the kill switch).'
     Assert-That ($sp -match "'speedtest'" -and $sp -match "State\['Speed'\]" -and [IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml')) -match 'x:Name="HeroSpeed"') 'Speed test wired into the VPN page.'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 # 5.27.9: the free VPN looks sites up with Cloudflare's malware-blocking resolvers.
@@ -143,6 +143,32 @@ $l=Get-YumTunnelLiveness -Tunnel (& $tn $true $null $now.AddMinutes(-3) 'Connect
 Assert-That ($l.Level -eq 'Warning' -and $l.StateText -eq 'No answer' -and $l.Text -notmatch 'kill switch') ('Never answered: warning. {0}' -f $l.Text)
 $l=Get-YumTunnelLiveness -Tunnel (& $tn $false $null $null '' $true) -Now $now
 Assert-That ($l.StateText -eq 'Off' -and $l.Text -match '^Not connected') 'Stopped: off.'
+# 5.28.9 (GitHub #60): no handshake for 3 minutes while bytes go out and none come back = no answer (not after 5 minutes).
+$sm={ param([int[]]$Secs,[long[]]$Rx,[long[]]$Tx) for($i=0;$i -lt $Secs.Count;$i++){ [pscustomobject]@{At=$now.AddSeconds(-$Secs[$i]);Rx=$Rx[$i];Tx=$Tx[$i]} } }
+$hs3=$now.AddSeconds(-200)
+$l=Get-YumTunnelLiveness -Tunnel (& $tn $true $hs3 $now.AddMinutes(-30) 'Connected' $true) -Now $now -Samples @(& $sm @(45,30,15,0) @(5000,5000,5000,5000) @(9000,9300,9600,9900))
+Assert-That ($l.Level -eq 'Warning' -and $l.StateText -eq 'No answer' -and $l.Text -match 'Reconnect') ('Sending, nothing back, handshake 200 s old: no answer. {0}' -f $l.Text)
+$l=Get-YumTunnelLiveness -Tunnel (& $tn $true $hs3 $now.AddMinutes(-30) 'Connected' $true) -Now $now -Samples @(& $sm @(45,30,15,0) @(5000,5100,5200,5300) @(9000,9300,9600,9900))
+Assert-That ($l.Level -eq 'Good') ('Bytes still come back: connected. {0}' -f $l.Text)
+$l=Get-YumTunnelLiveness -Tunnel (& $tn $true $hs3 $now.AddMinutes(-30) 'Connected' $true) -Now $now -Samples @(& $sm @(45,30,15,0) @(5000,5000,5000,5000) @(9000,9000,9000,9000))
+Assert-That ($l.Level -eq 'Good') ('Idle (nothing sent): connected. {0}' -f $l.Text)
+$l=Get-YumTunnelLiveness -Tunnel (& $tn $true $hs3 $now.AddMinutes(-30) 'Connected' $true) -Now $now -Samples @(& $sm @(20,10,0) @(5000,5000,5000) @(9000,9300,9600))
+Assert-That ($l.Level -eq 'Good') ('Less than 30 s of samples: not judged yet. {0}' -f $l.Text)
+$l=Get-YumTunnelLiveness -Tunnel (& $tn $true $now.AddSeconds(-150) $now.AddMinutes(-30) 'Connected' $true) -Now $now -Samples @(& $sm @(45,30,15,0) @(5000,5000,5000,5000) @(9000,9300,9600,9900))
+Assert-That ($l.Level -eq 'Good') ('Handshake 150 s old (WireGuard renews at 120 s): still connected. {0}' -f $l.Text)
+# The samples kept per tunnel: one per 5 s, 3 minutes, restarted when the counters go down.
+$keep=$script:Yum['VpnTraffic']; $script:Yum['VpnTraffic']=$null
+try{
+    Add-YumTunnelTrafficSample -Name 'q' -Rx 10 -Tx 10 -Now $now.AddSeconds(-200)
+    Add-YumTunnelTrafficSample -Name 'q' -Rx 10 -Tx 20 -Now $now.AddSeconds(-40)
+    Add-YumTunnelTrafficSample -Name 'q' -Rx 10 -Tx 25 -Now $now.AddSeconds(-38)
+    Add-YumTunnelTrafficSample -Name 'q' -Rx 10 -Tx 30 -Now $now
+    $q=@($script:Yum['VpnTraffic']['q'])
+    Assert-That ($q.Count -eq 2 -and [long]$q[1].Tx -eq 30) ('Samples older than 3 minutes go, closer than 5 s are skipped (got {0}).' -f $q.Count)
+    Assert-That (Test-YumTunnelSendingUnanswered -Name 'q') 'Kept samples: sending without an answer is seen.'
+    Add-YumTunnelTrafficSample -Name 'q' -Rx 0 -Tx 0 -Now $now.AddSeconds(10)
+    Assert-That (@($script:Yum['VpnTraffic']['q']).Count -eq 1 -and -not (Test-YumTunnelSendingUnanswered -Name 'q')) 'Counters that went down (a restart) start over.'
+} finally { $script:Yum['VpnTraffic']=$keep }
 $w=& $tn $true $null $null '' $true; $w.Engine='WireGuard'
 Assert-That ((Get-YumTunnelLiveness -Tunnel $w -Now $now).StateText -eq 'Connected') 'A WireGuard-app tunnel reports no handshake: service state only.'
 # 5.28.9 (GitHub #61): the engine stopped (crash, kill) and its kill switch still blocks: "Blocked", and Disconnect still shows.

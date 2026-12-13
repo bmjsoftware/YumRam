@@ -351,7 +351,6 @@ Test-YumLastScanFindsRecheck
 Test-YumOwnScanEngine
 Test-YumScanFile
 # Core\YumVpn.ps1
-Get-YumOwnTunnelStatus
 Get-YumVpnEngineFolder
 # UI\CommunityDialog.ps1
 # UI\ContextMenuDialog.ps1
@@ -531,7 +530,6 @@ New-YumToneRoles
 Hide-YumToTray
 Invoke-YumCloseToBackground
 New-YumTrayIconHandle
-Show-YumMainWindow
 # UI\UninstallerPage.ps1
 ConvertTo-YumUninstallRow
 Get-YumLeftoverReport

@@ -49,6 +49,8 @@
         </StackPanel>
         <WrapPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" MaxWidth="440">
           <Button x:Name="HeroAct" Style="{StaticResource PrimaryButton}" MinWidth="140" Margin="6,0,0,0" Visibility="Collapsed"/>
+          <!-- 5.28.9 (CEO, GitHub #60): with the server not answering, the kill switch keeps blocking until you choose. -->
+          <Button x:Name="HeroOff" Content="Turn VPN off (internet without VPN)" Style="{StaticResource GhostButton}" Margin="6,0,0,0" Visibility="Collapsed" ToolTip="Stops the VPN and its block, so this PC uses the internet directly again."/>
           <Button x:Name="HeroCheck" Content="Check my connection" Style="{StaticResource GhostButton}" Margin="6,0,0,0" ToolTip="Checks which country and network websites see, who answers your name lookups (DNS) and whether your VPN leaks (only on this click)."/>
           <Button x:Name="HeroSpeed" Content="&#xEC4A;  Test my speed" Style="{StaticResource GhostButton}" Margin="6,0,0,0" ToolTip="Measures download, upload and ping with Cloudflare's public speed test (about 15 seconds, only on this click)."/>
         </WrapPanel>
@@ -83,6 +85,7 @@
             </Button>
             <TextBlock x:Name="BigState" Text="Checking your connection…" FontSize="26" FontWeight="SemiBold" FontFamily="{StaticResource TitleFont}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,18,0,0"/>
             <TextBlock x:Name="BigSub" Text="" Style="{StaticResource Caption}" FontSize="14" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560" Margin="0,6,0,0"/>
+            <Button x:Name="BigOff" Content="Turn VPN off (internet without VPN)" Style="{StaticResource GhostButton}" HorizontalAlignment="Center" Margin="0,10,0,0" Visibility="Collapsed" ToolTip="Stops the VPN and its block, so this PC uses the internet directly again."/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
               <TextBlock Text="Location" Style="{StaticResource StatLabel}" VerticalAlignment="Center" Margin="0,0,10,0"/>
               <ComboBox x:Name="Place" AutomationProperties.Name="VPN location" MinWidth="300" ToolTip="Fastest uses YUMRAM's free VPN (Cloudflare, nearest location). A VPN tunnel of your own appears here too."/>
