@@ -544,7 +544,10 @@ function Get-YumOutdatedApps {
         } elseif($r.Code -ne 0){
             return [pscustomobject]@{Available=$true;Readable=$false;Apps=@();Pinned=@();Note=('WinGet could not check for updates (0x{0:X8}).' -f $r.Code)}
         }
-        return [pscustomobject]@{Available=$true;Readable=$true;Apps=@($apps | Where-Object { $_.Available });Pinned=$pinned;Note=''}
+        $apps=@($apps | Where-Object { $_.Available })
+        # 5.28.8 (#56): a 32-bit (or other) build of a .NET runtime that winget's list leaves out (one ID for every build).
+        if(Get-Command Get-YumRuntimeArchUpdates -ErrorAction SilentlyContinue){ try{ $apps+=@(Get-YumRuntimeArchUpdates -Winget $w -Listed $apps) }catch{} }
+        return [pscustomobject]@{Available=$true;Readable=$true;Apps=$apps;Pinned=$pinned;Note=''}
     }catch{ return [pscustomobject]@{Available=$false;Readable=$false;Apps=@();Pinned=@();Note=$_.Exception.Message} }
 }
 

@@ -82,7 +82,6 @@ Get-YumAppUpdatePath
 Get-YumBiosDate
 Get-YumIdleSeconds
 Get-YumWingetInstalledIds
-New-YumUpdateRow
 Read-YumAppUpdateJson
 Test-YumWingetSource
 Test-YumWingetVersionText

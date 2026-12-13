@@ -65,6 +65,62 @@ $fake2=Join-Path $d 'nothing.cmd'; [IO.File]::WriteAllText($fake2,"@exit /b 1`r`
 function Start-YumAsDesktopUser { param($File,$Arguments,$WorkingDirectory,[switch]$Hidden) (Start-Process -FilePath $fake2 -WindowStyle Hidden -PassThru).Id }
 Assert-That ($null -eq (Invoke-YumWingetAsDesktopUser -Winget $fake -Arguments @('upgrade','--id','DenoLand.Deno') -TimeoutMinutes 1)) 'A run that leaves no result gives way to the plain one-account note.'; Pass
 Remove-Item Function:\Start-YumAsDesktopUser; . (Join-Path $repoRoot 'Core\StartupDelay.ps1')
+
+# --- (6) QA probe56c: the 32-bit .NET runtime winget's own list leaves out - found by YUMRAM, updated only when safe
+$dr='Microsoft.DotNet.DesktopRuntime.10'
+$nm=@{ 'Microsoft Windows Desktop Runtime 10.0.15 (x86)'="$dr|10.0.15|x86"; 'Microsoft Windows Desktop Runtime - 10.0.16 (x64)'="$dr|10.0.16|x64"; 'Microsoft .NET Runtime - 8.0.34 (x64)'='Microsoft.DotNet.Runtime.8|8.0.34|x64'; 'Microsoft ASP.NET Core 8.0.34 - Shared Framework (x64)'='Microsoft.DotNet.AspNetCore.8|8.0.34|x64'; 'Microsoft Windows Desktop Runtime 10.0.15'=''; 'Microsoft .NET SDK 10.0.404 (x64)'='' }
+foreach($k in $nm.Keys){ $c=ConvertFrom-YumRuntimeEntryName $k; $got=$(if($c){'{0}|{1}|{2}' -f $c.Id,$c.Version,$c.Arch}else{''}); Assert-That ($got -eq $nm[$k]) ('"{0}" -> "{1}" (got "{2}")' -f $k,$nm[$k],$got) }; Pass
+# The runtime's own entries, not its parts: a part of 10.0.15 x64 left behind does not count as an x64 copy.
+$ent=@([pscustomobject]@{DisplayName='Microsoft Windows Desktop Runtime 10.0.15 (x86)';SystemComponent=0},[pscustomobject]@{DisplayName='Microsoft Windows Desktop Runtime 10.0.16 (x64)';SystemComponent=0},[pscustomobject]@{DisplayName='Microsoft Windows Desktop Runtime - 10.0.14 (x64)';SystemComponent=1},[pscustomobject]@{DisplayName='Microsoft Windows Desktop Runtime 10.0.13 (x86)';SystemComponent=0})
+$cp=@(Get-YumRuntimeInstalledCopies -Entries $ent)
+Assert-That ((Get-YumRuntimeCopyVersion -Id $dr -Arch 'x86' -Copies @(Get-YumRuntimeInstalledCopies -Entries $ent)) -eq '10.0.15' -and (Get-YumRuntimeCopyVersion -Id $dr -Arch 'arm64' -Copies @(Get-YumRuntimeInstalledCopies -Entries $ent)) -eq '') 'The result check reads that build''s own version ('''' when there is none).'; Pass
+$rk=Get-YumRuntimeArchKind -Id 'Microsoft.DotNet.AspNetCore.8'
+Assert-That ($rk.Kind -eq 'AspNetCore' -and $rk.Major -eq 8 -and $rk.Folder -eq 'Microsoft.AspNetCore.App' -and $null -eq (Get-YumRuntimeArchKind -Id 'Microsoft.DotNet.SDK.10') -and $null -eq (Get-YumRuntimeArchKind -Id 'Microsoft.VCRedist.2015+.x86')) 'Only the three per-build .NET runtime IDs are handled (VC++ has one ID per build already).'; Pass
+Assert-That ($cp.Count -eq 2 -and @($cp | Where-Object { $_.Arch -eq 'x86' })[0].Version -eq '10.0.15' -and @($cp | Where-Object { $_.Arch -eq 'x64' })[0].Version -eq '10.0.16') ('One copy per build, newest: '+(($cp | ForEach-Object { $_.Arch+' '+$_.Version }) -join ', ')); Pass
+# winget wraps long lines: the installer link is found across the break, for exactly that build and major.
+$show=@('Found Microsoft Windows Desktop Runtime 10.0 [Microsoft.DotNet.DesktopRuntime.10]','Version: 10.0.16','Installer:','  Installer Type: burn','  Installer Url: https://download.microsoft.com/download/91e2a7be/d49dfee0-7254-46d2-b187-d','2a3680c256e/windowsdesktop-runtime-10.0.16-win-x86.exe','  Installer SHA256: 4c2f5f10')
+$of=Get-YumRuntimeInstallerOffer -Lines $show -Id $dr -Arch 'x86'
+Assert-That ($of -and $of.Version -eq '10.0.16' -and $of.Url -like 'https://download.microsoft.com/*/windowsdesktop-runtime-10.0.16-win-x86.exe') ('The x86 installer is read from a wrapped line: '+$(if($of){$of.Url}else{'none'})); Pass
+Assert-That ($null -eq (Get-YumRuntimeInstallerOffer -Lines $show -Id $dr -Arch 'x64')) 'An x86 installer is never taken for the x64 copy.'; Pass
+Assert-That ($null -eq (Get-YumRuntimeInstallerOffer -Lines $show -Id 'Microsoft.DotNet.DesktopRuntime.11' -Arch 'x86')) 'An installer of another major is never taken.'; Pass
+Assert-That ($null -eq (Get-YumRuntimeInstallerOffer -Lines $show -Id 'Microsoft.DotNet.Runtime.10' -Arch 'x86')) 'A Desktop Runtime installer is never taken for the .NET Runtime.'; Pass
+# QA's guard: --force only when the name says the build, it is older in the same major, and that installer exists.
+$ok=[pscustomobject]@{Version='10.0.16';Url='https://download.microsoft.com/x/windowsdesktop-runtime-10.0.16-win-x86.exe'}
+$x64=[pscustomobject]@{Version='10.0.16';Url='https://download.microsoft.com/x/windowsdesktop-runtime-10.0.16-win-x64.exe'}
+$n86='Microsoft Windows Desktop Runtime - 10.0.15 (x86)'
+Assert-That (Test-YumRuntimeForceInstall -Id $dr -Name $n86 -Installed '10.0.15' -Target '10.0.16' -Offer $ok) 'All conditions hold: the guarded install is allowed.'; Pass
+$no=[ordered]@{
+    'arch mismatch'=@{Id=$dr;Name=$n86;Installed='10.0.15';Target='10.0.16';Offer=$x64}
+    'no installer for that build'=@{Id=$dr;Name=$n86;Installed='10.0.15';Target='10.0.16';Offer=$null}
+    'same version'=@{Id=$dr;Name=$n86;Installed='10.0.16';Target='10.0.16';Offer=$ok}
+    'newer installed'=@{Id=$dr;Name=$n86;Installed='10.0.17';Target='10.0.16';Offer=$ok}
+    'different major'=@{Id=$dr;Name=$n86;Installed='10.0.15';Target='11.0.1';Offer=[pscustomobject]@{Version='11.0.1';Url='https://x/windowsdesktop-runtime-11.0.1-win-x86.exe'}}
+    'name without (x86)'=@{Id=$dr;Name='Microsoft Windows Desktop Runtime - 10.0.15';Installed='10.0.15';Target='10.0.16';Offer=$ok}
+    'offer of another version'=@{Id=$dr;Name=$n86;Installed='10.0.15';Target='10.0.17';Offer=$ok}
+    'name of another runtime'=@{Id='Microsoft.DotNet.Runtime.10';Name=$n86;Installed='10.0.15';Target='10.0.16';Offer=$ok}
+    'not a runtime ID'=@{Id='Contoso.App';Name=$n86;Installed='10.0.15';Target='10.0.16';Offer=$ok}
+}
+foreach($k in $no.Keys){ $p=$no[$k]; Assert-That (-not (Test-YumRuntimeForceInstall @p)) ('No --force when: '+$k) }; Pass
+# Detection end to end with a stand-in winget: the x86 copy behind is offered (once), the current x64 copy is not.
+$fw=Join-Path $d 'wgshow.cmd'; [IO.File]::WriteAllText($fw,"@echo off`r`necho Version: 10.0.16`r`necho   Installer Url: https://download.microsoft.com/download/91e2a7be/d49dfee0-7254-46d2-b187-d`r`necho 2a3680c256e/windowsdesktop-runtime-10.0.16-win-%6.exe`r`n")
+$cop=@([pscustomobject]@{Id=$dr;Version='10.0.15';Arch='x86'},[pscustomobject]@{Id=$dr;Version='10.0.16';Arch='x64'})
+$ru=@(Get-YumRuntimeArchUpdates -Winget $fw -Copies $cop)
+Assert-That ($ru.Count -eq 1 -and $ru[0].Id -eq $dr -and $ru[0].Version -eq '10.0.15' -and $ru[0].Available -eq '10.0.16' -and (Get-YumWingetArchitecture -Name $ru[0].Name) -eq 'x86') ('The 32-bit copy winget leaves out is offered: '+(($ru | ForEach-Object { $_.Name+' -> '+$_.Available }) -join '; ')); Pass
+$listed=@([pscustomobject]@{Name='Microsoft Windows Desktop Runtime - 10.0.15 (x86)';Id=$dr;Version='10.0.15';Available='10.0.16'})
+Assert-That (@(Get-YumRuntimeArchUpdates -Winget $fw -Copies $cop -Listed $listed).Count -eq 0) 'A build winget already lists is not offered twice.'; Pass
+# x86 and x64 are two rows (results, selection and the proof never mix them up).
+$k86=Get-YumUpdateRowKey $ru[0]; $k64=Get-YumUpdateRowKey ([pscustomobject]@{Id=$dr;Name='Microsoft Windows Desktop Runtime - 10.0.15 (x64)'})
+Assert-That ($k86 -eq "$dr|x86" -and $k64 -eq "$dr|x64" -and (Get-YumUpdateRowKey ([pscustomobject]@{Id='DenoLand.Deno';Name='Deno (x64)'})) -eq 'DenoLand.Deno' -and (Get-YumUpdateRowKey @{Id='A.B';Name='B'}) -eq 'A.B') 'Row keys: one per runtime build, one per other program.'; Pass
+Assert-That ((New-YumUpdateRow -Area 'Program' -Name 'x' -State 'Warning' -Text '' -Advice '' -Data $ru[0]).Key -ne (New-YumUpdateRow -Area 'Program' -Name 'x' -State 'Warning' -Text '' -Advice '' -Data ([pscustomobject]@{Id=$dr;Name='Microsoft Windows Desktop Runtime - 10.0.15 (x64)'})).Key) 'The x86 and x64 rows can be ticked separately.'; Pass
+$fresh=@([pscustomobject]@{Id=$dr;Name='Microsoft Windows Desktop Runtime - 10.0.15 (x64)';Version='10.0.15';Available='10.0.16'})
+Assert-That ((Resolve-YumUpdateOutcome -Result (Get-YumWingetResult -Code 0) -Id $dr -Key "$dr|x86" -OldVersion '10.0.15' -Fresh $fresh -Installed '10.0.16') -eq 'Updated') 'The x64 row still waiting does not make the updated x86 row "not updated".'; Pass
+Assert-That ((Resolve-YumUpdateOutcome -Result (Get-YumWingetResult -Code 0) -Id $dr -Key "$dr|x64" -OldVersion '10.0.15' -Fresh $fresh -Installed '10.0.15') -eq 'NotChanged') 'The x64 row is judged by the x64 copy.'; Pass
+# (b) No matching installer: true words, no "own updater", no administrator retry (that helper has no build choice).
+$empty=Join-Path $d 'wgempty.cmd'; [IO.File]::WriteAllText($empty,"@echo off`r`necho Version: 10.0.99`r`n")
+$ri=Invoke-YumRuntimeArchInstall -Winget $empty -Id $dr -Name 'Microsoft Windows Desktop Runtime - 10.0.15 (x86)' -Version '10.0.99' -TimeoutMinutes 1
+Assert-That (-not $ri.Ok -and -not $ri.TryAdmin -and $ri.Text -match '32-bit copy of this runtime' -and $ri.Text -notmatch 'own updater|installed another way') ('No guarded install, true words: '+$ri.Text); Pass
+$dv=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\DeviceUpdates.ps1')); $all=$dv+[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\SystemAdmin.ps1'))
+Assert-That ($all -notmatch 'ignore-security-hash' -and ([regex]::Matches($all,"'--force'")).Count -eq 1 -and $dv -match "if\(\`$res\.Hex -eq '0x8A15002B'\)\{ return \(Invoke-YumRuntimeArchInstall") '--force only in the guarded runtime install, never --ignore-security-hash.'; Pass
 $sd=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\StartupDelay.ps1'))
 Assert-That ($sd -match 'CreateEnvironmentBlock\(out env, nt, false\)' -and $sd -match 'flags \|= 0x400') 'winget gets the user''s own environment (their TEMP for downloads).'; Pass
 Assert-That ($sd -match 'si\.flags = 1; si\.show = 0; flags = 0x10' -and $sd -match '\[switch\]\$Hidden') 'The normal-rights start can run winget without a window.'; Pass

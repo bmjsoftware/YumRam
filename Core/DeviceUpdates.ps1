@@ -281,6 +281,151 @@ function Get-YumWingetArchitecture {
     switch($m.Groups[1].Value.ToLowerInvariant()){ 'x86'{'x86'} '32-bit'{'x86'} 'x64'{'x64'} 'amd64'{'x64'} '64-bit'{'x64'} 'arm64'{'arm64'} }
 }
 
+# ---- 5.28.8 (#56, QA probe56c): Microsoft's .NET runtimes keep ONE winget ID for every build (x86, x64, arm64), and
+# winget's own "installed architecture" label for them is unreliable (both copies said X64, after the update both X86).
+# So "winget upgrade --architecture x86" finds nothing (0x8A15002B), and once the x64 copy is current winget no longer
+# lists the ID at all: the 32-bit copy stayed one security patch behind, silently. YUMRAM finds those copies itself from
+# the runtime's own uninstall entry (its name says the build) and the installer winget's catalogue has for that build,
+# and updates one only with "winget install --architecture <build> --version <V> --force" when every check below holds.
+# --force only lets winget install next to the existing ID; winget still checks the installer's hash.
+$script:YumRuntimeArchKinds=@(
+    @{Kind='DesktopRuntime';Name='(?i)^Microsoft Windows Desktop Runtime\s*-?\s*(\d+)\.(\d+)\.(\d+)\s*\((x86|x64|arm64)\)$';File='windowsdesktop-runtime';Folder='Microsoft.WindowsDesktop.App'}
+    @{Kind='Runtime';Name='(?i)^Microsoft \.NET Runtime\s*-?\s*(\d+)\.(\d+)\.(\d+)\s*\((x86|x64|arm64)\)$';File='dotnet-runtime';Folder='Microsoft.NETCore.App'}
+    @{Kind='AspNetCore';Name='(?i)^Microsoft ASP\.NET Core (?:Runtime\s*-\s*)?(\d+)\.(\d+)\.(\d+)(?:\s*-\s*Shared Framework)?\s*\((x86|x64|arm64)\)$';File='aspnetcore-runtime';Folder='Microsoft.AspNetCore.App'}
+)
+function Get-YumRuntimeArchKind {
+    # 'DesktopRuntime' / 'Runtime' / 'AspNetCore' and the major version for Microsoft.DotNet.<Kind>.<major>; $null otherwise.
+    param([string]$Id)
+    $m=[regex]::Match([string]$Id,'^Microsoft\.DotNet\.(DesktopRuntime|Runtime|AspNetCore)\.(\d{1,3})$')
+    if(-not $m.Success){ return $null }
+    $k=@($script:YumRuntimeArchKinds | Where-Object { $_.Kind -eq $m.Groups[1].Value }) | Select-Object -First 1
+    if($null -eq $k){ return $null }
+    return [pscustomobject]@{Kind=$k.Kind;Major=[int]$m.Groups[2].Value;Name=$k.Name;File=$k.File;Folder=$k.Folder}
+}
+function ConvertFrom-YumRuntimeEntryName {
+    # "Microsoft Windows Desktop Runtime 10.0.15 (x86)" -> Id Microsoft.DotNet.DesktopRuntime.10, Version 10.0.15, Arch x86.
+    param([string]$Name)
+    foreach($k in $script:YumRuntimeArchKinds){
+        $m=[regex]::Match(([string]$Name).Trim(),$k.Name)
+        if($m.Success){ return [pscustomobject]@{Id=('Microsoft.DotNet.{0}.{1}' -f $k.Kind,$m.Groups[1].Value);Version=('{0}.{1}.{2}' -f $m.Groups[1].Value,$m.Groups[2].Value,$m.Groups[3].Value);Arch=$m.Groups[4].Value.ToLowerInvariant()} }
+    }
+    return $null
+}
+function Get-YumRuntimeInstalledCopies {
+    # The installed copies, one per ID + build, newest version each - from the runtimes' own installer entries
+    # (SystemComponent entries are its parts, and a part of an older version can stay behind, so they are not used).
+    param([object[]]$Entries=$null)
+    if($null -eq $Entries){
+        $Entries=@()
+        foreach($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'){
+            try{ $Entries+=@(Get-ItemProperty -Path $k -ErrorAction SilentlyContinue | Where-Object { $_.PSObject.Properties['DisplayName'] -and [string]$_.DisplayName -match '^Microsoft (Windows Desktop Runtime|\.NET Runtime|ASP\.NET Core)' } | ForEach-Object { [pscustomobject]@{DisplayName=[string]$_.DisplayName;SystemComponent=$(if($_.PSObject.Properties['SystemComponent']){[int]$_.SystemComponent}else{0})} }) }catch{}
+        }
+    }
+    $best=@{}
+    foreach($e in @($Entries)){
+        if($null -eq $e -or [int]$e.SystemComponent -eq 1){ continue }
+        $c=ConvertFrom-YumRuntimeEntryName ([string]$e.DisplayName); if($null -eq $c){ continue }
+        $key=$c.Id+'|'+$c.Arch
+        if(-not $best.ContainsKey($key) -or [version]$c.Version -gt [version]$best[$key].Version){ $best[$key]=$c }
+    }
+    return @($best.Values | Sort-Object Id,Arch)
+}
+function Get-YumRuntimeInstallerOffer {
+    # From "winget show --id <id> --exact --architecture <arch> [--version V]": the installer for exactly that build
+    # (its file name ends in -<V>-win-<arch>.exe; winget's labels are not read, so any display language works).
+    # Lines may be wrapped by winget, so they are joined first. $null when there is none for that build.
+    param([string[]]$Lines,[Parameter(Mandatory=$true)][string]$Id,[Parameter(Mandatory=$true)][string]$Arch)
+    $k=Get-YumRuntimeArchKind -Id $Id; if($null -eq $k -or $Arch -notin 'x86','x64','arm64'){ return $null }
+    $text=(@($Lines) | ForEach-Object { ([string]$_).TrimEnd() }) -join ''
+    $rx=('https://[A-Za-z0-9./_%-]+/{0}-({1}\.\d+\.\d+)-win-{2}\.exe(?![A-Za-z0-9])' -f [regex]::Escape($k.File),$k.Major,$Arch)
+    $m=[regex]::Match($text,$rx,'IgnoreCase')
+    if(-not $m.Success){ return $null }
+    return [pscustomobject]@{Version=$m.Groups[1].Value;Url=$m.Value}
+}
+function Test-YumRuntimeForceInstall {
+    # 5.28.8 (#56, QA's conditions): "winget install --force" for one build of a runtime ONLY when all hold - the entry's
+    # name says that build; its version is lower than the target, in the same major as the ID; and winget's catalogue
+    # really has an installer for that build at that version. Anything else: no --force.
+    param([string]$Id,[string]$Name,[string]$Installed,[string]$Target,$Offer)
+    $k=Get-YumRuntimeArchKind -Id $Id; if($null -eq $k){ return $false }
+    $c=ConvertFrom-YumRuntimeEntryName $Name; if($null -eq $c -or $c.Id -ne $Id){ return $false }
+    $iv=$null; $tv=$null
+    if(-not [version]::TryParse([string]$Installed,[ref]$iv) -or -not [version]::TryParse([string]$Target,[ref]$tv)){ return $false }
+    if($iv.Major -ne $k.Major -or $tv.Major -ne $k.Major -or $iv -ge $tv){ return $false }
+    if($null -eq $Offer -or [string]$Offer.Version -ne [string]$Target -or [string]$Offer.Url -notmatch ('-win-{0}\.exe$' -f $c.Arch)){ return $false }
+    return $true
+}
+function Get-YumRuntimeArchUpdates {
+    # Copies winget's upgrade list leaves out: a build behind the newest version for its major. Listed = the rows winget
+    # already offers (a build it lists is not added twice). One "winget show" per installed build, no download.
+    param([Parameter(Mandatory=$true)][string]$Winget,[object[]]$Listed=@(),[object[]]$Copies=$null)
+    if($null -eq $Copies){ $Copies=@(Get-YumRuntimeInstalledCopies) }
+    $out=@()
+    foreach($c in @($Copies)){
+        if(@($Listed | Where-Object { [string]$_.Id -eq $c.Id -and (Get-YumWingetArchitecture -Name ([string]$_.Name)) -eq $c.Arch }).Count){ continue }
+        try{
+            $r=Invoke-YumWingetRead -Winget $Winget -Arguments @('show','--id',$c.Id,'--exact','--architecture',$c.Arch,'--source','winget','--accept-source-agreements','--disable-interactivity')
+            $o=Get-YumRuntimeInstallerOffer -Lines $r.Lines -Id $c.Id -Arch $c.Arch
+            if($null -eq $o -or [version]$o.Version -le [version]$c.Version){ continue }
+            $name=('Microsoft Windows Desktop Runtime - {0} ({1})' -f $c.Version,$c.Arch)
+            if($c.Id -like 'Microsoft.DotNet.Runtime.*'){ $name=('Microsoft .NET Runtime - {0} ({1})' -f $c.Version,$c.Arch) }
+            elseif($c.Id -like 'Microsoft.DotNet.AspNetCore.*'){ $name=('Microsoft ASP.NET Core Runtime - {0} ({1})' -f $c.Version,$c.Arch) }
+            $out+=[pscustomobject]@{Name=$name;Id=$c.Id;Version=$c.Version;Available=$o.Version;Source='winget';Truncated=$false;Arch=$c.Arch}
+        }catch{}
+    }
+    return $out
+}
+function Get-YumUpdateRowKey {
+    # One row = one program, except a runtime ID with several builds: x86 and x64 are separate rows ("<id>|x86").
+    param($Data)
+    if($Data -is [Collections.IDictionary]){ $Data=[pscustomobject]$Data }
+    if($null -eq $Data -or -not $Data.PSObject.Properties['Id']){ return '' }
+    $id=[string]$Data.Id
+    if($null -ne (Get-YumRuntimeArchKind -Id $id) -and $Data.PSObject.Properties['Name']){ $a=Get-YumWingetArchitecture -Name ([string]$Data.Name); if($a){ return ($id+'|'+$a) } }
+    return $id
+}
+function Get-YumRuntimeCopyVersion {
+    # The version of one build now (result check after an update): its own installer entry, else '' when none is found.
+    param([Parameter(Mandatory=$true)][string]$Id,[Parameter(Mandatory=$true)][string]$Arch,[object[]]$Copies=$null)
+    if($null -eq $Copies){ $Copies=@(Get-YumRuntimeInstalledCopies) }
+    $c=@($Copies | Where-Object { $_.Id -eq $Id -and $_.Arch -eq $Arch }) | Select-Object -First 1
+    if($null -eq $c){ return '' }
+    return [string]$c.Version
+}
+function Invoke-YumRuntimeArchInstall {
+    # The guarded install for one build (Test-YumRuntimeForceInstall). Ok only when that build's own entry shows the
+    # target version afterwards - winget's code and label alone are not enough.
+    param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string]$Id,[Parameter(Mandatory=$true)][string]$Name,[Parameter(Mandatory=$true)][string]$Version,$Stop=$null,[int]$TimeoutMinutes=30,[switch]$Unattended)
+    $arch=Get-YumWingetArchitecture -Name $Name
+    $bits=$(if($arch -eq 'x86'){'32-bit'}else{$arch})
+    $no=Get-YumWingetResult -Code 0x8A15002B; $no.TryAdmin=$false
+    $no.Text=('winget cannot update the {0} copy of this runtime by itself, and YUMRAM could not confirm a matching {0} installer for {1}, so nothing was changed. Press Check again later.' -f $bits,$Version)
+    $have=Get-YumRuntimeCopyVersion -Id $Id -Arch $arch
+    $r=Invoke-YumWingetRead -Winget $Winget -Arguments @('show','--id',$Id,'--exact','--version',$Version,'--architecture',$arch,'--source','winget','--accept-source-agreements','--disable-interactivity')
+    $offer=Get-YumRuntimeInstallerOffer -Lines $r.Lines -Id $Id -Arch $arch
+    if(-not (Test-YumRuntimeForceInstall -Id $Id -Name $Name -Installed $have -Target $Version -Offer $offer)){ try{ Write-YumLog ('winget {0} ({1}): no guarded install (installed {2}, target {3}).' -f $Id,$arch,$have,$Version) }catch{}; return $no }
+    try{ Write-YumLog ('winget {0}: installing the {1} build {2} next to the other builds (install --force, hash checked by winget).' -f $Id,$arch,$Version) }catch{}
+    $a=@('install','--id',$Id,'--exact','--source','winget','--architecture',$arch,'--version',$Version,'--force','--silent')
+    if(-not $Unattended){ $a+=@('--accept-package-agreements','--accept-source-agreements') }
+    $a+='--disable-interactivity'
+    $out=Join-Path $env:TEMP ('yumram-winget-{0}.txt' -f [guid]::NewGuid().ToString('N'))
+    try{
+        $p=Start-Process -FilePath $Winget -ArgumentList $a -WindowStyle Hidden -PassThru -RedirectStandardOutput $out; $null=$p.Handle
+        $until=(Get-Date).AddMinutes([math]::Max(1,$TimeoutMinutes)); $why=''
+        while(-not $p.WaitForExit(1000)){
+            if($null -ne $Stop -and [bool]$Stop['Stop']){ $why='stopped' } elseif((Get-Date) -gt $until){ $why='timeout' }
+            if($why){ try{ $p.Kill() }catch{}; return (Get-YumWingetStopResult -Why $why -Minutes $TimeoutMinutes) }
+        }
+        $text=''; try{ $text=[IO.File]::ReadAllText($out) }catch{}
+        $res=Get-YumWingetResult -Code $p.ExitCode -InstallerCode (Get-YumWingetInstallerCode $text)
+        $res.TryAdmin=$false   # the administrator helper has no build choice - it would update the x64 copy again
+        $now=Get-YumRuntimeCopyVersion -Id $Id -Arch $arch
+        if($res.Ok -and $now -ne $Version){ $res.Ok=$false; $res.Text=('The installer finished, but the {0} copy still shows {1}, not {2}. Press Check again in a minute; if it stays, restart the PC and update again.' -f $bits,$(if($now){$now}else{'nothing'}),$Version) }
+        $res | Add-Member -NotePropertyName RuntimeVersion -NotePropertyValue $now -Force
+        return $res
+    } finally { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue }
+}
+
 function Get-YumDesktopUserTempFolder {
     # The signed-in user's own temp folder (%LOCALAPPDATA%\Temp), not $env:TEMP: the no-prompt copy sets TEMP to its
     # protected Runtime\Temp under Program Files. The no-prompt copy runs as the signed-in user, so this is theirs.
@@ -341,6 +486,15 @@ function Invoke-YumWingetUpgrade {
         }
         $text=''; try{ $text=[IO.File]::ReadAllText($out) }catch{}
         $res=Get-YumWingetResult -Code $p.ExitCode -InstallerCode (Get-YumWingetInstallerCode $text) -Elevated:$elev
+        # 5.28.8 (#56): one build of a .NET runtime. winget finds no update for it (0x8A15002B) -> the guarded install;
+        # and it counts as done only when that build's own entry shows the new version.
+        $rtArch=$(if(-not $Install -and $Version -and $null -ne (Get-YumRuntimeArchKind -Id $Id)){ Get-YumWingetArchitecture -Name $Name }else{''})
+        if($rtArch){
+            if($res.Hex -eq '0x8A15002B'){ return (Invoke-YumRuntimeArchInstall -Winget $Winget -Id $Id -Name $Name -Version $Version -Stop $Stop -TimeoutMinutes $TimeoutMinutes -Unattended:$Unattended) }
+            $res.TryAdmin=$false
+            if($res.Ok){ $now=Get-YumRuntimeCopyVersion -Id $Id -Arch $rtArch; if($now -ne $Version){ $res.Ok=$false; $res.Text=('winget finished, but the {0} copy still shows {1}, not {2}. Press Check again in a minute.' -f $rtArch,$(if($now){$now}else{'nothing'}),$Version) } }
+            return $res
+        }
         if($res.AsUser -and $elev){
             try{ Write-YumLog ('winget {0}: installed for one account only - trying again with the signed-in user''s normal rights.' -f $Id) }catch{}
             $u=Invoke-YumWingetAsDesktopUser -Winget $Winget -Arguments $wingetArgs -Stop $Stop -TimeoutMinutes $TimeoutMinutes
@@ -392,8 +546,10 @@ function Resolve-YumUpdateOutcome {
     # After the run, the fresh "winget upgrade" list is the proof: a program counts as updated only when the update is
     # gone from the list AND winget sees a different installed version. $Installed: the version now ('' = no longer
     # installed, $null = unknown). Returns 'Updated' | 'NotChanged' | 'Failed' | 'Removed'.
-    param($Result,[string]$Id,[string]$OldVersion,[object[]]$Fresh,$Installed=$null)
-    $still=@($Fresh | Where-Object { [string]$_.Id -eq $Id }) | Select-Object -First 1
+    # 5.28.8 (#56): -Key = the row (Get-YumUpdateRowKey) - one build of a .NET runtime is matched with the same build.
+    param($Result,[string]$Id,[string]$OldVersion,[object[]]$Fresh,$Installed=$null,[string]$Key='')
+    if(-not $Key){ $Key=$Id }
+    $still=@($Fresh | Where-Object { [string]$_.Id -eq $Id -and (Get-YumUpdateRowKey $_) -eq $Key }) | Select-Object -First 1
     if($null -ne $Installed -and [string]$Installed -eq ''){ return 'Removed' }
     if($null -eq $still){
         if($null -ne $Installed -and [string]$Installed -eq $OldVersion){ if($Result -and $Result.Ok){ return 'NotChanged' }; return 'Failed' }
@@ -500,9 +656,25 @@ function Get-YumAppPublisherState {
 
 # ---- Immediately before installing: is the reviewed version still what the same source offers?
 function Test-YumWingetPreflight {
-    param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string]$Id,[string]$Source='',[string]$Version='')
+    param([Parameter(Mandatory=$true)][string]$Winget,[Parameter(Mandatory=$true)][string]$Id,[string]$Source='',[string]$Version='',[string]$Name='')
     $res=[ordered]@{Ok=$false;Reason='Unreadable';Available='';Text='WinGet''s answer could not be read, so the update was not started.'}
     if(-not (Test-YumWingetId $Id) -or ($Source -and -not (Test-YumWingetSource $Source))){ $res.Reason='Invalid'; $res.Text='Not a valid package.'; return [pscustomobject]$res }
+    # 5.28.8 (#56): one build of a .NET runtime - winget's list may not show it, so the check is the catalogue's newest
+    # installer for that build and that build's own installed version.
+    $rtArch=$(if($Version -and $null -ne (Get-YumRuntimeArchKind -Id $Id)){ Get-YumWingetArchitecture -Name $Name }else{''})
+    if($rtArch){
+        try{
+            $r=Invoke-YumWingetRead -Winget $Winget -Arguments @('show','--id',$Id,'--exact','--architecture',$rtArch,'--source','winget','--accept-source-agreements','--disable-interactivity')
+            $o=Get-YumRuntimeInstallerOffer -Lines $r.Lines -Id $Id -Arch $rtArch
+            $have=Get-YumRuntimeCopyVersion -Id $Id -Arch $rtArch
+            if($null -eq $o){ return [pscustomobject]$res }
+            $res.Available=[string]$o.Version
+            if([string]$o.Version -ne $Version){ $res.Reason='Changed'; $res.Text=('WinGet now offers version {0} instead of {1}. Press Check again and look at it before updating.' -f $o.Version,$Version); return [pscustomobject]$res }
+            if($have -and [version]$have -ge [version]$Version){ $res.Reason='Gone'; $res.Text='This copy is already up to date. Press Check again.'; return [pscustomobject]$res }
+            $res.Ok=$true; $res.Reason=''; $res.Text=''
+        }catch{}
+        return [pscustomobject]$res
+    }
     try{
         $a=@('list','--id',$Id,'--exact'); if($Source){ $a+=@('--source',$Source) }; $a+=@('--upgrade-available','--accept-source-agreements','--disable-interactivity')
         $r=Invoke-YumWingetRead -Winget $Winget -Arguments $a
@@ -636,11 +808,12 @@ function Invoke-YumAutoAppUpdates {
         $info=Get-YumWingetPackageInfo -Winget $Winget -Id $a.Id -Source $a.Source
         if((Get-YumAppPublisherState -Id $a.Id -Source $a.Source -Info $info) -ne 'Same'){ $sum.Waiting+=$a.Name; continue }
         if(Test-YumAppRunningByName -Name $a.Name){ $sum.Waiting+=$a.Name; continue }
-        $pf=Test-YumWingetPreflight -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available
+        $pf=Test-YumWingetPreflight -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available -Name ([string]$a.Name)
         if(-not $pf.Ok){ continue }
         $n++
         $r=Invoke-YumWingetUpgrade -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available -Unattended -Name ([string]$a.Name)
-        $now=Get-YumWingetInstalledVersion -Winget $Winget -Id $a.Id
+        $rk=Get-YumUpdateRowKey $a
+        $now=$(if($rk -ne [string]$a.Id){ Get-YumRuntimeCopyVersion -Id $a.Id -Arch (Get-YumWingetArchitecture -Name ([string]$a.Name)) }else{ Get-YumWingetInstalledVersion -Winget $Winget -Id $a.Id })
         $out=if($r.Ok -and $null -ne $now -and [string]$now -ne '' -and [string]$now -ne [string]$a.Version){'Updated'}elseif($r.Ok -and $null -eq $now){'NotVerified'}elseif($r.Ok){'NotChanged'}elseif($null -ne $now -and [string]$now -eq ''){'Removed'}else{'Failed'}
         try{ Add-YumAppUpdateHistory @{Id=$a.Id;Name=$a.Name;Source=$a.Source;Publisher=[string]$info.Publisher;From=$a.Version;To=$a.Available;Now=[string]$now;Outcome=$out;Code=[string]$r.Hex;InstallerCode=[int]$r.InstallerCode;Reboot=[bool]$r.Reboot;How='Automatic';Note=[string]$r.Text} }catch{}
         if($out -eq 'Updated'){ $sum.Updated+=$a.Name }else{ $sum.Waiting+=$a.Name }
@@ -653,7 +826,7 @@ function New-YumUpdateRow {
     param([string]$Area,[string]$Name,[string]$State,[string]$Text,[string]$Advice,[string]$Action='',[string]$ActionText='',$Data=$null,[string]$StateText='')
     if(-not $StateText){ $StateText=switch($State){'Good'{'Up to date'};'Warning'{'Update ready'};'Bad'{'Needs update'};default{'Info'}} }
     # 5.19.2: Pickable rows get a tick-box (programs, drivers, firmware); Key identifies the row across list refreshes.
-    $key=('{0}|{1}' -f $Area,$(try{ if($Data -and $Data.PSObject.Properties['UpdateId']){[string]$Data.UpdateId}elseif($Data -and $Data.PSObject.Properties['Id']){[string]$Data.Id}else{$Name} }catch{$Name}))
+    $key=('{0}|{1}' -f $Area,$(try{ if($Data -and $Data.PSObject.Properties['UpdateId']){[string]$Data.UpdateId}elseif($Data -and $Data.PSObject.Properties['Id']){ if($Data.PSObject.Properties['Name']){ Get-YumUpdateRowKey $Data }else{[string]$Data.Id} }else{$Name} }catch{$Name}))   # 5.28.8 (#56): x86 and x64 runtime rows are two rows
     [pscustomobject]@{Area=$Area;Name=$Name;State=$State;StateText=$StateText;Text=$Text;Advice=$Advice;Action=$Action;ActionText=$ActionText;Data=$Data;Key=$key;Pickable=($Action -in 'update','wu');Selected=$false}
 }
 

@@ -262,7 +262,7 @@ function Start-YumProgramUpdates {
                 if([string]$a.Mode -eq 'install'){ $r=Invoke-YumWingetUpgrade -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Install -Stop $P -Name ([string]$a.Name) }
                 else{
                     # 5.28.4 (GitHub #19): immediately before - does the same source still offer the version you reviewed?
-                    $pf=Test-YumWingetPreflight -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Version ([string]$a.Version)
+                    $pf=Test-YumWingetPreflight -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Version ([string]$a.Version) -Name ([string]$a.Name)
                     if(-not $pf.Ok){ $r=[pscustomobject]@{Code=-1;Hex='REVIEW';InstallerCode=0;Ok=$false;Reboot=$false;TryAdmin=$false;Text=[string]$pf.Text;Review=$true} }
                     else{ $r=Invoke-YumWingetUpgrade -Winget $Winget -Id ([string]$a.Id) -Source ([string]$a.Source) -Version ([string]$a.Version) -Stop $P -Name ([string]$a.Name) }
                 }
@@ -290,9 +290,9 @@ function Start-YumProgramUpdates {
             }
             if(-not $c.Handle.IsCompleted){ $st.Ui.Details.Text=('Updating {0} ({1} of {2})…' -f $p.Current,([int]$p.Done+1),$p.Total); Update-YumUpdateBusyUi -State $st; return }
             try{ $c.Ps.EndInvoke($c.Handle) }catch{}; try{ $c.Ps.Dispose() }catch{}
-            for($i=0;$i -lt @($c.Rows).Count;$i++){ $c.Final[[string]$c.Rows[$i].Data.Id]=$(if($i -lt @($p.Results).Count){$p.Results[$i]}else{Get-YumWingetResult -Code -1}) }
+            for($i=0;$i -lt @($c.Rows).Count;$i++){ $c.Final[(Get-YumUpdateRowKey $c.Rows[$i].Data)]=$(if($i -lt @($p.Results).Count){$p.Results[$i]}else{Get-YumWingetResult -Code -1}) }
             # Installers that need administrator rights (per-machine MSI such as OpenOffice): one permission prompt for all.
-            $need=@($c.Rows | Where-Object { $r=$c.Final[[string]$_.Data.Id]; -not $r.Ok -and $r.TryAdmin })
+            $need=@($c.Rows | Where-Object { $r=$c.Final[(Get-YumUpdateRowKey $_.Data)]; -not $r.Ok -and $r.TryAdmin })
             # 5.28.6 (GitHub #37): after Stop, nothing new starts - no administrator retry either.
             if($need.Count -and -not (Test-YumIsElevated) -and -not [bool]$p['Stop']){
                 $st.Progress=$null; $st.BusyStarted=Get-Date
@@ -301,7 +301,7 @@ function Start-YumProgramUpdates {
                 foreach($r in $need){ Set-YumUpdateRowState -Row $r -State 'Info' -Text 'Updating as admin…' }
                 Update-YumUpdatesList -State $st; Update-YumUpdateBusyUi -State $st
                 try{ $c.Admin=Start-YumWingetElevated -Ids @($need | ForEach-Object { '{0};{1};{2};{3}' -f [string]$_.Data.Id,$(if($_.Data.PSObject.Properties['Source']){[string]$_.Data.Source}else{''}),$(if([string]$_.Action -eq 'install'){''}else{[string]$_.Data.Available}),$(if([string]$_.Action -eq 'install'){'install'}else{''}) }) -Winget $c.Winget; $c.AdminRows=$need; $c.Phase='admin'; return }
-                catch{ foreach($r in $need){ $x=$c.Final[[string]$r.Data.Id]; $c.Final[[string]$r.Data.Id]=[pscustomobject]@{Code=$x.Code;Hex=$x.Hex;InstallerCode=$x.InstallerCode;Ok=$false;Reboot=$false;TryAdmin=$true;Text='It needs administrator rights and Windows'' permission was not given.'} } }
+                catch{ foreach($r in $need){ $x=$c.Final[(Get-YumUpdateRowKey $r.Data)]; $c.Final[(Get-YumUpdateRowKey $r.Data)]=[pscustomobject]@{Code=$x.Code;Hex=$x.Hex;InstallerCode=$x.InstallerCode;Ok=$false;Reboot=$false;TryAdmin=$true;Text='It needs administrator rights and Windows'' permission was not given.'} } }
             }
             $c.Phase='verify'
         }
@@ -320,11 +320,13 @@ function Start-YumProgramUpdates {
         $st.Progress=$null; $st.BusyStarted=Get-Date; $st.BusyText='Checking the new versions…'; Update-YumUpdateBusyUi -State $st
         $st.Ui.Details.Text='Checking with winget that the new versions are really installed…'
         $st.Verify=$c
-        $failedIds=@($c.Rows | Where-Object { $x=$c.Final[[string]$_.Data.Id]; $x -and -not $x.Ok } | ForEach-Object { [string]$_.Data.Id })
-        Start-YumUpdatesJob -State $st -Argument @{Winget=$c.Winget;Ids=@($c.Rows | ForEach-Object { [string]$_.Data.Id });Failed=$failedIds} -Work {
+        $failedIds=@($c.Rows | Where-Object { $x=$c.Final[(Get-YumUpdateRowKey $_.Data)]; $x -and -not $x.Ok } | ForEach-Object { [string]$_.Data.Id })
+        Start-YumUpdatesJob -State $st -Argument @{Winget=$c.Winget;Ids=@($c.Rows | ForEach-Object { [string]$_.Data.Id });Keys=@($c.Rows | ForEach-Object { Get-YumUpdateRowKey $_.Data });Failed=$failedIds} -Work {
             param($a)
             $fresh=Get-YumOutdatedApps; $inst=@{}
             foreach($id in @($a.Ids)){ if(@($fresh.Apps | Where-Object { [string]$_.Id -eq $id }).Count -eq 0){ $inst[$id]=Get-YumWingetInstalledVersion -Winget $a.Winget -Id $id } }
+            # 5.28.8 (#56): one build of a .NET runtime - its own installer entry is the proof, never winget's label.
+            foreach($k in @($a.Keys)){ $kp=@($k -split '\|'); if($kp.Count -eq 2){ $inst[$k]=Get-YumRuntimeCopyVersion -Id $kp[0] -Arch $kp[1] } }
             # 5.27.0: for updates that failed, the program's official page (from winget's catalogue) and whether Windows waits for a restart.
             $pages=@{}; foreach($id in @($a.Failed)){ $u=Get-YumWingetHomepage -Winget $a.Winget -Id $id; if($u){ $pages[$id]=$u } }
             $restart=$false; try{ . (Join-Path ([string]$script:Yum.Root) 'Core\HealthCheck.ps1'); $restart=Test-YumRestartPending }catch{}
@@ -335,14 +337,14 @@ function Start-YumProgramUpdates {
             $fresh=@(); $inst=@{}; if($v){ $fresh=@($v.Fresh.Apps); $inst=$v.Installed }
             $ok=0; $failed=@(); $reboot=$false; $doneRows=@()
             foreach($r in @($c.Rows)){
-                $id=[string]$r.Data.Id; $res1=$c.Final[$id]; $now=$null; if($inst -and $inst.ContainsKey($id)){ $now=$inst[$id] }
+                $id=[string]$r.Data.Id; $rk=Get-YumUpdateRowKey $r.Data; $res1=$c.Final[$rk]; $now=$null; if($inst -and $inst.ContainsKey($rk)){ $now=$inst[$rk] }
                 # 5.28.4 (GitHub #19): no success without proof. A program from a list counts once WinGet lists it as
                 # installed; an update counts once the fresh list no longer offers it (or the version changed). When the
                 # fresh list could not be read, a finished installer is "not confirmed", never "updated".
                 $isInstall=($r.Data.PSObject.Properties['Mode'] -and [string]$r.Data.Mode -eq 'install')
                 $freshOk=($null -ne $v -and [bool]$v.Fresh.Available -and (-not $v.Fresh.PSObject.Properties['Readable'] -or [bool]$v.Fresh.Readable))
                 $out=if($isInstall){ if($null -ne $now -and [string]$now -ne ''){'Installed'}elseif($res1.Ok){'NotVerified'}else{'Failed'} }
-                     elseif($freshOk){ Resolve-YumUpdateOutcome -Result $res1 -Id $id -OldVersion ([string]$r.Data.Version) -Fresh $fresh -Installed $now }
+                     elseif($freshOk){ Resolve-YumUpdateOutcome -Result $res1 -Id $id -Key $rk -OldVersion ([string]$r.Data.Version) -Fresh $fresh -Installed $now }
                      elseif($null -ne $now -and [string]$now -ne '' -and [string]$now -ne [string]$r.Data.Version){'Updated'}elseif($res1.Ok){'NotVerified'}else{'Failed'}
                 try{
                     $src=$(if($r.Data.PSObject.Properties['Source']){[string]$r.Data.Source}else{''}); $pub=''; try{ if($st2['Publishers'] -and $st2.Publishers.ContainsKey($id)){ $pub=[string]$st2.Publishers[$id].Publisher } }catch{}
@@ -353,19 +355,19 @@ function Start-YumProgramUpdates {
                 switch($out){
                     'Updated' { $ok++; if($res1.Reboot){ $reboot=$true }
                         $doneRows+=New-YumUpdateRow -Area 'Program' -Name $r.Data.Name -State 'Good' -StateText 'Updated ' -Text ('{0} -> {1}{2}' -f $r.Data.Version,$(if($now){$now}else{$r.Data.Available}),$(if($res1.Reboot){'  •  restart to finish'}else{''})) -Advice 'winget confirmed the new version is installed.' -Data $r.Data }
-                    'NotChanged' { $failed+=$r.Data.Name; $c.Final[$id]=[pscustomobject]@{Ok=$false;Text='The installer ran, but the installed version did not change. This program updates itself: open it and use its own "check for updates", or get the new version from its website.'} }
-                    'Removed' { $failed+=$r.Data.Name; $c.Final[$id]=[pscustomobject]@{Ok=$false;Text='The old version was removed but the new one did not install. Install it again from the program''s website (or winget install).'}
-                        $doneRows+=New-YumUpdateRow -Area 'Program' -Name $r.Data.Name -State 'Bad' -StateText 'Not installed' -Text 'The update removed the old version and did not finish.' -Advice ([string]$c.Final[$id].Text) -Data $r.Data }
+                    'NotChanged' { $failed+=$r.Data.Name; $c.Final[$rk]=[pscustomobject]@{Ok=$false;Text='The installer ran, but the installed version did not change. This program updates itself: open it and use its own "check for updates", or get the new version from its website.'} }
+                    'Removed' { $failed+=$r.Data.Name; $c.Final[$rk]=[pscustomobject]@{Ok=$false;Text='The old version was removed but the new one did not install. Install it again from the program''s website (or winget install).'}
+                        $doneRows+=New-YumUpdateRow -Area 'Program' -Name $r.Data.Name -State 'Bad' -StateText 'Not installed' -Text 'The update removed the old version and did not finish.' -Advice ([string]$c.Final[$rk].Text) -Data $r.Data }
                     'Installed' { $ok++; if($res1.Reboot){ $reboot=$true }
                         foreach($im in @($st2['Imported'])){ if($null -ne $im -and [string]$im.Data.Id -eq $id){ $im.State='Good'; $im.StateText='Installed'; $im.Action=''; $im.Pickable=$false; $im.Selected=$false; $im.Text=('Installed {0}  {1}  {2}' -f $now,[char]0x2022,$im.Data.Source) } } }
-                    'NotVerified' { $failed+=$r.Data.Name; $c.Final[$id]=[pscustomobject]@{Ok=$false;Text='The installer finished, but WinGet could not confirm the new version yet. Press Check again in a minute.'} }
+                    'NotVerified' { $failed+=$r.Data.Name; $c.Final[$rk]=[pscustomobject]@{Ok=$false;Text='The installer finished, but WinGet could not confirm the new version yet. Press Check again in a minute.'} }
                     default { $failed+=$r.Data.Name }
                 }
             }
             # The list: what still waits (with the reason it did not update) + what was confirmed updated.
             $st2.RawApps=@($fresh); $rows=@(New-YumProgramRows -Apps $fresh -Pinned @($st2['RawPinned']) -Info $(if($st2['Publishers']){$st2.Publishers}else{@{}}))
             $pages=@{}; $restart=$false; try{ if($v){ $pages=$v.Pages; $restart=[bool]$v.Restart } }catch{}
-            foreach($row in $rows){ $f=$c.Final[[string]$row.Data.Id]; if($f -and -not $f.Ok){
+            foreach($row in $rows){ $f=$c.Final[(Get-YumUpdateRowKey $row.Data)]; if($f -and -not $f.Ok){
                 $why=[string]$f.Text
                 # 5.27.0 (user: "OpenOffice update still not downloading"): installer code 1603 after the administrator retry,
                 # with files queued for the next Windows start = restart first. And always a way out: the official page.
