@@ -54,6 +54,22 @@ try{
     }
     'Reused read buffer: OK'
 
+    # ---- 1c. 5.28.8 (#59): an archive's memory estimate comes from its table of contents (biggest entry, biggest nested
+    # archive), so folders of mod jars are not held to one file at a time. Unreadable or non-zip: -1 (the old guess stays).
+    Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
+    $zp=Join-Path $tmp 'toc.jar'; $fs=[IO.File]::Create($zp)
+    try{ $za=New-Object IO.Compression.ZipArchive($fs,[IO.Compression.ZipArchiveMode]::Create)
+        foreach($en in @(@('a/One.class',1000),@('b/Big.class',300000),@('META-INF/jars/inner.jar',50000),@('c/notes.txt',20))){
+            $st=$za.CreateEntry($en[0]).Open(); $st.Write((New-Object byte[] $en[1]),0,$en[1]); $st.Dispose() }
+        $za.Dispose() }finally{ $fs.Dispose() }
+    $nested=[long]0; $big=[YumScan.Engine]::ZipLargestEntry($zp,(Get-Item $zp).Length,[ref]$nested)
+    Assert-That ($big -eq 300000 -and $nested -eq 50000) ('A jar''s biggest entry and biggest nested archive are read from its table of contents ({0}, {1}).' -f $big,$nested)
+    $nz=Join-Path $tmp 'not-a.zip'; [IO.File]::WriteAllBytes($nz,(New-Object byte[] 5000))
+    Assert-That ([YumScan.Engine]::ZipLargestEntry($nz,5000,[ref]$nested) -eq -1) 'A file that is not a zip gives -1 (the old estimate is used).'
+    $cut=Join-Path $tmp 'cut.jar'; $bytes=[IO.File]::ReadAllBytes($zp); [IO.File]::WriteAllBytes($cut,$bytes[0..($bytes.Length-30)])
+    Assert-That ([YumScan.Engine]::ZipLargestEntry($cut,($bytes.Length-29),[ref]$nested) -eq -1) 'A cut-off zip gives -1.'
+    'Archive estimate: OK'
+
     # ---- 2. Quarantine a stream (verified), put it back as its own file
     $q=Move-YumToQuarantine -Path $h[0].Path -Threat 'YumCovTest' -Sha256 $h[0].Sha256 -FileId $h[0].FileId
     Assert-That ([bool]$q.Success) ('The stream is quarantined: '+$q.Message)

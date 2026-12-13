@@ -2267,9 +2267,52 @@ namespace YumScan
             long read = Math.Min(length, (long)MaxReadBytes);
             long cost = read * 5 + 2L * 1024 * 1024;
             string ext = null; try { ext = Path.GetExtension(path); } catch (Exception) { }
-            if (ext != null && archiveExt.Contains(ext)) cost += Math.Min((long)MaxArchiveEntryBytes, Math.Max(read, 1L) * 8) * 5;
+            if (ext != null && archiveExt.Contains(ext))
+            {
+                // 5.28.8 (#59): entries are unpacked one at a time, so what an archive adds is its biggest entry (plus a
+                // nested archive's own unpacking), not 8x the file. A zip's table of contents says how big each entry is;
+                // the old guess kept 8 workers waiting on folders of mod jars (331 of 664 worker-seconds on one mod pack).
+                // Without a readable table of contents the old guess stays. Only the order changes, never what is found.
+                long nested = 0; long biggest = length <= MaxReadBytes ? ZipLargestEntry(path, length, out nested) : -1;
+                if (biggest >= 0) cost += Math.Min((long)MaxArchiveEntryBytes, biggest) * 5 + (nested > 0 ? Math.Min((long)MaxArchiveEntryBytes, nested * 8) * 5 : 0);
+                else cost += Math.Min((long)MaxArchiveEntryBytes, Math.Max(read, 1L) * 8) * 5;
+            }
             return cost;
         }
+
+        // The biggest unpacked entry in a zip's central directory (and the biggest entry that is itself an archive), or
+        // -1 when it cannot be told (not a zip, zip64, damaged, a table over 8 MB).
+        public static long ZipLargestEntry(string path, long length, out long nested)
+        {
+            nested = 0;
+            try
+            {
+                if (length < 22) return -1;
+                using (var fs = FileVault.OpenForScan(path))
+                {
+                    int tail = (int)Math.Min(length, 22L + 65535);
+                    var t = new byte[tail]; fs.Seek(length - tail, SeekOrigin.Begin); if (ReadFull(fs, t) != tail) return -1;
+                    int eocd = -1; for (int i = tail - 22; i >= 0; i--) if (t[i] == 0x50 && t[i + 1] == 0x4B && t[i + 2] == 5 && t[i + 3] == 6) { eocd = i; break; }
+                    if (eocd < 0) return -1;
+                    long cdSize = BitConverter.ToUInt32(t, eocd + 12), cdOff = BitConverter.ToUInt32(t, eocd + 16);
+                    if (cdSize == 0xFFFFFFFFL || cdOff == 0xFFFFFFFFL || cdSize > 8L * 1024 * 1024 || cdOff + cdSize > length) return -1;
+                    var cd = new byte[cdSize]; fs.Seek(cdOff, SeekOrigin.Begin); if (ReadFull(fs, cd) != cd.Length) return -1;
+                    long max = 0; int p = 0, n = 0;
+                    while (p + 46 <= cd.Length && cd[p] == 0x50 && cd[p + 1] == 0x4B && cd[p + 2] == 1 && cd[p + 3] == 2)
+                    {
+                        long usize = BitConverter.ToUInt32(cd, p + 24); int nl = BitConverter.ToUInt16(cd, p + 28), el = BitConverter.ToUInt16(cd, p + 30), cl = BitConverter.ToUInt16(cd, p + 32);
+                        if (usize == 0xFFFFFFFFL || p + 46 + nl > cd.Length) return -1;
+                        if (usize > max) max = usize;
+                        int dot = -1; for (int i = p + 46 + nl - 1; i >= p + 46; i--) { if (cd[i] == '.') { dot = i; break; } if (cd[i] == '/' || cd[i] == '\\') break; }
+                        if (dot >= 0 && usize > nested && archiveExt.Contains(Encoding.ASCII.GetString(cd, dot, p + 46 + nl - dot))) nested = usize;
+                        p += 46 + nl + el + cl; n++;
+                    }
+                    return n > 0 ? max : -1;
+                }
+            }
+            catch (Exception) { nested = 0; return -1; }
+        }
+        static int ReadFull(Stream s, byte[] b) { int off = 0, r; while (off < b.Length && (r = s.Read(b, off, b.Length - off)) > 0) off += r; return off; }
         internal sealed class MemoryGate
         {
             readonly long budget; long inUse; int running; readonly object sync = new object();
