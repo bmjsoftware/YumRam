@@ -241,6 +241,7 @@ function Invoke-YumHealthAction {
     if($pg -eq 'stability'){ Start-YumStabilityRun -State $State; return }
     if($pg -like 'run:*'){ Start-Process -FilePath $pg.Substring(4); return }
     if($pg -like 'url:*'){ Start-Process $pg.Substring(4); return }
+    if($pg -like 'diskusage:*'){ Show-YumDiskUsage -Path $pg.Substring(10); return }   # 5.28.8: a full drive other than C:
     if($pg -eq 'threatdb'){
         # 5.28.3 (user: "took me to security but no where to update"): the button updates the threat database itself,
         # on the Security page so its progress and result show there.

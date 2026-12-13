@@ -78,7 +78,9 @@ public static class YumDiskWalk {
         return r;
     }
     public sealed class Entry { public string Name; public string Path; public long Bytes; public long Files; public bool IsFolder; public DateTime Modified; }
-    public sealed class Usage { public List<Entry> Folders = new List<Entry>(); public List<Entry> TopFiles = new List<Entry>(); public long Bytes; public long Files; public long Denied; public Dictionary<string,long> TypeBytes = new Dictionary<string,long>(); public Dictionary<string,long> TypeFiles = new Dictionary<string,long>(); }
+    public sealed class Usage { public List<Entry> Folders = new List<Entry>(); public List<Entry> TopFiles = new List<Entry>(); public long Bytes; public long Files; public long Denied; public bool Cancelled; public Dictionary<string,long> TypeBytes = new Dictionary<string,long>(); public Dictionary<string,long> TypeFiles = new Dictionary<string,long>(); }
+    // 5.28.8 (What's using this drive): live counters for the window and a Stop that ends the walk between files.
+    public sealed class Progress { public volatile bool Cancel; public long Files; public long Bytes; public volatile string Current = ""; }
     // 5.24.0 (TreeSize-style "what kind of files"): every measured file is counted under one plain kind.
     static readonly Dictionary<string,string> Kinds = BuildKinds();
     static Dictionary<string,string> BuildKinds() {
@@ -102,13 +104,15 @@ public static class YumDiskWalk {
         u.TypeFiles.TryGetValue(kind, out v); u.TypeFiles[kind] = v + 1;
     }
     // What's using a folder: size of each direct child (recursive) and the biggest files anywhere below.
-    public static Usage Analyze(string root, int topFiles) {
+    public static Usage Analyze(string root, int topFiles) { return Analyze(root, topFiles, null); }
+    public static Usage Analyze(string root, int topFiles, Progress p) {
         var u = new Usage();
         if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return u;
         var top = new List<Entry>();
         long minTop = 0;
         Action<FileInfo> consider = (f) => {
             Tally(u, f);
+            if (p != null) { System.Threading.Interlocked.Increment(ref p.Files); System.Threading.Interlocked.Add(ref p.Bytes, f.Length); }
             if (top.Count < topFiles || f.Length > minTop) {
                 top.Add(new Entry { Name = f.Name, Path = f.FullName, Bytes = f.Length, Files = 1, Modified = f.LastWriteTime });
                 if (top.Count > topFiles * 2) { top.Sort((a, b) => b.Bytes.CompareTo(a.Bytes)); top.RemoveRange(topFiles, top.Count - topFiles); }
@@ -119,13 +123,16 @@ public static class YumDiskWalk {
         try { first = new DirectoryInfo(root).GetFileSystemInfos(); } catch { u.Denied++; return u; }
         var loose = new Entry { Name = "(files directly in this folder)", Path = root, IsFolder = false };
         foreach (var it in first) {
+            if (p != null && p.Cancel) { u.Cancelled = true; break; }
             try {
                 if ((it.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                 var dir = it as DirectoryInfo;
                 if (dir == null) { var f = (FileInfo)it; loose.Bytes += f.Length; loose.Files++; consider(f); continue; }
                 var e = new Entry { Name = dir.Name, Path = dir.FullName, IsFolder = true, Modified = dir.LastWriteTime };
+                if (p != null) p.Current = dir.FullName;
                 var stack = new Stack<DirectoryInfo>(); stack.Push(dir);
                 while (stack.Count > 0) {
+                    if (p != null && p.Cancel) { u.Cancelled = true; break; }
                     var d = stack.Pop(); FileSystemInfo[] items;
                     try { items = d.GetFileSystemInfos(); } catch { u.Denied++; continue; }
                     foreach (var x in items) {
@@ -325,6 +332,16 @@ function Get-YumRecycleBinFolders {
     $sid=''; try{ $sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value }catch{}
     if(-not $sid){ return @() }
     @([IO.DriveInfo]::GetDrives() | Where-Object { try{ $_.DriveType -in 'Fixed','Removable' -and $_.IsReady }catch{$false} } | ForEach-Object { Join-Path $_.RootDirectory.FullName ('$Recycle.Bin\'+$sid) } | Where-Object { [IO.Directory]::Exists($_) })
+}
+
+function Get-YumDiskFullness {
+    # 5.28.8 (QA, CEO group 6): one rule for "full" everywhere - Health, the Overview disk card and the drive lines. Under
+    # 10% free is almost full (Bad), under 15% is getting full (Warning). Percent free is rounded DOWN for the words, so
+    # 14.9% reads 14% and 9.9% reads 9% - the number never looks like the other state.
+    param([double]$Free,[double]$Total)
+    $pct=$(if($Total -gt 0){100.0*$Free/$Total}else{100.0})
+    $state=$(if($pct -lt 10){'Bad'}elseif($pct -lt 15){'Warning'}else{'Good'})
+    return [pscustomobject]@{PctFree=[int][math]::Floor($pct);Exact=$pct;State=$state;Word=$(switch($state){'Bad'{' - almost full'};'Warning'{' - getting full'};default{''}})}
 }
 
 function Get-YumLocalDrives {
@@ -553,14 +570,15 @@ function Invoke-YumDiskCleanup {
 
 function Get-YumDiskUsage {
     # What's using a folder (WinDirStat-style): its biggest sub-folders and biggest files.
-    param([string]$Path,[int]$TopFiles=40)
+    # -Progress: a [YumDiskWalk+Progress] the window reads (counters) and sets Cancel on (Stop).
+    param([string]$Path,[int]$TopFiles=40,$Progress=$null)
     Initialize-YumDiskWalkType
     $sw=[Diagnostics.Stopwatch]::StartNew()
-    $u=[YumDiskWalk]::Analyze($Path,$TopFiles)
+    $u=[YumDiskWalk]::Analyze($Path,$TopFiles,$Progress)
     $total=[math]::Max([double]1,[double]$u.Bytes)
     $folders=@($u.Folders | Select-Object -First 60 | ForEach-Object { [pscustomobject]@{Name=$_.Name;Path=$_.Path;IsFolder=$_.IsFolder;Bytes=$_.Bytes;SizeText=(Format-YumBytes $_.Bytes);Share=[math]::Round(100*$_.Bytes/$total,1);ShareText=('{0:N0}%' -f (100*$_.Bytes/$total));Files=$_.Files;FilesText=$(if([long]$_.Files -eq 1){'1 file'}else{'{0:N0} files' -f $_.Files})} })
     $files=@($u.TopFiles | ForEach-Object { [pscustomobject]@{Name=$_.Name;Path=$_.Path;Folder=[IO.Path]::GetDirectoryName($_.Path);Bytes=$_.Bytes;SizeText=(Format-YumBytes $_.Bytes);Modified=$_.Modified.ToString('yyyy-MM-dd')} })
-    [pscustomobject]@{Path=$Path;Folders=$folders;TopFiles=$files;Bytes=$u.Bytes;Files=$u.Files;Denied=$u.Denied;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1)}
+    [pscustomobject]@{Path=$Path;Folders=$folders;TopFiles=$files;Bytes=$u.Bytes;Files=$u.Files;Denied=$u.Denied;Cancelled=[bool]$u.Cancelled;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1)}
 }
 
 function Test-YumDiskAutoCleanDue {

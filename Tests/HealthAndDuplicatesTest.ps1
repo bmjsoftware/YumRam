@@ -32,10 +32,10 @@ New-Item -ItemType Directory "$tmp\a","$tmp\b","$tmp\c" | Out-Null
         Assert-That ((Get-YumLocalDrivesFree) -eq (158GB)) 'Space freed is measured over every local drive (C: + D: + USB).'
         $fs=@(Get-YumFreeSpaceHealth)
         $dItem=@($fs | Where-Object { $_.Name -eq 'D: is 95% full' })
-        Assert-That ($dItem.Count -eq 1 -and $dItem[0].State -eq 'Bad' -and $dItem[0].Text -match 'D: \(Games\)' -and $dItem[0].Page -eq 'DiskCleanup') ('A nearly full second drive is named and opens Disk cleanup (got: {0}).' -f (($fs | ForEach-Object { $_.Name+'='+$_.State }) -join '; '))
+        Assert-That ($dItem.Count -eq 1 -and $dItem[0].State -eq 'Bad' -and $dItem[0].Text -match 'D: \(Games\)' -and $dItem[0].Page -eq 'diskusage:D:' -and $dItem[0].ActionText -eq 'See what''s using D: ›') ('A nearly full second drive is named and its button shows what is using it (5.28.8; got: {0}).' -f (($fs | ForEach-Object { $_.Name+'='+$_.State }) -join '; '))
         $cItem=@($fs | Where-Object { $_.Name -eq 'Enough free space' }); Assert-That ($cItem.Count -eq 1 -and $cItem[0].Text -match ('on '+$sysL)) 'The Windows drive keeps its own line.'
         Assert-That (-not @($fs | Where-Object { $_.Text -match 'E:|Z:|RECOVERY' }).Count) 'USB, network and letterless partitions are not health findings.'
-        Assert-That ($dItem[0].Advice -notmatch '::' -and $dItem[0].Advice -match 'File Explorer' -and $dItem[0].Advice -notmatch 'using my disk') ('The advice names a real button, no double colon (got: {0}).' -f $dItem[0].Advice)
+        Assert-That ($dItem[0].Advice -notmatch '::' -and $dItem[0].Advice -match 'See what is using it' -and $dItem[0].Advice -notmatch 'using my disk') ('The advice names a real button, no double colon (got: {0}).' -f $dItem[0].Advice)
         Assert-That (-not ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\HealthCheck.ps1')) -match 'What''''s using my disk')) 'No advice points to a view YUMRAM does not have.'
         # Percent free is rounded down, so the words never look better than the state: 14.9% free is "14%" (a Warning).
         $script:YumTestDrives=@($script:YumTestDrives[0],[pscustomobject]@{Letter='D:';Label='';Type='Fixed';Free=149GB;Total=1000GB})

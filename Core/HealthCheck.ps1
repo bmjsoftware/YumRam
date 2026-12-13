@@ -84,25 +84,34 @@ function Test-YumRestartPending {
     return $false
 }
 
+function Set-YumHealthItemAction {
+    # A line whose button is not a page (New-YumHealthItem names pages): its own button text.
+    param([Parameter(ValueFromPipeline=$true)]$Item,[string]$Text)
+    process{ if($null -ne $Item){ $Item.ActionText=$Text; $Item } }
+}
+
 function Get-YumFreeSpaceHealth {
     # Free space on the Windows drive and on every other drive with a letter (5.28.8); Get-YumHealthReport runs it.
     # 5.28.8 (owner: "it really only registars one drive usally os drive but shouldnt it do all"): every ready drive
     # with a letter is checked and named; recovery and restore partitions have no letter and are never looked at.
     $drives=@(Get-YumLocalDrives); $ok=New-Object System.Collections.Generic.List[string]
     foreach($o in @($drives | Where-Object { -not $_.IsSystem })){
-        # Percent free is rounded DOWN, so 14.9% reads 14% (a Warning) and 7.9% reads 7% (Bad) - the words match the state.
-        $op=100.0*$o.Free/$o.Total; $pf=[math]::Floor($op); $full=100-$pf
+        # 5.28.8: Get-YumDiskFullness - the same 10% / 15% rule as the Overview card; percent free is rounded down.
+        $fu=Get-YumDiskFullness -Free $o.Free -Total $o.Total; $pf=$fu.PctFree; $full=100-$pf
         $otxt=('{0:N0} GB free of {1:N0} GB on {2}{3} ({4}% free)' -f ($o.Free/1GB),($o.Total/1GB),$o.Letter,$(if($o.Label){' ('+$o.Label+')'}else{''}),$pf)
-        if($op -lt 8){ New-YumHealthItem 'Disk' ('{0} is {1}% full' -f $o.Letter,$full) 'Bad' $otxt ('Almost no room left on {0} - programs and games saved there can fail to save or update. Move or delete large files: File Explorer on the Disk cleanup page opens your drives (sort a folder by Size).' -f $o.Letter) 'DiskCleanup' }
-        elseif($op -lt 15){ New-YumHealthItem 'Disk' ('{0} is {1}% full' -f $o.Letter,$full) 'Warning' $otxt ('Keep some room free on {0} so games and programs there can update.' -f $o.Letter) 'DiskCleanup' }
+        # The button opens What's using this drive (UI\DiskUsageDialog.ps1): Disk cleanup's junk is mostly on C:, so on
+        # another drive the space comes back by moving or deleting its own big folders.
+        if($fu.State -eq 'Bad'){ New-YumHealthItem 'Disk' ('{0} is {1}% full' -f $o.Letter,$full) 'Bad' $otxt ('Almost no room left on {0} - programs and games saved there can fail to save or update. See what is using it, then move or delete what you no longer need.' -f $o.Letter) ('diskusage:'+$o.Letter) | Set-YumHealthItemAction -Text ('See what''s using {0} ›' -f $o.Letter) }
+        elseif($fu.State -eq 'Warning'){ New-YumHealthItem 'Disk' ('{0} is {1}% full' -f $o.Letter,$full) 'Warning' $otxt ('Keep some room free on {0} so games and programs there can update. See what is using it to find the biggest folders.' -f $o.Letter) ('diskusage:'+$o.Letter) | Set-YumHealthItemAction -Text ('See what''s using {0} ›' -f $o.Letter) }
         else{ $ok.Add(('{0} {1:N0} GB free' -f $o.Letter,($o.Free/1GB))) }
     }
     $sysT=@($drives | Where-Object { $_.IsSystem } | Select-Object -First 1)
     if($sysT.Count){ $s0=$sysT[0]; $pct=100.0*$s0.Free/$s0.Total; $txt=('{0:N0} GB free of {1:N0} GB on {2} ({3}%)' -f ($s0.Free/1GB),($s0.Total/1GB),$s0.Letter,[math]::Floor($pct)) }
     else{ $sd=$env:SystemDrive; $d=[IO.DriveInfo]::new($sd); $pct=100.0*$d.AvailableFreeSpace/$d.TotalSize; $txt=('{0:N0} GB free of {1:N0} GB on {2} ({3}%)' -f ($d.AvailableFreeSpace/1GB),($d.TotalSize/1GB),$sd,[math]::Floor($pct)) }
     if($ok.Count){ $txt+=('; ' + ($ok -join ', ')) }
-    if($pct -lt 8){ New-YumHealthItem 'Disk' 'The Windows drive is almost full' 'Bad' $txt 'Below ~10% free, Windows updates fail and the PC slows down. Clean junk, then move or delete large files - File Explorer on the Disk cleanup page opens your drives.' 'DiskCleanup' }
-    elseif($pct -lt 15){ New-YumHealthItem 'Disk' 'The Windows drive is getting full' 'Warning' $txt 'Keep at least 15% free so updates and the page file have room.' 'DiskCleanup' }
+    $sfu=Get-YumDiskFullness -Free ($pct) -Total 100
+    if($sfu.State -eq 'Bad'){ New-YumHealthItem 'Disk' 'The Windows drive is almost full' 'Bad' $txt 'Below 10% free, Windows updates fail and the PC slows down. Clean junk on the Disk cleanup page first, then use What''s using space there to find the biggest folders to move or delete.' 'DiskCleanup' }
+    elseif($sfu.State -eq 'Warning'){ New-YumHealthItem 'Disk' 'The Windows drive is getting full' 'Warning' $txt 'Keep at least 15% free so updates and the page file have room.' 'DiskCleanup' }
     else{ New-YumHealthItem 'Disk' 'Enough free space' 'Good' $txt '' 'DiskCleanup' }
 }
 

@@ -701,12 +701,12 @@ function Update-YumLiveReadingsUi {
             $ui.DiskDetail.Text=Format-YumDiskLines $d -SkipDrive $env:SystemDrive
             if($null -ne $ui['DiskCard']){ $ui.DiskCard.ToolTip=("Busy = how much of the time your disk is working (Task Manager calls it 'Active time'). Near 100 % for a long time means programs wait for the disk. ms = how long the disk takes to answer (lower is better).`n`n{0}" -f (Format-YumDiskLines $d)) }
             $c0=@($d.Drives | Where-Object { $_.Letter -eq ($env:SystemDrive) } | Select-Object -First 1)
-            if($c0.Count -and [double]$c0[0].TotalGB -gt 0){ $usedPct=100*(1-[double]$c0[0].FreeGB/[double]$c0[0].TotalGB); $ui.DiskSpaceBar.Value=$usedPct
-                $ui.DiskSpaceBar.Foreground=Get-YumBrush $(if($usedPct -ge 90){'#F87171'}elseif($usedPct -ge 80){'#FBBF24'}else{'#7DD3FC'})
+            if($c0.Count -and [double]$c0[0].TotalGB -gt 0){ $usedPct=100*(1-[double]$c0[0].FreeGB/[double]$c0[0].TotalGB); $ui.DiskSpaceBar.Value=$usedPct; $dfu=Get-YumDiskFullness -Free ([double]$c0[0].FreeGB) -Total ([double]$c0[0].TotalGB)   # 5.28.8: same 10/15% rule as Health
+                $ui.DiskSpaceBar.Foreground=Get-YumBrush $(if($dfu.State -eq 'Bad'){'#F87171'}elseif($dfu.State -eq 'Warning'){'#FBBF24'}else{'#7DD3FC'})
                 if($null -ne $ui['DiskFree']){ $ui.DiskFree.Text=('{0:N0} GB free' -f [double]$c0[0].FreeGB) }
-                $ui.DiskSpaceText.Text=('of {0:N0} GB on {1}{2}' -f [double]$c0[0].TotalGB,$c0[0].Letter,$(if($usedPct -ge 90){' - almost full'}else{''}))
-                $ui.DiskSpaceText.Foreground=Get-YumBrush $(if($usedPct -ge 90){'#F87171'}else{'#B8A9C9'})
-                $ui.DiskSpaceText.ToolTip=$(if($usedPct -ge 90){'The Windows drive is over 90 % full. Windows needs free space for updates and its page file; delete or move large files (Settings > System > Storage).'}else{$null}) }
+                $ui.DiskSpaceText.Text=('of {0:N0} GB on {1}{2}' -f [double]$c0[0].TotalGB,$c0[0].Letter,$dfu.Word)
+                $ui.DiskSpaceText.Foreground=Get-YumBrush $(if($dfu.State -eq 'Bad'){'#F87171'}elseif($dfu.State -eq 'Warning'){'#FBBF24'}else{'#B8A9C9'})
+                $ui.DiskSpaceText.ToolTip=$(if($dfu.State -ne 'Good'){'Less than {0} % of the Windows drive is free. Windows needs room for updates and its page file: clean junk on the Disk cleanup page, then use What''s using space there to find big folders to move or delete.' -f $(if($dfu.State -eq 'Bad'){10}else{15})}else{$null}) }
         }
         if(-not $Paused){ $script:Yum['LiveCpu']=$null; return }
         $c=Get-YumLiveReading -Kind Cpu

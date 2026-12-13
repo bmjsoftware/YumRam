@@ -210,7 +210,7 @@ function Show-YumDiskCleanup {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\DiskCleanup.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'CleanProgress','CleanProgressText','CleanProgressCount','CleanProgressBar','PickAll','Junk','Reload','AdminPill','AdminText','RestartAdmin','SumJunk','SumDrive','SumDriveBar','SumDrivesMore','UsageExplorer','Orphans','Duplicates','Shred','Wipe','ShredMenu','SumFreed','AutoClean','AutoLast','CleanSelected','ExplainTitle','ExplainSub','ExplainWhy','ExplainBody','ExplainEffect','ExplainUndo','LastResult','OpenFolder','SeeDeleted','Close','Details'){$ui[$n]=$window.FindName($n);if($null -eq $ui[$n]){throw "Disk cleanup page control missing: $n"}}
+        foreach($n in 'CleanProgress','CleanProgressText','CleanProgressCount','CleanProgressBar','PickAll','Junk','Reload','AdminPill','AdminText','RestartAdmin','SumJunk','SumDrive','SumDriveBar','SumDrivesMore','UsageView','UsageExplorer','Orphans','Duplicates','Shred','Wipe','ShredMenu','SumFreed','AutoClean','AutoLast','CleanSelected','ExplainTitle','ExplainSub','ExplainWhy','ExplainBody','ExplainEffect','ExplainUndo','LastResult','OpenFolder','SeeDeleted','Close','Details'){$ui[$n]=$window.FindName($n);if($null -eq $ui[$n]){throw "Disk cleanup page control missing: $n"}}
         $state=@{Window=$window;Ui=$ui;Rows=@();Picked=@{};Busy=$false;Progress=$null}
         $window.Tag=$state
         try{ Set-YumHeaderReflow -Grid $window.FindName('HeaderGrid') -Buttons $window.FindName('HeaderButtons') }catch{}
@@ -243,6 +243,8 @@ function Show-YumDiskCleanup {
             if($r -ne [System.Windows.MessageBoxResult]::Yes){return}
             Start-YumDiskClean -State $st -Keys ([string[]]@($rows | ForEach-Object { $_.Key }))
         })
+        # 5.28.8 (CEO group 6): YUMRAM's own view of what uses each drive (UI\DiskUsageDialog.ps1).
+        $ui.UsageView.Add_Click({param($s,$e) try{ Show-YumDiskUsage }catch{ try{ Write-YumLogException -Context 'What''s using this drive window failed' -Exception $_.Exception }catch{} } })
         $ui.UsageExplorer.Add_Click({param($s,$e) try{ Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList 'shell:MyComputerFolder' }catch{} })
         $ui.Duplicates.Add_Click({param($s,$e) try{ Show-YumDuplicateFinder }catch{ try{ Write-YumLogException -Context 'Find duplicates window failed' -Exception $_.Exception }catch{} } })
         $ui.Orphans.Add_Click({param($s,$e) try{ Show-YumOrphanLeftovers }catch{ try{ Write-YumLogException -Context 'Leftovers window failed' -Exception $_.Exception }catch{} } })

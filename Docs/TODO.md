@@ -289,7 +289,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   Missed: Settings, About, DiskCleanup (no space after "{"), Startup, WindowsBloat, Diagnostics, Intelligence,
   MemoryReclaim, GameCpuProfiles, GameLaunches, ProgramInfo, the Dialogs.ps1 dialogs, MainWindow, and 93 single
   FindName('X') calls in 8 files. Match both forms loosely so every page is covered and the test keeps its promise.
-- [ ] **5.28.9 - a full drive other than C: needs its own button** (QA, 2026-12-12): "Open Disk cleanup" barely helps on
+- [x] (done in 5.28.8, group 6: What's using this drive window - UI\DiskUsageDialog.ps1; Health, Overview and drive lines share Get-YumDiskFullness, under 10% almost full / under 15% getting full) **a full drive other than C: needs its own button** (QA, 2026-12-12): "Open Disk cleanup" barely helps on
   a full D: (the junk is on C:; only D:'s Recycle Bin is freed). Give that health line a button that opens D: itself, or
   better (do it ourselves) bring back an in-app biggest-folders view - Get-YumDiskUsage exists but has no page. Also
   line up the thresholds: the dashboard says "almost full" under 10% free, the health check warns under 15%.
