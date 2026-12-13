@@ -20,8 +20,9 @@
   was. -ProductionLimits keeps YUMRAM's own limits (then "partly checked" can differ by timing alone).
   -AllRules also switches on the rules YUMRAM keeps off for false alarms: they fire on ordinary files, so the
   comparison sees many more finds (every one must still be the same).
-  Resumable: progress goes to -State (default: a folder in %TEMP% named after the folders, the sample size and the two
-  engine sources - a changed engine starts its own). Run the same command again to continue where it stopped (Ctrl+C
+  Resumable: progress goes to -State (default: a folder in C:\YUMRAM-testdata named after the folders, the sample size
+  and the two engine sources - a changed engine starts its own; outside a Full scan's folders, as its file lists name
+  rule files and a rule matches them). Run the same command again to continue where it stopped (Ctrl+C
   is safe); -Restart starts over. A summary (summary.md in the state folder, also printed) comes at the end.
   Exit code: 0 = every file compared and identical; 1 = at least one difference; 2 = stopped before the end. 3 = no threat-database rule files found (nothing real to compare).
   Usage (folders as a list, or as one text with ";" between them):
@@ -135,7 +136,7 @@ function Get-CompareKey([string]$Text){
     try{ return (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text)) | Select-Object -First 6 | ForEach-Object { $_.ToString('x2') }) -join '') }finally{ $sha.Dispose() }
 }
 $engineKey=Get-CompareKey ($oldText+'|'+$newText+'|'+$ProductionLimits+'|'+$RegexTimeoutSeconds+'|'+$AllRules)
-if(-not $State){ $State=Join-Path $env:TEMP ('yum-compare-'+(Get-CompareKey ((($Folder | ForEach-Object { $_.ToLowerInvariant() }) -join '|')+'|'+$MaxFiles+'|'+$engineKey))) }
+if(-not $State){ $State=Join-Path 'C:\YUMRAM-testdata' ('yum-compare-'+(Get-CompareKey ((($Folder | ForEach-Object { $_.ToLowerInvariant() }) -join '|')+'|'+$MaxFiles+'|'+$engineKey))) }
 $State=[IO.Path]::GetFullPath($State)
 if($Restart -and [IO.Directory]::Exists($State)){ [IO.Directory]::Delete($State,$true) }
 if(-not [IO.Directory]::Exists($State)){ [void][IO.Directory]::CreateDirectory($State) }
