@@ -155,7 +155,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - **Smaller** (8, CEO group 6):
   - [x] (done in 5.28.8, group 6) CPU card reads Restrained.Values without a lock (MainWindow.ps1:698) - also the CPU care summary and Free RAM; Get-YumCpuBalanceHeld
   - [x] (done in 5.28.8, group 6) Guard watchdog Ps.Stop() can block (Guard.ps1:386) - BeginStop, set aside, freed once stopped
-  - [ ] One access-denied folder skips the whole subtree (ScanEngine.cs:2133)
+  - [x] (done in 5.28.8, group 6) One access-denied folder skips the whole subtree (ScanEngine.cs:2133) - files and sub-folders listed on their own; a part-way failure keeps what was found
   - [ ] Kill switch only for /0 routes (VpnTunnel.cs:468-470)
   - [x] (done in 5.28.8, group 1: d9028ba, 6c077e6, a976a25) Unsigned threat database accepted until a signed one was seen; CI signer
         published unsigned if the key was missing (ClamAv.ps1:116-118, Sign-ThreatDb.ps1:16)
@@ -297,7 +297,12 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (done in 5.28.8, group 6) **unknown saved theme name** (QA, 2026-12-12; not new): a saved name YUMRAM never had (e.g. 'Nonsense')
   still draws Classic's dark colours and no card is ticked in Settings. Map it to System (Follow Windows) in
   Resolve-YumThemeName and rewrite the config, like the merged names.
-- [x] (code done in 5.28.8, group 6; the worker goes live when the CEO deploys it) **results server hardening** (QA claim check of Docs/SHARED-DATA.md, 2026-12-12; not urgent): the server
+- [ ] **5.28.9 - results server: remove /export** (CEO 2026-12-13): under the "Yes, automatic" plan nobody downloads
+  individual results, so take the /export route (and exportAllowed) out of Server/community-worker.js; the CEO deletes
+  the EXPORT_TOKEN secret when that deploys. Tools/Build-CommunityKnowledge.ps1 reads an export today - decide with
+  the CEO what builds Community/cpu-community.json instead (e.g. the worker publishes only the combined numbers), and
+  update Docs/COMMUNITY.md and SHARED-DATA.md. Deploy + rollback steps to the CEO as for 61529aa.
+- [x] (done in 5.28.8, group 6: 61529aa, live on yumram-results as version 9d1f291e on 2026-12-13; rollback 62eb1801) **results server hardening** (QA claim check of Docs/SHARED-DATA.md, 2026-12-12; not urgent): the server
   does not check a benchmark result's Game against Light/Medium/Heavy (any 20 characters pass; the app only sends the
   class); a published CPU entry takes Laptop/Hybrid/CacheGroups from the first PC in its group - use a majority vote so
   it is never one person's value. Deploy the worker only with the CEO (Docs/COMMUNITY.md), and update SHARED-DATA.md.

@@ -164,6 +164,33 @@ try{
     Assert-That ($st.Message -like 'Virus scan finished: * files checked, nothing found (1 only partly checked - see the report). Report: *') ('Finish message: {0}' -f $st.Message)
     'Coverage groups: OK'
 
+    # ---- 5b. 5.28.8 (audit): a folder whose file list fails part-way still has its sub-folders scanned, and a sub-folder
+    # list that fails part-way keeps the ones it found (one try covered both before). Stand-in listings that fail after
+    # their first entry, like a drive that stops answering.
+    if(-not ('YumTestFlakyList2' -as [type])){ Add-Type -TypeDefinition @"
+using System; using System.Collections.Generic; using System.IO; using System.Linq;
+public static class YumTestFlakyList2 {
+    static IEnumerable<string> FirstThenFail(string[] items) { yield return items[0]; throw new UnauthorizedAccessException("stand-in: listing stopped"); }
+    public static Func<string, IEnumerable<string>> Files(string root) { return d => d == root ? FirstThenFail(Directory.GetFiles(d).OrderBy(x => x, StringComparer.Ordinal).ToArray()) : Directory.EnumerateFiles(d); }
+    public static Func<string, IEnumerable<string>> Dirs(string root) { return d => d == root ? FirstThenFail(Directory.GetDirectories(d).OrderBy(x => x, StringComparer.Ordinal).ToArray()) : Directory.EnumerateDirectories(d); }
+    public static Func<string, IEnumerable<string>> Never() { return d => { throw new UnauthorizedAccessException("no"); }; }
+}
+"@ }
+    $fr=Join-Path $tmp 'flaky'; foreach($sd in 'a','b','b\deep','c'){ New-Item -ItemType Directory (Join-Path $fr $sd) -Force | Out-Null }
+    foreach($fp in 'one.txt','two.txt','a\in-a.txt','b\deep\in-deep.txt','c\in-c.txt'){ [IO.File]::WriteAllText((Join-Path $fr $fp),('x '+$marker)) }
+    $e.ListFiles=[YumTestFlakyList2]::Files($fr)
+    $s=& $mk; $e.ScanTree([string[]]@($fr),$s,[string[]]@())
+    $got=@($s.Found | ForEach-Object { [IO.Path]::GetFileName([string]$_.Path) } | Sort-Object -Unique)
+    Assert-That (($got -join ',') -eq 'in-a.txt,in-c.txt,in-deep.txt,one.txt' -and $e.Errors -eq 1) ('File list failed part-way: every sub-folder still scanned, one error (found {0}; errors {1}).' -f ($got -join ','),$e.Errors)
+    $e.ListFiles=$null; $e.ListDirs=[YumTestFlakyList2]::Dirs($fr)
+    $s=& $mk; $e.ScanTree([string[]]@($fr),$s,[string[]]@())
+    $got=@($s.Found | ForEach-Object { [IO.Path]::GetFileName([string]$_.Path) } | Sort-Object -Unique)
+    Assert-That (($got -join ',') -eq 'in-a.txt,one.txt,two.txt' -and $e.Errors -eq 1) ('Sub-folder list failed part-way: the files and the folder found before it are scanned (found {0}; errors {1}).' -f ($got -join ','),$e.Errors)
+    $e.ListFiles=[YumTestFlakyList2]::Never(); $e.ListDirs=[YumTestFlakyList2]::Never()
+    $s=& $mk; $e.ScanTree([string[]]@($fr),$s,[string[]]@()); $e.ListFiles=$null; $e.ListDirs=$null
+    Assert-That (@($s.Found).Count -eq 0 -and $e.Errors -eq 1) ('A folder that cannot be opened at all counts once (errors {0}).' -f $e.Errors)
+    'Folder listing: OK'
+
     # ---- 6. Wiring
     $ys=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\YumScan.ps1'))
     Assert-That ($ys -match 'StreamsScanned' -and $ys -match 'LinksSkipped' -and $ys -match 'OnlineOnlySkipped') 'The scan log says what was checked and what was not.'

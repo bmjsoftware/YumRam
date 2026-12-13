@@ -1,4 +1,4 @@
-// Copyright (C) 2026 BMJ Software
+﻿// Copyright (C) 2026 BMJ Software
 // YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 //
 // 5.27.6: YUMRAM's own scan engine (user: "we want to create our own antivirus ... once ours surpasses theirs").
@@ -2143,6 +2143,9 @@ namespace YumScan
         public System.Collections.Concurrent.ConcurrentQueue<string> BigSkipped = new System.Collections.Concurrent.ConcurrentQueue<string>();   // "bytes|path"
         int bigNamed; public int BigSkippedTotal { get { return bigNamed; } }
         public int Errors, Skipped;
+        // 5.28.8: how ScanTree lists a folder (null = Directory.EnumerateFiles / EnumerateDirectories). Tests use them to
+        // stand in for a listing that fails part-way.
+        public Func<string, IEnumerable<string>> ListFiles, ListDirs;
         public void ScanTree(string[] targets, System.Collections.Hashtable shared, string[] excludeDirs)
         {
             var found = shared["Found"] as System.Collections.IList; int files = 0; var filesShown = new int[1]; Errors = 0; Skipped = 0; CleanSkipped = 0; ChangedDuringScan = 0; StreamsScanned = 0; LinksSkipped = 0; OnlineOnlySkipped = 0; PartlyRead = 0; Excluded = 0; BigSkipped = new System.Collections.Concurrent.ConcurrentQueue<string>(); bigNamed = 0;
@@ -2255,18 +2258,23 @@ namespace YumScan
             {
                 string d = stack.Pop();
                 if (excl.Contains(d.TrimEnd('\\').ToLowerInvariant())) { Excluded++; continue; }
-                try
+                // 5.28.8 (audit): files and sub-folders are listed on their own. One try used to cover both, so a folder
+                // whose file list failed part-way lost every sub-folder under it, and a sub-folder list that failed
+                // part-way lost the ones already found. A folder that cannot be opened at all counts once.
+                bool filesListed = true;
+                try { foreach (string f in (ListFiles != null ? ListFiles(d) : Directory.EnumerateFiles(d))) { if (cancelled()) break; add(f); } }
+                catch (Exception) { filesListed = false; System.Threading.Interlocked.Increment(ref Errors); }
+                var subs = new List<string>();
+                try { foreach (string s in (ListDirs != null ? ListDirs(d) : Directory.EnumerateDirectories(d))) subs.Add(s); }
+                catch (Exception) { if (filesListed) System.Threading.Interlocked.Increment(ref Errors); }
+                subs.Reverse();
+                foreach (string s in subs)
                 {
-                    foreach (string f in Directory.EnumerateFiles(d)) { if (cancelled()) break; add(f); }
-                    var subs = new List<string>(Directory.EnumerateDirectories(d)); subs.Reverse();
-                    foreach (string s in subs)
-                    {
-                        // Junctions and folder links are not followed; a OneDrive (cloud) folder is a real folder and is.
-                        try { if ((File.GetAttributes(s) & FileAttributes.ReparsePoint) != 0 && FileVault.IsLink(s)) { System.Threading.Interlocked.Increment(ref LinksSkipped); continue; } } catch (Exception) { continue; }
-                        stack.Push(s);
-                    }
+                    // Junctions and folder links are not followed; a OneDrive (cloud) folder is a real folder and is.
+                    // A sub-folder whose kind cannot be read is not opened (it may be a link) and is counted, not dropped quietly.
+                    try { if ((File.GetAttributes(s) & FileAttributes.ReparsePoint) != 0 && FileVault.IsLink(s)) { System.Threading.Interlocked.Increment(ref LinksSkipped); continue; } } catch (Exception) { System.Threading.Interlocked.Increment(ref Errors); continue; }
+                    stack.Push(s);
                 }
-                catch (Exception) { System.Threading.Interlocked.Increment(ref Errors); }
             }
             }
             finally { queue.CompleteAdding(); foreach (var th in workers) th.Join(); queue.Dispose(); shared["Files"] = files; TidyMemory(); }
