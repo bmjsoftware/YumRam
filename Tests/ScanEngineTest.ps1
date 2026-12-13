@@ -275,6 +275,8 @@ $s58=[ordered]@{
     'P09 emdash.ps1'=$U8.GetBytes((('Start-Process {0} -ArgumentList ''{1}NoP {1}w hid'+'den {1}e'+'c {2}''') -f $ps,$em,$b64))
     'P09 ansidash.cmd'=$W1252.GetBytes((('{0} {1}w hid'+'den {1}e'+'nc {2}') -f $ps,$en,$b64))
     'P10 caret.bat'=$A.GetBytes('@echo off'+"`r`n"+'p^ow'+'ershell -w h^id'+'den -e^n'+'c '+$b64)
+    'QA array.ps1'=$A.GetBytes('Start-Process '+$ps+' -ArgumentList ''-w'',''hid'+'den'',''-e'+'nc'',''' +$b64+'''')
+    'QA array16.ps1'=[Text.Encoding]::Unicode.GetBytes('Start-Process '+$ps+' -ArgumentList "-w", "hid'+'den", "-e'+'nc", "' +$b64+'"')
 }
 foreach($k in $s58.Keys){ Assert-That ((Get-HeurThreat ($k.Split(' ')[1]) $s58[$k]) -eq 'Heuristic.Suspicious.Script') ('#58 {0} is suspicious.' -f $k) }
 $n58=[ordered]@{

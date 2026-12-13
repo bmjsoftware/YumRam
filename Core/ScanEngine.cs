@@ -1538,10 +1538,11 @@ namespace YumScan
         // 5.28.8 (GitHub #58): PowerShell also takes "/", an en dash, em dash or horizontal bar as the option dash (U+FFFD is
         // an ANSI-saved dash read as UTF-8). The dash must start a word, so paths and URLs do not count.
         const string Dash = @"(?<=^|[\s""'(,;=])[-/–—―�]";
-        static readonly Regex B64Run = new Regex(Dash + @"(e|ec|en|enc|enco|encod|encodedcommand)\s+[""']?[A-Za-z0-9+/=]{40,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        // QA: the options may also be an array ('-w','hidden','-enc','...'), so quotes and commas can separate them.
+        static readonly Regex B64Run = new Regex(Dash + @"(e|ec|en|enc|enco|encod|encodedcommand)[""']?[\s,][\s,""']*[A-Za-z0-9+/=]{40,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex LongB64 = new Regex(@"[A-Za-z0-9+/]{2000,}={0,2}", RegexOptions.CultureInvariant);
         static readonly Regex Quoted = new Regex("'[^']*'|\"[^\"]*\"", RegexOptions.CultureInvariant);
-        static readonly Regex Hidden = new Regex(Dash + @"(w|wi|win|window|windowstyle)\s+[""']?(hidden|1)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex Hidden = new Regex(Dash + @"(w|wi|win|window|windowstyle)[""']?[\s,][\s,""']*(hidden|1)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex NoProfile = new Regex(Dash + @"(nop|noni)|\bbypass\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         public static ScanHit Check(string name, byte[] buf, int len)
