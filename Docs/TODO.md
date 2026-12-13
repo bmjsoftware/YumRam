@@ -279,12 +279,6 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   limits as entries grow (running totals instead of re-reading everything; tell the CEO the entry count of the first
   limit); tests; SHARED-DATA.md and COMMUNITY.md wording for QA's claim check; send the CEO the final file and cron
   setting to deploy on the owner's go.
-- [x] **5.28.9 (#59 items 1-3) - full scan speed, QA passed, merged to main** (2026-12-13):
-  item 1 clean-file memory survives the daily threat-database update (wt-scancache db0a14b; QA: Tools\Compare-ScanCacheDelta.ps1);
-  items 2-3 faster first pass and common-text checks, 2.2x per worker on the 4,000-file sample, same finds on 20,000 files
-  (wt-scanspeed e7149cf, c95bf69; QA overnight Compare-ScanEngines on 770,409 files: identical, new engine 57% of the old time). Release-note lines:
-  - "Virus scan: a full scan after the daily threat-database update no longer checks every file again - only against the new rules."
-  - "Virus scan: full scans spend about 40% less time on each file, and find exactly the same."
 - [ ] **5.28.9 (#59) - scan memory: collect on memory in use, not on bytes read** (QA run4, 2026-12-12): CollectAfterBytes
   128 MB did 4x the full collections of 384 MB (731 vs 180 by the Steam folder, about 2,000 s in), each pausing all
   workers 1-2 s with the threat database loaded - 18% fewer files at that point for about 50 MB less peak. 5.28.8 is
