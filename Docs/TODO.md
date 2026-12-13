@@ -162,7 +162,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   - [x] (done in 5.28.8, group 1: ccfc91d) Sign-UpdateManifest signed whatever GitHub serves without comparing to a local build
   - [x] (done in 5.28.8, group 1: a89da5d) Old-repo update fallback on any error (now only on "not found") and file: URLs accepted
         (now https only; file: only for a feed set on this PC) (Updates.ps1:53-61, 170-191)
-  - [ ] GamePower drops the record if restoring the plan fails (GamePower.ps1:153-162)
+  - [x] (done in 5.28.8, group 6) GamePower drops the record if restoring the plan fails (GamePower.ps1:153-162) - keeps it, retries each minute up to 10 times
   - [ ] Four dialogs in Dialogs.ps1:135-416, 1185-1426 are never opened (delete or wire up)
 
 **Ease of use (owner rule: every warning has an obvious fix button, plain words)**

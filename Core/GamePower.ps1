@@ -144,14 +144,18 @@ function Set-YumGamePowerNote([string]$Text,[string]$Kind='Info'){
 
 function Restore-YumGamePower {
     # Puts the plan from before the game back - only while YUMRAM still owns the change. Returns a short result text.
-    param([string]$Reason='the game closed',[switch]$ForSession)
+    # 5.28.8 (audit): when Windows refuses to switch back, YUMRAM keeps the change as its own (also in game-power.json)
+    # and tries again a minute later, up to 10 times - it used to forget it at once, leaving the game plan on for good.
+    # The warning stays a warning (it was turned back into a plain note). -Now: for tests.
+    param([string]$Reason='the game closed',[switch]$ForSession,$Now=$null)
     $st=Get-YumGamePowerState
     if($ForSession){ $st.SessionOff=$true }
     if(-not [bool]$st.Owned){ return 'nothing to put back' }
+    $now=$(if($null -ne $Now){ [datetime]$Now }else{ [datetime]::UtcNow })
+    if($null -ne $st['RetryAt'] -and $now -lt [datetime]$st['RetryAt']){ return 'waiting to try again' }
     $active=Get-YumActivePowerPlan
     $prev=[string]$st.Previous; $applied=[string]$st.Applied
-    $st.Owned=$false; $st.Applied=''
-    $text=''
+    $text=''; $keep=$false; $kind='Info'
     if($active -and $active -ne $applied){
         $text=('{0}: your current plan "{1}" stays - it was changed after YUMRAM switched, so YUMRAM leaves it.' -f $Reason,(Get-YumPowerPlanName $active))
     } elseif(-not (@(& $script:YumPowerApi.List) -contains $prev)){
@@ -159,13 +163,21 @@ function Restore-YumGamePower {
     } else {
         $r=& $script:YumPowerApi.Set $prev
         if($r -eq 0 -and (Get-YumActivePowerPlan) -eq $prev){ $text=('{0}: "{1}" is back.' -f $Reason,(Get-YumPowerPlanName $prev)) }
-        else{ $text=('{0}: Windows did not switch back to "{1}" (error {2}). Pick it in Settings > System > Power.' -f $Reason,(Get-YumPowerPlanName $prev),$r); $st.Note=$text; $st.NoteKind='Warn'; try{ Save-YumGamePowerState -State $st }catch{}; try{ Write-YumLog ('Gaming power mode: '+$text) }catch{}; return $text }
+        else{
+            $tries=1; if($null -ne $st['RestoreTries']){ $tries=[int]$st['RestoreTries']+1 }; $st.RestoreTries=$tries; $kind='Warn'
+            if($tries -lt 10){
+                $keep=$true; $st.RetryAt=$now.AddMinutes(1)
+                $text=('{0}: Windows did not switch back to "{1}" yet (error {2}) - YUMRAM tries again in a minute.' -f $Reason,(Get-YumPowerPlanName $prev),$r)
+            } else {
+                $text=('{0}: Windows did not switch back to "{1}" (error {2}). Pick it in Settings > System > Power.' -f $Reason,(Get-YumPowerPlanName $prev),$r)
+            }
+        }
     }
+    if(-not $keep){ $st.Owned=$false; $st.Applied=''; $st.RestoreTries=0; $st.RetryAt=$null }
     try{ Save-YumGamePowerState -State $st }catch{}
-    Set-YumGamePowerNote $text
+    Set-YumGamePowerNote $text $kind
     return $text
 }
-
 function Invoke-YumGamePowerTick {
     # Called about once a second by the controller. -GameRunning / -Settings / -OnBattery: for tests.
     param([Nullable[bool]]$GameRunning=$null,$Settings=$null,[Nullable[bool]]$OnBattery=$null)

@@ -99,6 +99,18 @@ try{
     & $reset; $pc.Fail=$true; $pc.Sets=0; Invoke-YumGamePowerTick -GameRunning $true -Settings $on; Invoke-YumGamePowerTick -GameRunning $true -Settings $on
     Assert-That ($pc.Active -eq $BAL -and $pc.Sets -eq 1 -and -not (Test-Path $file) -and $script:Yum.GamePower.Note -match 'did not switch') 'Windows refuses: tried once, reported, not retried, nothing left to undo.'
     $pc.Fail=$false; Invoke-YumGamePowerTick -GameRunning $false -Settings $on
+    # 5.28.8 (audit): Windows refuses to switch BACK - YUMRAM keeps the change (also on disk) and tries again a minute later.
+    & $reset; Invoke-YumGamePowerTick -GameRunning $true -Settings $on; $pc.Fail=$true; $pc.Sets=0; $t0=[datetime]::UtcNow
+    $r1=Restore-YumGamePower -Reason 'The game closed' -Now $t0
+    Assert-That ($pc.Active -eq $HIGH -and [bool]$script:Yum.GamePower.Owned -and (Test-Path $file) -and $r1 -match 'tries again in a minute' -and $script:Yum.GamePower.NoteKind -eq 'Warn') ('Switch back refused: still YUMRAM''s change, saved, a warning: '+$r1)
+    $r2=Restore-YumGamePower -Reason 'The game closed' -Now $t0.AddSeconds(30)
+    Assert-That ($r2 -eq 'waiting to try again' -and $pc.Sets -eq 1) 'Not retried every second.'
+    $pc.Fail=$false; $r3=Restore-YumGamePower -Reason 'The game closed' -Now $t0.AddMinutes(2)
+    Assert-That ($pc.Active -eq $BAL -and -not [bool]$script:Yum.GamePower.Owned -and -not (Test-Path $file) -and $r3 -match 'is back') 'A minute later it works: the plan is back and nothing is left to undo.'
+    & $reset; Invoke-YumGamePowerTick -GameRunning $true -Settings $on; $pc.Fail=$true; $rN=''
+    for($i=0;$i -lt 10;$i++){ $rN=Restore-YumGamePower -Reason 'The game closed' -Now $t0.AddMinutes(2*$i) }
+    Assert-That (-not [bool]$script:Yum.GamePower.Owned -and -not (Test-Path $file) -and $rN -match 'Pick it in Settings' -and $script:Yum.GamePower.NoteKind -eq 'Warn') ('After 10 refusals it stops and says what to do: '+$rN)
+    $pc.Fail=$false; $pc.Active=$BAL
     & $reset; Invoke-YumGamePowerTick -GameRunning $true -Settings $on; $pc.Plans=@($HIGH,$SAVER); Invoke-YumGamePowerTick -GameRunning $false -Settings $on
     Assert-That ($pc.Active -eq $HIGH -and $script:Yum.GamePower.Note -match 'no longer on this PC') 'The old plan was removed: the current one stays and the note says why.'
     $pc.Plans=@($BAL,$HIGH,$SAVER); $pc.Active=$BAL
