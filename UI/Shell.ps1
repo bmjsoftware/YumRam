@@ -25,7 +25,7 @@ function Test-YumShellAvailable {
 function Get-YumPageTitle {
     param([string]$Key)
     switch($Key){
-        'Overview'{'Overview'};'Health'{'Health check'};'Processes'{"What's running"};'ReclaimCenter'{'Reclaim Center'};'Startup'{'Startup apps'};'WindowsBloat'{'Windows bloat'};'DiskCleanup'{'Disk cleanup'};'Uninstaller'{'Uninstall programs'};'Security'{'Security'};'Vpn'{'VPN'};'Updates'{'Updates'};'Intelligence'{'Intelligence'};'Settings'{'Settings'};'About'{'About'}
+        'Overview'{'Overview'};'Health'{'Health check'};'Processes'{"What's running"};'ReclaimCenter'{'Reclaim Center'};'Startup'{'Startup apps'};'WindowsBloat'{'Windows bloat'};'DiskCleanup'{'Disk cleanup'};'Uninstaller'{'Uninstall programs'};'Security'{'Security'};'Vpn'{'VPN'};'Updates'{'Updates'};'Intelligence'{"What's on my PC"};'Settings'{'Settings'};'About'{'About'}
         default{$Key}
     }
 }
@@ -159,7 +159,7 @@ $script:YumEmptyListText=@{
     'Vpn'          =@{ Items=@('No VPN yet','Press Connect to set up YUMRAM''s free VPN in one step, or add a WireGuard config of your own. Your VPNs are listed here.') }
     'WindowsBloat' =@{ Apps=@('No apps to remove','Preinstalled Windows apps that are safe to remove are listed here. Press Check again; an empty list means they are already gone.')
                       Settings=@('No settings listed','Windows settings for ads, tips and tracking are listed here, each with its own switch. Press Check again to look now.') }
-    'Intelligence' =@{ IntelligenceResults=@('No scan yet','Press Run scan. Everything running or starting on this PC is identified and listed here; clear the search box if you typed in it.') }
+    'Intelligence' =@{ IntelligenceResults=@('Nothing identified yet','Press Run scan. Everything running or starting on this PC is identified and listed here; clear the search box if you typed in it.') }
 }
 function Set-YumEmptyListText {
     # Gives one list (Style CardList, UI\Xaml\Theme.xaml) its own empty-state words: a style based on the list's own,
@@ -500,12 +500,12 @@ function Update-YumSideScanUi {
         if(((Get-Date)-[datetime]$script:Yum['LastSideScanRead']).TotalSeconds -lt 1){return}
         $script:Yum['LastSideScanRead']=Get-Date
         $ui.SideScanPanel.Visibility='Visible'
-        if($scanning -and -not $research){ $ui.SideScanText.Text=' Scanning this PC…'; $ui.SideScanBar.IsIndeterminate=$true; return }
+        if($scanning -and -not $research){ $ui.SideScanText.Text=' Identifying programs…'; $ui.SideScanBar.IsIndeterminate=$true; return }
         $s=$null;try{ $s=Get-Content -LiteralPath (Get-YumResearchStatusPath) -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }catch{}
         if($null -ne $s -and [int]$s.Total -gt 0){
-            $ui.SideScanText.Text=(' Researching {0}/{1}: {2}' -f [int]$s.Index,[int]$s.Total,[string]$s.Name)
+            $ui.SideScanText.Text=(' Looking up online {0}/{1}: {2}' -f [int]$s.Index,[int]$s.Total,[string]$s.Name)
             $ui.SideScanBar.IsIndeterminate=$false; $ui.SideScanBar.Value=[math]::Min(100,[math]::Max(0,100.0*[int]$s.Index/[int]$s.Total))
-        } else { $ui.SideScanText.Text=' Researching…'; $ui.SideScanBar.IsIndeterminate=$true }
+        } else { $ui.SideScanText.Text=' Looking up online…'; $ui.SideScanBar.IsIndeterminate=$true }
     }catch{}
 }
 function Update-YumSidebarStatus {

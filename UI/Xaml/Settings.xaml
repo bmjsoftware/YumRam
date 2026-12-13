@@ -326,7 +326,7 @@
           <TextBlock Text="YUMRAM has no tracking, analytics or ads and no account. Everything it measures stays on this PC. Each feature that goes online has its own switch below, and each one does only what its text says." Style="{StaticResource PageIntro}"/>
           <TextBlock Text="Naming programs YUMRAM does not know" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <CheckBox x:Name="EnableOnlineResearch" Content="Online research for unidentified programs" Margin="0"/>
+            <CheckBox x:Name="EnableOnlineResearch" Content="Look up unknown programs online" Margin="0"/>
             <TextBlock Text="Sends the program, publisher and product name to Bing search, then opens up to 4 of the most trustworthy result pages (for example the publisher's own site) - those sites see an ordinary page visit. When off, programs are still identified locally (signatures, installed-software records, services, Store packages)." Style="{StaticResource Detail}"/>
           </StackPanel></Border>
           <TextBlock Text="Game results" Style="{StaticResource GroupTitle}"/>
@@ -415,7 +415,7 @@
           </StackPanel></Border>
           <!-- Kept for the code that reads them; the scanner always runs (hidden since 5.x). -->
           <Border Style="{StaticResource Group}" Visibility="Collapsed"><StackPanel>
-            <CheckBox x:Name="EnableSystemScanner" Content="Let Intelligence scan this PC (programs, services, Store apps, startup items)"/>
+            <CheckBox x:Name="EnableSystemScanner" Content="Let YUMRAM identify the programs on this PC (programs, services, Store apps, startup items)"/>
             <Grid Style="{StaticResource Row}" Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="140"/></Grid.ColumnDefinitions>
               <TextBlock Text="Most items per kind (at least 500 are always checked)" Style="{StaticResource RowLabel}" VerticalAlignment="Center"/><TextBox x:Name="ScannerMaxItems" Grid.Column="1"/></Grid>
           </StackPanel></Border>

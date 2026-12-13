@@ -166,8 +166,8 @@
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xECA5;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Windows bloat" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
           <TextBlock x:Name="NavHeadKnow" Text="Insight" Style="{StaticResource NavGroup}"/>
-          <Button x:Name="Intelligence" Style="{StaticResource NavButton}" ToolTip="Identify every program, service and app; unknown items are researched automatically. (Ctrl+5)" AutomationProperties.Name="Intelligence">
-            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xEA80;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Intelligence" Style="{StaticResource NavLabel}"/></StackPanel>
+          <Button x:Name="Intelligence" Style="{StaticResource NavButton}" ToolTip="Every program, service, app and startup item on this PC and what each one is. (Ctrl+5)" AutomationProperties.Name="What's on my PC">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xEA80;" Style="{StaticResource NavGlyph}"/><TextBlock Text="What's on my PC" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
           <!-- 5.28.4 (#10): crashes, freezes, black screens and restarts - recorded locally, explained after the restart -->
           <Button x:Name="Diagnostics" Style="{StaticResource NavButton}" ToolTip="Understand crashes, freezes, black screens and hardware problems: what Windows recorded, what it could mean and what to try. Recorded locally only." AutomationProperties.Name="Diagnostics">
@@ -239,8 +239,8 @@
         <Border x:Name="IntelBanner" Visibility="Collapsed" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,12">
           <DockPanel>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-              <Button x:Name="IntelLater" Content="Not now" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Hide this. Intelligence is always in the menu on the left."/>
-              <Button x:Name="IntelRun" Content="  Run Intelligence scan" Style="{StaticResource PrimaryButton}" MinWidth="190"/>
+              <Button x:Name="IntelLater" Content="Not now" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Hide this. What's on my PC is always in the menu on the left."/>
+              <Button x:Name="IntelRun" Content="Identify my programs" Style="{StaticResource PrimaryButton}" MinWidth="170" ToolTip="Opens What's on my PC and identifies every program on this PC, offline. Nothing is changed or removed."/>
             </StackPanel>
             <StackPanel VerticalAlignment="Center">
               <TextBlock Text="New here? Let YUMRAM get to know your PC first" FontWeight="SemiBold"/>

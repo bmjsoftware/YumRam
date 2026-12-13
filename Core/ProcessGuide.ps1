@@ -151,12 +151,12 @@ function Get-YumProcessExplanation {
             'Game'       {'A game that is running right now.'}
             'App'        {'A program you have open.'}
             'Background' {'A program running in the background without a window. It is often a helper for another app, an updater, or something that starts with Windows.'}
-            default      {'YUMRAM could not identify this yet. Open the Intelligence Center and run a scan to research it.'}
+            default      {"YUMRAM could not identify this yet. Open What's on my PC and press Identify programs."}
         }
     }
     if($null -eq $guide -and -not [string]::IsNullOrWhiteSpace($Company)){$what+=(' Made by {0}.' -f $Company)}
     if($null -ne $Record){
-        try{$r=[string]$Record.ResearchReason;if($Kind -eq 'Unknown' -and -not [string]::IsNullOrWhiteSpace($r)){$what+=(' Intelligence notes: {0}' -f ($r -split ';')[0])}}catch{}
+        try{$r=[string]$Record.ResearchReason;if($Kind -eq 'Unknown' -and -not [string]::IsNullOrWhiteSpace($r)){$what+=(' Notes: {0}' -f ($r -split ';')[0])}}catch{}
     }
     $safe=switch($Kind){
         'Windows'    {'No. Windows needs it. Closing it can freeze or restart your PC.'}

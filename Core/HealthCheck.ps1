@@ -11,7 +11,7 @@
 # the button read "Open DiskCleanup ›". The same friendly names, built in.
 function Get-YumHealthPageName {
     param([string]$Key)
-    $names=@{Overview='Overview';Health='Health check';Processes="What's running";ReclaimCenter='Reclaim Center';Startup='Startup apps';WindowsBloat='Windows bloat';DiskCleanup='Disk cleanup';Uninstaller='Uninstall programs';Security='Security';Vpn='VPN';Updates='Updates';Intelligence='Intelligence';Diagnostics='Diagnostics';Settings='Settings';About='About'}
+    $names=@{Overview='Overview';Health='Health check';Processes="What's running";ReclaimCenter='Reclaim Center';Startup='Startup apps';WindowsBloat='Windows bloat';DiskCleanup='Disk cleanup';Uninstaller='Uninstall programs';Security='Security';Vpn='VPN';Updates='Updates';Intelligence="What's on my PC";Diagnostics='Diagnostics';Settings='Settings';About='About'}
     if($Key -and $names.ContainsKey($Key)){ return $names[$Key] }
     return $Key
 }
