@@ -182,7 +182,13 @@ function Get-YumUpdateInfo {
         $json=$null; $errs=@(); $all404=$true
         foreach($u in @(Get-YumUpdateFeedUrls)){
             try{ $json=Invoke-YumUpdateRequest -Url $u; if($json){ break } }
-            catch{ $m=$_.Exception.Message; $errs+=$m; if($m -notmatch '404'){ $all404=$false } }
+            catch{
+                # 5.28.8 (QA safety item): only "not found" moves on to the next (former) home. Offline, a rate limit or a
+                # server error stops here - a temporary problem never sends YUMRAM to an address someone else could own.
+                $m=$_.Exception.Message; $errs+=$m; $ie=$_.Exception.InnerException
+                $nf=($m -match '\b404\b') -or ($_.Exception -is [IO.FileNotFoundException]) -or ($ie -is [IO.FileNotFoundException])
+                if(-not $nf){ $all404=$false; break }
+            }
         }
         if(-not $json){ if($all404){ throw '404 - no release' }; throw ($errs | Select-Object -Last 1) }
         $rel=$json | ConvertFrom-Json

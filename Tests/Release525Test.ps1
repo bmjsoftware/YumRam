@@ -33,7 +33,11 @@ try{
     $script:Yum.Config['UpdateFeedUrl']=('file:///'+$good.Replace('\','/'))   # this PC's own setting: a local test feed
     function Get-YumUpdateFeedUrls { return @(('file:///'+(Join-Path $dir 'missing.json').Replace('\','/')),('file:///'+$good.Replace('\','/'))) }
     $i=Get-YumUpdateInfo
-    Assert-That ([string]$i.Latest -eq '1.0.0' -and $i.Status -eq 'UpToDate') ('The second address answers when the first fails ({0}: {1}).' -f $i.Status,$i.Message)
+    Assert-That ([string]$i.Latest -eq '1.0.0' -and $i.Status -eq 'UpToDate') ('The second address answers when the first is not found ({0}: {1}).' -f $i.Status,$i.Message)
+    # 5.28.8 (QA): any other failure (offline, rate limit, server error) stops - the former home is not asked.
+    function Get-YumUpdateFeedUrls { return @(('file:///'+$dir.Replace('\','/')),('file:///'+$good.Replace('\','/'))) }
+    $i=Get-YumUpdateInfo
+    Assert-That ($i.Status -eq 'Error' -and -not [string]$i.Latest) ('A failure other than "not found" does not move on to the next address ({0}: {1}).' -f $i.Status,$i.Message)
 } finally { $script:Yum.Config['UpdateFeedUrl']=''; Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 
 # 5.28.8 (QA safety item): only https:// - a file: address only when this PC's own settings name a local feed or mirror.
