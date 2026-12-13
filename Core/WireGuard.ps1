@@ -163,10 +163,37 @@ function Get-YumWireGuardTunnels {
         $engine=if($t.PSObject.Properties['Engine'] -and [string]$t.Engine){[string]$t.Engine}else{'WireGuard'}
         $svc=$null; try{ $svc=Get-Service -Name (Get-YumTunnelServiceName $t) -ErrorAction Stop }catch{}
         $running=($null -ne $svc -and [string]$svc.Status -eq 'Running'); $err=''; $hs=$null; $own=''; $started=$null
-        if($engine -eq 'YUMRAM'){ $st=Get-YumOwnTunnelStatus -Name ([string]$t.Name); if($st){ if([string]$st.State -eq 'Failed'){ $err=[string]$st.Error }; try{ if([string]$st.LastHandshake){ $hs=[datetime]::Parse([string]$st.LastHandshake).ToLocalTime() } }catch{}; $own=[string]$st.State; try{ if($st.PSObject.Properties['Started'] -and [string]$st.Started){ $started=[datetime]::Parse([string]$st.Started).ToLocalTime() } }catch{} } }
+        if($engine -eq 'YUMRAM'){ $st=Get-YumOwnTunnelStatus -Name ([string]$t.Name); if($st){ if([string]$st.State -eq 'Failed'){ $err=[string]$st.Error }; try{ if([string]$st.LastHandshake){ $hs=[datetime]::Parse([string]$st.LastHandshake).ToLocalTime() } }catch{}; $own=[string]$st.State; try{ if($st.PSObject.Properties['Started'] -and [string]$st.Started){ $started=[datetime]::Parse([string]$st.Started).ToLocalTime() } }catch{}; try{ if($st.PSObject.Properties['RxBytes']){ Add-YumTunnelTrafficSample -Name ([string]$t.Name) -Rx ([long]$st.RxBytes) -Tx ([long]$st.TxBytes) } }catch{} } }
         $out+=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Server=[string]$t.Server;Provider=[string]$t.Provider;KillSwitch=[bool]$t.KillSwitch;Engine=$engine;Installed=($null -ne $svc);Running=($running -and -not $err);Status=$(if($svc){[string]$svc.Status}else{'Missing'});Error=$err;LastHandshake=$hs;EngineState=$own;Started=$started}
     }
     return $out
+}
+
+function Add-YumTunnelTrafficSample {
+    # 5.28.9 (GitHub #60): each tunnel's byte counters (YumTunnel.exe writes them every 3 s) over the last 3 minutes, so
+    # "bytes go out and nothing comes back" can be told from "idle". Kept in $script:Yum, which the page's background
+    # checks share. One sample per 5 s is enough; counters that went down mean the tunnel restarted.
+    param([string]$Name,[long]$Rx,[long]$Tx,[datetime]$Now=(Get-Date))
+    if(-not $Name){ return }
+    $all=$script:Yum['VpnTraffic']; if($null -eq $all){ $all=[hashtable]::Synchronized(@{}); $script:Yum['VpnTraffic']=$all }
+    $list=@(@($all[$Name]) | Where-Object { $null -ne $_ -and ($Now-[datetime]$_.At).TotalSeconds -le 180 -and ($Now-[datetime]$_.At).TotalSeconds -ge 0 })
+    if($list.Count){
+        $last=$list[$list.Count-1]
+        if($Rx -lt [long]$last.Rx -or $Tx -lt [long]$last.Tx){ $list=@() }
+        elseif(($Now-[datetime]$last.At).TotalSeconds -lt 5){ return }
+    }
+    $all[$Name]=@($list)+@([pscustomobject]@{At=$Now;Rx=$Rx;Tx=$Tx})
+}
+
+function Test-YumTunnelSendingUnanswered {
+    # 5.28.9 (GitHub #60): $true when, over the last 30 s or more, bytes went out and none came back.
+    param([string]$Name,[object[]]$Samples)
+    if(-not $PSBoundParameters.ContainsKey('Samples')){ $Samples=@(); try{ $all=$script:Yum['VpnTraffic']; if($null -ne $all){ $Samples=@($all[$Name]) } }catch{} }
+    $s=@($Samples | Where-Object { $null -ne $_ }); if($s.Count -lt 2){ return $false }
+    $new=$s[$s.Count-1]
+    $old=@($s | Where-Object { ([datetime]$new.At-[datetime]$_.At).TotalSeconds -ge 30 } | Select-Object -Last 1)
+    if(-not $old.Count){ return $false }
+    return ([long]$new.Tx -gt [long]$old[0].Tx -and [long]$new.Rx -eq [long]$old[0].Rx)
 }
 
 function Get-YumTunnelLiveness {
@@ -174,7 +201,10 @@ function Get-YumTunnelLiveness {
     # every 2 minutes while the tunnel is used (YUMRAM's engine writes the time every 3 s), so no answer for 5 minutes,
     # or none 60 s after starting, means nothing gets through - and with the kill switch on, nothing gets out at all.
     # Returns @{Level=Good|Info|Warning; StateText; Text}. Tunnels on the WireGuard app report no handshake: service state only.
-    param($Tunnel,[datetime]$Now=(Get-Date))
+    # 5.28.9 (GitHub #60): WireGuard drops a session's keys 3 minutes after its handshake (Reject-After-Time) and, while
+    # anything is sent, makes a new one every 2 - so 3 minutes without one while bytes go out and none come back means the
+    # server stopped answering. Said then, not after 5 minutes. -Samples is for tests (else the ones kept for the tunnel).
+    param($Tunnel,[datetime]$Now=(Get-Date),[object[]]$Samples)
     $ks=if($Tunnel.KillSwitch){'kill switch on (nothing leaks if the tunnel drops)'}else{'kill switch off (only some traffic goes through it)'}
     if($Tunnel.Error){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Did not connect: {0}' -f $Tunnel.Error)} }
     if(-not $Tunnel.Running){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Not connected - {0}.' -f $ks)} }
@@ -187,7 +217,8 @@ function Get-YumTunnelLiveness {
             if($null -ne $st -and ($Now-$st).TotalSeconds -gt 60){ return [pscustomobject]@{Level='Warning';StateText='No answer';Text=('On, but the VPN server has not answered since {0:t}.{1} Disconnect, check the internet, and connect again.' -f $st,$block)} }
             return [pscustomobject]@{Level='Info';StateText='Connecting';Text=('Connecting - waiting for the VPN server to answer.{0}' -f $block)}
         }
-        if(($Now-$hs).TotalMinutes -gt 5){ return [pscustomobject]@{Level='Warning';StateText='No answer';Text=('On, but the VPN server last answered at {0:t}.{1} Disconnect and connect again.' -f $hs,$block)} }
+        $quiet=$false; if(($Now-$hs).TotalSeconds -gt 180){ $quiet=$(if($PSBoundParameters.ContainsKey('Samples')){ Test-YumTunnelSendingUnanswered -Name ([string]$Tunnel.Name) -Samples $Samples }else{ Test-YumTunnelSendingUnanswered -Name ([string]$Tunnel.Name) }) }
+        if($quiet -or ($Now-$hs).TotalMinutes -gt 5){ return [pscustomobject]@{Level='Warning';StateText='No answer';Text=('On, but the VPN server last answered at {0:t}.{1} Press Reconnect, or disconnect.' -f $hs,$block)} }
     }
     return [pscustomobject]@{Level='Good';StateText='Connected';Text=('Connected - {0}{1}.' -f $ks,$(if($hs){', server answered {0:t}' -f $hs}else{''}))}
 }

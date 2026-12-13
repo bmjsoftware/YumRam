@@ -1,0 +1,76 @@
+﻿#requires -Version 5.1
+# Copyright (C) 2026 BMJ Software
+# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
+# 5.28.9 (GitHub #60): a connected VPN whose server stops answering is noticed in the background (also with the VPN page
+# closed): one tray message, a "Reconnect the VPN" tray item, cleared again once the server answers.
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+$repoRoot=Split-Path -Parent $PSScriptRoot
+function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
+. (Join-Path $repoRoot 'App\Bootstrap.ps1'); Initialize-YumConfig
+
+# Stand-ins: one tunnel on YUMRAM's engine, its status file, and the tray.
+$script:fake=[pscustomobject]@{State='Connected';LastHandshake=(Get-Date).AddSeconds(-200).ToUniversalTime().ToString('o');Started=(Get-Date).AddMinutes(-30).ToUniversalTime().ToString('o');RxBytes=5000;TxBytes=9900}
+$script:notices=New-Object System.Collections.ArrayList
+function Get-YumWireGuardList { @([pscustomobject]@{Name='yum-test';Label='Test server';Server='192.0.2.1';Provider='';KillSwitch=$true;Engine='YUMRAM'}) }
+function Get-YumOwnTunnelStatus { param([string]$Name) if($Name -eq 'yum-test'){ return $script:fake }; return $null }
+function Show-YumTrayNotice { param([string]$Title,[string]$Text,[switch]$Warning,[string]$OnClick) [void]$script:notices.Add([pscustomobject]@{Title=$Title;Text=$Text;Warning=[bool]$Warning;OnClick=$OnClick}) }
+function Show-YumToast { param([string]$Text,[string]$Kind,[int]$Seconds) }
+
+$now=Get-Date
+$script:Yum['VpnTraffic']=[hashtable]::Synchronized(@{})
+$script:Yum['VpnTraffic']['yum-test']=@([pscustomobject]@{At=$now.AddSeconds(-40);Rx=5000;Tx=9000})
+$script:Yum['VpnNoAnswer']=''; $script:Yum['VpnWatchAt']=$null
+
+Invoke-YumVpnLivenessWatch
+Assert-That ([string]$script:Yum['VpnNoAnswer'] -eq 'yum-test') ('Sending with no answer for 3+ minutes is seen in the background (got "{0}").' -f $script:Yum['VpnNoAnswer'])
+Assert-That ($script:notices.Count -eq 1 -and $script:notices[0].Warning -and $script:notices[0].OnClick -eq 'vpn' -and $script:notices[0].Title -match 'VPN not answering' -and $script:notices[0].Text -match 'Reconnect') ('One tray warning that opens the VPN page (got {0}).' -f $script:notices.Count)
+
+# Within 10 s: nothing is read again. After that: still no answer = no second message.
+Invoke-YumVpnLivenessWatch
+$script:Yum['VpnWatchAt']=(Get-Date).AddSeconds(-11); $script:fake.TxBytes=10200
+Invoke-YumVpnLivenessWatch
+Assert-That ($script:notices.Count -eq 1 -and [string]$script:Yum['VpnNoAnswer'] -eq 'yum-test') ('The warning is said once, not every 10 s (got {0}).' -f $script:notices.Count)
+
+# The server answers again: cleared (the tray item hides, the tray text goes back to RAM).
+$script:fake.LastHandshake=(Get-Date).AddSeconds(-5).ToUniversalTime().ToString('o'); $script:fake.RxBytes=6000; $script:fake.TxBytes=10500
+$script:Yum['VpnWatchAt']=(Get-Date).AddSeconds(-11)
+Invoke-YumVpnLivenessWatch
+Assert-That ([string]$script:Yum['VpnNoAnswer'] -eq '') 'Answering again clears the warning.'
+
+# Turned off: nothing to watch.
+$script:fake.State='Stopped'; $script:Yum['VpnWatchAt']=$null
+Invoke-YumVpnLivenessWatch
+Assert-That ([string]$script:Yum['VpnNoAnswer'] -eq '' -and $script:notices.Count -eq 1) 'A stopped tunnel is not watched.'
+
+# The tray's "Reconnect the VPN": opens the VPN page; once its list shows the tunnel not answering, the page reconnects it.
+$script:opened=0; $script:acted=New-Object System.Collections.ArrayList
+function Show-YumMainWindow { }
+function Show-YumVpn { $script:opened++ }
+function Invoke-YumSecurityAction { param([hashtable]$State,[switch]$Second,[string]$Action) [void]$script:acted.Add($Action) }
+$keepPages=$script:Yum['Pages']; $script:Yum['Pages']=@{}
+try{
+    Invoke-YumVpnReconnectFromTray
+    Assert-That ($script:opened -eq 1 -and $null -ne $script:Yum['VpnReconnectAsked']) 'Reconnect from the tray opens the VPN page and remembers the request.'
+    $dead=New-YumSecurityRow 'Network' 'VPN tunnel: Test server' 'Warning' 'On, but the VPN server last answered at 10:02.' -Action 'wgdisconnect'
+    $items=[pscustomobject]@{ItemsSource=@($dead);SelectedItem=$null}
+    $st=@{Wg=@();Ui=@{Items=$items};WgConnectingNow=$false}
+    Invoke-YumVpnPendingReconnect -State $st
+    Assert-That ($script:acted.Count -eq 0 -and $null -ne $script:Yum['VpnReconnectAsked']) 'Nothing runs until the page lists the tunnel.'
+    $st.Wg=@($dead)
+    Invoke-YumVpnPendingReconnect -State $st
+    Assert-That ($script:acted.Count -eq 1 -and $script:acted[0] -eq 'wgreconnect' -and $items.SelectedItem -eq $dead -and $null -eq $script:Yum['VpnReconnectAsked']) 'Then the page reconnects that tunnel, once.'
+    Invoke-YumVpnPendingReconnect -State $st
+    Assert-That ($script:acted.Count -eq 1) 'Not twice.'
+    $script:Yum['VpnReconnectAsked']=(Get-Date).AddMinutes(-3)
+    Invoke-YumVpnPendingReconnect -State $st
+    Assert-That ($script:acted.Count -eq 1 -and $null -eq $script:Yum['VpnReconnectAsked']) 'A request older than 2 minutes is dropped.'
+} finally { $script:Yum['Pages']=$keepPages }
+# Wiring: the main timer runs the watch, the tray has the item and a clickable message, the page reconnects.
+$mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1'))
+$tr=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Tray.ps1'))
+$sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
+Assert-That ($mw -match 'try\{ Invoke-YumVpnLivenessWatch \}catch\{\}') 'The main window timer runs the VPN watch.'
+Assert-That ($tr -match "Items\.Add\('Reconnect the VPN'\)" -and $tr -match "TrayMenuVpn'\]\.Visible=\[bool\]\[string\]\`$script:Yum\['VpnNoAnswer'\]" -and $tr -match 'Add_BalloonTipClicked' -and $tr -match 'VPN not answering') 'The tray has "Reconnect the VPN" (only while it gets no answer), a clickable message and the tooltip text.'
+Assert-That ($sp -match "'wgreconnect' \{" -and $sp -match "WgQueued'\]=\[pscustomobject\]@\{Row=\`$r;Action='wgconnect'\}") 'Reconnect is off, then the queued connect.'
+Write-Host 'VpnNoAnswerWatchTest passed: seen in the background, one tray warning, cleared when it answers again.'

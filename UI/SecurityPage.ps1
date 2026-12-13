@@ -77,14 +77,17 @@ function Update-YumVpnHero {
     $first=@($wg | Where-Object { [string]$_.Action -eq 'wgconnect' } | Select-Object -First 1)
     $place=@($State['Net'] | Where-Object { $null -ne $_ -and [string]$_.Name -eq 'This network' } | Select-Object -First 1)
     $open=($place.Count -and $place[0].State -eq 'Warning')
-    $ui.HeroAct.Visibility='Collapsed'; $ui.HeroAct.Tag=$null
+    $ui.HeroAct.Visibility='Collapsed'; $ui.HeroAct.Tag=$null; $State['HeroAction']=''
     if($on.Count -and [string]$on[0].State -eq 'Warning'){
         # 5.28.5: on, but the server stopped answering (after sleep, or an outage). With the kill switch on this PC has
         # no internet, so it must not say "Connected". The one button turns it off, which gives the internet back.
         $ui.SumState.Text='VPN not working'
-        $ui.SumFix.Text='The VPN server stopped answering, so websites may not load. Turn the VPN off to get your internet back, then connect again.'
+        # 5.28.9 (GitHub #60): the button reconnects (off, then on again). If the server still does not answer, the connect
+        # step switches the VPN off and says so - the internet comes back either way.
+        $ui.SumFix.Text='The VPN server stopped answering, so websites may not load. Press Reconnect. If it still gets no answer, YUMRAM turns the VPN off to give your internet back.'
         $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource('Warning')
-        $ui.HeroAct.Content='Turn off VPN'; $ui.HeroAct.Tag=$on[0]; $ui.HeroAct.Visibility='Visible'
+        $ui.HeroAct.Content='Reconnect'; $ui.HeroAct.Tag=$on[0]; $ui.HeroAct.Visibility='Visible'; $State['HeroAction']='wgreconnect'
+        try{ Invoke-YumVpnPendingReconnect -State $State }catch{}
     } elseif($on.Count){
         $ui.SumState.Text=('Connected - {0}' -f ([string]$on[0].Name -replace '^VPN tunnel: ',''))
         $ui.SumFix.Text='Everything this PC sends is encrypted. Websites see the VPN''s address, not yours.'
@@ -163,9 +166,9 @@ function Update-YumVpnSimple {
     if($dead){
         # 5.28.5: see Update-YumVpnHero - on, but the server stopped answering.
         $ui.BigPower.Background=$ui.BigState.TryFindResource('Warning'); $ui.BigPower.Foreground=$ui.BigState.TryFindResource('Bg')
-        $ui.BigPowerText.Text='Turn off'
+        $ui.BigPowerText.Text='Reconnect'   # 5.28.9 (GitHub #60): see Update-YumVpnHero
         $ui.BigState.Text='VPN not working'
-        $ui.BigSub.Text='The VPN server stopped answering, so websites may not load. Turn the VPN off to get your internet back, then connect again.'
+        $ui.BigSub.Text='The VPN server stopped answering, so websites may not load. Press Reconnect. If it still gets no answer, YUMRAM turns the VPN off to give your internet back.'
     } elseif($on.Count){
         $ui.BigPower.Background=$ui.BigState.TryFindResource('Success'); $ui.BigPower.Foreground=$ui.BigState.TryFindResource('Bg')
         $ui.BigPowerText.Text='Disconnect'
@@ -232,6 +235,54 @@ function Invoke-YumWarpHealthWatch {
     $script:Yum['WarpHealthJob']=@{Ps=$ps;Handle=$ps.BeginInvoke()}
 }
 
+function Invoke-YumVpnLivenessWatch {
+    # 5.28.9 (GitHub #60): every 10 s, from the files YumTunnel.exe writes (no service queries): the byte counters for
+    # "bytes go out and nothing comes back", and when a connected tunnel stops getting answers, one tray message and a
+    # "Reconnect the VPN" item in the tray menu - also with the VPN page closed. Cleared when it answers again or is off.
+    $now=Get-Date; $last=$script:Yum['VpnWatchAt']; if($last -and ($now-[datetime]$last).TotalSeconds -lt 10){ return }; $script:Yum['VpnWatchAt']=$now
+    $bad=$null
+    foreach($t in @(Get-YumWireGuardList)){
+        $eng=$(if($t.PSObject.Properties['Engine'] -and [string]$t.Engine){[string]$t.Engine}else{'WireGuard'}); if($eng -ne 'YUMRAM'){ continue }
+        $st=Get-YumOwnTunnelStatus -Name ([string]$t.Name); if($null -eq $st -or [string]$st.State -notin 'Connected','Connecting'){ continue }
+        $hs=$null; $started=$null
+        try{ if([string]$st.LastHandshake){ $hs=[datetime]::Parse([string]$st.LastHandshake).ToLocalTime() } }catch{}
+        try{ if($st.PSObject.Properties['Started'] -and [string]$st.Started){ $started=[datetime]::Parse([string]$st.Started).ToLocalTime() } }catch{}
+        try{ if($st.PSObject.Properties['RxBytes']){ Add-YumTunnelTrafficSample -Name ([string]$t.Name) -Rx ([long]$st.RxBytes) -Tx ([long]$st.TxBytes) -Now $now } }catch{}
+        $tun=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Server=[string]$t.Server;Provider=[string]$t.Provider;KillSwitch=[bool]$t.KillSwitch;Engine='YUMRAM';Running=$true;Error='';LastHandshake=$hs;EngineState=[string]$st.State;Started=$started}
+        $l=Get-YumTunnelLiveness -Tunnel $tun -Now $now
+        if($l.Level -eq 'Warning'){ $bad=[pscustomobject]@{Name=[string]$t.Name;Label=(Get-YumVpnTunnelDisplayLabel $tun)}; break }
+    }
+    $was=[string]$script:Yum['VpnNoAnswer']; $script:Yum['VpnNoAnswer']=$(if($bad){$bad.Name}else{''})
+    if($bad -and $was -ne $bad.Name){
+        try{ Write-YumLog ('VPN: {0} stopped answering.' -f $bad.Name) }catch{}
+        $msg='Websites may not load. Click here to open the VPN page and press Reconnect, or right-click the YUMRAM icon and choose Reconnect the VPN.'
+        try{ Show-YumTrayNotice -Title ('VPN not answering: {0}' -f $bad.Label) -Text $msg -Warning -OnClick 'vpn' }catch{}
+        try{ Show-YumToast -Text ('The VPN server stopped answering ({0}). Open the VPN page and press Reconnect.' -f $bad.Label) -Kind 'Warn' -Seconds 8 }catch{}
+        try{ $pg=$script:Yum.Pages['Vpn']; if($pg -and $pg.Window.Tag){ Update-YumWireGuardRows -State $pg.Window.Tag } }catch{}
+    }
+}
+
+function Invoke-YumVpnReconnectFromTray {
+    # 5.28.9 (GitHub #60): the tray's "Reconnect the VPN": opens the VPN page; once its list shows the tunnel that stopped
+    # answering, the same Reconnect as its button runs (Invoke-YumVpnPendingReconnect).
+    $script:Yum['VpnReconnectAsked']=Get-Date
+    try{ $pg=$script:Yum.Pages['Vpn']; if($pg -and $pg.Window.Tag){ Show-YumMainWindow; Update-YumWireGuardRows -State $pg.Window.Tag; return } }catch{}
+    Show-YumMainWindow; Show-YumVpn
+}
+
+function Invoke-YumVpnPendingReconnect {
+    # Runs the tray's Reconnect once the VPN page lists the tunnel as not answering (asked less than 2 minutes ago).
+    param([hashtable]$State)
+    $at=$script:Yum['VpnReconnectAsked']; if(-not $at){ return }
+    if(((Get-Date)-[datetime]$at).TotalMinutes -gt 2){ $script:Yum['VpnReconnectAsked']=$null; return }
+    if($State['WgConnectingNow']){ return }
+    $dead=@(@($State['Wg']) | Where-Object { $null -ne $_ -and [string]$_.Action -eq 'wgdisconnect' -and [string]$_.State -eq 'Warning' } | Select-Object -First 1)
+    if(-not $dead.Count){ return }
+    $script:Yum['VpnReconnectAsked']=$null
+    foreach($r in @($State.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$dead[0].Name){ $State.Ui.Items.SelectedItem=$r } }
+    try{ Invoke-YumSecurityAction -State $State -Action 'wgreconnect' }catch{ try{ Write-YumLogException -Context 'VPN reconnect from the tray' -Exception $_.Exception }catch{} }
+}
+
 function Invoke-YumVpnBigPower {
     # The big button: disconnect what is connected, else connect the chosen location (setting up the free VPN once).
     param([hashtable]$State,$Place=$null)
@@ -246,6 +297,8 @@ function Invoke-YumVpnBigPower {
     $State['PlaceName']=[string]$target.Label; try{ if(-not $target.On){ Update-YumConfigValue -Name VpnPlace -Value ([string]$target.Label) } }catch{}
     # The free VPN's device is gone at Cloudflare: connecting would never work, so the button repairs it instead.
     if($target.Warp -and -not $target.On -and [string]$script:Yum['WarpHealth'] -eq 'Gone' -and [string]$row.Action -eq 'wgconnect'){ Invoke-YumSecurityAction -State $State -Action 'warprepair'; return }
+    # 5.28.9 (GitHub #60): on, but the server stopped answering - the button reconnects.
+    if($target.On -and [string]$row.State -eq 'Warning'){ Invoke-YumSecurityAction -State $State -Action 'wgreconnect'; return }
     Invoke-YumSecurityAction -State $State
 }
 
@@ -778,6 +831,16 @@ function Invoke-YumSecurityAction {
                     $q=$st['WgQueued']; $st['WgQueued']=$null
                     if($null -ne $q){ try{ foreach($x in @($st.Ui.Items.ItemsSource)){ if([string]$x.Name -eq [string]$q.Row.Name){ $st.Ui.Items.SelectedItem=$x } }; Invoke-YumSecurityAction -State $st -Action ([string]$q.Action) }catch{ try{ Write-YumLogException -Context 'Queued VPN step' -Exception $_.Exception }catch{} } }
                     else{ Update-YumWireGuardRows -State $st } }
+            }
+            'wgreconnect' {
+                # 5.28.9 (GitHub #60): off, then on again (the second step is queued until the first is done). Not an
+                # "off by you": open-Wi-Fi auto-connect is not held back by it.
+                if($null -eq $r -or [string]$r.Action -ne 'wgdisconnect' -or $State['WgConnectingNow']){ return }
+                try{ Write-YumLog ('VPN: reconnecting {0} (the server stopped answering).' -f [string]$r.Data.Name) }catch{}
+                $State['WgQueued']=[pscustomobject]@{Row=$r;Action='wgconnect'}
+                Invoke-YumSecurityAction -State $State -Action 'wgdisconnect'
+                if(-not $State['WgConnectingNow']){ $State['WgQueued']=$null }   # the game question was answered No
+                try{ Clear-YumVpnAutoHold }catch{}
             }
             'wgremove' {
                 $t=$r.Data
@@ -1515,7 +1578,7 @@ function Show-YumVpn {
         $ui.Act2.Add_Click({param($s,$e) try{ $s.Tag['ClickButton']=$s; Invoke-YumSecurityAction -State $s.Tag -Second }catch{} })
         $ui.Reload.Add_Click({param($s,$e) try{ Start-YumSecurityLoad -State $s.Tag }catch{} })
         # Banner buttons: the row they stand for is selected (so its details show), then its action runs.
-        $ui.HeroAct.Add_Click({param($s,$e) try{ $st=$s.DataContext; $row=$s.Tag; if($null -ne $row){ foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$row.Name){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st } }catch{} })
+        $ui.HeroAct.Add_Click({param($s,$e) try{ $st=$s.DataContext; $row=$s.Tag; if($null -ne $row){ foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$row.Name){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st -Action ([string]$st['HeroAction']) } }catch{} })
         $ui.HeroCheck.Add_Click({param($s,$e) try{ $st=$s.Tag; foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq 'What websites see'){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st -Action 'vpncheck' }catch{} })
         # 5.27.8: simple view (one big button, Location, three cards).
         $ui.ViewMode.Add_Click({param($s,$e) try{ Switch-YumViewMode }catch{} })
