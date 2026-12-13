@@ -1336,7 +1336,7 @@ function Start-YumDefenderJob {
             $back=@($j.Want).Count-$left.Count
             Clear-YumDefenderUndo; if($left.Count){ Save-YumDefenderUndo -Entries $left }
             $tamper=$null; if($left.Count -and $null -ne $status){ try{ $tamper=[bool](Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected }catch{} }
-            $msg=Get-YumDefenderUndoMessage -Back $back -Left $left -Readable ($null -ne $status) -Tamper $tamper
+            $msg=Get-YumDefenderUndoMessage -Back $back -Left $left -Readable ($null -ne $status) -Tamper $tamper -Status $status
             try{ if($res.PSObject.Properties['Errors'] -and @($res.Errors).Count){ Write-YumLog ('Defender undo errors: {0}' -f (@($res.Errors) -join ' | ')) } }catch{}
         } else {
             # Keep what you had (for Undo) only for settings that really changed.

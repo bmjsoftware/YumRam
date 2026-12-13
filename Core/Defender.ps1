@@ -90,14 +90,21 @@ function Get-YumDefenderUndoLeft {
 function Get-YumDefenderUndoMessage {
     # 5.28.8 (CEO): the Undo result in plain words. A refusal says Windows blocked it, why, and what to do - never
     # "turn Tamper Protection off" (nothing may suggest switching Defender protection off).
-    param([int]$Back,[object[]]$Left=@(),[bool]$Readable=$true,$Tamper=$null)
+    # -Status: the read-back; an entry this YUMRAM does not list was never sent (QA), so it is "could not check", not
+    # "Windows blocked".
+    param([int]$Back,[object[]]$Left=@(),[bool]$Readable=$true,$Tamper=$null,$Status=$null)
     $left=@($Left | Where-Object { $null -ne $_ })
     if(-not $left.Count){ return 'Defender is back to the settings you had before the boost.' }
     if(-not $Readable){ return 'Undo could not be confirmed: Microsoft Defender''s settings could not be read back. Nothing was forgotten - press Undo the boost again later.' }
-    $names=(@($left | ForEach-Object { [string]$_.Name }) -join ', ')
+    $known=@(); if($null -ne $Status -and $null -ne $Status.PSObject.Properties['Items']){ $known=@($Status.Items | ForEach-Object { [string]$_.Key }) }
+    $odd=@($left | Where-Object { $null -ne $Status -and $known -notcontains [string]$_.Key })
+    $blocked=@($left | Where-Object { $odd -notcontains $_ })
+    $tail=if($odd.Count){' YUMRAM could not check {0}: this version no longer handles {1}, so {2} left as {3}.' -f (@($odd | ForEach-Object { [string]$_.Name }) -join ', '),$(if($odd.Count -eq 1){'it'}else{'them'}),$(if($odd.Count -eq 1){'it was'}else{'they were'}),$(if($odd.Count -eq 1){'it is'}else{'they are'})}else{''}
+    if(-not $blocked.Count){ return ('{0}{1}' -f $(if($Back -gt 0){'Undo: {0} put back.' -f $Back}else{'Undo: nothing was changed.'}),$tail) }
+    $names=(@($blocked | ForEach-Object { [string]$_.Name }) -join ', ')
     $who=if($Tamper -eq $true){'Tamper Protection is on and keeps them as they are'}elseif($Tamper -eq $false){'a policy on this PC (set by an administrator, school or work) keeps them as they are'}else{'Tamper Protection or a policy on this PC keeps them as they are'}
-    $start=if($Back -gt 0){'Undo: {0} put back, but Windows blocked the change for {1} ({2})' -f $Back,$left.Count,$names}else{'Windows blocked the change ({0})' -f $names}
-    return ('{0}: {1}. They stay on, which is safe. If one of them blocks a program you need, open Windows Security > Protection history and choose Allow for that program.' -f $start,$who)
+    $start=if($Back -gt 0){'Undo: {0} put back, but Windows blocked the change for {1} ({2})' -f $Back,$blocked.Count,$names}else{'Windows blocked the change ({0})' -f $names}
+    return ('{0}: {1}. They stay on, which is safe. If one of them blocks a program you need, open Windows Security > Protection history and choose Allow for that program.{2}' -f $start,$who,$tail)
 }
 
 function ConvertTo-YumDefenderEntries {

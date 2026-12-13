@@ -77,7 +77,11 @@ Assert-That ($m0 -match 'back to the settings') 'Undo worked: says so.'; Pass
 Assert-That ($m1 -match '^Windows blocked the change \(PUA, WMI\): Tamper Protection is on' -and $m1 -match 'stay on, which is safe' -and $m1 -match 'Protection history and choose Allow') ('Tamper Protection refused: says Windows blocked it, why, and what to do: '+$m1); Pass
 Assert-That ($m2 -match '^Undo: 1 put back, but Windows blocked the change for 1 \(PUA\): a policy' ) ('Partly refused by a policy: '+$m2); Pass
 Assert-That ($m3 -match 'could not be confirmed' -and $m3 -match 'Nothing was forgotten') 'Unreadable: not confirmed, nothing forgotten.'; Pass
-foreach($m in @($m1,$m2,$m3)){ Assert-That ($m -notmatch '(?i)turn (off|it off)|switch (off|it off)|disable') ('Never suggests switching protection off: '+$m) }; Pass
+$m4=Get-YumDefenderUndoMessage -Back 1 -Left @([pscustomobject]@{Key='asr-old';Value=0;Name='Old rule'}) -Tamper $true -Status $stBack
+$m5=Get-YumDefenderUndoMessage -Back 0 -Left @($lf[0],[pscustomobject]@{Key='asr-old';Value=0;Name='Old rule'}) -Tamper $true -Status $stKept
+Assert-That ($m4 -match '^Undo: 1 put back\. YUMRAM could not check Old rule' -and $m4 -notmatch 'blocked') ('A key this YUMRAM does not handle is "could not check", not "Windows blocked": '+$m4); Pass
+Assert-That ($m5 -match '^Windows blocked the change \(PUA\)' -and $m5 -match 'could not check Old rule') ('Blocked and unchecked are named apart: '+$m5); Pass
+foreach($m in @($m1,$m2,$m3,$m4,$m5)){ Assert-That ($m -notmatch '(?i)turn (off|it off)|switch (off|it off)|disable') ('Never suggests switching protection off: '+$m) }; Pass
 
 # --- Memory goal and CPU balance accept "4,5"
 $mw=Read-YumSource 'UI\MainWindow.ps1'
