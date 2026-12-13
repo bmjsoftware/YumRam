@@ -246,11 +246,14 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   themes: look-alike themes are merged (Pink and Rose into Bubblegum; Lavender into Classic purple; Classic light and
   Paper white into Light), and Ocean and Crimson have new accent colours so every theme looks different. A removed
   theme you picked switches to its closest match." Goes into the 5.28.8 CHANGELOG section and release notes at the freeze.
-- [ ] **5.28.8 #5 (OnAccent) - also Follow Windows' accent** (found 2026-12-12 adding the accent 3:1 check to
-  ThemeContrastTest): with a light Windows and a bright accent (the owner's orange FF8C00) the Follow Windows buttons and
-  toggles are 2.12:1 on the window, 2.33:1 on cards. The 16 fixed themes are all 3.85:1 or more. When #5 picks the text
-  colour on the accent, also darken (light) or lighten (dark) a Windows accent until it is 3:1 on Bg and Surface, then
-  drop the System exception in ThemeContrastTest.
+- [x] **5.28.8 #5 (OnAccent) - also Follow Windows' accent** (done 2026-12-12): button text 4.5:1 at rest, hover and
+  pressed in all 17 themes; a Windows accent too close to the window is shaded (the owner's orange FF8C00 on light
+  Windows becomes B16100: 4.18:1 on the window, white text 4.59:1); status colours 4.5:1; System exception dropped.
+- [ ] **5.28.9 - VpnTunnelNamesTest covers only 9 of 33 pages** (QA, 2026-12-12): its "every control a page looks up is
+  in its XAML" check only sees `foreach($n in '...'){ $ui[$n]=$window.FindName($n)` within 6 lines of the XAML load.
+  Missed: Settings, About, DiskCleanup (no space after "{"), Startup, WindowsBloat, Diagnostics, Intelligence,
+  MemoryReclaim, GameCpuProfiles, GameLaunches, ProgramInfo, the Dialogs.ps1 dialogs, MainWindow, and 93 single
+  FindName('X') calls in 8 files. Match both forms loosely so every page is covered and the test keeps its promise.
 - [ ] **5.28.9 - a full drive other than C: needs its own button** (QA, 2026-12-12): "Open Disk cleanup" barely helps on
   a full D: (the junk is on C:; only D:'s Recycle Bin is freed). Give that health line a button that opens D: itself, or
   better (do it ourselves) bring back an in-app biggest-folders view - Get-YumDiskUsage exists but has no page. Also

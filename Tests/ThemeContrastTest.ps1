@@ -11,7 +11,7 @@ function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ th
 
 Assert-That ([math]::Round((Get-YumContrastRatio 'FFFFFF' '000000'),1) -eq 21) 'Contrast ratio: white on black is 21.'
 # 5.28.6 (GitHub #40): faint text is 12 px body text (Health advice, sidebar headings), so it needs 4.5:1 like the rest.
-$need=[ordered]@{Text=4.5;Muted=4.5;Muted2=4.5;Brand=4.5;AccentLight=4.5;Faint=4.5;Faint2=4.5;Success=3.0;Warning=3.0;Danger=3.0;Info=3.0}
+$need=[ordered]@{Text=4.5;Muted=4.5;Muted2=4.5;Brand=4.5;AccentLight=4.5;Faint=4.5;Faint2=4.5;Success=4.5;Warning=4.5;Danger=4.5;Info=4.5}
 $backs='Bg','Bg2','Surface','Surface2','Surface3','Hover'
 $checked=0
 foreach($t in Get-YumThemeList){
@@ -22,12 +22,26 @@ foreach($t in Get-YumThemeList){
     } }
     # 5.28.8 (QA, theme merge): buttons, toggles, progress bars and the selected marker are the Accent colour on the window
     # and on cards, so it needs 3:1 there (Crimson's BE123C was 2.88:1 on its cards and this test did not catch it).
-    # Follow Windows uses the user's own Windows accent; #5 (OnAccent) is where that one gets adjusted.
-    foreach($b in @(@('Bg','Surface') | Where-Object { $t.Name -ne 'System' })){
+    # Follow Windows too: its Windows accent is shaded until it stands out (#5).
+    foreach($b in 'Bg','Surface'){
         $c=Get-YumContrastRatio ([string]$r['Accent']) ([string]$r[$b])
         Assert-That ($c -ge 2.95) ('{0}: Accent on {1} is {2:N2}:1 (needs 3).' -f $t.Name,$b,$c); $checked++
     }
+    # 5.28.8 (Design REVIEW #5): the text on filled buttons reads at rest, on hover and while pressed.
+    Assert-That ([string]$r['OnAccent'] -match '^[0-9A-F]{6}$') ('{0}: has an OnAccent colour.' -f $t.Name)
+    foreach($b in 'Accent','AccentHover','AccentPressed'){
+        $c=Get-YumContrastRatio ([string]$r['OnAccent']) ([string]$r[$b])
+        Assert-That ($c -ge 4.45) ('{0}: button text on {1} is {2:N2}:1 (needs 4.5).' -f $t.Name,$b,$c); $checked++
+    }
+    Assert-That ([string]$r['AccentPressed'] -ne [string]$r['Accent'] -and [string]$r['AccentHover'] -ne [string]$r['Accent']) ('{0}: hover and pressed still look different from the button.' -f $t.Name)
 }
+# The button text is its own design colour, so the theme map swaps it alone; the main button and the VPN power button use it.
+$themeX=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Theme.xaml'))
+Assert-That ($themeX -match '(?s)x:Key="PrimaryButton".{0,300}?Property="Foreground" Value="#FFFFFE"') 'PrimaryButton text uses OnAccent.'
+Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml')) -match 'x:Name="BigPower"[^>]*Foreground="#FFFFFE"') 'The VPN power button uses OnAccent.'
+Assert-That (-not ($themeX -match '#FFFFFE' -and @([regex]::Matches($themeX,'#FFFFFE')).Count -ne 1)) 'Theme.xaml uses OnAccent only for the main button text.'
+foreach($n in 'Dark','Classic','Light'){ [void](Initialize-YumThemeMap -Name $n); Assert-That ((Convert-YumThemeHex '#FFFFFE') -eq ('#'+(Get-YumThemeRoles -Name $n).OnAccent)) ('{0}: the map draws OnAccent.' -f $n) }
+[void](Initialize-YumThemeMap -Name 'Dark')
 # Follow Windows with a light Windows and a pale accent (the hard case): still readable.
 $roles=Repair-YumThemeContrast -Roles ((Get-YumThemeRoleSet -Name 'Light')+@{} )
 $roles.Brand='FFB900'; $roles.AccentLight='FFC83D'; $roles=Repair-YumThemeContrast -Roles $roles

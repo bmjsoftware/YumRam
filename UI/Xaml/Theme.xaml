@@ -132,7 +132,7 @@
   <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
     <Setter Property="Background" Value="{StaticResource Accent}"/>
     <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
-    <Setter Property="Foreground" Value="#FFFFFF"/>
+    <Setter Property="Foreground" Value="#FFFFFE"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="Template">
       <Setter.Value><ControlTemplate TargetType="Button">

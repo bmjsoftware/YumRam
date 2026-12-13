@@ -13,6 +13,9 @@ $script:YumThemeBase=[ordered]@{
     Text='F4EEFB'; Muted='B9A9CB'; Muted2='B8A9C9'; Faint='9787AA'; Faint2='9888AB'
     Success='4ADE80'; Success2='34D399'; SuccessLight='86EFAC'; Warning='FBBF24'; WarningLight='FDE68A'; Danger='F87171'; DangerLight='FCA5A5'
     Info='7DD3FC'; InfoLight='B7E3FF'; Pink='F9A8D4'; PinkStrong='FF9ECD'
+    # 5.28.8 (#5): the text on filled accent buttons. Its own design value (one step off white) so the map can swap it
+    # without touching every other white; Repair-YumAccentText picks white or the theme's dark Bg.
+    OnAccent='FFFFFE'
 }
 
 function ConvertTo-YumHexShade {
@@ -131,7 +134,7 @@ function Repair-YumThemeContrast {
     if($null -eq $Roles -or -not $Roles['Bg2']){ return $Roles }
     $light=((Get-YumHexLuminance $Roles.Bg2) -gt 0.4)
     $backs=@('Bg','Bg2','Surface','Surface2','Surface3','Hover') | Where-Object { $Roles[$_] }
-    $need=[ordered]@{Text=4.5;Muted=4.5;Muted2=4.5;Brand=4.5;AccentLight=4.5;AccentLighter=4.5;Lavender=4.5;Faint=4.5;Faint2=4.5;Success=3.0;Warning=3.0;Danger=3.0;Info=3.0}
+    $need=[ordered]@{Text=4.5;Muted=4.5;Muted2=4.5;Brand=4.5;AccentLight=4.5;AccentLighter=4.5;Lavender=4.5;Faint=4.5;Faint2=4.5;Success=4.5;Warning=4.5;Danger=4.5;Info=4.5}
     foreach($k in $need.Keys){
         $c=[string]$Roles[$k]; if(-not $c){ continue }
         $step=if($k -like 'Faint*'){0.04}else{0.12}
@@ -142,6 +145,36 @@ function Repair-YumThemeContrast {
         }
         $Roles[$k]=$c
     }
+    return (Repair-YumAccentText -Roles $Roles)
+}
+
+function Repair-YumAccentText {
+    # 5.28.8 (Design REVIEW #5): the button text (OnAccent) must reach 4.5:1 on Accent, AccentHover and AccentPressed.
+    # - Light themes: white text; an accent too pale for it is darkened in small steps (hue kept).
+    # - Dark themes where white already reads on the accent: white, and hover/pressed become darker shades (not lighter).
+    # - Other dark themes: the theme's dark Bg as text; any accent shade too dark for it is lightened in small steps, and
+    #   pressed becomes a slightly lighter shade so it still differs from the accent.
+    param([hashtable]$Roles)
+    if($null -eq $Roles -or -not $Roles['Accent'] -or -not $Roles['Bg']){ return $Roles }
+    $light=((Get-YumHexLuminance ([string]$Roles.Bg)) -gt 0.4)
+    $keys=@('Accent','AccentHover','AccentPressed') | Where-Object { $Roles[$_] }
+    $fit={ param([string]$text,[string]$c,[double]$dir) for($i=0;$i -lt 60 -and (Get-YumContrastRatio $text $c) -lt 4.5;$i++){ $c=ConvertTo-YumHexShade $c $dir }; return $c.ToUpperInvariant() }
+    $a=[string]$Roles.Accent
+    if($light){
+        $Roles.OnAccent='FFFFFF'
+        foreach($k in $keys){ $Roles[$k]=& $fit 'FFFFFF' ([string]$Roles[$k]) -0.04 }
+    }
+    elseif((Get-YumContrastRatio 'FFFFFF' $a) -ge 4.5){
+        $Roles.OnAccent='FFFFFF'
+        if($Roles['AccentHover'] -and (Get-YumContrastRatio 'FFFFFF' ([string]$Roles.AccentHover)) -lt 4.5){ $Roles.AccentHover=& $fit 'FFFFFF' (ConvertTo-YumHexShade $a -0.10) -0.04 }
+        if($Roles['AccentPressed']){ $Roles.AccentPressed=& $fit 'FFFFFF' ([string]$Roles.AccentPressed) -0.04 }
+    }
+    else{
+        $bg=([string]$Roles.Bg).ToUpperInvariant(); $Roles.OnAccent=$bg
+        $Roles.Accent=& $fit $bg $a 0.04
+        if($Roles['AccentHover']){ $Roles.AccentHover=& $fit $bg ([string]$Roles.AccentHover) 0.04 }
+        if($Roles['AccentPressed'] -and (Get-YumContrastRatio $bg ([string]$Roles.AccentPressed)) -lt 4.5){ $Roles.AccentPressed=& $fit $bg (ConvertTo-YumHexShade ([string]$Roles.Accent) 0.08) 0.04 }
+    }
     return $Roles
 }
 
@@ -150,7 +183,8 @@ function Get-YumThemeRoles {
     param([string]$Name)
     try{ $Name=Resolve-YumThemeName $Name }catch{}   # 5.28.8: a merged-away theme draws as its closest match
     $r=Get-YumThemeRoleSet -Name $Name
-    if($Name -eq 'Classic'){ return $r }   # the original design colours: the map must stay empty
+    # Classic keeps the original design colours; only the button text and pressed shade are fixed (#5, 5.28.8).
+    if($Name -eq 'Classic'){ return (Repair-YumAccentText -Roles ([hashtable]$r).Clone()) }
     return (Repair-YumThemeContrast -Roles ([hashtable]$r).Clone())
 }
 
@@ -168,7 +202,12 @@ function Get-YumThemeRoleSet {
         'Forest'  { $r=@{Bg='0E1412';Bg2='121A17';Surface='15201C';Surface2='1B2924';Surface3='20302A';Hover='253830';Deep='1A2621';Line='283A33';LineStrong='3B5449';Line3='4A6558';Text='EEF5F1';Muted='A6BDB2';Muted2='A5BCB1';Faint='7A9387';Faint2='7C9589'} + $dark + (New-YumAccentRoles '059669'); $r.AccentSoft='173A2E' }
         'Light'   { $r=@{Bg='F4F4F7';Bg2='EDEDF2';Surface='FFFFFF';Surface2='F0F0F5';Surface3='E9E9F0';Hover='E6E3F0';Deep='ECE7F7';Line='E0DEE8';LineStrong='C9C5D6';Line3='B4AFC4';Text='1C1A22';Muted='55515F';Muted2='56525F';Faint='77727F';Faint2='78737F'} + $lightStatus + (New-YumAccentRoles '7C3AED' -Light) }
         'System'  { $w=Get-YumWindowsThemeInfo; $base=if($w.Light){'Light'}else{'Dark'}; $r=Get-YumThemeRoles -Name $base
-                    if($w.Accent -match '^[0-9A-F]{6}$'){ $acc=New-YumAccentRoles $w.Accent -Light:$w.Light; foreach($k in @($acc.Keys)){ if(-not $w.Light -and $k -eq 'AccentSoft'){ continue }; $r[$k]=$acc[$k] }; if(-not $w.Light){ $r.AccentSoft=(ConvertTo-YumHexShade $w.Accent -0.75) } }
+                    # 5.28.8: a Windows accent too close to the window (a bright orange on a light Windows was 2.12:1) is
+                    # shaded until buttons and switches stand out (3:1 on Bg and cards) - and, on light, until white text
+                    # reads on it - before the hover and pressed shades are made from it.
+                    if($w.Accent -match '^[0-9A-F]{6}$'){ $wa=[string]$w.Accent
+                        for($i=0;$i -lt 60;$i++){ $lo=[math]::Min((Get-YumContrastRatio $wa ([string]$r.Bg)),(Get-YumContrastRatio $wa ([string]$r.Surface))); if($lo -ge 3 -and (-not $w.Light -or (Get-YumContrastRatio 'FFFFFF' $wa) -ge 4.5)){ break }; $wa=ConvertTo-YumHexShade $wa $(if($w.Light){-0.04}else{0.04}) }
+                        $acc=New-YumAccentRoles $wa -Light:$w.Light; foreach($k in @($acc.Keys)){ if(-not $w.Light -and $k -eq 'AccentSoft'){ continue }; $r[$k]=$acc[$k] }; if(-not $w.Light){ $r.AccentSoft=(ConvertTo-YumHexShade $w.Accent -0.75) } }
                     return $r }
         default   {
             if(-not $script:YumToneThemes.Contains($Name)){ return [hashtable]$script:YumThemeBase }

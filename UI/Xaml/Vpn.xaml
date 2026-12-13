@@ -52,7 +52,7 @@
         <Border Style="{StaticResource Card}" Padding="24,20">
           <StackPanel HorizontalAlignment="Center">
             <!-- 5.28.6 (GitHub #38): screen readers name the big button and the Location picker (they only said "button"). -->
-            <Button x:Name="BigPower" AutomationProperties.Name="Connect or disconnect the VPN" Width="136" Height="136" HorizontalAlignment="Center" Cursor="Hand" Background="{StaticResource Accent}" Foreground="#FFFFFF" ToolTip="Connect or disconnect the VPN">
+            <Button x:Name="BigPower" AutomationProperties.Name="Connect or disconnect the VPN" Width="136" Height="136" HorizontalAlignment="Center" Cursor="Hand" Background="{StaticResource Accent}" Foreground="#FFFFFE" ToolTip="Connect or disconnect the VPN">
               <Button.Template><ControlTemplate TargetType="Button">
                 <Grid>
                   <Ellipse x:Name="Ring" Stroke="{StaticResource LineStrong}" StrokeThickness="6" Margin="-10"/>

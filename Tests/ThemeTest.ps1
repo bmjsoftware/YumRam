@@ -12,7 +12,15 @@ foreach($t in Get-YumThemeList){
     $r=Get-YumThemeRoles -Name $t.Name
     foreach($k in $script:YumThemeBase.Keys){ Assert-That ([string]$r[$k] -match '^[0-9A-Fa-f]{6}$') ("{0}: role {1} missing" -f $t.Name,$k) }
 }
-[void](Initialize-YumThemeMap -Name 'Classic'); Assert-That ($script:YumThemeMap.Count -eq 0) 'Classic purple changes nothing.'
+# 5.28.8 (#5): Classic purple keeps every design colour except the button text (dark on the purple, which white failed at
+# 3.96:1) and the pressed shade (lighter, so the dark text still reads) - Repair-YumAccentText.
+[void](Initialize-YumThemeMap -Name 'Classic'); Assert-That ((@($script:YumThemeMap.Keys | Sort-Object) -join ',') -eq '8B3FD9,FFFFFE' -and $script:YumThemeMap['FFFFFE'] -eq '110A17') ('Classic purple changes only the button text and pressed shade (got: {0}).' -f (@($script:YumThemeMap.Keys | Sort-Object) -join ','))
+$ra=Repair-YumAccentText -Roles @{Bg='F4F4F7';Accent='FF8C00';AccentHover='E07B00';AccentPressed='BF6900'}
+Assert-That ($ra.OnAccent -eq 'FFFFFF' -and (Get-YumContrastRatio 'FFFFFF' $ra.Accent) -ge 4.5) 'Light theme with a pale accent: white text, the accent darkened until it reads.'
+$ra=Repair-YumAccentText -Roles @{Bg='15100D';Accent='E11D48';AccentHover='E64669';AccentPressed='B8183B'}
+Assert-That ($ra.OnAccent -eq 'FFFFFF' -and $ra.Accent -eq 'E11D48' -and (Get-YumContrastRatio 'FFFFFF' $ra.AccentHover) -ge 4.5) 'Dark theme where white reads on the accent: white text, the accent kept, hover made darker.'
+$ra=Repair-YumAccentText -Roles @{Bg='111113';Accent='8B5CF6';AccentHover='A079F8';AccentPressed='724BCA'}
+Assert-That ($ra.OnAccent -eq '111113' -and (Get-YumContrastRatio '111113' $ra.AccentPressed) -ge 4.5 -and $ra.AccentPressed -ne $ra.Accent) 'Dark theme where white fails: dark text, every shade light enough for it.'
 [void](Initialize-YumThemeMap -Name 'Light')
 Assert-That ((Convert-YumThemeHex '#110A17') -eq '#F4F4F7' -and (Convert-YumThemeHex '#1AA855F7') -like '#1A*' -and (Convert-YumThemeHex '#1AA855F7') -ne '#1AA855F7' -and (Convert-YumThemeHex '#FFFFFF') -eq '#FFFFFF') 'Colours map, alpha is kept, white text on buttons stays white.'
 Assert-That ([bool]$script:YumThemeIsLight) 'Light is light.'

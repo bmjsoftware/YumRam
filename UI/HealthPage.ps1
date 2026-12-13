@@ -166,7 +166,7 @@ function Show-YumStabilityChoice {
     <TextBlock Text="How long should the test run?" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource Text}"/>
     <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,14" Text="The processor, graphics card and part of the free memory run at full load and every answer is checked. Fans get loud and the PC is slow meanwhile. Save your work first; you can stop the test at any time."/>
     <Button x:Name="Q2" Style="{StaticResource PrimaryButton}" HorizontalContentAlignment="Left" Padding="16,10" Margin="0,0,0,8">
-      <StackPanel Width="460"><TextBlock Text="2 minutes - quick check" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="Recommended. Finds most overheating and unstable settings." TextWrapping="Wrap" FontWeight="Normal" Opacity="0.92"/></StackPanel>
+      <StackPanel Width="460"><TextBlock Text="2 minutes - quick check" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="Recommended. Finds most overheating and unstable settings." TextWrapping="Wrap" FontWeight="Normal"/></StackPanel>
     </Button>
     <Button x:Name="Q15" HorizontalContentAlignment="Left" Padding="16,10" Margin="0,0,0,8">
       <StackPanel Width="460"><TextBlock Text="15 minutes - thorough" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="After a RAM upgrade, a BIOS change or new parts." TextWrapping="Wrap" Style="{StaticResource Caption}"/></StackPanel>

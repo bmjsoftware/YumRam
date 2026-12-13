@@ -62,7 +62,7 @@
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <Border Width="76" Height="76" CornerRadius="18" Background="{StaticResource Accent}" Margin="0,0,20,0" VerticalAlignment="Top">
-                  <TextBlock Text="&#xEB52;" FontFamily="{StaticResource IconFont}" FontSize="36" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  <TextBlock Text="&#xEB52;" FontFamily="{StaticResource IconFont}" FontSize="36" Foreground="#FFFFFE" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                   <TextBlock Text="YUMRAM" FontFamily="{StaticResource TitleFont}" FontSize="32" FontWeight="SemiBold"/>
