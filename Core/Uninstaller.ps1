@@ -150,7 +150,7 @@ function Get-YumProgramAiSummary {
         # The free tier answers one question every 45 seconds per internet connection (HTTP 402 FREE_LIMIT).
         $msg=$_.Exception.Message; try{ if($_.ErrorDetails -and [string]$_.ErrorDetails.Message){ $msg=[string]$_.ErrorDetails.Message } }catch{}; if($msg -notmatch 'FREE_LIMIT') { try{ $resp=$_.Exception.Response; if($null -ne $resp){ $sr=New-Object IO.StreamReader($resp.GetResponseStream()); $msg=$sr.ReadToEnd(); $sr.Dispose() } }catch{} }
         if($msg -match 'FREE_LIMIT'){ $fail.RetryAfter=$(if($msg -match '(?i)retry after (\d+)\s*s'){[int]$Matches[1]}else{45}) }
-        try{ Write-YumLog ('AI lookup unavailable: {0}' -f ($msg -replace '\s+',' ').Substring(0,[Math]::Min(200,($msg -replace '\s+',' ').Length))) }catch{}
+        try{ Write-YumLog ('Pollinations lookup unavailable: {0}' -f ($msg -replace '\s+',' ').Substring(0,[Math]::Min(200,($msg -replace '\s+',' ').Length))) }catch{}
         return $fail
     }
 }
@@ -171,7 +171,7 @@ function Get-YumProgramOnlineSummary {
         try{ $cache[$key]=@{Ok=$true;Text=$result.Text;Url='';Title='';Source='AI';At=(Get-Date).ToString('o')}; ($cache | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $cachePath -Encoding UTF8 }catch{}
         return $result
     }
-    $result=[pscustomobject]@{Ok=$false;Text=$(if([int]$ai.RetryAfter -gt 0){'The free AI answers one question every 45 seconds - try again in {0} s.' -f [int]$ai.RetryAfter}else{'No clear answer about "{0}" online.' -f $clean});Url='';Title='';Source=''}
+    $result=[pscustomobject]@{Ok=$false;Text=$(if([int]$ai.RetryAfter -gt 0){'Pollinations answers one question every 45 seconds - try again in {0} s.' -f [int]$ai.RetryAfter}else{'No clear answer about "{0}" online.' -f $clean});Url='';Title='';Source=''}
     try{
         [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
         $headers=@{'User-Agent'='YUMRAM-PC-care/5.18'}

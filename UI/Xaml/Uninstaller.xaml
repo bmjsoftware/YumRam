@@ -106,7 +106,7 @@
             <StackPanel x:Name="ExplainBody" Visibility="Collapsed">
               <!-- 5.18.1: learn what it is without searching yourself -->
               <WrapPanel Margin="0,10,0,0">
-                <Button x:Name="LookUp" Content="  Look it up" Margin="0,0,8,0" ToolTip="Opens a window that says what it is - from Windows' own package catalogue (winget). Only if that has nothing and Look up unknown ones online is on (Settings, Privacy and data): the name and publisher go to Pollinations.ai (a free AI answer), then Wikipedia."/>
+                <Button x:Name="LookUp" Content="  Look it up" Margin="0,0,8,0" ToolTip="Opens a window that says what it is - from Windows' own package catalogue (winget). Only if that has nothing and Look up unknown programs online is on (Settings, Privacy and data): the name and publisher go to Pollinations.ai (a free automated text service), then Wikipedia."/>
               </WrapPanel>
               <TextBlock x:Name="OnlineText" Style="{StaticResource Answer}" Margin="0,8,0,0" Visibility="Collapsed"/>
               <!-- 5.28.6 (GitHub #37): a real button that looks like a link - Tab reaches it, Enter/Space opens it, and

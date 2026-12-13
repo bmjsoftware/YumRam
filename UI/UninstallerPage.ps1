@@ -507,7 +507,7 @@ function Set-YumProgramInfoResult {
     $why=$(if($Note){$Note}elseif($null -ne $cat -and [string]$cat.Why){[string]$cat.Why}else{'Windows'' package catalogue has nothing on it.'})
     if($null -ne $onl -and $onl.Ok){
         $ui.What.Text=[string]$onl.Text
-        if([string]$onl.Source -eq 'AI'){ $ui.Source.Text=('{0} This is a free AI answer and can be wrong.' -f $why) }
+        if([string]$onl.Source -eq 'AI'){ $ui.Source.Text=('{0} This answer was written automatically by Pollinations, a free online text service, and can be wrong.' -f $why) }
         else{
             $ui.Source.Text=('{0} From Wikipedia: {1}.' -f $why,[string]$onl.Title)
             if([string]$onl.Url -match '^https://'){ $State.Url=[string]$onl.Url; $ui.Homepage.Content='Wikipedia article ›'; $ui.Homepage.ToolTip=$State.Url; $ui.Homepage.Visibility='Visible' }

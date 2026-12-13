@@ -37,7 +37,7 @@
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
         <Button x:Name="Refresh" Content="  Identify programs" Style="{StaticResource ScanButton}"
                 ToolTip="Scan this PC. Known items reuse saved knowledge; unresolved items are researched automatically."/>
-        <Button x:Name="RunResearch" Visibility="Collapsed" Content="Look up unknown ones online" ToolTip="Unknown programs are looked up online during Identify programs, if you turned that on in Settings."/>
+        <Button x:Name="RunResearch" Visibility="Collapsed" Content="Look up unknown programs online" ToolTip="Unknown programs are looked up online during Identify programs, if you turned that on in Settings."/>
         <Button x:Name="Close" Content="Close" Style="{StaticResource GhostButton}"/>
       </StackPanel>
       <StackPanel>

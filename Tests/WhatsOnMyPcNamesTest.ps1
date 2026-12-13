@@ -2,7 +2,7 @@
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 # 5.28.8 (group 7 spec, 3): the page people knew as "Intelligence" is "What's on my PC". Its two jobs read differently
-# and only the second says "online": Identify programs (on this PC, offline) and Look up unknown ones online. The word
+# and only the second says "online": Identify programs (on this PC, offline) and Look up unknown programs online. The word
 # "Intelligence" is nowhere a person can see it; code names (the page's function, config keys, file names) stay.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
