@@ -42,22 +42,33 @@
 
     <!-- Body: results | actions -->
     <Grid Grid.Row="2">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="330"/></Grid.ColumnDefinitions>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="*" MinWidth="260" MaxWidth="330"/></Grid.ColumnDefinitions>
 
       <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" Margin="0,0,12,0">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Text="What the last reclaim did" Style="{StaticResource SectionTitle}" Margin="16,14,16,10"/>
           <ListView x:Name="Items" BorderThickness="0" Style="{StaticResource CardList}" Margin="1,0,1,1" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListView.View><GridView>
-              <GridViewColumn Header="Program or part of memory" DisplayMemberBinding="{Binding Process}" Width="200"/>
-              <GridViewColumn Header="Type" DisplayMemberBinding="{Binding Type}" Width="100"/>
-              <GridViewColumn Header="Was using (MB)" DisplayMemberBinding="{Binding BeforeMB}" Width="104"/>
-              <GridViewColumn Header="Freed (MB)" DisplayMemberBinding="{Binding ReducedMB}" Width="84"/>
-              <GridViewColumn Header="Result" Width="104">
+              <!-- 5.28.8 (group 8): sized for the smallest window. The type goes under the name and the reason under the
+                   result; Set-YumListFill (UI\Shell.ps1) gives the name column the room a wider window adds. -->
+              <GridViewColumn Header="Program or part of memory" Width="168">
                 <GridViewColumn.CellTemplate><DataTemplate>
-                  <Border CornerRadius="3" Padding="8,1" Background="{StaticResource Surface2}" HorizontalAlignment="Left">
-                    <TextBlock x:Name="ResultText" Text="{Binding Result}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
-                  </Border>
+                  <StackPanel Margin="0,2" ToolTip="{Binding Process}">
+                    <TextBlock Text="{Binding Process}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding Type}" FontSize="12" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/>
+                  </StackPanel>
+                </DataTemplate></GridViewColumn.CellTemplate>
+              </GridViewColumn>
+              <GridViewColumn Header="MB used" DisplayMemberBinding="{Binding BeforeMB}" Width="76"/>
+              <GridViewColumn Header="MB freed" DisplayMemberBinding="{Binding ReducedMB}" Width="78"/>
+              <GridViewColumn Header="Result and why" Width="150">
+                <GridViewColumn.CellTemplate><DataTemplate>
+                  <StackPanel Margin="0,2">
+                    <Border CornerRadius="3" Padding="8,1" Background="{StaticResource Surface2}" HorizontalAlignment="Left">
+                      <TextBlock x:Name="ResultText" Text="{Binding Result}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
+                    </Border>
+                    <TextBlock Text="{Binding Reason}" FontSize="12" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="34" Margin="0,2,0,0" ToolTip="{Binding Reason}"/>
+                  </StackPanel>
                   <DataTemplate.Triggers>
                     <DataTrigger Binding="{Binding Result}" Value="Completed"><Setter TargetName="ResultText" Property="Foreground" Value="{StaticResource Success}"/></DataTrigger>
                     <DataTrigger Binding="{Binding Result}" Value="Trimmed"><Setter TargetName="ResultText" Property="Foreground" Value="{StaticResource Success}"/></DataTrigger>
@@ -66,7 +77,6 @@
                   </DataTemplate.Triggers>
                 </DataTemplate></GridViewColumn.CellTemplate>
               </GridViewColumn>
-              <GridViewColumn Header="Why" Width="260"><GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Reason}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Reason}"/></DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
             </GridView></ListView.View>
           </ListView>
         </DockPanel>

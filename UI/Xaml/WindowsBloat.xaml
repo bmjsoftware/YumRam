@@ -12,7 +12,7 @@
     <Style x:Key="Question" TargetType="TextBlock" BasedOn="{StaticResource StatLabel}"><Setter Property="Margin" Value="0,14,0,2"/></Style>
     <DataTemplate x:Key="AdvicePill">
       <Border CornerRadius="3" Padding="8,1" Background="{StaticResource Surface2}" HorizontalAlignment="Left">
-        <TextBlock x:Name="AdviceText" Text="{Binding Suggest}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Info}"/>
+        <TextBlock x:Name="AdviceText" Text="{Binding Suggest}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Info}" TextWrapping="Wrap"/>
       </Border>
       <DataTemplate.Triggers>
         <DataTrigger Binding="{Binding Suggest}" Value="Remove"><Setter TargetName="AdviceText" Property="Foreground" Value="{StaticResource Success}"/><Setter TargetName="AdviceText" Property="Text" Value="Remove (recommended)"/></DataTrigger>
@@ -41,12 +41,12 @@
     <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,-8,12">
       <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Preinstalled apps found" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumApps" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
       <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Safe to remove" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumSuggest" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
-      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="AD &amp; TIP SETTINGS STILL ON" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumSettings" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
+      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Ad and tip settings on" Style="{StaticResource StatLabel}" ToolTip="Windows settings that show ads, tips or suggestions and are still turned on"/><TextBlock x:Name="SumSettings" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
       <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Removed by YUMRAM" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumRemoved" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
     </UniformGrid>
 
     <Grid Grid.Row="2">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="360"/></Grid.ColumnDefinitions>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="*" MinWidth="260" MaxWidth="360"/></Grid.ColumnDefinitions>
       <Grid Margin="0,0,12,0">
         <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="12"/><RowDefinition Height="*"/></Grid.RowDefinitions>
 
@@ -59,8 +59,9 @@
             </DockPanel>
             <ListView x:Name="Apps" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
               <ListView.View><GridView>
-                <GridViewColumn Header="Our advice" Width="178" CellTemplate="{StaticResource AdvicePill}"/>
-                <GridViewColumn Header="App" Width="255">
+                <!-- 5.28.8 (group 8): sized for the smallest window; Set-YumListFill (UI\Shell.ps1) gives the widest column the room a wider window adds. -->
+                <GridViewColumn Header="Our advice" Width="118" CellTemplate="{StaticResource AdvicePill}"/>
+                <GridViewColumn Header="App" Width="264">
                   <GridViewColumn.CellTemplate><DataTemplate>
                     <StackPanel Margin="0,2">
                       <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -68,7 +69,7 @@
                     </StackPanel>
                   </DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="State" Width="110">
+                <GridViewColumn Header="State" Width="84">
                   <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding State}" FontWeight="SemiBold"/></DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
               </GridView></ListView.View>
@@ -85,8 +86,8 @@
             </DockPanel>
             <ListView x:Name="Settings" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
               <ListView.View><GridView>
-                <GridViewColumn Header="Our advice" Width="178" CellTemplate="{StaticResource AdvicePill}"/>
-                <GridViewColumn Header="Setting" Width="285">
+                <GridViewColumn Header="Our advice" Width="118" CellTemplate="{StaticResource AdvicePill}"/>
+                <GridViewColumn Header="Setting" Width="274">
                   <GridViewColumn.CellTemplate><DataTemplate>
                     <StackPanel Margin="0,2">
                       <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -94,7 +95,7 @@
                     </StackPanel>
                   </DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="Now" Width="90">
+                <GridViewColumn Header="Now" Width="76">
                   <GridViewColumn.CellTemplate><DataTemplate>
                     <TextBlock x:Name="StateText" Text="{Binding State}" FontWeight="SemiBold" Foreground="{StaticResource Pink}"/>
                     <DataTemplate.Triggers><DataTrigger Binding="{Binding State}" Value="Off"><Setter TargetName="StateText" Property="Foreground" Value="{StaticResource Success}"/></DataTrigger></DataTemplate.Triggers>
