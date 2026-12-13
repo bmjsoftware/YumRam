@@ -265,6 +265,21 @@ namespace YumScan
         // 5.28.8 (GitHub #35): a regex with no literal of 4+ characters still needs one of these shorter ones (2-3
         // characters, lower case when the regex ignores case) in every match. Null = not known.
         public List<byte[]> RxShort;
+        // 5.28.9 (GitHub #59): sets of whole literals; every match holds one literal of each set (lower case when the regex
+        // ignores case; plain ASCII only). A piece of text that lacks a set cannot hold a match. Null = not known.
+        public List<LitSet> RxLitSets;
+    }
+
+    internal class LitSet
+    {
+        public List<byte[]> L = new List<byte[]>(); public bool[] First = new bool[256]; public int Min = int.MaxValue;
+        public static LitSet Make(List<string> lits)
+        {
+            if (lits == null || lits.Count == 0) return null;
+            var s = new LitSet();
+            foreach (string l in lits) { if (l.Length == 0) return null; foreach (char ch in l) if (ch > 127) return null; byte[] b = Encoding.ASCII.GetBytes(l); s.L.Add(b); s.First[b[0]] = true; s.Min = Math.Min(s.Min, b.Length); }
+            return s;
+        }
     }
 
     internal class Rule
@@ -1002,9 +1017,22 @@ namespace YumScan
                 // only partly checked for that alone. Text over 1 million characters gets 4 s; a regex that runs away still stops.
                 sd.RxBig = new Regex(pat, opt, TimeSpan.FromSeconds(4));
                 sd.RxWide = wide; sd.RxAscii = ascii; sd.RxLongReach = Engine.LongReach(pat); sd.RxAnchorNoCase = (opt & RegexOptions.IgnoreCase) != 0;
-                List<string> lits = RequiredLiterals(pat);
+                List<string> lits = RequiredLiterals(pat); bool sure = lits != null;   // sure: RxReq read the whole regex
                 if (lits == null) { string lit = LongestLiteral(pat); if (lit.Length >= 4) lits = new List<string> { lit }; }
-                if (lits != null) { sd.RxAnchors = new List<byte[]>(); var seen = new HashSet<string>(StringComparer.Ordinal); var keys = new List<string>(); foreach (string l in lits) keys.Add(sd.RxAnchorNoCase ? l.ToLowerInvariant() : l); foreach (string l in keys) { string k = RareWindow(l, keys); if (seen.Add(k)) sd.RxAnchors.Add(Encoding.ASCII.GetBytes(k)); } }
+                if (lits != null) { sd.RxAnchors = new List<byte[]>(); var seen = new HashSet<string>(StringComparer.Ordinal); var keys = new List<string>(); foreach (string l in lits) keys.Add(sd.RxAnchorNoCase ? l.ToLowerInvariant() : l); foreach (string l in keys) { string k = RareWindow(l, keys); if (seen.Add(k)) sd.RxAnchors.Add(Encoding.ASCII.GetBytes(k)); }
+                    if (sure)
+                    {
+                        // The anchors' own literals first, then every other set the regex needs as well.
+                        var sets = new List<LitSet>(); var made = new HashSet<string>(StringComparer.Ordinal);
+                        var cands = new List<List<string>> { keys }; var more = RequiredLiteralSets(pat); if (more != null) cands.AddRange(more);
+                        foreach (List<string> c in cands)
+                        {
+                            var lc = new List<string>(); foreach (string l in c) lc.Add(sd.RxAnchorNoCase ? l.ToLowerInvariant() : l);
+                            lc.Sort(StringComparer.Ordinal); string setId = string.Join("\u0001", lc.ToArray());
+                            LitSet ls = LitSet.Make(lc); if (ls != null && made.Add(setId)) sets.Add(ls);
+                        }
+                        if (sets.Count > 0) sd.RxLitSets = sets;
+                    } }
                 else
                 {
                     // 5.28.8 (GitHub #35): no 4-character literal, so this regex ran over every file - one of them,
@@ -1080,6 +1108,18 @@ namespace YumScan
             return s.Substring(best, 4);
         }
         internal static List<string> RequiredLiterals(string pat) { return RequiredLiteralsMin(pat, 4); }
+        // 5.28.9 (#59): sets of literals that are ALL needed (one literal of each set in every match), or null.
+        internal static List<List<string>> RequiredLiteralSets(string pat)
+        {
+            if (Regex.IsMatch(pat, @"\(\?(?!:)")) return null;
+            try
+            {
+                var rp = new RxReq(pat); List<string> whole; List<string> r = rp.Alt(0, out whole);
+                if (rp.I != pat.Length || r == null || rp.TopBranches != 1 || rp.All.Count == 0) return null;
+                return rp.All;
+            }
+            catch (FormatException) { return null; }
+        }
         internal static List<string> RequiredLiteralsMin(string pat, int min)
         {
             if (Regex.IsMatch(pat, @"\(\?(?!:)")) return null;
@@ -1104,6 +1144,7 @@ namespace YumScan
                 var all = new List<string>(); bool unknown = false; whole = new List<string>();
                 while (true)
                 {
+                    if (depth == 0) TopBranches++;
                     List<string> w; List<string> b = Seq(depth, out w);
                     if (b == null) unknown = true; else foreach (string x in b) if (!all.Contains(x)) all.Add(x);
                     if (w == null) whole = null; else if (whole != null) foreach (string x in w) if (!whole.Contains(x)) whole.Add(x);
@@ -1115,6 +1156,15 @@ namespace YumScan
             }
 
             static int Shortest(List<string> s) { int m = int.MaxValue; foreach (string x in s) m = Math.Min(m, x.Length); return m; }
+            // 5.28.9 (GitHub #59): every set of literals found on the top level (outside any group) when the regex has no
+            // "|" there: a match holds one literal of EACH set (module\s?version: "module" and "version"), not only of
+            // the set the anchors come from. TopBranches > 1 = these do not hold for the whole regex.
+            public List<List<string>> All = new List<List<string>>(); public int TopBranches;
+            List<string> Keep(int depth, List<string> best, List<string> c)
+            {
+                if (depth == 0 && c != null && c.Count > 0 && c.Count <= 64 && Shortest(c) >= Min) All.Add(new List<string>(c));
+                return Better(best, c);
+            }
             public int Min = 4;   // shortest literal worth keeping
             List<string> Better(List<string> best, List<string> c)
             {
@@ -1160,8 +1210,8 @@ namespace YumScan
                             var x = new List<string>(); foreach (string a in cur) foreach (string b in gw) if (!x.Contains(a + b)) x.Add(a + b);
                             cur = x; continue;
                         }
-                        pure = false; best = Better(best, cur); cur = Fresh();
-                        if (!zero) best = Better(best, g);
+                        pure = false; best = Keep(depth, best, cur); cur = Fresh();
+                        if (!zero) best = Keep(depth, best, g);
                         continue;
                     }
                     if (ch == '[')
@@ -1169,7 +1219,7 @@ namespace YumScan
                         I++; if (I < p.Length && p[I] == '^') I++; if (I < p.Length && p[I] == ']') I++;
                         while (I < p.Length && p[I] != ']') { if (p[I] == '\\') I++; else if (p[I] == '-' && I + 1 < p.Length && p[I + 1] == '[') throw new FormatException(); I++; }
                         if (I >= p.Length) throw new FormatException();
-                        I++; pure = false; best = Better(best, cur); cur = Fresh(); Quant(out any); continue;
+                        I++; pure = false; best = Keep(depth, best, cur); cur = Fresh(); Quant(out any); continue;
                     }
                     if (ch == '*' || ch == '+' || ch == '?') throw new FormatException();
                     string lit = null;
@@ -1190,12 +1240,12 @@ namespace YumScan
                     }
                     else { if (ch < 128) lit = ch.ToString(); I++; }
                     bool z = Quant(out any);
-                    if (lit == null || z) { pure = false; best = Better(best, cur); cur = Fresh(); continue; }
+                    if (lit == null || z) { pure = false; best = Keep(depth, best, cur); cur = Fresh(); continue; }
                     for (int k = 0; k < cur.Count; k++) cur[k] += lit;
-                    if (any) { pure = false; best = Better(best, cur); cur = Fresh(); }   // a+ : "a" is needed, what follows may not touch it
+                    if (any) { pure = false; best = Keep(depth, best, cur); cur = Fresh(); }   // a+ : "a" is needed, what follows may not touch it
                 }
                 whole = pure ? cur : null;
-                return Better(best, cur);
+                return Keep(depth, best, cur);
             }
         }
 
@@ -2945,7 +2995,20 @@ namespace YumScan
         {
             // Up to 1,000 anchor spots are recorded (Verify); at the cap there may be more, so the whole file is searched.
             // Below it the windows are used however many there are (was: over 64 meant the whole file, 40 s on 4,000 files).
-            if (spots.Count >= RxMaxSpots || s.RxLongReach || len <= RxWin * 4) { RunRegex(s, buf, len, found, rt); return; }
+            if (spots.Count >= RxMaxSpots || s.RxLongReach || len <= RxWin * 4)
+            {
+                // 5.28.9 (#59): each reading of the file (plain, UTF-16 at either alignment) is searched only when it holds
+                // a literal of every set the regex needs - otherwise no match is possible in it.
+                bool da = s.RxAscii, d0 = s.RxWide, d1 = s.RxWide;
+                if (s.RxLitSets != null)
+                {
+                    da = da && (LiteralIn(s, buf, 0, len, 1) || SkipWasWrong(s, buf, 0, len, -1));
+                    d0 = d0 && (LiteralIn(s, buf, 0, len, 2, 2) || SkipWasWrong(s, buf, 0, len, 0));
+                    d1 = d1 && (LiteralIn(s, buf, 1, len, 2, 2) || SkipWasWrong(s, buf, 1, len, 1));
+                    if (!da && !d0 && !d1) return;
+                }
+                RunRegex(s, buf, len, found, rt, da, d0, d1); return;
+            }
             spots.Sort();
             var wins = new List<int[]>();
             foreach (int p in spots)
@@ -2961,7 +3024,9 @@ namespace YumScan
             {
                 foreach (int[] w in wins)
                 {
-                    if (s.RxAscii)
+                    // 5.28.9 (#59): a window (or one UTF-16 reading of it) without any of the regex's whole literals holds
+                    // no match, so it is not turned into text or searched - the answer would be "nothing here" anyway.
+                    if (s.RxAscii && (s.RxLitSets == null || LiteralIn(s, buf, w[0], w[1], 1) || SkipWasWrong(s, buf, w[0], w[1], -1)))
                     {
                         string text = latin1.GetString(buf, w[0], w[1] - w[0]);
                         if (!WindowMatches(s, text, w[0] == 0, w[1] == len, w[0], hits, buf, len, -1)) { RunRegex(s, buf, len, found, rt); return; }
@@ -2974,6 +3039,7 @@ namespace YumScan
                             int total = (len - align) / 2;
                             int clo = Math.Max(0, (w[0] - align) / 2), chi = Math.Min(total, (w[1] - align + 1) / 2);
                             if (chi <= clo) continue;
+                            if (s.RxLitSets != null && !LiteralIn(s, buf, align + clo * 2, align + chi * 2, 2, 2) && !SkipWasWrong(s, buf, align + clo * 2, align + chi * 2, align)) continue;
                             string text = Encoding.Unicode.GetString(buf, align + clo * 2, (chi - clo) * 2);
                             if (!WindowMatches(s, text, clo == 0, chi == total, clo, hits, buf, len, align)) { RunRegex(s, buf, len, found, rt); return; }
                         }
@@ -2983,6 +3049,49 @@ namespace YumScan
             catch (RegexMatchTimeoutException) { tCut = true; NoteTimeout("near " + s.Rx); return; }   // not fully checked: never remembered as clean
             int n = 0;
             foreach (int h in hits) { if (n++ >= 1000) break; AddHit(found, s, h); }
+        }
+        // True when, for each of the regex's literal sets (RxLitSets), one of its literals is in buf[lo..hi): step 1 = as Latin-1 text (the regex's
+        // plain reading), step 2 = as UTF-16 text (each character then a 0 byte), starting at every stride-th byte from lo.
+        // Ignoring case is the regex's own here: .NET lower-cases a character with the invariant culture, and no character
+        // but A-Z lower-cases to an ASCII letter (Latin-1 bytes and UTF-16 characters alike), which is what lowerMap does.
+        // Tests and QA: CheckLiteralSkips = true searches every piece LiteralIn ruled out anyway; a match there counts in
+        // LiteralSkipMisses (it must stay 0) and the piece is searched as before.
+        public bool CheckLiteralSkips; public int LiteralSkipMisses;
+        // align -1 = the plain reading of buf[lo..hi), 0 or 1 = its UTF-16 reading from lo.
+        bool SkipWasWrong(StrDef s, byte[] buf, int lo, int hi, int align)
+        {
+            if (!CheckLiteralSkips || hi <= lo) return false;
+            string text = align < 0 ? latin1.GetString(buf, lo, hi - lo) : Encoding.Unicode.GetString(buf, lo, (hi - lo) & ~1);
+            bool hit = s.RxBig.IsMatch(text);
+            if (hit) System.Threading.Interlocked.Increment(ref LiteralSkipMisses);
+            return hit;
+        }
+        static bool LiteralIn(StrDef s, byte[] buf, int lo, int hi, int step, int stride = 1)
+        {
+            foreach (LitSet ls in s.RxLitSets) if (!SetIn(ls, s.RxAnchorNoCase, buf, lo, hi, step, stride)) return false;
+            return true;
+        }
+        static bool SetIn(LitSet ls, bool nocase, byte[] buf, int lo, int hi, int step, int stride)
+        {
+            byte[] lm = lowerMap; bool[] first = ls.First; List<byte[]> lits = ls.L;
+            int last = hi - ls.Min * step;
+            for (int p = lo; p <= last; p += stride)
+            {
+                // Only where a literal's first character is: one look per byte for all literals of the set together.
+                if (!first[nocase ? lm[buf[p]] : buf[p]]) continue;
+                foreach (byte[] lit in lits)
+                {
+                    if (p + lit.Length * step > hi) continue;
+                    bool ok = true;
+                    for (int j = 0; j < lit.Length && ok; j++)
+                    {
+                        byte y = buf[p + j * step]; if (nocase) y = lm[y];
+                        if (y != lit[j] || (step == 2 && buf[p + j * 2 + 1] != 0)) ok = false;
+                    }
+                    if (ok) return true;
+                }
+            }
+            return false;
         }
         // false = a match came near a window edge: the caller searches the whole text instead.
         bool WindowMatches(StrDef s, string text, bool atStart, bool atEnd, int baseOff, List<int> hits, byte[] buf, int len, int align)
@@ -3193,11 +3302,12 @@ namespace YumScan
                 if (ok) { spots.Add(i); if (spots.Count >= RxMaxSpots) return; }
             }
         }
-        void RunRegex(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
+        // 5.28.9 (#59): ascii, wide0, wide1 = which readings to search (a reading that cannot hold a match is left out).
+        void RunRegex(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt, bool ascii = true, bool wide0 = true, bool wide1 = true)
         {
             try
             {
-                if (s.RxAscii)
+                if (s.RxAscii && ascii)
                 {
                     string text = rt.Ascii; int n = 0; Regex rx = text.Length > 1000000 ? s.RxBig : s.Rx;
                     for (Match m = rx.Match(text); m.Success && n < 1000; m = m.NextMatch(), n++)
@@ -3207,7 +3317,7 @@ namespace YumScan
                 {
                     for (int align = 0; align < 2; align++)
                     {
-                        if (len - align < 2) continue;
+                        if (len - align < 2 || !(align == 0 ? wide0 : wide1)) continue;
                         string text = rt.Wide(align); int n = 0; Regex rx = text.Length > 1000000 ? s.RxBig : s.Rx;
                         for (Match m = rx.Match(text); m.Success && n < 1000; m = m.NextMatch(), n++) AddHit(found, s, align + m.Index * 2);
                     }
