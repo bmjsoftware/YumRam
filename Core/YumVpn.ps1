@@ -220,6 +220,9 @@ function Test-YumWarpRegistration {
                 Save-YumWarpAccount -Account ([pscustomobject]@{Id=$a.Id;Token=$a.Token;KeyId=$kid}) -Time $t
             }
             if(Test-YumWarpKeyMismatch -RegisteredKeyId $kid){ return 'KeyMismatch' }
+            # CEO: never "healthy" on a guess - the engine has not said which key it runs with (an older YumTunnel.exe
+            # or never run), so the config's side is unknown; Connect updates the engine and the check then knows.
+            if(-not (Get-YumWarpEngineKeyId)){ return 'Unknown' }
             return 'Ok'
         }
         return 'Unknown'

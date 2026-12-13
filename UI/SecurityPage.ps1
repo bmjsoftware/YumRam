@@ -689,7 +689,8 @@ function Invoke-YumSecurityAction {
                 # 5.28.7 'warpfix': the same swap repairs a free VPN that got no answer (user: "vpn not working" - a
                 # failed 5.28.6 upgrade had left the tunnel with a key Cloudflare was told to forget).
                 $State['WarpSwapFix']=($a -eq 'warpfix')
-                $ui.Details.Text=$(if($State['WarpSwapFix']){'Repairing your free VPN…'}else{'Turning on malware blocking for your free VPN…'})
+                $stale=[bool]$State['WarpKeyStale']; $State['WarpKeyStale']=$null
+                $ui.Details.Text=$(if($stale){'Your free VPN''s key was out of date; YUMRAM repairs it now - Windows asks for permission once.'}elseif($State['WarpSwapFix']){'Repairing your free VPN…'}else{'Turning on malware blocking for your free VPN…'})
                 Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Conf=(New-YumWarpConfig -Replace);Error=''} }catch{ [pscustomobject]@{Conf=$null;Error=(ConvertTo-YumPlainError $_)} } } -Done { param($st,$res)
                     $r2=$res | Select-Object -Last 1
                     if(-not $r2 -or -not $r2.Conf){ $m=$(if($st['WarpSwapFix']){'The free VPN could not be repaired - nothing was changed. '}else{'Malware blocking could not be turned on - your free VPN is unchanged. '})+(Get-YumTryAgainText $(if($r2){[string]$r2.Error}else{''})); $st.Ui.Details.Text=$m; try{ Write-YumLog $m }catch{}; return }
@@ -786,7 +787,7 @@ function Invoke-YumSecurityAction {
                     # 5.28.6 (GitHub #38): a server that did not answer is not tried again by itself on this network.
                     try{ if($rr -and [bool]$rr.Connect -and -not [bool]$rr.Ok){ Set-YumVpnAutoHold -Why 'failed' } elseif($rr -and [bool]$rr.Connect){ $script:Yum['VpnAutoFail']=$null; if(Test-YumWarpTunnel $tt){ $script:Yum['WarpFixTried']=$null; Set-YumWarpNeedsRepair $false } } }catch{}   # GitHub #52: the free VPN answered - a later no-answer may be repaired again
                     try{ Update-YumVpnSimple -State $st }catch{}
-                    if($st['WarpKeyFixNow']){ $st['WarpKeyFixNow']=$null; try{ Invoke-YumSecurityAction -State $st -Action 'warpfix' }catch{ try{ Write-YumLogException -Context 'Free VPN key repair' -Exception $_.Exception }catch{} } }
+                    if($st['WarpKeyFixNow']){ $st['WarpKeyFixNow']=$null; $st['WarpKeyStale']=$true; try{ Invoke-YumSecurityAction -State $st -Action 'warpfix' }catch{ try{ Write-YumLogException -Context 'Free VPN key repair' -Exception $_.Exception }catch{} } }
                     $q=$st['WgQueued']; $st['WgQueued']=$null
                     if($null -ne $q){ try{ foreach($x in @($st.Ui.Items.ItemsSource)){ if([string]$x.Name -eq [string]$q.Row.Name){ $st.Ui.Items.SelectedItem=$x } }; Invoke-YumSecurityAction -State $st -Action ([string]$q.Action) }catch{ try{ Write-YumLogException -Context 'Queued VPN step' -Exception $_.Exception }catch{} } }
                     else{ Update-YumWireGuardRows -State $st } }
