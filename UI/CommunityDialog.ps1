@@ -29,7 +29,7 @@ function Show-YumCommunityShareDialog {
       <TextBlock Text="Share your game results to help everyone?" FontSize="19" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextWrapping="Wrap"/>
       <TextBlock x:Name="Intro" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,10"/>
       <DockPanel Margin="0,0,0,4">
-        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Caption}"><Hyperlink x:Name="KeptLink" AutomationProperties.Name="What the server keeps, field by field (opens GitHub)">What the server keeps</Hyperlink></TextBlock>
+        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Caption}"><Hyperlink x:Name="KeptLink" Foreground="{StaticResource Brand}" AutomationProperties.Name="What the server keeps, field by field (opens GitHub)">What the server keeps</Hyperlink></TextBlock>
         <TextBlock Text="EXACTLY WHAT WOULD BE SHARED" Style="{StaticResource StatLabel}"/>
       </DockPanel>
     </StackPanel>

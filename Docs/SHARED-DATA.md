@@ -115,18 +115,18 @@ not from games you own.
 | Results[].Load | The background load it ran against: Half (half the threads busy), Saturating (all busy) or Bursty (all threads, half the time) | `Saturating` |
 | Results[].GameCpuShare | How much of the processor the test game used with nothing else running, in % | `42.5` |
 | Results[].Low1 | The frame rate of the slowest 1 % of frames, for each CPU care level | `74.9` (Balanced) |
-| Results[].Avg | The average frame rate for each CPU care level (`null` if not measured) | `98.7` (Balanced) |
+| Results[].Avg | The average frame rate for each CPU care level (`null` if it was not measured; a single level that was not measured is `0`) | `98.7` (Balanced) |
 
 ## 3. What is never stored
 
 - **Your IP address.** It is used only to allow at most 5 results per address per day. For that, the server mixes the
   address with the date and that day's random "salt" and keeps only the scrambled result (a SHA-256 hash) next to a
-  counter. The salt is made fresh each day and deleted at the end of the next day (24 to 48 hours later). After that,
+  counter. The salt is made fresh each day and deleted at the end of the next UTC day (24 to 48 hours later). After that,
   nobody, including us, can tell which address a counter belonged to. The counters are deleted at the same time.
 - **The time of day.** Only the date is kept, and every deletion is set to the end of a day, so even the expiry times
   show no time of day.
 - **Your user name, PC name, e-mail or any account.** None of these is sent.
-- **File paths, folders or the list of your programs.** None of these is sent.
+- **File paths, folders or your other programs.** None of these is sent; only the names of the games you played.
 - **Anything you were not shown.** The server drops every field that is not in the tables above.
 
 Cloudflare, which runs the server, handles the connection the way any website host does. The server's own logging is
@@ -134,7 +134,7 @@ kept off.
 
 ## 4. How long results are kept, and who can read them
 
-- Each result is deleted automatically **2 years** after the day it arrived (at the end of that day).
+- Each result is deleted automatically at the end of the day, **2 years** after it arrived.
 - Results are **private**. The server has no public page that lists them. Only the YUMRAM maintainer can download them,
   with a secret key that is never in the app or in this repository.
 - What YUMRAM publishes from them is only **combined numbers from 3 or more PCs** (for example, the best CPU care
@@ -143,6 +143,7 @@ kept off.
 ## 5. Changing your mind
 
 Turn sharing off any time in Settings > Privacy and data. To have a result you already sent removed, e-mail
-bmjsoftware@gmail.com with the day you sent it and your processor and graphics card names (that is all the server
-knows), and we will delete the matching results. Please use e-mail rather than a GitHub issue, so your PC details do not
+bmjsoftware@gmail.com with the day you sent it (UTC) and your processor name, plus your graphics card and one game you
+played if you shared game results. The server keeps no name, address or account, so these are what we can match on, and
+we will delete the matching results. A very similar result from someone else on the same day could be removed with it. Please use e-mail rather than a GitHub issue, so your PC details do not
 have to be posted in public.
