@@ -250,5 +250,27 @@ console.log(JSON.stringify({ eod, inUrl, wrong, none, ok: r1.status, bad: r2.sta
     Assert-That ($sh -match '5 shared game results read, 0 rejected, 1 games, 4 different PCs' -and $sh -match 'DREADMOOR') ('viewer: {0}' -f $sh)
     $dlg=[IO.File]::ReadAllText((Join-Path $repo 'UI\CommunityDialog.ps1'))
     Assert-That ($dlg -match 'if\(\$r\.Success -and \$st\.Games -and \(Get-YumCommunityConfig\)\.Endpoint -match') 'the GitHub page never marks sessions as sent (#53)'
+    # 5.28.8 (owner: "put it on github to show users exactly what is received"): Docs\SHARED-DATA.md shows each stored
+    # record with exactly the fields the server's clean functions keep - no more, no fewer - and the dialog links to it.
+    $sd=[IO.File]::ReadAllText((Join-Path $repo 'Docs\SHARED-DATA.md'))
+    $blocks=@([regex]::Matches($sd,'(?s)```json\s*(.*?)```') | ForEach-Object { $_.Groups[1].Value })
+    $docKeys={ param($t) @([regex]::Matches($t,'"([A-Za-z0-9]+)"\s*:') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique) }
+    $srvKeys={ param($name) $body=[regex]::Match($wsrc,('(?s)function {0}\(p\) \{{(.*?)\n\}}' -f $name)).Groups[1].Value; @([regex]::Matches($body,'\b([A-Z][A-Za-z0-9]*)\s*:') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique) }
+    Assert-That ($blocks.Count -eq 2) 'SHARED-DATA.md has one example of each stored record.'
+    Assert-That ($blocks[0] -match '"Kind": "yumram-game-sessions"' -and $blocks[1] -match '"Kind": "yumram-game-benchmark"') 'Games played first, then Measure games.'
+    foreach($pair in @(@(0,'cleanSessions'),@(1,'clean'))){
+        $d=& $docKeys $blocks[$pair[0]]; $s=& $srvKeys $pair[1]
+        # clean() builds Low1/Avg from the LEVELS list (Object.fromEntries), so those keys come from there.
+        if($pair[1] -eq 'clean'){ $lv=@([regex]::Matches([regex]::Match($wsrc,'const LEVELS = \[([^\]]*)\]').Groups[1].Value,'"(\w+)"') | ForEach-Object { $_.Groups[1].Value }); Assert-That ($lv.Count -eq 4) 'The server''s CPU care levels.'; $s=@($s+$lv | Sort-Object -Unique) }
+        $diff=@(Compare-Object $d $s | ForEach-Object { '{0}{1}' -f $_.InputObject,$_.SideIndicator })
+        Assert-That ($s.Count -ge 10 -and $diff.Count -eq 0) ('SHARED-DATA.md shows exactly the fields {0}() keeps: {1}' -f $pair[1],($diff -join ', '))
+    }
+    foreach($k in (& $srvKeys 'cleanSessions')+(& $srvKeys 'clean') | Sort-Object -Unique){ if($k -notin 'Schema','Kind','Machine','Games','Results','Off','Gentle','Balanced','Strong'){ Assert-That ($sd -match [regex]::Escape($k)) ('The table explains {0}.' -f $k) } }
+    Assert-That ($sd -match '63072000|2 years' -and $wsrc -match 'KEEP_RESULTS_SECONDS = 63072000' -and $sd -match 'IP address' -and $sd -match 'community-worker\.js') 'Kept 2 years (as the server says); IP address and the server code are named.'
+    Assert-That ($sd -notmatch '(?<![\w`])@\w' -or $sd -match 'bmjsoftware@gmail\.com') 'No GitHub mention in the page.'
+    Assert-That ($dlg -match 'x:Name="KeptLink"' -and $dlg.Contains("Start-Process 'https://github.com/bmjsoftware/YumRam/blob/main/Docs/SHARED-DATA.md'")) 'The sharing dialog links to the page.'
+    Add-Type -AssemblyName PresentationFramework
+    $xs=[regex]::Match($dlg,'(?s)\$xaml=@"\r?\n(.*?)\r?\n"@').Groups[1].Value -replace ' Style="\{(Static|Dynamic)Resource [^}]+\}"','' -replace ' FontFamily="\{(Static|Dynamic)Resource [^}]+\}"','' -replace '\{(Static|Dynamic)Resource [^}]+\}','Black'
+    $xw=[Windows.Markup.XamlReader]::Parse($xs); Assert-That ($null -ne $xw.FindName('KeptLink') -and $null -ne $xw.FindName('Data')) 'The dialog still loads, with the link.'
     'CommunityGamesTest passed.'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }

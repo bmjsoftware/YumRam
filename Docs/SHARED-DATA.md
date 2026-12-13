@@ -1,0 +1,147 @@
+# What YUMRAM's game sharing sends and keeps
+
+Sharing game results is **off** until you turn it on. Before anything is sent, YUMRAM shows you the exact text it would
+send ("Exactly what would be shared"), and you choose **Share** or **Not now**. This page shows what the YUMRAM results
+server keeps from it, field by field. The proof is the server's own code, which is short and public:
+[`Server/community-worker.js`](../Server/community-worker.js). The server keeps only the fields listed in its two
+`clean` functions (`cleanSessions()` and `clean()`); anything else that arrives is dropped.
+
+The examples below are **made up**. They show the shape of a stored result, not anyone's real data.
+
+## 1. Games you played ("yumram-game-sessions")
+
+Sent when you share how your games run (Settings > Privacy and data, or the question after you play).
+
+```json
+{
+  "Schema": 1,
+  "Kind": "yumram-game-sessions",
+  "App": "5.28.8",
+  "Day": "2026-12-17",
+  "Machine": {
+    "Cpu": "Example CPU 8-Core Processor",
+    "CpuKey": "example cpu 8-core processor",
+    "Cores": 8,
+    "Threads": 16,
+    "Hybrid": false,
+    "Laptop": false,
+    "Windows": "Windows 11 build 26100",
+    "Gpu": "Example Graphics 4060",
+    "RamGB": 32
+  },
+  "Games": [
+    {
+      "Game": "Example game",
+      "CareLevel": "Balanced",
+      "Sessions": 3,
+      "Minutes": 145,
+      "CpuAvg": 38,
+      "CpuMax": 91,
+      "GpuMax": 99,
+      "LowestFreeGB": 6.4,
+      "TopUps": 2,
+      "HottestC": 78,
+      "OnBattery": false
+    }
+  ]
+}
+```
+
+| Field | What it means | Example |
+|---|---|---|
+| Schema, Kind | The format version and which kind of result this is | `1`, `yumram-game-sessions` |
+| App | The YUMRAM version that sent it | `5.28.8` |
+| Day | The date the server received it (UTC). The date only, never the time | `2026-12-17` |
+| Machine.Cpu | Your processor's model name, as Windows reports it | `Example CPU 8-Core Processor` |
+| Machine.CpuKey | The same name in lower case, used to group PCs with the same processor | `example cpu 8-core processor` |
+| Machine.Cores, Threads | How many cores and threads the processor has | `8`, `16` |
+| Machine.Hybrid | Whether the processor mixes fast and efficient cores | `false` |
+| Machine.Laptop | Whether the PC is a laptop | `false` |
+| Machine.Windows | The Windows version and build number | `Windows 11 build 26100` |
+| Machine.Gpu | Your graphics card's model name | `Example Graphics 4060` |
+| Machine.RamGB | How much memory (RAM) the PC has, in GB | `32` |
+| Games[].Game | The game's name (letters, digits, spaces and . _ + - only) | `Example game` |
+| Games[].CareLevel | YUMRAM's CPU care level while you played | `Balanced` |
+| Games[].Sessions, Minutes | How many times you played it and for how long in total | `3`, `145` |
+| Games[].CpuAvg, CpuMax | Average and highest processor load while playing, in % | `38`, `91` |
+| Games[].GpuMax | Highest graphics card load while playing, in % | `99` |
+| Games[].LowestFreeGB | The least free memory there was while playing, in GB | `6.4` |
+| Games[].TopUps | How many times YUMRAM freed memory while you played | `2` |
+| Games[].HottestC | The hottest temperature reading while playing, in °C | `78` |
+| Games[].OnBattery | Whether a laptop was on battery at some point | `false` |
+
+A value YUMRAM could not measure on your PC is stored as `null`.
+
+## 2. "Measure games" results ("yumram-game-benchmark")
+
+Sent when you share the results of Settings > CPU and gaming > "Measure games". These come from YUMRAM's own test games,
+not from games you own.
+
+```json
+{
+  "Schema": 1,
+  "Kind": "yumram-game-benchmark",
+  "App": "5.28.8",
+  "Day": "2026-12-17",
+  "Machine": {
+    "Cpu": "Example CPU 8-Core Processor",
+    "CpuKey": "example cpu 8-core processor",
+    "Cores": 8,
+    "Threads": 16,
+    "Hybrid": false,
+    "CacheGroups": 1,
+    "Laptop": false,
+    "Windows": "Windows 11 build 26100"
+  },
+  "Results": [
+    {
+      "GameClass": "Heavy",
+      "Game": "Heavy",
+      "Load": "Saturating",
+      "GameCpuShare": 42.5,
+      "Low1": { "Off": 61.2, "Gentle": 70.4, "Balanced": 74.9, "Strong": 73.1 },
+      "Avg": { "Off": 88.0, "Gentle": 95.3, "Balanced": 98.7, "Strong": 97.2 }
+    }
+  ]
+}
+```
+
+| Field | What it means | Example |
+|---|---|---|
+| Schema, Kind, App, Day | As above | |
+| Machine.Cpu, CpuKey, Cores, Threads, Hybrid, Laptop, Windows | As above | |
+| Machine.CacheGroups | How many groups of cores share their own cache (most processors: 1) | `1` |
+| Results[].GameClass, Game | Which of YUMRAM's test games ran: Light, Medium or Heavy | `Heavy` |
+| Results[].Load | The background load it ran against: Half (half the threads busy), Saturating (all busy) or Bursty (all threads, half the time) | `Saturating` |
+| Results[].GameCpuShare | How much of the processor the test game used with nothing else running, in % | `42.5` |
+| Results[].Low1 | The frame rate of the slowest 1 % of frames, for each CPU care level | `74.9` (Balanced) |
+| Results[].Avg | The average frame rate for each CPU care level (`null` if not measured) | `98.7` (Balanced) |
+
+## 3. What is never stored
+
+- **Your IP address.** It is used only to allow at most 5 results per address per day. For that, the server mixes the
+  address with the date and that day's random "salt" and keeps only the scrambled result (a SHA-256 hash) next to a
+  counter. The salt is made fresh each day and deleted at the end of the next day (24 to 48 hours later). After that,
+  nobody, including us, can tell which address a counter belonged to. The counters are deleted at the same time.
+- **The time of day.** Only the date is kept, and every deletion is set to the end of a day, so even the expiry times
+  show no time of day.
+- **Your user name, PC name, e-mail or any account.** None of these is sent.
+- **File paths, folders or the list of your programs.** None of these is sent.
+- **Anything you were not shown.** The server drops every field that is not in the tables above.
+
+Cloudflare, which runs the server, handles the connection the way any website host does. The server's own logging is
+kept off.
+
+## 4. How long results are kept, and who can read them
+
+- Each result is deleted automatically **2 years** after the day it arrived (at the end of that day).
+- Results are **private**. The server has no public page that lists them. Only the YUMRAM maintainer can download them,
+  with a secret key that is never in the app or in this repository.
+- What YUMRAM publishes from them is only **combined numbers from 3 or more PCs** (for example, the best CPU care
+  level for a kind of processor), never one person's result.
+
+## 5. Changing your mind
+
+Turn sharing off any time in Settings > Privacy and data. To have a result you already sent removed, open an issue or
+write to bmjsoftware@gmail.com with the day you sent it and your processor and graphics card names (that is all the
+server knows), and we will delete matching results.

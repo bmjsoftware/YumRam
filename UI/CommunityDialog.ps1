@@ -28,7 +28,10 @@ function Show-YumCommunityShareDialog {
     <StackPanel>
       <TextBlock Text="Share your game results to help everyone?" FontSize="19" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextWrapping="Wrap"/>
       <TextBlock x:Name="Intro" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,10"/>
-      <TextBlock Text="EXACTLY WHAT WOULD BE SHARED" Style="{StaticResource StatLabel}" Margin="0,0,0,4"/>
+      <DockPanel Margin="0,0,0,4">
+        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Caption}"><Hyperlink x:Name="KeptLink" AutomationProperties.Name="What the server keeps, field by field (opens GitHub)">What the server keeps</Hyperlink></TextBlock>
+        <TextBlock Text="EXACTLY WHAT WOULD BE SHARED" Style="{StaticResource StatLabel}"/>
+      </DockPanel>
     </StackPanel>
     <TextBox x:Name="Data" Grid.Row="1" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Surface2}" Foreground="{StaticResource Text}" BorderThickness="0" Padding="8"/>
     <CheckBox x:Name="Always" Grid.Row="2" Content="Always share from now on (you can turn this off in Settings › Privacy and data)" Margin="0,10,0,0" Foreground="{StaticResource Text}"/>
@@ -50,6 +53,8 @@ function Show-YumCommunityShareDialog {
         $state=@{Shared=$false;Window=$w;Payload=$payload;Games=$isGames}
         foreach($n in 'Share','NotNow'){ $w.FindName($n).Tag=$state }
         $w.FindName('NotNow').Add_Click({param($s,$e) $s.Tag.Window.Close()})
+        # 5.28.8 (owner: "put it on github to show users exactly what is received"): every stored field in plain words.
+        $w.FindName('KeptLink').Add_Click({ try{ Start-Process 'https://github.com/bmjsoftware/YumRam/blob/main/Docs/SHARED-DATA.md' }catch{} })
         $w.FindName('Share').Add_Click({param($s,$e)
             $st=$s.Tag
             $r=Send-YumCommunityResults -Payload $st.Payload
