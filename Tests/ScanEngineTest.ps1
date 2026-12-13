@@ -83,6 +83,34 @@ $wb=New-Object byte[] (1MB); (New-Object Random 3).NextBytes($wb); $a.GetBytes('
 $a.GetBytes(('q' * 9000) + 'QQQMARKQQQ').CopyTo($wb,200KB); $a.GetBytes('NOPEPIECE12x45').CopyTo($wb,900KB)
 $wh=@($wr.ScanBytes('w.bin',$wb) | ForEach-Object { $_.Threat })
 Assert-That (($wh -contains 'RxNear') -and ($wh -contains 'RxLong') -and -not ($wh -contains 'RxNot')) ('Pattern strings are found near their piece, a 9 KB-long match too, and a near miss is not (got: {0}).' -f ($wh -join ', '))
+# 5.28.8 (GitHub #35): a regex with no 4-character literal ran over every file (one was half of a whole-PC scan's pattern
+# time); now only files holding one of its 2-3 character literals are searched, near them. It must find exactly what the
+# whole-file search finds: matches at the start, middle, near a window edge and the end, plain and UTF-16, case-folded,
+# 9 KB long, and none when the literal is missing.
+$sx=New-Object YumScan.Engine; $sx.LoadRulesText(@'
+rule ShortFmt { strings: $r = /\b\w+(:|\s-+>)\s%s(:%d)?\s\t(\w+)?:\s%s\s\t(\w+)?:\s%s/ condition: $r }
+rule ShortPy { strings: $r = /(\.py$|\.pyc$|\.pyd$|Python)/ condition: $r }
+rule ShortApp { strings: $r = /%([Aa]pp[Dd]ata|APPDATA)%\\[A-Za-z0-9_\-]{1,20}\.[a-zA-Z0-9]{1,4}[^\\]/ condition: $r }
+rule ShortWide { strings: $r = /\w%s\w\d\d/ wide ascii condition: $r }
+rule ShortCase { strings: $r = /\d%S\d\d/ nocase condition: $r }
+rule ShortLong { strings: $r = /[a-z]+%q/ condition: $r }
+'@,'short.yar')
+Assert-That ($sx.ShortLiteralRegexCount -eq 6) ('Each of the 6 regexes gets its short literals (got {0}).' -f $sx.ShortLiteralRegexCount)
+$u=[Text.Encoding]::Unicode
+$cases=@(@('ShortFmt',$a.GetBytes("user: %s `t: %s `t: %s")),@('ShortApp',$a.GetBytes('%AppData%\evil_1.exe!')),@('ShortWide',$u.GetBytes('ab%sZ42')),
+         @('ShortWide',$a.GetBytes('ab%sZ42')),@('ShortCase',$a.GetBytes('7%S42')),@('ShortLong',$a.GetBytes(('k' * 9000) + '%q')),@('ShortPy',$a.GetBytes('use Python here')))
+foreach($c in $cases){
+    foreach($at in 0,30000,(4096-3),(65536-$c[1].Length)){
+        $sb=New-Object byte[] (64KB); for($q=0;$q -lt $sb.Length;$q++){ $sb[$q]=[byte](0x41+($q % 23)) }
+        [Array]::Copy($c[1],0,$sb,$at,$c[1].Length)
+        $sx.UseShortLiterals=$true; $h1=@($sx.ScanBytes('s.bin',$sb) | ForEach-Object { $_.Threat } | Sort-Object)
+        $sx.UseShortLiterals=$false; $h0=@($sx.ScanBytes('s.bin',$sb) | ForEach-Object { $_.Threat } | Sort-Object)
+        Assert-That (($h1 -contains $c[0]) -and (($h1 -join ',') -eq ($h0 -join ','))) ('{0} at {1}: found with short literals ({2}) as without ({3}).' -f $c[0],$at,($h1 -join ','),($h0 -join ','))
+        $mm=@($sx.ShortLiteralMismatches($sb)); Assert-That ($mm.Count -eq 0) ('{0} at {1}: no regex differs ({2}).' -f $c[0],$at,($mm -join '; '))
+    }
+}
+$sx.UseShortLiterals=$true; $nb=New-Object byte[] (64KB); for($q=0;$q -lt $nb.Length;$q++){ $nb[$q]=[byte](0x61+($q % 26)) }; $a.GetBytes('user: %t ').CopyTo($nb,100)
+Assert-That (@($sx.ScanBytes('n.bin',$nb)).Count -eq 0) 'Without the short literals nothing is found.'
 # 5.28.3 (user: "6 found ... its not virus"): copies of YUMRAM's own source (its licence header first) are not checked by
 # the pattern rules - an old test with a pretend miner config was reported; and a file named on its own honours skipped folders.
 $sr=New-Object YumScan.Engine; $sr.LoadRulesText('rule PoolWord { strings: $p = "stratum+tcp://" condition: $p }','p.yar')

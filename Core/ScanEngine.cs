@@ -262,6 +262,9 @@ namespace YumScan
         public Regex Rx; public Regex RxBig; public bool RxWide; public bool RxAscii = true; public List<byte[]> RxAnchors; public bool RxAnchorNoCase;
         public bool FullWord;
         public bool RxLongReach;   // a {n,m} bound over 1024: may reach past the window around its literal piece
+        // 5.28.8 (GitHub #35): a regex with no literal of 4+ characters still needs one of these shorter ones (2-3
+        // characters, lower case when the regex ignores case) in every match. Null = not known.
+        public List<byte[]> RxShort;
     }
 
     internal class Rule
@@ -979,6 +982,14 @@ namespace YumScan
                 List<string> lits = RequiredLiterals(pat);
                 if (lits == null) { string lit = LongestLiteral(pat); if (lit.Length >= 4) lits = new List<string> { lit }; }
                 if (lits != null) { sd.RxAnchors = new List<byte[]>(); var seen = new HashSet<string>(StringComparer.Ordinal); var keys = new List<string>(); foreach (string l in lits) keys.Add(sd.RxAnchorNoCase ? l.ToLowerInvariant() : l); foreach (string l in keys) { string k = RareWindow(l, keys); if (seen.Add(k)) sd.RxAnchors.Add(Encoding.ASCII.GetBytes(k)); } }
+                else
+                {
+                    // 5.28.8 (GitHub #35): no 4-character literal, so this regex ran over every file - one of them,
+                    // \b\w+(:|\s-+>)\s%s..., was half of all the pattern time of a whole-PC scan. Its 2-3 character literals
+                    // ("%s") tell which files can match at all and where (RunAlways).
+                    List<string> sh = RequiredLiteralsMin(pat, 2);
+                    if (sh != null && sh.Count <= 16) { sd.RxShort = new List<byte[]>(); foreach (string l in sh) sd.RxShort.Add(Encoding.ASCII.GetBytes(sd.RxAnchorNoCase ? l.ToLowerInvariant() : l)); }
+                }
             }
             else throw new Unsupported("bad string value");
             return sd;
@@ -1045,12 +1056,13 @@ namespace YumScan
             }
             return s.Substring(best, 4);
         }
-        internal static List<string> RequiredLiterals(string pat)
+        internal static List<string> RequiredLiterals(string pat) { return RequiredLiteralsMin(pat, 4); }
+        internal static List<string> RequiredLiteralsMin(string pat, int min)
         {
             if (Regex.IsMatch(pat, @"\(\?(?!:)")) return null;
             try
             {
-                var rp = new RxReq(pat); List<string> whole; List<string> r = rp.Alt(0, out whole);
+                var rp = new RxReq(pat); rp.Min = min; List<string> whole; List<string> r = rp.Alt(0, out whole);
                 if (rp.I != pat.Length || r == null || r.Count == 0 || r.Count > 64) return null;
                 return r;
             }
@@ -1080,9 +1092,10 @@ namespace YumScan
             }
 
             static int Shortest(List<string> s) { int m = int.MaxValue; foreach (string x in s) m = Math.Min(m, x.Length); return m; }
-            static List<string> Better(List<string> best, List<string> c)
+            public int Min = 4;   // shortest literal worth keeping
+            List<string> Better(List<string> best, List<string> c)
             {
-                if (c == null || c.Count == 0 || c.Count > 64 || Shortest(c) < 4) return best;
+                if (c == null || c.Count == 0 || c.Count > 64 || Shortest(c) < Min) return best;
                 if (best == null) return c;
                 int a = Shortest(best), b = Shortest(c);
                 if (b > a || (b == a && c.Count < best.Count)) return c;
@@ -2443,7 +2456,7 @@ namespace YumScan
                 // Start at a different rule for each file, so when the budget runs out it is never the same rules that
                 // are skipped for every file; files cut short are counted (RegexBudgetHits) and reported.
                 int nAlways = live.Count, first = (int)((uint)name.GetHashCode() % (uint)nAlways);
-                for (int k = 0; k < nAlways; k++) { if ((cpu0 >= 0 ? ThreadCpuMs() - cpu0 : sw.ElapsedMilliseconds) > RegexBudgetMs || sw.ElapsedMilliseconds > RegexBudgetMs * 10L) { System.Threading.Interlocked.Increment(ref RegexBudgetHits); tCut = true; break; } long a0 = Cost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; RunRegex(live[(first + k) % nAlways], buf, len, found, rt); if (Cost != null) AddCost("always " + live[(first + k) % nAlways].Rx, a0); }
+                for (int k = 0; k < nAlways; k++) { if ((cpu0 >= 0 ? ThreadCpuMs() - cpu0 : sw.ElapsedMilliseconds) > RegexBudgetMs || sw.ElapsedMilliseconds > RegexBudgetMs * 10L) { System.Threading.Interlocked.Increment(ref RegexBudgetHits); tCut = true; break; } long a0 = Cost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; RunAlways(live[(first + k) % nAlways], buf, len, found, rt); if (Cost != null) AddCost("always " + live[(first + k) % nAlways].Rx, a0); }
             }
             long t4 = System.Diagnostics.Stopwatch.GetTimestamp(); System.Threading.Interlocked.Add(ref PhaseTicks[3], t4 - t3);
             var ctx = new Ctx(); ctx.Buf = buf; ctx.Len = len; ctx.FileSize = fileSize; ctx.Hits = found; ctx.E = this;
@@ -2799,6 +2812,53 @@ namespace YumScan
             catch (Exception) { }
         }
 
+        // 5.28.8 (GitHub #35): a regex with no 4-character literal. Every match holds one of its short literals (RxShort),
+        // so a file without any of them cannot match and is not searched; otherwise only the text near them is (the same
+        // windows, edge checks and fall-backs to the whole file as RunRegexNear). Without short literals: the whole file.
+        void RunAlways(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
+        {
+            if (s.RxShort == null || !UseShortLiterals) { RunRegex(s, buf, len, found, rt); return; }
+            var spots = new List<int>();
+            foreach (byte[] lit in s.RxShort)
+            {
+                if (s.RxAscii) FindShort(lit, 1, buf, len, s.RxAnchorNoCase, spots);
+                if (s.RxWide) FindShort(lit, 2, buf, len, s.RxAnchorNoCase, spots);
+                if (spots.Count >= RxMaxSpots) break;
+            }
+            if (spots.Count == 0) return;
+            RunRegexNear(s, spots, buf, len, found, rt);
+        }
+        public bool UseShortLiterals = true;   // tests: false = every such regex over the whole file, as before
+        // Tests: the anchor-less regexes whose "matches somewhere in buf" differs between the whole-file search and RunAlways.
+        public List<string> ShortLiteralMismatches(byte[] buf)
+        {
+            var bad = new List<string>(); int len = buf.Length; var rt = new RxText(buf, len);
+            foreach (StrDef s in regexAlways)
+            {
+                if (s.RxShort == null) continue;
+                var a = new Dictionary<StrDef, List<int>>(); var b = new Dictionary<StrDef, List<int>>();
+                RunRegex(s, buf, len, a, rt); RunAlways(s, buf, len, b, rt);
+                if (a.ContainsKey(s) != b.ContainsKey(s)) bad.Add(s.Rx.ToString());
+            }
+            return bad;
+        }
+        public int ShortLiteralRegexCount { get { int n = 0; foreach (StrDef s in regexAlways) if (s.RxShort != null) n++; return n; } }
+        // Where lit turns up (step 2: as UTF-16 text, each character followed by a 0 byte), at most RxMaxSpots places.
+        static void FindShort(byte[] lit, int step, byte[] buf, int len, bool nocase, List<int> spots)
+        {
+            int n = lit.Length * step; if (n == 0) return; byte b0 = lit[0];
+            for (int i = 0; i + n <= len; i++)
+            {
+                if ((nocase ? lowerMap[buf[i]] : buf[i]) != b0) continue;
+                bool ok = true;
+                for (int j = 0; j < lit.Length && ok; j++)
+                {
+                    byte x = buf[i + j * step]; if (nocase) x = lowerMap[x];
+                    if (x != lit[j] || (step == 2 && buf[i + j * 2 + 1] != 0)) ok = false;
+                }
+                if (ok) { spots.Add(i); if (spots.Count >= RxMaxSpots) return; }
+            }
+        }
         void RunRegex(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
         {
             try
