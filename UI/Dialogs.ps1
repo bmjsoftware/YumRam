@@ -1160,8 +1160,10 @@ function Get-YumCredits {
     # 5.28.8 (owner's rule, 2026-12-12): everyone outside BMJ Software whose report or idea led to a change is named in
     # the program, like game credits. Public handle and where they helped only - never a real name or e-mail. The same
     # list is in CREDITS.md (HelpersTest keeps them equal); BMJ Software's ops\CONTRIBUTORS.md is the master list.
+    # The handle exactly as the person asked to be credited ("@userxnom"). On GitHub (CREDITS.md, CHANGELOG, release
+    # notes) an @handle is written in `code` so GitHub does not notify whoever owns that name there.
     return @(
-        [pscustomobject]@{ Handle='userxnom'; Where='dev.to'; How='Ideas for the virus scanner: spot drivers that are signed but known to be harmful, and a lasting test against false alarms.' }
+        [pscustomobject]@{ Handle='@userxnom'; Where='dev.to'; How='Ideas for the virus scanner: spot drivers that are signed but known to be harmful, and a lasting test against false alarms.' }
     )
 }
 
