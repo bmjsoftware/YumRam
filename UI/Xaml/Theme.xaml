@@ -130,12 +130,13 @@
       </ControlTemplate></Setter.Value>
     </Setter>
   </Style>
-  <!-- Primary call to action: one per area. -->
+  <!-- Primary call to action: one per area (page header, dialog, form). 5.28.8 (group 7): padding 16,7. -->
   <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
     <Setter Property="Background" Value="{StaticResource Accent}"/>
     <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
     <Setter Property="Foreground" Value="#FFFFFE"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Padding" Value="16,7"/>
     <Setter Property="Template">
       <Setter.Value><ControlTemplate TargetType="Button">
         <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
@@ -178,6 +179,46 @@
     <Setter Property="Padding" Value="14,6"/>
     <Setter Property="MinWidth" Value="124"/>
     <Setter Property="Margin" Value="8,0,0,0"/>
+  </Style>
+
+  <!-- ===== Warning bar (5.28.8, group 7 spec 1b) =====
+       The one bar for every warning YUMRAM can fix: status icon, one sentence, the fix button on the right. It sits at
+       the top of its section and pushes the content down; no close X while the problem is there. Tag says how urgent:
+         Fix  = red (something to fix),  Look = amber (worth a look),  Info (or no Tag) = blue (for your info).
+       Children, in this order inside a DockPanel:
+         <Button DockPanel.Dock="Right" .../>   (Set-YumInfoBar in UI\Shell.ps1 makes it filled for Fix, outlined otherwise)
+         <TextBlock Style="{StaticResource InfoBarIcon}"/>   (icon and colour follow the bar's Tag - leave Text unset)
+         <TextBlock Style="{StaticResource InfoBarText}"/>   (the sentence; a bold first part is allowed) -->
+  <Style x:Key="InfoBar" TargetType="Border">
+    <Setter Property="CornerRadius" Value="4"/>
+    <Setter Property="Padding" Value="12,10"/>
+    <Setter Property="Margin" Value="0,0,0,12"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Background" Value="#1F7DD3FC"/>
+    <Setter Property="BorderBrush" Value="{StaticResource Info}"/>
+    <Style.Triggers>
+      <Trigger Property="Tag" Value="Fix"><Setter Property="Background" Value="#1FF87171"/><Setter Property="BorderBrush" Value="{StaticResource Danger}"/></Trigger>
+      <Trigger Property="Tag" Value="Look"><Setter Property="Background" Value="#1FFBBF24"/><Setter Property="BorderBrush" Value="{StaticResource Warning}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="InfoBarIcon" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource IconFont}"/>
+    <Setter Property="FontSize" Value="16"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="Margin" Value="0,0,12,0"/>
+    <Setter Property="Text" Value="&#xE946;"/>
+    <Setter Property="Foreground" Value="{StaticResource Info}"/>
+    <Setter Property="AutomationProperties.Name" Value="For your info"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=Border}}" Value="Fix"><Setter Property="Text" Value="&#xEA39;"/><Setter Property="Foreground" Value="{StaticResource Danger}"/><Setter Property="AutomationProperties.Name" Value="Fix this"/></DataTrigger>
+      <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=Border}}" Value="Look"><Setter Property="Text" Value="&#xE7BA;"/><Setter Property="Foreground" Value="{StaticResource Warning}"/><Setter Property="AutomationProperties.Name" Value="Worth a look"/></DataTrigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="InfoBarText" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="14"/>
+    <Setter Property="Foreground" Value="{StaticResource Text}"/>
+    <Setter Property="TextWrapping" Value="Wrap"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
   </Style>
 
   <!-- ===== Text input ===== -->

@@ -15,6 +15,7 @@
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
     <!-- Header -->
+    <StackPanel>
     <DockPanel Margin="0,0,0,12">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
         <Button x:Name="ViewMode" Content="Detailed view" Style="{StaticResource GhostButton}" Margin="0,0,10,0" VerticalAlignment="Center" ToolTip="Simple view: one button and the essentials. Detailed view: every tunnel, network and DNS line."/>
@@ -22,9 +23,18 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="VPN" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="A VPN encrypts everything this PC sends, so the Wi-Fi owner and your internet provider cannot see which sites you use, and websites see the VPN's address instead of yours. YUMRAM's free VPN runs on Cloudflare WARP (fast, nearest location); a WireGuard file from any VPN provider works too." ToolTipService.ShowDuration="60000"><Run Text="Free VPN, your tunnels and this network."/><Run Text="  &#xE946;" FontSize="11"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="A VPN encrypts everything this PC sends, so the Wi-Fi owner and your internet provider cannot see which sites you use, and websites see the VPN's address instead of yours. YUMRAM's free VPN runs on Cloudflare WARP (fast, nearest location); a WireGuard file from any VPN provider works too." ToolTipService.ShowDuration="60000"><Run Text="Free VPN, your tunnels and this network."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
+      <!-- 5.28.8 (group 7, 1b): open Wi-Fi warning bar (shared InfoBar style). Wired by UI\SecurityPage.ps1; hidden until then. -->
+      <Border x:Name="OpenWifiBar" Style="{StaticResource InfoBar}" Tag="Look" Visibility="Collapsed">
+        <DockPanel>
+          <Button x:Name="OpenWifiBarFix" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center" Style="{StaticResource GhostButton}" Content="Turn on VPN" ToolTip="Connects YUMRAM's free VPN."/>
+          <TextBlock Style="{StaticResource InfoBarIcon}"/>
+          <TextBlock x:Name="OpenWifiBarText" Style="{StaticResource InfoBarText}"/>
+        </DockPanel>
+      </Border>
+    </StackPanel>
 
     <!-- Connection status -->
     <Border x:Name="HeroCard" Grid.Row="1" Style="{StaticResource Card}" Padding="18,14" Margin="0,0,0,12">

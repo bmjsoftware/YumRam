@@ -126,6 +126,7 @@ function Update-YumGameLaunchList {
     try{
         $State.Ui.GameList.Items.Clear()
         foreach($g in $State.Games){ [void]$State.Ui.GameList.Items.Add([string]$g.Name) }
+        Set-YumFirstStepButton -Button $State.Ui.AddGame -Empty (@($State.Games).Count -eq 0)   # 5.28.8 (group 7): filled while the list is empty
         $State.Ui.GameList.SelectedIndex=$Select
     } finally { $State.Loading=$false }
     Show-YumGameLaunchInEditor -State $State -Index $Select

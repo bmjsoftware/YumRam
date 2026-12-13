@@ -182,6 +182,132 @@ function Set-YumPageEmptyListTexts {
         try{ $lv=$Window.FindName($name); if($lv -is [System.Windows.Controls.ListView]){ Set-YumEmptyListText -List $lv -Title $map[$name][0] -Text $map[$name][1] } }catch{}
     }
 }
+# ---------------------------------------------------------------- warning bar (5.28.8, group 7 spec 1b)
+# One bar for every warning YUMRAM can fix (Style InfoBar in UI\Xaml\Theme.xaml): status icon, one sentence, the fix
+# button on the right. In XAML:
+#   <Border x:Name="MyBar" Style="{StaticResource InfoBar}" Tag="Look" Visibility="Collapsed"><DockPanel>
+#     <Button x:Name="MyFix" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center" Style="{StaticResource GhostButton}"/>
+#     <TextBlock Style="{StaticResource InfoBarIcon}"/><TextBlock Style="{StaticResource InfoBarText}"/>
+#   </DockPanel></Border>
+# then Set-YumInfoBar -Bar $ui.MyBar -Kind Look -Bold 'Ransomware guard is off.' -Text 'It stops ...' -ButtonText 'Turn on'
+# when the problem is there and Hide-YumInfoBar -Bar $ui.MyBar once it is fixed. From code: New-YumInfoBar.
+$script:YumInfoBarHeaders=@{}
+function Get-YumInfoBarParts {
+    # The bar's fix button (the first Button inside it) and its sentence (the TextBlock styled InfoBarText, else the
+    # last TextBlock that is not the icon).
+    param([Parameter(Mandatory=$true)][System.Windows.Controls.Border]$Bar)
+    $btn=$null; $text=$null; $last=$null
+    $iconStyle=$Bar.TryFindResource('InfoBarIcon'); $textStyle=$Bar.TryFindResource('InfoBarText')
+    $q=New-Object System.Collections.Generic.Queue[object]; if($null -ne $Bar.Child){ $q.Enqueue($Bar.Child) }
+    while($q.Count){
+        $el=$q.Dequeue()
+        if($el -is [System.Windows.Controls.Button]){ if($null -eq $btn){ $btn=$el }; continue }
+        if($el -is [System.Windows.Controls.TextBlock]){
+            if($null -ne $textStyle -and [object]::ReferenceEquals($el.Style,$textStyle)){ if($null -eq $text){ $text=$el } }
+            elseif(-not ($null -ne $iconStyle -and [object]::ReferenceEquals($el.Style,$iconStyle))){ $last=$el }
+            continue
+        }
+        foreach($c in [System.Windows.LogicalTreeHelper]::GetChildren($el)){ if($c -is [System.Windows.DependencyObject]){ $q.Enqueue($c) } }
+    }
+    if($null -eq $text){ $text=$last }
+    return [pscustomobject]@{Button=$btn;Text=$text}
+}
+function Set-YumInfoBar {
+    # Shows a warning bar. -Kind: Fix (red; its button is filled, PrimaryButton), Look (amber) or Info (blue) - those two
+    # get an outlined button (GhostButton). -Bold is the sentence's bold first part, -Text the rest (Text colour, not the
+    # status colour, so it reads on the tint). -ButtonText: a verb and its object, 1-3 words ("Turn on", "Restart now");
+    # left out, the button keeps its text; -NoButton hides it. -HeaderButton: a filled button in the page header that
+    # turns outlined while a Fix bar shows, so only one filled button is in view (Hide-YumInfoBar puts it back).
+    param([Parameter(Mandatory=$true)][System.Windows.Controls.Border]$Bar,[ValidateSet('Fix','Look','Info')][string]$Kind='Info',[string]$Bold='',[string]$Text='',[string]$ButtonText='',[switch]$NoButton,[System.Windows.Controls.Button]$HeaderButton)
+    $parts=Get-YumInfoBarParts -Bar $Bar
+    $Bar.Tag=$Kind
+    if($null -ne $parts.Text){
+        $tb=$parts.Text; $tb.Inlines.Clear()
+        if($Bold){ $r=New-Object System.Windows.Documents.Run($Bold.Trim()); $r.FontWeight=[System.Windows.FontWeights]::SemiBold; [void]$tb.Inlines.Add($r) }
+        if($Text){ [void]$tb.Inlines.Add((New-Object System.Windows.Documents.Run($(if($Bold){' '+$Text.Trim()}else{$Text.Trim()})))) }
+    }
+    [System.Windows.Automation.AutomationProperties]::SetName($Bar,((@($Bold,$Text) | Where-Object { $_ }) -join ' '))
+    if($null -ne $parts.Button){
+        $b=$parts.Button
+        if($ButtonText){ $b.Content=$ButtonText }
+        $b.Visibility=$(if($NoButton -or -not [string]$b.Content){'Collapsed'}else{'Visible'})
+        $st=$Bar.TryFindResource($(if($Kind -eq 'Fix'){'PrimaryButton'}else{'GhostButton'})); if($st -is [System.Windows.Style]){ $b.Style=$st }
+    }
+    if($Kind -eq 'Fix' -and $null -ne $HeaderButton){
+        $primary=$Bar.TryFindResource('PrimaryButton'); $ghost=$Bar.TryFindResource('GhostButton')
+        if(-not $script:YumInfoBarHeaders.ContainsKey($Bar) -and $null -ne $primary -and [object]::ReferenceEquals($HeaderButton.Style,$primary)){ $script:YumInfoBarHeaders[$Bar]=$HeaderButton; $HeaderButton.Style=$ghost }
+    } else { Restore-YumInfoBarHeader -Bar $Bar }
+    $Bar.Visibility='Visible'
+}
+function Restore-YumInfoBarHeader {
+    # The header's filled button, outlined by Set-YumInfoBar while a Fix bar showed, is filled again.
+    param([Parameter(Mandatory=$true)][System.Windows.Controls.Border]$Bar)
+    if(-not $script:YumInfoBarHeaders.ContainsKey($Bar)){ return }
+    $h=$script:YumInfoBarHeaders[$Bar]; $script:YumInfoBarHeaders.Remove($Bar)
+    try{ $p=$Bar.TryFindResource('PrimaryButton'); if($p -is [System.Windows.Style]){ $h.Style=$p } }catch{}
+}
+function Hide-YumInfoBar {
+    # The problem is fixed (or gone): the bar goes away by itself.
+    param([System.Windows.Controls.Border]$Bar)
+    if($null -eq $Bar){ return }
+    $Bar.Visibility='Collapsed'
+    Restore-YumInfoBarHeader -Bar $Bar
+}
+function New-YumInfoBar {
+    # A warning bar built in code, for a place whose XAML has none. -Owner is any element in the window (its styles are
+    # used); -OnClick runs when the fix button is pressed (the bar is in $this.Tag). Returns the bar, shown. Add it at the
+    # top of its section (a StackPanel's Children.Insert(0, ...)), so it pushes the content down.
+    param([System.Windows.FrameworkElement]$Owner,[ValidateSet('Fix','Look','Info')][string]$Kind='Info',[string]$Bold='',[string]$Text='',[string]$ButtonText='',[scriptblock]$OnClick)
+    $find={ param([string]$k) $r=$null; if($null -ne $Owner){ $r=$Owner.TryFindResource($k) }; if($null -eq $r -and $null -ne [System.Windows.Application]::Current){ $r=[System.Windows.Application]::Current.TryFindResource($k) }; $r }
+    $bar=New-Object System.Windows.Controls.Border; $bs=& $find 'InfoBar'; if($bs -is [System.Windows.Style]){ $bar.Style=$bs }
+    $dp=New-Object System.Windows.Controls.DockPanel
+    $btn=New-Object System.Windows.Controls.Button; [System.Windows.Controls.DockPanel]::SetDock($btn,[System.Windows.Controls.Dock]::Right); $btn.Margin='12,0,0,0'; $btn.VerticalAlignment='Center'; $btn.Tag=$bar
+    if($null -ne $OnClick){ $btn.Add_Click($OnClick) }
+    $icon=New-Object System.Windows.Controls.TextBlock; $is=& $find 'InfoBarIcon'; if($is -is [System.Windows.Style]){ $icon.Style=$is }
+    $tb=New-Object System.Windows.Controls.TextBlock; $ts=& $find 'InfoBarText'; if($ts -is [System.Windows.Style]){ $tb.Style=$ts }else{ $tb.TextWrapping='Wrap' }
+    [void]$dp.Children.Add($btn); [void]$dp.Children.Add($icon); [void]$dp.Children.Add($tb); $bar.Child=$dp
+    if($null -ne $Owner){ foreach($k in 'PrimaryButton','GhostButton','InfoBarIcon','InfoBarText'){ $v=& $find $k; if($null -ne $v -and -not $bar.Resources.Contains($k)){ $bar.Resources[$k]=$v } } }
+    Set-YumInfoBar -Bar $bar -Kind $Kind -Bold $Bold -Text $Text -ButtonText $ButtonText -NoButton:(-not $ButtonText)
+    return $bar
+}
+function Set-YumFirstStepButton {
+    # 5.28.8 (group 7, 1a): the first step on an empty page must be obvious - filled (PrimaryButton) while its list is
+    # empty, outlined (GhostButton) once there is something in it ("Add a game...", "New profile").
+    param([System.Windows.Controls.Button]$Button,[bool]$Empty)
+    if($null -eq $Button){ return }
+    $s=$Button.TryFindResource($(if($Empty){'PrimaryButton'}else{'GhostButton'})); if($s -is [System.Windows.Style]){ $Button.Style=$s }
+}
+function New-YumSafeConfirmWindow {
+    # The question window for Confirm-YumSafeAction (UI\Xaml\ConfirmOption.xaml without its tick box): the safe answer
+    # is the default button and has the focus, so Enter or Esc never goes ahead.
+    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message='',[string]$OkText='OK',[string]$CancelText='Cancel')
+    [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ConfirmOption.xaml')
+    $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+    $w.Title=$Title; $w.FindName('Heading').Text=$Heading
+    $m=$w.FindName('Message'); $m.Text=$Message; if(-not $Message){ $m.Visibility='Collapsed' }
+    $w.FindName('OptionBox').Visibility='Collapsed'
+    $i=$w.FindName('Icon'); $i.Text=[string][char]0xE7BA; try{ $i.Foreground=$w.FindResource('Warning') }catch{}
+    $ok=$w.FindName('Ok'); $ok.Content=$OkText; $ok.IsDefault=$false; $ok.Tag=$w
+    $ok.Add_Click({param($s,$e) $s.Tag.DialogResult=$true })
+    $c=$w.FindName('Cancel'); $c.Content=$CancelText; $c.IsDefault=$true; $c.IsCancel=$true
+    $w.Add_Loaded({param($s,$e) try{ [void]$s.FindName('Cancel').Focus() }catch{} })
+    return $w
+}
+function Confirm-YumSafeAction {
+    # Asks before something that interrupts work or cannot be undone (restart the PC, remove a browser extension).
+    # Returns $true only when the go-ahead button was clicked; the safe answer is the default.
+    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message='',[string]$OkText='OK',[string]$CancelText='Cancel')
+    try{
+        $w=New-YumSafeConfirmWindow -Title $Title -Heading $Heading -Message $Message -OkText $OkText -CancelText $CancelText
+        try{ $w.Owner=$script:Yum.Window }catch{}
+        return [bool]$w.ShowDialog()
+    }catch{
+        try{ Write-YumLogException -Context 'Question window failed' -Exception $_.Exception }catch{}
+        $a=[System.Windows.MessageBox]::Show(((@($Heading,$Message) | Where-Object { $_ }) -join "`n`n"),$Title,[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::No)
+        return ($a -eq [System.Windows.MessageBoxResult]::Yes)
+    }
+}
+
 function Enter-YumPage {
     # Called by a Show-* function instead of ShowDialog()/Show(). Returns $false when there is no shell
     # (tests, probes, or the main window is not up yet) so the caller falls back to a normal window.

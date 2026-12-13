@@ -68,7 +68,9 @@ function Get-YumDriveHealth {
     # Windows' own health status per drive; wear and temperature too when YUMRAM runs as administrator.
     @(Get-PhysicalDisk -ErrorAction SilentlyContinue | ForEach-Object {
         $rel=$null; try{ $rel=$_ | Get-StorageReliabilityCounter -ErrorAction Stop }catch{}
-        [pscustomobject]@{Name=[string]$_.FriendlyName;Media=[string]$_.MediaType;Health=[string]$_.HealthStatus;Status=[string]$_.OperationalStatus;SizeGB=[int]($_.Size/1GB);Wear=$(if($rel -and $null -ne $rel.Wear){[int]$rel.Wear}else{$null});TempC=$(if($rel -and $rel.Temperature){[int]$rel.Temperature}else{$null})}
+        # 5.28.8 (group 7): the drive letters on it, so a failing drive is named the way people see it ("drive D:").
+        $letters=@(); try{ $letters=@(Get-Partition -DiskNumber ([int]$_.DeviceId) -ErrorAction Stop | Where-Object { [string]$_.DriveLetter -match '^[A-Za-z]$' } | ForEach-Object { ([string]$_.DriveLetter).ToUpperInvariant()+':' } | Sort-Object) }catch{}
+        [pscustomobject]@{Letters=$letters;Name=[string]$_.FriendlyName;Media=[string]$_.MediaType;Health=[string]$_.HealthStatus;Status=[string]$_.OperationalStatus;SizeGB=[int]($_.Size/1GB);Wear=$(if($rel -and $null -ne $rel.Wear){[int]$rel.Wear}else{$null});TempC=$(if($rel -and $rel.Temperature){[int]$rel.Temperature}else{$null})}
     })
 }
 
@@ -171,14 +173,18 @@ function Get-YumHealthReport {
     }
     & $add 'Restart' {
         $up=$null; try{ $up=(Get-Date)-(Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime }catch{}
-        if(Test-YumRestartPending){ New-YumHealthItem 'Windows' 'A restart is waiting to finish updates' 'Warning' 'Windows installed updates that only take effect after a restart.' 'Restart when it suits you - until then some fixes are not active.' '' }
+        # 5.28.8 (group 7, 1b): Restart now (asks first) on the line and on the page's warning bar.
+        if(Test-YumRestartPending){ New-YumHealthItem 'Windows' 'Windows needs a restart to finish installing updates' 'Warning' 'Windows installed updates that only take effect after a restart.' 'Restart when it suits you - until then some fixes are not active. Save your work first.' 'restart' | Set-YumHealthItemAction -Text 'Restart now' }
         elseif($up -and $up.TotalDays -gt 7){ New-YumHealthItem 'Windows' ('On for {0:N0} days without a restart' -f $up.TotalDays) 'Info' 'Fast Startup keeps Windows running through shut-downs; only Restart starts fresh.' 'A restart now and then clears leaks and finishes updates.' '' 'Tip' }
     }
     & $add 'Drives' {
         foreach($d in @(Get-YumDriveHealth)){
             $extra=@(); if($null -ne $d.Wear){ $extra+=('{0}% worn' -f $d.Wear) }; if($d.TempC){ $extra+=('{0} °C' -f $d.TempC) }
             $txt=('{0} ({1}, {2} GB){3}' -f $d.Name,$d.Media,$d.SizeGB,$(if($extra.Count){'  •  '+($extra -join ', ')}else{''}))
-            if($d.Health -eq 'Unhealthy'){ New-YumHealthItem 'Hardware' ('Drive failing: {0}' -f $d.Name) 'Bad' $txt 'Windows reports this drive as failing. Back up your files now and plan to replace it.' '' }
+            # 5.28.8 (group 7, 1b): named by its letter, with a button that opens it in File Explorer to copy files off.
+            $dl=@($d.Letters) | Select-Object -First 1
+            if($d.Health -eq 'Unhealthy' -and $dl){ New-YumHealthItem 'Hardware' ('Drive {0} is reporting errors and may fail' -f $dl) 'Bad' $txt ('Copy anything important from {0} to another drive soon, then plan to replace it.' -f $dl) ('opendrive:'+$dl) | Set-YumHealthItemAction -Text ('Open drive {0}' -f $dl) }
+            elseif($d.Health -eq 'Unhealthy'){ New-YumHealthItem 'Hardware' ('Drive failing: {0}' -f $d.Name) 'Bad' $txt 'Windows reports this drive as failing. Copy anything important from it to another drive soon, then plan to replace it.' '' }
             elseif($d.Health -eq 'Warning' -or ($null -ne $d.Wear -and $d.Wear -ge 80)){ New-YumHealthItem 'Hardware' ('Drive wearing out: {0}' -f $d.Name) 'Warning' $txt 'Keep a backup of your files; consider replacing the drive in the next months.' '' }
             else{ New-YumHealthItem 'Hardware' ('Drive healthy: {0}' -f $d.Name) 'Good' $txt '' '' }
         }

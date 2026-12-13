@@ -158,6 +158,7 @@ function Update-YumGameCpuProfileList {
             [void]$sp.Children.Add($a); [void]$sp.Children.Add($b)
             [void]$ui.ProfileList.Items.Add($sp)
         }
+        Set-YumFirstStepButton -Button $ui.NewProfile -Empty (@($State.Profiles).Count -eq 0)   # 5.28.8 (group 7): filled while there is no profile
         if($Select -ge $State.Profiles.Count){ $Select=$State.Profiles.Count-1 }
         $ui.ProfileList.SelectedIndex=$Select
     }finally{ $State.Loading=$false }

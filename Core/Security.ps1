@@ -65,6 +65,8 @@ function Get-YumSecurityChecks {
     # 5.27.5: inline check - the Security page's background runspace does not load Core\Native.ps1, so
     # Test-YumIsElevated was missing there and the exclusions line never showed, even as administrator.
     $admin=$false; try{ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }catch{}
+    # 5.28.8 (group 7, 1b): YUMRAM Guard counts as the antivirus - Bad (the red warning bar) only when it is off and no other
+    # antivirus is on; the button says what it does: Turn on protection (turning on is safe, so no question first).
     # --- Antivirus: YUMRAM's own (5.28.7, user: "do it itself") - real-time file check + program check (YUMRAM Guard),
     # the scanner and the ransomware guard. Other antivirus programs registered with Windows are listed, never offered.
     $av=@(Get-YumAntivirusProducts)
@@ -81,9 +83,9 @@ function Get-YumSecurityChecks {
     if($yOn){
         [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($clash -or $stale.Count){'Warning'}else{'Good'}) ('On: YUMRAM''s own antivirus checks new files as they arrive and programs as they start.'+$also+$clash) $script:YumSecurityAdvice.Antivirus))
     } elseif($on.Count){
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ($yOffPart+$also+$clash) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
+        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ($yOffPart+$also+$clash) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on protection'))
     } else {
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($yOffPart -like '*real-time protection is off.'){'Bad'}else{'Warning'}) $(if($yOffPart -like '*real-time protection is off.'){'No antivirus is protecting this PC right now - YUMRAM''s own real-time protection is off.'}else{$yOffPart}) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
+        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($yOffPart -like '*real-time protection is off.'){'Bad'}else{'Warning'}) $(if($yOffPart -like '*real-time protection is off.'){'Real-time protection is off. Files you open aren''t being checked.'}else{$yOffPart}) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on protection'))
     }
     # 5.28.8 (QA): no Microsoft Defender rows any more (real-time scanning, tamper protection, PUA, folder lock, boost,
     # exclusions) - YUMRAM is the antivirus (Defender and ClamAV retired 2026-12-06). Defender, when on, is named in the

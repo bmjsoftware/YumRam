@@ -206,7 +206,7 @@
             <TextBlock Text="Live memory and CPU, what happened and what you can do." Style="{StaticResource Caption}"/>
           </StackPanel>
           <!-- 5.21.1: last health check score; click opens the Health check page -->
-          <Button x:Name="HealthLink" DockPanel.Dock="Right" Content="Run a health check ›" Style="{StaticResource GhostButton}" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Open the Health check: one score from every check YUMRAM has."/>
+          <Button x:Name="HealthLink" DockPanel.Dock="Right" Content="Run a health check" Style="{StaticResource GhostButton}" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Open the Health check: one score from every check YUMRAM has."/>
           <Button x:Name="MiniBarButton" DockPanel.Dock="Right" Content="&#xE73F;  Mini bar" Style="{StaticResource GhostButton}" Margin="8,0,0,0" VerticalAlignment="Center"
                   ToolTip="Shrink YUMRAM to a small floating bar (RAM, CPU, GPU, disk) you can drag anywhere. Double-click it or press Open to come back."/>
           <TextBlock x:Name="HotkeyHint" DockPanel.Dock="Right" Text="" Style="{StaticResource Caption}" VerticalAlignment="Center"
@@ -469,12 +469,31 @@
                   <!-- 5.27.5: game goal while playing, the last game's short report and laptop/desktop-aware advice. -->
                   <TextBlock x:Name="GameInfo" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
                   <TextBlock x:Name="GameAdvice" Style="{StaticResource Caption}" Foreground="#FDE68A" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-                  <Button x:Name="GameGpuFix" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,6,0,0" Visibility="Collapsed"
-                          ToolTip="Sets this game to High performance in Windows' graphics settings (Settings › Display › Graphics). Takes effect the next time the game starts."/>
-                  <Button x:Name="GamePlayOpen" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Content="Play a game with YUMRAM…"
+                  <!-- 5.28.8 (group 7, 1b): the graphics-chip fix and the power-plan restore are warning bars (Info) with the fix
+                       button inside; the card is narrow, so the button sits under the sentence. -->
+                  <Border x:Name="GameGpuBar" Style="{StaticResource InfoBar}" Tag="Info" Margin="0,8,0,0" Visibility="Collapsed">
+                    <DockPanel>
+                      <TextBlock Style="{StaticResource InfoBarIcon}" VerticalAlignment="Top" Margin="0,2,10,0"/>
+                      <StackPanel>
+                        <TextBlock x:Name="GameGpuText" Style="{StaticResource InfoBarText}"/>
+                        <Button x:Name="GameGpuFix" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,8,0,0"
+                                ToolTip="Sets this game to High performance in Windows' graphics settings (Settings › Display › Graphics). Takes effect the next time the game starts."/>
+                      </StackPanel>
+                    </DockPanel>
+                  </Border>
+                  <Border x:Name="GamePowerBar" Style="{StaticResource InfoBar}" Tag="Info" Margin="0,8,0,0" Visibility="Collapsed">
+                    <DockPanel>
+                      <TextBlock Style="{StaticResource InfoBarIcon}" VerticalAlignment="Top" Margin="0,2,10,0"/>
+                      <StackPanel>
+                        <TextBlock x:Name="GamePowerText" Style="{StaticResource InfoBarText}"/>
+                        <Button x:Name="GamePowerRestore" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Content="Put my power plan back"
+                                ToolTip="Gaming power mode switched Windows to a faster power plan for this game. This puts your own plan back now and leaves it for the rest of this game."/>
+                      </StackPanel>
+                    </DockPanel>
+                  </Border>
+                  <!-- 5.28.8 (group 7, 1a): the game card's main action is filled. -->
+                  <Button x:Name="GamePlayOpen" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Content="Play a game with YUMRAM…"
                           ToolTip="Frees memory from programs that are idle right now, then starts the game - so it loads into room that is ready. Add your games once; a desktop shortcut can do the same."/>
-                  <Button x:Name="GamePowerRestore" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,6,0,0" Visibility="Collapsed" Content="Put my power plan back now"
-                          ToolTip="Gaming power mode switched Windows to a faster power plan for this game. This puts your own plan back now and leaves it for the rest of this game."/>
                 </StackPanel>
               </Border>
 

@@ -11,7 +11,7 @@
     <Style x:Key="Question" TargetType="TextBlock" BasedOn="{StaticResource StatLabel}"><Setter Property="Margin" Value="0,14,0,2"/></Style>
   </Window.Resources>
   <Grid Margin="20,16,20,14">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
     <DockPanel Margin="0,0,0,12">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
@@ -22,12 +22,31 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Health check" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="Everything YUMRAM checks, in one list with one score: protection, threats, program and driver updates, junk, free space, startup apps, Windows bloat and more. It only looks - each line opens the page that fixes it." ToolTipService.ShowDuration="60000"><Run Text="Everything YUMRAM checks, in one list with one score."/><Run Text="  &#xE946;" FontSize="11"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="Everything YUMRAM checks, in one list with one score: protection, threats, program and driver updates, junk, free space, startup apps, Windows bloat and more. It only looks - each line opens the page that fixes it." ToolTipService.ShowDuration="60000"><Run Text="Everything YUMRAM checks, in one list with one score."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
 
-    <!-- Score card: its own progress bar while checking -->
-    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="18,14" Margin="0,0,0,12" BorderBrush="{StaticResource Accent}" BorderThickness="2">
+    <!-- 5.28.8 (group 7, 1b): the problems Health check can act on right here get the shared warning bar (Theme.xaml
+         InfoBar), with the fix button on the right. Shown by Update-YumHealthBars (UI\HealthPage.ps1). -->
+    <StackPanel Grid.Row="1">
+      <Border x:Name="DriveBar" Style="{StaticResource InfoBar}" Tag="Fix" Visibility="Collapsed">
+        <DockPanel>
+          <Button x:Name="DriveBarFix" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center" Style="{StaticResource PrimaryButton}" ToolTip="Opens the drive in File Explorer, so you can copy what matters to another drive."/>
+          <TextBlock Style="{StaticResource InfoBarIcon}"/>
+          <TextBlock x:Name="DriveBarText" Style="{StaticResource InfoBarText}"/>
+        </DockPanel>
+      </Border>
+      <Border x:Name="RestartBar" Style="{StaticResource InfoBar}" Tag="Look" Visibility="Collapsed">
+        <DockPanel>
+          <Button x:Name="RestartBarFix" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center" Style="{StaticResource GhostButton}" Content="Restart now" ToolTip="Restarts Windows so the updates can finish. YUMRAM asks first."/>
+          <TextBlock Style="{StaticResource InfoBarIcon}"/>
+          <TextBlock x:Name="RestartBarText" Style="{StaticResource InfoBarText}"/>
+        </DockPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Score card: its own progress bar while checking. 5.28.8 (REVIEW #4): the normal card edge, not a purple frame. -->
+    <Border Grid.Row="2" Style="{StaticResource Card}" Padding="18,14" Margin="0,0,0,12">
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
         <StackPanel VerticalAlignment="Center" Margin="0,0,22,0" MinWidth="120">
@@ -46,7 +65,7 @@
     </Border>
 
     <!-- 5.27.8: Simple view = one card per line with its own button (Detailed keeps the list and the side panel). -->
-    <ScrollViewer x:Name="SimpleHealth" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+    <ScrollViewer x:Name="SimpleHealth" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
       <ItemsControl x:Name="SimpleHealthItems">
         <ItemsControl.ItemTemplate><DataTemplate>
           <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,0,8">
@@ -60,7 +79,7 @@
               </StackPanel>
               <!-- 5.28.6 (GitHub #40): "Mark as known" on the cards too, like the Detailed view's side panel. -->
               <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                <Button x:Name="HAct" Content="{Binding ActionText}" Tag="{Binding}" Style="{StaticResource PrimaryButton}" Padding="14,5" MinWidth="120"/>
+                <Button x:Name="HAct" Content="{Binding ActionText}" Tag="{Binding}" Style="{StaticResource GhostButton}" MinWidth="120"/>
                 <Button x:Name="HKnown" Content="Mark as known" Tag="{Binding}" Padding="14,4" MinWidth="120" Margin="0,6,0,0" Visibility="Collapsed" ToolTip="For a problem you cannot fix right now (a worn battery): it stays in the list as a known problem but no longer lowers the health score. Press again to count it."/>
               </StackPanel>
             </Grid>
@@ -77,12 +96,15 @@
             <DataTrigger Binding="{Binding OriginalState}" Value="Bad"><Setter TargetName="HKnown" Property="Visibility" Value="Visible"/></DataTrigger>
             <DataTrigger Binding="{Binding OriginalState}" Value="Warning"><Setter TargetName="HKnown" Property="Visibility" Value="Visible"/></DataTrigger>
             <DataTrigger Binding="{Binding Known}" Value="True"><Setter TargetName="HKnown" Property="Visibility" Value="Visible"/><Setter TargetName="HKnown" Property="Content" Value="Count it again"/></DataTrigger>
+            <!-- 5.28.8 (REVIEW #4, group 7): the button follows the card - only the first "Fix this" card (Filled, set by
+                 Update-YumHealthView) is filled; "Worth a look" and the rest are outlined. -->
+            <DataTrigger Binding="{Binding Filled}" Value="True"><Setter TargetName="HAct" Property="Style" Value="{StaticResource PrimaryButton}"/></DataTrigger>
           </DataTemplate.Triggers>
         </DataTemplate></ItemsControl.ItemTemplate>
       </ItemsControl>
     </ScrollViewer>
 
-    <Grid x:Name="DetailHealth" Grid.Row="2">
+    <Grid x:Name="DetailHealth" Grid.Row="3">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="360"/></Grid.ColumnDefinitions>
       <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,12,0">
         <ListView x:Name="Items" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -124,7 +146,7 @@
       </Border>
     </Grid>
 
-    <DockPanel Grid.Row="3" Margin="0,12,0,0">
+    <DockPanel Grid.Row="4" Margin="0,12,0,0">
       <Button x:Name="Close" DockPanel.Dock="Right" Content="Done" Style="{StaticResource PrimaryButton}" MinWidth="90"/>
       <TextBlock x:Name="Details" Text="" Style="{StaticResource Caption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,0,16,0"/>
     </DockPanel>
