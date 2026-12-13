@@ -30,10 +30,21 @@ Assert-That ($left.Count -eq 0) ('Old GitHub address still used in: {0}' -f (($l
 $dir=Join-Path $env:TEMP ('yum525-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $dir | Out-Null
 try{
     $good=Join-Path $dir 'good.json'; [IO.File]::WriteAllText($good,'{"tag_name":"v1.0.0","body":"","html_url":"x","assets":[]}')
+    $script:Yum.Config['UpdateFeedUrl']=('file:///'+$good.Replace('\','/'))   # this PC's own setting: a local test feed
     function Get-YumUpdateFeedUrls { return @(('file:///'+(Join-Path $dir 'missing.json').Replace('\','/')),('file:///'+$good.Replace('\','/'))) }
     $i=Get-YumUpdateInfo
     Assert-That ([string]$i.Latest -eq '1.0.0' -and $i.Status -eq 'UpToDate') ('The second address answers when the first fails ({0}: {1}).' -f $i.Status,$i.Message)
-} finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+} finally { $script:Yum.Config['UpdateFeedUrl']=''; Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+# 5.28.8 (QA safety item): only https:// - a file: address only when this PC's own settings name a local feed or mirror.
+$script:Yum.Config['UpdateFeedUrl']=''; $script:Yum.Config['UpdateSignatureBaseUrl']=''
+Assert-That ((Test-YumUpdateUrlAllowed -Url 'https://github.com/bmjsoftware/YumRam/releases/download/v1/YUMRAM-1.zip') -and -not (Test-YumUpdateUrlAllowed -Url 'file:///C:/Windows/win.ini') -and -not (Test-YumUpdateUrlAllowed -Url 'http://example.com/x.zip') -and -not (Test-YumUpdateUrlAllowed -Url '\\server\share\x.zip')) 'Without a local test feed only https:// is fetched.'
+$err=''; try{ [void](Invoke-YumUpdateRequest -Url 'file:///C:/Windows/win.ini') }catch{ $err=$_.Exception.Message }
+Assert-That ($err -match 'only over HTTPS') ('A file: address from a release answer is refused ({0}).' -f $err)
+$err=''; try{ [void](Invoke-YumUpdateRequest -Url 'http://127.0.0.1:1/x.json') }catch{ $err=$_.Exception.Message }
+Assert-That ($err -match 'only over HTTPS') 'A plain http:// address is refused before any connection.'
+$script:Yum.Config['UpdateSignatureBaseUrl']='file:///C:/mirror/Signatures'; Assert-That (Test-YumUpdateUrlAllowed -Url 'file:///C:/mirror/x.zip') 'A local mirror set in this PC''s own settings may use file: (tests, offline mirrors).'
+$script:Yum.Config['UpdateSignatureBaseUrl']=''
 
 # --- Security: privacy, exposure, sections, VirusTotal
 $pr=@(Get-YumPrivacyRows)

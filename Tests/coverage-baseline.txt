@@ -310,7 +310,6 @@ Add-YumTrustedUpdateExe
 Get-YumTrustedUpdateExe
 Get-YumUpdateAttemptsPath
 Get-YumUpdateRollbackPath
-Invoke-YumUpdateRequest
 Receive-YumUpdateCheck
 Remove-YumUpdateNote
 Start-YumUpdateCheck

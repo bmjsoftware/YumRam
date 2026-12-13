@@ -56,8 +56,22 @@ function Get-YumUpdateFeedUrls {
 
 function Get-YumUpdateFeedUrl { return (@(Get-YumUpdateFeedUrls) | Select-Object -First 1) }
 
+function Test-YumUpdateUrlAllowed {
+    # 5.28.8 (QA safety item): the updater fetches only https:// addresses. A file: address is allowed only when this PC's
+    # own settings point the updater at a local test feed or mirror (UpdateFeedUrl / UpdateSignatureBaseUrl) - a release
+    # answer (for example from the former home, if someone else ever took that name) can never send it to a local file.
+    param([string]$Url)
+    if($Url -match '^https://'){ return $true }
+    if($Url -match '^file:'){
+        $c=$null; try{ $c=$script:Yum.Config }catch{}
+        foreach($k in 'UpdateFeedUrl','UpdateSignatureBaseUrl'){ $v=''; try{ $v=[string]$c[$k] }catch{}; if($v -match '^file:'){ return $true } }
+    }
+    return $false
+}
+
 function Invoke-YumUpdateRequest {
     param([string]$Url,[string]$OutFile)
+    if(-not (Test-YumUpdateUrlAllowed -Url $Url)){ throw 'YUMRAM fetches updates only over HTTPS - an address in the release answer was refused.' }
     if($Url -match '^file:'){ $path=([uri]$Url).LocalPath; if($OutFile){Copy-Item -LiteralPath $path -Destination $OutFile -Force;return $null}; return [IO.File]::ReadAllText($path) }
     [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $wc=New-Object System.Net.WebClient
