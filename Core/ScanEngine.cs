@@ -2276,16 +2276,28 @@ namespace YumScan
                         // checked (read buffer, text copies for the patterns), so a file starts only while the files being
                         // checked fit the memory budget together; one bigger than the budget runs on its own. Only the order
                         // changes, never what is found.
-                        long cost = ScanCost(f, fi.Length);
-                        if (cost > ScanMemoryBudget) System.Threading.Interlocked.Increment(ref AloneRuns);
+                        // 5.28.9 (#59, step A): measured on 40 real files, the text copies are made for few files (7 of 25
+                        // over 10 MB) and the rest need about 1.35x their size - the 5x booking kept about 3 of 8 workers
+                        // waiting in QA's timed Full scan. Now a file books what reading it needs (BookTextWhenMade) and
+                        // books the text copies when they are made (BookText), never more than the old 5x estimate.
+                        long lean, cost = ScanCost(f, fi.Length, out lean);
+                        long book = BookTextWhenMade ? lean : cost;
+                        if (book > ScanMemoryBudget) System.Threading.Interlocked.Increment(ref AloneRuns);
                         long g0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                        gate.Enter(cost);
+                        gate.Enter(book);
                         System.Threading.Interlocked.Add(ref GateWaitTicks, System.Diagnostics.Stopwatch.GetTimestamp() - g0);
                         List<ScanHit> hits;
+                        if (BookTextWhenMade) { tGate = gate; tBooked = book; tBookCap = cost; tTextWait = 0; tTextBooks = 0; }
                         try { tCut = false; tNested = false; tTop256 = null; hits = via.ScanFile(f); }
                         finally
                         {
-                            gate.Exit(cost);
+                            if (tGate != null)
+                            {
+                                book = tBooked; tGate = null;
+                                System.Threading.Interlocked.Add(ref GateWaitTicks, tTextWait);
+                                if (tTextBooks > 0) System.Threading.Interlocked.Add(ref TextBookings, tTextBooks);
+                            }
+                            gate.Exit(book);
                             // Freed big blocks are kept as gaps by .NET: ask for them to be packed at the next collection.
                             if (cost >= CompactAfterBytes && CompactAfterBytes > 0)
                                 System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
@@ -2318,15 +2330,32 @@ namespace YumScan
                 int done = System.Threading.Interlocked.Increment(ref files);
                 lock (filesShown) { if (done > filesShown[0]) { filesShown[0] = done; shared["Files"] = done; } }
             };
-            int nWork = Math.Max(1, ScanThreads > 0 ? Math.Min(ScanThreads, 64) : Math.Min(Environment.ProcessorCount - 1, 8));
+            int nBase = Math.Max(1, ScanThreads > 0 ? Math.Min(ScanThreads, 64) : Math.Min(Environment.ProcessorCount - 1, 8));
+            int nWork = ExtraWorkerCount(nBase, Environment.ProcessorCount, shared);
+            WorkersUsed = nWork;
             var queue = new System.Collections.Concurrent.BlockingCollection<string>(4096);
             var workers = new List<System.Threading.Thread>();
             for (int w = 0; w < nWork; w++)
             {
+                bool extra = w >= nBase;
                 var th = new System.Threading.Thread(delegate ()
                 {
                     tReuse = ReuseReadBytes > 0;
-                    try { foreach (string f in queue.GetConsumingEnumerable()) { if (cancelled()) continue; one(f); } }
+                    try
+                    {
+                        if (!extra) { foreach (string f in queue.GetConsumingEnumerable()) { if (cancelled()) continue; one(f); } }
+                        else
+                        {
+                            // An extra worker takes no file while the PC runs on battery or a game runs (shared["Quiet"]).
+                            string f;
+                            while (!queue.IsCompleted)
+                            {
+                                if (ExtraWorkersPaused(shared)) { System.Threading.Thread.Sleep(500); continue; }
+                                try { if (queue.TryTake(out f, 250)) { if (cancelled()) continue; one(f); } }
+                                catch (InvalidOperationException) { break; }
+                            }
+                        }
+                    }
                     finally { tReuse = false; tBuf = null; }
                 }, 4 * 1024 * 1024);
                 th.IsBackground = true; th.Priority = System.Threading.ThreadPriority.BelowNormal; th.Start(); workers.Add(th);
@@ -2393,10 +2422,13 @@ namespace YumScan
             ".zip", ".jar", ".war", ".ear", ".apk", ".aab", ".xpi", ".crx", ".vsix", ".nupkg", ".whl", ".egg", ".epub",
             ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", ".odt", ".ods", ".odp", ".appx", ".msix", ".appxbundle",
             ".msixbundle", ".gz", ".tgz", ".tar", ".iso", ".img", ".kmz", ".mcpack", ".mcworld", ".pak", ".3mf", ".xps" };
-        internal long ScanCost(string path, long length)
+        internal long ScanCost(string path, long length) { long lean; return ScanCost(path, length, out lean); }
+        // lean (5.28.9, #59 step A): the same without the text copies - 1.5x what is read (measured 1.35x on 18 real files
+        // over 10 MB) plus 4 MB. The copies are booked when they are made (BookText).
+        internal long ScanCost(string path, long length, out long lean)
         {
             long read = Math.Min(length, (long)MaxReadBytes);
-            long cost = read * 5 + 2L * 1024 * 1024;
+            long cost = read * 5 + 2L * 1024 * 1024; lean = read + read / 2 + 4L * 1024 * 1024;
             string ext = null; try { ext = Path.GetExtension(path); } catch (Exception) { }
             if (ext != null && archiveExt.Contains(ext))
             {
@@ -2405,10 +2437,26 @@ namespace YumScan
                 // the old guess kept 8 workers waiting on folders of mod jars (331 of 664 worker-seconds on one mod pack).
                 // Without a readable table of contents the old guess stays. Only the order changes, never what is found.
                 long nested = 0; long biggest = length <= MaxReadBytes ? ZipLargestEntry(path, length, out nested) : -1;
-                if (biggest >= 0) cost += Math.Min((long)MaxArchiveEntryBytes, biggest) * 5 + (nested > 0 ? Math.Min((long)MaxArchiveEntryBytes, nested * 8) * 5 : 0);
-                else cost += Math.Min((long)MaxArchiveEntryBytes, Math.Max(read, 1L) * 8) * 5;
+                long entry = biggest >= 0 ? Math.Min((long)MaxArchiveEntryBytes, biggest) + (nested > 0 ? Math.Min((long)MaxArchiveEntryBytes, nested * 8) : 0)
+                                          : Math.Min((long)MaxArchiveEntryBytes, Math.Max(read, 1L) * 8);
+                cost += entry * 5; lean += entry + entry / 2;
             }
+            if (lean > cost) lean = cost;
             return cost;
+        }
+
+        // 5.28.9 (#59, step A): the file being checked on this thread, what it booked and the most it may book.
+        [ThreadStatic] static MemoryGate tGate; [ThreadStatic] static long tBooked, tBookCap, tTextWait; [ThreadStatic] static int tTextBooks;
+        public bool BookTextWhenMade = true;
+        public int TextBookings;   // text copies booked during the scan (each a whole-file reading for the patterns)
+        // Called before a whole-file text copy is made: books it, waiting while it does not fit (see MemoryGate.Grow).
+        internal static void BookText(long bytes)
+        {
+            var g = tGate; if (g == null || bytes <= 0) return;
+            long add = Math.Min(bytes, tBookCap - tBooked); if (add <= 0) return;
+            long w0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            g.Grow(add); tBooked += add; tTextBooks++;
+            tTextWait += System.Diagnostics.Stopwatch.GetTimestamp() - w0;
         }
 
         // The biggest unpacked entry in a zip's central directory (and the biggest entry that is itself an archive), or
@@ -2446,7 +2494,7 @@ namespace YumScan
         static int ReadFull(Stream s, byte[] b) { int off = 0, r; while (off < b.Length && (r = s.Read(b, off, b.Length - off)) > 0) off += r; return off; }
         internal sealed class MemoryGate
         {
-            readonly long budget; long inUse; int running; readonly object sync = new object();
+            readonly long budget; long inUse; int running, growing; readonly object sync = new object();
             public MemoryGate(long budget) { this.budget = Math.Max(1, budget); }
             public void Enter(long cost)
             {
@@ -2455,6 +2503,17 @@ namespace YumScan
                     // Waits while others run and this file would not fit with them; alone, any file may run.
                     while (running > 0 && inUse + cost > budget) System.Threading.Monitor.Wait(sync);
                     inUse += cost; running++;
+                }
+            }
+            // 5.28.9 (#59, step A): a running file books more (its text copies). It waits while it does not fit and some
+            // other running file is not itself waiting here - one of them always goes on, so they can never all wait.
+            public void Grow(long extra)
+            {
+                lock (sync)
+                {
+                    growing++; System.Threading.Monitor.PulseAll(sync);
+                    while (inUse + extra > budget && running - growing > 0) System.Threading.Monitor.Wait(sync);
+                    growing--; inUse += extra;
                 }
             }
             public void Exit(long cost) { lock (sync) { inUse -= cost; running--; System.Threading.Monitor.PulseAll(sync); } }
@@ -2487,7 +2546,36 @@ namespace YumScan
         // them again (hashes only). The stamp is the engine (CodeStamp, a hash of ScanEngine.cs) and its settings, not the
         // YUMRAM version: an update that does not touch the engine keeps the memory. Proven equal to a fresh full scan by
         // Tests\ScanCacheDeltaTest.ps1; Tools\Compare-ScanCacheDelta.ps1 checks it on real files.
-        public int ScanThreads;          // 0 = processors - 1 (at most 8)
+        public int ScanThreads;          // 0 = processors - 1 (at most 8; see MaxAutoThreads)
+        // 5.28.9 (#59, step B): QA's timed Full scan kept 3.3 of 16 processors busy. On a PC with 12 or more processors a
+        // folder scan that YUMRAM's window watches (it keeps shared["Quiet"] up to date: true while a game runs) gets up to
+        // MaxAutoThreads workers - one processor always left free, below-normal priority like the others. The workers over 8
+        // take no file while the PC runs on battery or a game runs, so then it is 8 as before. 8 or less = off.
+        public int MaxAutoThreads = 12;
+        public int WorkersUsed;
+        public int ExtraWorkerCount(int nBase, int processors, System.Collections.IDictionary shared)
+        {
+            if (ScanThreads > 0 || MaxAutoThreads <= 8 || processors < 12 || shared == null || !shared.Contains("Quiet")) return nBase;
+            return Math.Max(nBase, Math.Min(processors - 1, MaxAutoThreads));
+        }
+        public static bool ExtraWorkersPaused(System.Collections.IDictionary shared)
+        {
+            try { object q = shared != null ? shared["Quiet"] : null; if (q is bool && (bool)q) return true; } catch (Exception) { }
+            return OnBattery();
+        }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct PowerStatus { public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag; public int BatteryLifeTime, BatteryFullLifeTime; }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out PowerStatus s);
+        static long batteryAt; static bool batteryLast;
+        // True while the PC runs on battery (asked at most every 2 seconds).
+        public static bool OnBattery()
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp(), at = System.Threading.Interlocked.Read(ref batteryAt);
+            if (at != 0 && now - at < 2 * System.Diagnostics.Stopwatch.Frequency) return batteryLast;
+            PowerStatus s; bool on = false;
+            try { on = GetSystemPowerStatus(out s) && s.ACLineStatus == 0; } catch (Exception) { }
+            batteryLast = on; System.Threading.Interlocked.Exchange(ref batteryAt, now); return on;
+        }
         public int CleanSkipped;
         // This scan's remembered files read again for the new rules only (DeltaChecked), for new hashes only (archives
         // and the like, HashOnlyChecked), or in full (FullRechecked; PrefixRechecks of them: a new hash starts like theirs).
@@ -3255,8 +3343,9 @@ namespace YumScan
         {
             readonly byte[] b; readonly int n; string a; string[] w = new string[2];
             public RxText(byte[] buf, int len) { b = buf; n = len; }
-            public string Ascii { get { if (a == null) a = latin1.GetString(b, 0, n); return a; } }
-            public string Wide(int align) { if (w[align] == null) w[align] = Encoding.Unicode.GetString(b, align, (n - align) & ~1); return w[align]; }
+            // 5.28.9 (#59, step A): each copy is booked in the memory gate first (2 bytes a character).
+            public string Ascii { get { if (a == null) { BookText(2L * n); a = latin1.GetString(b, 0, n); } return a; } }
+            public string Wide(int align) { if (w[align] == null) { BookText((long)((n - align) & ~1)); w[align] = Encoding.Unicode.GetString(b, align, (n - align) & ~1); } return w[align]; }
         }
         internal static bool LongReach(string pat)
         {

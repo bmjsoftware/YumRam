@@ -338,6 +338,32 @@ try{
     $cs2=[hashtable]::Synchronized(@{Files=0;Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))})
     $cc.ScanTree([string[]]@($bigDir),$cs2,[string[]]@())
     Assert-That ($cc.Collections -eq 0 -and [int]$cs2.Files -eq 1 -and $cs2.Found.Count -eq 0) ('Below the memory ceiling a folder scan runs no full collection (collections {0}, files {1}, found {2}).' -f $cc.Collections,$cs2.Files,$cs2.Found.Count)
+    # 5.28.9 (#59, step A): a file books what reading it needs and books its text copies when they are made. Files whose
+    # rule needs the whole text (a pattern with no fixed piece; 2 MB each, so the copies are more than the first booking), on a budget smaller than one file, with 4 workers: every
+    # file is checked (no waiting forever), the copies were booked, and the finds are the same as with the old 5x booking.
+    Assert-That ((New-Object YumScan.Engine).BookTextWhenMade) 'Files book their text copies when they are made (on by default).'
+    $txDir=Join-Path $bigDir 'text'; New-Item -ItemType Directory $txDir | Out-Null
+    for($i=0;$i -lt 12;$i++){ $body=('lorem ipsum ' * 170000); if($i % 3 -eq 0){ $body+=' 482913qwerty ' }; [IO.File]::WriteAllText((Join-Path $txDir "t$i.txt"),$body) }
+    $rule='rule RxNoPiece { strings: $r = /[0-9]{6}[a-z]{6}/ condition: $r }'
+    $runA={ param([bool]$Book,[long]$Budget) $x=New-Object YumScan.Engine; $x.LoadRulesText($rule,'a.yar'); $x.BookTextWhenMade=$Book; $x.ScanMemoryBudget=$Budget; $x.ScanThreads=4
+        $s=[hashtable]::Synchronized(@{Files=0;Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))}); $x.ScanTree([string[]]@($txDir),$s,[string[]]@())
+        [pscustomobject]@{Files=[int]$s.Files;Found=(@($s.Found | ForEach-Object { [IO.Path]::GetFileName([string]$_.Path) } | Sort-Object) -join ',');Books=$x.TextBookings} }
+    $old=& $runA $false 384MB; $new=& $runA $true 384MB; $tight=& $runA $true 1MB
+    Assert-That ($old.Files -eq 12 -and $old.Found -eq 't0.txt,t3.txt,t6.txt,t9.txt') ('The old booking finds the 4 planted files: {0} files, {1}' -f $old.Files,$old.Found)
+    Assert-That ($new.Files -eq 12 -and $new.Found -eq $old.Found -and $new.Books -ge 12) ('Booking text copies when made finds the same ({0}) and booked them ({1}).' -f $new.Found,$new.Books)
+    Assert-That ($tight.Files -eq 12 -and $tight.Found -eq $old.Found) ('A budget smaller than one file still checks every file with 4 workers: {0} files, {1}' -f $tight.Files,$tight.Found)
+    # 5.28.9 (#59, step B): up to 12 workers on a PC with 12+ processors, only for a scan the window watches (Quiet kept
+    # up to date), one processor left free; the workers over 8 take no file while a game runs or on battery.
+    $wb=New-Object YumScan.Engine; $q=[hashtable]::Synchronized(@{})
+    Assert-That ($wb.ExtraWorkerCount(8,16,$q) -eq 8) 'A scan nobody watches (no Quiet) keeps 8 workers.'
+    $q.Quiet=$false
+    Assert-That ($wb.ExtraWorkerCount(8,16,$q) -eq 12 -and $wb.ExtraWorkerCount(8,12,$q) -eq 11 -and $wb.ExtraWorkerCount(8,11,$q) -eq 8 -and $wb.ExtraWorkerCount(3,4,$q) -eq 3) 'Extra workers: 12 on 16 processors, 11 on 12 (one left free), none below 12 processors.'
+    $wb.ScanThreads=6; Assert-That ($wb.ExtraWorkerCount(6,16,$q) -eq 6) 'A set number of workers is kept as it is.'
+    $wb.ScanThreads=0; $wb.MaxAutoThreads=8; Assert-That ($wb.ExtraWorkerCount(8,16,$q) -eq 8) 'MaxAutoThreads 8 turns the extra workers off.'
+    $q.Quiet=$true; Assert-That ([YumScan.Engine]::ExtraWorkersPaused($q)) 'The extra workers wait while a game runs.'
+    $qs=[hashtable]::Synchronized(@{Files=0;Cancel=$false;Quiet=$true;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))})
+    $wq=New-Object YumScan.Engine; $wq.LoadRulesText($rule,'q.yar'); $wq.ScanTree([string[]]@($txDir),$qs,[string[]]@())
+    Assert-That ([int]$qs.Files -eq 12 -and $qs.Found.Count -eq 4 -and $wq.WorkersUsed -ge 1) ('A scan during a game still checks every file ({0} files, {1} found, {2} workers).' -f $qs.Files,$qs.Found.Count,$wq.WorkersUsed)
 } finally { Remove-Item -LiteralPath $bigDir -Recurse -Force -ErrorAction SilentlyContinue }
 $r=Invoke-YumOwnScan -Targets $sample -Shared $sh
 Assert-That (@($r.Found).Count -eq 0) ('No false alarm on 150 Windows programs: ' + ((@($r.Found) | ForEach-Object { '{0} {1}' -f $_.Path,$_.Threat }) -join '; '))
