@@ -278,6 +278,29 @@ namespace YumScan
     internal class Anchor
     {
         public StrDef S; public Variant V; public int Seg; public int Off; public int Len;
+        // 5.28.9 (GitHub #59): 8 bytes of the anchor's own segment, as a quick test before the full check (Verify): a
+        // place where they differ cannot match. ProbeOff is counted from the anchor's position; ProbeMask 0 = no test.
+        public int ProbeOff; public ulong ProbeMask, ProbeVal;
+        public void SetProbe()
+        {
+            ProbeMask = 0; if (V == null) return;
+            Seg sg = V.Segs[Seg]; int n = sg.B.Length, best = -1, bestBits = 0;
+            for (int q = 0; q + 8 <= n || (q == 0 && n > 0); q++)
+            {
+                int bits = 0; for (int j = q; j < q + 8 && j < n; j++) { int m = sg.M[j] & (V.NoCase ? 0xDF : 0xFF); while (m != 0) { bits += m & 1; m >>= 1; } }
+                if (bits > bestBits) { bestBits = bits; best = q; }
+                if (q + 8 >= n) break;
+            }
+            if (best < 0) return;
+            ulong mask = 0, val = 0;
+            for (int j = 0; j < 8 && best + j < n; j++)
+            {
+                // In lower case a letter can be either case, so its case bit (0x20) is left out of the test.
+                ulong m = (ulong)(sg.M[best + j] & (V.NoCase ? 0xDF : 0xFF));
+                mask |= m << (8 * j); val |= (ulong)(sg.B[best + j] & (int)m) << (8 * j);
+            }
+            ProbeOff = best - Off; ProbeMask = mask; ProbeVal = val;
+        }
     }
 
     // ------------------------------------------------------------------ condition tree
@@ -1801,7 +1824,7 @@ namespace YumScan
             uint k = (uint)(key4[0] | key4[1] << 8 | key4[2] << 16 | key4[3] << 24);
             var d = nocase ? folded : exact; var pre = nocase ? foldedPre : exactPre;
             List<Anchor> l; if (!d.TryGetValue(k, out l)) { l = new List<Anchor>(); d[k] = l; }
-            l.Add(a); pre[k & 0xFFFF] = true;
+            l.Add(a); pre[k & 0xFFFF] = true; anchorCount++;
         }
 
         // ------------------------------------------------ scanning
@@ -2519,35 +2542,7 @@ namespace YumScan
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             var found = new Dictionary<StrDef, List<int>>();
             var rxCandidates = new Dictionary<StrDef, List<int>>();   // regex strings whose literal piece was seen, and where
-            bool anyFolded = folded.Count > 0;
-            // 5.27.9: inside a long run of one byte (zeros in memory, padding in programs) the same 4-byte key repeats at
-            // every position, and every string anchored on it was checked at every one - 16 MB of zeros took 21 s. A string
-            // can only match near the run's ends (its other bytes differ), so the middle of a run is skipped.
-            int runByte = -1, runStart = 0, runEnd = 0;
-            for (int i = 0; i + 3 < len; i++)
-            {
-                byte x0 = buf[i];
-                if (x0 == buf[i + 1] && x0 == buf[i + 2] && x0 == buf[i + 3])
-                {
-                    if (runByte != x0 || i >= runEnd) { runByte = x0; runStart = i; runEnd = i + 4; while (runEnd < len && buf[runEnd] == x0) runEnd++; }
-                    if (i - runStart > RunEdge && runEnd - (i + 4) > RunEdge) continue;
-                }
-                int k16 = buf[i] | buf[i + 1] << 8;
-                if (exactPre[k16])
-                {
-                    uint k = (uint)(k16 | buf[i + 2] << 16 | buf[i + 3] << 24); List<Anchor> l;
-                    if (exact.TryGetValue(k, out l)) foreach (Anchor a in l) Verify(a, buf, len, i, found, rxCandidates);
-                }
-                if (anyFolded)
-                {
-                    int f16 = lowerMap[buf[i]] | lowerMap[buf[i + 1]] << 8;
-                    if (foldedPre[f16])
-                    {
-                        uint k = (uint)(f16 | lowerMap[buf[i + 2]] << 16 | lowerMap[buf[i + 3]] << 24); List<Anchor> l;
-                        if (folded.TryGetValue(k, out l)) foreach (Anchor a in l) Verify(a, buf, len, i, found, rxCandidates);
-                    }
-                }
-            }
+            AnchorPass(buf, len, found, rxCandidates);
             long t1 = System.Diagnostics.Stopwatch.GetTimestamp(); System.Threading.Interlocked.Add(ref PhaseTicks[0], t1 - t0);
             ScanShortAll(buf, len, found);
             long t2 = System.Diagnostics.Stopwatch.GetTimestamp(); System.Threading.Interlocked.Add(ref PhaseTicks[1], t2 - t1);
@@ -2570,7 +2565,8 @@ namespace YumScan
                 // Start at a different rule for each file, so when the budget runs out it is never the same rules that
                 // are skipped for every file; files cut short are counted (RegexBudgetHits) and reported.
                 int nAlways = live.Count, first = (int)((uint)name.GetHashCode() % (uint)nAlways);
-                for (int k = 0; k < nAlways; k++) { if ((cpu0 >= 0 ? ThreadCpuMs() - cpu0 : sw.ElapsedMilliseconds) > RegexBudgetMs || sw.ElapsedMilliseconds > RegexBudgetMs * 10L) { System.Threading.Interlocked.Increment(ref RegexBudgetHits); tCut = true; break; } long a0 = Cost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; RunAlways(live[(first + k) % nAlways], buf, len, found, rt); if (Cost != null) AddCost("always " + live[(first + k) % nAlways].Rx, a0); }
+                List<int>[] occ = UseShortLiterals ? FindAllShort(buf, len) : null;   // 5.28.9 (#59): one pass for every short literal
+                for (int k = 0; k < nAlways; k++) { if ((cpu0 >= 0 ? ThreadCpuMs() - cpu0 : sw.ElapsedMilliseconds) > RegexBudgetMs || sw.ElapsedMilliseconds > RegexBudgetMs * 10L) { System.Threading.Interlocked.Increment(ref RegexBudgetHits); tCut = true; break; } long a0 = Cost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; RunAlways(live[(first + k) % nAlways], buf, len, found, rt, occ); if (Cost != null) AddCost("always " + live[(first + k) % nAlways].Rx, a0); }
             }
             long t4 = System.Diagnostics.Stopwatch.GetTimestamp(); System.Threading.Interlocked.Add(ref PhaseTicks[3], t4 - t3);
             var ctx = new Ctx(); ctx.Buf = buf; ctx.Len = len; ctx.FileSize = fileSize; ctx.Hits = found; ctx.E = this;
@@ -2702,10 +2698,120 @@ namespace YumScan
 
         public int RunEdge = 256;
 
+        // 5.28.9 (GitHub #59): the anchor pass was the biggest step of a first scan (100 of 200 s on 4,000 files, one
+        // worker). It looked at each position twice (as written and in lower case), each through a 64 KB table that let
+        // most positions through (thousands of anchors start with common byte pairs) and then a Dictionary. Now one 4-byte
+        // window per position, kept up to date a byte at a time, is checked against a 256 KB bit filter of every anchor
+        // (as written and lower case anchors together, by the lower-case window's hash): almost every position stops
+        // there. Only the positions that pass look the window up in two open tables (as written, lower case) and check
+        // the long-run rule below. The anchors, their order and the positions checked are the same, so the finds are too.
+        sealed class AnchorTable
+        {
+            public ulong[] Filter; public int Shift;
+            public uint[] EKey; public AnchorSet[] EVal; public int EMask;
+            public uint[] FKey; public AnchorSet[] FVal; public int FMask;
+        }
+        // The anchors of one key, with their probes side by side (a hot key - four zero bytes - has dozens of anchors).
+        sealed class AnchorSet
+        {
+            public Anchor[] A; public int[] Off; public ulong[] Mask, Val;
+            public AnchorSet(List<Anchor> l)
+            {
+                A = l.ToArray(); Off = new int[A.Length]; Mask = new ulong[A.Length]; Val = new ulong[A.Length];
+                for (int k = 0; k < A.Length; k++) { Off[k] = A[k].ProbeOff; Mask[k] = A[k].ProbeMask; Val[k] = A[k].ProbeVal; }
+            }
+        }
+        AnchorTable anchorTable; int anchorCount, anchorTableCount = -1; readonly object anchorLock = new object();
+        const int AnchorFilterBits = 21;
+        static uint AnchorHash(uint k) { return (k * 0x9E3779B1u) >> (32 - AnchorFilterBits); }
+        static uint FoldKey(uint k) { return (uint)(lowerMap[k & 0xFF] | lowerMap[(k >> 8) & 0xFF] << 8 | lowerMap[(k >> 16) & 0xFF] << 16 | lowerMap[k >> 24] << 24); }
+        static void AnchorTableFill(Dictionary<uint, List<Anchor>> d, out uint[] keys, out AnchorSet[] vals, out int mask)
+        {
+            int size = 16; while (size < d.Count * 2) size <<= 1;
+            keys = new uint[size]; vals = new AnchorSet[size]; mask = size - 1;
+            foreach (var kv in d)
+            {
+                int h = (int)((kv.Key * 0x9E3779B1u) >> 7) & mask;
+                while (vals[h] != null) h = (h + 1) & mask;
+                keys[h] = kv.Key; vals[h] = new AnchorSet(kv.Value);
+            }
+        }
+        AnchorTable Anchors()
+        {
+            AnchorTable t = anchorTable;
+            if (t != null && anchorTableCount == anchorCount) return t;
+            lock (anchorLock)
+            {
+                if (anchorTable == null || anchorTableCount != anchorCount)
+                {
+                    var n = new AnchorTable(); n.Shift = 32 - AnchorFilterBits; n.Filter = new ulong[(1 << AnchorFilterBits) / 64];
+                    foreach (uint k in exact.Keys) { uint h = AnchorHash(FoldKey(k)); n.Filter[h >> 6] |= 1UL << (int)(h & 63); }
+                    foreach (uint k in folded.Keys) { uint h = AnchorHash(k); n.Filter[h >> 6] |= 1UL << (int)(h & 63); }
+                    foreach (var l in exact.Values) foreach (Anchor a in l) a.SetProbe();
+                    foreach (var l in folded.Values) foreach (Anchor a in l) a.SetProbe();
+                    AnchorTableFill(exact, out n.EKey, out n.EVal, out n.EMask);
+                    AnchorTableFill(folded, out n.FKey, out n.FVal, out n.FMask);
+                    anchorTable = n; anchorTableCount = anchorCount;
+                }
+                return anchorTable;
+            }
+        }
+        static AnchorSet AnchorFind(uint[] keys, AnchorSet[] vals, int mask, uint k)
+        {
+            int h = (int)((k * 0x9E3779B1u) >> 7) & mask;
+            while (true) { AnchorSet v = vals[h]; if (v == null) return null; if (keys[h] == k) return v; h = (h + 1) & mask; }
+        }
+        // Each anchor of the key in its order: its probe, then the full check. (A probe past either end of the file is not
+        // a test: the full check decides.)
+        void AnchorVerifyAll(AnchorSet s, byte[] buf, int len, int i, Dictionary<StrDef, List<int>> found, Dictionary<StrDef, List<int>> rxCandidates)
+        {
+            Anchor[] a = s.A; int[] off = s.Off; ulong[] mask = s.Mask, val = s.Val;
+            for (int k = 0; k < a.Length; k++)
+            {
+                ulong m = mask[k];
+                if (m != 0) { int p = i + off[k]; if (p >= 0 && p + 8 <= len && (BitConverter.ToUInt64(buf, p) & m) != val[k]) continue; }
+                Verify(a[k], buf, len, i, found, rxCandidates);
+            }
+        }
+        void AnchorPass(byte[] buf, int len, Dictionary<StrDef, List<int>> found, Dictionary<StrDef, List<int>> rxCandidates)
+        {
+            if (len < 4) return;
+            AnchorTable t = Anchors(); ulong[] filter = t.Filter; int shift = t.Shift; byte[] lm = lowerMap;
+            bool anyExact = exact.Count > 0, anyFolded = folded.Count > 0;
+            // 5.27.9: inside a long run of one byte (zeros in memory, padding in programs) the same 4-byte key repeats at
+            // every position, and every string anchored on it was checked at every one - 16 MB of zeros took 21 s. A string
+            // can only match near the run's ends (its other bytes differ), so the middle of a run is skipped. (5.28.9: worked
+            // out only where an anchor could start; the run is the same whole run of that byte as before.)
+            int runByte = -1, runStart = 0, runEnd = 0;
+            uint raw = (uint)(buf[0] << 8 | buf[1] << 16 | buf[2] << 24), fold = (uint)(lm[buf[0]] << 8 | lm[buf[1]] << 16 | lm[buf[2]] << 24);
+            for (int i = 0; i + 3 < len; i++)
+            {
+                byte b3 = buf[i + 3];
+                raw = (raw >> 8) | (uint)b3 << 24; fold = (fold >> 8) | (uint)lm[b3] << 24;
+                uint h = (fold * 0x9E3779B1u) >> shift;
+                if ((filter[h >> 6] & (1UL << (int)(h & 63))) == 0) continue;
+                byte x0 = buf[i];
+                if (x0 == buf[i + 1] && x0 == buf[i + 2] && x0 == b3)
+                {
+                    if (runByte != x0 || i < runStart || i >= runEnd)
+                    {
+                        runByte = x0; runStart = i; while (runStart > 0 && buf[runStart - 1] == x0) runStart--;
+                        runEnd = i + 4; while (runEnd < len && buf[runEnd] == x0) runEnd++;
+                    }
+                    if (i - runStart > RunEdge && runEnd - (i + 4) > RunEdge) continue;
+                }
+                                // 5.28.9: each anchor's 8-byte probe first - most hits of a common anchor (four zero bytes) end there.
+                if (anyExact) { AnchorSet l = AnchorFind(t.EKey, t.EVal, t.EMask, raw); if (l != null) AnchorVerifyAll(l, buf, len, i, found, rxCandidates); }
+                if (anyFolded) { AnchorSet l = AnchorFind(t.FKey, t.FVal, t.FMask, fold); if (l != null) AnchorVerifyAll(l, buf, len, i, found, rxCandidates); }
+            }
+        }
+
         // 5.27.9: the 2-3 byte pieces were each searched with their own pass over the file (400 passes - 16 MB took 8 s).
         // Now one pass. 5.28.4 (GitHub #11): looked up by their first two bytes (was: the first byte - 77 pieces start
         // with "M", so every "M" in a file checked 77 of them).
-        List<Anchor>[] shortExact, shortFold; int shortIndexed = -1; readonly object shortLock = new object();
+        // 5.28.9 (#59): an 8 KB bit table of the pieces' first two bytes (lower case) is checked first; the two 512 KB
+        // lists were looked up at every position.
+        List<Anchor>[] shortExact, shortFold; ulong[] shortBits; int shortIndexed = -1; readonly object shortLock = new object();
         void ShortIndex(out List<Anchor>[] ex, out List<Anchor>[] fo)
         {
             ex = shortExact; fo = shortFold;
@@ -2714,13 +2820,14 @@ namespace YumScan
             {
                 if (shortExact == null || shortIndexed != shortAnchors.Count)
                 {
-                    var te = new List<Anchor>[65536]; var tf = new List<Anchor>[65536];
+                    var te = new List<Anchor>[65536]; var tf = new List<Anchor>[65536]; var bits = new ulong[1024];
                     foreach (Anchor a in shortAnchors)
                     {
                         byte[] b = a.V.Segs[a.Seg].B; int k = b[a.Off] | b[a.Off + 1] << 8;   // pieces are 2-3 known bytes
-                        var t = a.V.NoCase ? tf : te; if (t[k] == null) t[k] = new List<Anchor>(); t[k].Add(a);
+                        var t = a.V.NoCase ? tf : te; if (t[k] == null) t[k] = new List<Anchor>(); t[k].Add(a); a.SetProbe();
+                        int f = a.V.NoCase ? k : lowerMap[k & 0xFF] | lowerMap[k >> 8] << 8; bits[f >> 6] |= 1UL << (f & 63);
                     }
-                    shortFold = tf; shortExact = te; shortIndexed = shortAnchors.Count;
+                    shortBits = bits; shortFold = tf; shortExact = te; shortIndexed = shortAnchors.Count;
                 }
                 ex = shortExact; fo = shortFold;
             }
@@ -2730,9 +2837,13 @@ namespace YumScan
         {
             if (shortAnchors.Count == 0) return;
             List<Anchor>[] ex, fo; ShortIndex(out ex, out fo); Dictionary<Anchor, int> count = null;
+            ulong[] bits; lock (shortLock) bits = shortBits;
+            byte[] lm = lowerMap; int f16 = len > 0 ? lm[buf[0]] << 8 : 0;
             for (int i = 0; i + 1 < len; i++)
             {
-                List<Anchor> l = ex[buf[i] | buf[i + 1] << 8], lf = fo[lowerMap[buf[i]] | lowerMap[buf[i + 1]] << 8];
+                f16 = (f16 >> 8) | lm[buf[i + 1]] << 8;
+                if ((bits[f16 >> 6] & (1UL << (f16 & 63))) == 0) continue;
+                List<Anchor> l = ex[buf[i] | buf[i + 1] << 8], lf = fo[f16];
                 if (l == null && lf == null) continue;
                 for (int pass = 0; pass < 2; pass++)
                 {
@@ -2740,6 +2851,7 @@ namespace YumScan
                     foreach (Anchor a in list)
                     {
                         if (i + a.Len > len) continue;
+                        if (a.ProbeMask != 0) { int p = i + a.ProbeOff; if (p >= 0 && p + 8 <= len && (BitConverter.ToUInt64(buf, p) & a.ProbeMask) != a.ProbeVal) continue; }   // #59
                         Seg seg = a.V.Segs[a.Seg];
                         int segStart = i - a.Off; if (segStart < 0 || segStart + seg.B.Length > len) continue;   // #59: never past the file's end
                         if (!SegAt(seg, buf, segStart, a.V.NoCase)) continue;
@@ -2936,16 +3048,119 @@ namespace YumScan
         // windows, edge checks and fall-backs to the whole file as RunRegexNear). Without short literals: the whole file.
         void RunAlways(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
         {
+            RunAlways(s, buf, len, found, rt, UseShortLiterals && s.RxShort != null ? FindAllShort(buf, len) : null);
+        }
+        // 5.28.9 (#59): occ = where every short literal turned up in this file, found in one pass for all of them
+        // (FindAllShort). Each regex's spots are put together from it in the same order and with the same cap as when
+        // each literal was searched on its own (FindShort, one pass over the file per literal and regex).
+        void RunAlways(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt, List<int>[] occ)
+        {
             if (s.RxShort == null || !UseShortLiterals) { RunRegex(s, buf, len, found, rt); return; }
             var spots = new List<int>();
-            foreach (byte[] lit in s.RxShort)
+            ShortLitIndex ix = occ != null ? ShortLits() : null; int[] plan;
+            if (ix != null && ix.Plan.TryGetValue(s, out plan))
             {
-                if (s.RxAscii) FindShort(lit, 1, buf, len, s.RxAnchorNoCase, spots);
-                if (s.RxWide) FindShort(lit, 2, buf, len, s.RxAnchorNoCase, spots);
-                if (spots.Count >= RxMaxSpots) break;
+                // plan: per literal, its plain then its UTF-16 entry (-1 = not searched); -2 ends a literal (the cap check).
+                foreach (int p in plan)
+                {
+                    if (p == -2) { if (spots.Count >= RxMaxSpots) break; continue; }
+                    if (p < 0 || occ[p] == null) continue;
+                    foreach (int x in occ[p]) { if (spots.Count >= RxMaxSpots) break; spots.Add(x); }
+                }
+            }
+            else
+            {
+                foreach (byte[] lit in s.RxShort)
+                {
+                    if (s.RxAscii) FindShort(lit, 1, buf, len, s.RxAnchorNoCase, spots);
+                    if (s.RxWide) FindShort(lit, 2, buf, len, s.RxAnchorNoCase, spots);
+                    if (spots.Count >= RxMaxSpots) break;
+                }
             }
             if (spots.Count == 0) return;
             RunRegexNear(s, spots, buf, len, found, rt);
+        }
+        sealed class ShortLitIndex
+        {
+            public List<byte[]> Lit = new List<byte[]>(); public List<int> Step = new List<int>(); public List<bool> NoCase = new List<bool>();
+            public int[][] ByKey = new int[65536][]; public ulong[] Bits = new ulong[1024];
+            public Dictionary<StrDef, int[]> Plan = new Dictionary<StrDef, int[]>();
+        }
+        ShortLitIndex shortLits; int shortLitsKey = -1;
+        ShortLitIndex ShortLits()
+        {
+            lock (liveLock)
+            {
+                if (shortLits != null && shortLitsKey == regexAlways.Count) return shortLits;
+                var ix = new ShortLitIndex(); var ids = new Dictionary<string, int>(StringComparer.Ordinal); var byKey = new Dictionary<int, List<int>>();
+                foreach (StrDef s in regexAlways)
+                {
+                    if (s.RxShort == null) continue;
+                    var plan = new List<int>();
+                    foreach (byte[] lit in s.RxShort)
+                    {
+                        for (int step = 1; step <= 2; step++)
+                        {
+                            if ((step == 1 && !s.RxAscii) || (step == 2 && !s.RxWide) || lit.Length == 0) { plan.Add(-1); continue; }
+                            string id = step + (s.RxAnchorNoCase ? "i" : "c") + Convert.ToBase64String(lit); int e;
+                            if (!ids.TryGetValue(id, out e))
+                            {
+                                e = ix.Lit.Count; ids[id] = e; ix.Lit.Add(lit); ix.Step.Add(step); ix.NoCase.Add(s.RxAnchorNoCase);
+                                // Looked up by the first two bytes in lower case (step 2: the first character and its 0 byte).
+                                int k = lit.Length * step < 2 ? -1 : (step == 2 ? lowerMap[lit[0]] : lowerMap[lit[0]] | lowerMap[lit[1]] << 8);
+                                if (k < 0) k = 65536 + lowerMap[lit[0]];   // a 1-byte literal: checked at every position with that byte
+                                List<int> l; if (!byKey.TryGetValue(k, out l)) { l = new List<int>(); byKey[k] = l; } l.Add(e);
+                            }
+                            plan.Add(e);
+                        }
+                        plan.Add(-2);
+                    }
+                    ix.Plan[s] = plan.ToArray();
+                }
+                var one = new List<int>[256];
+                foreach (var kv in byKey)
+                {
+                    if (kv.Key >= 65536) { one[kv.Key - 65536] = kv.Value; continue; }
+                    ix.ByKey[kv.Key] = kv.Value.ToArray(); ix.Bits[kv.Key >> 6] |= 1UL << (kv.Key & 63);
+                }
+                // 1-byte literals (not expected: short literals have 2-3 characters) join every key that starts with their byte.
+                for (int b = 0; b < 256; b++)
+                {
+                    if (one[b] == null) continue;
+                    for (int c = 0; c < 256; c++)
+                    {
+                        int k = b | c << 8; var l = new List<int>(); if (ix.ByKey[k] != null) l.AddRange(ix.ByKey[k]); l.AddRange(one[b]);
+                        ix.ByKey[k] = l.ToArray(); ix.Bits[k >> 6] |= 1UL << (k & 63);
+                    }
+                }
+                shortLits = ix; shortLitsKey = regexAlways.Count; return ix;
+            }
+        }
+        // Every place each short literal turns up (at most RxMaxSpots each), in one pass over the file.
+        List<int>[] FindAllShort(byte[] buf, int len)
+        {
+            ShortLitIndex ix = ShortLits(); var occ = new List<int>[ix.Lit.Count]; if (occ.Length == 0 || len == 0) return occ;
+            byte[] lm = lowerMap; ulong[] bits = ix.Bits;
+            for (int i = 0; i < len; i++)
+            {
+                int k = lm[buf[i]] | (i + 1 < len ? lm[buf[i + 1]] << 8 : 0);
+                if ((bits[k >> 6] & (1UL << (k & 63))) == 0) continue;
+                foreach (int e in ix.ByKey[k])
+                {
+                    byte[] lit = ix.Lit[e]; int step = ix.Step[e]; bool nocase = ix.NoCase[e]; int n = lit.Length * step;
+                    if (i + n > len) continue;
+                    bool ok = true;
+                    for (int j = 0; j < lit.Length && ok; j++)
+                    {
+                        byte x = buf[i + j * step]; if (nocase) x = lm[x];
+                        if (x != lit[j] || (step == 2 && buf[i + j * 2 + 1] != 0)) ok = false;
+                    }
+                    if (!ok) continue;
+                    var l = occ[e] ?? (occ[e] = new List<int>());
+                    if (l.Count < RxMaxSpots) l.Add(i);
+                }
+            }
+            return occ;
         }
         public bool UseShortLiterals = true;   // tests: false = every such regex over the whole file, as before
         // Tests: the anchor-less regexes whose "matches somewhere in buf" differs between the whole-file search and RunAlways.
