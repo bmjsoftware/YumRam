@@ -267,6 +267,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
     (GitHub #56)." (20a203c; #56 stays open until QA's live retest: 32-bit 10.0.15 put back, real Update all, ends on 10.0.16)
   - "Free VPN: if it stopped connecting after an earlier update, YUMRAM now notices and repairs it by itself."
     (CEO 2026-12-13; VPN key fix commit - a 5.28.6 malware-blocking swap that failed left a config whose key Cloudflare had deleted)
+  - "Virus scan: a full scan after the daily threat-database update no longer checks every file again - only against the new rules." (GitHub #59 item 1, branch wt-scancache; QA: Tools\Compare-ScanCacheDelta.ps1 overnight)
 - [x] **5.28.8 #5 (OnAccent) - also Follow Windows' accent** (done 2026-12-12): button text 4.5:1 at rest, hover and
   pressed in all 17 themes; a Windows accent too close to the window is shaded (the owner's orange FF8C00 on light
   Windows becomes B16100: 4.18:1 on the window, white text 4.59:1); status colours 4.5:1; System exception dropped.

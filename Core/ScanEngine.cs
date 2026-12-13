@@ -794,6 +794,8 @@ namespace YumScan
     {
         string src; int p;
         public Parser(string s) { src = s; }
+        // 5.28.9 (GitHub #59): each parsed rule's own source text, for the clean-file memory's rule fingerprints (null = off).
+        public Dictionary<Rule, string> Texts;
 
         static bool IsId(char ch) { return char.IsLetterOrDigit(ch) || ch == '_'; }
 
@@ -888,6 +890,7 @@ namespace YumScan
                     ParseBody(r, byName);
                     if (byName.ContainsKey(r.Name)) throw new Unsupported("duplicate rule name");
                     byName[r.Name] = r; rules.Add(r);
+                    if (Texts != null) Texts[r] = src.Substring(start, p - start);
                 }
                 catch (Exception ex)
                 {
@@ -1715,7 +1718,7 @@ namespace YumScan
         HashSet<string> disabled = new HashSet<string>(StringComparer.Ordinal);
         public int DisabledCount { get { return disabled.Count; } }
         // Rules the daily build switched off because they flagged a clean Windows file (yumram_disabled.txt).
-        public void LoadDisabledFile(string path) { foreach (string l in File.ReadAllLines(path)) { string t = l.Trim(); if (t.Length > 0 && t[0] != '#') disabled.Add(t); } }
+        public void LoadDisabledFile(string path) { foreach (string l in File.ReadAllLines(path)) { string t = l.Trim(); if (t.Length > 0 && t[0] != '#') disabled.Add(t); } stateVer++; }
         public int MaxReadBytes = 64 * 1024 * 1024;
         public int MaxArchiveEntryBytes = 32 * 1024 * 1024;
         public int MaxArchiveEntries = 2000;
@@ -1737,13 +1740,15 @@ namespace YumScan
 
         public void LoadRulesText(string text, string name)
         {
-            var parser = new Parser(text); Report.Files++;
+            var parser = new Parser(text); parser.Texts = new Dictionary<Rule, string>(); Report.Files++;
             List<Rule> got = parser.ParseFile(Report, name);
+            NoteRulePrints(got, parser.Texts, Path.GetFileName(name ?? ""));   // 5.28.9 (#59)
             foreach (Rule r in got)
             {
                 try { r.Source = Path.GetFileName(name ?? ""); Index(r); r.NeedsString = r.Strings.Count > 0 && Needs(r.Cond); r.Index = rules.Count; rules.Add(r); Report.Rules++; }
                 catch (Unsupported ex) { Report.Skipped++; if (Report.Problems.Count < 200) Report.Problems.Add(Path.GetFileName(name) + ": " + r.Name + ": " + ex.Message); }
             }
+            stateVer++;
         }
 
         public void LoadHashFile(string path)
@@ -1757,6 +1762,7 @@ namespace YumScan
                 if (!hashes.ContainsKey(k)) { if (h.Length == 64) c256++; else if (h.Length == 40) c1++; else c5++; }
                 hashes[k] = ni; Report.Hashes++;
             }
+            stateVer++;
         }
 
         void Index(Rule r)
@@ -1835,7 +1841,9 @@ namespace YumScan
         public List<ScanHit> ScanFile(string path)
         {
             string h256, id; long size; bool changed;
+            tLastH1 = null; tLastH5 = null;
             var hits = ScanFileCore(path, out h256, out id, out size, out changed);
+            string top1 = tLastH1, top5 = tLastH5;   // 5.28.9 (#59): the clean-file memory keeps a piece of each hash
             if (changed) { tCut = true; System.Threading.Interlocked.Increment(ref ChangedDuringScan); }
             foreach (var h in hits) { h.Sha256 = h256; h.FileId = id; h.Size = size; h.Changed = changed; }
             // 5.28.4 (#15): hidden data streams ("file:name") are checked on their own - malware can hide there behind a
@@ -1856,7 +1864,7 @@ namespace YumScan
                         try
                         {
                             var shits = ScanFileCore(sp, out sh, out sid, out ss, out sc);
-                            System.Threading.Interlocked.Increment(ref StreamsScanned);
+                            System.Threading.Interlocked.Increment(ref StreamsScanned); tNested = true;
                             if (sc) { tCut = true; System.Threading.Interlocked.Increment(ref ChangedDuringScan); }
                             foreach (var h in shits) { h.Path = sp; h.Sha256 = sh; h.FileId = sid; h.Size = ss; h.Changed = sc; h.Detail = "hidden data stream \"" + s.Key + "\"; " + h.Detail; hits.Add(h); }
                         }
@@ -1864,6 +1872,7 @@ namespace YumScan
                     }
                 }
             }
+            tTop256 = h256; tTop1 = top1; tTop5 = top5;
             return hits;
         }
         public bool ScanStreams = true;
@@ -1917,6 +1926,7 @@ namespace YumScan
                 changed = before == null || after != before || size != len0;
                 if (size < len) len = (int)size;   // truncated while read: only the bytes really read are analysed
             }
+            tLastH1 = h1; tLastH5 = h5;
             string hn = null;
             hn = HashLookup(h256); if (hn == null) hn = HashLookup(h1); if (hn == null) hn = HashLookup(h5);
             if (hn != null) { var hh = new ScanHit(); hh.Path = path; hh.Threat = hn; hh.Layer = "hash"; hh.Detail = "SHA-256 " + h256; hits.Add(hh); return hits; }
@@ -1938,7 +1948,7 @@ namespace YumScan
                         {
                             string now = FileVault.State(fs.SafeFileHandle);
                             if (now == null || FileVault.IdOf(now) != fileId || fs.Length != size) changed = true;
-                            else ScanIso(path, fs, hits, 0, bud);
+                            else { tNested = true; ScanIso(path, fs, hits, 0, bud); }
                         }
                     }
                     catch (Exception) { tCut = true; }   // 5.28.4 (#15): an image that could not be read is not "clean"
@@ -1970,6 +1980,7 @@ namespace YumScan
 
         void ScanContainer(string name, byte[] buf, int len, List<ScanHit> hits, int depth, Budget bud)
         {
+            if (IsZip(buf, len) || IsGzip(buf, len) || IsTar(buf, len) || IsIso(buf, len)) tNested = true;   // 5.28.9 (#59)
             if (depth >= MaxContainerDepth) return;
             try
             {
@@ -2157,6 +2168,8 @@ namespace YumScan
             // the folders; one core is left free and the workers run below normal priority, so the PC stays usable. Big
             // files go one at a time (memory). A file already found clean, unchanged since and with the same threat
             // database, is not read again (LoadCleanCache).
+            // 5.28.9 (GitHub #59): after a threat-database update, remembered files are checked only against what is new.
+            PrepareCleanCache();
             var gate = new MemoryGate(ScanMemoryBudget);
             long heapAtStart = GC.GetTotalMemory(false);
             Action<string> one = delegate (string f)
@@ -2178,8 +2191,14 @@ namespace YumScan
                     }
                     else
                     {
-                        ulong key = 0; bool useCache = clean != null && fi.Length <= MaxReadBytes;
-                        if (useCache) { key = CleanKey(f, fi.Length, fi.LastWriteTimeUtc.Ticks, fi.CreationTimeUtc.Ticks); bool known; lock (clean) known = clean.Contains(key); if (known) { System.Threading.Interlocked.Increment(ref CleanSkipped); goto counted; } }
+                        ulong key = 0; bool useCache = clean != null && fi.Length <= MaxReadBytes, known = false; Engine via = this;
+                        if (useCache)
+                        {
+                            key = CleanKey(f, fi.Length, fi.LastWriteTimeUtc.Ticks, fi.CreationTimeUtc.Ticks); CEntry ce;
+                            lock (clean) known = clean.TryGetValue(key, out ce);
+                            // Remembered: skipped, or (after a database update) checked only against the new rules (via).
+                            if (known) { via = CleanVerdict(key, ce); if (via == null) { System.Threading.Interlocked.Increment(ref CleanSkipped); goto counted; } }
+                        }
                         // 5.28.6 (GitHub #35): a whole-PC scan grew to 3 GB. Each file takes about 5x its size while it is
                         // checked (read buffer, text copies for the patterns), so a file starts only while the files being
                         // checked fit the memory budget together; one bigger than the budget runs on its own. Only the order
@@ -2190,7 +2209,7 @@ namespace YumScan
                         gate.Enter(cost);
                         System.Threading.Interlocked.Add(ref GateWaitTicks, System.Diagnostics.Stopwatch.GetTimestamp() - g0);
                         List<ScanHit> hits;
-                        try { tCut = false; hits = ScanFile(f); }
+                        try { tCut = false; tNested = false; tTop256 = null; hits = via.ScanFile(f); }
                         finally
                         {
                             gate.Exit(cost);
@@ -2215,7 +2234,7 @@ namespace YumScan
                             }
                         }
                         foreach (ScanHit h in hits) { if (found != null) lock (found.SyncRoot) found.Add(h); }
-                        if (useCache && hits.Count == 0 && !tCut) lock (clean) { if (clean.Add(key)) cleanDirty = true; }
+                        if (useCache) CleanNote(key, known, hits.Count == 0 && !tCut);
                         if (hits.Count == 0 && tCut) System.Threading.Interlocked.Increment(ref PartlyRead);
                     }
                 }
@@ -2277,7 +2296,7 @@ namespace YumScan
                 }
             }
             }
-            finally { queue.CompleteAdding(); foreach (var th in workers) th.Join(); queue.Dispose(); shared["Files"] = files; TidyMemory(); }
+            finally { queue.CompleteAdding(); foreach (var th in workers) th.Join(); queue.Dispose(); shared["Files"] = files; MergeDeltaCounters(); TidyMemory(); }
         }
 
         // ---- memory budget (5.28.6, GitHub #35)
@@ -2374,13 +2393,47 @@ namespace YumScan
             try { System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce; GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); } catch (Exception) { }
         }
 
-        // ---- clean-file memory (5.28.4)
-        // 8 bytes per file: a 64-bit fingerprint of path, size, change and creation time. Kept only while the threat
-        // database and engine are the same (stamp); any change to a file gives it a new fingerprint, so it is read again.
+        // ---- clean-file memory (5.28.4; 5.28.9: kept across threat-database updates, GitHub #59)
+        // Per file a 64-bit fingerprint of path, size, change and creation time: any change to a file gives it a new
+        // fingerprint, so it is read again. Until 5.28.8 the stamp held the rule and hash counts, so every daily database
+        // update made the next full scan read every file again. Now each rule has a fingerprint (its own text, the
+        // fingerprints of the rules it names, and whether it is switched off) and each remembered file notes the set of
+        // rules it was found clean with (a "generation", at most MaxGens kept) plus the first 8 bytes of its SHA-256 (and 4
+        // of its SHA-1 / MD5 when the database has those). After an update a remembered file is
+        //   - skipped when every rule that can report is one it was checked with and no database hash starts like its own;
+        //   - read again and checked with ONLY the new or changed rules and every hash - a small engine of just those rules
+        //     and the rules they name (Subset). It finds what a full scan finds: every other rule is unchanged and found
+        //     nothing in this unchanged file before, with this same engine;
+        //   - checked in full when a hash starts like its own, a global rule changed, or more than DeltaMaxShare of the
+        //     rules are new (a small engine then saves little).
+        // Archives, disk images and files with hidden data streams hold more than their own hash, so a hash update reads
+        // them again (hashes only). The stamp is the engine (CodeStamp, a hash of ScanEngine.cs) and its settings, not the
+        // YUMRAM version: an update that does not touch the engine keeps the memory. Proven equal to a fresh full scan by
+        // Tests\ScanCacheDeltaTest.ps1; Tools\Compare-ScanCacheDelta.ps1 checks it on real files.
         public int ScanThreads;          // 0 = processors - 1 (at most 8)
         public int CleanSkipped;
-        HashSet<ulong> clean; string cleanStamp; bool cleanDirty;
+        // This scan's remembered files read again for the new rules only (DeltaChecked), for new hashes only (archives
+        // and the like, HashOnlyChecked), or in full (FullRechecked; PrefixRechecks of them: a new hash starts like theirs).
+        public int DeltaChecked, HashOnlyChecked, FullRechecked, PrefixRechecks;
+        public double DeltaMaxShare = 0.25;
+        public static string CodeStamp;   // YUMRAM sets it when it compiles this file: a hash of the file's text
+        internal struct CEntry { public ulong P256; public uint P1, P5; public byte Gen, Flags; }
+        const byte FNested = 1, FHas1 = 2, FHas5 = 4, FHas256 = 8;
+        const int MaxGens = 8;
+        internal sealed class CGen
+        {
+            public HashSet<ulong> Prints = new HashSet<ulong>(), Globals = new HashSet<ulong>(); public ulong HashDigest;
+            public bool Full, HashChanged; public Engine Sub, HashOnly; public int NewRules;
+        }
+        Dictionary<ulong, CEntry> clean; List<CGen> gens; int curGen = -1; string cleanStamp, cleanBase, cleanSettings; bool cleanDirty;
+        int stateVer, preparedVer = -1;
+        HashSet<ulong> pre256 = new HashSet<ulong>(); HashSet<uint> pre1 = new HashSet<uint>(), pre5 = new HashSet<uint>();
+        Dictionary<Rule, ulong> ruleContent = new Dictionary<Rule, ulong>(); Dictionary<Rule, Rule[]> ruleRefs = new Dictionary<Rule, Rule[]>();
+        [ThreadStatic] static bool tNested; [ThreadStatic] static string tLastH1, tLastH5, tTop256, tTop1, tTop5;
         public int CleanCount { get { return clean == null ? 0 : clean.Count; } }
+        public int CleanGenerations { get { return gens == null ? 0 : gens.Count; } }
+        // The most new rules any remembered file is checked with again (0 = none).
+        public int DeltaRuleCount { get { int n = 0; if (gens != null) foreach (CGen g in gens) if (g.Sub != null && g.NewRules > n) n = g.NewRules; return n; } }
         static ulong CleanKey(string path, long len, long mtime, long ctime)
         {
             ulong h = 14695981039346656037UL;
@@ -2388,20 +2441,97 @@ namespace YumScan
             foreach (long v in new[] { len, mtime, ctime }) for (int i = 0; i < 8; i++) { h ^= (byte)(v >> (8 * i)); h *= 1099511628211UL; }
             return h;
         }
+        const ulong FnvOff = 14695981039346656037UL, FnvPrime = 1099511628211UL;
+        static ulong Fnv(ulong h, char ch) { h ^= ch; return h * FnvPrime; }
+        static ulong Fnv(ulong h, string s) { foreach (char ch in s) { h ^= ch; h *= FnvPrime; } return h; }
+        static ulong Fnv(ulong h, ulong v) { for (int i = 0; i < 8; i++) { h ^= (byte)(v >> (8 * i)); h *= FnvPrime; } return h; }
+        static bool IdStart(char c) { return char.IsLetter(c) || c == '_'; }
+        static bool IdChar(char c) { return char.IsLetterOrDigit(c) || c == '_'; }
+
+        // A rule's content fingerprint: its file name, its text with white space runs made one space, and the content
+        // fingerprints of the rules it names. A rule can only name rules above it in the same file (that is how the
+        // parser resolves names), so every word of its text that is such a rule's name (or a "Name*" set) counts as one -
+        // a word that only looks like one makes the fingerprint stricter, never looser.
+        void NoteRulePrints(List<Rule> got, Dictionary<Rule, string> texts, string file)
+        {
+            var seen = new Dictionary<string, Rule>(StringComparer.Ordinal);
+            foreach (Rule r in got)
+            {
+                string t; if (texts == null || !texts.TryGetValue(r, out t) || t == null) t = r.Name ?? "";
+                ulong h = Fnv(Fnv(FnvOff, file), '\0');
+                var refs = new List<Rule>(); bool space = false;
+                for (int i = 0; i < t.Length; i++)
+                {
+                    char c = t[i];
+                    if (char.IsWhiteSpace(c)) { space = true; continue; }
+                    if (space) { h = Fnv(h, ' '); space = false; }
+                    if (IdStart(c) && (i == 0 || (!IdChar(t[i - 1]) && "$#@!.".IndexOf(t[i - 1]) < 0)))
+                    {
+                        int j = i; while (j < t.Length && IdChar(t[j])) j++;
+                        string id = t.Substring(i, j - i); Rule x;
+                        if (j < t.Length && t[j] == '*') { foreach (var kv in seen) if (kv.Key.StartsWith(id, StringComparison.Ordinal) && !refs.Contains(kv.Value)) refs.Add(kv.Value); }
+                        else if (seen.TryGetValue(id, out x) && !refs.Contains(x)) refs.Add(x);
+                        h = Fnv(h, id); i = j - 1; continue;
+                    }
+                    h = Fnv(h, c);
+                }
+                foreach (Rule x in refs) { ulong xc; ruleContent.TryGetValue(x, out xc); h = Fnv(Fnv(h, '\u0001'), xc); }
+                ruleContent[r] = h; ruleRefs[r] = refs.ToArray();
+                if (r.Name != null && !seen.ContainsKey(r.Name)) seen[r.Name] = r;
+            }
+        }
+        // Content plus switched on / off: a rule switched back on is new to every remembered file.
+        ulong RulePrint(Rule r)
+        {
+            ulong c; if (!ruleContent.TryGetValue(r, out c)) c = Fnv(FnvOff, "?" + r.Name);
+            return Fnv(c, disabled.Contains(r.Name) ? 1UL : 2UL);
+        }
+        string SettingsStamp()
+        {
+            return string.Join(",", new string[] { UseHeuristics ? "h1" : "h0", ScanStreams ? "s1" : "s0", MaxReadBytes.ToString(), MaxArchiveEntryBytes.ToString(),
+                MaxArchiveEntries.ToString(), MaxContainerDepth.ToString(), MaxContainerBytes.ToString() });
+        }
+        // Without CodeStamp: this compiled engine's own id (YUMRAM's type cache keeps one build per source text).
+        static string EngineCodeId()
+        {
+            if (!string.IsNullOrEmpty(CodeStamp)) return CodeStamp;
+            try { return "mvid:" + typeof(Engine).Assembly.ManifestModule.ModuleVersionId.ToString("N"); } catch (Exception) { return "unknown"; }
+        }
+
+        // stamp: the caller's own part (YUMRAM passes a fixed word; tests pass their own to start over). YCC1 files (5.28.4
+        // to 5.28.8) have no rule fingerprints: they start empty and the next scan writes the new layout.
         public void LoadCleanCache(string file, string stamp)
         {
-            clean = new HashSet<ulong>(); cleanStamp = stamp ?? ""; cleanDirty = false;
+            clean = new Dictionary<ulong, CEntry>(); gens = new List<CGen>(); curGen = -1; preparedVer = -1; cleanDirty = false;
+            cleanBase = (stamp ?? "") + "|" + EngineCodeId(); cleanSettings = SettingsStamp(); cleanStamp = cleanBase + "|" + cleanSettings;
             try
             {
                 if (!File.Exists(file)) return;
                 using (var r = new BinaryReader(File.OpenRead(file)))
                 {
-                    if (new string(r.ReadChars(4)) != "YCC1" || r.ReadString() != cleanStamp) { cleanDirty = true; return; }
-                    int n = r.ReadInt32(); if (n < 0 || n > 20000000) return;
-                    for (int i = 0; i < n; i++) clean.Add(r.ReadUInt64());
+                    if (new string(r.ReadChars(4)) != "YCC2" || r.ReadString() != cleanStamp) { cleanDirty = true; return; }
+                    int ng = r.ReadInt32(); if (ng < 0 || ng > MaxGens) throw new InvalidDataException();
+                    for (int g = 0; g < ng; g++)
+                    {
+                        var cg = new CGen(); cg.HashDigest = r.ReadUInt64();
+                        int np = r.ReadInt32(); if (np < 0 || np > 4000000) throw new InvalidDataException();
+                        for (int i = 0; i < np; i++) cg.Prints.Add(r.ReadUInt64());
+                        int nG = r.ReadInt32(); if (nG < 0 || nG > np) throw new InvalidDataException();
+                        for (int i = 0; i < nG; i++) cg.Globals.Add(r.ReadUInt64());
+                        gens.Add(cg);
+                    }
+                    int n = r.ReadInt32(); if (n < 0 || n > 20000000) throw new InvalidDataException();
+                    for (int i = 0; i < n; i++)
+                    {
+                        var e = new CEntry(); ulong key = r.ReadUInt64(); e.Gen = r.ReadByte(); e.Flags = r.ReadByte();
+                        if ((e.Flags & FHas256) != 0) e.P256 = r.ReadUInt64();
+                        if ((e.Flags & FHas1) != 0) e.P1 = r.ReadUInt32();
+                        if ((e.Flags & FHas5) != 0) e.P5 = r.ReadUInt32();
+                        if (e.Gen < gens.Count) clean[key] = e;
+                    }
                 }
             }
-            catch (Exception) { clean.Clear(); cleanDirty = true; }
+            catch (Exception) { clean.Clear(); gens.Clear(); cleanDirty = true; }
         }
         public void SaveCleanCache(string file)
         {
@@ -2409,16 +2539,164 @@ namespace YumScan
             string tmp = file + ".tmp";
             lock (clean)
             {
+                // Only generations a remembered file still uses are written (numbered again).
+                var used = new int[gens.Count]; foreach (CEntry e in clean.Values) if (e.Gen < used.Length) used[e.Gen]++;
+                var map = new int[gens.Count]; var keep = new List<CGen>();
+                for (int g = 0; g < gens.Count; g++) { map[g] = -1; if (used[g] > 0) { map[g] = keep.Count; keep.Add(gens[g]); } }
+                int n = 0; foreach (CEntry e in clean.Values) if (e.Gen < map.Length && map[e.Gen] >= 0) n++;
                 using (var w = new BinaryWriter(File.Create(tmp)))
                 {
-                    w.Write("YCC1".ToCharArray()); w.Write(cleanStamp); w.Write(clean.Count);
-                    foreach (ulong k in clean) w.Write(k);
+                    w.Write("YCC2".ToCharArray()); w.Write(cleanStamp); w.Write(keep.Count);
+                    foreach (CGen g in keep)
+                    {
+                        w.Write(g.HashDigest); w.Write(g.Prints.Count); foreach (ulong p in g.Prints) w.Write(p);
+                        w.Write(g.Globals.Count); foreach (ulong p in g.Globals) w.Write(p);
+                    }
+                    w.Write(n);
+                    foreach (var kv in clean)
+                    {
+                        CEntry e = kv.Value; if (e.Gen >= map.Length || map[e.Gen] < 0) continue;
+                        w.Write(kv.Key); w.Write((byte)map[e.Gen]); w.Write(e.Flags);
+                        if ((e.Flags & FHas256) != 0) w.Write(e.P256);
+                        if ((e.Flags & FHas1) != 0) w.Write(e.P1);
+                        if ((e.Flags & FHas5) != 0) w.Write(e.P5);
+                    }
                 }
             }
             if (File.Exists(file)) File.Delete(file);
             File.Move(tmp, file); cleanDirty = false;
         }
-        public void ForgetCleanCache() { clean = null; }
+        public void ForgetCleanCache() { clean = null; gens = null; curGen = -1; }
+
+        // At the start of each folder scan: today's rule and hash fingerprints become the current generation, and for
+        // every older generation it is worked out what its files still need (nothing, the new rules, the hashes, all).
+        void PrepareCleanCache()
+        {
+            DeltaChecked = 0; HashOnlyChecked = 0; FullRechecked = 0; PrefixRechecks = 0;
+            if (clean == null) return;
+            lock (clean)
+            {
+                string st = SettingsStamp();
+                if (st != cleanSettings) { clean.Clear(); gens.Clear(); curGen = -1; cleanSettings = st; cleanStamp = cleanBase + "|" + st; cleanDirty = true; }
+                if (preparedVer == stateVer && curGen >= 0) return;
+                preparedVer = stateVer;
+                var prints = new HashSet<ulong>(); var globals = new HashSet<ulong>(); var printOf = new Dictionary<Rule, ulong>(); int live = 0;
+                foreach (Rule r in rules)
+                {
+                    ulong p = RulePrint(r); printOf[r] = p; prints.Add(p); if (r.Global) globals.Add(p);
+                    if (!r.Private && !disabled.Contains(r.Name)) live++;
+                }
+                // The hash list as one order-free number, and the first bytes of each hash for the per-file check.
+                var p256 = new HashSet<ulong>(); var p1 = new HashSet<uint>(); var p5 = new HashSet<uint>(); ulong sum = 0, mix = 0;
+                foreach (HKey k in hashes.Keys)
+                {
+                    ulong m = Fnv(Fnv(Fnv(Fnv(Fnv(FnvOff, k.A), k.B), k.C), k.D), (ulong)k.L);
+                    sum += m; mix ^= m * 0x9E3779B97F4A7C15UL;
+                    if (k.L == 64) p256.Add(k.A); else if (k.L == 40) p1.Add((uint)(k.A >> 32)); else p5.Add((uint)(k.A >> 32));
+                }
+                pre256 = p256; pre1 = p1; pre5 = p5;
+                ulong hd = Fnv(Fnv(Fnv(FnvOff, sum), mix), (ulong)hashes.Count);
+                curGen = -1;
+                for (int g = 0; g < gens.Count; g++) if (gens[g].HashDigest == hd && gens[g].Prints.SetEquals(prints) && gens[g].Globals.SetEquals(globals)) { curGen = g; break; }
+                if (curGen < 0)
+                {
+                    if (gens.Count >= MaxGens) DropOldestGen();
+                    var ng = new CGen(); ng.Prints = prints; ng.Globals = globals; ng.HashDigest = hd; gens.Add(ng); curGen = gens.Count - 1; cleanDirty = true;
+                }
+                for (int g = 0; g < gens.Count; g++)
+                {
+                    CGen cg = gens[g]; cg.Sub = null; cg.HashOnly = null; cg.NewRules = 0; cg.Full = false; cg.HashChanged = cg.HashDigest != hd;
+                    if (g == curGen) continue;
+                    cg.Full = !cg.Globals.SetEquals(globals);   // a global rule limits every rule: all files again
+                    if (cg.Full) continue;
+                    // Rules that can report and that these files were not checked with: new, changed, naming a changed
+                    // rule, or switched back on. Removed rules need nothing; private ones count through the rules naming them.
+                    var fresh = new List<Rule>();
+                    foreach (Rule r in rules) if (!r.Private && !disabled.Contains(r.Name) && !cg.Prints.Contains(printOf[r])) fresh.Add(r);
+                    cg.NewRules = fresh.Count;
+                    if (fresh.Count > 0 && fresh.Count > DeltaMaxShare * live) { cg.Full = true; continue; }
+                    if (fresh.Count > 0) cg.Sub = Subset(fresh);
+                    if (cg.HashChanged) cg.HashOnly = cg.Sub ?? Subset(new List<Rule>());
+                }
+            }
+        }
+        void DropOldestGen()
+        {
+            foreach (ulong k in new List<ulong>(clean.Keys)) { CEntry e = clean[k]; if (e.Gen == 0) clean.Remove(k); else { e.Gen--; clean[k] = e; } }
+            gens.RemoveAt(0); cleanDirty = true;
+        }
+
+        // An engine with only these rules (and the rules they name), sharing this engine's hashes, switched-off list and
+        // limits. Heuristics are off: they look at the file, not at rules, and found nothing in it with this same engine.
+        Engine(int bare) { }
+        Engine Subset(List<Rule> report)
+        {
+            var s = new Engine(0);
+            s.hashes = hashes; s.hashNames = hashNames; s.hashNameIndex = hashNameIndex; s.c256 = c256; s.c1 = c1; s.c5 = c5; s.disabled = disabled;
+            s.MaxReadBytes = MaxReadBytes; s.MaxArchiveEntryBytes = MaxArchiveEntryBytes; s.MaxArchiveEntries = MaxArchiveEntries;
+            s.MaxContainerDepth = MaxContainerDepth; s.MaxContainerBytes = MaxContainerBytes; s.ScanStreams = ScanStreams; s.RunEdge = RunEdge;
+            s.RegexBudgetMs = RegexBudgetMs; s.UseShortLiterals = UseShortLiterals; s.ReuseReadBytes = ReuseReadBytes; s.Cost = Cost;
+            s.UseHeuristics = false;
+            var need = new HashSet<Rule>(); var todo = new Stack<Rule>(report);
+            while (todo.Count > 0) { Rule r = todo.Pop(); if (!need.Add(r)) continue; Rule[] rf; if (ruleRefs.TryGetValue(r, out rf)) foreach (Rule x in rf) todo.Push(x); }
+            var loaded = new List<Rule>();
+            foreach (Rule r in need)
+            {
+                if (r.Index < rules.Count && ReferenceEquals(rules[r.Index], r)) loaded.Add(r);
+                else try { s.Index(r); } catch (Unsupported) { }   // a rule that did not load: the same part of its strings as in the full engine
+            }
+            loaded.Sort(delegate (Rule a, Rule b) { return a.Index.CompareTo(b.Index); });
+            foreach (Rule r in loaded) { s.Index(r); s.rules.Add(r); }
+            return s;
+        }
+
+        // What a remembered file needs now: null = nothing (skipped), this = a full check, else the engine to read it with.
+        Engine CleanVerdict(ulong key, CEntry e)
+        {
+            if (e.Gen == curGen) return null;
+            if (e.Gen >= gens.Count) { System.Threading.Interlocked.Increment(ref FullRechecked); return this; }
+            CGen g = gens[e.Gen];
+            if (g.Full) { System.Threading.Interlocked.Increment(ref FullRechecked); return this; }
+            if (g.HashChanged && PrefixHit(e)) { System.Threading.Interlocked.Increment(ref PrefixRechecks); System.Threading.Interlocked.Increment(ref FullRechecked); return this; }
+            if (g.Sub != null) { System.Threading.Interlocked.Increment(ref DeltaChecked); return g.Sub; }
+            if (g.HashChanged && ((e.Flags & FNested) != 0 || MissingPrefix(e))) { System.Threading.Interlocked.Increment(ref HashOnlyChecked); return g.HashOnly; }
+            // Nothing new can apply to this file: it now counts as checked with today's database.
+            e.Gen = (byte)curGen; lock (clean) { clean[key] = e; cleanDirty = true; }
+            return null;
+        }
+        bool PrefixHit(CEntry e)
+        {
+            return ((e.Flags & FHas256) != 0 && pre256.Contains(e.P256)) || ((e.Flags & FHas1) != 0 && pre1.Contains(e.P1)) || ((e.Flags & FHas5) != 0 && pre5.Contains(e.P5));
+        }
+        bool MissingPrefix(CEntry e)
+        {
+            return (pre256.Count > 0 && (e.Flags & FHas256) == 0) || (pre1.Count > 0 && (e.Flags & FHas1) == 0) || (pre5.Count > 0 && (e.Flags & FHas5) == 0);
+        }
+        // After a file was checked: remembered as clean with today's generation, or forgotten (a find, or not read in full).
+        void CleanNote(ulong key, bool known, bool ok)
+        {
+            if (!ok || curGen < 0) { if (known) lock (clean) { if (clean.Remove(key)) cleanDirty = true; } return; }
+            var e = new CEntry(); e.Gen = (byte)curGen; if (tNested) e.Flags |= FNested; HKey k;
+            if (tTop256 != null && HKey.TryParse(tTop256, out k)) { e.P256 = k.A; e.Flags |= FHas256; }
+            if (tTop1 != null && HKey.TryParse(tTop1, out k)) { e.P1 = (uint)(k.A >> 32); e.Flags |= FHas1; }
+            if (tTop5 != null && HKey.TryParse(tTop5, out k)) { e.P5 = (uint)(k.A >> 32); e.Flags |= FHas5; }
+            lock (clean) { clean[key] = e; cleanDirty = true; }
+        }
+        // The small engines count their own reads and pattern time; a scan reports them together.
+        void MergeDeltaCounters()
+        {
+            if (gens == null) return;
+            var seen = new HashSet<Engine>();
+            foreach (CGen g in gens)
+                foreach (Engine s in new Engine[] { g.Sub, g.HashOnly })
+                {
+                    if (s == null || !seen.Add(s)) continue;
+                    ChangedDuringScan += s.ChangedDuringScan; StreamsScanned += s.StreamsScanned; RegexBudgetHits += s.RegexBudgetHits;
+                    BytesRead += s.BytesRead; ReadTicks += s.ReadTicks; ArchiveTicks += s.ArchiveTicks;
+                    for (int i = 0; i < PhaseTicks.Length && i < s.PhaseTicks.Length; i++) { PhaseTicks[i] += s.PhaseTicks[i]; s.PhaseTicks[i] = 0; }
+                    s.ChangedDuringScan = 0; s.StreamsScanned = 0; s.RegexBudgetHits = 0; s.BytesRead = 0; s.ReadTicks = 0; s.ArchiveTicks = 0;
+                }
+        }
 
         // Many files on every processor (the daily build's clean-corpus check). The engine is read-only while scanning.
         public List<ScanHit> ScanFilesParallel(string[] files)
