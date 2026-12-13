@@ -650,6 +650,13 @@ function Initialize-YumConfig {
         try{ if([string]::IsNullOrWhiteSpace([string]$script:Yum.Config['CommunityEndpoint'])){ $dv=[string]((Get-Content -LiteralPath (Get-YumDefaultConfigPath) -Raw | ConvertFrom-Json).CommunityEndpoint); if($dv -match '^https://'){ $script:Yum.Config.CommunityEndpoint=$dv } } }catch{}
         $script:Yum.Config.CommunityEndpoint5287=$true
     }
+    # 5.28.8 (CEO), once: big games that are not in a game library folder or are often missed join a saved KnownGames list.
+    # Only names it lacks are added; a name removed by hand later stays removed.
+    if(-not $script:Yum.Config.Contains('KnownGames5288')){
+        $kg=New-Object System.Collections.Generic.List[string]; foreach($g in @($script:Yum.Config['KnownGames'])){ if($g -is [string] -and $g.Trim()){ $kg.Add($g) } }
+        foreach($g in @('cod','GenshinImpact','YuanShen','StarRail','ZenlessZoneZero','League of Legends','dota2','Marvel-Win64-Shipping','RustClient','PathOfExile','PathOfExileSteam','PathOfExile_x64','PathOfExile_x64Steam','FC25','FC26')){ if(-not (Test-YumNameInList -Name $g -List $kg.ToArray())){ $kg.Add($g) } }
+        $script:Yum.Config['KnownGames']=[string[]]$kg.ToArray(); $script:Yum.Config['KnownGames5288']=$true
+    }
     Import-YumInstallChoices
     $versionPath=Join-Path $script:Yum.Root 'VERSION'
     $runtimeVersion=''

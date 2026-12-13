@@ -26,7 +26,19 @@ try{
         @('Borderlands4','D:\SteamLibrary\steamapps\common\Borderlands 4\OakGame\Binaries\Win64\Borderlands4.exe'),
         @('FortniteClient-Win64-Shipping','C:\Program Files\Epic Games\Fortnite\FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe'),
         @('Starfield','C:\XboxGames\Starfield\Content\Starfield.exe'),
-        @('witcher3','C:\GOG Games\The Witcher 3\bin\x64\witcher3.exe'))
+        @('witcher3','C:\GOG Games\The Witcher 3\bin\x64\witcher3.exe'),
+        # 5.28.8 (CEO): one per launcher
+        @('Starfield','D:\XboxGames\Starfield\Content\Starfield.exe'),
+        @('bf6','C:\Program Files\EA Games\Battlefield 6\bf6.exe'),
+        @('cod','C:\Program Files (x86)\Call of Duty\_retail_\cod.exe'),
+        @('Overwatch','C:\Program Files (x86)\Overwatch\_retail_\Overwatch.exe'),
+        @('Wow','D:\World of Warcraft\_retail_\Wow.exe'),
+        @('GenshinImpact','C:\Program Files\HoYoPlay\games\Genshin Impact game\GenshinImpact.exe'),
+        @('GenshinImpact','C:\Program Files\Genshin Impact\Genshin Impact game\GenshinImpact.exe'),
+        @('StarRail','D:\Star Rail\Games\StarRail.exe'),
+        @('League of Legends','C:\Riot Games\League of Legends\Game\League of Legends.exe'),
+        @('ACMirage','C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Assassin''s Creed Mirage\ACMirage.exe'),
+        @('dota2','C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe'))
     foreach($g in $games){ Assert-That (Test-GameFolderPath -Name $g[0] -Path $g[1]) ('{0} should count as a game' -f $g[1]) }
     $not=@(
         @('steamwebhelper','C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe'),
@@ -44,7 +56,39 @@ try{
         @('ModUploader','C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth\tools\ModUploader\ModUploader.exe'),
         @('editor','C:\Program Files (x86)\Steam\steamapps\common\Barony\editor.exe'),
         @('PalServer','C:\Program Files (x86)\Steam\steamapps\common\PalServer\PalServer.exe'),
-        @('Code','C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe'))
+        @('Code','C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe'),
+        # 5.28.8 (CEO): no launcher, game client or anti-cheat counts as a game
+        @('Battle.net','C:\Program Files (x86)\Battle.net\Battle.net.exe'),
+        @('Overwatch Launcher','C:\Program Files (x86)\Overwatch\Overwatch Launcher.exe'),
+        @('BlizzardError','C:\Program Files (x86)\Call of Duty\BlizzardError.exe'),
+        @('WowVoiceProxy','D:\World of Warcraft\_retail_\WowVoiceProxy.exe'),
+        @('HYP','C:\Program Files\HoYoPlay\launcher\HYP.exe'),
+        @('HYP','C:\Program Files\HoYoPlay\HYP.exe'),
+        @('LeagueClient','C:\Riot Games\League of Legends\LeagueClient.exe'),
+        @('LeagueClientUx','C:\Riot Games\League of Legends\LeagueClientUx.exe'),
+        @('RiotClientServices','C:\Riot Games\Riot Client\RiotClientServices.exe'),
+        @('vgc','C:\Program Files\Riot Vanguard\vgc.exe'),
+        @('EADesktop','C:\Program Files\Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe'),
+        @('EAAntiCheat.GameServiceLauncher','C:\Program Files\EA Games\Battlefield 6\EAAntiCheat.GameServiceLauncher.exe'),
+        @('gamelaunchhelper','C:\XboxGames\Starfield\Content\gamelaunchhelper.exe'),
+        @('XboxPcApp','C:\Program Files\WindowsApps\Microsoft.GamingApp_2511.1001.10.0_x64__8wekyb3d8bbwe\XboxPcApp.exe'),
+        @('BEService_x64','C:\Program Files (x86)\Steam\steamapps\common\DayZ\BattlEye\BEService_x64.exe'),
+        @('GameMon','C:\Games\Lost Ark\GameGuard\GameMon.exe'),
+        @('upc','C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\upc.exe'))
+    # The known-games list: the big names are there for new installs, and once for saved settings (never again after a removal).
+    $want='cod','GenshinImpact','League of Legends','dota2','Marvel-Win64-Shipping','RustClient','PathOfExile','FC26'
+    $def=@((Get-Content -LiteralPath (Join-Path $repo 'Config\default-config.json') -Raw | ConvertFrom-Json).KnownGames)
+    Assert-That (@($want | Where-Object { $def -notcontains $_ }).Count -eq 0) 'New installs know the big games by name.'
+    $cfgSrc=[IO.File]::ReadAllText((Join-Path $repo 'Core\Config.ps1'))
+    $mig=[regex]::Match($cfgSrc,"(?s)if\(-not \`$script:Yum.Config.Contains\('KnownGames5288'\)\)\{.*?\n    \}").Value
+    Assert-That ($mig -ne '') 'The known-games update for saved settings is there.'
+    $script:Yum.Config['KnownGames']=[string[]]@('cs2','COD.exe'); [void]$script:Yum.Config.Remove('KnownGames5288')
+    . ([scriptblock]::Create($mig))
+    $kg=@($script:Yum.Config['KnownGames'])
+    Assert-That ($kg[0] -eq 'cs2' -and @($kg | Where-Object { $_ -ieq 'cod' -or $_ -ieq 'cod.exe' }).Count -eq 1 -and $kg -contains 'GenshinImpact' -and [bool]$script:Yum.Config['KnownGames5288']) ('Saved settings gain the missing names once, without doubles ({0}).' -f ($kg -join ', '))
+    $script:Yum.Config['KnownGames']=[string[]]@('cs2'); . ([scriptblock]::Create($mig))
+    Assert-That (@($script:Yum.Config['KnownGames']).Count -eq 1) 'After that, a name removed by hand stays removed.'
+    Assert-That (-not ([IO.File]::ReadAllText((Join-Path $repo 'Core\Games.ps1')) -match 'function Find-YumGameProcess')) 'There is one game rule only (the worker''s).'
     foreach($g in $not){ Assert-That (-not (Test-GameFolderPath -Name $g[0] -Path $g[1])) ('{0} is not a game' -f $g[1]) }
     Assert-That (-not (Test-GameFolderPath -Name 'x' -Path '')) 'no path, no game'
     $me=Get-GameImagePath -ProcessId $PID

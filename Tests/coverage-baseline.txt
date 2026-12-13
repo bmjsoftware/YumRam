@@ -150,12 +150,10 @@ Get-YumGamePowerStatePath
 Save-YumGamePowerState
 Set-YumGamePowerNote
 # Core\Games.ps1
-Find-YumGameProcess
 Get-YumCpuZoneTempC
 Get-YumGameExePath
 Get-YumGameFloorGB
 Get-YumGameSessionPath
-Get-YumGameSnapshot
 Set-YumGameGpuPreference
 Set-YumGameSessionValue
 # Core\Guard.ps1

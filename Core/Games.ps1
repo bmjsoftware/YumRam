@@ -9,34 +9,8 @@ function Test-YumNameInList {
     return $false
 }
 
-function Find-YumGameProcess {
-    if (-not [bool]$script:Yum.Config.AutoDetectGames) { return $null }
-    try {
-        foreach ($p in Get-Process -ErrorAction Stop) {
-            try {
-                if ($p.Id -eq $PID) { continue }
-                if (Test-YumNameInList $p.ProcessName @($script:Yum.Config.KnownGames)) { return $p }
-                $path='';try{$path=$p.MainModule.FileName}catch{}
-                $lp=[string]$path.ToLowerInvariant()
-                # Conservative heuristic: only treat executables inside common game install roots as games.
-                # Launchers/helpers are excluded so YUMRAM does not mistake them for the active game.
-                $launcher=($p.ProcessName -match 'Steam|EpicGamesLauncher|EpicWebHelper|RiotClient|Battle\.net|UbisoftConnect|EADesktop|GOGGalaxy|XboxPcApp')
-                if(-not $launcher -and ($lp -match '\\steamapps\\common\\|\\epic games\\|\\riot games\\|\\games\\')) {
-                    return $p
-                }
-            } catch { }
-        }
-    } catch { }
-    return $null
-}
-
-function Get-YumGameSnapshot {
-    $game = Find-YumGameProcess
-    if ($null -eq $game) {
-        return [pscustomobject]@{ ProcessId=0; ProcessName=$null; Detected=$false }
-    }
-    return [pscustomobject]@{ ProcessId=[int]$game.Id; ProcessName=$game.ProcessName; Detected=$true }
-}
+# 5.28.8: games are detected by the telemetry worker (Core\TelemetryWorker.ps1, Test-GameFolderPath and KnownGames).
+# The older copy of that rule that lived here was no longer used and had fallen behind, so it was removed.
 
 function Set-YumGamePriority {
     param([System.Diagnostics.Process]$Process)
