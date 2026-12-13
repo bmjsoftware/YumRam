@@ -292,6 +292,15 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   Missed: Settings, About, DiskCleanup (no space after "{"), Startup, WindowsBloat, Diagnostics, Intelligence,
   MemoryReclaim, GameCpuProfiles, GameLaunches, ProgramInfo, the Dialogs.ps1 dialogs, MainWindow, and 93 single
   FindName('X') calls in 8 files. Match both forms loosely so every page is covered and the test keeps its promise.
+- [ ] **5.28.9 - VPN: say "No answer" sooner, also in the tray** (QA probe61, 2026-12-13): once the server has answered, the engine
+  never gives up (VpnTunnel.cs Run loop: no port retry, no re-resolve); the status stays Connected and the page only warns
+  after 5 minutes without a handshake. Warn after ~3 minutes (WireGuard re-handshakes every 2 minutes while traffic flows) or
+  when bytes received stop while bytes sent grow; the same text in the tray with a Reconnect button. QA drafts the issue.
+- [ ] **5.28.9 - VPN kill switch survives an engine crash** (CEO security hardening, 2026-12-13): the filters are in a dynamic
+  WFP session, so a crashed or killed YumTunnel.exe takes the kill switch with it. Persistent filters removed on Disconnect,
+  plus service recovery; never a leak window between crash and restart.
+- [ ] **5.28.9 - QA tool Block-VpnServer.ps1: bytes-after-block baseline** (QA, 2026-12-13): take the baseline after a status
+  write (wait 3.5 s) or from the driver (Move-VpnPeer -Show), not right away. QA-only tool, outside the repo.
 - [x] (done in 5.28.8, group 6: What's using this drive window - UI\DiskUsageDialog.ps1; Health, Overview and drive lines share Get-YumDiskFullness, under 10% almost full / under 15% getting full) **a full drive other than C: needs its own button** (QA, 2026-12-12): "Open Disk cleanup" barely helps on
   a full D: (the junk is on C:; only D:'s Recycle Bin is freed). Give that health line a button that opens D: itself, or
   better (do it ourselves) bring back an in-app biggest-folders view - Get-YumDiskUsage exists but has no page. Also
