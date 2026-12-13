@@ -99,8 +99,28 @@ try{
     Assert-That ($left -match ('^{0}\|{1}\|' -f $k1.Id,$s1) -and $left -notmatch '999999' -and $left -notmatch ('(?m)^{0}\|' -f $k4.Id)) 'Stale records are dropped; the real pause stays.'
     $t1=Get-YumRansomIncidentText -Incident $pend[0]
     Assert-That ($t1 -match 'still paused and waiting for your answer' -and $t1 -match 'stays paused until you choose' -and $t1 -notmatch 'by itself') 'The question says it stays paused until you choose.'
-    $r=Invoke-YumRansomIncidentAction -Incident $pend[0] -Action Resume
-    Assert-That ($r.Success -and -not (Test-Suspended $k1.Id) -and -not [IO.File]::Exists([YumScan.RansomGuard]::LeaseFile)) 'Only "let it carry on" resumes it, and the record is gone.'
+    # CEO (5.28.8): exiting YUMRAM with a program still paused asks first: End / carry on / keep it paused and close / don't close.
+    $asked=@(); $ask={ param($i) $script:askedNames+=$i.Name; $script:answer }
+    $script:askedNames=@(); $script:answer='Cancel'
+    Assert-That (-not (Confirm-YumExitWithPausedPrograms -Ask $ask) -and $script:askedNames.Count -eq 1 -and $script:askedNames[0] -eq 'locker.exe' -and (Test-Suspended $k1.Id)) '"Don''t close" stops the exit; nothing changes.'
+    $script:answer='Keep'
+    Assert-That ((Confirm-YumExitWithPausedPrograms -Ask $ask) -and (Test-Suspended $k1.Id) -and [IO.File]::Exists([YumScan.RansomGuard]::LeaseFile)) '"Keep it paused and close" closes; it stays paused and remembered.'
+    $still=@(Get-YumRansomPausedNow); Assert-That ($still.Count -eq 1 -and $still[0].Pid -eq $k1.Id) 'The program kept paused is still listed as waiting for an answer.'
+    # The real question window: it names the program, and its buttons give the answer (a timer presses "Keep it paused and close").
+    Initialize-YumTheme
+    $seen=@{Head='';Buttons=''}
+    $tm=New-Object System.Windows.Threading.DispatcherTimer; $tm.Interval=[TimeSpan]::FromMilliseconds(300); $tm.Tag=$seen
+    $tm.Add_Tick({param($s,$e) foreach($win in @([System.Windows.Application]::Current.Windows)){ if($win.Title -eq 'YUMRAM ransomware guard'){ $s.Stop(); $s.Tag.Head=[string]$win.FindName('Head').Text; $s.Tag.Buttons=(@('End','Resume','Keep','Cancel' | ForEach-Object { [string]$win.FindName($_).Content }) -join '|'); $win.FindName('Keep').RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))) } } })
+    $tm.Start()
+    $choice=Show-YumRansomExitChoice -Incident $still[0]; $tm.Stop()
+    Assert-That ($choice -eq 'Keep' -and $seen.Head -eq 'A suspicious program is still paused: locker.exe' -and $seen.Buttons -eq "End it|Let it carry on|Keep it paused and close|Don't close") ('The exit question shows the program and its four answers ({0} / {1} / {2}).' -f $choice,$seen.Head,$seen.Buttons)
+    $script:answer='Resume'
+    Assert-That ((Confirm-YumExitWithPausedPrograms -Ask $ask) -and -not (Test-Suspended $k1.Id) -and -not [IO.File]::Exists([YumScan.RansomGuard]::LeaseFile)) 'Only "let it carry on" resumes it, and the record is gone.'
+    $script:askedNames=@(); Assert-That ((Confirm-YumExitWithPausedPrograms -Ask $ask) -and $script:askedNames.Count -eq 0) 'With nothing paused, exiting asks nothing.'
+    Assert-That (@(Get-YumRansomPausedNow).Count -eq 0) 'Nothing is listed as paused any more.'
+    $tray=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Tray.ps1')); $mwx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')); $rgx=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\RansomGuard.ps1'))
+    Assert-That ($tray.Contains('$go=Confirm-YumExitWithPausedPrograms }catch{}; if($go){ Exit-YumApp }') -and $mwx.Contains("elseif(-not [bool]`$script:Yum['ExitRequested'] -and -not (Confirm-YumExitWithPausedPrograms)){ `$e.Cancel=`$true }")) 'The tray''s Exit and a real window close both ask first.'
+    Assert-That ($rgx.Contains('A suspicious program is still paused: {0}') -and $rgx.Contains('Content="End it"') -and $rgx.Contains('Content="Let it carry on"') -and $rgx.Contains('Content="Keep it paused and close"') -and $rgx.Contains('Content="Don''t close"')) 'The exit question offers End, carry on, keep paused and close, and don''t close.'
     [void][YumScan.RansomGuard]::Resume($k4.Id)
     # The guard switched off with an alarm not yet asked: it is kept and asked (the program stays paused).
     $script:Yum['RansomPending']=$null

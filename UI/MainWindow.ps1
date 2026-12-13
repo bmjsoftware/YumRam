@@ -912,7 +912,8 @@ function Start-YumApplicationUi {
     $script:Yum.MainFrame=New-Object System.Windows.Threading.DispatcherFrame
     $script:Yum.Window.Add_Closed({try{Save-YumHistory}catch{};try{if($null -ne $script:Yum.PageFrame){$script:Yum.PageFrame.Continue=$false}}catch{};try{if($null -ne $script:Yum.Hotkey){$script:Yum.Hotkey.Dispose();$script:Yum.Hotkey=$null}}catch{};try{Remove-YumTray}catch{};try{Close-YumMiniBar}catch{};try{Stop-YumVramSampler}catch{};try{Stop-YumLiveSampler}catch{};try{Stop-YumDiagRecorder -Reason 'exit'}catch{};$script:Yum.StopRequested=$true;Stop-YumMonitoring;try{Stop-YumRansomGuard}catch{};try{Stop-YumControllerWorker}catch{};try{[void](Restore-YumGamePower -Reason 'YUMRAM closed')}catch{};try{[void](Restore-YumGameCpuProfiles -Reason 'YUMRAM closed')}catch{};try{[YumForegroundHook]::Stop()}catch{};try{Stop-YumCpuBalanceWorker}catch{};try{if($null -ne $script:Yum.UiTimer){$script:Yum.UiTimer.Stop()}}catch{};Restart-YumOptionalServices;Write-YumLog 'YUMRAM closed.';Stop-YumSingleInstance;try{$script:Yum.MainFrame.Continue=$false}catch{}})
     # 5.15.2: X keeps YUMRAM running in the background; Windows signing out / shutting down still quits cleanly.
-    $script:Yum.Window.Add_Closing({ param($s,$e) try{ if(Test-YumCloseToBackground){ $e.Cancel=$true; Invoke-YumCloseToBackground } }catch{} })
+    # 5.28.8: a real close (close-to-background off) asks first while a program is still paused; the tray's Exit asked already.
+    $script:Yum.Window.Add_Closing({ param($s,$e) try{ if(Test-YumCloseToBackground){ $e.Cancel=$true; Invoke-YumCloseToBackground } elseif(-not [bool]$script:Yum['ExitRequested'] -and -not (Confirm-YumExitWithPausedPrograms)){ $e.Cancel=$true } }catch{} })
     try{
         $script:Yum.Window.Add_SourceInitialized({
             try{ Set-YumWindowLook -Window $script:Yum.Window -Main }catch{}   # 5.16.2: icon, taskbar identity, dark title bar

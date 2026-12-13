@@ -79,7 +79,7 @@ function Initialize-YumTray {
     $open.Add_Click({ Show-YumMainWindow })
     $free.Add_Click({ try{ if(Request-YumMemoryReclaim -Mode Quick){ $script:Yum.TrayReclaimPending=$true; Set-YumFooter 'Freeing RAM from the tray…' } }catch{ Write-YumLogException -Context 'Tray Free RAM failed' -Exception $_.Exception } })
     $mon.Add_Click({ try{ if($null -eq $script:Yum.TelemetryTimer){Start-YumMonitoring}else{Stop-YumMonitoring} }catch{ Write-YumLogException -Context 'Tray monitoring toggle failed' -Exception $_.Exception } })
-    $exit.Add_Click({ Exit-YumApp })
+    $exit.Add_Click({ $go=$true; try{ $go=Confirm-YumExitWithPausedPrograms }catch{}; if($go){ Exit-YumApp } })   # 5.28.8: asks first while a program is still paused
     $menu.Add_Opening({
         try{
             $script:Yum.TrayMenuMonitor.Text=if($null -eq $script:Yum.TelemetryTimer){'Start monitoring'}else{'Stop monitoring'}

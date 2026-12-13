@@ -150,6 +150,57 @@ function Invoke-YumRansomIncidentAction {
     return [pscustomobject]@{Success=$true;Message=$msg}
 }
 
+function Get-YumRansomPausedNow {
+    # 5.28.8: programs the guard has paused and that are still waiting for an answer (still running, same instance).
+    if(-not [IO.File]::Exists((Get-YumRansomPausedFile))){ return @() }
+    try{ Initialize-YumRansomGuardType; return @([YumScan.RansomGuard]::PendingIncidents()) }catch{ return @() }
+}
+
+function Show-YumRansomExitChoice {
+    # 5.28.8 (CEO): asked when you exit YUMRAM while a program is still paused. Returns End / Resume / Keep / Cancel.
+    param($Incident)
+    try{
+        $xaml=@"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="YUMRAM ransomware guard" Width="560" SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14">
+  <StackPanel Margin="20,16,20,16">
+    <TextBlock x:Name="Head" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+    <TextBlock x:Name="Body" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,16"/>
+    <WrapPanel HorizontalAlignment="Right">
+      <Button x:Name="End" Content="End it" Style="{StaticResource PrimaryButton}" MinWidth="90" Margin="0,0,8,6"/>
+      <Button x:Name="Resume" Content="Let it carry on" MinWidth="110" Margin="0,0,8,6"/>
+      <Button x:Name="Keep" Content="Keep it paused and close" MinWidth="170" Margin="0,0,8,6"/>
+      <Button x:Name="Cancel" Content="Don't close" IsCancel="True" MinWidth="100" Margin="0,0,0,6"/>
+    </WrapPanel>
+  </StackPanel>
+</Window>
+"@
+        $w=[Windows.Markup.XamlReader]::Parse($xaml)
+        $w.FindName('Head').Text=('A suspicious program is still paused: {0}' -f $Incident.Name)
+        $w.FindName('Body').Text=("{0}`n`nYUMRAM paused it because it acted like ransomware. End it, let it carry on, or keep it paused and close YUMRAM - then it stays paused, and YUMRAM asks again the next time it starts." -f $Incident.ExePath)
+        $st=@{Choice='Cancel';Window=$w}
+        foreach($n in 'End','Resume','Keep','Cancel'){ $b=$w.FindName($n); $b.Tag=@{S=$st;C=$n}; $b.Add_Click({param($s,$e) $s.Tag.S.Choice=$s.Tag.C; $s.Tag.S.Window.Close()}) }
+        try{ $w.Owner=$script:Yum.Window }catch{}
+        [void]$w.ShowDialog()
+        return [string]$st.Choice
+    }catch{ try{ Write-YumLogException -Context 'Ransomware exit question failed' -Exception $_.Exception }catch{}; return 'Keep' }
+}
+
+function Confirm-YumExitWithPausedPrograms {
+    # 5.28.8 (CEO): exiting YUMRAM with a program still paused asks first, so nobody is left with a frozen program they do
+    # not know about. Returns $true to go on closing ($false: "Don't close"). Keeping it paused is allowed - the next
+    # start asks again. Restarts (administrator, update, theme) do not ask: the new copy asks straight away.
+    param([scriptblock]$Ask={ param($i) Show-YumRansomExitChoice -Incident $i })
+    foreach($inc in @(Get-YumRansomPausedNow)){
+        $a=[string](& $Ask $inc)
+        if($a -eq 'End' -or $a -eq 'Resume'){ $r=Invoke-YumRansomIncidentAction -Incident $inc -Action $a; try{ Write-YumLog ('Ransomware guard (on exit): {0}' -f $r.Message) }catch{} }
+        elseif($a -eq 'Keep'){ try{ Write-YumLog ('Ransomware guard: {0} stays paused while YUMRAM is closed; asked again at the next start.' -f $inc.ExePath) }catch{} }
+        else{ return $false }
+    }
+    return $true
+}
+
 function Show-YumRansomIncident {
     param($Incident)
     try{ Write-YumLog ('Ransomware guard alarm: {0} ({1}) {2} - {3}; paused: {4}.' -f $Incident.Name,$Incident.ExePath,$Incident.Reason,$Incident.File,$Incident.Paused) }catch{}
