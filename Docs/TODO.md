@@ -325,6 +325,13 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
     #6 small-laptop window size only if there is room before Wednesday's freeze.
   - 5.28.9: #1 Health check buttons that do the fix (a confirm step before anything that deletes or installs) and
     #2 "Let's check your PC" banner on Overview (read-only until [Fix them]), after #56 is retested.
+- [ ] **5.28.9 (CEO 2026-12-13): zips with a cut-off table of contents, read the way Windows' tar.exe does** (QA, Z6): a
+  zip whose central directory is cut off opens in neither Explorer nor .NET (YUMRAM: "partly checked", never clean - true),
+  but `tar -xf` still extracts its entries from the local headers. When ZipArchive cannot read the directory, walk the
+  local headers (50 4B 03 04, name, method 0/8, sizes; data-descriptor flag = deflate until the stream ends / next
+  header), check each entry as usual, and keep the file "partly checked". No guessing: exactly what tar would extract.
+  QA's sample: %TEMP%\claude\s\970411949076\scratchpad\zip59\z\Z6-broken-toc-stored\Z6-broken-toc-stored.zip (built by
+  QA's scratchpad\wg\zip59.ps1, case Z6: one stored run.bat, harmless). Not before #59 is done.
 - [ ] **Faster full scan (user 2026-12-12: "its taking to long" - 5.28.8)**: a whole-PC scan of this PC (858,000 files, 673,000 of
   them in the user folder: WSL, Python environments, caches) ran over 2 hours and reached only 465,000 files. Measured: only
   4-6 of 16 processor threads busy, disk 3% busy, 15 workers no faster than 8, so the brake is inside the scanner. Next:
