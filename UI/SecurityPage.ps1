@@ -730,7 +730,24 @@ function Invoke-YumSecurityAction {
                 # and froze YUMRAM ("Not responding"). Now it all runs in the background. Switching location (disconnect,
                 # then connect) queues the second step until the first has finished.
                 # 5.28.7: the free VPN got no answer last time - Connect repairs it (new key) instead of trying the same again.
-                if($c -and -not $State['WgConnectingNow'] -and (Test-YumWarpTunnel $t) -and ([string]$script:Yum['WarpHealth'] -eq 'NoAnswer' -or (Test-YumWarpKeyMismatch))){ Invoke-YumSecurityAction -State $State -Action 'warpfix'; return }
+                # 5.28.8: also when its key is not the registered one, or it still runs an older YumTunnel.exe - the repair
+                # installs the shipped engine with a fresh, registered key (one Windows prompt; nothing else changes).
+                if($c -and -not $State['WgConnectingNow'] -and (Test-YumWarpTunnel $t) -and ([string]$script:Yum['WarpHealth'] -eq 'NoAnswer' -or (Test-YumWarpKeyMismatch) -or (Test-YumVpnEngineOutdated -Name ([string]$t.Name)))){ Invoke-YumSecurityAction -State $State -Action 'warpfix'; return }
+                # 5.28.8: any other tunnel added with an older YumTunnel.exe: the shipped engine first (one Windows prompt),
+                # then the connect goes ahead. Asked once per window.
+                if($c -and -not $State['WgConnectingNow'] -and -not $State['EngineUpdateAsked'] -and (Test-YumVpnEngineOutdated -Name ([string]$t.Name))){
+                    $State['EngineUpdateAsked']=$true
+                    $job=$null; try{ $job=Start-YumVpnEngineUpdate -Name ([string]$t.Name) }catch{ try{ Write-YumLogException -Context 'VPN engine update' -Exception $_.Exception }catch{} }
+                    if($job){
+                        $ui.Details.Text='Updating YUMRAM''s VPN engine first - Windows asks for permission once…'
+                        Watch-YumWireGuardJob -State $State -Job $job -Done { param($st,$res)
+                            $ok=[bool]($res -and $res.Ok)
+                            try{ Write-YumLog ('VPN engine update: {0}' -f $(if($ok){'done'}else{'not done: '+(@($res.Errors) -join ' ')})) }catch{}
+                            $(if($ok){'YUMRAM''s VPN engine is updated. Press Connect.'}else{'The VPN engine was not updated (Windows'' permission was not given), so your tunnel keeps its current engine. Press Connect to use it.'})
+                        }
+                        return
+                    }
+                }
                 if($State['WgConnectingNow']){ $State['WgQueued']=[pscustomobject]@{Row=$r;Action=$a}; return }
                 # 5.28.6 (GitHub #38): turned off by you = it stays off on this network (open-Wi-Fi auto-connect waits for another one).
                 if(-not $c){ Set-YumVpnAutoHold -Why 'off' }

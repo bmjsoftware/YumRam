@@ -261,6 +261,25 @@ function Test-YumWarpKeyMismatch {
     return [bool]($reg -and $eng -and ($reg -ne $eng))
 }
 
+function Get-YumShippedEngineBuild {
+    # The engine build this YUMRAM ships (EngineBuild in Core\VpnTunnel.cs, built into Core\YumTunnel.exe).
+    try{ $m=[regex]::Match([IO.File]::ReadAllText((Join-Path ([string]$script:Yum.Root) 'Core\VpnTunnel.cs')),'EngineBuild = "([^"]+)"'); if($m.Success){ return $m.Groups[1].Value } }catch{}
+    return ''
+}
+
+function Test-YumVpnEngineOutdated {
+    # 5.28.8: $true when tunnel $Name last ran on an older YumTunnel.exe than the one shipped (its status has no or another
+    # "Engine"). No status yet (never run, or the WireGuard app's engine) = $false.
+    param([string]$Name)
+    try{
+        $f=Join-Path (Get-YumVpnStatusFolder) ($Name+'.json'); if(-not [IO.File]::Exists($f)){ return $false }
+        $want=Get-YumShippedEngineBuild; if(-not $want){ return $false }
+        $j=[IO.File]::ReadAllText($f) | ConvertFrom-Json
+        $have=$(if($j.PSObject.Properties['Engine']){ [string]$j.Engine }else{ '' })
+        return ($have -ne $want)
+    }catch{ return $false }
+}
+
 function Test-YumWarpTunnel { param($Tunnel) return ([string]$Tunnel.Name -eq (Get-YumWireGuardTunnelName -FileName ($script:YumWarpTunnelFile+'.conf'))) }
 
 function Get-YumVpnEngineFolder { Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM\Vpn' }

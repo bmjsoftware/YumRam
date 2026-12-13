@@ -542,8 +542,8 @@ namespace YumVpn
                 if (state == "Up") state = hs > 0 ? "Connected" : "Connecting";
                 lastState = state;
                 string hsText = hs > 0 ? DateTime.FromFileTimeUtc(hs).ToString("o") : "";
-                string json = string.Format("{{\"Name\":\"{0}\",\"State\":\"{1}\",\"Error\":\"{2}\",\"Endpoint\":\"{3}\",\"Started\":\"{4}\",\"LastHandshake\":\"{5}\",\"RxBytes\":{6},\"TxBytes\":{7},\"KillSwitch\":{8},\"Updated\":\"{9}\",\"Pid\":{10},\"KeyId\":\"{11}\"}}",
-                    Esc(name), state, Esc(error ?? ""), Esc(endpointText), started.ToUniversalTime().ToString("o"), hsText, rx, tx, fw != null ? "true" : "false", DateTime.UtcNow.ToString("o"), System.Diagnostics.Process.GetCurrentProcess().Id, keyId);
+                string json = string.Format("{{\"Name\":\"{0}\",\"State\":\"{1}\",\"Error\":\"{2}\",\"Endpoint\":\"{3}\",\"Started\":\"{4}\",\"LastHandshake\":\"{5}\",\"RxBytes\":{6},\"TxBytes\":{7},\"KillSwitch\":{8},\"Updated\":\"{9}\",\"Pid\":{10},\"KeyId\":\"{11}\",\"Engine\":\"{12}\"}}",
+                    Esc(name), state, Esc(error ?? ""), Esc(endpointText), started.ToUniversalTime().ToString("o"), hsText, rx, tx, fw != null ? "true" : "false", DateTime.UtcNow.ToString("o"), System.Diagnostics.Process.GetCurrentProcess().Id, keyId, EngineBuild);
                 Directory.CreateDirectory(StatusRoot); string f = Path.Combine(StatusRoot, name + ".json"), t = f + ".tmp";
                 File.WriteAllText(t, json, new UTF8Encoding(false));
                 if (File.Exists(f)) File.Replace(t, f, null); else File.Move(t, f);   // readers never see a missing file
@@ -554,6 +554,10 @@ namespace YumVpn
         // of SHA-256 over the public key's base64 text - never the key). YUMRAM compares it with the key it registered at
         // Cloudflare (Test-YumWarpKeyMismatch) and repairs a config Cloudflare does not know.
         string keyId = "";
+        // 5.28.8: which engine build runs (status "Engine"). An installed tunnel keeps the YumTunnel.exe it was added
+        // with; YUMRAM compares this with the build it ships (Core\VpnTunnel.cs) and updates the engine on Connect.
+        // Raise it with every change to this file.
+        public const string EngineBuild = "5.28.8.1";
         static string KeyId(byte[] publicKey)
         {
             if (publicKey == null || publicKey.Length != 32) return "";

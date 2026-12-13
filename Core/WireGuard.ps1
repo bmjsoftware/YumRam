@@ -234,7 +234,7 @@ function New-YumVpnStaging {
 
 function Start-YumVpnAdmin {
     # Starts the VPN helper as administrator (Windows asks). Returns @{Proc;ResultFile;Staging}; throws when refused.
-    param([ValidateSet('Add','AddWireGuard','Remove')][string]$Action,[hashtable]$Parameters=@{},[string]$Staging='')
+    param([ValidateSet('Add','AddWireGuard','Remove','UpdateEngine')][string]$Action,[hashtable]$Parameters=@{},[string]$Staging='')
     $id=[guid]::NewGuid().ToString('N')
     $p=@{Action=$Action;ResultId=$id}; foreach($k in @($Parameters.Keys)){ $p[[string]$k]=[string]$Parameters[$k] }
     $proc=Start-YumVerifiedAdminScript -Name 'VpnAdmin.ps1' -Parameters $p
@@ -251,6 +251,14 @@ function Read-YumVpnAdminResult {
          elseif($code -eq 4){ 'YUMRAM''s folder in ProgramData was made by another program and could not be made safe, so nothing was done.' }
          else{ 'The administrator step stopped before it finished (code {0}).' -f $code }
     return [pscustomobject]@{Ok=$false;Errors=@($why);State='';NotRun=$true}
+}
+
+function Start-YumVpnEngineUpdate {
+    # 5.28.8: the administrator helper installs the YumTunnel.exe this YUMRAM ships (one Windows prompt).
+    param([string]$Name)
+    $ef=Join-Path ([string]$script:Yum.Root) 'Core\YumTunnel.exe'
+    if(-not [IO.File]::Exists($ef)){ throw 'YUMRAM''s VPN engine (Core\YumTunnel.exe) is missing. Reinstall YUMRAM.' }
+    return (Start-YumVpnAdmin -Action UpdateEngine -Parameters @{Name=$Name;EngineFile=$ef;EngineHash=(Get-FileHash -LiteralPath $ef -Algorithm SHA256).Hash})
 }
 
 function Remove-YumVpnStaging { param($Job) try{ $f=[string]$Job.Staging; if($f -and [IO.File]::Exists($f)){ [IO.File]::Delete($f) } }catch{} }

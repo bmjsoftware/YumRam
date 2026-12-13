@@ -507,6 +507,9 @@ if($Action){
                 $text=$null
             }
             'Remove' { $err+=@(Remove-VpnTunnel) }
+            # 5.28.8: a tunnel added with an older YumTunnel.exe gets the one this YUMRAM ships (hash-checked; running
+            # tunnels are stopped and started again by Install-VpnEngine). Nothing else changes.
+            'UpdateEngine' { Install-VpnEngine -Source $EngineFile -Hash $EngineHash; $state='Updated' }
             default { throw 'Unknown request.' }
         }
     }catch{ $err+=$_.Exception.Message }

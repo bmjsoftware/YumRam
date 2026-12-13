@@ -341,7 +341,6 @@ Find-YumWireGuard
 Get-YumVpnTunnelDisplayLabel
 Get-YumWireGuardStorePath
 Save-YumWireGuardList
-Start-YumVpnAdmin
 # Core\YumScan.ps1
 Get-YumScanEngineInfo
 Get-YumScanSigner

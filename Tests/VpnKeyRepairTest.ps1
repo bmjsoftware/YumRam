@@ -100,7 +100,19 @@ try{
     Set-EngineKeyId $engineId
     Assert-That ((Test-YumWarpRegistration) -eq 'Ok') 'Same key on both sides: Ok.'; Pass
 
-    Assert-That ($sp -match "-and \(\[string\]\`$script:Yum\['WarpHealth'\] -eq 'NoAnswer' -or \(Test-YumWarpKeyMismatch\)\)\)\{ Invoke-YumSecurityAction -State \`$State -Action 'warpfix'" ) 'Connect repairs a config with a key Cloudflare does not know (one Windows prompt), before trying it again.'; Pass
+    # The engine a tunnel runs: added with an older YumTunnel.exe = updated on Connect (the free VPN through its repair).
+    $script:Yum.Root=$repoRoot
+    Assert-That ((Get-YumShippedEngineBuild) -eq [YumVpn.Tunnel]::EngineBuild -and [YumVpn.Tunnel]::EngineBuild) 'YUMRAM reads the engine build it ships from the engine''s own source.'; Pass
+    [IO.File]::WriteAllText((Join-Path $status 'yum-Test-VPN.json'),'{"Name":"yum-Test-VPN","State":"Connecting"}')
+    Assert-That (Test-YumVpnEngineOutdated -Name 'yum-Test-VPN') 'A status without "Engine" (an older YumTunnel.exe): outdated.'; Pass
+    [IO.File]::WriteAllText((Join-Path $status 'yum-Test-VPN.json'),('{{"Name":"yum-Test-VPN","State":"Connected","Engine":"{0}"}}' -f [YumVpn.Tunnel]::EngineBuild))
+    Assert-That (-not (Test-YumVpnEngineOutdated -Name 'yum-Test-VPN') -and -not (Test-YumVpnEngineOutdated -Name 'never-ran')) 'The shipped engine, or no status at all (never run, WireGuard app): not outdated.'; Pass
+    $adm=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\VpnAdmin.ps1')); $wg=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\WireGuard.ps1'))
+    Assert-That ($adm -match "'UpdateEngine' \{ Install-VpnEngine -Source \`$EngineFile -Hash \`$EngineHash; \`$state='Updated' \}" -and $wg -match "ValidateSet\('Add','AddWireGuard','Remove','UpdateEngine'\)" -and $wg -match 'Start-YumVpnAdmin -Action UpdateEngine -Parameters @\{Name=\$Name;EngineFile=\$ef;EngineHash=') 'The engine update is the hash-checked install of the shipped YumTunnel.exe, nothing else.'; Pass
+    Assert-That ($sp -match "Test-YumWarpKeyMismatch\) -or \(Test-YumVpnEngineOutdated -Name \(\[string\]\`$t\.Name\)\)\)\)\{ Invoke-YumSecurityAction -State \`$State -Action 'warpfix'" -and $sp -match "-not \`$State\['EngineUpdateAsked'\] -and \(Test-YumVpnEngineOutdated" -and $sp -match 'Start-YumVpnEngineUpdate -Name') 'Connect: the free VPN on an older engine is repaired (engine + registered key, one prompt); other tunnels get the engine update first.'; Pass
+    $src2=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\VpnTunnel.cs'))
+    Assert-That ($src2 -match '\\"Engine\\":\\"\{12\}\\"' -and $src2 -match 'keyId, EngineBuild\);') 'The engine writes its build to its status.'; Pass
+    Assert-That ($sp -match "-and \(\[string\]\`$script:Yum\['WarpHealth'\] -eq 'NoAnswer' -or \(Test-YumWarpKeyMismatch\) -or \(Test-YumVpnEngineOutdated") 'Connect repairs a config with a key Cloudflare does not know (one Windows prompt), before trying it again.'; Pass
     Assert-That ($sp -match "if\(\`$res -eq 'KeyMismatch'\)\{ \`$script:Yum\['WarpHealth'\]='NoAnswer'; Set-YumWarpNeedsRepair \`$true" -and $sp -match "Config\['WarpNeedsRepair'\] -and -not \`$script:Yum\['WarpHealth'\]\)\{ \`$script:Yum\['WarpHealth'\]='NoAnswer'" -and ([regex]::Matches($sp,'Set-YumWarpNeedsRepair \$false')).Count -ge 2) 'The daily check''s KeyMismatch and a no-answer are kept in the settings (survive a restart) and cleared once it works.'; Pass
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host ('VpnKeyRepairTest passed ({0} checks).' -f $checks)
