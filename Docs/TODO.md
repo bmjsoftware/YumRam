@@ -251,6 +251,13 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   unless you say yes." Directly under it, for people who had "always share" on in 5.28.7: "If you already share your
   game results, they're now sent after each game (up to 5 times a day) instead of once a day. You can turn sharing off
   any time in Settings › Privacy and data."
+- [ ] **5.28.8 release notes: lines approved by the CEO on 2026-12-13** (QA claim-checks each at the freeze; all done in code):
+  - "Game detection: Battle.net, HoYoPlay, Ubisoft and Rockstar games are now recognised." (6704474, 7ebcd91, 4a19987)
+  - "Accessibility: clearer outlines on switches, boxes and buttons in every theme, and YUMRAM respects Windows'
+    'Animation effects' setting." (73672ef, edd4f8c, b27c691)
+  - "Virus scan: catches more ways of starting PowerShell hidden (GitHub #58)." (629db2a, b6b9b28, f69dd84)
+  - "Virus scan: files inside zip archives are now checked in full, even when the archive misreports their size;
+    anything not fully checked is checked again next scan." (f69dd84)
 - [x] **5.28.8 #5 (OnAccent) - also Follow Windows' accent** (done 2026-12-12): button text 4.5:1 at rest, hover and
   pressed in all 17 themes; a Windows accent too close to the window is shaded (the owner's orange FF8C00 on light
   Windows becomes B16100: 4.18:1 on the window, white text 4.59:1); status colours 4.5:1; System exception dropped.
