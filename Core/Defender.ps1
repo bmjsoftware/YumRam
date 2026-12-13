@@ -104,7 +104,14 @@ function Get-YumDefenderUndoMessage {
     $names=(@($blocked | ForEach-Object { [string]$_.Name }) -join ', ')
     $who=if($Tamper -eq $true){'Tamper Protection is on and keeps them as they are'}elseif($Tamper -eq $false){'a policy on this PC (set by an administrator, school or work) keeps them as they are'}else{'Tamper Protection or a policy on this PC keeps them as they are'}
     $start=if($Back -gt 0){'Undo: {0} put back, but Windows blocked the change for {1} ({2})' -f $Back,$blocked.Count,$names}else{'Windows blocked the change ({0})' -f $names}
-    return ('{0}: {1}. They stay on, which is safe. If one of them blocks a program you need, open Windows Security > Protection history and choose Allow for that program.{2}' -f $start,$who,$tail)
+    # QA (Microsoft's Protection history page, ASR and network-protection references): only a PUA block has an Allow
+    # in Windows Security; ASR rules and network protection in block mode have none - say only what is true.
+    $how=''
+    if(@($blocked | Where-Object { [string]$_.Key -eq 'pua' }).Count){ $how+=' If it blocks an app or file you need, open Windows Security > Protection history, select that block and choose Allow (or Restore, if it was quarantined).' }
+    $asr=@($blocked | Where-Object { [string]$_.Key -like 'asr-*' })
+    if($asr.Count){ $how+=(' Windows Security has no Allow button for blocks by {0}.' -f $(if($asr.Count -eq 1){'this rule'}else{'these rules'})) }
+    if(@($blocked | Where-Object { [string]$_.Key -eq 'netprot' }).Count){ $how+=' Windows Security has no Allow button for a blocked website.' }
+    return ('{0}: {1}. They stay on, which is safe.{2}{3}' -f $start,$who,$how,$tail)
 }
 
 function ConvertTo-YumDefenderEntries {
