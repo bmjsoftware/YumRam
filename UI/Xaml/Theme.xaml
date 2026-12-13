@@ -262,7 +262,7 @@
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
           <Border x:Name="Box" Width="18" Height="18" CornerRadius="4" Background="{StaticResource Bg}" BorderBrush="{StaticResource LineStrong}" BorderThickness="1.5" VerticalAlignment="Top" Margin="0,1,0,0">
             <!-- 5.28.7: the tick is centred in the box with rounded ends (it sat low and right, with square ends). -->
-            <Path x:Name="Mark" Data="M 0,3.6 L 3.4,7 L 9.6,0.6" Stroke="#FFFFFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+            <Path x:Name="Mark" Data="M 0,3.6 L 3.4,7 L 9.6,0.6" Stroke="#FFFFFE" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
           </Border>
           <ContentPresenter Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
         </Grid>
@@ -299,7 +299,7 @@
           <Trigger Property="IsChecked" Value="True">
             <Setter TargetName="Track" Property="Background" Value="{StaticResource Accent}"/>
             <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource Accent}"/>
-            <Setter TargetName="Thumb" Property="Fill" Value="White"/>
+            <Setter TargetName="Thumb" Property="Fill" Value="#FFFFFE"/>
             <Setter TargetName="Thumb" Property="Width" Value="13"/>
             <Setter TargetName="Thumb" Property="Height" Value="13"/>
             <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>

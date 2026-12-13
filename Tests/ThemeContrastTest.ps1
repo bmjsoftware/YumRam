@@ -48,7 +48,12 @@ Assert-That ($sec -notmatch 'BigPower\.Foreground=\[System\.Windows\.Media\.Brus
 $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\MainWindow.xaml'))
 foreach($bn in 'BadgeHealth','BadgeSecurity','BadgeUpdates'){ Assert-That ($mw -match ('x:Name="{0}"[^>]*Background="\{{StaticResource Accent\}}"[^>]*>\s*<TextBlock[^>]*Foreground="#FFFFFE"' -f $bn)) ('{0}: the count on the accent uses OnAccent.' -f $bn) }
 foreach($xf in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'UI\Xaml') -Filter *.xaml -File){ Assert-That (-not ([IO.File]::ReadAllText($xf.FullName) -match 'Background="\{StaticResource Accent\}"[^>]*Foreground="(#FFFFFF|White)"')) ('{0}: white text set straight on an accent background.' -f $xf.Name) }
-Assert-That (-not ($themeX -match '#FFFFFE' -and @([regex]::Matches($themeX,'#FFFFFE')).Count -ne 1)) 'Theme.xaml uses OnAccent only for the main button text.'
+Assert-That (@([regex]::Matches($themeX,'#FFFFFE')).Count -eq 3) 'Theme.xaml uses OnAccent for exactly the main button text, the tick and the switch thumb.'
+# Design (Windows 11): the tick and the switch thumb sit on the accent fill, so they use OnAccent too.
+Assert-That ($themeX -match 'x:Name="Mark"[^>]*Stroke="#FFFFFE"') 'The checkbox tick uses OnAccent.'
+Assert-That ($themeX -match '(?s)x:Key="Switch".{0,2500}?TargetName="Thumb" Property="Fill" Value="#FFFFFE"') 'The switch thumb (on) uses OnAccent.'
+$setX=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Settings.xaml'))
+Assert-That ($setX -match 'TargetName="Thumb" Property="Fill" Value="#FFFFFE"' -and $setX -notmatch 'TargetName="Thumb" Property="Fill" Value="(White|#FFFFFF)"') 'The Settings switch thumb (on) uses OnAccent.'
 foreach($n in 'Dark','Classic','Light'){ [void](Initialize-YumThemeMap -Name $n); Assert-That ((Convert-YumThemeHex '#FFFFFE') -eq ('#'+(Get-YumThemeRoles -Name $n).OnAccent)) ('{0}: the map draws OnAccent.' -f $n) }
 [void](Initialize-YumThemeMap -Name 'Dark')
 # Follow Windows with a light Windows and a pale accent (the hard case): still readable.

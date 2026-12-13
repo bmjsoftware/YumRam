@@ -36,7 +36,7 @@
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="Track" Property="Background" Value="{StaticResource Accent}"/>
               <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource Accent}"/>
-              <Setter TargetName="Thumb" Property="Fill" Value="White"/>
+              <Setter TargetName="Thumb" Property="Fill" Value="#FFFFFE"/>
               <Setter TargetName="Thumb" Property="Width" Value="14"/>
               <Setter TargetName="Thumb" Property="Height" Value="14"/>
               <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
