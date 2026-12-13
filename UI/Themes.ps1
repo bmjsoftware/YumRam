@@ -173,7 +173,9 @@ function Repair-YumAccentText {
         $bg=([string]$Roles.Bg).ToUpperInvariant(); $Roles.OnAccent=$bg
         $Roles.Accent=& $fit $bg $a 0.04
         if($Roles['AccentHover']){ $Roles.AccentHover=& $fit $bg ([string]$Roles.AccentHover) 0.04 }
-        if($Roles['AccentPressed'] -and (Get-YumContrastRatio $bg ([string]$Roles.AccentPressed)) -lt 4.5){ $Roles.AccentPressed=& $fit $bg (ConvertTo-YumHexShade ([string]$Roles.Accent) 0.08) 0.04 }
+        # Design (#5 check): pressed is one step past hover in the same (lighter) direction, so pressing a hovered button
+        # never looks like it un-hovers; the fit loop stays as the safety net.
+        if($Roles['AccentPressed']){ $Roles.AccentPressed=& $fit $bg (ConvertTo-YumHexShade ([string]$Roles.Accent) 0.36) 0.04 }
     }
     # Hover and pressed must look different from the button at rest (QA: Sunset's pressed shade was 1.09:1 from its
     # accent, a black Windows accent had none). Step away from the accent - first the way that keeps the text easier to
