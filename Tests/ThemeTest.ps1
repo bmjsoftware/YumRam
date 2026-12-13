@@ -33,7 +33,7 @@ Assert-That ($names.Count -eq 17) ('Settings offers 17 themes (got {0}).' -f $na
 $merged=[ordered]@{Pink='Bubblegum';Rose='Bubblegum';PinkLight='BubblegumLight';RoseLight='BubblegumLight';Lavender='Classic';LavenderLight='Light';ClassicLight='Light';OledLight='Light'}
 foreach($gone in $merged.Keys){ Assert-That ($names -notcontains $gone) ('{0} is no longer offered.' -f $gone) }
 foreach($keep in 'Bubblegum','BubblegumLight','Classic','Oled','Light','Ocean','OceanLight','Crimson','CrimsonLight'){ Assert-That ($names -contains $keep) ('{0} stays.' -f $keep) }
-Assert-That ((Get-YumThemeRoles -Name 'Ocean').Accent -eq '0891B2' -and (Get-YumThemeRoles -Name 'OceanLight').Accent -eq '0E7490' -and (Get-YumThemeRoles -Name 'Crimson').Accent -eq 'BE123C' -and (Get-YumThemeRoles -Name 'CrimsonLight').Accent -eq '9F1239') 'Ocean is cyan and Crimson crimson, so neither looks like Forest or Sunset.'
+Assert-That ((Get-YumThemeRoles -Name 'Ocean').Accent -eq '0891B2' -and (Get-YumThemeRoles -Name 'OceanLight').Accent -eq '0E7490' -and (Get-YumThemeRoles -Name 'Crimson').Accent -eq 'E11D48' -and (Get-YumThemeRoles -Name 'CrimsonLight').Accent -eq '9F1239') 'Ocean is cyan and Crimson crimson, so neither looks like Forest or Sunset.'
 foreach($pair in @(@($merged.Keys | ForEach-Object { ,@($_,$merged[$_]) }) + @(,@('pinklight','BubblegumLight')) + @(,@('Ocean','Ocean')))){
     $to=Resolve-YumThemeName $pair[0]
     Assert-That ($to -eq $pair[1] -and $names -contains $to) ('A saved "{0}" becomes "{1}", a theme that exists (got "{2}").' -f $pair[0],$pair[1],$to)

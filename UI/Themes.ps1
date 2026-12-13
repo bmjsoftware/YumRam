@@ -71,7 +71,7 @@ $script:YumToneThemes=[ordered]@{
     OceanLight      =@{Hue=182;Sat=38;Accent='0E7490';Light=$true}
     Sunset          =@{Hue=18;Sat=30;Accent='EA580C'}
     SunsetLight     =@{Hue=28;Sat=62;Accent='C2410C';Light=$true}
-    Crimson         =@{Hue=356;Sat=28;Accent='BE123C'}
+    Crimson         =@{Hue=356;Sat=28;Accent='E11D48'}   # BE123C was 2.88:1 on its own background (QA)
     CrimsonLight    =@{Hue=0;Sat=45;Accent='9F1239';Light=$true}
 }
 
