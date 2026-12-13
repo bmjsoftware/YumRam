@@ -246,6 +246,11 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   themes: look-alike themes are merged (Pink and Rose into Bubblegum; Lavender into Classic purple; Classic light and
   Paper white into Light), and Ocean and Crimson have new accent colours so every theme looks different. A removed
   theme you picked switches to its closest match." Goes into the 5.28.8 CHANGELOG section and release notes at the freeze.
+- [ ] **5.28.8 release notes: sharing** (CEO, 2026-12-13; done in code, ba35863): "Sharing game results is now simply on
+  or off: if you turn it on, results are sent automatically after each game (at most 5 times a day). Nothing is sent
+  unless you say yes." Directly under it, for people who had "always share" on in 5.28.7: "If you already share your
+  game results, they're now sent after each game (up to 5 times a day) instead of once a day. You can turn sharing off
+  any time in Settings › Privacy and data."
 - [x] **5.28.8 #5 (OnAccent) - also Follow Windows' accent** (done 2026-12-12): button text 4.5:1 at rest, hover and
   pressed in all 17 themes; a Windows accent too close to the window is shaded (the owner's orange FF8C00 on light
   Windows becomes B16100: 4.18:1 on the window, white text 4.59:1); status colours 4.5:1; System exception dropped.
