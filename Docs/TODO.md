@@ -292,11 +292,11 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   Missed: Settings, About, DiskCleanup (no space after "{"), Startup, WindowsBloat, Diagnostics, Intelligence,
   MemoryReclaim, GameCpuProfiles, GameLaunches, ProgramInfo, the Dialogs.ps1 dialogs, MainWindow, and 93 single
   FindName('X') calls in 8 files. Match both forms loosely so every page is covered and the test keeps its promise.
-- [ ] **5.28.9 - VPN: say "No answer" sooner, also in the tray** (QA probe61, 2026-12-13): once the server has answered, the engine
+- [ ] **5.28.9 - VPN: say "No answer" sooner, also in the tray** (#60; QA probe61, 2026-12-13): once the server has answered, the engine
   never gives up (VpnTunnel.cs Run loop: no port retry, no re-resolve); the status stays Connected and the page only warns
   after 5 minutes without a handshake. Warn after ~3 minutes (WireGuard re-handshakes every 2 minutes while traffic flows) or
   when bytes received stop while bytes sent grow; the same text in the tray with a Reconnect button. QA drafts the issue.
-- [ ] **5.28.9 - VPN kill switch survives an engine crash** (CEO security hardening, 2026-12-13): the filters are in a dynamic
+- [ ] **5.28.9 - VPN kill switch survives an engine crash** (#61; CEO security hardening, 2026-12-13): the filters are in a dynamic
   WFP session, so a crashed or killed YumTunnel.exe takes the kill switch with it. Persistent filters removed on Disconnect,
   plus service recovery; never a leak window between crash and restart.
 - [ ] **5.28.9 - QA tool Block-VpnServer.ps1: bytes-after-block baseline** (QA, 2026-12-13): take the baseline after a status
