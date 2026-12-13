@@ -63,6 +63,8 @@ function validate(p) {
   for (const r of rs) {
     if (!["Light", "Medium", "Heavy"].includes(r.GameClass)) return "class";
     if (!["Half", "Saturating", "Bursty"].includes(r.Load)) return "load";
+    // 5.28.8: the test game is one of YUMRAM's own four (older copies sent none). Any other text was kept as-is.
+    if (r.Game !== undefined && r.Game !== null && r.Game !== "" && !["Light", "Medium", "Heavy", "AllCores"].includes(r.Game)) return "game";
     for (const lv of LEVELS) { const v = r.Low1 && r.Low1[lv]; if (!(v > 0 && v <= 5000)) return "fps"; }
   }
   // Only these keys are kept - anything else a modified client might add is dropped.
@@ -74,7 +76,7 @@ function clean(p) {
   return {
     Schema: 1, Kind: p.Kind, App: String(p.App || "").slice(0, 20), Day: new Date().toISOString().slice(0, 10),
     Machine: { Cpu: m.Cpu.trim(), CpuKey: String(m.CpuKey || m.Cpu).toLowerCase().slice(0, 120), Cores: m.Cores, Threads: m.Threads, Hybrid: !!m.Hybrid, CacheGroups: m.CacheGroups | 0, Laptop: !!m.Laptop, Windows: String(m.Windows || "").slice(0, 40) },
-    Results: p.Results.map(r => ({ GameClass: r.GameClass, Game: String(r.Game || "").slice(0, 20), Load: r.Load, GameCpuShare: +r.GameCpuShare || 0,
+    Results: p.Results.map(r => ({ GameClass: r.GameClass, Game: r.Game || "", Load: r.Load, GameCpuShare: +r.GameCpuShare || 0,
       Low1: Object.fromEntries(LEVELS.map(l => [l, +r.Low1[l]])), Avg: r.Avg ? Object.fromEntries(LEVELS.map(l => [l, +r.Avg[l] || 0])) : null }))
   };
 }

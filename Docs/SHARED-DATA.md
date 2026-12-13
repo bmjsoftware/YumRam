@@ -115,7 +115,8 @@ not from games you own.
 | Schema, Kind, App, Day | As above | |
 | Machine.Cpu, CpuKey, Cores, Threads, Hybrid, Laptop, Windows | As above | |
 | Machine.CacheGroups | How many groups of cores share their own cache (most processors: 1) | `1` |
-| Results[].GameClass, Game | Which of YUMRAM's test games ran: Light, Medium or Heavy | `Heavy` |
+| Results[].GameClass | How heavy the test game was: Light, Medium or Heavy | `Heavy` |
+| Results[].Game | Which of YUMRAM's four test games ran: Light, Medium, Heavy or AllCores (anything else is refused) | `Heavy` |
 | Results[].Load | The background load it ran against: Half (half the threads busy), Saturating (all busy) or Bursty (all threads, half the time) | `Saturating` |
 | Results[].GameCpuShare | How much of the processor the test game used with nothing else running, in % | `42.5` |
 | Results[].Low1 | The frame rate of the slowest 1 % of frames, for each CPU care level | `74.9` (Balanced) |
@@ -142,7 +143,8 @@ kept off.
 - Results are **private**. The server has no public page that lists them. Only the YUMRAM maintainer can download them,
   with a secret key that is never in the app or in this repository.
 - What YUMRAM publishes from them is only **combined numbers from 3 or more PCs** (for example, the best CPU care
-  level for a kind of processor), never one person's result.
+  level for a kind of processor), never one person's result. Facts about the processor that are published with it
+  (laptop or desktop, how many cores and cache groups) are what most of those PCs said, never one PC's answer.
 
 ## 5. Changing your mind
 

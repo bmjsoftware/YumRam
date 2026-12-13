@@ -64,10 +64,30 @@ function Test-YumCommunityPayload {
         foreach($r in $rs){
             if([string]$r.GameClass -notin @('Light','Medium','Heavy')){return 'bad game class'}
             if([string]$r.Load -notin @('Half','Saturating','Bursty')){return 'bad load'}
+            # 5.28.8: the test game is one of YUMRAM's own four (older copies sent none) - same rule as Server\community-worker.js.
+            if($r.PSObject.Properties['Game'] -and [string]$r.Game -and [string]$r.Game -cnotin @('Light','Medium','Heavy','AllCores')){return 'bad test game'}
             foreach($lv in 'Off','Gentle','Balanced','Strong'){ $v=[double]$r.Low1.$lv; if($v -le 0 -or $v -gt 5000){return ('impossible frame rate for {0}' -f $lv)} }
         }
         return ''
     }catch{ return ('unreadable: {0}' -f $_.Exception.Message) }
+}
+
+function Get-YumMajorityMachine {
+    # 5.28.8: the machine facts published for one CPU are what most of its PCs said, one vote per PC - never the first
+    # PC's own values (Tools\Build-CommunityKnowledge.ps1). Cores and threads are voted on as a pair so they always fit
+    # together. A tie goes to the plainer answer: desktop, not hybrid, the fewer cache groups, the fewer cores.
+    param([object[]]$Machines)
+    $ms=@($Machines | Where-Object { $null -ne $_ })
+    if(-not $ms.Count){ return $null }
+    $pick={ param($vals,$order) @($vals | Group-Object | Sort-Object @{Expression={$_.Count};Descending=$true},@{Expression=$order;Descending=$false} | Select-Object -First 1)[0].Name }
+    $ct=& $pick @($ms | ForEach-Object { '{0:D4}|{1:D4}' -f [int]$_.Cores,[int]$_.Threads }) { [string]$_.Name }
+    $parts=$ct -split '\|'
+    return [pscustomobject]@{
+        Cores=[int]$parts[0]; Threads=[int]$parts[1]
+        Laptop=((& $pick @($ms | ForEach-Object { [string][bool]$_.Laptop }) { [string]$_.Name }) -eq 'True')
+        Hybrid=((& $pick @($ms | ForEach-Object { [string][bool]$_.Hybrid }) { [string]$_.Name }) -eq 'True')
+        CacheGroups=[int](& $pick @($ms | ForEach-Object { '{0:D4}' -f [int]$_.CacheGroups }) { [string]$_.Name })
+        Pcs=$ms.Count }
 }
 
 function ConvertTo-YumCommunityText { param($Payload) return (ConvertTo-Json -InputObject $Payload -Depth 6) }

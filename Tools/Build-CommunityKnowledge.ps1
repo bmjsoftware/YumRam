@@ -38,6 +38,10 @@ function Get-Median([double[]]$v){ $s=@($v | Sort-Object); if($s.Count -eq 0){re
 $cpus=@()
 foreach($g in @($unique | Group-Object { Get-YumCpuKey ([string]$_.Machine.Cpu) })){
     $first=$g.Group[0].Machine
+    # 5.28.8 (QA claim check of Docs/SHARED-DATA.md): laptop, hybrid and cache groups are what most of the PCs in the
+    # group said (one vote per PC, ties go to the more common default: desktop, not hybrid, the smaller cache count) -
+    # never one person's value. Cores and threads are part of the CPU key's family and come from the same vote.
+    $vote=Get-YumMajorityMachine -Machines @($g.Group | ForEach-Object { $_.Machine })
     $kn=@()
     $rows=@($g.Group | ForEach-Object { $_.Results })
     foreach($cg in @($rows | Group-Object { '{0}|{1}' -f $_.GameClass,$_.Load })){
@@ -45,7 +49,7 @@ foreach($g in @($unique | Group-Object { Get-YumCpuKey ([string]$_.Machine.Cpu) 
         $low=[ordered]@{};foreach($lv in 'Off','Gentle','Balanced','Strong'){ $low[$lv]=[math]::Round((Get-Median @($cg.Group | ForEach-Object { [double]$_.Low1.$lv })),1) }
         $kn+=[ordered]@{GameClass=$parts[0];Load=$parts[1];Samples=$cg.Count;Low1=$low}
     }
-    $cpus+=[ordered]@{Key=$g.Name;Name=[string]$first.Cpu;Cores=[int]$first.Cores;Threads=[int]$first.Threads;Hybrid=[bool]$first.Hybrid;CacheGroups=[int]$first.CacheGroups;Laptop=[bool]$first.Laptop;Contributors=$g.Count;Knowledge=$kn}
+    $cpus+=[ordered]@{Key=$g.Name;Name=[string]$first.Cpu;Cores=[int]$vote.Cores;Threads=[int]$vote.Threads;Hybrid=[bool]$vote.Hybrid;CacheGroups=[int]$vote.CacheGroups;Laptop=[bool]$vote.Laptop;Contributors=$g.Count;Knowledge=$kn}
 }
 # 5.28.7: publish a CPU only with 3 or more contributors - nothing about one or two PCs goes public.
 $hidden=@($cpus | Where-Object { [int]$_.Contributors -lt $MinPcs }).Count

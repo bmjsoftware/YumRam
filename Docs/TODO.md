@@ -297,7 +297,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (done in 5.28.8, group 6) **unknown saved theme name** (QA, 2026-12-12; not new): a saved name YUMRAM never had (e.g. 'Nonsense')
   still draws Classic's dark colours and no card is ticked in Settings. Map it to System (Follow Windows) in
   Resolve-YumThemeName and rewrite the config, like the merged names.
-- [ ] **5.28.9 - results server hardening** (QA claim check of Docs/SHARED-DATA.md, 2026-12-12; not urgent): the server
+- [x] (code done in 5.28.8, group 6; the worker goes live when the CEO deploys it) **results server hardening** (QA claim check of Docs/SHARED-DATA.md, 2026-12-12; not urgent): the server
   does not check a benchmark result's Game against Light/Medium/Heavy (any 20 characters pass; the app only sends the
   class); a published CPU entry takes Laptop/Hybrid/CacheGroups from the first PC in its group - use a majority vote so
   it is never one person's value. Deploy the worker only with the CEO (Docs/COMMUNITY.md), and update SHARED-DATA.md.
