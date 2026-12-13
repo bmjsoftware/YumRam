@@ -76,6 +76,10 @@ function Initialize-YumTray {
     $vpn=$menu.Items.Add('Reconnect the VPN');$vpn.ToolTipText='The VPN server stopped answering. Opens the VPN page and connects again.';$vpn.Visible=$false
     $vpn.Add_Click({ try{ Invoke-YumVpnReconnectFromTray }catch{ Write-YumLogException -Context 'Tray VPN reconnect failed' -Exception $_.Exception } })
     $script:Yum['TrayMenuVpn']=$vpn
+    # 5.28.9 (CEO): the kill switch keeps blocking until you choose - so the other choice is here too.
+    $vpnOff=$menu.Items.Add('Turn the VPN off (internet without VPN)');$vpnOff.ToolTipText='Stops the VPN and its block, so this PC uses the internet directly again.';$vpnOff.Visible=$false
+    $vpnOff.Add_Click({ try{ Invoke-YumVpnReconnectFromTray -Action wgdisconnect }catch{ Write-YumLogException -Context 'Tray VPN off failed' -Exception $_.Exception } })
+    $script:Yum['TrayMenuVpnOff']=$vpnOff
     [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
     $report=$menu.Items.Add('Report a problem…');$report.ToolTipText='Opens the GitHub bug form in your browser, filled in (no user or PC names). Nothing is posted until you press Create.'
     $report.Add_Click({ [void](Open-YumReportProblem) })
@@ -88,7 +92,7 @@ function Initialize-YumTray {
         try{
             $script:Yum.TrayMenuMonitor.Text=if($null -eq $script:Yum.TelemetryTimer){'Start monitoring'}else{'Stop monitoring'}
             $script:Yum.TrayMenuFreeRam.Enabled=-not (Test-YumReclaimBusy)
-            try{ $script:Yum['TrayMenuVpn'].Visible=[bool][string]$script:Yum['VpnNoAnswer'] }catch{}
+            try{ $script:Yum['TrayMenuVpn'].Visible=[bool][string]$script:Yum['VpnNoAnswer']; $script:Yum['TrayMenuVpnOff'].Visible=[bool][string]$script:Yum['VpnNoAnswer'] }catch{}
             $mb=$script:Yum['MiniBar']; $script:Yum['TrayMenuMini'].Text=if($null -ne $mb -and $mb.Window.IsVisible){'Hide mini bar'}else{'Show mini bar'}
         }catch{}
     })

@@ -65,12 +65,36 @@ try{
     $script:Yum['VpnReconnectAsked']=(Get-Date).AddMinutes(-3)
     Invoke-YumVpnPendingReconnect -State $st
     Assert-That ($script:acted.Count -eq 1 -and $null -eq $script:Yum['VpnReconnectAsked']) 'A request older than 2 minutes is dropped.'
+    # The tray's "Turn the VPN off (internet without VPN)": the same way, but Disconnect (CEO: the user's choice).
+    Invoke-YumVpnReconnectFromTray -Action wgdisconnect
+    Invoke-YumVpnPendingReconnect -State $st
+    Assert-That ($script:acted.Count -eq 2 -and $script:acted[1] -eq 'wgdisconnect' -and $null -eq $script:Yum['VpnTrayAction']) 'Turn the VPN off from the tray disconnects that tunnel.'
+    # The page's "Turn VPN off" button.
+    $items.SelectedItem=$null; Invoke-YumVpnTurnOffDead -State $st
+    Assert-That ($script:acted.Count -eq 3 -and $script:acted[2] -eq 'wgdisconnect' -and $items.SelectedItem -eq $dead) 'Turn VPN off on the page disconnects the tunnel that stopped answering.'
+    $st.Wg=@(); Invoke-YumVpnTurnOffDead -State $st
+    Assert-That ($script:acted.Count -eq 3) 'Nothing to turn off: nothing runs.'
 } finally { $script:Yum['Pages']=$keepPages }
+
+# Reconnect in place: only YUMRAM's engine 5.28.9.1 and newer (its status file says which build runs).
+Assert-That (-not (Test-YumTunnelReconnectInPlace -Name 'yum-test')) 'A status file without the engine build: the old way (off, then on).'
+$script:fake | Add-Member -NotePropertyName Engine -NotePropertyValue '5.28.8.2'
+Assert-That (-not (Test-YumTunnelReconnectInPlace -Name 'yum-test')) 'Engine 5.28.8.2: the old way.'
+$script:fake.Engine='5.28.9.1'
+Assert-That (Test-YumTunnelReconnectInPlace -Name 'yum-test') 'Engine 5.28.9.1: reconnects in place.'
+Assert-That (-not (Test-YumTunnelReconnectInPlace -Name 'other')) 'No status file: the old way.'
+Assert-That (-not (Request-YumTunnelReconnect -Name 'other')) 'An unknown tunnel is not asked.'
+Assert-That (-not (Request-YumTunnelReconnect -Name 'yum-test')) 'A tunnel service that is not there: $false, no error.'
 # Wiring: the main timer runs the watch, the tray has the item and a clickable message, the page reconnects.
 $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1'))
 $tr=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Tray.ps1'))
 $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
 Assert-That ($mw -match 'try\{ Invoke-YumVpnLivenessWatch \}catch\{\}') 'The main window timer runs the VPN watch.'
 Assert-That ($tr -match "Items\.Add\('Reconnect the VPN'\)" -and $tr -match "TrayMenuVpn'\]\.Visible=\[bool\]\[string\]\`$script:Yum\['VpnNoAnswer'\]" -and $tr -match 'Add_BalloonTipClicked' -and $tr -match 'VPN not answering') 'The tray has "Reconnect the VPN" (only while it gets no answer), a clickable message and the tooltip text.'
-Assert-That ($sp -match "'wgreconnect' \{" -and $sp -match "WgQueued'\]=\[pscustomobject\]@\{Row=\`$r;Action='wgconnect'\}") 'Reconnect is off, then the queued connect.'
+Assert-That ($sp -match "'wgreconnect' \{" -and $sp -match "WgQueued'\]=\[pscustomobject\]@\{Row=\`$r;Action='wgconnect';Keep=\`$true\}" -and $sp -match 'Request-YumTunnelReconnect -Name \$a\.Name') 'Reconnect: in place on the new engine, else off and a queued connect that keeps the block.'
+# CEO: a fresh Connect still gives the internet back when the server never answers; a Reconnect with the kill switch never does.
+Assert-That ($sp -match 'if\(-not \$ok -and -not \$a\.Keep\)\{ \$off=Set-YumWireGuardTunnelState' -and $sp -match 'Keep=\(\$c -and \[bool\]\$t\.KillSwitch -and \$keep\)') 'Only a fresh Connect is turned off again by itself.'
+Assert-That ($tr -match "Items\.Add\('Turn the VPN off \(internet without VPN\)'\)" -and $tr -match 'Invoke-YumVpnReconnectFromTray -Action wgdisconnect') 'The tray also offers Turn the VPN off.'
+$x=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml'))
+Assert-That ($x -match 'x:Name="HeroOff" Content="Turn VPN off \(internet without VPN\)"' -and $x -match 'x:Name="BigOff" Content="Turn VPN off \(internet without VPN\)"') 'The page has Turn VPN off next to Reconnect.'
 Write-Host 'VpnNoAnswerWatchTest passed: seen in the background, one tray warning, cleared when it answers again.'

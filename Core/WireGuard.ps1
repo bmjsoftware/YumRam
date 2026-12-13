@@ -218,7 +218,7 @@ function Get-YumTunnelLiveness {
             return [pscustomobject]@{Level='Info';StateText='Connecting';Text=('Connecting - waiting for the VPN server to answer.{0}' -f $block)}
         }
         $quiet=$false; if(($Now-$hs).TotalSeconds -gt 180){ $quiet=$(if($PSBoundParameters.ContainsKey('Samples')){ Test-YumTunnelSendingUnanswered -Name ([string]$Tunnel.Name) -Samples $Samples }else{ Test-YumTunnelSendingUnanswered -Name ([string]$Tunnel.Name) }) }
-        if($quiet -or ($Now-$hs).TotalMinutes -gt 5){ return [pscustomobject]@{Level='Warning';StateText='No answer';Text=('On, but the VPN server last answered at {0:t}.{1} Press Reconnect, or disconnect.' -f $hs,$block)} }
+        if($quiet -or ($Now-$hs).TotalMinutes -gt 5){ return [pscustomobject]@{Level='Warning';StateText='No answer';Text=('On, but the VPN server last answered at {0:t}.{1} Press Reconnect, or turn the VPN off for internet without it.' -f $hs,$block)} }
     }
     return [pscustomobject]@{Level='Good';StateText='Connected';Text=('Connected - {0}{1}.' -f $ks,$(if($hs){', server answered {0:t}' -f $hs}else{''}))}
 }
@@ -356,6 +356,29 @@ function Set-YumWireGuardTunnelState {
         try{ Write-YumLog ('WireGuard: {0} {1}.' -f $Name,$(if($Connect){'connected'}else{'disconnected'})) }catch{}
         return $true
     }catch{ try{ Write-YumLog ('WireGuard: {0} could not be {1}: {2}' -f $Name,$(if($Connect){'connected'}else{'disconnected'}),$_.Exception.Message) }catch{}; return $false }
+}
+
+function Test-YumTunnelReconnectInPlace {
+    # 5.28.9 (GitHub #60/#61): YUMRAM's engine 5.28.9.1 and newer reconnects in place (service control 128): the adapter
+    # and the kill switch stay, so a protected session never falls back to the open internet. Read from its status file.
+    param([string]$Name)
+    try{ $st=Get-YumOwnTunnelStatus -Name $Name; if($null -ne $st -and $st.PSObject.Properties['Engine'] -and [string]$st.Engine){ return ([version][string]$st.Engine -ge [version]'5.28.9.1') } }catch{}
+    return $false
+}
+
+function Request-YumTunnelReconnect {
+    # Sends the engine its "reconnect in place" control (128). This account was given that right with start/stop
+    # (SERVICE_USER_DEFINED_CONTROL), so there is no prompt. $false when Windows refused or the service is not running.
+    param([Parameter(Mandatory=$true)][string]$Name)
+    try{
+        Add-Type -AssemblyName System.ServiceProcess -ErrorAction SilentlyContinue
+        $t=@(Get-YumWireGuardList | Where-Object { [string]$_.Name -eq $Name }) | Select-Object -First 1
+        if($null -eq $t){ return $false }
+        $sc=New-Object System.ServiceProcess.ServiceController (Get-YumTunnelServiceName $t)
+        try{ if($sc.Status -ne 'Running'){ return $false }; $sc.ExecuteCommand(128) } finally { $sc.Dispose() }
+        try{ Write-YumLog ('VPN: {0} asked to reconnect in place.' -f $Name) }catch{}
+        return $true
+    }catch{ try{ Write-YumLog ('VPN: {0} could not be asked to reconnect: {1}' -f $Name,$_.Exception.Message) }catch{}; return $false }
 }
 
 function Test-YumInternetReach {
