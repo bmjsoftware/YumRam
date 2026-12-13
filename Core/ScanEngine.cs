@@ -2166,7 +2166,7 @@ namespace YumScan
                 int done = System.Threading.Interlocked.Increment(ref files);
                 lock (filesShown) { if (done > filesShown[0]) { filesShown[0] = done; shared["Files"] = done; } }
             };
-            int nWork = Math.Max(1, Math.Min(ScanThreads > 0 ? ScanThreads : Environment.ProcessorCount - 1, 8));
+            int nWork = Math.Max(1, ScanThreads > 0 ? Math.Min(ScanThreads, 64) : Math.Min(Environment.ProcessorCount - 1, 8));
             var queue = new System.Collections.Concurrent.BlockingCollection<string>(4096);
             var workers = new List<System.Threading.Thread>();
             for (int w = 0; w < nWork; w++)
@@ -2220,7 +2220,7 @@ namespace YumScan
         public long ScanMemoryBudget = 384L * 1024 * 1024;
         public long CompactAfterBytes = 32L * 1024 * 1024;
         public bool ForceCompact;   // tests: collect after every file
-        public long CollectAfterBytes = 384L * 1024 * 1024;   // 5.28.7 (#35): 0 = only when .NET decides
+        public long CollectAfterBytes = 128L * 1024 * 1024;   // 5.28.7 (#35): 0 = only when .NET decides. 5.28.8: 384 -> 128 MB - on the 30 biggest program files the peak above the start fell 678 -> 408 MB; on 15,000 files spread over the PC 593 -> 461 MB at 5% more time
         long costSinceCollect; public int Collections;
         static readonly HashSet<string> archiveExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             ".zip", ".jar", ".war", ".ear", ".apk", ".aab", ".xpi", ".crx", ".vsix", ".nupkg", ".whl", ".egg", ".epub",
