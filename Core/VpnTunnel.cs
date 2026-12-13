@@ -25,6 +25,11 @@ using System.ServiceProcess;
 using System.Text;
 using System.Threading;
 
+// 5.28.9 (QA): the build in File Properties too - the same text as Tunnel.EngineBuild (VpnEngineTest checks).
+[assembly: System.Reflection.AssemblyFileVersion("5.28.9.1")]
+[assembly: System.Reflection.AssemblyInformationalVersion("5.28.9.1")]
+[assembly: System.Reflection.AssemblyProduct("YUMRAM VPN engine")]
+
 namespace YumVpn
 {
     // ------------------------------------------------------------------ config (wg-quick text)
@@ -1182,6 +1187,10 @@ namespace YumVpn
                     }
                 }
                 int mark = MarkerBoot(MarkerFile), protect = MarkerBoot(ProtectFile);
+                // 5.28.9 (QA): a start by you is never the update's start - an update mark a failed update left is ignored, so a
+                // fresh Connect still gives up when the server does not answer (a block that is still there protects the run
+                // through the session marker instead).
+                if (protect == 1 && UserStart) { protect = 2; Log("an update mark left by an earlier, unfinished VPN update was ignored: you started the tunnel"); }
                 if (protect != 0)
                 {
                     try { File.Delete(ProtectFile); } catch (Exception) { }
@@ -1575,6 +1584,8 @@ namespace YumVpn
         {
             try { File.WriteAllText(Tunnel.OffFileOf(tunnel), "off", new UTF8Encoding(false)); } catch (Exception e) { Tools.Log("unblock service: " + tunnel + ": the off note could not be written - " + e.Message); }
             try { if (ServiceControl.StartType("YumTunnel$" + tunnel) == ServiceControl.Auto) ServiceControl.SetStart("YumTunnel$" + tunnel, ServiceControl.Demand); } catch (Exception e) { Tools.Log("unblock service: " + tunnel + ": start on demand could not be set - " + e.Message); }
+            // 5.28.9 (QA): an update mark a failed update left goes too - the next Connect is a fresh one.
+            try { string pf = Path.Combine(Tunnel.StatusRoot, tunnel + ".protect"); if (File.Exists(pf)) { File.Delete(pf); Tools.Log("unblock service: " + tunnel + ": update mark removed"); } } catch (Exception e) { Tools.Log("unblock service: " + tunnel + ": the update mark could not be removed - " + e.Message); }
             try { string m = Path.Combine(Tunnel.StatusRoot, tunnel + ".session"); if (File.Exists(m)) { File.Delete(m); Tools.Log("unblock service: " + tunnel + ": session marker removed"); } } catch (Exception e) { Tools.Log("unblock service: " + tunnel + ": the marker could not be removed - " + e.Message); }
         }
         public static int Main(string[] args)
