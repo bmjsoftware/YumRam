@@ -330,8 +330,9 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   but `tar -xf` still extracts its entries from the local headers. When ZipArchive cannot read the directory, walk the
   local headers (50 4B 03 04, name, method 0/8, sizes; data-descriptor flag = deflate until the stream ends / next
   header), check each entry as usual, and keep the file "partly checked". No guessing: exactly what tar would extract.
-  QA's sample: %TEMP%\claude\s\970411949076\scratchpad\zip59\z\Z6-broken-toc-stored\Z6-broken-toc-stored.zip (built by
-  QA's scratchpad\wg\zip59.ps1, case Z6: one stored run.bat, harmless). Not before #59 is done.
+  QA's sample (kept outside the repo): Desktop\Projects\YUMRAM-scan35\zip-samples\Z6-broken-toc-stored.zip (one stored
+  run.bat, harmless); zip59.ps1 in the same folder rebuilds all 11 zip cases (-Rt <copy of YUMRAM> -Dir <scratch folder>).
+  Not before #59 is done.
 - [ ] **Faster full scan (user 2026-12-12: "its taking to long" - 5.28.8)**: a whole-PC scan of this PC (858,000 files, 673,000 of
   them in the user folder: WSL, Python environments, caches) ran over 2 hours and reached only 465,000 files. Measured: only
   4-6 of 16 processor threads busy, disk 3% busy, 15 workers no faster than 8, so the brake is inside the scanner. Next:
