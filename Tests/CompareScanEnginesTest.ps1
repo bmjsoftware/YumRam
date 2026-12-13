@@ -18,8 +18,9 @@ try{
     [IO.File]::WriteAllText((Join-Path $dir 'b.part'),'just some words')
     [IO.File]::WriteAllText((Join-Path $dir 'sub\c.txt'),'nothing to see here')
     [IO.File]::WriteAllBytes((Join-Path $dir 'empty.bin'),[byte[]]@())
-    # The tool stops (exit 3) when the database folder has no rule files, so the test brings a small one.
-    $noDb=& powershell -NoProfile -ExecutionPolicy Bypass -File $tool -Folder $dir -ThreatDb $db -State (Join-Path $work 'st0') -Threads 1 2>&1 | Out-String
+    # The tool stops (exit 3) when the database folder has no rule files, so the test brings a small one. It checks that
+    # before it reads the old engine from git: GitHub's test machine has only the latest commit (a missing one is given here).
+    $noDb=& powershell -NoProfile -ExecutionPolicy Bypass -File $tool -Folder $dir -BaseCommit 0000000 -ThreatDb $db -State (Join-Path $work 'st0') -Threads 1 2>&1 | Out-String
     Assert-That ($LASTEXITCODE -eq 3 -and $noDb -match 'No threat-database rule files') ('An empty database folder stops the comparison: exit {0}, {1}' -f $LASTEXITCODE,$noDb.Trim())
     [IO.File]::WriteAllText((Join-Path $db 'yumram_test.yar'),"rule Yum_Compare_Test { strings: `$a = `"yum-compare-test-marker-7f3e`" condition: `$a }`r`n")
     $src=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\ScanEngine.cs'))

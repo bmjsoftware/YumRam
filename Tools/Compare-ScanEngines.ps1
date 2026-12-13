@@ -62,7 +62,7 @@ function Get-CompareGitBlob([string]$Commit,[string]$Path){
     $psi.UseShellExecute=$false; $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true; $psi.CreateNoWindow=$true
     $p=[Diagnostics.Process]::Start($psi)
     $ms=New-Object IO.MemoryStream; $p.StandardOutput.BaseStream.CopyTo($ms); $err=$p.StandardError.ReadToEnd(); $p.WaitForExit()
-    if($p.ExitCode -ne 0){ throw ('git show {0}:{1} failed: {2}' -f $Commit,$Path,$err) }
+    if($p.ExitCode -ne 0){ throw ('git show {0}:{1} failed: {2} (a checkout with only the latest commit lacks it: run git fetch --unshallow, or pass -BaseSource)' -f $Commit,$Path,$err.Trim()) }
     $b=$ms.ToArray(); $off=0; if($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF){ $off=3 }
     return [Text.Encoding]::UTF8.GetString($b,$off,$b.Length-$off)
 }
@@ -112,6 +112,19 @@ function Add-CompareEngine([string]$Source,[string]$Ns){
     $src=([regex]::Replace($Source,'(?m)^namespace YumScan(\s*)$',('namespace '+$Ns+'$1')))+$hook.Replace('__NS__',$Ns)
     Add-Type -TypeDefinition $src -ReferencedAssemblies @('System.IO.Compression')
 }
+function Get-CompareRuleFiles {
+    $files=@()
+    $own=Join-Path $repoRoot 'Core\Rules'
+    if([IO.Directory]::Exists($own)){ $files+=@(Get-ChildItem -LiteralPath $own -File -Include *.yar,*.yara,*.hsb,*.hdb,yumram-false-alarms.txt -Recurse) }
+    $db=$ThreatDb; if(-not $db){ try{ $db=Get-YumThreatDbFolder }catch{} }
+    if($db -and [IO.Directory]::Exists($db)){ $files+=@(Get-ChildItem -LiteralPath $db -File | Where-Object { ($_.Name -match '^yumram_.+\.(yar|yara|hsb|hdb)$' -and $_.Name -ne 'yumram_own.yar') -or $_.Name -eq 'yumram_disabled.txt' }) }
+    return @($files)
+}
+$ruleFiles=Get-CompareRuleFiles
+# 5.28.9 (QA, 2026-12-13): a worktree's threat-db folder is not in git, so it can be empty - then only Core\Rules would be
+# compared and "identical" would say little. Stop instead, and say which folder was read.
+if(-not @($ruleFiles | Where-Object { $_.Name -match '^yumram_.+\.(yar|yara)$' }).Count){ [Console]::Out.WriteLine('No threat-database rule files in {0}. Pass -ThreatDb with the folder of the database to compare (for example a copy of the installed one).' -f $(if($ThreatDb){$ThreatDb}else{'the threat-db folder YUMRAM uses'})); exit 3 }
+
 if($BaseSource){ $oldText=[IO.File]::ReadAllText($BaseSource) } else { $oldText=Get-CompareGitBlob $BaseCommit 'Core/ScanEngine.cs' }
 if(-not $NewSource){ $NewSource=Join-Path $repoRoot 'Core\ScanEngine.cs' }
 $newText=[IO.File]::ReadAllText($NewSource)
@@ -130,18 +143,6 @@ if(-not [IO.Directory]::Exists($State)){ [void][IO.Directory]::CreateDirectory($
 Add-CompareEngine $oldText 'YumScanBase'
 Add-CompareEngine $newText 'YumScanNew'
 
-function Get-CompareRuleFiles {
-    $files=@()
-    $own=Join-Path $repoRoot 'Core\Rules'
-    if([IO.Directory]::Exists($own)){ $files+=@(Get-ChildItem -LiteralPath $own -File -Include *.yar,*.yara,*.hsb,*.hdb,yumram-false-alarms.txt -Recurse) }
-    $db=$ThreatDb; if(-not $db){ try{ $db=Get-YumThreatDbFolder }catch{} }
-    if($db -and [IO.Directory]::Exists($db)){ $files+=@(Get-ChildItem -LiteralPath $db -File | Where-Object { ($_.Name -match '^yumram_.+\.(yar|yara|hsb|hdb)$' -and $_.Name -ne 'yumram_own.yar') -or $_.Name -eq 'yumram_disabled.txt' }) }
-    return @($files)
-}
-$ruleFiles=Get-CompareRuleFiles
-# 5.28.9 (QA, 2026-12-13): a worktree's threat-db folder is not in git, so it can be empty - then only Core\Rules would be
-# compared and "identical" would say little. Stop instead, and say which folder was read.
-if(-not @($ruleFiles | Where-Object { $_.Name -match '^yumram_.+\.(yar|yara)$' }).Count){ [Console]::Out.WriteLine('No threat-database rule files in {0}. Pass -ThreatDb with the folder of the database to compare (for example a copy of the installed one).' -f $(if($ThreatDb){$ThreatDb}else{'the threat-db folder YUMRAM uses'})); exit 3 }
 function New-CompareEngine([string]$Ns){
     $e=New-Object ($Ns+'.Engine')
     foreach($f in $ruleFiles){
