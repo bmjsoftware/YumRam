@@ -181,7 +181,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 
 **Accessibility**
 
-- [ ] **White on accent fails contrast** in every theme (Dark 4.23:1, Classic 3.96, hover 2.97, Bubblegum 3.39,
+- [x] **White on accent fails contrast** (done in 5.28.8, #5: OnAccent text at 4.5:1 or more in all 17 themes, hover and pressed included) in every theme (Dark 4.23:1, Classic 3.96, hover 2.97, Bubblegum 3.39,
       Midnight 3.68; need 4.5) (Theme.xaml:132-144). Add an on-accent text colour checked to 4.5:1.
 - [ ] **Window does not fit at 150% on 1080p or 125% on 768p**: MinWidth 1060 / MinHeight 720 and no Overview
       scroll (MainWindow.xaml:12, Shell.ps1:405-406). Lower to ~900x560, add a ScrollViewer.
