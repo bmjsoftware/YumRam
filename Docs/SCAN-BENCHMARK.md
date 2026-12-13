@@ -214,3 +214,16 @@ Proof that the results do not change:
 - `Tools\Compare-ScanCacheDelta.ps1 -Folder <path> [-OldDb ...] [-NewDb ...]` does the same on real files (default:
   `threat-db.previous` against `threat-db`, each with `Core\Rules`) and exits 1 on any difference. The regex time budget
   is lifted for the comparison (on a busy PC it could cut a file short in one run and not the other).
+### QA check on real data (13 December 2026)
+
+- `Tools\Compare-ScanCacheDelta.ps1` on 6,000 real files (Program Files and System32, evenly spread): old database
+  20261206 (5,917 rules, no hashes), new 20261212 (6,037 rules, 141,732 hashes). 5,955 remembered files were checked
+  with the 101 new or changed rules only; 18 could not be read in any run. Same result both ways (0 finds), new
+  database 45.7 s with the memory against 57.7 s fresh (1.3x); repeat with the same database 39.6 s against 53.9 s.
+- Because 0 finds only proves nothing was missed where there was nothing to find, QA also planted finds in real clean
+  Windows files after filling the memory: an added SHA-256, MD5 and SHA-1 (one in a subfolder), the SHA-256 of a file
+  inside a zip, and a new rule for text in one file. With the memory: 5 finds; fresh full scan: the same 5. The exact
+  hash path (checked in full again through the hash prefix), the nested-zip path and the new-rule-only path all reach
+  remembered files.
+- The faster-engine comparison (`Tools\Compare-ScanEngines.ps1 -AllRules`) on the 20261212 database over Program Files,
+  ProgramData and the user folder is QA's overnight run; its result goes here.
