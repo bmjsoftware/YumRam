@@ -81,7 +81,7 @@ try{
     foreach($pk in $script:YumThreatDbSigningKeys){ $ck=[Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($pk),[Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob); try{ Assert-That ($ck.Algorithm.Algorithm -eq 'ECDSA_P256') 'Each trusted key is ECDSA P-256.' } finally { $ck.Dispose() } }
     $wf=[IO.File]::ReadAllText((Join-Path $repoRoot '.github\workflows\threat-db.yml'))
     Assert-That ($wf -match 'Sign-ThreatDb\.ps1' -and $wf -match 'secrets\.THREATDB_SIGNING_KEY' -and $wf -match 'yumram-threat-db\.sig') 'The daily build signs and publishes the signature.'
-    Assert-That ($wf.Contains("if (-not (Test-Path dist\threat-db\yumram-threat-db.sig)) { throw 'No signature - nothing is published.' }") -and $wf.IndexOf('yumram-threat-db.sig)) { throw') -lt $wf.IndexOf('gh release upload threat-db')) 'The daily build never publishes an unsigned database.'
+    Assert-That ($wf.Contains("if (-not (Test-Path dist\threat-db\yumram-threat-db.sig)) { throw 'No signature - nothing is published.' }") -and $wf.IndexOf('yumram-threat-db.sig)) { throw') -lt $wf.IndexOf('gh release create threat-db') -and $wf.IndexOf('gh release create threat-db') -lt $wf.IndexOf('gh release upload threat-db')) 'The daily build never publishes an unsigned database.'
     'ThreatDbSignatureTest passed'
 }
 finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
