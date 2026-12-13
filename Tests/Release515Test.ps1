@@ -41,7 +41,9 @@ try{
     Assert-That ($cleanup -match '\$autoClose=\$false;try\{\$autoClose=\[bool\]\$script:Yum\.Config\[''AutoCloseOptionalApps''\]\}' -and $cleanup -match 'if\(\$allowOptional -and \$autoClose') 'Automatic care closes apps only with AutoCloseOptionalApps.'
     $def=Get-Content (Join-Path $repoRoot 'Config\default-config.json') -Raw | ConvertFrom-Json
     Assert-That (-not [bool]$def.AutoCloseOptionalApps) 'Default is off.'
-    Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\BloatManager.xaml')) -match 'x:Name="Enable"[^>]*IsChecked="False"') 'The on-screen switch starts off.'
+    # 5.28.8: the never-opened BloatManager window (which also had a switch) was removed; the switch is in Settings and shows on only when it is.
+    $dlg=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
+    Assert-That (-not (Test-Path (Join-Path $repoRoot 'UI\Xaml\BloatManager.xaml')) -and $dlg.Contains('$ui.EnableOptionalBackground.IsChecked=([bool]$cfg.EnableOptionalBackgroundCleanup -and [bool]$cfg[''AutoCloseOptionalApps''])')) 'The Settings switch is on only when the setting is.'
 
     # --- F3: stale-PID guard with a real process ---
     $p=Start-Process -FilePath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile','-Command','Start-Sleep 30' -PassThru -WindowStyle Hidden
