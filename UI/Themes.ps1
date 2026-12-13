@@ -61,23 +61,18 @@ function New-YumToneRoles {
 # Generated themes: Name -> hue, background saturation, accent (and Lift for dark ones). Each dark theme's light twin
 # is "<Name>Light"; accents of light twins are deeper so white button text stays readable.
 $script:YumToneThemes=[ordered]@{
-    PinkLight       =@{Hue=330;Sat=62;Accent='DB2777';Light=$true}
-    Rose            =@{Hue=346;Sat=24;Accent='E5487A';Lift=2}
-    RoseLight       =@{Hue=350;Sat=48;Accent='C2335E';Light=$true}
-    Bubblegum       =@{Hue=314;Sat=38;Accent='E455AC';Lift=4}
+    Bubblegum      =@{Hue=314;Sat=38;Accent='E455AC';Lift=4}
     BubblegumLight  =@{Hue=316;Sat=70;Accent='C9378E';Light=$true}
     MidnightLight   =@{Hue=220;Sat=42;Accent='2563EB';Light=$true}
-    OledLight       =@{Hue=0;Sat=0;Accent='9333EA';Light=$true}
     ForestLight     =@{Hue=150;Sat=24;Accent='047857';Light=$true}
-    ClassicLight    =@{Hue=275;Sat=42;Accent='9333EA';Light=$true}
-    Ocean           =@{Hue=188;Sat=34;Accent='0D9488'}
-    OceanLight      =@{Hue=182;Sat=38;Accent='0F766E';Light=$true}
+    # 5.28.8 (Docs/Design/THEMES-2026-12.md): Ocean's teal looked like Forest's emerald, Crimson's red like Sunset's
+    # orange (on white the same) - new cyan and crimson accents, same backgrounds.
+    Ocean           =@{Hue=188;Sat=34;Accent='0891B2'}
+    OceanLight      =@{Hue=182;Sat=38;Accent='0E7490';Light=$true}
     Sunset          =@{Hue=18;Sat=30;Accent='EA580C'}
     SunsetLight     =@{Hue=28;Sat=62;Accent='C2410C';Light=$true}
-    Crimson         =@{Hue=356;Sat=28;Accent='DC2626'}
-    CrimsonLight    =@{Hue=0;Sat=45;Accent='B91C1C';Light=$true}
-    Lavender        =@{Hue=252;Sat=30;Accent='7C6CF0';Lift=2}
-    LavenderLight   =@{Hue=255;Sat=52;Accent='6D5BD0';Light=$true}
+    Crimson         =@{Hue=356;Sat=28;Accent='BE123C'}
+    CrimsonLight    =@{Hue=0;Sat=45;Accent='9F1239';Light=$true}
 }
 
 function Get-YumThemeList {
@@ -87,28 +82,20 @@ function Get-YumThemeList {
         ,@('System','Follow Windows','Light or dark like Windows, with your Windows accent colour.')
         ,@('Dark','Dark','Neutral graphite with a violet accent - calm and easy on the eyes.')
         ,@('Light','Light','Bright and clean, for daytime and well-lit rooms.')
-        ,@('Pink','Pink','Rich pink with a true pink accent.')
-        ,@('PinkLight','Pink light','Soft blush pink with a deep pink accent.')
-        ,@('Rose','Rose','Dusky rose with a warm rose accent.')
-        ,@('RoseLight','Rose light','Pale rose with a raspberry accent.')
         ,@('Bubblegum','Bubblegum','Bright magenta-pink, playful and vivid.')
         ,@('BubblegumLight','Bubblegum light','Candy pink with a magenta accent.')
         ,@('Classic','Classic purple','The original YUMRAM look.')
-        ,@('ClassicLight','Classic light','The original purple, made light.')
-        ,@('Lavender','Lavender','Soft violet-grey with a lavender accent.')
-        ,@('LavenderLight','Lavender light','Pale lilac with a violet accent.')
         ,@('Midnight','Midnight','Deep blue with a sky-blue accent.')
         ,@('MidnightLight','Midnight light','Cool sky-blue whites with a blue accent.')
-        ,@('Ocean','Ocean','Deep teal with a turquoise accent.')
-        ,@('OceanLight','Ocean light','Sea-glass whites with a teal accent.')
+        ,@('Ocean','Ocean','Deep teal with a cyan accent.')
+        ,@('OceanLight','Ocean light','Sea-glass whites with a deep cyan accent.')
         ,@('Forest','Forest','Dark green-grey with an emerald accent.')
         ,@('ForestLight','Forest light','Fresh mint whites with an emerald accent.')
         ,@('Sunset','Sunset','Warm ember browns with an orange accent.')
         ,@('SunsetLight','Sunset light','Peach whites with a burnt-orange accent.')
-        ,@('Crimson','Crimson','Dark wine with a red accent.')
-        ,@('CrimsonLight','Crimson light','Warm whites with a deep red accent.')
+        ,@('Crimson','Crimson','Dark wine with a crimson accent.')
+        ,@('CrimsonLight','Crimson light','Warm whites with a deep crimson accent.')
         ,@('Oled','OLED black','True black backgrounds - saves power on OLED screens.')
-        ,@('OledLight','Paper white','Pure white and neutral greys - the brightest, crispest look.')
     )
     foreach($t in $l){ [pscustomobject]@{Name=$t[0];Label=$t[1];Text=$t[2];IsLight=($t[0] -eq 'Light' -or $t[0] -like '*Light')} }
 }
@@ -161,6 +148,7 @@ function Repair-YumThemeContrast {
 function Get-YumThemeRoles {
     # The full set of role colours for a theme, every text colour readable (Repair-YumThemeContrast).
     param([string]$Name)
+    try{ $Name=Resolve-YumThemeName $Name }catch{}   # 5.28.8: a merged-away theme draws as its closest match
     $r=Get-YumThemeRoleSet -Name $Name
     if($Name -eq 'Classic'){ return $r }   # the original design colours: the map must stay empty
     return (Repair-YumThemeContrast -Roles ([hashtable]$r).Clone())
@@ -178,10 +166,6 @@ function Get-YumThemeRoleSet {
         'Midnight'{ $r=@{Bg='0B1020';Bg2='0F1528';Surface='121A2E';Surface2='18213A';Surface3='1D2742';Hover='222D4A';Deep='1A2340';Line='26314F';LineStrong='38466E';Line3='46557F';Text='EEF2FB';Muted='A7B2CC';Muted2='A6B1CB';Faint='7B88A6';Faint2='7D8AA8'} + $dark + (New-YumAccentRoles '3B82F6'); $r.AccentSoft='1A2A4A' }
         'Oled'    { $r=@{Bg='000000';Bg2='050505';Surface='0A0A0B';Surface2='121214';Surface3='17171A';Hover='1C1C20';Deep='101012';Line='222226';LineStrong='38383F';Line3='48484F';Text='F5F5F7';Muted='A8A8B0';Muted2='A7A7AF';Faint='7A7A84';Faint2='7C7C86'} + $dark + (New-YumAccentRoles 'A855F7'); $r.AccentSoft='1E1430' }
         'Forest'  { $r=@{Bg='0E1412';Bg2='121A17';Surface='15201C';Surface2='1B2924';Surface3='20302A';Hover='253830';Deep='1A2621';Line='283A33';LineStrong='3B5449';Line3='4A6558';Text='EEF5F1';Muted='A6BDB2';Muted2='A5BCB1';Faint='7A9387';Faint2='7C9589'} + $dark + (New-YumAccentRoles '059669'); $r.AccentSoft='173A2E' }
-        # 5.27.6 Pink (user: "pink theme needs to be a better pink"): the 5.27.5 pink leaned red-brown (hue ~345, maroon
-        # backgrounds). Now a true pink: backgrounds at hue 328 (pink, not red), one notch lighter ("not so dark"), and
-        # the accent pink-500 EC4899. Rose and Bubblegum are the warmer and the more magenta pinks.
-        'Pink'    { $r=(New-YumToneRoles -Hue 328 -Sat 36 -Lift 3) + $dark + (New-YumAccentRoles 'EC4899'); $r.AccentSoft=(ConvertFrom-YumHsl 328 45 22) }
         'Light'   { $r=@{Bg='F4F4F7';Bg2='EDEDF2';Surface='FFFFFF';Surface2='F0F0F5';Surface3='E9E9F0';Hover='E6E3F0';Deep='ECE7F7';Line='E0DEE8';LineStrong='C9C5D6';Line3='B4AFC4';Text='1C1A22';Muted='55515F';Muted2='56525F';Faint='77727F';Faint2='78737F'} + $lightStatus + (New-YumAccentRoles '7C3AED' -Light) }
         'System'  { $w=Get-YumWindowsThemeInfo; $base=if($w.Light){'Light'}else{'Dark'}; $r=Get-YumThemeRoles -Name $base
                     if($w.Accent -match '^[0-9A-F]{6}$'){ $acc=New-YumAccentRoles $w.Accent -Light:$w.Light; foreach($k in @($acc.Keys)){ if(-not $w.Light -and $k -eq 'AccentSoft'){ continue }; $r[$k]=$acc[$k] }; if(-not $w.Light){ $r.AccentSoft=(ConvertTo-YumHexShade $w.Accent -0.75) } }
@@ -200,6 +184,7 @@ function Initialize-YumThemeMap {
     # Builds the colour map for the chosen theme once: base RGB -> theme RGB.
     param([string]$Name)
     if(-not $Name){ $Name='Dark'; try{ $n=[string]$script:Yum.Config['Theme']; if($n){ $Name=$n } }catch{} }
+    try{ $Name=Resolve-YumThemeName $Name }catch{}   # 5.28.8: so "is it light" and the name are the Bubblegum twin's
     $roles=Get-YumThemeRoles -Name $Name
     $map=@{}
     foreach($k in $script:YumThemeBase.Keys){ $from=[string]$script:YumThemeBase[$k]; $to=[string]$roles[$k]; if($to -and $to -ne $from){ $map[$from]=$to.ToUpperInvariant() } }
@@ -229,7 +214,7 @@ function Convert-YumThemeText {
 
 function Get-YumThemeCards {
     # For Settings > Appearance: each theme with four real swatches (background, card, accent, text).
-    $cur=''; try{ $cur=[string]$script:Yum.Config['Theme'] }catch{}; if(-not $cur){ $cur='Dark' }
+    $cur=''; try{ $cur=Resolve-YumThemeName ([string]$script:Yum.Config['Theme']) }catch{}; if(-not $cur){ $cur='Dark' }
     foreach($t in Get-YumThemeList){
         $r=Get-YumThemeRoles -Name $t.Name
         [pscustomobject]@{Name=$t.Name;Label=$t.Label;Text=$t.Text;Current=($t.Name -eq $cur)

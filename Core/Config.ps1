@@ -539,6 +539,17 @@ function Clear-YumShownConfigResetNotice {
     } catch { }
 }
 
+function Resolve-YumThemeName {
+    # 5.28.8 (owner: "we only need thebubblg gum dark and light ... i dont ant duplicates"; Docs/Design/THEMES-2026-12.md):
+    # look-alike themes were merged. A saved, imported or typed old name gives its closest remaining theme - never the
+    # dark Classic colours an unknown name would get, and never an error.
+    param([string]$Name)
+    $retired=@{Pink='Bubblegum';Rose='Bubblegum';PinkLight='BubblegumLight';RoseLight='BubblegumLight';Lavender='Classic'
+        LavenderLight='Light';ClassicLight='Light';OledLight='Light'}
+    if($Name -and $retired.ContainsKey($Name.Trim())){ return $retired[$Name.Trim()] }
+    return $Name
+}
+
 function Initialize-YumConfig {
     $script:Yum = New-YumRamRuntime
     $script:Yum.ConfigFile = Join-Path $script:Yum.ConfigDirectory 'config.json'
@@ -627,6 +638,8 @@ function Initialize-YumConfig {
     # 5.27.5 repair, once: tests used to save Logging=false into the real config.json, and Settings has no switch for
     # it, so the activity log stayed off. Turn it back on one time; a later hand edit to false is respected.
     if(-not $script:Yum.Config.Contains('LoggingRepaired5275')){ $script:Yum.Config.Logging=$true; $script:Yum.Config.LoggingRepaired5275=$true }
+    # 5.28.8: a saved theme that was merged away quietly becomes its closest match (Resolve-YumThemeName).
+    if($script:Yum.Config.Contains('Theme')){ $tn=[string]$script:Yum.Config['Theme']; $tr=Resolve-YumThemeName $tn; if($tr -ne $tn){ $script:Yum.Config['Theme']=$tr } }
     # 5.28.7, once: YUMRAM's own results server became the default address. Saved settings still hold the old empty
     # default, so take the new one. Sharing itself stays off unless the user turns it on; a later hand edit is respected.
     # An old "always share" meant "open a GitHub page I still submit myself", not "send quietly": ask again with the new text.

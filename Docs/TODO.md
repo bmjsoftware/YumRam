@@ -241,6 +241,11 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   say "close OpenOffice and try again". (4) Windows Desktop Runtime 10.0.15 (x86) stays "NotChanged" after 10.0.16
   installs side by side - check, so it is not offered forever.
 - [x] **5.28.8 release notes must name #57** (Steam games in Play with YUMRAM: found by program or Steam shortcut, 99344b0; a Unity game's own program wins over online-service starters, 296b383). QA-verified 2026-12-12.
+- [ ] **5.28.8 release notes: one line for the themes** (owner via CEO, 2026-12-12: "we only need thebubblg gum dark and
+  light ... i dont ant duplicates"; Design's Docs/Design/THEMES-2026-12.md, CEO-approved; done in code): "Fewer, clearer
+  themes: look-alike themes are merged (Pink and Rose into Bubblegum; Lavender into Classic purple; Classic light and
+  Paper white into Light), and Ocean and Crimson have new accent colours so every theme looks different. A removed
+  theme you picked switches to its closest match." Goes into the 5.28.8 CHANGELOG section and release notes at the freeze.
 - [ ] **5.28.9 - results server hardening** (QA claim check of Docs/SHARED-DATA.md, 2026-12-12; not urgent): the server
   does not check a benchmark result's Game against Light/Medium/Heavy (any 20 characters pass; the app only sends the
   class); a published CPU entry takes Laptop/Hybrid/CacheGroups from the first PC in its group - use a majority vote so
