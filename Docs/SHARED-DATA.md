@@ -142,6 +142,7 @@ kept off.
 
 ## 5. Changing your mind
 
-Turn sharing off any time in Settings > Privacy and data. To have a result you already sent removed, open an issue or
-write to bmjsoftware@gmail.com with the day you sent it and your processor and graphics card names (that is all the
-server knows), and we will delete matching results.
+Turn sharing off any time in Settings > Privacy and data. To have a result you already sent removed, e-mail
+bmjsoftware@gmail.com with the day you sent it and your processor and graphics card names (that is all the server
+knows), and we will delete the matching results. Please use e-mail rather than a GitHub issue, so your PC details do not
+have to be posted in public.
