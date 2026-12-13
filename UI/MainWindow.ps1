@@ -83,10 +83,14 @@ function Show-YumToast {
         $t.BorderBrush=Get-YumBrush $hex;$icon=$w.FindName('ToastIcon');$icon.Foreground=Get-YumBrush $hex;$icon.Text=$(if($Kind -eq 'Warn'){'!'}else{''})
         $w.FindName('ToastText').Text=$Text
         $t.Visibility='Visible'
+        # 5.28.8 (Design A4): with Windows' "Animation effects" off the toast appears and goes without fading (read on
+        # every toast, so a change in Windows counts from the next one).
+        $still=$false; try{ $still=-not [System.Windows.SystemParameters]::ClientAreaAnimation }catch{}
+        $kf=if($still){'System.Windows.Media.Animation.DiscreteDoubleKeyFrame'}else{'System.Windows.Media.Animation.LinearDoubleKeyFrame'}
         $fade=New-Object System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames
-        [void]$fade.KeyFrames.Add((New-Object System.Windows.Media.Animation.LinearDoubleKeyFrame(1.0,[System.Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::FromMilliseconds(150)))))
-        [void]$fade.KeyFrames.Add((New-Object System.Windows.Media.Animation.LinearDoubleKeyFrame(1.0,[System.Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::FromSeconds($Seconds)))))
-        [void]$fade.KeyFrames.Add((New-Object System.Windows.Media.Animation.LinearDoubleKeyFrame(0.0,[System.Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::FromSeconds($Seconds+0.4)))))
+        foreach($step in @(@(1.0,$(if($still){0.0}else{0.15})),@(1.0,$Seconds),@(0.0,($Seconds+0.4)))){
+            [void]$fade.KeyFrames.Add((New-Object -TypeName $kf -ArgumentList ([double]$step[0]),([System.Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::FromSeconds([double]$step[1])))))
+        }
         $t.BeginAnimation([System.Windows.UIElement]::OpacityProperty,$fade)
         $script:Yum['LastToast']=$Text
     }catch{}

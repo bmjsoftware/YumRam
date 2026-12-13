@@ -318,7 +318,9 @@
 
   <!-- ===== ProgressBar ===== -->
   <!-- 5.18.2: one look for every loading bar - 6 px, rounded, accent colour. "Working, length unknown" is a
-       moving band (it used to be a still, half-transparent bar that looked frozen). -->
+       moving band (it used to be a still, half-transparent bar that looked frozen).
+       5.28.8 (Design A4): with Windows' "Animation effects" off, the band stands still at the left (about a third)
+       and says "Working..." to screen readers and on hover. The binding follows the Windows setting while YUMRAM runs. -->
   <Style TargetType="ProgressBar">
     <Setter Property="Height" Value="6"/>
     <Setter Property="Background" Value="{StaticResource Surface2}"/>
@@ -332,7 +334,7 @@
           <Rectangle x:Name="Indeterminate" RadiusX="3" RadiusY="3" Visibility="Collapsed">
             <Rectangle.Fill>
               <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                <LinearGradientBrush.RelativeTransform><TranslateTransform X="-1"/></LinearGradientBrush.RelativeTransform>
+                <LinearGradientBrush.RelativeTransform><TranslateTransform X="-0.35"/></LinearGradientBrush.RelativeTransform>
                 <GradientStop Color="Transparent" Offset="0.0"/>
                 <GradientStop Color="#C084FC" Offset="0.3"/>
                 <GradientStop Color="#C084FC" Offset="0.7"/>
@@ -345,15 +347,23 @@
           <Trigger Property="IsIndeterminate" Value="True">
             <Setter TargetName="Indeterminate" Property="Visibility" Value="Visible"/>
             <Setter TargetName="PART_Indicator" Property="Visibility" Value="Collapsed"/>
-            <Trigger.EnterActions>
+            <Setter Property="AutomationProperties.HelpText" Value="Working..."/>
+            <Setter Property="ToolTip" Value="Working..."/>
+          </Trigger>
+          <MultiDataTrigger>
+            <MultiDataTrigger.Conditions>
+              <Condition Binding="{Binding IsIndeterminate, RelativeSource={RelativeSource Self}}" Value="True"/>
+              <Condition Binding="{Binding Path=(SystemParameters.ClientAreaAnimation)}" Value="True"/>
+            </MultiDataTrigger.Conditions>
+            <MultiDataTrigger.EnterActions>
               <BeginStoryboard x:Name="Sweep">
                 <Storyboard RepeatBehavior="Forever">
                   <DoubleAnimation Storyboard.TargetName="Indeterminate" Storyboard.TargetProperty="(Shape.Fill).(Brush.RelativeTransform).(TranslateTransform.X)" From="-1" To="1" Duration="0:0:1.6"/>
                 </Storyboard>
               </BeginStoryboard>
-            </Trigger.EnterActions>
-            <Trigger.ExitActions><StopStoryboard BeginStoryboardName="Sweep"/></Trigger.ExitActions>
-          </Trigger>
+            </MultiDataTrigger.EnterActions>
+            <MultiDataTrigger.ExitActions><StopStoryboard BeginStoryboardName="Sweep"/></MultiDataTrigger.ExitActions>
+          </MultiDataTrigger>
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value>
     </Setter>
