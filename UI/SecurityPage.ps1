@@ -1439,6 +1439,8 @@ function Start-YumClamScanRun {
         # 5.28.4 (GitHub #11): files read only in part are named, never counted as clean.
         $part=0; try{ if($r.PSObject.Properties['Coverage'] -and $r.Coverage){ $part=[int]$r.Coverage.Partly } }catch{}
         $partText=$(if($part){' ({0:N0} only partly checked - see the report)' -f $part}else{''})
+        # 5.28.8 (GitHub #35): files too big to check (virtual disks, disc images) are said, never silent.
+        try{ if($r.Coverage -and [int]$r.Coverage.TooBig){ $vd=[int]$r.Coverage.VirtualDisks; $partText+=(' ({0:N0} too big to check{1} - named in the report)' -f [int]$r.Coverage.TooBig,$(if($vd){', {0} of them virtual disk{1}' -f $vd,$(if($vd -eq 1){''}else{'s'})}else{''})) } }catch{}
         $st.Message=if($r.Message){('{0}: {1}' -f $st.ClamLabel,$r.Message)}else{('{0} finished: {1:N0} files{5} checked, {2}{3}{6}. Report: {4}' -f $st.ClamLabel,[int]$r.Files,$(if($n){'{0} found - see the list' -f $n}else{'nothing found'}),$(if($skip){' ({0} file{1} could not be read - in use or protected)' -f $skip,$(if($skip -eq 1){''}else{'s'})}else{''}),$r.Log,$(if($r.PSObject.Properties['MemoryChecked'] -and [int]$r.MemoryChecked){' and the memory of {0:N0} running programs' -f [int]$r.MemoryChecked}else{''}),$partText)}
         $st.Ui.Details.Text=$st.Message
         Update-YumSecurityList -State $st

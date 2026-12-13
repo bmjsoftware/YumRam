@@ -2073,10 +2073,12 @@ namespace YumScan
         // Folder / drive scan with live progress for YUMRAM's page: Shared is the page's synchronized hashtable
         // (Files, Current, Phase, Cancel, Found = synchronized ArrayList). Junctions and links are not followed.
         public long MaxFileBytes = 200L * 1024 * 1024;
+        public System.Collections.Concurrent.ConcurrentQueue<string> BigSkipped = new System.Collections.Concurrent.ConcurrentQueue<string>();   // "bytes|path"
+        int bigNamed; public int BigSkippedTotal { get { return bigNamed; } }
         public int Errors, Skipped;
         public void ScanTree(string[] targets, System.Collections.Hashtable shared, string[] excludeDirs)
         {
-            var found = shared["Found"] as System.Collections.IList; int files = 0; var filesShown = new int[1]; Errors = 0; Skipped = 0; CleanSkipped = 0; ChangedDuringScan = 0; StreamsScanned = 0; LinksSkipped = 0; OnlineOnlySkipped = 0; PartlyRead = 0; Excluded = 0;
+            var found = shared["Found"] as System.Collections.IList; int files = 0; var filesShown = new int[1]; Errors = 0; Skipped = 0; CleanSkipped = 0; ChangedDuringScan = 0; StreamsScanned = 0; LinksSkipped = 0; OnlineOnlySkipped = 0; PartlyRead = 0; Excluded = 0; BigSkipped = new System.Collections.Concurrent.ConcurrentQueue<string>(); bigNamed = 0;
             var excl = new List<string>(); foreach (string x in excludeDirs ?? new string[0]) if (!string.IsNullOrEmpty(x)) excl.Add(x.TrimEnd('\\').ToLowerInvariant());
             shared["Phase"] = "Scanning";
             var stack = new Stack<string>();
@@ -2097,7 +2099,13 @@ namespace YumScan
                     // cloud file is not opened either (reading it would download it). Both are counted and named in the log.
                     if (FileVault.IsOnlineOnly(fi.Attributes)) { System.Threading.Interlocked.Increment(ref OnlineOnlySkipped); goto counted; }
                     if ((fi.Attributes & FileAttributes.ReparsePoint) != 0 && FileVault.IsLink(f)) { System.Threading.Interlocked.Increment(ref LinksSkipped); goto counted; }
-                    if (fi.Length > MaxFileBytes || fi.Length == 0) { System.Threading.Interlocked.Increment(ref Skipped); }
+                    if (fi.Length > MaxFileBytes || fi.Length == 0)
+                    {
+                        System.Threading.Interlocked.Increment(ref Skipped);
+                        // 5.28.8 (GitHub #35): a file too big to check is named in the report (a virtual disk, a game
+                        // archive), never only counted - the first 500 by name, all of them in the count.
+                        if (fi.Length > MaxFileBytes && System.Threading.Interlocked.Increment(ref bigNamed) <= 500) BigSkipped.Enqueue(fi.Length + "|" + f);
+                    }
                     else
                     {
                         ulong key = 0; bool useCache = clean != null && fi.Length <= MaxReadBytes;

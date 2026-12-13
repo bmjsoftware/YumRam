@@ -122,6 +122,26 @@ function Get-YumScanFindFileKind {
     return 'Run'
 }
 
+function Format-YumScanSize {
+    param([long]$Bytes)
+    if($Bytes -ge 1GB){ return ('{0:N1} GB' -f ($Bytes/1GB)) }
+    return ('{0:N0} MB' -f ($Bytes/1MB))
+}
+
+function Get-YumScanBigSkipped {
+    # 5.28.8 (GitHub #35, CEO: "shown to the user, never silent"): the files a scan did not read because they are over
+    # 200 MB - biggest first, each with what it is. A virtual disk (WSL, Hyper-V, VirtualBox, VMware) holds a whole
+    # computer; the programs inside it are checked when they run there.
+    param($Engine)
+    $out=@(foreach($s in @($Engine.BigSkipped.ToArray())){
+        $i=([string]$s).IndexOf('|'); if($i -lt 1){ continue }
+        $p=([string]$s).Substring($i+1); $ext=[IO.Path]::GetExtension($p).ToLowerInvariant()
+        $kind=$(if($ext -in '.vhd','.vhdx','.avhd','.avhdx','.vmdk','.vdi','.qcow2','.hdd'){'Virtual disk'}elseif($ext -in '.iso','.img'){'Disc image'}elseif($ext -in '.zip','.7z','.rar','.pak','.cab','.tar','.gz'){'Archive'}else{'Large file'})
+        [pscustomobject]@{Path=$p;Bytes=[long]([string]$s).Substring(0,$i);Kind=$kind}
+    })
+    return @($out | Sort-Object Bytes -Descending)
+}
+
 function Select-YumCountedScanFinds {
     # 5.28.5 (user: "it's catching a lot of stuff that aren't viruses" - 102 finds on a clean PC, none real). A RULE find
     # is not counted when:
@@ -245,7 +265,8 @@ function Invoke-YumOwnScan {
     $found=@($sel.Kept)
     $detFiles=@($found | Where-Object { [string]$_.Layer -ne 'memory' } | ForEach-Object { [string]$_.Path } | Select-Object -Unique).Count
     $skippedAll=[int]$e.Skipped+[int]$e.LinksSkipped+[int]$e.OnlineOnlySkipped
-    $cov=[pscustomobject]@{Detected=$detFiles;Partly=[int]$e.PartlyRead;Unreadable=[int]$e.Errors;Skipped=$skippedAll;Excluded=[int]$e.Excluded;UnsupportedRules=[int]$e.Report.Skipped
+    $tooBig=0; $vdisk=0; try{ $tooBig=[int]$e.BigSkippedTotal; $vdisk=@(Get-YumScanBigSkipped -Engine $e | Where-Object { $_.Kind -eq 'Virtual disk' }).Count }catch{}
+    $cov=[pscustomobject]@{Detected=$detFiles;Partly=[int]$e.PartlyRead;Unreadable=[int]$e.Errors;Skipped=$skippedAll;TooBig=$tooBig;VirtualDisks=$vdisk;Excluded=[int]$e.Excluded;UnsupportedRules=[int]$e.Report.Skipped
         Clean=[Math]::Max(0,[int]$Shared.Files-$detFiles-[int]$e.PartlyRead-[int]$e.Errors-$skippedAll)}
     $log=$null
     try{
@@ -254,6 +275,11 @@ function Invoke-YumOwnScan {
         if($memCount){ $lines+=('Memory of {0:N0} running programs checked.' -f $memCount) }
         if($e.ChangedDuringScan){ $lines+=('{0:N0} file(s) changed while they were being checked (another program was writing them); they are checked again next scan and must be scanned again before quarantine.' -f $e.ChangedDuringScan) }   # 5.28.4 (#15)
         if($e.StreamsScanned){ $lines+=('{0:N0} hidden data stream(s) (NTFS alternate data streams) checked as well.' -f $e.StreamsScanned) }
+        $big=@(Get-YumScanBigSkipped -Engine $e)
+        if($big.Count){
+            $lines+=('Too big to check (over 200 MB) - not read, never called clean: {0:N0} file(s){1}' -f [int]$cov.TooBig,$(if([int]$cov.TooBig -gt $big.Count){' (the first {0} named)' -f $big.Count}else{''}))
+            foreach($b in $big){ $lines+=('  {0}, {1}: {2}' -f $b.Kind,(Format-YumScanSize $b.Bytes),$b.Path) }
+        }
         if($e.LinksSkipped){ $lines+=('{0:N0} link(s) or junction(s) not followed (they point to another place).' -f $e.LinksSkipped) }
         if($e.OnlineOnlySkipped){ $lines+=('{0:N0} online-only cloud file(s) not opened (reading them would download them); they are checked once they are on this PC.' -f $e.OnlineOnlySkipped) }
         if($partly){ $lines+=('{0:N0} large file(s) reached the time limit for the slowest rules and were checked by the rest (a different set each file).' -f $partly) }

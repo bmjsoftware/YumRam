@@ -108,6 +108,19 @@ try{
     [IO.File]::WriteAllBytes("$rec\photos.zip.lnk",$lnkBytes); [IO.File]::WriteAllBytes("$tmp\invoice.pdf.lnk",$lnkBytes)
     Assert-That (@($eng.ScanFile("$rec\photos.zip.lnk") | Where-Object { $_.Threat -like '*DoubleExtension*' }).Count -eq 0) 'A shortcut Windows made in Recent is not a name trick.'
     Assert-That (@($eng.ScanFile("$tmp\invoice.pdf.lnk") | Where-Object { $_.Threat -like '*DoubleExtension*' }).Count -eq 1) 'invoice.pdf.lnk elsewhere still is.'
+    # Files too big to check are named, biggest first, with what they are (CEO: "shown to the user, never silent").
+    $bd="$tmp\big"; New-Item -ItemType Directory $bd -Force | Out-Null
+    [IO.File]::WriteAllBytes("$bd\ext4.vhdx",(New-Object byte[] 8192)); [IO.File]::WriteAllBytes("$bd\game.pak",(New-Object byte[] 4096)); [IO.File]::WriteAllText("$bd\small.txt",'hi')
+    $eng.MaxFileBytes=2048
+    $sh=[hashtable]::Synchronized(@{Files=0;Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))})
+    $eng.ScanTree([string[]]@($bd),$sh,[string[]]@())
+    $bs=@(Get-YumScanBigSkipped -Engine $eng)
+    Assert-That ($eng.BigSkippedTotal -eq 2 -and $bs.Count -eq 2 -and $bs[0].Kind -eq 'Virtual disk' -and $bs[0].Path -eq "$bd\ext4.vhdx" -and $bs[0].Bytes -eq 8192 -and $bs[1].Kind -eq 'Archive') ('Big files are named, biggest first: {0}' -f (($bs | ForEach-Object { '{0} {1} {2}' -f $_.Kind,$_.Bytes,$_.Path }) -join '; '))
+    Assert-That ((Format-YumScanSize ([long](38.25*1GB))) -eq ('{0:N1} GB' -f 38.25) -and (Format-YumScanSize ([long](300MB))) -eq ('{0:N0} MB' -f 300)) 'Sizes read as GB or MB.'
+    $eng.ScanTree([string[]]@("$bd\small.txt"),$sh,[string[]]@())
+    Assert-That ($eng.BigSkippedTotal -eq 0 -and @(Get-YumScanBigSkipped -Engine $eng).Count -eq 0) 'Each scan starts its list afresh.'
+    $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1')); $ys=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\YumScan.ps1'))
+    Assert-That ($sp -match 'too big to check' -and $ys -match 'Too big to check \(over 200 MB\)') 'The finished-scan line and the report both say it.'
     'False alarms from the whole scan (#35): OK'
 
     # ---- VirusTotal
