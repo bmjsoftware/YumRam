@@ -198,12 +198,14 @@ function Get-YumVpnStatus {
 
 # ------------------------------------------------------------------ own threat check
 $script:YumThreatPathRx='(?i)\\(AppData\\Local\\Temp|Windows\\Temp|Downloads|Users\\Public|\$Recycle\.Bin|ProgramData)\\[^\\]+\.(exe|dll|scr|bat|cmd|vbs|js|ps1|hta)\b|\\AppData\\Roaming\\[^\\]+\.(exe|dll|scr|vbs|js|ps1|hta)\b'
-$script:YumThreatCmdRx='(?i)(powershell|pwsh)(\.exe)?\b.*\s-(e|ec|en|enc|enco|encodedcommand)\s|\bmshta(\.exe)?\b.*(http|javascript|vbscript)|\bregsvr32(\.exe)?\b.*/i:\s*http|\brundll32(\.exe)?\b.*javascript|\bcertutil(\.exe)?\b.*-urlcache|\bbitsadmin(\.exe)?\b.*/transfer|(wscript|cscript)(\.exe)?\b.*\\(Temp|AppData|Downloads)\\'
+# 5.28.8 (GitHub #58): "/", an en dash, em dash or horizontal bar work as PowerShell's option dash too.
+$script:YumThreatCmdRx='(?i)(powershell|pwsh)(\.exe)?\b.*\s[-/–—―](e|ec|en|enc|enco|encod|encodedcommand)\s|\bmshta(\.exe)?\b.*(http|javascript|vbscript)|\bregsvr32(\.exe)?\b.*/i:\s*http|\brundll32(\.exe)?\b.*javascript|\bcertutil(\.exe)?\b.*-urlcache|\bbitsadmin(\.exe)?\b.*/transfer|(wscript|cscript)(\.exe)?\b.*\\(Temp|AppData|Downloads)\\'
 
 function Test-YumThreatCommand {
     # Why a startup command looks like malware ('' = it does not). Pure text check, used by the tests too.
     param([string]$Command)
     if([string]::IsNullOrWhiteSpace($Command)){ return '' }
+    $Command=$Command.Replace('^','')   # 5.28.8 (#58): cmd drops carets ("p^owershell -e^nc"), so read it the way cmd does
     if($Command -match $script:YumThreatCmdRx){ return 'runs a hidden or downloaded script (a trick malware uses)' }
     if($Command -match $script:YumThreatPathRx){ return 'starts a program straight from a temporary, download or shared folder (where malware drops itself)' }
     return ''

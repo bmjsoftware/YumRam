@@ -287,7 +287,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   does not check a benchmark result's Game against Light/Medium/Heavy (any 20 characters pass; the app only sends the
   class); a published CPU entry takes Laptop/Hybrid/CacheGroups from the first PC in its group - use a majority vote so
   it is never one person's value. Deploy the worker only with the CEO (Docs/COMMUNITY.md), and update SHARED-DATA.md.
-- [ ] **5.28.9 - GitHub #58: hidden PowerShell start, more forms** (QA 2026-12-12, samples in QA's encps.ps1; the details stay
+- [x] **5.28.8 (done, moved up by the CEO) - GitHub #58: hidden PowerShell start, more forms** (QA 2026-12-12, samples in QA's encps.ps1; the details stay
   here, not on GitHub). Missed today (and in 5.28.7): an .hta that runs PowerShell hidden with an encoded command but no
   -nop; "/" as the option dash; an en/em dash as the dash; carets in .bat/.cmd ("p^owershell -e^nc"). Plan: B64Run plus
   Hidden on one line is enough; [-/–—―] as the dash in B64Run and Hidden; strip ^ from .bat/.cmd lines first.

@@ -1535,10 +1535,14 @@ namespace YumScan
         static readonly string[] ScriptExt = { ".ps1", ".psm1", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".lnk", ".sct" };
         static readonly string[] Packers = { "upx0", "upx1", ".aspack", ".adata", ".petite", ".mpress1", ".mpress2", ".themida", ".winlice", ".vmp0", ".vmp1", ".enigma1", ".enigma2", "pec2", ".nsp0", ".nsp1", ".packed", ".y0da", "kkrunchy", ".perplex", ".spack", ".svkp", "pebundle", ".boom", ".ccg", ".charmve", ".ecode", ".edata2" };
         // 5.28.8 (QA): the encoded command may be in quotes (-Enc "...") - the old GEN_PowerShell rule caught that form.
-        static readonly Regex B64Run = new Regex(@"-(e|ec|en|enc|enco|encod|encodedcommand)\s+[""']?[A-Za-z0-9+/=]{40,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        // 5.28.8 (GitHub #58): PowerShell also takes "/", an en dash, em dash or horizontal bar as the option dash (U+FFFD is
+        // an ANSI-saved dash read as UTF-8). The dash must start a word, so paths and URLs do not count.
+        const string Dash = @"(?<=^|[\s""'(,;=])[-/–—―�]";
+        static readonly Regex B64Run = new Regex(Dash + @"(e|ec|en|enc|enco|encod|encodedcommand)\s+[""']?[A-Za-z0-9+/=]{40,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex LongB64 = new Regex(@"[A-Za-z0-9+/]{2000,}={0,2}", RegexOptions.CultureInvariant);
         static readonly Regex Quoted = new Regex("'[^']*'|\"[^\"]*\"", RegexOptions.CultureInvariant);
-        static readonly Regex Hidden =new Regex(@"-(w|wi|win|window|windowstyle)\s+(hidden|1)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex Hidden = new Regex(Dash + @"(w|wi|win|window|windowstyle)\s+[""']?(hidden|1)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex NoProfile = new Regex(Dash + @"(nop|noni)|\bbypass\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         public static ScanHit Check(string name, byte[] buf, int len)
         {
@@ -1609,10 +1613,13 @@ namespace YumScan
 
         static ScanHit CheckScript(string name, string ext, byte[] buf, int len)
         {
-            // Text as ASCII plus, when it looks like UTF-16 (PowerShell, shortcuts), the UTF-16 reading.
-            string t = Encoding.ASCII.GetString(buf, 0, len);
+            // Text as UTF-8 plus, when it looks like UTF-16 (PowerShell, shortcuts), the UTF-16 reading.
+            // 5.28.8 (#58): UTF-8, so an en or em dash stays one character (ASCII made it three question marks).
+            string t = Encoding.UTF8.GetString(buf, 0, len);
             int zeros = 0; for (int i = 1; i < Math.Min(len, 4096); i += 2) if (buf[i] == 0) zeros++;
             if (zeros > 64 || ext == ".lnk") t += "\n" + Encoding.Unicode.GetString(buf, 0, len & ~1);
+            // cmd drops a caret before a letter ("p^owershell -e^nc"), so a batch file is read the way cmd reads it.
+            if (ext == ".bat" || ext == ".cmd") t = t.Replace("^", "");
             string l = t.ToLowerInvariant();
             int score = 0; var why = new List<string>();
             Func<string, bool> has = delegate (string x) { return l.IndexOf(x, StringComparison.Ordinal) >= 0; };
@@ -1642,7 +1649,8 @@ namespace YumScan
             if (ps && B64Run.IsMatch(t)) { score += 4; why.Add("runs a hidden base64-encoded PowerShell command"); }
             if (has("frombase64string") && (has("iex") || has("invoke-expression") || has("scriptblock]::create") || has("load("))) { score += 4; why.Add("decodes base64 and runs it"); }
             if (download && run && sameLine(dlW, runW)) { score += 4; why.Add("downloads something and runs it"); }
-            bool hid = false; foreach (string ln in lines) if (Hidden.IsMatch(ln) && (ln.Contains("-nop") || ln.Contains("-noprofile") || ln.Contains("bypass") || ln.Contains("-noni"))) { hid = true; break; }
+            // A hidden window counts with -NoProfile / -NonInteractive / Bypass, or (#58) with an encoded command on the same line.
+            bool hid = false; foreach (string ln in lines) if (Hidden.IsMatch(ln) && (NoProfile.IsMatch(ln) || B64Run.IsMatch(ln))) { hid = true; break; }
             if (hid) { score += 2; why.Add("starts PowerShell hidden, without profile or policy"); }
             if (has(R("slitUismA").ToLowerInvariant()) || has(R("deliaFtinIisma").ToLowerInvariant()) || has(R("reffuBnacSismA").ToLowerInvariant())) { score += 5; why.Add("tries to switch off Windows' script scanning (AMSI)"); }
             if ((has(R("ecnereferPpM-tes").ToLowerInvariant()) && (has(R("gnirotinoMemitlaeRelbasid").ToLowerInvariant()) || has(R("gnirotinoMroivaheBelbasid").ToLowerInvariant()))) || has(R("htaPnoisulcxE- ecnereferPpM-dda").ToLowerInvariant()) || has(R("ssecorPnoisulcxE- ecnereferPpM-dda").ToLowerInvariant()))
