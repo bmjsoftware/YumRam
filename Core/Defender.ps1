@@ -72,6 +72,21 @@ function Save-YumDefenderUndo {
     try{ ([pscustomobject]@{Saved=(Get-Date).ToString('o');Entries=@($all)} | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath (Get-YumDefenderUndoPath) -Encoding UTF8 }catch{}
 }
 
+function Get-YumDefenderUndoLeft {
+    # 5.28.8 (QA): which Undo entries did NOT go back - read back from Defender, never taken from the helper's word.
+    # Tamper Protection or a policy can refuse the write; those entries stay recorded so Undo can be tried again.
+    # Status $null (settings unreadable) = nothing confirmed, so every entry stays.
+    param([object[]]$Entries,$Status)
+    $all=@($Entries | Where-Object { $null -ne $_ })
+    if($null -eq $Status -or $null -eq $Status.PSObject.Properties['Items']){ return $all }
+    return @($all | Where-Object {
+        $k=[string]$_.Key; $want=[int]$_.Value
+        $it=@($Status.Items | Where-Object { [string]$_.Key -eq $k }) | Select-Object -First 1
+        # A setting this YUMRAM no longer lists cannot be checked - keep it rather than claim it went back.
+        ($null -eq $it) -or ([int]$it.Current -ne $want)
+    })
+}
+
 function ConvertTo-YumDefenderEntries {
     # 5.28.4 (#16): the changes as "key;value;guid" text for Core\Admin\SystemAdmin.ps1 (which checks them again). Only
     # known settings, known values and real GUIDs are passed on. Value -1 for a rule = remove it.

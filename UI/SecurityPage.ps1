@@ -1330,7 +1330,17 @@ function Start-YumDefenderJob {
         $status=Get-YumDefenderBoostStatus
         if($null -eq $res){ $msg='Not changed: Windows'' administrator permission was not given.' }
         elseif($j.IsUndo){
-            Clear-YumDefenderUndo; $msg='Defender is back to the settings you had before the boost.'
+            # 5.28.8 (QA): judged by what Defender reads back, not by the helper finishing - a refused write (Tamper
+            # Protection, a policy) keeps its entry so the line stays and Undo can be tried again.
+            $left=@(Get-YumDefenderUndoLeft -Entries @($j.Want) -Status $status)
+            $back=@($j.Want).Count-$left.Count
+            Clear-YumDefenderUndo; if($left.Count){ Save-YumDefenderUndo -Entries $left }
+            $names=(@($left | ForEach-Object { [string]$_.Name }) -join ', ')
+            $msg=if(-not $left.Count){ 'Defender is back to the settings you had before the boost.' }
+                 elseif($null -eq $status){ 'Undo could not be confirmed: Microsoft Defender''s settings could not be read back. Nothing was forgotten - try Undo the boost again later.' }
+                 elseif($back -le 0){ 'Not changed: Windows kept these protections on ({0}). Tamper Protection or a policy manages them - they stay on, which is safe.' -f $names }
+                 else{ 'Undo: {0} put back; Windows kept {1} on ({2}). Tamper Protection or a policy manages them - they stay on, which is safe.' -f $back,$left.Count,$names }
+            try{ if($res.PSObject.Properties['Errors'] -and @($res.Errors).Count){ Write-YumLog ('Defender undo errors: {0}' -f (@($res.Errors) -join ' | ')) } }catch{}
         } else {
             # Keep what you had (for Undo) only for settings that really changed.
             $changed=@($j.Undo | Where-Object { $k=[string]$_.Key; $it=@($status.Items | Where-Object { $_.Key -eq $k }) | Select-Object -First 1; $it -and $it.On })

@@ -58,6 +58,17 @@ $ur=@(Get-YumDefenderUndoRow)
 Assert-That ($ur.Count -eq 1 -and $ur[0].Action -eq 'defundo' -and $ur[0].State -eq 'Good' -and $ur[0].Text -match '2 extra' -and $ur[0].Text -match 'Keep them' -and ([string]$ur[0].Text+' '+$ur[0].Advice) -notmatch '(?i)turn (Defender|it) off|put Defender back') ('An earlier boost: shown on its own, advice is to keep it, Undo only if something is blocked: '+$(if($ur.Count){$ur[0].Text}else{'none'})); Pass
 Assert-That ([bool]$ur[0].Known) 'The line stays in Simple view (Known), not folded into "other checks are fine".'; Pass
 Remove-Item Function:\Get-YumDefenderUndo -ErrorAction SilentlyContinue
+# QA (f235100): Undo was judged by the helper finishing - a write Tamper Protection refused still said "back" and
+# deleted the record. Now judged by what Defender reads back.
+$ue=@([pscustomobject]@{Key='pua';Value=0;Guid='';Name='PUA'},[pscustomobject]@{Key='netprot';Value=0;Guid='';Name='Web'},[pscustomobject]@{Key='asr-wmi';Value=-1;Guid='e6db77e5-3df2-4cf1-b95a-636979351e5b';Name='WMI'})
+$stBack=[pscustomobject]@{Items=@([pscustomobject]@{Key='pua';Current=0},[pscustomobject]@{Key='netprot';Current=0},[pscustomobject]@{Key='asr-wmi';Current=-1})}
+$stKept=[pscustomobject]@{Items=@([pscustomobject]@{Key='pua';Current=1},[pscustomobject]@{Key='netprot';Current=0},[pscustomobject]@{Key='asr-wmi';Current=1})}
+Assert-That (@(Get-YumDefenderUndoLeft -Entries $ue -Status $stBack).Count -eq 0) 'Undo: everything read back as before -> nothing left.'; Pass
+$lf=@(Get-YumDefenderUndoLeft -Entries $ue -Status $stKept)
+Assert-That ($lf.Count -eq 2 -and (@($lf | ForEach-Object Key) -join ',') -eq 'pua,asr-wmi') 'Undo: entries Windows kept stay recorded.'; Pass
+Assert-That (@(Get-YumDefenderUndoLeft -Entries $ue -Status $null).Count -eq 3 -and @(Get-YumDefenderUndoLeft -Entries $ue -Status ([pscustomobject]@{Items=@()})).Count -eq 3) 'Undo: settings unreadable or unknown -> nothing is forgotten.'; Pass
+$sp2=Read-YumSource 'UI\SecurityPage.ps1'; $ub=$sp2.Substring($sp2.IndexOf('elseif($j.IsUndo){'),1400)
+Assert-That ($ub -match 'Get-YumDefenderUndoLeft' -and $ub -match 'if\(\$left\.Count\)\{ Save-YumDefenderUndo -Entries \$left \}' -and $ub -match 'Windows kept these protections on' -and $ub -notmatch "^\s*elseif\(\`$j\.IsUndo\)\{\s*Clear-YumDefenderUndo; \`$msg='Defender is back") 'The undo result says which protections Windows kept and keeps them for another try.'; Pass
 
 # --- Memory goal and CPU balance accept "4,5"
 $mw=Read-YumSource 'UI\MainWindow.ps1'
