@@ -42,7 +42,7 @@
             <GridViewColumn Header="" Width="40">
               <GridViewColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Ticked, Mode=OneWay}" Tag="{Binding Path}" VerticalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
-            <GridViewColumn Width="430">
+            <GridViewColumn Width="300">
               <GridViewColumn.Header><GridViewColumnHeader Content="What and why" Tag="ShortPath" ToolTip="Sort by location"/></GridViewColumn.Header>
               <GridViewColumn.CellTemplate><DataTemplate>
                 <StackPanel Margin="0,3" ToolTip="{Binding Path}">
@@ -51,13 +51,13 @@
                 </StackPanel>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
-            <GridViewColumn Width="170" DisplayMemberBinding="{Binding Kind}">
+            <GridViewColumn Width="130" DisplayMemberBinding="{Binding Kind}">
               <GridViewColumn.Header><GridViewColumnHeader Content="Type" Tag="Kind" ToolTip="Sort by type"/></GridViewColumn.Header>
             </GridViewColumn>
-            <GridViewColumn Width="170" DisplayMemberBinding="{Binding Who}">
+            <GridViewColumn Width="150" DisplayMemberBinding="{Binding Who}">
               <GridViewColumn.Header><GridViewColumnHeader Content="Left by" Tag="Who" ToolTip="Sort by program"/></GridViewColumn.Header>
             </GridViewColumn>
-            <GridViewColumn Width="110">
+            <GridViewColumn Width="100">
               <GridViewColumn.Header><GridViewColumnHeader Content="Size" Tag="SizeMB" ToolTip="Sort by size (biggest first)"/></GridViewColumn.Header>
               <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" HorizontalAlignment="Right"/></DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>

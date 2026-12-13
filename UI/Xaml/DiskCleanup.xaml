@@ -90,7 +90,7 @@
                   <DataTemplate.Triggers><DataTrigger Binding="{Binding Locked}" Value="True"><Setter TargetName="Pick" Property="IsEnabled" Value="False"/></DataTrigger></DataTemplate.Triggers>
                 </DataTemplate></GridViewColumn.CellTemplate>
               </GridViewColumn>
-              <GridViewColumn Header="What" Width="380">
+              <GridViewColumn Header="What" Width="290">
                 <GridViewColumn.CellTemplate><DataTemplate>
                   <StackPanel Margin="0,4">
                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -98,7 +98,7 @@
                   </StackPanel>
                 </DataTemplate></GridViewColumn.CellTemplate>
               </GridViewColumn>
-              <GridViewColumn Header="Our advice" Width="160">
+              <GridViewColumn Header="Our advice" Width="130">
                 <GridViewColumn.CellTemplate><DataTemplate>
                   <Border CornerRadius="4" Padding="8,1" Background="{StaticResource Surface2}" HorizontalAlignment="Left">
                     <TextBlock x:Name="AdviceText" Text="Your call" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Info}"/>
@@ -106,7 +106,7 @@
                   <DataTemplate.Triggers><DataTrigger Binding="{Binding Advice}" Value="Clean"><Setter TargetName="AdviceText" Property="Foreground" Value="{StaticResource Success}"/><Setter TargetName="AdviceText" Property="Text" Value="Clean (recommended)"/></DataTrigger></DataTemplate.Triggers>
                 </DataTemplate></GridViewColumn.CellTemplate>
               </GridViewColumn>
-              <GridViewColumn Header="Size" Width="100">
+              <GridViewColumn Header="Size" Width="90">
                 <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" HorizontalAlignment="Right"/></DataTemplate></GridViewColumn.CellTemplate>
               </GridViewColumn>
             </GridView></ListView.View>

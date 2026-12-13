@@ -67,7 +67,7 @@
           </Border>
           <ListView x:Name="Items" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListView.View><GridView>
-              <GridViewColumn Header="Program" Width="330">
+              <GridViewColumn Header="Program" Width="270">
                 <GridViewColumn.CellTemplate><DataTemplate>
                   <StackPanel Margin="0,2">
                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>

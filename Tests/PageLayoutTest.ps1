@@ -351,7 +351,7 @@ $mwTag=[regex]::Match($mwText,'(?s)<Window\s[^>]*>').Value
 function Get-LayoutAttr([string]$Tag,[string]$Name){ $m=[regex]::Match($Tag,'\s'+$Name+'="([^"]*)"'); if($m.Success){ return $m.Groups[1].Value }; return '' }
 $mwW=[double](Get-LayoutAttr $mwTag 'Width'); $mwH=[double](Get-LayoutAttr $mwTag 'Height'); $mwMinW=[double](Get-LayoutAttr $mwTag 'MinWidth'); $mwMinH=[double](Get-LayoutAttr $mwTag 'MinHeight')
 $shellText=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Shell.ps1'))
-$compactBelow=[double]([regex]::Match($shellText,'\$want=\(\$s\.ActualWidth -lt (\d+)\)').Groups[1].Value)
+$compactBelow=[double]([regex]::Match($shellText,'(?s)function Test-YumSidebarShouldFold \{.*?-lt (\d+)\)').Groups[1].Value)   # group 7 moved the width into Test-YumSidebarShouldFold
 Assert-That ($mwMinW -gt 0 -and $mwMinH -gt 0 -and $compactBelow -gt 0) 'Read the main window sizes and the compact-sidebar width.'
 $mainSizes=New-Object System.Collections.ArrayList
 [void]$mainSizes.Add(@{Label=('smallest window {0}x{1}' -f $mwMinW,$mwMinH);W=$mwMinW;H=$mwMinH})

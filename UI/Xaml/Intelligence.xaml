@@ -101,10 +101,16 @@
         <ListView x:Name="IntelligenceResults" Style="{StaticResource CardList}" BorderThickness="0" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Auto"
                   ScrollViewer.CanContentScroll="True" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling" ScrollViewer.IsDeferredScrollingEnabled="True">
           <ListView.View><GridView>
-            <GridViewColumn Header="Item" DisplayMemberBinding="{Binding Name}" Width="210"/>
-            <GridViewColumn Header="Type" DisplayMemberBinding="{Binding Source}" Width="72"/>
-            <GridViewColumn Header="Publisher" DisplayMemberBinding="{Binding Publisher}" Width="150"/>
-            <GridViewColumn Header="Kind" Width="160">
+            <GridViewColumn Header="Item" Width="176">
+              <GridViewColumn.CellTemplate><DataTemplate>
+                <StackPanel Margin="0,2" ToolTip="{Binding Name}">
+                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock FontSize="12" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"><Run Text="{Binding Source, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding Publisher, Mode=OneWay}"/></TextBlock>
+                </StackPanel>
+              </DataTemplate></GridViewColumn.CellTemplate>
+            </GridViewColumn>
+            <!-- 5.28.8 (layout test): Type and Publisher are shown under the name, so the list fits without scrolling sideways. -->
+            <GridViewColumn Header="Kind" Width="100">
               <GridViewColumn.CellTemplate><DataTemplate>
                 <TextBlock x:Name="CatText" Text="{Binding Category}" TextTrimming="CharacterEllipsis"/>
                 <DataTemplate.Triggers>
@@ -116,7 +122,7 @@
                 </DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
-            <GridViewColumn Header="Our advice" Width="120">
+            <GridViewColumn Header="Our advice" Width="116">
               <GridViewColumn.CellTemplate><DataTemplate>
                 <Border x:Name="Pill" CornerRadius="3" Padding="8,1" Background="{StaticResource Surface2}" HorizontalAlignment="Left">
                   <TextBlock x:Name="PillText" Text="Your call" FontSize="12" FontWeight="SemiBold" Foreground="#7DD3FC"/>
@@ -135,7 +141,7 @@
                 </DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
-            <GridViewColumn Header="Checked?" Width="110">
+            <GridViewColumn Header="Checked?" Width="96">
               <GridViewColumn.CellTemplate><DataTemplate>
                 <TextBlock x:Name="StText" Text="{Binding ResearchStatus}"/>
                 <DataTemplate.Triggers>
@@ -147,7 +153,7 @@
                 </DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
-            <GridViewColumn Header="RAM" DisplayMemberBinding="{Binding Memory}" Width="58"/>
+            <GridViewColumn Header="RAM" DisplayMemberBinding="{Binding Memory}" Width="54"/>
           </GridView></ListView.View>
         </ListView>
       </Border>

@@ -29,7 +29,7 @@
         <Grid>
           <ListView x:Name="Items" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListView.View><GridView>
-              <GridViewColumn Header="Shows" Width="82">
+              <GridViewColumn Header="Shows" Width="80">
                 <GridViewColumn.CellTemplate><DataTemplate>
                   <Border CornerRadius="3" Padding="10,1" Background="{StaticResource Surface2}" HorizontalAlignment="Left">
                     <TextBlock x:Name="StateText" Text="{Binding StateText}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
@@ -39,7 +39,7 @@
                   </DataTemplate.Triggers>
                 </DataTemplate></GridViewColumn.CellTemplate>
               </GridViewColumn>
-              <GridViewColumn Header="Entry" Width="300">
+              <GridViewColumn Header="Entry" Width="192">
                 <GridViewColumn.CellTemplate><DataTemplate>
                   <StackPanel Margin="0,2">
                     <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -47,7 +47,7 @@
                   </StackPanel>
                 </DataTemplate></GridViewColumn.CellTemplate>
               </GridViewColumn>
-              <GridViewColumn Header="Shows when you right-click" Width="220">
+              <GridViewColumn Header="Shows when you right-click" Width="186">
                 <GridViewColumn.CellTemplate><DataTemplate>
                   <TextBlock Text="{Binding Where}" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Where}"/>
                 </DataTemplate></GridViewColumn.CellTemplate>
