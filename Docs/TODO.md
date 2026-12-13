@@ -69,7 +69,7 @@ Memory Diagnostic - are fine). Most visible first.
       set the limit ourselves where the laptop's firmware allows it.
 - [ ] (5.28.9, CEO 2026-12-13) **Graphics link read with nvidia-smi** (Core\Benchmark.ps1:66-73, NVIDIA only): read the PCIe link speed/width
       from Windows' device properties for every graphics card.
-- [ ] (5.28.8, CEO 2026-12-13: remove, or a clear opt-in) **"Ask Google AI ›" / "Look it up online"** (Uninstaller, Intelligence) and the Wikipedia / Pollinations lookups.
+- [x] (done in 5.28.8, CEO 2026-12-13: remove, or a clear opt-in) **"Ask Google AI ›" / "Look it up online"** (Uninstaller, Intelligence) and the Wikipedia / Pollinations lookups. - Google AI Mode removed; one switch "Look up unknown ones online" (Bing, Pollinations.ai, Wikipedia), off by default, switched off once for everyone (setup used to tick it), its tooltip names what goes where; Search the web = a plain Bing search on a click.
 - [x] (done in 5.28.8) Startup tooltips "like CCleaner's Context Menu tool", "like Sysinternals Autoruns" (UI\Xaml\Startup.xaml:23-24) - now say what the buttons do, no other program named.
 - Stays (no way around it): BIOS files come from the PC maker; the free VPN's servers (Cloudflare WARP) and the
   WireGuardNT driver it loads; block lists and DNS services are data, not programs.

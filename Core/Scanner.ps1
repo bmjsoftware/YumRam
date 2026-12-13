@@ -370,7 +370,7 @@ function Get-YumRecordAdvice {
     $g={param([string]$p) try{ if($null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }catch{''} }
     $risk=& $g 'Risk';$cat=& $g 'Category';$advice=& $g 'Advice'
     if(-not $advice){ $k=$null; try{ $k=Get-YumKnownApp -Name (& $g 'Name') -Path (& $g 'Path') -Publisher (& $g 'Publisher') -DisplayName (& $g 'DisplayName') }catch{}; if($null -ne $k -and $risk -ne 'Unknown'){ $advice=$k.Advice } }
-    if($risk -eq 'Unknown' -or $cat -eq 'Unknown'){ return [pscustomobject]@{Label='Careful';Color='#F87171';Why='Not identified yet. Leave it alone until it is researched, or look it up online / open its file location to see what it is.'} }
+    if($risk -eq 'Unknown' -or $cat -eq 'Unknown'){ return [pscustomobject]@{Label='Careful';Color='#F87171';Why='Not identified yet. Leave it alone until it is researched, or search the web for it / open its file location to see what it is.'} }
     if($advice -eq 'Game' -or $cat -match '(?i)game'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='A game or game launcher. Protected while you play.'} }
     if($advice -eq 'Keep'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='Needed for your devices or the PC to work normally.'} }
     if($advice -eq 'YourCall'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='Optional extra. The PC works the same without it; turn it off if you do not use it.'} }

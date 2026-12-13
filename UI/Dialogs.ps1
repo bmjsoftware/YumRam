@@ -850,7 +850,7 @@ function Get-YumAboutPrivacyText {
     # The switches that send something, as they are set on this PC right now.
     $c=$script:Yum.Config
     $on={ param($n,[bool]$d) try{ if($c.Contains($n) -and $null -ne $c[$n]){ return $(if([bool]$c[$n]){'on'}else{'off'}) } }catch{}; return $(if($d){'on'}else{'off'}) }
-    return ('On this PC now: update checks {0}  •  online research for unknown programs {1}  •  downloading shared game results {2}  •  sharing your game benchmark results {3}  •  sharing how your games run {4}.' -f (& $on 'UpdateCheckEnabled' $true),(& $on 'EnableOnlineResearch' $true),(& $on 'CommunityUseShared' $true),(& $on 'CommunityShareEnabled' $false),(& $on 'CommunityGamesShareEnabled' $false))
+    return ('On this PC now: update checks {0}  •  looking up unknown programs online {1}  •  downloading shared game results {2}  •  sharing your game benchmark results {3}  •  sharing how your games run {4}.' -f (& $on 'UpdateCheckEnabled' $true),(& $on 'EnableOnlineResearch' $false),(& $on 'CommunityUseShared' $true),(& $on 'CommunityShareEnabled' $false),(& $on 'CommunityGamesShareEnabled' $false))
 }
 
 function Get-YumCredits {
@@ -1188,7 +1188,7 @@ function Update-YumIntelligenceSelectionPanel {
     # 5.15.2 (user report: a friend did not know what things were for / which device): plain "what is it for".
     try{ if($null -ne $State['SelectedPurpose']){
         $pp=Get-YumPurpose -Name (& $get $r 'Name') -Path (& $get $r 'Path') -Publisher (& $get $r 'Publisher') -DisplayName (& $get $r 'DisplayName')
-        $State.SelectedPurpose.Text=if($pp.Text){$pp.Text}elseif((& $get $r 'Risk') -eq 'Protected'){'Part of Windows or your hardware. Windows needs it to work normally.'}else{'No description found on this PC. "Look it up online" searches for it.'} } }catch{}
+        $State.SelectedPurpose.Text=if($pp.Text){$pp.Text}elseif((& $get $r 'Risk') -eq 'Protected'){'Part of Windows or your hardware. Windows needs it to work normally.'}else{'No description found on this PC. "Search the web" looks for it in your browser.'} } }catch{}
     if($null -ne $State.SelectedMeta){$State.SelectedMeta.Text=($meta -join '  •  ')}
     # 5.15.2: one clear piece of advice + open file location / look it up online.
     try{
@@ -1368,9 +1368,9 @@ $stateLabel=if($null -ne $r.StateText){[string]$r.StateText}else{if($r.Live){'LI
         $state.SearchOnline.Add_Click({param($s,$e) try{
             $r=$s.Tag.ListView.SelectedItem; if($null -eq $r){return}
             $n=[string]$r.Name; $pub=''; try{ $pub=[string]$r.Publisher }catch{}; if($pub -eq 'Unknown'){$pub=''}
-            $q=('What is "{0}" {1} on Windows, and is it safe?' -f ($n -replace '\.exe$',''),$pub).Replace('  ',' ')
-            Start-Process ('https://www.google.com/search?udm=50&q='+[uri]::EscapeDataString($q))   # 5.27.4: Google's AI Mode answers it
-        }catch{ Write-YumLogException -Context 'Look it up online failed' -Exception $_.Exception } })
+            # 5.28.8 (CEO): no Google AI Mode - a plain web search you start yourself; the button says what goes where.
+            Start-Process (Get-YumProgramSearchUrl -Name ($n -replace '\.exe$','') -Publisher $pub)
+        }catch{ Write-YumLogException -Context 'Search the web failed' -Exception $_.Exception } })
         $state.ResearchSelected.Add_Click({param($s,$e)try{
             $ctx=$s.Tag;$item=$ctx.ListView.SelectedItem
             if($null -eq $item){Set-YumFooter 'Select an item first.';return}

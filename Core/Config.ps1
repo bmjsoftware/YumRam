@@ -666,6 +666,9 @@ function Initialize-YumConfig {
         foreach($g in @('cod','GenshinImpact','YuanShen','StarRail','ZenlessZoneZero','League of Legends','dota2','Marvel-Win64-Shipping','RustClient','PathOfExile','PathOfExileSteam','PathOfExile_x64','PathOfExile_x64Steam','FC25','FC26','RDR2','GTA5_Enhanced')){ if(-not (Test-YumNameInList -Name $g -List $kg.ToArray())){ $kg.Add($g) } }
         $script:Yum.Config['KnownGames']=[string[]]$kg.ToArray(); $script:Yum.Config['KnownGames5288']=$true
     }
+    # 5.28.8 (CEO), once: looking up unknown programs online became opt-in - off unless you turn it on. Setup ticked it for
+    # everyone, so a saved "on" was not a real choice: it goes off one time; turning it on again in Settings is kept.
+    if(-not $script:Yum.Config.Contains('OnlineLookupsOptIn5288')){ $script:Yum.Config.EnableOnlineResearch=$false; $script:Yum.Config.OnlineLookupsOptIn5288=$true }
     Import-YumInstallChoices
     $versionPath=Join-Path $script:Yum.Root 'VERSION'
     $runtimeVersion=''

@@ -249,7 +249,9 @@ static class YumramSetup
             // Privacy (issue #9): what contacts a service on its own, switchable before YUMRAM first runs.
             var priv = new Label { Text = "Privacy - these connect on their own (you can change them later in Settings):", AutoSize = false, Size = new Size(470, 20), Location = new Point(26, 260), ForeColor = Color.FromArgb(207, 168, 255) };
             updates = new CheckBox { Text = "Check GitHub for YUMRAM updates", Checked = CurrentChoice(dir, ChoiceKeys[0], true), AutoSize = true, Location = new Point(26, 284) };
-            research = new CheckBox { Text = "Online research: send an unknown program's name to Bing", Checked = CurrentChoice(dir, ChoiceKeys[1], true), AutoSize = true, Location = new Point(26, 310) };
+            // 5.28.8 (CEO): opt-in. A saved "on" counts only after 5.28.8 switched the old default off once
+            // (OnlineLookupsOptIn5288) - before that it was setup's own tick, not the user's choice.
+            research = new CheckBox { Text = "Look up unknown programs online (Bing, Pollinations.ai, Wikipedia)", Checked = CurrentChoice(dir, "OnlineLookupsOptIn5288", false) && CurrentChoice(dir, ChoiceKeys[1], false), AutoSize = true, Location = new Point(26, 310) };
             shared = new CheckBox { Text = "Download other players' shared game results (GitHub)", Checked = CurrentChoice(dir, ChoiceKeys[2], true), AutoSize = true, Location = new Point(26, 336) };
             var note = new Label { Text = "Sharing your own results stays off unless you choose it. The VPN, virus scanner and look-ups only connect when you use them.", AutoSize = false, Size = new Size(470, 36), Location = new Point(26, 362), ForeColor = Color.FromArgb(190, 180, 205) };
             var policy = new LinkLabel { Text = "Read the privacy policy", AutoSize = true, Location = new Point(26, 400), LinkColor = Color.FromArgb(207, 168, 255), ActiveLinkColor = Color.White };

@@ -121,7 +121,7 @@ function Get-YumProgramDescription {
     $kind=Get-YumProgramKind -Name $name -Publisher $pub
     if($kind){ $parts+=$kind.Text }
     if($pub){ $parts+=('Made by {0}.' -f $pub.Trim().TrimEnd('.')) }
-    if(-not $parts.Count){ $parts+='YUMRAM has no description for this one - use "Look it up" or "Ask Google AI".' }
+    if(-not $parts.Count){ $parts+='YUMRAM has no description for this one - use "Look it up".' }
     return ($parts -join ' ')
 }
 
@@ -171,7 +171,7 @@ function Get-YumProgramOnlineSummary {
         try{ $cache[$key]=@{Ok=$true;Text=$result.Text;Url='';Title='';Source='AI';At=(Get-Date).ToString('o')}; ($cache | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $cachePath -Encoding UTF8 }catch{}
         return $result
     }
-    $result=[pscustomobject]@{Ok=$false;Text=$(if([int]$ai.RetryAfter -gt 0){'The free AI answers one question every 45 seconds - try again in {0} s, or use "Ask Google AI".' -f [int]$ai.RetryAfter}else{'No clear answer about "{0}". Try "Ask Google AI".' -f $clean});Url='';Title='';Source=''}
+    $result=[pscustomobject]@{Ok=$false;Text=$(if([int]$ai.RetryAfter -gt 0){'The free AI answers one question every 45 seconds - try again in {0} s.' -f [int]$ai.RetryAfter}else{'No clear answer about "{0}" online.' -f $clean});Url='';Title='';Source=''}
     try{
         [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
         $headers=@{'User-Agent'='YUMRAM-PC-care/5.18'}
@@ -193,7 +193,7 @@ function Get-YumProgramOnlineSummary {
             }
             if($result.Ok){ break }
         }
-    }catch{ return [pscustomobject]@{Ok=$false;Text=('Could not get an answer online ({0}). Try "Ask Google AI".' -f $_.Exception.Message);Url='';Title='';Source=''} }
+    }catch{ return [pscustomobject]@{Ok=$false;Text=('Could not get an answer online ({0}).' -f $_.Exception.Message);Url='';Title='';Source=''} }
     if(-not $result.Ok -and [int]$ai.RetryAfter -gt 0){ return $result }   # busy, not "unknown": nothing saved
     try{ $cache[$key]=@{Ok=$result.Ok;Text=$result.Text;Url=$result.Url;Title=$result.Title;Source=[string]$result.Source;At=(Get-Date).ToString('o')}; ($cache | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $cachePath -Encoding UTF8 }catch{}
     return $result
@@ -202,7 +202,7 @@ function Get-YumProgramOnlineSummary {
 # ---- 5.28.7 (user: "look it up should show in a pop-up; I'd rather the program retrieve the information than call
 # Google, but that's a nice fallback"): what a program is, from Windows' own package catalogue (winget) - the same
 # catalogue the Updates page uses. Only when that has no description: the free AI answer / Wikipedia (online lookups
-# setting). "Ask Google AI" stays as the last resort.
+# setting, off unless turned on). Search the web (Bing, in your browser) is the last resort, on a click.
 
 function Invoke-YumWingetReadTimed {
     # A read-only winget command with a hard time limit (winget can hang on a slow source). @{Code;Lines;TimedOut}.
@@ -313,9 +313,10 @@ function Get-YumProgramInfo {
 }
 function Get-YumProgramSearchUrl {
     param([string]$Name,[string]$Publisher='')
-    $q=('{0} {1} what is it, is it safe to uninstall' -f ((ConvertTo-YumCleanProgramName $Name) -replace '\s+v?\d[\w\.\-]*$',''),(ConvertTo-YumCleanPublisher $Publisher)).Replace('  ',' ')
-    # 5.27.4 (user: "search on Google then use AI mode"): Google's AI Mode (udm=50) answers the question in the browser.
-    return ('https://www.google.com/search?udm=50&q={0}' -f [uri]::EscapeDataString($q))
+    $q=('{0} {1}' -f ((ConvertTo-YumCleanProgramName $Name) -replace '\s+v?\d[\w\.\-]*$',''),(ConvertTo-YumCleanPublisher $Publisher)).Replace('  ',' ')
+    # 5.28.8 (CEO): no more Google AI Mode button - a plain Bing search with only the name and publisher, opened in your browser
+    # when you press Search the web (the same search service the online lookups name).
+    return ('https://www.bing.com/search?q={0}' -f [uri]::EscapeDataString($q))
 }
 
 function Get-YumMsiProductState {

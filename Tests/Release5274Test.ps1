@@ -48,7 +48,7 @@ try{
     # "Look it up": free AI answer first (no key), Wikipedia after; "Ask Google AI" opens Google's AI Mode.
     $un=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Uninstaller.ps1'))
     Assert-That ($un -match 'https://text\.pollinations\.ai/openai' -and $un -match 'FREE_LIMIT' -and $un -notmatch '(?i)api[_-]?key\s*=') 'Free keyless AI lookup, rate limit handled, no key in the code'
-    Assert-That ((Get-YumProgramSearchUrl -Name 'Call of Duty' -Publisher 'Activision') -match '^https://www\.google\.com/search\?udm=50&q=') 'Ask Google AI opens AI Mode'    Assert-That ($ui -match 'function Start-YumForcedRemoval' -and $ui -match 'Remove it anyway\?' -and $ui -match 'is managed by \$launcher') 'Forced removal is offered for launcher games and after "Stop waiting"'
+    Assert-That ((Get-YumProgramSearchUrl -Name 'Call of Duty' -Publisher 'Activision') -match '^https://www\.bing\.com/search\?q=') 'Search the web opens a plain Bing search (5.28.8: no Google AI Mode)'    Assert-That ($ui -match 'function Start-YumForcedRemoval' -and $ui -match 'Remove it anyway\?' -and $ui -match 'is managed by \$launcher') 'Forced removal is offered for launcher games and after "Stop waiting"'
 
     # Disk cleanup: an empty folder made just now is kept; an empty folder older than the cutoff goes.
     . (Join-Path $repoRoot 'Core\DiskCleanup.ps1'); Initialize-YumDiskWalkType

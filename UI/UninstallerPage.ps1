@@ -439,15 +439,15 @@ function Stop-YumProgramInfoLookup {
 function Show-YumProgramInfoWindow {
     # 5.28.7 (user: "look it up should show in a pop-up; I'd rather the program retrieve the information than call
     # Google, but it's a nice fallback"). Windows' package catalogue (winget) first, read in the background with a time
-    # limit; the free AI answer / Wikipedia only when that has no description and online lookups are on; "Ask Google
-    # AI" is the last resort. -NoShow: tests (no window, no lookup).
+    # limit; the free AI answer / Wikipedia only when that has no description and online lookups are on (off unless
+    # turned on, 5.28.8); Search the web (Bing, in your browser, on a click) is the last resort. -NoShow: tests (no window, no lookup).
     param([hashtable]$State,[switch]$NoShow)
     $p=$State.Ui.Items.SelectedItem; if($null -eq $p){ return $null }
     [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ProgramInfo.xaml')
     $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
-    $ui=@{}; foreach($n in 'Heading','Sub','BusyStrip','BusyText','What','Source','Facts','FactsText','Advice','Close','Homepage','Google'){ $ui[$n]=$w.FindName($n) }
+    $ui=@{}; foreach($n in 'Heading','Sub','BusyStrip','BusyText','What','Source','Facts','FactsText','Advice','Close','Homepage','WebSearch'){ $ui[$n]=$w.FindName($n) }
     $st=@{Window=$w;Ui=$ui;Program=$p;Ps=$null;Timer=$null;Url='';Started=(Get-Date);Slot=[hashtable]::Synchronized(@{Cancel=$false;Proc=$null})}
-    foreach($c in 'Close','Homepage','Google'){ $ui[$c].Tag=$st }
+    foreach($c in 'Close','Homepage','WebSearch'){ $ui[$c].Tag=$st }
     $w.Tag=$st
     $w.Title=('YUMRAM - What is {0}?' -f [string]$p.Name)
     $ui.Heading.Text=[string]$p.Name; $ui.Sub.Text=[string]$p.SubTitle
@@ -456,7 +456,7 @@ function Show-YumProgramInfoWindow {
     $extra=@(); if([string]$p.SizeText -ne '—'){ $extra+=('It uses {0}.' -f $p.SizeText) }; if([string]$p.DateText -ne '—'){ $extra+=('Installed {0}.' -f $p.DateText) }
     $ui.Advice.Text=(@([string]$p.Why)+$extra | Where-Object { $_ }) -join ' '
     $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
-    $ui.Google.Add_Click({param($s,$e) try{ $q=$s.Tag.Program; Start-Process (Get-YumProgramSearchUrl -Name ([string]$q.Name) -Publisher ([string]$q.Publisher)) }catch{} })
+    $ui.WebSearch.Add_Click({param($s,$e) try{ $q=$s.Tag.Program; Start-Process (Get-YumProgramSearchUrl -Name ([string]$q.Name) -Publisher ([string]$q.Publisher)) }catch{} })
     $ui.Homepage.Add_Click({param($s,$e) try{ if([string]$s.Tag.Url -match '^https://'){ Start-Process ([string]$s.Tag.Url) } }catch{} })
     if($NoShow){ return $st }
     $online=[bool]$script:Yum.Config['EnableOnlineResearch']
@@ -514,9 +514,9 @@ function Set-YumProgramInfoResult {
         }
         return
     }
-    $more=$(if($off){' Online lookups are off (Settings > Privacy and data), so nothing else was asked.'}elseif($null -ne $onl -and [string]$onl.Text){' '+[string]$onl.Text}else{''})
-    $ui.Source.Text=('{0}{1} Above is what YUMRAM knows itself; "Ask Google AI" can search for more.' -f $why,$more)
-    try{ $ui.Google.Style=$ui.Google.TryFindResource('ScanButton') }catch{}
+    $more=$(if($off){' Looking up unknown ones online is off (Settings > Privacy and data), so nothing was sent.'}elseif($null -ne $onl -and [string]$onl.Text){' '+[string]$onl.Text}else{''})
+    $ui.Source.Text=('{0}{1} Above is what YUMRAM knows itself; Search the web looks further in your browser.' -f $why,$more)
+    try{ $ui.WebSearch.Style=$ui.WebSearch.TryFindResource('ScanButton') }catch{}
 }
 
 function Show-YumUninstaller {
@@ -524,11 +524,10 @@ function Show-YumUninstaller {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Uninstaller.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','AllLeftovers','Reload','BusyStrip','BusyText','BusyCount','BusyBar','AdminPill','AdminText','SumCount','SumSize','SumRecent','SumBiggest','Search','SearchHint','SortBy','PanelLabel','ExplainTitle','ExplainSub','ExplainAdvice','ExplainBody','ExplainPath','Uninstall','OpenLocation','Close','Details','History','LookUp','WebSearch','OnlineText','OnlineSource'){ $ui[$n]=$window.FindName($n) }
+        foreach($n in 'Items','AllLeftovers','Reload','BusyStrip','BusyText','BusyCount','BusyBar','AdminPill','AdminText','SumCount','SumSize','SumRecent','SumBiggest','Search','SearchHint','SortBy','PanelLabel','ExplainTitle','ExplainSub','ExplainAdvice','ExplainBody','ExplainPath','Uninstall','OpenLocation','Close','Details','History','LookUp','OnlineText','OnlineSource'){ $ui[$n]=$window.FindName($n) }
         $state=@{Window=$window;Ui=$ui;All=@();Shown=@();Busy=$false;Current=$null;WaitTimer=$null}
         $window.Tag=$state
-        foreach($c in 'Items','AllLeftovers','Reload','Search','SortBy','Uninstall','OpenLocation','Close','LookUp','WebSearch','OnlineSource'){ $ui[$c].Tag=$state }
-        $ui.WebSearch.Add_Click({param($s,$e) try{ $p=$s.Tag.Ui.Items.SelectedItem; if($p){ Start-Process (Get-YumProgramSearchUrl -Name ([string]$p.Name) -Publisher ([string]$p.Publisher)) } }catch{} })
+        foreach($c in 'Items','AllLeftovers','Reload','Search','SortBy','Uninstall','OpenLocation','Close','LookUp','OnlineSource'){ $ui[$c].Tag=$state }
         # 5.28.6 (GitHub #37): the source link is a button now - mouse, Enter and Space all open it.
         $ui.OnlineSource.Add_Click({param($s,$e) try{ if([string]$s.ToolTip -match '^https://'){ Start-Process ([string]$s.ToolTip) } }catch{} })
         $ui.LookUp.Add_Click({param($s,$e) Start-YumProgramLookup -State $s.Tag })

@@ -368,7 +368,7 @@
   "IntelligenceResearchEnabled": true,
   "IntelligenceIntroDone": false,
   "Theme": "Dark",
-  "EnableOnlineResearch": true,
+  "EnableOnlineResearch": false,
   "ShowTrayIcon": true,
   "MinimizeToTray": true,
   "CloseToBackground": true,
