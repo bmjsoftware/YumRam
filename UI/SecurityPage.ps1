@@ -87,6 +87,7 @@ function Update-YumVpnHero {
         $ui.SumFix.Text=$(if($on[0].Data -and -not [bool]$on[0].Data.KillSwitch){'The VPN server stopped answering, so websites may not load. Press Reconnect, or turn the VPN off.'}else{'The VPN server stopped answering. The kill switch keeps blocking, so nothing goes around the VPN. Press Reconnect, or turn the VPN off for internet without it.'})
         if($ui.Contains('HeroOff')){ $ui.HeroOff.Visibility='Visible' }
         $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource('Warning')
+        if(Test-YumVpnRepairNeeded -Tunnel $on[0].Data){ $ui.SumFix.Text='This VPN needs a repair: press Turn VPN off, then Connect - YUMRAM repairs it (Windows asks for permission once).' }
         $ui.HeroAct.Content='Reconnect'; $ui.HeroAct.Tag=$on[0]; $ui.HeroAct.Visibility='Visible'; $State['HeroAction']='wgreconnect'
         try{ Invoke-YumVpnPendingReconnect -State $State }catch{}
     } elseif($on.Count){
@@ -171,6 +172,7 @@ function Update-YumVpnSimple {
         $ui.BigPowerText.Text='Reconnect'   # 5.28.9 (GitHub #60): see Update-YumVpnHero
         $ui.BigState.Text='VPN not working'
         $ui.BigSub.Text=$(if($on[0].Row.Data -and -not [bool]$on[0].Row.Data.KillSwitch){'The VPN server stopped answering, so websites may not load. Press Reconnect, or turn the VPN off.'}else{'The VPN server stopped answering. The kill switch keeps blocking, so nothing goes around the VPN. Press Reconnect, or turn the VPN off for internet without it.'})
+        if(Test-YumVpnRepairNeeded -Tunnel $on[0].Row.Data){ $ui.BigSub.Text='This VPN needs a repair: press Turn VPN off, then Connect - YUMRAM repairs it (Windows asks for permission once).' }
     } elseif($on.Count){
         $ui.BigPower.Background=$ui.BigState.TryFindResource('Success'); $ui.BigPower.Foreground=$ui.BigState.TryFindResource('Bg')
         $ui.BigPowerText.Text='Disconnect'
@@ -266,6 +268,20 @@ function Invoke-YumVpnLivenessWatch {
         try{ Show-YumToast -Text ('The VPN server stopped answering ({0}). Open the VPN page and press Reconnect.' -f $bad.Label) -Kind 'Warn' -Seconds 8 }catch{}
         try{ $pg=$script:Yum.Pages['Vpn']; if($pg -and $pg.Window.Tag){ Update-YumWireGuardRows -State $pg.Window.Tag } }catch{}
     }
+}
+
+function Test-YumVpnRepairNeeded {
+    # 5.28.9 (CEO, option C): inside the kill switch's block YUMRAM cannot reach Cloudflare to repair the free VPN, and
+    # the block never gets a hole for it. So "No answer" keeps Reconnect and Turn VPN off (neither asks for permission),
+    # and when YUMRAM knows a repair is needed (Cloudflare forgot this PC, or the engine runs a key Cloudflare does not
+    # know) the line says so: turn the VPN off, then Connect repairs it with one Windows prompt.
+    param($Tunnel)
+    try{
+        if($null -ne $Tunnel -and (Test-YumWarpTunnel $Tunnel)){
+            return ([string]$script:Yum['WarpHealth'] -eq 'Gone' -or [bool]$script:Yum.Config['WarpNeedsRepair'] -or (Test-YumWarpKeyMismatch))
+        }
+    }catch{}
+    return $false
 }
 
 function Invoke-YumVpnTurnOffDead {

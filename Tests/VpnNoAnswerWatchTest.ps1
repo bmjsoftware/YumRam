@@ -92,6 +92,22 @@ Assert-That (Test-YumTunnelReconnectInPlace -Name 'yum-test') 'Engine 5.28.9.1: 
 Assert-That (-not (Test-YumTunnelReconnectInPlace -Name 'other')) 'No status file: the old way.'
 Assert-That (-not (Request-YumTunnelReconnect -Name 'other')) 'An unknown tunnel is not asked.'
 Assert-That (-not (Request-YumTunnelReconnect -Name 'yum-test')) 'A tunnel service that is not there: $false, no error.'
+# CEO (option C): inside the block YUMRAM cannot repair the free VPN (no hole for it). Reconnect stays; the line says
+# "turn the VPN off, then Connect repairs it" only when YUMRAM knows a repair is needed.
+function Test-YumWarpTunnel { param($Tunnel) [string]$Tunnel.Name -eq 'yum-warp' }
+$script:mismatch=$false; function Test-YumWarpKeyMismatch { $script:mismatch }
+$keepNeeds=$script:Yum.Config['WarpNeedsRepair']; $keepHealth=$script:Yum['WarpHealth']
+try{
+    $script:Yum.Config['WarpNeedsRepair']=$false; $script:Yum['WarpHealth']=$null
+    Assert-That (-not (Test-YumVpnRepairNeeded -Tunnel ([pscustomobject]@{Name='yum-warp'}))) 'The free VPN with nothing known: plain Reconnect.'
+    $script:mismatch=$true
+    Assert-That (Test-YumVpnRepairNeeded -Tunnel ([pscustomobject]@{Name='yum-warp'})) 'A key Cloudflare does not know: the repair line.'
+    Assert-That (-not (Test-YumVpnRepairNeeded -Tunnel ([pscustomobject]@{Name='yum-test'}))) 'Your own tunnel: never the free-VPN repair.'
+    $script:mismatch=$false; $script:Yum['WarpHealth']='Gone'
+    Assert-That (Test-YumVpnRepairNeeded -Tunnel ([pscustomobject]@{Name='yum-warp'})) 'Cloudflare forgot this PC: the repair line.'
+    Assert-That (-not (Test-YumVpnRepairNeeded -Tunnel $null)) 'No tunnel: no repair line.'
+} finally { $script:Yum.Config['WarpNeedsRepair']=$keepNeeds; $script:Yum['WarpHealth']=$keepHealth }
+
 # Wiring: the main timer runs the watch, the tray has the item and a clickable message, the page reconnects.
 $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1'))
 $tr=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Tray.ps1'))
