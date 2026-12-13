@@ -84,6 +84,27 @@ function Test-YumRestartPending {
     return $false
 }
 
+function Get-YumFreeSpaceHealth {
+    # Free space on the Windows drive and on every other drive with a letter (5.28.8); Get-YumHealthReport runs it.
+    # 5.28.8 (owner: "it really only registars one drive usally os drive but shouldnt it do all"): every ready drive
+    # with a letter is checked and named; recovery and restore partitions have no letter and are never looked at.
+    $drives=@(Get-YumLocalDrives); $ok=New-Object System.Collections.Generic.List[string]
+    foreach($o in @($drives | Where-Object { -not $_.IsSystem })){
+        $op=100.0*$o.Free/$o.Total; $full=[math]::Round(100-$op)
+        $otxt=('{0:N0} GB free of {1:N0} GB on {2}{3} ({4:N0}% free)' -f ($o.Free/1GB),($o.Total/1GB),$o.Letter,$(if($o.Label){' ('+$o.Label+')'}else{''}),$op)
+        if($op -lt 8){ New-YumHealthItem 'Disk' ('{0} is {1}% full' -f $o.Letter,$full) 'Bad' $otxt ('Almost no room left on {0}: programs and games saved there can fail to save or update. Move or delete large files - What''s using my disk shows the biggest.' -f $o.Letter) 'DiskCleanup' }
+        elseif($op -lt 15){ New-YumHealthItem 'Disk' ('{0} is {1}% full' -f $o.Letter,$full) 'Warning' $otxt ('Keep some room free on {0} so games and programs there can update.' -f $o.Letter) 'DiskCleanup' }
+        else{ $ok.Add(('{0} {1:N0} GB free' -f $o.Letter,($o.Free/1GB))) }
+    }
+    $sysT=@($drives | Where-Object { $_.IsSystem } | Select-Object -First 1)
+    if($sysT.Count){ $s0=$sysT[0]; $pct=100.0*$s0.Free/$s0.Total; $txt=('{0:N0} GB free of {1:N0} GB on {2} ({3:N0}%)' -f ($s0.Free/1GB),($s0.Total/1GB),$s0.Letter,$pct) }
+    else{ $sd=$env:SystemDrive; $d=[IO.DriveInfo]::new($sd); $pct=100.0*$d.AvailableFreeSpace/$d.TotalSize; $txt=('{0:N0} GB free of {1:N0} GB on {2} ({3:N0}%)' -f ($d.AvailableFreeSpace/1GB),($d.TotalSize/1GB),$sd,$pct) }
+    if($ok.Count){ $txt+=('; ' + ($ok -join ', ')) }
+    if($pct -lt 8){ New-YumHealthItem 'Disk' 'The Windows drive is almost full' 'Bad' $txt 'Below ~10% free, Windows updates fail and the PC slows down. Clean junk, then look at What''s using my disk.' 'DiskCleanup' }
+    elseif($pct -lt 15){ New-YumHealthItem 'Disk' 'The Windows drive is getting full' 'Warning' $txt 'Keep at least 15% free so updates and the page file have room.' 'DiskCleanup' }
+    else{ New-YumHealthItem 'Disk' 'Enough free space' 'Good' $txt '' 'DiskCleanup' }
+}
+
 function Get-YumHealthReport {
     # Runs every check; $Progress (synchronized hashtable) gets Done/Total/Step for the progress bar. Each check is
     # isolated: one that fails becomes an Info line, never a broken report. -Offline skips the internet checks.
@@ -166,12 +187,7 @@ function Get-YumHealthReport {
         elseif($b -ge 300MB){ New-YumHealthItem 'Disk' ('{0} of junk can be cleaned' -f $txt) 'Info' 'Temporary files and caches that rebuild themselves.' '' 'DiskCleanup' 'Optional' }
         else{ New-YumHealthItem 'Disk' 'Little junk' 'Good' ('{0} of caches and temporary files.' -f $txt) '' 'DiskCleanup' }
     }
-    & $add 'Free space' {
-        $sd=$env:SystemDrive; $d=[IO.DriveInfo]::new($sd); $pct=100.0*$d.AvailableFreeSpace/$d.TotalSize
-        $txt=('{0:N0} GB free of {1:N0} GB on {2} ({3:N0}%)' -f ($d.AvailableFreeSpace/1GB),($d.TotalSize/1GB),$sd,$pct)
-        if($pct -lt 8){ New-YumHealthItem 'Disk' 'The Windows drive is almost full' 'Bad' $txt 'Below ~10% free, Windows updates fail and the PC slows down. Clean junk, then look at What''s using my disk.' 'DiskCleanup' }
-        elseif($pct -lt 15){ New-YumHealthItem 'Disk' 'The Windows drive is getting full' 'Warning' $txt 'Keep at least 15% free so updates and the page file have room.' 'DiskCleanup' }
-        else{ New-YumHealthItem 'Disk' 'Enough free space' 'Good' $txt '' 'DiskCleanup' }
+    & $add 'Free space' { Get-YumFreeSpaceHealth
     }
     & $add 'Startup apps' {
         $s=@(Get-YumStartupApps | Where-Object { $_.Enabled -and [string]$_.Suggestion -match '^Turn off' })

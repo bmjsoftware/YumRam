@@ -251,7 +251,8 @@ function Format-YumDiskLines {
         $name=('Disk {0}' -f $d.Number); if($d.Letters){$name+=(' ({0})' -f $d.Letters)}; if($d.Type){$name+=(' '+$d.Type)}
         if($null -eq $d.ActivePercent){ $name } else { ('{0}: {1} % busy · read {2} · write {3} · {4:N1} ms' -f $name,$d.ActivePercent,(Format-YumDiskSpeed $d.ReadMBs),(Format-YumDiskSpeed $d.WriteMBs),[double]$d.ResponseMs) }
     }
-    $space=foreach($v in @($Disk.Drives | Where-Object { $_.Letter -ne $SkipDrive })){ ('{0}  {1:N0} GB free of {2:N0} GB' -f $v.Letter,[double]$v.FreeGB,[double]$v.TotalGB) }
+    # 5.28.8: a drive over 90 % full says so, like the Windows drive's bar.
+    $space=foreach($v in @($Disk.Drives | Where-Object { $_.Letter -ne $SkipDrive })){ ('{0}  {1:N0} GB free of {2:N0} GB{3}' -f $v.Letter,[double]$v.FreeGB,[double]$v.TotalGB,$(if([double]$v.TotalGB -gt 0 -and [double]$v.FreeGB/[double]$v.TotalGB -lt 0.10){' - almost full'}else{''})) }
     return ((@($lines)+@($space) | Where-Object { $_ }) -join [Environment]::NewLine)
 }
 

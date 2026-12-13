@@ -327,6 +327,28 @@ function Get-YumRecycleBinFolders {
     @([IO.DriveInfo]::GetDrives() | Where-Object { try{ $_.IsReady -and $_.DriveType -in 'Fixed','Removable' }catch{$false} } | ForEach-Object { Join-Path $_.RootDirectory.FullName ('$Recycle.Bin\'+$sid) } | Where-Object { [IO.Directory]::Exists($_) })
 }
 
+function Get-YumLocalDrives {
+    # 5.28.8 (owner: "it really only registars one drive usally os drive but shouldnt it do all"): every ready local drive
+    # with a letter - C:, D:, ... (and USB drives with -Removable). Recovery and restore partitions have no letter, so
+    # Windows never lists them here and they are never looked at. Tests set $script:YumTestDrives to a fake list.
+    param([switch]$Removable)
+    $sys=([string]$env:SystemDrive).TrimEnd('\').ToUpperInvariant()
+    $types=@('Fixed'); if($Removable){ $types+='Removable' }
+    $src=@(); try{ $tv=Get-Variable -Name YumTestDrives -Scope Script -ValueOnly -ErrorAction Stop; if($null -ne $tv){ $src=@($tv) } }catch{}
+    if(-not $src.Count){
+        $src=@([IO.DriveInfo]::GetDrives() | ForEach-Object { try{ if($_.IsReady){ [pscustomobject]@{Letter=$_.Name.TrimEnd('\');Label=[string]$_.VolumeLabel;Type=[string]$_.DriveType;Free=[long]$_.AvailableFreeSpace;Total=[long]$_.TotalSize} } }catch{} })
+    }
+    @($src | Where-Object { $_ -and [string]$_.Type -in $types -and [long]$_.Total -gt 0 -and [string]$_.Letter -match '^[A-Za-z]:$' } | ForEach-Object {
+        [pscustomobject]@{Letter=([string]$_.Letter).ToUpperInvariant();Label=[string]$_.Label;Type=[string]$_.Type;Free=[long]$_.Free;Total=[long]$_.Total;IsSystem=(([string]$_.Letter).ToUpperInvariant() -eq $sys)}
+    } | Sort-Object @{e={-not $_.IsSystem}},Letter)
+}
+
+function Get-YumLocalDrivesFree {
+    # Free bytes over every ready lettered drive (fixed and USB) - "space freed" after a cleanup counts all of them,
+    # because the Recycle Bins of other drives are emptied too.
+    $t=0L; foreach($d in @(Get-YumLocalDrives -Removable)){ $t+=[long]$d.Free }; return $t
+}
+
 function Get-YumFixedDriveRoots {
     # Every ready local drive (fixed or USB): C:\, D:\ … Network drives are left alone.
     @([IO.DriveInfo]::GetDrives() | Where-Object { try{ $_.IsReady -and $_.DriveType -in 'Fixed','Removable' }catch{$false} } | ForEach-Object { $_.RootDirectory.FullName })
@@ -453,6 +475,7 @@ function Invoke-YumDiskCleanup {
     Initialize-YumDiskWalkType
     $admin=$false; try{ $admin=Test-YumIsElevated }catch{}
     $free0=0L; try{ $free0=[long](New-Object IO.DriveInfo ($env:SystemDrive)).AvailableFreeSpace }catch{}
+    $all0=0L; $nDrives=0; try{ $all0=Get-YumLocalDrivesFree; $nDrives=@(Get-YumLocalDrives -Removable).Count }catch{}   # 5.28.8: every drive
     $deletedList=New-Object System.Collections.Generic.List[string]
     $cats=@(Get-YumDiskCleanOrder -Categories @(Get-YumDiskJunkCategories | Where-Object { $Keys -contains $_.Key }))
     if($null -ne $Progress){ $Progress.Total=$cats.Count; $Progress.Done=0; $Progress.Freed=0L; $Progress.Finished=$false }
@@ -491,14 +514,15 @@ function Invoke-YumDiskCleanup {
         [IO.File]::WriteAllLines((Get-YumDiskCleanupLogPath),[string[]]($head+$tools+@($deletedList)),(New-Object Text.UTF8Encoding($true)))
     }catch{}
     $free1=0L; try{ $free1=[long](New-Object IO.DriveInfo ($env:SystemDrive)).AvailableFreeSpace }catch{}
+    $all1=0L; try{ $all1=Get-YumLocalDrivesFree }catch{}
     if($null -ne $Progress){ $Progress.Current=''; $Progress.Finished=$true }
     try{
         $script:Yum.Config['DiskCleanupLast']=(Get-Date).ToString('o')
         $script:Yum.Config['DiskCleanupFreedTotal']=[double]$script:Yum.Config['DiskCleanupFreedTotal']+$total
         [void](Save-YumConfig)
-        Write-YumLog ('Disk cleanup{0}: freed {1} ({2}); Windows drive free {3} -> {4}.' -f $(if($Automatic){' (automatic)'}else{''}),(Format-YumBytes $total),(($out | Where-Object { $_.Freed -gt 0 } | ForEach-Object { '{0} {1}' -f $_.Name,(Format-YumBytes $_.Freed) }) -join ', '),(Format-YumBytes $free0),(Format-YumBytes $free1))
+        Write-YumLog (('Disk cleanup{0}: freed {1} ({2}); Windows drive free {3} -> {4}.' -f $(if($Automatic){' (automatic)'}else{''}),(Format-YumBytes $total),(($out | Where-Object { $_.Freed -gt 0 } | ForEach-Object { '{0} {1}' -f $_.Name,(Format-YumBytes $_.Freed) }) -join ', '),(Format-YumBytes $free0),(Format-YumBytes $free1)) + $(if($nDrives -gt 1){ ' All {0} drives together: {1} -> {2} free.' -f $nDrives,(Format-YumBytes $all0),(Format-YumBytes $all1) }else{ '' }))
     }catch{}
-    return [pscustomobject]@{Rows=$out;Freed=$total;DriveFreeBefore=$free0;DriveFreeAfter=$free1}
+    return [pscustomobject]@{Rows=$out;Freed=$total;DriveFreeBefore=$free0;DriveFreeAfter=$free1;AllFreeBefore=$all0;AllFreeAfter=$all1;Drives=$nDrives}
 }
 
 function Get-YumDiskUsage {

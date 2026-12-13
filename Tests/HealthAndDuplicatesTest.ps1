@@ -16,6 +16,32 @@ New-Item -ItemType Directory "$tmp\a","$tmp\b","$tmp\c" | Out-Null
     $s=Get-YumHealthScore -Items @($g,$w,$b); Assert-That ($s.Score -eq 80 -and $s.Bad -eq 1 -and $s.Warning -eq 1) ("One problem and one warning = 80, got {0}" -f $s.Score)
     Assert-That ((Get-YumHealthScore -Items @(1..10 | ForEach-Object { $b })).Score -eq 40) 'Problems are capped (score never below 40 from problems alone).'
     Assert-That ($w.ActionText -match '^Open .+ ›$' -and $w.Page -eq 'DiskCleanup') 'Every line opens its page.'
+    # 1b. 5.28.8 (owner: "it really only registars one drive usally os drive but shouldnt it do all"): every drive with a
+    # letter is checked and named; partitions without a letter (recovery, restore) and network drives never are. The
+    # owner's PC has one drive, so a fake list: C: half full, D: 95% full, a USB stick, a letterless recovery partition.
+    $sysL=([string]$env:SystemDrive).TrimEnd('\').ToUpperInvariant()
+    $script:YumTestDrives=@(
+        [pscustomobject]@{Letter=$sysL;Label='Windows';Type='Fixed';Free=100GB;Total=200GB}
+        [pscustomobject]@{Letter='D:';Label='Games';Type='Fixed';Free=50GB;Total=1000GB}
+        [pscustomobject]@{Letter='E:';Label='USB';Type='Removable';Free=8GB;Total=16GB}
+        [pscustomobject]@{Letter='';Label='RECOVERY';Type='Fixed';Free=0;Total=1GB}
+        [pscustomobject]@{Letter='Z:';Label='NAS';Type='Network';Free=1GB;Total=100GB})
+    try{
+        $ld=@(Get-YumLocalDrives); Assert-That (($ld.Letter -join ',') -eq ($sysL+',D:')) ('Fixed lettered drives only, Windows drive first (got {0}).' -f ($ld.Letter -join ','))
+        Assert-That ((@(Get-YumLocalDrives -Removable).Letter -join ',') -eq ($sysL+',D:,E:')) 'With -Removable the USB stick is counted too; never the recovery partition or the network drive.'
+        Assert-That ((Get-YumLocalDrivesFree) -eq (158GB)) 'Space freed is measured over every local drive (C: + D: + USB).'
+        $fs=@(Get-YumFreeSpaceHealth)
+        $dItem=@($fs | Where-Object { $_.Name -eq 'D: is 95% full' })
+        Assert-That ($dItem.Count -eq 1 -and $dItem[0].State -eq 'Bad' -and $dItem[0].Text -match 'D: \(Games\)' -and $dItem[0].Page -eq 'DiskCleanup') ('A nearly full second drive is named and opens Disk cleanup (got: {0}).' -f (($fs | ForEach-Object { $_.Name+'='+$_.State }) -join '; '))
+        $cItem=@($fs | Where-Object { $_.Name -eq 'Enough free space' }); Assert-That ($cItem.Count -eq 1 -and $cItem[0].Text -match ('on '+$sysL)) 'The Windows drive keeps its own line.'
+        Assert-That (-not @($fs | Where-Object { $_.Text -match 'E:|Z:|RECOVERY' }).Count) 'USB, network and letterless partitions are not health findings.'
+        $script:YumTestDrives=@($script:YumTestDrives[0],[pscustomobject]@{Letter='D:';Label='';Type='Fixed';Free=500GB;Total=1000GB})
+        $fs=@(Get-YumFreeSpaceHealth); Assert-That ($fs.Count -eq 1 -and $fs[0].State -eq 'Good' -and $fs[0].Text -match 'D: 500 GB free') 'Drives with room: one Good line that names them all.'
+        $dl=Format-YumDiskLines ([pscustomobject]@{Disks=@();Drives=@([pscustomobject]@{Letter=$sysL;FreeGB=100;TotalGB=200},[pscustomobject]@{Letter='D:';FreeGB=50;TotalGB=1000})}) -SkipDrive $sysL
+        Assert-That ($dl -match 'D:  50 GB free of 1,?000 GB - almost full' -and $dl -notmatch [regex]::Escape($sysL)) ('The dashboard lists the other drive and says it is almost full (got: {0}).' -f $dl)
+        $dlg=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\DiskCleanupPage.ps1'))
+        Assert-That ($dlg -match 'All \{0\} drives together gained \{1\}') 'After a cleanup the page says what all drives gained.'
+    } finally { Remove-Variable -Name YumTestDrives -Scope Script -ErrorAction SilentlyContinue }
     # 2. Offline report (no internet checks) runs and every line is well formed.
     $pr=[hashtable]::Synchronized(@{Done=0;Total=0;Step=''})
     $sw=[Diagnostics.Stopwatch]::StartNew(); $r=Get-YumHealthReport -Progress $pr -Offline

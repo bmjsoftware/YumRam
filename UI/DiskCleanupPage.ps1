@@ -89,6 +89,8 @@ function Start-YumDiskClean {
         if($null -ne $st2['Progress']){ $st2.Progress.Finished=$true; $st2.Progress.Done=$st2.Progress.Total; $st2.Progress.Freed=[long]$x.Freed; $st2.Progress.Refreshing=$true; Set-YumCleanProgress -State $st2 }
         $lines=@($x.Rows | ForEach-Object { '{0}: {1}{2}' -f $_.Name,(Format-YumBytes $_.Freed),$(if($_.Skipped -gt 0){(' ({0:N0} in use, skipped)' -f $_.Skipped)}elseif($_.Note){' ('+$_.Note+')'}else{''}) })
         $msg=('Freed {0}. Windows drive free: {1} -> {2}.' -f (Format-YumBytes $x.Freed),(Format-YumBytes $x.DriveFreeBefore),(Format-YumBytes $x.DriveFreeAfter))
+        # 5.28.8: the Recycle Bins of other drives are emptied too - say what all drives gained together.
+        if($x.PSObject.Properties['Drives'] -and [int]$x.Drives -gt 1){ $msg+=(' All {0} drives together gained {1}.' -f [int]$x.Drives,(Format-YumBytes ([math]::Max(0L,[long]$x.AllFreeAfter-[long]$x.AllFreeBefore)))) }
         $st2.Ui.LastResult.Text=($msg+[Environment]::NewLine+($lines -join [Environment]::NewLine))
         try{ Show-YumToast -Text $msg }catch{}
         Start-YumDiskMeasure -State $st2 -After $msg
