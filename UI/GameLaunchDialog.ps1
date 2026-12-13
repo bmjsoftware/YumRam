@@ -7,7 +7,7 @@ function Show-YumGameLaunches {
     try{
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\GameLaunches.xaml')
         $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
-    }catch{ Write-YumLogException -Context 'Play with YUMRAM window failed' -Exception $_.Exception; Show-YumMessage -Message 'The Play with YUMRAM window could not be opened. Details are in the log.' -Icon Warning; return }
+    }catch{ Write-YumLogException -Context 'Play with YUMRAM window failed' -Exception $_.Exception; [void](Show-YumProblem -Heading 'The Play with YUMRAM window couldn''t open.' -ErrorInfo $_ -Context 'Play with YUMRAM window' -ActionText 'Try again' -OnAction { Show-YumGameLaunches }); return }   # 5.28.8: Try again and Copy details instead of a pointer to the log
     $ui=@{}
     foreach($n in 'GameList','AddGame','RemoveGame','Editor','Empty','GameName','GameTarget','BrowseTarget','TargetHelp','GameArgs','GameExe','GamePrepare','Play','Shortcut','Problem','Save','Close'){ $ui[$n]=$w.FindName($n) }
     $s=@{ Window=$w; Ui=$ui; Games=(New-Object System.Collections.ArrayList); Index=-1; Loading=$false; Saved=''; RenameFrom=@{} }
@@ -126,6 +126,7 @@ function Update-YumGameLaunchList {
     try{
         $State.Ui.GameList.Items.Clear()
         foreach($g in $State.Games){ [void]$State.Ui.GameList.Items.Add([string]$g.Name) }
+        Set-YumFirstStepButton -Button $State.Ui.AddGame -Empty (@($State.Games).Count -eq 0)   # 5.28.8 (group 7): filled while the list is empty
         $State.Ui.GameList.SelectedIndex=$Select
     } finally { $State.Loading=$false }
     Show-YumGameLaunchInEditor -State $State -Index $Select

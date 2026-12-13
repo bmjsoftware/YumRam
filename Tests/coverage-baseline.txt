@@ -445,7 +445,6 @@ Get-YumViewMode
 Invoke-YumHealthAction
 Save-YumHealthLast
 Start-YumHealthCheck
-Update-YumHealthExplanation
 Update-YumHealthLink
 Update-YumNavBadges
 Update-YumViewModeButtons
@@ -454,7 +453,6 @@ Get-YumHistoryPath
 Get-YumInstalledRamInfo
 Get-YumUiSnapshot
 Invoke-YumApplyTarget
-New-YumGraphText
 Set-YumGraphRange
 Start-YumApplicationUi
 Start-YumFirstIntelligenceScan

@@ -86,7 +86,7 @@ $r=Install-YumUpdate -Info $i -NoRestart
 '@ | Set-Content -LiteralPath $driver -Encoding UTF8
     $out=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $driver -Installed $installed -Feed $feed -Mode tamper -SigDir $sigDir -TestKey $testPub
     Assert-That (($out -join "`n") -match 'STATUS=Available;LATEST=9\.9\.9;SHA=[0-9A-F]{64}') "Checker did not find the update via SHA256SUMS: $out"
-    Assert-That (($out -join "`n") -match 'TAMPER=False;The download does not match') "A tampered download must be refused: $out"
+    Assert-That (($out -join "`n") -match 'TAMPER=False;The update download was damaged, so YUMRAM didn''t install it') "A tampered download must be refused: $out"
     $out=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $driver -Installed $installed -Feed $feed -Mode unsigned -SigDir $emptySig -TestKey $testPub
     Assert-That (($out -join "`n") -match 'UNSIGNED=False;Version 9\.9\.9 is not signed yet') "A release without a signed manifest must not be installed: $out"
     $out=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $driver -Installed $installed -Feed $feed -Mode untrusted -SigDir $sigDir -TestKey $testPub

@@ -25,7 +25,7 @@ function Test-YumShellAvailable {
 function Get-YumPageTitle {
     param([string]$Key)
     switch($Key){
-        'Overview'{'Overview'};'Health'{'Health check'};'Processes'{"What's running"};'ReclaimCenter'{'Reclaim Center'};'Startup'{'Startup apps'};'WindowsBloat'{'Windows bloat'};'DiskCleanup'{'Disk cleanup'};'Uninstaller'{'Uninstall programs'};'Security'{'Security'};'Vpn'{'VPN'};'Updates'{'Updates'};'Intelligence'{'Intelligence'};'Settings'{'Settings'};'About'{'About'}
+        'Overview'{'Overview'};'Health'{'Health check'};'Processes'{"What's running"};'ReclaimCenter'{'Reclaim Center'};'Startup'{'Startup apps'};'WindowsBloat'{'Windows bloat'};'DiskCleanup'{'Disk cleanup'};'Uninstaller'{'Uninstall programs'};'Security'{'Security'};'Vpn'{'VPN'};'Updates'{'Updates'};'Intelligence'{"What's on my PC"};'Settings'{'Settings'};'About'{'About'}
         default{$Key}
     }
 }
@@ -53,6 +53,7 @@ function Set-YumHostContent {
         try{ Update-YumGraph }catch{}
     } else {
         $ui.OverviewPage.Visibility=[System.Windows.Visibility]::Collapsed
+        try{ $ps=$script:Yum.Window.FindName('PageScroll'); if($null -ne $ps){ $ps.ScrollToTop() } }catch{}   # 5.28.8: each page starts at its top
         $ui.PageHost.Content=$Content
         $ui.PageHost.Visibility=[System.Windows.Visibility]::Visible
     }
@@ -158,7 +159,7 @@ $script:YumEmptyListText=@{
     'Vpn'          =@{ Items=@('No VPN yet','Press Connect to set up YUMRAM''s free VPN in one step, or add a WireGuard config of your own. Your VPNs are listed here.') }
     'WindowsBloat' =@{ Apps=@('No apps to remove','Preinstalled Windows apps that are safe to remove are listed here. Press Check again; an empty list means they are already gone.')
                       Settings=@('No settings listed','Windows settings for ads, tips and tracking are listed here, each with its own switch. Press Check again to look now.') }
-    'Intelligence' =@{ IntelligenceResults=@('No scan yet','Press Run scan. Everything running or starting on this PC is identified and listed here; clear the search box if you typed in it.') }
+    'Intelligence' =@{ IntelligenceResults=@('Nothing identified yet','Press Run scan. Everything running or starting on this PC is identified and listed here; clear the search box if you typed in it.') }
 }
 function Set-YumEmptyListText {
     # Gives one list (Style CardList, UI\Xaml\Theme.xaml) its own empty-state words: a style based on the list's own,
@@ -181,6 +182,206 @@ function Set-YumPageEmptyListTexts {
     foreach($name in @($map.Keys)){
         try{ $lv=$Window.FindName($name); if($lv -is [System.Windows.Controls.ListView]){ Set-YumEmptyListText -List $lv -Title $map[$name][0] -Text $map[$name][1] } }catch{}
     }
+}
+# ---------------------------------------------------------------- warning bar (5.28.8, group 7 spec 1b)
+# One bar for every warning YUMRAM can fix (Style InfoBar in UI\Xaml\Theme.xaml): status icon, one sentence, the fix
+# button on the right. In XAML:
+#   <Border x:Name="MyBar" Style="{StaticResource InfoBar}" Tag="Look" Visibility="Collapsed"><DockPanel>
+#     <Button x:Name="MyFix" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center" Style="{StaticResource GhostButton}"/>
+#     <TextBlock Style="{StaticResource InfoBarIcon}"/><TextBlock Style="{StaticResource InfoBarText}"/>
+#   </DockPanel></Border>
+# then Set-YumInfoBar -Bar $ui.MyBar -Kind Look -Bold 'Ransomware guard is off.' -Text 'It stops ...' -ButtonText 'Turn on'
+# when the problem is there and Hide-YumInfoBar -Bar $ui.MyBar once it is fixed. From code: New-YumInfoBar.
+$script:YumInfoBarHeaders=@{}
+function Get-YumInfoBarParts {
+    # The bar's fix button (the first Button inside it) and its sentence (the TextBlock styled InfoBarText, else the
+    # last TextBlock that is not the icon).
+    param([Parameter(Mandatory=$true)][System.Windows.Controls.Border]$Bar)
+    $btn=$null; $text=$null; $last=$null
+    $iconStyle=$Bar.TryFindResource('InfoBarIcon'); $textStyle=$Bar.TryFindResource('InfoBarText')
+    $q=New-Object System.Collections.Generic.Queue[object]; if($null -ne $Bar.Child){ $q.Enqueue($Bar.Child) }
+    while($q.Count){
+        $el=$q.Dequeue()
+        if($el -is [System.Windows.Controls.Button]){ if($null -eq $btn){ $btn=$el }; continue }
+        if($el -is [System.Windows.Controls.TextBlock]){
+            if($null -ne $textStyle -and [object]::ReferenceEquals($el.Style,$textStyle)){ if($null -eq $text){ $text=$el } }
+            elseif(-not ($null -ne $iconStyle -and [object]::ReferenceEquals($el.Style,$iconStyle))){ $last=$el }
+            continue
+        }
+        foreach($c in [System.Windows.LogicalTreeHelper]::GetChildren($el)){ if($c -is [System.Windows.DependencyObject]){ $q.Enqueue($c) } }
+    }
+    if($null -eq $text){ $text=$last }
+    return [pscustomobject]@{Button=$btn;Text=$text}
+}
+function Set-YumInfoBar {
+    # Shows a warning bar. -Kind: Fix (red; its button is filled, PrimaryButton), Look (amber) or Info (blue) - those two
+    # get an outlined button (GhostButton). -Bold is the sentence's bold first part, -Text the rest (Text colour, not the
+    # status colour, so it reads on the tint). -ButtonText: a verb and its object, 1-3 words ("Turn on", "Restart now");
+    # left out, the button keeps its text; -NoButton hides it. -HeaderButton: a filled button in the page header that
+    # turns outlined while a Fix bar shows, so only one filled button is in view (Hide-YumInfoBar puts it back).
+    param([Parameter(Mandatory=$true)][System.Windows.Controls.Border]$Bar,[ValidateSet('Fix','Look','Info')][string]$Kind='Info',[string]$Bold='',[string]$Text='',[string]$ButtonText='',[switch]$NoButton,[System.Windows.Controls.Button]$HeaderButton)
+    $parts=Get-YumInfoBarParts -Bar $Bar
+    $Bar.Tag=$Kind
+    if($null -ne $parts.Text){
+        $tb=$parts.Text; $tb.Inlines.Clear()
+        if($Bold){ $r=New-Object System.Windows.Documents.Run($Bold.Trim()); $r.FontWeight=[System.Windows.FontWeights]::SemiBold; [void]$tb.Inlines.Add($r) }
+        if($Text){ [void]$tb.Inlines.Add((New-Object System.Windows.Documents.Run($(if($Bold){' '+$Text.Trim()}else{$Text.Trim()})))) }
+    }
+    [System.Windows.Automation.AutomationProperties]::SetName($Bar,((@($Bold,$Text) | Where-Object { $_ }) -join ' '))
+    if($null -ne $parts.Button){
+        $b=$parts.Button
+        if($ButtonText){ $b.Content=$ButtonText }
+        $b.Visibility=$(if($NoButton -or -not [string]$b.Content){'Collapsed'}else{'Visible'})
+        $st=$Bar.TryFindResource($(if($Kind -eq 'Fix'){'PrimaryButton'}else{'GhostButton'})); if($st -is [System.Windows.Style]){ $b.Style=$st }
+    }
+    if($Kind -eq 'Fix' -and $null -ne $HeaderButton){
+        $primary=$Bar.TryFindResource('PrimaryButton'); $ghost=$Bar.TryFindResource('GhostButton')
+        if(-not $script:YumInfoBarHeaders.ContainsKey($Bar) -and $null -ne $primary -and [object]::ReferenceEquals($HeaderButton.Style,$primary)){ $script:YumInfoBarHeaders[$Bar]=$HeaderButton; $HeaderButton.Style=$ghost }
+    } else { Restore-YumInfoBarHeader -Bar $Bar }
+    $Bar.Visibility='Visible'
+}
+function Restore-YumInfoBarHeader {
+    # The header's filled button, outlined by Set-YumInfoBar while a Fix bar showed, is filled again.
+    param([Parameter(Mandatory=$true)][System.Windows.Controls.Border]$Bar)
+    if(-not $script:YumInfoBarHeaders.ContainsKey($Bar)){ return }
+    $h=$script:YumInfoBarHeaders[$Bar]; $script:YumInfoBarHeaders.Remove($Bar)
+    try{ $p=$Bar.TryFindResource('PrimaryButton'); if($p -is [System.Windows.Style]){ $h.Style=$p } }catch{}
+}
+function Hide-YumInfoBar {
+    # The problem is fixed (or gone): the bar goes away by itself.
+    param([System.Windows.Controls.Border]$Bar)
+    if($null -eq $Bar){ return }
+    $Bar.Visibility='Collapsed'
+    Restore-YumInfoBarHeader -Bar $Bar
+}
+function New-YumInfoBar {
+    # A warning bar built in code, for a place whose XAML has none. -Owner is any element in the window (its styles are
+    # used); -OnClick runs when the fix button is pressed (the bar is in $this.Tag). Returns the bar, shown. Add it at the
+    # top of its section (a StackPanel's Children.Insert(0, ...)), so it pushes the content down.
+    param([System.Windows.FrameworkElement]$Owner,[ValidateSet('Fix','Look','Info')][string]$Kind='Info',[string]$Bold='',[string]$Text='',[string]$ButtonText='',[scriptblock]$OnClick)
+    $find={ param([string]$k) $r=$null; if($null -ne $Owner){ $r=$Owner.TryFindResource($k) }; if($null -eq $r -and $null -ne [System.Windows.Application]::Current){ $r=[System.Windows.Application]::Current.TryFindResource($k) }; $r }
+    $bar=New-Object System.Windows.Controls.Border; $bs=& $find 'InfoBar'; if($bs -is [System.Windows.Style]){ $bar.Style=$bs }
+    $dp=New-Object System.Windows.Controls.DockPanel
+    $btn=New-Object System.Windows.Controls.Button; [System.Windows.Controls.DockPanel]::SetDock($btn,[System.Windows.Controls.Dock]::Right); $btn.Margin='12,0,0,0'; $btn.VerticalAlignment='Center'; $btn.Tag=$bar
+    if($null -ne $OnClick){ $btn.Add_Click($OnClick) }
+    $icon=New-Object System.Windows.Controls.TextBlock; $is=& $find 'InfoBarIcon'; if($is -is [System.Windows.Style]){ $icon.Style=$is }
+    $tb=New-Object System.Windows.Controls.TextBlock; $ts=& $find 'InfoBarText'; if($ts -is [System.Windows.Style]){ $tb.Style=$ts }else{ $tb.TextWrapping='Wrap' }
+    [void]$dp.Children.Add($btn); [void]$dp.Children.Add($icon); [void]$dp.Children.Add($tb); $bar.Child=$dp
+    if($null -ne $Owner){ foreach($k in 'PrimaryButton','GhostButton','InfoBarIcon','InfoBarText'){ $v=& $find $k; if($null -ne $v -and -not $bar.Resources.Contains($k)){ $bar.Resources[$k]=$v } } }
+    Set-YumInfoBar -Bar $bar -Kind $Kind -Bold $Bold -Text $Text -ButtonText $ButtonText -NoButton:(-not $ButtonText)
+    return $bar
+}
+function Set-YumFirstStepButton {
+    # 5.28.8 (group 7, 1a): the first step on an empty page must be obvious - filled (PrimaryButton) while its list is
+    # empty, outlined (GhostButton) once there is something in it ("Add a game...", "New profile").
+    param([System.Windows.Controls.Button]$Button,[bool]$Empty)
+    if($null -eq $Button){ return }
+    $s=$Button.TryFindResource($(if($Empty){'PrimaryButton'}else{'GhostButton'})); if($s -is [System.Windows.Style]){ $Button.Style=$s }
+}
+function New-YumSafeConfirmWindow {
+    # The question window for Confirm-YumSafeAction (UI\Xaml\ConfirmOption.xaml without its tick box): the safe answer
+    # is the default button and has the focus, so Enter or Esc never goes ahead.
+    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message='',[string]$OkText='OK',[string]$CancelText='Cancel')
+    [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ConfirmOption.xaml')
+    $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+    $w.Title=$Title; $w.FindName('Heading').Text=$Heading
+    $m=$w.FindName('Message'); $m.Text=$Message; if(-not $Message){ $m.Visibility='Collapsed' }
+    $w.FindName('OptionBox').Visibility='Collapsed'
+    $i=$w.FindName('Icon'); $i.Text=[string][char]0xE7BA; try{ $i.Foreground=$w.FindResource('Warning') }catch{}
+    $ok=$w.FindName('Ok'); $ok.Content=$OkText; $ok.IsDefault=$false; $ok.Tag=$w
+    $ok.Add_Click({param($s,$e) $s.Tag.DialogResult=$true })
+    $c=$w.FindName('Cancel'); $c.Content=$CancelText; $c.IsDefault=$true; $c.IsCancel=$true
+    $w.Add_Loaded({param($s,$e) try{ [void]$s.FindName('Cancel').Focus() }catch{} })
+    return $w
+}
+function Confirm-YumSafeAction {
+    # Asks before something that interrupts work or cannot be undone (restart the PC, remove a browser extension).
+    # Returns $true only when the go-ahead button was clicked; the safe answer is the default.
+    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message='',[string]$OkText='OK',[string]$CancelText='Cancel')
+    try{
+        $w=New-YumSafeConfirmWindow -Title $Title -Heading $Heading -Message $Message -OkText $OkText -CancelText $CancelText
+        try{ $w.Owner=$script:Yum.Window }catch{}
+        return [bool]$w.ShowDialog()
+    }catch{
+        try{ Write-YumLogException -Context 'Question window failed' -Exception $_.Exception }catch{}
+        $a=[System.Windows.MessageBox]::Show(((@($Heading,$Message) | Where-Object { $_ }) -join "`n`n"),$Title,[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::No)
+        return ($a -eq [System.Windows.MessageBoxResult]::Yes)
+    }
+}
+
+# 5.28.8 (group 7, part 4): a failure says what happened in plain words and has a button - Try again or a fix, plus
+# Copy details. Codes, paths and stack traces go to the log and to Copy details (for "Report a problem"), never on screen.
+function Get-YumErrorDetails {
+    # The technical text for a bug report: what YUMRAM was doing, its version, and every exception with its code
+    # and where it happened. For Copy details only - never shown.
+    param($ErrorInfo,[string]$Context='')
+    $lines=New-Object System.Collections.Generic.List[string]
+    $v=''; try{ $v=[string]$script:Yum.Config['Version'] }catch{}
+    $lines.Add(('YUMRAM {0} - {1:yyyy-MM-dd HH:mm:ss}' -f $v,(Get-Date)))
+    try{ $lines.Add(('Windows {0}' -f [Environment]::OSVersion.Version)) }catch{}
+    if($Context){ $lines.Add($Context) }
+    $ex=$null; $stack=''
+    if($ErrorInfo -is [Management.Automation.ErrorRecord]){ $ex=$ErrorInfo.Exception; try{ $stack=[string]$ErrorInfo.ScriptStackTrace }catch{} }
+    elseif($ErrorInfo -is [Exception]){ $ex=$ErrorInfo }
+    elseif($null -ne $ErrorInfo){ $lines.Add([string]$ErrorInfo) }
+    for($e=$ex; $null -ne $e; $e=$e.InnerException){ $lines.Add(('{0} (0x{1:X8}): {2}' -f $e.GetType().FullName,$e.HResult,$e.Message)) }
+    if($stack){ $lines.Add($stack) }
+    return ($lines.ToArray() -join "`r`n")
+}
+
+function Copy-YumDetails {
+    # Puts the technical details on the clipboard for "Report a problem". Returns $true when it worked.
+    param([string]$Text)
+    if([string]::IsNullOrWhiteSpace($Text)){ return $false }
+    try{ [System.Windows.Clipboard]::SetText($Text) }catch{ return $false }
+    try{ Show-YumToast -Text 'Details copied. Paste them into Report a problem (About page).' }catch{}
+    return $true
+}
+
+function New-YumProblemWindow {
+    # The window for Show-YumProblem (UI\Xaml\ConfirmOption.xaml without its tick box): the sentence, [Try again] or
+    # a fix as the main button, Copy details on the left, and Close (Enter / Esc) - closing never does anything.
+    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message='',[string]$ActionText='',[string]$Details='')
+    [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ConfirmOption.xaml')
+    $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+    $w.Title=$Title; $w.FindName('Heading').Text=$Heading
+    $m=$w.FindName('Message'); $m.Text=$Message; if(-not $Message){ $m.Visibility='Collapsed' }
+    $w.FindName('OptionBox').Visibility='Collapsed'
+    $i=$w.FindName('Icon'); $i.Text=[string][char]0xE7BA; try{ $i.Foreground=$w.FindResource('Warning') }catch{}
+    $ok=$w.FindName('Ok'); $ok.IsDefault=$false; $ok.Tag=$w
+    if($ActionText){ $ok.Content=$ActionText; $ok.Add_Click({param($s,$e) $s.Tag.DialogResult=$true }) } else { $ok.Visibility='Collapsed' }
+    $c=$w.FindName('Cancel'); $c.Content='Close'; $c.IsDefault=$true; $c.IsCancel=$true
+    $panel=$c.Parent
+    if($Details -and $panel -is [System.Windows.Controls.Panel]){
+        $copy=New-Object System.Windows.Controls.Button; $copy.Name='CopyDetails'; $copy.Content='Copy details'; $copy.Margin='0,0,8,0'; $copy.Tag=$Details
+        $copy.ToolTip='Copies the technical details (for Report a problem). Nothing is sent.'
+        try{ $copy.Style=$w.FindResource('QuietButton') }catch{ try{ $copy.Style=$w.FindResource('GhostButton') }catch{} }
+        $copy.Add_Click({param($s,$e) [void](Copy-YumDetails -Text ([string]$s.Tag)) })
+        $panel.Children.Insert(0,$copy); $w.RegisterName('CopyDetails',$copy)
+    }
+    $w.Add_Loaded({param($s,$e) try{ $b=$s.FindName('Ok'); if($b.Visibility -eq 'Visible'){ [void]$b.Focus() }else{ [void]$s.FindName('Cancel').Focus() } }catch{} })
+    return $w
+}
+
+function Show-YumProblem {
+    # Tells you something did not work: plain words, the button that helps (-ActionText / -OnAction, e.g. Try again)
+    # and Copy details (the error, for Report a problem). Writes the details to the log too. Returns $true when the
+    # action button was used (after -OnAction ran).
+    # -ActionArgument is passed to -OnAction (a script block runs where Show-YumProblem runs, not where it was written).
+    param([string]$Heading,[string]$Message='',$ErrorInfo=$null,[string]$Context='',[string]$ActionText='',[scriptblock]$OnAction=$null,$ActionArgument=$null,[string]$Title='YUMRAM')
+    $details=''; if($null -ne $ErrorInfo -or $Context){ $details=Get-YumErrorDetails -ErrorInfo $ErrorInfo -Context $Context }
+    try{ Write-YumLog ('{0} {1}' -f $Heading,($details -replace "`r`n",' | ')) }catch{}
+    $go=$false
+    try{
+        $w=New-YumProblemWindow -Title $Title -Heading $Heading -Message $Message -ActionText $ActionText -Details $details
+        try{ if($null -ne $script:Yum.Window -and $script:Yum.Window.IsVisible){ $w.Owner=$script:Yum.Window } }catch{}
+        $go=[bool]$w.ShowDialog()
+    }catch{
+        try{ Write-YumLogException -Context 'Problem window failed' -Exception $_.Exception }catch{}
+        try{ Show-YumToast -Text $Heading -Kind Warn }catch{}
+    }
+    if($go -and $null -ne $OnAction){ try{ & $OnAction $ActionArgument }catch{ try{ Write-YumLogException -Context ('{0} (after Try again)' -f $Heading) -Exception $_.Exception }catch{} } }
+    return $go
 }
 function Enter-YumPage {
     # Called by a Show-* function instead of ShowDialog()/Show(). Returns $false when there is no shell
@@ -301,6 +502,35 @@ function Test-YumPageAlive {
     return $false
 }
 
+function Test-YumSidebarShouldFold {
+    # 5.28.8 (group 7, 2b): the sidebar shows icons only below 1100 px wide.
+    param([double]$Width)
+    return ($Width -gt 0 -and $Width -lt 1100)
+}
+
+function Get-YumOverviewLayout {
+    # 5.28.8 (group 7, 2b): the Overview at a given window width: four cards in a row, or 2 x 2 below 1000 px; and the
+    # smallest height of its scrolling part - the banners and cards as they are plus room for a usable graph (340 px).
+    param([double]$WindowWidth,[double]$BannersHeight=0,[double]$CardsHeight=0)
+    $two=($WindowWidth -gt 0 -and $WindowWidth -lt 1000)
+    return [pscustomobject]@{Columns=$(if($two){2}else{4});Rows=$(if($two){2}else{1});MinHeight=[math]::Ceiling([math]::Max(0,$BannersHeight)+[math]::Max(0,$CardsHeight)+14+340)}
+}
+
+function Update-YumOverviewFit {
+    # Applies Get-YumOverviewLayout to the Overview (cards grid and the scrolling body's smallest height).
+    $win=$script:Yum.Window; if($null -eq $win){ return }
+    $cards=$win.FindName('OverviewCards'); $body=$win.FindName('OverviewBody'); $ban=$win.FindName('OverviewBanners')
+    if($null -eq $cards -or $null -eq $body){ return }
+    $L=Get-YumOverviewLayout -WindowWidth $win.ActualWidth -BannersHeight $(if($null -ne $ban){$ban.ActualHeight}else{0}) -CardsHeight $cards.ActualHeight
+    if($cards.Columns -ne $L.Columns){
+        $cards.Columns=$L.Columns; $cards.Rows=$L.Rows
+        $bottom=if($L.Rows -gt 1){12}else{0}
+        foreach($c in @($cards.Children)){ try{ $m=$c.Margin; $c.Margin=New-Object System.Windows.Thickness($m.Left,$m.Top,$m.Right,$bottom) }catch{} }
+        $cm=$cards.Margin; $cards.Margin=New-Object System.Windows.Thickness($cm.Left,$cm.Top,$cm.Right,$(if($L.Rows -gt 1){2}else{14}))
+    }
+    if([math]::Abs($body.MinHeight-$L.MinHeight) -ge 1){ $body.MinHeight=$L.MinHeight }
+}
+
 function Set-YumSidebarCompact {
     param([bool]$Compact)
     try{
@@ -344,12 +574,12 @@ function Update-YumSideScanUi {
         if(((Get-Date)-[datetime]$script:Yum['LastSideScanRead']).TotalSeconds -lt 1){return}
         $script:Yum['LastSideScanRead']=Get-Date
         $ui.SideScanPanel.Visibility='Visible'
-        if($scanning -and -not $research){ $ui.SideScanText.Text=' Scanning this PC…'; $ui.SideScanBar.IsIndeterminate=$true; return }
+        if($scanning -and -not $research){ $ui.SideScanText.Text=' Identifying programs…'; $ui.SideScanBar.IsIndeterminate=$true; return }
         $s=$null;try{ $s=Get-Content -LiteralPath (Get-YumResearchStatusPath) -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }catch{}
         if($null -ne $s -and [int]$s.Total -gt 0){
-            $ui.SideScanText.Text=(' Researching {0}/{1}: {2}' -f [int]$s.Index,[int]$s.Total,[string]$s.Name)
+            $ui.SideScanText.Text=(' Looking up online {0}/{1}: {2}' -f [int]$s.Index,[int]$s.Total,[string]$s.Name)
             $ui.SideScanBar.IsIndeterminate=$false; $ui.SideScanBar.Value=[math]::Min(100,[math]::Max(0,100.0*[int]$s.Index/[int]$s.Total))
-        } else { $ui.SideScanText.Text=' Researching…'; $ui.SideScanBar.IsIndeterminate=$true }
+        } else { $ui.SideScanText.Text=' Looking up online…'; $ui.SideScanBar.IsIndeterminate=$true }
     }catch{}
 }
 function Update-YumSidebarStatus {
@@ -396,15 +626,15 @@ function Initialize-YumShell {
         }catch{}
     })
     # Adaptive sidebar: icons only when the window is narrow (NavigationView LeftCompact behaviour).
+    # 5.28.8 (group 7, 2b): icons only below 1100 px (a 1280 px wide window keeps its labels); the Overview's four cards
+    # go 2 x 2 below 1000 px.
     $script:Yum.Window.Add_SizeChanged({param($s,$e)
-        try{ if(-not [bool]$script:Yum.SidebarPinnedByUser){ $want=($s.ActualWidth -lt 1240); if($want -ne [bool]$script:Yum.SidebarCompact){Set-YumSidebarCompact -Compact $want} } }catch{}
+        try{ if(-not [bool]$script:Yum.SidebarPinnedByUser){ $want=(Test-YumSidebarShouldFold -Width $s.ActualWidth); if($want -ne [bool]$script:Yum.SidebarCompact){Set-YumSidebarCompact -Compact $want} } }catch{}
+        try{ Update-YumOverviewFit }catch{}
     })
-    # Fit the first window inside the screen's work area.
-    try{
-        $wa=[System.Windows.SystemParameters]::WorkArea
-        if($script:Yum.Window.Width -gt ($wa.Width-40)){$script:Yum.Window.Width=[math]::Max($script:Yum.Window.MinWidth,$wa.Width-40)}
-        if($script:Yum.Window.Height -gt ($wa.Height-40)){$script:Yum.Window.Height=[math]::Max($script:Yum.Window.MinHeight,$wa.Height-40)}
-    }catch{}
+    foreach($n in 'OverviewBanners','OverviewCards'){ try{ $el=$script:Yum.Window.FindName($n); if($null -ne $el){ $el.Add_SizeChanged({ try{ Update-YumOverviewFit }catch{} }) } }catch{} }
+    # 5.28.8 (group 7, 2b): first open 1280 x 800, never more than 90 % of the screen, centred (Set-YumWindowFit).
+    try{ Set-YumWindowFit -Window $script:Yum.Window -Center }catch{}
     Set-YumSidebarCompact -Compact $false
     Update-YumNavSelection -Key 'Overview'
     # 5.18.2: busy bar / sidebar dots follow page work quickly (cheap: reads a few flags).

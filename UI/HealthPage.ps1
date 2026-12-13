@@ -38,6 +38,10 @@ function Update-YumHealthView {
     # 5.24.0: the speed & latency test's lines come after the health lines (they do not change the score).
     $speed=@($State['SpeedRows'] | Where-Object { $null -ne $_ }); if($speed.Count){ $rows=@($rows+$speed) }
     if((Get-YumViewMode) -eq 'Simple'){ $rows=@(Select-YumSimpleRows -Rows $rows -What 'checks') }
+    # 5.28.8 (group 7, 1b): the warning bars first; then (REVIEW #4) only one filled button in view - the red bar's, or
+    # else the first "Fix this" card's. Every other card button is outlined.
+    $fixBar=$false; try{ $fixBar=[bool](Update-YumHealthBars -State $State) }catch{}
+    Set-YumHealthFilledRow -Rows $rows -FixBarShowing $fixBar
     $sel=$ui.Items.SelectedItem
     $ui.Items.ItemsSource=$null; $ui.Items.ItemsSource=$rows
     if($null -ne $sel){ $pick=$rows | Where-Object { $_.Name -eq $sel.Name } | Select-Object -First 1; if($pick){ $ui.Items.SelectedItem=$pick } }
@@ -57,12 +61,69 @@ function Update-YumHealthView {
     $ui.Details.Text=('Health score {0} ({1}) • {2} checks • {3:T}' -f $r.Score,$r.Label,@($r.Items).Count,[datetime]$r.Checked)
 }
 
+function Set-YumHealthFilledRow {
+    # REVIEW #4 (5.28.8): one filled button in view. Each row gets Filled: true only for the first "Fix this" row with a
+    # button, and for none while a red warning bar (its button is filled) is showing.
+    param([object[]]$Rows,[bool]$FixBarShowing=$false)
+    $done=$FixBarShowing
+    foreach($r in @($Rows | Where-Object { $null -ne $_ })){
+        $f=(-not $done -and [string]$r.State -eq 'Bad' -and [string]$r.Page -and [string]$r.ActionText)
+        if($f){ $done=$true }
+        try{ $r | Add-Member -NotePropertyName Filled -NotePropertyValue $f -Force }catch{}
+    }
+}
+
+function Update-YumHealthBars {
+    # 5.28.8 (group 7, 1b): the shared warning bar at the top of the page for what Health check can act on here:
+    #   red   "Drive D: is reporting errors and may fail."  [Open drive D:]  (opens it in File Explorer to copy files off)
+    #   amber "Windows needs a restart to finish installing updates."  [Restart now]  (asks first)
+    # They go away by themselves once the next check no longer finds the problem. Returns $true while the red one shows.
+    param([hashtable]$State)
+    $ui=$State.Ui; if($null -eq $ui['DriveBar']){ return $false }
+    $items=@(); try{ if($State['Report']){ $items=@(@($State.Report.Items) | Where-Object { $null -ne $_ -and -not [bool]$_.Known }) } }catch{}
+    $drive=@($items | Where-Object { [string]$_.Page -like 'opendrive:*' -and [string]$_.State -eq 'Bad' }) | Select-Object -First 1
+    if($null -ne $drive){
+        $l=([string]$drive.Page).Substring(10)
+        Set-YumInfoBar -Bar $ui.DriveBar -Kind Fix -Bold ('Drive {0} is reporting errors and may fail.' -f $l) -Text 'Copy anything important from it to another drive soon.' -ButtonText ('Open drive {0}' -f $l)
+        $ui.DriveBarFix.Tag=@{State=$State;Row=$drive}
+    } else { Hide-YumInfoBar -Bar $ui.DriveBar }
+    $restart=@($items | Where-Object { [string]$_.Page -eq 'restart' }) | Select-Object -First 1
+    if($null -ne $restart){
+        Set-YumInfoBar -Bar $ui.RestartBar -Kind Look -Bold 'Windows needs a restart' -Text 'to finish installing updates.' -ButtonText 'Restart now'
+        $ui.RestartBarFix.Tag=@{State=$State;Row=$restart}
+    } else { Hide-YumInfoBar -Bar $ui.RestartBar }
+    return ($null -ne $drive)
+}
+
+function Open-YumDriveInExplorer {
+    # Opens a drive ("D:") in File Explorer, Windows' own file window - for copying files off a failing drive.
+    param([string]$Drive)
+    if($Drive -notmatch '^([A-Za-z]):?\\?$'){ return $false }
+    $root=$Matches[1].ToUpperInvariant()+':\'
+    if(-not [IO.Directory]::Exists($root)){ try{ Show-YumToast -Kind Warn -Text ('Drive {0} isn''t available right now. Check that it is plugged in.' -f $root.TrimEnd('\')) }catch{}; return $false }
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"{0}"' -f $root)
+    return $true
+}
+
+function Invoke-YumRestartForUpdates {
+    # 5.28.8 (group 7, 1b): Restart now, for updates waiting on a restart. Asks first; Later is the default answer.
+    # "YUMRAM opens again" is only said when YUMRAM is set to start with Windows (Settings).
+    $back=$false; try{ $back=[bool]$script:Yum.Config['StartWithWindows'] }catch{}
+    $msg='Save your work first.'+$(if($back){' YUMRAM opens again after the restart.'}else{''})
+    if(-not (Confirm-YumSafeAction -Title 'YUMRAM - Restart' -Heading 'Restart now?' -Message $msg -OkText 'Restart now' -CancelText 'Later')){ return $false }
+    try{ Write-YumLog 'Restarting Windows to finish updates (asked on the Health check page).' }catch{}
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\shutdown.exe') -ArgumentList '/r','/t','0' -WindowStyle Hidden
+    return $true
+}
+
 function Update-YumHealthExplanation {
     param([hashtable]$State)
     $ui=$State.Ui; $i=$ui.Items.SelectedItem; if($null -eq $i){ return }
     $ui.ExplainTitle.Text=[string]$i.Name; $ui.ExplainText.Text=[string]$i.Text
     $ui.ExplainAdviceLabel.Visibility=$(if([string]$i.Advice){'Visible'}else{'Collapsed'}); $ui.ExplainAdvice.Text=[string]$i.Advice
     $ui.Act.Visibility=$(if([string]$i.Page){'Visible'}else{'Collapsed'}); $ui.Act.Content=[string]$i.ActionText; $ui.Act.Tag=$State
+    # 5.28.8 (REVIEW #4): the button is filled only for a "Fix this" line, and not while a red warning bar shows its own.
+    try{ $fill=([string]$i.State -eq 'Bad' -and -not ($null -ne $ui['DriveBar'] -and $ui.DriveBar.Visibility -eq 'Visible')); $ui.Act.Style=$ui.Act.TryFindResource($(if($fill){'PrimaryButton'}else{'GhostButton'})) }catch{}
     # 5.27.0: mark a problem you cannot fix now as known (it stops lowering the score) / count it again.
     $isKnown=$false; $orig=''; try{ $isKnown=[bool]$i.Known; $orig=[string]$i.OriginalState }catch{}
     $ui.Known.Visibility=$(if($isKnown -or $orig -in 'Bad','Warning'){'Visible'}else{'Collapsed'}); $ui.Known.Content=$(if($isKnown){'Count it again'}else{'Mark as known problem'}); $ui.Known.Tag=$State
@@ -94,10 +155,11 @@ function Start-YumHealthCheck {
             return
         }
         $s.Stop(); $res=$null
-        try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ try{ Write-YumLogException -Context 'Health check failed' -Exception $_.Exception }catch{} }
+        $err=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ $err=$_; try{ Write-YumLogException -Context 'Health check failed' -Exception $_.Exception }catch{} }
         try{ $c.Ps.Dispose() }catch{}
         $st.Busy=$false; $st.Progress=$null; $ui.Reload.IsEnabled=$true
-        if($null -ne $res){ $st.Report=$res; try{ Save-YumHealthLast -Report $res }catch{}; $script:Yum['LastHealthLink']=[datetime]::MinValue; try{ Update-YumHealthLink }catch{} } else { $ui.Status.Text='Not checked'; $ui.Detail.Text='The health check stopped - see the log, then try again.' }
+        if($null -ne $res){ $st.Report=$res; try{ Save-YumHealthLast -Report $res }catch{}; $script:Yum['LastHealthLink']=[datetime]::MinValue; try{ Update-YumHealthLink }catch{} } else { $ui.Status.Text='Not checked'; $ui.Detail.Text='The health check stopped before it finished.'   # 5.28.8 (group 7, part 4): Try again and Copy details instead of a pointer to the log
+            if(Test-YumPageShowing -Window $st.Window){ [void](Show-YumProblem -Heading 'The health check stopped before it finished.' -Message 'Nothing was changed on this PC.' -ErrorInfo $err -Context 'Health check' -ActionText 'Try again' -OnAction { param($a) Start-YumHealthCheck -State $a } -ActionArgument $st) } }
         Update-YumHealthView -State $st
         try{ if($null -ne $res){ Show-YumToast -Text ('Health score {0} - {1}' -f $res.Score,$res.Label) } }catch{}
         Start-YumHealthPendingTest -State $st
@@ -144,10 +206,10 @@ function Start-YumSpeedTest {
         $c=$s.Tag; $st=$c.State; $ui=$st.Ui
         if(-not $c.Handle.IsCompleted){ if(-not [bool]$st['Busy']){ $ui.Bar.Value=[math]::Min(95,100.0*([int]$c.P.Done+0.5)/[int]$c.P.Total); $ui.Detail.Text=('Measuring {0}… (other programs make the numbers a little higher)' -f $c.P.Step) }; return }
         $s.Stop(); $res=$null
-        try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ try{ Write-YumLogException -Context 'Speed test failed' -Exception $_.Exception }catch{} }
+        $err=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ $err=$_; try{ Write-YumLogException -Context 'Speed test failed' -Exception $_.Exception }catch{} }
         try{ $c.Ps.Dispose() }catch{}
         $st.SpeedBusy=$false; $ui.SpeedTest.IsEnabled=$true; $ui.SpeedTest.Content='  Speed & latency test'
-        if($null -ne $res){ $st.SpeedRows=@($res.Items); $ui.Details.Text=('Speed test {0:T}: RAM {1:N0} ns • L1 {2:N1} • L2 {3:N1} • L3 {4:N0} ns' -f $res.Checked,$res.RamNs,$res.L1,$res.L2,$res.L3) } else { $ui.Details.Text='The speed test stopped - see the log.' }
+        if($null -ne $res){ $st.SpeedRows=@($res.Items); $ui.Details.Text=('Speed test {0:T}: RAM {1:N0} ns • L1 {2:N1} • L2 {3:N1} • L3 {4:N0} ns' -f $res.Checked,$res.RamNs,$res.L1,$res.L2,$res.L3) } else { $ui.Details.Text='The speed test stopped before it finished.'; [void](Show-YumProblem -Heading 'The speed test stopped before it finished.' -ErrorInfo $err -Context 'Speed and latency test' -ActionText 'Try again' -OnAction { param($a) Start-YumSpeedTest -State $a } -ActionArgument $st) }
         Update-YumHealthView -State $st
         try{ $first=@($st.SpeedRows)[0]; if($first){ $ui.Items.SelectedItem=$first; $ui.Items.ScrollIntoView($first) } }catch{}
         Start-YumHealthPendingTest -State $st
@@ -218,7 +280,7 @@ function Start-YumStabilityRun {
             $ui.Detail.Text=('Stability test: {0}  •  about {1} left' -f $c.P.Step,$(if($left -ge 120){'{0} min' -f [math]::Ceiling($left/60)}else{'{0} s' -f $left}))
             return
         }
-        $s.Stop(); $res=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ try{ Write-YumLogException -Context 'Stability test failed' -Exception $_.Exception }catch{} }; try{ $c.Ps.Dispose() }catch{}
+        $s.Stop(); $res=$null; $err=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ $err=$_; try{ Write-YumLogException -Context 'Stability test failed' -Exception $_.Exception }catch{} }; try{ $c.Ps.Dispose() }catch{}
         $st.SpeedBusy=$false; $st.StabilityP=$null; $ui.SpeedTest.IsEnabled=$true; $ui.SpeedTest.Content='  Speed & latency test'; $ui.Reload.IsEnabled=$true
         if($null -ne $res){
             $keep=@($st['SpeedRows'] | Where-Object { $null -ne $_ -and [string]$_.Page -ne 'stability' -and [string]$_.Name -notmatch '^(Stability test|Under full load|Graphics card(:| stable| FOUND| FAILED| did not finish))' })
@@ -226,7 +288,7 @@ function Start-YumStabilityRun {
             $ui.Details.Text=[string]@($res.Items)[0].Name
             try{ Show-YumToast -Text ([string]@($res.Items)[0].Name) }catch{}
             try{ Write-YumLog ('Stability test: {0} (CPU errors {1}, RAM errors {2}, hottest {3})' -f [string]@($res.Items)[0].Name,$res.CpuErrors,$res.RamErrors,$res.MaxTemp) }catch{}
-        } else { $ui.Details.Text='The stability test stopped - see the log.' }
+        } else { $ui.Details.Text='The stability test stopped before it finished.'; [void](Show-YumProblem -Heading 'The stability test stopped before it finished.' -ErrorInfo $err -Context 'Stability test' -ActionText 'Try again' -OnAction { param($a) Start-YumStabilityRun -State $a } -ActionArgument $st) }
         Update-YumHealthView -State $st
         try{ $first=@($st.SpeedRows)[0]; if($first){ $ui.Items.SelectedItem=$first; $ui.Items.ScrollIntoView($first) } }catch{}
         Start-YumHealthPendingTest -State $st
@@ -242,6 +304,9 @@ function Invoke-YumHealthAction {
     if($pg -like 'run:*'){ Start-Process -FilePath $pg.Substring(4); return }
     if($pg -like 'url:*'){ Start-Process $pg.Substring(4); return }
     if($pg -like 'diskusage:*'){ Show-YumDiskUsage -Path $pg.Substring(10); return }   # 5.28.8: a full drive other than C:
+    # 5.28.8 (group 7, 1b): a failing drive opens in File Explorer (to copy files off); Restart now asks first.
+    if($pg -like 'opendrive:*'){ Open-YumDriveInExplorer -Drive $pg.Substring(10); return }
+    if($pg -eq 'restart'){ [void](Invoke-YumRestartForUpdates); return }
     if($pg -eq 'threatdb'){
         # 5.28.3 (user: "took me to security but no where to update"): the button updates the threat database itself,
         # on the Security page so its progress and result show there.
@@ -270,10 +335,12 @@ function Show-YumHealth {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Health.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Reload','SpeedTest','Known','ViewMode','SimpleHealth','DetailHealth','SimpleHealthItems','Score','ScoreLabel','Status','Detail','Counts','Bar','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Health page control missing: $n" } }
+        foreach($n in 'Items','Reload','SpeedTest','Known','ViewMode','SimpleHealth','DetailHealth','SimpleHealthItems','Score','ScoreLabel','Status','Detail','Counts','Bar','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Close','Details','DriveBar','DriveBarFix','RestartBar','RestartBarFix'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Health page control missing: $n" } }
         $state=@{Window=$window;Ui=$ui;Report=$null;Busy=$false;Progress=$null;Started=(Get-Date);SpeedRows=@();SpeedBusy=$false}
         $window.Tag=$state
         foreach($c in 'Items','Reload','SpeedTest','Known','ViewMode','Act','Close'){ $ui[$c].Tag=$state }
+        # 5.28.8 (group 7, 1b): the warning bars' buttons run the line's own action (Tag = the line, set by Update-YumHealthBars).
+        foreach($c in 'DriveBarFix','RestartBarFix'){ $ui[$c].Add_Click({param($s,$e) try{ $c=$s.Tag; if($c -is [hashtable] -and $null -ne $c.Row -and [string]$c.Row.Page){ Invoke-YumHealthAction -State $c.State -Item $c.Row } }catch{ try{ Write-YumLogException -Context 'Health warning bar' -Exception $_.Exception }catch{} } }) }
         $ui.ViewMode.Content=$(if((Get-YumViewMode) -eq 'Simple'){'Detailed view'}else{'Simple view'}); $ui.ViewMode.Add_Click({param($s,$e) try{ Switch-YumViewMode }catch{} })
         $ui.Items.Add_SelectionChanged({param($s,$e) try{ Update-YumHealthExplanation -State $s.Tag }catch{} })
         $ui.SimpleHealthItems.Tag=$state
@@ -283,13 +350,13 @@ function Show-YumHealth {
                  # 5.28.6 (GitHub #40): the cards' own "Mark as known" button (a worn battery had no button at all).
                  if([string]$b.Name -eq 'HKnown'){ Switch-YumHealthKnown -State $s.Tag -Item $row; return }
                  if([string]$row.Page){ Invoke-YumHealthAction -State $s.Tag -Item $row } }catch{ try{ Write-YumLogException -Context 'Health card button' -Exception $_.Exception }catch{} } })
-        $ui.Act.Add_Click({param($s,$e) try{ $i=$s.Tag.Ui.Items.SelectedItem; if($i -and [string]$i.Page){ Invoke-YumHealthAction -State $s.Tag -Item $i } }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
-        $ui.Known.Add_Click({param($s,$e) try{ Switch-YumHealthKnown -State $s.Tag -Item $s.Tag.Ui.Items.SelectedItem }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
+        $ui.Act.Add_Click({param($s,$e) try{ $i=$s.Tag.Ui.Items.SelectedItem; if($i -and [string]$i.Page){ Invoke-YumHealthAction -State $s.Tag -Item $i } }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
+        $ui.Known.Add_Click({param($s,$e) try{ Switch-YumHealthKnown -State $s.Tag -Item $s.Tag.Ui.Items.SelectedItem }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
         $ui.SpeedTest.Add_Click({param($s,$e) try{
             $p=$s.Tag['StabilityP']; if($null -ne $p){ $p.Cancel=$true; $s.Content='  Stopping…'; $s.IsEnabled=$false; $s.Tag.Ui.Details.Text='Stopping the stability test - the results so far are shown in a moment.'; return }
             Start-YumSpeedTest -State $s.Tag
-        }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
-        $ui.Reload.Add_Click({param($s,$e) try{ Start-YumHealthCheck -State $s.Tag }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
+        }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
+        $ui.Reload.Add_Click({param($s,$e) try{ Start-YumHealthCheck -State $s.Tag }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Update-YumHealthView -State $state
         Start-YumHealthCheck -State $state
@@ -307,10 +374,11 @@ function Update-YumHealthLink {
     $script:Yum['LastHealthLink']=Get-Date
     $h=$null; try{ $pg=$script:Yum.Pages['Health']; if($pg -and $pg.Window.Tag -and $pg.Window.Tag['Report']){ $r=$pg.Window.Tag.Report; $h=[pscustomobject]@{Score=$r.Score;Bad=$r.Bad;Warning=$r.Warning;Checked=$r.Checked} } }catch{}
     if($null -eq $h){ $h=Get-YumHealthLast }
-    if($null -eq $h){ $b.Content='Run a health check ›'; return }
+    # 5.28.8 (group 7, 1a): no arrow at the end - it is a button that runs or shows the check, not a link.
+    if($null -eq $h){ $b.Content='Run a health check'; return }
     $age=999; try{ $age=((Get-Date)-[datetime]$h.Checked).TotalDays }catch{}
     $what=if([int]$h.Bad){'{0} to fix' -f [int]$h.Bad}elseif([int]$h.Warning){'{0} to look at' -f [int]$h.Warning}else{'all good'}
-    $b.Content=if($age -gt 7){'Health {0} · checked {1:N0} days ago ›' -f [int]$h.Score,$age}else{'Health {0} · {1} ›' -f [int]$h.Score,$what}
+    $b.Content=if($age -gt 7){'Health {0} · checked {1:N0} days ago' -f [int]$h.Score,$age}else{'Health {0} · {1}' -f [int]$h.Score,$what}
     try{ $b.Foreground=$b.TryFindResource($(if([int]$h.Bad -or $age -gt 7){'Warning'}else{'Text'})) }catch{}
 }
 

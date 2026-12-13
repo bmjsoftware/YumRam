@@ -514,7 +514,7 @@ function Set-YumProgramInfoResult {
         }
         return
     }
-    $more=$(if($off){' Looking up unknown ones online is off (Settings > Privacy and data), so nothing was sent.'}elseif($null -ne $onl -and [string]$onl.Text){' '+[string]$onl.Text}else{''})
+    $more=$(if($off){' Looking up unknown programs online is off (Settings > Privacy and data), so nothing was sent.'}elseif($null -ne $onl -and [string]$onl.Text){' '+[string]$onl.Text}else{''})
     $ui.Source.Text=('{0}{1} Above is what YUMRAM knows itself; Search the web looks further in your browser.' -f $why,$more)
     try{ $ui.WebSearch.Style=$ui.WebSearch.TryFindResource('ScanButton') }catch{}
 }

@@ -160,7 +160,7 @@ if($cleanup -match '\[Parameter\(Mandatory[^\)]*\)\]\s*\[object\[\]\]'){Add-Chec
 
 # UI/graph contract.
 foreach($n in @('IntelligenceResults','Filter','Search','Refresh','RunResearch','Close','Details','Summary','LastScan','ReviewCount','ResearchingCount','ResolvedCount','UnknownCount','ProtectedCount','CachedCount','ResearchErrorCount','DatabaseCount')){if($intelXaml -notmatch ('x:Name="'+[regex]::Escape($n)+'"')){Add-CheckError "Intelligence control missing: $n"}}
-if($mainXaml -notmatch '(?s)Grid\.Row="2".{0,2500}RAM FREE'){Add-CheckError 'Overview vitals row (RAM tile) missing.'}
+if($mainXaml -notmatch '(?s)x:Name="OverviewCards".{0,2500}RAM FREE'){Add-CheckError 'Overview vitals row (RAM tile) missing.'}   # 5.28.8: the cards row is named (it moved into the scrolling Overview body)
 if($mainPs -notmatch 'GraphMemoryAvailable' -or $mainPs -notmatch 'Set-YumGraphPath -Path \$L\.Avail'){Add-CheckError 'Available RAM graph series/line missing.'}
 
 # Safety baseline.

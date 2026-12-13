@@ -65,7 +65,7 @@ Assert-That ($st.Ui.What.Text -match 'ultimate destination' -and $st.Ui.Source.T
 Assert-That ($st.Ui.Homepage.Visibility -eq 'Visible' -and $st.Url -eq 'https://store.steampowered.com/about/' -and $st.Ui.FactsText.Text -match 'Licence: Proprietary') 'Maker''s website and details shown.'
 $st=Show-YumProgramInfoWindow -State $fake -NoShow
 Set-YumProgramInfoResult -State $st -Result ([pscustomobject]@{Catalog=[pscustomobject]@{Ok=$false;Info=$null;Why='"Steam" is not in Windows'' package catalogue.'};Online=$null;OnlineOff=$true})
-Assert-That ($st.Ui.What.Text -eq 'A game store.' -and $st.Ui.Source.Text -match 'Looking up unknown ones online is off' -and $st.Ui.Source.Text -match 'Search the web' -and $st.Ui.Homepage.Visibility -ne 'Visible') 'Nothing found: YUMRAM''s own note stays and Search the web is offered.'
+Assert-That ($st.Ui.What.Text -eq 'A game store.' -and $st.Ui.Source.Text -match 'Looking up unknown programs online is off' -and $st.Ui.Source.Text -match 'Search the web' -and $st.Ui.Homepage.Visibility -ne 'Visible') 'Nothing found: YUMRAM''s own note stays and Search the web is offered.'
 $up=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\UninstallerPage.ps1'))
 Assert-That ($up -match "ProgramInfo\.xaml" -and $up -match 'if\(\$sec -lt 90\)\{ return \}' -and $up -match 'Stop-YumProgramInfoLookup -State \$x') 'The window has a time limit and stops the lookup when closed or late.'
 

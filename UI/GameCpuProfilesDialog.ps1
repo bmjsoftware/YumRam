@@ -46,7 +46,7 @@ function Show-YumGameCpuProfiles {
     try{
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\GameCpuProfiles.xaml')
         $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
-    }catch{ Write-YumLogException -Context 'Per-game CPU profile window failed' -Exception $_.Exception; Show-YumMessage -Message 'The per-game CPU profile window could not be opened. Details are in the log.' -Icon Warning; return }
+    }catch{ Write-YumLogException -Context 'Per-game CPU profile window failed' -Exception $_.Exception; [void](Show-YumProblem -Heading 'The per-game CPU profiles window couldn''t open.' -ErrorInfo $_ -Context 'Per-game CPU profiles window' -ActionText 'Try again' -OnAction { Show-YumGameCpuProfiles }); return }   # 5.28.8: Try again and Copy details instead of a pointer to the log
     $ui=@{}
     foreach($n in 'Topology','ProfileList','NewProfile','DeleteProfile','Editor','Empty','ProfName','ProfEnabled','ProfPrograms','UseRunningGame','ProfPreset','PresetHelp','ModeCpuSets','ModeAffinity','ModeNone','CpuMap','ProfPriority','PriorityHelp','ProfDelay','ProfStatus','TestProfile','TestResult','Problem','ImportProfiles','ExportProfiles','Save','Close'){ $ui[$n]=$w.FindName($n) }
     $topo=Get-YumCpuTopology -Refresh
@@ -158,6 +158,7 @@ function Update-YumGameCpuProfileList {
             [void]$sp.Children.Add($a); [void]$sp.Children.Add($b)
             [void]$ui.ProfileList.Items.Add($sp)
         }
+        Set-YumFirstStepButton -Button $ui.NewProfile -Empty (@($State.Profiles).Count -eq 0)   # 5.28.8 (group 7): filled while there is no profile
         if($Select -ge $State.Profiles.Count){ $Select=$State.Profiles.Count-1 }
         $ui.ProfileList.SelectedIndex=$Select
     }finally{ $State.Loading=$false }

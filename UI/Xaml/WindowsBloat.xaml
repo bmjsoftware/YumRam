@@ -5,7 +5,7 @@
   Everything here is reversible: apps come back from the Microsoft Store, settings are undone exactly.
 -->
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="YUMRAM - Windows bloat" Width="1160" Height="780" MinWidth="920" MinHeight="580" WindowStartupLocation="CenterOwner"
+        Title="YUMRAM - Windows bloat" Width="1160" Height="780" MinWidth="900" MinHeight="560" WindowStartupLocation="CenterOwner"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
     <Style x:Key="Answer" TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,2,0,0"/><Setter Property="LineHeight" Value="20"/></Style>
@@ -33,7 +33,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Windows bloat" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Apps that came with Windows and Windows settings that show ads, tips and suggestions. Everything here can be undone: removed apps come back from the Microsoft Store, and settings go back exactly as they were. YUMRAM never touches the Store, Edge, Windows Update, Defender or services.&#10;&#10;Our advice:  Remove / Turn off (recommended) almost nobody needs it&#10;Your call keep it if you use it. Everything can be undone." ToolTipService.ShowDuration="60000"><Run Text="Preinstalled apps, ads and tips - everything can be undone."/><Run Text="  &#xE946;" FontSize="11"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Apps that came with Windows and Windows settings that show ads, tips and suggestions. Everything here can be undone: removed apps come back from the Microsoft Store, and settings go back exactly as they were. YUMRAM never touches the Store, Edge, Windows Update, Defender or services.&#10;&#10;Our advice:  Remove / Turn off (recommended) almost nobody needs it&#10;Your call keep it if you use it. Everything can be undone." ToolTipService.ShowDuration="60000"><Run Text="Preinstalled apps, ads and tips - everything can be undone."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
 

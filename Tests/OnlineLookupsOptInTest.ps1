@@ -38,7 +38,7 @@ Assert-That ($setup -match 'CurrentChoice\(dir, "OnlineLookupsOptIn5288", false\
 
 $set=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Settings.xaml'))
 $cb=[regex]::Match($set,'<CheckBox x:Name="EnableOnlineResearch"[^>]*>').Value
-Assert-That ($cb -match 'Content="Look up unknown ones online"' -and $cb -match 'Off unless you turn it on' -and $cb -match 'Bing \(Microsoft\)' -and $cb -match 'Pollinations\.ai' -and $cb -match 'Wikipedia' -and $cb -match 'Nothing else is sent') ('The switch says what is sent and to whom: {0}' -f $cb); Pass
+Assert-That ($cb -match 'Content="Look up unknown programs online"' -and $cb -match 'Off unless you turn it on' -and $cb -match 'Bing \(Microsoft\)' -and $cb -match 'Pollinations\.ai' -and $cb -match 'Wikipedia' -and $cb -match 'Nothing else is sent') ('The switch says what is sent and to whom: {0}' -f $cb); Pass
 
 $src=@('Core\Uninstaller.ps1','UI\UninstallerPage.ps1','UI\Dialogs.ps1','UI\Xaml\Uninstaller.xaml','UI\Xaml\ProgramInfo.xaml','UI\Xaml\Intelligence.xaml','Core\Scanner.ps1') | ForEach-Object { [IO.File]::ReadAllText((Join-Path $repoRoot $_)) }
 $all=$src -join "`n"

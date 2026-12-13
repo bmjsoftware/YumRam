@@ -5,7 +5,7 @@
   Nothing is installed until you press a button; drivers and firmware ask Windows for administrator first.
 -->
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="YUMRAM - Updates" Width="1140" Height="760" MinWidth="920" MinHeight="580" WindowStartupLocation="CenterOwner"
+        Title="YUMRAM - Updates" Width="1140" Height="760" MinWidth="900" MinHeight="560" WindowStartupLocation="CenterOwner"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
     <Style x:Key="Answer" TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,2,0,0"/><Setter Property="LineHeight" Value="20"/></Style>
@@ -25,7 +25,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Updates" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="Programs, drivers and firmware with a newer version, in one list. Old versions are how most attacks get in, and new drivers fix crashes and add performance. Nothing is installed until you press a button.&#10;&#10;Update ready a newer version is waiting&#10;Recent / Up to date&#10;Check maker older - see the maker's page" ToolTipService.ShowDuration="60000"><Run Text="Programs, drivers and firmware with a newer version."/><Run Text="  &#xE946;" FontSize="11"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="Programs, drivers and firmware with a newer version, in one list. Old versions are how most attacks get in, and new drivers fix crashes and add performance. Nothing is installed until you press a button.&#10;&#10;Update ready a newer version is waiting&#10;Recent / Up to date&#10;Check maker older - see the maker's page" ToolTipService.ShowDuration="60000"><Run Text="Programs, drivers and firmware with a newer version."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
 
