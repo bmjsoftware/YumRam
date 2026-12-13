@@ -72,4 +72,46 @@ try{
     Assert-That ((@($de.ScanBytes('x',$asc.GetBytes(' wx zq ')) | ForEach-Object { $_.Threat })) -join ',' -eq 'OnRx') 'The other rule still finds its text.'
     $dr=New-Object YumScan.Engine; $dr.LoadRulesText('rule OffRx { strings: $r = /zq|qz/ condition: $r } rule Uses { condition: OffRx }','r.yar'); $dr.LoadDisabledFile($dl)
     Assert-That ($dr.RegexAlwaysLiveCount -eq 1 -and ((@($dr.ScanBytes('x',$asc.GetBytes(' zq ')) | ForEach-Object { $_.Threat })) -contains 'Uses')) 'A switched-off rule another rule names keeps its regex.'
-} finally { Remove-Item -LiteralPath $dl -Force -ErrorAction SilentlyContinue }Write-Host 'ScanAnchorTest passed: alternatives, joined groups, {,n}, wide, nocase, rare anchors, hash reuse, false-alarm list, switched-off regexes.'
+} finally { Remove-Item -LiteralPath $dl -Force -ErrorAction SilentlyContinue }
+# 5.28.9 (GitHub #59): the faster anchor pass and regex checks find the same as before.
+# Literal sets: "zqmodule\s?zqversion" needs BOTH words; a window or a reading with only one of them is not searched.
+$le=New-Object YumScan.Engine; $le.CheckLiteralSkips=$true
+$le.LoadRulesText(@'
+rule TwoWords { strings: $r = /zqmodule\s?zqversion/ nocase wide ascii condition: $r }
+rule ManyAlts { strings: $r = /#Qzhunt_(Logs|BG|Icon)\.(txt|jpg)/ condition: $r }
+rule ZeroHex { strings: $h = { 00 00 00 00 41 42 43 44 } condition: $h }
+rule AtEnd { strings: $t = "QWERT" condition: $t }
+rule MixedCase { strings: $t = "MiXeDcAsEwOrD" nocase condition: $t }
+rule GapHex { strings: $h = { 00 00 00 00 [1-8] C7 45 } condition: $h }
+'@,'lit.yar')
+function Get-LitThreat([byte[]]$Buf){ return @($le.ScanBytes('lit.bin',$Buf) | ForEach-Object { $_.Threat }) }
+foreach($c in @(
+    @{T=' zqmodule zqversion ';Want=$true;Why='both words (plain)'},
+    @{T=' ZQMODULEzqVersion ';Want=$true;Why='both words, other case'},
+    @{T=' zqmodule only ';Want=$false;Why='one word only'},
+    @{T=' #Qzhunt_Icon.jpg ';Want=$true;Why='one of many alternatives'})){
+    $got=Get-LitThreat (New-Padded $asc.GetBytes($c.T))
+    Assert-That ((($got -contains 'TwoWords') -or ($got -contains 'ManyAlts')) -eq $c.Want) ("Literal sets in a big file: {0} -> {1}" -f $c.Why,($got -join ','))
+}
+Assert-That ((Get-LitThreat (New-Padded ([Text.Encoding]::Unicode.GetBytes(' zqModule zqversion ')))) -contains 'TwoWords') 'Both words as UTF-16 text: found.'
+Assert-That ((Get-LitThreat $asc.GetBytes('zqversion here, zqmodule zqversion there')) -contains 'TwoWords') 'A small file (searched whole): found.'
+Assert-That (-not ((Get-LitThreat $asc.GetBytes('zqversion here, zqmodule there')) -contains 'TwoWords')) 'A small file with the words apart: not found.'
+# Four zero bytes are the most common anchor: a match after a long zero run, at the file's start and near its end.
+$z=New-Object byte[] 5000; $asc.GetBytes('ABCD').CopyTo($z,3000); Assert-That ((Get-LitThreat $z) -contains 'ZeroHex') 'After a long run of zeros: found.'
+$z=New-Object byte[] 5000; for($i=4;$i -lt $z.Length;$i++){ $z[$i]=0x61 }; $asc.GetBytes('ABCD').CopyTo($z,4); Assert-That ((Get-LitThreat $z) -contains 'ZeroHex') 'At the start of the file: found.'
+$z=New-Object byte[] 64; for($i=0;$i -lt $z.Length;$i++){ $z[$i]=0x61 }; $asc.GetBytes('QWERT').CopyTo($z,59); Assert-That ((Get-LitThreat $z) -contains 'AtEnd') 'A string ending at the last byte (its quick test would read past the end): found.'
+$z=New-Object byte[] 64; for($i=0;$i -lt $z.Length;$i++){ $z[$i]=0x61 }; $asc.GetBytes('mIxEdCaSeWoRd').CopyTo($z,20); Assert-That ((Get-LitThreat $z) -contains 'MixedCase') 'A nocase string in other letter case: found.'
+$z=New-Object byte[] 4000; $z[2000]=0xC7; $z[2001]=0x45; Assert-That ((Get-LitThreat $z) -contains 'GapHex') 'Zeros, a jump, then more bytes: found.'
+$z=New-Object byte[] 4000; for($i=0;$i -lt $z.Length;$i++){ $z[$i]=0x61 }; for($i=1000;$i -lt 1004;$i++){ $z[$i]=0 }; $z[1006]=0xC7; $z[1007]=0x46; Assert-That (-not ((Get-LitThreat $z) -contains 'GapHex')) 'One byte different: not found.'
+# Random buffers: every piece the literal check left out is searched anyway (CheckLiteralSkips) and must hold no match.
+$rnd=New-Object Random 59
+for($k=0;$k -lt 40;$k++){
+    $b=New-Object byte[] ($rnd.Next(1000,60000)); $rnd.NextBytes($b)
+    foreach($p in ' zqmodule ',' zqversion ',' #Qzhunt_BG.txt ',' #Qzhunt_x '){ if($rnd.Next(2) -eq 0){ $asc.GetBytes($p).CopyTo($b,$rnd.Next($b.Length-20)) } }
+    [void]$le.ScanBytes('r.bin',$b)
+}
+Assert-That ($le.LiteralSkipMisses -eq 0) ('No skipped piece held a match: ' + $le.LiteralSkipMisses)
+$rq=$pk.GetMethod('RequiredLiteralSets',$sf)
+Assert-That (@($rq.Invoke($null,@('module\s?version'))).Count -eq 2) 'Two words apart are two sets, both needed.'
+Assert-That ($null -eq $rq.Invoke($null,@('abcd|efgh\s?ijkl'))) 'With "|" on the top level no set is needed by every match.'
+Write-Host 'ScanAnchorTest passed: alternatives, joined groups, {,n}, wide, nocase, rare anchors, hash reuse, false-alarm list, switched-off regexes, literal sets, zero-run anchors, quick tests at the file''s end.'

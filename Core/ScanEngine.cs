@@ -265,6 +265,21 @@ namespace YumScan
         // 5.28.8 (GitHub #35): a regex with no literal of 4+ characters still needs one of these shorter ones (2-3
         // characters, lower case when the regex ignores case) in every match. Null = not known.
         public List<byte[]> RxShort;
+        // 5.28.9 (GitHub #59): sets of whole literals; every match holds one literal of each set (lower case when the regex
+        // ignores case; plain ASCII only). A piece of text that lacks a set cannot hold a match. Null = not known.
+        public List<LitSet> RxLitSets;
+    }
+
+    internal class LitSet
+    {
+        public List<byte[]> L = new List<byte[]>(); public bool[] First = new bool[256]; public int Min = int.MaxValue;
+        public static LitSet Make(List<string> lits)
+        {
+            if (lits == null || lits.Count == 0) return null;
+            var s = new LitSet();
+            foreach (string l in lits) { if (l.Length == 0) return null; foreach (char ch in l) if (ch > 127) return null; byte[] b = Encoding.ASCII.GetBytes(l); s.L.Add(b); s.First[b[0]] = true; s.Min = Math.Min(s.Min, b.Length); }
+            return s;
+        }
     }
 
     internal class Rule
@@ -278,6 +293,29 @@ namespace YumScan
     internal class Anchor
     {
         public StrDef S; public Variant V; public int Seg; public int Off; public int Len;
+        // 5.28.9 (GitHub #59): 8 bytes of the anchor's own segment, as a quick test before the full check (Verify): a
+        // place where they differ cannot match. ProbeOff is counted from the anchor's position; ProbeMask 0 = no test.
+        public int ProbeOff; public ulong ProbeMask, ProbeVal;
+        public void SetProbe()
+        {
+            ProbeMask = 0; if (V == null) return;
+            Seg sg = V.Segs[Seg]; int n = sg.B.Length, best = -1, bestBits = 0;
+            for (int q = 0; q + 8 <= n || (q == 0 && n > 0); q++)
+            {
+                int bits = 0; for (int j = q; j < q + 8 && j < n; j++) { int m = sg.M[j] & (V.NoCase ? 0xDF : 0xFF); while (m != 0) { bits += m & 1; m >>= 1; } }
+                if (bits > bestBits) { bestBits = bits; best = q; }
+                if (q + 8 >= n) break;
+            }
+            if (best < 0) return;
+            ulong mask = 0, val = 0;
+            for (int j = 0; j < 8 && best + j < n; j++)
+            {
+                // In lower case a letter can be either case, so its case bit (0x20) is left out of the test.
+                ulong m = (ulong)(sg.M[best + j] & (V.NoCase ? 0xDF : 0xFF));
+                mask |= m << (8 * j); val |= (ulong)(sg.B[best + j] & (int)m) << (8 * j);
+            }
+            ProbeOff = best - Off; ProbeMask = mask; ProbeVal = val;
+        }
     }
 
     // ------------------------------------------------------------------ condition tree
@@ -794,6 +832,8 @@ namespace YumScan
     {
         string src; int p;
         public Parser(string s) { src = s; }
+        // 5.28.9 (GitHub #59): each parsed rule's own source text, for the clean-file memory's rule fingerprints (null = off).
+        public Dictionary<Rule, string> Texts;
 
         static bool IsId(char ch) { return char.IsLetterOrDigit(ch) || ch == '_'; }
 
@@ -888,6 +928,7 @@ namespace YumScan
                     ParseBody(r, byName);
                     if (byName.ContainsKey(r.Name)) throw new Unsupported("duplicate rule name");
                     byName[r.Name] = r; rules.Add(r);
+                    if (Texts != null) Texts[r] = src.Substring(start, p - start);
                 }
                 catch (Exception ex)
                 {
@@ -979,9 +1020,22 @@ namespace YumScan
                 // only partly checked for that alone. Text over 1 million characters gets 4 s; a regex that runs away still stops.
                 sd.RxBig = new Regex(pat, opt, TimeSpan.FromSeconds(4));
                 sd.RxWide = wide; sd.RxAscii = ascii; sd.RxLongReach = Engine.LongReach(pat); sd.RxAnchorNoCase = (opt & RegexOptions.IgnoreCase) != 0;
-                List<string> lits = RequiredLiterals(pat);
+                List<string> lits = RequiredLiterals(pat); bool sure = lits != null;   // sure: RxReq read the whole regex
                 if (lits == null) { string lit = LongestLiteral(pat); if (lit.Length >= 4) lits = new List<string> { lit }; }
-                if (lits != null) { sd.RxAnchors = new List<byte[]>(); var seen = new HashSet<string>(StringComparer.Ordinal); var keys = new List<string>(); foreach (string l in lits) keys.Add(sd.RxAnchorNoCase ? l.ToLowerInvariant() : l); foreach (string l in keys) { string k = RareWindow(l, keys); if (seen.Add(k)) sd.RxAnchors.Add(Encoding.ASCII.GetBytes(k)); } }
+                if (lits != null) { sd.RxAnchors = new List<byte[]>(); var seen = new HashSet<string>(StringComparer.Ordinal); var keys = new List<string>(); foreach (string l in lits) keys.Add(sd.RxAnchorNoCase ? l.ToLowerInvariant() : l); foreach (string l in keys) { string k = RareWindow(l, keys); if (seen.Add(k)) sd.RxAnchors.Add(Encoding.ASCII.GetBytes(k)); }
+                    if (sure)
+                    {
+                        // The anchors' own literals first, then every other set the regex needs as well.
+                        var sets = new List<LitSet>(); var made = new HashSet<string>(StringComparer.Ordinal);
+                        var cands = new List<List<string>> { keys }; var more = RequiredLiteralSets(pat); if (more != null) cands.AddRange(more);
+                        foreach (List<string> c in cands)
+                        {
+                            var lc = new List<string>(); foreach (string l in c) lc.Add(sd.RxAnchorNoCase ? l.ToLowerInvariant() : l);
+                            lc.Sort(StringComparer.Ordinal); string setId = string.Join("\u0001", lc.ToArray());
+                            LitSet ls = LitSet.Make(lc); if (ls != null && made.Add(setId)) sets.Add(ls);
+                        }
+                        if (sets.Count > 0) sd.RxLitSets = sets;
+                    } }
                 else
                 {
                     // 5.28.8 (GitHub #35): no 4-character literal, so this regex ran over every file - one of them,
@@ -1057,6 +1111,18 @@ namespace YumScan
             return s.Substring(best, 4);
         }
         internal static List<string> RequiredLiterals(string pat) { return RequiredLiteralsMin(pat, 4); }
+        // 5.28.9 (#59): sets of literals that are ALL needed (one literal of each set in every match), or null.
+        internal static List<List<string>> RequiredLiteralSets(string pat)
+        {
+            if (Regex.IsMatch(pat, @"\(\?(?!:)")) return null;
+            try
+            {
+                var rp = new RxReq(pat); List<string> whole; List<string> r = rp.Alt(0, out whole);
+                if (rp.I != pat.Length || r == null || rp.TopBranches != 1 || rp.All.Count == 0) return null;
+                return rp.All;
+            }
+            catch (FormatException) { return null; }
+        }
         internal static List<string> RequiredLiteralsMin(string pat, int min)
         {
             if (Regex.IsMatch(pat, @"\(\?(?!:)")) return null;
@@ -1081,6 +1147,7 @@ namespace YumScan
                 var all = new List<string>(); bool unknown = false; whole = new List<string>();
                 while (true)
                 {
+                    if (depth == 0) TopBranches++;
                     List<string> w; List<string> b = Seq(depth, out w);
                     if (b == null) unknown = true; else foreach (string x in b) if (!all.Contains(x)) all.Add(x);
                     if (w == null) whole = null; else if (whole != null) foreach (string x in w) if (!whole.Contains(x)) whole.Add(x);
@@ -1092,6 +1159,15 @@ namespace YumScan
             }
 
             static int Shortest(List<string> s) { int m = int.MaxValue; foreach (string x in s) m = Math.Min(m, x.Length); return m; }
+            // 5.28.9 (GitHub #59): every set of literals found on the top level (outside any group) when the regex has no
+            // "|" there: a match holds one literal of EACH set (module\s?version: "module" and "version"), not only of
+            // the set the anchors come from. TopBranches > 1 = these do not hold for the whole regex.
+            public List<List<string>> All = new List<List<string>>(); public int TopBranches;
+            List<string> Keep(int depth, List<string> best, List<string> c)
+            {
+                if (depth == 0 && c != null && c.Count > 0 && c.Count <= 64 && Shortest(c) >= Min) All.Add(new List<string>(c));
+                return Better(best, c);
+            }
             public int Min = 4;   // shortest literal worth keeping
             List<string> Better(List<string> best, List<string> c)
             {
@@ -1137,8 +1213,8 @@ namespace YumScan
                             var x = new List<string>(); foreach (string a in cur) foreach (string b in gw) if (!x.Contains(a + b)) x.Add(a + b);
                             cur = x; continue;
                         }
-                        pure = false; best = Better(best, cur); cur = Fresh();
-                        if (!zero) best = Better(best, g);
+                        pure = false; best = Keep(depth, best, cur); cur = Fresh();
+                        if (!zero) best = Keep(depth, best, g);
                         continue;
                     }
                     if (ch == '[')
@@ -1146,7 +1222,7 @@ namespace YumScan
                         I++; if (I < p.Length && p[I] == '^') I++; if (I < p.Length && p[I] == ']') I++;
                         while (I < p.Length && p[I] != ']') { if (p[I] == '\\') I++; else if (p[I] == '-' && I + 1 < p.Length && p[I + 1] == '[') throw new FormatException(); I++; }
                         if (I >= p.Length) throw new FormatException();
-                        I++; pure = false; best = Better(best, cur); cur = Fresh(); Quant(out any); continue;
+                        I++; pure = false; best = Keep(depth, best, cur); cur = Fresh(); Quant(out any); continue;
                     }
                     if (ch == '*' || ch == '+' || ch == '?') throw new FormatException();
                     string lit = null;
@@ -1167,12 +1243,12 @@ namespace YumScan
                     }
                     else { if (ch < 128) lit = ch.ToString(); I++; }
                     bool z = Quant(out any);
-                    if (lit == null || z) { pure = false; best = Better(best, cur); cur = Fresh(); continue; }
+                    if (lit == null || z) { pure = false; best = Keep(depth, best, cur); cur = Fresh(); continue; }
                     for (int k = 0; k < cur.Count; k++) cur[k] += lit;
-                    if (any) { pure = false; best = Better(best, cur); cur = Fresh(); }   // a+ : "a" is needed, what follows may not touch it
+                    if (any) { pure = false; best = Keep(depth, best, cur); cur = Fresh(); }   // a+ : "a" is needed, what follows may not touch it
                 }
                 whole = pure ? cur : null;
-                return Better(best, cur);
+                return Keep(depth, best, cur);
             }
         }
 
@@ -1715,7 +1791,7 @@ namespace YumScan
         HashSet<string> disabled = new HashSet<string>(StringComparer.Ordinal);
         public int DisabledCount { get { return disabled.Count; } }
         // Rules the daily build switched off because they flagged a clean Windows file (yumram_disabled.txt).
-        public void LoadDisabledFile(string path) { foreach (string l in File.ReadAllLines(path)) { string t = l.Trim(); if (t.Length > 0 && t[0] != '#') disabled.Add(t); } }
+        public void LoadDisabledFile(string path) { foreach (string l in File.ReadAllLines(path)) { string t = l.Trim(); if (t.Length > 0 && t[0] != '#') disabled.Add(t); } stateVer++; }
         public int MaxReadBytes = 64 * 1024 * 1024;
         public int MaxArchiveEntryBytes = 32 * 1024 * 1024;
         public int MaxArchiveEntries = 2000;
@@ -1737,13 +1813,15 @@ namespace YumScan
 
         public void LoadRulesText(string text, string name)
         {
-            var parser = new Parser(text); Report.Files++;
+            var parser = new Parser(text); parser.Texts = new Dictionary<Rule, string>(); Report.Files++;
             List<Rule> got = parser.ParseFile(Report, name);
+            NoteRulePrints(got, parser.Texts, Path.GetFileName(name ?? ""));   // 5.28.9 (#59)
             foreach (Rule r in got)
             {
                 try { r.Source = Path.GetFileName(name ?? ""); Index(r); r.NeedsString = r.Strings.Count > 0 && Needs(r.Cond); r.Index = rules.Count; rules.Add(r); Report.Rules++; }
                 catch (Unsupported ex) { Report.Skipped++; if (Report.Problems.Count < 200) Report.Problems.Add(Path.GetFileName(name) + ": " + r.Name + ": " + ex.Message); }
             }
+            stateVer++;
         }
 
         public void LoadHashFile(string path)
@@ -1757,6 +1835,7 @@ namespace YumScan
                 if (!hashes.ContainsKey(k)) { if (h.Length == 64) c256++; else if (h.Length == 40) c1++; else c5++; }
                 hashes[k] = ni; Report.Hashes++;
             }
+            stateVer++;
         }
 
         void Index(Rule r)
@@ -1801,7 +1880,7 @@ namespace YumScan
             uint k = (uint)(key4[0] | key4[1] << 8 | key4[2] << 16 | key4[3] << 24);
             var d = nocase ? folded : exact; var pre = nocase ? foldedPre : exactPre;
             List<Anchor> l; if (!d.TryGetValue(k, out l)) { l = new List<Anchor>(); d[k] = l; }
-            l.Add(a); pre[k & 0xFFFF] = true;
+            l.Add(a); pre[k & 0xFFFF] = true; anchorCount++;
         }
 
         // ------------------------------------------------ scanning
@@ -1835,7 +1914,9 @@ namespace YumScan
         public List<ScanHit> ScanFile(string path)
         {
             string h256, id; long size; bool changed;
+            tLastH1 = null; tLastH5 = null;
             var hits = ScanFileCore(path, out h256, out id, out size, out changed);
+            string top1 = tLastH1, top5 = tLastH5;   // 5.28.9 (#59): the clean-file memory keeps a piece of each hash
             if (changed) { tCut = true; System.Threading.Interlocked.Increment(ref ChangedDuringScan); }
             foreach (var h in hits) { h.Sha256 = h256; h.FileId = id; h.Size = size; h.Changed = changed; }
             // 5.28.4 (#15): hidden data streams ("file:name") are checked on their own - malware can hide there behind a
@@ -1856,7 +1937,7 @@ namespace YumScan
                         try
                         {
                             var shits = ScanFileCore(sp, out sh, out sid, out ss, out sc);
-                            System.Threading.Interlocked.Increment(ref StreamsScanned);
+                            System.Threading.Interlocked.Increment(ref StreamsScanned); tNested = true;
                             if (sc) { tCut = true; System.Threading.Interlocked.Increment(ref ChangedDuringScan); }
                             foreach (var h in shits) { h.Path = sp; h.Sha256 = sh; h.FileId = sid; h.Size = ss; h.Changed = sc; h.Detail = "hidden data stream \"" + s.Key + "\"; " + h.Detail; hits.Add(h); }
                         }
@@ -1864,6 +1945,7 @@ namespace YumScan
                     }
                 }
             }
+            tTop256 = h256; tTop1 = top1; tTop5 = top5;
             return hits;
         }
         public bool ScanStreams = true;
@@ -1917,6 +1999,7 @@ namespace YumScan
                 changed = before == null || after != before || size != len0;
                 if (size < len) len = (int)size;   // truncated while read: only the bytes really read are analysed
             }
+            tLastH1 = h1; tLastH5 = h5;
             string hn = null;
             hn = HashLookup(h256); if (hn == null) hn = HashLookup(h1); if (hn == null) hn = HashLookup(h5);
             if (hn != null) { var hh = new ScanHit(); hh.Path = path; hh.Threat = hn; hh.Layer = "hash"; hh.Detail = "SHA-256 " + h256; hits.Add(hh); return hits; }
@@ -1938,7 +2021,7 @@ namespace YumScan
                         {
                             string now = FileVault.State(fs.SafeFileHandle);
                             if (now == null || FileVault.IdOf(now) != fileId || fs.Length != size) changed = true;
-                            else ScanIso(path, fs, hits, 0, bud);
+                            else { tNested = true; ScanIso(path, fs, hits, 0, bud); }
                         }
                     }
                     catch (Exception) { tCut = true; }   // 5.28.4 (#15): an image that could not be read is not "clean"
@@ -1970,6 +2053,7 @@ namespace YumScan
 
         void ScanContainer(string name, byte[] buf, int len, List<ScanHit> hits, int depth, Budget bud)
         {
+            if (IsZip(buf, len) || IsGzip(buf, len) || IsTar(buf, len) || IsIso(buf, len)) tNested = true;   // 5.28.9 (#59)
             if (depth >= MaxContainerDepth) return;
             try
             {
@@ -2157,6 +2241,8 @@ namespace YumScan
             // the folders; one core is left free and the workers run below normal priority, so the PC stays usable. Big
             // files go one at a time (memory). A file already found clean, unchanged since and with the same threat
             // database, is not read again (LoadCleanCache).
+            // 5.28.9 (GitHub #59): after a threat-database update, remembered files are checked only against what is new.
+            PrepareCleanCache();
             var gate = new MemoryGate(ScanMemoryBudget);
             long heapAtStart = GC.GetTotalMemory(false);
             Action<string> one = delegate (string f)
@@ -2178,8 +2264,14 @@ namespace YumScan
                     }
                     else
                     {
-                        ulong key = 0; bool useCache = clean != null && fi.Length <= MaxReadBytes;
-                        if (useCache) { key = CleanKey(f, fi.Length, fi.LastWriteTimeUtc.Ticks, fi.CreationTimeUtc.Ticks); bool known; lock (clean) known = clean.Contains(key); if (known) { System.Threading.Interlocked.Increment(ref CleanSkipped); goto counted; } }
+                        ulong key = 0; bool useCache = clean != null && fi.Length <= MaxReadBytes, known = false; Engine via = this;
+                        if (useCache)
+                        {
+                            key = CleanKey(f, fi.Length, fi.LastWriteTimeUtc.Ticks, fi.CreationTimeUtc.Ticks); CEntry ce;
+                            lock (clean) known = clean.TryGetValue(key, out ce);
+                            // Remembered: skipped, or (after a database update) checked only against the new rules (via).
+                            if (known) { via = CleanVerdict(key, ce); if (via == null) { System.Threading.Interlocked.Increment(ref CleanSkipped); goto counted; } }
+                        }
                         // 5.28.6 (GitHub #35): a whole-PC scan grew to 3 GB. Each file takes about 5x its size while it is
                         // checked (read buffer, text copies for the patterns), so a file starts only while the files being
                         // checked fit the memory budget together; one bigger than the budget runs on its own. Only the order
@@ -2190,7 +2282,7 @@ namespace YumScan
                         gate.Enter(cost);
                         System.Threading.Interlocked.Add(ref GateWaitTicks, System.Diagnostics.Stopwatch.GetTimestamp() - g0);
                         List<ScanHit> hits;
-                        try { tCut = false; hits = ScanFile(f); }
+                        try { tCut = false; tNested = false; tTop256 = null; hits = via.ScanFile(f); }
                         finally
                         {
                             gate.Exit(cost);
@@ -2215,7 +2307,7 @@ namespace YumScan
                             }
                         }
                         foreach (ScanHit h in hits) { if (found != null) lock (found.SyncRoot) found.Add(h); }
-                        if (useCache && hits.Count == 0 && !tCut) lock (clean) { if (clean.Add(key)) cleanDirty = true; }
+                        if (useCache) CleanNote(key, known, hits.Count == 0 && !tCut);
                         if (hits.Count == 0 && tCut) System.Threading.Interlocked.Increment(ref PartlyRead);
                     }
                 }
@@ -2277,7 +2369,7 @@ namespace YumScan
                 }
             }
             }
-            finally { queue.CompleteAdding(); foreach (var th in workers) th.Join(); queue.Dispose(); shared["Files"] = files; TidyMemory(); }
+            finally { queue.CompleteAdding(); foreach (var th in workers) th.Join(); queue.Dispose(); shared["Files"] = files; MergeDeltaCounters(); TidyMemory(); }
         }
 
         // ---- memory budget (5.28.6, GitHub #35)
@@ -2374,13 +2466,47 @@ namespace YumScan
             try { System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce; GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); } catch (Exception) { }
         }
 
-        // ---- clean-file memory (5.28.4)
-        // 8 bytes per file: a 64-bit fingerprint of path, size, change and creation time. Kept only while the threat
-        // database and engine are the same (stamp); any change to a file gives it a new fingerprint, so it is read again.
+        // ---- clean-file memory (5.28.4; 5.28.9: kept across threat-database updates, GitHub #59)
+        // Per file a 64-bit fingerprint of path, size, change and creation time: any change to a file gives it a new
+        // fingerprint, so it is read again. Until 5.28.8 the stamp held the rule and hash counts, so every daily database
+        // update made the next full scan read every file again. Now each rule has a fingerprint (its own text, the
+        // fingerprints of the rules it names, and whether it is switched off) and each remembered file notes the set of
+        // rules it was found clean with (a "generation", at most MaxGens kept) plus the first 8 bytes of its SHA-256 (and 4
+        // of its SHA-1 / MD5 when the database has those). After an update a remembered file is
+        //   - skipped when every rule that can report is one it was checked with and no database hash starts like its own;
+        //   - read again and checked with ONLY the new or changed rules and every hash - a small engine of just those rules
+        //     and the rules they name (Subset). It finds what a full scan finds: every other rule is unchanged and found
+        //     nothing in this unchanged file before, with this same engine;
+        //   - checked in full when a hash starts like its own, a global rule changed, or more than DeltaMaxShare of the
+        //     rules are new (a small engine then saves little).
+        // Archives, disk images and files with hidden data streams hold more than their own hash, so a hash update reads
+        // them again (hashes only). The stamp is the engine (CodeStamp, a hash of ScanEngine.cs) and its settings, not the
+        // YUMRAM version: an update that does not touch the engine keeps the memory. Proven equal to a fresh full scan by
+        // Tests\ScanCacheDeltaTest.ps1; Tools\Compare-ScanCacheDelta.ps1 checks it on real files.
         public int ScanThreads;          // 0 = processors - 1 (at most 8)
         public int CleanSkipped;
-        HashSet<ulong> clean; string cleanStamp; bool cleanDirty;
+        // This scan's remembered files read again for the new rules only (DeltaChecked), for new hashes only (archives
+        // and the like, HashOnlyChecked), or in full (FullRechecked; PrefixRechecks of them: a new hash starts like theirs).
+        public int DeltaChecked, HashOnlyChecked, FullRechecked, PrefixRechecks;
+        public double DeltaMaxShare = 0.25;
+        public static string CodeStamp;   // YUMRAM sets it when it compiles this file: a hash of the file's text
+        internal struct CEntry { public ulong P256; public uint P1, P5; public byte Gen, Flags; }
+        const byte FNested = 1, FHas1 = 2, FHas5 = 4, FHas256 = 8;
+        const int MaxGens = 8;
+        internal sealed class CGen
+        {
+            public HashSet<ulong> Prints = new HashSet<ulong>(), Globals = new HashSet<ulong>(); public ulong HashDigest;
+            public bool Full, HashChanged; public Engine Sub, HashOnly; public int NewRules;
+        }
+        Dictionary<ulong, CEntry> clean; List<CGen> gens; int curGen = -1; string cleanStamp, cleanBase, cleanSettings; bool cleanDirty;
+        int stateVer, preparedVer = -1;
+        HashSet<ulong> pre256 = new HashSet<ulong>(); HashSet<uint> pre1 = new HashSet<uint>(), pre5 = new HashSet<uint>();
+        Dictionary<Rule, ulong> ruleContent = new Dictionary<Rule, ulong>(); Dictionary<Rule, Rule[]> ruleRefs = new Dictionary<Rule, Rule[]>();
+        [ThreadStatic] static bool tNested; [ThreadStatic] static string tLastH1, tLastH5, tTop256, tTop1, tTop5;
         public int CleanCount { get { return clean == null ? 0 : clean.Count; } }
+        public int CleanGenerations { get { return gens == null ? 0 : gens.Count; } }
+        // The most new rules any remembered file is checked with again (0 = none).
+        public int DeltaRuleCount { get { int n = 0; if (gens != null) foreach (CGen g in gens) if (g.Sub != null && g.NewRules > n) n = g.NewRules; return n; } }
         static ulong CleanKey(string path, long len, long mtime, long ctime)
         {
             ulong h = 14695981039346656037UL;
@@ -2388,20 +2514,97 @@ namespace YumScan
             foreach (long v in new[] { len, mtime, ctime }) for (int i = 0; i < 8; i++) { h ^= (byte)(v >> (8 * i)); h *= 1099511628211UL; }
             return h;
         }
+        const ulong FnvOff = 14695981039346656037UL, FnvPrime = 1099511628211UL;
+        static ulong Fnv(ulong h, char ch) { h ^= ch; return h * FnvPrime; }
+        static ulong Fnv(ulong h, string s) { foreach (char ch in s) { h ^= ch; h *= FnvPrime; } return h; }
+        static ulong Fnv(ulong h, ulong v) { for (int i = 0; i < 8; i++) { h ^= (byte)(v >> (8 * i)); h *= FnvPrime; } return h; }
+        static bool IdStart(char c) { return char.IsLetter(c) || c == '_'; }
+        static bool IdChar(char c) { return char.IsLetterOrDigit(c) || c == '_'; }
+
+        // A rule's content fingerprint: its file name, its text with white space runs made one space, and the content
+        // fingerprints of the rules it names. A rule can only name rules above it in the same file (that is how the
+        // parser resolves names), so every word of its text that is such a rule's name (or a "Name*" set) counts as one -
+        // a word that only looks like one makes the fingerprint stricter, never looser.
+        void NoteRulePrints(List<Rule> got, Dictionary<Rule, string> texts, string file)
+        {
+            var seen = new Dictionary<string, Rule>(StringComparer.Ordinal);
+            foreach (Rule r in got)
+            {
+                string t; if (texts == null || !texts.TryGetValue(r, out t) || t == null) t = r.Name ?? "";
+                ulong h = Fnv(Fnv(FnvOff, file), '\0');
+                var refs = new List<Rule>(); bool space = false;
+                for (int i = 0; i < t.Length; i++)
+                {
+                    char c = t[i];
+                    if (char.IsWhiteSpace(c)) { space = true; continue; }
+                    if (space) { h = Fnv(h, ' '); space = false; }
+                    if (IdStart(c) && (i == 0 || (!IdChar(t[i - 1]) && "$#@!.".IndexOf(t[i - 1]) < 0)))
+                    {
+                        int j = i; while (j < t.Length && IdChar(t[j])) j++;
+                        string id = t.Substring(i, j - i); Rule x;
+                        if (j < t.Length && t[j] == '*') { foreach (var kv in seen) if (kv.Key.StartsWith(id, StringComparison.Ordinal) && !refs.Contains(kv.Value)) refs.Add(kv.Value); }
+                        else if (seen.TryGetValue(id, out x) && !refs.Contains(x)) refs.Add(x);
+                        h = Fnv(h, id); i = j - 1; continue;
+                    }
+                    h = Fnv(h, c);
+                }
+                foreach (Rule x in refs) { ulong xc; ruleContent.TryGetValue(x, out xc); h = Fnv(Fnv(h, '\u0001'), xc); }
+                ruleContent[r] = h; ruleRefs[r] = refs.ToArray();
+                if (r.Name != null && !seen.ContainsKey(r.Name)) seen[r.Name] = r;
+            }
+        }
+        // Content plus switched on / off: a rule switched back on is new to every remembered file.
+        ulong RulePrint(Rule r)
+        {
+            ulong c; if (!ruleContent.TryGetValue(r, out c)) c = Fnv(FnvOff, "?" + r.Name);
+            return Fnv(c, disabled.Contains(r.Name) ? 1UL : 2UL);
+        }
+        string SettingsStamp()
+        {
+            return string.Join(",", new string[] { UseHeuristics ? "h1" : "h0", ScanStreams ? "s1" : "s0", MaxReadBytes.ToString(), MaxArchiveEntryBytes.ToString(),
+                MaxArchiveEntries.ToString(), MaxContainerDepth.ToString(), MaxContainerBytes.ToString() });
+        }
+        // Without CodeStamp: this compiled engine's own id (YUMRAM's type cache keeps one build per source text).
+        static string EngineCodeId()
+        {
+            if (!string.IsNullOrEmpty(CodeStamp)) return CodeStamp;
+            try { return "mvid:" + typeof(Engine).Assembly.ManifestModule.ModuleVersionId.ToString("N"); } catch (Exception) { return "unknown"; }
+        }
+
+        // stamp: the caller's own part (YUMRAM passes a fixed word; tests pass their own to start over). YCC1 files (5.28.4
+        // to 5.28.8) have no rule fingerprints: they start empty and the next scan writes the new layout.
         public void LoadCleanCache(string file, string stamp)
         {
-            clean = new HashSet<ulong>(); cleanStamp = stamp ?? ""; cleanDirty = false;
+            clean = new Dictionary<ulong, CEntry>(); gens = new List<CGen>(); curGen = -1; preparedVer = -1; cleanDirty = false;
+            cleanBase = (stamp ?? "") + "|" + EngineCodeId(); cleanSettings = SettingsStamp(); cleanStamp = cleanBase + "|" + cleanSettings;
             try
             {
                 if (!File.Exists(file)) return;
                 using (var r = new BinaryReader(File.OpenRead(file)))
                 {
-                    if (new string(r.ReadChars(4)) != "YCC1" || r.ReadString() != cleanStamp) { cleanDirty = true; return; }
-                    int n = r.ReadInt32(); if (n < 0 || n > 20000000) return;
-                    for (int i = 0; i < n; i++) clean.Add(r.ReadUInt64());
+                    if (new string(r.ReadChars(4)) != "YCC2" || r.ReadString() != cleanStamp) { cleanDirty = true; return; }
+                    int ng = r.ReadInt32(); if (ng < 0 || ng > MaxGens) throw new InvalidDataException();
+                    for (int g = 0; g < ng; g++)
+                    {
+                        var cg = new CGen(); cg.HashDigest = r.ReadUInt64();
+                        int np = r.ReadInt32(); if (np < 0 || np > 4000000) throw new InvalidDataException();
+                        for (int i = 0; i < np; i++) cg.Prints.Add(r.ReadUInt64());
+                        int nG = r.ReadInt32(); if (nG < 0 || nG > np) throw new InvalidDataException();
+                        for (int i = 0; i < nG; i++) cg.Globals.Add(r.ReadUInt64());
+                        gens.Add(cg);
+                    }
+                    int n = r.ReadInt32(); if (n < 0 || n > 20000000) throw new InvalidDataException();
+                    for (int i = 0; i < n; i++)
+                    {
+                        var e = new CEntry(); ulong key = r.ReadUInt64(); e.Gen = r.ReadByte(); e.Flags = r.ReadByte();
+                        if ((e.Flags & FHas256) != 0) e.P256 = r.ReadUInt64();
+                        if ((e.Flags & FHas1) != 0) e.P1 = r.ReadUInt32();
+                        if ((e.Flags & FHas5) != 0) e.P5 = r.ReadUInt32();
+                        if (e.Gen < gens.Count) clean[key] = e;
+                    }
                 }
             }
-            catch (Exception) { clean.Clear(); cleanDirty = true; }
+            catch (Exception) { clean.Clear(); gens.Clear(); cleanDirty = true; }
         }
         public void SaveCleanCache(string file)
         {
@@ -2409,16 +2612,164 @@ namespace YumScan
             string tmp = file + ".tmp";
             lock (clean)
             {
+                // Only generations a remembered file still uses are written (numbered again).
+                var used = new int[gens.Count]; foreach (CEntry e in clean.Values) if (e.Gen < used.Length) used[e.Gen]++;
+                var map = new int[gens.Count]; var keep = new List<CGen>();
+                for (int g = 0; g < gens.Count; g++) { map[g] = -1; if (used[g] > 0) { map[g] = keep.Count; keep.Add(gens[g]); } }
+                int n = 0; foreach (CEntry e in clean.Values) if (e.Gen < map.Length && map[e.Gen] >= 0) n++;
                 using (var w = new BinaryWriter(File.Create(tmp)))
                 {
-                    w.Write("YCC1".ToCharArray()); w.Write(cleanStamp); w.Write(clean.Count);
-                    foreach (ulong k in clean) w.Write(k);
+                    w.Write("YCC2".ToCharArray()); w.Write(cleanStamp); w.Write(keep.Count);
+                    foreach (CGen g in keep)
+                    {
+                        w.Write(g.HashDigest); w.Write(g.Prints.Count); foreach (ulong p in g.Prints) w.Write(p);
+                        w.Write(g.Globals.Count); foreach (ulong p in g.Globals) w.Write(p);
+                    }
+                    w.Write(n);
+                    foreach (var kv in clean)
+                    {
+                        CEntry e = kv.Value; if (e.Gen >= map.Length || map[e.Gen] < 0) continue;
+                        w.Write(kv.Key); w.Write((byte)map[e.Gen]); w.Write(e.Flags);
+                        if ((e.Flags & FHas256) != 0) w.Write(e.P256);
+                        if ((e.Flags & FHas1) != 0) w.Write(e.P1);
+                        if ((e.Flags & FHas5) != 0) w.Write(e.P5);
+                    }
                 }
             }
             if (File.Exists(file)) File.Delete(file);
             File.Move(tmp, file); cleanDirty = false;
         }
-        public void ForgetCleanCache() { clean = null; }
+        public void ForgetCleanCache() { clean = null; gens = null; curGen = -1; }
+
+        // At the start of each folder scan: today's rule and hash fingerprints become the current generation, and for
+        // every older generation it is worked out what its files still need (nothing, the new rules, the hashes, all).
+        void PrepareCleanCache()
+        {
+            DeltaChecked = 0; HashOnlyChecked = 0; FullRechecked = 0; PrefixRechecks = 0;
+            if (clean == null) return;
+            lock (clean)
+            {
+                string st = SettingsStamp();
+                if (st != cleanSettings) { clean.Clear(); gens.Clear(); curGen = -1; cleanSettings = st; cleanStamp = cleanBase + "|" + st; cleanDirty = true; }
+                if (preparedVer == stateVer && curGen >= 0) return;
+                preparedVer = stateVer;
+                var prints = new HashSet<ulong>(); var globals = new HashSet<ulong>(); var printOf = new Dictionary<Rule, ulong>(); int live = 0;
+                foreach (Rule r in rules)
+                {
+                    ulong p = RulePrint(r); printOf[r] = p; prints.Add(p); if (r.Global) globals.Add(p);
+                    if (!r.Private && !disabled.Contains(r.Name)) live++;
+                }
+                // The hash list as one order-free number, and the first bytes of each hash for the per-file check.
+                var p256 = new HashSet<ulong>(); var p1 = new HashSet<uint>(); var p5 = new HashSet<uint>(); ulong sum = 0, mix = 0;
+                foreach (HKey k in hashes.Keys)
+                {
+                    ulong m = Fnv(Fnv(Fnv(Fnv(Fnv(FnvOff, k.A), k.B), k.C), k.D), (ulong)k.L);
+                    sum += m; mix ^= m * 0x9E3779B97F4A7C15UL;
+                    if (k.L == 64) p256.Add(k.A); else if (k.L == 40) p1.Add((uint)(k.A >> 32)); else p5.Add((uint)(k.A >> 32));
+                }
+                pre256 = p256; pre1 = p1; pre5 = p5;
+                ulong hd = Fnv(Fnv(Fnv(FnvOff, sum), mix), (ulong)hashes.Count);
+                curGen = -1;
+                for (int g = 0; g < gens.Count; g++) if (gens[g].HashDigest == hd && gens[g].Prints.SetEquals(prints) && gens[g].Globals.SetEquals(globals)) { curGen = g; break; }
+                if (curGen < 0)
+                {
+                    if (gens.Count >= MaxGens) DropOldestGen();
+                    var ng = new CGen(); ng.Prints = prints; ng.Globals = globals; ng.HashDigest = hd; gens.Add(ng); curGen = gens.Count - 1; cleanDirty = true;
+                }
+                for (int g = 0; g < gens.Count; g++)
+                {
+                    CGen cg = gens[g]; cg.Sub = null; cg.HashOnly = null; cg.NewRules = 0; cg.Full = false; cg.HashChanged = cg.HashDigest != hd;
+                    if (g == curGen) continue;
+                    cg.Full = !cg.Globals.SetEquals(globals);   // a global rule limits every rule: all files again
+                    if (cg.Full) continue;
+                    // Rules that can report and that these files were not checked with: new, changed, naming a changed
+                    // rule, or switched back on. Removed rules need nothing; private ones count through the rules naming them.
+                    var fresh = new List<Rule>();
+                    foreach (Rule r in rules) if (!r.Private && !disabled.Contains(r.Name) && !cg.Prints.Contains(printOf[r])) fresh.Add(r);
+                    cg.NewRules = fresh.Count;
+                    if (fresh.Count > 0 && fresh.Count > DeltaMaxShare * live) { cg.Full = true; continue; }
+                    if (fresh.Count > 0) cg.Sub = Subset(fresh);
+                    if (cg.HashChanged) cg.HashOnly = cg.Sub ?? Subset(new List<Rule>());
+                }
+            }
+        }
+        void DropOldestGen()
+        {
+            foreach (ulong k in new List<ulong>(clean.Keys)) { CEntry e = clean[k]; if (e.Gen == 0) clean.Remove(k); else { e.Gen--; clean[k] = e; } }
+            gens.RemoveAt(0); cleanDirty = true;
+        }
+
+        // An engine with only these rules (and the rules they name), sharing this engine's hashes, switched-off list and
+        // limits. Heuristics are off: they look at the file, not at rules, and found nothing in it with this same engine.
+        Engine(int bare) { }
+        Engine Subset(List<Rule> report)
+        {
+            var s = new Engine(0);
+            s.hashes = hashes; s.hashNames = hashNames; s.hashNameIndex = hashNameIndex; s.c256 = c256; s.c1 = c1; s.c5 = c5; s.disabled = disabled;
+            s.MaxReadBytes = MaxReadBytes; s.MaxArchiveEntryBytes = MaxArchiveEntryBytes; s.MaxArchiveEntries = MaxArchiveEntries;
+            s.MaxContainerDepth = MaxContainerDepth; s.MaxContainerBytes = MaxContainerBytes; s.ScanStreams = ScanStreams; s.RunEdge = RunEdge;
+            s.RegexBudgetMs = RegexBudgetMs; s.UseShortLiterals = UseShortLiterals; s.ReuseReadBytes = ReuseReadBytes; s.Cost = Cost;
+            s.UseHeuristics = false;
+            var need = new HashSet<Rule>(); var todo = new Stack<Rule>(report);
+            while (todo.Count > 0) { Rule r = todo.Pop(); if (!need.Add(r)) continue; Rule[] rf; if (ruleRefs.TryGetValue(r, out rf)) foreach (Rule x in rf) todo.Push(x); }
+            var loaded = new List<Rule>();
+            foreach (Rule r in need)
+            {
+                if (r.Index < rules.Count && ReferenceEquals(rules[r.Index], r)) loaded.Add(r);
+                else try { s.Index(r); } catch (Unsupported) { }   // a rule that did not load: the same part of its strings as in the full engine
+            }
+            loaded.Sort(delegate (Rule a, Rule b) { return a.Index.CompareTo(b.Index); });
+            foreach (Rule r in loaded) { s.Index(r); s.rules.Add(r); }
+            return s;
+        }
+
+        // What a remembered file needs now: null = nothing (skipped), this = a full check, else the engine to read it with.
+        Engine CleanVerdict(ulong key, CEntry e)
+        {
+            if (e.Gen == curGen) return null;
+            if (e.Gen >= gens.Count) { System.Threading.Interlocked.Increment(ref FullRechecked); return this; }
+            CGen g = gens[e.Gen];
+            if (g.Full) { System.Threading.Interlocked.Increment(ref FullRechecked); return this; }
+            if (g.HashChanged && PrefixHit(e)) { System.Threading.Interlocked.Increment(ref PrefixRechecks); System.Threading.Interlocked.Increment(ref FullRechecked); return this; }
+            if (g.Sub != null) { System.Threading.Interlocked.Increment(ref DeltaChecked); return g.Sub; }
+            if (g.HashChanged && ((e.Flags & FNested) != 0 || MissingPrefix(e))) { System.Threading.Interlocked.Increment(ref HashOnlyChecked); return g.HashOnly; }
+            // Nothing new can apply to this file: it now counts as checked with today's database.
+            e.Gen = (byte)curGen; lock (clean) { clean[key] = e; cleanDirty = true; }
+            return null;
+        }
+        bool PrefixHit(CEntry e)
+        {
+            return ((e.Flags & FHas256) != 0 && pre256.Contains(e.P256)) || ((e.Flags & FHas1) != 0 && pre1.Contains(e.P1)) || ((e.Flags & FHas5) != 0 && pre5.Contains(e.P5));
+        }
+        bool MissingPrefix(CEntry e)
+        {
+            return (pre256.Count > 0 && (e.Flags & FHas256) == 0) || (pre1.Count > 0 && (e.Flags & FHas1) == 0) || (pre5.Count > 0 && (e.Flags & FHas5) == 0);
+        }
+        // After a file was checked: remembered as clean with today's generation, or forgotten (a find, or not read in full).
+        void CleanNote(ulong key, bool known, bool ok)
+        {
+            if (!ok || curGen < 0) { if (known) lock (clean) { if (clean.Remove(key)) cleanDirty = true; } return; }
+            var e = new CEntry(); e.Gen = (byte)curGen; if (tNested) e.Flags |= FNested; HKey k;
+            if (tTop256 != null && HKey.TryParse(tTop256, out k)) { e.P256 = k.A; e.Flags |= FHas256; }
+            if (tTop1 != null && HKey.TryParse(tTop1, out k)) { e.P1 = (uint)(k.A >> 32); e.Flags |= FHas1; }
+            if (tTop5 != null && HKey.TryParse(tTop5, out k)) { e.P5 = (uint)(k.A >> 32); e.Flags |= FHas5; }
+            lock (clean) { clean[key] = e; cleanDirty = true; }
+        }
+        // The small engines count their own reads and pattern time; a scan reports them together.
+        void MergeDeltaCounters()
+        {
+            if (gens == null) return;
+            var seen = new HashSet<Engine>();
+            foreach (CGen g in gens)
+                foreach (Engine s in new Engine[] { g.Sub, g.HashOnly })
+                {
+                    if (s == null || !seen.Add(s)) continue;
+                    ChangedDuringScan += s.ChangedDuringScan; StreamsScanned += s.StreamsScanned; RegexBudgetHits += s.RegexBudgetHits;
+                    BytesRead += s.BytesRead; ReadTicks += s.ReadTicks; ArchiveTicks += s.ArchiveTicks;
+                    for (int i = 0; i < PhaseTicks.Length && i < s.PhaseTicks.Length; i++) { PhaseTicks[i] += s.PhaseTicks[i]; s.PhaseTicks[i] = 0; }
+                    s.ChangedDuringScan = 0; s.StreamsScanned = 0; s.RegexBudgetHits = 0; s.BytesRead = 0; s.ReadTicks = 0; s.ArchiveTicks = 0;
+                }
+        }
 
         // Many files on every processor (the daily build's clean-corpus check). The engine is read-only while scanning.
         public List<ScanHit> ScanFilesParallel(string[] files)
@@ -2519,35 +2870,7 @@ namespace YumScan
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             var found = new Dictionary<StrDef, List<int>>();
             var rxCandidates = new Dictionary<StrDef, List<int>>();   // regex strings whose literal piece was seen, and where
-            bool anyFolded = folded.Count > 0;
-            // 5.27.9: inside a long run of one byte (zeros in memory, padding in programs) the same 4-byte key repeats at
-            // every position, and every string anchored on it was checked at every one - 16 MB of zeros took 21 s. A string
-            // can only match near the run's ends (its other bytes differ), so the middle of a run is skipped.
-            int runByte = -1, runStart = 0, runEnd = 0;
-            for (int i = 0; i + 3 < len; i++)
-            {
-                byte x0 = buf[i];
-                if (x0 == buf[i + 1] && x0 == buf[i + 2] && x0 == buf[i + 3])
-                {
-                    if (runByte != x0 || i >= runEnd) { runByte = x0; runStart = i; runEnd = i + 4; while (runEnd < len && buf[runEnd] == x0) runEnd++; }
-                    if (i - runStart > RunEdge && runEnd - (i + 4) > RunEdge) continue;
-                }
-                int k16 = buf[i] | buf[i + 1] << 8;
-                if (exactPre[k16])
-                {
-                    uint k = (uint)(k16 | buf[i + 2] << 16 | buf[i + 3] << 24); List<Anchor> l;
-                    if (exact.TryGetValue(k, out l)) foreach (Anchor a in l) Verify(a, buf, len, i, found, rxCandidates);
-                }
-                if (anyFolded)
-                {
-                    int f16 = lowerMap[buf[i]] | lowerMap[buf[i + 1]] << 8;
-                    if (foldedPre[f16])
-                    {
-                        uint k = (uint)(f16 | lowerMap[buf[i + 2]] << 16 | lowerMap[buf[i + 3]] << 24); List<Anchor> l;
-                        if (folded.TryGetValue(k, out l)) foreach (Anchor a in l) Verify(a, buf, len, i, found, rxCandidates);
-                    }
-                }
-            }
+            AnchorPass(buf, len, found, rxCandidates);
             long t1 = System.Diagnostics.Stopwatch.GetTimestamp(); System.Threading.Interlocked.Add(ref PhaseTicks[0], t1 - t0);
             ScanShortAll(buf, len, found);
             long t2 = System.Diagnostics.Stopwatch.GetTimestamp(); System.Threading.Interlocked.Add(ref PhaseTicks[1], t2 - t1);
@@ -2570,7 +2893,8 @@ namespace YumScan
                 // Start at a different rule for each file, so when the budget runs out it is never the same rules that
                 // are skipped for every file; files cut short are counted (RegexBudgetHits) and reported.
                 int nAlways = live.Count, first = (int)((uint)name.GetHashCode() % (uint)nAlways);
-                for (int k = 0; k < nAlways; k++) { if ((cpu0 >= 0 ? ThreadCpuMs() - cpu0 : sw.ElapsedMilliseconds) > RegexBudgetMs || sw.ElapsedMilliseconds > RegexBudgetMs * 10L) { System.Threading.Interlocked.Increment(ref RegexBudgetHits); tCut = true; break; } long a0 = Cost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; RunAlways(live[(first + k) % nAlways], buf, len, found, rt); if (Cost != null) AddCost("always " + live[(first + k) % nAlways].Rx, a0); }
+                List<int>[] occ = UseShortLiterals ? FindAllShort(buf, len) : null;   // 5.28.9 (#59): one pass for every short literal
+                for (int k = 0; k < nAlways; k++) { if ((cpu0 >= 0 ? ThreadCpuMs() - cpu0 : sw.ElapsedMilliseconds) > RegexBudgetMs || sw.ElapsedMilliseconds > RegexBudgetMs * 10L) { System.Threading.Interlocked.Increment(ref RegexBudgetHits); tCut = true; break; } long a0 = Cost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; RunAlways(live[(first + k) % nAlways], buf, len, found, rt, occ); if (Cost != null) AddCost("always " + live[(first + k) % nAlways].Rx, a0); }
             }
             long t4 = System.Diagnostics.Stopwatch.GetTimestamp(); System.Threading.Interlocked.Add(ref PhaseTicks[3], t4 - t3);
             var ctx = new Ctx(); ctx.Buf = buf; ctx.Len = len; ctx.FileSize = fileSize; ctx.Hits = found; ctx.E = this;
@@ -2702,10 +3026,120 @@ namespace YumScan
 
         public int RunEdge = 256;
 
+        // 5.28.9 (GitHub #59): the anchor pass was the biggest step of a first scan (100 of 200 s on 4,000 files, one
+        // worker). It looked at each position twice (as written and in lower case), each through a 64 KB table that let
+        // most positions through (thousands of anchors start with common byte pairs) and then a Dictionary. Now one 4-byte
+        // window per position, kept up to date a byte at a time, is checked against a 256 KB bit filter of every anchor
+        // (as written and lower case anchors together, by the lower-case window's hash): almost every position stops
+        // there. Only the positions that pass look the window up in two open tables (as written, lower case) and check
+        // the long-run rule below. The anchors, their order and the positions checked are the same, so the finds are too.
+        sealed class AnchorTable
+        {
+            public ulong[] Filter; public int Shift;
+            public uint[] EKey; public AnchorSet[] EVal; public int EMask;
+            public uint[] FKey; public AnchorSet[] FVal; public int FMask;
+        }
+        // The anchors of one key, with their probes side by side (a hot key - four zero bytes - has dozens of anchors).
+        sealed class AnchorSet
+        {
+            public Anchor[] A; public int[] Off; public ulong[] Mask, Val;
+            public AnchorSet(List<Anchor> l)
+            {
+                A = l.ToArray(); Off = new int[A.Length]; Mask = new ulong[A.Length]; Val = new ulong[A.Length];
+                for (int k = 0; k < A.Length; k++) { Off[k] = A[k].ProbeOff; Mask[k] = A[k].ProbeMask; Val[k] = A[k].ProbeVal; }
+            }
+        }
+        AnchorTable anchorTable; int anchorCount, anchorTableCount = -1; readonly object anchorLock = new object();
+        const int AnchorFilterBits = 21;
+        static uint AnchorHash(uint k) { return (k * 0x9E3779B1u) >> (32 - AnchorFilterBits); }
+        static uint FoldKey(uint k) { return (uint)(lowerMap[k & 0xFF] | lowerMap[(k >> 8) & 0xFF] << 8 | lowerMap[(k >> 16) & 0xFF] << 16 | lowerMap[k >> 24] << 24); }
+        static void AnchorTableFill(Dictionary<uint, List<Anchor>> d, out uint[] keys, out AnchorSet[] vals, out int mask)
+        {
+            int size = 16; while (size < d.Count * 2) size <<= 1;
+            keys = new uint[size]; vals = new AnchorSet[size]; mask = size - 1;
+            foreach (var kv in d)
+            {
+                int h = (int)((kv.Key * 0x9E3779B1u) >> 7) & mask;
+                while (vals[h] != null) h = (h + 1) & mask;
+                keys[h] = kv.Key; vals[h] = new AnchorSet(kv.Value);
+            }
+        }
+        AnchorTable Anchors()
+        {
+            AnchorTable t = anchorTable;
+            if (t != null && anchorTableCount == anchorCount) return t;
+            lock (anchorLock)
+            {
+                if (anchorTable == null || anchorTableCount != anchorCount)
+                {
+                    var n = new AnchorTable(); n.Shift = 32 - AnchorFilterBits; n.Filter = new ulong[(1 << AnchorFilterBits) / 64];
+                    foreach (uint k in exact.Keys) { uint h = AnchorHash(FoldKey(k)); n.Filter[h >> 6] |= 1UL << (int)(h & 63); }
+                    foreach (uint k in folded.Keys) { uint h = AnchorHash(k); n.Filter[h >> 6] |= 1UL << (int)(h & 63); }
+                    foreach (var l in exact.Values) foreach (Anchor a in l) a.SetProbe();
+                    foreach (var l in folded.Values) foreach (Anchor a in l) a.SetProbe();
+                    AnchorTableFill(exact, out n.EKey, out n.EVal, out n.EMask);
+                    AnchorTableFill(folded, out n.FKey, out n.FVal, out n.FMask);
+                    anchorTable = n; anchorTableCount = anchorCount;
+                }
+                return anchorTable;
+            }
+        }
+        static AnchorSet AnchorFind(uint[] keys, AnchorSet[] vals, int mask, uint k)
+        {
+            int h = (int)((k * 0x9E3779B1u) >> 7) & mask;
+            while (true) { AnchorSet v = vals[h]; if (v == null) return null; if (keys[h] == k) return v; h = (h + 1) & mask; }
+        }
+        // Each anchor of the key in its order: its probe, then the full check. (A probe past either end of the file is not
+        // a test: the full check decides.)
+        void AnchorVerifyAll(AnchorSet s, byte[] buf, int len, int i, Dictionary<StrDef, List<int>> found, Dictionary<StrDef, List<int>> rxCandidates)
+        {
+            Anchor[] a = s.A; int[] off = s.Off; ulong[] mask = s.Mask, val = s.Val;
+            for (int k = 0; k < a.Length; k++)
+            {
+                ulong m = mask[k];
+                if (m != 0) { int p = i + off[k]; if (p >= 0 && p + 8 <= len && (BitConverter.ToUInt64(buf, p) & m) != val[k]) continue; }
+                Verify(a[k], buf, len, i, found, rxCandidates);
+            }
+        }
+        void AnchorPass(byte[] buf, int len, Dictionary<StrDef, List<int>> found, Dictionary<StrDef, List<int>> rxCandidates)
+        {
+            if (len < 4) return;
+            AnchorTable t = Anchors(); ulong[] filter = t.Filter; int shift = t.Shift; byte[] lm = lowerMap;
+            bool anyExact = exact.Count > 0, anyFolded = folded.Count > 0;
+            // 5.27.9: inside a long run of one byte (zeros in memory, padding in programs) the same 4-byte key repeats at
+            // every position, and every string anchored on it was checked at every one - 16 MB of zeros took 21 s. A string
+            // can only match near the run's ends (its other bytes differ), so the middle of a run is skipped. (5.28.9: worked
+            // out only where an anchor could start; the run is the same whole run of that byte as before.)
+            int runByte = -1, runStart = 0, runEnd = 0;
+            uint raw = (uint)(buf[0] << 8 | buf[1] << 16 | buf[2] << 24), fold = (uint)(lm[buf[0]] << 8 | lm[buf[1]] << 16 | lm[buf[2]] << 24);
+            for (int i = 0; i + 3 < len; i++)
+            {
+                byte b3 = buf[i + 3];
+                raw = (raw >> 8) | (uint)b3 << 24; fold = (fold >> 8) | (uint)lm[b3] << 24;
+                uint h = (fold * 0x9E3779B1u) >> shift;
+                if ((filter[h >> 6] & (1UL << (int)(h & 63))) == 0) continue;
+                byte x0 = buf[i];
+                if (x0 == buf[i + 1] && x0 == buf[i + 2] && x0 == b3)
+                {
+                    if (runByte != x0 || i < runStart || i >= runEnd)
+                    {
+                        runByte = x0; runStart = i; while (runStart > 0 && buf[runStart - 1] == x0) runStart--;
+                        runEnd = i + 4; while (runEnd < len && buf[runEnd] == x0) runEnd++;
+                    }
+                    if (i - runStart > RunEdge && runEnd - (i + 4) > RunEdge) continue;
+                }
+                                // 5.28.9: each anchor's 8-byte probe first - most hits of a common anchor (four zero bytes) end there.
+                if (anyExact) { AnchorSet l = AnchorFind(t.EKey, t.EVal, t.EMask, raw); if (l != null) AnchorVerifyAll(l, buf, len, i, found, rxCandidates); }
+                if (anyFolded) { AnchorSet l = AnchorFind(t.FKey, t.FVal, t.FMask, fold); if (l != null) AnchorVerifyAll(l, buf, len, i, found, rxCandidates); }
+            }
+        }
+
         // 5.27.9: the 2-3 byte pieces were each searched with their own pass over the file (400 passes - 16 MB took 8 s).
         // Now one pass. 5.28.4 (GitHub #11): looked up by their first two bytes (was: the first byte - 77 pieces start
         // with "M", so every "M" in a file checked 77 of them).
-        List<Anchor>[] shortExact, shortFold; int shortIndexed = -1; readonly object shortLock = new object();
+        // 5.28.9 (#59): an 8 KB bit table of the pieces' first two bytes (lower case) is checked first; the two 512 KB
+        // lists were looked up at every position.
+        List<Anchor>[] shortExact, shortFold; ulong[] shortBits; int shortIndexed = -1; readonly object shortLock = new object();
         void ShortIndex(out List<Anchor>[] ex, out List<Anchor>[] fo)
         {
             ex = shortExact; fo = shortFold;
@@ -2714,13 +3148,14 @@ namespace YumScan
             {
                 if (shortExact == null || shortIndexed != shortAnchors.Count)
                 {
-                    var te = new List<Anchor>[65536]; var tf = new List<Anchor>[65536];
+                    var te = new List<Anchor>[65536]; var tf = new List<Anchor>[65536]; var bits = new ulong[1024];
                     foreach (Anchor a in shortAnchors)
                     {
                         byte[] b = a.V.Segs[a.Seg].B; int k = b[a.Off] | b[a.Off + 1] << 8;   // pieces are 2-3 known bytes
-                        var t = a.V.NoCase ? tf : te; if (t[k] == null) t[k] = new List<Anchor>(); t[k].Add(a);
+                        var t = a.V.NoCase ? tf : te; if (t[k] == null) t[k] = new List<Anchor>(); t[k].Add(a); a.SetProbe();
+                        int f = a.V.NoCase ? k : lowerMap[k & 0xFF] | lowerMap[k >> 8] << 8; bits[f >> 6] |= 1UL << (f & 63);
                     }
-                    shortFold = tf; shortExact = te; shortIndexed = shortAnchors.Count;
+                    shortBits = bits; shortFold = tf; shortExact = te; shortIndexed = shortAnchors.Count;
                 }
                 ex = shortExact; fo = shortFold;
             }
@@ -2730,9 +3165,13 @@ namespace YumScan
         {
             if (shortAnchors.Count == 0) return;
             List<Anchor>[] ex, fo; ShortIndex(out ex, out fo); Dictionary<Anchor, int> count = null;
+            ulong[] bits; lock (shortLock) bits = shortBits;
+            byte[] lm = lowerMap; int f16 = len > 0 ? lm[buf[0]] << 8 : 0;
             for (int i = 0; i + 1 < len; i++)
             {
-                List<Anchor> l = ex[buf[i] | buf[i + 1] << 8], lf = fo[lowerMap[buf[i]] | lowerMap[buf[i + 1]] << 8];
+                f16 = (f16 >> 8) | lm[buf[i + 1]] << 8;
+                if ((bits[f16 >> 6] & (1UL << (f16 & 63))) == 0) continue;
+                List<Anchor> l = ex[buf[i] | buf[i + 1] << 8], lf = fo[f16];
                 if (l == null && lf == null) continue;
                 for (int pass = 0; pass < 2; pass++)
                 {
@@ -2740,6 +3179,7 @@ namespace YumScan
                     foreach (Anchor a in list)
                     {
                         if (i + a.Len > len) continue;
+                        if (a.ProbeMask != 0) { int p = i + a.ProbeOff; if (p >= 0 && p + 8 <= len && (BitConverter.ToUInt64(buf, p) & a.ProbeMask) != a.ProbeVal) continue; }   // #59
                         Seg seg = a.V.Segs[a.Seg];
                         int segStart = i - a.Off; if (segStart < 0 || segStart + seg.B.Length > len) continue;   // #59: never past the file's end
                         if (!SegAt(seg, buf, segStart, a.V.NoCase)) continue;
@@ -2833,7 +3273,20 @@ namespace YumScan
         {
             // Up to 1,000 anchor spots are recorded (Verify); at the cap there may be more, so the whole file is searched.
             // Below it the windows are used however many there are (was: over 64 meant the whole file, 40 s on 4,000 files).
-            if (spots.Count >= RxMaxSpots || s.RxLongReach || len <= RxWin * 4) { RunRegex(s, buf, len, found, rt); return; }
+            if (spots.Count >= RxMaxSpots || s.RxLongReach || len <= RxWin * 4)
+            {
+                // 5.28.9 (#59): each reading of the file (plain, UTF-16 at either alignment) is searched only when it holds
+                // a literal of every set the regex needs - otherwise no match is possible in it.
+                bool da = s.RxAscii, d0 = s.RxWide, d1 = s.RxWide;
+                if (s.RxLitSets != null)
+                {
+                    da = da && (LiteralIn(s, buf, 0, len, 1) || SkipWasWrong(s, buf, 0, len, -1));
+                    d0 = d0 && (LiteralIn(s, buf, 0, len, 2, 2) || SkipWasWrong(s, buf, 0, len, 0));
+                    d1 = d1 && (LiteralIn(s, buf, 1, len, 2, 2) || SkipWasWrong(s, buf, 1, len, 1));
+                    if (!da && !d0 && !d1) return;
+                }
+                RunRegex(s, buf, len, found, rt, da, d0, d1); return;
+            }
             spots.Sort();
             var wins = new List<int[]>();
             foreach (int p in spots)
@@ -2849,7 +3302,9 @@ namespace YumScan
             {
                 foreach (int[] w in wins)
                 {
-                    if (s.RxAscii)
+                    // 5.28.9 (#59): a window (or one UTF-16 reading of it) without any of the regex's whole literals holds
+                    // no match, so it is not turned into text or searched - the answer would be "nothing here" anyway.
+                    if (s.RxAscii && (s.RxLitSets == null || LiteralIn(s, buf, w[0], w[1], 1) || SkipWasWrong(s, buf, w[0], w[1], -1)))
                     {
                         string text = latin1.GetString(buf, w[0], w[1] - w[0]);
                         if (!WindowMatches(s, text, w[0] == 0, w[1] == len, w[0], hits, buf, len, -1)) { RunRegex(s, buf, len, found, rt); return; }
@@ -2862,6 +3317,7 @@ namespace YumScan
                             int total = (len - align) / 2;
                             int clo = Math.Max(0, (w[0] - align) / 2), chi = Math.Min(total, (w[1] - align + 1) / 2);
                             if (chi <= clo) continue;
+                            if (s.RxLitSets != null && !LiteralIn(s, buf, align + clo * 2, align + chi * 2, 2, 2) && !SkipWasWrong(s, buf, align + clo * 2, align + chi * 2, align)) continue;
                             string text = Encoding.Unicode.GetString(buf, align + clo * 2, (chi - clo) * 2);
                             if (!WindowMatches(s, text, clo == 0, chi == total, clo, hits, buf, len, align)) { RunRegex(s, buf, len, found, rt); return; }
                         }
@@ -2871,6 +3327,49 @@ namespace YumScan
             catch (RegexMatchTimeoutException) { tCut = true; NoteTimeout("near " + s.Rx); return; }   // not fully checked: never remembered as clean
             int n = 0;
             foreach (int h in hits) { if (n++ >= 1000) break; AddHit(found, s, h); }
+        }
+        // True when, for each of the regex's literal sets (RxLitSets), one of its literals is in buf[lo..hi): step 1 = as Latin-1 text (the regex's
+        // plain reading), step 2 = as UTF-16 text (each character then a 0 byte), starting at every stride-th byte from lo.
+        // Ignoring case is the regex's own here: .NET lower-cases a character with the invariant culture, and no character
+        // but A-Z lower-cases to an ASCII letter (Latin-1 bytes and UTF-16 characters alike), which is what lowerMap does.
+        // Tests and QA: CheckLiteralSkips = true searches every piece LiteralIn ruled out anyway; a match there counts in
+        // LiteralSkipMisses (it must stay 0) and the piece is searched as before.
+        public bool CheckLiteralSkips; public int LiteralSkipMisses;
+        // align -1 = the plain reading of buf[lo..hi), 0 or 1 = its UTF-16 reading from lo.
+        bool SkipWasWrong(StrDef s, byte[] buf, int lo, int hi, int align)
+        {
+            if (!CheckLiteralSkips || hi <= lo) return false;
+            string text = align < 0 ? latin1.GetString(buf, lo, hi - lo) : Encoding.Unicode.GetString(buf, lo, (hi - lo) & ~1);
+            bool hit = s.RxBig.IsMatch(text);
+            if (hit) System.Threading.Interlocked.Increment(ref LiteralSkipMisses);
+            return hit;
+        }
+        static bool LiteralIn(StrDef s, byte[] buf, int lo, int hi, int step, int stride = 1)
+        {
+            foreach (LitSet ls in s.RxLitSets) if (!SetIn(ls, s.RxAnchorNoCase, buf, lo, hi, step, stride)) return false;
+            return true;
+        }
+        static bool SetIn(LitSet ls, bool nocase, byte[] buf, int lo, int hi, int step, int stride)
+        {
+            byte[] lm = lowerMap; bool[] first = ls.First; List<byte[]> lits = ls.L;
+            int last = hi - ls.Min * step;
+            for (int p = lo; p <= last; p += stride)
+            {
+                // Only where a literal's first character is: one look per byte for all literals of the set together.
+                if (!first[nocase ? lm[buf[p]] : buf[p]]) continue;
+                foreach (byte[] lit in lits)
+                {
+                    if (p + lit.Length * step > hi) continue;
+                    bool ok = true;
+                    for (int j = 0; j < lit.Length && ok; j++)
+                    {
+                        byte y = buf[p + j * step]; if (nocase) y = lm[y];
+                        if (y != lit[j] || (step == 2 && buf[p + j * 2 + 1] != 0)) ok = false;
+                    }
+                    if (ok) return true;
+                }
+            }
+            return false;
         }
         // false = a match came near a window edge: the caller searches the whole text instead.
         bool WindowMatches(StrDef s, string text, bool atStart, bool atEnd, int baseOff, List<int> hits, byte[] buf, int len, int align)
@@ -2936,16 +3435,119 @@ namespace YumScan
         // windows, edge checks and fall-backs to the whole file as RunRegexNear). Without short literals: the whole file.
         void RunAlways(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
         {
+            RunAlways(s, buf, len, found, rt, UseShortLiterals && s.RxShort != null ? FindAllShort(buf, len) : null);
+        }
+        // 5.28.9 (#59): occ = where every short literal turned up in this file, found in one pass for all of them
+        // (FindAllShort). Each regex's spots are put together from it in the same order and with the same cap as when
+        // each literal was searched on its own (FindShort, one pass over the file per literal and regex).
+        void RunAlways(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt, List<int>[] occ)
+        {
             if (s.RxShort == null || !UseShortLiterals) { RunRegex(s, buf, len, found, rt); return; }
             var spots = new List<int>();
-            foreach (byte[] lit in s.RxShort)
+            ShortLitIndex ix = occ != null ? ShortLits() : null; int[] plan;
+            if (ix != null && ix.Plan.TryGetValue(s, out plan))
             {
-                if (s.RxAscii) FindShort(lit, 1, buf, len, s.RxAnchorNoCase, spots);
-                if (s.RxWide) FindShort(lit, 2, buf, len, s.RxAnchorNoCase, spots);
-                if (spots.Count >= RxMaxSpots) break;
+                // plan: per literal, its plain then its UTF-16 entry (-1 = not searched); -2 ends a literal (the cap check).
+                foreach (int p in plan)
+                {
+                    if (p == -2) { if (spots.Count >= RxMaxSpots) break; continue; }
+                    if (p < 0 || occ[p] == null) continue;
+                    foreach (int x in occ[p]) { if (spots.Count >= RxMaxSpots) break; spots.Add(x); }
+                }
+            }
+            else
+            {
+                foreach (byte[] lit in s.RxShort)
+                {
+                    if (s.RxAscii) FindShort(lit, 1, buf, len, s.RxAnchorNoCase, spots);
+                    if (s.RxWide) FindShort(lit, 2, buf, len, s.RxAnchorNoCase, spots);
+                    if (spots.Count >= RxMaxSpots) break;
+                }
             }
             if (spots.Count == 0) return;
             RunRegexNear(s, spots, buf, len, found, rt);
+        }
+        sealed class ShortLitIndex
+        {
+            public List<byte[]> Lit = new List<byte[]>(); public List<int> Step = new List<int>(); public List<bool> NoCase = new List<bool>();
+            public int[][] ByKey = new int[65536][]; public ulong[] Bits = new ulong[1024];
+            public Dictionary<StrDef, int[]> Plan = new Dictionary<StrDef, int[]>();
+        }
+        ShortLitIndex shortLits; int shortLitsKey = -1;
+        ShortLitIndex ShortLits()
+        {
+            lock (liveLock)
+            {
+                if (shortLits != null && shortLitsKey == regexAlways.Count) return shortLits;
+                var ix = new ShortLitIndex(); var ids = new Dictionary<string, int>(StringComparer.Ordinal); var byKey = new Dictionary<int, List<int>>();
+                foreach (StrDef s in regexAlways)
+                {
+                    if (s.RxShort == null) continue;
+                    var plan = new List<int>();
+                    foreach (byte[] lit in s.RxShort)
+                    {
+                        for (int step = 1; step <= 2; step++)
+                        {
+                            if ((step == 1 && !s.RxAscii) || (step == 2 && !s.RxWide) || lit.Length == 0) { plan.Add(-1); continue; }
+                            string id = step + (s.RxAnchorNoCase ? "i" : "c") + Convert.ToBase64String(lit); int e;
+                            if (!ids.TryGetValue(id, out e))
+                            {
+                                e = ix.Lit.Count; ids[id] = e; ix.Lit.Add(lit); ix.Step.Add(step); ix.NoCase.Add(s.RxAnchorNoCase);
+                                // Looked up by the first two bytes in lower case (step 2: the first character and its 0 byte).
+                                int k = lit.Length * step < 2 ? -1 : (step == 2 ? lowerMap[lit[0]] : lowerMap[lit[0]] | lowerMap[lit[1]] << 8);
+                                if (k < 0) k = 65536 + lowerMap[lit[0]];   // a 1-byte literal: checked at every position with that byte
+                                List<int> l; if (!byKey.TryGetValue(k, out l)) { l = new List<int>(); byKey[k] = l; } l.Add(e);
+                            }
+                            plan.Add(e);
+                        }
+                        plan.Add(-2);
+                    }
+                    ix.Plan[s] = plan.ToArray();
+                }
+                var one = new List<int>[256];
+                foreach (var kv in byKey)
+                {
+                    if (kv.Key >= 65536) { one[kv.Key - 65536] = kv.Value; continue; }
+                    ix.ByKey[kv.Key] = kv.Value.ToArray(); ix.Bits[kv.Key >> 6] |= 1UL << (kv.Key & 63);
+                }
+                // 1-byte literals (not expected: short literals have 2-3 characters) join every key that starts with their byte.
+                for (int b = 0; b < 256; b++)
+                {
+                    if (one[b] == null) continue;
+                    for (int c = 0; c < 256; c++)
+                    {
+                        int k = b | c << 8; var l = new List<int>(); if (ix.ByKey[k] != null) l.AddRange(ix.ByKey[k]); l.AddRange(one[b]);
+                        ix.ByKey[k] = l.ToArray(); ix.Bits[k >> 6] |= 1UL << (k & 63);
+                    }
+                }
+                shortLits = ix; shortLitsKey = regexAlways.Count; return ix;
+            }
+        }
+        // Every place each short literal turns up (at most RxMaxSpots each), in one pass over the file.
+        List<int>[] FindAllShort(byte[] buf, int len)
+        {
+            ShortLitIndex ix = ShortLits(); var occ = new List<int>[ix.Lit.Count]; if (occ.Length == 0 || len == 0) return occ;
+            byte[] lm = lowerMap; ulong[] bits = ix.Bits;
+            for (int i = 0; i < len; i++)
+            {
+                int k = lm[buf[i]] | (i + 1 < len ? lm[buf[i + 1]] << 8 : 0);
+                if ((bits[k >> 6] & (1UL << (k & 63))) == 0) continue;
+                foreach (int e in ix.ByKey[k])
+                {
+                    byte[] lit = ix.Lit[e]; int step = ix.Step[e]; bool nocase = ix.NoCase[e]; int n = lit.Length * step;
+                    if (i + n > len) continue;
+                    bool ok = true;
+                    for (int j = 0; j < lit.Length && ok; j++)
+                    {
+                        byte x = buf[i + j * step]; if (nocase) x = lm[x];
+                        if (x != lit[j] || (step == 2 && buf[i + j * 2 + 1] != 0)) ok = false;
+                    }
+                    if (!ok) continue;
+                    var l = occ[e] ?? (occ[e] = new List<int>());
+                    if (l.Count < RxMaxSpots) l.Add(i);
+                }
+            }
+            return occ;
         }
         public bool UseShortLiterals = true;   // tests: false = every such regex over the whole file, as before
         // Tests: the anchor-less regexes whose "matches somewhere in buf" differs between the whole-file search and RunAlways.
@@ -2978,11 +3580,12 @@ namespace YumScan
                 if (ok) { spots.Add(i); if (spots.Count >= RxMaxSpots) return; }
             }
         }
-        void RunRegex(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt)
+        // 5.28.9 (#59): ascii, wide0, wide1 = which readings to search (a reading that cannot hold a match is left out).
+        void RunRegex(StrDef s, byte[] buf, int len, Dictionary<StrDef, List<int>> found, RxText rt, bool ascii = true, bool wide0 = true, bool wide1 = true)
         {
             try
             {
-                if (s.RxAscii)
+                if (s.RxAscii && ascii)
                 {
                     string text = rt.Ascii; int n = 0; Regex rx = text.Length > 1000000 ? s.RxBig : s.Rx;
                     for (Match m = rx.Match(text); m.Success && n < 1000; m = m.NextMatch(), n++)
@@ -2992,7 +3595,7 @@ namespace YumScan
                 {
                     for (int align = 0; align < 2; align++)
                     {
-                        if (len - align < 2) continue;
+                        if (len - align < 2 || !(align == 0 ? wide0 : wide1)) continue;
                         string text = rt.Wide(align); int n = 0; Regex rx = text.Length > 1000000 ? s.RxBig : s.Rx;
                         for (Match m = rx.Match(text); m.Success && n < 1000; m = m.NextMatch(), n++) AddHit(found, s, align + m.Index * 2);
                     }
