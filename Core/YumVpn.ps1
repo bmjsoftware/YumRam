@@ -271,7 +271,7 @@ function Get-YumShippedEngineBuild {
 }
 
 function Test-YumVpnEngineOutdated {
-    # 5.28.8: $true when tunnel $Name last ran on an older YumTunnel.exe than the one shipped (its status has no or another
+    # 5.28.8: $true when tunnel $Name last ran on an older YumTunnel.exe than the one shipped (its status has no or an older
     # "Engine"). No status yet (never run, or the WireGuard app's engine) = $false.
     param([string]$Name)
     try{
@@ -279,7 +279,9 @@ function Test-YumVpnEngineOutdated {
         $want=Get-YumShippedEngineBuild; if(-not $want){ return $false }
         $j=[IO.File]::ReadAllText($f) | ConvertFrom-Json
         $have=$(if($j.PSObject.Properties['Engine']){ [string]$j.Engine }else{ '' })
-        return ($have -ne $want)
+        # 5.28.9 (QA): only an OLDER engine is outdated - a newer one (YUMRAM itself rolled back) is never put back by a prompt.
+        if(-not $have){ return $true }
+        try{ return ([version]$have -lt [version]$want) }catch{ return ($have -ne $want) }
     }catch{ return $false }
 }
 
