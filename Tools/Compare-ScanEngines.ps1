@@ -23,7 +23,7 @@
   Resumable: progress goes to -State (default: a folder in %TEMP% named after the folders, the sample size and the two
   engine sources - a changed engine starts its own). Run the same command again to continue where it stopped (Ctrl+C
   is safe); -Restart starts over. A summary (summary.md in the state folder, also printed) comes at the end.
-  Exit code: 0 = every file compared and identical; 1 = at least one difference; 2 = stopped before the end.
+  Exit code: 0 = every file compared and identical; 1 = at least one difference; 2 = stopped before the end. 3 = no threat-database rule files found (nothing real to compare).
   Usage (folders as a list, or as one text with ";" between them):
     Tools\Compare-ScanEngines.ps1 -Folder 'C:\Program Files','C:\ProgramData',$env:USERPROFILE
     powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Compare-ScanEngines.ps1 -Folder "C:\Program Files;C:\ProgramData;%USERPROFILE%"
@@ -139,6 +139,9 @@ function Get-CompareRuleFiles {
     return @($files)
 }
 $ruleFiles=Get-CompareRuleFiles
+# 5.28.9 (QA, 2026-12-13): a worktree's threat-db folder is not in git, so it can be empty - then only Core\Rules would be
+# compared and "identical" would say little. Stop instead, and say which folder was read.
+if(-not @($ruleFiles | Where-Object { $_.Name -match '^yumram_.+\.(yar|yara)$' }).Count){ [Console]::Out.WriteLine('No threat-database rule files in {0}. Pass -ThreatDb with the folder of the database to compare (for example a copy of the installed one).' -f $(if($ThreatDb){$ThreatDb}else{'the threat-db folder YUMRAM uses'})); exit 3 }
 function New-CompareEngine([string]$Ns){
     $e=New-Object ($Ns+'.Engine')
     foreach($f in $ruleFiles){
