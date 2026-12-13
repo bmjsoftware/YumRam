@@ -3,8 +3,8 @@
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 # 5.28.4 (GitHub #18): the ransomware guard fails safe. Lost changes (watcher error / overflow) show as "degraded" and are
 # recovered; a decoy renamed while changes were lost is still an alarm; a busy writer that holds none of the files is never
-# paused; a paused program carries on by itself when the lease runs out, when the guard stops, and - through the watchdog
-# process - when YUMRAM is gone; a wrong start time (recycled process ID) is never resumed or ended. Temp folders only.
+# paused; 5.28.8: a paused program stays paused until someone decides (no timer, not on close or crash) and is asked about
+# again at the next start; a wrong start time (recycled process ID) is never resumed or ended. Temp folders only.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $repoRoot=Split-Path -Parent $PSScriptRoot
@@ -20,7 +20,7 @@ try{
     $root=Join-Path ([IO.Path]::GetTempPath()) ('yum-rgfs-'+[guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($root)
     $cfg=Join-Path $root 'settings'; [void][IO.Directory]::CreateDirectory($cfg); $script:Yum.ConfigDirectory=$cfg
     Initialize-YumRansomGuardType
-    Assert-That ([YumScan.RansomGuard]::LeaseFile -eq (Join-Path $cfg 'ransom-paused.txt') -and [IO.File]::Exists([YumScan.RansomGuard]::WatchdogScript)) 'The lease file and the watchdog are set up.'
+    Assert-That ([YumScan.RansomGuard]::LeaseFile -eq (Join-Path $cfg 'ransom-paused.txt') -and -not [IO.File]::Exists((Join-Path $repoRoot 'Core\RansomWatchdog.ps1'))) 'The pause file is set up; there is no watchdog that resumes paused programs.'
     $mx='Local\YUMRAM-RansomGuard-FS-'+$PID
     $watched=Join-Path $root 'docs'; [void][IO.Directory]::CreateDirectory($watched)
 
@@ -65,49 +65,52 @@ try{
     1..20 | ForEach-Object { $c=Join-Path $dl "setup$_.exe.crdownload"; [IO.File]::WriteAllText($c,'x'); Rename-Item -LiteralPath $c -NewName "setup$_.exe" }
     Assert-That ($null -eq (Wait-YumIncident $g 4)) 'Unzipping, a git-style checkout and finished downloads raise no alarm.'
     $g.Dispose(); $g=$null
-    # 3. Leases: a paused program carries on by itself; Dispose resumes; identity is checked.
+    # 3. 5.28.8 (QA/CEO): a paused program stays paused until someone decides - no timer, not when the guard stops
+    #    (YUMRAM closing), not when YUMRAM crashes; the next start asks again. Identity is checked throughout.
     $g=New-Object YumScan.RansomGuard
-    Assert-That ($g.Start([string[]]@($watched),$mx)) 'The guard starts for the lease tests.'
+    Assert-That ($g.Start([string[]]@($watched),$mx)) 'The guard starts for the pause tests.'
     $k1=Start-Sleeper; $kids.Add($k1); Start-Sleep -Milliseconds 800
     $s1=[YumScan.RansomGuard]::StartTimeOf($k1.Id)
-    Assert-That (-not $g.SuspendLeased($k1.Id,$s1+1,60) -and -not (Test-Suspended $k1.Id)) 'A wrong start time (a recycled process ID) is never paused.'
-    Assert-That ($g.SuspendLeased($k1.Id,$s1,3) -and (Test-Suspended $k1.Id)) 'The right process is paused.'
-    Assert-That ([IO.File]::ReadAllText([YumScan.RansomGuard]::LeaseFile) -match ('^{0}\|{1}\|' -f $k1.Id,$s1)) 'The pause is written to the lease file.'
-    Assert-That (Wait-Until { -not (Test-Suspended $k1.Id) } 10) 'When the lease runs out, it carries on by itself.'
-    Assert-That (-not [YumScan.RansomGuard]::HasLease($k1.Id,$s1) -and -not [IO.File]::Exists([YumScan.RansomGuard]::LeaseFile)) 'The lease is gone afterwards.'
+    Assert-That (-not $g.SuspendLeased($k1.Id,$s1+1) -and -not (Test-Suspended $k1.Id)) 'A wrong start time (a recycled process ID) is never paused.'
+    Assert-That ($g.SuspendLeased($k1.Id,$s1) -and (Test-Suspended $k1.Id)) 'The right process is paused.'
+    $i1=New-Object YumScan.RansomIncident; $i1.Pid=$k1.Id; $i1.StartTime=$s1; $i1.ExePath='C:\fake\locker.exe'; $i1.Reason='renamed 14 of your files to ".crypted" within seconds'; $i1.File=(Join-Path $watched 'a.jpg'); $i1.How='had the file open'; $i1.ExeSha256=('A'*64); $i1.ExeFileId='0000ABCD-0000000000001234'
+    [YumScan.RansomGuard]::RememberLease($i1)
+    $line=[IO.File]::ReadAllText([YumScan.RansomGuard]::LeaseFile)
+    Assert-That ($line -match ('^{0}\|{1}\|0\|A{{64}}\|0000ABCD-0000000000001234\|had the file open\|renamed 14' -f $k1.Id,$s1) -and $line.Contains('C:\fake\locker.exe')) ('The pause and what the question needs are kept in the file: '+$line)
+    Start-Sleep -Seconds 4   # (lease timers used to resume here)
+    Assert-That ((Test-Suspended $k1.Id) -and [YumScan.RansomGuard]::HasLease($k1.Id,$s1)) 'No timer lets it carry on.'
+    $g.Dispose(); $g=$null
+    Assert-That ((Test-Suspended $k1.Id) -and [IO.File]::Exists([YumScan.RansomGuard]::LeaseFile)) 'Stopping the guard (closing YUMRAM) keeps it paused and remembered.'
     Assert-That (-not [YumScan.RansomGuard]::EndProcess($k1.Id,$s1+1) -and -not $k1.HasExited) 'End with a wrong start time ends nothing.'
-    [void]$g.SuspendLeased($k1.Id,$s1,120)
-    $g.Dispose(); $g=$null
-    Assert-That (-not (Test-Suspended $k1.Id)) 'Stopping the guard (closing YUMRAM) resumes every paused program.'
+    Assert-That (-not [YumScan.RansomGuard]::ResumeLeased($k1.Id,$s1+1) -and (Test-Suspended $k1.Id)) '"Carry on" with a wrong start time resumes nothing.'
 
-    # 4. YUMRAM gone: the watchdog resumes it. (A stand-in "YUMRAM" process is ended while the program is paused.)
-    $g=New-Object YumScan.RansomGuard
-    Assert-That ($g.Start([string[]]@($watched),$mx)) 'The guard starts for the watchdog test.'
-    $fake=Start-Sleeper; $kids.Add($fake); $k2=Start-Sleeper; $kids.Add($k2); Start-Sleep -Milliseconds 800
-    $s2=[YumScan.RansomGuard]::StartTimeOf($k2.Id)
-    Assert-That ($g.SuspendLeased($k2.Id,$s2,120) -and (Test-Suspended $k2.Id)) 'Paused for the watchdog test.'
-    $wd=Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',('"{0}"' -f [YumScan.RansomGuard]::WatchdogScript),'-Parent',$fake.Id,'-TargetPid',$k2.Id,'-StartTime',$s2,'-Seconds',120,'-LeaseFile',('"{0}"' -f [YumScan.RansomGuard]::LeaseFile) -WindowStyle Hidden -PassThru
-    $kids.Add($wd); Start-Sleep -Seconds 4
-    Assert-That (Test-Suspended $k2.Id) 'While "YUMRAM" runs and the lease is open, the watchdog waits.'
-    $fake.Kill()
-    Assert-That (Wait-Until { -not (Test-Suspended $k2.Id) } 15) 'When YUMRAM is gone, the watchdog resumes the paused program.'
-    Assert-That (Wait-Until { $wd.HasExited } 10) 'The watchdog then exits.'
-    $g.Dispose(); $g=$null
-
-    # 5. A pause left in the lease file by a crashed YUMRAM is settled at the next start - only for the same instance.
+    # 4. The next start (or the guard switched off): every program still paused is asked about again - only the same
+    #    instance still running; stale records are dropped and never resume anything.
+    $k4=Start-Sleeper; $kids.Add($k4); Start-Sleep -Milliseconds 800
     Add-Type -Name YumSusp -Namespace T -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(int a, bool i, int p); [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);'
     function Suspend-Raw([int]$Id){ $hp=[T.YumSusp]::OpenProcess(0x0800,$false,$Id); [void][T.YumSusp]::NtSuspendProcess($hp); [void][T.YumSusp]::CloseHandle($hp) }
-    $k3=Start-Sleeper; $kids.Add($k3); $k4=Start-Sleeper; $kids.Add($k4); Start-Sleep -Milliseconds 800
-    Suspend-Raw $k3.Id; Suspend-Raw $k4.Id   # as a crashed YUMRAM would leave them
-    $s3=[YumScan.RansomGuard]::StartTimeOf($k3.Id); $s4=[YumScan.RansomGuard]::StartTimeOf($k4.Id)
-    [IO.File]::WriteAllLines([YumScan.RansomGuard]::LeaseFile,[string[]]@(('{0}|{1}|0' -f $k3.Id,$s3),('{0}|{1}|0' -f $k4.Id,($s4+12345))))
-    $g=New-Object YumScan.RansomGuard; [void]$g.Start([string[]]@($watched),$mx)
-    Assert-That (-not (Test-Suspended $k3.Id)) 'At start, a program left paused by a crashed YUMRAM is resumed.'
-    Assert-That (Test-Suspended $k4.Id) 'A stale record never resumes a different process that reused the ID.'
-    Assert-That (-not [IO.File]::Exists([YumScan.RansomGuard]::LeaseFile)) 'The settled records are removed.'
+    Suspend-Raw $k4.Id; $s4=[YumScan.RansomGuard]::StartTimeOf($k4.Id)
+    [IO.File]::AppendAllText([YumScan.RansomGuard]::LeaseFile,('{0}|{1}|0' -f $k4.Id,($s4+12345))+"`r`n")   # an old record whose ID now belongs to another program
+    [IO.File]::AppendAllText([YumScan.RansomGuard]::LeaseFile,('{0}|{1}|0' -f 999999,12345)+"`r`n")         # a program that is gone
+    $pend=@([YumScan.RansomGuard]::PendingIncidents())
+    Assert-That ($pend.Count -eq 1 -and $pend[0].Pid -eq $k1.Id -and $pend[0].Paused -and $pend[0].Restored -and $pend[0].Name -eq 'locker.exe' -and $pend[0].ExeSha256 -eq ('A'*64) -and $pend[0].ExeFileId -eq '0000ABCD-0000000000001234' -and $pend[0].Reason -match 'renamed 14') ('Still paused from before: asked again, with the alarm-time details ({0}).' -f $pend.Count)
+    Assert-That ((Test-Suspended $k1.Id) -and (Test-Suspended $k4.Id)) 'Reading them resumes nothing.'
+    $left=[IO.File]::ReadAllText([YumScan.RansomGuard]::LeaseFile)
+    Assert-That ($left -match ('^{0}\|{1}\|' -f $k1.Id,$s1) -and $left -notmatch '999999' -and $left -notmatch ('(?m)^{0}\|' -f $k4.Id)) 'Stale records are dropped; the real pause stays.'
+    $t1=Get-YumRansomIncidentText -Incident $pend[0]
+    Assert-That ($t1 -match 'still paused and waiting for your answer' -and $t1 -match 'stays paused until you choose' -and $t1 -notmatch 'by itself') 'The question says it stays paused until you choose.'
+    $r=Invoke-YumRansomIncidentAction -Incident $pend[0] -Action Resume
+    Assert-That ($r.Success -and -not (Test-Suspended $k1.Id) -and -not [IO.File]::Exists([YumScan.RansomGuard]::LeaseFile)) 'Only "let it carry on" resumes it, and the record is gone.'
     [void][YumScan.RansomGuard]::Resume($k4.Id)
-    $g.Dispose(); $g=$null
-    # 5b. End quarantines only the exact program file seen at the alarm (hash + file ID read then, #15's verified move).
+    # The guard switched off with an alarm not yet asked: it is kept and asked (the program stays paused).
+    $script:Yum['RansomPending']=$null
+    $g=New-Object YumScan.RansomGuard; [void]$g.Start([string[]]@($watched),$mx); $script:YumRansomGuard=$g
+    $iq=New-Object YumScan.RansomIncident; $iq.Pid=$k1.Id; $iq.StartTime=$s1; $g.Incidents.Enqueue($iq)
+    Stop-YumRansomGuard; $g=$null
+    Assert-That ($null -ne $script:Yum['RansomPending'] -and $script:Yum['RansomPending'].Count -eq 1) 'An alarm not asked yet is kept when the guard stops.'
+    Add-YumRansomPending $iq; Assert-That ($script:Yum['RansomPending'].Count -eq 1) 'The same paused program is asked about once.'
+    Assert-That ((Get-YumRansomPausedFile) -eq [YumScan.RansomGuard]::LeaseFile) 'YUMRAM and the guard use the same pause file.'
+    $script:Yum['RansomPending']=$null    # 5b. End quarantines only the exact program file seen at the alarm (hash + file ID read then, #15's verified move).
     $bin=Join-Path $root 'bin'; [void][IO.Directory]::CreateDirectory($bin)
     function Start-Fakeware([string]$Name){ $exe=Join-Path $bin $Name; Copy-Item -LiteralPath (Join-Path $env:windir 'System32\PING.EXE') -Destination $exe -Force; $p=Start-Process $exe -ArgumentList '-n','300','127.0.0.1' -WindowStyle Hidden -PassThru; $kids.Add($p); Start-Sleep -Milliseconds 600; return $p }
     function New-Incident($p,[string]$Exe,[switch]$NoIdentity){ $i=New-Object YumScan.RansomIncident; $i.Pid=$p.Id; $i.StartTime=[YumScan.RansomGuard]::StartTimeOf($p.Id); $i.ExePath=$Exe; $i.Name=[IO.Path]::GetFileName($Exe); $i.Reason='test'
@@ -126,10 +129,14 @@ try{
     Assert-That ($pc.WaitForExit(5000) -and [IO.File]::Exists($ec) -and $r.Message -match 'changed or replaced') ('A replaced program file is left alone: '+$r.Message)
     'End + quarantine: OK'
     # 6. Wiring.
-    $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')); Assert-That ($mw -match 'try\{Stop-YumRansomGuard\}catch\{\}') 'Closing YUMRAM stops the guard (which resumes paused programs).'
+    $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')); Assert-That ($mw -match 'try\{Stop-YumRansomGuard\}catch\{\}') 'Closing YUMRAM stops the guard (paused programs stay paused and are asked about at the next start).'
     $ps=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\RansomGuard.ps1')); Assert-That ($ps -match 'ResumeLeased' -and $ps -match 'EndProcess' -and $ps -notmatch 'Stop-Process -Id') 'Resume and End are identity-checked.'
+    $w=[regex]::Match($ps,'(?s)function Invoke-YumRansomGuardWatch \{.*?\n\}').Value
+    Assert-That ($w.IndexOf('PendingIncidents()') -gt 0 -and $w.IndexOf('PendingIncidents()') -lt $w.IndexOf('if(-not (Test-YumRansomGuardOn))') -and $w.IndexOf('Show-YumRansomIncident -Incident $inc') -lt $w.IndexOf('if(-not (Test-YumRansomGuardOn))')) 'Programs still paused are asked about first, even with the guard switched off.'
+    $cs=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\RansomGuard.cs'))
+    Assert-That ($cs -notmatch 'ExpireLeases|ResumeAllLeases|SettleLeaseFile|LeaseSeconds|WatchdogScript') 'Nothing in the guard resumes a paused program by itself.'
     $l=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs')); Assert-That ($l.Contains('"ransom-paused.txt"')) 'The uninstaller removes the lease file.'
-    Write-Host 'RansomGuardFailSafeTest passed (degraded folders, lost-rename alarm, no busiest-writer pause, leases, watchdog, crash settle, recycled IDs, identity-bound End + quarantine).'
+    Write-Host 'RansomGuardFailSafeTest passed (degraded folders, lost-rename alarm, no busiest-writer pause, pauses kept until you decide, asked again after a restart, recycled IDs, identity-bound End + quarantine).'
 }finally{
     if($g){ try{ $g.Dispose() }catch{} }
     foreach($k in $kids){ try{ if(-not $k.HasExited){ [void][YumScan.RansomGuard]::Resume($k.Id); $k.Kill() } }catch{} }

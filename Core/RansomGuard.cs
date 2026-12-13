@@ -11,10 +11,9 @@
 // while changes were lost is looked for under a new name instead of being quietly put back. (2) A program is paused only
 // when Windows says it holds the affected file - never because it was "the busiest writer" (that is only named as a
 // suspect, nothing is paused). Every incident is tied to the process ID AND its start time, re-checked right before
-// pause, resume and end, so a recycled ID is never touched. (3) Every pause is a lease: the program carries on by itself
-// after LeaseSeconds unless you chose End - checked by the guard's timer, on Dispose, and by a separate watchdog process
-// (Core\RansomWatchdog.ps1) that resumes it even if YUMRAM crashes; leases are written to a file and settled at the
-// next start too. Deleting a decoy is not an alarm
+// pause, resume and end, so a recycled ID is never touched. (3) 5.28.8 (QA/CEO): a paused program stays paused until you
+// decide - End, or let it carry on. No timer resumes it, and neither does closing or a crash: the pause is kept in a file and
+// the next start asks again (it used to carry on by itself after 2 minutes). Deleting a decoy is not an alarm
 // (you may tidy up); it just comes back. Windows' own core processes and YUMRAM itself are never paused.
 using System;
 using System.Collections.Concurrent;
@@ -32,7 +31,7 @@ namespace YumScan
         public DateTime Time; public string Reason = ""; public string File = ""; public int Pid; public string Name = "";
         public string ExePath = ""; public bool Paused; public string How = "";
         public long StartTime;                     // 5.28.4 (#18): process creation time (FILETIME) - identity with Pid
-        public int LeaseSeconds;                   // a paused program carries on by itself after this many seconds
+        public bool Restored;                      // 5.28.8: still paused from earlier (YUMRAM closed or the guard was off) - asked again
         public string SuspectName = "", SuspectPath = "";   // busiest writer when nobody held the file: named, NOT paused
         public string ExeSha256 = "", ExeFileId = "";   // 5.28.4 (#18): the program file as it was at the alarm - End quarantines only that file
     }
@@ -52,7 +51,6 @@ namespace YumScan
         public int RenameBurst = 12;            // files renamed to one new extension ...
         public double RenameWindowSeconds = 10; // ... within this many seconds
         public int MinWrites = 8;               // the busiest writer needs this many writes in the sample to be named as a suspect
-        public int LeaseSeconds = 120;          // 5.28.4 (#18): a paused program carries on after this, unless you chose End
         public bool Running { get { return started; } }
         public int IncidentCount, DecoyRestores, WatcherErrors;
         public readonly List<FolderHealth> Folders = new List<FolderHealth>();
@@ -178,7 +176,6 @@ namespace YumScan
             }
             lock (Folders) started = Folders.Count > 0;
             if (!started) { ReleaseMutex(); return false; }
-            SettleLeaseFile();   // pauses left by a YUMRAM that stopped unexpectedly
             // Windows reports writes through a file that stays open only when it closes: the decoys are also checked
             // every 2 s (nine small files read from the cache - no measurable cost).
             poll = new Timer(delegate { Poll(); }, null, 2000, 2000);
@@ -243,7 +240,6 @@ namespace YumScan
             if (Interlocked.CompareExchange(ref polling, 1, 0) != 0) return;
             try
             {
-                ExpireLeases();
                 FolderHealth[] fs; lock (Folders) fs = Folders.ToArray();
                 foreach (var fh in fs) if (fh.Watcher == null && DateTime.UtcNow >= fh.NextTry && Directory.Exists(fh.Root)) { if (Watch(fh)) Reconcile(); }
                 Reconcile();
@@ -280,7 +276,7 @@ namespace YumScan
             FolderHealth[] fs; lock (Folders) fs = Folders.ToArray();
             foreach (var fh in fs) { var w = fh.Watcher; fh.Watcher = null; if (w != null) { try { w.EnableRaisingEvents = false; w.Dispose(); } catch { } } }
             started = false;
-            ResumeAllLeases();   // never leave a program paused because the guard stopped
+            // 5.28.8: a paused program stays paused when the guard stops - YUMRAM asks again (PendingIncidents).
             ReleaseMutex();
         }
 
@@ -344,7 +340,7 @@ namespace YumScan
             {
                 // One alarm per attack, not one per file; meanwhile the decoys are put back as soon as they are free.
                 if ((DateTime.UtcNow - lastIncident).TotalSeconds < 20) { foreach (string d in Decoys) PlaceDecoy(d); return; }
-                var inc = new RansomIncident(); inc.Time = DateTime.Now; inc.Reason = reason; inc.File = file; inc.LeaseSeconds = LeaseSeconds;
+                var inc = new RansomIncident(); inc.Time = DateTime.Now; inc.Reason = reason; inc.File = file;
                 // Only a program Windows says holds one of these files is paused (Restart Manager gives its ID and start time).
                 foreach (var h in Holders(evidence))
                 {
@@ -355,8 +351,9 @@ namespace YumScan
                 {
                     inc.ExePath = ImagePath(inc.Pid); inc.Name = Path.GetFileName(inc.ExePath);
                     if (string.IsNullOrEmpty(inc.Name)) { try { using (var p = Process.GetProcessById(inc.Pid)) inc.Name = p.ProcessName + ".exe"; } catch { inc.Name = "PID " + inc.Pid; } }
-                    inc.Paused = SuspendLeased(inc.Pid, inc.StartTime, LeaseSeconds);
+                    inc.Paused = SuspendLeased(inc.Pid, inc.StartTime);
                     ExeIdentity(inc.ExePath, out inc.ExeSha256, out inc.ExeFileId);   // after the pause: stop it first, then record which file it is
+                    if (inc.Paused) RememberLease(inc);   // so a later start can still ask, with the same file identity
                 }
                 else
                 {
@@ -372,11 +369,14 @@ namespace YumScan
             finally { Interlocked.Exchange(ref busy, 0); }
         }
 
-        // ---- process identity and leased pauses (5.28.4, #18)
-        public static string LeaseFile;          // <settings>\ransom-paused.txt: "pid|starttime|deadline-utc-ticks" per paused program
-        public static string WatchdogScript;     // Core\RansomWatchdog.ps1 - resumes the program even if YUMRAM is gone
+        // ---- process identity and pauses (5.28.4, #18; 5.28.8: a pause lasts until you decide)
+        // <settings>\ransom-paused.txt: one line per paused program - "pid|starttime|0|sha256|fileid|how|reason|file|exepath"
+        // (| cannot be part of a Windows path or file name). It survives YUMRAM closing or crashing, so the next start asks
+        // again; nothing resumes a paused program except your "let it carry on".
+        public static string LeaseFile;
+        class Lease { public string Sha = "", Fid = "", How = "", Reason = "", File = "", ExePath = ""; }
         static readonly object leaseGate = new object();
-        static readonly Dictionary<string, DateTime> leases = new Dictionary<string, DateTime>();
+        static readonly Dictionary<string, Lease> leases = new Dictionary<string, Lease>();
         static string LeaseKey(int pid, long start) { return pid + "|" + start; }
 
         // Start time of the process now behind this ID (FILETIME), 0 when it cannot be read.
@@ -395,25 +395,37 @@ namespace YumScan
             finally { CloseHandle(h); }
         }
 
-        public bool SuspendLeased(int pid, long start, int seconds)
+        // Pauses that exact program instance and records it; it stays paused until End or "let it carry on".
+        public bool SuspendLeased(int pid, long start)
         {
             if (!OnSame(pid, start, 0x0800, h => NtSuspendProcess(h) == 0)) return false;
-            lock (leaseGate) { leases[LeaseKey(pid, start)] = DateTime.UtcNow.AddSeconds(seconds); SaveLeases(); }
-            StartWatchdog(pid, start, seconds);
+            lock (leaseGate) { leases[LeaseKey(pid, start)] = new Lease(); SaveLeases(); }
             return true;
         }
 
+        // What the question needs after a restart (the alarm-time file identity, why and where), kept with the pause.
+        public static void RememberLease(RansomIncident inc)
+        {
+            if (inc == null || inc.Pid == 0) return;
+            lock (leaseGate)
+            {
+                Lease l; if (!leases.TryGetValue(LeaseKey(inc.Pid, inc.StartTime), out l)) return;
+                l.Sha = Clean(inc.ExeSha256); l.Fid = Clean(inc.ExeFileId); l.How = Clean(inc.How); l.Reason = Clean(inc.Reason); l.File = Clean(inc.File); l.ExePath = Clean(inc.ExePath);
+                SaveLeases();
+            }
+        }
+        static string Clean(string s) { return (s ?? "").Replace("|", "/").Replace("\r", " ").Replace("\n", " "); }
+
         public static bool HasLease(int pid, long start) { lock (leaseGate) return leases.ContainsKey(LeaseKey(pid, start)); }
 
-        // "Let it carry on": resumes only a program this guard paused and still holds a lease on (never a recycled ID).
+        // "Let it carry on": resumes only that same program instance (never a recycled ID) and forgets the pause.
         public static bool ResumeLeased(int pid, long start)
         {
-            bool had; lock (leaseGate) { had = leases.Remove(LeaseKey(pid, start)); if (had) SaveLeases(); }
-            if (!had) return true;   // already carrying on (the lease ran out)
+            lock (leaseGate) { if (leases.Remove(LeaseKey(pid, start))) SaveLeases(); }
             return OnSame(pid, start, 0x0800, h => NtResumeProcess(h) == 0);
         }
 
-        // "End it": only the same process instance; the lease is dropped so nothing resumes it afterwards.
+        // "End it": only the same process instance; the pause is forgotten.
         public static bool EndProcess(int pid, long start)
         {
             bool ok = OnSame(pid, start, 0x0001, h => TerminateProcess(h, 1));
@@ -421,25 +433,13 @@ namespace YumScan
             return ok;
         }
 
-        static void ExpireLeases()
-        {
-            var due = new List<string>();
-            lock (leaseGate) { foreach (var kv in leases) if (DateTime.UtcNow >= kv.Value) due.Add(kv.Key); }
-            foreach (string k in due) { string[] p = k.Split('|'); ResumeLeased(int.Parse(p[0]), long.Parse(p[1])); }
-        }
-
-        static void ResumeAllLeases()
-        {
-            string[] keys; lock (leaseGate) { keys = new string[leases.Count]; leases.Keys.CopyTo(keys, 0); }
-            foreach (string k in keys) { string[] p = k.Split('|'); ResumeLeased(int.Parse(p[0]), long.Parse(p[1])); }
-        }
-
         static void SaveLeases()
         {
             if (string.IsNullOrEmpty(LeaseFile)) return;
             try
             {
-                var lines = new List<string>(); foreach (var kv in leases) lines.Add(kv.Key + "|" + kv.Value.Ticks);
+                var lines = new List<string>();
+                foreach (var kv in leases) { var l = kv.Value; lines.Add(string.Join("|", new[] { kv.Key, "0", l.Sha, l.Fid, l.How, l.Reason, l.File, l.ExePath })); }
                 if (lines.Count == 0) { if (System.IO.File.Exists(LeaseFile)) System.IO.File.Delete(LeaseFile); return; }
                 string tmp = LeaseFile + ".tmp"; System.IO.File.WriteAllLines(tmp, lines.ToArray());
                 if (System.IO.File.Exists(LeaseFile)) System.IO.File.Replace(tmp, LeaseFile, null); else System.IO.File.Move(tmp, LeaseFile);
@@ -447,38 +447,49 @@ namespace YumScan
             catch { }
         }
 
-        // At start: a program still paused by a YUMRAM that stopped unexpectedly is resumed - only if it is the same instance.
-        public static int SettleLeaseFile()
+        // 5.28.8: programs still paused and waiting for your answer - from an earlier YUMRAM that closed or crashed, or from
+        // a guard that was switched off. Only the same process instance (ID + start time) still running counts; records
+        // of programs that are gone (or whose ID now belongs to another program) are dropped, and nothing is resumed here.
+        public static RansomIncident[] PendingIncidents()
         {
-            int n = 0;
-            if (string.IsNullOrEmpty(LeaseFile) || !System.IO.File.Exists(LeaseFile)) return 0;
-            try
+            var list = new List<RansomIncident>();
+            if (string.IsNullOrEmpty(LeaseFile)) return list.ToArray();
+            lock (leaseGate)
             {
-                foreach (string line in System.IO.File.ReadAllLines(LeaseFile))
+                try
                 {
-                    string[] p = line.Split('|'); int pid; long start;
-                    if (p.Length < 2 || !int.TryParse(p[0], out pid) || !long.TryParse(p[1], out start)) continue;
-                    lock (leaseGate) { if (leases.ContainsKey(LeaseKey(pid, start))) continue; }   // one of ours, still deciding
-                    if (OnSame(pid, start, 0x0800, h => NtResumeProcess(h) == 0)) n++;
+                    if (System.IO.File.Exists(LeaseFile))
+                        foreach (string line in System.IO.File.ReadAllLines(LeaseFile))
+                        {
+                            string[] p = line.Split('|'); int pid; long start;
+                            if (p.Length < 2 || !int.TryParse(p[0], out pid) || !long.TryParse(p[1], out start)) continue;
+                            string key = LeaseKey(pid, start);
+                            if (!leases.ContainsKey(key))
+                            {
+                                var l = new Lease();
+                                if (p.Length >= 9) { l.Sha = p[3]; l.Fid = p[4]; l.How = p[5]; l.Reason = p[6]; l.File = p[7]; l.ExePath = p[8]; }
+                                leases[key] = l;
+                            }
+                        }
                 }
-                lock (leaseGate) SaveLeases();
+                catch { }
+                foreach (string key in new List<string>(leases.Keys))
+                {
+                    string[] k = key.Split('|'); int pid = int.Parse(k[0]); long start = long.Parse(k[1]);
+                    if (StartTimeOf(pid) != start) { leases.Remove(key); continue; }   // gone, or the ID was reused
+                    var l = leases[key];
+                    var inc = new RansomIncident(); inc.Time = DateTime.Now; inc.Pid = pid; inc.StartTime = start; inc.Paused = true;
+                    inc.ExeSha256 = l.Sha; inc.ExeFileId = l.Fid; inc.File = l.File;
+                    inc.ExePath = string.IsNullOrEmpty(l.ExePath) ? ImagePath(pid) : l.ExePath; inc.Name = Path.GetFileName(inc.ExePath);
+                    if (string.IsNullOrEmpty(inc.Name)) inc.Name = "PID " + pid;
+                    inc.Reason = string.IsNullOrEmpty(l.Reason) ? "acted like ransomware" : l.Reason;
+                    inc.How = string.IsNullOrEmpty(l.How) ? "is still paused" : l.How;
+                    inc.Restored = true;
+                    list.Add(inc);
+                }
+                SaveLeases();
             }
-            catch { }
-            return n;
-        }
-
-        static void StartWatchdog(int pid, long start, int seconds)
-        {
-            if (string.IsNullOrEmpty(WatchdogScript) || !System.IO.File.Exists(WatchdogScript) || string.IsNullOrEmpty(LeaseFile)) return;
-            try
-            {
-                var si = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-                    string.Format("-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{0}\" -Parent {1} -TargetPid {2} -StartTime {3} -Seconds {4} -LeaseFile \"{5}\"",
-                        WatchdogScript, Process.GetCurrentProcess().Id, pid, start, seconds, LeaseFile));
-                si.UseShellExecute = false; si.CreateNoWindow = true;
-                using (Process.Start(si)) { }
-            }
-            catch { }
+            return list.ToArray();
         }
         static readonly HashSet<string> Core = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "system", "registry", "idle", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso", "svchost", "dwm", "explorer",

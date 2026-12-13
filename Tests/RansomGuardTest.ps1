@@ -11,6 +11,7 @@ function Assert-That([bool]$Condition,[string]$Message){if(-not $Condition){thro
 . (Join-Path $repoRoot 'App\Bootstrap.ps1'); Initialize-YumConfig
 function Wait-YumIncident($g,[int]$Seconds=10){ $inc=$null; $end=(Get-Date).AddSeconds($Seconds); while((Get-Date) -lt $end){ if($g.Incidents.TryDequeue([ref]$inc)){ return $inc }; Start-Sleep -Milliseconds 100 }; return $null }
 $root=Join-Path ([IO.Path]::GetTempPath()) ('yum-rg-'+[guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($root)
+$cfgDir=$root+'-settings'; [void][IO.Directory]::CreateDirectory($cfgDir); $script:Yum.ConfigDirectory=$cfgDir   # the pause file never lands in real settings
 $child=$null; $g=$null; $g2=$null
 try{
     Initialize-YumRansomGuardType
@@ -69,6 +70,7 @@ try{
     if($child -and -not $child.HasExited){ try{ [void][YumScan.RansomGuard]::Resume($child.Id) }catch{}; try{ $child.Kill() }catch{} }
     if($g){ $g.Dispose() }; if($g2){ $g2.Dispose() }
     Start-Sleep -Milliseconds 300; try{ Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop }catch{}
+    try{ Remove-Item -LiteralPath $cfgDir -Recurse -Force -ErrorAction Stop }catch{}
 }
 # Wiring: on by default, a switch on the Security page, a status row, the window timer, and the uninstaller removes decoys.
 Assert-That (Test-YumRansomGuardOn) 'On by default.'

@@ -6,8 +6,10 @@
 # them is paused straight away and you choose: end it and quarantine it, or let it carry on. On by default; one switch on
 # the Security page turns it off (the decoys are removed then, and when YUMRAM is uninstalled).
 # 5.28.4 (GitHub #18): fail-safe - lost changes are shown per folder and recovered; only a program Windows says holds the
-# file is paused, tied to its start time; every pause runs out by itself after 2 minutes (guard timer, a watchdog process,
-# and the next start), and closing YUMRAM resumes it.
+# file is paused, tied to its start time.
+# 5.28.8 (QA/CEO): a paused program stays paused until you decide - End, or let it carry on. It no longer carries on by
+# itself after 2 minutes, nor when YUMRAM closes or crashes: the pause is kept in ransom-paused.txt and the next start asks
+# again (even with the guard switched off).
 
 $script:YumRansomGuard=$null
 
@@ -23,8 +25,18 @@ function Initialize-YumRansomGuardType {
     if(-not ('YumScan.RansomGuard' -as [type])){
         Add-YumCompiledType -TypeName 'YumScan.RansomGuard' -Source ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RansomGuard.cs')))
     }
-    try{ [YumScan.RansomGuard]::LeaseFile=(Join-Path $script:Yum.ConfigDirectory 'ransom-paused.txt') }catch{}
-    [YumScan.RansomGuard]::WatchdogScript=(Join-Path $PSScriptRoot 'RansomWatchdog.ps1')
+    try{ [YumScan.RansomGuard]::LeaseFile=(Get-YumRansomPausedFile) }catch{}
+}
+
+function Get-YumRansomPausedFile { return (Join-Path $script:Yum.ConfigDirectory 'ransom-paused.txt') }
+
+function Add-YumRansomPending {
+    # 5.28.8: questions still to ask (programs still paused), kept here when they cannot be asked straight away.
+    param($Incident)
+    if($null -eq $Incident){ return }
+    if($null -eq $script:Yum['RansomPending']){ $script:Yum['RansomPending']=New-Object System.Collections.Generic.List[object] }
+    foreach($x in $script:Yum['RansomPending']){ if([int]$x.Pid -eq [int]$Incident.Pid -and [long]$x.StartTime -eq [long]$Incident.StartTime -and [int]$Incident.Pid -ne 0){ return } }
+    $script:Yum['RansomPending'].Add($Incident)
 }
 
 function Test-YumRansomGuardOn { return ($script:Yum.Config['RansomGuard'] -ne $false) }
@@ -43,7 +55,11 @@ function Start-YumRansomGuard {
 
 function Stop-YumRansomGuard {
     param([switch]$RemoveDecoys)
-    if($script:YumRansomGuard){ try{ $script:YumRansomGuard.Dispose() }catch{}; $script:YumRansomGuard=$null }
+    if($script:YumRansomGuard){
+        # 5.28.8: an alarm not asked about yet is kept - its program stays paused and is asked about even with the guard off.
+        $inc=$null; try{ while($script:YumRansomGuard.Incidents.TryDequeue([ref]$inc)){ Add-YumRansomPending $inc } }catch{}
+        try{ $script:YumRansomGuard.Dispose() }catch{}; $script:YumRansomGuard=$null
+    }
     if($RemoveDecoys){ try{ Initialize-YumRansomGuardType; [void][YumScan.RansomGuard]::RemoveDecoys([string[]]@(Get-YumRansomGuardFolders)) }catch{} }
 }
 
@@ -56,6 +72,18 @@ function Get-YumRansomGuardStatus {
 
 function Invoke-YumRansomGuardWatch {
     # Window timer: keeps the guard running (it starts 20 s after YUMRAM, out of the way of startup) and answers alarms.
+    # 5.28.8: first, programs still paused from before (YUMRAM closed or crashed, or the guard was switched off) are asked
+    # about again - whether the guard is on or not. Nothing resumes them without your answer.
+    if(-not [bool]$script:Yum['RansomPendingRead']){
+        $script:Yum['RansomPendingRead']=$true
+        try{ if([IO.File]::Exists((Get-YumRansomPausedFile))){ Initialize-YumRansomGuardType; foreach($i in @([YumScan.RansomGuard]::PendingIncidents())){ Add-YumRansomPending $i } } }catch{ try{ Write-YumLogException -Context 'Ransomware guard: reading paused programs failed' -Exception $_.Exception }catch{} }
+    }
+    if(-not [bool]$script:Yum['RansomDialogOpen'] -and $null -ne $script:Yum['RansomPending'] -and $script:Yum['RansomPending'].Count -gt 0){
+        $inc=$script:Yum['RansomPending'][0]; $script:Yum['RansomPending'].RemoveAt(0)
+        $script:Yum['RansomDialogOpen']=$true
+        try{ Show-YumRansomIncident -Incident $inc }finally{ $script:Yum['RansomDialogOpen']=$false }
+        return
+    }
     if(-not (Test-YumRansomGuardOn)){ if($script:YumRansomGuard){ Stop-YumRansomGuard }; return }
     if(-not $script:YumRansomGuard){
         if($null -eq $script:Yum['RansomGuardStart']){ $script:Yum['RansomGuardStart']=Get-Date; return }
@@ -79,8 +107,12 @@ function Get-YumRansomIncidentText {
     param($Incident)
     $folder=Split-Path -Parent ([string]$Incident.File)
     if($Incident.Pid -and $Incident.Paused){
-        $mins=[math]::Max(1,[math]::Round([int]$Incident.LeaseSeconds/60))
-        return ("YUMRAM paused a program that is acting like ransomware.`n`n{0}`n{1}`n`nIt {2} in {3} - ransomware does this while it locks your files. It {4}.`n`nYes: end it and move it to quarantine (you can put it back later).`nNo: it is yours - let it carry on.`n`nIf you do not answer within {5} minute(s), it carries on by itself." -f $Incident.Name,$Incident.ExePath,$Incident.Reason,$folder,$Incident.How,$mins)
+        # 5.28.8 (QA/CEO): it stays paused until you choose - no timer, and closing YUMRAM does not let it go either.
+        $where=$(if($folder){' in {0}' -f $folder}else{''})
+        if($Incident.PSObject.Properties['Restored'] -and [bool]$Incident.Restored){
+            return ("YUMRAM paused this program earlier because it acted like ransomware. It is still paused and waiting for your answer.`n`n{0}`n{1}`n`nIt {2}{3}.`n`nYes: end it and move it to quarantine (you can put it back later).`nNo: it is yours - let it carry on.`n`nIt stays paused until you choose." -f $Incident.Name,$Incident.ExePath,$Incident.Reason,$where)
+        }
+        return ("YUMRAM paused a program that is acting like ransomware.`n`n{0}`n{1}`n`nIt {2}{3} - ransomware does this while it locks your files. It {4}.`n`nYes: end it and move it to quarantine (you can put it back later).`nNo: it is yours - let it carry on.`n`nIt stays paused until you choose." -f $Incident.Name,$Incident.ExePath,$Incident.Reason,$where,$Incident.How)
     }
     if($Incident.Pid){
         return ("A program is acting like ransomware and YUMRAM could not pause it.`n`n{0}`n{1}`n`nIt {2} in {3}.`n`nYes: end it and move it to quarantine.`nNo: leave it." -f $Incident.Name,$Incident.ExePath,$Incident.Reason,$folder)

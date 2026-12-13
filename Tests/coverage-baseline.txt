@@ -208,7 +208,6 @@ Invoke-YumTrimSystemFileCache
 Get-YumServiceDescriptionMap
 # Core\RansomGuard.ps1
 Get-YumRansomGuardFolders
-Show-YumRansomIncident
 Start-YumRansomGuard
 # Core\Research.ps1
 Add-YumResearchHistory
