@@ -85,7 +85,11 @@ try{
         @('subprocess','C:\Program Files\Rockstar Games\Social Club\subprocess.exe'),
         @('PlayRDR2','C:\Program Files\Rockstar Games\Red Dead Redemption 2\PlayRDR2.exe'),
         @('PlayGTAV','C:\Program Files\Rockstar Games\Grand Theft Auto V\PlayGTAV.exe'),
-        @('Amazon Games','C:\Users\me\AppData\Local\Amazon Games\App\Amazon Games.exe'))
+        @('Amazon Games','C:\Users\me\AppData\Local\Amazon Games\App\Amazon Games.exe'),
+        @('QtWebEngineProcess','C:\Program Files\HoYoPlay\1.4.5.222\QtWebEngineProcess.exe'),
+        @('7z','C:\Program Files\HoYoPlay\1.4.5.222\7z.exe'),
+        @('notepad','C:\Users\me\Documents\Call of Duty\players\notepad.exe'),
+        @('notepad','C:\Users\me\OneDrive\Documents\Overwatch\Settings\notepad.exe'))
     # The known-games list: the big names are there for new installs, and once for saved settings (never again after a removal).
     $want='RDR2','GTA5_Enhanced','cod','GenshinImpact','League of Legends','dota2','Marvel-Win64-Shipping','RustClient','PathOfExile','FC26'
     $def=@((Get-Content -LiteralPath (Join-Path $repo 'Config\default-config.json') -Raw | ConvertFrom-Json).KnownGames)

@@ -97,8 +97,12 @@ function Test-GameFolderPath {
     if([string]::IsNullOrWhiteSpace($Path)){ return $false }
     $lp=$Path.ToLowerInvariant()
     $bnet='\\(call of duty|overwatch|diablo iv|diablo iii|diablo ii resurrected|world of warcraft|hearthstone|starcraft ii|starcraft|heroes of the storm|warcraft iii|warcraft rumble)\\'
-    $hoyo='\\hoyoplay\\|\\(genshin impact|honkai star rail|star rail|zenless zone zero|honkai impact 3rd)( game(s)?)?\\'
-    if($lp -notmatch ('\\steamapps\\common\\|\\epic games\\|\\gog games\\|\\gog galaxy\\games\\|\\xboxgames\\|\\ea games\\|\\ubisoft game launcher\\games\\|\\riot games\\|\\rockstar games\\|\\amazon games\\library\\|\\games\\|'+$bnet+'|'+$hoyo)){ return $false }
+    # QA 6704474: only HoYoPlay's games folder - the launcher folder beside it holds its helpers (QtWebEngineProcess, 7z).
+    $hoyo='\\hoyoplay\\games\\|\\(genshin impact|honkai star rail|star rail|zenless zone zero|honkai impact 3rd)( game(s)?)?\\'
+    $libs='\\steamapps\\common\\|\\epic games\\|\\gog games\\|\\gog galaxy\\games\\|\\xboxgames\\|\\ea games\\|\\ubisoft game launcher\\games\\|\\riot games\\|\\rockstar games\\|\\amazon games\\library\\|\\games\\'
+    if($lp -notmatch ($libs+'|'+$bnet+'|'+$hoyo)){ return $false }
+    # A game's name in Documents (Documents\Call of Duty\players) is its settings folder, not an install.
+    if($lp -match '\\users\\[^\\]+\\(onedrive[^\\]*\\)?documents\\' -and $lp -notmatch $libs){ return $false }
     # 5.28.8: Ubisoft's own game library sits inside "Ubisoft Game Launcher" - its games are not the launcher.
     $lpx=$lp.Replace('\ubisoft game launcher\games\','\ubisoft-games\')
     if($lpx -match '\\steamworks shared\\|\\_commonredist\\|\\redist\\|\\redistributables?\\|\\directx\\|\\prereq|\\installers?\\|\\support\\|\\riot client\\|\\social club\\|\\steamvr\\|\\[^\\]*launcher[^\\]*\\|\\[^\\]*(editor|tools?|sdk|mod ?tools?|dedicated server)\\'){ return $false }   # 5.28.7 (#53): any launcher / editor / tools folder
