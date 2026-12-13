@@ -833,7 +833,7 @@ function Invoke-YumSecurityAction {
                 # 5.28.6 (GitHub #38): turned off by you = it stays off on this network (open-Wi-Fi auto-connect waits for another one).
                 if(-not $c){ Set-YumVpnAutoHold -Why 'off' }
                 $ui.Details.Text=$(if($c){'Connecting {0}…' -f $t.Label}else{'Disconnecting {0}…' -f $t.Label})
-                $keep=[bool]$State['WgKeepBlockNext']; $State['WgKeepBlockNext']=$null   # Reconnect on an older engine: its queued connect keeps the block
+                $keep=[bool]$State['WgKeepBlockNext']; $State['WgKeepBlockNext']=$null   # Reconnect of a WireGuard-app tunnel: its queued connect keeps the block
                 $State.WgConnecting=$t; $State['WgConnectingNow']=$true; try{ Update-YumVpnSimple -State $State }catch{}
                 Start-YumSecurityJob -State $State -Argument ([pscustomobject]@{Name=[string]$t.Name;Connect=$c;KillSwitch=[bool]$t.KillSwitch;Keep=($c -and [bool]$t.KillSwitch -and $keep)}) -Work { param($a)
                     if(-not (Set-YumWireGuardTunnelState -Name $a.Name -Connect $a.Connect)){ return [pscustomobject]@{Changed=$false;Connect=$a.Connect;Ok=$false;Off=$false} }
