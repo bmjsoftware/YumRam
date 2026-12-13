@@ -33,12 +33,18 @@ foreach($t in Get-YumThemeList){
         $c=Get-YumContrastRatio ([string]$r['OnAccent']) ([string]$r[$b])
         Assert-That ($c -ge 4.45) ('{0}: button text on {1} is {2:N2}:1 (needs 4.5).' -f $t.Name,$b,$c); $checked++
     }
-    Assert-That ([string]$r['AccentPressed'] -ne [string]$r['Accent'] -and [string]$r['AccentHover'] -ne [string]$r['Accent']) ('{0}: hover and pressed still look different from the button.' -f $t.Name)
+    foreach($b in 'AccentHover','AccentPressed'){ $c=Get-YumContrastRatio ([string]$r[$b]) ([string]$r['Accent']); Assert-That ($c -ge 1.19) ('{0}: {1} is only {2:N2}:1 from the button colour - pressing or pointing shows no change.' -f $t.Name,$b,$c) }
 }
 # The button text is its own design colour, so the theme map swaps it alone; the main button and the VPN power button use it.
 $themeX=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Theme.xaml'))
 Assert-That ($themeX -match '(?s)x:Key="PrimaryButton".{0,300}?Property="Foreground" Value="#FFFFFE"') 'PrimaryButton text uses OnAccent.'
 Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml')) -match 'x:Name="BigPower"[^>]*Foreground="#FFFFFE"') 'The VPN power button uses OnAccent.'
+# QA (#5): the page set the "Connect" text back to plain white at run time, and the nav count badges were white on the accent.
+$sec=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
+Assert-That ($sec -notmatch 'BigPower\.Foreground=\[System\.Windows\.Media\.Brushes\]::White' -and $sec -match "TryFindResource\('Accent'\); \`$ui\.BigPower\.Foreground=\(Get-YumBrush '#FFFFFE'\)") 'The VPN button keeps OnAccent text when it shows the accent.'
+$mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\MainWindow.xaml'))
+foreach($bn in 'BadgeHealth','BadgeSecurity','BadgeUpdates'){ Assert-That ($mw -match ('x:Name="{0}"[^>]*Background="\{{StaticResource Accent\}}"[^>]*>\s*<TextBlock[^>]*Foreground="#FFFFFE"' -f $bn)) ('{0}: the count on the accent uses OnAccent.' -f $bn) }
+foreach($xf in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'UI\Xaml') -Filter *.xaml -File){ Assert-That (-not ([IO.File]::ReadAllText($xf.FullName) -match 'Background="\{StaticResource Accent\}"[^>]*Foreground="(#FFFFFF|White)"')) ('{0}: white text set straight on an accent background.' -f $xf.Name) }
 Assert-That (-not ($themeX -match '#FFFFFE' -and @([regex]::Matches($themeX,'#FFFFFE')).Count -ne 1)) 'Theme.xaml uses OnAccent only for the main button text.'
 foreach($n in 'Dark','Classic','Light'){ [void](Initialize-YumThemeMap -Name $n); Assert-That ((Convert-YumThemeHex '#FFFFFE') -eq ('#'+(Get-YumThemeRoles -Name $n).OnAccent)) ('{0}: the map draws OnAccent.' -f $n) }
 [void](Initialize-YumThemeMap -Name 'Dark')

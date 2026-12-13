@@ -172,7 +172,7 @@ function Update-YumVpnSimple {
         $ui.BigState.Text='You''re protected'
         $ui.BigSub.Text=('Connected: {0}. Everything this PC sends is encrypted, and websites see the VPN''s address instead of yours.' -f $on[0].Label)
     } else {
-        $ui.BigPower.Background=$ui.BigState.TryFindResource('Accent'); $ui.BigPower.Foreground=[System.Windows.Media.Brushes]::White
+        $ui.BigPower.Background=$ui.BigState.TryFindResource('Accent'); $ui.BigPower.Foreground=(Get-YumBrush '#FFFFFE')   # OnAccent (#5): white only where it reads on the theme's accent
         $ui.BigPowerText.Text=$(if($State['WgConnectingNow']){'Connecting…'}else{'Connect'})
         if($loading){ $ui.BigState.Text='Checking your connection…'; $ui.BigSub.Text='' }
         elseif($other.Count){ $ui.BigState.Text='Protected by your VPN app'; $ui.BigSub.Text=[string]$other[0].Text }

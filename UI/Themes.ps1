@@ -175,6 +175,19 @@ function Repair-YumAccentText {
         if($Roles['AccentHover']){ $Roles.AccentHover=& $fit $bg ([string]$Roles.AccentHover) 0.04 }
         if($Roles['AccentPressed'] -and (Get-YumContrastRatio $bg ([string]$Roles.AccentPressed)) -lt 4.5){ $Roles.AccentPressed=& $fit $bg (ConvertTo-YumHexShade ([string]$Roles.Accent) 0.08) 0.04 }
     }
+    # Hover and pressed must look different from the button at rest (QA: Sunset's pressed shade was 1.09:1 from its
+    # accent, a black Windows accent had none). Step away from the accent - first the way that keeps the text easier to
+    # read, then the other way - until the shade differs (1.2:1) and the button text still reads (4.5:1).
+    $on=[string]$Roles.OnAccent; $acc=[string]$Roles.Accent; $first=if($on -eq 'FFFFFF'){-0.05}else{0.05}
+    foreach($k in @('AccentHover','AccentPressed') | Where-Object { $Roles[$_] }){
+        if((Get-YumContrastRatio ([string]$Roles[$k]) $acc) -ge 1.2){ continue }
+        $done=$false
+        foreach($dir in $first,(-$first)){
+            $c=$acc
+            for($i=0;$i -lt 20 -and -not $done;$i++){ $c=ConvertTo-YumHexShade $c $dir; if((Get-YumContrastRatio $c $acc) -ge 1.2 -and (Get-YumContrastRatio $on $c) -ge 4.5){ $Roles[$k]=$c.ToUpperInvariant(); $done=$true } }
+            if($done){ break }
+        }
+    }
     return $Roles
 }
 

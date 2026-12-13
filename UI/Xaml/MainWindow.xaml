@@ -132,7 +132,7 @@
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE80F;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Overview" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
           <Button x:Name="Health" Style="{StaticResource NavButton}" ToolTip="One-click health check: protection, updates, drivers, junk, free space, startup and bloat in one list with a score." AutomationProperties.Name="Health check">
-            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE95E;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Health check" Style="{StaticResource NavLabel}"/><Border x:Name="BadgeHealth" Visibility="Collapsed" Margin="8,0,0,0" Padding="6,1" CornerRadius="8" Background="{StaticResource Accent}" VerticalAlignment="Center"><TextBlock x:Name="BadgeHealthText" Text="" FontSize="11" FontWeight="SemiBold" Foreground="White"/></Border></StackPanel>
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE95E;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Health check" Style="{StaticResource NavLabel}"/><Border x:Name="BadgeHealth" Visibility="Collapsed" Margin="8,0,0,0" Padding="6,1" CornerRadius="8" Background="{StaticResource Accent}" VerticalAlignment="Center"><TextBlock x:Name="BadgeHealthText" Text="" FontSize="11" FontWeight="SemiBold" Foreground="#FFFFFE"/></Border></StackPanel>
           </Button>
           <TextBlock x:Name="NavHeadPerf" Text="Performance" Style="{StaticResource NavGroup}"/>
           <Button x:Name="Processes" Style="{StaticResource NavButton}" ToolTip="Every program using memory or CPU, explained in plain words. Updates live. (Ctrl+2)" AutomationProperties.Name="What's running">
@@ -153,14 +153,14 @@
           </Button>
           <TextBlock x:Name="NavHeadProtect" Text="Protection" Style="{StaticResource NavGroup}"/>
           <Button x:Name="Security" Style="{StaticResource NavButton}" ToolTip="Is this PC protected? Antivirus, virus scans, a threat check of the places malware hides, privacy and browser extensions." AutomationProperties.Name="Security">
-            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xEA18;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Security" Style="{StaticResource NavLabel}"/><Border x:Name="BadgeSecurity" Visibility="Collapsed" Margin="8,0,0,0" Padding="6,1" CornerRadius="8" Background="{StaticResource Accent}" VerticalAlignment="Center"><TextBlock x:Name="BadgeSecurityText" Text="" FontSize="11" FontWeight="SemiBold" Foreground="White"/></Border></StackPanel>
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xEA18;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Security" Style="{StaticResource NavLabel}"/><Border x:Name="BadgeSecurity" Visibility="Collapsed" Margin="8,0,0,0" Padding="6,1" CornerRadius="8" Background="{StaticResource Accent}" VerticalAlignment="Center"><TextBlock x:Name="BadgeSecurityText" Text="" FontSize="11" FontWeight="SemiBold" Foreground="#FFFFFE"/></Border></StackPanel>
           </Button>
           <!-- 5.27.7: the VPN on its own page (user: "maybe two tabs one for security one for vpn") -->
           <Button x:Name="Vpn" Style="{StaticResource NavButton}" ToolTip="Free VPN, 10 countries, your WireGuard tunnels, what websites see and open Wi-Fi." AutomationProperties.Name="VPN">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72E;" Style="{StaticResource NavGlyph}"/><TextBlock Text="VPN" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
           <Button x:Name="Updates" Style="{StaticResource NavButton}" ToolTip="Programs, drivers and firmware with a newer version - update them from one list." AutomationProperties.Name="Updates">
-            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE895;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Updates" Style="{StaticResource NavLabel}"/><Border x:Name="BadgeUpdates" Visibility="Collapsed" Margin="8,0,0,0" Padding="6,1" CornerRadius="8" Background="{StaticResource Accent}" VerticalAlignment="Center"><TextBlock x:Name="BadgeUpdatesText" Text="" FontSize="11" FontWeight="SemiBold" Foreground="White"/></Border></StackPanel>
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE895;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Updates" Style="{StaticResource NavLabel}"/><Border x:Name="BadgeUpdates" Visibility="Collapsed" Margin="8,0,0,0" Padding="6,1" CornerRadius="8" Background="{StaticResource Accent}" VerticalAlignment="Center"><TextBlock x:Name="BadgeUpdatesText" Text="" FontSize="11" FontWeight="SemiBold" Foreground="#FFFFFE"/></Border></StackPanel>
           </Button>
           <Button x:Name="WindowsBloat" Style="{StaticResource NavButton}" ToolTip="Preinstalled Windows apps and ad, tip and suggestion settings - removed or turned off reversibly. (Ctrl+8)" AutomationProperties.Name="Windows bloat">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xECA5;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Windows bloat" Style="{StaticResource NavLabel}"/></StackPanel>
