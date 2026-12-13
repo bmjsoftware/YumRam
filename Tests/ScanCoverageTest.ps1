@@ -70,6 +70,32 @@ try{
     Assert-That ([YumScan.Engine]::ZipLargestEntry($cut,($bytes.Length-29),[ref]$nested) -eq -1) 'A cut-off zip gives -1.'
     'Archive estimate: OK'
 
+    # ---- 1d. 5.28.8 (CEO): an archive's own sizes are only used to schedule work, never trusted as the limit.
+    function New-CovZip([string]$Path,[string]$Entry,[byte[]]$Data,[bool]$Stored){
+        $fs=[IO.File]::Create($Path); try{ $za=New-Object IO.Compression.ZipArchive($fs,[IO.Compression.ZipArchiveMode]::Create)
+            $lvl=$(if($Stored){[IO.Compression.CompressionLevel]::NoCompression}else{[IO.Compression.CompressionLevel]::Optimal})
+            $st=$za.CreateEntry($Entry,$lvl).Open(); $st.Write($Data,0,$Data.Length); $st.Dispose(); $za.Dispose() }finally{ $fs.Dispose() } }
+    function Find-CovIndex([byte[]]$B,[byte[]]$Sig){ for($i=$B.Length-$Sig.Length;$i -ge 0;$i--){ $ok=$true; for($j=0;$j -lt $Sig.Length;$j++){ if($B[$i+$j] -ne $Sig[$j]){ $ok=$false; break } }; if($ok){ return $i } }; return -1 }
+    $payload=[Text.Encoding]::ASCII.GetBytes(('x'*5000)+' '+$marker+' '+('y'*5000))
+    # (a) A lying size: the entry says it unpacks to 10 bytes, the marker sits after byte 5,000.
+    $ld=Join-Path $tmp 'lying'; New-Item -ItemType Directory $ld | Out-Null; $lz=Join-Path $ld 'small.zip'
+    New-CovZip $lz 'pay.txt' $payload $false
+    $zb=[IO.File]::ReadAllBytes($lz); [BitConverter]::GetBytes([uint32]10).CopyTo($zb,22)
+    $cdi=Find-CovIndex $zb ([byte[]](0x50,0x4B,1,2)); [BitConverter]::GetBytes([uint32]10).CopyTo($zb,$cdi+24); [IO.File]::WriteAllBytes($lz,$zb)
+    $lh=@($e.ScanFile($lz))
+    Assert-That (@($lh | Where-Object { $_.Path -like '*>pay.txt' }).Count -eq 1) ('An entry that lies about its size is unpacked in full and its content found: '+(($lh | ForEach-Object { $_.Path }) -join ', '))
+    # (b) A broken table of contents: the archive cannot be opened as a zip. It is never called clean (partly checked),
+    # and a stored entry's bytes are still found by the whole-file check.
+    $bd=Join-Path $tmp 'broken'; New-Item -ItemType Directory $bd | Out-Null
+    $bz=Join-Path $bd 'packed.zip'; New-CovZip $bz 'pay.txt' $payload $false
+    $sz=Join-Path $bd 'stored.zip'; New-CovZip $sz 'pay.txt' $payload $true
+    foreach($z in $bz,$sz){ $b=[IO.File]::ReadAllBytes($z); $ei=Find-CovIndex $b ([byte[]](0x50,0x4B,5,6)); [BitConverter]::GetBytes([uint32]0x7FFFFFF0).CopyTo($b,$ei+16); [IO.File]::WriteAllBytes($z,$b) }
+    $p0=$e.PartlyRead; $s=& $mk; $e.ScanTree([string[]]@($bd),$s,[string[]]@())
+    $bf=@($s.Found | ForEach-Object { Split-Path -Leaf $_.Path })
+    Assert-That ($bf -contains 'stored.zip') ('A stored entry in a broken zip is still found: '+($bf -join ', '))
+    Assert-That (($e.PartlyRead-$p0) -ge 1) ('A broken zip with nothing found is counted as partly checked, never clean ({0}).' -f ($e.PartlyRead-$p0))
+    'Lying archives: OK'
+
     # ---- 2. Quarantine a stream (verified), put it back as its own file
     $q=Move-YumToQuarantine -Path $h[0].Path -Threat 'YumCovTest' -Sha256 $h[0].Sha256 -FileId $h[0].FileId
     Assert-That ([bool]$q.Success) ('The stream is quarantined: '+$q.Message)

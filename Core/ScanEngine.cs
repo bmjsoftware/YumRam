@@ -2005,6 +2005,26 @@ namespace YumScan
             var t = new byte[off]; Buffer.BlockCopy(b, 0, t, 0, off); return t;
         }
 
+        // Reads at most cap bytes, whatever the archive declared (declared only sizes the first buffer); more = there was more.
+        static byte[] ReadCapped(Stream s, long cap, long declared, out bool more)
+        {
+            more = false; var b = new byte[(int)Math.Max(1, Math.Min(cap, Math.Max(declared, 0)))]; int off = 0, r;
+            while (true)
+            {
+                if (off == b.Length)
+                {
+                    int x = s.ReadByte(); if (x < 0) break;                      // honest entry: exactly its size, no copy
+                    if (b.Length >= cap) { more = true; break; }                  // more than the cap: checked in part
+                    var g = new byte[(int)Math.Min(cap, Math.Max(65536L, (long)b.Length * 2))]; Buffer.BlockCopy(b, 0, g, 0, off); b = g;
+                    b[off++] = (byte)x; continue;
+                }
+                if ((r = s.Read(b, off, b.Length - off)) <= 0) break;
+                off += r;
+            }
+            if (off == b.Length) return b;
+            var t = new byte[off]; Buffer.BlockCopy(b, 0, t, 0, off); return t;
+        }
+
         void ScanZipInner(string path, byte[] buf, int len, List<ScanHit> hits, int depth, Budget bud)
         {
             using (var ms = new MemoryStream(buf, 0, len, false))
@@ -2012,9 +2032,16 @@ namespace YumScan
             {
                 foreach (ZipArchiveEntry e in za.Entries)
                 {
-                    if (e.Length <= 0 || e.Length > MaxArchiveEntryBytes) continue;
-                    if (!bud.Take(e.Length)) break;
-                    byte[] inner; using (var es = e.Open()) inner = ReadAll(es, e.Length);
+                    // 5.28.8 (CEO, with #59): an entry's declared size is never trusted - a harmful archive can say "small"
+                    // and unpack to more (or say 0 and hold data). What is really unpacked is counted and stops at the cap;
+                    // an entry with more than the cap, or less than it claims, is checked in part (never called clean).
+                    long cap = Math.Min((long)MaxArchiveEntryBytes, bud.Bytes);
+                    if (cap <= 0) { tCut = true; break; }
+                    byte[] inner; bool more;
+                    using (var es = e.Open()) inner = ReadCapped(es, cap, e.Length, out more);
+                    if (more || inner.Length < e.Length) tCut = true;
+                    if (inner.Length == 0) continue;
+                    if (!bud.Take(inner.Length)) break;
                     ScanInner(path + ">" + e.FullName, inner, hits, depth, bud);
                 }
             }

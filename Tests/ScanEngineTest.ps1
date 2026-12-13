@@ -277,6 +277,9 @@ $s58=[ordered]@{
     'P10 caret.bat'=$A.GetBytes('@echo off'+"`r`n"+'p^ow'+'ershell -w h^id'+'den -e^n'+'c '+$b64)
     'QA array.ps1'=$A.GetBytes('Start-Process '+$ps+' -ArgumentList ''-w'',''hid'+'den'',''-e'+'nc'',''' +$b64+'''')
     'QA array16.ps1'=[Text.Encoding]::Unicode.GetBytes('Start-Process '+$ps+' -ArgumentList "-w", "hid'+'den", "-e'+'nc", "' +$b64+'"')
+    'QA arrdq.ps1'=$A.GetBytes('Start-Process '+$ps+' -ArgumentList "-w","hid'+'den","-e'+'nc","' +$b64+'"')
+    'QA arrsp.ps1'=$A.GetBytes('Start-Process '+$ps+' -ArgumentList ''-w'', ''hid'+'den'', ''-e'+'nc'', ''' +$b64+'''')
+    'QA arrws.ps1'=$A.GetBytes('Start-Process '+$ps+' -ArgumentList ''-WindowStyle'',''Hid'+'den'',''-Encoded'+'Command'',''' +$b64+'''')
 }
 foreach($k in $s58.Keys){ Assert-That ((Get-HeurThreat ($k.Split(' ')[1]) $s58[$k]) -eq 'Heuristic.Suspicious.Script') ('#58 {0} is suspicious.' -f $k) }
 $n58=[ordered]@{
@@ -286,6 +289,8 @@ $n58=[ordered]@{
     'fetch.ps1'=$A.GetBytes($ps+' -w hid'+'den -c "Get-Content C:\x\'+$b64+'.txt"')
     'notes.cmd'=$U8.GetBytes((('rem {0} {1} options: {1}w hid'+'den hides the window') -f $ps,$en))
     'url.cmd'=$A.GetBytes($ps+' -w hid'+'den -c "Start https://x.test/e'+'nc/'+$b64+'"')
+    'tray.ps1'=$A.GetBytes('Start-Process '+$ps+' -WindowStyle Hid'+'den -ArgumentList ''-NoProfile'',''-File'',''tray.ps1''')
+    'encoding.ps1'=$A.GetBytes('Start-Process '+$ps+' -WindowStyle Hid'+'den -ArgumentList ''-Command'',''Get-Content'',''-Encoding'',''utf8'',''C:\Data\'+$b64+'.txt''')
 }
 foreach($k in $n58.Keys){ Assert-That ((Get-HeurThreat $k $n58[$k]) -eq '') ('#58 normal look-alike {0} is not flagged.' -f $k) }
 Assert-That ((Get-HeurThreat 'wipe.bat' $A.GetBytes('vss'+'admin dele'+'te shad'+'ows /all /quiet'+"`r`n"+'bcd'+'edit /set {default} recovery'+'enabled no')) -eq 'Heuristic.Suspicious.Script') 'Deleting shadow copies and recovery is suspicious.'
