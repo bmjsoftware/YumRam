@@ -10,10 +10,7 @@ $repoRoot=Split-Path -Parent $PSScriptRoot
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
 # Still to change in files another change owns (5.28.8): file name and the exact small-text snippet. Take a line off
 # as soon as that file is at 12 px - the test fails when a listed snippet is no longer there.
-$pending=@(
-    @('DiskCleanup.xaml','<Run Text="  &#xE946;" FontSize="11"/>'),
-    @('Startup.xaml','<Run Text="  &#xE946;" FontSize="11"/>')
-)
+$pending=@()   # empty since 5.28.8: every page is at 12 px or more
 $patterns=@(
     'FontSize\s*=\s*"\s*(?<n>\d+(\.\d+)?)\s*"',                       # XAML attribute (files and here-strings)
     'Property\s*=\s*"FontSize"\s+Value\s*=\s*"(?<n>\d+(\.\d+)?)"',     # XAML style setter

@@ -48,7 +48,8 @@ Assert-That ($choices.Count -ge 1 -and $choices[0].Root -ieq ($sysL+'\') -and $c
 
 # --- The window itself, measuring a real folder in the background (no file is changed)
 $st=$null
-$tmp=Join-Path $env:TEMP ('yum-usage-'+[guid]::NewGuid().ToString('N').Substring(0,8))
+# 5.28.8: LOCALAPPDATA\Temp keeps the long folder name; GitHub's TEMP is the short RUNNER~1 form.
+$tmp=Join-Path (Join-Path $env:LOCALAPPDATA 'Temp') ('yum-usage-'+[guid]::NewGuid().ToString('N').Substring(0,8))
 New-Item -ItemType Directory -Path (Join-Path $tmp 'Big\Inner'),(Join-Path $tmp 'Small') -Force | Out-Null
 [IO.File]::WriteAllBytes((Join-Path $tmp 'Big\Inner\a.bin'),(New-Object byte[] 300000)); [IO.File]::WriteAllBytes((Join-Path $tmp 'Big\b.bin'),(New-Object byte[] 200000))
 [IO.File]::WriteAllBytes((Join-Path $tmp 'Small\c.bin'),(New-Object byte[] 1000)); [IO.File]::WriteAllBytes((Join-Path $tmp 'loose.txt'),(New-Object byte[] 50))
@@ -73,7 +74,7 @@ try{
     Assert-That (@($ui.Files.ItemsSource)[0].Name -eq 'a.bin' -and $ui.Stop.Visibility -eq 'Collapsed' -and $ui.Rescan.IsEnabled -and [string]$ui.Details.Text -match 'in 4 files') ('Biggest files listed; the footer says what was measured: '+$ui.Details.Text); Pass
     $ui.Folders.SelectedItem=$rows[0]
     $t=Get-YumDiskUsageExplorerTarget -State $st
-    Assert-That ($t.Args -eq ('"{0}"' -f (Join-Path $tmp 'Big'))) 'Open in File Explorer opens the selected folder.'; Pass
+    Assert-That ($null -ne $t -and $t.Args -eq ('"{0}"' -f (Join-Path $tmp 'Big'))) ('Open in File Explorer opens the selected folder (it opened: ' + $(if($null -ne $t){[string]$t.Args}else{'nothing'}) + ').'); Pass
     $ui.Folders.SelectedItem=$null; $ui.Files.SelectedItem=@($ui.Files.ItemsSource)[0]
     $t=Get-YumDiskUsageExplorerTarget -State $st
     Assert-That ($t.Args -eq ('/select,"{0}"' -f (Join-Path $tmp 'Big\Inner\a.bin'))) 'With a file selected, its folder opens with the file selected.'; Pass

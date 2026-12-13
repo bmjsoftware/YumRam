@@ -469,7 +469,7 @@ function Invoke-YumNewSystemScan {
     foreach($e in $serviceErrors.ToArray()){[void]$errors.Add(('Service detail: {0}' -f $e))}
     foreach($e in $appErrors.ToArray()){[void]$errors.Add(('App detail: {0}' -f $e))}
     foreach($e in $startupErrors.ToArray()){[void]$errors.Add(('Startup detail: {0}' -f $e))}
-    if($processes.Count -eq 0){[void]$errors.Add('Processes: scanner returned zero records. Check YUMRAM.log for detailed stage information.')}
+    if($processes.Count -eq 0){[void]$errors.Add('Processes: the list of running programs came back empty.')}
     if($services.Count -eq 0){[void]$errors.Add('Services: scanner returned zero running-service records.')}
     if($apps.Count -eq 0){[void]$errors.Add('Apps: scanner returned zero AppX records (this may be expected on systems without AppX enumeration).')}
     $records=New-Object System.Collections.Generic.List[object]

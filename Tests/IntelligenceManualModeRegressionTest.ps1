@@ -14,7 +14,7 @@ function Get-ButtonContent([string]$Name){
     return [string]$node.GetAttribute('Content')
 }
 $scan=Get-ButtonContent 'Refresh'
-if($null -eq $scan -or $scan -notmatch '(?i)RUN SCAN'){ throw "RUN SCAN button missing (Refresh content: '$scan')." }
+if($null -eq $scan -or $scan -notmatch '(?i)Identify programs'){ throw "Identify programs button missing (Refresh content: '$scan')." }   # 5.28.8: was RUN SCAN
 if($null -eq (Get-ButtonContent 'RunResearch')){ throw 'Run Research button missing.' }
 foreach($forbidden in @('FreshScan','ClearResearchCache','ClearKnowledge','ClearRescan','RetryResearch')) { if($xamlText.Contains('Name="'+$forbidden+'"')) { throw ('Forbidden Intelligence control remains: '+$forbidden) } }
 if($scanner -match '\[switch\]\$Research') { throw 'Scanner still exposes a research execution switch; research must be orchestrated by the Intelligence layer.' }

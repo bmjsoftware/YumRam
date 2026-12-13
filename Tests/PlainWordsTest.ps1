@@ -66,7 +66,7 @@ Assert-That ($mr -notmatch "Reason=\(?'[^']*(NTSTATUS|NtSet|Win32 \{)" -and $mr 
 $up=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Updates.ps1'))
 Assert-That ($up -notmatch "throw \('The download does not match its (published|signed) SHA-256 \((expected|signed) \{0\}" -and $up -match "throw 'The update download was damaged, so YUMRAM didn''t install it\.") 'A damaged update download: no hashes on screen.'
 # Still to change in files another change owns (5.28.8): take a file off once no sentence in it sends you to the log.
-$pending=@('UI\Dialogs.ps1','Core\Scanner.ps1')
+$pending=@()
 foreach($f in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'UI'),(Join-Path $repoRoot 'Core') -Filter *.ps1 -File){
     $rel=$f.FullName.Substring($repoRoot.Length+1); $x=((([IO.File]::ReadAllText($f.FullName)) -split "?
 ") | Where-Object { $_.Trim() -notmatch '^#' }) -join "

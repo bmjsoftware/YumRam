@@ -26,7 +26,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Startup apps" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Programs that start by themselves when you sign in. Every one that starts uses RAM all day, even if you never open it. Turning one off does not uninstall it - you can still open it yourself, and turn it back on here or in Task Manager.&#10;&#10;Our advice:  Turn off (recommended) nothing breaks&#10;Your call depends whether you use it&#10;Keep on Windows, security or your devices need it" ToolTipService.ShowDuration="60000"><Run Text="Programs that start when you sign in, and what they cost."/><Run Text="  &#xE946;" FontSize="11"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Programs that start by themselves when you sign in. Every one that starts uses RAM all day, even if you never open it. Turning one off does not uninstall it - you can still open it yourself, and turn it back on here or in Task Manager.&#10;&#10;Our advice:  Turn off (recommended) nothing breaks&#10;Your call depends whether you use it&#10;Keep on Windows, security or your devices need it" ToolTipService.ShowDuration="60000"><Run Text="Programs that start when you sign in, and what they cost."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
 

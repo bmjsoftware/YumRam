@@ -51,5 +51,5 @@ Assert-That ($u -match '^https://www\.bing\.com/search\?q=CurseForge%20Overwolf'
 # 5.28.8 (CEO, QA's claim check): the pages that open see an honest visit from YUMRAM, and Look it up never asks the Store.
 Assert-That ($cb -match 'those sites see a visit from YUMRAM' -or $set -match 'those sites see a visit from YUMRAM') 'Settings says the result pages see a visit from YUMRAM (its User-Agent says so).'; Pass
 $un=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Uninstaller.ps1'))
-Assert-That ($un -match "@\('list','--name',\`$clean,'--source','winget'," -and ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Research.ps1'))) -match 'User-Agent''\]="YUMRAM/\$version"') 'Look it up lists only the winget source (never the Microsoft Store service); research says it is YUMRAM.'; Pass
+Assert-That ($un -match "@\('list','--name',\`$clean,'--source','winget','--accept-source-agreements','--disable-interactivity'\) -TimeoutSec \`$TimeoutSec" -and ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Research.ps1'))) -match 'User-Agent''\]="YUMRAM/\$version"') 'Look it up lists only the winget source (never the Microsoft Store service); research says it is YUMRAM.'; Pass
 Write-Host ('OnlineLookupsOptInTest passed ({0} checks).' -f $checks)

@@ -311,7 +311,7 @@ function Start-YumShredRun {
         $j=$s.Tag; if(-not $j.Handle.IsCompleted){ return }; $s.Stop(); $script:Yum['ShredBusy']=$false
         $r=$null; try{ $r=@($j.Ps.EndInvoke($j.Handle)) | Select-Object -Last 1 }catch{ try{ Write-YumLogException -Context 'Shredder failed' -Exception $_.Exception }catch{} }
         try{ $j.Ps.Dispose() }catch{}
-        if($null -eq $r){ Show-YumMessage -Message 'The shredder stopped unexpectedly - details are in YUMRAM.log.' -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Error'; return }
+        if($null -eq $r){ Show-YumMessage -Message 'The shredder stopped before it finished. Files it had not reached are untouched - shred them again to finish.' -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Error'; return }
         try{ Show-YumToast -Text ('Shredded {0} file{1}{2}' -f $r.Shredded,$(if($r.Shredded -eq 1){''}else{'s'}),$(if($r.PSObject.Properties['CloudOnly'] -and [int]$r.CloudOnly){', {0} online-only deleted' -f [int]$r.CloudOnly}else{''})) }catch{}
         Show-YumMessage -Message ([string]$r.Message) -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon $(if($r.Failed){'Warning'}else{'Information'})
     })
@@ -487,7 +487,7 @@ function Start-YumOrphanScan {
             $mb=Get-YumSum -Items $rows -Property SizeMB
             $st.Ui.Summary.Text=('{0} things left by removed programs{1}. Ticked: safe - empty program folders, and shortcuts, tasks and start-with-Windows entries whose program is gone. Unticked: settings folders (they can hold game saves or your own files) and folders with programs in them - tick only what you recognise. Click a column title to sort.' -f $rows.Count,$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''}))
         }
-        $st.Ui.Details.Text=$(if($failed){ 'Leftover scan: could not finish (details in YUMRAM.log).' }else{ 'Leftover scan: {0} found.' -f $rows.Count })
+        $st.Ui.Details.Text=$(if($failed){ 'Leftover scan: could not finish. Press it again to try once more.' }else{ 'Leftover scan: {0} found.' -f $rows.Count })
     })
     $t.Start()
 }
