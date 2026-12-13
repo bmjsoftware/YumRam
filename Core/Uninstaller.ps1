@@ -1007,7 +1007,7 @@ function Test-YumLocalFileMissing {
         if($p -notmatch '^[A-Za-z]:\\'){ return $false }
         if($p -match '(?i)\\(rundll32|cmd|powershell|pwsh|wscript|cscript|mshta|msiexec|explorer|conhost|regsvr32)\.exe$'){ return $false }
         $root=[IO.Path]::GetPathRoot($p); $d=New-Object IO.DriveInfo($root)
-        if(-not $d.IsReady -or $d.DriveType -ne [IO.DriveType]::Fixed){ return $false }
+        if($d.DriveType -ne [IO.DriveType]::Fixed -or -not $d.IsReady){ return $false }   # type first: an offline network drive never stalls (5.28.8)
         return (-not [IO.File]::Exists($p) -and -not [IO.Directory]::Exists($p))
     }catch{ return $false }
 }

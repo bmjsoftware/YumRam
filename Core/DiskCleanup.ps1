@@ -332,10 +332,11 @@ function Get-YumLocalDrives {
     # with a letter - C:, D:, ... (and USB drives with -Removable). Recovery and restore partitions have no letter, so
     # Windows never lists them here and they are never looked at.
     # The drive TYPE is checked before IsReady (QA): asking an offline network drive (a home NAS while away) or a CD/DVD
-    # drive whether it is ready can stall for seconds or spin up the disc. A `subst` drive is a folder of another
-    # drive and reports that drive's exact sizes, so a drive with the same total and free bytes as one already listed
-    # is left out (never counted twice in "all drives together").
-    # Tests: $script:YumTestDrives (finished rows) or $script:YumTestDriveInfos (DriveInfo-like objects).
+    # drive whether it is ready can stall for seconds or spin up the disc. A `subst` drive is only a folder of another
+    # drive (Windows' QueryDosDevice names it \??\...): it is left out, so it is never named instead of the real drive
+    # nor counted twice in "all drives together". Two real drives that happen to have the same sizes both stay (QA).
+    # Tests: $script:YumTestDrives (finished rows, optional Subst=$true) or $script:YumTestDriveInfos (DriveInfo-like
+    # objects, optional IsSubst=$true).
     param([switch]$Removable)
     $sys=([string]$env:SystemDrive).TrimEnd('\').ToUpperInvariant()
     $types=@('Fixed'); if($Removable){ $types+='Removable' }
@@ -343,13 +344,14 @@ function Get-YumLocalDrives {
     if(-not $src.Count){
         $raw=$null; try{ $raw=Get-Variable -Name YumTestDriveInfos -Scope Script -ValueOnly -ErrorAction Stop }catch{}
         if($null -eq $raw){ $raw=[IO.DriveInfo]::GetDrives() }
-        $src=@(@($raw) | ForEach-Object { try{ if([string]$_.DriveType -in $types -and $_.IsReady){ [pscustomobject]@{Letter=([string]$_.Name).TrimEnd('\');Label=[string]$_.VolumeLabel;Type=[string]$_.DriveType;Free=[long]$_.AvailableFreeSpace;Total=[long]$_.TotalSize} } }catch{} })
+        $canAsk=$false; try{ Initialize-YumRecycleType; $canAsk=$true }catch{}
+        $src=@(@($raw) | ForEach-Object { try{ if([string]$_.DriveType -in $types -and $_.IsReady){
+            $sub=if($_.PSObject.Properties['IsSubst']){ [bool]$_.IsSubst }elseif($canAsk){ [YumRecycle]::IsSubst([string]$_.Name) }else{ $false }
+            [pscustomobject]@{Letter=([string]$_.Name).TrimEnd('\');Label=[string]$_.VolumeLabel;Type=[string]$_.DriveType;Free=[long]$_.AvailableFreeSpace;Total=[long]$_.TotalSize;Subst=$sub} } }catch{} })
     }
-    $rows=@($src | Where-Object { $_ -and [string]$_.Type -in $types -and [long]$_.Total -gt 0 -and [string]$_.Letter -match '^[A-Za-z]:$' } | ForEach-Object {
+    @($src | Where-Object { $_ -and [string]$_.Type -in $types -and [long]$_.Total -gt 0 -and [string]$_.Letter -match '^[A-Za-z]:$' -and -not ($_.PSObject.Properties['Subst'] -and [bool]$_.Subst) } | ForEach-Object {
         [pscustomobject]@{Letter=([string]$_.Letter).ToUpperInvariant();Label=[string]$_.Label;Type=[string]$_.Type;Free=[long]$_.Free;Total=[long]$_.Total;IsSystem=(([string]$_.Letter).ToUpperInvariant() -eq $sys)}
     } | Sort-Object @{e={-not $_.IsSystem}},Letter)
-    $seen=@{}
-    @(foreach($r in $rows){ $k=('{0}|{1}' -f $r.Total,$r.Free); if(-not $seen.ContainsKey($k)){ $seen[$k]=1; $r } })
 }
 
 function Get-YumLocalDrivesFree {

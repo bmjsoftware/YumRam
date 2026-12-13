@@ -244,7 +244,7 @@ function Get-YumFreeSpaceWipeDrives {
     $rows=@()
     foreach($d in [IO.DriveInfo]::GetDrives()){
         $type=''; $fmt=''; $free=0L; $label=''
-        try{ $type=[string]$d.DriveType; if(-not $d.IsReady){ continue }; $fmt=[string]$d.DriveFormat; $free=[int64]$d.AvailableFreeSpace; $label=[string]$d.VolumeLabel }catch{ continue }
+        try{ $type=[string]$d.DriveType; if($type -notin 'Fixed','Removable' -or -not $d.IsReady){ continue }; $fmt=[string]$d.DriveFormat; $free=[int64]$d.AvailableFreeSpace; $label=[string]$d.VolumeLabel }catch{ continue }
         if($type -notin 'Fixed','Removable'){ continue }
         $kind=Get-YumShredDriveKind -Path $d.Name
         $rows+=[pscustomobject]@{Letter=$d.Name.Substring(0,1).ToUpperInvariant();Root=$d.Name;Free=$free;Kind=$kind;Format=$fmt;Label=$label;Refusal=(Get-YumFreeSpaceWipeRefusal -Kind $kind -Format $fmt -Type $type)}

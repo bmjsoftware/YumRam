@@ -275,7 +275,7 @@ function Test-YumBrokenShortcut {
     param([string]$Target)
     if([string]::IsNullOrWhiteSpace($Target)){ return $false }
     if($Target -notmatch '^[A-Za-z]:\\'){ return $false }
-    $root=[IO.Path]::GetPathRoot($Target); try{ $di=[IO.DriveInfo]::new($root); if(-not $di.IsReady -or $di.DriveType -notin 'Fixed'){ return $false } }catch{ return $false }
+    $root=[IO.Path]::GetPathRoot($Target); try{ $di=[IO.DriveInfo]::new($root); if($di.DriveType -notin 'Fixed' -or -not $di.IsReady){ return $false } }catch{ return $false }
     return -not ([IO.File]::Exists($Target) -or [IO.Directory]::Exists($Target))
 }
 

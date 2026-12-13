@@ -40,9 +40,12 @@ New-Item -ItemType Directory "$tmp\a","$tmp\b","$tmp\c" | Out-Null
         # Percent free is rounded down, so the words never look better than the state: 14.9% free is "14%" (a Warning).
         $script:YumTestDrives=@($script:YumTestDrives[0],[pscustomobject]@{Letter='D:';Label='';Type='Fixed';Free=149GB;Total=1000GB})
         $w=@(Get-YumFreeSpaceHealth | Where-Object { $_.Name -like 'D:*' }); Assert-That ($w.Count -eq 1 -and $w[0].State -eq 'Warning' -and $w[0].Text -match '\(14% free\)' -and $w[0].Name -eq 'D: is 86% full') ('14.9% free reads 14% (got: {0} / {1}).' -f $w[0].Name,$w[0].Text)
-        # A `subst` drive reports its host drive's exact sizes: listed once, never counted twice.
-        $script:YumTestDrives=@($script:YumTestDrives[0],[pscustomobject]@{Letter='S:';Label='';Type='Fixed';Free=100GB;Total=200GB})
-        Assert-That (@(Get-YumLocalDrives).Count -eq 1) 'A subst drive (same sizes as the Windows drive) is not a second drive.'
+        # A `subst` drive is a folder of another drive: left out, never named instead of the real one, never counted twice.
+        # Two real drives with the same sizes (two new, identical disks) both stay (QA).
+        $script:YumTestDrives=@($script:YumTestDrives[0],[pscustomobject]@{Letter='B:';Label='';Type='Fixed';Free=50GB;Total=1000GB;Subst=$true},[pscustomobject]@{Letter='D:';Label='';Type='Fixed';Free=50GB;Total=1000GB},[pscustomobject]@{Letter='E:';Label='';Type='Fixed';Free=50GB;Total=1000GB})
+        Assert-That ((@(Get-YumLocalDrives).Letter -join ',') -eq ($sysL+',D:,E:')) ('The subst B: is left out; identical D: and E: both stay (got {0}).' -f (@(Get-YumLocalDrives).Letter -join ','))
+        Assert-That (@(Get-YumFreeSpaceHealth | Where-Object { $_.Name -like 'B:*' }).Count -eq 0) 'A full drive is never reported under its subst letter.'
+        Initialize-YumRecycleType; Assert-That (-not [YumRecycle]::IsSubst($sysL+'\')) 'The real Windows drive is not a subst drive.'
         $script:YumTestDrives=@($script:YumTestDrives[0],[pscustomobject]@{Letter='D:';Label='';Type='Fixed';Free=500GB;Total=1000GB})
         $fs=@(Get-YumFreeSpaceHealth); Assert-That ($fs.Count -eq 1 -and $fs[0].State -eq 'Good' -and $fs[0].Text -match 'D: 500 GB free') 'Drives with room: one Good line that names them all.'
         $dl=Format-YumDiskLines ([pscustomobject]@{Disks=@();Drives=@([pscustomobject]@{Letter=$sysL;FreeGB=100;TotalGB=200},[pscustomobject]@{Letter='D:';FreeGB=50;TotalGB=1000})}) -SkipDrive $sysL
@@ -58,13 +61,19 @@ New-Item -ItemType Directory "$tmp\a","$tmp\b","$tmp\c" | Out-Null
         $o | Add-Member -MemberType ScriptProperty -Name IsReady -Value ([scriptblock]::Create("`$script:IsReadyReads['$Name']=1+[int]`$script:IsReadyReads['$Name']; `$true"))
         $o
     }
-    $script:YumTestDriveInfos=@((New-FakeDriveInfo ($sysL+'\') 'Fixed' 100GB 200GB),(New-FakeDriveInfo 'D:\' 'Fixed' 50GB 1000GB),(New-FakeDriveInfo 'E:\' 'Removable' 8GB 16GB),(New-FakeDriveInfo 'Z:\' 'Network' 1GB 100GB),(New-FakeDriveInfo 'R:\' 'CDRom' 1GB 4GB))
+    $script:YumTestDriveInfos=@((New-FakeDriveInfo ($sysL+'\') 'Fixed' 100GB 200GB),(New-FakeDriveInfo 'D:\' 'Fixed' 50GB 1000GB),(New-FakeDriveInfo 'E:\' 'Removable' 8GB 16GB),(New-FakeDriveInfo 'Z:\' 'Network' 1GB 100GB),(New-FakeDriveInfo 'R:\' 'CDRom' 1GB 4GB),((New-FakeDriveInfo 'S:\' 'Fixed' 50GB 1000GB) | Add-Member -NotePropertyName IsSubst -NotePropertyValue $true -PassThru))
     try{
         Assert-That ((@(Get-YumLocalDrives).Letter -join ',') -eq ($sysL+',D:')) 'Real-style drive list: fixed drives only.'
         [void](Get-YumLocalDrives -Removable); [void](Get-YumFreeSpaceHealth); [void](Get-YumLocalDrivesFree)
         Assert-That (-not $script:IsReadyReads.ContainsKey('Z:\') -and -not $script:IsReadyReads.ContainsKey('R:\')) ('The network and CD drives were never asked IsReady (reads: {0}).' -f (($script:IsReadyReads.Keys | Sort-Object) -join ','))
         Assert-That ($script:IsReadyReads.ContainsKey('D:\') -and $script:IsReadyReads.ContainsKey('E:\')) 'Fixed and USB drives are still checked.'
     } finally { Remove-Variable -Name YumTestDriveInfos -Scope Script -ErrorAction SilentlyContinue }
+    # Everywhere in the program: a line that asks IsReady asks the drive type first (Shredder, Uninstaller and Duplicates
+    # used to ask IsReady first - QA, 5.28.8).
+    $late=@(foreach($f in @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'Core'),(Join-Path $repoRoot 'UI'),(Join-Path $repoRoot 'App') -Filter *.ps1 -Recurse -File)){
+        $n=0; foreach($line in [IO.File]::ReadAllLines($f.FullName)){ $n++; if($line.TrimStart().StartsWith('#')){ continue }; $i=$line.IndexOf('.IsReady'); if($i -lt 0){ continue }; $t=$line.IndexOf('DriveType'); if($t -lt 0 -or $t -gt $i){ '{0}:{1}' -f $f.Name,$n } }
+    })
+    Assert-That ($late.Count -eq 0) ('IsReady is asked before the drive type: ' + ($late -join ', '))
     # 2. Offline report (no internet checks) runs and every line is well formed.
     $pr=[hashtable]::Synchronized(@{Done=0;Total=0;Step=''})
     $sw=[Diagnostics.Stopwatch]::StartNew(); $r=Get-YumHealthReport -Progress $pr -Offline
