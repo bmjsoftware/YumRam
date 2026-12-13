@@ -4,8 +4,10 @@
 
 - **Free VPN: if it stopped connecting after an earlier update, YUMRAM now notices and repairs it the next time you press Connect.** When
   YUMRAM's VPN part needs updating, the page says so in plain words before Windows asks for permission, once.
-- **VPN kill switch, tighter:** while the tunnel is on, no program can get past it, not even to the VPN server: the
-  old always-open path to the server is gone, and only the tunnel itself talks to it. If the server doesn't answer
+- **VPN kill switch, tighter:** while the tunnel is on, programs can't get past it: the old always-open path to the
+  VPN server is gone, and normally only the tunnel itself talks to the server. On a few PCs where Windows doesn't link
+  the VPN's packets to the tunnel, other programs can still send UDP to, and receive UDP from, the VPN server's own address and port. If the server doesn't answer
+  If the server doesn't answer
   when you connect, the tunnel switches itself off within about 30 seconds and your internet comes back. The free VPN
   also tries Cloudflare's other ports, and the kill switch now covers configs that split "all traffic" into parts.
   New tunnels are always run by YUMRAM's own VPN engine; tunnels you added earlier with the WireGuard app keep
@@ -42,6 +44,28 @@
 
 Not in this release: making the very first full virus scan finish within about an hour (#59). That work continues
 in 5.28.9.
+
+## Known issues (being fixed in 5.28.9)
+
+- **Full virus scan is slow on PCs with many files:** on a PC with about 900,000 files it can take around
+  2 to 3 hours and use up to about 1.3 GB of memory. Quick scans and scans of a single folder check far fewer
+  files and finish much sooner. 5.28.9 aims to bring full scans down to about an hour and under 1 GB (#59).
+- **VPN status after the server stops answering:** if the VPN server stops answering while you're connected,
+  the page and the tray can keep saying "Connected" for up to 5 minutes. Your internet stays blocked during that
+  time, so nothing goes around the VPN. After 5 minutes the VPN page says "No answer". Disconnect and connect
+  again to fix it.
+- **VPN block if YUMRAM's VPN part is closed unexpectedly:** if its background part is ended (for example by an
+  administrator in Task Manager) or crashes, the block on traffic outside the VPN ends with it until you connect
+  again. 5.28.9 is planned to keep the block in place in that case.
+- **Some windows and lists on small screens:** the main window fits a 1366 x 768 laptop, but the Per-game CPU
+  profiles and Advanced startup inventory windows can open larger than a small screen. The Find duplicates and
+  Advanced startup inventory lists can cut off a column, and at the smallest window size some sidebar names
+  and a few labels are cut off.
+- **Keyboard and screen readers:** some cards and buttons can only be used with a mouse, and some buttons and
+  boxes have no name for screen readers yet.
+- **Some warnings have no fix button yet:** for example ransomware guard off, a browser extension to remove or an
+  open Wi-Fi network on the Security and VPN pages. The antivirus warning only links to other
+  products and doesn't count YUMRAM's own guard yet.
 # YUMRAM 5.28.7 — Updates that start, a lighter virus scan, our own stability and VPN checks
 
 - **Update all and Update work again** (#43) when YUMRAM starts without the Windows prompt: that copy could not find
