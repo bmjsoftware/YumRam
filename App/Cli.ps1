@@ -96,7 +96,9 @@ try{ $marker=Join-Path $root 'install-root.txt'; if([IO.File]::Exists($marker)){
 $env:YUMRAM_DATA=$dataRoot
 try{
     . (Join-Path $root 'App\Bootstrap.ps1')
-    # The command line never writes settings (the running app owns config.json).
+    # The command line never writes settings (the running app owns config.json). 5.28.8 (QA): so it also leaves Setup's
+    # privacy choices (install-choices.json) for the first run that saves them.
+    $script:YumConfigNotSaved=$true
     function Save-YumConfig { return $true }
     [void](Initialize-YumConfig)
 }catch{ Write-YumCliResult -Command $verb -Code $YumCliExit.Failed -Messages @('YUMRAM could not load: '+$_.Exception.Message); exit $script:CliCode }

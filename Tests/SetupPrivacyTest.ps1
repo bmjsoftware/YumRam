@@ -53,6 +53,19 @@ try{
     Assert-That ($script:Yum.Config.UpdateCheckEnabled -eq $false -and $script:Yum.Config.CommunityUseShared -eq $false -and $script:Yum.Config.EnableOnlineResearch -eq $true) 'Choices are applied to the settings'
     Assert-That (-not (Test-Path -LiteralPath $cf)) 'The choices file is removed after it is applied'
 
+    # 5.28.8 (QA): a first run from the command line (which never saves settings) must not use up the choices.
+    [IO.File]::WriteAllText($cf,'{"UpdateCheckEnabled":false,"EnableOnlineResearch":false}')
+    $script:Yum.Config.UpdateCheckEnabled=$true; $script:Yum.Config.EnableOnlineResearch=$true
+    $script:YumConfigNotSaved=$true
+    Import-YumInstallChoices
+    Assert-That ($script:Yum.Config.UpdateCheckEnabled -eq $false -and $script:Yum.Config.EnableOnlineResearch -eq $false -and (Test-Path -LiteralPath $cf)) 'A run that does not save (the command line) follows the choices and keeps the file'
+    $script:YumConfigNotSaved=$false
+    $script:Yum.Config.UpdateCheckEnabled=$true; $script:Yum.Config.EnableOnlineResearch=$true
+    Import-YumInstallChoices
+    Assert-That ($script:Yum.Config.UpdateCheckEnabled -eq $false -and $script:Yum.Config.EnableOnlineResearch -eq $false -and -not (Test-Path -LiteralPath $cf)) 'The next real start still applies them, then removes the file'
+    $script:Yum.Config.EnableOnlineResearch=$true
+    $cli=[IO.File]::ReadAllText((Join-Path $repoRoot 'App\Cli.ps1'))
+    Assert-That ($cli.IndexOf('$script:YumConfigNotSaved=$true') -gt 0 -and $cli.IndexOf('$script:YumConfigNotSaved=$true') -lt $cli.IndexOf('[void](Initialize-YumConfig)')) 'The command line says it does not save before it loads the settings'
     [IO.File]::WriteAllText($cf,'{"UpdateRepository":"evil/repo","EnableOnlineResearch":"false","UpdateCheckEnabled":true}')
     $script:Yum.Config.UpdateCheckEnabled=$false
     Import-YumInstallChoices

@@ -511,7 +511,8 @@ function Test-YumTuningTool {
 # 5.27.7 (issue #9, SignPath's installer rule): YUMRAM-Setup.exe shows the privacy policy and lets the user switch off,
 # before YUMRAM first runs, each feature that contacts a service on its own. Setup writes the choices to
 # install-choices.json in the YUMRAM folder; they are applied here once and the file is removed. Only these keys, only
-# true/false - the file can never change anything else.
+# true/false - the file can never change anything else. 5.28.8 (QA): a run that does not save settings (the command line)
+# applies them for itself but keeps the file, so a first run from the command line never loses them.
 $script:YumInstallChoiceKeys=@('UpdateCheckEnabled','EnableOnlineResearch','CommunityUseShared')
 
 function Import-YumInstallChoices {
@@ -525,6 +526,7 @@ function Import-YumInstallChoices {
         }
         try{ Write-YumLog ('Setup choices applied: ' + (($script:YumInstallChoiceKeys | ForEach-Object { '{0}={1}' -f $_,$script:Yum.Config[$_] }) -join ', ')) }catch{}
     }catch{ try{ Write-YumLogException 'Setup choices could not be read' $_.Exception }catch{} }
+    if([bool]$script:YumConfigNotSaved){ return }
     try{ Remove-Item -LiteralPath $f -Force -ErrorAction Stop }catch{}
 }
 
