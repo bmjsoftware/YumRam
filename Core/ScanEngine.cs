@@ -2551,7 +2551,9 @@ namespace YumScan
         // folder scan that YUMRAM's window watches (it keeps shared["Quiet"] up to date: true while a game runs) gets up to
         // MaxAutoThreads workers - one processor always left free, below-normal priority like the others. The workers over 8
         // take no file while the PC runs on battery or a game runs, so then it is 8 as before. 8 or less = off.
-        public int MaxAutoThreads = 12;
+        // Off in 5.28.9 (CEO 2026-12-13): the Steam benchmark showed no clear gain over step A alone. It turns on (12) only if a
+        // timed Full scan saves at least 10%, stays at or under 1,024 MB and the PC stays usable (Docs\SCAN-BENCHMARK.md).
+        public int MaxAutoThreads = 8;
         public int WorkersUsed;
         public int ExtraWorkerCount(int nBase, int processors, System.Collections.IDictionary shared)
         {

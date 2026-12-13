@@ -158,6 +158,33 @@ QA overnight run (resumable; run again with the same arguments to continue; exit
 powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Compare-ScanEngines.ps1 -Folder "C:\Program Files;C:\ProgramData;C:\Users\<you>"
 ```
 
+## 5.28.9: memory booking for big files (GitHub #59)
+
+In QA's timed Full scan (run7) the 8 workers kept only about 3 of 16 processors busy: they waited at the memory gate.
+A file booked its whole estimated cost there (read buffer, text copies, regex work) before it was read, even when it
+never needed most of it. Three changes were measured on `C:\Program Files (x86)\Steam` (91,703 files, 24.7 GB), split
+into 11 chunks; each chunk ran all four ways, in a different order per chunk so no way always got a warm disk cache.
+AMD Ryzen 7 4800H (16 processors), threat database 20261206. Peak is the whole process, so it includes the threat
+database (237-347 MB before the scan starts).
+
+| | Time (sum of 11 chunks) | Gate wait (worker-seconds) | Peak | Full collections | Processors busy |
+|---|---|---|---|---|---|
+| 5.28.8: book the whole estimate, 8 workers | 651 s | 2,136 | 772 MB | 27 | 2.6 |
+| + collection ceiling 640 MB (`CollectCeilingBytes`) | 635 s | 2,118 | 1,017 MB | 6 | 2.6 |
+| **A: book what reading needs, text copies when they are made (`BookTextWhenMade`)** | **462 s** | **419** | **815 MB** | 115 | 4.8 |
+| A + up to 12 workers, budget 320 MB (`MaxAutoThreads` 12) | 417 s | 1,247 | 749 MB | 147 | 5.0 |
+
+All four found the same 16 files, chunk by chunk, with no errors.
+
+- **A ships, on by default.** 29% less time than 5.28.8 (41% without chunk02, where A happened to run first on a cold
+  disk cache: 143 s there against 82-107 s for the others), gate wait down 80%, peak within 1,024 MB.
+- **More workers (step B) is off** (`MaxAutoThreads` 8; the code stays). On top of A it was 10% faster with chunk02 and 5%
+  slower without it, and its smaller budget brought the gate wait back. Steam's files are mostly big and simple, so the
+  disk sets the pace there. It turns on only if a timed Full scan with it saves at least 10%, stays at or under 1,024 MB
+  and the PC stays usable.
+- **The collection ceiling is off** (`CollectCeilingBytes` 0, the 5.28.8 rule; the setting stays). It saved almost no
+  time, gave the highest peak (1,017 MB) and was the only run with a file left partly checked (one file in chunk10 that
+  the other three checked in full).
 ## Clean-file memory across threat-database updates (5.28.9, GitHub #59)
 
 Until 5.28.8 the clean-file memory was stamped with the rule and hash counts and YUMRAM's version, so every daily

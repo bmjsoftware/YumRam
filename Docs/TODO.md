@@ -286,7 +286,13 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   - "Virus scan: a full scan after the daily threat-database update no longer checks every file again - only against the new rules."
   - "Virus scan: a faster scan engine. In our whole-PC test it needed about 40% less time to check the same files, and found the same things." (final wording, QA + CEO 2026-12-13)
   - "A full scan on our test PC took about 1 h 30 min, down from about 2 h 45 min." (QA's wording, right after the line above; QA run7 5,547 s vs run6 9,772 s; CEO 2026-12-13: never "under an hour")
-- [ ] **5.28.9 (#59) - scan memory: collect on memory in use, not on bytes read** (QA run4, 2026-12-12): CollectAfterBytes
+- [x] **5.28.9 (#59) - scan memory: book what a file needs** (CEO 2026-12-13, pr/scan-memory; numbers in
+  Docs\SCAN-BENCHMARK.md "memory booking for big files"): Steam benchmark, 4 ways x 11 chunks, same 16 finds in all. Step A
+  (`BookTextWhenMade`, budget 384 MB) ships on: 29% less time, gate wait down 80%, peak 815 MB. Step B (`MaxAutoThreads`
+  12) stays off (8) - no clear gain; it turns on only if a timed Full scan saves at least 10%, stays at or under 1,024 MB
+  and the PC stays usable. The collection ceiling (`CollectCeilingBytes`) stays off - no gain, highest peak. QA run8 times
+  a Full scan with A alone first (the shipped number; QA words any public line), then with B on if time allows.
+  The first idea, kept for the record (QA run4, 2026-12-12): CollectAfterBytes
   128 MB did 4x the full collections of 384 MB (731 vs 180 by the Steam folder, about 2,000 s in), each pausing all
   workers 1-2 s with the threat database loaded - 18% fewer files at that point for about 50 MB less peak. 5.28.8 is
   back at 384 MB. Try instead: a full collection only when GC.GetTotalMemory above the start passes a ceiling (e.g.

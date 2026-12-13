@@ -333,7 +333,7 @@ try{
     $ct.ScanTree([string[]]@($bigDir),$cs,[string[]]@())
     Assert-That ($ct.Collections -ge 1 -and [int]$cs.Files -eq 1 -and $cs.Found.Count -eq 0) ('A folder scan of a 40 MB file hands its memory back (collections {0}, files {1}, found {2}).' -f $ct.Collections,$cs.Files,$cs.Found.Count)
     # 5.28.9 (#59): with a memory ceiling above what the scan uses, the same file needs no full collection - and is found the same.
-    Assert-That ((New-Object YumScan.Engine).CollectCeilingBytes -ge 0) 'The memory ceiling for full collections is a setting (0 = the 5.28.8 rule).'
+    Assert-That ((New-Object YumScan.Engine).CollectCeilingBytes -eq 0) 'The memory ceiling for full collections is a setting, off by default (0 = the 5.28.8 rule; CEO 2026-12-13).'
     $cc=New-Object YumScan.Engine; $cc.LoadRulesText('rule RxMiss3 { strings: $r = /QZX[0-9]{4}QZX/ condition: $r }','c.yar'); $cc.CollectAfterBytes=8MB; $cc.CollectCeilingBytes=64GB
     $cs2=[hashtable]::Synchronized(@{Files=0;Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))})
     $cc.ScanTree([string[]]@($bigDir),$cs2,[string[]]@())
@@ -354,7 +354,10 @@ try{
     Assert-That ($tight.Files -eq 12 -and $tight.Found -eq $old.Found) ('A budget smaller than one file still checks every file with 4 workers: {0} files, {1}' -f $tight.Files,$tight.Found)
     # 5.28.9 (#59, step B): up to 12 workers on a PC with 12+ processors, only for a scan the window watches (Quiet kept
     # up to date), one processor left free; the workers over 8 take no file while a game runs or on battery.
-    $wb=New-Object YumScan.Engine; $q=[hashtable]::Synchronized(@{})
+    # Off by default in 5.28.9 (MaxAutoThreads 8); the checks below turn it on to test the rules it would follow.
+    $wb=New-Object YumScan.Engine; $q=[hashtable]::Synchronized(@{Quiet=$false})
+    Assert-That ($wb.MaxAutoThreads -eq 8 -and $wb.ExtraWorkerCount(8,16,$q) -eq 8) 'Extra workers are off by default (8 workers on 16 processors).'
+    $wb.MaxAutoThreads=12; $q.Remove('Quiet')
     Assert-That ($wb.ExtraWorkerCount(8,16,$q) -eq 8) 'A scan nobody watches (no Quiet) keeps 8 workers.'
     $q.Quiet=$false
     Assert-That ($wb.ExtraWorkerCount(8,16,$q) -eq 12 -and $wb.ExtraWorkerCount(8,12,$q) -eq 11 -and $wb.ExtraWorkerCount(8,11,$q) -eq 8 -and $wb.ExtraWorkerCount(3,4,$q) -eq 3) 'Extra workers: 12 on 16 processors, 11 on 12 (one left free), none below 12 processors.'
@@ -362,7 +365,7 @@ try{
     $wb.ScanThreads=0; $wb.MaxAutoThreads=8; Assert-That ($wb.ExtraWorkerCount(8,16,$q) -eq 8) 'MaxAutoThreads 8 turns the extra workers off.'
     $q.Quiet=$true; Assert-That ([YumScan.Engine]::ExtraWorkersPaused($q)) 'The extra workers wait while a game runs.'
     $qs=[hashtable]::Synchronized(@{Files=0;Cancel=$false;Quiet=$true;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))})
-    $wq=New-Object YumScan.Engine; $wq.LoadRulesText($rule,'q.yar'); $wq.ScanTree([string[]]@($txDir),$qs,[string[]]@())
+    $wq=New-Object YumScan.Engine; $wq.MaxAutoThreads=12; $wq.LoadRulesText($rule,'q.yar'); $wq.ScanTree([string[]]@($txDir),$qs,[string[]]@())
     Assert-That ([int]$qs.Files -eq 12 -and $qs.Found.Count -eq 4 -and $wq.WorkersUsed -ge 1) ('A scan during a game still checks every file ({0} files, {1} found, {2} workers).' -f $qs.Files,$qs.Found.Count,$wq.WorkersUsed)
 } finally { Remove-Item -LiteralPath $bigDir -Recurse -Force -ErrorAction SilentlyContinue }
 $r=Invoke-YumOwnScan -Targets $sample -Shared $sh
