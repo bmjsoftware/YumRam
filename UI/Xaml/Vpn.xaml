@@ -79,8 +79,10 @@
                 </ControlTemplate.Triggers>
               </ControlTemplate></Button.Template>
               <StackPanel>
-                <TextBlock Text="&#xE7E8;" FontFamily="{StaticResource IconFont}" FontSize="38" HorizontalAlignment="Center"/>
-                <TextBlock x:Name="BigPowerText" Text="Connect" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,8,0,0"/>
+                <!-- 5.28.9 (QA A1): the label wraps, centred, and never gets wider than the circle allows; a label that needs two
+                     lines gets 15 px text and a smaller icon (Set-YumVpnBigPowerFit), so "Update VPN" / "and reconnect" fits. -->
+                <TextBlock x:Name="BigPowerIcon" Text="&#xE7E8;" FontFamily="{StaticResource IconFont}" FontSize="38" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="BigPowerText" Text="Connect" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="116" Margin="0,8,0,0"/>
               </StackPanel>
             </Button>
             <TextBlock x:Name="BigState" Text="Checking your connection…" FontSize="26" FontWeight="SemiBold" FontFamily="{StaticResource TitleFont}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,18,0,0"/>
