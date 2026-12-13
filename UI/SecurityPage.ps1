@@ -357,13 +357,15 @@ function Update-YumClamPanel {
     $dbAge=$null; try{ if($ti -and $ti.Built){ $dbAge=((Get-Date)-[datetime]$ti.Built).TotalDays } }catch{}
     $dbOld=($null -eq $ti -or ($null -ne $dbAge -and $dbAge -gt 7))
     try{ $ui.ClamUpdate.Style=$ui.ClamUpdate.TryFindResource($(if($dbOld){'PrimaryButton'}else{'GhostButton'})) }catch{}
-    $ui.ClamUpdate.Content=$(if($dbOld){'Update threat database now'}else{'Update threat database'})
+    $ui.ClamUpdate.Content=$(if($null -eq $ti){'Try now'}elseif($dbOld){'Update threat database now'}else{'Update threat database'})
     $counts=if($ys.Rules){': {0:N0} malware rules, {1:N0} known-malware fingerprints' -f $ys.Rules,$ys.Hashes}elseif($ti){': {0:N0} known-malware fingerprints' -f [int]$ti.Hashes}else{''}
     $last=if($ys.LastScan){'  Last scan {0:g}: {1:N0} files, {2}.' -f $ys.LastScan,$ys.Files,$(if($ys.Found){'{0} found' -f $ys.Found}else{'nothing found'})}else{''}
-    $db=if($ti -and $dbOld){'  •  threat database {0} is {1:N0} days old - press Update threat database now' -f $ti.Version,[math]::Floor($dbAge)}elseif($ti){'  •  threat database {0}' -f $ti.Version}else{'  •  press Update threat database for the daily rules and fingerprints'}
+    $db=if($ti -and $dbOld){'  •  threat database {0} is {1:N0} days old - press Update threat database now' -f $ti.Version,[math]::Floor($dbAge)}elseif($ti){'  •  threat database {0}' -f $ti.Version}else{''}
     $rg=''; try{ $rgs=Get-YumRansomGuardStatus; $rg=$(if(-not $rgs.On){'  •  ransomware guard off'}elseif($rgs.Running){ Get-YumRansomGuardHealthText -Status $rgs }else{ Get-YumRansomGuardOffText }) }catch{}
-    $ui.ClamStatus.Text=('YUMRAM virus scanner{0}.{1}{2}{3}' -f $counts,$last,$db,$rg)
-    $ui.SumClamRun.Text=if($ys.LastScan){ if($ys.Found){'{0} found' -f $ys.Found}else{'Clean'} }else{'Ready - not run'}
+    # 5.28.8 (CEO): no threat list yet = said first, in plain words, with Try now - never "fully protected".
+    $miss=Get-YumThreatDbMissingNote -Info $ti
+    $ui.ClamStatus.Text=$(if($miss){('YUMRAM virus scanner - not fully protected yet. {0} Press Try now.{1}{2}' -f $miss,$last,$rg)}else{('YUMRAM virus scanner{0}.{1}{2}{3}' -f $counts,$last,$db,$rg)})
+    $ui.SumClamRun.Text=if($miss){'Threat list missing'}elseif($ys.LastScan){ if($ys.Found){'{0} found' -f $ys.Found}else{'Clean'} }else{'Ready - not run'}
 }
 
 function Start-YumSecurityLoad {
@@ -958,7 +960,7 @@ function Invoke-YumClamBackground {
                 if($op -eq 'weekly'){ try{ Save-YumOwnScanState -Files ([int]$res.Files) -Found $found.Count -Rules ([int]$res.Rules) -Hashes ([int]$res.Hashes); Set-YumClamAvState -Values @{LastRealScan=(Get-Date).ToString('o')} }catch{} }
                 $what=switch($op){ 'usb'{ [string]$bg['Source'] }; 'weekly'{ 'the weekly quick scan' }; default{ 'a new download' } }
                 try{ Write-YumLog ('YUMRAM scanner checked {0} ({1} files): {2}' -f $what,[int]$res.Files,$(if($found.Count){($found | ForEach-Object { $_.Threat+' in '+$_.Path }) -join '; '}else{'clean'})) }catch{}
-                if(-not $found.Count -and $op -ne 'watch'){ try{ Show-YumTrayNotice -Title 'YUMRAM - virus scan' -Text ('Nothing found in {0} ({1:N0} files checked).' -f $what,[int]$res.Files) }catch{} }
+                if(-not $found.Count -and $op -ne 'watch'){ try{ Show-YumTrayNotice -Title 'YUMRAM - virus scan' -Text (('Nothing found in {0} ({1:N0} files checked).' -f $what,[int]$res.Files)+$($mn=Get-YumThreatDbMissingNote; if($mn){' Not a full check: '+$mn}else{''})) }catch{} }
                 if($found.Count){
                     $names=($found | ForEach-Object { [IO.Path]::GetFileName([string]$_.Path) }) -join ', '
                     try{ Show-YumTrayNotice -Title 'YUMRAM found a threat' -Text ('In {0}: {1}. Open Security to move it to quarantine. Do not open it.' -f $what,$names) }catch{}
@@ -987,7 +989,10 @@ function Invoke-YumClamBackground {
             $cs=Get-YumClamAvState; $checked=[datetime]::MinValue; $try=[datetime]::MinValue
             try{ if($cs -and $cs.PSObject.Properties['ThreatDbChecked'] -and $cs.ThreatDbChecked){ $checked=[datetime]$cs.ThreatDbChecked } }catch{}
             try{ if($cs -and $cs.PSObject.Properties['AutoUpdateTry'] -and $cs.AutoUpdateTry){ $try=[datetime]$cs.AutoUpdateTry } }catch{}
-            if(((Get-Date)-$checked).TotalHours -ge 24 -and ((Get-Date)-$try).TotalHours -ge 6){
+            # 5.28.8 (CEO): with no threat list yet (offline, or a download failed or was refused) it tries again every
+            # 30 minutes, so it arrives soon after the PC is back online; otherwise daily, and 6 hours after a failed try.
+            $noDb=$false; try{ $noDb=[bool](Get-YumThreatDbMissingNote) }catch{}
+            if(($noDb -or ((Get-Date)-$checked).TotalHours -ge 24) -and ((Get-Date)-$try).TotalHours -ge $(if($noDb){0.5}else{6})){
                 Set-YumClamAvState -Values @{AutoUpdateTry=(Get-Date).ToString('o')}
                 & $start 'update' { param($a) $r=Update-YumThreatDb; if($r.Success){ Set-YumClamAvState -Values @{ThreatDbChecked=(Get-Date).ToString('o')} }; $r } $null
                 return
@@ -1442,13 +1447,16 @@ function Start-YumClamScanRun {
         # 5.28.8 (GitHub #35): files too big to check (virtual disks, disc images) are said, never silent.
         try{ if($r.Coverage -and [int]$r.Coverage.TooBig){ $vd=[int]$r.Coverage.VirtualDisks; $partText+=(' ({0:N0} too big to check{1} - named in the report)' -f [int]$r.Coverage.TooBig,$(if($vd){', {0} of them virtual disk{1}' -f $vd,$(if($vd -eq 1){''}else{'s'})}else{''})) } }catch{}
         $st.Message=if($r.Message){('{0}: {1}' -f $st.ClamLabel,$r.Message)}else{('{0} finished: {1:N0} files{5} checked, {2}{3}{6}. Report: {4}' -f $st.ClamLabel,[int]$r.Files,$(if($n){'{0} found - see the list' -f $n}else{'nothing found'}),$(if($skip){' ({0} file{1} could not be read - in use or protected)' -f $skip,$(if($skip -eq 1){''}else{'s'})}else{''}),$r.Log,$(if($r.PSObject.Properties['MemoryChecked'] -and [int]$r.MemoryChecked){' and the memory of {0:N0} running programs' -f [int]$r.MemoryChecked}else{''}),$partText)}
+        # 5.28.8 (CEO): a scan without the threat list is not a full check - the result says so.
+        $miss=''; try{ $miss=Get-YumThreatDbMissingNote }catch{}
+        if($miss -and -not $r.Message){ $st.Message+=(' Not a full check: {0}' -f $miss) }
         $st.Ui.Details.Text=$st.Message
         Update-YumSecurityList -State $st
         if($n){ try{ $st.Ui.Items.SelectedItem=$st.ClamFound[0] }catch{} }
         try{ Start-YumVirusTotalAfterScan -State $st -Found @($r.Found) }catch{}   # 5.28.5: with the user's own key
         try{ Save-YumOwnScanState -Files ([int]$r.Files) -Found $n -Rules ([int]$r.Rules) -Hashes ([int]$r.Hashes) }catch{}
         try{ $k=$st['ClamShared']; if($k -and [string]$k.Kind -in 'Quick','Full' -and -not $k.Cancel){ Set-YumClamAvState -Values @{LastRealScan=(Get-Date).ToString('o')} } }catch{}   # 5.25.1: the weekly scan counts from here
-        try{ Show-YumToast -Text $(if($n){'{2} found {0} threat{1}' -f $n,$(if($n -eq 1){''}else{'s'}),$st.ScanEngineName}else{'{0}: nothing found' -f $st.ScanEngineName}) }catch{}
+        try{ Show-YumToast -Text $(if($n){'{2} found {0} threat{1}' -f $n,$(if($n -eq 1){''}else{'s'}),$st.ScanEngineName}elseif($miss){'{0}: nothing found, but the threat list hasn''t downloaded yet' -f $st.ScanEngineName}else{'{0}: nothing found' -f $st.ScanEngineName}) }catch{}
     }
 }
 

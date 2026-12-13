@@ -61,8 +61,17 @@ try{
             Assert-That (@(Get-ChildItem -LiteralPath $clean -Recurse -File).Count -eq 0) 'Nothing was written for a refused download.'
             $p=Test-YumThreatDbDownload -SigText $sig -Sha $sha
             Assert-That ($p.Signed -and $p.Built -eq $b) 'Fresh install: a signed download is accepted.'
-        } finally { $script:Yum.ConfigDirectory=$savedDir }
-        # Update-YumThreatDb runs that check on every download, with nothing that lets an unsigned one through.
+            # CEO (5.28.8): no threat list yet = said plainly (Security page, scan result, health check) with Try now,
+            # and it tries again by itself every 30 minutes - never looks fully protected.
+            $note=Get-YumThreatDbMissingNote
+            Assert-That ($note -eq 'The threat list hasn''t downloaded yet; YUMRAM will try again when you''re online.') ('Fresh install: the plain note is shown ({0}).' -f $note)
+            [IO.File]::WriteAllText((Join-Path (Get-YumThreatDbFolder) 'yumram-threat-db.json'),'{"Version":"2026.12.13","RuleFiles":3,"Hashes":10,"Built":"2026-12-13T03:00:00Z"}')
+            Assert-That ((Get-YumThreatDbMissingNote) -eq '') 'Once a threat list is installed the note goes away.'        } finally { $script:Yum.ConfigDirectory=$savedDir }
+        $secSrc=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1')); $hcSrc=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\HealthCheck.ps1'))
+        Assert-That ($secSrc.Contains("`$ui.ClamUpdate.Content=`$(if(`$null -eq `$ti){'Try now'}") -and $secSrc.Contains("not fully protected yet. {0} Press Try now.") -and $secSrc.Contains("'Threat list missing'")) 'Security page: no threat list = plain words and Try now.'
+        Assert-That ($secSrc.Contains("if(`$miss -and -not `$r.Message){ `$st.Message+=(' Not a full check: {0}' -f `$miss) }") -and $secSrc.Contains("nothing found, but the threat list hasn''t downloaded yet") -and $secSrc.Contains("' Not a full check: '+`$mn")) 'A scan without the threat list says it was not a full check (result, toast, tray).'
+        Assert-That ($secSrc.Contains("-ge `$(if(`$noDb){0.5}else{6})")) 'With no threat list it tries again every 30 minutes by itself.'
+        Assert-That ($hcSrc.Contains("'The threat list hasn''t downloaded yet' 'Warning' (Get-YumThreatDbMissingNote -Info `$ti)") -and $hcSrc.Contains("`$hi.ActionText='Try now ›'")) 'Health check: no threat list = plain words and Try now.'        # Update-YumThreatDb runs that check on every download, with nothing that lets an unsigned one through.
         $fn=(Get-Command Update-YumThreatDb).Definition
         Assert-That ($fn.Contains('$pol=Test-YumThreatDbDownload -SigText $sigText -Sha $sha') -and $fn.IndexOf('Test-YumThreatDbDownload') -lt $fn.IndexOf('Install-YumThreatDbZip -Zip $zip') -and $fn -notmatch 'SignedSeen \$') 'Update-YumThreatDb checks the signature before installing, every time.'
     } finally { $script:YumThreatDbSigningKeys=$saved }

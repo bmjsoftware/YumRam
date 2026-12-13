@@ -208,6 +208,13 @@ function Get-YumThreatDbInfo {
     try{ $m=Join-Path (Get-YumThreatDbFolder) 'yumram-threat-db.json'; if([IO.File]::Exists($m)){ return (Get-Content -LiteralPath $m -Raw | ConvertFrom-Json) } }catch{}
     return $null
 }
+function Get-YumThreatDbMissingNote {
+    # 5.28.8 (CEO): with no signed threat database yet (offline, or the download failed or was refused) YUMRAM says so in
+    # plain words everywhere it reports the virus scan - it never looks fully protected. '' once one is installed.
+    param($Info=(Get-YumThreatDbInfo))
+    if($null -ne $Info){ return '' }
+    return 'The threat list hasn''t downloaded yet; YUMRAM will try again when you''re online.'
+}
 function Get-YumBadExtensionListPath {
     # The newest list from the threat database, else the copy that ships with YUMRAM (Core\Rules).
     $d=Join-Path (Get-YumThreatDbFolder) 'extensions.txt'
