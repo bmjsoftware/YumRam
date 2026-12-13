@@ -56,7 +56,7 @@ Memory Diagnostic - are fine). Most visible first.
 - [x] (5.28.7, now "Run a quick virus scan") **"Second-opinion scanners" button** on the threat check (Emsisoft, ESET, AdwCleaner) (UI\SecurityPage.ps1:406, 414).
 - [x] (5.28.7, now "Open YUMRAM VPN") **VPN row recommends Proton / Mullvad / Windscribe** and launches their apps ("Open Proton VPN", "Connect Mullvad
       VPN") (Core\Security.ps1:17-33, 189-196; Core\Vpn.ps1:206-214; UI\SecurityPage.ps1:855-860). YUMRAM has its own VPN.
-- [ ] (5.28.8, CEO 2026-12-13) **Old WireGuard-app paths**: `wginstall` (winget install WireGuard / wireguard.com), `wgget` (Proton sign-in),
+- [x] (done in 5.28.8: the install and Proton sign-in buttons are gone, new tunnels always use YUMRAM's own engine, the advice names no provider; tunnels added with the WireGuard app earlier keep working) **Old WireGuard-app paths**: `wginstall` (winget install WireGuard / wireguard.com), `wgget` (Proton sign-in),
       the WireGuard-app engine (Core\WireGuard.ps1, VpnAdmin.ps1:409-431), Proton/Mullvad config advice
       (WireGuard.ps1:401-424, SecurityPage.ps1:1074).
 - [x] (5.28.7) **VPN page checks use Mullvad's site** ("Check my connection" = am.i.mullvad.net, "Full leak test" opens

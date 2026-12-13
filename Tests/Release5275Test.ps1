@@ -220,7 +220,7 @@ try{
     Assert-That (Test-YumInternetReach) 'The traffic check sees the internet from this PC.'
     Remove-YumWireGuardListItem -Name 'yum-probe-none'; Assert-That (@(Get-YumWireGuardList).Count -eq 0) 'Removing a tunnel takes it off the list.'
 } finally { Remove-Item -LiteralPath $tmp3 -Recurse -Force -ErrorAction SilentlyContinue }
-foreach($a in "'wginstall'","'wgadd'","'wgconnect'","'wgremove'","'wgauto'"){ Assert-That ($sp -match $a) "Security page handles $a." }
+foreach($a in "'wgadd'","'wgconnect'","'wgremove'","'wgauto'"){ Assert-That ($sp -match $a) "Security page handles $a." }
 $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
 Assert-That ($sp -match 'Invoke-YumWireGuardAutoConnect' -and $sp -match "'Core\\WireGuard\.ps1'") 'Open Wi-Fi connects your tunnel; Security jobs load Core\WireGuard.ps1.'
 $bsl=Get-YumDefenderBoostStatus -Pref $pref -LsaProtected $true

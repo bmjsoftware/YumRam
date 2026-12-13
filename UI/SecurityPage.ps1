@@ -62,7 +62,7 @@ function Get-YumVpnRowGroup {
     param($Row)
     $a=[string]$Row.Action; $n=[string]$Row.Name
     if($a -eq 'wgauto'){ return 'Settings' }
-    if($n -like 'VPN tunnel:*' -or $a -in 'warpon','warpdns','warpfix','wgadd','wginstall','openvpn' -or $n -eq 'VPN'){ return 'Your VPN' }
+    if($n -like 'VPN tunnel:*' -or $a -in 'warpon','warpdns','warpfix','wgadd','openvpn' -or $n -eq 'VPN'){ return 'Your VPN' }
     return 'Network'
 }
 
@@ -452,7 +452,7 @@ function Update-YumSecurityExplanation {
     $ui.Act.Content=[string]$r.ActionText
     $ui.Act.Tag=$State
     # Second button: delete for good (quarantine and ClamAV finds).
-    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'wginstall'{'WireGuard website ›'};'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Check with VirusTotal'}; 'adblockupdate'{'Turn off'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
+    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Check with VirusTotal'}; 'adblockupdate'{'Turn off'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
     $ui.Act2.Visibility=$(if($second){'Visible'}else{'Collapsed'}); $ui.Act2.Content=$second; $ui.Act2.Tag=$State
 }
 
@@ -586,7 +586,7 @@ function Invoke-YumSecurityAction {
     $btn=$State['ClickButton']; $State['ClickButton']=$null   # 5.28.6 (#38): the button pressed (it shows "working…")
     if($null -eq $r -and -not $Action){return}
     $a=$(if($Action){$Action}else{[string]$r.Action})
-    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'wginstall'{'open:https://www.wireguard.com/install/'};'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'virustotal'}; 'adblockupdate'{'adblockoff'}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
+    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'virustotal'}; 'adblockupdate'{'adblockoff'}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
     try{
         if($a -like 'open:*'){ Start-Process $a.Substring(5); return }
         switch($a){
@@ -653,13 +653,6 @@ function Invoke-YumSecurityAction {
                 $ui.Details.Text='Older Guard alerts dismissed (no file was touched).'
                 $State.Guard=@(ConvertTo-YumGuardRows); Update-YumSecurityList -State $State
             }
-            'wginstall' {
-                # Windows' own package manager installs the official WireGuard app; the user confirms in its window.
-                $wg=Get-YumWingetPath   # 5.28.7: also found when YUMRAM runs as administrator (PATH cut to Windows' folders)
-                if(-not $wg){ Start-Process 'https://www.wireguard.com/install/'; $ui.Details.Text='Opened wireguard.com - install WireGuard, then press Check again.'; return }
-                Start-Process -FilePath $wg -ArgumentList 'install','--id','WireGuard.WireGuard','--exact','--source','winget'
-                $ui.Details.Text='winget is installing WireGuard in its own window (Windows asks for permission). When it is done, press Check again.'
-            }
             'wgadd' { Select-YumVpnConfigFile -State $State }
             'warpon' {
                 # 5.27.6: the free built-in VPN. The user accepts Cloudflare's terms here (YUMRAM never does it for them).
@@ -716,13 +709,7 @@ function Invoke-YumSecurityAction {
                     }
                 }
             }
-            'wgget' {
-                # 5.27.6: one step - open Proton's free config page; the moment the .conf lands in Downloads YUMRAM offers
-                # to add it (watched for 20 minutes from the window timer; nothing is read but the new file's name).
-                Start-Process 'https://account.protonvpn.com/downloads'
-                $script:Yum['VpnConfigWatch']=@{Since=(Get-Date).AddSeconds(-5);Until=(Get-Date).AddMinutes(20);State=$State}
-                $ui.Details.Text='Proton VPN opened in your browser. Sign in (free account), then under WireGuard configuration: pick Windows, a free server, Create, Download. YUMRAM adds it the moment it lands in Downloads - you only do this once.'
-            }
+            # 5.28.8 (CEO): no WireGuard-app install and no Proton sign-in any more - YUMRAM's own VPN does it all.
             { $_ -in 'wgconnect','wgdisconnect' } {
                 $t=$r.Data; $c=($a -eq 'wgconnect')
                 # 5.27.6: connecting (or disconnecting) changes this PC's IP - an online game that is running drops.

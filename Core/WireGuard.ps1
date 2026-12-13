@@ -5,8 +5,8 @@
 #
 # Why it works this way (research, December 2026):
 #   - A VPN needs servers (~$380 a month per 5 TB server plus addresses); free VPNs pay for that with ads or by selling
-#     your data. So YUMRAM does not run servers. It connects a WireGuard config you bring: free from Proton VPN
-#     (account.protonvpn.com > Downloads > WireGuard), from Mullvad, or from your own server.
+#     your data. So YUMRAM does not run servers. Besides its free VPN it connects a WireGuard config you bring
+#     (from any VPN provider or your own server).
 #   - WireGuard for Windows (wireguard.com, open source) does the encryption. YUMRAM drives it with its documented
 #     commands: "wireguard /installtunnelservice <file.conf>" (tunnel name = file name, service
 #     "WireGuardTunnel$<name>") and "/uninstalltunnelservice <name>"; the service is controlled like any service.
@@ -428,11 +428,9 @@ function New-YumWireGuardRows {
     # Security > Network lines for the VPN manager.
     $rows=@()
     $exe=Find-YumWireGuard
-    $why='A VPN needs servers, so YUMRAM brings the app side: it connects a WireGuard config you get for free from Proton VPN (account.protonvpn.com > Downloads > WireGuard configuration, free servers included), from Mullvad, or from your own server. WireGuard (open source, wireguard.com) does the encryption; YUMRAM adds it with one administrator prompt, then connects and disconnects with one click - and by itself on open Wi-Fi.'
-    # 5.27.6: no VPN app needed - YUMRAM's own engine runs WireGuard's signed driver itself (the WireGuard app is
-    # used only for tunnels added with it earlier, or when chosen in config: VpnEngine = WireGuard).
+    $why='YUMRAM''s own VPN engine runs it with WireGuard''s signed driver - no VPN app to install - with a kill switch (nothing leaks if the tunnel drops), DNS leak blocking, and your home network (printers, TV) still reachable. The free VPN needs no file. For another country or your own server, add a WireGuard config file (.conf) from any VPN provider: one administrator prompt to add it, then one click to connect - and by itself on open Wi-Fi.'
+    # 5.27.6: no VPN app needed - YUMRAM's own engine runs WireGuard's signed driver itself (5.28.8: always, for new tunnels).
     $own=((Get-YumVpnEngine) -eq 'YUMRAM')
-    if($own){ $why='A VPN needs servers, so YUMRAM brings everything else: add a WireGuard config you get for free from Proton VPN (account.protonvpn.com > Downloads > WireGuard configuration, free servers included), from Mullvad, or from your own server. YUMRAM''s own VPN engine runs it with WireGuard''s signed driver - no VPN app to install - with a kill switch (nothing leaks if the tunnel drops), DNS leak blocking, and your home network (printers, TV) still reachable. One administrator prompt to add a tunnel (the first time YUMRAM also fetches WireGuard''s driver, about 1 MB, signature checked), then one click to connect - and by itself on open Wi-Fi.' }
     # 5.27.7: the free VPN first, then the countries A-Z, each under its display name.
     $tunnels=@(Get-YumWireGuardTunnels | Sort-Object @{e={ try{ -not (Test-YumWarpTunnel $_) }catch{ $true } }},@{e={ Get-YumVpnTunnelDisplayLabel $_ }})
     foreach($t in $tunnels){
@@ -451,7 +449,7 @@ function New-YumWireGuardRows {
     } }catch{}
     # 5.27.6: the free built-in VPN - one click, no account, no file (Cloudflare WARP through YUMRAM's own engine).
     if($own -and -not @($tunnels | Where-Object { Test-YumWarpTunnel $_ }).Count){
-        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Free VPN (built into YUMRAM)' -State $(if($tunnels.Count){'Info'}else{'Warning'}) -Text 'One click: encrypts everything this PC sends, so the Wi-Fi owner and your internet provider cannot see what you do. Free, no account, no data limit.' -Advice ('Runs on Cloudflare WARP, a free service from Cloudflare, through YUMRAM''s own VPN engine with the kill switch and DNS leak blocking. YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent. Websites still see roughly your country; to appear in another country add a Proton VPN config below.'+"`n`n"+'Turning it on asks you to accept Cloudflare''s terms once, then Windows asks for administrator permission once. After that: one click to connect or disconnect.') -Action 'warpon' -ActionText 'Turn on free VPN' -StateText $(if($tunnels.Count){'Off'}else{'Not set up'})
+        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Free VPN (built into YUMRAM)' -State $(if($tunnels.Count){'Info'}else{'Warning'}) -Text 'One click: encrypts everything this PC sends, so the Wi-Fi owner and your internet provider cannot see what you do. Free, no account, no data limit.' -Advice ('Runs on Cloudflare WARP, a free service from Cloudflare, through YUMRAM''s own VPN engine with the kill switch and DNS leak blocking. YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent. Websites still see roughly your country; to appear in another country, add a WireGuard config from a VPN provider below.'+"`n`n"+'Turning it on asks you to accept Cloudflare''s terms once, then Windows asks for administrator permission once. After that: one click to connect or disconnect.') -Action 'warpon' -ActionText 'Turn on free VPN' -StateText $(if($tunnels.Count){'Off'}else{'Not set up'})
     }
     $rows+=New-YumSecurityRow -Area 'Network' -Name $(if($tunnels.Count){'Add another VPN tunnel'}else{'Your own VPN tunnel (WireGuard)'}) -State 'Info' -Text $(if($tunnels.Count){'Have a WireGuard file (.conf) from any VPN provider or your own server? Add it here.'}else{ if($own){'Add a WireGuard config file (.conf) and YUMRAM connects it with its own VPN engine - no VPN app needed.'}else{'WireGuard is installed. Add a config file (.conf) and YUMRAM connects it for you.'} }) -Advice $why -Action 'wgadd' -ActionText 'Add a WireGuard config…' -StateText $(if($tunnels.Count){'Info'}else{'Not set up'})
     # Settings last.

@@ -289,8 +289,9 @@ function Get-YumVpnEngineFolder { Join-Path ([Environment]::GetFolderPath('Commo
 function Get-YumVpnStatusFolder { Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM\VpnStatus' }
 
 function Get-YumVpnEngine {
-    # Which engine new tunnels use: YUMRAM's own unless the user picked the WireGuard app (and it is installed).
-    if([string]$script:Yum.Config['VpnEngine'] -eq 'WireGuard' -and (Find-YumWireGuard)){ return 'WireGuard' }
+    # Which engine new tunnels use: always YUMRAM's own (5.28.8, CEO: YUMRAM does it itself - the old VpnEngine =
+    # WireGuard setting for the WireGuard app is no longer used). Tunnels added with the WireGuard app earlier still show,
+    # connect, disconnect and can be removed as before.
     return 'YUMRAM'
 }
 

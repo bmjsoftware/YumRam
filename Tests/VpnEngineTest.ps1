@@ -101,7 +101,8 @@ Assert-That ($add -match 'Protect-VpnFolder -Path \$script:VpnRoot\r?\n' -and $a
 Assert-That ($add -match 'Install-VpnEngine -Source' -and $add -notmatch 'Add-Type -TypeDefinition' -and $add -notmatch 'OutputAssembly') 'YumTunnel.exe comes from the release (hash-checked), never compiled as administrator.'
 Assert-That ($add -match 'function Remove-VpnTunnel' -and $add -match "'YumTunnel\`$'\+\`$Name" -and $add -match 'uninstalltunnelservice') 'Remove handles both engines.'
 Assert-That ((Get-YumTunnelServiceName ([pscustomobject]@{Name='x';Engine='YUMRAM'})) -eq 'YumTunnel$x' -and (Get-YumTunnelServiceName ([pscustomobject]@{Name='x'})) -eq 'WireGuardTunnel$x') 'Service names per engine (older tunnels stay on the WireGuard app).'
-Assert-That ((Get-YumVpnEngine) -in 'YUMRAM','WireGuard') 'An engine is chosen.'
+Assert-That ((Get-YumVpnEngine) -eq 'YUMRAM') 'New tunnels always use YUMRAM''s own engine (5.28.8: never the WireGuard app).'
+Assert-That ($sp -notmatch "'wginstall'|'wgget'|account\.protonvpn\.com|wireguard\.com/install") 'No WireGuard-app install and no Proton sign-in left on the Security page.'
 # Games: YUMRAM never switches the VPN by itself while a game runs (a new IP drops online games).
 $oldGs=$script:Yum['GameSession']; try{
     $script:Yum['GameSession']=@{Name='Phasmophobia'}
