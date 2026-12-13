@@ -221,7 +221,7 @@ $script:Steps=@(
  { Check ([object]::ReferenceEquals((PW 'Diagnostics'),$script:DiagWin)) 'Diagnostics page kept while away (persistent)'; $script:Yum['DiagAsk']='probe'; Update-YumDiagBanner; Check ($script:Yum.Ui.DiagBanner.Visibility -eq 'Visible') 'Unclear-end question shown'; Click $script:Yum.Ui.DiagLater; Check ($script:Yum.Ui.DiagBanner.Visibility -eq 'Collapsed' -and -not [string]$script:Yum['DiagAsk']) 'Not now hides it' },
  { Go 'Intelligence' },
  { }, { },
- { $st=$script:Yum.IntelligenceWindow.Tag; Check ([string]$st.RefreshView.Content -match 'Re-check all') ("Intelligence second button: '{0}'" -f $st.RefreshView.Content) },
+ { $st=$script:Yum.IntelligenceWindow.Tag; Check ([string]$st.RefreshView.Content -match 'Identify all again') ("Intelligence second button: '{0}'" -f $st.RefreshView.Content) },
  { $st=$script:Yum.IntelligenceWindow.Tag; foreach($card in 'ALL ITEMS','PROTECTED','RESOLVED','REVIEW','UNKNOWN','CACHED','ERRORS','RESEARCHING'){ try{ Set-YumIntelligenceFilter -State $st -Name $card; Note ("card {0,-12} -> filter '{1}' | {2}" -f $card,[string]$st.Filter.SelectedItem.Content,$st.ResultCount.Text) }catch{ Check $false "card $card : $($_.Exception.Message)" } }; Check $true 'Intelligence: all cards switch the view' },
  { $st=$script:Yum.IntelligenceWindow.Tag; Set-YumIntelligenceFilter -State $st -Name 'ALL ITEMS'; $st.Search.Text='microsoft' },
  { },

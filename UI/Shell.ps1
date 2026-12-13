@@ -159,7 +159,7 @@ $script:YumEmptyListText=@{
     'Vpn'          =@{ Items=@('No VPN yet','Press Connect to set up YUMRAM''s free VPN in one step, or add a WireGuard config of your own. Your VPNs are listed here.') }
     'WindowsBloat' =@{ Apps=@('No apps to remove','Preinstalled Windows apps that are safe to remove are listed here. Press Check again; an empty list means they are already gone.')
                       Settings=@('No settings listed','Windows settings for ads, tips and tracking are listed here, each with its own switch. Press Check again to look now.') }
-    'Intelligence' =@{ IntelligenceResults=@('Nothing identified yet','Press Run scan. Everything running or starting on this PC is identified and listed here; clear the search box if you typed in it.') }
+    'Intelligence' =@{ IntelligenceResults=@('Nothing identified yet','Press Identify programs. Everything running or starting on this PC is identified and listed here; clear the search box if you typed in it.') }
 }
 function Set-YumEmptyListText {
     # Gives one list (Style CardList, UI\Xaml\Theme.xaml) its own empty-state words: a style based on the list's own,

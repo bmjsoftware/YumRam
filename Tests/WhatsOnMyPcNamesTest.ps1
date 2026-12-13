@@ -15,7 +15,7 @@ Assert-That ((Get-YumPageTitle -Key 'Intelligence') -eq "What's on my PC") 'Wind
 Assert-That ((Get-YumHealthPageName -Key 'Intelligence') -eq "What's on my PC") 'Health check buttons name it the same.'
 
 # Every text a person sees in the XAML: Text, Content, ToolTip, Header, Title and the screen-reader name.
-$pending=@('Intelligence.xaml','About.xaml')   # 5.28.8: owned by another change - take a file off once it has no "Intelligence" left
+$pending=@()
 foreach($f in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'UI\Xaml') -Filter *.xaml -File){
     $x=[regex]::Replace([IO.File]::ReadAllText($f.FullName),'(?s)<!--.*?-->','')
     $hits=@([regex]::Matches($x,'\b(Text|Content|ToolTip|Header|Title|AutomationProperties\.Name)="([^"]*)"') | Where-Object { $_.Groups[2].Value -match '(?i)intelligen' } | ForEach-Object { $_.Value })
@@ -46,4 +46,11 @@ foreach($rel in $files){
 $ex=Get-YumProcessExplanation -Name 'zzunknownthing.exe' -Kind 'Unknown' -Record ([pscustomobject]@{ResearchReason='no match;x'})
 $exText=(@($ex.PSObject.Properties | ForEach-Object { [string]$_.Value }) -join ' ')
 Assert-That ($exText -match "Open What's on my PC and press Identify programs\." -and $exText -notmatch 'Intelligence' -and $exText -match 'Notes: no match') ('An unknown process points to the page by its new name (got: {0}).' -f $exText)
+# The two lists show "Not looked up yet" but still mean "Review Queue" (the code's name): read through Get-YumComboItemKey.
+$dl=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1')); . ([scriptblock]::Create([regex]::Match($dl,'(?ms)^function Get-YumComboItemKey \{.*?^\}').Value))
+Add-Type -AssemblyName PresentationFramework
+$ci=New-Object System.Windows.Controls.ComboBoxItem; $ci.Content='Not looked up yet'; $ci.Tag='Review Queue'; $cj=New-Object System.Windows.Controls.ComboBoxItem; $cj.Content='Games'
+Assert-That ((Get-YumComboItemKey $ci) -eq 'Review Queue' -and (Get-YumComboItemKey $cj) -eq 'Games' -and (Get-YumComboItemKey $null) -eq '') 'A list entry is read by its Tag (code name), else its text.'
+$ix=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Intelligence.xaml'))
+Assert-That (([regex]::Matches($ix,'<ComboBoxItem Content="Not looked up yet" Tag="Review Queue"/>')).Count -eq 2 -and $dl -notmatch 'Filter\.SelectedItem\.Content|ManualCategory\.SelectedItem\.Content') 'Both lists say Not looked up yet and the code reads their Tag.'
 'WhatsOnMyPcNamesTest passed.'

@@ -1142,13 +1142,22 @@ function Refresh-YumIntelligenceView {
     }
 }
 
+function Get-YumComboItemKey {
+    # 5.28.8: a list entry's code name - its Tag when it has one ("Not looked up yet" is shown, "Review Queue" is meant),
+    # else its text.
+    param($Item)
+    if($null -eq $Item){ return '' }
+    if($null -ne $Item.Tag -and [string]$Item.Tag){ return [string]$Item.Tag }
+    return [string]$Item.Content
+}
+
 function Set-YumIntelligenceFilter {
     # Selects the Show entry whose text is $Name (summary-card click). The Filter's own
     # SelectionChanged handler then rebuilds the list and moves the card highlight.
     param($State,[string]$Name)
     if($null -eq $State -or [string]::IsNullOrWhiteSpace($Name)){return}
     foreach($item in @($State.Filter.Items)){
-        if([string]$item.Content -eq $Name){
+        if((Get-YumComboItemKey $item) -eq $Name){
             if($State.Filter.SelectedItem -eq $item){Update-YumIntelligenceList -State $State -Force;Update-YumIntelligenceCardHighlight -State $State}
             else{$State.Filter.SelectedItem=$item}
             return
@@ -1159,7 +1168,7 @@ function Set-YumIntelligenceFilter {
 function Update-YumIntelligenceCardHighlight {
     param($State)
     if($null -eq $State -or -not $State.ContainsKey('CounterStrip') -or $null -eq $State.CounterStrip){return}
-    $current='';try{$current=[string]$State.Filter.SelectedItem.Content}catch{}
+    $current='';try{$current=Get-YumComboItemKey $State.Filter.SelectedItem}catch{}
     if($current -eq 'Overview'){$current='All Items'}
     $accent=$null;try{$accent=[System.Windows.Application]::Current.Resources['Accent']}catch{}
     if($null -eq $accent){$accent=Get-YumBrush '#A855F7'}
@@ -1281,7 +1290,7 @@ function Show-YumIntelligence {
         # 5.24.0 (user: "reload button doesn't work and the check is so fast"): Reload only re-read the saved list, so it
         # looked dead; Run scan re-uses earlier research, so it is quick. This button now re-checks everything for real.
         $state.RefreshView.Add_Click({param($s,$e)try{
-            $ctx=$s.Tag; if($ctx.Busy -or $ctx.ResearchBusy){ Set-YumFooter 'Intelligence is still working - Re-check all is available when it finishes.'; return }
+            $ctx=$s.Tag; if($ctx.Busy -or $ctx.ResearchBusy){ Set-YumFooter 'What''s on my PC is still working - Identify all again is available when it finishes.'; return }
             $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Re-check every item from scratch?`n`nYUMRAM scans again and researches each program, service and app anew (signatures, files, installed programs, winget, the web), ignoring what it remembered. This takes a few minutes; you can keep using YUMRAM meanwhile.",'YUMRAM - Re-check all',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
             if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
             $ctx.ForceFreshResearch=$true; $ctx.RecheckAll=$true
@@ -1320,7 +1329,7 @@ $stateLabel=if($null -ne $r.StateText){[string]$r.StateText}else{if($r.Live){'LI
         $state.ApplyOrganization.Add_Click({param($s,$e)try{
             $ctx=$s.Tag; $item=$ctx.ListView.SelectedItem
             if($null -eq $item){$ctx.ManualOrganizationStatus.Text='Select a record first.';return}
-            $cat=[string]$ctx.ManualCategory.SelectedItem.Content
+            $cat=Get-YumComboItemKey $ctx.ManualCategory.SelectedItem
             if([string]::IsNullOrWhiteSpace($cat)){$ctx.ManualOrganizationStatus.Text='Choose a category first.';return}
             # 5.5: choosing Review Queue is the same as Reset (it used to save a permanent 'review' override that
             # also blocked research, so the item stayed Unknown forever).
@@ -2193,7 +2202,7 @@ function Update-YumIntelligenceList {
     # 5.28.5: "Research this item again" turned itself off on click and nothing turned it back on.
     try{$State.ResearchSelected.IsEnabled=(-not $State.Busy -and -not $State.ResearchBusy -and $all.Count -gt 0)}catch{}
     $query=''; try{$query=$State.Search.Text.Trim().ToLowerInvariant()}catch{}
-    $filter='All Items'; try{$filter=[string]$State.Filter.SelectedItem.Content}catch{}
+    $filter='All Items'; try{$filter=Get-YumComboItemKey $State.Filter.SelectedItem}catch{}
     $rows=$all
     switch($filter){
         'Review Queue' {$rows=@($rows|Where-Object {Test-YumResearchUnresolved -Record $_})}

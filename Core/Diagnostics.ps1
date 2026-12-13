@@ -652,7 +652,7 @@ function Start-YumUiLagProbe {
 }
 
 function Write-YumUiLagSummary {
-    # One plain line for YUMRAM.log (and $script:Yum['UiLagLast'] for the Diagnostics page / tests), then the counters
+    # One plain line for the log (and $script:Yum['UiLagLast'] for the Diagnostics page / tests), then the counters
     # start again.
     param($Probe)
     $s=$Probe; $mins=[math]::Max(1,[math]::Round(($s.Clock.ElapsedMilliseconds-$s.Start)/60000.0))

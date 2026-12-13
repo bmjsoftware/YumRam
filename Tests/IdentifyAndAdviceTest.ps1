@@ -63,7 +63,7 @@ foreach($x in 'Startup.xaml','WindowsBloat.xaml','TopProcesses.xaml'){ $t=[IO.Fi
 # 6. Plain words (user: "make sure the user will be able to understand everything"). Labels people see.
 $intel=[IO.File]::ReadAllText((Join-Path $root 'UI\Xaml\Intelligence.xaml'))
 foreach($w in 'Text="RESOLVED"','Text="CACHED"','Header="Risk"','Header="Status"'){ Assert-That (-not $intel.Contains($w)) "Intelligence still shows jargon: $w" }
-foreach($w in 'Header="Our advice"','Text="Not checked yet"','Value="Turn off is fine"','Value="Careful"'){ Assert-That ($intel.Contains($w)) "Intelligence is missing plain label: $w" }
+foreach($w in 'Header="Our advice"','Text="Not looked up yet"','Value="Turn off is fine"','Value="Careful"'){ Assert-That ($intel.Contains($w)) "Intelligence is missing plain label: $w" }
 $rc=[IO.File]::ReadAllText((Join-Path $root 'UI\Xaml\MemoryReclaim.xaml'))
 foreach($w in 'TRIMMED LAST RUN','Before MB','Trimmed MB','STANDBY CACHE'){ Assert-That (-not $rc.Contains($w)) "Reclaim Center still shows jargon: $w" }
 $mr=[IO.File]::ReadAllText((Join-Path $root 'Core\MemoryReclaim.ps1'))

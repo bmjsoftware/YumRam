@@ -941,7 +941,8 @@ function Start-YumApplicationUi {
     Update-YumUiFromSnapshot
     # The controller worker lives for the whole session so queued requests (safe optimization,
     # auto-clean on game start) are processed; automatic maintenance still waits for monitoring.
-    try{ $script:Yum['UiLagTimer']=Start-YumUiLagProbe }catch{}   # 5.28.8: window responsiveness in YUMRAM.log (Core\Diagnostics.ps1)
+    # 5.28.8: how responsive the window is, logged every 5 minutes when it lagged (Core\Diagnostics.ps1).
+    try{ $script:Yum['UiLagTimer']=Start-YumUiLagProbe }catch{}
     try{Start-YumControllerWorker}catch{Write-YumLogException -Context 'Controller worker start failed' -Exception $_.Exception}
     # 5.8: CPU balance runs on its own worker (independent of memory monitoring, like ProBalance).
     try{Start-YumCpuBalanceWorker}catch{Write-YumLogException -Context 'CPU balance worker start failed' -Exception $_.Exception}
