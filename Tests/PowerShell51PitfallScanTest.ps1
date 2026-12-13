@@ -12,6 +12,8 @@ Uses the PowerShell AST, so comments and strings that merely mention a pattern d
   SortAscending            Sort-Object ... -Ascending (no such parameter) broke every trim plan
   TimersTimer              System.Timers.Timer scriptblock handlers never run on PS 5.1
   MandatoryNullableObject  [Parameter(Mandatory)]$Object rejects $null before the body runs
+  FunctionNamedAsAlias     QA's 'function Sc' lost to the alias sc (Set-Content): every step hung on a hidden prompt
+                           (probe65, 2026-12-13). Checked in App, Core, UI, Tests and Tools.
 #>
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -20,6 +22,8 @@ function Add-Finding([string]$Rule,[string]$File,$Extent,[string]$Detail){
     $findings.Add(('{0}  {1}:{2}  {3}' -f $Rule,$File,$Extent.StartLineNumber,$Detail))
 }
 $A=[System.Management.Automation.Language.Ast]
+# Built-in aliases win over a function of the same name in PS 5.1 (an alias is looked up first).
+$aliasNames=@{}; foreach($al in @(Get-Alias)){ $aliasNames[$al.Name.ToLowerInvariant()]=$true }
 $files=@(Get-ChildItem -LiteralPath (Join-Path $root 'App'),(Join-Path $root 'Core'),(Join-Path $root 'UI') -Filter *.ps1 -Recurse)
 foreach($f in $files){
     $tokens=$null;$errors=$null
@@ -82,5 +86,16 @@ foreach($f in $files){
         }
     }
 }
+# FunctionNamedAsAlias also covers the tests and tools (their helpers run in probes and on CI).
+$aliasFiles=@($files)+@(Get-ChildItem -LiteralPath (Join-Path $root 'Tests'),(Join-Path $root 'Tools') -Filter *.ps1 -Recurse)
+foreach($f in $aliasFiles){
+    $tokens=$null;$errors=$null
+    $ast=[System.Management.Automation.Language.Parser]::ParseFile($f.FullName,[ref]$tokens,[ref]$errors)
+    $name=$f.FullName.Substring($root.Length+1)
+    foreach($n in $ast.FindAll({param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst]},$true)){
+        if($aliasNames.ContainsKey($n.Name.ToLowerInvariant())){ Add-Finding 'FunctionNamedAsAlias' $name $n.Extent ("function '{0}' is also a built-in alias ({1}), and the alias wins: the function never runs. Use a Verb-Noun name." -f $n.Name,(Get-Alias -Name $n.Name).Definition) }
+    }
+}
+
 if($findings.Count -gt 0){$findings | ForEach-Object {Write-Host "FAIL $_"}; exit 1}
 Write-Output ('PASS: no PowerShell 5.1 pitfalls in {0} source files.' -f $files.Count)
