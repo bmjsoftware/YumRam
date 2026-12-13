@@ -332,6 +332,12 @@ try{
     $cs=[hashtable]::Synchronized(@{Files=0;Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))})
     $ct.ScanTree([string[]]@($bigDir),$cs,[string[]]@())
     Assert-That ($ct.Collections -ge 1 -and [int]$cs.Files -eq 1 -and $cs.Found.Count -eq 0) ('A folder scan of a 40 MB file hands its memory back (collections {0}, files {1}, found {2}).' -f $ct.Collections,$cs.Files,$cs.Found.Count)
+    # 5.28.9 (#59): with a memory ceiling above what the scan uses, the same file needs no full collection - and is found the same.
+    Assert-That ((New-Object YumScan.Engine).CollectCeilingBytes -ge 0) 'The memory ceiling for full collections is a setting (0 = the 5.28.8 rule).'
+    $cc=New-Object YumScan.Engine; $cc.LoadRulesText('rule RxMiss3 { strings: $r = /QZX[0-9]{4}QZX/ condition: $r }','c.yar'); $cc.CollectAfterBytes=8MB; $cc.CollectCeilingBytes=64GB
+    $cs2=[hashtable]::Synchronized(@{Files=0;Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))})
+    $cc.ScanTree([string[]]@($bigDir),$cs2,[string[]]@())
+    Assert-That ($cc.Collections -eq 0 -and [int]$cs2.Files -eq 1 -and $cs2.Found.Count -eq 0) ('Below the memory ceiling a folder scan runs no full collection (collections {0}, files {1}, found {2}).' -f $cc.Collections,$cs2.Files,$cs2.Found.Count)
 } finally { Remove-Item -LiteralPath $bigDir -Recurse -Force -ErrorAction SilentlyContinue }
 $r=Invoke-YumOwnScan -Targets $sample -Shared $sh
 Assert-That (@($r.Found).Count -eq 0) ('No false alarm on 150 Windows programs: ' + ((@($r.Found) | ForEach-Object { '{0} {1}' -f $_.Path,$_.Threat }) -join '; '))

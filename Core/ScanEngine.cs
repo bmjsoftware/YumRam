@@ -2299,7 +2299,7 @@ namespace YumScan
                             // database loaded) made them 15-25% slower. Only memory is handed back sooner: what is read
                             // and checked is the same.
                             long since = System.Threading.Interlocked.Add(ref costSinceCollect, cost - 2L * 1024 * 1024);
-                            if (ForceCompact || (CollectAfterBytes > 0 && since >= CollectAfterBytes && GC.GetTotalMemory(false) - heapAtStart >= CollectAfterBytes))
+                            if (ForceCompact || (CollectAfterBytes > 0 && since >= CollectAfterBytes && GC.GetTotalMemory(false) - heapAtStart >= CollectCeiling()))
                             {
                                 System.Threading.Interlocked.Exchange(ref costSinceCollect, 0);
                                 System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
@@ -2384,6 +2384,10 @@ namespace YumScan
         // each pausing every worker 1-2 s with the threat database loaded: 18% fewer files at the same point for about
         // 50 MB less peak. Back to 384 MB; a trigger on memory actually in use comes with the 5.28.9 speed work (#59).
         public long CollectAfterBytes = 384L * 1024 * 1024;
+        // 5.28.9 (#59): how much the memory in use must have grown above the scan's start before a full collection runs;
+        // CollectAfterBytes stays the least spacing between two. 0 = the same as CollectAfterBytes (the 5.28.8 rule).
+        public long CollectCeilingBytes = 0;
+        internal long CollectCeiling() { return CollectCeilingBytes > 0 ? Math.Max(CollectCeilingBytes, CollectAfterBytes) : CollectAfterBytes; }
         long costSinceCollect; public int Collections;
         static readonly HashSet<string> archiveExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             ".zip", ".jar", ".war", ".ear", ".apk", ".aab", ".xpi", ".crx", ".vsix", ".nupkg", ".whl", ".egg", ".epub",
