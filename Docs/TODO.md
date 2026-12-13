@@ -70,7 +70,7 @@ Memory Diagnostic - are fine). Most visible first.
 - [ ] (5.28.9, CEO 2026-12-13) **Graphics link read with nvidia-smi** (Core\Benchmark.ps1:66-73, NVIDIA only): read the PCIe link speed/width
       from Windows' device properties for every graphics card.
 - [ ] (5.28.8, CEO 2026-12-13: remove, or a clear opt-in) **"Ask Google AI ›" / "Look it up online"** (Uninstaller, Intelligence) and the Wikipedia / Pollinations lookups.
-- [ ] (5.28.8, CEO 2026-12-13) Startup tooltips "like CCleaner's Context Menu tool", "like Sysinternals Autoruns" (UI\Xaml\Startup.xaml:23-24).
+- [x] (done in 5.28.8) Startup tooltips "like CCleaner's Context Menu tool", "like Sysinternals Autoruns" (UI\Xaml\Startup.xaml:23-24) - now say what the buttons do, no other program named.
 - Stays (no way around it): BIOS files come from the PC maker; the free VPN's servers (Cloudflare WARP) and the
   WireGuardNT driver it loads; block lists and DNS services are data, not programs.
 
@@ -152,7 +152,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (done in 5.28.8, group 4) **Game Launch window drops unsaved changes** on close when the entry has a problem; Remove has no confirm (GameLaunchDialog.ps1:34-39, 61-62).
 - [x] (done in 5.28.8, group 4: Defender rows/actions gone, Undo of an earlier boost kept; ClamAv.ps1 stays loaded - it now holds YUMRAM's own threat database and quarantine) **Security leftovers from the old engines**: Defender rows/boost/PUA/exclusions still shown and Defender.ps1 +
       ClamAv.ps1 still loaded by every security job (SecurityPage.ps1:14, 407, 427-454, 996-1022; Security.ps1:89-109).
-- **Smaller** (8, CEO group 6):
+- **Smaller** (9, CEO group 6):
   - [x] (done in 5.28.8, group 6) CPU card reads Restrained.Values without a lock (MainWindow.ps1:698) - also the CPU care summary and Free RAM; Get-YumCpuBalanceHeld
   - [x] (done in 5.28.8, group 6) Guard watchdog Ps.Stop() can block (Guard.ps1:386) - BeginStop, set aside, freed once stopped
   - [x] (done in 5.28.8, group 6) One access-denied folder skips the whole subtree (ScanEngine.cs:2133) - files and sub-folders listed on their own; a part-way failure keeps what was found
