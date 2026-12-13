@@ -284,7 +284,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   items 2-3 faster first pass and common-text checks, 2.2x per worker on the 4,000-file sample, same finds on 20,000 files
   (wt-scanspeed e7149cf, c95bf69; QA overnight Compare-ScanEngines on 770,409 files: identical, new engine 57% of the old time). Release-note lines:
   - "Virus scan: a full scan after the daily threat-database update no longer checks every file again - only against the new rules."
-  - "Virus scan: full scans spend about 40% less time on each file, and find exactly the same."
+  - "Virus scan: a faster scan engine. In our whole-PC test it needed about 40% less time to check the same files, and found the same things." (final wording, QA + CEO 2026-12-13; no whole-scan time until QA's timed Full scan)
 - [ ] **5.28.9 (#59) - scan memory: collect on memory in use, not on bytes read** (QA run4, 2026-12-12): CollectAfterBytes
   128 MB did 4x the full collections of 384 MB (731 vs 180 by the Steam folder, about 2,000 s in), each pausing all
   workers 1-2 s with the threat database loaded - 18% fewer files at that point for about 50 MB less peak. 5.28.8 is
