@@ -343,7 +343,11 @@ function Get-YumDefenderUndoRow {
     try{
         if(-not (Get-Command Get-YumDefenderUndo -ErrorAction SilentlyContinue)){ return @() }
         $u=Get-YumDefenderUndo; if($null -eq $u -or -not @($u.Entries).Count){ return @() }
-        return @(New-YumSecurityRow -Area 'Protection' -Name 'Microsoft Defender settings changed by YUMRAM' -State 'Info' -Text ('An earlier YUMRAM turned on {0} extra Microsoft Defender protection{1} (Defender boost).' -f @($u.Entries).Count,$(if(@($u.Entries).Count -eq 1){''}else{'s'})) -Advice 'YUMRAM no longer changes Microsoft Defender. Keep them, or put Defender back exactly as it was before the boost.' -Action 'defundo' -ActionText 'Put Defender back')
+        # CEO: never suggest switching Defender off - the boost only ever turned protections ON (PUA, network protection,
+        # five ASR rules; no version turned real-time protection off or added exclusions), so keeping them is the advice and
+        # the button is only for a protection that blocks a program you need.
+        $c=@($u.Entries).Count
+        return @(New-YumSecurityRow -Area 'Protection' -Name 'Defender boost (from an earlier YUMRAM)' -State 'Good' -Text ('On: an earlier YUMRAM turned on {0} extra Microsoft Defender protection{1} when you asked. Keep {2} - {3} alongside YUMRAM.' -f $c,$(if($c -eq 1){''}else{'s'}),$(if($c -eq 1){'it'}else{'them'}),$(if($c -eq 1){'it works'}else{'they work'})) -Advice 'Nothing to do. Only if one of them blocks a program you need, Undo the boost switches off just these extra protections, back to how they were before. Defender''s real-time protection and its other settings are not touched.' -Action 'defundo' -ActionText 'Undo the boost')
     }catch{ return @() }
 }
 
@@ -595,7 +599,7 @@ function Invoke-YumSecurityAction {
             # 5.28.8 (QA): Defender's quick scan, PUA and boost actions are gone with its rows; only Undo of an earlier boost stays.
             'defundo' {
                 $u=Get-YumDefenderUndo; if($null -eq $u -or -not @($u.Entries).Count){ $ui.Details.Text='Nothing to undo.'; return }
-                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Put Defender back to how it was before the boost?`n`n{0}`n`nWindows asks for administrator permission." -f ((@($u.Entries) | ForEach-Object { '• '+[string]$_.Name }) -join "`n")),'YUMRAM - Defender boost',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Undo the Defender boost? Only do this if one of these blocks a program you need - keeping them is safer.`n`n{0}`n`nOnly these extra protections go back to how they were before; Defender's real-time protection is not touched. Windows asks for administrator permission." -f ((@($u.Entries) | ForEach-Object { '• '+[string]$_.Name }) -join "`n")),'YUMRAM - Defender boost',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question,[System.Windows.MessageBoxResult]::Cancel)
                 if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
                 Start-YumDefenderJob -State $State -Entries @($u.Entries) -IsUndo
             }

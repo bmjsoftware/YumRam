@@ -47,13 +47,15 @@ Assert-That ($cl -match 'if\(\$bad\)\{' -and $cl -match 'lose the unsaved change
 $sc=(Get-Command Get-YumSecurityChecks).ScriptBlock.ToString()
 Assert-That ($sc -notmatch 'Get-MpPreference|Get-MpComputerStatus|IsTamperProtected|PUAProtection|EnableControlledFolderAccess|ExclusionPath|Get-YumDefenderBoostStatus') 'Security checks read no Defender settings.'; Pass
 $sp=Read-YumSource 'UI\SecurityPage.ps1'
+Assert-That ($sp -match 'Only do this if one of these blocks a program you need' -and $sp -match 'Question,\[System\.Windows\.MessageBoxResult\]::Cancel\)') 'Undo asks with Cancel as the default and says keeping the protections is safer.'; Pass
+Assert-That ((Get-Content -Raw (Join-Path $repoRoot 'Core\Admin\SystemAdmin.ps1')) -notmatch '(?i)DisableRealtimeMonitoring|ExclusionPath|ExclusionProcess|ExclusionExtension') 'The administrator helper cannot switch Defender''s real-time protection off or add exclusions.'; Pass
 Assert-That ($sp -notmatch "'(quickscan|pua|defboost)' \{" -and $sp -match "'defundo' \{" -and $sp -notmatch "'Core\\Defender\.ps1'") 'No Defender scan/PUA/boost actions; Undo stays; background jobs skip Defender.ps1.'; Pass
 Import-YumTestFunction 'UI\SecurityPage.ps1' 'Get-YumDefenderUndoRow'
 function Get-YumDefenderUndo { $null }
 Assert-That (@(Get-YumDefenderUndoRow).Count -eq 0) 'No boost record: no Defender line at all.'; Pass
 function Get-YumDefenderUndo { [pscustomobject]@{Entries=@([pscustomobject]@{Key='pua';Value=0;Name='PUA'},[pscustomobject]@{Key='netprot';Value=0;Name='Web'})} }
 $ur=@(Get-YumDefenderUndoRow)
-Assert-That ($ur.Count -eq 1 -and $ur[0].Action -eq 'defundo' -and $ur[0].State -eq 'Info' -and $ur[0].Text -match '2 extra') ('An earlier boost: one line to put Defender back: '+$(if($ur.Count){$ur[0].Text}else{'none'})); Pass
+Assert-That ($ur.Count -eq 1 -and $ur[0].Action -eq 'defundo' -and $ur[0].State -eq 'Good' -and $ur[0].Text -match '2 extra' -and $ur[0].Text -match 'Keep them' -and ([string]$ur[0].Text+' '+$ur[0].Advice) -notmatch '(?i)turn (Defender|it) off|put Defender back') ('An earlier boost: shown on its own, advice is to keep it, Undo only if something is blocked: '+$(if($ur.Count){$ur[0].Text}else{'none'})); Pass
 Remove-Item Function:\Get-YumDefenderUndo -ErrorAction SilentlyContinue
 
 # --- Memory goal and CPU balance accept "4,5"
