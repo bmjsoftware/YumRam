@@ -39,7 +39,7 @@
 
     <!-- List | details -->
     <Grid Grid.Row="2">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="360"/></Grid.ColumnDefinitions>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="*" MinWidth="260" MaxWidth="360"/></Grid.ColumnDefinitions>
       <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,12,0">
         <DockPanel>
         <!-- 5.19.2 (user: "ability to update all or selected") -->
@@ -57,15 +57,16 @@
         </WrapPanel>
         <ListView x:Name="Items" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
           <ListView.View><GridView>
-            <GridViewColumn Header="" Width="40">
+            <!-- 5.28.8 (group 8): sized for the smallest window; Set-YumListFill (UI\Shell.ps1) gives the middle column the room a wider window adds. -->
+            <GridViewColumn Header="" Width="34">
               <GridViewColumn.CellTemplate><DataTemplate>
                 <CheckBox x:Name="Pick" IsChecked="{Binding Selected, Mode=OneWay}" Tag="{Binding Key}" VerticalAlignment="Center"/>
                 <DataTemplate.Triggers><DataTrigger Binding="{Binding Pickable}" Value="False"><Setter TargetName="Pick" Property="Visibility" Value="Hidden"/></DataTrigger></DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
-            <GridViewColumn Header="Status" Width="120">
+            <GridViewColumn Header="Status" Width="96">
               <GridViewColumn.CellTemplate><DataTemplate>
-                <TextBlock x:Name="St" Text="{Binding StateText}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Info}"/>
+                <TextBlock x:Name="St" Text="{Binding StateText}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Info}" TextWrapping="Wrap"/>
                 <DataTemplate.Triggers>
                   <DataTrigger Binding="{Binding State}" Value="Good"><Setter TargetName="St" Property="Foreground" Value="{StaticResource Success}"/></DataTrigger>
                   <DataTrigger Binding="{Binding State}" Value="Warning"><Setter TargetName="St" Property="Foreground" Value="{StaticResource Warning}"/></DataTrigger>
@@ -73,7 +74,7 @@
                 </DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
-            <GridViewColumn Header="What" Width="430">
+            <GridViewColumn Header="What" Width="254">
               <GridViewColumn.CellTemplate><DataTemplate>
                 <StackPanel Margin="0,2">
                   <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -81,7 +82,7 @@
                 </StackPanel>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
-            <GridViewColumn Header="Kind" Width="90" DisplayMemberBinding="{Binding Area}"/>
+            <GridViewColumn Header="Kind" Width="84" DisplayMemberBinding="{Binding Area}"/>
           </GridView></ListView.View>
         </ListView>
         </DockPanel>

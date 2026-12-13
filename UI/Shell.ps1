@@ -183,6 +183,51 @@ function Set-YumPageEmptyListTexts {
         try{ $lv=$Window.FindName($name); if($lv -is [System.Windows.Controls.ListView]){ Set-YumEmptyListText -List $lv -Title $map[$name][0] -Text $map[$name][1] } }catch{}
     }
 }
+# ---------------------------------------------------------------- lists that use the room they have (5.28.8, group 8)
+# A list that does not scroll sideways has its columns sized in the XAML for the smallest window. Set-YumListFill keeps
+# those widths as the smallest and gives the room a wider window adds to the list's widest column (the program name or
+# what was found), so more of it shows instead of an empty strip on the right. Enter-YumPage runs it for every page.
+function Update-YumListFill {
+    param([System.Windows.Controls.ListView]$List)
+    if($null -eq $List){ return }
+    $st=$List.Resources['YumListFill']; $gv=$List.View
+    if($null -eq $st -or $gv -isnot [System.Windows.Controls.GridView]){ return }
+    $cols=$gv.Columns; if($cols.Count -ne $st.Base.Count){ return }
+    $others=0.0; for($i=0;$i -lt $cols.Count;$i++){ if($i -ne $st.Fill){ $w=[double]$cols[$i].Width; if(-not [double]::IsNaN($w)){ $others+=$w } } }
+    $bt=$List.BorderThickness; $pd=$List.Padding
+    # 14 px: the thin vertical scroll bar (10 px, Theme.xaml) whether it shows or not, and the header row's own edge.
+    $room=[double]$List.ActualWidth-$bt.Left-$bt.Right-$pd.Left-$pd.Right-14
+    if($room -le 0){ return }
+    $want=[math]::Floor([math]::Max([double]$st.Base[$st.Fill],$room-$others))
+    if([math]::Abs([double]$cols[$st.Fill].Width-$want) -ge 1){ $cols[$st.Fill].Width=$want }
+}
+function Set-YumListFill {
+    # Every list under -Root (a page's window or content) whose columns all have a width and that cannot scroll sideways.
+    param($Root)
+    if($null -eq $Root){ return }
+    $q=New-Object System.Collections.Generic.Queue[object]; $q.Enqueue($Root)
+    while($q.Count){
+        $el=$q.Dequeue()
+        if($el -is [System.Windows.Controls.ListView]){
+            $gv=$el.View
+            if($gv -is [System.Windows.Controls.GridView] -and $gv.Columns.Count -gt 0 -and $null -eq $el.Resources['YumListFill'] -and
+               [System.Windows.Controls.ScrollViewer]::GetHorizontalScrollBarVisibility($el) -eq [System.Windows.Controls.ScrollBarVisibility]::Disabled){
+                $base=New-Object 'System.Collections.Generic.List[double]'; $fill=0; $ok=$true
+                for($i=0;$i -lt $gv.Columns.Count;$i++){
+                    $w=[double]$gv.Columns[$i].Width; if([double]::IsNaN($w)){ $ok=$false; break }
+                    $base.Add($w); if($w -gt $base[$fill]){ $fill=$i }
+                }
+                if($ok){
+                    $el.Resources['YumListFill']=@{Base=$base.ToArray();Fill=$fill}
+                    $el.Add_SizeChanged({ param($s,$e) try{ Update-YumListFill -List $s }catch{} })
+                    try{ Update-YumListFill -List $el }catch{}
+                }
+            }
+            continue
+        }
+        if($el -is [System.Windows.DependencyObject]){ foreach($c in [System.Windows.LogicalTreeHelper]::GetChildren($el)){ if($c -is [System.Windows.DependencyObject]){ $q.Enqueue($c) } } }
+    }
+}
 # ---------------------------------------------------------------- warning bar (5.28.8, group 7 spec 1b)
 # One bar for every warning YUMRAM can fix (Style InfoBar in UI\Xaml\Theme.xaml): status icon, one sentence, the fix
 # button on the right. In XAML:
@@ -388,6 +433,7 @@ function Enter-YumPage {
     # (tests, probes, or the main window is not up yet) so the caller falls back to a normal window.
     param([Parameter(Mandatory=$true)][string]$Key,[Parameter(Mandatory=$true)]$Window,[switch]$Persistent)
     try{ Set-YumPageEmptyListTexts -Key $Key -Window $Window }catch{}   # 5.28.4: also when shown as a window
+    try{ Set-YumListFill -Root $Window }catch{}                         # 5.28.8 (group 8): lists use the room they have
     if(-not (Test-YumShellAvailable)){return $false}
     $content=$Window.Content
     $Window.Content=$null
