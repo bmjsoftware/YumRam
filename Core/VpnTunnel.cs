@@ -996,7 +996,7 @@ namespace YumVpn
         string ProtectFile { get { return Path.Combine(StatusRoot, name + ".protect"); } }
         static string ServerFileOf(string tunnel) { return Path.Combine(StatusRoot, tunnel + ".server"); }
         string ServerFile { get { return ServerFileOf(name); } }
-        bool protectedSession; volatile bool reconnectAsked; long attemptSince; volatile IPAddress resolved; int resolving; long startBootId = -1;
+        bool protectedSession; volatile bool holdOnFailure; volatile bool reconnectAsked; long attemptSince; volatile IPAddress resolved; int resolving; long startBootId = -1;
 
         void WriteMarker() { WriteMarkerFor(name); }
         // The kill switch goes on: marker first, then the service restarts after a crash and (only with the marker) starts
@@ -1162,6 +1162,7 @@ namespace YumVpn
                 WgConfig c = WgConfig.Parse(File.ReadAllText(conf));
                 bool allowLan, killSwitch; ReadOptions(name, out allowLan, out killSwitch);
                 bool keepTrying = protectedSession && killSwitch;
+                holdOnFailure = keepTrying;
                 var eps = new IPEndPoint[c.Peers.Count];
                 for (int i = 0; i < c.Peers.Count; i++)
                 {
@@ -1231,7 +1232,7 @@ namespace YumVpn
                     Firewall f = fw;
                     if (reconnectAsked)
                     {
-                        reconnectAsked = false; protectedSession = true;
+                        reconnectAsked = false; protectedSession = true; if (killSwitch) holdOnFailure = true;
                         if (c.Peers.Count > 0) StartResolve(c.Peers[0].Endpoint);
                         if (srv != null)
                         {
@@ -1261,7 +1262,7 @@ namespace YumVpn
                     Status("Up", "");
                     if (lastState == "Connected")
                     {
-                        if (waiting) { waiting = false; answered = true; Log(string.Format("the server answered after {0:0.0} s at {1}", (DateTime.UtcNow - upAt).TotalSeconds, endpointText)); if (ports.Length > 1) { try { File.WriteAllText(PortFile, ports[pi].ToString()); } catch (Exception) { } } }
+                        if (waiting) { waiting = false; answered = true; if (killSwitch) holdOnFailure = true; Log(string.Format("the server answered after {0:0.0} s at {1}", (DateTime.UtcNow - upAt).TotalSeconds, endpointText)); if (ports.Length > 1) { try { File.WriteAllText(PortFile, ports[pi].ToString()); } catch (Exception) { } } }
                         continue;
                     }
                     if (!waiting) continue;   // a server that stops answering later: YUMRAM's page says so and offers Turn off
@@ -1292,6 +1293,15 @@ namespace YumVpn
             {
                 if (stop.WaitOne(0)) { Log("stopped while starting (" + e.Message + ")"); return; }   // Stop() cleans up
                 Log("failed: " + e.Message);
+                // 5.28.9 (CEO, GitHub #61): a session that is protected (it answered, a crash restart, a Reconnect) with the
+                // kill switch on never opens the internet by itself - not even when the engine itself fails. It ends like a
+                // crash: the filters stay and Windows starts it again (2 / 5 / 15 s); after that the VPN page shows
+                // "Blocked" with Reconnect and Turn VPN off.
+                if (holdOnFailure && Firewall.CountOurs(name) != 0)
+                {
+                    Log("protected session with the kill switch on: the block stays; ending so Windows starts the engine again");
+                    Environment.Exit(3);
+                }
                 failure = e.Message; Status("Failed", e.Message); Cleanup(); Status("Failed", e.Message);
                 if (SelfStop != null && !stop.WaitOne(0)) { try { SelfStop(); } catch (Exception) { } }
             }

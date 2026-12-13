@@ -174,4 +174,9 @@ try{
 if($src -notmatch 'listenPort = itf\.ListenPort;' -or $src -notmatch '\\"ListenPort\\":\{13\}' -or $src -notmatch 'keyId, EngineBuild, listenPort\);'){ throw 'The engine status does not report the listen port.' }
 $iOpen=$src.IndexOf('adapter = dll.Open("YUMRAM " + name);'); $iLog=$src.IndexOf('dll.SetLogger(loggerKeep)')
 if($iOpen -lt 0 -or $iLog -lt 0 -or $iOpen -gt $iLog){ throw 'The leftover-adapter check runs after the driver log is on (a normal clean start would log a driver ERROR).' }
+# 5.28.9 (CEO, GitHub #61): a protected session with the kill switch on never opens the internet when the engine itself
+# fails - it ends like a crash (filters kept, Windows restarts it).
+$iHold=$src.IndexOf('if (holdOnFailure && Firewall.CountOurs(name) != 0)'); $iClean=$src.IndexOf('failure = e.Message; Status("Failed", e.Message); Cleanup();')
+Assert-That ($iHold -gt 0 -and $iClean -gt $iHold -and $src.Substring($iHold,$iClean-$iHold).Contains('Environment.Exit(3)') -and $src.Contains('if (waiting) { waiting = false; answered = true; if (killSwitch) holdOnFailure = true;') -and $src.Contains('holdOnFailure = keepTrying;')) 'A protected engine that fails keeps the block and ends like a crash.'
+
 Write-Host ('VpnEngineTest passed ({0}).' -f $layout)
