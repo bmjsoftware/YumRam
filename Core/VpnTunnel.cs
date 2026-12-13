@@ -501,8 +501,12 @@ namespace YumVpn
             List<Guid> keys = Ours(engine, sublayer); int others = 1;
             try { others = 0; foreach (var s in OurSublayers(engine)) if (s.Key != sublayer) others++; } catch (Exception) { others = 1; }
             Ok(FwpmTransactionBegin0(engine, 0), "transaction");
-            try { int n = DeleteOurs(engine, keys, sublayer); if (others == 0) DropProvider(engine); Ok(FwpmTransactionCommit0(engine), "commit"); return n; }
+            int done;
+            try { done = DeleteOurs(engine, keys, sublayer); if (others == 0) DropProvider(engine); Ok(FwpmTransactionCommit0(engine), "commit"); }
             catch { FwpmTransactionAbort0(engine); throw; }
+            // Filters added between the listing and the transaction (a run still starting) would survive it: counted again.
+            int left = Ours(engine, sublayer).Count; if (left != 0) throw new Exception(left + " filters were added meanwhile and are still there");
+            return done;
         }
         // 5.28.9 (GitHub #61): removes tunnel "name"'s kill switch (its filters and sublayer; YUMRAM's provider only when no
         // other tunnel's sublayer is left) and nothing else. Used by a clean stop and by "--unblock <name>". Returns how
@@ -546,6 +550,7 @@ namespace YumVpn
                             int d;
                             try { d = DeleteOurs(e, keys, s.Key); Ok(FwpmTransactionCommit0(e), "commit"); }
                             catch { FwpmTransactionAbort0(e); throw; }
+                            int still = Ours(e, s.Key).Count; if (still != 0) throw new Exception(still + " filters were added meanwhile");
                             n += d; log(s.Value + ": its service is stopped - removed " + d + " filters and the sublayer");
                             removed(s.Value);
                         }
@@ -565,8 +570,7 @@ namespace YumVpn
             sublayer = KillSwitch.SublayerKey(tunnel);
             engine = OpenEngine();
             List<Guid> old;
-            try { old = Ours(engine, sublayer); } catch { Close(); throw; }
-            Ok(FwpmTransactionBegin0(engine, 0), "transaction");
+            try { old = Ours(engine, sublayer); Ok(FwpmTransactionBegin0(engine, 0), "transaction"); } catch { Close(); throw; }
             try
             {
                 // What a crashed run (or --block) left is replaced in the same transaction: the PC is never without the kill switch.
@@ -926,7 +930,7 @@ namespace YumVpn
         public Action SelfStop; string failure; volatile string lastState = "";
         readonly object gate = new object(); bool closed;
         public void Start() { started = DateTime.Now; failure = null; worker = new Thread(Run); worker.IsBackground = true; worker.Start(); }
-        public void Stop() { stop.Set(); if (worker != null && worker != Thread.CurrentThread) worker.Join(15000); Cleanup(); Status(failure != null ? "Failed" : "Stopped", failure ?? ""); }
+        public void Stop() { stop.Set(); if (worker != null && worker != Thread.CurrentThread) worker.Join(15000); Cleanup(); if (!keepOnStop) Status(failure != null ? "Failed" : "Stopped", failure ?? ""); }
 
         // 5.28.9 (GitHub #61): sessions. Before the kill switch's filters go on, a marker (<name>.session, in the status
         // folder: SYSTEM and administrators write, users read) records which Windows start it belongs to. On start: a
@@ -940,6 +944,20 @@ namespace YumVpn
         // only decide when BootId cannot be read. "bootid=<n>" alone is enough (the update step's <name>.protect).
         public const int ReconnectCommand = 128;   // service control code: reconnect in place (Reconnect below)
         public static bool IsReconnect(int command) { return command == ReconnectCommand; }
+        // 5.28.9 (GitHub #61): service control code 129 = stop for an engine update, the block stays (filters, marker, start
+        // with Windows) for the new engine to take over. Honoured only while the update step's <name>.protect of this
+        // Windows start is there (written as administrator) - otherwise ignored.
+        public const int StopKeepBlockCommand = 129;
+        public bool StopForUpdate()
+        {
+            if (MarkerBoot(ProtectFile) != 1) { Log("control 129 ignored: no VPN update is running"); return false; }
+            keepOnStop = true; Log("control: stop for the VPN update - the block stays for the new engine"); return true;
+        }
+        // 5.28.9 (GitHub #61): <name>.off - written by YumTunnelUnblock when it removed this tunnel's block (you turned the
+        // VPN off) - so a crash restart Windows still had pending stays off. A start by you (YUMRAM passes "connect")
+        // removes it; any other start honours it and stops.
+        public static string OffFileOf(string tunnel) { return Path.Combine(StatusRoot, tunnel + ".off"); }
+        public bool UserStart;
         public static readonly long SameBootSlackTicks = TimeSpan.FromMinutes(2).Ticks;   // clock corrections after the marker
         public static long BootTicks(DateTime utcNow, long uptimeMs) { return utcNow.Ticks - uptimeMs * TimeSpan.TicksPerMillisecond; }
         public static bool SameBoot(long markBoot, long markUptimeMs, long nowBoot, long nowUptimeMs)
@@ -959,7 +977,7 @@ namespace YumVpn
         }
         public static string MarkerText(long bootId, DateTime utcNow, long uptimeMs)
         {
-            return "bootid=" + bootId + " time=" + utcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + " boot=" + BootTicks(utcNow, uptimeMs) + " up=" + uptimeMs;
+            return "bootid=" + bootId + " time=" + utcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture) + " boot=" + BootTicks(utcNow, uptimeMs) + " up=" + uptimeMs;
         }
         // 1 = written in this Windows start, 2 = an earlier one (or unreadable).
         public static int MarkerAge(string text, long bootIdNow, DateTime utcNow, long uptimeMs)
@@ -982,13 +1000,19 @@ namespace YumVpn
         // 0 = no file, 1 = this Windows start, 2 = an earlier one.
         public static int MarkerBoot(string path)
         {
-            try { return File.Exists(path) ? MarkerAge(File.ReadAllText(path), CurrentBootId(), DateTime.UtcNow, (long)GetTickCount64()) : 0; }
-            catch (Exception) { return 2; }
+            // A file another program holds for a moment (a virus scanner) is read again, up to 5 s.
+            for (int i = 0; ; i++)
+            {
+                try { return File.Exists(path) ? MarkerAge(File.ReadAllText(path), CurrentBootId(), DateTime.UtcNow, (long)GetTickCount64()) : 0; }
+                catch (Exception) { if (i >= 9) return 2; Thread.Sleep(500); }
+            }
         }
         public static void WriteMarkerFor(string tunnel)
         {
-            Directory.CreateDirectory(StatusRoot);
-            File.WriteAllText(MarkerFileOf(tunnel), MarkerText(CurrentBootId(), DateTime.UtcNow, (long)GetTickCount64()), new UTF8Encoding(false));
+            // Written whole or not at all: a new file moved over the old one (a run killed meanwhile never leaves half a marker).
+            Directory.CreateDirectory(StatusRoot); string f = MarkerFileOf(tunnel), tmp = f + ".tmp";
+            File.WriteAllText(tmp, MarkerText(CurrentBootId(), DateTime.UtcNow, (long)GetTickCount64()), new UTF8Encoding(false));
+            if (File.Exists(f)) File.Replace(tmp, f, null); else File.Move(tmp, f);
         }
         string ServiceName { get { return "YumTunnel$" + name; } }
         string MarkerFile { get { return MarkerFileOf(name); } }
@@ -996,7 +1020,7 @@ namespace YumVpn
         string ProtectFile { get { return Path.Combine(StatusRoot, name + ".protect"); } }
         static string ServerFileOf(string tunnel) { return Path.Combine(StatusRoot, tunnel + ".server"); }
         string ServerFile { get { return ServerFileOf(name); } }
-        bool protectedSession; volatile bool holdOnFailure; volatile bool reconnectAsked; long attemptSince; volatile IPAddress resolved; int resolving; long startBootId = -1;
+        bool protectedSession, restartsSet; volatile bool holdOnFailure, keepOnStop; volatile bool reconnectAsked; long attemptSince; volatile IPAddress resolved; int resolving; long startBootId = -1;
 
         void WriteMarker() { WriteMarkerFor(name); }
         // The kill switch goes on: marker first, then the service restarts after a crash and (only with the marker) starts
@@ -1004,9 +1028,15 @@ namespace YumVpn
         // No marker = no kill switch: filters nothing could find after a power loss would lock you out.
         void Arm()
         {
-            try { WriteMarker(); Log("session marker written: a restart in this Windows session keeps the kill switch"); }
-            catch (Exception e) { throw new Exception("the session marker could not be written, so the kill switch was not turned on - " + e.Message); }
-            try { ServiceControl.SetRestarts(ServiceName); Log("service: restarts after a crash (2 s, 5 s, 15 s; count resets after a day)"); }
+            // A crash restart or an update start keeps the marker of this Windows start as it is (never rewritten under a block).
+            if (protectedSession && MarkerBoot(MarkerFile) == 1) Log("session marker of this Windows start kept");
+            else
+            {
+                try { WriteMarker(); Log("session marker written: a restart in this Windows session keeps the kill switch"); }
+                catch (Exception e) { throw new Exception("the session marker could not be written, so the kill switch was not turned on - " + e.Message); }
+            }
+            restartsSet = false;
+            try { ServiceControl.SetRestarts(ServiceName); restartsSet = true; Log("service: restarts after a crash (2 s, 5 s, 15 s; count resets after a day)"); }
             catch (Exception e) { Log("service: the crash restarts could not be set - " + e.Message); }
             try { ServiceControl.SetStart(ServiceName, ServiceControl.Auto); Log("service: starts with Windows until you disconnect (then it removes the kill switch and stays off)"); }
             catch (Exception e) { Log("service: could not be set to start with Windows - " + e.Message); }
@@ -1018,6 +1048,8 @@ namespace YumVpn
             if (!removed) { Log("the kill switch's filters are still there: the session marker and the start with Windows stay, so the next Windows start removes them"); return; }
             try { if (ServiceControl.StartType(ServiceName) == ServiceControl.Auto) { ServiceControl.SetStart(ServiceName, ServiceControl.Demand); Log("service: back to start on demand"); } }
             catch (Exception e) { Log("service: could not be set back to start on demand - " + e.Message); }
+            // Still starting with Windows: the marker stays, so that start (a marker from an earlier start) stops at once.
+            if (ServiceControl.StartType(ServiceName) != ServiceControl.Demand) { Log("service: not confirmed back to start on demand - the session marker stays"); return; }
             try { if (File.Exists(MarkerFile)) { File.Delete(MarkerFile); Log("session marker removed"); } }
             catch (Exception e) { Log("the session marker could not be removed - " + e.Message); }
         }
@@ -1085,7 +1117,12 @@ namespace YumVpn
         }
         void CheckNewBoot(DateTime sinceUtc)
         {
-            long now = CurrentBootId(); int type; bool ev = KernelBootSince(sinceUtc.AddSeconds(-60), out type);
+            // Only events after this process started: the one of the Windows start it began in is older (a cold start
+            // right before a connect or a suspend is not a new one).
+            DateTime from = sinceUtc.AddSeconds(-60), proc = DateTime.MinValue;
+            try { proc = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime(); } catch (Exception) { }
+            if (proc > from) from = proc;
+            long now = CurrentBootId(); int type; bool ev = KernelBootSince(from, out type);
             bool fresh = NewBootAfterResume(startBootId, now, ev, type);
             Log(string.Format("after the resume: Windows start {0} (this run began in {1}); boot event 27 since the suspend: {2} - {3}", now, startBootId, ev ? "type 0x" + type.ToString("x") : "none",
                 fresh ? "a NEW Windows start: removing the kill switch and staying off" : "the same Windows start: the tunnel goes on"));
@@ -1099,7 +1136,7 @@ namespace YumVpn
             {
                 try
                 {
-                    string q = "*[System[Provider[@Name='Microsoft-Windows-Kernel-Boot'] and (EventID=27) and TimeCreated[@SystemTime>='" + sinceUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ") + "']]]";
+                    string q = "*[System[Provider[@Name='Microsoft-Windows-Kernel-Boot'] and (EventID=27) and TimeCreated[@SystemTime>='" + sinceUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture) + "']]]";
                     var query = new System.Diagnostics.Eventing.Reader.EventLogQuery("System", System.Diagnostics.Eventing.Reader.PathType.LogName, q); query.ReverseDirection = true;
                     using (var r = new System.Diagnostics.Eventing.Reader.EventLogReader(query))
                         for (int i = 0; i < 3 && !found; i++)
@@ -1132,7 +1169,18 @@ namespace YumVpn
         {
             try
             {
-                OpenLog(); startBootId = CurrentBootId(); Log("starting " + name + " (engine " + EngineBuild + ", Windows start " + startBootId + ")");
+                OpenLog(); startBootId = CurrentBootId(); Log("starting " + name + " (engine " + EngineBuild + ", Windows start " + startBootId + ")" + (UserStart ? " - started by you" : ""));
+                string off = OffFileOf(name);
+                if (File.Exists(off))
+                {
+                    try { File.Delete(off); } catch (Exception) { }
+                    if (!UserStart)
+                    {
+                        Log("the VPN was turned off (Turn VPN off) while Windows still had a restart of the engine pending: staying off");
+                        if (SelfStop != null && !stop.WaitOne(0)) { try { SelfStop(); } catch (Exception) { } }
+                        return;
+                    }
+                }
                 int mark = MarkerBoot(MarkerFile), protect = MarkerBoot(ProtectFile);
                 if (protect != 0)
                 {
@@ -1155,6 +1203,7 @@ namespace YumVpn
                 bool crashed = mark == 1 && Firewall.CountOurs(name) != 0;   // -1 (cannot tell) counts as there
                 if (mark == 1 && !crashed) Log("session marker from this Windows start, but its kill switch was already removed: a new connect");
                 protectedSession = crashed || protect == 1;
+                holdOnFailure = protectedSession;   // until the options say whether the kill switch is on (they may fail to read)
                 if (crashed) Log("back after the engine stopped unexpectedly in this Windows session: the kill switch stays on and this run does not give up by itself");
                 string lastEndpoint = LastStatusEndpoint();
                 Status("Connecting", "");
@@ -1297,8 +1346,9 @@ namespace YumVpn
                 // kill switch on never opens the internet by itself - not even when the engine itself fails. It ends like a
                 // crash: the filters stay and Windows starts it again (2 / 5 / 15 s); after that the VPN page shows
                 // "Blocked" with Reconnect and Turn VPN off.
-                if (holdOnFailure && Firewall.CountOurs(name) != 0)
+                if (holdOnFailure && Firewall.CountOurs(name) != 0 && !stop.WaitOne(0))
                 {
+                    if (!restartsSet && fw != null) Log("protected session: Windows was not set to start the engine again - the block stays, the VPN page offers Reconnect and Turn VPN off");
                     Log("protected session with the kill switch on: the block stays; ending so Windows starts the engine again");
                     Environment.Exit(3);
                 }
@@ -1312,6 +1362,18 @@ namespace YumVpn
         {
             lock (gate)   // Stop() and a failing worker may both clean up
             {
+                if (keepOnStop)
+                {
+                    // Control 129 (the VPN update): only this run's handles close; the filters, the marker and the start with
+                    // Windows stay, so the internet stays blocked until the new engine takes over.
+                    closed = true;
+                    try { if (fw != null) fw.Keep(); } catch (Exception) { }
+                    fw = null;
+                    try { if (adapter != IntPtr.Zero && dll != null) { dll.SetState(adapter, 0); dll.Close(adapter); } } catch (Exception) { }
+                    adapter = IntPtr.Zero;
+                    Log("stopped for the VPN update: the block, the session marker and the start with Windows stay");
+                    return;
+                }
                 closed = true; bool removed = false;
                 using (var lk = WfpLock.Take(name, WfpLock.WaitMs))
                 {
@@ -1345,7 +1407,7 @@ namespace YumVpn
             }
             catch (Exception) { }
         }
-        protected override void OnStart(string[] args) { t.Start(); }
+        protected override void OnStart(string[] args) { t.UserStart = args != null && Array.IndexOf(args, "connect") >= 0; t.Start(); }
         protected override void OnStop() { t.Note("control: stop"); t.Stop(); }
         protected override void OnShutdown() { t.Note("control: shutdown"); t.Stop(); }
         // 5.28.9: 128 = reconnect in place; 15 = preshutdown; any other code is ignored.
@@ -1353,6 +1415,7 @@ namespace YumVpn
         {
             if (command == PreshutdownControl) { t.Note("control: preshutdown - stopping as on shutdown"); try { Stop(); } catch (Exception) { t.Stop(); } return; }
             if (Tunnel.IsReconnect(command)) t.Reconnect();
+            else if (command == Tunnel.StopKeepBlockCommand && t.StopForUpdate()) { try { Stop(); } catch (Exception) { t.Stop(); } }
         }
         protected override bool OnPowerEvent(PowerBroadcastStatus s)
         {
@@ -1494,7 +1557,7 @@ namespace YumVpn
                 {
                     Tools.Log("unblock service: started");
                     bool busy; int n = Firewall.RemoveStopped(delegate (string tunnel) { return ServiceControl.IsStopped("YumTunnel$" + tunnel); }, delegate (string s) { Tools.Log("unblock service: " + s); },
-                        delegate (string tunnel) { try { string m = Path.Combine(Tunnel.StatusRoot, tunnel + ".session"); if (File.Exists(m)) { File.Delete(m); Tools.Log("unblock service: " + tunnel + ": session marker removed"); } } catch (Exception e) { Tools.Log("unblock service: " + tunnel + ": the marker could not be removed - " + e.Message); } }, out busy);
+                        delegate (string tunnel) { Program.UnblockedOne(tunnel); }, out busy);
                     Tools.Log("unblock service: done, " + n + " filters removed" + (busy ? " (a tunnel was busy and left as it is)" : ""));
                     if (busy) ExitCode = 1;
                 }
@@ -1506,6 +1569,14 @@ namespace YumVpn
 
     public static class Program
     {
+        // YumTunnelUnblock removed this tunnel's block: a crash restart Windows may still have pending stays off (<name>.off,
+        // the service back to start on demand), then the marker goes.
+        internal static void UnblockedOne(string tunnel)
+        {
+            try { File.WriteAllText(Tunnel.OffFileOf(tunnel), "off", new UTF8Encoding(false)); } catch (Exception e) { Tools.Log("unblock service: " + tunnel + ": the off note could not be written - " + e.Message); }
+            try { if (ServiceControl.StartType("YumTunnel$" + tunnel) == ServiceControl.Auto) ServiceControl.SetStart("YumTunnel$" + tunnel, ServiceControl.Demand); } catch (Exception e) { Tools.Log("unblock service: " + tunnel + ": start on demand could not be set - " + e.Message); }
+            try { string m = Path.Combine(Tunnel.StatusRoot, tunnel + ".session"); if (File.Exists(m)) { File.Delete(m); Tools.Log("unblock service: " + tunnel + ": session marker removed"); } } catch (Exception e) { Tools.Log("unblock service: " + tunnel + ": the marker could not be removed - " + e.Message); }
+        }
         public static int Main(string[] args)
         {
             if (args.Length >= 2 && args[0] == "--check")   // parse a config and build the blob (no driver, no admin)
@@ -1528,7 +1599,7 @@ namespace YumVpn
                 ServiceBase.Run(new UnblockService());
                 return 0;
             }
-            if (args.Length != 1 || args[0].StartsWith("-") || args[0].IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return 2;
+            if (args.Length != 1 || !KillSwitch.ValidName(args[0])) return 2;
             ServiceBase.Run(new TunnelService(args[0]));
             return 0;
         }

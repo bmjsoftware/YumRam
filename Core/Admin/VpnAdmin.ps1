@@ -361,7 +361,8 @@ function Install-VpnEngine {
     Write-VpnFile -Path $new -Bytes ([IO.File]::ReadAllBytes($Source))
     if((Get-VpnFileSha256 -Path $new) -ne $Hash){ [IO.File]::Delete($new); throw 'YUMRAM''s VPN engine file changed after YUMRAM checked it, so it was not installed.' }
     $running=@(Get-Service -Name 'YumTunnel$*' -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' })
-    foreach($r in $running){ Stop-Service -Name $r.Name -Force -ErrorAction SilentlyContinue }
+    # 5.28.9 (GitHub #61): an engine that can keeps its block through the swap (Stop-VpnTunnelForUpdate).
+    foreach($r in $running){ try{ Stop-VpnTunnelForUpdate -N $r.Name.Substring(10) }catch{ Stop-Service -Name $r.Name -Force -ErrorAction SilentlyContinue } }
     try{
         if([IO.File]::Exists($exe)){ if([IO.File]::Exists($prev)){ [IO.File]::Delete($prev) }; [IO.File]::Move($exe,$prev) }
         [IO.File]::Move($new,$exe)
@@ -369,7 +370,7 @@ function Install-VpnEngine {
         if(-not [IO.File]::Exists($exe) -and [IO.File]::Exists($prev)){ [IO.File]::Move($prev,$exe) }
         throw
     } finally {
-        foreach($r in $running){ Start-Service -Name $r.Name -ErrorAction SilentlyContinue }
+        foreach($r in $running){ try{ Clear-VpnOffNote -N $r.Name.Substring(10) }catch{}; Start-Service -Name $r.Name -ErrorAction SilentlyContinue }
     }
     foreach($old in 'YumTunnel.sha256'){ $o=Join-Path $script:VpnRoot $old; if([IO.File]::Exists($o)){ [IO.File]::Delete($o) } }   # 5.28.3's source stamp
 }
@@ -399,8 +400,12 @@ function Add-VpnOwnTunnel {
     [void](Invoke-VpnSc ('description "{0}" "YUMRAM''s own WireGuard VPN tunnel with kill switch. Started and stopped from YUMRAM."' -f $svc))
     Set-VpnServiceAccess -Service $svc -UserSid $UserSid
     $pr=Get-VpnServiceProblem -Service $svc -Image $image; if($pr){ throw $pr }
+    # 5.28.9 (GitHub #61): its own SID (the kill switch lets only this service through) and the unblock service.
+    Set-VpnServiceSid -Service $svc
+    Install-VpnUnblockService -Source $exe -Hash $EngineHash
     # Connect and wait for the engine's verdict. Connected = the server answered (after the handshake). A server
     # that stays silent is disconnected again: with the kill switch on it would leave the PC without internet.
+    Clear-VpnOffNote -N $Name
     Restart-Service -Name $svc -Force -ErrorAction SilentlyContinue; if((Get-Service -Name $svc).Status -ne 'Running'){ Start-Service -Name $svc }
     $sf=Join-Path $script:VpnStatus ($Name+'.json'); $t0=(Get-Date).ToUniversalTime().AddSeconds(-2); $state=''
     for($i=0;$i -lt 60;$i++){
@@ -448,6 +453,151 @@ function Invoke-VpnUnblock {
     return ('The VPN''s internet block could not be removed: {0}' -f ([string]$r.Output).Trim())
 }
 
+function Get-VpnBootId {
+    # 5.28.9 (GitHub #61): Windows' start counter - it changes on every Windows start, Fast Startup too, not on sleep.
+    try{ return [long](Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters' -Name BootId -ErrorAction Stop).BootId }catch{ return -1 }
+}
+
+function Get-VpnTunnelEngine {
+    # The engine build tunnel $N last ran on (its status "Engine"); "" when unknown.
+    param([string]$N)
+    try{ $j=[IO.File]::ReadAllText((Join-Path $script:VpnStatus ($N+'.json'))) | ConvertFrom-Json; if($j.PSObject.Properties['Engine']){ return [string]$j.Engine } }catch{}
+    return ''
+}
+
+function Clear-VpnOffNote {
+    # <name>.off (YumTunnelUnblock: "turned off") would make the next start stop at once; a start from here is wanted.
+    param([string]$N)
+    $f=Join-Path $script:VpnStatus ($N+'.off'); if([IO.File]::Exists($f)){ [IO.File]::Delete($f) }
+}
+
+function Stop-VpnTunnelForUpdate {
+    # 5.28.9 (GitHub #61): stops tunnel $N's engine for an engine swap. Engine 5.28.9.1 and newer: <name>.protect of this
+    # Windows start, then control 129 - it stops keeping its block (filters, marker, start with Windows) for the new
+    # engine. An older engine (its block goes with it) or one that has not stopped after 20 s: a plain stop.
+    param([string]$N)
+    $svc='YumTunnel$'+$N; $keeps=$false
+    try{ $keeps=([version](Get-VpnTunnelEngine -N $N) -ge [version]'5.28.9.1') }catch{}
+    if($keeps){
+        Write-VpnFile -Path (Join-Path $script:VpnStatus ($N+'.protect')) -Bytes ((New-Object Text.UTF8Encoding $false).GetBytes(('bootid={0}' -f (Get-VpnBootId))))
+        [void](Invoke-VpnSc ('control "{0}" 129' -f $svc))
+        for($i=0;$i -lt 80;$i++){ if([string](Get-Service -Name $svc).Status -eq 'Stopped'){ return }; Start-Sleep -Milliseconds 250 }
+    }
+    Stop-Service -Name $svc -Force
+}
+
+function Copy-VpnEngineChecked {
+    # 5.28.9 (GitHub #61): the engine this YUMRAM ships, copied into the admin-only folder as $To and used only with the
+    # expected SHA-256 (checked on the copy, after it was written).
+    param([string]$Source,[string]$Hash,[string]$To)
+    if($Hash -notmatch '^[0-9A-Fa-f]{64}$'){ throw 'The request to update the VPN is incomplete.' }
+    if(-not $Source -or -not [IO.File]::Exists($Source)){ throw 'YUMRAM''s VPN engine (Core\YumTunnel.exe) is missing. Reinstall YUMRAM.' }
+    Write-VpnFile -Path $To -Bytes ([IO.File]::ReadAllBytes($Source))
+    if((Get-VpnFileSha256 -Path $To) -ne $Hash.ToUpperInvariant()){ [IO.File]::Delete($To); throw 'YUMRAM''s VPN engine file changed after YUMRAM checked it, so nothing was changed.' }
+}
+
+function Get-VpnUnblockSddl {
+    # YumTunnelUnblock's rights: SYSTEM and Administrators as for the tunnel services, signed-in users may look, and this
+    # account may only look at, start and stop it (LC RP WP RC). Pure text (tests use it).
+    param([string]$UserSid)
+    return ('D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLORC;;;IU)(A;;CCLCSWLORC;;;SU)(A;;LCRPWPRC;;;{0})' -f $UserSid)
+}
+
+function Install-VpnUnblockService {
+    # 5.28.9 (CEO, GitHub #61): "YumTunnelUnblock" - LocalSystem, start on demand, a copy of the engine run as
+    # "--unblock-service" (it ignores start arguments). Its only job: remove YUMRAM's kill-switch filters of tunnels whose
+    # service is stopped. This account may start it, so Turn VPN off and Disconnect never need a Windows prompt. Only a
+    # user action starts it (and YUMRAM's own start once, for a block left from an earlier Windows start).
+    param([string]$Source,[string]$Hash)
+    if($UserSid -notmatch '^S-1-5-21-\d+-\d+-\d+-\d+$'){ throw 'The request to update the VPN is incomplete.' }
+    $svc='YumTunnelUnblock'; $exe=Join-Path $script:VpnRoot 'YumUnblock.exe'
+    $have=$(if([IO.File]::Exists($exe)){ Get-VpnFileSha256 -Path $exe }else{ '' })
+    if($have -ne $Hash.ToUpperInvariant()){
+        if(Get-Service -Name $svc -ErrorAction SilentlyContinue){ Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue }
+        $tmp=Join-Path $script:VpnRoot ('YumUnblock-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
+        Copy-VpnEngineChecked -Source $Source -Hash $Hash -To $tmp
+        if([IO.File]::Exists($exe)){ [IO.File]::Delete($exe) }
+        [IO.File]::Move($tmp,$exe)
+    }
+    $image=('"{0}" --unblock-service' -f $exe); $bin=('"\"{0}\" --unblock-service"' -f $exe)
+    if(Get-Service -Name $svc -ErrorAction SilentlyContinue){ $r=Invoke-VpnSc ('config "{0}" type= own start= demand binPath= {1} obj= LocalSystem' -f $svc,$bin) }
+    else{ $r=Invoke-VpnSc ('create "{0}" type= own start= demand binPath= {1} obj= LocalSystem DisplayName= "YUMRAM VPN unblock"' -f $svc,$bin) }
+    if($r.Code -ne 0){ throw ('Windows did not add the VPN unblock service: {0}' -f $r.Output.Trim()) }
+    [void](Invoke-VpnSc ('description "{0}" "Removes YUMRAM''s VPN internet block of tunnels that are not running. Started when you turn the VPN off."' -f $svc))
+    $r=Invoke-VpnSc ('sdset "{0}" "{1}"' -f $svc,(Get-VpnUnblockSddl -UserSid $UserSid))
+    if($r.Code -ne 0){ throw ('Windows did not accept the VPN unblock service''s rights: {0}' -f $r.Output.Trim()) }
+    $pr=Get-VpnServiceProblem -Service $svc -Image $image; if($pr){ throw $pr }
+}
+
+function Set-VpnServiceSid {
+    # 5.28.9 (GitHub #61): the tunnel service gets its own SID (NT SERVICE\YumTunnel$<name>), so the kill switch lets only
+    # that service through - not a copy of YumTunnel.exe someone starts. Used from the service's next start.
+    param([string]$Service)
+    $r=Invoke-VpnSc ('sidtype "{0}" unrestricted' -f $Service)
+    if($r.Code -ne 0){ throw ('Windows did not give the tunnel service its own identity: {0}' -f $r.Output.Trim()) }
+}
+
+function Register-VpnBootCleanup {
+    # 5.28.9 (CEO, GitHub #61): a one-shot SYSTEM start-up task for the seconds of an engine swap - after a power loss
+    # then, it removes tunnel $N's block at the next Windows start (only a block from an earlier Windows start, with the
+    # tunnel off) and deletes itself. Made as administrator, so this account cannot change it.
+    param([string]$N)
+    if(-not (Test-VpnTunnelName $N)){ throw 'The tunnel name has characters Windows does not allow.' }
+    $exe=Join-Path $script:VpnRoot 'YumUnblock.exe'
+    $r=Invoke-VpnTool -File (Join-Path $script:VpnSys 'schtasks.exe') -Arguments ('/Create /F /TN "\YUMRAM\VPN boot cleanup {0}" /SC ONSTART /RU SYSTEM /RL HIGHEST /TR "\"{1}\" --boot-cleanup {0}"' -f $N,$exe) -TimeoutSeconds 60
+    if($r.Code -ne 0){ throw ('Windows did not add the start-up safety step: {0}' -f ([string]$r.Output).Trim()) }
+}
+
+function Unregister-VpnBootCleanup {
+    param([string]$N)
+    if(-not (Test-VpnTunnelName $N)){ return }
+    [void](Invoke-VpnTool -File (Join-Path $script:VpnSys 'schtasks.exe') -Arguments ('/Delete /F /TN "\YUMRAM\VPN boot cleanup {0}"' -f $N) -TimeoutSeconds 60)
+}
+
+function Update-VpnEngineKeepingBlock {
+    # 5.28.9 (CEO, GitHub #61) "Update VPN and reconnect": an engine from before 5.28.9.1 takes its kill switch along when
+    # it stops, so a plain swap would open the internet. In this order: check the new engine; set up YumTunnelUnblock;
+    # give the running tunnels' services their own SID; per running tunnel a start-up safety task, then its block as
+    # lasting filters the new engine takes over (--block writes the session marker first) and a "protected" mark; stop
+    # the old engine; swap; start with Windows on, then start (the new engine sets it back). A failure after the block
+    # leaves this PC blocked - Turn VPN off clears that without a prompt. A failure before it changes nothing.
+    if($UserSid -notmatch '^S-1-5-21-\d+-\d+-\d+-\d+$'){ throw 'The request to update the VPN is incomplete.' }
+    $exe=Join-Path $script:VpnRoot 'YumTunnel.exe'; $prev=Join-Path $script:VpnRoot 'YumTunnel.previous.exe'
+    $new=Join-Path $script:VpnRoot ('YumTunnel-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
+    Copy-VpnEngineChecked -Source $EngineFile -Hash $EngineHash -To $new
+    try{
+        Install-VpnUnblockService -Source $new -Hash $EngineHash
+        $running=@(Get-Service -Name 'YumTunnel$*' -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' } | ForEach-Object { $_.Name.Substring(10) } | Where-Object { Test-VpnTunnelName $_ })
+        foreach($n in @(@($running)+@($Name) | Sort-Object -Unique)){
+            $svc='YumTunnel$'+$n
+            if(Get-Service -Name $svc -ErrorAction SilentlyContinue){ Set-VpnServiceSid -Service $svc; Set-VpnServiceAccess -Service $svc -UserSid $UserSid }
+        }
+        $boot=Get-VpnBootId; $enc=New-Object Text.UTF8Encoding $false
+        foreach($n in $running){
+            Register-VpnBootCleanup -N $n
+            $r=Invoke-VpnTool -File $new -Arguments ('--block {0}' -f $n) -TimeoutSeconds 60
+            if($r.Code -ne 0){
+                # Not made lasting: undone (the old engine still runs with its own block, so nothing leaks).
+                [void](Invoke-VpnTool -File $new -Arguments ('--unblock {0}' -f $n) -TimeoutSeconds 60); Unregister-VpnBootCleanup -N $n
+                throw ('The VPN''s block could not be made lasting, so the VPN was not updated: {0}' -f ([string]$r.Output).Trim())
+            }
+            Write-VpnFile -Path (Join-Path $script:VpnStatus ($n+'.protect')) -Bytes ($enc.GetBytes(('bootid={0}' -f $boot)))
+        }
+        # From here a failure leaves the block on (the CEO's rule): "No answer", and Turn VPN off clears it.
+        foreach($n in $running){ Stop-VpnTunnelForUpdate -N $n }
+        if([IO.File]::Exists($exe)){ if([IO.File]::Exists($prev)){ [IO.File]::Delete($prev) }; [IO.File]::Move($exe,$prev) }
+        try{ [IO.File]::Move($new,$exe) }catch{ if(-not [IO.File]::Exists($exe) -and [IO.File]::Exists($prev)){ [IO.File]::Move($prev,$exe) }; throw }
+        foreach($n in $running){
+            $svc='YumTunnel$'+$n
+            [void](Invoke-VpnSc ('config "{0}" start= auto' -f $svc))
+            Clear-VpnOffNote -N $n
+            Start-Service -Name $svc
+            Unregister-VpnBootCleanup -N $n
+        }
+        foreach($old in 'YumTunnel.sha256'){ $o=Join-Path $script:VpnRoot $old; if([IO.File]::Exists($o)){ [IO.File]::Delete($o) } }
+    } finally { if([IO.File]::Exists($new)){ try{ [IO.File]::Delete($new) }catch{} } }
+}
+
 function Remove-VpnTunnel {
     # Both engines: the WireGuard app's tunnel service (through the app, when it is the signed one), YUMRAM's own
     # service, and the tunnel's config, options and status. Only files named after the checked tunnel name.
@@ -459,7 +609,8 @@ function Remove-VpnTunnel {
     # Its session marker goes only once the filters are gone (kept, the next Windows start still removes them).
     $unblocked=$false
     try{ $u=Invoke-VpnUnblock -N $Name; if($u){ $errs+=$u }else{ $unblocked=$true } }catch{ $errs+=$_.Exception.Message }
-    $gone=@((Join-Path $script:VpnWgStore ($Name+'.conf')),(Join-Path $script:VpnRoot ($Name+'.conf')),(Join-Path $script:VpnRoot ($Name+'.options')),(Join-Path $script:VpnStatus ($Name+'.json')),(Join-Path $script:VpnStatus ($Name+'.server')))
+    if($unblocked){ try{ Unregister-VpnBootCleanup -N $Name }catch{} }
+    $gone=@((Join-Path $script:VpnWgStore ($Name+'.conf')),(Join-Path $script:VpnRoot ($Name+'.conf')),(Join-Path $script:VpnRoot ($Name+'.options')),(Join-Path $script:VpnStatus ($Name+'.json')),(Join-Path $script:VpnStatus ($Name+'.server')),(Join-Path $script:VpnStatus ($Name+'.off')),(Join-Path $script:VpnStatus ($Name+'.protect')))
     if($unblocked){ $gone+=(Join-Path $script:VpnStatus ($Name+'.session')) }
     foreach($f in $gone){
         try{ if([IO.File]::Exists($f)){ [IO.File]::Delete($f) } }catch{ $errs+=$_.Exception.Message }
@@ -541,8 +692,12 @@ if($Action){
                 if($UserSid -match '^S-1-5-21-\d+-\d+-\d+-\d+$' -and (Get-Service -Name $svc -ErrorAction SilentlyContinue)){
                     Set-VpnServiceAccess -Service $svc -UserSid $UserSid
                     $pr=Get-VpnServiceProblem -Service $svc -Image ''; if($pr){ throw $pr }
+                    Set-VpnServiceSid -Service $svc
+                    Install-VpnUnblockService -Source (Join-Path $script:VpnRoot 'YumTunnel.exe') -Hash $EngineHash
                 }
             }
+            # 5.28.9 (CEO, GitHub #61): "Update VPN and reconnect" - the swap keeps the block (see Update-VpnEngineKeepingBlock).
+            'UpdateEngineKeep' { Update-VpnEngineKeepingBlock; $state='Updated' }
             default { throw 'Unknown request.' }
         }
     }catch{ $err+=$_.Exception.Message }

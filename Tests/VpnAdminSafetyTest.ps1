@@ -127,6 +127,12 @@ if(-not $Elevated){
     $sddl=Get-VpnServiceSddl -Current 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;S-1-5-21-1-2-3-1001)S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)' -UserSid 'S-1-5-21-1-2-3-1001'
     Assert-That ($sddl -match '\(A;;CCLCRPWPLOCRRC;;;S-1-5-21-1-2-3-1001\)S:\(AU;FA;' -and $sddl -notmatch 'CCDCLCSWRPWPDTLOCRSDRCWDWO;;;S-1-5-21') 'The rights are set fresh (a wider entry for the account is dropped; 5.28.9: plus CR, the reconnect control) and the audit part is kept.'
     Assert-That (-not (Get-VpnSddlProblem -Sddl $sddl)) 'The new rights pass the check.'
+    # 5.28.9 (CEO, GitHub #61): YumTunnelUnblock - this account may only look at, start and stop it.
+    $usd=Get-VpnUnblockSddl -UserSid 'S-1-5-21-1-2-3-1001'
+    Assert-That ($usd -match '\(A;;LCRPWPRC;;;S-1-5-21-1-2-3-1001\)$' -and -not (Get-VpnSddlProblem -Sddl $usd) -and $usd -notmatch ';;;(WD|BU|AU)\)') 'The unblock service: this account gets LC RP WP RC only; nobody else may start it.'
+    $admT=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\VpnAdmin.ps1'))
+    Assert-That ($admT -match "Join-Path \`$script:VpnRoot 'YumUnblock\.exe'" -and $admT -match 'Copy-VpnEngineChecked -Source \$Source -Hash \$Hash -To \$tmp' -and $admT -match '--unblock-service' -and $admT -match 'obj= LocalSystem DisplayName= "YUMRAM VPN unblock"' -and $admT -match 'Get-VpnServiceProblem -Service \$svc -Image \$image; if\(\$pr\)\{ throw \$pr \}\s*\}\s*function Set-VpnServiceSid') 'The unblock service runs its own hash-checked copy (an older engine never gets --unblock-service), as LocalSystem, checked after it was set.'
+    Assert-That ($admT -match "'sidtype `"\{0\}`" unrestricted'" -and $admT -match '/SC ONSTART /RU SYSTEM /RL HIGHEST' -and $admT -match '--boot-cleanup \{0\}') 'Tunnel services get their own SID; the start-up safety task runs the admin-only copy as SYSTEM.'
     Assert-That ([bool](Get-VpnSddlProblem -Sddl 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCRPWP;;;S-1-5-21-1-2-3-1001)')) 'A user who may change the service is caught.'
     Assert-That ([bool](Get-VpnSddlProblem -Sddl 'D:(A;;WD;;;BU)') -and [bool](Get-VpnSddlProblem -Sddl 'D:(A;;GA;;;WD)') -and [bool](Get-VpnSddlProblem -Sddl 'D:(A;;SD;;;IU)')) 'Re-permission, full and delete rights for others are caught.'
     Assert-That (-not (Get-VpnSddlProblem -Sddl 'D:(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)')) 'Looking at the service is fine.'

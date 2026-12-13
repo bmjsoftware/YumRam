@@ -112,7 +112,40 @@ try{
     Assert-That (-not (Test-YumVpnEngineOutdated -Name 'yum-Test-VPN') -and -not (Test-YumVpnEngineOutdated -Name 'never-ran')) 'The shipped engine, or no status at all (never run, WireGuard app): not outdated.'; Pass
     $adm=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\VpnAdmin.ps1')); $wg=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\WireGuard.ps1'))
     # 5.28.9 (GitHub #61): plus, for a tunnel added before 5.28.9, this account's service rights again (now with CR, the reconnect control).
-    Assert-That ($adm -match "(?s)'UpdateEngine' \{\s*Install-VpnEngine -Source \`$EngineFile -Hash \`$EngineHash; \`$state='Updated'\s*#[^\r\n]*\s*\`$svc='YumTunnel\`$'\+\`$Name\s*if\(\`$UserSid -match '\^S-1-5-21-\\d\+-\\d\+-\\d\+-\\d\+\`$' -and \(Get-Service -Name \`$svc -ErrorAction SilentlyContinue\)\)\{\s*Set-VpnServiceAccess -Service \`$svc -UserSid \`$UserSid\s*\`$pr=Get-VpnServiceProblem -Service \`$svc -Image ''; if\(\`$pr\)\{ throw \`$pr \}\s*\}\s*\}" -and $wg -match "ValidateSet\('Add','AddWireGuard','Remove','UpdateEngine'\)" -and $wg -match 'Start-YumVpnAdmin -Action UpdateEngine -Parameters @\{Name=\$Name;EngineFile=\$ef;EngineHash=') 'The engine update is the hash-checked install of the shipped YumTunnel.exe (and the account''s service rights again), nothing else.'; Pass
+    Assert-That ($adm -match "(?s)'UpdateEngine' \{\s*Install-VpnEngine -Source \`$EngineFile -Hash \`$EngineHash; \`$state='Updated'.*?Set-VpnServiceAccess -Service \`$svc -UserSid \`$UserSid.*?Set-VpnServiceSid -Service \`$svc\s*Install-VpnUnblockService -Source \(Join-Path \`$script:VpnRoot 'YumTunnel\.exe'\) -Hash \`$EngineHash" -and $adm -match "'UpdateEngineKeep' \{ Update-VpnEngineKeepingBlock; \`$state='Updated' \}" -and $wg -match "ValidateSet\('Add','AddWireGuard','Remove','UpdateEngine','UpdateEngineKeep'\)" -and $wg -match "Start-YumVpnAdmin -Action \`$\(if\(\`$KeepBlock\)\{'UpdateEngineKeep'\}else\{'UpdateEngine'\}\) -Parameters @\{Name=\`$Name;EngineFile=\`$ef;EngineHash=") 'The engine update is the hash-checked install of the shipped YumTunnel.exe (the account''s service rights again, its own SID, the unblock service); "Update VPN and reconnect" is UpdateEngineKeep.'; Pass
+    # 5.28.9 (CEO, GitHub #61): the order that keeps the block through the swap.
+    $fk=[regex]::Match($adm,'(?s)function Update-VpnEngineKeepingBlock \{.*?\n\}').Value
+    $order=@('Copy-VpnEngineChecked','Install-VpnUnblockService','Set-VpnServiceSid','Register-VpnBootCleanup','--block {0}','.protect','Stop-VpnTunnelForUpdate','[IO.File]::Move($new,$exe)','start= auto','Start-Service') | ForEach-Object { $fk.IndexOf($_) }; $order+=$fk.LastIndexOf('Unregister-VpnBootCleanup')
+    Assert-That ($fk -and @($order | Where-Object { $_ -lt 0 }).Count -eq 0 -and (($order -join ',') -eq ((@($order | Sort-Object)) -join ','))) ('The update keeps the block: check, unblock service, own SID, start-up task, lasting block, mark, stop, swap, start with Windows, start, task gone (positions {0}).' -f ($order -join ',')); Pass
+    Assert-That ($adm -match "control `"\{0\}`" 129" -and $adm -match "\[version\]\(Get-VpnTunnelEngine -N \`$N\) -ge \[version\]'5\.28\.9\.1'" -and $adm -match 'Stop-VpnTunnelForUpdate -N \$r\.Name\.Substring\(10\)') 'An engine 5.28.9.1+ is stopped for an update with control 129 (it keeps its block); older ones plainly.'; Pass
+
+    . (Join-Path $repoRoot 'Core\WireGuard.ps1'); function Get-YumVpnStatusFolder { $status }
+    # "Update VPN and reconnect" only for YUMRAM's engine from before 5.28.9.1, not while it is Blocked.
+    [IO.File]::WriteAllText((Join-Path $status 'yum-Test-VPN.json'),'{"Name":"yum-Test-VPN","State":"Connected","Engine":"5.28.8.1"}')
+    $tu=[pscustomobject]@{Name='yum-Test-VPN';Engine='YUMRAM';Blocked=$false}
+    Assert-That (Test-YumVpnUpdateToReconnect -Tunnel $tu) 'An engine from before 5.28.9.1: "Update VPN and reconnect".'; Pass
+    Assert-That (-not (Test-YumVpnUpdateToReconnect -Tunnel ([pscustomobject]@{Name='yum-Test-VPN';Engine='YUMRAM';Blocked=$true})) -and -not (Test-YumVpnUpdateToReconnect -Tunnel ([pscustomobject]@{Name='yum-Test-VPN';Engine='WireGuard'})) -and -not (Test-YumVpnUpdateToReconnect -Tunnel $null)) 'Not for a Blocked tunnel, the WireGuard app, or nothing.'; Pass
+    [IO.File]::WriteAllText((Join-Path $status 'yum-Test-VPN.json'),('{{"Name":"yum-Test-VPN","State":"Connected","Engine":"{0}"}}' -f [YumVpn.Tunnel]::EngineBuild))
+    Assert-That (-not (Test-YumVpnUpdateToReconnect -Tunnel $tu)) 'The shipped engine reconnects in place: plain Reconnect.'; Pass
+
+    # Session markers and the cleanup at YUMRAM's start (only a marker from an EARLIER Windows start, engine stopped).
+    Assert-That ((Get-YumWindowsBootId) -is [long]) 'Windows'' start counter is read (or -1).'; Pass
+    Assert-That (-not (Test-YumTunnelSessionMarker -Name 'yum-Test-VPN') -and (Get-YumTunnelSessionBootId -Name 'yum-Test-VPN') -eq -1) 'No marker: nothing.'; Pass
+    [IO.File]::WriteAllText((Join-Path $status 'yum-Test-VPN.session'),'bootid=249 time=2026-12-13T10:00:00Z boot=1 up=2')
+    Assert-That ((Test-YumTunnelSessionMarker -Name 'yum-Test-VPN') -and (Get-YumTunnelSessionBootId -Name 'yum-Test-VPN') -eq 249) 'The marker and its Windows start are read.'; Pass
+    function Get-YumWireGuardList { @([pscustomobject]@{Name='yum-Test-VPN';Engine='YUMRAM'},[pscustomobject]@{Name='never-ran';Engine='YUMRAM'}) }
+    $realUnblock=${function:Invoke-YumVpnUnblockStopped}; $script:UnblockRuns=0; function Invoke-YumVpnUnblockStopped { $script:UnblockRuns++; $true }
+    function Get-YumWindowsBootId { [long]249 }
+    $script:Yum['VpnBootCleanupDone']=$null; Invoke-YumVpnBootCleanupFallback
+    Assert-That ($script:UnblockRuns -eq 0) 'A marker from THIS Windows start: no automatic action (a crash restart may be on its way).'; Pass
+    function Get-YumWindowsBootId { [long]250 }
+    $script:Yum['VpnBootCleanupDone']=$null; Invoke-YumVpnBootCleanupFallback; Invoke-YumVpnBootCleanupFallback
+    Assert-That ($script:UnblockRuns -eq 1) 'A marker from an earlier Windows start with the engine stopped: the unblock service once per YUMRAM start.'; Pass
+    [IO.File]::Delete((Join-Path $status 'yum-Test-VPN.session'))
+    $script:Yum['VpnBootCleanupDone']=$null; Invoke-YumVpnBootCleanupFallback
+    Assert-That ($script:UnblockRuns -eq 1) 'No marker: no automatic action.'; Pass
+    Set-Item -Path Function:\Invoke-YumVpnUnblockStopped -Value $realUnblock
+    if(-not (Get-Service -Name 'YumTunnelUnblock' -ErrorAction SilentlyContinue)){ Assert-That (-not (Invoke-YumVpnUnblockStopped -WaitSeconds 1)) 'Without the unblock service: reported, nothing thrown.'; Pass }
     Assert-That ($sp -match "-not \`$State\['EngineUpdateAsked'\] -and \(Test-YumVpnEngineOutdated" -and $sp -match 'Start-YumVpnEngineUpdate -Name' -and $sp -notmatch 'Test-YumWarpKeyMismatch\) -or \(Test-YumVpnEngineOutdated' -and $sp -match "Details\.Text='YUMRAM needs Windows'' permission once to update its VPN part\.'; try\{ \`$ui\.Details\.Dispatcher\.Invoke" -and $sp -match "Invoke-YumSecurityAction -State \`$st -Action 'wgconnect'") 'CEO: an older engine gets the plain engine update (no new Cloudflare device), said in plain words before Windows'' prompt, then Connect goes ahead.'; Pass
     Assert-That ($sp -match "if\(\`$\(try\{ \[bool\]\(Test-YumWarpKeyMismatch\) \}catch\{ \`$false \}\)\)\{ \`$st\['WarpKeyFixNow'\]=\`$true" -and $sp -match "if\(\`$st\['WarpKeyFixNow'\]\)\{ \`$st\['WarpKeyFixNow'\]=\`$null; \`$st\['WarpKeyStale'\]=\`$true; try\{ Invoke-YumSecurityAction -State \`$st -Action 'warpfix'") 'A connect that fails with a key Cloudflare does not know is repaired right away (new device only then).'; Pass
     Assert-That ($sp -match "\`$st\['WarpKeyStale'\]=\`$true; try\{ Invoke-YumSecurityAction" -and $sp -match "if\(\`$stale\)\{'Your free VPN''s key was out of date; YUMRAM repairs it now - Windows asks for permission once\.'\}") 'CEO: that second prompt says why, so it does not look like a repeat.'; Pass

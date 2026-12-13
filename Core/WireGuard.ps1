@@ -299,7 +299,7 @@ function New-YumVpnStaging {
 
 function Start-YumVpnAdmin {
     # Starts the VPN helper as administrator (Windows asks). Returns @{Proc;ResultFile;Staging}; throws when refused.
-    param([ValidateSet('Add','AddWireGuard','Remove','UpdateEngine')][string]$Action,[hashtable]$Parameters=@{},[string]$Staging='')
+    param([ValidateSet('Add','AddWireGuard','Remove','UpdateEngine','UpdateEngineKeep')][string]$Action,[hashtable]$Parameters=@{},[string]$Staging='')
     $id=[guid]::NewGuid().ToString('N')
     $p=@{Action=$Action;ResultId=$id}; foreach($k in @($Parameters.Keys)){ $p[[string]$k]=[string]$Parameters[$k] }
     $proc=Start-YumVerifiedAdminScript -Name 'VpnAdmin.ps1' -Parameters $p
@@ -320,11 +320,12 @@ function Read-YumVpnAdminResult {
 
 function Start-YumVpnEngineUpdate {
     # 5.28.8: the administrator helper installs the YumTunnel.exe this YUMRAM ships (one Windows prompt).
-    param([string]$Name)
+    # 5.28.9 (CEO, GitHub #61): -KeepBlock = "Update VPN and reconnect" (the swap keeps the running tunnels' block).
+    param([string]$Name,[switch]$KeepBlock)
     $ef=Join-Path ([string]$script:Yum.Root) 'Core\YumTunnel.exe'
     if(-not [IO.File]::Exists($ef)){ throw 'YUMRAM''s VPN engine (Core\YumTunnel.exe) is missing. Reinstall YUMRAM.' }
     # 5.28.9 (GitHub #61): with this account's SID, so a tunnel added earlier gets the reconnect right (CR) too.
-    return (Start-YumVpnAdmin -Action UpdateEngine -Parameters @{Name=$Name;EngineFile=$ef;EngineHash=(Get-FileHash -LiteralPath $ef -Algorithm SHA256).Hash;UserSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value})
+    return (Start-YumVpnAdmin -Action $(if($KeepBlock){'UpdateEngineKeep'}else{'UpdateEngine'}) -Parameters @{Name=$Name;EngineFile=$ef;EngineHash=(Get-FileHash -LiteralPath $ef -Algorithm SHA256).Hash;UserSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value})
 }
 
 function Remove-YumVpnStaging { param($Job) try{ $f=[string]$Job.Staging; if($f -and [IO.File]::Exists($f)){ [IO.File]::Delete($f) } }catch{} }
@@ -384,7 +385,8 @@ function Set-YumWireGuardTunnelState {
             if($Connect){
                 # 5.27.6: a YUMRAM tunnel that failed is started fresh (never reported as connected while it is down).
                 if($sc.Status -eq 'Running' -and $svcName -like 'YumTunnel$*'){ $st=Get-YumOwnTunnelStatus -Name $Name; if($st -and [string]$st.State -eq 'Failed'){ $sc.Stop(); $sc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15)); $sc.Refresh() } }
-                if($sc.Status -ne 'Running'){ $sc.Start(); $sc.WaitForStatus('Running',[TimeSpan]::FromSeconds(15)) }
+                # 5.28.9 (GitHub #61): "connect" tells YUMRAM's engine you started it (a Turn VPN off note no longer applies).
+                if($sc.Status -ne 'Running'){ if($svcName -like 'YumTunnel$*'){ $sc.Start([string[]]@('connect')) }else{ $sc.Start() }; $sc.WaitForStatus('Running',[TimeSpan]::FromSeconds(15)) }
             }
             elseif($svcName -like 'YumTunnel$*'){
                 # 5.28.9 (GitHub #61): an engine that crashed or was killed leaves its kill switch on; only the engine (started,
@@ -395,17 +397,93 @@ function Set-YumWireGuardTunnelState {
                 if($plan.WaitSeconds -gt 0){ try{ $sc.WaitForStatus('Running',[TimeSpan]::FromSeconds($plan.WaitSeconds)) }catch{}; $sc.Refresh() }
                 if($plan.Action -eq 'StartStop' -and $sc.Status -eq 'Stopped'){
                     try{ Write-YumLog ('WireGuard: {0} - its engine had stopped with the kill switch on; starting it to remove the kill switch.' -f $Name) }catch{}
-                    $sc.Start(); $sc.WaitForStatus('Running',[TimeSpan]::FromSeconds(15)); $sc.Refresh()
+                    try{ $sc.Start(); $sc.WaitForStatus('Running',[TimeSpan]::FromSeconds(15)) }catch{ try{ Write-YumLog ('WireGuard: {0} - its engine did not start: {1}' -f $Name,$_.Exception.Message) }catch{} }
+                    $sc.Refresh()
                 }
-                if($plan.Action -ne 'None' -and $sc.Status -ne 'Stopped'){ $sc.Stop(); $sc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30)) }
+                if($plan.Action -ne 'None' -and $sc.Status -ne 'Stopped'){ $sc.Stop(); $sc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30)); $sc.Refresh() }
+                # 5.28.9 (CEO, GitHub #61): a block still there with the engine off (it could not start, a failed update, an
+                # engine from before 5.28.9.1): YumTunnelUnblock removes it - this account may start it, no prompt.
+                if($sc.Status -eq 'Stopped' -and (Test-YumTunnelSessionMarker -Name $Name)){ [void](Invoke-YumVpnUnblockStopped) }
                 $st=Get-YumOwnTunnelStatus -Name $Name
-                if($plan.Action -eq 'StartStop' -and $st -and $st.PSObject.Properties['State'] -and [string]$st.State -in 'Connected','Connecting'){ throw 'the kill switch could not be removed' }
+                if(Test-YumTunnelSessionMarker -Name $Name){ throw 'the kill switch could not be removed' }
+                if($plan.Action -eq 'StartStop' -and $st -and $st.PSObject.Properties['State'] -and [string]$st.State -in 'Connected','Connecting' -and $sc.Status -ne 'Stopped'){ throw 'the kill switch could not be removed' }
             }
             else{ if($sc.Status -ne 'Stopped'){ $sc.Stop(); $sc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15)) } }
         } finally { $sc.Dispose() }
         try{ Write-YumLog ('WireGuard: {0} {1}.' -f $Name,$(if($Connect){'connected'}else{'disconnected'})) }catch{}
         return $true
     }catch{ try{ Write-YumLog ('WireGuard: {0} could not be {1}: {2}' -f $Name,$(if($Connect){'connected'}else{'disconnected'}),$_.Exception.Message) }catch{}; return $false }
+}
+
+function Test-YumTunnelSessionMarker {
+    # 5.28.9 (GitHub #61): YumTunnel.exe 5.28.9.1+ keeps "<name>.session" while its kill switch is (or may be) on: written
+    # before the block is added, deleted only after it is removed. Readable by this account, written only by the engine.
+    param([string]$Name)
+    try{ return [IO.File]::Exists((Join-Path (Get-YumVpnStatusFolder) ($Name+'.session'))) }catch{ return $false }
+}
+
+function Get-YumTunnelSessionBootId {
+    # The Windows start the marker was written in (-1 = unknown).
+    param([string]$Name)
+    try{ $m=[regex]::Match([IO.File]::ReadAllText((Join-Path (Get-YumVpnStatusFolder) ($Name+'.session'))),'bootid=(\d+)'); if($m.Success){ return [long]$m.Groups[1].Value } }catch{}
+    return [long]-1
+}
+
+function Get-YumWindowsBootId {
+    # Windows' start counter (changes on every start, Fast Startup too; not on sleep). -1 = unknown.
+    try{ return [long](Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters' -Name BootId -ErrorAction Stop).BootId }catch{ return [long]-1 }
+}
+
+function Invoke-YumVpnUnblockStopped {
+    # 5.28.9 (CEO, GitHub #61): starts YumTunnelUnblock (this account may; no prompt). It removes YUMRAM's kill-switch
+    # filters of tunnels that are not running, then stops by itself. Only from a user action (Turn VPN off, Disconnect)
+    # and YUMRAM's own start for a block from an earlier Windows start - never from a timer or a crash.
+    param([int]$WaitSeconds=20)
+    try{
+        Add-Type -AssemblyName System.ServiceProcess -ErrorAction SilentlyContinue
+        $sc=New-Object System.ServiceProcess.ServiceController ('YumTunnelUnblock')
+        try{
+            if($sc.Status -eq 'Stopped'){ $sc.Start() }
+            try{ $sc.WaitForStatus('Running',[TimeSpan]::FromSeconds(5)) }catch{}
+            $sc.Refresh(); if($sc.Status -ne 'Stopped'){ $sc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds($WaitSeconds)) }
+        } finally { $sc.Dispose() }
+        try{ Write-YumLog 'VPN: the unblock service removed the block of tunnels that are off.' }catch{}
+        return $true
+    }catch{ try{ Write-YumLog ('VPN: the unblock service could not run: {0}' -f $_.Exception.Message) }catch{}; return $false }
+}
+
+function Invoke-YumVpnBootCleanupFallback {
+    # 5.28.9 (CEO, GitHub #61): once per YUMRAM start - a tunnel whose session marker is from an EARLIER Windows start and
+    # whose engine is stopped still blocks the internet (a power loss mid-update, an engine that did not start at boot):
+    # YumTunnelUnblock removes it, logged as "boot cleanup". Never for a marker from this Windows start (a crash restart may
+    # be on its way), never without a marker.
+    if($script:Yum['VpnBootCleanupDone']){ return }; $script:Yum['VpnBootCleanupDone']=$true
+    try{
+        $now=Get-YumWindowsBootId; if($now -lt 0){ return }
+        $hit=@()
+        foreach($t in @(Get-YumWireGuardList)){
+            $n=[string]$t.Name; if(-not (Test-YumTunnelSessionMarker -Name $n)){ continue }
+            $b=Get-YumTunnelSessionBootId -Name $n; if($b -lt 0 -or $b -eq $now){ continue }
+            $svc=$null; try{ $svc=Get-Service -Name ('YumTunnel$'+$n) -ErrorAction Stop }catch{}
+            if($svc -and [string]$svc.Status -ne 'Stopped'){ continue }
+            $hit+=$n
+        }
+        if(-not $hit.Count){ return }
+        try{ Write-YumLog ('VPN: boot cleanup - a block from an earlier Windows start is still there ({0}).' -f ($hit -join ', ')) }catch{}
+        [void](Invoke-YumVpnUnblockStopped)
+    }catch{ try{ Write-YumLog ('VPN: boot cleanup failed: {0}' -f $_.Exception.Message) }catch{} }
+}
+
+function Test-YumVpnUpdateToReconnect {
+    # 5.28.9 (CEO, GitHub #61): a YUMRAM tunnel on an engine from before 5.28.9.1 cannot reconnect while keeping its block -
+    # its "No answer" button is "Update VPN and reconnect" (one Windows prompt; the swap keeps the block).
+    param($Tunnel)
+    try{
+        if($null -eq $Tunnel -or -not $Tunnel.PSObject.Properties['Engine'] -or [string]$Tunnel.Engine -ne 'YUMRAM'){ return $false }
+        if($Tunnel.PSObject.Properties['Blocked'] -and [bool]$Tunnel.Blocked){ return $false }
+        $n=[string]$Tunnel.Name
+        return ((Test-YumVpnEngineOutdated -Name $n) -and -not (Test-YumTunnelReconnectInPlace -Name $n))
+    }catch{ return $false }
 }
 
 function Test-YumTunnelReconnectInPlace {
