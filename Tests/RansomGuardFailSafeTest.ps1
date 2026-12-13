@@ -97,8 +97,19 @@ try{
     Assert-That ((Test-Suspended $k1.Id) -and (Test-Suspended $k4.Id)) 'Reading them resumes nothing.'
     $left=[IO.File]::ReadAllText([YumScan.RansomGuard]::LeaseFile)
     Assert-That ($left -match ('^{0}\|{1}\|' -f $k1.Id,$s1) -and $left -notmatch '999999' -and $left -notmatch ('(?m)^{0}\|' -f $k4.Id)) 'Stale records are dropped; the real pause stays.'
+    # QA NO-GO (5.28.8): a pause kept by 5.28.7 ("pid|start|0" - no file name, no reason) must be asked about, not crash.
+    $k5=Start-Sleeper; $kids.Add($k5); Start-Sleep -Milliseconds 800; Suspend-Raw $k5.Id; $s5=[YumScan.RansomGuard]::StartTimeOf($k5.Id)
+    [IO.File]::AppendAllText([YumScan.RansomGuard]::LeaseFile,('{0}|{1}|0' -f $k5.Id,$s5)+"`r`n")
+    $old=@([YumScan.RansomGuard]::PendingIncidents() | Where-Object { $_.Pid -eq $k5.Id })
+    Assert-That ($old.Count -eq 1 -and $old[0].Restored -and $old[0].Name -eq 'powershell.exe' -and [string]$old[0].File -eq '') ('A 5.28.7 pause is found again ({0}).' -f $old.Count)
+    $t5=Get-YumRansomIncidentText -Incident $old[0]
+    Assert-That ($t5 -match 'still paused and waiting for your answer' -and $t5 -match 'powershell\.exe' -and $t5 -notmatch 'It \.' -and $t5 -notmatch '``n' -and $t5 -notmatch ' in \.') ('A pause with no file name or reason gets a clean question: '+$t5)
+    $script:answer='Keep'; $script:askedNames=@()
+    Assert-That ((Confirm-YumExitWithPausedPrograms -Ask { param($i) $script:askedNames+=$i.Name; 'Keep' }) -and $script:askedNames -contains 'powershell.exe') 'The exit question handles it too.'
+    $r5=Invoke-YumRansomIncidentAction -Incident $old[0] -Action Resume
+    Assert-That ($r5.Success -and -not (Test-Suspended $k5.Id) -and -not [YumScan.RansomGuard]::HasLease($k5.Id,$s5)) 'Answering it resumes it and forgets the record.'
     $t1=Get-YumRansomIncidentText -Incident $pend[0]
-    Assert-That ($t1 -match 'still paused and waiting for your answer' -and $t1 -match 'stays paused until you choose' -and $t1 -notmatch 'by itself') 'The question says it stays paused until you choose.'
+    Assert-That ($t1 -match 'still paused and waiting for your answer' -and $t1.Contains("`n`nIt renamed 14") -and $t1 -match 'stays paused until you choose' -and $t1 -notmatch 'by itself') 'The question says it stays paused until you choose.'
     # CEO (5.28.8): exiting YUMRAM with a program still paused asks first: End / carry on / keep it paused and close / don't close.
     $asked=@(); $ask={ param($i) $script:askedNames+=$i.Name; $script:answer }
     $script:askedNames=@(); $script:answer='Cancel'

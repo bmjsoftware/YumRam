@@ -105,12 +105,12 @@ function Invoke-YumRansomGuardWatch {
 
 function Get-YumRansomIncidentText {
     param($Incident)
-    $folder=Split-Path -Parent ([string]$Incident.File)
+    $folder=$(if([string]$Incident.File){ Split-Path -Parent ([string]$Incident.File) }else{ '' })   # 5.28.8 (QA): a pause kept by 5.28.7 has no file name
     if($Incident.Pid -and $Incident.Paused){
         # 5.28.8 (QA/CEO): it stays paused until you choose - no timer, and closing YUMRAM does not let it go either.
         $where=$(if($folder){' in {0}' -f $folder}else{''})
         if($Incident.PSObject.Properties['Restored'] -and [bool]$Incident.Restored){
-            return ("YUMRAM paused this program earlier because it acted like ransomware. It is still paused and waiting for your answer.`n`n{0}`n{1}`n`nIt {2}{3}.`n`nYes: end it and move it to quarantine (you can put it back later).`nNo: it is yours - let it carry on.`n`nIt stays paused until you choose." -f $Incident.Name,$Incident.ExePath,$Incident.Reason,$where)
+            return ("YUMRAM paused this program earlier because it acted like ransomware. It is still paused and waiting for your answer.`n`n{0}`n{1}{2}`n`nYes: end it and move it to quarantine (you can put it back later).`nNo: it is yours - let it carry on.`n`nIt stays paused until you choose." -f $Incident.Name,$Incident.ExePath,$(if([string]$Incident.Reason){ ("`n`nIt {0}{1}." -f $Incident.Reason,$where) }else{ '' }))
         }
         return ("YUMRAM paused a program that is acting like ransomware.`n`n{0}`n{1}`n`nIt {2}{3} - ransomware does this while it locks your files. It {4}.`n`nYes: end it and move it to quarantine (you can put it back later).`nNo: it is yours - let it carry on.`n`nIt stays paused until you choose." -f $Incident.Name,$Incident.ExePath,$Incident.Reason,$where,$Incident.How)
     }
