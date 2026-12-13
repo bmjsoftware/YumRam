@@ -215,7 +215,7 @@ function Invoke-YumCleanupCore {
         # only use CPU nobody else wants, so a held-back background hog no longer pauses RAM care for as long
         # as it runs (measured complaint: changing CPU care seemed to stop RAM cleaning).
         $cpuForSafety=[double]$snapshot.CPU
-        try{ $cb=$script:Yum['CpuBalance']; if($null -ne $cb -and $null -ne $cb.Restrained){ $held=0.0; foreach($r in @($cb.Restrained.Values)){ try{$held+=[double]$r.LastPercent}catch{} }; $cpuForSafety=[math]::Max(0.0,$cpuForSafety-$held) } }catch{}
+        try{ $cb=$script:Yum['CpuBalance']; if($null -ne $cb -and $null -ne $cb.Restrained){ $held=0.0; $rh=$cb.Restrained; [System.Threading.Monitor]::Enter($rh.SyncRoot); try{ $ra=New-Object object[] ($rh.Count); $rh.Values.CopyTo($ra,0) }finally{ [System.Threading.Monitor]::Exit($rh.SyncRoot) }; foreach($r in $ra){ try{$held+=[double]$r.LastPercent}catch{} }; $cpuForSafety=[math]::Max(0.0,$cpuForSafety-$held) } }catch{}
         if(-not $decision.Emergency -and $cpuForSafety -ge [double]$script:Yum.Config.MaxCPUPercent){return [pscustomobject]@{Success=$true;Skipped=$true;Reason='CPU safety limit'}}
         if(-not $Force -and -not $decision.ShouldClean){return [pscustomobject]@{Success=$true;Skipped=$true;Reason=$decision.Reason}}
 

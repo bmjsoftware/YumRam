@@ -419,6 +419,20 @@ function Get-YumGamingAdvice {
     return [pscustomobject]@{Level=$best;Reason=($src+': with a {0}game and a {1} background load, {2} gave {3:N0} % better 1 % lows than {4}, so {2} is used while you play.' -f $(if($gc){$gc.ToLower()+' '}else{''}),$(if($hk -eq 'Saturating'){'heavy'}else{'partial'}),$best,(($bestRatio-1)*100),$CurrentLevel)}
 }
 
+function Get-YumCpuBalanceHeld {
+    # 5.28.8: a copy of the programs CPU care is holding back, safe from any thread. The CPU care worker adds and removes
+    # them every second; enumerating the live table from the window or Free RAM at that moment threw "Collection was
+    # modified" (the synchronized table locks writes, not enumeration). The copy is taken under the table's own lock.
+    param($State=$null)
+    $st=$State; if($null -eq $st){ $st=$script:Yum['CpuBalance'] }
+    if($null -eq $st){ return @() }
+    $h=$st['Restrained']; if($null -eq $h){ return @() }
+    $lock=$h.SyncRoot
+    [System.Threading.Monitor]::Enter($lock)
+    try{ $a=New-Object object[] ($h.Count); $h.Values.CopyTo($a,0) }finally{ [System.Threading.Monitor]::Exit($lock) }
+    return ,$a
+}
+
 function Invoke-YumCpuBalanceTick {
     $st=Get-YumCpuBalanceState
     $cfg=Get-YumCpuBalanceSettings
@@ -677,7 +691,7 @@ function Get-YumCpuBalanceSummary {
     $st=Get-YumCpuBalanceState;$cfg=Get-YumCpuBalanceSettings
     if(-not $cfg.Enabled){return [pscustomobject]@{Text='Off. Busy background programs can make the app you are using stutter.';Count='';Active=$false}}
     $today=(Get-Date).ToString('yyyy-MM-dd');$n=if($st.Day -eq $today){[int]$st.TodayCount}else{0}
-    $held=@($st.Restrained.Values)
+    $held=@(Get-YumCpuBalanceHeld -State $st)
     $text=if($held.Count -gt 0){'Holding back {0} so what you are using stays smooth.' -f ((@($held | ForEach-Object { '{0} ({1:N0}% CPU{2})' -f $_.Name,[double]$_.LastPercent,$(if([uint64]$_.RoomMask -ne 0){', room made'}elseif([string]$_.AppliedPriority -eq 'Idle'){', efficiency mode'}else{''}) })) -join ', ')}else{'Watching. Nothing is hogging the CPU (PC at {0:N0}%).' -f [double]$st.SystemPercent}
     $top=@();try{$top=@($st['Top'])}catch{}
     if($held.Count -eq 0 -and $top.Count -gt 0){$text='Watching. Busiest now: {0} (PC at {1:N0}%).' -f ($top -join ', '),[double]$st.SystemPercent}

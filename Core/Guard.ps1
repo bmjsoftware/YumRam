@@ -362,10 +362,39 @@ function Complete-YumFileGuardScan {
 }
 
 function Stop-YumFileGuard {
+    # 5.28.8: never waits for a batch. Ps.Stop() (and Dispose of a busy pipeline or runspace) waits until the scan
+    # reaches a point where it can stop - a file stuck on a slow or hung drive could hold the Guard worker (real-time
+    # checks, ransomware guard, alerts) for as long as it took. The batch is asked to stop and set aside; its pipeline
+    # and runspace are freed by a later tick once it has stopped (Clear-YumFileGuardAbandoned). The next batch gets a
+    # fresh runspace.
     $fg=$script:Yum['FileGuard']; if($null -eq $fg){ return }
     try{ if($fg.Watch){ $fg.Watch.Dispose() } }catch{}; $fg.Watch=$null
-    try{ if($fg.Job){ $fg.Job.Ps.Stop(); $fg.Job.Ps.Dispose() } }catch{}; $fg.Job=$null
-    try{ if($fg.Runspace){ $fg.Runspace.Dispose() } }catch{}; $fg.Runspace=$null
+    if($fg.Job -or $fg.Runspace){
+        $ps=$null; if($fg.Job){ $ps=$fg.Job.Ps }
+        if($ps){ try{ [void]$ps.BeginStop($null,$null) }catch{} }
+        Get-YumFileGuardAbandoned | ForEach-Object { [void]$_.Add([pscustomobject]@{Ps=$ps;Runspace=$fg.Runspace;Since=[datetime]::UtcNow}) }
+    }
+    $fg.Job=$null; $fg.Runspace=$null
+    Clear-YumFileGuardAbandoned
+}
+
+function Get-YumFileGuardAbandoned {
+    # The batches Stop-YumFileGuard set aside (a list kept on $script:Yum so every tick sees the same one).
+    if($null -eq $script:Yum['FileGuardAbandoned']){ $script:Yum['FileGuardAbandoned']=New-Object System.Collections.ArrayList }
+    return ,$script:Yum['FileGuardAbandoned']
+}
+
+function Clear-YumFileGuardAbandoned {
+    # Frees a set-aside batch once it has stopped - never waits for one that has not. Returns how many are still busy.
+    $list=Get-YumFileGuardAbandoned
+    foreach($e in @($list)){
+        $state=''; try{ if($e.Ps){ $state=[string]$e.Ps.InvocationStateInfo.State } }catch{}
+        if($e.Ps -and $state -notin @('Stopped','Completed','Failed','NotStarted','Disconnected')){ continue }
+        try{ if($e.Ps){ $e.Ps.Dispose() } }catch{}
+        try{ if($e.Runspace){ $e.Runspace.Dispose() } }catch{}
+        [void]$list.Remove($e)
+    }
+    return $list.Count
 }
 
 function Invoke-YumFileGuardTick {
@@ -373,6 +402,7 @@ function Invoke-YumFileGuardTick {
     if($script:Yum.Config['GuardEnabled'] -eq $false -or $script:Yum.Config['GuardFiles'] -eq $false){ Stop-YumFileGuard; return }
     if($null -eq $script:Yum['FileGuard']){ $script:Yum['FileGuard']=@{Watch=$null;Runspace=$null;Job=$null;Checked=0;Retry=@{};LastWork=[datetime]::UtcNow;Window=[datetime]::UtcNow;InWindow=0;CapLogged=$false;Exclude=@()} }
     $fg=$script:Yum['FileGuard']
+    if(@(Get-YumFileGuardAbandoned).Count){ $null=Clear-YumFileGuardAbandoned }
     if($null -eq $fg.Watch){
         Initialize-YumFileWatchType
         $folders=@(Get-YumFileGuardFolders)

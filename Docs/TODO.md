@@ -153,8 +153,8 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (done in 5.28.8, group 4: Defender rows/actions gone, Undo of an earlier boost kept; ClamAv.ps1 stays loaded - it now holds YUMRAM's own threat database and quarantine) **Security leftovers from the old engines**: Defender rows/boost/PUA/exclusions still shown and Defender.ps1 +
       ClamAv.ps1 still loaded by every security job (SecurityPage.ps1:14, 407, 427-454, 996-1022; Security.ps1:89-109).
 - **Smaller** (8, CEO group 6):
-  - [ ] CPU card reads Restrained.Values without a lock (MainWindow.ps1:698)
-  - [ ] Guard watchdog Ps.Stop() can block (Guard.ps1:386)
+  - [x] (done in 5.28.8, group 6) CPU card reads Restrained.Values without a lock (MainWindow.ps1:698) - also the CPU care summary and Free RAM; Get-YumCpuBalanceHeld
+  - [x] (done in 5.28.8, group 6) Guard watchdog Ps.Stop() can block (Guard.ps1:386) - BeginStop, set aside, freed once stopped
   - [ ] One access-denied folder skips the whole subtree (ScanEngine.cs:2133)
   - [ ] Kill switch only for /0 routes (VpnTunnel.cs:468-470)
   - [x] (done in 5.28.8, group 1: d9028ba, 6c077e6, a976a25) Unsigned threat database accepted until a signed one was seen; CI signer

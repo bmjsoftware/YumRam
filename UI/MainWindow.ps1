@@ -745,7 +745,7 @@ function Update-YumCpuCardUi {
         $top=@();try{$top=@($st['Top'])}catch{}
         $ui.CpuBusiest.Text=if($top.Count -gt 0){'Busiest: '+($top -join ', ')}else{''}
         $cfg=Get-YumCpuBalanceSettings
-        $held=@($st.Restrained.Values).Count
+        $held=@(Get-YumCpuBalanceHeld -State $st).Count   # 5.28.8: a locked copy (the CPU care worker changes it every second)
         $status=if(-not $cfg.Enabled){'Care off'}elseif([bool]$st['Gaming']){'Gaming'}elseif($held -gt 0){'Holding back {0}' -f $held}else{'Watching'}
         $ui.CpuCareStatus.Text=$status
         $ui.CpuCareStatus.Foreground=if(-not $cfg.Enabled){Get-YumBrush '#FDE68A'}elseif($held -gt 0){Get-YumBrush '#FBBF24'}else{Get-YumBrush '#86EFAC'}
