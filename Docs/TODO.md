@@ -249,6 +249,15 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] **5.28.8 #5 (OnAccent) - also Follow Windows' accent** (done 2026-12-12): button text 4.5:1 at rest, hover and
   pressed in all 17 themes; a Windows accent too close to the window is shaded (the owner's orange FF8C00 on light
   Windows becomes B16100: 4.18:1 on the window, white text 4.59:1); status colours 4.5:1; System exception dropped.
+- [ ] **5.28.9 - the results server combines shared results itself** (owner via CEO, 2026-12-12: "Yes, automatic"; start
+  after the 5.28.8 freeze work): a daily Cloudflare cron in Server/community-worker.js builds Cpus/Games numbers in the
+  Community/cpu-community.json shape from the sub: entries - only groups of 3+ different PCs, medians and counts only -
+  into KV, served at public GET /summary; a private counts-only overview key for the CEO's Monday report (tell the CEO
+  its name); Update-YumCommunityKnowledge reads /summary weekly with today's schema check and falls back to the GitHub
+  file; /export and EXPORT_TOKEN leave the normal flow (keep 403 or remove - say which); stay inside Cloudflare free
+  limits as entries grow (running totals instead of re-reading everything; tell the CEO the entry count of the first
+  limit); tests; SHARED-DATA.md and COMMUNITY.md wording for QA's claim check; send the CEO the final file and cron
+  setting to deploy on the owner's go.
 - [ ] **5.28.9 (#59) - scan memory: collect on memory in use, not on bytes read** (QA run4, 2026-12-12): CollectAfterBytes
   128 MB did 4x the full collections of 384 MB (731 vs 180 by the Steam folder, about 2,000 s in), each pausing all
   workers 1-2 s with the threat database loaded - 18% fewer files at that point for about 50 MB less peak. 5.28.8 is
