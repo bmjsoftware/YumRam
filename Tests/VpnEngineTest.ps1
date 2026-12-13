@@ -23,6 +23,19 @@ $k=[Convert]::ToBase64String([byte[]](1..32)); $k2=[Convert]::ToBase64String([by
 $conf="[Interface]`nPrivateKey = $k`nAddress = 10.2.0.2/32, fd00::2/128`nDNS = 10.2.0.1, example.lan`nMTU = 1380`n[Peer]`nPublicKey = $k2`nPresharedKey = $k`nAllowedIPs = 0.0.0.0/0, ::/0`nEndpoint = 1.2.3.4:51820`nPersistentKeepalive = 25"
 $c=[YumVpn.WgConfig]::Parse($conf)
 Assert-That ($c.Peers.Count -eq 1 -and $c.FullTunnel4 -and $c.FullTunnel6 -and $c.Mtu -eq 1380 -and $c.Dns.Count -eq 1 -and $c.DnsSearch.Count -eq 1 -and $c.Addresses.Count -eq 2) 'A full-tunnel config parses (addresses, DNS, search domain, MTU).'
+# 5.28.8 (audit): "full" (and so the kill switch) when the AllowedIPs together cover every address, not only an exact /0.
+$cases=[ordered]@{'0.0.0.0/1, 128.0.0.0/1'=@($true,$false);'128.0.0.0/1, 0.0.0.0/2, 64.0.0.0/2'=@($true,$false);'0.0.0.0/1'=@($false,$false);'10.0.0.0/8, 192.168.0.0/16'=@($false,$false);'::/1, 8000::/1'=@($false,$true);'0.0.0.0/0'=@($true,$false)}
+foreach($ai in $cases.Keys){
+    $cc=[YumVpn.WgConfig]::Parse(($conf -replace 'AllowedIPs = .*',('AllowedIPs = '+$ai)))
+    Assert-That ($cc.FullTunnel4 -eq $cases[$ai][0] -and $cc.FullTunnel6 -eq $cases[$ai][1]) ('AllowedIPs {0}: full IPv4 {1}, IPv6 {2} (got {3}, {4}).' -f $ai,$cases[$ai][0],$cases[$ai][1],$cc.FullTunnel4,$cc.FullTunnel6)
+    $ps=ConvertFrom-YumWireGuardConfig -Text ($conf -replace 'AllowedIPs = .*',('AllowedIPs = '+$ai))
+    Assert-That ([bool]$ps.FullTunnel -eq ($cases[$ai][0] -or $cases[$ai][1])) ('The window''s check agrees for {0}.' -f $ai)
+}
+$two=$conf -replace 'AllowedIPs = .*','AllowedIPs = 0.0.0.0/1'; $two+="`n[Peer]`nPublicKey = $k`nAllowedIPs = 128.0.0.0/1`nEndpoint = 5.6.7.8:51820"
+Assert-That ([YumVpn.WgConfig]::Parse($two).FullTunnel4) 'Two peers that cover half each are a full tunnel together.'
+Assert-That ((Test-YumAllowedIpsFull -Allowed @('0.0.0.0/1','128.0.0.0/1','bad','300.1.1.1/1') -Family 4) -and -not (Test-YumAllowedIpsFull -Allowed @('0.0.0.0/1','128.0.0.0/33') -Family 4) -and -not (Test-YumAllowedIpsFull -Allowed @() -Family 6)) 'The window''s check skips entries it cannot read and never calls an empty list full.'
+$zc=ConvertFrom-YumWireGuardConfig -Text ($conf -replace 'AllowedIPs = .*','AllowedIPs = 0.0.0.0/1, 128.0.0.0/1')
+if((Get-YumVpnEngine) -ne 'YUMRAM'){ Assert-That (-not $zc.KillSwitch) 'With WireGuard''s own app the kill switch still needs an exact /0 (its own rule).' }
 $ep=[YumVpn.Tunnel]::Resolve('1.2.3.4:51820'); Assert-That ($ep.Port -eq 51820 -and $ep.Address.ToString() -eq '1.2.3.4') 'An IPv4 endpoint resolves.'
 $ep6=[YumVpn.Tunnel]::Resolve('[2001:db8::1]:443'); Assert-That ($ep6.Port -eq 443 -and $ep6.Address.ToString() -eq '2001:db8::1') 'An IPv6 endpoint in brackets resolves.'
 $b=[YumVpn.Blob]::Build($c,@($ep))

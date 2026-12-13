@@ -1,4 +1,4 @@
-// Copyright (C) 2026 BMJ Software
+﻿// Copyright (C) 2026 BMJ Software
 // YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 //
 // 5.27.6: YUMRAM's own VPN tunnel (user: "create our own antivirus and vpn and remove whatever we are temporarily
@@ -40,7 +40,33 @@ namespace YumVpn
         public List<WgPeer> Peers = new List<WgPeer>();
         public bool FullTunnel4 { get { return HasAllowed(AddressFamily.InterNetwork); } }
         public bool FullTunnel6 { get { return HasAllowed(AddressFamily.InterNetworkV6); } }
-        bool HasAllowed(AddressFamily f) { foreach (WgPeer p in Peers) foreach (var a in p.AllowedIPs) if (a.Key.AddressFamily == f && a.Value == 0) return true; return false; }
+        // 5.28.8 (audit): "full" means the peers' AllowedIPs together cover every address of the family - not only an exact
+        // /0. A config that splits it (0.0.0.0/1 + 128.0.0.0/1, a common way to win over the normal default route) sends
+        // everything through the tunnel too, and got no kill switch.
+        bool HasAllowed(AddressFamily f)
+        {
+            var list = new List<KeyValuePair<byte[], int>>();
+            foreach (WgPeer p in Peers) foreach (var a in p.AllowedIPs) if (a.Key.AddressFamily == f) list.Add(new KeyValuePair<byte[], int>(a.Key.GetAddressBytes(), a.Value));
+            return list.Count > 0 && Covers(list, new byte[f == AddressFamily.InterNetwork ? 4 : 16], 0);
+        }
+        static bool Bit(byte[] b, int i) { return (b[i >> 3] & (0x80 >> (i & 7))) != 0; }
+        // Whether the prefixes cover the whole range "range/len" (the bits after len are 0): one prefix holds it, or both
+        // halves are covered. Stops at the first gap, so it stays quick for any config.
+        internal static bool Covers(List<KeyValuePair<byte[], int>> list, byte[] range, int len)
+        {
+            bool overlaps = false;
+            foreach (var p in list)
+            {
+                int n = Math.Min(p.Value, len); bool same = true;
+                for (int i = 0; i < n && same; i++) if (Bit(p.Key, i) != Bit(range, i)) same = false;
+                if (!same) continue;
+                if (p.Value <= len) return true;
+                overlaps = true;
+            }
+            if (!overlaps || len >= range.Length * 8) return false;
+            byte[] right = (byte[])range.Clone(); right[len >> 3] |= (byte)(0x80 >> (len & 7));
+            return Covers(list, range, len + 1) && Covers(list, right, len + 1);
+        }
 
         public static KeyValuePair<IPAddress, int> Prefix(string s)
         {

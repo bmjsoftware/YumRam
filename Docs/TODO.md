@@ -156,7 +156,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   - [x] (done in 5.28.8, group 6) CPU card reads Restrained.Values without a lock (MainWindow.ps1:698) - also the CPU care summary and Free RAM; Get-YumCpuBalanceHeld
   - [x] (done in 5.28.8, group 6) Guard watchdog Ps.Stop() can block (Guard.ps1:386) - BeginStop, set aside, freed once stopped
   - [x] (done in 5.28.8, group 6) One access-denied folder skips the whole subtree (ScanEngine.cs:2133) - files and sub-folders listed on their own; a part-way failure keeps what was found
-  - [ ] Kill switch only for /0 routes (VpnTunnel.cs:468-470)
+  - [x] (done in 5.28.8, group 6) Kill switch only for /0 routes (VpnTunnel.cs:468-470) - full = AllowedIPs cover every address (0.0.0.0/1 + 128.0.0.0/1 too); WireGuard's own app keeps its exact-/0 rule
   - [x] (done in 5.28.8, group 1: d9028ba, 6c077e6, a976a25) Unsigned threat database accepted until a signed one was seen; CI signer
         published unsigned if the key was missing (ClamAv.ps1:116-118, Sign-ThreatDb.ps1:16)
   - [x] (done in 5.28.8, group 1: ccfc91d) Sign-UpdateManifest signed whatever GitHub serves without comparing to a local build
@@ -300,8 +300,10 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [ ] **5.28.9 - results server: remove /export** (CEO 2026-12-13): under the "Yes, automatic" plan nobody downloads
   individual results, so take the /export route (and exportAllowed) out of Server/community-worker.js; the CEO deletes
   the EXPORT_TOKEN secret when that deploys. Tools/Build-CommunityKnowledge.ps1 reads an export today - decide with
-  the CEO what builds Community/cpu-community.json instead (e.g. the worker publishes only the combined numbers), and
-  update Docs/COMMUNITY.md and SHARED-DATA.md. Deploy + rollback steps to the CEO as for 61529aa.
+  the CEO what builds Community/cpu-community.json instead - DECIDED (owner's "Yes, automatic" plan, BMJ-Software
+  SCHEDULE.md line 41 and OPERATIONS.md results-server section): a daily Worker cron publishes only groups of 3+ PCs
+  (medians, counts) at a public read-only /summary, plus a private counts-only overview key for the Monday report;
+  the builder reads /summary. Update Docs/COMMUNITY.md and SHARED-DATA.md. Deploy + rollback steps to the CEO as for 61529aa.
 - [x] (done in 5.28.8, group 6: 61529aa, live on yumram-results as version 9d1f291e on 2026-12-13; rollback 62eb1801) **results server hardening** (QA claim check of Docs/SHARED-DATA.md, 2026-12-12; not urgent): the server
   does not check a benchmark result's Game against Light/Medium/Heavy (any 20 characters pass; the app only sends the
   class); a published CPU entry takes Laptop/Hybrid/CacheGroups from the first PC in its group - use a majority vote so

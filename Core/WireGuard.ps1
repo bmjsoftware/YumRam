@@ -18,6 +18,24 @@
 #   - The private key is never shown, logged or copied anywhere else; tunnel details kept in wireguard-tunnels.json
 #     are only name, server, kill switch and date.
 
+function Test-YumAllowedIpsFull {
+    # 5.28.8: true when the prefixes (AllowedIPs entries such as "0.0.0.0/1") together cover every IPv4 (or IPv6) address.
+    param([string[]]$Allowed,[ValidateSet(4,6)][int]$Family)
+    $bits=$(if($Family -eq 4){32}else{128}); $iv=New-Object System.Collections.ArrayList
+    foreach($a in @($Allowed)){
+        $parts=([string]$a).Trim().Split('/'); $ip=$null
+        if(-not [Net.IPAddress]::TryParse($parts[0],[ref]$ip)){ continue }
+        if(($ip.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork) -ne ($Family -eq 4)){ continue }
+        $len=$bits; if($parts.Count -gt 1){ $len=0; if(-not [int]::TryParse($parts[1],[ref]$len) -or $len -lt 0 -or $len -gt $bits){ continue } }
+        $b=$ip.GetAddressBytes(); [array]::Reverse($b); $v=New-Object System.Numerics.BigInteger (,[byte[]]($b+[byte]0))
+        $size=[System.Numerics.BigInteger]::Pow(2,$bits-$len); $start=$v-($v % $size)
+        [void]$iv.Add([pscustomobject]@{Start=$start;End=$start+$size})
+    }
+    $cur=[System.Numerics.BigInteger]::Zero
+    foreach($r in @($iv | Sort-Object Start)){ if($r.Start -gt $cur){ return $false }; if($r.End -gt $cur){ $cur=$r.End } }
+    return ($iv.Count -gt 0 -and $cur -ge [System.Numerics.BigInteger]::Pow(2,$bits))
+}
+
 function Find-YumWireGuard {
     foreach($p in @((Join-Path $env:ProgramFiles 'WireGuard\wireguard.exe'),(Join-Path ${env:ProgramFiles(x86)} 'WireGuard\wireguard.exe'))){ if($p -and [IO.File]::Exists($p)){ return $p } }
     return $null
@@ -41,10 +59,14 @@ function ConvertFrom-YumWireGuardConfig {
         }
     }
     $problems=@(Test-YumWgConfigText -Text $Text)
-    $full=(@($allowed | Where-Object { $_ -in '0.0.0.0/0','::/0' }).Count -gt 0)
+    # 5.28.8: everything goes through the tunnel when AllowedIPs cover every address (0.0.0.0/1 + 128.0.0.0/1 too), the same
+    # rule as YUMRAM's own engine (VpnTunnel.cs HasAllowed). WireGuard's own app turns its kill switch on only for an exact
+    # /0 and one peer, so that case keeps its own rule.
+    $zero=(@($allowed | Where-Object { $_ -in '0.0.0.0/0','::/0' }).Count -gt 0)
+    $full=((Test-YumAllowedIpsFull -Allowed $allowed -Family 4) -or (Test-YumAllowedIpsFull -Allowed $allowed -Family 6))
     $server=($endpoint -replace ':\d+$','')
     $provider=if($server -match '(?i)cloudflareclient\.com' -or $Text -match '(?im)^#.*\bCloudflare WARP'){'YUMRAM free VPN (Cloudflare WARP)'}elseif($server -match '(?i)protonvpn|proton\.me'){'Proton VPN'}elseif($server -match '(?i)mullvad'){'Mullvad'}elseif($Text -match '(?im)^#.*\bProton'){'Proton VPN'}elseif($Text -match '(?im)^#.*\bMullvad'){'Mullvad'}else{''}
-    return [pscustomobject]@{Valid=($problems.Count -eq 0);Problems=@($problems);Endpoint=$endpoint;Server=$server;Address=[string]$iface['address'];Dns=[string]$iface['dns'];FullTunnel=$full;KillSwitch=$(if((Get-Command Get-YumVpnEngine -ErrorAction SilentlyContinue) -and (Get-YumVpnEngine) -eq 'YUMRAM'){$full}else{($full -and $peers -eq 1)});Peers=$peers;Provider=$provider}
+    return [pscustomobject]@{Valid=($problems.Count -eq 0);Problems=@($problems);Endpoint=$endpoint;Server=$server;Address=[string]$iface['address'];Dns=[string]$iface['dns'];FullTunnel=$full;KillSwitch=$(if((Get-Command Get-YumVpnEngine -ErrorAction SilentlyContinue) -and (Get-YumVpnEngine) -eq 'YUMRAM'){$full}else{($zero -and $peers -eq 1)});Peers=$peers;Provider=$provider}
 }
 
 function Test-YumWgConfigText {
