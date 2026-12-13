@@ -7,7 +7,6 @@
 - **VPN kill switch, tighter:** while the tunnel is on, programs can't get past it: the old always-open path to the
   VPN server is gone, and normally only the tunnel itself talks to the server. On a few PCs where Windows doesn't link
   the VPN's packets to the tunnel, other programs can still send UDP to, and receive UDP from, the VPN server's own address and port. If the server doesn't answer
-  If the server doesn't answer
   when you connect, the tunnel switches itself off within about 30 seconds and your internet comes back. The free VPN
   also tries Cloudflare's other ports, and the kill switch now covers configs that split "all traffic" into parts.
   New tunnels are always run by YUMRAM's own VPN engine; tunnels you added earlier with the WireGuard app keep
