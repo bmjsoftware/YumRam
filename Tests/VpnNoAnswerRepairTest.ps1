@@ -32,18 +32,18 @@ $noAcl=@($ast.FindAll({ param($n) $n -is [Management.Automation.Language.Command
 Assert-That ($noAcl.Count -eq 0) 'No "Get-Acl -LiteralPath" on a registry key is left in the helper.'
 
 # 2. A failed install puts the old config back (and stops the service) before reporting the error.
-Assert-That ($ht -match '\$old=\$null; try\{ if\(\[IO\.File\]::Exists\(\$confPath\) -and -not \(Test-VpnReparse \$confPath\)\)\{ \$old=\[IO\.File\]::ReadAllBytes\(\$confPath\)') 'The old config is kept in memory before an install.'
-Assert-That ($ht -match '(?s)catch\{\s*if\(\$null -ne \$old\)\{ try\{ Stop-Service[^\r\n]*Write-VpnFile -Path \$confPath -Bytes \$old \}catch\{\} \}\s*throw\s*\} finally \{ if\(\$null -ne \$old\)\{ \[Array\]::Clear\(\$old') 'On any failure the old config is written back, then the error is reported; the copy is wiped.'
+Assert-That ($ht -match '\$old=\$null; \$oldOpt=\$null\s+try\{ if\(\[IO\.File\]::Exists\(\$confPath\) -and -not \(Test-VpnReparse \$confPath\)\)\{ \$old=\[IO\.File\]::ReadAllBytes\(\$confPath\)') 'The old config is kept in memory before an install.'
+Assert-That ($ht -match '(?s)catch\{\s*\$o\.Errors\+=\$_\.Exception\.Message\s*if\(\$null -ne \$old\)\{\s*try\{\s*Stop-Service[^\r\n]*\s*Write-VpnFile -Path \$confPath -Bytes \$old' -and $ht -match '\}finally\{ if\(\$null -ne \$old\)\{ \[Array\]::Clear\(\$old') 'On any failure the old config is written back, then the error is reported; the copy is wiped (5.28.8: fault injection in VpnKeyRepairTest).'
 
 # 3. The VPN page: the free VPN that got no answer is repaired by the next Connect, once; then the network is named.
 $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
 Assert-That ($sp -match "elseif\(\[bool\]\`$rr\.Off -and \`$\(try\{ \[bool\]\(Test-YumWarpTunnel \`$tt\) \}catch\{ \`$false \}\)\)") 'A free VPN that got no answer gets its own message (never "use the free VPN instead").'
-Assert-That ($sp -match "\`$script:Yum\['WarpHealth'\]='NoAnswer'; 'The free VPN did not answer, so YUMRAM switched it off to give your internet back\. Press Connect again and YUMRAM repairs it") 'First time: the next Connect repairs it.'
+Assert-That ($sp -match "\`$script:Yum\['WarpHealth'\]='NoAnswer'; Set-YumWarpNeedsRepair \`$true; 'The free VPN did not answer, so YUMRAM switched it off to give your internet back\. Press Connect again and YUMRAM repairs it") 'First time: the next Connect repairs it.'
 Assert-That ($sp -match "if\(\`$script:Yum\['WarpFixTried'\]\)\{ 'The free VPN still got no answer[^']*may block VPNs") 'After a repair: it says the network may block VPNs (no endless repairs).'
-Assert-That ($sp -match "if\(\`$c -and \[string\]\`$script:Yum\['WarpHealth'\] -eq 'NoAnswer' -and -not \`$State\['WgConnectingNow'\] -and \(Test-YumWarpTunnel \`$t\)\)\{ Invoke-YumSecurityAction -State \`$State -Action 'warpfix'; return \}") 'Connect (big button or list) runs the repair instead of the same failing connect.'
+Assert-That ($sp -match "if\(\`$c -and -not \`$State\['WgConnectingNow'\] -and \(Test-YumWarpTunnel \`$t\) -and \(\[string\]\`$script:Yum\['WarpHealth'\] -eq 'NoAnswer' -or \(Test-YumWarpKeyMismatch\)\)\)\{ Invoke-YumSecurityAction -State \`$State -Action 'warpfix'; return \}") 'Connect (big button or list) runs the repair instead of the same failing connect.'
 Assert-That ($sp -match "\{ \`$_ -in 'warpdns','warpfix' \} \{" -and $sp -match "\`$State\['WarpSwapFix'\]=\(\`$a -eq 'warpfix'\)") 'The repair is the safe swap: new key installed first, Cloudflare forgets the old one only after that.'
-Assert-That ($sp -match "if\(\`$ok3\)\{ \`$script:Yum\['WarpHealth'\]=\`$null; \`$script:Yum\['WarpFixTried'\]=\`$true \}") 'A repair that worked clears the warning.'
+Assert-That ($sp -match "if\(\`$ok3\)\{ \`$script:Yum\['WarpHealth'\]=\`$null; \`$script:Yum\['WarpFixTried'\]=\`$true; Set-YumWarpNeedsRepair \`$false \}") 'A repair that worked clears the warning (also the one kept in the settings).'
 Assert-That ($sp -match "elseif\(\[string\]\`$script:Yum\['WarpHealth'\] -eq 'NoAnswer'\)\{'The free VPN got no answer last time\. Press Connect and YUMRAM repairs it") 'The big VPN button says what Connect will do.'
 # GitHub #52: once the free VPN answers again, a later no-answer can be repaired again.
-Assert-That ($sp.Contains("elseif(`$rr -and [bool]`$rr.Connect){ `$script:Yum['VpnAutoFail']=`$null; if(Test-YumWarpTunnel `$tt){ `$script:Yum['WarpFixTried']=`$null } }")) 'A free VPN that connects and answers clears the one-repair mark.'
+Assert-That ($sp.Contains("elseif(`$rr -and [bool]`$rr.Connect){ `$script:Yum['VpnAutoFail']=`$null; if(Test-YumWarpTunnel `$tt){ `$script:Yum['WarpFixTried']=`$null; Set-YumWarpNeedsRepair `$false } }")) 'A free VPN that connects and answers clears the one-repair mark.'
 'VpnNoAnswerRepairTest passed.'

@@ -1,0 +1,106 @@
+﻿#requires -Version 5.1
+# Copyright (C) 2026 BMJ Software
+# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
+# 5.28.8 (CEO, the owner's dead free VPN): a failed free-VPN swap in 5.28.6 left a config whose key Cloudflare had been
+# told to forget - every handshake was dropped. Checked here without administrator, driver or network:
+#   1. fault injection: a step fails after the new config was written -> the old config (and options) are back and
+#      the result says so (ConfNew false); a failed put-back is reported (ConfNew true), never swallowed;
+#   2. the swap keeps the Cloudflare device whose key is in the config on disk (old one when restored, new one when not);
+#   3. the key ID: the engine and YUMRAM compute the same ID; a config running with another key is "KeyMismatch"
+#      (daily check) / repaired on Connect; unknown never counts; a device file learns its ID with its date kept.
+$ErrorActionPreference='Stop'
+$repoRoot=Split-Path -Parent $PSScriptRoot
+function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
+$checks=0; function Pass { $script:checks++ }
+$tmp=Join-Path $env:TEMP ('yumram-vpnkey-test-'+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+try{
+    # ---------------------------------------------------------------- 1. admin helper: fault injection
+    . (Join-Path $repoRoot 'Core\Admin\VpnAdmin.ps1')
+    $ErrorActionPreference='Stop'
+    $script:VpnRoot=Join-Path $tmp 'Vpn'; New-Item -ItemType Directory -Path $script:VpnRoot -Force | Out-Null
+    $Name='yum-Test-VPN'
+    $conf=Join-Path $script:VpnRoot ($Name+'.conf'); $opt=Join-Path $script:VpnRoot ($Name+'.options')
+    $oldText="[Interface]`r`nPrivateKey = OLD`r`n"; $newText="[Interface]`r`nPrivateKey = NEW`r`n"
+    function Reset-TestFiles { [IO.File]::WriteAllText($conf,$oldText); [IO.File]::WriteAllText($opt,"AllowLan=false`r`nKillSwitch=true`r`n") }
+    $script:FailRestore=$false
+    function Add-VpnOwnTunnel { param([string]$Text) [IO.File]::WriteAllText($conf,$Text); [IO.File]::WriteAllText($opt,"AllowLan=true`r`nKillSwitch=true`r`n"); throw 'Windows did not add the tunnel service: test fault' }
+    $realWrite=${function:Write-VpnFile}
+    function Write-VpnFile { param([string]$Path,[byte[]]$Bytes) if($script:FailRestore){ throw 'disk says no' }; & $realWrite -Path $Path -Bytes $Bytes }
+
+    Reset-TestFiles
+    $r=Invoke-VpnAddKeepingOld -Text $newText -Own
+    Assert-That ([IO.File]::ReadAllText($conf) -eq $oldText -and [IO.File]::ReadAllText($opt) -match 'AllowLan=false') 'A step fails after the new config was written: the old config and options are back.'; Pass
+    Assert-That (-not $r.ConfNew -and @($r.Errors).Count -eq 1 -and @($r.Errors)[0] -match 'test fault') ('The result says the old config is on disk and names the failure: {0}' -f (@($r.Errors) -join ' | ')); Pass
+
+    Reset-TestFiles; $script:FailRestore=$true
+    $r=Invoke-VpnAddKeepingOld -Text $newText -Own
+    Assert-That ($r.ConfNew -and (@($r.Errors) -join ' ') -match 'could not be put back') 'The put-back fails: reported, and the result says the NEW config stayed.'; Pass
+    $script:FailRestore=$false
+
+    function Add-VpnOwnTunnel { param([string]$Text) [IO.File]::WriteAllText($conf,$Text); 'NoAnswer' }
+    Reset-TestFiles
+    $r=Invoke-VpnAddKeepingOld -Text $newText -Own
+    Assert-That ($r.ConfNew -and $r.State -eq 'NoAnswer' -and -not @($r.Errors).Count) 'Added (even without an answer yet): the new config is on disk.'; Pass
+    $adm=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\VpnAdmin.ps1'))
+    Assert-That ($adm -match 'Write-VpnResult -Ok \(\$err\.Count -eq 0\) -Errors \$err -State \(\[string\]\$state\) -ConfNew \$confNew' -and $adm -notmatch 'Write-VpnFile -Path \$confPath -Bytes \$old \}catch\{\}') 'The helper reports ConfNew to YUMRAM and no longer swallows a failed put-back.'; Pass
+
+    # ---------------------------------------------------------------- 2. the swap keeps the device that matches the disk
+    $ErrorActionPreference='Stop'
+    $script:Yum=@{ConfigDirectory=$tmp;Config=@{Version='5.28.8-test'}}
+    . (Join-Path $repoRoot 'Core\YumVpn.ps1')
+    $script:ApiCalls=New-Object System.Collections.ArrayList
+    $script:RegAnswer=$null
+    function Invoke-YumWarpApi { param([string]$Method,[string]$Path,$Body,[string]$Token) [void]$script:ApiCalls.Add(('{0} {1}' -f $Method,$Path)); return $script:RegAnswer }
+    $oldAcc=[pscustomobject]@{Id='old-device';Token='t-old';KeyId='AAAAAAAAAAAA'}; $newAcc=[pscustomobject]@{Id='new-device';Token='t-new';KeyId='BBBBBBBBBBBB'}
+    $t0=[datetime]::SpecifyKind([datetime]'2026-12-06T08:47:29',[DateTimeKind]::Utc)
+
+    Save-YumWarpAccount -Account $newAcc
+    $script:ApiCalls.Clear(); Complete-YumWarpSwap -Conf ([pscustomobject]@{Old=$oldAcc;OldTime=$t0;New=$newAcc}) -Installed $false
+    $a=Get-YumWarpAccount
+    Assert-That (@($script:ApiCalls) -join ';' -eq 'Delete /reg/new-device' -and $a.Id -eq 'old-device' -and [string]$a.KeyId -eq 'AAAAAAAAAAAA' -and [IO.File]::GetLastWriteTimeUtc((Get-YumWarpAccountPath)) -eq $t0) 'Old config put back: the new device is removed, the old one (with its key ID and date) is kept.'; Pass
+
+    Save-YumWarpAccount -Account $newAcc
+    $script:ApiCalls.Clear(); Complete-YumWarpSwap -Conf ([pscustomobject]@{Old=$oldAcc;OldTime=$t0;New=$newAcc}) -Installed $true
+    $a=Get-YumWarpAccount
+    Assert-That (@($script:ApiCalls) -join ';' -eq 'Delete /reg/old-device' -and $a.Id -eq 'new-device') 'New config on disk: the old device is removed, the new one is kept - never a config whose device was deleted.'; Pass
+    $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
+    Assert-That ($sp -match '\$onDisk=\(\$ok -or \(\$addRes -and \$addRes\.PSObject\.Properties\[''ConfNew''\] -and \[bool\]\$addRes\.ConfNew\)\)' -and $sp -match 'Complete-YumWarpSwap -Conf \$a\.Conf -Installed \(\[bool\]\$a\.OnDisk\)' -and $sp -match '& \$cb \$st \(\[bool\]\(\$res -and \$res\.Ok\)\) \$res') 'The page tells the swap which config is on disk (the helper''s ConfNew).'; Pass
+
+    # ---------------------------------------------------------------- 3. key ID: engine = YUMRAM; mismatch found and repaired
+    $src=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\VpnTunnel.cs'))
+    if(-not ('YumVpn.Blob' -as [type])){ Add-Type -TypeDefinition $src -ReferencedAssemblies System.ServiceProcess }
+    $pub=New-Object byte[] 32; for($i=0;$i -lt 32;$i++){ $pub[$i]=[byte](7*$i+3) }
+    $b64=[Convert]::ToBase64String($pub)
+    function Get-EngineKeyId([byte[]]$Key){ $argv=New-Object object[] 1; $argv[0]=$Key; [string][YumVpn.Tunnel].GetMethod('KeyId',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,$argv) }
+    $engineId=Get-EngineKeyId $pub
+    Assert-That ($engineId -match '^[0-9A-F]{12}$' -and $engineId -eq (Get-YumWarpKeyId -PublicKey $b64) -and $engineId -ne $b64.Substring(0,12)) 'The engine and YUMRAM compute the same 12-character key ID (a hash, not the key).'; Pass
+    Assert-That ((Get-EngineKeyId (New-Object byte[] 32)) -eq '' -and $src -match '\\"KeyId\\":\\"\{11\}\\"' -and $src -match 'Array\.Clear\(itf\.PrivateKey') 'No key yet = no ID; the engine writes KeyId to its status and wipes the private key it read back.'; Pass
+
+    $status=Join-Path $tmp 'VpnStatus'; New-Item -ItemType Directory -Path $status -Force | Out-Null
+    function Get-YumVpnStatusFolder { $status }
+    function Get-YumWireGuardTunnelName { param([string]$FileName) 'yum-Test-VPN' }
+    function Set-EngineKeyId([string]$Id){ [IO.File]::WriteAllText((Join-Path $status 'yum-Test-VPN.json'),('{{"Name":"yum-Test-VPN","State":"Connecting","KeyId":"{0}"}}' -f $Id)) }
+    Save-YumWarpAccount -Account ([pscustomobject]@{Id='dev';Token='tok';KeyId=$engineId})
+    Set-EngineKeyId $engineId
+    Assert-That ((Get-YumWarpEngineKeyId) -eq $engineId -and -not (Test-YumWarpKeyMismatch)) 'The engine''s status is read; the config runs with the registered key: no repair.'; Pass
+    Set-EngineKeyId '0123456789AB'
+    Assert-That (Test-YumWarpKeyMismatch) 'The config runs with another key: found without any network.'; Pass
+    Set-EngineKeyId ''
+    Assert-That (-not (Test-YumWarpKeyMismatch)) 'The engine has not reported its key yet: never repaired on a guess.'; Pass
+
+    # A device file from before 5.28.8 (no key ID), as on the owner's PC: the daily check learns the registered key's ID,
+    # keeps the file's date, and reports the mismatch.
+    Save-YumWarpAccount -Account ([pscustomobject]@{Id='dev';Token='tok'}) -Time $t0
+    Set-EngineKeyId '0123456789AB'
+    $script:RegAnswer=[pscustomobject]@{id='dev';key=$b64;warp_enabled=$true}
+    $res=Test-YumWarpRegistration
+    $a=Get-YumWarpAccount
+    Assert-That ($res -eq 'KeyMismatch' -and [string]$a.KeyId -eq $engineId -and [IO.File]::GetLastWriteTimeUtc((Get-YumWarpAccountPath)) -eq $t0) ('Daily check on an old device file: KeyMismatch, the key ID is learned, the date kept (got {0}).' -f $res); Pass
+    Set-EngineKeyId $engineId
+    Assert-That ((Test-YumWarpRegistration) -eq 'Ok') 'Same key on both sides: Ok.'; Pass
+
+    Assert-That ($sp -match "-and \(\[string\]\`$script:Yum\['WarpHealth'\] -eq 'NoAnswer' -or \(Test-YumWarpKeyMismatch\)\)\)\{ Invoke-YumSecurityAction -State \`$State -Action 'warpfix'" ) 'Connect repairs a config with a key Cloudflare does not know (one Windows prompt), before trying it again.'; Pass
+    Assert-That ($sp -match "if\(\`$res -eq 'KeyMismatch'\)\{ \`$script:Yum\['WarpHealth'\]='NoAnswer'; Set-YumWarpNeedsRepair \`$true" -and $sp -match "Config\['WarpNeedsRepair'\] -and -not \`$script:Yum\['WarpHealth'\]\)\{ \`$script:Yum\['WarpHealth'\]='NoAnswer'" -and ([regex]::Matches($sp,'Set-YumWarpNeedsRepair \$false')).Count -ge 2) 'The daily check''s KeyMismatch and a no-answer are kept in the settings (survive a restart) and cleared once it works.'; Pass
+}finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+Write-Host ('VpnKeyRepairTest passed ({0} checks).' -f $checks)

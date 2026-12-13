@@ -354,7 +354,6 @@ Test-YumScanFile
 # Core\YumVpn.ps1
 Get-YumOwnTunnelStatus
 Get-YumVpnEngineFolder
-Get-YumVpnStatusFolder
 # UI\CommunityDialog.ps1
 # UI\ContextMenuDialog.ps1
 Get-YumMenuEffectText
@@ -480,7 +479,6 @@ Get-YumMiniBarItems
 Hide-YumMiniBar
 Invoke-YumMiniBarMenu
 New-YumMiniBarMenu
-New-YumMiniStat
 Set-YumMiniBarLayout
 Set-YumMiniStat
 Show-YumFromMiniBar
@@ -506,12 +504,10 @@ Watch-YumWireGuardJob
 Get-YumPageBusyInfo
 Get-YumStatsPath
 Initialize-YumShell
-Invoke-YumPageFunction
 Register-YumGlobalHotkey
 Set-YumEmptyListText
 Set-YumHostContent
 Set-YumPageBusyBarPlace
-Set-YumSidebarCompact
 Test-YumPageAlive
 Test-YumPageShowing
 Update-YumFreedStatsUi

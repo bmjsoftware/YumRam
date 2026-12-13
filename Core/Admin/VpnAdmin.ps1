@@ -442,10 +442,46 @@ function Remove-VpnTunnel {
     return $errs
 }
 
+function Invoke-VpnAddKeepingOld {
+    # 5.28.7: a tunnel that is being replaced (free VPN repair or upgrade) keeps its old config when anything fails.
+    # 5.28.8 (CEO, the owner's dead free VPN): the result also says which config is on disk at the end (ConfNew), and
+    # a failed put-back is reported, not swallowed. YUMRAM then keeps the Cloudflare device that matches the config
+    # on disk (Complete-YumWarpSwap) - never one whose key is not in the config.
+    param([string]$Text,[switch]$Own)
+    $confPath=$(if($Own){ Join-Path $script:VpnRoot ($Name+'.conf') }else{ Join-Path $script:VpnWgStore ($Name+'.conf') })
+    $optPath=Join-Path $script:VpnRoot ($Name+'.options')
+    $old=$null; $oldOpt=$null
+    try{ if([IO.File]::Exists($confPath) -and -not (Test-VpnReparse $confPath)){ $old=[IO.File]::ReadAllBytes($confPath) } }catch{}
+    try{ if($Own -and [IO.File]::Exists($optPath) -and -not (Test-VpnReparse $optPath)){ $oldOpt=[IO.File]::ReadAllBytes($optPath) } }catch{}
+    $o=[pscustomobject]@{State='';ConfNew=$false;Errors=@()}
+    try{
+        $o.State=[string]($(if($Own){ Add-VpnOwnTunnel -Text $Text }else{ Add-VpnWireGuardTunnel -Text $Text }) | Select-Object -Last 1)
+        $o.ConfNew=$true
+    }catch{
+        $o.Errors+=$_.Exception.Message
+        if($null -ne $old){
+            try{
+                Stop-Service -Name $(if($Own){'YumTunnel$'+$Name}else{'WireGuardTunnel$'+$Name}) -Force -ErrorAction SilentlyContinue
+                Write-VpnFile -Path $confPath -Bytes $old
+                if($null -ne $oldOpt){ Write-VpnFile -Path $optPath -Bytes $oldOpt }
+            }catch{ $o.Errors+=('The previous VPN config could not be put back: '+$_.Exception.Message) }
+        }
+        # Which config is there now? Compared byte for byte in memory, never shown.
+        try{
+            if([IO.File]::Exists($confPath)){
+                $now=[IO.File]::ReadAllBytes($confPath); $new=(New-Object Text.UTF8Encoding $false).GetBytes($Text)
+                try{ $o.ConfNew=(($now.Length -eq $new.Length) -and -not @(for($i=0;$i -lt $now.Length;$i++){ if($now[$i] -ne $new[$i]){ 1; break } }).Count) }
+                finally{ [Array]::Clear($now,0,$now.Length); [Array]::Clear($new,0,$new.Length) }
+            }
+        }catch{}
+    }finally{ if($null -ne $old){ [Array]::Clear($old,0,$old.Length) }; if($null -ne $oldOpt){ [Array]::Clear($oldOpt,0,$oldOpt.Length) } }
+    return $o
+}
+
 function Write-VpnResult {
-    param([bool]$Ok,[string[]]$Errors,[string]$State)
+    param([bool]$Ok,[string[]]$Errors,[string]$State,[bool]$ConfNew=$false)
     $f=Join-Path $script:VpnStatus ('result-'+$ResultId+'.json')
-    $json=ConvertTo-Json -InputObject ([pscustomobject]@{Ok=$Ok;Errors=@($Errors);State=$State})
+    $json=ConvertTo-Json -InputObject ([pscustomobject]@{Ok=$Ok;Errors=@($Errors);State=$State;ConfNew=$ConfNew})
     Write-VpnFile -Path $f -Bytes ((New-Object Text.UTF8Encoding $false).GetBytes($json))
     foreach($o in [IO.Directory]::GetFiles($script:VpnStatus,'result-*.json')){ try{ if(([datetime]::UtcNow-[IO.File]::GetLastWriteTimeUtc($o)).TotalHours -gt 1){ [IO.File]::Delete($o) } }catch{} }
 }
@@ -453,7 +489,7 @@ function Write-VpnResult {
 # ------------------------------------------------------------------ run (only when started with an action)
 if($Action){
     if($ResultId -cnotmatch '^[0-9a-f]{32}$'){ exit 3 }
-    $err=@(); $state=''
+    $err=@(); $state=''; $confNew=$false
     try{
         Protect-VpnFolder -Path $script:VpnBase -UsersRead
         Protect-VpnFolder -Path $script:VpnStatus -UsersRead
@@ -466,21 +502,14 @@ if($Action){
                 $text=Read-VpnStaging -Path $Staging -Hash $StagingHash -Entropy $Entropy
                 $probs=@(Test-YumWgConfigText -Text $text)
                 if($probs.Count){ throw ('This config cannot be used: '+($probs -join ' ')) }
-                # 5.28.7: a tunnel that is being replaced (free VPN repair or upgrade) keeps its old config when anything
-                # fails. YUMRAM then tells Cloudflare to forget the NEW key - a new config left behind would never connect.
-                $confPath=$(if($Action -eq 'Add'){ Join-Path $script:VpnRoot ($Name+'.conf') }else{ Join-Path $script:VpnWgStore ($Name+'.conf') })
-                $old=$null; try{ if([IO.File]::Exists($confPath) -and -not (Test-VpnReparse $confPath)){ $old=[IO.File]::ReadAllBytes($confPath) } }catch{}
-                try{ $state=[string]($(if($Action -eq 'Add'){ Add-VpnOwnTunnel -Text $text }else{ Add-VpnWireGuardTunnel -Text $text }) | Select-Object -Last 1) }
-                catch{
-                    if($null -ne $old){ try{ Stop-Service -Name $(if($Action -eq 'Add'){'YumTunnel$'+$Name}else{'WireGuardTunnel$'+$Name}) -Force -ErrorAction SilentlyContinue; Write-VpnFile -Path $confPath -Bytes $old }catch{} }
-                    throw
-                } finally { if($null -ne $old){ [Array]::Clear($old,0,$old.Length) } }
+                $add=Invoke-VpnAddKeepingOld -Text $text -Own:($Action -eq 'Add')
+                $state=[string]$add.State; $confNew=[bool]$add.ConfNew; $err+=@($add.Errors)
                 $text=$null
             }
             'Remove' { $err+=@(Remove-VpnTunnel) }
             default { throw 'Unknown request.' }
         }
     }catch{ $err+=$_.Exception.Message }
-    try{ Write-VpnResult -Ok ($err.Count -eq 0) -Errors $err -State ([string]$state) }catch{ exit 5 }
+    try{ Write-VpnResult -Ok ($err.Count -eq 0) -Errors $err -State ([string]$state) -ConfNew $confNew }catch{ exit 5 }
     exit 0
 }

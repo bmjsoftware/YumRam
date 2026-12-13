@@ -144,15 +144,19 @@ function New-YumWarpConfig {
     $w=ConvertFrom-YumWarpRegistration -Reg $reg
     try{ [void](Invoke-YumWarpApi -Method Patch -Path ('/reg/'+$w.Id) -Body @{warp_enabled=$true} -Token $w.Token) }catch{}
     # The device id and token (to remove the device later) are kept for this Windows account only (DPAPI).
-    Save-YumWarpAccount -Account ([pscustomobject]@{Id=$w.Id;Token=$w.Token})
-    return [pscustomobject]@{Text=(New-YumWarpConfigText -PrivateKey $keys.Private -Warp $w);FileName=($script:YumWarpTunnelFile+'.conf');Old=$old;OldTime=$(if($Replace){$oldTime}else{$null});New=[pscustomobject]@{Id=$w.Id;Token=$w.Token}}
+    # 5.28.8: plus the registered key's ID (Get-YumWarpKeyId - a hash, not the key), so a config whose key Cloudflare
+    # does not know is noticed without asking Cloudflare (Test-YumWarpKeyMismatch).
+    $kid=Get-YumWarpKeyId -PublicKey ([string]$keys.Public)
+    Save-YumWarpAccount -Account ([pscustomobject]@{Id=$w.Id;Token=$w.Token;KeyId=$kid})
+    return [pscustomobject]@{Text=(New-YumWarpConfigText -PrivateKey $keys.Private -Warp $w);FileName=($script:YumWarpTunnelFile+'.conf');Old=$old;OldTime=$(if($Replace){$oldTime}else{$null});New=[pscustomobject]@{Id=$w.Id;Token=$w.Token;KeyId=$kid}}
 }
 
 function Save-YumWarpAccount {
     # The device id and token, for this Windows account only (DPAPI). -Time keeps the file's old date (see Test-YumWarpDnsOutdated).
     param($Account,$Time=$null)
     try{
-        $sec=ConvertTo-SecureString -String ((@{Id=[string]$Account.Id;Token=[string]$Account.Token}) | ConvertTo-Json -Compress) -AsPlainText -Force
+        $h=@{Id=[string]$Account.Id;Token=[string]$Account.Token}; if($Account.PSObject.Properties['KeyId'] -and [string]$Account.KeyId){ $h.KeyId=[string]$Account.KeyId }
+        $sec=ConvertTo-SecureString -String ($h | ConvertTo-Json -Compress) -AsPlainText -Force
         $p=Get-YumWarpAccountPath; [IO.File]::WriteAllText($p,(ConvertFrom-SecureString -SecureString $sec))
         if($Time -is [datetime]){ [IO.File]::SetLastWriteTimeUtc($p,$Time) }
     }catch{}
@@ -206,13 +210,55 @@ function Test-YumWarpRegistration {
     $a=Get-YumWarpAccount; if($null -eq $a){ return 'Unknown' }
     try{
         $r=Invoke-YumWarpApi -Method Get -Path ('/reg/'+[string]$a.Id) -Token ([string]$a.Token)
-        if($r -and [string]$r.id){ return 'Ok' }
+        if($r -and [string]$r.id){
+            # 5.28.8: the answer names the registered key. A device file from before 5.28.8 learns its key ID here
+            # (file date kept - it tells Test-YumWarpDnsOutdated which DNS the VPN has). A config whose key is not the
+            # registered one is 'KeyMismatch': Cloudflare drops its handshakes, so the next Connect repairs it.
+            $kid=Get-YumWarpKeyId -PublicKey ([string]$r.key)
+            if($kid -and -not ($a.PSObject.Properties['KeyId'] -and [string]$a.KeyId)){
+                $t=$null; try{ $t=[IO.File]::GetLastWriteTimeUtc((Get-YumWarpAccountPath)) }catch{}
+                Save-YumWarpAccount -Account ([pscustomobject]@{Id=$a.Id;Token=$a.Token;KeyId=$kid}) -Time $t
+            }
+            if(Test-YumWarpKeyMismatch -RegisteredKeyId $kid){ return 'KeyMismatch' }
+            return 'Ok'
+        }
         return 'Unknown'
     }catch{
         $code=0; try{ $code=[int]$_.Exception.Response.StatusCode }catch{}
         if($code -in 401,403,404){ return 'Gone' }
         return 'Unknown'
     }
+}
+
+function Get-YumWarpKeyId {
+    # 5.28.8: a short ID of a public key (first 12 hex characters of SHA-256 over its base64 text) - the same ID the
+    # VPN engine writes to its status for the key it runs with (Core\VpnTunnel.cs, KeyId). Never the key itself.
+    param([string]$PublicKey)
+    if([string]::IsNullOrWhiteSpace($PublicKey)){ return '' }
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{ return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($PublicKey.Trim()))).Replace('-','').Substring(0,12)) } finally { $sha.Dispose() }
+}
+
+function Get-YumWarpEngineKeyId {
+    # The key ID the free VPN's engine last ran with (its status file, readable by users), or ''.
+    try{
+        $n=Get-YumWireGuardTunnelName -FileName ($script:YumWarpTunnelFile+'.conf')
+        $f=Join-Path (Get-YumVpnStatusFolder) ($n+'.json'); if(-not [IO.File]::Exists($f)){ return '' }
+        $j=[IO.File]::ReadAllText($f) | ConvertFrom-Json
+        if($j.PSObject.Properties['KeyId']){ return [string]$j.KeyId }
+    }catch{}
+    return ''
+}
+
+function Test-YumWarpKeyMismatch {
+    # 5.28.8 (CEO): $true when the free VPN's config runs with a key that is not the registered one - Cloudflare then
+    # silently drops every handshake. No network: the engine's status against the device file (or -RegisteredKeyId,
+    # from the daily check's answer). Unknown on either side = $false (never repairs on a guess).
+    param([string]$RegisteredKeyId='')
+    $reg=$RegisteredKeyId
+    if(-not $reg){ $a=Get-YumWarpAccount; if($a -and $a.PSObject.Properties['KeyId']){ $reg=[string]$a.KeyId } }
+    $eng=Get-YumWarpEngineKeyId
+    return [bool]($reg -and $eng -and ($reg -ne $eng))
 }
 
 function Test-YumWarpTunnel { param($Tunnel) return ([string]$Tunnel.Name -eq (Get-YumWireGuardTunnelName -FileName ($script:YumWarpTunnelFile+'.conf'))) }
