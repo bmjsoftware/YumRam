@@ -258,6 +258,8 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   - "Virus scan: catches more ways of starting PowerShell hidden (GitHub #58)." (629db2a, b6b9b28, f69dd84)
   - "Virus scan: files inside zip archives are now checked in full, even when the archive misreports their size;
     anything not fully checked is checked again next scan." (f69dd84)
+  - "Updates: Update all now also updates the 32-bit copy of Microsoft's .NET runtimes, which could be left behind
+    (GitHub #56)." (20a203c; #56 stays open until QA's live retest: 32-bit 10.0.15 put back, real Update all, ends on 10.0.16)
 - [x] **5.28.8 #5 (OnAccent) - also Follow Windows' accent** (done 2026-12-12): button text 4.5:1 at rest, hover and
   pressed in all 17 themes; a Windows accent too close to the window is shaded (the owner's orange FF8C00 on light
   Windows becomes B16100: 4.18:1 on the window, white text 4.59:1); status colours 4.5:1; System exception dropped.
