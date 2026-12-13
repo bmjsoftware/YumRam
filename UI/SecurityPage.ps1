@@ -730,21 +730,28 @@ function Invoke-YumSecurityAction {
                 # and froze YUMRAM ("Not responding"). Now it all runs in the background. Switching location (disconnect,
                 # then connect) queues the second step until the first has finished.
                 # 5.28.7: the free VPN got no answer last time - Connect repairs it (new key) instead of trying the same again.
-                # 5.28.8: also when its key is not the registered one, or it still runs an older YumTunnel.exe - the repair
-                # installs the shipped engine with a fresh, registered key (one Windows prompt; nothing else changes).
-                if($c -and -not $State['WgConnectingNow'] -and (Test-YumWarpTunnel $t) -and ([string]$script:Yum['WarpHealth'] -eq 'NoAnswer' -or (Test-YumWarpKeyMismatch) -or (Test-YumVpnEngineOutdated -Name ([string]$t.Name)))){ Invoke-YumSecurityAction -State $State -Action 'warpfix'; return }
-                # 5.28.8: any other tunnel added with an older YumTunnel.exe: the shipped engine first (one Windows prompt),
-                # then the connect goes ahead. Asked once per window.
+                # 5.28.8: also when its key is not the registered one (the repair installs the shipped engine too - one prompt).
+                if($c -and -not $State['WgConnectingNow'] -and (Test-YumWarpTunnel $t) -and ([string]$script:Yum['WarpHealth'] -eq 'NoAnswer' -or (Test-YumWarpKeyMismatch))){ Invoke-YumSecurityAction -State $State -Action 'warpfix'; return }
+                # 5.28.8 (CEO): a tunnel added with an older YumTunnel.exe (the free VPN too, when nothing is wrong with it - no new
+                # Cloudflare device): the shipped engine first (one Windows prompt, said in plain words first), then the connect
+                # goes ahead by itself. The new engine reports its key ID, so a free VPN whose key Cloudflare does not know is
+                # repaired right after. Asked once per window.
                 if($c -and -not $State['WgConnectingNow'] -and -not $State['EngineUpdateAsked'] -and (Test-YumVpnEngineOutdated -Name ([string]$t.Name))){
                     $State['EngineUpdateAsked']=$true
+                    # Said before Windows' prompt (drawn first: the prompt holds this thread until it is answered).
+                    $ui.Details.Text='YUMRAM needs Windows'' permission once to update its VPN part.'; try{ $ui.Details.Dispatcher.Invoke([Action]{},[System.Windows.Threading.DispatcherPriority]::Render) }catch{}
                     $job=$null; try{ $job=Start-YumVpnEngineUpdate -Name ([string]$t.Name) }catch{ try{ Write-YumLogException -Context 'VPN engine update' -Exception $_.Exception }catch{} }
                     if($job){
-                        $ui.Details.Text='Updating YUMRAM''s VPN engine first - Windows asks for permission once…'
+                        $State['EngineUpdateRow']=$r
                         Watch-YumWireGuardJob -State $State -Job $job -Done { param($st,$res)
                             $ok=[bool]($res -and $res.Ok)
                             try{ Write-YumLog ('VPN engine update: {0}' -f $(if($ok){'done'}else{'not done: '+(@($res.Errors) -join ' ')})) }catch{}
-                            $(if($ok){'YUMRAM''s VPN engine is updated. Press Connect.'}else{'The VPN engine was not updated (Windows'' permission was not given), so your tunnel keeps its current engine. Press Connect to use it.'})
+                            # Then the Connect that was pressed (the same tunnel), on the updated - or, if refused, the current - engine.
+                            $row=$st['EngineUpdateRow']; $st['EngineUpdateRow']=$null
+                            if($row){ try{ $st.Ui.Items.SelectedItem=$row; Invoke-YumSecurityAction -State $st -Action 'wgconnect' }catch{ try{ Write-YumLogException -Context 'VPN connect after engine update' -Exception $_.Exception }catch{} } }
+                            $(if($ok){'YUMRAM''s VPN part is updated. Connecting…'}else{'YUMRAM''s VPN part was not updated (Windows'' permission was not given) - connecting with the current one.'})
                         }
+                        $ui.Details.Text='Updating YUMRAM''s VPN part…'
                         return
                     }
                 }
@@ -769,7 +776,9 @@ function Invoke-YumSecurityAction {
                        elseif([bool]$rr.Ok){ 'VPN connected: {0}. Press Check my connection to see what websites see now.' -f $tt.Label }
                        elseif([bool]$rr.Off -and $(try{ [bool](Test-YumWarpTunnel $tt) }catch{ $false })){
                            # 5.28.7: never "use the free VPN instead" for the free VPN itself. First time: Connect repairs it.
-                           if($script:Yum['WarpFixTried']){ 'The free VPN still got no answer, so YUMRAM switched it off to give your internet back. This network may block VPNs (some work, school and hotel networks do) - try it on another network.' }
+                           # 5.28.8: the engine reported a key Cloudflare does not know (an earlier failed update): repaired right away.
+                           if($(try{ [bool](Test-YumWarpKeyMismatch) }catch{ $false })){ $st['WarpKeyFixNow']=$true; 'Your free VPN''s key was out of date, so it could not connect. YUMRAM is repairing it now - Windows asks for permission once.' }
+                           elseif($script:Yum['WarpFixTried']){ 'The free VPN still got no answer, so YUMRAM switched it off to give your internet back. This network may block VPNs (some work, school and hotel networks do) - try it on another network.' }
                            else{ $script:Yum['WarpHealth']='NoAnswer'; Set-YumWarpNeedsRepair $true; 'The free VPN did not answer, so YUMRAM switched it off to give your internet back. Press Connect again and YUMRAM repairs it - Windows asks for permission once.' } }
                        elseif([bool]$rr.Off){ 'The VPN server {0} did not answer, so YUMRAM switched it off to give your internet back. Use Fastest (the free VPN) instead.' -f $tt.Label }
                        else{ 'The VPN server {0} is not answering, so (with the kill switch) there is no internet. Disconnect, or add a config for another server.' -f $tt.Label }
@@ -777,6 +786,7 @@ function Invoke-YumSecurityAction {
                     # 5.28.6 (GitHub #38): a server that did not answer is not tried again by itself on this network.
                     try{ if($rr -and [bool]$rr.Connect -and -not [bool]$rr.Ok){ Set-YumVpnAutoHold -Why 'failed' } elseif($rr -and [bool]$rr.Connect){ $script:Yum['VpnAutoFail']=$null; if(Test-YumWarpTunnel $tt){ $script:Yum['WarpFixTried']=$null; Set-YumWarpNeedsRepair $false } } }catch{}   # GitHub #52: the free VPN answered - a later no-answer may be repaired again
                     try{ Update-YumVpnSimple -State $st }catch{}
+                    if($st['WarpKeyFixNow']){ $st['WarpKeyFixNow']=$null; try{ Invoke-YumSecurityAction -State $st -Action 'warpfix' }catch{ try{ Write-YumLogException -Context 'Free VPN key repair' -Exception $_.Exception }catch{} } }
                     $q=$st['WgQueued']; $st['WgQueued']=$null
                     if($null -ne $q){ try{ foreach($x in @($st.Ui.Items.ItemsSource)){ if([string]$x.Name -eq [string]$q.Row.Name){ $st.Ui.Items.SelectedItem=$x } }; Invoke-YumSecurityAction -State $st -Action ([string]$q.Action) }catch{ try{ Write-YumLogException -Context 'Queued VPN step' -Exception $_.Exception }catch{} } }
                     else{ Update-YumWireGuardRows -State $st } }
