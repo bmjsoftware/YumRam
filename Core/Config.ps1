@@ -541,6 +541,8 @@ function Clear-YumShownConfigResetNotice {
     } catch { }
 }
 
+$script:YumThemeNames=@('System','Dark','Light','Bubblegum','BubblegumLight','Classic','Midnight','MidnightLight','Ocean','OceanLight','Forest','ForestLight','Sunset','SunsetLight','Crimson','CrimsonLight','Oled')
+
 function Resolve-YumThemeName {
     # 5.28.8 (owner: "we only need thebubblg gum dark and light ... i dont ant duplicates"; Docs/Design/THEMES-2026-12.md):
     # look-alike themes were merged. A saved, imported or typed old name gives its closest remaining theme - never the
@@ -549,7 +551,14 @@ function Resolve-YumThemeName {
     $retired=@{Pink='Bubblegum';Rose='Bubblegum';PinkLight='BubblegumLight';RoseLight='BubblegumLight';Lavender='Classic'
         LavenderLight='Light';ClassicLight='Light';OledLight='Light'}
     if($Name -and $retired.ContainsKey($Name.Trim())){ return $retired[$Name.Trim()] }
-    return $Name
+    # 5.28.8 (QA, CEO group 6): a name YUMRAM never had ('Nonsense', a typo in config.json, a theme from a newer copy)
+    # drew Classic's dark colours with no card ticked in Settings. It becomes System (Follow Windows); the known names
+    # keep their own spelling. Empty stays empty (the default applies). UI\Themes.ps1 Get-YumThemeList is the same list
+    # (ThemeTest checks they match).
+    if([string]::IsNullOrWhiteSpace($Name)){ return $Name }
+    $known=@($script:YumThemeNames | Where-Object { $_ -ieq $Name.Trim() })
+    if($known.Count){ return [string]$known[0] }
+    return 'System'
 }
 
 function Initialize-YumConfig {

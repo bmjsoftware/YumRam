@@ -294,7 +294,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   better (do it ourselves) bring back an in-app biggest-folders view - Get-YumDiskUsage exists but has no page. Also
   line up the thresholds: the dashboard says "almost full" under 10% free, the health check warns under 15%.
   (Rounding was fixed in 5.28.8: percent free rounds down.)
-- [ ] **5.28.9 - unknown saved theme name** (QA, 2026-12-12; not new): a saved name YUMRAM never had (e.g. 'Nonsense')
+- [x] (done in 5.28.8, group 6) **unknown saved theme name** (QA, 2026-12-12; not new): a saved name YUMRAM never had (e.g. 'Nonsense')
   still draws Classic's dark colours and no card is ticked in Settings. Map it to System (Follow Windows) in
   Resolve-YumThemeName and rewrite the config, like the merged names.
 - [ ] **5.28.9 - results server hardening** (QA claim check of Docs/SHARED-DATA.md, 2026-12-12; not urgent): the server

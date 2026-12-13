@@ -50,6 +50,9 @@ foreach($pair in @(@($merged.Keys | ForEach-Object { ,@($_,$merged[$_]) }) + @(,
 }
 $cfgSrc=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Config.ps1'))
 Assert-That ($cfgSrc -match "if\(\`$script:Yum\.Config\.Contains\('Theme'\)\)\{ \`$tn=\[string\]\`$script:Yum\.Config\['Theme'\]; \`$tr=Resolve-YumThemeName \`$tn") 'A saved retired theme is rewritten when the settings load.'
+# 5.28.8 (QA, CEO group 6): a name YUMRAM never had becomes Follow Windows, not Classic's dark colours with nothing ticked.
+Assert-That ((Resolve-YumThemeName 'Nonsense') -eq 'System' -and (Resolve-YumThemeName 'midnightlight') -eq 'MidnightLight' -and (Resolve-YumThemeName ' Oled ') -eq 'Oled' -and [string]::IsNullOrEmpty((Resolve-YumThemeName ''))) 'Unknown name -> System; known names keep their spelling; empty stays empty.'
+Assert-That ((@($script:YumThemeNames) -join ',') -eq ($names -join ',')) ('Config''s theme names match the Settings list (Config: {0}; Settings: {1}).' -f (@($script:YumThemeNames) -join ','),($names -join ','))
 $oldTheme=$script:Yum.Config['Theme']
 try{ $script:Yum.Config['Theme']='RoseLight'; Assert-That (@(Get-YumThemeCards | Where-Object { $_.Current }).Name -eq 'BubblegumLight') 'Settings marks Bubblegum light as current for an old Rose light.' }
 finally{ $script:Yum.Config['Theme']=$oldTheme }
