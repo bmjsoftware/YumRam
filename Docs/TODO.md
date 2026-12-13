@@ -144,13 +144,13 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (fixed for 5.28.5) **Store app removal failure never explained** - 10 min of "waiting..." then "cancelled" (UI\UninstallerPage.ps1:262-285).
 - [x] (fixed for 5.28.5) **Programs on an unplugged drive flagged as broken entries** and Health suggests removing them
       (Core\Uninstaller.ps1:236). Use Test-YumLocalFileMissing.
-- [ ] **Read failures shown as "nothing found"**: right-click menu (ContextMenuDialog.ps1:54-58) and Leftovers (DiskCleanupPage.ps1:442-446).
-- [ ] **Footer messages vanish in 0.25 s** - the monitor tick overwrites them ("Free RAM failed", "Update not installed") (MainWindow.ps1:440).
-- [ ] **Memory goal breaks on comma-decimal Windows** ("4,5") (MainWindow.ps1:740). Settings already handles it (Dialogs.ps1:1007).
-- [ ] **"Always share my results" saved even on Not now** (UI\CommunityDialog.ps1:66-67).
-- [ ] **Setup's privacy choices lost** if the first run is a CLI call (Cli.ps1 stubs Save-YumConfig, install-choices.json is still deleted) (Core\Config.ps1:312-324).
-- [ ] **Game Launch window drops unsaved changes** on close when the entry has a problem; Remove has no confirm (GameLaunchDialog.ps1:34-39, 61-62).
-- [ ] **Security leftovers from the old engines**: Defender rows/boost/PUA/exclusions still shown and Defender.ps1 +
+- [x] (done in 5.28.8, group 4) **Read failures shown as "nothing found"**: right-click menu (ContextMenuDialog.ps1:54-58) and Leftovers (DiskCleanupPage.ps1:442-446).
+- [x] (done in 5.28.8, group 4: action messages stay 8 s) **Footer messages vanish in 0.25 s** - the monitor tick overwrites them ("Free RAM failed", "Update not installed") (MainWindow.ps1:440).
+- [x] (done in 5.28.8, group 4; CPU balance fields too) **Memory goal breaks on comma-decimal Windows** ("4,5") (MainWindow.ps1:740). Settings already handles it (Dialogs.ps1:1007).
+- [x] (done in 5.28.8, group 1) **"Always share my results" saved even on Not now** (UI\CommunityDialog.ps1:66-67).
+- [x] (done in 5.28.8, group 1) **Setup's privacy choices lost** if the first run is a CLI call (Cli.ps1 stubs Save-YumConfig, install-choices.json is still deleted) (Core\Config.ps1:312-324).
+- [x] (done in 5.28.8, group 4) **Game Launch window drops unsaved changes** on close when the entry has a problem; Remove has no confirm (GameLaunchDialog.ps1:34-39, 61-62).
+- [x] (done in 5.28.8, group 4: Defender rows/actions gone, Undo of an earlier boost kept; ClamAv.ps1 stays loaded - it now holds YUMRAM's own threat database and quarantine) **Security leftovers from the old engines**: Defender rows/boost/PUA/exclusions still shown and Defender.ps1 +
       ClamAv.ps1 still loaded by every security job (SecurityPage.ps1:14, 407, 427-454, 996-1022; Security.ps1:89-109).
 - [ ] **Smaller**: CPU card reads Restrained.Values without a lock (MainWindow.ps1:698); Guard watchdog Ps.Stop() can
       block (Guard.ps1:386); one access-denied folder skips the whole subtree in ScanEngine.cs:2133; kill switch only
@@ -173,7 +173,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [ ] **Main actions styled as faint ghost buttons**: power plan restore, graphics-chip fix, Play a game, Run a
       health check (MainWindow.xaml:209, 472-476), Check my connection, Update threat database (Vpn.xaml:42,
       Security.xaml:82), Add a game / New profile / Save (GameLaunches.xaml:23, 70, GameCpuProfiles.xaml:25).
-- [ ] **Disk cleanup promises are wrong for some categories**: "Nothing to undo / your files are never here" also on
+- [x] (done in 5.28.8, group 4: Get-YumCleanupUndoText) **Disk cleanup promises are wrong for some categories**: "Nothing to undo / your files are never here" also on
       Windows.old, FOUND.000, C:\AMD, C:\NVIDIA (DiskCleanupPage.ps1:182, 219).
 - [x] (fixed for 5.28.5) **Restart File Explorer without asking** (closes all folder windows, aborts copies) (ContextMenuDialog.ps1:93-94).
 - [ ] **Intelligence uses two names for the same thing** (cards "Not checked yet" vs list "Review Queue") (Intelligence.xaml:81, 196).

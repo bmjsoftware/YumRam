@@ -448,7 +448,6 @@ Show-YumGameCpuProfiles
 Update-YumGameCpuEditorState
 Update-YumGameCpuProfileList
 # UI\GameLaunchDialog.ps1
-Save-YumGameLaunchEditor
 Select-YumGameLaunchFile
 Show-YumGameLaunches
 Show-YumGameLaunchInEditor

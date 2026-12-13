@@ -387,6 +387,21 @@ function Get-YumSteamLibraryJunk {
     @(foreach($l in Get-YumSteamLibraries){ foreach($s in 'steamapps\shadercache','steamapps\temp','steamapps\workshop\temp'){ $p=[IO.Path]::Combine($l,$s); if([IO.Directory]::Exists($p)){ $p } } })
 }
 
+function Get-YumCleanupUndoText {
+    # 5.28.8 (QA): "Can I undo it?" per category. It said "Nothing to undo... your own files are never in these folders"
+    # for every category, also Windows.old (your previous Windows, with its copy of your old Documents), FOUND.000
+    # (rescued pieces of your own files) and C:\AMD / C:\NVIDIA (top-level folders where people do save things).
+    param([string]$Key)
+    switch($Key){
+        'Recycle'         { return 'No. Emptying the Recycle Bin is permanent.' }
+        'OldInstallers'   { return 'Yes, until the Recycle Bin is emptied: the installers go there first, and you can put any of them back.' }
+        'PreviousWindows' { return 'No. Once it is removed you can no longer go back to your previous Windows, and the copy of your old files it holds (for example the old Documents folder) is gone. Look inside it first if you are unsure.' }
+        'DiskCheck'       { return 'No. These are pieces of your own files that disk check rescued after a crash - almost never usable, but open the folder first if you lost something. Removing them is permanent.' }
+        'DriverSetup'     { return 'No, removing them is permanent. Windows does not need them (the installed driver is not touched), but they are ordinary folders: if you ever saved your own files in C:\AMD or C:\NVIDIA, open the folder first.' }
+        default           { return 'Nothing to undo: these are copies and leftovers that Windows or the program creates again when it needs them. Your own files are never in these folders.' }
+    }
+}
+
 function Get-YumDiskCheckFolders {
     # FOUND.000, FOUND.001 … at the top of each drive (chkdsk's rescued fragments).
     @(foreach($r in Get-YumFixedDriveRoots){ try{ foreach($d in [IO.Directory]::GetDirectories($r,'FOUND.*')){ if([IO.Path]::GetFileName($d) -match '^FOUND\.\d{3}$'){ $d } } }catch{} })

@@ -119,7 +119,7 @@ $script:Steps=@(
  # 5.27.5 Defender boost and YUMRAM Guard lines (Guard's line is selected to show its button; nothing is changed).
  { $st=(PW 'Security').Tag; $rows=@(@($st.Checks)+@($st['Guard'])); $g=$rows | Where-Object { $_.Name -eq 'YUMRAM Guard' } | Select-Object -First 1; $b=$rows | Where-Object { $_.Name -eq 'Defender boost' } | Select-Object -First 1
    Check ($null -ne $g -and $g.Action -eq 'guardtoggle') ("YUMRAM Guard line: {0}" -f $(if($g){$g.Text}else{'missing'}))
-   $av=@(Get-YumAntivirusProducts | Where-Object On); if(@($av | Where-Object IsMicrosoft).Count -and -not @($av | Where-Object { -not $_.IsMicrosoft }).Count){ Check ($null -ne $b -and $b.Action -in 'defboost','defundo','') ("Defender boost line: {0}" -f $(if($b){$b.Text}else{'missing'})) }
+   Check ($null -eq $b -and -not @($rows | Where-Object { [string]$_.Action -in 'defboost','pua','quickscan' }).Count) 'No Microsoft Defender rows or buttons (5.28.8: YUMRAM is the antivirus).'
    if($g){ $st.Ui.Items.SelectedItem=$g; Check ($st.Ui.Act.Visibility -eq 'Visible' -and [string]$st.Ui.Act.Content -match 'Guard') ("Guard button: {0}" -f $st.Ui.Act.Content) } },
  # 5.19.0 virus scans (5.27.8: YUMRAM's own engine only): with a harmless test fingerprint it scans a folder with live
  # progress, lists the find and moves it to quarantine.

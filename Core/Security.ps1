@@ -85,27 +85,9 @@ function Get-YumSecurityChecks {
     } else {
         [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($yOffPart -like '*real-time protection is off.'){'Bad'}else{'Warning'}) $(if($yOffPart -like '*real-time protection is off.'){'No antivirus is protecting this PC right now - YUMRAM''s own real-time protection is off.'}else{$yOffPart}) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
     }
-    # --- Microsoft Defender details (only when it is the one protecting you)
-    if(@($on | Where-Object IsMicrosoft).Count -and -not @($on | Where-Object { -not $_.IsMicrosoft }).Count){
-        try{
-            $m=Get-MpComputerStatus -ErrorAction Stop
-            $age=[int]$m.AntivirusSignatureAge; $scan=[int]$m.QuickScanAge
-            $st=if(-not $m.RealTimeProtectionEnabled){'Bad'}elseif($age -gt 3 -or $scan -gt 14){'Warning'}else{'Good'}
-            [void]$rows.Add((New-YumSecurityRow 'Protection' 'Real-time scanning' $st ('Real-time protection {0} • virus list {1} • last quick scan {2}' -f $(if($m.RealTimeProtectionEnabled){'on'}else{'OFF'}),$(if($age -le 0){'from today'}else{"$age day(s) old"}),$(if($scan -gt 3650){'never'}elseif($scan -le 0){'today'}else{"$scan day(s) ago"})) '' 'quickscan' 'Run a quick scan'))
-            if($m.PSObject.Properties['IsTamperProtected']){ [void]$rows.Add((New-YumSecurityRow 'Protection' 'Tamper protection' $(if($m.IsTamperProtected){'Good'}else{'Warning'}) $(if($m.IsTamperProtected){'On: malware cannot switch your protection off.'}else{'Off: malware could switch protection off.'}) $(if($m.IsTamperProtected){''}else{'Turn it on in Windows Security > Virus & threat protection settings.'}) 'open:windowsdefender://threatsettings' 'Open the setting')) }
-            $pref=Get-MpPreference -ErrorAction Stop
-            $pua=[int]$pref.PUAProtection
-            [void]$rows.Add((New-YumSecurityRow 'Protection' 'Block adware and bundleware (PUA)' $(if($pua -eq 1){'Good'}else{'Warning'}) $(if($pua -eq 1){'On: unwanted apps (adware, toolbars, bundled junk) are blocked.'}elseif($pua -eq 2){'Audit only: unwanted apps are noted but not blocked.'}else{'Off: adware and bundled junk are not blocked.'}) 'Blocks the junk that installers sneak in - the same kind IObit and others warn about.' $(if($pua -ne 1){'pua'}else{''}) $(if($pua -ne 1){'Turn on (administrator)'}else{''})))
-            $cfa=[int]$pref.EnableControlledFolderAccess
-            [void]$rows.Add((New-YumSecurityRow 'Protection' 'Windows folder lock (controlled folder access)' $(if($cfa -eq 1){'Good'}else{'Info'}) $(if($cfa -eq 1){'Controlled folder access is on: unknown apps cannot change your documents and pictures.'}else{'Controlled folder access is off (the Windows default).'}) 'Your call: it stops ransomware from encrypting your folders, but you may need to allow some apps (games saving to Documents) once.' 'open:windowsdefender://ransomwareprotection' 'Open the setting'))
-            # 5.27.5: Defender boost (Core\Defender.ps1).
-            try{ if(Get-Command Get-YumDefenderBoostStatus -ErrorAction SilentlyContinue){ $boost=New-YumDefenderBoostRow -Status (Get-YumDefenderBoostStatus -Pref $pref); if($boost){ [void]$rows.Add($boost) } } }catch{}
-            if($admin -and @($pref.ExclusionPath).Count){
-                $wide=@($pref.ExclusionPath | Where-Object { $_ -match '^[A-Za-z]:\\?$' -or $_ -match '(?i)\\(Temp|Downloads|AppData)\\?$' })
-                [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus exclusions' $(if($wide.Count){'Bad'}else{'Info'}) ('{0} folder(s) are skipped by the scanner{1}' -f @($pref.ExclusionPath).Count,$(if($wide.Count){': '+($wide -join ', ')+' - malware adds exclusions like these to hide.'}else{'.'})) 'Check that you added every exclusion yourself.' 'open:windowsdefender://threatsettings' 'Open the setting'))
-            }
-        }catch{}
-    }
+    # 5.28.8 (QA): no Microsoft Defender rows any more (real-time scanning, tamper protection, PUA, folder lock, boost,
+    # exclusions) - YUMRAM is the antivirus (Defender and ClamAV retired 2026-12-06). Defender, when on, is named in the
+    # Antivirus line above; a boost YUMRAM made earlier can still be undone (Get-YumDefenderUndoRow, UI\SecurityPage.ps1).
     # 5.27.9: YUMRAM's own ransomware guard (Core\RansomGuard.ps1).
     try{ $rgOn=(Test-YumRansomGuardOn); [void]$rows.Add((New-YumSecurityRow 'Protection' 'Ransomware guard' $(if($rgOn){'Good'}else{'Warning'}) $(if($rgOn){'On: hidden decoy files in Documents, Desktop and Pictures. A program that locks them is paused at once and you choose what happens.'}else{'Off: nothing stops a program that starts locking your files.'}) 'Ransomware locks every file it finds, the decoys too - YUMRAM pauses it before it gets far. Turn it on or off under Scanner settings on this page.' '' '')) }catch{}
     # --- Firewall

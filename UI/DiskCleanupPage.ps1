@@ -181,7 +181,7 @@ function Update-YumDiskExplanation {
     $ui.ExplainSub.Text=('{0}  •  {1}  •  advice: {2}' -f $it.SizeText,$it.SubTitle,$(if($it.Advice -eq 'Clean'){'Clean (recommended)'}else{'Your call'}))
     $ui.ExplainWhy.Text=[string]$it.Why
     $ui.ExplainEffect.Text=[string]$it.Effect
-    $ui.ExplainUndo.Text=if($it.Key -eq 'Recycle'){'No. Emptying the Recycle Bin is permanent.'}else{'Nothing to undo: these are copies and leftovers that Windows or the program creates again when it needs them. Your own files are never in these folders.'}
+    $ui.ExplainUndo.Text=Get-YumCleanupUndoText -Key ([string]$it.Key)
 }
 
 function Set-YumHeaderReflow {
@@ -460,7 +460,7 @@ function Start-YumOrphanScan {
     $State.Ui.Summary.Text='Looking for what programs removed earlier left behind (about a minute)…'
     $State.Progress=[hashtable]::Synchronized(@{Total=0;Done=0;Current=''})
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,$Progress) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; $o=@(Find-YumOrphanLeftovers -Progress $Progress); if($o.Count){ Set-YumLeftoverAutoFlags -Rows $o }; $o }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($State.Progress)
+    [void]$ps.AddScript({ param([string]$Root,$Y,$Progress) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; try{ $o=@(Find-YumOrphanLeftovers -Progress $Progress); if($o.Count){ Set-YumLeftoverAutoFlags -Rows $o }; $o }catch{ [pscustomobject]@{YumScanFailed=[string]$_.Exception.Message} } }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($State.Progress)
     $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State}
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(400); $t.Tag=$job
     $t.Add_Tick({param($s,$e)
@@ -470,16 +470,20 @@ function Start-YumOrphanScan {
             return
         }
         $s.Stop()
-        $rows=@(); try{ $rows=@($j.Ps.EndInvoke($j.Handle) | Where-Object { $null -ne $_ }) }catch{ try{Write-YumLogException -Context 'Leftover scan failed' -Exception $_.Exception}catch{} }; try{$j.Ps.Dispose()}catch{}
+        $rows=@(); $failed=$false; try{ $rows=@($j.Ps.EndInvoke($j.Handle) | Where-Object { $null -ne $_ }) }catch{ $failed=$true; try{Write-YumLogException -Context 'Leftover scan failed' -Exception $_.Exception}catch{} }; try{$j.Ps.Dispose()}catch{}
+        # 5.28.8 (QA): a scan that failed is never "Nothing found".
+        $bad=@($rows | Where-Object { $_.PSObject.Properties['YumScanFailed'] }); if($bad.Count){ $failed=$true; try{ Write-YumLog ('Leftover scan failed: {0}' -f [string]$bad[0].YumScanFailed) }catch{}; $rows=@($rows | Where-Object { -not $_.PSObject.Properties['YumScanFailed'] }) }
         Set-YumOrphanBusy -State $st -Busy $false
         Set-YumOrphanRows -State $st -Rows @($rows | Sort-Object -Property @{Expression={[bool]$_.Ticked};Descending=$true},@{Expression={[double]$_.SizeMB};Descending=$true})
-        if($rows.Count -eq 0){
+        if($failed -and $rows.Count -eq 0){
+            $st.Ui.Summary.Text='The leftover check could not finish this time, so YUMRAM shows nothing rather than guess. Press Find leftovers to try again.'
+        } elseif($rows.Count -eq 0){
             $st.Ui.Summary.Text='Nothing found - programs removed earlier cleaned up after themselves.'
         } else {
             $mb=Get-YumSum -Items $rows -Property SizeMB
             $st.Ui.Summary.Text=('{0} things left by removed programs{1}. Ticked: safe - empty program folders, and shortcuts, tasks and start-with-Windows entries whose program is gone. Unticked: settings folders (they can hold game saves or your own files) and folders with programs in them - tick only what you recognise. Click a column title to sort.' -f $rows.Count,$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''}))
         }
-        $st.Ui.Details.Text=('Leftover scan: {0} found.' -f $rows.Count)
+        $st.Ui.Details.Text=$(if($failed){ 'Leftover scan: could not finish (details in YUMRAM.log).' }else{ 'Leftover scan: {0} found.' -f $rows.Count })
     })
     $t.Start()
 }

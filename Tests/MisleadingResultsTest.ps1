@@ -1,0 +1,82 @@
+﻿#requires -Version 5.1
+# Copyright (C) 2026 BMJ Software
+# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
+# 5.28.8 (CEO group 4, QA's known-bug list): results that were wrong or misleading - a failed read shown as "nothing
+# found", Disk cleanup's "nothing to undo" on Windows.old / FOUND.000 / C:\AMD / C:\NVIDIA, Game Launch dropping
+# unsaved changes and removing without asking, Microsoft Defender rows on the Security page, the "4,5" memory goal,
+# and footer messages replaced after 0.25 s.
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+$repoRoot=Split-Path -Parent $PSScriptRoot
+. (Join-Path $repoRoot 'App\Bootstrap.ps1'); Initialize-YumConfig
+$script:Yum.Config.Logging=$false
+function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
+$n=0; function Pass { $script:n++ }
+function Import-YumTestFunction([string]$File,[string]$Name){
+    # One function from a UI file, without running the rest of it.
+    $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot $File),[ref]$null,[ref]$null)
+    $fn=$ast.Find({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $Name },$true)
+    if($null -eq $fn){ throw "FAIL: $Name not found in $File" }
+    . ([scriptblock]::Create($fn.Extent.Text)); Set-Item -Path ("Function:\script:$Name") -Value (Get-Item "Function:\$Name").ScriptBlock
+}
+function Read-YumSource([string]$File){ return [IO.File]::ReadAllText((Join-Path $repoRoot $File)) }
+
+# --- Disk cleanup: "Can I undo it?" is true for every category
+$safe='Your own files are never in these folders'
+foreach($k in 'PreviousWindows','DiskCheck','DriverSetup'){ $u=Get-YumCleanupUndoText -Key $k; Assert-That ($u -notmatch $safe -and $u -match '^No\.|^No,') ("{0}: says it cannot be undone and does not promise your files are never there: {1}" -f $k,$u) }; Pass
+Assert-That ((Get-YumCleanupUndoText -Key 'PreviousWindows') -match 'go back' -and (Get-YumCleanupUndoText -Key 'DiskCheck') -match 'your own files' -and (Get-YumCleanupUndoText -Key 'DriverSetup') -match 'C:\\AMD') 'Each says why in plain words.'; Pass
+Assert-That ((Get-YumCleanupUndoText -Key 'OldInstallers') -match 'Recycle Bin' -and (Get-YumCleanupUndoText -Key 'Recycle') -match 'permanent' -and (Get-YumCleanupUndoText -Key 'UserTemp') -match $safe) 'Installers can be put back; the Recycle Bin is permanent; temp files keep the old promise.'; Pass
+$cats=@(Get-YumDiskJunkCategories)
+foreach($c in $cats){ $u=Get-YumCleanupUndoText -Key ([string]$c.Key); if([string]$c.Effect -match '(?i)open the folder first|Open folder first|go back to the previous Windows'){ Assert-That ($u -notmatch $safe) ('{0} may hold your files - no "never in these folders": {1}' -f $c.Key,$u) } }; Pass
+Assert-That ((Read-YumSource 'UI\DiskCleanupPage.ps1') -match 'ExplainUndo\.Text=Get-YumCleanupUndoText') 'The page uses the per-category text.'; Pass
+
+# --- A failed read is never "nothing found"
+$cm=Read-YumSource 'UI\ContextMenuDialog.ps1'
+Assert-That ($cm -match '\$failed=\$true' -and $cm -match 'could not read the right-click menu this time' -and $cm -match 'if\(\$failed\)\{') 'Right-click menu: a read that failed or timed out says so.'; Pass
+$dc=Read-YumSource 'UI\DiskCleanupPage.ps1'
+Assert-That ($dc -match 'YumScanFailed' -and $dc -match 'could not finish this time' -and $dc -match 'if\(\$failed -and \$rows\.Count -eq 0\)') 'Leftovers: a scan that failed says so instead of "Nothing found".'; Pass
+
+# --- Game Launch: Remove asks; closing with a broken entry warns before dropping changes
+$gl=Read-YumSource 'UI\GameLaunchDialog.ps1'
+$rm=$gl.Substring($gl.IndexOf('$ui.RemoveGame.Add_Click'),900)
+Assert-That ($rm.IndexOf('MessageBoxButton]::YesNo') -gt 0 -and $rm.IndexOf('MessageBoxButton]::YesNo') -lt $rm.IndexOf('$st.Games.RemoveAt')) 'Remove asks before anything is removed.'; Pass
+$cl=$gl.Substring($gl.IndexOf('$w.Add_Closing'),1400)
+Assert-That ($cl -match 'if\(\$bad\)\{' -and $cl -match 'lose the unsaved changes' -and $cl -match '\$e\.Cancel=\$true' -and $cl -notmatch 'Save-YumGameLaunchEditor -State \$st -Quiet') 'Closing with a problem entry asks first (and shows the problem).'; Pass
+
+# --- Security page: no Microsoft Defender rows; an earlier boost can still be undone
+$sc=(Get-Command Get-YumSecurityChecks).ScriptBlock.ToString()
+Assert-That ($sc -notmatch 'Get-MpPreference|Get-MpComputerStatus|IsTamperProtected|PUAProtection|EnableControlledFolderAccess|ExclusionPath|Get-YumDefenderBoostStatus') 'Security checks read no Defender settings.'; Pass
+$sp=Read-YumSource 'UI\SecurityPage.ps1'
+Assert-That ($sp -notmatch "'(quickscan|pua|defboost)' \{" -and $sp -match "'defundo' \{" -and $sp -notmatch "'Core\\Defender\.ps1'") 'No Defender scan/PUA/boost actions; Undo stays; background jobs skip Defender.ps1.'; Pass
+Import-YumTestFunction 'UI\SecurityPage.ps1' 'Get-YumDefenderUndoRow'
+function Get-YumDefenderUndo { $null }
+Assert-That (@(Get-YumDefenderUndoRow).Count -eq 0) 'No boost record: no Defender line at all.'; Pass
+function Get-YumDefenderUndo { [pscustomobject]@{Entries=@([pscustomobject]@{Key='pua';Value=0;Name='PUA'},[pscustomobject]@{Key='netprot';Value=0;Name='Web'})} }
+$ur=@(Get-YumDefenderUndoRow)
+Assert-That ($ur.Count -eq 1 -and $ur[0].Action -eq 'defundo' -and $ur[0].State -eq 'Info' -and $ur[0].Text -match '2 extra') ('An earlier boost: one line to put Defender back: '+$(if($ur.Count){$ur[0].Text}else{'none'})); Pass
+Remove-Item Function:\Get-YumDefenderUndo -ErrorAction SilentlyContinue
+
+# --- Memory goal and CPU balance accept "4,5"
+$mw=Read-YumSource 'UI\MainWindow.ps1'
+Assert-That ($mw -match [regex]::Escape("TargetBox.Text.Trim().Replace(',','.'),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture")) 'The memory goal reads "4,5" as 4.5.'; Pass
+$dl=Read-YumSource 'UI\Dialogs.ps1'
+Assert-That (([regex]::Matches($dl,[regex]::Escape(".Text).Trim().Replace(',','.'),[Globalization.NumberStyles]::Float"))).Count -ge 2) 'CPU balance percentages read "4,5" too.'; Pass
+$v=0.0; Assert-That ([double]::TryParse('4,5'.Replace(',','.'),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$v) -and $v -eq 4.5) '"4,5" -> 4.5'; Pass
+
+# --- Footer: a message from something you did stays; the monitor's routine line waits
+Import-YumTestFunction 'UI\MainWindow.ps1' 'Set-YumFooter'
+$saveUi=$script:Yum['Ui']; $saveHold=$script:Yum['FooterHoldUntil']
+try{
+    $script:Yum['Ui']=@{Footer=[pscustomobject]@{Text=''}}; $script:Yum['FooterHoldUntil']=$null
+    Set-YumFooter -Routine 'Everything looks comfy'
+    Assert-That ($script:Yum.Ui.Footer.Text -eq 'Everything looks comfy') 'With nothing to keep, the routine line shows.'; Pass
+    Set-YumFooter ' Free RAM failed - check YUMRAM.log.'
+    Set-YumFooter -Routine 'Everything looks comfy'
+    Assert-That ($script:Yum.Ui.Footer.Text -match 'Free RAM failed') 'The next monitor tick does not replace the message.'; Pass
+    $script:Yum['FooterHoldUntil']=[datetime]::UtcNow.AddSeconds(-1)
+    Set-YumFooter -Routine 'Everything looks comfy'
+    Assert-That ($script:Yum.Ui.Footer.Text -eq 'Everything looks comfy') 'After 8 s the routine line comes back.'; Pass
+}finally{ $script:Yum['Ui']=$saveUi; $script:Yum['FooterHoldUntil']=$saveHold }
+Assert-That (([regex]::Matches($mw,'Set-YumFooter -Routine')).Count -eq 5 -and $mw -notmatch "Set-YumFooter -Routine '\S? RAM is almost full") 'The five monitor lines are routine; "RAM is almost full" still shows at once.'; Pass
+
+"MisleadingResultsTest passed ($n checks)."

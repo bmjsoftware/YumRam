@@ -14,7 +14,7 @@ function Start-YumSecurityJob {
     $ps=[powershell]::Create()
     [void]$ps.AddScript({
         param([string]$Root,$Y,[string]$WorkText,$Arg,[string[]]$More) try{ [void][YumRamBackground]::Enter() }catch{};
-        foreach($m in @('Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Defender.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\YumVpn.ps1','Core\ClamAv.ps1','Core\Dns.ps1','Core\VirusTotal.ps1','Core\RansomGuard.ps1')+@($More | Where-Object { $_ })){ . (Join-Path $Root $m) }
+        foreach($m in @('Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1','Core\Security.ps1','Core\Vpn.ps1','Core\WireGuard.ps1','Core\YumVpn.ps1','Core\ClamAv.ps1','Core\Dns.ps1','Core\VirusTotal.ps1','Core\RansomGuard.ps1')+@($More | Where-Object { $_ })){ . (Join-Path $Root $m) }
         $script:Yum=$Y
         & ([scriptblock]::Create($WorkText)) $Arg
     }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Work.ToString()).AddArgument($Argument).AddArgument([string[]]@($More))
@@ -263,7 +263,7 @@ function Update-YumSecurityList {
     }
     # Security: the VPN, this network and DNS are on the VPN page now.
     $checks=@($State.Checks | Where-Object { $null -ne $_ -and [string]$_.Name -ne 'VPN' })
-    $rows=@(@($checks)+@($State['Guard'])+@($State.Exposure)+@($State.Threats)+@($State.Ext)+@($State.ClamFound)+@($State.Quarantine)+@($State['ClamLeft'])+@($State.Privacy) | Where-Object { $null -ne $_ })
+    $rows=@(@($checks)+@($State['Guard'])+@($State.Exposure)+@($State.Threats)+@($State.Ext)+@($State.ClamFound)+@($State.Quarantine)+@($State['ClamLeft'])+@(Get-YumDefenderUndoRow)+@($State.Privacy) | Where-Object { $null -ne $_ })
     # Problems first, then the rest in their order.
     $rank=@{Bad=0;Warning=1;Info=2;Good=3}
     $rows=@($rows | Sort-Object @{Expression={ $rank[[string]$_.State] }},@{Expression={ [array]::IndexOf($rows,$_) }})
@@ -335,6 +335,16 @@ function New-YumScanFindRow {
         return (New-YumSecurityRow -Area 'Virus scan' -Name ('Suspicious file: {0}' -f $name) -State 'Warning' -Text ('{0} in {1} - {2}' -f $Find.Threat,$Find.Path,$Find.Detail) -Advice 'No virus list names this file, but it behaves like malware often does. If you do not know where it came from, move it to quarantine (you can put it back). If you trust it, check it at virustotal.com.' -Action 'quarantine' -ActionText 'Move to quarantine' -Data $Find -StateText 'Suspicious')
     }
     return (New-YumSecurityRow -Area 'Virus scan' -Name ('{1} found: {0}' -f $name,$Engine) -State 'Bad' -Text ('{0} in {1}' -f $Find.Threat,$Find.Path) -Advice 'Move it to quarantine: it cannot run from there, and you can put it back if it turns out to be a false alarm. If you know the file and trust it, check it at virustotal.com.' -Action 'quarantine' -ActionText 'Move to quarantine' -Data $Find -StateText 'Virus')
+}
+
+function Get-YumDefenderUndoRow {
+    # 5.28.8 (QA): the Defender rows are gone (YUMRAM is the antivirus), but a Defender boost YUMRAM made in 5.27.5-5.28.7
+    # can still be put back exactly as it was - shown only while such a record exists.
+    try{
+        if(-not (Get-Command Get-YumDefenderUndo -ErrorAction SilentlyContinue)){ return @() }
+        $u=Get-YumDefenderUndo; if($null -eq $u -or -not @($u.Entries).Count){ return @() }
+        return @(New-YumSecurityRow -Area 'Protection' -Name 'Microsoft Defender settings changed by YUMRAM' -State 'Info' -Text ('An earlier YUMRAM turned on {0} extra Microsoft Defender protection{1} (Defender boost).' -f @($u.Entries).Count,$(if(@($u.Entries).Count -eq 1){''}else{'s'})) -Advice 'YUMRAM no longer changes Microsoft Defender. Keep them, or put Defender back exactly as it was before the boost.' -Action 'defundo' -ActionText 'Put Defender back')
+    }catch{ return @() }
 }
 
 function Update-YumClamPanel {
@@ -582,28 +592,7 @@ function Invoke-YumSecurityAction {
                 $ui.Details.Text=[string]$r2.Message
                 if($r2.Success){ $State.ClamLeft=@(); Update-YumSecurityList -State $State }
             }
-            'quickscan' {
-                $mp=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
-                if(-not [IO.File]::Exists($mp)){ $ui.Details.Text='Microsoft Defender is not available on this PC.'; return }
-                Start-Process -FilePath $mp -ArgumentList '-Scan','-ScanType','1' -WindowStyle Hidden
-                $ui.Details.Text='Quick scan started in the background (a few minutes). Windows Security shows the result.'
-            }
-            'pua' {
-                # Windows asks for administrator approval; nothing happens if you say no.
-                $p=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','Set-MpPreference -PUAProtection Enabled' -Verb RunAs -PassThru -ErrorAction Stop
-                $p.WaitForExit(20000) | Out-Null
-                $ui.Details.Text='Blocking of adware and bundleware turned on.'; Start-YumSecurityLoad -State $State
-            }
-            'defboost' {
-                # 5.27.5: Defender boost - only what is not on yet; Undo keeps what you had.
-                $status=Get-YumDefenderBoostStatus
-                if($null -eq $status){ $ui.Details.Text='Microsoft Defender settings could not be read.'; return }
-                $plan=New-YumDefenderBoostPlan -Status $status
-                if(-not @($plan.Set).Count){ $ui.Details.Text='Every Defender boost protection is already on.'; return }
-                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Turn on these Microsoft Defender protections?`n`n{0}`n`nThey almost never block normal programs or games. If one ever does, Windows Security shows what it blocked, and Undo here puts back exactly what you have now. Windows asks for administrator permission." -f (($plan.Names | ForEach-Object { '• '+$_ }) -join "`n")),'YUMRAM - Defender boost',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
-                if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
-                Start-YumDefenderJob -State $State -Entries @($plan.Set) -Undo @($plan.Undo)
-            }
+            # 5.28.8 (QA): Defender's quick scan, PUA and boost actions are gone with its rows; only Undo of an earlier boost stays.
             'defundo' {
                 $u=Get-YumDefenderUndo; if($null -eq $u -or -not @($u.Entries).Count){ $ui.Details.Text='Nothing to undo.'; return }
                 $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Put Defender back to how it was before the boost?`n`n{0}`n`nWindows asks for administrator permission." -f ((@($u.Entries) | ForEach-Object { '• '+[string]$_.Name }) -join "`n")),'YUMRAM - Defender boost',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)

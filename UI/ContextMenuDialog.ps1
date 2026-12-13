@@ -51,13 +51,16 @@ function Start-YumMenuLoad {
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(200); $t.Tag=$State; $State.Timer=$t
     $t.Add_Tick({param($s,$e)
         $st=$s.Tag; $j=$st.Job; if($null -eq $j){ $s.Stop(); return }
-        if(-not $j.Handle.IsCompleted){ if(((Get-Date)-[datetime]$j.Started).TotalSeconds -lt 60){ return }; try{ $j.Ps.Stop() }catch{} }
-        $s.Stop(); $st.Job=$null; $rows=@()
-        try{ $rows=@($j.Ps.EndInvoke($j.Handle) | Where-Object { $null -ne $_ } | ForEach-Object { ConvertTo-YumMenuRow $_ }) }catch{ try{ Write-YumLogException -Context 'Right-click menu could not be read' -Exception $_.Exception }catch{} }
+        $late=$false
+        if(-not $j.Handle.IsCompleted){ if(((Get-Date)-[datetime]$j.Started).TotalSeconds -lt 60){ return }; $late=$true; try{ $j.Ps.Stop() }catch{} }
+        $s.Stop(); $st.Job=$null; $rows=@(); $failed=$late
+        try{ $rows=@($j.Ps.EndInvoke($j.Handle) | Where-Object { $null -ne $_ } | ForEach-Object { ConvertTo-YumMenuRow $_ }) }catch{ $failed=$true; try{ Write-YumLogException -Context 'Right-click menu could not be read' -Exception $_.Exception }catch{} }
+        try{ if($j.Ps.HadErrors -and -not $rows.Count){ $failed=$true } }catch{}
         try{ $j.Ps.Dispose() }catch{}
         $rows=@($rows | Sort-Object @{Expression={[int][bool]$_.Off}},@{Expression={[string]$_.Label}})
         $ui2=$st.Ui; $ui2.Items.ItemsSource=$null; $ui2.Items.ItemsSource=$rows; $ui2.Reload.IsEnabled=$true
-        $ui2.Empty.Text='No program has added anything to your right-click menu.'
+        # 5.28.8 (QA): a read that failed or ran out of time is never shown as "nothing added".
+        $ui2.Empty.Text=$(if($failed){'YUMRAM could not read the right-click menu this time, so nothing is shown. Press Reload to try again.'}else{'No program has added anything to your right-click menu.'})
         $ui2.Empty.Visibility=$(if($rows.Count){'Collapsed'}else{'Visible'})
         if($j.Keep){ foreach($r in $rows){ if([string]$r.Id -eq $j.Keep){ $ui2.Items.SelectedItem=$r; break } } }
         Update-YumMenuDetails -State $st

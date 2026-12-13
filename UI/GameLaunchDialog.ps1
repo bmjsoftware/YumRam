@@ -36,6 +36,9 @@ function Show-YumGameLaunches {
     $ui.RemoveGame.Add_Click({ param($sender,$e)
         $st=$sender.Tag.Tag; if($st.Index -lt 0){ return }
         $gameGone=$st.Games[$st.Index]; $gone=[string]$gameGone.Name
+        # 5.28.8 (QA): Remove asks first - it also takes the game's YUMRAM shortcut away.
+        $q=[System.Windows.MessageBox]::Show($st.Window,('Remove "{0}" from Play with YUMRAM? Its desktop shortcut goes back to starting the game normally. The game itself is not touched.' -f $gone),'YUMRAM',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question)
+        if($q -ne [System.Windows.MessageBoxResult]::Yes){ return }
         # GitHub #50: renamed but not saved yet - its shortcut still carries the saved name.
         $was=$gone; foreach($k in @($st.RenameFrom.Keys)){ if($k -ceq $gone){ $was=[string]$st.RenameFrom[$k]; $st.RenameFrom.Remove($k) } }
         $st.Games.RemoveAt($st.Index); $st.Index=-1
@@ -72,8 +75,13 @@ function Show-YumGameLaunches {
     $ui.Close.Add_Click({ param($sender,$e) $sender.Tag.Close() })
     $w.Add_Closing({ param($sender,$e)
         $st=$sender.Tag; if($st['Closing']){ return }
-        $cur=$null; try{ if(Save-YumGameLaunchEditor -State $st -Quiet){ $cur=(ConvertTo-Json -InputObject @($st.Games.ToArray()) -Depth 4 -Compress) } }catch{}
-        if($null -ne $cur -and $cur -ne $st.Saved){
+        $cur=$null; $bad=$false; try{ if(Save-YumGameLaunchEditor -State $st){ $cur=(ConvertTo-Json -InputObject @($st.Games.ToArray()) -Depth 4 -Compress) }else{ $bad=$true } }catch{ $bad=$true }
+        # 5.28.8 (QA): an entry with a problem cannot be saved - closing used to drop every unsaved change without a word.
+        if($bad){
+            $a=[System.Windows.MessageBox]::Show($sender,'A game here has a problem (the note in the window says what), so your changes cannot be saved yet. Close anyway and lose the unsaved changes?','YUMRAM',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Warning)
+            if($a -ne [System.Windows.MessageBoxResult]::Yes){ $e.Cancel=$true; return }
+        }
+        elseif($null -ne $cur -and $cur -ne $st.Saved){
             $a=[System.Windows.MessageBox]::Show($sender,'Save your changes to Play with YUMRAM?','YUMRAM',[System.Windows.MessageBoxButton]::YesNoCancel,[System.Windows.MessageBoxImage]::Question)
             if($a -eq [System.Windows.MessageBoxResult]::Cancel){ $e.Cancel=$true; return }
             if($a -eq [System.Windows.MessageBoxResult]::Yes -and -not (Save-YumGameLaunchAll -State $st)){ $e.Cancel=$true; return }

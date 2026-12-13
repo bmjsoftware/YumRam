@@ -178,8 +178,10 @@ try{
     foreach($d in @($tmp2,$apps)){ if($d){ Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue; if(Test-Path -LiteralPath $d){ try{ [IO.Directory]::Delete($d,$true) }catch{} } } }
 }
 $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
-foreach($a in "'defboost'","'defundo'","'guardstop'","'guardallow'","'guardtoggle'"){ Assert-That ($sp -match $a) "Security page handles $a." }
-Assert-That ($sp -match "'Core\\Defender\.ps1'") 'Security background jobs load Core\Defender.ps1.'
+foreach($a in "'defundo'","'guardstop'","'guardallow'","'guardtoggle'"){ Assert-That ($sp -match $a) "Security page handles $a." }
+# 5.28.8 (QA): the Defender rows and the boost button are retired (YUMRAM is the antivirus); Undo of an earlier boost stays.
+Assert-That ($sp -notmatch "'defboost' \{" -and $sp -match 'function Get-YumDefenderUndoRow') 'No Defender boost button; an earlier boost can still be put back.'
+Assert-That ($sp -notmatch "'Core\\Defender\.ps1'") 'Security background jobs no longer load Core\Defender.ps1 (5.28.8).'
 Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Controller.ps1')) -match 'Invoke-YumGuardTick' -and (Get-YumControllerWorkerModules) -contains 'Core\Guard.ps1') 'The controller worker runs Guard.'
 Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')) -match 'Invoke-YumGuardNotify') 'The window timer shows Guard notices.'
 foreach($k in 'GuardKnown','GuardCache','GuardAlerts','GuardChecked','LastGuardTick'){ Assert-That ($rt.Contains($k)) "Runtime starts with $k." }
