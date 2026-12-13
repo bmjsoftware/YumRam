@@ -359,7 +359,7 @@ namespace YumVpn
         IntPtr U64(ulong v) { IntPtr p = Alloc(8); Marshal.WriteInt64(p, (long)v); return p; }
         IntPtr V4Mask(uint addrHost, uint maskHost) { IntPtr p = Alloc(8); Marshal.WriteInt32(p, 0, (int)addrHost); Marshal.WriteInt32(p, 4, (int)maskHost); return p; }
 
-        void Add(string name, Guid layer, byte weight, uint action, params CONDITION[] conds)
+        ulong Add(string name, Guid layer, byte weight, uint action, params CONDITION[] conds)
         {
             var f = new FILTER(); f.Key = Guid.NewGuid(); f.Display = Disp(name); f.Flags = action == PERMIT ? 8u : 0u;   // CLEAR_ACTION_RIGHT on permits
             f.ProviderKey = Alloc(16); Marshal.StructureToPtr(provider, f.ProviderKey, false);
@@ -367,14 +367,40 @@ namespace YumVpn
             f.NumConditions = (uint)conds.Length;
             if (conds.Length > 0) { int sz = Marshal.SizeOf(typeof(CONDITION)); f.Conditions = Alloc(sz * conds.Length); for (int i = 0; i < conds.Length; i++) Marshal.StructureToPtr(conds[i], f.Conditions + i * sz, false); }
             ulong id; Ok(FwpmFilterAdd0(engine, ref f, IntPtr.Zero, out id), name); Count++;
+            return id;
         }
         void Both4(string name, byte w, uint act, params CONDITION[] c) { Add(name + " (out, IPv4)", L_CONNECT4, w, act, c); Add(name + " (in, IPv4)", L_ACCEPT4, w, act, c); }
         void Both6(string name, byte w, uint act, params CONDITION[] c) { Add(name + " (out, IPv6)", L_CONNECT6, w, act, c); Add(name + " (in, IPv6)", L_ACCEPT6, w, act, c); }
 
         static uint HostOrder(IPAddress ip) { byte[] b = ip.GetAddressBytes(); return (uint)(b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]); }
 
-        public Firewall(ulong luid, string exePath, List<IPAddress> dns, bool allowLan) : this(luid, exePath, dns, allowLan, new List<IPAddress>()) { }
-        public Firewall(ulong luid, string exePath, List<IPAddress> dns, bool allowLan, List<IPAddress> servers)
+        // 5.28.8 (CEO: "needs to be secure"): only when the driver's packets are NOT counted as the tunnel service's (the
+        // rule at weight 15 then never matches them and nothing reaches the server - seen as 0 bytes sent), the engine lets
+        // UDP through to the server's address AND the one port in use, nothing else: no other port, no other address, no
+        // TCP. A port switch moves it; it goes with the service like every filter here.
+        readonly List<ulong> serverPermit = new List<ulong>();
+        [DllImport("fwpuclnt.dll")] static extern uint FwpmFilterDeleteById0(IntPtr engine, ulong id);
+        public void PermitServerOnly(IPEndPoint ep)
+        {
+            Ok(FwpmTransactionBegin0(engine, 0), "transaction");
+            try
+            {
+                foreach (ulong id in serverPermit) Ok(FwpmFilterDeleteById0(engine, id), "removing the old server rule");
+                serverPermit.Clear();
+                var udp = Cond(C_PROTOCOL, M_EQUAL, T_UINT8, (IntPtr)17); var port = Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)ep.Port);
+                CONDITION addr;
+                if (ep.AddressFamily == AddressFamily.InterNetwork) addr = Cond(C_REMOTE_ADDR, M_EQUAL, T_UINT32, (IntPtr)(long)HostOrder(ep.Address));
+                else { IntPtr a16 = Alloc(16); Marshal.Copy(ep.Address.GetAddressBytes(), 0, a16, 16); addr = Cond(C_REMOTE_ADDR, M_EQUAL, T_ARRAY16, a16); }
+                bool v4 = ep.AddressFamily == AddressFamily.InterNetwork;
+                serverPermit.Add(Add("Permit the VPN server's address and port (out)", v4 ? L_CONNECT4 : L_CONNECT6, 15, PERMIT, udp, addr, port));
+                serverPermit.Add(Add("Permit the VPN server's address and port (in)", v4 ? L_ACCEPT4 : L_ACCEPT6, 15, PERMIT, udp, addr, port));
+                Ok(FwpmTransactionCommit0(engine), "commit");
+            }
+            catch { FwpmTransactionAbort0(engine); throw; }
+        }
+        public bool ServerOnlyOn { get { return serverPermit.Count > 0; } }
+
+        public Firewall(ulong luid, string exePath, List<IPAddress> dns, bool allowLan)
         {
             var s = new SESSION(); s.Display = Disp("YUMRAM VPN"); s.Flags = 1; s.TxnWaitTimeout = 0xFFFFFFFF;   // FWPM_SESSION_FLAG_DYNAMIC: filters go when the service stops
             Ok(FwpmEngineOpen0(IntPtr.Zero, 10, IntPtr.Zero, ref s, out engine), "opening the filtering engine");
@@ -394,15 +420,6 @@ namespace YumVpn
                     var c = Cond(C_APP_ID, M_EQUAL, T_BLOB, copy); Both4("Permit the YUMRAM tunnel service", 15, PERMIT, c); Both6("Permit the YUMRAM tunnel service", 15, PERMIT, c);
                 }
                 finally { FwpmFreeMemory0(ref app); }
-                // 5.28.8: UDP to the VPN server itself, whoever Windows counts as its sender. The driver's packets normally
-                // count as this service's (the rule above); if a Windows build counts them otherwise, the kill switch must
-                // not silently block the tunnel it protects. Only the server's address, only UDP - nothing else gets out.
-                var udpOnly = Cond(C_PROTOCOL, M_EQUAL, T_UINT8, (IntPtr)17);
-                foreach (IPAddress sv in servers)
-                {
-                    if (sv.AddressFamily == AddressFamily.InterNetwork) Both4("Permit the VPN server", 15, PERMIT, udpOnly, Cond(C_REMOTE_ADDR, M_EQUAL, T_UINT32, (IntPtr)(long)HostOrder(sv)));
-                    else { IntPtr s16 = Alloc(16); Marshal.Copy(sv.GetAddressBytes(), 0, s16, 16); Both6("Permit the VPN server", 15, PERMIT, udpOnly, Cond(C_REMOTE_ADDR, M_EQUAL, T_ARRAY16, s16)); }
-                }
                 // 15/14: DNS only to the tunnel's DNS servers (no leaks through Windows asking every adapter).
                 foreach (IPAddress d in dns)
                 {
@@ -453,8 +470,10 @@ namespace YumVpn
         // (and its kill switch) however it was started. Cloudflare WARP's servers also listen on 500, 1701 and 4500 - the
         // ports its own app falls back to on networks that block 2408 - so for a WARP endpoint those are tried in turn,
         // and the one that answered is tried first next time.
-        public const int NoAnswerSeconds = 30, FirstTrySeconds = 8, NextTrySeconds = 6;
-        public const string NoAnswerText = "The VPN server did not answer within 30 seconds, so the tunnel switched itself off to give your internet back.";
+        // QA: the outage a user sees is about 9 s longer than this (the tunnel starting, then Windows finding the normal
+        // route again), so 22 s here is about 30 s for them. WireGuard sends a handshake every 5 s, so each port gets one.
+        public const int NoAnswerSeconds = 22, FirstTrySeconds = 6, NextTrySeconds = 5;
+        public const string NoAnswerText = "The VPN server did not answer, so the tunnel switched itself off to give your internet back.";
         static readonly int[] WarpPorts = { 2408, 500, 1701, 4500 };
         public static int[] PortOrder(int configured, int remembered)
         {
@@ -576,8 +595,7 @@ namespace YumVpn
                 Net.SetDns(luid, c.Dns, c.DnsSearch);
                 bool full = c.FullTunnel4 || c.FullTunnel6;
                 // The kill switch permits the service's own traffic by program, so it covers every peer's server.
-                var servers = new List<IPAddress>(); foreach (IPEndPoint ep in eps) if (ep != null && !servers.Contains(ep.Address)) servers.Add(ep.Address);
-                if (killSwitch && full) { fw = new Firewall(luid, System.Reflection.Assembly.GetEntryAssembly().Location, c.Dns, allowLan, servers); Log("kill switch on: " + fw.Count + " filters"); }
+                if (killSwitch && full) { fw = new Firewall(luid, System.Reflection.Assembly.GetEntryAssembly().Location, c.Dns, allowLan); Log("kill switch on: " + fw.Count + " filters"); }
                 // A WARP endpoint starts on the port that answered last time; the others follow if it stays silent.
                 int[] ports = c.Peers.Count > 0 && eps[0] != null ? PortOrder(eps[0].Port, RememberedPort()) : new int[0]; int pi = 0;
                 if (ports.Length > 1 && ports[0] != eps[0].Port) SwitchPort(c.Peers[0], eps[0], ports[0]);
@@ -595,7 +613,19 @@ namespace YumVpn
                     if (answered) continue;   // a server that stops answering later: YUMRAM's page says so and offers Turn off
                     DateTime now = DateTime.UtcNow;
                     if (now >= nextNote) { Log(string.Format("no answer yet after {0:0} s: {1} bytes sent, {2} received", (now - upAt).TotalSeconds, lastTx, lastRx)); nextNote = now.AddSeconds(5); }
-                    if (pi + 1 < ports.Length && now >= nextTry) { pi++; SwitchPort(c.Peers[0], eps[0], ports[pi]); nextTry = now.AddSeconds(NextTrySeconds); }
+                    // Nothing has left after 3 s with the kill switch on: Windows does not count the driver's packets as this
+                    // service's. Only then: the server's address and the port in use, UDP only (Firewall.PermitServerOnly).
+                    if (fw != null && !fw.ServerOnlyOn && lastTx == 0 && eps.Length > 0 && eps[0] != null && (now - upAt).TotalSeconds >= 3)
+                    {
+                        var cur = new IPEndPoint(eps[0].Address, ports.Length > 0 ? ports[pi] : eps[0].Port);
+                        try { fw.PermitServerOnly(cur); Log("kill switch: nothing could leave - the driver's packets are not counted as the tunnel service's on this PC. Letting UDP through to " + cur + " only."); }
+                        catch (Exception ex) { Log("kill switch: the server rule could not be added - " + ex.Message); }
+                    }
+                    if (pi + 1 < ports.Length && now >= nextTry)
+                    {
+                        pi++; SwitchPort(c.Peers[0], eps[0], ports[pi]); nextTry = now.AddSeconds(NextTrySeconds);
+                        if (fw != null && fw.ServerOnlyOn) { try { fw.PermitServerOnly(new IPEndPoint(eps[0].Address, ports[pi])); Log("kill switch: the server rule moved to port " + ports[pi]); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
+                    }
                     if ((now - upAt).TotalSeconds >= NoAnswerSeconds) { Log(string.Format("giving up: {0} bytes sent, {1} received", lastTx, lastRx)); throw new Exception(NoAnswerText); }
                 }
                 Log("stopping");
