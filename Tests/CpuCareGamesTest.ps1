@@ -75,7 +75,9 @@ if($currentSessionId -eq 0){
         try{ [System.Threading.Thread]::CurrentThread.Priority=[System.Threading.ThreadPriority]::AboveNormal }catch{}
         $script:Yum.Config['CpuBalanceEnabled']=$true;$script:Yum.Config['CpuCareLevel']='Balanced';$script:Yum.Config['CpuCareStrongOnBattery']=$false
         # Keep the normal restraint cap and raise only the test threshold so unrelated runner workloads are not changed.
-        $script:Yum.Config['CpuBalanceProcessPercent']=90
+        # 50, not 90 (main run 49168410122, 2026-12-13): on a shared runner the hog got 86.4 % of the PC, never reached 90 %
+        # for 2 ticks in a row and so was never held back - the test, not CPU care (its real threshold is 10 %).
+        $script:Yum.Config['CpuBalanceProcessPercent']=50
         $script:Yum['CpuCareForegroundOverride']=$game.Id;$script:Yum['CpuCareGameOverride']=$game.Id
         $ms=@()
         for($i=0;$i -lt 7;$i++){ $sw=[Diagnostics.Stopwatch]::StartNew(); Invoke-YumCpuBalanceTick; $ms+=$sw.Elapsed.TotalMilliseconds; Start-Sleep -Milliseconds ([math]::Max(50,1000-[int]$sw.Elapsed.TotalMilliseconds)) }
@@ -88,7 +90,7 @@ if($currentSessionId -eq 0){
         $hotMap=$st['Hot']
         $hogHot=if($null -ne $hotMap -and $hotMap.ContainsKey($hog.Id)){[int]$hotMap[$hog.Id]}else{0}
         $alreadyRestrained=@($st.Restrained.Values | ForEach-Object { '{0}:{1}' -f $_.Name,$_.Id })
-        Assert-That ($st.Restrained.ContainsKey($hog.Id)) ("The test hog is held back. Runner session={0}, hog session={1}, starting session={2}, starting eligible reason='{3}', final priority={4}, measured usage={5:N1}%, hot ticks={6}, system load={7:N1}%, restrained={8}/{9} [{10}]." -f $currentSessionId,$hogSessionId,$hogStartSession,$hogStartReason,$hogPriority,$hogUse,$hogHot,[double]$st.SystemPercent,$st.Restrained.Count,(Get-YumCpuBalanceSettings).MaxRestrained,($alreadyRestrained -join ', '))
+        Assert-That ($st.Restrained.ContainsKey($hog.Id)) ("The test hog is held back (usage {5:N1}% of the PC, {7:N1}% in all; test threshold 50%). Runner session={0}, hog session={1}, starting session={2}, starting eligible reason='{3}', final priority={4}, measured usage={5:N1}%, hot ticks={6}, system load={7:N1}%, restrained={8}/{9} [{10}]." -f $currentSessionId,$hogSessionId,$hogStartSession,$hogStartReason,$hogPriority,$hogUse,$hogHot,[double]$st.SystemPercent,$st.Restrained.Count,(Get-YumCpuBalanceSettings).MaxRestrained,($alreadyRestrained -join ', '))
         Assert-That ($hogPriority -in 'BelowNormal','Idle') ("The test hog's actual process priority must be lowered, not just recorded. Actual: {0}" -f $hogPriority)
         $r=$st.Restrained[$hog.Id]
         Assert-That ([string]$r.AppliedPriority -eq $hogPriority) ("Recorded priority must match Windows process priority. Recorded: {0}; actual: {1}" -f $r.AppliedPriority,$hogPriority)
