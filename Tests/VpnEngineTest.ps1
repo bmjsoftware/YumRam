@@ -51,7 +51,16 @@ foreach($bad in @("[Interface]`nPrivateKey = $k`nAddress = 10.0.0.2/32`nPostUp =
     $threw=$false; try{ [void][YumVpn.WgConfig]::Parse($bad) }catch{ $threw=$true }
     Assert-That $threw 'Configs that run commands, lack a key or have a broken key are refused.'
 }
-Assert-That ([YumVpn.Tunnel]::AdapterGuid('a') -eq [YumVpn.Tunnel]::AdapterGuid('a') -and [YumVpn.Tunnel]::AdapterGuid('a') -ne [YumVpn.Tunnel]::AdapterGuid('b')) 'Each tunnel keeps one adapter GUID (one Windows network profile, not a new one per connect).'
+# 5.28.8 (QA probe58): WARP's other ports, an endpoint-only update, the engine's own no-answer limit, the server permit.
+Assert-That ((@([YumVpn.Tunnel]::PortOrder(2408,0)) -join ',') -eq '2408,500,1701,4500' -and (@([YumVpn.Tunnel]::PortOrder(2408,1701)) -join ',') -eq '1701,2408,500,4500' -and (@([YumVpn.Tunnel]::PortOrder(2408,9999)) -join ',') -eq '2408,500,1701,4500') 'A WARP endpoint tries 2408, 500, 1701, 4500 - the port that answered last time first.'
+Assert-That ((@([YumVpn.Tunnel]::PortOrder(51820,500)) -join ',') -eq '51820') 'Any other server keeps only the port in its config.'
+$eb=[YumVpn.Blob]::EndpointOnly([byte[]](1..32),[YumVpn.Tunnel]::Resolve('162.159.192.1:500'))
+Assert-That ($eb.Length -eq 80+136 -and [BitConverter]::ToUInt32($eb,0) -eq 0 -and [BitConverter]::ToUInt32($eb,72) -eq 1 -and [BitConverter]::ToUInt32($eb,80) -eq (1+8) -and @($eb[6..37] | Where-Object { $_ -ne 0 }).Count -eq 0) 'Switching the port sends only the peer''s key and endpoint: no private key, no peer or allowed-IP replacement.'
+Assert-That (@(Compare-Object ([byte[]]$eb[88..119]) ([byte[]](1..32))).Count -eq 0 -and [BitConverter]::ToUInt16($eb,80+76) -eq 2 -and $eb[80+78] -eq 0x01 -and $eb[80+79] -eq 0xF4 -and $eb[80+80] -eq 162 -and $eb[80+83] -eq 1 -and [BitConverter]::ToUInt32($eb,80+128) -eq 0) 'The new endpoint: AF_INET, port 500 in network order, 162.159.192.1, no allowed IPs.'
+Assert-That ([YumVpn.Tunnel]::NoAnswerSeconds -eq 30 -and ([YumVpn.Tunnel]::FirstTrySeconds+3*[YumVpn.Tunnel]::NextTrySeconds) -lt [YumVpn.Tunnel]::NoAnswerSeconds -and [YumVpn.Tunnel]::NoAnswerText -match 'give your internet back') 'Every port gets its try before the engine gives the internet back at 30 s.'
+$sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
+Assert-That (([regex]::Matches($sp,'Wait-YumWireGuardTraffic -Seconds 34 ')).Count -eq 2 -and $sp -notmatch 'Wait-YumWireGuardTraffic -Seconds 20 ') 'The page waits past the engine''s own limit (34 s), on Connect and on open Wi-Fi.'
+Assert-That ($src -match 'Permit the VPN server", 15, PERMIT, udpOnly' -and $src -match 'throw new Exception\(NoAnswerText\)' -and $src -match 'dll\.SetLogger\(loggerKeep\)') 'Kill switch lets UDP reach the VPN server itself; the engine ends a silent tunnel; the driver''s messages go to the log.'Assert-That ([YumVpn.Tunnel]::AdapterGuid('a') -eq [YumVpn.Tunnel]::AdapterGuid('a') -and [YumVpn.Tunnel]::AdapterGuid('a') -ne [YumVpn.Tunnel]::AdapterGuid('b')) 'Each tunnel keeps one adapter GUID (one Windows network profile, not a new one per connect).'
 
 # X25519 key pairs (free built-in VPN) against RFC 7748's test vectors.
 Initialize-YumX25519

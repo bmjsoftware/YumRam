@@ -726,9 +726,10 @@ function Invoke-YumSecurityAction {
                     if(-not (Set-YumWireGuardTunnelState -Name $a.Name -Connect $a.Connect)){ return [pscustomobject]@{Changed=$false;Connect=$a.Connect;Ok=$false;Off=$false} }
                     if(-not $a.Connect){ return [pscustomobject]@{Changed=$true;Connect=$false;Ok=$true;Off=$false} }
                     # 5.27.8 (user testing a Proton config: "says i have no internet"): a server that never answers +
+                    # 5.28.8: 34 s - the engine tries the free VPN's other ports (8+6+6+6 s) and gives up by itself at 30 s.
                     # the kill switch = no internet at all. YUMRAM switches that tunnel off by itself so the internet
                     # comes back, and says so. The tunnel counts as connected only when traffic flows.
-                    $ok=Wait-YumWireGuardTraffic -Seconds 20 -Name $a.Name
+                    $ok=Wait-YumWireGuardTraffic -Seconds 34 -Name $a.Name
                     $off=$false; if(-not $ok){ $off=Set-YumWireGuardTunnelState -Name $a.Name -Connect $false }
                     [pscustomobject]@{Changed=$true;Connect=$true;Ok=[bool]$ok;Off=[bool]$off} } -Done { param($st,$res) $tt=$st.WgConnecting; $st['WgConnectingNow']=$false
                     $rr=$res | Select-Object -Last 1
@@ -1212,7 +1213,7 @@ function Invoke-YumOpenWifiWatch {
             $t=Invoke-YumWireGuardAutoConnect
             if($null -eq $t){ return $o }
             $o.Tried=$true; $o.Tunnel=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label}
-            $o.Ok=[bool](Wait-YumWireGuardTraffic -Seconds 20 -Name ([string]$t.Name))
+            $o.Ok=[bool](Wait-YumWireGuardTraffic -Seconds 34 -Name ([string]$t.Name))
             if(-not $o.Ok){ $o.Off=[bool](Set-YumWireGuardTunnelState -Name ([string]$t.Name) -Connect $false) }
             return $o
         } -Done { param($st,$res) Complete-YumOpenWifiWatch -Sig ([string]$st.Sig) -Result (@($res | Where-Object { $_ -and $_.PSObject.Properties['Tried'] }) | Select-Object -Last 1) }

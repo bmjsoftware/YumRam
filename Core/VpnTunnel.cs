@@ -189,6 +189,21 @@ namespace YumVpn
             }
             finally { for (int i = 0; i < size; i++) Marshal.WriteByte(mem, i, 0); Marshal.FreeHGlobal(mem); }   // keys do not linger
         }
+        // 5.28.8: only peer "publicKey"'s endpoint changes (no private key, no peer list or allowed IPs replaced).
+        public static byte[] EndpointOnly(byte[] publicKey, IPEndPoint ep)
+        {
+            int size = Marshal.SizeOf(typeof(WG_INTERFACE)) + Marshal.SizeOf(typeof(WG_PEER)); IntPtr mem = Marshal.AllocHGlobal(size);
+            try
+            {
+                for (int i = 0; i < size; i++) Marshal.WriteByte(mem, i, 0);
+                var itf = new WG_INTERFACE(); itf.PrivateKey = new byte[32]; itf.PublicKey = new byte[32]; itf.PeersCount = 1;
+                Marshal.StructureToPtr(itf, mem, false);
+                var wp = new WG_PEER(); wp.Flags = PEER_HAS_PUBLIC_KEY | PEER_HAS_ENDPOINT; wp.PublicKey = (byte[])publicKey.Clone(); wp.PresharedKey = new byte[32]; wp.Endpoint = SOCKADDR_INET.From(ep.Address, ep.Port);
+                Marshal.StructureToPtr(wp, mem + Marshal.SizeOf(typeof(WG_INTERFACE)), false);
+                var outb = new byte[size]; Marshal.Copy(mem, outb, 0, size); return outb;
+            }
+            finally { Marshal.FreeHGlobal(mem); }
+        }
         // Self-check of the layouts against wireguard.h / netioapi.h (64-bit).
         public static string Layout()
         {
@@ -212,8 +227,14 @@ namespace YumVpn
         [UnmanagedFunctionPointer(CallingConvention.Winapi, SetLastError = true)] public delegate bool GetConfigFn(IntPtr a, IntPtr cfg, ref uint bytes);
         [UnmanagedFunctionPointer(CallingConvention.Winapi, SetLastError = true)] public delegate bool SetStateFn(IntPtr a, int state);
         [UnmanagedFunctionPointer(CallingConvention.Winapi)] public delegate uint VersionFn();
+        // 5.28.8: the driver's own messages (handshake sent / retried / send errors) for the tunnel's log.
+        [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Unicode)] public delegate void LoggerFn(int level, ulong timestamp, [MarshalAs(UnmanagedType.LPWStr)] string message);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)] public delegate void SetLoggerFn(LoggerFn logger);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi, SetLastError = true)] public delegate bool SetAdapterLoggingFn(IntPtr a, int state);
         public CreateAdapterFn Create; public OpenAdapterFn Open; public CloseAdapterFn Close; public GetLuidFn Luid; public SetConfigFn SetConfig; public GetConfigFn GetConfig; public SetStateFn SetState; public VersionFn Version;
+        public SetLoggerFn SetLogger; public SetAdapterLoggingFn SetAdapterLogging;   // null on a driver without them
         T F<T>(IntPtr m, string n) where T : class { IntPtr p = GetProcAddress(m, n); if (p == IntPtr.Zero) throw new Exception("wireguard.dll has no " + n); return Marshal.GetDelegateForFunctionPointer(p, typeof(T)) as T; }
+        T Opt<T>(IntPtr m, string n) where T : class { IntPtr p = GetProcAddress(m, n); return p == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer(p, typeof(T)) as T; }
         public WgDll(string path)
         {
             IntPtr m = LoadLibraryExW(path, IntPtr.Zero, 0x00000100 | 0x00000800);   // LOAD_WITH_ALTERED_SEARCH... : DLL dir + System32 only
@@ -221,6 +242,7 @@ namespace YumVpn
             Create = F<CreateAdapterFn>(m, "WireGuardCreateAdapter"); Open = F<OpenAdapterFn>(m, "WireGuardOpenAdapter"); Close = F<CloseAdapterFn>(m, "WireGuardCloseAdapter");
             Luid = F<GetLuidFn>(m, "WireGuardGetAdapterLUID"); SetConfig = F<SetConfigFn>(m, "WireGuardSetConfiguration"); GetConfig = F<GetConfigFn>(m, "WireGuardGetConfiguration");
             SetState = F<SetStateFn>(m, "WireGuardSetAdapterState"); Version = F<VersionFn>(m, "WireGuardGetRunningDriverVersion");
+            SetLogger = Opt<SetLoggerFn>(m, "WireGuardSetLogger"); SetAdapterLogging = Opt<SetAdapterLoggingFn>(m, "WireGuardSetAdapterLogging");
         }
     }
 
@@ -351,7 +373,8 @@ namespace YumVpn
 
         static uint HostOrder(IPAddress ip) { byte[] b = ip.GetAddressBytes(); return (uint)(b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]); }
 
-        public Firewall(ulong luid, string exePath, List<IPAddress> dns, bool allowLan)
+        public Firewall(ulong luid, string exePath, List<IPAddress> dns, bool allowLan) : this(luid, exePath, dns, allowLan, new List<IPAddress>()) { }
+        public Firewall(ulong luid, string exePath, List<IPAddress> dns, bool allowLan, List<IPAddress> servers)
         {
             var s = new SESSION(); s.Display = Disp("YUMRAM VPN"); s.Flags = 1; s.TxnWaitTimeout = 0xFFFFFFFF;   // FWPM_SESSION_FLAG_DYNAMIC: filters go when the service stops
             Ok(FwpmEngineOpen0(IntPtr.Zero, 10, IntPtr.Zero, ref s, out engine), "opening the filtering engine");
@@ -371,6 +394,15 @@ namespace YumVpn
                     var c = Cond(C_APP_ID, M_EQUAL, T_BLOB, copy); Both4("Permit the YUMRAM tunnel service", 15, PERMIT, c); Both6("Permit the YUMRAM tunnel service", 15, PERMIT, c);
                 }
                 finally { FwpmFreeMemory0(ref app); }
+                // 5.28.8: UDP to the VPN server itself, whoever Windows counts as its sender. The driver's packets normally
+                // count as this service's (the rule above); if a Windows build counts them otherwise, the kill switch must
+                // not silently block the tunnel it protects. Only the server's address, only UDP - nothing else gets out.
+                var udpOnly = Cond(C_PROTOCOL, M_EQUAL, T_UINT8, (IntPtr)17);
+                foreach (IPAddress sv in servers)
+                {
+                    if (sv.AddressFamily == AddressFamily.InterNetwork) Both4("Permit the VPN server", 15, PERMIT, udpOnly, Cond(C_REMOTE_ADDR, M_EQUAL, T_UINT32, (IntPtr)(long)HostOrder(sv)));
+                    else { IntPtr s16 = Alloc(16); Marshal.Copy(sv.GetAddressBytes(), 0, s16, 16); Both6("Permit the VPN server", 15, PERMIT, udpOnly, Cond(C_REMOTE_ADDR, M_EQUAL, T_ARRAY16, s16)); }
+                }
                 // 15/14: DNS only to the tunnel's DNS servers (no leaks through Windows asking every adapter).
                 foreach (IPAddress d in dns)
                 {
@@ -413,8 +445,53 @@ namespace YumVpn
         public static string Root { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "YUMRAM", "Vpn"); } }
         public static string StatusRoot { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "YUMRAM", "VpnStatus"); } }
         readonly string name; readonly ManualResetEvent stop = new ManualResetEvent(false); Thread worker;
-        WgDll dll; IntPtr adapter; Firewall fw; ulong luid; string endpointText = ""; DateTime started;
+        WgDll dll; IntPtr adapter; Firewall fw; ulong luid; string endpointText = ""; DateTime started; ulong lastRx, lastTx;
         public Tunnel(string name) { this.name = name; }
+
+        // 5.28.8 (QA probe58: no handshake, internet gone for minutes when the service was started without YUMRAM's page):
+        // the engine itself gives the internet back - a server that never answers within NoAnswerSeconds ends the tunnel
+        // (and its kill switch) however it was started. Cloudflare WARP's servers also listen on 500, 1701 and 4500 - the
+        // ports its own app falls back to on networks that block 2408 - so for a WARP endpoint those are tried in turn,
+        // and the one that answered is tried first next time.
+        public const int NoAnswerSeconds = 30, FirstTrySeconds = 8, NextTrySeconds = 6;
+        public const string NoAnswerText = "The VPN server did not answer within 30 seconds, so the tunnel switched itself off to give your internet back.";
+        static readonly int[] WarpPorts = { 2408, 500, 1701, 4500 };
+        public static int[] PortOrder(int configured, int remembered)
+        {
+            if (configured != 2408) return new[] { configured };   // not a WARP endpoint: only the port in the config
+            var l = new List<int>(); if (Array.IndexOf(WarpPorts, remembered) >= 0) l.Add(remembered);
+            foreach (int p in WarpPorts) if (!l.Contains(p)) l.Add(p);
+            return l.ToArray();
+        }
+
+        // The tunnel's log (ProgramData\YUMRAM\VpnStatus\<name>.log, the run before as .log.1): what the engine did and
+        // the WireGuard driver's own messages. No keys - endpoints, steps and byte counts only. At most 512 KB a run.
+        static Tunnel current; static WgDll.LoggerFn loggerKeep;   // the delegate must outlive every call from the driver
+        readonly object logGate = new object(); string logPath; long logBytes;
+        void Log(string s)
+        {
+            try { lock (logGate) { if (logPath == null || logBytes > 512 * 1024) return; string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "  " + s + "\r\n"; File.AppendAllText(logPath, line, new UTF8Encoding(false)); logBytes += line.Length; } }
+            catch (Exception) { }
+        }
+        static void DriverLog(int level, ulong timestamp, string message) { var t = current; if (t != null) t.Log((level == 2 ? "driver ERROR: " : level == 1 ? "driver warning: " : "driver: ") + message); }
+        void OpenLog()
+        {
+            try
+            {
+                Directory.CreateDirectory(StatusRoot); logPath = Path.Combine(StatusRoot, name + ".log"); logBytes = 0;
+                if (File.Exists(logPath)) { File.Copy(logPath, logPath + ".1", true); File.Delete(logPath); }
+            }
+            catch (Exception) { }
+            current = this;
+        }
+        string PortFile { get { return Path.Combine(StatusRoot, name + ".port"); } }
+        int RememberedPort() { try { int p; return File.Exists(PortFile) && int.TryParse(File.ReadAllText(PortFile).Trim(), out p) ? p : 0; } catch (Exception) { return 0; } }
+        void SwitchPort(WgPeer p, IPEndPoint ep, int port)
+        {
+            var to = new IPEndPoint(ep.Address, port); byte[] b = Blob.EndpointOnly(p.PublicKey, to);
+            if (dll.SetConfig(adapter, b, (uint)b.Length)) { endpointText = to.ToString(); Log("trying the server on port " + port + " (" + to + ")"); }
+            else Log("could not switch to port " + port + " (" + Marshal.GetLastWin32Error() + ")");
+        }
 
         public static Guid AdapterGuid(string name)
         {
@@ -442,6 +519,7 @@ namespace YumVpn
                     uint bytes = 0; dll.GetConfig(adapter, IntPtr.Zero, ref bytes);
                     if (bytes > 0) { IntPtr m = Marshal.AllocHGlobal((int)bytes); try { if (dll.GetConfig(adapter, m, ref bytes)) { var itf = (WG_INTERFACE)Marshal.PtrToStructure(m, typeof(WG_INTERFACE)); int off = Marshal.SizeOf(typeof(WG_INTERFACE)); for (int i = 0; i < itf.PeersCount; i++) { var p = (WG_PEER)Marshal.PtrToStructure(m + off, typeof(WG_PEER)); rx += p.RxBytes; tx += p.TxBytes; if ((long)p.LastHandshake > hs) hs = (long)p.LastHandshake; off += Marshal.SizeOf(typeof(WG_PEER)) + (int)p.AllowedIPsCount * Marshal.SizeOf(typeof(WG_ALLOWED_IP)); } } } finally { for (int i = 0; i < bytes; i++) Marshal.WriteByte(m, i, 0); Marshal.FreeHGlobal(m); } }
                 }
+                lastRx = rx; lastTx = tx;
                 if (state == "Up") state = hs > 0 ? "Connected" : "Connecting";
                 lastState = state;
                 string hsText = hs > 0 ? DateTime.FromFileTimeUtc(hs).ToString("o") : "";
@@ -466,6 +544,7 @@ namespace YumVpn
         {
             try
             {
+                OpenLog(); Log("starting " + name);
                 Status("Connecting", "");
                 string conf = Path.Combine(Root, name + ".conf"), opts = Path.Combine(Root, name + ".options");
                 WgConfig c = WgConfig.Parse(File.ReadAllText(conf));
@@ -478,12 +557,16 @@ namespace YumVpn
                     if (i == 0 && eps[i] != null) endpointText = eps[i].ToString();
                 }
                 if (c.Peers.Count > 0 && eps[0] == null && !string.IsNullOrEmpty(c.Peers[0].Endpoint)) throw new Exception("the server name could not be looked up - is the internet on?");
+                Log("server: " + (c.Peers.Count > 0 ? c.Peers[0].Endpoint : "") + " -> " + endpointText + "; peers " + c.Peers.Count + "; kill switch " + (killSwitch ? "on" : "off") + "; local network " + (allowLan ? "allowed" : "blocked"));
                 dll = new WgDll(Path.Combine(Root, "wireguard.dll"));
+                if (dll.SetLogger != null) { loggerKeep = DriverLog; dll.SetLogger(loggerKeep); }
                 Guid g = AdapterGuid(name);
                 adapter = dll.Open("YUMRAM " + name); if (adapter != IntPtr.Zero) { dll.Close(adapter); adapter = IntPtr.Zero; }   // a leftover from a crash: start clean
                 adapter = dll.Create("YUMRAM " + name, "YUMRAM", ref g);
                 if (adapter == IntPtr.Zero) throw new Exception("the tunnel adapter could not be made (" + Marshal.GetLastWin32Error() + ")");
                 dll.Luid(adapter, out luid);
+                if (dll.SetAdapterLogging != null && !dll.SetAdapterLogging(adapter, 1)) Log("the driver's messages could not be switched on (" + Marshal.GetLastWin32Error() + ")");
+                try { uint v = dll.Version(); Log("WireGuard driver " + (v >> 16) + "." + (v & 0xFFFF)); } catch (Exception) { }
                 byte[] blob = Blob.Build(c, eps);
                 try { if (!dll.SetConfig(adapter, blob, (uint)blob.Length)) throw new Exception("WireGuard did not accept the config (" + Marshal.GetLastWin32Error() + ")"); }
                 finally { Array.Clear(blob, 0, blob.Length); }
@@ -493,13 +576,33 @@ namespace YumVpn
                 Net.SetDns(luid, c.Dns, c.DnsSearch);
                 bool full = c.FullTunnel4 || c.FullTunnel6;
                 // The kill switch permits the service's own traffic by program, so it covers every peer's server.
-                if (killSwitch && full) fw = new Firewall(luid, System.Reflection.Assembly.GetEntryAssembly().Location, c.Dns, allowLan);
+                var servers = new List<IPAddress>(); foreach (IPEndPoint ep in eps) if (ep != null && !servers.Contains(ep.Address)) servers.Add(ep.Address);
+                if (killSwitch && full) { fw = new Firewall(luid, System.Reflection.Assembly.GetEntryAssembly().Location, c.Dns, allowLan, servers); Log("kill switch on: " + fw.Count + " filters"); }
+                // A WARP endpoint starts on the port that answered last time; the others follow if it stays silent.
+                int[] ports = c.Peers.Count > 0 && eps[0] != null ? PortOrder(eps[0].Port, RememberedPort()) : new int[0]; int pi = 0;
+                if (ports.Length > 1 && ports[0] != eps[0].Port) SwitchPort(c.Peers[0], eps[0], ports[0]);
                 if (!dll.SetState(adapter, 1)) throw new Exception("the tunnel could not be switched on (" + Marshal.GetLastWin32Error() + ")");
-                Status("Up", "");
-                while (!stop.WaitOne(lastState == "Connected" ? 3000 : 500)) Status("Up", "");   // quick until the server answers
+                Status("Up", ""); Log("tunnel on - waiting for the server's answer at " + endpointText);
+                DateTime upAt = DateTime.UtcNow, nextTry = upAt.AddSeconds(FirstTrySeconds), nextNote = upAt.AddSeconds(5); bool answered = false;
+                while (!stop.WaitOne(lastState == "Connected" ? 3000 : 500))   // quick until the server answers
+                {
+                    Status("Up", "");
+                    if (lastState == "Connected")
+                    {
+                        if (!answered) { answered = true; Log(string.Format("the server answered after {0:0.0} s at {1}", (DateTime.UtcNow - upAt).TotalSeconds, endpointText)); if (ports.Length > 1) { try { File.WriteAllText(PortFile, ports[pi].ToString()); } catch (Exception) { } } }
+                        continue;
+                    }
+                    if (answered) continue;   // a server that stops answering later: YUMRAM's page says so and offers Turn off
+                    DateTime now = DateTime.UtcNow;
+                    if (now >= nextNote) { Log(string.Format("no answer yet after {0:0} s: {1} bytes sent, {2} received", (now - upAt).TotalSeconds, lastTx, lastRx)); nextNote = now.AddSeconds(5); }
+                    if (pi + 1 < ports.Length && now >= nextTry) { pi++; SwitchPort(c.Peers[0], eps[0], ports[pi]); nextTry = now.AddSeconds(NextTrySeconds); }
+                    if ((now - upAt).TotalSeconds >= NoAnswerSeconds) { Log(string.Format("giving up: {0} bytes sent, {1} received", lastTx, lastRx)); throw new Exception(NoAnswerText); }
+                }
+                Log("stopping");
             }
             catch (Exception e)
             {
+                Log("failed: " + e.Message);
                 failure = e.Message; Status("Failed", e.Message); Cleanup(); Status("Failed", e.Message);
                 if (Failed != null && !stop.WaitOne(0)) { try { Failed(); } catch (Exception) { } }
             }
