@@ -20,6 +20,11 @@ foreach($t in Get-YumThemeList){
         $c=Get-YumContrastRatio ([string]$r[$k]) ([string]$r[$b])
         Assert-That ($c -ge ($need[$k]-0.05)) ('{0}: {1} on {2} is {3:N1}:1 (needs {4}).' -f $t.Name,$k,$b,$c,$need[$k]); $checked++
     } }
+    # 5.28.8 (Design A1, WCAG 1.4.11): a control's edge stands out 3:1 from every background it sits on.
+    foreach($b in 'Bg','Bg2','Surface','Surface2','Surface3'){
+        $c=Get-YumContrastRatio ([string]$r['ControlBorder']) ([string]$r[$b])
+        Assert-That ($c -ge 3.0) ('{0}: ControlBorder on {1} is {2:N2}:1 (needs 3).' -f $t.Name,$b,$c); $checked++
+    }
     # 5.28.8 (QA, theme merge): buttons, toggles, progress bars and the selected marker are the Accent colour on the window
     # and on cards, so it needs 3:1 there (Crimson's BE123C was 2.88:1 on its cards and this test did not catch it).
     # Follow Windows too: its Windows accent is shaded until it stands out (#5).
@@ -69,4 +74,18 @@ $mb=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MiniBar.ps1'))
 Assert-That ($mb -match "\`$top\.Foreground=Get-YumBrush '#F4EEFB'" -and $mb -match "\`$r1\.Foreground=Get-YumBrush '#B9A9CB'") 'Mini bar numbers use the text colour, labels the muted colour.'
 Assert-That ($mb -notmatch '#33FFFFFF' -and $mb -notmatch '#F3E8FF') 'No white track or pale tint left on the mini bar.'
 Assert-That ($mb -match '\$mb\.Window\.Opacity=1\.0' -and $mb -match 'Color\]::FromArgb') 'See-through fades only the background.'
+# A1: the off switch, text box, drop-down, check box and plain button edges use ControlBorder; cards and dividers keep their lines.
+Assert-That ($themeX -match '<SolidColorBrush x:Key="ControlBorder" Color="#796693"/>' -and $script:YumThemeBase.ControlBorder -eq '796693') 'ControlBorder is its own role (Classic value in Theme.xaml).'
+$tx=$themeX -replace "
+","
+"
+Assert-That ($tx -match '(?s)<Style TargetType="Button">\s*<Setter Property="Background"[^\n]*\n\s*<Setter Property="Foreground"[^\n]*\n\s*<Setter Property="BorderBrush" Value="\{StaticResource ControlBorder\}"/>') 'Plain buttons: ControlBorder edge.'
+Assert-That ($tx -match '(?s)<Style TargetType="TextBox">.{0,400}?Property="BorderBrush" Value="\{StaticResource ControlBorder\}"') 'Text boxes: ControlBorder edge.'
+Assert-That ($tx -match '(?s)<Style TargetType="ComboBox">.{0,800}?x:Name="Bd" Background="\{StaticResource Surface2\}" BorderBrush="\{StaticResource ControlBorder\}"') 'Drop-downs: ControlBorder edge.'
+Assert-That ($tx -match 'x:Name="Box"[^>]*BorderBrush="\{StaticResource ControlBorder\}"' -and $tx -match 'x:Name="Track"[^>]*BorderBrush="\{StaticResource ControlBorder\}"' -and $setX -match 'x:Name="Track"[^>]*BorderBrush="\{StaticResource ControlBorder\}"') 'Check boxes and both switches (off): ControlBorder edge.'
+Assert-That ($tx -match 'x:Key="Card"' -and $tx -notmatch 'x:Key="Card"[^\n]*ControlBorder') 'Cards keep their own line.'
+foreach($n in 'Dark','Light','Classic'){ [void](Initialize-YumThemeMap -Name $n); Assert-That ((Convert-YumThemeHex '#796693') -eq ('#'+(Get-YumThemeRoles -Name $n).ControlBorder)) ('{0}: the map draws ControlBorder in the theme''s colour.' -f $n) }
+$faint=Repair-YumControlBorder -Roles ((Get-YumThemeRoleSet -Name 'Light')+@{} ); $faint.LineStrong='F2F2F2'; $faint=Repair-YumControlBorder -Roles $faint
+Assert-That (@('Bg','Bg2','Surface','Surface2','Surface3' | Where-Object { (Get-YumContrastRatio $faint.ControlBorder $faint[$_]) -lt 3.0 }).Count -eq 0 -and $faint.LineStrong -eq 'F2F2F2') ('A near-invisible edge is darkened to 3:1 ({0}); the divider line itself is left alone.' -f $faint.ControlBorder)
+[void](Initialize-YumThemeMap -Name 'Dark')
 Write-Host ('ThemeContrastTest passed ({0} theme colour pairs).' -f $checked)

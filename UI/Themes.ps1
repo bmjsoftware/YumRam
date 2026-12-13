@@ -16,6 +16,9 @@ $script:YumThemeBase=[ordered]@{
     # 5.28.8 (#5): the text on filled accent buttons. Its own design value (one step off white) so the map can swap it
     # without touching every other white; Repair-YumAccentText picks white or the theme's dark Bg.
     OnAccent='FFFFFE'
+    # 5.28.8 (Design A1): the edge of a control (switch off, text box, drop-down, check box, button). Repair-YumControlBorder
+    # holds it to 3:1 on every background (WCAG 1.4.11); this is Classic's value.
+    ControlBorder='796693'
 }
 
 function ConvertTo-YumHexShade {
@@ -197,14 +200,32 @@ function Repair-YumAccentText {
     return $Roles
 }
 
+function Repair-YumControlBorder {
+    # 5.28.8 (Design A1, WCAG 1.4.11): a control's edge must stand out 3:1 from every background it sits on. It starts
+    # from the theme's LineStrong and moves toward white (dark themes) or black (light themes) until it does.
+    param([hashtable]$Roles)
+    if($null -eq $Roles -or -not $Roles['Bg2'] -or -not $Roles['LineStrong']){ return $Roles }
+    $light=((Get-YumHexLuminance $Roles.Bg2) -gt 0.4)
+    $backs=@('Bg','Bg2','Surface','Surface2','Surface3') | Where-Object { $Roles[$_] }
+    $c=[string]$Roles.LineStrong
+    for($i=0;$i -lt 60;$i++){
+        $worst=@($backs | ForEach-Object { Get-YumContrastRatio $c ([string]$Roles[$_]) } | Measure-Object -Minimum).Minimum
+        if($worst -ge 3.0){ break }
+        $c=ConvertTo-YumHexShade $c $(if($light){-0.04}else{0.04})
+    }
+    $Roles.ControlBorder=$c
+    return $Roles
+}
+
 function Get-YumThemeRoles {
-    # The full set of role colours for a theme, every text colour readable (Repair-YumThemeContrast).
+    # The full set of role colours for a theme, every text colour readable (Repair-YumThemeContrast) and every control
+    # edge visible (Repair-YumControlBorder).
     param([string]$Name)
     try{ $Name=Resolve-YumThemeName $Name }catch{}   # 5.28.8: a merged-away theme draws as its closest match
     $r=Get-YumThemeRoleSet -Name $Name
     # Classic keeps the original design colours; only the button text and pressed shade are fixed (#5, 5.28.8).
-    if($Name -eq 'Classic'){ return (Repair-YumAccentText -Roles ([hashtable]$r).Clone()) }
-    return (Repair-YumThemeContrast -Roles ([hashtable]$r).Clone())
+    if($Name -eq 'Classic'){ return (Repair-YumControlBorder -Roles (Repair-YumAccentText -Roles ([hashtable]$r).Clone())) }
+    return (Repair-YumControlBorder -Roles (Repair-YumThemeContrast -Roles ([hashtable]$r).Clone()))
 }
 
 function Get-YumThemeRoleSet {
