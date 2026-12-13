@@ -1575,9 +1575,10 @@ namespace YumScan
             var h = new ScanHit(); h.Path = name; h.Threat = threat; h.Layer = "heuristic"; h.Detail = "suspicious (score " + score + "): " + why; return h;
         }
 
-        static double Entropy(byte[] b, long off, long n)
+        // 5.28.8 (#59): bounded by the file's length, not the array's - a reused read buffer is longer than the file.
+        static double Entropy(byte[] b, int len, long off, long n)
         {
-            if (off < 0 || n <= 0) return 0; long end = Math.Min(b.Length, off + n); if (end <= off) return 0;
+            if (off < 0 || n <= 0) return 0; long end = Math.Min(Math.Min(b.Length, len), off + n); if (end <= off) return 0;
             var f = new long[256]; for (long i = off; i < end; i++) f[b[i]]++;
             double t = end - off, h = 0; foreach (long c in f) if (c > 0) { double q = c / t; h -= q * Math.Log(q, 2); }
             return h;
@@ -1601,7 +1602,7 @@ namespace YumScan
                 if (ep == null && p.EntryPointRva > 0 && (p.Characteristics & 0x2000) == 0) { score += 2; why.Add("start address outside every section"); }
                 else if (ep != null && epi == p.Sections.Count - 1 && p.Sections.Count > 2) { score += 1; why.Add("starts in the last section"); }
                 foreach (PeSection sc in p.Sections) { if (Array.IndexOf(Packers, sc.Name.ToLowerInvariant()) >= 0) { score += 2; why.Add("packed with " + sc.Name); break; } }
-                if (ep != null && ep.RawSize >= 4096 && Entropy(buf, ep.RawOffset, ep.RawSize) > 7.3) { score += 2; why.Add("program code is encrypted or compressed"); }
+                if (ep != null && ep.RawSize >= 4096 && Entropy(buf, len, ep.RawOffset, ep.RawSize) > 7.3) { score += 2; why.Add("program code is encrypted or compressed"); }
                 if (fns.Count > 0 && fns.Count <= 6 && fns.Contains("GetProcAddress") && (fns.Contains("LoadLibraryA") || fns.Contains("LoadLibraryW") || fns.Contains("LoadLibraryExA") || fns.Contains("LoadLibraryExW")))
                 { score += 2; why.Add("hides what it uses (only " + fns.Count + " imports, looked up at run time)"); }
                 if (p.Imports.Count == 0 && p.Subsystem != 1 && (p.Characteristics & 0x2000) == 0) { score += 1; why.Add("no imports"); }
@@ -1881,7 +1882,16 @@ namespace YumScan
             {
                 string before = FileVault.State(fs.SafeFileHandle); fileId = FileVault.IdOf(before);
                 long len0 = fs.Length;
-                len = (int)Math.Min(len0, (long)MaxReadBytes); buf = new byte[len];
+                len = (int)Math.Min(len0, (long)MaxReadBytes);
+                // 5.28.8 (#59): a folder scan's worker reuses one read buffer for files up to ReuseReadBytes (sized up in
+                // powers of two), instead of a new array per file that waits for a full collection. Every reader stops at
+                // len, never at the array's end. Other callers (single files, the parallel clean-corpus check) allocate.
+                if (tReuse && len <= ReuseReadBytes)
+                {
+                    if (tBuf == null || tBuf.Length < len) { int sz = 1 << 20; while (sz < len) sz <<= 1; tBuf = new byte[Math.Min(sz, Math.Max(ReuseReadBytes, len))]; }
+                    buf = tBuf;
+                }
+                else buf = new byte[len];
                 using (var s256 = new SHA256CryptoServiceProvider())
                 using (var s1 = new SHA1CryptoServiceProvider())
                 using (var m5 = new MD5CryptoServiceProvider())
@@ -1942,6 +1952,9 @@ namespace YumScan
         // is never remembered as clean.
         [ThreadStatic] internal static bool tCut;
         [ThreadStatic] static byte[] tChunk;
+        // 5.28.8 (#59): the reused read buffer, only on a folder scan's own worker threads (they end with the scan).
+        [ThreadStatic] static byte[] tBuf; [ThreadStatic] static bool tReuse;
+        public int ReuseReadBytes = 8 * 1024 * 1024;
 
         static bool IsZip(byte[] b, int len) { return len > 4 && b[0] == 'P' && b[1] == 'K' && b[2] == 3 && b[3] == 4; }
         static bool IsGzip(byte[] b, int len) { return len > 18 && b[0] == 0x1f && b[1] == 0x8b && b[2] == 8; }
@@ -2181,7 +2194,9 @@ namespace YumScan
             {
                 var th = new System.Threading.Thread(delegate ()
                 {
-                    foreach (string f in queue.GetConsumingEnumerable()) { if (cancelled()) continue; one(f); }
+                    tReuse = ReuseReadBytes > 0;
+                    try { foreach (string f in queue.GetConsumingEnumerable()) { if (cancelled()) continue; one(f); } }
+                    finally { tReuse = false; tBuf = null; }
                 }, 4 * 1024 * 1024);
                 th.IsBackground = true; th.Priority = System.Threading.ThreadPriority.BelowNormal; th.Start(); workers.Add(th);
             }
@@ -2634,7 +2649,7 @@ namespace YumScan
                     {
                         if (i + a.Len > len) continue;
                         Seg seg = a.V.Segs[a.Seg];
-                        int segStart = i - a.Off; if (segStart < 0) continue;
+                        int segStart = i - a.Off; if (segStart < 0 || segStart + seg.B.Length > len) continue;   // #59: never past the file's end
                         if (!SegAt(seg, buf, segStart, a.V.NoCase)) continue;
                         int first = MatchBack(a.V, a.Seg - 1, buf, segStart); if (first < 0) continue;
                         if (!MatchForward(a.V, a.Seg + 1, buf, len, segStart + seg.B.Length)) continue;

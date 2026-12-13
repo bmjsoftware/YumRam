@@ -40,6 +40,20 @@ try{
     Assert-That (@($s.Found).Count -eq 1 -and $e.StreamsScanned -ge 1) ('A folder scan checks streams too ({0} found, {1} streams).' -f @($s.Found).Count,$e.StreamsScanned)
     'Streams: OK'
 
+    # ---- 1b. 5.28.8 (#59): a folder scan's workers reuse one read buffer. A small file checked after a bigger one must
+    # never see the bigger file's leftover bytes: here the small file ends with the first half of the marker and the big
+    # one has the whole marker exactly where the small file stops, so reading past the small file's end would "find" it.
+    $mb=[Text.Encoding]::ASCII.GetBytes($marker); $half=12; $smallLen=1000000
+    foreach($order in @(@('a-big.bin','b-small.bin'),@('b-big.bin','a-small.bin'))){
+        $rd=Join-Path $tmp ('reuse-'+$order[0]); New-Item -ItemType Directory $rd | Out-Null
+        $big=New-Object byte[] 3000000; [Array]::Copy($mb,0,$big,$smallLen-$half,$mb.Length); [IO.File]::WriteAllBytes((Join-Path $rd $order[0]),$big)
+        $small=New-Object byte[] $smallLen; [Array]::Copy($mb,0,$small,$smallLen-$half,$half); [IO.File]::WriteAllBytes((Join-Path $rd $order[1]),$small)
+        $e.ScanThreads=1; $s=& $mk; $e.ScanTree([string[]]@($rd),$s,[string[]]@()); $e.ScanThreads=0
+        $paths=@($s.Found | ForEach-Object { Split-Path -Leaf $_.Path })
+        Assert-That ($paths.Count -eq 1 -and $paths[0] -eq $order[0]) ('Reused read buffer: only the big file is found ({0}).' -f ($paths -join ', '))
+    }
+    'Reused read buffer: OK'
+
     # ---- 2. Quarantine a stream (verified), put it back as its own file
     $q=Move-YumToQuarantine -Path $h[0].Path -Threat 'YumCovTest' -Sha256 $h[0].Sha256 -FileId $h[0].FileId
     Assert-That ([bool]$q.Success) ('The stream is quarantined: '+$q.Message)
