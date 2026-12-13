@@ -624,3 +624,43 @@ function Get-YumDiagReportText {
     if($null -ne $Hardware){ [void]$sb.AppendLine('== This PC'); foreach($k in $Hardware.Keys){ [void]$sb.AppendLine('   '+$k+':'); foreach($l in @($Hardware[$k])){ [void]$sb.AppendLine('    - '+$l) } } }
     return (Protect-YumDiagText $sb.ToString())
 }
+
+function Start-YumUiLagProbe {
+    # 5.28.8 (CEO: "fix what is visibly slow, or close with numbers"): how long the window's own thread is busy - what a
+    # user feels as lag, whatever caused it (a page's timer, a job's redraw, a slow click). A timer at input priority asks
+    # for a turn every 250 ms; when its turn comes late, the window could not react for that long. Every 5 minutes one
+    # log line, only if something was late by more than 250 ms: how often, the worst, and on which page. Costs one
+    # tiny tick 4 times a second; nothing leaves the PC.
+    param([int]$IntervalMs=250,[int]$ReportSeconds=300)
+    $s=@{Clock=[Diagnostics.Stopwatch]::StartNew();Last=0L;Start=0L;Ticks=0;Over100=0;Over250=0;Over1000=0;Worst=0;WorstPage='';Interval=$IntervalMs;Report=$ReportSeconds}
+    $t=New-Object System.Windows.Threading.DispatcherTimer ([System.Windows.Threading.DispatcherPriority]::Input)
+    $t.Interval=[TimeSpan]::FromMilliseconds($IntervalMs)
+    # No GetNewClosure: it would give the tick its own script scope, without $script:Yum (like the other window timers).
+    $t.Add_Tick({
+        try{
+            $s=$script:Yum['UiLagProbe']; if($null -eq $s){ return }
+            $now=$s.Clock.ElapsedMilliseconds; $late=[int]($now-$s.Last-$s.Interval); $s.Last=$now; $s.Ticks++
+            if($late -gt 100){ $s.Over100++ }; if($late -gt 250){ $s.Over250++ }; if($late -gt 1000){ $s.Over1000++ }
+            if($late -gt $s.Worst){ $s.Worst=$late; $s.WorstPage=$(try{ [string]$script:Yum.CurrentPage }catch{ '' }) }
+            if(($now-$s.Start) -ge ($s.Report*1000)){ Write-YumUiLagSummary -Probe $s }
+        }catch{}
+    })
+    $s.Last=$s.Clock.ElapsedMilliseconds; $s.Start=$s.Last
+    $script:Yum['UiLagProbe']=$s
+    $t.Start()
+    return $t
+}
+
+function Write-YumUiLagSummary {
+    # One plain line for YUMRAM.log (and $script:Yum['UiLagLast'] for the Diagnostics page / tests), then the counters
+    # start again.
+    param($Probe)
+    $s=$Probe; $mins=[math]::Max(1,[math]::Round(($s.Clock.ElapsedMilliseconds-$s.Start)/60000.0))
+    $sum=[pscustomobject]@{Minutes=$mins;Checks=$s.Ticks;Over100=$s.Over100;Over250=$s.Over250;Over1000=$s.Over1000;WorstMs=$s.Worst;WorstPage=$s.WorstPage}
+    $script:Yum['UiLagLast']=$sum
+    if($s.Over250 -gt 0){
+        try{ Write-YumLog ('Window responsiveness (last {0} min): late {1} times over 250 ms ({2} over 1 s), worst {3} ms on the {4} page.' -f $mins,$s.Over250,$s.Over1000,$s.Worst,$(if($s.WorstPage){$s.WorstPage}else{'(none)'})) }catch{}
+    }
+    $s.Start=$s.Clock.ElapsedMilliseconds; $s.Ticks=0; $s.Over100=0; $s.Over250=0; $s.Over1000=0; $s.Worst=0; $s.WorstPage=''
+    return $sum
+}

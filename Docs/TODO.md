@@ -237,7 +237,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   when a new function has no test (with a short allow-list for thin wrappers), (2) per page: every button does what it
   says, every message is plain words (no codes, no file names unless asked), every list has its empty text, (3) a time
   limit on every user-facing action, (4) real-data checks like the Steam library one (D:/E: libraries not plugged in).
-- [ ] **Update all: what the real run on 5.28.7 showed (QA 2026-12-12, #43 passed: 3 of 7 updated) - 5.28.8**:
+- [x] (done in 5.28.8 under #56: 6a85ed3, fb123d2, 20a203c) **Update all: what the real run on 5.28.7 showed (QA 2026-12-12, #43 passed: 3 of 7 updated) - 5.28.8**:
   (1) Deno and FFmpeg-for-yt-dlp fail every time with 0x8A15007D (winget: not allowed from an administrator context for
   packages installed for one user). The no-prompt copy always runs as administrator, so run winget for user-scope packages
   un-elevated as the signed-in user, or leave them out there with a plain note - never offer something that cannot work.
