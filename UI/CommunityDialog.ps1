@@ -51,7 +51,7 @@ function Show-YumCommunityShareDialog {
         $title=if($ViewOnly){'What is shared when sharing is on'}else{'Share your game results automatically to help everyone?'}
         $xaml=@"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="YUMRAM - Help make games run better" Width="640" Height="600" WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
+        Title="YUMRAM - Help make games run better" UseLayoutRounding="True" Width="640" Height="600" WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14">
   <Grid Margin="20,16,20,14">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>

@@ -88,4 +88,9 @@ foreach($n in 'Dark','Light','Classic'){ [void](Initialize-YumThemeMap -Name $n)
 $faint=Repair-YumControlBorder -Roles ((Get-YumThemeRoleSet -Name 'Light')+@{} ); $faint.LineStrong='F2F2F2'; $faint=Repair-YumControlBorder -Roles $faint
 Assert-That (@('Bg','Bg2','Surface','Surface2','Surface3' | Where-Object { (Get-YumContrastRatio $faint.ControlBorder $faint[$_]) -lt 3.0 }).Count -eq 0 -and $faint.LineStrong -eq 'F2F2F2') ('A near-invisible edge is darkened to 3:1 ({0}); the divider line itself is left alone.' -f $faint.ControlBorder)
 [void](Initialize-YumThemeMap -Name 'Dark')
+# QA on A1: without layout rounding a 1 px edge lands between pixels and blurs over two rows (about 2:1 on screen), so
+# every window - XAML files and windows built in code - snaps to whole pixels.
+$noRound=@(Get-ChildItem (Join-Path $repoRoot 'UI'),(Join-Path $repoRoot 'Core'),(Join-Path $repoRoot 'App') -Recurse -Include *.xaml,*.ps1 -File | ForEach-Object {
+    $f=$_; foreach($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName),'(?s)<Window\s[^>]*>')){ if($m.Value -notmatch 'UseLayoutRounding="True"'){ $f.Name } } })
+Assert-That ($noRound.Count -eq 0) ('Every window uses layout rounding (missing: {0}).' -f ($noRound -join ', '))
 Write-Host ('ThemeContrastTest passed ({0} theme colour pairs).' -f $checked)

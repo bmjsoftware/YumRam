@@ -160,7 +160,7 @@ function Show-YumStabilityChoice {
     # 1 hour (OCCT and Prime95 offer the same short / long split). Returns the minutes, or 0 for Cancel.
     $xaml=@'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="YUMRAM - Stability test" Width="540" SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Title="YUMRAM - Stability test" UseLayoutRounding="True" Width="540" SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14">
   <StackPanel Margin="22,18,22,16">
     <TextBlock Text="How long should the test run?" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource Text}"/>

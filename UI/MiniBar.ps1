@@ -8,7 +8,7 @@
 
 $script:YumMiniXaml=@'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="YUMRAM mini" WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
+        Title="YUMRAM mini" UseLayoutRounding="True" WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
         Topmost="True" ShowInTaskbar="False" SizeToContent="WidthAndHeight" ShowActivated="False">
   <Window.Resources>
     <Style TargetType="Button">

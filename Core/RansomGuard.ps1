@@ -162,7 +162,7 @@ function Show-YumRansomExitChoice {
     try{
         $xaml=@"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="YUMRAM ransomware guard" Width="560" SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Title="YUMRAM ransomware guard" UseLayoutRounding="True" Width="560" SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14">
   <StackPanel Margin="20,16,20,16">
     <TextBlock x:Name="Head" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
