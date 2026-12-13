@@ -444,6 +444,7 @@ try{
             }
             [void](Set-LayoutStandIns $win $xml)
             try{ Set-YumPageEmptyListTexts -Key $key -Window $win }catch{}
+            Set-YumListFill -Root $win   # as Enter-YumPage does: the widest column takes the room a wider window adds
             $rf=[regex]::Match($body,"Set-YumHeaderReflow -Grid \`$window\.FindName\('(\w+)'\) -Buttons \`$window\.FindName\('(\w+)'\)")
             if($rf.Success){ Set-YumHeaderReflow -Grid $win.FindName($rf.Groups[1].Value) -Buttons $win.FindName($rf.Groups[2].Value) }
             $content=Move-LayoutContent $win -Hosted
