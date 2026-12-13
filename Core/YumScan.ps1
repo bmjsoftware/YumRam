@@ -12,12 +12,20 @@ $script:YumScanEngine=$null; $script:YumScanEngineStamp=''
 
 function Get-YumScanEngineSource { return (Join-Path $PSScriptRoot 'ScanEngine.cs') }
 
+function Initialize-YumScanEngineType {
+    # Compiles the engine once per process. 5.28.9 (GitHub #59): the engine is told a hash of the exact text it was
+    # built from (CodeStamp) - the clean-file memory is kept while the engine is the same, whatever YUMRAM's version.
+    if('YumScan.Engine' -as [type]){ return }
+    $src=[IO.File]::ReadAllText((Get-YumScanEngineSource))
+    Add-YumCompiledType -TypeName 'YumScan.Engine' -Source $src -ReferencedAssemblies @('System.IO.Compression')
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{ [YumScan.Engine]::CodeStamp='src:'+(($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($src)) | Select-Object -First 16 | ForEach-Object { $_.ToString('x2') }) -join '') }finally{ $sha.Dispose() }
+}
+
 function Initialize-YumScanEngine {
     # Builds (or reuses) the engine with every rule and hash file loaded. Cached until a rule file changes.
     param([switch]$Force)
-    if(-not ('YumScan.Engine' -as [type])){
-        Add-YumCompiledType -TypeName 'YumScan.Engine' -Source ([IO.File]::ReadAllText((Get-YumScanEngineSource))) -ReferencedAssemblies @('System.IO.Compression')
-    }
+    Initialize-YumScanEngineType
     $files=@()
     $own=Join-Path $PSScriptRoot 'Rules'
     if([IO.Directory]::Exists($own)){ $files+=@(Get-ChildItem -LiteralPath $own -File -Include *.yar,*.yara,*.hsb,*.hdb,yumram-false-alarms.txt -Recurse) }
@@ -240,14 +248,14 @@ function Invoke-YumOwnScan {
     # set off the "suspicious script" check (slideshowNative.js). Nothing else can put a file there.
     try{ if($env:ProgramFiles){ $exclude+=(Join-Path $env:ProgramFiles 'WindowsApps') } }catch{}
     $budget0=$e.RegexBudgetHits   # the engine is reused: count this scan only
-    # 5.28.4 (user: "can we make full scan fast"): files found clean before, unchanged since, with the same threat
-    # database and YUMRAM version, are not read again (Core\ScanEngine.cs, clean-file memory).
+    # 5.28.4 (user: "can we make full scan fast"): files found clean before and unchanged since are not read again
+    # (Core\ScanEngine.cs, clean-file memory). 5.28.9 (GitHub #59): kept across threat-database and YUMRAM updates - after
+    # the daily database update a remembered file is checked only against the new rules and hashes; the engine's own
+    # stamp (a hash of ScanEngine.cs and its settings) still starts it over when the engine changes.
     $cleanFile=$null
     try{
         $cleanFile=Join-Path $script:Yum.ConfigDirectory 'scan-clean.bin'
-        $ti=$null; try{ $ti=Get-YumThreatDbInfo }catch{}
-        $stamp='{0}|{1}|{2}|{3}|{4}' -f [string]$script:Yum.Config['Version'],$e.RuleCount,$e.HashCount,$(if($ti){[string]$ti.Version}else{''}),$(if($ti){[string]$ti.Built}else{''})
-        $e.LoadCleanCache($cleanFile,$stamp)
+        $e.LoadCleanCache($cleanFile,'yumram')
     }catch{ $cleanFile=$null; try{ $e.ForgetCleanCache() }catch{} }
     $e.ScanTree([string[]]$Targets,$Shared,[string[]]$exclude)
     if($cleanFile){ try{ $e.SaveCleanCache($cleanFile) }catch{} }
@@ -273,6 +281,8 @@ function Invoke-YumOwnScan {
         $log=Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'
         $lines=@(('YUMRAM scan {0:u} - engine: {1:N0} rules, {2:N0} hashes' -f (Get-Date),$e.RuleCount,$e.HashCount),('Scanned: '+($Targets -join '; ')),('Files: {0:N0}, found: {1}, unreadable: {2}, skipped (empty or over 200 MB): {3}, unchanged since checked clean: {5:N0}, {4:N1} s' -f [int]$Shared.Files,$found.Count,$e.Errors,$e.Skipped,$sw.Elapsed.TotalSeconds,$e.CleanSkipped))
         if($memCount){ $lines+=('Memory of {0:N0} running programs checked.' -f $memCount) }
+        # 5.28.9 (#59): after a threat-database update, files checked clean before are only checked against what is new.
+        try{ if($e.DeltaChecked -or $e.HashOnlyChecked -or $e.FullRechecked){ $lines+=('Checked clean before, so only checked against the threat database''s new rules ({3:N0}) and hashes: {0:N0} file(s); only against its new hashes: {1:N0}; in full again: {2:N0}.' -f $e.DeltaChecked,$e.HashOnlyChecked,$e.FullRechecked,$e.DeltaRuleCount) } }catch{}
         # 5.28.8 (#59): where the time went, summed over all workers - for support and speed work.
         try{ $tps=[double][YumScan.Engine]::TicksPerSecond; $pt=@($e.PhaseTicks | ForEach-Object { '{0:N0}' -f ($_/$tps) }) -join '/'
             $lines+=('Time (all workers): reading {0:N0} s for {1:N0} MB, waiting for memory {2:N0} s, inside archives {3:N0} s, patterns {4} s, {5:N0} file(s) ran alone, {6:N0} memory clean-up(s).' -f ($e.ReadTicks/$tps),($e.BytesRead/1MB),($e.GateWaitTicks/$tps),($e.ArchiveTicks/$tps),$pt,$e.AloneRuns,$e.Collections) }catch{}

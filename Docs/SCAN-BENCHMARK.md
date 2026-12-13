@@ -155,3 +155,62 @@ QA overnight run (resumable; run again with the same arguments to continue; exit
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Compare-ScanEngines.ps1 -Folder "C:\Program Files;C:\ProgramData;C:\Users\<you>"
 ```
+
+## Clean-file memory across threat-database updates (5.28.9, GitHub #59)
+
+Until 5.28.8 the clean-file memory was stamped with the rule and hash counts and YUMRAM's version, so every daily
+threat-database update (and every YUMRAM update) made the next full scan read and check every file again.
+
+How it works now (`Core\ScanEngine.cs`, clean-file memory):
+
+- Every rule has a fingerprint: its file name, its text (white space made even), the fingerprints of the rules it
+  names (a rule can only name rules above it in its file, including `any of (Helper*)` sets), and whether it is
+  switched off. A changed private rule therefore changes every rule that names it, however deep.
+- Each remembered file notes which set of rule fingerprints it was found clean with (a "generation"; up to 8 are kept,
+  so folders scanned on different days each keep theirs) and the first 8 bytes of its SHA-256 (4 bytes of its SHA-1 /
+  MD5 when the database has those - the engine works them out for every file anyway).
+- After an update, a remembered file is:
+  - **not read** when every rule that can report is one it was checked with and no hash in the database starts like
+    its own;
+  - **read and checked with only the new or changed rules** (plus every hash) - a small engine holding just those rules
+    and the rules they name. This finds exactly what a full scan finds: every other rule is unchanged, ran on this same
+    unchanged file with this same engine and found nothing. Heuristics are not run again for the same reason;
+  - **checked in full** when a new hash starts like its own, a global rule changed, or over 25% of the rules are new.
+  - Archives, disk images and files with hidden data streams hold more than their own hash: a hash update reads them
+    again (hashes only, no rules unless rules changed too).
+- Removed rules need nothing. A rule switched back on counts as new.
+- The stamp is a hash of `ScanEngine.cs` as compiled (set by `Initialize-YumScanEngineType`) plus the engine's
+  limits and on/off settings - a YUMRAM update that does not touch the engine keeps the memory.
+- File layout `YCC2`; a 5.28.4-5.28.8 `YCC1` file loads as empty and is written again by the next scan.
+
+Measured on this PC, 13 December 2026: 4,000-file evenly spread sample of Program Files, 8 workers, full database
+(5,917 rules), `Tools\Compare-ScanCacheDelta.ps1 -MaxFiles 4000 -KeepRegexBudget`:
+
+| Run | Seconds | Not read | Read for new rules only | Read for new hashes only | Checked in full again | Finds |
+|---|---|---|---|---|---|---|
+| Full scan, old database (fills the memory) | 26.4 | 0 | 0 | 0 | 0 | 0 |
+| Repeat, same database | 15.0 | 3,983 | 0 | 0 | 0 | 0 |
+| After an update with 5 new / changed rules and 2,002 new hashes | 15.6 | 0 | 3,981 | 0 | 2 | 1,022 |
+| Fresh full scan with that database (5.28.8 after every update) | 26.0 | 0 | 0 | 0 | 0 | 1,022 |
+| After an update with 2,002 new hashes only | 15.6 | 3,606 | 0 | 375 | 2 | 3 |
+| Fresh full scan with that database | 26.5 | 0 | 0 | 0 | 0 | 3 |
+
+The simulated update changed one string of a signature-base rule and added four rules (text, regex, hex at 0, and a
+deliberately common `"Microsoft Corporation" wide` rule so there were many finds to compare) plus 2,000 random
+SHA-256 hashes and the SHA-256 of two sampled files ("checked in full again": their hash prefix matched). Findings were
+identical with and without the memory in both runs. The floor of about 15 s in every run with the memory is one
+127 MB installer .cab in the sample: files over the 64 MB read limit are never remembered and are read every scan.
+Without it, the update costs about as much as a repeat scan here (files were in Windows' file cache; on a cold disk
+re-reading the 3,981 files for new rules costs the disk reads, but none of the ~6,000-rule pattern work).
+
+Proof that the results do not change:
+
+- `Tests\ScanCacheDeltaTest.ps1`: rule set A -> B (rule added, changed, private rule changed under an unchanged rule and
+  two levels down, private rule added to an unchanged `any of (Helper*)`, a rule switched back on and one switched off,
+  rules with no strings and with a regex, new SHA-256 / MD5 hashes of remembered files, a new hash of a file inside a
+  zip, new rule text in a zip and in a hidden data stream), then B -> A, hashes only, no hashes before, the 25%
+  fall-back, a global rule, two generations at once and an old YCC1 file - each compared both ways with a fresh full
+  scan.
+- `Tools\Compare-ScanCacheDelta.ps1 -Folder <path> [-OldDb ...] [-NewDb ...]` does the same on real files (default:
+  `threat-db.previous` against `threat-db`, each with `Core\Rules`) and exits 1 on any difference. The regex time budget
+  is lifted for the comparison (on a busy PC it could cut a file short in one run and not the other).
