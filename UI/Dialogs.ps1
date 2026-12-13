@@ -1002,15 +1002,23 @@ function Show-YumSettings {
     $ui.VirusTotalKey.Tag=@{Text=$ui.VirusTotalKeyText;Show=$vtShow}
     $ui.VirusTotalKey.Add_Click({param($s,$e) try{ [void](Show-YumVirusTotalKeyDialog -FromSettings); & $s.Tag.Show $s.Tag.Text }catch{ Write-YumLogException -Context 'VirusTotal key failed' -Exception $_.Exception } })
     $ui.CommunityShareNow.Tag=@{Bench=$ui.CommunityShareEnabled;Games=$ui.CommunityGamesShareEnabled}
-        $ui.CommunityShareNow.Add_Click({param($s,$e) try{ [void](Show-YumCommunityShareDialog); try{ $cc=Get-YumCommunityConfig; $s.Tag.Bench.IsChecked=[bool]$cc.Share; $s.Tag.Games.IsChecked=[bool]$cc.GamesShare }catch{} }catch{ Write-YumLogException -Context 'Share results failed' -Exception $_.Exception } })
-        # 5.28.7 (#53): ticking "Share how my games run" shows the exact text first when there are games to show.
+        # 5.28.8 (owner: "manual submittiiong can beremoved and just be automatic"): no send button here any more - this
+        # only shows, read-only, what the switches share. The switches turn sharing on or off.
+        $ui.CommunityShareNow.Add_Click({param($s,$e) try{ [void](Show-YumCommunityShareDialog -ViewOnly) }catch{ Write-YumLogException -Context 'See what is shared failed' -Exception $_.Exception } })
+        # 5.28.7 (#53) / 5.28.8: turning a switch on shows the exact text first (when there is something to show) and asks
+        # the same one yes or no; "No thanks" turns the switch back off.
         $ui.CommunityGamesShareEnabled.Add_Click({param($s,$e) try{
             if(-not [bool]$s.IsChecked){ return }
             $pl=$null; try{ $pl=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing) }catch{}
             if($null -eq $pl){ return }
-            [void](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what would be shared.' -PreTickAlways)
-            $s.IsChecked=[bool](Get-YumCommunityConfig).GamesShare
+            $s.IsChecked=[bool](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what is shared.')
         }catch{ Write-YumLogException -Context 'Share how games run failed' -Exception $_.Exception } })
+        $ui.CommunityShareEnabled.Add_Click({param($s,$e) try{
+            if(-not [bool]$s.IsChecked){ return }
+            $pl=$null; try{ $pl=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge) }catch{}
+            if($null -eq $pl){ return }
+            $s.IsChecked=[bool](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what is shared.')
+        }catch{ Write-YumLogException -Context 'Share benchmark results failed' -Exception $_.Exception } })
         $ui.CpuBench.Add_Click({param($s,$e) try{ $r=Start-YumCpuBenchmark; if($null -ne $r){ try{Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason)}catch{} } }catch{ Write-YumLogException -Context 'CPU benchmark start failed' -Exception $_.Exception } })
         $ui.Apply.Add_Click({param($sender,$e)
             try{ $u=$sender.Tag.Ui

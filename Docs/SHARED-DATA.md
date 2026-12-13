@@ -1,7 +1,10 @@
 # What YUMRAM's game sharing sends and keeps
 
 Sharing game results is **off** until you turn it on. Before anything is sent, YUMRAM shows you the exact text it would
-send ("Exactly what would be shared"), and you choose **Share** or **Not now**. This page shows what the YUMRAM results
+send ("Exactly what is shared") and asks once: **Yes, share automatically** or **No thanks**. Nothing is sent without
+that one yes. Once it is on, new results are sent by themselves after each game you play (at most 5 times a day); you
+never have to send anything yourself, and Settings > Privacy and data > "See what is shared" shows the text any time.
+This page shows what the YUMRAM results
 server keeps from it, field by field. The proof is the server's own code, which is short and public:
 [`Server/community-worker.js`](../Server/community-worker.js). The server keeps only the fields listed in its two
 `clean` functions (`cleanSessions()` and `clean()`); anything else that arrives is dropped.
@@ -10,7 +13,8 @@ The examples below are **made up**. They show the shape of a stored result, not 
 
 ## 1. Games you played ("yumram-game-sessions")
 
-Sent when you share how your games run (Settings > Privacy and data, or the question after you play).
+Sent after each game you play (at most 5 times a day) once you said yes to sharing how your games run (Settings >
+Privacy and data, or the question after you play).
 
 ```json
 {

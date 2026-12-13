@@ -8,16 +8,19 @@ measure anything themselves.
 
 YUMRAM notices a game when it runs from a game library folder (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot or any
 "Games" folder) or is on the known-games list, and keeps a short record of each session on your PC. After three
-games it asks once - with the exact text - whether you want to share these numbers so YUMRAM can learn the best
-settings for each game on each kind of PC. Only what helps games run better is shared:
+games it asks once - with the exact text - whether you want to share these numbers automatically so YUMRAM can learn
+the best settings for each game on each kind of PC ("Yes, share automatically" or "No thanks"; no answer is never
+asked again). Only what helps games run better is shared:
 
 **Per game:** its name, number of sessions and minutes played, average and highest CPU load, highest graphics load,
 lowest free memory, memory top-ups, the hottest reading and the CPU care level in use.
 **Per PC:** CPU model and layout, graphics card, memory size, laptop or desktop, Windows build, YUMRAM version.
 **Never:** files or folders, other programs, user or PC names, accounts, addresses, IDs or times of day.
 
-With "always share" on and a results server configured, new sessions are shared quietly at most once a day and never
-twice. Without a server nothing is sent at all.
+Sharing is one on/off choice. Once you said yes, new sessions are sent by themselves after each game you play (at most
+5 times a day - the results server's own limit; games after the 5th go with the next day's first send) and never twice.
+There is no manual send: Settings › Privacy and data › "See what is shared" only shows the text. Without a results
+server nothing is sent at all.
 
 To see what people shared (maintainer):
 
@@ -30,7 +33,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps
 
 | Setting (Settings › Privacy) | Default | What it does |
 |---|---|---|
-| **Help everyone: share my game benchmark results** | **Off** | After "Measure games", YUMRAM shows the exact text and shares it only if you press **Share** (or automatically if you ticked "always share"). |
+| **Share my game benchmark results** | **Off** | The first time "Measure games" finishes, YUMRAM shows the exact text and asks once. After a yes, results are sent by themselves after each "Measure games" (at most 5 times a day). |
+| **Share how my games run** | **Off** | After three games YUMRAM shows the exact text and asks once. After a yes, new sessions are sent by themselves after each game you play (at most 5 times a day). |
 | **Use game results shared by other people with the same CPU** | On | Once a week YUMRAM downloads a public file from GitHub (`Community/cpu-community.json`). The request carries nothing about you. |
 
 **Shared:** CPU model and layout (cores, threads, hybrid, cache groups), laptop or desktop, Windows build,

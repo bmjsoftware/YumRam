@@ -2,129 +2,186 @@
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 # 5.15: "Help everyone" - shows exactly what would be shared from "Measure games" and lets the user decide.
+# 5.28.8 (owner: "we should have it send data after each game closes" and "manual submittiiong can beremoved and just be
+# automatic user shouldnt have to worry or be responsible for that"): sharing is one on/off choice. Off by default; the
+# one-time question (with the exact text) is the only way it turns on besides the Settings switches. When on, new results
+# are sent quietly after each game (and after each "Measure games"), at most 5 times a day - the results server's own
+# limit, counted by the same UTC day so a send is never refused. Nothing is sent without that one yes.
+
+$script:YumCommunityDailySends=5
+
+function Get-YumCommunitySendsToday {
+    # Successful sends today, counted by the UTC day like the results server (5 per address per day).
+    $day=[datetime]::UtcNow.ToString('yyyy-MM-dd')
+    $c=$script:Yum.Config
+    $d=''; try{ $d=[string]$c['CommunitySendDay'] }catch{}
+    if($d -ne $day){ return 0 }
+    $n=0; try{ $n=[int]$c['CommunitySendCount'] }catch{}
+    return $n
+}
+
+function Add-YumCommunitySend {
+    $n=(Get-YumCommunitySendsToday)+1
+    Update-YumConfigValue -Name CommunitySendDay -Value ([datetime]::UtcNow.ToString('yyyy-MM-dd'))
+    Update-YumConfigValue -Name CommunitySendCount -Value $n
+}
 
 function Show-YumCommunityShareDialog {
-    # Returns $true when the user shared. -Reason explains why it is shown (after a benchmark / from Settings).
-    # 5.28.7: -Payload shares the games played on this PC; without it, those games (when there are any) or else the
-    # "Measure games" results.
-    # -PreTickAlways: opened by ticking "Share how my games run" in Settings, so "Always share" starts ticked (#53).
-    param([string]$Reason='',$Payload=$null,[switch]$PreTickAlways)
+    # Ask mode (default): the one-time question with the exact text. "Yes, share automatically" turns sharing on and sends
+    # what is there now; "No thanks" keeps it off and the question never comes back. Returns $true for yes.
+    # -ViewOnly (Settings > "See what is shared..."): the same text, read-only, with only Close - nothing can be sent here.
+    # -Payload: what to show (game sessions, or "Measure games" results); without it the games played on this PC, or else
+    # the "Measure games" results (ViewOnly shows both when there are both).
+    param([string]$Reason='',$Payload=$null,[switch]$ViewOnly)
     try{
-        $payload=$Payload
-        if($null -eq $payload){ try{ $payload=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing) }catch{ $payload=$null } }
-        if($null -eq $payload){ $kn=Get-YumCpuKnowledge; $payload=New-YumCommunityPayload -Knowledge $kn }
-        if($null -eq $payload){ Show-YumMessage -Message 'There are no game results on this PC yet. Play a game for a few minutes while YUMRAM runs, or run Settings › CPU and gaming › "Measure games on this PC".' -Title 'YUMRAM - Share results' -Buttons 'OK' -Icon 'Information'; return $false }
+        $payload=$Payload; $extra=$null
+        if($null -eq $payload){
+            $gp=$null; try{ $gp=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing) }catch{}
+            $bp=$null; try{ $bp=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge) }catch{}
+            if($null -ne $gp){ $payload=$gp; if($ViewOnly){ $extra=$bp } }else{ $payload=$bp }
+        }
+        if($null -eq $payload){ Show-YumMessage -Message 'There are no game results on this PC yet. Play a game for a few minutes while YUMRAM runs, or run Settings › CPU and gaming › "Measure games on this PC".' -Title 'YUMRAM - Shared game results' -Buttons 'OK' -Icon 'Information'; return $false }
         $isGames=([string]$payload.Kind -eq 'yumram-game-sessions')
         $text=ConvertTo-YumCommunityText -Payload $payload
+        if($null -ne $extra){ $text+=([Environment]::NewLine+[Environment]::NewLine+'--- After "Measure games" ---'+[Environment]::NewLine+(ConvertTo-YumCommunityText -Payload $extra)) }
         $cfg=Get-YumCommunityConfig
         $live=($cfg.Endpoint -match '^https://')
-        $how=if($live){'It is sent privately to the YUMRAM results server over HTTPS. Only combined numbers from 3 or more PCs are ever published.'}else{'Sharing starts once the YUMRAM results server is live - nothing is sent before that. Tick "Always share" to share automatically from then on.'}
+        $when=if($isGames){'after each game you play'}else{'after each "Measure games"'}
+        $how=if($live){('When sharing is on, YUMRAM sends new results by itself {0} (at most 5 times a day), privately to the YUMRAM results server over HTTPS. Only combined numbers from 3 or more PCs are ever published. Turn it off any time in Settings › Privacy and data.' -f $when)}else{'Nothing is sent until the YUMRAM results server is live.'}
+        $title=if($ViewOnly){'What is shared when sharing is on'}else{'Share your game results automatically to help everyone?'}
         $xaml=@"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="YUMRAM - Help make games run better" Width="640" Height="600" WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14">
   <Grid Margin="20,16,20,14">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel>
-      <TextBlock Text="Share your game results to help everyone?" FontSize="19" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextWrapping="Wrap"/>
+      <TextBlock x:Name="Head" FontSize="19" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextWrapping="Wrap"/>
       <TextBlock x:Name="Intro" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,10"/>
       <DockPanel Margin="0,0,0,4">
         <TextBlock DockPanel.Dock="Right" Style="{StaticResource Caption}"><Hyperlink x:Name="KeptLink" Foreground="{StaticResource Brand}" AutomationProperties.Name="What the server keeps, field by field (opens GitHub)">What the server keeps</Hyperlink></TextBlock>
-        <TextBlock Text="EXACTLY WHAT WOULD BE SHARED" Style="{StaticResource StatLabel}"/>
+        <TextBlock Text="EXACTLY WHAT IS SHARED" Style="{StaticResource StatLabel}"/>
       </DockPanel>
     </StackPanel>
     <TextBox x:Name="Data" Grid.Row="1" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Surface2}" Foreground="{StaticResource Text}" BorderThickness="0" Padding="8"/>
-    <CheckBox x:Name="Always" Grid.Row="2" Content="Always share from now on (you can turn this off in Settings › Privacy and data)" Margin="0,10,0,0" Foreground="{StaticResource Text}"/>
-    <DockPanel Grid.Row="3" Margin="0,12,0,0">
-      <Button x:Name="Share" DockPanel.Dock="Right" Content="Share" Style="{StaticResource PrimaryButton}" MinWidth="100" Margin="8,0,0,0"/>
-      <Button x:Name="NotNow" DockPanel.Dock="Right" Content="Not now" MinWidth="100"/>
-      <TextBlock x:Name="How" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center"/>
-    </DockPanel>
+    <StackPanel Grid.Row="2" Margin="0,12,0,0">
+      <TextBlock x:Name="How" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button x:Name="No" Content="No thanks" MinWidth="110"/>
+        <Button x:Name="Yes" Content="Yes, share automatically" Style="{StaticResource PrimaryButton}" MinWidth="190" Margin="8,0,0,0"/>
+        <Button x:Name="Close" Content="Close" MinWidth="110" Margin="8,0,0,0"/>
+      </StackPanel>
+    </StackPanel>
   </Grid>
 </Window>
 "@
         $w=[Windows.Markup.XamlReader]::Parse($xaml)
+        $w.FindName('Head').Text=$title
         if($isGames){ $w.FindName('Intro').Text=(('{0}These numbers show how games run on PCs like yours, so YUMRAM can learn the best settings for each game and each kind of PC - for you and for everyone. Only what is shown below is shared: each game''s name, play time, CPU and graphics load, lowest free memory, memory top-ups, hottest reading and CPU care level; and your CPU, graphics card, memory size, laptop or desktop, Windows build and YUMRAM version. No files or folders, other programs, user or PC names, and no ID that identifies you.' -f $(if($Reason){$Reason+' '}else{''}))) }
         else{ $w.FindName('Intro').Text=(('{0}Other people with a CPU like yours get good game settings from these numbers before they run any benchmark. Only what is shown below is shared: your CPU model and layout, laptop or desktop, Windows build, YUMRAM version and the frame rates YUMRAM''s own test game reached. No program names, files, user or PC names, and no ID that identifies you.' -f $(if($Reason){$Reason+' '}else{''}))) }
         $w.FindName('Data').Text=$text
         $w.FindName('How').Text=$how
-        if(-not $live){ $w.FindName('Share').IsEnabled=$false; $w.FindName('NotNow').Content='Close' }
-        $w.FindName('Always').IsChecked=$(if($PreTickAlways){$true}elseif($isGames){[bool]$cfg.GamesShare}else{[bool]$cfg.Share})
-        $state=@{Shared=$false;Window=$w;Payload=$payload;Games=$isGames}
-        foreach($n in 'Share','NotNow'){ $w.FindName($n).Tag=$state }
-        $w.FindName('NotNow').Add_Click({param($s,$e) $s.Tag.Window.Close()})
+        foreach($n in 'Yes','No'){ $w.FindName($n).Visibility=$(if($ViewOnly){'Collapsed'}else{'Visible'}) }
+        $w.FindName('Close').Visibility=$(if($ViewOnly){'Visible'}else{'Collapsed'})
+        $state=@{Yes=$false;Window=$w}
+        foreach($n in 'Yes','No','Close'){ $w.FindName($n).Tag=$state }
+        $w.FindName('Yes').Add_Click({param($s,$e) $s.Tag.Yes=$true; $s.Tag.Window.Close()})
+        $w.FindName('No').Add_Click({param($s,$e) $s.Tag.Window.Close()})
+        $w.FindName('Close').Add_Click({param($s,$e) $s.Tag.Window.Close()})
         # 5.28.8 (owner: "put it on github to show users exactly what is received"): every stored field in plain words.
         $w.FindName('KeptLink').Add_Click({ try{ Start-Process 'https://github.com/bmjsoftware/YumRam/blob/main/Docs/SHARED-DATA.md' }catch{} })
-        $w.FindName('Share').Add_Click({param($s,$e)
-            $st=$s.Tag
-            $r=Send-YumCommunityResults -Payload $st.Payload
-            $st.Shared=[bool]$r.Success
-            # 5.28.7: only the results server confirms it arrived.
-            if($r.Success -and $st.Games -and (Get-YumCommunityConfig).Endpoint -match '^https://'){ Set-YumCommunityGamesSent }
-            try{ Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason) }catch{}
-            $st.Window.Close()
-        })
         try{ $w.Owner=$script:Yum.Window }catch{}
         [void]$w.ShowDialog()
-        if($isGames){ Update-YumConfigValue -Name CommunityGamesAsked -Value $true }else{ Update-YumConfigValue -Name CommunityAsked -Value $true }
-        Update-YumConfigValue -Name $(if($isGames){'CommunityGamesShareEnabled'}else{'CommunityShareEnabled'}) -Value ([bool]$w.FindName('Always').IsChecked)
-        return [bool]$state.Shared
+        if($ViewOnly){ return $false }
+        # Closing the window without an answer counts as "No thanks": the question is never pushed again.
+        Set-YumCommunityChoice -Games:$isGames -On ([bool]$state.Yes)
+        return [bool]$state.Yes
     }catch{
         Write-YumLogException -Context 'Community share dialog failed' -Exception $_.Exception
         return $false
     }
 }
 
+function Set-YumCommunityChoice {
+    # The one yes or no: remembered, never asked again. Yes turns sharing on and sends what is there now (within the
+    # daily limit); No keeps it off.
+    param([switch]$Games,[bool]$On)
+    if($Games){ Update-YumConfigValue -Name CommunityGamesAsked -Value $true; Update-YumConfigValue -Name CommunityGamesShareEnabled -Value $On }
+    else{ Update-YumConfigValue -Name CommunityAsked -Value $true; Update-YumConfigValue -Name CommunityShareEnabled -Value $On }
+    if(-not $On){ return }
+    $r=$(if($Games){ Send-YumCommunityGamesNow }else{ Send-YumCommunityBenchNow })
+    if($null -ne $r -and [bool]$r.Tried){ try{ Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason) }catch{} }
+}
+
+function Send-YumCommunityBenchNow {
+    # The "Measure games" results, when sharing them is on. Returns Tried / Success / Reason.
+    $cfg=Get-YumCommunityConfig
+    if(-not $cfg.Share -or $cfg.Endpoint -notmatch '^https://'){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='sharing is off or the results server is not live'} }
+    if((Get-YumCommunitySendsToday) -ge $script:YumCommunityDailySends){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='already sent 5 times today - the next send takes these too'} }
+    $payload=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge)
+    if($null -eq $payload){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing to send'} }
+    $r=Send-YumCommunityResults -Payload $payload
+    if($r.Success){ Add-YumCommunitySend }else{ try{ Write-YumLog ('Community: benchmark results not shared this time - {0}' -f $r.Reason) }catch{} }
+    return [pscustomobject]@{Tried=$true;Success=[bool]$r.Success;Reason=[string]$r.Reason}
+}
+
+function Send-YumCommunityGamesNow {
+    # The game sessions not sent yet, when sharing how games run is on. At most 5 sends a day (the results server's own
+    # limit): games after the 5th wait for the next day's first send, so nothing is lost. A failed send changes nothing,
+    # so the next game sends those sessions too. Returns Tried / Success / Reason.
+    $cfg=Get-YumCommunityConfig
+    if(-not $cfg.GamesShare -or $cfg.Endpoint -notmatch '^https://'){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='sharing is off or the results server is not live'} }
+    if((Get-YumCommunitySendsToday) -ge $script:YumCommunityDailySends){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='already sent 5 times today - the next send takes these too'} }
+    $through=''; try{ $through=[string]$script:Yum.Config['CommunityGamesSentThrough'] }catch{}
+    $new=@(Get-YumGameSessionsForSharing -Since $through)
+    if($new.Count -eq 0){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
+    $payload=New-YumGameSessionsPayload -Sessions $new
+    if($null -eq $payload){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
+    $r=Send-YumCommunityResults -Payload $payload
+    if($r.Success){ Add-YumCommunitySend; Set-YumCommunityGamesSent -Sessions $new }else{ try{ Write-YumLog ('Community: game results not shared this time - {0}' -f $r.Reason) }catch{} }
+    return [pscustomobject]@{Tried=$true;Success=[bool]$r.Success;Reason=[string]$r.Reason}
+}
+
 function Invoke-YumCommunityAfterBenchmark {
-    # Called on the UI thread once a benchmark has finished: share automatically if the user opted in,
-    # ask once if they never decided, otherwise stay quiet.
+    # Called on the UI thread once "Measure games" has finished: sent by itself when sharing is on, asked once when the
+    # user never decided, otherwise nothing.
     try{
         $cfg=Get-YumCommunityConfig
         if($cfg.Endpoint -notmatch '^https://'){ return }   # 5.28.7: nothing can be shared until the results server is live
-        $payload=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge)
-        if($null -eq $payload){return}
         if($cfg.Share){
-            $r=Send-YumCommunityResults -Payload $payload
-            try{ Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason) }catch{}
+            $r=Send-YumCommunityBenchNow
+            if([bool]$r.Tried){ try{ Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason) }catch{} }
             return
         }
         $asked=$false;try{$asked=[bool]$script:Yum.Config['CommunityAsked']}catch{}
-        if(-not $asked){ [void](Show-YumCommunityShareDialog -Reason 'Game measurement finished.') }
+        if(-not $asked -and $null -ne (New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge))){ [void](Show-YumCommunityShareDialog -Reason 'Game measurement finished.' -Payload (New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge))) }
     }catch{ try{Write-YumLogException -Context 'Community after-benchmark step failed' -Exception $_.Exception}catch{} }
 }
 
 function Set-YumCommunityGamesSent {
-    # Remembers which game sessions were shared, so the same ones are never sent twice.
+    # Remembers which game sessions were shared (the newest start time sent), so the same ones are never sent twice.
+    param([object[]]$Sessions=@(Get-YumGameSessionsForSharing))
     try{
-        $last=@(Get-YumGameSessionsForSharing) | ForEach-Object { [string]$_.Started } | Sort-Object | Select-Object -Last 1
+        $last=$null; $lastAt=[datetime]::MinValue
+        foreach($s in @($Sessions)){ try{ $t=[datetime]::Parse([string]$s.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind); if($t -gt $lastAt){ $lastAt=$t; $last=[string]$s.Started } }catch{} }
         if($last){ Update-YumConfigValue -Name CommunityGamesSentThrough -Value $last }
         Update-YumConfigValue -Name CommunityGamesLastSent -Value ((Get-Date).ToUniversalTime().ToString('o'))
     }catch{}
 }
 
 function Invoke-YumCommunityAfterGame {
-    # 5.28.7: called on the UI thread after a game session was saved. Opted in: shares the new sessions quietly (only
-    # through the YUMRAM results server, at most once a day - never anywhere public). Never decided: asks
-    # once, after 3 or more games, when the window is on screen and no game runs. Returns $true when it is done with
-    # this request ($false: try again later, e.g. the window is hidden).
+    # Called on the UI thread shortly after a game session was saved. Sharing on: sends the new sessions quietly (only to
+    # the YUMRAM results server, at most 5 times a day). Never decided: asks once, after 3 or more games, when the window
+    # is on screen and no game runs. Turned off: nothing. Returns $true when it is done with this request ($false: try
+    # again later, e.g. the window is hidden).
     try{
         $cfg=Get-YumCommunityConfig; $c=$script:Yum.Config
-        $through=''; try{ $through=[string]$c['CommunityGamesSentThrough'] }catch{}
-        $new=@(Get-YumGameSessionsForSharing -Since $through)
-        if($new.Count -eq 0){ return $true }
-        if($cfg.GamesShare){
-            if($cfg.Endpoint -notmatch '^https://'){ return $true }
-            $lastSent=[datetime]::MinValue; try{ if([string]$c['CommunityGamesLastSent']){ $lastSent=[datetime]::Parse([string]$c['CommunityGamesLastSent'],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() } }catch{}
-            if(([datetime]::UtcNow-$lastSent).TotalHours -lt 24){ return $true }   # at most one send in any 24 hours
-            $payload=New-YumGameSessionsPayload -Sessions $new
-            if($null -eq $payload){ return $true }
-            $r=Send-YumCommunityResults -Payload $payload
-            if($r.Success){ Set-YumCommunityGamesSent }else{ try{ Write-YumLog ('Community: game results not shared this time - {0}' -f $r.Reason) }catch{} }
-            return $true
-        }
+        if($cfg.GamesShare){ [void](Send-YumCommunityGamesNow); return $true }
         $asked=$false; try{ $asked=[bool]$c['CommunityGamesAsked'] }catch{}
         if($asked){ return $true }
         if($cfg.Endpoint -notmatch '^https://'){ return $true }   # 5.28.7: no point asking before the results server is live
+        $through=''; try{ $through=[string]$c['CommunityGamesSentThrough'] }catch{}
+        if(@(Get-YumGameSessionsForSharing -Since $through).Count -eq 0){ return $true }
         if(@(Get-YumGameSessionsForSharing).Count -lt 3){ return $true }
         $w=$script:Yum.Window
         if($null -eq $w -or -not $w.IsVisible -or $w.WindowState -eq [System.Windows.WindowState]::Minimized){ return $false }

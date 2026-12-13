@@ -77,8 +77,12 @@ try{
     $script:KnownGameSet=$kn0
     Assert-That (-not ((Get-Content -Raw (Join-Path $repo 'Config\default-config.json') | ConvertFrom-Json).KnownGames -contains 'Minecraft')) 'Minecraft (the launcher name) is not on the known games list'
     $dlgs=[IO.File]::ReadAllText((Join-Path $repo 'UI\Dialogs.ps1'))
-    Assert-That ($dlgs.Contains('$ui.CommunityGamesShareEnabled.Add_Click(') -and $dlgs.Contains('Show-YumCommunityShareDialog -Payload $pl -Reason ''This is what would be shared.'' -PreTickAlways') -and ([IO.File]::ReadAllText((Join-Path $repo 'UI\CommunityDialog.ps1'))).Contains('if($PreTickAlways){$true}')) 'ticking "Share how my games run" shows the exact text first (#53)'
-    Assert-That ($dlgs.Contains('$s.Tag.Bench.IsChecked=[bool]$cc.Share; $s.Tag.Games.IsChecked=[bool]$cc.GamesShare')) 'Share now refreshes both boxes (#53)'
+    Assert-That ($dlgs.Contains('$ui.CommunityGamesShareEnabled.Add_Click(') -and $dlgs.Contains('$s.IsChecked=[bool](Show-YumCommunityShareDialog -Payload $pl -Reason ''This is what is shared.'')')) 'ticking "Share how my games run" shows the exact text first and asks the one yes or no (#53)'
+    # 5.28.8 (owner: "manual submittiiong can beremoved and just be automatic"): no manual send path is left.
+    $cdlg=[IO.File]::ReadAllText((Join-Path $repo 'UI\CommunityDialog.ps1')); $sx=[IO.File]::ReadAllText((Join-Path $repo 'UI\Xaml\Settings.xaml'))
+    Assert-That ($dlgs.Contains('Show-YumCommunityShareDialog -ViewOnly') -and $sx.Contains('Content="See what is shared') -and -not $sx.Contains('See and share')) 'Settings only shows what is shared (read-only)'
+    Assert-That (-not $cdlg.Contains('x:Name="Always"') -and -not $cdlg.Contains('x:Name="Share"') -and -not $cdlg.Contains('PreTickAlways') -and $cdlg.Contains('Content="Yes, share automatically"') -and $cdlg.Contains('Content="No thanks"') -and $cdlg.Contains('Share your game results automatically to help everyone?')) 'the dialog is one yes or no: no Share-once button, no "Always" box'
+    Assert-That ([regex]::Matches($cdlg,'Send-YumCommunityResults ').Count -eq 2) 'only the two automatic paths send (games and "Measure games")'
     # ---- 2. what is shared
     $script:Yum.ConfigDirectory=$tmp
     $now=Get-Date
@@ -121,9 +125,11 @@ try{
     function Get-YumCommunityMachine { $machine }
     function Get-YumCommunityGpuName { 'NVIDIA GeForce RTX 4070' }
     function Get-YumCommunityRamGB { 32 }
-    function Send-YumCommunityResults { param($Payload,$Poster,$Opener) $script:Posted+=,@('x',(ConvertTo-YumCommunityText -Payload $Payload)); [pscustomobject]@{Success=$true;Reason='ok'} }
+    $script:SendOk=$true
+    function Send-YumCommunityResults { param($Payload,$Poster,$Opener) $script:Posted+=,@('x',(ConvertTo-YumCommunityText -Payload $Payload)); [pscustomobject]@{Success=$script:SendOk;Reason=$(if($script:SendOk){'ok'}else{'server busy'})} }
+    function Show-YumToast { param($Kind,$Text) }
     $c=$script:Yum.Config
-    foreach($k in 'CommunityGamesAsked','CommunityGamesSentThrough','CommunityGamesLastSent','CommunityShareEnabled','CommunityGamesShareEnabled','CommunityEndpoint'){ $c[$k]=$null }
+    foreach($k in 'CommunityGamesAsked','CommunityGamesSentThrough','CommunityGamesLastSent','CommunityShareEnabled','CommunityGamesShareEnabled','CommunityEndpoint','CommunitySendDay','CommunitySendCount'){ $c[$k]=$null }
     # #53: the benchmark switch alone never shares play sessions (and here the window is hidden, so nothing is asked)
     $c['CommunityShareEnabled']=$true; $c['CommunityEndpoint']='https://results.example.test'; $script:Yum.Window=$null
     [void](Invoke-YumCommunityAfterGame)
@@ -138,17 +144,63 @@ try{
     Assert-That ([string]$c['CommunityGamesSentThrough'] -eq $sessions[3].Started) 'the newest shared session is remembered'
     [void](Invoke-YumCommunityAfterGame)
     Assert-That ($script:Posted.Count -eq 1) 'the same sessions are never sent twice'
-    $more=@($sessions)+@((& $mk 'DREADMOOR' 30 'Balanced' 0 30 75)); ConvertTo-Json -InputObject $more -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8
-    [void](Invoke-YumCommunityAfterGame)
-    Assert-That ($script:Posted.Count -eq 1) 'at most once a day'
-    $c['CommunityGamesLastSent']=[datetime]::UtcNow.AddHours(-23.5).ToString('o')
-    [void](Invoke-YumCommunityAfterGame)
-    Assert-That ($script:Posted.Count -eq 1) 'not again within 24 hours'
-    $c['CommunityGamesLastSent']=[datetime]::UtcNow.AddHours(-24.5).ToString('o')
-    [void](Invoke-YumCommunityAfterGame)
-    Assert-That ($script:Posted.Count -eq 2) 'a day later the new session is shared'
-    $sent=$script:Posted[1][1] | ConvertFrom-Json
-    Assert-That (@($sent.Games).Count -eq 1 -and $sent.Games[0].Sessions -eq 1 -and $sent.Games[0].Minutes -eq 30) ('only the new session: {0}' -f $script:Posted[1][1])
+    # 5.28.8: after each game - 3 games in a row make 3 sends, each with only the new session
+    $more=@($sessions); $play={ param($name,$mins,$ago) $script:more=@($script:more)+@((& $mk $name $mins 'Balanced' $ago 30 75)); ConvertTo-Json -InputObject $script:more -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8 }
+    $script:more=$more
+    & $play 'DREADMOOR' 30 0; [void](Invoke-YumCommunityAfterGame)
+    & $play 'helldivers2' 31 -0.1; [void](Invoke-YumCommunityAfterGame)
+    & $play 'DREADMOOR' 32 -0.2; [void](Invoke-YumCommunityAfterGame)
+    Assert-That ($script:Posted.Count -eq 4) ('each game is sent when it closes ({0} sends)' -f $script:Posted.Count)
+    $sent=$script:Posted[3][1] | ConvertFrom-Json
+    Assert-That (@($sent.Games).Count -eq 1 -and $sent.Games[0].Sessions -eq 1 -and $sent.Games[0].Minutes -eq 32) ('only the new session: {0}' -f $script:Posted[3][1])
+    Assert-That ((Get-YumCommunitySendsToday) -eq 4) 'four sends counted today'
+    # a failed send changes nothing: the next game sends both sessions
+    $script:SendOk=$false; & $play 'DREADMOOR' 33 -0.3; [void](Invoke-YumCommunityAfterGame)
+    Assert-That ($script:Posted.Count -eq 5 -and (Get-YumCommunitySendsToday) -eq 4) 'a failed send is not counted'
+    $script:SendOk=$true; & $play 'DREADMOOR' 34 -0.4; [void](Invoke-YumCommunityAfterGame)
+    $sent=$script:Posted[5][1] | ConvertFrom-Json
+    Assert-That ($script:Posted.Count -eq 6 -and @($sent.Games).Count -eq 1 -and $sent.Games[0].Sessions -eq 2) ('the next game takes the failed one along: {0}' -f $script:Posted[5][1])
+    # at most 5 a day (the results server's own limit): the 6th waits for the next day's first send
+    Assert-That ((Get-YumCommunitySendsToday) -eq 5) 'five sends counted today'
+    & $play 'helldivers2' 35 -0.5; [void](Invoke-YumCommunityAfterGame)
+    & $play 'helldivers2' 36 -0.6; [void](Invoke-YumCommunityAfterGame)
+    Assert-That ($script:Posted.Count -eq 6) 'no 6th send in one day'
+    $c['CommunitySendDay']=[datetime]::UtcNow.AddDays(-1).ToString('yyyy-MM-dd')
+    Assert-That ((Get-YumCommunitySendsToday) -eq 0) 'a new day starts at 0'
+    & $play 'DREADMOOR' 37 -0.7; [void](Invoke-YumCommunityAfterGame)
+    $sent=$script:Posted[6][1] | ConvertFrom-Json
+    $hd=@($sent.Games | Where-Object { $_.Game -eq 'helldivers2' })
+    Assert-That ($script:Posted.Count -eq 7 -and @($sent.Games).Count -eq 2 -and $hd.Count -eq 1 -and $hd[0].Sessions -eq 2) ('the next day the waiting games go along: {0}' -f $script:Posted[6][1])
+    # turned off: nothing is sent and nothing is asked
+    $c['CommunityGamesShareEnabled']=$false; $c['CommunityGamesAsked']=$true; $c['CommunitySendDay']=''
+    & $play 'DREADMOOR' 38 -0.8; [void](Invoke-YumCommunityAfterGame)
+    Assert-That ($script:Posted.Count -eq 7 -and $script:Asked -eq 0) 'sharing off: nothing sent, never asked again'
+    Assert-That (-not (Send-YumCommunityGamesNow).Tried -and $script:Posted.Count -eq 7) 'sharing off: the send step itself sends nothing'
+    $c['CommunityGamesAsked']=$false
+    # the one yes or no
+    $script:Posted=@(); Set-YumCommunityChoice -Games -On $false
+    Assert-That ([bool]$c['CommunityGamesAsked'] -and -not [bool]$c['CommunityGamesShareEnabled'] -and $script:Posted.Count -eq 0) 'No thanks: off, nothing sent, never asked again'
+    Set-YumCommunityChoice -Games -On $true
+    Assert-That ([bool]$c['CommunityGamesAsked'] -and [bool](Get-YumCommunityConfig).GamesShare -and $script:Posted.Count -eq 1) 'Yes: on (automatic from now) and what is there is sent now'
+    & {
+        function Get-YumCpuKnowledge { @{} }
+        function New-YumCommunityPayload { param($Knowledge) $p }
+        $c['CommunityShareEnabled']=$false; $c['CommunityAsked']=$true; $script:Posted=@()
+        Invoke-YumCommunityAfterBenchmark
+        Assert-That ($script:Posted.Count -eq 0 -and $script:Asked -eq 0) '"Measure games" with sharing off sends and asks nothing'
+        Assert-That (-not (Send-YumCommunityBenchNow).Tried -and $script:Posted.Count -eq 0) '"Measure games" off: the send step itself sends nothing'
+        $c['CommunityShareEnabled']=$true
+        Invoke-YumCommunityAfterBenchmark
+        Assert-That ($script:Posted.Count -eq 1 -and $script:Asked -eq 0) '"Measure games" with sharing on is sent by itself'
+        $c['CommunityShareEnabled']=$false; $c['CommunityAsked']=$false
+        Invoke-YumCommunityAfterBenchmark
+        Assert-That ($script:Posted.Count -eq 1 -and $script:Asked -eq 1) '"Measure games" asks once when never decided'
+        $script:Asked=0; $c['CommunityAsked']=$true
+    }
+    $c['CommunitySendDay']=''; $c['CommunitySendCount']=0; $c['CommunityGamesAsked']=$false
+    Add-YumCommunitySend; Add-YumCommunitySend
+    Assert-That ((Get-YumCommunitySendsToday) -eq 2 -and [string]$c['CommunitySendDay'] -eq [datetime]::UtcNow.ToString('yyyy-MM-dd')) 'sends are counted by the UTC day, like the results server'
+    $c['CommunitySendDay']=''; $c['CommunitySendCount']=0; $c['CommunityGamesAsked']=$false
     # not decided yet: asked once, after 3 games, only while the window is on screen and no game runs
     foreach($k in 'CommunityGamesSentThrough','CommunityGamesLastSent'){ $c[$k]='' }; $c['CommunityGamesShareEnabled']=$false; $script:Posted=@()
     $script:Yum.Window=$null
@@ -249,7 +301,7 @@ console.log(JSON.stringify({ eod, inUrl, wrong, none, ok: r1.status, bad: r2.sta
     $sh=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'Tools\Show-CommunityGames.ps1') -ExportFile $if -Pcs 2>&1 | Out-String
     Assert-That ($sh -match '5 shared game results read, 0 rejected, 1 games, 4 different PCs' -and $sh -match 'DREADMOOR') ('viewer: {0}' -f $sh)
     $dlg=[IO.File]::ReadAllText((Join-Path $repo 'UI\CommunityDialog.ps1'))
-    Assert-That ($dlg -match 'if\(\$r\.Success -and \$st\.Games -and \(Get-YumCommunityConfig\)\.Endpoint -match') 'the GitHub page never marks sessions as sent (#53)'
+    Assert-That ($dlg.Contains('if($r.Success){ Add-YumCommunitySend; Set-YumCommunityGamesSent -Sessions $new }') -and $dlg.Contains('if(-not $cfg.GamesShare -or $cfg.Endpoint -notmatch ''^https://''){ return')) 'only a send the results server confirms marks sessions as sent (#53)'
     # 5.28.8 (owner: "put it on github to show users exactly what is received"): Docs\SHARED-DATA.md shows each stored
     # record with exactly the fields the server's clean functions keep - no more, no fewer - and the dialog links to it.
     $sd=[IO.File]::ReadAllText((Join-Path $repo 'Docs\SHARED-DATA.md'))
