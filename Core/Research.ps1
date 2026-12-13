@@ -590,7 +590,10 @@ function Test-YumResearchIdentityAnchor {
 function Get-YumResearchSourceTrust {
     # 5.4: was "$host = ...": $host is read-only in PowerShell, so this function always hit its catch and
     # returned 0. No online source was ever trusted, so online verification never succeeded.
-    param([string]$Url,[string]$Publisher='')
+    # 5.28.8 (CEO, "needs to be secure"): -PublisherVerified - the publisher's own site counts only when the program has a
+    # valid signature whose signer is that publisher (Test-YumSignerMatchesPublisher). A program could otherwise call itself
+    # "Contoso" and a site named contoso-anything would vouch for it.
+    param([string]$Url,[string]$Publisher='',[bool]$PublisherVerified=$false)
     try {
         $u=[Uri]$Url
         if($u.Scheme -notin @('http','https')){return 0}
@@ -616,7 +619,7 @@ function Get-YumResearchSourceTrust {
         )
         foreach($d in $authoritative){ if($urlHost -eq $d -or $urlHost.EndsWith('.'+$d)){return 96} }
         # 5.4: the publisher's own site (e.g. logitechg.com for 'Logitech') is authoritative for its products.
-        if(-not [string]::IsNullOrWhiteSpace($Publisher)){
+        if($PublisherVerified -and -not [string]::IsNullOrWhiteSpace($Publisher)){
             $site=($urlHost -replace '^(www|m|en)\.','') -split '\.' | Select-Object -First 1
             foreach($tok in @(([string]$Publisher).ToLowerInvariant() -split '[^a-z0-9]+' | Where-Object { $_.Length -ge 4 -and $_ -notin @('corporation','company','incorporated','limited','software','technologies','technology','systems','group','games','studio','studios') })){
                 if($site.StartsWith($tok) -or ($tok.Length -ge 5 -and $site.Contains($tok))){return 88}
@@ -632,7 +635,7 @@ function Get-YumResearchSourceTrust {
 }
 
 function Get-YumOnlineResearch {
-    param([string]$Name,[string]$Publisher,[string]$Product)
+    param([string]$Name,[string]$Publisher,[string]$Product,[bool]$PublisherVerified=$false)
     $empty=[pscustomobject]@{Success=$false;Disabled=$false;Error='';BestScore=0;Results=@();Titles=@();Links=@();VerifiedLinks=@();VerifiedCount=0;GitHubCount=0;RedditCount=0;CommunityContext=@()}
     if($null -eq $script:Yum.Config -or -not [bool]$script:Yum.Config.EnableOnlineResearch){$empty.Disabled=$true;$empty.Error='Online research disabled';return $empty}
     try {
@@ -691,7 +694,7 @@ function Get-YumOnlineResearch {
                     $p=if($Publisher){Get-YumResearchTokenOverlap -Left $Publisher -Right $text}else{0}
                     $pr=if($Product){Get-YumResearchTokenOverlap -Left $Product -Right $text}else{0}
                     $match=[int][math]::Round(($n*0.45)+($p*0.30)+($pr*0.25),0)
-                    $trust=Get-YumResearchSourceTrust -Url $link -Publisher $Publisher
+                    $trust=Get-YumResearchSourceTrust -Url $link -Publisher $Publisher -PublisherVerified $PublisherVerified
                     # 5.4: was '$host', which is PowerShell's read-only automatic variable, so the
                     # assignment silently failed and GitHub/Reddit results were never recognized.
                     $linkHost='';try{$linkHost=([Uri]$link).Host.ToLowerInvariant()}catch{}
@@ -1318,7 +1321,7 @@ function Invoke-YumResearch {
                     Set-YumResearchStatus -Key $key -Name ([string]$r.Name) -Stage 'Researching Online' -Index $queueIndex -Total $totalRecords -Message 'Local evidence collected; performing web corroboration.'
                     Add-YumResearchHistory -Key $key -Name ([string]$r.Name) -Stage 'Researching Online' -Message 'Performing web corroboration against configured authority sources.'
                     try{Write-YumLog ('ONLINE RESEARCH EXECUTION: item {0}/{1} -> {2} (online slot {3}/{4})' -f $queueIndex,$totalRecords,[string]$r.Name,($onlineCount+1),$onlineLimit)}catch{}
-                    $online=Get-YumOnlineResearch -Name $lookupName -Publisher ([string]$r.Publisher) -Product $researchProduct
+                    $online=Get-YumOnlineResearch -Name $lookupName -Publisher ([string]$r.Publisher) -Product $researchProduct -PublisherVerified ($null -ne $signature -and [string]$signature.Status -eq 'Valid' -and (Test-YumSignerMatchesPublisher -Signer ([string]$signature.Signer) -Publisher ([string]$r.Publisher)))
                     if($null -ne $online){$onlineSucceeded=[bool]$online.Success;$onlineError=[string]$online.Error;if($onlineSucceeded){$onlineCount++}}
                     Start-Sleep -Milliseconds 250
                 }

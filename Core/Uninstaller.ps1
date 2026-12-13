@@ -274,7 +274,7 @@ function Get-YumProgramCatalogInfo {
     # GitHub #51: winget list pairs stable Chrome with Google.Chrome.Dev - a test channel never stands for the normal program.
     $preRx='(?i)\b(dev|beta|canary|nightly|preview|insiders?|ptb)\b'; $wantPre=($clean -match $preRx)
     $ok={ param($r) $r.Id -and -not $r.Truncated -and ($r.Id -match '^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$') -and $r.Id -notmatch '^(ARP|MSIX)\\' -and ($wantPre -or -not (([string]$r.Id -replace '\.',' ') -match $preRx -or [string]$r.Name -match $preRx)) }
-    $r=Invoke-YumWingetReadTimed -Winget $w -Arguments @('list','--name',$clean,'--accept-source-agreements','--disable-interactivity') -TimeoutSec $TimeoutSec
+    $r=Invoke-YumWingetReadTimed -Winget $w -Arguments @('list','--name',$clean,'--source','winget','--accept-source-agreements','--disable-interactivity')   # 5.28.8 (CEO): never the Microsoft Store service -TimeoutSec $TimeoutSec
     if($r.TimedOut){ return (& $no 'Windows'' package catalogue did not answer in time.') }
     $rows=@(); foreach($tb in @(Read-YumWingetTables -Lines $r.Lines)){ $rows+=@(ConvertTo-YumWingetPackageRows -Table $tb) }
     # With no update column, "winget list" prints Name Id Version Source - the source then sits where Available would.

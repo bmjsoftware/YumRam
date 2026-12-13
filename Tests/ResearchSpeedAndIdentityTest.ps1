@@ -13,7 +13,15 @@ $script:Yum.Config.Logging=$false
 
 # Trust scoring.
 if((Get-YumResearchSourceTrust -Url 'https://learn.microsoft.com/windows') -lt 90){throw 'microsoft.com is not trusted (trust scoring broken).'}
-if((Get-YumResearchSourceTrust -Url 'https://www.logitechg.com/en-us/software/ghub' -Publisher 'Logitech') -lt 80){throw "Publisher's own site is not trusted."}
+if((Get-YumResearchSourceTrust -Url 'https://www.logitechg.com/en-us/software/ghub' -Publisher 'Logitech' -PublisherVerified $true) -lt 80){throw "Publisher's own site is not trusted."}
+# 5.28.8 (CEO): only for a program signed by that publisher - an unsigned 'Contoso' never makes contoso-anything.com count.
+if((Get-YumResearchSourceTrust -Url 'https://www.contoso-downloads.com/x' -Publisher 'Contoso') -ge 80){throw 'An unsigned program made a site named after its claimed publisher trusted.'}
+if(-not (Test-YumSignerMatchesPublisher -Signer 'CN=Logitech Inc, O=Logitech Inc, L=Newark, S=California, C=US' -Publisher 'Logitech')){throw 'A Logitech signature did not match publisher Logitech.'}
+if(Test-YumSignerMatchesPublisher -Signer '' -Publisher 'Logitech'){throw 'An unsigned program counted as signed by its publisher.'}
+if(Test-YumSignerMatchesPublisher -Signer 'CN=Evil Ltd, O=Evil Ltd' -Publisher 'Contoso'){throw 'A signature from another company matched the claimed publisher.'}
+if(Test-YumSignerMatchesPublisher -Signer 'CN=Acme Software, O=Acme Software' -Publisher 'Contoso Software'){throw 'A generic word (Software) matched two different publishers.'}
+$rs=[IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'Core\Research.ps1'))
+if($rs -notmatch '-PublisherVerified \(\$null -ne \$signature -and \[string\]\$signature\.Status -eq ''Valid'' -and \(Test-YumSignerMatchesPublisher -Signer \(\[string\]\$signature\.Signer\) -Publisher \(\[string\]\$r\.Publisher\)\)\)' -or $rs -notmatch 'Get-YumResearchSourceTrust -Url \$link -Publisher \$Publisher -PublisherVerified \$PublisherVerified'){throw 'Online research does not pass the signature check to the trust score.'}
 if((Get-YumResearchSourceTrust -Url 'https://www.bing.com/search?q=x') -ne 0){throw 'Search engine result pages must never be trusted.'}
 if((Get-YumResearchSourceTrust -Url 'https://random-blog.example.net/x' -Publisher 'Logitech') -ge 80){throw 'Unrelated site trusted as publisher site.'}
 
