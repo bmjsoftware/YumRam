@@ -126,4 +126,9 @@ try{
     $found=@(Find-YumNewVpnConfigs -Since $since)
     Assert-That ($found.Count -eq 1 -and $found[0].Name -eq 'Proton-US-FREE-1.conf') 'Only a new .conf in Downloads is offered.'
 } finally { $env:USERPROFILE=$realProfile; Remove-Item -LiteralPath $fake -Recurse -Force -ErrorAction SilentlyContinue }
+# 5.28.8 (QA): the status names the UDP port WireGuard listens on; the leftover-adapter look happens before the driver's
+# messages are on, so a clean start no longer logs "driver ERROR: Failed to find matching adapter name".
+if($src -notmatch 'listenPort = itf\.ListenPort;' -or $src -notmatch '\\"ListenPort\\":\{13\}' -or $src -notmatch 'keyId, EngineBuild, listenPort\);'){ throw 'The engine status does not report the listen port.' }
+$iOpen=$src.IndexOf('adapter = dll.Open("YUMRAM " + name);'); $iLog=$src.IndexOf('dll.SetLogger(loggerKeep)')
+if($iOpen -lt 0 -or $iLog -lt 0 -or $iOpen -gt $iLog){ throw 'The leftover-adapter check runs after the driver log is on (a normal clean start would log a driver ERROR).' }
 Write-Host ('VpnEngineTest passed ({0}).' -f $layout)

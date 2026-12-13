@@ -536,14 +536,14 @@ namespace YumVpn
                 if (adapter != IntPtr.Zero && dll != null)
                 {
                     uint bytes = 0; dll.GetConfig(adapter, IntPtr.Zero, ref bytes);
-                    if (bytes > 0) { IntPtr m = Marshal.AllocHGlobal((int)bytes); try { if (dll.GetConfig(adapter, m, ref bytes)) { var itf = (WG_INTERFACE)Marshal.PtrToStructure(m, typeof(WG_INTERFACE)); if (itf.PrivateKey != null) Array.Clear(itf.PrivateKey, 0, itf.PrivateKey.Length); if (keyId.Length == 0) keyId = KeyId(itf.PublicKey); int off = Marshal.SizeOf(typeof(WG_INTERFACE)); for (int i = 0; i < itf.PeersCount; i++) { var p = (WG_PEER)Marshal.PtrToStructure(m + off, typeof(WG_PEER)); rx += p.RxBytes; tx += p.TxBytes; if ((long)p.LastHandshake > hs) hs = (long)p.LastHandshake; off += Marshal.SizeOf(typeof(WG_PEER)) + (int)p.AllowedIPsCount * Marshal.SizeOf(typeof(WG_ALLOWED_IP)); } } } finally { for (int i = 0; i < bytes; i++) Marshal.WriteByte(m, i, 0); Marshal.FreeHGlobal(m); } }
+                    if (bytes > 0) { IntPtr m = Marshal.AllocHGlobal((int)bytes); try { if (dll.GetConfig(adapter, m, ref bytes)) { var itf = (WG_INTERFACE)Marshal.PtrToStructure(m, typeof(WG_INTERFACE)); if (itf.PrivateKey != null) Array.Clear(itf.PrivateKey, 0, itf.PrivateKey.Length); if (keyId.Length == 0) keyId = KeyId(itf.PublicKey); listenPort = itf.ListenPort; int off = Marshal.SizeOf(typeof(WG_INTERFACE)); for (int i = 0; i < itf.PeersCount; i++) { var p = (WG_PEER)Marshal.PtrToStructure(m + off, typeof(WG_PEER)); rx += p.RxBytes; tx += p.TxBytes; if ((long)p.LastHandshake > hs) hs = (long)p.LastHandshake; off += Marshal.SizeOf(typeof(WG_PEER)) + (int)p.AllowedIPsCount * Marshal.SizeOf(typeof(WG_ALLOWED_IP)); } } } finally { for (int i = 0; i < bytes; i++) Marshal.WriteByte(m, i, 0); Marshal.FreeHGlobal(m); } }
                 }
                 lastRx = rx; lastTx = tx;
                 if (state == "Up") state = hs > 0 ? "Connected" : "Connecting";
                 lastState = state;
                 string hsText = hs > 0 ? DateTime.FromFileTimeUtc(hs).ToString("o") : "";
-                string json = string.Format("{{\"Name\":\"{0}\",\"State\":\"{1}\",\"Error\":\"{2}\",\"Endpoint\":\"{3}\",\"Started\":\"{4}\",\"LastHandshake\":\"{5}\",\"RxBytes\":{6},\"TxBytes\":{7},\"KillSwitch\":{8},\"Updated\":\"{9}\",\"Pid\":{10},\"KeyId\":\"{11}\",\"Engine\":\"{12}\"}}",
-                    Esc(name), state, Esc(error ?? ""), Esc(endpointText), started.ToUniversalTime().ToString("o"), hsText, rx, tx, fw != null ? "true" : "false", DateTime.UtcNow.ToString("o"), System.Diagnostics.Process.GetCurrentProcess().Id, keyId, EngineBuild);
+                string json = string.Format("{{\"Name\":\"{0}\",\"State\":\"{1}\",\"Error\":\"{2}\",\"Endpoint\":\"{3}\",\"Started\":\"{4}\",\"LastHandshake\":\"{5}\",\"RxBytes\":{6},\"TxBytes\":{7},\"KillSwitch\":{8},\"Updated\":\"{9}\",\"Pid\":{10},\"KeyId\":\"{11}\",\"Engine\":\"{12}\",\"ListenPort\":{13}}}",
+                    Esc(name), state, Esc(error ?? ""), Esc(endpointText), started.ToUniversalTime().ToString("o"), hsText, rx, tx, fw != null ? "true" : "false", DateTime.UtcNow.ToString("o"), System.Diagnostics.Process.GetCurrentProcess().Id, keyId, EngineBuild, listenPort);
                 Directory.CreateDirectory(StatusRoot); string f = Path.Combine(StatusRoot, name + ".json"), t = f + ".tmp";
                 File.WriteAllText(t, json, new UTF8Encoding(false));
                 if (File.Exists(f)) File.Replace(t, f, null); else File.Move(t, f);   // readers never see a missing file
@@ -554,10 +554,12 @@ namespace YumVpn
         // of SHA-256 over the public key's base64 text - never the key). YUMRAM compares it with the key it registered at
         // Cloudflare (Test-YumWarpKeyMismatch) and repairs a config Cloudflare does not know.
         string keyId = "";
+        // 5.28.8 (QA): the UDP port WireGuard listens on (picked by Windows when the config has none), so tests can check it.
+        int listenPort;
         // 5.28.8: which engine build runs (status "Engine"). An installed tunnel keeps the YumTunnel.exe it was added
         // with; YUMRAM compares this with the build it ships (Core\VpnTunnel.cs) and updates the engine on Connect.
         // Raise it with every change to this file.
-        public const string EngineBuild = "5.28.8.1";
+        public const string EngineBuild = "5.28.8.2";
         static string KeyId(byte[] publicKey)
         {
             if (publicKey == null || publicKey.Length != 32) return "";
@@ -594,9 +596,12 @@ namespace YumVpn
                 if (c.Peers.Count > 0 && eps[0] == null && !string.IsNullOrEmpty(c.Peers[0].Endpoint)) throw new Exception("the server name could not be looked up - is the internet on?");
                 Log("server: " + (c.Peers.Count > 0 ? c.Peers[0].Endpoint : "") + " -> " + endpointText + "; peers " + c.Peers.Count + "; kill switch " + (killSwitch ? "on" : "off") + "; local network " + (allowLan ? "allowed" : "blocked"));
                 dll = new WgDll(Path.Combine(Root, "wireguard.dll"));
+                // A leftover adapter from a crash: start clean. Looked for before the driver's messages are switched on - on a
+                // clean start the driver reports "Failed to find matching adapter name", which is the normal answer (QA).
+                adapter = dll.Open("YUMRAM " + name);
+                if (adapter != IntPtr.Zero) { dll.Close(adapter); adapter = IntPtr.Zero; Log("a leftover tunnel adapter from an earlier crash was removed"); }
                 if (dll.SetLogger != null) { loggerKeep = DriverLog; dll.SetLogger(loggerKeep); }
                 Guid g = AdapterGuid(name);
-                adapter = dll.Open("YUMRAM " + name); if (adapter != IntPtr.Zero) { dll.Close(adapter); adapter = IntPtr.Zero; }   // a leftover from a crash: start clean
                 adapter = dll.Create("YUMRAM " + name, "YUMRAM", ref g);
                 if (adapter == IntPtr.Zero) throw new Exception("the tunnel adapter could not be made (" + Marshal.GetLastWin32Error() + ")");
                 dll.Luid(adapter, out luid);
