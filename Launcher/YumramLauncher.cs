@@ -792,8 +792,9 @@ static class YumramLauncher
             "$names=@(Get-Service -Name 'YumTunnel$*' | ForEach-Object { $_.Name.Substring(10) }) + @(Get-ChildItem -LiteralPath (Join-Path $pd 'Vpn') -Filter '*.conf' | ForEach-Object { $_.BaseName })\n" +
             "Get-Service -Name 'YumTunnel$*' | ForEach-Object { Stop-Service -Name $_.Name -Force; & (Join-Path $sys 'sc.exe') delete $_.Name | Out-Null }\n" +
             // 5.28.9 (GitHub #61): a crashed engine's kill switch outlives its service; the engine removes each tunnel's.
+            // 5.28.9.2 (probe65): the start-up safety task's top-level name, and the old \YUMRAM\ one in case it was ever made.
             "$eng=Join-Path $pd 'Vpn\\YumTunnel.exe'\n" +
-            "foreach($n in ($names | Where-Object { $_ -cmatch '^[A-Za-z0-9_=+.-]{1,32}$' } | Sort-Object -Unique)){ if([IO.File]::Exists($eng)){ & $eng --unblock $n | Out-Null }; & (Join-Path $sys 'schtasks.exe') /Delete /TN ('\\YUMRAM\\VPN boot cleanup '+$n) /F 2>&1 | Out-Null }\n" +
+            "foreach($n in ($names | Where-Object { $_ -cmatch '^[A-Za-z0-9_=+.-]{1,32}$' } | Sort-Object -Unique)){ if([IO.File]::Exists($eng)){ & $eng --unblock $n | Out-Null }; foreach($tn in ('\\YUMRAM VPN boot cleanup '+$n),('\\YUMRAM\\VPN boot cleanup '+$n)){ & (Join-Path $sys 'schtasks.exe') /Delete /TN $tn /F 2>&1 | Out-Null } }\n" +
             "if(Get-Service -Name 'YumTunnelUnblock'){ Stop-Service -Name 'YumTunnelUnblock' -Force; & (Join-Path $sys 'sc.exe') delete 'YumTunnelUnblock' | Out-Null }\n" +
             "foreach($d in 'Vpn','VpnStatus','WireGuard','Results','Work'){ $p=Join-Path $pd $d; if([IO.Directory]::Exists($p)){ & (Join-Path $sys 'cmd.exe') /d /c rd /s /q \"$p\" } }\n" +
             "if([IO.Directory]::Exists($pd) -and -not [IO.Directory]::EnumerateFileSystemEntries($pd).GetEnumerator().MoveNext()){ [IO.Directory]::Delete($pd,$false) }\n";
