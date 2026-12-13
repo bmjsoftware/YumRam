@@ -38,7 +38,11 @@ try{
         @('StarRail','D:\Star Rail\Games\StarRail.exe'),
         @('League of Legends','C:\Riot Games\League of Legends\Game\League of Legends.exe'),
         @('ACMirage','C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Assassin''s Creed Mirage\ACMirage.exe'),
-        @('dota2','C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe'))
+        @('dota2','C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe'),
+        @('RDR2','C:\Program Files\Rockstar Games\Red Dead Redemption 2\RDR2.exe'),
+        @('GTA5','C:\Program Files\Rockstar Games\Grand Theft Auto V\GTA5.exe'),
+        @('GTA5_Enhanced','D:\Rockstar Games\Grand Theft Auto V Enhanced\GTA5_Enhanced.exe'),
+        @('Mercenaries','C:\Amazon Games\Library\Mercenaries\Mercenaries.exe'))
     foreach($g in $games){ Assert-That (Test-GameFolderPath -Name $g[0] -Path $g[1]) ('{0} should count as a game' -f $g[1]) }
     $not=@(
         @('steamwebhelper','C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe'),
@@ -74,9 +78,16 @@ try{
         @('XboxPcApp','C:\Program Files\WindowsApps\Microsoft.GamingApp_2511.1001.10.0_x64__8wekyb3d8bbwe\XboxPcApp.exe'),
         @('BEService_x64','C:\Program Files (x86)\Steam\steamapps\common\DayZ\BattlEye\BEService_x64.exe'),
         @('GameMon','C:\Games\Lost Ark\GameGuard\GameMon.exe'),
-        @('upc','C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\upc.exe'))
+        @('upc','C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\upc.exe'),
+        @('Launcher','C:\Program Files\Rockstar Games\Launcher\Launcher.exe'),
+        @('RockstarService','C:\Program Files\Rockstar Games\Launcher\RockstarService.exe'),
+        @('SocialClubHelper','C:\Program Files\Rockstar Games\Social Club\SocialClubHelper.exe'),
+        @('subprocess','C:\Program Files\Rockstar Games\Social Club\subprocess.exe'),
+        @('PlayRDR2','C:\Program Files\Rockstar Games\Red Dead Redemption 2\PlayRDR2.exe'),
+        @('PlayGTAV','C:\Program Files\Rockstar Games\Grand Theft Auto V\PlayGTAV.exe'),
+        @('Amazon Games','C:\Users\me\AppData\Local\Amazon Games\App\Amazon Games.exe'))
     # The known-games list: the big names are there for new installs, and once for saved settings (never again after a removal).
-    $want='cod','GenshinImpact','League of Legends','dota2','Marvel-Win64-Shipping','RustClient','PathOfExile','FC26'
+    $want='RDR2','GTA5_Enhanced','cod','GenshinImpact','League of Legends','dota2','Marvel-Win64-Shipping','RustClient','PathOfExile','FC26'
     $def=@((Get-Content -LiteralPath (Join-Path $repo 'Config\default-config.json') -Raw | ConvertFrom-Json).KnownGames)
     Assert-That (@($want | Where-Object { $def -notcontains $_ }).Count -eq 0) 'New installs know the big games by name.'
     $cfgSrc=[IO.File]::ReadAllText((Join-Path $repo 'Core\Config.ps1'))

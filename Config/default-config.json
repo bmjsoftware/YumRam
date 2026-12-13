@@ -118,7 +118,9 @@
     "PathOfExile_x64",
     "PathOfExile_x64Steam",
     "FC25",
-    "FC26"
+    "FC26",
+    "RDR2",
+    "GTA5_Enhanced"
   ],
   "EnableOptionalBackgroundCleanup": true,
   "AutoCloseOptionalApps": false,

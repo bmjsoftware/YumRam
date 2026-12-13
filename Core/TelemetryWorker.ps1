@@ -85,7 +85,8 @@ function Get-ForegroundPid {
 $script:KnownGameSet=$null
 # 5.28.7: games in a game library folder count too (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot, any "Games" folder).
 # 5.28.8 (CEO): also Battle.net games (installed straight into "Call of Duty", "Overwatch"... with no library word) and
-# HoYoPlay / older miHoYo installs ("Genshin Impact game"); more launchers, game clients and anti-cheat never count.
+# HoYoPlay / older miHoYo installs ("Genshin Impact game"), Rockstar Games and the Amazon Games library; more launchers,
+# game clients and anti-cheat never count (Rockstar's Launcher and Social Club folders and its Play* starters included).
 # Before, only the 32 names in KnownGames were noticed here, so most Steam games never started a game session -
 # the "Detect games automatically" switch only reached a helper the live loop did not use. Each new process's
 # path is looked up once (QueryFullProcessImageName, limited rights - works for games running as administrator).
@@ -97,11 +98,11 @@ function Test-GameFolderPath {
     $lp=$Path.ToLowerInvariant()
     $bnet='\\(call of duty|overwatch|diablo iv|diablo iii|diablo ii resurrected|world of warcraft|hearthstone|starcraft ii|starcraft|heroes of the storm|warcraft iii|warcraft rumble)\\'
     $hoyo='\\hoyoplay\\|\\(genshin impact|honkai star rail|star rail|zenless zone zero|honkai impact 3rd)( game(s)?)?\\'
-    if($lp -notmatch ('\\steamapps\\common\\|\\epic games\\|\\gog games\\|\\gog galaxy\\games\\|\\xboxgames\\|\\ea games\\|\\ubisoft game launcher\\games\\|\\riot games\\|\\games\\|'+$bnet+'|'+$hoyo)){ return $false }
+    if($lp -notmatch ('\\steamapps\\common\\|\\epic games\\|\\gog games\\|\\gog galaxy\\games\\|\\xboxgames\\|\\ea games\\|\\ubisoft game launcher\\games\\|\\riot games\\|\\rockstar games\\|\\amazon games\\library\\|\\games\\|'+$bnet+'|'+$hoyo)){ return $false }
     # 5.28.8: Ubisoft's own game library sits inside "Ubisoft Game Launcher" - its games are not the launcher.
     $lpx=$lp.Replace('\ubisoft game launcher\games\','\ubisoft-games\')
-    if($lpx -match '\\steamworks shared\\|\\_commonredist\\|\\redist\\|\\redistributables?\\|\\directx\\|\\prereq|\\installers?\\|\\support\\|\\riot client\\|\\steamvr\\|\\[^\\]*launcher[^\\]*\\|\\[^\\]*(editor|tools?|sdk|mod ?tools?|dedicated server)\\'){ return $false }   # 5.28.7 (#53): any launcher / editor / tools folder
-    if($Name -match '(?i)launcher|crash|report|anticheat|easyanticheat|^eac|beservice|battleye|setup|install|redist|unins|helper|updater|webhelper|cef|prereq|dxsetup|bootstrap|vc_?redist|dotnet|overlay|^steam$|steamerror|unitycrashhandler|epicgameslauncher|riotclient|^battle\.net|ubisoftconnect|eadesktop|galaxyclient|xboxpcapp|gamebar|editor|tool|modupload|uploader|extractor|sdk|server|dedicated|config|settings|modmanager|mod_manager|benchmark|^leagueclient|^vgc$|^vgtray$|gameguard|gamemon|xigncode|^ace-|anticheatexpert|faceit|^bedaisy|blizzarderror|voiceproxy|^agent$|^hyp$|gamelaunchhelper'){ return $false }
+    if($lpx -match '\\steamworks shared\\|\\_commonredist\\|\\redist\\|\\redistributables?\\|\\directx\\|\\prereq|\\installers?\\|\\support\\|\\riot client\\|\\social club\\|\\steamvr\\|\\[^\\]*launcher[^\\]*\\|\\[^\\]*(editor|tools?|sdk|mod ?tools?|dedicated server)\\'){ return $false }   # 5.28.7 (#53): any launcher / editor / tools folder
+    if($Name -match '(?i)launcher|crash|report|anticheat|easyanticheat|^eac|beservice|battleye|setup|install|redist|unins|helper|updater|webhelper|cef|prereq|dxsetup|bootstrap|vc_?redist|dotnet|overlay|^steam$|steamerror|unitycrashhandler|epicgameslauncher|riotclient|^battle\.net|ubisoftconnect|eadesktop|galaxyclient|xboxpcapp|gamebar|editor|tool|modupload|uploader|extractor|sdk|server|dedicated|config|settings|modmanager|mod_manager|benchmark|^leagueclient|^vgc$|^vgtray$|gameguard|gamemon|xigncode|^ace-|anticheatexpert|faceit|^bedaisy|blizzarderror|voiceproxy|^agent$|^hyp$|gamelaunchhelper|^play(gtav|rdr2)$'){ return $false }
     return $true
 }
 function Get-GameImagePath {
