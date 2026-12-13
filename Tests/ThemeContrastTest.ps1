@@ -33,7 +33,10 @@ foreach($t in Get-YumThemeList){
         $c=Get-YumContrastRatio ([string]$r['OnAccent']) ([string]$r[$b])
         Assert-That ($c -ge 4.45) ('{0}: button text on {1} is {2:N2}:1 (needs 4.5).' -f $t.Name,$b,$c); $checked++
     }
-    foreach($b in 'AccentHover','AccentPressed'){ $c=Get-YumContrastRatio ([string]$r[$b]) ([string]$r['Accent']); Assert-That ($c -ge 1.19) ('{0}: {1} is only {2:N2}:1 from the button colour - pressing or pointing shows no change.' -f $t.Name,$b,$c) }
+    # Design (#5): hover >= 1.2:1 from rest; pressed >= 1.4:1 from rest and >= 1.2:1 from hover, in every theme.
+    $hr=Get-YumContrastRatio ([string]$r['AccentHover']) ([string]$r['Accent']); Assert-That ($hr -ge 1.195) ('{0}: hover is only {1:N2}:1 from the button colour.' -f $t.Name,$hr)
+    $pr=Get-YumContrastRatio ([string]$r['AccentPressed']) ([string]$r['Accent']); Assert-That ($pr -ge 1.395) ('{0}: pressed is only {1:N2}:1 from the button colour (needs 1.4).' -f $t.Name,$pr)
+    $ph=Get-YumContrastRatio ([string]$r['AccentPressed']) ([string]$r['AccentHover']); Assert-That ($ph -ge 1.195) ('{0}: pressed is only {1:N2}:1 from hover - pressing a hovered button shows no change.' -f $t.Name,$ph)
 }
 # The button text is its own design colour, so the theme map swaps it alone; the main button and the VPN power button use it.
 $themeX=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Theme.xaml'))

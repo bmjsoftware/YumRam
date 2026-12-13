@@ -177,19 +177,23 @@ function Repair-YumAccentText {
         # never looks like it un-hovers; the fit loop stays as the safety net.
         if($Roles['AccentPressed']){ $Roles.AccentPressed=& $fit $bg (ConvertTo-YumHexShade ([string]$Roles.Accent) 0.36) 0.04 }
     }
-    # Hover and pressed must look different from the button at rest (QA: Sunset's pressed shade was 1.09:1 from its
-    # accent, a black Windows accent had none). Step away from the accent - first the way that keeps the text easier to
-    # read, then the other way - until the shade differs (1.2:1) and the button text still reads (4.5:1).
-    $on=[string]$Roles.OnAccent; $acc=[string]$Roles.Accent; $first=if($on -eq 'FFFFFF'){-0.05}else{0.05}
-    foreach($k in @('AccentHover','AccentPressed') | Where-Object { $Roles[$_] }){
-        if((Get-YumContrastRatio ([string]$Roles[$k]) $acc) -ge 1.2){ continue }
-        $done=$false
+    # Hover and pressed must look different (QA, Design, #5): hover at least 1.2:1 from the button at rest; pressed at
+    # least 1.4:1 from rest AND 1.2:1 from hover, so pressing a hovered button always shows a change. Each steps away
+    # from the accent the way that makes the text easier to read (lighter under dark text, darker under white), and the
+    # other way only if that runs out (a black Windows accent cannot get darker); the text always stays at 4.5:1.
+    $on=[string]$Roles.OnAccent; $acc=[string]$Roles.Accent; $first=if($on -eq 'FFFFFF'){-0.04}else{0.04}
+    $find={ param([string]$start,[scriptblock]$ok)
         foreach($dir in $first,(-$first)){
-            $c=$acc
-            for($i=0;$i -lt 20 -and -not $done;$i++){ $c=ConvertTo-YumHexShade $c $dir; if((Get-YumContrastRatio $c $acc) -ge 1.2 -and (Get-YumContrastRatio $on $c) -ge 4.5){ $Roles[$k]=$c.ToUpperInvariant(); $done=$true } }
-            if($done){ break }
+            $c=$(if($dir -eq $first){$start}else{$acc})
+            for($i=0;$i -lt 40;$i++){ if((& $ok $c) -and (Get-YumContrastRatio $on $c) -ge 4.5){ return $c.ToUpperInvariant() }; $c=ConvertTo-YumHexShade $c $dir }
         }
-    }
+        return $null }
+    if($Roles['AccentHover'] -and (Get-YumContrastRatio ([string]$Roles.AccentHover) $acc) -lt 1.2){
+        $h=& $find $acc { param($c) (Get-YumContrastRatio $c $acc) -ge 1.2 }; if($h){ $Roles.AccentHover=$h } }
+    if($Roles['AccentPressed']){
+        $hv=$(if($Roles['AccentHover']){[string]$Roles.AccentHover}else{$acc})
+        $p=& $find ([string]$Roles.AccentPressed) { param($c) (Get-YumContrastRatio $c $acc) -ge 1.4 -and (Get-YumContrastRatio $c $hv) -ge 1.2 }
+        if($p){ $Roles.AccentPressed=$p } }
     return $Roles
 }
 
