@@ -75,7 +75,7 @@ $m2=Get-YumDefenderUndoMessage -Back 1 -Left @($lf[0]) -Tamper $false
 $m3=Get-YumDefenderUndoMessage -Back 0 -Left @($ue) -Readable $false
 Assert-That ($m0 -match 'back to the settings') 'Undo worked: says so.'; Pass
 Assert-That ($m1 -match '^Windows blocked the change \(PUA, WMI\): Tamper Protection is on' -and $m1 -match 'stay on, which is safe' -and $m1 -match 'Protection history, select that block and choose Allow \(or Restore' -and $m1 -match 'no Allow button for blocks by this rule\.' -and $m1 -notmatch 'blocked website') ('Tamper Protection refused: says Windows blocked it, why, and what to do: '+$m1); Pass
-Assert-That ($m2 -match '^Undo: 1 put back, but Windows blocked the change for 1 \(PUA\): a policy' ) ('Partly refused by a policy: '+$m2); Pass
+Assert-That ($m2 -match '^Undo: 1 put back, but Windows blocked the change for 1 \(PUA\): a policy .* keeps it as it is\. It stays on, which is safe\.' -and $m1 -match 'keeps them as they are\. They stay on') ('Partly refused by a policy: '+$m2); Pass
 Assert-That ($m3 -match 'could not be confirmed' -and $m3 -match 'Nothing was forgotten') 'Unreadable: not confirmed, nothing forgotten.'; Pass
 $m4=Get-YumDefenderUndoMessage -Back 1 -Left @([pscustomobject]@{Key='asr-old';Value=0;Name='Old rule'}) -Tamper $true -Status $stBack
 $m5=Get-YumDefenderUndoMessage -Back 0 -Left @($lf[0],[pscustomobject]@{Key='asr-old';Value=0;Name='Old rule'}) -Tamper $true -Status $stKept

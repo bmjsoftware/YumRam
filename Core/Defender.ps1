@@ -102,7 +102,8 @@ function Get-YumDefenderUndoMessage {
     $tail=if($odd.Count){' YUMRAM could not check {0}: this version no longer handles {1}, so {2} left as {3}.' -f (@($odd | ForEach-Object { [string]$_.Name }) -join ', '),$(if($odd.Count -eq 1){'it'}else{'them'}),$(if($odd.Count -eq 1){'it was'}else{'they were'}),$(if($odd.Count -eq 1){'it is'}else{'they are'})}else{''}
     if(-not $blocked.Count){ return ('{0}{1}' -f $(if($Back -gt 0){'Undo: {0} put back.' -f $Back}else{'Undo: nothing was changed.'}),$tail) }
     $names=(@($blocked | ForEach-Object { [string]$_.Name }) -join ', ')
-    $who=if($Tamper -eq $true){'Tamper Protection is on and keeps them as they are'}elseif($Tamper -eq $false){'a policy on this PC (set by an administrator, school or work) keeps them as they are'}else{'Tamper Protection or a policy on this PC keeps them as they are'}
+    $one=($blocked.Count -eq 1); $them=$(if($one){'it as it is'}else{'them as they are'})
+    $who=if($Tamper -eq $true){'Tamper Protection is on and keeps '+$them}elseif($Tamper -eq $false){'a policy on this PC (set by an administrator, school or work) keeps '+$them}else{'Tamper Protection or a policy on this PC keeps '+$them}
     $start=if($Back -gt 0){'Undo: {0} put back, but Windows blocked the change for {1} ({2})' -f $Back,$blocked.Count,$names}else{'Windows blocked the change ({0})' -f $names}
     # QA (Microsoft's Protection history page, ASR and network-protection references): only a PUA block has an Allow
     # in Windows Security; ASR rules and network protection in block mode have none - say only what is true.
@@ -111,7 +112,7 @@ function Get-YumDefenderUndoMessage {
     $asr=@($blocked | Where-Object { [string]$_.Key -like 'asr-*' })
     if($asr.Count){ $how+=(' Windows Security has no Allow button for blocks by {0}.' -f $(if($asr.Count -eq 1){'this rule'}else{'these rules'})) }
     if(@($blocked | Where-Object { [string]$_.Key -eq 'netprot' }).Count){ $how+=' Windows Security has no Allow button for a blocked website.' }
-    return ('{0}: {1}. They stay on, which is safe.{2}{3}' -f $start,$who,$how,$tail)
+    return ('{0}: {1}. {4} on, which is safe.{2}{3}' -f $start,$who,$how,$tail,$(if($one){'It stays'}else{'They stay'}))
 }
 
 function ConvertTo-YumDefenderEntries {
