@@ -109,3 +109,49 @@ Reading big files in pieces was dropped: every 4 MB piece is a new large block, 
 (279 instead of 18, so it was slower), and a pattern with an open length (`.*`, `+`) can match differently when the text
 is cut, so findings could change. Only one rule in the full database still needed a whole text on these files.
 `Tests\ScanEngineTest.ps1` checks that a folder scan hands memory back.
+
+## 5.28.9: a faster first pass and faster checks for common text (GitHub #59)
+
+Goal: a first full scan in about an hour, so each worker had to get about twice as fast, with exactly the same findings.
+Measured with `Tools\Measure-ScanSpeed.ps1` (4,000-file sample of System32 and Program Files, AMD Ryzen 7 4800H, threat
+database 20261206, 5,917 rules):
+
+| | 1 worker | 8 workers | First pass (anchor) | Short pieces | Regexes near their text | Regexes with no fixed text |
+|---|---|---|---|---|---|---|
+| Before (commit 33c598a) | 178.4 s | 45.3 s | 74.5 s | 9.9 s | 47.5 s | 9.4 s |
+| Faster first pass | 104 s | 31 s | 33.7 s | 8 s | 46.9 s | 2.2 s |
+| **+ checks for common text** | **81.2 s** | **25.3 s** | 34.6 s | 8 s | 23.9 s | 2.4 s |
+
+That is 2.2x per worker (22 -> 49 files/s on one worker, 88 -> 158 files/s on 8). Peak extra memory fell too (469 -> 347
+MB on one worker).
+
+What changed in `Core\ScanEngine.cs`:
+
+- **First pass.** Every byte position used to cost two dictionary lookups. A 256 KB bit table of all 4-byte pattern starts
+  (lower case) now rules out most positions with one lookup; the rest go to open-address tables. Before the full check
+  each pattern tests the 8 bytes around its start that tell the most at once (`Anchor.SetProbe`). Long runs of one byte
+  (mostly zeros) are measured once instead of at every position. Patterns are still checked at the same places, in the
+  same order, with the same limits, so what is found and in what order is unchanged.
+- **Short pieces** (2-3 bytes) get the same kind of bit table; regexes with no fixed text search all their short pieces in
+  one pass of the file instead of one pass each (`FindAllShort`).
+- **Common text.** A regex is searched near the places its fixed text appears. When that text is common (`version`,
+  `Connected`, zero bytes) this searched many pieces that could never match. The regex reader now lists every set of words a
+  match must hold (`RequiredLiteralSets`: `module\s?version` needs `module` AND `version`), and a piece - or a whole plain or
+  UTF-16 reading of a file - without one of them is skipped. Such a piece cannot hold a match, so the answer is the same.
+
+How the same findings were proven:
+
+- `Tools\Compare-ScanEngines.ps1` runs the old engine (commit 33c598a) and the new one on every file and compares the
+  findings and the "partly checked" sets. On the 4,000-file sample: identical (3,982 files, 18 skipped as YUMRAM skips
+  them). With `-AllRules` (the rules kept off for false alarms switched on as well, so 16 files have finds): identical.
+  A 20,000-file sample with `-AllRules`: identical (19,938 files, 72 with finds, 62 skipped as YUMRAM skips them).
+- `Tools\New-RuleCorpus.ps1` makes 3,000 test files that hold the threat database's own strings (text, hex with jumps,
+  regex words, UTF-16, other letter case, near misses). Compared with `-AllRules`: identical, 2,758 files with 8,199 finds.
+- The engine's own self-check (`CheckLiteralSkips`) searches every piece the common-text check skipped anyway and counts
+  any match: 0 on the 4,000-file sample and in `Tests\ScanAnchorTest.ps1`.
+
+QA overnight run (resumable; run again with the same arguments to continue; exit 0 = identical, 1 = a difference):
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Compare-ScanEngines.ps1 -Folder "C:\Program Files;C:\ProgramData;C:\Users\<you>"
+```
