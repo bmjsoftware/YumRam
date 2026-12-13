@@ -52,4 +52,4 @@ $rd=[IO.File]::ReadAllText((Join-Path $repoRoot 'README.md'))
 Assert-That ($rd -cnotmatch '\bAI\b') 'The README does not call the lookup "AI".'; Pass
 Assert-That ($rd.Contains('An answer from Pollinations can be wrong.') -and $rd.Contains('"Search the web" opens a Bing search in your browser.')) 'The README names Pollinations, says it can be wrong, and says what Search the web does.'; Pass
 
-Write-Output ('NoAiWordingTest passed ({0} checks).' -f $checks)
+Write-Output ('LookupWordingTest passed ({0} checks).' -f $checks)
