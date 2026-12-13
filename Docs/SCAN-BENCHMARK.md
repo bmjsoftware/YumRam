@@ -214,6 +214,7 @@ Proof that the results do not change:
 - `Tools\Compare-ScanCacheDelta.ps1 -Folder <path> [-OldDb ...] [-NewDb ...]` does the same on real files (default:
   `threat-db.previous` against `threat-db`, each with `Core\Rules`) and exits 1 on any difference. The regex time budget
   is lifted for the comparison (on a busy PC it could cut a file short in one run and not the other).
+
 ### QA check on real data (13 December 2026)
 
 - `Tools\Compare-ScanCacheDelta.ps1` on 6,000 real files (Program Files and System32, evenly spread): old database
@@ -225,5 +226,13 @@ Proof that the results do not change:
   inside a zip, and a new rule for text in one file. With the memory: 5 finds; fresh full scan: the same 5. The exact
   hash path (checked in full again through the hash prefix), the nested-zip path and the new-rule-only path all reach
   remembered files.
-- The faster-engine comparison (`Tools\Compare-ScanEngines.ps1 -AllRules`) on the 20261212 database over Program Files,
-  ProgramData and the user folder is QA's overnight run; its result goes here.
+- The faster-engine comparison (`Tools\Compare-ScanEngines.ps1`, old engine 33c598a against the new one at 2b7ab56;
+  `Core\ScanEngine.cs` is unchanged since) on the 20261212 database (6,037 rules, 141,732 fingerprints) over Program
+  Files, ProgramData and the user folder, all files: **identical**, exit 0 (run started 12 December, a Windows Update
+  restart paused it once, finished 13 December 12:01). Regex limit 30 s, no per-file time budget, the rules kept off
+  for false alarms left off (as in a real scan).
+  - 770,409 files listed; 746,437 identical (7,760 with a find, 383 partly checked by both, 63 unreadable by both).
+  - Different: 0. Old engine not steady: 0. Changed while compared: 0. Tool errors: 0. Not reached: 0.
+  - Skipped as YUMRAM skips them: 23,972 (247 gone, 12,119 links, 11,606 over the size limit).
+  - Time on the identical files (one worker each, summed): old 36,758 s, new 21,083 s - the new engine took 57% of
+    the old time.
