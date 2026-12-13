@@ -10,7 +10,7 @@ function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ th
 . (Join-Path $repoRoot 'App\Bootstrap.ps1'); Initialize-YumConfig
 
 # Stand-ins: one tunnel on YUMRAM's engine, its status file, and the tray.
-$script:fake=[pscustomobject]@{State='Connected';LastHandshake=(Get-Date).AddSeconds(-200).ToUniversalTime().ToString('o');Started=(Get-Date).AddMinutes(-30).ToUniversalTime().ToString('o');RxBytes=5000;TxBytes=9900}
+$script:fake=[pscustomobject]@{State='Connected';LastHandshake=(Get-Date).AddSeconds(-200).ToUniversalTime().ToString('o');Started=(Get-Date).AddMinutes(-30).ToUniversalTime().ToString('o');Updated=(Get-Date).ToUniversalTime().ToString('o');RxBytes=5000;TxBytes=9900}
 $script:notices=New-Object System.Collections.ArrayList
 function Get-YumWireGuardList { @([pscustomobject]@{Name='yum-test';Label='Test server';Server='192.0.2.1';Provider='';KillSwitch=$true;Engine='YUMRAM'}) }
 function Get-YumOwnTunnelStatus { param([string]$Name) if($Name -eq 'yum-test'){ return $script:fake }; return $null }
@@ -38,6 +38,12 @@ $script:Yum['VpnWatchAt']=(Get-Date).AddSeconds(-11)
 Invoke-YumVpnLivenessWatch
 Assert-That ([string]$script:Yum['VpnNoAnswer'] -eq '') 'Answering again clears the warning.'
 
+# A status file the engine stopped writing (it crashed): not "No answer" (GitHub #61's guard says that).
+$script:fake.LastHandshake=(Get-Date).AddSeconds(-200).ToUniversalTime().ToString('o'); $script:fake.Updated=(Get-Date).AddSeconds(-40).ToUniversalTime().ToString('o'); $script:Yum['VpnWatchAt']=$null
+Invoke-YumVpnLivenessWatch
+Assert-That ([string]$script:Yum['VpnNoAnswer'] -eq '' -and $script:notices.Count -eq 1) 'A status file older than 15 s is not read as No answer.'
+$script:fake.Updated=(Get-Date).ToUniversalTime().ToString('o')
+
 # Turned off: nothing to watch.
 $script:fake.State='Stopped'; $script:Yum['VpnWatchAt']=$null
 Invoke-YumVpnLivenessWatch
@@ -53,6 +59,7 @@ try{
     Invoke-YumVpnReconnectFromTray
     Assert-That ($script:opened -eq 1 -and $null -ne $script:Yum['VpnReconnectAsked']) 'Reconnect from the tray opens the VPN page and remembers the request.'
     $dead=New-YumSecurityRow 'Network' 'VPN tunnel: Test server' 'Warning' 'On, but the VPN server last answered at 10:02.' -Action 'wgdisconnect'
+    $fine=New-YumSecurityRow 'Network' 'VPN tunnel: Other' 'Good' 'Connected.' -Action 'wgdisconnect'
     $items=[pscustomobject]@{ItemsSource=@($dead);SelectedItem=$null}
     $st=@{Wg=@();Ui=@{Items=$items};WgConnectingNow=$false}
     Invoke-YumVpnPendingReconnect -State $st
@@ -70,7 +77,7 @@ try{
     Invoke-YumVpnPendingReconnect -State $st
     Assert-That ($script:acted.Count -eq 2 -and $script:acted[1] -eq 'wgdisconnect' -and $null -eq $script:Yum['VpnTrayAction']) 'Turn the VPN off from the tray disconnects that tunnel.'
     # The page's "Turn VPN off" button.
-    $items.SelectedItem=$null; Invoke-YumVpnTurnOffDead -State $st
+    $items.SelectedItem=$null; $st.Wg=@($fine,$dead); Invoke-YumVpnTurnOffDead -State $st
     Assert-That ($script:acted.Count -eq 3 -and $script:acted[2] -eq 'wgdisconnect' -and $items.SelectedItem -eq $dead) 'Turn VPN off on the page disconnects the tunnel that stopped answering.'
     $st.Wg=@(); Invoke-YumVpnTurnOffDead -State $st
     Assert-That ($script:acted.Count -eq 3) 'Nothing to turn off: nothing runs.'
@@ -91,7 +98,7 @@ $tr=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Tray.ps1'))
 $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
 Assert-That ($mw -match 'try\{ Invoke-YumVpnLivenessWatch \}catch\{\}') 'The main window timer runs the VPN watch.'
 Assert-That ($tr -match "Items\.Add\('Reconnect the VPN'\)" -and $tr -match "TrayMenuVpn'\]\.Visible=\[bool\]\[string\]\`$script:Yum\['VpnNoAnswer'\]" -and $tr -match 'Add_BalloonTipClicked' -and $tr -match 'VPN not answering') 'The tray has "Reconnect the VPN" (only while it gets no answer), a clickable message and the tooltip text.'
-Assert-That ($sp -match "'wgreconnect' \{" -and $sp -match "WgQueued'\]=\[pscustomobject\]@\{Row=\`$r;Action='wgconnect';Keep=\`$true\}" -and $sp -match 'Request-YumTunnelReconnect -Name \$a\.Name') 'Reconnect: in place on the new engine, else off and a queued connect that keeps the block.'
+Assert-That ($sp -match "'wgreconnect' \{" -and $sp -match "WgQueued'\]=\[pscustomobject\]@\{Row=\`$r;Action='wgconnect';Keep=\(-not \`$own\)\}" -and $sp -match 'Request-YumTunnelReconnect -Name \$a\.Name') 'Reconnect: in place on the new engine, else off and a queued connect that keeps the block.'
 # CEO: a fresh Connect still gives the internet back when the server never answers; a Reconnect with the kill switch never does.
 Assert-That ($sp -match 'if\(-not \$ok -and -not \$a\.Keep\)\{ \$off=Set-YumWireGuardTunnelState' -and $sp -match 'Keep=\(\$c -and \[bool\]\$t\.KillSwitch -and \$keep\)') 'Only a fresh Connect is turned off again by itself.'
 Assert-That ($tr -match "Items\.Add\('Turn the VPN off \(internet without VPN\)'\)" -and $tr -match 'Invoke-YumVpnReconnectFromTray -Action wgdisconnect') 'The tray also offers Turn the VPN off.'
