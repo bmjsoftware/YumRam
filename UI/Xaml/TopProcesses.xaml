@@ -28,7 +28,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="What's running" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Every program using memory or CPU right now. Click one to see what it is in plain words. Updates itself every 2 seconds." ToolTipService.ShowDuration="60000"><Run Text="Every program using memory or CPU right now."/><Run Text="  &#xE946;" FontSize="11"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Every program using memory or CPU right now. Click one to see what it is in plain words. Updates itself every 2 seconds." ToolTipService.ShowDuration="60000"><Run Text="Every program using memory or CPU right now."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
 

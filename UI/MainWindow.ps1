@@ -104,7 +104,8 @@ function Show-YumToast {
     }catch{}
 }
 function New-YumGraphText {
-    param([string]$Text,[double]$X,[double]$Y,[string]$Hex='#B8A9C9',[double]$Size=10.5)
+    # 5.28.8 (group 7, 2a): 12 px is the smallest text anywhere in YUMRAM; the graph's labels too.
+    param([string]$Text,[double]$X,[double]$Y,[string]$Hex='#B8A9C9',[double]$Size=12)
     $t=New-Object System.Windows.Controls.TextBlock;$t.Text=$Text;$t.FontSize=$Size;$t.Foreground=Get-YumBrush $Hex
     [System.Windows.Controls.Canvas]::SetLeft($t,$X);[System.Windows.Controls.Canvas]::SetTop($t,$Y);return $t
 }
@@ -183,20 +184,21 @@ function Update-YumGraph {
         $L=$script:Yum['GraphLayout']
         if($null -eq $L -or [math]::Abs([double]$L.W-$w) -gt 1 -or [math]::Abs([double]$L.H-$h) -gt 1){
             $canvas.Children.Clear()
-            $labelW=34.0;$gapH=18.0
+            $labelW=38.0;$gapH=18.0
             $memTop=14.0;$memH=[math]::Max(20,($h-$gapH-28)*0.58);$cpuTop=$memTop+$memH+$gapH+14;$cpuH=[math]::Max(16,$h-$cpuTop-8)
             $L=@{W=$w;H=$h;X0=$labelW;PlotW=($w-$labelW-4);MemTop=$memTop;MemH=$memH;CpuTop=$cpuTop;CpuH=$cpuH}
             foreach($lane in @(@($memTop,$memH,'Available RAM'),@($cpuTop,$cpuH,'CPU  ·  GPU 3D'))){
                 foreach($pc in @(0,50,100)){
                     $y=$lane[0]+$lane[1]-($pc/100.0)*$lane[1]
                     $ln=New-Object System.Windows.Shapes.Line;$ln.X1=$labelW;$ln.X2=$w-4;$ln.Y1=$y;$ln.Y2=$y;$ln.Stroke=Get-YumBrush '#321B42';$ln.StrokeThickness=1;[void]$canvas.Children.Add($ln)
-                    [void]$canvas.Children.Add((New-YumGraphText -Text ('{0}%' -f $pc) -X 0 -Y ($y-7) -Hex '#9888AB' -Size 9.5))
+                    # 5.28.8 (group 7, 2a): 12 px labels on every second line only (0 % and 100 %; the 50 % line stays).
+                    if($pc -ne 50){ [void]$canvas.Children.Add((New-YumGraphText -Text ('{0}%' -f $pc) -X 0 -Y ($y-8) -Hex '#9888AB' -Size 12)) }
                 }
-                [void]$canvas.Children.Add((New-YumGraphText -Text $lane[2] -X ($labelW+2) -Y ($lane[0]-15) -Hex '#B8A9C9' -Size 10.5))
+                [void]$canvas.Children.Add((New-YumGraphText -Text $lane[2] -X ($labelW+2) -Y ($lane[0]-16) -Hex '#B8A9C9' -Size 12))
             }
             $goal=New-Object System.Windows.Shapes.Line;$goal.Stroke=Get-YumBrush '#FBBF24';$goal.StrokeThickness=1.2;$goal.StrokeDashArray=New-Object System.Windows.Media.DoubleCollection;[void]$goal.StrokeDashArray.Add(5);[void]$goal.StrokeDashArray.Add(4);$goal.X1=$labelW;$goal.X2=$w-4;$goal.Visibility='Collapsed'
             [void]$canvas.Children.Add($goal);$L.Goal=$goal
-            $goalText=New-YumGraphText -Text '' -X 0 -Y 0 -Hex '#FBBF24' -Size 10;$goalText.Visibility='Collapsed';[void]$canvas.Children.Add($goalText);$L.GoalText=$goalText
+            $goalText=New-YumGraphText -Text '' -X 0 -Y 0 -Hex '#FBBF24' -Size 12;$goalText.Visibility='Collapsed';[void]$canvas.Children.Add($goalText);$L.GoalText=$goalText
             foreach($spec in @(@('Avail','#86EFAC'),@('Cpu','#FF9ECD'),@('Gpu',[string]$script:Yum.Config.GPUColor))){
                 $path=New-Object System.Windows.Shapes.Path;$path.Stroke=Get-YumBrush $spec[1];$path.StrokeThickness=2;$path.StrokeLineJoin='Round';$path.SnapsToDevicePixels=$true
                 [void]$canvas.Children.Add($path);$L[$spec[0]]=$path
@@ -210,7 +212,7 @@ function Update-YumGraph {
             if($total -gt 0 -and $goalGB -gt 0){
                 $gp=[math]::Min(100,($goalGB/$total)*100);$gy=$L.MemTop+$L.MemH-($gp/100.0)*$L.MemH
                 $L.Goal.Y1=$gy;$L.Goal.Y2=$gy;$L.Goal.Visibility='Visible'
-                $L.GoalText.Text=('goal {0:0.#} GB' -f $goalGB);[System.Windows.Controls.Canvas]::SetLeft($L.GoalText,[math]::Max($L.X0,$w-74));[System.Windows.Controls.Canvas]::SetTop($L.GoalText,$gy-14);$L.GoalText.Visibility='Visible'
+                $L.GoalText.Text=('goal {0:0.#} GB' -f $goalGB);[System.Windows.Controls.Canvas]::SetLeft($L.GoalText,[math]::Max($L.X0,$w-84));[System.Windows.Controls.Canvas]::SetTop($L.GoalText,$gy-16);$L.GoalText.Visibility='Visible'
             }else{$L.Goal.Visibility='Collapsed';$L.GoalText.Visibility='Collapsed'}
         }catch{}
         $range=[string]$script:Yum['GraphRange']

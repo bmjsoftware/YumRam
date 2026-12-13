@@ -53,6 +53,7 @@ function Set-YumHostContent {
         try{ Update-YumGraph }catch{}
     } else {
         $ui.OverviewPage.Visibility=[System.Windows.Visibility]::Collapsed
+        try{ $ps=$script:Yum.Window.FindName('PageScroll'); if($null -ne $ps){ $ps.ScrollToTop() } }catch{}   # 5.28.8: each page starts at its top
         $ui.PageHost.Content=$Content
         $ui.PageHost.Visibility=[System.Windows.Visibility]::Visible
     }
@@ -427,6 +428,35 @@ function Test-YumPageAlive {
     return $false
 }
 
+function Test-YumSidebarShouldFold {
+    # 5.28.8 (group 7, 2b): the sidebar shows icons only below 1100 px wide.
+    param([double]$Width)
+    return ($Width -gt 0 -and $Width -lt 1100)
+}
+
+function Get-YumOverviewLayout {
+    # 5.28.8 (group 7, 2b): the Overview at a given window width: four cards in a row, or 2 x 2 below 1000 px; and the
+    # smallest height of its scrolling part - the banners and cards as they are plus room for a usable graph (340 px).
+    param([double]$WindowWidth,[double]$BannersHeight=0,[double]$CardsHeight=0)
+    $two=($WindowWidth -gt 0 -and $WindowWidth -lt 1000)
+    return [pscustomobject]@{Columns=$(if($two){2}else{4});Rows=$(if($two){2}else{1});MinHeight=[math]::Ceiling([math]::Max(0,$BannersHeight)+[math]::Max(0,$CardsHeight)+14+340)}
+}
+
+function Update-YumOverviewFit {
+    # Applies Get-YumOverviewLayout to the Overview (cards grid and the scrolling body's smallest height).
+    $win=$script:Yum.Window; if($null -eq $win){ return }
+    $cards=$win.FindName('OverviewCards'); $body=$win.FindName('OverviewBody'); $ban=$win.FindName('OverviewBanners')
+    if($null -eq $cards -or $null -eq $body){ return }
+    $L=Get-YumOverviewLayout -WindowWidth $win.ActualWidth -BannersHeight $(if($null -ne $ban){$ban.ActualHeight}else{0}) -CardsHeight $cards.ActualHeight
+    if($cards.Columns -ne $L.Columns){
+        $cards.Columns=$L.Columns; $cards.Rows=$L.Rows
+        $bottom=if($L.Rows -gt 1){12}else{0}
+        foreach($c in @($cards.Children)){ try{ $m=$c.Margin; $c.Margin=New-Object System.Windows.Thickness($m.Left,$m.Top,$m.Right,$bottom) }catch{} }
+        $cm=$cards.Margin; $cards.Margin=New-Object System.Windows.Thickness($cm.Left,$cm.Top,$cm.Right,$(if($L.Rows -gt 1){2}else{14}))
+    }
+    if([math]::Abs($body.MinHeight-$L.MinHeight) -ge 1){ $body.MinHeight=$L.MinHeight }
+}
+
 function Set-YumSidebarCompact {
     param([bool]$Compact)
     try{
@@ -522,15 +552,15 @@ function Initialize-YumShell {
         }catch{}
     })
     # Adaptive sidebar: icons only when the window is narrow (NavigationView LeftCompact behaviour).
+    # 5.28.8 (group 7, 2b): icons only below 1100 px (a 1280 px wide window keeps its labels); the Overview's four cards
+    # go 2 x 2 below 1000 px.
     $script:Yum.Window.Add_SizeChanged({param($s,$e)
-        try{ if(-not [bool]$script:Yum.SidebarPinnedByUser){ $want=($s.ActualWidth -lt 1240); if($want -ne [bool]$script:Yum.SidebarCompact){Set-YumSidebarCompact -Compact $want} } }catch{}
+        try{ if(-not [bool]$script:Yum.SidebarPinnedByUser){ $want=(Test-YumSidebarShouldFold -Width $s.ActualWidth); if($want -ne [bool]$script:Yum.SidebarCompact){Set-YumSidebarCompact -Compact $want} } }catch{}
+        try{ Update-YumOverviewFit }catch{}
     })
-    # Fit the first window inside the screen's work area.
-    try{
-        $wa=[System.Windows.SystemParameters]::WorkArea
-        if($script:Yum.Window.Width -gt ($wa.Width-40)){$script:Yum.Window.Width=[math]::Max($script:Yum.Window.MinWidth,$wa.Width-40)}
-        if($script:Yum.Window.Height -gt ($wa.Height-40)){$script:Yum.Window.Height=[math]::Max($script:Yum.Window.MinHeight,$wa.Height-40)}
-    }catch{}
+    foreach($n in 'OverviewBanners','OverviewCards'){ try{ $el=$script:Yum.Window.FindName($n); if($null -ne $el){ $el.Add_SizeChanged({ try{ Update-YumOverviewFit }catch{} }) } }catch{} }
+    # 5.28.8 (group 7, 2b): first open 1280 x 800, never more than 90 % of the screen, centred (Set-YumWindowFit).
+    try{ Set-YumWindowFit -Window $script:Yum.Window -Center }catch{}
     Set-YumSidebarCompact -Compact $false
     Update-YumNavSelection -Key 'Overview'
     # 5.18.2: busy bar / sidebar dots follow page work quickly (cheap: reads a few flags).

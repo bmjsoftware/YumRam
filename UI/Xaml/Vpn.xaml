@@ -5,7 +5,7 @@
   apps (Proton VPN, Mullvad): connection status with its main button -> your tunnels, countries and network | details.
 -->
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="YUMRAM - VPN" Width="1140" Height="760" MinWidth="920" MinHeight="580" WindowStartupLocation="CenterOwner"
+        Title="YUMRAM - VPN" Width="1140" Height="760" MinWidth="900" MinHeight="560" WindowStartupLocation="CenterOwner"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
     <Style x:Key="Answer" TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,2,0,0"/><Setter Property="LineHeight" Value="20"/></Style>

@@ -3,7 +3,7 @@
      Show-YumMemoryReclaim in UI\Dialogs.ps1. No preview scan runs when the window opens.
      Layout: header (+ administrator status) -> live measurements -> what the last reclaim did | choose a reclaim + result. -->
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="YUMRAM - RAM Reclaim Center" Width="1120" Height="780" MinWidth="920" MinHeight="640" WindowStartupLocation="CenterOwner"
+        Title="YUMRAM - RAM Reclaim Center" Width="1120" Height="780" MinWidth="900" MinHeight="560" WindowStartupLocation="CenterOwner"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
     <Style x:Key="Tick" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="Margin" Value="0,3,0,0"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
@@ -21,7 +21,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="RAM Reclaim Center" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Free up memory now and see exactly what was taken back from idle programs and how much more RAM programs really got." ToolTipService.ShowDuration="60000"><Run Text="Free up memory and see exactly what was taken back."/><Run Text="  &#xE946;" FontSize="11"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Free up memory now and see exactly what was taken back from idle programs and how much more RAM programs really got." ToolTipService.ShowDuration="60000"><Run Text="Free up memory and see exactly what was taken back."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
         <TextBlock x:Name="Summary" Text="" Foreground="{StaticResource Success}" FontWeight="SemiBold" Margin="0,8,0,0" TextWrapping="Wrap"/>
       </StackPanel>
     </DockPanel>

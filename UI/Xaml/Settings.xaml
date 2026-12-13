@@ -94,7 +94,7 @@
     </Style>
     <Style x:Key="NavIcon" TargetType="TextBlock"><Setter Property="FontFamily" Value="{StaticResource IconFont}"/><Setter Property="FontSize" Value="17"/><Setter Property="Width" Value="30"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Foreground" Value="{StaticResource Brand}"/></Style>
     <Style x:Key="NavName" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/></Style>
-    <Style x:Key="NavHint" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="FontSize" Value="11.5"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/></Style>
+    <Style x:Key="NavHint" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="FontSize" Value="12"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/></Style>
   </Window.Resources>
   <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="260"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -204,7 +204,7 @@
                         </StackPanel>
                       </Border>
                       <TextBlock Text="{Binding Label}" Foreground="{Binding SwText}" FontWeight="SemiBold" Margin="2,8,0,0"/>
-                      <TextBlock Text="{Binding Text}" Foreground="{Binding SwMuted}" FontSize="11.5" TextWrapping="Wrap" Margin="2,2,0,0" Height="32"/>
+                      <TextBlock Text="{Binding Text}" Foreground="{Binding SwMuted}" FontSize="12" TextWrapping="Wrap" Margin="2,2,0,0" Height="32"/>
                     </StackPanel>
                   </Border>
                 </DataTemplate>

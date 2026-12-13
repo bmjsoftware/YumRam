@@ -266,11 +266,70 @@ function Update-YumShortcutIcons {
     }finally{ if($sh){ [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sh) } }
 }
 
+function Get-YumFitWindowBounds {
+    # 5.28.8 (group 7, 2b): where and how big a window may be on a work area (the screen without the taskbar). Every
+    # window fits a 1080p screen at 150 % (1280 x 672) and a 1366 x 768 laptop: smallest size at most 900 x 560, the
+    # size at most 90 % of the work area, and the whole window on the screen. -Center centres it on the work area;
+    # otherwise a window that shrinks keeps its centre. Pure: returns Left/Top/Width/Height/MinWidth/MinHeight.
+    param([double]$Left,[double]$Top,[double]$Width,[double]$Height,[double]$MinWidth=0,[double]$MinHeight=0,[Parameter(Mandatory=$true)]$Area,[switch]$Center)
+    $ax=[double]$Area.Left; $ay=[double]$Area.Top; $aw=[double]$Area.Width; $ah=[double]$Area.Height
+    $maxW=[math]::Floor($aw*0.9); $maxH=[math]::Floor($ah*0.9)
+    $minW=[math]::Min([math]::Min($(if([double]::IsNaN($MinWidth)){0}else{$MinWidth}),900),$maxW)
+    $minH=[math]::Min([math]::Min($(if([double]::IsNaN($MinHeight)){0}else{$MinHeight}),560),$maxH)
+    $w=if([double]::IsNaN($Width) -or $Width -le 0){$maxW}else{[math]::Max($minW,[math]::Min($Width,$maxW))}
+    $h=if([double]::IsNaN($Height) -or $Height -le 0){$maxH}else{[math]::Max($minH,[math]::Min($Height,$maxH))}
+    if($Center -or [double]::IsNaN($Left) -or [double]::IsNaN($Top)){ $l=$ax+($aw-$w)/2; $tp=$ay+($ah-$h)/2 }
+    else{
+        $l=$Left; $tp=$Top
+        if(-not [double]::IsNaN($Width) -and $Width -gt $w){ $l+=($Width-$w)/2 }
+        if(-not [double]::IsNaN($Height) -and $Height -gt $h){ $tp+=($Height-$h)/2 }
+        $l=[math]::Min([math]::Max($l,$ax),$ax+$aw-$w); $tp=[math]::Min([math]::Max($tp,$ay),$ay+$ah-$h)
+    }
+    return [pscustomobject]@{Left=[math]::Round($l);Top=[math]::Round($tp);Width=$w;Height=$h;MinWidth=$minW;MinHeight=$minH}
+}
+
+function Get-YumWindowWorkArea {
+    # The work area of the screen a window's centre is on (WPF units); the main screen's when it is on none.
+    param([double]$X=[double]::NaN,[double]$Y=[double]::NaN)
+    $areas=@(); try{ $areas=Get-YumScreenWorkAreas }catch{}   # returns the list as one object
+    if(-not [double]::IsNaN($X) -and -not [double]::IsNaN($Y)){
+        foreach($a in @($areas)){ if($null -eq $a){ continue }; if($X -ge [double]$a.Left -and $X -lt [double]$a.Right -and $Y -ge [double]$a.Top -and $Y -lt [double]$a.Bottom){ return [pscustomobject]@{Left=[double]$a.Left;Top=[double]$a.Top;Width=([double]$a.Right-[double]$a.Left);Height=([double]$a.Bottom-[double]$a.Top)} } }
+    }
+    $wa=[System.Windows.SystemParameters]::WorkArea
+    return [pscustomobject]@{Left=$wa.Left;Top=$wa.Top;Width=$wa.Width;Height=$wa.Height}
+}
+
+function Set-YumWindowFit {
+    # 5.28.8 (group 7, 2b): applies Get-YumFitWindowBounds to a window - on Loaded for every YUMRAM window, and before
+    # the main window first shows (-Center). Windows that size to their content only get a largest size.
+    param([System.Windows.Window]$Window,[switch]$Center)
+    if($null -eq $Window){ return }
+    try{
+        $cw=if($Window.IsLoaded){$Window.ActualWidth}else{$Window.Width}; $ch=if($Window.IsLoaded){$Window.ActualHeight}else{$Window.Height}
+        $cx=[double]::NaN; $cy=[double]::NaN; if(-not [double]::IsNaN($Window.Left) -and -not [double]::IsNaN($cw)){ $cx=$Window.Left+$cw/2; $cy=$Window.Top+$ch/2 }
+        $area=Get-YumWindowWorkArea -X $cx -Y $cy
+        $b=Get-YumFitWindowBounds -Left $Window.Left -Top $Window.Top -Width $cw -Height $ch -MinWidth $Window.MinWidth -MinHeight $Window.MinHeight -Area $area -Center:$Center
+        if($Window.MinWidth -gt $b.MinWidth){ $Window.MinWidth=$b.MinWidth }
+        if($Window.MinHeight -gt $b.MinHeight){ $Window.MinHeight=$b.MinHeight }
+        if($Window.WindowState -ne [System.Windows.WindowState]::Normal){ return }
+        if($Window.SizeToContent -ne [System.Windows.SizeToContent]::Manual){
+            $Window.MaxWidth=[math]::Floor($area.Width*0.9); $Window.MaxHeight=[math]::Floor($area.Height*0.9)
+            if(-not $Window.IsLoaded){ return }
+        } else {
+            if([double]::IsNaN($cw) -or [math]::Abs($cw-$b.Width) -ge 1){ $Window.Width=$b.Width }
+            if([double]::IsNaN($ch) -or [math]::Abs($ch-$b.Height) -ge 1){ $Window.Height=$b.Height }
+        }
+        if($Center -or ($Window.IsLoaded -and -not [double]::IsNaN($Window.Left))){
+            if([double]::IsNaN($Window.Left) -or [math]::Abs($Window.Left-$b.Left) -ge 1 -or [math]::Abs($Window.Top-$b.Top) -ge 1){ $Window.WindowStartupLocation=[System.Windows.WindowStartupLocation]::Manual; $Window.Left=$b.Left; $Window.Top=$b.Top }
+        }
+    }catch{}
+}
+
 function Register-YumWindowLook {
     # Every YUMRAM window (dialogs too) gets the look as soon as it has a handle.
     if([bool]$script:Yum['WindowLookRegistered']){return}
     try{
-        [System.Windows.EventManager]::RegisterClassHandler([System.Windows.Window],[System.Windows.FrameworkElement]::LoadedEvent,[System.Windows.RoutedEventHandler]{ param($s,$e) try{ if(-not [object]::ReferenceEquals($s,$script:Yum.Window)){ Set-YumWindowLook -Window $s } }catch{} })
+        [System.Windows.EventManager]::RegisterClassHandler([System.Windows.Window],[System.Windows.FrameworkElement]::LoadedEvent,[System.Windows.RoutedEventHandler]{ param($s,$e) try{ Set-YumWindowFit -Window $s }catch{}; try{ if(-not [object]::ReferenceEquals($s,$script:Yum.Window)){ Set-YumWindowLook -Window $s } }catch{} })   # 5.28.8: every window fits the screen
         $script:Yum['WindowLookRegistered']=$true
     }catch{}
 }

@@ -27,8 +27,8 @@ $script:YumMiniXaml=@'
       <TextBlock Text="YUM" FontWeight="SemiBold" Foreground="#D8B4FE" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="12"/>
       <StackPanel x:Name="Stats" Orientation="Horizontal" VerticalAlignment="Center"/>
       <StackPanel x:Name="Buttons" Orientation="Horizontal" VerticalAlignment="Center">
-      <Button x:Name="MiniFree" Content="Free RAM" Margin="10,0,0,0" Padding="9,3" FontSize="11.5" Cursor="Hand" ToolTip="Free RAM now (same as the main button)"/>
-      <Button x:Name="MiniOpen" Content="Open" Margin="6,0,0,0" Padding="9,3" FontSize="11.5" Cursor="Hand" ToolTip="Open the full YUMRAM window"/>
+      <Button x:Name="MiniFree" Content="Free RAM" Margin="10,0,0,0" Padding="9,3" FontSize="12" Cursor="Hand" ToolTip="Free RAM now (same as the main button)"/>
+      <Button x:Name="MiniOpen" Content="Open" Margin="6,0,0,0" Padding="9,3" FontSize="12" Cursor="Hand" ToolTip="Open the full YUMRAM window"/>
       <Button x:Name="MiniHide" Content="–" Margin="6,0,0,0" Padding="8,1" FontSize="13" FontWeight="Bold" Cursor="Hand" ToolTip="Hide to the YUMRAM icon near the clock (it may be under the ^ arrow). Click the icon to bring YUMRAM back."/>
       </StackPanel>
     </StackPanel>
@@ -39,7 +39,7 @@ $script:YumMiniXaml=@'
 function New-YumMiniStat {
     param([string]$Label,[string]$Hex)
     $sp=New-Object System.Windows.Controls.StackPanel; $sp.Margin='0,0,12,0'; $sp.VerticalAlignment='Center'
-    $top=New-Object System.Windows.Controls.TextBlock; $top.FontSize=11.5; $top.Foreground=Get-YumBrush '#F4EEFB'   # 5.27.7: the theme's text colour (the pale tint vanished on light themes)
+    $top=New-Object System.Windows.Controls.TextBlock; $top.FontSize=12; $top.Foreground=Get-YumBrush '#F4EEFB'   # 5.27.7: the theme's text colour (the pale tint vanished on light themes)
     $r1=New-Object System.Windows.Documents.Run ($Label+' '); $r1.Foreground=Get-YumBrush '#B9A9CB'
     $r2=New-Object System.Windows.Documents.Run '--'; $r2.FontWeight='SemiBold'
     [void]$top.Inlines.Add($r1); [void]$top.Inlines.Add($r2)
