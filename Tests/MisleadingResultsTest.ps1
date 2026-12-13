@@ -56,6 +56,7 @@ Assert-That (@(Get-YumDefenderUndoRow).Count -eq 0) 'No boost record: no Defende
 function Get-YumDefenderUndo { [pscustomobject]@{Entries=@([pscustomobject]@{Key='pua';Value=0;Name='PUA'},[pscustomobject]@{Key='netprot';Value=0;Name='Web'})} }
 $ur=@(Get-YumDefenderUndoRow)
 Assert-That ($ur.Count -eq 1 -and $ur[0].Action -eq 'defundo' -and $ur[0].State -eq 'Good' -and $ur[0].Text -match '2 extra' -and $ur[0].Text -match 'Keep them' -and ([string]$ur[0].Text+' '+$ur[0].Advice) -notmatch '(?i)turn (Defender|it) off|put Defender back') ('An earlier boost: shown on its own, advice is to keep it, Undo only if something is blocked: '+$(if($ur.Count){$ur[0].Text}else{'none'})); Pass
+Assert-That ([bool]$ur[0].Known) 'The line stays in Simple view (Known), not folded into "other checks are fine".'; Pass
 Remove-Item Function:\Get-YumDefenderUndo -ErrorAction SilentlyContinue
 
 # --- Memory goal and CPU balance accept "4,5"

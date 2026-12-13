@@ -347,7 +347,7 @@ function Get-YumDefenderUndoRow {
         # five ASR rules; no version turned real-time protection off or added exclusions), so keeping them is the advice and
         # the button is only for a protection that blocks a program you need.
         $c=@($u.Entries).Count
-        return @(New-YumSecurityRow -Area 'Protection' -Name 'Defender boost (from an earlier YUMRAM)' -State 'Good' -Text ('On: an earlier YUMRAM turned on {0} extra Microsoft Defender protection{1} when you asked. Keep {2} - {3} alongside YUMRAM.' -f $c,$(if($c -eq 1){''}else{'s'}),$(if($c -eq 1){'it'}else{'them'}),$(if($c -eq 1){'it works'}else{'they work'})) -Advice 'Nothing to do. Only if one of them blocks a program you need, Undo the boost switches off just these extra protections, back to how they were before. Defender''s real-time protection and its other settings are not touched.' -Action 'defundo' -ActionText 'Undo the boost')
+        return @(New-YumSecurityRow -Area 'Protection' -Name 'Defender boost (from an earlier YUMRAM)' -State 'Good' -Text ('On: an earlier YUMRAM turned on {0} extra Microsoft Defender protection{1} when you asked. Keep {2} - {3} alongside YUMRAM.' -f $c,$(if($c -eq 1){''}else{'s'}),$(if($c -eq 1){'it'}else{'them'}),$(if($c -eq 1){'it works'}else{'they work'})) -Advice 'Nothing to do. Only if one of them blocks a program you need, Undo the boost switches off just these extra protections, back to how they were before. Defender''s real-time protection and its other settings are not touched.' -Action 'defundo' -ActionText 'Undo the boost' | Add-Member -NotePropertyName Known -NotePropertyValue $true -PassThru)   # QA: Known keeps it in Simple view (Select-YumSimpleRows), so a blocked program's fix is findable
     }catch{ return @() }
 }
 
