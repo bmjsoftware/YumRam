@@ -541,17 +541,22 @@ function Register-VpnBootCleanup {
     # 5.28.9 (CEO, GitHub #61): a one-shot SYSTEM start-up task for the seconds of an engine swap - after a power loss
     # then, it removes tunnel $N's block at the next Windows start (only a block from an earlier Windows start, with the
     # tunnel off) and deletes itself. Made as administrator, so this account cannot change it.
+    # 5.28.9.2 (probe65): a top-level name, as YumTunnel.exe's TaskName() - a task named \YUMRAM (the no-prompt start)
+    # means there can be no \YUMRAM\ task folder.
     param([string]$N)
     if(-not (Test-VpnTunnelName $N)){ throw 'The tunnel name has characters Windows does not allow.' }
     $exe=Join-Path $script:VpnRoot 'YumUnblock.exe'
-    $r=Invoke-VpnTool -File (Join-Path $script:VpnSys 'schtasks.exe') -Arguments ('/Create /F /TN "\YUMRAM\VPN boot cleanup {0}" /SC ONSTART /RU SYSTEM /RL HIGHEST /TR "\"{1}\" --boot-cleanup {0}"' -f $N,$exe) -TimeoutSeconds 60
+    $r=Invoke-VpnTool -File (Join-Path $script:VpnSys 'schtasks.exe') -Arguments ('/Create /F /TN "\YUMRAM VPN boot cleanup {0}" /SC ONSTART /RU SYSTEM /RL HIGHEST /TR "\"{1}\" --boot-cleanup {0}"' -f $N,$exe) -TimeoutSeconds 60
     if($r.Code -ne 0){ throw ('Windows did not add the start-up safety step: {0}' -f ([string]$r.Output).Trim()) }
 }
 
 function Unregister-VpnBootCleanup {
     param([string]$N)
     if(-not (Test-VpnTunnelName $N)){ return }
-    [void](Invoke-VpnTool -File (Join-Path $script:VpnSys 'schtasks.exe') -Arguments ('/Delete /F /TN "\YUMRAM\VPN boot cleanup {0}"' -f $N) -TimeoutSeconds 60)
+    # 5.28.9.2: also the 5.28.9.1 name, if a PC without the no-prompt start ever made it (only deleted, never created).
+    foreach($tn in ('\YUMRAM VPN boot cleanup {0}' -f $N),('\YUMRAM\VPN boot cleanup {0}' -f $N)){
+        [void](Invoke-VpnTool -File (Join-Path $script:VpnSys 'schtasks.exe') -Arguments ('/Delete /F /TN "{0}"' -f $tn) -TimeoutSeconds 60)
+    }
 }
 
 function Update-VpnEngineKeepingBlock {
