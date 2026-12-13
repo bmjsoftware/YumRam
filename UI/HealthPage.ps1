@@ -155,10 +155,11 @@ function Start-YumHealthCheck {
             return
         }
         $s.Stop(); $res=$null
-        try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ try{ Write-YumLogException -Context 'Health check failed' -Exception $_.Exception }catch{} }
+        $err=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ $err=$_; try{ Write-YumLogException -Context 'Health check failed' -Exception $_.Exception }catch{} }
         try{ $c.Ps.Dispose() }catch{}
         $st.Busy=$false; $st.Progress=$null; $ui.Reload.IsEnabled=$true
-        if($null -ne $res){ $st.Report=$res; try{ Save-YumHealthLast -Report $res }catch{}; $script:Yum['LastHealthLink']=[datetime]::MinValue; try{ Update-YumHealthLink }catch{} } else { $ui.Status.Text='Not checked'; $ui.Detail.Text='The health check stopped - see the log, then try again.' }
+        if($null -ne $res){ $st.Report=$res; try{ Save-YumHealthLast -Report $res }catch{}; $script:Yum['LastHealthLink']=[datetime]::MinValue; try{ Update-YumHealthLink }catch{} } else { $ui.Status.Text='Not checked'; $ui.Detail.Text='The health check stopped before it finished.'   # 5.28.8 (group 7, part 4): Try again and Copy details instead of a pointer to the log
+            if(Test-YumPageShowing -Window $st.Window){ [void](Show-YumProblem -Heading 'The health check stopped before it finished.' -Message 'Nothing was changed on this PC.' -ErrorInfo $err -Context 'Health check' -ActionText 'Try again' -OnAction { param($a) Start-YumHealthCheck -State $a } -ActionArgument $st) } }
         Update-YumHealthView -State $st
         try{ if($null -ne $res){ Show-YumToast -Text ('Health score {0} - {1}' -f $res.Score,$res.Label) } }catch{}
         Start-YumHealthPendingTest -State $st
@@ -205,10 +206,10 @@ function Start-YumSpeedTest {
         $c=$s.Tag; $st=$c.State; $ui=$st.Ui
         if(-not $c.Handle.IsCompleted){ if(-not [bool]$st['Busy']){ $ui.Bar.Value=[math]::Min(95,100.0*([int]$c.P.Done+0.5)/[int]$c.P.Total); $ui.Detail.Text=('Measuring {0}… (other programs make the numbers a little higher)' -f $c.P.Step) }; return }
         $s.Stop(); $res=$null
-        try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ try{ Write-YumLogException -Context 'Speed test failed' -Exception $_.Exception }catch{} }
+        $err=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ $err=$_; try{ Write-YumLogException -Context 'Speed test failed' -Exception $_.Exception }catch{} }
         try{ $c.Ps.Dispose() }catch{}
         $st.SpeedBusy=$false; $ui.SpeedTest.IsEnabled=$true; $ui.SpeedTest.Content='  Speed & latency test'
-        if($null -ne $res){ $st.SpeedRows=@($res.Items); $ui.Details.Text=('Speed test {0:T}: RAM {1:N0} ns • L1 {2:N1} • L2 {3:N1} • L3 {4:N0} ns' -f $res.Checked,$res.RamNs,$res.L1,$res.L2,$res.L3) } else { $ui.Details.Text='The speed test stopped - see the log.' }
+        if($null -ne $res){ $st.SpeedRows=@($res.Items); $ui.Details.Text=('Speed test {0:T}: RAM {1:N0} ns • L1 {2:N1} • L2 {3:N1} • L3 {4:N0} ns' -f $res.Checked,$res.RamNs,$res.L1,$res.L2,$res.L3) } else { $ui.Details.Text='The speed test stopped before it finished.'; [void](Show-YumProblem -Heading 'The speed test stopped before it finished.' -ErrorInfo $err -Context 'Speed and latency test' -ActionText 'Try again' -OnAction { param($a) Start-YumSpeedTest -State $a } -ActionArgument $st) }
         Update-YumHealthView -State $st
         try{ $first=@($st.SpeedRows)[0]; if($first){ $ui.Items.SelectedItem=$first; $ui.Items.ScrollIntoView($first) } }catch{}
         Start-YumHealthPendingTest -State $st
@@ -279,7 +280,7 @@ function Start-YumStabilityRun {
             $ui.Detail.Text=('Stability test: {0}  •  about {1} left' -f $c.P.Step,$(if($left -ge 120){'{0} min' -f [math]::Ceiling($left/60)}else{'{0} s' -f $left}))
             return
         }
-        $s.Stop(); $res=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ try{ Write-YumLogException -Context 'Stability test failed' -Exception $_.Exception }catch{} }; try{ $c.Ps.Dispose() }catch{}
+        $s.Stop(); $res=$null; $err=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1 }catch{ $err=$_; try{ Write-YumLogException -Context 'Stability test failed' -Exception $_.Exception }catch{} }; try{ $c.Ps.Dispose() }catch{}
         $st.SpeedBusy=$false; $st.StabilityP=$null; $ui.SpeedTest.IsEnabled=$true; $ui.SpeedTest.Content='  Speed & latency test'; $ui.Reload.IsEnabled=$true
         if($null -ne $res){
             $keep=@($st['SpeedRows'] | Where-Object { $null -ne $_ -and [string]$_.Page -ne 'stability' -and [string]$_.Name -notmatch '^(Stability test|Under full load|Graphics card(:| stable| FOUND| FAILED| did not finish))' })
@@ -287,7 +288,7 @@ function Start-YumStabilityRun {
             $ui.Details.Text=[string]@($res.Items)[0].Name
             try{ Show-YumToast -Text ([string]@($res.Items)[0].Name) }catch{}
             try{ Write-YumLog ('Stability test: {0} (CPU errors {1}, RAM errors {2}, hottest {3})' -f [string]@($res.Items)[0].Name,$res.CpuErrors,$res.RamErrors,$res.MaxTemp) }catch{}
-        } else { $ui.Details.Text='The stability test stopped - see the log.' }
+        } else { $ui.Details.Text='The stability test stopped before it finished.'; [void](Show-YumProblem -Heading 'The stability test stopped before it finished.' -ErrorInfo $err -Context 'Stability test' -ActionText 'Try again' -OnAction { param($a) Start-YumStabilityRun -State $a } -ActionArgument $st) }
         Update-YumHealthView -State $st
         try{ $first=@($st.SpeedRows)[0]; if($first){ $ui.Items.SelectedItem=$first; $ui.Items.ScrollIntoView($first) } }catch{}
         Start-YumHealthPendingTest -State $st
@@ -349,13 +350,13 @@ function Show-YumHealth {
                  # 5.28.6 (GitHub #40): the cards' own "Mark as known" button (a worn battery had no button at all).
                  if([string]$b.Name -eq 'HKnown'){ Switch-YumHealthKnown -State $s.Tag -Item $row; return }
                  if([string]$row.Page){ Invoke-YumHealthAction -State $s.Tag -Item $row } }catch{ try{ Write-YumLogException -Context 'Health card button' -Exception $_.Exception }catch{} } })
-        $ui.Act.Add_Click({param($s,$e) try{ $i=$s.Tag.Ui.Items.SelectedItem; if($i -and [string]$i.Page){ Invoke-YumHealthAction -State $s.Tag -Item $i } }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
-        $ui.Known.Add_Click({param($s,$e) try{ Switch-YumHealthKnown -State $s.Tag -Item $s.Tag.Ui.Items.SelectedItem }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
+        $ui.Act.Add_Click({param($s,$e) try{ $i=$s.Tag.Ui.Items.SelectedItem; if($i -and [string]$i.Page){ Invoke-YumHealthAction -State $s.Tag -Item $i } }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
+        $ui.Known.Add_Click({param($s,$e) try{ Switch-YumHealthKnown -State $s.Tag -Item $s.Tag.Ui.Items.SelectedItem }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
         $ui.SpeedTest.Add_Click({param($s,$e) try{
             $p=$s.Tag['StabilityP']; if($null -ne $p){ $p.Cancel=$true; $s.Content='  Stopping…'; $s.IsEnabled=$false; $s.Tag.Ui.Details.Text='Stopping the stability test - the results so far are shown in a moment.'; return }
             Start-YumSpeedTest -State $s.Tag
-        }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
-        $ui.Reload.Add_Click({param($s,$e) try{ Start-YumHealthCheck -State $s.Tag }catch{ $s.Tag.Ui.Details.Text=$_.Exception.Message } })
+        }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
+        $ui.Reload.Add_Click({param($s,$e) try{ Start-YumHealthCheck -State $s.Tag }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Update-YumHealthView -State $state
         Start-YumHealthCheck -State $state

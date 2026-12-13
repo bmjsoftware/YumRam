@@ -144,8 +144,8 @@ function Invoke-YumCombineMemory {
         $status=[YumRamNative]::NtSetSystemInformation(130,$ptr,24)
         $ms=$sw.ElapsedMilliseconds
         $pages=[int64][Runtime.InteropServices.Marshal]::ReadInt64($ptr,8)
-        [pscustomobject]@{Success=($status -ge 0);Status=$status;PagesCombined=$pages;SavedMB=[math]::Round($pages*4096/1MB,1);Milliseconds=$ms;Reason=$(if($status -ge 0){'Combined {0:N0} identical pages ({1:N0} MB).' -f $pages,($pages*4096/1MB)}else{'Windows refused (status 0x{0:X8}); needs administrator.' -f [BitConverter]::ToUInt32([BitConverter]::GetBytes([int32]$status),0)})}
-    }catch{ [pscustomobject]@{Success=$false;Status=-1;PagesCombined=0;SavedMB=0;Milliseconds=0;Reason=$_.Exception.Message} }
+        [pscustomobject]@{Success=($status -ge 0);Status=$status;PagesCombined=$pages;SavedMB=[math]::Round($pages*4096/1MB,1);Milliseconds=$ms;Reason=$(if($status -ge 0){'Combined {0:N0} identical pages ({1:N0} MB).' -f $pages,($pages*4096/1MB)}else{'Windows didn''t allow this without administrator rights.'})}   # 5.28.8: the status code stays in Status
+    }catch{ try{ Write-YumLogException -Context 'Combine memory' -Exception $_.Exception }catch{}; [pscustomobject]@{Success=$false;Status=-1;PagesCombined=0;SavedMB=0;Milliseconds=0;Reason='Windows didn''t combine memory this time.'} }
     finally{ if($ptr -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::FreeHGlobal($ptr)} }
 }
 
@@ -166,12 +166,12 @@ function Invoke-YumTrimSystemFileCache {
     # administrator rights (SeIncreaseQuotaPrivilege). Same technique as Mem Reduct's "system working set".
     try {
         $priv=Enable-YumNativePrivilege -Privilege 'SeIncreaseQuotaPrivilege'
-        if(-not $priv.Success){return [pscustomobject]@{Success=$false;Status=$priv.Error;Reason=('Required privilege was not enabled (Win32 {0}); run YUMRAM as administrator.' -f $priv.Error);ErrorCategory='Privilege'}}
+        if(-not $priv.Success){return [pscustomobject]@{Success=$false;Status=$priv.Error;Reason='Windows didn''t allow this without administrator rights.';ErrorCategory='Privilege'}}   # 5.28.8: the Win32 code stays in Status
         $ok=[YumRamCacheNative]::SetSystemFileCacheSize([IntPtr](-1),[IntPtr](-1),0)
         if($ok){return [pscustomobject]@{Success=$true;Status=0;Reason='System file cache working set trimmed.';ErrorCategory=''}}
         $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
-        return [pscustomobject]@{Success=$false;Status=$code;Reason=('SetSystemFileCacheSize failed (Win32 {0}).' -f $code);ErrorCategory='NativeMemoryCommand'}
-    } catch { return [pscustomobject]@{Success=$false;Status=-1;Reason=$_.Exception.Message;ErrorCategory='NativeMemoryCommand'} }
+        return [pscustomobject]@{Success=$false;Status=$code;Reason='Windows didn''t trim its file cache this time.';ErrorCategory='NativeMemoryCommand'}
+    } catch { try{ Write-YumLogException -Context 'File cache trim' -Exception $_.Exception }catch{}; return [pscustomobject]@{Success=$false;Status=-1;Reason='Windows didn''t trim its file cache this time.';ErrorCategory='NativeMemoryCommand'} }
 }
 
 function Test-YumIsElevated {
@@ -221,12 +221,12 @@ function Invoke-YumReduceWorkingSet {
         # it back emptied the whole working set in testing.
         $ok=[YumRamWorkingSet]::SetProcessWorkingSetSizeEx($h,$min,[UIntPtr][uint64]$keep,[uint32]10)
         $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
-        if (-not $ok) { return [pscustomobject]@{Success=$false;Before=$before;After=$before;Reduced=0;Win32Error=$code;Reason='SetProcessWorkingSetSizeEx failed'} }
+        if (-not $ok) { return [pscustomobject]@{Success=$false;Before=$before;After=$before;Reduced=0;Win32Error=$code;Reason='Windows didn''t allow this one.'} }   # 5.28.8: the Win32 code stays in Win32Error, not on screen
         $Process.Refresh()
         $after=[int64]$Process.WorkingSet64
         return [pscustomobject]@{Success=$true;Before=$before;After=$after;Reduced=[math]::Max([int64]0,$before-$after);Win32Error=0;Reason='Partly trimmed'}
     } catch {
-        return [pscustomobject]@{Success=$false;Before=0;After=0;Reduced=0;Win32Error=$_.Exception.HResult;Reason=$_.Exception.Message}
+        return [pscustomobject]@{Success=$false;Before=0;After=0;Reduced=0;Win32Error=$_.Exception.HResult;Reason='Windows didn''t allow this one.'}   # 5.28.8: the code stays in Win32Error
     }
 }
 
@@ -246,7 +246,7 @@ function Invoke-YumEmptyWorkingSet {
         $reduced=[math]::Max([int64]0,$before-$after)
         return [pscustomobject]@{Success=$true;Before=$before;After=$after;Reduced=$reduced;Win32Error=0;Reason='Trimmed'}
     } catch {
-        return [pscustomobject]@{Success=$false;Before=0;After=0;Reduced=0;Win32Error=$_.Exception.HResult;Reason=$_.Exception.Message}
+        return [pscustomobject]@{Success=$false;Before=0;After=0;Reduced=0;Win32Error=$_.Exception.HResult;Reason='Windows didn''t allow this one.'}   # 5.28.8: the code stays in Win32Error
     }
 }
 

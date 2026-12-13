@@ -259,9 +259,10 @@ function ConvertTo-YumPlainError {
     param($ErrorInfo)
     $ex=$null; $text=''
     if($ErrorInfo -is [Management.Automation.ErrorRecord]){ $ex=$ErrorInfo.Exception } elseif($ErrorInfo -is [Exception]){ $ex=$ErrorInfo } else { $text=[string]$ErrorInfo }
-    $msgs=New-Object System.Collections.Generic.List[string]; $net=$false
+    $msgs=New-Object System.Collections.Generic.List[string]; $net=$false; $denied=$false
     for($e=$ex; $null -ne $e; $e=$e.InnerException){
         $msgs.Add([string]$e.Message)
+        if($e -is [UnauthorizedAccessException] -or [int64]$e.HResult -eq -2147024891){ $denied=$true }   # 0x80070005
         if($e -is [Net.WebException] -or $e -is [Net.Sockets.SocketException] -or $e.GetType().FullName -in 'System.Net.Http.HttpRequestException','System.Threading.Tasks.TaskCanceledException','System.TimeoutException'){ $net=$true }
     }
     if(-not $msgs.Count){ $msgs.Add($text) }
@@ -271,7 +272,10 @@ function ConvertTo-YumPlainError {
     if($all -cmatch '\(429\)|Too Many Requests'){ return 'The server is busy right now. Try again in a few minutes.' }
     if($all -match '\(5\d\d\)'){ return 'The server has a problem right now. Try again later.' }
     if($net -or $all -match '(?i)remote name could not be resolved|unable to connect|timed? ?out|underlying connection was closed|no such host|could not establish|actively refused|network is unreachable|no connection could be made|error occurred while sending the request|task was canceled'){ return 'Couldn''t reach the internet. Check your connection and try again.' }
+    # 5.28.8 (group 7, part 4): access denied in plain words with the fix; no Windows codes (0x80070005, NTSTATUS) on screen.
+    if($denied -or $all -match '(?i)\baccess (is )?denied\b|0x80070005|0xC0000022'){ return 'Windows didn''t allow this without administrator rights. Restart YUMRAM as administrator and try again.' }
     $m=([string]$msgs[0] -replace '^Exception calling "[^"]+" with "\d+" argument\(s\): ','').Trim().Trim('"').Trim()
+    $m=($m -replace '\s*\((?:[^()]*\b)?0x[0-9A-Fa-f]{6,8}\)','' -replace '\s*(?:HRESULT|NTSTATUS|error code|code)?:?\s*\b0x[0-9A-Fa-f]{6,8}\b','').Trim()
     if(-not $m){ return 'Something went wrong. Try again.' }
     return $m
 }

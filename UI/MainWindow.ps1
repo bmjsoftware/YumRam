@@ -523,7 +523,7 @@ function Apply-YumUiConfig {
     try{
         $modeTags=@('Safe','Balanced','Aggressive');$modeItems=@($script:Yum.Ui.ModeBox.Items);for($i=0;$i -lt $modeItems.Count;$i++){if([string]$modeItems[$i].Tag -eq [string]$script:Yum.Config.Mode){$script:Yum.Ui.ModeBox.SelectedIndex=$i;break}}
         $script:Yum.Ui.PriorityBox.SelectedIndex=Get-YumGamePriorityIndex -Stored ([string]$script:Yum.Config.GamePriority)
-        if($null -ne $script:Yum.Ui.ModeHelp){$script:Yum.Ui.ModeHelp.Text=switch([string]$script:Yum.Config.Mode){'Safe'{'Minimal intervention — low-risk candidates only, up to 8 follow-up passes, no optional apps/services.'};'Aggressive'{'Maximum reclaim — broader known-safe candidates, approved optional apps/services, repeated passes toward the target.'};default{'Recommended balance — moderate candidates and repeated passes toward the target without touching protected/unknown items.'}}}
+        if($null -ne $script:Yum.Ui.ModeHelp){$script:Yum.Ui.ModeHelp.Text=Get-YumModeHelpText -Mode ([string]$script:Yum.Config.Mode)}
         $script:Yum.Ui.TargetBox.Text=$script:Yum.Config.MinimumAvailableGB.ToString('0.##',[Globalization.CultureInfo]::InvariantCulture)
         # 5.7: the sidebar Mode badge followed only telemetry ticks, so a mode change in Settings looked ignored.
         if($null -ne $script:Yum.Ui.Mode){$script:Yum.Ui.Mode.Text=([string]$script:Yum.Config.Mode)}
@@ -865,8 +865,8 @@ function Start-YumApplicationUi {
     $script:Yum.Ui.GameGpuFix.Add_Click({param($sender,$e) try{ $path=[string]$sender.Tag; if($path -and (Set-YumGameGpuPreference -ExePath $path)){ $script:Yum['GameGpuFixed']=$path; Hide-YumInfoBar -Bar $script:Yum.Ui.GameGpuBar; Show-YumToast -Text 'Done - the game uses the fast graphics chip from its next start.' } else { Show-YumToast -Text 'Could not change the graphics setting - use Settings › Display › Graphics.' -Kind Warn } }catch{ Write-YumLogException -Context 'Graphics preference click failed' -Exception $_.Exception } })
     $script:Yum.Ui.GamePlayOpen.Add_Click({ try{ Show-YumGameLaunches }catch{ Write-YumLogException -Context 'Play with YUMRAM failed' -Exception $_.Exception } })
     $script:Yum.Ui.GamePowerRestore.Add_Click({param($sender,$e) try{ $t=Restore-YumGamePower -Reason 'You asked' -ForSession; Hide-YumInfoBar -Bar $script:Yum.Ui.GamePowerBar; Show-YumToast -Text $t }catch{ Write-YumLogException -Context 'Power plan restore failed' -Exception $_.Exception } })
-    $script:Yum.Ui.FreeRam.Add_Click({try{if(Request-YumMemoryReclaim -Mode Quick){Set-YumFooter ' Freeing RAM now… (window stays responsive)';$script:Yum.Ui.ReclaimStatus.Text='Freeing RAM… results appear in a few seconds.'}else{Set-YumFooter ' A reclaim is already running.'};Update-YumReclaimButtons}catch{Write-YumLogException -Context 'Free RAM action failed' -Exception $_.Exception;Set-YumFooter ' Free RAM failed — check YUMRAM.log.'}})
-    $script:Yum.Ui.DeepReclaim.Add_Click({try{if(Request-YumMemoryReclaim -Mode Deep){Set-YumFooter ' Deep reclaim running… (window stays responsive)';$script:Yum.Ui.ReclaimStatus.Text='Deep reclaim running… results appear in a few seconds.'}else{Set-YumFooter ' A reclaim is already running.'};Update-YumReclaimButtons}catch{Write-YumLogException -Context 'Deep RAM reclaim failed' -Exception $_.Exception;Set-YumFooter ' Deep reclaim failed — check YUMRAM.log.'}})
+    $script:Yum.Ui.FreeRam.Add_Click({try{if(Request-YumMemoryReclaim -Mode Quick){Set-YumFooter ' Freeing RAM now… (window stays responsive)';$script:Yum.Ui.ReclaimStatus.Text='Freeing RAM… results appear in a few seconds.'}else{Set-YumFooter ' A reclaim is already running.'};Update-YumReclaimButtons}catch{Write-YumLogException -Context 'Free RAM action failed' -Exception $_.Exception;Set-YumFooter ' Free RAM didn''t start.';[void](Show-YumProblem -Heading 'Free RAM didn''t start.' -Message 'Nothing was changed.' -ErrorInfo $_ -Context 'Free RAM now' -ActionText 'Try again' -OnAction { try{ $script:Yum.Ui.FreeRam.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }catch{} })}})
+    $script:Yum.Ui.DeepReclaim.Add_Click({try{if(Request-YumMemoryReclaim -Mode Deep){Set-YumFooter ' Deep reclaim running… (window stays responsive)';$script:Yum.Ui.ReclaimStatus.Text='Deep reclaim running… results appear in a few seconds.'}else{Set-YumFooter ' A reclaim is already running.'};Update-YumReclaimButtons}catch{Write-YumLogException -Context 'Deep RAM reclaim failed' -Exception $_.Exception;Set-YumFooter ' Deep reclaim didn''t start.';[void](Show-YumProblem -Heading 'Deep reclaim didn''t start.' -Message 'Nothing was changed.' -ErrorInfo $_ -Context 'Deep reclaim' -ActionText 'Try again' -OnAction { try{ $script:Yum.Ui.DeepReclaim.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }catch{} })}})
     $script:Yum.Ui.Monitor.Add_Click({if($null -eq $script:Yum.TelemetryTimer){Start-YumMonitoring}else{Stop-YumMonitoring}})
     $script:Yum.Ui.Apply.Add_Click({Invoke-YumApplyTarget})
     $script:Yum.Ui.TargetBox.Add_KeyDown({param($s,$e)if($e.Key -eq [System.Windows.Input.Key]::Enter){Invoke-YumApplyTarget;$e.Handled=$true}})
@@ -880,21 +880,9 @@ function Start-YumApplicationUi {
                 $profile = Get-YumModeProfile
                 Show-YumToast -Text ('Mode set to {0}: up to {1} programs per pass.' -f $mode,[int]$profile.PassLimit)
 
-                if($null -ne $script:Yum.Ui.ModeHelp){
-                    switch($mode){
-                        'Safe' {
-                            $script:Yum.Ui.ModeHelp.Text = 'Minimal intervention - low-risk candidates only, up to 8 follow-up passes, no optional apps/services.'
-                        }
-                        'Aggressive' {
-                            $script:Yum.Ui.ModeHelp.Text = 'Maximum reclaim - broader known-safe candidates, approved optional apps/services, repeated passes toward the target.'
-                        }
-                        default {
-                            $script:Yum.Ui.ModeHelp.Text = 'Recommended balance - moderate candidates and repeated passes toward the target without touching protected/unknown items.'
-                        }
-                    }
-                }
+                if($null -ne $script:Yum.Ui.ModeHelp){ $script:Yum.Ui.ModeHelp.Text=Get-YumModeHelpText -Mode $mode }
 
-                Set-YumFooter ('Mode: {0} - up to {1} process trim candidates per pass; {2} follow-up pass(es).' -f $profile.Name,$profile.PassLimit,$profile.FollowUpPasses)
+                Set-YumFooter ('Mode: {0} - checks up to {1} programs at a time.' -f $mode,$profile.PassLimit)
             }
         }
     })
@@ -1018,11 +1006,42 @@ function Update-YumReclaimResultUI {
         }
     }catch{Write-YumLogException -Context 'Reclaim result UI failed' -Exception $_.Exception}
 }
+function Format-YumMemoryAmount {
+    # 5.28.8 (group 7, part 4): a memory size as people know it - "300 MB" under 1 GB, "1.8 GB" from 1 GB.
+    param([double]$GB)
+    if([double]::IsNaN($GB) -or $GB -lt 0){ $GB=0 }
+    if($GB -lt 1){ return ('{0:N0} MB' -f ($GB*1024)) }
+    return ('{0:N1} GB' -f $GB)
+}
+function Format-YumCleanupSummary {
+    # 5.28.8 (group 7, part 4): the automatic-care result in plain words ("Freed 1.8 GB · 300 MB still to free"). The
+    # engine's own words (working set, shortfall, stall reasons) are only logged.
+    param($Result)
+    $r=$Result; if($null -eq $r){ return '' }
+    $gain=0.0; try{ $gain=[double]$r.AvailableImprovementGB }catch{}
+    $left=0.0; try{ $left=[double]$r.TargetShortfallGB }catch{}
+    try{ if($r.PSObject.Properties['StopReason'] -and [string]$r.StopReason){ Write-YumLog ('Automatic care: {0}' -f [string]$r.StopReason) } }catch{}
+    if([bool]$r.Skipped){ return 'Automatic care: nothing to do right now.' }
+    if(-not [bool]$r.Success){ return 'Automatic care couldn''t free memory this time. It tries again by itself.' }
+    if([bool]$r.TargetReached){ return ('Automatic care: goal reached - {0} free{1}.' -f (Format-YumMemoryAmount ([double]$r.AfterAvailableGB)),$(if($gain -gt 0.005){' (freed {0})' -f (Format-YumMemoryAmount $gain)}else{''})) }
+    $parts=@(); if($gain -gt 0.005){ $parts+=('Freed {0}' -f (Format-YumMemoryAmount $gain)) } else { $parts+='Nothing more could be freed right now' }
+    if($left -gt 0.005){ $parts+=('{0} still to free' -f (Format-YumMemoryAmount $left)) }
+    return ('Automatic care: ' + ($parts -join ' · ') + '.')
+}
+function Get-YumModeHelpText {
+    # 5.28.8 (group 7, part 4): what each Free RAM mode does, in plain words (was "candidates" and "passes").
+    param([string]$Mode)
+    switch($Mode){
+        'Safe'       { 'Safe: only programs that are clearly idle, a few at a time. Optional apps and services are never closed.' }
+        'Aggressive' { 'Aggressive: more programs at once, and approved optional apps may be closed, until your goal is reached.' }
+        default      { 'Balanced (recommended): idle programs in small steps until your goal is reached. Protected and unknown programs are left alone.' }
+    }
+}
 function Update-YumCleanupResultUI {
     $v=0;$r=$null;[System.Threading.Monitor]::Enter($script:Yum.CacheLock);try{$v=$script:Yum.CleanupResultVersion;$r=$script:Yum.CleanupResult}finally{[System.Threading.Monitor]::Exit($script:Yum.CacheLock)}
     if($v -le $script:Yum.LastUiCleanupResultVersion -or $null -eq $r){return};$script:Yum.LastUiCleanupResultVersion=$v
     try{if($r.Success -and $r.PSObject.Properties['AvailableImprovementGB']){Add-YumFreedStat -GainGB ([double]$r.AvailableImprovementGB) -Source 'Automatic'}}catch{}
-    if($r.Success -and $r.TargetReached){$suffix=if($r.PSObject.Properties['StopReason']){' • '+[string]$r.StopReason}else{''};Set-YumFooter (' Target reached: {0:N2} GB available | reclaimed {1:N0} MB | Available +{2:N2} GB{3}' -f $r.AfterAvailableGB,(($r.WorkingSetReduced)/1MB),[double]$r.AvailableImprovementGB,$suffix)}elseif($r.Success -and $r.WorkingSetReduced -gt 0){$suffix=if($r.PSObject.Properties['StopReason']){' • '+[string]$r.StopReason}else{''};Set-YumFooter (' Cleanup: {0:N0} MB WS reduced | Available +{1:N2} GB | Target {2:N2} GB | Shortfall {3:N2} GB{4}' -f (($r.WorkingSetReduced)/1MB),$r.AvailableImprovementGB,$r.TargetGB,[double]$r.TargetShortfallGB,$suffix)}elseif($r.Skipped){Set-YumFooter "Cleanup skipped — $($r.Reason)."}elseif($r.Success){$suffix=if($r.PSObject.Properties['StopReason']){' • '+[string]$r.StopReason}else{''};Set-YumFooter ('Cleanup completed — target shortfall {0:N2} GB{1}' -f [double]$r.TargetShortfallGB,$suffix)}else{Set-YumFooter "Cleanup failed — $($r.Reason)."}
+    Set-YumFooter (' '+(Format-YumCleanupSummary -Result $r))   # 5.28.8 (group 7, part 4): plain words; TargetShortfallGB / StopReason are logged
 }
 function Start-YumRamApplication {
     Write-YumLog 'Startup phase: initializing configuration.'

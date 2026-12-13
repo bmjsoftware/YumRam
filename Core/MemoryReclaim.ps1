@@ -318,13 +318,17 @@ function Invoke-YumNativeMemoryCommand {
     try {
         if($Command -ne 'EmptyWorkingSets'){
             $priv=Enable-YumNativePrivilege -Privilege 'SeProfileSingleProcessPrivilege'
-            if(-not $priv.Success){return [pscustomobject]@{Success=$false;Command=$Command;Status=$priv.Error;Reason=('Required privilege was not enabled (Win32 {0}).' -f $priv.Error);ErrorCategory='Privilege'}}
+            if(-not $priv.Success){ try{ Write-YumLog ('Memory list {0}: privilege not enabled (Win32 {1}).' -f $Command,$priv.Error) }catch{}; return [pscustomobject]@{Success=$false;Command=$Command;Status=$priv.Error;Reason='Windows didn''t allow this without administrator rights.';ErrorCategory='Privilege'}}   # 5.28.8: codes are logged, not shown
         }
         $r=Invoke-YumSetSystemMemoryListCommand -Command $map[$Command]
-        $reason=if($r.Success){'Native memory-list command completed.'}else{'NtSetSystemInformation returned NTSTATUS 0x{0:X8}.' -f [BitConverter]::ToUInt32([BitConverter]::GetBytes([int32]$r.Status),0)}
+        # 5.28.8 (group 7, part 4): plain words on screen; the Windows status code goes to the log.
+        $code='0x{0:X8}' -f [BitConverter]::ToUInt32([BitConverter]::GetBytes([int32]$r.Status),0)
+        if(-not $r.Success){ try{ Write-YumLog ('Memory list {0}: Windows answered {1}.' -f $Command,$code) }catch{} }
+        $reason=if($r.Success){'Done.'}elseif($code -in '0xC0000022','0xC0000061'){'Windows didn''t allow this without administrator rights.'}else{'Windows didn''t empty this memory area this time.'}
         [pscustomobject]@{Success=$r.Success;Command=$Command;Status=$r.Status;Reason=$reason;ErrorCategory=if($r.Success){''}else{'NativeMemoryCommand'}}
     } catch {
-        [pscustomobject]@{Success=$false;Command=$Command;Status=-1;Reason=$_.Exception.Message;ErrorCategory='NativeMemoryCommand'}
+        try{ Write-YumLogException -Context ('Memory list {0}' -f $Command) -Exception $_.Exception }catch{}
+        [pscustomobject]@{Success=$false;Command=$Command;Status=-1;Reason='Windows didn''t empty this memory area this time.';ErrorCategory='NativeMemoryCommand'}
     }
 }
 
@@ -522,7 +526,7 @@ function Invoke-YumReclaimProcessPass {
             [void]$rows.Add($row)
             if($r.Success){$used++;[void]$trimmed.Add([pscustomobject]@{Process=$p;Start=$start;AfterTrim=$after;Row=$row})}
         } catch {
-            [void]$rows.Add([pscustomobject]@{Type='Process';PID=$candidate.PID;Process=$candidate.ProcessName;BeforeMB=$candidate.WorkingSetMB;AfterMB='—';ReducedMB=0;AvailableGainMB=0;Action='Trim working set';Result='Failed';Reason=$_.Exception.Message;CPU='—';Score=$candidate.Score;HistoricalEffectiveness=$candidate.HistoricalEffectiveness;HistoricalSamples=$candidate.HistoricalSamples})
+            [void]$rows.Add([pscustomobject]@{Type='Process';PID=$candidate.PID;Process=$candidate.ProcessName;BeforeMB=$candidate.WorkingSetMB;AfterMB='—';ReducedMB=0;AvailableGainMB=0;Action='Trim working set';Result='Failed';Reason=$(try{ Write-YumLog ('Trim {0}: {1}' -f $candidate.ProcessName,$_.Exception.Message) }catch{}; 'Windows didn''t allow this one.');CPU='—';Score=$candidate.Score;HistoricalEffectiveness=$candidate.HistoricalEffectiveness;HistoricalSamples=$candidate.HistoricalSamples})
         }
     }
     # 5.3.1: measure after the trimmed pages settle (~1-2 s on Windows 10/11). Per-process learning records how much
@@ -634,7 +638,7 @@ function Invoke-YumMemoryReclaim {
             $cb=Invoke-YumCombineMemory;$script:Yum['LastMemoryCombine']=Get-Date
             [void]$rows.Add([pscustomobject]@{Type='Memory Area';PID='—';Process='Duplicate memory combined';BeforeMB='—';AfterMB='—';ReducedMB=[math]::Round([double]$cb.SavedMB,0);Action='Combine';Result=$(if($cb.Success){'Completed'}else{'Skipped'});Reason=[string]$cb.Reason;CPU='—';Score=0})
         }
-        if(-not $elevated){[void]$notes.Add('Not running as administrator: the system file cache and Windows memory lists were skipped (process trimming only).')}
+        if(-not $elevated){[void]$notes.Add('YUMRAM isn''t running as administrator, so Windows'' file cache and memory lists were left alone; only programs were trimmed.')}
         # 5.28.4 (#12): never while a game runs (it would read its own files back from disk) - same rule as the file
         # cache trim and the modified-list flush above.
         if($Mode -eq 'Deep' -and [bool]$script:Yum.Config.ReclaimStandbyList){ if($gameActive){ [void]$notes.Add('The cache was kept because a game is running.') }else{ & $runMemoryArea 'PurgeStandby' 'All cache (standby)' } }
@@ -705,7 +709,7 @@ function Invoke-YumMemoryReclaim {
         return $result
     } catch {
         Write-YumLogException -Context 'Memory reclaim failed' -Exception $_.Exception
-        return [pscustomobject]@{Success=$false;Skipped=$false;Mode=$Mode;Reason=$_.Exception.Message;Rows=@();Notes=@('Reclaim engine exception');AvailableGainGB=0.0;WorkingSetReducedMB=0.0;Actions=0}
+        return [pscustomobject]@{Success=$false;Skipped=$false;Mode=$Mode;Reason='Free RAM stopped before it finished. Try again.';Rows=@();Notes=@('Free RAM stopped before it finished.');AvailableGainGB=0.0;WorkingSetReducedMB=0.0;Actions=0}
     } finally {
         if($lockEntered){[System.Threading.Monitor]::Exit($script:Yum.ReclaimLock)}
         try{$script:Yum.ReclaimRunning=$false}catch{}

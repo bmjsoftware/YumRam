@@ -593,8 +593,9 @@ function Install-YumUpdate {
         $zip=Join-Path $work ([IO.Path]::GetFileName([string]$Info.ZipName))
         Invoke-YumUpdateRequest -Url ([string]$Info.ZipUrl) -OutFile $zip | Out-Null
         $hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToUpperInvariant()
-        if($hash -ne ([string]$Info.Sha256).ToUpperInvariant()){throw ('The download does not match its published SHA-256 (expected {0}, got {1}). Nothing was installed.' -f $Info.Sha256,$hash)}
-        if($hash -ne $signedSha){throw ('The download does not match its signed SHA-256 (signed {0}, got {1}). Nothing was installed.' -f $signedSha,$hash)}
+        # 5.28.8 (group 7, part 4): no hashes on screen - they go to the log; the message says what happened and what to do.
+        if($hash -ne ([string]$Info.Sha256).ToUpperInvariant()){ try{ Write-YumLog ('Update download refused: published SHA-256 {0}, got {1}.' -f $Info.Sha256,$hash) }catch{}; throw 'The update download was damaged, so YUMRAM didn''t install it. Nothing was changed - try again.' }
+        if($hash -ne $signedSha){ try{ Write-YumLog ('Update download refused: signed SHA-256 {0}, got {1}.' -f $signedSha,$hash) }catch{}; throw 'The update download was damaged, so YUMRAM didn''t install it. Nothing was changed - try again.' }
         $staging=Join-Path $work 'staging'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         # 5.28.4 (GitHub #17): unpacked with YUMRAM's checked extraction (Launcher\SafeZip.cs) into a fresh folder - no

@@ -309,6 +309,80 @@ function Confirm-YumSafeAction {
     }
 }
 
+# 5.28.8 (group 7, part 4): a failure says what happened in plain words and has a button - Try again or a fix, plus
+# Copy details. Codes, paths and stack traces go to the log and to Copy details (for "Report a problem"), never on screen.
+function Get-YumErrorDetails {
+    # The technical text for a bug report: what YUMRAM was doing, its version, and every exception with its code
+    # and where it happened. For Copy details only - never shown.
+    param($ErrorInfo,[string]$Context='')
+    $lines=New-Object System.Collections.Generic.List[string]
+    $v=''; try{ $v=[string]$script:Yum.Config['Version'] }catch{}
+    $lines.Add(('YUMRAM {0} - {1:yyyy-MM-dd HH:mm:ss}' -f $v,(Get-Date)))
+    try{ $lines.Add(('Windows {0}' -f [Environment]::OSVersion.Version)) }catch{}
+    if($Context){ $lines.Add($Context) }
+    $ex=$null; $stack=''
+    if($ErrorInfo -is [Management.Automation.ErrorRecord]){ $ex=$ErrorInfo.Exception; try{ $stack=[string]$ErrorInfo.ScriptStackTrace }catch{} }
+    elseif($ErrorInfo -is [Exception]){ $ex=$ErrorInfo }
+    elseif($null -ne $ErrorInfo){ $lines.Add([string]$ErrorInfo) }
+    for($e=$ex; $null -ne $e; $e=$e.InnerException){ $lines.Add(('{0} (0x{1:X8}): {2}' -f $e.GetType().FullName,$e.HResult,$e.Message)) }
+    if($stack){ $lines.Add($stack) }
+    return ($lines.ToArray() -join "`r`n")
+}
+
+function Copy-YumDetails {
+    # Puts the technical details on the clipboard for "Report a problem". Returns $true when it worked.
+    param([string]$Text)
+    if([string]::IsNullOrWhiteSpace($Text)){ return $false }
+    try{ [System.Windows.Clipboard]::SetText($Text) }catch{ return $false }
+    try{ Show-YumToast -Text 'Details copied. Paste them into Report a problem (About page).' }catch{}
+    return $true
+}
+
+function New-YumProblemWindow {
+    # The window for Show-YumProblem (UI\Xaml\ConfirmOption.xaml without its tick box): the sentence, [Try again] or
+    # a fix as the main button, Copy details on the left, and Close (Enter / Esc) - closing never does anything.
+    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message='',[string]$ActionText='',[string]$Details='')
+    [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ConfirmOption.xaml')
+    $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+    $w.Title=$Title; $w.FindName('Heading').Text=$Heading
+    $m=$w.FindName('Message'); $m.Text=$Message; if(-not $Message){ $m.Visibility='Collapsed' }
+    $w.FindName('OptionBox').Visibility='Collapsed'
+    $i=$w.FindName('Icon'); $i.Text=[string][char]0xE7BA; try{ $i.Foreground=$w.FindResource('Warning') }catch{}
+    $ok=$w.FindName('Ok'); $ok.IsDefault=$false; $ok.Tag=$w
+    if($ActionText){ $ok.Content=$ActionText; $ok.Add_Click({param($s,$e) $s.Tag.DialogResult=$true }) } else { $ok.Visibility='Collapsed' }
+    $c=$w.FindName('Cancel'); $c.Content='Close'; $c.IsDefault=$true; $c.IsCancel=$true
+    $panel=$c.Parent
+    if($Details -and $panel -is [System.Windows.Controls.Panel]){
+        $copy=New-Object System.Windows.Controls.Button; $copy.Name='CopyDetails'; $copy.Content='Copy details'; $copy.Margin='0,0,8,0'; $copy.Tag=$Details
+        $copy.ToolTip='Copies the technical details (for Report a problem). Nothing is sent.'
+        try{ $copy.Style=$w.FindResource('QuietButton') }catch{ try{ $copy.Style=$w.FindResource('GhostButton') }catch{} }
+        $copy.Add_Click({param($s,$e) [void](Copy-YumDetails -Text ([string]$s.Tag)) })
+        $panel.Children.Insert(0,$copy); $w.RegisterName('CopyDetails',$copy)
+    }
+    $w.Add_Loaded({param($s,$e) try{ $b=$s.FindName('Ok'); if($b.Visibility -eq 'Visible'){ [void]$b.Focus() }else{ [void]$s.FindName('Cancel').Focus() } }catch{} })
+    return $w
+}
+
+function Show-YumProblem {
+    # Tells you something did not work: plain words, the button that helps (-ActionText / -OnAction, e.g. Try again)
+    # and Copy details (the error, for Report a problem). Writes the details to the log too. Returns $true when the
+    # action button was used (after -OnAction ran).
+    # -ActionArgument is passed to -OnAction (a script block runs where Show-YumProblem runs, not where it was written).
+    param([string]$Heading,[string]$Message='',$ErrorInfo=$null,[string]$Context='',[string]$ActionText='',[scriptblock]$OnAction=$null,$ActionArgument=$null,[string]$Title='YUMRAM')
+    $details=''; if($null -ne $ErrorInfo -or $Context){ $details=Get-YumErrorDetails -ErrorInfo $ErrorInfo -Context $Context }
+    try{ Write-YumLog ('{0} {1}' -f $Heading,($details -replace "`r`n",' | ')) }catch{}
+    $go=$false
+    try{
+        $w=New-YumProblemWindow -Title $Title -Heading $Heading -Message $Message -ActionText $ActionText -Details $details
+        try{ if($null -ne $script:Yum.Window -and $script:Yum.Window.IsVisible){ $w.Owner=$script:Yum.Window } }catch{}
+        $go=[bool]$w.ShowDialog()
+    }catch{
+        try{ Write-YumLogException -Context 'Problem window failed' -Exception $_.Exception }catch{}
+        try{ Show-YumToast -Text $Heading -Kind Warn }catch{}
+    }
+    if($go -and $null -ne $OnAction){ try{ & $OnAction $ActionArgument }catch{ try{ Write-YumLogException -Context ('{0} (after Try again)' -f $Heading) -Exception $_.Exception }catch{} } }
+    return $go
+}
 function Enter-YumPage {
     # Called by a Show-* function instead of ShowDialog()/Show(). Returns $false when there is no shell
     # (tests, probes, or the main window is not up yet) so the caller falls back to a normal window.
