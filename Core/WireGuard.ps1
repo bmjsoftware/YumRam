@@ -164,9 +164,40 @@ function Get-YumWireGuardTunnels {
         $svc=$null; try{ $svc=Get-Service -Name (Get-YumTunnelServiceName $t) -ErrorAction Stop }catch{}
         $running=($null -ne $svc -and [string]$svc.Status -eq 'Running'); $err=''; $hs=$null; $own=''; $started=$null
         if($engine -eq 'YUMRAM'){ $st=Get-YumOwnTunnelStatus -Name ([string]$t.Name); if($st){ if([string]$st.State -eq 'Failed'){ $err=[string]$st.Error }; try{ if([string]$st.LastHandshake){ $hs=[datetime]::Parse([string]$st.LastHandshake).ToLocalTime() } }catch{}; $own=[string]$st.State; try{ if($st.PSObject.Properties['Started'] -and [string]$st.Started){ $started=[datetime]::Parse([string]$st.Started).ToLocalTime() } }catch{} } }
-        $out+=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Server=[string]$t.Server;Provider=[string]$t.Provider;KillSwitch=[bool]$t.KillSwitch;Engine=$engine;Installed=($null -ne $svc);Running=($running -and -not $err);Status=$(if($svc){[string]$svc.Status}else{'Missing'});Error=$err;LastHandshake=$hs;EngineState=$own;Started=$started}
+        # 5.28.9 (GitHub #61): the engine is gone but its kill switch still blocks - shown as "VPN not working" with Disconnect.
+        $blocked=$false; if($engine -eq 'YUMRAM'){ $blocked=[bool](Test-YumTunnelBlockedByStoppedEngine -Name ([string]$t.Name)) }
+        $out+=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Server=[string]$t.Server;Provider=[string]$t.Provider;KillSwitch=[bool]$t.KillSwitch;Engine=$engine;Installed=($null -ne $svc);Running=($running -and -not $err);Status=$(if($svc){[string]$svc.Status}else{'Missing'});Error=$err;LastHandshake=$hs;EngineState=$own;Started=$started;Blocked=$blocked}
     }
     return $out
+}
+
+function Get-YumTunnelDisconnectPlan {
+    # 5.28.9 (GitHub #61): how Disconnect turns off a YUMRAM tunnel. Action: Stop (the engine runs or is starting/stopping),
+    # StartStop (stopped, but its status still says Connected/Connecting: it crashed or was killed and its kill switch is
+    # still on - starting and stopping it removes that), None. WaitSeconds: a restart Windows may still have pending (at
+    # most 15 s after the crash, so 20 s after its status was last written) is waited for first, never raced.
+    param([string]$ServiceStatus,[string]$State,[double]$AgeSeconds)
+    if($ServiceStatus -ne 'Stopped'){ return [pscustomobject]@{ Action='Stop'; WaitSeconds=0 } }
+    if($State -notin 'Connected','Connecting'){ return [pscustomobject]@{ Action='None'; WaitSeconds=0 } }
+    $wait=[int][Math]::Ceiling(20-$AgeSeconds); if($wait -lt 0){ $wait=0 }; if($wait -gt 20){ $wait=20 }
+    return [pscustomobject]@{ Action='StartStop'; WaitSeconds=$wait }
+}
+
+function Test-YumTunnelBlockedByStoppedEngine {
+    # 5.28.9 (GitHub #61): $true when YUMRAM's engine for tunnel $Name is gone but its kill switch still blocks the
+    # internet: the engine's status says Connected or Connecting with the kill switch on, it comes from an engine whose
+    # filters stay after a crash (5.28.9.1 or newer - older ones took them along), and it has not been written for more
+    # than 60 s (a running engine writes it every 3 s; Windows' restarts after a crash take at most 2 + 5 + 15 s).
+    param([Parameter(Mandatory=$true)][string]$Name,[datetime]$Now=(Get-Date))
+    try{
+        $f=Join-Path (Get-YumVpnStatusFolder) ($Name+'.json'); if(-not [IO.File]::Exists($f)){ return $false }
+        $st=Get-YumOwnTunnelStatus -Name $Name; if($null -eq $st){ return $false }
+        if(-not $st.PSObject.Properties['State'] -or [string]$st.State -notin 'Connected','Connecting'){ return $false }
+        if(-not $st.PSObject.Properties['KillSwitch'] -or -not [bool]$st.KillSwitch){ return $false }
+        $v=$null; $eng=$(if($st.PSObject.Properties['Engine']){[string]$st.Engine}else{''})
+        if(-not [version]::TryParse($eng,[ref]$v) -or $v -lt [version]'5.28.9.1'){ return $false }
+        return (($Now.ToUniversalTime()-[IO.File]::GetLastWriteTimeUtc($f)).TotalSeconds -gt 60)
+    }catch{ return $false }
 }
 
 function Get-YumTunnelLiveness {
@@ -176,6 +207,9 @@ function Get-YumTunnelLiveness {
     # Returns @{Level=Good|Info|Warning; StateText; Text}. Tunnels on the WireGuard app report no handshake: service state only.
     param($Tunnel,[datetime]$Now=(Get-Date))
     $ks=if($Tunnel.KillSwitch){'kill switch on (nothing leaks if the tunnel drops)'}else{'kill switch off (only some traffic goes through it)'}
+    # 5.28.9 (GitHub #61): the engine stopped unexpectedly and its kill switch still blocks (Test-YumTunnelBlockedByStoppedEngine).
+    $blocked=$false; try{ if($Tunnel.PSObject.Properties['Blocked']){ $blocked=[bool]$Tunnel.Blocked } }catch{}
+    if($blocked){ return [pscustomobject]@{Level='Warning';StateText='Blocked';Text='The VPN stopped unexpectedly. Your internet stays blocked so nothing goes around the VPN. Press Disconnect to get your internet back, then connect again.'} }
     if($Tunnel.Error){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Did not connect: {0}' -f $Tunnel.Error)} }
     if(-not $Tunnel.Running){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Not connected - {0}.' -f $ks)} }
     $hs=$null; try{ if($Tunnel.LastHandshake){ $hs=[datetime]$Tunnel.LastHandshake } }catch{}
@@ -258,7 +292,8 @@ function Start-YumVpnEngineUpdate {
     param([string]$Name)
     $ef=Join-Path ([string]$script:Yum.Root) 'Core\YumTunnel.exe'
     if(-not [IO.File]::Exists($ef)){ throw 'YUMRAM''s VPN engine (Core\YumTunnel.exe) is missing. Reinstall YUMRAM.' }
-    return (Start-YumVpnAdmin -Action UpdateEngine -Parameters @{Name=$Name;EngineFile=$ef;EngineHash=(Get-FileHash -LiteralPath $ef -Algorithm SHA256).Hash})
+    # 5.28.9 (GitHub #61): with this account's SID, so a tunnel added earlier gets the reconnect right (CR) too.
+    return (Start-YumVpnAdmin -Action UpdateEngine -Parameters @{Name=$Name;EngineFile=$ef;EngineHash=(Get-FileHash -LiteralPath $ef -Algorithm SHA256).Hash;UserSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value})
 }
 
 function Remove-YumVpnStaging { param($Job) try{ $f=[string]$Job.Staging; if($f -and [IO.File]::Exists($f)){ [IO.File]::Delete($f) } }catch{} }
@@ -319,6 +354,21 @@ function Set-YumWireGuardTunnelState {
                 # 5.27.6: a YUMRAM tunnel that failed is started fresh (never reported as connected while it is down).
                 if($sc.Status -eq 'Running' -and $svcName -like 'YumTunnel$*'){ $st=Get-YumOwnTunnelStatus -Name $Name; if($st -and [string]$st.State -eq 'Failed'){ $sc.Stop(); $sc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15)); $sc.Refresh() } }
                 if($sc.Status -ne 'Running'){ $sc.Start(); $sc.WaitForStatus('Running',[TimeSpan]::FromSeconds(15)) }
+            }
+            elseif($svcName -like 'YumTunnel$*'){
+                # 5.28.9 (GitHub #61): an engine that crashed or was killed leaves its kill switch on; only the engine (started,
+                # then stopped) removes it without a prompt. A restart Windows still has pending comes first.
+                $st=Get-YumOwnTunnelStatus -Name $Name; $age=99999.0
+                try{ $f=Join-Path (Get-YumVpnStatusFolder) ($Name+'.json'); if([IO.File]::Exists($f)){ $age=((Get-Date).ToUniversalTime()-[IO.File]::GetLastWriteTimeUtc($f)).TotalSeconds } }catch{}
+                $plan=Get-YumTunnelDisconnectPlan -ServiceStatus ([string]$sc.Status) -State $(if($st -and $st.PSObject.Properties['State']){[string]$st.State}else{''}) -AgeSeconds $age
+                if($plan.WaitSeconds -gt 0){ try{ $sc.WaitForStatus('Running',[TimeSpan]::FromSeconds($plan.WaitSeconds)) }catch{}; $sc.Refresh() }
+                if($plan.Action -eq 'StartStop' -and $sc.Status -eq 'Stopped'){
+                    try{ Write-YumLog ('WireGuard: {0} - its engine had stopped with the kill switch on; starting it to remove the kill switch.' -f $Name) }catch{}
+                    $sc.Start(); $sc.WaitForStatus('Running',[TimeSpan]::FromSeconds(15)); $sc.Refresh()
+                }
+                if($plan.Action -ne 'None' -and $sc.Status -ne 'Stopped'){ $sc.Stop(); $sc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30)) }
+                $st=Get-YumOwnTunnelStatus -Name $Name
+                if($plan.Action -eq 'StartStop' -and $st -and $st.PSObject.Properties['State'] -and [string]$st.State -in 'Connected','Connecting'){ throw 'the kill switch could not be removed' }
             }
             else{ if($sc.Status -ne 'Stopped'){ $sc.Stop(); $sc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15)) } }
         } finally { $sc.Dispose() }
@@ -441,7 +491,9 @@ function New-YumWireGuardRows {
             continue
         }
         $live=Get-YumTunnelLiveness -Tunnel $t
-        $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $shown) -State $live.Level -Text $live.Text -Advice ($why+"`n`nAfter connecting, press Check my connection to see that websites now see the VPN's country.") -Action $(if($t.Running){'wgdisconnect'}else{'wgconnect'}) -ActionText $(if($t.Running){'Disconnect'}else{'Connect'}) -Data $t -StateText $live.StateText
+        # 5.28.9 (GitHub #61): blocked by a stopped engine counts as on - its button is Disconnect (no prompt).
+        $isOn=($t.Running -or ($t.PSObject.Properties['Blocked'] -and [bool]$t.Blocked))
+        $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $shown) -State $live.Level -Text $live.Text -Advice ($why+"`n`nAfter connecting, press Check my connection to see that websites now see the VPN's country.") -Action $(if($isOn){'wgdisconnect'}else{'wgconnect'}) -ActionText $(if($isOn){'Disconnect'}else{'Connect'}) -Data $t -StateText $live.StateText
     }
     # 5.28.4: a free VPN from before 5.27.9 has no malware blocking yet - one button adds it (Core\YumVpn.ps1).
     try{ if(@($tunnels | Where-Object { $_.Installed -and (Test-YumWarpTunnel $_) }).Count -and (Test-YumWarpDnsOutdated)){

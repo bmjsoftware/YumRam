@@ -267,9 +267,11 @@ function Get-VpnServiceSddl {
     # The service's rights: SYSTEM and Administrators as Windows sets them, signed-in users may look, and this account
     # may query, start and stop it (CC LC RP WP LO CR RC) - never change, delete or re-permission it. The audit part
     # (S:) Windows had is kept. Pure text (tests use it).
+    # 5.28.9 (GitHub #61): CR (user-defined control) was missing from the account's entry; the engine's "reconnect in
+    # place" is control code 128, which needs it.
     param([string]$Current,[string]$UserSid)
     $sacl=''; $i=([string]$Current).IndexOf('S:'); if($i -ge 0){ $sacl=$Current.Substring($i).Trim() }
-    return ('D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)(A;;CCLCRPWPLORC;;;{0}){1}' -f $UserSid,$sacl)
+    return ('D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)(A;;CCLCRPWPLOCRRC;;;{0}){1}' -f $UserSid,$sacl)
 }
 
 function Get-VpnSddlProblem {
@@ -429,6 +431,23 @@ function Add-VpnWireGuardTunnel {
     return 'Added'
 }
 
+function Invoke-VpnUnblock {
+    # 5.28.9 (GitHub #61): removes tunnel $N's kill switch (its persistent firewall filters) with the installed engine,
+    # "YumTunnel.exe --unblock <name>" - only that tunnel's, and only the engine in the admin-only folder. An engine from
+    # before 5.28.9 does not know the command (exit 2) and left no persistent filters: nothing to do. '' = done.
+    param([string]$N)
+    if(-not (Test-VpnTunnelName $N)){ return 'The tunnel name has characters Windows does not allow.' }
+    $exe=Join-Path $script:VpnRoot 'YumTunnel.exe'
+    if(-not [IO.File]::Exists($exe)){ return '' }
+    $pr=Get-VpnFolderProblem -Path $script:VpnRoot
+    if(-not $pr -and (Test-VpnReparse $exe)){ $pr='YumTunnel.exe is a link.' }
+    if(-not $pr){ $pr=Get-VpnItemProblem -Path $exe -IsDir $false }
+    if($pr){ return ('The VPN''s internet block was not removed, because YUMRAM''s VPN folder is not safe: {0}' -f $pr) }
+    $r=Invoke-VpnTool -File $exe -Arguments ('--unblock {0}' -f $N) -TimeoutSeconds 60
+    if($r.Code -eq 0 -or $r.Code -eq 2){ return '' }
+    return ('The VPN''s internet block could not be removed: {0}' -f ([string]$r.Output).Trim())
+}
+
 function Remove-VpnTunnel {
     # Both engines: the WireGuard app's tunnel service (through the app, when it is the signed one), YUMRAM's own
     # service, and the tunnel's config, options and status. Only files named after the checked tunnel name.
@@ -436,7 +455,13 @@ function Remove-VpnTunnel {
     if($Exe){ try{ if(Test-VpnWireGuardApp -Path $Exe){ [void](Invoke-VpnTool -File ([IO.Path]::GetFullPath($Exe)) -Arguments ('/uninstalltunnelservice "{0}"' -f $Name) -TimeoutSeconds 60) } }catch{ $errs+=$_.Exception.Message } }
     $svc='YumTunnel$'+$Name
     try{ if(Get-Service -Name $svc -ErrorAction SilentlyContinue){ Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue; [void](Invoke-VpnSc ('delete "{0}"' -f $svc)) } }catch{ $errs+=$_.Exception.Message }
-    foreach($f in @((Join-Path $script:VpnWgStore ($Name+'.conf')),(Join-Path $script:VpnRoot ($Name+'.conf')),(Join-Path $script:VpnRoot ($Name+'.options')),(Join-Path $script:VpnStatus ($Name+'.json')))){
+    # 5.28.9 (GitHub #61): a crashed engine's kill switch stays until removed - after the service is gone, so nothing re-adds it.
+    # Its session marker goes only once the filters are gone (kept, the next Windows start still removes them).
+    $unblocked=$false
+    try{ $u=Invoke-VpnUnblock -N $Name; if($u){ $errs+=$u }else{ $unblocked=$true } }catch{ $errs+=$_.Exception.Message }
+    $gone=@((Join-Path $script:VpnWgStore ($Name+'.conf')),(Join-Path $script:VpnRoot ($Name+'.conf')),(Join-Path $script:VpnRoot ($Name+'.options')),(Join-Path $script:VpnStatus ($Name+'.json')),(Join-Path $script:VpnStatus ($Name+'.server')))
+    if($unblocked){ $gone+=(Join-Path $script:VpnStatus ($Name+'.session')) }
+    foreach($f in $gone){
         try{ if([IO.File]::Exists($f)){ [IO.File]::Delete($f) } }catch{ $errs+=$_.Exception.Message }
     }
     return $errs
@@ -509,7 +534,15 @@ if($Action){
             'Remove' { $err+=@(Remove-VpnTunnel) }
             # 5.28.8: a tunnel added with an older YumTunnel.exe gets the one this YUMRAM ships (hash-checked; running
             # tunnels are stopped and started again by Install-VpnEngine). Nothing else changes.
-            'UpdateEngine' { Install-VpnEngine -Source $EngineFile -Hash $EngineHash; $state='Updated' }
+            'UpdateEngine' {
+                Install-VpnEngine -Source $EngineFile -Hash $EngineHash; $state='Updated'
+                # 5.28.9 (GitHub #61): a tunnel added before 5.28.9 gets the account's CR right too (reconnect in place).
+                $svc='YumTunnel$'+$Name
+                if($UserSid -match '^S-1-5-21-\d+-\d+-\d+-\d+$' -and (Get-Service -Name $svc -ErrorAction SilentlyContinue)){
+                    Set-VpnServiceAccess -Service $svc -UserSid $UserSid
+                    $pr=Get-VpnServiceProblem -Service $svc -Image ''; if($pr){ throw $pr }
+                }
+            }
             default { throw 'Unknown request.' }
         }
     }catch{ $err+=$_.Exception.Message }

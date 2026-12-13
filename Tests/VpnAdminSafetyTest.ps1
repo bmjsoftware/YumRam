@@ -125,12 +125,18 @@ if(-not $Elevated){
 
     # 5. Service rights: this account may query, start and stop - never change, delete or re-permission.
     $sddl=Get-VpnServiceSddl -Current 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;S-1-5-21-1-2-3-1001)S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)' -UserSid 'S-1-5-21-1-2-3-1001'
-    Assert-That ($sddl -match '\(A;;CCLCRPWPLORC;;;S-1-5-21-1-2-3-1001\)S:\(AU;FA;' -and $sddl -notmatch 'CCDCLCSWRPWPDTLOCRSDRCWDWO;;;S-1-5-21') 'The rights are set fresh (a wider entry for the account is dropped) and the audit part is kept.'
+    Assert-That ($sddl -match '\(A;;CCLCRPWPLOCRRC;;;S-1-5-21-1-2-3-1001\)S:\(AU;FA;' -and $sddl -notmatch 'CCDCLCSWRPWPDTLOCRSDRCWDWO;;;S-1-5-21') 'The rights are set fresh (a wider entry for the account is dropped; 5.28.9: plus CR, the reconnect control) and the audit part is kept.'
     Assert-That (-not (Get-VpnSddlProblem -Sddl $sddl)) 'The new rights pass the check.'
     Assert-That ([bool](Get-VpnSddlProblem -Sddl 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCRPWP;;;S-1-5-21-1-2-3-1001)')) 'A user who may change the service is caught.'
     Assert-That ([bool](Get-VpnSddlProblem -Sddl 'D:(A;;WD;;;BU)') -and [bool](Get-VpnSddlProblem -Sddl 'D:(A;;GA;;;WD)') -and [bool](Get-VpnSddlProblem -Sddl 'D:(A;;SD;;;IU)')) 'Re-permission, full and delete rights for others are caught.'
     Assert-That (-not (Get-VpnSddlProblem -Sddl 'D:(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)')) 'Looking at the service is fine.'
     Note 'Service rights: OK'
+
+    # 5.28.9 (GitHub #61): Remove takes the tunnel's kill switch along (the engine's --unblock), its session marker only after.
+    $adm=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\VpnAdmin.ps1')); $cs=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\VpnTunnel.cs'))
+    Assert-That ($adm -match "Invoke-VpnTool -File \`$exe -Arguments \('--unblock \{0\}' -f \`$N\)" -and $adm -match 'if\(\$unblocked\)\{ \$gone\+=\(Join-Path \$script:VpnStatus \(\$Name\+''\.session''\)\) \}') 'Remove unblocks with the admin-only engine and keeps the marker when that failed.'
+    Assert-That ($adm -match [regex]::Escape("-cmatch '^[A-Za-z0-9_=+.-]{1,32}$'") -and $cs -match [regex]::Escape('@"\A[A-Za-z0-9_=+.-]{1,32}\z"')) 'The engine''s tools allow the same tunnel names as VpnAdmin.'
+    Note 'Unblock on Remove: OK'
 
     # 6. Folders: only admin-owned, protected folders pass; the WireGuard app must be the signed one in Program Files.
     Assert-That ([bool](Get-VpnFolderProblem -Path $tmp)) 'A folder the user owns is not admin-only.'

@@ -145,4 +145,33 @@ $l=Get-YumTunnelLiveness -Tunnel (& $tn $false $null $null '' $true) -Now $now
 Assert-That ($l.StateText -eq 'Off' -and $l.Text -match '^Not connected') 'Stopped: off.'
 $w=& $tn $true $null $null '' $true; $w.Engine='WireGuard'
 Assert-That ((Get-YumTunnelLiveness -Tunnel $w -Now $now).StateText -eq 'Connected') 'A WireGuard-app tunnel reports no handshake: service state only.'
+# 5.28.9 (GitHub #61): the engine stopped (crash, kill) and its kill switch still blocks: "Blocked", and Disconnect still shows.
+$b=& $tn $false $null $now.AddMinutes(-5) 'Connected' $true; $b | Add-Member -NotePropertyName Blocked -NotePropertyValue $true
+$l=Get-YumTunnelLiveness -Tunnel $b -Now $now
+Assert-That ($l.Level -eq 'Warning' -and $l.StateText -eq 'Blocked' -and $l.Text -match 'VPN stopped unexpectedly' -and $l.Text -match 'Press Disconnect') ('Blocked: warning with the way out. {0}' -f $l.Text)
+Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\WireGuard.ps1')) -match "\`$isOn=\(\`$t\.Running -or \(\`$t\.PSObject\.Properties\['Blocked'\] -and \[bool\]\`$t\.Blocked\)\)") 'A blocked tunnel keeps its Disconnect button.'
+$stDir=Join-Path $env:TEMP ('yumvpnst-'+[guid]::NewGuid().ToString('N').Substring(0,8)); [void][IO.Directory]::CreateDirectory($stDir)
+$realStatusFolder=${function:Get-YumVpnStatusFolder}
+try{
+    ${function:Get-YumVpnStatusFolder}={ $stDir }
+    $put={ param($state,$ks,$eng,$ageSec) $f=Join-Path $stDir 'bt.json'; [IO.File]::WriteAllText($f,('{{"Name":"bt","State":"{0}","KillSwitch":{1},"Engine":"{2}"}}' -f $state,$(if($ks){'true'}else{'false'}),$eng)); [IO.File]::SetLastWriteTimeUtc($f,$now.ToUniversalTime().AddSeconds(-$ageSec)) }
+    & $put 'Connected' $true '5.28.9.1' 90;  Assert-That (Test-YumTunnelBlockedByStoppedEngine -Name 'bt' -Now $now) 'Status Connected, kill switch on, not written for 90 s: blocked.'
+    & $put 'Connecting' $true '5.28.10.0' 61; Assert-That (Test-YumTunnelBlockedByStoppedEngine -Name 'bt' -Now $now) 'Connecting counts too (a newer engine as well).'
+    & $put 'Connected' $true '5.28.9.1' 30;  Assert-That (-not (Test-YumTunnelBlockedByStoppedEngine -Name 'bt' -Now $now)) 'Written 30 s ago: Windows may still restart it - not blocked yet.'
+    & $put 'Connected' $false '5.28.9.1' 90; Assert-That (-not (Test-YumTunnelBlockedByStoppedEngine -Name 'bt' -Now $now)) 'Kill switch off: nothing blocks.'
+    & $put 'Stopped' $true '5.28.9.1' 900;  Assert-That (-not (Test-YumTunnelBlockedByStoppedEngine -Name 'bt' -Now $now)) 'A clean stop: not blocked.'
+    & $put 'Connected' $true '5.28.8.2' 900; Assert-That (-not (Test-YumTunnelBlockedByStoppedEngine -Name 'bt' -Now $now)) 'An engine from before 5.28.9.1 took its filters along: not blocked.'
+    Assert-That (-not (Test-YumTunnelBlockedByStoppedEngine -Name 'nothere' -Now $now)) 'No status: not blocked.'
+} finally { ${function:Get-YumVpnStatusFolder}=$realStatusFolder; Remove-Item -LiteralPath $stDir -Recurse -Force -ErrorAction SilentlyContinue }
+# Disconnect of a stopped engine that left its kill switch: start then stop it (after a restart Windows may still have pending).
+$pl1=Get-YumTunnelDisconnectPlan -ServiceStatus 'Running' -State 'Connected' -AgeSeconds 1
+$pl2=Get-YumTunnelDisconnectPlan -ServiceStatus 'StartPending' -State '' -AgeSeconds 1
+$pl3=Get-YumTunnelDisconnectPlan -ServiceStatus 'Stopped' -State 'Connected' -AgeSeconds 90
+$pl4=Get-YumTunnelDisconnectPlan -ServiceStatus 'Stopped' -State 'Connecting' -AgeSeconds 4
+$pl5=Get-YumTunnelDisconnectPlan -ServiceStatus 'Stopped' -State 'Stopped' -AgeSeconds 4
+$pl6=Get-YumTunnelDisconnectPlan -ServiceStatus 'Stopped' -State 'Failed' -AgeSeconds 900
+$pl7=Get-YumTunnelDisconnectPlan -ServiceStatus 'Stopped' -State 'Connected' -AgeSeconds -50
+Assert-That ($pl1.Action -eq 'Stop' -and $pl2.Action -eq 'Stop' -and $pl1.WaitSeconds -eq 0) 'A running or starting engine is simply stopped.'
+Assert-That ($pl3.Action -eq 'StartStop' -and $pl3.WaitSeconds -eq 0 -and $pl4.Action -eq 'StartStop' -and $pl4.WaitSeconds -eq 16 -and $pl7.WaitSeconds -eq 20) 'A stopped engine whose status still says on: started then stopped, after waiting out a pending restart (at most 20 s).'
+Assert-That ($pl5.Action -eq 'None' -and $pl6.Action -eq 'None') 'A cleanly stopped or failed engine left nothing on: nothing to do.'
 Write-Host ("VpnTest passed. Network: {0}, {1}; VPN tunnels up: {2}." -f $(if($pl.Wifi){'Wi-Fi'}else{'wired/other'}),$(if($pl.Open){'open'}else{'password'}),$t.Count)

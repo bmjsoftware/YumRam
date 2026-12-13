@@ -299,6 +299,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [ ] **5.28.9 - VPN kill switch survives an engine crash** (#61; CEO security hardening, 2026-12-13): the filters are in a dynamic
   WFP session, so a crashed or killed YumTunnel.exe takes the kill switch with it. Persistent filters removed on Disconnect,
   plus service recovery; never a leak window between crash and restart.
+  Done on branch wt-vpn61 (engine 5.28.9.1, not pushed): persistent per-tunnel filters, crash restarts, BootId session marker, Blocked state, reconnect control 128, --block/--unblock/--boot-cleanup, YumTunnelUnblock; waiting for QA's elevated live test.
 - [ ] **5.28.9 - QA tool Block-VpnServer.ps1: bytes-after-block baseline** (QA, 2026-12-13): take the baseline after a status
   write (wait 3.5 s) or from the driver (Move-VpnPeer -Show), not right away. QA-only tool, outside the repo.
 - [x] (done in 5.28.8, group 6: What's using this drive window - UI\DiskUsageDialog.ps1; Health, Overview and drive lines share Get-YumDiskFullness, under 10% almost full / under 15% getting full) **a full drive other than C: needs its own button** (QA, 2026-12-12): "Open Disk cleanup" barely helps on
