@@ -25,6 +25,7 @@ $want=@(('YUMRAM-{0}.zip' -f $Version),('YUMRAM-Setup-{0}.exe' -f $Version))
 $tmp=Join-Path $env:TEMP ('yumram-sign-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $tmp | Out-Null
 $lines=New-Object Collections.Generic.List[string]
 $lines.Add($script:YumUpdateManifestHeader); $lines.Add('version: '+$Version)
+$files=@()
 try{
     foreach($n in $want){
         $a=$rel.assets | Where-Object { $_.name -eq $n } | Select-Object -First 1
@@ -35,7 +36,11 @@ try{
         if([string]$a.digest -ne ('sha256:'+$h)){ throw "$n downloaded with SHA-256 $h, but GitHub lists $($a.digest). Not signed." }
         $lines.Add('file: '+$n); $lines.Add('sha256: '+$h)
         "$n  $h"
+        $files+=$f
     }
+    # 5.28.8 (QA safety item): never sign what GitHub serves on its word alone - it must match a build of the tag made
+    # here (in a temporary worktree; this checkout, its branch and uncommitted work are never touched).
+    & (Join-Path $PSScriptRoot 'Test-ReleaseMatchesTag.ps1') -Zip $files[0] -Setup $files[1] -Version $Version
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 $text=(ConvertTo-YumCanonicalManifest -Text (($lines.ToArray()) -join "`n"))
 
