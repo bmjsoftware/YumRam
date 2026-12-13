@@ -249,6 +249,13 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] **5.28.8 #5 (OnAccent) - also Follow Windows' accent** (done 2026-12-12): button text 4.5:1 at rest, hover and
   pressed in all 17 themes; a Windows accent too close to the window is shaded (the owner's orange FF8C00 on light
   Windows becomes B16100: 4.18:1 on the window, white text 4.59:1); status colours 4.5:1; System exception dropped.
+- [ ] **5.28.9 (#59) - scan memory: collect on memory in use, not on bytes read** (QA run4, 2026-12-12): CollectAfterBytes
+  128 MB did 4x the full collections of 384 MB (731 vs 180 by the Steam folder, about 2,000 s in), each pausing all
+  workers 1-2 s with the threat database loaded - 18% fewer files at that point for about 50 MB less peak. 5.28.8 is
+  back at 384 MB. Try instead: a full collection only when GC.GetTotalMemory above the start passes a ceiling (e.g.
+  600-700 MB), with the bytes-read spacing as a floor; reuse read buffers (ArrayPool - only SegAt and Entropy read
+  buf.Length). Bench on Program Files (x86)\Steam with the chunk-alternating A/B, not only the 15k sample (the big
+  files are what trigger collections).
 - [ ] **5.28.9 - VpnTunnelNamesTest covers only 9 of 33 pages** (QA, 2026-12-12): its "every control a page looks up is
   in its XAML" check only sees `foreach($n in '...'){ $ui[$n]=$window.FindName($n)` within 6 lines of the XAML load.
   Missed: Settings, About, DiskCleanup (no space after "{"), Startup, WindowsBloat, Diagnostics, Intelligence,

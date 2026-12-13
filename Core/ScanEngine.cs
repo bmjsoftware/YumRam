@@ -2220,7 +2220,11 @@ namespace YumScan
         public long ScanMemoryBudget = 384L * 1024 * 1024;
         public long CompactAfterBytes = 32L * 1024 * 1024;
         public bool ForceCompact;   // tests: collect after every file
-        public long CollectAfterBytes = 128L * 1024 * 1024;   // 5.28.7 (#35): 0 = only when .NET decides. 5.28.8: 384 -> 128 MB - on the 30 biggest program files the peak above the start fell 678 -> 408 MB; on 15,000 files spread over the PC 593 -> 461 MB at 5% more time
+        // 5.28.7 (#35): 0 = only when .NET decides. 5.28.8 tried 128 MB (peak above the start on the 30 biggest program
+        // files 678 -> 408 MB), but a whole-PC run (QA run4) did 4x the full collections (731 vs 180 by the Steam folder),
+        // each pausing every worker 1-2 s with the threat database loaded: 18% fewer files at the same point for about
+        // 50 MB less peak. Back to 384 MB; a trigger on memory actually in use comes with the 5.28.9 speed work (#59).
+        public long CollectAfterBytes = 384L * 1024 * 1024;
         long costSinceCollect; public int Collections;
         static readonly HashSet<string> archiveExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             ".zip", ".jar", ".war", ".ear", ".apk", ".aab", ".xpi", ".crx", ".vsix", ".nupkg", ".whl", ".egg", ".epub",
