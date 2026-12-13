@@ -18,12 +18,13 @@
   Time limits: by default the per-file budget for regexes without a literal piece is turned off and every regex gets
   -RegexTimeoutSeconds (30 s), on both engines - so the comparison tests what the engines match, not how busy the PC
   was. -ProductionLimits keeps YUMRAM's own limits (then "partly checked" can differ by timing alone).
-  Resumable: progress goes to -State (default: a folder in %TEMP% named after the folders and sample size). Run the
-  same command again to continue where it stopped (Ctrl+C is safe); -Restart starts over. A summary (summary.md in the
-  state folder, also printed) comes at the end.
+  Resumable: progress goes to -State (default: a folder in %TEMP% named after the folders, the sample size and the two
+  engine sources - a changed engine starts its own). Run the same command again to continue where it stopped (Ctrl+C
+  is safe); -Restart starts over. A summary (summary.md in the state folder, also printed) comes at the end.
   Exit code: 0 = every file compared and identical; 1 = at least one difference; 2 = stopped before the end.
-  Usage:
+  Usage (folders as a list, or as one text with ";" between them):
     Tools\Compare-ScanEngines.ps1 -Folder 'C:\Program Files','C:\ProgramData',$env:USERPROFILE
+    powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Compare-ScanEngines.ps1 -Folder "C:\Program Files;C:\ProgramData;%USERPROFILE%"
     Tools\Compare-ScanEngines.ps1 -MaxFiles 4000      (evenly spread sample of System32 and Program Files)
 #>
 param(
@@ -45,17 +46,10 @@ $repoRoot=Split-Path -Parent $PSScriptRoot
 . (Join-Path $repoRoot 'App\Bootstrap.ps1')
 Initialize-YumConfig
 $script:Yum.Config.Logging=$false
-$Folder=@($Folder | Where-Object { $_ -and [IO.Directory]::Exists($_) } | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') })
+# Folders may also be given as one text with ";" between them (handy from cmd.exe or powershell -File).
+$Folder=@($Folder | ForEach-Object { [string]$_ -split ';' } | Where-Object { $_ -and [IO.Directory]::Exists($_) } | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') })
 if(-not $Folder.Count){ throw 'None of the folders exist.' }
 if($Threads -le 0){ $Threads=[Math]::Max(1,[Math]::Min([Environment]::ProcessorCount-1,8)) }
-if(-not $State){
-    $sha=[Security.Cryptography.SHA256]::Create()
-    try{ $key=(($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes((($Folder | ForEach-Object { $_.ToLowerInvariant() }) -join '|')+'|'+$MaxFiles)) | Select-Object -First 6 | ForEach-Object { $_.ToString('x2') }) -join '') }finally{ $sha.Dispose() }
-    $State=Join-Path $env:TEMP ('yum-compare-'+$key)
-}
-$State=[IO.Path]::GetFullPath($State)
-if($Restart -and [IO.Directory]::Exists($State)){ [IO.Directory]::Delete($State,$true) }
-if(-not [IO.Directory]::Exists($State)){ [void][IO.Directory]::CreateDirectory($State) }
 $utf8=New-Object Text.UTF8Encoding $false
 
 # ---------------------------------------------------------------- the two engines
@@ -118,6 +112,17 @@ function Add-CompareEngine([string]$Source,[string]$Ns){
 if($BaseSource){ $oldText=[IO.File]::ReadAllText($BaseSource) } else { $oldText=Get-CompareGitBlob $BaseCommit 'Core/ScanEngine.cs' }
 if(-not $NewSource){ $NewSource=Join-Path $repoRoot 'Core\ScanEngine.cs' }
 $newText=[IO.File]::ReadAllText($NewSource)
+# The progress folder belongs to these folders, this sample size and these two exact engine sources: another engine
+# (a later change) gets its own folder, so its results never mix with an earlier run's.
+function Get-CompareKey([string]$Text){
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{ return (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text)) | Select-Object -First 6 | ForEach-Object { $_.ToString('x2') }) -join '') }finally{ $sha.Dispose() }
+}
+$engineKey=Get-CompareKey ($oldText+'|'+$newText+'|'+$ProductionLimits+'|'+$RegexTimeoutSeconds)
+if(-not $State){ $State=Join-Path $env:TEMP ('yum-compare-'+(Get-CompareKey ((($Folder | ForEach-Object { $_.ToLowerInvariant() }) -join '|')+'|'+$MaxFiles+'|'+$engineKey))) }
+$State=[IO.Path]::GetFullPath($State)
+if($Restart -and [IO.Directory]::Exists($State)){ [IO.Directory]::Delete($State,$true) }
+if(-not [IO.Directory]::Exists($State)){ [void][IO.Directory]::CreateDirectory($State) }
 [Console]::Out.WriteLine(('Building the old engine ({0}) and the new engine ({1}) ...' -f $(if($BaseSource){$BaseSource}else{'commit '+$BaseCommit}),$NewSource))
 Add-CompareEngine $oldText 'YumScanBase'
 Add-CompareEngine $newText 'YumScanNew'
@@ -267,7 +272,7 @@ namespace YumCompare
 
 # ---------------------------------------------------------------- the file list (made once, kept for resuming)
 $listFile=Join-Path $State 'files.txt'; $infoFile=Join-Path $State 'info.txt'; $resFile=Join-Path $State 'results.tsv'; $sumFile=Join-Path $State 'summary.md'
-$info=('Folders: {0}; sample: {1}' -f ($Folder -join '; '),$(if($MaxFiles -gt 0){$MaxFiles}else{'all files'}))
+$info=('Folders: {0}; sample: {1}; engines {2}' -f ($Folder -join '; '),$(if($MaxFiles -gt 0){$MaxFiles}else{'all files'}),$engineKey)
 if([IO.File]::Exists($listFile) -and [IO.File]::Exists($infoFile) -and ([IO.File]::ReadAllText($infoFile)).Trim() -eq $info){
     $files=[IO.File]::ReadAllLines($listFile)
     [Console]::Out.WriteLine(('Resuming: {0:N0} files listed in {1}' -f $files.Count,$State))
