@@ -35,6 +35,14 @@ New-Item -ItemType Directory "$tmp\a","$tmp\b","$tmp\c" | Out-Null
         Assert-That ($dItem.Count -eq 1 -and $dItem[0].State -eq 'Bad' -and $dItem[0].Text -match 'D: \(Games\)' -and $dItem[0].Page -eq 'DiskCleanup') ('A nearly full second drive is named and opens Disk cleanup (got: {0}).' -f (($fs | ForEach-Object { $_.Name+'='+$_.State }) -join '; '))
         $cItem=@($fs | Where-Object { $_.Name -eq 'Enough free space' }); Assert-That ($cItem.Count -eq 1 -and $cItem[0].Text -match ('on '+$sysL)) 'The Windows drive keeps its own line.'
         Assert-That (-not @($fs | Where-Object { $_.Text -match 'E:|Z:|RECOVERY' }).Count) 'USB, network and letterless partitions are not health findings.'
+        Assert-That ($dItem[0].Advice -notmatch '::' -and $dItem[0].Advice -match 'File Explorer' -and $dItem[0].Advice -notmatch 'using my disk') ('The advice names a real button, no double colon (got: {0}).' -f $dItem[0].Advice)
+        Assert-That (-not ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\HealthCheck.ps1')) -match 'What''''s using my disk')) 'No advice points to a view YUMRAM does not have.'
+        # Percent free is rounded down, so the words never look better than the state: 14.9% free is "14%" (a Warning).
+        $script:YumTestDrives=@($script:YumTestDrives[0],[pscustomobject]@{Letter='D:';Label='';Type='Fixed';Free=149GB;Total=1000GB})
+        $w=@(Get-YumFreeSpaceHealth | Where-Object { $_.Name -like 'D:*' }); Assert-That ($w.Count -eq 1 -and $w[0].State -eq 'Warning' -and $w[0].Text -match '\(14% free\)' -and $w[0].Name -eq 'D: is 86% full') ('14.9% free reads 14% (got: {0} / {1}).' -f $w[0].Name,$w[0].Text)
+        # A `subst` drive reports its host drive's exact sizes: listed once, never counted twice.
+        $script:YumTestDrives=@($script:YumTestDrives[0],[pscustomobject]@{Letter='S:';Label='';Type='Fixed';Free=100GB;Total=200GB})
+        Assert-That (@(Get-YumLocalDrives).Count -eq 1) 'A subst drive (same sizes as the Windows drive) is not a second drive.'
         $script:YumTestDrives=@($script:YumTestDrives[0],[pscustomobject]@{Letter='D:';Label='';Type='Fixed';Free=500GB;Total=1000GB})
         $fs=@(Get-YumFreeSpaceHealth); Assert-That ($fs.Count -eq 1 -and $fs[0].State -eq 'Good' -and $fs[0].Text -match 'D: 500 GB free') 'Drives with room: one Good line that names them all.'
         $dl=Format-YumDiskLines ([pscustomobject]@{Disks=@();Drives=@([pscustomobject]@{Letter=$sysL;FreeGB=100;TotalGB=200},[pscustomobject]@{Letter='D:';FreeGB=50;TotalGB=1000})}) -SkipDrive $sysL
@@ -42,6 +50,21 @@ New-Item -ItemType Directory "$tmp\a","$tmp\b","$tmp\c" | Out-Null
         $dlg=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\DiskCleanupPage.ps1'))
         Assert-That ($dlg -match 'All \{0\} drives together gained \{1\}') 'After a cleanup the page says what all drives gained.'
     } finally { Remove-Variable -Name YumTestDrives -Scope Script -ErrorAction SilentlyContinue }
+    # An offline network drive (a NAS while away) or a CD drive is never asked IsReady - that can stall for seconds or spin
+    # up a disc. Fake DriveInfo objects count every IsReady read.
+    $script:IsReadyReads=@{}
+    function New-FakeDriveInfo([string]$Name,[string]$Type,[long]$Free,[long]$Total){
+        $o=[pscustomobject]@{Name=$Name;DriveType=$Type;VolumeLabel='';AvailableFreeSpace=$Free;TotalSize=$Total}
+        $o | Add-Member -MemberType ScriptProperty -Name IsReady -Value ([scriptblock]::Create("`$script:IsReadyReads['$Name']=1+[int]`$script:IsReadyReads['$Name']; `$true"))
+        $o
+    }
+    $script:YumTestDriveInfos=@((New-FakeDriveInfo ($sysL+'\') 'Fixed' 100GB 200GB),(New-FakeDriveInfo 'D:\' 'Fixed' 50GB 1000GB),(New-FakeDriveInfo 'E:\' 'Removable' 8GB 16GB),(New-FakeDriveInfo 'Z:\' 'Network' 1GB 100GB),(New-FakeDriveInfo 'R:\' 'CDRom' 1GB 4GB))
+    try{
+        Assert-That ((@(Get-YumLocalDrives).Letter -join ',') -eq ($sysL+',D:')) 'Real-style drive list: fixed drives only.'
+        [void](Get-YumLocalDrives -Removable); [void](Get-YumFreeSpaceHealth); [void](Get-YumLocalDrivesFree)
+        Assert-That (-not $script:IsReadyReads.ContainsKey('Z:\') -and -not $script:IsReadyReads.ContainsKey('R:\')) ('The network and CD drives were never asked IsReady (reads: {0}).' -f (($script:IsReadyReads.Keys | Sort-Object) -join ','))
+        Assert-That ($script:IsReadyReads.ContainsKey('D:\') -and $script:IsReadyReads.ContainsKey('E:\')) 'Fixed and USB drives are still checked.'
+    } finally { Remove-Variable -Name YumTestDriveInfos -Scope Script -ErrorAction SilentlyContinue }
     # 2. Offline report (no internet checks) runs and every line is well formed.
     $pr=[hashtable]::Synchronized(@{Done=0;Total=0;Step=''})
     $sw=[Diagnostics.Stopwatch]::StartNew(); $r=Get-YumHealthReport -Progress $pr -Offline

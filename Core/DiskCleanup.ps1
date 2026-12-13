@@ -324,23 +324,32 @@ function Get-YumRecycleBinFolders {
     # account's security ID). Other accounts' deleted files are never touched.
     $sid=''; try{ $sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value }catch{}
     if(-not $sid){ return @() }
-    @([IO.DriveInfo]::GetDrives() | Where-Object { try{ $_.IsReady -and $_.DriveType -in 'Fixed','Removable' }catch{$false} } | ForEach-Object { Join-Path $_.RootDirectory.FullName ('$Recycle.Bin\'+$sid) } | Where-Object { [IO.Directory]::Exists($_) })
+    @([IO.DriveInfo]::GetDrives() | Where-Object { try{ $_.DriveType -in 'Fixed','Removable' -and $_.IsReady }catch{$false} } | ForEach-Object { Join-Path $_.RootDirectory.FullName ('$Recycle.Bin\'+$sid) } | Where-Object { [IO.Directory]::Exists($_) })
 }
 
 function Get-YumLocalDrives {
     # 5.28.8 (owner: "it really only registars one drive usally os drive but shouldnt it do all"): every ready local drive
     # with a letter - C:, D:, ... (and USB drives with -Removable). Recovery and restore partitions have no letter, so
-    # Windows never lists them here and they are never looked at. Tests set $script:YumTestDrives to a fake list.
+    # Windows never lists them here and they are never looked at.
+    # The drive TYPE is checked before IsReady (QA): asking an offline network drive (a home NAS while away) or a CD/DVD
+    # drive whether it is ready can stall for seconds or spin up the disc. A `subst` drive is a folder of another
+    # drive and reports that drive's exact sizes, so a drive with the same total and free bytes as one already listed
+    # is left out (never counted twice in "all drives together").
+    # Tests: $script:YumTestDrives (finished rows) or $script:YumTestDriveInfos (DriveInfo-like objects).
     param([switch]$Removable)
     $sys=([string]$env:SystemDrive).TrimEnd('\').ToUpperInvariant()
     $types=@('Fixed'); if($Removable){ $types+='Removable' }
     $src=@(); try{ $tv=Get-Variable -Name YumTestDrives -Scope Script -ValueOnly -ErrorAction Stop; if($null -ne $tv){ $src=@($tv) } }catch{}
     if(-not $src.Count){
-        $src=@([IO.DriveInfo]::GetDrives() | ForEach-Object { try{ if($_.IsReady){ [pscustomobject]@{Letter=$_.Name.TrimEnd('\');Label=[string]$_.VolumeLabel;Type=[string]$_.DriveType;Free=[long]$_.AvailableFreeSpace;Total=[long]$_.TotalSize} } }catch{} })
+        $raw=$null; try{ $raw=Get-Variable -Name YumTestDriveInfos -Scope Script -ValueOnly -ErrorAction Stop }catch{}
+        if($null -eq $raw){ $raw=[IO.DriveInfo]::GetDrives() }
+        $src=@(@($raw) | ForEach-Object { try{ if([string]$_.DriveType -in $types -and $_.IsReady){ [pscustomobject]@{Letter=([string]$_.Name).TrimEnd('\');Label=[string]$_.VolumeLabel;Type=[string]$_.DriveType;Free=[long]$_.AvailableFreeSpace;Total=[long]$_.TotalSize} } }catch{} })
     }
-    @($src | Where-Object { $_ -and [string]$_.Type -in $types -and [long]$_.Total -gt 0 -and [string]$_.Letter -match '^[A-Za-z]:$' } | ForEach-Object {
+    $rows=@($src | Where-Object { $_ -and [string]$_.Type -in $types -and [long]$_.Total -gt 0 -and [string]$_.Letter -match '^[A-Za-z]:$' } | ForEach-Object {
         [pscustomobject]@{Letter=([string]$_.Letter).ToUpperInvariant();Label=[string]$_.Label;Type=[string]$_.Type;Free=[long]$_.Free;Total=[long]$_.Total;IsSystem=(([string]$_.Letter).ToUpperInvariant() -eq $sys)}
     } | Sort-Object @{e={-not $_.IsSystem}},Letter)
+    $seen=@{}
+    @(foreach($r in $rows){ $k=('{0}|{1}' -f $r.Total,$r.Free); if(-not $seen.ContainsKey($k)){ $seen[$k]=1; $r } })
 }
 
 function Get-YumLocalDrivesFree {
@@ -351,7 +360,7 @@ function Get-YumLocalDrivesFree {
 
 function Get-YumFixedDriveRoots {
     # Every ready local drive (fixed or USB): C:\, D:\ … Network drives are left alone.
-    @([IO.DriveInfo]::GetDrives() | Where-Object { try{ $_.IsReady -and $_.DriveType -in 'Fixed','Removable' }catch{$false} } | ForEach-Object { $_.RootDirectory.FullName })
+    @([IO.DriveInfo]::GetDrives() | Where-Object { try{ $_.DriveType -in 'Fixed','Removable' -and $_.IsReady }catch{$false} } | ForEach-Object { $_.RootDirectory.FullName })
 }
 
 function Get-YumSteamLibraries {

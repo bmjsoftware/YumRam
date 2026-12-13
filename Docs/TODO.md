@@ -251,6 +251,11 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   toggles are 2.12:1 on the window, 2.33:1 on cards. The 16 fixed themes are all 3.85:1 or more. When #5 picks the text
   colour on the accent, also darken (light) or lighten (dark) a Windows accent until it is 3:1 on Bg and Surface, then
   drop the System exception in ThemeContrastTest.
+- [ ] **5.28.9 - a full drive other than C: needs its own button** (QA, 2026-12-12): "Open Disk cleanup" barely helps on
+  a full D: (the junk is on C:; only D:'s Recycle Bin is freed). Give that health line a button that opens D: itself, or
+  better (do it ourselves) bring back an in-app biggest-folders view - Get-YumDiskUsage exists but has no page. Also
+  line up the thresholds: the dashboard says "almost full" under 10% free, the health check warns under 15%.
+  (Rounding was fixed in 5.28.8: percent free rounds down.)
 - [ ] **5.28.9 - unknown saved theme name** (QA, 2026-12-12; not new): a saved name YUMRAM never had (e.g. 'Nonsense')
   still draws Classic's dark colours and no card is ticked in Settings. Map it to System (Follow Windows) in
   Resolve-YumThemeName and rewrite the config, like the merged names.

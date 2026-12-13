@@ -113,7 +113,7 @@ function Update-YumDiskSummary {
     # 5.27.3 (user: "disk cleanup for more than one drive"): the other drives' free space under the Windows drive.
     try{
         $sys=([string]$env:SystemDrive).TrimEnd('\').ToUpperInvariant()
-        $others=@([IO.DriveInfo]::GetDrives() | Where-Object { try{ $_.IsReady -and $_.DriveType -in 'Fixed','Removable' -and $_.TotalSize -gt 0 -and $_.Name.TrimEnd('\').ToUpperInvariant() -ne $sys }catch{$false} })
+        $others=@([IO.DriveInfo]::GetDrives() | Where-Object { try{ $_.DriveType -in 'Fixed','Removable' -and $_.IsReady -and $_.TotalSize -gt 0 -and $_.Name.TrimEnd('\').ToUpperInvariant() -ne $sys }catch{$false} })
         if($others.Count){
             $ui.SumDrivesMore.Text=(($others | ForEach-Object { '{0} {1} free' -f $_.Name.TrimEnd('\'),(Format-YumBytes $_.AvailableFreeSpace) }) -join '  •  ')
             $ui.SumDrivesMore.ToolTip=(($others | ForEach-Object { $pct=[math]::Round(100*(1-$_.AvailableFreeSpace/[double]$_.TotalSize)); '{0} {1}: {2} free of {3} ({4}% full)' -f $_.Name.TrimEnd('\'),$(if($_.VolumeLabel){$_.VolumeLabel}else{'Local disk'}),(Format-YumBytes $_.AvailableFreeSpace),(Format-YumBytes $_.TotalSize),$pct }) -join "`n")
