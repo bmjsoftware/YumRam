@@ -174,7 +174,7 @@ Assert-That ((Get-YumTunnelLiveness -Tunnel $w -Now $now).StateText -eq 'Connect
 # 5.28.9 (GitHub #61): the engine stopped (crash, kill) and its kill switch still blocks: "Blocked", and Disconnect still shows.
 $b=& $tn $false $null $now.AddMinutes(-5) 'Connected' $true; $b | Add-Member -NotePropertyName Blocked -NotePropertyValue $true
 $l=Get-YumTunnelLiveness -Tunnel $b -Now $now
-Assert-That ($l.Level -eq 'Warning' -and $l.StateText -eq 'Blocked' -and $l.Text -match 'VPN stopped unexpectedly' -and $l.Text -match 'Press Disconnect') ('Blocked: warning with the way out. {0}' -f $l.Text)
+Assert-That ($l.Level -eq 'Warning' -and $l.StateText -eq 'Blocked' -and $l.Text -match 'VPN stopped unexpectedly' -and $l.Text -match 'Press Reconnect, or turn the VPN off') ('Blocked: warning with the way out. {0}' -f $l.Text)
 Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\WireGuard.ps1')) -match "\`$isOn=\(\`$t\.Running -or \(\`$t\.PSObject\.Properties\['Blocked'\] -and \[bool\]\`$t\.Blocked\)\)") 'A blocked tunnel keeps its Disconnect button.'
 $stDir=Join-Path $env:TEMP ('yumvpnst-'+[guid]::NewGuid().ToString('N').Substring(0,8)); [void][IO.Directory]::CreateDirectory($stDir)
 $realStatusFolder=${function:Get-YumVpnStatusFolder}

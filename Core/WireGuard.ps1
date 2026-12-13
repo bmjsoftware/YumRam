@@ -239,7 +239,7 @@ function Get-YumTunnelLiveness {
     $ks=if($Tunnel.KillSwitch){'kill switch on (nothing leaks if the tunnel drops)'}else{'kill switch off (only some traffic goes through it)'}
     # 5.28.9 (GitHub #61): the engine stopped unexpectedly and its kill switch still blocks (Test-YumTunnelBlockedByStoppedEngine).
     $blocked=$false; try{ if($Tunnel.PSObject.Properties['Blocked']){ $blocked=[bool]$Tunnel.Blocked } }catch{}
-    if($blocked){ return [pscustomobject]@{Level='Warning';StateText='Blocked';Text='The VPN stopped unexpectedly. Your internet stays blocked so nothing goes around the VPN. Press Disconnect to get your internet back, then connect again.'} }
+    if($blocked){ return [pscustomobject]@{Level='Warning';StateText='Blocked';Text='The VPN stopped unexpectedly. Your internet stays blocked, so nothing goes around the VPN. Press Reconnect, or turn the VPN off for internet without it.'} }
     if($Tunnel.Error){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Did not connect: {0}' -f $Tunnel.Error)} }
     if(-not $Tunnel.Running){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Not connected - {0}.' -f $ks)} }
     $hs=$null; try{ if($Tunnel.LastHandshake){ $hs=[datetime]$Tunnel.LastHandshake } }catch{}

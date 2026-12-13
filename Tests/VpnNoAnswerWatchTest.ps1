@@ -44,10 +44,21 @@ Invoke-YumVpnLivenessWatch
 Assert-That ([string]$script:Yum['VpnNoAnswer'] -eq '' -and $script:notices.Count -eq 1) 'A status file older than 15 s is not read as No answer.'
 $script:fake.Updated=(Get-Date).ToUniversalTime().ToString('o')
 
+# GitHub #61: the engine is gone (restarts ran out) and its kill switch still blocks - "VPN stopped unexpectedly", once.
+$script:blockedNow=$true
+function Test-YumTunnelBlockedByStoppedEngine { param([string]$Name,[datetime]$Now) $script:blockedNow -and $Name -eq 'yum-test' }
+$script:Yum['VpnWatchAt']=$null
+Invoke-YumVpnLivenessWatch
+Assert-That ([string]$script:Yum['VpnNoAnswer'] -eq 'yum-test' -and $script:notices.Count -eq 2 -and $script:notices[1].Title -match 'VPN stopped unexpectedly' -and $script:notices[1].Text -match 'stays blocked') ('A blocked, stopped engine is said as such (got {0}).' -f $script:notices.Count)
+$script:Yum['VpnWatchAt']=$null; Invoke-YumVpnLivenessWatch
+Assert-That ($script:notices.Count -eq 2) 'Said once.'
+$script:blockedNow=$false; $script:fake.LastHandshake=(Get-Date).AddSeconds(-5).ToUniversalTime().ToString('o'); $script:fake.RxBytes+=500; $script:Yum['VpnWatchAt']=$null; Invoke-YumVpnLivenessWatch
+Assert-That ([string]$script:Yum['VpnNoAnswer'] -eq '') 'Cleared once it is not blocked any more.'
+
 # Turned off: nothing to watch.
 $script:fake.State='Stopped'; $script:Yum['VpnWatchAt']=$null
 Invoke-YumVpnLivenessWatch
-Assert-That ([string]$script:Yum['VpnNoAnswer'] -eq '' -and $script:notices.Count -eq 1) 'A stopped tunnel is not watched.'
+Assert-That ([string]$script:Yum['VpnNoAnswer'] -eq '' -and $script:notices.Count -eq 2) 'A stopped tunnel is not watched.'
 
 # The tray's "Reconnect the VPN": opens the VPN page; once its list shows the tunnel not answering, the page reconnects it.
 $script:opened=0; $script:acted=New-Object System.Collections.ArrayList

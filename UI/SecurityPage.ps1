@@ -87,7 +87,8 @@ function Update-YumVpnHero {
         $ui.SumFix.Text=$(if($on[0].Data -and -not [bool]$on[0].Data.KillSwitch){'The VPN server stopped answering, so websites may not load. Press Reconnect, or turn the VPN off.'}else{'The VPN server stopped answering. The kill switch keeps blocking, so nothing goes around the VPN. Press Reconnect, or turn the VPN off for internet without it.'})
         if($ui.Contains('HeroOff')){ $ui.HeroOff.Visibility='Visible' }
         $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource('Warning')
-        if(Test-YumVpnRepairNeeded -Tunnel $on[0].Data){ $ui.SumFix.Text='This VPN needs a repair: press Turn VPN off, then Connect - YUMRAM repairs it (Windows asks for permission once).' }
+        if($on[0].Data -and $on[0].Data.PSObject.Properties['Blocked'] -and [bool]$on[0].Data.Blocked){ $ui.SumFix.Text='The VPN stopped unexpectedly. Your internet stays blocked, so nothing goes around the VPN. Press Reconnect, or turn the VPN off for internet without it.' }
+        elseif(Test-YumVpnRepairNeeded -Tunnel $on[0].Data){ $ui.SumFix.Text='This VPN needs a repair: press Turn VPN off, then Connect - YUMRAM repairs it (Windows asks for permission once).' }
         $ui.HeroAct.Content='Reconnect'; $ui.HeroAct.Tag=$on[0]; $ui.HeroAct.Visibility='Visible'; $State['HeroAction']='wgreconnect'
         try{ Invoke-YumVpnPendingReconnect -State $State }catch{}
     } elseif($on.Count){
@@ -172,7 +173,8 @@ function Update-YumVpnSimple {
         $ui.BigPowerText.Text='Reconnect'   # 5.28.9 (GitHub #60): see Update-YumVpnHero
         $ui.BigState.Text='VPN not working'
         $ui.BigSub.Text=$(if($on[0].Row.Data -and -not [bool]$on[0].Row.Data.KillSwitch){'The VPN server stopped answering, so websites may not load. Press Reconnect, or turn the VPN off.'}else{'The VPN server stopped answering. The kill switch keeps blocking, so nothing goes around the VPN. Press Reconnect, or turn the VPN off for internet without it.'})
-        if(Test-YumVpnRepairNeeded -Tunnel $on[0].Row.Data){ $ui.BigSub.Text='This VPN needs a repair: press Turn VPN off, then Connect - YUMRAM repairs it (Windows asks for permission once).' }
+        if($on[0].Row.Data -and $on[0].Row.Data.PSObject.Properties['Blocked'] -and [bool]$on[0].Row.Data.Blocked){ $ui.BigSub.Text='The VPN stopped unexpectedly. Your internet stays blocked, so nothing goes around the VPN. Press Reconnect, or turn the VPN off for internet without it.' }
+        elseif(Test-YumVpnRepairNeeded -Tunnel $on[0].Row.Data){ $ui.BigSub.Text='This VPN needs a repair: press Turn VPN off, then Connect - YUMRAM repairs it (Windows asks for permission once).' }
     } elseif($on.Count){
         $ui.BigPower.Background=$ui.BigState.TryFindResource('Success'); $ui.BigPower.Foreground=$ui.BigState.TryFindResource('Bg')
         $ui.BigPowerText.Text='Disconnect'
@@ -248,8 +250,10 @@ function Invoke-YumVpnLivenessWatch {
     foreach($t in @(Get-YumWireGuardList)){
         $eng=$(if($t.PSObject.Properties['Engine'] -and [string]$t.Engine){[string]$t.Engine}else{'WireGuard'}); if($eng -ne 'YUMRAM'){ continue }
         $st=Get-YumOwnTunnelStatus -Name ([string]$t.Name); if($null -eq $st -or [string]$st.State -notin 'Connected','Connecting'){ continue }
-        # The engine rewrites its file every 3 s: an older file means it is not running (crashed - GitHub #61's guard
-        # says that), not that the server stopped answering.
+        # GitHub #61: the engine is gone (restarts ran out) but its kill switch still blocks - said as such, not "No answer".
+        if($(try{ [bool](Test-YumTunnelBlockedByStoppedEngine -Name ([string]$t.Name) -Now $now) }catch{ $false })){ $bad=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Blocked=$true}; try{ $bad.Label=Get-YumVpnTunnelDisplayLabel ([pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Server=[string]$t.Server;Provider=[string]$t.Provider}) }catch{}; break }
+        # The engine rewrites its file every 3 s: an older file means it is not running (a crash restart is on its way, or
+        # the check above says it is blocked), not that the server stopped answering.
         $upd=$null; try{ if($st.PSObject.Properties['Updated'] -and [string]$st.Updated){ $upd=[datetime]::Parse([string]$st.Updated).ToLocalTime() } }catch{}
         if($upd -and ($now-$upd).TotalSeconds -gt 15){ continue }
         $hs=$null; $started=$null
@@ -258,14 +262,21 @@ function Invoke-YumVpnLivenessWatch {
         try{ if($st.PSObject.Properties['RxBytes']){ Add-YumTunnelTrafficSample -Name ([string]$t.Name) -Rx ([long]$st.RxBytes) -Tx ([long]$st.TxBytes) -Now $now } }catch{}
         $tun=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Server=[string]$t.Server;Provider=[string]$t.Provider;KillSwitch=[bool]$t.KillSwitch;Engine='YUMRAM';Running=$true;Error='';LastHandshake=$hs;EngineState=[string]$st.State;Started=$started}
         $l=Get-YumTunnelLiveness -Tunnel $tun -Now $now
-        if($l.Level -eq 'Warning'){ $bad=[pscustomobject]@{Name=[string]$t.Name;Label=(Get-YumVpnTunnelDisplayLabel $tun)}; break }
+        if($l.Level -eq 'Warning'){ $bad=[pscustomobject]@{Name=[string]$t.Name;Label=(Get-YumVpnTunnelDisplayLabel $tun);Blocked=$false}; break }
     }
-    $was=[string]$script:Yum['VpnNoAnswer']; $script:Yum['VpnNoAnswer']=$(if($bad){$bad.Name}else{''})
-    if($bad -and $was -ne $bad.Name){
+    $was=[string]$script:Yum['VpnWatchKey']; $key=$(if($bad){'{0}|{1}' -f $bad.Name,[bool]$bad.Blocked}else{''})
+    $script:Yum['VpnNoAnswer']=$(if($bad){$bad.Name}else{''}); $script:Yum['VpnWatchKey']=$key
+    if($bad -and $was -ne $key){
+        if($bad.Blocked){
+            try{ Write-YumLog ('VPN: {0} stopped unexpectedly; its kill switch still blocks.' -f $bad.Name) }catch{}
+            try{ Show-YumTrayNotice -Title ('VPN stopped unexpectedly: {0}' -f $bad.Label) -Text 'Your internet stays blocked, so nothing goes around the VPN. Click here to Reconnect or turn the VPN off.' -Warning -OnClick 'vpn' }catch{}
+            try{ Show-YumToast -Text ('The VPN stopped unexpectedly ({0}). Your internet stays blocked - open the VPN page to Reconnect or turn the VPN off.' -f $bad.Label) -Kind 'Warn' -Seconds 8 }catch{}
+        } else {
         try{ Write-YumLog ('VPN: {0} stopped answering.' -f $bad.Name) }catch{}
         $msg='Websites may not load. Click here to Reconnect or turn the VPN off - or right-click the YUMRAM icon.'
         try{ Show-YumTrayNotice -Title ('VPN not answering: {0}' -f $bad.Label) -Text $msg -Warning -OnClick 'vpn' }catch{}
         try{ Show-YumToast -Text ('The VPN server stopped answering ({0}). Open the VPN page and press Reconnect.' -f $bad.Label) -Kind 'Warn' -Seconds 8 }catch{}
+        }
         try{ $pg=$script:Yum.Pages['Vpn']; if($pg -and $pg.Window.Tag){ Update-YumWireGuardRows -State $pg.Window.Tag } }catch{}
     }
 }
@@ -876,6 +887,21 @@ function Invoke-YumSecurityAction {
                 if($null -eq $r -or [string]$r.Action -ne 'wgdisconnect' -or $State['WgConnectingNow']){ return }
                 $t=$r.Data
                 try{ Write-YumLog ('VPN: reconnecting {0} (the server stopped answering).' -f [string]$t.Name) }catch{}
+                # GitHub #61: the engine stopped unexpectedly and its kill switch still blocks - starting it again takes the
+                # block over (a crash restart: protected, never gives up). No prompt.
+                if($t.PSObject.Properties['Blocked'] -and [bool]$t.Blocked){
+                    $ui.Details.Text=('Reconnecting {0}…' -f $t.Label); $State.WgConnecting=$t; $State['WgConnectingNow']=$true; try{ Update-YumVpnSimple -State $State }catch{}
+                    Start-YumSecurityJob -State $State -Argument ([pscustomobject]@{Name=[string]$t.Name}) -Work { param($a)
+                        if(-not (Set-YumWireGuardTunnelState -Name $a.Name -Connect $true)){ return [pscustomobject]@{Sent=$false;Ok=$false} }
+                        [pscustomobject]@{Sent=$true;Ok=[bool](Wait-YumWireGuardTraffic -Seconds 30 -Name $a.Name)} } -Done { param($st,$res) $tt=$st.WgConnecting; $st['WgConnectingNow']=$false
+                        $rr=$res | Select-Object -Last 1
+                        $m=if($null -eq $rr -or -not [bool]$rr.Sent){ 'Windows did not let YUMRAM start the VPN again. Press Turn VPN off for internet without the VPN.' }
+                           elseif([bool]$rr.Ok){ 'VPN connected again: {0}.' -f $tt.Label }
+                           else{ 'The VPN {0} is still not connected. The kill switch keeps blocking, so nothing goes around the VPN. Press Reconnect again later, or Turn VPN off for internet without the VPN.' -f $tt.Label }
+                        $st.Ui.Details.Text=$m; try{ Show-YumToast -Text $m -Kind $(if($rr -and [bool]$rr.Ok){'Ok'}else{'Warn'}) -Seconds 8 }catch{}; try{ Write-YumLog ('VPN: {0}' -f $m) }catch{}
+                        try{ Update-YumVpnSimple -State $st }catch{}; Update-YumWireGuardRows -State $st }
+                    return
+                }
                 if(Test-YumTunnelReconnectInPlace -Name ([string]$t.Name)){
                     $ui.Details.Text=('Reconnecting {0}…' -f $t.Label); $State.WgConnecting=$t; $State['WgConnectingNow']=$true; try{ Update-YumVpnSimple -State $State }catch{}
                     Start-YumSecurityJob -State $State -Argument ([pscustomobject]@{Name=[string]$t.Name}) -Work { param($a)
