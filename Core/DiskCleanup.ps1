@@ -77,7 +77,7 @@ public static class YumDiskWalk {
         if (delete) { dirs.Reverse(); foreach (var d in dirs) { try { d.Refresh(); if (d.Exists && d.CreationTimeUtc <= cutoff && d.GetFileSystemInfos().Length == 0) d.Delete(); } catch { } } }
         return r;
     }
-    public sealed class Entry { public string Name; public string Path; public long Bytes; public long Files; public bool IsFolder; public DateTime Modified; }
+    public sealed class Entry { public string Name; public string Path; public long Bytes; public long Files; public bool IsFolder; public DateTime Modified; public bool Private; public long Denied; }   // 5.28.8: Private = Windows did not let YUMRAM open this folder; Denied = folders inside it it could not open
     public sealed class Usage { public List<Entry> Folders = new List<Entry>(); public List<Entry> TopFiles = new List<Entry>(); public long Bytes; public long Files; public long Denied; public bool Cancelled; public Dictionary<string,long> TypeBytes = new Dictionary<string,long>(); public Dictionary<string,long> TypeFiles = new Dictionary<string,long>(); }
     // 5.28.8 (What's using this drive): live counters for the window and a Stop that ends the walk between files.
     public sealed class Progress { public volatile bool Cancel; public long Files; public long Bytes; public volatile string Current = ""; }
@@ -134,7 +134,7 @@ public static class YumDiskWalk {
                 while (stack.Count > 0) {
                     if (p != null && p.Cancel) { u.Cancelled = true; break; }
                     var d = stack.Pop(); FileSystemInfo[] items;
-                    try { items = d.GetFileSystemInfos(); } catch { u.Denied++; continue; }
+                    try { items = d.GetFileSystemInfos(); } catch { u.Denied++; e.Denied++; if (d == dir) e.Private = true; continue; }
                     foreach (var x in items) {
                         try {
                             if ((x.Attributes & FileAttributes.ReparsePoint) != 0) continue;
@@ -147,7 +147,7 @@ public static class YumDiskWalk {
             } catch { u.Denied++; }
         }
         if (loose.Files > 0) u.Folders.Add(loose);
-        u.Folders.Sort((a, b) => b.Bytes.CompareTo(a.Bytes));
+        u.Folders.Sort((a, b) => a.Private != b.Private ? (a.Private ? 1 : -1) : b.Bytes.CompareTo(a.Bytes));   // private folders last
         top.Sort((a, b) => b.Bytes.CompareTo(a.Bytes)); if (top.Count > topFiles) top.RemoveRange(topFiles, top.Count - topFiles);
         u.TopFiles = top;
         foreach (var e in u.Folders) { u.Bytes += e.Bytes; u.Files += e.Files; }
@@ -576,7 +576,9 @@ function Get-YumDiskUsage {
     $sw=[Diagnostics.Stopwatch]::StartNew()
     $u=[YumDiskWalk]::Analyze($Path,$TopFiles,$Progress)
     $total=[math]::Max([double]1,[double]$u.Bytes)
-    $folders=@($u.Folders | Select-Object -First 60 | ForEach-Object { [pscustomobject]@{Name=$_.Name;Path=$_.Path;IsFolder=$_.IsFolder;Bytes=$_.Bytes;SizeText=(Format-YumBytes $_.Bytes);Share=[math]::Round(100*$_.Bytes/$total,1);ShareText=('{0:N0}%' -f (100*$_.Bytes/$total));Files=$_.Files;FilesText=$(if([long]$_.Files -eq 1){'1 file'}else{'{0:N0} files' -f $_.Files})} })
+    # 5.28.8 (QA): a folder Windows keeps private never reads as an empty folder (0 bytes, 0 files): it says so, sorts last
+    # and cannot be opened from the window.
+    $folders=@($u.Folders | Select-Object -First 60 | ForEach-Object { [pscustomobject]@{Name=$_.Name;Path=$_.Path;IsFolder=$_.IsFolder;Bytes=$_.Bytes;SizeText=$(if([bool]$_.Private){'Private'}else{Format-YumBytes $_.Bytes});Share=$(if([bool]$_.Private){0}else{[math]::Round(100*$_.Bytes/$total,1)});ShareText=$(if([bool]$_.Private){''}else{'{0:N0}%' -f (100*$_.Bytes/$total)});Files=$_.Files;FilesText=$(if([bool]$_.Private){'not opened'}elseif([long]$_.Files -eq 1){'1 file'}else{'{0:N0} files' -f $_.Files});Private=[bool]$_.Private;Denied=[long]$_.Denied;Display=$(if([bool]$_.Private){$_.Name+'  (Windows keeps it private)'}elseif([long]$_.Denied -gt 0){'{0}  (+{1:N0} private)' -f $_.Name,[long]$_.Denied}else{$_.Name})} })
     $files=@($u.TopFiles | ForEach-Object { [pscustomobject]@{Name=$_.Name;Path=$_.Path;Folder=[IO.Path]::GetDirectoryName($_.Path);Bytes=$_.Bytes;SizeText=(Format-YumBytes $_.Bytes);Modified=$_.Modified.ToString('yyyy-MM-dd')} })
     [pscustomobject]@{Path=$Path;Folders=$folders;TopFiles=$files;Bytes=$u.Bytes;Files=$u.Files;Denied=$u.Denied;Cancelled=[bool]$u.Cancelled;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1)}
 }

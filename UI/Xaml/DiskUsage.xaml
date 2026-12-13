@@ -37,7 +37,7 @@
             <ListView.View><GridView>
               <GridViewColumn Header="Folder" Width="260">
                 <GridViewColumn.CellTemplate><DataTemplate>
-                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"/>
+                  <TextBlock Text="{Binding Display}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"/>
                 </DataTemplate></GridViewColumn.CellTemplate>
               </GridViewColumn>
               <GridViewColumn Header="Size" Width="96">

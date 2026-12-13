@@ -36,6 +36,9 @@ function Get-YumDiskUsageParent {
 function Start-YumDiskUsageMeasure {
     param([hashtable]$State,[string]$Path)
     Stop-YumDiskUsageMeasure -State $State
+    # 5.28.8 (QA): a measurement that is replaced is set aside and freed once it has stopped (Update-YumDiskUsageTick),
+    # not left with its runspace until YUMRAM exits.
+    if($null -ne $State['Job']){ if($null -eq $State['Old']){ $State.Old=New-Object System.Collections.ArrayList }; [void]$State.Old.Add($State.Job); $State.Job=$null }
     $ui=$State.Ui; $State.Path=$Path
     $ui.Where.Text=$Path; $ui.Where.ToolTip=$Path
     $ui.Up.IsEnabled=[bool](Get-YumDiskUsageParent -Path $Path)
@@ -61,13 +64,15 @@ function Start-YumDiskUsageMeasure {
 function Update-YumDiskUsageTick {
     param([hashtable]$State)
     $j=$State.Job; $ui=$State.Ui
-    if($null -eq $j){ $State.Timer.Stop(); return }
+    $old=$State['Old']
+    if($null -ne $old){ foreach($o in @($old)){ if($o.Handle.IsCompleted){ try{ [void]$o.Ps.EndInvoke($o.Handle) }catch{}; try{ $o.Ps.Dispose() }catch{}; [void]$old.Remove($o) } } }
+    if($null -eq $j){ if($null -eq $old -or $old.Count -eq 0){ $State.Timer.Stop() }; return }
     $p=$j.Progress
     if(-not $j.Handle.IsCompleted){
         $ui.Details.Text=('Measuring… {0:N0} files, {1} so far{2}' -f [long]$p.Files,(Format-YumBytes ([long]$p.Bytes)),$(if([string]$p.Current){'  •  '+[IO.Path]::GetFileName(([string]$p.Current).TrimEnd('\'))}else{''}))
         return
     }
-    $State.Timer.Stop(); $State.Job=$null
+    $State.Job=$null; if($null -eq $old -or $old.Count -eq 0){ $State.Timer.Stop() }
     $u=$null; $failed=$false
     try{ $u=@($j.Ps.EndInvoke($j.Handle) | Where-Object { $null -ne $_ }) | Select-Object -Last 1 }catch{ $failed=$true; try{ Write-YumLogException -Context 'What''s using this drive' -Exception $_.Exception }catch{} }
     try{ $j.Ps.Dispose() }catch{}
@@ -97,7 +102,8 @@ function Get-YumDiskUsageExplorerTarget {
     param([hashtable]$State)
     $ui=$State.Ui
     $f=$ui.Folders.SelectedItem
-    if($null -ne $f -and [bool]$f.IsFolder -and [IO.Directory]::Exists([string]$f.Path)){ return @{Args=('"{0}"' -f $f.Path)} }
+    # 5.28.8: a folder Windows keeps private is not opened (File Explorer would offer to change its permissions).
+    if($null -ne $f -and [bool]$f.IsFolder -and -not [bool]$f.Private -and [IO.Directory]::Exists([string]$f.Path)){ return @{Args=('"{0}"' -f $f.Path)} }
     $x=$ui.Files.SelectedItem
     if($null -ne $x -and [IO.File]::Exists([string]$x.Path)){ return @{Args=('/select,"{0}"' -f $x.Path)} }
     if([IO.Directory]::Exists([string]$State.Path)){ return @{Args=('"{0}"' -f $State.Path)} }
@@ -126,13 +132,13 @@ function Show-YumDiskUsage {
         $ui.Rescan.Add_Click({param($s,$e) $st=$s.Tag; if($st.Path){ Start-YumDiskUsageMeasure -State $st -Path $st.Path } })
         $ui.Stop.Add_Click({param($s,$e) Stop-YumDiskUsageMeasure -State $s.Tag; $s.Tag.Ui.Details.Text='Stopping…' })
         $ui.Up.Add_Click({param($s,$e) $st=$s.Tag; $up=Get-YumDiskUsageParent -Path $st.Path; if($up){ Start-YumDiskUsageMeasure -State $st -Path $up } })
-        $ui.Folders.Add_MouseDoubleClick({param($s,$e) $st=$s.Tag; $r=$s.SelectedItem; if($r -and [bool]$r.IsFolder -and [IO.Directory]::Exists([string]$r.Path)){ Start-YumDiskUsageMeasure -State $st -Path ([string]$r.Path) } })
-        $ui.Folders.Add_KeyDown({param($s,$e) if($e.Key -eq 'Return'){ $st=$s.Tag; $r=$s.SelectedItem; if($r -and [bool]$r.IsFolder -and [IO.Directory]::Exists([string]$r.Path)){ $e.Handled=$true; Start-YumDiskUsageMeasure -State $st -Path ([string]$r.Path) } } elseif($e.Key -eq 'Back'){ $e.Handled=$true; $st=$s.Tag; $up=Get-YumDiskUsageParent -Path $st.Path; if($up){ Start-YumDiskUsageMeasure -State $st -Path $up } } })
+        $ui.Folders.Add_MouseDoubleClick({param($s,$e) $st=$s.Tag; $r=$s.SelectedItem; if($r -and [bool]$r.IsFolder -and -not [bool]$r.Private -and [IO.Directory]::Exists([string]$r.Path)){ Start-YumDiskUsageMeasure -State $st -Path ([string]$r.Path) } })
+        $ui.Folders.Add_KeyDown({param($s,$e) if($e.Key -eq 'Return'){ $st=$s.Tag; $r=$s.SelectedItem; if($r -and [bool]$r.IsFolder -and -not [bool]$r.Private -and [IO.Directory]::Exists([string]$r.Path)){ $e.Handled=$true; Start-YumDiskUsageMeasure -State $st -Path ([string]$r.Path) } } elseif($e.Key -eq 'Back'){ $e.Handled=$true; $st=$s.Tag; $up=Get-YumDiskUsageParent -Path $st.Path; if($up){ Start-YumDiskUsageMeasure -State $st -Path $up } } })
         $ui.Explorer.Add_Click({param($s,$e) $t=Get-YumDiskUsageExplorerTarget -State $s.Tag; if($t){ Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList $t.Args } })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         $window.Add_KeyDown({param($s,$e) if($e.Key -eq 'Escape'){ $s.Close() } })
         $window.Tag=$state
-        $window.Add_Closed({param($s,$e) $st=$s.Tag; try{ Stop-YumDiskUsageMeasure -State $st; if($st.Timer){ $st.Timer.Stop() } }catch{} })
+        $window.Add_Closed({param($s,$e) $st=$s.Tag; try{ Stop-YumDiskUsageMeasure -State $st; if($null -ne $st.Job){ if($null -eq $st['Old']){ $st.Old=New-Object System.Collections.ArrayList }; [void]$st.Old.Add($st.Job); $st.Job=$null }; if($st.Timer -and $st.Old -and $st.Old.Count){ $st.Timer.Start() }elseif($st.Timer){ $st.Timer.Stop() } }catch{} })   # the timer frees a stopped walk after the window is gone
         $state.First=$Path
         $window.Add_ContentRendered({param($s,$e) $st=$s.Tag; try{ Start-YumDiskUsageMeasure -State $st -Path ([string]$st.First) }catch{ Write-YumLogException -Context 'What''s using this drive' -Exception $_.Exception } })
         $window.Owner=$script:Yum.Window

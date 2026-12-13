@@ -109,7 +109,9 @@ function Update-YumDiskSummary {
     $sel=@($State.Rows | Where-Object { -not $_.Locked })
     $ui.SumJunk.Text=Format-YumBytes (Get-YumSum $sel 'Bytes')
     try{ $d=New-Object IO.DriveInfo ($env:SystemDrive); $usedPct=100*(1-$d.AvailableFreeSpace/[double]$d.TotalSize); $ui.SumDrive.Text=('{0} of {1}' -f (Format-YumBytes $d.AvailableFreeSpace),(Format-YumBytes $d.TotalSize)); $ui.SumDriveBar.Value=$usedPct
-         $ui.SumDriveBar.Foreground=Get-YumBrush $(if($usedPct -ge 90){'#F87171'}elseif($usedPct -ge 80){'#FBBF24'}else{'#7DD3FC'}) }catch{}
+         # 5.28.8 (QA): the same rule as Health and the Overview card - under 10% free red, under 15% amber.
+         $sfu=Get-YumDiskFullness -Free $d.AvailableFreeSpace -Total $d.TotalSize
+         $ui.SumDriveBar.Foreground=Get-YumBrush $(if($sfu.State -eq 'Bad'){'#F87171'}elseif($sfu.State -eq 'Warning'){'#FBBF24'}else{'#7DD3FC'}) }catch{}
     # 5.27.3 (user: "disk cleanup for more than one drive"): the other drives' free space under the Windows drive.
     try{
         $sys=([string]$env:SystemDrive).TrimEnd('\').ToUpperInvariant()

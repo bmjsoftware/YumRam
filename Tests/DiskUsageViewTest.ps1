@@ -82,9 +82,35 @@ try{
     $sw=[Diagnostics.Stopwatch]::StartNew(); while($null -ne $st.Job -and -not $st.Job.Handle.IsCompleted -and $sw.Elapsed.TotalSeconds -lt 60){ Start-Sleep -Milliseconds 100 }
     Update-YumDiskUsageTick -State $st
     Assert-That ([string]$ui.Details.Text -match '^Stopped|measured in') ('Stop ends the measurement: '+$ui.Details.Text); Pass
+    # 5.28.8 (QA): a replaced measurement is freed once it stops - not left with its runspace until YUMRAM exits.
+    Start-YumDiskUsageMeasure -State $st -Path $tmp; $first=$st.Job; Start-YumDiskUsageMeasure -State $st -Path (Join-Path $tmp 'Big')
+    Assert-That ($st.Old.Count -eq 1 -and [bool]$first.Progress.Cancel) 'Going elsewhere stops the old measurement and sets it aside.'; Pass
+    $sw=[Diagnostics.Stopwatch]::StartNew(); while(($null -ne $st.Job -or $st.Old.Count) -and $sw.Elapsed.TotalSeconds -lt 60){ Start-Sleep -Milliseconds 100; Update-YumDiskUsageTick -State $st }
+    Assert-That ($st.Old.Count -eq 0 -and $null -eq $st.Job -and $first.Ps.InvocationStateInfo.State -ne 'Running') 'Both measurements ended and the old one was freed.'; Pass
     Assert-That ((Get-ChildItem -LiteralPath $tmp -Recurse -File).Count -eq 4) 'Nothing was changed or deleted.'; Pass
     $dlg=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\DiskUsageDialog.ps1'))
     Assert-That ($dlg -match 'function Show-YumDiskUsage' -and $dlg -notmatch '(?i)Remove-Item|\.Delete\(|Move-Item') 'The window only looks - it has no delete or move.'; Pass
 }finally{ try{ if($st -and $st.Job){ $st.Job.Progress.Cancel=$true } }catch{}; Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+# --- 5.28.8 (QA): a folder Windows will not let YUMRAM open never reads as an empty folder.
+$pt=Join-Path $env:TEMP ('yum-usage-priv-'+[guid]::NewGuid().ToString('N').Substring(0,8)); $priv=Join-Path $pt 'priv'
+New-Item -ItemType Directory -Path $priv,(Join-Path $pt 'open') -Force | Out-Null
+[IO.File]::WriteAllBytes((Join-Path $priv 'hidden.bin'),(New-Object byte[] 3000)); [IO.File]::WriteAllBytes((Join-Path $pt 'open\a.bin'),(New-Object byte[] 10))
+$me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+try{
+    $null=& icacls.exe $priv /deny ('*{0}:(RX)' -f $me) 2>&1
+    $u=Get-YumDiskUsage -Path $pt -TopFiles 5
+    $pr=@($u.Folders | Where-Object { $_.Name -eq 'priv' } | Select-Object -First 1)
+    if(-not $pr.Count -or -not [bool]$pr[0].Private){ Write-Host 'Note: this account could still open the denied folder (it may hold backup rights) - private-row check skipped.' }
+    else{
+        Assert-That ($pr[0].SizeText -eq 'Private' -and $pr[0].FilesText -eq 'not opened' -and $pr[0].Display -match 'Windows keeps it private' -and $pr[0].ShareText -eq '' -and @($u.Folders)[-1].Name -eq 'priv') ('A private folder says so and sorts last: {0} / {1} / {2}' -f $pr[0].Display,$pr[0].SizeText,$pr[0].FilesText); Pass
+        $ui2=@{Folders=New-Object Windows.Controls.ListBox;Files=New-Object Windows.Controls.ListBox}; $ui2.Folders.ItemsSource=@($u.Folders); $ui2.Folders.SelectedItem=$pr[0]
+        $tg=Get-YumDiskUsageExplorerTarget -State @{Ui=$ui2;Path=$pt}
+        Assert-That ($tg.Args -eq ('"{0}"' -f $pt)) 'File Explorer is not pointed at a private folder (it would offer to change its permissions).'; Pass
+    }
+}finally{ $null=& icacls.exe $priv /remove:d ('*{0}' -f $me) 2>&1; Remove-Item -LiteralPath $pt -Recurse -Force -ErrorAction SilentlyContinue }
+$dcp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\DiskCleanupPage.ps1'))
+Assert-That ($dcp -match '\$sfu=Get-YumDiskFullness -Free \$d\.AvailableFreeSpace -Total \$d\.TotalSize' -and $dcp -notmatch 'usedPct -ge 90') 'The Disk cleanup drive bar uses the same 10/15% rule.'; Pass
+$dlg2=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\DiskUsageDialog.ps1'))
+Assert-That (([regex]::Matches($dlg2,'-not \[bool\]\$r\.Private')).Count -eq 2) 'Double-click and Enter do not go into a private folder.'; Pass
 Assert-That ($null -ne (Get-Command Set-YumHealthItemAction -ErrorAction SilentlyContinue)) 'Set-YumHealthItemAction is loaded.'; Pass
 "DiskUsageViewTest passed ($n checks)."
