@@ -114,7 +114,7 @@ function Test-YumThreatDbSignaturePolicy {
     # Decides about one download: $SigText ('' = none published or it could not be fetched), $Sha of the zip, and the
     # build time of the one installed before ($LastBuilt). Returns @{Signed;Built}; throws a plain-words reason to refuse it.
     param([string]$SigText,[string]$Sha,[string]$LastBuilt)
-    if([string]::IsNullOrWhiteSpace($SigText)){ throw 'This threat database has no valid signature - not installed. The one already on this PC stays in use.' }
+    if([string]::IsNullOrWhiteSpace($SigText)){ throw 'This threat database has no valid signature - not installed. YUMRAM tries again at the next update.' }
     $built=Confirm-YumThreatDbSignature -Text $SigText -Sha $Sha
     if($LastBuilt){
         $prev=[datetime]::MinValue
@@ -317,7 +317,7 @@ function Update-YumThreatDb {
             [void](Install-YumThreatDbZip -Zip $zip)
         } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
         Set-YumClamAvState -Values @{ThreatDbSha=$sha;ThreatDbChecked=(Get-Date).ToString('o')}
-        if($pol.Signed){ Set-YumClamAvState -Values @{ThreatDbSignedSeen=$true;ThreatDbBuilt=$pol.Built.ToString('o')} }
+        if($pol.Signed){ Set-YumClamAvState -Values @{ThreatDbBuilt=$pol.Built.ToString('o')} }
         $info=Get-YumThreatDbInfo
         return [pscustomobject]@{Success=$true;Changed=$true;Message=('YUMRAM threat database {0}: {1} rule files{2}.' -f $info.Version,$info.RuleFiles,$(if([int]$info.Hashes){', {0:N0} malware hashes' -f [int]$info.Hashes}else{''}))}
     }catch{ return [pscustomobject]@{Success=$false;Changed=$false;Message=('YUMRAM threat database not updated. {0}' -f (ConvertTo-YumPlainError $_))} }   # 5.28.6 (#38): plain words

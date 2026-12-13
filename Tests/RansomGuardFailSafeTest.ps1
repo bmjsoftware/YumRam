@@ -166,6 +166,8 @@ try{
     Assert-That ($w.IndexOf('PendingIncidents()') -gt 0 -and $w.IndexOf('PendingIncidents()') -lt $w.IndexOf('if(-not (Test-YumRansomGuardOn))') -and $w.IndexOf('Show-YumRansomIncident -Incident $inc') -lt $w.IndexOf('if(-not (Test-YumRansomGuardOn))')) 'Programs still paused are asked about first, even with the guard switched off.'
     $cs=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\RansomGuard.cs'))
     Assert-That ($cs -notmatch 'ExpireLeases|ResumeAllLeases|SettleLeaseFile|LeaseSeconds|WatchdogScript') 'Nothing in the guard resumes a paused program by itself.'
+    $sh=[regex]::Match($ps,'(?s)function Show-YumRansomIncident \{.*?\n\}').Value
+    Assert-That ($sh.Contains('$text=$null; try{ $text=Get-YumRansomIncidentText -Incident $Incident }catch{') -and $sh.Contains('if(-not $text){ $text=("YUMRAM paused this program because it acted like ransomware.') -and $sh.IndexOf('if(-not $text)') -lt $sh.IndexOf('MessageBox]::Show')) 'QA: if the full text cannot be made, the question is still asked with a plain text.'
     $l=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs')); Assert-That ($l.Contains('"ransom-paused.txt"')) 'The uninstaller removes the lease file.'
     Write-Host 'RansomGuardFailSafeTest passed (degraded folders, lost-rename alarm, no busiest-writer pause, pauses kept until you decide, asked again after a restart, recycled IDs, identity-bound End + quarantine).'
 }finally{

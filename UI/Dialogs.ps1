@@ -1009,7 +1009,7 @@ function Show-YumSettings {
         # the same one yes or no; "No thanks" turns the switch back off.
         $ui.CommunityGamesShareEnabled.Add_Click({param($s,$e) try{
             if(-not [bool]$s.IsChecked){ return }
-            $pl=$null; try{ $pl=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing) }catch{}
+            $pl=$null; try{ $pl=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing -Since ([string]$script:Yum.Config['CommunityGamesSentThrough'])) }catch{}   # 5.28.8 (QA): shows exactly what Yes sends
             if($null -eq $pl){ return }
             $s.IsChecked=[bool](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what is shared.')
         }catch{ Write-YumLogException -Context 'Share how games run failed' -Exception $_.Exception } })

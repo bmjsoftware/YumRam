@@ -204,9 +204,12 @@ function Confirm-YumExitWithPausedPrograms {
 function Show-YumRansomIncident {
     param($Incident)
     try{ Write-YumLog ('Ransomware guard alarm: {0} ({1}) {2} - {3}; paused: {4}.' -f $Incident.Name,$Incident.ExePath,$Incident.Reason,$Incident.File,$Incident.Paused) }catch{}
-    try{ Show-YumTrayNotice -Title 'YUMRAM stopped possible ransomware' -Text ('{0} {1}.' -f $(if($Incident.Name){$Incident.Name}else{'Something'}),$Incident.Reason) }catch{}
+    $who=$(if($Incident.Name){$Incident.Name}else{'Something'})
+    try{ Show-YumTrayNotice -Title 'YUMRAM stopped possible ransomware' -Text $(if([string]$Incident.Reason){ '{0} {1}.' -f $who,$Incident.Reason }else{ '{0} is paused and waiting for your answer.' -f $who }) }catch{}
     try{ Show-YumMainWindow }catch{}
-    $text=Get-YumRansomIncidentText -Incident $Incident
+    # 5.28.8 (QA): a record that cannot be described in full is still asked about - never left paused without a question.
+    $text=$null; try{ $text=Get-YumRansomIncidentText -Incident $Incident }catch{ try{ Write-YumLogException -Context 'Ransomware question text failed' -Exception $_.Exception }catch{} }
+    if(-not $text){ $text=("YUMRAM paused this program because it acted like ransomware.`n`n{0}`n{1}`n`nYes: end it and move it to quarantine (you can put it back later).`nNo: it is yours - let it carry on.`n`nIt stays paused until you choose." -f $who,[string]$Incident.ExePath) }
     if(-not $Incident.Pid){ [void][System.Windows.MessageBox]::Show($text,'YUMRAM ransomware guard','OK','Warning'); return }
     $a=[System.Windows.MessageBox]::Show($text,'YUMRAM ransomware guard','YesNo','Warning')
     $r=Invoke-YumRansomIncidentAction -Incident $Incident -Action $(if([string]$a -eq 'Yes'){'End'}else{'Resume'})

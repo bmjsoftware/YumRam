@@ -9,8 +9,8 @@ measure anything themselves.
 YUMRAM notices a game when it runs from a game library folder (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot or any
 "Games" folder) or is on the known-games list, and keeps a short record of each session on your PC. After three
 games it asks once - with the exact text - whether you want to share these numbers automatically so YUMRAM can learn
-the best settings for each game on each kind of PC ("Yes, share automatically" or "No thanks"; no answer is never
-asked again). Only what helps games run better is shared:
+the best settings for each game on each kind of PC ("Yes, share automatically" or "No thanks"; closing the window counts as
+No thanks, and you are not asked again). Only what helps games run better is shared:
 
 **Per game:** its name, number of sessions and minutes played, average and highest CPU load, highest graphics load,
 lowest free memory, memory top-ups, the hottest reading and the CPU care level in use.

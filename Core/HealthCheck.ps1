@@ -130,7 +130,7 @@ function Get-YumHealthReport {
         $age=$null; try{ if($ti -and $ti.Built){ $age=((Get-Date)-[datetime]$ti.Built).TotalDays } }catch{}
         # 5.28.8 (CEO): no threat list yet - said plainly, with Try now (it also retries by itself).
         if($null -eq $ti){
-            $hi=New-YumHealthItem 'Security' 'The threat list hasn''t downloaded yet' 'Warning' (Get-YumThreatDbMissingNote -Info $ti) 'The YUMRAM virus scan is not fully protecting this PC until it arrives. Press Try now.' 'threatdb'
+            $hi=New-YumHealthItem 'Security' 'The threat list hasn''t downloaded yet' 'Warning' 'YUMRAM will try again when you''re online.' 'The YUMRAM virus scan is not fully protecting this PC until it arrives. Press Try now.' 'threatdb'
             $hi.ActionText='Try now ›'; $hi
         }
         elseif($null -ne $age -and $age -gt 7){
