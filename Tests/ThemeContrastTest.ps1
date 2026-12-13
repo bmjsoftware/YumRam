@@ -48,7 +48,9 @@ Assert-That ($sec -notmatch 'BigPower\.Foreground=\[System\.Windows\.Media\.Brus
 $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\MainWindow.xaml'))
 foreach($bn in 'BadgeHealth','BadgeSecurity','BadgeUpdates'){ Assert-That ($mw -match ('x:Name="{0}"[^>]*Background="\{{StaticResource Accent\}}"[^>]*>\s*<TextBlock[^>]*Foreground="#FFFFFE"' -f $bn)) ('{0}: the count on the accent uses OnAccent.' -f $bn) }
 foreach($xf in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'UI\Xaml') -Filter *.xaml -File){ Assert-That (-not ([IO.File]::ReadAllText($xf.FullName) -match 'Background="\{StaticResource Accent\}"[^>]*Foreground="(#FFFFFF|White)"')) ('{0}: white text set straight on an accent background.' -f $xf.Name) }
-Assert-That (@([regex]::Matches($themeX,'#FFFFFE')).Count -eq 3) 'Theme.xaml uses OnAccent for exactly the main button text, the tick and the switch thumb.'
+Assert-That (@([regex]::Matches($themeX,'#FFFFFE')).Count -eq 4) 'Theme.xaml uses OnAccent for exactly the main button text and focus border, the tick and the switch thumb.'
+# Design (5.28.8): the main button's keyboard-focus border is OnAccent (4.5:1 on the fill by construction), 2 px.
+Assert-That ($themeX -match '(?s)x:Key="PrimaryButton".{0,1500}?Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="#FFFFFE"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/>') 'The main button focus border is OnAccent, 2 px.'
 # Design (Windows 11): the tick and the switch thumb sit on the accent fill, so they use OnAccent too.
 Assert-That ($themeX -match 'x:Name="Mark"[^>]*Stroke="#FFFFFE"') 'The checkbox tick uses OnAccent.'
 Assert-That ($themeX -match '(?s)x:Key="Switch".{0,2500}?TargetName="Thumb" Property="Fill" Value="#FFFFFE"') 'The switch thumb (on) uses OnAccent.'
