@@ -193,8 +193,9 @@ function Update-YumVpnSimple {
             $ui.BigSub.Text=$(if([string]$script:Yum['WarpHealth'] -eq 'Gone'){'The free VPN needs a quick repair (Cloudflare no longer knows this PC). Press Connect and YUMRAM repairs it - Windows asks for permission once.'}elseif([string]$script:Yum['WarpHealth'] -eq 'NoAnswer'){'The free VPN got no answer last time. Press Connect and YUMRAM repairs it (a new key from Cloudflare) - Windows asks for permission once.'}elseif($open){'You are on an open Wi-Fi (no password) - anyone nearby can read what is not encrypted. Press Connect - it''s free.'}else{'Your internet provider and the Wi-Fi owner can see which sites you visit. Press Connect - it''s free, with no account.'})
         }
     }
+    Set-YumVpnBigPowerFit -Ui $ui
     # 5.28.6 (GitHub #38): screen readers say what the big button does now ("Connect the VPN", "Disconnect the VPN").
-    try{ [System.Windows.Automation.AutomationProperties]::SetName($ui.BigPower,('{0} the VPN' -f ([string]$ui.BigPowerText.Text).TrimEnd([char]0x2026))) }catch{}
+    try{ [System.Windows.Automation.AutomationProperties]::SetName($ui.BigPower,(Get-YumVpnBigPowerName -Text ([string]$ui.BigPowerText.Text))) }catch{}
     $seen=@($State['Net'] | Where-Object { $null -ne $_ -and [string]$_.Name -eq 'What websites see' } | Select-Object -First 1)
     $ui.TileSeen.Text=$(if($seen.Count -and [string]$seen[0].StateText -ne 'Not checked'){[string]$seen[0].Text}else{'Not checked yet. Check to see the country and provider websites see.'})
     $sp=@($State['Speed'] | Where-Object { $null -ne $_ } | Select-Object -First 1)
@@ -329,6 +330,28 @@ function Invoke-YumVpnPendingReconnect {
     $script:Yum['VpnReconnectAsked']=$null; $act=$(if([string]$script:Yum['VpnTrayAction']){[string]$script:Yum['VpnTrayAction']}else{'wgreconnect'}); $script:Yum['VpnTrayAction']=$null
     foreach($r in @($State.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$dead[0].Name){ $State.Ui.Items.SelectedItem=$r } }
     try{ Invoke-YumSecurityAction -State $State -Action $act }catch{ try{ Write-YumLogException -Context 'VPN reconnect from the tray' -Exception $_.Exception }catch{} }
+}
+
+function Set-YumVpnBigPowerFit {
+    # 5.28.9 (QA A1, CEO): the round button is 136 px. Its label wraps (Vpn.xaml); a label that needs two lines, such as
+    # "Update VPN and reconnect", gets 15 px text and a smaller icon so both lines stay inside the circle. Short labels
+    # keep 17 px. Tests\VpnBigButtonLayoutTest.ps1 checks every label the page sets.
+    param($Ui)
+    if(-not $Ui.Contains('BigPowerText')){ return }
+    $tb=$Ui['BigPowerText']; $icon=$(if($Ui.Contains('BigPowerIcon')){$Ui['BigPowerIcon']}else{$null})
+    $tb.FontSize=17; if($icon){ $icon.FontSize=38 }
+    $tb.Measure((New-Object System.Windows.Size([double]::PositiveInfinity,[double]::PositiveInfinity)))
+    $lines=($tb.DesiredSize.Height-$tb.Margin.Top-$tb.Margin.Bottom)/(17*$tb.FontFamily.LineSpacing)   # DesiredSize includes the margin
+    if($lines -gt 1.5){ $tb.FontSize=15; if($icon){ $icon.FontSize=30 } }
+}
+
+function Get-YumVpnBigPowerName {
+    # Screen readers: "Connect the VPN", "Disconnect the VPN"; a label that names the VPN itself says "the VPN" once
+    # ("Update the VPN and reconnect", not "Update VPN and reconnect the VPN").
+    param([string]$Text)
+    $t=$Text.TrimEnd([char]0x2026).Trim()
+    if($t -match '\bVPN\b'){ return ($t -replace '\bVPN\b','the VPN') }
+    return ('{0} the VPN' -f $t)
 }
 
 function Invoke-YumVpnBigPower {
@@ -1675,7 +1698,7 @@ function Show-YumVpn {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Vpn.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroOff','HeroCheck','HeroSpeed','ViewMode','HeroCard','SimplePanel','DetailedPanel','BigPower','BigPowerText','BigState','BigSub','BigOff','Place','TileSeen','TileSeenBtn','TileAds','TileAdsBtn','TileSpeed','TileSpeedBtn','TileNet','AutoOpenWifi','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
+        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroOff','HeroCheck','HeroSpeed','ViewMode','HeroCard','SimplePanel','DetailedPanel','BigPower','BigPowerText','BigPowerIcon','BigState','BigSub','BigOff','Place','TileSeen','TileSeenBtn','TileAds','TileAdsBtn','TileSpeed','TileSpeedBtn','TileNet','AutoOpenWifi','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
         $state=@{Mode='Vpn';Window=$window;Ui=$ui;Net=@();Wg=@();VpnApp=@();Dns=@();Speed=@(New-YumSpeedRow);SpeedBusy=$false;Conn=$null;DnsJob=$null;WgJob=$null;Jobs=0;Busy=$false;Message=''}
         $window.Tag=$state; $script:YumVpnPageState=$state
         foreach($c in 'Items','Reload','Act','Act2','Close','HeroCheck','HeroSpeed','HeroOff','BigOff','ViewMode','BigPower','Place','TileSeenBtn','TileSpeedBtn','TileAdsBtn','AutoOpenWifi'){ $ui[$c].Tag=$state }; $ui.HeroAct.DataContext=$state   # HeroAct.Tag is the row it stands for
