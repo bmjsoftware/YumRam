@@ -56,21 +56,21 @@ Memory Diagnostic - are fine). Most visible first.
 - [x] (5.28.7, now "Run a quick virus scan") **"Second-opinion scanners" button** on the threat check (Emsisoft, ESET, AdwCleaner) (UI\SecurityPage.ps1:406, 414).
 - [x] (5.28.7, now "Open YUMRAM VPN") **VPN row recommends Proton / Mullvad / Windscribe** and launches their apps ("Open Proton VPN", "Connect Mullvad
       VPN") (Core\Security.ps1:17-33, 189-196; Core\Vpn.ps1:206-214; UI\SecurityPage.ps1:855-860). YUMRAM has its own VPN.
-- [ ] **Old WireGuard-app paths**: `wginstall` (winget install WireGuard / wireguard.com), `wgget` (Proton sign-in),
+- [ ] (5.28.8, CEO 2026-12-13) **Old WireGuard-app paths**: `wginstall` (winget install WireGuard / wireguard.com), `wgget` (Proton sign-in),
       the WireGuard-app engine (Core\WireGuard.ps1, VpnAdmin.ps1:409-431), Proton/Mullvad config advice
       (WireGuard.ps1:401-424, SecurityPage.ps1:1074).
 - [x] (5.28.7) **VPN page checks use Mullvad's site** ("Check my connection" = am.i.mullvad.net, "Full leak test" opens
       mullvad.net) (Core\Vpn.ps1:12, 76-84; SecurityPage.ps1:587): done - YUMRAM's own check: address + country (Cloudflare trace page, IPv4 and IPv6), network owner (registries' RDAP), which DNS servers answer (whoami names); finds IPv4, IPv6 and DNS leaks.
-- [ ] **VirusTotal** on every scan find ("Check on VirusTotal ›", key dialog, Settings section; its verdict can drop a
+- [ ] (5.28.9, CEO 2026-12-13) **VirusTotal** on every scan find ("Check on VirusTotal ›", key dialog, Settings section; its verdict can drop a
       find) (Core\VirusTotal.ps1, Core\YumScan.ps1:292-299, UI\SecurityPage.ps1:429, 524-578, 587, 843-845).
-- [ ] **Graphics driver "Open driver download page ›"** (NVIDIA / AMD / Intel DSA) (Core\DeviceUpdates.ps1:76-83, 621):
+- [ ] (5.28.9, CEO 2026-12-13) **Graphics driver "Open driver download page ›"** (NVIDIA / AMD / Intel DSA) (Core\DeviceUpdates.ps1:76-83, 621):
       find and install the newest driver from the maker ourselves.
-- [ ] **Battery charge limit advice names MyASUS / Lenovo Vantage / Dell Power Manager** (Core\HealthCheck.ps1:154-156):
+- [ ] (5.28.9, CEO 2026-12-13) **Battery charge limit advice names MyASUS / Lenovo Vantage / Dell Power Manager** (Core\HealthCheck.ps1:154-156):
       set the limit ourselves where the laptop's firmware allows it.
-- [ ] **Graphics link read with nvidia-smi** (Core\Benchmark.ps1:66-73, NVIDIA only): read the PCIe link speed/width
+- [ ] (5.28.9, CEO 2026-12-13) **Graphics link read with nvidia-smi** (Core\Benchmark.ps1:66-73, NVIDIA only): read the PCIe link speed/width
       from Windows' device properties for every graphics card.
-- [ ] **"Ask Google AI ›" / "Look it up online"** (Uninstaller, Intelligence) and the Wikipedia / Pollinations lookups.
-- [ ] Startup tooltips "like CCleaner's Context Menu tool", "like Sysinternals Autoruns" (UI\Xaml\Startup.xaml:23-24).
+- [ ] (5.28.8, CEO 2026-12-13: remove, or a clear opt-in) **"Ask Google AI ›" / "Look it up online"** (Uninstaller, Intelligence) and the Wikipedia / Pollinations lookups.
+- [ ] (5.28.8, CEO 2026-12-13) Startup tooltips "like CCleaner's Context Menu tool", "like Sysinternals Autoruns" (UI\Xaml\Startup.xaml:23-24).
 - Stays (no way around it): BIOS files come from the PC maker; the free VPN's servers (Cloudflare WARP) and the
   WireGuardNT driver it loads; block lists and DNS services are data, not programs.
 
@@ -78,7 +78,7 @@ Memory Diagnostic - are fine). Most visible first.
 
 - [ ] **VPN countries without an account**: Bitmask/Riseup and VPN Gate are free with no account but use OpenVPN, which YUMRAM's engine doesn't run yet - research adding OpenVPN (licence, driver, signed binaries). Free WireGuard configs with no account don't exist (Proton needs an account; Windscribe's no-account API is paid).
 - [x] **Page audit leftovers (2026-12-06)**: Settings keeps the expert-only numbers in its own Advanced section (redesign); per-page empty-list wording done in 5.28.4 (13 lists, UI\Shell.ps1).
-- [ ] **Other pages that still lag**: measure the window's own timer work during long jobs (the job timers redraw
+- [ ] (5.28.8, CEO 2026-12-13: fix what is visibly slow, or close with numbers) **Other pages that still lag**: measure the window's own timer work during long jobs (the job timers redraw
       every 250-400 ms).
 
 ### Bug and ease-of-use sweep (2026-12-10, whole program, 5.28.4)
@@ -135,7 +135,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (fixed for 5.28.5) **Free-space wipe allowed on unknown drive types and USB sticks**: only Kind 'SSD' is refused
       (Core\Shredder.ps1:173-175). Allow HDD only.
 - [x] (fixed for 5.28.5) **DNS undo record deleted** when a later DNS change fails or is cancelled (UI\SecurityPage.ps1:611, Core\Dns.ps1:82-88).
-- [ ] **Ransom guard resumes a paused suspect after 120 s** even when nobody answered (Core\RansomGuard.cs:55, 398-435).
+- [x] (done in 5.28.8, group 1: 3e4a8a1, c9825e4, 83deb70) **Ransom guard resumes a paused suspect after 120 s** even when nobody answered (Core\RansomGuard.cs:55, 398-435).
 - [x] (fixed for 5.28.5) **Window freezes**: VPN connect/disconnect (15-30 s, SecurityPage.ps1:543-569), "Install and restart"
       (MainWindow.ps1:574-583), every Settings Apply re-registers the elevation task and saves config ~40 times
       (Dialogs.ps1:1011-1032), Restart Explorer (ContextMenu.ps1:196-201).
@@ -152,13 +152,18 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (done in 5.28.8, group 4) **Game Launch window drops unsaved changes** on close when the entry has a problem; Remove has no confirm (GameLaunchDialog.ps1:34-39, 61-62).
 - [x] (done in 5.28.8, group 4: Defender rows/actions gone, Undo of an earlier boost kept; ClamAv.ps1 stays loaded - it now holds YUMRAM's own threat database and quarantine) **Security leftovers from the old engines**: Defender rows/boost/PUA/exclusions still shown and Defender.ps1 +
       ClamAv.ps1 still loaded by every security job (SecurityPage.ps1:14, 407, 427-454, 996-1022; Security.ps1:89-109).
-- [ ] **Smaller**: CPU card reads Restrained.Values without a lock (MainWindow.ps1:698); Guard watchdog Ps.Stop() can
-      block (Guard.ps1:386); one access-denied folder skips the whole subtree in ScanEngine.cs:2133; kill switch only
-      for /0 routes (VpnTunnel.cs:468-470); unsigned threat-db accepted until a signed one was seen, CI signer
-      publishes unsigned if the key is missing (ClamAv.ps1:116-118, Sign-ThreatDb.ps1:16); Sign-UpdateManifest signs
-      whatever GitHub serves without comparing to a local build; old-repo update fallback on any error and file: URLs
-      accepted (Updates.ps1:53-61, 170-191); GamePower drops the record if restoring the plan fails (GamePower.ps1:153-162);
-      four dialogs in Dialogs.ps1:135-416, 1185-1426 are never opened (delete or wire up).
+- **Smaller** (8, CEO group 6):
+  - [ ] CPU card reads Restrained.Values without a lock (MainWindow.ps1:698)
+  - [ ] Guard watchdog Ps.Stop() can block (Guard.ps1:386)
+  - [ ] One access-denied folder skips the whole subtree (ScanEngine.cs:2133)
+  - [ ] Kill switch only for /0 routes (VpnTunnel.cs:468-470)
+  - [x] (done in 5.28.8, group 1: d9028ba, 6c077e6, a976a25) Unsigned threat database accepted until a signed one was seen; CI signer
+        published unsigned if the key was missing (ClamAv.ps1:116-118, Sign-ThreatDb.ps1:16)
+  - [x] (done in 5.28.8, group 1: ccfc91d) Sign-UpdateManifest signed whatever GitHub serves without comparing to a local build
+  - [x] (done in 5.28.8, group 1: a89da5d) Old-repo update fallback on any error (now only on "not found") and file: URLs accepted
+        (now https only; file: only for a feed set on this PC) (Updates.ps1:53-61, 170-191)
+  - [ ] GamePower drops the record if restoring the plan fails (GamePower.ps1:153-162)
+  - [ ] Four dialogs in Dialogs.ps1:135-416, 1185-1426 are never opened (delete or wire up)
 
 **Ease of use (owner rule: every warning has an obvious fix button, plain words)**
 
