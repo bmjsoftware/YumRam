@@ -169,7 +169,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 
 - [ ] (5.28.9; in 5.28.8 Free RAM without administrator says what was skipped and has Restart as administrator, f9e41ba) **Warnings with no fix button**: Antivirus "Bad" only links to other products and doesn't count YUMRAM Guard
       (Security.ps1:31-42, 79-80); ransomware guard off, bad browser extension, open Wi-Fi (Security.ps1:111, 373,
-      Vpn.ps1:218); restart pending, drive failing (HealthCheck.ps1:127-135); "Not administrator: steps skipped" and
+      Vpn.ps1:218); [restart pending and drive failing already have buttons on Health: HealthPage.ps1:86-93]; "Not administrator: steps skipped" and
       Deep without admin (Dialogs.ps1:2757, MemoryReclaim.ps1:637); "Start without asking" not elevated (Dialogs.ps1:1017-1021).
 - [ ] (5.28.9, CEO release cut 2026-12-13) **Raw errors and jargon shown to users**: VPN error codes (WireGuard.ps1:157, 230, VpnTunnel.cs:459-471),
       update failures with hashes (Updates.ps1:202, 342-343), NTSTATUS/SetProcessWorkingSetSizeEx in reclaim rows
