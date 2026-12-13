@@ -1335,11 +1335,8 @@ function Start-YumDefenderJob {
             $left=@(Get-YumDefenderUndoLeft -Entries @($j.Want) -Status $status)
             $back=@($j.Want).Count-$left.Count
             Clear-YumDefenderUndo; if($left.Count){ Save-YumDefenderUndo -Entries $left }
-            $names=(@($left | ForEach-Object { [string]$_.Name }) -join ', ')
-            $msg=if(-not $left.Count){ 'Defender is back to the settings you had before the boost.' }
-                 elseif($null -eq $status){ 'Undo could not be confirmed: Microsoft Defender''s settings could not be read back. Nothing was forgotten - try Undo the boost again later.' }
-                 elseif($back -le 0){ 'Not changed: Windows kept these protections on ({0}). Tamper Protection or a policy manages them - they stay on, which is safe.' -f $names }
-                 else{ 'Undo: {0} put back; Windows kept {1} on ({2}). Tamper Protection or a policy manages them - they stay on, which is safe.' -f $back,$left.Count,$names }
+            $tamper=$null; if($left.Count -and $null -ne $status){ try{ $tamper=[bool](Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected }catch{} }
+            $msg=Get-YumDefenderUndoMessage -Back $back -Left $left -Readable ($null -ne $status) -Tamper $tamper
             try{ if($res.PSObject.Properties['Errors'] -and @($res.Errors).Count){ Write-YumLog ('Defender undo errors: {0}' -f (@($res.Errors) -join ' | ')) } }catch{}
         } else {
             # Keep what you had (for Undo) only for settings that really changed.

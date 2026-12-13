@@ -68,7 +68,16 @@ $lf=@(Get-YumDefenderUndoLeft -Entries $ue -Status $stKept)
 Assert-That ($lf.Count -eq 2 -and (@($lf | ForEach-Object Key) -join ',') -eq 'pua,asr-wmi') 'Undo: entries Windows kept stay recorded.'; Pass
 Assert-That (@(Get-YumDefenderUndoLeft -Entries $ue -Status $null).Count -eq 3 -and @(Get-YumDefenderUndoLeft -Entries $ue -Status ([pscustomobject]@{Items=@()})).Count -eq 3) 'Undo: settings unreadable or unknown -> nothing is forgotten.'; Pass
 $sp2=Read-YumSource 'UI\SecurityPage.ps1'; $ub=$sp2.Substring($sp2.IndexOf('elseif($j.IsUndo){'),1400)
-Assert-That ($ub -match 'Get-YumDefenderUndoLeft' -and $ub -match 'if\(\$left\.Count\)\{ Save-YumDefenderUndo -Entries \$left \}' -and $ub -match 'Windows kept these protections on' -and $ub -notmatch "^\s*elseif\(\`$j\.IsUndo\)\{\s*Clear-YumDefenderUndo; \`$msg='Defender is back") 'The undo result says which protections Windows kept and keeps them for another try.'; Pass
+Assert-That ($ub -match 'Get-YumDefenderUndoLeft' -and $ub -match 'if\(\$left\.Count\)\{ Save-YumDefenderUndo -Entries \$left \}' -and $ub -match 'Get-YumDefenderUndoMessage -Back \$back -Left \$left' -and $ub -notmatch "^\s*elseif\(\`$j\.IsUndo\)\{\s*Clear-YumDefenderUndo; \`$msg='Defender is back") 'The undo result says which protections Windows kept and keeps them for another try.'; Pass
+$m0=Get-YumDefenderUndoMessage -Back 3 -Left @()
+$m1=Get-YumDefenderUndoMessage -Back 0 -Left @($lf) -Tamper $true
+$m2=Get-YumDefenderUndoMessage -Back 1 -Left @($lf[0]) -Tamper $false
+$m3=Get-YumDefenderUndoMessage -Back 0 -Left @($ue) -Readable $false
+Assert-That ($m0 -match 'back to the settings') 'Undo worked: says so.'; Pass
+Assert-That ($m1 -match '^Windows blocked the change \(PUA, WMI\): Tamper Protection is on' -and $m1 -match 'stay on, which is safe' -and $m1 -match 'Protection history and choose Allow') ('Tamper Protection refused: says Windows blocked it, why, and what to do: '+$m1); Pass
+Assert-That ($m2 -match '^Undo: 1 put back, but Windows blocked the change for 1 \(PUA\): a policy' ) ('Partly refused by a policy: '+$m2); Pass
+Assert-That ($m3 -match 'could not be confirmed' -and $m3 -match 'Nothing was forgotten') 'Unreadable: not confirmed, nothing forgotten.'; Pass
+foreach($m in @($m1,$m2,$m3)){ Assert-That ($m -notmatch '(?i)turn (off|it off)|switch (off|it off)|disable') ('Never suggests switching protection off: '+$m) }; Pass
 
 # --- Memory goal and CPU balance accept "4,5"
 $mw=Read-YumSource 'UI\MainWindow.ps1'

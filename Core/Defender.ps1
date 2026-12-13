@@ -87,6 +87,19 @@ function Get-YumDefenderUndoLeft {
     })
 }
 
+function Get-YumDefenderUndoMessage {
+    # 5.28.8 (CEO): the Undo result in plain words. A refusal says Windows blocked it, why, and what to do - never
+    # "turn Tamper Protection off" (nothing may suggest switching Defender protection off).
+    param([int]$Back,[object[]]$Left=@(),[bool]$Readable=$true,$Tamper=$null)
+    $left=@($Left | Where-Object { $null -ne $_ })
+    if(-not $left.Count){ return 'Defender is back to the settings you had before the boost.' }
+    if(-not $Readable){ return 'Undo could not be confirmed: Microsoft Defender''s settings could not be read back. Nothing was forgotten - press Undo the boost again later.' }
+    $names=(@($left | ForEach-Object { [string]$_.Name }) -join ', ')
+    $who=if($Tamper -eq $true){'Tamper Protection is on and keeps them as they are'}elseif($Tamper -eq $false){'a policy on this PC (set by an administrator, school or work) keeps them as they are'}else{'Tamper Protection or a policy on this PC keeps them as they are'}
+    $start=if($Back -gt 0){'Undo: {0} put back, but Windows blocked the change for {1} ({2})' -f $Back,$left.Count,$names}else{'Windows blocked the change ({0})' -f $names}
+    return ('{0}: {1}. They stay on, which is safe. If one of them blocks a program you need, open Windows Security > Protection history and choose Allow for that program.' -f $start,$who)
+}
+
 function ConvertTo-YumDefenderEntries {
     # 5.28.4 (#16): the changes as "key;value;guid" text for Core\Admin\SystemAdmin.ps1 (which checks them again). Only
     # known settings, known values and real GUIDs are passed on. Value -1 for a rule = remove it.
