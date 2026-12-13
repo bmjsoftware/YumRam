@@ -79,6 +79,7 @@ try{
     Set-YumFooter -Routine 'Everything looks comfy'
     Assert-That ($script:Yum.Ui.Footer.Text -eq 'Everything looks comfy') 'After 8 s the routine line comes back.'; Pass
 }finally{ $script:Yum['Ui']=$saveUi; $script:Yum['FooterHoldUntil']=$saveHold }
-Assert-That (([regex]::Matches($mw,'Set-YumFooter -Routine')).Count -eq 5 -and $mw -notmatch "Set-YumFooter -Routine '\S? RAM is almost full") 'The five monitor lines are routine; "RAM is almost full" still shows at once.'; Pass
+# QA (a3960ee): the almost-full warning replaced "Freeing RAM now" / "Free RAM failed" every tick - it waits too, and says so while Free RAM runs.
+Assert-That (([regex]::Matches($mw,'Set-YumFooter -Routine')).Count -eq 6 -and $mw -match 'Emergency\)\{\$rb=' -and $mw -match 'Free RAM is working on it now') 'All six monitor lines wait for an action message; almost-full says when Free RAM is already running.'; Pass
 
 "MisleadingResultsTest passed ($n checks)."
