@@ -246,6 +246,14 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   themes: look-alike themes are merged (Pink and Rose into Bubblegum; Lavender into Classic purple; Classic light and
   Paper white into Light), and Ocean and Crimson have new accent colours so every theme looks different. A removed
   theme you picked switches to its closest match." Goes into the 5.28.8 CHANGELOG section and release notes at the freeze.
+- [ ] **5.28.8 #5 (OnAccent) - also Follow Windows' accent** (found 2026-12-12 adding the accent 3:1 check to
+  ThemeContrastTest): with a light Windows and a bright accent (the owner's orange FF8C00) the Follow Windows buttons and
+  toggles are 2.12:1 on the window, 2.33:1 on cards. The 16 fixed themes are all 3.85:1 or more. When #5 picks the text
+  colour on the accent, also darken (light) or lighten (dark) a Windows accent until it is 3:1 on Bg and Surface, then
+  drop the System exception in ThemeContrastTest.
+- [ ] **5.28.9 - unknown saved theme name** (QA, 2026-12-12; not new): a saved name YUMRAM never had (e.g. 'Nonsense')
+  still draws Classic's dark colours and no card is ticked in Settings. Map it to System (Follow Windows) in
+  Resolve-YumThemeName and rewrite the config, like the merged names.
 - [ ] **5.28.9 - results server hardening** (QA claim check of Docs/SHARED-DATA.md, 2026-12-12; not urgent): the server
   does not check a benchmark result's Game against Light/Medium/Heavy (any 20 characters pass; the app only sends the
   class); a published CPU entry takes Laptop/Hybrid/CacheGroups from the first PC in its group - use a majority vote so

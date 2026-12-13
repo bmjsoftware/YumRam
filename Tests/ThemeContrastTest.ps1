@@ -20,6 +20,13 @@ foreach($t in Get-YumThemeList){
         $c=Get-YumContrastRatio ([string]$r[$k]) ([string]$r[$b])
         Assert-That ($c -ge ($need[$k]-0.05)) ('{0}: {1} on {2} is {3:N1}:1 (needs {4}).' -f $t.Name,$k,$b,$c,$need[$k]); $checked++
     } }
+    # 5.28.8 (QA, theme merge): buttons, toggles, progress bars and the selected marker are the Accent colour on the window
+    # and on cards, so it needs 3:1 there (Crimson's BE123C was 2.88:1 on its cards and this test did not catch it).
+    # Follow Windows uses the user's own Windows accent; #5 (OnAccent) is where that one gets adjusted.
+    foreach($b in @(@('Bg','Surface') | Where-Object { $t.Name -ne 'System' })){
+        $c=Get-YumContrastRatio ([string]$r['Accent']) ([string]$r[$b])
+        Assert-That ($c -ge 2.95) ('{0}: Accent on {1} is {2:N2}:1 (needs 3).' -f $t.Name,$b,$c); $checked++
+    }
 }
 # Follow Windows with a light Windows and a pale accent (the hard case): still readable.
 $roles=Repair-YumThemeContrast -Roles ((Get-YumThemeRoleSet -Name 'Light')+@{} )
