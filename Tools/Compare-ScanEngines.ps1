@@ -18,6 +18,8 @@
   Time limits: by default the per-file budget for regexes without a literal piece is turned off and every regex gets
   -RegexTimeoutSeconds (30 s), on both engines - so the comparison tests what the engines match, not how busy the PC
   was. -ProductionLimits keeps YUMRAM's own limits (then "partly checked" can differ by timing alone).
+  -AllRules also switches on the rules YUMRAM keeps off for false alarms: they fire on ordinary files, so the
+  comparison sees many more finds (every one must still be the same).
   Resumable: progress goes to -State (default: a folder in %TEMP% named after the folders, the sample size and the two
   engine sources - a changed engine starts its own). Run the same command again to continue where it stopped (Ctrl+C
   is safe); -Restart starts over. A summary (summary.md in the state folder, also printed) comes at the end.
@@ -38,6 +40,7 @@ param(
     [int]$Threads=0,
     [int]$RegexTimeoutSeconds=30,
     [switch]$ProductionLimits,
+    [switch]$AllRules,
     [switch]$Restart,
     [int]$ProgressSeconds=60
 )
@@ -118,7 +121,7 @@ function Get-CompareKey([string]$Text){
     $sha=[Security.Cryptography.SHA256]::Create()
     try{ return (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text)) | Select-Object -First 6 | ForEach-Object { $_.ToString('x2') }) -join '') }finally{ $sha.Dispose() }
 }
-$engineKey=Get-CompareKey ($oldText+'|'+$newText+'|'+$ProductionLimits+'|'+$RegexTimeoutSeconds)
+$engineKey=Get-CompareKey ($oldText+'|'+$newText+'|'+$ProductionLimits+'|'+$RegexTimeoutSeconds+'|'+$AllRules)
 if(-not $State){ $State=Join-Path $env:TEMP ('yum-compare-'+(Get-CompareKey ((($Folder | ForEach-Object { $_.ToLowerInvariant() }) -join '|')+'|'+$MaxFiles+'|'+$engineKey))) }
 $State=[IO.Path]::GetFullPath($State)
 if($Restart -and [IO.Directory]::Exists($State)){ [IO.Directory]::Delete($State,$true) }
@@ -139,7 +142,7 @@ $ruleFiles=Get-CompareRuleFiles
 function New-CompareEngine([string]$Ns){
     $e=New-Object ($Ns+'.Engine')
     foreach($f in $ruleFiles){
-        try{ if($f.Name -in 'yumram_disabled.txt','yumram-false-alarms.txt'){ $e.LoadDisabledFile($f.FullName) } elseif($f.Extension -in '.hsb','.hdb'){ $e.LoadHashFile($f.FullName) } else { $e.LoadRulesFile($f.FullName) } }
+        try{ if($f.Name -in 'yumram_disabled.txt','yumram-false-alarms.txt'){ if(-not $AllRules){ $e.LoadDisabledFile($f.FullName) } } elseif($f.Extension -in '.hsb','.hdb'){ $e.LoadHashFile($f.FullName) } else { $e.LoadRulesFile($f.FullName) } }
         catch{ [void]$e.Report.Problems.Add(('{0}: {1}' -f $f.Name,$_.Exception.Message)) }
     }
     if(-not $ProductionLimits){
@@ -338,7 +341,7 @@ $missing=0; foreach($b in $seen){ if(-not $b){ $missing++ } }
 $sb=New-Object Text.StringBuilder
 [void]$sb.AppendLine(('## Scan engine comparison {0:yyyy-MM-dd HH:mm}' -f (Get-Date)))
 [void]$sb.AppendLine('')
-[void]$sb.AppendLine(('Old engine: {0}. New engine: {1}. Database: {2:N0} rules, {3:N0} fingerprints. Limits: {4}.' -f $(if($BaseSource){$BaseSource}else{'commit '+$BaseCommit}),$NewSource,$eNew.RuleCount,$eNew.HashCount,$(if($ProductionLimits){"YUMRAM's own"}else{"regex time limit $RegexTimeoutSeconds s, no per-file budget"})))
+[void]$sb.AppendLine(('Old engine: {0}. New engine: {1}. Database: {2:N0} rules, {3:N0} fingerprints. Limits: {4}.{5}' -f $(if($BaseSource){$BaseSource}else{'commit '+$BaseCommit}),$NewSource,$eNew.RuleCount,$eNew.HashCount,$(if($ProductionLimits){"YUMRAM's own"}else{"regex time limit $RegexTimeoutSeconds s, no per-file budget"}),$(if($AllRules){' Rules switched off for false alarms: on.'}else{''})))
 [void]$sb.AppendLine(('{0}: {1:N0} files listed.' -f $info,$files.Count))
 [void]$sb.AppendLine('')
 [void]$sb.AppendLine('| | Files |'); [void]$sb.AppendLine('|---|---|')
