@@ -1444,6 +1444,8 @@ namespace YumVpn
         // 5.28.9.2 (probe65): a top-level name. "\YUMRAM\..." needs a task folder YUMRAM, but YUMRAM's no-prompt start is a
         // task named "\YUMRAM" - Windows cannot make the folder ("The system cannot find the path specified").
         public static string TaskName(string tunnel) { return @"\YUMRAM VPN boot cleanup " + tunnel; }
+        // The 5.28.9.1 name: only ever deleted (on a PC without the no-prompt start it could have been made), never created.
+        public static string OldTaskName(string tunnel) { return @"\YUMRAM\VPN boot cleanup " + tunnel; }
         public static string ArgsProblem(string[] args)
         {
             if (args == null || args.Length != 2 || (args[0] != "--block" && args[0] != "--unblock" && args[0] != "--boot-cleanup")) return "use: --block, --unblock or --boot-cleanup with one tunnel name";
@@ -1540,13 +1542,17 @@ namespace YumVpn
             catch (Exception e) { Log("boot cleanup " + name + " failed: " + e.Message); code = Failed; }
             finally
             {
-                try
+                // 5.28.9.2: this task, and a task with the 5.28.9.1 name if one was ever made (it would run at every start).
+                foreach (string task in new[] { TaskName(name), OldTaskName(name) })
                 {
-                    var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Delete /TN \"" + TaskName(name) + "\" /F") { CreateNoWindow = true, UseShellExecute = false };
-                    var p = System.Diagnostics.Process.Start(psi);
-                    if (p != null) { if (!p.WaitForExit(30000)) { try { p.Kill(); } catch (Exception) { } Log("boot cleanup " + name + ": deleting the task timed out"); } else Log("boot cleanup " + name + ": task deleted (schtasks exit " + p.ExitCode + ")"); }
+                    try
+                    {
+                        var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Delete /TN \"" + task + "\" /F") { CreateNoWindow = true, UseShellExecute = false };
+                        var p = System.Diagnostics.Process.Start(psi);
+                        if (p != null) { if (!p.WaitForExit(30000)) { try { p.Kill(); } catch (Exception) { } Log("boot cleanup " + name + ": deleting the task " + task + " timed out"); } else Log("boot cleanup " + name + ": task " + task + " deleted (schtasks exit " + p.ExitCode + ")"); }
+                    }
+                    catch (Exception e) { Log("boot cleanup " + name + ": the task " + task + " could not be deleted - " + e.Message); }
                 }
-                catch (Exception e) { Log("boot cleanup " + name + ": the task could not be deleted - " + e.Message); }
             }
             return code;
         }

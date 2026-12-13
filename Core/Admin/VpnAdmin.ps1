@@ -553,7 +553,10 @@ function Register-VpnBootCleanup {
 function Unregister-VpnBootCleanup {
     param([string]$N)
     if(-not (Test-VpnTunnelName $N)){ return }
-    [void](Invoke-VpnTool -File (Join-Path $script:VpnSys 'schtasks.exe') -Arguments ('/Delete /F /TN "\YUMRAM VPN boot cleanup {0}"' -f $N) -TimeoutSeconds 60)
+    # 5.28.9.2: also the 5.28.9.1 name, if a PC without the no-prompt start ever made it (only deleted, never created).
+    foreach($tn in ('\YUMRAM VPN boot cleanup {0}' -f $N),('\YUMRAM\VPN boot cleanup {0}' -f $N)){
+        [void](Invoke-VpnTool -File (Join-Path $script:VpnSys 'schtasks.exe') -Arguments ('/Delete /F /TN "{0}"' -f $tn) -TimeoutSeconds 60)
+    }
 }
 
 function Update-VpnEngineKeepingBlock {

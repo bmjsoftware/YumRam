@@ -136,7 +136,7 @@ if(-not $Elevated){
     # 5.28.9.2 (probe65): YUMRAM's no-prompt start is the task \YUMRAM (Core\Elevation.ps1), so no YUMRAM task may sit in a
     # \YUMRAM\ folder - Windows cannot make it. The helper, the engine and the uninstaller use the same top-level name.
     $launT=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs'))
-    Assert-That ($admT -match '/Create /F /TN "\\YUMRAM VPN boot cleanup \{0\}"' -and $admT -match '/Delete /F /TN "\\YUMRAM VPN boot cleanup \{0\}"' -and $admT -notmatch '/TN "\\YUMRAM\\') 'The start-up safety task has a top-level name, not a \YUMRAM\ folder.'
+    Assert-That ($admT -match '/Create /F /TN "\\YUMRAM VPN boot cleanup \{0\}"' -and $admT -notmatch '/Create /F /TN "\\YUMRAM\\' -and $admT.Contains('foreach($tn in (''\YUMRAM VPN boot cleanup {0}'' -f $N),(''\YUMRAM\VPN boot cleanup {0}'' -f $N))') -and $admT.Contains('''/Delete /F /TN "{0}"'' -f $tn')) 'The start-up safety task has a top-level name, not a \YUMRAM\ folder; removing it also removes the 5.28.9.1 name.'
     $tunT=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\VpnTunnel.cs'))
     Assert-That ($launT.Contains('(''\\YUMRAM VPN boot cleanup ''+$n)') -and $tunT.Contains('return @"\YUMRAM VPN boot cleanup " + tunnel;')) 'The uninstaller and the engine use the same name.'
     Assert-That ([bool](Get-VpnSddlProblem -Sddl 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCRPWP;;;S-1-5-21-1-2-3-1001)')) 'A user who may change the service is caught.'
