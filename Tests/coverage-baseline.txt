@@ -26,7 +26,6 @@ Test-YumOptionalBackgroundProcess
 Test-YumOptionalServiceSafety
 Test-YumUserApprovedOptionalServiceName
 # Core\ClamAv.ps1
-Get-YumClamAvState
 Get-YumOldClamAvInfo
 Get-YumQuarantineItemState
 Protect-YumQuarantinePayload

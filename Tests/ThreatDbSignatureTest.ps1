@@ -39,17 +39,32 @@ try{
     $future=[IO.File]::ReadAllText((Join-Path $tmp 'yumram-threat-db.sig'))
     Assert-Refused { Confirm-YumThreatDbSignature -Text $future -Sha $sha -Keys @($k.Public) } 'future' 'A build time days ahead is refused.'
 
-    # The policy: unsigned is fine only until a signed one was installed; never go back to an older one.
+    # The policy (5.28.8): an unsigned database is refused every time, from the very first run; never go back to an older one.
     $saved=$script:YumThreatDbSigningKeys
     try{
         $script:YumThreatDbSigningKeys=@($k.Public)
-        $p=Test-YumThreatDbSignaturePolicy -SigText '' -Sha $sha -SignedSeen $false -LastBuilt ''
-        Assert-That (-not $p.Signed) 'Before any signed database: an unsigned one is accepted (SHA-256 checked as before).'
-        Assert-Refused { Test-YumThreatDbSignaturePolicy -SigText '' -Sha $sha -SignedSeen $true -LastBuilt '' } 'not signed' 'After a signed one: an unsigned database is refused.'
-        $p=Test-YumThreatDbSignaturePolicy -SigText $sig -Sha $sha -SignedSeen $true -LastBuilt '2026-12-09T03:17:00.0000000Z'
+        Assert-Refused { Test-YumThreatDbSignaturePolicy -SigText '' -Sha $sha -LastBuilt '' } 'no valid signature' 'Before any signed database: an unsigned one is refused too.'
+        Assert-Refused { Test-YumThreatDbSignaturePolicy -SigText '' -Sha $sha -LastBuilt '2026-12-09T03:17:00.0000000Z' } 'no valid signature' 'After a signed one: an unsigned database is refused.'
+        $p=Test-YumThreatDbSignaturePolicy -SigText $sig -Sha $sha -LastBuilt '2026-12-09T03:17:00.0000000Z'
         Assert-That ($p.Signed -and $p.Built -eq $b) 'A newer signed database is accepted.'
-        Assert-Refused { Test-YumThreatDbSignaturePolicy -SigText $sig -Sha $sha -SignedSeen $true -LastBuilt '2026-12-11T03:17:00.0000000Z' } 'older' 'An older signed database is refused (no rollback).'
-        Assert-Refused { Test-YumThreatDbSignaturePolicy -SigText $sig -Sha ('1'*64) -SignedSeen $false -LastBuilt '' } 'another download' 'A signature that does not match the download is refused even the first time.'
+        Assert-Refused { Test-YumThreatDbSignaturePolicy -SigText $sig -Sha $sha -LastBuilt '2026-12-11T03:17:00.0000000Z' } 'older' 'An older signed database is refused (no rollback).'
+        Assert-Refused { Test-YumThreatDbSignaturePolicy -SigText $sig -Sha ('1'*64) -LastBuilt '' } 'another download' 'A signature that does not match the download is refused even the first time.'
+        # CEO (5.28.8): a fresh install or a reset - a clean settings folder, no database seen yet - refuses an unsigned
+        # download, and nothing is written; a signed one is accepted there.
+        $savedDir=$script:Yum.ConfigDirectory
+        $clean=Join-Path $tmp 'clean-settings'; New-Item -ItemType Directory $clean | Out-Null
+        try{
+            $script:Yum.ConfigDirectory=$clean
+            Assert-That ($null -eq (Get-YumClamAvState)) 'The clean settings folder has no threat database state.'
+            Assert-Refused { Test-YumThreatDbDownload -SigText '' -Sha $sha } 'no valid signature' 'Fresh install: an unsigned download is refused.'
+            Assert-Refused { Test-YumThreatDbDownload -SigText ($sig -replace 'signature: \S+','signature: AAAA') -Sha $sha } 'damaged' 'Fresh install: a damaged signature is refused.'
+            Assert-That (@(Get-ChildItem -LiteralPath $clean -Recurse -File).Count -eq 0) 'Nothing was written for a refused download.'
+            $p=Test-YumThreatDbDownload -SigText $sig -Sha $sha
+            Assert-That ($p.Signed -and $p.Built -eq $b) 'Fresh install: a signed download is accepted.'
+        } finally { $script:Yum.ConfigDirectory=$savedDir }
+        # Update-YumThreatDb runs that check on every download, with nothing that lets an unsigned one through.
+        $fn=(Get-Command Update-YumThreatDb).Definition
+        Assert-That ($fn.Contains('$pol=Test-YumThreatDbDownload -SigText $sigText -Sha $sha') -and $fn.IndexOf('Test-YumThreatDbDownload') -lt $fn.IndexOf('Install-YumThreatDbZip -Zip $zip') -and $fn -notmatch 'SignedSeen \$') 'Update-YumThreatDb checks the signature before installing, every time.'
     } finally { $script:YumThreatDbSigningKeys=$saved }
 
     # The keys built in: the database key and both update keys, all P-256 public keys.
