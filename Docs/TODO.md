@@ -241,6 +241,10 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   say "close OpenOffice and try again". (4) Windows Desktop Runtime 10.0.15 (x86) stays "NotChanged" after 10.0.16
   installs side by side - check, so it is not offered forever.
 - [x] **5.28.8 release notes must name #57** (Steam games in Play with YUMRAM: found by program or Steam shortcut, 99344b0; a Unity game's own program wins over online-service starters, 296b383). QA-verified 2026-12-12.
+- [ ] **5.28.9 - results server hardening** (QA claim check of Docs/SHARED-DATA.md, 2026-12-12; not urgent): the server
+  does not check a benchmark result's Game against Light/Medium/Heavy (any 20 characters pass; the app only sends the
+  class); a published CPU entry takes Laptop/Hybrid/CacheGroups from the first PC in its group - use a majority vote so
+  it is never one person's value. Deploy the worker only with the CEO (Docs/COMMUNITY.md), and update SHARED-DATA.md.
 - [ ] **5.28.9 - GitHub #58: hidden PowerShell start, more forms** (QA 2026-12-12, samples in QA's encps.ps1; the details stay
   here, not on GitHub). Missed today (and in 5.28.7): an .hta that runs PowerShell hidden with an encoded command but no
   -nop; "/" as the option dash; an en/em dash as the dash; carets in .bat/.cmd ("p^owershell -e^nc"). Plan: B64Run plus
