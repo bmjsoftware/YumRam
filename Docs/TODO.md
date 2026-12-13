@@ -78,7 +78,7 @@ Memory Diagnostic - are fine). Most visible first.
 
 - [ ] **VPN countries without an account**: Bitmask/Riseup and VPN Gate are free with no account but use OpenVPN, which YUMRAM's engine doesn't run yet - research adding OpenVPN (licence, driver, signed binaries). Free WireGuard configs with no account don't exist (Proton needs an account; Windscribe's no-account API is paid).
 - [x] **Page audit leftovers (2026-12-06)**: Settings keeps the expert-only numbers in its own Advanced section (redesign); per-page empty-list wording done in 5.28.4 (13 lists, UI\Shell.ps1).
-- [ ] (5.28.8, CEO 2026-12-13: fix what is visibly slow, or close with numbers) **Other pages that still lag**: measure the window's own timer work during long jobs (the job timers redraw
+- [x] (5.28.8: 168b13c - the window logs how late it was every 5 minutes when it lagged; numbers come from real use, a fix follows only where they show lag) **Other pages that still lag**: measure the window's own timer work during long jobs (the job timers redraw
       every 250-400 ms).
 
 ### Bug and ease-of-use sweep (2026-12-10, whole program, 5.28.4)
@@ -167,11 +167,11 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 
 **Ease of use (owner rule: every warning has an obvious fix button, plain words)**
 
-- [ ] **Warnings with no fix button**: Antivirus "Bad" only links to other products and doesn't count YUMRAM Guard
+- [ ] (5.28.9; in 5.28.8 Free RAM without administrator says what was skipped and has Restart as administrator, f9e41ba) **Warnings with no fix button**: Antivirus "Bad" only links to other products and doesn't count YUMRAM Guard
       (Security.ps1:31-42, 79-80); ransomware guard off, bad browser extension, open Wi-Fi (Security.ps1:111, 373,
       Vpn.ps1:218); restart pending, drive failing (HealthCheck.ps1:127-135); "Not administrator: steps skipped" and
       Deep without admin (Dialogs.ps1:2757, MemoryReclaim.ps1:637); "Start without asking" not elevated (Dialogs.ps1:1017-1021).
-- [ ] **Raw errors and jargon shown to users**: VPN error codes (WireGuard.ps1:157, 230, VpnTunnel.cs:459-471),
+- [ ] (5.28.9, CEO release cut 2026-12-13) **Raw errors and jargon shown to users**: VPN error codes (WireGuard.ps1:157, 230, VpnTunnel.cs:459-471),
       update failures with hashes (Updates.ps1:202, 342-343), NTSTATUS/SetProcessWorkingSetSizeEx in reclaim rows
       (MemoryReclaim.ps1:324, 525), research stack traces and "Complete: True" (Dialogs.ps1:1787, 2216, 2235), "PID",
       "WS reduced | Shortfall", "candidates/passes", "check YUMRAM.log" with no button (9 places in Dialogs.ps1).
@@ -181,17 +181,17 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (done in 5.28.8, group 4: Get-YumCleanupUndoText) **Disk cleanup promises are wrong for some categories**: "Nothing to undo / your files are never here" also on
       Windows.old, FOUND.000, C:\AMD, C:\NVIDIA (DiskCleanupPage.ps1:182, 219).
 - [x] (fixed for 5.28.5) **Restart File Explorer without asking** (closes all folder windows, aborts copies) (ContextMenuDialog.ps1:93-94).
-- [ ] **Intelligence uses two names for the same thing** (cards "Not checked yet" vs list "Review Queue") (Intelligence.xaml:81, 196).
-- [ ] **Warnings lost when the tray icon is off** (Tray.ps1:216); "Share" needs a GitHub account (Community.ps1:87-94).
+- [x] (5.28.8, 67f9c61: "Not looked up yet" everywhere, no "Intelligence" on screen) **Intelligence uses two names for the same thing** (cards "Not checked yet" vs list "Review Queue") (Intelligence.xaml:81, 196).
+- [ ] (5.28.9, CEO release cut 2026-12-13) **Warnings lost when the tray icon is off** (Tray.ps1:216); "Share" needs a GitHub account (Community.ps1:87-94).
 
 **Accessibility**
 
 - [x] **White on accent fails contrast** (done in 5.28.8, #5: OnAccent text at 4.5:1 or more in all 17 themes, hover and pressed included) in every theme (Dark 4.23:1, Classic 3.96, hover 2.97, Bubblegum 3.39,
       Midnight 3.68; need 4.5) (Theme.xaml:132-144). Add an on-accent text colour checked to 4.5:1.
-- [ ] **Window does not fit at 150% on 1080p or 125% on 768p**: MinWidth 1060 / MinHeight 720 and no Overview
+- [x] (5.28.8, group 7: 900x560 minimum, WindowFitTest; what is still cut off is in PageLayoutTest's 5.28.9 list) **Window does not fit at 150% on 1080p or 125% on 768p**: MinWidth 1060 / MinHeight 720 and no Overview
       scroll (MainWindow.xaml:12, Shell.ps1:405-406). Lower to ~900x560, add a ScrollViewer.
-- [ ] **Text under 12px** (ring captions 10px, graph axis 9.5px, badges 11px, mini bar 11.5px) (MainWindow.xaml:272-349, MiniBar.ps1:30-42).
-- [ ] **Keyboard/screen reader**: Intelligence summary cards and the sidebar "still working" panel are mouse-only;
+- [x] (5.28.8, group 7: MinimumTextSizeTest) **Text under 12px** (ring captions 10px, graph axis 9.5px, badges 11px, mini bar 11.5px) (MainWindow.xaml:272-349, MiniBar.ps1:30-42).
+- [ ] (5.28.9, CEO release cut 2026-12-13) **Keyboard/screen reader**: Intelligence summary cards and the sidebar "still working" panel are mouse-only;
       VPN power button and mini bar "-" have no AutomationProperties.Name; list-row checkboxes unnamed
       (DiskCleanup.xaml:79, Leftovers.xaml:41-43, Updates.xaml:62); Security cards and CheckBox template have no
       focus ring (Security.xaml:22, Theme.xaml:243-264); organize menu right-click only; Escape doesn't close
@@ -286,6 +286,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   600-700 MB), with the bytes-read spacing as a floor; reuse read buffers (ArrayPool - only SegAt and Entropy read
   buf.Length). Bench on Program Files (x86)\Steam with the chunk-alternating A/B, not only the 15k sample (the big
   files are what trigger collections).
+- [ ] **5.28.9 - layout findings left at the 5.28.8 cut** (CEO 2026-12-13; the list is in Tests\PageLayoutTest.ps1, $known5289, 32 entries; the test fails when one is fixed so the list shrinks): the compact sidebar's icons are clipped (13 of 20 px) below 1100 px; What's on my PC's counter labels, search hint and sideways-scrolling list; Overview's "-- GHz" / "-- GB" / "Graphics (GPU)" at 900 px (the test does not apply the 2x2 card layout - check that first); Startup inventory and Game CPU profiles open bigger than a 1366x768 or 150% screen, and Startup inventory's columns and search hint; Duplicates' columns at 900x460; Updates' "Updates waiting" title; the Stability test's three choice buttons (460 vs 446 px).
 - [ ] **5.28.9 - VpnTunnelNamesTest covers only 9 of 33 pages** (QA, 2026-12-12): its "every control a page looks up is
   in its XAML" check only sees `foreach($n in '...'){ $ui[$n]=$window.FindName($n)` within 6 lines of the XAML load.
   Missed: Settings, About, DiskCleanup (no space after "{"), Startup, WindowsBloat, Diagnostics, Intelligence,
