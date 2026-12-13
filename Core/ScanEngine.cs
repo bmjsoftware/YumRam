@@ -1897,7 +1897,7 @@ namespace YumScan
                 using (var s1 = new SHA1CryptoServiceProvider())
                 using (var m5 = new MD5CryptoServiceProvider())
                 {
-                    bool w1 = c1 > 0, w5 = c5 > 0;
+                    bool w1 = c1 > 0, w5 = c5 > 0; long r0 = System.Diagnostics.Stopwatch.GetTimestamp();
                     // 5.28.6 (GitHub #35): one 1 MB read buffer per worker thread, reused (was a new one for every file).
                     var chunk = tChunk ?? (tChunk = new byte[1 << 20]); int read; long pos = 0;
                     while ((read = fs.Read(chunk, 0, chunk.Length)) > 0)
@@ -1910,6 +1910,8 @@ namespace YumScan
                     if (w1) { s1.TransformFinalBlock(new byte[0], 0, 0); h1 = Hex(s1.Hash); }
                     if (w5) { m5.TransformFinalBlock(new byte[0], 0, 0); h5 = Hex(m5.Hash); }
                     size = pos;
+                    System.Threading.Interlocked.Add(ref ReadTicks, System.Diagnostics.Stopwatch.GetTimestamp() - r0);
+                    System.Threading.Interlocked.Add(ref BytesRead, pos);
                 }
                 string after = FileVault.State(fs.SafeFileHandle);
                 changed = before == null || after != before || size != len0;
@@ -1924,7 +1926,8 @@ namespace YumScan
             ScanBuffer(path, buf, len, size, hits);
             if (hits.Count == 0)
             {
-                var bud = new Budget(MaxArchiveEntries, MaxContainerBytes);
+                var bud = new Budget(MaxArchiveEntries, MaxContainerBytes); long a0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                try {
                 if (IsIso(buf, len))
                 {
                     // Disk images are read from the file itself (they can be bigger than the 64 MB read buffer). 5.28.4 (#15):
@@ -1941,6 +1944,8 @@ namespace YumScan
                     catch (Exception) { tCut = true; }   // 5.28.4 (#15): an image that could not be read is not "clean"
                 }
                 else if (size <= MaxReadBytes) ScanContainer(path, buf, len, hits, 0, bud);
+                }
+                finally { System.Threading.Interlocked.Add(ref ArchiveTicks, System.Diagnostics.Stopwatch.GetTimestamp() - a0); }   // #59 (includes the entries' own pattern checks)
             }
             return hits;
         }
@@ -2150,7 +2155,10 @@ namespace YumScan
                         // checked fit the memory budget together; one bigger than the budget runs on its own. Only the order
                         // changes, never what is found.
                         long cost = ScanCost(f, fi.Length);
+                        if (cost > ScanMemoryBudget) System.Threading.Interlocked.Increment(ref AloneRuns);
+                        long g0 = System.Diagnostics.Stopwatch.GetTimestamp();
                         gate.Enter(cost);
+                        System.Threading.Interlocked.Add(ref GateWaitTicks, System.Diagnostics.Stopwatch.GetTimestamp() - g0);
                         List<ScanHit> hits;
                         try { tCut = false; hits = ScanFile(f); }
                         finally
@@ -2507,6 +2515,11 @@ namespace YumScan
         // 5.28.4 (GitHub #11): time spent in each step of the pattern check, for Tools\Measure-ScanSpeed.ps1 (Stopwatch ticks):
         // 0 anchor pass, 1 short pieces, 2 regexes near their anchor, 3 regexes with no anchor, 4 rule conditions.
         public long[] PhaseTicks = new long[5];
+        // 5.28.8 (#59, for QA's whole-PC runs): where a folder scan's time goes, summed over all workers (Stopwatch ticks).
+        // ReadTicks = reading and hashing files, GateWaitTicks = waiting for the memory budget, ArchiveTicks = looking
+        // inside archives and disk images; AloneRuns = files estimated over the whole budget, so they ran with no others.
+        public long BytesRead, ReadTicks, GateWaitTicks, ArchiveTicks; public int AloneRuns;
+        public static long TicksPerSecond { get { return System.Diagnostics.Stopwatch.Frequency; } }
         // Set to an empty dictionary to see what each regex and rule costs (Stopwatch ticks); null (the default) = off.
         public Dictionary<string, long> Cost;
         // With Cost on, each regex time-out adds one to "timeout ..." (a count, not ticks).

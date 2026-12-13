@@ -273,6 +273,9 @@ function Invoke-YumOwnScan {
         $log=Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'
         $lines=@(('YUMRAM scan {0:u} - engine: {1:N0} rules, {2:N0} hashes' -f (Get-Date),$e.RuleCount,$e.HashCount),('Scanned: '+($Targets -join '; ')),('Files: {0:N0}, found: {1}, unreadable: {2}, skipped (empty or over 200 MB): {3}, unchanged since checked clean: {5:N0}, {4:N1} s' -f [int]$Shared.Files,$found.Count,$e.Errors,$e.Skipped,$sw.Elapsed.TotalSeconds,$e.CleanSkipped))
         if($memCount){ $lines+=('Memory of {0:N0} running programs checked.' -f $memCount) }
+        # 5.28.8 (#59): where the time went, summed over all workers - for support and speed work.
+        try{ $tps=[double][YumScan.Engine]::TicksPerSecond; $pt=@($e.PhaseTicks | ForEach-Object { '{0:N0}' -f ($_/$tps) }) -join '/'
+            $lines+=('Time (all workers): reading {0:N0} s for {1:N0} MB, waiting for memory {2:N0} s, inside archives {3:N0} s, patterns {4} s, {5:N0} file(s) ran alone, {6:N0} memory clean-up(s).' -f ($e.ReadTicks/$tps),($e.BytesRead/1MB),($e.GateWaitTicks/$tps),($e.ArchiveTicks/$tps),$pt,$e.AloneRuns,$e.Collections) }catch{}
         if($e.ChangedDuringScan){ $lines+=('{0:N0} file(s) changed while they were being checked (another program was writing them); they are checked again next scan and must be scanned again before quarantine.' -f $e.ChangedDuringScan) }   # 5.28.4 (#15)
         if($e.StreamsScanned){ $lines+=('{0:N0} hidden data stream(s) (NTFS alternate data streams) checked as well.' -f $e.StreamsScanned) }
         $big=@(Get-YumScanBigSkipped -Engine $e)
