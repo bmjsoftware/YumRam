@@ -249,7 +249,7 @@ function Get-YumHealthReport {
     & $add 'Windows bloat' {
         $a=@(Get-YumWindowsBloatApps | Where-Object { $_.Suggest -eq 'Remove' })
         $t=@(Get-YumWindowsBloatTweakRows | Where-Object { $_.Suggest -eq 'Recommended' -and [string]$_.State -ne 'Off' -and -not ($_.Scope -eq 'Machine' -and -not (Test-YumIsElevated)) })
-        if($a.Count -or $t.Count){ New-YumHealthItem 'Windows' ('{0} preinstalled app{1}, {2} ad setting{3} on' -f $a.Count,$(if($a.Count -eq 1){''}else{'s'}),$t.Count,$(if($t.Count -eq 1){''}else{'s'})) 'Info' ((@($a | ForEach-Object Name)+@($t | ForEach-Object Name) | Select-Object -First 4) -join ', ') 'Remove the apps and turn off the ads in one go on the Windows bloat page - everything can be undone.' 'WindowsBloat' 'Optional' }
+        if($a.Count -or $t.Count){ New-YumHealthItem 'Windows' ('{0} preinstalled app{1}, {2} ad setting{3} on' -f $a.Count,$(if($a.Count -eq 1){''}else{'s'}),$t.Count,$(if($t.Count -eq 1){''}else{'s'})) 'Info' ((@($a | ForEach-Object Name)+@($t | ForEach-Object Name) | Select-Object -First 4) -join ', ') 'Remove the apps and turn off the ads in one go on the Windows bloat page - every setting can be undone exactly; removed apps come back from the Microsoft Store.' 'WindowsBloat' 'Optional' }
         else{ New-YumHealthItem 'Windows' 'No Windows bloat left' 'Good' 'The preinstalled apps and ad settings YUMRAM knows are gone or off.' '' 'WindowsBloat' }
     }
     # 5.24.0 (user: "not bloat but unneeded processes doing nothing"): services for hardware this PC lacks, and

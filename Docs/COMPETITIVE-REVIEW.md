@@ -30,7 +30,7 @@ was fixed because of this review. Earlier version of this review: 5.4 (its roadm
   is for - none of the RAM tools do this.
 - **Safe disk cleanup:** sizes and explanations first, "open folder" to look, a list of every deleted file, Windows'
   own tools for system areas; never personal files, cookies or passwords (BleachBit/CCleaner can).
-- **Everything can be undone** (Windows bloat, startup items, GPU preferences, CPU care).
+- **Every setting can be undone exactly** (Windows bloat settings, startup items, GPU preferences, CPU care); removed apps come back from the Microsoft Store.
 - **No drivers, no account, no telemetry, free.**
 
 ## Cons - where competitors are still ahead
