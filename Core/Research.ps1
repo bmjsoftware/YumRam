@@ -1556,7 +1556,7 @@ function Invoke-YumResearch {
             # Preserve the best known placement rather than blanking the record.
             try {
                 if($null -eq $placement){
-                    $placement=[pscustomobject]@{Placement='Review Queue';ActionLane='Review before management';Confidence=[int]$r.ResearchConfidence;ResearchReason=('The lookup did not finish ({0}): {1}' -f $stageText,$errText);EvidenceSources=@();ResearchLinks=@();Scores=@{}}
+                    $placement=[pscustomobject]@{Placement='Review Queue';ActionLane='Review before management';Confidence=[int]$r.ResearchConfidence;ResearchReason=('The lookup did not finish: {0}' -f $errText);EvidenceSources=@();ResearchLinks=@();Scores=@{}}
                 }
                 $r|Add-Member -NotePropertyName Placement -NotePropertyValue 'Unknown / Quarantine for Review' -Force
                 $r|Add-Member -NotePropertyName ActionLane -NotePropertyValue 'Never manage automatically' -Force
