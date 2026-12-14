@@ -12,7 +12,7 @@ $buttons=@('Refresh','RunResearch','Close')
 foreach($name in $buttons){ if(-not $dialog.Contains("FindName('$name')")){throw "Missing UI control wiring: $name"} }
 foreach($name in @('ScannedCount','ReviewCount','ResearchingCount','ResolvedCount','UnknownCount','ProtectedCount','CachedCount','ResearchErrorCount','ResearchProgress','SelectedResearch','SelectedAction')){ if(-not $dialog.Contains("FindName('$name')")){throw "Missing intelligence status control: $name"} }
 if($dialog -match "FindName\('Optimize'\)"){throw 'Obsolete Optimize button wiring remains in Intelligence.'}
-foreach($needle in @('Review Queue','Needs Research','Researching','Research Errors','Cached / Knowledge','Organized','Unknown','Protected','Games','Apps','Services','Startup','Drivers / Hardware','Processes','All Items','RunResearch')){ if(-not $xaml.OuterXml.Contains($needle)){throw "Expected Intelligence view/action missing: $needle"} }
+foreach($needle in @('Review Queue','Researching','Research Errors','Cached / Knowledge','Organized','Unknown','Protected','Games','Apps','Services','Startup','Drivers / Hardware','Processes','All Items','RunResearch')){ if(-not $xaml.OuterXml.Contains($needle)){throw "Expected Intelligence view/action missing: $needle"} }
 if(-not $dialog.Contains('$ctx.ForceFreshResearch=$true;$ctx.ResearchPendingManual=$false')){throw 'Research Selected does not force a fresh single-item research run.'}
 if(-not $xaml.OuterXml.Contains('VirtualizingStackPanel.VirtualizationMode="Recycling"')){throw 'Intelligence results are missing virtualization/recycling.'}
 if(-not $xaml.OuterXml.Contains('VirtualizingStackPanel.IsVirtualizing="True"')){throw 'Intelligence results are not virtualized.'}
@@ -26,7 +26,7 @@ if($xaml.OuterXml.Contains('Header="Action"')){throw 'Action column must remain 
 if($dialog -match 'Search.Add_TextChanged\([^)]*Update-YumIntelligenceList'){throw 'Search still rebuilds the list on every keystroke.'}
 if($dialog -notmatch 'SearchTimer.*FromMilliseconds\(250\)'){throw 'Search debounce timer missing.'}
 if($dialog -notmatch 'FromMilliseconds\(400\)'){throw 'Research polling cadence regression.'}
-if($dialog -notmatch '1 at a time'){throw 'Single-item research mode is not visible to the user.'}
+if($dialog -notmatch 'one at a time'){throw 'Single-item research mode is not visible to the user.'}
 if($dialog -match 'OverviewMessage\.Text='){throw 'Title/overview text is being overwritten dynamically.'}
 if($research -notmatch '\$researchConcurrency=1'){throw 'Research worker is not locked to single-item mode.'}
 if($research -notmatch 'Researching Item'){throw 'Per-item research stage is missing.'}

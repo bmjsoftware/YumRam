@@ -57,9 +57,9 @@ function Get-YumIntelligenceClassification {
         return [pscustomobject]@{Category='Apps';Risk='Safe to Manage';Recommendation='Manage when RAM pressure is high';Confidence=92;Reason='Known optional background application'}
     }
     if($unknown) {
-        $reason='Identity evidence is insufficient for automatic cleanup'
+        $reason='Not sure enough what this program is to clean it up by itself'
         if($unsignedUnknown){$reason='Executable is unsigned and publisher identity is unavailable'}
-        elseif($invalidSignature){$reason='Executable signature is not trusted or does not match publisher evidence'}
+        elseif($invalidSignature){$reason='Its signature is not trusted or does not match its publisher'}
         elseif($identityMissing){$reason='Executable path, publisher, and signature identity are unavailable'}
         return [pscustomobject]@{Category='Unknown';Risk='Unknown';Recommendation='Research before automatic cleanup';Confidence=25;Reason=$reason;IdentityState='Unknown';AutoResearchEligible=$true}
     }
@@ -240,7 +240,7 @@ function Ensure-YumIntelligenceRecordSchema {
         ResearchConfidence=0
         ResearchSources=@()
         ResearchLinks=@()
-        ResearchReason='Awaiting manual research.'
+        ResearchReason='Not looked up yet.'
         ResearchErrorState=''
         ResearchStarted=''
         ResearchCompleted=''

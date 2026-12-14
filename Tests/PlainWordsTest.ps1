@@ -108,6 +108,52 @@ Test-Plain 'What''s on my PC research box' {
         Assert-That (-not $d.Contains($old)) ("What's on my PC no longer says: {0}" -f $old)
     }
 }
+Test-Plain 'Shipped words (no lookup jargon)' {
+    # 5.28.9 (CEO, QA MUST 3): no text YUMRAM shows uses the lookup machinery's words - research, classified, cached,
+    # queued, evidence, corroborate, inventory, knowledge, unresolved, executing, retry. Read: every XAML text, tooltip,
+    # header, title and screen-reader name; every string with a space in UI\*.ps1 (not comments, log lines, -Context
+    # names, throw texts); the reasons Core stores for the details box. Allowed: the stored keys the code compares
+    # (never shown as they are), and real plain uses - a memory, disk or CPU cache, the "startup inventory" window,
+    # "Will retry" (the page's own card), the crash check's evidence (Diagnostics).
+    $family='(?i)\bresearch\w*|\bclassif\w*|\bcache[ds]?\b|\bqueue[ds]?\b|\bevidence\b|\bcorroborat\w*|\binventor(y|ied|ies)\b|\bknowledge\b|\bunresolved\b|\bexecuting\b|\bretr(y|ies|ied)\b'
+    $keys=@('Research Error','Research Errors','Not Researched','Needs Research','Review Queue','Startup Inventory','Cached / Knowledge','Researching Item','Researching Local','Researching Online','Research/review before management','Candidate under memory pressure when research supports it','{Binding ResearchStatus}')
+    $plain=@(
+        '(?i)(file|standby|memory|cpu|ram|windows''*|whole|spare ram as|standby) cache\b','(?i)\bcaches and leftovers','(?i)^cached files and pages','(?i)^cache \(ready to reuse\)$','(?i)\bcache (group|latency|moving|and memory lists)','(?i)large-cache','(?i)^cache \{0\}\{1\}$'
+        '(?i)startup inventory','(?i)^advanced inventory$','(?i)\bwill retry\b','(?i)^Research worker\b.*'
+    )
+    $diag=$false; $hits=New-Object System.Collections.Generic.List[string]
+    $check={ param([string]$Where,[string]$Text)
+        $t=$Text.Trim(); if(-not $t -or $t -notmatch $family -or $t -in $keys){ return }
+        $ps=@($plain); if($diag){ $ps+='(?i)\bevidence\b' }
+        $rest=$t; foreach($p in $ps){ $rest=[regex]::Replace($rest,$p,'') }; if($rest -notmatch $family){ return }
+        [void]$hits.Add(('{0}: {1}' -f $Where,$t.Substring(0,[Math]::Min(120,$t.Length))))
+    }
+    foreach($f in Get-ChildItem (Join-Path $repoRoot 'UI\Xaml') -Filter *.xaml){
+        $diag=($f.Name -eq 'Diagnostics.xaml')
+        $ln=[IO.File]::ReadAllLines($f.FullName)
+        for($i=0;$i -lt $ln.Count;$i++){ foreach($m in [regex]::Matches($ln[$i],'\b(Text|Content|ToolTip|Header|Title|AutomationProperties\.Name|AutomationProperties\.HelpText)="([^"]*)"')){ & $check ('{0}:{1}' -f $f.Name,($i+1)) $m.Groups[2].Value } }
+    }
+    foreach($f in Get-ChildItem (Join-Path $repoRoot 'UI') -Filter *.ps1){
+        $diag=($f.Name -eq 'DiagnosticsPage.ps1')
+        $ln=[IO.File]::ReadAllLines($f.FullName)
+        for($i=0;$i -lt $ln.Count;$i++){
+            $l=$ln[$i]; if($l.Trim().StartsWith('#')){ continue }
+            $l=[regex]::Replace($l,'Write-YumLog\w*\s*(\([^;]*|[^;]*)|-Context\s+(''[^'']*''|"[^"]*")|throw\s*\(?\s*(''[^'']*''|"[^"]*")|\$[\w:]+(\.\w+)*|\[''\w+''\]','')
+            foreach($m in [regex]::Matches($l,"'((?:[^']|'')*)'|""([^""]*)""")){ $s=$m.Groups[1].Value+$m.Groups[2].Value; if($s -match '\s'){ & $check ('{0}:{1}' -f $f.Name,($i+1)) $s } }
+        }
+    }
+    $diag=$false
+    foreach($f in Get-ChildItem (Join-Path $repoRoot 'Core') -Filter *.ps1){
+        foreach($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName),"\b(Reason|ResearchReason|UnknownReason)\s*(=|-NotePropertyValue)\s*\(?'([^']*)'")){ & $check ('{0} ({1})' -f $f.Name,$m.Groups[1].Value) $m.Groups[3].Value }
+    }
+    Assert-That ($hits.Count -eq 0) ("Shown words that should be plain:`n" + ($hits -join "`n"))
+    # The words QA found, one by one (What's on my PC).
+    $ix=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Intelligence.xaml')); $dx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
+    foreach($w in 'Checking now','Will retry','Already known','Identified','Not identified','Never touched','All items'){ Assert-That ($ix -match ('<ComboBoxItem Content="{0}" Tag="' -f $w)) ("The Show list says ""{0}"" like its card." -f $w) }
+    Assert-That ($ix -notmatch 'researched automatically|online search only corroborates|Saved knowledge refreshes' -and $ix -match 'Expander Header="Details"' -and $ix -match 'Content="Look this item up again"') 'The page intro, the help text and the details box speak plainly.'
+    Assert-That ($dx -notmatch 'classified records|manual retry queued|identity evidence|optional corroboration|Use Run Scan|Press Run Scan|Run Scan checks|research application failed|Starting queued manual|Manual research started|Researching unknown items') 'The status lines speak plainly and name the Identify programs button.'
+    Assert-That ($dx -match "\('Saved on this PC $([char]0x2022) \{0:N0\} programs' -f" -and $dx -match 'Lookup finished') 'Saved programs and finished lookups in the page''s words.'
+}
 Test-Plain 'Window failures' {
     $d=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
     Assert-That ($d -notmatch 'Show-YumMessage -Message \(?("[^"]*\{0\}" -f )?\$_\.Exception\.Message' -and @([regex]::Matches($d,"Show-YumProblem -Heading '(?:[^']|'')+couldn''t open\.'")).Count -ge 5) 'Windows that could not open say so with Try again, not the raw error.'
