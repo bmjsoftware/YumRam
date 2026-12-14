@@ -514,6 +514,10 @@ function Test-YumTuningTool {
 # true/false - the file can never change anything else. 5.28.8 (QA): a run that does not save settings (the command line)
 # applies them for itself but keeps the file, so a first run from the command line never loses them.
 $script:YumInstallChoiceKeys=@('UpdateCheckEnabled','EnableOnlineResearch')
+# 5.28.9 (QA, release blocker): only the command line (App\Cli.ps1) sets this, to $true after Bootstrap. The window
+# start runs under Set-StrictMode -Version Latest, where reading an unset variable throws: after an install from the
+# setup window (install-choices.json present) YUMRAM 5.28.8 stopped at every start. A normal start saves its settings.
+$script:YumConfigNotSaved=$false
 
 function Import-YumInstallChoices {
     $f=Join-Path $script:Yum.ConfigDirectory 'install-choices.json'

@@ -2,6 +2,8 @@
 
 > **Windows may say "Windows protected your PC" when you run the installer. YUMRAM is not a virus.** Windows shows this for new programs that are not code-signed yet (signing is applied for). Click **More info**, then **Run anyway**. You can check the download against `SHA256SUMS.txt` below, and all the code is on this page to read.
 
+- **Fixed: after installing with the setup window, YUMRAM 5.28.8 did not open.** If that happened to you, install
+  5.28.9; it fixes it.
 - **VPN: when the server stops answering, YUMRAM says so within about 3 minutes, also in the tray, with Reconnect and
   Turn VPN off. With the kill switch on, nothing goes around the VPN until you choose** (#60). It used to keep saying
   "Connected" for up to 5 minutes.

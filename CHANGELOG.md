@@ -2,6 +2,8 @@
 
 # YUMRAM 5.28.9 — A VPN block that holds, a faster virus scan
 
+- **Fixed: after installing with the setup window, YUMRAM 5.28.8 did not open.** If that happened to you, install
+  5.28.9; it fixes it.
 - **VPN: when the server stops answering, YUMRAM says so within about 3 minutes, also in the tray, with Reconnect and
   Turn VPN off. With the kill switch on, nothing goes around the VPN until you choose** (#60). It used to keep saying
   "Connected" for up to 5 minutes.
