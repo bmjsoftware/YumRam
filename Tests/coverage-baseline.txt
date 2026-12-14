@@ -188,7 +188,6 @@ Initialize-YumNvmlType
 Start-YumLiveSampler
 # Core\Logging.ps1
 Get-YumLogPath
-Write-YumLogException
 # Core\MemoryReclaim.ps1
 Get-YumMemoryReclaimSnapshot
 Get-YumReclaimLearningKey
@@ -388,7 +387,6 @@ Invoke-YumEndTask
 Set-YumIntelligenceFilter
 Show-YumInfoWindow
 Show-YumIntelligence
-Show-YumMessage
 Show-YumOrganizationMenuForItem
 Show-YumTopProcesses
 Start-YumIntelligenceScanAsync
@@ -500,7 +498,6 @@ Watch-YumWireGuardJob
 Get-YumPageBusyInfo
 Get-YumStatsPath
 Initialize-YumShell
-Register-YumGlobalHotkey
 Set-YumEmptyListText
 Set-YumHostContent
 Set-YumPageBusyBarPlace
