@@ -51,12 +51,23 @@
   check's result and Windows' power mode), the memory installed in the PC and the graphics chip games run on. A value
   YUMRAM could not measure is left out. A game YUMRAM recognised only because its program looks like a game, and a name
   with your user or PC name in it, are never shared. If you already share, YUMRAM asks you once to keep sharing with the
-  new list, and turning either sharing switch on in Settings always asks first. The results server gives nothing out; only combined
+  new list, and turning sharing on in Settings always asks first. The results server gives nothing out; only combined
   numbers from 3 or more PCs are published, in YUMRAM's community file on GitHub. Games played before this update are
   shared only if they are on YUMRAM's list of known games; the others stay on your PC.
 - **Shared game results now name a game only from a game store's library or YUMRAM's own list of known games.**
   Other programs YUMRAM treats as games (for example in a folder called Games) are still helped on your PC but are
   never shared.
+- **Privacy and data: the two game-sharing switches are now one, "Share my game results".** One yes covers the games
+  you play and your "Measure games" results, and a line under the switch says when YUMRAM last shared. Turning it off
+  stops sending at once and drops what was not sent yet. If only one of the two old switches was on, sharing is off
+  after the update and YUMRAM asks you once with the new text; nothing is sent until you say yes.
+- **"See what is shared" is easy to read:** your PC, a table of your games (played, lowest free memory, hottest,
+  top-ups), the "Measure games" frame rates and what is never shared, with every other number named in words. The
+  exact text that is sent is still there, one click away, with a Copy button. The question before sharing looks the
+  same.
+- **"Use game results shared by other people" has no switch any more:** the weekly public file of game tips (nothing
+  about you is sent) now follows "Check GitHub for a new YUMRAM". If you had turned it off, it stays off. It never
+  depended on sharing your own results, and YUMRAM's own measurements on your PC still come first.
 - **Settings > Appearance:** Apply with a new theme asks to restart again (it stopped asking in 5.28.7). The page names
   a saved theme that shows after a restart, the cards sit in two columns with the picked one clearly marked, and the
   arrow keys move between them.

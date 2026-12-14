@@ -4,9 +4,13 @@
 # 5.15: "Help everyone" - shows exactly what would be shared from "Measure games" and lets the user decide.
 # 5.28.8 (owner: "we should have it send data after each game closes" and "manual submittiiong can beremoved and just be
 # automatic user shouldnt have to worry or be responsible for that"): sharing is one on/off choice. Off by default; the
-# one-time question (with the exact text) is the only way it turns on besides the Settings switches. When on, new results
+# one-time question (with the exact text) is the only way it turns on besides the Settings switch. When on, new results
 # are sent quietly after each game (and after each "Measure games"), at most 5 times a day - the results server's own
 # limit, counted by the same UTC day so a send is never refused. Nothing is sent without that one yes.
+# 5.28.9 (owner: one game-sharing switch instead of three): "Share my game results" covers both kinds - the games you
+# play and the "Measure games" results. The question and "See what is shared" always show both. Turning it off stops
+# sending at once and drops what was not sent yet. Using other people's results never depends on sharing (the weekly
+# public file follows the update check, Test-YumUseSharedResults).
 
 $script:YumCommunityDailySends=5
 
@@ -26,69 +30,245 @@ function Add-YumCommunitySend {
     Update-YumConfigValue -Name CommunitySendCount -Value $n
 }
 
-function Get-YumCommunityShareDialogText {
-    # The question window's words (Show-YumCommunityShareDialog). -NothingPlayed (5.28.9, CEO): "Share how my games run"
-    # ticked before any game was played - the same question and the same list of what is shared, with "Nothing played
-    # yet" where the games would be. -NothingMeasured: the same for "Share my game benchmark results" before any
-    # "Measure games" run.
-    param([string]$Reason='',$Payload=$null,$Extra=$null,[switch]$ViewOnly,[switch]$ReAsk,[switch]$NothingPlayed,[switch]$NothingMeasured)
-    $isGames=[bool]$NothingPlayed -or ((-not $NothingMeasured) -and [string]$Payload.Kind -eq 'yumram-game-sessions')
-    if($NothingPlayed){ $text=('Nothing played yet.'+[Environment]::NewLine+[Environment]::NewLine+'After each game you play, its numbers (the list above) are what is shared - you can see them any time in Settings › Privacy and data › "See what is shared".') }
-    elseif($NothingMeasured){ $text=('Nothing measured yet.'+[Environment]::NewLine+[Environment]::NewLine+'After each "Measure games" (Settings › CPU and gaming), its results (the list above) are what is shared - you can see them any time in Settings › Privacy and data › "See what is shared".') }
-    else{
-        $text=ConvertTo-YumCommunityText -Payload $Payload
-        if($null -ne $Extra){ $text+=([Environment]::NewLine+[Environment]::NewLine+'--- After "Measure games" ---'+[Environment]::NewLine+(ConvertTo-YumCommunityText -Payload $Extra)) }
+function Set-YumCommunityLastShared {
+    # YUMRAM's own record of the last send, for the "Last shared" line in Settings. Nothing is sent for it.
+    param([string]$What)
+    Update-YumConfigValue -Name CommunityLastSharedAt -Value ((Get-Date).ToUniversalTime().ToString('o'))
+    Update-YumConfigValue -Name CommunityLastSharedWhat -Value $What
+}
+
+function Get-YumCommunityLastSharedText {
+    # Settings › Privacy and data, under the switch: "Last shared: <date, time>, 2 games" or "Nothing shared yet."
+    $c=$script:Yum.Config
+    $at=''; $what=''; try{ $at=[string]$c['CommunityLastSharedAt']; $what=[string]$c['CommunityLastSharedWhat'] }catch{}
+    if([string]::IsNullOrWhiteSpace($at)){ return 'Nothing shared yet.' }
+    $t=$null; try{ $t=[datetime]::Parse($at,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime() }catch{ return 'Nothing shared yet.' }
+    $w=switch -regex ($what){
+        '^games:1$'      { '1 game'; break }
+        '^games:(\d+)$'  { ('{0} games' -f $Matches[1]); break }
+        '^bench$'        { 'benchmark results'; break }
+        default          { 'game results' }
     }
+    return ('Last shared: {0}, {1}.' -f $t.ToString('g'),$w)
+}
+
+function Get-YumShareResultsIntro {
+    # Everything "Share my game results" sends, in plain words - the question window, "See what is shared" and Settings
+    # (UI\Xaml\Settings.xaml, pinned by CommunityGamesTest) say the same.
+    $w=Get-YumShareWords
+    return ('{0} Only what is shown below is shared. {1} {2} {3}' -f $w.Purpose,$w.Games,$w.Bench,$w.Never)
+}
+
+function Get-YumShareWords {
+    # The parts of Get-YumShareResultsIntro: why, what each kind sends, what is never sent. The readable view uses the
+    # parts for a kind with nothing yet, so the question always names every field of both kinds.
+    return [pscustomobject]@{
+        Purpose='These numbers show how games run on PCs like yours, so YUMRAM can learn the best settings for each game and each kind of PC - for you and for everyone.'
+        Games='After each game you play: the game''s name, play time, CPU and graphics load, free memory at the start and the lowest free memory, memory top-ups and how much they freed, the highest graphics memory and committed memory use (in steps of 5 %), hottest reading, CPU care level, whether YUMRAM raised the game''s priority, the graphics check''s result (Good / Bad / Auto / Unknown) and Windows'' power mode; with your CPU, graphics card, memory size, laptop or desktop, Windows build and YUMRAM version.'
+        Bench='After "Measure games": your CPU model and layout, laptop or desktop, Windows build, YUMRAM version and the frame rates YUMRAM''s own test game reached.'
+        Never='No files or folders, other programs, user or PC names, times of day, and no ID that identifies you.'
+    }
+}
+
+# 5.28.9 (owner: "see what is shared should look better then just code"): plain words for every field a shared result
+# carries. The readable view ("See what is shared" and the question) names each field from this list; a field without
+# words here is not in Get-YumShareReadable's Included list, and OneShareSwitchTest fails.
+$script:YumShareFieldWords=[ordered]@{
+    Schema='the format version'; Kind='which kind of result it is'; Day='the day it is sent (no time of day)'; App='YUMRAM version'
+    Machine='your PC'; Games='your games'; Results='the "Measure games" results'
+    Cpu='CPU'; CpuKey='a short form of the CPU name (to group the same CPU)'; Cores='cores'; Threads='threads'
+    Hybrid='performance and efficiency cores'; CacheGroups='how the CPU''s cores are grouped'; Gpu='graphics card'; RamGB='memory'; Laptop='laptop or desktop'; Windows='Windows build'
+    Game='game'; CareLevel='the CPU care level'; Sessions='how many times it was played'; Minutes='play time'
+    CpuAvg='average CPU load'; CpuMax='highest CPU load'; GpuMax='highest graphics load'; LowestFreeGB='lowest free memory'
+    TopUps='memory top-ups'; HottestC='hottest reading'; OnBattery='whether it ran on battery'; FreedGB='how much memory the top-ups freed'
+    StartFreeGB='free memory at the start (in steps of 0.5 GB)'; GpuCheck='the graphics check (Good / Bad / Auto / Unknown)'
+    Priority='whether YUMRAM raised its priority'; PowerMode='Windows'' power mode'
+    VramPeakPct='highest graphics memory use (in steps of 5 %)'; CommitPeakPct='highest committed memory use (in steps of 5 %)'
+    GameClass='the kind of test game'; Load='background load'; GameCpuShare='the game''s share of the CPU'
+    Low1='1% low frame rate at each CPU care level'; Avg='average frame rate at each CPU care level'
+}
+$script:YumShareNeverText='Never shared: files or folders, other programs, user or PC names, the time of day, or any ID that identifies you.'
+
+function Get-YumShareFieldNames {
+    param($Object)
+    if($null -eq $Object){ return @() }
+    if($Object -is [System.Collections.IDictionary]){ return @($Object.Keys | ForEach-Object { [string]$_ }) }
+    return @($Object.PSObject.Properties | ForEach-Object { $_.Name })
+}
+
+function Get-YumShareFieldValue {
+    param($Object,[string]$Name)
+    if($null -eq $Object){ return $null }
+    if($Object -is [System.Collections.IDictionary]){ if($Object.Contains($Name)){ return $Object[$Name] }; return $null }
+    $p=$Object.PSObject.Properties[$Name]; if($null -ne $p){ return $p.Value }; return $null
+}
+
+function Get-YumShareReadable {
+    # The readable view of the same payloads the exact text shows (never a second source): "Your PC" rows, "Your games"
+    # table, the "Measure games" table, and for each part one line naming the other numbers sent. Included = every field
+    # named somewhere in the view (OneShareSwitchTest: every field a payload carries must be in it).
+    param($Games=$null,$Bench=$null)
+    $inc=New-Object 'System.Collections.Generic.HashSet[string]'
+    $words=$script:YumShareFieldWords
+    $also={ param([string[]]$Keys,[string]$Lead)
+        $k=@($Keys | Where-Object { $_ -and -not $inc.Contains($_) -and $words.Contains($_) } | Select-Object -Unique)
+        foreach($x in $k){ [void]$inc.Add($x) }
+        if($k.Count -eq 0){ return '' }
+        return ($Lead+((@($k | ForEach-Object { [string]$words[$_] })) -join ', ')+'.')
+    }
+    $gm=Get-YumShareFieldValue $Games 'Machine'; $bm=Get-YumShareFieldValue $Bench 'Machine'
+    $pick={ param($n) $v=Get-YumShareFieldValue $gm $n; if($null -eq $v -or "$v" -eq ''){ $v=Get-YumShareFieldValue $bm $n }; return $v }
+    $pc=New-Object System.Collections.Generic.List[object]
+    $row={ param($Label,$Value,[string[]]$Keys) if($null -ne $Value -and "$Value" -ne ''){ $pc.Add([pscustomobject]@{Label=$Label;Value=[string]$Value}); foreach($x in $Keys){ [void]$inc.Add($x) } } }
+    & $row 'CPU' (& $pick 'Cpu') @('Cpu')
+    $cores=& $pick 'Cores'
+    if($null -ne $cores -and [int]$cores -gt 0){
+        $lay=('{0} cores, {1} threads' -f [int]$cores,[int](& $pick 'Threads'))
+        if([bool](& $pick 'Hybrid')){ $lay+=', performance and efficiency cores' }
+        $cg=& $pick 'CacheGroups'; if($null -ne $cg -and [int]$cg -gt 1){ $lay+=(', cores in {0} groups' -f [int]$cg) }
+        & $row 'CPU layout' $lay @('Cores','Threads','Hybrid','CacheGroups')
+    }
+    & $row 'Graphics card' (& $pick 'Gpu') @('Gpu')
+    $ram=& $pick 'RamGB'; if($null -ne $ram -and [int]$ram -gt 0){ & $row 'Memory' ('{0} GB' -f [int]$ram) @('RamGB') }
+    $lap=& $pick 'Laptop'; if($null -ne $lap){ & $row 'Laptop or desktop' $(if([bool]$lap){'Laptop'}else{'Desktop'}) @('Laptop') }
+    & $row 'Windows' (& $pick 'Windows') @('Windows')
+    $app=Get-YumShareFieldValue $Games 'App'; if(-not $app){ $app=Get-YumShareFieldValue $Bench 'App' }
+    & $row 'YUMRAM version' $app @('App')
+    if($null -ne $gm -or $null -ne $bm){ [void]$inc.Add('Machine') }
+    $top=@(@(Get-YumShareFieldNames $Games)+@(Get-YumShareFieldNames $Bench)+@(Get-YumShareFieldNames $gm)+@(Get-YumShareFieldNames $bm))
+    # --- your games
+    $gRows=New-Object System.Collections.Generic.List[object]; $gOther=''
+    $gList=@(Get-YumShareFieldValue $Games 'Games' | Where-Object { $null -ne $_ })
+    if($gList.Count){
+        [void]$inc.Add('Games')
+        $names=@($gList | ForEach-Object { [string](Get-YumShareFieldValue $_ 'Game') })
+        foreach($g in $gList){
+            $n=[string](Get-YumShareFieldValue $g 'Game')
+            if(@($names | Where-Object { $_ -eq $n }).Count -gt 1){ $n=('{0} ({1})' -f $n,[string](Get-YumShareFieldValue $g 'CareLevel')) }
+            $min=[int](Get-YumShareFieldValue $g 'Minutes'); $ses=[int](Get-YumShareFieldValue $g 'Sessions')
+            $t=if($min -ge 60){ '{0} h {1} min' -f [math]::Floor($min/60),($min%60) }else{ '{0} min' -f $min }
+            if($ses -gt 1){ $t+=(' ({0} times)' -f $ses) }
+            $low=Get-YumShareFieldValue $g 'LowestFreeGB'; $hot=Get-YumShareFieldValue $g 'HottestC'; $tu=Get-YumShareFieldValue $g 'TopUps'
+            $gRows.Add([pscustomobject]@{Game=$n;Played=$t
+                Lowest=$(if($null -ne $low){ '{0:0.0} GB' -f [double]$low }else{ '-' })
+                Hottest=$(if($null -ne $hot){ '{0} °C' -f [int]$hot }else{ '-' })
+                TopUps=$(if($null -ne $tu){ [string][int]$tu }else{ '-' })})
+        }
+        foreach($x in 'Game','Minutes','Sessions','LowestFreeGB','HottestC','TopUps'){ [void]$inc.Add($x) }
+        $gOther=& $also @($gList | ForEach-Object { Get-YumShareFieldNames $_ }) 'Also sent for each game: '
+    }
+    # --- "Measure games"
+    $bRows=New-Object System.Collections.Generic.List[object]; $bOther=''
+    $bList=@(Get-YumShareFieldValue $Bench 'Results' | Where-Object { $null -ne $_ })
+    if($bList.Count){
+        [void]$inc.Add('Results')
+        $fps={ param($o,$lvl) $v=Get-YumShareFieldValue $o $lvl; if($null -eq $v){ '-' }else{ '{0:0}' -f [double]$v } }
+        foreach($b in $bList){
+            $n=[string](Get-YumShareFieldValue $b 'Game'); if(-not $n){ $n=[string](Get-YumShareFieldValue $b 'GameClass') }
+            $l1=Get-YumShareFieldValue $b 'Low1'
+            $bRows.Add([pscustomobject]@{Game=$n;Load=[string](Get-YumShareFieldValue $b 'Load');Off=(& $fps $l1 'Off');Gentle=(& $fps $l1 'Gentle');Balanced=(& $fps $l1 'Balanced');Strong=(& $fps $l1 'Strong')})
+        }
+        foreach($x in 'Game','Load','Low1'){ [void]$inc.Add($x) }
+        $bOther=& $also @($bList | ForEach-Object { Get-YumShareFieldNames $_ }) 'Also sent for each test: '
+    }
+    $pcOther=& $also $top 'Also sent: '
+    return [pscustomobject]@{Pc=$pc.ToArray();PcOther=$pcOther;Games=$gRows.ToArray();GamesOther=$gOther;Bench=$bRows.ToArray();BenchOther=$bOther
+        NoGames=('Nothing played yet. '+(Get-YumShareWords).Games)
+        NoBench=('Nothing measured yet. '+(Get-YumShareWords).Bench+' ("Measure games" is in Settings › CPU and gaming.)')
+        Never=$script:YumShareNeverText;Included=@($inc)}
+}
+
+function Add-YumShareReadableView {
+    # Draws Get-YumShareReadable into the dialog's panel with the theme's own styles and colours (screen-reader names on
+    # each part). The exact text stays below it, collapsed.
+    param([Parameter(Mandatory)]$Window,[Parameter(Mandatory)]$Panel,[Parameter(Mandatory)]$View)
+    $text={ param([string]$s,[string]$style,[string]$margin='0,0,0,0',[switch]$Bold)
+        $t=New-Object System.Windows.Controls.TextBlock; $t.Text=$s; $t.TextWrapping='Wrap'; $t.Margin=$margin
+        if($style){ $st=$Window.TryFindResource($style); if($null -ne $st){ $t.Style=$st } }else{ $t.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty,'Text') }
+        if($Bold){ $t.FontWeight='SemiBold' }
+        return $t }
+    $table={ param([string]$name,[string[]]$heads,[object[]]$rows,[string[]]$props)
+        $g=New-Object System.Windows.Controls.Grid; $g.Margin='0,4,0,0'
+        [System.Windows.Automation.AutomationProperties]::SetName($g,$name)
+        for($c=0;$c -lt $heads.Count;$c++){ $cd=New-Object System.Windows.Controls.ColumnDefinition; $cd.Width=$(if($c -eq 0){ New-Object System.Windows.GridLength 1,'Star' }else{ [System.Windows.GridLength]::Auto }); $g.ColumnDefinitions.Add($cd) }
+        for($r=0;$r -le $rows.Count;$r++){ $g.RowDefinitions.Add((New-Object System.Windows.Controls.RowDefinition)) }
+        for($c=0;$c -lt $heads.Count;$c++){ $h=& $text $heads[$c] 'Caption' $(if($c -eq 0){'0,0,12,4'}else{'12,0,0,4'}); if($c -gt 0){ $h.TextAlignment='Right' }; [System.Windows.Controls.Grid]::SetColumn($h,$c); [void]$g.Children.Add($h) }
+        for($r=0;$r -lt $rows.Count;$r++){ for($c=0;$c -lt $props.Count;$c++){
+            $v=& $text ([string]$rows[$r].($props[$c])) '' $(if($c -eq 0){'0,2,12,2'}else{'12,2,0,2'})
+            if($c -gt 0){ $v.TextAlignment='Right' }
+            [System.Windows.Automation.AutomationProperties]::SetName($v,('{0}: {1}' -f $heads[$c],[string]$rows[$r].($props[$c])))
+            [System.Windows.Controls.Grid]::SetRow($v,$r+1); [System.Windows.Controls.Grid]::SetColumn($v,$c); [void]$g.Children.Add($v) } }
+        return $g }
+    $Panel.Children.Clear()
+    [void]$Panel.Children.Add((& $text 'YOUR PC' 'StatLabel' '0,0,0,4'))
+    $pg=& $table 'Your PC' @('','') @($View.Pc) @('Label','Value')
+    foreach($el in @($pg.Children)){ if([System.Windows.Controls.Grid]::GetRow($el) -eq 0){ $el.Visibility='Collapsed' }elseif([System.Windows.Controls.Grid]::GetColumn($el) -eq 0){ $el.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty,'TextMuted') }else{ $el.TextAlignment='Left' } }
+    $pg.ColumnDefinitions[0].Width=[System.Windows.GridLength]::Auto; $pg.ColumnDefinitions[1].Width=New-Object System.Windows.GridLength 1,'Star'
+    [void]$Panel.Children.Add($pg)
+    if(@($View.Pc).Count -eq 0){ [void]$Panel.Children.Add((& $text 'With each result: your CPU, graphics card, memory, laptop or desktop, Windows build and YUMRAM version.' 'Caption' '0,0,0,0')) }
+    if($View.PcOther){ [void]$Panel.Children.Add((& $text $View.PcOther 'Caption' '0,4,0,0')) }
+    [void]$Panel.Children.Add((& $text 'YOUR GAMES' 'StatLabel' '0,16,0,0'))
+    if(@($View.Games).Count){
+        [void]$Panel.Children.Add((& $table 'Your games' @('Game','Played','Lowest free memory','Hottest','Top-ups') @($View.Games) @('Game','Played','Lowest','Hottest','TopUps')))
+        if($View.GamesOther){ [void]$Panel.Children.Add((& $text $View.GamesOther 'Caption' '0,4,0,0')) }
+    }else{ [void]$Panel.Children.Add((& $text $View.NoGames 'Caption' '0,4,0,0')) }
+    [void]$Panel.Children.Add((& $text 'AFTER "MEASURE GAMES" - FRAME RATES (1% LOW) BY CPU CARE LEVEL' 'StatLabel' '0,16,0,0'))
+    if(@($View.Bench).Count){
+        [void]$Panel.Children.Add((& $table 'Measure games results' @('Test','Background load','Off','Gentle','Balanced','Strong') @($View.Bench) @('Game','Load','Off','Gentle','Balanced','Strong')))
+        if($View.BenchOther){ [void]$Panel.Children.Add((& $text $View.BenchOther 'Caption' '0,4,0,0')) }
+    }else{ [void]$Panel.Children.Add((& $text $View.NoBench 'Caption' '0,4,0,0')) }
+    [void]$Panel.Children.Add((& $text $View.Never 'Caption' '0,16,0,0' -Bold))
+}
+
+function Get-YumCommunityShareDialogText {
+    # The question window's words (Show-YumCommunityShareDialog): always both kinds - the games (-Games, or "Nothing played
+    # yet") and the "Measure games" results (-Bench, or "Nothing measured yet").
+    param([string]$Reason='',$Games=$null,$Bench=$null,[switch]$ViewOnly,[switch]$ReAsk)
+    $nl=[Environment]::NewLine
+    $gt=if($null -ne $Games){ ConvertTo-YumCommunityText -Payload $Games }else{ 'Nothing played yet. After each game you play, its numbers (as listed above) are what is shared.' }
+    $bt=if($null -ne $Bench){ ConvertTo-YumCommunityText -Payload $Bench }else{ 'Nothing measured yet. After each "Measure games" (Settings › CPU and gaming), its results (as listed above) are what is shared.' }
+    $text=('--- Games you play ---'+$nl+$gt+$nl+$nl+'--- After "Measure games" ---'+$nl+$bt)
     $cfg=Get-YumCommunityConfig
     $live=($cfg.Endpoint -match '^https://')
-    $when=if($isGames){'after each game you play'}else{'after each "Measure games"'}
-    $how=if($live){('When sharing is on, YUMRAM sends new results by itself {0} (at most 5 times a day), privately to the YUMRAM results server over HTTPS. Only combined numbers from 3 or more PCs are ever published. Turn it off any time in Settings › Privacy and data.' -f $when)}else{'Nothing is sent until the YUMRAM results server is live.'}
+    $how=if($live){ 'When sharing is on, YUMRAM sends new results by itself after each game you play and after each "Measure games" (at most 5 times a day), privately to the YUMRAM results server over HTTPS. Only combined numbers from 3 or more PCs are ever published. Nothing already sent can be linked to you (no ID). The results server deletes what you sent about 2 years after it arrives. Turn it off any time in Settings › Privacy and data - nothing more is sent, and what was not sent yet is dropped.' }else{ 'Nothing is sent until the YUMRAM results server is live.' }
     $title=if($ViewOnly){'What is shared when sharing is on'}elseif($ReAsk){'Game sharing now sends a few more numbers - keep sharing?'}else{'Share your game results automatically to help everyone?'}
     $lead=$(if($Reason){$Reason+' '}else{''})
-    if($isGames){ $intro=('{0}These numbers show how games run on PCs like yours, so YUMRAM can learn the best settings for each game and each kind of PC - for you and for everyone. Only what is shown below is shared: each game''s name, play time, CPU and graphics load, free memory at the start and the lowest free memory, memory top-ups and how much they freed, the highest graphics memory and committed memory use (in steps of 5 %), hottest reading, CPU care level, whether YUMRAM raised the game''s priority, the graphics check''s result (Good / Bad / Auto / Unknown) and Windows'' power mode; and your CPU, graphics card, memory size, laptop or desktop, Windows build and YUMRAM version. No files or folders, other programs, user or PC names, times of day, and no ID that identifies you.' -f $lead) }
-    else{ $intro=('{0}Other people with a CPU like yours get good game settings from these numbers before they run any benchmark. Only what is shown below is shared: your CPU model and layout, laptop or desktop, Windows build, YUMRAM version and the frame rates YUMRAM''s own test game reached. No program names, files, user or PC names, and no ID that identifies you.' -f $lead) }
-    return [pscustomobject]@{IsGames=$isGames;Head=$title;Intro=$intro;Data=$text;How=$how;Yes=$(if($ReAsk){'Keep sharing'}else{'Yes, share automatically'});No=$(if($ReAsk){'Stop sharing'}else{'No thanks'});Buttons=$(if($ViewOnly){@('Close')}else{@('No','Yes')})}
+    # 5.28.9 (owner): the readable view below names every field, so the top keeps only why; the exact text stays too.
+    $intro=$lead+(Get-YumShareWords).Purpose+' Everything that is shared is shown below - nothing else.'
+    $view=Get-YumShareReadable -Games $Games -Bench $Bench
+    $vt=@(@($view.Pc | ForEach-Object { '{0}: {1}' -f $_.Label,$_.Value })+$view.PcOther+@($view.Games | ForEach-Object { $_.Game })+$(if(@($view.Games).Count){$view.GamesOther}else{$view.NoGames})+@($view.Bench | ForEach-Object { $_.Game })+$(if(@($view.Bench).Count){$view.BenchOther}else{$view.NoBench})+$view.Never) -join [Environment]::NewLine
+    return [pscustomobject]@{Head=$title;Intro=$intro;View=$view;ViewText=$vt;Data=$text;How=$how;Yes=$(if($ReAsk){'Keep sharing'}else{'Yes, share automatically'});No=$(if($ReAsk){'Stop sharing'}else{'No thanks'});Buttons=$(if($ViewOnly){@('Close')}else{@('No','Yes')})}
 }
 
-function Invoke-YumGamesShareSwitchOn {
-    # Settings › "Share how my games run" ticked (5.28.7 #53 / 5.28.8 / 5.28.9 CEO): always the one question first - with the
-    # games Yes will send, or "Nothing played yet". Yes turns it on; No thanks or closing the window leaves it off.
-    $pl=$null; try{ $pl=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing -Since ([string]$script:Yum.Config['CommunityGamesSentThrough'])) }catch{}   # 5.28.8 (QA): shows exactly what Yes sends
-    if($null -eq $pl){ return [bool](Show-YumCommunityShareDialog -NothingPlayed -Reason 'This is what is shared.') }
-    return [bool](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what is shared.')
+function Get-YumSharePayloads {
+    # What a yes sends right now: the games not sent yet (never those played before sharing was last turned off) and
+    # the "Measure games" results; $null for a kind with nothing. -All: every game kept on this PC ("See what is shared").
+    param([switch]$All)
+    $g=$null; try{ $since=$(if($All){''}else{ Get-YumGamesShareSince }); $g=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing -Since $since) }catch{}
+    $b=$null; try{ $b=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge) }catch{}
+    return [pscustomobject]@{Games=$g;Bench=$b}
 }
 
-function Invoke-YumBenchShareSwitchOn {
-    # Settings › "Share my game benchmark results" ticked (5.28.9 CEO): the same - the "Measure games" results Yes sends,
-    # or "Nothing measured yet". Yes turns it on; No thanks or closing the window leaves it off.
-    $pl=$null; try{ $pl=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge) }catch{}
-    if($null -eq $pl){ return [bool](Show-YumCommunityShareDialog -NothingMeasured -Reason 'This is what is shared.') }
-    return [bool](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what is shared.')
+function Invoke-YumShareResultsSwitchOn {
+    # Settings › "Share my game results" ticked: always the one question first, with exactly what Yes sends (both kinds,
+    # or "Nothing played / measured yet"). Yes turns it on; No thanks or closing the window leaves it off.
+    $p=Get-YumSharePayloads
+    return [bool](Show-YumCommunityShareDialog -Games $p.Games -Bench $p.Bench -Reason 'This is what is shared.')
 }
 
 function Show-YumCommunityShareDialog {
     # Ask mode (default): the one-time question with the exact text. "Yes, share automatically" turns sharing on and sends
     # what is there now; "No thanks" keeps it off and the question never comes back. Returns $true for yes.
     # -ViewOnly (Settings > "See what is shared..."): the same text, read-only, with only Close - nothing can be sent here.
-    # -Payload: what to show (game sessions, or "Measure games" results); without it the games played on this PC, or else
-    # the "Measure games" results (ViewOnly shows both when there are both).
+    # -Games / -Bench: what to show; ViewOnly without them shows every game kept on this PC and the "Measure games" results.
     # -ReAsk (5.28.9, CEO I4): sharing is on, but the list of what is sent grew - asked once: Keep sharing / Stop sharing.
-    # -NothingPlayed (5.28.9, CEO): the same question before any game was played (Get-YumCommunityShareDialogText).
-    # -NothingMeasured: the same for the "Measure games" results.
-    param([string]$Reason='',$Payload=$null,[switch]$ViewOnly,[switch]$ReAsk,[switch]$NothingPlayed,[switch]$NothingMeasured)
+    param([string]$Reason='',$Games=$null,$Bench=$null,[switch]$ViewOnly,[switch]$ReAsk)
     try{
-        $payload=$Payload; $extra=$null; $nothing=([bool]$NothingPlayed -or [bool]$NothingMeasured)
-        if($null -eq $payload -and -not $nothing){
-            $gp=$null; try{ $gp=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing) }catch{}
-            $bp=$null; try{ $bp=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge) }catch{}
-            if($null -ne $gp){ $payload=$gp; if($ViewOnly){ $extra=$bp } }else{ $payload=$bp }
-        }
-        if($null -eq $payload -and -not $nothing){ Show-YumMessage -Message 'There are no game results on this PC yet. Play a game for a few minutes while YUMRAM runs, or run Settings › CPU and gaming › "Measure games on this PC".' -Title 'YUMRAM - Shared game results' -Buttons 'OK' -Icon 'Information'; return $false }
-        $words=Get-YumCommunityShareDialogText -Reason $Reason -Payload $payload -Extra $extra -ViewOnly:$ViewOnly -ReAsk:$ReAsk -NothingPlayed:$NothingPlayed -NothingMeasured:$NothingMeasured
-        $isGames=$words.IsGames
+        if($ViewOnly -and $null -eq $Games -and $null -eq $Bench){ $p=Get-YumSharePayloads -All; $Games=$p.Games; $Bench=$p.Bench }
+        $words=Get-YumCommunityShareDialogText -Reason $Reason -Games $Games -Bench $Bench -ViewOnly:$ViewOnly -ReAsk:$ReAsk
         $xaml=@"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="YUMRAM - Help make games run better" UseLayoutRounding="True" Width="640" Height="600" WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
+        Title="YUMRAM - Help make games run better" UseLayoutRounding="True" Width="680" Height="640" MinWidth="520" MinHeight="420" WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14">
   <Grid Margin="20,16,20,14">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -97,10 +277,22 @@ function Show-YumCommunityShareDialog {
       <TextBlock x:Name="Intro" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,10"/>
       <DockPanel Margin="0,0,0,4">
         <TextBlock DockPanel.Dock="Right" Style="{StaticResource Caption}"><Hyperlink x:Name="KeptLink" Foreground="{StaticResource Brand}" AutomationProperties.Name="What the server keeps, field by field (opens GitHub)">What the server keeps</Hyperlink></TextBlock>
-        <TextBlock Text="EXACTLY WHAT IS SHARED" Style="{StaticResource StatLabel}"/>
+        <TextBlock Text="WHAT IS SHARED" Style="{StaticResource StatLabel}"/>
       </DockPanel>
     </StackPanel>
-    <TextBox x:Name="Data" AutomationProperties.Name="Exactly what is shared" Grid.Row="1" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Surface2}" Foreground="{StaticResource Text}" BorderThickness="0" Padding="8"/>
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="What is shared">
+      <StackPanel Margin="0,4,10,0">
+        <Border Background="{StaticResource Surface2}" CornerRadius="6" Padding="14,12">
+          <StackPanel x:Name="Readable" AutomationProperties.Name="What is shared, in plain words"/>
+        </Border>
+        <Expander x:Name="ExactBox" Header="Show the exact text that is sent" IsExpanded="False" Margin="0,12,0,0" Foreground="{StaticResource Text}" AutomationProperties.Name="Show the exact text that is sent">
+          <StackPanel Margin="0,6,0,0">
+            <TextBox x:Name="Data" AutomationProperties.Name="Exactly what is sent" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Surface2}" Foreground="{StaticResource Text}" BorderThickness="0" Padding="8"/>
+            <Button x:Name="CopyExact" Content="Copy" HorizontalAlignment="Left" MinWidth="90" Margin="0,6,0,0" AutomationProperties.Name="Copy the exact text"/>
+          </StackPanel>
+        </Expander>
+      </StackPanel>
+    </ScrollViewer>
     <StackPanel Grid.Row="2" Margin="0,12,0,0">
       <TextBlock x:Name="How" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,10"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
@@ -116,6 +308,9 @@ function Show-YumCommunityShareDialog {
         $w.FindName('Head').Text=$words.Head
         $w.FindName('Intro').Text=$words.Intro
         $w.FindName('Data').Text=$words.Data
+        try{ Add-YumShareReadableView -Window $w -Panel $w.FindName('Readable') -View $words.View }catch{ try{ Write-YumLogException -Context 'Share dialog: readable view' -Exception $_.Exception }catch{}; $w.FindName('ExactBox').IsExpanded=$true }
+        $w.FindName('CopyExact').Tag=$w.FindName('Data')
+        $w.FindName('CopyExact').Add_Click({param($s,$e) try{ [System.Windows.Clipboard]::SetText([string]$s.Tag.Text); $s.Content='Copied' }catch{} })
         $w.FindName('How').Text=$words.How
         $w.FindName('Yes').Content=$words.Yes; $w.FindName('No').Content=$words.No
         foreach($n in 'Yes','No'){ $w.FindName($n).Visibility=$(if($ViewOnly){'Collapsed'}else{'Visible'}) }
@@ -133,7 +328,7 @@ function Show-YumCommunityShareDialog {
         [void]$w.ShowDialog()
         if($ViewOnly){ return $false }
         # Closing the window without an answer counts as "No thanks" (re-ask: "Stop sharing"): the question is never pushed again.
-        Set-YumCommunityChoice -Games:$isGames -On ([bool]$state.Yes)
+        Set-YumCommunityChoice -On ([bool]$state.Yes)
         return [bool]$state.Yes
     }catch{
         Write-YumLogException -Context 'Community share dialog failed' -Exception $_.Exception
@@ -142,59 +337,76 @@ function Show-YumCommunityShareDialog {
 }
 
 function Set-YumCommunityChoice {
-    # The one yes or no: remembered, never asked again. Yes turns sharing on and sends what is there now (within the
-    # daily limit); No keeps it off.
-    param([switch]$Games,[bool]$On)
-    if($Games){ Update-YumConfigValue -Name CommunityGamesAsked -Value $true; Update-YumConfigValue -Name CommunityGamesShareEnabled -Value $On; Update-YumConfigValue -Name CommunityGamesListVersion -Value $script:YumGamesShareListVersion }
-    else{ Update-YumConfigValue -Name CommunityAsked -Value $true; Update-YumConfigValue -Name CommunityShareEnabled -Value $On }
-    if(-not $On){ return }
-    $r=$(if($Games){ Send-YumCommunityGamesNow }else{ Send-YumCommunityBenchNow })
-    if($null -ne $r -and [bool]$r.Tried){ try{ Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason) }catch{} }
+    # The one yes or no: remembered, never asked again. Yes turns sharing on (both kinds) and sends what the question
+    # showed (within the daily limit). No thanks keeps it off; Stop sharing (it was on) also drops what was not sent.
+    param([bool]$On)
+    Update-YumConfigValue -Name CommunityShareAsked -Value $true
+    if(-not $On){
+        if([bool](Get-YumCommunityConfig).ShareResults){ Set-YumShareResultsOff }
+        else{ Update-YumConfigValue -Name CommunityShareResults -Value $false }
+        return
+    }
+    Update-YumConfigValue -Name CommunityShareResults -Value $true
+    Update-YumConfigValue -Name CommunityGamesListVersion -Value $script:YumGamesShareListVersion
+    $tried=$false; $ok=$true; $why=New-Object System.Collections.Generic.List[string]
+    foreach($r in @((Send-YumCommunityGamesNow),(Send-YumCommunityBenchNow))){
+        if($null -ne $r -and [bool]$r.Tried){ $tried=$true; if(-not [bool]$r.Success){ $ok=$false }; $why.Add([string]$r.Reason) }
+    }
+    if($tried){ try{ Show-YumToast -Kind $(if($ok){'Ok'}else{'Warn'}) -Text ($why -join ' / ') }catch{} }
+}
+
+function Set-YumShareResultsOff {
+    # "Share my game results" off (Settings, No thanks, Stop sharing): nothing more is sent from now on, and what was not
+    # sent yet is dropped - games played before this moment are never sent (Get-YumGamesShareSince).
+    Update-YumConfigValue -Name CommunityShareResults -Value $false
+    Update-YumConfigValue -Name CommunityShareAsked -Value $true
+    Update-YumConfigValue -Name CommunityShareFrom -Value ((Get-Date).ToUniversalTime().ToString('o'))
 }
 
 function Send-YumCommunityBenchNow {
-    # The "Measure games" results, when sharing them is on. Returns Tried / Success / Reason.
+    # The "Measure games" results, when sharing is on. Returns Tried / Success / Reason.
     $cfg=Get-YumCommunityConfig
-    if(-not $cfg.Share -or $cfg.Endpoint -notmatch '^https://'){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='sharing is off or the results server is not live'} }
+    if(-not $cfg.ShareResults -or $cfg.Endpoint -notmatch '^https://'){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='sharing is off or the results server is not live'} }
     if((Get-YumCommunitySendsToday) -ge $script:YumCommunityDailySends){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='already sent 5 times today - the next send takes these too'} }
     $payload=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge)
     if($null -eq $payload){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing to send'} }
     $r=Send-YumCommunityResults -Payload $payload
-    if($r.Success){ Add-YumCommunitySend }else{ try{ Write-YumLog ('Community: benchmark results not shared this time - {0}' -f $r.Reason) }catch{} }
+    if($r.Success){ Add-YumCommunitySend; Set-YumCommunityLastShared -What 'bench' }else{ try{ Write-YumLog ('Community: benchmark results not shared this time - {0}' -f $r.Reason) }catch{} }
     return [pscustomobject]@{Tried=$true;Success=[bool]$r.Success;Reason=[string]$r.Reason}
 }
 
 function Send-YumCommunityGamesNow {
-    # The game sessions not sent yet, when sharing how games run is on. At most 5 sends a day (the results server's own
-    # limit): games after the 5th wait for the next day's first send, so nothing is lost. A failed send changes nothing,
-    # so the next game sends those sessions too. Returns Tried / Success / Reason.
+    # The game sessions not sent yet, when sharing is on. At most 5 sends a day (the results server's own limit): games
+    # after the 5th wait for the next day's first send, so nothing is lost. A failed send changes nothing, so the next
+    # game sends those sessions too. Never a game played before sharing was last turned off. Returns Tried / Success / Reason.
     $cfg=Get-YumCommunityConfig
-    if(-not $cfg.GamesShare -or $cfg.Endpoint -notmatch '^https://'){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='sharing is off or the results server is not live'} }
+    if(-not $cfg.ShareResults -or $cfg.Endpoint -notmatch '^https://'){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='sharing is off or the results server is not live'} }
     if(-not (Test-YumGamesShareListAgreed)){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='waiting for your answer about the new list of what is shared'} }   # 5.28.9 (I4)
     if((Get-YumCommunitySendsToday) -ge $script:YumCommunityDailySends){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='already sent 5 times today - the next send takes these too'} }
-    $through=''; try{ $through=[string]$script:Yum.Config['CommunityGamesSentThrough'] }catch{}
-    $new=@(Get-YumGameSessionsForSharing -Since $through)
+    $new=@(Get-YumGameSessionsForSharing -Since (Get-YumGamesShareSince))
     if($new.Count -eq 0){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
     $payload=New-YumGameSessionsPayload -Sessions $new
     if($null -eq $payload){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
     $r=Send-YumCommunityResults -Payload $payload
-    if($r.Success){ Add-YumCommunitySend; Set-YumCommunityGamesSent -Sessions $new }else{ try{ Write-YumLog ('Community: game results not shared this time - {0}' -f $r.Reason) }catch{} }
+    if($r.Success){ Add-YumCommunitySend; Set-YumCommunityGamesSent -Sessions $new; Set-YumCommunityLastShared -What ('games:{0}' -f @($payload.Games).Count) }else{ try{ Write-YumLog ('Community: game results not shared this time - {0}' -f $r.Reason) }catch{} }
     return [pscustomobject]@{Tried=$true;Success=[bool]$r.Success;Reason=[string]$r.Reason}
 }
 
 function Invoke-YumCommunityAfterBenchmark {
-    # Called on the UI thread once "Measure games" has finished: sent by itself when sharing is on, asked once when the
-    # user never decided, otherwise nothing.
+    # Called on the UI thread once "Measure games" has finished: sent by itself when sharing is on, asked once (both
+    # kinds) when the user never decided, otherwise nothing.
     try{
         $cfg=Get-YumCommunityConfig
         if($cfg.Endpoint -notmatch '^https://'){ return }   # 5.28.7: nothing can be shared until the results server is live
-        if($cfg.Share){
+        if($cfg.ShareResults){
             $r=Send-YumCommunityBenchNow
             if([bool]$r.Tried){ try{ Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason) }catch{} }
             return
         }
-        $asked=$false;try{$asked=[bool]$script:Yum.Config['CommunityAsked']}catch{}
-        if(-not $asked -and $null -ne (New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge))){ [void](Show-YumCommunityShareDialog -Reason 'Game measurement finished.' -Payload (New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge))) }
+        $asked=$false;try{$asked=[bool]$script:Yum.Config['CommunityShareAsked']}catch{}
+        if($asked){ return }
+        $p=Get-YumSharePayloads
+        if($null -ne $p.Bench){ [void](Show-YumCommunityShareDialog -Reason 'Game measurement finished.' -Games $p.Games -Bench $p.Bench) }
     }catch{ try{Write-YumLogException -Context 'Community after-benchmark step failed' -Exception $_.Exception}catch{} }
 }
 
@@ -203,42 +415,41 @@ function Set-YumCommunityGamesSent {
     param([object[]]$Sessions=@(Get-YumGameSessionsForSharing))
     try{
         $last=$null; $lastAt=[datetime]::MinValue
-        foreach($s in @($Sessions)){ try{ $t=[datetime]::Parse([string]$s.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind); if($t -gt $lastAt){ $lastAt=$t; $last=[string]$s.Started } }catch{} }
+        foreach($s in @($Sessions)){ try{ $t=[datetime]::Parse([string]$s.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime(); if($t -gt $lastAt){ $lastAt=$t; $last=[string]$s.Started } }catch{} }
         if($last){ Update-YumConfigValue -Name CommunityGamesSentThrough -Value $last }
-        Update-YumConfigValue -Name CommunityGamesLastSent -Value ((Get-Date).ToUniversalTime().ToString('o'))
     }catch{}
 }
 
 function Invoke-YumCommunityAfterGame {
     # Called on the UI thread shortly after a game session was saved. Sharing on: sends the new sessions quietly (only to
-    # the YUMRAM results server, at most 5 times a day). Never decided: asks once, after 3 or more games, when the window
-    # is on screen and no game runs. Turned off: nothing. Returns $true when it is done with this request ($false: try
-    # again later, e.g. the window is hidden).
+    # the YUMRAM results server, at most 5 times a day). Never decided: asks once (both kinds), after 3 or more games,
+    # when the window is on screen and no game runs. Turned off: nothing. Returns $true when it is done with this request
+    # ($false: try again later, e.g. the window is hidden).
     try{
         $cfg=Get-YumCommunityConfig; $c=$script:Yum.Config
-        if($cfg.GamesShare -and -not (Test-YumGamesShareListAgreed)){
+        if($cfg.ShareResults -and -not (Test-YumGamesShareListAgreed)){
             # 5.28.9 (CEO, I4): sharing was turned on for the older, shorter list - ask once with the new one, when the
-            # window is on screen and no game runs. Nothing is sent until the answer; closing the window = Stop sharing.
+            # window is on screen and no game runs. No game is sent until the answer; closing the window = Stop sharing.
             if($cfg.Endpoint -notmatch '^https://'){ return $true }
-            $pl=$null; try{ $pl=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing) }catch{}
-            if($null -eq $pl){ return $true }
+            $p=Get-YumSharePayloads
+            if($null -eq $p.Games){ return $true }
             $w=$script:Yum.Window
             if($null -eq $w -or -not $w.IsVisible -or $w.WindowState -eq [System.Windows.WindowState]::Minimized){ return $false }
             if($null -ne $script:Yum.GameSession){ return $false }
-            [void](Show-YumCommunityShareDialog -ReAsk -Reason 'You share how your games run. YUMRAM now also shares the few numbers below that help tell what makes games stutter.' -Payload $pl)
+            [void](Show-YumCommunityShareDialog -ReAsk -Reason 'You share your game results. YUMRAM now also shares the few numbers below that help tell what makes games stutter.' -Games $p.Games -Bench $p.Bench)
             return $true
         }
-        if($cfg.GamesShare){ [void](Send-YumCommunityGamesNow); return $true }
-        $asked=$false; try{ $asked=[bool]$c['CommunityGamesAsked'] }catch{}
+        if($cfg.ShareResults){ [void](Send-YumCommunityGamesNow); return $true }
+        $asked=$false; try{ $asked=[bool]$c['CommunityShareAsked'] }catch{}
         if($asked){ return $true }
         if($cfg.Endpoint -notmatch '^https://'){ return $true }   # 5.28.7: no point asking before the results server is live
-        $through=''; try{ $through=[string]$c['CommunityGamesSentThrough'] }catch{}
-        if(@(Get-YumGameSessionsForSharing -Since $through).Count -eq 0){ return $true }
+        if(@(Get-YumGameSessionsForSharing -Since (Get-YumGamesShareSince)).Count -eq 0){ return $true }
         if(@(Get-YumGameSessionsForSharing).Count -lt 3){ return $true }
         $w=$script:Yum.Window
         if($null -eq $w -or -not $w.IsVisible -or $w.WindowState -eq [System.Windows.WindowState]::Minimized){ return $false }
         if($null -ne $script:Yum.GameSession){ return $false }
-        [void](Show-YumCommunityShareDialog -Reason 'You have played a few games with YUMRAM.' -Payload (New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing -Since $through)))
+        $p=Get-YumSharePayloads
+        [void](Show-YumCommunityShareDialog -Reason 'You have played a few games with YUMRAM.' -Games $p.Games -Bench $p.Bench)
         return $true
     }catch{ try{Write-YumLogException -Context 'Community after-game step failed' -Exception $_.Exception}catch{}; return $true }
 }
