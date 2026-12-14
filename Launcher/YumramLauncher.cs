@@ -811,7 +811,8 @@ static class YumramLauncher
     // (this user, no administrator rights).
     static void ForgetWarpDevice(string rootFull)
     {
-        if (!File.Exists(Path.Combine(rootFull, "warp-device.dat")) || !File.Exists(Path.Combine(rootFull, @"App\Bootstrap.ps1"))) return;
+        // 5.28.9: also devices a failed repair left (warp-forget.dat) - Remove-YumWarpRegistration forgets them first.
+        if ((!File.Exists(Path.Combine(rootFull, "warp-device.dat")) && !File.Exists(Path.Combine(rootFull, "warp-forget.dat"))) || !File.Exists(Path.Combine(rootFull, @"App\Bootstrap.ps1"))) return;
         try
         {
             string boot = Path.Combine(rootFull, @"App\Bootstrap.ps1").Replace("'", "''");
@@ -1242,7 +1243,7 @@ static class YumramLauncher
         "Game shortcuts" };   // 5.28.7: kept originals of swapped game shortcuts - put back by RemoveGameShortcuts first
     static readonly string[] OwnFilePatterns = { "icon-*.ico", "config.damaged-*.json", "*.tmp", "cpu-profile-test-*.json" };
     static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "LICENSE", "YUMRAM.exe.old", "update-rollback.json", "config-reset-notice.txt", "cli-request.json", "cli-result.json", "cli-result.json.tmp", "app-update-holds.json", "app-update-known.json", "app-update-history.json", "app-update-auto.json",
-        "warp-device.dat", "wireguard-tunnels.json", "vpn-state.json", "uninstall-history.txt", "uninstall-last.txt",
+        "warp-device.dat", "warp-forget.dat", "wireguard-tunnels.json", "vpn-state.json", "uninstall-history.txt", "uninstall-last.txt",
         "disk-cleanup-last.txt", "disk-usage-last.json", "health-known.json", "health-last.json", "last-yumram-scan.txt", "update-attempts.json", "update-trusted.json", "virustotal-cache.json",
         "last-scan.txt", "last-update.txt", "scan-list.txt", "scan-request.txt", "shred-request.txt", "play-request.txt", "game-launches.json", "program-info-cache.json",
         "defender-boost-undo.json", "delayed-start.json", "dns-undo.json", "game-sessions.json", "game-power.json", "game-cpu-profiles.json", "game-cpu-state.json", "install-choices.json",

@@ -286,10 +286,21 @@ public static class YumTlsServer {
         Assert-That ($threw -and -not (Test-Path -LiteralPath $rf)) 'An answer with another nonce is refused and deleted.'
     } else { Assert-That $threw 'An answer file this account owns is refused (only SYSTEM or Administrators write it).' }
     Assert-That ($ht -match "'RepairFreeVpn' \{ \`$device=Invoke-VpnFreeRepair" -and [IO.File]::ReadAllText((Join-Path $repoRoot 'Core\WireGuard.ps1')) -match "ValidateSet\([^)]*'RepairFreeVpn'") 'YUMRAM can ask the helper for the repair.'
-    # order: register -> config -> reconnect -> check -> only then the device; the old config back on any failure
+    # order: register -> the new device sealed (to forget it if the repair fails) -> config -> reconnect -> check -> only
+    # then the device is kept; the old config back on any failure, and the unused device goes back to YUMRAM
     $fr=[Management.Automation.Language.Parser]::ParseInput($ht,[ref]$null,[ref]$null).Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-VpnFreeRepair' },$true).Extent.Text
-    $iCtl=$fr.IndexOf("control ""{0}"" 130"); $iW=$fr.IndexOf('Write-VpnFile -Path $confPath -Bytes $nb2'); $i128=$fr.IndexOf("control ""{0}"" 128"); $iChk=$fr.IndexOf('Wait-VpnRepairConnected'); $iBack=$fr.IndexOf('Write-VpnFile -Path $confPath -Bytes $old'); $iDev=$fr.IndexOf('ProtectedData]::Protect')
+    $iCtl=$fr.IndexOf("control ""{0}"" 130"); $iW=$fr.IndexOf('Write-VpnFile -Path $confPath -Bytes $nb2'); $i128=$fr.IndexOf("control ""{0}"" 128"); $iChk=$fr.IndexOf('Wait-VpnRepairConnected'); $iBack=$fr.IndexOf('Write-VpnFile -Path $confPath -Bytes $old'); $iDev=$fr.LastIndexOf('return $sealed')
     Assert-That ($iCtl -gt 0 -and $iCtl -lt $iW -and $iW -lt $i128 -and $i128 -lt $iChk -and $iChk -lt $iBack -and $iBack -lt $iDev) 'Register, write, reconnect, check - the old config back when the check fails - and only then the new device.'
+    # 5.28.9 (CEO): once Cloudflare has the new device, a failed repair hands it back as Unused (to forget), never as the device
+    $iSeal=$fr.IndexOf('$script:VpnRepairUnused=$sealed'); $iClear=$fr.LastIndexOf("`$script:VpnRepairUnused=''")
+    Assert-That ($iSeal -gt $iCtl -and $iSeal -lt $iW -and $iClear -gt $iBack -and $iClear -lt $iDev) 'The new device waits as Unused from Cloudflare''s answer until the check passes.'
+    Assert-That ($ht -match '-Unused \$\(if\(\$err\.Count\)\{\[string\]\$script:VpnRepairUnused\}else\{''''\}\)' -and $ht -match 'if\(\$Unused -and -not \$Ok\)\{ \$o \| Add-Member -NotePropertyName Unused' -and $ht -match "\`$device=''; \`$script:VpnRepairUnused=''") 'Only a failed run reports the unused device, and every run starts without one.'
+    $entH=New-Object byte[] 32; (New-Object Security.Cryptography.RNGCryptoServiceProvider).GetBytes($entH); $Entropy=[Convert]::ToBase64String($entH)
+    $sealH=Protect-VpnRepairDevice -Device ([pscustomobject]@{Id='4d5e6f70-1111-4222-8333-944455556666';Token='tok-H'}) -KeyId 'cccccccccccc'
+    $back=Unprotect-YumWarpRepairDevice -Job ([pscustomobject]@{Entropy=$Entropy;KeyId='cccccccccccc'}) -Sealed $sealH
+    Assert-That ($null -ne $back -and [string]$back.Id -eq '4d5e6f70-1111-4222-8333-944455556666' -and [string]$back.Token -eq 'tok-H' -and $sealH -notmatch 'tok-H') 'The helper seals the device for YUMRAM (ID, token, key ID) - never in plain text.'
+    Assert-That ($null -eq (Unprotect-YumWarpRepairDevice -Job ([pscustomobject]@{Entropy=$Entropy;KeyId='dddddddddddd'}) -Sealed $sealH)) 'A sealed device for another key is not taken.'
+    Remove-Variable -Name Entropy
     Assert-That ($fr -notmatch 'Restart-Service|Stop-Service|Stop-VpnTunnelForUpdate|Remove-Vpn' -and $fr -notmatch 'Write-VpnLog|Add-Content|Write-Host') 'The repair never stops the engine (the block stays) and logs no data.'
     $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
     Assert-That ($sp -match 'Get-YumWarpBlockedTunnel' -and $sp -match 'Start-YumWarpBlockedRepair' -and $sp -match "Action 'warpfix'; return \}") 'The VPN page repairs a blocked free VPN in place.'
@@ -331,6 +342,69 @@ public static class YumTlsServer {
         Assert-That (-not (Complete-YumWarpBlockedRepair -Job $job -Result ([pscustomobject]@{Ok=$true;Device=$sealed}))) 'A device for another key: nothing kept.'
     } finally { Remove-Item function:\Save-YumWarpAccount -ErrorAction SilentlyContinue }
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\YumVpn.ps1')) -match "Start-YumVpnAdmin -Action RepairFreeVpn") 'Start-YumWarpBlockedRepair asks the helper (one Windows prompt).'
+
+    # 5.28.9 (CEO): the new key did not connect - Cloudflare still has that device, so YUMRAM tells it to forget the device
+    # (its ID and token only, the normal forget request), right away or as soon as Cloudflare can be reached.
+    $cfgWas=$script:Yum.ConfigDirectory; $fdir=Join-Path $tmp 'forget'; New-Item -ItemType Directory $fdir | Out-Null; $script:Yum.ConfigDirectory=$fdir
+    $script:calls=New-Object System.Collections.Generic.List[string]; $script:apiMode='offline'
+    function Invoke-YumWarpApi { param([string]$Method,[string]$Path,$Body,[string]$Token)
+        $script:calls.Add(('{0} {1} {2} {3}' -f $Method,$Path,$Token,[bool]($null -ne $Body)))
+        if($script:apiMode -eq 'offline'){ throw (New-Object Net.WebException 'The remote name could not be resolved') }
+        if($script:apiMode -eq 'gone'){ $e=New-Object Exception 'Not Found'; $e | Add-Member -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{StatusCode=404}); throw $e }
+        return $null
+    }
+    function Save-YumWarpAccount { throw 'must not be kept' }
+    $uid='1c2d3e4f-1111-4222-8333-944455556666'
+    $sealedU=[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes(('{{"Id":"{0}","Token":"t0k3n-unused","KeyId":"bbbbbbbbbbbb"}}' -f $uid)),$ent,'CurrentUser'))
+    $failed=[pscustomobject]@{Ok=$false;Errors=@('did not connect');Unused=$sealedU}
+    $fp=Join-Path $fdir 'warp-forget.dat'
+    try{
+        # offline (the kill switch still blocks): the request is tried once, the device kept for later - sealed
+        Assert-That (-not (Complete-YumWarpBlockedRepair -Job $job -Result $failed)) 'Not repaired: still not kept as the VPN''s device.'
+        Assert-That ($script:calls.Count -eq 1 -and $script:calls[0] -eq ("Delete /reg/$uid t0k3n-unused False")) ('The unused device is forgotten with the normal request - its ID and token only: ' + ($script:calls -join ' | '))
+        $p1=@(Get-YumWarpForget)
+        Assert-That ($p1.Count -eq 1 -and [string]$p1[0].Id -eq $uid -and [IO.File]::Exists($fp) -and [IO.File]::ReadAllText($fp) -notmatch 't0k3n|1c2d3e4f') 'No answer: the device waits (this Windows account only, never in plain text).'
+        # the same failure again, and a device for another key: no double entry, nothing taken from another repair
+        [void](Complete-YumWarpBlockedRepair -Job $job -Result $failed)
+        [void](Complete-YumWarpBlockedRepair -Job $job -Result ([pscustomobject]@{Ok=$false;Errors=@('x');Unused=$sealed}))
+        Assert-That (@(Get-YumWarpForget).Count -eq 1) 'One entry per device; a device for another key is never taken.'
+        # Unused is only read from a failed run
+        $script:calls.Clear(); Remove-Item -LiteralPath $fp -Force
+        [void](Complete-YumWarpBlockedRepair -Job $job -Result ([pscustomobject]@{Ok=$true;Unused=$sealedU}))
+        Assert-That ($script:calls.Count -eq 0 -and -not [IO.File]::Exists($fp)) 'A run that says repaired never forgets a device.'
+        # Cloudflare reachable again: the next registration check sends it, and it is gone from the list
+        [void](Complete-YumWarpBlockedRepair -Job $job -Result $failed); $script:calls.Clear(); $script:apiMode='ok'
+        $hs=Test-YumWarpRegistration
+        Assert-That ($hs -eq 'None' -and $script:calls.Count -eq 1 -and $script:calls[0] -like "Delete /reg/$uid *" -and -not [IO.File]::Exists($fp)) 'The next check tells Cloudflare and forgets the device here.'
+        $script:calls.Clear(); $hs=Test-YumWarpRegistration
+        Assert-That ($script:calls.Count -eq 0) 'Nothing waiting: the check sends nothing extra.'
+        # Cloudflare no longer knows it: dropped; still no answer: kept
+        $script:apiMode='offline'; [void](Complete-YumWarpBlockedRepair -Job $job -Result $failed)
+        Assert-That ((Invoke-YumWarpForgetPending) -eq 1 -and [IO.File]::Exists($fp)) 'Still no answer: kept.'
+        $script:apiMode='gone'
+        Assert-That ((Invoke-YumWarpForgetPending) -eq 0 -and -not [IO.File]::Exists($fp)) 'Cloudflare no longer knows the device: dropped.'
+        # removing the free VPN (also at uninstall) forgets waiting devices too
+        $script:apiMode='offline'; [void](Complete-YumWarpBlockedRepair -Job $job -Result $failed); $script:apiMode='ok'; $script:calls.Clear()
+        Remove-YumWarpRegistration
+        Assert-That ($script:calls.Count -eq 1 -and $script:calls[0] -like "Delete /reg/$uid *" -and -not [IO.File]::Exists($fp)) 'Removing the free VPN forgets waiting devices too.'
+        # at most 5 wait
+        Save-YumWarpForget -Devices @(1..7 | ForEach-Object { [pscustomobject]@{Id=('{0:d8}-1111-4222-8333-944455556666' -f $_);Token=('t'+$_)} })
+        Assert-That (@(Get-YumWarpForget).Count -eq 5) 'At most 5 devices wait.'
+        Save-YumWarpForget -Devices @(); Assert-That (-not [IO.File]::Exists($fp)) 'None left: no file.'
+        Assert-That ((Get-YumWarpForgetPath) -eq $fp) 'The list lives next to the device file (removed at uninstall).'
+        # straight from a sealed device: kept and sent; a device that is not sealed for this repair: nothing
+        $script:apiMode='offline'; $script:calls.Clear(); Register-YumWarpUnusedDevice -Job $job -Sealed $sealedU
+        Assert-That ($script:calls.Count -eq 1 -and @(Get-YumWarpForget).Count -eq 1) 'Register-YumWarpUnusedDevice keeps the device and tries the request.'
+        Save-YumWarpForget -Devices @(); $script:calls.Clear(); Register-YumWarpUnusedDevice -Job $job -Sealed 'bm90IHNlYWxlZA=='
+        Assert-That ($script:calls.Count -eq 0 -and -not [IO.File]::Exists($fp)) 'A device that is not sealed for this repair is never sent or kept.'
+    } finally {
+        $script:Yum.ConfigDirectory=$cfgWas
+        Remove-Item function:\Invoke-YumWarpApi,function:\Save-YumWarpAccount -ErrorAction SilentlyContinue
+    }
+    $sp2=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
+    Assert-That ($sp2 -match "Properties\['Unused'\] -and \[string\]\`$res\.Unused\)\{ Start-YumSecurityJob -State \`$st -Quiet -Argument @\{Job=\`$j;Res=\`$res\} -Work \{ param\(\`$a\) \[void\]\(Complete-YumWarpBlockedRepair") 'The VPN page has the unused device forgotten in the background.'
+    $lc=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs'))
+    Assert-That ($lc -match '"warp-device\.dat", "warp-forget\.dat"' -and $lc -match '!File\.Exists\(Path\.Combine\(rootFull, "warp-forget\.dat"\)\)\) \|\|') 'Uninstall removes the list and forgets its devices first.'
     Write-Host 'YUMRAM side: OK'
     Write-Host 'VpnRepairTest passed.'
 } finally { try{ Get-ChildItem -LiteralPath $tmp -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { [IO.Directory]::Delete($_.FullName,$false) } }catch{}; try{ [IO.Directory]::Delete($tmp,$true) }catch{} }

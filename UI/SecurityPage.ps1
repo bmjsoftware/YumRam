@@ -839,6 +839,8 @@ function Invoke-YumSecurityAction {
                             return 'Your free VPN is connected with its new key. Finishing…'
                         }
                         try{ Write-YumLog ('Free VPN repair while blocked: not done: {0}' -f (@($res.Errors) -join ' ')) }catch{}
+                        # 5.28.9 (CEO): Cloudflare registered a new device the repair did not use - YUMRAM tells Cloudflare to forget it.
+                        if($res -and $res.PSObject.Properties['Unused'] -and [string]$res.Unused){ Start-YumSecurityJob -State $st -Quiet -Argument @{Job=$j;Res=$res} -Work { param($a) [void](Complete-YumWarpBlockedRepair -Job $a.Job -Result $a.Res) } -Done { param($st2,$r2) } }
                         try{ Update-YumVpnSimple -State $st }catch{}
                         $(if($res -and @($res.Errors).Count){ [string](@($res.Errors)[0]) }
                           else{ 'The free VPN was not repaired (Windows'' permission was not given). Your internet stays blocked - press Repair again, or Turn VPN off for internet without the VPN.' })
