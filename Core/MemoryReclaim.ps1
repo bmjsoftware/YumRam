@@ -520,7 +520,7 @@ function Invoke-YumReclaimProcessPass {
             $reduced=[math]::Max(0,$start-$after)
             $row=[pscustomobject]@{
                 Type='Process';PID=$id;Process=[string]$p.ProcessName;BeforeMB=[math]::Round($start/1MB,0);AfterMB=[math]::Round($after/1MB,0);ReducedMB=[math]::Round($reduced/1MB,0);AvailableGainMB=0
-                Action=$(if($full){'Emptied working set'}else{('Trimmed part ({0:N0} of {1:N0} MB asked)' -f ($want/1MB),($start/1MB))});Result=if($r.Success){'Completed'}else{'Failed'}
+                Action=$(if($full){'Emptied its memory'}else{('Took back part of its memory ({0:N0} of {1:N0} MB)' -f ($want/1MB),($start/1MB))});Result=if($r.Success){'Completed'}else{'Failed'}
                 Reason=if($r.Success){('{0}. Right now: {1:N1} % CPU, {2:N1} MB/s.' -f ([string]$candidate.Reason).TrimEnd('.'),$cpuPct,$ioMBps)}else{$r.Reason};CPU=$cpuPct;Score=$candidate.Score;HistoricalEffectiveness=$candidate.HistoricalEffectiveness;HistoricalSamples=$candidate.HistoricalSamples;RequestedMB=[math]::Round($want/1MB,0)
             }
             [void]$rows.Add($row)
@@ -648,7 +648,7 @@ function Invoke-YumMemoryReclaim {
         # likely to cause immediate page faults in active applications.
         if($Mode -eq 'Deep' -and [bool]$script:Yum.Config.ReclaimSystemWorkingSet -and $Force -and -not $gameActive){
             $r2=Invoke-YumNativeMemoryCommand -Command EmptyWorkingSets
-            [void]$rows.Add([pscustomobject]@{Type='Memory Area';PID='—';Process='Every program''s memory';BeforeMB='—';AfterMB='—';ReducedMB='—';Action='Empty working sets';Result=if($r2.Success){'Completed'}else{'Failed'};Reason=$r2.Reason;CPU='—';Score=0})
+            [void]$rows.Add([pscustomobject]@{Type='Memory Area';PID='—';Process='Every program''s memory';BeforeMB='—';AfterMB='—';ReducedMB='—';Action='Emptied every program''s memory';Result=if($r2.Success){'Completed'}else{'Failed'};Reason=$r2.Reason;CPU='—';Score=0})
             # 5.6 (measured as administrator): emptying every working set parks ~4 GB of changed pages on the
             # modified list; Windows only writes them out (-> Available) 3-5 s later, so Deep reported +1.4 GB
             # while the real gain 5 s later was +3.5 GB. A forced flush fixed the number but took ~13 s of

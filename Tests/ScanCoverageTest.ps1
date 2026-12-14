@@ -85,14 +85,17 @@ try{
     $lh=@($e.ScanFile($lz))
     Assert-That (@($lh | Where-Object { $_.Path -like '*>pay.txt' }).Count -eq 1) ('An entry that lies about its size is unpacked in full and its content found: '+(($lh | ForEach-Object { $_.Path }) -join ', '))
     # (b) A broken table of contents: the archive cannot be opened as a zip. It is never called clean (partly checked),
-    # and a stored entry's bytes are still found by the whole-file check.
+    # and a stored entry's bytes are still found by the whole-file check. 5.28.9 (QA, Z6): its entries are read from
+    # their own headers (as tar.exe does), so the packed entry is found too (Tests\ZipLocalHeadersTest.ps1).
     $bd=Join-Path $tmp 'broken'; New-Item -ItemType Directory $bd | Out-Null
     $bz=Join-Path $bd 'packed.zip'; New-CovZip $bz 'pay.txt' $payload $false
     $sz=Join-Path $bd 'stored.zip'; New-CovZip $sz 'pay.txt' $payload $true
-    foreach($z in $bz,$sz){ $b=[IO.File]::ReadAllBytes($z); $ei=Find-CovIndex $b ([byte[]](0x50,0x4B,5,6)); [BitConverter]::GetBytes([uint32]0x7FFFFFF0).CopyTo($b,$ei+16); [IO.File]::WriteAllBytes($z,$b) }
+    $hz=Join-Path $bd 'harmless.zip'; New-CovZip $hz 'notes.txt' ([Text.Encoding]::ASCII.GetBytes('x'*5000)) $false
+    foreach($z in $bz,$sz,$hz){ $b=[IO.File]::ReadAllBytes($z); $ei=Find-CovIndex $b ([byte[]](0x50,0x4B,5,6)); [BitConverter]::GetBytes([uint32]0x7FFFFFF0).CopyTo($b,$ei+16); [IO.File]::WriteAllBytes($z,$b) }
     $p0=$e.PartlyRead; $s=& $mk; $e.ScanTree([string[]]@($bd),$s,[string[]]@())
     $bf=@($s.Found | ForEach-Object { Split-Path -Leaf $_.Path })
     Assert-That ($bf -contains 'stored.zip') ('A stored entry in a broken zip is still found: '+($bf -join ', '))
+    Assert-That (@($s.Found | Where-Object { $_.Path -like '*packed.zip>pay.txt' }).Count -eq 1) ('A packed entry in a broken zip is found from its own header: '+(($s.Found | ForEach-Object { $_.Path }) -join ', '))
     Assert-That (($e.PartlyRead-$p0) -ge 1) ('A broken zip with nothing found is counted as partly checked, never clean ({0}).' -f ($e.PartlyRead-$p0))
     'Lying archives: OK'
 

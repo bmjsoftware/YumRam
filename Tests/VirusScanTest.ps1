@@ -7,6 +7,23 @@ $repoRoot=Split-Path -Parent $PSScriptRoot
 Initialize-YumConfig
 $script:Yum.Config.Logging=$false
 function Assert-That([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
+# 5.28.9: the source checks below look at code and its strings only, never at comments (an earlier build failed on a
+# comment). PowerShell comments - whole-line #, end-of-line # and <# #> blocks - are dropped by the PowerShell tokenizer,
+# so a # inside a string stays; C# // comments (a // at a line start or after a space, so the // of https:// stays) and
+# XAML <!-- --> comments are dropped too.
+function Get-CodeText([string]$Text,[switch]$Xaml){
+    if($Xaml){ return [regex]::Replace($Text,'<!--[\s\S]*?-->','') }
+    $tokens=$null; $errs=$null
+    [void][Management.Automation.Language.Parser]::ParseInput($Text,[ref]$tokens,[ref]$errs)
+    $sb=New-Object Text.StringBuilder; $at=0
+    foreach($t in $tokens){ if($t.Kind -eq [Management.Automation.Language.TokenKind]::Comment){ [void]$sb.Append($Text,$at,$t.Extent.StartOffset-$at); $at=$t.Extent.EndOffset } }
+    [void]$sb.Append($Text,$at,$Text.Length-$at)
+    return [regex]::Replace($sb.ToString(),'(?m)(?:^|(?<=[ \t]))//[^\r\n]*','')
+}
+function Get-CodeFile([string]$Rel){ $x=[IO.File]::ReadAllText((Join-Path $repoRoot $Rel)); if($Rel -like '*.xaml'){ return Get-CodeText $x -Xaml }; return Get-CodeText $x }
+$probe=Get-CodeText ("# freshclam.exe`r`n<# clamscan.exe`r`n #>`r`n`$u='https://database.clamav.net/x' # Cisco-Talos/clamav`r`n`$h='a#b'; `$s=`"scan it with ClamAV`"`r`n    // run clamscan.exe`r`n`$c=@'`r`n    int x = 1; // freshclam.exe`r`n'@`r`n")
+Assert-That ($probe -notmatch 'freshclam|clamscan|Cisco-Talos' -and $probe -match 'https://database\.clamav\.net/x' -and $probe -match "'a#b'" -and $probe -match 'scan it with ClamAV') ('The source checks drop comments and keep strings: '+$probe)
+Assert-That ((Get-CodeText "<Grid><!-- x:Name=`"ClamInstall`" --><Button x:Name=`"ClamQuick`"/></Grid>" -Xaml) -eq '<Grid><Button x:Name="ClamQuick"/></Grid>') 'XAML comments are dropped too.'
 # 5.28.1: the long form of the temp folder - on GitHub TEMP is the 8.3 short form (RUNNER~1) and the watcher reports long paths.
 $tmp=Join-Path ([IO.Path]::Combine($env:LOCALAPPDATA,'Temp')) ('yum-clam-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $tmp | Out-Null
 $script:Yum.ConfigDirectory=$tmp; $script:Yum.ConfigFile=(Join-Path $tmp 'config.json')
@@ -88,16 +105,16 @@ try{
     $d=Remove-YumQuarantineItem -Id $id
     Assert-That ($d.Success -and @(Get-YumQuarantine).Count -eq 0 -and -not [IO.File]::Exists((Join-Path $p.Quarantine ($id+'.quarantine')))) 'Deleted for good.'
 
-    # 5. Wiring.
-    $boot=[IO.File]::ReadAllText((Join-Path $repoRoot 'App\Bootstrap.ps1'))
+    # 5. Wiring (code and strings only, comments left out - see Get-CodeText).
+    $boot=Get-CodeFile 'App\Bootstrap.ps1'
     Assert-That ($boot -match 'Core\\ClamAv\.ps1') 'Scan support module loads.'
-    $cv=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\ClamAv.ps1')); Assert-That ($cv -notmatch 'Cisco-Talos/clamav|database\.clamav\.net|freshclam\.exe|clamscan\.exe') 'YUMRAM no longer downloads or runs ClamAV.'
-    $sx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Security.xaml'))
+    $cv=Get-CodeFile 'Core\ClamAv.ps1'; Assert-That ($cv -notmatch 'Cisco-Talos/clamav|database\.clamav\.net|freshclam\.exe|clamscan\.exe') 'YUMRAM no longer downloads or runs ClamAV.'
+    $sx=Get-CodeFile 'UI\Xaml\Security.xaml'
     foreach($n in 'ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ClamBar','SumClam','Act2'){ Assert-That ($sx -match ('x:Name="{0}"' -f $n)) "Security page has $n" }
     Assert-That ($sx -notmatch 'ClamInstall|ClamYumDb|ClamOwnEngine') 'No ClamAV install or engine switch on the Security page (5.27.8).'
     # 5.27.9 (user: "remove clam av from program completely"): nothing tells you ClamAV checks or scans anything, and the old
     # copy an earlier YUMRAM installed is removed by itself a minute after start (the quarantine is kept).
-    $said=@(foreach($f in 'UI\SecurityPage.ps1','Core\HealthCheck.ps1','Core\Security.ps1'){ [regex]::Matches([IO.File]::ReadAllText((Join-Path $repoRoot $f)),"(?i)(checked by|scan (it |the file )?with|run a|will run a)[^']{0,30}ClamAV|ClamAV will") | ForEach-Object { $f+': '+$_.Value } })
+    $said=@(foreach($f in 'UI\SecurityPage.ps1','Core\HealthCheck.ps1','Core\Security.ps1'){ [regex]::Matches((Get-CodeFile $f),"(?i)(checked by|scan (it |the file )?with|run a|will run a)[^']{0,30}ClamAV|ClamAV will") | ForEach-Object { $f+': '+$_.Value } })
     Assert-That ($said.Count -eq 0) ('No message says ClamAV scans: ' + ($said -join '; '))
     New-Item -ItemType Directory (Join-Path $p.Base 'engine') -Force | Out-Null; [IO.File]::WriteAllText((Join-Path $p.Base 'engine\clamscan.exe'),'old')
     [IO.File]::WriteAllText((Join-Path $p.Quarantine 'kept.bin'),'q')

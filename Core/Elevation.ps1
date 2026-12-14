@@ -293,7 +293,7 @@ function Set-YumElevatedTaskSecurity {
 function Install-YumElevatedTask {
     # Needs administrator (creating a highest-privilege task). Returns @{Success;Message}.
     param([switch]$AtLogon)
-    if(-not (Test-YumIsElevated)){return [pscustomobject]@{Success=$false;Message='Run YUMRAM as administrator once to set this up.'}}
+    if(-not (Test-YumIsElevated)){return [pscustomobject]@{Success=$false;Message='This needs administrator once to set up. Press Restart as administrator - YUMRAM then finishes the setup by itself.'}}
     try{
         $prot=Install-YumProtectedCopy
         $exp=Get-YumTaskExpectation -ProtectedRoot $prot
@@ -354,10 +354,32 @@ function Get-YumElevationHint {
     param([string]$Mode)
     $admin=Test-YumIsElevated
     switch($Mode){
-        'NoPrompt'{ if(Test-YumElevatedTaskCurrent){'Set up: YUMRAM starts as administrator without asking. It runs an admin-only copy of its program files (Program Files\BMJ Software) that programs running as you cannot change; settings stay in your YUMRAM folder. Choose "Ask each time" to remove it.'}elseif($admin){'Press Apply to set it up (one time): YUMRAM copies its program files to an admin-only folder in Program Files and starts that copy as administrator without asking. Programs running as you cannot change that copy.'}else{'Needs YUMRAM to be running as administrator once to set up (or to finish after an update) - Windows asks one time.'} }
+        'NoPrompt'{ if(Test-YumElevatedTaskCurrent){'Set up: YUMRAM starts as administrator without asking. It runs an admin-only copy of its program files (Program Files\BMJ Software) that programs running as you cannot change; settings stay in your YUMRAM folder. Choose "Ask each time" to remove it.'}elseif($admin){'Press Apply to set it up (one time): YUMRAM copies its program files to an admin-only folder in Program Files and starts that copy as administrator without asking. Programs running as you cannot change that copy.'}else{'This needs administrator once to set up (or to finish after an update). Press Restart as administrator - YUMRAM then finishes the setup by itself.'} }
         'Never'{ 'YUMRAM never asks. Free RAM now and automatic care still trim programs; the file cache, memory lists, memory combining and "all users" startup apps are skipped.' }
         default{ $(if($admin){'Windows asks each time YUMRAM starts (running as administrator now).'}else{'Windows asks each time YUMRAM starts (not running as administrator now).'}) }
     }
+}
+
+function Test-YumElevationRestartOffer {
+    # 5.28.9 (TODO 170): Settings shows "Restart as administrator" under the choice when that choice cannot be finished
+    # without administrator: setting up (or repairing) Start without asking, or removing it again. Pure (tested).
+    param([string]$Mode,[bool]$Elevated,[bool]$TaskCurrent,[bool]$TaskExists)
+    if($Elevated){ return $false }
+    if($Mode -eq 'NoPrompt'){ return (-not $TaskCurrent) }
+    return $TaskExists
+}
+
+function Complete-YumPendingElevationChoice {
+    # 5.28.9 (TODO 170): Settings' "Restart as administrator" saves the choice it could not finish (ElevationChoicePending,
+    # "Mode|StartWithWindows"); the administrator start finishes it here, once. $null when there was nothing to do.
+    $p=''; try{ if($script:Yum.Config.Contains('ElevationChoicePending')){ $p=[string]$script:Yum.Config['ElevationChoicePending'] } }catch{}
+    if(-not $p -or -not (Test-YumIsElevated)){ return $null }
+    Update-YumConfigValue -Name ElevationChoicePending -Value ''
+    $parts=$p -split '\|',2
+    if($parts[0] -notin 'Ask','NoPrompt','Never'){ return $null }
+    $r=Set-YumElevationChoice -Mode $parts[0] -StartWithWindows ($parts.Count -gt 1 -and $parts[1] -eq 'True')
+    try{ Write-YumLog ('Administrator choice finished after the restart ({0}): {1}' -f $parts[0],$r.Message) }catch{}
+    return $r
 }
 
 function Set-YumElevationChoice {
@@ -378,7 +400,7 @@ function Set-YumElevationChoice {
         if(-not $r.Success){return $r}
         & $setRun $false   # the task's sign-in trigger replaces the Run entry
     } else {
-        if($null -ne (Get-YumElevatedTask) -and -not (Test-YumIsElevated)){return [pscustomobject]@{Success=$false;Message='Removing the no-prompt task needs YUMRAM to run as administrator.'}}
+        if($null -ne (Get-YumElevatedTask) -and -not (Test-YumIsElevated)){return [pscustomobject]@{Success=$false;Message='Turning off "Start without asking" needs administrator. Press Restart as administrator - YUMRAM then finishes it by itself.'}}
         [void](Remove-YumElevatedTask)
         try{ & $setRun $StartWithWindows }catch{}
     }

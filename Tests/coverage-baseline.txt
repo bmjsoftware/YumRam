@@ -118,7 +118,6 @@ Test-YumProgramFile
 Test-YumUnpackedProgram
 # Core\Elevation.ps1
 ConvertTo-YumSid
-Get-YumElevationHint
 Get-YumSidName
 Get-YumVersionText
 Remove-YumProtectedCopy
@@ -378,15 +377,11 @@ Update-YumDiagIncidentsView
 Update-YumDiagPageTick
 Update-YumDiagStatusView
 # UI\Dialogs.ps1
-Add-YumOrganizationContextMenu
 Get-YumResearchStatusForUi
 Get-YumSettingsSearchIndex
 Initialize-YumSettingsShell
 Invoke-YumEndTask
 Set-YumIntelligenceFilter
-Show-YumInfoWindow
-Show-YumIntelligence
-Show-YumOrganizationMenuForItem
 Show-YumTopProcesses
 Start-YumIntelligenceScanAsync
 Update-YumIntelligenceActivityLook

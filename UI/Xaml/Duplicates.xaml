@@ -57,7 +57,7 @@
             <GridViewColumn Header="" Width="40">
               <GridViewColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Selected, Mode=OneWay}" Tag="{Binding Path}" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}"/></DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
-            <GridViewColumn Header="File and where it is" Width="520">
+            <GridViewColumn Header="File and where it is" Width="420">
               <GridViewColumn.CellTemplate><DataTemplate>
                 <StackPanel Margin="0,3" ToolTip="{Binding Path}">
                   <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>

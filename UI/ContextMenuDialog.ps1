@@ -99,14 +99,14 @@ function Show-YumContextMenuCleaner {
             if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
             Restart-YumFileExplorer -NoWait; $s.IsEnabled=$false; $s.Tag.Ui.Details.Text='Restarting File Explorer…'
             $tm=New-Object System.Windows.Threading.DispatcherTimer; $tm.Interval=[TimeSpan]::FromSeconds(4); $tm.Tag=$s
-            $tm.Add_Tick({param($x,$y) $x.Stop(); $b=$x.Tag; try{ Start-YumFileExplorerIfGone; $b.Tag.Ui.Details.Text='File Explorer restarted - the right-click menu is up to date.'; $b.Visibility='Collapsed' }catch{ $b.Tag.Ui.Details.Text=('Could not restart File Explorer: {0}' -f $_.Exception.Message) }; $b.IsEnabled=$true })
+            $tm.Add_Tick({param($x,$y) $x.Stop(); $b=$x.Tag; try{ Start-YumFileExplorerIfGone; $b.Tag.Ui.Details.Text='File Explorer restarted - the right-click menu is up to date.'; $b.Visibility='Collapsed' }catch{ try{Write-YumLogException -Context 'Right-click menu: restart File Explorer' -Exception $_.Exception}catch{}; $b.Tag.Ui.Details.Text=('File Explorer couldn''t restart. {0}' -f (ConvertTo-YumPlainError $_)) }; $b.IsEnabled=$true })
             $tm.Start()
-        }catch{ $s.Tag.Ui.Details.Text=('Could not restart File Explorer: {0}' -f $_.Exception.Message) } })
+        }catch{ try{Write-YumLogException -Context 'Right-click menu: restart File Explorer' -Exception $_.Exception}catch{}; $s.Tag.Ui.Details.Text=('File Explorer couldn''t restart. {0}' -f (ConvertTo-YumPlainError $_)) } })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         $window.Tag=$state
         $window.Add_Closed({param($s,$e) $st=$s.Tag; try{ if($st.Timer){ $st.Timer.Stop() }; if($st.Job){ $st.Job.Ps.Stop(); $st.Job.Ps.Dispose() } }catch{} })
         $window.Add_ContentRendered({param($s,$e) try{ Start-YumMenuLoad -State $s.Tag }catch{ Write-YumLogException -Context 'Right-click menu could not be read' -Exception $_.Exception } })
         $window.Owner=$script:Yum.Window
         [void]$window.ShowDialog()
-    }catch{ Write-YumLogException -Context 'Right-click menu window failed' -Exception $_.Exception; Show-YumMessage -Message ("The right-click menu could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Right-click menu' }
+    }catch{ [void](Show-YumOpenProblem -What 'The right-click menu window' -ErrorInfo $_ -Context 'Right-click menu window failed' -OnRetry { Show-YumContextMenuCleaner }) }   # 5.28.9 (TODO 174): plain words, the error goes to the log
 }

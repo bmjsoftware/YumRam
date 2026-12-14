@@ -39,6 +39,7 @@ function Start-YumElevated {
         # 5.28.4 (GitHub #16): the admin-only copy hands over to the user's YUMRAM when it no longer matches it; an
         # administrator start of the user's YUMRAM sets up, repairs or refreshes the no-prompt copy (Core\Elevation.ps1).
         try{ if((Test-YumRunningProtected) -and (Start-YumInstalledCopyForRepair)){ return $false } }catch{}
+        try{ [void](Complete-YumPendingElevationChoice) }catch{}   # 5.28.9: a Settings choice saved before "Restart as administrator"
         try{ Invoke-YumElevationUpkeep }catch{}
         return $true
     }
@@ -867,6 +868,7 @@ function Start-YumApplicationUi {
     # 5.6: one window - the sidebar opens every tool as a page (UI\Shell.ps1).
     Initialize-YumShell
     try{ $script:Yum.Ui.SideScanPanel.Add_MouseLeftButtonUp({ try{ $k=[string]$script:Yum['SideTaskKey']; if(-not $k){$k='Intelligence'}; Open-YumPage -Key $k }catch{} }) }catch{}
+    try{ Set-YumKeyboardClick -Root $script:Yum.Ui.SideScanPanel }catch{}   # 5.28.9: Tab to it, Enter or Space opens the page
     # 5.12: history graph ranges; history survives restarts as 1-minute averages.
     try{ Import-YumHistory }catch{}
     foreach($rk in @(@('Range30s','30s'),@('Range5m','5m'),@('Range1h','1h'),@('Range12h','12h'))){ try{ $btn=$script:Yum.Ui[$rk[0]]; $btn.Tag=$rk[1]; $btn.Add_Click({param($s,$e) Set-YumGraphRange -Range ([string]$s.Tag)}) }catch{} }
@@ -1097,6 +1099,8 @@ function Start-YumRamApplication {
     if(-not (Test-YumSingleInstance)){
         return
     }
+    # 5.28.9: right-click entries made by older versions get the current name ("Scan with YUMRAM", not "... (ClamAV)").
+    try{ [void](Repair-YumRightClickNames) }catch{}
 
     # 5.28.4 (GitHub #24): services stopped by a YUMRAM that did not close normally are started again here - in the
     # instance that keeps running, after the administrator relaunch - so the record is never used up by the short-lived

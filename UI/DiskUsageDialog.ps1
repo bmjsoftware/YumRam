@@ -143,5 +143,5 @@ function Show-YumDiskUsage {
         $window.Add_ContentRendered({param($s,$e) $st=$s.Tag; try{ Start-YumDiskUsageMeasure -State $st -Path ([string]$st.First) }catch{ Write-YumLogException -Context 'What''s using this drive' -Exception $_.Exception } })
         $window.Owner=$script:Yum.Window
         [void]$window.ShowDialog()
-    }catch{ Write-YumLogException -Context 'What''s using this drive window failed' -Exception $_.Exception; Show-YumMessage -Message ("This window could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - What''s using this drive' }
+    }catch{ [void](Show-YumOpenProblem -What 'What''s using this drive' -ErrorInfo $_ -Context 'What''s using this drive window failed' -RetryArgument $Path -OnRetry { param($p) Show-YumDiskUsage -Path $p }) }   # 5.28.9 (TODO 174)
 }

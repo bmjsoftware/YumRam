@@ -65,6 +65,46 @@ $mr=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\MemoryReclaim.ps1')); $na=
 Assert-That ($mr -notmatch "Reason=\(?'[^']*(NTSTATUS|NtSet|Win32 \{)" -and $mr -notmatch 'Reason=\$_\.Exception\.Message' -and $na -notmatch "Reason='SetProcessWorkingSetSizeEx") 'Reclaim rows: no NTSTATUS or API names.'
 $up=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Updates.ps1'))
 Assert-That ($up -notmatch "throw \('The download does not match its (published|signed) SHA-256 \((expected|signed) \{0\}" -and $up -match "throw 'The update download was damaged, so YUMRAM didn''t install it\.") 'A damaged update download: no hashes on screen.'
+# --- 5.28.9 (TODO 174): the rest of the list. Each check runs even when one before it fails (one run lists them all).
+$fails=New-Object System.Collections.Generic.List[string]
+function Test-Plain([string]$Name,[scriptblock]$Body){ try{ & $Body }catch{ $fails.Add(('{0}: {1}' -f $Name,$_.Exception.Message)) } }
+function Get-FunctionText([string]$Text,[string]$Name){ $i=$Text.IndexOf("function $Name {"); if($i -lt 0){ throw "missing function $Name" }; $j=$Text.IndexOf("`nfunction ",$i+10); if($j -lt 0){ $j=$Text.Length }; return $Text.Substring($i,$j-$i) }
+Test-Plain 'Update failures' {
+    foreach($raw in 'The update manifest has an invalid SHA-256 line.','The signed manifest does not list YUMRAM-9.9.9.zip. Nothing was installed.','Core\Extra.ps1 changed after it was unpacked. Nothing was installed.','Exception calling "ExtractToDirectory" with "2" argument(s): "End of Central Directory record could not be found."','The update package does not contain App\YUMRAM.ps1.'){
+        $p=ConvertTo-YumUpdateFailText -Message $raw
+        Assert-That ($p -eq 'The update didn''t install. Nothing was changed - YUMRAM is still the old version and keeps working.') ("A failed update in plain words, not '{0}' (got '{1}')." -f $raw,$p)
+    }
+    Assert-That ((ConvertTo-YumUpdateFailText -Message 'The remote name could not be resolved: ''github.com''') -match '^YUMRAM couldn''t download the update\. .*internet connection') 'A network failure says to check the connection.'
+    foreach($own in 'Version 9.9.9 is not signed yet - YUMRAM will try again later.','The update download was damaged, so YUMRAM didn''t install it. Nothing was changed - try again.'){ Assert-That ((ConvertTo-YumUpdateFailText -Message $own) -eq $own) "YUMRAM's own sentence passes: $own" }
+    Assert-That ((Get-YumUpdaterStartProblem -HasExited $true -ExitCode 1603) -notmatch '(?i)code|1603') 'The updater''s exit code is logged, not shown.'
+    $u=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Updates.ps1'))
+    Assert-That ($u -notmatch "Could not reach GitHub: \{0\}" -and $u -notmatch 'no SHA-256 to verify' -and $u -notmatch "Could not go back: \{0\}" -and $u -notmatch "Message=\('The latest release tag") 'The update check and Go back say what happened in plain words (the error goes to the log).'
+    Assert-That ((Get-FunctionText $u 'Install-YumUpdate') -match 'Message=\(ConvertTo-YumUpdateFailText -Message \$_\.Exception\.Message\)') 'A failed install shows the plain sentence.'
+}
+Test-Plain 'Reclaim and game rows' {
+    $m=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\MemoryReclaim.ps1'))
+    Assert-That ($m -notmatch "Action=[^;\r\n]*'(Emptied working set|Empty working sets|Trimmed part)") 'Reclaim rows: no "working set".'
+    Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\GameCpuProfiles.ps1')) -notmatch "'applied to \{0\} \(PID") 'Per-game CPU profile status: no PID.'
+    $d=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
+    Assert-That ($d -notmatch '\(PID \{1\}\)\?|Force ending PID') 'End task asks without a PID.'
+}
+Test-Plain 'What''s on my PC research box' {
+    $d=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1')); $r=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Research.ps1'))
+    Assert-That ($d -notmatch 'Complete: \{2\}|Exhausted: \{4\}' -and $d -match 'SelectedResearch\.Text=\(\(Format-YumResearchSummary -Record \$r\)') 'The Research box has no "Complete: True".'
+    Assert-That ($d -notmatch 'ResearchErrorState -NotePropertyValue \$workerErrorText' -and $d -notmatch "'Worker failure: \{0\}" -and $r -notmatch "'Research failed in \{0\} \[\{1\}\]" -and $r -notmatch "ResearchErrorState -NotePropertyValue \(\('\{0\}: \{1\}'") 'No error text or stack trace is stored for the screen.'
+    $stack="System.Net.WebException: The operation has timed out`r`n   at System.Net.HttpWebRequest.GetResponse()`r`n   at <ScriptBlock>, C:\x\Research.ps1: line 9"
+    $err=Format-YumResearchSummary -Record ([pscustomobject]@{ResearchStatus='Research Error';ResearchConfidence=40;ResearchComplete=$true;ResearchErrorState=$stack})
+    Assert-That ($err -notmatch '(?i)exception|\bat |true|false|line \d' -and $err -match 'tried again on the next scan') ("A failed lookup in plain words: {0}" -f $err)
+    $ok=Format-YumResearchSummary -Record ([pscustomobject]@{ResearchStatus='Organized';ResearchConfidence=92})
+    Assert-That ($ok -eq "Lookup: Identified`nHow sure YUMRAM is: 92%") ("Identified, with how sure: {0}" -f $ok)
+    Assert-That ((Format-YumResearchSummary -Record ([pscustomobject]@{ResearchStatus='Review'})) -eq 'Lookup: Not looked up yet') 'Not looked up yet, with the page''s own words.'
+}
+Test-Plain 'Window failures' {
+    $d=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
+    Assert-That ($d -notmatch 'Show-YumMessage -Message \(?("[^"]*\{0\}" -f )?\$_\.Exception\.Message' -and @([regex]::Matches($d,"Show-YumProblem -Heading '(?:[^']|'')+couldn''t open\.'")).Count -ge 5) 'Windows that could not open say so with Try again, not the raw error.'
+    Assert-That ($d -notmatch '\$s\.Tag\.(Status\.)?Text=\$_\.Exception\.Message') 'About: Check for updates and Go back show plain words.'
+}
+if($fails.Count){ throw ("FAIL ({0}):`n - {1}" -f $fails.Count,($fails -join "`n - ")) }
 # Still to change in files another change owns (5.28.8): take a file off once no sentence in it sends you to the log.
 $pending=@()
 foreach($f in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'UI'),(Join-Path $repoRoot 'Core') -Filter *.ps1 -File){

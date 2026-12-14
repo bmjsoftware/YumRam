@@ -46,6 +46,12 @@ function Show-YumConfirmOption {
     }
 }
 
+function Enable-YumEscapeClose {
+    # 5.28.9 (TODO 194): Esc closes the window, like YUMRAM's other dialogs (closing changes nothing).
+    param([Parameter(Mandatory)]$Window)
+    $Window.Add_KeyDown({param($s,$e) if($e.Key -eq [System.Windows.Input.Key]::Escape){ $e.Handled=$true; $s.Close() } })
+}
+
 function Show-YumInfoWindow {
     param([string]$Title,[string]$Subtitle,[string[]]$Lines)
     try {
@@ -61,9 +67,10 @@ function Show-YumInfoWindow {
         $close=$window.FindName('Close')
         $close.Tag=@{Window=$window}
         if($null -ne $close){$close.Add_Click({param($sender,$eventArgs) $sender.Tag.Window.Close()})}
+        Enable-YumEscapeClose -Window $window
         $window.Owner=$script:Yum.Window
         [void]$window.ShowDialog()
-    } catch { Write-YumLogException -Context 'Info dialog failed' -Exception $_.Exception; Show-YumMessage -Message $_.Exception.Message -Title 'YUMRAM - Error' -Buttons 'OK' -Icon 'Error' }
+    } catch { Write-YumLogException -Context 'Info dialog failed' -Exception $_.Exception; [void](Show-YumProblem -Heading 'This window couldn''t open.' -Message 'Nothing was changed.' -ErrorInfo $_ -Context 'Info window' -ActionText 'Try again' -ActionArgument @($Title,$Subtitle,$Lines) -OnAction { param($a) Show-YumInfoWindow -Title $a[0] -Subtitle $a[1] -Lines $a[2] }) }   # 5.28.9 (TODO 174): plain words and Try again, not the raw error
 }
 
 
@@ -75,12 +82,12 @@ function Invoke-YumEndTask {
         $game=Get-YumSnapshotCopy
         $gamePid=if($game -and $game.Game.Detected){[int]$game.Game.ProcessId}else{0}
         if(Test-YumProtectedProcess -Process $Process -ForegroundPid $fg -GamePid $gamePid){return [pscustomobject]@{Success=$false;Reason='Protected by YUMRAM safety policy'}}
-        $answer=[System.Windows.MessageBox]::Show($script:Yum.Window,("End task for {0} (PID {1})?`n`nThis is a manual user action and may cause unsaved work to be lost." -f $Process.ProcessName,$Process.Id),'YUMRAM - End Task','YesNo','Warning')
+        $answer=[System.Windows.MessageBox]::Show($script:Yum.Window,("End {0}?`n`nIt closes now. Anything not saved in it may be lost." -f $Process.ProcessName),'YUMRAM - End Task','YesNo','Warning')
         if($answer -ne [System.Windows.MessageBoxResult]::Yes){return [pscustomobject]@{Success=$false;Reason='Cancelled'}}
         try {[void]$Process.CloseMainWindow()} catch {}
         try { Start-Sleep -Milliseconds 700; $Process.Refresh() } catch {}
         if($Process.HasExited){return [pscustomobject]@{Success=$true;Reason='Application closed normally'}}
-        $force=[System.Windows.MessageBox]::Show($script:Yum.Window,("{0} did not close normally.`n`nForce ending PID {1}?" -f $Process.ProcessName,$Process.Id),'YUMRAM - Confirm Force End','YesNo','Warning')
+        $force=[System.Windows.MessageBox]::Show($script:Yum.Window,("{0} did not close.`n`nForce it to close? Anything not saved in it is lost." -f $Process.ProcessName),'YUMRAM - Confirm Force End','YesNo','Warning')
         if($force -ne [System.Windows.MessageBoxResult]::Yes){return [pscustomobject]@{Success=$false;Reason='Process did not close and force action was cancelled'}}
         $Process.Kill()
         return [pscustomobject]@{Success=$true;Reason='Process force-ended by user'}
@@ -445,7 +452,7 @@ function Show-YumTopProcesses {
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()
         }
-    } catch { Write-YumLogException -Context 'Top processes dialog failed' -Exception $_.Exception; Show-YumMessage -Message $_.Exception.Message -Title 'YUMRAM - Error' -Buttons 'OK' -Icon 'Error' }
+    } catch { Write-YumLogException -Context 'Top processes dialog failed' -Exception $_.Exception; [void](Show-YumProblem -Heading 'The list of running programs couldn''t open.' -Message 'Nothing was changed.' -ErrorInfo $_ -Context 'What''s running window' -ActionText 'Try again' -OnAction { Show-YumTopProcesses }) }   # 5.28.9 (TODO 174)
 }
 
 function Get-YumSettingLabel {
@@ -635,6 +642,33 @@ function Reset-YumSettingsPage {
     Update-YumSettingsUnsaved -State $State
 }
 
+function Update-YumElevationRestartButton {
+    # 5.28.9 (TODO 170): "Start without asking" (or turning it off) needs administrator once - the button under the hint
+    # shows only then (Test-YumElevationRestartOffer).
+    param([hashtable]$Ui)
+    $b=$Ui['ElevationRestart']; if($null -eq $b){ return }
+    $mode=''; try{ if($null -ne $Ui.ElevationMode.SelectedItem){ $mode=[string]$Ui.ElevationMode.SelectedItem.Tag } }catch{}
+    $current=$false; $exists=$false; $admin=$false
+    try{ $admin=[bool](Test-YumIsElevated) }catch{}
+    if(-not $admin){ try{ $current=[bool](Test-YumElevatedTaskCurrent) }catch{}; try{ $exists=($null -ne (Get-YumElevatedTask)) }catch{} }
+    $b.Visibility=$(if(Test-YumElevationRestartOffer -Mode $mode -Elevated $admin -TaskCurrent $current -TaskExists $exists){'Visible'}else{'Collapsed'})
+}
+
+function Initialize-YumElevationRestart {
+    # The choice shown is saved first; the administrator start finishes it (Complete-YumPendingElevationChoice).
+    param($Window,[hashtable]$Ui)
+    $Ui['ElevationRestart']=$Window.FindName('ElevationRestart')
+    if($null -eq $Ui['ElevationRestart'] -or $null -eq $Ui['ElevationMode']){ return }
+    $Ui.ElevationRestart.Tag=$Ui; $Ui.ElevationMode.Tag=$Ui
+    $Ui.ElevationMode.Add_SelectionChanged({param($s,$e) try{ $u=$s.Tag; if($null -ne $s.SelectedItem){ $u.ElevationHint.Text=Get-YumElevationHint -Mode ([string]$s.SelectedItem.Tag) }; Update-YumElevationRestartButton -Ui $u }catch{} })
+    $Ui.ElevationRestart.Add_Click({param($s,$e) try{
+        $u=$s.Tag; $m=[string]$u.ElevationMode.SelectedItem.Tag; $sww=$false; try{ $sww=[bool]$u.StartWithWindows.IsChecked }catch{}
+        Update-YumConfigValue -Name ElevationChoicePending -Value ('{0}|{1}' -f $m,$sww)
+        if(-not (Restart-YumAsAdministrator)){ Update-YumConfigValue -Name ElevationChoicePending -Value '' }
+    }catch{ Write-YumLogException -Context 'Settings: Restart as administrator failed' -Exception $_.Exception } })
+    Update-YumElevationRestartButton -Ui $Ui
+}
+
 function Set-YumSettingsGoalText {
     # 5.28.9 (G1): YUMRAM fills the memory goal box - not a change by the person, so an automatic goal stays automatic.
     param($State,[double]$GB)
@@ -661,6 +695,7 @@ function Show-YumSettings {
         )){$ui[$pair[0]].Text=[string]$cfg[$pair[1]]}
         $ui.AutoDetectGames.IsChecked=[bool]$cfg.AutoDetectGames;$ui.ProtectGame.IsChecked=[bool]$cfg.ProtectGame;$ui.AutoCleanOnGameStart.IsChecked=[bool]$cfg.AutoCleanOnGameStart;try{$ui.GameStandbyGuard.IsChecked=[bool]$script:Yum.Config['GameStandbyGuard']}catch{};$ui.EnableOptionalBackground.IsChecked=([bool]$cfg.EnableOptionalBackgroundCleanup -and [bool]$cfg['AutoCloseOptionalApps']);$ui.EnableOptionalServices.IsChecked=[bool]$cfg.EnableOptionalServiceCleanup;$ui.StartMonitoringAutomatically.IsChecked=[bool]$cfg.StartMonitoringAutomatically;$ui.EnableOnlineResearch.IsChecked=[bool]$cfg.EnableOnlineResearch;$ui.ShowTrayIcon.IsChecked=[bool]$cfg['ShowTrayIcon'];$ui.MinimizeToTray.IsChecked=[bool]$cfg['MinimizeToTray'];if($null -ne $ui.MiniBarOnMinimize){$ui.MiniBarOnMinimize.IsChecked=[bool]$cfg['MiniBarOnMinimize']};if($null -ne $ui.CloseToBackground){$ui.CloseToBackground.IsChecked=($null -eq $cfg['CloseToBackground']) -or [bool]$cfg['CloseToBackground']};if($null -ne $ui.UpdateCheckEnabled){$ui.UpdateCheckEnabled.IsChecked=[bool]$cfg['UpdateCheckEnabled']};if($null -ne $ui.UpdateAutoInstall){$ui.UpdateAutoInstall.IsChecked=($null -eq $cfg['UpdateAutoInstall']) -or [bool]$cfg['UpdateAutoInstall']};if($null -ne $ui.ElevationMode){$em=Get-YumElevationMode;foreach($it in $ui.ElevationMode.Items){if([string]$it.Tag -eq $em){$ui.ElevationMode.SelectedItem=$it}};$ui.StartWithWindows.IsChecked=[bool]$cfg['StartWithWindows'];$ui.ElevationHint.Text=Get-YumElevationHint -Mode $em};if($null -ne $ui.GlobalHotkeyEnabled){$ui.GlobalHotkeyEnabled.IsChecked=[bool]$cfg['GlobalHotkeyEnabled'];$ui.GlobalHotkey.Text=[string]$cfg['GlobalHotkey'];$ui.HotkeyState.Text=[string]$script:Yum.HotkeyStatus};if($null -ne $ui.CpuBalanceEnabled){$cb=Get-YumCpuBalanceSettings;$ui.CpuBalanceEnabled.IsChecked=[bool]$cb.Enabled;$ui.CpuSystemPercent.Text=[string]$cb.SystemPercent;$ui.CpuProcessPercent.Text=[string]$cb.ProcessPercent;$ui.CpuExclusions.Text=(@($cb.Exclusions) -join ', ');if($null -ne $ui.CpuCareLevel){$lv='Balanced';try{if($cfg['CpuCareLevel']){$lv=[string]$cfg['CpuCareLevel']}}catch{};foreach($it in $ui.CpuCareLevel.Items){if([string]$it.Tag -eq $lv){$ui.CpuCareLevel.SelectedItem=$it}};$sb=$true;try{if($cfg.Contains('CpuCareStrongOnBattery')){$sb=[bool]$cfg['CpuCareStrongOnBattery']}}catch{};$ui.CpuCareStrongOnBattery.IsChecked=$sb;try{$ad=$true;if($cfg.Contains('CpuCareAdaptive')){$ad=[bool]$cfg['CpuCareAdaptive']};$ui.CpuCareAdaptive.IsChecked=$ad;$ui.CpuKnowledgeText.Text=(Get-YumCpuKnowledgeSummary)}catch{};try{$cc=Get-YumCommunityConfig;$ui.CommunityShareEnabled.IsChecked=$cc.Share;$ui.CommunityGamesShareEnabled.IsChecked=$cc.GamesShare;$ui.CommunityUseShared.IsChecked=$cc.UseShared}catch{};try{$pr=Get-YumCpuProfile;$ui.CpuProfileText.Text=('{0}.{1} Right now: {2}{3}.' -f $pr.Summary,$(if([uint64]$pr.HogMask -ne 0){' When a background program hogs the CPU, '+$pr.RoomHow+'.'}else{' Too few cores to keep some free, so YUMRAM only lowers priority.'}),$(if(Get-YumOnBattery){'on battery'}else{'plugged in'}),$(if($pr.Laptop){', so Strong is used on battery if the option above is on'}else{''}))}catch{}}};$ui.EnableSystemScanner.IsChecked=[bool]$cfg.EnableSystemScanner;$modeItems=@($ui.Mode.Items);for($i=0;$i -lt $modeItems.Count;$i++){if([string]$modeItems[$i].Tag -eq [string]$cfg.Mode){$ui.Mode.SelectedIndex=$i;break}};$display=@('Keep Existing','Normal (Default)','Above Normal (Game Preference)','High (Advanced)');$stored=[string]$cfg.GamePriority;$label=switch($stored){'KeepExisting'{'Keep Existing'};'AboveNormal'{'Above Normal (Game Preference)'};'High'{'High (Advanced)'};default{'Normal (Default)'}};$ui.GamePriority.SelectedIndex=[array]::IndexOf($display,$label)
         try{ Initialize-YumGamePowerSettings -Ui $ui }catch{ Write-YumLogException -Context 'Gaming power settings failed' -Exception $_.Exception }
+        try{ Initialize-YumElevationRestart -Window $window -Ui $ui }catch{ Write-YumLogException -Context 'Settings: Restart as administrator button failed' -Exception $_.Exception }
         # 5.28.4 (GitHub #13): per-game CPU profiles open in their own window; saved there, not with Apply.
         try{
             $ui.GameCpuProfilesNow.Text=Get-YumGameCpuSummary; $ui.GameCpuProfilesOpen.Tag=$ui.GameCpuProfilesNow
@@ -791,6 +826,7 @@ function Show-YumSettings {
                     # 5.15.2: an administrator choice that needs admin rights no longer blocks every other setting
                     # (Apply used to stop here and save nothing else). Say so next to the choice and carry on.
                     if(-not $r.Success){ try{ $u.ElevationHint.Foreground=$u.ElevationHint.TryFindResource('Warning'); Show-YumToast -Kind 'Warn' -Text ([string]$r.Message) }catch{} }
+                    try{ Update-YumElevationRestartButton -Ui $u }catch{}
                 }
                 if($null -ne $u.CpuBalanceEnabled){
                     $cs=0.0;$cp=0.0
@@ -831,7 +867,7 @@ function Show-YumSettings {
             }catch{try{$u.Validation.Foreground=$u.Validation.TryFindResource('Danger')}catch{};$u.Validation.Text=$_.Exception.Message;Write-YumLogException -Context 'Settings apply failed' -Exception $_.Exception}
         })
         if(-not (Enter-YumPage -Key 'Settings' -Window $window)){$window.Owner=$script:Yum.Window;[void]$window.ShowDialog()}
-    }catch{Write-YumLogException -Context 'Settings dialog failed' -Exception $_.Exception;Show-YumMessage -Message $_.Exception.Message -Title 'YUMRAM - Settings Error' -Buttons 'OK' -Icon 'Error'}
+    }catch{Write-YumLogException -Context 'Settings dialog failed' -Exception $_.Exception;[void](Show-YumProblem -Heading 'Settings couldn''t open.' -Message 'Nothing was changed.' -ErrorInfo $_ -Context 'Settings window' -ActionText 'Try again' -OnAction { Show-YumSettings })}   # 5.28.9 (TODO 174)
 }
 
 function Update-YumThemeNotes {
@@ -973,6 +1009,7 @@ function Show-YumAbout {
         # 5.28.4: What's new - the release notes (Chrome, Firefox and PowerToys all offer them on About).
         $wn=$window.FindName('WhatsNew');if($null -ne $wn){$wn.Add_Click({try{Start-Process 'https://github.com/bmjsoftware/YumRam/releases'}catch{}})}
         $rp=$window.FindName('ReportProblem');if($null -ne $rp){$rp.Add_Click({[void](Open-YumReportProblem)})}
+        $em=$window.FindName('EmailProblem');if($null -ne $em){$em.Add_Click({[void](Open-YumReportEmail)})}
         # 5.28.4 (GitHub #23): this copy, privacy as set now, and the way to the privacy settings.
         try{
             $si=$window.FindName('SupportInfo'); if($null -ne $si){ $si.Text=Get-YumAboutSupportText }
@@ -994,7 +1031,7 @@ function Show-YumAbout {
             $known=$script:Yum['UpdateInfo']
             $us.Text=if($null -ne $known){[string]$known.Message}elseif([bool]$script:Yum.Config['UpdateCheckEnabled']){'YUMRAM checks GitHub for a new version about every 15 minutes.'}else{'Automatic update checks are off (Settings › General).'}
             $cu.Tag=$us
-            $cu.Add_Click({param($s,$e)$s.Tag.Text='Checking GitHub…';try{Start-YumUpdateCheck -Force}catch{$s.Tag.Text=$_.Exception.Message}})
+            $cu.Add_Click({param($s,$e)$s.Tag.Text='Checking GitHub…';try{Start-YumUpdateCheck -Force}catch{Write-YumLogException -Context 'Update check (About)' -Exception $_.Exception;$s.Tag.Text=(ConvertTo-YumPlainError $_)}})
             # 5.28.6 (GitHub #39): going back to the previous version was only a command-line switch. Shown only when
             # there is a previous version to go back to; asks first.
             $rb=$window.FindName('Rollback'); $rv=''; try{ $rv=[string](Get-YumRollbackVersion) }catch{}
@@ -1005,7 +1042,7 @@ function Show-YumAbout {
                     $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Go back to YUMRAM {0}?`n`nYUMRAM closes and opens again as version {0} in a few seconds. Your settings and data stay as they are. The newer version is then only installed when you press Install and restart." -f $v),'Go back to the previous version','OKCancel','Question')
                     if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
                     $res=Invoke-YumRollback; $s.Tag.Status.Text=[string]$res.Message; if($res.Success){ $s.IsEnabled=$false }
-                }catch{ $s.Tag.Status.Text=$_.Exception.Message } })
+                }catch{ Write-YumLogException -Context 'Go back to the previous version' -Exception $_.Exception; $s.Tag.Status.Text=(ConvertTo-YumPlainError $_) } })
             }
         }catch{}
         if(-not (Enter-YumPage -Key 'About' -Window $window)){
@@ -1019,28 +1056,69 @@ function Show-YumAbout {
 }
 
 
+function Format-YumResearchSummary {
+    # 5.28.9 (TODO 174): the Research box in plain words, with the names the page's counters use. Never "Complete: True"
+    # or an error with its stack trace (those stay in the log).
+    param($Record)
+    $get={ param($n) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$n]){ $Record.$n }else{ $null } }
+    $status=[string](& $get 'ResearchStatus')
+    $line=switch($status){
+        'Organized' {'Identified'}
+        'Unknown' {'Could not be identified - YUMRAM leaves it alone'}
+        'Research Error' {'The lookup did not work this time - it is tried again on the next scan'}
+        'Researching' {'Checking now'}
+        { $_ -in '','Review','Needs Research','Review Queue','Pending' } {'Not looked up yet'}
+        default { $status }
+    }
+    $out='Lookup: '+$line
+    $conf=0; try{ $conf=[int](& $get 'ResearchConfidence') }catch{}
+    if($conf -gt 0 -and $status -ne 'Research Error'){ $out+=("`nHow sure YUMRAM is: {0}%" -f $conf) }
+    return $out
+}
+
+function Get-YumOrganizeChoices {
+    # 5.28.9 (CEO, C6): what the Organize menu offers. Label is what you see - the names the page itself uses (the Kind
+    # column, the counters); Category / Placement / Action are the stored keys and stay exactly as they were.
+    return @(
+        [pscustomobject]@{Label='Game';Category='Games / Gaming';Placement='Games / Gaming';Action='Protect during gaming'}
+        [pscustomobject]@{Label='Background app';Category='User Background Apps';Placement='User Background Apps';Action='Candidate only under memory pressure'}
+        [pscustomobject]@{Label='App';Category='Identified Applications';Placement='Identified Applications';Action='Candidate under memory pressure when research supports it'}
+        [pscustomobject]@{Label='Security program';Category='Security';Placement='Security';Action='Protect; never manage automatically'}
+        [pscustomobject]@{Label='Driver or hardware';Category='Drivers / Hardware';Placement='Drivers / Hardware';Action='Protect; never manage automatically'}
+        [pscustomobject]@{Label='Starts with Windows';Category='Startup Inventory';Placement='Startup Inventory';Action='Review startup behavior before changes'}
+        [pscustomobject]@{Label='Not looked up yet';Category='Review Queue';Placement='Review Queue';Action='Research/review before management'}
+        [pscustomobject]@{Label='Not identified';Category='Unknown / Quarantine';Placement='Unknown / Quarantine for Review';Action='Never manage automatically'}
+    )
+}
+
+function Get-YumOrganizeLabel {
+    # The plain name for a stored category (Get-YumOrganizeChoices); any other value is shown as it is.
+    param([string]$Category)
+    $ch=@(Get-YumOrganizeChoices | Where-Object { $_.Category -eq $Category -or $_.Placement -eq $Category })
+    if($ch.Count){ return [string]$ch[0].Label }
+    return $Category
+}
+
+function Test-YumMenuKey {
+    # 5.28.9 (C5): the keys that open a right-click menu from the keyboard - the Menu (Apps) key and Shift+F10. Pure (tested).
+    param([System.Windows.Input.Key]$Key,[System.Windows.Input.Key]$SystemKey=[System.Windows.Input.Key]::None,[System.Windows.Input.ModifierKeys]$Modifiers=[System.Windows.Input.ModifierKeys]::None)
+    if($Key -eq [System.Windows.Input.Key]::Apps){ return $true }
+    $f10=($Key -eq [System.Windows.Input.Key]::F10 -or ($Key -eq [System.Windows.Input.Key]::System -and $SystemKey -eq [System.Windows.Input.Key]::F10))
+    return ($f10 -and (($Modifiers -band [System.Windows.Input.ModifierKeys]::Shift) -ne 0))
+}
+
 function Show-YumOrganizationMenuForItem {
-    param([Parameter(Mandatory)]$Item,[Parameter(Mandatory)][hashtable]$State,[string]$Mode='Intelligence',[object]$PlacementTarget=$null)
+    param([Parameter(Mandatory)]$Item,[Parameter(Mandatory)][hashtable]$State,[string]$Mode='Intelligence',[object]$PlacementTarget=$null,[switch]$Below)
     if($null -eq $Item){return}
     $menu=New-Object System.Windows.Controls.ContextMenu
     $header=New-Object System.Windows.Controls.MenuItem
-    $header.Header='Organize / Classify'
+    $header.Header='Mark this item as'
     $header.IsEnabled=$false
     [void]$menu.Items.Add($header)
-    $categories=@(
-        @('Games / Gaming','Games / Gaming','Protect during gaming'),
-        @('User Background Apps','User Background Apps','Candidate only under memory pressure'),
-        @('Identified Applications','Identified Applications','Candidate under memory pressure when research supports it'),
-        @('Security','Security','Protect; never manage automatically'),
-        @('Drivers / Hardware','Drivers / Hardware','Protect; never manage automatically'),
-        @('Startup Inventory','Startup Inventory','Review startup behavior before changes'),
-        @('Review Queue','Review Queue','Research/review before management'),
-        @('Unknown / Quarantine','Unknown / Quarantine for Review','Never manage automatically')
-    )
-    foreach($entry in $categories){
+    foreach($entry in @(Get-YumOrganizeChoices)){
         $mi=New-Object System.Windows.Controls.MenuItem
-        $mi.Header=$entry[0]
-        $mi.Tag=@{Item=$Item;Category=$entry[0];Placement=$entry[1];Action=$entry[2];State=$State;Mode=$Mode}
+        $mi.Header=[string]$entry.Label
+        $mi.Tag=@{Item=$Item;Category=$entry.Category;Placement=$entry.Placement;Action=$entry.Action;Label=$entry.Label;State=$State;Mode=$Mode}
         $mi.Add_Click({
             param($ms,$me)
             try {
@@ -1053,14 +1131,14 @@ function Show-YumOrganizationMenuForItem {
                 $t.Item|Add-Member -NotePropertyName ManualOverride -NotePropertyValue $true -Force
                 $t.Item|Add-Member -NotePropertyName ManualOrganizationUpdated -NotePropertyValue $org.Updated -Force
                 if($t.Mode -eq 'Intelligence'){try{Update-YumIntelligenceList -State $t.State}catch{}}else{try{if($null -ne $t.State.ListView){$t.State.ListView.Items.Refresh()}}catch{}}
-                if($null -ne $t.State.Details){$t.State.Details.Text=("MANUAL ORGANIZATION SAVED`nName: {0}`nCategory: {1}`nPlacement: {2}`nAction Lane: {3}" -f $t.Item.Name,$org.Category,$org.Placement,$org.ActionLane)}
-                Set-YumFooter (' Organized: {0} → {1}' -f $t.Item.Name,$org.Category)
+                if($null -ne $t.State.Details){$t.State.Details.Text=('Saved: {0} is marked as {1}. YUMRAM remembers this on future scans.' -f $t.Item.Name,$t.Label)}
+                Set-YumFooter (' {0} is marked as {1}.' -f $t.Item.Name,$t.Label)
             } catch {Write-YumLogException -Context 'Manual organization failed' -Exception $_.Exception}
         })
         [void]$menu.Items.Add($mi)
     }
     $clear=New-Object System.Windows.Controls.MenuItem
-    $clear.Header='Clear Manual Organization'
+    $clear.Header='Remove my choice'
     $clear.Tag=@{Item=$Item;State=$State;Mode=$Mode}
     $clear.Add_Click({
         param($ms,$me)
@@ -1096,13 +1174,14 @@ function Show-YumOrganizationMenuForItem {
             if($t.Mode -eq 'Intelligence'){
                 try{Update-YumIntelligenceList -State $t.State}catch{}
             }else{try{if($null -ne $t.State.ListView){$t.State.ListView.Items.Refresh()}}catch{}}
-            if($null -ne $t.State.Details){$t.State.Details.Text='Manual organization cleared. The item is now eligible for the next user-initiated Run Research.'}
-            Set-YumFooter (' Organization restored: {0} • Run Research to investigate it.' -f $t.Item.Name)
+            if($null -ne $t.State.Details){$t.State.Details.Text=('Your choice for {0} is removed. Press Identify programs to look it up again.' -f $t.Item.Name)}
+            Set-YumFooter (' Your choice for {0} is removed.' -f $t.Item.Name)
         } catch {Write-YumLogException -Context 'Manual organization clear failed' -Exception $_.Exception}
     })
     [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
     [void]$menu.Items.Add($clear)
     if($null -ne $PlacementTarget){$menu.PlacementTarget=$PlacementTarget}elseif($null -ne $State.ListView){$menu.PlacementTarget=$State.ListView}
+    if($Below){ $menu.Placement=[System.Windows.Controls.Primitives.PlacementMode]::Bottom }   # opened from the keyboard or the Organize button
     $menu.IsOpen=$true
     return $menu
 }
@@ -1130,6 +1209,46 @@ function Add-YumOrganizationContextMenu {
         }catch{Write-YumLogException -Context 'Organization context menu failed' -Exception $_.Exception}
     }.GetNewClosure()
     $ListView.Add_MouseRightButtonUp($handler)
+    # 5.28.9 (C5): the keyboard opens the same menu for the selected item - the Menu key or Shift+F10.
+    $keys = {
+        param($sender,$eventArgs)
+        try {
+            if(-not (Test-YumMenuKey -Key $eventArgs.Key -SystemKey $eventArgs.SystemKey -Modifiers ([System.Windows.Input.Keyboard]::Modifiers))){return}
+            $item=$sender.SelectedItem
+            if($null -eq $item){return}
+            $target=$null; try{$target=$sender.ItemContainerGenerator.ContainerFromItem($item)}catch{}
+            if($null -eq $target){$target=$sender}
+            [void](Show-YumOrganizationMenuForItem -Item $item -State $stateRef -Mode $modeRef -PlacementTarget $target -Below)
+            $eventArgs.Handled=$true
+        }catch{Write-YumLogException -Context 'Organization menu from the keyboard failed' -Exception $_.Exception}
+    }.GetNewClosure()
+    $ListView.Add_PreviewKeyDown($keys)
+}
+
+function Add-YumOrganizeButton {
+    # 5.28.9 (C5): a visible "Organize…" button next to the list's own buttons (before -NextTo, in its grid) that opens the
+    # same menu for the selected item. Off while nothing is selected. Returns the button.
+    param([Parameter(Mandatory)][System.Windows.Controls.ListView]$ListView,[Parameter(Mandatory)][hashtable]$State,[Parameter(Mandatory)]$NextTo,[string]$Mode='Intelligence')
+    $grid=$NextTo.Parent -as [System.Windows.Controls.Grid]
+    if($null -eq $grid){return $null}
+    $col=[System.Windows.Controls.Grid]::GetColumn($NextTo)
+    $cd=New-Object System.Windows.Controls.ColumnDefinition; $cd.Width=[System.Windows.GridLength]::Auto
+    $grid.ColumnDefinitions.Insert($col,$cd)
+    foreach($c in @($grid.Children)){ $cc=[System.Windows.Controls.Grid]::GetColumn($c); if($cc -ge $col){ [System.Windows.Controls.Grid]::SetColumn($c,$cc+1) } }
+    $b=New-Object System.Windows.Controls.Button
+    $b.Content='Organize'+[char]0x2026
+    try{ $b.Style=$NextTo.Style }catch{}
+    $b.Margin=New-Object System.Windows.Thickness(0,0,8,0)
+    $b.ToolTip='Mark the selected item as a game, an app, a background app and more. You can also right-click an item, or press the Menu key or Shift+F10.'
+    [System.Windows.Automation.AutomationProperties]::SetName($b,'Organize the selected item')
+    [System.Windows.Controls.Grid]::SetColumn($b,$col)
+    [void]$grid.Children.Add($b)
+    $b.IsEnabled=($null -ne $ListView.SelectedItem)
+    $b.Tag=@{ListView=$ListView;State=$State;Mode=$Mode}
+    $b.Add_Click({ param($s,$e) try{ $x=$s.Tag; $item=$x.ListView.SelectedItem; if($null -eq $item){return}; [void](Show-YumOrganizationMenuForItem -Item $item -State $x.State -Mode $x.Mode -PlacementTarget $s -Below) }catch{ Write-YumLogException -Context 'Organize button failed' -Exception $_.Exception } })
+    $btn=$b
+    $ListView.Add_SelectionChanged({ param($s,$e) try{ $btn.IsEnabled=($null -ne $s.SelectedItem) }catch{} }.GetNewClosure())
+    return $b
 }
 
 
@@ -1275,7 +1394,7 @@ function Update-YumIntelligenceSelectionPanel {
     }catch{}
     # Start the decision from the item's current category (instead of always "Games / Gaming").
     $cat=(& $get $r 'Category');$placement=(& $get $r 'Placement');$idx=-1;$i=0
-    foreach($item in @($State.ManualCategory.Items)){$c=[string]$item.Content;if($c -eq $cat -or $c -eq $placement -or ($c -eq 'Unknown / Quarantine' -and $placement -like 'Unknown*')){$idx=$i;break};$i++}
+    foreach($item in @($State.ManualCategory.Items)){$c=Get-YumComboItemKey $item;if($c -eq $cat -or $c -eq $placement -or ($c -eq 'Unknown / Quarantine' -and $placement -like 'Unknown*')){$idx=$i;break};$i++}
     $State.ManualCategory.SelectedIndex=$idx
 }
 
@@ -1338,6 +1457,9 @@ function Show-YumIntelligence {
         foreach($c in @($state.Filter,$state.Search,$state.Refresh,$state.RefreshView,$state.RunResearch,$state.ResearchSelected,$state.Close,$state.ApplyOrganization,$state.ClearOrganization,$state.ManualCategory)){$c.Tag=$state}
         $state['ListView'].Tag=$state
         try { Add-YumOrganizationContextMenu -ListView $state.ListView -State $state -Mode 'Intelligence' } catch { Write-YumLogException -Context 'Intelligence organization menu attach failed' -Exception $_.Exception }
+        # 5.28.9 (C6): "Your decision" shows the same plain names as the Organize menu; each item keeps its stored key as Tag.
+        try { foreach($ci in @($state.ManualCategory.Items)){ $k=Get-YumComboItemKey $ci; $ch=@(Get-YumOrganizeChoices | Where-Object { $_.Category -eq $k }); if($ch.Count){ $ci.Tag=$k; $ci.Content=[string]$ch[0].Label } } } catch { Write-YumLogException -Context 'Your decision names failed' -Exception $_.Exception }
+        try { [void](Add-YumOrganizeButton -ListView $state.ListView -State $state -NextTo $state.RefreshView -Mode 'Intelligence') } catch { Write-YumLogException -Context 'Organize button failed to attach' -Exception $_.Exception }
         $window.Tag=$state
         $script:Yum.IntelligenceWindow=$window
 
@@ -1387,15 +1509,15 @@ function Show-YumIntelligence {
                     $r=$s.SelectedItem
                     try{[void](Ensure-YumIntelligenceRecordSchema -Record $r)}catch{Write-YumLogException -Context 'Intelligence selection schema normalization failed' -Exception $_.Exception}
 $stateLabel=if($null -ne $r.StateText){[string]$r.StateText}else{if($r.Live){'LIVE'}else{'Saved'}};$manual=if($null -ne $r.PSObject.Properties['ManualOverride'] -and [bool]$r.ManualOverride){'YES'}else{'NO'};$sources=if($null -ne $r.PSObject.Properties['ResearchSources']){(@($r.ResearchSources) -join ', ')}else{''};$links=if($null -ne $r.PSObject.Properties['ResearchLinks']){(@($r.ResearchLinks) -join '
-')}else{''};$identityState=[string]$r.IdentityState;if([string]::IsNullOrWhiteSpace($identityState)){$identityState='Not recorded'};$identityConfidence=if($null -ne $r.PSObject.Properties['IdentityConfidence']){[int]$r.IdentityConfidence}else{[int]$r.Confidence};$unknownReason=[string]$r.UnknownReason;if([string]::IsNullOrWhiteSpace($unknownReason)){$unknownReason=[string]$r.ResearchReason};$hash='';try{if($null -ne $r.PSObject.Properties['FileHash']){$hash=[string]$r.FileHash}}catch{};if([string]::IsNullOrWhiteSpace($hash)){$hash='Not calculated yet'};$signature='Unknown';try{if($null -ne $r.PSObject.Properties['Signature']){$signature=[string]$r.Signature};if([string]::IsNullOrWhiteSpace($signature) -and $null -ne $r.PSObject.Properties['SignerThumbprint']){$signature=[string]$r.SignerThumbprint}}catch{};if([string]::IsNullOrWhiteSpace($signature)){$signature='Unknown'};$ctx.Details.Text=("State: {0}`nName: {1}`nCategory: {2}`nRisk: {3}`nPlacement: {4}`nPublisher: {5}`nIdentity: {6} ({7}% confidence)`nSignature: {8}`nSHA-256: {9}`nManual override: {10}`nEvidence: {11}`nWhy Unknown: {12}`nSources: {13}" -f $stateLabel,$r.Name,$r.Category,$r.Risk,$r.Placement,$r.Publisher,$identityState,$identityConfidence,$signature,$hash,$manual,$r.Reason,$unknownReason,$sources);if($null -ne $ctx.SelectedResearch){$liveStage=if($null -ne $r.PSObject.Properties['ResearchProgressStage']){[string]$r.ResearchProgressStage}else{''};$liveMessage=if($null -ne $r.PSObject.Properties['ResearchProgressMessage']){[string]$r.ResearchProgressMessage}else{''};$liveLine=if(-not [string]::IsNullOrWhiteSpace($liveStage)){("`nLive progress: {0} — {1}" -f $liveStage,$liveMessage)}else{''};$ctx.SelectedResearch.Text=("Research: {0}`nConfidence: {1}%`nComplete: {2}`nPerformed: {3}`nExhausted: {4}`nError: {5}{6}" -f [string]$r.ResearchStatus,[string]$r.ResearchConfidence,[bool]$r.ResearchComplete,[bool]$r.ResearchPerformed,[bool]$r.ResearchExhausted,[string]$r.ResearchErrorState,$liveLine)};if($null -ne $ctx.SelectedAction){$ctx.SelectedAction.Text=$(if([string]::IsNullOrWhiteSpace([string]$r.Recommendation) -or [string]$r.Recommendation -eq [string]$r.ActionLane){[string]$r.ActionLane}else{("{0}`n{1}" -f [string]$r.ActionLane,[string]$r.Recommendation)})}};try{if($null -ne $ctx.ManualOrganizationStatus){$ctx.ManualOrganizationStatus.Text=if([bool]$r.ManualOverride){('Manual override saved • ' + [string]$r.Category)}else{'No manual override selected.'}}}catch{}
+')}else{''};$identityState=[string]$r.IdentityState;if([string]::IsNullOrWhiteSpace($identityState)){$identityState='Not recorded'};$identityConfidence=if($null -ne $r.PSObject.Properties['IdentityConfidence']){[int]$r.IdentityConfidence}else{[int]$r.Confidence};$unknownReason=[string]$r.UnknownReason;if([string]::IsNullOrWhiteSpace($unknownReason)){$unknownReason=[string]$r.ResearchReason};$hash='';try{if($null -ne $r.PSObject.Properties['FileHash']){$hash=[string]$r.FileHash}}catch{};if([string]::IsNullOrWhiteSpace($hash)){$hash='Not calculated yet'};$signature='Unknown';try{if($null -ne $r.PSObject.Properties['Signature']){$signature=[string]$r.Signature};if([string]::IsNullOrWhiteSpace($signature) -and $null -ne $r.PSObject.Properties['SignerThumbprint']){$signature=[string]$r.SignerThumbprint}}catch{};if([string]::IsNullOrWhiteSpace($signature)){$signature='Unknown'};$ctx.Details.Text=("State: {0}`nName: {1}`nCategory: {2}`nRisk: {3}`nPlacement: {4}`nPublisher: {5}`nIdentity: {6} ({7}% confidence)`nSignature: {8}`nSHA-256: {9}`nManual override: {10}`nEvidence: {11}`nWhy Unknown: {12}`nSources: {13}" -f $stateLabel,$r.Name,$r.Category,$r.Risk,$r.Placement,$r.Publisher,$identityState,$identityConfidence,$signature,$hash,$manual,$r.Reason,$unknownReason,$sources);if($null -ne $ctx.SelectedResearch){$liveStage=if($null -ne $r.PSObject.Properties['ResearchProgressStage']){[string]$r.ResearchProgressStage}else{''};$liveMessage=if($null -ne $r.PSObject.Properties['ResearchProgressMessage']){[string]$r.ResearchProgressMessage}else{''};$liveLine=if(-not [string]::IsNullOrWhiteSpace($liveStage)){("`nLive progress: {0} — {1}" -f $liveStage,$liveMessage)}else{''};$ctx.SelectedResearch.Text=((Format-YumResearchSummary -Record $r)+$liveLine)};if($null -ne $ctx.SelectedAction){$ctx.SelectedAction.Text=$(if([string]::IsNullOrWhiteSpace([string]$r.Recommendation) -or [string]$r.Recommendation -eq [string]$r.ActionLane){[string]$r.ActionLane}else{("{0}`n{1}" -f [string]$r.ActionLane,[string]$r.Recommendation)})}};try{if($null -ne $ctx.ManualOrganizationStatus){$ctx.ManualOrganizationStatus.Text=if([bool]$r.ManualOverride){('Your choice: ' + (Get-YumOrganizeLabel -Category ([string]$r.Category)))}else{'No choice made - YUMRAM decides.'}}}catch{}
             } catch { Write-YumLogException -Context 'Intelligence selection update failed' -Exception $_.Exception }
         })
 
         $state.ApplyOrganization.Add_Click({param($s,$e)try{
             $ctx=$s.Tag; $item=$ctx.ListView.SelectedItem
-            if($null -eq $item){$ctx.ManualOrganizationStatus.Text='Select a record first.';return}
+            if($null -eq $item){$ctx.ManualOrganizationStatus.Text='Select an item in the list first.';return}
             $cat=Get-YumComboItemKey $ctx.ManualCategory.SelectedItem
-            if([string]::IsNullOrWhiteSpace($cat)){$ctx.ManualOrganizationStatus.Text='Choose a category first.';return}
+            if([string]::IsNullOrWhiteSpace($cat)){$ctx.ManualOrganizationStatus.Text='Choose what this item is first.';return}
             # 5.5: choosing Review Queue is the same as Reset (it used to save a permanent 'review' override that
             # also blocked research, so the item stayed Unknown forever).
             if($cat -eq 'Review Queue'){$ctx.ClearOrganization.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)));return}
@@ -1415,21 +1537,21 @@ $stateLabel=if($null -ne $r.StateText){[string]$r.StateText}else{if($r.Live){'LI
                 }
             }
             [void](Refresh-YumIntelligenceView -State $ctx)
-            $ctx.ManualOrganizationStatus.Text=('SAVED • {0} → {1}' -f [string]$item.Name,$cat)
-            Set-YumFooter (' Manual organization saved • {0} → {1}' -f [string]$item.Name,$cat)
-        }catch{Write-YumLogException -Context 'Manual Intelligence organization apply failed' -Exception $_.Exception;try{$s.Tag.ManualOrganizationStatus.Text='Save failed — no changes were committed. Try again.'}catch{}}})
+            $ctx.ManualOrganizationStatus.Text=('Saved: {0} is marked as {1}.' -f [string]$item.Name,(Get-YumOrganizeLabel -Category $cat))
+            Set-YumFooter (' {0} is marked as {1}.' -f [string]$item.Name,(Get-YumOrganizeLabel -Category $cat))
+        }catch{Write-YumLogException -Context 'Manual Intelligence organization apply failed' -Exception $_.Exception;try{$s.Tag.ManualOrganizationStatus.Text='That didn''t save. Nothing was changed - try again.'}catch{}}})
 
         $state.ClearOrganization.Add_Click({param($s,$e)try{
             $ctx=$s.Tag;$item=$ctx.ListView.SelectedItem
-            if($null -eq $item){$ctx.ManualOrganizationStatus.Text='Select a record first.';return}
+            if($null -eq $item){$ctx.ManualOrganizationStatus.Text='Select an item in the list first.';return}
             $loadedOrgs=Load-YumManualOrganizations;$previousOrgs=@{};foreach($k in $loadedOrgs.Keys){$previousOrgs[$k]=$loadedOrgs[$k]}
             $orgs=Load-YumManualOrganizations;$identity=Get-YumRecordIdentityFields -Item $item;$key=Get-YumManualOrganizationKey -Name ([string]$item.Name) -Path ([string]$item.Path) -Publisher ([string]$item.Publisher) -FileHash $identity.FileHash -SignerThumbprint $identity.SignerThumbprint;$legacy=Get-YumManualOrganizationKey -Name ([string]$item.Name) -Path ([string]$item.Path) -Publisher ([string]$item.Publisher)
             if($orgs.ContainsKey($key)){$orgs.Remove($key)};if($orgs.ContainsKey($legacy)){$orgs.Remove($legacy)}
             if(-not (Save-YumManualOrganizations -Organizations $orgs)){throw 'Manual organization reset could not be saved.'}
             $item.Category='Review Queue';$item.Placement='Review Queue';$item.ActionLane='Research/review before management';$item.Recommendation='Research/review before management';$item.Risk='Review';$item.ManualOverride=$false;$item.ManualOrganizationUpdated='';$item.ResearchStatus='Review';$item.ResearchComplete=$false;$item.ResearchPerformed=$false;$item.ResearchExhausted=$false;$item.ResearchConfidence=0;$item.ResearchSources=@();$item.ResearchLinks=@();$item.ResearchReason='Awaiting automatic research during Run Scan.';$item.ResearchErrorState='';$item.ResearchStarted='';$item.ResearchCompleted='';$item.OnlineResearchPerformed=$false;$item.ResearchRunDisposition='Unchanged';$item.ResearchRunResolved=$false;$item.ResearchRunOnline=$false;$item.AutoResearchEligible=$true
             $stable='';try{$stable=[string](Get-YumStableIntelligenceKey -Record $item)}catch{};$saveKey=if(-not [string]::IsNullOrWhiteSpace($stable)){$stable}else{[string]$item.Key};if(-not [string]::IsNullOrWhiteSpace($saveKey)){$script:Yum.IntelligenceDb[$saveKey]=$item;if(-not (Save-YumIntelligenceDb -Database $script:Yum.IntelligenceDb)){[void](Save-YumManualOrganizations -Organizations $previousOrgs);throw 'Intelligence database save failed; reset was rolled back.'}}
-            [void](Refresh-YumIntelligenceView -State $ctx);$ctx.ManualOrganizationStatus.Text=('RESET • {0} is back in Review Queue.' -f [string]$item.Name);Set-YumFooter (' Manual organization reset • {0}' -f [string]$item.Name)
-        }catch{Write-YumLogException -Context 'Manual Intelligence organization reset failed' -Exception $_;try{$s.Tag.ManualOrganizationStatus.Text='Reset failed — no changes were committed. Try again.'}catch{}}})
+            [void](Refresh-YumIntelligenceView -State $ctx);$ctx.ManualOrganizationStatus.Text=('Your choice for {0} is removed. It is looked up again on the next scan.' -f [string]$item.Name);Set-YumFooter (' Your choice for {0} is removed.' -f [string]$item.Name)
+        }catch{Write-YumLogException -Context 'Manual Intelligence organization reset failed' -Exception $_;try{$s.Tag.ManualOrganizationStatus.Text='That didn''t reset. Nothing was changed - try again.'}catch{}}})
 
         $state.OpenLocation.Tag=$state;$state.SearchOnline.Tag=$state
         $state.OpenLocation.Add_Click({param($s,$e) try{
@@ -1559,7 +1681,7 @@ $stateLabel=if($null -ne $r.StateText){[string]$r.StateText}else{if($r.Live){'LI
         }
     } catch {
         Write-YumLogException -Context 'Intelligence window failed' -Exception $_.Exception
-        try { Show-YumMessage -Message ("What's on my PC could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - What''s on my PC' -Buttons 'OK' -Icon 'Error' } catch { Write-YumLogException -Context 'Intelligence error dialog failed' -Exception $_.Exception }
+        try { [void](Show-YumProblem -Heading 'What''s on my PC couldn''t open.' -Message 'Nothing was changed.' -ErrorInfo $_ -Context 'What''s on my PC' -ActionText 'Try again' -OnAction { Show-YumIntelligence }) } catch { Write-YumLogException -Context 'Intelligence error dialog failed' -Exception $_.Exception }   # 5.28.9 (TODO 174)
     }
 }
 
@@ -1835,8 +1957,9 @@ function Start-YumIntelligenceResearchAsync {
                     $wr|Add-Member -NotePropertyName ResearchComplete -NotePropertyValue $true -Force
                     $wr|Add-Member -NotePropertyName ResearchPerformed -NotePropertyValue $false -Force
                     $wr|Add-Member -NotePropertyName ResearchExhausted -NotePropertyValue $true -Force
-                    $wr|Add-Member -NotePropertyName ResearchErrorState -NotePropertyValue $workerErrorText -Force
-                    $wr|Add-Member -NotePropertyName ResearchReason -NotePropertyValue ('Worker failure: {0}; item was terminally quarantined for retry/diagnostics.' -f $workerException.Message) -Force
+                    # 5.28.9 (TODO 174): the error and its stack trace are kept in the log and Research-Diagnostics.log, not on screen.
+                    $wr|Add-Member -NotePropertyName ResearchErrorState -NotePropertyValue 'The lookup stopped before it finished.' -Force
+                    $wr|Add-Member -NotePropertyName ResearchReason -NotePropertyValue 'The lookup stopped before it finished. YUMRAM leaves this item alone and looks it up again on the next scan.' -Force
                     $wr|Add-Member -NotePropertyName ResearchRunDisposition -NotePropertyValue 'Error' -Force
                     $wr|Add-Member -NotePropertyName ResearchRunResolved -NotePropertyValue $false -Force
                     $wr|Add-Member -NotePropertyName ResearchRunOnline -NotePropertyValue $false -Force
@@ -2361,7 +2484,12 @@ function Show-YumMemoryReclaim {
             $adminText=$window.FindName('AdminText')
             if($null -ne $adminText){
                 if(Test-YumIsElevated){$adminText.Text=' Administrator: full reclaim';$adminText.Foreground=Get-YumBrush '#86EFAC'}
-                else{$adminText.Text='Not administrator: * steps skipped';$adminText.Foreground=Get-YumBrush '#FDE68A';$adminText.ToolTip='Restart YUMRAM with "Run as administrator" to include the steps marked *.'}
+                else{
+                    # 5.28.9 (TODO 170): the fix is a button next to it, not a sentence (same as Free RAM on the Overview, 5.28.8).
+                    $adminText.Text='Steps marked * need administrator';$adminText.Foreground=Get-YumBrush '#FDE68A';$adminText.ToolTip='Press Restart as administrator to include the steps marked *.'
+                    $adminRestart=$window.FindName('AdminRestart')
+                    if($null -ne $adminRestart){ $adminRestart.Visibility='Visible'; $adminRestart.Add_Click({ try{ [void](Restart-YumAsAdministrator) }catch{ Write-YumLogException -Context 'Restart as administrator (RAM Reclaim Center) failed' -Exception $_.Exception } }) }
+                }
             }
         }catch{}
         try{
@@ -2439,5 +2567,5 @@ function Show-YumMemoryReclaim {
         $window.Add_Closed({try{$refreshTimer.Stop()}catch{}})
         & $render $state
         if(-not (Enter-YumPage -Key 'ReclaimCenter' -Window $window)){[void]$window.ShowDialog()}
-    } catch { Write-YumLogException -Context 'RAM Reclaim Center failed' -Exception $_.Exception; Show-YumMessage -Message ("RAM Reclaim Center could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Reclaim Error' -Buttons 'OK' -Icon 'Error' }
+    } catch { Write-YumLogException -Context 'RAM Reclaim Center failed' -Exception $_.Exception; [void](Show-YumProblem -Heading 'The RAM Reclaim Center couldn''t open.' -Message 'Nothing was changed.' -ErrorInfo $_ -Context 'RAM Reclaim Center' -ActionText 'Try again' -OnAction { Show-YumMemoryReclaim }) }   # 5.28.9 (TODO 174)
 }

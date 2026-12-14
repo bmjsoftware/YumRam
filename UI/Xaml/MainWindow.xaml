@@ -107,7 +107,8 @@
               <TextBlock x:Name="SideRamText" Text="--% used • -- GB free" Style="{StaticResource Caption}" Margin="0,0,0,6"/>
               <ProgressBar x:Name="SideRamBar" Maximum="100" Height="6" Foreground="{StaticResource SeriesMemory}"/>
               <!-- 5.15.2: an Intelligence scan / research is visible from every page -->
-              <StackPanel x:Name="SideScanPanel" Visibility="Collapsed" Margin="0,10,0,0" Cursor="Hand" ToolTip="A page is still working. Click to open it.">
+              <StackPanel x:Name="SideScanPanel" Visibility="Collapsed" Margin="0,10,0,0" Cursor="Hand" ToolTip="A page is still working. Click to open it."
+                          Focusable="True" FocusVisualStyle="{StaticResource FocusRing}" AutomationProperties.Name="A page is still working. Press Enter to open it.">
                 <TextBlock x:Name="SideScanText" Text=" Scanning…" FontSize="12" FontWeight="SemiBold" Foreground="#C084FC" TextTrimming="CharacterEllipsis" Margin="0,0,0,4"/>
                 <ProgressBar x:Name="SideScanBar" Maximum="100"/>
               </StackPanel>
@@ -555,9 +556,9 @@
 
       <!-- ================= Status bar ================= -->
       <DockPanel Grid.Row="1" Margin="22,8,22,10">
-        <TextBlock x:Name="TelemetryStatus" DockPanel.Dock="Right" Text="Telemetry: --" Style="{StaticResource Caption}" Margin="16,0,0,0" TextWrapping="NoWrap"/>
-        <TextBlock x:Name="VersionStatus" DockPanel.Dock="Right" Text="YUMRAM" Style="{StaticResource Caption}" TextWrapping="NoWrap"/>
-        <TextBlock x:Name="Footer" Text="Ready" Style="{StaticResource Caption}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="TelemetryStatus" DockPanel.Dock="Right" Text="Telemetry: --" Style="{StaticResource Caption}" Margin="16,0,0,0" TextWrapping="Wrap" LineHeight="16" LineStackingStrategy="BlockLineHeight" MaxHeight="32" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" MaxWidth="260"/>
+        <TextBlock x:Name="VersionStatus" DockPanel.Dock="Right" Text="YUMRAM" Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="16" LineStackingStrategy="BlockLineHeight" MaxHeight="32" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" MaxWidth="260"/>
+        <TextBlock x:Name="Footer" Text="Ready" Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="16" LineStackingStrategy="BlockLineHeight" MaxHeight="32" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
       </DockPanel>
     </Grid>
 

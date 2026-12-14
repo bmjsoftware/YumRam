@@ -102,14 +102,14 @@ function Show-YumGameCpuProfiles {
     $ui.Save.Add_Click({ param($sender,$e) $st=$sender.Tag.Tag; [void](Save-YumGameCpuAll -State $st) })
     $ui.TestProfile.Add_Click({ param($sender,$e)
         $st=$sender.Tag.Tag; if(-not (Save-YumGameCpuEditor -State $st)){ return }
-        try{ $r=Start-YumGameCpuProfileTest -GameProfile $st.Profiles[$st.Index] -Topology $st.Topo; if($null -ne $r){ $st.Ui.Problem.Text=[string]$r.Reason } }catch{ $st.Ui.Problem.Text=('The test could not start: {0}' -f $_.Exception.Message) }
+        try{ $r=Start-YumGameCpuProfileTest -GameProfile $st.Profiles[$st.Index] -Topology $st.Topo; if($null -ne $r){ $st.Ui.Problem.Text=[string]$r.Reason } }catch{ try{Write-YumLogException -Context 'Game CPU profile test' -Exception $_.Exception}catch{}; $st.Ui.Problem.Text=('The test couldn''t start. {0}' -f (ConvertTo-YumPlainError $_)) }
     })
     $ui.ExportProfiles.Add_Click({ param($sender,$e)
         $st=$sender.Tag.Tag; if(-not (Save-YumGameCpuEditor -State $st)){ return }
         if($st.Profiles.Count -eq 0){ $st.Ui.Problem.Text='There are no profiles to export.'; return }
         $d=New-Object Microsoft.Win32.SaveFileDialog; $d.Filter='YUMRAM CPU profiles (*.json)|*.json'; $d.FileName='yumram-cpu-profiles.json'
         if(-not $d.ShowDialog($st.Window)){ return }
-        try{ Export-YumGameCpuProfiles -Path $d.FileName -Profiles @($st.Profiles.ToArray()); $st.Ui.Problem.Text=('Exported {0} profile(s).' -f $st.Profiles.Count) }catch{ $st.Ui.Problem.Text=('Export failed: {0}' -f $_.Exception.Message) }
+        try{ Export-YumGameCpuProfiles -Path $d.FileName -Profiles @($st.Profiles.ToArray()); $st.Ui.Problem.Text=('Exported {0} profile(s).' -f $st.Profiles.Count) }catch{ try{Write-YumLogException -Context 'Game CPU profiles export' -Exception $_.Exception}catch{}; $st.Ui.Problem.Text=('The profiles couldn''t be saved. {0}' -f (ConvertTo-YumPlainError $_)) }
     })
     $ui.ImportProfiles.Add_Click({ param($sender,$e)
         $st=$sender.Tag.Tag; if(-not (Save-YumGameCpuEditor -State $st)){ return }

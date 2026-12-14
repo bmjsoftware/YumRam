@@ -57,6 +57,15 @@
     <Setter Property="CornerRadius" Value="12"/>
     <Setter Property="Padding" Value="16"/>
   </Style>
+  <!-- 5.28.9: keyboard focus ring for things you can click that are not buttons (summary cards, the sidebar's
+       "still working" line): the focus colour buttons and text boxes use, drawn just outside the element. -->
+  <Style x:Key="FocusRing">
+    <Setter Property="Control.Template">
+      <Setter.Value><ControlTemplate>
+        <Border BorderBrush="{StaticResource AccentHover}" BorderThickness="2" CornerRadius="8" Margin="-3" SnapsToDevicePixels="True"/>
+      </ControlTemplate></Setter.Value>
+    </Setter>
+  </Style>
   <Style x:Key="CardInset" TargetType="Border" BasedOn="{StaticResource Card}">
     <Setter Property="Background" Value="{StaticResource Surface2}"/>
     <Setter Property="Padding" Value="12"/>
@@ -299,10 +308,13 @@
     <Setter Property="FontSize" Value="14"/>
     <Setter Property="Margin" Value="0,4"/>
     <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="Template">
       <Setter.Value><ControlTemplate TargetType="CheckBox">
         <Grid Background="Transparent">
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <!-- 5.28.9: keyboard focus ring around the box, in the focus colour buttons and text boxes use (AccentHover) -->
+          <Border x:Name="FocusRing" Width="24" Height="24" CornerRadius="6" BorderBrush="Transparent" BorderThickness="2" VerticalAlignment="Top" Margin="-3,-2,-3,-3" IsHitTestVisible="False"/>
           <Border x:Name="Box" Width="18" Height="18" CornerRadius="4" Background="{StaticResource Bg}" BorderBrush="{StaticResource ControlBorder}" BorderThickness="1.5" VerticalAlignment="Top" Margin="0,1,0,0">
             <!-- 5.28.7: the tick is centred in the box with rounded ends (it sat low and right, with square ends). -->
             <Path x:Name="Mark" Data="M 0,3.6 L 3.4,7 L 9.6,0.6" Stroke="#FFFFFE" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
@@ -312,6 +324,7 @@
         <ControlTemplate.Triggers>
           <Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="Background" Value="{StaticResource Accent}"/><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Accent}"/><Setter TargetName="Mark" Property="Visibility" Value="Visible"/></Trigger>
           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentHover}"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FocusRing" Property="BorderBrush" Value="{StaticResource AccentHover}"/></Trigger>
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value>

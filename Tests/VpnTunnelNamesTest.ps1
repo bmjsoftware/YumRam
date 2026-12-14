@@ -33,20 +33,42 @@ Assert-That ($sp -notmatch "Get a free config \(Proton VPN\)") 'No "get a Proton
 Assert-That ($null -eq (Get-Variable -Scope Script -Name YumVpnFreeCountries -ErrorAction SilentlyContinue)) 'No list of free countries.'
 if((Get-YumVpnEngine) -eq 'YUMRAM'){ Assert-That (@(New-YumWireGuardRows | Where-Object { $_.Name -like 'Countries*' }).Count -eq 0) 'No Countries row on the VPN page.' }
 # 5.28.3 (user: "vpn page dont work"): the page code still asked for MoreCountries after it left Vpn.xaml, so the page
-# failed to open. Every control a page looks up must exist in its XAML (checked for every page built this way).
-$checked=0
+# failed to open. Every control a page looks up must exist in its XAML.
+# 5.28.9 (QA: the check saw only 9 of the pages): every UI\*.ps1 is read. A lookup inside the function that loads a XAML
+# (from the load to the next "function" line) must be in THAT XAML; any other lookup (helpers that are handed the
+# window) must be in some XAML, or in XAML written into the same file. All three forms count: FindName('X'),
+# foreach($n in 'A','B'){ ...FindName($n) } and $names=@('A','B') ... foreach($n in $names){ ...FindName($n) }.
+$xdir=Join-Path $repoRoot 'UI\Xaml'
+$allX=@{}; foreach($xf in Get-ChildItem $xdir -Filter *.xaml){ $allX[$xf.BaseName]=[IO.File]::ReadAllText($xf.FullName) }
+$has={ param($xt,$n) $xt -match ('x:Name="{0}"' -f [regex]::Escape($n)) }
+$namesOn={ param([string]$l)
+    $r=@(); foreach($m in [regex]::Matches($l,"FindName\(\s*'([A-Za-z0-9_]+)'\s*\)")){ $r+=$m.Groups[1].Value }
+    foreach($fe in [regex]::Matches($l,"foreach\s*\(\s*\`$(\w+)\s+in\s+@?\(?((?:\s*'[A-Za-z0-9_]+'\s*,?)+)\)?\s*\)\s*\{[^}]*?FindName\(\s*\`$(\w+)\s*\)")){
+        if($fe.Groups[1].Value -eq $fe.Groups[3].Value){ foreach($m in [regex]::Matches($fe.Groups[2].Value,"'([A-Za-z0-9_]+)'")){ $r+=$m.Groups[1].Value } }
+    }
+    $r }
+$scoped=0; $loose=0; $pages=New-Object System.Collections.Generic.HashSet[string]; $miss=New-Object System.Collections.Generic.List[string]
 foreach($ps in Get-ChildItem (Join-Path $repoRoot 'UI') -Filter *.ps1){
-    $lines=[IO.File]::ReadAllLines($ps.FullName)
+    $lines=[IO.File]::ReadAllLines($ps.FullName); $own=[IO.File]::ReadAllText($ps.FullName)
+    $owner=New-Object 'string[]' $lines.Count
     for($i=0;$i -lt $lines.Count;$i++){
-        if($lines[$i] -notmatch 'UI\\Xaml\\([A-Za-z0-9]+\.xaml)'){ continue }; $xf=Join-Path $repoRoot ('UI\Xaml\'+$Matches[1]); if(-not (Test-Path $xf)){ continue }
-        for($j=$i+1;$j -le [Math]::Min($i+6,$lines.Count-1);$j++){
-            if($lines[$j] -match "foreach\(\`$n in ('[^)]*')\)\{ \`$ui\[\`$n\]=\`$window\.FindName\(\`$n\)"){
-                $names=@([regex]::Matches($Matches[1],"'([A-Za-z0-9_]+)'") | ForEach-Object { $_.Groups[1].Value }); $xt=[IO.File]::ReadAllText($xf)
-                foreach($nm in $names){ Assert-That ($xt -match ('x:Name="{0}"' -f $nm)) ('{0} looks up "{1}", which {2} does not have - the page would not open.' -f $ps.Name,$nm,(Split-Path $xf -Leaf)) }
-                $checked++; break
-            }
+        if($lines[$i] -notmatch 'Xaml\\([A-Za-z0-9]+)\.xaml' -or $Matches[1] -eq 'Theme'){ continue }
+        $x=$Matches[1]; if(-not $allX.ContainsKey($x)){ continue }
+        for($j=$i;$j -lt $lines.Count -and ($j -eq $i -or $lines[$j] -notmatch '^function '); $j++){ if($null -eq $owner[$j]){ $owner[$j]=$x } }
+    }
+    $listVars=@{}
+    for($i=0;$i -lt $lines.Count;$i++){
+        $l=$lines[$i]; $names=@(& $namesOn $l)
+        foreach($m in [regex]::Matches($l,"\`$(\w+)\s*=\s*@\(((?:\s*'[A-Za-z0-9_]+'\s*,?)+)\)")){ $listVars[$m.Groups[1].Value]=@([regex]::Matches($m.Groups[2].Value,"'([A-Za-z0-9_]+)'") | ForEach-Object { $_.Groups[1].Value }) }
+        foreach($m in [regex]::Matches($l,"foreach\s*\(\s*\`$(\w+)\s+in\s+\`$(\w+)\s*\)\s*\{[^}]*?FindName\(\s*\`$(\w+)\s*\)")){ if($m.Groups[1].Value -eq $m.Groups[3].Value -and $listVars.ContainsKey($m.Groups[2].Value)){ $names+=$listVars[$m.Groups[2].Value] } }
+        foreach($n in $names){
+            $x=$owner[$i]
+            if($x){ $scoped++; [void]$pages.Add($x); if(-not (& $has $allX[$x] $n)){ $miss.Add(('{0}:{1} looks up "{2}", which {3}.xaml does not have - that window would not open' -f $ps.Name,($i+1),$n,$x)) } }
+            else{ $loose++; if(-not (& $has $own $n) -and -not @($allX.Values | Where-Object { & $has $_ $n }).Count){ $miss.Add(('{0}:{1} looks up "{2}", which no XAML has' -f $ps.Name,($i+1),$n)) } }
         }
     }
 }
-Assert-That ($checked -ge 1) 'Found the VPN page''s control list to check.'
-Write-Host ('VpnTunnelNamesTest passed ({0} file-name cases; no country offer).' -f $cases.Count)
+Assert-That ($miss.Count -eq 0) ("Controls looked up but missing:`n"+($miss -join "`n"))
+# Keeps the check honest: if a code style change makes it see fewer pages or lookups, this fails instead of passing quietly.
+Assert-That ($pages.Count -ge 24 -and $scoped -ge 700 -and $loose -ge 40) ('The check saw too little: {0} windows, {1} + {2} lookups.' -f $pages.Count,$scoped,$loose)
+Write-Host ('VpnTunnelNamesTest passed ({0} file-name cases; no country offer; {1} windows, {2} lookups checked).' -f $cases.Count,$pages.Count,($scoped+$loose))

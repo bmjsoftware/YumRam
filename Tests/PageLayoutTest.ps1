@@ -455,7 +455,11 @@ try{
     foreach($sz in $mainSizes){
         Set-YumSidebarCompact -Compact ($sz.W -lt $compactBelow)
         foreach($p in $pages){
-            if($p.Key -eq 'Overview'){ $pageHost.Content=$null; $pageHost.Visibility='Collapsed'; $overview.Visibility='Visible' }
+            if($p.Key -eq 'Overview'){
+                $pageHost.Content=$null; $pageHost.Visibility='Collapsed'; $overview.Visibility='Visible'
+                # 5.28.9: as the main window's SizeChanged does - the cards go 2 x 2 below 1000 px (Update-YumOverviewFit).
+                Update-YumOverviewFit -Window $mw -WindowWidth $sz.W; Invoke-LayoutPass $mhost ($sz.W-$frameW) ($sz.H-$frameH); Update-YumOverviewFit -Window $mw -WindowWidth $sz.W
+            }
             else{ $overview.Visibility='Collapsed'; $pageHost.Content=$p.Content; $pageHost.Visibility='Visible' }
             Test-LayoutAt $p.Key $sz.Label $mhost $p.Root ($sz.W-$frameW) ($sz.H-$frameH)
             $pageHost.Content=$null
@@ -536,46 +540,13 @@ foreach($f in $failedLoads){ [void]$lines.Add(('[could not load] {0}' -f $f)) }
 $summary=('{0} pages and windows laid out ({1}), {2} problems, {3} could not be loaded, {4:0.0} s' -f $loaded.Count,($loaded -join ', '),$groups.Count,$failedLoads.Count,$clock.Elapsed.TotalSeconds)
 if($Keys){ $groups | ForEach-Object { '    ''' + (('{0}|{1}|{2}' -f $_.Group[0].Base,$_.Group[0].Kind,$_.Group[0].Element) -replace '''','''''') + '''' } | Sort-Object -Unique | ForEach-Object { Write-Host $_ }; return }
 if($Report){ $lines | ForEach-Object { Write-Host $_ }; Write-Host $summary; return }
-# 5.28.8 (CEO, release cut 2026-12-13): these findings were left for 5.28.9 (Docs\TODO.md). The test fails on any
-# other finding, and on a listed one that no longer happens (take it off - the list only shrinks). -Keys prints the keys.
-$known5289=@(
-    'Duplicates|columns cut off|list [Items]',
-    'GameCpuProfiles|bigger than the screen|window 980x720',
-    'Intelligence|cut off|text "Already known" (in [CounterStrip])',
-    'Intelligence|cut off|text "Checking now" (in [CounterStrip])',
-    'Intelligence|cut off|text "Never touched" (in [CounterStrip])',
-    'Intelligence|cut off|text "Not identified" (in [CounterStrip])',
-    'Intelligence|cut off|text "Not looked up yet" (in [CounterStrip])',
-    'Intelligence|cut off|text "  Search by name, publisher, category or notes" (in [PageHost])',
-    'Intelligence|scrolls sideways|list [IntelligenceResults]',
-    'Main window (sidebar and footer)|cut off|button "Diagnostics" [Diagnostics]',
-    'Main window (sidebar and footer)|cut off|button "Disk cleanup" [DiskCleanup]',
-    'Main window (sidebar and footer)|cut off|button "Health check" [Health]',
-    'Main window (sidebar and footer)|cut off|button "Overview" [NavOverview]',
-    'Main window (sidebar and footer)|cut off|button "Reclaim center" [ReclaimCenter]',
-    'Main window (sidebar and footer)|cut off|button "Security" [Security]',
-    'Main window (sidebar and footer)|cut off|button "Startup apps" [Startup]',
-    'Main window (sidebar and footer)|cut off|button "Uninstall programs" [Uninstaller]',
-    'Main window (sidebar and footer)|cut off|button "Updates" [Updates]',
-    'Main window (sidebar and footer)|cut off|button "VPN" [Vpn]',
-    'Main window (sidebar and footer)|cut off|button "What''s on my PC" [Intelligence]',
-    'Main window (sidebar and footer)|cut off|button "What''s running" [Processes]',
-    'Main window (sidebar and footer)|cut off|button "Windows bloat" [WindowsBloat]',
-    'Overview|cut off|text "-- GB" [Available]',
-    'Overview|cut off|text "-- GHz" [CpuSpeed]',
-    'Overview|cut off|text "Graphics (GPU)" (in [OverviewCards])',
-    'StartupInventory|bigger than the screen|window 1200x760',
-    'StartupInventory|columns cut off|list [Items]',
-    'StartupInventory|cut off|text "Search names, files, publishers…" [SearchHint]',
-    'Updates|cut off|text "Updates waiting" [ListTitle]',
-    'YUMRAM - Stability test (HealthPage.ps1)|cut off|button "1 hour - crash hunting" [Q60]',
-    'YUMRAM - Stability test (HealthPage.ps1)|cut off|button "15 minutes - thorough" [Q15]',
-    'YUMRAM - Stability test (HealthPage.ps1)|cut off|button "2 minutes - quick check" [Q2]'
-)
+# 5.28.8 (CEO, release cut 2026-12-13): findings left for 5.28.9 were listed here; 5.28.9 fixed all 32, so the list is
+# empty. The test fails on any finding, and on a listed one that no longer happens (take it off - the list only shrinks).
+# -Keys prints the keys.
+$known5289=@()
 $keyOf={ param($g) '{0}|{1}|{2}' -f $g.Group[0].Base,$g.Group[0].Kind,$g.Group[0].Element }
 $new=@($groups | Where-Object { (& $keyOf $_) -notin $known5289 })
 $gone=@($known5289 | Where-Object { $k=$_; -not @($groups | Where-Object { (& $keyOf $_) -eq $k }).Count })
 Assert-That ($gone.Count -eq 0) ("Fixed - take these off the 5.28.9 list in this test:`n" + ($gone -join "`n"))
 Assert-That ($new.Count -eq 0 -and $failedLoads.Count -eq 0) ("New layout problems a user would see:`n" + (($new | ForEach-Object { & $keyOf $_ }) -join "`n") + "`n" + ($failedLoads -join "`n") + "`n" + $summary)
-$summary+=(' ({0} known, left for 5.28.9)' -f $known5289.Count)
 Write-Host ('PageLayoutTest passed. ' + $summary)

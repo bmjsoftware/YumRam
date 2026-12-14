@@ -120,5 +120,5 @@ $sx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Security.xaml')); $vx=[
 foreach($n in 'ProtectionBar','RansomBar','ExtensionBar'){ Assert-That ($sx -match ('x:Name="{0}" Style="\{{StaticResource InfoBar\}}"' -f $n)) "Security has $n." }
 Assert-That ($vx -match 'x:Name="OpenWifiBar" Style="\{StaticResource InfoBar\}"') 'VPN has the open Wi-Fi bar.'
 $sec=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Antivirus' }) | Select-Object -First 1
-if($null -ne $sec -and [string]$sec.Action -eq 'guardon'){ Assert-That ([string]$sec.ActionText -eq 'Turn on protection') 'The antivirus fix says what it does.' }
+if($null -ne $sec -and [string]$sec.Action -eq 'guardon'){ Assert-That ([string]$sec.ActionText -eq 'Turn on YUMRAM protection') 'The antivirus fix says what it does.' }
 'InfoBarTest passed.'
