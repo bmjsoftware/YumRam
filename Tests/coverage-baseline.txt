@@ -384,7 +384,6 @@ Get-YumSettingsSearchIndex
 Initialize-YumSettingsShell
 Invoke-YumEndTask
 Set-YumIntelligenceFilter
-Show-YumOrganizationMenuForItem
 Show-YumTopProcesses
 Start-YumIntelligenceScanAsync
 Update-YumIntelligenceActivityLook

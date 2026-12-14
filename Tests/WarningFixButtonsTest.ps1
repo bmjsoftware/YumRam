@@ -197,5 +197,25 @@ Test-Section 'Organize button' {
     Assert-That ($b.IsEnabled -and [System.Windows.Automation.AutomationProperties]::GetName($b) -eq 'Organize the selected item') 'An item selected: it is on, with a name screen readers read.'
 }
 
+Test-Section 'Organize menu names (C6)' {
+    # The menu shows the page's own words; the stored keys stay the code names.
+    $codeNames=@('Review Queue','Unknown / Quarantine','Unknown / Quarantine for Review','Identified Applications','User Background Apps','Games / Gaming','Drivers / Hardware','Startup Inventory','Organize / Classify','Clear Manual Organization')
+    $d=Read-RepoFile 'UI\Dialogs.ps1'; $menuFn=Get-FunctionText $d 'Show-YumOrganizationMenuForItem'
+    $labels=New-Object System.Collections.Generic.List[string]
+    foreach($m in [regex]::Matches($menuFn,"\.Header='([^']*)'")){ $labels.Add($m.Groups[1].Value) }
+    if(Get-Command Get-YumOrganizeChoices -ErrorAction SilentlyContinue){
+        $ch=@(Get-YumOrganizeChoices)
+        foreach($c in $ch){ $labels.Add([string]$c.Label) }
+        Assert-That ($ch.Count -eq 8 -and @($ch | Where-Object { $_.Category -eq 'Review Queue' -and $_.Label -eq 'Not looked up yet' }).Count -eq 1 -and @($ch | Where-Object { $_.Placement -eq 'Unknown / Quarantine for Review' }).Count -eq 1) 'The stored keys stay the same; Review Queue reads "Not looked up yet" like the rest of the page.'
+        Assert-That ($menuFn -match '\$mi\.Header=\[string\]\$entry\.Label' -and $menuFn -match 'Category=\$entry\.Category;Placement=\$entry\.Placement;Action=\$entry\.Action') 'The menu shows Label and saves the keys.'
+    } else {
+        foreach($m in [regex]::Matches($menuFn,"@\('([^']*)','[^']*','[^']*'\)")){ $labels.Add($m.Groups[1].Value) }
+    }
+    $bad=@($labels | Where-Object { $codeNames -contains $_ })
+    Assert-That ($labels.Count -ge 10 -and $bad.Count -eq 0) ('No menu label is a code name (found: {0}).' -f ($bad -join ', '))
+    Assert-That ((Get-YumOrganizeLabel -Category 'Unknown / Quarantine for Review') -eq 'Not identified' -and (Get-YumOrganizeLabel -Category 'Security') -eq 'Security program') 'Saved choices are shown by the same names.'
+    Assert-That ($d -cnotmatch "MANUAL ORGANIZATION SAVED|Organization restored: |'SAVED |RESET |is back in Review Queue" -and $d -match "foreach\(\`$item in @\(\`$State\.ManualCategory\.Items\)\)\{\`$c=Get-YumComboItemKey \`$item") '"Your decision" and its messages use the same names; the list is read by its keys.'
+}
+
 if($script:Fails.Count){ throw ("FAIL ({0}):`n - {1}" -f $script:Fails.Count,($script:Fails -join "`n - ")) }
 'WarningFixButtonsTest passed.'
