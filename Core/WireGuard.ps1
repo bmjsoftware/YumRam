@@ -315,7 +315,7 @@ function New-YumVpnStaging {
 
 function Start-YumVpnAdmin {
     # Starts the VPN helper as administrator (Windows asks). Returns @{Proc;ResultFile;Staging}; throws when refused.
-    param([ValidateSet('Add','AddWireGuard','Remove','UpdateEngine','UpdateEngineKeep')][string]$Action,[hashtable]$Parameters=@{},[string]$Staging='')
+    param([ValidateSet('Add','AddWireGuard','Remove','UpdateEngine','UpdateEngineKeep','RepairFreeVpn')][string]$Action,[hashtable]$Parameters=@{},[string]$Staging='')
     $id=[guid]::NewGuid().ToString('N')
     $p=@{Action=$Action;ResultId=$id}; foreach($k in @($Parameters.Keys)){ $p[[string]$k]=[string]$Parameters[$k] }
     $proc=Start-YumVerifiedAdminScript -Name 'VpnAdmin.ps1' -Parameters $p

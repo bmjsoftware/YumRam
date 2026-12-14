@@ -680,10 +680,186 @@ function Invoke-VpnAddKeepingOld {
     return $o
 }
 
+# ------------------------------------------------------------------ 5.28.9 (CEO, A1): the free VPN's repair while blocked
+# The free VPN's key is not known at Cloudflare any more and its kill switch blocks the internet, so YUMRAM cannot reach
+# Cloudflare. The engine can (its service-SID filter): this step asks it, through a one-shot request and control code
+# 130, to register the new key YUMRAM made, reads Cloudflare's answer, and puts the new key into the same tunnel. In
+# this order: register -> write the config -> reconnect in place (the engine keeps every filter) -> check the handshake
+# and traffic -> only then is it done (YUMRAM then lets Cloudflare forget the old device). Anything failing before the
+# check puts the old config back (reconnected in place again); the block stays on the whole time. The private key
+# never goes to the engine's request - only into the tunnel's config, as always.
+$script:VpnRepairEngine=[version]'5.28.9.3'
+$script:VpnKeyRx='\A[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=\z'
+
+function Read-VpnRepairKeys {
+    # The new key YUMRAM made, sealed like a config: "privatekey=", "publickey=", "tos=" and "ver=" lines, nothing else.
+    param([string]$Text)
+    $f=@{}
+    foreach($l in ([string]$Text -split "`r`n")){
+        if($l -eq ''){ continue }
+        if($l -cnotmatch '\A(privatekey|publickey|tos|ver)=([\x21-\x7E]{1,64})\z' -or $f.ContainsKey($Matches[1])){ throw 'The repair request is not valid, so nothing was changed.' }
+        $f[$Matches[1]]=$Matches[2]
+    }
+    if($f.Count -ne 4 -or $f.privatekey -cnotmatch $script:VpnKeyRx -or $f.publickey -cnotmatch $script:VpnKeyRx -or $f.tos -cnotmatch '\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\z' -or $f.ver -cnotmatch '\A\d{1,4}(\.\d{1,4}){1,3}\z'){ throw 'The repair request is not valid, so nothing was changed.' }
+    return [pscustomobject]$f
+}
+
+function ConvertFrom-VpnRepairAnswer {
+    # Cloudflare's answer (JSON, at most 64 KB) -> the new device: Id, Token, PeerKey, V4, V6. Every value strictly
+    # checked; anything else = refused. Pure (tests use it).
+    param([byte[]]$Body)
+    if($null -eq $Body -or $Body.Length -eq 0 -or $Body.Length -gt 65536){ throw 'Cloudflare''s answer was not understood, so nothing was changed.' }
+    try{ $r=(New-Object Text.UTF8Encoding($false,$true)).GetString($Body) | ConvertFrom-Json }catch{ throw 'Cloudflare''s answer was not understood, so nothing was changed.' }
+    $peer=$null; try{ $peer=@($r.config.peers)[0] }catch{}
+    $id=[string]$r.id; $tok=[string]$r.token; $pk=$(if($peer){[string]$peer.public_key}else{''})
+    $v4=''; $v6=''; try{ $v4=[string]$r.config.interface.addresses.v4; $v6=[string]$r.config.interface.addresses.v6 }catch{}
+    $ip=$null
+    if($id -cnotmatch '\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z' -or $tok -cnotmatch '\A[A-Za-z0-9._~+/=-]{16,2048}\z' -or $pk -cnotmatch $script:VpnKeyRx -or
+       $v4 -notmatch '\A\d{1,3}(\.\d{1,3}){3}\z' -or -not [Net.IPAddress]::TryParse($v4,[ref]$ip) -or ($v6 -and ($v6 -notmatch '\A[0-9A-Fa-f:]{2,39}\z' -or -not [Net.IPAddress]::TryParse($v6,[ref]$ip)))){
+        throw 'Cloudflare''s answer was not understood, so nothing was changed.'
+    }
+    return [pscustomobject]@{Id=$id;Token=$tok;PeerKey=$pk;V4=$v4;V6=$v6}
+}
+
+function New-VpnRepairedConfigText {
+    # The tunnel's config with the new key, the peer key and addresses from Cloudflare - everything else (DNS servers,
+    # allowed IPs, endpoint, MTU, comments) exactly as it was, so the engine can use it in place under the same filters.
+    # An IPv6 address only where the old config had one. Pure (tests use it).
+    param([string]$Old,[string]$PrivateKey,$Device)
+    $sec=''; $out=New-Object 'System.Collections.Generic.List[string]'; $hadV6=$false; $seen=@{}
+    foreach($l in ($Old -split "`r?`n")){
+        $t=$l.Trim()
+        if($t -match '^\[(\w+)\]$'){ $sec=$Matches[1].ToLowerInvariant(); $out.Add($l); continue }
+        if($t -match '^(\w+)\s*=\s*(.*)$'){
+            $k=$Matches[1].ToLowerInvariant(); $v=$Matches[2]
+            if($sec -eq 'interface' -and $k -eq 'privatekey'){ $out.Add('PrivateKey = '+$PrivateKey); $seen.pk=1; continue }
+            if($sec -eq 'interface' -and $k -eq 'address'){
+                $hadV6=([bool]$hadV6 -or $v.Contains(':'))
+                $a=@($Device.V4+'/32'); if($v.Contains(':')){ if(-not $Device.V6){ throw 'Cloudflare gave no IPv6 address, so nothing was changed.' }; $a+=($Device.V6+'/128') }
+                $out.Add('Address = '+($a -join ', ')); $seen.addr=1; continue
+            }
+            if($sec -eq 'peer' -and $k -eq 'publickey'){ $out.Add('PublicKey = '+$Device.PeerKey); $seen.peer=1; continue }
+        }
+        $out.Add($l)
+    }
+    if($seen.Count -ne 3){ throw 'The free VPN''s config could not be read, so nothing was changed.' }
+    return ($out -join "`r`n")
+}
+
+function Read-VpnRepairResult {
+    # The engine's answer for this nonce: a plain file owned by SYSTEM (or Administrators), at most 66 KB, its header
+    # exact and its nonce ours. Deleted after reading, whatever it says. Returns @{Outcome;Status;Body}.
+    param([string]$Path,[string]$Nonce)
+    try{
+        $fi=New-Object IO.FileInfo $Path
+        if(($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $fi.Length -gt 67584){ throw 'The VPN engine''s answer could not be used, so nothing was changed.' }
+        if((Get-VpnOwnerSid -Path $Path -File) -notin @('S-1-5-18','S-1-5-32-544')){ throw 'The VPN engine''s answer could not be used, so nothing was changed.' }
+        $b=[IO.File]::ReadAllBytes($Path)
+        $end=-1; for($i=0;$i -lt [Math]::Min($b.Length,400)-3;$i++){ if($b[$i] -eq 13 -and $b[$i+1] -eq 10 -and $b[$i+2] -eq 13 -and $b[$i+3] -eq 10){ $end=$i; break } }
+        if($end -lt 0){ throw 'The VPN engine''s answer could not be used, so nothing was changed.' }
+        $h=[Text.Encoding]::ASCII.GetString($b,0,$end)
+        if($h -cnotmatch '\AYUMRAM repair result 1\r\nnonce=([0-9a-f]{32})\r\noutcome=([a-z]{2,10})\r\nstatus=(\d{1,3})\r\ntype=(Windows|Android|)\z' -or $Matches[1] -cne $Nonce){ throw 'The VPN engine''s answer could not be used, so nothing was changed.' }
+        $o=[pscustomobject]@{Outcome=$Matches[2];Status=[int]$Matches[3];Body=$null}
+        if($o.Outcome -eq 'ok'){ $o.Body=New-Object byte[] ($b.Length-$end-4); [Array]::Copy($b,$end+4,$o.Body,0,$o.Body.Length) }
+        [Array]::Clear($b,0,$b.Length)
+        return $o
+    } finally { try{ if([IO.File]::Exists($Path)){ [IO.File]::Delete($Path) } }catch{} }
+}
+
+function Get-VpnRepairFailText {
+    # The plain message for an engine outcome (never what Cloudflare sent). Pure (tests use it).
+    param([string]$Outcome,[int]$Status)
+    switch($Outcome){
+        'soon' { return 'The free VPN was repaired less than a minute ago. Wait a minute, then press Repair VPN again.' }
+        'adapter' { return 'This PC has no working internet connection besides the VPN, so the free VPN could not be repaired. Check that the internet works, then try again. Your internet stays blocked until then - Turn VPN off gives it back.' }
+        'dns' { return 'The free VPN''s registration server could not be found. This network may block outside name lookups (port 53) - try it on another network, or Turn VPN off for internet without the VPN.' }
+        { $_ -in 'tls','answer' } { return 'The free VPN''s registration server could not be reached safely, so nothing was changed. Try again later or on another network, or Turn VPN off for internet without the VPN.' }
+        { $_ -in 'connect','timeout' } { return 'The free VPN''s registration server did not answer. This network may block it - try again later or on another network, or Turn VPN off for internet without the VPN.' }
+        'http' { return ('Cloudflare did not give the free VPN a new key right now (error {0}), so nothing was changed. Try again later, or Turn VPN off for internet without the VPN.' -f $Status) }
+        default { return 'The free VPN could not be repaired, so nothing was changed. Try again later, or Turn VPN off for internet without the VPN.' }
+    }
+}
+
+function Wait-VpnRepairConnected {
+    # After the reconnect: the engine runs the new key (its key ID), a handshake since t0, and traffic after it (a DNS
+    # question to the tunnel's own DNS server makes some). $true within Seconds.
+    param([string]$N,[datetime]$Since,[string]$KeyId,[int]$Seconds=40)
+    $sf=Join-Path $script:VpnStatus ($N+'.json'); $firstRx=-1
+    for($i=0;$i -lt ($Seconds*2);$i++){
+        Start-Sleep -Milliseconds 500
+        try{
+            $j=[IO.File]::ReadAllText($sf) | ConvertFrom-Json
+            if([string]$j.State -ne 'Connected' -or [string]$j.KeyId -ne $KeyId -or -not [string]$j.LastHandshake){ continue }
+            if([datetime]::Parse([string]$j.LastHandshake).ToUniversalTime() -lt $Since){ continue }
+            if($firstRx -lt 0){ $firstRx=[long]$j.RxBytes; try{ [void](Resolve-DnsName -Name 'cloudflare.com' -Type A -Server '1.1.1.2' -DnsOnly -NoHostsFile -QuickTimeout -ErrorAction Stop) }catch{}; continue }
+            if([long]$j.RxBytes -gt $firstRx){ return $true }
+            if($i % 4 -eq 0){ try{ [void](Resolve-DnsName -Name 'cloudflare.com' -Type A -Server '1.1.1.2' -DnsOnly -NoHostsFile -QuickTimeout -ErrorAction Stop) }catch{} }
+        }catch{}
+    }
+    return $false
+}
+
+function Invoke-VpnFreeRepair {
+    if($UserSid -notmatch '^S-1-5-21-\d+-\d+-\d+-\d+$'){ throw 'The request to repair the free VPN is incomplete.' }
+    $svc='YumTunnel$'+$Name; $confPath=Join-Path $script:VpnRoot ($Name+'.conf')
+    if(-not (Get-Service -Name $svc -ErrorAction SilentlyContinue) -or -not [IO.File]::Exists($confPath) -or (Test-VpnReparse $confPath)){ throw 'The free VPN is not set up on this PC, so there is nothing to repair.' }
+    $keys=Read-VpnRepairKeys -Text (Read-VpnStaging -Path $Staging -Hash $StagingHash -Entropy $Entropy)
+    Protect-VpnFolder -Path $script:VpnRoot
+    # An engine before 5.28.9.3 does not know control code 130: the shipped one first, keeping the block.
+    $eng=$null; try{ $eng=[version](Get-VpnTunnelEngine -N $Name) }catch{}
+    if($null -eq $eng -or $eng -lt $script:VpnRepairEngine){ Update-VpnEngineKeepingBlock }
+    # The engine stopped while its block stays (filters and the session marker of this Windows start): starting it takes
+    # the block over as a protected run (it never gives up by itself) - the internet stays blocked meanwhile.
+    if([string](Get-Service -Name $svc).Status -ne 'Running'){
+        if(-not [IO.File]::Exists((Join-Path $script:VpnStatus ($Name+'.session')))){ throw 'The free VPN is not blocking the internet, so YUMRAM repairs it the normal way. Press Connect.' }
+        Clear-VpnOffNote -N $Name; Start-Service -Name $svc
+        for($i=0;$i -lt 40 -and [string](Get-Service -Name $svc).Status -ne 'Running';$i++){ Start-Sleep -Milliseconds 250 }
+    }
+    Start-Sleep -Seconds 1   # the engine's own start (its log and status) first
+    # The one-shot request: a random nonce and the time, the new PUBLIC key and the same fields YUMRAM sends today.
+    $nb=New-Object byte[] 16; $rng=[Security.Cryptography.RandomNumberGenerator]::Create(); try{ $rng.GetBytes($nb) } finally { $rng.Dispose() }
+    $nonce=([BitConverter]::ToString($nb).Replace('-','')).ToLowerInvariant()
+    $now=[long]([datetime]::UtcNow-[datetime]'1970-01-01').TotalSeconds
+    $req=("v=1`r`nnonce={0}`r`ntime={1}`r`nkey={2}`r`ntos={3}`r`nver={4}`r`n" -f $nonce,$now,$keys.publickey,$keys.tos,$keys.ver)
+    $reqPath=Join-Path $script:VpnRoot ($Name+'.repair'); $resPath=Join-Path $script:VpnRoot ($Name+'.repair-'+$nonce+'.result')
+    Write-VpnFile -Path $reqPath -Bytes ([Text.Encoding]::ASCII.GetBytes($req))
+    $r=Invoke-VpnSc ('control "{0}" 130' -f $svc)
+    if($r.Code -ne 0){ try{ if([IO.File]::Exists($reqPath)){ [IO.File]::Delete($reqPath) } }catch{}; throw 'The free VPN''s engine did not take the repair request, so nothing was changed. Restart the PC, then try again.' }
+    for($i=0;$i -lt 120 -and -not [IO.File]::Exists($resPath);$i++){ Start-Sleep -Milliseconds 500 }
+    try{ if([IO.File]::Exists($reqPath)){ [IO.File]::Delete($reqPath) } }catch{}   # not taken: never left behind
+    if(-not [IO.File]::Exists($resPath)){ throw 'The free VPN''s engine did not answer the repair request, so nothing was changed. Restart the PC, then try again.' }
+    Start-Sleep -Milliseconds 300   # written whole (the engine flushes and closes it)
+    $res=Read-VpnRepairResult -Path $resPath -Nonce $nonce
+    if($res.Outcome -ne 'ok'){ throw (Get-VpnRepairFailText -Outcome $res.Outcome -Status $res.Status) }
+    try{ $dev=ConvertFrom-VpnRepairAnswer -Body $res.Body } finally { [Array]::Clear($res.Body,0,$res.Body.Length) }
+    # The new config: same tunnel, new key. Checked strictly, written, used in place; the old one kept until it works.
+    $old=[IO.File]::ReadAllBytes($confPath)
+    try{
+        $text=New-VpnRepairedConfigText -Old ((New-Object Text.UTF8Encoding $false).GetString($old)) -PrivateKey $keys.privatekey -Device $dev
+        $probs=@(Test-YumWgConfigText -Text $text); if($probs.Count){ throw 'The repaired config could not be made, so nothing was changed.' }
+        $nb2=(New-Object Text.UTF8Encoding $false).GetBytes($text); $text=$null
+        try{ Write-VpnFile -Path $confPath -Bytes $nb2 } finally { [Array]::Clear($nb2,0,$nb2.Length) }
+        $kid=''; $s=[Security.Cryptography.SHA256]::Create(); try{ $kid=[BitConverter]::ToString($s.ComputeHash([Text.Encoding]::ASCII.GetBytes($keys.publickey))).Replace('-','').Substring(0,12) } finally { $s.Dispose() }
+        $t0=[datetime]::UtcNow.AddSeconds(-1)
+        [void](Invoke-VpnSc ('control "{0}" 128' -f $svc))
+        if(-not (Wait-VpnRepairConnected -N $Name -Since $t0 -KeyId $kid)){
+            Write-VpnFile -Path $confPath -Bytes $old; [void](Invoke-VpnSc ('control "{0}" 128' -f $svc))
+            throw 'The free VPN got a new key from Cloudflare, but it did not connect with it, so the old settings were put back. Your internet stays blocked - try again later or on another network, or Turn VPN off for internet without the VPN.'
+        }
+    } finally { [Array]::Clear($old,0,$old.Length) }
+    # Connected with the new key: the device goes back to YUMRAM sealed for this Windows account (DPAPI, the same
+    # one-time key as the request) - YUMRAM keeps it and lets Cloudflare forget the old device.
+    Add-Type -AssemblyName System.Security
+    $plain=(New-Object Text.UTF8Encoding $false).GetBytes((ConvertTo-Json -Compress -InputObject ([pscustomobject]@{Id=$dev.Id;Token=$dev.Token;KeyId=$kid})))
+    try{ return [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($plain,[Convert]::FromBase64String($Entropy),[Security.Cryptography.DataProtectionScope]::CurrentUser)) }
+    finally { [Array]::Clear($plain,0,$plain.Length) }
+}
+
 function Write-VpnResult {
-    param([bool]$Ok,[string[]]$Errors,[string]$State,[bool]$ConfNew=$false)
+    param([bool]$Ok,[string[]]$Errors,[string]$State,[bool]$ConfNew=$false,[string]$Device='')
     $f=Join-Path $script:VpnStatus ('result-'+$ResultId+'.json')
-    $json=ConvertTo-Json -InputObject ([pscustomobject]@{Ok=$Ok;Errors=@($Errors);State=$State;ConfNew=$ConfNew})
+    $o=[pscustomobject]@{Ok=$Ok;Errors=@($Errors);State=$State;ConfNew=$ConfNew}; if($Device){ $o | Add-Member -NotePropertyName Device -NotePropertyValue $Device }
+    $json=ConvertTo-Json -InputObject $o
     Write-VpnFile -Path $f -Bytes ((New-Object Text.UTF8Encoding $false).GetBytes($json))
     foreach($o in [IO.Directory]::GetFiles($script:VpnStatus,'result-*.json')){ try{ if(([datetime]::UtcNow-[IO.File]::GetLastWriteTimeUtc($o)).TotalHours -gt 1){ [IO.File]::Delete($o) } }catch{} }
 }
@@ -691,7 +867,7 @@ function Write-VpnResult {
 # ------------------------------------------------------------------ run (only when started with an action)
 if($Action){
     if($ResultId -cnotmatch '^[0-9a-f]{32}$'){ exit 3 }
-    $err=@(); $state=''; $confNew=$false
+    $err=@(); $state=''; $confNew=$false; $device=''
     try{
         Protect-VpnFolder -Path $script:VpnBase -UsersRead
         Protect-VpnFolder -Path $script:VpnStatus -UsersRead
@@ -724,9 +900,11 @@ if($Action){
             }
             # 5.28.9 (CEO, GitHub #61): "Update VPN and reconnect" - the swap keeps the block (see Update-VpnEngineKeepingBlock).
             'UpdateEngineKeep' { Update-VpnEngineKeepingBlock; $state='Updated' }
+            # 5.28.9 (CEO, A1): the free VPN's repair while its kill switch blocks (see Invoke-VpnFreeRepair).
+            'RepairFreeVpn' { $device=Invoke-VpnFreeRepair; $state='Repaired' }
             default { throw 'Unknown request.' }
         }
     }catch{ $err+=$_.Exception.Message }
-    try{ Write-VpnResult -Ok ($err.Count -eq 0) -Errors $err -State ([string]$state) -ConfNew $confNew }catch{ exit 5 }
+    try{ Write-VpnResult -Ok ($err.Count -eq 0) -Errors $err -State ([string]$state) -ConfNew $confNew -Device $(if($err.Count -eq 0 -and $device){[string]$device}else{''}) }catch{ exit 5 }
     exit 0
 }

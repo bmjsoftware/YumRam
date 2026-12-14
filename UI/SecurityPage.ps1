@@ -89,8 +89,10 @@ function Update-YumVpnHero {
         $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource('Warning')
         if($on[0].Data -and $on[0].Data.PSObject.Properties['Blocked'] -and [bool]$on[0].Data.Blocked){ $ui.SumFix.Text='The VPN stopped unexpectedly. Your internet stays blocked, so nothing goes around the VPN. Press Reconnect, or turn the VPN off for internet without it.' }
         elseif(Test-YumVpnUpdateToReconnect -Tunnel $on[0].Data){ $ui.SumFix.Text='The VPN server stopped answering. The kill switch keeps blocking, so nothing goes around the VPN. Press Update VPN and reconnect (YUMRAM''s VPN part needs an update to reconnect without opening the block - Windows asks for permission once), or turn the VPN off for internet without it.' }
-        elseif(Test-YumVpnRepairNeeded -Tunnel $on[0].Data){ $ui.SumFix.Text='This VPN needs a repair: press Turn VPN off, then Connect - YUMRAM repairs it (Windows asks for permission once).' }
         $ui.HeroAct.Content=$(if(Test-YumVpnUpdateToReconnect -Tunnel $on[0].Data){'Update VPN and reconnect'}else{'Reconnect'}); $ui.HeroAct.Tag=$on[0]; $ui.HeroAct.Visibility='Visible'; $State['HeroAction']='wgreconnect'
+        # 5.28.9 (CEO, A1): a free VPN that needs a new key is repaired through the engine while the block stays (one prompt;
+        # the repair updates an older engine itself) - never by turning the VPN off first.
+        if(Test-YumVpnRepairNeeded -Tunnel $on[0].Data){ $ui.SumFix.Text='This free VPN needs a new key. Press Repair VPN: YUMRAM repairs it through the VPN itself and the kill switch keeps blocking meanwhile, so nothing goes around the VPN (Windows asks for permission once). Or turn the VPN off for internet without it.'; $ui.HeroAct.Content='Repair VPN'; $State['HeroAction']='warpfix' }
         try{ Invoke-YumVpnPendingReconnect -State $State }catch{}
     } elseif($on.Count){
         $ui.SumState.Text=('Connected - {0}' -f ([string]$on[0].Name -replace '^VPN tunnel: ',''))
@@ -176,7 +178,7 @@ function Update-YumVpnSimple {
         $ui.BigSub.Text=$(if($on[0].Row.Data -and -not [bool]$on[0].Row.Data.KillSwitch){'The VPN server stopped answering, so websites may not load. Press Reconnect, or turn the VPN off.'}else{'The VPN server stopped answering. The kill switch keeps blocking, so nothing goes around the VPN. Press Reconnect, or turn the VPN off for internet without it.'})
         if($on[0].Row.Data -and $on[0].Row.Data.PSObject.Properties['Blocked'] -and [bool]$on[0].Row.Data.Blocked){ $ui.BigSub.Text='The VPN stopped unexpectedly. Your internet stays blocked, so nothing goes around the VPN. Press Reconnect, or turn the VPN off for internet without it.' }
         elseif(Test-YumVpnUpdateToReconnect -Tunnel $on[0].Row.Data){ $ui.BigSub.Text='The VPN server stopped answering. The kill switch keeps blocking, so nothing goes around the VPN. Press Update VPN and reconnect (YUMRAM''s VPN part needs an update to reconnect without opening the block - Windows asks for permission once), or turn the VPN off for internet without it.' }
-        elseif(Test-YumVpnRepairNeeded -Tunnel $on[0].Row.Data){ $ui.BigSub.Text='This VPN needs a repair: press Turn VPN off, then Connect - YUMRAM repairs it (Windows asks for permission once).' }
+        if(Test-YumVpnRepairNeeded -Tunnel $on[0].Row.Data){ $ui.BigSub.Text='This free VPN needs a new key. Press Repair VPN: YUMRAM repairs it through the VPN itself and the kill switch keeps blocking meanwhile, so nothing goes around the VPN (Windows asks for permission once). Or turn the VPN off for internet without it.'; $ui.BigPowerText.Text='Repair VPN' }   # 5.28.9 (A1)
     } elseif($on.Count){
         $ui.BigPower.Background=$ui.BigState.TryFindResource('Success'); $ui.BigPower.Foreground=$ui.BigState.TryFindResource('Bg')
         $ui.BigPowerText.Text='Disconnect'
@@ -369,6 +371,8 @@ function Invoke-YumVpnBigPower {
     # The free VPN's device is gone at Cloudflare: connecting would never work, so the button repairs it instead.
     if($target.Warp -and -not $target.On -and [string]$script:Yum['WarpHealth'] -eq 'Gone' -and [string]$row.Action -eq 'wgconnect'){ Invoke-YumSecurityAction -State $State -Action 'warprepair'; return }
     # 5.28.9 (GitHub #60): on, but the server stopped answering - the button reconnects.
+    # 5.28.9 (CEO, A1): a free VPN that needs a new key - repaired through the engine, the block stays.
+    if($target.On -and [string]$row.State -eq 'Warning' -and (Test-YumVpnRepairNeeded -Tunnel $row.Data)){ Invoke-YumSecurityAction -State $State -Action 'warpfix'; return }
     if($target.On -and [string]$row.State -eq 'Warning'){ Invoke-YumSecurityAction -State $State -Action 'wgreconnect'; return }
     Invoke-YumSecurityAction -State $State
 }
@@ -813,6 +817,34 @@ function Invoke-YumSecurityAction {
                 # failed 5.28.6 upgrade had left the tunnel with a key Cloudflare was told to forget).
                 $State['WarpSwapFix']=($a -eq 'warpfix')
                 $stale=[bool]$State['WarpKeyStale']; $State['WarpKeyStale']=$null
+                # 5.28.9 (CEO, A1): the free VPN's kill switch blocks the internet, so YUMRAM cannot reach Cloudflare - the
+                # VPN engine registers the new key itself (one Windows prompt) and the block stays on the whole time.
+                $bt=$null; if($a -eq 'warpfix'){ try{ $bt=Get-YumWarpBlockedTunnel }catch{} }
+                if($bt){
+                    $ui.Details.Text='Your free VPN needs a new key, and its kill switch blocks the internet until it works. YUMRAM repairs it through the VPN itself - Windows asks for permission once.'
+                    try{ $ui.Details.Dispatcher.Invoke([Action]{},[System.Windows.Threading.DispatcherPriority]::Render) }catch{}
+                    $job=$null; try{ $job=Start-YumWarpBlockedRepair -Name ([string]$bt.Name) }catch{ $ui.Details.Text=('The free VPN could not be repaired. '+(ConvertTo-YumPlainError $_)); return }
+                    $State['WarpBlockedJob']=$job
+                    Watch-YumWireGuardJob -State $State -Job $job -Done { param($st,$res)
+                        $j=$st['WarpBlockedJob']; $st['WarpBlockedJob']=$null
+                        if($res -and [bool]$res.Ok){
+                            # Keeping the new device talks to Cloudflare (through the repaired VPN): in the background.
+                            Start-YumSecurityJob -State $st -Argument @{Job=$j;Res=$res} -Work { param($a) [bool](Complete-YumWarpBlockedRepair -Job $a.Job -Result $a.Res) } -Done { param($st2,$r2)
+                                $ok=[bool]($r2 | Select-Object -Last 1)
+                                if($ok){ $script:Yum['WarpHealth']=$null; $script:Yum['WarpFixTried']=$true; Set-YumWarpNeedsRepair $false }
+                                try{ Write-YumLog ('Free VPN repair while blocked: {0}' -f $(if($ok){'done'}else{'connected, but the new device could not be kept'})) }catch{}
+                                $st2.Ui.Details.Text=$(if($ok){'Your free VPN is repaired and connected - it has a new key from Cloudflare. Nothing went around the VPN meanwhile.'}else{'Your free VPN is connected again, but YUMRAM could not keep its new details. If it stops working, press Repair again.'})
+                                try{ Update-YumVpnSimple -State $st2 }catch{}
+                            }
+                            return 'Your free VPN is connected with its new key. Finishing…'
+                        }
+                        try{ Write-YumLog ('Free VPN repair while blocked: not done: {0}' -f (@($res.Errors) -join ' ')) }catch{}
+                        try{ Update-YumVpnSimple -State $st }catch{}
+                        $(if($res -and @($res.Errors).Count){ [string](@($res.Errors)[0]) }
+                          else{ 'The free VPN was not repaired (Windows'' permission was not given). Your internet stays blocked - press Repair again, or Turn VPN off for internet without the VPN.' })
+                    }
+                    return
+                }
                 $ui.Details.Text=$(if($stale){'Your free VPN''s key was out of date; YUMRAM repairs it now - Windows asks for permission once.'}elseif($State['WarpSwapFix']){'Repairing your free VPN…'}else{'Turning on malware blocking for your free VPN…'})
                 Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Conf=(New-YumWarpConfig -Replace);Error=''} }catch{ [pscustomobject]@{Conf=$null;Error=(ConvertTo-YumPlainError $_)} } } -Done { param($st,$res)
                     $r2=$res | Select-Object -Last 1
