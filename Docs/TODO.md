@@ -67,6 +67,14 @@ Committed locally, waiting for the weekly push:
   -PreRelease name and shown in About. The updater's version compare must rank a release above every pre-release of the
   same number, and a test pins that (QA). Test: a 5.28.9-r11 install offers and installs the published 5.28.9. For a PC
   already on a same-numbered test build (the owner's now): a reinstall with the published setup fixes it at once.
+- [ ] **5.30.0 - a reinstall of the same version also refreshes the administrator-only copy** (CEO, 2026-12-14; about
+  2 h with a test). On the owner's PC the published 5.28.9 setup, installed over the r11 test build (also "5.28.9"),
+  updated only the user folder. Get-YumProtectedCopyProblem (Core\Elevation.ps1) compares only VERSION, so the
+  no-prompt copy in Program Files kept running r11 code (no Lavender) until the CEO cleared its VERSION by hand.
+  Fix: write a SHA-256 of the program-file list next to VERSION in both places and compare that too (or have the setup
+  mark the copy out of date). Test: same VERSION with one changed file is reported as out of date and rebuilt. With
+  the test-build versions above (5.28.9-r11), a test build and the release always differ as well. Real users moving to
+  a new version are not affected.
 - [ ] **5.30.0 - "Enjoying YUMRAM?" ask for a GitHub star** (owner idea via CEO; about 1 day with tests and QA's word
   check). Rules (GitHub's Acceptable Use Policies: automated or rewarded stars are rank abuse):
   - YUMRAM never stars anything itself, never asks for a GitHub login or token, and never rewards a star. Everyone gets
