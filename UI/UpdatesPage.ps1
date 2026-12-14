@@ -82,7 +82,7 @@ function Start-YumUpdatesLoad {
         $r=$res | Select-Object -First 1; $st.DevicesDone=$true; if($null -eq $r){ $st.DevicesNote='the check stopped - press Check again'; Update-YumUpdatesList -State $st; return }
         $st.DevicesNote=if(-not $r.Offers.Available){[string]$r.Offers.Note}else{''}
         $st.Devices=@(ConvertTo-YumDeviceUpdateRows -Offers $r.Offers -Firmware $r.Firmware -Gpus $r.Gpus)
-        if($r.Offers.Available -and -not @($st.Devices | Where-Object { $_.Action -eq 'wu' }).Count){ $st.Devices=@(@(New-YumUpdateRow -Area 'Driver' -Name 'No driver or firmware updates waiting' -State 'Good' -Text 'Windows Update''s hardware catalogue has nothing newer for this PC.' -Advice 'The graphics driver and BIOS lines below show what you have; the makers'' pages may have newer versions sooner.' -StateText 'Up to date')+$st.Devices) }
+        if($r.Offers.Available -and -not @($st.Devices | Where-Object { $_.Action -eq 'wu' }).Count){ $st.Devices=@(@(New-YumUpdateRow -Area 'Driver' -Name 'No driver or firmware updates waiting' -State 'Good' -Text 'Windows Update''s hardware catalogue has nothing newer for this PC.' -Advice 'The graphics driver and BIOS lines below show what you have.' -StateText 'Up to date')+$st.Devices) }
         Update-YumUpdatesList -State $st
     }
 }
@@ -430,6 +430,41 @@ function Start-YumWuInstallRun {
     $t.Start()
 }
 
+function Start-YumDriverSearch {
+    # 5.28.9 (TODO 66): "Look for a driver in Windows Update" on a graphics line - Windows Update's own driver search,
+    # matched to the card, in the background with a time limit (Find-YumDeviceDriverUpdate); the window never waits.
+    # Found: the line becomes the driver update (Install = the usual Windows Update install). Not found: says so.
+    param([hashtable]$State,$Row)
+    if($null -eq $Row -or [bool]$State['Busy']){ return }
+    $ui=$State.Ui
+    $State.Busy=$true; $State.BusyStarted=Get-Date; $State.Progress=$null; $State.DriverSearchRow=$Row
+    $State.BusyText='Asking Windows Update for a newer driver…'
+    try{
+        Set-YumUpdateRowState -Row $Row -State 'Info' -Text 'Looking…'
+        $ui.Details.Text=('Looking in Windows Update for a newer driver for {0}…' -f $Row.Data.Name)
+        Update-YumUpdatesList -State $State; Update-YumUpdateBusyUi -State $State
+        # The bar's clock keeps moving while Windows Update searches.
+        $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromSeconds(1); $t.Tag=$State
+        $t.Add_Tick({param($s,$e) if($null -eq $s.Tag['DriverSearchRow']){ $s.Stop(); return }; try{ Update-YumUpdateBusyUi -State $s.Tag }catch{} })
+        $t.Start()
+        Start-YumUpdatesJob -State $State -Argument $Row.Data -Work { param($a) Find-YumDeviceDriverUpdate -Device $a } -Done {
+            param($st,$res)
+            $row=$st['DriverSearchRow']; $st.DriverSearchRow=$null
+            $x=$res | Select-Object -First 1
+            if($null -eq $x){ $x=[pscustomobject]@{Found=$false;Answered=$false;Update=$null;Text='The search stopped before Windows Update answered.'} }
+            $st.Devices=@(Set-YumDriverSearchResult -Rows @($st.Devices) -Row $row -Result $x)
+            $st.Busy=$false; $st.Message=[string]$x.Text; $st.Ui.Details.Text=[string]$x.Text
+            try{ Write-YumLog ('Updates page: driver search for {0}: {1}' -f $(if($row){$row.Name}else{'?'}),$x.Text) }catch{}
+            Update-YumUpdatesList -State $st; Update-YumUpdateBusyUi -State $st; Update-YumUpdatesExplanation -State $st
+        }
+    }catch{
+        $State.Busy=$false; $State.DriverSearchRow=$null
+        Set-YumUpdateRowState -Row $Row -State 'Info' -Text 'Not checked'
+        Update-YumUpdatesList -State $State; Update-YumUpdateBusyUi -State $State
+        throw
+    }
+}
+
 function Invoke-YumPageRevisit {
     # 5.24.0 (user: "update amount changes so dont have to click check again every time"): coming back to a page
     # whose results are old reads them again by itself.
@@ -549,6 +584,7 @@ function Invoke-YumUpdatesAction {
                 $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,$text,'YUMRAM - Install update',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
                 if($ans -eq [System.Windows.MessageBoxResult]::OK){ Start-YumWuInstallRun -State $State -Rows @($r) }
             }
+            'wusearch' { Start-YumDriverSearch -State $State -Row $r }
         }
     }catch{ Show-YumUpdatesFailure -State $State -Exception $_.Exception }
 }

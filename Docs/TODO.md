@@ -63,8 +63,11 @@ Memory Diagnostic - are fine). Most visible first.
       mullvad.net) (Core\Vpn.ps1:12, 76-84; SecurityPage.ps1:587): done - YUMRAM's own check: address + country (Cloudflare trace page, IPv4 and IPv6), network owner (registries' RDAP), which DNS servers answer (whoami names); finds IPv4, IPv6 and DNS leaks.
 - [ ] (5.28.9, CEO 2026-12-13) **VirusTotal** on every scan find ("Check on VirusTotal ›", key dialog, Settings section; its verdict can drop a
       find) (Core\VirusTotal.ps1, Core\YumScan.ps1:292-299, UI\SecurityPage.ps1:429, 524-578, 587, 843-845).
-- [ ] (5.28.9, CEO 2026-12-13) **Graphics driver "Open driver download page ›"** (NVIDIA / AMD / Intel DSA) (Core\DeviceUpdates.ps1:76-83, 621):
-      find and install the newest driver from the maker ourselves.
+- [x] (5.28.9, CEO 2026-12-13) **Graphics driver "Open driver download page ›"** (NVIDIA / AMD / Intel DSA) (Core\DeviceUpdates.ps1:76-83, 621):
+      find and install the newest driver from the maker ourselves. - done: the button is "Look for a driver in Windows Update" -
+      Windows Update's own driver search in the background (90 s limit), matched to the card by its hardware IDs; found = the line
+      becomes the driver update and installs the usual Windows Update way; not found = "Windows has no newer driver for this
+      device." The makers' download links are gone (Find-YumDeviceDriverUpdate, Tests\UpdatesTest.ps1 4b).
 - [x] (5.28.9, CEO 2026-12-13) **Battery charge limit advice names MyASUS / Lenovo Vantage / Dell Power Manager** (Core\HealthCheck.ps1:154-156):
       set the limit ourselves where the laptop's firmware allows it. - done: Windows has no charge-limit setting that works on every
       laptop, so the advice is gone; the battery line says only what YUMRAM sees (wear, charge gauge) and names no other program

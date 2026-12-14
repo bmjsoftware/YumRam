@@ -552,7 +552,6 @@ Set-YumUpdateRowState
 Set-YumUpdatesPickAll
 Start-YumProgramUpdates
 Start-YumPublisherCheck
-Start-YumUpdatesJob
 Start-YumUpdatesLoad
 Update-YumProgramRowsFromState
 Update-YumUpdateBusyUi
