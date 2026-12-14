@@ -447,9 +447,7 @@ Update-YumNavBadges
 Update-YumViewModeButtons
 # UI\MainWindow.ps1
 Get-YumHistoryPath
-Get-YumInstalledRamInfo
 Get-YumUiSnapshot
-Invoke-YumApplyTarget
 Set-YumGraphRange
 Start-YumApplicationUi
 Start-YumFirstIntelligenceScan
@@ -465,7 +463,6 @@ Update-YumMemoryRing
 Update-YumNoticesUi
 Update-YumReclaimButtons
 Update-YumReclaimResultUI
-Update-YumTargetUi
 Update-YumUiFromSnapshot
 Update-YumUpdateUi
 # UI\MiniBar.ps1

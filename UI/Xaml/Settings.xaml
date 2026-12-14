@@ -267,7 +267,9 @@
           <TextBlock Text="Goal" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
-              <StackPanel><TextBlock Text="Memory goal (GB)" Style="{StaticResource RowLabel}"/><TextBlock Text="Keep at least this much RAM available. The Overview shows what is reachable on this PC next to the goal. Default 4." Style="{StaticResource RowHint}"/></StackPanel>
+              <StackPanel><TextBlock Text="Memory goal (GB)" Style="{StaticResource RowLabel}"/><TextBlock Text="Keep at least this much RAM available. The Overview shows what is reachable on this PC next to the goal. Until you change it, YUMRAM sets it from your installed RAM and the mode below." Style="{StaticResource RowHint}"/>
+                <!-- 5.28.9 (G1): shown while the goal is automatic -->
+                <TextBlock x:Name="MemoryGoalAutoNote" Style="{StaticResource RowHint}" Foreground="{StaticResource Success}" Margin="0,6,20,0" Visibility="Collapsed"/></StackPanel>
               <TextBox x:Name="MinimumAvailable" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Memory goal in GB"/></Grid>
             <Grid Style="{StaticResource Row}" Margin="0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="How far it may go" Style="{StaticResource RowLabel}"/><TextBlock Text="Safe: only low-risk idle apps. Balanced (recommended): also signed apps. Aggressive: any identified app." Style="{StaticResource RowHint}"/></StackPanel>

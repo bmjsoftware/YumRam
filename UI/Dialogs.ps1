@@ -621,16 +621,39 @@ function Reset-YumSettingsPage {
         foreach($k in @($u.Keys)){ $c=$u[$k]; if($null -eq $c){ continue }; if((Get-YumSettingsPageOf $c) -eq $tab){ continue }
             if($c -is [System.Windows.Controls.TextBox]){ $keep[$k]=@('Text',$c.Text) } elseif($c -is [System.Windows.Controls.CheckBox]){ $keep[$k]=@('IsChecked',$c.IsChecked) } elseif($c -is [System.Windows.Controls.ComboBox]){ $keep[$k]=@('SelectedIndex',$c.SelectedIndex) } }
     }
-    & $State.LoadDefaults $u
-    foreach($k in $keep.Keys){ $p=$keep[$k]; $u[$k].($p[0])=$p[1] }
+    $goalWas=[bool]$State['GoalAuto']
+    $State.GoalByCode=$true
+    try{
+        & $State.LoadDefaults $u
+        foreach($k in $keep.Keys){ $p=$keep[$k]; $u[$k].($p[0])=$p[1] }
+    }finally{ $State.GoalByCode=$false }
+    # 5.28.9 (G1, CEO): Reset makes the goal automatic again (unless the Memory page was kept as it was).
+    if($keep.ContainsKey('MinimumAvailable')){ $State.GoalAuto=$goalWas }
+    else{ $State.GoalAuto=$true; $ag=0.0; try{ $ag=Get-YumAutoMemoryGoalGB -InstalledGB (Get-YumInstalledRamGB) -Mode ([string]$u.Mode.SelectedItem.Tag) }catch{}; if($ag -gt 0){ Set-YumSettingsGoalText -State $State -GB $ag } }
+    Update-YumSettingsGoalNote -State $State
     $u.Validation.Text=$(if($r.Checked){ 'Defaults loaded on the {0} page. Press Apply to save them.' -f $pageName }else{ 'Defaults loaded on every page. Press Apply to save them.' })
     Update-YumSettingsUnsaved -State $State
+}
+
+function Set-YumSettingsGoalText {
+    # 5.28.9 (G1): YUMRAM fills the memory goal box - not a change by the person, so an automatic goal stays automatic.
+    param($State,[double]$GB)
+    $State.GoalByCode=$true
+    try{ $State.Ui.MinimumAvailable.Text=$GB.ToString('0.##',[Globalization.CultureInfo]::InvariantCulture) }finally{ $State.GoalByCode=$false }
+}
+
+function Update-YumSettingsGoalNote {
+    # 5.28.9 (G1, CEO): "Set for your 16 GB PC. You can change it any time." under the goal while it is automatic.
+    param($State)
+    $n=$State.Ui['MemoryGoalAutoNote']; if($null -eq $n){ return }
+    $t=''; if([bool]$State['GoalAuto']){ try{ $t=Get-YumAutoMemoryGoalNote }catch{} }
+    $n.Text=$t; $n.Visibility=$(if($t){'Visible'}else{'Collapsed'})
 }
 
 function Show-YumSettings {
     try {
         $path=Join-Path $script:Yum.Root 'UI\Xaml\Settings.xaml';[xml]$xaml=Read-YumXamlText -Path $path;$reader=New-Object System.Xml.XmlNodeReader $xaml;$window=[Windows.Markup.XamlReader]::Load($reader)
-        $names=@('MinimumAvailable','CleanupTarget','Hysteresis','CleanInterval','ProcessCooldown','Mode','TelemetryInterval','GpuInterval','GameInterval','SafePressure','BalancedPressure','AggressivePressure','SafePass','BalancedPass','AggressivePass','AutoDetectGames','ProtectGame','AutoCleanOnGameStart','GameStandbyGuard','GamePriority','GamePowerMode','GamePowerHint','GamePowerPlan','GamePowerPlanBattery','GamePowerBatteryRow','GamePowerNow','EnableOptionalBackground','EnableOptionalServices','StartMonitoringAutomatically','ScannerMaxItems','EnableSystemScanner','EnableOnlineResearch','ShowTrayIcon','MinimizeToTray','CloseToBackground','MiniBarOnMinimize','GlobalHotkeyEnabled','GlobalHotkey','HotkeyState','CpuBalanceEnabled','CpuSystemPercent','CpuProcessPercent','CpuExclusions','CpuCareLevel','CpuCareStrongOnBattery','CpuProfileText','CpuCareAdaptive','CpuKnowledgeText','CpuBench','CommunityShareEnabled','CommunityGamesShareEnabled','CommunityShareNow','CommunityUseShared','VirusTotalKey','VirusTotalKeyText','ElevationMode','ElevationHint','StartWithWindows','UpdateCheckEnabled','UpdateAutoInstall','Validation','Apply','Reset','Close','GameCpuProfilesOpen','GameCpuProfilesNow','GamePlayOpen','GamePlayNow')
+        $names=@('MinimumAvailable','CleanupTarget','Hysteresis','CleanInterval','ProcessCooldown','Mode','TelemetryInterval','GpuInterval','GameInterval','SafePressure','BalancedPressure','AggressivePressure','SafePass','BalancedPass','AggressivePass','AutoDetectGames','ProtectGame','AutoCleanOnGameStart','GameStandbyGuard','GamePriority','GamePowerMode','GamePowerHint','GamePowerPlan','GamePowerPlanBattery','GamePowerBatteryRow','GamePowerNow','EnableOptionalBackground','EnableOptionalServices','StartMonitoringAutomatically','ScannerMaxItems','EnableSystemScanner','EnableOnlineResearch','ShowTrayIcon','MinimizeToTray','CloseToBackground','MiniBarOnMinimize','GlobalHotkeyEnabled','GlobalHotkey','HotkeyState','CpuBalanceEnabled','CpuSystemPercent','CpuProcessPercent','CpuExclusions','CpuCareLevel','CpuCareStrongOnBattery','CpuProfileText','CpuCareAdaptive','CpuKnowledgeText','CpuBench','CommunityShareEnabled','CommunityGamesShareEnabled','CommunityShareNow','CommunityUseShared','VirusTotalKey','VirusTotalKeyText','ElevationMode','ElevationHint','StartWithWindows','UpdateCheckEnabled','UpdateAutoInstall','Validation','Apply','Reset','Close','MemoryGoalAutoNote','GameCpuProfilesOpen','GameCpuProfilesNow','GamePlayOpen','GamePlayNow')
         $ui=@{};foreach($n in $names){$ui[$n]=$window.FindName($n)}
         $cfg=$script:Yum.Config
         foreach($pair in @(
@@ -649,6 +672,12 @@ function Show-YumSettings {
         $state=@{Window=$window;Ui=$ui;TimingAtOpen=('{0}|{1}|{2}' -f $cfg.TelemetryIntervalSeconds,$cfg.GPUIntervalSeconds,$cfg.GameDetectionIntervalSeconds)};$ui.Apply.Tag=$state;$ui.Reset.Tag=$state;$ui.Close.Tag=$state
         # 5.27.8: leaving with changes that were not applied asks once (they used to be thrown away without a word).
         $state.Snapshot=Get-YumSettingsSnapshot -Ui $ui; $state.Asked=$false; $window.Tag=$state   # 5.28.6: Asked must exist (strict mode threw, so the question was never asked)
+        # 5.28.9 (G1, CEO): the goal stays automatic until the person types in the box (Set-YumSettingsGoalText fills it
+        # without counting); the mode list moves an automatic goal along.
+        $state.GoalAuto=[bool]$cfg['MemoryGoalAuto']; $state.GoalByCode=$false
+        Update-YumSettingsGoalNote -State $state
+        $ui.MinimumAvailable.Add_TextChanged({param($s,$e) try{ $st=$script:Yum['SettingsState']; if($null -eq $st -or [bool]$st['GoalByCode']){ return }; if([bool]$st['GoalAuto']){ $st.GoalAuto=$false; Update-YumSettingsGoalNote -State $st } }catch{} })
+        $ui.Mode.Add_SelectionChanged({param($s,$e) try{ $st=$script:Yum['SettingsState']; if($null -eq $st -or -not [bool]$st['GoalAuto'] -or $null -eq $s.SelectedItem){ return }; $g=Get-YumAutoMemoryGoalGB -InstalledGB (Get-YumInstalledRamGB) -Mode ([string]$s.SelectedItem.Tag); if($g -gt 0){ Set-YumSettingsGoalText -State $st -GB $g } }catch{} })
         try{ Initialize-YumSettingsShell -Window $window -State $state }catch{ Write-YumLogException -Context 'Settings categories and search failed' -Exception $_.Exception }
         $window.Add_Closing({param($s,$e) try{
             $st=$s.Tag; if(-not ($st -is [hashtable]) -or [bool]$st['Asked']){ return }
@@ -723,6 +752,8 @@ function Show-YumSettings {
               # its own scope, so a plain variable set in there was gone afterwards and the restart question never came
               # (StrictMode stopped it; 5.28.7-5.28.8).
               $th=@{New=$false}
+              # 5.28.9 (G1): an automatic goal is the one for this PC and the chosen mode, whatever the box shows.
+              if([bool]$sender.Tag['GoalAuto'] -and $null -ne $u.Mode.SelectedItem){ $ag=Get-YumAutoMemoryGoalGB -InstalledGB (Get-YumInstalledRamGB) -Mode ([string]$u.Mode.SelectedItem.Tag); if($ag -gt 0){ Set-YumSettingsGoalText -State $sender.Tag -GB $ag } }
               Use-YumConfigBatch {   # 5.28.5: config written once, not ~40 times
                 $fields=@{
                     MinimumAvailableGB=@($u.MinimumAvailable.Text,0.1,1000);TargetHysteresisGB=@($u.Hysteresis.Text,0.0,2.0);MinimumCleanIntervalSeconds=@($u.CleanInterval.Text,0.0,3600);ProcessCooldownSeconds=@($u.ProcessCooldown.Text,0.0,86400);TelemetryIntervalSeconds=@($u.TelemetryInterval.Text,0.25,10);GPUIntervalSeconds=@($u.GpuInterval.Text,5,60);GameDetectionIntervalSeconds=@($u.GameInterval.Text,0.5,30);SafePressurePercent=@($u.SafePressure.Text,50,99);BalancedPressurePercent=@($u.BalancedPressure.Text,50,99);AggressivePressurePercent=@($u.AggressivePressure.Text,50,99);SafeProcessesPerPass=@($u.SafePass.Text,1,10);BalancedProcessesPerPass=@($u.BalancedPass.Text,1,16);AggressiveProcessesPerPass=@($u.AggressivePass.Text,1,24);ScannerMaxItems=@($u.ScannerMaxItems.Text,10,500)
@@ -739,6 +770,7 @@ function Show-YumSettings {
                 if($null -ne $u['ThemeList'] -and $null -ne $u.ThemeList.SelectedItem){ $th.New=([string]$script:Yum.Config['Theme'] -ne [string]$u.ThemeList.SelectedItem.Name); Update-YumConfigValue -Name Theme -Value ([string]$u.ThemeList.SelectedItem.Name) }   # 5.28.7
                 $th.Wait=($th.New -and [string]$u.ThemeList.SelectedItem.Name -ne [string]$u.ThemeList.Tag.Running)   # 5.28.9: saved, shows after a restart
                 foreach($k in $vals.Keys){Update-YumConfigValue -Name $k -Value $vals[$k]};Update-YumConfigValue -Name CleanupTargetAvailableGB -Value ([double]$script:Yum.Config.MinimumAvailableGB)
+                Update-YumConfigValue -Name MemoryGoalAuto -Value ([bool]$sender.Tag['GoalAuto'])   # 5.28.9 (G1)
                 foreach($pair in @(@('Mode',[string]$u.Mode.SelectedItem.Tag),@('AutoDetectGames',[bool]$u.AutoDetectGames.IsChecked),@('ProtectGame',[bool]$u.ProtectGame.IsChecked),@('AutoCleanOnGameStart',[bool]$u.AutoCleanOnGameStart.IsChecked),@('GameStandbyGuard',[bool]$u.GameStandbyGuard.IsChecked),@('AutoCloseOptionalApps',[bool]$u.EnableOptionalBackground.IsChecked),@('CpuCareAdaptive',[bool]$u.CpuCareAdaptive.IsChecked),@('CommunityShareEnabled',[bool]$u.CommunityShareEnabled.IsChecked),@('CommunityGamesShareEnabled',[bool]$u.CommunityGamesShareEnabled.IsChecked),@('CommunityUseShared',[bool]$u.CommunityUseShared.IsChecked),@('EnableOptionalBackgroundCleanup',$true),@('EnableOptionalServiceCleanup',[bool]$u.EnableOptionalServices.IsChecked),@('StartMonitoringAutomatically',[bool]$u.StartMonitoringAutomatically.IsChecked),@('EnableOnlineResearch',[bool]$u.EnableOnlineResearch.IsChecked),@('ShowTrayIcon',[bool]$u.ShowTrayIcon.IsChecked),@('MinimizeToTray',[bool]$u.MinimizeToTray.IsChecked),@('CloseToBackground',[bool]$u.CloseToBackground.IsChecked),@('MiniBarOnMinimize',[bool]$u.MiniBarOnMinimize.IsChecked),@('EnableSystemScanner',[bool]$u.EnableSystemScanner.IsChecked))){Update-YumConfigValue -Name $pair[0] -Value $pair[1]};$choice=[string]$u.GamePriority.SelectedItem.Content;$stored=switch -Regex ($choice){'^Keep Existing'{'KeepExisting'};'^Above Normal'{'AboveNormal'};'^High'{'High'};default{'Normal'}};Update-YumConfigValue -Name GamePriority -Value $stored
                 if($null -ne $u.GamePowerMode){ Update-YumConfigValue -Name GamePowerMode -Value ([bool]$u.GamePowerMode.IsChecked); Update-YumConfigValue -Name GamePowerPlan -Value $(if($null -ne $u.GamePowerPlan.SelectedItem){[string]$u.GamePowerPlan.SelectedItem.Tag}else{''}); Update-YumConfigValue -Name GamePowerPlanBattery -Value $(if($null -ne $u.GamePowerPlanBattery.SelectedItem){[string]$u.GamePowerPlanBattery.SelectedItem.Tag}else{''}) }
                 if($null -ne $u.UpdateCheckEnabled){Update-YumConfigValue -Name UpdateCheckEnabled -Value ([bool]$u.UpdateCheckEnabled.IsChecked)}
