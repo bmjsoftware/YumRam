@@ -44,6 +44,83 @@ Committed locally, waiting for the weekly push:
 
 ## To do
 
+### Filed after 5.28.9 shipped (CEO, 2026-12-14)
+
+- [ ] **Reproducible release builds** (about 2-3 h). Building the same commit twice gives different files today, so the
+  post-publish check has to compare the unpacked files one by one instead of whole-file SHA-256s.
+  - Zip entry times come from the checkout's file times (Tools\Build-Release.ps1, `$entry.LastWriteTime`). Use one fixed
+    time instead, the commit's own time (`git log -1 --format=%cI`).
+  - The stock .NET Framework compiler (csc 4.x, C# 5) has no /deterministic switch (checked 2026-12-14). Each build gets
+    a new PE time stamp and a new module ID in YUMRAM.exe, and the installer carries the zip. So either zero those fields
+    after compiling (and test that the exe still runs and its hash is then stable), or add Tools\Compare-Release.ps1,
+    which ignores just those fields. Done = two builds of one commit give the same SHA256SUMS, or the compare tool
+    says "same" with nothing ignored but those fields.
+- [ ] **5.29.0 - the real-time file guard skips YUMRAM's own update, safely** (about 3 h with tests). The file guard
+  watches %TEMP% and scans every file YUMRAM unpacks into `%TEMP%\YUMRAM-update-<version>-<12 hex>\` while it updates
+  itself (QA 2026-12-14: 5.28.8's scanner found nothing in the 5.28.9 package, so no harm today). Skip a file only when
+  both hold: the folder is the work folder this YUMRAM itself made this time (Test-YumUpdateWorkPath, never just a
+  matching name), and the file's SHA-256 matches the checked package (the signed manifest's zip, Add-YumTrustedUpdateExe).
+  Tests: a copy of the folder name elsewhere is still scanned; a file changed inside the real folder is still scanned;
+  the same YUMRAM.exe copied to another Temp folder is still flagged by the process Guard (QA's 3/3 check stays).
+- [ ] **Test builds must carry a version the real release replaces** (CEO, 2026-12-14; about 1-2 h). The owner's PC
+  ran the r11 test build labelled 5.28.9; the updater sees the published 5.28.9 as the same version and never installs
+  it, so the owner did not get the themes. Fix: pre-release and sitting builds get a pre-release version below the
+  final one (for example 5.28.9-r11, which the updater treats as older than 5.28.9), set by Build-Release.ps1 from a
+  -PreRelease name and shown in About. The updater's version compare must rank a release above every pre-release of the
+  same number, and a test pins that (QA). Test: a 5.28.9-r11 install offers and installs the published 5.28.9. For a PC
+  already on a same-numbered test build (the owner's now): a reinstall with the published setup fixes it at once.
+- [ ] **MUST before 5.30.0 - the page loading bar sometimes runs through the summary cards** (owner bug report,
+  2026-12-14 18:09, published 5.28.9, Reclaim center: "loading bar throw words and numbers"; screenshot
+  C:\YUMRAM-testdata\ceo\owner-reclaim-busybar-20261214-1809.webp, where the bar crosses "Free for programs 7.14 GB").
+  About half a day with the test.
+  - Root cause (QA reproduced it with C:\YUMRAM-testdata\qa\busybar\busybar.ps1, the published 5.28.9 Shell code on
+    the real XAML in a hidden window): Update-YumPageBusyUi only touches the shared PageBusyBar when the page on
+    screen is in $script:YumPersistentPages (UI\Shell.ps1, top). Leave a busy page (the owner had Updates busy) for
+    Reclaim center, What's running, Settings, About or the Overview, and the bar is neither hidden nor re-placed: it
+    keeps the old page's height, still animating, even after the work ends. Updates busy -> Reclaim at the smallest
+    window puts it at y 155-161, through the cards (y 112-183): the owner's screenshot. 31 FAILs across those pages.
+  - Also: (b) pages without cards (Health, VPN, Settings) keep it at the top, where it lies on the page header once
+    the page is scrolled at small sizes; (c) between the 400 ms ticks it can sit on the cards for a moment when a
+    summary line appears or wraps or the window is resized (flicker on pages whose text keeps changing).
+  - Fix, all three:
+    1) Hide the bar whenever the page on screen is not working, also on pages outside the persistent list, and in
+       Enter-YumPage on every page change.
+    2) Take the absolute placement out: each page has its own thin bar in the gap under its own card row, and the
+       shared code only shows or hides it, so it moves with the page (no measuring, no 400 ms lag).
+    3) Pages without cards: a reserved strip at the top that nothing scrolls under.
+  - Fixing only the placement does NOT fix the owner's bug: part 1 (hide it off the busy page) is the actual fix.
+  - Test: QA's must-pass C:\YUMRAM-testdata\qa\MUST-PASS-5.30.0.md M1a-c, 0 FAIL on every page at 4 window sizes.
+    Run QA's harness (busybar.ps1 -App <folder>; results in qa\busybar\out\result.txt) against the branch before
+    handing over, and build the runner UI test on it (no YUMRAM there, like setup-window-first-start). Cases:
+    (1) leave a busy page for EVERY other page, the Overview included: no bar unless that page works, none once
+    nothing works; (2) busy before the Summary text, then fill it; (3) scroll and resize down to 900 x 560;
+    (4) pages without cards. Lay the window out on a hidden HwndSource: a plain offscreen Measure/Arrange leaves
+    IsVisible false, no card row is found and every check passes without testing anything. Never on the owner's PC.
+  - Handover: the harness measures the shared PageBusyBar. Give every per-page bar one shared name pattern or style
+    and tell QA before verifying, so QA adapts the harness first (a run must not go green just because the shared
+    bar is gone).
+- [ ] **5.30.0 - a reinstall of the same version also refreshes the administrator-only copy** (CEO, 2026-12-14; about
+  2 h with a test). On the owner's PC the published 5.28.9 setup, installed over the r11 test build (also "5.28.9"),
+  updated only the user folder. Get-YumProtectedCopyProblem (Core\Elevation.ps1) compares only VERSION, so the
+  no-prompt copy in Program Files kept running r11 code (no Lavender) until the CEO cleared its VERSION by hand.
+  Fix: write a SHA-256 of the program-file list next to VERSION in both places and compare that too (or have the setup
+  mark the copy out of date). Test: same VERSION with one changed file is reported as out of date and rebuilt. With
+  the test-build versions above (5.28.9-r11), a test build and the release always differ as well. Real users moving to
+  a new version are not affected.
+- [ ] **5.30.0 - "Enjoying YUMRAM?" ask for a GitHub star** (owner idea via CEO; about 1 day with tests and QA's word
+  check). Rules (GitHub's Acceptable Use Policies: automated or rewarded stars are rank abuse):
+  - YUMRAM never stars anything itself, never asks for a GitHub login or token, and never rewards a star. Everyone gets
+    the same buttons (no "happy users only" gating).
+  - A small banner on the Overview, NOT a pop-up window. It shows once, and only after real value: 7+ days since install
+    AND a good moment (a clean that freed 1 GB or more, 3 games played with YUMRAM, or a finished clean scan). Never
+    during a game, and never right after an error or a failed step.
+  - Text: "Enjoying YUMRAM? A star on GitHub helps other people find it." Buttons: "Star on GitHub" (opens
+    github.com/bmjsoftware/YumRam), "Something's not right" (a new GitHub issue, or Discussions), "Not now" (once more
+    after 30+ days, at most 2 times ever), "Don't ask again".
+  - A "Star YUMRAM on GitHub" link always in About and Settings.
+  - Only a local record of what was clicked; nothing is sent. The privacy page needs no change (a site opens only when
+    clicked).
+
 ### Do it ourselves (user 2026-12-11: "whole point of the program is to do it itself like OCCT ... not rely on other programs")
 
 Audit of every place YUMRAM hands a job to another program or product (Windows' own parts - winget, Windows Update,
