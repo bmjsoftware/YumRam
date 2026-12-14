@@ -204,23 +204,32 @@ function Get-YumProgramFileList {
     return (($lines -join "`r`n")+"`r`n")
 }
 
+$script:YumProgramListRow=New-Object regex '^([0-9a-f]{64}) ([^\s:*?"<>|/\\][^:*?"<>|/]*)$'   # relative, backslashes only: never a full path
+$script:YumProgramListUp=New-Object regex '(^|\\)\.\.(\\|$)'
 function Get-YumProgramListProblem {
     # '' when every file of a program-file list (Get-YumProgramFileList) is in -Root with the same content; otherwise the
-    # first difference. Files only -Root has are not compared: the setup and the updater never remove a file a newer
-    # version dropped, so a user's folder keeps old ones that YUMRAM no longer loads (a real rebuild also changes files
-    # that are listed).
+    # first difference.
+    # DESIGN (CEO-approved, 2026-12-14): ONLY the files the list names are compared. Files only -Root has are NOT: the
+    # setup and the updater never remove a file a newer version dropped, so a user's folder keeps old ones YUMRAM no
+    # longer loads, while the admin-only copy is refreshed from the clean package. Comparing the whole folder would find
+    # the copy out of date after every in-app update and cost "Start without asking" users an extra Windows prompt each
+    # time. A real rebuild or reinstall still changes listed files, and that is caught.
+    # Runs at most twice per no-prompt start (the user's YUMRAM before it starts the task, then the copy itself), so it
+    # stays lean: one precompiled pattern, no cmdlets inside the loop (about 30 ms for 119 files on a desktop PC).
     param([string]$ListText,[Parameter(Mandatory=$true)][string]$Root)
     $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\')
-    $rows=@(([string]$ListText) -split "`r?`n" | Where-Object { $_ })
+    $rows=([string]$ListText).Split([char[]]"`r`n",[StringSplitOptions]::RemoveEmptyEntries)
     if(-not $rows.Count){ return 'there is no list of its program files' }
     $sha=[Security.Cryptography.SHA256]::Create()
     try{
         foreach($row in $rows){
-            $m=[regex]::Match($row,'^([0-9a-f]{64}) ([^\s:*?"<>|][^:*?"<>|]*)$')
-            if(-not $m.Success -or $m.Groups[2].Value -match '(^|\\)\.\.(\\|$)'){ return 'its list of program files is damaged' }
-            $p=Join-Path $Root $m.Groups[2].Value
-            if(-not [IO.File]::Exists($p)){ return ('{0} is missing' -f $m.Groups[2].Value) }
-            if([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($p))).Replace('-','').ToLowerInvariant() -ne $m.Groups[1].Value){ return ('{0} differs' -f $m.Groups[2].Value) }
+            $m=$script:YumProgramListRow.Match($row)
+            if(-not $m.Success){ return 'its list of program files is damaged' }
+            $rel=$m.Groups[2].Value
+            if($script:YumProgramListUp.IsMatch($rel)){ return 'its list of program files is damaged' }
+            $p=[IO.Path]::Combine($Root,$rel)
+            if(-not [IO.File]::Exists($p)){ return ('{0} is missing' -f $rel) }
+            if([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($p))).Replace('-','') -ine $m.Groups[1].Value){ return ('{0} differs' -f $rel) }
         }
     }finally{ $sha.Dispose() }
     return ''

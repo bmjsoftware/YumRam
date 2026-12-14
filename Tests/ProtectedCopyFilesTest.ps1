@@ -46,6 +46,7 @@ Assert-That ((Get-YumProgramListProblem -ListText '' -Root $inst) -match 'no lis
 Assert-That ((Get-YumProgramListProblem -ListText 'not a list' -Root $inst) -match 'damaged') 'A damaged list is reported.'
 Assert-That ((Get-YumProgramListProblem -ListText (('0'*64)+' ..\..\windows\win.ini') -Root $inst) -match 'damaged') 'A list never reaches outside the folder.'
 Assert-That ((Get-YumProgramListProblem -ListText (('0'*64)+' c:\windows\win.ini') -Root $inst) -match 'damaged') 'A list never names a full path.'
+foreach($bad in '\windows\win.ini','/windows/win.ini','core/../../x.ps1','core\..\..\x.ps1','..'){ Assert-That ((Get-YumProgramListProblem -ListText (('0'*64)+' '+$bad) -Root $inst) -match 'damaged') ("A list never reaches outside the folder ($bad).") }
 
 # ---------- the admin-only copy (stood-in permission checks, a Temp base folder)
 $script:Orig=@{}; foreach($n in 'Test-YumIsElevated','Test-YumAdminOnlyFolder','Get-YumSecurityProblem','Set-YumAdminOnlyAcl','Test-YumRunningProtected'){ $script:Orig[$n]=(Get-Item "Function:\$n").ScriptBlock }
@@ -104,5 +105,12 @@ try{
     foreach($n in @($script:Orig.Keys)){ Set-Item "Function:\$n" $script:Orig[$n] }
     $script:YumProtectedBaseOverride=$savedBase; $script:Yum.Root=$savedRoot
 }
-"ProtectedCopyFilesTest passed: the admin-only copy keeps a list of its program files and is rebuilt when one differs, also with the same version."
+# ---------- what the check adds to a start (CEO: report the number from the runner). A no-prompt start runs it at most
+# twice: in the user's YUMRAM before it starts the task, and in the admin-only copy itself. Measured on this checkout's
+# real program files; reported, not asserted (shared runners vary).
+$realList=Get-YumProgramFileList -Root $repoRoot
+$ms=@(); for($i=0;$i -lt 9;$i++){ $sw=[Diagnostics.Stopwatch]::StartNew(); $d=Get-YumProgramListProblem -ListText $realList -Root $repoRoot; $sw.Stop(); Assert-That ($d -eq '') 'The checkout matches its own list.'; $ms+=$sw.Elapsed.TotalMilliseconds }
+$warm=@($ms | Select-Object -Skip 1 | Sort-Object); $median=$warm[[int][Math]::Floor($warm.Count/2)]
+'Program-file check: {0} files; first {1:0} ms, then median {2:0} ms (max {3:0} ms); per no-prompt start (2 checks) about {4:0} ms.' -f @($realList -split "`r`n" | Where-Object { $_ }).Count,$ms[0],$median,$warm[-1],($ms[0]+$median)
+"ProtectedCopyFilesTest passed:the admin-only copy keeps a list of its program files and is rebuilt when one differs, also with the same version."
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
