@@ -7,13 +7,8 @@
 # earlier version left behind. The folder keeps its old name (clamav) so the quarantine and state stay where they were.
 
 
-function Get-YumClamAvPaths {
-    # <YUMRAM settings>\clamav: quarantine and scan state (the name is from when ClamAV was used; kept so nothing moves).
-    $base=Join-Path $script:Yum.ConfigDirectory 'clamav'
-    $q=Join-Path $base 'quarantine'
-    foreach($d in $base,$q){ if(-not [IO.Directory]::Exists($d)){ [void][IO.Directory]::CreateDirectory($d) } }
-    return [pscustomobject]@{Base=$base;Engine=(Join-Path $base 'engine');Database=(Join-Path $base 'database');Quarantine=$q;QuarantineIndex=(Join-Path $q 'index.json');Log=(Join-Path $base 'last-scan.txt');State=(Join-Path $base 'state.json')}
-}
+# Get-YumClamAvPaths (the quarantine and scan-state folders) is in Core\Config.ps1 since 5.28.9, so Guard in the
+# controller worker can find the quarantine folder too.
 
 function Get-YumOldClamAvInfo {
     # 5.27.8 (user: "it should just be our antivirus"): the ClamAV copy an earlier YUMRAM installed (engine + virus list),

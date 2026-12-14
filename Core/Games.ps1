@@ -201,7 +201,7 @@ function Start-YumGameSession {
         Name=$Name; ProcessId=[int]$Snapshot.Game.ProcessId; Started=$Now; CleanChecked=$false
         UserGoalGB=[double]$script:Yum.Config.MinimumAvailableGB; GoalGB=$null; GoalMeasured=$false
         StartAvailableGB=$avail; MinAvailableGB=$avail; Samples=0; CpuSum=0.0; CpuMax=0.0; GpuMax=0.0; GpuSamples=0; MaxTempC=$null
-        TopUps=0; FreedGB=0.0; LastTopUp=[datetime]::MinValue; Priority=''; Device=''; OnBattery=$false; Gpu=$null; NextSample=(Get-Date).AddSeconds(5); Checked=$false
+        TopUps=0; FreedGB=0.0; LastTopUp=[datetime]::MinValue; Priority=''; Device=''; OnBattery=$false; Gpu=$null; NextSample=(Get-Date).AddSeconds(5); Checked=$false; CheckTries=0; CheckAfter=[datetime]::MinValue; CheckError=''
         Community=$null; PowerMode=''; VramPeakPct=$null; CommitPeakPct=$null })
     $script:Yum.GameSession=$s
     # 5.28.7: what other players' shared results say about this game on PCs with as much memory as this one.
@@ -292,13 +292,23 @@ function Update-YumGameSession {
     $s=$script:Yum.GameSession; if($null -eq $s){ return }
     $now=Get-Date
     try{
-        if(-not [bool]$s.Checked -and ($now-[datetime]$s.Started).TotalSeconds -ge 3){
+        if(-not [bool]$s.Checked -and ($now-[datetime]$s.Started).TotalSeconds -ge 3 -and $now -ge [datetime]$s.CheckAfter){
             # One-time checks a few seconds in (CIM / registry, ~0.2 s, off the UI thread).
-            $s.Checked=$true
-            $s.Device=Get-YumDeviceKind
-            if($s.Device -eq 'Laptop'){ $s.OnBattery=Get-YumOnBattery }
-            $s.Gpu=Get-YumGameGpuCheck -ExePath (Get-YumGameExePath -ProcessId ([int]$s.ProcessId))
-            $s.PowerMode=Get-YumPowerModeName -OnBattery ([bool]$s.OnBattery)   # 5.28.9 (I4)
+            # 5.28.9: done only when they worked. A failure is tried once more 30 s later, then left for this game, with one
+            # log line either way (5.28.8 marked them done first, so one failing command silently skipped them all).
+            $s.CheckTries=[int]$s.CheckTries+1
+            try{
+                $s.Device=Get-YumDeviceKind
+                if($s.Device -eq 'Laptop'){ $s.OnBattery=Get-YumOnBattery }
+                $s.Gpu=Get-YumGameGpuCheck -ExePath (Get-YumGameExePath -ProcessId ([int]$s.ProcessId))
+                $s.PowerMode=Get-YumPowerModeName -OnBattery ([bool]$s.OnBattery)   # 5.28.9 (I4)
+                $s.Checked=$true
+                if([int]$s.CheckTries -gt 1){ try{ Write-YumLog ('Game checks for {0} worked on the second try (first try: {1}).' -f $s.Name,[string]$s.CheckError) }catch{} }
+            }catch{
+                $s.CheckError=$_.Exception.Message
+                if([int]$s.CheckTries -ge 2){ $s.Checked=$true; try{ Write-YumLogException ('Game checks for {0} failed twice; left for this game' -f $s.Name) $_.Exception }catch{} }
+                else{ $s.CheckAfter=$now.AddSeconds(30) }
+            }
         }
         if($now -lt [datetime]$s.NextSample){ return }
         $s.NextSample=$now.AddSeconds(10)
