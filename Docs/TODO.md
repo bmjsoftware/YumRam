@@ -302,6 +302,10 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [ ] **5.28.9 - layout findings left at the 5.28.8 cut** (CEO 2026-12-13; the list is in Tests\PageLayoutTest.ps1, $known5289, 32 entries; the test fails when one is fixed so the list shrinks): the compact sidebar's icons are clipped (13 of 20 px) below 1100 px; What's on my PC's counter labels, search hint and sideways-scrolling list; Overview's "-- GHz" / "-- GB" / "Graphics (GPU)" at 900 px (the test does not apply the 2x2 card layout - check that first); Startup inventory and Game CPU profiles open bigger than a 1366x768 or 150% screen, and Startup inventory's columns and search hint; Duplicates' columns at 900x460; Updates' "Updates waiting" title; the Stability test's three choice buttons (460 vs 446 px).
 - [ ] **PowerShell51PitfallScanTest's PASS line counts only App/Core/UI** (QA nit on #66, 2026-12-13): the alias-name rule
   also reads Tests and Tools, so the line should say how many files that rule checked (e.g. "alias rule: N files").
+- [ ] **5.30.0 - the updater's Apps-entry write logs what happened** (CEO 2026-12-13): SetAppsVersion in
+  Launcher\YumramLauncher.cs ends in an empty catch. Log a missing key, an InstallLocation that differs (both paths) or the
+  exception. Logging only, no start-time writes; a fresh small PR. Earlier full attempt (not to reuse as is): local branch
+  wt-release5289-appsfix. The 5.15.7 seen on 2026-12-13 was the Claude app's private HKCU copy, not a bug.
 - [ ] **5.28.9 - VpnTunnelNamesTest covers only 9 of 33 pages** (QA, 2026-12-12): its "every control a page looks up is
   in its XAML" check only sees `foreach($n in '...'){ $ui[$n]=$window.FindName($n)` within 6 lines of the XAML load.
   Missed: Settings, About, DiskCleanup (no space after "{"), Startup, WindowsBloat, Diagnostics, Intelligence,
