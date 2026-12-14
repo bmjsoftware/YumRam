@@ -656,7 +656,7 @@ static class YumramLauncher
         // 5.27.8 (audit): the free VPN's device is forgotten at Cloudflare (needs this user's key, so before the files go),
         // and YUMRAM's tunnels - services, keys and status in ProgramData - are stopped and removed (one administrator prompt).
         string vpnNote = RemoveVpn(rootFull, silent);
-        vpnNote += RemoveHostsBlock();   // 5.28.4
+        vpnNote += RemoveHostsBlock(silent);   // 5.28.4
         // 5.27.9: the ransomware guard's hidden decoy files (Documents, Desktop, Pictures).
         foreach (var sf in new[] { Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.Desktop, Environment.SpecialFolder.MyPictures })
             foreach (var dn in new[] { "!YUMRAM guard - do not open.docx", "!YUMRAM guard - do not open.xlsx", "!YUMRAM guard - do not open.jpg" })
@@ -819,68 +819,101 @@ static class YumramLauncher
     // line that is not one of its own, and everything else in the file stays byte for byte.
     const string HostsBlockStart = "# >>> YUMRAM ad and tracker blocking - start";
     const string HostsManualSteps = " To remove it, open C:\\Windows\\System32\\drivers\\etc\\hosts as an administrator and delete everything from the \"YUMRAM ad and tracker blocking - start\" line to the \"end\" line.";
-    static string RemoveHostsBlock()
+    // 5.28.9 (QA uninstall test): the removal script writes one line per try to this file in TEMP (it outlives the
+    // uninstall): "<time> | <removed|no block|still there|failed|link, left alone> | exit <n> | read tries <n> |
+    // write tries <n> | <error text or empty>".
+    const string HostsResultName = "YUMRAM-uninstall-hosts.txt";
+    static string RemoveHostsBlock(bool silent)
     {
         string hosts = Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts");
         try { if (!File.Exists(hosts) || !HostsHasBlock(hosts)) return ""; }
         catch { return ""; }
         string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
-        string script = HostsBlockScript(null);
+        string resultFile = Path.Combine(Path.GetTempPath(), HostsResultName);
+        try { File.Delete(resultFile); } catch { }
+        string script = HostsBlockScript(null, resultFile);
         int code = -1;
-        try
+        // 5.28.9 (QA uninstall test): before, the exit code was never read, so a failed write ended silently and the
+        // block stayed. Now the exit code, the result file and the hosts file itself are checked; on failure the user
+        // may try once more (one more administrator prompt), and what is left is said plainly - also with /S.
+        for (int run = 1; run <= 2; run++)
         {
-            var p = Process.Start(new ProcessStartInfo(ps, "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script))) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
-            if (p != null && p.WaitForExit(60000)) code = p.ExitCode;
+            code = -1;
+            try
+            {
+                var p = Process.Start(new ProcessStartInfo(ps, "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script))) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
+                if (p != null && p.WaitForExit(60000)) code = p.ExitCode;
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                UninstallLog("hosts file: try " + run + " of 2 - the administrator prompt was declined - still there");
+                return "\n\nYUMRAM's ad and tracker blocking stays in the hosts file because the administrator prompt was declined." + HostsManualSteps;
+            }
+            catch (Exception e) { UninstallLog("hosts file: try " + run + " of 2 - the removal could not start: " + e.Message); }
+            bool still = code != 0;
+            try { still = HostsHasBlock(hosts); } catch { }
+            UninstallLog("hosts file: try " + run + " of 2 - exit " + code + " - " + (still ? "still there" : "removed") + " - " + LastLine(resultFile));
+            if (!still) return "";
+            if (run == 1 && (code == 2 || (!silent && MessageBox.Show(HostsRetryQuestion, "Uninstall YUMRAM", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes))) break;
         }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            UninstallLog("hosts file: the administrator prompt was declined; YUMRAM's ad and tracker blocking stays");
-            return "\n\nYUMRAM's ad and tracker blocking stays in the hosts file because the administrator prompt was declined." + HostsManualSteps;
-        }
-        catch (Exception e) { UninstallLog("hosts file: the removal could not start - " + e.Message); }
-        // 5.28.9 (QA uninstall test): the result is checked - before, a failed write ended silently and the block stayed.
-        bool still = code != 0;
-        try { still = HostsHasBlock(hosts); } catch { }
-        UninstallLog("hosts file: removal script exit " + code + (still ? " - YUMRAM's ad and tracker blocking is still there" : " - YUMRAM's ad and tracker blocking removed"));
-        return HostsResultNote(code, still);
+        string note = HostsResultNote(code, true);
+        UninstallLog("hosts file: still there - the user was told how to remove it");
+        if (silent) MessageBox.Show(note.Trim(), "Uninstall YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return note;
     }
+
+    internal const string HostsRetryQuestion = "YUMRAM could not remove its ad and tracker blocking from the hosts file. Another program was probably using the file.\n\nTry again? Windows asks for permission once more.";
 
     static bool HostsHasBlock(string hosts)
     {
         return File.ReadAllText(hosts, System.Text.Encoding.GetEncoding(28591)).Contains(HostsBlockStart);
     }
 
-    // The note the uninstaller shows when the block is still there after the removal ran (exit 0 = removed, 2 = the
-    // hosts file is a link and is left alone, anything else = it could not be changed).
+    // The last line the removal script wrote to its result file ("no result line" when there is none).
+    internal static string LastLine(string file)
+    {
+        try { string[] lines = File.ReadAllLines(file); for (int i = lines.Length - 1; i >= 0; i--) if (lines[i].Trim().Length > 0) return lines[i].Trim(); } catch { }
+        return "no result line";
+    }
+
+    // What the uninstaller says when the block is still there after the removal ran (exit 2 = the hosts file is a link
+    // and is left alone; anything else = Windows did not let YUMRAM change it).
     internal static string HostsResultNote(int code, bool stillThere)
     {
         if (!stillThere) return "";
-        return "\n\nYUMRAM's ad and tracker blocking could not be removed from the hosts file" + (code == 2 ? " (it is a link, which YUMRAM leaves alone)." : " (another program kept it open or protects it).") + HostsManualSteps;
+        return "\n\nYUMRAM's ad and tracker blocking is still in the hosts file" + (code == 2 ? ", because the file is a link, which YUMRAM leaves alone." : ". Windows did not let YUMRAM change the file (another program was probably using it).") + HostsManualSteps;
     }
 
-    // The administrator script (also run by Tests\HostsUninstallTest.ps1 on a copy: testPath). Same rule as
-    // Core\Admin\SystemAdmin.ps1: a block without its end line stops at the first line that is not one of its own, and
-    // everything else stays byte for byte. 5.28.9 (QA uninstall test): a program that has the file open for a moment
-    // (the DNS client, an antivirus scan, another reader) made the write fail at once and silently - reading and
-    // writing are tried again for up to 15 s, the result is read back, and the exit code says what happened.
-    internal static string HostsBlockScript(string testPath)
+    // The administrator script. Its one input is the hosts file (empty = the real one); resultFile is only where it
+    // reports (empty = nowhere). Tests\HostsBlockTest.ps1 runs it on copies. Same rule as Core\Admin\SystemAdmin.ps1:
+    // a block without its end line stops at the first line that is not one of its own, and everything else stays byte
+    // for byte. 5.28.9 (QA uninstall test): a file in use (IOException) is read and written again for up to 10 s;
+    // the result is read back. Exit 0 = removed or no block, 1 = failed (error text in the result file), 2 = a link,
+    // left alone, 3 = still there after writing.
+    internal static string HostsBlockScript(string hostsPath, string resultFile)
     {
-        string path = string.IsNullOrEmpty(testPath) ? "Join-Path ([Environment]::SystemDirectory) 'drivers\\etc\\hosts'" : "'" + testPath.Replace("'", "''") + "'";
+        string path = string.IsNullOrEmpty(hostsPath) ? "Join-Path ([Environment]::SystemDirectory) 'drivers\\etc\\hosts'" : "'" + hostsPath.Replace("'", "''") + "'";
+        string rf = "'" + (resultFile ?? "").Replace("'", "''") + "'";
         return
             "$ErrorActionPreference='Stop'\n" +
             "$h=" + path + "\n" +
-            "if(([IO.File]::GetAttributes($h) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ exit 2 }\n" +
+            "$rf=" + rf + "; $cr=0; $cw=0\n" +
+            "function Done([int]$c,[string]$what,[string]$err){ if($rf){ try{ [IO.File]::AppendAllText($rf,('{0:yyyy-MM-dd HH:mm:ss} | {1} | exit {2} | read tries {3} | write tries {4} | {5}' -f (Get-Date),$what,$c,$cr,$cw,(($err -replace '[\\r\\n]+',' ').Trim()))+[Environment]::NewLine) }catch{} }; exit $c }\n" +
+            "try{\n" +
+            "if(([IO.File]::GetAttributes($h) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ Done 2 'link, left alone' '' }\n" +
             "$e=[Text.Encoding]::GetEncoding(28591)\n" +
-            "for($k=1;;$k++){ try{ $raw=[IO.File]::ReadAllBytes($h); break }catch{ if($k -ge 30){ throw }; Start-Sleep -Milliseconds 500 } }\n" +
+            "for(;;){ $cr++; try{ $raw=[IO.File]::ReadAllBytes($h); break }catch [System.IO.IOException]{ if($cr -ge 20){ throw }; Start-Sleep -Milliseconds 500 } }\n" +
             "$t=$e.GetString($raw)\n" +
+            "if(-not $t.Contains('" + HostsBlockStart + "')){ Done 0 'no block' '' }\n" +
             "$b=New-Object Text.StringBuilder; $i=0; $s=$false\n" +
             "while($i -lt $t.Length){ $n=$t.IndexOf([char]10,$i); $j=$(if($n -lt 0){$t.Length}else{$n+1}); $r=$t.Substring($i,$j-$i); $l=$r.TrimEnd([char]13,[char]10); $i=$j; if(-not $s -and $l.StartsWith('# >>> YUMRAM ad and tracker blocking')){ $s=$true; continue }; if($s){ if($l.StartsWith('# <<< YUMRAM ad and tracker blocking')){ $s=$false; continue }; if($l -match '^(0\\.0\\.0\\.0[ \\t]+\\S+|#.*)$'){ continue }; $s=$false }; [void]$b.Append($r) }\n" +
             "$x=$e.GetBytes($b.ToString())\n" +
-            "for($k=1;;$k++){ try{ [IO.File]::WriteAllBytes($h,$x); break }catch{ if($k -ge 30){ throw }; Start-Sleep -Milliseconds 500 } }\n" +
-            "for($k=1;;$k++){ try{ $raw=[IO.File]::ReadAllBytes($h); break }catch{ if($k -ge 30){ throw }; Start-Sleep -Milliseconds 500 } }\n" +
-            "if($e.GetString($raw).Contains('" + HostsBlockStart + "')){ exit 3 }\n" +
+            "for(;;){ $cw++; try{ [IO.File]::WriteAllBytes($h,$x); break }catch [System.IO.IOException]{ if($cw -ge 20){ throw }; Start-Sleep -Milliseconds 500 } }\n" +
+            "for($k=1;;$k++){ try{ $raw=[IO.File]::ReadAllBytes($h); break }catch [System.IO.IOException]{ if($k -ge 20){ throw }; Start-Sleep -Milliseconds 500 } }\n" +
+            "if($e.GetString($raw).Contains('" + HostsBlockStart + "')){ Done 3 'still there' 'The block was still in the file after writing.' }\n" +
             "try{ Clear-DnsClientCache }catch{}\n" +
-            "exit 0\n";
+            "Done 0 'removed' ''\n" +
+            "}catch{ $m=$_.Exception; while($m.InnerException){ $m=$m.InnerException }; Done 1 'failed' $m.Message }\n";
     }
 
     // The uninstaller's own short record (the YUMRAM folder and its log are gone by the end): %TEMP%\YUMRAM-uninstall.log.

@@ -65,42 +65,55 @@ try{
     # 4. The uninstaller removes the block the same way: its real script (YumramLauncher.HostsBlockScript, from the
     #    launcher's source compiled as a library that is only loaded here - no built program is started) run on a copy.
     $cs=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs'))
-    Assert-That ($cs -match 'vpnNote \+= RemoveHostsBlock\(\);' -and $cs -match ('const string HostsBlockStart = "{0}";' -f [regex]::Escape($script:SysHostsStart)) -and $cs -match 'string script = HostsBlockScript\(null\);') 'The uninstaller removes YUMRAM''s block with the script tested here.'
+    Assert-That ($cs -match 'vpnNote \+= RemoveHostsBlock\(silent\);' -and $cs -match ('const string HostsBlockStart = "{0}";' -f [regex]::Escape($script:SysHostsStart)) -and $cs -match 'string script = HostsBlockScript\(null, resultFile\);') 'The uninstaller removes YUMRAM''s block with the script tested here.'
+    # 5.28.9 (QA uninstall test): the exit code, the result file and the hosts file are checked; one more try on failure
+    # (with /S without asking, otherwise only on Yes); what is left is said plainly in both modes and logged.
+    $rb=[regex]::Match($cs,'static string RemoveHostsBlock\(bool silent\)[\s\S]*?\r?\n    \}\r?\n').Value
+    Assert-That ($rb -match 'for \(int run = 1; run <= 2; run\+\+\)' -and $rb -match 'code = p\.ExitCode' -and $rb -match 'still = HostsHasBlock\(hosts\)' -and $rb -match 'LastLine\(resultFile\)' -and $rb -match 'MessageBox\.Show\(HostsRetryQuestion' -and $rb -match 'if \(silent\) MessageBox\.Show\(note' -and $rb -match 'UninstallLog\("hosts file: try "') 'The uninstaller reads the exit code and the result file, offers one more try and tells the user.'
     $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     if(-not (Test-Path -LiteralPath $csc)){ $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
     $lib=Join-Path $tmp 'launcher.dll'
     $o=& $csc /nologo /target:library ('/out:'+$lib) /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.IO.Compression.dll (Join-Path $repoRoot 'Launcher\YumramLauncher.cs') (Join-Path $repoRoot 'Launcher\SafeZip.cs') 2>&1
     Assert-That ($LASTEXITCODE -eq 0) ('The launcher compiles: '+(($o | Out-String).Trim()))
     $L=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($lib)).GetType('YumramLauncher'); $nps=[Reflection.BindingFlags]'NonPublic,Public,Static'
-    $gen=$L.GetMethod('HostsBlockScript',$nps); $noteFn=$L.GetMethod('HostsResultNote',$nps)
-    Assert-That ($null -ne $gen -and $null -ne $noteFn) 'The uninstaller''s script can be run on a copy and its result is checked.'
-    Assert-That (([string]$gen.Invoke($null,[object[]]@([string]$null))) -match "Join-Path \(\[Environment\]::SystemDirectory\) 'drivers\\etc\\hosts'") 'Without a test path the script works on the real hosts file.'
+    $gen=$L.GetMethod('HostsBlockScript',$nps); $noteFn=$L.GetMethod('HostsResultNote',$nps); $lastFn=$L.GetMethod('LastLine',$nps)
+    Assert-That ($null -ne $gen -and $null -ne $noteFn -and $null -ne $lastFn) 'The uninstaller''s script can be run on a copy and its result is checked.'
+    Assert-That (([string]$gen.Invoke($null,[object[]]@($null,$null))) -match "Join-Path \(\[Environment\]::SystemDirectory\) 'drivers\\etc\\hosts'") 'Without a path the script works on the real hosts file.'
+    $rf=Join-Path $tmp 'YUMRAM-uninstall-hosts.txt'
+    # HoldMs: another program has the file open for reading that long (-1: until the script ends).
     $runHosts={ param([int]$HoldMs)
-        $ps=[string]$gen.Invoke($null,[object[]]@([string]$f)); $hold=$null
-        if($HoldMs){ $hold=New-Object IO.FileStream($f,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read) }   # another program reading it
+        if(Test-Path -LiteralPath $rf){ Remove-Item -LiteralPath $rf -Force }
+        $ps=[string]$gen.Invoke($null,[object[]]@([string]$f,[string]$rf)); $hold=$null
+        if($HoldMs){ $hold=New-Object IO.FileStream($f,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read) }
         try{
             $p=Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand',([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($ps))) -WindowStyle Hidden -PassThru
             [void]$p.Handle
-            if($HoldMs){ Start-Sleep -Milliseconds $HoldMs }
+            if($HoldMs -gt 0){ Start-Sleep -Milliseconds $HoldMs } elseif($HoldMs -lt 0){ [void]$p.WaitForExit(60000) }
         }finally{ if($hold){ $hold.Dispose() } }
         Assert-That ($p.WaitForExit(60000)) 'The uninstaller''s script finished.'
-        return $p.ExitCode
+        return [pscustomobject]@{ Code=$p.ExitCode; Line=[string]$lastFn.Invoke($null,[object[]]@([string]$rf)) }
     }
     $copy=Add-SysHostsBlock -Text $broken -Domains @('z.example.com') -Sources @('Test')
+    $removed=Remove-SysHostsBlock -Text $copy
     [IO.File]::WriteAllBytes($f,$enc.GetBytes($copy))
-    $code=& $runHosts 0
-    Assert-That ($code -eq 0 -and $enc.GetString([IO.File]::ReadAllBytes($f)) -ceq (Remove-SysHostsBlock -Text $copy)) ('The uninstaller leaves exactly what Turn off leaves (exit {0}).' -f $code)
+    $x=& $runHosts 0
+    Assert-That ($x.Code -eq 0 -and $x.Line -match '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \| removed \| exit 0 \| read tries 1 \| write tries 1 \|$' -and $enc.GetString([IO.File]::ReadAllBytes($f)) -ceq $removed) ('The uninstaller leaves exactly what Turn off leaves: {0}' -f $x.Line)
     # 5.28.9 (QA uninstall test): while another program had the hosts file open, the write failed at once, the script
-    # ended with an error nobody read, and the block stayed. Now it tries again and says how it went.
+    # ended with an error nobody read, and the block stayed. Now it tries again for up to 10 s and says how it went.
     [IO.File]::WriteAllBytes($f,$enc.GetBytes($copy))
-    $code=& $runHosts 2500
-    Assert-That ($code -eq 0 -and $enc.GetString([IO.File]::ReadAllBytes($f)) -ceq (Remove-SysHostsBlock -Text $copy)) ('The block is removed also when the file was in use for a moment (exit {0}).' -f $code)
+    $x=& $runHosts 3000
+    $tries=[int][regex]::Match($x.Line,'write tries (\d+)').Groups[1].Value
+    Assert-That ($x.Code -eq 0 -and $x.Line -match '\| removed \| exit 0 \|' -and $tries -gt 1 -and $enc.GetString([IO.File]::ReadAllBytes($f)) -ceq $removed) ('In use for 3 s: removed on a later try: {0}' -f $x.Line)
+    [IO.File]::WriteAllBytes($f,$enc.GetBytes($copy))
+    $x=& $runHosts -1
+    Assert-That ($x.Code -eq 1 -and $x.Line -match '\| failed \| exit 1 \| read tries 1 \| write tries 20 \| \S' -and $enc.GetString([IO.File]::ReadAllBytes($f)) -ceq $copy) ('In use the whole time: a clean failure with the error text, the file unchanged: {0}' -f $x.Line)
     [IO.File]::WriteAllBytes($f,$enc.GetBytes($orig))
-    $code=& $runHosts 0
-    Assert-That ($code -eq 0 -and $enc.GetString([IO.File]::ReadAllBytes($f)) -ceq $orig) 'A file without the block is left exactly as it was.'
+    $x=& $runHosts 0
+    Assert-That ($x.Code -eq 0 -and $x.Line -match '\| no block \| exit 0 \|' -and $enc.GetString([IO.File]::ReadAllBytes($f)) -ceq $orig) ('A file without the block is left exactly as it was: {0}' -f $x.Line)
+    Assert-That ([string]$lastFn.Invoke($null,[object[]]@([string](Join-Path $tmp 'none.txt'))) -eq 'no result line') 'No result file: said so in the log.'
     Assert-That ([string]$noteFn.Invoke($null,[object[]]@(0,$false)) -eq '') 'Removed: nothing to tell.'
     $n1=[string]$noteFn.Invoke($null,[object[]]@(1,$true)); $n2=[string]$noteFn.Invoke($null,[object[]]@(2,$true))
-    Assert-That ($n1 -match 'could not be removed' -and $n1 -match [regex]::Escape('drivers\etc\hosts') -and $n1 -match '"end" line' -and $n2 -match 'link') 'Still there: the user is told and gets the manual steps.'
+    Assert-That ($n1 -match 'still in the hosts file' -and $n1 -match [regex]::Escape('drivers\etc\hosts') -and $n1 -match '"end" line' -and $n2 -match 'link') 'Still there: the user is told and gets the manual steps.'
 
     # 5. Wiring.
     $sec=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
