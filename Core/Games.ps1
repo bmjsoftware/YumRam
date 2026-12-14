@@ -212,7 +212,14 @@ function Get-YumInstalledRamGB {
     # 5.28.9 (CEO, I3): the memory INSTALLED in the PC (the sum of its memory modules, Win32_PhysicalMemory), in whole GB:
     # a 16 GB laptop is 16, not the 15.4 GB Windows can use after the built-in graphics takes its share. When the modules
     # cannot be read: the usable amount, rounded. 0 = not known. -Modules / -Visible: stand-ins for tests (bytes).
+    # 5.28.9 (G1): the automatic memory goal uses it too - this PC's answer is read once per run ($script:YumInstalledRamGB).
     param([object]$Modules=$null,[object]$Visible=$null)
+    if($null -eq $Modules -and $null -eq $Visible){
+        if($null -ne $script:YumInstalledRamGB){ return $script:YumInstalledRamGB }
+        $script:YumInstalledRamGB=Get-YumInstalledRamGB -Modules $null -Visible 0
+        if($script:YumInstalledRamGB -le 0){ $script:YumInstalledRamGB=Get-YumInstalledRamGB -Modules @() -Visible $null }
+        return $script:YumInstalledRamGB
+    }
     try{
         if($null -eq $Modules){ $Modules=@(Get-CimInstance Win32_PhysicalMemory -ErrorAction Stop | ForEach-Object { [double]$_.Capacity }) }
         $sum=0.0; foreach($m in @($Modules)){ $sum+=[double]$m }
@@ -224,6 +231,7 @@ function Get-YumInstalledRamGB {
     }catch{}
     return 0
 }
+$script:YumInstalledRamGB=$null
 
 function Get-YumPowerModeName {
     # 5.28.9 (CEO, I4): Windows' power mode (Settings > System > Power), only as one of its fixed names: Best performance /
