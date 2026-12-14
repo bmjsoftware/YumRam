@@ -775,9 +775,12 @@ function Show-YumSettings {
         # only shows, read-only, what the switch shares (both kinds). The switch turns sharing on or off.
         $ui.CommunityShareNow.Add_Click({param($s,$e) try{ [void](Show-YumCommunityShareDialog -ViewOnly) }catch{ Write-YumLogException -Context 'See what is shared failed' -Exception $_.Exception } })
         # 5.28.9 (QA, CEO): a game tips "off" saved before 5.28.9 has no switch any more - show it, with "Turn on".
-        $tipsRow=$window.FindName('TipsOffRow'); $tipsOn=$window.FindName('TipsTurnOn')
-        if($null -ne $tipsRow){ Update-YumTipsOffRow -Row $tipsRow }
-        if($null -ne $tipsOn){ $tipsOn.Tag=$tipsRow; $tipsOn.Add_Click({param($s,$e) try{ if(Enable-YumSharedResults){ [void](Save-YumConfig) }; Update-YumTipsOffRow -Row $s.Tag; Show-YumToast -Text 'The weekly game tips file is on again.' }catch{ Write-YumLogException -Context 'Game tips file could not be turned on' -Exception $_.Exception } }) }
+        # The same line in Privacy and data, where people look (CEO), only while update checks are on.
+        $tipsRows=@{Updates=$window.FindName('TipsOffRow');Privacy=$window.FindName('PrivacyTipsOffRow')}
+        Update-YumTipsOffRow -Row $tipsRows.Updates; Update-YumTipsOffRow -Row $tipsRows.Privacy -OnlyWithUpdates
+        foreach($tipsOn in @($window.FindName('TipsTurnOn'),$window.FindName('PrivacyTipsTurnOn'))){
+            if($null -ne $tipsOn){ $tipsOn.Tag=$tipsRows; $tipsOn.Add_Click({param($s,$e) try{ if(Enable-YumSharedResults){ [void](Save-YumConfig) }; Update-YumTipsOffRow -Row $s.Tag.Updates; Update-YumTipsOffRow -Row $s.Tag.Privacy -OnlyWithUpdates; Show-YumToast -Text 'The weekly game tips file is on again.' }catch{ Write-YumLogException -Context 'Game tips file could not be turned on' -Exception $_.Exception } }) }
+        }
         # 5.28.9 (owner: one switch instead of three): ticking it shows the exact text of both kinds first and asks the one
         # yes or no ("No thanks" turns it back off). Unticking stops sending at once and drops what was not sent yet -
         # it does not wait for Save.
@@ -965,8 +968,12 @@ function Test-YumTipsTurnedOff {
 
 function Update-YumTipsOffRow {
     # Settings › General › Updates: "Game tips file: off (you turned it off before). [Turn on]" only while that off exists.
-    param($Row)
-    if($null -ne $Row){ $Row.Visibility=$(if(Test-YumTipsTurnedOff){'Visible'}else{'Collapsed'}) }
+    # Settings › Privacy and data (-OnlyWithUpdates): the same, only while update checks are also on (CEO).
+    param($Row,[switch]$OnlyWithUpdates)
+    if($null -eq $Row){ return }
+    $show=(Test-YumTipsTurnedOff)
+    if($show -and $OnlyWithUpdates){ $show=$false; try{ $show=[bool]$script:Yum.Config['UpdateCheckEnabled'] }catch{} }
+    $Row.Visibility=$(if($show){'Visible'}else{'Collapsed'})
 }
 
 function Set-YumAboutPrivacyState {

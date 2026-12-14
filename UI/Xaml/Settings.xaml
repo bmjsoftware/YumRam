@@ -399,6 +399,11 @@
           <TextBlock Text="Everything else" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <TextBlock x:Name="PrivacyUpdates" Text="Update checks: set under General › Updates." TextWrapping="Wrap"/>
+            <!-- 5.28.9 (CEO): the same as under General › Updates, where people look for privacy; only with update checks on. -->
+            <WrapPanel x:Name="PrivacyTipsOffRow" Margin="0,8,0,0" Visibility="Collapsed">
+              <TextBlock Text="Game tips file: off (you turned it off before)." Style="{StaticResource Detail}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+              <Button x:Name="PrivacyTipsTurnOn" Content="Turn on" Style="{StaticResource GhostButton}" AutomationProperties.Name="Turn the game tips file on"/>
+            </WrapPanel>
             <TextBlock Text="The VPN, speed tests, DNS test, VirusTotal look-ups and Report a problem go online only when you use them. The privacy policy lists every one, what it contacts and what is sent." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
             <TextBlock Text="Settings, logs, statistics and learned data stay in the YUMRAM folder on this PC and are never uploaded." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
             <WrapPanel Margin="0,14,0,0">

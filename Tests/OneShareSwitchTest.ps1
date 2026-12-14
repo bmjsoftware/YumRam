@@ -251,13 +251,23 @@ try{
     $c['CommunityUseShared']=$false
     Update-YumTipsOffRow -Row $row
     Assert-That ([string]$row.Visibility -eq 'Visible' -and -not (Test-YumUseSharedResults)) 'A saved off: the line shows, and the tips file is not used.'
+    # CEO: the same line in Privacy and data, where people look - only while update checks are on too
+    $prX=& $nodeOf $sxDoc 'PrivacyTipsOffRow'; $prB=& $nodeOf $sxDoc 'PrivacyTipsTurnOn'; $prBefore=@($prX.SelectNodes('preceding-sibling::*'))
+    Assert-That ($null -ne $prX -and [string]$prX.Visibility -eq 'Collapsed' -and [string]@($prX.SelectNodes('*'))[0].Text -eq 'Game tips file: off (you turned it off before).' -and [string]$prB.Content -eq 'Turn on' -and [string]$prBefore[-1].Name -eq 'PrivacyUpdates') 'Privacy and data: the same line and "Turn on", under the update-check line, hidden by default.'
+    $prow=New-Object System.Windows.Controls.WrapPanel
+    Update-YumTipsOffRow -Row $prow -OnlyWithUpdates
+    Assert-That ([string]$prow.Visibility -eq 'Visible') 'Privacy and data shows it while the off is saved and update checks are on.'
+    $c['UpdateCheckEnabled']=$false; Update-YumTipsOffRow -Row $prow -OnlyWithUpdates; Update-YumTipsOffRow -Row $row
+    Assert-That ([string]$prow.Visibility -eq 'Collapsed' -and [string]$row.Visibility -eq 'Visible') 'With update checks off: hidden in Privacy and data (turning updates on comes first), still shown under Updates.'
+    $c['UpdateCheckEnabled']=$true
     Assert-That ((Test-YumTipsTurnedOff) -and -not (Test-YumTipsTurnedOff -Config @{CommunityUseShared=$true}) -and -not (Test-YumTipsTurnedOff -Config @{}) -and -not (Test-YumTipsTurnedOff -Config $null)) 'Only a saved false counts as "turned off before".'
     $dlgSrc=[IO.File]::ReadAllText((Join-Path $repo 'UI\Dialogs.ps1'))
-    Assert-That ($dlgSrc.Contains('$tipsOn.Add_Click({param($s,$e) try{ if(Enable-YumSharedResults){ [void](Save-YumConfig) }; Update-YumTipsOffRow -Row $s.Tag;')) '"Turn on" clears the saved off, saves and hides the line.'
+    Assert-That ($dlgSrc.Contains('$tipsOn.Add_Click({param($s,$e) try{ if(Enable-YumSharedResults){ [void](Save-YumConfig) }; Update-YumTipsOffRow -Row $s.Tag.Updates; Update-YumTipsOffRow -Row $s.Tag.Privacy -OnlyWithUpdates;') -and $dlgSrc.Contains('foreach($tipsOn in @($window.FindName(''TipsTurnOn''),$window.FindName(''PrivacyTipsTurnOn''))){')) '"Turn on" (either place) clears the saved off, saves and hides both lines.'
     Assert-That (-not ($dlgSrc -match 'UpdateCheckEnabled\.IsChecked -and -not \[bool\]\$script:Yum\.Config\[''UpdateCheckEnabled''\]\)\{ \[void\]\(Enable-YumSharedResults\)')) 'No silent route: ticking the update check again does not clear it behind your back.'
     Assert-That (Enable-YumSharedResults) 'Turn on: the saved off is cleared.'
     Update-YumTipsOffRow -Row $row
-    Assert-That ([string]$row.Visibility -eq 'Collapsed' -and (Test-YumUseSharedResults) -and -not (Enable-YumSharedResults)) 'After "Turn on": the line is gone and the tips file is used again.'
+    Update-YumTipsOffRow -Row $prow -OnlyWithUpdates
+    Assert-That ([string]$row.Visibility -eq 'Collapsed' -and [string]$prow.Visibility -eq 'Collapsed' -and (Test-YumUseSharedResults) -and -not (Enable-YumSharedResults)) 'After "Turn on": both lines are gone and the tips file is used again.'
     # ... and the next check really downloads it (update check on; a stand-in for the download, nothing goes online)
     $fetched=New-Object System.Collections.Generic.List[string]
     $feed=('{{"Schema":{0},"Cpus":[]}}' -f $script:YumCommunitySchema)
