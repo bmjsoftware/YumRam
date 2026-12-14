@@ -62,18 +62,45 @@ try{
     $r=New-YumHostsBlockRow -Status ([pscustomobject]@{On=$true;Count=9000;Added=(Get-Date).AddDays(-60)}); Assert-That ($r.Action -eq 'adblockupdate' -and $r.State -eq 'Warning' -and $r.ActionText -eq 'Update the list') 'An old list: the row offers Update the list.'
     Assert-That ($script:SysHostsStart -ceq $script:YumHostsBlockStart) 'The page and the helper use the same marker.'
 
-    # 4. The uninstaller removes the block the same way (its script, run on a copy).
+    # 4. The uninstaller removes the block the same way: its real script (YumramLauncher.HostsBlockScript, from the
+    #    launcher's source compiled as a library that is only loaded here - no built program is started) run on a copy.
     $cs=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs'))
-    Assert-That ($cs -match 'vpnNote \+= RemoveHostsBlock\(\);' -and $cs -match ('const string HostsBlockStart = "{0}";' -f [regex]::Escape($script:SysHostsStart))) 'The uninstaller removes YUMRAM''s block.'
-    $body=[regex]::Match($cs,'static string RemoveHostsBlock\(\)[\s\S]*?string script =([\s\S]*?);\r?\n').Groups[1].Value
-    $ps=(@([regex]::Matches($body,'"((?:[^"\\]|\\.)*)"') | ForEach-Object { [regex]::Unescape($_.Groups[1].Value) }) -join '')
-    Assert-That ($ps -match "drivers\\etc\\hosts'") 'Read the uninstaller''s script.'
-    $ps=$ps.Replace("`$h=Join-Path ([Environment]::SystemDirectory) 'drivers\etc\hosts'",("`$h='{0}'" -f $f))
+    Assert-That ($cs -match 'vpnNote \+= RemoveHostsBlock\(\);' -and $cs -match ('const string HostsBlockStart = "{0}";' -f [regex]::Escape($script:SysHostsStart)) -and $cs -match 'string script = HostsBlockScript\(null\);') 'The uninstaller removes YUMRAM''s block with the script tested here.'
+    $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    if(-not (Test-Path -LiteralPath $csc)){ $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+    $lib=Join-Path $tmp 'launcher.dll'
+    $o=& $csc /nologo /target:library ('/out:'+$lib) /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.IO.Compression.dll (Join-Path $repoRoot 'Launcher\YumramLauncher.cs') (Join-Path $repoRoot 'Launcher\SafeZip.cs') 2>&1
+    Assert-That ($LASTEXITCODE -eq 0) ('The launcher compiles: '+(($o | Out-String).Trim()))
+    $L=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($lib)).GetType('YumramLauncher'); $nps=[Reflection.BindingFlags]'NonPublic,Public,Static'
+    $gen=$L.GetMethod('HostsBlockScript',$nps); $noteFn=$L.GetMethod('HostsResultNote',$nps)
+    Assert-That ($null -ne $gen -and $null -ne $noteFn) 'The uninstaller''s script can be run on a copy and its result is checked.'
+    Assert-That (([string]$gen.Invoke($null,[object[]]@([string]$null))) -match "Join-Path \(\[Environment\]::SystemDirectory\) 'drivers\\etc\\hosts'") 'Without a test path the script works on the real hosts file.'
+    $runHosts={ param([int]$HoldMs)
+        $ps=[string]$gen.Invoke($null,[object[]]@([string]$f)); $hold=$null
+        if($HoldMs){ $hold=New-Object IO.FileStream($f,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read) }   # another program reading it
+        try{
+            $p=Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand',([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($ps))) -WindowStyle Hidden -PassThru
+            [void]$p.Handle
+            if($HoldMs){ Start-Sleep -Milliseconds $HoldMs }
+        }finally{ if($hold){ $hold.Dispose() } }
+        Assert-That ($p.WaitForExit(60000)) 'The uninstaller''s script finished.'
+        return $p.ExitCode
+    }
     $copy=Add-SysHostsBlock -Text $broken -Domains @('z.example.com') -Sources @('Test')
     [IO.File]::WriteAllBytes($f,$enc.GetBytes($copy))
-    $p=Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand',([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($ps))) -WindowStyle Hidden -PassThru
-    Assert-That ($p.WaitForExit(60000)) 'The uninstaller''s script finished.'
-    Assert-That ($enc.GetString([IO.File]::ReadAllBytes($f)) -ceq (Remove-SysHostsBlock -Text $copy)) 'The uninstaller leaves exactly what Turn off leaves.'
+    $code=& $runHosts 0
+    Assert-That ($code -eq 0 -and $enc.GetString([IO.File]::ReadAllBytes($f)) -ceq (Remove-SysHostsBlock -Text $copy)) ('The uninstaller leaves exactly what Turn off leaves (exit {0}).' -f $code)
+    # 5.28.9 (QA uninstall test): while another program had the hosts file open, the write failed at once, the script
+    # ended with an error nobody read, and the block stayed. Now it tries again and says how it went.
+    [IO.File]::WriteAllBytes($f,$enc.GetBytes($copy))
+    $code=& $runHosts 2500
+    Assert-That ($code -eq 0 -and $enc.GetString([IO.File]::ReadAllBytes($f)) -ceq (Remove-SysHostsBlock -Text $copy)) ('The block is removed also when the file was in use for a moment (exit {0}).' -f $code)
+    [IO.File]::WriteAllBytes($f,$enc.GetBytes($orig))
+    $code=& $runHosts 0
+    Assert-That ($code -eq 0 -and $enc.GetString([IO.File]::ReadAllBytes($f)) -ceq $orig) 'A file without the block is left exactly as it was.'
+    Assert-That ([string]$noteFn.Invoke($null,[object[]]@(0,$false)) -eq '') 'Removed: nothing to tell.'
+    $n1=[string]$noteFn.Invoke($null,[object[]]@(1,$true)); $n2=[string]$noteFn.Invoke($null,[object[]]@(2,$true))
+    Assert-That ($n1 -match 'could not be removed' -and $n1 -match [regex]::Escape('drivers\etc\hosts') -and $n1 -match '"end" line' -and $n2 -match 'link') 'Still there: the user is told and gets the manual steps.'
 
     # 5. Wiring.
     $sec=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))

@@ -818,31 +818,75 @@ static class YumramLauncher
     // the block is there). Same rule as Core\Admin\SystemAdmin.ps1: a block without its end line stops at the first
     // line that is not one of its own, and everything else in the file stays byte for byte.
     const string HostsBlockStart = "# >>> YUMRAM ad and tracker blocking - start";
+    const string HostsManualSteps = " To remove it, open C:\\Windows\\System32\\drivers\\etc\\hosts as an administrator and delete everything from the \"YUMRAM ad and tracker blocking - start\" line to the \"end\" line.";
     static string RemoveHostsBlock()
     {
         string hosts = Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts");
-        try { if (!File.Exists(hosts) || !File.ReadAllText(hosts, System.Text.Encoding.GetEncoding(28591)).Contains(HostsBlockStart)) return ""; }
+        try { if (!File.Exists(hosts) || !HostsHasBlock(hosts)) return ""; }
         catch { return ""; }
         string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
-        string script =
-            "$ErrorActionPreference='Stop'\n" +
-            "$h=Join-Path ([Environment]::SystemDirectory) 'drivers\\etc\\hosts'\n" +
-            "if(([IO.File]::GetAttributes($h) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ exit 2 }\n" +
-            "$e=[Text.Encoding]::GetEncoding(28591); $t=$e.GetString([IO.File]::ReadAllBytes($h))\n" +
-            "$b=New-Object Text.StringBuilder; $i=0; $s=$false\n" +
-            "while($i -lt $t.Length){ $n=$t.IndexOf([char]10,$i); $j=$(if($n -lt 0){$t.Length}else{$n+1}); $r=$t.Substring($i,$j-$i); $l=$r.TrimEnd([char]13,[char]10); $i=$j; if(-not $s -and $l.StartsWith('# >>> YUMRAM ad and tracker blocking')){ $s=$true; continue }; if($s){ if($l.StartsWith('# <<< YUMRAM ad and tracker blocking')){ $s=$false; continue }; if($l -match '^(0\\.0\\.0\\.0[ \\t]+\\S+|#.*)$'){ continue }; $s=$false }; [void]$b.Append($r) }\n" +
-            "[IO.File]::WriteAllBytes($h,$e.GetBytes($b.ToString()))\n" +            "try{ Clear-DnsClientCache }catch{}\n";
+        string script = HostsBlockScript(null);
+        int code = -1;
         try
         {
             var p = Process.Start(new ProcessStartInfo(ps, "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script))) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
-            if (p != null) p.WaitForExit(60000);
+            if (p != null && p.WaitForExit(60000)) code = p.ExitCode;
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            return "\n\nYUMRAM's ad and tracker blocking stays in the hosts file because the administrator prompt was declined. To remove it, open C:\\Windows\\System32\\drivers\\etc\\hosts as an administrator and delete everything from the \"YUMRAM ad and tracker blocking - start\" line to the \"end\" line.";
+            UninstallLog("hosts file: the administrator prompt was declined; YUMRAM's ad and tracker blocking stays");
+            return "\n\nYUMRAM's ad and tracker blocking stays in the hosts file because the administrator prompt was declined." + HostsManualSteps;
         }
-        catch { }
-        return "";
+        catch (Exception e) { UninstallLog("hosts file: the removal could not start - " + e.Message); }
+        // 5.28.9 (QA uninstall test): the result is checked - before, a failed write ended silently and the block stayed.
+        bool still = code != 0;
+        try { still = HostsHasBlock(hosts); } catch { }
+        UninstallLog("hosts file: removal script exit " + code + (still ? " - YUMRAM's ad and tracker blocking is still there" : " - YUMRAM's ad and tracker blocking removed"));
+        return HostsResultNote(code, still);
+    }
+
+    static bool HostsHasBlock(string hosts)
+    {
+        return File.ReadAllText(hosts, System.Text.Encoding.GetEncoding(28591)).Contains(HostsBlockStart);
+    }
+
+    // The note the uninstaller shows when the block is still there after the removal ran (exit 0 = removed, 2 = the
+    // hosts file is a link and is left alone, anything else = it could not be changed).
+    internal static string HostsResultNote(int code, bool stillThere)
+    {
+        if (!stillThere) return "";
+        return "\n\nYUMRAM's ad and tracker blocking could not be removed from the hosts file" + (code == 2 ? " (it is a link, which YUMRAM leaves alone)." : " (another program kept it open or protects it).") + HostsManualSteps;
+    }
+
+    // The administrator script (also run by Tests\HostsUninstallTest.ps1 on a copy: testPath). Same rule as
+    // Core\Admin\SystemAdmin.ps1: a block without its end line stops at the first line that is not one of its own, and
+    // everything else stays byte for byte. 5.28.9 (QA uninstall test): a program that has the file open for a moment
+    // (the DNS client, an antivirus scan, another reader) made the write fail at once and silently - reading and
+    // writing are tried again for up to 15 s, the result is read back, and the exit code says what happened.
+    internal static string HostsBlockScript(string testPath)
+    {
+        string path = string.IsNullOrEmpty(testPath) ? "Join-Path ([Environment]::SystemDirectory) 'drivers\\etc\\hosts'" : "'" + testPath.Replace("'", "''") + "'";
+        return
+            "$ErrorActionPreference='Stop'\n" +
+            "$h=" + path + "\n" +
+            "if(([IO.File]::GetAttributes($h) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ exit 2 }\n" +
+            "$e=[Text.Encoding]::GetEncoding(28591)\n" +
+            "for($k=1;;$k++){ try{ $raw=[IO.File]::ReadAllBytes($h); break }catch{ if($k -ge 30){ throw }; Start-Sleep -Milliseconds 500 } }\n" +
+            "$t=$e.GetString($raw)\n" +
+            "$b=New-Object Text.StringBuilder; $i=0; $s=$false\n" +
+            "while($i -lt $t.Length){ $n=$t.IndexOf([char]10,$i); $j=$(if($n -lt 0){$t.Length}else{$n+1}); $r=$t.Substring($i,$j-$i); $l=$r.TrimEnd([char]13,[char]10); $i=$j; if(-not $s -and $l.StartsWith('# >>> YUMRAM ad and tracker blocking')){ $s=$true; continue }; if($s){ if($l.StartsWith('# <<< YUMRAM ad and tracker blocking')){ $s=$false; continue }; if($l -match '^(0\\.0\\.0\\.0[ \\t]+\\S+|#.*)$'){ continue }; $s=$false }; [void]$b.Append($r) }\n" +
+            "$x=$e.GetBytes($b.ToString())\n" +
+            "for($k=1;;$k++){ try{ [IO.File]::WriteAllBytes($h,$x); break }catch{ if($k -ge 30){ throw }; Start-Sleep -Milliseconds 500 } }\n" +
+            "for($k=1;;$k++){ try{ $raw=[IO.File]::ReadAllBytes($h); break }catch{ if($k -ge 30){ throw }; Start-Sleep -Milliseconds 500 } }\n" +
+            "if($e.GetString($raw).Contains('" + HostsBlockStart + "')){ exit 3 }\n" +
+            "try{ Clear-DnsClientCache }catch{}\n" +
+            "exit 0\n";
+    }
+
+    // The uninstaller's own short record (the YUMRAM folder and its log are gone by the end): %TEMP%\YUMRAM-uninstall.log.
+    static void UninstallLog(string line)
+    {
+        try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "YUMRAM-uninstall.log"), "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + line + Environment.NewLine); } catch { }
     }
 
     // 5.28.4 (#25): apps set to "Start later" were switched off in Windows' startup list and opened by YUMRAM - with
