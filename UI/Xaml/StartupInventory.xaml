@@ -38,15 +38,15 @@
     <!-- Filters. 5.28.9: the tick boxes have their own line, so the search box keeps its room on a narrow window. -->
     <StackPanel Grid.Row="2" Margin="0,0,0,10">
       <DockPanel>
-        <ComboBox x:Name="Category" DockPanel.Dock="Left" Width="250" Margin="0,0,10,0" VerticalAlignment="Center" ToolTip="Which kind of startup entry to show"/>
-        <ComboBox x:Name="Scope" DockPanel.Dock="Left" Width="150" Margin="0,0,10,0" VerticalAlignment="Center" ToolTip="This account, all users or the whole machine">
+        <ComboBox x:Name="Category" AutomationProperties.Name="Kind of startup entry" DockPanel.Dock="Left" Width="250" Margin="0,0,10,0" VerticalAlignment="Center" ToolTip="Which kind of startup entry to show"/>
+        <ComboBox x:Name="Scope" AutomationProperties.Name="Whose startup entries" DockPanel.Dock="Left" Width="150" Margin="0,0,10,0" VerticalAlignment="Center" ToolTip="This account, all users or the whole machine">
           <ComboBoxItem Content="Every scope" Tag="" IsSelected="True"/>
           <ComboBoxItem Content="This account" Tag="This account"/>
           <ComboBoxItem Content="All users" Tag="All users"/>
           <ComboBoxItem Content="Machine" Tag="Machine"/>
         </ComboBox>
         <Grid VerticalAlignment="Center">
-          <TextBox x:Name="Search" VerticalAlignment="Center" ToolTip="Type part of a name, file, publisher or command."/>
+          <TextBox x:Name="Search" AutomationProperties.Name="Search" VerticalAlignment="Center" ToolTip="Type part of a name, file, publisher or command."/>
           <TextBlock x:Name="SearchHint" Text="  Search names, files, publishers…" IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{StaticResource TextMuted}" FontSize="13" TextTrimming="CharacterEllipsis"/>
         </Grid>
       </DockPanel>

@@ -98,6 +98,15 @@ Test-Plain 'What''s on my PC research box' {
     $ok=Format-YumResearchSummary -Record ([pscustomobject]@{ResearchStatus='Organized';ResearchConfidence=92})
     Assert-That ($ok -eq "Lookup: Identified`nHow sure YUMRAM is: 92%") ("Identified, with how sure: {0}" -f $ok)
     Assert-That ((Format-YumResearchSummary -Record ([pscustomobject]@{ResearchStatus='Review'})) -eq 'Lookup: Not looked up yet') 'Not looked up yet, with the page''s own words.'
+    # 5.28.9 (QA): a program never looked up is stored as 'Not Researched' - the box, the list's columns and the page's
+    # status lines all say it in the page's own words, never the stored key or "research", "unresolved", "inventoried".
+    Assert-That ((Format-YumResearchSummary -Record ([pscustomobject]@{ResearchStatus='Not Researched'})) -eq 'Lookup: Not looked up yet') 'Not Researched reads "Not looked up yet".'
+    $ix=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Intelligence.xaml'))
+    Assert-That ($ix -match 'Binding="\{Binding ResearchStatus\}" Value="Not Researched"><Setter TargetName="StText" Property="Text" Value="Not looked up yet"/>') 'The Checked? column says "Not looked up yet" for Not Researched.'
+    Assert-That ($ix -match 'Binding="\{Binding Category\}" Value="Review Queue"><Setter TargetName="CatText" Property="Text" Value="Not looked up yet"/>') 'The Kind column says "Not looked up yet" for the Review Queue.'
+    foreach($old in 'RUN RESEARCH is executing','Research complete — classified','starting queued manual retry','Starting queued manual retry','unresolved items','items inventoried','No research is required','Saved knowledge loaded','automatic research timed out','automatic research can retry','Results were organized from the successful portions'){
+        Assert-That (-not $d.Contains($old)) ("What's on my PC no longer says: {0}" -f $old)
+    }
 }
 Test-Plain 'Window failures' {
     $d=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))

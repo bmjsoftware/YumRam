@@ -19,5 +19,5 @@ if($null -eq (Get-ButtonContent 'RunResearch')){ throw 'Run Research button miss
 foreach($forbidden in @('FreshScan','ClearResearchCache','ClearKnowledge','ClearRescan','RetryResearch')) { if($xamlText.Contains('Name="'+$forbidden+'"')) { throw ('Forbidden Intelligence control remains: '+$forbidden) } }
 if($scanner -match '\[switch\]\$Research') { throw 'Scanner still exposes a research execution switch; research must be orchestrated by the Intelligence layer.' }
 if($scanner -match 'if\(-not \$SkipResearch\)') { throw 'Scanner still defaults into research.' }
-if(-not $dialogs.Contains('automatically researching')){ throw 'Scan path does not automatically queue unresolved research.' }
+if(-not $dialogs.Contains('now looking up {0} programs')){ throw 'Scan path does not automatically queue unresolved research.' }
 'PASS'

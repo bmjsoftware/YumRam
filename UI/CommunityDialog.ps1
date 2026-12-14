@@ -100,7 +100,7 @@ function Show-YumCommunityShareDialog {
         <TextBlock Text="EXACTLY WHAT IS SHARED" Style="{StaticResource StatLabel}"/>
       </DockPanel>
     </StackPanel>
-    <TextBox x:Name="Data" Grid.Row="1" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Surface2}" Foreground="{StaticResource Text}" BorderThickness="0" Padding="8"/>
+    <TextBox x:Name="Data" AutomationProperties.Name="Exactly what is shared" Grid.Row="1" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Surface2}" Foreground="{StaticResource Text}" BorderThickness="0" Padding="8"/>
     <StackPanel Grid.Row="2" Margin="0,12,0,0">
       <TextBlock x:Name="How" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,10"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">

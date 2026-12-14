@@ -16,11 +16,19 @@
         Title="YUMRAM - What's on my PC" Width="1320" Height="880" MinWidth="1100" MinHeight="720" WindowStartupLocation="CenterOwner"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
-    <Style x:Key="Counter" TargetType="Border" BasedOn="{StaticResource Card}">
-      <Setter Property="Padding" Value="12,10"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="Cursor" Value="Hand"/>
-      <!-- 5.28.9: reachable with Tab; Enter or Space filters the list like a click (Set-YumKeyboardClick, UI\Shell.ps1) -->
-      <Setter Property="Focusable" Value="True"/><Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
-      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource Surface2}"/></Trigger></Style.Triggers>
+    <!-- 5.28.9 (QA): the summary cards are buttons drawn as cards, so a screen reader finds them by name (a plain Border
+         is not shown to screen readers at all) and Tab, Enter and Space work as on any button. -->
+    <Style x:Key="Counter" TargetType="Button">
+      <Setter Property="Background" Value="{StaticResource Surface}"/><Setter Property="BorderBrush" Value="{StaticResource Line}"/><Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Foreground" Value="{StaticResource Text}"/><Setter Property="Padding" Value="12,10"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="VerticalContentAlignment" Value="Top"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12" Padding="{TemplateBinding Padding}">
+          <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+        </Border>
+        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{StaticResource Surface2}"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style x:Key="CounterValue" TargetType="TextBlock" BasedOn="{StaticResource StatValue}"><Setter Property="FontSize" Value="22"/></Style>
     <!-- 5.28.9: on a narrow window the card names wrap onto two lines instead of being cut off -->
@@ -67,25 +75,25 @@
 
     <!-- Summary cards: Tag = the Show filter each card applies when clicked -->
     <UniformGrid x:Name="CounterStrip" Grid.Row="2" Columns="8" Margin="0,0,-8,12">
-      <Border Style="{StaticResource Counter}" Tag="All Items" ToolTip="Everything YUMRAM knows about on this PC (running now and saved). Click to show all."><StackPanel><TextBlock Text="All items" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ScannedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Organized" ToolTip="YUMRAM knows what these are. Click to show them."><StackPanel><TextBlock Text="Identified" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ResolvedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Protected" ToolTip="Windows, security, drivers and games. YUMRAM never touches these. Click to show them."><StackPanel><TextBlock Text="Never touched" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ProtectedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Review Queue" ToolTip="Not looked up yet. Identify programs checks them for you. Click to show them."><StackPanel><TextBlock Text="Not looked up yet" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ReviewCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Unknown" ToolTip="Could not be identified. YUMRAM leaves them alone; use Search the web or Open file location to check them. Click to show them."><StackPanel><TextBlock Text="Not identified" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="UnknownCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Researching" ToolTip="Being looked up right now. Click to show them."><StackPanel><TextBlock Text="Checking now" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ResearchingCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Cached / Knowledge" ToolTip="Recognised from what YUMRAM already learned, so no new lookup was needed. Click to show them."><StackPanel><TextBlock Text="Already known" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="CachedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Research Errors" ToolTip="The lookup did not work this time (for example no internet). They are tried again next scan. Click to show them."><StackPanel><TextBlock Text="Will retry" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ResearchErrorCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
+      <Button Style="{StaticResource Counter}" Tag="All Items" AutomationProperties.Name="All items" ToolTip="Everything YUMRAM knows about on this PC (running now and saved). Click to show all."><StackPanel><TextBlock Text="All items" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ScannedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Organized" AutomationProperties.Name="Identified" ToolTip="YUMRAM knows what these are. Click to show them."><StackPanel><TextBlock Text="Identified" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ResolvedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Protected" AutomationProperties.Name="Never touched" ToolTip="Windows, security, drivers and games. YUMRAM never touches these. Click to show them."><StackPanel><TextBlock Text="Never touched" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ProtectedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Review Queue" AutomationProperties.Name="Not looked up yet" ToolTip="Not looked up yet. Identify programs checks them for you. Click to show them."><StackPanel><TextBlock Text="Not looked up yet" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ReviewCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Unknown" AutomationProperties.Name="Not identified" ToolTip="Could not be identified. YUMRAM leaves them alone; use Search the web or Open file location to check them. Click to show them."><StackPanel><TextBlock Text="Not identified" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="UnknownCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Researching" AutomationProperties.Name="Checking now" ToolTip="Being looked up right now. Click to show them."><StackPanel><TextBlock Text="Checking now" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ResearchingCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Cached / Knowledge" AutomationProperties.Name="Already known" ToolTip="Recognised from what YUMRAM already learned, so no new lookup was needed. Click to show them."><StackPanel><TextBlock Text="Already known" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="CachedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Research Errors" AutomationProperties.Name="Will retry" ToolTip="The lookup did not work this time (for example no internet). They are tried again next scan. Click to show them."><StackPanel><TextBlock Text="Will retry" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ResearchErrorCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
     </UniformGrid>
 
     <!-- Filter bar -->
     <Grid Grid.Row="3" Margin="0,0,0,12">
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="210"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <TextBlock Text="Show" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="2,0,10,0"/>
-      <ComboBox x:Name="Filter" Grid.Column="1" ToolTip="Choose which items to show" Margin="0,0,8,0">
+      <ComboBox x:Name="Filter" AutomationProperties.Name="Which items to show" Grid.Column="1" ToolTip="Choose which items to show" Margin="0,0,8,0">
         <ComboBoxItem Content="Overview"/><ComboBoxItem Content="Not looked up yet" Tag="Review Queue"/><ComboBoxItem Content="Needs Research"/><ComboBoxItem Content="Researching"/><ComboBoxItem Content="Research Errors"/><ComboBoxItem Content="Cached / Knowledge"/><ComboBoxItem Content="Organized"/><ComboBoxItem Content="Unknown"/><ComboBoxItem Content="Protected"/><ComboBoxItem Content="Games"/><ComboBoxItem Content="Apps"/><ComboBoxItem Content="Services"/><ComboBoxItem Content="Startup"/><ComboBoxItem Content="Drivers / Hardware"/><ComboBoxItem Content="Processes"/><ComboBoxItem Content="All Items"/>
       </ComboBox>
       <Grid Grid.Column="2">
-        <TextBox x:Name="Search" ToolTip="Search names, publishers, categories or research notes"/>
+        <TextBox x:Name="Search" AutomationProperties.Name="Search" ToolTip="Search names, publishers, categories or research notes"/>
         <TextBlock Text="  Search by name, publisher, category or notes" TextTrimming="CharacterEllipsis" IsHitTestVisible="False" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" FontSize="13">
           <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
             <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Search}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
@@ -124,6 +132,7 @@
                   <DataTrigger Binding="{Binding Category}" Value="Protected"><Setter TargetName="CatText" Property="Text" Value="Part of Windows"/></DataTrigger>
                   <DataTrigger Binding="{Binding Category}" Value="Unknown / Quarantine"><Setter TargetName="CatText" Property="Text" Value="Not identified"/></DataTrigger>
                   <DataTrigger Binding="{Binding Category}" Value="Unknown"><Setter TargetName="CatText" Property="Text" Value="Not identified"/></DataTrigger>
+                    <DataTrigger Binding="{Binding Category}" Value="Review Queue"><Setter TargetName="CatText" Property="Text" Value="Not looked up yet"/></DataTrigger>
                 </DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
@@ -152,6 +161,7 @@
                 <DataTemplate.Triggers>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Organized"><Setter TargetName="StText" Property="Text" Value="Identified"/></DataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Review"><Setter TargetName="StText" Property="Text" Value="Not looked up yet"/></DataTrigger>
+                    <DataTrigger Binding="{Binding ResearchStatus}" Value="Not Researched"><Setter TargetName="StText" Property="Text" Value="Not looked up yet"/></DataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Unknown"><Setter TargetName="StText" Property="Text" Value="Not identified"/></DataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Research Error"><Setter TargetName="StText" Property="Text" Value="Will retry"/></DataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Researching"><Setter TargetName="StText" Property="Text" Value="Checking now"/></DataTrigger>
@@ -203,7 +213,7 @@
             <StackPanel>
               <TextBlock Text="Your decision" Style="{StaticResource SectionTitle}"/>
               <TextBlock Text="Override the category. Saved and reused on future scans." Style="{StaticResource Caption}" Margin="0,0,0,8" TextWrapping="Wrap"/>
-              <ComboBox x:Name="ManualCategory" SelectedIndex="-1">
+              <ComboBox x:Name="ManualCategory" AutomationProperties.Name="Category for this item" SelectedIndex="-1">
                 <ComboBoxItem Content="Games / Gaming"/><ComboBoxItem Content="User Background Apps"/><ComboBoxItem Content="Identified Applications"/><ComboBoxItem Content="Security"/><ComboBoxItem Content="Drivers / Hardware"/><ComboBoxItem Content="Startup Inventory"/><ComboBoxItem Content="Not looked up yet" Tag="Review Queue"/><ComboBoxItem Content="Unknown / Quarantine"/>
               </ComboBox>
               <Grid Margin="0,8,0,0">

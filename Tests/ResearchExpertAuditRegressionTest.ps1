@@ -15,5 +15,5 @@ if($research -notmatch 'function Get-YumResearchSafeProperty'){throw 'Research s
 if($research -match '\$cached\.Signature\b'){throw 'Unsafe cached Signature access remains.'}
 if($dialogs -match '\$r\.Signature\b' -and -not $dialogs.Contains("PSObject.Properties['Signature']")){throw 'Unsafe UI Signature access remains.'}
 if($dialogs -notmatch 'Ensure-YumIntelligenceRecordSchema -Record \$r'){throw 'Selection normalization missing.'}
-if($dialogs -notmatch 'RUN RESEARCH is executing'){throw 'Manual research execution UI contract missing.'}
+if($dialogs -notmatch 'Looking up \{0\} programs - what YUMRAM already knows first'){throw 'Manual research execution UI contract missing.'}
 Write-Host 'ResearchExpertAuditRegressionTest: PASS'

@@ -616,7 +616,7 @@
       <Setter.Value><ControlTemplate TargetType="Expander">
         <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8">
           <DockPanel>
-            <ToggleButton DockPanel.Dock="Top" IsChecked="{Binding IsExpanded,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}" Cursor="Hand" Focusable="True">
+            <ToggleButton DockPanel.Dock="Top" IsChecked="{Binding IsExpanded,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}" Cursor="Hand" Focusable="True" AutomationProperties.Name="{Binding Header,RelativeSource={RelativeSource TemplatedParent}}">
               <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
                 <Border x:Name="H" Background="Transparent" Padding="16,11">
                   <DockPanel>

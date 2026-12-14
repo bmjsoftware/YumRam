@@ -358,8 +358,10 @@ $mainSizes=New-Object System.Collections.ArrayList
 $problems=New-Object System.Collections.ArrayList
 function Add-LayoutProblem([string]$Page,[string]$Size,[string]$Kind,[string]$Element,[string]$Detail){ [void]$problems.Add([pscustomobject]@{Page=$Page;Size=$Size;Kind=$Kind;Element=$Element;Detail=$Detail}) }
 foreach($s in $screens){
-    $ww=$mwW; $wh=$mwH
-    if($ww -gt ($s.W-40)){ $ww=[math]::Max($mwMinW,$s.W-40) }; if($wh -gt ($s.H-40)){ $wh=[math]::Max($mwMinH,$s.H-40) }
+    # 5.28.9 (QA): the size YUMRAM really opens at - Set-YumWindowFit (UI\WindowChrome.ps1 Get-YumFitWindowBounds, at most
+    # 90 % of the work area), not the screen less 40 px: 1229 x 655 on the laptop, 1152 x 619 at 150 %.
+    $fit=Get-YumFitWindowBounds -Width $mwW -Height $mwH -MinWidth $mwMinW -MinHeight $mwMinH -Area ([pscustomobject]@{Left=0;Top=0;Width=$s.W;Height=$s.H}) -Center
+    $ww=[double]$fit.Width; $wh=[double]$fit.Height
     [void]$mainSizes.Add(@{Label=('{0} (window {1}x{2})' -f $s.Name,$ww,$wh);W=$ww;H=$wh})
     if($wh -gt $s.H -or $ww -gt $s.W){ Add-LayoutProblem 'Main window' $s.Name 'bigger than the screen' ('window {0}x{1}' -f $ww,$wh) ('the smallest main window is {0}x{1}; the screen has {2}x{3} above the taskbar, so the bottom {4} px are under the taskbar or off the screen' -f $mwMinW,$mwMinH,$s.W,$s.H,($wh-$s.H)) }
 }
@@ -367,6 +369,37 @@ foreach($s in $screens){
 function Invoke-LayoutPass($Root,[double]$W,[double]$H){
     for($k=0;$k -lt 3;$k++){ $Root.Measure((New-Object Windows.Size $W,$H)); $Root.Arrange((New-Object Windows.Rect 0,0,$W,$H)); $Root.UpdateLayout() }
 }
+$script:LayoutNamesDone=@{}
+function Test-LayoutNames([string]$Page,$PageRoot){
+    # 5.28.9 (QA): every button, box, list and clickable card a person can reach has a name a screen reader says - the
+    # name Windows' UI Automation gives it (its text, AutomationProperties.Name or what labels it). Once per page and tab.
+    if($script:LayoutNamesDone.ContainsKey($Page)){ return }; $script:LayoutNamesDone[$Page]=$true
+    $st=New-Object System.Collections.Generic.Stack[object]; $st.Push($PageRoot)
+    while($st.Count){
+        $el=$st.Pop()
+        if($el -is [System.Windows.UIElement] -and $el.Visibility -ne 'Visible'){ continue }
+        $inner=$false
+        if($el -is [System.Windows.FrameworkElement]){
+            $hand=($null -ne $el.Cursor -and [string]$el.Cursor -eq 'Hand')
+            $ctl=($el -is [System.Windows.Controls.Primitives.ButtonBase] -or $el -is [System.Windows.Controls.ComboBox] -or $el -is [System.Windows.Controls.Primitives.TextBoxBase] -or $el -is [System.Windows.Controls.Slider] -or $el -is [System.Windows.Controls.PasswordBox])
+            # Parts inside another control's own look (a list's arrow, a scroll bar's buttons) are read as that control.
+            $p=[System.Windows.Media.VisualTreeHelper]::GetParent($el)
+            while($p){ if($p -is [System.Windows.Controls.Primitives.ButtonBase] -or $p -is [System.Windows.Controls.ComboBox] -or $p -is [System.Windows.Controls.Primitives.ScrollBar] -or $p -is [System.Windows.Controls.Primitives.TextBoxBase]){ $inner=$true; break }; $p=[System.Windows.Media.VisualTreeHelper]::GetParent($p) }
+            if($el -is [System.Windows.Controls.GridViewColumnHeader] -and -not [string]$el.Content){ $inner=$true }
+            if(($ctl -or $hand) -and -not $inner){
+                $name=''; try{ $peer=[System.Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($el); if($peer){ $name=[string]$peer.GetName() } }catch{}
+                $id=if($el.Name){$el.Name}else{$el.GetType().Name}
+                if(-not $name.Trim()){ Add-LayoutProblem $Page 'all sizes' 'no screen-reader name' $id ('{0}; ToolTip ''{1}''' -f $el.GetType().Name,[string]$el.ToolTip) }
+                elseif($name.Trim() -notmatch '[A-Za-z0-9]'){ Add-LayoutProblem $Page 'all sizes' 'screen-reader name is only a symbol' $id ('name "{0}"' -f $name.Trim()) }
+            }
+        }
+        if($el -is [System.Windows.Media.Visual] -or $el -is [System.Windows.Media.Media3D.Visual3D]){
+            $n=[System.Windows.Media.VisualTreeHelper]::GetChildrenCount($el)
+            for($i=$n-1;$i -ge 0;$i--){ $st.Push([System.Windows.Media.VisualTreeHelper]::GetChild($el,$i)) }
+        }
+    }
+}
+
 function Test-LayoutAt([string]$Page,[string]$Size,$Root,$PageRoot,[double]$W,[double]$H){
     Invoke-LayoutPass $Root $W $H
     $tabs=@([YumLayoutProbe]::Tabs($PageRoot) | Where-Object { $_.Items.Count -gt 1 })
@@ -376,6 +409,7 @@ function Test-LayoutAt([string]$Page,[string]$Size,$Root,$PageRoot,[double]$W,[d
     foreach($r in $runs){
         $label=$Page
         if($null -ne $r.Tab){ $r.Tab.SelectedIndex=$r.Index; Invoke-LayoutPass $Root $W $H; $label=('{0} > {1}' -f $Page,$r.Name) }
+        Test-LayoutNames $label $PageRoot
         foreach($i in [YumLayoutProbe]::Check($Root,$PageRoot)){
             $pg=if($i.Area -eq 'shell'){'Main window (sidebar and footer)'}else{$label}
             Add-LayoutProblem $pg $Size $i.Kind $i.Element $i.Detail
@@ -452,6 +486,9 @@ try{
         }catch{ [void]$failedLoads.Add(('{0} ({1}): {2}' -f $key,$fn,$_.Exception.Message)) }
     }
     $null=Set-LayoutStandIns $mw $mainXaml.Xml
+    # 5.28.9 (QA): the Overview's big numbers at the widths real PCs show - the XAML's "-- GB" is far narrower than "12.34 GB".
+    $script:OverviewRealValues=[ordered]@{Available='12.34 GB';CpuSpeed='4.56 GHz';DiskFree='1,234 GB free';GpuName='GeForce RTX 3060 Laptop'}
+    foreach($k in $script:OverviewRealValues.Keys){ $c=$mw.FindName($k); Assert-That ($c -is [System.Windows.Controls.TextBlock]) ('The Overview has its {0} value.' -f $k); $c.Text=$script:OverviewRealValues[$k] }
     foreach($sz in $mainSizes){
         Set-YumSidebarCompact -Compact ($sz.W -lt $compactBelow)
         foreach($p in $pages){

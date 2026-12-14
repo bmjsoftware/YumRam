@@ -93,19 +93,19 @@
 
         <!-- What people come to About for. -->
         <UniformGrid Columns="5" Margin="0,0,-10,14">
-          <Button x:Name="WhatsNew" Style="{StaticResource LinkTile}" ToolTip="The release notes of every version, on GitHub.">
+          <Button x:Name="WhatsNew" AutomationProperties.Name="What's new" Style="{StaticResource LinkTile}" ToolTip="The release notes of every version, on GitHub.">
             <StackPanel><TextBlock Text="&#xE789;" Style="{StaticResource TileIcon}"/><TextBlock Text="What's new" Style="{StaticResource TileName}"/><TextBlock Text="Release notes" Style="{StaticResource TileHint}"/></StackPanel>
           </Button>
-          <Button x:Name="ReportProblem" Style="{StaticResource LinkTile}" ToolTip="Opens GitHub's bug-report form in your browser, filled in with YUMRAM's version, your Windows version, CPU, RAM and the last lines of the log (your user name, PC name and user folder are removed). You can read and edit everything there; nothing is posted until you press Create. Sending it on GitHub needs a free GitHub account; the report is also copied, so you can paste it somewhere else instead.">
+          <Button x:Name="ReportProblem" AutomationProperties.Name="Report a problem" Style="{StaticResource LinkTile}" ToolTip="Opens GitHub's bug-report form in your browser, filled in with YUMRAM's version, your Windows version, CPU, RAM and the last lines of the log (your user name, PC name and user folder are removed). You can read and edit everything there; nothing is posted until you press Create. Sending it on GitHub needs a free GitHub account; the report is also copied, so you can paste it somewhere else instead.">
             <StackPanel><TextBlock Text="&#xEBE8;" Style="{StaticResource TileIcon}"/><TextBlock Text="Report a problem" Style="{StaticResource TileName}"/><TextBlock Text="You check it before it is sent" Style="{StaticResource TileHint}"/></StackPanel>
           </Button>
-          <Button x:Name="EmailProblem" Style="{StaticResource LinkTile}" ToolTip="Opens your mail program addressed to bmjsoftware@gmail.com (subject: YUMRAM problem report) and copies the same report, cleaned of your user name, PC name, account and folder names. Paste it in, read it, then send. No account needed.">
+          <Button x:Name="EmailProblem" AutomationProperties.Name="E-mail a problem" Style="{StaticResource LinkTile}" ToolTip="Opens your mail program addressed to bmjsoftware@gmail.com (subject: YUMRAM problem report) and copies the same report, cleaned of your user name, PC name, account and folder names. Paste it in, read it, then send. No account needed.">
             <StackPanel><TextBlock Text="&#xE715;" Style="{StaticResource TileIcon}"/><TextBlock Text="E-mail a problem" Style="{StaticResource TileName}"/><TextBlock Text="No account needed" Style="{StaticResource TileHint}"/></StackPanel>
           </Button>
-          <Button x:Name="PrivacyDetails" Style="{StaticResource LinkTile}" ToolTip="https://bmjsoftware.github.io/privacy.html - every network feature, who it contacts and what is sent.">
+          <Button x:Name="PrivacyDetails" AutomationProperties.Name="Privacy policy" Style="{StaticResource LinkTile}" ToolTip="https://bmjsoftware.github.io/privacy.html - every network feature, who it contacts and what is sent.">
             <StackPanel><TextBlock Text="&#xE72E;" Style="{StaticResource TileIcon}"/><TextBlock Text="Privacy policy" Style="{StaticResource TileName}"/><TextBlock Text="What goes online and why" Style="{StaticResource TileHint}"/></StackPanel>
           </Button>
-          <Button x:Name="OpenProject" Style="{StaticResource LinkTile}" ToolTip="github.com/bmjsoftware/YumRam">
+          <Button x:Name="OpenProject" AutomationProperties.Name="Project page" Style="{StaticResource LinkTile}" ToolTip="github.com/bmjsoftware/YumRam">
             <StackPanel><TextBlock Text="&#xE774;" Style="{StaticResource TileIcon}"/><TextBlock Text="Project page" Style="{StaticResource TileName}"/><TextBlock Text="Source code and ideas" Style="{StaticResource TileHint}"/></StackPanel>
           </Button>
         </UniformGrid>
@@ -152,13 +152,13 @@
             <TextBlock x:Name="SupportInfo" Text="" FontFamily="Consolas" FontSize="12.5" TextWrapping="Wrap" Foreground="{StaticResource TextMuted}" LineHeight="19"/>
           </Border>
           <WrapPanel Margin="0,12,0,0">
-            <Button x:Name="CopyInfo" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="For a bug report or support e-mail. Your user name and PC name are not included.">
+            <Button x:Name="CopyInfo" AutomationProperties.Name="Copy these details" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="For a bug report or support e-mail. Your user name and PC name are not included.">
               <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C8;" FontFamily="{StaticResource IconFont}" Margin="0,2,8,0"/><TextBlock Text="Copy these details"/></StackPanel>
             </Button>
-            <Button x:Name="OpenFolder" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Settings, logs and learned data, in File Explorer.">
+            <Button x:Name="OpenFolder" AutomationProperties.Name="Open the YUMRAM folder" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Settings, logs and learned data, in File Explorer.">
               <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE838;" FontFamily="{StaticResource IconFont}" Margin="0,2,8,0"/><TextBlock Text="Open the YUMRAM folder"/></StackPanel>
             </Button>
-            <Button x:Name="OpenLog" Style="{StaticResource GhostButton}" ToolTip="Open YUMRAM.log.">
+            <Button x:Name="OpenLog" AutomationProperties.Name="Open the log" Style="{StaticResource GhostButton}" ToolTip="Open YUMRAM.log.">
               <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8A5;" FontFamily="{StaticResource IconFont}" Margin="0,2,8,0"/><TextBlock Text="Open the log"/></StackPanel>
             </Button>
           </WrapPanel>
@@ -209,7 +209,7 @@
       <DockPanel>
         <Button x:Name="Close" DockPanel.Dock="Right" Content="Done" Style="{StaticResource PrimaryButton}" MinWidth="110" VerticalAlignment="Center"/>
         <WrapPanel VerticalAlignment="Center">
-          <Button x:Name="Donate" Style="{StaticResource GhostButton}" Margin="0,0,14,0" Visibility="Collapsed" ToolTip="YUMRAM is free. If it helps you, you can support its development.">
+          <Button x:Name="Donate" AutomationProperties.Name="Support YUMRAM" Style="{StaticResource GhostButton}" Margin="0,0,14,0" Visibility="Collapsed" ToolTip="YUMRAM is free. If it helps you, you can support its development.">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xEB52;" FontFamily="{StaticResource IconFont}" Foreground="{StaticResource Pink}" Margin="0,2,8,0"/><TextBlock Text="Support YUMRAM"/></StackPanel>
           </Button>
           <CheckBox x:Name="SupportNotes" Content="Show a short support note now and then" VerticalAlignment="Center" FontSize="12" ToolTip="At most once a week, after YUMRAM frees memory. Never at start-up; nothing is sent anywhere."/>
