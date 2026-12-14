@@ -2148,14 +2148,15 @@ namespace YumScan
         // header after header from the start (50 4B 03 04), stored (method 0) or deflate (8), each checked like any other
         // entry (same size, count and nesting limits). It stops - nothing is guessed - at anything else: the start of the
         // table of contents, a cut, an encrypted or unknown entry whose length is not known, a stored entry whose length
-        // only follows its data (flag bit 3), or a deflate entry whose data descriptor does not match what was unpacked.
+        // only follows its data (flag bit 3) without a data descriptor that matches it exactly, or a deflate entry whose
+        // data descriptor does not match what was unpacked.
         // Encrypted entries (flag bit 0) are never read. The file stays "partly checked" (never clean) even when every
         // entry was read: without the table there is no telling what is missing.
         static uint ZU32(byte[] b, long p) { return (uint)(b[p] | b[p + 1] << 8 | b[p + 2] << 16 | b[p + 3] << 24); }
         static int ZU16(byte[] b, long p) { return b[p] | b[p + 1] << 8; }
         static ulong ZU64(byte[] b, long p) { return ZU32(b, p) | (ulong)ZU32(b, p + 4) << 32; }
         static uint[] crcTable;
-        static uint Crc32Of(byte[] d)
+        static uint[] CrcTable()
         {
             var t = crcTable;
             if (t == null)
@@ -2164,8 +2165,52 @@ namespace YumScan
                 for (uint i = 0; i < 256; i++) { uint c = i; for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1; t[i] = c; }
                 crcTable = t;
             }
+            return t;
+        }
+        static uint Crc32Of(byte[] d)
+        {
+            var t = CrcTable();
             uint crc = 0xFFFFFFFF; for (int i = 0; i < d.Length; i++) crc = t[(crc ^ d[i]) & 0xFF] ^ (crc >> 8);
             return ~crc;
+        }
+
+        // 5.28.9 (CEO): where a stored entry with flag bit 3 ends - its length is only in the data descriptor after it.
+        // Taken ONLY on an exact match: a descriptor (with or without its own 50 4B 07 08; 8-byte sizes only when the
+        // header has a zip64 extra field) whose packed and unpacked sizes are both exactly the number of bytes from the
+        // data start to it, and whose CRC-32 is the CRC-32 of those bytes. A look-alike inside the data (CRC or a size
+        // wrong) is passed over and the search goes on, at most limit bytes from the data start. Returns the entry's
+        // length and sets end to the byte after the descriptor; -1 when there is no exact match (the walk stops there).
+        // The CRC is carried along byte by byte, so the search reads each byte once.
+        static long ZipStoredDescriptor(byte[] buf, int len, long data, long limit, bool zip64, out long end)
+        {
+            end = -1;
+            var t = CrcTable(); uint run = 0xFFFFFFFF;
+            for (long p = data; p - data <= limit && p + 12 <= len; p++)
+            {
+                ulong d = (ulong)(p - data); uint crc = ~run;
+                if (ZU32(buf, p) == 0x08074b50u)
+                {
+                    if (p + 16 <= len && ZU32(buf, p + 4) == crc && ZU32(buf, p + 8) == d && ZU32(buf, p + 12) == d) { end = p + 16; return (long)d; }
+                    if (zip64 && p + 24 <= len && ZU32(buf, p + 4) == crc && ZU64(buf, p + 8) == d && ZU64(buf, p + 16) == d) { end = p + 24; return (long)d; }
+                }
+                if (ZU32(buf, p) == crc && ZU32(buf, p + 4) == d && ZU32(buf, p + 8) == d) { end = p + 12; return (long)d; }
+                if (zip64 && p + 20 <= len && ZU32(buf, p) == crc && ZU64(buf, p + 4) == d && ZU64(buf, p + 12) == d) { end = p + 20; return (long)d; }
+                run = t[(run ^ buf[p]) & 0xFF] ^ (run >> 8);
+            }
+            return -1;
+        }
+
+        // Whether a local header's extra field (from..to) holds a zip64 entry (0x0001).
+        static bool ZipHasZip64Extra(byte[] buf, long from, long to)
+        {
+            for (long x = from; x + 4 <= to; )
+            {
+                int id = ZU16(buf, x), sz = ZU16(buf, x + 2);
+                if (x + 4 + sz > to) return false;
+                if (id == 1) return true;
+                x += 4 + sz;
+            }
+            return false;
         }
 
         // Where the entry after a deflate entry with flag bit 3 starts: right after its data descriptor - the one at the
@@ -2232,9 +2277,25 @@ namespace YumScan
                     // encrypted, or packed in a way not read here: not read; passed over when its length is known
                     if (!desc && csize <= len - data) next = data + csize;
                 }
+                else if (method == 0 && desc)
+                {
+                    // stored, with its length only after the data: read only when a data descriptor matches it exactly
+                    // (sizes and CRC-32), searched within the entry size cap; no exact match ends the walk (partly checked)
+                    long cap = Math.Min((long)MaxArchiveEntryBytes, bud.Bytes);
+                    if (cap <= 0) break;
+                    long end;
+                    long n = ZipStoredDescriptor(buf, len, data, Math.Min(cap, len - data), ZipHasZip64Extra(buf, nameAt + nl, data), out end);
+                    if (n < 0) break;
+                    if (n > 0)
+                    {
+                        if (!bud.Take(n)) break;
+                        var inner = new byte[n]; Buffer.BlockCopy(buf, (int)data, inner, 0, (int)n);
+                        ScanInner(path + ">" + name, inner, hits, depth, bud);
+                    }
+                    next = end;
+                }
                 else if (method == 0)
                 {
-                    if (desc) break;   // stored, with its length only after the data: where it ends cannot be known
                     long cap = Math.Min((long)MaxArchiveEntryBytes, bud.Bytes);
                     if (cap <= 0) break;
                     long have = Math.Min(csize, len - data);

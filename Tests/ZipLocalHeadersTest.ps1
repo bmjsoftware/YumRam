@@ -6,7 +6,9 @@
 #  1. Stored, deflate and deflate-with-data-descriptor entries of a cut-off zip are unpacked and checked like any entry
 #     (a test marker packed inside one is found, named by the entry), also past a data descriptor and inside a zip in it.
 #  2. The file stays "partly checked" - never clean, never remembered as clean - even when every entry was read.
-#  3. Nothing is guessed: a stored entry whose length only follows its data ends the walk; encrypted entries are not read.
+#  3. Nothing is guessed: a stored entry whose length only follows its data is read only when its data descriptor matches
+#     exactly (sizes and CRC-32); a near miss or a fake descriptor inside the data is never taken. Encrypted entries
+#     are not read.
 #  4. The usual limits hold (entry size cap, entry count), and garbage or damaged headers never hang or crash the scan.
 # Temp folders only; the zips are built here byte by byte.
 $ErrorActionPreference='Stop'
@@ -107,10 +109,62 @@ try{
     $e.LoadCleanCache((Join-Path $tmp 'none.bin'),'zh2')
     'Partly checked: OK'
 
-    # ---- 3. Nothing guessed: a stored entry with its length after the data ends the walk; an encrypted entry is not read.
-    $p=Join-Path $tmp 'stored-desc.zip'; [void](New-CutZip $p @((New-Entry 'readme.txt' $harm2 0 $true),(New-Entry 'payload.txt' $payA 8)))
-    $r=Invoke-OneScan $p
-    Assert-That ($r.Found.Count -eq 0 -and $r.Partly -eq 1) ('A stored entry with its length only after the data stops the walk (no guess where it ends): '+($r.Found -join ', '))
+    # ---- 3. Nothing guessed: a stored entry with its length after the data (flag bit 3) is read only when a data
+    # descriptor right after it matches EXACTLY (both sizes = the bytes before it, CRC-32 of those bytes); anything else
+    # ends the walk. An encrypted entry is not read.
+    # One stored entry 'inner.zip' with flag bit 3 ($Data, then the descriptor bytes $Desc), then (unless -Alone) a
+    # deflate entry 'after.txt' holding marker B.
+    function New-StoredDescZip([string]$Path,[byte[]]$Data,[byte[]]$Desc,[switch]$Zip64,[switch]$Alone){
+        $ms=New-Object IO.MemoryStream; $w=New-Object IO.BinaryWriter($ms); $nm=$ascii.GetBytes('inner.zip')
+        $w.Write([uint32]0x04034b50); $w.Write([uint16]45); $w.Write([uint16]8); $w.Write([uint16]0); $w.Write([uint16]0); $w.Write([uint16]0x21)
+        $w.Write([uint32]0); $w.Write([uint32]0); $w.Write([uint32]0); $w.Write([uint16]$nm.Length); $w.Write([uint16]$(if($Zip64){20}else{0})); $w.Write($nm)
+        if($Zip64){ $w.Write([uint16]1); $w.Write([uint16]16); $w.Write([uint64]0); $w.Write([uint64]0) }
+        $w.Write($Data); $w.Write($Desc)
+        if(-not $Alone){ $after=New-ZipBytes @((New-Entry 'after.txt' $payB 8)); $w.Write($after.Bytes,0,$after.TocAt) }; $w.Flush()
+        [IO.File]::WriteAllBytes($Path,$ms.ToArray())
+    }
+    # A data descriptor: optional 50 4B 07 08, CRC-32, packed size, unpacked size (4 bytes each, or 8 with -Wide).
+    function Get-Desc([uint32]$Crc,[uint64]$Packed,[uint64]$Unpacked,[switch]$NoSig,[switch]$Wide){
+        $ms=New-Object IO.MemoryStream; $w=New-Object IO.BinaryWriter($ms)
+        if(-not $NoSig){ $w.Write([uint32]0x08074b50) }; $w.Write([uint32]$Crc)
+        if($Wide){ $w.Write([uint64]$Packed); $w.Write([uint64]$Unpacked) } else { $w.Write([uint32]$Packed); $w.Write([uint32]$Unpacked) }
+        $w.Flush(); return ,$ms.ToArray()
+    }
+    # The stored entry holds a small zip with marker A deflated in it, so the marker is not in the outer zip's raw bytes:
+    # it is found only when the stored entry is really read (and then its own zip).
+    $zA=New-ZipBytes @((New-Entry 'payload.txt' $payA 8)); $innerA=$zA.Bytes
+    Assert-That (-not (Test-Ascii $innerA $markerA)) 'The stored entry''s marker is packed (not readable in the raw bytes).'
+    $crcA=[YumTestZipCrc]::Of($innerA); $nA=[uint64]$innerA.Length
+    $read={ param($Name,$Why) $r=Invoke-OneScan (Join-Path $tmp $Name)
+        Assert-That (($r.Found -contains ($Name+'>inner.zip>payload.txt')) -and ($r.Threats -like '*YumZipHdrA*')) ('{0}: the stored entry is read and the marker in it found: {1}' -f $Why,($r.Found -join ', '))
+        Assert-That (($r.Found -contains ($Name+'>after.txt')) -and ($r.Threats -like '*YumZipHdrB*')) ('{0}: the walk goes on right after the descriptor: {1}' -f $Why,($r.Found -join ', '))
+        Assert-That ($r.Errors -eq 0) ('{0}: no error.' -f $Why) }
+    $stops={ param($Name,$Why) $r=Invoke-OneScan (Join-Path $tmp $Name)
+        Assert-That ($r.Found.Count -eq 0 -and $r.Partly -eq 1 -and $r.Errors -eq 0) ('{0}: not read, the walk stops there (partly checked): {1}' -f $Why,($r.Found -join ', ')) }
+    # Exact matches: with the signature, without it, and the 8-byte sizes of an entry with a zip64 extra field.
+    New-StoredDescZip (Join-Path $tmp 'sd-exact.zip') $innerA (Get-Desc $crcA $nA $nA); & $read 'sd-exact.zip' 'Exact descriptor'
+    New-StoredDescZip (Join-Path $tmp 'sd-nosig.zip') $innerA (Get-Desc $crcA $nA $nA -NoSig); & $read 'sd-nosig.zip' 'Exact descriptor without its signature'
+    New-StoredDescZip (Join-Path $tmp 'sd-zip64.zip') $innerA (Get-Desc $crcA $nA $nA -Wide) -Zip64; & $read 'sd-zip64.zip' 'Exact zip64 descriptor'
+    # An exact match with nothing found: every entry read, still partly checked (never clean).
+    $crcH=[YumTestZipCrc]::Of($harm2); $nH=[uint64]$harm2.Length
+    New-StoredDescZip (Join-Path $tmp 'sd-harmless.zip') $harm2 (Get-Desc $crcH $nH $nH) -Alone; & $stops 'sd-harmless.zip' 'Exact descriptor, harmless entry'
+    # Near misses: never read.
+    New-StoredDescZip (Join-Path $tmp 'sd-badcrc.zip') $innerA (Get-Desc ($crcA -bxor 1) $nA $nA); & $stops 'sd-badcrc.zip' 'Wrong CRC'
+    New-StoredDescZip (Join-Path $tmp 'sd-badpacked.zip') $innerA (Get-Desc $crcA ($nA+1) $nA); & $stops 'sd-badpacked.zip' 'Wrong packed size'
+    New-StoredDescZip (Join-Path $tmp 'sd-badunpacked.zip') $innerA (Get-Desc $crcA $nA ($nA-1)); & $stops 'sd-badunpacked.zip' 'Unpacked size not the packed size'
+    New-StoredDescZip (Join-Path $tmp 'sd-wide-nozip64.zip') $innerA (Get-Desc $crcA $nA $nA -Wide); & $stops 'sd-wide-nozip64.zip' '8-byte sizes without a zip64 extra field'
+    # Fake descriptors inside the data (right sizes but the wrong CRC; the right CRC but the wrong sizes) are skipped
+    # and the real one after them is used: the walk goes on right after the real one (after.txt is found).
+    $pre=[byte[]]($innerA[0..($zA.TocAt-1)]); $crcPre=[YumTestZipCrc]::Of($pre); $nPre=[uint64]$pre.Length
+    $fake1=Get-Desc ($crcPre -bxor 0x80) $nPre $nPre
+    $mid=[byte[]]($pre+$fake1); $fake2=Get-Desc ([YumTestZipCrc]::Of($mid)) ([uint64]$mid.Length+1) ([uint64]$mid.Length)
+    $fdata=[byte[]]($mid+$fake2+$harm1); $nF=[uint64]$fdata.Length
+    New-StoredDescZip (Join-Path $tmp 'sd-fake.zip') $fdata (Get-Desc ([YumTestZipCrc]::Of($fdata)) $nF $nF); & $read 'sd-fake.zip' 'Fake descriptors in the data, then the real one'
+    # Fakes only (the real one's CRC wrong too): stops.
+    New-StoredDescZip (Join-Path $tmp 'sd-fakeonly.zip') $fdata (Get-Desc ([YumTestZipCrc]::Of($fdata) -bxor 1) $nF $nF); & $stops 'sd-fakeonly.zip' 'Only fake descriptors'
+    # The search keeps to the entry size cap: an exact descriptor further away than the cap is not read.
+    $old=$e.MaxArchiveEntryBytes; $e.MaxArchiveEntryBytes=[int]$nA-1
+    try{ New-StoredDescZip (Join-Path $tmp 'sd-overcap.zip') $innerA (Get-Desc $crcA $nA $nA); & $stops 'sd-overcap.zip' 'Descriptor past the entry size cap' }finally{ $e.MaxArchiveEntryBytes=$old }
     $p=Join-Path $tmp 'locked.zip'; [void](New-CutZip $p @((New-Entry 'secret.txt' $payA 8 $false 1),(New-Entry 'payload.txt' $payB 8)))
     $r=Invoke-OneScan $p
     Assert-That (($r.Threats -like '*YumZipHdrB*') -and -not ($r.Threats -like '*YumZipHdrA*')) ('An encrypted entry is not read and passed over by its length; the next one is checked: '+($r.Threats -join ', '))
