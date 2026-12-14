@@ -284,7 +284,7 @@ A usability review went through every page and found 42 problems (GitHub #37-#41
   a folder or the desktop - Git, Notepad++, NVIDIA, antivirus scanners, Store apps - in one list, with what it is and
   who made it. Turn off what you never use: only your account changes, no administrator prompt, nothing is deleted,
   and Turn on puts it back exactly. Leftovers of removed programs are pointed out. Windows' own entries are not listed.
-- **Ad and tracker blocking** (VPN page): one switch blocks about 10,000 known ad, tracking and malware sites in every
+- **Ad and tracker blocking** (VPN page): one switch blocks about 10,000 known ad and tracking sites in every
   browser and app, through Windows' hosts file - no extension, no account. Two compact, hand-checked lists (Peter
   Lowe's and AdAway) keep lookups fast; sites Windows, updates and the VPN need are never blocked. Windows asks for
   administrator permission; Turn off (or uninstalling YUMRAM) removes exactly YUMRAM's lines.

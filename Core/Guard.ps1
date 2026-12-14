@@ -10,7 +10,7 @@
 #   - What gets flagged: an UNSIGNED program running from a place malware drops itself (Downloads, Temp, Public,
 #     the Recycle Bin, the top of ProgramData or AppData\Roaming - MITRE ATT&CK T1204 / T1036), a "document.pdf.exe"
 #     double extension (T1036.007), or (5.27.8) ANY program outside the Windows folder whose SHA-256 or MD5 is one of
-#     YUMRAM's ~135,000 known-malware fingerprints. Apart from a fingerprint match, signed programs and everything in
+#     YUMRAM's about 140,000 known-malware fingerprints. Apart from a fingerprint match, signed programs and everything in
 #     Program Files are never flagged, so installers and normal apps don't trigger it.
 #   - Cheap: one process list every 3 s; each new program file is hashed once (cached per file), and the signature
 #     check runs only for programs in those places.
@@ -45,7 +45,7 @@ function Get-YumGuardDownloadSource {
 }
 
 function Get-YumGuardMalwareHashes {
-    # 5.27.8: every known-malware fingerprint YUMRAM has (all yumram_*.hsb in the threat database, ~135,000, plus
+    # 5.27.8: every known-malware fingerprint YUMRAM has (all yumram_*.hsb in the threat database, about 140,000, plus
     # Core\Rules), reloaded when a file changes. Kept compact for the always-running worker: each SHA-256 (first 128
     # bits) or MD5 is stored as a Guid - 16 bytes instead of a 64-character string (~4 MB instead of ~25 MB).
     # Returns @{Sha256;Md5} (Dictionary[Guid,string] -> malware name) or $null when there is no list.
