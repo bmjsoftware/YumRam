@@ -938,7 +938,7 @@ function Start-YumApplicationUi {
         $script:Yum.Window.Add_SourceInitialized({
             try{ Set-YumWindowLook -Window $script:Yum.Window -Main }catch{}   # 5.16.2: icon, taskbar identity, dark title bar
             try{ $src=[System.Windows.Interop.HwndSource]::FromHwnd((New-Object System.Windows.Interop.WindowInteropHelper($script:Yum.Window)).Handle)
-                 $src.AddHook([System.Windows.Interop.HwndSourceHook]{ param($h,$msg,$wp,$lp,[ref]$handled) if($msg -eq 0x11 -or $msg -eq 0x16){ $script:Yum['ExitRequested']=$true }; if($msg -eq 0x16 -and $wp -ne [IntPtr]::Zero){ try{ Stop-YumDiagSession -Reason 'Windows signing out or shutting down' }catch{} }; [IntPtr]::Zero }) }catch{}
+                 $src.AddHook([System.Windows.Interop.HwndSourceHook]{ param($h,$msg,$wp,$lp,[ref]$handled) if($msg -eq 0x11 -or $msg -eq 0x16){ $script:Yum['ExitRequested']=$true }; if($msg -eq 0x16 -and $wp -ne [IntPtr]::Zero){ try{ if(-not [bool]$script:Yum['SessionEndLogged']){ $script:Yum['SessionEndLogged']=$true; Write-YumLog 'Exit requested: Windows is signing out or shutting down.' } }catch{}; try{ Stop-YumDiagSession -Reason 'Windows signing out or shutting down' }catch{} }; [IntPtr]::Zero }) }catch{}
         })
     }catch{}
     $script:Yum.Window.Add_StateChanged({

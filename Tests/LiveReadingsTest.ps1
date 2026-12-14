@@ -68,6 +68,10 @@ Assert-That $trayClick.Success 'The tray''s Exit click handler is found.'
 & ([scriptblock]::Create($trayClick.Groups[1].Value))
 Assert-That ($script:Yum['ExitRequested'] -and @($exitLog) -contains 'Exit requested: tray menu.') ('The tray''s Exit writes "Exit requested: tray menu." (log: {0}).' -f (@($exitLog) -join ' | '))
 $script:Yum['ExitRequested']=$false; $exitLog.Clear()
+# Windows signing out / shutting down skips Exit-YumApp: the session-end hook writes its own line, only on the real end
+# (0x16 with wParam set, not the 0x11 question another program can still cancel), once, inside try.
+Assert-That ($mw.Contains("if(`$msg -eq 0x16 -and `$wp -ne [IntPtr]::Zero){ try{ if(-not [bool]`$script:Yum['SessionEndLogged']){ `$script:Yum['SessionEndLogged']=`$true; Write-YumLog 'Exit requested: Windows is signing out or shutting down.' } }catch{}; try{ Stop-YumDiagSession")) 'Windows signing out or shutting down writes "Exit requested" once, on the real end only.'
+Assert-That (([regex]::Matches($mw,'Exit requested: Windows is signing out')).Count -eq 1) 'The sign-out line is written from one place only.'
 function Test-YumExitCaller { Exit-YumApp }
 Test-YumExitCaller
 Assert-That (@($exitLog) -contains 'Exit requested: Test-YumExitCaller.') ('Without a reason the line names the calling function (log: {0}).' -f (@($exitLog) -join ' | '))
