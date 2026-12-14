@@ -722,6 +722,26 @@ function Invoke-YumSecurityAction {
                 $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
                 $State.Guard=@(ConvertTo-YumGuardRows); Start-YumSecurityLoad -State $State
             }
+            'ransomon' {
+                # 5.28.9 (TODO 170): the Ransomware guard row's button - the same switch as the tick box under Scanner settings.
+                Enable-YumRansomGuard
+                try{ $ui.RansomGuardBox.IsChecked=$true }catch{}
+                $msg='Ransomware guard is on - a program that locks the hidden decoy files is paused at once'
+                $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
+                Start-YumSecurityLoad -State $State
+            }
+            'openext' {
+                # 5.28.9 (TODO 170): a known-malicious extension - its browser's extensions page, at that extension.
+                $d=$r.Data; $c=Get-YumExtensionPageCommand -Browser ([string]$d.Browser) -ProfileDir ([string]$d.Profile) -Id ([string]$d.Id)
+                if($null -eq $c){ return }
+                if($c.Exe){
+                    Start-Process -FilePath $c.Exe -ArgumentList $c.Arguments
+                    $ui.Details.Text=('{0} is opening its extensions page. Find {1} and click Remove.' -f $c.Browser,[string]$d.Name)
+                } else {
+                    try{ Set-Clipboard -Value $c.Url }catch{}
+                    $ui.Details.Text=('YUMRAM could not find {0} on this PC. Open {0}, paste {1} into the address bar (it is copied) and press Enter, then click Remove on {2}.' -f $c.Browser,$c.Url,[string]$d.Name)
+                }
+            }
             'openvpn' { Open-YumPage -Key 'Vpn' }   # 5.28.7: YUMRAM's own VPN, not another app
             'ownquick' { Start-YumClamScanRun -State $State -Kind Quick }   # 5.28.7: YUMRAM's own scan, not another scanner
             'clamremove' {
@@ -1799,7 +1819,7 @@ function Show-YumSecurity {
         $ui.ClamWeekly.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamWeeklyScan']=[bool]$s.IsChecked; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($s.IsChecked){'YUMRAM will run a quick scan once a week'}else{'Weekly quick scan turned off'}) }catch{} }catch{} })
         # 5.27.9: ransomware guard (on by default; off removes the decoy files).
         $ui.RansomGuardBox.IsChecked=(Test-YumRansomGuardOn)
-        $ui.RansomGuardBox.Add_Click({param($s,$e) try{ $on=[bool]$s.IsChecked; $script:Yum.Config['RansomGuard']=$on; [void](Save-YumConfig); if($on){ $script:Yum['RansomGuardStart']=(Get-Date).AddSeconds(-30); $script:Yum['RansomGuardTried']=$false; Invoke-YumRansomGuardWatch }else{ Stop-YumRansomGuard -RemoveDecoys }; try{ Show-YumToast -Text $(if($on){'Ransomware guard on: a program that locks your files is paused'}else{'Ransomware guard off (decoy files removed)'}) }catch{} }catch{} })
+        $ui.RansomGuardBox.Add_Click({param($s,$e) try{ $on=[bool]$s.IsChecked; if($on){ Enable-YumRansomGuard }else{ $script:Yum.Config['RansomGuard']=$false; [void](Save-YumConfig); Stop-YumRansomGuard -RemoveDecoys }; try{ Show-YumToast -Text $(if($on){'Ransomware guard on: a program that locks your files is paused'}else{'Ransomware guard off (decoy files removed)'}) }catch{} }catch{} })
         $ui.ClamStop.Add_Click({param($s,$e) try{ $sh=$s.Tag['ClamShared']; if($sh){ $sh.Cancel=$true }; $s.Tag.Ui.ClamStatus.Text='Stopping…' }catch{} })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Start-YumSecurityLoad -State $state

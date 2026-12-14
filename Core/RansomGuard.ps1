@@ -41,6 +41,14 @@ function Add-YumRansomPending {
 
 function Test-YumRansomGuardOn { return ($script:Yum.Config['RansomGuard'] -ne $false) }
 
+function Enable-YumRansomGuard {
+    # 5.28.9 (TODO 170): one way to turn it on - the Security page's tick box and the "Turn on ransomware guard" button on
+    # its row. Saved, then started straight away (not 20 s later); the decoy files are put back by the guard itself.
+    $script:Yum.Config['RansomGuard']=$true; [void](Save-YumConfig)
+    $script:Yum['RansomGuardStart']=(Get-Date).AddSeconds(-30); $script:Yum['RansomGuardTried']=$false
+    Invoke-YumRansomGuardWatch
+}
+
 function Start-YumRansomGuard {
     # Returns $true when this copy of YUMRAM is guarding (another copy may already be - then it is that one's job).
     param([string[]]$Folders=@(Get-YumRansomGuardFolders),[string]$MutexName='Local\YUMRAM-RansomGuard')

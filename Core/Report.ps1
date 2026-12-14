@@ -63,10 +63,22 @@ function Get-YumReportUrl {
     return $url
 }
 
+function Get-YumReportText {
+    # 5.28.9 (TODO 185): the same report as plain text, put on the clipboard, so it can be sent without a GitHub account.
+    param($Details)
+    if($null -eq $Details){$Details=Get-YumReportDetails}
+    $log=[string]$Details.Log; if($log.Length -gt 5000){$log=$log.Substring($log.Length-5000)}
+    return ("YUMRAM problem report`r`nYUMRAM version: {0}`r`nAdministrator setting: {1}`r`n{2}`r`n`r`nWhat happened:`r`n`r`n`r`nLast lines of the YUMRAM log:`r`n{3}" -f [string]$Details.Version,[string]$Details.Admin,([string]$Details.Pc -replace "`r?`n","`r`n"),($log -replace "`r?`n","`r`n"))
+}
+
 function Open-YumReportProblem {
     try{
-        $url=Get-YumReportUrl
+        $d=Get-YumReportDetails
+        $url=Get-YumReportUrl -Details $d
+        # 5.28.9 (TODO 185): sending on GitHub needs a free GitHub account - said plainly, and the report is copied too.
+        $copied=$false; try{ Set-Clipboard -Value (Get-YumReportText -Details $d); $copied=$true }catch{}
         Start-Process $url
+        try{ if(Get-Command Show-YumToast -ErrorAction SilentlyContinue){ Show-YumToast -Seconds 10 -Text $(if($copied){'The report form is open in your browser. Sending it there needs a free GitHub account - the report is also copied, so you can paste it somewhere else instead.'}else{'The report form is open in your browser. Sending it there needs a free GitHub account.'}) } }catch{}
         try{Write-YumLog 'Report a problem: opened the GitHub bug-report form in the browser (nothing is sent until you press Create).'}catch{}
         return $true
     }catch{

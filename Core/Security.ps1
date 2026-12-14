@@ -83,15 +83,17 @@ function Get-YumSecurityChecks {
     if($yOn){
         [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($clash -or $stale.Count){'Warning'}else{'Good'}) ('On: YUMRAM''s own antivirus checks new files as they arrive and programs as they start.'+$also+$clash) $script:YumSecurityAdvice.Antivirus))
     } elseif($on.Count){
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ($yOffPart+$also+$clash) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on protection'))
+        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ($yOffPart+$also+$clash) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
     } else {
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($yOffPart -like '*real-time protection is off.'){'Bad'}else{'Warning'}) $(if($yOffPart -like '*real-time protection is off.'){'Real-time protection is off. Files you open aren''t being checked.'}else{$yOffPart}) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on protection'))
+        # 5.28.9 (TODO 170): the red row counts YUMRAM's own protection and its one button turns it on (the 'guardon' action).
+        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($yOffPart -like '*real-time protection is off.'){'Bad'}else{'Warning'}) $(if($yOffPart -like '*real-time protection is off.'){'YUMRAM''s own real-time protection is off: new files are not checked as they arrive, and programs are not checked as they start.'}else{$yOffPart}) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
     }
     # 5.28.8 (QA): no Microsoft Defender rows any more (real-time scanning, tamper protection, PUA, folder lock, boost,
     # exclusions) - YUMRAM is the antivirus (Defender and ClamAV retired 2026-12-06). Defender, when on, is named in the
     # Antivirus line above; a boost YUMRAM made earlier can still be undone (Get-YumDefenderUndoRow, UI\SecurityPage.ps1).
     # 5.27.9: YUMRAM's own ransomware guard (Core\RansomGuard.ps1).
-    try{ $rgOn=(Test-YumRansomGuardOn); [void]$rows.Add((New-YumSecurityRow 'Protection' 'Ransomware guard' $(if($rgOn){'Good'}else{'Warning'}) $(if($rgOn){'On: hidden decoy files in Documents, Desktop and Pictures. A program that locks them is paused at once and you choose what happens.'}else{'Off: nothing stops a program that starts locking your files.'}) 'Ransomware locks every file it finds, the decoys too - YUMRAM pauses it before it gets far. Turn it on or off under Scanner settings on this page.' '' '')) }catch{}
+    # 5.28.9 (TODO 170): off has its own Turn on button (the 'ransomon' action, Enable-YumRansomGuard).
+    try{ $rgOn=(Test-YumRansomGuardOn); [void]$rows.Add((New-YumSecurityRow 'Protection' 'Ransomware guard' $(if($rgOn){'Good'}else{'Warning'}) $(if($rgOn){'On: hidden decoy files in Documents, Desktop and Pictures. A program that locks them is paused at once and you choose what happens.'}else{'Off: there are no decoy files in Documents, Desktop and Pictures, so a program that starts locking your files is not paused.'}) 'Ransomware locks every file it finds, the decoys too. When a program locks a decoy file, YUMRAM pauses that program at once and asks you what to do.' $(if($rgOn){''}else{'ransomon'}) $(if($rgOn){''}else{'Turn on ransomware guard'}))) }catch{}
     # --- Firewall
     try{
         $fw=@(Get-NetFirewallProfile -ErrorAction Stop)
@@ -369,12 +371,47 @@ function Get-YumBadExtensionIds {
 }
 $script:YumBadExtSet=$null; $script:YumBadExtStamp=''
 
+# 5.28.9 (TODO 170): a known-malicious extension gets a button that opens that browser's own extensions page. Windows
+# cannot open chrome://extensions and the like by itself (Start-Process), so the browser's program is started with the
+# address; --profile-directory picks the profile the extension is in, and ?id= scrolls to it.
+$script:YumBrowserExtPages=@{
+    Chrome=@{Exe='chrome.exe';Url='chrome://extensions/';Dirs=@('Google\Chrome\Application')}
+    Edge=@{Exe='msedge.exe';Url='edge://extensions/';Dirs=@('Microsoft\Edge\Application')}
+    Brave=@{Exe='brave.exe';Url='brave://extensions/';Dirs=@('BraveSoftware\Brave-Browser\Application')}
+    Vivaldi=@{Exe='vivaldi.exe';Url='vivaldi://extensions/';Dirs=@('Vivaldi\Application')}
+    Opera=@{Exe='opera.exe';Url='opera://extensions/';Dirs=@('Programs\Opera','Opera')}
+}
+
+function Get-YumBrowserExePath {
+    # The browser's program: Windows' App Paths entry (read only), else its usual install folders. '' when not found.
+    param([string]$Browser)
+    $b=$script:YumBrowserExtPages[$Browser]; if($null -eq $b){ return '' }
+    foreach($hive in 'HKCU:','HKLM:'){
+        try{ $v=[string](Get-ItemProperty -LiteralPath ('{0}\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{1}' -f $hive,$b.Exe) -ErrorAction Stop).'(default)'; $v=$v.Trim('"'); if($v -and [IO.File]::Exists($v)){ return $v } }catch{}
+    }
+    foreach($root in @($env:LOCALAPPDATA,$env:ProgramFiles,${env:ProgramFiles(x86)}) | Where-Object { $_ }){
+        foreach($d in $b.Dirs){ $p=Join-Path (Join-Path $root $d) $b.Exe; if([IO.File]::Exists($p)){ return $p } }
+    }
+    return ''
+}
+
+function Get-YumExtensionPageCommand {
+    # What opens a browser's extensions page: @{Browser;Exe;Arguments;Url}. Exe is '' when the browser was not found
+    # (the page then says what to type). $null for a browser YUMRAM does not know. -Exe lets the tests pass their own.
+    param([string]$Browser,[string]$ProfileDir='',[string]$Id='',$Exe=$null)
+    $b=$script:YumBrowserExtPages[$Browser]; if($null -eq $b){ return $null }
+    $url=[string]$b.Url; if($Id -match '^[a-p]{32}$'){ $url+=('?id='+$Id) }
+    if($null -eq $Exe){ $Exe=Get-YumBrowserExePath -Browser $Browser }
+    $args2=@(); if($ProfileDir -match '^(Default|Profile \d+)$'){ $args2+=('--profile-directory="{0}"' -f $ProfileDir) }; $args2+=('"{0}"' -f $url)
+    return [pscustomobject]@{Browser=$Browser;Exe=[string]$Exe;Arguments=($args2 -join ' ');Url=$url}
+}
+
 function ConvertTo-YumExtensionRows {
     param([object[]]$Extensions,$BadIds=$null)
     if($null -eq $BadIds){ $BadIds=Get-YumBadExtensionIds }
     $rows=@()
     foreach($x in @($Extensions | Where-Object { $_.Browser -ne 'Firefox' -and $BadIds.Contains([string]$_.Id) })){
-        $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $x.Browser,$x.Name) 'Bad' ('Known malicious extension  •  ID {0}  •  profile {1}' -f $x.Id,$x.Profile) 'This extension is on a public list of extensions caught stealing data, injecting ads or hijacking searches (many were removed from the store after they were installed). Remove it in the browser: open its Extensions page and click Remove, then change passwords you typed while it was installed.'
+        $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $x.Browser,$x.Name) 'Bad' ('Known malicious extension  •  profile {0}' -f $x.Profile) ('This extension is on a public list of extensions caught stealing data, injecting ads or hijacking searches (many were removed from the store after they were installed). Press "Open {0} extensions", find {1} and click Remove. Then change passwords you typed while it was installed.' -f $x.Browser,$x.Name) 'openext' ('Open {0} extensions' -f $x.Browser) ([pscustomobject]@{Browser=[string]$x.Browser;Profile=[string]$x.Profile;Id=[string]$x.Id;Name=[string]$x.Name})
     }
     foreach($g in @($Extensions | Group-Object Browser)){
         $all=@($g.Group); $side=@($all | Where-Object { -not $_.FromStore -and -not $BadIds.Contains([string]$_.Id) })

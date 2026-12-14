@@ -223,10 +223,76 @@ function Invoke-YumCloseToBackground {
     try{ Write-YumLog 'Window closed with X: YUMRAM keeps running in the background.' }catch{}
 }
 
+if (-not ('YumFlashNative' -as [type])) {
+    Add-YumCompiledType -TypeName 'YumFlashNative' -Source @'
+using System;
+using System.Runtime.InteropServices;
+public static class YumFlashNative {
+    [StructLayout(LayoutKind.Sequential)]
+    struct FLASHWINFO { public uint cbSize; public IntPtr hwnd; public uint dwFlags; public uint uCount; public uint dwTimeout; }
+    [DllImport("user32.dll")] static extern bool FlashWindowEx(ref FLASHWINFO info);
+    // Flashes the taskbar button until the window is brought to the front (FLASHW_TRAY | FLASHW_TIMERNOFG). It never
+    // takes the focus, so a game in front keeps it.
+    public static bool FlashUntilFront(IntPtr hwnd) {
+        if (hwnd == IntPtr.Zero) return false;
+        FLASHWINFO f = new FLASHWINFO();
+        f.cbSize = (uint)Marshal.SizeOf(typeof(FLASHWINFO)); f.hwnd = hwnd; f.dwFlags = 2 | 12; f.uCount = 0; f.dwTimeout = 0;
+        FlashWindowEx(ref f);
+        return true;
+    }
+}
+'@
+}
+
+function Get-YumNoticeRoute {
+    # 5.28.9 (TODO 185): where a message goes. With the tray icon: its balloon. Without it: a message inside YUMRAM when
+    # its window is open in front; otherwise it is kept for when you next open YUMRAM, and the taskbar button flashes
+    # (it never takes the focus, so a game in front is not interrupted). Pure (tested).
+    param([bool]$HasTray,[bool]$Visible,[bool]$Minimized,[bool]$Active)
+    if($HasTray){ return 'Balloon' }
+    if($Visible -and -not $Minimized -and $Active){ return 'Toast' }
+    return 'Keep'
+}
+
+function Send-YumNoticeWithoutTray {
+    # No tray icon (Settings: tray icon off): the message is never dropped. Returns the route taken.
+    param([string]$Title,[string]$Text,[switch]$Warning)
+    $w=$script:Yum.Window
+    $vis=$false; $min=$false; $act=$false
+    try{ if($null -ne $w){ $vis=[bool]$w.IsVisible; $min=($w.WindowState -eq [System.Windows.WindowState]::Minimized); $act=[bool]$w.IsActive } }catch{}
+    $route=Get-YumNoticeRoute -HasTray $false -Visible $vis -Minimized $min -Active $act
+    $line=$(if($Text){ '{0}: {1}' -f $Title,$Text }else{ $Title })
+    if($route -eq 'Toast'){ try{ Show-YumToast -Text $line -Kind $(if($Warning){'Warn'}else{'Ok'}) -Seconds 8 }catch{}; return $route }
+    if($null -eq $script:Yum['HeldNotices']){ $script:Yum['HeldNotices']=New-Object System.Collections.Generic.List[object] }
+    $q=$script:Yum['HeldNotices']
+    for($i=$q.Count-1;$i -ge 0;$i--){ if([string]$q[$i].Title -eq $Title){ $q.RemoveAt($i) } }   # the newest of the same message
+    $q.Add([pscustomobject]@{Title=$Title;Line=$line;Warning=[bool]$Warning})
+    while($q.Count -gt 5){ $q.RemoveAt(0) }
+    if($null -ne $w -and -not [bool]$script:Yum['HeldNoticeHook']){
+        $script:Yum['HeldNoticeHook']=$true
+        try{ $w.Add_Activated({ try{ [void](Show-YumHeldNotices) }catch{} }) }catch{}
+    }
+    if($vis){ try{ [void][YumFlashNative]::FlashUntilFront((New-Object System.Windows.Interop.WindowInteropHelper($w)).Handle) }catch{} }
+    try{ Write-YumLog ('Kept for when YUMRAM is opened (no tray icon): {0}' -f $line) }catch{}
+    return $route
+}
+
+function Show-YumHeldNotices {
+    # Shows what was kept while YUMRAM was in the background (when its window is next brought to the front). Returns the text.
+    $q=$script:Yum['HeldNotices']; if($null -eq $q -or $q.Count -eq 0){ return '' }
+    $items=@($q.ToArray()); $q.Clear()
+    $warn=(@($items | Where-Object { $_.Warning }).Count -gt 0)
+    $text=$(if($items.Count -eq 1){ [string]$items[0].Line }else{ 'While YUMRAM was in the background: '+((@($items | ForEach-Object { [string]$_.Title })) -join ' · ') })
+    try{ Show-YumToast -Text $text -Kind $(if($warn){'Warn'}else{'Ok'}) -Seconds 10 }catch{}
+    try{ Set-YumFooter (' '+$text) }catch{}
+    return $text
+}
+
 function Show-YumTrayNotice {
     # -Warning: the warning icon. -OnClick (5.28.9): what clicking the message opens ('vpn' = the VPN page), else the window.
+    # 5.28.9 (TODO 185): without the tray icon the message is shown in YUMRAM or kept for the next time it is opened.
     param([string]$Title,[string]$Text,[switch]$Warning,[string]$OnClick='')
-    if($null -eq $script:Yum.TrayIcon){return}
+    if($null -eq $script:Yum.TrayIcon){ [void](Send-YumNoticeWithoutTray -Title $Title -Text $Text -Warning:$Warning); return }
     if($Text.Length -gt 250){$Text=$Text.Substring(0,247)+'...'}   # balloon text limit is 255
     if($Title.Length -gt 63){$Title=$Title.Substring(0,60)+'...'}  # balloon title limit is 63
     $script:Yum['TrayNoticeClick']=$OnClick

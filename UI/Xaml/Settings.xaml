@@ -166,6 +166,9 @@
                 <ComboBoxItem Content="Never - run without administrator" Tag="Never"/>
               </ComboBox></Grid>
             <TextBlock x:Name="ElevationHint" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+            <!-- 5.28.9 (TODO 170): a choice that needs administrator once has its fix here (Update-YumElevationRestartButton). -->
+            <Button x:Name="ElevationRestart" Content="Restart as administrator" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Visibility="Collapsed"
+                    ToolTip="Saves this choice and restarts YUMRAM with administrator rights (Windows may ask once). YUMRAM then finishes setting it up by itself."/>
           </StackPanel></Border>
           <TextBlock Text="Updates" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>

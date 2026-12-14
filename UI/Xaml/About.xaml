@@ -96,7 +96,7 @@
           <Button x:Name="WhatsNew" Style="{StaticResource LinkTile}" ToolTip="The release notes of every version, on GitHub.">
             <StackPanel><TextBlock Text="&#xE789;" Style="{StaticResource TileIcon}"/><TextBlock Text="What's new" Style="{StaticResource TileName}"/><TextBlock Text="Release notes" Style="{StaticResource TileHint}"/></StackPanel>
           </Button>
-          <Button x:Name="ReportProblem" Style="{StaticResource LinkTile}" ToolTip="Opens GitHub's bug-report form in your browser, filled in with YUMRAM's version, your Windows version, CPU, RAM and the last lines of the log (your user name, PC name and user folder are removed). You can read and edit everything there; nothing is posted until you press Create.">
+          <Button x:Name="ReportProblem" Style="{StaticResource LinkTile}" ToolTip="Opens GitHub's bug-report form in your browser, filled in with YUMRAM's version, your Windows version, CPU, RAM and the last lines of the log (your user name, PC name and user folder are removed). You can read and edit everything there; nothing is posted until you press Create. Sending it on GitHub needs a free GitHub account; the report is also copied, so you can paste it somewhere else instead.">
             <StackPanel><TextBlock Text="&#xEBE8;" Style="{StaticResource TileIcon}"/><TextBlock Text="Report a problem" Style="{StaticResource TileName}"/><TextBlock Text="You check it before it is sent" Style="{StaticResource TileHint}"/></StackPanel>
           </Button>
           <Button x:Name="PrivacyDetails" Style="{StaticResource LinkTile}" ToolTip="https://bmjsoftware.github.io/privacy.html - every network feature, who it contacts and what is sent.">
