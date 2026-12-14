@@ -76,10 +76,26 @@ try{
     & $wipe
     foreach($p in $scanKeys){ & $make $p 'Scan with YUMRAM (ClamAV)' ('"{0}" --scan "%1"' -f $otherExe) '"C:\old\clamscan.exe",0' }
     & $make $shredKeys[0] 'Shred (old name)' '' ''
-    & $make $shredKeys[1] 'Shred (old name)' ('"{0}" --shred "%1"' -f ($inst+'X\YUMRAM.exe')) ''
-    Assert-That (@(Repair-YumRightClickNames).Count -eq 0) 'Entries of another copy (or a folder whose name only starts the same) are left alone.'
+    Assert-That (@(Repair-YumRightClickNames).Count -eq 0) 'Entries of another copy are left alone.'
     foreach($p in $scanKeys){ Assert-That ((& $read $p 'MUIVerb') -eq 'Scan with YUMRAM (ClamAV)' -and (& $read $p 'Icon') -eq '"C:\old\clamscan.exe",0') ('{0} of another copy is unchanged.' -f $p) }
-    Assert-That ((& $read $shredKeys[0] 'MUIVerb') -eq 'Shred (old name)' -and (& $read $shredKeys[1] 'MUIVerb') -eq 'Shred (old name)') 'An entry without a command, or of another folder, is unchanged.'
+    Assert-That ((& $read $shredKeys[0] 'MUIVerb') -eq 'Shred (old name)') 'An entry without a command is unchanged.'
+    # 4b. Folder boundary: YUMRAM sits in <root>\YUMRAM; a copy in a folder next to it whose name only STARTS the same
+    # (<root>\YUMRAM-old, <root>\YUMRAMX) is another copy - quoted or not. In the same run this YUMRAM's own entry is
+    # renamed, so the check is live (a function that renamed nothing would not pass).
+    & $wipe
+    $root=Split-Path -Parent $inst; $nearExe=@()
+    foreach($n in 'YUMRAM-old','YUMRAMX'){ $d=Join-Path $root $n; New-Item -ItemType Directory $d -Force | Out-Null; $x=Join-Path $d 'YUMRAM.exe'; [IO.File]::WriteAllText($x,'exe'); $nearExe+=$x }
+    Assert-That ($nearExe[0].StartsWith($inst,[StringComparison]::OrdinalIgnoreCase) -and $nearExe[1].StartsWith($inst,[StringComparison]::OrdinalIgnoreCase)) 'The near folders'' paths start with this YUMRAM''s folder (the boundary case).'
+    $near=@(
+        @($scanKeys[1],('"{0}" --scan "%1"' -f $nearExe[0])),
+        @($scanKeys[2],('"{0}" --scan "%1"' -f $nearExe[1])),
+        @($shredKeys[0],('{0} --shred "%1"' -f $nearExe[0])),
+        @($shredKeys[1],('{0} --shred "%1"' -f $nearExe[1])))
+    & $make $scanKeys[0] 'Scan with YUMRAM (ClamAV)' ('"{0}" --scan "%1"' -f $exe) ''
+    foreach($n in $near){ & $make $n[0] 'Old name' $n[1] '"C:\old\near.exe",0' }
+    $done=@(Repair-YumRightClickNames)
+    Assert-That ($done.Count -eq 1 -and $done[0] -eq $scanKeys[0] -and (& $read $scanKeys[0] 'MUIVerb') -eq 'Scan with YUMRAM') ('Only this YUMRAM''s own entry is renamed, not those in YUMRAM-old or YUMRAMX (renamed: {0}).' -f ($done -join ', '))
+    foreach($n in $near){ Assert-That ((& $read $n[0] 'MUIVerb') -eq 'Old name' -and (& $read $n[0] 'Icon') -eq '"C:\old\near.exe",0') ('{0} ({1}) of a folder whose name only starts the same is unchanged.' -f $n[0],$n[1]) }
     # 5. An entry written without quotes around this YUMRAM.exe still counts as this YUMRAM's.
     & $wipe
     & $make $scanKeys[1] 'Scan with YUMRAM (ClamAV)' ('{0} --scan "%1"' -f $exe) ''
@@ -100,4 +116,4 @@ Assert-That ($null -eq [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($base)
 $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1'))
 $iOne=$mw.IndexOf('if(-not (Test-YumSingleInstance))'); $iFix=$mw.IndexOf('[void](Repair-YumRightClickNames)')
 Assert-That ($iOne -gt 0 -and $iFix -gt $iOne) 'YUMRAM''s start renames old right-click entries after the single-instance check.'
-'RightClickNamesTest passed: old right-click names ("Scan with YUMRAM (ClamAV)") of this YUMRAM are renamed at start; other copies, entries without a command and a menu that is off are left alone.'
+'RightClickNamesTest passed: old right-click names ("Scan with YUMRAM (ClamAV)") of this YUMRAM are renamed at start; other copies (also in a folder whose name only starts the same), entries without a command and a menu that is off are left alone.'
