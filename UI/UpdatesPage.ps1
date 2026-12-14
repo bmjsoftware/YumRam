@@ -82,7 +82,7 @@ function Start-YumUpdatesLoad {
         $r=$res | Select-Object -First 1; $st.DevicesDone=$true; if($null -eq $r){ $st.DevicesNote='the check stopped - press Check again'; Update-YumUpdatesList -State $st; return }
         $st.DevicesNote=if(-not $r.Offers.Available){[string]$r.Offers.Note}else{''}
         $st.Devices=@(ConvertTo-YumDeviceUpdateRows -Offers $r.Offers -Firmware $r.Firmware -Gpus $r.Gpus)
-        if($r.Offers.Available -and -not @($st.Devices | Where-Object { $_.Action -eq 'wu' }).Count){ $st.Devices=@(@(New-YumUpdateRow -Area 'Driver' -Name 'No driver or firmware updates waiting' -State 'Good' -Text 'Windows Update''s hardware catalogue has nothing newer for this PC.' -Advice 'The graphics driver and BIOS lines below show what you have; the makers'' pages may have newer versions sooner.' -StateText 'Up to date')+$st.Devices) }
+        if($r.Offers.Available -and -not @($st.Devices | Where-Object { $_.Action -eq 'wu' }).Count){ $st.Devices=@(@(New-YumUpdateRow -Area 'Driver' -Name 'No driver or firmware updates waiting' -State 'Good' -Text 'Windows Update''s hardware catalogue has nothing newer for this PC.' -Advice 'The graphics driver and BIOS lines below show what you have.' -StateText 'Up to date')+$st.Devices) }
         Update-YumUpdatesList -State $st
     }
 }
@@ -419,6 +419,7 @@ function Start-YumWuInstallRun {
         $n=@($c.Rows).Count
         $msg=if($null -eq $res){ 'Not installed (administrator permission was not given, or Windows Update stopped).' }elseif([int]$res.Done -gt 0){ '{0} of {1} installed.{2}' -f [int]$res.Done,$n,$(if($res.Reboot){' Restart the PC to finish.'}else{''}) }else{ 'Not installed: {0}' -f $(if([string]$res.Message){[string]$res.Message}else{'Windows Update reported an error.'}) }
         try{ if($null -ne $res -and $res.PSObject.Properties['RestorePoint'] -and [string]$res.RestorePoint){ $msg+=(' '+[string]$res.RestorePoint) } }catch{}   # 5.28.4: restore point before drivers
+        try{ if($null -ne $res -and $res.PSObject.Properties['RestorePointError'] -and [string]$res.RestorePointError){ Write-YumLog ('Restore point before a driver update: Windows said: {0}' -f [string]$res.RestorePointError) } }catch{}   # 5.28.9 (H): the raw text for the log only
         $st.Message=$msg; $st.Ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}
         if($null -ne $res -and [int]$res.Done -ge $n){
             $ids=@($c.Rows | ForEach-Object { [string]$_.Data.UpdateId })
@@ -428,6 +429,41 @@ function Start-YumWuInstallRun {
         Update-YumUpdatesList -State $st; Update-YumUpdatesExplanation -State $st
     })
     $t.Start()
+}
+
+function Start-YumDriverSearch {
+    # 5.28.9 (TODO 66): "Look for a driver in Windows Update" on a graphics line - Windows Update's own driver search,
+    # matched to the card, in the background with a time limit (Find-YumDeviceDriverUpdate); the window never waits.
+    # Found: the line becomes the driver update (Install = the usual Windows Update install). Not found: says so.
+    param([hashtable]$State,$Row)
+    if($null -eq $Row -or [bool]$State['Busy']){ return }
+    $ui=$State.Ui
+    $State.Busy=$true; $State.BusyStarted=Get-Date; $State.Progress=$null; $State.DriverSearchRow=$Row
+    $State.BusyText='Asking Windows Update for a newer driver…'
+    try{
+        Set-YumUpdateRowState -Row $Row -State 'Info' -Text 'Looking…'
+        $ui.Details.Text=('Looking in Windows Update for a newer driver for {0}…' -f $Row.Data.Name)
+        Update-YumUpdatesList -State $State; Update-YumUpdateBusyUi -State $State
+        # The bar's clock keeps moving while Windows Update searches.
+        $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromSeconds(1); $t.Tag=$State
+        $t.Add_Tick({param($s,$e) if($null -eq $s.Tag['DriverSearchRow']){ $s.Stop(); return }; try{ Update-YumUpdateBusyUi -State $s.Tag }catch{} })
+        $t.Start()
+        Start-YumUpdatesJob -State $State -Argument $Row.Data -Work { param($a) Find-YumDeviceDriverUpdate -Device $a } -Done {
+            param($st,$res)
+            $row=$st['DriverSearchRow']; $st.DriverSearchRow=$null
+            $x=$res | Select-Object -First 1
+            if($null -eq $x){ $x=[pscustomobject]@{Found=$false;Answered=$false;Update=$null;Text='The search stopped before Windows Update answered.'} }
+            $st.Devices=@(Set-YumDriverSearchResult -Rows @($st.Devices) -Row $row -Result $x)
+            $st.Busy=$false; $st.Message=[string]$x.Text; $st.Ui.Details.Text=[string]$x.Text
+            try{ Write-YumLog ('Updates page: driver search for {0}: {1}' -f $(if($row){$row.Name}else{'?'}),$x.Text) }catch{}
+            Update-YumUpdatesList -State $st; Update-YumUpdateBusyUi -State $st; Update-YumUpdatesExplanation -State $st
+        }
+    }catch{
+        $State.Busy=$false; $State.DriverSearchRow=$null
+        Set-YumUpdateRowState -Row $Row -State 'Info' -Text 'Not checked'
+        Update-YumUpdatesList -State $State; Update-YumUpdateBusyUi -State $State
+        throw
+    }
 }
 
 function Invoke-YumPageRevisit {
@@ -545,10 +581,11 @@ function Invoke-YumUpdatesAction {
             }
             'wu' {
                 $isFw=($r.Area -eq 'Firmware')
-                $text=if($isFw){"Install this firmware update?`n`n{0}`n`nPlug in the charger and save your work. Do not turn the PC off while it installs; it will probably restart. Windows asks for administrator permission first." -f $r.Name}else{"Install this driver update?`n`n{0}`n`nWindows asks for administrator permission first; a restart may be needed." -f $r.Name}
+                $text=if($isFw){"Install this firmware update?`n`n{0}`n`nPlug in the charger and save your work. Do not turn the PC off while it installs; it will probably restart. Windows asks for administrator permission first." -f $r.Name}else{ Get-YumDriverInstallText -Row $r }   # 5.28.9 (CEO): its name, version and device first
                 $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,$text,'YUMRAM - Install update',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
                 if($ans -eq [System.Windows.MessageBoxResult]::OK){ Start-YumWuInstallRun -State $State -Rows @($r) }
             }
+            'wusearch' { Start-YumDriverSearch -State $State -Row $r }
         }
     }catch{ Show-YumUpdatesFailure -State $State -Exception $_.Exception }
 }
@@ -580,7 +617,7 @@ function Show-YumUpdates {
             if(-not $rows.Count){ return }
             $apps=@($rows | Where-Object { $_.Action -in 'update','install' }); $wu=@($rows | Where-Object { $_.Action -eq 'wu' })
             $fw=@($wu | Where-Object { $_.Area -eq 'Firmware' }).Count
-            $txt=("Install {0} update{1}?`n`n{2}{3}`n`nPrograms update one after another, quietly (winget); drivers and firmware install together afterwards (Windows asks for permission once).{4}" -f $rows.Count,$(if($rows.Count -eq 1){''}else{'s'}),(($rows | Select-Object -First 14 | ForEach-Object { '• '+$_.Name }) -join "`n"),$(if($rows.Count -gt 14){"`n• …and {0} more" -f ($rows.Count-14)}else{''}),$(if($fw){"`n`nFirmware: plug in the charger and do not turn the PC off; it will probably restart."}else{''}))
+            $txt=("Install {0} update{1}?`n`n{2}{3}`n`nPrograms update one after another, quietly (winget); drivers and firmware install together afterwards (Windows asks for permission once).{4}" -f $rows.Count,$(if($rows.Count -eq 1){''}else{'s'}),(($rows | Select-Object -First 14 | ForEach-Object { '• '+$(if($_.Action -eq 'wu' -and $_.Area -eq 'Driver'){ Get-YumDriverUpdateLabel -Row $_ }else{ $_.Name }) }) -join "`n"),$(if($rows.Count -gt 14){"`n• …and {0} more" -f ($rows.Count-14)}else{''}),$(if($fw){"`n`nFirmware: plug in the charger and do not turn the PC off; it will probably restart."}else{''}))
             $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,$txt,'YUMRAM - Update selected',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
             if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
             if($apps.Count){ $st.PendingWu=$wu; Start-YumProgramUpdates -State $st -Apps $apps } else { Start-YumWuInstallRun -State $st -Rows $wu } }catch{ Show-YumUpdatesFailure -State $s.Tag -Exception $_.Exception } })

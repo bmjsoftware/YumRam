@@ -298,7 +298,6 @@ Get-YumProgramMainExe
 Get-YumStoreApps
 Get-YumUninstallBackupDirectory
 Initialize-YumLockCheckType
-New-YumRestorePoint
 New-YumRunLeftoverRow
 New-YumTaskLeftoverRow
 # Core\Updates.ps1
@@ -545,7 +544,6 @@ Set-YumUpdateRowState
 Set-YumUpdatesPickAll
 Start-YumProgramUpdates
 Start-YumPublisherCheck
-Start-YumUpdatesJob
 Start-YumUpdatesLoad
 Update-YumProgramRowsFromState
 Update-YumUpdateBusyUi

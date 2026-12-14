@@ -119,19 +119,24 @@ function Get-SysWinget {
 # ------------------------------------------------------------------ actions
 function Get-SysRestorePoint {
     # Returns a sentence for the user: made, skipped by Windows (one a day), or why not.
+    # 5.28.9 (H, CEO): why not in plain words with what to do - never Windows' own error text, which goes to
+    # $script:SysRestoreError (the result's RestorePointError, written to YUMRAM's log).
+    $script:SysRestoreError=''
+    $undo=' If the new driver causes trouble, open Device Manager, pick the device and choose Roll Back Driver.'
     try{
         $before=@(Get-ComputerRestorePoint -ErrorAction SilentlyContinue).Count
         Checkpoint-Computer -Description 'YUMRAM: before a driver update' -RestorePointType DEVICE_DRIVER_INSTALL -ErrorAction Stop -WarningAction SilentlyContinue
         if(@(Get-ComputerRestorePoint -ErrorAction SilentlyContinue).Count -gt $before){ return 'Restore point made first.' }
         return 'Windows skipped the restore point (it makes at most one a day) - the latest one is the safety net.'
     }catch{
-        if($_.Exception.Message -match '(?i)disabled|service|turned off'){ return 'No restore point: System Restore is off on this PC.' }
-        return ('No restore point: {0}' -f $_.Exception.Message)
+        $script:SysRestoreError=[string]$_.Exception.Message
+        if($_.Exception.Message -match '(?i)disabled|turned off|is off'){ return ('No restore point: System Restore is off on this PC.'+$undo) }
+        return ('No restore point this time: Windows could not make one.'+$undo)
     }
 }
 
 function Invoke-SysWindowsUpdate {
-    $res=[ordered]@{Done=0;Failed=0;Reboot=$false;Message='';RestorePoint=''}
+    $res=[ordered]@{Done=0;Failed=0;Reboot=$false;Message='';RestorePoint='';RestorePointError=''}
     $list=@(([string]$Ids -split ',') | Where-Object { Test-SysGuid $_ } | Select-Object -Unique)
     if(-not $list.Count){ $res.Message='No valid update to install.'; return $res }
     try{
@@ -143,7 +148,7 @@ function Invoke-SysWindowsUpdate {
         else{
             # 5.28.4 (like IObit Driver Booster): a Windows restore point before a driver or firmware is installed, so a bad
             # driver can be undone with System Restore. Never blocks the install; Windows makes at most one a day.
-            $res.RestorePoint=Get-SysRestorePoint
+            $res.RestorePoint=Get-SysRestorePoint; $res.RestorePointError=[string]$script:SysRestoreError
             $d=$s.CreateUpdateDownloader(); $d.Updates=$coll; [void]$d.Download()
             $i=$s.CreateUpdateInstaller(); $i.Updates=$coll; $r=$i.Install()
             for($k=0;$k -lt $coll.Count;$k++){ $c=$r.GetUpdateResult($k).ResultCode; if($c -eq 2 -or $c -eq 3){ $res.Done++ }else{ $res.Failed++ } }
