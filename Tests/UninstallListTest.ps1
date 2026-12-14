@@ -61,7 +61,7 @@ $missing=@(foreach($n in $names){ if($files -contains $n -or $dirs -contains $n)
 Assert-That ($missing.Count -eq 0) ('Uninstall would leave these behind - add them to OwnFiles/OwnDirs in Launcher\YumramLauncher.cs: {0}' -f ($missing -join ', '))
 
 # Data seen in a real settings folder that the code builds without a literal name.
-foreach($n in 'warp-device.dat','wireguard-tunnels.json','disk-usage-last.json','license'){ Assert-That ($files -contains $n) ('OwnFiles is missing {0}' -f $n) }
+foreach($n in 'warp-device.dat','warp-forget.dat','wireguard-tunnels.json','disk-usage-last.json','license'){ Assert-That ($files -contains $n) ('OwnFiles is missing {0}' -f $n) }
 foreach($n in 'threat-db','uninstall-backups','scan-quarantine'){ Assert-That ($dirs -contains $n) ('OwnDirs is missing {0}' -f $n) }
 Assert-That ($patterns -contains 'icon-*.ico') 'Themed icons (icon-<colour>.ico) must be removed'
 

@@ -81,6 +81,8 @@ function New-YumWgKeyPair {
 }
 
 function Get-YumWarpAccountPath { Join-Path $script:Yum.ConfigDirectory 'warp-device.dat' }
+# 5.28.9 (CEO): devices a failed repair registered at Cloudflare but never used, until Cloudflare has forgotten them.
+function Get-YumWarpForgetPath { Join-Path $script:Yum.ConfigDirectory 'warp-forget.dat' }
 
 function Invoke-YumWarpApi {
     param([string]$Method,[string]$Path,$Body,[string]$Token)
@@ -218,23 +220,91 @@ function Complete-YumWarpBlockedRepair {
     # After the helper: repaired -> the new device (sealed for this account with the request's one-time key) is kept,
     # then Cloudflare is told to turn it on and to forget the old device - through the repaired VPN; a failed forget is
     # only logged. Not repaired -> nothing is kept: the old device and config stay. Returns $true when repaired.
+    # 5.28.9 (CEO): not repaired, but Cloudflare already has the new device (the helper sends it back as Unused): YUMRAM
+    # tells Cloudflare to forget it - right away, or as soon as YUMRAM can reach Cloudflare (Register-YumWarpUnusedDevice).
     param($Job,$Result)
-    if(-not ($Result -and [bool]$Result.Ok -and $Result.PSObject.Properties['Device'] -and [string]$Result.Device)){ return $false }
-    Add-Type -AssemblyName System.Security
-    $plain=$null
-    try{
-        $plain=[Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String([string]$Result.Device),[Convert]::FromBase64String([string]$Job.Entropy),[Security.Cryptography.DataProtectionScope]::CurrentUser)
-        $d=(New-Object Text.UTF8Encoding $false).GetString($plain) | ConvertFrom-Json
-    }catch{ try{ Write-YumLog 'Free VPN repair: the new device could not be read back.' }catch{}; return $false }
-    finally{ if($plain){ [Array]::Clear($plain,0,$plain.Length) } }
-    if([string]$d.Id -notmatch '\A[0-9a-f-]{36}\z' -or -not [string]$d.Token -or [string]$d.KeyId -ne [string]$Job.KeyId){ return $false }
+    if(-not ($Result -and [bool]$Result.Ok -and $Result.PSObject.Properties['Device'] -and [string]$Result.Device)){
+        if($Result -and -not [bool]$Result.Ok -and $Result.PSObject.Properties['Unused'] -and [string]$Result.Unused){ Register-YumWarpUnusedDevice -Job $Job -Sealed ([string]$Result.Unused) }
+        return $false
+    }
+    $d=Unprotect-YumWarpRepairDevice -Job $Job -Sealed ([string]$Result.Device)
+    if($null -eq $d){ try{ Write-YumLog 'Free VPN repair: the new device could not be read back.' }catch{}; return $false }
     $old=Get-YumWarpAccount
     Save-YumWarpAccount -Account ([pscustomobject]@{Id=[string]$d.Id;Token=[string]$d.Token;KeyId=[string]$d.KeyId})
     try{ [void](Invoke-YumWarpApi -Method Patch -Path ('/reg/'+[string]$d.Id) -Body @{warp_enabled=$true} -Token ([string]$d.Token)) }catch{}
     if($old -and [string]$old.Id -ne [string]$d.Id){
         try{ [void](Invoke-YumWarpApi -Method Delete -Path ('/reg/'+[string]$old.Id) -Token ([string]$old.Token)) }catch{ try{ Write-YumLog 'Free VPN repair: Cloudflare could not be told to forget the old device (it stops working by itself).' }catch{} }
     }
+    try{ [void](Invoke-YumWarpForgetPending) }catch{}   # a device from an earlier failed repair: the VPN works now
     return $true
+}
+
+function Unprotect-YumWarpRepairDevice {
+    # A device the helper sealed for this Windows account (the repair's one-time key) -> @{Id;Token;KeyId}, only when it
+    # belongs to the key YUMRAM made for this repair; else $null.
+    param($Job,[string]$Sealed)
+    Add-Type -AssemblyName System.Security
+    $plain=$null; $d=$null
+    try{
+        $plain=[Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($Sealed),[Convert]::FromBase64String([string]$Job.Entropy),[Security.Cryptography.DataProtectionScope]::CurrentUser)
+        $d=(New-Object Text.UTF8Encoding $false).GetString($plain) | ConvertFrom-Json
+    }catch{ return $null }
+    finally{ if($plain){ [Array]::Clear($plain,0,$plain.Length) } }
+    if($null -eq $d -or [string]$d.Id -notmatch '\A[0-9a-f-]{36}\z' -or -not [string]$d.Token -or [string]$d.KeyId -ne [string]$Job.KeyId){ return $null }
+    return $d
+}
+
+function Register-YumWarpUnusedDevice {
+    # 5.28.9 (CEO): a repair whose new key did not connect. Cloudflare registered that device, so YUMRAM keeps its ID and
+    # token (this Windows account only) until Cloudflare has been told to forget it, and sends that request now.
+    param($Job,[string]$Sealed)
+    $d=Unprotect-YumWarpRepairDevice -Job $Job -Sealed $Sealed
+    if($null -eq $d){ try{ Write-YumLog 'Free VPN repair: the unused new device could not be read back.' }catch{}; return }
+    $list=@(@(Get-YumWarpForget) | Where-Object { [string]$_.Id -ne [string]$d.Id })
+    Save-YumWarpForget -Devices (@($list)+@([pscustomobject]@{Id=[string]$d.Id;Token=[string]$d.Token}))
+    $left=1; try{ $left=[int](Invoke-YumWarpForgetPending) }catch{}
+    if($left){ try{ Write-YumLog 'Free VPN repair: the new device was not used. YUMRAM tells Cloudflare to forget it as soon as it can reach Cloudflare.' }catch{} }
+}
+
+function Save-YumWarpForget {
+    # The devices still to forget (ID and token each, at most 5), for this Windows account only (DPAPI). None -> no file.
+    param([object[]]$Devices)
+    $p=Get-YumWarpForgetPath
+    try{
+        $list=@(@($Devices) | Where-Object { $_ -and [string]$_.Id -and [string]$_.Token } | Select-Object -Last 5 | ForEach-Object { [pscustomobject]@{Id=[string]$_.Id;Token=[string]$_.Token} })
+        if(-not $list.Count){ if([IO.File]::Exists($p)){ [IO.File]::Delete($p) }; return }
+        $sec=ConvertTo-SecureString -String (ConvertTo-Json -Compress -InputObject @($list)) -AsPlainText -Force
+        [IO.File]::WriteAllText($p,(ConvertFrom-SecureString -SecureString $sec))
+    }catch{}
+}
+
+function Get-YumWarpForget {
+    # The devices still to forget, or none.
+    $p=Get-YumWarpForgetPath; if(-not [IO.File]::Exists($p)){ return @() }
+    try{
+        $sec=ConvertTo-SecureString -String ([IO.File]::ReadAllText($p).Trim())
+        $bstr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+        # (ForEach-Object: PowerShell 5.1 hands a JSON list over as one object)
+        try{ $a=@([Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) | ConvertFrom-Json | ForEach-Object { $_ }) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+        return @($a | Where-Object { $_ -and [string]$_.Id -match '\A[0-9a-f-]{36}\z' -and [string]$_.Token })
+    }catch{}
+    return @()
+}
+
+function Invoke-YumWarpForgetPending {
+    # 5.28.9 (CEO): tells Cloudflare to forget each device a failed repair left - the same request as every other forget
+    # (DELETE /reg/<id> to api.cloudflareclient.com with that device's own token, nothing else; through the VPN when it
+    # works, else directly). Done, or Cloudflare no longer knows it -> dropped. No answer (offline, the kill switch blocks)
+    # -> kept for the next try (the next registration check, a repair that works, or removing the free VPN).
+    # Returns how many are left.
+    $all=@(Get-YumWarpForget); if(-not $all.Count){ return 0 }
+    $left=New-Object System.Collections.Generic.List[object]
+    foreach($d in $all){
+        try{ [void](Invoke-YumWarpApi -Method Delete -Path ('/reg/'+[string]$d.Id) -Token ([string]$d.Token)); try{ Write-YumLog 'Free VPN: Cloudflare was told to forget a device a repair did not use.' }catch{} }
+        catch{ $code=0; try{ $code=[int]$_.Exception.Response.StatusCode }catch{}; if($code -notin 401,403,404){ $left.Add($d) } }
+    }
+    Save-YumWarpForget -Devices $left.ToArray()   # (a List in @() does not bind to [object[]] in PowerShell 5.1)
+    return $left.Count
 }
 
 function Get-YumWarpAccount {
@@ -251,6 +321,8 @@ function Get-YumWarpAccount {
 
 function Remove-YumWarpRegistration {
     # Tells Cloudflare to forget this PC's WARP device (best effort) and deletes the stored id.
+    # 5.28.9: devices a failed repair left go too (Invoke-YumWarpForgetPending).
+    try{ [void](Invoke-YumWarpForgetPending) }catch{}
     $p=Get-YumWarpAccountPath; if(-not [IO.File]::Exists($p)){ return }
     try{ $a=Get-YumWarpAccount; if($a){ [void](Invoke-YumWarpApi -Method Delete -Path ('/reg/'+[string]$a.Id) -Token ([string]$a.Token)) } }catch{}
     Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
@@ -261,6 +333,8 @@ function Test-YumWarpRegistration {
     # registered at Cloudflare? 'Ok', 'Gone' (Cloudflare no longer knows it: the VPN would never connect), 'None' (the
     # free VPN is not set up) or 'Unknown' (no answer - offline, never treated as broken). One read-only request to
     # api.cloudflareclient.com with the device's own token; nothing else is sent.
+    # 5.28.9: devices a failed repair left are forgotten first, when there are any (Invoke-YumWarpForgetPending).
+    try{ [void](Invoke-YumWarpForgetPending) }catch{}
     if(-not [IO.File]::Exists((Get-YumWarpAccountPath))){ return 'None' }
     $a=Get-YumWarpAccount; if($null -eq $a){ return 'Unknown' }
     try{

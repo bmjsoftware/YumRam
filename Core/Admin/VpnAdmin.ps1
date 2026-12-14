@@ -833,6 +833,11 @@ function Invoke-VpnFreeRepair {
     $res=Read-VpnRepairResult -Path $resPath -Nonce $nonce
     if($res.Outcome -ne 'ok'){ throw (Get-VpnRepairFailText -Outcome $res.Outcome -Status $res.Status) }
     try{ $dev=ConvertFrom-VpnRepairAnswer -Body $res.Body } finally { [Array]::Clear($res.Body,0,$res.Body.Length) }
+    $kid=''; $s=[Security.Cryptography.SHA256]::Create(); try{ $kid=[BitConverter]::ToString($s.ComputeHash([Text.Encoding]::ASCII.GetBytes($keys.publickey))).Replace('-','').Substring(0,12) } finally { $s.Dispose() }
+    # 5.28.9 (CEO): Cloudflare has a new device from here on. Its ID and token wait sealed for this Windows account; if the
+    # repair fails after this point they go back to YUMRAM as Unused (Write-VpnResult), and YUMRAM tells Cloudflare to
+    # forget that device (Core\YumVpn.ps1 Register-YumWarpUnusedDevice) - it is never left registered and unused.
+    $sealed=Protect-VpnRepairDevice -Device $dev -KeyId $kid; $script:VpnRepairUnused=$sealed
     # The new config: same tunnel, new key. Checked strictly, written, used in place; the old one kept until it works.
     $old=[IO.File]::ReadAllBytes($confPath)
     try{
@@ -840,7 +845,6 @@ function Invoke-VpnFreeRepair {
         $probs=@(Test-YumWgConfigText -Text $text); if($probs.Count){ throw 'The repaired config could not be made, so nothing was changed.' }
         $nb2=(New-Object Text.UTF8Encoding $false).GetBytes($text); $text=$null
         try{ Write-VpnFile -Path $confPath -Bytes $nb2 } finally { [Array]::Clear($nb2,0,$nb2.Length) }
-        $kid=''; $s=[Security.Cryptography.SHA256]::Create(); try{ $kid=[BitConverter]::ToString($s.ComputeHash([Text.Encoding]::ASCII.GetBytes($keys.publickey))).Replace('-','').Substring(0,12) } finally { $s.Dispose() }
         $t0=[datetime]::UtcNow.AddSeconds(-1)
         [void](Invoke-VpnSc ('control "{0}" 128' -f $svc))
         if(-not (Wait-VpnRepairConnected -N $Name -Since $t0 -KeyId $kid)){
@@ -850,16 +854,24 @@ function Invoke-VpnFreeRepair {
     } finally { [Array]::Clear($old,0,$old.Length) }
     # Connected with the new key: the device goes back to YUMRAM sealed for this Windows account (DPAPI, the same
     # one-time key as the request) - YUMRAM keeps it and lets Cloudflare forget the old device.
+    $script:VpnRepairUnused=''
+    return $sealed
+}
+
+function Protect-VpnRepairDevice {
+    # The new device (its ID, token and key ID) sealed for this Windows account with the request's one-time key (DPAPI).
+    param($Device,[string]$KeyId)
     Add-Type -AssemblyName System.Security
-    $plain=(New-Object Text.UTF8Encoding $false).GetBytes((ConvertTo-Json -Compress -InputObject ([pscustomobject]@{Id=$dev.Id;Token=$dev.Token;KeyId=$kid})))
+    $plain=(New-Object Text.UTF8Encoding $false).GetBytes((ConvertTo-Json -Compress -InputObject ([pscustomobject]@{Id=[string]$Device.Id;Token=[string]$Device.Token;KeyId=$KeyId})))
     try{ return [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($plain,[Convert]::FromBase64String($Entropy),[Security.Cryptography.DataProtectionScope]::CurrentUser)) }
     finally { [Array]::Clear($plain,0,$plain.Length) }
 }
 
 function Write-VpnResult {
-    param([bool]$Ok,[string[]]$Errors,[string]$State,[bool]$ConfNew=$false,[string]$Device='')
+    param([bool]$Ok,[string[]]$Errors,[string]$State,[bool]$ConfNew=$false,[string]$Device='',[string]$Unused='')
     $f=Join-Path $script:VpnStatus ('result-'+$ResultId+'.json')
     $o=[pscustomobject]@{Ok=$Ok;Errors=@($Errors);State=$State;ConfNew=$ConfNew}; if($Device){ $o | Add-Member -NotePropertyName Device -NotePropertyValue $Device }
+    if($Unused -and -not $Ok){ $o | Add-Member -NotePropertyName Unused -NotePropertyValue $Unused }   # 5.28.9: a failed repair's new device, to forget
     $json=ConvertTo-Json -InputObject $o
     Write-VpnFile -Path $f -Bytes ((New-Object Text.UTF8Encoding $false).GetBytes($json))
     foreach($o in [IO.Directory]::GetFiles($script:VpnStatus,'result-*.json')){ try{ if(([datetime]::UtcNow-[IO.File]::GetLastWriteTimeUtc($o)).TotalHours -gt 1){ [IO.File]::Delete($o) } }catch{} }
@@ -868,7 +880,7 @@ function Write-VpnResult {
 # ------------------------------------------------------------------ run (only when started with an action)
 if($Action){
     if($ResultId -cnotmatch '^[0-9a-f]{32}$'){ exit 3 }
-    $err=@(); $state=''; $confNew=$false; $device=''
+    $err=@(); $state=''; $confNew=$false; $device=''; $script:VpnRepairUnused=''
     try{
         Protect-VpnFolder -Path $script:VpnBase -UsersRead
         Protect-VpnFolder -Path $script:VpnStatus -UsersRead
@@ -906,6 +918,6 @@ if($Action){
             default { throw 'Unknown request.' }
         }
     }catch{ $err+=$_.Exception.Message }
-    try{ Write-VpnResult -Ok ($err.Count -eq 0) -Errors $err -State ([string]$state) -ConfNew $confNew -Device $(if($err.Count -eq 0 -and $device){[string]$device}else{''}) }catch{ exit 5 }
+    try{ Write-VpnResult -Ok ($err.Count -eq 0) -Errors $err -State ([string]$state) -ConfNew $confNew -Device $(if($err.Count -eq 0 -and $device){[string]$device}else{''}) -Unused $(if($err.Count){[string]$script:VpnRepairUnused}else{''}) }catch{ exit 5 }
     exit 0
 }
