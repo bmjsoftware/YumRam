@@ -66,8 +66,9 @@
   exact text that is sent is still there, one click away, with a Copy button. The question before sharing looks the
   same.
 - **"Use game results shared by other people" has no switch any more:** the weekly public file of game tips (nothing
-  about you is sent) now follows "Check GitHub for a new YUMRAM". If you had turned it off, it stays off. It never
-  depended on sharing your own results, and YUMRAM's own measurements on your PC still come first.
+  about you is sent) now follows "Check GitHub for a new YUMRAM". If you had turned it off, it stays off; Settings
+  shows that, with a Turn on button. It never depended on sharing your own results, and YUMRAM's own measurements on
+  your PC still come first.
 - **Settings > Appearance:** Apply with a new theme asks to restart again (it stopped asking in 5.28.7). The page names
   a saved theme that shows after a restart, the cards sit in two columns with the picked one clearly marked, and the
   arrow keys move between them.

@@ -750,7 +750,8 @@ function Test-YumUseSharedResults {
 
 function Enable-YumSharedResults {
     # 5.28.9 (QA): the old "off" for the game tips file has no switch of its own any more, so it must not stay forever.
-    # Turning "Check GitHub for a new YUMRAM" on in Settings, or "Turn the game tips file on" in About, removes it.
+    # "Turn on" next to "Game tips file: off (you turned it off before)." in Settings (General › Updates and Privacy
+    # and data) removes it; About's button leads there.
     # Returns $true when there was an "off" to remove.
     param($Config=$script:Yum.Config)
     try{ if($null -ne $Config -and $Config.Contains('CommunityUseShared')){ $Config.Remove('CommunityUseShared'); return $true } }catch{}
