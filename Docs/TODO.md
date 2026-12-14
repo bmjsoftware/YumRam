@@ -292,7 +292,12 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   (wt-scanspeed e7149cf, c95bf69; QA overnight Compare-ScanEngines on 770,409 files: identical, new engine 57% of the old time). Release-note lines:
   - "Virus scan: a full scan after the daily threat-database update no longer checks every file again - only against the new rules."
   - "Virus scan: a faster scan engine. In our whole-PC test it needed about 40% less time to check the same files, and found the same things." (final wording, QA + CEO 2026-12-13; no whole-scan time until QA's timed Full scan)
-- [ ] **5.28.9 (#59) - scan memory: collect on memory in use, not on bytes read** (QA run4, 2026-12-12): CollectAfterBytes
+- [ ] **5.30.0 - VPN block across Fast Startup and hibernate, on a real PC** (owner via CEO, 2026-12-13; QA's P3/P4): moved
+  out of 5.28.9, and hibernation stays off on the test PC until then. 5.28.9 ships with QA's simulated check of
+  NewBootAfterResume (VpnTunnel.cs: BootType 0 or 1 with a boot event, or a new BootId = a new start, the block is lifted;
+  the same BootId with no boot event, or with boot type 2 (resume from hibernate) = keep the block; VpnEngineTest checks the same inputs).
+- [ ] **5.30.0 (#59) - the 1-hour full scan: scan memory (pr/scan-memory, local) and QA's timed run8** (owner, 2026-12-13:
+  5.28.9 ships without the 1-hour goal; this work ships in 5.30.0, and #59 stays open until then). First idea (QA run4, 2026-12-12): CollectAfterBytes
   128 MB did 4x the full collections of 384 MB (731 vs 180 by the Steam folder, about 2,000 s in), each pausing all
   workers 1-2 s with the threat database loaded - 18% fewer files at that point for about 50 MB less peak. 5.28.8 is
   back at 384 MB. Try instead: a full collection only when GC.GetTotalMemory above the start passes a ceiling (e.g.
