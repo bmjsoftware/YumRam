@@ -197,7 +197,6 @@ Invoke-YumFreeRamNow
 Start-YumReclaimEffectivenessMonitor
 # Core\Native.ps1
 Enable-YumNativePrivilege
-Get-YumForegroundProcessId
 Invoke-YumSetSystemMemoryListCommand
 Invoke-YumTrimSystemFileCache
 # Core\Purpose.ps1
