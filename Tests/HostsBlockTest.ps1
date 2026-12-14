@@ -69,7 +69,7 @@ try{
     # 5.28.9 (QA uninstall test): the exit code, the result file and the hosts file are checked; one more try on failure
     # (with /S without asking, otherwise only on Yes); what is left is said plainly in both modes and logged.
     $rb=[regex]::Match($cs,'static string RemoveHostsBlock\(bool silent\)[\s\S]*?\r?\n    \}\r?\n').Value
-    Assert-That ($rb -match 'for \(int run = 1; run <= 2; run\+\+\)' -and $rb -match 'code = p\.ExitCode' -and $rb -match 'still = HostsHasBlock\(hosts\)' -and $rb -match 'LastLine\(resultFile\)' -and $rb -match 'MessageBox\.Show\(HostsRetryQuestion' -and $rb -match 'if \(silent\) MessageBox\.Show\(note' -and $rb -match 'UninstallLog\("hosts file: try "') 'The uninstaller reads the exit code and the result file, offers one more try and tells the user.'
+    Assert-That ($rb -match 'for \(int run = 1; run <= 2; run\+\+\)' -and $rb -match 'code = p\.ExitCode' -and $rb -match 'still = HostsHasBlock\(hosts\)' -and $rb -match 'LastLine\(resultFile\)' -and $rb -match 'MessageBox\.Show\(HostsRetryQuestion' -and $rb -match 'if \(silent\) ShowTimedNotice\(note\.Trim\(\), "Uninstall YUMRAM", HostsNoticeSeconds\);' -and $cs -match 'internal const int HostsNoticeSeconds = 120;' -and $rb -match 'UninstallLog\("hosts file: try "') 'The uninstaller reads the exit code and the result file, offers one more try and tells the user.'
     $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     if(-not (Test-Path -LiteralPath $csc)){ $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
     $lib=Join-Path $tmp 'launcher.dll'
@@ -111,6 +111,15 @@ try{
     $x=& $runHosts 0
     Assert-That ($x.Code -eq 0 -and $x.Line -match '\| no block \| exit 0 \|' -and $enc.GetString([IO.File]::ReadAllBytes($f)) -ceq $orig) ('A file without the block is left exactly as it was: {0}' -f $x.Line)
     Assert-That ([string]$lastFn.Invoke($null,[object[]]@([string](Join-Path $tmp 'none.txt'))) -eq 'no result line') 'No result file: said so in the log.'
+    # With /S the final notice must not wait for ever (winget, scripts): it closes itself. Shown here for 1 s.
+    $timed=$L.GetMethod('ShowTimedNotice',$nps)
+    $rs=[runspacefactory]::CreateRunspace(); $rs.ApartmentState='STA'; $rs.Open()
+    $pw=[powershell]::Create(); $pw.Runspace=$rs
+    [void]$pw.AddScript({ param($m) $sw=[Diagnostics.Stopwatch]::StartNew(); $m.Invoke($null,[object[]]@('HostsBlockTest: this closes by itself.','HostsBlockTest',1)); $sw.Elapsed.TotalSeconds }).AddArgument($timed)
+    $ar=$pw.BeginInvoke()
+    $done=$ar.AsyncWaitHandle.WaitOne(20000)
+    $secs=$(if($done){ @($pw.EndInvoke($ar))[0] }else{ -1 }); $pw.Dispose(); if($done){ $rs.Dispose() }
+    Assert-That ($done -and $secs -lt 15) ('The /S notice closes by itself ({0:N1} s).' -f $secs)
     Assert-That ([string]$noteFn.Invoke($null,[object[]]@(0,$false)) -eq '') 'Removed: nothing to tell.'
     $n1=[string]$noteFn.Invoke($null,[object[]]@(1,$true)); $n2=[string]$noteFn.Invoke($null,[object[]]@(2,$true))
     Assert-That ($n1 -match 'still in the hosts file' -and $n1 -match [regex]::Escape('drivers\etc\hosts') -and $n1 -match '"end" line' -and $n2 -match 'link') 'Still there: the user is told and gets the manual steps.'
