@@ -6,6 +6,8 @@
 // "YUMRAM.exe --uninstall". Reinstalling/upgrading keeps the user's settings and data (root *.json / *.log).
 //   /S            silent      /D=<folder>   install folder      /NoShortcuts  /NoRegister  /NoLaunch
 //   /NoUpdateCheck  /NoOnlineResearch  /NoSharedResults   switch off a feature that contacts a service on its own
+//   (5.28.9: /NoSharedResults has no checkbox any more - the weekly game tips file follows the update check - and
+//   still keeps that file off.)
 //   (5.27.7, issue #9: the privacy policy and these choices are shown before installing; see PrivacyUrl).
 // Build: Tools\Build-Release.ps1 (csc /resource:YUMRAM-<ver>.zip,YUMRAM.zip).
 using System;
@@ -193,7 +195,7 @@ static class YumramSetup
         return null;
     }
 
-    // Only true/false for the three known keys; null = leave that setting as it is.
+    // Only true/false for the three known keys; null = leave that setting as it is (the window never sets "shared").
     public static void WriteChoices(string dir, bool? updates, bool? research, bool? shared)
     {
         var parts = new System.Collections.Generic.List<string>();
@@ -233,7 +235,7 @@ static class YumramSetup
     class SetupForm : Form
     {
         public int Result = 1;
-        TextBox path; CheckBox desktop, launch, updates, research, shared; Button go, cancel; Label status;
+        TextBox path; CheckBox desktop, launch, updates, research; Button go, cancel; Label status;
         public SetupForm(string dir)
         {
             Text = "YUMRAM Setup"; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
@@ -250,13 +252,12 @@ static class YumramSetup
             launch = new CheckBox { Text = "Start YUMRAM when setup finishes", Checked = true, AutoSize = true, Location = new Point(26, 224) };
             // Privacy (issue #9): what contacts a service on its own, switchable before YUMRAM first runs.
             var priv = new Label { Text = "Privacy - these connect on their own (you can change them later in Settings):", AutoSize = false, Size = new Size(470, 20), Location = new Point(26, 260), ForeColor = Color.FromArgb(207, 168, 255) };
-            updates = new CheckBox { Text = "Check GitHub for YUMRAM updates", Checked = CurrentChoice(dir, ChoiceKeys[0], true), AutoSize = true, Location = new Point(26, 284) };
+            updates = new CheckBox { Text = "Check GitHub for YUMRAM updates (and a weekly file of game tips)", Checked = CurrentChoice(dir, ChoiceKeys[0], true), AutoSize = true, Location = new Point(26, 284) };
             // 5.28.8 (CEO): opt-in. A saved "on" counts only after 5.28.8 switched the old default off once
             // (OnlineLookupsOptIn5288) - before that it was setup's own tick, not the user's choice.
             research = new CheckBox { Text = "Look up unknown programs online (Bing, Pollinations.ai, Wikipedia)", Checked = CurrentChoice(dir, "OnlineLookupsOptIn5288", false) && CurrentChoice(dir, ChoiceKeys[1], false), AutoSize = true, Location = new Point(26, 310) };
-            shared = new CheckBox { Text = "Download other players' shared game results (GitHub)", Checked = CurrentChoice(dir, ChoiceKeys[2], true), AutoSize = true, Location = new Point(26, 336) };
-            var note = new Label { Text = "Sharing your own results stays off unless you choose it. The VPN, virus scanner and look-ups only connect when you use them.", AutoSize = false, Size = new Size(470, 36), Location = new Point(26, 362), ForeColor = Color.FromArgb(190, 180, 205) };
-            var policy = new LinkLabel { Text = "Read the privacy policy", AutoSize = true, Location = new Point(26, 400), LinkColor = Color.FromArgb(207, 168, 255), ActiveLinkColor = Color.White };
+            var note = new Label { Text = "Sharing your own results stays off unless you choose it. The VPN, virus scanner and look-ups only connect when you use them.", AutoSize = false, Size = new Size(470, 36), Location = new Point(26, 342), ForeColor = Color.FromArgb(190, 180, 205) };
+            var policy = new LinkLabel { Text = "Read the privacy policy", AutoSize = true, Location = new Point(26, 380), LinkColor = Color.FromArgb(207, 168, 255), ActiveLinkColor = Color.White };
             policy.LinkClicked += (s, e) => { try { Process.Start(new ProcessStartInfo(PrivacyUrl) { UseShellExecute = true }); } catch { } };
             status = new Label { Text = "", AutoSize = false, Size = new Size(300, 52), Location = new Point(26, 436), ForeColor = Color.FromArgb(134, 239, 172) };
             go = new Button { Text = "Install", Location = new Point(330, 438), Size = new Size(80, 32), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(168, 85, 247), ForeColor = Color.White };
@@ -266,10 +267,10 @@ static class YumramSetup
             {
                 if (go.Text == "Finish") { Result = 0; if (launch.Checked) Start(path.Text); Close(); return; }
                 go.Enabled = false; cancel.Enabled = false; status.ForeColor = Color.FromArgb(240, 232, 248); status.Text = "Installing..."; Refresh();
-                try { Install(path.Text, true, desktop.Checked, true); WriteChoices(path.Text, updates.Checked, research.Checked, shared.Checked); status.ForeColor = Color.FromArgb(134, 239, 172); status.Text = "Installed. YUMRAM is in the Start menu and in Settings > Apps."; go.Text = "Finish"; go.Enabled = true; }
+                try { Install(path.Text, true, desktop.Checked, true); WriteChoices(path.Text, updates.Checked, research.Checked, null); status.ForeColor = Color.FromArgb(134, 239, 172); status.Text = "Installed. YUMRAM is in the Start menu and in Settings > Apps."; go.Text = "Finish"; go.Enabled = true; }
                 catch (Exception ex) { status.ForeColor = Color.FromArgb(248, 113, 113); status.Text = "Could not install: " + ex.Message; go.Enabled = true; cancel.Enabled = true; }
             };
-            Controls.AddRange(new Control[] { title, sub, lbl, path, browse, desktop, launch, priv, updates, research, shared, note, policy, status, go, cancel });
+            Controls.AddRange(new Control[] { title, sub, lbl, path, browse, desktop, launch, priv, updates, research, note, policy, status, go, cancel });
             AcceptButton = go; CancelButton = cancel;
         }
     }

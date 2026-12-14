@@ -136,10 +136,10 @@ Measured on a Ryzen 7 4800H laptop: a simulated 8-thread game next to a 32-threa
 ## Privacy
 
 - No account, no telemetry. Settings, statistics and learned data stay in the YUMRAM folder.
-- **Online research** (on by default, Settings › Privacy): only the name, publisher and product of a
+- **Online research** (off unless you turn it on, Settings › Privacy and data): only the name, publisher and product of a
   program YUMRAM cannot identify locally is sent to Bing search; up to 4 trustworthy result pages (e.g. the publisher's site) are then opened to check the answer.
 - **Update check** (every 15 minutes, can be turned off): one request to GitHub's public releases API; an update is downloaded from GitHub only when there is one.
-- **Community game results** ([details](Docs/COMMUNITY.md)): sharing how your games run and your "Measure games" results is **off unless you turn it on**, and you see the exact text first. After your one yes it is automatic: sent after each game you play (at most 5 times a day), nothing to send by hand. [Every field the server keeps, in plain words](Docs/SHARED-DATA.md): your PC's model parts (CPU, graphics card, RAM size, laptop/desktop, Windows build), each game's name and how it ran - never your IP address, time of day, user name, file paths or program list. Using other people's results for your CPU downloads a public file once a week and sends nothing about you.
+- **Community game results** ([details](Docs/COMMUNITY.md)): one switch, **Share my game results** (Settings › Privacy and data), covers how your games run and your "Measure games" results. It is **off unless you turn it on**, and you see the exact text first. After your one yes it is automatic: sent after each game you play and each "Measure games" (at most 5 times a day), nothing to send by hand; turning it off stops at once and drops what was not sent yet. [Every field the server keeps, in plain words](Docs/SHARED-DATA.md): your PC's model parts (CPU, graphics card, RAM size, laptop/desktop, Windows build), each game's name and how it ran - never your IP address, time of day, user name, file paths or program list. Using other people's results for your CPU needs no switch: with the update check, YUMRAM downloads a public file of game tips once a week. It sends nothing about you and does not depend on sharing.
 
 ## Requirements
 

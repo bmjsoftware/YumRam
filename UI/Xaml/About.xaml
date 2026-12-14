@@ -6,7 +6,7 @@
      - "copy these details" for bug reports (VS Code); privacy shown as it is set now (Bitdefender, Firefox);
      - licence and credits last and small.
      Names used by Show-YumAbout in UI\Dialogs.ps1: Version, NameMeaning, Dedication, DonateGoal, SupportNotes,
-     CheckUpdates, UpdateStatus, Integrity, Capabilities, SupportInfo, CopyInfo, PrivacyState, PrivacyDetails,
+     CheckUpdates, UpdateStatus, Integrity, Capabilities, SupportInfo, CopyInfo, PrivacyState, TipsOn, PrivacyDetails,
      PrivacySettings, CreditsTitle, CreditsCard, CreditsList, HotkeyKeys, HotkeyText, OpenFolder, OpenLog, OpenProject, ReportProblem, EmailProblem, WhatsNew, Donate, Close. -->
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="About YUMRAM" Width="900" Height="720" MinWidth="640" MinHeight="520" WindowStartupLocation="CenterOwner"
@@ -137,6 +137,8 @@
                 <StackPanel>
                   <TextBlock Text="ON THIS PC NOW" Style="{StaticResource StatLabel}" Margin="0,0,0,4"/>
                   <TextBlock x:Name="PrivacyState" Style="{StaticResource Body}" Text=""/>
+                  <Button x:Name="TipsOn" Content="Turn the game tips file on in Settings" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Visibility="Collapsed"
+                          AutomationProperties.Name="Turn the weekly game tips file on in Settings"/>
                 </StackPanel>
               </Border>
               <Button x:Name="PrivacySettings" Content="Change in Settings" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,12,0,0"/>

@@ -292,6 +292,14 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   (wt-scanspeed e7149cf, c95bf69; QA overnight Compare-ScanEngines on 770,409 files: identical, new engine 57% of the old time). Release-note lines:
   - "Virus scan: a full scan after the daily threat-database update no longer checks every file again - only against the new rules."
   - "Virus scan: a faster scan engine. In our whole-PC test it needed about 40% less time to check the same files, and found the same things." (final wording, QA + CEO 2026-12-13; no whole-scan time until QA's timed Full scan)
+- [ ] **After 5.28.9 - a real "setup window -> Finish -> YUMRAM opens" check on GitHub** (CEO, 2026-12-14; not tonight).
+  5.28.8 shipped a setup-window install that never opened (fixed in 5.28.9, PR #88), and QA can't truly test that path
+  on the owner's PC: a second YUMRAM only signals the running one to show its window. Add a manual (workflow_dispatch)
+  GitHub Actions workflow on a Windows runner; QA writes and checks the steps:
+  - run the real setup window by UI automation and press Finish with "Start YUMRAM" ticked;
+  - check that the main window appears, and that yumram.log has "Startup phase: loading main UI" and no STARTUP ERROR;
+  - repeat for the repair path: a 5.28.8 window install, then the new setup over it.
+  From the next release it is a required check before tagging (add it to the release steps).
 - [ ] **5.30.0 - VPN block across Fast Startup and hibernate, on a real PC** (owner via CEO, 2026-12-13; QA's P3/P4): moved
   out of 5.28.9, and hibernation stays off on the test PC until then. 5.28.9 ships with QA's simulated check of
   NewBootAfterResume (VpnTunnel.cs: BootType 0 or 1 with a boot event, or a new BootId = a new start, the block is lifted;

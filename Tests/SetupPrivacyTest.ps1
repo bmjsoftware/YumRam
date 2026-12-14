@@ -76,6 +76,32 @@ try{
     Import-YumInstallChoices
     Assert-That (-not (Test-Path -LiteralPath $cf)) 'A broken file is removed without stopping YUMRAM'
 
+    # 5.28.9 (QA, release blocker): the real window start order - strict mode, Bootstrap, Initialize-YumConfig - with
+    # Setup's install-choices.json present. 5.28.8 threw here (a variable only the command line sets), so YUMRAM never
+    # opened after an install from the setup window. In its own process, like App\YUMRAM.ps1.
+    $sd=Join-Path $work 'first-start'; New-Item -ItemType Directory -Path $sd -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $sd 'install-choices.json'),"{`r`n  `"UpdateCheckEnabled`": false,`r`n  `"EnableOnlineResearch`": true,`r`n  `"CommunityUseShared`": false`r`n}`r`n")
+    $child=Join-Path $work 'first-start.ps1'
+    $childLines=@(
+        'param([string]$Repo,[string]$Data)'
+        'Set-StrictMode -Version Latest'
+        '$ErrorActionPreference=''Stop'''
+        'try{'
+        '    . (Join-Path $Repo ''App\Bootstrap.ps1'')'
+        '    $global:TestRt=${function:New-YumRamRuntime}; $global:TestData=$Data'
+        '    function New-YumRamRuntime { $r=& $global:TestRt; $r.ConfigDirectory=$global:TestData; return $r }'
+        '    function Test-YumTestWritingRealConfig { return $false }'
+        '    Initialize-YumConfig'
+        '    $c=$script:Yum.Config'
+        '    ''OK|{0}|{1}|{2}|{3}'' -f $c[''UpdateCheckEnabled''],$c[''EnableOnlineResearch''],$c[''CommunityUseShared''],[IO.File]::Exists((Join-Path $Data ''install-choices.json''))'
+        '}catch{ ''ERROR|''+$_.Exception.Message }')
+    [IO.File]::WriteAllText($child,(($childLines -join "`r`n")+"`r`n"),(New-Object Text.UTF8Encoding $true))
+    $out=@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $child -Repo $repoRoot -Data $sd 2>&1 | ForEach-Object { [string]$_ })
+    $res=[string]($out | Where-Object { $_ -match '^(OK|ERROR)\|' } | Select-Object -Last 1)
+    Assert-That ($res -like 'OK|*') ('A window start with Setup''s choices waiting loads (strict mode): {0}' -f ($out -join ' / '))
+    Assert-That ($res -eq 'OK|False|True|False|False') ('The first start applies the three choices and removes the file: {0}' -f $res)
+    Assert-That ([IO.File]::Exists((Join-Path $sd 'config.json'))) 'The first start saves the settings with the choices in them'
+
     # --- the interactive window shows what an upgrade chose before
     $asm=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($exe))
     $cc=$asm.GetType('YumramSetup').GetMethod('CurrentChoice',[Reflection.BindingFlags]'Public,Static')

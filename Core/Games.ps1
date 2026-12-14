@@ -260,13 +260,13 @@ function Get-YumRamBand {
 
 function Get-YumCommunityGameInfo {
     # 5.28.7: the shared results for one game on PCs in this memory group, from the weekly public file (Games section),
-    # only when 3 or more different PCs agree and "Use game results shared by other people" is on. $null otherwise.
+    # only when 3 or more different PCs agree and the weekly file is used (Test-YumUseSharedResults). $null otherwise.
     # RunsLow: free memory usually drops under 1.5 GB or needs 2+ top-ups an hour. HotLaptops/HotDesktops: most of them
     # reached 95 / 90 C. No network here: the file is downloaded by Update-YumCommunityKnowledge.
     param([string]$Game,[double]$TotalGB,[int]$MinPcs=3,$Doc=$null)
     try{
         if([string]::IsNullOrWhiteSpace($Game)){ return $null }
-        $use=$true; try{ if($script:Yum.Config.Contains('CommunityUseShared')){ $use=[bool]$script:Yum.Config['CommunityUseShared'] } }catch{}
+        $use=$true; try{ $use=[bool](Test-YumUseSharedResults) }catch{}
         if(-not $use -and $null -eq $Doc){ return $null }
         if($null -eq $Doc){
             $p=Join-Path ([string]$script:Yum.ConfigDirectory) 'cpu-community.json'
