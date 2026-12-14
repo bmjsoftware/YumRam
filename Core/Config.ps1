@@ -568,12 +568,14 @@ function Initialize-YumConfig {
 
     $defaults = New-YumConfigFromDefaults
     $loaded = $false
-    $savedGoal = $false
+    $savedGoal = $false; $savedGoalValue = $null; $savedAuto = $false; $savedAutoValue = $null
     if (Test-Path -LiteralPath $script:Yum.ConfigFile) {
         try {
             $current = ConvertTo-YumHashtable ((Get-Content -LiteralPath $script:Yum.ConfigFile -Raw) | ConvertFrom-Json)
             if ($null -eq $current -or -not ($current -is [System.Collections.IDictionary])) { throw 'config.json does not hold settings' }
             $savedGoal = $current.Contains('MinimumAvailableGB')   # 5.28.9 (G1): before a bad value is dropped below
+            if ($savedGoal) { $savedGoalValue = $current['MinimumAvailableGB'] }
+            $savedAuto = $current.Contains('MemoryGoalAuto'); if ($savedAuto) { $savedAutoValue = $current['MemoryGoalAuto'] }
             # 5.28.5: a value that should be a number but is not (a hand edit) used to stop YUMRAM starting at all,
             # silently. That one setting goes back to its default instead.
             foreach ($nk in @($current.Keys)) {
@@ -681,16 +683,33 @@ function Initialize-YumConfig {
     if(-not [string]::IsNullOrWhiteSpace($runtimeVersion)){$script:Yum.Config.ResearchEngineVersion=$runtimeVersion}
     # 5.3.3: honour the Settings checkbox. It defaults to off (default-config.json), but 5.2.x forced it
     # off here on every launch, so the "Start monitoring automatically" option never worked.
-    # 5.28.9 (G1, CEO): the memory goal follows the installed RAM and the mode until the person sets one. A saved config
-    # without the marker (5.28.8 and older) is automatic only when it never held a goal; otherwise the goal is kept.
-    if(-not $script:Yum.Config.Contains('MemoryGoalAuto')){ $script:Yum.Config['MemoryGoalAuto']=(-not $savedGoal) }
-    else{ $script:Yum.Config['MemoryGoalAuto']=[bool]$script:Yum.Config['MemoryGoalAuto'] }
+    # 5.28.9 (G1, CEO): the memory goal follows the installed RAM and the mode until the person sets one.
+    $script:Yum.Config['MemoryGoalAuto']=Get-YumMemoryGoalAutoOnLoad -HasSavedGoal $savedGoal -SavedGoal $savedGoalValue -HasSavedAuto $savedAuto -SavedAuto $savedAutoValue
     try{ [void](Update-YumAutoMemoryGoal) }catch{}
     $script:Yum.Config.CleanupTargetAvailableGB=[double]$script:Yum.Config.MinimumAvailableGB
     $dbName = if($script:Yum.Config.Contains('IntelligenceDatabaseFileName')){[string]$script:Yum.Config.IntelligenceDatabaseFileName}else{'intelligence-db.json'}
     if ([string]::IsNullOrWhiteSpace($dbName)) { $dbName = 'intelligence-db.json' }
     $script:Yum.IntelligenceDbFile = Join-Path $script:Yum.ConfigDirectory $dbName
     [void](Save-YumConfig)
+}
+
+# 5.28.9 (G1, CEO): every memory goal YUMRAM ever shipped as its default (Config\default-config.json and Settings' "Reset"
+# from 5.2.x through 5.28.8). A saved goal still exactly at one of them was most likely never chosen.
+$script:YumShippedDefaultGoalsGB=@(4.0)
+
+function Get-YumMemoryGoalAutoOnLoad {
+    # 5.28.9 (G1, CEO): is the memory goal automatic after loading config.json?
+    # - The marker is saved: automatic ONLY for a real JSON true. Strings ("true"/"false"), numbers (0/1) and null are
+    #   the person's goal (manual).
+    # - No marker yet (first run, or an update from 5.28.8 and older), once - the marker is saved right after: automatic
+    #   when no goal was saved, or the saved goal is a number EXACTLY equal to a goal YUMRAM shipped as its default (4 and
+    #   4.0 are the same). Any other value - 10, 4.5, a hand-typed "4", a broken value - stays the person's.
+    param([bool]$HasSavedGoal,$SavedGoal,[bool]$HasSavedAuto,$SavedAuto)
+    if($HasSavedAuto){ return ($SavedAuto -is [bool] -and $SavedAuto) }
+    if(-not $HasSavedGoal){ return $true }
+    if(-not ($SavedGoal -is [int] -or $SavedGoal -is [long] -or $SavedGoal -is [double] -or $SavedGoal -is [decimal])){ return $false }
+    foreach($d in $script:YumShippedDefaultGoalsGB){ if([double]$SavedGoal -eq [double]$d){ return $true } }
+    return $false
 }
 
 function Get-YumInstalledRamGB {

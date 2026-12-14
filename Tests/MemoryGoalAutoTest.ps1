@@ -57,9 +57,32 @@ try{
     $d=New-TestRoot; $roots.Add($d); Write-UserConfig $d { param($u) $u.MinimumAvailableGB=10 }
     Start-TestYum $d 16
     Assert-That (-not [bool]$script:Yum.Config.MemoryGoalAuto -and [double]$script:Yum.Config.MinimumAvailableGB -eq 10 -and -not [bool](Read-Saved $d).MemoryGoalAuto) 'Update: a saved 10 GB stays 10 and is not automatic.'
+    # U1 (CEO upgrade rule): a saved goal EXACTLY at a goal YUMRAM ever shipped as its default counts as untouched, once.
+    Assert-That ((@($script:YumShippedDefaultGoalsGB) -join ',') -eq '4' -and [double]((Get-Content -Raw (Join-Path $repoRoot 'Config\default-config.json') | ConvertFrom-Json).MinimumAvailableGB) -in @($script:YumShippedDefaultGoalsGB)) 'The shipped defaults list: 4.0 GB (the only default goal 5.2.x - 5.28.8 shipped), and today''s default is on it.'
     $d=New-TestRoot; $roots.Add($d); Write-UserConfig $d { param($u) $u.MinimumAvailableGB=4.0 }
     Start-TestYum $d 16
-    Assert-That (-not [bool]$script:Yum.Config.MemoryGoalAuto -and [double]$script:Yum.Config.MinimumAvailableGB -eq 4) 'Update: a saved 4 GB (even the old default) is kept - it may have been chosen.'
+    Assert-That ([bool]$script:Yum.Config.MemoryGoalAuto -and [double]$script:Yum.Config.MinimumAvailableGB -eq 8 -and [bool](Read-Saved $d).MemoryGoalAuto) 'U1: update with the old default 4.0 saved: automatic once, 8 GB on 16 GB.'
+    # U3: no second migration - the person then sets 4.0 themselves: it stays theirs after a restart.
+    Update-YumConfigValue -Name MemoryGoalAuto -Value $false; Update-YumConfigValue -Name MinimumAvailableGB -Value 4.0
+    Start-TestYum $d 16
+    Assert-That (-not [bool]$script:Yum.Config.MemoryGoalAuto -and [double]$script:Yum.Config.MinimumAvailableGB -eq 4) 'U3: a 4.0 the person set after the update stays 4.0 (no second migration).'
+    # U2 / U4: only exact values; 4 and 4.0 are the same; 4.5, 3.9, 4.01, a typed "4" stay the person's.
+    foreach($case in @(@(4,$true,'4 (whole number)'),@(4.5,$false,'4.5'),@(3.9,$false,'3.9'),@(4.01,$false,'4.01'),@('4',$false,'"4" (text)'),@(10,$false,'10'))){
+        $d=New-TestRoot; $roots.Add($d); $gv=$case[0]; Write-UserConfig $d { param($u) $u.MinimumAvailableGB=$gv }.GetNewClosure()
+        Start-TestYum $d 16
+        $want=[bool]$case[1]; $wantGoal=$(if($want){8}else{[double]$case[0]})
+        Assert-That ([bool]$script:Yum.Config.MemoryGoalAuto -eq $want -and [double]$script:Yum.Config.MinimumAvailableGB -eq $wantGoal) ('U2/U4: saved {0} -> automatic {1}, goal {2} (got {3}, {4}).' -f $case[2],$want,$wantGoal,[bool]$script:Yum.Config.MemoryGoalAuto,$script:Yum.Config.MinimumAvailableGB)
+    }
+    # The rule on its own (Get-YumMemoryGoalAutoOnLoad).
+    Assert-That ((Get-YumMemoryGoalAutoOnLoad -HasSavedGoal $false -HasSavedAuto $false) -and (Get-YumMemoryGoalAutoOnLoad -HasSavedGoal $true -SavedGoal ([decimal]4) -HasSavedAuto $false) -and -not (Get-YumMemoryGoalAutoOnLoad -HasSavedGoal $true -SavedGoal 4.0 -HasSavedAuto $true -SavedAuto 'true') -and -not (Get-YumMemoryGoalAutoOnLoad -HasSavedGoal $true -SavedGoal $null -HasSavedAuto $false)) 'Get-YumMemoryGoalAutoOnLoad: nothing saved or the old default -> automatic; a text marker or a missing value -> the person''s.'
+    # M1: the saved marker is automatic ONLY as a real JSON true.
+    foreach($case in @(@($true,$true,'true'),@($false,$false,'false'),@('true',$false,'"true"'),@('false',$false,'"false"'),@(1,$false,'1'),@(0,$false,'0'),@($null,$false,'null'))){
+        $d=New-TestRoot; $roots.Add($d); $mv=$case[0]
+        Write-UserConfig $d { param($u) $u.MinimumAvailableGB=10; $u | Add-Member NoteProperty MemoryGoalAuto $mv -Force }.GetNewClosure()
+        Start-TestYum $d 16
+        $want=[bool]$case[1]
+        Assert-That ([bool]$script:Yum.Config.MemoryGoalAuto -eq $want -and ($script:Yum.Config.MemoryGoalAuto -is [bool]) -and [double]$script:Yum.Config.MinimumAvailableGB -eq $(if($want){8}else{10})) ('M1: MemoryGoalAuto {0} -> automatic {1} (got {2}).' -f $case[2],$want,$script:Yum.Config.MemoryGoalAuto)
+    }
     $d=New-TestRoot; $roots.Add($d); Write-UserConfig $d { param($u) $u.PSObject.Properties.Remove('MinimumAvailableGB') }
     Start-TestYum $d 16
     Assert-That ([bool]$script:Yum.Config.MemoryGoalAuto -and [double]$script:Yum.Config.MinimumAvailableGB -eq 8) 'Update: never set (no goal saved) becomes automatic.'
@@ -131,7 +154,17 @@ try{
     Assert-That ($box.Text -eq '6.5' -and [bool]$st.GoalAuto -and [string]$note.Visibility -eq 'Visible') 'Set-YumSettingsGoalText fills the box without making it the person''s.'
     $st.GoalAuto=$false; Update-YumSettingsGoalNote -State $st; Assert-That ([string]$note.Visibility -eq 'Collapsed') 'Update-YumSettingsGoalNote hides the line for a goal the person set.'
 
-    # 7. The Overview box: saving a goal there is the person's goal.
+    # 7. The Overview: the line under the goal while it is automatic ("GB to keep free" otherwise).
+    $keepUi=$script:Yum.Ui; $script:Yum.Ui=@{TargetBox=(New-Object System.Windows.Controls.TextBox);TargetGoalHint=(New-Object System.Windows.Controls.TextBlock)}
+    try{
+        $script:YumInstalledRamGB=16; Update-YumConfigValue -Name MemoryGoalAuto -Value $true; Update-YumTargetGoalHint
+        Assert-That ($script:Yum.Ui.TargetGoalHint.Text -eq 'Set for your 16 GB PC. You can change it any time.') ('Overview, automatic: {0}' -f $script:Yum.Ui.TargetGoalHint.Text)
+        Update-YumConfigValue -Name MemoryGoalAuto -Value $false; Update-YumTargetGoalHint
+        Assert-That ($script:Yum.Ui.TargetGoalHint.Text -eq 'GB to keep free') 'Overview, the person''s goal: "GB to keep free".'
+    }finally{ $script:Yum.Ui=$keepUi }
+    $mx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\MainWindow.xaml')); $mw0=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1'))
+    Assert-That ($mx.Contains('x:Name="TargetGoalHint"') -and $mw0.Contains("'TargetBox','TargetGoalHint',") -and $mw0.Contains('Update-YumTargetGoalHint')) 'The Overview line is wired into the window.'
+    # The Overview box: saving a goal there is the person's goal.
     Update-YumConfigValue -Name MemoryGoalAuto -Value $true; [void](Update-YumAutoMemoryGoal)
     function Update-YumTargetUi {}
     function Set-YumFooter { param($Text,[switch]$Routine) }
