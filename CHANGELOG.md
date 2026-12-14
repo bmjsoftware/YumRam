@@ -39,6 +39,11 @@
 - **Games: one session per game.** When a game's starter hands over to the game, or a game runs several programs, it
   stays one session: no new session, no priority change and no RAM clean while you play. A game counts once it has run
   30 seconds, and it ends after it has been gone for 10 seconds.
+- **Laptops: the charger and graphics-chip check during games works again** (it stopped in 5.28.8). A few seconds into
+  a game YUMRAM checks whether the laptop runs on battery or on its built-in graphics chip, and Windows' power mode. If
+  the check fails, YUMRAM tries once more and writes one line in its log.
+- **Guard: YUMRAM's own updater is no longer shown as "Worth a look" while an update installs** (the check for it,
+  added in 5.28.5, did not run), **and the real-time file check leaves YUMRAM's quarantine folder alone.**
 - **Shared game results (only if you turn sharing on):** a few more numbers per game (memory freed by top-ups, free
   memory at the start, the highest graphics and committed memory use, whether YUMRAM raised the priority, the graphics
   check's result and Windows' power mode), the memory installed in the PC and the graphics chip games run on. A value

@@ -810,3 +810,13 @@ function Remove-YumConfiguredName {
 function Get-YumOptionalServices {
     @($script:Yum.Config.OptionalServices)
 }
+
+# 5.28.9: moved here from Core\ClamAv.ps1 - Guard runs in the controller worker, which loads Config.ps1 but not ClamAv.ps1,
+# so it could not leave its own quarantine folder out of the file check.
+function Get-YumClamAvPaths {
+    # <YUMRAM settings>\clamav: quarantine and scan state (the name is from when ClamAV was used; kept so nothing moves).
+    $base=Join-Path $script:Yum.ConfigDirectory 'clamav'
+    $q=Join-Path $base 'quarantine'
+    foreach($d in $base,$q){ if(-not [IO.Directory]::Exists($d)){ [void][IO.Directory]::CreateDirectory($d) } }
+    return [pscustomobject]@{Base=$base;Engine=(Join-Path $base 'engine');Database=(Join-Path $base 'database');Quarantine=$q;QuarantineIndex=(Join-Path $q 'index.json');Log=(Join-Path $base 'last-scan.txt');State=(Join-Path $base 'state.json')}
+}

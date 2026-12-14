@@ -126,7 +126,9 @@ function Invoke-YumCliRequests {
     $script:Yum['CliPending']=@{Id=$id;Version=$version;At=(Get-Date)}
 }
 function Get-YumControllerWorkerModules {
-    @('Core\Logging.ps1','Core\Config.ps1','Core\Intelligence.ps1','Core\Native.ps1','Core\MemoryReclaim.ps1','Core\Games.ps1','Core\GamePower.ps1','Core\GameCpuProfiles.ps1','Core\Safety.ps1','Core\Bloatware.ps1','Core\Scanner.ps1','Core\Telemetry.ps1','Core\Cleanup.ps1','Core\Guard.ps1')
+    # Tests\ControllerModulesTest.ps1 loads exactly these and checks every command the worker can reach is found.
+    # 5.28.9: + Updates.ps1 - Guard's "YUMRAM's own updater" check (5.28.5) needs Test-YumUpdateWorkPath / Get-YumTrustedUpdateExe.
+    @('Core\Logging.ps1','Core\Config.ps1','Core\Intelligence.ps1','Core\Native.ps1','Core\MemoryReclaim.ps1','Core\Games.ps1','Core\GamePower.ps1','Core\GameCpuProfiles.ps1','Core\Safety.ps1','Core\Bloatware.ps1','Core\Scanner.ps1','Core\Telemetry.ps1','Core\Cleanup.ps1','Core\Guard.ps1','Core\Updates.ps1')
 }
 
 function Start-YumControllerWorker {
