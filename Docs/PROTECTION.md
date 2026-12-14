@@ -12,8 +12,8 @@ malware arrives, and moves known malware to quarantine before you open it. Still
 real-time antivirus**: nothing on Windows lets an ordinary program block a file *at the moment* it runs or opens without a
 kernel driver or Microsoft's antivirus programme (see "Real-time blocking" below), so a file that is run straight away,
 or arrives somewhere YUMRAM does not watch, is not stopped by YUMRAM. So keep **Microsoft Defender** (or
-another real-time antivirus) on. YUMRAM never turns it off, and its Defender boost only turns extra Defender
-protections on.
+another real-time antivirus) on. YUMRAM never turns it off. (Earlier versions offered a Defender boost that only turned
+extra Defender protections on; YUMRAM no longer offers it, and a boost made earlier can still be undone on the Security page.)
 
 ## What each part does
 

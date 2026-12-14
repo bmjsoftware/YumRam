@@ -153,7 +153,7 @@ function Start-YumHostsBlockChange {
 function New-YumHostsBlockRow {
     # The VPN page's Network line.
     param($Status=(Get-YumHostsBlockState))
-    $how=('How it works: YUMRAM adds known ad, tracking and malware sites to Windows'' hosts file and sends them nowhere (0.0.0.0) - in every browser and app, no extension needed. ' +
+    $how=('How it works: YUMRAM adds about 10,000 known ad and tracking sites to Windows'' hosts file and sends them nowhere (0.0.0.0) - in every browser and app, no extension needed. ' +
         'Lists: Peter Lowe''s ad server list and AdAway (about 10,000 sites, kept small so lookups stay fast). Windows asks for administrator permission when it changes. ' +
         'If a website stops working, turn this off. Sites Windows, updates and YUMRAM''s VPN need are never blocked.')
     if(-not $Status.On){

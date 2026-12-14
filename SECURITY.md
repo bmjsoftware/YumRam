@@ -24,8 +24,8 @@ Only the latest release receives fixes. YUMRAM updates itself (About › Check f
   privileges. Since 5.28.4 it runs an admin-only copy of YUMRAM in `Program Files\BMJ Software\YUMRAM NoPrompt`.
   YUMRAM checks the task and that copy in full before every start, and anything changed makes Windows ask instead.
   Choose *Ask each time* to remove it.
-- **Other administrator changes** (Windows Update installs, program updates through WinGet, the Defender boost, DNS
-  changes) run one fixed helper, `Core\Admin\SystemAdmin.ps1`, started the same hash-checked way: nothing is written
+- **Other administrator changes** (Windows Update installs, program updates through WinGet, undoing an earlier Defender
+  boost, DNS changes) run one fixed helper, `Core\Admin\SystemAdmin.ps1`, started the same hash-checked way: nothing is written
   to TEMP and run. It checks every request again, runs WinGet only from Windows' App Installer folder with Microsoft's
   signature, and writes its result into an admin-only folder (`%ProgramData%\YUMRAM\Results`).
 - **VPN tunnels** are added and removed by one fixed helper, `Core\Admin\VpnAdmin.ps1`. It runs as administrator
