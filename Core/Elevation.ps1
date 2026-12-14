@@ -179,8 +179,55 @@ function Get-YumElevatedTaskProblem {
     return ''
 }
 
+$script:YumProgramListName='program-files.sha256'
+function Get-YumProgramFileList {
+    # 5.30.0 (CEO, 2026-12-14): the SHA-256 and path of every program file under -Root (the set Copy-YumProgramTree
+    # copies), one "hash path" line each, sorted. The admin-only copy keeps its own list (program-files.sha256): VERSION
+    # alone missed a reinstall of the same version with other files - the published 5.28.9 setup over a 5.28.9 test build
+    # updated only the user's folder, and the admin-only copy kept running the test build. Settings and data live outside
+    # these folders, so YUMRAM's own work never changes the list.
+    param([Parameter(Mandatory=$true)][string]$Root)
+    $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\')
+    $rels=New-Object System.Collections.Generic.List[string]
+    foreach($d in $script:YumProgramDirs){
+        $dir=Join-Path $Root $d; if(-not [IO.Directory]::Exists($dir)){ continue }
+        foreach($f in [IO.Directory]::GetFiles($dir,'*',[IO.SearchOption]::AllDirectories)){ $rels.Add($f.Substring($Root.Length+1).ToLowerInvariant()) }
+    }
+    foreach($f in $script:YumProgramFiles){ if([IO.File]::Exists((Join-Path $Root $f))){ $rels.Add($f.ToLowerInvariant()) } }
+    $lines=New-Object System.Collections.Generic.List[string]
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{
+        foreach($rel in @($rels | Sort-Object -Unique)){
+            $lines.Add(('{0} {1}' -f [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes((Join-Path $Root $rel)))).Replace('-','').ToLowerInvariant(),$rel))
+        }
+    }finally{ $sha.Dispose() }
+    return (($lines -join "`r`n")+"`r`n")
+}
+
+function Get-YumProgramListProblem {
+    # '' when every file of a program-file list (Get-YumProgramFileList) is in -Root with the same content; otherwise the
+    # first difference. Files only -Root has are not compared: the setup and the updater never remove a file a newer
+    # version dropped, so a user's folder keeps old ones that YUMRAM no longer loads (a real rebuild also changes files
+    # that are listed).
+    param([string]$ListText,[Parameter(Mandatory=$true)][string]$Root)
+    $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\')
+    $rows=@(([string]$ListText) -split "`r?`n" | Where-Object { $_ })
+    if(-not $rows.Count){ return 'there is no list of its program files' }
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{
+        foreach($row in $rows){
+            $m=[regex]::Match($row,'^([0-9a-f]{64}) ([^\s:*?"<>|][^:*?"<>|]*)$')
+            if(-not $m.Success -or $m.Groups[2].Value -match '(^|\\)\.\.(\\|$)'){ return 'its list of program files is damaged' }
+            $p=Join-Path $Root $m.Groups[2].Value
+            if(-not [IO.File]::Exists($p)){ return ('{0} is missing' -f $m.Groups[2].Value) }
+            if([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($p))).Replace('-','').ToLowerInvariant() -ne $m.Groups[1].Value){ return ('{0} differs' -f $m.Groups[2].Value) }
+        }
+    }finally{ $sha.Dispose() }
+    return ''
+}
 function Get-YumProtectedCopyProblem {
-    # '' when the admin-only copy is intact, belongs to this YUMRAM folder and (unless -IgnoreVersion) is its version.
+    # '' when the admin-only copy is intact, belongs to this YUMRAM folder and (unless -IgnoreVersion) is its version
+    # with the same program files (5.30.0: also when a reinstall kept the version number).
     param([string]$ProtectedRoot=(Get-YumProtectedRoot),[string]$InstallRoot=(Get-YumInstallRoot),[switch]$IgnoreVersion)
     try{
         $why=Test-YumAdminOnlyFolder -Path $ProtectedRoot; if($why){ return ('the admin-only copy is not safe: {0}' -f $why) }
@@ -196,6 +243,11 @@ function Get-YumProtectedCopyProblem {
         if(-not $IgnoreVersion){
             $a=Get-YumVersionText (Join-Path $ProtectedRoot 'VERSION'); $b=Get-YumVersionText (Join-Path $InstallRoot 'VERSION')
             if($a -ne $b){ return ('the admin-only copy is version {0}, your YUMRAM is {1}' -f $a,$b) }
+            # The words "version" stay in both reasons: Start-YumInstalledCopyForRepair hands over to the user's YUMRAM on them.
+            $lp=Join-Path $ProtectedRoot $script:YumProgramListName
+            if(-not [IO.File]::Exists($lp)){ return ('the admin-only copy of version {0} was made by an older YUMRAM (no list of its program files)' -f $a) }
+            $diff=Get-YumProgramListProblem -ListText ([IO.File]::ReadAllText($lp)) -Root $InstallRoot
+            if($diff){ return ('the admin-only copy has other program files than your YUMRAM (same version {0}, reinstalled or changed: {1})' -f $a,$diff) }
         }
     }catch{ return ('the admin-only copy could not be checked: {0}' -f $_.Exception.Message) }
     return ''
@@ -270,13 +322,19 @@ function Install-YumProtectedCopy {
     foreach($dir in @((Split-Path -Parent $base),$base,$prot)){ if(-not [IO.Directory]::Exists($dir)){ [void][IO.Directory]::CreateDirectory($dir) } }
     Set-YumAdminOnlyAcl -Path $prot
     $why=Test-YumAdminOnlyFolder -Path $prot; if($why){ throw ('The admin-only folder is not safe: {0}' -f $why) }
+    $list=Join-Path $prot $script:YumProgramListName
     if(-not $self){
         $v=Join-Path $prot 'VERSION'; if([IO.File]::Exists($v)){ [IO.File]::Delete($v) }
+        if([IO.File]::Exists($list)){ [IO.File]::Delete($list) }   # a copy that stops half-way never matches
         Copy-YumProgramTree -From $src -To $prot
     }
     [void][IO.Directory]::CreateDirectory((Join-Path $prot 'Runtime\Temp'))
     [IO.File]::WriteAllText((Join-Path $prot 'install-root.txt'),([string]$InstallRoot).TrimEnd('\'),(New-Object Text.UTF8Encoding $false))
     [IO.File]::WriteAllText((Join-Path $prot 'start.cmd'),(Get-YumProtectedStartText -ProtectedRoot $prot),[Text.Encoding]::ASCII)
+    # 5.30.0: the copy's own program files, as copied - Get-YumProtectedCopyProblem compares it with the user's YUMRAM.
+    $kept=Get-YumProgramFileList -Root $prot
+    $diff=Get-YumProgramListProblem -ListText $kept -Root $src; if($diff){ throw ('The admin-only copy did not get the same program files ({0}).' -f $diff) }
+    [IO.File]::WriteAllText($list,$kept,[Text.Encoding]::ASCII)
     $why=Get-YumProtectedCopyProblem -ProtectedRoot $prot -InstallRoot $InstallRoot -IgnoreVersion
     if($why){ throw $why }
     if((Get-YumVersionText (Join-Path $prot 'VERSION')) -ne (Get-YumVersionText (Join-Path $src 'VERSION'))){ throw 'The admin-only copy did not get the right version.' }
