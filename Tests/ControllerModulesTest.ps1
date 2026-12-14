@@ -42,13 +42,6 @@ function Get-YumModuleFunctions {
     }finally{ $ps.Dispose(); $rs.Dispose() }
 }
 
-$mods=@(Get-YumControllerWorkerModules)
-Assert-That ($mods.Count -ge 14) ('The controller module list looks wrong: ' + ($mods -join ', '))
-$loaded=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-foreach($n in (Get-YumModuleFunctions -Modules $mods)){ [void]$loaded.Add([string]$n) }
-
-# Every Yum command called in those files (and in the worker loop itself), per caller.
-$defs=@{}; $calls=@{}
 function Add-YumCallSet([string]$Owner,$Ast,[switch]$TopLevelOnly){
     $set=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     foreach($c in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] },$true)){
@@ -60,23 +53,42 @@ function Add-YumCallSet([string]$Owner,$Ast,[switch]$TopLevelOnly){
     }
     $calls[$Owner]=$set
 }
-foreach($m in $mods){
-    $tk=$null; $er=$null; $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot $m),[ref]$tk,[ref]$er)
-    Assert-That (@($er).Count -eq 0) ('{0} does not parse.' -f $m)
-    foreach($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] },$true)){ $defs[$f.Name]=$m; Add-YumCallSet $f.Name $f.Body }
-    Add-YumCallSet ('<load '+$m+'>') $ast -TopLevelOnly
+function Get-YumControllerScan {
+    # Loads $Modules in a fresh runspace and reads every Yum command their files (and the worker loop) call, per caller.
+    param([string[]]$Modules)
+    $loaded=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach($n in (Get-YumModuleFunctions -Modules $Modules)){ [void]$loaded.Add([string]$n) }
+    $defs=@{}; $calls=@{}
+    foreach($m in $Modules){
+        $tk=$null; $er=$null; $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot $m),[ref]$tk,[ref]$er)
+        Assert-That (@($er).Count -eq 0) ('{0} does not parse.' -f $m)
+        foreach($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] },$true)){ $defs[$f.Name]=$m; Add-YumCallSet $f.Name $f.Body }
+        Add-YumCallSet ('<load '+$m+'>') $ast -TopLevelOnly
+    }
+    $ctlText=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Controller.ps1'))
+    $tk=$null; $er=$null; $cast=[System.Management.Automation.Language.Parser]::ParseInput($ctlText,[ref]$tk,[ref]$er)
+    $worker=@($cast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$script:YumControllerWorkerScript' },$true)) | Select-Object -First 1
+    Assert-That ($null -ne $worker) 'The controller worker script is found in Core\Controller.ps1.'
+    Add-YumCallSet '<worker>' $worker.Right
+    $called=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach($k in $calls.Keys){ foreach($c in $calls[$k]){ if($c -notlike '#own:*'){ [void]$called.Add($c) } } }
+    $missing=@($called | Where-Object { -not $loaded.Contains($_) -and -not $notLoaded.Contains($_) } | Sort-Object)
+    return @{Loaded=$loaded;Defs=$defs;Calls=$calls;Called=$called;Missing=$missing}
 }
-$ctlText=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Controller.ps1'))
-$tk=$null; $er=$null; $cast=[System.Management.Automation.Language.Parser]::ParseInput($ctlText,[ref]$tk,[ref]$er)
-$worker=@($cast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$script:YumControllerWorkerScript' },$true)) | Select-Object -First 1
-Assert-That ($null -ne $worker) 'The controller worker script is found in Core\Controller.ps1.'
-Add-YumCallSet '<worker>' $worker.Right
+
+$mods=@(Get-YumControllerWorkerModules)
+Assert-That ($mods.Count -ge 14) ('The controller module list looks wrong: ' + ($mods -join ', '))
+$scan=Get-YumControllerScan -Modules $mods
+$loaded=$scan.Loaded; $defs=$scan.Defs; $calls=$scan.Calls; $called=$scan.Called
 
 # 1. Every command called is loaded, or listed above with its reason.
-$called=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-foreach($k in $calls.Keys){ foreach($c in $calls[$k]){ if($c -notlike '#own:*'){ [void]$called.Add($c) } } }
-$missing=@($called | Where-Object { -not $loaded.Contains($_) -and -not $notLoaded.Contains($_) } | Sort-Object)
-Assert-That ($missing.Count -eq 0) ('The controller worker''s files call commands its modules do not load: ' + ($missing -join ', '))
+Assert-That (@($scan.Missing).Count -eq 0) ('The controller worker''s files call commands its modules do not load: ' + (@($scan.Missing) -join ', '))
+# ... and the check does catch it: take a file the worker needs off the list and the missing commands are named.
+foreach($case in @(@('Core\Telemetry.ps1','Get-YumOnBattery'),@('Core\Updates.ps1','Test-YumUpdateWorkPath'),@('Core\Config.ps1','Get-YumClamAvPaths'))){
+    $less=@($mods | Where-Object { $_ -ne $case[0] })
+    $cut=Get-YumControllerScan -Modules $less
+    Assert-That (@($cut.Missing) -contains $case[1]) ('Without {0} the check must name {1} (it named: {2}).' -f $case[0],$case[1],(@($cut.Missing) -join ', '))
+}
 
 # 2. The list stays honest: each listed command is still called, still not loaded, and out of the worker's reach.
 $roots=@('<worker>') + @($calls.Keys | Where-Object { $_ -like '<load *' })
@@ -142,6 +154,47 @@ $lines.Clear(); $script:failDevice=$false; $s=New-YumTestSession
 Update-YumGameSession -Snapshot $snap
 Assert-That ([bool]$s.Checked -and [int]$s.CheckTries -eq 1 -and [string]$s.Device -eq 'Laptop' -and [string]$s.PowerMode -ne '' -and $lines.Count -eq 0) 'A laptop''s game checks run once, with no log line.'
 Assert-That ($s.OnBattery -is [bool]) 'The charger reading is a yes/no.'
+$script:Yum.GameSession=$null
+
+# 5. The real thing, where it runs: the controller's own modules in a fresh runspace, a laptop game session, the real
+#    Update-YumGameSession with the real battery, graphics-chip and power-mode checks. Only the device kind (this PC may
+#    be a desktop) and the list of graphics chips (two, as on most gaming laptops) are given; nothing else is stood in.
+$rs=[runspacefactory]::CreateRunspace(); $rs.ApartmentState='MTA'; $rs.Open()
+$ps=[powershell]::Create(); $ps.Runspace=$rs
+try{
+    [void]$ps.AddScript({
+        param([string]$Root,[string[]]$Modules,$Shared,[int]$GamePid)
+        $ErrorActionPreference='Stop'
+        foreach($relative in $Modules){ . (Join-Path $Root $relative) }
+        $script:Yum=$Shared
+        $log=New-Object System.Collections.ArrayList
+        function Write-YumLog { param([string]$Message) [void]$log.Add($Message) }
+        function Write-YumLogException { param([string]$Context,$Exception) [void]$log.Add(('{0}: {1}' -f $Context,$Exception.Message)) }
+        function Get-YumDeviceKind { return 'Laptop' }
+        function Get-YumGpuList { return @([pscustomobject]@{Name='Intel(R) UHD Graphics';MemoryBytes=128MB},[pscustomobject]@{Name='NVIDIA GeForce RTX 3060 Laptop GPU';MemoryBytes=6GB}) }
+        $snap=[pscustomobject]@{Memory=[pscustomobject]@{AvailableGB=8.0;TotalGB=16.0};Game=[pscustomobject]@{ProcessName='controllertestgame';ProcessId=$GamePid};CPU=10.0;GPU3D=0.0}
+        [void](Start-YumGameSession -Snapshot $snap -Name 'Controller test game' -Now ((Get-Date).AddSeconds(-10)))
+        $s=$script:Yum.GameSession; $s.NextSample=(Get-Date).AddMinutes(5)
+        Update-YumGameSession -Snapshot $snap
+        $r=@{Checked=[bool]$s.Checked;Tries=[int]$s.CheckTries;Device=[string]$s.Device;OnBattery=$s.OnBattery;Gpu=$s.Gpu;PowerMode=[string]$s.PowerMode}
+        $r.Log=@($log)
+        $r
+    }.ToString()).AddArgument($repoRoot).AddArgument([string[]]$mods).AddArgument($script:Yum).AddArgument([int]$PID)
+    $out=@($ps.Invoke())
+    Assert-That (-not $ps.HadErrors) ('The game session in the controller''s runspace failed: ' + (@($ps.Streams.Error | ForEach-Object { $_.ToString() }) -join ' | '))
+}finally{ $ps.Dispose(); $rs.Dispose() }
+$r=$out[-1]
+Assert-That (@($r.Log | Where-Object { $_ -match 'not recognized' }).Count -eq 0) ('A command was not found in the controller''s runspace: ' + (@($r.Log) -join ' | '))
+Assert-That ($r.Checked -and $r.Tries -eq 1 -and @($r.Log).Count -eq 0) ('The laptop game checks run once in the controller''s runspace, with no log line (log: {0}).' -f (@($r.Log) -join ' | '))
+Assert-That ($r.Device -eq 'Laptop' -and $r.OnBattery -is [bool]) 'Device and charger are filled in.'
+Assert-That ($null -ne $r.Gpu -and [string]$r.Gpu.State -in 'Good','Bad','Auto','Unknown' -and [string]$r.Gpu.Gpu -match 'NVIDIA') ('The graphics-chip check is filled in (got: {0}).' -f ($r.Gpu | Out-String).Trim())
+Assert-That ($r.PowerMode -in 'Best performance','Balanced','Best power efficiency','Unknown') ('Windows'' power mode is filled in (got: "{0}").' -f $r.PowerMode)
+# What would be shared from that laptop session (only if sharing is on) carries the graphics check and the power mode.
+$saved=[pscustomobject]@{Name='Controller test game';Started=(Get-Date).AddMinutes(-30).ToString('o');Minutes=30.0;TopUps=0;FreedGB=0.0;StartAvailableGB=8.0;MinAvailableGB=7.5;CpuAvg=20;CpuMax=60;GpuMax=$null;PowerMode=[string]$r.PowerMode;VramPeakPct=$null;CommitPeakPct=$null;MaxTempC=$null;Priority='Kept';Device=[string]$r.Device;OnBattery=[bool]$r.OnBattery;GpuState=[string]$r.Gpu.State;GpuText=[string]$r.Gpu.Text;GpuPath='';CareLevel='Balanced';Local=$false}
+$payload=New-YumGameSessionsPayload -Sessions @($saved) -Gpu 'NVIDIA GeForce RTX 3060 Laptop GPU' -RamGB 16
+Assert-That ($null -ne $payload) 'A laptop session gives something to share.'
+$row=@($payload.Games)[0]
+Assert-That ([string]$row['GpuCheck'] -eq [string]$r.Gpu.State -and [string]$row['PowerMode'] -eq $r.PowerMode -and $row.Contains('OnBattery')) ('The shared row carries the graphics check, the power mode and the charger (row: {0}).' -f (ConvertTo-Json -InputObject $row -Compress))
 $script:Yum.GameSession=$null
 
 Write-Host ('ControllerModulesTest passed: {0} controller modules, {1} commands called, {2} listed as not needed by the worker.' -f $mods.Count,$called.Count,$notLoaded.Count)
