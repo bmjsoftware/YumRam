@@ -111,6 +111,7 @@ try{
 $realList=Get-YumProgramFileList -Root $repoRoot
 $ms=@(); for($i=0;$i -lt 9;$i++){ $sw=[Diagnostics.Stopwatch]::StartNew(); $d=Get-YumProgramListProblem -ListText $realList -Root $repoRoot; $sw.Stop(); Assert-That ($d -eq '') 'The checkout matches its own list.'; $ms+=$sw.Elapsed.TotalMilliseconds }
 $warm=@($ms | Select-Object -Skip 1 | Sort-Object); $median=$warm[[int][Math]::Floor($warm.Count/2)]
-'Program-file check: {0} files; first {1:0} ms, then median {2:0} ms (max {3:0} ms); per no-prompt start (2 checks) about {4:0} ms.' -f @($realList -split "`r`n" | Where-Object { $_ }).Count,$ms[0],$median,$warm[-1],($ms[0]+$median)
-"ProtectedCopyFilesTest passed:the admin-only copy keeps a list of its program files and is rebuilt when one differs, also with the same version."
+$timing='{0} files, first {1:0} ms, median {2:0} ms, max {3:0} ms, per start ~{4:0} ms' -f @($realList -split "`r`n" | Where-Object { $_ }).Count,$ms[0],$median,$warm[-1],($ms[0]+$median)
+# The runner shows only the last line (160 characters), so the timing leads it.
+"Passed; program-file check: $timing. The admin-only copy is rebuilt when a listed file differs, also with the same version."
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
