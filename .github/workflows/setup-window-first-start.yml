@@ -1,0 +1,51 @@
+# YUMRAM - the REAL setup window, then YUMRAM's real first start, on a clean Windows runner (no YUMRAM runs there).
+# QA 2026-12-14, after the 5.28.8 "does not open after installing with the setup window" bug. Steps by QA; scripts in
+# Tests/Ci (not part of Run-AllTests: they start a real YUMRAM and game-like test processes, so they run only here).
+# Required before tagging a release: Actions > setup-window-first-start > Run workflow on main, and it must be green.
+# Both the candidate and 5.28.8 are built from source here (no public download, so download counts stay honest).
+name: setup-window-first-start
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths: [ 'Launcher/**', 'App/**', 'Core/**', 'Config/**', 'UI/**', 'Tools/Build-Release.ps1', 'Tests/Ci/**', '.github/workflows/setup-window-first-start.yml' ]
+permissions:
+  contents: read
+jobs:
+  real-pc-checks:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0          # the v5.28.8 tag is needed for the control build
+      # Game-like test processes are allowed ONLY here, on a runner with no YUMRAM (never on a real PC with YUMRAM).
+      - name: Game names stay private (i5 privacy, all parts incl. C)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\i5-privacy.ps1 -Repo "$env:GITHUB_WORKSPACE" -RunDir "$env:RUNNER_TEMP\i5" -Ci
+          exit $LASTEXITCODE
+      - name: Build the candidate and 5.28.8 (outside the workspace, so nothing leaks into the candidate zip)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\new"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git worktree add --detach "$env:RUNNER_TEMP\src5288" v5.28.8
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\src5288\Tools\Build-Release.ps1" -OutDir "$env:RUNNER_TEMP\old"
+          exit $LASTEXITCODE
+      - name: Setup window -> Finish -> YUMRAM opens (fresh; 5.28.8 control; repair over 5.28.8)
+        shell: powershell
+        run: |
+          $new = Get-ChildItem "$env:RUNNER_TEMP\new\YUMRAM-Setup-*.exe" | Select-Object -First 1
+          $old = Get-ChildItem "$env:RUNNER_TEMP\old\YUMRAM-Setup-5.28.8.exe" | Select-Object -First 1
+          if (-not $new -or -not $old) { Write-Error 'a setup was not built'; exit 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -STA -File Tests\Ci\SetupWindowFirstStart.ps1 -Setup $new.FullName -Setup288 $old.FullName -Out "$env:RUNNER_TEMP\setupwin"
+          exit $LASTEXITCODE
+      - name: Keep the screenshots and logs (14 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (same pin as tests.yml)
+        with:
+          name: setup-window-first-start
+          path: ${{ runner.temp }}/setupwin
+          retention-days: 14
