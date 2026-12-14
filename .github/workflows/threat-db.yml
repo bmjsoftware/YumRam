@@ -13,6 +13,9 @@ on:
 permissions:
   contents: write
 
+# One run at a time: a scheduled and a manual run together would race for the stats branch.
+concurrency: threat-db
+
 jobs:
   build:
     runs-on: windows-latest
@@ -47,24 +50,27 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $h = @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'yumram-threat-db' }
           try { $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/threat-db" -Headers $h }
-          catch { Write-Host 'No threat-db release yet - nothing to count.'; exit 0 }
+          catch { Write-Host '::warning::Download count not kept: the threat-db release could not be read.'; exit 0 }
           $zip = @($rel.assets | Where-Object { $_.name -eq 'yumram-threat-db.zip' })[0]
-          if (-not $zip) { Write-Host 'No zip in the threat-db release - nothing to count.'; exit 0 }
+          if (-not $zip) { Write-Host '::warning::Download count not kept: no zip in the threat-db release.'; exit 0 }
           $created = $zip.created_at; if ($created -is [datetime]) { $created = $created.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
           $row = '{0},{1},{2}' -f [datetime]::UtcNow.ToString('yyyy-MM-dd'), $created, [int]$zip.download_count
           $dir = Join-Path $env:RUNNER_TEMP 'stats'
           git fetch --quiet origin +refs/heads/stats:refs/remotes/origin/stats 2>&1 | Out-Null
           if ($LASTEXITCODE -eq 0) { git worktree add --quiet --detach $dir origin/stats 2>&1 | Out-Null }
           else { git worktree add --quiet --orphan -b stats-first $dir 2>&1 | Out-Null }   # the first run starts the branch
-          if (-not (Test-Path (Join-Path $dir '.git'))) { Write-Host 'Could not open the stats branch - count not kept.'; exit 0 }
+          if (-not (Test-Path (Join-Path $dir '.git'))) { Write-Host '::warning::Download count not kept: the stats branch could not be opened.'; exit 0 }
           $csv = Join-Path $dir 'stats\threat-db-downloads.csv'
           New-Item -ItemType Directory -Force -Path (Split-Path $csv) | Out-Null
           if (-not (Test-Path $csv)) { [IO.File]::WriteAllText($csv, "build_date,asset_created_utc,downloads`n") }
           [IO.File]::AppendAllText($csv, "$row`n")
           git -C $dir add stats/threat-db-downloads.csv 2>&1 | Out-Null
           git -C $dir -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit --quiet -m "threat-db downloads: $row" 2>&1 | Out-Null
-          git -C $dir push --quiet origin HEAD:refs/heads/stats 2>&1 | Out-Null
-          if ($LASTEXITCODE -eq 0) { Write-Host "Kept: $row" } else { Write-Host 'Could not push the stats branch - count not kept.' }
+          if ($LASTEXITCODE -ne 0) { Write-Host '::warning::Download count not kept: the row could not be committed.'; exit 0 }
+          # Push from the main checkout: that is where actions/checkout keeps the token (QA).
+          $head = git -C $dir rev-parse HEAD
+          git -C $env:GITHUB_WORKSPACE push --quiet origin "${head}:refs/heads/stats" 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { Write-Host "Kept: $row" } else { Write-Host '::warning::Download count not kept: the stats branch could not be pushed.' }
           exit 0
 
       - name: Publish (pre-release "threat-db", never latest)
