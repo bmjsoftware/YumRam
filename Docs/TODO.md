@@ -71,18 +71,25 @@ Committed locally, waiting for the weekly push:
   2026-12-14 18:09, published 5.28.9, Reclaim center: "loading bar throw words and numbers"; screenshot
   C:\YUMRAM-testdata\ceo\owner-reclaim-busybar-20261214-1809.webp, where the bar crosses "Free for programs 7.14 GB").
   About half a day with the test.
-  - How it works: the one shared PageBusyBar (MainWindow.xaml) sits outside PageScroll. Set-YumPageBusyBarPlace
-    (UI\Shell.ps1) computes its Margin from the first visible card row (UniformGrid) it finds. It is NOT placed once:
-    the 400 ms BusyTimer re-places it on every tick while the page is busy. So a lag can last at most 0.4 s, and a bar
-    sitting mid-card means the measurement itself is wrong at times (a card row measured before its text is laid out,
-    the wrong UniformGrid found first, or the page scrolled or resized between measure and draw). Find out which;
-    don't guess.
-  - Fix: take the absolute placement out. Each page puts its own thin bar in the gap under its own card row (pages
-    without cards: at the top), and the shared code only shows or hides it. Then it moves with the page whatever
-    happens. Check every page that uses the shared bar, not only Reclaim.
-  - Test: a UI test on the GitHub runner (no YUMRAM there, like setup-window-first-start). Make the page busy before
-    the Summary text arrives, then fill the Summary, scroll and resize. The bar's bounds must never overlap a card
-    or a text. It can't run on the owner's PC (one YUMRAM only).
+  - Root cause (QA reproduced it with C:\YUMRAM-testdata\qa\busybar\busybar.ps1, the published 5.28.9 Shell code on
+    the real XAML in a hidden window): Update-YumPageBusyUi only touches the shared PageBusyBar when the page on
+    screen is in $script:YumPersistentPages (UI\Shell.ps1, top). Leave a busy page (the owner had Updates busy) for
+    Reclaim center, What's running, Settings, About or the Overview, and the bar is neither hidden nor re-placed: it
+    keeps the old page's height, still animating, even after the work ends. Updates busy -> Reclaim at the smallest
+    window puts it at y 155-161, through the cards (y 112-183): the owner's screenshot. 31 FAILs across those pages.
+  - Also: (b) pages without cards (Health, VPN, Settings) keep it at the top, where it lies on the page header once
+    the page is scrolled at small sizes; (c) between the 400 ms ticks it can sit on the cards for a moment when a
+    summary line appears or wraps or the window is resized (flicker on pages whose text keeps changing).
+  - Fix, all three:
+    1) Hide the bar whenever the page on screen is not working, also on pages outside the persistent list, and in
+       Enter-YumPage on every page change.
+    2) Take the absolute placement out: each page has its own thin bar in the gap under its own card row, and the
+       shared code only shows or hides it, so it moves with the page (no measuring, no 400 ms lag).
+    3) Pages without cards: a reserved strip at the top that nothing scrolls under.
+  - Test: QA's must-pass C:\YUMRAM-testdata\qa\MUST-PASS-5.30.0.md M1a-c, 0 FAIL on every page at 4 window sizes,
+    leaving a busy page included. Run QA's harness against the branch before handing over, and add a runner UI test
+    (no YUMRAM there, like setup-window-first-start): busy before the Summary text, then fill it, scroll, resize and
+    change page; the bar never overlaps a card or text. Never on the owner's PC (one YUMRAM only).
 - [ ] **5.30.0 - a reinstall of the same version also refreshes the administrator-only copy** (CEO, 2026-12-14; about
   2 h with a test). On the owner's PC the published 5.28.9 setup, installed over the r11 test build (also "5.28.9"),
   updated only the user folder. Get-YumProtectedCopyProblem (Core\Elevation.ps1) compares only VERSION, so the
