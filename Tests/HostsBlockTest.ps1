@@ -91,6 +91,7 @@ try{
     # HoldMs: another program has the file open for reading that long (-1: until the script ends).
     $runHosts={ param([int]$HoldMs)
         if(Test-Path -LiteralPath $rf){ Remove-Item -LiteralPath $rf -Force }
+        [IO.File]::WriteAllText($rf,'')   # 5.28.9 (F): the launcher makes the result file first (NewResultFile)
         $ps=[string]$gen.Invoke($null,[object[]]@([string]$f,[string]$rf)); $hold=$null
         if($HoldMs){ $hold=New-Object IO.FileStream($f,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read) }
         try{
@@ -120,6 +121,40 @@ try{
     Assert-That ($x.Code -eq 0 -and $x.Line -match '\| no block \| exit 0 \|' -and $enc.GetString([IO.File]::ReadAllBytes($f)) -ceq $orig) ('A file without the block is left exactly as it was: {0}' -f $x.Line)
     Assert-That ([string]$lastFn.Invoke($null,[object[]]@([string](Join-Path $tmp 'none.txt'))) -eq 'no result line') 'No result file: said so in the log.'
 
+    # 5.28.9 (QA/CEO, F): the administrator step never writes to a result file someone could have prepared in TEMP.
+    # The launcher makes each one new (random name, CreateNew, not in a linked folder); the step writes only into an
+    # existing, empty, plain file with one name, in a plain folder - else nothing. Run here NOT elevated, on copies.
+    $newFn=$L.GetMethod('NewResultFile',$nps)
+    $n1=[string]$newFn.Invoke($null,[object[]]@([string]$tmp,'YUMRAM-uninstall-admin')); $n2=[string]$newFn.Invoke($null,[object[]]@([string]$tmp,'YUMRAM-uninstall-admin'))
+    Assert-That ($n1 -ne $n2 -and [IO.Path]::GetFileName($n1) -match '^YUMRAM-uninstall-admin-[0-9a-f]{32}\.txt$' -and (Test-Path -LiteralPath $n1) -and (Get-Item -LiteralPath $n1).Length -eq 0) ('Each run gets a new, empty result file with a random name: {0}' -f [IO.Path]::GetFileName($n1))
+    $jdir=Join-Path $tmp 'linked-temp'; $jto=Join-Path $tmp 'elsewhere'; New-Item -ItemType Directory -Path $jto | Out-Null
+    [void](& cmd.exe /d /c mklink /J "$jdir" "$jto" 2>&1)
+    Assert-That ((Test-Path -LiteralPath $jdir) -and ([string]$newFn.Invoke($null,[object[]]@([string]$jdir,'YUMRAM-uninstall-admin'))) -eq '' -and @(Get-ChildItem -LiteralPath $jto).Count -eq 0) 'A TEMP folder that is a link gets no result file.'
+    Assert-That ($ra -match 'NewResultFile\(Path\.GetTempPath\(\), AdminResultName\)' -and $ra -match 'NewResultFile\(Path\.GetTempPath\(\), HostsResultName\)' -and $ra -notmatch 'File\.Delete\(' -and $cs -match 'FileMode\.CreateNew') 'The uninstaller uses new result files only (never deletes and reuses a fixed name).'
+    $victim=Join-Path $tmp 'victim.txt'
+    $tryWrite={ param([string]$Target)
+        $ps=[string]$gen.Invoke($null,[object[]]@([string]$f,$Target))
+        $p=Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand',([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($ps))) -WindowStyle Hidden -PassThru
+        [void]$p.Handle; Assert-That ($p.WaitForExit(60000)) 'The script finished.' }
+    [IO.File]::WriteAllBytes($f,$enc.GetBytes($orig))
+    # a) a hard link to another file (the victim keeps its exact bytes)
+    [IO.File]::WriteAllText($victim,''); $hl=Join-Path $tmp 'hl-result.txt'; New-Item -ItemType HardLink -Path $hl -Value $victim | Out-Null
+    & $tryWrite $hl
+    Assert-That ((Get-Item -LiteralPath $victim).Length -eq 0) 'A result file that is a hard link to another file is never written.'
+    # b) a file that is not empty (not the launcher's new one)
+    [IO.File]::WriteAllText($victim,'keep me'); & $tryWrite $victim
+    Assert-That ([IO.File]::ReadAllText($victim) -ceq 'keep me') 'A result file that is not empty is never written.'
+    # c) a file inside a linked folder
+    $inJ=Join-Path $jdir 'r.txt'; [IO.File]::WriteAllText((Join-Path $jto 'r.txt'),''); & $tryWrite $inJ
+    Assert-That ((Get-Item -LiteralPath (Join-Path $jto 'r.txt')).Length -eq 0) 'A result file inside a linked folder is never written.'
+    # d) missing: nothing is made
+    $miss=Join-Path $tmp 'missing.txt'; & $tryWrite $miss
+    Assert-That (-not (Test-Path -LiteralPath $miss)) 'A missing result file is never created by the step.'
+    # e) the launcher's own new file is written
+    $own=[string]$newFn.Invoke($null,[object[]]@([string]$tmp,'YUMRAM-uninstall-hosts')); & $tryWrite $own
+    Assert-That ([string]$lastFn.Invoke($null,[object[]]@($own)) -match '\| no block \| exit 0 \|') 'The launcher''s new result file is written.'
+    [void](& cmd.exe /d /c rmdir "$jdir" 2>&1)
+
     # 5.28.9 (F4): the ONE administrator script (YumramLauncher.UninstallAdminScript), run here NOT elevated on copies:
     # the task and VPN parts are stubs, the hosts part is the real one on the copy. Nothing comes from its command line.
     $adminFn=$L.GetMethod('UninstallAdminScript',$nps); $partFn=$L.GetMethod('PartLine',$nps); $logFn=$L.GetMethod('HostsLogLines',$nps); $finalFn=$L.GetMethod('HostsFinalCode',$nps); $declFn=$L.GetMethod('DeclinedNote',$nps)
@@ -132,6 +167,7 @@ try{
     # HoldMode: 'none' | 'first' (another program has the hosts copy open until the first try has written its line) | 'all'.
     $runAdmin={ param([string]$Task,[string]$Vpn,[string]$HoldMode)
         foreach($x in $rf,$ar,$vpnMark){ if(Test-Path -LiteralPath $x){ Remove-Item -LiteralPath $x -Force } }
+        foreach($x in $rf,$ar){ [IO.File]::WriteAllText($x,'') }   # 5.28.9 (F): made first by the launcher (NewResultFile)
         $ps=[string]$adminFn.Invoke($null,[object[]]@($Task,$Vpn,$true,[string]$f,[string]$rf,[string]$ar)); $hold=$null
         if($HoldMode -ne 'none'){ $hold=New-Object IO.FileStream($f,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read) }
         $sw=[Diagnostics.Stopwatch]::StartNew()

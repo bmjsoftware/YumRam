@@ -859,7 +859,7 @@ static class YumramLauncher
     // the hosts part also HostsResultName); a failed part does not stop the others; the hosts part tries a second time
     // inside the step. Afterwards each part is checked and logged, and the user is told what is left - also with /S.
     // Returns the notes for the final message ("" when all went well).
-    internal const string AdminResultName = "YUMRAM-uninstall-admin.txt";
+    internal const string AdminResultName = "YUMRAM-uninstall-admin";
     internal const int AdminStepWaitMs = 240000;
     static string RemoveAdminParts(string rootFull, string appScript, string taskPart, string prot, bool silent)
     {
@@ -870,9 +870,9 @@ static class YumramLauncher
         bool hostsPart = false;
         try { hostsPart = File.Exists(hosts) && HostsHasBlock(hosts); } catch { }
         if (taskPart == null && vpnPart == null && !hostsPart) return "";
-        string resultFile = Path.Combine(Path.GetTempPath(), AdminResultName), hostsResult = Path.Combine(Path.GetTempPath(), HostsResultName);
-        try { File.Delete(resultFile); } catch { }
-        try { File.Delete(hostsResult); } catch { }
+        // 5.28.9 (QA/CEO, F): fresh result files with random names, made here (not elevated) - see NewResultFile.
+        string resultFile = NewResultFile(Path.GetTempPath(), AdminResultName), hostsResult = NewResultFile(Path.GetTempPath(), HostsResultName);
+        UninstallLog("administrator step results: " + (resultFile.Length > 0 ? Path.GetFileName(resultFile) : "none") + ", " + (hostsResult.Length > 0 ? Path.GetFileName(hostsResult) : "none"));
         var parts = new List<string>();
         if (taskPart != null) parts.Add("no-prompt task");
         if (vpnPart != null) parts.Add("VPN tunnels");
@@ -938,6 +938,38 @@ static class YumramLauncher
         return note;
     }
 
+    // 5.28.9 (QA/CEO, F): a result file for the administrator step: a NEW, empty file with a random name, made here
+    // without administrator rights (FileMode.CreateNew never opens something already there), in a folder that is not a
+    // link. The elevated step writes only into such a file (ResultLineFunction), so a link someone prepared in TEMP
+    // can never send an administrator's write somewhere else. "" = none (the step then reports nowhere).
+    internal static string NewResultFile(string dir, string prefix)
+    {
+        try
+        {
+            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return "";
+            string p = Path.Combine(dir, prefix + "-" + Guid.NewGuid().ToString("N") + ".txt");
+            using (new FileStream(p, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { }
+            return p;
+        }
+        catch { return ""; }
+    }
+
+    // 5.28.9 (QA/CEO, F): how the administrator scripts write a result line. The file must already be there (made by
+    // NewResultFile), empty when first opened, a plain file with one name only (no symbolic link, junction or hard
+    // link - fsutil counts its names) in a folder that is not a link. It is checked once it is open, and kept open
+    // without delete sharing while the script runs, so it cannot be swapped for something else. Otherwise nothing is
+    // written. Tests\HostsBlockTest.ps1.
+    internal const string ResultLineFunction =
+            "$script:YumOut=@{}\n" +
+            "function Add-YumResultLine([string]$p,[string]$line){ $ErrorActionPreference='Continue'; if(-not $p){ return }; try{\n" +
+            "if(-not $script:YumOut.ContainsKey($p)){ $script:YumOut[$p]=$null\n" +
+            "$d=[IO.Path]::GetDirectoryName($p); if(([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ return }\n" +
+            "$fs=New-Object IO.FileStream($p,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::Read)\n" +
+            "$ok=$false; try{ $n=@(& (Join-Path ([Environment]::SystemDirectory) 'fsutil.exe') hardlink list $p 2>$null | Where-Object { $_ }).Count; $ok=(((([IO.File]::GetAttributes($p)) -bor ([IO.File]::GetAttributes($d))) -band [IO.FileAttributes]::ReparsePoint) -eq 0) -and $fs.Length -eq 0 -and $n -eq 1 }catch{}\n" +
+            "if(-not $ok){ $fs.Dispose(); return }\n" +
+            "$w=New-Object IO.StreamWriter($fs,(New-Object Text.UTF8Encoding $false)); $w.AutoFlush=$true; $script:YumOut[$p]=$w }\n" +
+            "$w=$script:YumOut[$p]; if($null -ne $w){ $w.WriteLine($line) } }catch{} }\n";
+
     // The line one part of the administrator step wrote to its result file ("no result line" when there is none).
     internal static string PartLine(string file, string part)
     {
@@ -974,7 +1006,7 @@ static class YumramLauncher
     // 5.28.9 (QA uninstall test): the removal script writes one line per try to this file in TEMP (it outlives the
     // uninstall): "<time> | <removed|no block|still there|failed|link, left alone> | exit <n> | read tries <n> |
     // write tries <n> | <error text or empty>".
-    const string HostsResultName = "YUMRAM-uninstall-hosts.txt";
+    const string HostsResultName = "YUMRAM-uninstall-hosts";   // 5.28.9 (F): + "-<random>.txt", NewResultFile
     // 5.28.9 (F4): the hosts part of the one administrator step runs the removal up to this often (the second time 3 s
     // after a try that ended with exit 1 or 3), all inside the same step - no second prompt, no question in between.
     internal const int HostsTries = 2;
@@ -1095,7 +1127,7 @@ static class YumramLauncher
             "$ErrorActionPreference='Stop'\n" +
             "$h=" + path + "\n" +
             "$rf=" + PsQuote(resultFile) + "; $cr=0; $cw=0\n" +
-            "function Done([int]$c,[string]$what,[string]$err){ if($rf){ try{ [IO.File]::AppendAllText($rf,('{0:yyyy-MM-dd HH:mm:ss} | {1} | exit {2} | read tries {3} | write tries {4} | {5}' -f (Get-Date),$what,$c,$cr,$cw,(($err -replace '[\\r\\n]+',' ').Trim()))+[Environment]::NewLine) }catch{} }; return $c }\n" +
+            "function Done([int]$c,[string]$what,[string]$err){ Add-YumResultLine $rf ('{0:yyyy-MM-dd HH:mm:ss} | {1} | exit {2} | read tries {3} | write tries {4} | {5}' -f (Get-Date),$what,$c,$cr,$cw,(($err -replace '[\\r\\n]+',' ').Trim())); return $c }\n" +
             "try{\n" +
             "if(([IO.File]::GetAttributes($h) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ return (Done 2 'link, left alone' '') }\n" +
             "$e=[Text.Encoding]::GetEncoding(28591)\n" +
@@ -1117,7 +1149,7 @@ static class YumramLauncher
     // The hosts removal on its own, run once: its exit code is the function's.
     internal static string HostsBlockScript(string hostsPath, string resultFile)
     {
-        return "$ErrorActionPreference='Stop'\n" + HostsBlockFunction(hostsPath, resultFile) + "exit ([int]@(Invoke-YumHostsRemoval)[-1])\n";
+        return "$ErrorActionPreference='Stop'\n" + ResultLineFunction + HostsBlockFunction(hostsPath, resultFile) + "exit ([int]@(Invoke-YumHostsRemoval)[-1])\n";
     }
 
     // 5.28.9 (F4, CEO ruling): the ONE administrator script of the uninstall. It reads nothing from its command line:
@@ -1133,8 +1165,9 @@ static class YumramLauncher
     {
         var s = new System.Text.StringBuilder();
         s.Append("$ErrorActionPreference='Stop'\n");
+        s.Append(ResultLineFunction);
         s.Append("$ar=" + PsQuote(resultFile) + "; $hc=0\n");
-        s.Append("function Note([string]$part,[int]$c,[string]$what,[string]$err){ if($ar){ try{ [IO.File]::AppendAllText($ar,('{0:yyyy-MM-dd HH:mm:ss} | {1} | exit {2} | {3} | {4}' -f (Get-Date),$part,$c,$what,(($err -replace '[\\r\\n]+',' ').Trim()))+[Environment]::NewLine) }catch{} } }\n");
+        s.Append("function Note([string]$part,[int]$c,[string]$what,[string]$err){ Add-YumResultLine $ar ('{0:yyyy-MM-dd HH:mm:ss} | {1} | exit {2} | {3} | {4}' -f (Get-Date),$part,$c,$what,(($err -replace '[\\r\\n]+',' ').Trim())) }\n");
         if (taskPart != null) s.Append(AdminPart("task", taskPart));
         if (hostsPart)
         {
