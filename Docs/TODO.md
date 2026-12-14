@@ -94,6 +94,9 @@ Committed locally, waiting for the weekly push:
     nothing works; (2) busy before the Summary text, then fill it; (3) scroll and resize down to 900 x 560;
     (4) pages without cards. Lay the window out on a hidden HwndSource: a plain offscreen Measure/Arrange leaves
     IsVisible false, no card row is found and every check passes without testing anything. Never on the owner's PC.
+  - Handover: the harness measures the shared PageBusyBar. Give every per-page bar one shared name pattern or style
+    and tell QA before verifying, so QA adapts the harness first (a run must not go green just because the shared
+    bar is gone).
 - [ ] **5.30.0 - a reinstall of the same version also refreshes the administrator-only copy** (CEO, 2026-12-14; about
   2 h with a test). On the owner's PC the published 5.28.9 setup, installed over the r11 test build (also "5.28.9"),
   updated only the user folder. Get-YumProtectedCopyProblem (Core\Elevation.ps1) compares only VERSION, so the
