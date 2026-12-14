@@ -83,6 +83,8 @@ function Initialize-YumTray {
     [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
     $report=$menu.Items.Add('Report a problem…');$report.ToolTipText='Opens the GitHub bug form in your browser, filled in (no user or PC names). Nothing is posted until you press Create.'
     $report.Add_Click({ [void](Open-YumReportProblem) })
+    $mail=$menu.Items.Add('E-mail a problem…');$mail.ToolTipText='Opens your mail program addressed to bmjsoftware@gmail.com, with the report copied to paste in. No account needed; nothing is sent until you press Send.'
+    $mail.Add_Click({ [void](Open-YumReportEmail) })
     $exit=$menu.Items.Add('Exit YUMRAM')
     $open.Add_Click({ Show-YumMainWindow })
     $free.Add_Click({ try{ if(Request-YumMemoryReclaim -Mode Quick){ $script:Yum.TrayReclaimPending=$true; Set-YumFooter 'Freeing RAM from the tray…' } }catch{ Write-YumLogException -Context 'Tray Free RAM failed' -Exception $_.Exception } })

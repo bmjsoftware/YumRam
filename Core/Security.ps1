@@ -30,7 +30,7 @@ $script:YumSecurityVpnApps=@(
 
 # 5.28.7: YUMRAM's own protection and VPN are what the page offers - no other products or their websites.
 $script:YumSecurityAdvice=[ordered]@{
-    Antivirus='YUMRAM''s own antivirus is built in and free, with no account: new files are checked as they arrive (Downloads, desktop, temporary and startup folders), programs are checked as they start, the virus scanner uses a threat database updated every day, and the ransomware guard pauses a program that starts locking your files. Microsoft Defender, built into Windows, can keep running next to it.'
+    Antivirus='YUMRAM''s own antivirus is built in and free, with no account: new files are checked as they arrive (Downloads, desktop, temporary and startup folders), programs are checked within a few seconds of starting (during a game, once it closes), the virus scanner uses a threat database updated every day, and the ransomware guard pauses a program that starts locking your files. Microsoft Defender, built into Windows, can keep running next to it.'
     Vpn='A VPN hides your traffic on public Wi-Fi and from your internet provider. YUMRAM has its own free VPN - no account, no data cap - on the VPN page: one click connects.'
 }
 function New-YumSecurityRow {
@@ -93,7 +93,7 @@ function Get-YumSecurityChecks {
     # Antivirus line above; a boost YUMRAM made earlier can still be undone (Get-YumDefenderUndoRow, UI\SecurityPage.ps1).
     # 5.27.9: YUMRAM's own ransomware guard (Core\RansomGuard.ps1).
     # 5.28.9 (TODO 170): off has its own Turn on button (the 'ransomon' action, Enable-YumRansomGuard).
-    try{ $rgOn=(Test-YumRansomGuardOn); [void]$rows.Add((New-YumSecurityRow 'Protection' 'Ransomware guard' $(if($rgOn){'Good'}else{'Warning'}) $(if($rgOn){'On: hidden decoy files in Documents, Desktop and Pictures. A program that locks them is paused at once and you choose what happens.'}else{'Off: there are no decoy files in Documents, Desktop and Pictures, so a program that starts locking your files is not paused.'}) 'Ransomware locks every file it finds, the decoys too. When a program locks a decoy file, YUMRAM pauses that program at once and asks you what to do.' $(if($rgOn){''}else{'ransomon'}) $(if($rgOn){''}else{'Turn on ransomware guard'}))) }catch{}
+    try{ $rgOn=(Test-YumRansomGuardOn); [void]$rows.Add((New-YumSecurityRow 'Protection' 'Ransomware guard' $(if($rgOn){'Good'}else{'Warning'}) $(if($rgOn){'On: hidden decoy files in Documents, Desktop and Pictures. A program that locks them is paused within moments and you choose what happens.'}else{'Off: there are no decoy files in Documents, Desktop and Pictures, so a program that starts locking your files is not paused.'}) 'Ransomware usually locks every file it can reach, the decoys too. When a program locks a decoy file, YUMRAM pauses that program within moments and asks you what to do.' $(if($rgOn){''}else{'ransomon'}) $(if($rgOn){''}else{'Turn on ransomware guard'}))) }catch{}
     # --- Firewall
     try{
         $fw=@(Get-NetFirewallProfile -ErrorAction Stop)

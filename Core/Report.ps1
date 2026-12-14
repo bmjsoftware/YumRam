@@ -9,20 +9,69 @@
 # Issues opened this way start with "[From app]" so they are easy to find and triage.
 
 function Protect-YumReportText {
+    # 5.28.9 (QA on the owner's real log, CEO MUST): the copied report keeps no account ID, no other person's folder
+    # name, no folder or file name outside Windows / Program Files / ProgramData, no network server or share, no
+    # OneDrive organisation and no user name - not even inside a longer word. When in doubt the whole path goes
+    # ("<path>"). What stays: Windows' and programs' own folders, YUMRAM's folders (as %LOCALAPPDATA% etc.), the drive
+    # letter and the file type (D:\…\*.pdf), so a report still says where a problem was. Pure text (tests use it).
     param([string]$Text)
     if([string]::IsNullOrEmpty($Text)){return ''}
     $t=$Text
     foreach($pair in @(@($env:USERPROFILE,'%USERPROFILE%'),@($env:LOCALAPPDATA,'%LOCALAPPDATA%'),@($env:APPDATA,'%APPDATA%'))){
         if(-not [string]::IsNullOrWhiteSpace($pair[0])){ $t=[regex]::Replace($t,[regex]::Escape([string]$pair[0]),[string]$pair[1].Replace('$','$$'),'IgnoreCase') }
     }
-    foreach($pair in @(@($env:USERNAME,'<user>'),@($env:COMPUTERNAME,'<pc>'),@($env:USERDOMAIN,'<domain>'))){
-        if(-not [string]::IsNullOrWhiteSpace($pair[0]) -and ([string]$pair[0]).Length -ge 3){ $t=[regex]::Replace($t,('\b'+[regex]::Escape([string]$pair[0])+'\b'),[string]$pair[1],'IgnoreCase') }
-    }
     # E-mail addresses that a program name or path might contain.
     $t=[regex]::Replace($t,'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}','<email>')
+    # Account IDs (a local or Microsoft account, and a work or school account) - e.g. inside YUMRAM NoPrompt's folder.
+    $t=[regex]::Replace($t,'(?i)\bS-1-(?:5-21|12-1)(?:-\d+)+','<account>')
+    # User, PC and domain names: from 4 letters on also inside a longer word ("<name>s-laptop"); shorter ones only alone.
+    foreach($pair in @(@($env:USERNAME,'<user>'),@($env:COMPUTERNAME,'<pc>'),@($env:USERDOMAIN,'<domain>'))){
+        $n=[string]$pair[0]; if([string]::IsNullOrWhiteSpace($n) -or $n.Length -lt 3){ continue }
+        $rx=$(if($n.Length -ge 4){[regex]::Escape($n)}else{'\b'+[regex]::Escape($n)+'\b'})
+        $t=[regex]::Replace($t,$rx,[string]$pair[1],'IgnoreCase')
+    }
+    $t=[regex]::Replace($t,'(?i)OneDrive - [^\\/\r\n"<>|:*?]+','OneDrive - <org>')
+    # The end of a name in running text is not known (names have spaces), so the last part stops at " - ", " (", ": ",
+    # ", " or a double space; with no file type the whole rest of the name goes.
+    $tail={ param([string]$Last)
+        $m=[regex]::Match($Last,'^(?<name>.*?\.(?<ext>[A-Za-z0-9]{1,8}))(?=$|[\s,;)\]''"]|\.(?:\s|$))')
+        if($m.Success){ return @{Ext=$m.Groups['ext'].Value;Rest=$Last.Substring($m.Length)} }
+        $c=[regex]::Match($Last,'\s[-(:\u2013]|\s{2}|[,;)\]]')
+        return @{Ext='';Rest=$(if($c.Success){$Last.Substring($c.Index)}else{''})}
+    }
+    $generic={ param([string]$Head,[string]$Folders,[string]$Last,[string]$Sep)
+        $r=& $tail $Last
+        if($r.Ext){ return ('{0}{1}*.{2}{3}' -f $Head,$(if($Folders){'…'+$Sep}else{''}),$r.Ext,$r.Rest) }
+        if(-not $Folders -and -not $Last){ return $Head }
+        return ('{0}<path>{1}' -f $Head,$r.Rest)
+    }
+    $seg='[^\\/\r\n"|:*?]'
+    $t=[regex]::Replace($t,('(?i)\b(?<d>[A-Z]):(?<s>[\\/])(?<f>(?:{0}+[\\/])*)(?<l>{0}*)' -f $seg),{ param($m)
+        $d=$m.Groups['d'].Value+':'; $sep=$m.Groups['s'].Value; $f=$m.Groups['f'].Value; $l=$m.Groups['l'].Value
+        if($f -match '^(?i)(Windows|Program Files|Program Files \(x86\)|ProgramData)[\\/]'){ return $m.Value }
+        $u=[regex]::Match($f,'^(?i)Users[\\/][^\\/]+[\\/](?<rest>.*)$')
+        if($u.Success){
+            $head=$d+$sep+'Users'+$sep+'<user>'+$sep; $rest=$u.Groups['rest'].Value
+            $k=[regex]::Match($rest,'^(?i)(Desktop|Documents|Downloads|Pictures|Videos|Music|AppData|OneDrive(?: - <org>)?|Saved Games)[\\/]')
+            if($k.Success){ $head+=$k.Value; $rest=$rest.Substring($k.Length) }
+            return (& $generic $head $rest $l $sep)
+        }
+        if($f -match '^(?i)Users[\\/]$'){ return (& $generic ($d+$sep+'Users'+$sep) '' ('<user>'+(& $tail $l).Rest) $sep) -replace '<path>','<user>' }
+        return (& $generic ($d+$sep) $f $l $sep)
+    })
+    # The user's own folder: AppData (programs' own files, YUMRAM's too) stays; anywhere else only the known folder.
+    $t=[regex]::Replace($t,('(?i)%USERPROFILE%(?<s>[\\/])(?<f>(?:{0}+[\\/])*)(?<l>{0}*)' -f $seg),{ param($m)
+        $sep=$m.Groups['s'].Value; $f=$m.Groups['f'].Value; $l=$m.Groups['l'].Value
+        if($f -match '^(?i)AppData[\\/]'){ return $m.Value }
+        $head='%USERPROFILE%'+$sep
+        $k=[regex]::Match($f,'^(?i)(Desktop|Documents|Downloads|Pictures|Videos|Music|OneDrive(?: - <org>)?|Saved Games)[\\/]')
+        if($k.Success){ $head+=$k.Value; $f=$f.Substring($k.Length) }
+        elseif(-not $f -and $l -match '^(?i)(Desktop|Documents|Downloads|Pictures|Videos|Music|AppData|OneDrive(?: - <org>)?|Saved Games)\b'){ return $m.Value }
+        return (& $generic $head $f $l $sep)
+    })    # Network places: \\server\share\… (not \\?\ or \\.\ device paths).
+    $t=[regex]::Replace($t,('\\\\(?![?.]\\)[^\\/\s"<>|]+\\(?<f>(?:{0}+\\)*)(?<l>{0}*)' -f $seg),{ param($m) & $generic '\\<server>\' $m.Groups['f'].Value $m.Groups['l'].Value '\' })
     return $t
 }
-
 function Get-YumReportDetails {
     param([int]$LogLines=30)
     $version='';try{$version=[string]$script:Yum.Config.Version}catch{}
@@ -78,12 +127,33 @@ function Open-YumReportProblem {
         # 5.28.9 (TODO 185): sending on GitHub needs a free GitHub account - said plainly, and the report is copied too.
         $copied=$false; try{ Set-Clipboard -Value (Get-YumReportText -Details $d); $copied=$true }catch{}
         Start-Process $url
-        try{ if(Get-Command Show-YumToast -ErrorAction SilentlyContinue){ Show-YumToast -Seconds 10 -Text $(if($copied){'The report form is open in your browser. Sending it there needs a free GitHub account - the report is also copied, so you can paste it somewhere else instead.'}else{'The report form is open in your browser. Sending it there needs a free GitHub account.'}) } }catch{}
+        try{ if(Get-Command Show-YumToast -ErrorAction SilentlyContinue){ Show-YumToast -Seconds 10 -Text $(if($copied){'The report form is open in your browser. Sending it there needs a free GitHub account - the report is also copied, so you can paste it into an e-mail to bmjsoftware@gmail.com instead (E-mail a problem).'}else{'The report form is open in your browser. Sending it there needs a free GitHub account.'}) } }catch{}
         try{Write-YumLog 'Report a problem: opened the GitHub bug-report form in the browser (nothing is sent until you press Create).'}catch{}
         return $true
     }catch{
         try{Write-YumLogException -Context 'Report a problem failed' -Exception $_.Exception}catch{}
         try{Start-Process 'https://github.com/bmjsoftware/YumRam/issues/new/choose'}catch{}
+        return $false
+    }
+}
+
+function Get-YumReportMailUrl {
+    # 5.28.9 (CEO): the e-mail route needs no account. Subject only - the report itself is on the clipboard, so the
+    # person sees and pastes it (a mailto body would go out unseen and is size-limited in many mail programs).
+    return 'mailto:bmjsoftware@gmail.com?subject=' + [uri]::EscapeDataString('YUMRAM problem report')
+}
+
+function Open-YumReportEmail {
+    # Copies the cleaned report and opens the person's mail program with the address and subject filled in.
+    try{
+        $copied=$false; try{ Set-Clipboard -Value (Get-YumReportText); $copied=$true }catch{}
+        Start-Process (Get-YumReportMailUrl)
+        try{ if(Get-Command Show-YumToast -ErrorAction SilentlyContinue){ Show-YumToast -Seconds 10 -Text $(if($copied){'Your mail program is open, addressed to bmjsoftware@gmail.com. The report is copied: paste it into the e-mail (Ctrl+V), read it, then send.'}else{'Your mail program is open, addressed to bmjsoftware@gmail.com. Say what happened and send.'}) } }catch{}
+        try{Write-YumLog 'Report a problem: opened an e-mail to bmjsoftware@gmail.com (nothing is sent until you press Send).'}catch{}
+        return $true
+    }catch{
+        try{Write-YumLogException -Context 'E-mail a problem failed' -Exception $_.Exception}catch{}
+        try{ if(Get-Command Show-YumToast -ErrorAction SilentlyContinue){ Show-YumToast -Seconds 10 -Kind 'Warn' -Text 'No mail program opened. Write to bmjsoftware@gmail.com from your e-mail - the report is copied, paste it in.' } }catch{}
         return $false
     }
 }

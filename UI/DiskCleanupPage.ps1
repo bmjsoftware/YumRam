@@ -261,7 +261,7 @@ function Show-YumDiskCleanup {
         # 5.28.4: wipe free space (hard drives). Pressed again while it runs, it offers to stop.
         $ui.Wipe.Add_Click({param($s,$e) try{ Start-YumFreeSpaceWipeRun -Button $s }catch{ try{ Write-YumLogException -Context 'Free-space wipe failed' -Exception $_.Exception }catch{} } })
         if($script:Yum['WipeJob']){ $ui.Wipe.Content=('Stop wiping {0}:' -f $script:Yum['WipeJob'].Letter) }        $ui.ShredMenu.IsChecked=(Test-YumShredMenu)
-        $ui.ShredMenu.Add_Click({param($s,$e) try{ Set-YumShredMenu -On ([bool]$s.IsChecked); Show-YumToast -Text $(if($s.IsChecked){'Right-click a file or folder > Show more options > Shred with YUMRAM.'}else{'Shred with YUMRAM removed from the right-click menu.'}) }catch{ $s.IsChecked=(Test-YumShredMenu); Show-YumMessage -Message $_.Exception.Message -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Warning' } })
+        $ui.ShredMenu.Add_Click({param($s,$e) try{ Set-YumShredMenu -On ([bool]$s.IsChecked); Show-YumToast -Text $(if($s.IsChecked){'Right-click a file or folder > Show more options > Shred with YUMRAM.'}else{'Shred with YUMRAM removed from the right-click menu.'}) }catch{ $s.IsChecked=(Test-YumShredMenu); [void](Show-YumProblem -Heading 'Shred with YUMRAM couldn''t be changed in the right-click menu.' -Message 'Nothing was changed.' -ErrorInfo $_ -Context 'Shredder: right-click menu') } })   # 5.28.9 (TODO 174): plain words, the error goes to the log
         $ui.OpenFolder.Tag=$state; $ui.SeeDeleted.Tag=$state
         $ui.OpenFolder.Add_Click({param($s,$e)
             try{ $it=$s.Tag.Ui.Junk.SelectedItem; if($null -eq $it){return}
@@ -278,7 +278,7 @@ function Show-YumDiskCleanup {
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()
         }
-    } catch { Write-YumLogException -Context 'Disk cleanup page failed' -Exception $_.Exception; Show-YumMessage -Message ("Disk cleanup could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Disk cleanup' -Buttons 'OK' -Icon 'Error' }
+    } catch { [void](Show-YumOpenProblem -What 'Disk cleanup' -ErrorInfo $_ -Context 'Disk cleanup page failed' -OnRetry { Show-YumDiskCleanup }) }   # 5.28.9 (TODO 174)
 }
 
 function Start-YumShredRun {
@@ -577,7 +577,7 @@ function Show-YumLeftoverWindow {
 }
 
 function Show-YumOrphanLeftovers {
-    try{ [void](Show-YumLeftoverWindow) }catch{ Write-YumLogException -Context 'Leftovers window failed' -Exception $_.Exception; Show-YumMessage -Message ("Leftovers of removed programs could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Leftovers' -Buttons 'OK' -Icon 'Error' }
+    try{ [void](Show-YumLeftoverWindow) }catch{ [void](Show-YumOpenProblem -What 'Leftovers of removed programs' -ErrorInfo $_ -Context 'Leftovers window failed' -OnRetry { Show-YumOrphanLeftovers }) }   # 5.28.9 (TODO 174)
 }
 
 # ------------------------------------------------------------------ 5.28.7: Find duplicates (its own window)
@@ -692,7 +692,7 @@ function Start-YumDupScan {
             return
         }
         $s.Stop()
-        $res=@(); try{ $res=@($j.Ps.EndInvoke($j.Handle) | Where-Object { $null -ne $_ }) }catch{ try{Write-YumLogException -Context 'Duplicate search failed' -Exception $_.Exception}catch{}; $st.Ui.Details.Text=('The search stopped: {0}' -f $_.Exception.Message) }; try{$j.Ps.Dispose()}catch{}
+        $res=@(); try{ $res=@($j.Ps.EndInvoke($j.Handle) | Where-Object { $null -ne $_ }) }catch{ try{Write-YumLogException -Context 'Duplicate search failed' -Exception $_.Exception}catch{}; $st.Ui.Details.Text=('The search stopped. {0}' -f (ConvertTo-YumPlainError $_)) }; try{$j.Ps.Dispose()}catch{}
         $stopped=[bool]$sh['Cancel']; $st.Stopped=$stopped
         $first=$(if($stopped){'Stopped - this is what was found so far. '}else{''})
         if($st.Mode -eq 'Tidy'){
@@ -744,7 +744,7 @@ function Start-YumDupRemoval {
     $t.Add_Tick({param($s,$e)
         $j=$s.Tag; if(-not $j.Handle.IsCompleted){return}; $s.Stop()
         $st=$j.State; $res=$null
-        try{ $res=@($j.Ps.EndInvoke($j.Handle) | Where-Object { $null -ne $_ }) | Select-Object -Last 1 }catch{ try{Write-YumLogException -Context 'Duplicate removal failed' -Exception $_.Exception}catch{}; $st.Ui.Details.Text=('Removal stopped: {0}' -f $_.Exception.Message) }; try{$j.Ps.Dispose()}catch{}
+        try{ $res=@($j.Ps.EndInvoke($j.Handle) | Where-Object { $null -ne $_ }) | Select-Object -Last 1 }catch{ try{Write-YumLogException -Context 'Duplicate removal failed' -Exception $_.Exception}catch{}; $st.Ui.Details.Text=('Removal stopped. {0}' -f (ConvertTo-YumPlainError $_)) }; try{$j.Ps.Dispose()}catch{}
         Set-YumDupBusy -State $st -Busy $false
         if($st.Mode -eq 'Tidy'){
             Set-YumDupRows -State $st -Rows @(ConvertTo-YumTidyRows -Items @($st.Rows | Where-Object { [IO.File]::Exists([string]$_.Path) -or [IO.Directory]::Exists([string]$_.Path) } | ForEach-Object { [pscustomobject]@{Kind=$_.Kind;Path=$_.Path;Name=$_.Name;Folder=$_.Folder;Detail=$_.Note;Modified=$_.Modified} }))
@@ -809,9 +809,9 @@ function Show-YumDuplicatesWindow {
             $st=$s.Tag; $src=$e.OriginalSource
             if($src -is [System.Windows.Controls.CheckBox]){ foreach($r in @($st.Rows)){ if([string]$r.Path -eq [string]$src.Tag){ $r.Selected=[bool]$src.IsChecked } }; Update-YumDupSummary -State $st }
         }catch{} })
-    $ui.Scan.Add_Click({param($s,$e) try{ Start-YumDupScan -State $s.Tag }catch{ Write-YumLogException -Context 'Duplicate search failed' -Exception $_.Exception; $s.Tag.Ui.Details.Text=$_.Exception.Message } })
+    $ui.Scan.Add_Click({param($s,$e) try{ Start-YumDupScan -State $s.Tag }catch{ Write-YumLogException -Context 'Duplicate search failed' -Exception $_.Exception; $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
     $ui.Stop.Add_Click({param($s,$e) try{ $sh=$s.Tag.Shared; if($null -ne $sh){ $sh.Cancel=$true }; $s.IsEnabled=$false }catch{} })
-    $ui.Remove.Add_Click({param($s,$e) try{ Start-YumDupRemoval -State $s.Tag }catch{ Write-YumLogException -Context 'Duplicate removal failed' -Exception $_.Exception; $s.Tag.Ui.Details.Text=$_.Exception.Message } })
+    $ui.Remove.Add_Click({param($s,$e) try{ Start-YumDupRemoval -State $s.Tag }catch{ Write-YumLogException -Context 'Duplicate removal failed' -Exception $_.Exception; $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
     $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
     # Closing the window stops a search that is still running.
     $window.Add_Closed({param($s,$e) try{ $sh=$s.Tag.Shared; if($null -ne $sh){ $sh.Cancel=$true } }catch{} })
@@ -822,5 +822,5 @@ function Show-YumDuplicatesWindow {
 }
 
 function Show-YumDuplicateFinder {
-    try{ [void](Show-YumDuplicatesWindow) }catch{ Write-YumLogException -Context 'Find duplicates window failed' -Exception $_.Exception; Show-YumMessage -Message ("Find duplicates could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Find duplicates' -Buttons 'OK' -Icon 'Error' }
+    try{ [void](Show-YumDuplicatesWindow) }catch{ [void](Show-YumOpenProblem -What 'Find duplicates' -ErrorInfo $_ -Context 'Find duplicates window failed' -OnRetry { Show-YumDuplicateFinder }) }   # 5.28.9 (TODO 174)
 }

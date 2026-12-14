@@ -364,7 +364,7 @@ function Show-YumHealth {
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()
         }
-    } catch { Write-YumLogException -Context 'Health page failed' -Exception $_.Exception; Show-YumMessage -Message ("Health check could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Health check' -Buttons 'OK' -Icon 'Error' }
+    } catch { [void](Show-YumOpenProblem -What 'Health check' -ErrorInfo $_ -Context 'Health page failed' -OnRetry { Show-YumHealth }) }   # 5.28.9 (TODO 174)
 }
 
 function Update-YumHealthLink {

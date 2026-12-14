@@ -157,9 +157,26 @@ Test-Section 'Report a problem without a GitHub account' {
     $o=Get-FunctionText (Read-RepoFile 'Core\Report.ps1') 'Open-YumReportProblem'
     Assert-That ($o -match 'Set-Clipboard -Value \(Get-YumReportText' -and $o -match 'needs a free GitHub account') 'Report a problem copies the report and says plainly that GitHub needs an account.'
     Assert-That ((Read-RepoFile 'UI\Xaml\About.xaml') -match 'needs a free GitHub account') 'The About tile says so too.'
+    # 5.28.9 (CEO): the e-mail route - no account; subject only, the cleaned report goes on the clipboard.
+    Assert-That ((Get-YumReportMailUrl) -eq 'mailto:bmjsoftware@gmail.com?subject=YUMRAM%20problem%20report') 'E-mail a problem: addressed to bmjsoftware@gmail.com with the subject only (no body).'
+    $em=Get-FunctionText (Read-RepoFile 'Core\Report.ps1') 'Open-YumReportEmail'
+    Assert-That ($em -match 'Set-Clipboard -Value \(Get-YumReportText\)' -and $em -match 'Start-Process \(Get-YumReportMailUrl\)' -and $em -notmatch 'body=') 'E-mail a problem copies the cleaned report and opens the mail program.'
+    Assert-That ((Read-RepoFile 'UI\Xaml\About.xaml') -match 'x:Name="EmailProblem"' -and (Read-RepoFile 'UI\Dialogs.ps1') -match "FindName\('EmailProblem'\).*Open-YumReportEmail" -and (Read-RepoFile 'UI\Tray.ps1') -match 'Open-YumReportEmail') 'The About page and the tray menu both have E-mail a problem.'
     Assert-That ((Read-RepoFile 'UI\CommunityDialog.ps1') -notmatch 'issues/new' -and (Read-RepoFile 'Core\Community.ps1') -notmatch 'github\.com/[^''"]*/issues') 'Sharing game results needs no account (it goes to YUMRAM''s results server, never a GitHub form).'
 }
 
+# ---------------------------------------------------------------- TODO 174: one plain message when something can't open
+Test-Section 'Every page and window says it the same plain way' {
+    $op=Get-FunctionText (Read-RepoFile 'UI\Shell.ps1') 'Show-YumOpenProblem'
+    Assert-That ($op -match "couldn''t open\.' -f \`$What" -and $op -match "-Message 'Nothing was changed\.'" -and $op -match 'Show-YumProblem') 'One function: "<what> couldn''t open. Nothing was changed." with Try again and Copy details; the error goes to the log.'
+    $all=''; foreach($fi in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'UI') -Filter '*.ps1'){ $all+=[IO.File]::ReadAllText($fi.FullName) }
+    Assert-That ($all -notmatch 'could not be opened\.`n`n\{0\}') 'No page shows "could not be opened" followed by the error''s own text any more.'
+    $raw=[regex]::Matches($all,'(?:Text=|Show-YumMessage -Message )\(?[''"][^''"]*[''"]\s*(?:-f|\+)\s*\$_\.Exception\.Message')
+    Assert-That ($raw.Count -eq 0) ('No error''s own text is put on screen: ' + (($raw | ForEach-Object { $_.Value }) -join ' | '))
+    $calls=[regex]::Matches($all,'Show-YumOpenProblem -What ''[^\n]*?-OnRetry \{ (?:param\(\$\w+\) )?(?<fn>[A-Z][a-z]+-Yum\w+)')
+    Assert-That ($calls.Count -ge 14) ('The pages and windows use it ({0} found).' -f $calls.Count)
+    foreach($c in $calls){ $fn=$c.Groups['fn'].Value; Assert-That ($all -match ('function {0} \{{' -f [regex]::Escape($fn))) ('Try again opens a real function: {0}' -f $fn) }
+}
 # ---------------------------------------------------------------- TODO 194: Esc and the keyboard
 Test-Section 'Esc closes the info and sharing windows' {
     $w=New-Object System.Windows.Window; $w.WindowStartupLocation='Manual'; $w.Left=-20000; $w.Top=-20000; $w.Width=200; $w.Height=100; $w.ShowInTaskbar=$false; $w.ShowActivated=$false

@@ -144,7 +144,7 @@ function Show-YumStartupApps {
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()
         }
-    } catch { Write-YumLogException -Context 'Startup apps page failed' -Exception $_.Exception; Show-YumMessage -Message ("Startup apps could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Startup apps' -Buttons 'OK' -Icon 'Error' }
+    } catch { [void](Show-YumOpenProblem -What 'Startup apps' -ErrorInfo $_ -Context 'Startup apps page failed' -OnRetry { Show-YumStartupApps }) }   # 5.28.9 (TODO 174)
 }
 
 #------------------------------------------------------------------ 5.28.4 (GitHub #26): advanced startup inventory
@@ -280,7 +280,7 @@ function Show-YumStartupInventory {
         $ui.RestartAdmin.Add_Click({ try{ [void](Restart-YumAsAdministrator) }catch{} })
         $ui.Reload.Add_Click({param($s,$e) try{ Start-YumInventoryLoad -State $s.Tag }catch{ Write-YumLogException -Context 'Startup inventory failed' -Exception $_.Exception } })
         $ui.Cancel.Add_Click({param($s,$e) Stop-YumInventoryLoad -State $s.Tag })
-        $ui.Export.Add_Click({param($s,$e) try{ Export-YumInventory -State $s.Tag }catch{ $s.Tag.Ui.Details.Text=('Could not save: {0}' -f $_.Exception.Message) } })
+        $ui.Export.Add_Click({param($s,$e) try{ Export-YumInventory -State $s.Tag }catch{ try{Write-YumLogException -Context 'Startup inventory export' -Exception $_.Exception}catch{}; $s.Tag.Ui.Details.Text=('The list couldn''t be saved. {0}' -f (ConvertTo-YumPlainError $_)) } })
         $ui.Category.Add_SelectionChanged({param($s,$e) if(-not $s.Tag.Filling){ try{ Update-YumInventoryList -State $s.Tag }catch{} } })
         $ui.Scope.Add_SelectionChanged({param($s,$e) if($null -ne $s.Tag){ try{ Update-YumInventoryList -State $s.Tag }catch{} } })
         foreach($c in 'HideMicrosoft','OnlyUnsigned','OnlyOn'){ $ui[$c].Add_Click({param($s,$e) try{ Update-YumInventoryList -State $s.Tag }catch{} }) }
@@ -289,7 +289,7 @@ function Show-YumStartupInventory {
         $ui.Items.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{param($s,$e)
             try{ $h=$e.OriginalSource; if($h -is [System.Windows.Controls.GridViewColumnHeader] -and [string]$h.Tag){ $st=$s.Tag; $k=[string]$h.Tag; if($st.SortBy -eq $k){ $st.SortDown=-not $st.SortDown }else{ $st.SortBy=$k; $st.SortDown=$false }; Update-YumInventoryList -State $st } }catch{} })
         $ui.OpenFile.Add_Click({param($s,$e) try{ $r=$s.Tag.Ui.Items.SelectedItem; if($r -and [IO.File]::Exists([string]$r.File)){ Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList ('/select,"{0}"' -f $r.File) } }catch{} })
-        $ui.ShowHash.Add_Click({param($s,$e) try{ $st=$s.Tag; $r=$st.Ui.Items.SelectedItem; if($r){ $h=(Get-FileHash -LiteralPath ([string]$r.File) -Algorithm SHA256).Hash; $st.Ui.DHash.Text=('SHA-256: '+$h); $st.Ui.DHash.Visibility='Visible' } }catch{ $s.Tag.Ui.DHash.Text=('Could not read the file: '+$_.Exception.Message); $s.Tag.Ui.DHash.Visibility='Visible' } })
+        $ui.ShowHash.Add_Click({param($s,$e) try{ $st=$s.Tag; $r=$st.Ui.Items.SelectedItem; if($r){ $h=(Get-FileHash -LiteralPath ([string]$r.File) -Algorithm SHA256).Hash; $st.Ui.DHash.Text=('SHA-256: '+$h); $st.Ui.DHash.Visibility='Visible' } }catch{ $s.Tag.Ui.DHash.Text=('The file couldn''t be read. '+(ConvertTo-YumPlainError $_)); $s.Tag.Ui.DHash.Visibility='Visible' } })
         $ui.CopyDetails.Add_Click({param($s,$e) try{ $r=$s.Tag.Ui.Items.SelectedItem; if($r){ [System.Windows.Clipboard]::SetText((@('Name: '+$r.Name,'Kind: '+$r.CategoryText,'Why: '+$r.Trigger,'On: '+$r.EnabledText,'Command: '+$r.Command,'File: '+$r.File,'Version: '+$r.Version,'Publisher: '+$r.Publisher,'Signature: '+$r.Signature,'Scope: '+$r.Scope,'Account: '+$r.Account,'Source: '+$r.Source) -join [Environment]::NewLine)); $s.Tag.Ui.Details.Text='Details copied.' } }catch{} })
         $ui.OpenSecurity.Add_Click({param($s,$e) $s.Tag.GoSecurity=$true; $s.Tag.Window.Close() })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
@@ -299,5 +299,5 @@ function Show-YumStartupInventory {
         $window.Owner=$script:Yum.Window
         [void]$window.ShowDialog()
         if($state.GoSecurity){ try{ Open-YumPage -Key 'Security' }catch{ try{ Show-YumSecurity }catch{} } }
-    }catch{ Write-YumLogException -Context 'Startup inventory failed' -Exception $_.Exception; Show-YumMessage -Message ("The startup inventory could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Startup inventory' -Buttons 'OK' -Icon 'Error' }
+    }catch{ [void](Show-YumOpenProblem -What 'The startup inventory' -ErrorInfo $_ -Context 'Startup inventory failed' -OnRetry { Show-YumStartupInventory }) }   # 5.28.9 (TODO 174)
 }

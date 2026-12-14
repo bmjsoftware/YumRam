@@ -726,7 +726,7 @@ function Invoke-YumSecurityAction {
                 # 5.28.9 (TODO 170): the Ransomware guard row's button - the same switch as the tick box under Scanner settings.
                 Enable-YumRansomGuard
                 try{ $ui.RansomGuardBox.IsChecked=$true }catch{}
-                $msg='Ransomware guard is on - a program that locks the hidden decoy files is paused at once'
+                $msg='Ransomware guard is on - a program that locks the hidden decoy files is paused within moments'
                 $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
                 Start-YumSecurityLoad -State $State
             }
@@ -761,7 +761,7 @@ function Invoke-YumSecurityAction {
                 $on=-not ($script:Yum.Config['GuardEnabled'] -ne $false)
                 $script:Yum.Config['GuardEnabled']=$on; [void](Save-YumConfig)
                 if($on){ $script:Yum.GuardKnown=@{} }   # start fresh: what is already running is not re-checked
-                $msg=$(if($on){'YUMRAM Guard is on - programs are checked as they start'}else{'YUMRAM Guard is off'})
+                $msg=$(if($on){'YUMRAM Guard is on - programs are checked within a few seconds of starting (during a game, once it closes)'}else{'YUMRAM Guard is off'})
                 $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
                 $State.Guard=@(ConvertTo-YumGuardRows); Update-YumSecurityList -State $State; Update-YumSecurityExplanation -State $State
             }
@@ -1765,7 +1765,7 @@ function Show-YumVpn {
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()
         }
-    } catch { Write-YumLogException -Context 'VPN page failed' -Exception $_.Exception; Show-YumMessage -Message ("The VPN page could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - VPN' -Buttons 'OK' -Icon 'Error' }
+    } catch { [void](Show-YumOpenProblem -What 'The VPN page' -ErrorInfo $_ -Context 'VPN page failed' -OnRetry { Show-YumVpn }) }   # 5.28.9 (TODO 174)
 }
 
 function Show-YumSecurity {
@@ -1827,7 +1827,7 @@ function Show-YumSecurity {
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()
         }
-    } catch { Write-YumLogException -Context 'Security page failed' -Exception $_.Exception; Show-YumMessage -Message ("Security could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Security' -Buttons 'OK' -Icon 'Error' }
+    } catch { [void](Show-YumOpenProblem -What 'Security' -ErrorInfo $_ -Context 'Security page failed' -OnRetry { Show-YumSecurity }) }   # 5.28.9 (TODO 174)
 }
 
 # 5.27.2 (security suites: "Scan with ..." in Explorer's right-click menu): files, folders and drives. Per-user entries

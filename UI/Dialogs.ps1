@@ -944,6 +944,7 @@ function Show-YumAbout {
         # 5.28.4: What's new - the release notes (Chrome, Firefox and PowerToys all offer them on About).
         $wn=$window.FindName('WhatsNew');if($null -ne $wn){$wn.Add_Click({try{Start-Process 'https://github.com/bmjsoftware/YumRam/releases'}catch{}})}
         $rp=$window.FindName('ReportProblem');if($null -ne $rp){$rp.Add_Click({[void](Open-YumReportProblem)})}
+        $em=$window.FindName('EmailProblem');if($null -ne $em){$em.Add_Click({[void](Open-YumReportEmail)})}
         # 5.28.4 (GitHub #23): this copy, privacy as set now, and the way to the privacy settings.
         try{
             $si=$window.FindName('SupportInfo'); if($null -ne $si){ $si.Text=Get-YumAboutSupportText }

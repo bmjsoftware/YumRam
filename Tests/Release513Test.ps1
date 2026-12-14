@@ -14,6 +14,32 @@ $clean=Protect-YumReportText $raw
 foreach($s in @($env:USERNAME,$env:COMPUTERNAME,'jane.doe@example.com',$env:LOCALAPPDATA)){ Assert-That ($clean.IndexOf($s,[StringComparison]::OrdinalIgnoreCase) -lt 0) ("Report text still contains '{0}'." -f $s) }
 Assert-That ($clean -match '%USERPROFILE%' -and $clean -match '<user>' -and $clean -match '<pc>' -and $clean -match '<email>') 'Replacements are readable.'
 
+# 1b. 5.28.9 (QA on the owner's real log, CEO MUST): account IDs, other people's folders, named folders on other
+# drives, network shares, OneDrive organisations and the user name inside a word are all gone.
+$savedUser=$env:USERNAME
+try{
+    $env:USERNAME='JaneSmith'
+    $crafted=@(
+        @('Real-time check: C:\Program Files\BMJ Software\YUMRAM NoPrompt\S-1-5-21-3623811015-3361044348-30300820-1001\check.xml updated','C:\Program Files\BMJ Software\YUMRAM NoPrompt\<account>\check.xml',@('S-1-5-21','3623811015')),
+        @('Work account S-1-12-1-1985843206-1155092823-2401235898-3051285810 signed in','<account>',@('1985843206')),
+        @('Opened C:\Users\Jane.Smith\Desktop\cv.docx - access denied','C:\Users\<user>\Desktop\*.docx - access denied',@('Jane.Smith','cv.docx')),
+        @('C:/Users/Jane.Smith/Documents/notes.txt','C:/Users/<user>/Documents/*.txt',@('Jane.Smith','notes')),
+        @('Scanned D:\Jane Smith private\medical\scan.pdf (clean)','D:\…\*.pdf (clean)',@('Jane','medical','scan.pdf')),
+        @('Freed D:\Jane Smith private - 3 GB','D:\<path> - 3 GB',@('Jane','private')),
+        @('Copy to \\JANES-NAS\photos\2026\beach.jpg failed','\\<server>\…\*.jpg failed',@('JANES-NAS','photos','beach')),
+        @(('Sync folder {0}\OneDrive - Smith Family Trust\Budget\taxes.xlsx' -f $env:USERPROFILE),'%USERPROFILE%\OneDrive - <org>\…\*.xlsx',@('Smith Family','Budget','taxes')),
+        @('Backup janesmiths-laptop backup done','<user>s-laptop backup',@('janesmith')),
+        @('C:\Windows\System32\cmd.exe ok','C:\Windows\System32\cmd.exe ok',@()),
+        @(('{0}\YUMRAM\YUMRAM.log rotated' -f $env:LOCALAPPDATA),'\AppData\Local\YUMRAM\YUMRAM.log rotated',@())
+    )
+    foreach($c in $crafted){
+        $o=Protect-YumReportText $c[0]
+        Assert-That ($o.Contains($c[1])) ("Report cleaner: [{0}] -> [{1}], expected to contain [{2}]." -f $c[0],$o,$c[1])
+        foreach($bad in $c[2]){ Assert-That ($o.IndexOf($bad,[StringComparison]::OrdinalIgnoreCase) -lt 0) ("Report cleaner left [{0}] in [{1}]." -f $bad,$o) }
+    }
+    $env:USERNAME='Al'
+    Assert-That ((Protect-YumReportText 'Also Al and Alpha') -eq 'Also Al and Alpha') 'A short user name (under 3 letters) is not hunted inside words.'
+} finally { $env:USERNAME=$savedUser }
 # 2. Real details from this PC, scrubbed.
 $d=Get-YumReportDetails
 Assert-That ($d.Version -eq [string]$script:Yum.Config.Version) 'Version is the running version.'

@@ -428,6 +428,17 @@ function Show-YumProblem {
     if($go -and $null -ne $OnAction){ try{ & $OnAction $ActionArgument }catch{ try{ Write-YumLogException -Context ('{0} (after Try again)' -f $Heading) -Exception $_.Exception }catch{} } }
     return $go
 }
+
+function Show-YumOpenProblem {
+    # 5.28.9 (TODO 174): the one message for every window or page that couldn't open: "<What> couldn't open. Nothing
+    # was changed." with Try again (when -OnRetry is given) and Copy details. The whole error - type, code, message
+    # and where it happened - goes to the log (Show-YumProblem); the error text itself is never part of what is shown.
+    # -RetryArgument is passed to -OnRetry. Returns $true when Try again was used.
+    param([Parameter(Mandatory)][string]$What,$ErrorInfo=$null,[string]$Context='',[scriptblock]$OnRetry=$null,$RetryArgument=$null)
+    if(-not $Context){ $Context=$What }
+    $retry=$(if($null -ne $OnRetry){'Try again'}else{''})
+    return [bool](Show-YumProblem -Heading ('{0} couldn''t open.' -f $What) -Message 'Nothing was changed.' -ErrorInfo $ErrorInfo -Context $Context -ActionText $retry -OnAction $OnRetry -ActionArgument $RetryArgument)
+}
 function Enter-YumPage {
     # Called by a Show-* function instead of ShowDialog()/Show(). Returns $false when there is no shell
     # (tests, probes, or the main window is not up yet) so the caller falls back to a normal window.
