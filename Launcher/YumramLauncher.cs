@@ -249,8 +249,8 @@ static class YumramLauncher
     }
 
     // 5.12: keep Settings > Apps showing the right version after an in-app update (5.28.6: and after going back).
-    // 5.28.9: on the owner's PC the entry stayed at 5.15.7 through every update since 5.15.7 - the elevated update never
-    // wrote it, and an empty catch hid why. Now what happened is logged (with the process's rights), and the launcher's
+    // 5.28.9: the entry's version could stay stale after an update - when the write failed, an empty catch hid why.
+    // Now what happened is logged (with the process's rights), and the launcher's
     // normal start and YUMRAM's own start (Core\Updates.ps1 Sync-YumAppsEntryVersion) keep the version in step too.
     // Returns "set", "same", "no entry", "other folder" or "failed". quietIfOther: a portable copy next to an installed
     // one is normal at start, so that is not logged there.
@@ -288,8 +288,14 @@ static class YumramLauncher
     internal static string FullPathKey(string p)
     {
         if (string.IsNullOrEmpty(p)) return "";
-        try { return Path.GetFullPath(p).TrimEnd('\\'); } catch (Exception) { return p.TrimEnd('\\'); }
+        string f;
+        try { f = Path.GetFullPath(p); } catch (Exception) { return p.TrimEnd('\\'); }
+        // Also when this .NET leaves a short name as it is: the long form Windows has for a folder that exists.
+        try { var sb = new System.Text.StringBuilder(1024); uint n = GetLongPathNameW(f, sb, (uint)sb.Capacity); if (n > 0 && n < sb.Capacity) f = sb.ToString(); } catch (Exception) { }
+        return f.TrimEnd('\\');
     }
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern uint GetLongPathNameW(string shortPath, System.Text.StringBuilder longPath, uint size);
 
     static string ProcessRights()
     {
@@ -694,7 +700,7 @@ static class YumramLauncher
         {
             bool ours = false;
             using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM"))
-            { if (k != null) ours = string.Equals(((k.GetValue("InstallLocation") as string) ?? "").TrimEnd('\\'), rootFull, StringComparison.OrdinalIgnoreCase); }
+            { if (k != null) ours = string.Equals(FullPathKey((k.GetValue("InstallLocation") as string) ?? ""), FullPathKey(rootFull), StringComparison.OrdinalIgnoreCase); }
             if (ours) Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM", false);
         }
         catch { }

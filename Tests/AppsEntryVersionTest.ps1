@@ -1,8 +1,8 @@
 ﻿#requires -Version 5.1
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
-# 5.28.9: Settings > Apps showed 5.15.7 on a PC updated to 5.28.8 - the update's write of the version never landed and an
-# empty catch hid why. Checked here:
+# 5.28.9: the version in Settings > Apps could stay stale after an update - when the write failed, an empty catch hid
+# why. Checked here:
 #  - the launcher's SetAppsVersion sets the version, says why when it cannot (the error is logged, never swallowed) and
 #    leaves an entry of another folder alone; an update made by the launcher sets it;
 #  - YUMRAM's own start (Sync-YumAppsEntryVersion) does the same, before the administrator relaunch, so both the first
@@ -95,6 +95,11 @@ try{
         Assert-That ((& $set $inst $false) -eq 'set' -and (& $values)['DisplayVersion'] -eq '9.9.8') ('An entry with the folder written as {0} is set too.' -f $form)
         [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($entryPath,$false)
     }
+    # Every place the launcher compares the Apps entry's folder uses the same full-path form (the uninstaller's "is this
+    # entry ours" check too, or an entry written another way is left behind after an uninstall).
+    $lsrc=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs'))
+    $locLines=@(($lsrc -split "`n") | Where-Object { $_ -match 'GetValue\("InstallLocation"' })
+    Assert-That ($locLines.Count -ge 2 -and @($locLines | Where-Object { $_ -notmatch 'FullPathKey\(' -and $_ -notmatch '^\s*string loc = ' }).Count -eq 0 -and $lsrc -match 'FullPathKey\(loc\), FullPathKey\(target\)') ('Every InstallLocation compare uses FullPathKey: '+($locLines -join ' | '))
     # An update made by the launcher sets the version.
     $stage=Join-Path $t 'staging'; New-Item -ItemType Directory "$stage\App" -Force | Out-Null
     [IO.File]::WriteAllText("$stage\VERSION","9.9.9`r`n"); [IO.File]::WriteAllText("$stage\App\YUMRAM.ps1",'# new'); [IO.File]::WriteAllText("$stage\YUMRAM.exe",'new exe'); [IO.File]::WriteAllText("$inst\YUMRAM.exe",'old exe')

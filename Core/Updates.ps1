@@ -353,8 +353,8 @@ function Test-YumSourceCheckout {
 }
 
 function Sync-YumAppsEntryVersion {
-    # 5.28.9: Settings > Apps showed 5.15.7 on the owner's PC after weeks of in-app updates - the updater's write
-    # (Launcher\YumramLauncher.cs SetAppsVersion) never landed in the elevated update and an empty catch hid why. At every
+    # 5.28.9: the version in Settings > Apps could stay stale after in-app updates - when the updater's write
+    # (Launcher\YumramLauncher.cs SetAppsVersion) failed, an empty catch hid why. At every
     # start - the first, not elevated instance and the administrator one - YUMRAM keeps the entry's version in step with
     # its folder's VERSION, and logs why when it cannot. Only DisplayVersion is ever written, and only when the entry
     # points at this YUMRAM's folder. Returns 'set', 'same', 'no entry', 'other folder', 'no version' or 'failed'.
