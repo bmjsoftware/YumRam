@@ -556,9 +556,9 @@
 
       <!-- ================= Status bar ================= -->
       <DockPanel Grid.Row="1" Margin="22,8,22,10">
-        <TextBlock x:Name="TelemetryStatus" DockPanel.Dock="Right" Text="Telemetry: --" Style="{StaticResource Caption}" Margin="16,0,0,0" TextWrapping="Wrap" MaxWidth="260"/>
-        <TextBlock x:Name="VersionStatus" DockPanel.Dock="Right" Text="YUMRAM" Style="{StaticResource Caption}" TextWrapping="Wrap" MaxWidth="260"/>
-        <TextBlock x:Name="Footer" Text="Ready" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+        <TextBlock x:Name="TelemetryStatus" DockPanel.Dock="Right" Text="Telemetry: --" Style="{StaticResource Caption}" Margin="16,0,0,0" TextWrapping="Wrap" LineHeight="16" LineStackingStrategy="BlockLineHeight" MaxHeight="32" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" MaxWidth="260"/>
+        <TextBlock x:Name="VersionStatus" DockPanel.Dock="Right" Text="YUMRAM" Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="16" LineStackingStrategy="BlockLineHeight" MaxHeight="32" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" MaxWidth="260"/>
+        <TextBlock x:Name="Footer" Text="Ready" Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="16" LineStackingStrategy="BlockLineHeight" MaxHeight="32" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
       </DockPanel>
     </Grid>
 
