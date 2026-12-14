@@ -97,3 +97,9 @@ function Start-YumControllerTimer {
     # (thread-pool threads have no runspace). The controller now runs in its own runspace.
     Start-YumControllerWorker
 }
+
+# 5.28.9: lives here (it was in Core\CpuBalance.ps1) because the main window, the controller worker (game checks) and the
+# CPU care worker all load this file; the controller does not load CpuBalance.ps1, so its game checks failed on laptops.
+function Get-YumOnBattery {
+    try{ Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop; return ([System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq [System.Windows.Forms.PowerLineStatus]::Offline) }catch{ return $false }
+}

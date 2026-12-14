@@ -221,10 +221,6 @@ function Test-YumCpuProfileReady {
     return $false
 }
 
-function Get-YumOnBattery {
-    try{ Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop; return ([System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq [System.Windows.Forms.PowerLineStatus]::Offline) }catch{ return $false }
-}
-
 function Get-YumCpuCareLevel {
     # Gentle = Below Normal only (ProBalance). Balanced = + make room (whole cores) for the app you are
     # using when a hog keeps going. Strong = + Efficiency mode (Idle priority + EcoQoS) + low memory priority,

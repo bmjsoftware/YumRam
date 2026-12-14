@@ -43,7 +43,6 @@ Invoke-YumCleanup
 Invoke-YumCleanupToTarget
 Invoke-YumIntelligentServiceStops
 Publish-YumCleanupResult
-Request-YumSafeOptimization
 Update-YumSnapshotMemory
 # Core\Community.ps1
 ConvertTo-YumCommunityGameName
@@ -67,7 +66,6 @@ Get-YumCpuBalanceStatePath
 Get-YumCpuBalanceSummary
 Get-YumCpuKnowledgePath
 Get-YumCpuKnowledgeSummary
-Get-YumOnBattery
 Get-YumRecordValue
 Start-YumCpuBenchmark
 # Core\Defender.ps1
@@ -122,7 +120,6 @@ Get-YumSidName
 Get-YumVersionText
 Remove-YumProtectedCopy
 Set-YumAdminOnlyAcl
-Test-YumRunningProtected
 # Core\GameCpuProfiles.ps1
 Get-YumCpuMask
 Get-YumGameCpuProfileFor
@@ -149,7 +146,6 @@ Save-YumGamePowerState
 Set-YumGamePowerNote
 # Core\Games.ps1
 Get-YumCpuZoneTempC
-Get-YumGameExePath
 Get-YumGameFloorGB
 Set-YumGameGpuPreference
 Set-YumGameSessionValue
@@ -160,7 +156,6 @@ Get-YumFileGuardExclusions
 Get-YumGuardDownloadSource
 Get-YumGuardMalwareHashes
 Initialize-YumFileWatchType
-Start-YumFileGuardScan
 # Core\HealthCheck.ps1
 Get-YumHealthItemLegacyKey
 Get-YumHealthKnownPath
@@ -209,7 +204,6 @@ Get-YumResearchHistoryPath
 Get-YumResearchKey
 Get-YumResearchOnlineProvider
 Get-YumResearchSignature
-Get-YumStartupRows
 Initialize-YumResearchSignatureCache
 Invoke-YumResearchOnlineProvider
 Load-YumResearchCache
@@ -227,7 +221,6 @@ Get-YumScannerServiceRows
 Get-YumServiceScanRows
 Get-YumSystemScan
 Initialize-YumScannerPublisherCache
-Invoke-YumNewSystemScan
 Test-YumScannerNameMatch
 Test-YumScannerProtectedProcess
 # Core\Security.ps1
@@ -270,7 +263,6 @@ Get-YumProcessCpuMap
 Get-YumTelemetrySnapshot
 New-YumTelemetryRunspace
 Publish-YumSnapshot
-Start-YumControllerTimer
 Start-YumTelemetry
 Stop-YumTelemetry
 # Core\TelemetryWorker.ps1
@@ -297,8 +289,6 @@ Initialize-YumLockCheckType
 New-YumRunLeftoverRow
 New-YumTaskLeftoverRow
 # Core\Updates.ps1
-Add-YumTrustedUpdateExe
-Get-YumTrustedUpdateExe
 Get-YumUpdateAttemptsPath
 Get-YumUpdateRollbackPath
 Receive-YumUpdateCheck
@@ -343,7 +333,6 @@ Save-YumOwnScanState
 Stop-YumMemoryFindProcess
 Test-YumLastScanFindsRecheck
 Test-YumOwnScanEngine
-Test-YumScanFile
 # Core\YumVpn.ps1
 Get-YumVpnEngineFolder
 # UI\CommunityDialog.ps1
