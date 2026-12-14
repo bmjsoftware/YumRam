@@ -111,6 +111,8 @@ try{
     # the live check runs over every process quickly (it runs every 2 s)
     $Config=$script:Yum.Config
     $snapFn=[regex]::Match($wt,'(?ms)^function Get-GameSnapshot \{.*?^\}(?=\r?\n(function |\r?\n|try ))').Value; . ([scriptblock]::Create($snapFn))
+    # 5.28.9 (I5/I6): the snapshot's helpers (an Unreal game anywhere, the title from the folder, choosing one game).
+    foreach($hn in 'Test-UnrealGameName','Get-GameTitleFromPath','Select-GameHit'){ . ([scriptblock]::Create([regex]::Match($wt,('(?ms)^function {0} \{{.*?^\}}' -f $hn)).Value)) }
     $script:KnownGameSet=$null; $script:GameFolderCache=New-Object 'System.Collections.Generic.Dictionary[int,string]'
     $sw=[Diagnostics.Stopwatch]::StartNew(); $first=Get-GameSnapshot; $cold=$sw.ElapsedMilliseconds
     $sw.Restart(); [void](Get-GameSnapshot); $warm=$sw.ElapsedMilliseconds
@@ -345,7 +347,11 @@ console.log(JSON.stringify({ eod, inUrl, wrong, none, ok: r1.status, bad: r2.sta
     function Set-YumGamePriority { param($Process) }
     $script:Yum.Config['AutoCleanOnGameStart']=$false; $script:Yum['LastGamePrepUtc']=$null; $script:Yum.GameSession=$null; $script:Yum.GameWasRunning=$false; $script:Yum.LastGamePid=0
     $snap=[pscustomobject]@{Game=[pscustomobject]@{Detected=$true;ProcessId=999999;ProcessName='DREADMOOR'};Memory=[pscustomobject]@{AvailableGB=5.0;TotalGB=15.7};CPU=20;GPU3D=50}
-    Update-YumGameState -Snapshot $snap; Update-YumGameState -Snapshot $snap
+    # 5.28.9 (CEO, I5): the clean comes once the game has run 30 s (a 'game' that lives less gets none).
+    $script:Yum['GameAutoCleanAt']=$null; $t0=Get-Date
+    Update-YumGameState -Snapshot $snap -Now $t0; Update-YumGameState -Snapshot $snap -Now $t0.AddSeconds(5)
+    Assert-That ($script:Cleans -eq 0) 'no clean in the first 30 s'
+    Update-YumGameState -Snapshot $snap -Now $t0.AddSeconds(31); Update-YumGameState -Snapshot $snap -Now $t0.AddSeconds(40)
     Assert-That ($script:Cleans -eq 1) ('one light RAM clean when a memory-hungry game starts ({0})' -f $script:Cleans)
     Assert-That ($null -ne $script:Yum.GameSession.Community -and [bool]$script:Yum.GameSession.Community.RunsLow) 'the running session knows the shared results'
     $script:Yum.GameSession=$null; $script:Yum.GameWasRunning=$false; $script:Cleans=0

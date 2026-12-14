@@ -155,10 +155,12 @@ function Get-YumCpuZoneTempC {
 }
 
 function Start-YumGameSession {
-    param([Parameter(Mandatory)]$Snapshot)
+    # 5.28.9 (CEO, I6): -Name = the game's shown name (Get-YumGameShownName); -Now: tests.
+    param([Parameter(Mandatory)]$Snapshot,[string]$Name='',[datetime]$Now=(Get-Date))
     $avail=0.0; try{ $avail=[double]$Snapshot.Memory.AvailableGB }catch{}
+    if(-not $Name){ $Name=[string]$Snapshot.Game.ProcessName }
     $s=[hashtable]::Synchronized(@{
-        Name=[string]$Snapshot.Game.ProcessName; ProcessId=[int]$Snapshot.Game.ProcessId; Started=(Get-Date)
+        Name=$Name; ProcessId=[int]$Snapshot.Game.ProcessId; Started=$Now; CleanChecked=$false
         UserGoalGB=[double]$script:Yum.Config.MinimumAvailableGB; GoalGB=$null; GoalMeasured=$false
         StartAvailableGB=$avail; MinAvailableGB=$avail; Samples=0; CpuSum=0.0; CpuMax=0.0; GpuMax=0.0; GpuSamples=0; MaxTempC=$null
         TopUps=0; FreedGB=0.0; LastTopUp=[datetime]::MinValue; Priority=''; Device=''; OnBattery=$false; Gpu=$null; NextSample=(Get-Date).AddSeconds(5); Checked=$false
@@ -195,8 +197,8 @@ function Get-YumCommunityGameInfo {
             $Doc=$c.Doc
         }
         if($null -eq $Doc -or $null -eq $Doc.PSObject.Properties['Games']){ return $null }
-        $band=Get-YumRamBand -TotalGB $TotalGB; $name=($Game -replace '\.exe$','')
-        $row=@($Doc.Games | Where-Object { $null -ne $_ -and [string]$_.Game -ieq $name -and [string]$_.RamBand -eq $band -and [int]$_.Pcs -ge $MinPcs }) | Select-Object -First 1
+        $band=Get-YumRamBand -TotalGB $TotalGB; $key=Get-YumGameKey $Game   # 5.28.9 (I2): any name the game was shared under
+        $row=@($Doc.Games | Where-Object { $null -ne $_ -and (Get-YumGameKey ([string]$_.Game)) -eq $key -and [string]$_.RamBand -eq $band -and [int]$_.Pcs -ge $MinPcs }) | Select-Object -First 1
         if($null -eq $row){ return $null }
         return [pscustomobject]@{Game=[string]$row.Game;RamBand=$band;Pcs=[int]$row.Pcs
             RunsLow=([double]$row.LowFreeGB -lt 1.5 -or [double]$row.TopUpsPerHour -ge 2)
@@ -341,36 +343,128 @@ function Get-YumGameSessionAdvice {
     return $out
 }
 
+function Get-YumGameKey {
+    # 5.28.9 (CEO, I2/I5/I6): one key per game, whatever name it was seen under: an Unreal game's starter and its
+    # "-Win64-Shipping" program, the install folder's title ("Lightyear Frontier") and older shared rows' process names.
+    # Lower case, letters and digits only, "-Win64/WinGDK-Shipping" dropped; projects whose program has another name
+    # than the game are mapped (FarMech = Lightyear Frontier, Marvel = Marvel Rivals). Pure (tests use it).
+    param([string]$Name)
+    $n=([string]$Name).Trim().ToLowerInvariant() -replace '\.exe$','' -replace '-(win64|wingdk)-shipping$','' -replace '[^a-z0-9]',''
+    $alias=@{ farmech='lightyearfrontier'; marvel='marvelrivals' }
+    if($alias.ContainsKey($n)){ return [string]$alias[$n] }
+    return $n
+}
+
+function Get-YumGameShownName {
+    # The name a game session is saved and shared under: the install folder's title when known ("Lightyear Frontier"),
+    # else the program's name without ".exe"; FarMech-Win64-Shipping is "Lightyear Frontier" either way. Pure.
+    param([string]$ProcessName,[string]$Title='')
+    if(-not [string]::IsNullOrWhiteSpace($Title)){ return $Title.Trim() }
+    $known=@{ lightyearfrontier='Lightyear Frontier'; marvelrivals='Marvel Rivals' }
+    $key=Get-YumGameKey $ProcessName
+    if($known.ContainsKey($key) -and $ProcessName -match '(?i)-(Win64|WinGDK)-Shipping$'){ return [string]$known[$key] }
+    return (([string]$ProcessName) -replace '\.exe$','')
+}
+
+function Get-YumParentProcessId {
+    # The process that started this one (0 = not known). Read-only.
+    param([int]$ProcessId)
+    try{ return [int](Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $ProcessId) -ErrorAction Stop).ParentProcessId }catch{ return 0 }
+}
+
+function Test-YumGameRelated {
+    # 5.28.9 (CEO, I5): is the newly detected game the same game as the running session - its parent or child process
+    # (a starter and the game it starts), or the same game by name (Get-YumGameKey)? -ParentOf: stand-in for tests.
+    param([int]$CurrentPid,[string]$CurrentName,[int]$NewPid,[string]$NewName,[scriptblock]$ParentOf=$null)
+    if($CurrentPid -le 0 -or $NewPid -le 0){ return $false }
+    if((Get-YumGameKey $CurrentName) -and (Get-YumGameKey $CurrentName) -eq (Get-YumGameKey $NewName)){ return $true }
+    if($null -eq $ParentOf){ $ParentOf={ param($p) Get-YumParentProcessId -ProcessId $p } }
+    try{ if([int](& $ParentOf $NewPid) -eq $CurrentPid){ return $true } }catch{}
+    try{ if([int](& $ParentOf $CurrentPid) -eq $NewPid){ return $true } }catch{}
+    return $false
+}
+
+# 5.28.9 (CEO, I5 - seen in the owner's log: REPO -> "Minecraft" -> REPO within 20 s gave two sessions and two RAM
+# cleans; short "Minecraft" blips of 4-14 s each got a clean):
+#  (a) the same game (parent/child process or same name, Test-YumGameRelated) keeps the session - no new session,
+#      no priority again, no clean; the session follows the real game's program (the child).
+#  (b) automatic game-start cleans (after start, or "runs low" from shared results): at most one per 10 minutes.
+#  (c) while a session runs, another game takes over only after it has been the detected game for 30 s; back to the
+#      session's own process = the session simply goes on. (Its process gone = the new game takes over at once.)
+#  (d) the start clean waits until the game has run 30 s - a "game" that lives less gets none.
+$script:YumGameTakeOverSeconds=30
+$script:YumGameCleanAfterSeconds=30
+$script:YumGameCleanCooldownMinutes=10
+
+function Invoke-YumGameStartClean {
+    # (b)/(d): the one automatic clean for a game session, 30 s in, at most one per 10 minutes. -Now: tests.
+    param([datetime]$Now=(Get-Date))
+    $s=$script:Yum.GameSession; if($null -eq $s){ return }
+    $s.CleanChecked=$true
+    $last=$null; try{ $last=$script:Yum['GameAutoCleanAt'] }catch{}
+    if($null -ne $last -and ($Now-[datetime]$last).TotalMinutes -lt $script:YumGameCleanCooldownMinutes){ Write-YumLog ('Game {0}: no light RAM clean - the last automatic one was {1:N0} min ago (at most one per {2} min).' -f $s.Name,($Now-[datetime]$last).TotalMinutes,$script:YumGameCleanCooldownMinutes); return }
+    $prepAge=9999.0; try{ if($null -ne $script:Yum['LastGamePrepUtc']){ $prepAge=($Now.ToUniversalTime()-[datetime]$script:Yum['LastGamePrepUtc']).TotalSeconds } }catch{}
+    # 5.28.4 (#12): this runs AFTER the game started (post-start detection), so it is the normal light clean, never a
+    # preparation - and none at all when Play with YUMRAM prepared memory for this launch already.
+    if([bool]$script:Yum.Config.AutoCleanOnGameStart){
+        if($prepAge -lt 330){ Write-YumLog 'Game noticed after Play with YUMRAM prepared memory: no second clean.'; return }
+        Write-YumLog 'Game running for 30 s (noticed after it started): a light RAM clean, not a pre-launch preparation.'
+        $script:Yum['GameAutoCleanAt']=$Now; [void](Request-YumCleanup -Force); return
+    }
+    # 5.28.7: other players' shared results say this game runs low on memory on PCs like this one - free memory now.
+    if($null -ne $s.Community -and [bool]$s.Community.RunsLow -and $prepAge -ge 330){
+        $cm=$s.Community; Write-YumLog ('Shared results: {0} often runs low on memory on {1} GB PCs ({2} PCs) - a light RAM clean now.' -f $cm.Game,$cm.RamBand,$cm.Pcs)
+        $script:Yum['GameAutoCleanAt']=$Now; [void](Request-YumCleanup -Force)
+    }
+}
+
 function Update-YumGameState {
-    param([Parameter(Mandatory)]$Snapshot)
+    # -Now / -ParentOf / -IsAlive: stand-ins for tests (the clock, a process's parent, whether a process still runs).
+    param([Parameter(Mandatory)]$Snapshot,[datetime]$Now=(Get-Date),[scriptblock]$ParentOf=$null,[scriptblock]$IsAlive=$null)
     try {
+        if($null -eq $IsAlive){ $IsAlive={ param($p) try{ [void][Diagnostics.Process]::GetProcessById([int]$p); $true }catch{ $false } } }
         if($Snapshot.Game.Detected){
-            if(-not $script:Yum.GameWasRunning -or $script:Yum.LastGamePid -ne [int]$Snapshot.Game.ProcessId){
-                $script:Yum.GameWasRunning=$true
-                $script:Yum.LastGamePid=[int]$Snapshot.Game.ProcessId
-                Write-YumLog ("Game detected: {0} PID {1}" -f $Snapshot.Game.ProcessName,$Snapshot.Game.ProcessId)
-                if($null -ne $script:Yum.GameSession){ Stop-YumGameSession }
-                Start-YumGameSession -Snapshot $Snapshot
-                try{$gp=Get-Process -Id ([int]$Snapshot.Game.ProcessId) -ErrorAction Stop;[void](Set-YumGamePriority -Process $gp)}catch{}
-                # 5.28.4 (#12): this runs AFTER the game started (post-start detection), so it is the normal light clean,
-                # never a preparation - and none at all when Play with YUMRAM prepared memory for this launch already.
-                if([bool]$script:Yum.Config.AutoCleanOnGameStart){
-                    $prepAge=9999.0; try{ if($null -ne $script:Yum['LastGamePrepUtc']){ $prepAge=([datetime]::UtcNow-[datetime]$script:Yum['LastGamePrepUtc']).TotalSeconds } }catch{}
-                    if($prepAge -lt 300){ Write-YumLog 'Game noticed after Play with YUMRAM prepared memory: no second clean.' }
-                    else{ Write-YumLog 'Game noticed after it started (post-start detection): a light RAM clean, not a pre-launch preparation.'; [void](Request-YumCleanup -Force) }
-                }
-                # 5.28.7: other players' shared results say this game runs low on memory on PCs like this one - free
-                # memory now (automatic care is on, or this would not run), once, unless that already happened above.
-                elseif($null -ne $script:Yum.GameSession -and $null -ne $script:Yum.GameSession.Community -and [bool]$script:Yum.GameSession.Community.RunsLow){
-                    $prepAge=9999.0; try{ if($null -ne $script:Yum['LastGamePrepUtc']){ $prepAge=([datetime]::UtcNow-[datetime]$script:Yum['LastGamePrepUtc']).TotalSeconds } }catch{}
-                    if($prepAge -ge 300){ $cm=$script:Yum.GameSession.Community; Write-YumLog ('Shared results: {0} often runs low on memory on {1} GB PCs ({2} PCs) - a light RAM clean now.' -f $cm.Game,$cm.RamBand,$cm.Pcs); [void](Request-YumCleanup -Force) }
+            $gPid=[int]$Snapshot.Game.ProcessId; $gName=[string]$Snapshot.Game.ProcessName
+            $title=''; try{ if($Snapshot.Game.PSObject.Properties['Title']){ $title=[string]$Snapshot.Game.Title } }catch{}
+            $shown=Get-YumGameShownName -ProcessName $gName -Title $title
+            $s=$script:Yum.GameSession
+            $start=$false
+            if($null -eq $s){ $start=$true }
+            elseif([int]$s.ProcessId -eq $gPid){ $script:Yum['GameCandidate']=$null }
+            elseif(Test-YumGameRelated -CurrentPid ([int]$s.ProcessId) -CurrentName ([string]$s.Name) -NewPid $gPid -NewName $shown -ParentOf $ParentOf){
+                # (a) the same game: the session goes on and follows the game's own program (the child, or the newer one).
+                $script:Yum['GameCandidate']=$null
+                $child=$true; try{ if($null -ne $ParentOf){ $child=([int](& $ParentOf ([int]$s.ProcessId)) -ne $gPid) }else{ $child=((Get-YumParentProcessId -ProcessId ([int]$s.ProcessId)) -ne $gPid) } }catch{}
+                if($child){
+                    Write-YumLog ('Game goes on: {0} PID {1} is the same game as {2} PID {3} - same session, no new RAM clean.' -f $gName,$gPid,$s.Name,$s.ProcessId)
+                    $s.ProcessId=$gPid; if($title -or $gName -match '(?i)-(Win64|WinGDK)-Shipping$'){ $s.Name=$shown }
+                    $script:Yum.LastGamePid=$gPid
                 }
             }
+            elseif(-not [bool](& $IsAlive ([int]$s.ProcessId))){ $start=$true }   # the session's game is gone: the new one at once
+            else{
+                # (c) another game: it takes over only after being the detected game for 30 s.
+                $c=$script:Yum['GameCandidate']
+                if($null -eq $c -or [int]$c.Pid -ne $gPid){ $script:Yum['GameCandidate']=@{Pid=$gPid;Name=$gName;Since=$Now}; Write-YumLog ('Another game noticed: {0} PID {1} - {2} stays the game unless this one is still the game in {3} s.' -f $gName,$gPid,$s.Name,$script:YumGameTakeOverSeconds) }
+                elseif(($Now-[datetime]$c.Since).TotalSeconds -ge $script:YumGameTakeOverSeconds){ $start=$true }
+            }
+            if($start){
+                $script:Yum['GameCandidate']=$null
+                $script:Yum.GameWasRunning=$true
+                $script:Yum.LastGamePid=$gPid
+                Write-YumLog ("Game detected: {0} PID {1}" -f $gName,$gPid)
+                if($null -ne $script:Yum.GameSession){ Stop-YumGameSession }
+                Start-YumGameSession -Snapshot $Snapshot -Name $shown -Now $Now
+                try{$gp=Get-Process -Id $gPid -ErrorAction Stop;[void](Set-YumGamePriority -Process $gp)}catch{}
+            }
+            # (d) the start clean, once the game has run 30 s (and (b) at most one per 10 minutes).
+            $s=$script:Yum.GameSession
+            if($null -ne $s -and -not [bool]$s['CleanChecked'] -and ($Now-[datetime]$s.Started).TotalSeconds -ge $script:YumGameCleanAfterSeconds){ Invoke-YumGameStartClean -Now $Now }
             Update-YumGameSession -Snapshot $Snapshot
         } else {
             if($script:Yum.GameWasRunning){Write-YumLog 'Game closed.'}
             if($null -ne $script:Yum.GameSession){ Stop-YumGameSession }
-            $script:Yum.GameWasRunning=$false;$script:Yum.LastGamePid=0
+            $script:Yum.GameWasRunning=$false;$script:Yum.LastGamePid=0;$script:Yum['GameCandidate']=$null
         }
     } catch {Write-YumLogException -Context 'Game state update failed' -Exception $_.Exception}
 }
