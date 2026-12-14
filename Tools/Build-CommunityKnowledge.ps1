@@ -7,14 +7,21 @@ YUMRAM results server (Docs/COMMUNITY.md). 5.28.7: only combined numbers are pub
 for a CPU (Cpus) or a game and memory group (Games) with 3 or more contributing PCs. Nothing about one person or one
 PC is ever written to this file, and shared results never go to GitHub.
 
-  -ExportFile <file>   the export from the results server, saved OUTSIDE this folder (see Docs/COMMUNITY.md)
+  -Account <id> -Namespace <id>
+                       5.28.9: the results server combines the shared results itself once a day (groups of 3+ PCs only)
+                       into its private key "summary:public". This reads it through Cloudflare's KV API with the
+                       read-only token in YUMRAM_KV_READ_TOKEN (Tools\CommunityKv.ps1), checks it with
+                       Test-YumCommunitySummary and writes it as it is - this file is the one public output.
+  -SummaryFile <file>  a saved copy of that summary
+  -ExportFile <file>   a saved copy of the stored results themselves (Tools\Show-CommunityGames.ps1 -SaveFile), kept
+                       OUTSIDE this folder - the same numbers, combined here
 
 Every submission must pass Test-YumCommunityPayload (the same check YUMRAM uses before sending). Per CPU and per
 (game class, load) the MEDIAN 1 % low per level is stored, so one odd PC cannot move the result.
 
-  powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -ExportFile $env:TEMP\yumram-results.json
+  powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -Account <account id> -Namespace <KV namespace id>
 #>
-param([Parameter(Mandatory)][string]$ExportFile,[string]$Out='',[int]$MinPcs=3)
+param([string]$ExportFile='',[string]$Account='',[string]$Namespace='',[string]$SummaryFile='',[string]$Out='',[int]$MinPcs=3)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 if(-not $Out){$Out=Join-Path $root 'Community\cpu-community.json'}
@@ -22,6 +29,18 @@ $script:Yum=@{Config=@{Version=''}}
 . (Join-Path $root 'Core\Community.ps1')
 . (Join-Path $root 'Core\Games.ps1')   # 5.28.7: Get-YumRamBand for the Games section
 
+if($Account -or $Namespace -or $SummaryFile){
+    # 5.28.9: the server already combined the results (summary:public) - check it and publish it as it is.
+    if($SummaryFile){ $doc=Get-Content -LiteralPath $SummaryFile -Raw | ConvertFrom-Json }
+    else{ . (Join-Path $PSScriptRoot 'CommunityKv.ps1'); $doc=Read-YumResultsKvValue -Account $Account -Namespace $Namespace -Key 'summary:public' }
+    if($null -eq $doc){ throw 'The results server has no summary yet (its first daily run makes it).' }
+    $why=Test-YumCommunitySummary -Doc $doc -MinPcs $MinPcs
+    if($why){ throw ('The summary was not written: {0}.' -f $why) }
+    ConvertTo-Json -InputObject $doc -Depth 8 | Set-Content -LiteralPath $Out -Encoding UTF8
+    Write-Host ('Summary of {0}: {1} CPUs, {2} game rows -> {3}' -f [string]$doc.Updated,@($doc.Cpus).Count,@($doc.Games).Count,$Out)
+    return
+}
+if(-not $ExportFile){ throw 'Give -Account and -Namespace (the results server''s summary), -SummaryFile or -ExportFile.' }
 $subs=New-Object System.Collections.Generic.List[object]
 $authorOf=@{}   # no accounts: results arrive from the results server only
 $arr=Get-Content -LiteralPath $ExportFile -Raw | ConvertFrom-Json; foreach($x in @($arr)){ [void]$subs.Add($x) }$ok=@();$rejected=0
@@ -46,7 +65,7 @@ foreach($g in @($unique | Group-Object { Get-YumCpuKey ([string]$_.Machine.Cpu) 
     $rows=@($g.Group | ForEach-Object { $_.Results })
     foreach($cg in @($rows | Group-Object { '{0}|{1}' -f $_.GameClass,$_.Load })){
         $parts=$cg.Name -split '\|'
-        $low=[ordered]@{};foreach($lv in 'Off','Gentle','Balanced','Strong'){ $low[$lv]=[math]::Round((Get-Median @($cg.Group | ForEach-Object { [double]$_.Low1.$lv })),1) }
+        $low=[ordered]@{};foreach($lv in 'Off','Gentle','Balanced','Strong'){ $low[$lv]=[math]::Round((Get-Median @($cg.Group | ForEach-Object { [double]$_.Low1.$lv })),1,[MidpointRounding]::AwayFromZero) }
         $kn+=[ordered]@{GameClass=$parts[0];Load=$parts[1];Samples=$cg.Count;Low1=$low}
     }
     $cpus+=[ordered]@{Key=$g.Name;Name=[string]$first.Cpu;Cores=[int]$vote.Cores;Threads=[int]$vote.Threads;Hybrid=[bool]$vote.Hybrid;CacheGroups=[int]$vote.CacheGroups;Laptop=[bool]$vote.Laptop;Contributors=$g.Count;Knowledge=$kn}
@@ -55,7 +74,7 @@ foreach($g in @($unique | Group-Object { Get-YumCpuKey ([string]$_.Machine.Cpu) 
 $hidden=@($cpus | Where-Object { [int]$_.Contributors -lt $MinPcs }).Count
 $cpus=@($cpus | Where-Object { [int]$_.Contributors -ge $MinPcs })
 # 5.28.7: real games played (opt-in), per game and memory group, for every YUMRAM to use (Core\Games.ps1).
-$gameSubs=@($subs | Where-Object { [string]$_.Kind -eq 'yumram-game-sessions' -and -not (Test-YumGameSessionsPayload -Payload $_) })
+$gameSubs=@($subs | Where-Object { [string]$_.Kind -eq 'yumram-game-sessions' -and -not (Test-YumGameSessionsPayload -Payload $_ -PersonalWords @()) })   # @(): not this PC's names - the senders' were checked on their PCs
 $games=@(New-YumGameKnowledge -Submissions $gameSubs -AuthorOf $authorOf -MinPcs $MinPcs)
 $doc=[ordered]@{Schema=1;Updated=(Get-Date).ToString('yyyy-MM-dd');Note='Combined YUMRAM game results (medians and counts only). Built by Tools/Build-CommunityKnowledge.ps1 from opt-in results. Only CPUs and games with 3 or more contributing PCs are listed.';Cpus=$cpus;Games=$games}
 ConvertTo-Json -InputObject $doc -Depth 8 | Set-Content -LiteralPath $Out -Encoding UTF8

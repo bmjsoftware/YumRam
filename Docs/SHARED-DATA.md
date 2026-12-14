@@ -20,7 +20,7 @@ Privacy and data, or the question after you play).
 {
   "Schema": 1,
   "Kind": "yumram-game-sessions",
-  "App": "5.28.8",
+  "App": "5.28.9",
   "Day": "2026-12-17",
   "Machine": {
     "Cpu": "Example CPU 8-Core Processor",
@@ -45,7 +45,14 @@ Privacy and data, or the question after you play).
       "LowestFreeGB": 6.4,
       "TopUps": 2,
       "HottestC": 78,
-      "OnBattery": false
+      "OnBattery": false,
+      "FreedGB": 1.3,
+      "StartFreeGB": 9.5,
+      "GpuCheck": "Good",
+      "Priority": true,
+      "PowerMode": "Balanced",
+      "VramPeakPct": 85,
+      "CommitPeakPct": 60
     }
   ]
 }
@@ -56,15 +63,15 @@ Privacy and data, or the question after you play).
 | Schema, Kind | The format version and which kind of result this is | `1`, `yumram-game-sessions` |
 | App | The YUMRAM version that sent it | `5.28.8` |
 | Day | The date the server received it (UTC). The date only, never the time | `2026-12-17` |
-| Machine.Cpu | Your processor's model name, as Windows reports it | `Example CPU 8-Core Processor` |
+| Machine.Cpu | Your processor's model name, without "(R)", "(TM)", the clock speed or "with ... Graphics" | `Example CPU 8-Core Processor` |
 | Machine.CpuKey | The same name in lower case, used to group PCs with the same processor | `example cpu 8-core processor` |
 | Machine.Cores, Threads | How many cores and threads the processor has | `8`, `16` |
 | Machine.Hybrid | Whether the processor mixes fast and efficient cores | `false` |
 | Machine.Laptop | Whether the PC is a laptop | `false` |
 | Machine.Windows | The Windows version and build number | `Windows 11 build 26100` |
-| Machine.Gpu | Your graphics card's model name | `Example Graphics 4060` |
-| Machine.RamGB | How much memory (RAM) the PC has, in GB | `32` |
-| Games[].Game | The game's name (letters, digits, spaces and . _ + - only) | `Example game` |
+| Machine.Gpu | The model name of the graphics chip games run on (on a PC with two, the faster one) | `Example Graphics 4060` |
+| Machine.RamGB | How much memory (RAM) is installed in the PC, in GB | `32` |
+| Games[].Game | The game's name: its folder name in a game store's library (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot, Rockstar, Amazon, HoYoPlay), YUMRAM's name for a game it knows, or its program's name (letters, digits, spaces and . _ + - only). A game YUMRAM recognised only because its program looks like a game is never shared, and neither is a name with your user or PC name in it | `Example game` |
 | Games[].CareLevel | YUMRAM's CPU care level while you played | `Balanced` |
 | Games[].Sessions, Minutes | How many times you played it and for how long in total | `3`, `145` |
 | Games[].CpuAvg, CpuMax | Average and highest processor load while playing, in % | `38`, `91` |
@@ -73,8 +80,16 @@ Privacy and data, or the question after you play).
 | Games[].TopUps | How many times YUMRAM freed memory while you played | `2` |
 | Games[].HottestC | The hottest temperature reading while playing, in °C | `78` |
 | Games[].OnBattery | Whether a laptop was on battery at some point | `false` |
+| Games[].FreedGB | How much memory YUMRAM's top-ups freed in total, in GB, rounded to 0.1 | `1.3` |
+| Games[].StartFreeGB | How much memory was free when the game started, in GB, rounded to 0.5 | `9.5` |
+| Games[].GpuCheck | On a PC with two graphics chips, the result of YUMRAM's check of which one the game uses: Good, Bad, Auto or Unknown (never the game's folder or the check's text) | `Good` |
+| Games[].Priority | Whether YUMRAM raised the game's priority (true or false) | `true` |
+| Games[].PowerMode | Windows' power mode while you played: Best performance, Balanced, Best power efficiency or Unknown (never a power plan's own name) | `Balanced` |
+| Games[].VramPeakPct | The highest graphics memory use while playing, in %, in steps of 5 | `85` |
+| Games[].CommitPeakPct | The highest committed memory use (memory plus page file) while playing, in %, in steps of 5 | `60` |
 
-A value YUMRAM could not measure on your PC is stored as `null`.
+A value YUMRAM could not measure on your PC is left out. It is never sent or stored as 0. (Results sent by YUMRAM
+5.28.8 and older may show `null` for such a value.)
 
 ## 2. "Measure games" results ("yumram-game-benchmark")
 
@@ -130,7 +145,8 @@ not from games you own.
   nobody, including us, can tell which address a counter belonged to. The counters are deleted at the same time.
 - **The time of day.** Only the date is kept, and every deletion is set to the end of a day, so even the expiry times
   show no time of day.
-- **Your user name, PC name, e-mail or any account.** None of these is sent.
+- **Your user name, PC name, e-mail or any account.** None of these is sent. A game whose name holds your user or PC
+  name is left out, and the server refuses names that look like a PC name or a user folder.
 - **File paths, folders or your other programs.** None of these is sent; only the names of the games you played.
 - **Anything you were not shown.** The server drops every field that is not in the tables above.
 
@@ -140,10 +156,13 @@ kept off.
 ## 4. How long results are kept, and who can read them
 
 - Each result is deleted automatically at the end of the day, **2 years** after it arrived.
-- Results are **private**. The server has no public page that lists them. Only the YUMRAM maintainer can download them,
-  with a secret key that is never in the app or in this repository.
-- What YUMRAM publishes from them is only **combined numbers from 3 or more PCs** (for example, the best CPU care
-  level for a kind of processor), never one person's result. Facts about the processor that are published with it
+- Results are **private**. The server has no page and no download that gives out one person's results. Only the YUMRAM
+  maintainer can look into the store, through Cloudflare's own tools, with a read-only key that is never in the app or
+  in this repository.
+- Once a day the server combines the results itself and keeps the combined numbers in its private store; it shows
+  nothing to anyone. What YUMRAM publishes (one file on GitHub) is only **combined numbers from 3 or more PCs** (for example, the best CPU care level for a kind of processor, or how much memory a game leaves free on
+  16 GB PCs), never one person's result. The server keeps these combined numbers per month; they are deleted 2 years
+  after the month's newest result. Facts about the processor that are published with it
   (laptop or desktop, how many cores and cache groups) are what most of those PCs said, never one PC's answer.
 
 ## 5. Changing your mind

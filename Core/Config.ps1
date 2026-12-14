@@ -712,16 +712,7 @@ function Get-YumMemoryGoalAutoOnLoad {
     return $false
 }
 
-function Get-YumInstalledRamGB {
-    # 5.28.9 (G1): the installed RAM in GB (the memory modules), read once per run; 0 when Windows cannot say.
-    if($null -ne $script:YumInstalledRamGB){ return [double]$script:YumInstalledRamGB }
-    $gb=0.0
-    try{ $sum=(@(Get-CimInstance -ClassName Win32_PhysicalMemory -ErrorAction Stop) | Measure-Object -Property Capacity -Sum).Sum; if($sum -gt 0){ $gb=[math]::Round([double]$sum/1GB,1) } }catch{}
-    if($gb -le 0){ try{ $cs=Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop; if([double]$cs.TotalPhysicalMemory -gt 0){ $gb=[math]::Ceiling([double]$cs.TotalPhysicalMemory/1GB) } }catch{} }
-    $script:YumInstalledRamGB=$gb
-    return $gb
-}
-$script:YumInstalledRamGB=$null
+# 5.28.9 (G1): the installed RAM comes from Get-YumInstalledRamGB (Core\Games.ps1, shared with the game results - I3).
 
 function Get-YumAutoMemoryGoalGB {
     # 5.28.9 (G1, CEO): the automatic goal - a share of the installed RAM by mode (Safe 3/8, Balanced 1/2,

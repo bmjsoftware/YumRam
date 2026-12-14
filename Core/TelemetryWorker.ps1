@@ -105,9 +105,51 @@ function Test-GameFolderPath {
     if($lp -match '\\users\\[^\\]+\\(onedrive[^\\]*\\)?documents\\' -and $lp -notmatch $libs){ return $false }
     # 5.28.8: Ubisoft's own game library sits inside "Ubisoft Game Launcher" - its games are not the launcher.
     $lpx=$lp.Replace('\ubisoft game launcher\games\','\ubisoft-games\')
-    if($lpx -match '\\steamworks shared\\|\\_commonredist\\|\\redist\\|\\redistributables?\\|\\directx\\|\\prereq|\\installers?\\|\\support\\|\\riot client\\|\\social club\\|\\steamvr\\|\\[^\\]*launcher[^\\]*\\|\\[^\\]*(editor|tools?|sdk|mod ?tools?|dedicated server)\\'){ return $false }   # 5.28.7 (#53): any launcher / editor / tools folder
-    if($Name -match '(?i)launcher|crash|report|anticheat|easyanticheat|^eac|beservice|battleye|setup|install|redist|unins|helper|updater|webhelper|cef|prereq|dxsetup|bootstrap|vc_?redist|dotnet|overlay|^steam$|steamerror|unitycrashhandler|epicgameslauncher|riotclient|^battle\.net|ubisoftconnect|eadesktop|galaxyclient|xboxpcapp|gamebar|editor|tool|modupload|uploader|extractor|sdk|server|dedicated|config|settings|modmanager|mod_manager|benchmark|^leagueclient|^vgc$|^vgtray$|gameguard|gamemon|xigncode|^ace-|anticheatexpert|faceit|^bedaisy|blizzarderror|voiceproxy|^agent$|^hyp$|gamelaunchhelper|^play(gtav|rdr2)$'){ return $false }
+    if($lpx -match '\\engine\\binaries\\|\\steamworks shared\\|\\_commonredist\\|\\redist\\|\\redistributables?\\|\\directx\\|\\prereq|\\installers?\\|\\support\\|\\riot client\\|\\social club\\|\\steamvr\\|\\[^\\]*launcher[^\\]*\\|\\[^\\]*(editor|tools?|sdk|mod ?tools?|dedicated server)\\'){ return $false }   # 5.28.7 (#53): any launcher / editor / tools folder
+    if($Name -match '(?i)shadercompileworker|unreallightmass|unrealpak|launcher|crash|report|anticheat|easyanticheat|^eac|beservice|battleye|setup|install|redist|unins|helper|updater|webhelper|cef|prereq|dxsetup|bootstrap|vc_?redist|dotnet|overlay|^steam$|steamerror|unitycrashhandler|epicgameslauncher|riotclient|^battle\.net|ubisoftconnect|eadesktop|galaxyclient|xboxpcapp|gamebar|editor|tool|modupload|uploader|extractor|sdk|server|dedicated|config|settings|modmanager|mod_manager|benchmark|^leagueclient|^vgc$|^vgtray$|gameguard|gamemon|xigncode|^ace-|anticheatexpert|faceit|^bedaisy|blizzarderror|voiceproxy|^agent$|^hyp$|gamelaunchhelper|^play(gtav|rdr2)$'){ return $false }
     return $true
+}
+function Test-UnrealGameName {
+    # 5.28.9 (CEO, I6): an Unreal Engine game's own program is "<project>-Win64-Shipping.exe" (or -WinGDK- for Xbox / Game
+    # Pass) - a game wherever it is installed, also in a folder with no library word ("D:\My games 2\..."). Not in
+    # Windows' own folders.
+    param([string]$Name,[string]$Path)
+    if($Name -notmatch '(?i)-(Win64|WinGDK)-Shipping$'){ return $false }
+    if([string]::IsNullOrWhiteSpace($Path)){ return $false }
+    return ($Path -notmatch '(?i)^[a-z]:\\windows\\')
+}
+function Get-GameTitleFromPath {
+    # 5.28.9 (CEO, I6): the game's name people know - its install folder in the library ("...\steamapps\common\Lightyear
+    # Frontier\FarMech\Binaries\Win64\FarMech-Win64-Shipping.exe" -> "Lightyear Frontier"), so the starter
+    # (LightyearFrontier.exe) and the real game (FarMech-Win64-Shipping.exe) are one game. '' when there is no library folder.
+    # 5.28.9 (CEO, #78): ONLY the folder right under a game store's own library (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot,
+    # Rockstar, Amazon, HoYoPlay) - never a folder called "Games" of the user's own ("D:\Games\Jane Smith\..."), never
+    # anything under C:\Users\<name>, and never a folder name with the Windows user name or PC name in it.
+    param([string]$Path)
+    if([string]::IsNullOrWhiteSpace($Path)){ return '' }
+    if($Path -match '(?i)^[a-z]:\\users\\'){ return '' }
+    $m=[regex]::Match($Path,'(?i)\\(?:steamapps\\common|epic games|gog games|gog galaxy\\games|xboxgames|ea games|ubisoft game launcher\\games|riot games|rockstar games|amazon games\\library|hoyoplay\\games)\\(?<t>[^\\]+)\\')
+    if(-not $m.Success){ return '' }
+    $t=$m.Groups['t'].Value.Trim()
+    if($t -match '(?i)^(content|binaries|win64|bin|game|games)$'){ return '' }
+    $skip=@('desktop','laptop','user','users','admin','administrator','owner','home','win','windows','computer','default','public','guest')
+    $lt=($t.ToLowerInvariant() -replace '[^a-z0-9]','')
+    foreach($w in @(@($env:USERNAME,$env:COMPUTERNAME) | ForEach-Object { ([string]$_).ToLowerInvariant() -split '[^a-z0-9]+' })){ if($w.Length -ge 3 -and $w -notin $skip -and $lt.Contains($w)){ return '' } }
+    return $t
+}
+function Select-GameHit {
+    # 5.28.9 (CEO, I5/I6): several game processes at once (an Unreal game's starter and its "-Win64-Shipping" child, a
+    # game and its own helper) - before, the first one in Windows' process list won, so detection could flip between
+    # them. Now: the one in front (the foreground window's process), else an Unreal "-Shipping" program, else the one
+    # using the most memory. Pure (tests use it): hits = @{ProcessId;ProcessName;Title;WorkingSet}.
+    param([object[]]$Hits,[int]$ForegroundPid=0)
+    $h=@($Hits | Where-Object { $null -ne $_ })
+    if(-not $h.Count){ return $null }
+    $fg=@($h | Where-Object { [int]$_.ProcessId -eq $ForegroundPid -and $ForegroundPid -gt 0 }) | Select-Object -First 1
+    if($null -ne $fg){ return $fg }
+    $ship=@($h | Where-Object { [string]$_.ProcessName -match '(?i)-(Win64|WinGDK)-Shipping$' } | Sort-Object { [int64]$_.WorkingSet } -Descending) | Select-Object -First 1
+    if($null -ne $ship){ return $ship }
+    return (@($h | Sort-Object { [int64]$_.WorkingSet } -Descending) | Select-Object -First 1)
 }
 function Get-GameImagePath {
     param([int]$ProcessId)
@@ -138,31 +180,43 @@ function Get-GameSnapshot {
         foreach($g in @($Config.KnownGames)){ if(-not [string]::IsNullOrWhiteSpace([string]$g)){ [void]$script:KnownGameSet.Add(([string]$g -replace '\.exe$','')) } }
     }
     $byFolder=$true; try{ if($Config.Contains('AutoDetectGames')){ $byFolder=[bool]$Config['AutoDetectGames'] } }catch{}
-    $folderHit=$null
     try {
         $all=[System.Diagnostics.Process]::GetProcesses()
         if($script:GameFolderCache.Count -gt 3000){ $script:GameFolderCache.Clear() }
+        # 5.28.9 (CEO, I5/I6): every game process is collected, then one is chosen (Select-GameHit) - not the first found.
+        $hits=New-Object System.Collections.Generic.List[object]
         foreach($p in $all){
             try {
                 if($p.Id -eq $PID -or $p.Id -le 4){continue}
                 if($script:KnownGameSet.Contains($p.ProcessName)){
                     # 5.28.7 (#53): a known name inside a launcher folder is the launcher (Minecraft Launcher\Minecraft.exe)
-                    if(([string](Get-GameImagePath -ProcessId ([int]$p.Id))) -notmatch '(?i)\\[^\\]*launcher[^\\]*\\'){ return [pscustomobject]@{ProcessId=[int]$p.Id;ProcessName=$p.ProcessName;Detected=$true} }
+                    $kp=[string](Get-GameImagePath -ProcessId ([int]$p.Id))
+                    if($kp -notmatch '(?i)\\[^\\]*launcher[^\\]*\\'){ $hits.Add([pscustomobject]@{ProcessId=[int]$p.Id;ProcessName=$p.ProcessName;Title=(Get-GameTitleFromPath -Path $kp);WorkingSet=[int64]$p.WorkingSet64;Detected=$true}) }
                     continue
                 }
-                if(-not $byFolder -or $null -ne $folderHit){ continue }
-                # cached per process id; the name is stored with it so a reused id is looked up again
+                if(-not $byFolder){ continue }
+                # cached per process id; the name is stored with it so a reused id is looked up again. Value: name|0, or
+                # name|1|<title> for a game.
                 $seen=$null
                 if(-not $script:GameFolderCache.TryGetValue([int]$p.Id,[ref]$seen) -or -not $seen.StartsWith($p.ProcessName+'|')){
-                    $isGame=Test-GameFolderPath -Name $p.ProcessName -Path (Get-GameImagePath -ProcessId ([int]$p.Id))
-                    $seen=$p.ProcessName+'|'+$(if($isGame){'1'}else{'0'}); $script:GameFolderCache[[int]$p.Id]=$seen
+                    $ip=Get-GameImagePath -ProcessId ([int]$p.Id)
+                    $isGame=((Test-GameFolderPath -Name $p.ProcessName -Path $ip) -or (Test-UnrealGameName -Name $p.ProcessName -Path $ip))
+                    $seen=$p.ProcessName+'|'+$(if($isGame){'1|'+(Get-GameTitleFromPath -Path $ip)}else{'0'}); $script:GameFolderCache[[int]$p.Id]=$seen
                 }
-                if($seen.EndsWith('|1')){ $folderHit=[pscustomobject]@{ProcessId=[int]$p.Id;ProcessName=$p.ProcessName;Detected=$true} }
+                $parts=$seen.Substring($p.ProcessName.Length+1)
+                if($parts.StartsWith('1')){ $hits.Add([pscustomobject]@{ProcessId=[int]$p.Id;ProcessName=$p.ProcessName;Title=$(if($parts.Length -gt 2){$parts.Substring(2)}else{''});WorkingSet=[int64]$p.WorkingSet64;Detected=$true}) }
             } catch {}
         }
+        if($hits.Count){
+            $fg=0; try{ $w=[YumRamForegroundNative]::GetForegroundWindow(); if($w -ne [IntPtr]::Zero){ $u=[uint32]0; [void][YumRamForegroundNative]::GetWindowThreadProcessId($w,[ref]$u); $fg=[int]$u } }catch{}
+            $c=Select-GameHit -Hits $hits.ToArray() -ForegroundPid $fg
+            # 5.28.9 (CEO, #78): Local = an Unreal "-Shipping" program found only by its name (no store library title) - it is
+            # tracked on this PC but never shared. Update-YumGameState (Core\Games.ps1) makes the final choice: shared only
+            # with a store library title or when YUMRAM knows the game.
+            if($null -ne $c){ return [pscustomobject]@{ProcessId=[int]$c.ProcessId;ProcessName=[string]$c.ProcessName;Title=[string]$c.Title;Detected=$true;Local=([string]::IsNullOrWhiteSpace([string]$c.Title) -and [string]$c.ProcessName -match '(?i)-(Win64|WinGDK)-Shipping$')} }
+        }
     } catch {}
-    if($null -ne $folderHit){ return $folderHit }
-    return [pscustomobject]@{ProcessId=0;ProcessName=$null;Detected=$false}
+    return [pscustomobject]@{ProcessId=0;ProcessName=$null;Title='';Detected=$false;Local=$false}
 }
 
 try {
