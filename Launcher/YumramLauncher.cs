@@ -70,6 +70,7 @@ static class YumramLauncher
             if (mode == "--scan") return ScanRequest(args, exeDir, "scan-request.txt");
             if (mode == "--shred") return ScanRequest(args, exeDir, "shred-request.txt");
             if (mode == "--play") return PlayRequest(args, exeDir);
+            SetAppsVersion(exeDir, true);   // 5.28.9: also after an update made by an older YUMRAM
             return StartYumram(exeDir);
         }
         catch (Exception ex)
@@ -242,15 +243,51 @@ static class YumramLauncher
         // 5.28.6 (GitHub #39): an install that worked is not a failed attempt, and a version installed on purpose ends
         // "went back from this version".
         foreach (string note in new[] { "update-attempts.json", RollbackNote }) { try { string p = Path.Combine(target, note); if (File.Exists(p)) File.Delete(p); } catch { } }
-        SetAppsVersion(target);
+        SetAppsVersion(target, false);
         if (restart) StartYumram(RestartRoot(args, target));
         return 0;
     }
 
     // 5.12: keep Settings > Apps showing the right version after an in-app update (5.28.6: and after going back).
-    static void SetAppsVersion(string target)
+    // 5.28.9: on the owner's PC the entry stayed at 5.15.7 through every update since 5.15.7 - the elevated update never
+    // wrote it, and an empty catch hid why. Now what happened is logged (with the process's rights), and the launcher's
+    // normal start and YUMRAM's own start (Core\Updates.ps1 Sync-YumAppsEntryVersion) keep the version in step too.
+    // Returns "set", "same", "no entry", "other folder" or "failed". quietIfOther: a portable copy next to an installed
+    // one is normal at start, so that is not logged there.
+    internal static string SetAppsVersion(string target, bool quietIfOther)
     {
-        try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM", true)) { if (k != null && string.Equals(((string)k.GetValue("InstallLocation", "")).TrimEnd('\\'), target.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) k.SetValue("DisplayVersion", File.ReadAllText(Path.Combine(target, "VERSION")).Trim()); } } catch { }
+        string result, note;
+        try
+        {
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM", true))
+            {
+                if (k == null) return "no entry";
+                string loc = ((k.GetValue("InstallLocation", "") as string) ?? "").TrimEnd('\\');
+                if (!string.Equals(loc, target.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (quietIfOther) return "other folder";
+                    result = "other folder"; note = "it points at \"" + loc + "\", not at \"" + target.TrimEnd('\\') + "\"; left as it is";
+                }
+                else
+                {
+                    string v = File.ReadAllText(Path.Combine(target, "VERSION")).Trim();
+                    string old = (k.GetValue("DisplayVersion", "") as string) ?? "";
+                    if (string.Equals(old, v, StringComparison.Ordinal)) return "same";
+                    k.SetValue("DisplayVersion", v);
+                    result = "set"; note = "version " + (old.Length > 0 ? old : "(none)") + " -> " + v;
+                }
+            }
+        }
+        catch (Exception ex) { result = "failed"; note = "could not set the version (" + ex.GetType().Name + ": " + ex.Message + ")"; }
+        Log(target, "Apps entry: " + note + " [" + ProcessRights() + "].");
+        return result;
+    }
+
+    static string ProcessRights()
+    {
+        string admin = "?";
+        try { admin = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator) ? "administrator" : "not administrator"; } catch { }
+        return admin + ", " + (Environment.Is64BitProcess ? "64-bit" : "32-bit");
     }
 
     static string ReadVersion(string dir)
@@ -480,7 +517,7 @@ static class YumramLauncher
         // check - and start the attempt count afresh (the install that worked had been counted as a failed one).
         try { WriteRollbackNote(rootFull, from, to); } catch (Exception ex) { Log(root, "Updater: could not note the version gone back from (" + ex.Message + ")."); }
         try { string att = Path.Combine(rootFull, "update-attempts.json"); if (File.Exists(att)) File.Delete(att); } catch { }
-        SetAppsVersion(rootFull);
+        SetAppsVersion(rootFull, false);
         Log(root, "Updater: rolled back to the previous version" + (to.Length > 0 ? " (" + (from.Length > 0 ? from + " -> " : "") + to + ")" : "") + ".");
         if (restart) StartYumram(root);
         return 0;
