@@ -706,8 +706,16 @@ function Show-YumSettings {
             $tl.Add_SelectionChanged({param($s,$e) try{
                 if($null -eq $s.SelectedItem){ return }
                 Update-YumThemeNotes -List $s
+                [void](Show-YumThemeCardInView -List $s)   # 5.28.9 (T1 addendum): the picked card stays in view
                 Update-YumSettingsUnsaved -State $script:Yum['SettingsState']
             }catch{ Write-YumLogException -Context 'Theme choice failed' -Exception $_.Exception } })
+            # 5.28.9 (T1 addendum, CEO): the arrow keys move between the cards as they sit (two columns), and the picked card
+            # is in view when the tab opens.
+            $tl.Add_PreviewKeyDown({param($s,$e) try{
+                $k=[string]$e.Key; if($k -notin 'Left','Right','Up','Down','Home','End'){ return }
+                if(Move-YumThemeCardSelection -List $s -Key $k){ $e.Handled=$true }
+            }catch{ Write-YumLogException -Context 'Theme arrow key failed' -Exception $_.Exception } })
+            $tl.Add_Loaded({param($s,$e) try{ [void](Show-YumThemeCardInView -List $s) }catch{} })
             $rn=$window.FindName('ThemeRestartNow'); $rn.Tag=$state
             $rn.Add_Click({param($s,$e) try{
                 $st=$s.Tag

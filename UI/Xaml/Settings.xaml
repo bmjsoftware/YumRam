@@ -219,9 +219,8 @@
               <ListBox.ItemTemplate>
                 <DataTemplate>
                   <Border x:Name="Card" Margin="5,0,5,10" CornerRadius="10" BorderThickness="1" BorderBrush="{Binding SwLine}" Background="{Binding SwBg}" Padding="11">
-                    <Grid>
                     <StackPanel>
-                      <Border CornerRadius="6" Background="{Binding SwSurface}" Padding="8" Height="66">
+                      <Border x:Name="Preview" CornerRadius="6" Background="{Binding SwSurface}" Padding="8" Height="66">
                         <StackPanel>
                           <Border Height="6" Width="90" HorizontalAlignment="Left" CornerRadius="3" Background="{Binding SwText}"/>
                           <Border Height="5" Width="140" HorizontalAlignment="Left" CornerRadius="3" Background="{Binding SwMuted}" Margin="0,6,0,0"/>
@@ -232,14 +231,16 @@
                           </StackPanel>
                         </StackPanel>
                       </Border>
-                      <TextBlock Text="{Binding Label}" Foreground="{Binding SwText}" FontWeight="SemiBold" Margin="2,8,0,0"/>
+                      <!-- 5.28.9 (T1): the picked card: "In use" when it is the theme showing now, else "Selected". Next to the
+                           name, never over the preview (it covered the preview at 150 %, CEO addendum). -->
+                      <DockPanel Margin="2,8,0,0">
+                        <Border x:Name="Badge" DockPanel.Dock="Right" Visibility="Collapsed" VerticalAlignment="Center" Margin="8,0,0,0" CornerRadius="8" Padding="7,1,7,2" BorderThickness="1" BorderBrush="{Binding SwAccent}" Background="{Binding SwSurface}">
+                          <TextBlock Text="{Binding Badge}" Foreground="{Binding SwText}" FontSize="12" FontWeight="SemiBold"/>
+                        </Border>
+                        <TextBlock x:Name="CardLabel" Text="{Binding Label}" Foreground="{Binding SwText}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
                       <TextBlock Text="{Binding Text}" Foreground="{Binding SwMuted}" FontSize="12" TextWrapping="Wrap" Margin="2,2,0,0" MinHeight="32"/>
                     </StackPanel>
-                    <!-- 5.28.9 (T1): the picked card: "In use" when it is the theme showing now, else "Selected". -->
-                    <Border x:Name="Badge" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0" CornerRadius="8" Padding="7,1,7,2" BorderThickness="1" BorderBrush="{Binding SwAccent}" Background="{Binding SwSurface}">
-                      <TextBlock Text="{Binding Badge}" Foreground="{Binding SwText}" FontSize="12" FontWeight="SemiBold"/>
-                    </Border>
-                    </Grid>
                   </Border>
                   <DataTemplate.Triggers>
                     <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">

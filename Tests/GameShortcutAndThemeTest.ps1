@@ -148,7 +148,39 @@ try{
         Assert-That ([math]::Abs($cd.ActualWidth-$cl.ActualWidth) -lt 1 -and $cd.ActualWidth -gt 150 -and [math]::Abs($pd.Y-$pl.Y) -lt 1 -and $pl.X -gt $pd.X) ('{0:P0}: Dark and Light side by side, same width ({1:N1}/{2:N1} at {3:N1},{4:N1} / {5:N1},{6:N1}).' -f $scale,$cd.ActualWidth,$cl.ActualWidth,$pd.X,$pd.Y,$pl.X,$pl.Y)
         Assert-That ($cs.ActualWidth -gt ($cd.ActualWidth*1.9)) ('{0:P0}: Follow Windows fills the row.' -f $scale)
         Assert-That ([System.Windows.Automation.AutomationProperties]::GetName($cd) -eq 'Dark') 'A screen reader reads the theme''s name.'
+        # T1 addendum (CEO): at every scale the picked card's badge sits next to its name - never over the preview or the name.
+        $cp=[System.Windows.Media.VisualTreeHelper]::GetChild($cd,0); $card=$tl.ItemTemplate.FindName('Card',$cp)
+        $bd=$tl.ItemTemplate.FindName('Badge',$cp); $pv=$tl.ItemTemplate.FindName('Preview',$cp); $lbl=$tl.ItemTemplate.FindName('CardLabel',$cp)
+        $rect={ param($el) $el.TransformToAncestor($card).TransformBounds((New-Object System.Windows.Rect 0,0,$el.ActualWidth,$el.ActualHeight)) }
+        $rb=& $rect $bd; $rp=& $rect $pv; $rl=& $rect $lbl
+        Assert-That ([string]$bd.Visibility -eq 'Visible' -and $rb.Width -gt 20 -and -not $rb.IntersectsWith($rp) -and -not $rb.IntersectsWith($rl) -and $rb.Right -le ($card.ActualWidth+0.5) -and $rb.Top -ge $rp.Bottom) ('{0:P0}: the badge is next to the name, clear of the preview (badge {1}, preview {2}, name {3}).' -f $scale,$rb,$rp,$rl)
     }
+    Set-TestLayout $s.Root 1100
+
+    # T1 addendum (CEO): the arrow keys follow the two columns (9 moves), and the picked card is brought into view.
+    $byPos=@{}; foreach($it in $items){ $byPos[('{0}/{1}' -f $it.Row,$it.Column)]=[string]$it.Name }
+    $tl.SelectedItem=$at.System
+    $moves=@(@('Down','1/0'),@('Right','1/1'),@('Down','2/1'),@('Down','3/1'),@('Left','3/0'),@('Up','2/0'),@('Up','1/0'),@('Up','0/0'),@('Up','0/0'))
+    $k=0
+    foreach($m in $moves){
+        $k++; Assert-That (Move-YumThemeCardSelection -List $tl -Key $m[0]) ('Move {0} ({1}) is used.' -f $k,$m[0])
+        Assert-That ([string]$tl.SelectedItem.Name -eq $byPos[$m[1]]) ('Move {0}: {1} goes to {2} (got {3}).' -f $k,$m[0],$byPos[$m[1]],$tl.SelectedItem.Name)
+    }
+    Assert-That ($k -eq 9) 'Nine arrow moves.'
+    Assert-That ((Get-YumThemeCardMove -Cards $items -From 'Dark' -Key 'Right') -eq 'Light' -and (Get-YumThemeCardMove -Cards $items -From 'Light' -Key 'Left') -eq 'Dark' -and (Get-YumThemeCardMove -Cards $items -From 'Light' -Key 'Right') -eq $byPos['2/0'] -and (Get-YumThemeCardMove -Cards $items -From 'System' -Key 'Left') -eq 'System') 'Left / Right go card by card, row by row, and stop at the ends.'
+    Assert-That ((Get-YumThemeCardMove -Cards $items -From 'Light' -Key 'Up') -eq 'System' -and (Get-YumThemeCardMove -Cards $items -From ([string]$items[-1].Name) -Key 'Down') -eq [string]$items[-1].Name) 'Up from Light reaches Follow Windows; Down on the last row stays.'
+    $sv=$tl; while($null -ne $sv -and -not ($sv -is [System.Windows.Controls.ScrollViewer])){ $sv=[System.Windows.Media.VisualTreeHelper]::GetParent($sv) }
+    Assert-That ($null -ne $sv) 'The Appearance page scrolls.'
+    Set-TestLayout $s.Root 1100; $sv.ScrollToTop(); $s.Root.UpdateLayout()
+    [void](Move-YumThemeCardSelection -List $tl -Key 'End'); $s.Root.UpdateLayout()
+    $ce=$tl.ItemContainerGenerator.ContainerFromItem($tl.SelectedItem); $pe=$ce.TranslatePoint((New-Object System.Windows.Point 0,0),$sv)
+    Assert-That ([string]$tl.SelectedItem.Name -eq [string]$items[-1].Name -and $pe.Y -ge -1 -and ($pe.Y+$ce.ActualHeight) -le ($sv.ViewportHeight+1)) ('End picks the last card and scrolls it into view (top {0:N0}, height {1:N0}, view {2:N0}, offset {3:N0}).' -f $pe.Y,$ce.ActualHeight,$sv.ViewportHeight,$sv.VerticalOffset)
+    [void](Move-YumThemeCardSelection -List $tl -Key 'Home'); $s.Root.UpdateLayout()
+    $ch=$tl.ItemContainerGenerator.ContainerFromItem($tl.SelectedItem); $ph=$ch.TranslatePoint((New-Object System.Windows.Point 0,0),$sv)
+    Assert-That ([string]$tl.SelectedItem.Name -eq 'System' -and $ph.Y -ge -1 -and ($ph.Y+$ch.ActualHeight) -le ($sv.ViewportHeight+1)) ('Home picks Follow Windows and scrolls back to it (top {0:N0}).' -f $ph.Y)
+    $dlg=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
+    Assert-That ($dlg -match '\$tl\.Add_PreviewKeyDown\(' -and $dlg -match 'Move-YumThemeCardSelection -List \$s -Key \$k' -and $dlg -match '\$tl\.Add_Loaded\(\{param\(\$s,\$e\) try\{ \[void\]\(Show-YumThemeCardInView -List \$s\)') 'The page wires the arrow keys and brings the picked card into view on open.'
+    $tl.SelectedItem=$at.Dark; Assert-That ($script:logged.Count -eq 0) ('Nothing logged by the moves: {0}' -f ($script:logged -join ' | '))
     Set-TestLayout $s.Root 1100
 
     # T1.5: a wrong value elsewhere plus a new theme - nothing saved, the footer names the box, no question.
