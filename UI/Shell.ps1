@@ -228,6 +228,33 @@ function Set-YumListFill {
         if($el -is [System.Windows.DependencyObject]){ foreach($c in [System.Windows.LogicalTreeHelper]::GetChildren($el)){ if($c -is [System.Windows.DependencyObject]){ $q.Enqueue($c) } } }
     }
 }
+# ---------------------------------------------------------------- keyboard for clickable cards (5.28.9)
+# A few things you click are not buttons: the summary cards on What's on my PC and the sidebar's "still working" line
+# (a Border or panel with a click handler). Marked Focusable with a hand cursor in the XAML, they are reached with Tab;
+# Set-YumKeyboardClick makes Enter and Space do what a click does, by raising the same MouseLeftButtonUp event.
+function Invoke-YumKeyboardClick {
+    param($Sender,$KeyArgs)
+    if($null -eq $Sender -or $null -eq $KeyArgs -or -not $Sender.IsKeyboardFocused){ return }
+    if($KeyArgs.Key -ne [System.Windows.Input.Key]::Enter -and $KeyArgs.Key -ne [System.Windows.Input.Key]::Space){ return }
+    $a=New-Object System.Windows.Input.MouseButtonEventArgs([System.Windows.Input.Mouse]::PrimaryDevice,[Environment]::TickCount,[System.Windows.Input.MouseButton]::Left)
+    $a.RoutedEvent=[System.Windows.UIElement]::MouseLeftButtonUpEvent; $a.Source=$Sender
+    $Sender.RaiseEvent($a); $KeyArgs.Handled=$true
+}
+function Set-YumKeyboardClick {
+    # -Root and everything under it: a focusable element with a hand cursor that is not a control of its own.
+    param($Root)
+    if($null -eq $Root){ return }
+    $q=New-Object System.Collections.Generic.Queue[object]; $q.Enqueue($Root)
+    while($q.Count){
+        $el=$q.Dequeue()
+        if($el -is [System.Windows.FrameworkElement] -and $el -isnot [System.Windows.Controls.Control] -and $el.Focusable -and
+           $null -ne $el.Cursor -and [string]$el.Cursor -eq 'Hand' -and $null -eq $el.Resources['YumKeyboardClick']){
+            $el.Resources['YumKeyboardClick']=$true
+            $el.Add_KeyDown({ param($s,$e) try{ Invoke-YumKeyboardClick -Sender $s -KeyArgs $e }catch{} })
+        }
+        if($el -is [System.Windows.DependencyObject]){ foreach($c in [System.Windows.LogicalTreeHelper]::GetChildren($el)){ if($c -is [System.Windows.DependencyObject]){ $q.Enqueue($c) } } }
+    }
+}
 # ---------------------------------------------------------------- warning bar (5.28.8, group 7 spec 1b)
 # One bar for every warning YUMRAM can fix (Style InfoBar in UI\Xaml\Theme.xaml): status icon, one sentence, the fix
 # button on the right. In XAML:
@@ -434,6 +461,7 @@ function Enter-YumPage {
     param([Parameter(Mandatory=$true)][string]$Key,[Parameter(Mandatory=$true)]$Window,[switch]$Persistent)
     try{ Set-YumPageEmptyListTexts -Key $Key -Window $Window }catch{}   # 5.28.4: also when shown as a window
     try{ Set-YumListFill -Root $Window }catch{}                         # 5.28.8 (group 8): lists use the room they have
+    try{ Set-YumKeyboardClick -Root $Window }catch{}                    # 5.28.9: clickable cards work with Enter / Space too
     if(-not (Test-YumShellAvailable)){return $false}
     $content=$Window.Content
     $Window.Content=$null

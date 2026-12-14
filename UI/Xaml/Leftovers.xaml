@@ -40,7 +40,7 @@
           </ListView.GroupStyle>
           <ListView.View><GridView>
             <GridViewColumn Header="" Width="40">
-              <GridViewColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Ticked, Mode=OneWay}" Tag="{Binding Path}" VerticalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>
+              <GridViewColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Ticked, Mode=OneWay}" Tag="{Binding Path}" VerticalAlignment="Center" AutomationProperties.Name="{Binding ShortPath}"/></DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
             <GridViewColumn Width="300">
               <GridViewColumn.Header><GridViewColumnHeader Content="What and why" Tag="ShortPath" ToolTip="Sort by location"/></GridViewColumn.Header>

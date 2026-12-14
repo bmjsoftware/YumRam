@@ -18,6 +18,8 @@
   <Window.Resources>
     <Style x:Key="Counter" TargetType="Border" BasedOn="{StaticResource Card}">
       <Setter Property="Padding" Value="12,10"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="Cursor" Value="Hand"/>
+      <!-- 5.28.9: reachable with Tab; Enter or Space filters the list like a click (Set-YumKeyboardClick, UI\Shell.ps1) -->
+      <Setter Property="Focusable" Value="True"/><Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
       <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource Surface2}"/></Trigger></Style.Triggers>
     </Style>
     <Style x:Key="CounterValue" TargetType="TextBlock" BasedOn="{StaticResource StatValue}"><Setter Property="FontSize" Value="22"/></Style>
