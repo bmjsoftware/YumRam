@@ -58,7 +58,24 @@ $script:Yum.Config['CloseToBackground']=$false; Assert-That (-not (Test-YumClose
 $script:Yum.Config['CloseToBackground']=$true; $script:Yum['ExitRequested']=$true; Assert-That (-not (Test-YumCloseToBackground)) 'Tray Exit / update / sign-out still quits.'
 $script:Yum['ExitRequested']=$false
 $tray=[IO.File]::ReadAllText((Join-Path $root 'UI\Tray.ps1'))
-Assert-That ($tray -match '\$exit\.Add_Click\(\{ \$go=\$true; try\{ \$go=Confirm-YumExitWithPausedPrograms \}catch\{\}; if\(\$go\)\{ Exit-YumApp \} \}\)') 'Tray Exit really quits (after asking about a program still paused, 5.28.8).'
+Assert-That ($tray -match '\$exit\.Add_Click\(\{ \$go=\$true; try\{ \$go=Confirm-YumExitWithPausedPrograms \}catch\{\}; if\(\$go\)\{ Exit-YumApp -Reason ''tray menu'' \} \}\)') 'Tray Exit really quits (after asking about a program still paused, 5.28.8).'
+# 5.28.9: the tray's Exit writes one log line saying who closed YUMRAM (the owner's sitting found a quit with no line).
+$exitLog=New-Object System.Collections.ArrayList
+function Write-YumLog { param([string]$Message) [void]$exitLog.Add($Message) }
+function Confirm-YumExitWithPausedPrograms { return $true }
+$trayClick=[regex]::Match($tray,'\$exit\.Add_Click\(\{(.+?)\}\)\s+#')
+Assert-That $trayClick.Success 'The tray''s Exit click handler is found.'
+& ([scriptblock]::Create($trayClick.Groups[1].Value))
+Assert-That ($script:Yum['ExitRequested'] -and @($exitLog) -contains 'Exit requested: tray menu.') ('The tray''s Exit writes "Exit requested: tray menu." (log: {0}).' -f (@($exitLog) -join ' | '))
+$script:Yum['ExitRequested']=$false; $exitLog.Clear()
+# Windows signing out / shutting down skips Exit-YumApp: the session-end hook writes its own line, only on the real end
+# (0x16 with wParam set, not the 0x11 question another program can still cancel), once, inside try.
+Assert-That ($mw.Contains("if(`$msg -eq 0x16 -and `$wp -ne [IntPtr]::Zero){ try{ if(-not [bool]`$script:Yum['SessionEndLogged']){ `$script:Yum['SessionEndLogged']=`$true; Write-YumLog 'Exit requested: Windows is signing out or shutting down.' } }catch{}; try{ Stop-YumDiagSession")) 'Windows signing out or shutting down writes "Exit requested" once, on the real end only.'
+Assert-That (([regex]::Matches($mw,'Exit requested: Windows is signing out')).Count -eq 1) 'The sign-out line is written from one place only.'
+function Test-YumExitCaller { Exit-YumApp }
+Test-YumExitCaller
+Assert-That (@($exitLog) -contains 'Exit requested: Test-YumExitCaller.') ('Without a reason the line names the calling function (log: {0}).' -f (@($exitLog) -join ' | '))
+$script:Yum['ExitRequested']=$false
 Assert-That ($mw -match 'Add_Closing' -and $mw -match '0x11' -and $mw -match 'YUMRAM-V5-ShowWindow') 'Closing hook, sign-out hook and re-open signal are wired.'
 Assert-That ([IO.File]::ReadAllText((Join-Path $root 'UI\Xaml\Settings.xaml')) -match 'x:Name="CloseToBackground"') 'Settings has the close option.'
 Write-Host ('LiveReadingsTest passed. Disk {5:N0} ms.  CPU {0}% {1} MHz ({2:N0} ms); {3} ({4:N0} ms)' -f $c.Percent,$c.MHz,$cpuMs,$txt,$gpuMs,$diskMs)

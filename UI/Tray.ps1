@@ -89,7 +89,7 @@ function Initialize-YumTray {
     $open.Add_Click({ Show-YumMainWindow })
     $free.Add_Click({ try{ if(Request-YumMemoryReclaim -Mode Quick){ $script:Yum.TrayReclaimPending=$true; Set-YumFooter 'Freeing RAM from the tray…' } }catch{ Write-YumLogException -Context 'Tray Free RAM failed' -Exception $_.Exception } })
     $mon.Add_Click({ try{ if($null -eq $script:Yum.TelemetryTimer){Start-YumMonitoring}else{Stop-YumMonitoring} }catch{ Write-YumLogException -Context 'Tray monitoring toggle failed' -Exception $_.Exception } })
-    $exit.Add_Click({ $go=$true; try{ $go=Confirm-YumExitWithPausedPrograms }catch{}; if($go){ Exit-YumApp } })   # 5.28.8: asks first while a program is still paused
+    $exit.Add_Click({ $go=$true; try{ $go=Confirm-YumExitWithPausedPrograms }catch{}; if($go){ Exit-YumApp -Reason 'tray menu' } })   # 5.28.8: asks first while a program is still paused
     $menu.Add_Opening({
         try{
             $script:Yum.TrayMenuMonitor.Text=if($null -eq $script:Yum.TelemetryTimer){'Start monitoring'}else{'Stop monitoring'}
@@ -177,6 +177,13 @@ function Hide-YumToTray {
 
 function Exit-YumApp {
     # Really quit (tray "Exit YUMRAM", installing an update, Windows signing out). The X button only hides.
+    # 5.28.9: one log line says who closed YUMRAM (the tray's Exit left none). No reason given: the calling function's name.
+    param([string]$Reason='')
+    if([string]::IsNullOrWhiteSpace($Reason)){
+        $Reason='unknown'
+        try{ $calls=@(Get-PSCallStack); if($calls.Count -gt 1 -and -not [string]::IsNullOrWhiteSpace([string]$calls[1].FunctionName) -and [string]$calls[1].FunctionName -ne '<ScriptBlock>'){ $Reason=[string]$calls[1].FunctionName } }catch{}
+    }
+    try{ Write-YumLog ('Exit requested: {0}.' -f $Reason) }catch{}
     $script:Yum['ExitRequested']=$true
     try{ $script:Yum.Window.Close() }catch{}
 }
