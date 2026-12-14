@@ -2112,22 +2112,182 @@ namespace YumScan
         void ScanZipInner(string path, byte[] buf, int len, List<ScanHit> hits, int depth, Budget bud)
         {
             using (var ms = new MemoryStream(buf, 0, len, false))
-            using (var za = new ZipArchive(ms, ZipArchiveMode.Read))
             {
-                foreach (ZipArchiveEntry e in za.Entries)
+                // 5.28.9 (QA, Z6): when the table of contents (central directory) cannot be read - cut off, damaged - the
+                // entries are read from their own headers the way Windows' tar.exe does. The table is read in full before
+                // any entry is checked, so an entry is never checked twice.
+                ZipArchive za; List<ZipArchiveEntry> entries;
+                try { za = new ZipArchive(ms, ZipArchiveMode.Read); }
+                catch (Exception) { ScanZipLocalHeaders(path, buf, len, hits, depth, bud); return; }
+                using (za)
                 {
-                    // 5.28.8 (CEO, with #59): an entry's declared size is never trusted - a harmful archive can say "small"
-                    // and unpack to more (or say 0 and hold data). What is really unpacked is counted and stops at the cap;
-                    // an entry with more than the cap, or less than it claims, is checked in part (never called clean).
-                    long cap = Math.Min((long)MaxArchiveEntryBytes, bud.Bytes);
-                    if (cap <= 0) { tCut = true; break; }
-                    byte[] inner; bool more;
-                    using (var es = e.Open()) inner = ReadCapped(es, cap, e.Length, out more);
-                    if (more || inner.Length < e.Length) tCut = true;
-                    if (inner.Length == 0) continue;
-                    if (!bud.Take(inner.Length)) break;
-                    ScanInner(path + ">" + e.FullName, inner, hits, depth, bud);
+                    try { entries = new List<ZipArchiveEntry>(za.Entries); }
+                    catch (Exception) { ScanZipLocalHeaders(path, buf, len, hits, depth, bud); return; }
+                    foreach (ZipArchiveEntry e in entries)
+                    {
+                        // 5.28.8 (CEO, with #59): an entry's declared size is never trusted - a harmful archive can say
+                        // "small" and unpack to more (or say 0 and hold data). What is really unpacked is counted and stops
+                        // at the cap; an entry with more than the cap, or less than it claims, is checked in part (never
+                        // called clean).
+                        long cap = Math.Min((long)MaxArchiveEntryBytes, bud.Bytes);
+                        if (cap <= 0) { tCut = true; break; }
+                        byte[] inner; bool more;
+                        using (var es = e.Open()) inner = ReadCapped(es, cap, e.Length, out more);
+                        if (more || inner.Length < e.Length) tCut = true;
+                        if (inner.Length == 0) continue;
+                        if (!bud.Take(inner.Length)) break;
+                        ScanInner(path + ">" + e.FullName, inner, hits, depth, bud);
+                    }
                 }
+            }
+        }
+
+        // ---- 5.28.9 (QA, Z6): a zip whose table of contents is cut off, read from its local file headers
+        // Explorer and .NET open a zip through its table of contents at the end; a cut-off one opens in neither, but tar.exe
+        // (libarchive) still unpacks it from the headers in front of each entry. These entries are read the same way:
+        // header after header from the start (50 4B 03 04), stored (method 0) or deflate (8), each checked like any other
+        // entry (same size, count and nesting limits). It stops - nothing is guessed - at anything else: the start of the
+        // table of contents, a cut, an encrypted or unknown entry whose length is not known, a stored entry whose length
+        // only follows its data (flag bit 3), or a deflate entry whose data descriptor does not match what was unpacked.
+        // Encrypted entries (flag bit 0) are never read. The file stays "partly checked" (never clean) even when every
+        // entry was read: without the table there is no telling what is missing.
+        static uint ZU32(byte[] b, long p) { return (uint)(b[p] | b[p + 1] << 8 | b[p + 2] << 16 | b[p + 3] << 24); }
+        static int ZU16(byte[] b, long p) { return b[p] | b[p + 1] << 8; }
+        static ulong ZU64(byte[] b, long p) { return ZU32(b, p) | (ulong)ZU32(b, p + 4) << 32; }
+        static uint[] crcTable;
+        static uint Crc32Of(byte[] d)
+        {
+            var t = crcTable;
+            if (t == null)
+            {
+                t = new uint[256];
+                for (uint i = 0; i < 256; i++) { uint c = i; for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1; t[i] = c; }
+                crcTable = t;
+            }
+            uint crc = 0xFFFFFFFF; for (int i = 0; i < d.Length; i++) crc = t[(crc ^ d[i]) & 0xFF] ^ (crc >> 8);
+            return ~crc;
+        }
+
+        // Where the entry after a deflate entry with flag bit 3 starts: right after its data descriptor - the one at the
+        // spot where the packed data, as long as the descriptor says, ends, with the CRC and size of what was unpacked
+        // (with or without its own 50 4B 07 08; 4- or 8-byte sizes). -1 when there is none (the walk stops there).
+        static long ZipAfterDescriptor(byte[] buf, int len, long data, byte[] inner)
+        {
+            uint crc = Crc32Of(inner); ulong un = (ulong)inner.Length;
+            for (long p = data; p + 12 <= len; p++)
+            {
+                ulong d = (ulong)(p - data);
+                if (ZU32(buf, p) == 0x08074b50u)
+                {
+                    if (p + 16 <= len && ZU32(buf, p + 4) == crc && ZU32(buf, p + 8) == d && ZU32(buf, p + 12) == un) return p + 16;
+                    if (p + 24 <= len && ZU32(buf, p + 4) == crc && ZU64(buf, p + 8) == d && ZU64(buf, p + 16) == un) return p + 24;
+                }
+                if (ZU32(buf, p) == crc && ZU32(buf, p + 4) == d && ZU32(buf, p + 8) == un) return p + 12;
+                if (p + 20 <= len && ZU32(buf, p) == crc && ZU64(buf, p + 4) == d && ZU64(buf, p + 12) == un) return p + 20;
+            }
+            return -1;
+        }
+
+        void ScanZipLocalHeaders(string path, byte[] buf, int len, List<ScanHit> hits, int depth, Budget bud)
+        {
+            tCut = true;   // never clean: without the table of contents nobody can tell what is missing
+            // Each header is passed at most once (always forward) and at most 65,535 are walked - the most a plain zip can
+            // list. Entries that hold data also count against the archive's entry and byte budget, as in a readable zip.
+            long pos = 0; int headers = 0;
+            while (pos + 30 <= len && headers < 65535)
+            {
+                if (ZU32(buf, pos) != 0x04034b50u) break;   // the table of contents, a cut or anything else: the end
+                headers++;
+                int flags = ZU16(buf, pos + 6), method = ZU16(buf, pos + 8), nl = ZU16(buf, pos + 26), xl = ZU16(buf, pos + 28);
+                long csize = ZU32(buf, pos + 18), usize = ZU32(buf, pos + 22);
+                long nameAt = pos + 30, data = nameAt + nl + xl;
+                if (data > len) break;
+                bool desc = (flags & 8) != 0;
+                if (!desc && (csize == 0xFFFFFFFFL || usize == 0xFFFFFFFFL))
+                {
+                    // zip64: the real sizes are in the extra field 0x0001 (unpacked, then packed size - each only when its
+                    // header field says 0xFFFFFFFF). Without it the sizes cannot be known.
+                    bool got = false;
+                    for (long x = nameAt + nl; x + 4 <= data; )
+                    {
+                        int id = ZU16(buf, x), sz = ZU16(buf, x + 2); long v = x + 4;
+                        if (v + sz > data) break;
+                        if (id == 1)
+                        {
+                            long end = v + sz;
+                            if (usize == 0xFFFFFFFFL && v + 8 <= end) { usize = (long)Math.Min(ZU64(buf, v), (ulong)long.MaxValue); v += 8; }
+                            if (csize == 0xFFFFFFFFL && v + 8 <= end) { csize = (long)Math.Min(ZU64(buf, v), (ulong)long.MaxValue); v += 8; }
+                            got = csize != 0xFFFFFFFFL && usize != 0xFFFFFFFFL; break;
+                        }
+                        x = v + sz;
+                    }
+                    if (!got) break;
+                }
+                string name;
+                try { name = (flags & 0x800) != 0 ? Encoding.UTF8.GetString(buf, (int)nameAt, nl) : Encoding.GetEncoding(437).GetString(buf, (int)nameAt, nl); }
+                catch (Exception) { name = Encoding.ASCII.GetString(buf, (int)nameAt, nl); }
+                long next = -1;
+                if ((flags & 1) != 0 || (method != 0 && method != 8))
+                {
+                    // encrypted, or packed in a way not read here: not read; passed over when its length is known
+                    if (!desc && csize <= len - data) next = data + csize;
+                }
+                else if (method == 0)
+                {
+                    if (desc) break;   // stored, with its length only after the data: where it ends cannot be known
+                    long cap = Math.Min((long)MaxArchiveEntryBytes, bud.Bytes);
+                    if (cap <= 0) break;
+                    long have = Math.Min(csize, len - data);
+                    int n = (int)Math.Min(have, cap);
+                    if (n > 0)
+                    {
+                        if (!bud.Take(n)) break;
+                        var inner = new byte[n]; Buffer.BlockCopy(buf, (int)data, inner, 0, n);
+                        ScanInner(path + ">" + name, inner, hits, depth, bud);
+                    }
+                    if (have == csize) next = data + csize;   // otherwise the file is cut inside this entry
+                }
+                else
+                {
+                    // deflate: unpacked up to the cap. With flag bit 3 the packed length is not in the header: the stream is
+                    // read until it ends, and its data descriptor says where the next entry starts.
+                    long cap = Math.Min((long)MaxArchiveEntryBytes, bud.Bytes);
+                    if (cap <= 0) break;
+                    long inLen = desc ? len - data : Math.Min(csize, len - data);
+                    bool more = false, broken = false; byte[] inner;
+                    using (var o = new MemoryStream())
+                    {
+                        try
+                        {
+                            using (var src = new MemoryStream(buf, (int)data, (int)inLen, false))
+                            using (var ds = new DeflateStream(src, CompressionMode.Decompress))
+                            {
+                                var chunk = new byte[1 << 16]; int r;
+                                while ((r = ds.Read(chunk, 0, chunk.Length)) > 0)
+                                {
+                                    if (o.Length + r > cap) { o.Write(chunk, 0, (int)(cap - o.Length)); more = true; break; }
+                                    o.Write(chunk, 0, r);
+                                }
+                            }
+                        }
+                        catch (Exception) { broken = true; }   // damaged data: what came out before it is still checked
+                        inner = o.ToArray();
+                    }
+                    // Damaged data ends the walk (as in tar). An entry over the cap is checked in part, like in a readable
+                    // zip; the next one is still found when the header gave the packed length.
+                    if (!broken)
+                    {
+                        if (!desc) { if (inLen == csize) next = data + csize; }
+                        else if (!more) next = ZipAfterDescriptor(buf, len, data, inner);
+                    }
+                    if (inner.Length > 0)
+                    {
+                        if (!bud.Take(inner.Length)) break;
+                        ScanInner(path + ">" + name, inner, hits, depth, bud);
+                    }
+                }
+                if (next <= pos) break;   // always forward: no endless loop on a crafted header
+                pos = next;
             }
         }
 
