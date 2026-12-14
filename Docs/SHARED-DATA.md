@@ -71,7 +71,7 @@ Privacy and data, or the question after you play).
 | Machine.Windows | The Windows version and build number | `Windows 11 build 26100` |
 | Machine.Gpu | The model name of the graphics chip games run on (on a PC with two, the faster one) | `Example Graphics 4060` |
 | Machine.RamGB | How much memory (RAM) is installed in the PC, in GB | `32` |
-| Games[].Game | The game's name: its folder name in a game store's library (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot, Rockstar, Amazon, HoYoPlay), or its program's name (letters, digits, spaces and . _ + - only). A game found only by its program's name is never shared, and neither is a name with your user or PC name in it | `Example game` |
+| Games[].Game | The game's name: its folder name in a game store's library (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot, Rockstar, Amazon, HoYoPlay), YUMRAM's name for a game it knows, or its program's name (letters, digits, spaces and . _ + - only). A game YUMRAM recognised only because its program looks like a game is never shared, and neither is a name with your user or PC name in it | `Example game` |
 | Games[].CareLevel | YUMRAM's CPU care level while you played | `Balanced` |
 | Games[].Sessions, Minutes | How many times you played it and for how long in total | `3`, `145` |
 | Games[].CpuAvg, CpuMax | Average and highest processor load while playing, in % | `38`, `91` |

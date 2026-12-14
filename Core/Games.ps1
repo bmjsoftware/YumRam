@@ -458,6 +458,26 @@ function Get-YumGameKey {
 # 5.28.9 (CEO, I2): games whose program names are not the name people know (Get-YumGameKey's key -> the title).
 $script:YumKnownGameTitles=@{ lightyearfrontier='Lightyear Frontier'; marvelrivals='Marvel Rivals' }
 
+# 5.28.9 (CEO, #78 privacy MUST): YUMRAM's own list of games it knows - Config\default-config.json's KnownGames plus the
+# 5.28.8 additions (Core\Config.ps1). Fixed in the code: a name someone adds to their own KnownGames list is detected
+# as a game but never makes it shared. Tests\GameSwitchTest.ps1 checks the default config's list is all in here.
+$script:YumShippedKnownGames=@('cs2','csgo','valorant','VALORANT-Win64-Shipping','FortniteClient-Win64-Shipping','RocketLeague','r5apex','Apex','eldenring','Cyberpunk2077','Starfield','Fallout4','Fallout76','SkyrimSE','witcher3','helldivers2','bg3','HogwartsLegacy','palworld','javaw','Minecraft.Windows','GTA5','FiveM','RobloxPlayerBeta','Overwatch','OverwatchLauncher','DiabloIV','Destiny2','Warframe','TslGame','PUBG','cod','GenshinImpact','YuanShen','StarRail','ZenlessZoneZero','League of Legends','dota2','Marvel-Win64-Shipping','RustClient','PathOfExile','PathOfExileSteam','PathOfExile_x64','PathOfExile_x64Steam','FC25','FC26','RDR2','GTA5_Enhanced')
+$script:YumShippedKnownGameKeys=$null
+
+function Test-YumKnownGameName {
+    # 5.28.9 (CEO, #78): $true when a program or game name is one YUMRAM itself knows ($script:YumShippedKnownGames, or a
+    # game with a name of YUMRAM's own in $script:YumKnownGameTitles), compared by game key. Pure.
+    param([string]$Name)
+    $k=Get-YumGameKey $Name; if(-not $k){ return $false }
+    if($script:YumKnownGameTitles.ContainsKey($k)){ return $true }
+    if($null -eq $script:YumShippedKnownGameKeys){
+        $set=New-Object 'System.Collections.Generic.HashSet[string]'
+        foreach($g in $script:YumShippedKnownGames){ $gk=Get-YumGameKey $g; if($gk){ [void]$set.Add($gk) } }
+        $script:YumShippedKnownGameKeys=$set
+    }
+    return $script:YumShippedKnownGameKeys.Contains($k)
+}
+
 function Get-YumGameShownName {
     # The name a game session is saved and shared under: the install folder's title when known ("Lightyear Frontier"),
     # else the program's name without ".exe"; FarMech-Win64-Shipping is "Lightyear Frontier" either way. Pure.
@@ -570,7 +590,10 @@ function Update-YumGameState {
         if($Snapshot.Game.Detected){
             $gPid=[int]$Snapshot.Game.ProcessId; $gName=[string]$Snapshot.Game.ProcessName
             $title=''; try{ if($Snapshot.Game.PSObject.Properties['Title']){ $title=[string]$Snapshot.Game.Title } }catch{}
-            $local=$false; try{ if($Snapshot.Game.PSObject.Properties['Local']){ $local=[bool]$Snapshot.Game.Local } }catch{}
+            # 5.28.9 (CEO, #78 privacy MUST): kept on this PC only (Local) unless a game store's library named it (Title) or
+            # YUMRAM knows the game (Test-YumKnownGameName). A program found only through a "Games" folder or an Unreal
+            # "-Shipping" name keeps working here (priority, cleans, the Game page) but is never shared.
+            $local=-not ((-not [string]::IsNullOrWhiteSpace($title)) -or (Test-YumKnownGameName $gName))
             $shown=Get-YumGameShownName -ProcessName $gName -Title $title
             $s=$script:Yum.GameSession
             $start=$false; $since=$Now

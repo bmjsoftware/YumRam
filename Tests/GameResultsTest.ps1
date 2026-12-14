@@ -31,7 +31,7 @@ try{
     Assert-That (@(Get-YumGpuList).Count -ge 1) 'The graphics list reads this PC.'
 
     # ---- I2: the three real pairs, plus anti-cheat suffixes
-    $ses={ param($name,$mins,[hashtable]$x=@{}) $o=[ordered]@{Name=$name;Started=(Get-Date).AddHours(-1).ToString('o');Minutes=$mins;StartAvailableGB=8.2;MinAvailableGB=3.1;TopUps=1;FreedGB=0.4;CpuAvg=30;CpuMax=70;GpuMax=90;MaxTempC=80;Priority='Raised';OnBattery=$false;GpuState='Good';CareLevel='Balanced'}; foreach($k in $x.Keys){ $o[$k]=$x[$k] }; [pscustomobject]$o }
+    $ses={ param($name,$mins,[hashtable]$x=@{}) $o=[ordered]@{Name=$name;Local=$false;Started=(Get-Date).AddHours(-1).ToString('o');Minutes=$mins;StartAvailableGB=8.2;MinAvailableGB=3.1;TopUps=1;FreedGB=0.4;CpuAvg=30;CpuMax=70;GpuMax=90;MaxTempC=80;Priority='Raised';OnBattery=$false;GpuState='Good';CareLevel='Balanced'}; foreach($k in $x.Keys){ $o[$k]=$x[$k] }; [pscustomobject]$o }
     $machine=[pscustomobject]@{Cpu='AMD Ryzen 7 5800H with Radeon Graphics';CpuKey=(Get-YumCpuKey 'AMD Ryzen 7 5800H with Radeon Graphics');Cores=8;Threads=16;Hybrid=$false;Laptop=$true;Windows='Windows 11 build 26300'}
     $pairs=@(@('Marvel','Marvel-Win64-Shipping','Marvel Rivals'),@('Dreadmoor','Dreadmoor-Win64-Shipping','Dreadmoor'),@('LightyearFrontier','FarMech-Win64-Shipping','Lightyear Frontier'),@('SomeGame','SomeGame_BE','SomeGame'),@('Other','Other_EAC','Other'))
     foreach($p in $pairs){

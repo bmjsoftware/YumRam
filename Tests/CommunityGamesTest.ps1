@@ -151,7 +151,7 @@ try{
     # ---- 2. what is shared
     $script:Yum.ConfigDirectory=$tmp
     $now=Get-Date
-    $mk={ param($name,$mins,$care,$ago,$cpu,$hot) [pscustomobject]@{Name=$name;Started=$now.AddHours(-$ago).ToString('o');Minutes=$mins;UserGoalGB=4;GameGoalGB=3.5;StartAvailableGB=9.1;MinAvailableGB=2.4+$ago/10;TopUps=1;FreedGB=0.6;CpuAvg=$cpu;CpuMax=$cpu+30;GpuMax=97;MaxTempC=$hot;Priority='High';Device='Desktop';OnBattery=$false;GpuState='Good';GpuText='Runs on the GPU';GpuPath='C:\Users\Jer\Games\Secret Game\game.exe';CareLevel=$care} }
+    $mk={ param($name,$mins,$care,$ago,$cpu,$hot) [pscustomobject]@{Name=$name;Local=$false;Started=$now.AddHours(-$ago).ToString('o');Minutes=$mins;UserGoalGB=4;GameGoalGB=3.5;StartAvailableGB=9.1;MinAvailableGB=2.4+$ago/10;TopUps=1;FreedGB=0.6;CpuAvg=$cpu;CpuMax=$cpu+30;GpuMax=97;MaxTempC=$hot;Priority='High';Device='Desktop';OnBattery=$false;GpuState='Good';GpuText='Runs on the GPU';GpuPath='C:\Users\Jer\Games\Secret Game\game.exe';CareLevel=$care} }
     $sessions=@((& $mk 'DREADMOOR' 42.5 'Balanced' 30 35 78),(& $mk 'DREADMOOR' 20 'Balanced' 20 45 81),(& $mk 'helldivers2' 95 'Strong' 10 60 88),(& $mk 'Bad<Name>/C:\x' 5 'Weird' 5 10 $null))
     ConvertTo-Json -InputObject $sessions -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8
     $machine=[pscustomobject]@{Cpu='AMD Ryzen 7 7800X3D 8-Core Processor';CpuKey='amd ryzen 7 7800x3d 8-core processor';Cores=8;Threads=16;Hybrid=$false;CacheGroups=1;Laptop=$false;Windows='Windows 11 build 26300'}

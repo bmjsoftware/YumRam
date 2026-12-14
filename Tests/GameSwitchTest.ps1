@@ -90,7 +90,7 @@ try{
     Assert-That ((Test-YumGameSessionsPayload -Payload (& $okRow 'Jane Quest') -PersonalWords $pw) -ne '' -and (Test-YumGameSessionsPayload -Payload (& $okRow 'Fortnite') -PersonalWords $pw) -eq '') 'The payload check refuses a game name with the user or PC name in it.'
     $u=[string]$env:USERNAME
     if((@(Get-YumPersonalWords) | Where-Object { $_.Length -ge 3 }).Count){
-        $mine=@([pscustomobject]@{Name=('{0} Quest' -f ($u -replace '[^A-Za-z0-9]',''));Started='2026-12-14T10:00:00Z';Minutes=5;TopUps=0;CareLevel='Balanced';OnBattery=$false},[pscustomobject]@{Name='Fortnite';Started='2026-12-14T11:00:00Z';Minutes=5;TopUps=0;CareLevel='Balanced';OnBattery=$false})
+        $mine=@([pscustomobject]@{Name=('{0} Quest' -f ($u -replace '[^A-Za-z0-9]',''));Started='2026-12-14T10:00:00Z';Minutes=5;TopUps=0;CareLevel='Balanced';OnBattery=$false;Local=$false},[pscustomobject]@{Name='Fortnite';Started='2026-12-14T11:00:00Z';Minutes=5;TopUps=0;CareLevel='Balanced';OnBattery=$false;Local=$false})
         $pl=New-YumGameSessionsPayload -Sessions $mine -Machine ([pscustomobject]@{Cpu='QA CPU';CpuKey='qa';Cores=8;Threads=16;Hybrid=$false;Laptop=$true;Windows='26300'}) -Gpu '' -RamGB 16
         Assert-That ((@($pl.Games | ForEach-Object { $_.Game }) -join ',') -eq 'Fortnite') 'A game named after this PC''s user is left out of what is shared.'
     }
@@ -123,18 +123,45 @@ try{
     $loc={ param([datetime]$At,[int]$GamePid,[string]$Name,[bool]$Local) Update-YumGameState -Snapshot ([pscustomobject]@{Game=[pscustomobject]@{Detected=($GamePid -gt 0);ProcessId=$GamePid;ProcessName=$Name;Title='';Local=$Local};Memory=[pscustomobject]@{AvailableGB=6.0;TotalGB=15.7};CPU=20;GPU3D=50}) -Now $At -ParentOf $none -IsAlive $alive }
     for($i=0;$i -le 90;$i+=2){ & $loc $t.AddSeconds($i) 900 'Proj-Win64-Shipping' $true }
     for($i=92;$i -le 104;$i+=2){ & $loc $t.AddSeconds($i) 0 '' $false }
-    for($i=0;$i -le 90;$i+=2){ & $loc $t.AddMinutes(5).AddSeconds($i) 901 'Fortnite' $false }
+    for($i=0;$i -le 90;$i+=2){ & $loc $t.AddMinutes(5).AddSeconds($i) 901 'cs2' $false }
     for($i=92;$i -le 104;$i+=2){ & $loc $t.AddMinutes(5).AddSeconds($i) 0 '' $false }
     $saved=@(Read-YumJsonList -Path $sessFile)
     Assert-That ($saved.Count -eq 2 -and [string]$saved[0].Name -eq 'Proj' -and [bool]$saved[0].Local -and -not [bool]$saved[1].Local) ('Both games are saved here, the name-only one marked Local ({0}).' -f (($saved | ForEach-Object { '{0}/{1}' -f $_.Name,$_.Local }) -join ','))
     Assert-That ([double]$saved[0].Minutes -eq 1.5) ('Minutes end when the game was last seen, not after the 10 s wait ({0}).' -f $saved[0].Minutes)
     $share=@(Get-YumGameSessionsForSharing)
-    Assert-That ($share.Count -eq 1 -and [string]$share[0].Name -eq 'Fortnite') 'Only the store/known game is offered for sharing.'
+    Assert-That ($share.Count -eq 1 -and [string]$share[0].Name -eq 'cs2') 'Only the store/known game is offered for sharing.'
     $pl=New-YumGameSessionsPayload -Sessions $saved -Machine ([pscustomobject]@{Cpu='QA CPU';CpuKey='qa';Cores=8;Threads=16;Hybrid=$false;Laptop=$true;Windows='26300'}) -Gpu '' -RamGB 16
-    Assert-That ((@($pl.Games | ForEach-Object { $_.Game }) -join ',') -eq 'Fortnite') 'The share payload leaves a Local game out even when handed it.'
+    Assert-That ((@($pl.Games | ForEach-Object { $_.Game }) -join ',') -eq 'cs2') 'The share payload leaves a Local game out even when handed it.'
     # Close-YumGameSessionState: an unconfirmed session is dropped with one line; a confirmed one is saved.
     $script:Logs.Clear(); $script:Yum.GameSession=[hashtable]::Synchronized(@{Name='Blip';ProcessId=5;Started=$t;Confirmed=$false})
     Close-YumGameSessionState -Closed
     Assert-That ($null -eq $script:Yum.GameSession -and ($script:Logs -join '|') -match 'Blip PID 5 ran under 30 s' -and -not ($script:Logs -contains 'Game closed.')) 'Close-YumGameSessionState drops a session under 30 s.'
+    # 8. #78 privacy MUST (CEO): a program found only through a "Games" folder (or a "-Shipping" name) works here but is never
+    #    shared; a store library's title or a game YUMRAM knows is. QA's three paths.
+    & $reset; Remove-Item -LiteralPath $sessFile -Force -ErrorAction SilentlyContinue
+    $paths=@('D:\Games\Jane\SecretProject2026\SecretProject2026.exe','C:\Users\Jane.Smith\Games\MyStuff\run.exe','D:\Games\ClientX\ClientX_Confidential_Build.exe')
+    foreach($pp in $paths){ Assert-That ((Test-GameFolderPath -Name ([IO.Path]::GetFileNameWithoutExtension($pp)) -Path $pp) -and (Get-GameTitleFromPath -Path $pp) -eq '') ('Detected as a game, but with no store title: {0}' -f $pp) }
+    $cases=@(@(910,'SecretProject2026',''),@(911,'run',''),@(912,'ClientX_Confidential_Build',''),@(913,'cs2',''),@(914,'Hades','Hades'),@(915,'FarMech-Win64-Shipping',''))
+    $ttl={ param([datetime]$At,[int]$GamePid,[string]$Name,[string]$Title) Update-YumGameState -Snapshot ([pscustomobject]@{Game=[pscustomobject]@{Detected=($GamePid -gt 0);ProcessId=$GamePid;ProcessName=$Name;Title=$Title;Local=$false};Memory=[pscustomobject]@{AvailableGB=6.0;TotalGB=15.7};CPU=20;GPU3D=50}) -Now $At -ParentOf $none -IsAlive $alive }
+    $k=0
+    foreach($cs in $cases){
+        $t0=$t.AddMinutes(10+5*$k); $k++
+        for($i=0;$i -le 90;$i+=2){ & $ttl $t0.AddSeconds($i) $cs[0] $cs[1] $cs[2] }
+        for($i=92;$i -le 104;$i+=2){ & $ttl $t0.AddSeconds($i) 0 '' '' }
+    }
+    $saved=@(Read-YumJsonList -Path $sessFile)
+    $flags=($saved | ForEach-Object { '{0}/{1}' -f $_.Name,[bool]$_.Local }) -join ','
+    Assert-That ($flags -eq 'SecretProject2026/True,run/True,ClientX_Confidential_Build/True,cs2/False,Hades/False,Lightyear Frontier/False') ('All six are tracked here; only the store title and the games YUMRAM knows may be shared ({0}).' -f $flags)
+    $share=@(Get-YumGameSessionsForSharing)
+    Assert-That ((@($share | ForEach-Object { $_.Name }) -join ',') -eq 'cs2,Hades,Lightyear Frontier') ('Offered for sharing: {0}' -f (@($share | ForEach-Object { $_.Name }) -join ','))
+    $pl=New-YumGameSessionsPayload -Sessions $saved -Machine ([pscustomobject]@{Cpu='QA CPU';CpuKey='qa';Cores=8;Threads=16;Hybrid=$false;Laptop=$true;Windows='26300'}) -Gpu '' -RamGB 16
+    $games=(@($pl.Games | ForEach-Object { $_.Game }) | Sort-Object) -join ','
+    Assert-That ($games -eq 'cs2,Hades,Lightyear Frontier' -and ($pl | ConvertTo-Json -Depth 6) -notmatch 'Secret|ClientX|"run"') ('The payload: {0}' -f $games)
+    # Sessions saved by an older YUMRAM (no Local field): only games YUMRAM knows.
+    $old=@([pscustomobject]@{Name='SecretProject2026';Minutes=5;Started='2026-12-14T09:00:00'},[pscustomobject]@{Name='cs2';Minutes=5;Started='2026-12-14T09:10:00'},[pscustomobject]@{Name='Marvel Rivals';Minutes=5;Started='2026-12-14T09:20:00'},[pscustomobject]@{Name='run';Minutes=5;Started='2026-12-14T09:30:00'})
+    Assert-That ((@($old | Where-Object { Test-YumGameSessionShareable $_ } | ForEach-Object { $_.Name }) -join ',') -eq 'cs2,Marvel Rivals') 'Older saved sessions: only games YUMRAM knows are shareable.'
+    Assert-That ((Test-YumKnownGameName 'VALORANT-Win64-Shipping') -and (Test-YumKnownGameName 'FarMech-Win64-Shipping') -and (Test-YumKnownGameName 'League of Legends') -and -not (Test-YumKnownGameName 'Proj-Win64-Shipping') -and -not (Test-YumKnownGameName '')) 'Test-YumKnownGameName compares by game key.'
+    $dk=@((Get-Content -LiteralPath (Join-Path $repoRoot 'Config\default-config.json') -Raw | ConvertFrom-Json).KnownGames)
+    Assert-That ($dk.Count -gt 20 -and @($dk | Where-Object { $script:YumShippedKnownGames -notcontains [string]$_ }).Count -eq 0) ('The default config''s KnownGames are all on YUMRAM''s own list: missing {0}' -f (@($dk | Where-Object { $script:YumShippedKnownGames -notcontains [string]$_ }) -join ','))
 } finally { $script:Yum.ConfigDirectory=$savedDir; Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 'GameSwitchTest passed.'

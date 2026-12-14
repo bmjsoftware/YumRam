@@ -211,7 +211,8 @@ function Get-GameSnapshot {
             $fg=0; try{ $w=[YumRamForegroundNative]::GetForegroundWindow(); if($w -ne [IntPtr]::Zero){ $u=[uint32]0; [void][YumRamForegroundNative]::GetWindowThreadProcessId($w,[ref]$u); $fg=[int]$u } }catch{}
             $c=Select-GameHit -Hits $hits.ToArray() -ForegroundPid $fg
             # 5.28.9 (CEO, #78): Local = an Unreal "-Shipping" program found only by its name (no store library title) - it is
-            # tracked on this PC but never shared.
+            # tracked on this PC but never shared. Update-YumGameState (Core\Games.ps1) makes the final choice: shared only
+            # with a store library title or when YUMRAM knows the game.
             if($null -ne $c){ return [pscustomobject]@{ProcessId=[int]$c.ProcessId;ProcessName=[string]$c.ProcessName;Title=[string]$c.Title;Detected=$true;Local=([string]::IsNullOrWhiteSpace([string]$c.Title) -and [string]$c.ProcessName -match '(?i)-(Win64|WinGDK)-Shipping$')} }
         }
     } catch {}

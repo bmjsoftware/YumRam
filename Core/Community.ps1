@@ -166,6 +166,16 @@ function Test-YumHasField { param($Obj,[string]$Name) return (@(Get-YumFieldName
 function ConvertTo-YumHalfStep { param([double]$Value) return ([math]::Round($Value*2,0,[MidpointRounding]::AwayFromZero)/2) }
 function ConvertTo-YumFiveStep { param([double]$Value) return [int]([math]::Max(0,[math]::Min(100,[math]::Round($Value/5,0,[MidpointRounding]::AwayFromZero)*5))) }
 
+function Test-YumGameSessionShareable {
+    # 5.28.9 (CEO, #78 privacy MUST): a saved game session may be shared only when it was marked shareable when it was
+    # played (Local = $false: a store library's title or a game YUMRAM knows). A session saved by an older YUMRAM (no
+    # Local field) only when its name is a game YUMRAM knows - older copies also named games after any "Games" folder.
+    param($Session)
+    if($null -eq $Session){ return $false }
+    if(Test-YumHasField $Session 'Local'){ return (-not [bool]$Session.Local) }
+    return (Test-YumKnownGameName ([string]$Session.Name))
+}
+
 function Get-YumGameSessionsForSharing {
     # Game sessions on this PC (game-sessions.json, the last 20 of at least a minute) started after -Since.
     # 5.28.9 (CEO, #78): never a game found only by its program's name (Local) - those stay on this PC.
@@ -173,7 +183,7 @@ function Get-YumGameSessionsForSharing {
     $list=@()
     try{ $p=Get-YumGameSessionPath; if(Test-Path -LiteralPath $p){ $list=@(Read-YumJsonList -Path $p) } }catch{ $list=@() }
     $after=[datetime]::MinValue; if($Since){ try{ $after=[datetime]::Parse($Since,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) }catch{} }
-    return @($list | Where-Object { $null -ne $_ -and [double]$_.Minutes -ge 1 -and -not ((Test-YumHasField $_ 'Local') -and [bool]$_.Local) -and $(try{ [datetime]::Parse([string]$_.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -gt $after }catch{ $false }) })
+    return @($list | Where-Object { $null -ne $_ -and [double]$_.Minutes -ge 1 -and (Test-YumGameSessionShareable $_) -and $(try{ [datetime]::Parse([string]$_.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -gt $after }catch{ $false }) })
 }
 
 function New-YumGameSessionsPayload {
@@ -187,7 +197,7 @@ function New-YumGameSessionsPayload {
     # 5.28.9 (CEO, #78): never a game kept on this PC only (Local), never a name with the user or PC name in it.
     $rows=New-Object System.Collections.Generic.List[object]
     $personal=@(Get-YumPersonalWords)
-    $groups=@($Sessions | Where-Object { $null -ne $_ -and -not ((Test-YumHasField $_ 'Local') -and [bool]$_.Local) -and (Get-YumGameKey ([string]$_.Name)) } | Group-Object -Property { '{0}|{1}' -f (Get-YumGameKey ([string]$_.Name)),$(if([string]$_.CareLevel -in $script:YumCareLevels){[string]$_.CareLevel}else{'Balanced'}) })
+    $groups=@($Sessions | Where-Object { $null -ne $_ -and (Test-YumGameSessionShareable $_) -and (Get-YumGameKey ([string]$_.Name)) } | Group-Object -Property { '{0}|{1}' -f (Get-YumGameKey ([string]$_.Name)),$(if([string]$_.CareLevel -in $script:YumCareLevels){[string]$_.CareLevel}else{'Balanced'}) })
     foreach($g in $groups){
         $key,$care=$g.Name -split '\|',2
         $s=@($g.Group)
