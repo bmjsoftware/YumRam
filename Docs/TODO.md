@@ -171,18 +171,21 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
       (Security.ps1:31-42, 79-80); ransomware guard off, bad browser extension, open Wi-Fi (Security.ps1:111, 373,
       Vpn.ps1:218); [restart pending and drive failing already have buttons on Health: HealthPage.ps1:86-93]; "Not administrator: steps skipped" and
       Deep without admin (Dialogs.ps1:2757, MemoryReclaim.ps1:637); "Start without asking" not elevated (Dialogs.ps1:1017-1021).
-- [ ] (5.28.9, CEO release cut 2026-12-13) **Raw errors and jargon shown to users**: VPN error codes (WireGuard.ps1:157, 230, VpnTunnel.cs:459-471),
+- [ ] (5.30.0; moved from 5.28.9 by the CEO 2026-12-13 - most of it fixed in 5.28.8, the 5.28.9 notes list what is left as a known issue) **Raw errors and jargon shown to users**: VPN error codes (WireGuard.ps1:157, 230, VpnTunnel.cs:459-471),
       update failures with hashes (Updates.ps1:202, 342-343), NTSTATUS/SetProcessWorkingSetSizeEx in reclaim rows
       (MemoryReclaim.ps1:324, 525), research stack traces and "Complete: True" (Dialogs.ps1:1787, 2216, 2235), "PID",
       "WS reduced | Shortfall", "candidates/passes", "check YUMRAM.log" with no button (9 places in Dialogs.ps1).
-- [ ] **Main actions styled as faint ghost buttons**: power plan restore, graphics-chip fix, Play a game, Run a
+- [ ] (5.30.0, CEO 2026-12-13) **Main actions styled as faint ghost buttons**: power plan restore, graphics-chip fix, Play a game, Run a
       health check (MainWindow.xaml:209, 472-476), Check my connection, Update threat database (Vpn.xaml:42,
       Security.xaml:82), Add a game / New profile / Save (GameLaunches.xaml:23, 70, GameCpuProfiles.xaml:25).
 - [x] (done in 5.28.8, group 4: Get-YumCleanupUndoText) **Disk cleanup promises are wrong for some categories**: "Nothing to undo / your files are never here" also on
       Windows.old, FOUND.000, C:\AMD, C:\NVIDIA (DiskCleanupPage.ps1:182, 219).
 - [x] (fixed for 5.28.5) **Restart File Explorer without asking** (closes all folder windows, aborts copies) (ContextMenuDialog.ps1:93-94).
 - [x] (5.28.8, 67f9c61: "Not looked up yet" everywhere, no "Intelligence" on screen) **Intelligence uses two names for the same thing** (cards "Not checked yet" vs list "Review Queue") (Intelligence.xaml:81, 196).
-- [ ] (5.28.9, CEO release cut 2026-12-13) **Warnings lost when the tray icon is off** (Tray.ps1:216); "Share" needs a GitHub account (Community.ps1:87-94).
+- [ ] (5.30.0; moved from 5.28.9 by the CEO 2026-12-13, a known issue in the 5.28.9 notes) **Warnings lost when the tray icon is off** (Tray.ps1:216).
+      [x] "Share" needs a GitHub account: done in 631e140 - sharing goes to the results server, no GitHub route (Community.ps1:229-239; QA 2026-12-13).
+- [ ] (5.30.0, CEO 2026-12-13; found by QA) **"Report a problem" needs a GitHub account**: it opens GitHub's issue form (Core\Report.ps1:54),
+      which clashes with "no sign-ups". Offer a way to report a problem without an account.
 
 **Accessibility**
 
@@ -270,7 +273,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] **5.28.8 #5 (OnAccent) - also Follow Windows' accent** (done 2026-12-12): button text 4.5:1 at rest, hover and
   pressed in all 17 themes; a Windows accent too close to the window is shaded (the owner's orange FF8C00 on light
   Windows becomes B16100: 4.18:1 on the window, white text 4.59:1); status colours 4.5:1; System exception dropped.
-- [ ] **5.28.9 - the results server combines shared results itself** (owner via CEO, 2026-12-12: "Yes, automatic"; start
+- [ ] **5.30.0 (moved from 5.28.9, CEO 2026-12-13) - the results server combines shared results itself** (owner via CEO, 2026-12-12: "Yes, automatic"; start
   after the 5.28.8 freeze work): a daily Cloudflare cron in Server/community-worker.js builds Cpus/Games numbers in the
   Community/cpu-community.json shape from the sub: entries - only groups of 3+ different PCs, medians and counts only -
   into KV, served at public GET /summary; a private counts-only overview key for the CEO's Monday report (tell the CEO
@@ -306,7 +309,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   Launcher\YumramLauncher.cs ends in an empty catch. Log a missing key, an InstallLocation that differs (both paths) or the
   exception. Logging only, no start-time writes; a fresh small PR. Earlier full attempt (not to reuse as is): local branch
   wt-release5289-appsfix. The 5.15.7 seen on 2026-12-13 was the Claude app's private HKCU copy, not a bug.
-- [ ] **5.28.9 - VpnTunnelNamesTest covers only 9 of 33 pages** (QA, 2026-12-12): its "every control a page looks up is
+- [ ] **5.30.0 (moved from 5.28.9, CEO 2026-12-13) - VpnTunnelNamesTest covers only 9 of 33 pages** (QA, 2026-12-12): its "every control a page looks up is
   in its XAML" check only sees `foreach($n in '...'){ $ui[$n]=$window.FindName($n)` within 6 lines of the XAML load.
   Missed: Settings, About, DiskCleanup (no space after "{"), Startup, WindowsBloat, Diagnostics, Intelligence,
   MemoryReclaim, GameCpuProfiles, GameLaunches, ProgramInfo, the Dialogs.ps1 dialogs, MainWindow, and 93 single
@@ -337,7 +340,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (done in 5.28.8, group 6) **unknown saved theme name** (QA, 2026-12-12; not new): a saved name YUMRAM never had (e.g. 'Nonsense')
   still draws Classic's dark colours and no card is ticked in Settings. Map it to System (Follow Windows) in
   Resolve-YumThemeName and rewrite the config, like the merged names.
-- [ ] **5.28.9 - results server: remove /export** (CEO 2026-12-13): under the "Yes, automatic" plan nobody downloads
+- [ ] **5.30.0 (moved from 5.28.9, CEO 2026-12-13) - results server: remove /export** (CEO 2026-12-13): under the "Yes, automatic" plan nobody downloads
   individual results, so take the /export route (and exportAllowed) out of Server/community-worker.js; the CEO deletes
   the EXPORT_TOKEN secret when that deploys. Tools/Build-CommunityKnowledge.ps1 reads an export today - decide with
   the CEO what builds Community/cpu-community.json instead - DECIDED (owner's "Yes, automatic" plan, BMJ-Software
@@ -377,7 +380,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
     #6 small-laptop window size only if there is room before Wednesday's freeze.
   - 5.28.9: #1 Health check buttons that do the fix (a confirm step before anything that deletes or installs) and
     #2 "Let's check your PC" banner on Overview (read-only until [Fix them]), after #56 is retested.
-- [ ] **5.28.9 (CEO 2026-12-13): zips with a cut-off table of contents, read the way Windows' tar.exe does** (QA, Z6): a
+- [ ] **5.30.0 (moved from 5.28.9, CEO 2026-12-13): zips with a cut-off table of contents, read the way Windows' tar.exe does** (QA, Z6): a
   zip whose central directory is cut off opens in neither Explorer nor .NET (YUMRAM: "partly checked", never clean - true),
   but `tar -xf` still extracts its entries from the local headers. When ZipArchive cannot read the directory, walk the
   local headers (50 4B 03 04, name, method 0/8, sizes; data-descriptor flag = deflate until the stream ends / next
