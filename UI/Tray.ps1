@@ -275,7 +275,8 @@ function Send-YumNoticeWithoutTray {
         try{ $w.Add_Activated({ try{ [void](Show-YumHeldNotices) }catch{} }) }catch{}
     }
     if($vis){ try{ [void][YumFlashNative]::FlashUntilFront((New-Object System.Windows.Interop.WindowInteropHelper($w)).Handle) }catch{} }
-    try{ Write-YumLog ('Kept for when YUMRAM is opened (no tray icon): {0}' -f $line) }catch{}
+    # 5.28.9 (QA/CEO): only the title goes to the log - a message's text can hold a Wi-Fi name.
+    try{ Write-YumLog ('Kept for when YUMRAM is opened (no tray icon): {0}' -f $Title) }catch{}
     return $route
 }
 

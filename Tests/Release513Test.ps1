@@ -40,6 +40,60 @@ try{
     $env:USERNAME='Al'
     Assert-That ((Protect-YumReportText 'Also Al and Alpha') -eq 'Also Al and Alpha') 'A short user name (under 3 letters) is not hunted inside words.'
 } finally { $env:USERNAME=$savedUser }
+# 1c. 5.28.9 (QA/CEO, MUST): no Wi-Fi name in the report - the old log lines (5.28.8 and older) are cleaned, and
+#     YUMRAM no longer writes the name to the log at all.
+$oldLines=@(
+    @('[2026-12-01 10:00:00] Open Wi-Fi warning: Joe''s Cafe Guest - 5G','[2026-12-01 10:00:00] Open Wi-Fi warning: <network>',@('Joe','Cafe','Guest','5G')),
+    @('Open Wi-Fi "Airport Free WiFi" - YUMRAM connected your VPN (Free VPN).','Open Wi-Fi <network> - YUMRAM connected your VPN (Free VPN).',@('Airport')),
+    @('Open Wi-Fi "Hotel Lobby": your VPN server (Home) did not answer, so YUMRAM turned it off again.','Open Wi-Fi <network>: your VPN server',@('Hotel','Lobby')),
+    @('Kept for when YUMRAM is opened (no tray icon): YUMRAM - open Wi-Fi: "Library-Public" is an open Wi-Fi (no password) and no VPN is on.','<network> is an open Wi-Fi (no password)',@('Library'))
+)
+foreach($c in $oldLines){
+    $o=Protect-YumReportText $c[0]
+    Assert-That ($o.Contains($c[1])) ("Wi-Fi cleaner: [{0}] -> [{1}], expected to contain [{2}]." -f $c[0],$o,$c[1])
+    foreach($bad in $c[2]){ Assert-That ($o.IndexOf($bad,[StringComparison]::OrdinalIgnoreCase) -lt 0) ("Wi-Fi cleaner left [{0}] in [{1}]." -f $bad,$o) }
+}
+Assert-That ((Protect-YumReportText 'Wi-Fi adapter reset (Intel Wi-Fi 6 AX201)') -ceq 'Wi-Fi adapter reset (Intel Wi-Fi 6 AX201)') 'A line about Wi-Fi without a name stays as it was.'
+# What YUMRAM writes now: the open Wi-Fi watch, every way it ends, and a message kept while there is no tray icon.
+$script:logged=New-Object System.Collections.Generic.List[string]; $script:shown=New-Object System.Collections.Generic.List[string]; $script:giveUp=$false
+function Write-YumLog { param([string]$Message) $script:logged.Add($Message) }
+function Show-YumTrayNotice { param([string]$Title,[string]$Text,[switch]$Warning,[string]$OnClick) $script:shown.Add($Text) }
+function Show-YumToast { param([string]$Text,[string]$Kind,[double]$Seconds) $script:shown.Add($Text) }
+function Get-YumVpnState { [pscustomobject]@{HomeOrgs=@();HomeDns=@();WarnedWifi=@()} }
+function Save-YumVpnState { param($State) }
+function Register-YumVpnAutoFailure { param([string]$Sig) [pscustomobject]@{GiveUp=$script:giveUp} }
+function Set-YumVpnAutoHold { param([string]$Why,[string]$Sig) }
+function Get-YumOpenVpnPageState { $null }
+$ssid='Cafe "Bean" Guest'
+$place=[pscustomobject]@{Name=$ssid;Open=$true}
+$tun=[pscustomobject]@{Name='t1';Label='Free VPN'}
+$cases=@(
+    @{R=[pscustomobject]@{Place=$place;VpnUp=$false;Tried=$true;Tunnel=$tun;Ok=$true;Off=$false};G=$false;Want='^An open Wi-Fi network - YUMRAM connected your VPN \(Free VPN\)\.$'},
+    @{R=[pscustomobject]@{Place=$place;VpnUp=$false;Tried=$true;Tunnel=$tun;Ok=$false;Off=$true};G=$false;Want='^An open Wi-Fi network: your VPN server \(Free VPN\) did not answer, so YUMRAM turned it off again\.'},
+    @{R=[pscustomobject]@{Place=$place;VpnUp=$false;Tried=$true;Tunnel=$tun;Ok=$false;Off=$true};G=$true;Want='^An open Wi-Fi network: your VPN server \(Free VPN\) did not answer, so YUMRAM stopped trying'},
+    @{R=[pscustomobject]@{Place=$place;VpnUp=$false;Tried=$true;Tunnel=$tun;Ok=$false;Off=$false};G=$false;Want='^An open Wi-Fi network: your VPN server \(Free VPN\) did not answer and YUMRAM could not turn it off\.'},
+    @{R=[pscustomobject]@{Place=$place;VpnUp=$false;Tried=$false;Tunnel=$null;Ok=$false;Off=$false};G=$false;Want='^Warned: this PC joined an open Wi-Fi network \(no password\) with no VPN on\.$'}
+)
+foreach($k in $cases){
+    $script:logged.Clear(); $script:giveUp=$k.G
+    Complete-YumOpenWifiWatch -Sig 'sig' -Result $k.R
+    Assert-That ($script:logged.Count -eq 1 -and $script:logged[0] -match $k.Want) ('Open Wi-Fi log line: [{0}]' -f ($script:logged -join ' // '))
+    Assert-That (@($script:logged | Where-Object { $_.Contains('Bean') -or $_.Contains('Cafe') }).Count -eq 0) ('The Wi-Fi name is not in the log: [{0}]' -f ($script:logged -join ' // '))
+}
+Assert-That (@($script:shown | Where-Object { $_.Contains($ssid) }).Count -ge 3) 'You still see the Wi-Fi''s name in the notices.'
+$script:logged.Clear(); $savedWin=$script:Yum.Window; $savedHeld=$script:Yum['HeldNotices']
+try{
+    $script:Yum.Window=$null; $script:Yum['HeldNotices']=$null
+    [void](Send-YumNoticeWithoutTray -Title 'YUMRAM - open Wi-Fi' -Text ('"{0}" is an open Wi-Fi (no password) and no VPN is on.' -f $ssid))
+    Assert-That ($script:logged.Count -eq 1 -and $script:logged[0] -ceq 'Kept for when YUMRAM is opened (no tray icon): YUMRAM - open Wi-Fi') ('A kept message logs its title only: [{0}]' -f ($script:logged -join ' // '))
+    Assert-That ([string]$script:Yum['HeldNotices'][0].Line -match 'Bean') 'The kept message itself still names the Wi-Fi for you.'
+} finally { $script:Yum.Window=$savedWin; $script:Yum['HeldNotices']=$savedHeld }
+# No other place writes a network's name to the log.
+foreach($f in @(Get-ChildItem -LiteralPath (Join-Path $root 'Core'),(Join-Path $root 'UI'),(Join-Path $root 'App') -Filter '*.ps1' -File)){
+    $n=0; foreach($l in [IO.File]::ReadAllLines($f.FullName)){ $n++
+        if($l -match 'Write-YumLog' -and $l -match '(?i)\$wifi\b|\.Ssid\b|Place\.Name|\$pl\.Name|WarnedWifi'){ throw ('{0}:{1} may write a Wi-Fi name to the log.' -f $f.Name,$n) } }
+}
+
 # 2. Real details from this PC, scrubbed.
 $d=Get-YumReportDetails
 Assert-That ($d.Version -eq [string]$script:Yum.Config.Version) 'Version is the running version.'

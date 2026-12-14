@@ -20,6 +20,12 @@ function Protect-YumReportText {
     foreach($pair in @(@($env:USERPROFILE,'%USERPROFILE%'),@($env:LOCALAPPDATA,'%LOCALAPPDATA%'),@($env:APPDATA,'%APPDATA%'))){
         if(-not [string]::IsNullOrWhiteSpace($pair[0])){ $t=[regex]::Replace($t,[regex]::Escape([string]$pair[0]),[string]$pair[1].Replace('$','$$'),'IgnoreCase') }
     }
+    # 5.28.9 (QA/CEO, MUST): Wi-Fi names that YUMRAM 5.28.8 and older wrote to the log: everything after
+    # "Open Wi-Fi warning: " to the end of the line, a quoted name after "Wi-Fi", and a quoted name before
+    # "is an open Wi-Fi" (a kept message's text).
+    $t=[regex]::Replace($t,'(?i)(Open Wi-Fi warning: )[^\r\n]*','$1<network>')
+    $t=[regex]::Replace($t,'(?i)(Wi-?Fi\s*)"[^"\r\n]*"','$1<network>')
+    $t=[regex]::Replace($t,'(?i)"[^"\r\n]*"(?=\s+is an open Wi-?Fi)','<network>')
     # E-mail addresses that a program name or path might contain.
     $t=[regex]::Replace($t,'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}','<email>')
     # Account IDs (a local or Microsoft account, and a work or school account) - e.g. inside YUMRAM NoPrompt's folder.

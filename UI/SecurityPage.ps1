@@ -1463,10 +1463,13 @@ function Invoke-YumOpenWifiWatch {
 
 function Complete-YumOpenWifiWatch {
     # 5.28.6 (GitHub #38): the background look is done (window thread) - say what happened, once.
+    # 5.28.9 (QA/CEO, MUST): the Wi-Fi's name is shown to you (notice, toast) but never written to YUMRAM.log - the
+    # log says "an open Wi-Fi network". Tests\Release513Test.ps1.
     param([string]$Sig,$Result)
     $script:Yum['WifiWatchBusy']=$false
     if($null -eq $Result -or $null -eq $Result.Place -or -not $Result.Place.Open -or $Result.VpnUp){ return }
     $wifi=[string]$Result.Place.Name
+    $named=('Open Wi-Fi "{0}"' -f $wifi)
     if($Result.Tried){
         $label=[string]$Result.Tunnel.Label; $m=''
         if($Result.Ok){
@@ -1484,7 +1487,7 @@ function Complete-YumOpenWifiWatch {
                 $m=('Open Wi-Fi "{0}": your VPN server ({1}) did not answer, so YUMRAM turned it off again. It tries once more in 2 minutes.' -f $wifi,$label)
             }
         }
-        try{ Write-YumLog $m }catch{}
+        try{ Write-YumLog ('An open Wi-Fi network'+$m.Substring($named.Length)) }catch{}
         try{ $pg=Get-YumOpenVpnPageState; if($pg -and $pg['Ui']){ Update-YumWireGuardRows -State $pg } }catch{}
         return
     }
@@ -1495,7 +1498,7 @@ function Complete-YumOpenWifiWatch {
     $msg=('"{0}" is an open Wi-Fi (no password) and no VPN is on. Anyone nearby can read what is not encrypted - connect your VPN first.' -f $wifi)
     try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text $msg }catch{}
     try{ Show-YumToast -Text ('Open Wi-Fi "{0}" - turn on your VPN' -f $wifi) }catch{}
-    try{ Write-YumLog ('Open Wi-Fi warning: {0}' -f $wifi) }catch{}
+    try{ Write-YumLog 'Warned: this PC joined an open Wi-Fi network (no password) with no VPN on.' }catch{}
 }
 
 # ------------------------------------------------------------------ 5.27.5: YUMRAM Guard
