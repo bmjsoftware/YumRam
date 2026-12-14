@@ -58,6 +58,8 @@
 - **Settings > Appearance:** Apply with a new theme asks to restart again (it stopped asking in 5.28.7). The page names
   a saved theme that shows after a restart, the cards sit in two columns with the picked one clearly marked, and the
   arrow keys move between them.
+- **Themes:** Classic purple is now Lavender, with a new Lavender light; Crimson is a true deep red; OLED black is merged
+  into Dark (already near-black); the taskbar and shortcut icons follow the new colours.
 - **Every warning has its fix button:** turn on YUMRAM protection, turn on ransomware guard, open the browser's
   extensions page for a known-bad extension, connect the VPN on an open Wi-Fi, and restart as administrator where a
   step needs it.

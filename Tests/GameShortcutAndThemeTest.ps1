@@ -137,7 +137,7 @@ try{
     $items=@($tl.ItemsSource); $at=@{}; foreach($it in $items){ $at[[string]$it.Name]=$it }
     Assert-That ([string]$items[0].Name -eq 'System' -and $at.System.Span -eq 2 -and $at.System.Row -eq 0) 'Follow Windows is the first row, full width.'
     Assert-That ($at.Dark.Row -eq 1 -and $at.Dark.Column -eq 0 -and $at.Light.Row -eq 1 -and $at.Light.Column -eq 1) 'Then Dark | Light.'
-    foreach($n in @('Bubblegum','Midnight','Ocean','Forest','Sunset','Crimson')){ Assert-That ($at[$n].Row -eq $at[$n+'Light'].Row -and $at[$n].Column -eq 0 -and $at[$n+'Light'].Column -eq 1) ("$n | ${n}Light on one row.") }
+    foreach($n in @('Bubblegum','Lavender','Midnight','Ocean','Forest','Sunset','Crimson')){ Assert-That ($at[$n].Row -eq $at[$n+'Light'].Row -and $at[$n].Column -eq 0 -and $at[$n+'Light'].Column -eq 1) ("$n | ${n}Light on one row.") }
     $rows=@($items | Group-Object Row); Assert-That (@($rows | Where-Object { $_.Count -gt 2 }).Count -eq 0 -and @($items | Where-Object { $_.Span -eq 1 -and $_.Column -gt 1 }).Count -eq 0) 'Never more than two cards on a row.'
     Assert-That ((@($items | ForEach-Object { '{0}/{1}' -f $_.Row,$_.Column } | Sort-Object -Unique)).Count -eq $items.Count) 'No two cards in the same place.'
     foreach($scale in 1.0,1.25,1.5){
