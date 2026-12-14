@@ -224,5 +224,5 @@ function Show-YumWindowsBloat {
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()
         }
-    } catch { Write-YumLogException -Context 'Windows bloat page failed' -Exception $_.Exception; Show-YumMessage -Message ("Windows bloat could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Windows bloat' -Buttons 'OK' -Icon 'Error' }
+    } catch { [void](Show-YumOpenProblem -What 'Windows bloat' -ErrorInfo $_ -Context 'Windows bloat page failed' -OnRetry { Show-YumWindowsBloat }) }   # 5.28.9 (TODO 174)
 }

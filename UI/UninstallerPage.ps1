@@ -423,7 +423,7 @@ function Start-YumProgramLookup {
     # 5.28.7: "Look it up" opens its own window (it was a line of text under the buttons).
     param([hashtable]$State)
     try{ [void](Show-YumProgramInfoWindow -State $State) }
-    catch{ Write-YumLogException -Context 'Program info window failed' -Exception $_.Exception; Show-YumMessage -Message ("The window could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - What is it?' -Buttons 'OK' -Icon 'Error' }
+    catch{ [void](Show-YumOpenProblem -What 'The "What is it?" window' -ErrorInfo $_ -Context 'Program info window failed' -RetryArgument $State -OnRetry { param($st) Start-YumProgramLookup -State $st }) }   # 5.28.9 (TODO 174)
 }
 
 function Stop-YumProgramInfoLookup {
@@ -551,5 +551,5 @@ function Show-YumUninstaller {
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()
         }
-    } catch { Write-YumLogException -Context 'Uninstall page failed' -Exception $_.Exception; Show-YumMessage -Message ("Uninstall programs could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Uninstall programs' -Buttons 'OK' -Icon 'Error' }
+    } catch { [void](Show-YumOpenProblem -What 'Uninstall programs' -ErrorInfo $_ -Context 'Uninstall page failed' -OnRetry { Show-YumUninstaller }) }   # 5.28.9 (TODO 174)
 }

@@ -39,6 +39,7 @@ function Start-YumElevated {
         # 5.28.4 (GitHub #16): the admin-only copy hands over to the user's YUMRAM when it no longer matches it; an
         # administrator start of the user's YUMRAM sets up, repairs or refreshes the no-prompt copy (Core\Elevation.ps1).
         try{ if((Test-YumRunningProtected) -and (Start-YumInstalledCopyForRepair)){ return $false } }catch{}
+        try{ [void](Complete-YumPendingElevationChoice) }catch{}   # 5.28.9: a Settings choice saved before "Restart as administrator"
         try{ Invoke-YumElevationUpkeep }catch{}
         return $true
     }

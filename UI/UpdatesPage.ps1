@@ -635,7 +635,7 @@ function Show-YumUpdates {
             $always=($s.Name -eq 'HoldAlways')
             Set-YumAppHold -Id ([string]$r.Data.Id) -Source ([string]$r.Data.Source) -Mode $(if($always){'Always'}else{'Version'}) -Version ([string]$r.Data.Available) -Name ([string]$r.Data.Name)
             [void]$st.Picked.Remove([string]$r.Key); Update-YumProgramRowsFromState -State $st; Update-YumUpdatesList -State $st
-            $st.Ui.Details.Text=$(if($always){'{0} will be left as it is. Select it to update it again.' -f $r.Data.Name}else{'Version {0} of {1} is skipped. A newer version will be offered.' -f $r.Data.Available,$r.Data.Name}) }catch{ $s.Tag.Ui.Details.Text=('Not done: {0}' -f $_.Exception.Message) } }
+            $st.Ui.Details.Text=$(if($always){'{0} will be left as it is. Select it to update it again.' -f $r.Data.Name}else{'Version {0} of {1} is skipped. A newer version will be offered.' -f $r.Data.Available,$r.Data.Name}) }catch{ try{Write-YumLogException -Context 'Updates: skip or keep' -Exception $_.Exception}catch{}; $s.Tag.Ui.Details.Text=('Not done. {0}' -f (ConvertTo-YumPlainError $_)) } }
         $ui.HoldVersion.Add_Click($hold); $ui.HoldAlways.Add_Click($hold)
         $ui.AutoUpdate.IsChecked=[bool]$script:Yum.Config['AppAutoUpdate']
         $ui.AutoUpdate.Add_Click({param($s,$e) try{
@@ -651,7 +651,7 @@ function Show-YumUpdates {
             if(-not $dlg.ShowDialog($st.Window)){ return }
             $st.Ui.Details.Text='Saving the program list...'
             Start-YumUpdatesJob -State $st -Argument @{Winget=$w;Path=$dlg.FileName} -Work { param($a) Export-YumWingetList -Winget $a.Winget -Path $a.Path } -Done { param($st2,$res) $r=$res | Select-Object -First 1; $st2.Ui.Details.Text=$(if($r -and $r.Ok){'{0} Open it on the new PC with "Install from a list".' -f $r.Text}elseif($r){'Not saved: '+$r.Text}else{'Not saved.'}) }
-        }catch{ $s.Tag.Ui.Details.Text=('Not done: {0}' -f $_.Exception.Message) } })
+        }catch{ try{Write-YumLogException -Context 'Updates: skip or keep' -Exception $_.Exception}catch{}; $s.Tag.Ui.Details.Text=('Not done. {0}' -f (ConvertTo-YumPlainError $_)) } })
         $ui.ImportList.Add_Click({param($s,$e) try{
             $st=$s.Tag; $w=Get-YumWingetPath; if(-not $w){ $st.Ui.Details.Text='WinGet (App Installer) is not on this PC.'; return }
             $dlg=New-Object Microsoft.Win32.OpenFileDialog; $dlg.Filter='Program list (*.json)|*.json'; $dlg.InitialDirectory=[Environment]::GetFolderPath('Desktop')
@@ -669,11 +669,11 @@ function Show-YumUpdates {
                 $n=@($rows | Where-Object { $_.Action -eq 'install' }).Count
                 $st2.Ui.Details.Text=('{0} programs in the list, {1} not on this PC yet - tick the ones to install.{2}' -f @($rows).Count,$n,$(if(@($r.Problems).Count){' '+(@($r.Problems) -join ' ')}else{''}))
             }
-        }catch{ $s.Tag.Ui.Details.Text=('Not done: {0}' -f $_.Exception.Message) } })
+        }catch{ try{Write-YumLogException -Context 'Updates: skip or keep' -Exception $_.Exception}catch{}; $s.Tag.Ui.Details.Text=('Not done. {0}' -f (ConvertTo-YumPlainError $_)) } })
         Start-YumUpdatesLoad -State $state
         if(-not (Enter-YumPage -Key 'Updates' -Window $window -Persistent)){
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()
         }
-    } catch { Write-YumLogException -Context 'Updates page failed' -Exception $_.Exception; Show-YumMessage -Message ("Updates could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Updates' -Buttons 'OK' -Icon 'Error' }
+    } catch { [void](Show-YumOpenProblem -What 'Updates' -ErrorInfo $_ -Context 'Updates page failed' -OnRetry { Show-YumUpdates }) }   # 5.28.9 (TODO 174)
 }

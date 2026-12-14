@@ -444,7 +444,7 @@ function Invoke-YumGameCpuApply {
         return $null
     }
     $st.Pids[$ProcessId]=$true
-    Set-YumGameCpuStatus $GameProfile.Name ('applied to {0} (PID {1}): {2}{3}.' -f $Name,$ProcessId,($done -join ', '),$(if($why){'; '+$why}else{''})) 'Good'
+    Set-YumGameCpuStatus $GameProfile.Name ('applied to {0}: {1}{2}.' -f $Name,($done -join ', '),$(if($why){'; '+$why}else{''})) 'Good'
     return $rec
 }
 

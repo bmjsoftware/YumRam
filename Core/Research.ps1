@@ -1567,8 +1567,10 @@ function Invoke-YumResearch {
                 $r|Add-Member -NotePropertyName ResearchComplete -NotePropertyValue $true -Force
                 $r|Add-Member -NotePropertyName ResearchPerformed -NotePropertyValue ([bool]$didResearch) -Force
                 $r|Add-Member -NotePropertyName ResearchExhausted -NotePropertyValue $true -Force
-                $r|Add-Member -NotePropertyName ResearchReason -NotePropertyValue ('Research failed in {0} [{1}]: {2}; item was terminally quarantined for diagnostics/retry.' -f $stageText,$errType,$errText) -Force
-                $r|Add-Member -NotePropertyName ResearchErrorState -NotePropertyValue (('{0}: {1}' -f $errType,$errText)) -Force
+                # 5.28.9 (TODO 174): plain words on screen; the stage, error type and message go to the log.
+                try{ Write-YumLog ('Research failed for {0} in {1} [{2}]: {3}' -f [string]$r.Name,$stageText,$errType,$errText) }catch{}
+                $r|Add-Member -NotePropertyName ResearchReason -NotePropertyValue 'The lookup did not work this time. YUMRAM leaves this item alone and looks it up again on the next scan.' -Force
+                $r|Add-Member -NotePropertyName ResearchErrorState -NotePropertyValue 'The lookup did not work this time.' -Force
                 $r|Add-Member -NotePropertyName ResearchRunDisposition -NotePropertyValue 'Error' -Force
             } catch {}
         }

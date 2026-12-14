@@ -732,6 +732,26 @@ function Invoke-YumSecurityAction {
                 $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
                 $State.Guard=@(ConvertTo-YumGuardRows); Start-YumSecurityLoad -State $State
             }
+            'ransomon' {
+                # 5.28.9 (TODO 170): the Ransomware guard row's button - the same switch as the tick box under Scanner settings.
+                Enable-YumRansomGuard
+                try{ $ui.RansomGuardBox.IsChecked=$true }catch{}
+                $msg='Ransomware guard is on - a program that locks the hidden decoy files is paused within moments'
+                $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
+                Start-YumSecurityLoad -State $State
+            }
+            'openext' {
+                # 5.28.9 (TODO 170): a known-malicious extension - its browser's extensions page, at that extension.
+                $d=$r.Data; $c=Get-YumExtensionPageCommand -Browser ([string]$d.Browser) -ProfileDir ([string]$d.Profile) -Id ([string]$d.Id)
+                if($null -eq $c){ return }
+                if($c.Exe){
+                    Start-Process -FilePath $c.Exe -ArgumentList $c.Arguments
+                    $ui.Details.Text=('{0} is opening its extensions page. Find {1} and click Remove.' -f $c.Browser,[string]$d.Name)
+                } else {
+                    try{ Set-Clipboard -Value $c.Url }catch{}
+                    $ui.Details.Text=('YUMRAM could not find {0} on this PC. Open {0}, paste {1} into the address bar (it is copied) and press Enter, then click Remove on {2}.' -f $c.Browser,$c.Url,[string]$d.Name)
+                }
+            }
             'openvpn' { Open-YumPage -Key 'Vpn' }   # 5.28.7: YUMRAM's own VPN, not another app
             'ownquick' { Start-YumClamScanRun -State $State -Kind Quick }   # 5.28.7: YUMRAM's own scan, not another scanner
             'clamremove' {
@@ -751,7 +771,7 @@ function Invoke-YumSecurityAction {
                 $on=-not ($script:Yum.Config['GuardEnabled'] -ne $false)
                 $script:Yum.Config['GuardEnabled']=$on; [void](Save-YumConfig)
                 if($on){ $script:Yum.GuardKnown=@{} }   # start fresh: what is already running is not re-checked
-                $msg=$(if($on){'YUMRAM Guard is on - programs are checked as they start'}else{'YUMRAM Guard is off'})
+                $msg=$(if($on){'YUMRAM Guard is on - programs are checked within a few seconds of starting (during a game, once it closes)'}else{'YUMRAM Guard is off'})
                 $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
                 $State.Guard=@(ConvertTo-YumGuardRows); Update-YumSecurityList -State $State; Update-YumSecurityExplanation -State $State
             }
@@ -1481,10 +1501,13 @@ function Invoke-YumOpenWifiWatch {
 
 function Complete-YumOpenWifiWatch {
     # 5.28.6 (GitHub #38): the background look is done (window thread) - say what happened, once.
+    # 5.28.9 (QA/CEO, MUST): the Wi-Fi's name is shown to you (notice, toast) but never written to YUMRAM.log - the
+    # log says "an open Wi-Fi network". Tests\Release513Test.ps1.
     param([string]$Sig,$Result)
     $script:Yum['WifiWatchBusy']=$false
     if($null -eq $Result -or $null -eq $Result.Place -or -not $Result.Place.Open -or $Result.VpnUp){ return }
     $wifi=[string]$Result.Place.Name
+    $named=('Open Wi-Fi "{0}"' -f $wifi)
     if($Result.Tried){
         $label=[string]$Result.Tunnel.Label; $m=''
         if($Result.Ok){
@@ -1502,7 +1525,7 @@ function Complete-YumOpenWifiWatch {
                 $m=('Open Wi-Fi "{0}": your VPN server ({1}) did not answer, so YUMRAM turned it off again. It tries once more in 2 minutes.' -f $wifi,$label)
             }
         }
-        try{ Write-YumLog $m }catch{}
+        try{ Write-YumLog ('An open Wi-Fi network'+$m.Substring($named.Length)) }catch{}
         try{ $pg=Get-YumOpenVpnPageState; if($pg -and $pg['Ui']){ Update-YumWireGuardRows -State $pg } }catch{}
         return
     }
@@ -1513,7 +1536,7 @@ function Complete-YumOpenWifiWatch {
     $msg=('"{0}" is an open Wi-Fi (no password) and no VPN is on. Anyone nearby can read what is not encrypted - connect your VPN first.' -f $wifi)
     try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text ($msg+' Click to open the VPN page, then press Connect.') -Warning -OnClick 'vpn' }catch{}   # 5.28.9 (TODO 170): opens the VPN page
     try{ Show-YumToast -Text ('Open Wi-Fi "{0}" - turn on your VPN' -f $wifi) }catch{}
-    try{ Write-YumLog ('Open Wi-Fi warning: {0}' -f $wifi) }catch{}
+    try{ Write-YumLog 'Warned: this PC joined an open Wi-Fi network (no password) with no VPN on.' }catch{}
 }
 
 # ------------------------------------------------------------------ 5.27.5: YUMRAM Guard
@@ -1783,7 +1806,7 @@ function Show-YumVpn {
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()
         }
-    } catch { Write-YumLogException -Context 'VPN page failed' -Exception $_.Exception; Show-YumMessage -Message ("The VPN page could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - VPN' -Buttons 'OK' -Icon 'Error' }
+    } catch { [void](Show-YumOpenProblem -What 'The VPN page' -ErrorInfo $_ -Context 'VPN page failed' -OnRetry { Show-YumVpn }) }   # 5.28.9 (TODO 174)
 }
 
 function Show-YumSecurity {
@@ -1837,7 +1860,7 @@ function Show-YumSecurity {
         $ui.ClamWeekly.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamWeeklyScan']=[bool]$s.IsChecked; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($s.IsChecked){'YUMRAM will run a quick scan once a week'}else{'Weekly quick scan turned off'}) }catch{} }catch{} })
         # 5.27.9: ransomware guard (on by default; off removes the decoy files).
         $ui.RansomGuardBox.IsChecked=(Test-YumRansomGuardOn)
-        $ui.RansomGuardBox.Add_Click({param($s,$e) try{ $on=[bool]$s.IsChecked; $script:Yum.Config['RansomGuard']=$on; [void](Save-YumConfig); if($on){ $script:Yum['RansomGuardStart']=(Get-Date).AddSeconds(-30); $script:Yum['RansomGuardTried']=$false; Invoke-YumRansomGuardWatch }else{ Stop-YumRansomGuard -RemoveDecoys }; try{ Show-YumToast -Text $(if($on){'Ransomware guard on: a program that locks your files is paused'}else{'Ransomware guard off (decoy files removed)'}) }catch{} }catch{} })
+        $ui.RansomGuardBox.Add_Click({param($s,$e) try{ $on=[bool]$s.IsChecked; if($on){ Enable-YumRansomGuard }else{ $script:Yum.Config['RansomGuard']=$false; [void](Save-YumConfig); Stop-YumRansomGuard -RemoveDecoys }; try{ Show-YumToast -Text $(if($on){'Ransomware guard on: a program that locks your files is paused'}else{'Ransomware guard off (decoy files removed)'}) }catch{} }catch{} })
         $ui.ClamStop.Add_Click({param($s,$e) try{ $sh=$s.Tag['ClamShared']; if($sh){ $sh.Cancel=$true }; $s.Tag.Ui.ClamStatus.Text='Stopping…' }catch{} })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Start-YumSecurityLoad -State $state
@@ -1845,7 +1868,7 @@ function Show-YumSecurity {
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()
         }
-    } catch { Write-YumLogException -Context 'Security page failed' -Exception $_.Exception; Show-YumMessage -Message ("Security could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Security' -Buttons 'OK' -Icon 'Error' }
+    } catch { [void](Show-YumOpenProblem -What 'Security' -ErrorInfo $_ -Context 'Security page failed' -OnRetry { Show-YumSecurity }) }   # 5.28.9 (TODO 174)
 }
 
 # 5.27.2 (security suites: "Scan with ..." in Explorer's right-click menu): files, folders and drives. Per-user entries

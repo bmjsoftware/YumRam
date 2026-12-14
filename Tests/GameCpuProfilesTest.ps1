@@ -113,7 +113,7 @@ try{
     Assert-That ((@($script:Sim[4000].Sets) -join ',') -eq '256,258,260,262' -and $script:Sim[4000].Prio -eq 0x8000) ('Applied after the wait: sets {0}, prio {1:X}.' -f (@($script:Sim[4000].Sets) -join ','),$script:Sim[4000].Prio)
     Assert-That ($script:Sim[4100].Prio -eq 0x20 -and @($script:Sim[4100].Sets).Count -eq 0) 'Other programs untouched.'
     Assert-That ([bool]$script:Yum['GameCpuRestricts'] -and (Test-Path -LiteralPath (Get-YumGameCpuStatePath))) 'Recorded on disk before the change; CPU care told.'
-    Assert-That ((Get-YumGameCpuStatus 'Game').Text -match 'applied to Game \(PID 4000\): CPU Sets: 4 of 8 logical processors, priority above normal') ('Status: '+(Get-YumGameCpuStatus 'Game').Text)
+    Assert-That ((Get-YumGameCpuStatus 'Game').Text -match 'applied to Game: CPU Sets: 4 of 8 logical processors, priority above normal') ('Status: '+(Get-YumGameCpuStatus 'Game').Text)
     $n=$script:SimCalls.Count; Invoke-YumGameCpuProfileTick -Now $now.AddSeconds(9); Assert-That ($script:SimCalls.Count -eq $n) 'Applied once, not every tick.'
     # The game changes its own priority: that value is the game's now - never put back, never re-applied.
     $script:Sim[4000].Prio=[uint32]0x80

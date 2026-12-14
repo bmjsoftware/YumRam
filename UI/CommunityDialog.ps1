@@ -90,6 +90,8 @@ function Show-YumCommunityShareDialog {
         $w.FindName('Close').Add_Click({param($s,$e) $s.Tag.Window.Close()})
         # 5.28.8 (owner: "put it on github to show users exactly what is received"): every stored field in plain words.
         $w.FindName('KeptLink').Add_Click({ try{ Start-Process 'https://github.com/bmjsoftware/YumRam/blob/main/Docs/SHARED-DATA.md' }catch{} })
+        # 5.28.9: Esc closes it like the other dialogs (here that is "No thanks", the same as closing the window).
+        try{ Enable-YumEscapeClose -Window $w }catch{ $w.Add_KeyDown({param($s,$e) if($e.Key -eq [System.Windows.Input.Key]::Escape){ $e.Handled=$true; $s.Close() } }) }
         try{ $w.Owner=$script:Yum.Window }catch{}
         [void]$w.ShowDialog()
         if($ViewOnly){ return $false }

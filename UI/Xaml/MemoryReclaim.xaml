@@ -17,6 +17,9 @@
         <Border x:Name="AdminPill" Style="{StaticResource Pill}" Margin="0,0,10,0" VerticalAlignment="Center">
           <TextBlock x:Name="AdminText" Text="Checking rights…" FontSize="12" FontWeight="SemiBold"/>
         </Border>
+        <!-- 5.28.9 (TODO 170): without administrator the steps marked * are skipped - the fix is this button (Restart-YumAsAdministrator). -->
+        <Button x:Name="AdminRestart" Content="Restart as administrator" Style="{StaticResource GhostButton}" Margin="0,0,10,0" Visibility="Collapsed"
+                ToolTip="Restarts YUMRAM with administrator rights so Free RAM and Deep reclaim can also do the steps marked *. Uses your no-prompt setup if you made one, otherwise Windows asks once."/>
         <Button x:Name="Close" Content="Close" Style="{StaticResource GhostButton}"/>
       </StackPanel>
       <StackPanel>
