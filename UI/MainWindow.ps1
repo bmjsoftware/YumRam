@@ -1081,6 +1081,8 @@ function Start-YumRamApplication {
     if(-not (Test-YumSingleInstance)){
         return
     }
+    # 5.28.9: right-click entries made by older versions get the current name ("Scan with YUMRAM", not "... (ClamAV)").
+    try{ [void](Repair-YumRightClickNames) }catch{}
 
     # 5.28.4 (GitHub #24): services stopped by a YUMRAM that did not close normally are started again here - in the
     # instance that keeps running, after the administrator relaunch - so the record is never used up by the short-lived

@@ -1828,6 +1828,36 @@ function Set-YumScanMenu {
     }
     try{ Write-YumLog ('Right-click "Scan with YUMRAM": {0}.' -f $(if($On){'added'}else{'removed'})) }catch{}
 }
+function Repair-YumRightClickNames {
+    # 5.28.9: the name was only written when the option was switched, so a menu turned on before 5.27.8 still said
+    # "Scan with YUMRAM (ClamAV)". At start, an existing entry of THIS YUMRAM (its command starts with this folder's
+    # YUMRAM.exe) gets the current name and icon. No entry is ever created, and an entry of another copy is left alone.
+    # Returns the keys that were renamed.
+    $exe=Join-Path ([string](Get-YumInstallRoot)).TrimEnd('\') 'YUMRAM.exe'
+    $want=@()
+    foreach($p in @($script:YumScanMenuKeys)){ $want+=,@($p,'Scan with YUMRAM') }
+    try{ foreach($p in @($script:YumShredMenuKeys)){ $want+=,@($p,'Shred with YUMRAM') } }catch{}
+    $done=@()
+    foreach($w in $want){
+        $p=[string]$w[0]; $name=[string]$w[1]; $k=$null
+        try{
+            $c=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($p+'\command')
+            if($null -eq $c){ continue }
+            try{ $cmd=([string]$c.GetValue('','')).Trim() }finally{ $c.Close() }
+            if(-not ($cmd.StartsWith(('"{0}"' -f $exe),[StringComparison]::OrdinalIgnoreCase) -or $cmd.StartsWith($exe+' ',[StringComparison]::OrdinalIgnoreCase))){ continue }
+            $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($p,$true)
+            if($null -eq $k){ continue }
+            $old=[string]$k.GetValue('MUIVerb','')
+            if([string]::Equals($old,$name,[StringComparison]::Ordinal)){ continue }
+            $k.SetValue('MUIVerb',$name); $k.SetValue('Icon',('"{0}",0' -f $exe))
+            $done+=$p
+            Write-YumLog ('Right-click entry renamed: "{0}" -> "{1}" ({2}).' -f $old,$name,$p)
+        }catch{
+            try{ Write-YumLog ('Right-click entry {0}: could not check its name ({1}).' -f $p,$_.Exception.Message) }catch{}
+        }finally{ if($k){ $k.Close() } }
+    }
+    return $done
+}
 function Invoke-YumScanRequests {
     # Called from the window timer: a path from the right-click menu opens Security and scans it.
     try{
