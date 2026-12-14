@@ -1829,8 +1829,8 @@ function Set-YumScanMenu {
     try{ Write-YumLog ('Right-click "Scan with YUMRAM": {0}.' -f $(if($On){'added'}else{'removed'})) }catch{}
 }
 function Repair-YumRightClickNames {
-    # 5.28.9: the name was only written when the option was switched, so a menu turned on before 5.27.8 still said
-    # "Scan with YUMRAM (ClamAV)". At start, an existing entry of THIS YUMRAM (its command starts with this folder's
+    # 5.28.9: the name was only written when the option was switched, so a menu turned on before 5.27.8 still showed
+    # the old name with the retired engine in brackets. At start, an existing entry of THIS YUMRAM (its command starts with this folder's
     # YUMRAM.exe) gets the current name and icon. No entry is ever created, and an entry of another copy is left alone.
     # Returns the keys that were renamed.
     $exe=Join-Path ([string](Get-YumInstallRoot)).TrimEnd('\') 'YUMRAM.exe'
