@@ -1083,6 +1083,9 @@ function Start-YumRamApplication {
     Write-YumLog 'Startup phase: already running?'
     if(Send-YumShowToRunning){ return }
 
+    # 5.28.9: Settings > Apps shows this version - written here by both the first instance and the administrator one.
+    try{ [void](Sync-YumAppsEntryVersion) }catch{}
+
     Write-YumLog 'Startup phase: elevation check.'
 
     if(-not (Start-YumElevated)){
