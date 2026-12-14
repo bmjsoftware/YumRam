@@ -100,6 +100,18 @@ try{
     $lsrc=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs'))
     $locLines=@(($lsrc -split "`n") | Where-Object { $_ -match 'GetValue\("InstallLocation"' })
     Assert-That ($locLines.Count -ge 2 -and @($locLines | Where-Object { $_ -notmatch 'FullPathKey\(' -and $_ -notmatch '^\s*string loc = ' }).Count -eq 0 -and $lsrc -match 'FullPathKey\(loc\), FullPathKey\(target\)') ('Every InstallLocation compare uses FullPathKey: '+($locLines -join ' | '))
+    # 5.28.9 (QA): the same for every other compare against the install folder (install-root.txt of a copy, the folder a
+    # running YUMRAM was started from) - or the uninstaller leaves the protected copy behind on a short-vs-long mismatch.
+    $eqLines=@(($lsrc -split "`n") | Where-Object { $_ -match 'string\.Equals\([^;]*rootFull' })
+    Assert-That ($eqLines.Count -ge 4 -and @($eqLines | Where-Object { $_ -notmatch 'FullPathKey\(rootFull\)' }).Count -eq 0) ('Every compare against the install folder uses FullPathKey: '+(@($eqLines | Where-Object { $_ -notmatch 'FullPathKey\(rootFull\)' }) -join ' | '))
+    $isThis=$L.GetMethod('IsThisYumram',$nps)
+    foreach($form in $forms){
+        $copy=Join-Path $t ('copy'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $copy | Out-Null; [IO.File]::WriteAllText("$copy\install-root.txt",$form)
+        Assert-That ([bool]$isThis.Invoke($null,@([string]$form,[string]$inst))) ('A YUMRAM started from {0} is this one.' -f $form)
+        Assert-That ([bool]$isThis.Invoke($null,@([string]$copy,[string]$inst))) ('A copy whose install-root.txt says {0} belongs to this one.' -f $form)
+    }
+    $copy=Join-Path $t ('copy'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $copy | Out-Null; [IO.File]::WriteAllText("$copy\install-root.txt",$other)
+    Assert-That (-not [bool]$isThis.Invoke($null,@([string]$copy,[string]$inst))) 'A copy of another folder is not this one.'
     # An update made by the launcher sets the version.
     $stage=Join-Path $t 'staging'; New-Item -ItemType Directory "$stage\App" -Force | Out-Null
     [IO.File]::WriteAllText("$stage\VERSION","9.9.9`r`n"); [IO.File]::WriteAllText("$stage\App\YUMRAM.ps1",'# new'); [IO.File]::WriteAllText("$stage\YUMRAM.exe",'new exe'); [IO.File]::WriteAllText("$inst\YUMRAM.exe",'old exe')

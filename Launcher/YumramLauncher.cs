@@ -413,9 +413,9 @@ static class YumramLauncher
         try
         {
             scriptRoot = Path.GetFullPath(scriptRoot).TrimEnd('\\');
-            if (string.Equals(scriptRoot, rootFull, StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(FullPathKey(scriptRoot), FullPathKey(rootFull), StringComparison.OrdinalIgnoreCase)) return true;   // 5.28.9 (QA): short or long form, the same folder
             string ir = Path.Combine(scriptRoot, "install-root.txt");
-            return File.Exists(ir) && string.Equals(File.ReadAllText(ir).Trim().TrimEnd('\\'), rootFull, StringComparison.OrdinalIgnoreCase);
+            return File.Exists(ir) && string.Equals(FullPathKey(File.ReadAllText(ir).Trim()), FullPathKey(rootFull), StringComparison.OrdinalIgnoreCase);
         }
         catch { return false; }
     }
@@ -841,7 +841,7 @@ static class YumramLauncher
             // NoPrompt\<SID>, which names this folder in install-root.txt. Task and copy go together. The copy is deleted
             // with rd /s /q (a folder link is removed without going into it).
             string p = ProtectedCopyOf(xml);
-            if (p == null || !string.Equals(File.ReadAllText(Path.Combine(p, "install-root.txt")).Trim().TrimEnd('\\'), rootFull, StringComparison.OrdinalIgnoreCase)) return null;
+            if (p == null || !string.Equals(FullPathKey(File.ReadAllText(Path.Combine(p, "install-root.txt")).Trim()), FullPathKey(rootFull), StringComparison.OrdinalIgnoreCase)) return null;
             prot = p;
             return head +
                 "& (Join-Path $sys 'schtasks.exe') /End /TN YUMRAM 2>&1 | Out-Null\n" +
