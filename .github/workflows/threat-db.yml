@@ -32,6 +32,41 @@ jobs:
           THREATDB_SIGNING_KEY: ${{ secrets.THREATDB_SIGNING_KEY }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Sign-ThreatDb.ps1 -Zip dist\threat-db\yumram-threat-db.zip
 
+      # 5.28.9 (CEO-approved): the upload below replaces the zip (--clobber), which resets GitHub's download counter. Just
+      # before that, append the current zip's count to stats/threat-db-downloads.csv on the orphan branch "stats" (main
+      # gets no daily commits). It reads only GitHub's own counter: nothing new is sent from anyone's PC. Each running
+      # YUMRAM with automatic updates on downloads the zip about once per new build, so it roughly counts active PCs.
+      # Columns: build_date = the UTC day of this run; asset_created_utc = when the counted zip was published;
+      # downloads = GitHub's download count for that zip. If this step fails, the database is still published.
+      - name: Keep the download count of the zip being replaced (branch "stats")
+        continue-on-error: true
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'yumram-threat-db' }
+          try { $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/threat-db" -Headers $h }
+          catch { Write-Host 'No threat-db release yet - nothing to count.'; exit 0 }
+          $zip = @($rel.assets | Where-Object { $_.name -eq 'yumram-threat-db.zip' })[0]
+          if (-not $zip) { Write-Host 'No zip in the threat-db release - nothing to count.'; exit 0 }
+          $created = $zip.created_at; if ($created -is [datetime]) { $created = $created.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
+          $row = '{0},{1},{2}' -f [datetime]::UtcNow.ToString('yyyy-MM-dd'), $created, [int]$zip.download_count
+          $dir = Join-Path $env:RUNNER_TEMP 'stats'
+          git fetch --quiet origin +refs/heads/stats:refs/remotes/origin/stats 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { git worktree add --quiet --detach $dir origin/stats 2>&1 | Out-Null }
+          else { git worktree add --quiet --orphan -b stats-first $dir 2>&1 | Out-Null }   # the first run starts the branch
+          if (-not (Test-Path (Join-Path $dir '.git'))) { Write-Host 'Could not open the stats branch - count not kept.'; exit 0 }
+          $csv = Join-Path $dir 'stats\threat-db-downloads.csv'
+          New-Item -ItemType Directory -Force -Path (Split-Path $csv) | Out-Null
+          if (-not (Test-Path $csv)) { [IO.File]::WriteAllText($csv, "build_date,asset_created_utc,downloads`n") }
+          [IO.File]::AppendAllText($csv, "$row`n")
+          git -C $dir add stats/threat-db-downloads.csv 2>&1 | Out-Null
+          git -C $dir -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit --quiet -m "threat-db downloads: $row" 2>&1 | Out-Null
+          git -C $dir push --quiet origin HEAD:refs/heads/stats 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { Write-Host "Kept: $row" } else { Write-Host 'Could not push the stats branch - count not kept.' }
+          exit 0
+
       - name: Publish (pre-release "threat-db", never latest)
         shell: powershell
         env:
