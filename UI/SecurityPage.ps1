@@ -1619,7 +1619,8 @@ function Start-YumClamOperation {
     $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(400); $t.Tag=@{State=$State;Ps=$ps;Handle=$h;Tick=$Tick;Done=$Done;Shared=$Shared}
     $t.Add_Tick({param($s,$e)
         $c=$s.Tag; $st=$c.State
-        if(-not $c.Handle.IsCompleted){ try{ & $c.Tick $st $c.Shared }catch{}; return }
+        # 5.28.9 (#59, step B): a scan's extra workers (12+ processor PCs) take no file while a game runs.
+        if(-not $c.Handle.IsCompleted){ try{ if($c.Shared.ContainsKey('Quiet')){ $c.Shared['Quiet']=[bool](Test-YumGameQuiet) } }catch{}; try{ & $c.Tick $st $c.Shared }catch{}; return }
         $s.Stop()
         $res=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1; if($null -eq $res){ $res=[pscustomobject]@{Success=$false;Message='it stopped without an answer.';Found=@();Files=0;Log=''} } }catch{ $res=[pscustomobject]@{Success=$false;Message=(ConvertTo-YumPlainError $_)} }
         try{ $c.Ps.Dispose() }catch{}
@@ -1646,6 +1647,7 @@ function Start-YumClamScanRun {
     $targets=@(if($Kind -eq 'Quick'){ 'Quick' }else{ Get-YumClamScanTargets -Kind $Kind -Folder $Folder })
     if(-not $targets.Count){ $State.Ui.Details.Text='Nothing to scan.'; return }
     $sh=[hashtable]::Synchronized(@{Files=0;Current='';Phase='Starting…';Cancel=$false;Kind=$Kind;Found=[System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))})
+    $quiet=$true; try{ $quiet=[bool](Test-YumGameQuiet) }catch{}; $sh.Quiet=$quiet   # kept up to date by Start-YumClamOperation
     $State.ClamFound=@()
     $label=switch($Kind){'Quick'{'Quick scan'};'Full'{'Full scan'};default{'Scan of '+$Folder}}
     $State.ClamLabel=$label
