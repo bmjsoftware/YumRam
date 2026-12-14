@@ -625,7 +625,8 @@ function Start-YumProgramUninstall {
                 # 5.28.9 (H follow-up, CEO): watched through its own process handle (JobRun.HasExited), never
                 # Get-Process -Id - by then the id could be a later program's. It keeps running if YUMRAM closes.
                 $run=$null; try{ $run=Start-YumAsDesktopUser -File $file -Arguments ([string]$cmd.Arguments) -WorkingDirectory ([IO.Path]::GetDirectoryName($file)) -InJob }catch{ $run=$null }
-                if($null -ne $run){
+                # Only a real run counts (a JobRun with its own process handle); anything else falls back to the question.
+                if($null -ne $run -and $null -ne $run.PSObject.Properties['HasExited'] -and $null -ne $run.PSObject.Methods['LetRunOnClose']){
                     try{ $run.LetRunOnClose() }catch{}
                     Write-YumLog ('Uninstall: started the uninstaller of {0} with your normal rights - it is registered for this account only ({1} {2}).' -f $Program.Name,$file,$cmd.Arguments)
                     return [pscustomobject]@{Started=$true;Process=$run;Job=$null;Reason=('{0}''s uninstaller is open - follow its steps.' -f $Program.Name)}
