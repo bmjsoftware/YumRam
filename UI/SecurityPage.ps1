@@ -1084,7 +1084,7 @@ function Invoke-YumSecurityAction {
                 # 5.28.4: ad and tracker blocking in the hosts file (Core\Dns.ps1, Core\Admin\SystemAdmin.ps1 Hosts).
                 $on=($a -ne 'adblockoff')
                 if($a -eq 'adblockon'){
-                    $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Block ads and trackers on this PC?`n`nYUMRAM downloads two well-known block lists (Peter Lowe's and AdAway - about 10,000 ad, tracking and malware sites) and adds them to Windows' hosts file, so they work in every browser and app.`n`nWindows asks for administrator permission. If a website stops working, turn it off here.",'YUMRAM - Ad and tracker blocking','OKCancel','Question')
+                    $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Block ads and trackers on this PC?`n`nYUMRAM downloads two well-known block lists (Peter Lowe's and AdAway - about 10,000 known ad and tracking sites) and adds them to Windows' hosts file, so they work in every browser and app.`n`nWindows asks for administrator permission. If a website stops working, turn it off here.",'YUMRAM - Ad and tracker blocking','OKCancel','Question')
                     if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
                 }
                 try{ $job=Start-YumHostsBlockChange -On $on }catch{ $ui.Details.Text='Not changed: Windows'' permission was not given.'; return }

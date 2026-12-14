@@ -2,7 +2,7 @@
 
 > **Windows may say "Windows protected your PC" when you run the installer. YUMRAM is not a virus.** Windows shows this for new programs that are not code-signed yet (signing is applied for). Click **More info**, then **Run anyway**. You can check the files against `SHA256SUMS.txt` below.
 
-- **Ad and tracker blocking** (VPN page): one switch blocks about 10,000 known ad, tracking and malware sites in every browser and app. Turning it off gives your hosts file back exactly as it was.
+- **Ad and tracker blocking** (VPN page): one switch blocks about 10,000 known ad and tracking sites in every browser and app. Turning it off gives your hosts file back exactly as it was.
 - **Right-click menu cleaner** (Startup page > Right-click menu): see everything programs add to the right-click menu and switch entries off. Every change can be undone.
 - **Startup impact per program**: the Startup page says how much each startup program slows down signing in.
 - **New files are checked the moment they arrive** (GitHub #11): programs, scripts, installers and disk images that land in Downloads and other common folders are scanned straight away.
