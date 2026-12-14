@@ -297,6 +297,7 @@ function Show-YumStartupInventory {
         $window.Add_Closed({param($s,$e) try{ Stop-YumInventoryLoad -State $s.Tag -Why '' }catch{} })
         $window.Add_ContentRendered({param($s,$e) try{ Start-YumInventoryLoad -State $s.Tag }catch{ Write-YumLogException -Context 'Startup inventory failed' -Exception $_.Exception } })
         $window.Owner=$script:Yum.Window
+        try{ Set-YumListFill -Root $window }catch{}   # 5.28.9: the columns fit the smallest window; the name column takes the room a wider one adds
         [void]$window.ShowDialog()
         if($state.GoSecurity){ try{ Open-YumPage -Key 'Security' }catch{ try{ Show-YumSecurity }catch{} } }
     }catch{ Write-YumLogException -Context 'Startup inventory failed' -Exception $_.Exception; Show-YumMessage -Message ("The startup inventory could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Startup inventory' -Buttons 'OK' -Icon 'Error' }

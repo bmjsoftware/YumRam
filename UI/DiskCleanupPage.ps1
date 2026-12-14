@@ -817,6 +817,7 @@ function Show-YumDuplicatesWindow {
     $window.Add_Closed({param($s,$e) try{ $sh=$s.Tag.Shared; if($null -ne $sh){ $sh.Cancel=$true } }catch{} })
     if($NoShow){ return $state }   # tests
     try{ if($null -ne $script:Yum.Window){ $window.Owner=$script:Yum.Window } }catch{}
+    try{ Set-YumListFill -Root $window }catch{}   # 5.28.9: the columns fit the smallest window; the file column takes the room a wider one adds
     [void]$window.ShowDialog()
     return $state
 }

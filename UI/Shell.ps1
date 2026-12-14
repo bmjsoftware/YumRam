@@ -564,10 +564,13 @@ function Get-YumOverviewLayout {
 
 function Update-YumOverviewFit {
     # Applies Get-YumOverviewLayout to the Overview (cards grid and the scrolling body's smallest height).
-    $win=$script:Yum.Window; if($null -eq $win){ return }
+    # -Window / -WindowWidth: PageLayoutTest lays the main window out offscreen at a given width.
+    param($Window=$script:Yum.Window,[double]$WindowWidth=-1)
+    $win=$Window; if($null -eq $win){ return }
     $cards=$win.FindName('OverviewCards'); $body=$win.FindName('OverviewBody'); $ban=$win.FindName('OverviewBanners')
     if($null -eq $cards -or $null -eq $body){ return }
-    $L=Get-YumOverviewLayout -WindowWidth $win.ActualWidth -BannersHeight $(if($null -ne $ban){$ban.ActualHeight}else{0}) -CardsHeight $cards.ActualHeight
+    if($WindowWidth -lt 0){ $WindowWidth=$win.ActualWidth }
+    $L=Get-YumOverviewLayout -WindowWidth $WindowWidth -BannersHeight $(if($null -ne $ban){$ban.ActualHeight}else{0}) -CardsHeight $cards.ActualHeight
     if($cards.Columns -ne $L.Columns){
         $cards.Columns=$L.Columns; $cards.Rows=$L.Rows
         $bottom=if($L.Rows -gt 1){12}else{0}
@@ -588,6 +591,8 @@ function Set-YumSidebarCompact {
             $b=$ui[$k]; if($null -eq $b){continue}
             try{ $b.Content.Children[1].Visibility=$vis }catch{}
             $b.HorizontalContentAlignment=if($Compact){[System.Windows.HorizontalAlignment]::Center}else{[System.Windows.HorizontalAlignment]::Left}
+            # 5.28.9: the narrow sidebar's page list has a scroll bar on a short window; less side padding keeps the 20 px icon whole.
+            $b.Padding=if($Compact){New-Object System.Windows.Thickness(4,8,4,8)}else{New-Object System.Windows.Thickness(12,8,12,8)}
         }
         foreach($k in @('SideBrand','SideStatusPanel','NavHeadHome','NavHeadPerf','NavHeadStorage','NavHeadProtect','NavHeadKnow')){ if($null -ne $ui[$k]){ $ui[$k].Visibility=$vis } }
         $script:Yum['NavBadgeRefresh']=[datetime]::MinValue; try{ Update-YumNavBadges }catch{}

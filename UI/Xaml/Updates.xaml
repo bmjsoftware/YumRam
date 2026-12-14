@@ -47,7 +47,7 @@
           <CheckBox x:Name="PickAll" DockPanel.Dock="Right" Content="Select all" VerticalAlignment="Center" Margin="14,0,4,0" ToolTip="Tick every update in the list (click again to untick all)."/>
           <Button x:Name="UpdatePicked" DockPanel.Dock="Right" Content="Update selected" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0" ToolTip="Install the ticked updates: programs one after another (winget), then drivers and firmware together (Windows asks for permission once)."/>
           <Button x:Name="UpdateAll" DockPanel.Dock="Right" Content="Update all programs" Style="{StaticResource GhostButton}" ToolTip="Update every program in the list, one after another, quietly (winget)."/>
-          <TextBlock x:Name="ListTitle" Text="Updates waiting" Style="{StaticResource StatLabel}" VerticalAlignment="Center"/>
+          <TextBlock x:Name="ListTitle" Text="Updates waiting" Style="{StaticResource StatLabel}" VerticalAlignment="Center" TextWrapping="Wrap"/>
         </DockPanel>
         <!-- 5.28.4 (GitHub #19): automatic updates (off unless you turn them on) and a program list for a new PC. -->
         <WrapPanel DockPanel.Dock="Bottom" Margin="14,6,10,10">
