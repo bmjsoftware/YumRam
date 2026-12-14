@@ -703,9 +703,8 @@ function Show-YumSettings {
         }catch{ Write-YumLogException -Context 'Share how games run failed' -Exception $_.Exception } })
         $ui.CommunityShareEnabled.Add_Click({param($s,$e) try{
             if(-not [bool]$s.IsChecked){ return }
-            $pl=$null; try{ $pl=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge) }catch{}
-            if($null -eq $pl){ return }
-            $s.IsChecked=[bool](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what is shared.')
+            # 5.28.9 (CEO): always the same question first - the results Yes sends, or "Nothing measured yet".
+            $s.IsChecked=[bool](Invoke-YumBenchShareSwitchOn)
         }catch{ Write-YumLogException -Context 'Share benchmark results failed' -Exception $_.Exception } })
         $ui.CpuBench.Add_Click({param($s,$e) try{ $r=Start-YumCpuBenchmark; if($null -ne $r){ try{Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason)}catch{} } }catch{ Write-YumLogException -Context 'CPU benchmark start failed' -Exception $_.Exception } })
         $ui.Apply.Add_Click({param($sender,$e)

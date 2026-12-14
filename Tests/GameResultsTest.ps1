@@ -132,6 +132,22 @@ try{
     Assert-That ($script:Dlg.Count -eq 1 -and -not $script:Dlg[0].Nothing -and $null -ne $script:Dlg[0].Payload -and $script:Dlg[0].Reason -eq 'This is what is shared.') 'With games played: the same question shows the games Yes sends.'
     $dl=[IO.File]::ReadAllText((Join-Path $repo 'UI\Dialogs.ps1'))
     Assert-That ($dl.Contains('$s.IsChecked=[bool](Invoke-YumGamesShareSwitchOn)') -and -not $dl.Contains('Update-YumConfigValue -Name CommunityGamesListVersion')) 'Settings uses that one path; ticking the switch alone is never the yes.'
+    # ... and "Share my game benchmark results" ticked before any "Measure games" run: the same, "Nothing measured yet".
+    $keepKn=${function:Get-YumCpuKnowledge}; $script:Kn=$null
+    function Get-YumCpuKnowledge { return $script:Kn }
+    try{
+        $c['CommunityShareEnabled']=$false; $c['CommunityAsked']=$false; $script:Dlg=@(); $script:DlgAnswer=$false; $script:Posted=0
+        function Show-YumCommunityShareDialog { param($Reason,$Payload,[switch]$ViewOnly,[switch]$ReAsk,[switch]$NothingPlayed,[switch]$NothingMeasured) $script:Dlg+=,([pscustomobject]@{Reason=$Reason;Payload=$Payload;Nothing=[bool]$NothingMeasured;Played=[bool]$NothingPlayed}); Set-YumCommunityChoice -On ([bool]$script:DlgAnswer); return [bool]$script:DlgAnswer }
+        Assert-That ($null -eq (New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge))) 'No "Measure games" results yet.'
+        $on=Invoke-YumBenchShareSwitchOn
+        Assert-That ($script:Dlg.Count -eq 1 -and $script:Dlg[0].Nothing -and -not $script:Dlg[0].Played -and $null -eq $script:Dlg[0].Payload) 'Nothing measured: the question is still asked (the switch no longer stays ticked with no window).'
+        Assert-That (-not $on -and -not [bool]$c['CommunityShareEnabled'] -and [bool]$c['CommunityAsked'] -and $script:Posted -eq 0) 'No thanks (or closing the window): the benchmark switch stays off, nothing sent.'
+        $bm=Get-YumCommunityShareDialogText -NothingMeasured -Reason 'This is what is shared.'
+        Assert-That ($bm.Head -eq 'Share your game results automatically to help everyone?' -and -not $bm.IsGames -and $bm.Intro.Contains('frame rates YUMRAM''s own test game reached') -and $bm.How.Contains('after each "Measure games"') -and $bm.Data.StartsWith('Nothing measured yet.') -and $bm.Yes -eq 'Yes, share automatically' -and $bm.No -eq 'No thanks') ('The same question, the full list for benchmark results, "Nothing measured yet": {0}' -f $bm.Data)
+        $script:DlgAnswer=$true; $on=Invoke-YumBenchShareSwitchOn
+        Assert-That ($on -and [bool]$c['CommunityShareEnabled'] -and $script:Posted -eq 0) 'Yes: on; nothing to send yet.'
+    }finally{ if($null -ne $keepKn){ Set-Item Function:\Get-YumCpuKnowledge $keepKn } }
+    Assert-That ($dl.Contains('$s.IsChecked=[bool](Invoke-YumBenchShareSwitchOn)')) 'Settings uses that path for the benchmark switch.'
     # the thank-you after a games share does not talk about CPUs
     Remove-Item Function:\Send-YumCommunityResults
     . ([scriptblock]::Create([regex]::Match([IO.File]::ReadAllText((Join-Path $repo 'Core\Community.ps1')),'(?ms)^function Send-YumCommunityResults \{.*?^\}').Value))

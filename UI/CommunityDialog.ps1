@@ -29,10 +29,12 @@ function Add-YumCommunitySend {
 function Get-YumCommunityShareDialogText {
     # The question window's words (Show-YumCommunityShareDialog). -NothingPlayed (5.28.9, CEO): "Share how my games run"
     # ticked before any game was played - the same question and the same list of what is shared, with "Nothing played
-    # yet" where the games would be.
-    param([string]$Reason='',$Payload=$null,$Extra=$null,[switch]$ViewOnly,[switch]$ReAsk,[switch]$NothingPlayed)
-    $isGames=[bool]$NothingPlayed -or ([string]$Payload.Kind -eq 'yumram-game-sessions')
+    # yet" where the games would be. -NothingMeasured: the same for "Share my game benchmark results" before any
+    # "Measure games" run.
+    param([string]$Reason='',$Payload=$null,$Extra=$null,[switch]$ViewOnly,[switch]$ReAsk,[switch]$NothingPlayed,[switch]$NothingMeasured)
+    $isGames=[bool]$NothingPlayed -or ((-not $NothingMeasured) -and [string]$Payload.Kind -eq 'yumram-game-sessions')
     if($NothingPlayed){ $text=('Nothing played yet.'+[Environment]::NewLine+[Environment]::NewLine+'After each game you play, its numbers (the list above) are what is shared - you can see them any time in Settings › Privacy and data › "See what is shared".') }
+    elseif($NothingMeasured){ $text=('Nothing measured yet.'+[Environment]::NewLine+[Environment]::NewLine+'After each "Measure games" (Settings › CPU and gaming), its results (the list above) are what is shared - you can see them any time in Settings › Privacy and data › "See what is shared".') }
     else{
         $text=ConvertTo-YumCommunityText -Payload $Payload
         if($null -ne $Extra){ $text+=([Environment]::NewLine+[Environment]::NewLine+'--- After "Measure games" ---'+[Environment]::NewLine+(ConvertTo-YumCommunityText -Payload $Extra)) }
@@ -56,6 +58,14 @@ function Invoke-YumGamesShareSwitchOn {
     return [bool](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what is shared.')
 }
 
+function Invoke-YumBenchShareSwitchOn {
+    # Settings › "Share my game benchmark results" ticked (5.28.9 CEO): the same - the "Measure games" results Yes sends,
+    # or "Nothing measured yet". Yes turns it on; No thanks or closing the window leaves it off.
+    $pl=$null; try{ $pl=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge) }catch{}
+    if($null -eq $pl){ return [bool](Show-YumCommunityShareDialog -NothingMeasured -Reason 'This is what is shared.') }
+    return [bool](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what is shared.')
+}
+
 function Show-YumCommunityShareDialog {
     # Ask mode (default): the one-time question with the exact text. "Yes, share automatically" turns sharing on and sends
     # what is there now; "No thanks" keeps it off and the question never comes back. Returns $true for yes.
@@ -64,16 +74,17 @@ function Show-YumCommunityShareDialog {
     # the "Measure games" results (ViewOnly shows both when there are both).
     # -ReAsk (5.28.9, CEO I4): sharing is on, but the list of what is sent grew - asked once: Keep sharing / Stop sharing.
     # -NothingPlayed (5.28.9, CEO): the same question before any game was played (Get-YumCommunityShareDialogText).
-    param([string]$Reason='',$Payload=$null,[switch]$ViewOnly,[switch]$ReAsk,[switch]$NothingPlayed)
+    # -NothingMeasured: the same for the "Measure games" results.
+    param([string]$Reason='',$Payload=$null,[switch]$ViewOnly,[switch]$ReAsk,[switch]$NothingPlayed,[switch]$NothingMeasured)
     try{
-        $payload=$Payload; $extra=$null
-        if($null -eq $payload -and -not $NothingPlayed){
+        $payload=$Payload; $extra=$null; $nothing=([bool]$NothingPlayed -or [bool]$NothingMeasured)
+        if($null -eq $payload -and -not $nothing){
             $gp=$null; try{ $gp=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing) }catch{}
             $bp=$null; try{ $bp=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge) }catch{}
             if($null -ne $gp){ $payload=$gp; if($ViewOnly){ $extra=$bp } }else{ $payload=$bp }
         }
-        if($null -eq $payload -and -not $NothingPlayed){ Show-YumMessage -Message 'There are no game results on this PC yet. Play a game for a few minutes while YUMRAM runs, or run Settings › CPU and gaming › "Measure games on this PC".' -Title 'YUMRAM - Shared game results' -Buttons 'OK' -Icon 'Information'; return $false }
-        $words=Get-YumCommunityShareDialogText -Reason $Reason -Payload $payload -Extra $extra -ViewOnly:$ViewOnly -ReAsk:$ReAsk -NothingPlayed:$NothingPlayed
+        if($null -eq $payload -and -not $nothing){ Show-YumMessage -Message 'There are no game results on this PC yet. Play a game for a few minutes while YUMRAM runs, or run Settings › CPU and gaming › "Measure games on this PC".' -Title 'YUMRAM - Shared game results' -Buttons 'OK' -Icon 'Information'; return $false }
+        $words=Get-YumCommunityShareDialogText -Reason $Reason -Payload $payload -Extra $extra -ViewOnly:$ViewOnly -ReAsk:$ReAsk -NothingPlayed:$NothingPlayed -NothingMeasured:$NothingMeasured
         $isGames=$words.IsGames
         $xaml=@"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
