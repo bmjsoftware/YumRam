@@ -46,7 +46,14 @@ $oldLines=@(
     @('[2026-12-01 10:00:00] Open Wi-Fi warning: Joe''s Cafe Guest - 5G','[2026-12-01 10:00:00] Open Wi-Fi warning: <network>',@('Joe','Cafe','Guest','5G')),
     @('Open Wi-Fi "Airport Free WiFi" - YUMRAM connected your VPN (Free VPN).','Open Wi-Fi <network> - YUMRAM connected your VPN (Free VPN).',@('Airport')),
     @('Open Wi-Fi "Hotel Lobby": your VPN server (Home) did not answer, so YUMRAM turned it off again.','Open Wi-Fi <network>: your VPN server',@('Hotel','Lobby')),
-    @('Kept for when YUMRAM is opened (no tray icon): YUMRAM - open Wi-Fi: "Library-Public" is an open Wi-Fi (no password) and no VPN is on.','<network> is an open Wi-Fi (no password)',@('Library'))
+    @('Kept for when YUMRAM is opened (no tray icon): YUMRAM - open Wi-Fi: "Library-Public" is an open Wi-Fi (no password) and no VPN is on.','<network> is an open Wi-Fi (no password)',@('Library')),
+    # A name with quotes inside, the "WiFi" spelling and curly quotes (QA wifi-clean.ps1).
+    @('Open Wi-Fi "Jane "JJ" Smith iPhone" - YUMRAM connected your VPN (Home).','Open Wi-Fi <network> - YUMRAM connected your VPN (Home).',@('Jane','JJ','Smith','iPhone')),
+    @('Open Wi-Fi "Jane "JJ" Smith": your VPN server (Home) did not answer, so YUMRAM stopped trying on this Wi-Fi.','Open Wi-Fi <network>: your VPN server (Home)',@('Jane','JJ','Smith')),
+    @('Kept for when YUMRAM is opened (no tray icon): x: "Jane "JJ" Smith" is an open Wi-Fi network.','x: <network> is an open Wi-Fi network.',@('Jane','JJ','Smith')),
+    @('Open WiFi "Jane Smith iPhone" - YUMRAM connected your VPN (Home).','Open WiFi <network> - YUMRAM',@('Jane','Smith','iPhone')),
+    @(('Open Wi-Fi {0}Jane Smith iPhone{1} - YUMRAM connected your VPN (Home).' -f [char]0x201C,[char]0x201D),'Open Wi-Fi <network> - YUMRAM',@('Jane','Smith','iPhone')),
+    @('Open WiFi warning: Jane Smith iPhone','Open WiFi warning: <network>',@('Jane','Smith','iPhone'))
 )
 foreach($c in $oldLines){
     $o=Protect-YumReportText $c[0]
