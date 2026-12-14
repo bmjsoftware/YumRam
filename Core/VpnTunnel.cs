@@ -26,8 +26,8 @@ using System.Text;
 using System.Threading;
 
 // 5.28.9 (QA): the build in File Properties too - the same text as Tunnel.EngineBuild (VpnEngineTest checks).
-[assembly: System.Reflection.AssemblyFileVersion("5.28.9.2")]
-[assembly: System.Reflection.AssemblyInformationalVersion("5.28.9.2")]
+[assembly: System.Reflection.AssemblyFileVersion("5.28.9.4")]
+[assembly: System.Reflection.AssemblyInformationalVersion("5.28.9.4")]
 [assembly: System.Reflection.AssemblyProduct("YUMRAM VPN engine")]
 
 namespace YumVpn
@@ -298,6 +298,19 @@ namespace YumVpn
             SetIpInterfaceEntry(ref r);
         }
         public static uint Index(ulong luid) { uint i; ConvertInterfaceLuidToIndex(ref luid, out i); return i; }
+        // 5.28.9 (A1): an adapter's IPv4 interface metric (uint.MaxValue when unknown) - the repair picks the PC's own adapter.
+        public static uint MetricOfIndex(uint index)
+        {
+            var r = new MIB_IPINTERFACE_ROW(); InitializeIpInterfaceEntry(ref r); r.Family = 2; r.InterfaceIndex = index;
+            return GetIpInterfaceEntry(ref r) == 0 ? r.Metric : uint.MaxValue;
+        }
+        [DllImport("iphlpapi.dll")] static extern int DeleteUnicastIpAddressEntry(ref MIB_UNICASTIPADDRESS_ROW row);
+        // 5.28.9 (A1): an address the repaired config no longer has (the new key comes with its own addresses).
+        public static void DeleteAddress(ulong luid, IPAddress ip)
+        {
+            var r = new MIB_UNICASTIPADDRESS_ROW(); InitializeUnicastIpAddressEntry(ref r); r.InterfaceLuid = luid; r.Address = SOCKADDR_INET.From(ip, 0);
+            int e = DeleteUnicastIpAddressEntry(ref r); if (e != 0 && e != 1168) throw new Exception("address " + ip + " not removed (" + e + ")");   // 1168 = not there
+        }
         public static void SetDns(ulong luid, List<IPAddress> dns, List<string> search)
         {
             if (dns.Count == 0) return; Guid g; if (ConvertInterfaceLuidToGuid(ref luid, out g) != 0) return;
@@ -382,14 +395,17 @@ namespace YumVpn
         IntPtr U64(ulong v) { IntPtr p = Alloc(8); Marshal.WriteInt64(p, (long)v); return p; }
         IntPtr V4Mask(uint addrHost, uint maskHost) { IntPtr p = Alloc(8); Marshal.WriteInt32(p, 0, (int)addrHost); Marshal.WriteInt32(p, 4, (int)maskHost); return p; }
 
-        ulong Add(string name, Guid layer, byte weight, uint action, params CONDITION[] conds)
+        ulong Add(string name, Guid layer, byte weight, uint action, params CONDITION[] conds) { return AddTo(engine, KillSwitch.FilterFlags(action == PERMIT), name, layer, weight, action, conds); }   // PERSISTENT; CLEAR_ACTION_RIGHT on permits
+        // 5.28.9 (CEO + QA): the server rule only - on the dynamic session, never persistent (KillSwitch.ServerPermitFlags).
+        ulong AddDynamic(string name, Guid layer, byte weight, uint action, params CONDITION[] conds) { return AddTo(DynamicEngine(), KillSwitch.ServerPermitFlags, name, layer, weight, action, conds); }
+        ulong AddTo(IntPtr eng, uint flags, string name, Guid layer, byte weight, uint action, CONDITION[] conds)
         {
-            var f = new FILTER(); f.Key = Guid.NewGuid(); f.Display = Disp(name); f.Flags = KillSwitch.FilterFlags(action == PERMIT);   // PERSISTENT; CLEAR_ACTION_RIGHT on permits
+            var f = new FILTER(); f.Key = Guid.NewGuid(); f.Display = Disp(name); f.Flags = flags;
             f.ProviderKey = Alloc(16); Marshal.StructureToPtr(provider, f.ProviderKey, false);
             f.Layer = layer; f.SubLayer = sublayer; f.Weight.Type = T_UINT8; f.Weight.Value = (IntPtr)weight; f.Action.Type = action;
             f.NumConditions = (uint)conds.Length;
             if (conds.Length > 0) { int sz = Marshal.SizeOf(typeof(CONDITION)); f.Conditions = Alloc(sz * conds.Length); for (int i = 0; i < conds.Length; i++) Marshal.StructureToPtr(conds[i], f.Conditions + i * sz, false); }
-            ulong id; Ok(FwpmFilterAdd0(engine, ref f, IntPtr.Zero, out id), name); Count++;
+            ulong id; Ok(FwpmFilterAdd0(eng, ref f, IntPtr.Zero, out id), name); Count++;
             return id;
         }
         void Both4(string name, byte w, uint act, params CONDITION[] c) { Add(name + " (out, IPv4)", L_CONNECT4, w, act, c); Add(name + " (in, IPv4)", L_ACCEPT4, w, act, c); }
@@ -401,35 +417,49 @@ namespace YumVpn
         // rule at weight 15 then never matches them and nothing reaches the server - seen as 0 bytes sent), the engine lets
         // UDP through to the server's address AND the one port in use, nothing else: no other port, no other address, no
         // TCP. A port switch moves it; it goes with the service like every filter here.
-        readonly List<ulong> serverPermit = new List<ulong>();
+        // 5.28.9 (TODO 319): and only FROM the tunnel's own UDP port (the one WireGuard listens on). Before, any program
+        // bound to the PC's own adapter could send to the server's address and port outside the tunnel. Windows does not let
+        // another account bind a port the driver holds, so a normal program never matches.
+        // 5.28.9 (CEO + QA, MUST): this rule lives on a second, DYNAMIC session (FWPM_SESSION_FLAG_DYNAMIC) and is never
+        // persistent: Windows removes it the moment that handle closes - a clean stop, a crash, a kill or a restart. Only the
+        // blocks stay behind, so a PC whose engine died is blocked, never left with a hole to the server. A rule a run of
+        // an older engine left (it was persistent) sits in the same sublayer, so RemoveAll and the next start remove it.
+        readonly List<ulong> serverPermit = new List<ulong>(); IntPtr dynEngine;
         [DllImport("fwpuclnt.dll")] static extern uint FwpmFilterDeleteById0(IntPtr engine, ulong id);
-        public void PermitServerOnly(IPEndPoint ep)
+        IntPtr DynamicEngine() { if (dynEngine == IntPtr.Zero) dynEngine = OpenEngine(true); return dynEngine; }
+        public string ServerPermitIds { get { return string.Join(",", serverPermit); } }   // logged, so a capture can be matched to the rule
+        public void PermitServerOnly(IPEndPoint ep, int localPort)
         {
-            Ok(FwpmTransactionBegin0(engine, 0), "transaction");
+            if (localPort <= 0 || localPort > 65535) throw new ArgumentException("the tunnel's own port is not known yet");
+            IntPtr dyn = DynamicEngine();
+            Ok(FwpmTransactionBegin0(dyn, 0), "transaction");
             try
             {
-                foreach (ulong id in serverPermit) Ok(FwpmFilterDeleteById0(engine, id), "removing the old server rule");
-                serverPermit.Clear();
-                var udp = Cond(C_PROTOCOL, M_EQUAL, T_UINT8, (IntPtr)17); var port = Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)ep.Port);
+                foreach (ulong id in serverPermit) Ok(FwpmFilterDeleteById0(dyn, id), "removing the old server rule");
+                var fresh = new List<ulong>();   // swapped in only after the commit: an aborted move keeps the old rule and its ids
+                var udp = Cond(C_PROTOCOL, M_EQUAL, T_UINT8, (IntPtr)17); var port = Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)ep.Port); var own = Cond(C_LOCAL_PORT, M_EQUAL, T_UINT16, (IntPtr)localPort);
                 CONDITION addr;
                 if (ep.AddressFamily == AddressFamily.InterNetwork) addr = Cond(C_REMOTE_ADDR, M_EQUAL, T_UINT32, (IntPtr)(long)HostOrder(ep.Address));
                 else { IntPtr a16 = Alloc(16); Marshal.Copy(ep.Address.GetAddressBytes(), 0, a16, 16); addr = Cond(C_REMOTE_ADDR, M_EQUAL, T_ARRAY16, a16); }
                 bool v4 = ep.AddressFamily == AddressFamily.InterNetwork;
-                serverPermit.Add(Add("Permit the VPN server's address and port (out)", v4 ? L_CONNECT4 : L_CONNECT6, 15, PERMIT, udp, addr, port));
-                serverPermit.Add(Add("Permit the VPN server's address and port (in)", v4 ? L_ACCEPT4 : L_ACCEPT6, 15, PERMIT, udp, addr, port));
-                Ok(FwpmTransactionCommit0(engine), "commit");
+                fresh.Add(AddDynamic("Permit the VPN server's address and port (out)", v4 ? L_CONNECT4 : L_CONNECT6, 15, PERMIT, udp, addr, port, own));
+                fresh.Add(AddDynamic("Permit the VPN server's address and port (in)", v4 ? L_ACCEPT4 : L_ACCEPT6, 15, PERMIT, udp, addr, port, own));
+                Ok(FwpmTransactionCommit0(dyn), "commit");
+                serverPermit.Clear(); serverPermit.AddRange(fresh);
             }
-            catch { FwpmTransactionAbort0(engine); throw; }
+            catch { FwpmTransactionAbort0(dyn); throw; }
         }
         public bool ServerOnlyOn { get { return serverPermit.Count > 0; } }
 
-        // 5.28.9 (GitHub #61): a normal (not dynamic) session, so the filters stay when the engine crashes or is killed.
-        static IntPtr OpenEngine()
+        // 5.28.9 (GitHub #61): a normal (not dynamic) session, so the blocks stay when the engine crashes or is killed.
+        // dynamic: the server rule's own session (above) - what it adds goes when it closes.
+        static IntPtr OpenEngine() { return OpenEngine(false); }
+        static IntPtr OpenEngine(bool dynamic)
         {
-            var s = new SESSION(); IntPtr name = Marshal.StringToHGlobalUni("YUMRAM VPN"), desc = Marshal.StringToHGlobalUni("YUMRAM VPN kill switch");
+            var s = new SESSION(); IntPtr name = Marshal.StringToHGlobalUni(dynamic ? "YUMRAM VPN (server rule)" : "YUMRAM VPN"), desc = Marshal.StringToHGlobalUni("YUMRAM VPN kill switch");
             try
             {
-                s.Display.Name = name; s.Display.Description = desc; s.Flags = 0; s.TxnWaitTimeout = 0xFFFFFFFF;
+                s.Display.Name = name; s.Display.Description = desc; s.Flags = dynamic ? KillSwitch.SessionDynamic : 0; s.TxnWaitTimeout = 0xFFFFFFFF;
                 IntPtr e; Ok(FwpmEngineOpen0(IntPtr.Zero, 10, IntPtr.Zero, ref s, out e), "opening the filtering engine");
                 return e;
             }
@@ -604,12 +634,18 @@ namespace YumVpn
                     else { Both4("Permit the YUMRAM tunnel service", 15, PERMIT, c); Both6("Permit the YUMRAM tunnel service", 15, PERMIT, c); }
                 }
                 finally { FwpmFreeMemory0(ref app); }
-                // 15/14: DNS only to the tunnel's DNS servers (no leaks through Windows asking every adapter).
-                foreach (IPAddress d in dns)
-                {
-                    if (d.AddressFamily == AddressFamily.InterNetwork) Both4("Permit DNS to the tunnel's server", 15, PERMIT, Cond(C_REMOTE_ADDR, M_EQUAL, T_UINT32, (IntPtr)(long)HostOrder(d)));
-                    else { IntPtr a16 = Alloc(16); Marshal.Copy(d.GetAddressBytes(), 0, a16, 16); Both6("Permit DNS to the tunnel's server", 15, PERMIT, Cond(C_REMOTE_ADDR, M_EQUAL, T_ARRAY16, a16)); }
-                }
+                // 15/14: DNS only to the tunnel's DNS servers (no leaks through Windows asking every adapter). The weight-14
+                // block of every other port-53 connection outranks "Permit the tunnel" (12), so DNS inside the tunnel needs
+                // this permit. 5.28.9: it is DNS (port 53) inside the tunnel only - it was the address alone, so a program
+                // bound to the PC's own adapter could reach these addresses on any port outside the tunnel. No adapter yet
+                // (--block): no DNS permit at all.
+                if (luid != 0)
+                    foreach (IPAddress d in dns)
+                    {
+                        var dnsPort = Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)53); var inTunnel = Cond(C_LOCAL_IF, M_EQUAL, T_UINT64, U64(luid));
+                        if (d.AddressFamily == AddressFamily.InterNetwork) Both4("Permit DNS to the tunnel's server", 15, PERMIT, Cond(C_REMOTE_ADDR, M_EQUAL, T_UINT32, (IntPtr)(long)HostOrder(d)), dnsPort, inTunnel);
+                        else { IntPtr a16 = Alloc(16); Marshal.Copy(d.GetAddressBytes(), 0, a16, 16); Both6("Permit DNS to the tunnel's server", 15, PERMIT, Cond(C_REMOTE_ADDR, M_EQUAL, T_ARRAY16, a16), dnsPort, inTunnel); }
+                    }
                 foreach (byte proto in new byte[] { 17, 6 })
                 {
                     var cp = Cond(C_PROTOCOL, M_EQUAL, T_UINT8, (IntPtr)proto); var c53 = Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)53);
@@ -637,13 +673,17 @@ namespace YumVpn
         public void Keep() { Close(); }
         void Close()
         {
+            CloseDynamic();
             if (engine != IntPtr.Zero) { FwpmEngineClose0(engine); engine = IntPtr.Zero; }
             foreach (IntPtr p in mem) Marshal.FreeHGlobal(p); mem.Clear();
         }
-        // Clean stop: every filter of this tunnel goes (persistent filters do not go with the session), then the engine closes.
+        // The server rule goes with its session (it is never persistent).
+        void CloseDynamic() { if (dynEngine != IntPtr.Zero) { FwpmEngineClose0(dynEngine); dynEngine = IntPtr.Zero; } serverPermit.Clear(); }
+        // Clean stop: the server rule goes first (its session closes), then every filter of this tunnel (persistent filters
+        // do not go with the session), then the engine closes.
         public void Dispose()
         {
-            try { if (engine != IntPtr.Zero) Remove(engine, sublayer); }
+            try { CloseDynamic(); if (engine != IntPtr.Zero) Remove(engine, sublayer); }
             finally { Close(); }
         }
     }
@@ -653,6 +693,9 @@ namespace YumVpn
     {
         public const uint FilterPersistent = 1, ClearActionRight = 8, ProviderFlags = 1, SublayerFlags = 1;   // FWPM_*_FLAG_PERSISTENT
         public static uint FilterFlags(bool permit) { return FilterPersistent | (permit ? ClearActionRight : 0u); }
+        // 5.28.9 (CEO + QA): the fallback server rule is NOT persistent and sits on a dynamic session (FWPM_SESSION_FLAG_DYNAMIC).
+        public const uint SessionDynamic = 1;
+        public static uint ServerPermitFlags { get { return ClearActionRight; } }
         public static readonly Guid Provider = new Guid("e5d5446e-3811-49a0-a680-3d2a6d9918f5");   // one fixed YUMRAM provider for every tunnel
         public static Guid SublayerKey(string name) { return NameGuid("YUMRAM VPN sublayer|" + name); }
         static Guid NameGuid(string s)
@@ -919,7 +962,7 @@ namespace YumVpn
         // 5.28.8: which engine build runs (status "Engine"). An installed tunnel keeps the YumTunnel.exe it was added
         // with; YUMRAM compares this with the build it ships (Core\VpnTunnel.cs) and updates the engine on Connect.
         // Raise it with every change to this file.
-        public const string EngineBuild = "5.28.9.2";
+        public const string EngineBuild = "5.28.9.4";
         static string KeyId(byte[] publicKey)
         {
             if (publicKey == null || publicKey.Length != 32) return "";
@@ -1170,6 +1213,86 @@ namespace YumVpn
             reconnectAsked = true; Log("reconnect asked (control code " + ReconnectCommand + ")");
         }
 
+        // 5.28.9 (CEO, A1): control code 130 = the free VPN's repair while blocked (see Repair). The service's control
+        // handler only queues it; one runs at a time, at least 30 s apart. The request is taken (and so deleted) first,
+        // whatever happens next; a request that arrived while one ran is deleted unused afterwards.
+        readonly RepairGate repairGate = new RepairGate(); readonly HashSet<string> usedNonces = new HashSet<string>();
+        string RequestFile { get { return Path.Combine(Root, name + ".repair"); } }
+        public void QueueRepair()
+        {
+            if (!repairGate.TryEnter()) { Log("repair asked (control code " + Repair.Command + ") while one is running: ignored"); return; }
+            var th = new Thread(delegate ()
+            {
+                try { RunRepair(); }
+                catch (Exception e) { Log("repair: stopped - " + e.GetType().Name); }
+                finally
+                {
+                    string w; byte[] late = null;
+                    try { late = Repair.Take(RequestFile, Repair.Owners, out w); if (late != null) { Array.Clear(late, 0, late.Length); Log("repair: a request that came while one ran was deleted unused"); } } catch (Exception) { }
+                    repairGate.Leave();
+                }
+            });
+            th.IsBackground = true; th.Start();
+        }
+        void RunRepair()
+        {
+            DateTime now = DateTime.UtcNow; string why;
+            Log("repair asked (control code " + Repair.Command + ")");
+            Repair.RemoveOldResults(Root, name);
+            string fp = Repair.FolderProblem(Root, true);
+            byte[] raw = Repair.Take(RequestFile, Repair.Owners, out why);   // deleted here, before anything is done
+            if (raw == null) { Log("repair: nothing done - " + why); return; }
+            try
+            {
+                if (fp.Length > 0) { Log("repair: nothing done - " + fp); return; }
+                Repair.Request r = Repair.Parse(raw, now, usedNonces, out why);
+                if (r == null) { Log("repair: nothing done - the request was refused (" + why + ")"); return; }
+                if (repairGate.TooSoon(now))
+                {
+                    Log("repair: nothing done - the last repair was less than " + Repair.MinGapSeconds + " s ago");
+                    try { Repair.WriteResult(Repair.ResultPath(Root, name, r.Nonce), r.Nonce, "soon", 0, "", null); } catch (Exception) { }
+                    return;
+                }
+                repairGate.Started(now);
+                Log("repair: request accepted - registering a new key with Cloudflare (the block stays on)");
+                string outcome, type; int status;
+                byte[] body = Repair.Register(r, luid, Log, out outcome, out status, out type);
+                try { Repair.WriteResult(Repair.ResultPath(Root, name, r.Nonce), r.Nonce, outcome, status, type, body); Log("repair: result written (" + outcome + ")"); }
+                catch (Exception e) { Log("repair: the result could not be written - " + e.GetType().Name); }
+                finally { if (body != null) Array.Clear(body, 0, body.Length); }
+            }
+            finally { Array.Clear(raw, 0, raw.Length); }
+        }
+
+        // 5.28.9 (A1): a reconnect after the repair wrote a new config for this tunnel: the new key, peer and addresses go
+        // onto the same adapter, under the same kill switch (its filters are not touched). Only when everything the filters
+        // and routes are made from is the same (DNS servers, allowed IPs, endpoint, port, MTU, one peer); otherwise the old
+        // config stays and the log says so. null = nothing to change.
+        string confHash = "";
+        static string ConfText(byte[] b) { string s = Encoding.UTF8.GetString(b); return s.Length > 0 && s[0] == '\uFEFF' ? s.Substring(1) : s; }   // as File.ReadAllText (a BOM is dropped)
+        static string HashOf(byte[] b) { using (var s = System.Security.Cryptography.SHA256.Create()) return BitConverter.ToString(s.ComputeHash(b)); }
+        static string Join<T>(IEnumerable<T> l) { var sb = new StringBuilder(); foreach (T x in l) sb.Append(x).Append(';'); return sb.ToString(); }
+        static string AllowedOf(WgConfig c) { var sb = new StringBuilder(); foreach (WgPeer p in c.Peers) { sb.Append(p.Endpoint).Append('|'); foreach (var a in p.AllowedIPs) sb.Append(a.Key).Append('/').Append(a.Value).Append(';'); } return sb.ToString(); }
+        WgConfig ReloadedConfig(WgConfig c)
+        {
+            byte[] b = null;
+            try
+            {
+                b = File.ReadAllBytes(Path.Combine(Root, name + ".conf"));
+                string h = HashOf(b); if (h == confHash) return null;
+                WgConfig n = WgConfig.Parse(ConfText(b));
+                if (n.Peers.Count != 1 || c.Peers.Count != 1 || Join(n.Dns) != Join(c.Dns) || AllowedOf(n) != AllowedOf(c) || n.Mtu != c.Mtu || n.ListenPort != c.ListenPort)
+                { Log("reconnect: the tunnel's config changed in a way that needs a new connect - the running one stays"); confHash = h; return null; }
+                var keep = new List<string>(); foreach (var a in n.Addresses) keep.Add(a.Key + "/" + a.Value);
+                foreach (var a in c.Addresses) if (!keep.Contains(a.Key + "/" + a.Value)) { try { Net.DeleteAddress(luid, a.Key); } catch (Exception e) { Log("reconnect: " + e.Message); } }
+                foreach (var a in n.Addresses) Net.AddAddress(luid, a.Key, a.Value);
+                confHash = h; Log("reconnect: the tunnel's new config (a new key) is used on the same adapter - the kill switch stays as it is");
+                return n;
+            }
+            catch (Exception e) { Log("reconnect: the tunnel's config could not be read again - the running one stays (" + e.GetType().Name + ")"); return null; }
+            finally { if (b != null) Array.Clear(b, 0, b.Length); }
+        }
+
         void Run()
         {
             try
@@ -1217,7 +1340,9 @@ namespace YumVpn
                 string lastEndpoint = LastStatusEndpoint();
                 Status("Connecting", "");
                 string conf = Path.Combine(Root, name + ".conf");
-                WgConfig c = WgConfig.Parse(File.ReadAllText(conf));
+                byte[] confBytes = File.ReadAllBytes(conf); WgConfig c;
+                try { confHash = HashOf(confBytes); c = WgConfig.Parse(ConfText(confBytes)); } finally { Array.Clear(confBytes, 0, confBytes.Length); }
+                Repair.RemoveOldResults(Root, name);
                 bool allowLan, killSwitch; ReadOptions(name, out allowLan, out killSwitch);
                 bool keepTrying = protectedSession && killSwitch;
                 holdOnFailure = keepTrying;
@@ -1291,6 +1416,8 @@ namespace YumVpn
                     if (reconnectAsked)
                     {
                         reconnectAsked = false; protectedSession = true; if (killSwitch) holdOnFailure = true;
+                        WgConfig nc = ReloadedConfig(c);
+                        if (nc != null) { if (c.PrivateKey != null) Array.Clear(c.PrivateKey, 0, c.PrivateKey.Length); c = nc; keyId = ""; }
                         if (c.Peers.Count > 0) StartResolve(c.Peers[0].Endpoint);
                         if (srv != null)
                         {
@@ -1300,7 +1427,7 @@ namespace YumVpn
                             byte[] rb = Blob.Build(c, e2);
                             try { if (dll.SetConfig(adapter, rb, (uint)rb.Length)) endpointText = e2[0].ToString(); else Log("reconnect: the peer could not be set again (" + Marshal.GetLastWin32Error() + ")"); }
                             finally { Array.Clear(rb, 0, rb.Length); }
-                            if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(e2[0]); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
+                            if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(e2[0], listenPort); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
                         }
                         DateTime t0 = DateTime.UtcNow; upAt = t0; nextTry = t0.AddSeconds(FirstTrySeconds); nextNote = t0.AddSeconds(5); waiting = true;
                         Log("reconnecting in place: the tunnel and its kill switch stay; trying the server again at " + endpointText);
@@ -1313,7 +1440,7 @@ namespace YumVpn
                         {
                             srv = new IPEndPoint(got, srv.Port); eps[0] = srv; RememberServer(c.Peers[0].Endpoint, srv);
                             SwitchPort(c.Peers[0], srv, ports.Length > 0 ? ports[pi] : srv.Port);
-                            if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(new IPEndPoint(srv.Address, ports.Length > 0 ? ports[pi] : srv.Port)); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
+                            if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(new IPEndPoint(srv.Address, ports.Length > 0 ? ports[pi] : srv.Port), listenPort); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
                             Log("the server's address changed: now " + srv.Address);
                         }
                     }
@@ -1330,17 +1457,17 @@ namespace YumVpn
                     if (now >= nextNote) { Log(string.Format("no answer yet after {0:0} s: {1} bytes sent, {2} received", waited, lastTx, lastRx)); nextNote = now.AddSeconds(waited < 30 ? 5 : 60); }
                     // Nothing has left after 3 s with the kill switch on: Windows does not count the driver's packets as this
                     // service's. Only then: the server's address and the port in use, UDP only (Firewall.PermitServerOnly).
-                    if (f != null && !f.ServerOnlyOn && lastTx == 0 && srv != null && waited >= 3)
+                    if (f != null && !f.ServerOnlyOn && lastTx == 0 && srv != null && waited >= 3 && listenPort > 0)
                     {
                         var cur = new IPEndPoint(srv.Address, ports.Length > 0 ? ports[pi] : srv.Port);
-                        try { f.PermitServerOnly(cur); Log("kill switch: nothing could leave - the driver's packets are not counted as the tunnel service's on this PC. Letting UDP through to " + cur + " only."); }
+                        try { f.PermitServerOnly(cur, listenPort); Log("kill switch: nothing could leave - the driver's packets are not counted as the tunnel service's on this PC. Letting UDP through to " + cur + " only, from the tunnel's own port " + listenPort + " (a rule that goes with the engine; filter ids " + f.ServerPermitIds + ")."); }
                         catch (Exception ex) { Log("kill switch: the server rule could not be added - " + ex.Message); }
                     }
                     if (ports.Length > 1 && now >= nextTry && (pi + 1 < ports.Length || keep))
                     {
                         pi = (pi + 1) % ports.Length; if (pi == 0) StartResolve(c.Peers[0].Endpoint);   // a protected run goes round again
                         SwitchPort(c.Peers[0], srv, ports[pi]); nextTry = now.AddSeconds(NextTrySeconds);
-                        if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(new IPEndPoint(srv.Address, ports[pi])); Log("kill switch: the server rule moved to port " + ports[pi]); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
+                        if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(new IPEndPoint(srv.Address, ports[pi]), listenPort); Log("kill switch: the server rule moved to port " + ports[pi] + " (filter ids " + f.ServerPermitIds + ")"); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
                     }
                     else if (keep && ports.Length == 1 && now >= nextTry) { StartResolve(c.Peers[0].Endpoint); nextTry = now.AddSeconds(60); }
                     if (!keep && !answered && waited >= NoAnswerSeconds) { Log(string.Format("giving up: {0} bytes sent, {1} received", lastTx, lastRx)); throw new Exception(NoAnswerText); }
@@ -1398,6 +1525,473 @@ namespace YumVpn
         }
     }
 
+    // ------------------------------------------------------------------ 5.28.9 (CEO, A1): the free VPN's repair while blocked
+    // A free VPN whose key Cloudflare no longer knows never connects, and with the kill switch on nothing on the PC can
+    // reach Cloudflare to register a new key - except this engine, which its own service-SID filter lets through. So the
+    // administrator helper (Core\Admin\VpnAdmin.ps1, one Windows prompt) leaves a one-shot request in the admin-only Vpn
+    // folder and sends control code 130; the engine sends exactly one registration (Cloudflare's /reg, the same fields
+    // YUMRAM sends today) and writes Cloudflare's answer, raw and capped, for the helper. No filter is added or changed.
+    //   - The request: taken (opened without following links, checked, read and deleted) on one handle; owned by
+    //     Administrators or SYSTEM, one link, at most 4 KB, in a folder with no links and admin-only rights; strict fields
+    //     only (unknown = refused); at most 60 s old by this PC's clock; its nonce never accepted twice in this run.
+    //   - The lookup: 1.1.1.2 port 53 over UDP, a random ID and a random source port; the answer must be ours (ID,
+    //     question) and only A records for exactly api.cloudflareclient.com count, public IPv4 addresses only. A CNAME
+    //     is not followed (1.1.1.2 answers this name with A records - checked 2026-12-13) - the repair fails instead.
+    //   - TLS 1.2 (and 1.3 where Windows has it on) to that address for api.cloudflareclient.com: the certificate must
+    //     be valid with no error at all; no proxy, no fallback, nothing global changed in this process.
+    //   - Only these sockets are bound to the PC's own network adapter (IP_UNICAST_IF): the tunnel's routes would
+    //     otherwise send them into the tunnel that does not work. No route changes.
+    //   - The answer: status line, headers, Content-Length or chunked, all checked; 64 KB at most, 20 s at most.
+    //   - The log says what was done and how it ended - never the key, the token, the device id or the answer.
+    public static class Repair
+    {
+        public const string Host = "api.cloudflareclient.com", ApiPath = "/v0a1922/reg", ClientVersion = "a-6.3-1922";
+        public const int Command = 130, MaxRequestBytes = 4096, MaxAgeSeconds = 60, MaxAheadSeconds = 5, MinGapSeconds = 30;
+        public const int MaxDnsAnswer = 512, MaxResponseBytes = 65536, DeadlineSeconds = 20, TotalSeconds = 45, ResultMinutes = 5;
+        public static readonly IPAddress DnsServer = IPAddress.Parse("1.1.1.2");
+        public static readonly string[] Owners = { "S-1-5-32-544", "S-1-5-18" };
+        static readonly string[] Fields = { "v", "nonce", "time", "key", "tos", "ver" };
+        static readonly System.Text.RegularExpressions.Regex NonceRx = new System.Text.RegularExpressions.Regex(@"\A[0-9a-f]{32}\z"),
+            KeyRx = new System.Text.RegularExpressions.Regex(@"\A[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=\z"),
+            TosRx = new System.Text.RegularExpressions.Regex(@"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z\z"),
+            VerRx = new System.Text.RegularExpressions.Regex(@"\A[0-9]{1,4}(\.[0-9]{1,4}){1,3}\z"),
+            TimeRx = new System.Text.RegularExpressions.Regex(@"\A[0-9]{1,12}\z");
+
+        public class Request { public string Nonce, Key, Tos, Version; public long Time; }
+        public static long UnixSeconds(DateTime utc) { return (long)(utc - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds; }
+
+        // The request's text: "name=value" lines (CRLF or LF), each of the six fields exactly once, nothing else, every
+        // value strictly checked. A used nonce is refused; an accepted one is remembered (used). why = the reason, else "".
+        public static Request Parse(byte[] b, DateTime utcNow, ICollection<string> used, out string why)
+        {
+            why = "";
+            if (b == null || b.Length == 0 || b.Length > MaxRequestBytes) { why = "size"; return null; }
+            foreach (byte x in b) if (!(x == 10 || x == 13 || (x >= 0x21 && x <= 0x7E))) { why = "characters"; return null; }
+            var f = new Dictionary<string, string>();
+            foreach (string raw in Encoding.ASCII.GetString(b).Split('\n'))
+            {
+                string l = raw.EndsWith("\r") ? raw.Substring(0, raw.Length - 1) : raw;
+                if (l.Length == 0) continue;
+                if (l.IndexOf('\r') >= 0) { why = "characters"; return null; }
+                int eq = l.IndexOf('='); if (eq <= 0) { why = "line"; return null; }
+                string k = l.Substring(0, eq), v = l.Substring(eq + 1);
+                if (Array.IndexOf(Fields, k) < 0 || f.ContainsKey(k)) { why = "field"; return null; }
+                f[k] = v;
+            }
+            foreach (string k in Fields) if (!f.ContainsKey(k)) { why = "field"; return null; }
+            if (f["v"] != "1" || !NonceRx.IsMatch(f["nonce"]) || !TimeRx.IsMatch(f["time"]) || !KeyRx.IsMatch(f["key"]) || !TosRx.IsMatch(f["tos"]) || !VerRx.IsMatch(f["ver"])) { why = "value"; return null; }
+            long t = long.Parse(f["time"], System.Globalization.CultureInfo.InvariantCulture), now = UnixSeconds(utcNow);
+            if (now - t > MaxAgeSeconds || t - now > MaxAheadSeconds) { why = "expired"; return null; }
+            if (used.Contains(f["nonce"])) { why = "used"; return null; }
+            used.Add(f["nonce"]);
+            var r = new Request(); r.Nonce = f["nonce"]; r.Time = t; r.Key = f["key"]; r.Tos = f["tos"]; r.Version = f["ver"];
+            return r;
+        }
+
+        // ---- the request file: checked, read and deleted on one handle (never a link followed)
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, out BY_HANDLE_FILE_INFORMATION info);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, int infoClass, ref byte deleteFile, uint size);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadFile(Microsoft.Win32.SafeHandles.SafeFileHandle h, byte[] buf, uint toRead, out uint read, IntPtr overlapped);
+        [DllImport("advapi32.dll")] static extern uint GetSecurityInfo(Microsoft.Win32.SafeHandles.SafeFileHandle h, int objectType, uint info, out IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl, out IntPtr sd);
+        [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        struct BY_HANDLE_FILE_INFORMATION { public uint Attributes; public uint C1, C2, A1, A2, W1, W2; public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
+        const uint GENERIC_READ = 0x80000000, DELETE = 0x10000, OPEN_EXISTING = 3, OPEN_REPARSE_POINT = 0x00200000, BACKUP_SEMANTICS = 0x02000000, ATTR_DIRECTORY = 0x10, ATTR_REPARSE = 0x400;
+
+        // The folder: no link anywhere on its path, owned by Administrators or SYSTEM, and nobody else may change it (the
+        // rights Protect-VpnFolder gives the Vpn folder). '' when fine. -adminOnly false: tests (a temp folder).
+        public static string FolderProblem(string folder, bool adminOnly)
+        {
+            try
+            {
+                for (var d = new DirectoryInfo(folder); d != null; d = d.Parent)
+                    if ((d.Attributes & FileAttributes.ReparsePoint) != 0) return "a link in the folder's path";
+                if (!adminOnly) return "";
+                var acl = Directory.GetAccessControl(folder);
+                string owner = acl.GetOwner(typeof(System.Security.Principal.SecurityIdentifier)).Value;
+                if (Array.IndexOf(Owners, owner) < 0) return "the folder is not the administrators'";
+                foreach (System.Security.AccessControl.FileSystemAccessRule r in acl.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)))
+                {
+                    string sid = r.IdentityReference.Value;
+                    if (r.AccessControlType != System.Security.AccessControl.AccessControlType.Allow || Array.IndexOf(Owners, sid) >= 0 || sid == "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464") continue;
+                    if (((int)r.FileSystemRights & 0x500D0156) != 0) return "others may change the folder";   // write, append, attributes, delete, rights, owner, generic write/all
+                }
+                return "";
+            }
+            catch (Exception) { return "the folder could not be checked"; }
+        }
+
+        // Takes the request at path: opened without following a link, checked, read and deleted on that one handle -
+        // deleted whatever the checks say (a link: the link itself, never what it points to). Returns the bytes, or null
+        // with why. owners = who may own it (Owners; tests pass their own account).
+        public static byte[] Take(string path, string[] owners, out string why)
+        {
+            why = "";
+            var h = CreateFileW(path, GENERIC_READ | DELETE, 0, IntPtr.Zero, OPEN_EXISTING, OPEN_REPARSE_POINT | BACKUP_SEMANTICS, IntPtr.Zero);   // a folder or junction opens too (then refused and deleted)
+            if (h.IsInvalid) { int e = Marshal.GetLastWin32Error(); h.Dispose(); why = e == 2 || e == 3 ? "no request" : "the request could not be opened (" + e + ")"; return null; }
+            byte[] data = null;
+            try
+            {
+                BY_HANDLE_FILE_INFORMATION fi;
+                if (!GetFileInformationByHandle(h, out fi)) why = "the request could not be checked";
+                else if ((fi.Attributes & (ATTR_REPARSE | ATTR_DIRECTORY)) != 0) why = "the request is a link";
+                else if (fi.Links != 1) why = "the request has more than one name";
+                else if (fi.SizeHigh != 0 || fi.SizeLow == 0 || fi.SizeLow > MaxRequestBytes) why = "the request's size";
+                else
+                {
+                    IntPtr owner, sd; string sid = "";
+                    if (GetSecurityInfo(h, 1, 1, out owner, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out sd) == 0)
+                    {
+                        try { sid = new System.Security.Principal.SecurityIdentifier(owner).Value; } catch (Exception) { }
+                        LocalFree(sd);
+                    }
+                    if (Array.IndexOf(owners, sid) < 0) why = "the request's owner";
+                    else
+                    {
+                        var buf = new byte[fi.SizeLow]; uint got;   // at most 4 KB: one read
+                        if (ReadFile(h, buf, (uint)buf.Length, out got, IntPtr.Zero) && got == buf.Length) data = buf; else why = "the request could not be read";
+                    }
+                }
+            }
+            finally
+            {
+                byte del = 1;
+                if (!SetFileInformationByHandle(h, 4, ref del, 1)) { if (why.Length == 0) why = "the request could not be deleted"; data = null; }   // FileDispositionInfo
+                h.Dispose();   // deleted now, before anything is done
+            }
+            return why.Length == 0 ? data : null;
+        }
+
+        // ---- the lookup
+        public static bool IsPublicV4(IPAddress ip)
+        {
+            if (ip == null || ip.AddressFamily != AddressFamily.InterNetwork) return false;
+            byte[] b = ip.GetAddressBytes();
+            if (b[0] == 0 || b[0] == 10 || b[0] == 127 || b[0] >= 224) return false;
+            if (b[0] == 169 && b[1] == 254) return false;
+            if (b[0] == 172 && (b[1] & 0xF0) == 16) return false;
+            if (b[0] == 192 && b[1] == 168) return false;
+            if (b[0] == 100 && (b[1] & 0xC0) == 64) return false;
+            if (b[0] == 192 && b[1] == 0 && (b[2] == 0 || b[2] == 2)) return false;
+            if (b[0] == 198 && (b[1] & 0xFE) == 18) return false;
+            if ((b[0] == 198 && b[1] == 51 && b[2] == 100) || (b[0] == 203 && b[1] == 0 && b[2] == 113)) return false;
+            return true;
+        }
+        public static byte[] DnsQuery(ushort id, string name)
+        {
+            var q = new List<byte> { (byte)(id >> 8), (byte)id, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0 };   // RD; one question
+            foreach (string label in name.Split('.')) { q.Add((byte)label.Length); q.AddRange(Encoding.ASCII.GetBytes(label)); }
+            q.AddRange(new byte[] { 0, 0, 1, 0, 1 });   // end, type A, class IN
+            return q.ToArray();
+        }
+        // A name at p (labels, or a pointer back - at most 8 jumps), lower case. next = where the record goes on.
+        static string DnsName(byte[] r, int len, int p, out int next)
+        {
+            var sb = new StringBuilder(); next = -1; int jumps = 0;
+            while (true)
+            {
+                if (p >= len) return null;
+                int n = r[p];
+                if ((n & 0xC0) == 0xC0) { if (p + 1 >= len || ++jumps > 8) return null; if (next < 0) next = p + 2; p = ((n & 0x3F) << 8) | r[p + 1]; continue; }
+                if ((n & 0xC0) != 0) return null;
+                if (n == 0) { if (next < 0) next = p + 1; return sb.ToString(); }
+                if (p + 1 + n > len || sb.Length + n > 253) return null;
+                if (sb.Length > 0) sb.Append('.');
+                sb.Append(Encoding.ASCII.GetString(r, p + 1, n).ToLowerInvariant()); p += 1 + n;
+            }
+        }
+        // The answer to query (ours: ID, flags, the same question): the public IPv4 addresses of A records for exactly
+        // name. A CNAME for it = refused (not followed). null with why when the answer is not usable.
+        public static List<IPAddress> ParseDnsAnswer(byte[] r, int len, byte[] query, string name, out string why)
+        {
+            why = "";
+            if (r == null || len < 12 || len > MaxDnsAnswer || len > r.Length) { why = "size"; return null; }
+            if (r[0] != query[0] || r[1] != query[1]) { why = "id"; return null; }
+            if ((r[2] & 0x80) == 0 || (r[2] & 0x7A) != 0 || (r[3] & 0x0F) != 0) { why = "flags"; return null; }   // answer, standard, not cut, no error
+            if (r[4] != 0 || r[5] != 1) { why = "question"; return null; }
+            int qlen = query.Length - 12;
+            if (len < 12 + qlen) { why = "question"; return null; }
+            for (int i = 0; i < qlen; i++) if (r[12 + i] != query[12 + i]) { why = "question"; return null; }
+            int an = (r[6] << 8) | r[7], p = 12 + qlen; var ips = new List<IPAddress>(); string want = name.ToLowerInvariant();
+            for (int i = 0; i < an; i++)
+            {
+                int next; string n = DnsName(r, len, p, out next); if (n == null || next + 10 > len) { why = "record"; return null; }
+                int type = (r[next] << 8) | r[next + 1], cls = (r[next + 2] << 8) | r[next + 3], rdlen = (r[next + 8] << 8) | r[next + 9];
+                int rd = next + 10; if (rd + rdlen > len) { why = "record"; return null; }
+                if (n == want && type == 5) { why = "cname"; return null; }
+                if (n == want && type == 1 && cls == 1 && rdlen == 4)
+                {
+                    var ip = new IPAddress(new[] { r[rd], r[rd + 1], r[rd + 2], r[rd + 3] });
+                    if (IsPublicV4(ip) && !ips.Contains(ip)) ips.Add(ip);
+                }
+                p = rd + rdlen;
+            }
+            if (ips.Count == 0) { why = "no public address"; return null; }
+            return ips;
+        }
+        const int IP_UNICAST_IF = 31;
+        // The only sockets bound to an adapter (VpnEngineTest checks that this is the only place).
+        static void BindToAdapter(Socket s, int ifIndex) { if (ifIndex > 0) s.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)IP_UNICAST_IF, IPAddress.HostToNetworkOrder(ifIndex)); }
+        static int RandomInt(int from, int to) { var b = new byte[4]; using (var g = System.Security.Cryptography.RandomNumberGenerator.Create()) g.GetBytes(b); return from + (int)(BitConverter.ToUInt32(b, 0) % (uint)(to - from)); }
+        public static List<IPAddress> Lookup(int ifIndex, IPEndPoint server, string name, int timeoutMs, out string why)
+        {
+            why = "no answer";
+            ushort id = (ushort)RandomInt(0, 65536); byte[] q = DnsQuery(id, name);
+            using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
+            {
+                BindToAdapter(s, ifIndex);
+                bool bound = false;
+                for (int i = 0; i < 8 && !bound; i++) { try { s.Bind(new IPEndPoint(IPAddress.Any, RandomInt(49152, 65536))); bound = true; } catch (SocketException) { } }
+                if (!bound) s.Bind(new IPEndPoint(IPAddress.Any, 0));
+                var buf = new byte[MaxDnsAnswer + 1]; DateTime end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+                for (int send = 0; send < 2; send++)
+                {
+                    s.SendTo(q, server); DateTime resend = DateTime.UtcNow.AddMilliseconds(timeoutMs / 2);
+                    while (true)
+                    {
+                        int left = (int)(((resend < end ? resend : end) - DateTime.UtcNow).TotalMilliseconds); if (left <= 0) break;
+                        if (!s.Poll(left * 1000, SelectMode.SelectRead)) break;
+                        EndPoint from = new IPEndPoint(IPAddress.Any, 0); int n;
+                        try { n = s.ReceiveFrom(buf, ref from); } catch (SocketException) { continue; }   // too big, or an ICMP error
+                        if (!from.Equals(server)) continue;
+                        string w; var ips = ParseDnsAnswer(buf, n, q, name, out w);
+                        if (ips != null) { why = ""; return ips; }
+                        why = w; if (w == "cname") return null;   // ours, but not usable: wait for a real one (a spoof does not end it)
+                    }
+                }
+            }
+            return null;
+        }
+
+        // ---- the request to Cloudflare and its answer
+        // Byte for byte the fields YUMRAM sends today (ConvertTo-Json -Compress of the same ordered fields).
+        public static byte[] Body(Request r, string type)
+        {
+            return Encoding.ASCII.GetBytes("{\"key\":\"" + r.Key + "\",\"install_id\":\"\",\"fcm_token\":\"\",\"tos\":\"" + r.Tos + "\",\"model\":\"PC\",\"type\":\"" + type + "\",\"locale\":\"en_US\"}");
+        }
+        public static byte[] HttpRequest(Request r, string type)
+        {
+            if (type != "Windows" && type != "Android") throw new ArgumentException("type");
+            byte[] body = Body(r, type);
+            string head = "POST " + ApiPath + " HTTP/1.1\r\nHost: " + Host + "\r\nCF-Client-Version: " + ClientVersion + "\r\nUser-Agent: YUMRAM/" + r.Version +
+                "\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n";
+            var all = new byte[head.Length + body.Length]; Encoding.ASCII.GetBytes(head, 0, head.Length, all, 0); Array.Copy(body, 0, all, head.Length, body.Length);
+            return all;
+        }
+        public static bool CertificateOk(object sender, System.Security.Cryptography.X509Certificates.X509Certificate c, System.Security.Cryptography.X509Certificates.X509Chain chain, System.Net.Security.SslPolicyErrors e) { return e == System.Net.Security.SslPolicyErrors.None; }
+        static int WindowsBuild() { try { using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion")) { int b; return k != null && int.TryParse(k.GetValue("CurrentBuildNumber") as string, out b) ? b : 0; } } catch (Exception) { return 0; } }
+        // TLS 1.2, plus 1.3 on Windows 11 (on Windows 10 asking for 1.3 makes the handshake fail). Not a fallback: one try.
+        public static System.Security.Authentication.SslProtocols Protocols() { return System.Security.Authentication.SslProtocols.Tls12 | (WindowsBuild() >= 22000 ? (System.Security.Authentication.SslProtocols)12288 : 0); }
+
+        // Reads an HTTP answer from s: at most MaxResponseBytes in all and until deadline. Returns the body (null with why).
+        public static byte[] ReadResponse(Stream s, DateTime deadlineUtc, out int status, out string why)
+        {
+            status = 0; why = "";
+            var rd = new Capped(s, deadlineUtc, MaxResponseBytes);
+            try
+            {
+                string line = rd.Line();
+                var m = System.Text.RegularExpressions.Regex.Match(line, @"\AHTTP/1\.[01] ([1-5][0-9]{2})( [\x20-\x7E]*)?\z");
+                if (!m.Success) { why = "status line"; return null; }
+                status = int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                long length = -1; bool chunked = false;
+                while (true)
+                {
+                    string h = rd.Line(); if (h.Length == 0) break;
+                    var hm = System.Text.RegularExpressions.Regex.Match(h, @"\A([!#$%&'*+.^_`|~0-9A-Za-z-]+):[ \t]*([\x20-\x7E\t]*?)[ \t]*\z");
+                    if (!hm.Success) { why = "header"; return null; }
+                    string k = hm.Groups[1].Value.ToLowerInvariant(), v = hm.Groups[2].Value;
+                    if (k == "content-length")
+                    {
+                        long l; if (!System.Text.RegularExpressions.Regex.IsMatch(v, @"\A[0-9]{1,6}\z") || !long.TryParse(v, out l) || l > MaxResponseBytes || (length >= 0 && l != length)) { why = "length"; return null; }
+                        length = l;
+                    }
+                    else if (k == "transfer-encoding") { if (v.ToLowerInvariant() != "chunked" || chunked) { why = "encoding"; return null; } chunked = true; }
+                }
+                if (chunked && length >= 0) { why = "length"; return null; }
+                var body = new MemoryStream();
+                if (chunked)
+                {
+                    while (true)
+                    {
+                        string sz = rd.Line(); if (!System.Text.RegularExpressions.Regex.IsMatch(sz, @"\A[0-9A-Fa-f]{1,5}\z")) { why = "chunk"; return null; }
+                        int n = Convert.ToInt32(sz, 16); if (n > MaxResponseBytes || body.Length + n > MaxResponseBytes) { why = "too big"; return null; }
+                        if (n == 0) { while (rd.Line().Length > 0) { } break; }   // trailers, then the end
+                        body.Write(rd.Bytes(n), 0, n); if (rd.Line().Length != 0) { why = "chunk"; return null; }
+                    }
+                }
+                else if (length >= 0) body.Write(rd.Bytes((int)length), 0, (int)length);
+                else rd.Rest(body);   // Connection: close - until the server closes
+                return body.ToArray();
+            }
+            catch (System.TimeoutException) { why = "timeout"; return null; }
+            catch (Exception e) { why = e is InvalidDataException ? e.Message : "connection"; return null; }
+        }
+        // A reader with a byte cap and a deadline for the whole answer (a server sending one byte a second still ends).
+        sealed class Capped
+        {
+            readonly Stream s; readonly DateTime end; readonly int cap; readonly byte[] buf = new byte[4096]; int pos, len, total;
+            public Capped(Stream s, DateTime end, int cap) { this.s = s; this.end = end; this.cap = cap; }
+            bool Fill()
+            {
+                int left = (int)(end - DateTime.UtcNow).TotalMilliseconds; if (left <= 0) throw new System.TimeoutException();
+                try { if (s.CanTimeout) s.ReadTimeout = left; } catch (Exception) { }
+                int n;
+                try { n = s.Read(buf, 0, Math.Min(buf.Length, cap - total + 1)); }
+                catch (IOException) { if (DateTime.UtcNow >= end) throw new System.TimeoutException(); throw; }
+                if (DateTime.UtcNow >= end) throw new System.TimeoutException();
+                if (n <= 0) return false;
+                total += n; if (total > cap) throw new InvalidDataException("too big");
+                pos = 0; len = n; return true;
+            }
+            int Next() { if (pos >= len && !Fill()) return -1; return buf[pos++]; }
+            public string Line()
+            {
+                var sb = new StringBuilder();
+                while (true)
+                {
+                    int c = Next(); if (c < 0) throw new InvalidDataException("cut off");
+                    if (c == '\r') { if (Next() != '\n') throw new InvalidDataException("line"); return sb.ToString(); }
+                    if (c == '\n' || c == 0 || c > 0x7E || sb.Length > 8192) throw new InvalidDataException("line");
+                    sb.Append((char)c);
+                }
+            }
+            public byte[] Bytes(int n) { var b = new byte[n]; for (int i = 0; i < n; i++) { int c = Next(); if (c < 0) throw new InvalidDataException("cut off"); b[i] = (byte)c; } return b; }
+            public void Rest(Stream to) { int c; while ((c = Next()) >= 0) to.WriteByte((byte)c); }
+        }
+
+        // One POST over TLS to ep, the socket bound to adapter ifIndex. Returns the body (status set), or null with why:
+        // "connect", "tls", "timeout" or what ReadResponse found. Nothing is tried again here.
+        public static byte[] Post(IPEndPoint ep, int ifIndex, string host, byte[] request, int deadlineSeconds, out int status, out string why)
+        {
+            status = 0; why = "connect"; DateTime end = DateTime.UtcNow.AddSeconds(deadlineSeconds);
+            var sock = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            using (var watchdog = new Timer(delegate (object o) { try { sock.Close(); } catch (Exception) { } }, null, deadlineSeconds * 1000, Timeout.Infinite))
+            {
+                try
+                {
+                    BindToAdapter(sock, ifIndex); sock.NoDelay = true;
+                    IAsyncResult ar = sock.BeginConnect(ep, null, null);
+                    if (!ar.AsyncWaitHandle.WaitOne(Math.Max(1, (int)(end - DateTime.UtcNow).TotalMilliseconds))) { why = "timeout"; return null; }
+                    sock.EndConnect(ar);
+                    using (var ns = new NetworkStream(sock, true))
+                    using (var ssl = new System.Net.Security.SslStream(ns, false, CertificateOk))
+                    {
+                        ns.ReadTimeout = ns.WriteTimeout = Math.Max(1, (int)(end - DateTime.UtcNow).TotalMilliseconds);
+                        why = "tls";
+                        // No revocation check (the last argument, accepted by the CEO for 5.28.9): checking would mean more
+                        // connections to the certificate makers' lists, and the kill switch blocks every one of them while it
+                        // repairs - the check could only fail. What IS checked: the chain to a root Windows trusts, the name
+                        // (api.cloudflareclient.com) and the dates (CertificateOk accepts no error at all). Abusing a revoked
+                        // certificate would also need someone on the path at that moment. Nothing of the user's is sent here,
+                        // and the server address stays the old one (New-VpnRepairedConfigText), so a wrong key only fails to connect.
+                        // (Read it all again if the repair ever takes the server's address from this answer.)
+                        ssl.AuthenticateAsClient(host, null, Protocols(), false);
+                        if (!ssl.IsAuthenticated || !ssl.IsEncrypted) return null;
+                        why = "connection"; ssl.Write(request, 0, request.Length); ssl.Flush();
+                        return ReadResponse(ssl, end, out status, out why);
+                    }
+                }
+                catch (Exception) { if (DateTime.UtcNow >= end.AddMilliseconds(-300)) why = "timeout"; return null; }   // the read timeout ends just before the deadline
+                finally { try { sock.Close(); } catch (Exception) { } }
+            }
+        }
+
+        // ---- the PC's own adapter: up, with an IPv4 default gateway, not this tunnel or another VPN's (WireGuard,
+        // Wintun), lowest interface metric first. 0 when there is none.
+        public static int PhysicalAdapter(ulong tunnelLuid)
+        {
+            int best = 0; uint bestMetric = uint.MaxValue; uint tun = tunnelLuid != 0 ? Net.Index(tunnelLuid) : 0;
+            foreach (var n in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                try
+                {
+                    if (n.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                    var t = n.NetworkInterfaceType;
+                    if (t == System.Net.NetworkInformation.NetworkInterfaceType.Loopback || t == System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) continue;
+                    string d = (n.Description ?? "") + " " + (n.Name ?? "");
+                    if (d.IndexOf("WireGuard", StringComparison.OrdinalIgnoreCase) >= 0 || d.IndexOf("Wintun", StringComparison.OrdinalIgnoreCase) >= 0 || (n.Name ?? "").StartsWith("YUMRAM ", StringComparison.Ordinal)) continue;
+                    var p = n.GetIPProperties(); var v4 = p.GetIPv4Properties(); if (v4 == null || (uint)v4.Index == tun) continue;
+                    bool gw = false; foreach (var g in p.GatewayAddresses) if (g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any)) gw = true;
+                    if (!gw) continue;
+                    uint metric = Net.MetricOfIndex((uint)v4.Index);
+                    if (metric < bestMetric) { bestMetric = metric; best = v4.Index; }
+                }
+                catch (Exception) { }
+            }
+            return best;
+        }
+
+        // The whole registration: adapter, lookup, then one POST per address and type ("Windows" first, "Android" when
+        // Cloudflare refused it - as YUMRAM does today). outcome: "ok", "adapter", "dns", "tls", "connect", "timeout",
+        // "http" (status set) or "answer". log gets the steps (no data).
+        public static byte[] Register(Request r, ulong tunnelLuid, Action<string> log, out string outcome, out int status, out string type)
+        {
+            status = 0; type = ""; DateTime end = DateTime.UtcNow.AddSeconds(TotalSeconds);   // the helper waits 60 s
+            int idx = PhysicalAdapter(tunnelLuid);
+            if (idx == 0) { outcome = "adapter"; log("repair: no network adapter with internet besides the tunnel"); return null; }
+            string why; var ips = Lookup(idx, new IPEndPoint(DnsServer, 53), Host, 4000, out why);
+            if (ips == null) { outcome = "dns"; log("repair: the registration server's address could not be looked up (" + why + ")"); return null; }
+            log("repair: looked up the registration server (" + ips.Count + " address" + (ips.Count == 1 ? "" : "es") + ")");
+            outcome = "connect";
+            foreach (string t in new[] { "Windows", "Android" })
+            {
+                byte[] req = HttpRequest(r, t);
+                for (int i = 0; i < ips.Count && i < 2; i++)
+                {
+                    int left = (int)(end - DateTime.UtcNow).TotalSeconds; if (left < 3) { outcome = "timeout"; log("repair: out of time"); return null; }
+                    int st; byte[] body = Post(new IPEndPoint(ips[i], 443), idx, Host, req, Math.Min(DeadlineSeconds, left), out st, out why);
+                    if (body == null)
+                    {
+                        outcome = why == "tls" ? "tls" : why == "timeout" ? "timeout" : why == "connect" ? "connect" : "answer";
+                        log("repair: registration (" + t + ") ended: " + outcome);
+                        if (outcome == "tls" || outcome == "answer") return null;   // no fallback after a bad certificate or answer
+                        continue;   // could not connect: the other address
+                    }
+                    status = st; type = t;
+                    if (st == 200 || st == 201) { outcome = "ok"; log("repair: registered (HTTP " + st + ")"); return body; }
+                    outcome = "http"; log("repair: registration (" + t + ") refused (HTTP " + st + ")");
+                    break;   // refused: the next type
+                }
+                if (outcome != "http") return null;
+            }
+            return null;
+        }
+
+        // The result for the helper: <tunnel>.repair-<nonce>.result in the Vpn folder, a new file (never over another).
+        public static string ResultPath(string folder, string tunnel, string nonce) { return Path.Combine(folder, tunnel + ".repair-" + nonce + ".result"); }
+        public static void WriteResult(string path, string nonce, string outcome, int status, string type, byte[] body)
+        {
+            string head = "YUMRAM repair result 1\r\nnonce=" + nonce + "\r\noutcome=" + outcome + "\r\nstatus=" + status + "\r\ntype=" + type + "\r\n\r\n";
+            using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                byte[] h = Encoding.ASCII.GetBytes(head); fs.Write(h, 0, h.Length);
+                if (body != null && outcome == "ok") fs.Write(body, 0, body.Length);
+                fs.Flush(true);
+            }
+        }
+        // Results older than ResultMinutes (the helper did not pick one up) are deleted - plain files only.
+        public static void RemoveOldResults(string folder, string tunnel)
+        {
+            try
+            {
+                foreach (string f in Directory.GetFiles(folder, tunnel + ".repair-*.result"))
+                    try { if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) == 0 && (DateTime.UtcNow - File.GetLastWriteTimeUtc(f)).TotalMinutes > ResultMinutes) File.Delete(f); } catch (Exception) { }
+            }
+            catch (Exception) { }
+        }
+    }
+    // One repair at a time, at least MinGapSeconds between two.
+    public sealed class RepairGate
+    {
+        int busy; DateTime last = DateTime.MinValue;
+        public bool TryEnter() { return Interlocked.CompareExchange(ref busy, 1, 0) == 0; }
+        public void Leave() { Interlocked.Exchange(ref busy, 0); }
+        public bool TooSoon(DateTime utcNow) { return (utcNow - last).TotalSeconds < Repair.MinGapSeconds; }
+        public void Started(DateTime utcNow) { last = utcNow; }
+    }
+
     // ------------------------------------------------------------------ the Windows service ("YumTunnel$<name>")
     public class TunnelService : ServiceBase
     {
@@ -1425,6 +2019,7 @@ namespace YumVpn
             if (command == PreshutdownControl) { t.Note("control: preshutdown - stopping as on shutdown"); try { Stop(); } catch (Exception) { t.Stop(); } return; }
             if (Tunnel.IsReconnect(command)) t.Reconnect();
             else if (command == Tunnel.StopKeepBlockCommand && t.StopForUpdate()) { try { Stop(); } catch (Exception) { t.Stop(); } }
+            else if (command == Repair.Command) t.QueueRepair();   // 5.28.9 (A1): only queued here - the work runs on its own thread
         }
         protected override bool OnPowerEvent(PowerBroadcastStatus s)
         {
