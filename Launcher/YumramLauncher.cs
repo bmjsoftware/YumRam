@@ -263,7 +263,7 @@ static class YumramLauncher
             {
                 if (k == null) return "no entry";
                 string loc = ((k.GetValue("InstallLocation", "") as string) ?? "").TrimEnd('\\');
-                if (!string.Equals(loc, target.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(FullPathKey(loc), FullPathKey(target), StringComparison.OrdinalIgnoreCase))
                 {
                     if (quietIfOther) return "other folder";
                     result = "other folder"; note = "it points at \"" + loc + "\", not at \"" + target.TrimEnd('\\') + "\"; left as it is";
@@ -281,6 +281,14 @@ static class YumramLauncher
         catch (Exception ex) { result = "failed"; note = "could not set the version (" + ex.GetType().Name + ": " + ex.Message + ")"; }
         Log(target, "Apps entry: " + note + " [" + ProcessRights() + "].");
         return result;
+    }
+
+    // The same folder written two ways is the same folder: a short (8.3) name such as C:\Users\RUNNER~1 and its long form
+    // (GetFullPath expands short names on .NET Framework), "." parts and a trailing backslash.
+    internal static string FullPathKey(string p)
+    {
+        if (string.IsNullOrEmpty(p)) return "";
+        try { return Path.GetFullPath(p).TrimEnd('\\'); } catch (Exception) { return p.TrimEnd('\\'); }
     }
 
     static string ProcessRights()

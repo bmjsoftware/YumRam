@@ -368,7 +368,9 @@ function Sync-YumAppsEntryVersion {
         $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM',$true)
         if($null -eq $k){ return 'no entry' }
         $loc=([string]$k.GetValue('InstallLocation','')).TrimEnd('\')
-        if(-not [string]::Equals($loc,$root,[StringComparison]::OrdinalIgnoreCase)){
+        # The same folder written two ways is the same folder (a short 8.3 name and its long form - GetFullPath expands it).
+        $full={ param([string]$p) if(-not $p){ return '' }; try{ return [IO.Path]::GetFullPath($p).TrimEnd('\') }catch{ return $p.TrimEnd('\') } }
+        if(-not [string]::Equals((& $full $loc),(& $full $root),[StringComparison]::OrdinalIgnoreCase)){
             Write-YumLog ('Apps entry: it points at "{0}", not at "{1}"; left as it is [{2}].' -f $loc,$root,(& $rights))
             return 'other folder'
         }

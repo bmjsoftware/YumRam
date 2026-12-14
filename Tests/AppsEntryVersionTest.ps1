@@ -84,6 +84,17 @@ try{
     [IO.File]::WriteAllText("$inst\VERSION","9.9.8`r`n")
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($entryPath,$false)
     Assert-That ((& $set $inst $false) -eq 'no entry' -and $null -eq (& $values)) 'Without an Apps entry (a portable copy) nothing is created.'
+    # The same folder written as a short (8.3) name is the same folder (GitHub's runner: C:\Users\RUNNER~1\...). Checked
+    # where the drive keeps short names; on GitHub the temp folder itself is one.
+    # Where it has none, the same mismatch is made with a ".\" part (GetFullPath removes it the same way).
+    $forms=@((Join-Path $t 'Programs\.\YUMRAM'))
+    $short=''; try{ $short=[string](New-Object -ComObject Scripting.FileSystemObject).GetFolder($inst).ShortPath }catch{}
+    if($short -and $short -ne $inst){ $forms+=$short }
+    foreach($form in $forms){
+        & $newEntry $form '5.15.7'
+        Assert-That ((& $set $inst $false) -eq 'set' -and (& $values)['DisplayVersion'] -eq '9.9.8') ('An entry with the folder written as {0} is set too.' -f $form)
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($entryPath,$false)
+    }
     # An update made by the launcher sets the version.
     $stage=Join-Path $t 'staging'; New-Item -ItemType Directory "$stage\App" -Force | Out-Null
     [IO.File]::WriteAllText("$stage\VERSION","9.9.9`r`n"); [IO.File]::WriteAllText("$stage\App\YUMRAM.ps1",'# new'); [IO.File]::WriteAllText("$stage\YUMRAM.exe",'new exe'); [IO.File]::WriteAllText("$inst\YUMRAM.exe",'old exe')
@@ -103,6 +114,7 @@ try{
     $script:logged.Clear()
     Assert-That ((Sync-YumAppsEntryVersion -InstallRoot $inst) -eq 'same' -and $script:logged.Count -eq 0) 'An entry already right is left alone, quietly.'
     Assert-That ((Sync-YumAppsEntryVersion -InstallRoot "$inst\") -eq 'same') 'A trailing backslash on the folder does not matter.'
+    Assert-That ((Sync-YumAppsEntryVersion -InstallRoot (Join-Path $t 'Programs\.\YUMRAM')) -eq 'same') 'The folder written another way (a ".\" part, a short 8.3 name) is the same folder.'
     & $newEntry $other '5.15.7'; $snap=(& $values | ConvertTo-Json -Compress)
     Assert-That ((Sync-YumAppsEntryVersion -InstallRoot $inst) -eq 'other folder' -and (& $values | ConvertTo-Json -Compress) -eq $snap) 'An entry of another folder is never changed by YUMRAM''s start.'
     Assert-That (@($script:logged | Where-Object { $_.Contains(('it points at "{0}", not at "{1}"' -f $other,$inst)) }).Count -eq 1) ('The mismatch is logged with both folders: '+($script:logged -join ' | '))
