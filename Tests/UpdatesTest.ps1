@@ -120,12 +120,21 @@ Assert-That ((Test-YumDriverIsNewer -InstalledVersion '31.0.1' -OfferVersion '31
 Assert-That ((Get-YumDriverTitleVersion -Title 'NVIDIA - Display - 32.0.15.7000') -eq '32.0.15.7000' -and (Get-YumDriverTitleVersion -Title 'Intel - Display') -eq '') 'The version comes from the update''s name (Windows Update has no version field).'
 # Windows Update told not to offer drivers (group policy): said plainly. Read-only, stand-in reader.
 $blocked=Resolve-YumDriverSearch -Device ([pscustomobject]@{Name='Intel Iris Xe Graphics';Version='31.0';Date=$null;HardwareIds=@('PCI\VEN_8086&DEV_9A49')}) -Offers $do -PolicyRead { 1 }
-Assert-That ($blocked.Text -eq 'Windows Update is set not to offer drivers on this PC.') ('Policy ExcludeWUDriversInQualityUpdate: {0}' -f $blocked.Text)
+Assert-That ($blocked.Text -ceq 'Windows Update is set not to offer drivers on this PC. This is a Windows setting, often made by the PC maker, a settings tool, or a work or school account. YUMRAM leaves it as it is.') ('Policy ExcludeWUDriversInQualityUpdate: {0}' -f $blocked.Text)
 Assert-That ((Test-YumWuDriversBlocked -Read { 1 }) -and -not (Test-YumWuDriversBlocked -Read { 0 }) -and -not (Test-YumWuDriversBlocked -Read { $null }) -and -not (Test-YumWuDriversBlocked -Read { throw 'x' })) 'Only the value 1 counts as blocked.'
+# 5.28.9 (H, CEO): the group policy key and the same setting from a work or school account / device management (MDM).
+$script:readKeys=@()
+$gpo={ param($k) $script:readKeys+=$k; if($k -eq 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'){ 1 }else{ $null } }
+$mdm={ param($k) $script:readKeys+=$k; if($k -eq 'HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\Update'){ 1 }else{ $null } }
+$none={ param($k) $script:readKeys+=$k; $null }
+Assert-That ((Test-YumWuDriversBlocked -Read $gpo) -and (Test-YumWuDriversBlocked -Read $mdm)) 'Blocked by group policy or by device management (MDM): both are seen.'
+$script:readKeys=@(); Assert-That (-not (Test-YumWuDriversBlocked -Read $none) -and ($script:readKeys -join '|') -ceq 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate|HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\Update') ('Neither set: not blocked; both keys read: {0}' -f ($script:readKeys -join ' | '))
+$dvText=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\DeviceUpdates.ps1'))
+Assert-That ($dvText -notmatch '(?i)Set-ItemProperty[^\r\n]*ExcludeWUDrivers|New-ItemProperty[^\r\n]*ExcludeWUDrivers|Remove-ItemProperty[^\r\n]*ExcludeWUDrivers') 'YUMRAM only reads the setting, never changes it.'
 # Before installing: its name, version, date and device; only it is installed; the restore point only where System Restore is on.
 $ir=[pscustomobject]@{Name='Graphics: NVIDIA GeForce RTX 3050 Laptop GPU';Area='Driver';Action='wu';Data=[pscustomobject]@{Title='NVIDIA - Display - 32.0.15.7000';Date=[datetime]'2026-11-20';UpdateId='cccc'}}
 $it=Get-YumDriverInstallText -Row $ir
-Assert-That ($it -match 'Driver: NVIDIA - Display - 32\.0\.15\.7000' -and $it -match 'Version: 32\.0\.15\.7000' -and $it -match 'Date: 20 Nov 2026' -and $it -match 'For: NVIDIA GeForce RTX 3050 Laptop GPU' -and $it -match 'Only this update is installed' -and $it -match 'Where System Restore is on, YUMRAM makes a restore point') ('Install question: {0}' -f $it)
+Assert-That ($it -match 'Driver: NVIDIA - Display - 32\.0\.15\.7000' -and $it -match 'Version: 32\.0\.15\.7000' -and $it -match 'Date: 20 Nov 2026' -and $it -match 'For: NVIDIA GeForce RTX 3050 Laptop GPU' -and $it -match 'Only this update is installed' -and $it.Contains('YUMRAM asks Windows for a restore point first (Windows makes at most one a day).')) ('Install question: {0}' -f $it)
 Assert-That ((Get-YumDriverUpdateLabel -Row $ir) -eq 'Graphics: NVIDIA GeForce RTX 3050 Laptop GPU: NVIDIA - Display - 32.0.15.7000 (version 32.0.15.7000)') 'The Update selected list names the driver and its version.'
 $up=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\UpdatesPage.ps1'))
 Assert-That ($up -match "\}else\{ Get-YumDriverInstallText -Row \`$r \}" -and $up -match 'Get-YumDriverUpdateLabel -Row \$_') 'The page asks with these texts (one driver, and Update selected).'

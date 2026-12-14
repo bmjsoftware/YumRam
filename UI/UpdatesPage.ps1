@@ -419,6 +419,7 @@ function Start-YumWuInstallRun {
         $n=@($c.Rows).Count
         $msg=if($null -eq $res){ 'Not installed (administrator permission was not given, or Windows Update stopped).' }elseif([int]$res.Done -gt 0){ '{0} of {1} installed.{2}' -f [int]$res.Done,$n,$(if($res.Reboot){' Restart the PC to finish.'}else{''}) }else{ 'Not installed: {0}' -f $(if([string]$res.Message){[string]$res.Message}else{'Windows Update reported an error.'}) }
         try{ if($null -ne $res -and $res.PSObject.Properties['RestorePoint'] -and [string]$res.RestorePoint){ $msg+=(' '+[string]$res.RestorePoint) } }catch{}   # 5.28.4: restore point before drivers
+        try{ if($null -ne $res -and $res.PSObject.Properties['RestorePointError'] -and [string]$res.RestorePointError){ Write-YumLog ('Restore point before a driver update: Windows said: {0}' -f [string]$res.RestorePointError) } }catch{}   # 5.28.9 (H): the raw text for the log only
         $st.Message=$msg; $st.Ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}
         if($null -ne $res -and [int]$res.Done -ge $n){
             $ids=@($c.Rows | ForEach-Object { [string]$_.Data.UpdateId })

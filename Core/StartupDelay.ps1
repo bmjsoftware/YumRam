@@ -273,7 +273,17 @@ function Start-YumAsDesktopUser {
     # 5.28.4 (#25): starts a program with the token of the desktop (Explorer) of this session - the signed-in user's
     # normal, not-elevated rights - instead of inheriting YUMRAM's administrator token. Returns the new process id.
     # 5.28.8 (#56): -Hidden - a console program (winget for a one-account program) runs without a window.
-    param([Parameter(Mandatory=$true)][string]$File,[string]$Arguments='',[string]$WorkingDirectory,[switch]$Hidden)
+    # 5.28.9 (H, CEO): -InJob - returns a YumStart.JobRun instead of a process id: the program starts paused, is put in
+    # its own job object, then runs. Stop / Release / Dispose act on that job only (see JobRun).
+    param([Parameter(Mandatory=$true)][string]$File,[string]$Arguments='',[string]$WorkingDirectory,[switch]$Hidden,[switch]$InJob)
+    Add-YumDesktopUserType
+    if($InJob){ return [YumStart.DesktopUser]::StartInJob($File,$Arguments,$WorkingDirectory,[bool]$Hidden,$true) }
+    if($Hidden){ return [YumStart.DesktopUser]::Start($File,$Arguments,$WorkingDirectory,$true) }
+    return [YumStart.DesktopUser]::Start($File,$Arguments,$WorkingDirectory)
+}
+
+function Add-YumDesktopUserType {
+    # YumStart.DesktopUser and YumStart.JobRun, compiled once (Start-YumAsDesktopUser; the tests load them this way).
     if(-not ('YumStart.DesktopUser' -as [type])){
         Add-Type -TypeDefinition @'
 using System; using System.Text; using System.ComponentModel; using System.Runtime.InteropServices;
@@ -287,6 +297,7 @@ public static class DesktopUser {
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr p, uint a, out IntPtr t);
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool DuplicateTokenEx(IntPtr t, uint a, IntPtr sa, int lvl, int type, out IntPtr nt);
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessWithTokenW(IntPtr t, int logon, string app, StringBuilder cmd, uint flags, IntPtr env, string dir, ref SI si, out PI pi);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessW(string app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, ref SI si, out PI pi);
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr t, int cls, out int val, int len, out int ret);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("userenv.dll", SetLastError = true)] static extern bool CreateEnvironmentBlock(out IntPtr env, IntPtr token, bool inherit);
@@ -294,6 +305,27 @@ public static class DesktopUser {
     public static int Start(string file, string args, string dir) { return Start(file, args, dir, false); }
     public static int Start(string file, string args, string dir, bool hidden)
     {
+        PI pi = Create(file, args, dir, hidden, false, true);
+        CloseHandle(pi.hT); CloseHandle(pi.hP); return pi.pid;
+    }
+    // 5.28.9 (H, CEO): the same start, inside a new job object. asDesktop = false: with this process's own rights
+    // (Tests\WingetUpdateAllTest.ps1 - a normal test cannot borrow the desktop's token).
+    public static JobRun StartInJob(string file, string args, string dir, bool hidden, bool asDesktop)
+    {
+        JobRun j = JobRun.NewJob();
+        try { PI pi = Create(file, args, dir, hidden, true, asDesktop); j.Take(pi.hP, pi.hT, pi.pid); return j; }
+        catch { j.Dispose(); throw; }
+    }
+    static PI Create(string file, string args, string dir, bool hidden, bool suspended, bool asDesktop)
+    {
+        var cmd = new StringBuilder("\"" + file + "\"" + (string.IsNullOrEmpty(args) ? "" : " " + args));
+        var si = new SI(); si.cb = Marshal.SizeOf(typeof(SI)); PI pi; uint flags = suspended ? 0x4u : 0u;   // CREATE_SUSPENDED
+        if (hidden) { si.flags = 1; si.show = 0; flags |= 0x10; }   // STARTF_USESHOWWINDOW + SW_HIDE in a new, hidden console
+        if (!asDesktop)
+        {
+            if (!CreateProcessW(file, cmd, IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero, string.IsNullOrEmpty(dir) ? null : dir, ref si, out pi)) throw new Win32Exception();
+            return pi;
+        }
         IntPtr w = GetShellWindow(); if (w == IntPtr.Zero) throw new InvalidOperationException("no desktop is running for this user");
         uint pid; GetWindowThreadProcessId(w, out pid);
         IntPtr p = OpenProcess(0x1000, false, pid); if (p == IntPtr.Zero) throw new Win32Exception();
@@ -303,15 +335,12 @@ public static class DesktopUser {
             if (!OpenProcessToken(p, 0x0002 | 0x0008, out t)) throw new Win32Exception();
             int el, ret; if (GetTokenInformation(t, 20, out el, 4, out ret) && el != 0) throw new InvalidOperationException("the desktop itself runs as administrator");
             if (!DuplicateTokenEx(t, 0x0001 | 0x0002 | 0x0008 | 0x0080 | 0x0100, IntPtr.Zero, 2, 1, out nt)) throw new Win32Exception();
-            var si = new SI(); si.cb = Marshal.SizeOf(typeof(SI)); PI pi; uint flags = 0;
             IntPtr env = IntPtr.Zero;
-            if (hidden) { si.flags = 1; si.show = 0; flags = 0x10;   // STARTF_USESHOWWINDOW + SW_HIDE in a new, hidden console
-                // the user's own environment (their TEMP for downloads), not YUMRAM's administrator one
-                if (CreateEnvironmentBlock(out env, nt, false)) flags |= 0x400; else env = IntPtr.Zero; }
-            var cmd = new StringBuilder("\"" + file + "\"" + (string.IsNullOrEmpty(args) ? "" : " " + args));
+            // hidden: the user's own environment (their TEMP for downloads), not YUMRAM's administrator one
+            if (hidden) { if (CreateEnvironmentBlock(out env, nt, false)) flags |= 0x400; else env = IntPtr.Zero; }
             try { if (!CreateProcessWithTokenW(nt, 0, file, cmd, flags, env, string.IsNullOrEmpty(dir) ? null : dir, ref si, out pi)) throw new Win32Exception(); }
             finally { if (env != IntPtr.Zero) DestroyEnvironmentBlock(env); }
-            CloseHandle(pi.hT); CloseHandle(pi.hP); return pi.pid;
+            return pi;
         }
         finally { if (nt != IntPtr.Zero) CloseHandle(nt); if (t != IntPtr.Zero) CloseHandle(t); CloseHandle(p); }
     }
@@ -321,11 +350,74 @@ public static class DesktopUser {
         IntPtr t; try { if (!OpenProcessToken(p, 0x0008, out t)) throw new Win32Exception(); int el, ret; bool ok = GetTokenInformation(t, 20, out el, 4, out ret); CloseHandle(t); if (!ok) throw new Win32Exception(); return el != 0; } finally { CloseHandle(p); }
     }
 }
+// 5.28.9 (H, CEO): one started program and everything it starts, in a job object of its own (kill-on-close). Kill()
+// ends exactly the processes in this job - never processes picked by a parent process id, which Windows can give to
+// another program once the first one ends. Release() after a normal end lets what the program opened keep running
+// (an installer that reopens its app). If YUMRAM closes without either, Windows ends what is left in the job.
+public sealed class JobRun : IDisposable
+{
+    [StructLayout(LayoutKind.Sequential)] struct BASIC { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }
+    [StructLayout(LayoutKind.Sequential)] struct IOC { public ulong a, b, c, d, e, f; }
+    [StructLayout(LayoutKind.Sequential)] struct EXT { public BASIC Basic; public IOC Io; public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed; }
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObjectW(IntPtr sa, string name);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int cls, ref EXT info, int len);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr p);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateJobObject(IntPtr job, uint code);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern uint ResumeThread(IntPtr t);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr p, out uint code);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint a, bool inh, uint pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    const uint KillOnJobClose = 0x2000; const int ExtendedLimits = 9;
+    IntPtr job, proc; int pid;
+    JobRun() { }
+    internal static JobRun NewJob()
+    {
+        var j = new JobRun(); j.job = CreateJobObjectW(IntPtr.Zero, null); if (j.job == IntPtr.Zero) throw new Win32Exception();
+        try { j.SetFlags(KillOnJobClose); } catch { j.Dispose(); throw; }
+        return j;
+    }
+    void SetFlags(uint flags)
+    {
+        var e = new EXT(); e.Basic.LimitFlags = flags;
+        if (!SetInformationJobObject(job, ExtendedLimits, ref e, Marshal.SizeOf(typeof(EXT)))) throw new Win32Exception();
+    }
+    // A process created paused (hT = its first thread) goes in the job, then runs. A process that cannot be put in the
+    // job is ended before it ran.
+    internal void Take(IntPtr hP, IntPtr hT, int id)
+    {
+        if (!AssignProcessToJobObject(job, hP))
+        {
+            // Ended before it ran. Its id cannot belong to another program yet: this handle still holds it.
+            int err = Marshal.GetLastWin32Error(); try { using (var p = System.Diagnostics.Process.GetProcessById(id)) p.Kill(); } catch { } if (hT != IntPtr.Zero) CloseHandle(hT); CloseHandle(hP);
+            throw new Win32Exception(err, "the program could not be put in its own job: " + new Win32Exception(err).Message);
+        }
+        proc = hP; pid = id;
+        if (hT != IntPtr.Zero) { ResumeThread(hT); CloseHandle(hT); }
+    }
+    // A program that is already running (its children started before this are NOT in the job). Used by the tests.
+    public static JobRun Adopt(int id)
+    {
+        IntPtr h = OpenProcess(0x0100 | 0x0001 | 0x00100000 | 0x1000, false, (uint)id); if (h == IntPtr.Zero) throw new Win32Exception();
+        JobRun j; try { j = NewJob(); } catch { CloseHandle(h); throw; }
+        try { j.Take(h, IntPtr.Zero, id); } catch { j.Dispose(); throw; }
+        return j;
+    }
+    public int Pid { get { return pid; } }
+    // From this run's own process handle, so it is always this program, never a later one with the same id.
+    public bool HasExited { get { return proc == IntPtr.Zero || WaitForSingleObject(proc, 0) == 0; } }
+    public int ExitCode { get { uint c; return proc != IntPtr.Zero && GetExitCodeProcess(proc, out c) ? (int)c : -1; } }
+    public void Kill() { if (job != IntPtr.Zero) TerminateJobObject(job, 1); if (proc != IntPtr.Zero) WaitForSingleObject(proc, 5000); Dispose(); }
+    public void Release() { if (job != IntPtr.Zero) { try { SetFlags(0); } catch { } } Dispose(); }
+    public void Dispose()
+    {
+        if (proc != IntPtr.Zero) { CloseHandle(proc); proc = IntPtr.Zero; }
+        if (job != IntPtr.Zero) { CloseHandle(job); job = IntPtr.Zero; }
+    }
+}
 }
 '@
     }
-    if($Hidden){ return [YumStart.DesktopUser]::Start($File,$Arguments,$WorkingDirectory,$true) }
-    return [YumStart.DesktopUser]::Start($File,$Arguments,$WorkingDirectory)
 }
 
 # ------------------------------------------------------------------ 5.28.4: startup impact per program

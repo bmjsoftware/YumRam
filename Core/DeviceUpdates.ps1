@@ -146,12 +146,20 @@ function Find-YumDriverUpdateMatch {
 function Test-YumWuDriversBlocked {
     # 5.28.9 (CEO, TODO 66): is Windows Update set not to offer drivers on this PC (group policy "Do not include drivers
     # with Windows Updates": HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate, ExcludeWUDriversInQualityUpdate = 1)?
-    # Read-only. -Read = a stand-in reader for tests (returns the value, $null = not set).
+    # 5.28.9 (H, CEO): also the same setting made by a work or school account or a device-management tool (MDM):
+    # HKLM\SOFTWARE\Microsoft\PolicyManager\current\device\Update, ExcludeWUDriversInQualityUpdate = 1.
+    # Read-only. -Read = a stand-in reader for tests (gets the key, returns the value; $null = not set).
     param([scriptblock]$Read=$null)
-    if($null -eq $Read){ $Read={ try{ (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ExcludeWUDriversInQualityUpdate' -ErrorAction Stop).ExcludeWUDriversInQualityUpdate }catch{ $null } } }
-    $v=$null; try{ $v=& $Read }catch{}
-    try{ return ($null -ne $v -and [int]$v -eq 1) }catch{ return $false }
+    if($null -eq $Read){ $Read={ param([string]$Key) try{ (Get-ItemProperty -LiteralPath $Key -Name 'ExcludeWUDriversInQualityUpdate' -ErrorAction Stop).ExcludeWUDriversInQualityUpdate }catch{ $null } } }
+    foreach($k in $script:YumWuDriverPolicyKeys){
+        $v=$null; try{ $v=& $Read $k }catch{}
+        try{ if($null -ne $v -and [int]$v -eq 1){ return $true } }catch{}
+    }
+    return $false
 }
+$script:YumWuDriverPolicyKeys=@('HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate','HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\Update')
+# 5.28.9 (H, CEO): what YUMRAM says when Windows Update is set not to offer drivers. YUMRAM never changes that setting.
+$script:YumWuDriversBlockedText='Windows Update is set not to offer drivers on this PC. This is a Windows setting, often made by the PC maker, a settings tool, or a work or school account. YUMRAM leaves it as it is.'
 
 function Resolve-YumDriverSearch {
     # 5.28.9 (TODO 66): Windows Update's answer for one device, in plain words. Found = a driver to install with YUMRAM.
@@ -166,7 +174,7 @@ function Resolve-YumDriverSearch {
     if(-not $ids.Count){ return [pscustomobject]@{Found=$false;Answered=$true;Update=$null;Text='YUMRAM could not read this device''s hardware IDs, so it cannot pick a driver made for it.'} }
     $u=Find-YumDriverUpdateMatch -Updates @(& $val $Offers 'Items') -HardwareIds $ids -InstalledDate (& $val $Device 'Date') -InstalledVersion ([string](& $val $Device 'Version'))
     if($null -eq $u){
-        $txt=if(Test-YumWuDriversBlocked -Read $PolicyRead){ 'Windows Update is set not to offer drivers on this PC.' }else{ 'Windows has no newer driver for this device.' }
+        $txt=if(Test-YumWuDriversBlocked -Read $PolicyRead){ $script:YumWuDriversBlockedText }else{ 'Windows has no newer driver for this device.' }
         return [pscustomobject]@{Found=$false;Answered=$true;Update=$null;Text=$txt}
     }
     return [pscustomobject]@{Found=$true;Answered=$true;Update=$u;Text=('Windows Update has a newer driver for this device: {0}.' -f $u.Title)}
@@ -191,7 +199,7 @@ function Get-YumDriverInstallText {
     $v=Get-YumDriverTitleVersion -Title $title
     $date=''; try{ if($u.PSObject.Properties['Date'] -and $u.Date){ $date=([datetime]$u.Date).ToString('d MMM yyyy',[Globalization.CultureInfo]::InvariantCulture) } }catch{}
     $for=''; if([string]$Row.Name -and [string]$Row.Name -ne $title){ $for=("`nFor: {0}" -f ([string]$Row.Name -replace '^Graphics:\s*','')) }
-    return ("Install this driver update?`n`nDriver: {0}`nVersion: {1}{2}{3}`n`nOnly this update is installed. Windows asks for administrator permission first. Where System Restore is on, YUMRAM makes a restore point before installing. A restart may be needed." -f $title,$(if($v){$v}else{'not given by Windows Update'}),$(if($date){"`nDate: $date"}else{''}),$for)
+    return ("Install this driver update?`n`nDriver: {0}`nVersion: {1}{2}{3}`n`nOnly this update is installed. Windows asks for administrator permission first. YUMRAM asks Windows for a restore point first (Windows makes at most one a day). A restart may be needed." -f $title,$(if($v){$v}else{'not given by Windows Update'}),$(if($date){"`nDate: $date"}else{''}),$for)
 }
 function Find-YumDeviceDriverUpdate {
     # 5.28.9 (TODO 66): "Look for a driver in Windows Update" - Windows Update's own search for drivers that are not
@@ -635,20 +643,26 @@ function Invoke-YumWingetAsDesktopUser {
     $out=Join-Path (Get-YumDesktopUserTempFolder) ('yumram-winget-user-{0}.txt' -f [guid]::NewGuid().ToString('N'))
     $cmd=('/v:on /d /s /c ""{0}" {1} > "{2}" 2>&1 & echo YUMRAM-EXIT=!ERRORLEVEL!>>"{2}""' -f $Winget,($Arguments -join ' '),$out)
     try{
-        $procId=0; try{ $procId=Start-YumAsDesktopUser -File (Join-Path $env:WINDIR 'System32\cmd.exe') -Arguments $cmd -Hidden }catch{ try{ Write-YumLog ('winget as the signed-in user could not start: {0}' -f $_.Exception.Message) }catch{}; return $null }
-        # 5.28.9: a run that ended before YUMRAM could look at it ("not running") is finished, not lost - it used to be
-        # waited for until the time limit.
-        $p=$null; $gone=$false; try{ $p=[Diagnostics.Process]::GetProcessById([int]$procId); $null=$p.Handle }catch [System.ArgumentException]{ $gone=$true }catch{}
-        $until=(Get-Date).AddMinutes([math]::Max(1,$TimeoutMinutes)); $why=''
-        while($true){
-            $text=''; try{ if([IO.File]::Exists($out)){ $text=[IO.File]::ReadAllText($out) } }catch{}
-            $m=[regex]::Match($text,'YUMRAM-EXIT=(-?\d+)')
-            if($m.Success){ $res=Get-YumWingetResult -Code ([int]$m.Groups[1].Value) -InstallerCode (Get-YumWingetInstallerCode $text); $res | Add-Member -NotePropertyName RanAsUser -NotePropertyValue $true -Force; return $res }
-            if($gone -or ($null -ne $p -and $p.HasExited)){ Start-Sleep -Milliseconds 300; $text=''; try{ $text=[IO.File]::ReadAllText($out) }catch{}; $m=[regex]::Match($text,'YUMRAM-EXIT=(-?\d+)'); if($m.Success){ continue }; try{ Write-YumLog ('winget as the signed-in user ended without a result (cmd exit {0}).' -f $(if($null -ne $p){$p.ExitCode}else{'unknown'})) }catch{}; return $null }   # no result = the plain one-account note, never "code 1"
-            if($null -ne $Stop -and [bool]$Stop['Stop']){ $why='stopped' } elseif((Get-Date) -gt $until){ $why='timeout' }
-            if($why){ foreach($c in @(Get-CimInstance Win32_Process -Filter ("ParentProcessId={0}" -f [int]$procId) -ErrorAction SilentlyContinue)){ try{ Stop-Process -Id ([int]$c.ProcessId) -Force -ErrorAction Stop }catch{} }; try{ if($null -ne $p){ $p.Kill() } }catch{}; return (Get-YumWingetStopResult -Why $why -Minutes $TimeoutMinutes) }
-            Start-Sleep -Milliseconds 1000
-        }
+        # 5.28.9 (H, CEO): the run lives in a job object of its own (YumStart.JobRun, Core\StartupDelay.ps1): it starts
+        # paused, goes in the job, then runs, so cmd, winget and the installer are all in it. Stop or the time limit ends
+        # exactly that job - never processes found by a parent process id, which Windows may have given to another
+        # program (QA: PID reuse). A normal end leaves what the installer opened running; if YUMRAM closes mid-run,
+        # Windows ends the job. Its state is read from its own process handle, so it is always this run.
+        $run=$null; try{ $run=Start-YumAsDesktopUser -File (Join-Path $env:WINDIR 'System32\cmd.exe') -Arguments $cmd -Hidden -InJob }catch{ try{ Write-YumLog ('winget as the signed-in user could not start: {0}' -f $_.Exception.Message) }catch{}; return $null }
+        if($null -eq $run){ return $null }
+        try{
+            $until=(Get-Date).AddMinutes([math]::Max(1,$TimeoutMinutes)); $why=''
+            while($true){
+                $text=''; try{ if([IO.File]::Exists($out)){ $text=[IO.File]::ReadAllText($out) } }catch{}
+                $m=[regex]::Match($text,'YUMRAM-EXIT=(-?\d+)')
+                if($m.Success){ $res=Get-YumWingetResult -Code ([int]$m.Groups[1].Value) -InstallerCode (Get-YumWingetInstallerCode $text); $res | Add-Member -NotePropertyName RanAsUser -NotePropertyValue $true -Force; return $res }
+                # 5.28.9: a run that ended before YUMRAM looked is finished, not lost (it used to be waited for until the limit).
+                if($run.HasExited){ Start-Sleep -Milliseconds 300; $text=''; try{ $text=[IO.File]::ReadAllText($out) }catch{}; $m=[regex]::Match($text,'YUMRAM-EXIT=(-?\d+)'); if($m.Success){ continue }; try{ Write-YumLog ('winget as the signed-in user ended without a result (cmd exit {0}).' -f $run.ExitCode) }catch{}; return $null }   # no result = the plain one-account note, never "code 1"
+                if($null -ne $Stop -and [bool]$Stop['Stop']){ $why='stopped' } elseif((Get-Date) -gt $until){ $why='timeout' }
+                if($why){ try{ $run.Kill() }catch{}; try{ Write-YumLog ('winget as the signed-in user: {0} - its job (winget and what it started) was ended.' -f $(if($why -eq 'stopped'){'stopped by you'}else{'no answer after {0} minutes' -f $TimeoutMinutes})) }catch{}; return (Get-YumWingetStopResult -Why $why -Minutes $TimeoutMinutes) }
+                Start-Sleep -Milliseconds 1000
+            }
+        } finally { try{ $run.Release() }catch{} }
     } finally { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue }
 }
 
