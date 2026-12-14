@@ -137,8 +137,8 @@
                 <StackPanel>
                   <TextBlock Text="ON THIS PC NOW" Style="{StaticResource StatLabel}" Margin="0,0,0,4"/>
                   <TextBlock x:Name="PrivacyState" Style="{StaticResource Body}" Text=""/>
-                  <Button x:Name="TipsOn" Content="Turn the game tips file on" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Visibility="Collapsed"
-                          AutomationProperties.Name="Turn the weekly game tips file on"/>
+                  <Button x:Name="TipsOn" Content="Turn the game tips file on in Settings" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Visibility="Collapsed"
+                          AutomationProperties.Name="Turn the weekly game tips file on in Settings"/>
                 </StackPanel>
               </Border>
               <Button x:Name="PrivacySettings" Content="Change in Settings" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,12,0,0"/>

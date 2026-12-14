@@ -174,6 +174,11 @@
           <Border Style="{StaticResource Group}"><StackPanel>
             <CheckBox x:Name="UpdateCheckEnabled" Content="Check GitHub for a new YUMRAM (about every 15 minutes)" Margin="0"/>
             <TextBlock Text="Asks GitHub for the latest release; nothing about you or your PC is sent. Once a week it also downloads a public file of game tips from other players (nothing about you is sent). Recommended: on." Style="{StaticResource Detail}"/>
+            <!-- 5.28.9 (QA, CEO): shown only while a game tips "off" saved before 5.28.9 (or by setup's /NoSharedResults) exists. -->
+            <WrapPanel x:Name="TipsOffRow" Margin="28,8,0,0" Visibility="Collapsed">
+              <TextBlock x:Name="TipsOffText" Text="Game tips file: off (you turned it off before)." Style="{StaticResource Detail}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+              <Button x:Name="TipsTurnOn" Content="Turn on" Style="{StaticResource GhostButton}" AutomationProperties.Name="Turn the game tips file on"/>
+            </WrapPanel>
             <CheckBox x:Name="UpdateAutoInstall" Content="Install new versions as soon as they come out" Margin="28,18,0,2" ToolTip="Off: you see a banner and choose when to install."/>
             <TextBlock Text="Each download is checked against its SHA-256 and YUMRAM's update signature before it is used. Never while you play; your settings are kept." Style="{StaticResource SubDetail}"/>
           </StackPanel></Border>
