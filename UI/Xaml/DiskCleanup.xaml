@@ -87,7 +87,7 @@
             <ListView.View><GridView>
               <!-- 5.28.8 (group 8): sized for the smallest window; Set-YumListFill (UI\Shell.ps1) gives the widest column the room a wider window adds. -->
               <GridViewColumn Header="" Width="34">
-                <GridViewColumn.CellTemplate><DataTemplate><CheckBox x:Name="Pick" IsChecked="{Binding Selected, Mode=OneWay}" Tag="{Binding Key}" VerticalAlignment="Center"/>
+                <GridViewColumn.CellTemplate><DataTemplate><CheckBox x:Name="Pick" IsChecked="{Binding Selected, Mode=OneWay}" Tag="{Binding Key}" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}"/>
                   <DataTemplate.Triggers><DataTrigger Binding="{Binding Locked}" Value="True"><Setter TargetName="Pick" Property="IsEnabled" Value="False"/></DataTrigger></DataTemplate.Triggers>
                 </DataTemplate></GridViewColumn.CellTemplate>
               </GridViewColumn>

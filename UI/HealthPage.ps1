@@ -227,14 +227,14 @@ function Show-YumStabilityChoice {
   <StackPanel Margin="22,18,22,16">
     <TextBlock Text="How long should the test run?" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource Text}"/>
     <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,14" Text="The processor, graphics card and part of the free memory run at full load and every answer is checked. Fans get loud and the PC is slow meanwhile. Save your work first; you can stop the test at any time."/>
-    <Button x:Name="Q2" Style="{StaticResource PrimaryButton}" HorizontalContentAlignment="Left" Padding="16,10" Margin="0,0,0,8">
-      <StackPanel Width="460"><TextBlock Text="2 minutes - quick check" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="Recommended. Finds most overheating and unstable settings." TextWrapping="Wrap" FontWeight="Normal"/></StackPanel>
+    <Button x:Name="Q2" Style="{StaticResource PrimaryButton}" HorizontalContentAlignment="Stretch" Padding="16,10" Margin="0,0,0,8">
+      <StackPanel><TextBlock Text="2 minutes - quick check" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="Recommended. Finds most overheating and unstable settings." TextWrapping="Wrap" FontWeight="Normal"/></StackPanel>
     </Button>
-    <Button x:Name="Q15" HorizontalContentAlignment="Left" Padding="16,10" Margin="0,0,0,8">
-      <StackPanel Width="460"><TextBlock Text="15 minutes - thorough" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="After a RAM upgrade, a BIOS change or new parts." TextWrapping="Wrap" Style="{StaticResource Caption}"/></StackPanel>
+    <Button x:Name="Q15" HorizontalContentAlignment="Stretch" Padding="16,10" Margin="0,0,0,8">
+      <StackPanel><TextBlock Text="15 minutes - thorough" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="After a RAM upgrade, a BIOS change or new parts." TextWrapping="Wrap" Style="{StaticResource Caption}"/></StackPanel>
     </Button>
-    <Button x:Name="Q60" HorizontalContentAlignment="Left" Padding="16,10" Margin="0,0,0,8">
-      <StackPanel Width="460"><TextBlock Text="1 hour - crash hunting" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="For an overclock or undervolt, or crashes that only come after a while. Also checks the power supply." TextWrapping="Wrap" Style="{StaticResource Caption}"/></StackPanel>
+    <Button x:Name="Q60" HorizontalContentAlignment="Stretch" Padding="16,10" Margin="0,0,0,8">
+      <StackPanel><TextBlock Text="1 hour - crash hunting" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="For an overclock or undervolt, or crashes that only come after a while. Also checks the power supply." TextWrapping="Wrap" Style="{StaticResource Caption}"/></StackPanel>
     </Button>
     <Button x:Name="Cancel" Content="Cancel" HorizontalAlignment="Right" MinWidth="100" Margin="0,6,0,0" IsCancel="True"/>
   </StackPanel>

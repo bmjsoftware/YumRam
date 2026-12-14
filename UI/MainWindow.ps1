@@ -868,6 +868,7 @@ function Start-YumApplicationUi {
     # 5.6: one window - the sidebar opens every tool as a page (UI\Shell.ps1).
     Initialize-YumShell
     try{ $script:Yum.Ui.SideScanPanel.Add_MouseLeftButtonUp({ try{ $k=[string]$script:Yum['SideTaskKey']; if(-not $k){$k='Intelligence'}; Open-YumPage -Key $k }catch{} }) }catch{}
+    try{ Set-YumKeyboardClick -Root $script:Yum.Ui.SideScanPanel }catch{}   # 5.28.9: Tab to it, Enter or Space opens the page
     # 5.12: history graph ranges; history survives restarts as 1-minute averages.
     try{ Import-YumHistory }catch{}
     foreach($rk in @(@('Range30s','30s'),@('Range5m','5m'),@('Range1h','1h'),@('Range12h','12h'))){ try{ $btn=$script:Yum.Ui[$rk[0]]; $btn.Tag=$rk[1]; $btn.Add_Click({param($s,$e) Set-YumGraphRange -Range ([string]$s.Tag)}) }catch{} }
