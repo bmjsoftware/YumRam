@@ -269,9 +269,28 @@ function Get-VpnServiceSddl {
     # (S:) Windows had is kept. Pure text (tests use it).
     # 5.28.9 (GitHub #61): CR (user-defined control) was missing from the account's entry; the engine's "reconnect in
     # place" is control code 128, which needs it.
+    # 5.28.9 (QA review of TODO 318): CR went to every signed-in user (IU) and service logon (SU) too, so any standard
+    # account could send the tunnel its control codes (128 reconnect, 129 stop for an update). Only this account has it
+    # now, as for YumTunnelUnblock (Get-VpnUnblockSddl). Existing tunnels get it on the next administrator step (adding a
+    # tunnel, updating the engine).
     param([string]$Current,[string]$UserSid)
     $sacl=''; $i=([string]$Current).IndexOf('S:'); if($i -ge 0){ $sacl=$Current.Substring($i).Trim() }
-    return ('D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)(A;;CCLCRPWPLOCRRC;;;{0}){1}' -f $UserSid,$sacl)
+    return ('D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLORC;;;IU)(A;;CCLCSWLORC;;;SU)(A;;CCLCRPWPLOCRRC;;;{0}){1}' -f $UserSid,$sacl)
+}
+
+function Get-VpnControlProblem {
+    # 5.28.9: '' when no one but SYSTEM, Administrators and this account may send the service its own control codes
+    # (CR, SERVICE_USER_DEFINED_CONTROL 0x100). Pure text (tests use it).
+    param([string]$Sddl,[string]$UserSid)
+    $d=[string]$Sddl; $i=$d.IndexOf('S:'); if($i -ge 0){ $d=$d.Substring(0,$i) }
+    try{ $raw=New-Object Security.AccessControl.RawSecurityDescriptor ($d) }catch{ return 'The rights could not be read.' }
+    foreach($a in @($raw.DiscretionaryAcl)){
+        if($a -isnot [Security.AccessControl.CommonAce] -or $a.AceQualifier -ne 'AccessAllowed'){ continue }
+        $sid=[string]$a.SecurityIdentifier.Value
+        if($sid -in $script:VpnAdminSids -or ($UserSid -and $sid -eq $UserSid)){ continue }
+        if(($a.AccessMask -band 0x10000100) -ne 0){ return ('{0} may send it control codes.' -f $sid) }   # CR, or GA
+    }
+    return ''
 }
 
 function Get-VpnSddlProblem {
@@ -299,7 +318,8 @@ function Set-VpnServiceAccess {
 
 function Get-VpnServiceProblem {
     # Reads the service back: program path (when given), account, rights, and its registry key's rights.
-    param([string]$Service,[string]$Image)
+    # -UserSid (5.28.9): also no one but this account (and SYSTEM, Administrators) may send it control codes.
+    param([string]$Service,[string]$Image,[string]$UserSid='')
     $key='HKLM:\SYSTEM\CurrentControlSet\Services\'+$Service
     $reg=Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
     if($null -eq $reg){ return 'The tunnel service is missing.' }
@@ -307,6 +327,7 @@ function Get-VpnServiceProblem {
     if([string]$reg.ObjectName -ne 'LocalSystem'){ return ('The tunnel service runs as "{0}".' -f $reg.ObjectName) }
     $sd=((Invoke-VpnSc ('sdshow "{0}"' -f $Service)).Output -split "`r?`n" | Where-Object { $_ -match '^D:' } | Select-Object -First 1)
     $pr=Get-VpnSddlProblem -Sddl ([string]$sd); if($pr){ return ('The tunnel service''s rights are not safe: {0}' -f $pr) }
+    if($UserSid){ $pr=Get-VpnControlProblem -Sddl ([string]$sd) -UserSid $UserSid; if($pr){ return ('The tunnel service''s rights are not safe: {0}' -f $pr) } }
     # 5.28.7: read through .NET. In Windows PowerShell 5.1 "Get-Acl -LiteralPath" says every registry key "does not
     # exist" - in 5.28.6 that stopped every tunnel from being added (after its config had been written).
     $rk=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Services\'+$Service,$false)
@@ -399,7 +420,7 @@ function Add-VpnOwnTunnel {
     if($r.Code -ne 0){ throw ('Windows did not add the tunnel service: {0}' -f $r.Output.Trim()) }
     [void](Invoke-VpnSc ('description "{0}" "YUMRAM''s own WireGuard VPN tunnel with kill switch. Started and stopped from YUMRAM."' -f $svc))
     Set-VpnServiceAccess -Service $svc -UserSid $UserSid
-    $pr=Get-VpnServiceProblem -Service $svc -Image $image; if($pr){ throw $pr }
+    $pr=Get-VpnServiceProblem -Service $svc -Image $image -UserSid $UserSid; if($pr){ throw $pr }
     # 5.28.9 (GitHub #61): its own SID (the kill switch lets only this service through) and the unblock service.
     Set-VpnServiceSid -Service $svc
     Install-VpnUnblockService -Source $exe -Hash $EngineHash
@@ -430,7 +451,7 @@ function Add-VpnWireGuardTunnel {
     if(-not (Wait-VpnService -Service $svc)){ throw ('WireGuard did not add the tunnel (exit code {0}).' -f $r.Code) }
     [void](Invoke-VpnSc ('config "{0}" start= demand' -f $svc))
     Set-VpnServiceAccess -Service $svc -UserSid $UserSid
-    $pr=Get-VpnServiceProblem -Service $svc -Image ''; if($pr){ throw $pr }
+    $pr=Get-VpnServiceProblem -Service $svc -Image '' -UserSid $UserSid; if($pr){ throw $pr }
     $img=[string](Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\'+$svc)).ImagePath
     if($img -notlike ('"{0}"*' -f [IO.Path]::GetFullPath($Exe))){ throw ('The WireGuard tunnel service runs "{0}".' -f $img) }
     return 'Added'
@@ -526,7 +547,7 @@ function Install-VpnUnblockService {
     [void](Invoke-VpnSc ('description "{0}" "Removes YUMRAM''s VPN internet block of tunnels that are not running. Started when you turn the VPN off."' -f $svc))
     $r=Invoke-VpnSc ('sdset "{0}" "{1}"' -f $svc,(Get-VpnUnblockSddl -UserSid $UserSid))
     if($r.Code -ne 0){ throw ('Windows did not accept the VPN unblock service''s rights: {0}' -f $r.Output.Trim()) }
-    $pr=Get-VpnServiceProblem -Service $svc -Image $image; if($pr){ throw $pr }
+    $pr=Get-VpnServiceProblem -Service $svc -Image $image -UserSid $UserSid; if($pr){ throw $pr }
 }
 
 function Set-VpnServiceSid {
@@ -575,7 +596,7 @@ function Update-VpnEngineKeepingBlock {
         $running=@(Get-Service -Name 'YumTunnel$*' -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' } | ForEach-Object { $_.Name.Substring(10) } | Where-Object { Test-VpnTunnelName $_ })
         foreach($n in @(@($running)+@($Name) | Sort-Object -Unique)){
             $svc='YumTunnel$'+$n
-            if(Get-Service -Name $svc -ErrorAction SilentlyContinue){ Set-VpnServiceSid -Service $svc; Set-VpnServiceAccess -Service $svc -UserSid $UserSid }
+            if(Get-Service -Name $svc -ErrorAction SilentlyContinue){ Set-VpnServiceSid -Service $svc; Set-VpnServiceAccess -Service $svc -UserSid $UserSid; $pr=Get-VpnServiceProblem -Service $svc -Image '' -UserSid $UserSid; if($pr){ throw $pr } }
         }
         $boot=Get-VpnBootId; $enc=New-Object Text.UTF8Encoding $false
         foreach($n in $running){
@@ -696,7 +717,7 @@ if($Action){
                 $svc='YumTunnel$'+$Name
                 if($UserSid -match '^S-1-5-21-\d+-\d+-\d+-\d+$' -and (Get-Service -Name $svc -ErrorAction SilentlyContinue)){
                     Set-VpnServiceAccess -Service $svc -UserSid $UserSid
-                    $pr=Get-VpnServiceProblem -Service $svc -Image ''; if($pr){ throw $pr }
+                    $pr=Get-VpnServiceProblem -Service $svc -Image '' -UserSid $UserSid; if($pr){ throw $pr }
                     Set-VpnServiceSid -Service $svc
                     Install-VpnUnblockService -Source (Join-Path $script:VpnRoot 'YumTunnel.exe') -Hash $EngineHash
                 }
