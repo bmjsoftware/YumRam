@@ -26,8 +26,8 @@ using System.Text;
 using System.Threading;
 
 // 5.28.9 (QA): the build in File Properties too - the same text as Tunnel.EngineBuild (VpnEngineTest checks).
-[assembly: System.Reflection.AssemblyFileVersion("5.28.9.2")]
-[assembly: System.Reflection.AssemblyInformationalVersion("5.28.9.2")]
+[assembly: System.Reflection.AssemblyFileVersion("5.28.9.3")]
+[assembly: System.Reflection.AssemblyInformationalVersion("5.28.9.3")]
 [assembly: System.Reflection.AssemblyProduct("YUMRAM VPN engine")]
 
 namespace YumVpn
@@ -401,22 +401,26 @@ namespace YumVpn
         // rule at weight 15 then never matches them and nothing reaches the server - seen as 0 bytes sent), the engine lets
         // UDP through to the server's address AND the one port in use, nothing else: no other port, no other address, no
         // TCP. A port switch moves it; it goes with the service like every filter here.
+        // 5.28.9 (TODO 319): and only FROM the tunnel's own UDP port (the one WireGuard listens on). Before, any program
+        // bound to the PC's own adapter could send to the server's address and port outside the tunnel. Windows does not let
+        // another account bind a port the driver holds, so a normal program never matches.
         readonly List<ulong> serverPermit = new List<ulong>();
         [DllImport("fwpuclnt.dll")] static extern uint FwpmFilterDeleteById0(IntPtr engine, ulong id);
-        public void PermitServerOnly(IPEndPoint ep)
+        public void PermitServerOnly(IPEndPoint ep, int localPort)
         {
+            if (localPort <= 0 || localPort > 65535) throw new ArgumentException("the tunnel's own port is not known yet");
             Ok(FwpmTransactionBegin0(engine, 0), "transaction");
             try
             {
                 foreach (ulong id in serverPermit) Ok(FwpmFilterDeleteById0(engine, id), "removing the old server rule");
                 serverPermit.Clear();
-                var udp = Cond(C_PROTOCOL, M_EQUAL, T_UINT8, (IntPtr)17); var port = Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)ep.Port);
+                var udp = Cond(C_PROTOCOL, M_EQUAL, T_UINT8, (IntPtr)17); var port = Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)ep.Port); var own = Cond(C_LOCAL_PORT, M_EQUAL, T_UINT16, (IntPtr)localPort);
                 CONDITION addr;
                 if (ep.AddressFamily == AddressFamily.InterNetwork) addr = Cond(C_REMOTE_ADDR, M_EQUAL, T_UINT32, (IntPtr)(long)HostOrder(ep.Address));
                 else { IntPtr a16 = Alloc(16); Marshal.Copy(ep.Address.GetAddressBytes(), 0, a16, 16); addr = Cond(C_REMOTE_ADDR, M_EQUAL, T_ARRAY16, a16); }
                 bool v4 = ep.AddressFamily == AddressFamily.InterNetwork;
-                serverPermit.Add(Add("Permit the VPN server's address and port (out)", v4 ? L_CONNECT4 : L_CONNECT6, 15, PERMIT, udp, addr, port));
-                serverPermit.Add(Add("Permit the VPN server's address and port (in)", v4 ? L_ACCEPT4 : L_ACCEPT6, 15, PERMIT, udp, addr, port));
+                serverPermit.Add(Add("Permit the VPN server's address and port (out)", v4 ? L_CONNECT4 : L_CONNECT6, 15, PERMIT, udp, addr, port, own));
+                serverPermit.Add(Add("Permit the VPN server's address and port (in)", v4 ? L_ACCEPT4 : L_ACCEPT6, 15, PERMIT, udp, addr, port, own));
                 Ok(FwpmTransactionCommit0(engine), "commit");
             }
             catch { FwpmTransactionAbort0(engine); throw; }
@@ -925,7 +929,7 @@ namespace YumVpn
         // 5.28.8: which engine build runs (status "Engine"). An installed tunnel keeps the YumTunnel.exe it was added
         // with; YUMRAM compares this with the build it ships (Core\VpnTunnel.cs) and updates the engine on Connect.
         // Raise it with every change to this file.
-        public const string EngineBuild = "5.28.9.2";
+        public const string EngineBuild = "5.28.9.3";
         static string KeyId(byte[] publicKey)
         {
             if (publicKey == null || publicKey.Length != 32) return "";
@@ -1306,7 +1310,7 @@ namespace YumVpn
                             byte[] rb = Blob.Build(c, e2);
                             try { if (dll.SetConfig(adapter, rb, (uint)rb.Length)) endpointText = e2[0].ToString(); else Log("reconnect: the peer could not be set again (" + Marshal.GetLastWin32Error() + ")"); }
                             finally { Array.Clear(rb, 0, rb.Length); }
-                            if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(e2[0]); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
+                            if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(e2[0], listenPort); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
                         }
                         DateTime t0 = DateTime.UtcNow; upAt = t0; nextTry = t0.AddSeconds(FirstTrySeconds); nextNote = t0.AddSeconds(5); waiting = true;
                         Log("reconnecting in place: the tunnel and its kill switch stay; trying the server again at " + endpointText);
@@ -1319,7 +1323,7 @@ namespace YumVpn
                         {
                             srv = new IPEndPoint(got, srv.Port); eps[0] = srv; RememberServer(c.Peers[0].Endpoint, srv);
                             SwitchPort(c.Peers[0], srv, ports.Length > 0 ? ports[pi] : srv.Port);
-                            if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(new IPEndPoint(srv.Address, ports.Length > 0 ? ports[pi] : srv.Port)); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
+                            if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(new IPEndPoint(srv.Address, ports.Length > 0 ? ports[pi] : srv.Port), listenPort); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
                             Log("the server's address changed: now " + srv.Address);
                         }
                     }
@@ -1336,17 +1340,17 @@ namespace YumVpn
                     if (now >= nextNote) { Log(string.Format("no answer yet after {0:0} s: {1} bytes sent, {2} received", waited, lastTx, lastRx)); nextNote = now.AddSeconds(waited < 30 ? 5 : 60); }
                     // Nothing has left after 3 s with the kill switch on: Windows does not count the driver's packets as this
                     // service's. Only then: the server's address and the port in use, UDP only (Firewall.PermitServerOnly).
-                    if (f != null && !f.ServerOnlyOn && lastTx == 0 && srv != null && waited >= 3)
+                    if (f != null && !f.ServerOnlyOn && lastTx == 0 && srv != null && waited >= 3 && listenPort > 0)
                     {
                         var cur = new IPEndPoint(srv.Address, ports.Length > 0 ? ports[pi] : srv.Port);
-                        try { f.PermitServerOnly(cur); Log("kill switch: nothing could leave - the driver's packets are not counted as the tunnel service's on this PC. Letting UDP through to " + cur + " only."); }
+                        try { f.PermitServerOnly(cur, listenPort); Log("kill switch: nothing could leave - the driver's packets are not counted as the tunnel service's on this PC. Letting UDP through to " + cur + " only, from the tunnel's own port " + listenPort + "."); }
                         catch (Exception ex) { Log("kill switch: the server rule could not be added - " + ex.Message); }
                     }
                     if (ports.Length > 1 && now >= nextTry && (pi + 1 < ports.Length || keep))
                     {
                         pi = (pi + 1) % ports.Length; if (pi == 0) StartResolve(c.Peers[0].Endpoint);   // a protected run goes round again
                         SwitchPort(c.Peers[0], srv, ports[pi]); nextTry = now.AddSeconds(NextTrySeconds);
-                        if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(new IPEndPoint(srv.Address, ports[pi])); Log("kill switch: the server rule moved to port " + ports[pi]); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
+                        if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(new IPEndPoint(srv.Address, ports[pi]), listenPort); Log("kill switch: the server rule moved to port " + ports[pi]); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
                     }
                     else if (keep && ports.Length == 1 && now >= nextTry) { StartResolve(c.Peers[0].Endpoint); nextTry = now.AddSeconds(60); }
                     if (!keep && !answered && waited >= NoAnswerSeconds) { Log(string.Format("giving up: {0} bytes sent, {1} received", lastTx, lastRx)); throw new Exception(NoAnswerText); }
