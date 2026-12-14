@@ -244,7 +244,7 @@ function Get-YumScannerServiceRows {
     $cimByName=@{}
     try {
         foreach($svcCim in @(Get-CimInstance Win32_Service -ErrorAction Stop)){$cimByName[[string]$svcCim.Name]=$svcCim}
-    } catch { [void]$serviceErrors.Add(('Service inventory: {0}' -f $_.Exception.Message)) }
+    } catch { [void]$serviceErrors.Add(('Reading services: {0}' -f $_.Exception.Message)) }
     try{ Initialize-YumScannerPublisherCache -Paths @($cimByName.Values | Where-Object { [string]$_.State -eq 'Running' } | ForEach-Object { ([string]$_.PathName) -replace '^[\"]*([^\"]+?\.exe).*$','$1' }) }catch{}
     foreach($svc in @(Get-Service -ErrorAction SilentlyContinue | Where-Object {$_.Status -eq 'Running'})) {
         if($rows.Count -ge $MaxItems){break}
@@ -315,7 +315,7 @@ function Get-YumScannerAppRows {
                 try{ if(-not $systemPackage -and -not $framework){ Set-YumScannerKnownApp -Row $rows[$rows.Count-1] -Name $name -Path $friendly -Publisher $publisherName } }catch{}
             } catch { if($appErrors.Count -lt 25){[void]$appErrors.Add(('App {0}: {1}' -f $app.Name,$_.Exception.Message))} }
         }
-    } catch { [void]$appErrors.Add(('App inventory: {0}' -f $_.Exception.Message)) }
+    } catch { [void]$appErrors.Add(('Reading installed apps: {0}' -f $_.Exception.Message)) }
     if($null -ne $ErrorSink){ foreach($e in $appErrors.ToArray()){ [void]$ErrorSink.Add([string]$e) } }
     $rows.ToArray()
 }
@@ -370,7 +370,7 @@ function Get-YumRecordAdvice {
     $g={param([string]$p) try{ if($null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }catch{''} }
     $risk=& $g 'Risk';$cat=& $g 'Category';$advice=& $g 'Advice'
     if(-not $advice){ $k=$null; try{ $k=Get-YumKnownApp -Name (& $g 'Name') -Path (& $g 'Path') -Publisher (& $g 'Publisher') -DisplayName (& $g 'DisplayName') }catch{}; if($null -ne $k -and $risk -ne 'Unknown'){ $advice=$k.Advice } }
-    if($risk -eq 'Unknown' -or $cat -eq 'Unknown'){ return [pscustomobject]@{Label='Careful';Color='#F87171';Why='Not identified yet. Leave it alone until it is researched, or search the web for it / open its file location to see what it is.'} }
+    if($risk -eq 'Unknown' -or $cat -eq 'Unknown'){ return [pscustomobject]@{Label='Careful';Color='#F87171';Why='Not identified yet. Leave it alone until YUMRAM has looked it up, or search the web for it / open its file location to see what it is.'} }
     if($advice -eq 'Game' -or $cat -match '(?i)game'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='A game or game launcher. Protected while you play.'} }
     if($advice -eq 'Keep'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='Needed for your devices or the PC to work normally.'} }
     if($advice -eq 'YourCall'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='Optional extra. The PC works the same without it; turn it off if you do not use it.'} }

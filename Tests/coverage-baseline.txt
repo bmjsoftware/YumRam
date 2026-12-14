@@ -214,7 +214,6 @@ Initialize-YumResearchSignatureCache
 Invoke-YumResearchOnlineProvider
 Load-YumResearchCache
 Save-YumResearchCache
-Set-YumResearchStatus
 Test-YumKnownSystemIdentity
 Test-YumResearchHasDurableIdentity
 # Core\Safety.ps1
@@ -382,7 +381,6 @@ Invoke-YumEndTask
 Set-YumIntelligenceFilter
 Show-YumTopProcesses
 Start-YumIntelligenceScanAsync
-Update-YumIntelligenceActivityLook
 Update-YumIntelligenceCardHighlight
 Update-YumIntelligenceSelectionPanel
 Update-YumProcessExplanation

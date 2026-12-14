@@ -61,10 +61,10 @@ function Get-YumIntelligenceClassification {
         if($unsignedUnknown){$reason='Executable is unsigned and publisher identity is unavailable'}
         elseif($invalidSignature){$reason='Its signature is not trusted or does not match its publisher'}
         elseif($identityMissing){$reason='Executable path, publisher, and signature identity are unavailable'}
-        return [pscustomobject]@{Category='Unknown';Risk='Unknown';Recommendation='Research before automatic cleanup';Confidence=25;Reason=$reason;IdentityState='Unknown';AutoResearchEligible=$true}
+        return [pscustomobject]@{Category='Unknown';Risk='Unknown';Recommendation='Looked up before any automatic cleanup';Confidence=25;Reason=$reason;IdentityState='Unknown';AutoResearchEligible=$true}
     }
     if($signature -eq 'NotSigned' -and -not $hasPublisher) {
-        return [pscustomobject]@{Category='Unknown';Risk='Unknown';Recommendation='Research before automatic cleanup';Confidence=30;Reason='Unsigned executable with no publisher identity';IdentityState='Unsigned';AutoResearchEligible=$true}
+        return [pscustomobject]@{Category='Unknown';Risk='Unknown';Recommendation='Looked up before any automatic cleanup';Confidence=30;Reason='Unsigned executable with no publisher identity';IdentityState='Unsigned';AutoResearchEligible=$true}
     }
     if($ServiceContext) {
         return [pscustomobject]@{Category='Windows Service';Risk='Review';Recommendation='Require explicit approval';Confidence=70;Reason='Running service requires dependency-aware review'}

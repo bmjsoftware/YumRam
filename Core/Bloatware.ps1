@@ -157,7 +157,7 @@ function Get-YumOptionalBackgroundProcessCandidates {
 function Invoke-YumStopOptionalBackgroundProcess {
     param([Parameter(Mandatory)][System.Diagnostics.Process]$Process)
     try {
-        if(-not (Test-YumOptionalBackgroundProcess -Name $Process.ProcessName)){return [pscustomobject]@{Success=$false;Reason='Not on the list of optional background apps'}}
+        if(-not (Test-YumOptionalBackgroundProcess -Name $Process.ProcessName)){return [pscustomobject]@{Success=$false;Reason='YUMRAM only stops background programs it knows are optional.'}}
         if(Test-YumProtectedProcess -Process $Process){return [pscustomobject]@{Success=$false;Reason='Protected process'}}
         [void]$Process.CloseMainWindow()
         Start-Sleep -Milliseconds 250
