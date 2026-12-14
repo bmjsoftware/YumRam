@@ -98,6 +98,13 @@ function ConvertTo-YumCommunityText { param($Payload) return (ConvertTo-Json -In
 # reading and the CPU care level in use. Per PC: CPU, graphics card, RAM size, laptop or desktop, Windows build and
 # YUMRAM version. Never: paths, user or PC names, other programs, IDs, addresses or times of day.
 $script:YumCareLevels=@('Off','Gentle','Balanced','Strong')
+# 5.28.9 (CEO, I4): the list of what game sharing sends grew (FreedGB ... CommitPeakPct). People who said yes to the old
+# list are asked ONCE again with the new one (Keep sharing / Stop sharing); nothing is sent until they answer.
+$script:YumGamesShareListVersion=2
+function Test-YumGamesShareListAgreed {
+    $v=0; try{ $v=[int]$script:Yum.Config['CommunityGamesListVersion'] }catch{}
+    return ($v -ge $script:YumGamesShareListVersion)
+}
 
 function ConvertTo-YumCommunityGameName {
     # A game's process name, cleaned: letters, digits, space . _ + - only, at most 60 characters.
@@ -107,20 +114,57 @@ function ConvertTo-YumCommunityGameName {
     return $n
 }
 
+function Get-YumCommunityGameTitle {
+    # 5.28.9 (CEO, I2): the one name a game is shared and published under, from all the names its sessions were saved
+    # under (old copies saved a starter and its "-Win64-Shipping" program as two games): the name people know
+    # ("Marvel Rivals", "Lightyear Frontier"), else an install folder's title, else a program name without the Unreal /
+    # anti-cheat suffix. Most-used name first. Cleaned like ConvertTo-YumCommunityGameName. Pure.
+    param([string[]]$Names)
+    $ns=@(@($Names | Where-Object { $_ } | ForEach-Object { ([string]$_) -replace '(?i)\.exe$','' }) | Group-Object | Sort-Object @{Expression={$_.Count};Descending=$true},@{Expression={$_.Name}} | ForEach-Object { $_.Name })
+    if(-not $ns.Count){ return '' }
+    $key=Get-YumGameKey $ns[0]
+    if($script:YumKnownGameTitles.ContainsKey($key)){ return (ConvertTo-YumCommunityGameName ([string]$script:YumKnownGameTitles[$key])) }
+    $sfx='(?i)(_(be|eac)|-(win64|win32|wingdk)-(shipping|test))$'
+    $pick=@($ns | Where-Object { $_ -match ' ' -and $_ -notmatch $sfx }) | Select-Object -First 1
+    if(-not $pick){ $pick=@($ns | Where-Object { $_ -notmatch $sfx }) | Select-Object -First 1 }
+    if(-not $pick){ $pick=($ns[0] -replace '(?i)_(be|eac)$','' -replace '(?i)-(win64|win32|wingdk)-(shipping|test)$','') }
+    return (ConvertTo-YumCommunityGameName $pick)
+}
+
+function ConvertTo-YumCpuDisplayName {
+    # 5.28.9 (CEO, I3b): the processor's name as shown in shared game results - without "(R)", "(TM)", "CPU @ 2.50GHz"
+    # or "with Radeon Graphics", like the graphics name. CpuKey (Get-YumCpuKey) stays exactly as before, so old and new
+    # results still group. Pure.
+    param([string]$Name)
+    $n=([string]$Name) -replace '\((R|TM|C)\)','' -replace '(?i)\s+CPU\s*@\s*[\d.]+\s*GHz','' -replace '(?i)\s*@\s*[\d.]+\s*GHz','' -replace '(?i)\s+(with|w/)\s+Radeon.*$',''
+    return (($n -replace '\s+',' ').Trim())
+}
+
 function Get-YumCommunityGpuName {
-    # The graphics card games run on: the fast (NVIDIA / AMD / Intel Arc) one when there are two.
+    # The graphics card games run on: the fast one when there are two (Select-YumFastGpu - the same rule as the Game
+    # page's graphics check, 5.28.9 I1), else the only one. '' when it cannot be read. -Gpus: stand-in for tests.
+    param([object[]]$Gpus=$null)
     try{
-        $g=@(Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { [string]$_.Name -and [string]$_.Name -notmatch '(?i)basic display|remote|virtual|parsec|meta|idd|mirror' } | ForEach-Object { [string]$_.Name })
-        $fast=@($g | Where-Object { $_ -match '(?i)nvidia|geforce|rtx|gtx|radeon|arc a|arc b' })
-        $n=if($fast.Count){ $fast[0] }elseif($g.Count){ $g[0] }else{ '' }
+        if($null -eq $Gpus){ $Gpus=@(Get-YumGpuList) }
+        $fast=Select-YumFastGpu -Gpus @($Gpus)
+        $n=if($null -ne $fast){ [string]$fast.Name }elseif(@($Gpus).Count){ [string]@($Gpus)[0].Name }else{ '' }
         $n=($n -replace '\((R|TM|C)\)','' -replace '\s+',' ').Trim(); if($n.Length -gt 120){ $n=$n.Substring(0,120) }
         return $n
     }catch{ return '' }
 }
 
 function Get-YumCommunityRamGB {
-    try{ return [int][math]::Round([double](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory/1GB,0) }catch{ return 0 }
+    # 5.28.9 (CEO, I3): the INSTALLED memory (16 on a 16 GB laptop, not the 15 Windows can use). 0 = not known.
+    try{ return [int](Get-YumInstalledRamGB) }catch{ return 0 }
 }
+
+# 5.28.9 (CEO, I4): the fixed choices shared per game - nothing else ever goes in these fields.
+$script:YumGpuCheckStates=@('Good','Bad','Auto','Unknown')
+$script:YumPowerModes=@('Best performance','Balanced','Best power efficiency','Unknown')
+function Get-YumFieldNames { param($Obj) if($null -eq $Obj){ return @() }; if($Obj -is [System.Collections.IDictionary]){ return @($Obj.Keys | ForEach-Object { [string]$_ }) }; return @($Obj.PSObject.Properties | ForEach-Object { $_.Name }) }
+function Test-YumHasField { param($Obj,[string]$Name) return (@(Get-YumFieldNames $Obj) -contains $Name) }
+function ConvertTo-YumHalfStep { param([double]$Value) return ([math]::Round($Value*2,0,[MidpointRounding]::AwayFromZero)/2) }
+function ConvertTo-YumFiveStep { param([double]$Value) return [int]([math]::Max(0,[math]::Min(100,[math]::Round($Value/5,0,[MidpointRounding]::AwayFromZero)*5))) }
 
 function Get-YumGameSessionsForSharing {
     # Game sessions on this PC (game-sessions.json, the last 20 of at least a minute) started after -Since.
@@ -134,28 +178,49 @@ function Get-YumGameSessionsForSharing {
 function New-YumGameSessionsPayload {
     # The exact text that would be shared about the games played on this PC, or $null when there is nothing.
     param([object[]]$Sessions,$Machine=(Get-YumCommunityMachine),[string]$Gpu=(Get-YumCommunityGpuName),[int]$RamGB=(Get-YumCommunityRamGB))
+    # 5.28.9 (CEO, I2): one row per game (Get-YumGameKey), whatever names its sessions were saved under - their play time
+    # and top-ups are ADDED (one session runs at a time, so they never overlap) - under the name people know.
+    # 5.28.9 (CEO, I3c): a value that could not be measured is left out, never sent as 0 or empty.
+    # 5.28.9 (CEO, I4): per game also FreedGB (0.1 GB), StartFreeGB (0.5 GB), GpuCheck, Priority, PowerMode (fixed
+    # choices only), VramPeakPct and CommitPeakPct (multiples of 5) - all already measured during the game.
     $rows=New-Object System.Collections.Generic.List[object]
-    $groups=@($Sessions | Where-Object { $null -ne $_ } | Group-Object -Property { '{0}|{1}' -f (ConvertTo-YumCommunityGameName ([string]$_.Name)),$(if([string]$_.CareLevel -in $script:YumCareLevels){[string]$_.CareLevel}else{'Balanced'}) })
+    $groups=@($Sessions | Where-Object { $null -ne $_ -and (Get-YumGameKey ([string]$_.Name)) } | Group-Object -Property { '{0}|{1}' -f (Get-YumGameKey ([string]$_.Name)),$(if([string]$_.CareLevel -in $script:YumCareLevels){[string]$_.CareLevel}else{'Balanced'}) })
     foreach($g in $groups){
-        $name,$care=$g.Name -split '\|',2
-        if(-not $name){ continue }
+        $key,$care=$g.Name -split '\|',2
         $s=@($g.Group)
-        $num={ param($prop) @($s | ForEach-Object { $_.$prop } | Where-Object { $null -ne $_ -and "$_" -ne '' } | ForEach-Object { [double]$_ }) }
-        $cpuAvg=@(& $num 'CpuAvg'); $cpuMax=@(& $num 'CpuMax'); $gpuMax=@(& $num 'GpuMax'); $low=@(& $num 'MinAvailableGB'); $hot=@(& $num 'MaxTempC')   # @(): one value comes back bare
-        $rows.Add([ordered]@{
-            Game=$name; CareLevel=$care; Sessions=$s.Count
-            Minutes=[int][math]::Round((@($s | ForEach-Object { [double]$_.Minutes }) | Measure-Object -Sum).Sum,0,[MidpointRounding]::AwayFromZero)
-            CpuAvg=$(if($cpuAvg.Count){[int][math]::Round(($cpuAvg | Measure-Object -Average).Average,0)}else{$null})
-            CpuMax=$(if($cpuMax.Count){[int]($cpuMax | Measure-Object -Maximum).Maximum}else{$null})
-            GpuMax=$(if($gpuMax.Count){[int]($gpuMax | Measure-Object -Maximum).Maximum}else{$null})
-            LowestFreeGB=$(if($low.Count){[math]::Round(($low | Measure-Object -Minimum).Minimum,1)}else{$null})
-            TopUps=[int](@($s | ForEach-Object { [int]$_.TopUps }) | Measure-Object -Sum).Sum
-            HottestC=$(if($hot.Count){[int]($hot | Measure-Object -Maximum).Maximum}else{$null})
-            OnBattery=[bool]@($s | Where-Object { [bool]$_.OnBattery }).Count })
+        $name=Get-YumCommunityGameTitle -Names @($s | ForEach-Object { [string]$_.Name })
+        if(-not $name){ continue }
+        $field={ param($o,[string]$n) if(Test-YumHasField $o $n){ [string]$o.$n }else{ '' } }   # older saved sessions may lack a field
+        $newest=@($s | Sort-Object { & $field $_ 'Started' } -Descending)
+        $num={ param($prop) @($s | ForEach-Object { if(Test-YumHasField $_ $prop){ $_.$prop } } | Where-Object { $null -ne $_ -and "$_" -ne '' } | ForEach-Object { [double]$_ }) }
+        $cpuAvg=@(& $num 'CpuAvg'); $cpuMax=@(& $num 'CpuMax'); $gpuMax=@(& $num 'GpuMax'); $low=@(& $num 'MinAvailableGB' | Where-Object { $_ -gt 0 }); $hot=@(& $num 'MaxTempC')   # @(): one value comes back bare
+        $start=@(& $num 'StartAvailableGB' | Where-Object { $_ -gt 0 }); $freed=@(& $num 'FreedGB'); $vram=@(& $num 'VramPeakPct'); $commit=@(& $num 'CommitPeakPct')
+        $row=[ordered]@{ Game=$name; CareLevel=$care; Sessions=$s.Count
+            Minutes=[int][math]::Round((@($s | ForEach-Object { [double]$_.Minutes }) | Measure-Object -Sum).Sum,0,[MidpointRounding]::AwayFromZero) }
+        if($cpuAvg.Count){ $row.CpuAvg=[int][math]::Round(($cpuAvg | Measure-Object -Average).Average,0) }
+        if($cpuMax.Count){ $row.CpuMax=[int]($cpuMax | Measure-Object -Maximum).Maximum }
+        if($gpuMax.Count){ $row.GpuMax=[int]($gpuMax | Measure-Object -Maximum).Maximum }
+        if($low.Count){ $row.LowestFreeGB=[math]::Round(($low | Measure-Object -Minimum).Minimum,1) }
+        $row.TopUps=[int](@($s | ForEach-Object { [int]$_.TopUps }) | Measure-Object -Sum).Sum
+        if($hot.Count){ $row.HottestC=[int]($hot | Measure-Object -Maximum).Maximum }
+        $row.OnBattery=[bool]@($s | Where-Object { [bool]$_.OnBattery }).Count
+        if($freed.Count){ $row.FreedGB=[math]::Round(($freed | Measure-Object -Sum).Sum,1) }
+        if($start.Count){ $row.StartFreeGB=ConvertTo-YumHalfStep (($start | Measure-Object -Average).Average) }
+        $gc=@($newest | ForEach-Object { & $field $_ 'GpuState' } | Where-Object { $_ -in $script:YumGpuCheckStates }) | Select-Object -First 1
+        if($gc){ $row.GpuCheck=[string]$gc }
+        $pr=@($s | ForEach-Object { & $field $_ 'Priority' } | Where-Object { $_ -in 'Raised','Profile','Kept','Blocked','Failed' })
+        if($pr.Count){ $row.Priority=(@($pr | Where-Object { $_ -in 'Raised','Profile' }).Count*2 -gt $pr.Count) }
+        $pm=@(@($s | ForEach-Object { & $field $_ 'PowerMode' } | Where-Object { $_ -in $script:YumPowerModes }) | Group-Object | Sort-Object @{Expression={$_.Count};Descending=$true},@{Expression={$_.Name}}) | Select-Object -First 1
+        if($null -ne $pm){ $row.PowerMode=[string]$pm.Name }
+        if($vram.Count){ $row.VramPeakPct=ConvertTo-YumFiveStep (($vram | Measure-Object -Maximum).Maximum) }
+        if($commit.Count){ $row.CommitPeakPct=ConvertTo-YumFiveStep (($commit | Measure-Object -Maximum).Maximum) }
+        $rows.Add($row)
     }
     if($rows.Count -eq 0){ return $null }
     $ver='';try{$ver=[string]$script:Yum.Config.Version}catch{}
-    $m=[ordered]@{Cpu=[string]$Machine.Cpu;CpuKey=[string]$Machine.CpuKey;Cores=[int]$Machine.Cores;Threads=[int]$Machine.Threads;Hybrid=[bool]$Machine.Hybrid;Laptop=[bool]$Machine.Laptop;Windows=[string]$Machine.Windows;Gpu=$Gpu;RamGB=$RamGB}
+    $m=[ordered]@{Cpu=(ConvertTo-YumCpuDisplayName ([string]$Machine.Cpu));CpuKey=[string]$Machine.CpuKey;Cores=[int]$Machine.Cores;Threads=[int]$Machine.Threads;Hybrid=[bool]$Machine.Hybrid;Laptop=[bool]$Machine.Laptop;Windows=[string]$Machine.Windows}
+    if($Gpu){ $m.Gpu=$Gpu }
+    if($RamGB -gt 0){ $m.RamGB=$RamGB }
     return [ordered]@{Schema=$script:YumCommunitySchema;Kind='yumram-game-sessions';App=$ver;Day=(Get-Date).ToUniversalTime().ToString('yyyy-MM-dd');Machine=$m;Games=@($rows.ToArray() | Select-Object -First 40)}
 }
 
@@ -169,9 +234,14 @@ function New-YumGameKnowledge {
     foreach($s in @($Submissions)){
         if($null -eq $s){ continue }
         $m=$s.Machine; $author=''; try{ $author=[string]$AuthorOf[[Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($s)] }catch{}
-        $pc=if($author){ 'gh:'+$author }else{ '{0}|{1}|{2}|{3}' -f [string]$m.CpuKey,[string]$m.Gpu,[int]$m.RamGB,[bool]$m.Laptop }
-        $band=Get-YumRamBand -TotalGB ([double]$m.RamGB)
-        foreach($g in @($s.Games)){ if($band){ $flat.Add([pscustomobject]@{Key=('{0}|{1}' -f ([string]$g.Game).ToLowerInvariant(),$band);Game=[string]$g.Game;Band=$band;Pc=$pc;Laptop=[bool]$m.Laptop;G=$g}) } }
+        $band=Get-YumRamBand -TotalGB $(if(Test-YumHasField $m 'RamGB'){[double]$m.RamGB}else{0})
+        # 5.28.9 (CEO, I3b): a PC is its CPU key + memory group + laptop or desktop only - no graphics name, no exact RAM -
+        # so one PC before and after the I1/I3 fixes (graphics chip, 15 -> 16 GB) counts once. Look-alike PCs merging
+        # can only undercount, the safe direction for the 3+ PCs rule.
+        $pc=if($author){ 'gh:'+$author }else{ '{0}|{1}|{2}' -f [string]$m.CpuKey,$band,[bool]$m.Laptop }
+        # 5.28.9 (CEO, I2): one game under any of its names (Get-YumGameKey): old split rows ("Marvel" + "Marvel-Win64-
+        # Shipping") are ADDED together below (one session at a time, so their minutes never overlap).
+        foreach($g in @($s.Games)){ $gk=Get-YumGameKey ([string]$g.Game); if($band -and $gk){ $flat.Add([pscustomobject]@{Key=('{0}|{1}' -f $gk,$band);Game=[string]$g.Game;Band=$band;Pc=$pc;Laptop=[bool]$m.Laptop;G=$g}) } }
     }
     $med={ param($v) $x=@($v | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ } | Sort-Object); if($x.Count -eq 0){ return $null }; $i=[int][math]::Floor($x.Count/2); if($x.Count % 2){ return $x[$i] }; return ($x[$i-1]+$x[$i])/2 }
     $rows=@()
@@ -185,7 +255,7 @@ function New-YumGameKnowledge {
             $hots=@($_.Group | ForEach-Object { $_.G.HottestC } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
             [pscustomobject]@{Laptop=[bool]$_.Group[0].Laptop;Low=$(if($lows.Count){($lows | Measure-Object -Minimum).Minimum}else{$null});Hot=$(if($hots.Count){($hots | Measure-Object -Maximum).Maximum}else{$null})} })
         $lap=@($perPc | Where-Object { $_.Laptop -and $null -ne $_.Hot }); $desk=@($perPc | Where-Object { -not $_.Laptop -and $null -ne $_.Hot })
-        $rows+=[ordered]@{Game=$grp.Group[0].Game;RamBand=$grp.Group[0].Band;Pcs=$pcs.Count;Hours=[math]::Round($mins/60,1)
+        $rows+=[ordered]@{Game=(Get-YumCommunityGameTitle -Names @($grp.Group | ForEach-Object { $_.Game }));RamBand=$grp.Group[0].Band;Pcs=$pcs.Count;Hours=[math]::Round($mins/60,1)
             LowFreeGB=$(if($null -ne ($v=& $med @($perPc | ForEach-Object { $_.Low }))){[math]::Round($v,1)}else{$null})
             TopUpsPerHour=$(if($mins -gt 0){[math]::Round($tops/($mins/60),2)}else{0})
             HotLaptopShare=$(if($lap.Count){[math]::Round(@($lap | Where-Object { $_.Hot -ge 95 }).Count/$lap.Count,2)}else{0})
@@ -202,17 +272,28 @@ function Test-YumGameSessionsPayload {
         $m=$Payload.Machine
         if([string]::IsNullOrWhiteSpace([string]$m.Cpu) -or ([string]$m.Cpu).Length -gt 120){return 'CPU name missing or too long'}
         if([int]$m.Threads -lt 1 -or [int]$m.Threads -gt 512 -or [int]$m.Cores -lt 1 -or [int]$m.Cores -gt [int]$m.Threads){return 'impossible core counts'}
-        if(([string]$m.Gpu).Length -gt 120){return 'graphics name too long'}
-        if([int]$m.RamGB -lt 0 -or [int]$m.RamGB -gt 4096){return 'impossible RAM size'}
+        $val={ param($o,[string]$n) if(Test-YumHasField $o $n){ $o.$n }else{ $null } }   # 5.28.9: unmeasured values are left out
+        if(([string](& $val $m 'Gpu')).Length -gt 120){return 'graphics name too long'}
+        if((Test-YumHasField $m 'RamGB') -and ([int]$m.RamGB -lt 1 -or [int]$m.RamGB -gt 4096)){return 'impossible RAM size'}
         $gs=@($Payload.Games); if($gs.Count -lt 1 -or $gs.Count -gt 40){return 'wrong number of games'}
         foreach($g in $gs){
             if([string]$g.Game -notmatch '^[A-Za-z0-9 ._+\-]{1,60}$'){return 'bad game name'}
             if([string]$g.CareLevel -notin $script:YumCareLevels){return 'bad CPU care level'}
             if([int]$g.Sessions -lt 1 -or [int]$g.Sessions -gt 1000){return 'bad session count'}
             if([int]$g.Minutes -lt 1 -or [int]$g.Minutes -gt 100000){return 'bad minutes'}
-            foreach($k in 'CpuAvg','CpuMax','GpuMax'){ $v=$g.$k; if($null -ne $v -and ([double]$v -lt 0 -or [double]$v -gt 100)){return ('bad {0}' -f $k)} }
-            if($null -ne $g.HottestC -and ([double]$g.HottestC -lt 5 -or [double]$g.HottestC -gt 125)){return 'bad temperature'}
-            if($null -ne $g.LowestFreeGB -and ([double]$g.LowestFreeGB -lt 0 -or [double]$g.LowestFreeGB -gt 4096)){return 'bad free RAM'}
+            foreach($k in 'CpuAvg','CpuMax','GpuMax'){ $v=& $val $g $k; if($null -ne $v -and ([double]$v -lt 0 -or [double]$v -gt 100)){return ('bad {0}' -f $k)} }
+            $v=& $val $g 'HottestC'; if($null -ne $v -and ([double]$v -lt 5 -or [double]$v -gt 125)){return 'bad temperature'}
+            $v=& $val $g 'LowestFreeGB'; if($null -ne $v -and ([double]$v -lt 0 -or [double]$v -gt 4096)){return 'bad free RAM'}
+            # 5.28.9 (CEO, I4): the same checks as Server\community-worker.js - numbers in range, fixed choices, nothing else.
+            $has={ param($n) Test-YumHasField $g $n }
+            if((& $has 'FreedGB') -and ([double]$g.FreedGB -lt 0 -or [double]$g.FreedGB -gt 100000)){return 'bad freed memory'}
+            if((& $has 'StartFreeGB') -and ([double]$g.StartFreeGB -lt 0 -or [double]$g.StartFreeGB -gt 4096 -or ([double]$g.StartFreeGB*2) -ne [math]::Floor([double]$g.StartFreeGB*2))){return 'bad start free memory'}
+            if((& $has 'GpuCheck') -and [string]$g.GpuCheck -cnotin $script:YumGpuCheckStates){return 'bad graphics check'}
+            if((& $has 'Priority') -and $g.Priority -isnot [bool]){return 'bad priority'}
+            if((& $has 'PowerMode') -and [string]$g.PowerMode -cnotin $script:YumPowerModes){return 'bad power mode'}
+            foreach($k in 'VramPeakPct','CommitPeakPct'){ if((& $has $k) -and ([double]$g.$k -lt 0 -or [double]$g.$k -gt 100 -or ([double]$g.$k % 5) -ne 0)){return ('bad {0}' -f $k)} }
+            $known=@('Game','CareLevel','Sessions','Minutes','CpuAvg','CpuMax','GpuMax','LowestFreeGB','TopUps','HottestC','OnBattery','FreedGB','StartFreeGB','GpuCheck','Priority','PowerMode','VramPeakPct','CommitPeakPct')
+            foreach($p in @(Get-YumFieldNames $g)){ if($p -notin $known){ return ('unexpected field {0}' -f $p) } }
         }
         return ''
     }catch{ return ('unreadable: {0}' -f $_.Exception.Message) }
@@ -233,7 +314,7 @@ function Send-YumCommunityResults {
         try{ $resp=[string](& $Poster ($cfg.Endpoint.TrimEnd('/')+'/submit') $text)
             # Only the YUMRAM results server's own answer counts as shared (a placeholder page answers anything).
             if($resp -notmatch '"ok"\s*:\s*true'){ return [pscustomobject]@{Success=$false;Reason='The YUMRAM results server did not confirm it. Nothing was marked as shared.'} }
-            try{Write-YumLog ('Community: shared {0} ({1}, {2} rows).' -f $(if($games){'game results'}else{'game benchmark results'}),$Payload.Machine.Cpu,@($(if($games){$Payload.Games}else{$Payload.Results})).Count)}catch{}; return [pscustomobject]@{Success=$true;Reason='Thank you - your results were shared. Everyone with a similar CPU benefits from the next community update.'} }
+            try{Write-YumLog ('Community: shared {0} ({1}, {2} rows).' -f $(if($games){'game results'}else{'game benchmark results'}),$Payload.Machine.Cpu,@($(if($games){$Payload.Games}else{$Payload.Results})).Count)}catch{}; return [pscustomobject]@{Success=$true;Reason=$(if($games){'Thanks - this helps YUMRAM keep games running smoothly on PCs like yours.'}else{'Thank you - your results were shared. Everyone with a similar CPU benefits from the next community update.'})} }
         catch{ return [pscustomobject]@{Success=$false;Reason=('Could not reach the YUMRAM results server: {0}' -f $_.Exception.Message)} }
     }
     # No server configured: nothing leaves this PC (5.28.7: shared results are never put on GitHub).

@@ -105,16 +105,54 @@ function Get-YumDeviceKind {
 }
 
 
+function Get-YumGpuList {
+    # 5.28.9 (CEO, I1): the PC's graphics chips (no remote / virtual / mirror ones): Name and dedicated memory in bytes.
+    # Win32_VideoController.AdapterRAM stops at 4 GB, so the driver's own HardwareInformation.qwMemorySize is used when
+    # it is there (the display class key whose DriverDesc is that name). Read-only.
+    $list=@()
+    try{
+        $mem=@{}
+        try{
+            foreach($k in @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction Stop | Where-Object { $_.PSChildName -match '^\d{4}$' })){
+                try{ $p=Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction Stop; $d=[string]$p.DriverDesc; $q=$p.'HardwareInformation.qwMemorySize'; if($d -and $null -ne $q){ $mem[$d]=[double]$q } }catch{}
+            }
+        }catch{}
+        foreach($v in @(Get-CimInstance Win32_VideoController -ErrorAction Stop)){
+            $n=[string]$v.Name; if(-not $n -or $n -match '(?i)basic display|remote|virtual|parsec|meta|idd|mirror'){ continue }
+            $b=0.0; if($mem.ContainsKey($n)){ $b=[double]$mem[$n] }elseif($null -ne $v.AdapterRAM){ $b=[double][uint32]$v.AdapterRAM }
+            $list+=[pscustomobject]@{Name=$n;MemoryBytes=$b}
+        }
+    }catch{}
+    return $list
+}
+
+function Select-YumFastGpu {
+    # 5.28.9 (CEO, I1 - QA's rule, one rule for the Game page and shared results): the graphics chip games should run
+    # on. NVIDIA first; then AMD only for a Radeon RX or Radeon Pro; then Intel Arc (A / B series). "AMD Radeon(TM)
+    # Graphics", "Radeon Vega", "Radeon 780M Graphics" and Intel UHD / Iris are built into the processor and never count.
+    # Ties: the most dedicated memory. $null when there is no such chip. Pure (tests use it): @{Name;MemoryBytes}.
+    param([object[]]$Gpus)
+    $rank={ param([string]$n)
+        if($n -match '(?i)nvidia|geforce|quadro|\brtx\b|\bgtx\b'){ return 1 }
+        if($n -match '(?i)radeon(\(tm\))?\s+(rx|pro)\b'){ return 2 }
+        if($n -match '(?i)\barc(\(tm\))?\s*[ab]\d'){ return 3 }
+        return 0 }
+    $c=@($Gpus | Where-Object { $null -ne $_ -and [string]$_.Name } | ForEach-Object { [pscustomobject]@{G=$_;R=[int](& $rank ([string]$_.Name));M=$(try{[double]$_.MemoryBytes}catch{0.0})} } | Where-Object { $_.R -gt 0 } | Sort-Object @{Expression={$_.R}},@{Expression={$_.M};Descending=$true})
+    if(-not $c.Count){ return $null }
+    return $c[0].G
+}
+
 function Get-YumGameGpuCheck {
     # On PCs with two graphics chips (a laptop's built-in one plus NVIDIA/AMD), Windows decides per app which one a
     # game uses. GpuPreference=2 in HKCU\Software\Microsoft\DirectX\UserGpuPreferences (what Settings > Display >
     # Graphics writes) means "High performance". Returns $null when there is nothing to say.
-    param([string]$ExePath)
+    param([string]$ExePath,[object[]]$Gpus=$null)
     try{
-        $gpus=@(Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { [string]$_.Name -notmatch '(?i)basic display|remote|virtual|parsec|meta|idd' })
-        $fast=@($gpus | Where-Object { [string]$_.Name -match '(?i)nvidia|geforce|rtx|gtx|radeon rx|radeon pro|arc a|arc b' })
-        if($gpus.Count -lt 2 -or $fast.Count -lt 1){ return $null }
-        $fastName=[string]$fast[0].Name
+        if($null -eq $Gpus){ $Gpus=@(Get-YumGpuList) }
+        $gpus=@($Gpus)
+        $fastGpu=Select-YumFastGpu -Gpus $gpus   # 5.28.9 (I1): the same rule as shared game results
+        if($gpus.Count -lt 2 -or $null -eq $fastGpu){ return $null }
+        $fastName=[string]$fastGpu.Name
         if([string]::IsNullOrWhiteSpace($ExePath)){ return [pscustomobject]@{State='Unknown';Gpu=$fastName;Path='';Text=('This PC has two graphics chips. Check in Settings > Display > Graphics that the game uses the {0}.' -f $fastName)} }
         $pref=$null; try{ $pref=[string](Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' -Name $ExePath -ErrorAction Stop).$ExePath }catch{}
         if($pref -match 'GpuPreference=2;'){ return [pscustomobject]@{State='Good';Gpu=$fastName;Path=$ExePath;Text=('Runs on the {0} (High performance).' -f $fastName)} }
@@ -164,10 +202,44 @@ function Start-YumGameSession {
         UserGoalGB=[double]$script:Yum.Config.MinimumAvailableGB; GoalGB=$null; GoalMeasured=$false
         StartAvailableGB=$avail; MinAvailableGB=$avail; Samples=0; CpuSum=0.0; CpuMax=0.0; GpuMax=0.0; GpuSamples=0; MaxTempC=$null
         TopUps=0; FreedGB=0.0; LastTopUp=[datetime]::MinValue; Priority=''; Device=''; OnBattery=$false; Gpu=$null; NextSample=(Get-Date).AddSeconds(5); Checked=$false
-        Community=$null })
+        Community=$null; PowerMode=''; VramPeakPct=$null; CommitPeakPct=$null })
     $script:Yum.GameSession=$s
     # 5.28.7: what other players' shared results say about this game on PCs with as much memory as this one.
     try{ $tot=0.0; try{ $tot=[double]$Snapshot.Memory.TotalGB }catch{}; $s.Community=Get-YumCommunityGameInfo -Game ([string]$s.Name) -TotalGB $tot }catch{}
+}
+
+function Get-YumInstalledRamGB {
+    # 5.28.9 (CEO, I3): the memory INSTALLED in the PC (the sum of its memory modules, Win32_PhysicalMemory), in whole GB:
+    # a 16 GB laptop is 16, not the 15.4 GB Windows can use after the built-in graphics takes its share. When the modules
+    # cannot be read: the usable amount, rounded. 0 = not known. -Modules / -Visible: stand-ins for tests (bytes).
+    param([object]$Modules=$null,[object]$Visible=$null)
+    try{
+        if($null -eq $Modules){ $Modules=@(Get-CimInstance Win32_PhysicalMemory -ErrorAction Stop | ForEach-Object { [double]$_.Capacity }) }
+        $sum=0.0; foreach($m in @($Modules)){ $sum+=[double]$m }
+        if($sum -gt 0){ return [int][math]::Round($sum/1GB,0) }
+    }catch{}
+    try{
+        if($null -eq $Visible){ $Visible=[double](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory }
+        if([double]$Visible -gt 0){ return [int][math]::Round([double]$Visible/1GB,0) }
+    }catch{}
+    return 0
+}
+
+function Get-YumPowerModeName {
+    # 5.28.9 (CEO, I4): Windows' power mode (Settings > System > Power), only as one of its fixed names: Best performance /
+    # Balanced / Best power efficiency, else Unknown. Never a power plan's own name. One registry read. -Read: tests.
+    param([bool]$OnBattery=$false,[scriptblock]$Read=$null)
+    try{
+        if($null -eq $Read){ $Read={ param($n) [string](Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes' -Name $n -ErrorAction Stop).$n } }
+        $g=([string](& $Read $(if($OnBattery){'ActiveOverlayDcPowerScheme'}else{'ActiveOverlayAcPowerScheme'}))).Trim().ToLowerInvariant()
+        switch($g){
+            'ded574b5-45a0-4f42-8737-46345c09c238' { return 'Best performance' }
+            '00000000-0000-0000-0000-000000000000' { return 'Balanced' }
+            '961cc777-2547-4f9d-8174-7d86181b8a7a' { return 'Best power efficiency' }
+            '3af9b8d9-7c97-431d-ad78-34a8bfea439f' { return 'Best power efficiency' }   # Windows 10's "Better battery"
+        }
+    }catch{}
+    return 'Unknown'
 }
 
 function Get-YumRamBand {
@@ -218,6 +290,7 @@ function Update-YumGameSession {
             $s.Device=Get-YumDeviceKind
             if($s.Device -eq 'Laptop'){ $s.OnBattery=Get-YumOnBattery }
             $s.Gpu=Get-YumGameGpuCheck -ExePath (Get-YumGameExePath -ProcessId ([int]$s.ProcessId))
+            $s.PowerMode=Get-YumPowerModeName -OnBattery ([bool]$s.OnBattery)   # 5.28.9 (I4)
         }
         if($now -lt [datetime]$s.NextSample){ return }
         $s.NextSample=$now.AddSeconds(10)
@@ -226,7 +299,11 @@ function Update-YumGameSession {
         $cpu=0.0; try{ $cpu=[double]$Snapshot.CPU }catch{}; $s.CpuSum=[double]$s.CpuSum+$cpu; if($cpu -gt [double]$s.CpuMax){ $s.CpuMax=$cpu }
         # 5.28.6 (GitHub #40): the graphics reading is only taken while it is wanted (Overview on screen, or a game running -
         # UI\MainWindow.ps1), so an older one could be left from before the game. Only readings taken during the game count.
-        try{ $lg=$null; if($null -ne $script:Yum.TelemetryCache){ $lg=$script:Yum.TelemetryCache['LastGpu'] }; if($null -ne $lg -and [datetime]$lg -gt [datetime]$s.Started){ $g=[double]$Snapshot.GPU3D; $s.GpuSamples=[int]$s.GpuSamples+1; if($g -gt [double]$s.GpuMax){ $s.GpuMax=$g } } }catch{}
+        try{ $lg=$null; if($null -ne $script:Yum.TelemetryCache){ $lg=$script:Yum.TelemetryCache['LastGpu'] }; if($null -ne $lg -and [datetime]$lg -gt [datetime]$s.Started){ $g=[double]$Snapshot.GPU3D; $s.GpuSamples=[int]$s.GpuSamples+1; if($g -gt [double]$s.GpuMax){ $s.GpuMax=$g }
+            # 5.28.9 (CEO, I4): the graphics memory in use, from the reading the live sampler already took (no new reading).
+            try{ $lv=$script:Yum['LiveSampler'].Shared['Gpu']; if($null -ne $lv -and $null -ne $lv.Main -and $null -ne $lv.Main.VramUsedGB -and [double]$lv.Main.VramTotalGB -gt 0){ $vp=[math]::Min(100.0,100.0*[double]$lv.Main.VramUsedGB/[double]$lv.Main.VramTotalGB); if($null -eq $s.VramPeakPct -or $vp -gt [double]$s.VramPeakPct){ $s.VramPeakPct=$vp } } }catch{} } }catch{}
+        # 5.28.9 (CEO, I4): committed memory (RAM + page file) in %, one GlobalMemoryStatusEx call per sample, no admin.
+        try{ $cp=Get-YumCommitPercent; if($null -ne $cp -and ($null -eq $s.CommitPeakPct -or $cp -gt [double]$s.CommitPeakPct)){ $s.CommitPeakPct=$cp } }catch{}
         if($avail -lt [double]$s.MinAvailableGB){ $s.MinAvailableGB=$avail }
         if(([int]$s.Samples % 3) -eq 1){ $t=Get-YumCpuZoneTempC; if($null -ne $t -and ($null -eq $s.MaxTempC -or $t -gt [double]$s.MaxTempC)){ $s.MaxTempC=$t } }
         $floor=Get-YumGameFloorGB; $user=[double]$script:Yum.Config.MinimumAvailableGB; $s.UserGoalGB=$user
@@ -238,6 +315,24 @@ function Update-YumGameSession {
             $s.GoalGB=[math]::Min($user,$reach)   # the game gave memory back: aim higher again
         }
     }catch{ try{ Write-YumLogException 'Game session update failed' $_.Exception }catch{} }
+}
+
+function Get-YumCommitPercent {
+    # Committed memory (RAM + page file) in use, in % - the same figure as Diagnostics' "Committed memory". $null when
+    # it cannot be read. Cheap: one kernel32 call.
+    try{
+        if(-not ('YumCommitNative' -as [type])){
+            Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+public static class YumCommitNative {
+    [StructLayout(LayoutKind.Sequential)] struct MEMEX { public uint Len, Load; public ulong TotalPhys, AvailPhys, TotalPage, AvailPage, TotalVirt, AvailVirt, AvailExt; }
+    [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MEMEX m);
+    public static double Percent() { var m = new MEMEX(); m.Len = (uint)Marshal.SizeOf(typeof(MEMEX)); if (!GlobalMemoryStatusEx(ref m) || m.TotalPage == 0) return -1; return 100.0 * (m.TotalPage - m.AvailPage) / m.TotalPage; }
+}
+"@ -ErrorAction Stop
+        }
+        $v=[YumCommitNative]::Percent(); if($v -lt 0){ return $null }; return [math]::Round($v,1)
+    }catch{ return $null }
 }
 
 function Add-YumGameSessionTopUp {
@@ -261,7 +356,8 @@ function Stop-YumGameSession {
             UserGoalGB=[double]$s.UserGoalGB; GameGoalGB=$(if($null -ne $s.GoalGB){[double]$s.GoalGB}else{$null})
             StartAvailableGB=[math]::Round([double]$s.StartAvailableGB,2); MinAvailableGB=[math]::Round([double]$s.MinAvailableGB,2)
             TopUps=[int]$s.TopUps; FreedGB=[math]::Round([double]$s.FreedGB,2)
-            CpuAvg=$(if([int]$s.Samples -gt 0){[math]::Round([double]$s.CpuSum/[int]$s.Samples,0)}else{$null}); CpuMax=[math]::Round([double]$s.CpuMax,0); GpuMax=$(if([int]$s.GpuSamples -gt 0){[math]::Round([double]$s.GpuMax,0)}else{$null})
+            CpuAvg=$(if([int]$s.Samples -gt 0){[math]::Round([double]$s.CpuSum/[int]$s.Samples,0)}else{$null}); CpuMax=$(if([int]$s.Samples -gt 0){[math]::Round([double]$s.CpuMax,0)}else{$null}); GpuMax=$(if([int]$s.GpuSamples -gt 0){[math]::Round([double]$s.GpuMax,0)}else{$null})
+            PowerMode=[string]$s['PowerMode']; VramPeakPct=$(if($null -ne $s['VramPeakPct']){[math]::Round([double]$s['VramPeakPct'],1)}else{$null}); CommitPeakPct=$(if($null -ne $s['CommitPeakPct']){[math]::Round([double]$s['CommitPeakPct'],1)}else{$null})
             MaxTempC=$s.MaxTempC; Priority=[string]$s.Priority; Device=[string]$s.Device; OnBattery=[bool]$s.OnBattery
             GpuState=$gpuState; GpuText=$gpuText; GpuPath=$gpuPath; CareLevel=$care
             Community=$(if($null -ne $s.Community){ $s.Community }else{ $null }) }
@@ -349,20 +445,22 @@ function Get-YumGameKey {
     # Lower case, letters and digits only, "-Win64/WinGDK-Shipping" dropped; projects whose program has another name
     # than the game are mapped (FarMech = Lightyear Frontier, Marvel = Marvel Rivals). Pure (tests use it).
     param([string]$Name)
-    $n=([string]$Name).Trim().ToLowerInvariant() -replace '\.exe$','' -replace '-(win64|wingdk)-shipping$','' -replace '[^a-z0-9]',''
+    $n=([string]$Name).Trim().ToLowerInvariant() -replace '\.exe$','' -replace '_(be|eac)$','' -replace '-(win64|win32|wingdk)-(shipping|test)$','' -replace '[^a-z0-9]',''
     $alias=@{ farmech='lightyearfrontier'; marvel='marvelrivals' }
     if($alias.ContainsKey($n)){ return [string]$alias[$n] }
     return $n
 }
 
+# 5.28.9 (CEO, I2): games whose program names are not the name people know (Get-YumGameKey's key -> the title).
+$script:YumKnownGameTitles=@{ lightyearfrontier='Lightyear Frontier'; marvelrivals='Marvel Rivals' }
+
 function Get-YumGameShownName {
     # The name a game session is saved and shared under: the install folder's title when known ("Lightyear Frontier"),
     # else the program's name without ".exe"; FarMech-Win64-Shipping is "Lightyear Frontier" either way. Pure.
     param([string]$ProcessName,[string]$Title='')
-    if(-not [string]::IsNullOrWhiteSpace($Title)){ return $Title.Trim() }
-    $known=@{ lightyearfrontier='Lightyear Frontier'; marvelrivals='Marvel Rivals' }
     $key=Get-YumGameKey $ProcessName
-    if($known.ContainsKey($key) -and $ProcessName -match '(?i)-(Win64|WinGDK)-Shipping$'){ return [string]$known[$key] }
+    if($script:YumKnownGameTitles.ContainsKey($key)){ return [string]$script:YumKnownGameTitles[$key] }
+    if(-not [string]::IsNullOrWhiteSpace($Title)){ return $Title.Trim() }
     return (([string]$ProcessName) -replace '\.exe$','')
 }
 

@@ -159,8 +159,10 @@ try{
     Assert-That ($null -ne $p) 'a payload is made'
     Assert-That ((Test-YumGameSessionsPayload -Payload $p) -eq '') ('the payload passes its own check: {0}' -f (Test-YumGameSessionsPayload -Payload $p))
     $text=ConvertTo-YumCommunityText -Payload $p
-    foreach($bad in 'GpuPath','GpuText','Started','Jer','Secret','C:\\','UserGoalGB','Priority','FreedGB'){ Assert-That (-not $text.Contains($bad)) ('"{0}" is never shared' -f $bad) }
-    $allowedGame=@('Game','CareLevel','Sessions','Minutes','CpuAvg','CpuMax','GpuMax','LowestFreeGB','TopUps','HottestC','OnBattery')
+    # 5.28.9 (CEO, I4): FreedGB, StartFreeGB, GpuCheck, Priority (true/false), PowerMode, VramPeakPct and CommitPeakPct are
+    # shared now - as rounded numbers or fixed choices only (Tests\GameResultsTest.ps1); the raw ones never are.
+    foreach($bad in 'GpuPath','GpuText','Started','Jer','Secret','C:\\','UserGoalGB','GameGoalGB','StartAvailableGB','MinAvailableGB','Runs on the GPU','"High"'){ Assert-That (-not $text.Contains($bad)) ('"{0}" is never shared' -f $bad) }
+    $allowedGame=@('Game','CareLevel','Sessions','Minutes','CpuAvg','CpuMax','GpuMax','LowestFreeGB','TopUps','HottestC','OnBattery','FreedGB','StartFreeGB','GpuCheck','Priority','PowerMode','VramPeakPct','CommitPeakPct')
     $allowedPc=@('Cpu','CpuKey','Cores','Threads','Hybrid','Laptop','Windows','Gpu','RamGB')
     $j=$text | ConvertFrom-Json
     Assert-That (@(Compare-Object @($j.PSObject.Properties.Name) @('Schema','Kind','App','Day','Machine','Games')).Count -eq 0) 'top level: only Schema Kind App Day Machine Games'
@@ -170,7 +172,7 @@ try{
     Assert-That ($dm.Count -eq 1 -and $dm[0].Sessions -eq 2 -and $dm[0].Minutes -eq 63 -and $dm[0].CpuAvg -eq 40 -and $dm[0].HottestC -eq 81 -and $dm[0].LowestFreeGB -eq 4.4) ('DREADMOOR summed: {0}' -f (ConvertTo-Json $dm -Compress))
     Assert-That (@($j.Games | Where-Object { $_.Game -eq 'helldivers2' -and $_.CareLevel -eq 'Strong' }).Count -eq 1) 'each CPU care level is its own row'
     $odd=@($j.Games | Where-Object { $_.Game -like 'BadName*' })
-    Assert-That ($odd.Count -eq 1 -and $odd[0].Game -eq 'BadNameCx' -and $odd[0].CareLevel -eq 'Balanced' -and $null -eq $odd[0].HottestC) ('odd names are cleaned, unknown care levels read as Balanced: {0}' -f (ConvertTo-Json $odd -Compress))
+    Assert-That ($odd.Count -eq 1 -and $odd[0].Game -eq 'BadNameCx' -and $odd[0].CareLevel -eq 'Balanced' -and -not (@($odd[0].PSObject.Properties.Name) -contains 'HottestC')) ('odd names are cleaned, unknown care levels read as Balanced, an unmeasured value is left out (5.28.9): {0}' -f (ConvertTo-Json $odd -Compress))
     # the check rejects what should not be there
     $t1=$text | ConvertFrom-Json; $t1.Games[0].Game='C:\Users\Jer\x'; Assert-That ((Test-YumGameSessionsPayload -Payload $t1) -ne '') 'a path as a game name is rejected'
     $t2=$text | ConvertFrom-Json; $t2.Games[0].CpuAvg=250; Assert-That ((Test-YumGameSessionsPayload -Payload $t2) -ne '') 'impossible load is rejected'
@@ -196,7 +198,7 @@ try{
     $c['CommunityShareEnabled']=$true; $c['CommunityEndpoint']='https://results.example.test'; $script:Yum.Window=$null
     [void](Invoke-YumCommunityAfterGame)
     Assert-That ($script:Posted.Count -eq 0) 'the benchmark switch does not share play sessions'
-    $c['CommunityShareEnabled']=$false; $c['CommunityGamesShareEnabled']=$true; $c['CommunityEndpoint']=''
+    $c['CommunityShareEnabled']=$false; $c['CommunityGamesShareEnabled']=$true; $c['CommunityEndpoint']=''; $c['CommunityGamesListVersion']=2   # 5.28.9: agreed to the current list
     $script:Posted=@()
     Assert-That (Invoke-YumCommunityAfterGame) 'opted in without a server: done'
     Assert-That ($script:Posted.Count -eq 0) 'opted in without a server: nothing sent, no browser opened by itself'
@@ -373,7 +375,8 @@ console.log(JSON.stringify({ eod, inUrl, wrong, none, ok: r1.status, bad: r2.sta
     $sd=[IO.File]::ReadAllText((Join-Path $repo 'Docs\SHARED-DATA.md'))
     $blocks=@([regex]::Matches($sd,'(?s)```json\s*(.*?)```') | ForEach-Object { $_.Groups[1].Value })
     $docKeys={ param($t) @([regex]::Matches($t,'"([A-Za-z0-9]+)"\s*:') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique) }
-    $srvKeys={ param($name) $body=[regex]::Match($wsrc,('(?s)function {0}\(p\) \{{(.*?)\n\}}' -f $name)).Groups[1].Value; @([regex]::Matches($body,'\b([A-Z][A-Za-z0-9]*)\s*:') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique) }
+    # 5.28.9: optional values are copied by name (put(o, "FreedGB", ...)), so quoted field names count too.
+    $srvKeys={ param($name) $body=[regex]::Match($wsrc,('(?s)function {0}\(p\) \{{(.*?)\n\}}' -f $name)).Groups[1].Value; @([regex]::Matches($body,'\b([A-Z][A-Za-z0-9]*)\s*:|"([A-Z][A-Za-z0-9]*)"') | ForEach-Object { if($_.Groups[1].Success){ $_.Groups[1].Value }else{ $_.Groups[2].Value } } | Sort-Object -Unique) }
     Assert-That ($blocks.Count -eq 2) 'SHARED-DATA.md has one example of each stored record.'
     Assert-That ($blocks[0] -match '"Kind": "yumram-game-sessions"' -and $blocks[1] -match '"Kind": "yumram-game-benchmark"') 'Games played first, then Measure games.'
     foreach($pair in @(@(0,'cleanSessions'),@(1,'clean'))){

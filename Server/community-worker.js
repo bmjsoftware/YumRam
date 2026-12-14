@@ -3,6 +3,8 @@
 // Two kinds: "yumram-game-benchmark" (Measure games) and, from 5.28.7, "yumram-game-sessions" (real games played:
 // game name, play time, CPU/graphics load, lowest free RAM, top-ups, hottest reading, CPU care level, plus the PC's
 // CPU, graphics card, RAM size, laptop/desktop, Windows build). Only the fields listed in clean*() are ever stored.
+// 5.28.9: per game also FreedGB, StartFreeGB, GpuCheck, Priority, PowerMode, VramPeakPct and CommitPeakPct - numbers in
+// fixed steps or fixed choices only (validateSessions); a value the app could not measure is left out, never stored.
 // (GET /export with the secret token in an "Authorization: Bearer" header). Deploy steps: Docs/COMMUNITY.md.
 // Shared results are private: /export is the only way to read them, and only with EXPORT_TOKEN.
 //
@@ -21,14 +23,21 @@ const LEVELS = ["Off", "Gentle", "Balanced", "Strong"];
 function bad(msg, status = 400) { return new Response(JSON.stringify({ ok: false, error: msg }), { status, headers: { "content-type": "application/json" } }); }
 
 const CARE = ["Off", "Gentle", "Balanced", "Strong"];
+const GPU_CHECK = ["Good", "Bad", "Auto", "Unknown"];
+const POWER_MODE = ["Best performance", "Balanced", "Best power efficiency", "Unknown"];
 const num = (v, lo, hi) => v === null || v === undefined || (typeof v === "number" && v >= lo && v <= hi);
+const absent = v => v === null || v === undefined;
+// A number in lo..hi that is a whole multiple of step (0.5 GB, 5 %), or absent.
+const stepped = (v, lo, hi, step) => absent(v) || (typeof v === "number" && v >= lo && v <= hi && Math.abs(v / step - Math.round(v / step)) < 1e-9);
+// Copies only the values that are there: nothing unmeasured is stored as 0 or null.
+function put(o, k, v) { if (!absent(v)) o[k] = v; return o; }
 
 function validateSessions(p) {
   const m = p.Machine || {};
   if (typeof m.Cpu !== "string" || !m.Cpu.trim() || m.Cpu.length > 120) return "cpu";
   if (!(m.Threads >= 1 && m.Threads <= 512 && m.Cores >= 1 && m.Cores <= m.Threads)) return "cores";
   if (m.Gpu !== undefined && (typeof m.Gpu !== "string" || m.Gpu.length > 120)) return "gpu";
-  if (!num(m.RamGB, 0, 4096)) return "ram";
+  if (!num(m.RamGB, 0, 4096) || (!absent(m.RamGB) && !Number.isInteger(m.RamGB))) return "ram";
   const gs = Array.isArray(p.Games) ? p.Games : [];
   if (gs.length < 1 || gs.length > 40) return "games";
   for (const g of gs) {
@@ -37,6 +46,12 @@ function validateSessions(p) {
     if (!(g.Sessions >= 1 && g.Sessions <= 1000 && g.Minutes >= 1 && g.Minutes <= 100000)) return "sessions";
     if (!num(g.CpuAvg, 0, 100) || !num(g.CpuMax, 0, 100) || !num(g.GpuMax, 0, 100)) return "load";
     if (!num(g.HottestC, 5, 125) || !num(g.LowestFreeGB, 0, 4096) || !num(g.TopUps, 0, 100000)) return "values";
+    // 5.28.9
+    if (!stepped(g.FreedGB, 0, 100000, 0.1) || !stepped(g.StartFreeGB, 0, 4096, 0.5)) return "memory";
+    if (!absent(g.GpuCheck) && !GPU_CHECK.includes(g.GpuCheck)) return "gpucheck";
+    if (!absent(g.Priority) && typeof g.Priority !== "boolean") return "priority";
+    if (!absent(g.PowerMode) && !POWER_MODE.includes(g.PowerMode)) return "powermode";
+    if (!stepped(g.VramPeakPct, 0, 100, 5) || !stepped(g.CommitPeakPct, 0, 100, 5)) return "peaks";
   }
   return null;
 }
@@ -45,10 +60,15 @@ function cleanSessions(p) {
   const m = p.Machine;
   return {
     Schema: 1, Kind: p.Kind, App: String(p.App || "").slice(0, 20), Day: new Date().toISOString().slice(0, 10),
-    Machine: { Cpu: m.Cpu.trim(), CpuKey: String(m.CpuKey || m.Cpu).toLowerCase().slice(0, 120), Cores: m.Cores, Threads: m.Threads, Hybrid: !!m.Hybrid, Laptop: !!m.Laptop, Windows: String(m.Windows || "").slice(0, 40), Gpu: String(m.Gpu || "").slice(0, 120), RamGB: m.RamGB | 0 },
-    Games: p.Games.map(g => ({ Game: g.Game, CareLevel: g.CareLevel, Sessions: g.Sessions | 0, Minutes: g.Minutes | 0,
-      CpuAvg: g.CpuAvg ?? null, CpuMax: g.CpuMax ?? null, GpuMax: g.GpuMax ?? null, LowestFreeGB: g.LowestFreeGB ?? null,
-      TopUps: g.TopUps | 0, HottestC: g.HottestC ?? null, OnBattery: !!g.OnBattery }))
+    Machine: put(put({ Cpu: m.Cpu.trim(), CpuKey: String(m.CpuKey || m.Cpu).toLowerCase().slice(0, 120), Cores: m.Cores, Threads: m.Threads, Hybrid: !!m.Hybrid, Laptop: !!m.Laptop, Windows: String(m.Windows || "").slice(0, 40) },
+      "Gpu", m.Gpu ? String(m.Gpu).slice(0, 120) : null), "RamGB", m.RamGB > 0 ? m.RamGB : null),
+    Games: p.Games.map(g => {
+      const o = { Game: g.Game, CareLevel: g.CareLevel, Sessions: g.Sessions | 0, Minutes: g.Minutes | 0, TopUps: g.TopUps | 0, OnBattery: !!g.OnBattery };
+      for (const k of ["CpuAvg", "CpuMax", "GpuMax", "HottestC"]) put(o, k, g[k]);
+      put(o, "LowestFreeGB", g.LowestFreeGB > 0 ? g.LowestFreeGB : null);
+      for (const k of ["FreedGB", "StartFreeGB", "GpuCheck", "Priority", "PowerMode", "VramPeakPct", "CommitPeakPct"]) put(o, k, g[k]);
+      return o;
+    })
   };
 }
 

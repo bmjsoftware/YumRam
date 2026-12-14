@@ -324,6 +324,9 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] (done in 5.28.8, group 6) **unknown saved theme name** (QA, 2026-12-12; not new): a saved name YUMRAM never had (e.g. 'Nonsense')
   still draws Classic's dark colours and no card is ticked in Settings. Map it to System (Follow Windows) in
   Resolve-YumThemeName and rewrite the config, like the merged names.
+- [ ] **5.30.0 - Game smoothness** (CEO 2026-12-14, design only, no code yet): average FPS, 1% lows and stutter count
+  per game (frame times via ETW, PresentMon-style, no injection). Needs a safe way to open the trace (admin service or
+  Performance Log Users) and a security review.
 - [ ] **5.28.9 - results server: remove /export** (CEO 2026-12-13): under the "Yes, automatic" plan nobody downloads
   individual results, so take the /export route (and exportAllowed) out of Server/community-worker.js; the CEO deletes
   the EXPORT_TOKEN secret when that deploys. Tools/Build-CommunityKnowledge.ps1 reads an export today - decide with
