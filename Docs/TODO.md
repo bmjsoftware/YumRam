@@ -67,6 +67,22 @@ Committed locally, waiting for the weekly push:
   -PreRelease name and shown in About. The updater's version compare must rank a release above every pre-release of the
   same number, and a test pins that (QA). Test: a 5.28.9-r11 install offers and installs the published 5.28.9. For a PC
   already on a same-numbered test build (the owner's now): a reinstall with the published setup fixes it at once.
+- [ ] **MUST before 5.30.0 - the page loading bar sometimes runs through the summary cards** (owner bug report,
+  2026-12-14 18:09, published 5.28.9, Reclaim center: "loading bar throw words and numbers"; screenshot
+  C:\YUMRAM-testdata\ceo\owner-reclaim-busybar-20261214-1809.webp, where the bar crosses "Free for programs 7.14 GB").
+  About half a day with the test.
+  - How it works: the one shared PageBusyBar (MainWindow.xaml) sits outside PageScroll. Set-YumPageBusyBarPlace
+    (UI\Shell.ps1) computes its Margin from the first visible card row (UniformGrid) it finds. It is NOT placed once:
+    the 400 ms BusyTimer re-places it on every tick while the page is busy. So a lag can last at most 0.4 s, and a bar
+    sitting mid-card means the measurement itself is wrong at times (a card row measured before its text is laid out,
+    the wrong UniformGrid found first, or the page scrolled or resized between measure and draw). Find out which;
+    don't guess.
+  - Fix: take the absolute placement out. Each page puts its own thin bar in the gap under its own card row (pages
+    without cards: at the top), and the shared code only shows or hides it. Then it moves with the page whatever
+    happens. Check every page that uses the shared bar, not only Reclaim.
+  - Test: a UI test on the GitHub runner (no YUMRAM there, like setup-window-first-start). Make the page busy before
+    the Summary text arrives, then fill the Summary, scroll and resize. The bar's bounds must never overlap a card
+    or a text. It can't run on the owner's PC (one YUMRAM only).
 - [ ] **5.30.0 - a reinstall of the same version also refreshes the administrator-only copy** (CEO, 2026-12-14; about
   2 h with a test). On the owner's PC the published 5.28.9 setup, installed over the r11 test build (also "5.28.9"),
   updated only the user folder. Get-YumProtectedCopyProblem (Core\Elevation.ps1) compares only VERSION, so the
