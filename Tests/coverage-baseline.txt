@@ -532,7 +532,6 @@ Update-YumUpdatesList
 # UI\WindowChrome.ps1
 ConvertTo-YumThemedIcon
 Register-YumWindowLook
-Update-YumShortcutIcons
 # UI\WindowsBloatPage.ps1
 Confirm-YumBloat
 Get-YumBloatSelection

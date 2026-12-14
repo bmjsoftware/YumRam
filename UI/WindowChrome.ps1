@@ -112,7 +112,7 @@ function Get-YumColorRef([string]$Hex){
 
 function ConvertTo-YumThemedIcon {
     # Rotates the icon's colours from the Classic purple to the theme's accent (white and transparent stay). Hue only,
-    # so the gradient keeps its look. Returns $null for the Classic theme (nothing to change).
+    # so the gradient keeps its look. Returns $null when the accent is the design purple #A855F7 (nothing to change).
     param($Frames,$Frame)
     $acc=Convert-YumThemeHex '#A855F7'
     if($acc -eq '#A855F7' -or $acc -notmatch '^#?([0-9A-Fa-f]{2})?([0-9A-Fa-f]{6})$'){ return $null }
@@ -142,7 +142,8 @@ function ConvertTo-YumThemedIcon {
 }
 function Get-YumThemedIconFile {
     # The app icon in the theme's accent as an .ico file (PNG frames 16-256), made once per accent colour in the
-    # settings folder. $null for the Classic purple theme (the icon inside YUMRAM.exe is already right).
+    # settings folder. $null when the accent is the design purple #A855F7 (the icon inside YUMRAM.exe is already right;
+    # 5.28.9: no theme uses it any more - Lavender has its own icon - but a Windows accent can).
     param([string]$Source)
     $acc=(Convert-YumThemeHex '#A855F7').TrimStart('#'); if($acc.Length -eq 8){ $acc=$acc.Substring(2) }
     if($acc -eq 'A855F7' -or -not [IO.File]::Exists($Source)){ return $null }
@@ -219,10 +220,14 @@ function Test-YumOwnShortcutTarget {
 function Update-YumShortcutIcons {
     # 5.27.6 (user: "the taskbar bottom icon should change according to theme"): a taskbar pin, a Start menu entry or a
     # desktop shortcut shows the icon stored in the shortcut, not the window's - so YUMRAM's own shortcuts (target
-    # YUMRAM.exe) get the theme's icon file; Classic purple puts them back to the icon inside YUMRAM.exe. Only rewrites
+    # YUMRAM.exe) get the theme's icon file; an accent of #A855F7 puts them back to the icon inside YUMRAM.exe. Only rewrites
     # a shortcut whose icon differs, and only YUMRAM's.
+    # 5.28.9 (Classic purple -> Lavender, OLED black -> Dark, Crimson recoloured): the identity and icon come from the
+    # theme's accent, so after an upgrade the first start moves every pin and shortcut still on an old accent's ID or icon
+    # to the new one. -Roots: the folders to look in (taskbar pins, Start menu, desktop); ThemeTest passes temp folders.
+    param([string[]]$Roots)
     $themed=$null; try{ $themed=Get-YumThemedIconFile -Source (Join-Path $script:Yum.Root 'Launcher\YUMRAM.ico') }catch{}
-    $roots=@((Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'),(Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),[Environment]::GetFolderPath('Desktop'))
+    $roots=$Roots; if(-not $roots){ $roots=@((Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'),(Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),[Environment]::GetFolderPath('Desktop')) }
     $sh=$null
     try{
         $sh=New-Object -ComObject WScript.Shell

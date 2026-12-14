@@ -549,15 +549,17 @@ function Clear-YumShownConfigResetNotice {
     } catch { }
 }
 
-$script:YumThemeNames=@('System','Dark','Light','Bubblegum','BubblegumLight','Classic','Midnight','MidnightLight','Ocean','OceanLight','Forest','ForestLight','Sunset','SunsetLight','Crimson','CrimsonLight','Oled')
+$script:YumThemeNames=@('System','Dark','Light','Bubblegum','BubblegumLight','Lavender','LavenderLight','Midnight','MidnightLight','Ocean','OceanLight','Forest','ForestLight','Sunset','SunsetLight','Crimson','CrimsonLight')
 
 function Resolve-YumThemeName {
     # 5.28.8 (owner: "we only need thebubblg gum dark and light ... i dont ant duplicates"; Docs/Design/THEMES-2026-12.md):
     # look-alike themes were merged. A saved, imported or typed old name gives its closest remaining theme - never the
-    # dark Classic colours an unknown name would get, and never an error.
+    # dark design colours an unknown name would get, and never an error.
+    # 5.28.9 (owner: "classic purple should be lavender and should have white version do we need oled black"): Classic
+    # purple is Lavender (with a light twin again), and OLED black is merged into Dark (already near-black).
     param([string]$Name)
-    $retired=@{Pink='Bubblegum';Rose='Bubblegum';PinkLight='BubblegumLight';RoseLight='BubblegumLight';Lavender='Classic'
-        LavenderLight='Light';ClassicLight='Light';OledLight='Light'}
+    $retired=@{Pink='Bubblegum';Rose='Bubblegum';PinkLight='BubblegumLight';RoseLight='BubblegumLight';Classic='Lavender'
+        ClassicLight='LavenderLight';Oled='Dark';OledLight='Light'}
     if($Name -and $retired.ContainsKey($Name.Trim())){ return $retired[$Name.Trim()] }
     # 5.28.8 (QA, CEO group 6): a name YUMRAM never had ('Nonsense', a typo in config.json, a theme from a newer copy)
     # drew Classic's dark colours with no card ticked in Settings. It becomes System (Follow Windows); the known names
@@ -748,7 +750,8 @@ function Test-YumUseSharedResults {
 
 function Enable-YumSharedResults {
     # 5.28.9 (QA): the old "off" for the game tips file has no switch of its own any more, so it must not stay forever.
-    # Turning "Check GitHub for a new YUMRAM" on in Settings, or "Turn the game tips file on" in About, removes it.
+    # "Turn on" next to "Game tips file: off (you turned it off before)." in Settings (General › Updates and Privacy
+    # and data) removes it; About's button leads there.
     # Returns $true when there was an "off" to remove.
     param($Config=$script:Yum.Config)
     try{ if($null -ne $Config -and $Config.Contains('CommunityUseShared')){ $Config.Remove('CommunityUseShared'); return $true } }catch{}

@@ -61,13 +61,16 @@ Assert-That ($themeX -match 'x:Name="Mark"[^>]*Stroke="#FFFFFE"') 'The checkbox 
 Assert-That ($themeX -match '(?s)x:Key="Switch".{0,2500}?TargetName="Thumb" Property="Fill" Value="#FFFFFE"') 'The switch thumb (on) uses OnAccent.'
 $setX=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Settings.xaml'))
 Assert-That ($setX -match 'TargetName="Thumb" Property="Fill" Value="#FFFFFE"' -and $setX -notmatch 'TargetName="Thumb" Property="Fill" Value="(White|#FFFFFF)"') 'The Settings switch thumb (on) uses OnAccent.'
-foreach($n in 'Dark','Classic','Light'){ [void](Initialize-YumThemeMap -Name $n); Assert-That ((Convert-YumThemeHex '#FFFFFE') -eq ('#'+(Get-YumThemeRoles -Name $n).OnAccent)) ('{0}: the map draws OnAccent.' -f $n) }
+foreach($n in 'Dark','Lavender','Light'){ [void](Initialize-YumThemeMap -Name $n); Assert-That ((Convert-YumThemeHex '#FFFFFE') -eq ('#'+(Get-YumThemeRoles -Name $n).OnAccent)) ('{0}: the map draws OnAccent.' -f $n) }
 [void](Initialize-YumThemeMap -Name 'Dark')
 # Follow Windows with a light Windows and a pale accent (the hard case): still readable.
 $roles=Repair-YumThemeContrast -Roles ((Get-YumThemeRoleSet -Name 'Light')+@{} )
 $roles.Brand='FFB900'; $roles.AccentLight='FFC83D'; $roles=Repair-YumThemeContrast -Roles $roles
 Assert-That ((Get-YumContrastRatio $roles.Brand $roles.Surface) -ge 4.45) 'A pale Windows accent is darkened until it reads on white.'
-Assert-That (((Get-YumThemeRoles -Name 'Classic').Brand) -eq 'D8B4FE') 'Classic keeps its original colours.'
+# 5.28.9: Lavender (was Classic purple) keeps the design backgrounds and text; its accent is a soft lavender.
+$lv=Get-YumThemeRoles -Name 'Lavender'; Assert-That ($lv.Bg -eq '110A17' -and $lv.Surface -eq '1B1224' -and $lv.Text -eq 'F4EEFB' -and $lv.Accent -eq $script:YumLavenderAccent -and $lv.Accent -ne 'A855F7') 'Lavender keeps the design backgrounds with its own accent.'
+# 5.28.9 (owner: "crimson ... looks little pink"): Crimson's own Danger shade, so a red warning still stands out from the red accent.
+foreach($cn in 'Crimson','CrimsonLight'){ $cr=Get-YumThemeRoles -Name $cn; Assert-That ($cr.Danger -eq $script:YumToneThemes[$cn].Danger -and $cr.Danger -ne $cr.Accent) ('{0}: Danger is its own shade ({1}, accent {2}).' -f $cn,$cr.Danger,$cr.Accent) }
 
 # The mini bar: values in the theme's text colour, labels muted, see-through fades only the background.
 $mb=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MiniBar.ps1'))
@@ -75,7 +78,7 @@ Assert-That ($mb -match "\`$top\.Foreground=Get-YumBrush '#F4EEFB'" -and $mb -ma
 Assert-That ($mb -notmatch '#33FFFFFF' -and $mb -notmatch '#F3E8FF') 'No white track or pale tint left on the mini bar.'
 Assert-That ($mb -match '\$mb\.Window\.Opacity=1\.0' -and $mb -match 'Color\]::FromArgb') 'See-through fades only the background.'
 # A1: the off switch, text box, drop-down, check box and plain button edges use ControlBorder; cards and dividers keep their lines.
-Assert-That ($themeX -match '<SolidColorBrush x:Key="ControlBorder" Color="#796693"/>' -and $script:YumThemeBase.ControlBorder -eq '796693') 'ControlBorder is its own role (Classic value in Theme.xaml).'
+Assert-That ($themeX -match '<SolidColorBrush x:Key="ControlBorder" Color="#796693"/>' -and $script:YumThemeBase.ControlBorder -eq '796693') 'ControlBorder is its own role (design value in Theme.xaml).'
 $tx=$themeX -replace "
 ","
 "
@@ -84,7 +87,7 @@ Assert-That ($tx -match '(?s)<Style TargetType="TextBox">.{0,400}?Property="Bord
 Assert-That ($tx -match '(?s)<Style TargetType="ComboBox">.{0,800}?x:Name="Bd" Background="\{StaticResource Surface2\}" BorderBrush="\{StaticResource ControlBorder\}"') 'Drop-downs: ControlBorder edge.'
 Assert-That ($tx -match 'x:Name="Box"[^>]*BorderBrush="\{StaticResource ControlBorder\}"' -and $tx -match 'x:Name="Track"[^>]*BorderBrush="\{StaticResource ControlBorder\}"' -and $setX -match 'x:Name="Track"[^>]*BorderBrush="\{StaticResource ControlBorder\}"') 'Check boxes and both switches (off): ControlBorder edge.'
 Assert-That ($tx -match 'x:Key="Card"' -and $tx -notmatch 'x:Key="Card"[^\n]*ControlBorder') 'Cards keep their own line.'
-foreach($n in 'Dark','Light','Classic'){ [void](Initialize-YumThemeMap -Name $n); Assert-That ((Convert-YumThemeHex '#796693') -eq ('#'+(Get-YumThemeRoles -Name $n).ControlBorder)) ('{0}: the map draws ControlBorder in the theme''s colour.' -f $n) }
+foreach($n in 'Dark','Light','Lavender'){ [void](Initialize-YumThemeMap -Name $n); Assert-That ((Convert-YumThemeHex '#796693') -eq ('#'+(Get-YumThemeRoles -Name $n).ControlBorder)) ('{0}: the map draws ControlBorder in the theme''s colour.' -f $n) }
 $faint=Repair-YumControlBorder -Roles ((Get-YumThemeRoleSet -Name 'Light')+@{} ); $faint.LineStrong='F2F2F2'; $faint=Repair-YumControlBorder -Roles $faint
 Assert-That (@('Bg','Bg2','Surface','Surface2','Surface3' | Where-Object { (Get-YumContrastRatio $faint.ControlBorder $faint[$_]) -lt 3.0 }).Count -eq 0 -and $faint.LineStrong -eq 'F2F2F2') ('A near-invisible edge is darkened to 3:1 ({0}); the divider line itself is left alone.' -f $faint.ControlBorder)
 [void](Initialize-YumThemeMap -Name 'Dark')

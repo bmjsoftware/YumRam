@@ -2,8 +2,10 @@
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 # 5.28 (user: "light and dark mode", "create different themes"): themes. Every window's XAML is read as text
 # (Read-YumXamlText) and every colour set from code goes through Get-YumBrush, so a theme is a colour map: each of the
-# app's design colours (the Classic purple values below) is swapped for the theme's value as windows load. Alpha
+# app's design colours (the original Classic purple values below) is swapped for the theme's value as windows load. Alpha
 # prefixes (#1AA855F7) are kept. The theme is chosen in Settings and applies the next time YUMRAM starts.
+# 5.28.9: these design colours stay the source the map keys on (the XAML is drawn with them); no theme shows them as they
+# are any more - Lavender (was Classic purple) keeps their backgrounds with a soft lavender accent.
 
 # The design colours YUMRAM is drawn with, by role. Every theme gives a value for each role.
 $script:YumThemeBase=[ordered]@{
@@ -77,9 +79,16 @@ $script:YumToneThemes=[ordered]@{
     OceanLight      =@{Hue=182;Sat=38;Accent='0E7490';Light=$true}
     Sunset          =@{Hue=18;Sat=30;Accent='EA580C'}
     SunsetLight     =@{Hue=28;Sat=62;Accent='C2410C';Light=$true}
-    Crimson         =@{Hue=356;Sat=28;Accent='E11D48'}   # BE123C was 2.88:1 on its own background (QA)
-    CrimsonLight    =@{Hue=0;Sat=45;Accent='9F1239';Light=$true}
+    # 5.28.9 (owner: "crimson theme looks little pink i wouldnt call it crimson"): a true deep red (E11D48 / 9F1239 were
+    # rose) on deep red-brown, not wine. Danger gets its own shade so a warning in red still stands out from the accent.
+    Crimson         =@{Hue=5;Sat=22;Accent='CC2936';Danger='FB7F5C';DangerLight='FCA58C'}
+    CrimsonLight    =@{Hue=4;Sat=40;Accent='7A1A22';Light=$true;Danger='C70F0F';DangerLight='A70D0D'}
+    # 5.28.9 (owner: "classic purple should be lavender and should have white version"): Lavender's light twin - lilac
+    # whites with a deep, soft purple accent, so it never looks like Light's violet.
+    LavenderLight   =@{Hue=272;Sat=55;Accent='725289';Light=$true}
 }
+# 5.28.9: Lavender (was Classic purple) keeps the design backgrounds and lines; only its accent moves to a soft lavender.
+$script:YumLavenderAccent='C8A8F0'
 
 function Get-YumThemeList {
     # Name, label, description - in the order Settings shows them.
@@ -90,7 +99,8 @@ function Get-YumThemeList {
         ,@('Light','Light','Bright and clean, for daytime and well-lit rooms.')
         ,@('Bubblegum','Bubblegum','Bright magenta-pink, playful and vivid.')
         ,@('BubblegumLight','Bubblegum light','Candy pink with a magenta accent.')
-        ,@('Classic','Classic purple','The original YUMRAM look.')
+        ,@('Lavender','Lavender','Soft lavender on deep purple.')
+        ,@('LavenderLight','Lavender light','Lilac whites with a deep lavender accent.')
         ,@('Midnight','Midnight','Deep blue with a sky-blue accent.')
         ,@('MidnightLight','Midnight light','Cool sky-blue whites with a blue accent.')
         ,@('Ocean','Ocean','Deep teal with a cyan accent.')
@@ -99,9 +109,8 @@ function Get-YumThemeList {
         ,@('ForestLight','Forest light','Fresh mint whites with an emerald accent.')
         ,@('Sunset','Sunset','Warm ember browns with an orange accent.')
         ,@('SunsetLight','Sunset light','Peach whites with a burnt-orange accent.')
-        ,@('Crimson','Crimson','Dark wine with a crimson accent.')
-        ,@('CrimsonLight','Crimson light','Warm whites with a deep crimson accent.')
-        ,@('Oled','OLED black','True black backgrounds - saves power on OLED screens.')
+        ,@('Crimson','Crimson','Deep red-brown with a true red accent.')
+        ,@('CrimsonLight','Crimson light','Warm whites with a deep red accent.')
     )
     foreach($t in $l){ [pscustomobject]@{Name=$t[0];Label=$t[1];Text=$t[2];IsLight=($t[0] -eq 'Light' -or $t[0] -like '*Light')} }
 }
@@ -223,8 +232,6 @@ function Get-YumThemeRoles {
     param([string]$Name)
     try{ $Name=Resolve-YumThemeName $Name }catch{}   # 5.28.8: a merged-away theme draws as its closest match
     $r=Get-YumThemeRoleSet -Name $Name
-    # Classic keeps the original design colours; only the button text and pressed shade are fixed (#5, 5.28.8).
-    if($Name -eq 'Classic'){ return (Repair-YumControlBorder -Roles (Repair-YumAccentText -Roles ([hashtable]$r).Clone())) }
     return (Repair-YumControlBorder -Roles (Repair-YumThemeContrast -Roles ([hashtable]$r).Clone()))
 }
 
@@ -235,10 +242,10 @@ function Get-YumThemeRoleSet {
     $lightStatus=@{Success='15803D';Success2='047857';SuccessLight='16A34A';Warning='B45309';WarningLight='A16207';Danger='DC2626';DangerLight='B91C1C';Info='0369A1';InfoLight='0284C7';Pink='BE185D';PinkStrong='DB2777'}
     $r=$null
     switch($Name){
-        'Classic' { return [hashtable]$script:YumThemeBase }
+        # 5.28.9: Lavender (was Classic purple) - the design colours with a soft lavender accent family.
+        'Lavender'{ $r=([hashtable]$script:YumThemeBase).Clone(); $acc=New-YumAccentRoles $script:YumLavenderAccent; foreach($k in @($acc.Keys)){ $r[$k]=$acc[$k] } }
         'Dark'    { $r=@{Bg='111113';Bg2='161618';Surface='1A1A1E';Surface2='222227';Surface3='28282E';Hover='2C2C33';Deep='222228';Line='2E2E35';LineStrong='45454F';Line3='55555F';Text='F2F2F5';Muted='A9A9B4';Muted2='A8A8B3';Faint='7E7E8A';Faint2='80808C'} + $dark + (New-YumAccentRoles '8B5CF6'); $r.AccentSoft='2A2440' }
         'Midnight'{ $r=@{Bg='0B1020';Bg2='0F1528';Surface='121A2E';Surface2='18213A';Surface3='1D2742';Hover='222D4A';Deep='1A2340';Line='26314F';LineStrong='38466E';Line3='46557F';Text='EEF2FB';Muted='A7B2CC';Muted2='A6B1CB';Faint='7B88A6';Faint2='7D8AA8'} + $dark + (New-YumAccentRoles '3B82F6'); $r.AccentSoft='1A2A4A' }
-        'Oled'    { $r=@{Bg='000000';Bg2='050505';Surface='0A0A0B';Surface2='121214';Surface3='17171A';Hover='1C1C20';Deep='101012';Line='222226';LineStrong='38383F';Line3='48484F';Text='F5F5F7';Muted='A8A8B0';Muted2='A7A7AF';Faint='7A7A84';Faint2='7C7C86'} + $dark + (New-YumAccentRoles 'A855F7'); $r.AccentSoft='1E1430' }
         'Forest'  { $r=@{Bg='0E1412';Bg2='121A17';Surface='15201C';Surface2='1B2924';Surface3='20302A';Hover='253830';Deep='1A2621';Line='283A33';LineStrong='3B5449';Line3='4A6558';Text='EEF5F1';Muted='A6BDB2';Muted2='A5BCB1';Faint='7A9387';Faint2='7C9589'} + $dark + (New-YumAccentRoles '059669'); $r.AccentSoft='173A2E' }
         'Light'   { $r=@{Bg='F4F4F7';Bg2='EDEDF2';Surface='FFFFFF';Surface2='F0F0F5';Surface3='E9E9F0';Hover='E6E3F0';Deep='ECE7F7';Line='E0DEE8';LineStrong='C9C5D6';Line3='B4AFC4';Text='1C1A22';Muted='55515F';Muted2='56525F';Faint='77727F';Faint2='78737F'} + $lightStatus + (New-YumAccentRoles '7C3AED' -Light) }
         'System'  { $w=Get-YumWindowsThemeInfo; $base=if($w.Light){'Light'}else{'Dark'}; $r=Get-YumThemeRoles -Name $base
@@ -254,6 +261,7 @@ function Get-YumThemeRoleSet {
             $g=$script:YumToneThemes[$Name]; $isL=[bool]$g['Light']; $lift=0; if($g.ContainsKey('Lift')){ $lift=[double]$g.Lift }
             $r=(New-YumToneRoles -Hue $g.Hue -Sat $g.Sat -Light:$isL -Lift $lift) + $(if($isL){$lightStatus}else{$dark}) + (New-YumAccentRoles $g.Accent -Light:$isL)
             if(-not $isL){ $r.AccentSoft=(ConvertTo-YumHexShade $g.Accent -0.72) }
+            foreach($k in 'Danger','DangerLight'){ if($g.ContainsKey($k)){ $r[$k]=[string]$g[$k] } }   # 5.28.9: Crimson's own red
         }
     }
     return $r
