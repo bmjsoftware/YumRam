@@ -2124,6 +2124,10 @@ $script:YumPlainLookupWords=@(
     # 5.28.9 (QA MUST 3, group D): what the lookup engine stores (reasons, sources, actions, its progress messages) in the
     # page's own words where What's on my PC shows it. The stored values stay as they are. Whole phrases first, then words.
     # The engine's own sentences and clue names, each as a whole phrase so it reads well (QA: no word-swapped half sentences).
+    # First: a failed lookup in any saved form (5.28.8 wrote 'Research failed in <stage>: <error>'), before any entry below
+    # rewrites the stage inside it.
+    @('(?i)Research failed in [^:;]+:','The lookup did not finish:'),
+    @('(?i)The lookup did not finish \([^)]*\):','The lookup did not finish:'),
     @('(?i)^Not Researched$','Not looked up yet'),
     @('(?i)^Research Errors?$','Did not work this time'),
     @('(?i)^Researching (Item|Local|Online)$','Checking now'),
@@ -2167,7 +2171,6 @@ $script:YumPlainLookupWords=@(
     @('(?i)Review Research Queue','programs not identified yet'),
     @('(?i)No researchable records were queued\.','Every program is already checked.'),
     @('(?i)Research failed in [^;]+; item remains queued for retry\.','The lookup did not work this time; it is tried again on the next scan.'),
-    @('(?i)The lookup did not finish \((?:Researching|Research)[^)]*\):','The lookup did not finish:'),
     @('(?i)Research service failed; item was terminally quarantined for retry/diagnostics:','The lookup did not work; it is tried again on the next scan:'),
     @('(?i)\bReview Queue\b','Not looked up yet'),
     @('(?i)\bStartup Inventory\b','Starts with Windows'),
