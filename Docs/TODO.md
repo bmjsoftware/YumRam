@@ -86,10 +86,14 @@ Committed locally, waiting for the weekly push:
     2) Take the absolute placement out: each page has its own thin bar in the gap under its own card row, and the
        shared code only shows or hides it, so it moves with the page (no measuring, no 400 ms lag).
     3) Pages without cards: a reserved strip at the top that nothing scrolls under.
-  - Test: QA's must-pass C:\YUMRAM-testdata\qa\MUST-PASS-5.30.0.md M1a-c, 0 FAIL on every page at 4 window sizes,
-    leaving a busy page included. Run QA's harness against the branch before handing over, and add a runner UI test
-    (no YUMRAM there, like setup-window-first-start): busy before the Summary text, then fill it, scroll, resize and
-    change page; the bar never overlaps a card or text. Never on the owner's PC (one YUMRAM only).
+  - Fixing only the placement does NOT fix the owner's bug: part 1 (hide it off the busy page) is the actual fix.
+  - Test: QA's must-pass C:\YUMRAM-testdata\qa\MUST-PASS-5.30.0.md M1a-c, 0 FAIL on every page at 4 window sizes.
+    Run QA's harness (busybar.ps1 -App <folder>; results in qa\busybar\out\result.txt) against the branch before
+    handing over, and build the runner UI test on it (no YUMRAM there, like setup-window-first-start). Cases:
+    (1) leave a busy page for EVERY other page, the Overview included: no bar unless that page works, none once
+    nothing works; (2) busy before the Summary text, then fill it; (3) scroll and resize down to 900 x 560;
+    (4) pages without cards. Lay the window out on a hidden HwndSource: a plain offscreen Measure/Arrange leaves
+    IsVisible false, no card row is found and every check passes without testing anything. Never on the owner's PC.
 - [ ] **5.30.0 - a reinstall of the same version also refreshes the administrator-only copy** (CEO, 2026-12-14; about
   2 h with a test). On the owner's PC the published 5.28.9 setup, installed over the r11 test build (also "5.28.9"),
   updated only the user folder. Get-YumProtectedCopyProblem (Core\Elevation.ps1) compares only VERSION, so the
