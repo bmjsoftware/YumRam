@@ -513,7 +513,7 @@ function Test-YumTuningTool {
 # install-choices.json in the YUMRAM folder; they are applied here once and the file is removed. Only these keys, only
 # true/false - the file can never change anything else. 5.28.8 (QA): a run that does not save settings (the command line)
 # applies them for itself but keeps the file, so a first run from the command line never loses them.
-$script:YumInstallChoiceKeys=@('UpdateCheckEnabled','EnableOnlineResearch','CommunityUseShared')
+$script:YumInstallChoiceKeys=@('UpdateCheckEnabled','EnableOnlineResearch')
 
 function Import-YumInstallChoices {
     $f=Join-Path $script:Yum.ConfigDirectory 'install-choices.json'
@@ -524,6 +524,10 @@ function Import-YumInstallChoices {
             $p=$c.PSObject.Properties[$k]
             if($null -ne $p -and $p.Value -is [bool]){ $script:Yum.Config[$k]=[bool]$p.Value }
         }
+        # 5.28.9: the weekly game tips file has no switch of its own any more (it follows the update check). Setup's
+        # silent /NoSharedResults still writes CommunityUseShared=false, and that "off" is kept (Test-YumUseSharedResults).
+        $p=$c.PSObject.Properties['CommunityUseShared']
+        if($null -ne $p -and $p.Value -is [bool] -and -not [bool]$p.Value){ $script:Yum.Config['CommunityUseShared']=$false }
         try{ Write-YumLog ('Setup choices applied: ' + (($script:YumInstallChoiceKeys | ForEach-Object { '{0}={1}' -f $_,$script:Yum.Config[$_] }) -join ', ')) }catch{}
     }catch{ try{ Write-YumLogException 'Setup choices could not be read' $_.Exception }catch{} }
     if([bool]$script:YumConfigNotSaved){ return }
@@ -703,8 +707,10 @@ function Convert-YumShareSwitches {
     #   both off           -> off; not asked again if they ever answered either question, else asked once as usual;
     #   exactly one on     -> OFF, and asked once more with the new text (both kinds) at the next natural point.
     # Turning off drops what was not sent yet: games played before now are never sent (CommunityShareFrom), so a yes
-    # later sends only what the question shows. The old keys are removed. "Use game results shared by other people"
-    # (CommunityUseShared) is a separate choice and is not touched.
+    # later sends only what the question shows. The old keys are removed.
+    # "Use game results shared by other people" (CommunityUseShared) no longer has a switch: the weekly download of the
+    # public game tips file follows the update check (Test-YumUseSharedResults). A saved "off" is kept; a saved "on"
+    # (the old default) is removed, so it follows the update check from now on.
     param([Parameter(Mandatory)][System.Collections.IDictionary]$Config,[datetime]$Now=[datetime]::UtcNow)
     if($Config.Contains('CommunityOneSwitch5289')){ return }
     $flag={ param($n) try{ return ($Config.Contains($n) -and [bool]$Config[$n]) }catch{ return $false } }
@@ -723,7 +729,17 @@ function Convert-YumShareSwitches {
     # "Last shared" (Settings) from the old record of the last game send.
     try{ $ls=[string]$Config['CommunityGamesLastSent']; if($ls -and -not [string]$Config['CommunityLastSharedAt']){ $Config['CommunityLastSharedAt']=$ls; $Config['CommunityLastSharedWhat']='games' } }catch{}
     foreach($old in 'CommunityShareEnabled','CommunityGamesShareEnabled','CommunityAsked','CommunityGamesAsked','CommunityGamesLastSent'){ if($Config.Contains($old)){ $Config.Remove($old) } }
+    try{ if($Config.Contains('CommunityUseShared') -and [bool]$Config['CommunityUseShared']){ $Config.Remove('CommunityUseShared') } }catch{}
     $Config['CommunityOneSwitch5289']=$true
+}
+
+function Test-YumUseSharedResults {
+    # 5.28.9 (CEO): the weekly download of the public game tips file (Community/cpu-community.json; nothing about the
+    # person is sent) follows "Check GitHub for a new YUMRAM". Someone who turned "Use game results shared by other
+    # people" off before 5.28.9 (or setup's /NoSharedResults) keeps it off. YUMRAM's own measurements always win.
+    param($Config=$script:Yum.Config)
+    $v={ param($n) try{ if($null -ne $Config -and $Config.Contains($n) -and $null -ne $Config[$n]){ return [bool]$Config[$n] } }catch{}; return $true }
+    return ((& $v 'UpdateCheckEnabled') -and (& $v 'CommunityUseShared'))
 }
 
 # 5.28.9 (G1, CEO): every memory goal YUMRAM ever shipped as its default (Config\default-config.json and Settings' "Reset"

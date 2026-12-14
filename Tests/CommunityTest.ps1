@@ -14,7 +14,7 @@ try{
     # 1. Defaults: sharing is opt-in; using shared results is on.
     $def=Get-Content (Join-Path $root 'Config\default-config.json') -Raw | ConvertFrom-Json
     Assert-That (-not [bool]$def.CommunityShareResults) 'Sharing must be OFF by default.'
-    Assert-That ([bool]$def.CommunityUseShared) 'Using shared results is on by default.'
+    Assert-That (@($def.PSObject.Properties.Name) -notcontains 'CommunityUseShared' -and (Test-YumUseSharedResults -Config @{})) 'Using shared results needs no switch: on with the update check (5.28.9).'
     Assert-That (-not [bool]$def.CommunityShareAsked) 'Not asked yet.'
 
     # 2. Payload: only benchmark numbers and machine facts; nothing personal.
@@ -64,8 +64,10 @@ try{
         [ordered]@{Key='rare cpu';Name='Rare CPU';Cores=8;Threads=16;Hybrid=$false;CacheGroups=2;Laptop=$true;Contributors=2;Knowledge=@()})}
     $json=ConvertTo-Json -InputObject $feed -Depth 8
     $script:Yum.Config['CommunityUseShared']=$false
-    Assert-That (-not (Update-YumCommunityKnowledge -Force -Getter { param($u) $json })) 'Switched off: nothing is downloaded.'
-    $script:Yum.Config['CommunityUseShared']=$true
+    Assert-That (-not (Update-YumCommunityKnowledge -Force -Getter { param($u) $json })) 'Kept off from before 5.28.9: nothing is downloaded.'
+    [void]$script:Yum.Config.Remove('CommunityUseShared'); $script:Yum.Config['UpdateCheckEnabled']=$false
+    Assert-That (-not (Update-YumCommunityKnowledge -Force -Getter { param($u) $json })) 'Update check off: nothing is downloaded.'
+    $script:Yum.Config['UpdateCheckEnabled']=$true
     Assert-That (Update-YumCommunityKnowledge -Force -Getter { param($u) $json }) 'Download saves the file.'
     Assert-That (-not (Update-YumCommunityKnowledge -Getter { param($u) throw 'should not be called' })) 'Not again within a week.'
     Assert-That (-not (Update-YumCommunityKnowledge -Force -Getter { param($u) '{"Schema":99}' })) 'A file in the wrong format is not saved.'
@@ -107,7 +109,7 @@ try{
 
     # 8. Wiring.
     $xaml=[IO.File]::ReadAllText((Join-Path $root 'UI\Xaml\Settings.xaml'))
-    foreach($n in 'CommunityShareResults','CommunityUseShared','CommunityShareNow','CpuBench','CpuCareAdaptive'){ Assert-That ($xaml -match ('x:Name="{0}"' -f $n)) ("Settings has {0}." -f $n) }
+    foreach($n in 'CommunityShareResults','CommunityShareNow','CpuBench','CpuCareAdaptive'){ Assert-That ($xaml -match ('x:Name="{0}"' -f $n)) ("Settings has {0}." -f $n) }
     Assert-That (-not (Test-Path (Join-Path $root '.github\ISSUE_TEMPLATE\benchmark.yml'))) 'No GitHub form for shared results.'
     $gi=[IO.File]::ReadAllText((Join-Path $root '.gitignore'))
     foreach($g in 'yumram-results*.json','results-export*.json','game-results*.csv'){ Assert-That ($gi.Contains($g)) ("Raw exports are never committed: {0}." -f $g) }

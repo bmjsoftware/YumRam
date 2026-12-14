@@ -398,7 +398,6 @@
   "CommunityLastSharedWhat": "",
   "CommunitySendDay": "",
   "CommunitySendCount": 0,
-  "CommunityUseShared": true,
   "CommunityEndpoint": "https://yumram-results.bmjsoftware.workers.dev",
   "CommunityFeedUrl": "https://raw.githubusercontent.com/bmjsoftware/YumRam/main/Community/cpu-community.json",
   "CpuCareStrongOnBattery": true,

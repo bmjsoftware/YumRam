@@ -9,8 +9,8 @@
 # limit, counted by the same UTC day so a send is never refused. Nothing is sent without that one yes.
 # 5.28.9 (owner: one game-sharing switch instead of three): "Share my game results" covers both kinds - the games you
 # play and the "Measure games" results. The question and "See what is shared" always show both. Turning it off stops
-# sending at once and drops what was not sent yet. Using other people's results is a separate choice (Settings ›
-# CPU and gaming) and never depends on sharing.
+# sending at once and drops what was not sent yet. Using other people's results never depends on sharing (the weekly
+# public file follows the update check, Test-YumUseSharedResults).
 
 $script:YumCommunityDailySends=5
 
@@ -55,7 +55,169 @@ function Get-YumCommunityLastSharedText {
 function Get-YumShareResultsIntro {
     # Everything "Share my game results" sends, in plain words - the question window, "See what is shared" and Settings
     # (UI\Xaml\Settings.xaml, pinned by CommunityGamesTest) say the same.
-    return ('These numbers show how games run on PCs like yours, so YUMRAM can learn the best settings for each game and each kind of PC - for you and for everyone. Only what is shown below is shared. After each game you play: the game''s name, play time, CPU and graphics load, free memory at the start and the lowest free memory, memory top-ups and how much they freed, the highest graphics memory and committed memory use (in steps of 5 %), hottest reading, CPU care level, whether YUMRAM raised the game''s priority, the graphics check''s result (Good / Bad / Auto / Unknown) and Windows'' power mode; with your CPU, graphics card, memory size, laptop or desktop, Windows build and YUMRAM version. After "Measure games": your CPU model and layout, laptop or desktop, Windows build, YUMRAM version and the frame rates YUMRAM''s own test game reached. No files or folders, other programs, user or PC names, times of day, and no ID that identifies you.')
+    $w=Get-YumShareWords
+    return ('{0} Only what is shown below is shared. {1} {2} {3}' -f $w.Purpose,$w.Games,$w.Bench,$w.Never)
+}
+
+function Get-YumShareWords {
+    # The parts of Get-YumShareResultsIntro: why, what each kind sends, what is never sent. The readable view uses the
+    # parts for a kind with nothing yet, so the question always names every field of both kinds.
+    return [pscustomobject]@{
+        Purpose='These numbers show how games run on PCs like yours, so YUMRAM can learn the best settings for each game and each kind of PC - for you and for everyone.'
+        Games='After each game you play: the game''s name, play time, CPU and graphics load, free memory at the start and the lowest free memory, memory top-ups and how much they freed, the highest graphics memory and committed memory use (in steps of 5 %), hottest reading, CPU care level, whether YUMRAM raised the game''s priority, the graphics check''s result (Good / Bad / Auto / Unknown) and Windows'' power mode; with your CPU, graphics card, memory size, laptop or desktop, Windows build and YUMRAM version.'
+        Bench='After "Measure games": your CPU model and layout, laptop or desktop, Windows build, YUMRAM version and the frame rates YUMRAM''s own test game reached.'
+        Never='No files or folders, other programs, user or PC names, times of day, and no ID that identifies you.'
+    }
+}
+
+# 5.28.9 (owner: "see what is shared should look better then just code"): plain words for every field a shared result
+# carries. The readable view ("See what is shared" and the question) names each field from this list; a field without
+# words here is not in Get-YumShareReadable's Included list, and OneShareSwitchTest fails.
+$script:YumShareFieldWords=[ordered]@{
+    Schema='the format version'; Kind='which kind of result it is'; Day='the day it is sent (no time of day)'; App='YUMRAM version'
+    Machine='your PC'; Games='your games'; Results='the "Measure games" results'
+    Cpu='CPU'; CpuKey='a short form of the CPU name (to group the same CPU)'; Cores='cores'; Threads='threads'
+    Hybrid='performance and efficiency cores'; CacheGroups='how the CPU''s cores are grouped'; Gpu='graphics card'; RamGB='memory'; Laptop='laptop or desktop'; Windows='Windows build'
+    Game='game'; CareLevel='the CPU care level'; Sessions='how many times it was played'; Minutes='play time'
+    CpuAvg='average CPU load'; CpuMax='highest CPU load'; GpuMax='highest graphics load'; LowestFreeGB='lowest free memory'
+    TopUps='memory top-ups'; HottestC='hottest reading'; OnBattery='whether it ran on battery'; FreedGB='how much memory the top-ups freed'
+    StartFreeGB='free memory at the start (in steps of 0.5 GB)'; GpuCheck='the graphics check (Good / Bad / Auto / Unknown)'
+    Priority='whether YUMRAM raised its priority'; PowerMode='Windows'' power mode'
+    VramPeakPct='highest graphics memory use (in steps of 5 %)'; CommitPeakPct='highest committed memory use (in steps of 5 %)'
+    GameClass='the kind of test game'; Load='background load'; GameCpuShare='the game''s share of the CPU'
+    Low1='1% low frame rate at each CPU care level'; Avg='average frame rate at each CPU care level'
+}
+$script:YumShareNeverText='Never shared: files or folders, other programs, user or PC names, the time of day, or any ID that identifies you.'
+
+function Get-YumShareFieldNames {
+    param($Object)
+    if($null -eq $Object){ return @() }
+    if($Object -is [System.Collections.IDictionary]){ return @($Object.Keys | ForEach-Object { [string]$_ }) }
+    return @($Object.PSObject.Properties | ForEach-Object { $_.Name })
+}
+
+function Get-YumShareFieldValue {
+    param($Object,[string]$Name)
+    if($null -eq $Object){ return $null }
+    if($Object -is [System.Collections.IDictionary]){ if($Object.Contains($Name)){ return $Object[$Name] }; return $null }
+    $p=$Object.PSObject.Properties[$Name]; if($null -ne $p){ return $p.Value }; return $null
+}
+
+function Get-YumShareReadable {
+    # The readable view of the same payloads the exact text shows (never a second source): "Your PC" rows, "Your games"
+    # table, the "Measure games" table, and for each part one line naming the other numbers sent. Included = every field
+    # named somewhere in the view (OneShareSwitchTest: every field a payload carries must be in it).
+    param($Games=$null,$Bench=$null)
+    $inc=New-Object 'System.Collections.Generic.HashSet[string]'
+    $words=$script:YumShareFieldWords
+    $also={ param([string[]]$Keys,[string]$Lead)
+        $k=@($Keys | Where-Object { $_ -and -not $inc.Contains($_) -and $words.Contains($_) } | Select-Object -Unique)
+        foreach($x in $k){ [void]$inc.Add($x) }
+        if($k.Count -eq 0){ return '' }
+        return ($Lead+((@($k | ForEach-Object { [string]$words[$_] })) -join ', ')+'.')
+    }
+    $gm=Get-YumShareFieldValue $Games 'Machine'; $bm=Get-YumShareFieldValue $Bench 'Machine'
+    $pick={ param($n) $v=Get-YumShareFieldValue $gm $n; if($null -eq $v -or "$v" -eq ''){ $v=Get-YumShareFieldValue $bm $n }; return $v }
+    $pc=New-Object System.Collections.Generic.List[object]
+    $row={ param($Label,$Value,[string[]]$Keys) if($null -ne $Value -and "$Value" -ne ''){ $pc.Add([pscustomobject]@{Label=$Label;Value=[string]$Value}); foreach($x in $Keys){ [void]$inc.Add($x) } } }
+    & $row 'CPU' (& $pick 'Cpu') @('Cpu')
+    $cores=& $pick 'Cores'
+    if($null -ne $cores -and [int]$cores -gt 0){
+        $lay=('{0} cores, {1} threads' -f [int]$cores,[int](& $pick 'Threads'))
+        if([bool](& $pick 'Hybrid')){ $lay+=', performance and efficiency cores' }
+        $cg=& $pick 'CacheGroups'; if($null -ne $cg -and [int]$cg -gt 1){ $lay+=(', cores in {0} groups' -f [int]$cg) }
+        & $row 'CPU layout' $lay @('Cores','Threads','Hybrid','CacheGroups')
+    }
+    & $row 'Graphics card' (& $pick 'Gpu') @('Gpu')
+    $ram=& $pick 'RamGB'; if($null -ne $ram -and [int]$ram -gt 0){ & $row 'Memory' ('{0} GB' -f [int]$ram) @('RamGB') }
+    $lap=& $pick 'Laptop'; if($null -ne $lap){ & $row 'Laptop or desktop' $(if([bool]$lap){'Laptop'}else{'Desktop'}) @('Laptop') }
+    & $row 'Windows' (& $pick 'Windows') @('Windows')
+    $app=Get-YumShareFieldValue $Games 'App'; if(-not $app){ $app=Get-YumShareFieldValue $Bench 'App' }
+    & $row 'YUMRAM version' $app @('App')
+    if($null -ne $gm -or $null -ne $bm){ [void]$inc.Add('Machine') }
+    $top=@(@(Get-YumShareFieldNames $Games)+@(Get-YumShareFieldNames $Bench)+@(Get-YumShareFieldNames $gm)+@(Get-YumShareFieldNames $bm))
+    # --- your games
+    $gRows=New-Object System.Collections.Generic.List[object]; $gOther=''
+    $gList=@(Get-YumShareFieldValue $Games 'Games' | Where-Object { $null -ne $_ })
+    if($gList.Count){
+        [void]$inc.Add('Games')
+        $names=@($gList | ForEach-Object { [string](Get-YumShareFieldValue $_ 'Game') })
+        foreach($g in $gList){
+            $n=[string](Get-YumShareFieldValue $g 'Game')
+            if(@($names | Where-Object { $_ -eq $n }).Count -gt 1){ $n=('{0} ({1})' -f $n,[string](Get-YumShareFieldValue $g 'CareLevel')) }
+            $min=[int](Get-YumShareFieldValue $g 'Minutes'); $ses=[int](Get-YumShareFieldValue $g 'Sessions')
+            $t=if($min -ge 60){ '{0} h {1} min' -f [math]::Floor($min/60),($min%60) }else{ '{0} min' -f $min }
+            if($ses -gt 1){ $t+=(' ({0} times)' -f $ses) }
+            $low=Get-YumShareFieldValue $g 'LowestFreeGB'; $hot=Get-YumShareFieldValue $g 'HottestC'; $tu=Get-YumShareFieldValue $g 'TopUps'
+            $gRows.Add([pscustomobject]@{Game=$n;Played=$t
+                Lowest=$(if($null -ne $low){ '{0:0.0} GB' -f [double]$low }else{ '-' })
+                Hottest=$(if($null -ne $hot){ '{0} °C' -f [int]$hot }else{ '-' })
+                TopUps=$(if($null -ne $tu){ [string][int]$tu }else{ '-' })})
+        }
+        foreach($x in 'Game','Minutes','Sessions','LowestFreeGB','HottestC','TopUps'){ [void]$inc.Add($x) }
+        $gOther=& $also @($gList | ForEach-Object { Get-YumShareFieldNames $_ }) 'Also sent for each game: '
+    }
+    # --- "Measure games"
+    $bRows=New-Object System.Collections.Generic.List[object]; $bOther=''
+    $bList=@(Get-YumShareFieldValue $Bench 'Results' | Where-Object { $null -ne $_ })
+    if($bList.Count){
+        [void]$inc.Add('Results')
+        $fps={ param($o,$lvl) $v=Get-YumShareFieldValue $o $lvl; if($null -eq $v){ '-' }else{ '{0:0}' -f [double]$v } }
+        foreach($b in $bList){
+            $n=[string](Get-YumShareFieldValue $b 'Game'); if(-not $n){ $n=[string](Get-YumShareFieldValue $b 'GameClass') }
+            $l1=Get-YumShareFieldValue $b 'Low1'
+            $bRows.Add([pscustomobject]@{Game=$n;Load=[string](Get-YumShareFieldValue $b 'Load');Off=(& $fps $l1 'Off');Gentle=(& $fps $l1 'Gentle');Balanced=(& $fps $l1 'Balanced');Strong=(& $fps $l1 'Strong')})
+        }
+        foreach($x in 'Game','Load','Low1'){ [void]$inc.Add($x) }
+        $bOther=& $also @($bList | ForEach-Object { Get-YumShareFieldNames $_ }) 'Also sent for each test: '
+    }
+    $pcOther=& $also $top 'Also sent: '
+    return [pscustomobject]@{Pc=$pc.ToArray();PcOther=$pcOther;Games=$gRows.ToArray();GamesOther=$gOther;Bench=$bRows.ToArray();BenchOther=$bOther
+        NoGames=('Nothing played yet. '+(Get-YumShareWords).Games)
+        NoBench=('Nothing measured yet. '+(Get-YumShareWords).Bench+' ("Measure games" is in Settings › CPU and gaming.)')
+        Never=$script:YumShareNeverText;Included=@($inc)}
+}
+
+function Add-YumShareReadableView {
+    # Draws Get-YumShareReadable into the dialog's panel with the theme's own styles and colours (screen-reader names on
+    # each part). The exact text stays below it, collapsed.
+    param([Parameter(Mandatory)]$Window,[Parameter(Mandatory)]$Panel,[Parameter(Mandatory)]$View)
+    $text={ param([string]$s,[string]$style,[string]$margin='0,0,0,0',[switch]$Bold)
+        $t=New-Object System.Windows.Controls.TextBlock; $t.Text=$s; $t.TextWrapping='Wrap'; $t.Margin=$margin
+        if($style){ $st=$Window.TryFindResource($style); if($null -ne $st){ $t.Style=$st } }else{ $t.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty,'Text') }
+        if($Bold){ $t.FontWeight='SemiBold' }
+        return $t }
+    $table={ param([string]$name,[string[]]$heads,[object[]]$rows,[string[]]$props)
+        $g=New-Object System.Windows.Controls.Grid; $g.Margin='0,4,0,0'
+        [System.Windows.Automation.AutomationProperties]::SetName($g,$name)
+        for($c=0;$c -lt $heads.Count;$c++){ $cd=New-Object System.Windows.Controls.ColumnDefinition; $cd.Width=$(if($c -eq 0){ New-Object System.Windows.GridLength 1,'Star' }else{ [System.Windows.GridLength]::Auto }); $g.ColumnDefinitions.Add($cd) }
+        for($r=0;$r -le $rows.Count;$r++){ $g.RowDefinitions.Add((New-Object System.Windows.Controls.RowDefinition)) }
+        for($c=0;$c -lt $heads.Count;$c++){ $h=& $text $heads[$c] 'Caption' $(if($c -eq 0){'0,0,12,4'}else{'12,0,0,4'}); if($c -gt 0){ $h.TextAlignment='Right' }; [System.Windows.Controls.Grid]::SetColumn($h,$c); [void]$g.Children.Add($h) }
+        for($r=0;$r -lt $rows.Count;$r++){ for($c=0;$c -lt $props.Count;$c++){
+            $v=& $text ([string]$rows[$r].($props[$c])) '' $(if($c -eq 0){'0,2,12,2'}else{'12,2,0,2'})
+            if($c -gt 0){ $v.TextAlignment='Right' }
+            [System.Windows.Automation.AutomationProperties]::SetName($v,('{0}: {1}' -f $heads[$c],[string]$rows[$r].($props[$c])))
+            [System.Windows.Controls.Grid]::SetRow($v,$r+1); [System.Windows.Controls.Grid]::SetColumn($v,$c); [void]$g.Children.Add($v) } }
+        return $g }
+    $Panel.Children.Clear()
+    [void]$Panel.Children.Add((& $text 'YOUR PC' 'StatLabel' '0,0,0,4'))
+    $pg=& $table 'Your PC' @('','') @($View.Pc) @('Label','Value')
+    foreach($el in @($pg.Children)){ if([System.Windows.Controls.Grid]::GetRow($el) -eq 0){ $el.Visibility='Collapsed' }elseif([System.Windows.Controls.Grid]::GetColumn($el) -eq 0){ $el.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty,'TextMuted') }else{ $el.TextAlignment='Left' } }
+    $pg.ColumnDefinitions[0].Width=[System.Windows.GridLength]::Auto; $pg.ColumnDefinitions[1].Width=New-Object System.Windows.GridLength 1,'Star'
+    [void]$Panel.Children.Add($pg)
+    if(@($View.Pc).Count -eq 0){ [void]$Panel.Children.Add((& $text 'With each result: your CPU, graphics card, memory, laptop or desktop, Windows build and YUMRAM version.' 'Caption' '0,0,0,0')) }
+    if($View.PcOther){ [void]$Panel.Children.Add((& $text $View.PcOther 'Caption' '0,4,0,0')) }
+    [void]$Panel.Children.Add((& $text 'YOUR GAMES' 'StatLabel' '0,16,0,0'))
+    if(@($View.Games).Count){
+        [void]$Panel.Children.Add((& $table 'Your games' @('Game','Played','Lowest free memory','Hottest','Top-ups') @($View.Games) @('Game','Played','Lowest','Hottest','TopUps')))
+        if($View.GamesOther){ [void]$Panel.Children.Add((& $text $View.GamesOther 'Caption' '0,4,0,0')) }
+    }else{ [void]$Panel.Children.Add((& $text $View.NoGames 'Caption' '0,4,0,0')) }
+    [void]$Panel.Children.Add((& $text 'AFTER "MEASURE GAMES" - FRAME RATES (1% LOW) BY CPU CARE LEVEL' 'StatLabel' '0,16,0,0'))
+    if(@($View.Bench).Count){
+        [void]$Panel.Children.Add((& $table 'Measure games results' @('Test','Background load','Off','Gentle','Balanced','Strong') @($View.Bench) @('Game','Load','Off','Gentle','Balanced','Strong')))
+        if($View.BenchOther){ [void]$Panel.Children.Add((& $text $View.BenchOther 'Caption' '0,4,0,0')) }
+    }else{ [void]$Panel.Children.Add((& $text $View.NoBench 'Caption' '0,4,0,0')) }
+    [void]$Panel.Children.Add((& $text $View.Never 'Caption' '0,16,0,0' -Bold))
 }
 
 function Get-YumCommunityShareDialogText {
@@ -68,11 +230,14 @@ function Get-YumCommunityShareDialogText {
     $text=('--- Games you play ---'+$nl+$gt+$nl+$nl+'--- After "Measure games" ---'+$nl+$bt)
     $cfg=Get-YumCommunityConfig
     $live=($cfg.Endpoint -match '^https://')
-    $how=if($live){ 'When sharing is on, YUMRAM sends new results by itself after each game you play and after each "Measure games" (at most 5 times a day), privately to the YUMRAM results server over HTTPS. Only combined numbers from 3 or more PCs are ever published. Nothing already sent can be linked to you (no ID), and the server deletes each result 2 years after it arrives. Turn it off any time in Settings › Privacy and data - nothing more is sent, and what was not sent yet is dropped.' }else{ 'Nothing is sent until the YUMRAM results server is live.' }
+    $how=if($live){ 'When sharing is on, YUMRAM sends new results by itself after each game you play and after each "Measure games" (at most 5 times a day), privately to the YUMRAM results server over HTTPS. Only combined numbers from 3 or more PCs are ever published. Nothing already sent can be linked to you (no ID). The results server deletes what you sent about 2 years after it arrives. Turn it off any time in Settings › Privacy and data - nothing more is sent, and what was not sent yet is dropped.' }else{ 'Nothing is sent until the YUMRAM results server is live.' }
     $title=if($ViewOnly){'What is shared when sharing is on'}elseif($ReAsk){'Game sharing now sends a few more numbers - keep sharing?'}else{'Share your game results automatically to help everyone?'}
     $lead=$(if($Reason){$Reason+' '}else{''})
-    $intro=$lead+(Get-YumShareResultsIntro)
-    return [pscustomobject]@{Head=$title;Intro=$intro;Data=$text;How=$how;Yes=$(if($ReAsk){'Keep sharing'}else{'Yes, share automatically'});No=$(if($ReAsk){'Stop sharing'}else{'No thanks'});Buttons=$(if($ViewOnly){@('Close')}else{@('No','Yes')})}
+    # 5.28.9 (owner): the readable view below names every field, so the top keeps only why; the exact text stays too.
+    $intro=$lead+(Get-YumShareWords).Purpose+' Everything that is shared is shown below - nothing else.'
+    $view=Get-YumShareReadable -Games $Games -Bench $Bench
+    $vt=@(@($view.Pc | ForEach-Object { '{0}: {1}' -f $_.Label,$_.Value })+$view.PcOther+@($view.Games | ForEach-Object { $_.Game })+$(if(@($view.Games).Count){$view.GamesOther}else{$view.NoGames})+@($view.Bench | ForEach-Object { $_.Game })+$(if(@($view.Bench).Count){$view.BenchOther}else{$view.NoBench})+$view.Never) -join [Environment]::NewLine
+    return [pscustomobject]@{Head=$title;Intro=$intro;View=$view;ViewText=$vt;Data=$text;How=$how;Yes=$(if($ReAsk){'Keep sharing'}else{'Yes, share automatically'});No=$(if($ReAsk){'Stop sharing'}else{'No thanks'});Buttons=$(if($ViewOnly){@('Close')}else{@('No','Yes')})}
 }
 
 function Get-YumSharePayloads {
@@ -103,7 +268,7 @@ function Show-YumCommunityShareDialog {
         $words=Get-YumCommunityShareDialogText -Reason $Reason -Games $Games -Bench $Bench -ViewOnly:$ViewOnly -ReAsk:$ReAsk
         $xaml=@"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="YUMRAM - Help make games run better" UseLayoutRounding="True" Width="640" Height="600" WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
+        Title="YUMRAM - Help make games run better" UseLayoutRounding="True" Width="680" Height="640" MinWidth="520" MinHeight="420" WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14">
   <Grid Margin="20,16,20,14">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -112,10 +277,22 @@ function Show-YumCommunityShareDialog {
       <TextBlock x:Name="Intro" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,10"/>
       <DockPanel Margin="0,0,0,4">
         <TextBlock DockPanel.Dock="Right" Style="{StaticResource Caption}"><Hyperlink x:Name="KeptLink" Foreground="{StaticResource Brand}" AutomationProperties.Name="What the server keeps, field by field (opens GitHub)">What the server keeps</Hyperlink></TextBlock>
-        <TextBlock Text="EXACTLY WHAT IS SHARED" Style="{StaticResource StatLabel}"/>
+        <TextBlock Text="WHAT IS SHARED" Style="{StaticResource StatLabel}"/>
       </DockPanel>
     </StackPanel>
-    <TextBox x:Name="Data" AutomationProperties.Name="Exactly what is shared" Grid.Row="1" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Surface2}" Foreground="{StaticResource Text}" BorderThickness="0" Padding="8"/>
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="What is shared">
+      <StackPanel Margin="0,4,10,0">
+        <Border Background="{StaticResource Surface2}" CornerRadius="6" Padding="14,12">
+          <StackPanel x:Name="Readable" AutomationProperties.Name="What is shared, in plain words"/>
+        </Border>
+        <Expander x:Name="ExactBox" Header="Show the exact text that is sent" IsExpanded="False" Margin="0,12,0,0" Foreground="{StaticResource Text}" AutomationProperties.Name="Show the exact text that is sent">
+          <StackPanel Margin="0,6,0,0">
+            <TextBox x:Name="Data" AutomationProperties.Name="Exactly what is sent" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Surface2}" Foreground="{StaticResource Text}" BorderThickness="0" Padding="8"/>
+            <Button x:Name="CopyExact" Content="Copy" HorizontalAlignment="Left" MinWidth="90" Margin="0,6,0,0" AutomationProperties.Name="Copy the exact text"/>
+          </StackPanel>
+        </Expander>
+      </StackPanel>
+    </ScrollViewer>
     <StackPanel Grid.Row="2" Margin="0,12,0,0">
       <TextBlock x:Name="How" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,10"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
@@ -131,6 +308,9 @@ function Show-YumCommunityShareDialog {
         $w.FindName('Head').Text=$words.Head
         $w.FindName('Intro').Text=$words.Intro
         $w.FindName('Data').Text=$words.Data
+        try{ Add-YumShareReadableView -Window $w -Panel $w.FindName('Readable') -View $words.View }catch{ try{ Write-YumLogException -Context 'Share dialog: readable view' -Exception $_.Exception }catch{}; $w.FindName('ExactBox').IsExpanded=$true }
+        $w.FindName('CopyExact').Tag=$w.FindName('Data')
+        $w.FindName('CopyExact').Add_Click({param($s,$e) try{ [System.Windows.Clipboard]::SetText([string]$s.Tag.Text); $s.Content='Copied' }catch{} })
         $w.FindName('How').Text=$words.How
         $w.FindName('Yes').Content=$words.Yes; $w.FindName('No').Content=$words.No
         foreach($n in 'Yes','No'){ $w.FindName($n).Visibility=$(if($ViewOnly){'Collapsed'}else{'Visible'}) }

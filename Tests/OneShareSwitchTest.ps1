@@ -2,14 +2,16 @@
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 # 5.28.9 (owner: ONE game-sharing switch instead of three; CEO's rules): "Share my game results" covers the games you play
-# and the "Measure games" results. One yes per purpose: using other people's results is its own choice and never depends
-# on sharing. Checked here:
+# and the "Measure games" results. Using other people's results never depends on sharing: it has no switch of its own
+# any more - the weekly public game tips file follows the update check, and a saved "off" is kept. Checked here:
 #  1. the upgrade from an older YUMRAM, through the real start-up (Initialize-YumConfig) with an old config.json:
 #     both on -> on; both off -> off and not asked again; exactly one on -> OFF and asked once more; never answered -> asked.
 #  2. no send without consent, for each kind - including games played before an upgrade that turned sharing off, which
 #     are never sent even after a later yes; turning it off stops at once and drops what was not sent.
 #  3. "Last shared" comes from YUMRAM's own record; Settings says what both kinds send, and the deletion claim matches
 #     what the results server really does.
+#  4. "See what is shared" is readable, built from the same payloads as the exact text: every field a payload carries is
+#     named in the readable view (a new field without plain words fails here).
 # Stand-ins only: nothing is sent, nothing outside a temp folder is written.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -24,7 +26,7 @@ try{
     Copy-Item (Join-Path $repo 'VERSION') (Join-Path $tmp 'VERSION')
     $def=Get-Content (Join-Path $repo 'Config\default-config.json') -Raw | ConvertFrom-Json
     $names=@($def.PSObject.Properties.Name)
-    Assert-That (-not [bool]$def.CommunityShareResults -and -not [bool]$def.CommunityShareAsked -and [bool]$def.CommunityUseShared) 'Defaults: sharing off and not asked; using shared results on (an install choice).'
+    Assert-That (-not [bool]$def.CommunityShareResults -and -not [bool]$def.CommunityShareAsked -and $names -notcontains 'CommunityUseShared') 'Defaults: sharing off and not asked; no switch for using shared results (it follows the update check).'
     foreach($old in 'CommunityShareEnabled','CommunityGamesShareEnabled','CommunityAsked','CommunityGamesAsked','CommunityGamesLastSent'){ Assert-That ($names -notcontains $old) ('{0} is gone from the defaults.' -f $old) }
 
     # ---- 1. The upgrade, through the real start-up with a saved config.json from 5.28.8.
@@ -52,11 +54,17 @@ try{
     # b) both off, answered before -> off, not asked again
     $c=& $mkOld $false $false $true $false $false ''
     Assert-That (-not [bool]$c['CommunityShareResults'] -and [bool]$c['CommunityShareAsked']) 'Both off after an answer: off and not asked again.'
-    Assert-That (-not [bool]$c['CommunityUseShared']) '"Use game results shared by other people" is its own choice and is kept (off here).'
+    Assert-That ($c.Contains('CommunityUseShared') -and -not [bool]$c['CommunityUseShared'] -and -not (Test-YumUseSharedResults) -and -not (Get-YumCommunityConfig).UseShared) 'Someone who turned "Use game results shared by other people" off keeps it off (no switch needed).'
     Assert-That ((Get-YumCommunityLastSharedText) -eq 'Nothing shared yet.') 'Nothing sent before: "Nothing shared yet."'
     # b2) both off, never asked -> off, asked once as usual (off by default, one ask)
     $c=& $mkOld $false $false $false $false $true ''
-    Assert-That (-not [bool]$c['CommunityShareResults'] -and -not [bool]$c['CommunityShareAsked'] -and [bool]$c['CommunityUseShared']) 'Never answered: off, and the one ask still comes.'
+    Assert-That (-not [bool]$c['CommunityShareResults'] -and -not [bool]$c['CommunityShareAsked']) 'Never answered: off, and the one ask still comes.'
+    Assert-That (-not $c.Contains('CommunityUseShared') -and (Test-YumUseSharedResults) -and (Get-YumCommunityConfig).UseShared) 'Using shared results was on (the old default): the key goes, and the weekly file follows the update check.'
+    $c['UpdateCheckEnabled']=$false; Assert-That (-not (Test-YumUseSharedResults) -and -not (Get-YumCommunityConfig).UseShared) 'Update check off: no weekly game tips file either.'
+    Assert-That ((Get-YumAboutPrivacyText) -match '^On this PC now: update checks off  •') 'About: update checks off, no game tips file mentioned.'
+    $c['UpdateCheckEnabled']=$true; Assert-That ((Get-YumAboutPrivacyText) -match 'update checks on \(with the weekly game tips file\)') 'About: the game tips file follows the update check.'
+    $c['CommunityUseShared']=$false; Assert-That ((Get-YumAboutPrivacyText) -match 'update checks on \(game tips file off\)') 'About: a kept "off" is shown.'
+    [void]$c.Remove('CommunityUseShared')
     # c) only "Share how my games run" on -> OFF, asked again, games played so far dropped
     $c=& $mkOld $false $true $false $true $true ''
     Assert-That (-not [string]::IsNullOrEmpty([string]$c['CommunityShareFrom'])) 'Only games on: what was not sent is dropped (a "from" time is set).'
@@ -160,10 +168,21 @@ try{
     $intro=Get-YumShareResultsIntro
     foreach($w in "free memory at the start","Windows' power mode","frame rates YUMRAM's own test game reached","no ID that identifies you"){ Assert-That ($intro.Contains($w)) ('The question lists: {0}' -f $w) }
     Assert-That ($sx.Contains('x:Name="CommunityLastShared"')) 'The "Last shared" line is under the switch.'
-    $cpuTab=[regex]::Match($sx,'(?s)<TabItem Header="CPU and gaming">.*?</TabItem>').Value
-    $privTab=[regex]::Match($sx,'(?s)<TabItem Header="Privacy and data">.*?</TabItem>').Value
-    Assert-That ($cpuTab.Contains('x:Name="CommunityUseShared"') -and -not $privTab.Contains('CommunityUseShared') -and $cpuTab.IndexOf('x:Name="CommunityUseShared"') -gt $cpuTab.IndexOf('x:Name="CpuBench"')) '"Use game results shared by other people" sits in CPU and gaming, next to "Measure games".'
-    Assert-That ($cpuTab.Contains('Once a week YUMRAM downloads a public file of shared results from GitHub (the request carries nothing about you).')) 'It keeps its text (it sends nothing about you).'
+    Assert-That (-not $sx.Contains('CommunityUseShared')) '"Use game results shared by other people" has no switch any more.'
+    $upd=[regex]::Match($sx,'x:Name="UpdateCheckEnabled"[^>]*/>\s*<TextBlock Text="([^"]*)"').Groups[1].Value
+    Assert-That ($upd.Contains('Once a week it also downloads a public file of game tips from other players (nothing about you is sent).')) ('The update check says it also downloads the game tips file: {0}' -f $upd)
+    Assert-That (@($script:YumInstallChoiceKeys) -notcontains 'CommunityUseShared') 'Not an install choice any more.'
+    $c=$script:Yum.Config
+    $script:Yum.ConfigDirectory=$tmp; $script:YumConfigNotSaved=$false
+    foreach($v in $true,$false){
+        if($c.Contains('CommunityUseShared')){ [void]$c.Remove('CommunityUseShared') }
+        [IO.File]::WriteAllText((Join-Path $tmp 'install-choices.json'),('{{ "CommunityUseShared": {0} }}' -f $(if($v){'true'}else{'false'})))
+        Import-YumInstallChoices
+        Assert-That ($c.Contains('CommunityUseShared') -eq (-not $v)) ('Setup''s silent /NoSharedResults still keeps the file off; an "on" from an older setup changes nothing ({0}).' -f $v)
+    }
+    [void]$c.Remove('CommunityUseShared')
+    $setup=[IO.File]::ReadAllText((Join-Path $repo 'Launcher\YumramSetup.cs'))
+    Assert-That (-not $setup.Contains('shared = new CheckBox') -and $setup.Contains('"/NoSharedResults"') -and $setup.Contains('Check GitHub for YUMRAM updates (and a weekly file of game tips)')) 'Setup: no checkbox; the update check names the game tips file; /NoSharedResults still works.'
     # one yes per purpose: using shared results never looks at the sharing switch
     $games=[IO.File]::ReadAllText((Join-Path $repo 'Core\Games.ps1')); $comm=[IO.File]::ReadAllText((Join-Path $repo 'Core\Community.ps1'))
     Assert-That (-not ($games -match 'CommunityShareResults|ShareResults')) 'Using other people''s results never depends on sharing your own (no give-to-get).'
@@ -171,9 +190,53 @@ try{
     $wk=[IO.File]::ReadAllText((Join-Path $repo 'Server\community-worker.js'))
     Assert-That ($wk.Contains('const KEEP_RESULTS_SECONDS = 63072000;') -and $wk.Contains('{ expiration: endOfTodayUtc() + KEEP_RESULTS_SECONDS }')) 'The server deletes each result 2 years after it arrives (KV expiration), as Settings and the question say.'
     $who=(Get-YumCommunityShareDialogText).How
-    Assert-That ($who.Contains('the server deletes each result 2 years after it arrives')) 'The question says it too.'
+    Assert-That ($who.Contains('The results server deletes what you sent about 2 years after it arrives.') -and $detail.Contains('The results server deletes what you sent about 2 years after it arrives.')) 'The question and Settings say it in the same words ("about": end of the arrival day + 2 years).'
+
+    # ---- 4. "See what is shared": readable, from the same payloads as the exact text.
+    . (Join-Path $repo 'Core\Community.ps1')   # the real payload builders again (section 2 used stand-ins)
+    $machine=[pscustomobject]@{Cpu='AMD Ryzen 7 5800X 8-Core Processor';CpuKey='amd ryzen 7 5800x';Cores=8;Threads=16;Hybrid=$true;CacheGroups=2;Laptop=$false;Windows='Windows 11 build 26100'}
+    $now2=[datetime]::Now
+    $ss=@(foreach($n in 'Fortnite','Minecraft'){ [pscustomobject]@{Name=$n;Local=$false;Started=$now2.AddHours(-2).ToString('o');Minutes=75;StartAvailableGB=9.2;MinAvailableGB=2.9;TopUps=2;FreedGB=1.4;CpuAvg=40;CpuMax=70;GpuMax=90;MaxTempC=81;Priority='Raised';Device='Desktop';OnBattery=$false;GpuState='Good';GpuText='';GpuPath='';CareLevel='Balanced';PowerMode='Balanced';VramPeakPct=63;CommitPeakPct=48} })
+    $gp=New-YumGameSessionsPayload -Sessions $ss -Machine $machine -Gpu 'NVIDIA GeForce RTX 3070' -RamGB 32
+    $kn=[pscustomobject]@{Knowledge=@([pscustomobject]@{GameClass='Shooter';GameKey='Shooter';Hog='Compile';GameShareNoHog=0.42;Low1ByLevel=[pscustomobject]@{Off=58;Gentle=71;Balanced=76;Strong=79};AvgByLevel=[pscustomobject]@{Off=120;Gentle=131;Balanced=138;Strong=141}})}
+    $bp=New-YumCommunityPayload -Knowledge $kn -Machine $machine
+    Assert-That ($null -ne $gp -and $null -ne $bp -and @($gp.Games).Count -eq 2) 'Stand-in payloads built by the real builders.'
+    $fields=@(@(Get-YumShareFieldNames $gp)+@(Get-YumShareFieldNames $bp)+@(Get-YumShareFieldNames $gp.Machine)+@(Get-YumShareFieldNames $bp.Machine)+@($gp.Games | ForEach-Object { Get-YumShareFieldNames $_ })+@($bp.Results | ForEach-Object { Get-YumShareFieldNames $_ })) | Select-Object -Unique
+    Assert-That ($fields.Count -ge 40) ('Every field the payloads carry is checked ({0}).' -f $fields.Count)
+    $dw=Get-YumCommunityShareDialogText -Games $gp -Bench $bp -ViewOnly
+    $missing=@($fields | Where-Object { @($dw.View.Included) -notcontains $_ -or -not $script:YumShareFieldWords.Contains($_) })
+    Assert-That ($missing.Count -eq 0) ('Every field sent is named in the readable view; missing: {0}' -f ($missing -join ', '))
+    Assert-That ($dw.Data -eq ('--- Games you play ---'+[Environment]::NewLine+(ConvertTo-YumCommunityText -Payload $gp)+[Environment]::NewLine+[Environment]::NewLine+'--- After "Measure games" ---'+[Environment]::NewLine+(ConvertTo-YumCommunityText -Payload $bp))) 'The exact text below it is the same payloads, unchanged.'
+    $r0=@($dw.View.Games)[0]; $p0=@($gp.Games)[0]
+    Assert-That ($r0.Game -eq [string]$p0.Game -and $r0.Lowest -eq ('{0:0.0} GB' -f [double]$p0.LowestFreeGB) -and $r0.Hottest -eq ('{0} °C' -f [int]$p0.HottestC) -and $r0.TopUps -eq [string][int]$p0.TopUps -and $r0.Played -eq '1 h 15 min') ('The games table shows the payload''s own values: {0}' -f ($r0 | Out-String))
+    Assert-That ((@($dw.View.Pc | ForEach-Object { $_.Label }) -join ',') -eq 'CPU,CPU layout,Graphics card,Memory,Laptop or desktop,Windows,YUMRAM version' -and @($dw.View.Pc)[1].Value -eq '8 cores, 16 threads, performance and efficiency cores, cores in 2 groups') 'Your PC: CPU, layout, graphics card, memory, laptop or desktop, Windows build, YUMRAM version.'
+    $b0=@($dw.View.Bench)[0]
+    Assert-That ($b0.Game -eq 'Shooter' -and $b0.Load -eq 'Compile' -and $b0.Off -eq '58' -and $b0.Strong -eq '79') '"Measure games": frame rates by CPU care level.'
+    Assert-That ($dw.ViewText.Contains($script:YumShareNeverText) -and $script:YumShareNeverText.Contains('any ID')) 'The short "Never shared" line.'
+    $extra=[ordered]@{}; foreach($k in $p0.Keys){ $extra[$k]=$p0[$k] }; $extra['SomethingNew']=1
+    $gx=[ordered]@{}; foreach($k in $gp.Keys){ $gx[$k]=$gp[$k] }; $gx['Games']=@($extra)
+    Assert-That (@((Get-YumShareReadable -Games $gx).Included) -notcontains 'SomethingNew') 'A new field without plain words is not counted as shown (so the check above would fail).'
+    $nw=Get-YumCommunityShareDialogText
+    Assert-That ($nw.ViewText.Contains('Nothing played yet. '+(Get-YumShareWords).Games) -and $nw.ViewText.Contains('Nothing measured yet. '+(Get-YumShareWords).Bench)) 'Nothing yet: the view still says in words what each kind will send.'
+    Assert-That ((Get-YumShareFieldValue $gp 'Kind') -eq 'yumram-game-sessions' -and (Get-YumShareFieldValue $machine 'Cores') -eq 8 -and $null -eq (Get-YumShareFieldValue $machine 'Nope') -and $null -eq (Get-YumShareFieldValue $null 'Cpu')) 'One reader for both payload shapes (ordered tables and objects).'
+    $dlg=[IO.File]::ReadAllText((Join-Path $repo 'UI\CommunityDialog.ps1'))
+    $dx=[regex]::Match($dlg,'(?s)\$xaml=@"\r?\n(.*?)\r?\n"@').Groups[1].Value
+    # drawn for real (WPF, not shown): the parts in order, tables with screen-reader names
+    Add-Type -AssemblyName PresentationFramework
+    $plain=$dx -replace ' Style="\{(Static|Dynamic)Resource [^}]+\}"','' -replace ' FontFamily="\{(Static|Dynamic)Resource [^}]+\}"','' -replace '\{(Static|Dynamic)Resource [^}]+\}','Black'
+    $win=[Windows.Markup.XamlReader]::Parse($plain); $panel=$win.FindName('Readable')
+    Add-YumShareReadableView -Window $win -Panel $panel -View $dw.View
+    $kids=@($panel.Children)
+    $names=@($kids | Where-Object { $_ -is [System.Windows.Controls.Grid] } | ForEach-Object { [System.Windows.Automation.AutomationProperties]::GetName($_) })
+    $heads=@($kids | Where-Object { $_ -is [System.Windows.Controls.TextBlock] } | ForEach-Object { $_.Text })
+    Assert-That (($names -join ',') -eq 'Your PC,Your games,Measure games results' -and $heads[0] -eq 'YOUR PC' -and $heads -contains 'YOUR GAMES' -and $heads[-1] -eq $script:YumShareNeverText) ('Drawn: Your PC, Your games, "Measure games", never shared ({0} / {1})' -f ($names -join ','),($heads -join ' | '))
+    $gg=@($kids | Where-Object { $_ -is [System.Windows.Controls.Grid] })[1]
+    Assert-That ($gg.RowDefinitions.Count -eq 3 -and @($gg.Children | Where-Object { [System.Windows.Automation.AutomationProperties]::GetName($_) -eq 'Game: Fortnite' }).Count -eq 1) 'The games table: a header and one row per game, each cell named for screen readers.'
+    Add-YumShareReadableView -Window $win -Panel $panel -View (Get-YumShareReadable)
+    Assert-That (@($panel.Children | Where-Object { $_ -is [System.Windows.Controls.TextBlock] -and $_.Text -like 'Nothing played yet.*' }).Count -eq 1 -and @($panel.Children | Where-Object { $_ -is [System.Windows.Controls.TextBlock] -and $_.Text -like 'Nothing measured yet.*' }).Count -eq 1) 'Nothing yet: drawn as words, the view is redrawn from scratch.'
+    Assert-That ($dx -match 'x:Name="Readable" AutomationProperties.Name="[^"]+"' -and $dx -match '<Expander x:Name="ExactBox" Header="Show the exact text that is sent" IsExpanded="False"' -and $dx -match 'x:Name="CopyExact"[^>]*AutomationProperties.Name="Copy the exact text"' -and $dx -match '(?s)<Expander x:Name="ExactBox".*x:Name="Data".*</Expander>' -and $dx -notmatch '#[0-9A-Fa-f]{6}') 'Readable first; the exact text collapsed below it, monospace, with Copy; screen-reader names; theme colours only.'
     Assert-That ((Get-YumAboutPrivacyText) -match 'sharing your game results (on|off)\.$') 'About: one line for sharing.'
 }finally{
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
-Write-Host 'OneShareSwitchTest passed (upgrade: 4 cases + never answered; no send without consent for either kind; Settings words).'
+Write-Host 'OneShareSwitchTest passed (upgrade: 4 cases + never answered; no send without consent for either kind; Settings words; game tips follow the update check; readable "See what is shared" names every field).'

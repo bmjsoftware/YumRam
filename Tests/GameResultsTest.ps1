@@ -110,7 +110,7 @@ try{
     Set-YumCommunityChoice -On $true
     Assert-That ([bool]$c['CommunityShareResults'] -and (Test-YumGamesShareListAgreed) -and $script:Posted -eq 1) 'Keep sharing: on, agreed, and sent.'
     $ra=Get-YumCommunityShareDialogText -ReAsk -Games ($okText | ConvertFrom-Json) -Reason 'x'
-    Assert-That ($ra.Yes -eq 'Keep sharing' -and $ra.No -eq 'Stop sharing' -and $ra.Intro.Contains('free memory at the start') -and $ra.Intro.Contains('power mode')) 'The re-ask and the first ask show the new list in words.'
+    Assert-That ($ra.Yes -eq 'Keep sharing' -and $ra.No -eq 'Stop sharing' -and $ra.ViewText.Contains('free memory at the start') -and $ra.ViewText.Contains('power mode')) 'The re-ask and the first ask show the new list in words.'
 
     # 5.28.9 (owner, CEO): "Share my game results" ticked in Settings with nothing played or measured yet - the same
     # question, the list of both kinds, "Nothing played yet" / "Nothing measured yet"; No thanks or closing leaves it off.
@@ -127,7 +127,7 @@ try{
     $none=Get-YumCommunityShareDialogText -Reason 'This is what is shared.'
     Assert-That ($none.Head -eq 'Share your game results automatically to help everyone?' -and $none.Head -eq $first.Head -and $none.Intro -eq $first.Intro -and $none.How -eq $first.How) 'The same question window: same title, same list of both kinds, same words on how it is sent.'
     Assert-That ($none.Data.Contains('Nothing played yet.') -and $none.Data.Contains('Nothing measured yet.') -and -not $first.Data.Contains('Nothing played yet.') -and $first.Data.Contains('Nothing measured yet.') -and $none.Yes -eq 'Yes, share automatically' -and $none.No -eq 'No thanks' -and (@($none.Buttons) -join ',') -eq 'No,Yes') ('"Nothing played yet" / "Nothing measured yet" where a kind has nothing; Yes, share automatically / No thanks: {0}' -f $none.Data)
-    Assert-That ($none.Intro.Contains('frame rates YUMRAM''s own test game reached') -and $none.Intro.Contains('free memory at the start') -and $none.Intro.Contains('power mode') -and $none.How.Contains('after each game you play and after each "Measure games"') -and $none.How.Contains('Nothing already sent can be linked to you (no ID)')) 'Both kinds in words, sent after each game and each "Measure games"; nothing sent can be linked to you.'
+    Assert-That ($none.ViewText.Contains('frame rates YUMRAM''s own test game reached') -and $none.ViewText.Contains('free memory at the start') -and $none.ViewText.Contains('power mode') -and $none.How.Contains('after each game you play and after each "Measure games"') -and $none.How.Contains('Nothing already sent can be linked to you (no ID)')) 'Both kinds in words, sent after each game and each "Measure games"; nothing sent can be linked to you.'
     $script:DlgAnswer=$true
     $on=Invoke-YumShareResultsSwitchOn
     Assert-That ($on -and [bool]$c['CommunityShareResults'] -and (Test-YumGamesShareListAgreed) -and $script:Posted -eq 0) 'Yes: on and agreed to the current list; nothing to send yet.'

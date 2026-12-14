@@ -405,13 +405,15 @@ console.log(JSON.stringify({ codes, early, sameDayGames: sameDay ? sameDay.Games
     Assert-That ($null -eq (Get-YumCommunityGameInfo -Game 'DREADMOOR' -TotalGB 16 -Doc ([pscustomobject]@{Schema=1;Cpus=@()}))) 'an older file without Games is fine'
     $adv=@(Get-YumGameSessionAdvice -Session ([pscustomobject]@{Name='DREADMOOR';Device='Laptop';MaxTempC=$null;Community=$info}))
     Assert-That (@($adv | Where-Object { $_ -like '*16 GB of memory*runs low*' }).Count -eq 1 -and @($adv | Where-Object { $_ -like '*laptops run very hot*' }).Count -eq 1) ('advice: {0}' -f ($adv -join ' / '))
-    # the file YUMRAM downloads: read from disk, cached, honours "Use game results shared by other people"
+    # the file YUMRAM downloads: read from disk, cached, honours a kept "off" and the update check (5.28.9)
     ConvertTo-Json -InputObject $doc -Depth 6 | Set-Content -LiteralPath (Join-Path $tmp 'cpu-community.json') -Encoding UTF8
-    $script:Yum['GameCommunityCache']=$null; $script:Yum.Config['CommunityUseShared']=$true
+    $script:Yum['GameCommunityCache']=$null; if($script:Yum.Config.Contains('CommunityUseShared')){ [void]$script:Yum.Config.Remove('CommunityUseShared') }; $script:Yum.Config['UpdateCheckEnabled']=$true
     Assert-That ($null -ne (Get-YumCommunityGameInfo -Game 'DREADMOOR' -TotalGB 16)) 'read from the downloaded file'
     $script:Yum.Config['CommunityUseShared']=$false
-    Assert-That ($null -eq (Get-YumCommunityGameInfo -Game 'DREADMOOR' -TotalGB 16)) 'switched off: not used'
-    $script:Yum.Config['CommunityUseShared']=$true
+    Assert-That ($null -eq (Get-YumCommunityGameInfo -Game 'DREADMOOR' -TotalGB 16)) 'kept off: not used'
+    [void]$script:Yum.Config.Remove('CommunityUseShared'); $script:Yum.Config['UpdateCheckEnabled']=$false
+    Assert-That ($null -eq (Get-YumCommunityGameInfo -Game 'DREADMOOR' -TotalGB 16)) 'update check off: not used'
+    $script:Yum.Config['UpdateCheckEnabled']=$true
     # a game that runs low here gets a light RAM clean when it starts (automatic care), once
     $script:Cleans=0; function Request-YumCleanup { param([switch]$Force) $script:Cleans++ }
     function Set-YumGamePriority { param($Process) }

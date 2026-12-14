@@ -173,7 +173,7 @@
           <TextBlock Text="Updates" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <CheckBox x:Name="UpdateCheckEnabled" Content="Check GitHub for a new YUMRAM (about every 15 minutes)" Margin="0"/>
-            <TextBlock Text="Asks GitHub for the latest release; nothing about you or your PC is sent. Recommended: on." Style="{StaticResource Detail}"/>
+            <TextBlock Text="Asks GitHub for the latest release; nothing about you or your PC is sent. Once a week it also downloads a public file of game tips from other players (nothing about you is sent). Recommended: on." Style="{StaticResource Detail}"/>
             <CheckBox x:Name="UpdateAutoInstall" Content="Install new versions as soon as they come out" Margin="28,18,0,2" ToolTip="Off: you see a banner and choose when to install."/>
             <TextBlock Text="Each download is checked against its SHA-256 and YUMRAM's update signature before it is used. Never while you play; your settings are kept." Style="{StaticResource SubDetail}"/>
           </StackPanel></Border>
@@ -321,8 +321,7 @@
                 <CheckBox x:Name="CpuCareAdaptive" Content="While I play, use the level this PC's game benchmark found best" Margin="0,14,0,0" ToolTip="Only while a detected game is in front, and only when the benchmark showed the other level clearly better (10 % or more on repeated runs) for that kind of game and background load."/>
                 <TextBlock x:Name="CpuKnowledgeText" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,90,0"/>
                 <Button x:Name="CpuBench" Content="Measure games on this PC (about 15 min)" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,12,0,0" ToolTip="Runs YUMRAM's own test game next to test background loads with every CPU care level. Your programs are not touched. Close games and keep the laptop plugged in."/>
-                <CheckBox x:Name="CommunityUseShared" Content="Use game results shared by other people with the same CPU" Margin="0,14,0,0"/>
-                <TextBlock Text="Once a week YUMRAM downloads a public file of shared results from GitHub (the request carries nothing about you). Used only while you play, only when at least 3 people with your CPU agree, and only until this PC has measured games itself." Style="{StaticResource Detail}" Margin="0,3,90,0"/>
+
               </StackPanel>
             </Border>
           </StackPanel></Border>
@@ -382,7 +381,7 @@
           <TextBlock Text="Game results" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <CheckBox x:Name="CommunityShareResults" Content="Share my game results, to help games run better (opt-in)" Margin="0"/>
-            <TextBlock Text="Off unless you turn it on. After each game you play: the game's name, play time, CPU and graphics load, free memory at the start and the lowest free memory, memory top-ups, graphics and committed memory use, hottest reading, CPU care level, whether YUMRAM raised the game's priority, the graphics check and Windows' power mode; with your CPU, graphics card, memory size, laptop or desktop, Windows build and YUMRAM version. After &quot;Measure games&quot;: your CPU model and layout, laptop or desktop, Windows build, YUMRAM version and the frame rates YUMRAM's own test game reached. Nothing else - no files, other programs, user or PC names, and no ID. When you tick it, YUMRAM shows the exact text first; once you say yes, new results are sent by themselves (at most 5 times a day), privately to the YUMRAM results server, and only combined numbers from 3 or more PCs are ever published. Nothing already sent can be linked to you (no ID); the server deletes each result 2 years after it arrives. Turning it off stops sending at once and drops what was not sent yet." Style="{StaticResource Detail}"/>
+            <TextBlock Text="Off unless you turn it on. After each game you play: the game's name, play time, CPU and graphics load, free memory at the start and the lowest free memory, memory top-ups, graphics and committed memory use, hottest reading, CPU care level, whether YUMRAM raised the game's priority, the graphics check and Windows' power mode; with your CPU, graphics card, memory size, laptop or desktop, Windows build and YUMRAM version. After &quot;Measure games&quot;: your CPU model and layout, laptop or desktop, Windows build, YUMRAM version and the frame rates YUMRAM's own test game reached. Nothing else - no files, other programs, user or PC names, and no ID. When you tick it, YUMRAM shows the exact text first; once you say yes, new results are sent by themselves (at most 5 times a day), privately to the YUMRAM results server, and only combined numbers from 3 or more PCs are ever published. Nothing already sent can be linked to you (no ID). The results server deletes what you sent about 2 years after it arrives. Turning it off stops sending at once and drops what was not sent yet." Style="{StaticResource Detail}"/>
             <TextBlock x:Name="CommunityLastShared" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,0"/>
             <Button x:Name="CommunityShareNow" Content="See what is shared…" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
           </StackPanel></Border>

@@ -22,9 +22,10 @@ function Get-YumCommunityConfig {
     $get={param($n,$d) try{ if($c.Contains($n) -and $null -ne $c[$n]){ return $c[$n] } }catch{}; return $d}
     [pscustomobject]@{
         # 5.28.9 (owner): ONE switch, "Share my game results", for the games played and the "Measure games" results
-        # (Convert-YumShareSwitches moved the two older switches over). Using other people's results is separate.
+        # (Convert-YumShareSwitches moved the two older switches over). Using other people's results never depends on
+        # it: the weekly public file follows the update check (Test-YumUseSharedResults).
         ShareResults=[bool](& $get 'CommunityShareResults' $false)
-        UseShared=[bool](& $get 'CommunityUseShared' $true)
+        UseShared=[bool](Test-YumUseSharedResults -Config $c)
         Endpoint=[string](& $get 'CommunityEndpoint' '')
         FeedUrl=[string](& $get 'CommunityFeedUrl' 'https://raw.githubusercontent.com/bmjsoftware/YumRam/main/Community/cpu-community.json')
         Repo=[string](& $get 'UpdateRepository' 'bmjsoftware/YumRam')

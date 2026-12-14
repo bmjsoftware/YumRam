@@ -4,8 +4,8 @@ Sharing game results is **off** until you turn it on. One switch, **Share my gam
 data), covers both kinds below. Before anything is sent, YUMRAM shows you the exact text of both ("Exactly what is
 shared") and asks once: **Yes, share automatically** or **No thanks**. Nothing is sent without that one yes. Once it is
 on, new results are sent by themselves after each game you play and after each "Measure games" (at most 5 times a day);
-you never have to send anything yourself, and Settings > Privacy and data > "See what is shared" shows the text any
-time. Turning it off stops sending at once and drops what was not sent yet.
+you never have to send anything yourself, and Settings > Privacy and data > "See what is shared" shows it any
+time, in plain words, with the exact text one click away. Turning it off stops sending at once and drops what was not sent yet.
 This page shows what the YUMRAM results
 server keeps from it, field by field. The proof is the server's own code, which is short and public:
 [`Server/community-worker.js`](../Server/community-worker.js). The server keeps only the fields listed in its two
