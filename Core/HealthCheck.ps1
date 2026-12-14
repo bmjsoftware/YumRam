@@ -64,6 +64,22 @@ function Get-YumBatteryHealth {
     finally{ try{ if([IO.File]::Exists($x)){ [IO.File]::Delete($x) } }catch{} }
 }
 
+function Get-YumBatteryHealthItem {
+    # The Health check's battery line, from Get-YumBatteryHealth's reading ($null = no battery: no line).
+    # 5.28.9 (TODO 68, "do it ourselves"): the advice no longer sends people to a laptop maker's app for a charge limit.
+    # Windows has no setting or documented interface for a charge limit that works on every laptop, so the line says
+    # only what YUMRAM sees - how worn the battery is - and names no other program.
+    param($Battery)
+    $b=$Battery
+    if($null -eq $b){ return }
+    $txt=('Holds about {0}% of its charge when new ({1} of {2} Wh, typical of the last 6 months){3}{4}' -f $b.Percent,$b.FullWh,$b.DesignWh,$(if($b.Unstable){'  •  readings jump between {0}% and {1}% (today {2}%)' -f $b.MinPercent,$b.MaxPercent,$b.NowPercent}else{''}),$(if($b.Cycles){'  •  {0} charge cycles' -f $b.Cycles}else{''}))
+    $cal=' Its charge gauge is unreliable (readings jump week to week): calibrate it - charge it full, use it on battery down to about 5%, then charge it full again in one go. The reading is right again after that.'
+    if($b.Percent -lt 50){ New-YumHealthItem 'Hardware' 'Battery is badly worn' 'Bad' $txt ('It holds about half or less of what it did when new, so it runs out much sooner. A replacement battery brings the full time back; until then keep the charger nearby.'+$(if($b.Unstable){$cal}else{''})) '' }
+    elseif($b.Percent -lt 80){ New-YumHealthItem 'Hardware' 'Battery is wearing' 'Warning' $txt ('Normal ageing: it holds less than when it was new, so it runs out a little sooner.'+$(if($b.Unstable){$cal}else{''})) '' }
+    elseif($b.Unstable){ New-YumHealthItem 'Hardware' 'Battery gauge needs calibrating' 'Warning' $txt $cal.Trim() '' }
+    else{ New-YumHealthItem 'Hardware' 'Battery is in good shape' 'Good' $txt '' '' }
+}
+
 function Get-YumDriveHealth {
     # Windows' own health status per drive; wear and temperature too when YUMRAM runs as administrator.
     @(Get-PhysicalDisk -ErrorAction SilentlyContinue | ForEach-Object {
@@ -190,15 +206,7 @@ function Get-YumHealthReport {
         }
     }
     & $add 'Battery' {
-        $b=Get-YumBatteryHealth
-        if($null -ne $b){
-            $txt=('Holds about {0}% of its charge when new ({1} of {2} Wh, typical of the last 6 months){3}{4}' -f $b.Percent,$b.FullWh,$b.DesignWh,$(if($b.Unstable){'  •  readings jump between {0}% and {1}% (today {2}%)' -f $b.MinPercent,$b.MaxPercent,$b.NowPercent}else{''}),$(if($b.Cycles){'  •  {0} charge cycles' -f $b.Cycles}else{''}))
-            $cal=' Its charge gauge is unreliable (readings jump week to week): calibrate it - charge to 100% (turn off any battery-care limit such as MyASUS "Balanced/Maximum lifespan" for this), use it on battery down to about 5%, then charge to 100% in one go. The reading is right again after that.'
-            if($b.Percent -lt 50){ New-YumHealthItem 'Hardware' 'Battery is badly worn' 'Bad' $txt ('It holds about half or less of what it did when new, so it runs out much sooner. A replacement battery brings the full time back; until then keep the charger nearby.'+$(if($b.Unstable){$cal}else{''})) '' }
-            elseif($b.Percent -lt 80){ New-YumHealthItem 'Hardware' 'Battery is wearing' 'Warning' $txt ('Normal ageing. Avoid keeping it at 100% all the time - a battery-care charge limit (MyASUS, Lenovo Vantage, Dell Power Manager) slows the wear.'+$(if($b.Unstable){$cal}else{''})) '' }
-            elseif($b.Unstable){ New-YumHealthItem 'Hardware' 'Battery gauge needs calibrating' 'Warning' $txt $cal.Trim() '' }
-            else{ New-YumHealthItem 'Hardware' 'Battery is in good shape' 'Good' $txt '' '' }
-        }
+        Get-YumBatteryHealthItem -Battery (Get-YumBatteryHealth)
     }
     & $add 'Junk files' {
         $j=@(Measure-YumDiskJunk | Where-Object { $_.Advice -eq 'Clean' -and -not $_.Locked })
