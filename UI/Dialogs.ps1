@@ -778,15 +778,13 @@ function Show-YumSettings {
         # the same one yes or no; "No thanks" turns the switch back off.
         $ui.CommunityGamesShareEnabled.Add_Click({param($s,$e) try{
             if(-not [bool]$s.IsChecked){ return }
-            $pl=$null; try{ $pl=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing -Since ([string]$script:Yum.Config['CommunityGamesSentThrough'])) }catch{}   # 5.28.8 (QA): shows exactly what Yes sends
-            if($null -eq $pl){ return }
-            $s.IsChecked=[bool](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what is shared.')
+            # 5.28.9 (CEO): always the same question first - the games Yes sends, or "Nothing played yet" (UI\CommunityDialog.ps1).
+            $s.IsChecked=[bool](Invoke-YumGamesShareSwitchOn)
         }catch{ Write-YumLogException -Context 'Share how games run failed' -Exception $_.Exception } })
         $ui.CommunityShareEnabled.Add_Click({param($s,$e) try{
             if(-not [bool]$s.IsChecked){ return }
-            $pl=$null; try{ $pl=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge) }catch{}
-            if($null -eq $pl){ return }
-            $s.IsChecked=[bool](Show-YumCommunityShareDialog -Payload $pl -Reason 'This is what is shared.')
+            # 5.28.9 (CEO): always the same question first - the results Yes sends, or "Nothing measured yet".
+            $s.IsChecked=[bool](Invoke-YumBenchShareSwitchOn)
         }catch{ Write-YumLogException -Context 'Share benchmark results failed' -Exception $_.Exception } })
         $ui.CpuBench.Add_Click({param($s,$e) try{ $r=Start-YumCpuBenchmark; if($null -ne $r){ try{Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason)}catch{} } }catch{ Write-YumLogException -Context 'CPU benchmark start failed' -Exception $_.Exception } })
         $ui.Apply.Add_Click({param($sender,$e)

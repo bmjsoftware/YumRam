@@ -151,7 +151,6 @@ Set-YumGamePowerNote
 Get-YumCpuZoneTempC
 Get-YumGameExePath
 Get-YumGameFloorGB
-Get-YumGameSessionPath
 Set-YumGameGpuPreference
 Set-YumGameSessionValue
 # Core\Guard.ps1
@@ -196,7 +195,6 @@ Invoke-YumFreeRamNow
 Start-YumReclaimEffectivenessMonitor
 # Core\Native.ps1
 Enable-YumNativePrivilege
-Get-YumForegroundProcessId
 Invoke-YumSetSystemMemoryListCommand
 Invoke-YumTrimSystemFileCache
 # Core\Purpose.ps1
