@@ -24,6 +24,7 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $script:Yum=@{Config=@{Version=''}}
 . (Join-Path $root 'Core\Community.ps1')
+. (Join-Path $root 'Core\Games.ps1')   # 5.28.9: Test-YumNameHasPersonal, used by the payload check
 [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 if($Csv){ $full=[IO.Path]::GetFullPath($Csv); if($full.StartsWith(([IO.Path]::GetFullPath($root).TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)){ throw 'Save the spreadsheet outside the YUMRAM folder (shared results are never committed).' } }
 
@@ -37,7 +38,7 @@ if($Server){
 }
 if($ExportFile){ $got=Get-Content -LiteralPath $ExportFile -Raw | ConvertFrom-Json; foreach($x in @($got)){ $subs.Add($x) } }
 $ok=@(); $rejected=0
-foreach($s in $subs){ if([string]$s.Kind -ne 'yumram-game-sessions'){ continue }; if(Test-YumGameSessionsPayload -Payload $s){ $rejected++ }else{ $ok+=$s } }
+foreach($s in $subs){ if([string]$s.Kind -ne 'yumram-game-sessions'){ continue }; if(Test-YumGameSessionsPayload -Payload $s -PersonalWords @()){ $rejected++ }else{ $ok+=$s } }
 function Get-Median([object[]]$v){ $s=@($v | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ } | Sort-Object); if($s.Count -eq 0){ return $null }; $m=[int][math]::Floor($s.Count/2); if($s.Count % 2){ return [math]::Round($s[$m],1) }; return [math]::Round(($s[$m-1]+$s[$m])/2,1) }
 
 $rows=@(); $pcRows=@()

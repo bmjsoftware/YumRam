@@ -32,6 +32,9 @@ const stepped = (v, lo, hi, step) => absent(v) || (typeof v === "number" && v >=
 // Copies only the values that are there: nothing unmeasured is stored as 0 or null.
 function put(o, k, v) { if (!absent(v)) o[k] = v; return o; }
 
+// A Windows-made PC name ("DESKTOP-4F2K9QX", "LAPTOP-...") or a "Users" folder in a game name.
+const personalName = n => /(desktop|laptop)-[a-z0-9]{5,}/i.test(n) || /(^|[^a-z])users([^a-z]|$)/i.test(n);
+
 function validateSessions(p) {
   const m = p.Machine || {};
   if (typeof m.Cpu !== "string" || !m.Cpu.trim() || m.Cpu.length > 120) return "cpu";
@@ -42,6 +45,9 @@ function validateSessions(p) {
   if (gs.length < 1 || gs.length > 40) return "games";
   for (const g of gs) {
     if (typeof g.Game !== "string" || !/^[A-Za-z0-9 ._+\-]{1,60}$/.test(g.Game)) return "game";
+    // 5.28.9: a name that looks like a PC or a user folder is refused, as in the app (Test-YumNameHasPersonal). The app
+    // also refuses its own user and PC name before sending - the server cannot know those.
+    if (personalName(g.Game)) return "game";
     if (!CARE.includes(g.CareLevel)) return "care";
     if (!(g.Sessions >= 1 && g.Sessions <= 1000 && g.Minutes >= 1 && g.Minutes <= 100000)) return "sessions";
     if (!num(g.CpuAvg, 0, 100) || !num(g.CpuMax, 0, 100) || !num(g.GpuMax, 0, 100)) return "load";

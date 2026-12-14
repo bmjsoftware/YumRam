@@ -168,11 +168,12 @@ function ConvertTo-YumFiveStep { param([double]$Value) return [int]([math]::Max(
 
 function Get-YumGameSessionsForSharing {
     # Game sessions on this PC (game-sessions.json, the last 20 of at least a minute) started after -Since.
+    # 5.28.9 (CEO, #78): never a game found only by its program's name (Local) - those stay on this PC.
     param([string]$Since='')
     $list=@()
     try{ $p=Get-YumGameSessionPath; if(Test-Path -LiteralPath $p){ $list=@(Read-YumJsonList -Path $p) } }catch{ $list=@() }
     $after=[datetime]::MinValue; if($Since){ try{ $after=[datetime]::Parse($Since,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) }catch{} }
-    return @($list | Where-Object { $null -ne $_ -and [double]$_.Minutes -ge 1 -and $(try{ [datetime]::Parse([string]$_.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -gt $after }catch{ $false }) })
+    return @($list | Where-Object { $null -ne $_ -and [double]$_.Minutes -ge 1 -and -not ((Test-YumHasField $_ 'Local') -and [bool]$_.Local) -and $(try{ [datetime]::Parse([string]$_.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -gt $after }catch{ $false }) })
 }
 
 function New-YumGameSessionsPayload {
@@ -183,13 +184,15 @@ function New-YumGameSessionsPayload {
     # 5.28.9 (CEO, I3c): a value that could not be measured is left out, never sent as 0 or empty.
     # 5.28.9 (CEO, I4): per game also FreedGB (0.1 GB), StartFreeGB (0.5 GB), GpuCheck, Priority, PowerMode (fixed
     # choices only), VramPeakPct and CommitPeakPct (multiples of 5) - all already measured during the game.
+    # 5.28.9 (CEO, #78): never a game kept on this PC only (Local), never a name with the user or PC name in it.
     $rows=New-Object System.Collections.Generic.List[object]
-    $groups=@($Sessions | Where-Object { $null -ne $_ -and (Get-YumGameKey ([string]$_.Name)) } | Group-Object -Property { '{0}|{1}' -f (Get-YumGameKey ([string]$_.Name)),$(if([string]$_.CareLevel -in $script:YumCareLevels){[string]$_.CareLevel}else{'Balanced'}) })
+    $personal=@(Get-YumPersonalWords)
+    $groups=@($Sessions | Where-Object { $null -ne $_ -and -not ((Test-YumHasField $_ 'Local') -and [bool]$_.Local) -and (Get-YumGameKey ([string]$_.Name)) } | Group-Object -Property { '{0}|{1}' -f (Get-YumGameKey ([string]$_.Name)),$(if([string]$_.CareLevel -in $script:YumCareLevels){[string]$_.CareLevel}else{'Balanced'}) })
     foreach($g in $groups){
         $key,$care=$g.Name -split '\|',2
         $s=@($g.Group)
         $name=Get-YumCommunityGameTitle -Names @($s | ForEach-Object { [string]$_.Name })
-        if(-not $name){ continue }
+        if(-not $name -or (Test-YumNameHasPersonal -Name $name -Words $personal)){ continue }
         $field={ param($o,[string]$n) if(Test-YumHasField $o $n){ [string]$o.$n }else{ '' } }   # older saved sessions may lack a field
         $newest=@($s | Sort-Object { & $field $_ 'Started' } -Descending)
         $num={ param($prop) @($s | ForEach-Object { if(Test-YumHasField $_ $prop){ $_.$prop } } | Where-Object { $null -ne $_ -and "$_" -ne '' } | ForEach-Object { [double]$_ }) }
@@ -266,8 +269,10 @@ function New-YumGameKnowledge {
 
 function Test-YumGameSessionsPayload {
     # Rejects anything that is not plausible game-session data, or carries more than it should.
-    param($Payload)
+    # 5.28.9 (CEO, #78): -PersonalWords: the words no game name may hold (default: this PC's user and PC name).
+    param($Payload,[string[]]$PersonalWords=$null)
     try{
+        if($null -eq $PersonalWords){ $PersonalWords=@(Get-YumPersonalWords) }
         if($null -eq $Payload -or [int]$Payload.Schema -ne $script:YumCommunitySchema -or [string]$Payload.Kind -ne 'yumram-game-sessions'){return 'wrong format'}
         $m=$Payload.Machine
         if([string]::IsNullOrWhiteSpace([string]$m.Cpu) -or ([string]$m.Cpu).Length -gt 120){return 'CPU name missing or too long'}
@@ -278,6 +283,7 @@ function Test-YumGameSessionsPayload {
         $gs=@($Payload.Games); if($gs.Count -lt 1 -or $gs.Count -gt 40){return 'wrong number of games'}
         foreach($g in $gs){
             if([string]$g.Game -notmatch '^[A-Za-z0-9 ._+\-]{1,60}$'){return 'bad game name'}
+            if(Test-YumNameHasPersonal -Name ([string]$g.Game) -Words $PersonalWords){return 'game name holds a user or PC name'}
             if([string]$g.CareLevel -notin $script:YumCareLevels){return 'bad CPU care level'}
             if([int]$g.Sessions -lt 1 -or [int]$g.Sessions -gt 1000){return 'bad session count'}
             if([int]$g.Minutes -lt 1 -or [int]$g.Minutes -gt 100000){return 'bad minutes'}

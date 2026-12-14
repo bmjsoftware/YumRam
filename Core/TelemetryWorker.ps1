@@ -105,8 +105,8 @@ function Test-GameFolderPath {
     if($lp -match '\\users\\[^\\]+\\(onedrive[^\\]*\\)?documents\\' -and $lp -notmatch $libs){ return $false }
     # 5.28.8: Ubisoft's own game library sits inside "Ubisoft Game Launcher" - its games are not the launcher.
     $lpx=$lp.Replace('\ubisoft game launcher\games\','\ubisoft-games\')
-    if($lpx -match '\\steamworks shared\\|\\_commonredist\\|\\redist\\|\\redistributables?\\|\\directx\\|\\prereq|\\installers?\\|\\support\\|\\riot client\\|\\social club\\|\\steamvr\\|\\[^\\]*launcher[^\\]*\\|\\[^\\]*(editor|tools?|sdk|mod ?tools?|dedicated server)\\'){ return $false }   # 5.28.7 (#53): any launcher / editor / tools folder
-    if($Name -match '(?i)launcher|crash|report|anticheat|easyanticheat|^eac|beservice|battleye|setup|install|redist|unins|helper|updater|webhelper|cef|prereq|dxsetup|bootstrap|vc_?redist|dotnet|overlay|^steam$|steamerror|unitycrashhandler|epicgameslauncher|riotclient|^battle\.net|ubisoftconnect|eadesktop|galaxyclient|xboxpcapp|gamebar|editor|tool|modupload|uploader|extractor|sdk|server|dedicated|config|settings|modmanager|mod_manager|benchmark|^leagueclient|^vgc$|^vgtray$|gameguard|gamemon|xigncode|^ace-|anticheatexpert|faceit|^bedaisy|blizzarderror|voiceproxy|^agent$|^hyp$|gamelaunchhelper|^play(gtav|rdr2)$'){ return $false }
+    if($lpx -match '\\engine\\binaries\\|\\steamworks shared\\|\\_commonredist\\|\\redist\\|\\redistributables?\\|\\directx\\|\\prereq|\\installers?\\|\\support\\|\\riot client\\|\\social club\\|\\steamvr\\|\\[^\\]*launcher[^\\]*\\|\\[^\\]*(editor|tools?|sdk|mod ?tools?|dedicated server)\\'){ return $false }   # 5.28.7 (#53): any launcher / editor / tools folder
+    if($Name -match '(?i)shadercompileworker|unreallightmass|unrealpak|launcher|crash|report|anticheat|easyanticheat|^eac|beservice|battleye|setup|install|redist|unins|helper|updater|webhelper|cef|prereq|dxsetup|bootstrap|vc_?redist|dotnet|overlay|^steam$|steamerror|unitycrashhandler|epicgameslauncher|riotclient|^battle\.net|ubisoftconnect|eadesktop|galaxyclient|xboxpcapp|gamebar|editor|tool|modupload|uploader|extractor|sdk|server|dedicated|config|settings|modmanager|mod_manager|benchmark|^leagueclient|^vgc$|^vgtray$|gameguard|gamemon|xigncode|^ace-|anticheatexpert|faceit|^bedaisy|blizzarderror|voiceproxy|^agent$|^hyp$|gamelaunchhelper|^play(gtav|rdr2)$'){ return $false }
     return $true
 }
 function Test-UnrealGameName {
@@ -122,12 +122,19 @@ function Get-GameTitleFromPath {
     # 5.28.9 (CEO, I6): the game's name people know - its install folder in the library ("...\steamapps\common\Lightyear
     # Frontier\FarMech\Binaries\Win64\FarMech-Win64-Shipping.exe" -> "Lightyear Frontier"), so the starter
     # (LightyearFrontier.exe) and the real game (FarMech-Win64-Shipping.exe) are one game. '' when there is no library folder.
+    # 5.28.9 (CEO, #78): ONLY the folder right under a game store's own library (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot,
+    # Rockstar, Amazon, HoYoPlay) - never a folder called "Games" of the user's own ("D:\Games\Jane Smith\..."), never
+    # anything under C:\Users\<name>, and never a folder name with the Windows user name or PC name in it.
     param([string]$Path)
     if([string]::IsNullOrWhiteSpace($Path)){ return '' }
-    $m=[regex]::Match($Path,'(?i)\\(?:steamapps\\common|epic games|gog games|gog galaxy\\games|xboxgames|ea games|ubisoft game launcher\\games|riot games|rockstar games|amazon games\\library|hoyoplay\\games|games)\\(?<t>[^\\]+)\\')
+    if($Path -match '(?i)^[a-z]:\\users\\'){ return '' }
+    $m=[regex]::Match($Path,'(?i)\\(?:steamapps\\common|epic games|gog games|gog galaxy\\games|xboxgames|ea games|ubisoft game launcher\\games|riot games|rockstar games|amazon games\\library|hoyoplay\\games)\\(?<t>[^\\]+)\\')
     if(-not $m.Success){ return '' }
     $t=$m.Groups['t'].Value.Trim()
     if($t -match '(?i)^(content|binaries|win64|bin|game|games)$'){ return '' }
+    $skip=@('desktop','laptop','user','users','admin','administrator','owner','home','win','windows','computer','default','public','guest')
+    $lt=($t.ToLowerInvariant() -replace '[^a-z0-9]','')
+    foreach($w in @(@($env:USERNAME,$env:COMPUTERNAME) | ForEach-Object { ([string]$_).ToLowerInvariant() -split '[^a-z0-9]+' })){ if($w.Length -ge 3 -and $w -notin $skip -and $lt.Contains($w)){ return '' } }
     return $t
 }
 function Select-GameHit {
@@ -203,10 +210,12 @@ function Get-GameSnapshot {
         if($hits.Count){
             $fg=0; try{ $w=[YumRamForegroundNative]::GetForegroundWindow(); if($w -ne [IntPtr]::Zero){ $u=[uint32]0; [void][YumRamForegroundNative]::GetWindowThreadProcessId($w,[ref]$u); $fg=[int]$u } }catch{}
             $c=Select-GameHit -Hits $hits.ToArray() -ForegroundPid $fg
-            if($null -ne $c){ return [pscustomobject]@{ProcessId=[int]$c.ProcessId;ProcessName=[string]$c.ProcessName;Title=[string]$c.Title;Detected=$true} }
+            # 5.28.9 (CEO, #78): Local = an Unreal "-Shipping" program found only by its name (no store library title) - it is
+            # tracked on this PC but never shared.
+            if($null -ne $c){ return [pscustomobject]@{ProcessId=[int]$c.ProcessId;ProcessName=[string]$c.ProcessName;Title=[string]$c.Title;Detected=$true;Local=([string]::IsNullOrWhiteSpace([string]$c.Title) -and [string]$c.ProcessName -match '(?i)-(Win64|WinGDK)-Shipping$')} }
         }
     } catch {}
-    return [pscustomobject]@{ProcessId=0;ProcessName=$null;Title='';Detected=$false}
+    return [pscustomobject]@{ProcessId=0;ProcessName=$null;Title='';Detected=$false;Local=$false}
 }
 
 try {

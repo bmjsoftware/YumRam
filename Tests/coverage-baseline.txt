@@ -152,7 +152,6 @@ Set-YumGamePowerNote
 Get-YumCpuZoneTempC
 Get-YumGameExePath
 Get-YumGameFloorGB
-Get-YumGameSessionPath
 Set-YumGameGpuPreference
 Set-YumGameSessionValue
 # Core\Guard.ps1

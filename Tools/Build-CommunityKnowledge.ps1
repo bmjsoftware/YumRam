@@ -55,7 +55,7 @@ foreach($g in @($unique | Group-Object { Get-YumCpuKey ([string]$_.Machine.Cpu) 
 $hidden=@($cpus | Where-Object { [int]$_.Contributors -lt $MinPcs }).Count
 $cpus=@($cpus | Where-Object { [int]$_.Contributors -ge $MinPcs })
 # 5.28.7: real games played (opt-in), per game and memory group, for every YUMRAM to use (Core\Games.ps1).
-$gameSubs=@($subs | Where-Object { [string]$_.Kind -eq 'yumram-game-sessions' -and -not (Test-YumGameSessionsPayload -Payload $_) })
+$gameSubs=@($subs | Where-Object { [string]$_.Kind -eq 'yumram-game-sessions' -and -not (Test-YumGameSessionsPayload -Payload $_ -PersonalWords @()) })   # @(): not this PC's names - the senders' were checked on their PCs
 $games=@(New-YumGameKnowledge -Submissions $gameSubs -AuthorOf $authorOf -MinPcs $MinPcs)
 $doc=[ordered]@{Schema=1;Updated=(Get-Date).ToString('yyyy-MM-dd');Note='Combined YUMRAM game results (medians and counts only). Built by Tools/Build-CommunityKnowledge.ps1 from opt-in results. Only CPUs and games with 3 or more contributing PCs are listed.';Cpus=$cpus;Games=$games}
 ConvertTo-Json -InputObject $doc -Depth 8 | Set-Content -LiteralPath $Out -Encoding UTF8
