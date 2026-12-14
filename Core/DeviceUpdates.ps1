@@ -92,42 +92,107 @@ function Get-YumDeviceMatchIds {
     return $out.ToArray()
 }
 
+function Get-YumDriverTitleVersion {
+    # 5.28.9 (CEO, TODO 66): a Windows Update driver's version. Windows Update has no version field for a driver (only its
+    # date, DriverVerDate); the version is the one in the update's name ("NVIDIA - Display - 32.0.15.7000"). '' = none.
+    param([string]$Title)
+    $m=[regex]::Matches([string]$Title,'(?<![\d.])\d+(?:\.\d+){2,3}(?![\d.])')
+    if($m.Count){ return $m[$m.Count-1].Value }
+    return ''
+}
+
+function Test-YumDriverIsNewer {
+    # 5.28.9 (CEO, TODO 66): a Windows Update driver counts as newer only when it really is - the driver date first, then
+    # the version. A later date = newer; an earlier date = not newer; the same date = newer only with a higher version
+    # (the same or a lower version, or no version to compare, = not newer). Without both dates the versions decide; with
+    # nothing at all to compare, Windows Update's own offer stands (it offers a driver only where it ranks above the
+    # installed one).
+    param($InstalledDate=$null,[string]$InstalledVersion='',$OfferDate=$null,[string]$OfferVersion='')
+    $day={ param($v) if($null -eq $v -or [string]$v -eq ''){ return $null }; try{ $d=([datetime]$v).Date; if($d -eq [datetime]::MinValue){ return $null }; return $d }catch{ return $null } }
+    $ver={ param([string]$v) $m=[regex]::Match([string]$v,'\d+(?:\.\d+){1,3}'); if(-not $m.Success){ return $null }; $p=@($m.Value -split '\.'); while($p.Count -lt 4){ $p+='0' }; try{ return [version]($p -join '.') }catch{ return $null } }
+    $iD=& $day $InstalledDate; $oD=& $day $OfferDate; $iV=& $ver $InstalledVersion; $oV=& $ver $OfferVersion
+    if($null -ne $iD -and $null -ne $oD){
+        if($oD -gt $iD){ return $true }
+        if($oD -lt $iD){ return $false }
+        return ($null -ne $iV -and $null -ne $oV -and $oV -gt $iV)
+    }
+    if($null -ne $iV -and $null -ne $oV){ return ($oV -gt $iV) }
+    return $true
+}
+
 function Find-YumDriverUpdateMatch {
     # 5.28.9 (TODO 66): which waiting Windows Update driver is made for this device. The driver's hardware ID has to be
     # one of the device's own IDs (Get-YumDeviceMatchIds; the more specific the ID, the better the match, then the newest).
-    # A device without IDs is matched by the driver's model name and class. Hidden updates (hidden in Windows Update on
-    # purpose) and drivers older than the installed one are never picked. $null = no driver for this device.
-    param([object[]]$Updates=@(),[string[]]$HardwareIds=@(),[string]$Model='',[string]$Class='Display',$InstalledDate=$null)
+    # CEO: only a driver made for this exact device's hardware IDs - a device without IDs gets none. Hidden updates
+    # (hidden in Windows Update on purpose) and drivers that are not really newer (Test-YumDriverIsNewer: date, then
+    # version) are never picked. $null = no driver for this device.
+    param([object[]]$Updates=@(),[string[]]$HardwareIds=@(),$InstalledDate=$null,[string]$InstalledVersion='')
     $val={ param($o,[string]$n) if($null -ne $o -and $o.PSObject.Properties[$n]){ $o.$n }else{ $null } }
     $ids=@($HardwareIds | Where-Object { [string]$_ } | ForEach-Object { ([string]$_).Trim().ToUpperInvariant() })
-    $since=$null; if($null -ne $InstalledDate){ try{ $since=([datetime]$InstalledDate).Date }catch{} }
+    if(-not $ids.Count){ return $null }
     $best=$null; $bestRank=[int]::MaxValue; $bestDate=[datetime]::MinValue
     foreach($u in @($Updates | Where-Object { $null -ne $_ })){
         if([bool](& $val $u 'Hidden')){ continue }
         $rank=-1
-        if($ids.Count){ $hw=([string](& $val $u 'HardwareId')).Trim().ToUpperInvariant(); if($hw){ $rank=[array]::IndexOf([string[]]$ids,$hw) } }
-        elseif($Model -and ([string](& $val $u 'Model')).Trim() -ieq $Model.Trim() -and (-not $Class -or [string](& $val $u 'Class') -ieq $Class)){ $rank=0 }
+        $hw=([string](& $val $u 'HardwareId')).Trim().ToUpperInvariant(); if($hw){ $rank=[array]::IndexOf([string[]]$ids,$hw) }
         if($rank -lt 0){ continue }
         $d=[datetime]::MinValue; $ud=& $val $u 'Date'; if($null -ne $ud){ try{ $d=[datetime]$ud }catch{} }
-        if($null -ne $since -and $d -ne [datetime]::MinValue -and $d.Date -lt $since){ continue }
+        if(-not (Test-YumDriverIsNewer -InstalledDate $InstalledDate -InstalledVersion $InstalledVersion -OfferDate $ud -OfferVersion (Get-YumDriverTitleVersion -Title ([string](& $val $u 'Title'))))){ continue }
         if($rank -lt $bestRank -or ($rank -eq $bestRank -and $d -gt $bestDate)){ $best=$u; $bestRank=$rank; $bestDate=$d }
     }
     return $best
 }
 
+function Test-YumWuDriversBlocked {
+    # 5.28.9 (CEO, TODO 66): is Windows Update set not to offer drivers on this PC (group policy "Do not include drivers
+    # with Windows Updates": HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate, ExcludeWUDriversInQualityUpdate = 1)?
+    # Read-only. -Read = a stand-in reader for tests (returns the value, $null = not set).
+    param([scriptblock]$Read=$null)
+    if($null -eq $Read){ $Read={ try{ (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ExcludeWUDriversInQualityUpdate' -ErrorAction Stop).ExcludeWUDriversInQualityUpdate }catch{ $null } } }
+    $v=$null; try{ $v=& $Read }catch{}
+    try{ return ($null -ne $v -and [int]$v -eq 1) }catch{ return $false }
+}
+
 function Resolve-YumDriverSearch {
     # 5.28.9 (TODO 66): Windows Update's answer for one device, in plain words. Found = a driver to install with YUMRAM.
-    param($Device,$Offers)
+    # -PolicyRead: a stand-in for the policy read (Test-YumWuDriversBlocked) in tests.
+    param($Device,$Offers,[scriptblock]$PolicyRead=$null)
     $val={ param($o,[string]$n) if($null -ne $o -and $o.PSObject.Properties[$n]){ $o.$n }else{ $null } }
     if($null -eq $Offers -or -not [bool](& $val $Offers 'Available')){
         $note=[string](& $val $Offers 'Note'); if(-not $note){ $note='Windows Update gave no answer.' }
         return [pscustomobject]@{Found=$false;Answered=$false;Update=$null;Text=$note}
     }
-    $u=Find-YumDriverUpdateMatch -Updates @(& $val $Offers 'Items') -HardwareIds @(& $val $Device 'HardwareIds' | Where-Object { $null -ne $_ }) -Model ([string](& $val $Device 'Name')) -InstalledDate (& $val $Device 'Date')
-    if($null -eq $u){ return [pscustomobject]@{Found=$false;Answered=$true;Update=$null;Text='Windows has no newer driver for this device.'} }
+    $ids=@(& $val $Device 'HardwareIds' | Where-Object { [string]$_ })
+    if(-not $ids.Count){ return [pscustomobject]@{Found=$false;Answered=$true;Update=$null;Text='YUMRAM could not read this device''s hardware IDs, so it cannot pick a driver made for it.'} }
+    $u=Find-YumDriverUpdateMatch -Updates @(& $val $Offers 'Items') -HardwareIds $ids -InstalledDate (& $val $Device 'Date') -InstalledVersion ([string](& $val $Device 'Version'))
+    if($null -eq $u){
+        $txt=if(Test-YumWuDriversBlocked -Read $PolicyRead){ 'Windows Update is set not to offer drivers on this PC.' }else{ 'Windows has no newer driver for this device.' }
+        return [pscustomobject]@{Found=$false;Answered=$true;Update=$null;Text=$txt}
+    }
     return [pscustomobject]@{Found=$true;Answered=$true;Update=$u;Text=('Windows Update has a newer driver for this device: {0}.' -f $u.Title)}
 }
 
+function Get-YumDriverUpdateLabel {
+    # 5.28.9 (CEO, TODO 66): a driver update's name and version as Windows Update gives them, for the questions before it
+    # is installed. A graphics line found by the search also names the card.
+    param($Row)
+    $u=$Row.Data; $title=''; try{ $title=[string]$u.Title }catch{}
+    $v=Get-YumDriverTitleVersion -Title $title
+    $lbl=('{0} (version {1})' -f $title,$(if($v){$v}else{'not given by Windows Update'}))
+    if([string]$Row.Name -and [string]$Row.Name -ne $title){ $lbl=('{0}: {1}' -f $Row.Name,$lbl) }
+    return $lbl
+}
+
+function Get-YumDriverInstallText {
+    # 5.28.9 (CEO, TODO 66): the question before one driver update is installed - its name and version exactly as Windows
+    # Update gives them, the device it is for, and that nothing else is installed.
+    param($Row)
+    $u=$Row.Data; $title=''; try{ $title=[string]$u.Title }catch{}
+    $v=Get-YumDriverTitleVersion -Title $title
+    $date=''; try{ if($u.PSObject.Properties['Date'] -and $u.Date){ $date=([datetime]$u.Date).ToString('d MMM yyyy',[Globalization.CultureInfo]::InvariantCulture) } }catch{}
+    $for=''; if([string]$Row.Name -and [string]$Row.Name -ne $title){ $for=("`nFor: {0}" -f ([string]$Row.Name -replace '^Graphics:\s*','')) }
+    return ("Install this driver update?`n`nDriver: {0}`nVersion: {1}{2}{3}`n`nOnly this update is installed. Windows asks for administrator permission first. Where System Restore is on, YUMRAM makes a restore point before installing. A restart may be needed." -f $title,$(if($v){$v}else{'not given by Windows Update'}),$(if($date){"`nDate: $date"}else{''}),$for)
+}
 function Find-YumDeviceDriverUpdate {
     # 5.28.9 (TODO 66): "Look for a driver in Windows Update" - Windows Update's own search for drivers that are not
     # installed yet, matched to this device. Read-only; on its own thread with a time limit (Get-YumDriverOffers).

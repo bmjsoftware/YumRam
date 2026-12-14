@@ -108,12 +108,32 @@ Assert-That ($null -eq (Find-YumDriverUpdateMatch -Updates @($do.Items) -Hardwar
 $hid=@($do.Items | ForEach-Object { $c=$_.PSObject.Copy(); if($c.UpdateId -like 'cccc*'){ $c.Hidden=$true }; $c })
 Assert-That ((Find-YumDriverUpdateMatch -Updates $hid -HardwareIds $g[0].HardwareIds).UpdateId -like 'dddd*') 'A driver hidden in Windows Update is skipped.'
 Assert-That ($null -eq (Find-YumDriverUpdateMatch -Updates @($do.Items) -HardwareIds $g[0].HardwareIds -InstalledDate ([datetime]'2026-12-01'))) 'A driver older than the installed one is never offered.'
-Assert-That ((Find-YumDriverUpdateMatch -Updates @($do.Items) -Model 'amd radeon rx 6600').UpdateId -like 'eeee*') 'A device without IDs: matched by the driver''s model and class.'
+# 5.28.9 (CEO): only a driver made for this exact device - a device whose IDs could not be read gets none.
+Assert-That ($null -eq (Find-YumDriverUpdateMatch -Updates @($do.Items) -HardwareIds @())) 'A device without IDs is never matched by name.'
+$noIds=Resolve-YumDriverSearch -Device ([pscustomobject]@{Name='AMD Radeon RX 6600';Version='31.0';Date=$null;HardwareIds=@()}) -Offers $do
+Assert-That (-not $noIds.Found -and $noIds.Text -match 'could not read this device''s hardware IDs') ('No IDs: says so ({0}).' -f $noIds.Text)
+# Newer = the driver date first, then the version (QA).
+Assert-That (Test-YumDriverIsNewer -InstalledDate '2026-01-01' -InstalledVersion '32.0.15.6000' -OfferDate '2026-02-01' -OfferVersion '31.0.1.1') 'A later date is newer (whatever the version says).'
+Assert-That (-not (Test-YumDriverIsNewer -InstalledDate '2026-02-01' -InstalledVersion '31.0' -OfferDate '2026-01-01' -OfferVersion '32.0.15.7000')) 'An earlier date is not newer, even with a higher version.'
+Assert-That ((Test-YumDriverIsNewer -InstalledDate '2026-02-01' -InstalledVersion '32.0.15.6000' -OfferDate '2026-02-01' -OfferVersion '32.0.15.7000') -and -not (Test-YumDriverIsNewer -InstalledDate '2026-02-01' -InstalledVersion '32.0.15.7000' -OfferDate '2026-02-01' -OfferVersion '32.0.15.7000') -and -not (Test-YumDriverIsNewer -InstalledDate '2026-02-01' -InstalledVersion '32.0.15.7000' -OfferDate '2026-02-01')) 'The same date: newer only with a higher version (same, lower or unknown = not newer).'
+Assert-That ((Test-YumDriverIsNewer -InstalledVersion '31.0.1' -OfferVersion '31.0.2') -and -not (Test-YumDriverIsNewer -InstalledVersion '31.0.2' -OfferVersion '31.0.1') -and (Test-YumDriverIsNewer)) 'Without dates the versions decide; with nothing to compare Windows Update''s own offer stands.'
+Assert-That ((Get-YumDriverTitleVersion -Title 'NVIDIA - Display - 32.0.15.7000') -eq '32.0.15.7000' -and (Get-YumDriverTitleVersion -Title 'Intel - Display') -eq '') 'The version comes from the update''s name (Windows Update has no version field).'
+# Windows Update told not to offer drivers (group policy): said plainly. Read-only, stand-in reader.
+$blocked=Resolve-YumDriverSearch -Device ([pscustomobject]@{Name='Intel Iris Xe Graphics';Version='31.0';Date=$null;HardwareIds=@('PCI\VEN_8086&DEV_9A49')}) -Offers $do -PolicyRead { 1 }
+Assert-That ($blocked.Text -eq 'Windows Update is set not to offer drivers on this PC.') ('Policy ExcludeWUDriversInQualityUpdate: {0}' -f $blocked.Text)
+Assert-That ((Test-YumWuDriversBlocked -Read { 1 }) -and -not (Test-YumWuDriversBlocked -Read { 0 }) -and -not (Test-YumWuDriversBlocked -Read { $null }) -and -not (Test-YumWuDriversBlocked -Read { throw 'x' })) 'Only the value 1 counts as blocked.'
+# Before installing: its name, version, date and device; only it is installed; the restore point only where System Restore is on.
+$ir=[pscustomobject]@{Name='Graphics: NVIDIA GeForce RTX 3050 Laptop GPU';Area='Driver';Action='wu';Data=[pscustomobject]@{Title='NVIDIA - Display - 32.0.15.7000';Date=[datetime]'2026-11-20';UpdateId='cccc'}}
+$it=Get-YumDriverInstallText -Row $ir
+Assert-That ($it -match 'Driver: NVIDIA - Display - 32\.0\.15\.7000' -and $it -match 'Version: 32\.0\.15\.7000' -and $it -match 'Date: 20 Nov 2026' -and $it -match 'For: NVIDIA GeForce RTX 3050 Laptop GPU' -and $it -match 'Only this update is installed' -and $it -match 'Where System Restore is on, YUMRAM makes a restore point') ('Install question: {0}' -f $it)
+Assert-That ((Get-YumDriverUpdateLabel -Row $ir) -eq 'Graphics: NVIDIA GeForce RTX 3050 Laptop GPU: NVIDIA - Display - 32.0.15.7000 (version 32.0.15.7000)') 'The Update selected list names the driver and its version.'
+$up=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\UpdatesPage.ps1'))
+Assert-That ($up -match "\}else\{ Get-YumDriverInstallText -Row \`$r \}" -and $up -match 'Get-YumDriverUpdateLabel -Row \$_') 'The page asks with these texts (one driver, and Update selected).'
 
 # The answers people read.
 $found=Resolve-YumDriverSearch -Device $g[0] -Offers $do
 Assert-That ($found.Found -and $found.Update.UpdateId -like 'cccc*' -and $found.Text -eq 'Windows Update has a newer driver for this device: NVIDIA - Display - 32.0.15.7000.') ('Found: {0}' -f $found.Text)
-$none=Resolve-YumDriverSearch -Device ([pscustomobject]@{Name='Intel Iris Xe Graphics';Version='31.0';Date=$null;HardwareIds=@('PCI\VEN_8086&DEV_9A49')}) -Offers $do
+$none=Resolve-YumDriverSearch -Device ([pscustomobject]@{Name='Intel Iris Xe Graphics';Version='31.0';Date=$null;HardwareIds=@('PCI\VEN_8086&DEV_9A49')}) -Offers $do -PolicyRead { $null }
 Assert-That (-not $none.Found -and $none.Answered -and $none.Text -eq 'Windows has no newer driver for this device.') ('Not found: the plain sentence ({0}).' -f $none.Text)
 $noAns=Resolve-YumDriverSearch -Device $g[0] -Offers $doOff
 Assert-That (-not $noAns.Found -and -not $noAns.Answered -and $noAns.Text -eq 'No internet connection to Windows Update.') 'No answer: says why.'
