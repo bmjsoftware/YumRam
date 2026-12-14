@@ -219,7 +219,7 @@ Test-Plain 'Engine words reach the screen plain' {
     Assert-That ((Get-YumLookupActionWords 'Research/review before management') -ceq 'Look it up before YUMRAM manages it') 'Actions in plain words.'
     Assert-That ((Get-YumLookupActionWords 'Research quarantine queue') -ceq 'YUMRAM leaves it alone until it is sure what it is.') 'An action that cannot be said plainly gets the plain fallback.'
     Assert-That ((Get-YumLookupDetailWords -Text '') -ceq '' -and (Test-YumLookupWordsPlain 'Lookup finished') -and -not (Test-YumLookupWordsPlain 'Item quarantined') -and -not (Test-YumLookupWordsPlain 'cached research')) 'The family check.'
-    Assert-That ((Get-YumLookupDetailWords -Text 'Publisher corroborated by registry; Evidence score: 40 (Weak)') -ceq 'Publisher confirmed by registry; Match score: 40 (Weak)') 'Clues in plain words.'
+    Assert-That ((Get-YumLookupDetailWords -Text 'Publisher corroborated by registry; Evidence score: 40 (Weak)') -ceq 'The publisher matches the installed programs list; Match score: 40 (Weak)') 'Clues in plain words.'
     Assert-That ((Get-YumOrganizeLabel -Category 'Unknown / Quarantine for Review') -ceq 'Not identified') 'Never "quarantine" on this page.'
     # Every place that shows an engine value goes through its function.
     $raw=[regex]::Matches($dx,'ConvertTo-YumPlainLookupText').Count
@@ -231,7 +231,13 @@ Test-Plain 'Engine words reach the screen plain' {
     Assert-That ([regex]::Matches($dx,'Text=\(?\$(message|liveMessage)\b|-f \$index,\$total,\$name,\$message|SelectedAction\.Text=\[string\]\$r\.ActionLane|Text=\$r\.(ActionLane|Recommendation|ResearchReason|UnknownReason)\b').Count -eq 0) 'No raw engine message, action or reason on screen.'
     # The list shows Category and status through triggers: every stored key with a lookup word has its plain trigger.
     $ix=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Intelligence.xaml'))
-    foreach($k in 'Review Queue','Startup Inventory','Unknown / Quarantine'){ Assert-That ($ix -match ('Binding Category\}" Value="'+[regex]::Escape($k)+'"><Setter TargetName="CatText"')) ("The list says {0} plainly." -f $k) }
+    # Every Category value assigned anywhere in Core or UI: plain as it is, or the Kind column has a trigger for it (QA).
+    $cats=@(foreach($rf in (Get-ChildItem (Join-Path $repoRoot 'Core') -Filter *.ps1)+(Get-ChildItem (Join-Path $repoRoot 'UI') -Filter *.ps1)){ foreach($m in [regex]::Matches([IO.File]::ReadAllText($rf.FullName),"\bCategory\s*(=|-NotePropertyValue)\s*'([^']+)'")){ $m.Groups[2].Value } }) | Select-Object -Unique
+    Assert-That (@($cats).Count -gt 10 -and $cats -contains 'Startup Inventory') ("The stored categories were read ({0})." -f @($cats).Count)
+    foreach($k in $cats){ if($k -match $family){ Assert-That ($ix -match ('Binding Category\}" Value="'+[regex]::Escape($k)+'"><Setter TargetName="CatText"')) ("The Kind column says {0} plainly." -f $k) } }
+    # QA's clumsy lines read as whole sentences.
+    $read=@{ 'Existing protected classification'='Already known as protected'; 'Startup inventory source'='Found in the startup entries'; 'Research completed; identity unresolved'='Looked up; not identified'; 'Not Researched'='Not looked up yet'; 'Signer matches publisher evidence'='Signer matches the publisher' }
+    foreach($k in $read.Keys){ Assert-That ((Get-YumLookupDetailWords -Text $k) -ceq $read[$k]) ("Reads well: {0}" -f $k) }
     foreach($k in 'Not Researched','Needs Research','Research Error','Researching','Researching Local','Researching Online','Cached'){ Assert-That ($ix -match ('Binding ResearchStatus\}" Value="'+[regex]::Escape($k)+'"><Setter TargetName="StText"')) ("The list says {0} plainly." -f $k) }
     Assert-That ($ix -notmatch '(?i)(Text|Content|ToolTip|Header|Title|Property="Text" Value)="[^"]*quarantin') 'Never "quarantine" on this page.'
 }
