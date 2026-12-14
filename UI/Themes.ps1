@@ -321,6 +321,55 @@ function Get-YumThemeCards {
     }
 }
 
+function Get-YumThemeCardMove {
+    # 5.28.9 (T1 addendum, CEO): the card an arrow key goes to, from the cards' Row / Column (Get-YumThemeCards).
+    # Left / Right: the card before / after in the list (row by row); Up / Down: the row above / below, same column, or
+    # that row's last card (Follow Windows sits alone on the first row); Home / End: first / last. Pure (tests use it).
+    param($Cards,[string]$From,[string]$Key)
+    $all=@($Cards | Where-Object { $null -ne $_ }); if(-not $all.Count){ return '' }
+    $i=-1; for($j=0;$j -lt $all.Count;$j++){ if([string]$all[$j].Name -eq $From){ $i=$j; break } }
+    if($i -lt 0){ return [string]$all[0].Name }
+    $cur=$all[$i]
+    switch($Key){
+        'Home' { return [string]$all[0].Name }
+        'End' { return [string]$all[$all.Count-1].Name }
+        'Left' { return [string]$all[[math]::Max(0,$i-1)].Name }
+        'Right' { return [string]$all[[math]::Min($all.Count-1,$i+1)].Name }
+        { $_ -eq 'Up' -or $_ -eq 'Down' } {
+            $row=[int]$cur.Row+$(if($Key -eq 'Down'){1}else{-1})
+            $inRow=@($all | Where-Object { [int]$_.Row -eq $row } | Sort-Object { [int]$_.Column })
+            if(-not $inRow.Count){ return [string]$cur.Name }
+            $hit=@($inRow | Where-Object { [int]$_.Column -eq [int]$cur.Column })
+            if($hit.Count){ return [string]$hit[0].Name }
+            return [string]$inRow[$inRow.Count-1].Name
+        }
+    }
+    return [string]$cur.Name
+}
+
+function Show-YumThemeCardInView {
+    # 5.28.9 (T1 addendum, CEO): the picked card is scrolled into view (on open, on a pick, on an arrow key). -Focus also
+    # moves the keyboard focus to it.
+    param($List,[switch]$Focus)
+    if($null -eq $List -or $null -eq $List.SelectedItem){ return $false }
+    $c=$List.ItemContainerGenerator.ContainerFromItem($List.SelectedItem); if($null -eq $c){ return $false }
+    $c.BringIntoView(); if($Focus){ [void]$c.Focus() }
+    return $true
+}
+
+function Move-YumThemeCardSelection {
+    # 5.28.9 (T1 addendum, CEO): Settings > Appearance - an arrow key (Home / End) picks the card in that direction and
+    # brings it into view. $true when the key was used.
+    param($List,[string]$Key)
+    $cards=@($List.ItemsSource); if(-not $cards.Count){ return $false }
+    $from=''; if($null -ne $List.SelectedItem){ $from=[string]$List.SelectedItem.Name }
+    $to=Get-YumThemeCardMove -Cards $cards -From $from -Key $Key
+    $it=@($cards | Where-Object { [string]$_.Name -eq $to } | Select-Object -First 1); if(-not $it.Count){ return $false }
+    if(-not [object]::ReferenceEquals($List.SelectedItem,$it[0])){ $List.SelectedItem=$it[0] }
+    [void](Show-YumThemeCardInView -List $List -Focus)
+    return $true
+}
+
 function Get-YumThemeNoteState {
     # 5.28.9 (T1, CEO): what the Theme box says. Note = the line under the cards; Bar = the note at the top of the box
     # (with Restart now) while the saved theme is not the one showing. Selected = the picked card, Saved = the config's
