@@ -122,6 +122,7 @@ static class YumramSetup
         // 5.28.5: never install over a development copy (a git folder, or a worktree where .git is a file).
         if (Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git"))) throw new IOException("This folder is a development copy of YUMRAM (git); choose another folder. Nothing was changed: " + dir);
         string staging = dir + ".setup-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        string installed = Version;   // 5.28.9: Settings > Apps shows the package's own VERSION
         try
         {
             YumZip.SafeZip.ExtractToNewFolder(Payload(), staging);
@@ -129,6 +130,7 @@ static class YumramSetup
                 if (!File.Exists(Path.Combine(staging, need))) throw new InvalidDataException("The installer package is incomplete (" + need + " missing). Nothing was changed.");
             string v = File.ReadAllText(Path.Combine(staging, "VERSION")).Trim();
             if (Version != "?" && Version != "" && v != Version) throw new InvalidDataException("The package says version " + v + " but the installer is " + Version + ". Nothing was changed.");
+            installed = v;
             Directory.CreateDirectory(dir);
             bool upgrade = File.Exists(Path.Combine(dir, @"App\YUMRAM.ps1"));
             string previous = Path.Combine(dir, ".previous"), fresh = Path.Combine(dir, ".previous-new");
@@ -156,7 +158,7 @@ static class YumramSetup
             using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM"))
             {
                 k.SetValue("DisplayName", "YUMRAM");
-                k.SetValue("DisplayVersion", Version);
+                k.SetValue("DisplayVersion", installed);
                 k.SetValue("Publisher", "YUMRAM contributors");
                 k.SetValue("DisplayIcon", exe + ",0");
                 k.SetValue("InstallLocation", dir);

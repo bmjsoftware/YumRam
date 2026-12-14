@@ -66,7 +66,7 @@ foreach($n in 'threat-db','uninstall-backups','scan-quarantine'){ Assert-That ($
 Assert-That ($patterns -contains 'icon-*.ico') 'Themed icons (icon-<colour>.ico) must be removed'
 
 # The VPN: tunnels stopped and removed, the free VPN's device forgotten, a declined prompt explained.
-Assert-That ($cs -match 'RemoveVpn\(rootFull') 'Uninstall must call RemoveVpn'
+Assert-That ($cs -match 'ForgetWarpDevice\(rootFull\);' -and $cs -match 'RemoveAdminParts\(rootFull, ' -and $cs -match '\? VpnRemovalPart : null') 'Uninstall must remove the VPN (in the one administrator step)'
 Assert-That ($cs -match "YumTunnel\$\*" -and $cs -match "sc\.exe'?\)? delete") 'Uninstall must stop and delete the YumTunnel services'
 Assert-That ($cs -match 'Remove-YumWarpRegistration') 'Uninstall must forget the free VPN device at Cloudflare'
 Assert-That ($cs -match 'administrator prompt was declined') 'A declined administrator prompt must be explained'

@@ -363,6 +363,40 @@ function Test-YumSourceCheckout {
     try{ return ([bool]$Root -and (Test-Path -LiteralPath (Join-Path $Root '.git'))) }catch{ return $false }
 }
 
+function Sync-YumAppsEntryVersion {
+    # 5.28.9: the version in Settings > Apps could stay stale after in-app updates - when the updater's write
+    # (Launcher\YumramLauncher.cs SetAppsVersion) failed, an empty catch hid why. At every
+    # start - the first, not elevated instance and the administrator one - YUMRAM keeps the entry's version in step with
+    # its folder's VERSION, and logs why when it cannot. Only DisplayVersion is ever written, and only when the entry
+    # points at this YUMRAM's folder. Returns 'set', 'same', 'no entry', 'other folder', 'no version' or 'failed'.
+    param([string]$InstallRoot=(Get-YumInstallRoot))
+    $root=([string]$InstallRoot).TrimEnd('\')
+    $verFile=$(if($root){ Join-Path $root 'VERSION' }else{ '' })
+    if(-not $verFile -or -not [IO.File]::Exists($verFile)){ return 'no version' }
+    $rights={ $a='?'; try{ $a=$(if(Test-YumIsElevated){'administrator'}else{'not administrator'}) }catch{}; '{0}, {1}' -f $a,$(if([Environment]::Is64BitProcess){'64-bit'}else{'32-bit'}) }
+    $k=$null
+    try{
+        $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM',$true)
+        if($null -eq $k){ return 'no entry' }
+        $loc=([string]$k.GetValue('InstallLocation','')).TrimEnd('\')
+        # The same folder written two ways is the same folder (a short 8.3 name and its long form - GetFullPath expands it).
+        $full={ param([string]$p) if(-not $p){ return '' }; try{ return [IO.Path]::GetFullPath($p).TrimEnd('\') }catch{ return $p.TrimEnd('\') } }
+        if(-not [string]::Equals((& $full $loc),(& $full $root),[StringComparison]::OrdinalIgnoreCase)){
+            Write-YumLog ('Apps entry: it points at "{0}", not at "{1}"; left as it is [{2}].' -f $loc,$root,(& $rights))
+            return 'other folder'
+        }
+        $v=([IO.File]::ReadAllText($verFile)).Trim()
+        $old=[string]$k.GetValue('DisplayVersion','')
+        if([string]::Equals($old,$v,[StringComparison]::Ordinal)){ return 'same' }
+        $k.SetValue('DisplayVersion',$v)
+        Write-YumLog ('Apps entry: version {0} -> {1} [{2}].' -f $(if($old){$old}else{'(none)'}),$v,(& $rights))
+        return 'set'
+    }catch{
+        Write-YumLog ('Apps entry: could not set the version ({0}: {1}) [{2}].' -f $_.Exception.GetType().Name,$_.Exception.Message,(& $rights))
+        return 'failed'
+    }finally{ if($k){ $k.Close() } }
+}
+
 function Test-YumAutoUpdateEnabled {
     # 5.15.3 (user: "whenever an update is available it should get updated"). On unless turned off in Settings.
     if(Test-YumSourceCheckout){ return $false }
