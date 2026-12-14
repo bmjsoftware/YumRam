@@ -270,7 +270,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [x] **5.28.8 #5 (OnAccent) - also Follow Windows' accent** (done 2026-12-12): button text 4.5:1 at rest, hover and
   pressed in all 17 themes; a Windows accent too close to the window is shaded (the owner's orange FF8C00 on light
   Windows becomes B16100: 4.18:1 on the window, white text 4.59:1); status colours 4.5:1; System exception dropped.
-- [ ] **5.28.9 - the results server combines shared results itself** (owner via CEO, 2026-12-12: "Yes, automatic"; start
+- [x] (done on pr/game-results, #78, 2026-12-14: daily cron -> month:<yyyy-mm> running totals -> summary:public at GET /summary + summary:overview counts; the builder reads /summary; YUMRAM itself still reads the GitHub file - reading /summary would be a new network call, not done) **5.28.9 - the results server combines shared results itself** (owner via CEO, 2026-12-12: "Yes, automatic"; start
   after the 5.28.8 freeze work): a daily Cloudflare cron in Server/community-worker.js builds Cpus/Games numbers in the
   Community/cpu-community.json shape from the sub: entries - only groups of 3+ different PCs, medians and counts only -
   into KV, served at public GET /summary; a private counts-only overview key for the CEO's Monday report (tell the CEO
@@ -327,7 +327,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 - [ ] **5.30.0 - Game smoothness** (CEO 2026-12-14, design only, no code yet): average FPS, 1% lows and stutter count
   per game (frame times via ETW, PresentMon-style, no injection). Needs a safe way to open the trace (admin service or
   Performance Log Users) and a security review.
-- [ ] **5.28.9 - results server: remove /export** (CEO 2026-12-13): under the "Yes, automatic" plan nobody downloads
+- [x] (done on pr/game-results, #78, 2026-12-14; Game Stats reads KV with a read-only token, Tools\CommunityKv.ps1) **5.28.9 - results server: remove /export** (CEO 2026-12-13): under the "Yes, automatic" plan nobody downloads
   individual results, so take the /export route (and exportAllowed) out of Server/community-worker.js; the CEO deletes
   the EXPORT_TOKEN secret when that deploys. Tools/Build-CommunityKnowledge.ps1 reads an export today - decide with
   the CEO what builds Community/cpu-community.json instead - DECIDED (owner's "Yes, automatic" plan, BMJ-Software

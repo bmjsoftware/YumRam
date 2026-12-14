@@ -1,0 +1,32 @@
+{
+    "Schema":  1,
+    "Kind":  "yumram-game-sessions",
+    "App":  "5.28.8",
+    "Day":  "2026-12-14",
+    "Machine":  {
+                    "Cpu":  "Intel(R) Core(TM) i5-10400F CPU @ 2.90GHz",
+                    "CpuKey":  "intel core i5-10400f cpu @ 2.90ghz",
+                    "Cores":  8,
+                    "Threads":  16,
+                    "Hybrid":  false,
+                    "Laptop":  true,
+                    "Windows":  "26100",
+                    "Gpu":  "",
+                    "RamGB":  16
+                },
+    "Games":  [
+                  {
+                      "Game":  "REPO",
+                      "CareLevel":  "Balanced",
+                      "Sessions":  1,
+                      "Minutes":  30,
+                      "CpuAvg":  45,
+                      "CpuMax":  92,
+                      "GpuMax":  98,
+                      "LowestFreeGB":  3.4,
+                      "TopUps":  2,
+                      "HottestC":  88,
+                      "OnBattery":  false
+                  }
+              ]
+}

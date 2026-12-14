@@ -6,36 +6,34 @@ Shows the game results people chose to share (5.28.7, kind "yumram-game-sessions
 it was played, and per CPU care level the typical CPU and graphics load, lowest free memory, top-ups and heat.
 Every row is checked with Test-YumGameSessionsPayload first, like YUMRAM does before sending.
 
-Shared results are private: they live only in the maintainer's results server and are read with the EXPORT_TOKEN.
-Keep exports and spreadsheets OUTSIDE this folder (they are never committed).
+Shared results are private: they live only in the results server's Cloudflare KV store. 5.28.9: the server has no
+export any more; this reads the store through Cloudflare's own KV API with the owner's READ-ONLY API token (only the
+permission "Workers KV Storage: Read"). Keep saved copies and spreadsheets OUTSIDE this folder (never committed).
 
 Sources (any of them):
-  -Server <url> [-Token <export token>]  the YUMRAM results server (token sent as "Authorization: Bearer"; without
-                                         -Token the YUMRAM_EXPORT_TOKEN environment variable is used)
-  -ExportFile <file>                     a saved copy of that export
+  -Account <id> -Namespace <id> [-Token <token>]  the KV store (without -Token the YUMRAM_KV_READ_TOKEN environment
+                                                 variable is used; the token is sent only to api.cloudflare.com)
+  -ExportFile <file>                             a saved copy (-SaveFile)
 Options:
   -Pcs                 also list each PC (CPU, graphics card, RAM, laptop/desktop) per game
   -Csv <file>          also save the per-game table as a spreadsheet file (outside this folder)
+  -SaveFile <file>     also save the results read (for Tools\Build-CommunityKnowledge.ps1 -ExportFile; outside this folder)
 
-  powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps1 -Server https://<worker-url> -Pcs
+  powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps1 -Account <account id> -Namespace <KV namespace id> -Pcs
 #>
-param([string]$Server='',[string]$Token='',[string]$ExportFile='',[switch]$Pcs,[string]$Csv='',[switch]$PassThru)
+param([string]$Account='',[string]$Namespace='',[string]$Token='',[string]$ExportFile='',[switch]$Pcs,[string]$Csv='',[string]$SaveFile='',[switch]$PassThru)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $script:Yum=@{Config=@{Version=''}}
 . (Join-Path $root 'Core\Community.ps1')
 . (Join-Path $root 'Core\Games.ps1')   # 5.28.9: Test-YumNameHasPersonal, used by the payload check
 [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-if($Csv){ $full=[IO.Path]::GetFullPath($Csv); if($full.StartsWith(([IO.Path]::GetFullPath($root).TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)){ throw 'Save the spreadsheet outside the YUMRAM folder (shared results are never committed).' } }
+foreach($f in @($Csv,$SaveFile | Where-Object { $_ })){ $full=[IO.Path]::GetFullPath($f); if($full.StartsWith(([IO.Path]::GetFullPath($root).TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)){ throw 'Save it outside the YUMRAM folder (shared results are never committed).' } }
+. (Join-Path $PSScriptRoot 'CommunityKv.ps1')
 
 $subs=New-Object System.Collections.Generic.List[object]
-if($Server){
-    if(-not $Token){ $Token=[string]$env:YUMRAM_EXPORT_TOKEN }
-    if(-not $Token){ throw 'Give -Token or set YUMRAM_EXPORT_TOKEN (the EXPORT_TOKEN you set on the results server).' }
-    # PowerShell 5.1 hands a JSON array over as one object: store it first, then go through it.
-    $got=Invoke-RestMethod -Uri ('{0}/export' -f $Server.TrimEnd('/')) -Headers @{'User-Agent'='YUMRAM-Community-Viewer';'Authorization'=('Bearer '+$Token)}
-    foreach($x in @($got)){ $subs.Add($x) }
-}
+if($Account -or $Namespace){ foreach($x in @(Read-YumResultsKv -Account $Account -Namespace $Namespace -Token $Token)){ $subs.Add($x) } }
+if($SaveFile){ ConvertTo-Json -InputObject @($subs.ToArray()) -Depth 8 | Set-Content -LiteralPath $SaveFile -Encoding UTF8 }
 if($ExportFile){ $got=Get-Content -LiteralPath $ExportFile -Raw | ConvertFrom-Json; foreach($x in @($got)){ $subs.Add($x) } }
 $ok=@(); $rejected=0
 foreach($s in $subs){ if([string]$s.Kind -ne 'yumram-game-sessions'){ continue }; if(Test-YumGameSessionsPayload -Payload $s -PersonalWords @()){ $rejected++ }else{ $ok+=$s } }

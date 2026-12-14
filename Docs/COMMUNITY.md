@@ -22,11 +22,12 @@ Sharing is one on/off choice. Once you said yes, new sessions are sent by themse
 There is no manual send: Settings › Privacy and data › "See what is shared" only shows the text. Without a results
 server nothing is sent at all.
 
-To see what people shared (maintainer):
+To see what people shared (maintainer, "Game Stats"; 5.28.9: the server has no export, this reads its KV store through
+Cloudflare's own API with a read-only token):
 
 ```powershell
-$env:YUMRAM_EXPORT_TOKEN = '<EXPORT_TOKEN>'   # sent as an Authorization header, never in the address
-powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps1 -Server https://<worker-url> -Pcs -Csv $env:USERPROFILE\Desktop\game-results.csv
+$env:YUMRAM_KV_READ_TOKEN = '<read-only API token>'   # sent only to api.cloudflare.com, in a header
+powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps1 -Account <account id> -Namespace <KV namespace id> -Pcs -Csv $env:USERPROFILE\Desktop\game-results.csv
 ```
 
 ## For users — it is your choice
@@ -48,12 +49,14 @@ and only until your own PC has measured games — your own measurements always w
 ## For the maintainer
 
 ### Privacy: who sees what
-- **Owner only:** each person's shared results. They live only in the results server's Cloudflare KV store and are
-  read only through `GET /export` with `Authorization: Bearer <EXPORT_TOKEN>` (compared in constant time; a token in the
-  address is refused). There is no other read path. Exports and spreadsheets are saved outside the repository and are
-  never committed (`.gitignore` also blocks `yumram-results*.json`, `results-export*.json`, `game-results*.csv`).
-- **Public:** `Community/cpu-community.json` holds only combined numbers (medians and counts) for CPUs and games with
-  3 or more contributing PCs. Nothing about one person or one PC.
+- **Owner only:** each person's shared results. They live only in the results server's Cloudflare KV store. 5.28.9: the
+  server itself never serves them (no export); the owner reads the store through Cloudflare's KV API with an API token
+  that has only "Workers KV Storage: Read" (`Tools\Show-CommunityGames.ps1`). Saved copies and spreadsheets stay outside
+  the repository and are never committed (`.gitignore` also blocks `yumram-results*.json`, `results-export*.json`,
+  `game-results*.csv`). The private key `summary:overview` holds counts only (results per kind, days, PCs, rows
+  published and kept back) for the weekly report.
+- **Public:** `GET /summary` and `Community/cpu-community.json` hold only combined numbers (medians and counts) for CPUs
+  and games with 3 or more contributing PCs. Nothing about one person or one PC.
 - Shared results never go to GitHub (5.28.7 removed the old GitHub-issue route).
 
 ### Results server (users need no account)
@@ -62,16 +65,18 @@ and only until your own PC has measured games — your own measurements always w
 1. Create a free Cloudflare account (only you can do this), then **Workers & Pages › Create › Worker**.
 2. Paste `Server/community-worker.js`.
 3. **Storage › KV › Create namespace** (e.g. `yumram-results`) and bind it to the worker as `RESULTS`.
-4. Worker **Settings › Variables**: add secret `EXPORT_TOKEN` (a long random string). Leave Workers logging off.
+4. Worker **Settings › Triggers › Cron Triggers**: add one a day, `15 0 * * *` (00:15 UTC). It folds each finished day
+   into the month's totals (`month:<yyyy-mm>`, read once) and writes `summary:public` (served at `GET /summary`) and
+   `summary:overview`. Leave Workers logging off. 5.28.9: the `EXPORT_TOKEN` secret is no longer used - delete it.
+   Free-plan limits: KV writes (1,000 a day) are reached first, at about 490 results a day (each result writes its
+   counter and itself); the daily job's own work is a few reads and 2-3 writes.
 5. Deploy and note the URL (e.g. `https://yumram-results.<you>.workers.dev`).
 6. Ship it as the default `CommunityEndpoint` in `Config/default-config.json` (no path; YUMRAM adds `/submit`). Done in
    5.28.7: `https://yumram-results.bmjsoftware.workers.dev`. `Tests\NetworkInventoryTest.ps1` allows only that address.
 Collect and publish:
 
 ```powershell
-Invoke-WebRequest "https://<worker-url>/export" -Headers @{ Authorization = "Bearer $env:YUMRAM_EXPORT_TOKEN" } -OutFile $env:TEMP\yumram-results.json
-powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -ExportFile $env:TEMP\yumram-results.json
-Remove-Item $env:TEMP\yumram-results.json
+powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -SummaryUrl https://<worker-url>/summary
 git add Community/cpu-community.json; git commit -m "Community results update"; git push
 ```
 
@@ -80,4 +85,6 @@ set to the end of a UTC day, so nothing stored shows a time of day); the IP addr
 with that day's own random salt, which is deleted at the end of the next UTC day like the counters, only
 to limit each address to 5 submissions a day). Every submission is checked for plausible values on the
 client, on the server and again by the builder; the builder stores medians, so one odd or fake result cannot
-move a CPU's advice.
+move a CPU's advice. The server's summary uses the same rules as the builder (one key per game, a value of 0 or less
+is "not measured", a PC is its CPU + memory group + laptop/desktop); `Tests\CommunityGamesTest.ps1` checks that both
+give the same numbers.

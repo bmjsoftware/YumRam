@@ -126,10 +126,10 @@ try{
         $i=0; foreach($o in $good,$badS,$badV,$badP){ [IO.File]::WriteAllText((Join-Path $tmp "in$i.json"),(ConvertTo-Json $o -Depth 6)); $i++ }
         [IO.File]::WriteAllText((Join-Path $tmp 'run.mjs'),@'
 import w from "./worker.mjs"; import fs from "fs";
-const store = new Map(); const env = { EXPORT_TOKEN: "t", RESULTS: { get: async k => store.get(k) ?? null, put: async (k, v) => { store.set(k, v); }, list: async ({ prefix }) => ({ keys: [...store.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })), list_complete: true }) } };
+const store = new Map(); const env = { RESULTS: { get: async k => store.get(k) ?? null, put: async (k, v) => { store.set(k, v); }, list: async ({ prefix }) => ({ keys: [...store.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })), list_complete: true }) } };
 const st = [];
 for (let i = 0; i < 4; i++) { const r = await w.fetch(new Request("https://x/submit", { method: "POST", body: fs.readFileSync(`in${i}.json`, "utf8") }), env); st.push(r.status); }
-const ex = await (await w.fetch(new Request("https://x/export", { headers: { authorization: "Bearer t" } }), env)).json();
+const ex = [...store.entries()].filter(([k]) => k.startsWith("sub:")).map(([, v]) => JSON.parse(v));   // 5.28.9: no export - read the store
 console.log(JSON.stringify({ st, ex }));
 '@)
         Push-Location $tmp; try{ $out=& $node.Source (Join-Path $tmp 'run.mjs') 2>&1 | Out-String }finally{ Pop-Location }

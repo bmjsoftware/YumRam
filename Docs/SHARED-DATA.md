@@ -156,10 +156,13 @@ kept off.
 ## 4. How long results are kept, and who can read them
 
 - Each result is deleted automatically at the end of the day, **2 years** after it arrived.
-- Results are **private**. The server has no public page that lists them. Only the YUMRAM maintainer can download them,
-  with a secret key that is never in the app or in this repository.
-- What YUMRAM publishes from them is only **combined numbers from 3 or more PCs** (for example, the best CPU care
-  level for a kind of processor), never one person's result. Facts about the processor that are published with it
+- Results are **private**. The server has no page and no download that gives out one person's results. Only the YUMRAM
+  maintainer can look into the store, through Cloudflare's own tools, with a read-only key that is never in the app or
+  in this repository.
+- Once a day the server combines the results itself. What it and YUMRAM publish is only **combined numbers from 3 or
+  more PCs** (for example, the best CPU care level for a kind of processor, or how much memory a game leaves free on
+  16 GB PCs), never one person's result. The server keeps these combined numbers per month; they are deleted 2 years
+  after the month's newest result. Facts about the processor that are published with it
   (laptop or desktop, how many cores and cache groups) are what most of those PCs said, never one PC's answer.
 
 ## 5. Changing your mind

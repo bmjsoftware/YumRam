@@ -6,7 +6,10 @@
 #     rejects anything else.
 #  3. Opted in with a results server: shared quietly, at most once a day, never the same sessions twice; without a
 #     server it never opens the browser by itself. Not decided: asked once, after 3 games, only when the window shows.
-#  4. The results server keeps only the listed fields (when Node.js is available).
+#  4. The results server keeps only the listed fields (when Node.js is available); 5.28.9: it has no export, and its
+#     daily summary (GET /summary) equals what Tools\Build-CommunityKnowledge.ps1 builds from the same results.
+#  5. 5.28.9 (CEO): results from YUMRAM 5.28.8 (0 or "" for "not measured", rounded RAM, old names) are accepted and
+#     their zeros never counted - QA's real-shaped payloads in Tests\CommunityCompat.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 try{ (Get-Process -Id $PID).PriorityClass='Idle' }catch{}
@@ -291,25 +294,24 @@ try{
         $runner=Join-Path $tmp 'run.mjs'
         [IO.File]::WriteAllText($runner,@'
 import w from "./worker.mjs"; import fs from "fs";
-const store = new Map(); const ttl = {}; const env = { EXPORT_TOKEN: "t", RESULTS: { get: async k => store.get(k) ?? null, put: async (k, v, o) => { store.set(k, v); ttl[k] = o && (o.expiration ?? ("ttl:" + o.expirationTtl)); }, list: async ({ prefix }) => ({ keys: [...store.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })), list_complete: true }) } };
+const store = new Map(); const ttl = {}; const env = { RESULTS: { get: async k => store.get(k) ?? null, put: async (k, v, o) => { store.set(k, v); ttl[k] = o && (o.expiration ?? ("ttl:" + o.expirationTtl)); }, list: async ({ prefix }) => ({ keys: [...store.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })), list_complete: true }) } };
 const body = fs.readFileSync(process.argv[2], "utf8");
 const r1 = await w.fetch(new Request("https://x/submit", { method: "POST", body, headers: { "cf-connecting-ip": "127.0.0.1" } }), env);
 const bad = JSON.parse(body); bad.Games[0].Game = "C:\\Users\\x"; const r2 = await w.fetch(new Request("https://x/submit", { method: "POST", body: JSON.stringify(bad) }), env);
-const ex = await (await w.fetch(new Request("https://x/export", { headers: { authorization: "Bearer t" } }), env)).json();
-const inUrl = (await w.fetch(new Request("https://x/export?token=t"), env)).status;
-const wrong = (await w.fetch(new Request("https://x/export", { headers: { authorization: "Bearer tt" } }), env)).status;
-const none = (await w.fetch(new Request("https://x/export"), env)).status;
+const ex = [...store.entries()].filter(([k]) => k.startsWith("sub:")).map(([, v]) => JSON.parse(v));
+const exportText = await (await w.fetch(new Request("https://x/export", { headers: { authorization: "Bearer t" } }), env)).text();
+const exportGone = exportText === "YUMRAM results server";
 const r3 = await w.fetch(new Request("https://x/submit", { method: "POST", body, headers: { "cf-connecting-ip": "127.0.0.1" } }), env);
 const n0 = new Date(); const eod = Math.floor(Date.UTC(n0.getUTCFullYear(), n0.getUTCMonth(), n0.getUTCDate() + 1) / 1000);
 const keys = [...store.keys()]; const salts = keys.filter(k => k.startsWith("salt:")); const rl = keys.filter(k => k.startsWith("rl:")); const subs = keys.filter(k => k.startsWith("sub:"));
-console.log(JSON.stringify({ eod, inUrl, wrong, none, ok: r1.status, bad: r2.status, stored: ex, salts: salts.length, saltTtl: ttl[salts[0]], saltLen: (store.get(salts[0]) || "").length, rl: rl.length, rlTtl: ttl[rl[0]], rlCount: store.get(rl[0]), subTtl: subs.map(k => ttl[k]), raw: [...store.values()].join("|") }));
+console.log(JSON.stringify({ eod, exportGone, ok: r1.status, bad: r2.status, stored: ex, salts: salts.length, saltTtl: ttl[salts[0]], saltLen: (store.get(salts[0]) || "").length, rl: rl.length, rlTtl: ttl[rl[0]], rlCount: store.get(rl[0]), subTtl: subs.map(k => ttl[k]), raw: [...store.values()].join("|") }));
 '@)
         Push-Location $tmp; try{ $out=& $node.Source $runner $in 2>&1 | Out-String }finally{ Pop-Location }
         $res=$out | ConvertFrom-Json
         Assert-That ($res.ok -eq 200 -and $res.bad -eq 400 -and @($res.stored).Count -eq 1) ('server: accepts good, rejects a path: {0}' -f $out)
-        Assert-That ($res.inUrl -eq 403 -and $res.wrong -eq 403 -and $res.none -eq 403) ('export only with the Bearer header (not in the address, not a wrong token): {0}' -f $out)
+        Assert-That ([bool]$res.exportGone) ('5.28.9: there is no export - one person''s results are never served: {0}' -f $out)
         $wsrc=[IO.File]::ReadAllText((Join-Path $repo 'Server\community-worker.js'))
-        Assert-That ($wsrc.Contains('diff |= a[i] ^ b[i]') -and -not $wsrc.Contains('searchParams.get("token")')) 'the export token is compared in constant time'
+        Assert-That (-not $wsrc.Contains('pathname === "/export"') -and -not $wsrc.Contains('EXPORT_TOKEN')) 'the export route and its token are gone'
         $eod=[int64]$res.eod
         Assert-That (($eod % 86400) -eq 0) 'the end of the UTC day is a day boundary'
         Assert-That ($res.salts -eq 1 -and [int64]$res.saltTtl -eq ($eod+86400) -and $res.saltLen -eq 64) ('one random salt for the day, gone at the end of the next UTC day: {0}' -f $out)
@@ -319,6 +321,55 @@ console.log(JSON.stringify({ eod, inUrl, wrong, none, ok: r1.status, bad: r2.sta
         Assert-That (-not ([string]$res.raw).Contains('127.0.0.1')) 'the address is never stored'
         $st=ConvertTo-Json $res.stored -Depth 6
         Assert-That (-not $st.Contains('Jer') -and -not $st.Contains('C:\\x') -and $st.Contains('DREADMOOR')) ('server keeps only the listed fields: {0}' -f $st)
+        # 5.28.9: the daily summary. Results go in through /submit (today), the Cron Trigger runs "tomorrow".
+        $mk={ param($cpu,$ram,$laptop,$games) [ordered]@{Schema=1;Kind='yumram-game-sessions';App='5.28.9';Day='2026-12-14';Machine=[ordered]@{Cpu=$cpu;CpuKey=$cpu.ToLower();Cores=8;Threads=16;Hybrid=$false;Laptop=$laptop;Windows='26100';Gpu='QA GPU';RamGB=$ram};Games=@($games)} }
+        $gm={ param($name,$min,$tops,$low,$hot) [ordered]@{Game=$name;CareLevel='Balanced';Sessions=1;Minutes=$min;CpuAvg=40;CpuMax=80;GpuMax=90;LowestFreeGB=$low;TopUps=$tops;HottestC=$hot;OnBattery=$false} }
+        $bm={ param($cpu,$win,$off) [ordered]@{Schema=1;Kind='yumram-game-benchmark';App='5.28.9';Day='2026-12-14';Machine=[ordered]@{Cpu=$cpu;CpuKey=$cpu.ToLower();Cores=6;Threads=12;Hybrid=$false;CacheGroups=1;Laptop=$false;Windows=$win};Results=@([ordered]@{GameClass='Light';Game='Light';Load='Half';GameCpuShare=0.5;Low1=[ordered]@{Off=$off;Gentle=($off+1);Balanced=($off+2);Strong=($off+3)}})} }
+        $posts=@(
+            (& $mk 'QA CPU 1' 16 $true @((& $gm 'QaGame' 60 1 6.0 96),(& $gm 'Marvel' 45 0 5.0 80))),
+            (& $mk 'QA CPU 2' 16 $false @((& $gm 'QaGame' 135 1 5.0 91),(& $gm 'Marvel-Win64-Shipping' 30 2 4.0 70))),
+            (& $mk 'QA CPU 3' 16 $true @((& $gm 'QaGame' 50 0 0 0),(& $gm 'Marvel Rivals' 20 0 3.0 99))),
+            (& $mk 'QA CPU 4' 15 $false @((& $gm 'QaGame' 80 3 7.0 85))),
+            (& $mk 'QA CPU 5' 32 $false @((& $gm 'QaGame' 70 0 9.0 60),(& $gm 'TwoPcGame' 30 0 2.0 70))),
+            (& $mk 'QA CPU 6' 32 $true @((& $gm 'TwoPcGame' 40 1 3.0 75))),
+            (& $mk 'QA CPU 7' 0 $true @((& $gm 'QaGame' 40 0 4.0 70))),
+            (& $bm 'QA Bench CPU' '26100' 60),(& $bm 'QA Bench CPU' '26200' 64),(& $bm 'QA Bench CPU' '22631' 70),(& $bm 'Other CPU' '26100' 50))
+        foreach($f in @(Get-ChildItem (Join-Path $PSScriptRoot 'CommunityCompat') -Filter '?-*.json')){ $posts+=(Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json) }
+        $pin=Join-Path $tmp 'posts.json'; [IO.File]::WriteAllText($pin,(ConvertTo-Json -InputObject @($posts) -Depth 8))
+        $srun=Join-Path $tmp 'summary.mjs'
+        [IO.File]::WriteAllText($srun,@'
+import w from "./worker.mjs"; import fs from "fs";
+const store = new Map(); const ttl = {}; const env = { RESULTS: { get: async k => store.get(k) ?? null, put: async (k, v, o) => { store.set(k, v); ttl[k] = o && o.expiration; }, list: async ({ prefix }) => ({ keys: [...store.keys()].filter(k => k.startsWith(prefix)).sort().map(name => ({ name })), list_complete: true }) } };
+const posts = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const codes = []; let ip = 0;
+for (const p of posts) codes.push((await w.fetch(new Request("https://x/submit", { method: "POST", body: JSON.stringify(p), headers: { "cf-connecting-ip": "10.0.0." + (++ip) } }), env)).status);
+const early = (await w.fetch(new Request("https://x/summary"), env)).status;
+const run = async t => { const jobs = []; await w.scheduled({ scheduledTime: t }, env, { waitUntil: p => jobs.push(p) }); await Promise.all(jobs); };
+const n0 = new Date(); const tomorrow = Date.UTC(n0.getUTCFullYear(), n0.getUTCMonth(), n0.getUTCDate() + 1, 0, 15);
+await run(n0.getTime());
+const sameDay = store.has("summary:public") ? JSON.parse(store.get("summary:public")) : null;
+await run(tomorrow); const first = store.get("summary:public"); await run(tomorrow);
+const res = await w.fetch(new Request("https://x/summary"), env);
+const months = [...store.keys()].filter(k => k.startsWith("month:"));
+console.log(JSON.stringify({ codes, early, sameDayGames: sameDay ? sameDay.Games.length : -1, status: res.status, cache: res.headers.get("cache-control"), twice: first === store.get("summary:public"),
+  summary: await res.json(), overview: JSON.parse(store.get("summary:overview")), months: months.length, monthTtl: ttl[months[0]], stored: [...store.entries()].filter(([k]) => k.startsWith("sub:")).map(([, v]) => JSON.parse(v)) }));
+'@)
+        Push-Location $tmp; try{ $sout=& $node.Source $srun $pin 2>&1 | Out-String }finally{ Pop-Location }
+        $sr=$sout | ConvertFrom-Json
+        Assert-That (@($sr.codes | Where-Object { $_ -ne 200 }).Count -eq 0) ('every test result, the 5.28.8 ones too, is accepted: {0}' -f (@($sr.codes) -join ','))
+        Assert-That ($sr.early -eq 404 -and $sr.sameDayGames -eq 0 -and $sr.status -eq 200 -and [string]$sr.cache -match 'public') ('no summary before the first run, today''s results wait for the day to end, then a public /summary: {0}/{1}/{2}' -f $sr.early,$sr.sameDayGames,$sr.status)
+        Assert-That ([bool]$sr.twice -and $sr.months -eq 1 -and ([int64]$sr.monthTtl % 86400) -eq 0 -and [int64]$sr.monthTtl -gt (([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())+63000000)) ('a day is folded once; the month''s totals go 2 years after its newest result, at a day''s end ({0} months)' -f $sr.months)
+        $sg=@($sr.summary.Games); $qa=$sg | Where-Object { $_.Game -eq 'QaGame' -and $_.RamBand -eq '16' }
+        Assert-That ($null -ne $qa -and [int]$qa.Pcs -eq 4 -and [double]$qa.LowFreeGB -eq 6 -and @($sg | Where-Object { $_.Game -eq 'TwoPcGame' }).Count -eq 0 -and @($sg | Where-Object { $_.Game -eq 'Marvel Rivals' -and [int]$_.Pcs -eq 3 }).Count -eq 1) ('summary: groups of 3+ PCs only, one name per game, zeros not counted: {0}' -f (ConvertTo-Json $sg -Compress))
+        Assert-That ([int]$sr.overview.GameRowsKeptBack -ge 1 -and [int]$sr.overview.Sessions -ge 7 -and [int]$sr.overview.Benchmarks -eq 4 -and @($sr.overview.PSObject.Properties.Name | Where-Object { $_ -notin 'Kind','Updated','Days','Sessions','Benchmarks','GamePcs','GameRows','GameRowsKeptBack','Cpus','CpusKeptBack' }).Count -eq 0) ('the overview holds counts only: {0}' -f (ConvertTo-Json $sr.overview -Compress))
+        # The same numbers as Tools\Build-CommunityKnowledge.ps1 from the same stored results.
+        $exf=Join-Path $tmp 'stored.json'; $bout=Join-Path $tmp 'built.json'
+        [IO.File]::WriteAllText($exf,(ConvertTo-Json -InputObject @($sr.stored) -Depth 8))
+        $null=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'Tools\Build-CommunityKnowledge.ps1') -ExportFile $exf -Out $bout 2>&1
+        $built=Get-Content -LiteralPath $bout -Raw | ConvertFrom-Json
+        $norm={ param($x) ConvertTo-Json -InputObject @($x) -Depth 8 -Compress }
+        Assert-That ((& $norm $built.Games) -eq (& $norm $sg)) ('Games: the server''s summary equals the builder''s: {0} vs {1}' -f (& $norm $sg),(& $norm $built.Games))
+        Assert-That ((& $norm $built.Cpus) -eq (& $norm $sr.summary.Cpus) -and @($sr.summary.Cpus).Count -eq 1 -and [int]@($sr.summary.Cpus)[0].Contributors -eq 3) ('Cpus: the server''s summary equals the builder''s: {0} vs {1}' -f (& $norm $sr.summary.Cpus),(& $norm $built.Cpus))
         'Results server check: ran with Node.js'
     }else{ 'Results server check: skipped (no Node.js)' }
 
@@ -393,5 +444,42 @@ console.log(JSON.stringify({ eod, inUrl, wrong, none, ok: r1.status, bad: r2.sta
     Add-Type -AssemblyName PresentationFramework
     $xs=[regex]::Match($dlg,'(?s)\$xaml=@"\r?\n(.*?)\r?\n"@').Groups[1].Value -replace ' Style="\{(Static|Dynamic)Resource [^}]+\}"','' -replace ' FontFamily="\{(Static|Dynamic)Resource [^}]+\}"','' -replace '\{(Static|Dynamic)Resource [^}]+\}','Black'
     $xw=[Windows.Markup.XamlReader]::Parse($xs); Assert-That ($null -ne $xw.FindName('KeptLink') -and $null -ne $xw.FindName('Data')) 'The dialog still loads, with the link.'
+    # ---- 5. 5.28.8 payloads: zeros are "not measured" (CEO)
+    $compat=@(Get-ChildItem (Join-Path $PSScriptRoot 'CommunityCompat') -Filter '*.json' | Sort-Object Name)
+    Assert-That ($compat.Count -eq 15) ('The 15 compat payloads are there ({0}).' -f $compat.Count)
+    $stored=@()
+    foreach($f in $compat){ $p=Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json; $r=Test-YumGameSessionsPayload -Payload $p -PersonalWords @(); Assert-That ($r -eq '') ('{0} is accepted ({1}).' -f $f.Name,$r); if($f.Name -like 'stored-*'){ $stored+=$p } }
+    $kc=@(New-YumGameKnowledge -Submissions $stored -MinPcs 1)
+    Assert-That (@($kc | Where-Object { [string]$_.Game -match '_BE$|-Win64-Shipping$' }).Count -eq 0 -and @($kc | Where-Object { [string]$_.Game -eq 'Marvel Rivals' }).Count -ge 1) ('Old names are published under one name: {0}' -f ((@($kc) | ForEach-Object { $_.Game }) -join ', '))
+    $zsub={ param($cpu,$ram,$low,$hot,$gpu,$cpuAvg,$cpuMax) [pscustomobject]@{Schema=1;Kind='yumram-game-sessions';App='5.28.8';Day='2026-12-10';Machine=[pscustomobject]@{Cpu=$cpu;CpuKey=$cpu.ToLower();Cores=8;Threads=16;Hybrid=$false;Laptop=$true;Windows='26100';Gpu='';RamGB=$ram};Games=@([pscustomobject]@{Game='QaGame';CareLevel='Balanced';Sessions=1;Minutes=60;CpuAvg=$cpuAvg;CpuMax=$cpuMax;GpuMax=$gpu;LowestFreeGB=$low;TopUps=0;HottestC=$hot;OnBattery=$false})} }
+    $zs=@((& $zsub 'CPU A' 16 6.0 80 90 40 85),(& $zsub 'CPU B' 16 5.0 82 92 45 88),(& $zsub 'CPU C' 16 0 $null 0 $null 0),(& $zsub 'CPU D' 16 0 $null 0 $null 0),(& $zsub 'CPU E' 16 0 0 0 $null 0),(& $zsub 'CPU F' 0 4.0 70 80 30 60),(& $zsub 'CPU G' 16 -1 -5 -1 $null -1))
+    Assert-That (@($zs | Where-Object { Test-YumGameSessionsPayload -Payload $_ -PersonalWords @() }).Count -eq 0) 'Zeros (and less) from 5.28.8 pass the check.'
+    $zr=@(New-YumGameKnowledge -Submissions $zs -MinPcs 1) | Where-Object { $_.Game -eq 'QaGame' -and $_.RamBand -eq '16' } | Select-Object -First 1
+    Assert-That ($null -ne $zr -and [double]$zr.LowFreeGB -eq 5.5 -and [int]$zr.Pcs -eq 6 -and [double]$zr.HotLaptopShare -eq 0) ('Only measured values count: median of 6.0 / 5.0, every 16 GB PC counted, no 0 Â°C reading ({0} / {1} PCs).' -f $zr.LowFreeGB,$zr.Pcs)
+    Assert-That ($null -eq (Get-YumMeasuredValue ([pscustomobject]@{A=0}) 'A') -and $null -eq (Get-YumMeasuredValue ([pscustomobject]@{A=''}) 'A') -and $null -eq (Get-YumMeasuredValue ([pscustomobject]@{A=$null}) 'A') -and $null -eq (Get-YumMeasuredValue ([pscustomobject]@{}) 'A') -and (Get-YumMeasuredValue ([pscustomobject]@{A=4.5}) 'A') -eq 4.5) 'Get-YumMeasuredValue: 0, "", null and absent are not measured.'
+    # ---- 6. 5.28.9: the published summary is checked; Game Stats reads the store through Cloudflare's KV API
+    $sum=[pscustomobject]@{Schema=1;Updated='2026-12-15';Note='x';Cpus=@();Games=@([pscustomobject]@{Game='QaGame';RamBand='16';Pcs=3;Hours=2.5;LowFreeGB=5.5;TopUpsPerHour=0.4;HotLaptopShare=0;HotDesktopShare=0})}
+    Assert-That ((Test-YumCommunitySummary -Doc $sum) -eq '') ('A summary of 3 PCs passes: {0}' -f (Test-YumCommunitySummary -Doc $sum))
+    $s2=$sum | ConvertTo-Json -Depth 5 | ConvertFrom-Json; $s2.Games[0].Pcs=2
+    $s3=$sum | ConvertTo-Json -Depth 5 | ConvertFrom-Json; $s3.Games[0] | Add-Member NoteProperty Pc 'qa cpu|16|True'
+    $s4=$sum | ConvertTo-Json -Depth 5 | ConvertFrom-Json; $s4.Games[0].Game='DESKTOP-AB12CDE'
+    Assert-That ((Test-YumCommunitySummary -Doc $s2) -ne '' -and (Test-YumCommunitySummary -Doc $s3) -ne '' -and (Test-YumCommunitySummary -Doc $s4) -ne '' -and (Test-YumCommunitySummary -Doc ([pscustomobject]@{Schema=2})) -ne '') 'A summary with fewer than 3 PCs, a PC field, a PC name or another schema is refused.'
+    $sf=Join-Path $tmp 'summary.json'; $so=Join-Path $tmp 'summary-out.json'; [IO.File]::WriteAllText($sf,(ConvertTo-Json $sum -Depth 6))
+    $null=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'Tools\Build-CommunityKnowledge.ps1') -SummaryFile $sf -Out $so 2>&1
+    Assert-That ((Test-Path -LiteralPath $so) -and [string]((Get-Content -LiteralPath $so -Raw | ConvertFrom-Json).Games[0].Game) -eq 'QaGame') 'The builder publishes a checked summary as it is.'
+    $sf2=Join-Path $tmp 'summary-bad.json'; $so2=Join-Path $tmp 'summary-bad-out.json'; [IO.File]::WriteAllText($sf2,(ConvertTo-Json $s2 -Depth 6))
+    & { $ErrorActionPreference='Continue'; $null=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'Tools\Build-CommunityKnowledge.ps1') -SummaryFile $sf2 -Out $so2 2>&1 }   # it fails on purpose
+    Assert-That (-not (Test-Path -LiteralPath $so2)) 'The builder writes nothing from a summary that fails the check.'
+    . (Join-Path $repo 'Tools\CommunityKv.ps1')
+    $script:KvCalls=New-Object System.Collections.Generic.List[string]
+    $kvStub={ param($Uri,$Headers)
+        $script:KvCalls.Add(('{0} {1}' -f $Uri,$Headers['Authorization']))
+        if($Uri -match '/keys\?' -and $Uri -notmatch 'cursor='){ return [pscustomobject]@{result=@([pscustomobject]@{name='sub:2026-12-14:a'});result_info=[pscustomobject]@{cursor='c2'}} }
+        if($Uri -match '/keys\?'){ return [pscustomobject]@{result=@([pscustomobject]@{name='sub:2026-12-14:b'});result_info=[pscustomobject]@{cursor=''}} }
+        if($Uri -match 'sub%3A2026-12-14%3Aa$'){ return '{"Kind":"yumram-game-sessions","Games":[{"Game":"A"}]}' }
+        return [pscustomobject]@{Kind='yumram-game-sessions';Games=@([pscustomobject]@{Game='B'})} }
+    $kv=@(Read-YumResultsKv -Account 'acct1' -Namespace 'ns1' -Token 'read-only-test' -Invoke $kvStub)
+    Assert-That ($kv.Count -eq 2 -and [string]$kv[0].Games[0].Game -eq 'A' -and [string]$kv[1].Games[0].Game -eq 'B') ('Read-YumResultsKv reads every page and value ({0}).' -f $kv.Count)
+    Assert-That (@($script:KvCalls | Where-Object { $_ -notmatch '^https://api\.cloudflare\.com/client/v4/accounts/acct1/storage/kv/namespaces/ns1/' -or $_ -notmatch 'Bearer read-only-test$' }).Count -eq 0 -and @($script:KvCalls | Where-Object { $_ -match 'prefix=sub%3A' }).Count -eq 2) ('Only Cloudflare''s KV API, with the token in the header: {0}' -f ($script:KvCalls -join ' | '))
     'CommunityGamesTest passed.'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }

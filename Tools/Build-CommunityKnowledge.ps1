@@ -7,14 +7,18 @@ YUMRAM results server (Docs/COMMUNITY.md). 5.28.7: only combined numbers are pub
 for a CPU (Cpus) or a game and memory group (Games) with 3 or more contributing PCs. Nothing about one person or one
 PC is ever written to this file, and shared results never go to GitHub.
 
-  -ExportFile <file>   the export from the results server, saved OUTSIDE this folder (see Docs/COMMUNITY.md)
+  -SummaryUrl <url>    5.28.9: the results server's public GET /summary - it combines the shared results itself once a
+                       day (groups of 3+ PCs only). Checked with Test-YumCommunitySummary, then written as it is.
+  -SummaryFile <file>  a saved copy of that summary
+  -ExportFile <file>   a saved copy of the stored results themselves (Tools\Show-CommunityGames.ps1 -SaveFile), kept
+                       OUTSIDE this folder - the same numbers, combined here
 
 Every submission must pass Test-YumCommunityPayload (the same check YUMRAM uses before sending). Per CPU and per
 (game class, load) the MEDIAN 1 % low per level is stored, so one odd PC cannot move the result.
 
-  powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -ExportFile $env:TEMP\yumram-results.json
+  powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -SummaryUrl https://<worker-url>/summary
 #>
-param([Parameter(Mandatory)][string]$ExportFile,[string]$Out='',[int]$MinPcs=3)
+param([string]$ExportFile='',[string]$SummaryUrl='',[string]$SummaryFile='',[string]$Out='',[int]$MinPcs=3)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 if(-not $Out){$Out=Join-Path $root 'Community\cpu-community.json'}
@@ -22,6 +26,17 @@ $script:Yum=@{Config=@{Version=''}}
 . (Join-Path $root 'Core\Community.ps1')
 . (Join-Path $root 'Core\Games.ps1')   # 5.28.7: Get-YumRamBand for the Games section
 
+if($SummaryUrl -or $SummaryFile){
+    # 5.28.9: the server already combined the results - check it and publish it as it is.
+    if($SummaryUrl){ [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; $doc=Invoke-RestMethod -Uri $SummaryUrl -Headers @{'User-Agent'='YUMRAM-Community-Builder'} }
+    else{ $doc=Get-Content -LiteralPath $SummaryFile -Raw | ConvertFrom-Json }
+    $why=Test-YumCommunitySummary -Doc $doc -MinPcs $MinPcs
+    if($why){ throw ('The summary was not written: {0}.' -f $why) }
+    ConvertTo-Json -InputObject $doc -Depth 8 | Set-Content -LiteralPath $Out -Encoding UTF8
+    Write-Host ('Summary of {0}: {1} CPUs, {2} game rows -> {3}' -f [string]$doc.Updated,@($doc.Cpus).Count,@($doc.Games).Count,$Out)
+    return
+}
+if(-not $ExportFile){ throw 'Give -SummaryUrl, -SummaryFile or -ExportFile.' }
 $subs=New-Object System.Collections.Generic.List[object]
 $authorOf=@{}   # no accounts: results arrive from the results server only
 $arr=Get-Content -LiteralPath $ExportFile -Raw | ConvertFrom-Json; foreach($x in @($arr)){ [void]$subs.Add($x) }$ok=@();$rejected=0
