@@ -16,7 +16,7 @@
 
     <!-- Header -->
     <StackPanel>
-    <DockPanel Margin="0,0,0,12">
+    <DockPanel Margin="0,0,0,3">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
         <Button x:Name="ViewMode" Content="Detailed view" Style="{StaticResource GhostButton}" Margin="0,0,10,0" VerticalAlignment="Center" ToolTip="Simple view: one button and the essentials. Detailed view: every tunnel, network and DNS line."/>
         <Button x:Name="Reload" Content="  Check again" Style="{StaticResource ScanButton}" ToolTip="Read your tunnels, this network and DNS again."/>
@@ -26,6 +26,8 @@
         <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="A VPN encrypts everything this PC sends, so the Wi-Fi owner and your internet provider cannot see which sites you use, and websites see the VPN's address instead of yours. YUMRAM's free VPN runs on Cloudflare WARP (fast, nearest location); a WireGuard file from any VPN provider works too." ToolTipService.ShowDuration="60000"><Run Text="Free VPN, your tunnels and this network."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
+    <!-- 5.30.0 (owner report): the page's own loading bar, in the strip under the header (UI\Shell.ps1 Update-YumPageBusyUi). -->
+    <ProgressBar x:Name="PageBusy" Style="{StaticResource PageBusy}" Margin="0,0,0,3"/>
       <!-- 5.28.8 (group 7, 1b): open Wi-Fi warning bar (shared InfoBar style). Wired by UI\SecurityPage.ps1; hidden until then. -->
       <Border x:Name="OpenWifiBar" Style="{StaticResource InfoBar}" Tag="Look" Visibility="Collapsed">
         <DockPanel>

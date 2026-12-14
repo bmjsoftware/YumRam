@@ -30,12 +30,16 @@
     </DockPanel>
 
     <!-- Summary -->
-    <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,-8,12">
-      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Programs" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumApps" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
-      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Drivers" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumDrivers" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
-      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Firmware (BIOS)" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumFirmware" Text="--" Style="{StaticResource StatValue}" FontSize="22" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
-      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Windows" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumWindows" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
-    </UniformGrid>
+    <!-- 5.30.0 (owner report): the page's own loading bar, in the gap under its cards (UI\Shell.ps1 Update-YumPageBusyUi). -->
+    <StackPanel Grid.Row="1">
+      <UniformGrid Columns="4" Margin="0,0,-8,3">
+        <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Programs" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumApps" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
+        <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Drivers" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumDrivers" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
+        <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Firmware (BIOS)" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumFirmware" Text="--" Style="{StaticResource StatValue}" FontSize="22" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
+        <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Windows" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumWindows" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
+      </UniformGrid>
+      <ProgressBar x:Name="PageBusy" Style="{StaticResource PageBusy}" Margin="0,0,0,3"/>
+    </StackPanel>
 
     <!-- List | details -->
     <Grid Grid.Row="2">

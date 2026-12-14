@@ -128,20 +128,24 @@
     </Border>
 
     <!-- Areas: each card filters the list below (press it again for everything) -->
-    <UniformGrid Grid.Row="3" Columns="4" Margin="0,0,-8,12">
-      <Button x:Name="AreaProtection" Style="{StaticResource AreaCard}" AutomationProperties.Name="Protection" ToolTip="Antivirus, firewall, Windows protections, Guard and remote access.">
-        <DockPanel><TextBlock Text="&#xEA18;" Style="{StaticResource AreaGlyph}"/><StackPanel><TextBlock Text="Protection" FontWeight="SemiBold"/><TextBlock x:Name="AreaProtectionValue" Text="checking…" Style="{StaticResource AreaValue}"/></StackPanel></DockPanel>
-      </Button>
-      <Button x:Name="AreaThreats" Style="{StaticResource AreaCard}" AutomationProperties.Name="Threats and scans" ToolTip="The threat check of the places malware hides, scan finds and quarantine.">
-        <DockPanel><TextBlock Text="&#xE721;" Style="{StaticResource AreaGlyph}"/><StackPanel><TextBlock Text="Threats &amp; scans" FontWeight="SemiBold"/><TextBlock x:Name="SumThreat" Text="checking…" Style="{StaticResource AreaValue}"/></StackPanel></DockPanel>
-      </Button>
-      <Button x:Name="AreaPrivacy" Style="{StaticResource AreaCard}" AutomationProperties.Name="Privacy" ToolTip="Which apps used your camera, microphone and location.">
-        <DockPanel><TextBlock Text="&#xE890;" Style="{StaticResource AreaGlyph}"/><StackPanel><TextBlock Text="Privacy" FontWeight="SemiBold"/><TextBlock x:Name="AreaPrivacyValue" Text="checking…" Style="{StaticResource AreaValue}"/></StackPanel></DockPanel>
-      </Button>
-      <Button x:Name="AreaBrowsers" Style="{StaticResource AreaCard}" AutomationProperties.Name="Browsers" ToolTip="Browser extensions - which ones did not come from the official store.">
-        <DockPanel><TextBlock Text="&#xE774;" Style="{StaticResource AreaGlyph}"/><StackPanel><TextBlock Text="Browsers" FontWeight="SemiBold"/><TextBlock x:Name="AreaBrowsersValue" Text="checking…" Style="{StaticResource AreaValue}"/></StackPanel></DockPanel>
-      </Button>
-    </UniformGrid>
+    <!-- 5.30.0 (owner report): the page's own loading bar, in the gap under its cards (UI\Shell.ps1 Update-YumPageBusyUi). -->
+    <StackPanel Grid.Row="3">
+      <UniformGrid Columns="4" Margin="0,0,-8,3">
+        <Button x:Name="AreaProtection" Style="{StaticResource AreaCard}" AutomationProperties.Name="Protection" ToolTip="Antivirus, firewall, Windows protections, Guard and remote access.">
+          <DockPanel><TextBlock Text="&#xEA18;" Style="{StaticResource AreaGlyph}"/><StackPanel><TextBlock Text="Protection" FontWeight="SemiBold"/><TextBlock x:Name="AreaProtectionValue" Text="checking…" Style="{StaticResource AreaValue}"/></StackPanel></DockPanel>
+        </Button>
+        <Button x:Name="AreaThreats" Style="{StaticResource AreaCard}" AutomationProperties.Name="Threats and scans" ToolTip="The threat check of the places malware hides, scan finds and quarantine.">
+          <DockPanel><TextBlock Text="&#xE721;" Style="{StaticResource AreaGlyph}"/><StackPanel><TextBlock Text="Threats &amp; scans" FontWeight="SemiBold"/><TextBlock x:Name="SumThreat" Text="checking…" Style="{StaticResource AreaValue}"/></StackPanel></DockPanel>
+        </Button>
+        <Button x:Name="AreaPrivacy" Style="{StaticResource AreaCard}" AutomationProperties.Name="Privacy" ToolTip="Which apps used your camera, microphone and location.">
+          <DockPanel><TextBlock Text="&#xE890;" Style="{StaticResource AreaGlyph}"/><StackPanel><TextBlock Text="Privacy" FontWeight="SemiBold"/><TextBlock x:Name="AreaPrivacyValue" Text="checking…" Style="{StaticResource AreaValue}"/></StackPanel></DockPanel>
+        </Button>
+        <Button x:Name="AreaBrowsers" Style="{StaticResource AreaCard}" AutomationProperties.Name="Browsers" ToolTip="Browser extensions - which ones did not come from the official store.">
+          <DockPanel><TextBlock Text="&#xE774;" Style="{StaticResource AreaGlyph}"/><StackPanel><TextBlock Text="Browsers" FontWeight="SemiBold"/><TextBlock x:Name="AreaBrowsersValue" Text="checking…" Style="{StaticResource AreaValue}"/></StackPanel></DockPanel>
+        </Button>
+      </UniformGrid>
+      <ProgressBar x:Name="PageBusy" Style="{StaticResource PageBusy}" Margin="0,0,0,3"/>
+    </StackPanel>
 
     <!-- 5.27.8 (user: "SUPER USER FRIENDLY"): Simple view - each thing that needs you is a card with its fix button on
          it (no click-a-line-then-look-right). Detailed view keeps the list and the "What is it?" panel. -->
