@@ -60,7 +60,9 @@ try{
     $global:YumTestOk=$true; $global:YumTestPageOnly=$true; Reset-YumSettingsPage -State $st
     Assert-That ($u.CleanInterval.Text -eq '15' -and $u.MinimumAvailable.Text -eq '7') 'Page reset: this page only.'
     $global:YumTestPageOnly=$false; Reset-YumSettingsPage -State $st
-    Assert-That ($u.MinimumAvailable.Text -eq '4.0' -and $u.ElevationMode.SelectedIndex -eq $elev -and $u.StartWithWindows.IsChecked -eq $sw -and $sh.Unsaved.Visibility -eq 'Visible') 'Full reset: every page, but not the administrator choice or start with Windows; marked unsaved.'
+    # 5.28.9 (G1): a full reset makes the memory goal automatic again (the one for this PC; 4.0 only when the RAM is unknown).
+    $wantGoal='4.0'; $ag=Get-YumAutoMemoryGoalGB -InstalledGB (Get-YumInstalledRamGB) -Mode 'Balanced'; if($ag -gt 0){ $wantGoal=$ag.ToString('0.##',[Globalization.CultureInfo]::InvariantCulture) }
+    Assert-That ($u.MinimumAvailable.Text -eq $wantGoal -and [bool]$st.GoalAuto -and $u.ElevationMode.SelectedIndex -eq $elev -and $u.StartWithWindows.IsChecked -eq $sw -and $sh.Unsaved.Visibility -eq 'Visible') 'Full reset: every page, but not the administrator choice or start with Windows; marked unsaved.'
     Assert-That ($code -match 'Update-YumSettingsUnsaved -State \$sender\.Tag') 'Apply clears the marker.'
     $st.Asked=$true; $w.Close()
     # Screen readers: every visible text box and choice has a name.
