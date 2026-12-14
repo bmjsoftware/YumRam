@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <!-- Settings (5.28.4, GitHub #23; look redone in 5.28.4 - user: "it just doesnt look good"): categories with icons on the
      left, On/Off switches on the right of each line (like Windows 11 Settings), calm cards, a fixed footer for Apply.
      Styles: UI\Xaml\Theme.xaml plus the ones below. All x:Name values are used by Show-YumSettings in UI\Dialogs.ps1
