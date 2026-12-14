@@ -6,7 +6,7 @@ $s = Get-Content -LiteralPath (Join-Path $root 'Core\Scanner.ps1') -Raw
 $sf = Get-Content -LiteralPath (Join-Path $root 'Core\Safety.ps1') -Raw
 $checks = [ordered]@{
     'Intelligence defines Unknown identity state' = $i.Contains("IdentityState='Unknown'")
-    'Unknown identities require research before cleanup' = $i.Contains('Research before automatic cleanup')
+    'Unknown identities require research before cleanup' = $i.Contains('Looked up before any automatic cleanup')
     'Unknown identities are auto-research eligible' = $i.Contains('AutoResearchEligible=$true')
     # The Protected/Unknown cleanup exclusion lives in the candidate selector (Safety.ps1).
     'Cleanup skips Protected and Unknown' = $sf.Contains('$classification.Risk -eq ''Protected'' -or $classification.Risk -eq ''Unknown''')

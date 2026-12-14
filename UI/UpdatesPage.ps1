@@ -372,7 +372,7 @@ function Start-YumProgramUpdates {
                 # 5.27.0 (user: "OpenOffice update still not downloading"): installer code 1603 after the administrator retry,
                 # with files queued for the next Windows start = restart first. And always a way out: the official page.
                 $code=0; try{ $code=[int]$f.InstallerCode }catch{}; $hex=''; try{ $hex=[string]$f.Hex }catch{}
-                if($restart -and ($code -in 1603,1618,3010 -or $hex -eq '0x8A150006')){ $why='Windows is waiting for a restart (files are queued to be replaced), and this installer will not finish until then. Restart the PC, then press Update again.' }
+                if($restart -and ($code -in 1603,1618,3010 -or $hex -eq '0x8A150006')){ $why='Windows is waiting for a restart (files are waiting to be replaced), and this installer will not finish until then. Restart the PC, then press Update again.' }
                 $row.State='Bad'; $row.StateText=$(if($restart){'Restart first'}else{'Not updated'}); $row.Text=('{0} -> {1} available  •  last try: {2}' -f $row.Data.Version,$row.Data.Available,$why)
                 $page=$null; try{ if($pages -and $pages.ContainsKey([string]$row.Data.Id)){ $page=[string]$pages[[string]$row.Data.Id] } }catch{}
                 $row.Advice=($why+$(if($page){' If it still does not update, get the new version from the program''s own website (the button) and install it over the old one - your files and settings stay.'}else{''}))

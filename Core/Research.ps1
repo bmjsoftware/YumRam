@@ -38,7 +38,7 @@ function Ensure-YumResearchRecordSchema {
         ResearchConfidence=0
         ResearchSources=@()
         ResearchLinks=@()
-        ResearchReason='Awaiting research.'
+        ResearchReason='Not looked up yet.'
         ResearchErrorState=''
         ResearchStarted=''
         ResearchCompleted=''
@@ -1353,7 +1353,7 @@ function Invoke-YumResearch {
                         Placement='Unknown / Quarantine for Review'
                         ActionLane='Never manage automatically'
                         Confidence=[math]::Min(45,[int]$placement.Confidence)
-                        ResearchReason=('Online research failed: {0}' -f $onlineError)
+                        ResearchReason=('The online lookup did not work this time ({0}); it is tried again on the next scan.' -f $onlineError)
                         EvidenceSources=@($placement.EvidenceSources)+'Online research failed; quarantined'
                         ResearchLinks=@()
                         Scores=$placement.Scores
@@ -1367,7 +1367,7 @@ function Invoke-YumResearch {
                         Placement='Unknown / Quarantine for Review'
                         ActionLane='Never manage automatically'
                         Confidence=[math]::Min(60,[int]$placement.Confidence)
-                        ResearchReason=('Research completed but corroboration remained insufficient. Original placement: {0}.' -f [string]$placement.Placement)
+                        ResearchReason=('Looked up, but not sure enough to identify it. It stays in: {0}.' -f [string]$placement.Placement)
                         EvidenceSources=@($placement.EvidenceSources)+'Research completed; corroboration insufficient; quarantined'
                         ResearchLinks=if($null -ne $online){if(@($online.VerifiedLinks).Count -gt 0){@($online.VerifiedLinks)}else{@()}}else{@()
                         }
@@ -1447,7 +1447,7 @@ function Invoke-YumResearch {
                         Placement='Unknown / Quarantine for Review'
                         ActionLane='Never manage automatically'
                         Confidence=[int][math]::Min(45,[int]$placement.Confidence)
-                        ResearchReason=('Research completed but corroboration remained insufficient; original placement: {0}.' -f [string]$placement.Placement)
+                        ResearchReason=('Looked up, but not sure enough to identify it; it stays in: {0}.' -f [string]$placement.Placement)
                         EvidenceSources=@($placement.EvidenceSources)+'Research completed; corroboration insufficient; quarantined'
                         ResearchLinks=@($placement.ResearchLinks)
                         Scores=$placement.Scores
@@ -1556,7 +1556,7 @@ function Invoke-YumResearch {
             # Preserve the best known placement rather than blanking the record.
             try {
                 if($null -eq $placement){
-                    $placement=[pscustomobject]@{Placement='Review Queue';ActionLane='Review before management';Confidence=[int]$r.ResearchConfidence;ResearchReason=('Research failed in {0}: {1}' -f $stageText,$errText);EvidenceSources=@();ResearchLinks=@();Scores=@{}}
+                    $placement=[pscustomobject]@{Placement='Review Queue';ActionLane='Review before management';Confidence=[int]$r.ResearchConfidence;ResearchReason=('The lookup did not finish: {0}' -f $errText);EvidenceSources=@();ResearchLinks=@();Scores=@{}}
                 }
                 $r|Add-Member -NotePropertyName Placement -NotePropertyValue 'Unknown / Quarantine for Review' -Force
                 $r|Add-Member -NotePropertyName ActionLane -NotePropertyValue 'Never manage automatically' -Force

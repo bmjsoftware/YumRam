@@ -289,7 +289,10 @@
                   </Border>
                   <TextBlock Text="RAM free" Style="{StaticResource StatLabel}" ToolTip="RAM programs can use right now (Windows calls it Available)."/>
                 </DockPanel>
-                <TextBlock x:Name="Available" Text="-- GB" Style="{StaticResource HeroValue}" FontSize="30" Margin="0,2,0,0"/>
+                <!-- 5.28.9 (QA): a narrow card shrinks the number to fit instead of cutting it off ("12.34 GB"). -->
+                <Viewbox StretchDirection="DownOnly" Stretch="Uniform" HorizontalAlignment="Left" Margin="0,2,0,0">
+                  <TextBlock x:Name="Available" Text="-- GB" Style="{StaticResource HeroValue}" FontSize="30"/>
+                </Viewbox>
                 <TextBlock x:Name="Target" Text="" Style="{StaticResource Caption}" Margin="0,0,0,6" TextWrapping="Wrap"/>
                 <ProgressBar x:Name="TargetBar" Maximum="100" Foreground="{StaticResource Success}"/>
               </StackPanel>
@@ -314,7 +317,9 @@
                   <TextBlock x:Name="CpuTemp" DockPanel.Dock="Right" Text="" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Top" Foreground="{StaticResource TextMuted}" ToolTip="Temperature, read from Windows (no extra drivers). Green = cool, amber = warm, red = hot."/>
                   <TextBlock Text="CPU" Style="{StaticResource StatLabel}"/>
                 </DockPanel>
-                <TextBlock x:Name="CpuSpeed" Text="-- GHz" Style="{StaticResource HeroValue}" FontSize="30" Foreground="{StaticResource Text}" Margin="0,2,0,0" ToolTip="Current speed of the processor (all cores), from Windows' processor performance counter"/>
+                <Viewbox StretchDirection="DownOnly" Stretch="Uniform" HorizontalAlignment="Left" Margin="0,2,0,0">
+                  <TextBlock x:Name="CpuSpeed" Text="-- GHz" Style="{StaticResource HeroValue}" FontSize="30" Foreground="{StaticResource Text}" ToolTip="Current speed of the processor (all cores), from Windows' processor performance counter"/>
+                </Viewbox>
                 <TextBlock x:Name="CpuDetails" Text="-- processes • -- threads" Style="{StaticResource Caption}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
                 <DockPanel><TextBlock x:Name="CpuCareStatus" DockPanel.Dock="Left" Text="--" FontSize="12" FontWeight="SemiBold" Margin="0,0,6,0" Foreground="{StaticResource Success}" ToolTip="What CPU care is doing (Settings › CPU)"/><TextBlock x:Name="CpuBusiest" Text="" Style="{StaticResource Caption}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/></DockPanel>
               </StackPanel>
@@ -359,7 +364,9 @@
               </Grid>
               <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <DockPanel><TextBlock x:Name="DiskTemp" DockPanel.Dock="Right" Text="" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Top" Foreground="{StaticResource TextMuted}" ToolTip="Temperature, read from Windows (no extra drivers). Green = cool, amber = warm, red = hot."/><TextBlock Text="Disk" Style="{StaticResource StatLabel}"/></DockPanel>
-                <TextBlock x:Name="DiskFree" Text="-- GB" Style="{StaticResource HeroValue}" FontSize="24" Foreground="{StaticResource Text}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                <Viewbox StretchDirection="DownOnly" Stretch="Uniform" HorizontalAlignment="Left" Margin="0,2,0,0">
+                  <TextBlock x:Name="DiskFree" Text="-- GB" Style="{StaticResource HeroValue}" FontSize="24" Foreground="{StaticResource Text}"/>
+                </Viewbox>
                 <TextBlock x:Name="DiskSpaceText" Text="" Style="{StaticResource Caption}" Margin="0,0,0,4" TextWrapping="Wrap"/>
                 <ProgressBar x:Name="DiskSpaceBar" Height="6" Minimum="0" Maximum="100" Value="0" Foreground="#7DD3FC"/>
                 <TextBlock x:Name="DiskSpeed" Text="Read -- · Write --" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>

@@ -86,7 +86,7 @@ if($research -notmatch "function Test-YumResearchUnresolved") {Add-CheckError 'R
 # Online failure handling is covered by ResearchExecutionContractRegressionTest.
 # Empty research queue must be a no-op; it must not replace State.Data.Records with an empty collection.
 if($dialogs -match '\$State\.Data=\[pscustomobject\]@\{Records=@\(\);ResearchCount=0;CachedCount=0;OnlineResearchCount=0;ReviewResolvedCount=0;UnknownCount=0;ResearchErrorCount=0\}') {Add-CheckError 'Empty research queue still clears the Intelligence data set.'}
-if($dialogs -notmatch 'No items currently require research\.'){Add-CheckError 'Empty research queue no-op message missing.'}
+if($dialogs -notmatch 'Every program is already checked\.'){Add-CheckError 'Empty research queue no-op message missing.'}
 
 # Cache-aware live queue: hydrate durable state first, then queue only current live unresolved records.
 if($dialogs -notmatch '\$previousDb=@\{\}'){Add-CheckError 'Persisted Intelligence DB is not captured before live-record replacement.'}
@@ -100,7 +100,7 @@ if($dialogs -notmatch '\[bool\]\$_.Live -and -not \[bool\]\$_.ManualOverride' -a
 # Incremental merge: never replace the entire live collection with a partial research result.
 if($dialogs -notmatch '\$fullRecords=@\(\$ctx\.State\.Data\.Records\)'){Add-CheckError 'Final research result merge does not preserve the full Intelligence collection.'}
 if(-not ($dialogs.Contains("Properties['ResearchedCount']") -or $dialogs -match '\$snap\.ResearchedCount')){Add-CheckError 'Live research snapshot counters are not applied to the header state.'}
-if(-not $dialogs.Contains('ResearchProgress.Text=(''Research {0}/{1} • {2}'' -f $index,$total,$stage)')){Add-CheckError 'Live research progress UI update missing.'}
+if(-not $dialogs.Contains('ResearchProgress.Text=(''Looking up {0}/{1} • {2}'' -f $index,$total,(Get-YumResearchStageWords -Stage $stage))')){Add-CheckError 'Live research progress UI update missing.'}
 
 # Manual organization safety/persistence.
 if($dialogs -notmatch 'Get-YumManualOrganizationKey -Name \(\[string\]\$t\.Item\.Name\).*FileHash'){Add-CheckError 'Manual clear does not use strong manual-identity key.'}

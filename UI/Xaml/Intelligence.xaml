@@ -16,11 +16,19 @@
         Title="YUMRAM - What's on my PC" Width="1320" Height="880" MinWidth="1100" MinHeight="720" WindowStartupLocation="CenterOwner"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
-    <Style x:Key="Counter" TargetType="Border" BasedOn="{StaticResource Card}">
-      <Setter Property="Padding" Value="12,10"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="Cursor" Value="Hand"/>
-      <!-- 5.28.9: reachable with Tab; Enter or Space filters the list like a click (Set-YumKeyboardClick, UI\Shell.ps1) -->
-      <Setter Property="Focusable" Value="True"/><Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
-      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource Surface2}"/></Trigger></Style.Triggers>
+    <!-- 5.28.9 (QA): the summary cards are buttons drawn as cards, so a screen reader finds them by name (a plain Border
+         is not shown to screen readers at all) and Tab, Enter and Space work as on any button. -->
+    <Style x:Key="Counter" TargetType="Button">
+      <Setter Property="Background" Value="{StaticResource Surface}"/><Setter Property="BorderBrush" Value="{StaticResource Line}"/><Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Foreground" Value="{StaticResource Text}"/><Setter Property="Padding" Value="12,10"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="VerticalContentAlignment" Value="Top"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12" Padding="{TemplateBinding Padding}">
+          <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+        </Border>
+        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{StaticResource Surface2}"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style x:Key="CounterValue" TargetType="TextBlock" BasedOn="{StaticResource StatValue}"><Setter Property="FontSize" Value="22"/></Style>
     <!-- 5.28.9: on a narrow window the card names wrap onto two lines instead of being cut off -->
@@ -40,13 +48,13 @@
     <DockPanel Margin="0,0,0,12">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
         <Button x:Name="Refresh" Content="  Identify programs" Style="{StaticResource ScanButton}"
-                ToolTip="Scan this PC. Known items reuse saved knowledge; unresolved items are researched automatically."/>
+                ToolTip="Check every program on this PC. Programs YUMRAM already knows are recognised at once; the others are looked up for you."/>
         <Button x:Name="RunResearch" Visibility="Collapsed" Content="Look up unknown programs online" ToolTip="Unknown programs are looked up online during Identify programs, if you turned that on in Settings."/>
         <Button x:Name="Close" Content="Close" Style="{StaticResource GhostButton}"/>
       </StackPanel>
       <StackPanel>
         <TextBlock Text="What's on my PC" Style="{StaticResource AppTitle}"/>
-        <TextBlock x:Name="OverviewMessage" Text="Identifies every process, service, app and startup item so YUMRAM knows what is safe to trim. Known items use saved knowledge; the rest are researched automatically." Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+        <TextBlock x:Name="OverviewMessage" Text="Identifies every process, service, app and startup item so YUMRAM knows what is safe to trim. Programs YUMRAM already knows are recognised at once; the others are looked up for you." Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap"/>
       </StackPanel>
     </DockPanel>
 
@@ -60,32 +68,32 @@
           <TextBlock x:Name="ActivityPercent" DockPanel.Dock="Right" Text="" FontSize="18" FontWeight="Bold" Foreground="{StaticResource Brand}" VerticalAlignment="Center"/>
           <TextBlock x:Name="ActivityStatus" Text="Ready" FontSize="18" FontWeight="Bold" Foreground="{StaticResource Success}" VerticalAlignment="Center"/>
         </DockPanel>
-        <TextBlock x:Name="ActivityDetail" Grid.Row="1" Text="No scan or research is running." FontSize="14" Foreground="{StaticResource Text}" TextWrapping="Wrap" MaxHeight="44" Margin="0,4,0,8"/>
+        <TextBlock x:Name="ActivityDetail" Grid.Row="1" Text="Nothing is being checked right now." FontSize="14" Foreground="{StaticResource Text}" TextWrapping="Wrap" MaxHeight="44" Margin="0,4,0,8"/>
         <ProgressBar x:Name="ActivityProgress" Grid.Row="2" Minimum="0" Maximum="100" Value="0" IsIndeterminate="False"/>
       </Grid>
     </Border>
 
     <!-- Summary cards: Tag = the Show filter each card applies when clicked -->
     <UniformGrid x:Name="CounterStrip" Grid.Row="2" Columns="8" Margin="0,0,-8,12">
-      <Border Style="{StaticResource Counter}" Tag="All Items" ToolTip="Everything YUMRAM knows about on this PC (running now and saved). Click to show all."><StackPanel><TextBlock Text="All items" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ScannedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Organized" ToolTip="YUMRAM knows what these are. Click to show them."><StackPanel><TextBlock Text="Identified" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ResolvedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Protected" ToolTip="Windows, security, drivers and games. YUMRAM never touches these. Click to show them."><StackPanel><TextBlock Text="Never touched" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ProtectedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Review Queue" ToolTip="Not looked up yet. Identify programs checks them for you. Click to show them."><StackPanel><TextBlock Text="Not looked up yet" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ReviewCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Unknown" ToolTip="Could not be identified. YUMRAM leaves them alone; use Search the web or Open file location to check them. Click to show them."><StackPanel><TextBlock Text="Not identified" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="UnknownCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Researching" ToolTip="Being looked up right now. Click to show them."><StackPanel><TextBlock Text="Checking now" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ResearchingCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Cached / Knowledge" ToolTip="Recognised from what YUMRAM already learned, so no new lookup was needed. Click to show them."><StackPanel><TextBlock Text="Already known" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="CachedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
-      <Border Style="{StaticResource Counter}" Tag="Research Errors" ToolTip="The lookup did not work this time (for example no internet). They are tried again next scan. Click to show them."><StackPanel><TextBlock Text="Will retry" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ResearchErrorCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Border>
+      <Button Style="{StaticResource Counter}" Tag="All Items" AutomationProperties.Name="All items" ToolTip="Everything YUMRAM knows about on this PC (running now and saved). Click to show all."><StackPanel><TextBlock Text="All items" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ScannedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Organized" AutomationProperties.Name="Identified" ToolTip="YUMRAM knows what these are. Click to show them."><StackPanel><TextBlock Text="Identified" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ResolvedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Protected" AutomationProperties.Name="Never touched" ToolTip="Windows, security, drivers and games. YUMRAM never touches these. Click to show them."><StackPanel><TextBlock Text="Never touched" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ProtectedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Review Queue" AutomationProperties.Name="Not looked up yet" ToolTip="Not looked up yet. Identify programs checks them for you. Click to show them."><StackPanel><TextBlock Text="Not looked up yet" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ReviewCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Unknown" AutomationProperties.Name="Not identified" ToolTip="Could not be identified. YUMRAM leaves them alone; use Search the web or Open file location to check them. Click to show them."><StackPanel><TextBlock Text="Not identified" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="UnknownCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Researching" AutomationProperties.Name="Checking now" ToolTip="Being looked up right now. Click to show them."><StackPanel><TextBlock Text="Checking now" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ResearchingCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Cached / Knowledge" AutomationProperties.Name="Already known" ToolTip="Recognised from what YUMRAM already learned, so no new lookup was needed. Click to show them."><StackPanel><TextBlock Text="Already known" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="CachedCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
+      <Button Style="{StaticResource Counter}" Tag="Research Errors" AutomationProperties.Name="Will retry" ToolTip="The lookup did not work this time (for example no internet). They are tried again next scan. Click to show them."><StackPanel><TextBlock Text="Will retry" Style="{StaticResource CounterLabel}"/><TextBlock x:Name="ResearchErrorCount" Text="--" Style="{StaticResource CounterValue}"/></StackPanel></Button>
     </UniformGrid>
 
     <!-- Filter bar -->
     <Grid Grid.Row="3" Margin="0,0,0,12">
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="210"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <TextBlock Text="Show" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="2,0,10,0"/>
-      <ComboBox x:Name="Filter" Grid.Column="1" ToolTip="Choose which items to show" Margin="0,0,8,0">
-        <ComboBoxItem Content="Overview"/><ComboBoxItem Content="Not looked up yet" Tag="Review Queue"/><ComboBoxItem Content="Needs Research"/><ComboBoxItem Content="Researching"/><ComboBoxItem Content="Research Errors"/><ComboBoxItem Content="Cached / Knowledge"/><ComboBoxItem Content="Organized"/><ComboBoxItem Content="Unknown"/><ComboBoxItem Content="Protected"/><ComboBoxItem Content="Games"/><ComboBoxItem Content="Apps"/><ComboBoxItem Content="Services"/><ComboBoxItem Content="Startup"/><ComboBoxItem Content="Drivers / Hardware"/><ComboBoxItem Content="Processes"/><ComboBoxItem Content="All Items"/>
+      <ComboBox x:Name="Filter" AutomationProperties.Name="Which items to show" Grid.Column="1" ToolTip="Choose which items to show" Margin="0,0,8,0">
+        <ComboBoxItem Content="Overview"/><ComboBoxItem Content="Not looked up yet" Tag="Review Queue"/><ComboBoxItem Content="Checking now" Tag="Researching"/><ComboBoxItem Content="Will retry" Tag="Research Errors"/><ComboBoxItem Content="Already known" Tag="Cached / Knowledge"/><ComboBoxItem Content="Identified" Tag="Organized"/><ComboBoxItem Content="Not identified" Tag="Unknown"/><ComboBoxItem Content="Never touched" Tag="Protected"/><ComboBoxItem Content="Games"/><ComboBoxItem Content="Apps"/><ComboBoxItem Content="Services"/><ComboBoxItem Content="Startup"/><ComboBoxItem Content="Drivers / Hardware"/><ComboBoxItem Content="Processes"/><ComboBoxItem Content="All items" Tag="All Items"/>
       </ComboBox>
       <Grid Grid.Column="2">
-        <TextBox x:Name="Search" ToolTip="Search names, publishers, categories or research notes"/>
+        <TextBox x:Name="Search" AutomationProperties.Name="Search" ToolTip="Search names, publishers, kinds or lookup notes"/>
         <TextBlock Text="  Search by name, publisher, category or notes" TextTrimming="CharacterEllipsis" IsHitTestVisible="False" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" FontSize="13">
           <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
             <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Search}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
@@ -95,7 +103,7 @@
       <TextBlock x:Name="ResultCount" Grid.Column="3" Text="" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="14,0,6,0" MinWidth="80" TextAlignment="Right"/>
       <TextBlock x:Name="ResearchProgress" Grid.Column="3" Text="Ready" Visibility="Collapsed"/>
       <Button x:Name="RefreshView" Grid.Column="4" Content="  Identify all again" Style="{StaticResource GhostButton}"
-              ToolTip="Scan again and research every item from scratch, ignoring what YUMRAM remembered (Identify programs re-uses earlier research, so it is quick). Takes a few minutes."/>
+              ToolTip="Check every program again from scratch, without what YUMRAM remembered (Identify programs uses what it already knows, so it is quick). Takes a few minutes."/>
     </Grid>
 
     <!-- List | details -->
@@ -124,6 +132,8 @@
                   <DataTrigger Binding="{Binding Category}" Value="Protected"><Setter TargetName="CatText" Property="Text" Value="Part of Windows"/></DataTrigger>
                   <DataTrigger Binding="{Binding Category}" Value="Unknown / Quarantine"><Setter TargetName="CatText" Property="Text" Value="Not identified"/></DataTrigger>
                   <DataTrigger Binding="{Binding Category}" Value="Unknown"><Setter TargetName="CatText" Property="Text" Value="Not identified"/></DataTrigger>
+                    <DataTrigger Binding="{Binding Category}" Value="Review Queue"><Setter TargetName="CatText" Property="Text" Value="Not looked up yet"/></DataTrigger>
+                      <DataTrigger Binding="{Binding Category}" Value="Startup Inventory"><Setter TargetName="CatText" Property="Text" Value="Starts with Windows"/></DataTrigger>
                 </DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
@@ -152,9 +162,14 @@
                 <DataTemplate.Triggers>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Organized"><Setter TargetName="StText" Property="Text" Value="Identified"/></DataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Review"><Setter TargetName="StText" Property="Text" Value="Not looked up yet"/></DataTrigger>
+                    <DataTrigger Binding="{Binding ResearchStatus}" Value="Not Researched"><Setter TargetName="StText" Property="Text" Value="Not looked up yet"/></DataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Unknown"><Setter TargetName="StText" Property="Text" Value="Not identified"/></DataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Research Error"><Setter TargetName="StText" Property="Text" Value="Will retry"/></DataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Researching"><Setter TargetName="StText" Property="Text" Value="Checking now"/></DataTrigger>
+                      <DataTrigger Binding="{Binding ResearchStatus}" Value="Researching Local"><Setter TargetName="StText" Property="Text" Value="Checking now"/></DataTrigger>
+                      <DataTrigger Binding="{Binding ResearchStatus}" Value="Researching Online"><Setter TargetName="StText" Property="Text" Value="Checking now"/></DataTrigger>
+                      <DataTrigger Binding="{Binding ResearchStatus}" Value="Needs Research"><Setter TargetName="StText" Property="Text" Value="Not looked up yet"/></DataTrigger>
+                      <DataTrigger Binding="{Binding ResearchStatus}" Value="Cached"><Setter TargetName="StText" Property="Text" Value="Already known"/></DataTrigger>
                 </DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
@@ -170,7 +185,7 @@
             <StackPanel>
               <TextBlock Text="Selected item" Style="{StaticResource StatLabel}"/>
               <TextBlock x:Name="SelectedName" Text="Nothing selected" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-              <TextBlock x:Name="SelectedMeta" Text="Select an item in the list to see what it is, the evidence and what YUMRAM will do with it." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+              <TextBlock x:Name="SelectedMeta" Text="Select an item in the list to see what it is, how YUMRAM knows, and what it will do with it." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"/>
               <TextBlock Text="What is it for?" Style="{StaticResource PanelLabel}"/>
               <TextBlock x:Name="SelectedPurpose" Text="—" TextWrapping="Wrap"/>
               <TextBlock Text="What YUMRAM will do" Style="{StaticResource PanelLabel}"/>
@@ -185,7 +200,7 @@
                 <Button x:Name="OpenLocation" Content="  Open file location" Margin="0,0,8,6" IsEnabled="False" ToolTip="Show this program's file in File Explorer."/>
                 <Button x:Name="SearchOnline" Content="  Search the web ›" Margin="0,0,0,6" IsEnabled="False" ToolTip="Opens a Bing search in your browser for this name and publisher. Bing (Microsoft) sees that search - nothing else is sent."/>
               </WrapPanel>
-              <Expander Header="Evidence (details)" IsExpanded="False" Margin="0,12,0,0">
+              <Expander Header="Details" IsExpanded="False" Margin="0,12,0,0">
                 <TextBlock x:Name="Details" Text="—" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
               </Expander>
             </StackPanel>
@@ -193,9 +208,9 @@
           <!-- 2. Research -->
           <Border x:Name="ResearchCard" Style="{StaticResource DisabledFade}" IsEnabled="False">
             <StackPanel>
-              <TextBlock Text="Research" Style="{StaticResource SectionTitle}"/>
+              <TextBlock Text="Lookup" Style="{StaticResource SectionTitle}"/>
               <TextBlock x:Name="SelectedResearch" Text="Not selected" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
-              <Button x:Name="ResearchSelected" Content="Research this item again" Margin="0,10,0,0" ToolTip="Research only the selected item now, ignoring cached results."/>
+              <Button x:Name="ResearchSelected" Content="Look this item up again" Margin="0,10,0,0" ToolTip="Look up only the selected item now, without what YUMRAM remembered about it."/>
             </StackPanel>
           </Border>
           <!-- 3. Your decision -->
@@ -203,8 +218,8 @@
             <StackPanel>
               <TextBlock Text="Your decision" Style="{StaticResource SectionTitle}"/>
               <TextBlock Text="Override the category. Saved and reused on future scans." Style="{StaticResource Caption}" Margin="0,0,0,8" TextWrapping="Wrap"/>
-              <ComboBox x:Name="ManualCategory" SelectedIndex="-1">
-                <ComboBoxItem Content="Games / Gaming"/><ComboBoxItem Content="User Background Apps"/><ComboBoxItem Content="Identified Applications"/><ComboBoxItem Content="Security"/><ComboBoxItem Content="Drivers / Hardware"/><ComboBoxItem Content="Startup Inventory"/><ComboBoxItem Content="Not looked up yet" Tag="Review Queue"/><ComboBoxItem Content="Unknown / Quarantine"/>
+              <ComboBox x:Name="ManualCategory" AutomationProperties.Name="Category for this item" SelectedIndex="-1">
+                <ComboBoxItem Content="Game" Tag="Games / Gaming"/><ComboBoxItem Content="Background app" Tag="User Background Apps"/><ComboBoxItem Content="App" Tag="Identified Applications"/><ComboBoxItem Content="Security program" Tag="Security"/><ComboBoxItem Content="Driver or hardware" Tag="Drivers / Hardware"/><ComboBoxItem Content="Starts with Windows" Tag="Startup Inventory"/><ComboBoxItem Content="Not looked up yet" Tag="Review Queue"/><ComboBoxItem Content="Not identified" Tag="Unknown / Quarantine"/>
               </ComboBox>
               <Grid Margin="0,8,0,0">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="8"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -216,8 +231,8 @@
           </Border>
           <Expander Header="How this page works" IsExpanded="False">
             <StackPanel>
-              <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Text="IDENTIFY PROGRAMS builds the live inventory and researches anything it cannot identify. Local evidence (signatures, installed software, services, Store packages, WinGet) is used first; online search only corroborates. Your decisions are saved and reused. Saved records stay visible after a scan finishes. Click a summary card to filter the list."/>
-              <TextBlock x:Name="Summary" Text="Saved knowledge refreshes live. Use Reload to re-read the database without scanning." Style="{StaticResource Caption}" Margin="0,10,0,0" TextWrapping="Wrap"/>
+              <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Text="Identify programs checks every program running or installed on this PC and looks up the ones YUMRAM does not know. It checks this PC first (signatures, installed software, services, Store packages, WinGet); an online search only confirms what it found. Your decisions are saved and used again. Saved programs stay in the list after a scan finishes. Click a summary card to filter the list."/>
+              <TextBlock x:Name="Summary" Text="The list updates by itself. Reload reads the saved list again without a scan." Style="{StaticResource Caption}" Margin="0,10,0,0" TextWrapping="Wrap"/>
             </StackPanel>
           </Expander>
         </StackPanel>

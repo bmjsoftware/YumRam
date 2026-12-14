@@ -378,6 +378,13 @@ public static class YumTlsServer {
         Assert-That ($hs -eq 'None' -and $script:calls.Count -eq 1 -and $script:calls[0] -like "Delete /reg/$uid *" -and -not [IO.File]::Exists($fp)) 'The next check tells Cloudflare and forgets the device here.'
         $script:calls.Clear(); $hs=Test-YumWarpRegistration
         Assert-That ($script:calls.Count -eq 0) 'Nothing waiting: the check sends nothing extra.'
+        # 5.28.9 (QA #81 b): the free VPN removed while offline - no device file, but a device still waits: the daily
+        # check still runs and forgets it; with nothing set up and nothing waiting it does not run.
+        Assert-That (-not [IO.File]::Exists((Get-YumWarpAccountPath)) -and -not (Test-YumWarpCheckWanted)) 'No free VPN and nothing waiting: no check.'
+        $script:apiMode='offline'; [void](Complete-YumWarpBlockedRepair -Job $job -Result $failed)
+        Assert-That ([IO.File]::Exists($fp) -and (Test-YumWarpCheckWanted)) 'A device waiting to be forgotten keeps the daily check running without the free VPN.'
+        $script:apiMode='ok'; $script:calls.Clear(); $hs=Test-YumWarpRegistration
+        Assert-That ($hs -eq 'None' -and $script:calls.Count -eq 1 -and $script:calls[0] -like "Delete /reg/$uid *" -and -not [IO.File]::Exists($fp) -and -not (Test-YumWarpCheckWanted)) 'That check forgets it, and then stops.'
         # Cloudflare no longer knows it: dropped; still no answer: kept
         $script:apiMode='offline'; [void](Complete-YumWarpBlockedRepair -Job $job -Result $failed)
         Assert-That ((Invoke-YumWarpForgetPending) -eq 1 -and [IO.File]::Exists($fp)) 'Still no answer: kept.'
@@ -403,6 +410,7 @@ public static class YumTlsServer {
     }
     $sp2=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
     Assert-That ($sp2 -match "Properties\['Unused'\] -and \[string\]\`$res\.Unused\)\{ Start-YumSecurityJob -State \`$st -Quiet -Argument @\{Job=\`$j;Res=\`$res\} -Work \{ param\(\`$a\) \[void\]\(Complete-YumWarpBlockedRepair") 'The VPN page has the unused device forgotten in the background.'
+    Assert-That ($sp2 -match '(?s)function Invoke-YumWarpHealthWatch.{0,3000}if\(-not \(Test-YumWarpCheckWanted\)\)\{ return \}\s+\$ps=\[powershell\]::Create\(\)') 'The 2-minute/daily check starts while the free VPN is set up or a device waits.'
     $lc=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs'))
     Assert-That ($lc -match '"warp-device\.dat", "warp-forget\.dat"' -and $lc -match '!File\.Exists\(Path\.Combine\(rootFull, "warp-forget\.dat"\)\)\) \|\|') 'Uninstall removes the list and forgets its devices first.'
     Write-Host 'YUMRAM side: OK'
