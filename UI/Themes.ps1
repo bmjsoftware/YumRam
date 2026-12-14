@@ -293,19 +293,55 @@ function Convert-YumThemeText {
 
 function Get-YumThemeCards {
     # For Settings > Appearance: each theme with four real swatches (background, card, accent, text).
+    # Current = the saved theme (picked when the page opens). 5.28.9 (T1, CEO): IsRunning = the theme showing now
+    # (-Running, default the saved one) and its badge text; Row / Column / Span place the cards in two columns:
+    # Follow Windows alone, then Dark | Light, then each dark theme next to its light twin; themes without a twin share
+    # the last rows. The list comes in that order (so the arrow keys follow it).
+    param([string]$Running='')
     $cur=''; try{ $cur=Resolve-YumThemeName ([string]$script:Yum.Config['Theme']) }catch{}; if(-not $cur){ $cur='Dark' }
-    foreach($t in Get-YumThemeList){
-        $r=Get-YumThemeRoles -Name $t.Name
-        [pscustomobject]@{Name=$t.Name;Label=$t.Label;Text=$t.Text;Current=($t.Name -eq $cur)
-            SwBg=('#'+$r.Bg);SwSurface=('#'+$r.Surface);SwLine=('#'+$r.LineStrong);SwAccent=('#'+$r.Accent);SwText=('#'+$r.Text);SwMuted=('#'+$r.Muted);SwSuccess=('#'+$r.Success);SwWarning=('#'+$r.Warning)}
+    if(-not $Running){ $Running=$cur }
+    $all=@(Get-YumThemeList); $by=@{}; foreach($t in $all){ $by[[string]$t.Name]=$t }
+    $rows=New-Object System.Collections.Generic.List[object]; $alone=New-Object System.Collections.Generic.List[string]; $used=@{}
+    if($by.ContainsKey('System')){ $rows.Add(@('System')); $used['System']=$true }
+    foreach($t in $all){
+        $n=[string]$t.Name; if($used.ContainsKey($n) -or $t.IsLight){ continue }
+        $twin=$(if($n -eq 'Dark'){'Light'}else{$n+'Light'})
+        if($by.ContainsKey($twin)){ $rows.Add(@($n,$twin)); $used[$n]=$true; $used[$twin]=$true }
     }
+    foreach($t in $all){ if(-not $used.ContainsKey([string]$t.Name)){ $alone.Add([string]$t.Name) } }
+    for($i=0;$i -lt $alone.Count;$i+=2){ $rows.Add(@($alone[$i..([math]::Min($i+1,$alone.Count-1))])) }
+    for($ri=0;$ri -lt $rows.Count;$ri++){
+        $row=@($rows[$ri])
+        for($ci=0;$ci -lt $row.Count;$ci++){
+            $t=$by[[string]$row[$ci]]; $r=Get-YumThemeRoles -Name $t.Name; $run=([string]$t.Name -eq $Running)
+            [pscustomobject]@{Name=$t.Name;Label=$t.Label;Text=$t.Text;Current=($t.Name -eq $cur);IsRunning=$run;Badge=$(if($run){[string][char]0x2713+' In use'}else{[string][char]0x2713+' Selected'})
+                Row=$ri;Column=$ci;Span=$(if($row.Count -eq 1){2}else{1})
+                SwBg=('#'+$r.Bg);SwSurface=('#'+$r.Surface);SwLine=('#'+$r.LineStrong);SwAccent=('#'+$r.Accent);SwText=('#'+$r.Text);SwMuted=('#'+$r.Muted);SwSuccess=('#'+$r.Success);SwWarning=('#'+$r.Warning)}
+        }
+    }
+}
+
+function Get-YumThemeNoteState {
+    # 5.28.9 (T1, CEO): what the Theme box says. Note = the line under the cards; Bar = the note at the top of the box
+    # (with Restart now) while the saved theme is not the one showing. Selected = the picked card, Saved = the config's
+    # theme, Running = the theme showing now ("In use" always means this one). Pure (tests use it).
+    param([string]$Selected,[string]$Saved,[string]$Running,$Cards)
+    if(-not $Saved){ $Saved='Dark' }; if(-not $Running){ $Running=$Saved }
+    $lbl={ param([string]$n) $c=@($Cards | Where-Object { $null -ne $_ -and [string]$_.Name -eq $n } | Select-Object -First 1); if($c.Count){ [string]$c[0].Label }else{ $n } }
+    $bar=$(if($Saved -ne $Running){ '{0} is saved - it shows after YUMRAM restarts.' -f (& $lbl $Saved) }else{ '' })
+    if($Selected -and $Selected -ne $Saved){
+        $note=$(if($Selected -eq $Running){ 'In use: {0}. Press Apply to keep it.' -f (& $lbl $Running) }else{ '{0} - press Apply to use it.' -f (& $lbl $Selected) })
+    } elseif($Saved -ne $Running){ $note=('Saved: {0} (shows after a restart). Showing now: {1}.' -f (& $lbl $Saved),(& $lbl $Running)) }
+    else{ $note=('In use: {0}.' -f (& $lbl $Running)) }
+    return [pscustomobject]@{Note=$note;Bar=$bar}
 }
 
 function Request-YumThemeRestart {
     # 5.28.7: after Apply with a new theme. Windows' WPF styles are fixed when a window is built, so a new theme
     # shows after a restart (a few seconds; YUMRAM opens on the same page). The user chooses.
     param([string]$Label)
-    $r=Show-YumConfirmOption -Title 'YUMRAM - Theme' -Heading ('Restart YUMRAM to show {0}?' -f $Label) -Message ('{0} is saved. YUMRAM shows it after a restart - it takes a few seconds and nothing else changes. Or keep going and it is used the next time YUMRAM starts.' -f $Label) -OkText 'Restart now' -CancelText 'Later'
+    # 5.28.9 (T1, CEO): the question's own words.
+    $r=Show-YumConfirmOption -Title 'YUMRAM - Theme' -Heading 'Theme saved. Restart YUMRAM now to use it?' -Message ('{0} is saved. A restart shows it - it takes a few seconds and nothing else changes. Later: YUMRAM uses it the next time it starts.' -f $Label) -OkText 'Restart now' -CancelText 'Later'
     if($r.Ok){ [void](Restart-YumApp) }
     return [bool]$r.Ok
 }

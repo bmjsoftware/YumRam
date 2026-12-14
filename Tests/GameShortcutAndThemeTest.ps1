@@ -7,7 +7,7 @@
 #    YUMRAM is uninstalled. Only temporary folders are used here - never your desktop.
 #  - Play with YUMRAM: Save gave no sign; it now saves and closes.
 #  - Settings > Appearance: the theme cards caught the mouse wheel; a theme is saved by Apply, which asks
-#    "Restart now / Later".
+#    "Restart now / Later". 5.28.9 (T1): that question never came (5.28.7-5.28.8) - now tested on the real page.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $repoRoot=Split-Path -Parent $PSScriptRoot
@@ -84,21 +84,128 @@ Assert-That ($gd -notmatch '\$(st|State)\.Ui\.Problem\.Text=(?!\$Text)') 'Every 
 # 7. Settings > Appearance.
 $sx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Settings.xaml'))
 Assert-That ($sx -match '<ListBox x:Name="ThemeList"[\s\S]{0,400}<ListBox\.Template><ControlTemplate TargetType="ListBox"><ItemsPresenter/>') 'The theme cards have no scroll area of their own (the page scrolls with the wheel over them).'
-Assert-That ($sx -notmatch 'ThemeRestart') 'No separate Restart now button.'
+Assert-That ($sx -notmatch 'ThemeRestart(?!Now)') 'No other Restart button than the saved-theme note''s Restart now.'
 Add-Type -AssemblyName PresentationFramework
 $lb=New-Object System.Windows.Controls.ListBox; [void]$lb.Items.Add([pscustomobject]@{Name='Dark'}); [void]$lb.Items.Add([pscustomobject]@{Name='Light'}); $lb.SelectedIndex=0
 $a=Get-YumSettingsSnapshot -Ui @{ThemeList=$lb}; $lb.SelectedIndex=1; $b=Get-YumSettingsSnapshot -Ui @{ThemeList=$lb}
 Assert-That ($a -ne $b) 'A new theme pick counts as an unsaved change.'
-$dl=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
-$ia=$dl.IndexOf("Update-YumConfigValue -Name Theme -Value"); $ib=$dl.IndexOf('Request-YumThemeRestart -Label'); $ic=$dl.IndexOf('Apply-YumUiConfig;try{Show-YumToast')
-Assert-That ($ia -gt 0 -and $ic -gt $ia -and $ib -gt $ic) 'Apply saves the theme with the other settings, then asks about the restart.'
 $script:asked=$null; $script:restarted=0
-function Show-YumConfirmOption { param([string]$Title,[string]$Heading,[string]$Message,[string]$Option,[string]$OkText,[string]$CancelText) $script:asked=@{Heading=$Heading;Ok=$OkText;Cancel=$CancelText;Option=$Option}; return [pscustomobject]@{Ok=$false;Checked=$false} }
+function Show-YumConfirmOption { param([string]$Title,[string]$Heading,[string]$Message,[string]$Option,[string]$OkText,[string]$CancelText) $script:asked=@{Heading=$Heading;Message=$Message;Ok=$OkText;Cancel=$CancelText;Option=$Option}; return [pscustomobject]@{Ok=$false;Checked=$false} }
 function Restart-YumApp { $script:restarted++ }
-# GitHub #52: after "Later", only an Apply that changes the theme asks again.
-Assert-That ($dl -match '\$themeNew=\(\[string\]\$script:Yum\.Config\[''Theme''\] -ne \[string\]\$u\.ThemeList\.SelectedItem\.Name\)' -and $dl -match 'if\(\$themeNew -and \$null -ne \$tp') 'The restart question comes only when this Apply changed the theme.'
 Assert-That (-not (Request-YumThemeRestart -Label 'Light') -and $script:restarted -eq 0) 'Later: no restart.'
-Assert-That ($script:asked.Ok -eq 'Restart now' -and $script:asked.Cancel -eq 'Later' -and -not $script:asked.Option -and $script:asked.Heading -match 'Light') 'The question names the theme and offers Restart now / Later (no tick box).'
+Assert-That ($script:asked.Ok -eq 'Restart now' -and $script:asked.Cancel -eq 'Later' -and -not $script:asked.Option -and $script:asked.Heading -eq 'Theme saved. Restart YUMRAM now to use it?' -and $script:asked.Message -match '^Light is saved') 'The question: "Theme saved. Restart YUMRAM now to use it?" - Restart now / Later (no tick box).'
 function Show-YumConfirmOption { param([string]$Title,[string]$Heading,[string]$Message,[string]$Option,[string]$OkText,[string]$CancelText) return [pscustomobject]@{Ok=$true;Checked=$false} }
 Assert-That ((Request-YumThemeRestart -Label 'Light') -and $script:restarted -eq 1) 'Restart now restarts.'
+# 8. 5.28.9 (T1): the real Settings page, built offscreen with a test config folder - pick a new theme, press Apply.
+#    The restart question never came in 5.28.7-5.28.8 (the Apply work runs in Use-YumConfigBatch's own scope).
+$cfgDir=Join-Path $env:TEMP ('yum-themecfg-'+[guid]::NewGuid().ToString('N').Substring(0,8)); [void][IO.Directory]::CreateDirectory($cfgDir)
+$keepCfg=@{Dir=$script:Yum.ConfigDirectory;File=$script:Yum.ConfigFile;State=$script:Yum.StateFile}
+$script:Yum.ConfigDirectory=$cfgDir; $script:Yum.ConfigFile=Join-Path $cfgDir 'config.json'; $script:Yum.StateFile=Join-Path $cfgDir 'state.json'   # never the real config
+$script:logged=New-Object System.Collections.ArrayList; $script:asks=New-Object System.Collections.ArrayList; $script:win=$null
+function Enter-YumPage { param($Key,$Window,[switch]$Persistent) $script:win=$Window; return $true }
+function Show-YumConfirmOption { param($Title,$Heading,$Message,$Option,$OptionNote,$Checked,$OkText,$CancelText,[switch]$Warning) [void]$script:asks.Add([string]$Heading); return [pscustomobject]@{Ok=$false;Checked=$false} }
+function Show-YumMessage { param($Message,$Title,$Buttons,$Icon) [void]$script:logged.Add('MESSAGE: '+$Message); return 'OK' }
+function Write-YumLogException { param($Context,$Exception) [void]$script:logged.Add(('{0}: {1}' -f $Context,$Exception.Message)) }
+function Apply-YumUiConfig {}
+function Register-YumGlobalHotkey {}
+function Show-YumToast { param($Text,$Kind,$Seconds) }
+function Set-YumElevationChoice { param($Mode,$StartWithWindows) [pscustomobject]@{Success=$true;Message=''} }
+function Get-YumElevatedTask { 'stub' }
+function Initialize-YumTray {}
+function Remove-YumTray {}
+function Start-YumMonitoring {}
+function Stop-YumMonitoring {}
+function Open-TestSettings {
+    $script:win=$null; $null=Show-YumSettings; if($null -eq $script:win){ throw 'Settings window was not built.' }
+    $c=$script:win.Content; $script:win.Content=$null
+    foreach($rk in @($script:win.Resources.Keys)){ if(-not $c.Resources.Contains($rk)){ $c.Resources[$rk]=$script:win.Resources[$rk] } }
+    $b=New-Object System.Windows.Controls.Border; $b.Child=$c
+    $tc=$script:win.FindName('ThemeList'); $p=$tc; while($null -ne $p -and -not ($p -is [System.Windows.Controls.TabItem])){ $p=[System.Windows.LogicalTreeHelper]::GetParent($p) }
+    if($null -ne $p){ $p.IsSelected=$true }
+    return @{Win=$script:win;Root=$b}
+}
+function Set-TestLayout($Root,[double]$Width){ $Root.Measure((New-Object System.Windows.Size $Width,900)); $Root.Arrange((New-Object System.Windows.Rect 0,0,$Width,900)); $Root.UpdateLayout() }
+$click=New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+try{
+    $script:Yum.Config['Theme']='Dark'; [void](Initialize-YumThemeMap -Name 'Dark')
+    $s=Open-TestSettings; Set-TestLayout $s.Root 1100
+    $tl=$s.Win.FindName('ThemeList'); $note=$s.Win.FindName('ThemeNote'); $ap=$s.Win.FindName('Apply'); $val=$s.Win.FindName('Validation'); $bar=$s.Win.FindName('ThemeSavedBar'); $barText=$s.Win.FindName('ThemeSavedText'); $rn=$s.Win.FindName('ThemeRestartNow')
+    Assert-That ([string]$tl.SelectedItem.Name -eq 'Dark' -and $note.Text -eq 'In use: Dark.' -and [string]$bar.Visibility -eq 'Collapsed') ('Opened: Dark is picked and in use, no saved-theme note ({0}).' -f $note.Text)
+    Assert-That ([string]$tl.SelectedItem.Badge -match 'In use$') 'The running theme''s card says In use.'
+
+    # Layout: two columns - Follow Windows alone, Dark | Light, then each dark | light pair; the same at 100/125/150 %.
+    $items=@($tl.ItemsSource); $at=@{}; foreach($it in $items){ $at[[string]$it.Name]=$it }
+    Assert-That ([string]$items[0].Name -eq 'System' -and $at.System.Span -eq 2 -and $at.System.Row -eq 0) 'Follow Windows is the first row, full width.'
+    Assert-That ($at.Dark.Row -eq 1 -and $at.Dark.Column -eq 0 -and $at.Light.Row -eq 1 -and $at.Light.Column -eq 1) 'Then Dark | Light.'
+    foreach($n in @('Bubblegum','Midnight','Ocean','Forest','Sunset','Crimson')){ Assert-That ($at[$n].Row -eq $at[$n+'Light'].Row -and $at[$n].Column -eq 0 -and $at[$n+'Light'].Column -eq 1) ("$n | ${n}Light on one row.") }
+    $rows=@($items | Group-Object Row); Assert-That (@($rows | Where-Object { $_.Count -gt 2 }).Count -eq 0 -and @($items | Where-Object { $_.Span -eq 1 -and $_.Column -gt 1 }).Count -eq 0) 'Never more than two cards on a row.'
+    Assert-That ((@($items | ForEach-Object { '{0}/{1}' -f $_.Row,$_.Column } | Sort-Object -Unique)).Count -eq $items.Count) 'No two cards in the same place.'
+    foreach($scale in 1.0,1.25,1.5){
+        Set-TestLayout $s.Root ([math]::Round(1100/$scale))
+        $cd=$tl.ItemContainerGenerator.ContainerFromItem($at.Dark); $cl=$tl.ItemContainerGenerator.ContainerFromItem($at.Light); $cs=$tl.ItemContainerGenerator.ContainerFromItem($at.System)
+        Assert-That ($null -ne $cd -and $null -ne $cl -and $null -ne $cs) 'Every card is built.'
+        $pd=$cd.TranslatePoint((New-Object System.Windows.Point 0,0),$tl); $pl=$cl.TranslatePoint((New-Object System.Windows.Point 0,0),$tl)
+        Assert-That ([math]::Abs($cd.ActualWidth-$cl.ActualWidth) -lt 1 -and $cd.ActualWidth -gt 150 -and [math]::Abs($pd.Y-$pl.Y) -lt 1 -and $pl.X -gt $pd.X) ('{0:P0}: Dark and Light side by side, same width ({1:N1}/{2:N1} at {3:N1},{4:N1} / {5:N1},{6:N1}).' -f $scale,$cd.ActualWidth,$cl.ActualWidth,$pd.X,$pd.Y,$pl.X,$pl.Y)
+        Assert-That ($cs.ActualWidth -gt ($cd.ActualWidth*1.9)) ('{0:P0}: Follow Windows fills the row.' -f $scale)
+        Assert-That ([System.Windows.Automation.AutomationProperties]::GetName($cd) -eq 'Dark') 'A screen reader reads the theme''s name.'
+    }
+    Set-TestLayout $s.Root 1100
+
+    # T1.5: a wrong value elsewhere plus a new theme - nothing saved, the footer names the box, no question.
+    $s.Win.FindName('MinimumAvailable').Text='abc'; $tl.SelectedItem=$at.Ocean
+    Assert-That ($note.Text -eq 'Ocean - press Apply to use it.') ('A new pick says to press Apply ({0}).' -f $note.Text)
+    Assert-That ([string]$tl.SelectedItem.Badge -match 'Selected$') 'The picked card says Selected (it is not in use yet).'
+    $script:logged.Clear(); $ap.RaiseEvent($click)
+    Assert-That ($script:asks.Count -eq 0 -and [string]$script:Yum.Config['Theme'] -eq 'Dark' -and $val.Text -match [regex]::Escape((Get-YumSettingLabel -Key 'MinimumAvailableGB'))) ('Wrong value: nothing saved, no restart question, the footer names the box ({0}).' -f $val.Text)
+    $s.Win.FindName('MinimumAvailable').Text='4.0'
+
+    # The real Apply: asked exactly once, nothing logged, the theme saved in the file, the page says so.
+    $script:logged.Clear(); $ap.RaiseEvent($click)
+    Assert-That ($script:logged.Count -eq 0) ('Apply logs nothing: {0}' -f ($script:logged -join ' | '))
+    Assert-That ($script:asks.Count -eq 1 -and $script:asks[0] -eq 'Theme saved. Restart YUMRAM now to use it?') ('Apply with a new theme asks once ({0}).' -f $script:asks.Count)
+    $cf=Get-Item -LiteralPath (Join-Path $cfgDir 'config.json') -ErrorAction SilentlyContinue
+    Assert-That ($null -ne $cf -and [string](Get-Content -LiteralPath $cf.FullName -Raw | ConvertFrom-Json).Theme -eq 'Ocean') 'Ocean is saved in the (test) config file.'
+    Assert-That ($val.Text -eq 'Settings saved. The new theme shows after a restart.') ('Footer: {0}' -f $val.Text)
+    Assert-That ($note.Text -eq 'Saved: Ocean (shows after a restart). Showing now: Dark.') ('Note: {0}' -f $note.Text)
+    Assert-That ([string]$bar.Visibility -eq 'Visible' -and $barText.Text -eq 'Ocean is saved - it shows after YUMRAM restarts.') ('Top of the box: {0}' -f $barText.Text)
+    # GitHub #52: Later, then Apply again without a new theme - no second question.
+    $ap.RaiseEvent($click)
+    Assert-That ($script:asks.Count -eq 1 -and $script:logged.Count -eq 0) 'A second Apply without a new theme does not ask again.'
+    # Restart now (top of the box) restarts - but not over unsaved changes.
+    $script:restarted=0; $tl.SelectedItem=$at.Forest; $rn.RaiseEvent($click)
+    Assert-That ($script:restarted -eq 0 -and $val.Text -match 'Press Apply first') 'Restart now with an unsaved pick asks to Apply first.'
+    $tl.SelectedItem=$at.Ocean; $rn.RaiseEvent($click)
+    Assert-That ($script:restarted -eq 1) 'Restart now restarts YUMRAM.'
+    # Picking the running theme again: back to no restart needed after Apply.
+    $tl.SelectedItem=$at.Dark; Assert-That ($note.Text -eq 'In use: Dark. Press Apply to keep it.') ('Back to the running theme: {0}' -f $note.Text)
+    $ap.RaiseEvent($click)
+    Assert-That ($script:asks.Count -eq 1 -and [string]$bar.Visibility -eq 'Collapsed' -and $note.Text -eq 'In use: Dark.' -and $val.Text -eq 'Settings saved and applied.') 'Applying the running theme again needs no restart and asks nothing.'
+
+    # Opened again before a restart: the saved theme is picked, In use stays the running one.
+    $script:Yum.Config['Theme']='Ocean'
+    $s2=Open-TestSettings; Set-TestLayout $s2.Root 1100; $tl2=$s2.Win.FindName('ThemeList')
+    Assert-That ([string]$tl2.SelectedItem.Name -eq 'Ocean' -and $s2.Win.FindName('ThemeNote').Text -eq 'Saved: Ocean (shows after a restart). Showing now: Dark.' -and [string]$s2.Win.FindName('ThemeSavedBar').Visibility -eq 'Visible') 'Reopened before a restart: Ocean picked, Dark still shown as in use.'
+    Assert-That ([string]$tl2.SelectedItem.Badge -match 'Selected$' -and [string]@($tl2.ItemsSource | Where-Object { $_.Name -eq 'Dark' })[0].Badge -match 'In use$') 'Badges: Ocean Selected, Dark In use.'
+    Assert-That ($script:logged.Count -eq 0) ('Nothing logged: {0}' -f ($script:logged -join ' | '))
+} finally {
+    $script:Yum.ConfigDirectory=$keepCfg.Dir; $script:Yum.ConfigFile=$keepCfg.File; $script:Yum.StateFile=$keepCfg.State
+    Remove-Item -LiteralPath $cfgDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# 9. The notes, without a window.
+$cards=@([pscustomobject]@{Name='Dark';Label='Dark'},[pscustomobject]@{Name='Light';Label='Light'},[pscustomobject]@{Name='Ocean';Label='Ocean'})
+$n=Get-YumThemeNoteState -Selected 'Dark' -Saved 'Dark' -Running 'Dark' -Cards $cards; Assert-That ($n.Note -eq 'In use: Dark.' -and -not $n.Bar) 'Nothing pending.'
+$n=Get-YumThemeNoteState -Selected 'Light' -Saved 'Dark' -Running 'Dark' -Cards $cards; Assert-That ($n.Note -eq 'Light - press Apply to use it.' -and -not $n.Bar) 'Picked, not applied.'
+$n=Get-YumThemeNoteState -Selected 'Light' -Saved 'Light' -Running 'Dark' -Cards $cards; Assert-That ($n.Note -eq 'Saved: Light (shows after a restart). Showing now: Dark.' -and $n.Bar -eq 'Light is saved - it shows after YUMRAM restarts.') 'Saved, shows after a restart.'
+$n=Get-YumThemeNoteState -Selected 'Ocean' -Saved 'Light' -Running 'Dark' -Cards $cards; Assert-That ($n.Note -eq 'Ocean - press Apply to use it.' -and $n.Bar) 'Another pick while one waits for a restart.'
+# Update-YumThemeNotes fills the page's two places from the saved config.
+$lb2=New-Object System.Windows.Controls.ListBox; $lb2.ItemsSource=$cards; $lb2.SelectedIndex=1
+$tn2=New-Object System.Windows.Controls.TextBlock; $bt2=New-Object System.Windows.Controls.TextBlock; $bb2=New-Object System.Windows.Controls.Border
+$lb2.Tag=@{Note=$tn2;Running='Dark';Bar=$bb2;BarText=$bt2}
+$keepTheme=$script:Yum.Config['Theme']; $script:Yum.Config['Theme']='Light'
+try{ [void](Update-YumThemeNotes -List $lb2) }finally{ $script:Yum.Config['Theme']=$keepTheme }
+Assert-That ($tn2.Text -eq 'Saved: Light (shows after a restart). Showing now: Dark.' -and [string]$bb2.Visibility -eq 'Visible' -and $bt2.Text -eq 'Light is saved - it shows after YUMRAM restarts.') ('Update-YumThemeNotes: {0} / {1}' -f $tn2.Text,$bt2.Text)
+$sx2=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Settings.xaml'))
+Assert-That ($sx2 -match '<ListBox\.ItemContainerStyle>[\s\S]{0,900}<ControlTemplate TargetType="ListBoxItem"><ContentPresenter') 'No default list highlight (hover, focus, selection): the card shows its own.'
+
 'GameShortcutAndThemeTest passed.'
