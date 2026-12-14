@@ -142,6 +142,8 @@ $ve=@{
     'no private key'='not complete or not valid'
     'the server name could not be looked up - is the internet on?'='could not be found'
     'the service could not be opened (5)'='service'
+    '2 filters were added meanwhile and are still there'='An earlier VPN internet block is still on'
+    'the tunnel''s service program was not found'='Remove this VPN and add it again'
     'something else (0x1234)'='could not start'
 }
 foreach($k in $ve.Keys){ $vt=ConvertTo-YumVpnErrorText -Text $k; Assert-That ($vt -match [regex]::Escape($ve[$k]) -and $vt -notmatch '0x|\(\d+\)|\d{3,}') ('VPN error in plain words: {0} -> {1}' -f $k,$vt) }
@@ -149,6 +151,8 @@ Assert-That ((ConvertTo-YumVpnErrorText -Text 'The VPN server did not answer, so
 $l=Get-YumTunnelLiveness -Tunnel ([pscustomobject]@{Name='t';Engine='YUMRAM';KillSwitch=$true;Running=$false;Error='kill switch: commit failed (0x80320009)'}) -Now (Get-Date)
 Assert-That ($l.Text -match '^Did not connect\. ' -and $l.Text -notmatch '0x') ('Did not connect: plain words. {0}' -f $l.Text)
 $wgs=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\WireGuard.ps1'))
+$spg=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
+Assert-That ($spg -match [regex]::Escape("' Click to open the VPN page, then press Connect.'") -and $spg -notmatch 'Click here to connect it') 'Open Wi-Fi tray note: says the click opens the VPN page (it does not connect by itself).'
 Assert-That ($wgs -notmatch "'The administrator step stopped before it finished \(code" -and $wgs -match "Write-YumLog \('VPN administrator step: stopped with exit code") 'Admin step: no code on screen, the code goes to the log.'
 # 5.28.4 (GitHub #11): "Connected" only while the server answers.
 $now=Get-Date

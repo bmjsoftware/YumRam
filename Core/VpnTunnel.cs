@@ -26,8 +26,8 @@ using System.Text;
 using System.Threading;
 
 // 5.28.9 (QA): the build in File Properties too - the same text as Tunnel.EngineBuild (VpnEngineTest checks).
-[assembly: System.Reflection.AssemblyFileVersion("5.28.9.3")]
-[assembly: System.Reflection.AssemblyInformationalVersion("5.28.9.3")]
+[assembly: System.Reflection.AssemblyFileVersion("5.28.9.4")]
+[assembly: System.Reflection.AssemblyInformationalVersion("5.28.9.4")]
 [assembly: System.Reflection.AssemblyProduct("YUMRAM VPN engine")]
 
 namespace YumVpn
@@ -395,14 +395,17 @@ namespace YumVpn
         IntPtr U64(ulong v) { IntPtr p = Alloc(8); Marshal.WriteInt64(p, (long)v); return p; }
         IntPtr V4Mask(uint addrHost, uint maskHost) { IntPtr p = Alloc(8); Marshal.WriteInt32(p, 0, (int)addrHost); Marshal.WriteInt32(p, 4, (int)maskHost); return p; }
 
-        ulong Add(string name, Guid layer, byte weight, uint action, params CONDITION[] conds)
+        ulong Add(string name, Guid layer, byte weight, uint action, params CONDITION[] conds) { return AddTo(engine, KillSwitch.FilterFlags(action == PERMIT), name, layer, weight, action, conds); }   // PERSISTENT; CLEAR_ACTION_RIGHT on permits
+        // 5.28.9 (CEO + QA): the server rule only - on the dynamic session, never persistent (KillSwitch.ServerPermitFlags).
+        ulong AddDynamic(string name, Guid layer, byte weight, uint action, params CONDITION[] conds) { return AddTo(DynamicEngine(), KillSwitch.ServerPermitFlags, name, layer, weight, action, conds); }
+        ulong AddTo(IntPtr eng, uint flags, string name, Guid layer, byte weight, uint action, CONDITION[] conds)
         {
-            var f = new FILTER(); f.Key = Guid.NewGuid(); f.Display = Disp(name); f.Flags = KillSwitch.FilterFlags(action == PERMIT);   // PERSISTENT; CLEAR_ACTION_RIGHT on permits
+            var f = new FILTER(); f.Key = Guid.NewGuid(); f.Display = Disp(name); f.Flags = flags;
             f.ProviderKey = Alloc(16); Marshal.StructureToPtr(provider, f.ProviderKey, false);
             f.Layer = layer; f.SubLayer = sublayer; f.Weight.Type = T_UINT8; f.Weight.Value = (IntPtr)weight; f.Action.Type = action;
             f.NumConditions = (uint)conds.Length;
             if (conds.Length > 0) { int sz = Marshal.SizeOf(typeof(CONDITION)); f.Conditions = Alloc(sz * conds.Length); for (int i = 0; i < conds.Length; i++) Marshal.StructureToPtr(conds[i], f.Conditions + i * sz, false); }
-            ulong id; Ok(FwpmFilterAdd0(engine, ref f, IntPtr.Zero, out id), name); Count++;
+            ulong id; Ok(FwpmFilterAdd0(eng, ref f, IntPtr.Zero, out id), name); Count++;
             return id;
         }
         void Both4(string name, byte w, uint act, params CONDITION[] c) { Add(name + " (out, IPv4)", L_CONNECT4, w, act, c); Add(name + " (in, IPv4)", L_ACCEPT4, w, act, c); }
@@ -417,36 +420,46 @@ namespace YumVpn
         // 5.28.9 (TODO 319): and only FROM the tunnel's own UDP port (the one WireGuard listens on). Before, any program
         // bound to the PC's own adapter could send to the server's address and port outside the tunnel. Windows does not let
         // another account bind a port the driver holds, so a normal program never matches.
-        readonly List<ulong> serverPermit = new List<ulong>();
+        // 5.28.9 (CEO + QA, MUST): this rule lives on a second, DYNAMIC session (FWPM_SESSION_FLAG_DYNAMIC) and is never
+        // persistent: Windows removes it the moment that handle closes - a clean stop, a crash, a kill or a restart. Only the
+        // blocks stay behind, so a PC whose engine died is blocked, never left with a hole to the server. A rule a run of
+        // an older engine left (it was persistent) sits in the same sublayer, so RemoveAll and the next start remove it.
+        readonly List<ulong> serverPermit = new List<ulong>(); IntPtr dynEngine;
         [DllImport("fwpuclnt.dll")] static extern uint FwpmFilterDeleteById0(IntPtr engine, ulong id);
+        IntPtr DynamicEngine() { if (dynEngine == IntPtr.Zero) dynEngine = OpenEngine(true); return dynEngine; }
+        public string ServerPermitIds { get { return string.Join(",", serverPermit); } }   // logged, so a capture can be matched to the rule
         public void PermitServerOnly(IPEndPoint ep, int localPort)
         {
             if (localPort <= 0 || localPort > 65535) throw new ArgumentException("the tunnel's own port is not known yet");
-            Ok(FwpmTransactionBegin0(engine, 0), "transaction");
+            IntPtr dyn = DynamicEngine();
+            Ok(FwpmTransactionBegin0(dyn, 0), "transaction");
             try
             {
-                foreach (ulong id in serverPermit) Ok(FwpmFilterDeleteById0(engine, id), "removing the old server rule");
-                serverPermit.Clear();
+                foreach (ulong id in serverPermit) Ok(FwpmFilterDeleteById0(dyn, id), "removing the old server rule");
+                var fresh = new List<ulong>();   // swapped in only after the commit: an aborted move keeps the old rule and its ids
                 var udp = Cond(C_PROTOCOL, M_EQUAL, T_UINT8, (IntPtr)17); var port = Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)ep.Port); var own = Cond(C_LOCAL_PORT, M_EQUAL, T_UINT16, (IntPtr)localPort);
                 CONDITION addr;
                 if (ep.AddressFamily == AddressFamily.InterNetwork) addr = Cond(C_REMOTE_ADDR, M_EQUAL, T_UINT32, (IntPtr)(long)HostOrder(ep.Address));
                 else { IntPtr a16 = Alloc(16); Marshal.Copy(ep.Address.GetAddressBytes(), 0, a16, 16); addr = Cond(C_REMOTE_ADDR, M_EQUAL, T_ARRAY16, a16); }
                 bool v4 = ep.AddressFamily == AddressFamily.InterNetwork;
-                serverPermit.Add(Add("Permit the VPN server's address and port (out)", v4 ? L_CONNECT4 : L_CONNECT6, 15, PERMIT, udp, addr, port, own));
-                serverPermit.Add(Add("Permit the VPN server's address and port (in)", v4 ? L_ACCEPT4 : L_ACCEPT6, 15, PERMIT, udp, addr, port, own));
-                Ok(FwpmTransactionCommit0(engine), "commit");
+                fresh.Add(AddDynamic("Permit the VPN server's address and port (out)", v4 ? L_CONNECT4 : L_CONNECT6, 15, PERMIT, udp, addr, port, own));
+                fresh.Add(AddDynamic("Permit the VPN server's address and port (in)", v4 ? L_ACCEPT4 : L_ACCEPT6, 15, PERMIT, udp, addr, port, own));
+                Ok(FwpmTransactionCommit0(dyn), "commit");
+                serverPermit.Clear(); serverPermit.AddRange(fresh);
             }
-            catch { FwpmTransactionAbort0(engine); throw; }
+            catch { FwpmTransactionAbort0(dyn); throw; }
         }
         public bool ServerOnlyOn { get { return serverPermit.Count > 0; } }
 
-        // 5.28.9 (GitHub #61): a normal (not dynamic) session, so the filters stay when the engine crashes or is killed.
-        static IntPtr OpenEngine()
+        // 5.28.9 (GitHub #61): a normal (not dynamic) session, so the blocks stay when the engine crashes or is killed.
+        // dynamic: the server rule's own session (above) - what it adds goes when it closes.
+        static IntPtr OpenEngine() { return OpenEngine(false); }
+        static IntPtr OpenEngine(bool dynamic)
         {
-            var s = new SESSION(); IntPtr name = Marshal.StringToHGlobalUni("YUMRAM VPN"), desc = Marshal.StringToHGlobalUni("YUMRAM VPN kill switch");
+            var s = new SESSION(); IntPtr name = Marshal.StringToHGlobalUni(dynamic ? "YUMRAM VPN (server rule)" : "YUMRAM VPN"), desc = Marshal.StringToHGlobalUni("YUMRAM VPN kill switch");
             try
             {
-                s.Display.Name = name; s.Display.Description = desc; s.Flags = 0; s.TxnWaitTimeout = 0xFFFFFFFF;
+                s.Display.Name = name; s.Display.Description = desc; s.Flags = dynamic ? KillSwitch.SessionDynamic : 0; s.TxnWaitTimeout = 0xFFFFFFFF;
                 IntPtr e; Ok(FwpmEngineOpen0(IntPtr.Zero, 10, IntPtr.Zero, ref s, out e), "opening the filtering engine");
                 return e;
             }
@@ -660,13 +673,17 @@ namespace YumVpn
         public void Keep() { Close(); }
         void Close()
         {
+            CloseDynamic();
             if (engine != IntPtr.Zero) { FwpmEngineClose0(engine); engine = IntPtr.Zero; }
             foreach (IntPtr p in mem) Marshal.FreeHGlobal(p); mem.Clear();
         }
-        // Clean stop: every filter of this tunnel goes (persistent filters do not go with the session), then the engine closes.
+        // The server rule goes with its session (it is never persistent).
+        void CloseDynamic() { if (dynEngine != IntPtr.Zero) { FwpmEngineClose0(dynEngine); dynEngine = IntPtr.Zero; } serverPermit.Clear(); }
+        // Clean stop: the server rule goes first (its session closes), then every filter of this tunnel (persistent filters
+        // do not go with the session), then the engine closes.
         public void Dispose()
         {
-            try { if (engine != IntPtr.Zero) Remove(engine, sublayer); }
+            try { CloseDynamic(); if (engine != IntPtr.Zero) Remove(engine, sublayer); }
             finally { Close(); }
         }
     }
@@ -676,6 +693,9 @@ namespace YumVpn
     {
         public const uint FilterPersistent = 1, ClearActionRight = 8, ProviderFlags = 1, SublayerFlags = 1;   // FWPM_*_FLAG_PERSISTENT
         public static uint FilterFlags(bool permit) { return FilterPersistent | (permit ? ClearActionRight : 0u); }
+        // 5.28.9 (CEO + QA): the fallback server rule is NOT persistent and sits on a dynamic session (FWPM_SESSION_FLAG_DYNAMIC).
+        public const uint SessionDynamic = 1;
+        public static uint ServerPermitFlags { get { return ClearActionRight; } }
         public static readonly Guid Provider = new Guid("e5d5446e-3811-49a0-a680-3d2a6d9918f5");   // one fixed YUMRAM provider for every tunnel
         public static Guid SublayerKey(string name) { return NameGuid("YUMRAM VPN sublayer|" + name); }
         static Guid NameGuid(string s)
@@ -942,7 +962,7 @@ namespace YumVpn
         // 5.28.8: which engine build runs (status "Engine"). An installed tunnel keeps the YumTunnel.exe it was added
         // with; YUMRAM compares this with the build it ships (Core\VpnTunnel.cs) and updates the engine on Connect.
         // Raise it with every change to this file.
-        public const string EngineBuild = "5.28.9.3";
+        public const string EngineBuild = "5.28.9.4";
         static string KeyId(byte[] publicKey)
         {
             if (publicKey == null || publicKey.Length != 32) return "";
@@ -1440,14 +1460,14 @@ namespace YumVpn
                     if (f != null && !f.ServerOnlyOn && lastTx == 0 && srv != null && waited >= 3 && listenPort > 0)
                     {
                         var cur = new IPEndPoint(srv.Address, ports.Length > 0 ? ports[pi] : srv.Port);
-                        try { f.PermitServerOnly(cur, listenPort); Log("kill switch: nothing could leave - the driver's packets are not counted as the tunnel service's on this PC. Letting UDP through to " + cur + " only, from the tunnel's own port " + listenPort + "."); }
+                        try { f.PermitServerOnly(cur, listenPort); Log("kill switch: nothing could leave - the driver's packets are not counted as the tunnel service's on this PC. Letting UDP through to " + cur + " only, from the tunnel's own port " + listenPort + " (a rule that goes with the engine; filter ids " + f.ServerPermitIds + ")."); }
                         catch (Exception ex) { Log("kill switch: the server rule could not be added - " + ex.Message); }
                     }
                     if (ports.Length > 1 && now >= nextTry && (pi + 1 < ports.Length || keep))
                     {
                         pi = (pi + 1) % ports.Length; if (pi == 0) StartResolve(c.Peers[0].Endpoint);   // a protected run goes round again
                         SwitchPort(c.Peers[0], srv, ports[pi]); nextTry = now.AddSeconds(NextTrySeconds);
-                        if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(new IPEndPoint(srv.Address, ports[pi]), listenPort); Log("kill switch: the server rule moved to port " + ports[pi]); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
+                        if (f != null && f.ServerOnlyOn) { try { f.PermitServerOnly(new IPEndPoint(srv.Address, ports[pi]), listenPort); Log("kill switch: the server rule moved to port " + ports[pi] + " (filter ids " + f.ServerPermitIds + ")"); } catch (Exception ex) { Log("kill switch: the server rule could not move - " + ex.Message); } }
                     }
                     else if (keep && ports.Length == 1 && now >= nextTry) { StartResolve(c.Peers[0].Endpoint); nextTry = now.AddSeconds(60); }
                     if (!keep && !answered && waited >= NoAnswerSeconds) { Log(string.Format("giving up: {0} bytes sent, {1} received", lastTx, lastRx)); throw new Exception(NoAnswerText); }
@@ -1860,6 +1880,13 @@ namespace YumVpn
                     {
                         ns.ReadTimeout = ns.WriteTimeout = Math.Max(1, (int)(end - DateTime.UtcNow).TotalMilliseconds);
                         why = "tls";
+                        // No revocation check (the last argument, accepted by the CEO for 5.28.9): checking would mean more
+                        // connections to the certificate makers' lists, and the kill switch blocks every one of them while it
+                        // repairs - the check could only fail. What IS checked: the chain to a root Windows trusts, the name
+                        // (api.cloudflareclient.com) and the dates (CertificateOk accepts no error at all). Abusing a revoked
+                        // certificate would also need someone on the path at that moment. Nothing of the user's is sent here,
+                        // and the server address stays the old one (New-VpnRepairedConfigText), so a wrong key only fails to connect.
+                        // (Read it all again if the repair ever takes the server's address from this answer.)
                         ssl.AuthenticateAsClient(host, null, Protocols(), false);
                         if (!ssl.IsAuthenticated || !ssl.IsEncrypted) return null;
                         why = "connection"; ssl.Write(request, 0, request.Length); ssl.Flush();

@@ -288,7 +288,8 @@ function Get-VpnControlProblem {
         if($a -isnot [Security.AccessControl.CommonAce] -or $a.AceQualifier -ne 'AccessAllowed'){ continue }
         $sid=[string]$a.SecurityIdentifier.Value
         if($sid -in $script:VpnAdminSids -or ($UserSid -and $sid -eq $UserSid)){ continue }
-        if(($a.AccessMask -band 0x10000100) -ne 0){ return ('{0} may send it control codes.' -f $sid) }   # CR, or GA
+        # 5.28.9 (QA): GX too - for a service, GENERIC_EXECUTE includes SERVICE_USER_DEFINED_CONTROL.
+        if(($a.AccessMask -band 0x30000100) -ne 0){ return ('{0} may send it control codes.' -f $sid) }   # CR, GA or GX
     }
     return ''
 }

@@ -1511,7 +1511,7 @@ function Complete-YumOpenWifiWatch {
     if($warned -contains $wifi){ return }
     Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=@($vs.HomeOrgs);HomeDns=@($vs.HomeDns);WarnedWifi=@(@($warned)+@($wifi) | Select-Object -Last 50)})
     $msg=('"{0}" is an open Wi-Fi (no password) and no VPN is on. Anyone nearby can read what is not encrypted - connect your VPN first.' -f $wifi)
-    try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text ($msg+' Click here to connect it.') -Warning -OnClick 'vpn' }catch{}   # 5.28.9 (TODO 170): opens the VPN page
+    try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text ($msg+' Click to open the VPN page, then press Connect.') -Warning -OnClick 'vpn' }catch{}   # 5.28.9 (TODO 170): opens the VPN page
     try{ Show-YumToast -Text ('Open Wi-Fi "{0}" - turn on your VPN' -f $wifi) }catch{}
     try{ Write-YumLog ('Open Wi-Fi warning: {0}' -f $wifi) }catch{}
 }

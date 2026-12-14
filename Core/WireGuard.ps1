@@ -236,7 +236,10 @@ function ConvertTo-YumVpnErrorText {
     if(-not $e.Trim()){ return '' }
     if($e -match '(?i)did not answer'){ return $e }   # the engine's own sentence (NoAnswerText) is already plain
     if($e -match '(?i)server name could not be looked up'){ return 'The VPN server could not be found. Check that the internet works, then press Connect again.' }
-    if($e -match '(?i)^kill switch:|filters were added meanwhile|session marker'){ return 'The VPN''s internet block could not be set up, so the VPN did not start and your internet was left as it was. Restart the PC, then press Connect again.' }
+    # 5.28.9 (QA): an older block is still ON here, and a missing program file does not come back with a restart.
+    if($e -match '(?i)filters were added meanwhile'){ return 'An earlier VPN internet block is still on. Restart the PC, then press Connect again.' }
+    if($e -match '(?i)service program was not found'){ return 'The VPN''s program file is missing. Remove this VPN and add it again (for the free VPN: press Repair VPN).' }
+    if($e -match '(?i)^kill switch:|session marker'){ return 'The VPN''s internet block could not be set up, so the VPN did not start and your internet was left as it was. Restart the PC, then press Connect again.' }
     if($e -match '(?i)tunnel adapter|could not be switched on|wireguard\.dll|did not accept the config|^address .* not set|^route .* not set'){ return 'Windows could not set up the VPN''s network connection. Restart the PC, then press Connect again.' }
     if($e -match '(?i)no \[Peer\]|no Address|no private key|line not understood|not 32 bytes|has no public key|bad prefix|run commands'){ return 'This VPN''s settings are not complete or not valid. Remove this VPN and add it again.' }
     if($e -match '(?i)service'){ return 'Windows could not start the VPN''s service. Restart the PC, then press Connect again.' }
