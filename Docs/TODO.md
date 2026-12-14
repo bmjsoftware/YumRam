@@ -60,6 +60,13 @@ Committed locally, waiting for the weekly push:
   matching name), and the file's SHA-256 matches the checked package (the signed manifest's zip, Add-YumTrustedUpdateExe).
   Tests: a copy of the folder name elsewhere is still scanned; a file changed inside the real folder is still scanned;
   the same YUMRAM.exe copied to another Temp folder is still flagged by the process Guard (QA's 3/3 check stays).
+- [ ] **Test builds must carry a version the real release replaces** (CEO, 2026-12-14; about 1-2 h). The owner's PC
+  ran the r11 test build labelled 5.28.9; the updater sees the published 5.28.9 as the same version and never installs
+  it, so the owner did not get the themes. Fix: pre-release and sitting builds get a pre-release version below the
+  final one (for example 5.28.9-r11, which the updater treats as older than 5.28.9), set by Build-Release.ps1 from a
+  -PreRelease name and shown in About. The updater's version compare must rank a release above every pre-release of the
+  same number, and a test pins that (QA). Test: a 5.28.9-r11 install offers and installs the published 5.28.9. For a PC
+  already on a same-numbered test build (the owner's now): a reinstall with the published setup fixes it at once.
 - [ ] **5.30.0 - "Enjoying YUMRAM?" ask for a GitHub star** (owner idea via CEO; about 1 day with tests and QA's word
   check). Rules (GitHub's Acceptable Use Policies: automated or rewarded stars are rank abuse):
   - YUMRAM never stars anything itself, never asks for a GitHub login or token, and never rewards a star. Everyone gets
