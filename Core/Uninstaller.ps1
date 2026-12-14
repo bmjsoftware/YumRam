@@ -622,11 +622,13 @@ function Start-YumProgramUninstall {
         if(-not [IO.File]::Exists($file) -and $file -notmatch '(?i)msiexec'){ return [pscustomobject]@{Started=$false;Process=$null;Job=$null;Reason=('Its uninstaller is missing ({0}). The program may already be gone - YUMRAM can still look for leftovers.' -f $file)} }
         if(Test-YumIsElevated){
             if(([string]$Program.RegistryPath -like 'HKCU\*') -and (Get-Command Start-YumAsDesktopUser -ErrorAction SilentlyContinue)){
-                $dpid=0; try{ $dpid=Start-YumAsDesktopUser -File $file -Arguments ([string]$cmd.Arguments) -WorkingDirectory ([IO.Path]::GetDirectoryName($file)) }catch{ $dpid=0 }
-                if($dpid){
-                    $dp=$null; try{ $dp=Get-Process -Id $dpid -ErrorAction Stop }catch{}
+                # 5.28.9 (H follow-up, CEO): watched through its own process handle (JobRun.HasExited), never
+                # Get-Process -Id - by then the id could be a later program's. It keeps running if YUMRAM closes.
+                $run=$null; try{ $run=Start-YumAsDesktopUser -File $file -Arguments ([string]$cmd.Arguments) -WorkingDirectory ([IO.Path]::GetDirectoryName($file)) -InJob }catch{ $run=$null }
+                if($null -ne $run){
+                    try{ $run.LetRunOnClose() }catch{}
                     Write-YumLog ('Uninstall: started the uninstaller of {0} with your normal rights - it is registered for this account only ({1} {2}).' -f $Program.Name,$file,$cmd.Arguments)
-                    return [pscustomobject]@{Started=$true;Process=$dp;Job=$null;Reason=('{0}''s uninstaller is open - follow its steps.' -f $Program.Name)}
+                    return [pscustomobject]@{Started=$true;Process=$run;Job=$null;Reason=('{0}''s uninstaller is open - follow its steps.' -f $Program.Name)}
                 }
             }
             $trust=Get-YumUninstallerTrust -Program $Program -File $file
@@ -1169,8 +1171,11 @@ function New-YumRestorePoint {
         if($after -gt $before){ return 'Restore point made first.' }
         return 'Windows skipped the restore point (it makes at most one a day) - the latest one is the safety net.'
     }catch{
-        if($_.Exception.Message -match '(?i)disabled|service|turned off'){ return 'No restore point: System Restore is off on this PC.' }
-        return ('No restore point: {0}' -f $_.Exception.Message)
+        # 5.28.9 (H follow-up, CEO): "off" only when Windows says so ("service" also matched the shadow copy
+        # service's own errors); any other failure in plain words - Windows' own text only goes to the log.
+        try{ Write-YumLog ('Restore point before an uninstall: Windows said: {0}' -f $_.Exception.Message) }catch{}
+        if($_.Exception.Message -match '(?i)disabled|turned off|is off'){ return 'No restore point: System Restore is off on this PC.' }
+        return 'No restore point this time: Windows could not make one.'
     }
 }
 

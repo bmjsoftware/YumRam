@@ -130,7 +130,7 @@ function Get-SysRestorePoint {
         return 'Windows skipped the restore point (it makes at most one a day) - the latest one is the safety net.'
     }catch{
         $script:SysRestoreError=[string]$_.Exception.Message
-        if($_.Exception.Message -match '(?i)disabled|service|turned off'){ return ('No restore point: System Restore is off on this PC.'+$undo) }
+        if($_.Exception.Message -match '(?i)disabled|turned off|is off'){ return ('No restore point: System Restore is off on this PC.'+$undo) }
         return ('No restore point this time: Windows could not make one.'+$undo)
     }
 }

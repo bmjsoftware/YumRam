@@ -409,6 +409,9 @@ public sealed class JobRun : IDisposable
     public int ExitCode { get { uint c; return proc != IntPtr.Zero && GetExitCodeProcess(proc, out c) ? (int)c : -1; } }
     public void Kill() { if (job != IntPtr.Zero) TerminateJobObject(job, 1); if (proc != IntPtr.Zero) WaitForSingleObject(proc, 5000); Dispose(); }
     public void Release() { if (job != IntPtr.Zero) { try { SetFlags(0); } catch { } } Dispose(); }
+    // 5.28.9 (H follow-up, CEO): an uninstaller the user works through keeps running if YUMRAM closes; this run's
+    // handle still tells when it ended (HasExited). Dispose() then only lets go of the handles.
+    public void LetRunOnClose() { if (job != IntPtr.Zero) SetFlags(0); }
     public void Dispose()
     {
         if (proc != IntPtr.Zero) { CloseHandle(proc); proc = IntPtr.Zero; }
