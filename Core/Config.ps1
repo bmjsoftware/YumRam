@@ -746,6 +746,15 @@ function Test-YumUseSharedResults {
     return ((& $v 'UpdateCheckEnabled') -and (& $v 'CommunityUseShared'))
 }
 
+function Enable-YumSharedResults {
+    # 5.28.9 (QA): the old "off" for the game tips file has no switch of its own any more, so it must not stay forever.
+    # Turning "Check GitHub for a new YUMRAM" on in Settings, or "Turn the game tips file on" in About, removes it.
+    # Returns $true when there was an "off" to remove.
+    param($Config=$script:Yum.Config)
+    try{ if($null -ne $Config -and $Config.Contains('CommunityUseShared')){ $Config.Remove('CommunityUseShared'); return $true } }catch{}
+    return $false
+}
+
 # 5.28.9 (G1, CEO): every memory goal YUMRAM ever shipped as its default (Config\default-config.json and Settings' "Reset"
 # from 5.2.x through 5.28.8). A saved goal still exactly at one of them was most likely never chosen.
 $script:YumShippedDefaultGoalsGB=@(4.0)

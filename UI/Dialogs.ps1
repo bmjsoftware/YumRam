@@ -812,7 +812,12 @@ function Show-YumSettings {
                 Update-YumConfigValue -Name MemoryGoalAuto -Value ([bool]$sender.Tag['GoalAuto'])   # 5.28.9 (G1)
                 foreach($pair in @(@('Mode',[string]$u.Mode.SelectedItem.Tag),@('AutoDetectGames',[bool]$u.AutoDetectGames.IsChecked),@('ProtectGame',[bool]$u.ProtectGame.IsChecked),@('AutoCleanOnGameStart',[bool]$u.AutoCleanOnGameStart.IsChecked),@('GameStandbyGuard',[bool]$u.GameStandbyGuard.IsChecked),@('AutoCloseOptionalApps',[bool]$u.EnableOptionalBackground.IsChecked),@('CpuCareAdaptive',[bool]$u.CpuCareAdaptive.IsChecked),@('CommunityShareResults',[bool]$u.CommunityShareResults.IsChecked),@('EnableOptionalBackgroundCleanup',$true),@('EnableOptionalServiceCleanup',[bool]$u.EnableOptionalServices.IsChecked),@('StartMonitoringAutomatically',[bool]$u.StartMonitoringAutomatically.IsChecked),@('EnableOnlineResearch',[bool]$u.EnableOnlineResearch.IsChecked),@('ShowTrayIcon',[bool]$u.ShowTrayIcon.IsChecked),@('MinimizeToTray',[bool]$u.MinimizeToTray.IsChecked),@('CloseToBackground',[bool]$u.CloseToBackground.IsChecked),@('MiniBarOnMinimize',[bool]$u.MiniBarOnMinimize.IsChecked),@('EnableSystemScanner',[bool]$u.EnableSystemScanner.IsChecked))){Update-YumConfigValue -Name $pair[0] -Value $pair[1]};$choice=[string]$u.GamePriority.SelectedItem.Content;$stored=switch -Regex ($choice){'^Keep Existing'{'KeepExisting'};'^Above Normal'{'AboveNormal'};'^High'{'High'};default{'Normal'}};Update-YumConfigValue -Name GamePriority -Value $stored
                 if($null -ne $u.GamePowerMode){ Update-YumConfigValue -Name GamePowerMode -Value ([bool]$u.GamePowerMode.IsChecked); Update-YumConfigValue -Name GamePowerPlan -Value $(if($null -ne $u.GamePowerPlan.SelectedItem){[string]$u.GamePowerPlan.SelectedItem.Tag}else{''}); Update-YumConfigValue -Name GamePowerPlanBattery -Value $(if($null -ne $u.GamePowerPlanBattery.SelectedItem){[string]$u.GamePowerPlanBattery.SelectedItem.Tag}else{''}) }
-                if($null -ne $u.UpdateCheckEnabled){Update-YumConfigValue -Name UpdateCheckEnabled -Value ([bool]$u.UpdateCheckEnabled.IsChecked)}
+                if($null -ne $u.UpdateCheckEnabled){
+                    # 5.28.9 (QA): turning the update check on also brings back the weekly game tips file, if it was
+                    # turned off before 5.28.9 (that switch is gone, so the "off" must not stay forever).
+                    if([bool]$u.UpdateCheckEnabled.IsChecked -and -not [bool]$script:Yum.Config['UpdateCheckEnabled']){ [void](Enable-YumSharedResults) }
+                    Update-YumConfigValue -Name UpdateCheckEnabled -Value ([bool]$u.UpdateCheckEnabled.IsChecked)
+                }
                 if($null -ne $u.UpdateAutoInstall){Update-YumConfigValue -Name UpdateAutoInstall -Value ([bool]$u.UpdateAutoInstall.IsChecked)}
                 # 5.28.5: the administrator task is set up again only when this choice changed (or the task is missing) -
                 # every Apply used to re-register it, a few seconds of frozen window each time.
@@ -953,6 +958,18 @@ function Get-YumAboutPrivacyText {
     return ('On this PC now: update checks {0}{1}  •  looking up unknown programs online {2}  •  sharing your game results {3}.' -f $upd,$tips,(& $on 'EnableOnlineResearch' $false),(& $on 'CommunityShareResults' $false))
 }
 
+function Set-YumAboutPrivacyState {
+    # About's "On this PC now" box: one switch per line, and - only when update checks are on but the game tips file
+    # was turned off before 5.28.9 - a button that turns it on again (5.28.9, QA: that "off" has no switch any more).
+    param($Window)
+    $ps=$Window.FindName('PrivacyState'); if($null -ne $ps){ $ps.Text=((Get-YumAboutPrivacyText) -replace '^On this PC now:\s*','' -replace '\s+•\s+',"`r`n" -replace '\.\s*$','') }
+    $to=$Window.FindName('TipsOn')
+    if($null -ne $to){
+        $off=$false; try{ $off=([bool]$script:Yum.Config['UpdateCheckEnabled'] -and -not (Test-YumUseSharedResults)) }catch{}
+        $to.Visibility=$(if($off){'Visible'}else{'Collapsed'})
+    }
+}
+
 function Get-YumCredits {
     # 5.28.8 (owner's rule, 2026-12-12): everyone outside BMJ Software whose report or idea led to a change is named in
     # the program, like game credits. Public handle and where they helped only - never a real name or e-mail. The same
@@ -1013,8 +1030,8 @@ function Show-YumAbout {
         try{
             $si=$window.FindName('SupportInfo'); if($null -ne $si){ $si.Text=Get-YumAboutSupportText }
             $ci=$window.FindName('CopyInfo'); if($null -ne $ci){ $ci.Tag=$si; $ci.Add_Click({param($s,$e) try{ [System.Windows.Clipboard]::SetText([string]$s.Tag.Text); Show-YumToast -Text 'Copied - paste it into your bug report or e-mail.' }catch{} }) }
-            $ps=$window.FindName('PrivacyState'); if($null -ne $ps){ $ps.Text=((Get-YumAboutPrivacyText) -replace '^On this PC now:\s*','' -replace '\s+•\s+',"
-" -replace '\.\s*$','') }   # one switch per line under the box's own label
+            Set-YumAboutPrivacyState -Window $window   # one switch per line under the box's own label
+            $to=$window.FindName('TipsOn'); if($null -ne $to){ $to.Tag=$window; $to.Add_Click({param($s,$e) try{ if(Enable-YumSharedResults){ [void](Save-YumConfig) }; Set-YumAboutPrivacyState -Window $s.Tag; Show-YumToast -Text 'The weekly game tips file is on again.' }catch{ Write-YumLogException -Context 'Game tips file could not be turned on' -Exception $_.Exception } }) }
             $pd=$window.FindName('PrivacyDetails'); if($null -ne $pd){ $pd.Add_Click({ try{ Start-Process 'https://bmjsoftware.github.io/privacy.html' }catch{} }) }
             $pg=$window.FindName('PrivacySettings'); if($null -ne $pg){ $pg.Add_Click({ try{ $script:Yum['SettingsPage']=4; Open-YumPage -Key 'Settings' }catch{} }) }
             [void](Set-YumAboutCredits -Window $window)

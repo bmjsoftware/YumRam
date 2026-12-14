@@ -173,7 +173,8 @@ try{
     Assert-That ($upd.Contains('Once a week it also downloads a public file of game tips from other players (nothing about you is sent).')) ('The update check says it also downloads the game tips file: {0}' -f $upd)
     Assert-That (@($script:YumInstallChoiceKeys) -notcontains 'CommunityUseShared') 'Not an install choice any more.'
     $c=$script:Yum.Config
-    $script:Yum.ConfigDirectory=$tmp; $script:YumConfigNotSaved=$false
+    $script:Yum.ConfigDirectory=$tmp
+    Assert-That (-not [bool]$script:YumConfigNotSaved) 'A normal start saves its settings (Config.ps1 sets YumConfigNotSaved itself; no test stand-in).'
     foreach($v in $true,$false){
         if($c.Contains('CommunityUseShared')){ [void]$c.Remove('CommunityUseShared') }
         [IO.File]::WriteAllText((Join-Path $tmp 'install-choices.json'),('{{ "CommunityUseShared": {0} }}' -f $(if($v){'true'}else{'false'})))
@@ -181,6 +182,28 @@ try{
         Assert-That ($c.Contains('CommunityUseShared') -eq (-not $v)) ('Setup''s silent /NoSharedResults still keeps the file off; an "on" from an older setup changes nothing ({0}).' -f $v)
     }
     [void]$c.Remove('CommunityUseShared')
+    # QA (5.28.9): a saved "off" from before 5.28.9 (or /NoSharedResults) has no switch any more, so the person must be
+    # able to get the tips back: turning the update check on in Settings, or About's "Turn the game tips file on".
+    $c['UpdateCheckEnabled']=$true; $c['CommunityUseShared']=$false
+    Assert-That (-not (Test-YumUseSharedResults)) 'A kept "off" keeps the tips file off.'
+    Assert-That ((Enable-YumSharedResults) -and (Test-YumUseSharedResults) -and -not $c.Contains('CommunityUseShared')) 'Turning it on again removes the kept "off": the tips file is used again.'
+    Assert-That (-not (Enable-YumSharedResults)) 'Nothing to turn on when nothing was off.'
+    $dlgSrc=[IO.File]::ReadAllText((Join-Path $repo 'UI\Dialogs.ps1'))
+    Assert-That ($dlgSrc.Contains('if([bool]$u.UpdateCheckEnabled.IsChecked -and -not [bool]$script:Yum.Config[''UpdateCheckEnabled'']){ [void](Enable-YumSharedResults) }')) 'Settings: turning "Check GitHub for a new YUMRAM" on (from off) brings the tips file back.'
+    Assert-That ($dlgSrc.Contains('if(Enable-YumSharedResults){ [void](Save-YumConfig) }; Set-YumAboutPrivacyState -Window $s.Tag')) 'About: the button turns it on, saves and redraws the box.'
+    $ax=[IO.File]::ReadAllText((Join-Path $repo 'UI\Xaml\About.xaml'))
+    $axDoc=[xml]$ax; $tipsBtn=@($axDoc.SelectNodes('//*[@*[local-name()="Name"]="TipsOn"]'))
+    Assert-That ($tipsBtn.Count -eq 1 -and [string]$tipsBtn[0].Content -eq 'Turn the game tips file on' -and [string]$tipsBtn[0].Visibility -eq 'Collapsed') 'About has the "Turn the game tips file on" button, hidden by default.'
+    Add-Type -AssemblyName PresentationFramework
+    $fakeWin=New-Object psobject; $fakeEls=@{PrivacyState=(New-Object System.Windows.Controls.TextBlock);TipsOn=(New-Object System.Windows.Controls.Button)}
+    $fakeWin | Add-Member -MemberType ScriptMethod -Name FindName -Value { param($n) $fakeEls[$n] }.GetNewClosure()
+    $c['CommunityUseShared']=$false; Set-YumAboutPrivacyState -Window $fakeWin
+    Assert-That ([string]$fakeEls.TipsOn.Visibility -eq 'Visible' -and $fakeEls.PrivacyState.Text.Contains('(game tips file off)')) ('About shows the button while the tips file is off: {0}' -f $fakeEls.PrivacyState.Text)
+    [void](Enable-YumSharedResults); Set-YumAboutPrivacyState -Window $fakeWin
+    Assert-That ([string]$fakeEls.TipsOn.Visibility -eq 'Collapsed' -and $fakeEls.PrivacyState.Text.Contains('(with the weekly game tips file)')) 'After turning it on the button hides and the line says so.'
+    $c['UpdateCheckEnabled']=$false; $c['CommunityUseShared']=$false; Set-YumAboutPrivacyState -Window $fakeWin
+    Assert-That ([string]$fakeEls.TipsOn.Visibility -eq 'Collapsed') 'With update checks off the button stays hidden (Settings turns both on).'
+    $c['UpdateCheckEnabled']=$true; [void]$c.Remove('CommunityUseShared')
     $setup=[IO.File]::ReadAllText((Join-Path $repo 'Launcher\YumramSetup.cs'))
     Assert-That (-not $setup.Contains('shared = new CheckBox') -and $setup.Contains('"/NoSharedResults"') -and $setup.Contains('Check GitHub for YUMRAM updates (and a weekly file of game tips)')) 'Setup: no checkbox; the update check names the game tips file; /NoSharedResults still works.'
     # one yes per purpose: using shared results never looks at the sharing switch
