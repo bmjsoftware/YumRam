@@ -79,7 +79,7 @@ function Wait-YumOpen([string]$dir,[long]$logFrom,[string]$tag,[int]$sec){
         $t=Get-LogTail $log $logFrom
         if($t -match '(STARTUP|BOOTSTRAP) ERROR[^\r\n]*'){ $r.Error=$Matches[0]; break }
         $r.Ui=($t -match 'Startup phase: loading main UI\.')
-        $pids=@(Get-CimInstance Win32_Process | Where-Object { [string]$_.ExecutablePath -like ($dir+'\*') -or ([string]$_.Name -eq 'powershell.exe' -and [string]$_.CommandLine -match '-EncodedCommand') } | ForEach-Object { [string]$_.ProcessId })
+        $pids=@(Get-YumProcs $dir | ForEach-Object { [string]$_.ProcessId })
         $tops=@([CiW]::VisibleTops()); $r.Tops=($tops -join ' ; ')
         $r.Window=@($tops | Where-Object { $_ -match '^(\d+)\|YUMRAM$' -and $pids -contains $Matches[1] }).Count -gt 0
         if($r.Ui -and $r.Window){ Start-Sleep -Seconds 5; $t=Get-LogTail $log $logFrom; if($t -match '(STARTUP|BOOTSTRAP) ERROR[^\r\n]*'){ $r.Error=$Matches[0] }else{ $r.Opened=$true }; break } }
@@ -87,10 +87,18 @@ function Wait-YumOpen([string]$dir,[long]$logFrom,[string]$tag,[int]$sec){
     try{ Copy-Item -LiteralPath $log -Destination (Join-Path $Out "$tag-YUMRAM.log") -Force }catch{}
     return [pscustomobject]$r
 }
+function Get-YumProcs([string]$dir){
+    # The launcher starts Windows PowerShell (System32) with -File "<install>\App\YUMRAM.ps1", so match the command line
+    # too, not only programs inside the folder (CI run 49400140045 missed the main window's process this way).
+    $d=$dir.TrimEnd('\')
+    return @(Get-CimInstance Win32_Process | Where-Object { [string]$_.ExecutablePath -like ($d+'\*') -or ([string]$_.CommandLine).IndexOf($d+'\',[StringComparison]::OrdinalIgnoreCase) -ge 0 -or ([string]$_.Name -eq 'powershell.exe' -and [string]$_.CommandLine -match '-EncodedCommand') })
+}
 function Stop-Yum([string]$dir){
     # Throwaway runner: end this YUMRAM (its window's process and the launcher) so the next part starts clean.
-    foreach($x in @(Get-CimInstance Win32_Process | Where-Object { [string]$_.ExecutablePath -like ($dir+'\*') -or ([string]$_.Name -eq 'powershell.exe' -and [string]$_.CommandLine -match '-EncodedCommand') })){ try{ Stop-Process -Id $x.ProcessId -Force }catch{} }
+    foreach($x in @(Get-YumProcs $dir)){ try{ Stop-Process -Id $x.ProcessId -Force }catch{} }
     $sw=[Diagnostics.Stopwatch]::StartNew(); do{ Start-Sleep -Milliseconds 500; $m=$null; $held=[Threading.Mutex]::TryOpenExisting('Local\YUMRAM-V5-SingleInstance',[ref]$m); if($m){ $m.Dispose() } }while($held -and $sw.Elapsed.TotalSeconds -lt 30)
+    # A YUMRAM left running makes the next part's start only show THAT window (single instance): never go on.
+    if($held){ throw "a YUMRAM is still running after ending the one in $dir - the next part could not be trusted" }
 }
 function Get-Ver([string]$dir){ $v=Join-Path $dir 'VERSION'; if(Test-Path -LiteralPath $v){ ([IO.File]::ReadAllText($v)).Trim() }else{ '(none)' } }
 
