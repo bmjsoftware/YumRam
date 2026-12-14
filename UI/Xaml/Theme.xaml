@@ -422,6 +422,16 @@
       </ControlTemplate></Setter.Value>
     </Setter>
   </Style>
+  <!-- 5.30.0 (owner report: "loading bar throw words and numbers"): the page loading bar. Each page that can show it has
+       its own, in a strip of its own layout (under its summary cards, or under the header or tabs), so it scrolls and resizes
+       with the page and can never cross cards or text. Hidden - never Collapsed - when idle: the strip stays reserved and
+       nothing moves when the bar appears. UI\Shell.ps1 Update-YumPageBusyUi shows it only on the page that is working. -->
+  <Style x:Key="PageBusy" TargetType="ProgressBar" BasedOn="{StaticResource {x:Type ProgressBar}}">
+    <Setter Property="Visibility" Value="Hidden"/>
+    <Setter Property="Maximum" Value="100"/>
+    <Setter Property="IsHitTestVisible" Value="False"/>
+    <Setter Property="Focusable" Value="False"/>
+  </Style>
 
   <!-- ===== Scrollbars (thin, dark) ===== -->
   <Style x:Key="ScrollThumb" TargetType="Thumb">

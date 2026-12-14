@@ -192,9 +192,7 @@
       <ScrollViewer x:Name="PageScroll" Grid.Row="0" Visibility="{Binding Visibility, ElementName=PageHost}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
         <ContentControl x:Name="PageHost" Visibility="Collapsed" Focusable="False" MinHeight="520" Height="{Binding ViewportHeight, ElementName=PageScroll}"/>
       </ScrollViewer>
-      <!-- 5.18.2: one loading bar for every page, always in the same place (top of the page). Shown while the page
-           on screen is working; UI\Shell.ps1 Update-YumPageBusyUi drives it. -->
-      <ProgressBar x:Name="PageBusyBar" Grid.Row="0" VerticalAlignment="Top" Margin="20,4,20,0" Panel.ZIndex="5" Maximum="100" IsIndeterminate="True" Visibility="Collapsed" IsHitTestVisible="False"/>
+      <!-- 5.30.0 (owner report): no shared loading bar here any more - it stayed on the next page over its cards. Each page has its own (style PageBusy). -->
 
       <!-- ================= Overview page ================= -->
       <Grid x:Name="OverviewPage" Grid.Row="0" Margin="20,16,20,0">

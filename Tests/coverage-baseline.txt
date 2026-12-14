@@ -470,17 +470,13 @@ Update-YumSecurityExplanation
 Update-YumWireGuardRows
 Watch-YumWireGuardJob
 # UI\Shell.ps1
-Get-YumPageBusyInfo
 Get-YumStatsPath
 Initialize-YumShell
 Set-YumEmptyListText
-Set-YumHostContent
-Set-YumPageBusyBarPlace
 Test-YumPageAlive
 Test-YumPageShowing
 Update-YumFreedStatsUi
 Update-YumNavSelection
-Update-YumPageBusyUi
 Update-YumSidebarStatus
 Update-YumSideScanUi
 # UI\StartupPage.ps1

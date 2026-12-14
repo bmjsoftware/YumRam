@@ -90,15 +90,19 @@
     </DockPanel>
 
     <!-- Tabs -->
-    <Border Grid.Row="1" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="24,0,28,10" Margin="0,0,0,16">
-      <StackPanel Orientation="Horizontal">
-        <Button x:Name="TabOverview" Style="{StaticResource Tab}" AutomationProperties.Name="Overview tab"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE80F;" FontFamily="{StaticResource IconFont}" Margin="0,2,8,0"/><TextBlock Text="Overview"/></StackPanel></Button>
-        <Button x:Name="TabMonitoring" Style="{StaticResource Tab}" AutomationProperties.Name="Monitoring tab"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" FontFamily="{StaticResource IconFont}" Margin="0,2,8,0"/><TextBlock Text="Monitoring"/></StackPanel></Button>
-        <Button x:Name="TabIncidents" Style="{StaticResource Tab}" AutomationProperties.Name="Incidents tab"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" Margin="0,2,8,0"/><TextBlock Text="Incidents"/></StackPanel></Button>
-        <Button x:Name="TabHardware" Style="{StaticResource Tab}" AutomationProperties.Name="Hardware and drivers tab"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F8;" FontFamily="{StaticResource IconFont}" Margin="0,2,8,0"/><TextBlock Text="Hardware &amp; drivers"/></StackPanel></Button>
-        <Button x:Name="TabTests" Style="{StaticResource Tab}" AutomationProperties.Name="Tests tab"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9F5;" FontFamily="{StaticResource IconFont}" Margin="0,2,8,0"/><TextBlock Text="Tests"/></StackPanel></Button>
-      </StackPanel>
-    </Border>
+    <!-- 5.30.0 (owner report): the page's own loading bar, in the strip under the tabs (UI\Shell.ps1 Update-YumPageBusyUi). -->
+    <StackPanel Grid.Row="1">
+      <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="24,0,28,10" Margin="0,0,0,5">
+        <StackPanel Orientation="Horizontal">
+          <Button x:Name="TabOverview" Style="{StaticResource Tab}" AutomationProperties.Name="Overview tab"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE80F;" FontFamily="{StaticResource IconFont}" Margin="0,2,8,0"/><TextBlock Text="Overview"/></StackPanel></Button>
+          <Button x:Name="TabMonitoring" Style="{StaticResource Tab}" AutomationProperties.Name="Monitoring tab"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" FontFamily="{StaticResource IconFont}" Margin="0,2,8,0"/><TextBlock Text="Monitoring"/></StackPanel></Button>
+          <Button x:Name="TabIncidents" Style="{StaticResource Tab}" AutomationProperties.Name="Incidents tab"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" Margin="0,2,8,0"/><TextBlock Text="Incidents"/></StackPanel></Button>
+          <Button x:Name="TabHardware" Style="{StaticResource Tab}" AutomationProperties.Name="Hardware and drivers tab"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F8;" FontFamily="{StaticResource IconFont}" Margin="0,2,8,0"/><TextBlock Text="Hardware &amp; drivers"/></StackPanel></Button>
+          <Button x:Name="TabTests" Style="{StaticResource Tab}" AutomationProperties.Name="Tests tab"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9F5;" FontFamily="{StaticResource IconFont}" Margin="0,2,8,0"/><TextBlock Text="Tests"/></StackPanel></Button>
+        </StackPanel>
+      </Border>
+      <ProgressBar x:Name="PageBusy" Style="{StaticResource PageBusy}" Margin="28,0,20,5"/>
+    </StackPanel>
 
     <Grid Grid.Row="2" Margin="28,0,20,0">
       <!-- ============ Overview ============ -->

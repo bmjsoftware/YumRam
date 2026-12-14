@@ -32,12 +32,16 @@
     </StackPanel>
 
     <!-- Summary -->
-    <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,-8,12">
-      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Programs and apps" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumCount" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
-      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Space they use" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumSize" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
-      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Installed in the last 30 days" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumRecent" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
-      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Biggest" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumBiggest" Text="--" Style="{StaticResource StatValue}" FontSize="18" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
-    </UniformGrid>
+    <!-- 5.30.0 (owner report): the page's own loading bar, in the gap under its cards (UI\Shell.ps1 Update-YumPageBusyUi). -->
+    <StackPanel Grid.Row="1">
+      <UniformGrid Columns="4" Margin="0,0,-8,3">
+        <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Programs and apps" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumCount" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
+        <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Space they use" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumSize" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
+        <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Installed in the last 30 days" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumRecent" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
+        <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Biggest" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumBiggest" Text="--" Style="{StaticResource StatValue}" FontSize="18" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
+      </UniformGrid>
+      <ProgressBar x:Name="PageBusy" Style="{StaticResource PageBusy}" Margin="0,0,0,3"/>
+    </StackPanel>
 
     <!-- List | details -->
     <Grid Grid.Row="2">
