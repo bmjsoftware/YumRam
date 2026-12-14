@@ -38,8 +38,8 @@ Assert-That ($doc -match 'design only' -and $doc -match 'Nothing in this documen
 
 # ---- 3. Nothing is shared by default; no upload endpoint
 $cfg=[IO.File]::ReadAllText((Join-Path $root 'Config\default-config.json')) | ConvertFrom-Json
-Assert-That (-not [bool]$cfg.CommunityShareEnabled) 'Sharing game results is off by default.'
-Assert-That (-not [bool]$cfg.CommunityGamesShareEnabled) 'Sharing how games run is off by default.'
+Assert-That (-not [bool]$cfg.CommunityShareResults) 'Sharing game results (one switch, 5.28.9) is off by default.'
+Assert-That (@($cfg.PSObject.Properties.Name) -notcontains 'CommunityShareEnabled' -and @($cfg.PSObject.Properties.Name) -notcontains 'CommunityGamesShareEnabled') 'The two older sharing switches are gone from the defaults.'
 # 5.28.7: either none, or exactly YUMRAM's own results server (owner-only storage, Docs/COMMUNITY.md). Sharing itself stays off.
 Assert-That (@('','https://yumram-results.bmjsoftware.workers.dev') -contains ([string]$cfg.CommunityEndpoint).Trim()) ('The only results server a release may use is YUMRAM''s own: "{0}"' -f $cfg.CommunityEndpoint)
 Assert-That ([string]::IsNullOrWhiteSpace([string]$cfg.VirusTotalKeyProtected)) 'No VirusTotal key ships with YUMRAM (each user adds their own).'

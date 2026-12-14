@@ -21,8 +21,9 @@ function Get-YumCommunityConfig {
     $c=$script:Yum.Config
     $get={param($n,$d) try{ if($c.Contains($n) -and $null -ne $c[$n]){ return $c[$n] } }catch{}; return $d}
     [pscustomobject]@{
-        Share=[bool](& $get 'CommunityShareEnabled' $false)
-        GamesShare=[bool](& $get 'CommunityGamesShareEnabled' $false)   # 5.28.7 (#53): game results have their own switch
+        # 5.28.9 (owner): ONE switch, "Share my game results", for the games played and the "Measure games" results
+        # (Convert-YumShareSwitches moved the two older switches over). Using other people's results is separate.
+        ShareResults=[bool](& $get 'CommunityShareResults' $false)
         UseShared=[bool](& $get 'CommunityUseShared' $true)
         Endpoint=[string](& $get 'CommunityEndpoint' '')
         FeedUrl=[string](& $get 'CommunityFeedUrl' 'https://raw.githubusercontent.com/bmjsoftware/YumRam/main/Community/cpu-community.json')
@@ -106,6 +107,18 @@ function Test-YumGamesShareListAgreed {
     return ($v -ge $script:YumGamesShareListVersion)
 }
 
+function Get-YumGamesShareSince {
+    # Games started at or before this are never sent: those already sent (CommunityGamesSentThrough) and - 5.28.9 - those
+    # played before sharing was last turned off (CommunityShareFrom: turning it off drops what was not sent yet).
+    $c=$script:Yum.Config; $best=''; $bestAt=[datetime]::MinValue
+    foreach($k in 'CommunityGamesSentThrough','CommunityShareFrom'){
+        $v=''; try{ $v=[string]$c[$k] }catch{}
+        if([string]::IsNullOrWhiteSpace($v)){ continue }
+        try{ $t=[datetime]::Parse($v,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime(); if($t -gt $bestAt){ $bestAt=$t; $best=$v } }catch{}
+    }
+    return $best
+}
+
 function ConvertTo-YumCommunityGameName {
     # A game's process name, cleaned: letters, digits, space . _ + - only, at most 60 characters.
     param([string]$Name)
@@ -182,8 +195,9 @@ function Get-YumGameSessionsForSharing {
     param([string]$Since='')
     $list=@()
     try{ $p=Get-YumGameSessionPath; if(Test-Path -LiteralPath $p){ $list=@(Read-YumJsonList -Path $p) } }catch{ $list=@() }
-    $after=[datetime]::MinValue; if($Since){ try{ $after=[datetime]::Parse($Since,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) }catch{} }
-    return @($list | Where-Object { $null -ne $_ -and [double]$_.Minutes -ge 1 -and (Test-YumGameSessionShareable $_) -and $(try{ [datetime]::Parse([string]$_.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -gt $after }catch{ $false }) })
+    # 5.28.9: compared in UTC - a session's start is local time with its offset, "sharing turned off at" is UTC.
+    $after=[datetime]::MinValue; if($Since){ try{ $after=[datetime]::Parse($Since,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }catch{} }
+    return @($list | Where-Object { $null -ne $_ -and [double]$_.Minutes -ge 1 -and (Test-YumGameSessionShareable $_) -and $(try{ [datetime]::Parse([string]$_.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() -gt $after }catch{ $false }) })
 }
 
 function New-YumGameSessionsPayload {

@@ -1,9 +1,11 @@
 # What YUMRAM's game sharing sends and keeps
 
-Sharing game results is **off** until you turn it on. Before anything is sent, YUMRAM shows you the exact text it would
-send ("Exactly what is shared") and asks once: **Yes, share automatically** or **No thanks**. Nothing is sent without
-that one yes. Once it is on, new results are sent by themselves after each game you play (at most 5 times a day); you
-never have to send anything yourself, and Settings > Privacy and data > "See what is shared" shows the text any time.
+Sharing game results is **off** until you turn it on. One switch, **Share my game results** (Settings > Privacy and
+data), covers both kinds below. Before anything is sent, YUMRAM shows you the exact text of both ("Exactly what is
+shared") and asks once: **Yes, share automatically** or **No thanks**. Nothing is sent without that one yes. Once it is
+on, new results are sent by themselves after each game you play and after each "Measure games" (at most 5 times a day);
+you never have to send anything yourself, and Settings > Privacy and data > "See what is shared" shows the text any
+time. Turning it off stops sending at once and drops what was not sent yet.
 This page shows what the YUMRAM results
 server keeps from it, field by field. The proof is the server's own code, which is short and public:
 [`Server/community-worker.js`](../Server/community-worker.js). The server keeps only the fields listed in its two
@@ -13,8 +15,8 @@ The examples below are **made up**. They show the shape of a stored result, not 
 
 ## 1. Games you played ("yumram-game-sessions")
 
-Sent after each game you play (at most 5 times a day) once you said yes to sharing how your games run (Settings >
-Privacy and data, or the question after you play).
+Sent after each game you play (at most 5 times a day) once you said yes to "Share my game results" (Settings >
+Privacy and data, or the question after you play or after "Measure games").
 
 ```json
 {
@@ -93,7 +95,7 @@ A value YUMRAM could not measure on your PC is left out. It is never sent or sto
 
 ## 2. "Measure games" results ("yumram-game-benchmark")
 
-Sent when you share the results of Settings > CPU and gaming > "Measure games". These come from YUMRAM's own test games,
+Sent after each Settings > CPU and gaming > "Measure games" once you said yes to "Share my game results". These come from YUMRAM's own test games,
 not from games you own.
 
 ```json
@@ -162,7 +164,8 @@ kept off.
 - Once a day the server combines the results itself and keeps the combined numbers in its private store; it shows
   nothing to anyone. What YUMRAM publishes (one file on GitHub) is only **combined numbers from 3 or more PCs** (for example, the best CPU care level for a kind of processor, or how much memory a game leaves free on
   16 GB PCs), never one person's result. The server keeps these combined numbers per month; they are deleted 2 years
-  after the month's newest result. Facts about the processor that are published with it
+  after the month's newest result (the combined file published on GitHub keeps its history; it holds only groups of 3
+  or more PCs). Facts about the processor that are published with it
   (laptop or desktop, how many cores and cache groups) are what most of those PCs said, never one PC's answer.
 
 ## 5. Changing your mind

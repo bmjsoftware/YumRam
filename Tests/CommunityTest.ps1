@@ -13,9 +13,9 @@ $script:Yum.ConfigDirectory=$tmp;$script:Yum.ConfigFile=(Join-Path $tmp 'config.
 try{
     # 1. Defaults: sharing is opt-in; using shared results is on.
     $def=Get-Content (Join-Path $root 'Config\default-config.json') -Raw | ConvertFrom-Json
-    Assert-That (-not [bool]$def.CommunityShareEnabled) 'Sharing must be OFF by default.'
+    Assert-That (-not [bool]$def.CommunityShareResults) 'Sharing must be OFF by default.'
     Assert-That ([bool]$def.CommunityUseShared) 'Using shared results is on by default.'
-    Assert-That (-not [bool]$def.CommunityAsked) 'Not asked yet.'
+    Assert-That (-not [bool]$def.CommunityShareAsked) 'Not asked yet.'
 
     # 2. Payload: only benchmark numbers and machine facts; nothing personal.
     $kn=[pscustomobject]@{Knowledge=@(
@@ -107,7 +107,7 @@ try{
 
     # 8. Wiring.
     $xaml=[IO.File]::ReadAllText((Join-Path $root 'UI\Xaml\Settings.xaml'))
-    foreach($n in 'CommunityShareEnabled','CommunityUseShared','CommunityShareNow','CpuBench','CpuCareAdaptive'){ Assert-That ($xaml -match ('x:Name="{0}"' -f $n)) ("Settings has {0}." -f $n) }
+    foreach($n in 'CommunityShareResults','CommunityUseShared','CommunityShareNow','CpuBench','CpuCareAdaptive'){ Assert-That ($xaml -match ('x:Name="{0}"' -f $n)) ("Settings has {0}." -f $n) }
     Assert-That (-not (Test-Path (Join-Path $root '.github\ISSUE_TEMPLATE\benchmark.yml'))) 'No GitHub form for shared results.'
     $gi=[IO.File]::ReadAllText((Join-Path $root '.gitignore'))
     foreach($g in 'yumram-results*.json','results-export*.json','game-results*.csv'){ Assert-That ($gi.Contains($g)) ("Raw exports are never committed: {0}." -f $g) }

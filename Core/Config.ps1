@@ -659,7 +659,7 @@ function Initialize-YumConfig {
     # default, so take the new one. Sharing itself stays off unless the user turns it on; a later hand edit is respected.
     # An old "always share" meant "open a GitHub page I still submit myself", not "send quietly": ask again with the new text.
     if(-not $script:Yum.Config.Contains('CommunityEndpoint5287')){
-        $script:Yum.Config.CommunityShareEnabled=$false; $script:Yum.Config.CommunityAsked=$false
+        $script:Yum.Config['CommunityShareEnabled']=$false; $script:Yum.Config['CommunityAsked']=$false   # read once by Convert-YumShareSwitches
         try{ if([string]::IsNullOrWhiteSpace([string]$script:Yum.Config['CommunityEndpoint'])){ $dv=[string]((Get-Content -LiteralPath (Get-YumDefaultConfigPath) -Raw | ConvertFrom-Json).CommunityEndpoint); if($dv -match '^https://'){ $script:Yum.Config.CommunityEndpoint=$dv } } }catch{}
         $script:Yum.Config.CommunityEndpoint5287=$true
     }
@@ -673,6 +673,8 @@ function Initialize-YumConfig {
     # 5.28.8 (CEO), once: looking up unknown programs online became opt-in - off unless you turn it on. Setup ticked it for
     # everyone, so a saved "on" was not a real choice: it goes off one time; turning it on again in Settings is kept.
     if(-not $script:Yum.Config.Contains('OnlineLookupsOptIn5288')){ $script:Yum.Config.EnableOnlineResearch=$false; $script:Yum.Config.OnlineLookupsOptIn5288=$true }
+    # 5.28.9 (owner, CEO), once: the two game-sharing switches became one (Convert-YumShareSwitches).
+    Convert-YumShareSwitches -Config $script:Yum.Config
     Import-YumInstallChoices
     $versionPath=Join-Path $script:Yum.Root 'VERSION'
     $runtimeVersion=''
@@ -691,6 +693,37 @@ function Initialize-YumConfig {
     if ([string]::IsNullOrWhiteSpace($dbName)) { $dbName = 'intelligence-db.json' }
     $script:Yum.IntelligenceDbFile = Join-Path $script:Yum.ConfigDirectory $dbName
     [void](Save-YumConfig)
+}
+
+function Convert-YumShareSwitches {
+    # 5.28.9 (owner: one game-sharing switch instead of three; CEO's rules), once per config: "Share my game benchmark
+    # results" (CommunityShareEnabled) and "Share how my games run" (CommunityGamesShareEnabled) become ONE switch,
+    # "Share my game results" (CommunityShareResults). Never starts sending a kind the person did not agree to:
+    #   both on            -> on (they agreed to both);
+    #   both off           -> off; not asked again if they ever answered either question, else asked once as usual;
+    #   exactly one on     -> OFF, and asked once more with the new text (both kinds) at the next natural point.
+    # Turning off drops what was not sent yet: games played before now are never sent (CommunityShareFrom), so a yes
+    # later sends only what the question shows. The old keys are removed. "Use game results shared by other people"
+    # (CommunityUseShared) is a separate choice and is not touched.
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config,[datetime]$Now=[datetime]::UtcNow)
+    if($Config.Contains('CommunityOneSwitch5289')){ return }
+    $flag={ param($n) try{ return ($Config.Contains($n) -and [bool]$Config[$n]) }catch{ return $false } }
+    $bench=& $flag 'CommunityShareEnabled'; $games=& $flag 'CommunityGamesShareEnabled'
+    $answered=(& $flag 'CommunityAsked') -or (& $flag 'CommunityGamesAsked')
+    $hadNew=$Config.Contains('CommunityShareResults') -and [bool]$Config['CommunityShareResults']
+    if($bench -and $games){ $Config['CommunityShareResults']=$true; $Config['CommunityShareAsked']=$true }
+    elseif($bench -or $games){
+        $Config['CommunityShareResults']=$false; $Config['CommunityShareAsked']=$false
+        $Config['CommunityShareFrom']=$Now.ToString('o')
+    }
+    elseif(-not $hadNew){
+        $Config['CommunityShareResults']=$false
+        $Config['CommunityShareAsked']=($answered -or ($Config.Contains('CommunityShareAsked') -and [bool]$Config['CommunityShareAsked']))
+    }
+    # "Last shared" (Settings) from the old record of the last game send.
+    try{ $ls=[string]$Config['CommunityGamesLastSent']; if($ls -and -not [string]$Config['CommunityLastSharedAt']){ $Config['CommunityLastSharedAt']=$ls; $Config['CommunityLastSharedWhat']='games' } }catch{}
+    foreach($old in 'CommunityShareEnabled','CommunityGamesShareEnabled','CommunityAsked','CommunityGamesAsked','CommunityGamesLastSent'){ if($Config.Contains($old)){ $Config.Remove($old) } }
+    $Config['CommunityOneSwitch5289']=$true
 }
 
 # 5.28.9 (G1, CEO): every memory goal YUMRAM ever shipped as its default (Config\default-config.json and Settings' "Reset"
