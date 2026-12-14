@@ -24,22 +24,36 @@ $notLoaded=[ordered]@{
     'Test-YumRunningProtected'  ='Invoke-YumApplyStagedUpdate runs from the window when an update is installed'
 }
 
-function Get-YumModuleFunctions {
-    # Loads exactly $Modules in a new runspace (as the worker does) and returns the function names defined there.
-    param([string[]]$Modules)
-    $rs=[runspacefactory]::CreateRunspace(); $rs.ApartmentState='MTA'; $rs.Open()
-    $ps=[powershell]::Create(); $ps.Runspace=$rs
+$clock=[Diagnostics.Stopwatch]::StartNew()
+# The controller's modules are loaded ONCE, in a fresh runspace, exactly as the worker loads them; the runspace stays open
+# for the real game session in section 5. (CI runs 3 tests at a time on a slow machine: loading and parsing once keeps
+# this test well inside the runner's 120 s.)
+$ctlRs=[runspacefactory]::CreateRunspace(); $ctlRs.ApartmentState='MTA'; $ctlRs.Open()
+function Invoke-YumInControllerRunspace {
+    param([scriptblock]$Script,[object[]]$Arguments=@())
+    $ps=[powershell]::Create(); $ps.Runspace=$ctlRs
     try{
-        [void]$ps.AddScript({
-            param([string]$Root,[string[]]$Modules)
-            $ErrorActionPreference='Stop'
-            foreach($relative in $Modules){ . (Join-Path $Root $relative) }
-            @(Get-Command -CommandType Function | ForEach-Object { $_.Name })
-        }.ToString()).AddArgument($repoRoot).AddArgument([string[]]$Modules)
-        $names=@($ps.Invoke())
-        if($ps.HadErrors){ throw ('Loading the modules failed: ' + (@($ps.Streams.Error | ForEach-Object { $_.ToString() }) -join ' | ')) }
-        return $names
-    }finally{ $ps.Dispose(); $rs.Dispose() }
+        [void]$ps.AddScript($Script.ToString()); foreach($a in $Arguments){ [void]$ps.AddArgument($a) }
+        $out=@($ps.Invoke())
+        if($ps.HadErrors){ throw ('In the controller''s runspace: ' + (@($ps.Streams.Error | ForEach-Object { $_.ToString() }) -join ' | ')) }
+        return $out
+    }finally{ $ps.Dispose() }
+}
+$astCache=@{}; $fileScan=@{}
+function Get-YumFileAst {
+    param([string]$Relative)
+    if(-not $astCache.ContainsKey($Relative)){
+        $tk=$null; $er=$null; $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot $Relative),[ref]$tk,[ref]$er)
+        Assert-That (@($er).Count -eq 0) ('{0} does not parse.' -f $Relative)
+        $astCache[$Relative]=$ast
+    }
+    return $astCache[$Relative]
+}
+function Get-YumFileFunctionNames {
+    param([string[]]$Files)
+    $names=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach($f in $Files){ foreach($d in (Get-YumFileAst $f).FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] },$true)){ [void]$names.Add($d.Name) } }
+    return ,$names
 }
 
 function Add-YumCallSet([string]$Owner,$Ast,[switch]$TopLevelOnly){
@@ -54,16 +68,21 @@ function Add-YumCallSet([string]$Owner,$Ast,[switch]$TopLevelOnly){
     $calls[$Owner]=$set
 }
 function Get-YumControllerScan {
-    # Loads $Modules in a fresh runspace and reads every Yum command their files (and the worker loop) call, per caller.
-    param([string[]]$Modules)
-    $loaded=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-    foreach($n in (Get-YumModuleFunctions -Modules $Modules)){ [void]$loaded.Add([string]$n) }
+    # Reads every Yum command the files of $Modules (and the worker loop) call, per caller, against $Loaded: the functions
+    # the runspace has after loading them.
+    param([string[]]$Modules,$Loaded)
+    $loaded=$Loaded
     $defs=@{}; $calls=@{}
     foreach($m in $Modules){
-        $tk=$null; $er=$null; $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot $m),[ref]$tk,[ref]$er)
-        Assert-That (@($er).Count -eq 0) ('{0} does not parse.' -f $m)
-        foreach($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] },$true)){ $defs[$f.Name]=$m; Add-YumCallSet $f.Name $f.Body }
-        Add-YumCallSet ('<load '+$m+'>') $ast -TopLevelOnly
+        if(-not $fileScan.ContainsKey($m)){   # each file is read once, however many times the list is checked
+            $saved=$calls; $calls=@{}; $fd=@{}
+            $ast=Get-YumFileAst $m
+            foreach($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] },$true)){ $fd[$f.Name]=$m; Add-YumCallSet $f.Name $f.Body }
+            Add-YumCallSet ('<load '+$m+'>') $ast -TopLevelOnly
+            $fileScan[$m]=@{Defs=$fd;Calls=$calls}; $calls=$saved
+        }
+        foreach($k in $fileScan[$m].Defs.Keys){ $defs[$k]=$m }
+        foreach($k in $fileScan[$m].Calls.Keys){ $calls[$k]=$fileScan[$m].Calls[$k] }
     }
     $ctlText=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Controller.ps1'))
     $tk=$null; $er=$null; $cast=[System.Management.Automation.Language.Parser]::ParseInput($ctlText,[ref]$tk,[ref]$er)
@@ -78,18 +97,30 @@ function Get-YumControllerScan {
 
 $mods=@(Get-YumControllerWorkerModules)
 Assert-That ($mods.Count -ge 14) ('The controller module list looks wrong: ' + ($mods -join ', '))
-$scan=Get-YumControllerScan -Modules $mods
+$ctlLoaded=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+foreach($n in (Invoke-YumInControllerRunspace -Script {
+        param([string]$Root,[string[]]$Modules)
+        $ErrorActionPreference='Stop'
+        foreach($relative in $Modules){ . (Join-Path $Root $relative) }   # as the worker does
+        @(Get-Command -CommandType Function | ForEach-Object { $_.Name })
+    } -Arguments @($repoRoot,[string[]]$mods))){ [void]$ctlLoaded.Add([string]$n) }
+$scan=Get-YumControllerScan -Modules $mods -Loaded $ctlLoaded
 $loaded=$scan.Loaded; $defs=$scan.Defs; $calls=$scan.Calls; $called=$scan.Called
 
+Write-Host ('[{0} {1:N0}s]' -f '1',$clock.Elapsed.TotalSeconds)   # where it got to, if the runner stops it
 # 1. Every command called is loaded, or listed above with its reason.
 Assert-That (@($scan.Missing).Count -eq 0) ('The controller worker''s files call commands its modules do not load: ' + (@($scan.Missing) -join ', '))
 # ... and the check does catch it: take a file the worker needs off the list and the missing commands are named.
 foreach($case in @(@('Core\Telemetry.ps1','Get-YumOnBattery'),@('Core\Updates.ps1','Test-YumUpdateWorkPath'),@('Core\Config.ps1','Get-YumClamAvPaths'))){
+    # The same check with that file off the list: what the runspace loaded, less the functions that file defines.
     $less=@($mods | Where-Object { $_ -ne $case[0] })
-    $cut=Get-YumControllerScan -Modules $less
+    $lessLoaded=New-Object 'System.Collections.Generic.HashSet[string]' ($ctlLoaded,[StringComparer]::OrdinalIgnoreCase)
+    $lessLoaded.ExceptWith((Get-YumFileFunctionNames @($case[0])))
+    $cut=Get-YumControllerScan -Modules $less -Loaded $lessLoaded
     Assert-That (@($cut.Missing) -contains $case[1]) ('Without {0} the check must name {1} (it named: {2}).' -f $case[0],$case[1],(@($cut.Missing) -join ', '))
 }
 
+Write-Host ('[{0} {1:N0}s]' -f '2',$clock.Elapsed.TotalSeconds)   # where it got to, if the runner stops it
 # 2. The list stays honest: each listed command is still called, still not loaded, and out of the worker's reach.
 $roots=@('<worker>') + @($calls.Keys | Where-Object { $_ -like '<load *' })
 $reach=@{}; $queue=New-Object System.Collections.Queue; foreach($r in $roots){ $queue.Enqueue(@($r,$r)) }
@@ -104,6 +135,7 @@ foreach($k in $notLoaded.Keys){
     Assert-That (-not $reach.ContainsKey($k)) ('{0} is reachable from the controller worker ({1}) but not loaded there.' -f $k,[string]$reach[$k])
 }
 
+Write-Host ('[{0} {1:N0}s]' -f '3',$clock.Elapsed.TotalSeconds)   # where it got to, if the runner stops it
 # 3. The commands of this fix, by name: the laptop game checks and Guard's two checks find them in the worker.
 foreach($n in 'Get-YumOnBattery','Get-YumDeviceKind','Get-YumGameGpuCheck','Get-YumPowerModeName','Get-YumClamAvPaths','Test-YumUpdateWorkPath','Get-YumTrustedUpdateExe'){
     Assert-That ($loaded.Contains($n)) ('{0} is not loaded in the controller worker.' -f $n)
@@ -111,15 +143,18 @@ foreach($n in 'Get-YumOnBattery','Get-YumDeviceKind','Get-YumGameGpuCheck','Get-
 # The other runspaces that use the moved functions still find them.
 $cpuMods=@([regex]::Matches(([regex]::Match([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\CpuBalance.ps1')),"AddArgument\(\[string\[\]\]@\(([^)]*)\)\)")).Groups[1].Value,"'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
 Assert-That ($cpuMods -contains 'Core\CpuBalance.ps1') ('The CPU care worker''s module list is found: ' + ($cpuMods -join ', '))
-$cpuFns=@(Get-YumModuleFunctions -Modules $cpuMods)
+$cpuFns=Get-YumFileFunctionNames $cpuMods
 Assert-That ($cpuFns -contains 'Get-YumOnBattery' -and $cpuFns -contains 'Get-YumCpuCareLevel') 'The CPU care worker still finds Get-YumOnBattery (Strong on battery).'
-$fgFns=@(Get-YumModuleFunctions -Modules @('Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\ClamAv.ps1','Core\YumScan.ps1'))
+$fgMods=@([regex]::Matches(([regex]::Match([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Guard.ps1')),"Test-YumScanFile -ErrorAction SilentlyContinue\)\)\{ foreach\(\`$m in ([^)]*)\)")).Groups[1].Value,"'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+Assert-That ($fgMods -contains 'Core\YumScan.ps1') ('The file guard''s module list is found: ' + ($fgMods -join ', '))
+$fgFns=Get-YumFileFunctionNames $fgMods
 Assert-That ($fgFns -contains 'Get-YumClamAvPaths' -and $fgFns -contains 'Move-YumToQuarantine' -and $fgFns -contains 'Test-YumScanFile') 'The file guard''s runspace still finds the quarantine folder, Move-YumToQuarantine and Test-YumScanFile.'
-$upFns=@(Get-YumModuleFunctions -Modules @('Core\Logging.ps1','Core\Updates.ps1'))
+$upFns=Get-YumFileFunctionNames @('Core\Logging.ps1','Core\Updates.ps1')
 Assert-That ($upFns -contains 'Add-YumTrustedUpdateExe' -and $upFns -contains 'Get-YumTrustedUpdateExe') 'The update download worker still finds the trusted-updater list.'
 $g=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Guard.ps1'))
 Assert-That ($g.Contains("try{ `$x+=(Get-YumClamAvPaths).Quarantine }catch{}")) 'Guard leaves its quarantine folder out of the file check.'
 
+Write-Host ('[{0} {1:N0}s]' -f '4',$clock.Elapsed.TotalSeconds)   # where it got to, if the runner stops it
 # 4. The game checks count as done only when they worked: one retry 30 s later, then left, one log line either way.
 $lines=New-Object System.Collections.ArrayList
 function Write-YumLog { param([string]$Message) [void]$lines.Add($Message) }
@@ -156,17 +191,15 @@ Assert-That ([bool]$s.Checked -and [int]$s.CheckTries -eq 1 -and [string]$s.Devi
 Assert-That ($s.OnBattery -is [bool]) 'The charger reading is a yes/no.'
 $script:Yum.GameSession=$null
 
+Write-Host ('[{0} {1:N0}s]' -f '5',$clock.Elapsed.TotalSeconds)   # where it got to, if the runner stops it
 # 5. The real thing, where it runs: the controller's own modules in a fresh runspace, a laptop game session, the real
 #    Update-YumGameSession with the real battery, graphics-chip and power-mode checks. Only the device kind (this PC may
 #    be a desktop) and the list of graphics chips (two, as on most gaming laptops) are given; nothing else is stood in.
-$rs=[runspacefactory]::CreateRunspace(); $rs.ApartmentState='MTA'; $rs.Open()
-$ps=[powershell]::Create(); $ps.Runspace=$rs
 try{
-    [void]$ps.AddScript({
-        param([string]$Root,[string[]]$Modules,$Shared,[int]$GamePid)
+    $out=@(Invoke-YumInControllerRunspace -Script {
+        param($Shared,[int]$GamePid)
         $ErrorActionPreference='Stop'
-        foreach($relative in $Modules){ . (Join-Path $Root $relative) }
-        $script:Yum=$Shared
+        $script:Yum=$Shared   # the modules are already loaded in this runspace (section 1), as in the worker
         $log=New-Object System.Collections.ArrayList
         function Write-YumLog { param([string]$Message) [void]$log.Add($Message) }
         function Write-YumLogException { param([string]$Context,$Exception) [void]$log.Add(('{0}: {1}' -f $Context,$Exception.Message)) }
@@ -179,10 +212,8 @@ try{
         $r=@{Checked=[bool]$s.Checked;Tries=[int]$s.CheckTries;Device=[string]$s.Device;OnBattery=$s.OnBattery;Gpu=$s.Gpu;PowerMode=[string]$s.PowerMode}
         $r.Log=@($log)
         $r
-    }.ToString()).AddArgument($repoRoot).AddArgument([string[]]$mods).AddArgument($script:Yum).AddArgument([int]$PID)
-    $out=@($ps.Invoke())
-    Assert-That (-not $ps.HadErrors) ('The game session in the controller''s runspace failed: ' + (@($ps.Streams.Error | ForEach-Object { $_.ToString() }) -join ' | '))
-}finally{ $ps.Dispose(); $rs.Dispose() }
+    } -Arguments @($script:Yum,[int]$PID))
+}finally{ $ctlRs.Dispose() }
 $r=$out[-1]
 Assert-That (@($r.Log | Where-Object { $_ -match 'not recognized' }).Count -eq 0) ('A command was not found in the controller''s runspace: ' + (@($r.Log) -join ' | '))
 Assert-That ($r.Checked -and $r.Tries -eq 1 -and @($r.Log).Count -eq 0) ('The laptop game checks run once in the controller''s runspace, with no log line (log: {0}).' -f (@($r.Log) -join ' | '))
@@ -197,4 +228,4 @@ $row=@($payload.Games)[0]
 Assert-That ([string]$row['GpuCheck'] -eq [string]$r.Gpu.State -and [string]$row['PowerMode'] -eq $r.PowerMode -and $row.Contains('OnBattery')) ('The shared row carries the graphics check, the power mode and the charger (row: {0}).' -f (ConvertTo-Json -InputObject $row -Compress))
 $script:Yum.GameSession=$null
 
-Write-Host ('ControllerModulesTest passed: {0} controller modules, {1} commands called, {2} listed as not needed by the worker.' -f $mods.Count,$called.Count,$notLoaded.Count)
+Write-Host ('ControllerModulesTest passed: {0} controller modules, {1} commands called, {2} listed as not needed by the worker ({3:N1} s).' -f $mods.Count,$called.Count,$notLoaded.Count,$clock.Elapsed.TotalSeconds)
