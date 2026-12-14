@@ -8,6 +8,8 @@ The working list. New ideas are added as they come up; finished items move to "D
 - The plan: **keep improving every section, and keep comparing YUMRAM against more than 10 competing programs** (the
   table below). Every gap a competitor covers and YUMRAM doesn't goes on this list, and stays free.
 - YUMRAM is free forever and meant to be the one program a PC needs: no paid tiers, no locks, no sign-ups.
+- **Before tagging:** run Actions > setup-window-first-start > Run workflow on main. It must be green (the real setup
+  window, Finish, and YUMRAM opens).
 
 ## Next weekly push (planned: week of 2026-12-13)
 
@@ -292,7 +294,9 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
   (wt-scanspeed e7149cf, c95bf69; QA overnight Compare-ScanEngines on 770,409 files: identical, new engine 57% of the old time). Release-note lines:
   - "Virus scan: a full scan after the daily threat-database update no longer checks every file again - only against the new rules."
   - "Virus scan: a faster scan engine. In our whole-PC test it needed about 40% less time to check the same files, and found the same things." (final wording, QA + CEO 2026-12-13; no whole-scan time until QA's timed Full scan)
-- [ ] **After 5.28.9 - a real "setup window -> Finish -> YUMRAM opens" check on GitHub** (CEO, 2026-12-14; not tonight).
+- [x] **After 5.28.9 - a real "setup window -> Finish -> YUMRAM opens" check on GitHub** (CEO, 2026-12-14; not tonight).
+  Done 2026-12-14: .github/workflows/setup-window-first-start.yml with QA's Tests/Ci scripts (also runs on PRs that
+  touch the launcher, App, Core or the build).
   5.28.8 shipped a setup-window install that never opened (fixed in 5.28.9, PR #88), and QA can't truly test that path
   on the owner's PC: a second YUMRAM only signals the running one to show its window. Add a manual (workflow_dispatch)
   GitHub Actions workflow on a Windows runner; QA writes and checks the steps:
