@@ -39,6 +39,7 @@ function Start-YumElevated {
         # 5.28.4 (GitHub #16): the admin-only copy hands over to the user's YUMRAM when it no longer matches it; an
         # administrator start of the user's YUMRAM sets up, repairs or refreshes the no-prompt copy (Core\Elevation.ps1).
         try{ if((Test-YumRunningProtected) -and (Start-YumInstalledCopyForRepair)){ return $false } }catch{}
+        try{ [void](Complete-YumPendingElevationChoice) }catch{}   # 5.28.9: a Settings choice saved before "Restart as administrator"
         try{ Invoke-YumElevationUpkeep }catch{}
         return $true
     }
@@ -352,8 +353,19 @@ function Update-YumMemoryRing {
         $ring.Stroke=if($Percent -ge 85){Get-YumBrush '#F87171'}elseif($Percent -ge 70){Get-YumBrush '#FBBF24'}else{Get-YumBrush '#CFA8FF'}
     }catch{}
 }
+function Update-YumTargetGoalHint {
+    # 5.28.9 (G1, CEO): under the Overview's memory goal - "Set for your 16 GB PC. You can change it any time." while the
+    # goal is automatic, else "GB to keep free".
+    try{
+        $h=$script:Yum.Ui['TargetGoalHint']; if($null -eq $h){ return }
+        $t='GB to keep free'
+        if([bool]$script:Yum.Config['MemoryGoalAuto']){ $n=''; try{ $n=Get-YumAutoMemoryGoalNote }catch{}; if($n){ $t=$n } }
+        if([string]$h.Text -ne $t){ $h.Text=$t }
+    }catch{}
+}
 function Update-YumTargetUi {
     try {
+        Update-YumTargetGoalHint
         $s=Get-YumSnapshotCopy
         if($null -eq $s -or $null -eq $s.Memory -or $null -eq $script:Yum.Ui.TargetBox){return}
         $m=$s.Memory
@@ -803,7 +815,7 @@ function Test-YumGoalFitsRam {
     return ($null -ne $Memory -and $GB -gt 0 -and $GB -le [double]$Memory.TotalGB)
 }
 function Invoke-YumApplyTarget {
-    try{$v=0.0;$ok=[double]::TryParse($script:Yum.Ui.TargetBox.Text.Trim().Replace(',','.'),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$v);if(-not $ok -or $v -le 0){Show-YumMessage -Message 'Enter a valid Available RAM target greater than 0 GB.' -Title 'YUMRAM - Invalid Target' -Buttons 'OK' -Icon 'Warning';return};$m=Get-YumInstalledRamInfo;if(-not (Test-YumGoalFitsRam -GB $v -Memory $m)){Show-YumMessage -Message 'The target must be greater than 0 and no more than installed RAM.' -Title 'YUMRAM - Invalid Target' -Buttons 'OK' -Icon 'Warning';return};$v=[math]::Round($v,1);Update-YumConfigValue -Name MinimumAvailableGB -Value $v;Update-YumConfigValue -Name CleanupTargetAvailableGB -Value $v;$script:Yum.Ui.TargetBox.Text=$v.ToString('0.##');$script:Yum.ControllerBackoffSeconds=0.0;Update-YumTargetUi;$est=$script:Yum.ReachableEstimate;if($null -ne $est -and $v -gt ([double]$m.AvailableGB+[double]$est.ReclaimableGB+0.1)){Set-YumFooter ("Target set to {0} GB  — note: about {1:N1} GB is reachable right now on this PC; YUMRAM will keep working toward it and back off between attempts." -f $v,([double]$m.AvailableGB+[double]$est.ReclaimableGB));Show-YumToast -Kind Warn -Text ("Memory goal set to {0} GB. About {1:N1} GB is reachable right now - YUMRAM keeps working toward it." -f $v,([double]$m.AvailableGB+[double]$est.ReclaimableGB))}else{Set-YumFooter "Target updated to $v GB ";Show-YumToast -Text ("Memory goal set to {0} GB." -f $v)};Write-YumLog "Minimum Available RAM target changed to $v GB."}catch{Write-YumLogException -Context 'Target apply failed' -Exception $_.Exception}
+    try{$v=0.0;$ok=[double]::TryParse($script:Yum.Ui.TargetBox.Text.Trim().Replace(',','.'),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$v);if(-not $ok -or $v -le 0){Show-YumMessage -Message 'Enter a valid Available RAM target greater than 0 GB.' -Title 'YUMRAM - Invalid Target' -Buttons 'OK' -Icon 'Warning';return};$m=Get-YumInstalledRamInfo;if(-not (Test-YumGoalFitsRam -GB $v -Memory $m)){Show-YumMessage -Message 'The target must be greater than 0 and no more than installed RAM.' -Title 'YUMRAM - Invalid Target' -Buttons 'OK' -Icon 'Warning';return};$v=[math]::Round($v,1);Update-YumConfigValue -Name MemoryGoalAuto -Value $false;Update-YumConfigValue -Name MinimumAvailableGB -Value $v;Update-YumConfigValue -Name CleanupTargetAvailableGB -Value $v;$script:Yum.Ui.TargetBox.Text=$v.ToString('0.##');$script:Yum.ControllerBackoffSeconds=0.0;Update-YumTargetUi;$est=$script:Yum.ReachableEstimate;if($null -ne $est -and $v -gt ([double]$m.AvailableGB+[double]$est.ReclaimableGB+0.1)){Set-YumFooter ("Target set to {0} GB  — note: about {1:N1} GB is reachable right now on this PC; YUMRAM will keep working toward it and back off between attempts." -f $v,([double]$m.AvailableGB+[double]$est.ReclaimableGB));Show-YumToast -Kind Warn -Text ("Memory goal set to {0} GB. About {1:N1} GB is reachable right now - YUMRAM keeps working toward it." -f $v,([double]$m.AvailableGB+[double]$est.ReclaimableGB))}else{Set-YumFooter "Target updated to $v GB ";Show-YumToast -Text ("Memory goal set to {0} GB." -f $v)};Write-YumLog "Minimum Available RAM target changed to $v GB."}catch{Write-YumLogException -Context 'Target apply failed' -Exception $_.Exception}
 }
 function New-YumShowSignal {
     # 5.28.5: the "show your window" signal. The YUMRAM that runs as administrator made it with default permissions,
@@ -848,7 +860,7 @@ function Send-YumShowToRunning {
 function Test-YumSingleInstance {try{$mutex=New-Object System.Threading.Mutex($false,'Local\YUMRAM-V5-SingleInstance');$owned=$false;try{$owned=$mutex.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$owned=$true};if(-not $owned){$mutex.Dispose();$shown=$false;try{$ev=[System.Threading.EventWaitHandle]::OpenExisting('Local\YUMRAM-V5-ShowWindow');[void]$ev.Set();$ev.Dispose();$shown=$true}catch{};if(-not $shown){[System.Windows.MessageBox]::Show('YUMRAM is already running. Look for its icon near the clock.','YUMRAM','OK','Information')|Out-Null};return $false};try{$script:Yum['ShowSignal']=New-YumShowSignal}catch{};$script:Yum.SingleInstanceMutex=$mutex;$script:Yum.SingleInstanceOwned=$true;return $true}catch{Write-YumLogException -Context 'Single instance check failed' -Exception $_.Exception;return $true}}
 function Stop-YumSingleInstance {try{if($script:Yum.SingleInstanceOwned -and $script:Yum.SingleInstanceMutex){try{$script:Yum.SingleInstanceMutex.ReleaseMutex()}catch{};$script:Yum.SingleInstanceMutex.Dispose()}}catch{}finally{$script:Yum.SingleInstanceMutex=$null;$script:Yum.SingleInstanceOwned=$false}}
 function Start-YumApplicationUi {
-    $path=Join-Path $script:Yum.Root 'UI\Xaml\MainWindow.xaml';if(-not(Test-Path -LiteralPath $path)){throw "Missing main window XAML: $path"};[xml]$xaml=Read-YumXamlText -Path $path;$reader=New-Object System.Xml.XmlNodeReader $xaml;$script:Yum.Window=[Windows.Markup.XamlReader]::Load($reader);$script:Yum.Ui=[ordered]@{};foreach($n in @('Intelligence','Diagnostics','GameInfo','GameAdvice','GameGpuFix','GameGpuBar','GameGpuText','GamePowerRestore','GamePowerBar','GamePowerText','ReclaimAdminBar','ReclaimAdminText','ReclaimAdminRestart','GamePlayOpen','TelemetryStatus','QuickMonitorStatus','QuickMonitorTelemetry','ModeHelp','Mode','Status','Available','Memory','CPU','GPU','GpuVram','MiniBarButton','GpuName','CpuTemp','GpuTemp','DiskTemp','GpuRing','GpuRingTrack','GpuRingState','DiskCard','DiskRing','DiskRingTrack','DiskRingState','DiskFree','DiskBusy','DiskSpeed','DiskDetail','DiskSpaceBar','DiskSpaceText','SideScanPanel','SideScanText','SideScanBar','PageBusyBar','Game','Usage','MemoryBar','Target','TargetStatus','TargetBar','Graph','FreeRam','DeepReclaim','ReclaimCenter','ReclaimStatus','Monitor','ModeBox','TargetBox','Apply','AutoGame','ProtectGame','AutoClean','PriorityBox','Processes','Settings','About','Footer','VersionStatus','MemoryRing','MemoryRingText','MemoryRingTrack','MemoryRingState','CpuRing','CpuRingText','CpuRingTrack','CpuRingState','CpuSpeed','CpuDetails','CpuBusiest','CpuCareStatus','Range30s','Range5m','Range1h','Range12h','GraphCaption','NavOverview','Health','HealthLink','NavHeadHome','NavHeadPerf','NavHeadStorage','NavHeadProtect','NavHeadKnow','BadgeHealth','BadgeHealthText','BadgeSecurity','BadgeSecurityText','BadgeUpdates','BadgeUpdatesText','Startup','WindowsBloat','DiskCleanup','Uninstaller','Security','Vpn','Updates','PageHost','OverviewPage','Sidebar','SidebarToggle','SideBrand','SideVersion','SideStatusPanel','SideRamText','SideRamBar','SideRamCompact','HotkeyHint','FreedToday','FreedTodayRuns','FreedTotal','FreedTotalRuns','CpuBalanceToggle','CpuBalanceText','CpuBalanceCount','CpuBalancePill','CpuCareTitle','UpdateBanner','UpdateNotes','UpdateInstall','UpdateTitle','UpdateText','IntelBanner','IntelRun','IntelLater','DiagBanner','DiagAnswer','DiagLater')){$script:Yum.Ui[$n]=$script:Yum.Window.FindName($n)};Apply-YumUiConfig;if($null -ne $script:Yum.Ui.VersionStatus){$script:Yum.Ui.VersionStatus.Text=('YUMRAM V{0}' -f [string]$script:Yum.Config.Version)};if($null -ne $script:Yum.Ui.SideVersion){$script:Yum.Ui.SideVersion.Text=('version {0} beta' -f [string]$script:Yum.Config.Version)}
+    $path=Join-Path $script:Yum.Root 'UI\Xaml\MainWindow.xaml';if(-not(Test-Path -LiteralPath $path)){throw "Missing main window XAML: $path"};[xml]$xaml=Read-YumXamlText -Path $path;$reader=New-Object System.Xml.XmlNodeReader $xaml;$script:Yum.Window=[Windows.Markup.XamlReader]::Load($reader);$script:Yum.Ui=[ordered]@{};foreach($n in @('Intelligence','Diagnostics','GameInfo','GameAdvice','GameGpuFix','GameGpuBar','GameGpuText','GamePowerRestore','GamePowerBar','GamePowerText','ReclaimAdminBar','ReclaimAdminText','ReclaimAdminRestart','GamePlayOpen','TelemetryStatus','QuickMonitorStatus','QuickMonitorTelemetry','ModeHelp','Mode','Status','Available','Memory','CPU','GPU','GpuVram','MiniBarButton','GpuName','CpuTemp','GpuTemp','DiskTemp','GpuRing','GpuRingTrack','GpuRingState','DiskCard','DiskRing','DiskRingTrack','DiskRingState','DiskFree','DiskBusy','DiskSpeed','DiskDetail','DiskSpaceBar','DiskSpaceText','SideScanPanel','SideScanText','SideScanBar','PageBusyBar','Game','Usage','MemoryBar','Target','TargetStatus','TargetBar','Graph','FreeRam','DeepReclaim','ReclaimCenter','ReclaimStatus','Monitor','ModeBox','TargetBox','TargetGoalHint','Apply','AutoGame','ProtectGame','AutoClean','PriorityBox','Processes','Settings','About','Footer','VersionStatus','MemoryRing','MemoryRingText','MemoryRingTrack','MemoryRingState','CpuRing','CpuRingText','CpuRingTrack','CpuRingState','CpuSpeed','CpuDetails','CpuBusiest','CpuCareStatus','Range30s','Range5m','Range1h','Range12h','GraphCaption','NavOverview','Health','HealthLink','NavHeadHome','NavHeadPerf','NavHeadStorage','NavHeadProtect','NavHeadKnow','BadgeHealth','BadgeHealthText','BadgeSecurity','BadgeSecurityText','BadgeUpdates','BadgeUpdatesText','Startup','WindowsBloat','DiskCleanup','Uninstaller','Security','Vpn','Updates','PageHost','OverviewPage','Sidebar','SidebarToggle','SideBrand','SideVersion','SideStatusPanel','SideRamText','SideRamBar','SideRamCompact','HotkeyHint','FreedToday','FreedTodayRuns','FreedTotal','FreedTotalRuns','CpuBalanceToggle','CpuBalanceText','CpuBalanceCount','CpuBalancePill','CpuCareTitle','UpdateBanner','UpdateNotes','UpdateInstall','UpdateTitle','UpdateText','IntelBanner','IntelRun','IntelLater','DiagBanner','DiagAnswer','DiagLater')){$script:Yum.Ui[$n]=$script:Yum.Window.FindName($n)};Apply-YumUiConfig;if($null -ne $script:Yum.Ui.VersionStatus){$script:Yum.Ui.VersionStatus.Text=('YUMRAM V{0}' -f [string]$script:Yum.Config.Version)};if($null -ne $script:Yum.Ui.SideVersion){$script:Yum.Ui.SideVersion.Text=('version {0} beta' -f [string]$script:Yum.Config.Version)}
     # 5.16.2: YUMRAM's own taskbar identity and window look (not PowerShell's).
     try{ Set-YumProcessIdentity; Register-YumWindowLook }catch{}
     # 5.15.9: start the background live readings now so the Overview has numbers when it first draws.
@@ -856,6 +868,7 @@ function Start-YumApplicationUi {
     # 5.6: one window - the sidebar opens every tool as a page (UI\Shell.ps1).
     Initialize-YumShell
     try{ $script:Yum.Ui.SideScanPanel.Add_MouseLeftButtonUp({ try{ $k=[string]$script:Yum['SideTaskKey']; if(-not $k){$k='Intelligence'}; Open-YumPage -Key $k }catch{} }) }catch{}
+    try{ Set-YumKeyboardClick -Root $script:Yum.Ui.SideScanPanel }catch{}   # 5.28.9: Tab to it, Enter or Space opens the page
     # 5.12: history graph ranges; history survives restarts as 1-minute averages.
     try{ Import-YumHistory }catch{}
     foreach($rk in @(@('Range30s','30s'),@('Range5m','5m'),@('Range1h','1h'),@('Range12h','12h'))){ try{ $btn=$script:Yum.Ui[$rk[0]]; $btn.Tag=$rk[1]; $btn.Add_Click({param($s,$e) Set-YumGraphRange -Range ([string]$s.Tag)}) }catch{} }
@@ -878,6 +891,8 @@ function Start-YumApplicationUi {
             $mode = [string]$script:Yum.Ui.ModeBox.SelectedItem.Tag
             if($mode -in @('Safe','Balanced','Aggressive')){
                 Update-YumConfigValue -Name Mode -Value $mode
+                # 5.28.9 (G1): an automatic goal follows the mode.
+                try{ if(Update-YumAutoMemoryGoal -Mode $mode){ [void](Save-YumConfig); $script:Yum.Ui.TargetBox.Text=([double]$script:Yum.Config.MinimumAvailableGB).ToString('0.##',[Globalization.CultureInfo]::InvariantCulture); Update-YumTargetUi } }catch{ Write-YumLogException -Context 'Automatic memory goal failed' -Exception $_.Exception }
                 $profile = Get-YumModeProfile
                 Show-YumToast -Text ('Mode set to {0}: up to {1} programs per pass.' -f $mode,[int]$profile.PassLimit)
 
@@ -1070,6 +1085,9 @@ function Start-YumRamApplication {
     Write-YumLog 'Startup phase: already running?'
     if(Send-YumShowToRunning){ return }
 
+    # 5.28.9: Settings > Apps shows this version - written here by both the first instance and the administrator one.
+    try{ [void](Sync-YumAppsEntryVersion) }catch{}
+
     Write-YumLog 'Startup phase: elevation check.'
 
     if(-not (Start-YumElevated)){
@@ -1081,6 +1099,8 @@ function Start-YumRamApplication {
     if(-not (Test-YumSingleInstance)){
         return
     }
+    # 5.28.9: right-click entries made by older versions get the current name ("Scan with YUMRAM", not "... (ClamAV)").
+    try{ [void](Repair-YumRightClickNames) }catch{}
 
     # 5.28.4 (GitHub #24): services stopped by a YUMRAM that did not close normally are started again here - in the
     # instance that keeps running, after the administrator relaunch - so the record is never used up by the short-lived

@@ -72,14 +72,164 @@ function Compare-YumBiosVersion {
     return [math]::Sign($a-$b)
 }
 
-function Get-YumGpuVendorUrl {
-    param([string]$Name)
-    switch -Regex ([string]$Name){
-        'NVIDIA' { return 'https://www.nvidia.com/en-us/drivers/' }
-        'AMD|Radeon' { return 'https://www.amd.com/en/support/download/drivers.html' }
-        'Intel' { return 'https://www.intel.com/content/www/us/en/support/detect.html' }
-        default { return '' }
+function Get-YumDeviceMatchIds {
+    # 5.28.9 (TODO 66): the IDs a driver in Windows Update can be made for, most specific first - the device's hardware
+    # IDs, then its compatible IDs that still name the exact chip (DEV_; "any display adapter" IDs are left out). Without
+    # Windows' lists (they could not be read), the same IDs are built from the device's instance path.
+    param([string[]]$HardwareIds=@(),[string[]]$CompatibleIds=@(),[string]$InstanceId='')
+    $out=New-Object System.Collections.Generic.List[string]
+    $put={ param($v) $v=([string]$v).Trim().ToUpperInvariant(); if($v -and -not $out.Contains($v)){ $out.Add($v) } }
+    foreach($h in @($HardwareIds)){ & $put $h }
+    foreach($c in @($CompatibleIds)){ if([string]$c -match '(?i)DEV_'){ & $put $c } }
+    if(-not $out.Count -and $InstanceId){
+        $p=@(([string]$InstanceId) -split '\\')
+        if($p.Count -ge 2 -and $p[0] -and $p[1]){
+            $full=('{0}\{1}' -f $p[0],$p[1]); & $put $full
+            $noRev=$full -replace '(?i)&REV_[0-9A-F]+$',''; & $put $noRev
+            & $put ($noRev -replace '(?i)&SUBSYS_[0-9A-F]+$','')
+        }
     }
+    return $out.ToArray()
+}
+
+function Get-YumDriverTitleVersion {
+    # 5.28.9 (CEO, TODO 66): a Windows Update driver's version. Windows Update has no version field for a driver (only its
+    # date, DriverVerDate); the version is the one in the update's name ("NVIDIA - Display - 32.0.15.7000"). '' = none.
+    param([string]$Title)
+    $m=[regex]::Matches([string]$Title,'(?<![\d.])\d+(?:\.\d+){2,3}(?![\d.])')
+    if($m.Count){ return $m[$m.Count-1].Value }
+    return ''
+}
+
+function Test-YumDriverIsNewer {
+    # 5.28.9 (CEO, TODO 66): a Windows Update driver counts as newer only when it really is - the driver date first, then
+    # the version. A later date = newer; an earlier date = not newer; the same date = newer only with a higher version
+    # (the same or a lower version, or no version to compare, = not newer). Without both dates the versions decide; with
+    # nothing at all to compare, Windows Update's own offer stands (it offers a driver only where it ranks above the
+    # installed one).
+    param($InstalledDate=$null,[string]$InstalledVersion='',$OfferDate=$null,[string]$OfferVersion='')
+    $day={ param($v) if($null -eq $v -or [string]$v -eq ''){ return $null }; try{ $d=([datetime]$v).Date; if($d -eq [datetime]::MinValue){ return $null }; return $d }catch{ return $null } }
+    $ver={ param([string]$v) $m=[regex]::Match([string]$v,'\d+(?:\.\d+){1,3}'); if(-not $m.Success){ return $null }; $p=@($m.Value -split '\.'); while($p.Count -lt 4){ $p+='0' }; try{ return [version]($p -join '.') }catch{ return $null } }
+    $iD=& $day $InstalledDate; $oD=& $day $OfferDate; $iV=& $ver $InstalledVersion; $oV=& $ver $OfferVersion
+    if($null -ne $iD -and $null -ne $oD){
+        if($oD -gt $iD){ return $true }
+        if($oD -lt $iD){ return $false }
+        return ($null -ne $iV -and $null -ne $oV -and $oV -gt $iV)
+    }
+    if($null -ne $iV -and $null -ne $oV){ return ($oV -gt $iV) }
+    return $true
+}
+
+function Find-YumDriverUpdateMatch {
+    # 5.28.9 (TODO 66): which waiting Windows Update driver is made for this device. The driver's hardware ID has to be
+    # one of the device's own IDs (Get-YumDeviceMatchIds; the more specific the ID, the better the match, then the newest).
+    # CEO: only a driver made for this exact device's hardware IDs - a device without IDs gets none. Hidden updates
+    # (hidden in Windows Update on purpose) and drivers that are not really newer (Test-YumDriverIsNewer: date, then
+    # version) are never picked. $null = no driver for this device.
+    param([object[]]$Updates=@(),[string[]]$HardwareIds=@(),$InstalledDate=$null,[string]$InstalledVersion='')
+    $val={ param($o,[string]$n) if($null -ne $o -and $o.PSObject.Properties[$n]){ $o.$n }else{ $null } }
+    $ids=@($HardwareIds | Where-Object { [string]$_ } | ForEach-Object { ([string]$_).Trim().ToUpperInvariant() })
+    if(-not $ids.Count){ return $null }
+    $best=$null; $bestRank=[int]::MaxValue; $bestDate=[datetime]::MinValue
+    foreach($u in @($Updates | Where-Object { $null -ne $_ })){
+        if([bool](& $val $u 'Hidden')){ continue }
+        $rank=-1
+        $hw=([string](& $val $u 'HardwareId')).Trim().ToUpperInvariant(); if($hw){ $rank=[array]::IndexOf([string[]]$ids,$hw) }
+        if($rank -lt 0){ continue }
+        $d=[datetime]::MinValue; $ud=& $val $u 'Date'; if($null -ne $ud){ try{ $d=[datetime]$ud }catch{} }
+        if(-not (Test-YumDriverIsNewer -InstalledDate $InstalledDate -InstalledVersion $InstalledVersion -OfferDate $ud -OfferVersion (Get-YumDriverTitleVersion -Title ([string](& $val $u 'Title'))))){ continue }
+        if($rank -lt $bestRank -or ($rank -eq $bestRank -and $d -gt $bestDate)){ $best=$u; $bestRank=$rank; $bestDate=$d }
+    }
+    return $best
+}
+
+function Test-YumWuDriversBlocked {
+    # 5.28.9 (CEO, TODO 66): is Windows Update set not to offer drivers on this PC (group policy "Do not include drivers
+    # with Windows Updates": HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate, ExcludeWUDriversInQualityUpdate = 1)?
+    # 5.28.9 (H, CEO): also the same setting made by a work or school account or a device-management tool (MDM):
+    # HKLM\SOFTWARE\Microsoft\PolicyManager\current\device\Update, ExcludeWUDriversInQualityUpdate = 1.
+    # Read-only. -Read = a stand-in reader for tests (gets the key, returns the value; $null = not set).
+    param([scriptblock]$Read=$null)
+    if($null -eq $Read){ $Read={ param([string]$Key) try{ (Get-ItemProperty -LiteralPath $Key -Name 'ExcludeWUDriversInQualityUpdate' -ErrorAction Stop).ExcludeWUDriversInQualityUpdate }catch{ $null } } }
+    foreach($k in $script:YumWuDriverPolicyKeys){
+        $v=$null; try{ $v=& $Read $k }catch{}
+        try{ if($null -ne $v -and [int]$v -eq 1){ return $true } }catch{}
+    }
+    return $false
+}
+$script:YumWuDriverPolicyKeys=@('HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate','HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\Update')
+# 5.28.9 (H, CEO): what YUMRAM says when Windows Update is set not to offer drivers. YUMRAM never changes that setting.
+$script:YumWuDriversBlockedText='Windows Update is set not to offer drivers on this PC. This is a Windows setting, often made by the PC maker, a settings tool, or a work or school account. YUMRAM leaves it as it is.'
+
+function Resolve-YumDriverSearch {
+    # 5.28.9 (TODO 66): Windows Update's answer for one device, in plain words. Found = a driver to install with YUMRAM.
+    # -PolicyRead: a stand-in for the policy read (Test-YumWuDriversBlocked) in tests.
+    param($Device,$Offers,[scriptblock]$PolicyRead=$null)
+    $val={ param($o,[string]$n) if($null -ne $o -and $o.PSObject.Properties[$n]){ $o.$n }else{ $null } }
+    if($null -eq $Offers -or -not [bool](& $val $Offers 'Available')){
+        $note=[string](& $val $Offers 'Note'); if(-not $note){ $note='Windows Update gave no answer.' }
+        return [pscustomobject]@{Found=$false;Answered=$false;Update=$null;Text=$note}
+    }
+    $ids=@(& $val $Device 'HardwareIds' | Where-Object { [string]$_ })
+    if(-not $ids.Count){ return [pscustomobject]@{Found=$false;Answered=$true;Update=$null;Text='YUMRAM could not read this device''s hardware IDs, so it cannot pick a driver made for it.'} }
+    $u=Find-YumDriverUpdateMatch -Updates @(& $val $Offers 'Items') -HardwareIds $ids -InstalledDate (& $val $Device 'Date') -InstalledVersion ([string](& $val $Device 'Version'))
+    if($null -eq $u){
+        $txt=if(Test-YumWuDriversBlocked -Read $PolicyRead){ $script:YumWuDriversBlockedText }else{ 'Windows has no newer driver for this device.' }
+        return [pscustomobject]@{Found=$false;Answered=$true;Update=$null;Text=$txt}
+    }
+    return [pscustomobject]@{Found=$true;Answered=$true;Update=$u;Text=('Windows Update has a newer driver for this device: {0}.' -f $u.Title)}
+}
+
+function Get-YumDriverUpdateLabel {
+    # 5.28.9 (CEO, TODO 66): a driver update's name and version as Windows Update gives them, for the questions before it
+    # is installed. A graphics line found by the search also names the card.
+    param($Row)
+    $u=$Row.Data; $title=''; try{ $title=[string]$u.Title }catch{}
+    $v=Get-YumDriverTitleVersion -Title $title
+    $lbl=('{0} (version {1})' -f $title,$(if($v){$v}else{'not given by Windows Update'}))
+    if([string]$Row.Name -and [string]$Row.Name -ne $title){ $lbl=('{0}: {1}' -f $Row.Name,$lbl) }
+    return $lbl
+}
+
+function Get-YumDriverInstallText {
+    # 5.28.9 (CEO, TODO 66): the question before one driver update is installed - its name and version exactly as Windows
+    # Update gives them, the device it is for, and that nothing else is installed.
+    param($Row)
+    $u=$Row.Data; $title=''; try{ $title=[string]$u.Title }catch{}
+    $v=Get-YumDriverTitleVersion -Title $title
+    $date=''; try{ if($u.PSObject.Properties['Date'] -and $u.Date){ $date=([datetime]$u.Date).ToString('d MMM yyyy',[Globalization.CultureInfo]::InvariantCulture) } }catch{}
+    $for=''; if([string]$Row.Name -and [string]$Row.Name -ne $title){ $for=("`nFor: {0}" -f ([string]$Row.Name -replace '^Graphics:\s*','')) }
+    return ("Install this driver update?`n`nDriver: {0}`nVersion: {1}{2}{3}`n`nOnly this update is installed. Windows asks for administrator permission first. YUMRAM asks Windows for a restore point first (Windows makes at most one a day). A restart may be needed." -f $title,$(if($v){$v}else{'not given by Windows Update'}),$(if($date){"`nDate: $date"}else{''}),$for)
+}
+function Find-YumDeviceDriverUpdate {
+    # 5.28.9 (TODO 66): "Look for a driver in Windows Update" - Windows Update's own search for drivers that are not
+    # installed yet, matched to this device. Read-only; on its own thread with a time limit (Get-YumDriverOffers).
+    param($Device,[int]$TimeoutSeconds=90)
+    return (Resolve-YumDriverSearch -Device $Device -Offers (Get-YumDriverOffers -TimeoutSeconds $TimeoutSeconds))
+}
+
+function Set-YumDriverSearchResult {
+    # 5.28.9 (TODO 66): the graphics line after the search. Found: it becomes the driver update itself (Install goes
+    # through YUMRAM's usual Windows Update install, one permission prompt), and the same update is not listed twice.
+    # Not found: "Windows has no newer driver for this device." No answer: says why and keeps the button to try again.
+    param([object[]]$Rows=@(),$Row,$Result)
+    $Rows=@($Rows | Where-Object { $null -ne $_ })
+    if($null -eq $Row -or $null -eq $Result){ return $Rows }
+    $dev=$Row.Data; $ver=''; try{ $ver=[string]$dev.Version }catch{}
+    if([bool]$Result.Found -and $null -ne $Result.Update -and [string]$Result.Update.UpdateId){
+        $u=$Result.Update
+        $txt=('{0}  •  {1}{2}  •  {3} MB{4}' -f $u.Title,$(if([string]$u.Maker){[string]$u.Maker+'  •  '}else{''}),$(if($u.Date){'version from {0}' -f ([datetime]$u.Date).ToString('d MMM yyyy',[Globalization.CultureInfo]::InvariantCulture)}else{'new version'}),$u.SizeMB,$(if($ver){'  •  this PC has driver {0}' -f $ver}else{''}))
+        $adv='Windows Update has a newer driver made for this graphics card. It comes from the card''s maker through Windows Update and is signed by Microsoft. Windows asks for permission first; the screen may go dark for a moment while it installs, and a restart may be needed.'
+        $new=New-YumUpdateRow -Area 'Driver' -Name $Row.Name -State 'Warning' -StateText 'Update ready' -Text $txt -Advice $adv -Action 'wu' -ActionText 'Install driver update…' -Data $u
+        $id=[string]$u.UpdateId
+        return @($Rows | Where-Object { -not ($_ -ne $Row -and [string]$_.Action -eq 'wu' -and $null -ne $_.Data -and $_.Data.PSObject.Properties['UpdateId'] -and [string]$_.Data.UpdateId -eq $id) } | ForEach-Object { if($_ -eq $Row){ $new }else{ $_ } })
+    }
+    if([bool]$Result.Answered){
+        $Row.State='Good'; $Row.StateText='Checked'; $Row.Advice=[string]$Result.Text; $Row.Action=''; $Row.ActionText=''
+    }else{
+        $Row.State='Info'; $Row.StateText='Not checked'; $Row.Advice=('{0} Press the button to look again.' -f ([string]$Result.Text).Trim()); $Row.Action='wusearch'; $Row.ActionText='Look for a driver in Windows Update'
+    }
+    return $Rows
 }
 
 function ConvertFrom-YumSmbiosDate {
@@ -126,8 +276,53 @@ function Get-YumFirmwareInfo {
 function Get-YumGraphicsDrivers {
     @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -and $_.Name -notmatch 'Basic Display|Remote|Virtual|Parsec|Meta' } | ForEach-Object {
         $d=$null; try{ $d=([datetime]$_.DriverDate).ToUniversalTime().Date }catch{}   # 5.24.0: UTC midnight, not the local day before
-        [pscustomobject]@{Name=[string]$_.Name;Version=[string]$_.DriverVersion;Date=$d;Url=(Get-YumGpuVendorUrl -Name $_.Name)}
+        # 5.28.9 (TODO 66): the card's hardware IDs, so Windows Update's drivers can be matched to it (no maker's website).
+        $pnp=[string]$_.PNPDeviceID; $hw=@(); $cp=@()
+        try{ if($pnp){ $e=Get-CimInstance Win32_PnPEntity -Filter ("DeviceID='{0}'" -f ($pnp -replace '\\','\\' -replace "'","\'")) -ErrorAction Stop | Select-Object -First 1; if($e){ $hw=@($e.HardwareID | Where-Object { $_ }); $cp=@($e.CompatibleID | Where-Object { $_ }) } } }catch{}
+        [pscustomobject]@{Name=[string]$_.Name;Version=[string]$_.DriverVersion;Date=$d;DeviceId=$pnp;HardwareIds=@(Get-YumDeviceMatchIds -HardwareIds $hw -CompatibleIds $cp -InstanceId $pnp)}
     })
+}
+
+function Get-YumDriverOffers {
+    # 5.28.9 (TODO 66): every driver Windows Update has for this PC that is not installed yet, with the hardware ID each
+    # one is made for. Read-only, no administrator. Like Get-YumWindowsUpdateOffers it runs on its own thread and gives
+    # up after -TimeoutSeconds (0 = in this thread), so the page never waits for ever. Returns @{Available;Items;Note}.
+    param([int]$TimeoutSeconds=90)
+    if($TimeoutSeconds -le 0){ return (Get-YumDriverOffersNow) }
+    $ps=[powershell]::Create()
+    try{
+        [void]$ps.AddScript(${function:Get-YumDriverOffersNow}.ToString())
+        $h=$ps.BeginInvoke()
+        if($h.AsyncWaitHandle.WaitOne([int]$TimeoutSeconds*1000)){
+            $out=@($ps.EndInvoke($h)); $ps.Dispose(); $ps=$null
+            if($out.Count -and $null -ne $out[0]){ return $out[0] }
+            return [pscustomobject]@{Available=$false;Items=@();Note='Windows Update gave no answer.'}
+        }
+        try{ [void]$ps.BeginStop({ param($r) try{ $r.AsyncState.Dispose() }catch{} },$ps) }catch{}
+        $ps=$null
+        return [pscustomobject]@{Available=$false;Items=@();Note=('Windows Update did not answer within {0} seconds. Try again later.' -f $TimeoutSeconds)}
+    }catch{
+        return [pscustomobject]@{Available=$false;Items=@();Note=[string]$_.Exception.Message}
+    }finally{ if($null -ne $ps){ try{ $ps.Dispose() }catch{} } }
+}
+
+function Get-YumDriverOffersNow {
+    # The driver search itself (self-contained: it also runs on its own thread, see above).
+    try{
+        $s=New-Object -ComObject Microsoft.Update.Session; $s.ClientApplicationID='YUMRAM'
+        $q=$s.CreateUpdateSearcher(); $q.Online=$true
+        $r=$q.Search("IsInstalled=0 and Type='Driver'")
+        $items=foreach($u in $r.Updates){
+            $one={ param($n) try{ $u.$n }catch{ $null } }
+            $date=$null; try{ $date=[datetime]$u.DriverVerDate }catch{}
+            [pscustomobject]@{Kind='Driver';Title=[string]$u.Title;UpdateId=[string]$u.Identity.UpdateID;HardwareId=[string](& $one 'DriverHardwareID');Model=[string](& $one 'DriverModel');Class=[string](& $one 'DriverClass');Maker=[string](& $one 'DriverManufacturer');Date=$date;SizeMB=[math]::Round([double]$u.MaxDownloadSize/1MB,1);Description=[string]$u.Description;Hidden=[bool](& $one 'IsHidden');RebootLikely=$(try{[int]$u.InstallationBehavior.RebootBehavior -ne 0}catch{$false})}
+        }
+        return [pscustomobject]@{Available=$true;Items=@($items);Note=''}
+    }catch{
+        $msg=$_.Exception.Message
+        if($msg -match '8024402C|80072EE7|80072EFD'){ $msg='No internet connection to Windows Update.' }
+        return [pscustomobject]@{Available=$false;Items=@();Note=$msg}
+    }
 }
 
 function Get-YumWindowsUpdateOffers {
@@ -448,18 +643,26 @@ function Invoke-YumWingetAsDesktopUser {
     $out=Join-Path (Get-YumDesktopUserTempFolder) ('yumram-winget-user-{0}.txt' -f [guid]::NewGuid().ToString('N'))
     $cmd=('/v:on /d /s /c ""{0}" {1} > "{2}" 2>&1 & echo YUMRAM-EXIT=!ERRORLEVEL!>>"{2}""' -f $Winget,($Arguments -join ' '),$out)
     try{
-        $procId=0; try{ $procId=Start-YumAsDesktopUser -File (Join-Path $env:WINDIR 'System32\cmd.exe') -Arguments $cmd -Hidden }catch{ try{ Write-YumLog ('winget as the signed-in user could not start: {0}' -f $_.Exception.Message) }catch{}; return $null }
-        $p=$null; try{ $p=[Diagnostics.Process]::GetProcessById([int]$procId); $null=$p.Handle }catch{}
-        $until=(Get-Date).AddMinutes([math]::Max(1,$TimeoutMinutes)); $why=''
-        while($true){
-            $text=''; try{ if([IO.File]::Exists($out)){ $text=[IO.File]::ReadAllText($out) } }catch{}
-            $m=[regex]::Match($text,'YUMRAM-EXIT=(-?\d+)')
-            if($m.Success){ $res=Get-YumWingetResult -Code ([int]$m.Groups[1].Value) -InstallerCode (Get-YumWingetInstallerCode $text); $res | Add-Member -NotePropertyName RanAsUser -NotePropertyValue $true -Force; return $res }
-            if($null -ne $p -and $p.HasExited){ Start-Sleep -Milliseconds 300; $text=''; try{ $text=[IO.File]::ReadAllText($out) }catch{}; $m=[regex]::Match($text,'YUMRAM-EXIT=(-?\d+)'); if($m.Success){ continue }; try{ Write-YumLog ('winget as the signed-in user ended without a result (cmd exit {0}).' -f $p.ExitCode) }catch{}; return $null }   # no result = the plain one-account note, never "code 1"
-            if($null -ne $Stop -and [bool]$Stop['Stop']){ $why='stopped' } elseif((Get-Date) -gt $until){ $why='timeout' }
-            if($why){ foreach($c in @(Get-CimInstance Win32_Process -Filter ("ParentProcessId={0}" -f [int]$procId) -ErrorAction SilentlyContinue)){ try{ Stop-Process -Id ([int]$c.ProcessId) -Force -ErrorAction Stop }catch{} }; try{ if($null -ne $p){ $p.Kill() } }catch{}; return (Get-YumWingetStopResult -Why $why -Minutes $TimeoutMinutes) }
-            Start-Sleep -Milliseconds 1000
-        }
+        # 5.28.9 (H, CEO): the run lives in a job object of its own (YumStart.JobRun, Core\StartupDelay.ps1): it starts
+        # paused, goes in the job, then runs, so cmd, winget and the installer are all in it. Stop or the time limit ends
+        # exactly that job - never processes found by a parent process id, which Windows may have given to another
+        # program (QA: PID reuse). A normal end leaves what the installer opened running; if YUMRAM closes mid-run,
+        # Windows ends the job. Its state is read from its own process handle, so it is always this run.
+        $run=$null; try{ $run=Start-YumAsDesktopUser -File (Join-Path $env:WINDIR 'System32\cmd.exe') -Arguments $cmd -Hidden -InJob }catch{ try{ Write-YumLog ('winget as the signed-in user could not start: {0}' -f $_.Exception.Message) }catch{}; return $null }
+        if($null -eq $run){ return $null }
+        try{
+            $until=(Get-Date).AddMinutes([math]::Max(1,$TimeoutMinutes)); $why=''
+            while($true){
+                $text=''; try{ if([IO.File]::Exists($out)){ $text=[IO.File]::ReadAllText($out) } }catch{}
+                $m=[regex]::Match($text,'YUMRAM-EXIT=(-?\d+)')
+                if($m.Success){ $res=Get-YumWingetResult -Code ([int]$m.Groups[1].Value) -InstallerCode (Get-YumWingetInstallerCode $text); $res | Add-Member -NotePropertyName RanAsUser -NotePropertyValue $true -Force; return $res }
+                # 5.28.9: a run that ended before YUMRAM looked is finished, not lost (it used to be waited for until the limit).
+                if($run.HasExited){ Start-Sleep -Milliseconds 300; $text=''; try{ $text=[IO.File]::ReadAllText($out) }catch{}; $m=[regex]::Match($text,'YUMRAM-EXIT=(-?\d+)'); if($m.Success){ continue }; try{ Write-YumLog ('winget as the signed-in user ended without a result (cmd exit {0}).' -f $run.ExitCode) }catch{}; return $null }   # no result = the plain one-account note, never "code 1"
+                if($null -ne $Stop -and [bool]$Stop['Stop']){ $why='stopped' } elseif((Get-Date) -gt $until){ $why='timeout' }
+                if($why){ try{ $run.Kill() }catch{}; try{ Write-YumLog ('winget as the signed-in user: {0} - its job (winget and what it started) was ended.' -f $(if($why -eq 'stopped'){'stopped by you'}else{'no answer after {0} minutes' -f $TimeoutMinutes})) }catch{}; return (Get-YumWingetStopResult -Why $why -Minutes $TimeoutMinutes) }
+                Start-Sleep -Milliseconds 1000
+            }
+        } finally { try{ $run.Release() }catch{} }
     } finally { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue }
 }
 
@@ -864,7 +1067,9 @@ function ConvertTo-YumDeviceUpdateRows {
     foreach($g in @($Gpus)){
         $age=if($g.Date){ ((Get-Date)-$g.Date).TotalDays }else{ -1 }
         $st=if($age -gt 365){'Info'}else{'Good'}
-        $rows+=New-YumUpdateRow -Area 'Driver' -Name ('Graphics: {0}' -f $g.Name) -State $st -StateText $(if($st -eq 'Good'){'Recent'}else{'Check maker'}) -Text ('driver {0}{1}' -f $g.Version,$(if($g.Date){'  •  {0}' -f $g.Date.ToString('d MMM yyyy',[Globalization.CultureInfo]::InvariantCulture)}else{''})) -Advice 'Game-ready graphics drivers come from the chip maker''s own site or app first, Windows Update later. New games often need a newer driver; if everything runs fine there is no rush.' -Action $(if($g.Url){'open:'+$g.Url}else{''}) -ActionText 'Open driver download page ›' -Data $g
+        # 5.28.9 (TODO 66): the button asks Windows Update for a newer driver made for this card (Find-YumDeviceDriverUpdate);
+        # it used to open the chip maker's download page.
+        $rows+=New-YumUpdateRow -Area 'Driver' -Name ('Graphics: {0}' -f $g.Name) -State $st -StateText $(if($st -eq 'Good'){'Recent'}else{'Older driver'}) -Text ('driver {0}{1}' -f $g.Version,$(if($g.Date){'  •  {0}' -f $g.Date.ToString('d MMM yyyy',[Globalization.CultureInfo]::InvariantCulture)}else{''})) -Advice 'YUMRAM can ask Windows Update for a newer driver made for this graphics card - press the button. New games sometimes need a newer driver; if everything runs fine there is no rush.' -Action 'wusearch' -ActionText 'Look for a driver in Windows Update' -Data $g
     }
     $win=@($Offers.Items | Where-Object { $_.Kind -eq 'Windows' })
     if($win.Count){

@@ -42,22 +42,22 @@ function Show-YumDiagnostics {
             $ans=[System.Windows.MessageBox]::Show("Delete every recorded reading and incident report?`n`nThis cannot be undone. Recording carries on from now (if it is on).",'YUMRAM - Diagnostics','YesNo','Warning')
             if($ans -ne 'Yes'){ return }
             Clear-YumDiagData; $st=$script:Yum['DiagPage']; $st.IncVersion=-1; $st.Samples=$null; $st.SamplesAt=[datetime]::MinValue; $st.Ui.Details.Text='Recorded readings and incidents were deleted.'; Update-YumDiagIncidentsView; Update-YumDiagStatusView
-        }catch{ $script:Yum['DiagPage'].Ui.Details.Text=$_.Exception.Message } })
+        }catch{ Write-YumLogException -Context 'Diagnostics: delete recorded data' -Exception $_.Exception; $script:Yum['DiagPage'].Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
         $ui.AskLater.Add_Click({ $st=$script:Yum['DiagPage']; $st.AskHidden=$true; $st.Ui.AskCard.Visibility='Collapsed'; $st.Ui.Details.Text='You can still answer from the incident (Incidents tab).' })
         $open={ param($s,$e) try{ $it=$s.SelectedItem; if($null -eq $it){ return }; $id=[string]$it.Id; $s.SelectedIndex=-1; Show-YumDiagIncident -Id $id }catch{ Write-YumLogException -Context 'Diagnostics open incident' -Exception $_.Exception } }
         $ui.RecentList.Add_SelectionChanged($open); $ui.IncList.Add_SelectionChanged($open)
         $ui.DetailBack.Add_Click({ Set-YumDiagTab 'Incidents' })
-        $ui.Export.Add_Click({ try{ Show-YumDiagExport -Incidents @(Get-YumDiagIncidents | Sort-Object { [datetime]$_.FromUtc } -Descending) }catch{ $script:Yum['DiagPage'].Ui.Details.Text=$_.Exception.Message } })
-        $ui.DetailExport.Add_Click({ try{ $c=$script:Yum['DiagPage'].Current; if($null -ne $c){ Show-YumDiagExport -Incidents @($c) } }catch{ $script:Yum['DiagPage'].Ui.Details.Text=$_.Exception.Message } })
+        $ui.Export.Add_Click({ try{ Show-YumDiagExport -Incidents @(Get-YumDiagIncidents | Sort-Object { [datetime]$_.FromUtc } -Descending) }catch{ Write-YumLogException -Context 'Diagnostics: export' -Exception $_.Exception; $script:Yum['DiagPage'].Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
+        $ui.DetailExport.Add_Click({ try{ $c=$script:Yum['DiagPage'].Current; if($null -ne $c){ Show-YumDiagExport -Incidents @($c) } }catch{ Write-YumLogException -Context 'Diagnostics: export one incident' -Exception $_.Exception; $script:Yum['DiagPage'].Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
         $ui.ExportCancel.Add_Click({ $st=$script:Yum['DiagPage']; Show-YumDiagPanel $st.ExportFrom })
-        $ui.ExportSave.Add_Click({ try{ Save-YumDiagExport }catch{ $script:Yum['DiagPage'].Ui.Details.Text=('The report could not be saved: {0}' -f $_.Exception.Message) } })
+        $ui.ExportSave.Add_Click({ try{ Save-YumDiagExport }catch{ Write-YumLogException -Context 'Diagnostics: save the report' -Exception $_.Exception; $script:Yum['DiagPage'].Ui.Details.Text=('The report couldn''t be saved. {0}' -f (ConvertTo-YumPlainError $_)) } })
         $ui.HwReload.Add_Click({ Start-YumDiagHardwareJob })
         $ui.OpenUpdates.Add_Click({ try{ Open-YumPage -Key 'Updates' }catch{} })
         $ui.TestSpeed.Add_Click({ Invoke-YumDiagHealthTest -Which 'speed' }); $ui.TestStability.Add_Click({ Invoke-YumDiagHealthTest -Which 'stability' })
         $ui.TestMemDiag.Add_Click({ try{
             $ans=[System.Windows.MessageBox]::Show("Open Windows Memory Diagnostic?`n`nWindows asks whether to restart now or at the next start. The test then runs before Windows starts (15-30 minutes or more) and shows its result after you sign in. Save your work first.",'YUMRAM - Diagnostics','OKCancel','Information')
             if($ans -eq 'OK'){ Start-Process -FilePath (Join-Path $env:WINDIR 'System32\mdsched.exe'); $script:Yum['DiagPage'].Ui.Details.Text='Windows Memory Diagnostic was opened.' }
-        }catch{ $script:Yum['DiagPage'].Ui.Details.Text=('Windows Memory Diagnostic could not be opened: {0}' -f $_.Exception.Message) } })
+        }catch{ $script:Yum['DiagPage'].Ui.Details.Text='Windows Memory Diagnostic couldn''t open. Nothing was changed.'; [void](Show-YumOpenProblem -What 'Windows Memory Diagnostic' -ErrorInfo $_ -Context 'Diagnostics: start Windows Memory Diagnostic' -OnRetry { Start-Process -FilePath (Join-Path $env:WINDIR 'System32\mdsched.exe') }) } })
         $ui.Close.Add_Click({ $script:Yum['DiagPage'].Window.Close() })
 
         $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromSeconds(1)
@@ -72,7 +72,7 @@ function Show-YumDiagnostics {
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()
         }
-    } catch { Write-YumLogException -Context 'Diagnostics page failed' -Exception $_.Exception; Show-YumMessage -Message ("Diagnostics could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Diagnostics' }
+    } catch { [void](Show-YumOpenProblem -What 'Diagnostics' -ErrorInfo $_ -Context 'Diagnostics page failed' -OnRetry { Show-YumDiagnostics }) }   # 5.28.9 (TODO 174)
 }
 
 #---------------------------------------------------------------- navigation inside the page

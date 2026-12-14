@@ -70,6 +70,7 @@ static class YumramLauncher
             if (mode == "--scan") return ScanRequest(args, exeDir, "scan-request.txt");
             if (mode == "--shred") return ScanRequest(args, exeDir, "shred-request.txt");
             if (mode == "--play") return PlayRequest(args, exeDir);
+            SetAppsVersion(exeDir, true);   // 5.28.9: also after an update made by an older YUMRAM
             return StartYumram(exeDir);
         }
         catch (Exception ex)
@@ -242,15 +243,65 @@ static class YumramLauncher
         // 5.28.6 (GitHub #39): an install that worked is not a failed attempt, and a version installed on purpose ends
         // "went back from this version".
         foreach (string note in new[] { "update-attempts.json", RollbackNote }) { try { string p = Path.Combine(target, note); if (File.Exists(p)) File.Delete(p); } catch { } }
-        SetAppsVersion(target);
+        SetAppsVersion(target, false);
         if (restart) StartYumram(RestartRoot(args, target));
         return 0;
     }
 
     // 5.12: keep Settings > Apps showing the right version after an in-app update (5.28.6: and after going back).
-    static void SetAppsVersion(string target)
+    // 5.28.9: the entry's version could stay stale after an update - when the write failed, an empty catch hid why.
+    // Now what happened is logged (with the process's rights), and the launcher's
+    // normal start and YUMRAM's own start (Core\Updates.ps1 Sync-YumAppsEntryVersion) keep the version in step too.
+    // Returns "set", "same", "no entry", "other folder" or "failed". quietIfOther: a portable copy next to an installed
+    // one is normal at start, so that is not logged there.
+    internal static string SetAppsVersion(string target, bool quietIfOther)
     {
-        try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM", true)) { if (k != null && string.Equals(((string)k.GetValue("InstallLocation", "")).TrimEnd('\\'), target.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) k.SetValue("DisplayVersion", File.ReadAllText(Path.Combine(target, "VERSION")).Trim()); } } catch { }
+        string result, note;
+        try
+        {
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM", true))
+            {
+                if (k == null) return "no entry";
+                string loc = ((k.GetValue("InstallLocation", "") as string) ?? "").TrimEnd('\\');
+                if (!string.Equals(FullPathKey(loc), FullPathKey(target), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (quietIfOther) return "other folder";
+                    result = "other folder"; note = "it points at \"" + loc + "\", not at \"" + target.TrimEnd('\\') + "\"; left as it is";
+                }
+                else
+                {
+                    string v = File.ReadAllText(Path.Combine(target, "VERSION")).Trim();
+                    string old = (k.GetValue("DisplayVersion", "") as string) ?? "";
+                    if (string.Equals(old, v, StringComparison.Ordinal)) return "same";
+                    k.SetValue("DisplayVersion", v);
+                    result = "set"; note = "version " + (old.Length > 0 ? old : "(none)") + " -> " + v;
+                }
+            }
+        }
+        catch (Exception ex) { result = "failed"; note = "could not set the version (" + ex.GetType().Name + ": " + ex.Message + ")"; }
+        Log(target, "Apps entry: " + note + " [" + ProcessRights() + "].");
+        return result;
+    }
+
+    // The same folder written two ways is the same folder: a short (8.3) name such as C:\Users\RUNNER~1 and its long form
+    // (GetFullPath expands short names on .NET Framework), "." parts and a trailing backslash.
+    internal static string FullPathKey(string p)
+    {
+        if (string.IsNullOrEmpty(p)) return "";
+        string f;
+        try { f = Path.GetFullPath(p); } catch (Exception) { return p.TrimEnd('\\'); }
+        // Also when this .NET leaves a short name as it is: the long form Windows has for a folder that exists.
+        try { var sb = new System.Text.StringBuilder(1024); uint n = GetLongPathNameW(f, sb, (uint)sb.Capacity); if (n > 0 && n < sb.Capacity) f = sb.ToString(); } catch (Exception) { }
+        return f.TrimEnd('\\');
+    }
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern uint GetLongPathNameW(string shortPath, System.Text.StringBuilder longPath, uint size);
+
+    static string ProcessRights()
+    {
+        string admin = "?";
+        try { admin = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator) ? "administrator" : "not administrator"; } catch { }
+        return admin + ", " + (Environment.Is64BitProcess ? "64-bit" : "32-bit");
     }
 
     static string ReadVersion(string dir)
@@ -362,9 +413,9 @@ static class YumramLauncher
         try
         {
             scriptRoot = Path.GetFullPath(scriptRoot).TrimEnd('\\');
-            if (string.Equals(scriptRoot, rootFull, StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(FullPathKey(scriptRoot), FullPathKey(rootFull), StringComparison.OrdinalIgnoreCase)) return true;   // 5.28.9 (QA): short or long form, the same folder
             string ir = Path.Combine(scriptRoot, "install-root.txt");
-            return File.Exists(ir) && string.Equals(File.ReadAllText(ir).Trim().TrimEnd('\\'), rootFull, StringComparison.OrdinalIgnoreCase);
+            return File.Exists(ir) && string.Equals(FullPathKey(File.ReadAllText(ir).Trim()), FullPathKey(rootFull), StringComparison.OrdinalIgnoreCase);
         }
         catch { return false; }
     }
@@ -480,7 +531,7 @@ static class YumramLauncher
         // check - and start the attempt count afresh (the install that worked had been counted as a failed one).
         try { WriteRollbackNote(rootFull, from, to); } catch (Exception ex) { Log(root, "Updater: could not note the version gone back from (" + ex.Message + ")."); }
         try { string att = Path.Combine(rootFull, "update-attempts.json"); if (File.Exists(att)) File.Delete(att); } catch { }
-        SetAppsVersion(rootFull);
+        SetAppsVersion(rootFull, false);
         Log(root, "Updater: rolled back to the previous version" + (to.Length > 0 ? " (" + (from.Length > 0 ? from + " -> " : "") + to + ")" : "") + ".");
         if (restart) StartYumram(root);
         return 0;
@@ -592,7 +643,8 @@ static class YumramLauncher
     }
 
     // 5.12: uninstall (Settings > Apps). Closes YUMRAM, removes shortcuts, the sign-in entry, the no-prompt
-    // scheduled task (asks for administrator only if that task exists), the Apps entry and the folder.
+    // scheduled task, the Apps entry and the folder. 5.28.9 (F4): everything that needs administrator rights (the
+    // no-prompt task, VPN tunnels, the hosts block) is one step - one Windows prompt, only when one of them is there.
     static int Uninstall(string root, bool silent)
     {
         string script = Path.Combine(root, @"App\YUMRAM.ps1");
@@ -624,39 +676,22 @@ static class YumramLauncher
         try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) { if (k != null && ((k.GetValue("YUMRAM") as string) ?? "").IndexOf(rootFull, StringComparison.OrdinalIgnoreCase) >= 0) k.DeleteValue("YUMRAM", false); } } catch { }
         RemoveMenuEntries(exePath);    // 5.28.6 (GitHub #39)
         RemoveGameShortcuts(rootFull); // 5.28.6 (GitHub #39)
-        try
-        {
-            var q = Process.Start(new ProcessStartInfo("schtasks.exe", "/Query /TN YUMRAM /XML") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true });
-            string xml = q.StandardOutput.ReadToEnd();
-            q.WaitForExit(10000);
-            if (q.ExitCode == 0 && xml.IndexOf(script, StringComparison.OrdinalIgnoreCase) >= 0) { var d = Process.Start(new ProcessStartInfo("schtasks.exe", "/Delete /TN YUMRAM /F") { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden }); d.WaitForExit(30000); }
-            else if (q.ExitCode == 0)
-            {
-                // 5.28.4 (GitHub #16): the no-prompt task runs an admin-only copy in Program Files\BMJ Software\YUMRAM
-                // NoPrompt\<SID>, which names this folder in install-root.txt. Task and copy go together (one prompt).
-                string prot = ProtectedCopyOf(xml);
-                if (prot != null && string.Equals(File.ReadAllText(Path.Combine(prot, "install-root.txt")).Trim().TrimEnd('\\'), rootFull, StringComparison.OrdinalIgnoreCase))
-                {
-                    string sys = Environment.SystemDirectory;
-                    string cmd = "/d /c \"\"" + Path.Combine(sys, "schtasks.exe") + "\" /End /TN YUMRAM >nul 2>&1 & \"" + Path.Combine(sys, "schtasks.exe") + "\" /Delete /TN YUMRAM /F & rd /s /q \"" + prot + "\"\"";
-                    var d = Process.Start(new ProcessStartInfo(Path.Combine(sys, "cmd.exe"), cmd) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
-                    d.WaitForExit(30000);
-                }
-            }
-        }
-        catch { }
+        // 5.28.9 (F4): the no-prompt task is only looked up here; it goes in the one administrator step below.
+        string prot;
+        string taskPart = NoPromptTaskPart(script, rootFull, out prot);
         try
         {
             bool ours = false;
             using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM"))
-            { if (k != null) ours = string.Equals(((k.GetValue("InstallLocation") as string) ?? "").TrimEnd('\\'), rootFull, StringComparison.OrdinalIgnoreCase); }
+            { if (k != null) ours = string.Equals(FullPathKey((k.GetValue("InstallLocation") as string) ?? ""), FullPathKey(rootFull), StringComparison.OrdinalIgnoreCase); }
             if (ours) Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM", false);
         }
         catch { }
-        // 5.27.8 (audit): the free VPN's device is forgotten at Cloudflare (needs this user's key, so before the files go),
-        // and YUMRAM's tunnels - services, keys and status in ProgramData - are stopped and removed (one administrator prompt).
-        string vpnNote = RemoveVpn(rootFull, silent);
-        vpnNote += RemoveHostsBlock();   // 5.28.4
+        // 5.27.8 (audit): the free VPN's device is forgotten at Cloudflare (needs this user's key, so before the files go).
+        ForgetWarpDevice(rootFull);
+        // 5.28.9 (F4, CEO ruling): the no-prompt task, YUMRAM's VPN tunnels (services, keys and status in ProgramData) and
+        // the ad and tracker block in the hosts file (5.28.4) go in ONE administrator step - one Windows prompt.
+        string vpnNote = RemoveAdminParts(rootFull, script, taskPart, prot, silent);
         // 5.27.9: the ransomware guard's hidden decoy files (Documents, Desktop, Pictures).
         foreach (var sf in new[] { Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.Desktop, Environment.SpecialFolder.MyPictures })
             foreach (var dn in new[] { "!YUMRAM guard - do not open.docx", "!YUMRAM guard - do not open.xlsx", "!YUMRAM guard - do not open.jpg" })
@@ -762,30 +797,192 @@ static class YumramLauncher
         return false;
     }
 
-    // Returns a note for the final message ("" when all went well).
-    static string RemoveVpn(string rootFull, bool silent)
+    static string PowerShellExe { get { return Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"); } }
+
+    // A PowerShell single-quoted string. All four single-quote characters PowerShell knows are doubled.
+    internal static string PsQuote(string s)
+    {
+        var b = new System.Text.StringBuilder("'");
+        foreach (char c in s ?? "") { b.Append(c); if (c == '\'' || c == '\u2018' || c == '\u2019' || c == '\u201A' || c == '\u201B') b.Append(c); }
+        return b.Append('\'').ToString();
+    }
+
+    // The free VPN (Cloudflare WARP): YUMRAM's own code sends the delete request with the stored, user-encrypted token
+    // (this user, no administrator rights).
+    static void ForgetWarpDevice(string rootFull)
+    {
+        if (!File.Exists(Path.Combine(rootFull, "warp-device.dat")) || !File.Exists(Path.Combine(rootFull, @"App\Bootstrap.ps1"))) return;
+        try
+        {
+            string boot = Path.Combine(rootFull, @"App\Bootstrap.ps1").Replace("'", "''");
+            string cmd = "$ErrorActionPreference='SilentlyContinue'; . '" + boot + "'; Initialize-YumConfig; Remove-YumWarpRegistration";
+            var p = Process.Start(new ProcessStartInfo(PowerShellExe, "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(cmd))) { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
+            if (p != null && !p.WaitForExit(30000)) { try { p.Kill(); } catch { } }
+        }
+        catch { }
+    }
+
+    // 5.28.9 (F4): YUMRAM's no-prompt scheduled task when it belongs to this copy - the PowerShell part that removes it in
+    // the one administrator step, or null when there is no task of ours. prot = the admin-only copy that goes with it.
+    static string NoPromptTaskPart(string appScript, string rootFull, out string prot)
+    {
+        prot = null;
+        try
+        {
+            var q = Process.Start(new ProcessStartInfo("schtasks.exe", "/Query /TN YUMRAM /XML") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true });
+            string xml = q.StandardOutput.ReadToEnd();
+            q.WaitForExit(10000);
+            if (q.ExitCode != 0) return null;
+            const string head = "$ErrorActionPreference='SilentlyContinue'\n$sys=[Environment]::SystemDirectory\n";
+            const string del = "& (Join-Path $sys 'schtasks.exe') /Delete /TN YUMRAM /F 2>&1 | Out-Null; $dc=$LASTEXITCODE\n" +
+                               "if($dc -ne 0){ throw ('schtasks /Delete ended with exit {0}' -f $dc) }\n";
+            if (xml.IndexOf(appScript, StringComparison.OrdinalIgnoreCase) >= 0) return head + del;
+            // 5.28.4 (GitHub #16): the no-prompt task runs an admin-only copy in Program Files\BMJ Software\YUMRAM
+            // NoPrompt\<SID>, which names this folder in install-root.txt. Task and copy go together. The copy is deleted
+            // with rd /s /q (a folder link is removed without going into it).
+            string p = ProtectedCopyOf(xml);
+            if (p == null || !string.Equals(FullPathKey(File.ReadAllText(Path.Combine(p, "install-root.txt")).Trim()), FullPathKey(rootFull), StringComparison.OrdinalIgnoreCase)) return null;
+            prot = p;
+            return head +
+                "& (Join-Path $sys 'schtasks.exe') /End /TN YUMRAM 2>&1 | Out-Null\n" +
+                "$p=" + PsQuote(p) + "\n" +
+                "& (Join-Path $sys 'schtasks.exe') /Delete /TN YUMRAM /F 2>&1 | Out-Null; $dc=$LASTEXITCODE\n" +
+                "if([IO.Directory]::Exists($p)){ & (Join-Path $sys 'cmd.exe') /d /c rd /s /q \"$p\" }\n" +
+                "if($dc -ne 0){ throw ('schtasks /Delete ended with exit {0}' -f $dc) }\n" +
+                "if([IO.Directory]::Exists($p)){ throw ('The admin-only copy is still there: '+$p) }\n";
+        }
+        catch { prot = null; return null; }
+    }
+
+    // 5.28.9 (F4, CEO ruling): the no-prompt task, YUMRAM's VPN tunnels and the hosts block are removed in ONE
+    // administrator step (UninstallAdminScript), so Windows asks once. Each part reports on its own (AdminResultName;
+    // the hosts part also HostsResultName); a failed part does not stop the others; the hosts part tries a second time
+    // inside the step. Afterwards each part is checked and logged, and the user is told what is left - also with /S.
+    // Returns the notes for the final message ("" when all went well).
+    internal const string AdminResultName = "YUMRAM-uninstall-admin";
+    internal const int AdminStepWaitMs = 240000;
+    static string RemoveAdminParts(string rootFull, string appScript, string taskPart, string prot, bool silent)
+    {
+        // 5.28.6 (GitHub #39): also ProgramData\YUMRAM\Results and Work.
+        bool tunnels = HasOwnTunnels();
+        string vpnPart = (tunnels || HasAdminLeftovers()) ? VpnRemovalPart : null;
+        string hosts = Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts");
+        bool hostsPart = false;
+        try { hostsPart = File.Exists(hosts) && HostsHasBlock(hosts); } catch { }
+        if (taskPart == null && vpnPart == null && !hostsPart) return "";
+        // 5.28.9 (QA/CEO, F): fresh result files with random names, made here (not elevated) - see NewResultFile.
+        string resultFile = NewResultFile(Path.GetTempPath(), AdminResultName), hostsResult = NewResultFile(Path.GetTempPath(), HostsResultName);
+        UninstallLog("administrator step results: " + (resultFile.Length > 0 ? Path.GetFileName(resultFile) : "none") + ", " + (hostsResult.Length > 0 ? Path.GetFileName(hostsResult) : "none"));
+        var parts = new List<string>();
+        if (taskPart != null) parts.Add("no-prompt task");
+        if (vpnPart != null) parts.Add("VPN tunnels");
+        if (hostsPart) parts.Add("hosts file");
+        UninstallLog("administrator step: one prompt for " + string.Join(", ", parts.ToArray()));
+        string script = UninstallAdminScript(taskPart, vpnPart, hostsPart, null, hostsResult, resultFile);
+        int code = -1;
+        try
+        {
+            var p = Process.Start(new ProcessStartInfo(PowerShellExe, "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script))) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
+            if (p != null && p.WaitForExit(AdminStepWaitMs)) code = p.ExitCode;
+            else UninstallLog("administrator step: not finished after " + (AdminStepWaitMs / 1000) + " s - what is done so far is checked");
+        }
+        catch (System.ComponentModel.Win32Exception e)
+        {
+            if (e.NativeErrorCode == 1223)
+            {
+                // Declined: nothing ran, so nothing was removed.
+                UninstallLog("administrator step: the prompt was declined - nothing was removed");
+                if (taskPart != null) UninstallLog("no-prompt task: the administrator prompt was declined - still there");
+                if (vpnPart != null) UninstallLog("VPN tunnels: the administrator prompt was declined - still there");
+                if (hostsPart) UninstallLog("hosts file: try 1 of " + HostsTries + " - the administrator prompt was declined - still there");
+                return DeclinedNote(taskPart != null, vpnPart != null, tunnels, hostsPart);
+            }
+            UninstallLog("administrator step: could not start: " + e.Message);
+            if (hostsPart) UninstallLog("hosts file: try 1 of " + HostsTries + " - the removal could not start: " + e.Message);
+        }
+        catch (Exception e)
+        {
+            UninstallLog("administrator step: could not start: " + e.Message);
+            if (hostsPart) UninstallLog("hosts file: try 1 of " + HostsTries + " - the removal could not start: " + e.Message);
+        }
+        string note = "";
+        if (taskPart != null)
+        {
+            string again;
+            bool left = NoPromptTaskPart(appScript, rootFull, out again) != null || (prot != null && Directory.Exists(prot));
+            UninstallLog("no-prompt task: " + (left ? "still there" : "removed") + " - " + PartLine(resultFile, "task"));
+            if (left) note += TaskLeftNote;
+        }
+        if (vpnPart != null)
+        {
+            bool left = HasOwnTunnels();
+            UninstallLog("VPN tunnels: " + (left ? "still there" : "removed") + " - " + PartLine(resultFile, "vpn"));
+            if (left) note += VpnLeftNote;
+        }
+        if (hostsPart) note += HostsAfterStep(hosts, hostsResult, code, silent);
+        return note;
+    }
+
+    internal const string TaskLeftNote = "\n\nYUMRAM's \"Start without asking\" task could not be removed. Run the uninstall again, or delete the task named YUMRAM in Task Scheduler as an administrator.";
+    internal const string VpnLeftNote = "\n\nYUMRAM's VPN tunnels could not all be removed. Restart the PC and run the uninstall again, or remove the YumTunnel services as an administrator.";
+
+    // The notes when the one administrator prompt was declined (nothing ran).
+    internal static string DeclinedNote(bool task, bool vpn, bool tunnels, bool hosts)
     {
         string note = "";
-        string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
-        // 1. The free VPN (Cloudflare WARP): YUMRAM's own code sends the delete request with the stored, user-encrypted token.
-        if (File.Exists(Path.Combine(rootFull, "warp-device.dat")) && File.Exists(Path.Combine(rootFull, @"App\Bootstrap.ps1")))
+        if (task) note += "\n\nYUMRAM's \"Start without asking\" task stays because the administrator prompt was declined. Run the uninstall again and choose Yes at the prompt to remove it.";
+        if (vpn) note += tunnels
+            ? "\n\nYUMRAM's VPN tunnels were not removed because the administrator prompt was declined. They stay on until you restart, and their files stay in C:\\ProgramData\\YUMRAM. Run the uninstall again and choose Yes at the prompt to remove them."
+            : "\n\nA few YUMRAM files stay in C:\\ProgramData\\YUMRAM because the administrator prompt was declined. Run the uninstall again and choose Yes at the prompt to remove them.";
+        if (hosts) note += "\n\nYUMRAM's ad and tracker blocking stays in the hosts file because the administrator prompt was declined." + HostsManualSteps;
+        return note;
+    }
+
+    // 5.28.9 (QA/CEO, F): a result file for the administrator step: a NEW, empty file with a random name, made here
+    // without administrator rights (FileMode.CreateNew never opens something already there), in a folder that is not a
+    // link. The elevated step writes only into such a file (ResultLineFunction), so a link someone prepared in TEMP
+    // can never send an administrator's write somewhere else. "" = none (the step then reports nowhere).
+    internal static string NewResultFile(string dir, string prefix)
+    {
+        try
         {
-            try
-            {
-                string boot = Path.Combine(rootFull, @"App\Bootstrap.ps1").Replace("'", "''");
-                string cmd = "$ErrorActionPreference='SilentlyContinue'; . '" + boot + "'; Initialize-YumConfig; Remove-YumWarpRegistration";
-                var p = Process.Start(new ProcessStartInfo(ps, "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(cmd))) { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
-                if (p != null && !p.WaitForExit(30000)) { try { p.Kill(); } catch { } }
-            }
-            catch { }
+            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return "";
+            string p = Path.Combine(dir, prefix + "-" + Guid.NewGuid().ToString("N") + ".txt");
+            using (new FileStream(p, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { }
+            return p;
         }
-        // 2. YUMRAM's own tunnels: services YumTunnel$<name> (SYSTEM), their keys and status under ProgramData.
-        bool tunnels = HasOwnTunnels();
-        if (!tunnels && !HasAdminLeftovers()) return note;   // 5.28.6 (GitHub #39): also ProgramData\YUMRAM\Results and Work
-        // 5.28.4 (GitHub #14): folders come from Windows (not environment variables), tools by full path, and folders
-        // are deleted with rd /s /q, which removes a folder link without going into it (Windows PowerShell's
-        // Remove-Item -Recurse can follow one and delete what it points to).
-        string script =
+        catch { return ""; }
+    }
+
+    // 5.28.9 (QA/CEO, F): how the administrator scripts write a result line. The file must already be there (made by
+    // NewResultFile), empty when first opened, a plain file with one name only (no symbolic link, junction or hard
+    // link - fsutil counts its names) in a folder that is not a link. It is checked once it is open, and kept open
+    // without delete sharing while the script runs, so it cannot be swapped for something else. Otherwise nothing is
+    // written. Tests\HostsBlockTest.ps1.
+    internal const string ResultLineFunction =
+            "$script:YumOut=@{}\n" +
+            "function Add-YumResultLine([string]$p,[string]$line){ $ErrorActionPreference='Continue'; if(-not $p){ return }; try{\n" +
+            "if(-not $script:YumOut.ContainsKey($p)){ $script:YumOut[$p]=$null\n" +
+            "$d=[IO.Path]::GetDirectoryName($p); if(([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ return }\n" +
+            "$fs=New-Object IO.FileStream($p,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::Read)\n" +
+            "$ok=$false; try{ $n=@(& (Join-Path ([Environment]::SystemDirectory) 'fsutil.exe') hardlink list $p 2>$null | Where-Object { $_ }).Count; $ok=(((([IO.File]::GetAttributes($p)) -bor ([IO.File]::GetAttributes($d))) -band [IO.FileAttributes]::ReparsePoint) -eq 0) -and $fs.Length -eq 0 -and $n -eq 1 }catch{}\n" +
+            "if(-not $ok){ $fs.Dispose(); return }\n" +
+            "$w=New-Object IO.StreamWriter($fs,(New-Object Text.UTF8Encoding $false)); $w.AutoFlush=$true; $script:YumOut[$p]=$w }\n" +
+            "$w=$script:YumOut[$p]; if($null -ne $w){ $w.WriteLine($line) } }catch{} }\n";
+
+    // The line one part of the administrator step wrote to its result file ("no result line" when there is none).
+    internal static string PartLine(string file, string part)
+    {
+        try { string[] lines = File.ReadAllLines(file); for (int i = lines.Length - 1; i >= 0; i--) if (lines[i].IndexOf(" | " + part + " | ", StringComparison.Ordinal) >= 0) return lines[i].Trim(); } catch { }
+        return "no result line";
+    }
+
+    // YUMRAM's own tunnels: services YumTunnel$<name> (SYSTEM), their keys and status under ProgramData.
+    // 5.28.4 (GitHub #14): folders come from Windows (not environment variables), tools by full path, and folders
+    // are deleted with rd /s /q, which removes a folder link without going into it (Windows PowerShell's
+    // Remove-Item -Recurse can follow one and delete what it points to). 5.28.9 (F4): a part of the one administrator
+    // step; it fails (throws) when a service or folder is still there.
+    internal const string VpnRemovalPart =
             "$ErrorActionPreference='SilentlyContinue'\n" +
             "$sys=[Environment]::SystemDirectory\n" +
             "$pd=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM'\n" +
@@ -797,52 +994,201 @@ static class YumramLauncher
             "foreach($n in ($names | Where-Object { $_ -cmatch '^[A-Za-z0-9_=+.-]{1,32}$' } | Sort-Object -Unique)){ if([IO.File]::Exists($eng)){ & $eng --unblock $n | Out-Null }; foreach($tn in ('\\YUMRAM VPN boot cleanup '+$n),('\\YUMRAM\\VPN boot cleanup '+$n)){ & (Join-Path $sys 'schtasks.exe') /Delete /TN $tn /F 2>&1 | Out-Null } }\n" +
             "if(Get-Service -Name 'YumTunnelUnblock'){ Stop-Service -Name 'YumTunnelUnblock' -Force; & (Join-Path $sys 'sc.exe') delete 'YumTunnelUnblock' | Out-Null }\n" +
             "foreach($d in 'Vpn','VpnStatus','WireGuard','Results','Work'){ $p=Join-Path $pd $d; if([IO.Directory]::Exists($p)){ & (Join-Path $sys 'cmd.exe') /d /c rd /s /q \"$p\" } }\n" +
-            "if([IO.Directory]::Exists($pd) -and -not [IO.Directory]::EnumerateFileSystemEntries($pd).GetEnumerator().MoveNext()){ [IO.Directory]::Delete($pd,$false) }\n";
-        try
-        {
-            var p = Process.Start(new ProcessStartInfo(ps, "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script))) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
-            if (p != null) p.WaitForExit(60000);
-            if (HasOwnTunnels()) note = "\n\nYUMRAM's VPN tunnels could not all be removed. Restart the PC and run the uninstall again, or remove the YumTunnel services as an administrator.";
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            note = tunnels
-                ? "\n\nYUMRAM's VPN tunnels were not removed because the administrator prompt was declined. They stay on until you restart, and their files stay in C:\\ProgramData\\YUMRAM. Run the uninstall again and choose Yes at the prompt to remove them."
-                : "\n\nA few YUMRAM files stay in C:\\ProgramData\\YUMRAM because the administrator prompt was declined. Run the uninstall again and choose Yes at the prompt to remove them.";
-        }
-        catch { }
-        return note;
-    }
+            "if([IO.Directory]::Exists($pd) -and -not [IO.Directory]::EnumerateFileSystemEntries($pd).GetEnumerator().MoveNext()){ [IO.Directory]::Delete($pd,$false) }\n" +
+            "$left=@(@(Get-Service -Name 'YumTunnel$*' | ForEach-Object { $_.Name }) + @('Vpn','VpnStatus','WireGuard','Results','Work' | Where-Object { [IO.Directory]::Exists((Join-Path $pd $_)) }))\n" +
+            "if($left.Count){ throw ('Still there: '+($left -join ', ')) }\n";
 
     // 5.28.4: ad and tracker blocking - YUMRAM's block in the hosts file goes too (one administrator prompt, only when
     // the block is there). Same rule as Core\Admin\SystemAdmin.ps1: a block without its end line stops at the first
     // line that is not one of its own, and everything else in the file stays byte for byte.
     const string HostsBlockStart = "# >>> YUMRAM ad and tracker blocking - start";
-    static string RemoveHostsBlock()
+    const string HostsManualSteps = " To remove it, open C:\\Windows\\System32\\drivers\\etc\\hosts as an administrator and delete everything from the \"YUMRAM ad and tracker blocking - start\" line to the \"end\" line.";
+    // 5.28.9 (QA uninstall test): the removal script writes one line per try to this file in TEMP (it outlives the
+    // uninstall): "<time> | <removed|no block|still there|failed|link, left alone> | exit <n> | read tries <n> |
+    // write tries <n> | <error text or empty>".
+    const string HostsResultName = "YUMRAM-uninstall-hosts";   // 5.28.9 (F): + "-<random>.txt", NewResultFile
+    // 5.28.9 (F4): the hosts part of the one administrator step runs the removal up to this often (the second time 3 s
+    // after a try that ended with exit 1 or 3), all inside the same step - no second prompt, no question in between.
+    internal const int HostsTries = 2;
+    internal const int HostsRetryDelayMs = 3000;
+    // 5.28.9 (QA uninstall test): before, the exit code was never read, so a failed write ended silently and the block
+    // stayed. Now the exit code, the result file and the hosts file itself are checked, and what is left is said plainly
+    // - also with /S. code = the administrator step's exit code (= the hosts part's last exit code; -1 = not known).
+    static string HostsAfterStep(string hosts, string resultFile, int code, bool silent)
     {
-        string hosts = Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts");
-        try { if (!File.Exists(hosts) || !File.ReadAllText(hosts, System.Text.Encoding.GetEncoding(28591)).Contains(HostsBlockStart)) return ""; }
-        catch { return ""; }
-        string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
-        string script =
-            "$ErrorActionPreference='Stop'\n" +
-            "$h=Join-Path ([Environment]::SystemDirectory) 'drivers\\etc\\hosts'\n" +
-            "if(([IO.File]::GetAttributes($h) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ exit 2 }\n" +
-            "$e=[Text.Encoding]::GetEncoding(28591); $t=$e.GetString([IO.File]::ReadAllBytes($h))\n" +
-            "$b=New-Object Text.StringBuilder; $i=0; $s=$false\n" +
-            "while($i -lt $t.Length){ $n=$t.IndexOf([char]10,$i); $j=$(if($n -lt 0){$t.Length}else{$n+1}); $r=$t.Substring($i,$j-$i); $l=$r.TrimEnd([char]13,[char]10); $i=$j; if(-not $s -and $l.StartsWith('# >>> YUMRAM ad and tracker blocking')){ $s=$true; continue }; if($s){ if($l.StartsWith('# <<< YUMRAM ad and tracker blocking')){ $s=$false; continue }; if($l -match '^(0\\.0\\.0\\.0[ \\t]+\\S+|#.*)$'){ continue }; $s=$false }; [void]$b.Append($r) }\n" +
-            "[IO.File]::WriteAllBytes($h,$e.GetBytes($b.ToString()))\n" +            "try{ Clear-DnsClientCache }catch{}\n";
+        string[] lines = new string[0];
+        try { lines = File.ReadAllLines(resultFile); } catch { }
+        code = HostsFinalCode(lines, code);
+        bool still = code != 0;
+        try { still = HostsHasBlock(hosts); } catch { }
+        foreach (string l in HostsLogLines(lines, code, still)) UninstallLog(l);
+        if (!still) return "";
+        string note = HostsResultNote(code, true);
+        UninstallLog("hosts file: still there - the user was told how to remove it: " + note.Trim().Replace("\n", " "));
+        // With /S nobody may be there (winget, a script): the notice closes itself after 2 minutes; the text is in the log.
+        if (silent) ShowTimedNotice(note.Trim(), "Uninstall YUMRAM", HostsNoticeSeconds);
+        return note;
+    }
+
+    internal const int HostsNoticeSeconds = 120;
+
+    // A message with an OK button that closes itself after `seconds` (a MessageBox would wait for ever).
+    internal static void ShowTimedNotice(string text, string caption, int seconds)
+    {
         try
         {
-            var p = Process.Start(new ProcessStartInfo(ps, "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script))) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
-            if (p != null) p.WaitForExit(60000);
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            return "\n\nYUMRAM's ad and tracker blocking stays in the hosts file because the administrator prompt was declined. To remove it, open C:\\Windows\\System32\\drivers\\etc\\hosts as an administrator and delete everything from the \"YUMRAM ad and tracker blocking - start\" line to the \"end\" line.";
+            using (var f = new Form())
+            using (var t = new Timer())
+            {
+                f.Text = caption; f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false;
+                f.StartPosition = FormStartPosition.CenterScreen; f.TopMost = true; f.ShowInTaskbar = true;
+                f.AutoSize = true; f.AutoSizeMode = AutoSizeMode.GrowAndShrink; f.Padding = new Padding(16);
+                var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+                panel.Controls.Add(new Label { Text = text, AutoSize = true, MaximumSize = new System.Drawing.Size(520, 0), Margin = new Padding(0, 0, 0, 12) });
+                var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, AutoSize = true, Anchor = AnchorStyles.Right };
+                panel.Controls.Add(ok);
+                f.Controls.Add(panel); f.AcceptButton = ok; f.CancelButton = ok;
+                t.Interval = Math.Max(1, seconds) * 1000;
+                t.Tick += delegate { t.Stop(); f.Close(); };
+                f.Shown += delegate { t.Start(); };
+                f.ShowDialog();
+            }
         }
         catch { }
-        return "";
+    }
+
+    // The exit code a "... | exit <n> | ..." result line names (fallback when there is none).
+    static int LineExit(string line, int fallback)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(line ?? "", @"\| exit (-?\d+) \|");
+        int c;
+        return m.Success && int.TryParse(m.Groups[1].Value, out c) ? c : fallback;
+    }
+
+    // The hosts part's last exit code: the step's own exit code, or - when that is not known (timed out) - the last
+    // result line's.
+    internal static int HostsFinalCode(string[] lines, int stepCode)
+    {
+        if (stepCode >= 0 && stepCode <= 3) return stepCode;
+        for (int i = (lines ?? new string[0]).Length - 1; i >= 0; i--) if (lines[i].Trim().Length > 0) return LineExit(lines[i], stepCode);
+        return stepCode;
+    }
+
+    // One log line per try inside the step: "hosts file: try N of 2 - exit X - removed|still there - <result line>". The
+    // last try is judged by the hosts file itself (stillThere), an earlier one by its exit code (it was tried again
+    // because it failed).
+    internal static List<string> HostsLogLines(string[] lines, int code, bool stillThere)
+    {
+        var tries = new List<string>();
+        foreach (string l in lines ?? new string[0]) if (l.Trim().Length > 0) tries.Add(l.Trim());
+        var r = new List<string>();
+        if (tries.Count == 0) { r.Add("hosts file: try 1 of " + HostsTries + " - exit " + code + " - " + (stillThere ? "still there" : "removed") + " - no result line"); return r; }
+        for (int i = 0; i < tries.Count; i++)
+        {
+            bool last = i == tries.Count - 1;
+            int c = LineExit(tries[i], last ? code : -1);
+            bool still = last ? stillThere : c != 0;
+            r.Add("hosts file: try " + (i + 1) + " of " + HostsTries + " - exit " + c + " - " + (still ? "still there" : "removed") + " - " + tries[i]);
+        }
+        return r;
+    }
+
+    static bool HostsHasBlock(string hosts)
+    {
+        return File.ReadAllText(hosts, System.Text.Encoding.GetEncoding(28591)).Contains(HostsBlockStart);
+    }
+
+    // The last line the removal script wrote to its result file ("no result line" when there is none).
+    internal static string LastLine(string file)
+    {
+        try { string[] lines = File.ReadAllLines(file); for (int i = lines.Length - 1; i >= 0; i--) if (lines[i].Trim().Length > 0) return lines[i].Trim(); } catch { }
+        return "no result line";
+    }
+
+    // What the uninstaller says when the block is still there after the removal ran (exit 2 = the hosts file is a link
+    // and is left alone; anything else = Windows did not let YUMRAM change it).
+    internal static string HostsResultNote(int code, bool stillThere)
+    {
+        if (!stillThere) return "";
+        return "\n\nYUMRAM's ad and tracker blocking is still in the hosts file" + (code == 2 ? ", because the file is a link, which YUMRAM leaves alone." : ". Windows did not let YUMRAM change the file (another program was probably using it).") + HostsManualSteps;
+    }
+
+    // The hosts removal as a PowerShell function, Invoke-YumHostsRemoval, that returns its exit code. Its one input is the
+    // hosts file (empty = the real one); resultFile is only where it reports (empty = nowhere). Tests\HostsBlockTest.ps1
+    // runs it on copies. Same rule as Core\Admin\SystemAdmin.ps1: a block without its end line stops at the first line
+    // that is not one of its own, and everything else stays byte for byte. 5.28.9 (QA uninstall test): a file in use
+    // (IOException) is read and written again for up to 10 s; the result is read back. Exit 0 = removed or no block,
+    // 1 = failed (error text in the result file), 2 = a link, left alone, 3 = still there after writing.
+    internal static string HostsBlockFunction(string hostsPath, string resultFile)
+    {
+        string path = string.IsNullOrEmpty(hostsPath) ? "Join-Path ([Environment]::SystemDirectory) 'drivers\\etc\\hosts'" : PsQuote(hostsPath);
+        return
+            "function Invoke-YumHostsRemoval {\n" +
+            "$ErrorActionPreference='Stop'\n" +
+            "$h=" + path + "\n" +
+            "$rf=" + PsQuote(resultFile) + "; $cr=0; $cw=0\n" +
+            "function Done([int]$c,[string]$what,[string]$err){ Add-YumResultLine $rf ('{0:yyyy-MM-dd HH:mm:ss} | {1} | exit {2} | read tries {3} | write tries {4} | {5}' -f (Get-Date),$what,$c,$cr,$cw,(($err -replace '[\\r\\n]+',' ').Trim())); return $c }\n" +
+            "try{\n" +
+            "if(([IO.File]::GetAttributes($h) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ return (Done 2 'link, left alone' '') }\n" +
+            "$e=[Text.Encoding]::GetEncoding(28591)\n" +
+            "for(;;){ $cr++; try{ $raw=[IO.File]::ReadAllBytes($h); break }catch [System.IO.IOException]{ if($cr -ge 20){ throw }; Start-Sleep -Milliseconds 500 } }\n" +
+            "$t=$e.GetString($raw)\n" +
+            "if(-not $t.Contains('" + HostsBlockStart + "')){ return (Done 0 'no block' '') }\n" +
+            "$b=New-Object Text.StringBuilder; $i=0; $s=$false\n" +
+            "while($i -lt $t.Length){ $n=$t.IndexOf([char]10,$i); $j=$(if($n -lt 0){$t.Length}else{$n+1}); $r=$t.Substring($i,$j-$i); $l=$r.TrimEnd([char]13,[char]10); $i=$j; if(-not $s -and $l.StartsWith('# >>> YUMRAM ad and tracker blocking')){ $s=$true; continue }; if($s){ if($l.StartsWith('# <<< YUMRAM ad and tracker blocking')){ $s=$false; continue }; if($l -match '^(0\\.0\\.0\\.0[ \\t]+\\S+|#.*)$'){ continue }; $s=$false }; [void]$b.Append($r) }\n" +
+            "$x=$e.GetBytes($b.ToString())\n" +
+            "for(;;){ $cw++; try{ [IO.File]::WriteAllBytes($h,$x); break }catch [System.IO.IOException]{ if($cw -ge 20){ throw }; Start-Sleep -Milliseconds 500 } }\n" +
+            "for($k=1;;$k++){ try{ $raw=[IO.File]::ReadAllBytes($h); break }catch [System.IO.IOException]{ if($k -ge 20){ throw }; Start-Sleep -Milliseconds 500 } }\n" +
+            "if($e.GetString($raw).Contains('" + HostsBlockStart + "')){ return (Done 3 'still there' 'The block was still in the file after writing.') }\n" +
+            "try{ Clear-DnsClientCache | Out-Null }catch{}\n" +
+            "return (Done 0 'removed' '')\n" +
+            "}catch{ $m=$_.Exception; while($m.InnerException){ $m=$m.InnerException }; return (Done 1 'failed' $m.Message) }\n" +
+            "}\n";
+    }
+
+    // The hosts removal on its own, run once: its exit code is the function's.
+    internal static string HostsBlockScript(string hostsPath, string resultFile)
+    {
+        return "$ErrorActionPreference='Stop'\n" + ResultLineFunction + HostsBlockFunction(hostsPath, resultFile) + "exit ([int]@(Invoke-YumHostsRemoval)[-1])\n";
+    }
+
+    // 5.28.9 (F4, CEO ruling): the ONE administrator script of the uninstall. It reads nothing from its command line:
+    // taskPart and vpnPart are PowerShell the launcher built from fixed paths (null = that part is not needed), the
+    // hosts part works on hostsPath only (empty = the real hosts file). Each part runs in its own try, so a failed part
+    // does not stop the others, and writes one line to resultFile:
+    //   "<time> | task|vpn | exit <0|1> | removed|failed | <error text or empty>"
+    //   "<time> | hosts | exit <0-3> | tries <n> | <error text or empty>"
+    // The hosts part writes its own line per try to hostsResultFile (format at HostsResultName) and is run a second time,
+    // HostsRetryDelayMs later, when a try ends with exit 1 or 3. The step's exit code is the hosts part's last one (0
+    // when there is no hosts part). Order: task, hosts, VPN (stopping services can take longest).
+    internal static string UninstallAdminScript(string taskPart, string vpnPart, bool hostsPart, string hostsPath, string hostsResultFile, string resultFile)
+    {
+        var s = new System.Text.StringBuilder();
+        s.Append("$ErrorActionPreference='Stop'\n");
+        s.Append(ResultLineFunction);
+        s.Append("$ar=" + PsQuote(resultFile) + "; $hc=0\n");
+        s.Append("function Note([string]$part,[int]$c,[string]$what,[string]$err){ Add-YumResultLine $ar ('{0:yyyy-MM-dd HH:mm:ss} | {1} | exit {2} | {3} | {4}' -f (Get-Date),$part,$c,$what,(($err -replace '[\\r\\n]+',' ').Trim())) }\n");
+        if (taskPart != null) s.Append(AdminPart("task", taskPart));
+        if (hostsPart)
+        {
+            s.Append(HostsBlockFunction(hostsPath, hostsResultFile));
+            s.Append("$hc=-1; $ht=0\n");
+            s.Append("try{ while($ht -lt " + HostsTries + "){ $ht++; $hc=[int]@(Invoke-YumHostsRemoval)[-1]; if($hc -ne 1 -and $hc -ne 3){ break }; if($ht -lt " + HostsTries + "){ Start-Sleep -Milliseconds " + HostsRetryDelayMs + " } }; Note 'hosts' $hc ('tries '+$ht) '' }catch{ $hc=1; Note 'hosts' 1 ('tries '+$ht) $_.Exception.Message }\n");
+        }
+        if (vpnPart != null) s.Append(AdminPart("vpn", vpnPart));
+        s.Append("exit $hc\n");
+        return s.ToString();
+    }
+
+    // One part of the administrator script: its own scope, output dropped, a throw = failed.
+    static string AdminPart(string name, string code)
+    {
+        return "try{ & {\n" + code + "\n} | Out-Null; Note '" + name + "' 0 'removed' '' }catch{ Note '" + name + "' 1 'failed' $_.Exception.Message }\n";
+    }
+    // The uninstaller's own short record (the YUMRAM folder and its log are gone by the end): %TEMP%\YUMRAM-uninstall.log.
+    static void UninstallLog(string line)
+    {
+        try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "YUMRAM-uninstall.log"), "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + line + Environment.NewLine); } catch { }
     }
 
     // 5.28.4 (#25): apps set to "Start later" were switched off in Windows' startup list and opened by YUMRAM - with

@@ -62,9 +62,50 @@ $dv=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\DeviceUpdates.ps1'))
 Assert-That ($dv -match 'Join-Path \(Get-YumDesktopUserTempFolder\) \(''yumram-winget-user-' -and $dv -notmatch 'Join-Path \$env:TEMP \(''yumram-winget-user-') 'The output path never comes from YUMRAM''s own TEMP.'; Pass
 # No result from the normal-rights run (it could not write, or ended early) = the plain one-account note, not "code 1".
 $fake2=Join-Path $d 'nothing.cmd'; [IO.File]::WriteAllText($fake2,"@exit /b 1`r`n")
-function Start-YumAsDesktopUser { param($File,$Arguments,$WorkingDirectory,[switch]$Hidden) (Start-Process -FilePath $fake2 -WindowStyle Hidden -PassThru).Id }
+Add-YumDesktopUserType; $cmdExe=Join-Path $env:WINDIR 'System32\cmd.exe'
+# The stand-in starts with this test's own rights (a test cannot borrow the desktop's token), in a job like the real one.
+function Start-YumAsDesktopUser { param($File,$Arguments,$WorkingDirectory,[switch]$Hidden,[switch]$InJob) [YumStart.DesktopUser]::StartInJob($cmdExe,('/d /c "{0}"' -f $fake2),$null,$true,$false) }
 Assert-That ($null -eq (Invoke-YumWingetAsDesktopUser -Winget $fake -Arguments @('upgrade','--id','DenoLand.Deno') -TimeoutMinutes 1)) 'A run that leaves no result gives way to the plain one-account note.'; Pass
 Remove-Item Function:\Start-YumAsDesktopUser; . (Join-Path $repoRoot 'Core\StartupDelay.ps1')
+
+# --- (5b) 5.28.9 (H, CEO; QA: a reused process id): the normal-rights run is ONE job object. Stop and the time limit end
+#     exactly the processes in it - a process outside it survives even when its parent id is the run's; a normal end
+#     leaves what the run opened; YUMRAM closing mid-run ends what is left. No parent-id search, no Kill() by id.
+$kidOf={ param([int]$ParentId,[string]$Name) $t=[Diagnostics.Stopwatch]::StartNew()
+    while($t.Elapsed.TotalSeconds -lt 20){ $k=@(Get-CimInstance Win32_Process -Filter ("ParentProcessId={0}" -f $ParentId) | Where-Object { $_.Name -ieq $Name }); if($k.Count){ return [Diagnostics.Process]::GetProcessById([int]$k[0].ProcessId) }; Start-Sleep -Milliseconds 200 }
+    throw ('No {0} started under {1}.' -f $Name,$ParentId) }
+$gone={ param($P) $P.WaitForExit(5000) }
+# a) Stop: winget's stand-in (waitfor, which waits until it is ended) and the cmd around it both end.
+$script:runRoot=$null; $script:runKid=$null
+function Start-YumAsDesktopUser { param($File,$Arguments,$WorkingDirectory,[switch]$Hidden,[switch]$InJob)
+    $r=[YumStart.DesktopUser]::StartInJob($File,$Arguments,$WorkingDirectory,$true,$false)
+    $script:runRoot=[Diagnostics.Process]::GetProcessById($r.Pid); $script:runKid=& $kidOf $r.Pid 'waitfor.exe'; return $r }
+$waitfor=Join-Path $env:WINDIR 'System32\waitfor.exe'
+$stopNow=[hashtable]::Synchronized(@{Stop=$true})
+$r=Invoke-YumWingetAsDesktopUser -Winget $waitfor -Arguments @('YumramJobTest'+[guid]::NewGuid().ToString('N').Substring(0,8)) -Stop $stopNow -TimeoutMinutes 1
+Assert-That ($null -ne $r -and -not $r.Ok -and (& $gone $script:runKid) -and (& $gone $script:runRoot)) 'Stop ends the run''s whole job: winget''s stand-in and its cmd.'; Pass
+# b) A normal end: the result is read; the run's job is let go.
+function Start-YumAsDesktopUser { param($File,$Arguments,$WorkingDirectory,[switch]$Hidden,[switch]$InJob) [YumStart.DesktopUser]::StartInJob($File,$Arguments,$WorkingDirectory,$true,$false) }
+$r=Invoke-YumWingetAsDesktopUser -Winget (Join-Path $env:WINDIR 'System32\PING.EXE') -Arguments @('127.0.0.1') -TimeoutMinutes 1
+Assert-That ($null -ne $r -and $r.Ok -and [bool]$r.RanAsUser) 'A run that ends by itself gives its result.'; Pass
+Remove-Item Function:\Start-YumAsDesktopUser; . (Join-Path $repoRoot 'Core\StartupDelay.ps1')
+# c) QA's case: a process whose parent id is the run's, but which is NOT in the run's job, survives Stop.
+$root=Start-Process -FilePath $cmdExe -ArgumentList '/d /c ping -n 60 127.0.0.1 >nul' -WindowStyle Hidden -PassThru
+$outside=& $kidOf $root.Id 'PING.EXE'   # started before the job existed, so outside it
+$j=[YumStart.JobRun]::Adopt($root.Id); $j.Kill()
+$survived=-not $outside.HasExited
+try{ Assert-That ((& $gone $root) -and $survived) 'Stop ends only the job: a program with the run''s parent id outside the job keeps running.' }finally{ try{ $outside.Kill() }catch{} }; Pass
+# d) A normal end leaves what the run opened (an installer that reopens its app); e) YUMRAM closing mid-run ends it.
+$j=[YumStart.DesktopUser]::StartInJob($cmdExe,'/d /c start "" /b ping -n 60 127.0.0.1 >nul',$null,$true,$false)
+$opened=& $kidOf $j.Pid 'PING.EXE'; $t=[Diagnostics.Stopwatch]::StartNew(); while(-not $j.HasExited -and $t.Elapsed.TotalSeconds -lt 10){ Start-Sleep -Milliseconds 100 }
+$j.Release(); Start-Sleep -Milliseconds 700
+try{ Assert-That (-not $opened.HasExited) 'After a normal end, what the run opened keeps running.' }finally{ try{ $opened.Kill() }catch{} }; Pass
+$j=[YumStart.DesktopUser]::StartInJob($cmdExe,'/d /c ping -n 60 127.0.0.1 >nul',$null,$true,$false)
+$left=& $kidOf $j.Pid 'PING.EXE'; $j.Dispose()
+Assert-That (& $gone $left) 'If YUMRAM closes mid-run, Windows ends what is left of the run.'; Pass
+$dv=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\DeviceUpdates.ps1'))
+$fn=[regex]::Match($dv,'function Invoke-YumWingetAsDesktopUser \{[\s\S]*?\r?\n\}\r?\n').Value
+Assert-That ($fn.Length -gt 500 -and $fn -match 'Start-YumAsDesktopUser [^\r\n]*-InJob' -and $fn -match '\$run\.Kill\(\)' -and $fn -match '\$run\.Release\(\)' -and $fn -notmatch 'ParentProcessId|GetProcessById|Stop-Process|\$p\.Kill') 'The normal-rights run uses its job only - no parent-id search, no ending by process id.'; Pass
 
 # --- (6) QA probe56c: the 32-bit .NET runtime winget's own list leaves out - found by YUMRAM, updated only when safe
 $dr='Microsoft.DotNet.DesktopRuntime.10'
@@ -123,7 +164,7 @@ $dv=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\DeviceUpdates.ps1')); $all
 Assert-That ($all -notmatch 'ignore-security-hash' -and ([regex]::Matches($all,"'--force'")).Count -eq 1 -and $dv -match "if\(\`$res\.Hex -eq '0x8A15002B'\)\{ return \(Invoke-YumRuntimeArchInstall") '--force only in the guarded runtime install, never --ignore-security-hash.'; Pass
 $sd=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\StartupDelay.ps1'))
 Assert-That ($sd -match 'CreateEnvironmentBlock\(out env, nt, false\)' -and $sd -match 'flags \|= 0x400') 'winget gets the user''s own environment (their TEMP for downloads).'; Pass
-Assert-That ($sd -match 'si\.flags = 1; si\.show = 0; flags = 0x10' -and $sd -match '\[switch\]\$Hidden') 'The normal-rights start can run winget without a window.'; Pass
+Assert-That ($sd -match 'si\.flags = 1; si\.show = 0; flags \|= 0x10' -and $sd -match '\[switch\]\$Hidden') 'The normal-rights start can run winget without a window.'; Pass
 $up=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\UpdatesPage.ps1'))
 Assert-That ($up -match "'Core\\StartupDelay\.ps1'" -and ([regex]::Matches($up,'Invoke-YumWingetUpgrade [^\r\n]*-Name \(\[string\]\$a\.Name\)')).Count -eq 2) 'Update all loads the normal-rights start and passes each program''s name.'; Pass
 } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }

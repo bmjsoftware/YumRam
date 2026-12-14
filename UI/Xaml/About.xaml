@@ -7,7 +7,7 @@
      - licence and credits last and small.
      Names used by Show-YumAbout in UI\Dialogs.ps1: Version, NameMeaning, Dedication, DonateGoal, SupportNotes,
      CheckUpdates, UpdateStatus, Integrity, Capabilities, SupportInfo, CopyInfo, PrivacyState, PrivacyDetails,
-     PrivacySettings, CreditsTitle, CreditsCard, CreditsList, HotkeyKeys, HotkeyText, OpenFolder, OpenLog, OpenProject, ReportProblem, WhatsNew, Donate, Close. -->
+     PrivacySettings, CreditsTitle, CreditsCard, CreditsList, HotkeyKeys, HotkeyText, OpenFolder, OpenLog, OpenProject, ReportProblem, EmailProblem, WhatsNew, Donate, Close. -->
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="About YUMRAM" Width="900" Height="720" MinWidth="640" MinHeight="520" WindowStartupLocation="CenterOwner"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
@@ -92,12 +92,15 @@
         </Border>
 
         <!-- What people come to About for. -->
-        <UniformGrid Columns="4" Margin="0,0,-10,14">
+        <UniformGrid Columns="5" Margin="0,0,-10,14">
           <Button x:Name="WhatsNew" Style="{StaticResource LinkTile}" ToolTip="The release notes of every version, on GitHub.">
             <StackPanel><TextBlock Text="&#xE789;" Style="{StaticResource TileIcon}"/><TextBlock Text="What's new" Style="{StaticResource TileName}"/><TextBlock Text="Release notes" Style="{StaticResource TileHint}"/></StackPanel>
           </Button>
-          <Button x:Name="ReportProblem" Style="{StaticResource LinkTile}" ToolTip="Opens GitHub's bug-report form in your browser, filled in with YUMRAM's version, your Windows version, CPU, RAM and the last lines of the log (your user name, PC name and user folder are removed). You can read and edit everything there; nothing is posted until you press Create.">
+          <Button x:Name="ReportProblem" Style="{StaticResource LinkTile}" ToolTip="Opens GitHub's bug-report form in your browser, filled in with YUMRAM's version, your Windows version, CPU, RAM and the last lines of the log (your user name, PC name and user folder are removed). You can read and edit everything there; nothing is posted until you press Create. Sending it on GitHub needs a free GitHub account; the report is also copied, so you can paste it somewhere else instead.">
             <StackPanel><TextBlock Text="&#xEBE8;" Style="{StaticResource TileIcon}"/><TextBlock Text="Report a problem" Style="{StaticResource TileName}"/><TextBlock Text="You check it before it is sent" Style="{StaticResource TileHint}"/></StackPanel>
+          </Button>
+          <Button x:Name="EmailProblem" Style="{StaticResource LinkTile}" ToolTip="Opens your mail program addressed to bmjsoftware@gmail.com (subject: YUMRAM problem report) and copies the same report, cleaned of your user name, PC name, account and folder names. Paste it in, read it, then send. No account needed.">
+            <StackPanel><TextBlock Text="&#xE715;" Style="{StaticResource TileIcon}"/><TextBlock Text="E-mail a problem" Style="{StaticResource TileName}"/><TextBlock Text="No account needed" Style="{StaticResource TileHint}"/></StackPanel>
           </Button>
           <Button x:Name="PrivacyDetails" Style="{StaticResource LinkTile}" ToolTip="https://bmjsoftware.github.io/privacy.html - every network feature, who it contacts and what is sent.">
             <StackPanel><TextBlock Text="&#xE72E;" Style="{StaticResource TileIcon}"/><TextBlock Text="Privacy policy" Style="{StaticResource TileName}"/><TextBlock Text="What goes online and why" Style="{StaticResource TileHint}"/></StackPanel>

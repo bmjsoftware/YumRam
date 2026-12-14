@@ -193,7 +193,7 @@ function Get-YumUpdateInfo {
         if(-not $json){ if($all404){ throw '404 - no release' }; throw ($errs | Select-Object -Last 1) }
         $rel=$json | ConvertFrom-Json
         $latest=ConvertTo-YumVersion ([string]$rel.tag_name)
-        if($null -eq $latest){$info.Message=('The latest release tag "{0}" is not a version number.' -f $rel.tag_name);return [pscustomobject]$info}
+        if($null -eq $latest){ try{ Write-YumLog ('Update check: the latest release tag "{0}" is not a version number.' -f $rel.tag_name) }catch{}; $info.Message='YUMRAM couldn''t read the newest version number on GitHub, so nothing was installed. YUMRAM tries again later.';return [pscustomobject]$info}
         $info.Latest=[string]$latest;$info.Notes=[string]$rel.body;$info.PageUrl=[string]$rel.html_url
         $zip=$null;$sums=$null
         foreach($a in @($rel.assets)){
@@ -214,12 +214,12 @@ function Get-YumUpdateInfo {
         }
         if($latest -le $current){$info.Status='UpToDate';$info.Message=('You have the latest version ({0}).' -f $current)}
         elseif(-not $info.ZipUrl){$info.Status='Error';$info.Message=('Version {0} is out, but it has no YUMRAM zip to install. Download it from the release page.' -f $latest)}
-        elseif(-not $info.Sha256){$info.Status='Error';$info.Message=('Version {0} is out, but it has no SHA-256 to verify it, so YUMRAM will not install it automatically.' -f $latest)}
+        elseif(-not $info.Sha256){$info.Status='Error';$info.Message=('Version {0} is out, but YUMRAM can''t check it is genuine yet, so it won''t install it by itself. YUMRAM tries again later.' -f $latest)}
         else{$info.Status='Available';$info.Message=('Version {0} is available (you have {1}).' -f $latest,$current)}
     }catch{
         $msg=$_.Exception.Message
         if($msg -match '404'){$info.Status='NoRelease';$info.Message='No YUMRAM release has been published on GitHub yet.'}
-        else{$info.Message=('Could not reach GitHub: {0}' -f $msg)}
+        else{ try{ Write-YumLog ('Update check: GitHub did not answer: {0}' -f $msg) }catch{}; $info.Message='YUMRAM couldn''t reach GitHub to check for updates. Check your internet connection - YUMRAM tries again later.'}   # 5.28.9 (TODO 174): the exact error goes to the log
     }
     return [pscustomobject]$info
 }
@@ -319,13 +319,24 @@ function Invoke-YumApplyStagedUpdate {
     if($problem){ Register-YumUpdaterFailure -Staging $Staging -Message $problem; throw $problem }
 }
 
+function ConvertTo-YumUpdateFailText {
+    # 5.28.9 (TODO 174): what a failed update says on screen. YUMRAM's own plain sentences pass; manifests, hashes, file
+    # lists, error codes and .NET errors become one calm sentence (the exact reason is in the log). Pure (tested).
+    param([string]$Message)
+    $m=([string]$Message).Trim()
+    if($m -match '^(Version \S+ is not signed yet|The signature of version \S+ does not check out|The update download was damaged|Windows security stopped the YUMRAM updater|The YUMRAM updater stopped before|This YUMRAM runs from a source|Could not make a work folder)'){ return $m }
+    if($m -match '(?i)remote name|unable to connect|could not be resolved|timed out|time-?out|connection|\(\d{3}\)|SSL|TLS'){ return 'YUMRAM couldn''t download the update. Nothing was changed - check your internet connection and try again.' }
+    return 'The update didn''t install. Nothing was changed - YUMRAM is still the old version and keeps working.'
+}
+
 function Get-YumUpdaterStartProblem {
     # 5.28.6 (GitHub #39): '' when the updater is running; otherwise what to tell the user. Any early stop counts;
     # -2146232576 (0x80131700) is Windows' "this application could not be started" (the file was taken away at start).
     param([bool]$HasExited,[int]$ExitCode=0,[switch]$Refused)
     if(-not $HasExited){ return '' }
     if($Refused -or $ExitCode -eq -2146232576){ return 'Windows security stopped the YUMRAM updater before it could start. YUMRAM is still the old version and keeps working. You can update from the website.' }
-    return ('The YUMRAM updater stopped before it could install the update (code {0}). YUMRAM is still the old version and keeps working. You can update from the website.' -f $ExitCode)
+    try{ Write-YumLog ('Updater stopped early with exit code {0}.' -f $ExitCode) }catch{}   # 5.28.9 (TODO 174): the code goes to the log, not on screen
+    return 'The YUMRAM updater stopped before it could install the update. YUMRAM is still the old version and keeps working. You can update from the website.'
 }
 
 function Register-YumUpdaterFailure {
@@ -350,6 +361,40 @@ function Test-YumSourceCheckout {
     # zip replaced work that was not committed yet. Updates there come from git, not from the updater.
     param([string]$Root=(Get-YumInstallRoot))
     try{ return ([bool]$Root -and (Test-Path -LiteralPath (Join-Path $Root '.git'))) }catch{ return $false }
+}
+
+function Sync-YumAppsEntryVersion {
+    # 5.28.9: the version in Settings > Apps could stay stale after in-app updates - when the updater's write
+    # (Launcher\YumramLauncher.cs SetAppsVersion) failed, an empty catch hid why. At every
+    # start - the first, not elevated instance and the administrator one - YUMRAM keeps the entry's version in step with
+    # its folder's VERSION, and logs why when it cannot. Only DisplayVersion is ever written, and only when the entry
+    # points at this YUMRAM's folder. Returns 'set', 'same', 'no entry', 'other folder', 'no version' or 'failed'.
+    param([string]$InstallRoot=(Get-YumInstallRoot))
+    $root=([string]$InstallRoot).TrimEnd('\')
+    $verFile=$(if($root){ Join-Path $root 'VERSION' }else{ '' })
+    if(-not $verFile -or -not [IO.File]::Exists($verFile)){ return 'no version' }
+    $rights={ $a='?'; try{ $a=$(if(Test-YumIsElevated){'administrator'}else{'not administrator'}) }catch{}; '{0}, {1}' -f $a,$(if([Environment]::Is64BitProcess){'64-bit'}else{'32-bit'}) }
+    $k=$null
+    try{
+        $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM',$true)
+        if($null -eq $k){ return 'no entry' }
+        $loc=([string]$k.GetValue('InstallLocation','')).TrimEnd('\')
+        # The same folder written two ways is the same folder (a short 8.3 name and its long form - GetFullPath expands it).
+        $full={ param([string]$p) if(-not $p){ return '' }; try{ return [IO.Path]::GetFullPath($p).TrimEnd('\') }catch{ return $p.TrimEnd('\') } }
+        if(-not [string]::Equals((& $full $loc),(& $full $root),[StringComparison]::OrdinalIgnoreCase)){
+            Write-YumLog ('Apps entry: it points at "{0}", not at "{1}"; left as it is [{2}].' -f $loc,$root,(& $rights))
+            return 'other folder'
+        }
+        $v=([IO.File]::ReadAllText($verFile)).Trim()
+        $old=[string]$k.GetValue('DisplayVersion','')
+        if([string]::Equals($old,$v,[StringComparison]::Ordinal)){ return 'same' }
+        $k.SetValue('DisplayVersion',$v)
+        Write-YumLog ('Apps entry: version {0} -> {1} [{2}].' -f $(if($old){$old}else{'(none)'}),$v,(& $rights))
+        return 'set'
+    }catch{
+        Write-YumLog ('Apps entry: could not set the version ({0}: {1}) [{2}].' -f $_.Exception.GetType().Name,$_.Exception.Message,(& $rights))
+        return 'failed'
+    }finally{ if($k){ $k.Close() } }
 }
 
 function Test-YumAutoUpdateEnabled {
@@ -475,7 +520,7 @@ function Invoke-YumRollback {
     if(-not [IO.File]::Exists($exe)){ return [pscustomobject]@{Success=$false;Message='YUMRAM.exe is missing from the YUMRAM folder, so it cannot go back.'} }
     try{ Write-YumLog ('Going back to version {0}.' -f $v) }catch{}
     try{ Start-Process -FilePath $exe -ArgumentList '--rollback' -WorkingDirectory $ir | Out-Null }
-    catch{ return [pscustomobject]@{Success=$false;Message=('Could not go back: {0}' -f $_.Exception.Message)} }
+    catch{ try{ Write-YumLog ('Going back failed: {0}' -f $_.Exception.Message) }catch{}; return [pscustomobject]@{Success=$false;Message='YUMRAM couldn''t go back to the previous version. Nothing was changed - try again.'} }
     return [pscustomobject]@{Success=$true;Message=('Going back to version {0}: YUMRAM closes now and opens again in a few seconds.' -f $v)}
 }
 
@@ -620,7 +665,7 @@ function Install-YumUpdate {
         return [pscustomobject]@{Success=$true;Message=('Installing {0}: YUMRAM closes now and opens again in a few seconds.' -f $Info.Latest);Staging=$staging;FileList=$fl.Path;FileListSha256=$fl.Sha256;ExeSha256=$fl.Exe}
     }catch{
         try{Write-YumLog ('Update failed: {0}' -f $_.Exception.Message)}catch{}
-        return [pscustomobject]@{Success=$false;Message=$_.Exception.Message;Staging=''}
+        return [pscustomobject]@{Success=$false;Message=(ConvertTo-YumUpdateFailText -Message $_.Exception.Message);Staging=''}   # 5.28.9 (TODO 174): plain words; the exact reason is logged above
     }
 }
 

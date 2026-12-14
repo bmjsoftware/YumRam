@@ -96,7 +96,7 @@ try{
     Assert-That ($avOn.Text -match 'YUMRAM''s own antivirus' -and $avOn.State -in 'Good','Warning' -and -not [string]$avOn.Action) ('With YUMRAM protection on, the Antivirus row counts it: {0}' -f $avOn.Text)
     $script:Yum.Config['GuardFiles']=$false
     $avOff=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Antivirus' })[0]
-    Assert-That ($avOff.State -in 'Warning','Bad' -and [string]$avOff.Action -eq 'guardon' -and [string]$avOff.ActionText -eq 'Turn on protection') ('With it off, the row has one button that turns it on: {0} / {1}' -f $avOff.State,$avOff.ActionText)
+    Assert-That ($avOff.State -in 'Warning','Bad' -and [string]$avOff.Action -eq 'guardon' -and [string]$avOff.ActionText -eq 'Turn on YUMRAM protection') ('With it off, the row has one button that turns it on: {0} / {1}' -f $avOff.State,$avOff.ActionText)
     Assert-That ([string]$avOff.Advice -notmatch '(?i)bitdefender|avast|kaspersky') 'The advice names no other antivirus.'
     # QA #45: the text says which part is off.
     Assert-That ([string]$avOff.Text -match 'does not check new files as they arrive' -and $avOff.State -ne 'Bad') ('Only new-file checks off is named and not "no antivirus": {0}' -f $avOff.Text)

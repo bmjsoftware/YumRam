@@ -63,10 +63,17 @@ Memory Diagnostic - are fine). Most visible first.
       mullvad.net) (Core\Vpn.ps1:12, 76-84; SecurityPage.ps1:587): done - YUMRAM's own check: address + country (Cloudflare trace page, IPv4 and IPv6), network owner (registries' RDAP), which DNS servers answer (whoami names); finds IPv4, IPv6 and DNS leaks.
 - [ ] (5.28.9, CEO 2026-12-13) **VirusTotal** on every scan find ("Check on VirusTotal ›", key dialog, Settings section; its verdict can drop a
       find) (Core\VirusTotal.ps1, Core\YumScan.ps1:292-299, UI\SecurityPage.ps1:429, 524-578, 587, 843-845).
-- [ ] (5.28.9, CEO 2026-12-13) **Graphics driver "Open driver download page ›"** (NVIDIA / AMD / Intel DSA) (Core\DeviceUpdates.ps1:76-83, 621):
-      find and install the newest driver from the maker ourselves.
-- [ ] (5.28.9, CEO 2026-12-13) **Battery charge limit advice names MyASUS / Lenovo Vantage / Dell Power Manager** (Core\HealthCheck.ps1:154-156):
-      set the limit ourselves where the laptop's firmware allows it.
+- [x] (5.28.9, CEO 2026-12-13) **Graphics driver "Open driver download page ›"** (NVIDIA / AMD / Intel DSA) (Core\DeviceUpdates.ps1:76-83, 621):
+      find and install the newest driver from the maker ourselves. - done: the button is "Look for a driver in Windows Update" -
+      Windows Update's own driver search in the background (90 s limit), matched to the card by its hardware IDs; found = the line
+      becomes the driver update and installs the usual Windows Update way; not found = "Windows has no newer driver for this
+      device." The makers' download links are gone (Find-YumDeviceDriverUpdate, Tests\UpdatesTest.ps1 4b).
+- [x] (5.28.9, CEO 2026-12-13) **Battery charge limit advice names MyASUS / Lenovo Vantage / Dell Power Manager** (Core\HealthCheck.ps1:154-156):
+      set the limit ourselves where the laptop's firmware allows it. - done: Windows has no charge-limit setting that works on every
+      laptop, so the advice is gone; the battery line says only what YUMRAM sees (wear, charge gauge) and names no other program
+      (Get-YumBatteryHealthItem, Tests\BatteryAdviceTest.ps1). CEO follow-up: the calibration advice says a charge limit stopping at
+      about 80% has to be off for it (no app names); when Windows' own battery reading shows plugged in, not charging and below about
+      95%, it adds one line that a charge limit is on (Get-YumBatteryChargeState).
 - [ ] (5.28.9, CEO 2026-12-13) **Graphics link read with nvidia-smi** (Core\Benchmark.ps1:66-73, NVIDIA only): read the PCIe link speed/width
       from Windows' device properties for every graphics card.
 - [x] (done in 5.28.8, CEO 2026-12-13: remove, or a clear opt-in) **"Ask Google AI ›" / "Look it up online"** (Uninstaller, Intelligence) and the Wikipedia / Pollinations lookups. - Google AI Mode removed; one switch "Look up unknown ones online" (Bing, Pollinations.ai, Wikipedia), off by default, switched off once for everyone (setup used to tick it), its tooltip names what goes where; Search the web = a plain Bing search on a click.

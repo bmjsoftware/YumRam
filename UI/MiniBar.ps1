@@ -29,7 +29,7 @@ $script:YumMiniXaml=@'
       <StackPanel x:Name="Buttons" Orientation="Horizontal" VerticalAlignment="Center">
       <Button x:Name="MiniFree" Content="Free RAM" Margin="10,0,0,0" Padding="9,3" FontSize="12" Cursor="Hand" ToolTip="Free RAM now (same as the main button)"/>
       <Button x:Name="MiniOpen" Content="Open" Margin="6,0,0,0" Padding="9,3" FontSize="12" Cursor="Hand" ToolTip="Open the full YUMRAM window"/>
-      <Button x:Name="MiniHide" Content="–" Margin="6,0,0,0" Padding="8,1" FontSize="13" FontWeight="Bold" Cursor="Hand" ToolTip="Hide to the YUMRAM icon near the clock (it may be under the ^ arrow). Click the icon to bring YUMRAM back."/>
+      <Button x:Name="MiniHide" Content="–" AutomationProperties.Name="Hide the mini bar" Margin="6,0,0,0" Padding="8,1" FontSize="13" FontWeight="Bold" Cursor="Hand" ToolTip="Hide to the YUMRAM icon near the clock (it may be under the ^ arrow). Click the icon to bring YUMRAM back."/>
       </StackPanel>
     </StackPanel>
   </Border>

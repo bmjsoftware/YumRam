@@ -211,7 +211,7 @@ function Start-YumUninstallFlow {
     $State.AutoLeftovers=[bool]$ans.Checked
     # 5.18.0 (like Revo): as administrator, a restore point first (in the background; ~5-30 s), then the uninstaller.
     if([string]$p.Kind -ne 'Store' -and (Test-YumIsElevated)){
-        Set-YumUninstallBusy -State $State -Busy $true -Text ('Making a Windows restore point before uninstalling {0}…' -f $p.Name)
+        Set-YumUninstallBusy -State $State -Busy $true -Text 'Asking Windows for a restore point before uninstalling…'
         $ps=[powershell]::Create()
         [void]$ps.AddScript({ param([string]$Root,$Y,[string]$Name) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Elevation.ps1','Core\Uninstaller.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; New-YumRestorePoint -Description ('YUMRAM: before uninstalling '+$Name) }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string]$p.Name)
         $job=@{Ps=$ps;Handle=$ps.BeginInvoke();State=$State;Program=$p}
@@ -260,7 +260,11 @@ function Start-YumUninstallRun {
         $st=$s.Tag; $c=$st.Current; if($null -eq $c){ $s.Stop(); return }
         $p=$c.Program; $r=$c.Run
         $running=if($null -ne $r.Job){ -not $r.Job.Handle.IsCompleted }elseif($null -ne $r.Process){ -not $r.Process.HasExited }else{$false}
-        if(-not $running -and $null -eq $c.Exited){ $c.Exited=Get-Date }
+        if(-not $running -and $null -eq $c.Exited){
+            $c.Exited=Get-Date
+            # 5.28.9: a normal-rights uninstaller's own handle (YumStart.JobRun) is let go once it ended.
+            try{ if($null -ne $r.Process -and $r.Process.GetType().FullName -eq 'YumStart.JobRun'){ $r.Process.Dispose() } }catch{}
+        }
         # Store apps: ask Windows only once the removal finished (that check takes ~0.5 s).
         if($null -ne $r.Job -and $running){ $st.Ui.Details.Text=('Removing {0}… ({1} s)' -f $p.Name,[int]((Get-Date)-[datetime]$c.Started).TotalSeconds); return }
         $still=Test-YumProgramStillInstalled -Program $p
@@ -300,6 +304,7 @@ function Stop-YumUninstallWait {
     param([hashtable]$State)
     try{ if($null -ne $State['WaitTimer']){ $State.WaitTimer.Stop() } }catch{}
     $p=$null; try{ $p=$State.Current.Program }catch{}
+    try{ $r=$State.Current.Run; if($null -ne $r.Process -and $r.Process.GetType().FullName -eq 'YumStart.JobRun'){ $r.Process.Dispose() } }catch{}
     $State.Current=$null
     Set-YumUninstallBusy -State $State -Busy $false -Text $(if($p){ '{0}: stopped waiting. If it is still installed, nothing else was changed.' -f $p.Name }else{''})
     $State.Ui.PanelLabel.Text='What is it?'
@@ -418,7 +423,7 @@ function Start-YumProgramLookup {
     # 5.28.7: "Look it up" opens its own window (it was a line of text under the buttons).
     param([hashtable]$State)
     try{ [void](Show-YumProgramInfoWindow -State $State) }
-    catch{ Write-YumLogException -Context 'Program info window failed' -Exception $_.Exception; Show-YumMessage -Message ("The window could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - What is it?' -Buttons 'OK' -Icon 'Error' }
+    catch{ [void](Show-YumOpenProblem -What 'The "What is it?" window' -ErrorInfo $_ -Context 'Program info window failed' -RetryArgument $State -OnRetry { param($st) Start-YumProgramLookup -State $st }) }   # 5.28.9 (TODO 174)
 }
 
 function Stop-YumProgramInfoLookup {
@@ -546,5 +551,5 @@ function Show-YumUninstaller {
             $window.Owner=$script:Yum.Window
             [void]$window.ShowDialog()
         }
-    } catch { Write-YumLogException -Context 'Uninstall page failed' -Exception $_.Exception; Show-YumMessage -Message ("Uninstall programs could not be opened.`n`n{0}" -f $_.Exception.Message) -Title 'YUMRAM - Uninstall programs' -Buttons 'OK' -Icon 'Error' }
+    } catch { [void](Show-YumOpenProblem -What 'Uninstall programs' -ErrorInfo $_ -Context 'Uninstall page failed' -OnRetry { Show-YumUninstaller }) }   # 5.28.9 (TODO 174)
 }

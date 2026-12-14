@@ -52,6 +52,24 @@ try{
     # 5.28.4 (like IObit Driver Booster): a restore point before drivers are installed - before the download, never instead of it.
     $sa=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\SystemAdmin.ps1')); $wu=$sa.Substring($sa.IndexOf('function Invoke-SysWindowsUpdate'))
     Assert-That ($wu.IndexOf('Get-SysRestorePoint') -gt 0 -and $wu.IndexOf('Get-SysRestorePoint') -lt $wu.IndexOf('CreateUpdateDownloader') -and $sa -match 'DEVICE_DRIVER_INSTALL') 'A restore point is made before a driver update is installed.'
+    # 5.28.9 (H, CEO): a restore point that fails is said in plain words with what to do; Windows' own text only goes to
+    # the log (RestorePointError). Stand-ins for Windows' commands: nothing is made on this PC.
+    $script:rpErr=''; $script:rpCount=3
+    function Get-ComputerRestorePoint { param($ErrorAction) @(1..$script:rpCount) }
+    function Checkpoint-Computer { param($Description,$RestorePointType,$ErrorAction,$WarningAction) if($script:rpErr){ throw $script:rpErr }; $script:rpCount++ }
+    Assert-That ((Get-SysRestorePoint) -eq 'Restore point made first.' -and $script:SysRestoreError -eq '') 'Restore point made.'
+    function Checkpoint-Computer { param($Description,$RestorePointType,$ErrorAction,$WarningAction) if($script:rpErr){ throw $script:rpErr } }
+    Assert-That ((Get-SysRestorePoint) -match 'at most one a day') 'Windows skipped it (one a day).'
+    $script:rpErr='0x80042306: The shadow copy provider had an unexpected error while trying to process the specified operation.'
+    $t=Get-SysRestorePoint
+    Assert-That ($t -ceq 'No restore point this time: Windows could not make one. If the new driver causes trouble, open Device Manager, pick the device and choose Roll Back Driver.' -and $t -notmatch '0x|shadow' -and $script:SysRestoreError -match 'shadow copy') ('A failed restore point in plain words with what to do: {0}' -f $t)
+    $script:rpErr='System Restore is disabled.'
+    $t=Get-SysRestorePoint
+    Assert-That ($t -ceq 'No restore point: System Restore is off on this PC. If the new driver causes trouble, open Device Manager, pick the device and choose Roll Back Driver.') ('System Restore off: {0}' -f $t)
+    Remove-Item Function:\Get-ComputerRestorePoint,Function:\Checkpoint-Computer
+    Assert-That ($wu -match '\$res\.RestorePointError=\[string\]\$script:SysRestoreError' -and $sa -match "RestorePoint='';RestorePointError=''") 'Windows'' own text is kept apart for the log.'
+    $upg=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\UpdatesPage.ps1'))
+    Assert-That ($upg -match "Write-YumLog \('Restore point before a driver update: Windows said: \{0\}' -f \[string\]\`$res\.RestorePointError\)") 'YUMRAM writes Windows'' own text to its log, not to the message.'
 
     $script:Runs=New-Object System.Collections.Generic.List[object]
     function Get-SysWinget { return 'C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_1.0.0.0_x64__8wekyb3d8bbwe\winget.exe' }

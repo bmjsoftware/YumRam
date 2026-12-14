@@ -228,6 +228,33 @@ function Set-YumListFill {
         if($el -is [System.Windows.DependencyObject]){ foreach($c in [System.Windows.LogicalTreeHelper]::GetChildren($el)){ if($c -is [System.Windows.DependencyObject]){ $q.Enqueue($c) } } }
     }
 }
+# ---------------------------------------------------------------- keyboard for clickable cards (5.28.9)
+# A few things you click are not buttons: the summary cards on What's on my PC and the sidebar's "still working" line
+# (a Border or panel with a click handler). Marked Focusable with a hand cursor in the XAML, they are reached with Tab;
+# Set-YumKeyboardClick makes Enter and Space do what a click does, by raising the same MouseLeftButtonUp event.
+function Invoke-YumKeyboardClick {
+    param($Sender,$KeyArgs)
+    if($null -eq $Sender -or $null -eq $KeyArgs -or -not $Sender.IsKeyboardFocused){ return }
+    if($KeyArgs.Key -ne [System.Windows.Input.Key]::Enter -and $KeyArgs.Key -ne [System.Windows.Input.Key]::Space){ return }
+    $a=New-Object System.Windows.Input.MouseButtonEventArgs([System.Windows.Input.Mouse]::PrimaryDevice,[Environment]::TickCount,[System.Windows.Input.MouseButton]::Left)
+    $a.RoutedEvent=[System.Windows.UIElement]::MouseLeftButtonUpEvent; $a.Source=$Sender
+    $Sender.RaiseEvent($a); $KeyArgs.Handled=$true
+}
+function Set-YumKeyboardClick {
+    # -Root and everything under it: a focusable element with a hand cursor that is not a control of its own.
+    param($Root)
+    if($null -eq $Root){ return }
+    $q=New-Object System.Collections.Generic.Queue[object]; $q.Enqueue($Root)
+    while($q.Count){
+        $el=$q.Dequeue()
+        if($el -is [System.Windows.FrameworkElement] -and $el -isnot [System.Windows.Controls.Control] -and $el.Focusable -and
+           $null -ne $el.Cursor -and [string]$el.Cursor -eq 'Hand' -and $null -eq $el.Resources['YumKeyboardClick']){
+            $el.Resources['YumKeyboardClick']=$true
+            $el.Add_KeyDown({ param($s,$e) try{ Invoke-YumKeyboardClick -Sender $s -KeyArgs $e }catch{} })
+        }
+        if($el -is [System.Windows.DependencyObject]){ foreach($c in [System.Windows.LogicalTreeHelper]::GetChildren($el)){ if($c -is [System.Windows.DependencyObject]){ $q.Enqueue($c) } } }
+    }
+}
 # ---------------------------------------------------------------- warning bar (5.28.8, group 7 spec 1b)
 # One bar for every warning YUMRAM can fix (Style InfoBar in UI\Xaml\Theme.xaml): status icon, one sentence, the fix
 # button on the right. In XAML:
@@ -428,12 +455,24 @@ function Show-YumProblem {
     if($go -and $null -ne $OnAction){ try{ & $OnAction $ActionArgument }catch{ try{ Write-YumLogException -Context ('{0} (after Try again)' -f $Heading) -Exception $_.Exception }catch{} } }
     return $go
 }
+
+function Show-YumOpenProblem {
+    # 5.28.9 (TODO 174): the one message for every window or page that couldn't open: "<What> couldn't open. Nothing
+    # was changed." with Try again (when -OnRetry is given) and Copy details. The whole error - type, code, message
+    # and where it happened - goes to the log (Show-YumProblem); the error text itself is never part of what is shown.
+    # -RetryArgument is passed to -OnRetry. Returns $true when Try again was used.
+    param([Parameter(Mandatory)][string]$What,$ErrorInfo=$null,[string]$Context='',[scriptblock]$OnRetry=$null,$RetryArgument=$null)
+    if(-not $Context){ $Context=$What }
+    $retry=$(if($null -ne $OnRetry){'Try again'}else{''})
+    return [bool](Show-YumProblem -Heading ('{0} couldn''t open.' -f $What) -Message 'Nothing was changed.' -ErrorInfo $ErrorInfo -Context $Context -ActionText $retry -OnAction $OnRetry -ActionArgument $RetryArgument)
+}
 function Enter-YumPage {
     # Called by a Show-* function instead of ShowDialog()/Show(). Returns $false when there is no shell
     # (tests, probes, or the main window is not up yet) so the caller falls back to a normal window.
     param([Parameter(Mandatory=$true)][string]$Key,[Parameter(Mandatory=$true)]$Window,[switch]$Persistent)
     try{ Set-YumPageEmptyListTexts -Key $Key -Window $Window }catch{}   # 5.28.4: also when shown as a window
     try{ Set-YumListFill -Root $Window }catch{}                         # 5.28.8 (group 8): lists use the room they have
+    try{ Set-YumKeyboardClick -Root $Window }catch{}                    # 5.28.9: clickable cards work with Enter / Space too
     if(-not (Test-YumShellAvailable)){return $false}
     $content=$Window.Content
     $Window.Content=$null
@@ -564,10 +603,13 @@ function Get-YumOverviewLayout {
 
 function Update-YumOverviewFit {
     # Applies Get-YumOverviewLayout to the Overview (cards grid and the scrolling body's smallest height).
-    $win=$script:Yum.Window; if($null -eq $win){ return }
+    # -Window / -WindowWidth: PageLayoutTest lays the main window out offscreen at a given width.
+    param($Window=$script:Yum.Window,[double]$WindowWidth=-1)
+    $win=$Window; if($null -eq $win){ return }
     $cards=$win.FindName('OverviewCards'); $body=$win.FindName('OverviewBody'); $ban=$win.FindName('OverviewBanners')
     if($null -eq $cards -or $null -eq $body){ return }
-    $L=Get-YumOverviewLayout -WindowWidth $win.ActualWidth -BannersHeight $(if($null -ne $ban){$ban.ActualHeight}else{0}) -CardsHeight $cards.ActualHeight
+    if($WindowWidth -lt 0){ $WindowWidth=$win.ActualWidth }
+    $L=Get-YumOverviewLayout -WindowWidth $WindowWidth -BannersHeight $(if($null -ne $ban){$ban.ActualHeight}else{0}) -CardsHeight $cards.ActualHeight
     if($cards.Columns -ne $L.Columns){
         $cards.Columns=$L.Columns; $cards.Rows=$L.Rows
         $bottom=if($L.Rows -gt 1){12}else{0}
@@ -588,6 +630,8 @@ function Set-YumSidebarCompact {
             $b=$ui[$k]; if($null -eq $b){continue}
             try{ $b.Content.Children[1].Visibility=$vis }catch{}
             $b.HorizontalContentAlignment=if($Compact){[System.Windows.HorizontalAlignment]::Center}else{[System.Windows.HorizontalAlignment]::Left}
+            # 5.28.9: the narrow sidebar's page list has a scroll bar on a short window; less side padding keeps the 20 px icon whole.
+            $b.Padding=if($Compact){New-Object System.Windows.Thickness(4,8,4,8)}else{New-Object System.Windows.Thickness(12,8,12,8)}
         }
         foreach($k in @('SideBrand','SideStatusPanel','NavHeadHome','NavHeadPerf','NavHeadStorage','NavHeadProtect','NavHeadKnow')){ if($null -ne $ui[$k]){ $ui[$k].Visibility=$vis } }
         $script:Yum['NavBadgeRefresh']=[datetime]::MinValue; try{ Update-YumNavBadges }catch{}
