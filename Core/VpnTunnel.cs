@@ -604,12 +604,18 @@ namespace YumVpn
                     else { Both4("Permit the YUMRAM tunnel service", 15, PERMIT, c); Both6("Permit the YUMRAM tunnel service", 15, PERMIT, c); }
                 }
                 finally { FwpmFreeMemory0(ref app); }
-                // 15/14: DNS only to the tunnel's DNS servers (no leaks through Windows asking every adapter).
-                foreach (IPAddress d in dns)
-                {
-                    if (d.AddressFamily == AddressFamily.InterNetwork) Both4("Permit DNS to the tunnel's server", 15, PERMIT, Cond(C_REMOTE_ADDR, M_EQUAL, T_UINT32, (IntPtr)(long)HostOrder(d)));
-                    else { IntPtr a16 = Alloc(16); Marshal.Copy(d.GetAddressBytes(), 0, a16, 16); Both6("Permit DNS to the tunnel's server", 15, PERMIT, Cond(C_REMOTE_ADDR, M_EQUAL, T_ARRAY16, a16)); }
-                }
+                // 15/14: DNS only to the tunnel's DNS servers (no leaks through Windows asking every adapter). The weight-14
+                // block of every other port-53 connection outranks "Permit the tunnel" (12), so DNS inside the tunnel needs
+                // this permit. 5.28.9: it is DNS (port 53) inside the tunnel only - it was the address alone, so a program
+                // bound to the PC's own adapter could reach these addresses on any port outside the tunnel. No adapter yet
+                // (--block): no DNS permit at all.
+                if (luid != 0)
+                    foreach (IPAddress d in dns)
+                    {
+                        var dnsPort = Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)53); var inTunnel = Cond(C_LOCAL_IF, M_EQUAL, T_UINT64, U64(luid));
+                        if (d.AddressFamily == AddressFamily.InterNetwork) Both4("Permit DNS to the tunnel's server", 15, PERMIT, Cond(C_REMOTE_ADDR, M_EQUAL, T_UINT32, (IntPtr)(long)HostOrder(d)), dnsPort, inTunnel);
+                        else { IntPtr a16 = Alloc(16); Marshal.Copy(d.GetAddressBytes(), 0, a16, 16); Both6("Permit DNS to the tunnel's server", 15, PERMIT, Cond(C_REMOTE_ADDR, M_EQUAL, T_ARRAY16, a16), dnsPort, inTunnel); }
+                    }
                 foreach (byte proto in new byte[] { 17, 6 })
                 {
                     var cp = Cond(C_PROTOCOL, M_EQUAL, T_UINT8, (IntPtr)proto); var c53 = Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)53);

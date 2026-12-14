@@ -61,6 +61,11 @@ Assert-That ([YumVpn.Tunnel]::NoAnswerSeconds -eq 22 -and ([YumVpn.Tunnel]::Firs
 $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
 Assert-That (([regex]::Matches($sp,'Wait-YumWireGuardTraffic -Seconds 30 ')).Count -ge 2 -and $sp -notmatch 'Wait-YumWireGuardTraffic -Seconds 20 ') 'The page waits past the engine''s own limit (30 s), on Connect and on open Wi-Fi.'
 Assert-That ($src -notmatch 'udpOnly' -and $src -match 'serverPermit\.Add\(Add\("Permit the VPN server''s address and port \(out\)", v4 \? L_CONNECT4 : L_CONNECT6, 15, PERMIT, udp, addr, port\)\)' -and $src -match '!f\.ServerOnlyOn && lastTx == 0' -and $src -match 'throw new Exception\(NoAnswerText\)' -and $src -match 'dll\.SetLogger\(loggerKeep\)') 'Kill switch: the server''s address and port only, UDP only, and only when nothing could leave; the engine ends a silent tunnel; the driver''s messages go to the log.'
+# DNS permit (CEO): DNS to the tunnel's servers is port 53 inside the tunnel only - not the address alone - and with no
+# adapter (--block) there is none.
+$dnsBlock=[regex]::Match($src,'(?s)// 15/14: DNS only.*?foreach \(byte proto').Value
+$dnsRx='Permit DNS to the tunnel''s server", 15, PERMIT, Cond\(C_REMOTE_ADDR[^;]*, dnsPort, inTunnel\)'
+Assert-That ($dnsBlock -match 'if \(luid != 0\)' -and ([regex]::Matches($dnsBlock,$dnsRx)).Count -eq 2 -and $dnsBlock -match 'var dnsPort = Cond\(C_REMOTE_PORT, M_EQUAL, T_UINT16, \(IntPtr\)53\); var inTunnel = Cond\(C_LOCAL_IF, M_EQUAL, T_UINT64, U64\(luid\)\)') 'DNS permit: the tunnel''s DNS servers, port 53, inside the tunnel only (IPv4 and IPv6); none without the adapter.'
 Assert-That ([YumVpn.Tunnel]::AdapterGuid('a') -eq [YumVpn.Tunnel]::AdapterGuid('a') -and [YumVpn.Tunnel]::AdapterGuid('a') -ne [YumVpn.Tunnel]::AdapterGuid('b')) 'Each tunnel keeps one adapter GUID (one Windows network profile, not a new one per connect).'
 
 # 5.28.9 (GitHub #61): the kill switch outlives a crash or kill of the engine (persistent filters, removed on Disconnect).
