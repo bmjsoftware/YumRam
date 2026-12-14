@@ -1068,7 +1068,7 @@ function Format-YumResearchSummary {
         { $_ -in '','Review','Not Researched','Needs Research','Review Queue','Pending' } {'Not looked up yet'}
         { $_ -in 'Researching Local','Researching Online','Researching Item','Queued' } {'Checking now'}
         'Cached' {'Already known'}
-        default { ConvertTo-YumPlainLookupText $status }
+        default { Get-YumLookupDetailWords -Text $status -Fallback 'Not identified yet' }
     }
     $out='Lookup: '+$line
     $conf=0; try{ $conf=[int](& $get 'ResearchConfidence') }catch{}
@@ -1092,11 +1092,11 @@ function Get-YumOrganizeChoices {
 }
 
 function Get-YumOrganizeLabel {
-    # The plain name for a stored category (Get-YumOrganizeChoices); any other value is shown as it is.
+    # The plain name for a stored category (Get-YumOrganizeChoices); any other value in plain words (never a lookup word).
     param([string]$Category)
     $ch=@(Get-YumOrganizeChoices | Where-Object { $_.Category -eq $Category -or $_.Placement -eq $Category })
     if($ch.Count){ return [string]$ch[0].Label }
-    return $Category
+    return (Get-YumLookupDetailWords -Text $Category -Fallback 'Not identified')
 }
 
 function Test-YumMenuKey {
@@ -1509,7 +1509,7 @@ function Show-YumIntelligence {
                     $r=$s.SelectedItem
                     try{[void](Ensure-YumIntelligenceRecordSchema -Record $r)}catch{Write-YumLogException -Context 'Intelligence selection schema normalization failed' -Exception $_.Exception}
 $stateLabel=if($null -ne $r.StateText){[string]$r.StateText}else{if($r.Live){'LIVE'}else{'Saved'}};$manual=if($null -ne $r.PSObject.Properties['ManualOverride'] -and [bool]$r.ManualOverride){'YES'}else{'NO'};$sources=if($null -ne $r.PSObject.Properties['ResearchSources']){(@($r.ResearchSources) -join ', ')}else{''};$links=if($null -ne $r.PSObject.Properties['ResearchLinks']){(@($r.ResearchLinks) -join '
-')}else{''};$identityState=[string]$r.IdentityState;if([string]::IsNullOrWhiteSpace($identityState)){$identityState='Not recorded'};$identityConfidence=if($null -ne $r.PSObject.Properties['IdentityConfidence']){[int]$r.IdentityConfidence}else{[int]$r.Confidence};$unknownReason=[string]$r.UnknownReason;if([string]::IsNullOrWhiteSpace($unknownReason)){$unknownReason=[string]$r.ResearchReason};$hash='';try{if($null -ne $r.PSObject.Properties['FileHash']){$hash=[string]$r.FileHash}}catch{};if([string]::IsNullOrWhiteSpace($hash)){$hash='Not calculated yet'};$signature='Unknown';try{if($null -ne $r.PSObject.Properties['Signature']){$signature=[string]$r.Signature};if([string]::IsNullOrWhiteSpace($signature) -and $null -ne $r.PSObject.Properties['SignerThumbprint']){$signature=[string]$r.SignerThumbprint}}catch{};if([string]::IsNullOrWhiteSpace($signature)){$signature='Unknown'};$ctx.Details.Text=("State: {0}`nName: {1}`nCategory: {2}`nRisk: {3}`nPlacement: {4}`nPublisher: {5}`nIdentity: {6} ({7}% confidence)`nSignature: {8}`nSHA-256: {9}`nManual override: {10}`nWhy: {11}`nWhy not identified: {12}`nSources: {13}" -f $stateLabel,$r.Name,(Get-YumOrganizeLabel ([string]$r.Category)),$r.Risk,(Get-YumOrganizeLabel ([string]$r.Placement)),$r.Publisher,(ConvertTo-YumPlainLookupText $identityState),$identityConfidence,$signature,$hash,$manual,(ConvertTo-YumPlainLookupText ([string]$r.Reason)),(ConvertTo-YumPlainLookupText $unknownReason),(ConvertTo-YumPlainLookupText $sources));if($null -ne $ctx.SelectedResearch){$liveStage=if($null -ne $r.PSObject.Properties['ResearchProgressStage']){[string]$r.ResearchProgressStage}else{''};$liveMessage=if($null -ne $r.PSObject.Properties['ResearchProgressMessage']){[string]$r.ResearchProgressMessage}else{''};$liveLine=if(-not [string]::IsNullOrWhiteSpace($liveStage)){("`nNow: {0}" -f (Get-YumResearchStageWords -Stage $liveStage))}else{''};$ctx.SelectedResearch.Text=((Format-YumResearchSummary -Record $r)+$liveLine)};if($null -ne $ctx.SelectedAction){$ctx.SelectedAction.Text=ConvertTo-YumPlainLookupText $(if([string]::IsNullOrWhiteSpace([string]$r.Recommendation) -or [string]$r.Recommendation -eq [string]$r.ActionLane){[string]$r.ActionLane}else{("{0}`n{1}" -f [string]$r.ActionLane,[string]$r.Recommendation)})}};try{if($null -ne $ctx.ManualOrganizationStatus){$ctx.ManualOrganizationStatus.Text=if([bool]$r.ManualOverride){('Your choice: ' + (Get-YumOrganizeLabel -Category ([string]$r.Category)))}else{'No choice made - YUMRAM decides.'}}}catch{}
+')}else{''};$identityState=[string]$r.IdentityState;if([string]::IsNullOrWhiteSpace($identityState)){$identityState='Not recorded'};$identityConfidence=if($null -ne $r.PSObject.Properties['IdentityConfidence']){[int]$r.IdentityConfidence}else{[int]$r.Confidence};$unknownReason=[string]$r.UnknownReason;if([string]::IsNullOrWhiteSpace($unknownReason)){$unknownReason=[string]$r.ResearchReason};$hash='';try{if($null -ne $r.PSObject.Properties['FileHash']){$hash=[string]$r.FileHash}}catch{};if([string]::IsNullOrWhiteSpace($hash)){$hash='Not calculated yet'};$signature='Unknown';try{if($null -ne $r.PSObject.Properties['Signature']){$signature=[string]$r.Signature};if([string]::IsNullOrWhiteSpace($signature) -and $null -ne $r.PSObject.Properties['SignerThumbprint']){$signature=[string]$r.SignerThumbprint}}catch{};if([string]::IsNullOrWhiteSpace($signature)){$signature='Unknown'};$ctx.Details.Text=("State: {0}`nName: {1}`nCategory: {2}`nRisk: {3}`nPlacement: {4}`nPublisher: {5}`nIdentity: {6} ({7}% confidence)`nSignature: {8}`nSHA-256: {9}`nManual override: {10}`nWhy: {11}`nWhy not identified: {12}`nSources: {13}" -f $stateLabel,$r.Name,(Get-YumOrganizeLabel ([string]$r.Category)),$r.Risk,(Get-YumOrganizeLabel ([string]$r.Placement)),$r.Publisher,(Get-YumLookupDetailWords -Text $identityState -Fallback 'Not recorded'),$identityConfidence,$signature,$hash,$manual,(Get-YumLookupDetailWords -Text ([string]$r.Reason)),(Get-YumLookupDetailWords -Text $unknownReason),(Get-YumLookupDetailWords -Text $sources -Fallback 'YUMRAM''s own list'));if($null -ne $ctx.SelectedResearch){$liveStage=if($null -ne $r.PSObject.Properties['ResearchProgressStage']){[string]$r.ResearchProgressStage}else{''};$liveMessage=if($null -ne $r.PSObject.Properties['ResearchProgressMessage']){[string]$r.ResearchProgressMessage}else{''};$liveLine=if(-not [string]::IsNullOrWhiteSpace($liveStage)){("`nNow: {0}" -f (Get-YumResearchStageWords -Stage $liveStage))}else{''};$ctx.SelectedResearch.Text=((Format-YumResearchSummary -Record $r)+$liveLine)};if($null -ne $ctx.SelectedAction){$ctx.SelectedAction.Text=((@([string]$r.ActionLane,[string]$r.Recommendation) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-YumLookupActionWords $_ } | Select-Object -Unique) -join "`n")}};try{if($null -ne $ctx.ManualOrganizationStatus){$ctx.ManualOrganizationStatus.Text=if([bool]$r.ManualOverride){('Your choice: ' + (Get-YumOrganizeLabel -Category ([string]$r.Category)))}else{'No choice made - YUMRAM decides.'}}}catch{}
             } catch { Write-YumLogException -Context 'Intelligence selection update failed' -Exception $_.Exception }
         })
 
@@ -1734,10 +1734,10 @@ function Get-YumResearchStatusForUi {
             # 5.24.0: a finished research run's status file is read every half second; it must not paint "RESEARCH COMPLETE
             # 100 %" over a scan that is running now. While a scan runs (and research does not), the scan owns the strip.
             $scanOwnsStrip=([bool]$State['Busy'] -and -not [bool]$State['ResearchBusy'])
-            if($null -ne $State.ResearchProgress -and $scanOwnsStrip){ if($stage -eq 'Complete'){ $State.ResearchProgress.Text=('Complete • {0}' -f (ConvertTo-YumPlainLookupText $message)) } }
+            if($null -ne $State.ResearchProgress -and $scanOwnsStrip){ if($stage -eq 'Complete'){ $State.ResearchProgress.Text=(Get-YumLookupStatusWords -Stage 'Complete' -Message $message) } }
             elseif($null -ne $State.ResearchProgress){
-                if($stage -eq 'Complete'){ $State.ResearchProgress.Text=('Complete • {0}' -f (ConvertTo-YumPlainLookupText $message)); try{$State.ActivityStatus.Text='Lookup finished';$State.ActivityDetail.Text=(ConvertTo-YumPlainLookupText $message);$State.ActivityProgress.IsIndeterminate=$false;$State.ActivityProgress.Value=100}catch{} } elseif($stage -eq 'Research Error'){ $State.ResearchProgress.Text=('Will retry {0}/{1} • {2} • {3}' -f $index,$total,(ConvertTo-YumPlainLookupText $name),(ConvertTo-YumPlainLookupText $message)); try{$State.ActivityStatus.Text='Lookup did not work - will retry';$State.ActivityDetail.Text=(ConvertTo-YumPlainLookupText $message);$State.ActivityProgress.IsIndeterminate=$false;$State.ActivityProgress.Value=([math]::Min(100,[math]::Max(0,($index / [double][math]::Max(1,$total))*100)))}catch{} }
-                elseif($total -gt 0){ $State.ResearchProgress.Text=('Looking up {0}/{1} • {2}' -f $index,$total,(Get-YumResearchStageWords -Stage $stage)); try{$State.ActivityStatus.Text=('Looking up {0} of {1}' -f $index,$total);$State.ActivityDetail.Text=('Now looking at: {0}  —  {1}' -f (ConvertTo-YumPlainLookupText $name),(Get-YumResearchStageWords -Stage $stage));$State.ActivityProgress.IsIndeterminate=$false;$State.ActivityProgress.Value=[math]::Min(100,[math]::Max(0,($index / [double]$total)*100))}catch{} }
+                if($stage -eq 'Complete'){ $State.ResearchProgress.Text=(Get-YumLookupStatusWords -Stage 'Complete' -Message $message); try{$State.ActivityStatus.Text='Lookup finished';$State.ActivityDetail.Text=(Get-YumLookupStatusWords -Stage 'Complete' -Message $message);$State.ActivityProgress.IsIndeterminate=$false;$State.ActivityProgress.Value=100}catch{} } elseif($stage -eq 'Research Error'){ $State.ResearchProgress.Text=('Will retry {0}/{1} • {2}' -f $index,$total,(Get-YumLookupNameWords $name)); try{$State.ActivityStatus.Text='Lookup did not work - will retry';$State.ActivityDetail.Text=(Get-YumLookupStatusWords -Stage 'Research Error');$State.ActivityProgress.IsIndeterminate=$false;$State.ActivityProgress.Value=([math]::Min(100,[math]::Max(0,($index / [double][math]::Max(1,$total))*100)))}catch{} }
+                elseif($total -gt 0){ $State.ResearchProgress.Text=('Looking up {0}/{1} • {2}' -f $index,$total,(Get-YumResearchStageWords -Stage $stage)); try{$State.ActivityStatus.Text=('Looking up {0} of {1}' -f $index,$total);$State.ActivityDetail.Text=('Now looking at: {0}  —  {1}' -f (Get-YumLookupNameWords $name),(Get-YumResearchStageWords -Stage $stage));$State.ActivityProgress.IsIndeterminate=$false;$State.ActivityProgress.Value=[math]::Min(100,[math]::Max(0,($index / [double]$total)*100))}catch{} }
                 else { $State.ResearchProgress.Text=('Looking up • {0}' -f (Get-YumResearchStageWords -Stage $stage)) }
             }
             # 5.5: per-item results (Organized/Unknown/...) used to clear ResearchBusy between items while the
@@ -1749,7 +1749,7 @@ function Get-YumResearchStatusForUi {
                 if($fresh){$State.ResearchBusy=$false}
             }
             if($null -ne $State.Summary -and $stage -in @('Queued','Researching Item','Researching Local','Researching Online')){
-                $State.Summary.Text=('Scan finished • looking up {0} of {1} • {2} • {3}' -f $index,$total,(Get-YumResearchStageWords -Stage $stage),(ConvertTo-YumPlainLookupText $name))
+                $State.Summary.Text=('Scan finished • looking up {0} of {1} • {2} • {3}' -f $index,$total,(Get-YumResearchStageWords -Stage $stage),(Get-YumLookupNameWords $name))
             }
             return $true
         }
@@ -2112,7 +2112,7 @@ function Get-YumResearchStageWords {
         'Researching Online' { 'looking it up online on trusted sites' }
         'Queued'             { 'waiting its turn' }
         'Cached'             { 'already known' }
-        'Research Error'     { 'did not work this time - will retry' }
+        'Research Error'     { 'did not work this time - it is tried again on the next scan' }
         'Complete'           { 'done' }
         'Organized'          { 'identified' }
         'Unknown'            { 'not identified' }
@@ -2155,15 +2155,68 @@ $script:YumPlainLookupWordSwaps=@(
 )
 function ConvertTo-YumPlainLookupText {
     # 5.28.9: see $script:YumPlainLookupWords. Pure; '' for nothing.
-    param([string]$Text)
+    param([string]$Text,[switch]$PhrasesOnly)
     if([string]::IsNullOrEmpty($Text)){ return '' }
     $t=$Text
     foreach($p in $script:YumPlainLookupWords){ $t=[regex]::Replace($t,$p[0],$p[1]) }
+    if($PhrasesOnly){ return $t }
     foreach($p in $script:YumPlainLookupWordSwaps){
         $to=[string]$p[1]
         $t=[regex]::Replace($t,('\b{0}\b' -f $p[0]),[Text.RegularExpressions.MatchEvaluator]{ param($m) if([char]::IsUpper($m.Value[0])){ $to.Substring(0,1).ToUpper()+$to.Substring(1) }else{ $to } }.GetNewClosure(),'IgnoreCase')
     }
     return $t
+}
+
+# 5.28.9 (CEO, QA MUST 3): the display boundary. Nothing the lookup engine stores or says reaches What's on my PC as it
+# is: each kind of text has one function, and each ends with the same check - if any lookup word (research, queue,
+# cache, evidence, corroborate, quarantine, ...) is still in it, a plain fallback is shown instead. "Quarantine" is the
+# antivirus's word and never appears here. Program names are not engine text and are shown as they are.
+$script:YumLookupFamily='(?i)\bresearch\w*|\bclassif\w*|\bcache[ds]?\b|\bqueue[ds]?\b|\bevidence\b|\bcorroborat\w*|\binventor(y|ied|ies)\b|\bknowledge\b|\bunresolved\b|\bexecuting\b|\bretr(y|ies|ied)\b|\bquarantin\w*'
+function Test-YumLookupWordsPlain {
+    param([string]$Text)
+    return ($Text -notmatch $script:YumLookupFamily)
+}
+function Get-YumLookupStatusWords {
+    # The big status line and the progress strip, for an engine stage and its message.
+    param([string]$Stage,[string]$Message='')
+    if($Stage -eq 'Complete' -or $Stage -eq 'QueueComplete'){
+        $m=[regex]::Match($Message,'(?i)(\d+) researched; (\d+) resolved from Review; (\d+) unresolved\s*(?:->|→)\s*Unknown; (\d+) research errors')
+        if($m.Success){ return ('Lookup finished: {0} looked up, {1} identified, {2} not identified, {3} will be tried again.' -f $m.Groups[1].Value,$m.Groups[2].Value,$m.Groups[3].Value,$m.Groups[4].Value) }
+        if($Message -match '(?i)no researchable records'){ return 'Every program is already checked.' }
+        $t=ConvertTo-YumPlainLookupText $Message
+        if($t -and (Test-YumLookupWordsPlain $t)){ return $t }
+        return 'Lookup finished.'
+    }
+    if($Stage -eq 'Research Error'){ return 'The lookup did not work this time - it is tried again on the next scan.' }
+    return ('Looking up: {0}' -f (Get-YumResearchStageWords -Stage $Stage))
+}
+function Get-YumLookupActionWords {
+    # "What YUMRAM will do" for a stored action (ActionLane / Recommendation). The stored value stays as it is: the
+    # engine compares it.
+    param([string]$Action)
+    if([string]::IsNullOrWhiteSpace($Action)){ return '' }
+    $t=ConvertTo-YumPlainLookupText $Action -PhrasesOnly   # whole known phrases only: never a word-swapped half sentence
+    if(Test-YumLookupWordsPlain $t){ return $t }
+    return 'YUMRAM leaves it alone until it is sure what it is.'
+}
+function Get-YumLookupDetailWords {
+    # The details box: reasons, the clues list and the sources. Each part is made plain; a part that still has a lookup
+    # word is left out; nothing left -> the fallback.
+    param([string]$Text,[string]$Fallback='YUMRAM could not identify this program.')
+    if([string]::IsNullOrWhiteSpace($Text)){ return '' }
+    $t=ConvertTo-YumPlainLookupText $Text
+    if(Test-YumLookupWordsPlain $t){ return $t }
+    $keep=@(($t -split '\s*;\s*|(?<=\.)\s+|\s*,\s+') | Where-Object { $_.Trim() -and (Test-YumLookupWordsPlain $_) } | ForEach-Object { $_.Trim().TrimEnd('.') })
+    if($keep.Count){ return (($keep -join '; ')+'.') }
+    return $Fallback
+}
+function Get-YumLookupNameWords {
+    # A name on the status line. The engine's own work-list names become words; a program's own name is shown as it is.
+    param([string]$Name)
+    switch -regex ($Name){
+        '(?i)^Review Research Queue$' { return 'programs not identified yet' }
+        default { return $Name }
+    }
 }
 function Update-YumIntelligenceActivityLook {
     # 5.15.2 (user report: a running scan was hard to notice): outline the strip in the brand colour and show

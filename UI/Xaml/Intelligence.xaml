@@ -133,6 +133,7 @@
                   <DataTrigger Binding="{Binding Category}" Value="Unknown / Quarantine"><Setter TargetName="CatText" Property="Text" Value="Not identified"/></DataTrigger>
                   <DataTrigger Binding="{Binding Category}" Value="Unknown"><Setter TargetName="CatText" Property="Text" Value="Not identified"/></DataTrigger>
                     <DataTrigger Binding="{Binding Category}" Value="Review Queue"><Setter TargetName="CatText" Property="Text" Value="Not looked up yet"/></DataTrigger>
+                      <DataTrigger Binding="{Binding Category}" Value="Startup Inventory"><Setter TargetName="CatText" Property="Text" Value="Starts with Windows"/></DataTrigger>
                 </DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>
@@ -165,6 +166,10 @@
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Unknown"><Setter TargetName="StText" Property="Text" Value="Not identified"/></DataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Research Error"><Setter TargetName="StText" Property="Text" Value="Will retry"/></DataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Researching"><Setter TargetName="StText" Property="Text" Value="Checking now"/></DataTrigger>
+                      <DataTrigger Binding="{Binding ResearchStatus}" Value="Researching Local"><Setter TargetName="StText" Property="Text" Value="Checking now"/></DataTrigger>
+                      <DataTrigger Binding="{Binding ResearchStatus}" Value="Researching Online"><Setter TargetName="StText" Property="Text" Value="Checking now"/></DataTrigger>
+                      <DataTrigger Binding="{Binding ResearchStatus}" Value="Needs Research"><Setter TargetName="StText" Property="Text" Value="Not looked up yet"/></DataTrigger>
+                      <DataTrigger Binding="{Binding ResearchStatus}" Value="Cached"><Setter TargetName="StText" Property="Text" Value="Already known"/></DataTrigger>
                 </DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>

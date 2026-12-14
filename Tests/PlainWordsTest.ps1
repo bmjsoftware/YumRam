@@ -116,14 +116,19 @@ Test-Plain 'Shipped words (no lookup jargon)' {
     # (never shown as they are), and real plain uses - a memory, disk or CPU cache, the "startup inventory" window,
     # "Will retry" (the page's own card), the crash check's evidence (Diagnostics).
     $family='(?i)\bresearch\w*|\bclassif\w*|\bcache[ds]?\b|\bqueue[ds]?\b|\bevidence\b|\bcorroborat\w*|\binventor(y|ied|ies)\b|\bknowledge\b|\bunresolved\b|\bexecuting\b|\bretr(y|ies|ied)\b'
-    $keys=@('Research Error','Research Errors','Not Researched','Needs Research','Review Queue','Startup Inventory','Cached / Knowledge','Researching Item','Researching Local','Researching Online','Research/review before management','Candidate under memory pressure when research supports it','{Binding ResearchStatus}')
+    $keys=@('Research Error','Research Errors','Not Researched','Needs Research','Review Queue','Startup Inventory','Cached / Knowledge','Researching Item','Researching Local','Researching Online','{Binding ResearchStatus}')
     $plain=@(
         '(?i)(file|standby|memory|cpu|ram|windows''*|whole|spare ram as|standby) cache\b','(?i)\bcaches and leftovers','(?i)^cached files and pages','(?i)^cache \(ready to reuse\)$','(?i)\bcache (group|latency|moving|and memory lists)','(?i)large-cache','(?i)^cache \{0\}\{1\}$'
         '(?i)startup inventory','(?i)^advanced inventory$','(?i)\bwill retry\b','(?i)^Research worker\b.*'
     )
     $diag=$false; $hits=New-Object System.Collections.Generic.List[string]
+    # Stored actions (ActionLane / Recommendation) are shown - through Get-YumLookupActionWords, so that is what is checked.
+    $dxa=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1')); $ia=$dxa.IndexOf('$script:YumPlainLookupWords=@('); $ib=$dxa.IndexOf('function Update-YumIntelligenceActivityLook')
+    . ([scriptblock]::Create($dxa.Substring($ia,$ib-$ia)))
+    $actions=@(foreach($rf in (Get-ChildItem (Join-Path $repoRoot 'Core') -Filter *.ps1)+(Get-ChildItem (Join-Path $repoRoot 'UI') -Filter *.ps1)){ foreach($m in [regex]::Matches([IO.File]::ReadAllText($rf.FullName),"\b(ActionLane|Recommendation|Action)\s*=\s*'([^']+)'")){ $m.Groups[2].Value } }) | Select-Object -Unique
     $check={ param([string]$Where,[string]$Text)
         $t=$Text.Trim(); if(-not $t -or $t -notmatch $family -or $t -in $keys){ return }
+        if($t -in $actions){ $t=Get-YumLookupActionWords $t; if($t -notmatch $family){ return } }   # a stored action is shown through its function
         $ps=@($plain); if($diag){ $ps+='(?i)\bevidence\b' }
         $rest=$t; foreach($p in $ps){ $rest=[regex]::Replace($rest,$p,'') }; if($rest -notmatch $family){ return }
         [void]$hits.Add(('{0}: {1}' -f $Where,$t.Substring(0,[Math]::Min(120,$t.Length))))
@@ -136,10 +141,10 @@ Test-Plain 'Shipped words (no lookup jargon)' {
     foreach($f in Get-ChildItem (Join-Path $repoRoot 'UI') -Filter *.ps1){
         $diag=($f.Name -eq 'DiagnosticsPage.ps1')
         $ln=[IO.File]::ReadAllLines($f.FullName)
-        $mapA=[Array]::FindIndex($ln,[Predicate[string]]{ param($x) $x.StartsWith('$script:YumPlainLookupWords=@(') }); $mapB=[Array]::FindIndex($ln,[Predicate[string]]{ param($x) $x.StartsWith('function ConvertTo-YumPlainLookupText') })
+        $mapA=[Array]::FindIndex($ln,[Predicate[string]]{ param($x) $x.StartsWith('$script:YumPlainLookupWords=@(') }); $mapB=[Array]::FindIndex($ln,[Predicate[string]]{ param($x) $x.StartsWith('function Update-YumIntelligenceActivityLook') })
         for($i=0;$i -lt $ln.Count;$i++){
             $l=$ln[$i]; if($l.Trim().StartsWith('#')){ continue }
-            if($mapA -ge 0 -and $i -ge $mapA -and $i -le $mapB){ continue }   # the mapper's own from -> to list
+            if($mapA -ge 0 -and $i -ge $mapA -and $i -le $mapB){ continue }   # the display functions' own from -> to lists
             $l=[regex]::Replace($l,'Write-YumLog\w*\s*(\([^;]*|[^;]*)|-Context\s+(''[^'']*''|"[^"]*")|throw\s*\(?\s*(''[^'']*''|"[^"]*")|\$[\w:]+(\.\w+)*|\[''\w+''\]','')
             foreach($m in [regex]::Matches($l,"'((?:[^']|'')*)'|""([^""]*)""")){ $s=$m.Groups[1].Value+$m.Groups[2].Value; if($s -match '\s'){ & $check ('{0}:{1}' -f $f.Name,($i+1)) $s } }
         }
@@ -157,53 +162,78 @@ Test-Plain 'Shipped words (no lookup jargon)' {
     Assert-That ($dx -match "\('Saved on this PC $([char]0x2022) \{0:N0\} programs' -f" -and $dx -match 'Lookup finished') 'Saved programs and finished lookups in the page''s words.'
 }
 Test-Plain 'Engine words reach the screen plain' {
-    # 5.28.9 (QA MUST 3, groups B-D): the lookup engine's own texts - its progress messages (Set-YumResearchStatus), the
-    # reasons, sources, actions and advice it stores - reach the big status line, the selected item and the details box.
-    # Every one of them, passed through the page's mapper, must come out without the word family. Log lines, throw
-    # texts, file names and the keys the code compares are not shown and are left out.
+    # 5.28.9 (CEO, QA MUST 3, groups B-D): the display boundary. The lookup engine's own texts - its progress messages
+    # (Set-YumResearchStatus), the reasons, clues, sources and actions it stores, the list's category and status keys -
+    # reach the screen only through one function per kind (status line, action, details, name, category). Those
+    # functions are tested here directly: every text the engine has, plus made-up ones, must come out without the word
+    # family - "quarantine" included, the antivirus's word. And no display site shows an engine value raw.
     $family='(?i)\bresearch\w*|\bclassif\w*|\bcache[ds]?\b|\bqueue[ds]?\b|\bevidence\b|\bcorroborat\w*|\binventor(y|ied|ies)\b|\bknowledge\b|\bunresolved\b|\bexecuting\b|\bretr(y|ies|ied)\b|\bquarantin\w*'
     $dx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
     $a=$dx.IndexOf('$script:YumPlainLookupWords=@('); $b=$dx.IndexOf('function Update-YumIntelligenceActivityLook')
-    Assert-That ($a -gt 0 -and $b -gt $a) 'The plain-words mapper is in Dialogs.ps1.'
+    Assert-That ($a -gt 0 -and $b -gt $a) 'The display functions are in Dialogs.ps1.'
     . ([scriptblock]::Create($dx.Substring($a,$b-$a)))
-    $keys=@('Research Error','Research Errors','Not Researched','Needs Research','Review Queue','Startup Inventory','Cached / Knowledge','Researching Item','Researching Local','Researching Online','Research Complete')
-    $hits=New-Object System.Collections.Generic.List[string]; $n=0
-    foreach($rel in 'Core\Research.ps1','Core\Intelligence.ps1','Core\Scanner.ps1'){
-        $tok=$null;$err=$null; $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot $rel),[ref]$tok,[ref]$err)
-        $strs=$ast.FindAll({ param($x) $x -is [Management.Automation.Language.StringConstantExpressionAst] -or $x -is [Management.Automation.Language.ExpandableStringExpressionAst] },$true)
-        foreach($s in $strs){
-            $v=[string]$s.Value; if($v -notmatch '\s' -or $v -notmatch $family -or $v -in $keys -or $v -match '\\|\.json|\.log|^Global\\'){ continue }
-            # not shown: inside a log call, a throw, a comparison or a switch/hashtable key
+    $tok=$null;$err=$null; $dast=[Management.Automation.Language.Parser]::ParseInput($dx,[ref]$tok,[ref]$err)
+    foreach($fn in 'Get-YumResearchStageWords','Get-YumOrganizeChoices','Get-YumOrganizeLabel','Format-YumResearchSummary'){
+        $def=$dast.Find({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $fn },$true)
+        Assert-That ($null -ne $def) ("{0} is in Dialogs.ps1." -f $fn); . ([scriptblock]::Create($def.Extent.Text))
+    }
+    $hits=New-Object System.Collections.Generic.List[string]
+    $try={ param([string]$Kind,[string]$In,[string]$Out) if($Out -match $family){ [void]$hits.Add(('{0}: {1}  ->  {2}' -f $Kind,$In.Substring(0,[Math]::Min(80,$In.Length)),$Out)) } }
+    # Every text in the engine (not log lines, throws, comparisons or file names), through every kind.
+    $engine=New-Object System.Collections.Generic.List[string]
+    foreach($rel in 'Core\Research.ps1','Core\Intelligence.ps1','Core\Scanner.ps1','UI\Dialogs.ps1'){
+        $t2=$null;$e2=$null; $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot $rel),[ref]$t2,[ref]$e2)
+        foreach($s in $ast.FindAll({ param($x) $x -is [Management.Automation.Language.StringConstantExpressionAst] -or $x -is [Management.Automation.Language.ExpandableStringExpressionAst] },$true)){
+            $v=[string]$s.Value; if($v -notmatch $family -or $v -match '\\|\.json|\.log|^\(\?i\)'){ continue }
             $p=$s.Parent; $skip=$false
             while($null -ne $p){
                 if($p -is [Management.Automation.Language.CommandAst] -and $p.GetCommandName() -match '^(Write-YumLog\w*|Write-Verbose|Write-Debug|Add-Content|Out-File|Set-Content)$'){ $skip=$true; break }
                 if($p -is [Management.Automation.Language.ThrowStatementAst]){ $skip=$true; break }
-                if($p -is [Management.Automation.Language.BinaryExpressionAst] -and $p.Operator -match '^(I|C)?(eq|ne|match|notmatch|like|notlike|contains|notcontains|in|notin)$'){ $skip=$true; break }
                 if($p -is [Management.Automation.Language.StatementBlockAst] -or $p -is [Management.Automation.Language.FunctionDefinitionAst]){ break }
                 $p=$p.Parent
             }
-            if($skip){ continue }
-            $n++
-            $out=ConvertTo-YumPlainLookupText $v
-            if($out -match $family){ [void]$hits.Add(('{0}:{1}: {2}  ->  {3}' -f $rel,$s.Extent.StartLineNumber,$v.Substring(0,[Math]::Min(90,$v.Length)),$out.Substring(0,[Math]::Min(90,$out.Length)))) }
+            if(-not $skip){ [void]$engine.Add($v) }
         }
     }
-    Assert-That ($n -gt 40) ("The engine's texts were read ({0})." -f $n)
-    Assert-That ($hits.Count -eq 0) ("Engine texts still shown in lookup words:`n" + ($hits -join "`n"))
-    # QA's own examples, word for word.
-    $ex=@{
-        'Research queue complete: 12 researched; 3 resolved from Review; 2 unresolved -> Unknown; 1 research errors pending retry.'='Lookup finished: 12 looked up, 3 identified, 2 not identified, 1 will be tried again.'
-        'Research/review before management'='Look it up before YUMRAM manages it'
-        'Research service failed; item was terminally quarantined for retry/diagnostics: timeout'='The lookup did not work; it is tried again on the next scan: timeout'
+    $made=@('Research quarantined; cache queue evidence','Corroboration unresolved','Unknown research thing happened','Queued for retry','Knowledge base executing','Startup Inventory','Unknown / Quarantine for Review','Review Queue','Classified by evidence score 12','something plain')
+    $all=@($engine)+$made | Select-Object -Unique
+    Assert-That ($engine.Count -gt 60) ("The engine's texts were read ({0})." -f $engine.Count)
+    foreach($v in $all){
+        & $try 'action' $v (Get-YumLookupActionWords $v)
+        & $try 'details' $v (Get-YumLookupDetailWords -Text $v)
+        & $try 'finished' $v (Get-YumLookupStatusWords -Stage 'Complete' -Message $v)
+        & $try 'category' $v (Get-YumOrganizeLabel -Category $v)
+        & $try 'lookup summary' $v (Format-YumResearchSummary -Record ([pscustomobject]@{ResearchStatus=$v;ResearchConfidence=0}))
     }
-    foreach($k in $ex.Keys){ Assert-That ((ConvertTo-YumPlainLookupText $k) -ceq $ex[$k]) ("Plain: {0}" -f $k) }
-    Assert-That ((ConvertTo-YumPlainLookupText 'Research completed; corroboration insufficient') -ceq 'Lookup completed; confirmation insufficient') 'Capitals are kept.'
-    # Every place that shows an engine text goes through the mapper (or the stage words).
-    foreach($site in '$State.ActivityDetail.Text=(ConvertTo-YumPlainLookupText $message)','$ctx.SelectedAction.Text=ConvertTo-YumPlainLookupText','(ConvertTo-YumPlainLookupText ([string]$r.Reason)),(ConvertTo-YumPlainLookupText $unknownReason),(ConvertTo-YumPlainLookupText $sources)','("`nNow: {0}" -f (Get-YumResearchStageWords -Stage $liveStage))','default { ConvertTo-YumPlainLookupText $status }'){
-        Assert-That ($dx.Contains($site)) ("Shown through the mapper: {0}" -f $site)
+    foreach($st in 'Started','QueueStarted','Queued','Researching Item','Researching Local','Researching Online','Cached','Organized','Unknown','Research Error','Complete','QueueComplete','Idle','Made-up stage'){
+        & $try 'stage' $st (Get-YumLookupStatusWords -Stage $st -Message 'Research queue complete; corroboration quarantined')
+        & $try 'stage words' $st (Get-YumResearchStageWords -Stage $st)
+    }
+    & $try 'name' 'Review Research Queue' (Get-YumLookupNameWords 'Review Research Queue')
+    Assert-That ((Get-YumLookupNameWords 'Cache Cleaner Pro') -ceq 'Cache Cleaner Pro') 'A program''s own name is shown as it is.'
+    Assert-That ($hits.Count -eq 0) ("Engine texts that would reach the screen in lookup words:`n" + ($hits -join "`n"))
+    # QA's own examples, word for word, and the fallbacks.
+    Assert-That ((Get-YumLookupStatusWords -Stage 'Complete' -Message 'Research queue complete: 12 researched; 3 resolved from Review; 2 unresolved -> Unknown; 1 research errors pending retry.') -ceq 'Lookup finished: 12 looked up, 3 identified, 2 not identified, 1 will be tried again.') 'The finished line is built from the counts.'
+    Assert-That ((Get-YumLookupStatusWords -Stage 'Complete' -Message ("Research queue complete: 1 researched; 0 resolved from Review; 1 unresolved {0} Unknown; 0 research errors pending retry." -f [char]0x2192)) -match '^Lookup finished: 1 looked up') 'The arrow the engine writes is read too.'
+    Assert-That ((Get-YumLookupStatusWords -Stage 'Research Error' -Message 'Research service failed; item was terminally quarantined for retry/diagnostics: timeout') -ceq 'The lookup did not work this time - it is tried again on the next scan.') 'A lookup error never shows the engine message.'
+    Assert-That ((Get-YumLookupActionWords 'Research/review before management') -ceq 'Look it up before YUMRAM manages it') 'Actions in plain words.'
+    Assert-That ((Get-YumLookupActionWords 'Research quarantine queue') -ceq 'YUMRAM leaves it alone until it is sure what it is.') 'An action that cannot be said plainly gets the plain fallback.'
+    Assert-That ((Get-YumLookupDetailWords -Text '') -ceq '' -and (Test-YumLookupWordsPlain 'Lookup finished') -and -not (Test-YumLookupWordsPlain 'Item quarantined') -and -not (Test-YumLookupWordsPlain 'cached research')) 'The family check.'
+    Assert-That ((Get-YumLookupDetailWords -Text 'Publisher corroborated by registry; Evidence score: 40 (Weak)') -ceq 'Publisher confirmed by registry; Match score: 40 (Weak)') 'Clues in plain words.'
+    Assert-That ((Get-YumOrganizeLabel -Category 'Unknown / Quarantine for Review') -ceq 'Not identified') 'Never "quarantine" on this page.'
+    # Every place that shows an engine value goes through its function.
+    $raw=[regex]::Matches($dx,'ConvertTo-YumPlainLookupText').Count
+    Assert-That ($raw -eq 4) ("The word mapper is only used inside the display functions ({0})." -f $raw)
+    foreach($site in '$State.ActivityDetail.Text=(Get-YumLookupStatusWords -Stage ''Complete'' -Message $message)','$State.ActivityDetail.Text=(Get-YumLookupStatusWords -Stage ''Research Error'')','ForEach-Object { Get-YumLookupActionWords $_ }','(Get-YumLookupDetailWords -Text ([string]$r.Reason)),(Get-YumLookupDetailWords -Text $unknownReason),(Get-YumLookupDetailWords -Text $sources','("`nNow: {0}" -f (Get-YumResearchStageWords -Stage $liveStage))','(Get-YumLookupNameWords $name)','(Get-YumOrganizeLabel ([string]$r.Category))','(Get-YumOrganizeLabel ([string]$r.Placement))'){
+        Assert-That ($dx.Contains($site)) ("Shown through its function: {0}" -f $site)
     }
     Assert-That ($dx -notmatch 'Live progress: \{0\}') 'No raw engine stage on the selected item.'
-    Assert-That ([regex]::Matches($dx,'Text=\$message\b|-f \$index,\$total,\$name,\$message').Count -eq 0) 'No raw engine message on the status line.'
+    Assert-That ([regex]::Matches($dx,'Text=\(?\$(message|liveMessage)\b|-f \$index,\$total,\$name,\$message|SelectedAction\.Text=\[string\]\$r\.ActionLane|Text=\$r\.(ActionLane|Recommendation|ResearchReason|UnknownReason)\b').Count -eq 0) 'No raw engine message, action or reason on screen.'
+    # The list shows Category and status through triggers: every stored key with a lookup word has its plain trigger.
+    $ix=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Intelligence.xaml'))
+    foreach($k in 'Review Queue','Startup Inventory','Unknown / Quarantine'){ Assert-That ($ix -match ('Binding Category\}" Value="'+[regex]::Escape($k)+'"><Setter TargetName="CatText"')) ("The list says {0} plainly." -f $k) }
+    foreach($k in 'Not Researched','Needs Research','Research Error','Researching','Researching Local','Researching Online','Cached'){ Assert-That ($ix -match ('Binding ResearchStatus\}" Value="'+[regex]::Escape($k)+'"><Setter TargetName="StText"')) ("The list says {0} plainly." -f $k) }
+    Assert-That ($ix -notmatch '(?i)(Text|Content|ToolTip|Header|Title|Property="Text" Value)="[^"]*quarantin') 'Never "quarantine" on this page.'
 }
 Test-Plain 'Window failures' {
     $d=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
