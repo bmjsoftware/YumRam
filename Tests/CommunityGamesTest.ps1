@@ -142,11 +142,11 @@ try{
     $script:KnownGameSet=$kn0
     Assert-That (-not ((Get-Content -Raw (Join-Path $repo 'Config\default-config.json') | ConvertFrom-Json).KnownGames -contains 'Minecraft')) 'Minecraft (the launcher name) is not on the known games list'
     $dlgs=[IO.File]::ReadAllText((Join-Path $repo 'UI\Dialogs.ps1'))
-    Assert-That ($dlgs.Contains('$ui.CommunityGamesShareEnabled.Add_Click(') -and $dlgs.Contains('$s.IsChecked=[bool](Show-YumCommunityShareDialog -Payload $pl -Reason ''This is what is shared.'')')) 'ticking "Share how my games run" shows the exact text first and asks the one yes or no (#53)'
+    Assert-That ($dlgs.Contains('$ui.CommunityGamesShareEnabled.Add_Click(') -and $dlgs.Contains('$s.IsChecked=[bool](Invoke-YumGamesShareSwitchOn)')) 'ticking "Share how my games run" shows the exact text first and asks the one yes or no (#53)'
     # 5.28.8 (owner: "manual submittiiong can beremoved and just be automatic"): no manual send path is left.
     $cdlg=[IO.File]::ReadAllText((Join-Path $repo 'UI\CommunityDialog.ps1')); $sx=[IO.File]::ReadAllText((Join-Path $repo 'UI\Xaml\Settings.xaml'))
     Assert-That ($dlgs.Contains('Show-YumCommunityShareDialog -ViewOnly') -and $sx.Contains('Content="See what is shared') -and -not $sx.Contains('See and share')) 'Settings only shows what is shared (read-only)'
-    Assert-That ($dlgs.Contains("New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing -Since ([string]`$script:Yum.Config['CommunityGamesSentThrough']))")) 'QA: turning sharing on shows exactly the games Yes will send (none sent before)'
+    Assert-That ($cdlg.Contains("New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing -Since ([string]`$script:Yum.Config['CommunityGamesSentThrough']))")) 'QA: turning sharing on shows exactly the games Yes will send (none sent before)'
     Assert-That (-not $cdlg.Contains('x:Name="Always"') -and -not $cdlg.Contains('x:Name="Share"') -and -not $cdlg.Contains('PreTickAlways') -and $cdlg.Contains('Content="Yes, share automatically"') -and $cdlg.Contains('Content="No thanks"') -and $cdlg.Contains('Share your game results automatically to help everyone?')) 'the dialog is one yes or no: no Share-once button, no "Always" box'
     Assert-That ([regex]::Matches($cdlg,'Send-YumCommunityResults ').Count -eq 2) 'only the two automatic paths send (games and "Measure games")'
     # ---- 2. what is shared
