@@ -293,19 +293,104 @@ function Convert-YumThemeText {
 
 function Get-YumThemeCards {
     # For Settings > Appearance: each theme with four real swatches (background, card, accent, text).
+    # Current = the saved theme (picked when the page opens). 5.28.9 (T1, CEO): IsRunning = the theme showing now
+    # (-Running, default the saved one) and its badge text; Row / Column / Span place the cards in two columns:
+    # Follow Windows alone, then Dark | Light, then each dark theme next to its light twin; themes without a twin share
+    # the last rows. The list comes in that order (so the arrow keys follow it).
+    param([string]$Running='')
     $cur=''; try{ $cur=Resolve-YumThemeName ([string]$script:Yum.Config['Theme']) }catch{}; if(-not $cur){ $cur='Dark' }
-    foreach($t in Get-YumThemeList){
-        $r=Get-YumThemeRoles -Name $t.Name
-        [pscustomobject]@{Name=$t.Name;Label=$t.Label;Text=$t.Text;Current=($t.Name -eq $cur)
-            SwBg=('#'+$r.Bg);SwSurface=('#'+$r.Surface);SwLine=('#'+$r.LineStrong);SwAccent=('#'+$r.Accent);SwText=('#'+$r.Text);SwMuted=('#'+$r.Muted);SwSuccess=('#'+$r.Success);SwWarning=('#'+$r.Warning)}
+    if(-not $Running){ $Running=$cur }
+    $all=@(Get-YumThemeList); $by=@{}; foreach($t in $all){ $by[[string]$t.Name]=$t }
+    $rows=New-Object System.Collections.Generic.List[object]; $alone=New-Object System.Collections.Generic.List[string]; $used=@{}
+    if($by.ContainsKey('System')){ $rows.Add(@('System')); $used['System']=$true }
+    foreach($t in $all){
+        $n=[string]$t.Name; if($used.ContainsKey($n) -or $t.IsLight){ continue }
+        $twin=$(if($n -eq 'Dark'){'Light'}else{$n+'Light'})
+        if($by.ContainsKey($twin)){ $rows.Add(@($n,$twin)); $used[$n]=$true; $used[$twin]=$true }
     }
+    foreach($t in $all){ if(-not $used.ContainsKey([string]$t.Name)){ $alone.Add([string]$t.Name) } }
+    for($i=0;$i -lt $alone.Count;$i+=2){ $rows.Add(@($alone[$i..([math]::Min($i+1,$alone.Count-1))])) }
+    for($ri=0;$ri -lt $rows.Count;$ri++){
+        $row=@($rows[$ri])
+        for($ci=0;$ci -lt $row.Count;$ci++){
+            $t=$by[[string]$row[$ci]]; $r=Get-YumThemeRoles -Name $t.Name; $run=([string]$t.Name -eq $Running)
+            [pscustomobject]@{Name=$t.Name;Label=$t.Label;Text=$t.Text;Current=($t.Name -eq $cur);IsRunning=$run;Badge=$(if($run){[string][char]0x2713+' In use'}else{[string][char]0x2713+' Selected'})
+                Row=$ri;Column=$ci;Span=$(if($row.Count -eq 1){2}else{1})
+                SwBg=('#'+$r.Bg);SwSurface=('#'+$r.Surface);SwLine=('#'+$r.LineStrong);SwAccent=('#'+$r.Accent);SwText=('#'+$r.Text);SwMuted=('#'+$r.Muted);SwSuccess=('#'+$r.Success);SwWarning=('#'+$r.Warning)}
+        }
+    }
+}
+
+function Get-YumThemeCardMove {
+    # 5.28.9 (T1 addendum, CEO): the card an arrow key goes to, from the cards' Row / Column (Get-YumThemeCards).
+    # Left / Right: the card before / after in the list (row by row); Up / Down: the row above / below, same column, or
+    # that row's last card (Follow Windows sits alone on the first row); Home / End: first / last. Pure (tests use it).
+    param($Cards,[string]$From,[string]$Key)
+    $all=@($Cards | Where-Object { $null -ne $_ }); if(-not $all.Count){ return '' }
+    $i=-1; for($j=0;$j -lt $all.Count;$j++){ if([string]$all[$j].Name -eq $From){ $i=$j; break } }
+    if($i -lt 0){ return [string]$all[0].Name }
+    $cur=$all[$i]
+    switch($Key){
+        'Home' { return [string]$all[0].Name }
+        'End' { return [string]$all[$all.Count-1].Name }
+        'Left' { return [string]$all[[math]::Max(0,$i-1)].Name }
+        'Right' { return [string]$all[[math]::Min($all.Count-1,$i+1)].Name }
+        { $_ -eq 'Up' -or $_ -eq 'Down' } {
+            $row=[int]$cur.Row+$(if($Key -eq 'Down'){1}else{-1})
+            $inRow=@($all | Where-Object { [int]$_.Row -eq $row } | Sort-Object { [int]$_.Column })
+            if(-not $inRow.Count){ return [string]$cur.Name }
+            $hit=@($inRow | Where-Object { [int]$_.Column -eq [int]$cur.Column })
+            if($hit.Count){ return [string]$hit[0].Name }
+            return [string]$inRow[$inRow.Count-1].Name
+        }
+    }
+    return [string]$cur.Name
+}
+
+function Show-YumThemeCardInView {
+    # 5.28.9 (T1 addendum, CEO): the picked card is scrolled into view (on open, on a pick, on an arrow key). -Focus also
+    # moves the keyboard focus to it.
+    param($List,[switch]$Focus)
+    if($null -eq $List -or $null -eq $List.SelectedItem){ return $false }
+    $c=$List.ItemContainerGenerator.ContainerFromItem($List.SelectedItem); if($null -eq $c){ return $false }
+    $c.BringIntoView(); if($Focus){ [void]$c.Focus() }
+    return $true
+}
+
+function Move-YumThemeCardSelection {
+    # 5.28.9 (T1 addendum, CEO): Settings > Appearance - an arrow key (Home / End) picks the card in that direction and
+    # brings it into view. $true when the key was used.
+    param($List,[string]$Key)
+    $cards=@($List.ItemsSource); if(-not $cards.Count){ return $false }
+    $from=''; if($null -ne $List.SelectedItem){ $from=[string]$List.SelectedItem.Name }
+    $to=Get-YumThemeCardMove -Cards $cards -From $from -Key $Key
+    $it=@($cards | Where-Object { [string]$_.Name -eq $to } | Select-Object -First 1); if(-not $it.Count){ return $false }
+    if(-not [object]::ReferenceEquals($List.SelectedItem,$it[0])){ $List.SelectedItem=$it[0] }
+    [void](Show-YumThemeCardInView -List $List -Focus)
+    return $true
+}
+
+function Get-YumThemeNoteState {
+    # 5.28.9 (T1, CEO): what the Theme box says. Note = the line under the cards; Bar = the note at the top of the box
+    # (with Restart now) while the saved theme is not the one showing. Selected = the picked card, Saved = the config's
+    # theme, Running = the theme showing now ("In use" always means this one). Pure (tests use it).
+    param([string]$Selected,[string]$Saved,[string]$Running,$Cards)
+    if(-not $Saved){ $Saved='Dark' }; if(-not $Running){ $Running=$Saved }
+    $lbl={ param([string]$n) $c=@($Cards | Where-Object { $null -ne $_ -and [string]$_.Name -eq $n } | Select-Object -First 1); if($c.Count){ [string]$c[0].Label }else{ $n } }
+    $bar=$(if($Saved -ne $Running){ '{0} is saved - it shows after YUMRAM restarts.' -f (& $lbl $Saved) }else{ '' })
+    if($Selected -and $Selected -ne $Saved){
+        $note=$(if($Selected -eq $Running){ 'In use: {0}. Press Apply to keep it.' -f (& $lbl $Running) }else{ '{0} - press Apply to use it.' -f (& $lbl $Selected) })
+    } elseif($Saved -ne $Running){ $note=('Saved: {0} (shows after a restart). Showing now: {1}.' -f (& $lbl $Saved),(& $lbl $Running)) }
+    else{ $note=('In use: {0}.' -f (& $lbl $Running)) }
+    return [pscustomobject]@{Note=$note;Bar=$bar}
 }
 
 function Request-YumThemeRestart {
     # 5.28.7: after Apply with a new theme. Windows' WPF styles are fixed when a window is built, so a new theme
     # shows after a restart (a few seconds; YUMRAM opens on the same page). The user chooses.
     param([string]$Label)
-    $r=Show-YumConfirmOption -Title 'YUMRAM - Theme' -Heading ('Restart YUMRAM to show {0}?' -f $Label) -Message ('{0} is saved. YUMRAM shows it after a restart - it takes a few seconds and nothing else changes. Or keep going and it is used the next time YUMRAM starts.' -f $Label) -OkText 'Restart now' -CancelText 'Later'
+    # 5.28.9 (T1, CEO): the question's own words.
+    $r=Show-YumConfirmOption -Title 'YUMRAM - Theme' -Heading 'Theme saved. Restart YUMRAM now to use it?' -Message ('{0} is saved. A restart shows it - it takes a few seconds and nothing else changes. Later: YUMRAM uses it the next time it starts.' -f $Label) -OkText 'Restart now' -CancelText 'Later'
     if($r.Ok){ [void](Restart-YumApp) }
     return [bool]$r.Ok
 }

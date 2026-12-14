@@ -182,6 +182,61 @@ function Complete-YumWarpSwap {
     if($Conf.Old){ Save-YumWarpAccount -Account $Conf.Old -Time $Conf.OldTime }
 }
 
+# 5.28.9 (CEO, A1): the free VPN's repair while its kill switch blocks the internet. YUMRAM cannot reach Cloudflare
+# then, so the new key YUMRAM makes here is registered by the VPN engine itself (Core\Admin\VpnAdmin.ps1
+# Invoke-VpnFreeRepair, one Windows prompt); the block stays on the whole time. The request Cloudflare gets has the same
+# fields as New-YumWarpConfig sends.
+function Get-YumWarpBlockedTunnel {
+    # The free VPN's tunnel when its kill switch blocks the internet right now (the engine runs without an answer, or it
+    # stopped and its block stays), else $null.
+    $n=Get-YumWireGuardTunnelName -FileName ($script:YumWarpTunnelFile+'.conf')
+    foreach($t in @(Get-YumWireGuardTunnels)){
+        if([string]$t.Name -ne $n -or [string]$t.Engine -ne 'YUMRAM' -or -not [bool]$t.KillSwitch){ continue }
+        if([bool]$t.Blocked -or ([bool]$t.Running -and [string]$t.EngineState -ne 'Connected')){ return $t }
+    }
+    return $null
+}
+
+function Start-YumWarpBlockedRepair {
+    # A new key made here (the private key goes to the helper sealed for this account, never to the engine's request),
+    # then the helper (one Windows prompt). Returns the job; .Entropy and .KeyId stay with YUMRAM for the result.
+    param([string]$Name)
+    $ef=Join-Path ([string]$script:Yum.Root) 'Core\YumTunnel.exe'
+    if(-not [IO.File]::Exists($ef)){ throw 'YUMRAM''s VPN engine (Core\YumTunnel.exe) is missing. Reinstall YUMRAM.' }
+    $keys=New-YumWgKeyPair
+    $ver='5.0'; try{ $v=[string]$script:Yum.Config['Version']; if($v -match '\A\d{1,4}(\.\d{1,4}){1,3}\z'){ $ver=$v } }catch{}
+    $text=("privatekey={0}`r`npublickey={1}`r`ntos={2}`r`nver={3}`r`n" -f $keys.Private,$keys.Public,(Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ'),$ver)
+    $st=New-YumVpnStaging -Text $text; $text=$null
+    $par=@{Name=$Name;UserSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;Staging=$st.Path;StagingHash=$st.Hash;Entropy=$st.Entropy;EngineFile=$ef;EngineHash=(Get-FileHash -LiteralPath $ef -Algorithm SHA256).Hash}
+    $job=Start-YumVpnAdmin -Action RepairFreeVpn -Parameters $par -Staging $st.Path
+    $job | Add-Member -NotePropertyName Entropy -NotePropertyValue $st.Entropy -Force
+    $job | Add-Member -NotePropertyName KeyId -NotePropertyValue (Get-YumWarpKeyId -PublicKey $keys.Public) -Force
+    return $job
+}
+
+function Complete-YumWarpBlockedRepair {
+    # After the helper: repaired -> the new device (sealed for this account with the request's one-time key) is kept,
+    # then Cloudflare is told to turn it on and to forget the old device - through the repaired VPN; a failed forget is
+    # only logged. Not repaired -> nothing is kept: the old device and config stay. Returns $true when repaired.
+    param($Job,$Result)
+    if(-not ($Result -and [bool]$Result.Ok -and $Result.PSObject.Properties['Device'] -and [string]$Result.Device)){ return $false }
+    Add-Type -AssemblyName System.Security
+    $plain=$null
+    try{
+        $plain=[Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String([string]$Result.Device),[Convert]::FromBase64String([string]$Job.Entropy),[Security.Cryptography.DataProtectionScope]::CurrentUser)
+        $d=(New-Object Text.UTF8Encoding $false).GetString($plain) | ConvertFrom-Json
+    }catch{ try{ Write-YumLog 'Free VPN repair: the new device could not be read back.' }catch{}; return $false }
+    finally{ if($plain){ [Array]::Clear($plain,0,$plain.Length) } }
+    if([string]$d.Id -notmatch '\A[0-9a-f-]{36}\z' -or -not [string]$d.Token -or [string]$d.KeyId -ne [string]$Job.KeyId){ return $false }
+    $old=Get-YumWarpAccount
+    Save-YumWarpAccount -Account ([pscustomobject]@{Id=[string]$d.Id;Token=[string]$d.Token;KeyId=[string]$d.KeyId})
+    try{ [void](Invoke-YumWarpApi -Method Patch -Path ('/reg/'+[string]$d.Id) -Body @{warp_enabled=$true} -Token ([string]$d.Token)) }catch{}
+    if($old -and [string]$old.Id -ne [string]$d.Id){
+        try{ [void](Invoke-YumWarpApi -Method Delete -Path ('/reg/'+[string]$old.Id) -Token ([string]$old.Token)) }catch{ try{ Write-YumLog 'Free VPN repair: Cloudflare could not be told to forget the old device (it stops working by itself).' }catch{} }
+    }
+    return $true
+}
+
 function Get-YumWarpAccount {
     # The stored free-VPN device id and token (DPAPI, this Windows account only), or $null.
     $p=Get-YumWarpAccountPath; if(-not [IO.File]::Exists($p)){ return $null }

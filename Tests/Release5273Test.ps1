@@ -75,4 +75,37 @@ $bios=@(ConvertTo-YumDeviceUpdateRows -Offers ([pscustomobject]@{Items=@()}) -Fi
 Assert-That ($bios.StateText -eq 'Update available' -and $bios.Action -eq 'open:https://dlcdnets.asus.com/pub/ASUS/x/FX000_305.exe' -and $bios.ActionText -match '305') 'An older BIOS gets the direct ASUS updater.'
 $fake.BiosVersion='FX000.305'; $bios=@(ConvertTo-YumDeviceUpdateRows -Offers ([pscustomobject]@{Items=@()}) -Firmware $fake -Gpus @()) | Where-Object Area -eq 'Firmware' | Select-Object -First 1
 Assert-That ($bios.StateText -eq 'Latest' -and $bios.Action -like 'open:https://www.asus.com/supportonly/*') 'The newest BIOS says Latest.'
-Write-Host 'Release5273Test passed (leftovers of removed programs, tasks and startup entries, file counts, disk space, every drive, BIOS).'
+# 5.28.9 (H follow-ups, CEO): restore point before an uninstall - "off" only when Windows says so, any other failure in
+# plain words (Windows' own text only in the log); the uninstaller started with normal rights is watched through its
+# own process handle in a job that lets it run on if YUMRAM closes.
+$script:rpLog=New-Object System.Collections.Generic.List[string]
+function Write-YumLog { param([string]$Message) $script:rpLog.Add($Message) }
+function Test-YumIsElevated { $true }
+$script:rpErr=''; $script:rpCount=2
+function Get-ComputerRestorePoint { param($ErrorAction) @(1..$script:rpCount) }
+function Checkpoint-Computer { param($Description,$RestorePointType,$ErrorAction,$WarningAction) if($script:rpErr){ throw $script:rpErr }; $script:rpCount++ }
+Assert-That ((New-YumRestorePoint -Description 'x') -eq 'Restore point made first.') 'Restore point made.'
+$script:rpErr='0x8004230F: The shadow copy service could not process the request.'
+$t=New-YumRestorePoint -Description 'x'
+Assert-That ($t -ceq 'No restore point this time: Windows could not make one.' -and @($script:rpLog | Where-Object { $_ -match 'shadow copy service' }).Count -eq 1) ('A failed restore point in plain words, Windows'' text only in the log (a "service" error is not "off"): {0}' -f $t)
+foreach($e in 'System Restore is disabled.','System Restore is turned off by your administrator.','System protection is off for drive C:.'){
+    $script:rpErr=$e; $t=New-YumRestorePoint -Description 'x'
+    Assert-That ($t -ceq 'No restore point: System Restore is off on this PC.') ('Off: [{0}] -> {1}' -f $e,$t)
+}
+Remove-Item Function:\Get-ComputerRestorePoint,Function:\Checkpoint-Computer,Function:\Test-YumIsElevated,Function:\Write-YumLog
+$sa=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Admin\SystemAdmin.ps1'))
+Assert-That ($sa -match [regex]::Escape("-match '(?i)disabled|turned off|is off'") -and $sa -notmatch 'disabled\|service') 'The driver restore point uses the same "off" words.'
+$un=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Uninstaller.ps1'))
+Assert-That ($un -match 'Start-YumAsDesktopUser [^\r\n]*-InJob' -and $un -match '\$run\.LetRunOnClose\(\)' -and $un -notmatch 'Get-Process -Id \$dpid') 'The normal-rights uninstaller is watched through its own handle, not Get-Process -Id.'
+$pg=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\UninstallerPage.ps1'))
+Assert-That ($pg.Contains("'Asking Windows for a restore point before uninstalling" + [char]0x2026 + "'") -and $pg -match "YumStart\.JobRun'\)\{ \`$r\.Process\.Dispose\(\)") 'The page says it asks Windows, and lets go of the handle once the uninstaller ended.'
+. (Join-Path $repoRoot 'Core\StartupDelay.ps1'); Add-YumDesktopUserType
+$cmdExe=Join-Path $env:windir 'System32\cmd.exe'
+$keep=[YumStart.DesktopUser]::StartInJob($cmdExe,'/d /c ping -n 4 127.0.0.1 >nul',$null,$true,$false); $kpid=$keep.Pid
+$keep.LetRunOnClose(); Start-Sleep -Milliseconds 200; Assert-That (-not $keep.HasExited) 'The uninstaller runs.'
+$keep.Dispose(); Start-Sleep -Milliseconds 300
+Assert-That ($keep.HasExited -and $null -ne (Get-Process -Id $kpid -ErrorAction SilentlyContinue)) 'Letting go of the handle (as when YUMRAM closes) leaves the uninstaller running.'
+$ctl=[YumStart.DesktopUser]::StartInJob($cmdExe,'/d /c ping -n 4 127.0.0.1 >nul',$null,$true,$false); $cpid=$ctl.Pid
+$ctl.Dispose(); Start-Sleep -Milliseconds 300
+Assert-That ($null -eq (Get-Process -Id $cpid -ErrorAction SilentlyContinue)) 'Without LetRunOnClose the job ends its programs (the Update all run keeps that).'
+Write-Host 'Release5273Test passed (leftovers of removed programs, tasks and startup entries, file counts, disk space, every drive, BIOS, restore point and uninstaller handle).'

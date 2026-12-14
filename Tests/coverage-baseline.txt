@@ -187,7 +187,6 @@ Initialize-YumNvmlType
 Start-YumLiveSampler
 # Core\Logging.ps1
 Get-YumLogPath
-Write-YumLogException
 # Core\MemoryReclaim.ps1
 Get-YumMemoryReclaimSnapshot
 Get-YumReclaimLearningKey
@@ -298,7 +297,6 @@ Get-YumProgramMainExe
 Get-YumStoreApps
 Get-YumUninstallBackupDirectory
 Initialize-YumLockCheckType
-New-YumRestorePoint
 New-YumRunLeftoverRow
 New-YumTaskLeftoverRow
 # Core\Updates.ps1
@@ -443,9 +441,7 @@ Update-YumNavBadges
 Update-YumViewModeButtons
 # UI\MainWindow.ps1
 Get-YumHistoryPath
-Get-YumInstalledRamInfo
 Get-YumUiSnapshot
-Invoke-YumApplyTarget
 Set-YumGraphRange
 Start-YumApplicationUi
 Start-YumFirstIntelligenceScan
@@ -461,7 +457,6 @@ Update-YumMemoryRing
 Update-YumNoticesUi
 Update-YumReclaimButtons
 Update-YumReclaimResultUI
-Update-YumTargetUi
 Update-YumUiFromSnapshot
 Update-YumUpdateUi
 # UI\MiniBar.ps1
@@ -474,7 +469,6 @@ Set-YumMiniStat
 Show-YumFromMiniBar
 Show-YumMiniBar
 # UI\SecurityPage.ps1
-Invoke-YumVpnBigPower
 Invoke-YumVpnConfigWatch
 New-YumScanFindRow
 Remove-YumVirusTotalCleanFinds
@@ -494,7 +488,6 @@ Watch-YumWireGuardJob
 Get-YumPageBusyInfo
 Get-YumStatsPath
 Initialize-YumShell
-Register-YumGlobalHotkey
 Set-YumEmptyListText
 Set-YumHostContent
 Set-YumPageBusyBarPlace
@@ -546,7 +539,6 @@ Set-YumUpdateRowState
 Set-YumUpdatesPickAll
 Start-YumProgramUpdates
 Start-YumPublisherCheck
-Start-YumUpdatesJob
 Start-YumUpdatesLoad
 Update-YumProgramRowsFromState
 Update-YumUpdateBusyUi

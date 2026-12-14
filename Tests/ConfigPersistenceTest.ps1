@@ -47,7 +47,9 @@ try {
     Initialize-YumConfig
     if(-not (Test-Path -LiteralPath (Join-Path $fresh 'config.json'))){throw 'First launch did not create config.json.'}
     $defaults=Get-Content (Join-Path $repoRoot 'Config\default-config.json') -Raw | ConvertFrom-Json
-    if([double]$script:Yum.Config.MinimumAvailableGB -ne [double]$defaults.MinimumAvailableGB){throw 'Fresh config does not use the default target.'}
+    # 5.28.9 (G1): a first run sets the goal from the installed RAM and the mode (the default only when the RAM is unknown).
+    $want=[double]$defaults.MinimumAvailableGB; $ag=Get-YumAutoMemoryGoalGB -InstalledGB (Get-YumInstalledRamGB) -Mode ([string]$script:Yum.Config.Mode); if($ag -gt 0){ $want=$ag }
+    if(-not [bool]$script:Yum.Config.MemoryGoalAuto -or [double]$script:Yum.Config.MinimumAvailableGB -ne $want){throw ('Fresh config does not use the automatic goal: {0}, expected {1}.' -f $script:Yum.Config.MinimumAvailableGB,$want)}
     if([string]$script:Yum.Config.Version -ne (Get-Content (Join-Path $repoRoot 'VERSION') -Raw).Trim()){throw 'Fresh config version does not match VERSION.'}
 } finally { Remove-Item -LiteralPath $fresh -Recurse -Force -ErrorAction SilentlyContinue }
 

@@ -464,7 +464,7 @@
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="64"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center">
                       <TextBlock Text="Memory goal"/>
-                      <TextBlock Text="GB to keep free" Style="{StaticResource Caption}"/>
+                      <TextBlock x:Name="TargetGoalHint" Text="GB to keep free" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
                     </StackPanel>
                     <TextBox x:Name="TargetBox" Grid.Column="1" Margin="0,0,8,0" VerticalAlignment="Center" AutomationProperties.Name="Memory goal in gigabytes"/>
                     <Button x:Name="Apply" Grid.Column="2" Content="Apply" MinWidth="64" VerticalAlignment="Center"/>

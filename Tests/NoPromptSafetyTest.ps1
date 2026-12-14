@@ -136,7 +136,7 @@ if(-not $Elevated){
     Assert-That ($tr.Status -eq 'Unsigned' -and -not $tr.Trusted -and $tr.Text -match 'not signed') 'An unsigned uninstaller is not trusted and says why.'
     $script:npStarted=@()
     $origElev=${function:Test-YumIsElevated}; function Test-YumIsElevated { return $true }
-    $origDesk=${function:Start-YumAsDesktopUser}; function Start-YumAsDesktopUser { param($File,$Arguments,$WorkingDirectory) $script:npStarted+=$File; return 0 }
+    $origDesk=${function:Start-YumAsDesktopUser}; $script:npRun=$null; function Start-YumAsDesktopUser { param($File,$Arguments,$WorkingDirectory,[switch]$Hidden,[switch]$InJob) $script:npStarted+=$File; return $script:npRun }
     try{
         $prog=[pscustomobject]@{Name='Fake';Kind='Desktop';Publisher='Adobe Inc.';UninstallString=('"{0}"' -f $uexe);QuietUninstallString='';IsMsi=$false;ProductCode='';RegistryPath='HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Fake';Scope='All users';KeyName='Fake'}
         $r=Start-YumProgramUninstall -Program $prog
@@ -146,6 +146,11 @@ if(-not $Elevated){
         $r=Start-YumProgramUninstall -Program $prog
         Assert-That ($script:npStarted.Count -eq 1 -and $script:npStarted[0] -eq $uexe) 'An uninstaller registered for this account is started with normal rights (the desktop''s).'
         Assert-That (-not $r.Started -and $r.NeedsConfirm) 'If normal rights are not available, it falls back to the signature question (never silently as administrator).'
+        $script:npRun=0; $r=Start-YumProgramUninstall -Program $prog
+        Assert-That (-not $r.Started -and $r.NeedsConfirm) 'A bare process id is not a watched run: it falls back to the question too.'
+        $script:npRun=New-Object psobject -Property @{HasExited=$false}; $script:npLet=0; $script:npRun | Add-Member ScriptMethod LetRunOnClose { $script:npLet++ }
+        $r=Start-YumProgramUninstall -Program $prog
+        Assert-That ($r.Started -and $r.Process -eq $script:npRun -and $script:npLet -eq 1) 'With normal rights it starts, is watched through its own run and keeps running if YUMRAM closes.'
     }finally{ Set-Item Function:\Test-YumIsElevated $origElev; Set-Item Function:\Start-YumAsDesktopUser $origDesk }
     $ux=Get-Content -Raw (Join-Path $repoRoot 'UI\UninstallerPage.ps1')
     Assert-That ($ux -match 'NeedsConfirm' -and $ux -match 'AllowUntrusted' -and $ux -match "'YesNo','Warning'") 'The Uninstaller page asks before an untrusted uninstaller runs as administrator.'

@@ -628,8 +628,16 @@ function Reset-YumSettingsPage {
         foreach($k in @($u.Keys)){ $c=$u[$k]; if($null -eq $c){ continue }; if((Get-YumSettingsPageOf $c) -eq $tab){ continue }
             if($c -is [System.Windows.Controls.TextBox]){ $keep[$k]=@('Text',$c.Text) } elseif($c -is [System.Windows.Controls.CheckBox]){ $keep[$k]=@('IsChecked',$c.IsChecked) } elseif($c -is [System.Windows.Controls.ComboBox]){ $keep[$k]=@('SelectedIndex',$c.SelectedIndex) } }
     }
-    & $State.LoadDefaults $u
-    foreach($k in $keep.Keys){ $p=$keep[$k]; $u[$k].($p[0])=$p[1] }
+    $goalWas=[bool]$State['GoalAuto']
+    $State.GoalByCode=$true
+    try{
+        & $State.LoadDefaults $u
+        foreach($k in $keep.Keys){ $p=$keep[$k]; $u[$k].($p[0])=$p[1] }
+    }finally{ $State.GoalByCode=$false }
+    # 5.28.9 (G1, CEO): Reset makes the goal automatic again (unless the Memory page was kept as it was).
+    if($keep.ContainsKey('MinimumAvailable')){ $State.GoalAuto=$goalWas }
+    else{ $State.GoalAuto=$true; $ag=0.0; try{ $ag=Get-YumAutoMemoryGoalGB -InstalledGB (Get-YumInstalledRamGB) -Mode ([string]$u.Mode.SelectedItem.Tag) }catch{}; if($ag -gt 0){ Set-YumSettingsGoalText -State $State -GB $ag } }
+    Update-YumSettingsGoalNote -State $State
     $u.Validation.Text=$(if($r.Checked){ 'Defaults loaded on the {0} page. Press Apply to save them.' -f $pageName }else{ 'Defaults loaded on every page. Press Apply to save them.' })
     Update-YumSettingsUnsaved -State $State
 }
@@ -661,10 +669,25 @@ function Initialize-YumElevationRestart {
     Update-YumElevationRestartButton -Ui $Ui
 }
 
+function Set-YumSettingsGoalText {
+    # 5.28.9 (G1): YUMRAM fills the memory goal box - not a change by the person, so an automatic goal stays automatic.
+    param($State,[double]$GB)
+    $State.GoalByCode=$true
+    try{ $State.Ui.MinimumAvailable.Text=$GB.ToString('0.##',[Globalization.CultureInfo]::InvariantCulture) }finally{ $State.GoalByCode=$false }
+}
+
+function Update-YumSettingsGoalNote {
+    # 5.28.9 (G1, CEO): "Set for your 16 GB PC. You can change it any time." under the goal while it is automatic.
+    param($State)
+    $n=$State.Ui['MemoryGoalAutoNote']; if($null -eq $n){ return }
+    $t=''; if([bool]$State['GoalAuto']){ try{ $t=Get-YumAutoMemoryGoalNote }catch{} }
+    $n.Text=$t; $n.Visibility=$(if($t){'Visible'}else{'Collapsed'})
+}
+
 function Show-YumSettings {
     try {
         $path=Join-Path $script:Yum.Root 'UI\Xaml\Settings.xaml';[xml]$xaml=Read-YumXamlText -Path $path;$reader=New-Object System.Xml.XmlNodeReader $xaml;$window=[Windows.Markup.XamlReader]::Load($reader)
-        $names=@('MinimumAvailable','CleanupTarget','Hysteresis','CleanInterval','ProcessCooldown','Mode','TelemetryInterval','GpuInterval','GameInterval','SafePressure','BalancedPressure','AggressivePressure','SafePass','BalancedPass','AggressivePass','AutoDetectGames','ProtectGame','AutoCleanOnGameStart','GameStandbyGuard','GamePriority','GamePowerMode','GamePowerHint','GamePowerPlan','GamePowerPlanBattery','GamePowerBatteryRow','GamePowerNow','EnableOptionalBackground','EnableOptionalServices','StartMonitoringAutomatically','ScannerMaxItems','EnableSystemScanner','EnableOnlineResearch','ShowTrayIcon','MinimizeToTray','CloseToBackground','MiniBarOnMinimize','GlobalHotkeyEnabled','GlobalHotkey','HotkeyState','CpuBalanceEnabled','CpuSystemPercent','CpuProcessPercent','CpuExclusions','CpuCareLevel','CpuCareStrongOnBattery','CpuProfileText','CpuCareAdaptive','CpuKnowledgeText','CpuBench','CommunityShareEnabled','CommunityGamesShareEnabled','CommunityShareNow','CommunityUseShared','VirusTotalKey','VirusTotalKeyText','ElevationMode','ElevationHint','StartWithWindows','UpdateCheckEnabled','UpdateAutoInstall','Validation','Apply','Reset','Close','GameCpuProfilesOpen','GameCpuProfilesNow','GamePlayOpen','GamePlayNow')
+        $names=@('MinimumAvailable','CleanupTarget','Hysteresis','CleanInterval','ProcessCooldown','Mode','TelemetryInterval','GpuInterval','GameInterval','SafePressure','BalancedPressure','AggressivePressure','SafePass','BalancedPass','AggressivePass','AutoDetectGames','ProtectGame','AutoCleanOnGameStart','GameStandbyGuard','GamePriority','GamePowerMode','GamePowerHint','GamePowerPlan','GamePowerPlanBattery','GamePowerBatteryRow','GamePowerNow','EnableOptionalBackground','EnableOptionalServices','StartMonitoringAutomatically','ScannerMaxItems','EnableSystemScanner','EnableOnlineResearch','ShowTrayIcon','MinimizeToTray','CloseToBackground','MiniBarOnMinimize','GlobalHotkeyEnabled','GlobalHotkey','HotkeyState','CpuBalanceEnabled','CpuSystemPercent','CpuProcessPercent','CpuExclusions','CpuCareLevel','CpuCareStrongOnBattery','CpuProfileText','CpuCareAdaptive','CpuKnowledgeText','CpuBench','CommunityShareEnabled','CommunityGamesShareEnabled','CommunityShareNow','CommunityUseShared','VirusTotalKey','VirusTotalKeyText','ElevationMode','ElevationHint','StartWithWindows','UpdateCheckEnabled','UpdateAutoInstall','Validation','Apply','Reset','Close','MemoryGoalAutoNote','GameCpuProfilesOpen','GameCpuProfilesNow','GamePlayOpen','GamePlayNow')
         $ui=@{};foreach($n in $names){$ui[$n]=$window.FindName($n)}
         $cfg=$script:Yum.Config
         foreach($pair in @(
@@ -684,6 +707,12 @@ function Show-YumSettings {
         $state=@{Window=$window;Ui=$ui;TimingAtOpen=('{0}|{1}|{2}' -f $cfg.TelemetryIntervalSeconds,$cfg.GPUIntervalSeconds,$cfg.GameDetectionIntervalSeconds)};$ui.Apply.Tag=$state;$ui.Reset.Tag=$state;$ui.Close.Tag=$state
         # 5.27.8: leaving with changes that were not applied asks once (they used to be thrown away without a word).
         $state.Snapshot=Get-YumSettingsSnapshot -Ui $ui; $state.Asked=$false; $window.Tag=$state   # 5.28.6: Asked must exist (strict mode threw, so the question was never asked)
+        # 5.28.9 (G1, CEO): the goal stays automatic until the person types in the box (Set-YumSettingsGoalText fills it
+        # without counting); the mode list moves an automatic goal along.
+        $state.GoalAuto=[bool]$cfg['MemoryGoalAuto']; $state.GoalByCode=$false
+        Update-YumSettingsGoalNote -State $state
+        $ui.MinimumAvailable.Add_TextChanged({param($s,$e) try{ $st=$script:Yum['SettingsState']; if($null -eq $st -or [bool]$st['GoalByCode']){ return }; if([bool]$st['GoalAuto']){ $st.GoalAuto=$false; Update-YumSettingsGoalNote -State $st } }catch{} })
+        $ui.Mode.Add_SelectionChanged({param($s,$e) try{ $st=$script:Yum['SettingsState']; if($null -eq $st -or -not [bool]$st['GoalAuto'] -or $null -eq $s.SelectedItem){ return }; $g=Get-YumAutoMemoryGoalGB -InstalledGB (Get-YumInstalledRamGB) -Mode ([string]$s.SelectedItem.Tag); if($g -gt 0){ Set-YumSettingsGoalText -State $st -GB $g } }catch{} })
         try{ Initialize-YumSettingsShell -Window $window -State $state }catch{ Write-YumLogException -Context 'Settings categories and search failed' -Exception $_.Exception }
         $window.Add_Closing({param($s,$e) try{
             $st=$s.Tag; if(-not ($st -is [hashtable]) -or [bool]$st['Asked']){ return }
@@ -700,18 +729,34 @@ function Show-YumSettings {
         # saved the moment a card was clicked, with a separate Restart now button). Apply then asks once: restart now
         # to show it, or later. Leaving with an unsaved pick asks to save, like the other settings.
         try{
+            # 5.28.9 (T1, CEO): "In use" is the theme showing now (the running one), the saved one is picked; a saved theme
+            # that does not show yet is said at the top of the box with Restart now (Update-YumThemeNotes).
             $tl=$window.FindName('ThemeList'); $tn=$window.FindName('ThemeNote')
-            $cards=@(Get-YumThemeCards); $tl.ItemsSource=$cards
+            $running=[string]$script:YumThemeName; if(-not $running){ try{ $running=Resolve-YumThemeName ([string]$script:Yum.Config['Theme']) }catch{} }
+            $cards=@(Get-YumThemeCards -Running $running); $tl.ItemsSource=$cards
             $cur=$cards | Where-Object Current | Select-Object -First 1; if($cur){ $tl.SelectedItem=$cur }
-            $tn.Text=('In use: {0}.' -f $(if($cur){$cur.Label}else{'Dark'}))
-            $tl.Tag=@{Note=$tn;Running=[string]$script:YumThemeName}
+            $tl.Tag=@{Note=$tn;Running=$running;Bar=$window.FindName('ThemeSavedBar');BarText=$window.FindName('ThemeSavedText')}
+            Update-YumThemeNotes -List $tl
             $ui['ThemeList']=$tl; $state.Snapshot=Get-YumSettingsSnapshot -Ui $ui
             $tl.Add_SelectionChanged({param($s,$e) try{
-                $it=$s.SelectedItem; if($null -eq $it){ return }
-                $same=([string]$it.Name -eq [string]$s.Tag.Running)
-                $s.Tag.Note.Text=$(if($same){'In use: {0}.' -f $it.Label}else{'{0} - press Apply to use it.' -f $it.Label})
+                if($null -eq $s.SelectedItem){ return }
+                Update-YumThemeNotes -List $s
+                [void](Show-YumThemeCardInView -List $s)   # 5.28.9 (T1 addendum): the picked card stays in view
                 Update-YumSettingsUnsaved -State $script:Yum['SettingsState']
             }catch{ Write-YumLogException -Context 'Theme choice failed' -Exception $_.Exception } })
+            # 5.28.9 (T1 addendum, CEO): the arrow keys move between the cards as they sit (two columns), and the picked card
+            # is in view when the tab opens.
+            $tl.Add_PreviewKeyDown({param($s,$e) try{
+                $k=[string]$e.Key; if($k -notin 'Left','Right','Up','Down','Home','End'){ return }
+                if(Move-YumThemeCardSelection -List $s -Key $k){ $e.Handled=$true }
+            }catch{ Write-YumLogException -Context 'Theme arrow key failed' -Exception $_.Exception } })
+            $tl.Add_Loaded({param($s,$e) try{ [void](Show-YumThemeCardInView -List $s) }catch{} })
+            $rn=$window.FindName('ThemeRestartNow'); $rn.Tag=$state
+            $rn.Add_Click({param($s,$e) try{
+                $st=$s.Tag
+                if((Get-YumSettingsSnapshot -Ui $st.Ui) -ne [string]$st.Snapshot){ try{ $st.Ui.Validation.Foreground=$st.Ui.Validation.TryFindResource('Warning') }catch{}; $st.Ui.Validation.Text='Some changes are not saved yet. Press Apply first, then Restart now.'; return }
+                [void](Restart-YumApp)
+            }catch{ Write-YumLogException -Context 'Theme restart failed' -Exception $_.Exception } })
         }catch{ Write-YumLogException -Context 'Appearance tab failed' -Exception $_.Exception }
         $loadDefaults={param($u)
             $d=@{MinimumAvailable='4.0';CleanupTarget='4.0';Hysteresis='0.3';CleanInterval='15';ProcessCooldown='60';TelemetryInterval='0.5';GpuInterval='5';GameInterval='2';SafePressure='92';BalancedPressure='85';AggressivePressure='78';SafePass='6';BalancedPass='10';AggressivePass='16';ScannerMaxItems='80'}
@@ -746,6 +791,12 @@ function Show-YumSettings {
         $ui.CpuBench.Add_Click({param($s,$e) try{ $r=Start-YumCpuBenchmark; if($null -ne $r){ try{Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason)}catch{} } }catch{ Write-YumLogException -Context 'CPU benchmark start failed' -Exception $_.Exception } })
         $ui.Apply.Add_Click({param($sender,$e)
             try{ $u=$sender.Tag.Ui
+              # 5.28.9 (T1, CEO): what the batch below finds out is kept in this holder - Use-YumConfigBatch runs the work in
+              # its own scope, so a plain variable set in there was gone afterwards and the restart question never came
+              # (StrictMode stopped it; 5.28.7-5.28.8).
+              $th=@{New=$false}
+              # 5.28.9 (G1): an automatic goal is the one for this PC and the chosen mode, whatever the box shows.
+              if([bool]$sender.Tag['GoalAuto'] -and $null -ne $u.Mode.SelectedItem){ $ag=Get-YumAutoMemoryGoalGB -InstalledGB (Get-YumInstalledRamGB) -Mode ([string]$u.Mode.SelectedItem.Tag); if($ag -gt 0){ Set-YumSettingsGoalText -State $sender.Tag -GB $ag } }
               Use-YumConfigBatch {   # 5.28.5: config written once, not ~40 times
                 $fields=@{
                     MinimumAvailableGB=@($u.MinimumAvailable.Text,0.1,1000);TargetHysteresisGB=@($u.Hysteresis.Text,0.0,2.0);MinimumCleanIntervalSeconds=@($u.CleanInterval.Text,0.0,3600);ProcessCooldownSeconds=@($u.ProcessCooldown.Text,0.0,86400);TelemetryIntervalSeconds=@($u.TelemetryInterval.Text,0.25,10);GPUIntervalSeconds=@($u.GpuInterval.Text,5,60);GameDetectionIntervalSeconds=@($u.GameInterval.Text,0.5,30);SafePressurePercent=@($u.SafePressure.Text,50,99);BalancedPressurePercent=@($u.BalancedPressure.Text,50,99);AggressivePressurePercent=@($u.AggressivePressure.Text,50,99);SafeProcessesPerPass=@($u.SafePass.Text,1,10);BalancedProcessesPerPass=@($u.BalancedPass.Text,1,16);AggressiveProcessesPerPass=@($u.AggressivePass.Text,1,24);ScannerMaxItems=@($u.ScannerMaxItems.Text,10,500)
@@ -759,8 +810,10 @@ function Show-YumSettings {
                 if($vals.SafePressurePercent -lt $vals.BalancedPressurePercent){throw 'Advanced: Safe should start at the same or a higher % than Balanced.'};if($vals.BalancedPressurePercent -lt $vals.AggressivePressurePercent){throw 'Advanced: Balanced should start at the same or a higher % than Aggressive.'}
                 if($null -ne $u.CpuBalanceEnabled){$t=0.0;if(-not [double]::TryParse(([string]$u.CpuSystemPercent.Text).Trim().Replace(',','.'),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$t) -or $t -lt 30 -or $t -gt 100){throw 'Advanced: CPU balance "whole PC" must be between 30 and 100 %.'};if(-not [double]::TryParse(([string]$u.CpuProcessPercent.Text).Trim().Replace(',','.'),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$t) -or $t -lt 2 -or $t -gt 100){throw 'Advanced: CPU balance "one background program" must be between 2 and 100 %.'}}
                 if($null -ne $u.GlobalHotkeyEnabled -and [bool]$u.GlobalHotkeyEnabled.IsChecked -and $null -eq (ConvertFrom-YumHotkeyText -Text ([string]$u.GlobalHotkey.Text))){throw 'General: the shortcut is not valid. Use something like Ctrl+Alt+R (at least one of Ctrl, Alt, Shift or Win, plus one key).'}
-                $themeNew=$false; if($null -ne $u['ThemeList'] -and $null -ne $u.ThemeList.SelectedItem){ $themeNew=([string]$script:Yum.Config['Theme'] -ne [string]$u.ThemeList.SelectedItem.Name); Update-YumConfigValue -Name Theme -Value ([string]$u.ThemeList.SelectedItem.Name) }   # 5.28.7
+                if($null -ne $u['ThemeList'] -and $null -ne $u.ThemeList.SelectedItem){ $th.New=([string]$script:Yum.Config['Theme'] -ne [string]$u.ThemeList.SelectedItem.Name); Update-YumConfigValue -Name Theme -Value ([string]$u.ThemeList.SelectedItem.Name) }   # 5.28.7
+                $th.Wait=($th.New -and [string]$u.ThemeList.SelectedItem.Name -ne [string]$u.ThemeList.Tag.Running)   # 5.28.9: saved, shows after a restart
                 foreach($k in $vals.Keys){Update-YumConfigValue -Name $k -Value $vals[$k]};Update-YumConfigValue -Name CleanupTargetAvailableGB -Value ([double]$script:Yum.Config.MinimumAvailableGB)
+                Update-YumConfigValue -Name MemoryGoalAuto -Value ([bool]$sender.Tag['GoalAuto'])   # 5.28.9 (G1)
                 foreach($pair in @(@('Mode',[string]$u.Mode.SelectedItem.Tag),@('AutoDetectGames',[bool]$u.AutoDetectGames.IsChecked),@('ProtectGame',[bool]$u.ProtectGame.IsChecked),@('AutoCleanOnGameStart',[bool]$u.AutoCleanOnGameStart.IsChecked),@('GameStandbyGuard',[bool]$u.GameStandbyGuard.IsChecked),@('AutoCloseOptionalApps',[bool]$u.EnableOptionalBackground.IsChecked),@('CpuCareAdaptive',[bool]$u.CpuCareAdaptive.IsChecked),@('CommunityShareEnabled',[bool]$u.CommunityShareEnabled.IsChecked),@('CommunityGamesShareEnabled',[bool]$u.CommunityGamesShareEnabled.IsChecked),@('CommunityUseShared',[bool]$u.CommunityUseShared.IsChecked),@('EnableOptionalBackgroundCleanup',$true),@('EnableOptionalServiceCleanup',[bool]$u.EnableOptionalServices.IsChecked),@('StartMonitoringAutomatically',[bool]$u.StartMonitoringAutomatically.IsChecked),@('EnableOnlineResearch',[bool]$u.EnableOnlineResearch.IsChecked),@('ShowTrayIcon',[bool]$u.ShowTrayIcon.IsChecked),@('MinimizeToTray',[bool]$u.MinimizeToTray.IsChecked),@('CloseToBackground',[bool]$u.CloseToBackground.IsChecked),@('MiniBarOnMinimize',[bool]$u.MiniBarOnMinimize.IsChecked),@('EnableSystemScanner',[bool]$u.EnableSystemScanner.IsChecked))){Update-YumConfigValue -Name $pair[0] -Value $pair[1]};$choice=[string]$u.GamePriority.SelectedItem.Content;$stored=switch -Regex ($choice){'^Keep Existing'{'KeepExisting'};'^Above Normal'{'AboveNormal'};'^High'{'High'};default{'Normal'}};Update-YumConfigValue -Name GamePriority -Value $stored
                 if($null -ne $u.GamePowerMode){ Update-YumConfigValue -Name GamePowerMode -Value ([bool]$u.GamePowerMode.IsChecked); Update-YumConfigValue -Name GamePowerPlan -Value $(if($null -ne $u.GamePowerPlan.SelectedItem){[string]$u.GamePowerPlan.SelectedItem.Tag}else{''}); Update-YumConfigValue -Name GamePowerPlanBattery -Value $(if($null -ne $u.GamePowerPlanBattery.SelectedItem){[string]$u.GamePowerPlanBattery.SelectedItem.Tag}else{''}) }
                 if($null -ne $u.UpdateCheckEnabled){Update-YumConfigValue -Name UpdateCheckEnabled -Value ([bool]$u.UpdateCheckEnabled.IsChecked)}
@@ -806,15 +859,27 @@ function Show-YumSettings {
                 $restarted=$false
                 if($timingNow -ne [string]$sender.Tag.TimingAtOpen -and $null -ne $script:Yum.TelemetryTimer){try{Stop-YumMonitoring;Start-YumMonitoring;$restarted=$true}catch{Write-YumLogException -Context 'Monitoring restart after settings failed' -Exception $_.Exception}}
                 $sender.Tag.TimingAtOpen=$timingNow
-                $sender.Tag.Snapshot=Get-YumSettingsSnapshot -Ui $u;Update-YumSettingsUnsaved -State $sender.Tag;try{$u.Validation.Foreground=$u.Validation.TryFindResource('Success')}catch{};$u.Validation.Text=if($restarted){'Settings saved and applied. Monitoring restarted with the new sampling intervals.'}else{'Settings saved and applied.'};Apply-YumUiConfig;try{Show-YumToast -Text ([string]$u.Validation.Text)}catch{}
+                $sender.Tag.Snapshot=Get-YumSettingsSnapshot -Ui $u;Update-YumSettingsUnsaved -State $sender.Tag;try{$u.Validation.Foreground=$u.Validation.TryFindResource('Success')}catch{};$u.Validation.Text=if($th['Wait']){'Settings saved. The new theme shows after a restart.'+$(if($restarted){' Monitoring restarted with the new sampling intervals.'}else{''})}elseif($restarted){'Settings saved and applied. Monitoring restarted with the new sampling intervals.'}else{'Settings saved and applied.'};Apply-YumUiConfig;try{Show-YumToast -Text ([string]$u.Validation.Text)}catch{}
               }
               # 5.28.7: a new theme shows after a restart - ask once, after everything above is saved. GitHub #52: only when this
               # Apply changed the theme (after "Later", other settings are applied without asking again).
-              try{ $tp=$u['ThemeList']; if($themeNew -and $null -ne $tp -and $null -ne $tp.SelectedItem -and [string]$tp.SelectedItem.Name -ne [string]$tp.Tag.Running){ Request-YumThemeRestart -Label ([string]$tp.SelectedItem.Label) } }catch{ Write-YumLogException -Context 'Theme restart question failed' -Exception $_.Exception }
+              try{ $tp=$u['ThemeList']; if($null -ne $tp){ Update-YumThemeNotes -List $tp }; if($th.New -and $null -ne $tp -and $null -ne $tp.SelectedItem -and [string]$tp.SelectedItem.Name -ne [string]$tp.Tag.Running){ [void](Request-YumThemeRestart -Label ([string]$tp.SelectedItem.Label)) } }catch{ Write-YumLogException -Context 'Theme restart question failed' -Exception $_.Exception }
             }catch{try{$u.Validation.Foreground=$u.Validation.TryFindResource('Danger')}catch{};$u.Validation.Text=$_.Exception.Message;Write-YumLogException -Context 'Settings apply failed' -Exception $_.Exception}
         })
         if(-not (Enter-YumPage -Key 'Settings' -Window $window)){$window.Owner=$script:Yum.Window;[void]$window.ShowDialog()}
     }catch{Write-YumLogException -Context 'Settings dialog failed' -Exception $_.Exception;[void](Show-YumProblem -Heading 'Settings couldn''t open.' -Message 'Nothing was changed.' -ErrorInfo $_ -Context 'Settings window' -ActionText 'Try again' -OnAction { Show-YumSettings })}   # 5.28.9 (TODO 174)
+}
+
+function Update-YumThemeNotes {
+    # 5.28.9 (T1, CEO): Settings > Appearance - the line under the theme cards and the note at the top of the box (with
+    # Restart now) for a saved theme that does not show yet (Get-YumThemeNoteState). List.Tag: Note, Running, Bar, BarText.
+    param($List)
+    $tag=$List.Tag; $sel=''; if($null -ne $List.SelectedItem){ $sel=[string]$List.SelectedItem.Name }
+    $saved=''; try{ $saved=Resolve-YumThemeName ([string]$script:Yum.Config['Theme']) }catch{}
+    $s=Get-YumThemeNoteState -Selected $sel -Saved $saved -Running ([string]$tag['Running']) -Cards @($List.ItemsSource)
+    if($null -ne $tag['Note']){ $tag.Note.Text=$s.Note }
+    if($null -ne $tag['Bar']){ $tag.Bar.Visibility=$(if($s.Bar){'Visible'}else{'Collapsed'}); if($null -ne $tag['BarText']){ $tag.BarText.Text=$s.Bar } }
+    return $s
 }
 
 function Get-YumDonateGoalText {

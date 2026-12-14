@@ -182,20 +182,48 @@
 
       <!-- Appearance -->
       <TabItem Header="Appearance">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="820" HorizontalAlignment="Left">
+        <!-- 5.28.9 (T1): the page always takes the full width (up to 820) - sized to its content, the two theme columns came
+             out unequal at 125 / 150 %. -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="820"/></Grid.ColumnDefinitions><StackPanel>
           <TextBlock Text="Appearance" Style="{StaticResource PageTitle}"/>
           <TextBlock Text="Pick how YUMRAM looks, then press Apply. YUMRAM asks whether to restart now to show it, or use it the next time it starts." Style="{StaticResource PageIntro}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
+            <!-- 5.28.9 (T1, CEO): a saved theme that does not show yet is said at the top of the box, with Restart now.
+                 Wired by UI\Dialogs.ps1 (Update-YumThemeNotes); hidden while the saved theme is the one showing. -->
+            <Border x:Name="ThemeSavedBar" Style="{StaticResource InfoBar}" Visibility="Collapsed">
+              <DockPanel>
+                <Button x:Name="ThemeRestartNow" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center" Style="{StaticResource GhostButton}" Content="Restart now" ToolTip="Restarts YUMRAM to show the saved theme. It takes a few seconds and nothing else changes."/>
+                <TextBlock Style="{StaticResource InfoBarIcon}"/>
+                <TextBlock x:Name="ThemeSavedText" Style="{StaticResource InfoBarText}"/>
+              </DockPanel>
+            </Border>
             <TextBlock Text="Theme" Style="{StaticResource RowLabel}" FontWeight="SemiBold" Margin="0,0,0,12"/>
-            <ListBox x:Name="ThemeList" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Themes">
+            <ListBox x:Name="ThemeList" BorderThickness="0" Background="Transparent" Margin="-5,0,-5,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Themes">
               <!-- 5.28.7: no scroll area of its own - it used to catch the mouse wheel, so the page did not scroll with the pointer over the cards -->
               <ListBox.Template><ControlTemplate TargetType="ListBox"><ItemsPresenter/></ControlTemplate></ListBox.Template>
-              <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
+              <!-- 5.28.9 (T1, CEO): two columns that fill the box - Follow Windows on its own row, then Dark | Light, then each
+                   dark | light pair on one row (Row, Column, Span come from Get-YumThemeCards). -->
+              <ListBox.ItemsPanel><ItemsPanelTemplate><Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              </Grid></ItemsPanelTemplate></ListBox.ItemsPanel>
+              <!-- No default ListBoxItem highlight (also on hover and focus): the card shows its own selection. -->
+              <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                  <Setter Property="Grid.Row" Value="{Binding Row}"/>
+                  <Setter Property="Grid.Column" Value="{Binding Column}"/>
+                  <Setter Property="Grid.ColumnSpan" Value="{Binding Span}"/>
+                  <Setter Property="AutomationProperties.Name" Value="{Binding Label}"/>
+                  <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                  <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+                  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/></ControlTemplate></Setter.Value></Setter>
+                </Style>
+              </ListBox.ItemContainerStyle>
               <ListBox.ItemTemplate>
                 <DataTemplate>
-                  <Border Width="230" Margin="0,0,10,10" CornerRadius="10" BorderThickness="1" BorderBrush="{Binding SwLine}" Background="{Binding SwBg}" Padding="10" AutomationProperties.Name="{Binding Label}">
+                  <Border x:Name="Card" Margin="5,0,5,10" CornerRadius="10" BorderThickness="1" BorderBrush="{Binding SwLine}" Background="{Binding SwBg}" Padding="11">
                     <StackPanel>
-                      <Border CornerRadius="6" Background="{Binding SwSurface}" Padding="8" Height="66">
+                      <Border x:Name="Preview" CornerRadius="6" Background="{Binding SwSurface}" Padding="8" Height="66">
                         <StackPanel>
                           <Border Height="6" Width="90" HorizontalAlignment="Left" CornerRadius="3" Background="{Binding SwText}"/>
                           <Border Height="5" Width="140" HorizontalAlignment="Left" CornerRadius="3" Background="{Binding SwMuted}" Margin="0,6,0,0"/>
@@ -206,10 +234,25 @@
                           </StackPanel>
                         </StackPanel>
                       </Border>
-                      <TextBlock Text="{Binding Label}" Foreground="{Binding SwText}" FontWeight="SemiBold" Margin="2,8,0,0"/>
-                      <TextBlock Text="{Binding Text}" Foreground="{Binding SwMuted}" FontSize="12" TextWrapping="Wrap" Margin="2,2,0,0" Height="32"/>
+                      <!-- 5.28.9 (T1): the picked card: "In use" when it is the theme showing now, else "Selected". Next to the
+                           name, never over the preview (it covered the preview at 150 %, CEO addendum). -->
+                      <DockPanel Margin="2,8,0,0">
+                        <Border x:Name="Badge" DockPanel.Dock="Right" Visibility="Collapsed" VerticalAlignment="Center" Margin="8,0,0,0" CornerRadius="8" Padding="7,1,7,2" BorderThickness="1" BorderBrush="{Binding SwAccent}" Background="{Binding SwSurface}">
+                          <TextBlock Text="{Binding Badge}" Foreground="{Binding SwText}" FontSize="12" FontWeight="SemiBold"/>
+                        </Border>
+                        <TextBlock x:Name="CardLabel" Text="{Binding Label}" Foreground="{Binding SwText}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                      <TextBlock Text="{Binding Text}" Foreground="{Binding SwMuted}" FontSize="12" TextWrapping="Wrap" Margin="2,2,0,0" MinHeight="32"/>
                     </StackPanel>
                   </Border>
+                  <DataTemplate.Triggers>
+                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                      <Setter TargetName="Card" Property="BorderThickness" Value="2"/>
+                      <Setter TargetName="Card" Property="Padding" Value="10"/>
+                      <Setter TargetName="Card" Property="BorderBrush" Value="{Binding SwAccent}"/>
+                      <Setter TargetName="Badge" Property="Visibility" Value="Visible"/>
+                    </DataTrigger>
+                  </DataTemplate.Triggers>
                 </DataTemplate>
               </ListBox.ItemTemplate>
             </ListBox>
@@ -217,7 +260,7 @@
               <TextBlock x:Name="ThemeNote" Text="" Style="{StaticResource Caption}" VerticalAlignment="Center" TextWrapping="Wrap"/>
             </DockPanel>
           </StackPanel></Border>
-        </StackPanel></ScrollViewer>
+        </StackPanel></Grid></ScrollViewer>
       </TabItem>
 
       <!-- Memory -->
@@ -228,7 +271,9 @@
           <TextBlock Text="Goal" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
-              <StackPanel><TextBlock Text="Memory goal (GB)" Style="{StaticResource RowLabel}"/><TextBlock Text="Keep at least this much RAM available. The Overview shows what is reachable on this PC next to the goal. Default 4." Style="{StaticResource RowHint}"/></StackPanel>
+              <StackPanel><TextBlock Text="Memory goal (GB)" Style="{StaticResource RowLabel}"/><TextBlock Text="Keep at least this much RAM available. The Overview shows what is reachable on this PC next to the goal. Until you change it, YUMRAM sets it from your installed RAM and the mode below." Style="{StaticResource RowHint}"/>
+                <!-- 5.28.9 (G1): shown while the goal is automatic -->
+                <TextBlock x:Name="MemoryGoalAutoNote" Style="{StaticResource RowHint}" Foreground="{StaticResource Success}" Margin="0,6,20,0" Visibility="Collapsed"/></StackPanel>
               <TextBox x:Name="MinimumAvailable" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Memory goal in GB"/></Grid>
             <Grid Style="{StaticResource Row}" Margin="0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="How far it may go" Style="{StaticResource RowLabel}"/><TextBlock Text="Safe: only low-risk idle apps. Balanced (recommended): also signed apps. Aggressive: any identified app." Style="{StaticResource RowHint}"/></StackPanel>
