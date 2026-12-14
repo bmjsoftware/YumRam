@@ -291,6 +291,13 @@ function Get-YumWarpForget {
     return @()
 }
 
+function Test-YumWarpCheckWanted {
+    # 5.28.9 (CEO, QA #81 b): the free-VPN check (2 minutes after YUMRAM starts, then daily) runs while the free VPN is set
+    # up - and also while devices a failed repair left still wait to be forgotten, so removing the free VPN while offline
+    # does not leave them waiting until the next repair or uninstall.
+    return ([IO.File]::Exists((Get-YumWarpAccountPath)) -or [IO.File]::Exists((Get-YumWarpForgetPath)))
+}
+
 function Invoke-YumWarpForgetPending {
     # 5.28.9 (CEO): tells Cloudflare to forget each device a failed repair left - the same request as every other forget
     # (DELETE /reg/<id> to api.cloudflareclient.com with that device's own token, nothing else; through the VPN when it

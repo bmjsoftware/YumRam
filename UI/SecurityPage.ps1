@@ -240,7 +240,8 @@ function Invoke-YumWarpHealthWatch {
     if(($now-[datetime]$script:Yum['WarpHealthStart']).TotalSeconds -lt 120){ return }
     $last=$script:Yum['WarpHealthAt']; if($last -and ($now-[datetime]$last).TotalHours -lt 24){ return }
     $script:Yum['WarpHealthAt']=$now
-    if(-not [IO.File]::Exists((Get-YumWarpAccountPath))){ return }
+    # 5.28.9: also while devices wait to be forgotten (Test-YumWarpRegistration sends those first, then says 'None').
+    if(-not (Test-YumWarpCheckWanted)){ return }
     $ps=[powershell]::Create()
     [void]$ps.AddScript({ param([string]$Root,$Y) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\YumVpn.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Test-YumWarpRegistration }).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum)
     $script:Yum['WarpHealthJob']=@{Ps=$ps;Handle=$ps.BeginInvoke()}
