@@ -321,7 +321,9 @@ function New-YumVpnRows {
         $st=if($Place.Open -and -not @($Tunnels).Count){'Warning'}else{'Good'}
         $txt=('{0}: {1}{2}' -f $(if($Place.Name){$Place.Name}else{'This network'}),$kind,$(if($Place.Category -eq 'Public'){' • Windows treats it as public (other devices cannot see this PC)'}else{''}))
         $adv=if($st -eq 'Warning'){'Anyone nearby can read traffic on an open Wi-Fi. Connect your VPN before you sign in anywhere.'}else{'Fine. On cafés, hotels and airports'' Wi-Fi, connect your VPN.'}
-        $rows+=New-YumSecurityRow -Area 'Network' -Name 'This network' -State $st -Text $txt -Advice $adv -StateText $(if($st -eq 'Warning'){'Open Wi-Fi'}else{'Good'})
+        # 5.28.9 (TODO 170): the open Wi-Fi warning has its fix right on it - the same as the big VPN button (connects the
+        # chosen location, or sets up the free VPN once).
+        $rows+=New-YumSecurityRow -Area 'Network' -Name 'This network' -State $st -Text $txt -Advice $adv -StateText $(if($st -eq 'Warning'){'Open Wi-Fi'}else{'Good'}) -Action $(if($st -eq 'Warning'){'vpnpower'}else{''}) -ActionText $(if($st -eq 'Warning'){'Connect the VPN'}else{''})
     }
     if($null -eq $Conn){
         $rows+=New-YumSecurityRow -Area 'Network' -Name 'What websites see' -State 'Info' -Text 'Press "Check my connection" to see the country and provider websites see, who answers your name lookups (DNS) - and whether your VPN leaks.' -Advice ('YUMRAM checks it itself, only when you press the button: your address and country (Cloudflare''s trace page), who owns that network (the internet registries'' lookup) and which DNS servers do your lookups. Nothing is kept except the names of your own provider and DNS, to spot a leak later.') -Action 'vpncheck' -ActionText 'Check my connection' -StateText 'Not checked'

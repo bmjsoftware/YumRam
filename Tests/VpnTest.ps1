@@ -70,6 +70,10 @@ try{
     Assert-That ($see.Action -eq 'vpncheck' -and $see.StateText -eq 'Not checked') 'Connection check waits for the button.'
     $r2=@(New-YumVpnRows -Place $open -Tunnels @('ProtonVPN Tunnel') -Conn $vpn -HomeOrgs @('Home ISP Inc'))
     Assert-That (@($r2 | Where-Object { $_.Name -eq 'This network' })[0].State -eq 'Good') 'Open Wi-Fi with VPN on is fine.'
+    # 5.28.9 (TODO 170): the warning has its fix button; a fine network has none.
+    Assert-That ($net.Action -eq 'vpnpower' -and $net.ActionText -eq 'Connect the VPN' -and -not [string]@($r2 | Where-Object { $_.Name -eq 'This network' })[0].Action) 'Open Wi-Fi warning: a Connect the VPN button.'
+    $spx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
+    Assert-That ($spx -match "(?s)'vpnpower' \{.{0,400}Where-Object \{ \`$_\.On \}.{0,200}Invoke-YumVpnBigPower -State \`$State" -and $spx -match "Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi'[^\r\n]*-OnClick 'vpn'") 'vpnpower connects only (never a disconnect); the open Wi-Fi notice opens the VPN page.'
     Assert-That (@($r2 | Where-Object { $_.Name -eq 'What websites see' })[0].StateText -eq 'Protected') 'Checked row shows the verdict.'
 
     # 4. State file round trip.
@@ -130,6 +134,22 @@ try{
 # 5.27.9: the free VPN looks sites up with Cloudflare's malware-blocking resolvers.
 $wt=New-YumWarpConfigText -PrivateKey 'k' -Warp ([pscustomobject]@{V4='172.16.0.2';V6='2606:4700:110::1';PeerKey='p';Endpoint='engage.cloudflareclient.com:2408'})
 Assert-That ($wt -match '(?m)^DNS = 1\.1\.1\.2, 1\.0\.0\.2, 2606:4700:4700::1112\r?$') ('Free VPN uses malware-blocking DNS: ' + (($wt -split "`n") -match '^DNS'))
+# 5.28.9 (TODO 174): why a tunnel did not start, in plain words - no Windows error numbers.
+$ve=@{
+    'kill switch: commit failed (0x80320009)'='internet block could not be set up'
+    'the tunnel adapter could not be made (1168)'='network connection'
+    'WireGuard did not accept the config (87)'='network connection'
+    'no private key'='not complete or not valid'
+    'the server name could not be looked up - is the internet on?'='could not be found'
+    'the service could not be opened (5)'='service'
+    'something else (0x1234)'='could not start'
+}
+foreach($k in $ve.Keys){ $vt=ConvertTo-YumVpnErrorText -Text $k; Assert-That ($vt -match [regex]::Escape($ve[$k]) -and $vt -notmatch '0x|\(\d+\)|\d{3,}') ('VPN error in plain words: {0} -> {1}' -f $k,$vt) }
+Assert-That ((ConvertTo-YumVpnErrorText -Text 'The VPN server did not answer, so the tunnel switched itself off to give your internet back.') -match '^The VPN server did not answer') 'The engine''s own plain sentence is kept.'
+$l=Get-YumTunnelLiveness -Tunnel ([pscustomobject]@{Name='t';Engine='YUMRAM';KillSwitch=$true;Running=$false;Error='kill switch: commit failed (0x80320009)'}) -Now (Get-Date)
+Assert-That ($l.Text -match '^Did not connect\. ' -and $l.Text -notmatch '0x') ('Did not connect: plain words. {0}' -f $l.Text)
+$wgs=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\WireGuard.ps1'))
+Assert-That ($wgs -notmatch "'The administrator step stopped before it finished \(code" -and $wgs -match "Write-YumLog \('VPN administrator step: stopped with exit code") 'Admin step: no code on screen, the code goes to the log.'
 # 5.28.4 (GitHub #11): "Connected" only while the server answers.
 $now=Get-Date
 $tn={ param($run,$hs,$st,$eng,$ks) [pscustomobject]@{Name='t';Engine='YUMRAM';KillSwitch=$ks;Running=$run;Error='';LastHandshake=$hs;Started=$st;EngineState=$eng} }

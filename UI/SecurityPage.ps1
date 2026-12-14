@@ -714,6 +714,12 @@ function Invoke-YumSecurityAction {
     try{
         if($a -like 'open:*'){ Start-Process $a.Substring(5); return }
         switch($a){
+            'vpnpower' {
+                # 5.28.9 (TODO 170): the open Wi-Fi row's button - what the big VPN button does, but never a disconnect
+                # (a VPN that came on since the row was made is left on).
+                if(@(Get-YumVpnPlaces -WgRows @($State['Wg']) | Where-Object { $_.On }).Count){ $ui.Details.Text='Your VPN is already on.'; return }
+                Invoke-YumVpnBigPower -State $State
+            }
             'guardon' {
                 # 5.28.7: the Antivirus row's button - YUMRAM's own real-time protection (new files + starting programs).
                 $script:Yum.Config['GuardEnabled']=$true; $script:Yum.Config['GuardFiles']=$true; [void](Save-YumConfig)
@@ -1459,7 +1465,7 @@ function Complete-YumOpenWifiWatch {
                 # Said once: after this, no more tries and no more notices on this network.
                 if(-not $Result.Off){ Set-YumVpnAutoHold -Why 'failed' -Sig $Sig }
                 $m=$(if($Result.Off){ 'Open Wi-Fi "{0}": your VPN server ({1}) did not answer, so YUMRAM stopped trying on this Wi-Fi. Press Connect on the VPN page to try again - and avoid signing in anywhere until the VPN is on.' -f $wifi,$label }else{ 'Open Wi-Fi "{0}": your VPN server ({1}) did not answer and YUMRAM could not turn it off. Open the VPN page and press Turn off VPN to get your internet back.' -f $wifi,$label })
-                try{ Show-YumTrayNotice -Title 'YUMRAM - VPN did not connect' -Text $m }catch{}; try{ Show-YumToast -Text 'Open Wi-Fi - VPN server not answering' -Kind Warn -Seconds 6 }catch{}
+                try{ Show-YumTrayNotice -Title 'YUMRAM - VPN did not connect' -Text $m -Warning -OnClick 'vpn' }catch{}; try{ Show-YumToast -Text 'Open Wi-Fi - VPN server not answering' -Kind Warn -Seconds 6 }catch{}
             } else {
                 $m=('Open Wi-Fi "{0}": your VPN server ({1}) did not answer, so YUMRAM turned it off again. It tries once more in 2 minutes.' -f $wifi,$label)
             }
@@ -1473,7 +1479,7 @@ function Complete-YumOpenWifiWatch {
     if($warned -contains $wifi){ return }
     Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=@($vs.HomeOrgs);HomeDns=@($vs.HomeDns);WarnedWifi=@(@($warned)+@($wifi) | Select-Object -Last 50)})
     $msg=('"{0}" is an open Wi-Fi (no password) and no VPN is on. Anyone nearby can read what is not encrypted - connect your VPN first.' -f $wifi)
-    try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text $msg }catch{}
+    try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text ($msg+' Click here to connect it.') -Warning -OnClick 'vpn' }catch{}   # 5.28.9 (TODO 170): opens the VPN page
     try{ Show-YumToast -Text ('Open Wi-Fi "{0}" - turn on your VPN' -f $wifi) }catch{}
     try{ Write-YumLog ('Open Wi-Fi warning: {0}' -f $wifi) }catch{}
 }

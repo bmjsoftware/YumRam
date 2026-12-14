@@ -227,6 +227,22 @@ function Test-YumTunnelSendingUnanswered {
     return ([long]$new.Tx -gt [long]$old[0].Tx -and [long]$new.Rx -eq [long]$old[0].Rx)
 }
 
+function ConvertTo-YumVpnErrorText {
+    # 5.28.9 (TODO 174): the engine's reason a tunnel did not start (Core\VpnTunnel.cs - exception text with Windows error
+    # numbers, e.g. "kill switch: commit failed (0x80320009)") said in plain words with what to do. The engine's own log
+    # keeps the exact text. Pure (tests use it).
+    param([string]$Text)
+    $e=[string]$Text
+    if(-not $e.Trim()){ return '' }
+    if($e -match '(?i)did not answer'){ return $e }   # the engine's own sentence (NoAnswerText) is already plain
+    if($e -match '(?i)server name could not be looked up'){ return 'The VPN server could not be found. Check that the internet works, then press Connect again.' }
+    if($e -match '(?i)^kill switch:|filters were added meanwhile|session marker'){ return 'The VPN''s internet block could not be set up, so the VPN did not start and your internet was left as it was. Restart the PC, then press Connect again.' }
+    if($e -match '(?i)tunnel adapter|could not be switched on|wireguard\.dll|did not accept the config|^address .* not set|^route .* not set'){ return 'Windows could not set up the VPN''s network connection. Restart the PC, then press Connect again.' }
+    if($e -match '(?i)no \[Peer\]|no Address|no private key|line not understood|not 32 bytes|has no public key|bad prefix|run commands'){ return 'This VPN''s settings are not complete or not valid. Remove this VPN and add it again.' }
+    if($e -match '(?i)service'){ return 'Windows could not start the VPN''s service. Restart the PC, then press Connect again.' }
+    return 'The VPN could not start. Press Connect to try again; if it keeps happening, restart the PC.'
+}
+
 function Get-YumTunnelLiveness {
     # 5.28.4 (GitHub #11): "Connected" only while the server really answers. WireGuard renews its handshake at least
     # every 2 minutes while the tunnel is used (YUMRAM's engine writes the time every 3 s), so no answer for 5 minutes,
@@ -240,7 +256,7 @@ function Get-YumTunnelLiveness {
     # 5.28.9 (GitHub #61): the engine stopped unexpectedly and its kill switch still blocks (Test-YumTunnelBlockedByStoppedEngine).
     $blocked=$false; try{ if($Tunnel.PSObject.Properties['Blocked']){ $blocked=[bool]$Tunnel.Blocked } }catch{}
     if($blocked){ return [pscustomobject]@{Level='Warning';StateText='Blocked';Text='The VPN stopped unexpectedly. Your internet stays blocked, so nothing goes around the VPN. Press Reconnect, or turn the VPN off for internet without it.'} }
-    if($Tunnel.Error){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Did not connect: {0}' -f $Tunnel.Error)} }
+    if($Tunnel.Error){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Did not connect. {0}' -f (ConvertTo-YumVpnErrorText -Text ([string]$Tunnel.Error)))} }
     if(-not $Tunnel.Running){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Not connected - {0}.' -f $ks)} }
     $hs=$null; try{ if($Tunnel.LastHandshake){ $hs=[datetime]$Tunnel.LastHandshake } }catch{}
     $st=$null; try{ if($Tunnel.PSObject.Properties['Started'] -and $Tunnel.Started){ $st=[datetime]$Tunnel.Started } }catch{}
@@ -314,7 +330,7 @@ function Read-YumVpnAdminResult {
     if($null -eq $code){ return $null }
     $why=if($code -eq 87){ 'YUMRAM''s administrator helper changed after YUMRAM checked it, so nothing was done. Reinstall YUMRAM if this happens again.' }
          elseif($code -eq 4){ 'YUMRAM''s folder in ProgramData was made by another program and could not be made safe, so nothing was done.' }
-         else{ 'The administrator step stopped before it finished (code {0}).' -f $code }
+         else{ try{ Write-YumLog ('VPN administrator step: stopped with exit code {0}.' -f $code) }catch{}; 'The administrator step stopped before it finished. Press the button again; if it keeps happening, restart the PC.' }
     return [pscustomobject]@{Ok=$false;Errors=@($why);State='';NotRun=$true}
 }
 
