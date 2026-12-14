@@ -1,0 +1,6 @@
+YUMRAM update manifest v1
+version: 5.28.9
+file: YUMRAM-5.28.9.zip
+sha256: f77d88f269893a5454e6a5f71f95994443f6326e1f1003529fcac6c7258cc035
+file: YUMRAM-Setup-5.28.9.exe
+sha256: 37d349d7ea66901349b669f8ec997a43ec68c9164517e44e887b4112b7a5cc3b
