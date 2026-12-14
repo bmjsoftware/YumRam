@@ -11,9 +11,9 @@ export any more; this reads the store through Cloudflare's own KV API with the o
 permission "Workers KV Storage: Read"). Keep saved copies and spreadsheets OUTSIDE this folder (never committed).
 
 Sources (any of them):
-  -Account <id> -Namespace <id> [-Token <token>]  the KV store (without -Token the YUMRAM_KV_READ_TOKEN environment
-                                                 variable is used; the token is sent only to api.cloudflare.com)
-  -ExportFile <file>                             a saved copy (-SaveFile)
+  -Account <id> -Namespace <id>  the KV store; the read-only token comes only from the YUMRAM_KV_READ_TOKEN environment
+                                 variable (never typed on the command line) and is sent only to api.cloudflare.com
+  -ExportFile <file>             a saved copy (-SaveFile)
 Options:
   -Pcs                 also list each PC (CPU, graphics card, RAM, laptop/desktop) per game
   -Csv <file>          also save the per-game table as a spreadsheet file (outside this folder)
@@ -21,7 +21,7 @@ Options:
 
   powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps1 -Account <account id> -Namespace <KV namespace id> -Pcs
 #>
-param([string]$Account='',[string]$Namespace='',[string]$Token='',[string]$ExportFile='',[switch]$Pcs,[string]$Csv='',[string]$SaveFile='',[switch]$PassThru)
+param([string]$Account='',[string]$Namespace='',[string]$ExportFile='',[switch]$Pcs,[string]$Csv='',[string]$SaveFile='',[switch]$PassThru)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $script:Yum=@{Config=@{Version=''}}
@@ -32,7 +32,7 @@ foreach($f in @($Csv,$SaveFile | Where-Object { $_ })){ $full=[IO.Path]::GetFull
 . (Join-Path $PSScriptRoot 'CommunityKv.ps1')
 
 $subs=New-Object System.Collections.Generic.List[object]
-if($Account -or $Namespace){ foreach($x in @(Read-YumResultsKv -Account $Account -Namespace $Namespace -Token $Token)){ $subs.Add($x) } }
+if($Account -or $Namespace){ foreach($x in @(Read-YumResultsKv -Account $Account -Namespace $Namespace)){ $subs.Add($x) } }
 if($SaveFile){ ConvertTo-Json -InputObject @($subs.ToArray()) -Depth 8 | Set-Content -LiteralPath $SaveFile -Encoding UTF8 }
 if($ExportFile){ $got=Get-Content -LiteralPath $ExportFile -Raw | ConvertFrom-Json; foreach($x in @($got)){ $subs.Add($x) } }
 $ok=@(); $rejected=0

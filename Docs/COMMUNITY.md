@@ -26,7 +26,8 @@ To see what people shared (maintainer, "Game Stats"; 5.28.9: the server has no e
 Cloudflare's own API with a read-only token):
 
 ```powershell
-$env:YUMRAM_KV_READ_TOKEN = '<read-only API token>'   # sent only to api.cloudflare.com, in a header
+# The read-only API token goes in the YUMRAM_KV_READ_TOKEN environment variable (set it in Windows' environment
+# variables, not on the command line, so it stays out of PowerShell's history). It is sent only to api.cloudflare.com.
 powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps1 -Account <account id> -Namespace <KV namespace id> -Pcs -Csv $env:USERPROFILE\Desktop\game-results.csv
 ```
 
@@ -55,8 +56,10 @@ and only until your own PC has measured games — your own measurements always w
   the repository and are never committed (`.gitignore` also blocks `yumram-results*.json`, `results-export*.json`,
   `game-results*.csv`). The private key `summary:overview` holds counts only (results per kind, days, PCs, rows
   published and kept back) for the weekly report.
-- **Public:** `GET /summary` and `Community/cpu-community.json` hold only combined numbers (medians and counts) for CPUs
-  and games with 3 or more contributing PCs. Nothing about one person or one PC.
+- **Public:** only `Community/cpu-community.json` on GitHub: combined numbers (medians and counts) for CPUs and games
+  with 3 or more contributing PCs. Nothing about one person or one PC. The server answers only `POST /submit` (404 to
+  everything else); its daily combined numbers (`summary:public`) stay in its private store until the owner publishes
+  them with the builder.
 - Shared results never go to GitHub (5.28.7 removed the old GitHub-issue route).
 
 ### Results server (users need no account)
@@ -66,8 +69,8 @@ and only until your own PC has measured games — your own measurements always w
 2. Paste `Server/community-worker.js`.
 3. **Storage › KV › Create namespace** (e.g. `yumram-results`) and bind it to the worker as `RESULTS`.
 4. Worker **Settings › Triggers › Cron Triggers**: add one a day, `15 0 * * *` (00:15 UTC). It folds each finished day
-   into the month's totals (`month:<yyyy-mm>`, read once) and writes `summary:public` (served at `GET /summary`) and
-   `summary:overview`. Leave Workers logging off. 5.28.9: the `EXPORT_TOKEN` secret is no longer used - delete it.
+   into the month's totals (`month:<yyyy-mm>`, read once) and writes `summary:public` and `summary:overview` (both
+   private; nothing is served). Leave Workers logging off. 5.28.9: the `EXPORT_TOKEN` secret is no longer used - delete it.
    Free-plan limits: KV writes (1,000 a day) are reached first, at about 490 results a day (each result writes its
    counter and itself); the daily job's own work is a few reads and 2-3 writes.
 5. Deploy and note the URL (e.g. `https://yumram-results.<you>.workers.dev`).
@@ -76,7 +79,7 @@ and only until your own PC has measured games — your own measurements always w
 Collect and publish:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -SummaryUrl https://<worker-url>/summary
+powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -Account <account id> -Namespace <KV namespace id>
 git add Community/cpu-community.json; git commit -m "Community results update"; git push
 ```
 
@@ -86,5 +89,5 @@ with that day's own random salt, which is deleted at the end of the next UTC day
 to limit each address to 5 submissions a day). Every submission is checked for plausible values on the
 client, on the server and again by the builder; the builder stores medians, so one odd or fake result cannot
 move a CPU's advice. The server's summary uses the same rules as the builder (one key per game, a value of 0 or less
-is "not measured", a PC is its CPU + memory group + laptop/desktop); `Tests\CommunityGamesTest.ps1` checks that both
+is "not measured", a PC is its CPU + memory group + laptop/desktop, halves rounded away from zero on both sides); `Tests\CommunityGamesTest.ps1` checks that both
 give the same numbers.

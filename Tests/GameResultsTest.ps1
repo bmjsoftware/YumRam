@@ -17,11 +17,11 @@ $savedDir=$script:Yum.ConfigDirectory
 try{
     $script:Yum.ConfigDirectory=$tmp
     # ---- I1: this PC's two chips, in the order Windows lists them (QA)
-    $pc=@([pscustomobject]@{Name='AMD Radeon(TM) Graphics';MemoryBytes=512MB},[pscustomobject]@{Name='NVIDIA GeForce RTX 3050 Laptop GPU';MemoryBytes=4GB})
-    Assert-That ((Select-YumFastGpu -Gpus $pc).Name -eq 'NVIDIA GeForce RTX 3050 Laptop GPU') 'This PC: the NVIDIA chip, not the built-in Radeon listed first.'
-    Assert-That ((Get-YumCommunityGpuName -Gpus $pc) -eq 'NVIDIA GeForce RTX 3050 Laptop GPU') 'Shared results name the same chip.'
+    $pc=@([pscustomobject]@{Name='AMD Radeon(TM) Graphics';MemoryBytes=512MB},[pscustomobject]@{Name='NVIDIA GeForce RTX 3060 Laptop GPU';MemoryBytes=4GB})
+    Assert-That ((Select-YumFastGpu -Gpus $pc).Name -eq 'NVIDIA GeForce RTX 3060 Laptop GPU') 'A laptop: the NVIDIA chip, not the built-in Radeon listed first.'
+    Assert-That ((Get-YumCommunityGpuName -Gpus $pc) -eq 'NVIDIA GeForce RTX 3060 Laptop GPU') 'Shared results name the same chip.'
     $chk=Get-YumGameGpuCheck -ExePath '' -Gpus $pc
-    Assert-That ($null -ne $chk -and $chk.Gpu -eq 'NVIDIA GeForce RTX 3050 Laptop GPU' -and $chk.State -eq 'Unknown') 'The Game page''s graphics check uses the same chip.'
+    Assert-That ($null -ne $chk -and $chk.Gpu -eq 'NVIDIA GeForce RTX 3060 Laptop GPU' -and $chk.State -eq 'Unknown') 'The Game page''s graphics check uses the same chip.'
     $mk={ param([string[]]$n) @($n | ForEach-Object { [pscustomobject]@{Name=$_;MemoryBytes=0} }) }
     Assert-That ((Select-YumFastGpu -Gpus (& $mk 'AMD Radeon 780M Graphics','AMD Radeon RX 7600M XT')).Name -eq 'AMD Radeon RX 7600M XT') 'AMD: only a Radeon RX / Pro counts.'
     Assert-That ((Select-YumFastGpu -Gpus (& $mk 'Intel(R) UHD Graphics','Intel(R) Arc(TM) A770 Graphics')).Name -eq 'Intel(R) Arc(TM) A770 Graphics') 'Intel Arc A-series counts.'
@@ -60,7 +60,7 @@ try{
     Assert-That (-not ($gn -contains 'LowestFreeGB') -and -not ($gn -contains 'StartFreeGB') -and -not ($gn -contains 'CpuMax') -and -not ($gn -contains 'HottestC')) ('Unmeasured game values are left out: {0}' -f ($gn -join ','))
     Assert-That ((Test-YumGameSessionsPayload -Payload $pl) -eq '') 'A result with values left out passes the check.'
     $before=& $sub 'CPU A' @((& $row 'Dreadmoor' 60)) 15 'AMD Radeon Graphics'
-    $after=& $sub 'CPU A' @((& $row 'Dreadmoor' 60)) 16 'NVIDIA GeForce RTX 3050 Laptop GPU'
+    $after=& $sub 'CPU A' @((& $row 'Dreadmoor' 60)) 16 'NVIDIA GeForce RTX 3060 Laptop GPU'
     Assert-That (@(New-YumGameKnowledge -Submissions @($before,$after,(& $sub 'CPU B' @((& $row 'Dreadmoor' 60))))).Count -eq 0) 'This PC before and after the I1/I3 fixes is one PC: 2 PCs never make a row.'
     Assert-That (@(New-YumGameKnowledge -Submissions @($before,$after,(& $sub 'CPU B' @((& $row 'Dreadmoor' 60))),(& $sub 'CPU C' @((& $row 'Dreadmoor' 60))))).Count -eq 1) 'A third different PC makes the row.'
 

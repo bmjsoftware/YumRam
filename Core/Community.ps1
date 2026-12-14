@@ -279,11 +279,11 @@ function New-YumGameKnowledge {
             $hots=@($_.Group | ForEach-Object { Get-YumMeasuredValue $_.G 'HottestC' } | Where-Object { $null -ne $_ })
             [pscustomobject]@{Laptop=[bool]$_.Group[0].Laptop;Low=$(if($lows.Count){($lows | Measure-Object -Minimum).Minimum}else{$null});Hot=$(if($hots.Count){($hots | Measure-Object -Maximum).Maximum}else{$null})} })
         $lap=@($perPc | Where-Object { $_.Laptop -and $null -ne $_.Hot }); $desk=@($perPc | Where-Object { -not $_.Laptop -and $null -ne $_.Hot })
-        $rows+=[ordered]@{Game=(Get-YumCommunityGameTitle -Names @($grp.Group | ForEach-Object { $_.Game }));RamBand=$grp.Group[0].Band;Pcs=$pcs.Count;Hours=[math]::Round($mins/60,1)
-            LowFreeGB=$(if($null -ne ($v=& $med @($perPc | ForEach-Object { $_.Low }))){[math]::Round($v,1)}else{$null})
-            TopUpsPerHour=$(if($mins -gt 0){[math]::Round($tops/($mins/60),2)}else{0})
-            HotLaptopShare=$(if($lap.Count){[math]::Round(@($lap | Where-Object { $_.Hot -ge 95 }).Count/$lap.Count,2)}else{0})
-            HotDesktopShare=$(if($desk.Count){[math]::Round(@($desk | Where-Object { $_.Hot -ge 90 }).Count/$desk.Count,2)}else{0})}
+        $rows+=[ordered]@{Game=(Get-YumCommunityGameTitle -Names @($grp.Group | ForEach-Object { $_.Game }));RamBand=$grp.Group[0].Band;Pcs=$pcs.Count;Hours=[math]::Round($mins/60,1,[MidpointRounding]::AwayFromZero)
+            LowFreeGB=$(if($null -ne ($v=& $med @($perPc | ForEach-Object { $_.Low }))){[math]::Round($v,1,[MidpointRounding]::AwayFromZero)}else{$null})
+            TopUpsPerHour=$(if($mins -gt 0){[math]::Round($tops/($mins/60),2,[MidpointRounding]::AwayFromZero)}else{0})
+            HotLaptopShare=$(if($lap.Count){[math]::Round(@($lap | Where-Object { $_.Hot -ge 95 }).Count/$lap.Count,2,[MidpointRounding]::AwayFromZero)}else{0})
+            HotDesktopShare=$(if($desk.Count){[math]::Round(@($desk | Where-Object { $_.Hot -ge 90 }).Count/$desk.Count,2,[MidpointRounding]::AwayFromZero)}else{0})}
     }
     return @($rows | Sort-Object { -[int]$_.Pcs },{ [string]$_.Game })
 }

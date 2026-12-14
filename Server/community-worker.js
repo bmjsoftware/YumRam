@@ -5,10 +5,12 @@
 // CPU, graphics card, RAM size, laptop/desktop, Windows build). Only the fields listed in clean*() are ever stored.
 // 5.28.9: per game also FreedGB, StartFreeGB, GpuCheck, Priority, PowerMode, VramPeakPct and CommitPeakPct - numbers in
 // fixed steps or fixed choices only (validateSessions); a value the app could not measure is left out, never stored.
-// 5.28.9 (owner's "Yes, automatic" plan): there is no export any more. A daily Cron Trigger folds each finished day's
-// results into monthly totals and publishes only combined numbers - groups of 3 or more different PCs - at GET /summary
-// (the shape of Community/cpu-community.json). One person's results are never served by this server; the owner reads
-// the store only through Cloudflare's own KV API with a read-only key. Deploy steps: Docs/COMMUNITY.md.
+// 5.28.9 (owner's "Yes, automatic" plan): there is no export any more, and nothing is read from this server: it
+// answers POST /submit and 404 to everything else. A daily Cron Trigger folds each finished day's results into monthly
+// totals and keeps only combined numbers - groups of 3 or more different PCs - in the private key "summary:public"
+// (the shape of Community/cpu-community.json). The owner reads the store only through Cloudflare's own KV API with a
+// read-only key (Tools\Build-CommunityKnowledge.ps1 publishes summary:public on GitHub after its checks; that file is
+// the one public output). Deploy steps: Docs/COMMUNITY.md.
 //
 // Privacy: stores only the JSON YUMRAM showed the user. The client IP is never stored; it is only used,
 // hashed with that day's own random salt, to limit submissions to 5 per address per day. The salt is made by the
@@ -157,8 +159,8 @@ async function sha256(text) {
 // per game, memory group and kind of PC (CPU + memory group + laptop/desktop - no graphics name, no exact RAM) the play
 // time, top-ups, lowest free memory and hottest reading; the "Measure games" results as stored. Then the months (at most
 // 25) are combined into:
-//  - "summary:public", served at GET /summary: the shape of Community/cpu-community.json - medians and counts only, and
-//    only for a CPU or a game and memory group with 3 or more different PCs (MIN_PCS). Nothing about one PC.
+//  - "summary:public" (private in KV until the owner publishes it): the shape of Community/cpu-community.json - medians
+//    and counts only, and only for a CPU or a game and memory group with 3 or more different PCs (MIN_PCS).
 //  - "summary:overview" (private, for the owner's report): counts only.
 // The same rules as YUMRAM's own builder (Core\Community.ps1 New-YumGameKnowledge and Get-YumCommunityGameTitle,
 // Tools\Build-CommunityKnowledge.ps1): one key per game (gameKey = Get-YumGameKey), a value of 0 or less is "not
@@ -188,7 +190,10 @@ function gameTitle(names) {
 }
 const measured = v => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
 function ramBand(gb) { const g = measured(gb); if (g === null) return ""; return g <= 9 ? "8" : g <= 17 ? "16" : g <= 33 ? "32" : "64+"; }
-const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
+// Half away from zero, step for step like PowerShell 5.1's [math]::Round(v, d, [MidpointRounding]::AwayFromZero) that
+// the builder uses (.NET Framework: v * 10^d, then the whole part plus one when the fraction is .5 or more), so both
+// give the same numbers - Math.round would round -0.5 up and differs on doubles. 63 min = 1.05 h -> 1.1 on both sides.
+const round = (v, d) => { const f = 10 ** d; const x = v * f; const t = Math.trunc(x); return (Math.abs(x - t) >= 0.5 ? t + Math.sign(x) : t) / f; };
 function median(xs) {
   const s = xs.filter(x => x !== null && x !== undefined).map(Number).sort((a, b) => a - b);
   if (!s.length) return null;
@@ -337,13 +342,8 @@ export default {
       await env.RESULTS.put(`sub:${day}:${crypto.randomUUID()}`, JSON.stringify(p.Kind === "yumram-game-sessions" ? cleanSessions(p) : clean(p)), { expiration: endOfTodayUtc() + KEEP_RESULTS_SECONDS });
       return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
     }
-    // 5.28.9: the combined numbers only (public, like Community/cpu-community.json). There is no other read path.
-    if (req.method === "GET" && url.pathname === "/summary") {
-      const v = await env.RESULTS.get("summary:public");
-      if (!v) return bad("no summary yet", 404);
-      return new Response(v, { headers: { "content-type": "application/json", "cache-control": "public, max-age=3600" } });
-    }
-    return new Response("YUMRAM results server", { status: 200 });
+    // 5.28.9 (CEO): nothing else - no export, no summary, no page. Everything but POST /submit is 404.
+    return bad("not found", 404);
   },
   // The daily Cron Trigger.
   async scheduled(event, env, ctx) {

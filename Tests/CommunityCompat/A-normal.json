@@ -4,14 +4,14 @@
     "App":  "5.28.8",
     "Day":  "2026-12-14",
     "Machine":  {
-                    "Cpu":  "AMD Ryzen 7 4800H with Radeon Graphics",
-                    "CpuKey":  "amd ryzen 7 4800h with radeon graphics",
+                    "Cpu":  "AMD Ryzen 7 5800H with Radeon Graphics",
+                    "CpuKey":  "amd ryzen 7 5800h with radeon graphics",
                     "Cores":  8,
                     "Threads":  16,
                     "Hybrid":  false,
                     "Laptop":  true,
                     "Windows":  "26100",
-                    "Gpu":  "NVIDIA GeForce RTX 3050 Laptop GPU",
+                    "Gpu":  "NVIDIA GeForce RTX 3060 Laptop GPU",
                     "RamGB":  15
                 },
     "Games":  [

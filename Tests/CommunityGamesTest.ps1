@@ -7,7 +7,8 @@
 #  3. Opted in with a results server: shared quietly, at most once a day, never the same sessions twice; without a
 #     server it never opens the browser by itself. Not decided: asked once, after 3 games, only when the window shows.
 #  4. The results server keeps only the listed fields (when Node.js is available); 5.28.9: it has no export, and its
-#     daily summary (GET /summary) equals what Tools\Build-CommunityKnowledge.ps1 builds from the same results.
+#     daily summary (its private key summary:public) equals what Tools\Build-CommunityKnowledge.ps1 builds from the same
+#     results, halves rounded the same way; everything but POST /submit is 404.
 #  5. 5.28.9 (CEO): results from YUMRAM 5.28.8 (0 or "" for "not measured", rounded RAM, old names) are accepted and
 #     their zeros never counted - QA's real-shaped payloads in Tests\CommunityCompat.
 $ErrorActionPreference='Stop'
@@ -299,19 +300,20 @@ const body = fs.readFileSync(process.argv[2], "utf8");
 const r1 = await w.fetch(new Request("https://x/submit", { method: "POST", body, headers: { "cf-connecting-ip": "127.0.0.1" } }), env);
 const bad = JSON.parse(body); bad.Games[0].Game = "C:\\Users\\x"; const r2 = await w.fetch(new Request("https://x/submit", { method: "POST", body: JSON.stringify(bad) }), env);
 const ex = [...store.entries()].filter(([k]) => k.startsWith("sub:")).map(([, v]) => JSON.parse(v));
-const exportText = await (await w.fetch(new Request("https://x/export", { headers: { authorization: "Bearer t" } }), env)).text();
-const exportGone = exportText === "YUMRAM results server";
+const paths = [["GET", "/export"], ["GET", "/summary"], ["GET", "/"], ["GET", "/submit"], ["POST", "/export"], ["GET", "/anything"]];
+const notFound = []; for (const [m, p] of paths) notFound.push((await w.fetch(new Request("https://x" + p, { method: m, headers: { authorization: "Bearer t" } }), env)).status);
+const exportGone = notFound.every(s => s === 404);
 const r3 = await w.fetch(new Request("https://x/submit", { method: "POST", body, headers: { "cf-connecting-ip": "127.0.0.1" } }), env);
 const n0 = new Date(); const eod = Math.floor(Date.UTC(n0.getUTCFullYear(), n0.getUTCMonth(), n0.getUTCDate() + 1) / 1000);
 const keys = [...store.keys()]; const salts = keys.filter(k => k.startsWith("salt:")); const rl = keys.filter(k => k.startsWith("rl:")); const subs = keys.filter(k => k.startsWith("sub:"));
-console.log(JSON.stringify({ eod, exportGone, ok: r1.status, bad: r2.status, stored: ex, salts: salts.length, saltTtl: ttl[salts[0]], saltLen: (store.get(salts[0]) || "").length, rl: rl.length, rlTtl: ttl[rl[0]], rlCount: store.get(rl[0]), subTtl: subs.map(k => ttl[k]), raw: [...store.values()].join("|") }));
+console.log(JSON.stringify({ eod, exportGone, notFound, ok: r1.status, bad: r2.status, stored: ex, salts: salts.length, saltTtl: ttl[salts[0]], saltLen: (store.get(salts[0]) || "").length, rl: rl.length, rlTtl: ttl[rl[0]], rlCount: store.get(rl[0]), subTtl: subs.map(k => ttl[k]), raw: [...store.values()].join("|") }));
 '@)
         Push-Location $tmp; try{ $out=& $node.Source $runner $in 2>&1 | Out-String }finally{ Pop-Location }
         $res=$out | ConvertFrom-Json
         Assert-That ($res.ok -eq 200 -and $res.bad -eq 400 -and @($res.stored).Count -eq 1) ('server: accepts good, rejects a path: {0}' -f $out)
-        Assert-That ([bool]$res.exportGone) ('5.28.9: there is no export - one person''s results are never served: {0}' -f $out)
+        Assert-That ([bool]$res.exportGone) ('5.28.9: everything but POST /submit is 404 - no export, no summary, no page: {0}' -f (@($res.notFound) -join ','))
         $wsrc=[IO.File]::ReadAllText((Join-Path $repo 'Server\community-worker.js'))
-        Assert-That (-not $wsrc.Contains('pathname === "/export"') -and -not $wsrc.Contains('EXPORT_TOKEN')) 'the export route and its token are gone'
+        Assert-That (-not $wsrc.Contains('pathname === "/export"') -and -not $wsrc.Contains('pathname === "/summary"') -and -not $wsrc.Contains('EXPORT_TOKEN') -and -not $wsrc.Contains('"YUMRAM results server"')) 'the export and summary routes, the token and the catch-all page are gone'
         $eod=[int64]$res.eod
         Assert-That (($eod % 86400) -eq 0) 'the end of the UTC day is a day boundary'
         Assert-That ($res.salts -eq 1 -and [int64]$res.saltTtl -eq ($eod+86400) -and $res.saltLen -eq 64) ('one random salt for the day, gone at the end of the next UTC day: {0}' -f $out)
@@ -335,6 +337,15 @@ console.log(JSON.stringify({ eod, exportGone, ok: r1.status, bad: r2.status, sto
             (& $mk 'QA CPU 7' 0 $true @((& $gm 'QaGame' 40 0 4.0 70))),
             (& $bm 'QA Bench CPU' '26100' 60),(& $bm 'QA Bench CPU' '26200' 64),(& $bm 'QA Bench CPU' '22631' 70),(& $bm 'Other CPU' '26100' 50))
         foreach($f in @(Get-ChildItem (Join-Path $PSScriptRoot 'CommunityCompat') -Filter '?-*.json')){ $posts+=(Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json) }
+        # CEO/QA: halves are rounded the same way on both sides (away from zero) - each lands exactly on ...5:
+        # HalfHours 63 min = 1.05 h; HalfTops 1 top-up in 8 h = 0.125/h; HalfLow median of 0.2 and 0.3 GB = 0.25;
+        # HalfHot 1 of 8 laptops and 1 of 8 desktops hot = 0.125.
+        $hp=0; $half={ param($ram,$lap,$g) $script:hp++; (& $mk ('Half CPU {0}' -f $script:hp) $ram $lap @($g)) }
+        foreach($m in 21,21,21){ $posts+=(& $half 16 $true (& $gm 'HalfHours' $m 0 4.0 70)) }
+        foreach($t in 1,0,0){ $posts+=(& $half 16 $false (& $gm 'HalfTops' 160 $t 4.0 70)) }
+        foreach($l in 0.2,0.2,0.3,0.3){ $posts+=(& $half 16 $false (& $gm 'HalfLow' 30 0 $l 70)) }
+        for($i=0;$i -lt 8;$i++){ $posts+=(& $half 16 $true (& $gm 'HalfHot' 30 0 4.0 $(if($i -eq 0){96}else{80}))) }
+        for($i=0;$i -lt 8;$i++){ $posts+=(& $half 16 $false (& $gm 'HalfHot' 30 0 4.0 $(if($i -eq 0){91}else{80}))) }
         $pin=Join-Path $tmp 'posts.json'; [IO.File]::WriteAllText($pin,(ConvertTo-Json -InputObject @($posts) -Depth 8))
         $srun=Join-Path $tmp 'summary.mjs'
         [IO.File]::WriteAllText($srun,@'
@@ -343,21 +354,21 @@ const store = new Map(); const ttl = {}; const env = { RESULTS: { get: async k =
 const posts = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const codes = []; let ip = 0;
 for (const p of posts) codes.push((await w.fetch(new Request("https://x/submit", { method: "POST", body: JSON.stringify(p), headers: { "cf-connecting-ip": "10.0.0." + (++ip) } }), env)).status);
-const early = (await w.fetch(new Request("https://x/summary"), env)).status;
+const early = store.has("summary:public") ? 200 : 404;
 const run = async t => { const jobs = []; await w.scheduled({ scheduledTime: t }, env, { waitUntil: p => jobs.push(p) }); await Promise.all(jobs); };
 const n0 = new Date(); const tomorrow = Date.UTC(n0.getUTCFullYear(), n0.getUTCMonth(), n0.getUTCDate() + 1, 0, 15);
 await run(n0.getTime());
 const sameDay = store.has("summary:public") ? JSON.parse(store.get("summary:public")) : null;
 await run(tomorrow); const first = store.get("summary:public"); await run(tomorrow);
-const res = await w.fetch(new Request("https://x/summary"), env);
+const served = (await w.fetch(new Request("https://x/summary"), env)).status;
 const months = [...store.keys()].filter(k => k.startsWith("month:"));
-console.log(JSON.stringify({ codes, early, sameDayGames: sameDay ? sameDay.Games.length : -1, status: res.status, cache: res.headers.get("cache-control"), twice: first === store.get("summary:public"),
-  summary: await res.json(), overview: JSON.parse(store.get("summary:overview")), months: months.length, monthTtl: ttl[months[0]], stored: [...store.entries()].filter(([k]) => k.startsWith("sub:")).map(([, v]) => JSON.parse(v)) }));
+console.log(JSON.stringify({ codes, early, sameDayGames: sameDay ? sameDay.Games.length : -1, served, twice: first === store.get("summary:public"),
+  summary: JSON.parse(store.get("summary:public")), overview: JSON.parse(store.get("summary:overview")), months: months.length, monthTtl: ttl[months[0]], stored: [...store.entries()].filter(([k]) => k.startsWith("sub:")).map(([, v]) => JSON.parse(v)) }));
 '@)
         Push-Location $tmp; try{ $sout=& $node.Source $srun $pin 2>&1 | Out-String }finally{ Pop-Location }
         $sr=$sout | ConvertFrom-Json
         Assert-That (@($sr.codes | Where-Object { $_ -ne 200 }).Count -eq 0) ('every test result, the 5.28.8 ones too, is accepted: {0}' -f (@($sr.codes) -join ','))
-        Assert-That ($sr.early -eq 404 -and $sr.sameDayGames -eq 0 -and $sr.status -eq 200 -and [string]$sr.cache -match 'public') ('no summary before the first run, today''s results wait for the day to end, then a public /summary: {0}/{1}/{2}' -f $sr.early,$sr.sameDayGames,$sr.status)
+        Assert-That ($sr.early -eq 404 -and $sr.sameDayGames -eq 0 -and $sr.served -eq 404) ('no summary before the first run, today''s results wait for the day to end, and the summary is never served (only kept in KV): {0}/{1}/{2}' -f $sr.early,$sr.sameDayGames,$sr.served)
         Assert-That ([bool]$sr.twice -and $sr.months -eq 1 -and ([int64]$sr.monthTtl % 86400) -eq 0 -and [int64]$sr.monthTtl -gt (([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())+63000000)) ('a day is folded once; the month''s totals go 2 years after its newest result, at a day''s end ({0} months)' -f $sr.months)
         $sg=@($sr.summary.Games); $qa=$sg | Where-Object { $_.Game -eq 'QaGame' -and $_.RamBand -eq '16' }
         Assert-That ($null -ne $qa -and [int]$qa.Pcs -eq 4 -and [double]$qa.LowFreeGB -eq 6 -and @($sg | Where-Object { $_.Game -eq 'TwoPcGame' }).Count -eq 0 -and @($sg | Where-Object { $_.Game -eq 'Marvel Rivals' -and [int]$_.Pcs -eq 3 }).Count -eq 1) ('summary: groups of 3+ PCs only, one name per game, zeros not counted: {0}' -f (ConvertTo-Json $sg -Compress))
@@ -369,6 +380,10 @@ console.log(JSON.stringify({ codes, early, sameDayGames: sameDay ? sameDay.Games
         $built=Get-Content -LiteralPath $bout -Raw | ConvertFrom-Json
         $norm={ param($x) ConvertTo-Json -InputObject @($x) -Depth 8 -Compress }
         Assert-That ((& $norm $built.Games) -eq (& $norm $sg)) ('Games: the server''s summary equals the builder''s: {0} vs {1}' -f (& $norm $sg),(& $norm $built.Games))
+        $hv=@{}; foreach($r in $sg){ if([string]$r.Game -like 'Half*'){ $hv[[string]$r.Game]=$r } }
+        Assert-That ($hv.Count -eq 4 -and [double]$hv.HalfHours.Hours -eq 1.1 -and [double]$hv.HalfTops.TopUpsPerHour -eq 0.13 -and [double]$hv.HalfLow.LowFreeGB -eq 0.3 -and [double]$hv.HalfHot.HotLaptopShare -eq 0.13 -and [double]$hv.HalfHot.HotDesktopShare -eq 0.13) ('halves round away from zero on the server: {0}' -f (ConvertTo-Json @($hv.Values) -Compress))
+        $bh=@{}; foreach($r in @($built.Games)){ if([string]$r.Game -like 'Half*'){ $bh[[string]$r.Game]=$r } }
+        Assert-That ($bh.Count -eq 4 -and [double]$bh.HalfHours.Hours -eq 1.1 -and [double]$bh.HalfTops.TopUpsPerHour -eq 0.13 -and [double]$bh.HalfLow.LowFreeGB -eq 0.3 -and [double]$bh.HalfHot.HotLaptopShare -eq 0.13 -and [double]$bh.HalfHot.HotDesktopShare -eq 0.13) ('... and the same in the builder: {0}' -f (ConvertTo-Json @($bh.Values) -Compress))
         Assert-That ((& $norm $built.Cpus) -eq (& $norm $sr.summary.Cpus) -and @($sr.summary.Cpus).Count -eq 1 -and [int]@($sr.summary.Cpus)[0].Contributors -eq 3) ('Cpus: the server''s summary equals the builder''s: {0} vs {1}' -f (& $norm $sr.summary.Cpus),(& $norm $built.Cpus))
         'Results server check: ran with Node.js'
     }else{ 'Results server check: skipped (no Node.js)' }
@@ -478,7 +493,19 @@ console.log(JSON.stringify({ codes, early, sameDayGames: sameDay ? sameDay.Games
         if($Uri -match '/keys\?'){ return [pscustomobject]@{result=@([pscustomobject]@{name='sub:2026-12-14:b'});result_info=[pscustomobject]@{cursor=''}} }
         if($Uri -match 'sub%3A2026-12-14%3Aa$'){ return '{"Kind":"yumram-game-sessions","Games":[{"Game":"A"}]}' }
         return [pscustomobject]@{Kind='yumram-game-sessions';Games=@([pscustomobject]@{Game='B'})} }
-    $kv=@(Read-YumResultsKv -Account 'acct1' -Namespace 'ns1' -Token 'read-only-test' -Invoke $kvStub)
+    $keepTok=$env:YUMRAM_KV_READ_TOKEN
+    try{
+        $env:YUMRAM_KV_READ_TOKEN=''
+        $noTok=''; try{ [void](Read-YumResultsKv -Account 'acct1' -Namespace 'ns1' -Invoke $kvStub) }catch{ $noTok=$_.Exception.Message }
+        Assert-That ($noTok -match 'YUMRAM_KV_READ_TOKEN' -and $script:KvCalls.Count -eq 0) 'Without YUMRAM_KV_READ_TOKEN nothing is asked.'
+        $env:YUMRAM_KV_READ_TOKEN='read-only-test'
+        $kv=@(Read-YumResultsKv -Account 'acct1' -Namespace 'ns1' -Invoke $kvStub)
+        $one=Read-YumResultsKvValue -Account 'acct1' -Namespace 'ns1' -Key 'sub:2026-12-14:a' -Invoke $kvStub
+    }finally{ $env:YUMRAM_KV_READ_TOKEN=$keepTok }
+    Assert-That ([string]$one.Games[0].Game -eq 'A') 'Read-YumResultsKvValue reads one key.'
+    Assert-That (-not (Get-Command Read-YumResultsKv).Parameters.ContainsKey('Token') -and -not ([IO.File]::ReadAllText((Join-Path $repo 'Tools\Show-CommunityGames.ps1'))).Contains('-Token')) 'The token is never a parameter (it would land in PowerShell''s history).'
+    $bsrc=[IO.File]::ReadAllText((Join-Path $repo 'Tools\Build-CommunityKnowledge.ps1'))
+    Assert-That ($bsrc -match "Read-YumResultsKvValue -Account \`$Account -Namespace \`$Namespace -Key 'summary:public'" -and $bsrc -notmatch 'SummaryUrl|/summary') 'The builder reads summary:public through the KV API, never a public address.'
     Assert-That ($kv.Count -eq 2 -and [string]$kv[0].Games[0].Game -eq 'A' -and [string]$kv[1].Games[0].Game -eq 'B') ('Read-YumResultsKv reads every page and value ({0}).' -f $kv.Count)
     Assert-That (@($script:KvCalls | Where-Object { $_ -notmatch '^https://api\.cloudflare\.com/client/v4/accounts/acct1/storage/kv/namespaces/ns1/' -or $_ -notmatch 'Bearer read-only-test$' }).Count -eq 0 -and @($script:KvCalls | Where-Object { $_ -match 'prefix=sub%3A' }).Count -eq 2) ('Only Cloudflare''s KV API, with the token in the header: {0}' -f ($script:KvCalls -join ' | '))
     'CommunityGamesTest passed.'

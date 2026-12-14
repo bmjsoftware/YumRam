@@ -159,8 +159,8 @@ kept off.
 - Results are **private**. The server has no page and no download that gives out one person's results. Only the YUMRAM
   maintainer can look into the store, through Cloudflare's own tools, with a read-only key that is never in the app or
   in this repository.
-- Once a day the server combines the results itself. What it and YUMRAM publish is only **combined numbers from 3 or
-  more PCs** (for example, the best CPU care level for a kind of processor, or how much memory a game leaves free on
+- Once a day the server combines the results itself and keeps the combined numbers in its private store; it shows
+  nothing to anyone. What YUMRAM publishes (one file on GitHub) is only **combined numbers from 3 or more PCs** (for example, the best CPU care level for a kind of processor, or how much memory a game leaves free on
   16 GB PCs), never one person's result. The server keeps these combined numbers per month; they are deleted 2 years
   after the month's newest result. Facts about the processor that are published with it
   (laptop or desktop, how many cores and cache groups) are what most of those PCs said, never one PC's answer.
