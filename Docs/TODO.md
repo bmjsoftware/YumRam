@@ -42,6 +42,38 @@ Committed locally, waiting for the weekly push:
 
 ## To do
 
+### Filed after 5.28.9 shipped (CEO, 2026-12-14)
+
+- [ ] **Reproducible release builds** (about 2-3 h). Building the same commit twice gives different files today, so the
+  post-publish check has to compare the unpacked files one by one instead of whole-file SHA-256s.
+  - Zip entry times come from the checkout's file times (Tools\Build-Release.ps1, `$entry.LastWriteTime`). Use one fixed
+    time instead, the commit's own time (`git log -1 --format=%cI`).
+  - The stock .NET Framework compiler (csc 4.x, C# 5) has no /deterministic switch (checked 2026-12-14). Each build gets
+    a new PE time stamp and a new module ID in YUMRAM.exe, and the installer carries the zip. So either zero those fields
+    after compiling (and test that the exe still runs and its hash is then stable), or add Tools\Compare-Release.ps1,
+    which ignores just those fields. Done = two builds of one commit give the same SHA256SUMS, or the compare tool
+    says "same" with nothing ignored but those fields.
+- [ ] **5.29.0 - the real-time file guard skips YUMRAM's own update, safely** (about 3 h with tests). The file guard
+  watches %TEMP% and scans every file YUMRAM unpacks into `%TEMP%\YUMRAM-update-<version>-<12 hex>\` while it updates
+  itself (QA 2026-12-14: 5.28.8's scanner found nothing in the 5.28.9 package, so no harm today). Skip a file only when
+  both hold: the folder is the work folder this YUMRAM itself made this time (Test-YumUpdateWorkPath, never just a
+  matching name), and the file's SHA-256 matches the checked package (the signed manifest's zip, Add-YumTrustedUpdateExe).
+  Tests: a copy of the folder name elsewhere is still scanned; a file changed inside the real folder is still scanned;
+  the same YUMRAM.exe copied to another Temp folder is still flagged by the process Guard (QA's 3/3 check stays).
+- [ ] **5.30.0 - "Enjoying YUMRAM?" ask for a GitHub star** (owner idea via CEO; about 1 day with tests and QA's word
+  check). Rules (GitHub's Acceptable Use Policies: automated or rewarded stars are rank abuse):
+  - YUMRAM never stars anything itself, never asks for a GitHub login or token, and never rewards a star. Everyone gets
+    the same buttons (no "happy users only" gating).
+  - A small banner on the Overview, NOT a pop-up window. It shows once, and only after real value: 7+ days since install
+    AND a good moment (a clean that freed 1 GB or more, 3 games played with YUMRAM, or a finished clean scan). Never
+    during a game, and never right after an error or a failed step.
+  - Text: "Enjoying YUMRAM? A star on GitHub helps other people find it." Buttons: "Star on GitHub" (opens
+    github.com/bmjsoftware/YumRam), "Something's not right" (a new GitHub issue, or Discussions), "Not now" (once more
+    after 30+ days, at most 2 times ever), "Don't ask again".
+  - A "Star YUMRAM on GitHub" link always in About and Settings.
+  - Only a local record of what was clicked; nothing is sent. The privacy page needs no change (a site opens only when
+    clicked).
+
 ### Do it ourselves (user 2026-12-11: "whole point of the program is to do it itself like OCCT ... not rely on other programs")
 
 Audit of every place YUMRAM hands a job to another program or product (Windows' own parts - winget, Windows Update,
