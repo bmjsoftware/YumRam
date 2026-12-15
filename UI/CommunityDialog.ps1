@@ -57,18 +57,63 @@ function Test-YumShareReAskWaiting {
     try{ $cfg=Get-YumCommunityConfig; return ([bool]$cfg.ShareResults -and $cfg.Endpoint -match '^https://' -and -not (Test-YumGamesShareListAgreed)) }catch{ return $false }
 }
 
+function Test-YumShareOffByUpdate {
+    # 5.29.0 (CEO, case b): 5.28.9 joined the two old switches into one. Someone who had exactly ONE of them on was
+    # switched OFF and is to be asked again (Convert-YumShareSwitches). Only that leaves sharing off, not asked, with
+    # CommunityShareFrom set - every answer (yes, no, the switch, Stop sharing) marks it asked. So this needs no new
+    # setting and also finds PCs 5.28.9 already moved over.
+    try{
+        $c=$script:Yum.Config; $cfg=Get-YumCommunityConfig
+        if([bool]$cfg.ShareResults -or $cfg.Endpoint -notmatch '^https://'){ return $false }
+        $asked=$false; try{ $asked=[bool]$c['CommunityShareAsked'] }catch{}
+        $from=''; try{ $from=[string]$c['CommunityShareFrom'] }catch{}
+        return (-not $asked -and -not [string]::IsNullOrWhiteSpace($from))
+    }catch{ return $false }
+}
+
 function Request-YumShareReAskAtStart {
     # 5.29.0 (CEO, friends' sharing): the one-time question was only asked right after a new game, with the window open,
     # in the same run - someone who keeps YUMRAM in the tray never saw it, and nothing was ever sent while Settings said
     # "on". Now, once per start, a waiting question is queued: it shows the next time the window is on screen (no game
-    # running), and Settings shows "Paused" with a button for it. Returns $true when it queued it.
+    # running), and Settings says why with a button for it. Both 5.28.9 cases: (a) on, the longer list not agreed yet
+    # ("Paused"); (b) turned off by the 5.28.9 update. Returns $true when it queued it.
     if([bool]$script:Yum['CommunityReAskQueued']){ return $false }
     $script:Yum['CommunityReAskQueued']=$true
-    if(-not (Test-YumShareReAskWaiting)){ return $false }
-    try{ Write-YumLog 'Community: game results are paused - YUMRAM waits for your answer about the few new numbers it shares (it asks when its window is open; or Settings > Privacy and data).' }catch{}
+    if(Test-YumShareReAskWaiting){
+        try{ Write-YumLog 'Community: game results are paused - YUMRAM waits for your answer about the few new numbers it shares (it asks when its window is open; or Settings > Privacy and data).' }catch{}
+    }elseif(Test-YumShareOffByUpdate){
+        try{ Write-YumLog 'Community: game results are off - the 5.28.9 update turned sharing off until you look at the new list of what is shared (it asks when its window is open; or Settings > Privacy and data).' }catch{}
+    }else{ return $false }
     $script:Yum['CommunityGamesPending']=$true; $script:Yum['CommunityGamesNextTry']=[datetime]::UtcNow
     return $true
 }
+
+function Invoke-YumShareReview {
+    # 5.29.0: Settings' "Review ..." button - the same question window as the one asked by itself, with the exact text of
+    # what will be shared; nothing changes without the person's own answer there. Returns $true for yes.
+    $p=Get-YumSharePayloads
+    if(Test-YumShareReAskWaiting){ return [bool](Show-YumCommunityShareDialog -ReAsk -Reason $script:YumShareReAskReason -Games $p.Games -Bench $p.Bench) }
+    if(Test-YumShareOffByUpdate){ return [bool](Show-YumCommunityShareDialog -Reason $script:YumShareOffByUpdateReason -Games $p.Games -Bench $p.Bench) }
+    return $false
+}
+
+function Update-YumShareSettingsRow {
+    # 5.29.0: Settings > Privacy and data - the line under "Share my game results" and the review button (shown only
+    # while a question waits for the person's answer).
+    param($Last,$Button,$Switch=$null)
+    try{ if($null -ne $Last){ $Last.Text=(Get-YumCommunityShareStatusText) } }catch{}
+    try{ if($null -ne $Switch){ $Switch.IsChecked=[bool](Get-YumCommunityConfig).ShareResults } }catch{}
+    try{
+        if($null -ne $Button){
+            if(Test-YumShareReAskWaiting){ $Button.Content='Review and keep sharing…'; $Button.Visibility='Visible' }
+            elseif(Test-YumShareOffByUpdate){ $Button.Content='Review what is shared…'; $Button.Visibility='Visible' }
+            else{ $Button.Visibility='Collapsed' }
+        }
+    }catch{}
+}
+
+$script:YumShareReAskReason='You share your game results. YUMRAM now also shares the few numbers below that help tell what makes games stutter.'
+$script:YumShareOffByUpdateReason='You shared one of the two kinds of game results. YUMRAM 5.28.9 made them one switch and turned it off until you look at what it shares now.'
 
 function Get-YumCommunityLastSharedText {
     # Settings › Privacy and data, under the switch: "Last shared: <date, time>, 2 games" or "Nothing shared yet."
@@ -90,6 +135,7 @@ function Get-YumCommunityShareStatusText {
     # is paused until the person answers, and the last try that did not work (newer than the last send that did).
     $parts=New-Object System.Collections.Generic.List[string]
     if(Test-YumShareReAskWaiting){ $parts.Add('Paused: nothing is sent until you look at the few new numbers YUMRAM shares - press "Review and keep sharing".') }
+    elseif(Test-YumShareOffByUpdate){ $parts.Add('Off: the 5.28.9 update turned it off until you look at the new list of what is shared - press "Review what is shared".') }
     $parts.Add((Get-YumCommunityLastSharedText))
     $c=$script:Yum.Config
     $why=''; $at=''; $ok=''; try{ $why=[string]$c['CommunityLastProblem']; $at=[string]$c['CommunityLastProblemAt']; $ok=[string]$c['CommunityLastSharedAt'] }catch{}
@@ -497,10 +543,23 @@ function Invoke-YumCommunityAfterGame {
                 return $false
             }
             if($null -ne $script:Yum.GameSession){ return $false }
-            [void](Show-YumCommunityShareDialog -ReAsk -Reason 'You share your game results. YUMRAM now also shares the few numbers below that help tell what makes games stutter.' -Games $p.Games -Bench $p.Bench)
+            [void](Show-YumCommunityShareDialog -ReAsk -Reason $script:YumShareReAskReason -Games $p.Games -Bench $p.Bench)
             return $true
         }
         if($cfg.ShareResults){ [void](Send-YumCommunityGamesNow); return $true }
+        if(Test-YumShareOffByUpdate){
+            # 5.29.0 (CEO, case b): turned off by the 5.28.9 update - asked when the window is next on screen (no game
+            # running), not only after 3 new games; the question shows exactly what is shared, both kinds.
+            $w=$script:Yum.Window
+            if($null -eq $w -or -not $w.IsVisible -or $w.WindowState -eq [System.Windows.WindowState]::Minimized){
+                if(-not [bool]$script:Yum['CommunityReAskLogged']){ $script:Yum['CommunityReAskLogged']=$true; try{ Write-YumLog 'Community: game results not shared - the 5.28.9 update turned sharing off until you answer (it asks when its window is open).' }catch{} }
+                return $false
+            }
+            if($null -ne $script:Yum.GameSession){ return $false }
+            $p=Get-YumSharePayloads
+            [void](Show-YumCommunityShareDialog -Reason $script:YumShareOffByUpdateReason -Games $p.Games -Bench $p.Bench)
+            return $true
+        }
         $asked=$false; try{ $asked=[bool]$c['CommunityShareAsked'] }catch{}
         if($asked){ return $true }
         if($cfg.Endpoint -notmatch '^https://'){ return $true }   # 5.28.7: no point asking before the results server is live

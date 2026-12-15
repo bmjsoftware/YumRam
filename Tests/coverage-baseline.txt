@@ -435,7 +435,6 @@ Update-YumGameCard
 Update-YumGpuRing
 Update-YumGraph
 Update-YumMemoryRing
-Update-YumNoticesUi
 Update-YumReclaimButtons
 Update-YumReclaimResultUI
 Update-YumUiFromSnapshot
