@@ -1,6 +1,6 @@
 # Changelog
 
-# YUMRAM 5.29.0 — Updates that always land, shared results that say why
+# YUMRAM 5.29.0 — Updates that land, shared results that say why
 
 - **The loading bar stays on its own page.** If you left a page while it was still working (for example a scan) for
   the Overview, Settings, About, Reclaim center or What's running, its loading bar could stay over that page's cards

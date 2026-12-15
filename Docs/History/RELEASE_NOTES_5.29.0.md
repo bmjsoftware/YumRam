@@ -1,4 +1,4 @@
-## YUMRAM 5.29.0 - Updates that always land, shared results that say why
+## YUMRAM 5.29.0 - Updates that land, shared results that say why
 
 > **Windows may say "Windows protected your PC" when you run the installer. YUMRAM is not a virus.** Windows shows this for new programs that are not code-signed yet (signing is applied for). Click **More info**, then **Run anyway**. You can check the download against `SHA256SUMS.txt` below, and all the code is on this page to read.
 
