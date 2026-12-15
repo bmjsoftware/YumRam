@@ -141,6 +141,12 @@ not from games you own.
 
 ## 3. What is never stored
 
+A correction (December 15, 2026, UTC): our hosting provider (Cloudflare) had request logging switched on for the game
+results server, and those logs can include the IP address of a PC that sends results (or anything else that contacts
+that server). We switched them off on December 15, 2026 at 00:33 UTC. Entries already kept are deleted automatically
+within 7 days. The YUMRAM program has no access to these logs, and the game results we keep never contain your address.
+<!-- CEO, 2026-12-15: remove this correction on or after 2026-12-23 (Docs/TODO.md). -->
+
 - **Your IP address.** It is used only to allow at most 5 results per address per day. For that, the server mixes the
   address with the date and that day's random "salt" and keeps only the scrambled result (a SHA-256 hash) next to a
   counter. The salt is made fresh each day and deleted at the end of the next UTC day (24 to 48 hours later). After that,
