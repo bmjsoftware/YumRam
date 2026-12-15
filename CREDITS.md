@@ -9,6 +9,8 @@ bmjsoftware@gmail.com and we will change it right away.
 
 | Name | Where | How they helped |
 |---|---|---|
-| `@userxnom` | dev.to | Ideas for the virus scanner: spot drivers that are signed but known to be harmful, and a lasting test against false alarms. |
+| `@userxnom` | dev.to | Suggested two ideas for the virus scanner: spotting drivers that are signed but known to be harmful, and a lasting test set that guards against false alarms. Thank you for helping make the scanner safer! |
+| Sir Penguin | Discord | Told us that the files a removed program left behind looked like part of its description, and that the remove button was hard to find. That led to leftovers getting their own clear window right after an uninstall in YUMRAM 5.28.4 - thank you! |
+| fyuziekun | Discord | Tested YUMRAM's game CPU settings in a real game, and that test showed us shared game results were not arriving. That helped us find the old address they were going to, and since YUMRAM 5.28.7 they go to our own results server - thank you! |
 
 Third-party software and services YUMRAM uses are listed under **About > Licence and credits** and in `LICENSE`.
