@@ -1,0 +1,32 @@
+# YUMRAM results server: the Cloudflare Worker "yumram-results" (Docs/COMMUNITY.md, "Results server").
+#
+# Logging stays OFF (CEO, 2026-12-15). Cloudflare's request logs can hold the IP address of whoever contacts the
+# server (cf-connecting-ip), and Docs/SHARED-DATA.md says we never keep it. Invocation logs stay off too, so that
+# switching "Logs" on in the dashboard cannot bring them back by itself. Turning any of it on again (logs, invocation
+# logs, traces, Logpush, a Tail Worker) is a privacy change: update the privacy page first and get the CEO's OK.
+# Tests\WorkerLogsOffTest.ps1 fails if this file stops saying so.
+#
+# Today the Worker is deployed by pasting community-worker.js in the dashboard, which does not read this file. After
+# ANY deploy, read the setting back: Worker > Settings > Observability, Logs off and nothing else switched on.
+# Before the first deploy with wrangler from this folder, copy the compatibility date from the dashboard (Worker >
+# Settings > Runtime) into compatibility_date below. Until then wrangler refuses to deploy (not a date), so a deploy
+# cannot quietly change the runtime.
+
+name = "yumram-results"
+main = "community-worker.js"
+compatibility_date = "COPY-FROM-DASHBOARD"
+workers_dev = true
+
+[observability]
+enabled = false
+
+[observability.logs]
+enabled = false
+invocation_logs = false
+
+[triggers]
+crons = ["15 0 * * *"]
+
+[[kv_namespaces]]
+binding = "RESULTS"
+id = "71af381156b947bf9e8d70e80f8a82c1"

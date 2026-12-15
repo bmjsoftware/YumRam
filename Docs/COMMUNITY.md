@@ -69,12 +69,23 @@ and only until your own PC has measured games — your own measurements always w
 3. **Storage › KV › Create namespace** (e.g. `yumram-results`) and bind it to the worker as `RESULTS`.
 4. Worker **Settings › Triggers › Cron Triggers**: add one a day, `15 0 * * *` (00:15 UTC). It folds each finished day
    into the month's totals (`month:<yyyy-mm>`, read once) and writes `summary:public` and `summary:overview` (both
-   private; nothing is served). Leave Workers logging off. 5.28.9: the `EXPORT_TOKEN` secret is no longer used - delete it.
+   private; nothing is served). Workers logging stays off (see **Logging** below). 5.28.9: the `EXPORT_TOKEN` secret is no longer used - delete it.
    Free-plan limits: KV writes (1,000 a day) are reached first, at about 490 results a day (each result writes its
    counter and itself); the daily job's own work is a few reads and 2-3 writes.
 5. Deploy and note the URL (e.g. `https://yumram-results.<you>.workers.dev`).
 6. Ship it as the default `CommunityEndpoint` in `Config/default-config.json` (no path; YUMRAM adds `/submit`). Done in
    5.28.7: `https://yumram-results.bmjsoftware.workers.dev`. `Tests\NetworkInventoryTest.ps1` allows only that address.
+
+**Logging (CEO, 2026-12-15).** Cloudflare's request logs can hold the IP address of whoever contacts the server, and
+SHARED-DATA.md says we never keep it. So in **Worker › Settings › Observability**, Logs is off, and "Include invocation
+logs" and "Persist logs" are unticked too (otherwise switching Logs on brings them straight back). Traces, Logpush and
+Tail Workers stay off as well. `Server/wrangler.toml` pins all of this for wrangler deploys; `Tests\WorkerLogsOffTest.ps1`
+fails if it stops doing so.
+- **After any deploy** (a paste in the dashboard or `wrangler deploy`), open **Worker › Settings › Observability** and
+  read it back: Logs off, invocation logs and persist unticked, nothing else switched on. Note the new version ID and
+  that the read-back was done.
+- **Turning Worker logging back on is a privacy change.** It needs the privacy page (and SHARED-DATA.md) updated first
+  and the CEO's OK. Not even for debugging: use a test Worker without real users instead.
 Collect and publish:
 
 ```powershell
