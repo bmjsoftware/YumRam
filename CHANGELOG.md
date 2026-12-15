@@ -7,8 +7,9 @@
   and text. Every page now has its own bar, shown only while that page works. Thanks for reporting this.
 - **Installing a version over a test build of the same number now updates everything.** With "start without a
   prompt" on, YUMRAM runs from an admin-only copy. That copy compared only the version number, so a setup with the
-  same number left it on the old files. It now checks every program file and is rebuilt when one differs. An update
-  still never asks Windows an extra time. Thanks for reporting this.
+  same number left it on the old files. It now checks every program file and is rebuilt when one differs. Updates
+  from inside YUMRAM still never ask Windows an extra time; after installing with the setup, YUMRAM asks Windows once
+  to rebuild the copy. Thanks for reporting this.
 - **Shared game results: YUMRAM now says why nothing was sent.** Thanks for reporting this.
   - If you shared results with an earlier version, YUMRAM asks once about the few new numbers it shares now. That
     question used to come only right after a game, with the window open; if YUMRAM stayed in the tray, nothing was
@@ -26,7 +27,7 @@
     the log.
 - **Test builds always make way for the release.** Test builds now carry a version such as 5.29.0-r1 (About shows
   it), which counts as older than 5.29.0, so the update check offers and installs the release. Going back from a test
-  build never holds the release back.
+  build no longer holds the release back (from 5.28.9 or older, press Install and restart once).
 - **The real-time file guard no longer checks YUMRAM's own update while it is unpacked.** It skips only the files
   YUMRAM itself has just checked against the signed fingerprint, and only while they are unchanged. A copy anywhere
   else, a changed file or a file added to the update folder is still checked.
@@ -36,11 +37,12 @@
     say "repaired").
   - Startup apps and Start later: "Windows refused the change" only when Windows really refused; any other problem
     says "Could not change it" with the reason.
-- **Release files can be rebuilt exactly.** Building the same version twice now gives the same files, so anyone can
-  check that a release was built from its published source.
-- **Privacy: the results server keeps no request logs.** Cloudflare's request logs for it were on until
-  December 15, 2026; they are off now and stay off (see SHARED-DATA.md).
-- **Thanks:** Sir Penguin and fyuziekun are now in About > Thanks.
+- **Release files can be rebuilt exactly.** Building the same version twice now gives the same files, which makes it
+  possible to check a release against its published source.
+- **Privacy: the results server's request logs are switched off.** Cloudflare's request logs for it were on until
+  December 15, 2026 (00:33 UTC); they are off now and stay off, and older entries are deleted automatically by
+  December 22 (see SHARED-DATA.md).
+- **Thanks:** to Sir Penguin and fyuziekun on Discord - both are now in About > Thanks.
 
 Not in this release: making a first full virus scan faster still (#59), and the VPN block across Fast Startup and
 hibernate on a real PC. Both continue in a later update.
