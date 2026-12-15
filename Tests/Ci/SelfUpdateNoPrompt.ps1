@@ -8,7 +8,7 @@
 #      --apply-update (no restart)
 #   4  afterwards: install and copy are the candidate, equal file by file, program-files.sha256 matches, the task still
 #      starts the copy - and the user's YUMRAM (the new code) finds nothing to ask Windows about: no prompt
-#   5  control: one changed program file in the copy - now it WOULD ask (so this check can see the difference)
+#   5  control: the copy one program file behind the install - now it WOULD ask (so this check can see the difference)
 # Not like a real PC (also in the job summary): the runner is already administrator (no UAC question exists here); the
 # signed update manifest is stood in by the feed's own SHA-256 (signing keys never go to CI). The download, unpacking,
 # file list, copy refresh and the updater itself are YUMRAM's real code.
@@ -147,10 +147,11 @@ try{
     Check $tok "4 task \YUMRAM still starts the copy's start.cmd as administrator" $td
     $v=Invoke-NpHelper 'state' '4-after'
     Check (-not $v.NoPromptProblem -and -not $v.Error -and $v.Mode -eq 'NoPrompt') "4 G10: the user's YUMRAM ($newVer) finds nothing to ask Windows about - the next start uses the task, NO Windows Yes" ("'{0}'" -f $v.NoPromptProblem)
-    # ---- 5: control - a copy that did NOT come along would be refused (this check sees the difference)
-    $cf=Join-Path $prot 'UI\Themes.ps1'; $keep=[IO.File]::ReadAllBytes($cf)
-    try{ Add-Content -LiteralPath $cf -Value '# G10 control: a copy that differs' -Encoding UTF8; $c=Invoke-NpHelper 'state' '5-control' }finally{ [IO.File]::WriteAllBytes($cf,$keep) }
-    Check ([bool]$c.NoPromptProblem) '5 control: with one copy file different, the user''s YUMRAM WOULD ask (so step 4 is a real check)' ("'{0}'" -f $c.NoPromptProblem)
+    # ---- 5: control - had the copy NOT come along, the user's YUMRAM would ask: it compares ITS program files with the
+    # copy's list (as in NoPromptRefresh B), so one install file that the copy does not have makes it refuse the task
+    $cf=Join-Path $dir 'UI\Themes.ps1'; $keep=[IO.File]::ReadAllBytes($cf)
+    try{ Add-Content -LiteralPath $cf -Value '# G10 control: the copy does not have this' -Encoding UTF8; $c=Invoke-NpHelper 'state' '5-control' }finally{ [IO.File]::WriteAllBytes($cf,$keep) }
+    Check ([bool]$c.NoPromptProblem) '5 control: with the copy one file behind the install, the user''s YUMRAM WOULD ask (so step 4 is a real check)' ("'{0}'" -f $c.NoPromptProblem)
     $summary.Add("- $baseVer -> $newVer, updated by the admin-only copy itself.")
 }catch{ $fails++; Say ('FAIL stopped: '+$_.Exception.Message) }
 finally{ try{ Stop-Yum }catch{} }
