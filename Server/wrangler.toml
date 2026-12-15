@@ -8,13 +8,12 @@
 #
 # Today the Worker is deployed by pasting community-worker.js in the dashboard, which does not read this file. After
 # ANY deploy, read the setting back: Worker > Settings > Observability, Logs off and nothing else switched on.
-# Before the first deploy with wrangler from this folder, copy the compatibility date from the dashboard (Worker >
-# Settings > Runtime) into compatibility_date below. Until then wrangler refuses to deploy (not a date), so a deploy
-# cannot quietly change the runtime.
+# compatibility_date is the one production runs (CEO read it in the dashboard, Worker > Settings > Runtime, 2026-12-15:
+# 2026-12-12, no compatibility flags), so a wrangler deploy does not quietly change the runtime.
 
 name = "yumram-results"
 main = "community-worker.js"
-compatibility_date = "COPY-FROM-DASHBOARD"
+compatibility_date = "2026-12-12"
 workers_dev = true
 
 [observability]
