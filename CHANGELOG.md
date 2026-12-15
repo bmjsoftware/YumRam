@@ -4,12 +4,12 @@
 
 - **The loading bar stays on its own page.** If you left a page while it was still working (for example a scan) for
   the Overview, Settings, About, Reclaim center or What's running, its loading bar could stay over that page's cards
-  and text. Every page now has its own bar, shown only while that page works. Thanks for reporting this.
+  and text. Every page now has its own bar, shown only while that page works.
 - **Installing a version over a test build of the same number now updates everything.** With "start without a
   prompt" on, YUMRAM runs from an admin-only copy. That copy compared only the version number, so a setup with the
   same number left it on the old files. It now checks every program file and is rebuilt when one differs. Updates
   from inside YUMRAM still never ask Windows an extra time; after installing with the setup, YUMRAM asks Windows once
-  to rebuild the copy. Thanks for reporting this.
+  to rebuild the copy.
 - **Shared game results: YUMRAM now says why nothing was sent.** Thanks for reporting this.
   - If you shared results with an earlier version, YUMRAM asks once about the few new numbers it shares now. That
     question used to come only right after a game, with the window open; if YUMRAM stayed in the tray, nothing was
