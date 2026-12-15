@@ -273,6 +273,24 @@ function New-YumGameSessionsPayload {
 
 $script:YumCommunityMaxGames=40   # Test-YumGameSessionsPayload and Server\community-worker.js: 1 to 40 games a send
 
+# 5.29.1 (owner via CEO, "never stop sending"): the fields people already agreed to with "Share how my games run"
+# (YUMRAM 5.28.8). Until they say yes to the few new numbers 5.28.9 added, their results keep going out with only these.
+$script:YumGamesOldListGameFields=@('Game','CareLevel','Sessions','Minutes','CpuAvg','CpuMax','GpuMax','LowestFreeGB','TopUps','HottestC','OnBattery')
+$script:YumGamesOldListMachineFields=@('Cpu','CpuKey','Cores','Threads','Hybrid','Laptop','Windows','Gpu','RamGB')
+
+function ConvertTo-YumGamesOldList {
+    # A game result with only the 5.28.8 fields (the order kept); $null stays $null. Pure - nothing is sent here.
+    param($Payload)
+    if($null -eq $Payload){ return $null }
+    $pick={ param($o,[string[]]$keep) $r=[ordered]@{}; foreach($k in $keep){ if(Test-YumHasField $o $k){ $r[$k]=$o.$k } }; $r }
+    $out=[ordered]@{}
+    foreach($k in @(Get-YumFieldNames $Payload)){
+        if($k -eq 'Machine'){ $out.Machine=& $pick $Payload.Machine $script:YumGamesOldListMachineFields }
+        elseif($k -eq 'Games'){ $out.Games=@(@($Payload.Games) | ForEach-Object { & $pick $_ $script:YumGamesOldListGameFields }) }
+        else{ $out[$k]=$Payload.$k }
+    }
+    return $out
+}
 function Select-YumGameSessionsToSend {
     # 5.29.0 (QA, #103): what one send carries - the OLDEST game sessions whose result fits the results server (at most
     # 40 games and $script:YumCommunityMaxBytes as sent). Before, a heavy player could be over the limit and refused on

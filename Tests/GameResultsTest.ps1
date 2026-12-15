@@ -97,20 +97,28 @@ try{
     ConvertTo-Json -InputObject @($s4) -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8
     $c['CommunityEndpoint']='https://results.example.test'; $c['CommunityShareResults']=$true; $c['CommunityShareAsked']=$true; $c['CommunityGamesListVersion']=$null; $c['CommunityGamesSentThrough']=''; $c['CommunityShareFrom']=''; $c['CommunitySendDay']=''
     Assert-That (-not (Test-YumGamesShareListAgreed)) 'Sharing turned on in 5.28.8: the new list is not agreed yet.'
+    # 5.29.1 (owner via CEO, "never stop sending"): nothing waits on the answer - the results go out with only the
+    # numbers agreed to in 5.28.8; the few new ones are added after a yes.
+    function Send-YumCommunityResults { param($Payload,$Poster) $script:Posted++; $script:LastSent=$Payload; [pscustomobject]@{Success=$true;Reason='ok'} }
     $r=Send-YumCommunityGamesNow
-    Assert-That (-not $r.Tried -and $script:Posted -eq 0) 'Nothing is sent before the answer.'
+    $sent=(ConvertTo-YumCommunityText -Payload $script:LastSent) | ConvertFrom-Json
+    $gf=@($sent.Games[0].PSObject.Properties.Name); $mf=@($sent.Machine.PSObject.Properties.Name)
+    Assert-That ($r.Tried -and $r.Success -and $script:Posted -eq 1) 'Sent before any answer (the numbers agreed to before).'
+    Assert-That (@($gf | Where-Object { $_ -notin $script:YumGamesOldListGameFields }).Count -eq 0 -and @($mf | Where-Object { $_ -notin $script:YumGamesOldListMachineFields }).Count -eq 0) ('Only the 5.28.8 fields: {0} / {1}' -f ($gf -join ','),($mf -join ','))
+    Assert-That (-not ($gf -contains 'FreedGB') -and -not ($gf -contains 'PowerMode') -and -not ($gf -contains 'VramPeakPct') -and ($gf -contains 'Minutes') -and ($gf -contains 'HottestC')) 'None of the new numbers; the old ones are there.'
     $script:Yum.Window=$null
-    Assert-That (-not (Invoke-YumCommunityAfterGame) -and $script:Asked.Count -eq 0) 'Window hidden: asked later.'
+    Assert-That (-not (Invoke-YumCommunityAfterGame) -and $script:Asked.Count -eq 0 -and $script:Posted -eq 1) 'Window hidden: the question waits; nothing new to send.'
     $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Normal}; $script:Yum.GameSession=$null
-    Assert-That ((Invoke-YumCommunityAfterGame) -and $script:Asked.Count -eq 1 -and $script:Asked[0][0] -and $script:Posted -eq 0) 'Asked once again (Keep sharing / Stop sharing), nothing sent.'
+    Assert-That ((Invoke-YumCommunityAfterGame) -and $script:Asked.Count -eq 1 -and $script:Asked[0][0] -and [bool]$c['CommunityShareResults']) 'Window on screen: the question about the new numbers is offered once; sharing stays on.'
     Set-YumCommunityChoice -On $false
-    Assert-That (-not [bool]$c['CommunityShareResults'] -and [bool]$c['CommunityShareAsked'] -and $script:Posted -eq 0) 'Stop sharing (or closing the window): off, never asked again.'
-    Assert-That (@(Get-YumGameSessionsForSharing -Since (Get-YumGamesShareSince)).Count -eq 0) 'Stop sharing drops the games not sent yet - none of them is ever sent.'
-    $c['CommunityGamesListVersion']=1; $c['CommunityShareResults']=$true; $c['CommunityShareFrom']=''
+    Assert-That (-not [bool]$c['CommunityShareResults'] -and [bool]$c['CommunityShareAsked']) 'An explicit "off" (the plain question''s No thanks, or Settings) still turns it off.'
+    Assert-That (@(Get-YumGameSessionsForSharing -Since (Get-YumGamesShareSince)).Count -eq 0) 'Off drops the games not sent yet - none of them is ever sent.'
+    $c['CommunityGamesListVersion']=1; $c['CommunityShareResults']=$true; $c['CommunityShareFrom']=''; $c['CommunityGamesSentThrough']=''; $c['CommunityLastGamesSendAt']=$null
     Set-YumCommunityChoice -On $true
-    Assert-That ([bool]$c['CommunityShareResults'] -and (Test-YumGamesShareListAgreed) -and $script:Posted -eq 1) 'Keep sharing: on, agreed, and sent.'
+    $sent=(ConvertTo-YumCommunityText -Payload $script:LastSent) | ConvertFrom-Json
+    Assert-That ([bool]$c['CommunityShareResults'] -and (Test-YumGamesShareListAgreed) -and $script:Posted -eq 2 -and @($sent.Games[0].PSObject.Properties.Name) -contains 'PowerMode') 'Add the new numbers: on, agreed, and sent with them.'
     $ra=Get-YumCommunityShareDialogText -ReAsk -Games ($okText | ConvertFrom-Json) -Reason 'x'
-    Assert-That ($ra.Yes -eq 'Keep sharing' -and $ra.No -eq 'Stop sharing' -and $ra.ViewText.Contains('free memory at the start') -and $ra.ViewText.Contains('power mode')) 'The re-ask and the first ask show the new list in words.'
+    Assert-That ($ra.Yes -eq 'Add the new numbers' -and $ra.No -eq 'Not now' -and $ra.ViewText.Contains('free memory at the start') -and $ra.ViewText.Contains('power mode')) 'The re-ask and the first ask show the new list in words.'
 
     # 5.28.9 (owner, CEO): "Share my game results" ticked in Settings with nothing played or measured yet - the same
     # question, the list of both kinds, "Nothing played yet" / "Nothing measured yet"; No thanks or closing leaves it off.

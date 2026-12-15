@@ -139,6 +139,7 @@ try{
     $afterOn=(& $mk 'AfterOn' 0); $afterOn.Started=$tOff.AddMinutes(5).ToString('o')
     & $writeGames (@($old3)+@($newGame,$notSent,$afterOn))
     $c['CommunityShareResults']=$true   # on again (as after a later yes)
+    $c['CommunityLastGamesSendAt']=[datetime]::UtcNow.AddMinutes(-15).ToString('o')   # 5.29.1: a later yes - the 10-minute gap is over
     $r=Send-YumCommunityGamesNow
     Assert-That ($r.Tried -and $script:Posted.Count -eq 1 -and (Get-YumCommunityLastSharedText) -match ', 1 game\.$' -and [string]$c['CommunityGamesSentThrough'] -eq $afterOn.Started) ('On again: only the game played after it was turned back on is sent - never the one not sent before "off" ({0}).' -f (Get-YumCommunityLastSharedText))
     # b) both off and answered: nothing is sent or asked, for either kind
@@ -162,7 +163,7 @@ try{
     $sx=[IO.File]::ReadAllText((Join-Path $repo 'UI\Xaml\Settings.xaml'))
     Assert-That ($sx.Contains('x:Name="CommunityShareResults" Content="Share my game results, to help games run better (opt-in)"') -and -not $sx.Contains('CommunityGamesShareEnabled') -and -not $sx.Contains('CommunityShareEnabled')) 'Privacy and data: ONE switch, "Share my game results".'
     $detail=[regex]::Match($sx,'x:Name="CommunityShareResults"[^>]*/>\s*<TextBlock Text="([^"]*(?:&quot;[^"]*)*)"').Groups[1].Value.Replace('&quot;','"')
-    foreach($w in "the game's name","play time","CPU and graphics load","lowest free memory","memory top-ups","hottest reading","CPU care level","graphics card","memory size","laptop or desktop","Windows build","YUMRAM version","CPU model and layout","frame rates","no ID","at most 5 times a day","privately to the YUMRAM results server","only combined numbers from 3 or more PCs","Nothing already sent can be linked to you (no ID)","Turning it off stops sending at once"){
+    foreach($w in "the game's name","play time","CPU and graphics load","lowest free memory","memory top-ups","hottest reading","CPU care level","graphics card","memory size","laptop or desktop","Windows build","YUMRAM version","CPU model and layout","frame rates","no ID","new results are sent by themselves after each game","privately to the YUMRAM results server","only combined numbers from 3 or more PCs","Nothing already sent can be linked to you (no ID)","Turning it off stops sending at once"){
         Assert-That ($detail.Contains($w)) ('Settings says what is sent and how: "{0}" ({1})' -f $w,$detail)
     }
     $intro=Get-YumShareResultsIntro
