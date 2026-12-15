@@ -19,7 +19,9 @@ lowest free memory, memory top-ups, the hottest reading and the CPU care level i
 
 Sharing is one on/off choice. Once you said yes, new sessions are sent by themselves after each game you play (5.29.1:
 at least 10 minutes apart and at most 20 times a day; the results server takes 30 a day per internet address; games
-beyond that go with the next send) and never twice. The list of numbers may grow: YUMRAM always shows you what is new,
+beyond that go with the next send). A result counts as shared only once the results server has confirmed it, so YUMRAM
+never sends one again on purpose; if that confirmation is lost on the way (a timeout or a dropped connection), the same
+result can arrive more than once. The list of numbers may grow: YUMRAM always shows you what is new,
 once, before it is added (a notice with "OK" and "Turn off sharing"; closing it is OK), and you can turn sharing off any
 time in Settings › Privacy and data.
 There is no manual send: Settings › Privacy and data › "See what is shared" only shows it, in plain words with the exact text one click away. Without a results
