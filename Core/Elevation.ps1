@@ -340,7 +340,7 @@ function Install-YumProtectedCopy {
     [void][IO.Directory]::CreateDirectory((Join-Path $prot 'Runtime\Temp'))
     [IO.File]::WriteAllText((Join-Path $prot 'install-root.txt'),([string]$InstallRoot).TrimEnd('\'),(New-Object Text.UTF8Encoding $false))
     [IO.File]::WriteAllText((Join-Path $prot 'start.cmd'),(Get-YumProtectedStartText -ProtectedRoot $prot),[Text.Encoding]::ASCII)
-    # 5.30.0: the copy's own program files, as copied - Get-YumProtectedCopyProblem compares it with the user's YUMRAM.
+    # 5.29.0: the copy's own program files, as copied - Get-YumProtectedCopyProblem compares it with the user's YUMRAM.
     $kept=Get-YumProgramFileList -Root $prot
     $diff=Get-YumProgramListProblem -ListText $kept -Root $src; if($diff){ throw ('The admin-only copy did not get the same program files ({0}).' -f $diff) }
     [IO.File]::WriteAllText($list,$kept,[Text.Encoding]::ASCII)
