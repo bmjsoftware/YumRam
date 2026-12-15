@@ -46,7 +46,7 @@ Committed locally, waiting for the weekly push:
 
 ### Filed after 5.28.9 shipped (CEO, 2026-12-14)
 
-- [ ] **Reproducible release builds** (about 2-3 h). Building the same commit twice gives different files today, so the
+- [x] **Reproducible release builds** (about 2-3 h). Building the same commit twice gives different files today, so the
   post-publish check has to compare the unpacked files one by one instead of whole-file SHA-256s.
   - Zip entry times come from the checkout's file times (Tools\Build-Release.ps1, `$entry.LastWriteTime`). Use one fixed
     time instead, the commit's own time (`git log -1 --format=%cI`).
