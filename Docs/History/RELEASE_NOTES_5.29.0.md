@@ -45,9 +45,4 @@
 Not in this release: making a first full virus scan faster still (#59), and the VPN block across Fast Startup and
 hibernate on a real PC. Both continue in a later update.
 
-## Known issues
-
-- **Full virus scan on PCs with many files still takes over an hour on a typical PC.** Quick scans and scans of a
-  single folder check far fewer files and finish much sooner. Faster full scans continue in a later update (#59).
-
 If YUMRAM helps you, a star on GitHub helps other people find it.
