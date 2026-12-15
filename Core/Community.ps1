@@ -93,6 +93,10 @@ function Get-YumMajorityMachine {
 }
 
 function ConvertTo-YumCommunityText { param($Payload) return (ConvertTo-Json -InputObject $Payload -Depth 6) }
+# 5.29.0 (CEO, friends' sharing): what goes over the wire - the same text without the layout spaces. Windows PowerShell's
+# layout made 20 games 17 KB, over the results server's 16 KB limit, so such a PC was refused on every try.
+function ConvertTo-YumCommunitySendText { param($Payload) return (ConvertTo-Json -InputObject $Payload -Depth 6 -Compress) }
+$script:YumCommunityMaxBytes=16384   # Server\community-worker.js MAX_BYTES
 
 # ---------------------------------------------------------------- 5.28.7: real games people play (opt-in)
 # Only what helps tune games per kind of PC (the user's rule: collect the necessary, nothing else).
@@ -201,6 +205,16 @@ function Get-YumGameSessionsForSharing {
     return @($list | Where-Object { $null -ne $_ -and [double]$_.Minutes -ge 1 -and (Test-YumGameSessionShareable $_) -and $(try{ [datetime]::Parse([string]$_.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() -gt $after }catch{ $false }) })
 }
 
+function Get-YumGameSessionsKeptHere {
+    # 5.29.0 (CEO, friends' sharing): the game sessions after -Since that are never shared (Local: not from a game store's
+    # library and not a game YUMRAM knows). Only so the log can say why nothing was sent - they still never leave the PC.
+    param([string]$Since='')
+    $list=@()
+    try{ $p=Get-YumGameSessionPath; if(Test-Path -LiteralPath $p){ $list=@(Read-YumJsonList -Path $p) } }catch{ $list=@() }
+    $after=[datetime]::MinValue; if($Since){ try{ $after=[datetime]::Parse($Since,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }catch{} }
+    return @($list | Where-Object { $null -ne $_ -and [double]$_.Minutes -ge 1 -and -not (Test-YumGameSessionShareable $_) -and $(try{ [datetime]::Parse([string]$_.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() -gt $after }catch{ $false }) })
+}
+
 function New-YumGameSessionsPayload {
     # The exact text that would be shared about the games played on this PC, or $null when there is nothing.
     param([object[]]$Sessions,$Machine=(Get-YumCommunityMachine),[string]$Gpu=(Get-YumCommunityGpuName),[int]$RamGB=(Get-YumCommunityRamGB))
@@ -242,6 +256,9 @@ function New-YumGameSessionsPayload {
         if($null -ne $pm){ $row.PowerMode=[string]$pm.Name }
         if($vram.Count){ $row.VramPeakPct=ConvertTo-YumFiveStep (($vram | Measure-Object -Maximum).Maximum) }
         if($commit.Count){ $row.CommitPeakPct=ConvertTo-YumFiveStep (($commit | Measure-Object -Maximum).Maximum) }
+        # 5.29.0 (CEO): a game the checks would refuse is left out on its own (logged) - it no longer stops the whole share.
+        $why=Test-YumGameSessionRow -Game $row -PersonalWords $personal
+        if($why){ try{ Write-YumLog ('Community: {0} left out of the shared game results - {1}.' -f $name,$why) }catch{}; continue }
         $rows.Add($row)
     }
     if($rows.Count -eq 0){ return $null }
@@ -341,28 +358,59 @@ function Test-YumGameSessionsPayload {
         # is "not measured": accepted, and never counted (New-YumGameKnowledge, Get-YumMeasuredValue).
         if((Test-YumHasField $m 'RamGB') -and [double]$m.RamGB -gt 4096){return 'impossible RAM size'}
         $gs=@($Payload.Games); if($gs.Count -lt 1 -or $gs.Count -gt 40){return 'wrong number of games'}
-        foreach($g in $gs){
-            if([string]$g.Game -notmatch '^[A-Za-z0-9 ._+\-]{1,60}$'){return 'bad game name'}
-            if(Test-YumNameHasPersonal -Name ([string]$g.Game) -Words $PersonalWords){return 'game name holds a user or PC name'}
-            if([string]$g.CareLevel -notin $script:YumCareLevels){return 'bad CPU care level'}
-            if([int]$g.Sessions -lt 1 -or [int]$g.Sessions -gt 1000){return 'bad session count'}
-            if([int]$g.Minutes -lt 1 -or [int]$g.Minutes -gt 100000){return 'bad minutes'}
-            foreach($k in 'CpuAvg','CpuMax','GpuMax'){ $v=& $val $g $k; if($null -ne $v -and "$v" -ne '' -and [double]$v -gt 100){return ('bad {0}' -f $k)} }
-            $v=& $val $g 'HottestC'; if($null -ne $v -and "$v" -ne '' -and [double]$v -gt 0 -and ([double]$v -lt 5 -or [double]$v -gt 125)){return 'bad temperature'}
-            $v=& $val $g 'LowestFreeGB'; if($null -ne $v -and "$v" -ne '' -and [double]$v -gt 4096){return 'bad free RAM'}
-            # 5.28.9 (CEO, I4): the same checks as Server\community-worker.js - numbers in range, fixed choices, nothing else.
-            $has={ param($n) Test-YumHasField $g $n }
-            if((& $has 'FreedGB') -and ([double]$g.FreedGB -lt 0 -or [double]$g.FreedGB -gt 100000)){return 'bad freed memory'}
-            if((& $has 'StartFreeGB') -and ([double]$g.StartFreeGB -lt 0 -or [double]$g.StartFreeGB -gt 4096 -or ([double]$g.StartFreeGB*2) -ne [math]::Floor([double]$g.StartFreeGB*2))){return 'bad start free memory'}
-            if((& $has 'GpuCheck') -and [string]$g.GpuCheck -cnotin $script:YumGpuCheckStates){return 'bad graphics check'}
-            if((& $has 'Priority') -and $g.Priority -isnot [bool]){return 'bad priority'}
-            if((& $has 'PowerMode') -and [string]$g.PowerMode -cnotin $script:YumPowerModes){return 'bad power mode'}
-            foreach($k in 'VramPeakPct','CommitPeakPct'){ if((& $has $k) -and ([double]$g.$k -lt 0 -or [double]$g.$k -gt 100 -or ([double]$g.$k % 5) -ne 0)){return ('bad {0}' -f $k)} }
-            $known=@('Game','CareLevel','Sessions','Minutes','CpuAvg','CpuMax','GpuMax','LowestFreeGB','TopUps','HottestC','OnBattery','FreedGB','StartFreeGB','GpuCheck','Priority','PowerMode','VramPeakPct','CommitPeakPct')
-            foreach($p in @(Get-YumFieldNames $g)){ if($p -notin $known){ return ('unexpected field {0}' -f $p) } }
-        }
+        foreach($g in $gs){ $why=Test-YumGameSessionRow -Game $g -PersonalWords $PersonalWords; if($why){ return $why } }
         return ''
     }catch{ return ('unreadable: {0}' -f $_.Exception.Message) }
+}
+
+function Test-YumGameSessionRow {
+    # One game of a shared result: '' when it may be sent, else why not. 5.29.0: its own function, so the builder can leave
+    # out one bad game instead of the whole share being refused (Test-YumGameSessionsPayload still checks them all).
+    param($Game,[string[]]$PersonalWords=$null)
+    try{
+        if($null -eq $PersonalWords){ $PersonalWords=@(Get-YumPersonalWords) }
+        $g=$Game
+        $val={ param($o,[string]$n) if(Test-YumHasField $o $n){ $o.$n }else{ $null } }
+        if($null -eq $g){ return 'empty game' }
+        if([string]$g.Game -notmatch '^[A-Za-z0-9 ._+\-]{1,60}$'){return 'bad game name'}
+        if(Test-YumNameHasPersonal -Name ([string]$g.Game) -Words $PersonalWords){return 'game name holds a user or PC name'}
+        if([string]$g.CareLevel -notin $script:YumCareLevels){return 'bad CPU care level'}
+        if([int]$g.Sessions -lt 1 -or [int]$g.Sessions -gt 1000){return 'bad session count'}
+        if([int]$g.Minutes -lt 1 -or [int]$g.Minutes -gt 100000){return 'bad minutes'}
+        foreach($k in 'CpuAvg','CpuMax','GpuMax'){ $v=& $val $g $k; if($null -ne $v -and "$v" -ne '' -and [double]$v -gt 100){return ('bad {0}' -f $k)} }
+        $v=& $val $g 'HottestC'; if($null -ne $v -and "$v" -ne '' -and [double]$v -gt 0 -and ([double]$v -lt 5 -or [double]$v -gt 125)){return 'bad temperature'}
+        $v=& $val $g 'LowestFreeGB'; if($null -ne $v -and "$v" -ne '' -and [double]$v -gt 4096){return 'bad free RAM'}
+        # 5.28.9 (CEO, I4): the same checks as Server\community-worker.js - numbers in range, fixed choices, nothing else.
+        $has={ param($n) Test-YumHasField $g $n }
+        if((& $has 'FreedGB') -and ([double]$g.FreedGB -lt 0 -or [double]$g.FreedGB -gt 100000)){return 'bad freed memory'}
+        if((& $has 'StartFreeGB') -and ([double]$g.StartFreeGB -lt 0 -or [double]$g.StartFreeGB -gt 4096 -or ([double]$g.StartFreeGB*2) -ne [math]::Floor([double]$g.StartFreeGB*2))){return 'bad start free memory'}
+        if((& $has 'GpuCheck') -and [string]$g.GpuCheck -cnotin $script:YumGpuCheckStates){return 'bad graphics check'}
+        if((& $has 'Priority') -and $g.Priority -isnot [bool]){return 'bad priority'}
+        if((& $has 'PowerMode') -and [string]$g.PowerMode -cnotin $script:YumPowerModes){return 'bad power mode'}
+        foreach($k in 'VramPeakPct','CommitPeakPct'){ if((& $has $k) -and ([double]$g.$k -lt 0 -or [double]$g.$k -gt 100 -or ([double]$g.$k % 5) -ne 0)){return ('bad {0}' -f $k)} }
+        $known=@('Game','CareLevel','Sessions','Minutes','CpuAvg','CpuMax','GpuMax','LowestFreeGB','TopUps','HottestC','OnBattery','FreedGB','StartFreeGB','GpuCheck','Priority','PowerMode','VramPeakPct','CommitPeakPct')
+        foreach($p in @(Get-YumFieldNames $g)){ if($p -notin $known){ return ('unexpected field {0}' -f $p) } }
+        return ''
+    }catch{ return ('unreadable: {0}' -f $_.Exception.Message) }
+}
+
+function Get-YumServerRefusal {
+    # 5.29.0 (CEO, friends' sharing): the results server's own answer when it said no - "400: care", "413: too large" - from
+    # the error WebClient throws (any exception in the chain with a Response). '' when there is no server answer
+    # (offline, a name that does not resolve, a timeout).
+    param($Exception)
+    $e=$Exception
+    for($i=0; $null -ne $e -and $i -lt 6; $i++){
+        $r=$null; try{ if($e.PSObject.Properties['Response']){ $r=$e.Response } }catch{}
+        if($null -ne $r){
+            $code=0; try{ $code=[int]$r.StatusCode }catch{}
+            $word=''
+            try{ $sr=New-Object IO.StreamReader($r.GetResponseStream()); try{ $body=$sr.ReadToEnd() }finally{ $sr.Dispose() }; if($body -match '"error"\s*:\s*"([^"]{1,60})"'){ $word=$Matches[1] } }catch{}
+            if($code -gt 0){ return ('{0}{1}' -f $code,$(if($word){': '+$word}else{''})) }
+        }
+        $e=$e.InnerException
+    }
+    return ''
 }
 
 function Send-YumCommunityResults {
@@ -372,7 +420,9 @@ function Send-YumCommunityResults {
     $bad=if($games){ Test-YumGameSessionsPayload -Payload $Payload }else{ Test-YumCommunityPayload -Payload $Payload }
     if($bad){ return [pscustomobject]@{Success=$false;Reason=('Not sent: {0}.' -f $bad)} }
     $cfg=Get-YumCommunityConfig
-    $text=ConvertTo-YumCommunityText -Payload $Payload
+    $text=ConvertTo-YumCommunitySendText -Payload $Payload   # 5.29.0: without layout spaces (same content as shown)
+    $bytes=[Text.Encoding]::UTF8.GetByteCount($text)
+    if($bytes -gt $script:YumCommunityMaxBytes){ return [pscustomobject]@{Success=$false;Reason=('Not sent: too much for one send ({0} bytes; the results server takes {1}).' -f $bytes,$script:YumCommunityMaxBytes)} }
     if($cfg.Endpoint -match '^https://'){
         if($null -eq $Poster){ $Poster={ param($url,$body)
             [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -381,7 +431,12 @@ function Send-YumCommunityResults {
             # Only the YUMRAM results server's own answer counts as shared (a placeholder page answers anything).
             if($resp -notmatch '"ok"\s*:\s*true'){ return [pscustomobject]@{Success=$false;Reason='The YUMRAM results server did not confirm it. Nothing was marked as shared.'} }
             try{Write-YumLog ('Community: shared {0} ({1}, {2} rows).' -f $(if($games){'game results'}else{'game benchmark results'}),$Payload.Machine.Cpu,@($(if($games){$Payload.Games}else{$Payload.Results})).Count)}catch{}; return [pscustomobject]@{Success=$true;Reason=$(if($games){'Thanks - this helps YUMRAM keep games running smoothly on PCs like yours.'}else{'Thank you - your results were shared. Everyone with a similar CPU benefits from the next community update.'})} }
-        catch{ return [pscustomobject]@{Success=$false;Reason=('Could not reach the YUMRAM results server: {0}' -f $_.Exception.Message)} }
+        catch{
+            # 5.29.0: the server's own reason when it answered no, so the log says what was wrong.
+            $no=Get-YumServerRefusal -Exception $_.Exception
+            if($no){ return [pscustomobject]@{Success=$false;Reason=('The YUMRAM results server refused it ({0}). Nothing was marked as shared.' -f $no)} }
+            return [pscustomobject]@{Success=$false;Reason=('Could not reach the YUMRAM results server: {0}' -f $_.Exception.Message)}
+        }
     }
     # No server configured: nothing leaves this PC (5.28.7: shared results are never put on GitHub).
     return [pscustomobject]@{Success=$false;NoServer=$true;Reason='Sharing starts once the YUMRAM results server is live. Nothing was sent.'}

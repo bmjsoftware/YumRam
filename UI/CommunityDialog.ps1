@@ -35,6 +35,39 @@ function Set-YumCommunityLastShared {
     param([string]$What)
     Update-YumConfigValue -Name CommunityLastSharedAt -Value ((Get-Date).ToUniversalTime().ToString('o'))
     Update-YumConfigValue -Name CommunityLastSharedWhat -Value $What
+    Update-YumConfigValue -Name CommunityLastProblem -Value ''   # 5.29.0: a send that worked clears the last problem
+}
+
+function Set-YumCommunityProblem {
+    # 5.29.0 (CEO, friends' sharing): a send that did not work is no longer only a log line - Settings shows it under
+    # "Last shared", and once a day a notice says so (the next game tries again). Nothing is sent for it.
+    param([string]$Reason,[switch]$NoToast)
+    $r=([string]$Reason).Trim(); if($r.Length -gt 200){ $r=$r.Substring(0,200) }
+    Update-YumConfigValue -Name CommunityLastProblem -Value $r
+    Update-YumConfigValue -Name CommunityLastProblemAt -Value ((Get-Date).ToUniversalTime().ToString('o'))
+    if($NoToast){ return }
+    $day=[datetime]::UtcNow.ToString('yyyy-MM-dd'); $shown=''; try{ $shown=[string]$script:Yum.Config['CommunityProblemToastDay'] }catch{}
+    if($shown -eq $day){ return }
+    Update-YumConfigValue -Name CommunityProblemToastDay -Value $day
+    try{ Show-YumToast -Kind 'Warn' -Text ('Your game results could not be shared this time: {0} YUMRAM tries again after your next game. Details: Settings > Privacy and data.' -f $(if($r -match '[.!?]$'){$r}else{$r+'.'})) }catch{}
+}
+
+function Test-YumShareReAskWaiting {
+    # 5.29.0: sharing is on, but nothing is sent until the person answers the one-time question about the longer list.
+    try{ $cfg=Get-YumCommunityConfig; return ([bool]$cfg.ShareResults -and $cfg.Endpoint -match '^https://' -and -not (Test-YumGamesShareListAgreed)) }catch{ return $false }
+}
+
+function Request-YumShareReAskAtStart {
+    # 5.29.0 (CEO, friends' sharing): the one-time question was only asked right after a new game, with the window open,
+    # in the same run - someone who keeps YUMRAM in the tray never saw it, and nothing was ever sent while Settings said
+    # "on". Now, once per start, a waiting question is queued: it shows the next time the window is on screen (no game
+    # running), and Settings shows "Paused" with a button for it. Returns $true when it queued it.
+    if([bool]$script:Yum['CommunityReAskQueued']){ return $false }
+    $script:Yum['CommunityReAskQueued']=$true
+    if(-not (Test-YumShareReAskWaiting)){ return $false }
+    try{ Write-YumLog 'Community: game results are paused - YUMRAM waits for your answer about the few new numbers it shares (it asks when its window is open; or Settings > Privacy and data).' }catch{}
+    $script:Yum['CommunityGamesPending']=$true; $script:Yum['CommunityGamesNextTry']=[datetime]::UtcNow
+    return $true
 }
 
 function Get-YumCommunityLastSharedText {
@@ -50,6 +83,22 @@ function Get-YumCommunityLastSharedText {
         default          { 'game results' }
     }
     return ('Last shared: {0}, {1}.' -f $t.ToString('g'),$w)
+}
+
+function Get-YumCommunityShareStatusText {
+    # 5.29.0 (CEO, friends' sharing): Settings' line under the switch - "Last shared" plus, when it applies, that sharing
+    # is paused until the person answers, and the last try that did not work (newer than the last send that did).
+    $parts=New-Object System.Collections.Generic.List[string]
+    if(Test-YumShareReAskWaiting){ $parts.Add('Paused: nothing is sent until you look at the few new numbers YUMRAM shares - press "Review and keep sharing".') }
+    $parts.Add((Get-YumCommunityLastSharedText))
+    $c=$script:Yum.Config
+    $why=''; $at=''; $ok=''; try{ $why=[string]$c['CommunityLastProblem']; $at=[string]$c['CommunityLastProblemAt']; $ok=[string]$c['CommunityLastSharedAt'] }catch{}
+    if(-not [string]::IsNullOrWhiteSpace($why) -and -not [string]::IsNullOrWhiteSpace($at)){
+        $pt=$null; try{ $pt=[datetime]::Parse($at,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) }catch{}
+        $okt=[datetime]::MinValue; try{ if($ok){ $okt=[datetime]::Parse($ok,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) } }catch{}
+        if($null -ne $pt -and $pt.ToUniversalTime() -gt $okt.ToUniversalTime()){ $parts.Add(('Last try did not work ({0}): {1}' -f $pt.ToLocalTime().ToString('g'),$why)) }
+    }
+    return ($parts -join ' ')
 }
 
 function Get-YumShareResultsIntro {
@@ -371,7 +420,7 @@ function Send-YumCommunityBenchNow {
     $payload=New-YumCommunityPayload -Knowledge (Get-YumCpuKnowledge)
     if($null -eq $payload){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing to send'} }
     $r=Send-YumCommunityResults -Payload $payload
-    if($r.Success){ Add-YumCommunitySend; Set-YumCommunityLastShared -What 'bench' }else{ try{ Write-YumLog ('Community: benchmark results not shared this time - {0}' -f $r.Reason) }catch{} }
+    if($r.Success){ Add-YumCommunitySend; Set-YumCommunityLastShared -What 'bench' }else{ try{ Write-YumLog ('Community: benchmark results not shared this time - {0}' -f $r.Reason) }catch{}; Set-YumCommunityProblem -Reason $r.Reason -NoToast }
     return [pscustomobject]@{Tried=$true;Success=[bool]$r.Success;Reason=[string]$r.Reason}
 }
 
@@ -383,12 +432,20 @@ function Send-YumCommunityGamesNow {
     if(-not $cfg.ShareResults -or $cfg.Endpoint -notmatch '^https://'){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='sharing is off or the results server is not live'} }
     if(-not (Test-YumGamesShareListAgreed)){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='waiting for your answer about the new list of what is shared'} }   # 5.28.9 (I4)
     if((Get-YumCommunitySendsToday) -ge $script:YumCommunityDailySends){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='already sent 5 times today - the next send takes these too'} }
+    # 5.29.0 (CEO, friends' sharing): a game kept on this PC (not from a game store's library, not a game YUMRAM knows) is
+    # still never sent - but the log now says so, once per game, instead of nothing at all.
+    try{
+        if($null -eq $script:Yum['CommunityKeptLogged']){ $script:Yum['CommunityKeptLogged']=New-Object 'System.Collections.Generic.HashSet[string]' }
+        foreach($k in @(Get-YumGameSessionsKeptHere -Since (Get-YumGamesShareSince))){
+            if($script:Yum['CommunityKeptLogged'].Add(([string]$k.Name+'|'+[string]$k.Started))){ Write-YumLog ('Community: {0} stays on this PC - it is not from a game store''s library and not a game YUMRAM knows, so it is never shared.' -f [string]$k.Name) }
+        }
+    }catch{}
     $new=@(Get-YumGameSessionsForSharing -Since (Get-YumGamesShareSince))
     if($new.Count -eq 0){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
     $payload=New-YumGameSessionsPayload -Sessions $new
     if($null -eq $payload){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
     $r=Send-YumCommunityResults -Payload $payload
-    if($r.Success){ Add-YumCommunitySend; Set-YumCommunityGamesSent -Sessions $new; Set-YumCommunityLastShared -What ('games:{0}' -f @($payload.Games).Count) }else{ try{ Write-YumLog ('Community: game results not shared this time - {0}' -f $r.Reason) }catch{} }
+    if($r.Success){ Add-YumCommunitySend; Set-YumCommunityGamesSent -Sessions $new; Set-YumCommunityLastShared -What ('games:{0}' -f @($payload.Games).Count) }else{ try{ Write-YumLog ('Community: game results not shared this time - {0}' -f $r.Reason) }catch{}; Set-YumCommunityProblem -Reason $r.Reason }
     return [pscustomobject]@{Tried=$true;Success=[bool]$r.Success;Reason=[string]$r.Reason}
 }
 
@@ -434,7 +491,11 @@ function Invoke-YumCommunityAfterGame {
             $p=Get-YumSharePayloads
             if($null -eq $p.Games){ return $true }
             $w=$script:Yum.Window
-            if($null -eq $w -or -not $w.IsVisible -or $w.WindowState -eq [System.Windows.WindowState]::Minimized){ return $false }
+            if($null -eq $w -or -not $w.IsVisible -or $w.WindowState -eq [System.Windows.WindowState]::Minimized){
+                # 5.29.0: said once per run in the log - before, nothing at all showed that sending waited for an answer.
+                if(-not [bool]$script:Yum['CommunityReAskLogged']){ $script:Yum['CommunityReAskLogged']=$true; try{ Write-YumLog 'Community: game results not shared this time - waiting for your answer about the few new numbers YUMRAM shares (it asks when its window is open).' }catch{} }
+                return $false
+            }
             if($null -ne $script:Yum.GameSession){ return $false }
             [void](Show-YumCommunityShareDialog -ReAsk -Reason 'You share your game results. YUMRAM now also shares the few numbers below that help tell what makes games stutter.' -Games $p.Games -Bench $p.Bench)
             return $true
