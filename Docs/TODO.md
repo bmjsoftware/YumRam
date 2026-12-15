@@ -55,7 +55,7 @@ Committed locally, waiting for the weekly push:
     after compiling (and test that the exe still runs and its hash is then stable), or add Tools\Compare-Release.ps1,
     which ignores just those fields. Done = two builds of one commit give the same SHA256SUMS, or the compare tool
     says "same" with nothing ignored but those fields.
-- [ ] **5.29.0 - the real-time file guard skips YUMRAM's own update, safely** (about 3 h with tests). The file guard
+- [x] **5.29.0 - the real-time file guard skips YUMRAM's own update, safely** (about 3 h with tests). The file guard
   watches %TEMP% and scans every file YUMRAM unpacks into `%TEMP%\YUMRAM-update-<version>-<12 hex>\` while it updates
   itself (QA 2026-12-14: 5.28.8's scanner found nothing in the 5.28.9 package, so no harm today). Skip a file only when
   both hold: the folder is the work folder this YUMRAM itself made this time (Test-YumUpdateWorkPath, never just a

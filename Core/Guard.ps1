@@ -293,6 +293,8 @@ function Test-YumFileGuardCandidate {
     if($fi.Length -gt 200MB){ return 'over 200 MB' }
     if(($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ return 'a link' }
     if(($fi.Attributes -band [IO.FileAttributes]::Offline) -ne 0 -or ([int]$fi.Attributes -band 0x400000) -ne 0){ return 'online-only' }
+    # 5.29.0: YUMRAM's own update while it unpacks - only that folder, only files unchanged since the signed check.
+    try{ if((Get-Command Test-YumOwnUpdateFile -ErrorAction SilentlyContinue) -and (Test-YumOwnUpdateFile -Path $Path)){ return 'YUMRAM''s own checked update' } }catch{}
     return ''
 }
 

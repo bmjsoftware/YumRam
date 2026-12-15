@@ -589,6 +589,54 @@ function Test-YumUpdateWorkPath {
     return ($f.Substring($t.Length) -match '^YUMRAM-update-[0-9][0-9.]*(-[0-9a-f]{12})?\\')
 }
 
+# ------------------------------------------------------------------ 5.29.0 (TODO, CEO 2026-12-14): the real-time file
+# guard watches %TEMP% and scanned every file YUMRAM unpacks there while it updates itself. A file is skipped only when
+# BOTH hold: it is in the work folder THIS YUMRAM made for THIS update (kept in memory - no file or folder name can claim
+# it), and its SHA-256 right now is the one read from the download that matched the signed manifest. Anything else in
+# Temp - a copy of the folder name, a changed file, a file the package does not have - is scanned as before. A file
+# changed later fires the watcher again and is then hashed again (and scanned). The record goes when the update fails
+# and after an hour.
+function Register-YumUpdateWork {
+    param([Parameter(Mandatory=$true)][string]$Folder,[Parameter(Mandatory=$true)][string]$Zip,[Parameter(Mandatory=$true)][string]$ZipSha256)
+    $root=[IO.Path]::GetFullPath($Folder).TrimEnd('\')
+    $files=New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
+    $files[[IO.Path]::GetFullPath($Zip)]=$ZipSha256.ToLowerInvariant()
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $za=[IO.Compression.ZipFile]::OpenRead($Zip); $sha=[Security.Cryptography.SHA256]::Create()
+    try{
+        foreach($e in @($za.Entries)){
+            if($e.FullName.EndsWith('/')){ continue }
+            $rel=$e.FullName.Replace('/','\')
+            if($rel -match '(^|\\)\.\.(\\|$)' -or $rel.Contains(':') -or $rel.StartsWith('\')){ continue }   # never skipped (the unpacking refuses those anyway)
+            $s=$e.Open(); try{ $h=[BitConverter]::ToString($sha.ComputeHash($s)).Replace('-','').ToLowerInvariant() }finally{ $s.Dispose() }
+            $files[[IO.Path]::GetFullPath([IO.Path]::Combine($root,'staging',$rel))]=$h
+        }
+    }finally{ $sha.Dispose(); $za.Dispose() }
+    $script:Yum['UpdateWork']=[pscustomobject]@{Folder=$root;Files=$files;At=[datetime]::UtcNow}
+}
+
+function Unregister-YumUpdateWork { try{ $script:Yum['UpdateWork']=$null }catch{} }
+
+function Test-YumOwnUpdateFile {
+    # $true only for a file of the update YUMRAM is unpacking right now, unchanged (see Register-YumUpdateWork).
+    param([string]$Path)
+    $w=$null; try{ $w=$script:Yum['UpdateWork'] }catch{}
+    if($null -eq $w){ return $false }
+    try{
+        if(([datetime]::UtcNow-[datetime]$w.At).TotalMinutes -gt 60){ return $false }
+        $f=[IO.Path]::GetFullPath([string]$Path)
+        if(-not (Test-YumUpdateWorkPath -Path $f)){ return $false }
+        if(-not $f.StartsWith([string]$w.Folder+'\',[StringComparison]::OrdinalIgnoreCase)){ return $false }
+        $want=$null; if(-not $w.Files.TryGetValue($f,[ref]$want)){ return $false }
+        if(([IO.File]::GetAttributes([string]$w.Folder) -band [IO.FileAttributes]::ReparsePoint) -ne 0){ return $false }
+        $fi=New-Object IO.FileInfo $f
+        if(-not $fi.Exists -or ($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ return $false }
+        $sha=[Security.Cryptography.SHA256]::Create(); $s=New-Object IO.FileStream($f,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        try{ $h=[BitConverter]::ToString($sha.ComputeHash($s)).Replace('-','').ToLowerInvariant() }finally{ $s.Dispose(); $sha.Dispose() }
+        return ($h -ceq $want)
+    }catch{ return $false }
+}
+
 function Remove-YumOldUpdateFolders {
     # 5.28.5: every update left its work folder (the zip + a full unpacked copy) in Temp - 35 of them on a real PC.
     # Removes YUMRAM's own update folders older than an hour, except the one an update is staged in. Never follows a
@@ -641,6 +689,7 @@ function Install-YumUpdate {
         # 5.28.8 (group 7, part 4): no hashes on screen - they go to the log; the message says what happened and what to do.
         if($hash -ne ([string]$Info.Sha256).ToUpperInvariant()){ try{ Write-YumLog ('Update download refused: published SHA-256 {0}, got {1}.' -f $Info.Sha256,$hash) }catch{}; throw 'The update download was damaged, so YUMRAM didn''t install it. Nothing was changed - try again.' }
         if($hash -ne $signedSha){ try{ Write-YumLog ('Update download refused: signed SHA-256 {0}, got {1}.' -f $signedSha,$hash) }catch{}; throw 'The update download was damaged, so YUMRAM didn''t install it. Nothing was changed - try again.' }
+        Register-YumUpdateWork -Folder $work -Zip $zip -ZipSha256 $hash   # 5.29.0: the file guard skips exactly these files, unchanged
         $staging=Join-Path $work 'staging'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         # 5.28.4 (GitHub #17): unpacked with YUMRAM's checked extraction (Launcher\SafeZip.cs) into a fresh folder - no
@@ -664,6 +713,7 @@ function Install-YumUpdate {
         Invoke-YumApplyStagedUpdate -Staging $staging -NoRestart:$NoRestart -FileList $fl.Path -FileListSha256 $fl.Sha256 -ExeSha256 $fl.Exe
         return [pscustomobject]@{Success=$true;Message=('Installing {0}: YUMRAM closes now and opens again in a few seconds.' -f $Info.Latest);Staging=$staging;FileList=$fl.Path;FileListSha256=$fl.Sha256;ExeSha256=$fl.Exe}
     }catch{
+        Unregister-YumUpdateWork
         try{Write-YumLog ('Update failed: {0}' -f $_.Exception.Message)}catch{}
         return [pscustomobject]@{Success=$false;Message=(ConvertTo-YumUpdateFailText -Message $_.Exception.Message);Staging=''}   # 5.28.9 (TODO 174): plain words; the exact reason is logged above
     }
