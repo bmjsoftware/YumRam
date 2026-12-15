@@ -13,7 +13,7 @@
 // the one public output). Deploy steps: Docs/COMMUNITY.md.
 //
 // Privacy: stores only the JSON YUMRAM showed the user. The client IP is never stored; it is only used,
-// hashed with that day's own random salt, to limit submissions to 5 per address per day. The salt is made by the
+// hashed with that day's own random salt, to limit submissions to 30 per address per day (5.29.1, was 5: YUMRAM sends after each game, a home may have several PCs). The salt is made by the
 // first request of each UTC day and deleted after 48 hours, so nobody (the maintainer included) can later test an
 // address against a counter key. Every expiry is set to the end of a UTC day, so nothing stored shows a time of day:
 // the salt and the counters go at the end of the next UTC day, shared results at the end of today plus 2 years.
@@ -22,6 +22,7 @@
 // Bindings: KV namespace "RESULTS". Trigger: one Cron Trigger a day (e.g. "15 0 * * *").
 
 const MAX_BYTES = 16384;
+const PER_ADDRESS_PER_DAY = 30;   // 5.29.1 (owner via CEO): was 5
 const LEVELS = ["Off", "Gentle", "Balanced", "Strong"];
 
 function bad(msg, status = 400) { return new Response(JSON.stringify({ ok: false, error: msg }), { status, headers: { "content-type": "application/json" } }); }
@@ -337,7 +338,7 @@ export default {
       const who = await sha256((req.headers.get("cf-connecting-ip") || "") + day + (await daySalt(env, day)));
       const rlKey = `rl:${day}:${who}`;
       const n = parseInt((await env.RESULTS.get(rlKey)) || "0", 10);
-      if (n >= 5) return bad("daily limit reached", 429);
+      if (n >= PER_ADDRESS_PER_DAY) return bad("daily limit reached", 429);
       await env.RESULTS.put(rlKey, String(n + 1), { expiration: endOfTodayUtc() + ONE_DAY_SECONDS });
       await env.RESULTS.put(`sub:${day}:${crypto.randomUUID()}`, JSON.stringify(p.Kind === "yumram-game-sessions" ? cleanSessions(p) : clean(p)), { expiration: endOfTodayUtc() + KEEP_RESULTS_SECONDS });
       return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });

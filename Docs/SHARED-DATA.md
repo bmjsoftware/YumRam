@@ -147,7 +147,7 @@ that server). We switched them off on December 15, 2026 at 00:33 UTC. Entries al
 within 7 days. The YUMRAM program has no access to these logs, and the game results we keep never contain your address.
 <!-- CEO, 2026-12-15: remove this correction on or after 2026-12-23 (Docs/TODO.md). -->
 
-- **Your IP address.** It is used only to allow at most 5 results per address per day. For that, the server mixes the
+- **Your IP address.** It is used only to allow at most 30 results per address per day. For that, the server mixes the
   address with the date and that day's random "salt" and keeps only the scrambled result (a SHA-256 hash) next to a
   counter. The salt is made fresh each day and deleted at the end of the next UTC day (24 to 48 hours later). After that,
   nobody, including us, can tell which address a counter belonged to. The counters are deleted at the same time.
