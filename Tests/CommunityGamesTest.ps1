@@ -197,7 +197,7 @@ try{
     function Send-YumCommunityResults { param($Payload,$Poster,$Opener) $script:Posted+=,@('x',(ConvertTo-YumCommunityText -Payload $Payload)); [pscustomobject]@{Success=$script:SendOk;Reason=$(if($script:SendOk){'ok'}else{'server busy'})} }
     function Show-YumToast { param($Kind,$Text) }
     $c=$script:Yum.Config
-    foreach($k in 'CommunityShareAsked','CommunityGamesSentThrough','CommunityShareFrom','CommunityLastSharedAt','CommunityLastSharedWhat','CommunityShareResults','CommunityEndpoint','CommunitySendDay','CommunitySendCount'){ $c[$k]=$null }
+    foreach($k in 'CommunityShareAsked','CommunityGamesSentThrough','CommunityShareFrom','CommunityLastSharedAt','CommunityLastSharedWhat','CommunityShareResults','CommunityEndpoint','CommunitySendDay','CommunitySendCount','CommunityLastGamesSendAt'){ $c[$k]=$null }
     # 5.28.9: one switch. Off: no play session is sent (and here the window is hidden, so nothing is asked either)
     $c['CommunityEndpoint']='https://results.example.test'; $script:Yum.Window=$null
     [void](Invoke-YumCommunityAfterGame)
@@ -214,8 +214,9 @@ try{
     Assert-That ([string]$c['CommunityLastSharedWhat'] -eq 'games:3' -and (Get-YumCommunityLastSharedText) -match '^Last shared: .+, 3 games\.$') ('Settings: "Last shared" from YUMRAM''s own record: {0}' -f (Get-YumCommunityLastSharedText))
     [void](Invoke-YumCommunityAfterGame)
     Assert-That ($script:Posted.Count -eq 1) 'the same sessions are never sent twice'
-    # 5.28.8: after each game - 3 games in a row make 3 sends, each with only the new session
-    $more=@($sessions); $play={ param($name,$mins,$ago) $script:more=@($script:more)+@((& $mk $name $mins 'Balanced' $ago 30 75)); ConvertTo-Json -InputObject $script:more -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8 }
+    # 5.28.8: after each game - 3 games in a row make 3 sends, each with only the new session (5.29.1: each game here ends
+    # more than 10 minutes after the last send - the 10-minute gap itself is ShareEveryGameTest's)
+    $more=@($sessions); $play={ param($name,$mins,$ago) $c['CommunityLastGamesSendAt']=$null; $script:more=@($script:more)+@((& $mk $name $mins 'Balanced' $ago 30 75)); ConvertTo-Json -InputObject $script:more -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8 }
     $script:more=$more
     & $play 'DREADMOOR' 30 0; [void](Invoke-YumCommunityAfterGame)
     & $play 'helldivers2' 31 -0.1; [void](Invoke-YumCommunityAfterGame)
@@ -230,11 +231,12 @@ try{
     $script:SendOk=$true; & $play 'DREADMOOR' 34 -0.4; [void](Invoke-YumCommunityAfterGame)
     $sent=$script:Posted[5][1] | ConvertFrom-Json
     Assert-That ($script:Posted.Count -eq 6 -and @($sent.Games).Count -eq 1 -and $sent.Games[0].Sessions -eq 2) ('the next game takes the failed one along: {0}' -f $script:Posted[5][1])
-    # at most 5 a day (the results server's own limit): the 6th waits for the next day's first send
+    # at most 20 a day (5.29.1; was 5): once the day is full, the rest waits for the next day's first send
     Assert-That ((Get-YumCommunitySendsToday) -eq 5) 'five sends counted today'
+    $c['CommunitySendCount']=$script:YumCommunityDailySends   # the day is full
     & $play 'helldivers2' 35 -0.5; [void](Invoke-YumCommunityAfterGame)
     & $play 'helldivers2' 36 -0.6; [void](Invoke-YumCommunityAfterGame)
-    Assert-That ($script:Posted.Count -eq 6) 'no 6th send in one day'
+    Assert-That ($script:Posted.Count -eq 6) 'no more sends once the day is full'
     $c['CommunitySendDay']=[datetime]::UtcNow.AddDays(-1).ToString('yyyy-MM-dd')
     Assert-That ((Get-YumCommunitySendsToday) -eq 0) 'a new day starts at 0'
     & $play 'DREADMOOR' 37 -0.7; [void](Invoke-YumCommunityAfterGame)
@@ -250,6 +252,7 @@ try{
     # the one yes or no
     $script:Posted=@(); Set-YumCommunityChoice -On $false
     Assert-That ([bool]$c['CommunityShareAsked'] -and -not [bool]$c['CommunityShareResults'] -and $script:Posted.Count -eq 0) 'No thanks: off, nothing sent, never asked again'
+    $c['CommunityLastGamesSendAt']=$null   # 5.29.1: the yes comes more than 10 minutes after the last game send
     Set-YumCommunityChoice -On $true
     Assert-That ([bool]$c['CommunityShareAsked'] -and [bool](Get-YumCommunityConfig).ShareResults -and $script:Posted.Count -eq 1) 'Yes: on (automatic from now) and what is there is sent now'
     & {
@@ -439,7 +442,7 @@ console.log(JSON.stringify({ codes, early, sameDayGames: sameDay ? sameDay.Games
     $sh=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'Tools\Show-CommunityGames.ps1') -ExportFile $if -Pcs 2>&1 | Out-String
     Assert-That ($sh -match '5 shared game results read, 0 rejected, 1 games, 4 different PCs' -and $sh -match 'DREADMOOR') ('viewer: {0}' -f $sh)
     $dlg=[IO.File]::ReadAllText((Join-Path $repo 'UI\CommunityDialog.ps1'))
-    Assert-That ($dlg.Contains('if($r.Success){ Add-YumCommunitySend; Set-YumCommunityGamesSent -Sessions @($pick.Sessions); Set-YumCommunityLastShared') -and $dlg.Contains('if(-not $cfg.ShareResults -or $cfg.Endpoint -notmatch ''^https://''){ return')) 'only a send the results server confirms marks sessions as sent (#53)'
+    Assert-That (($dlg -match '(?m)^\s*if\(\$r\.Success\)\{ Add-YumCommunitySend;[^\r\n]*Set-YumCommunityGamesSent -Sessions @\(\$pick\.Sessions\);[^\r\n]*\}else\{') -and $dlg.Contains('if(-not $cfg.ShareResults -or $cfg.Endpoint -notmatch ''^https://''){ return')) 'only a send the results server confirms marks sessions as sent (#53)'
     # 5.28.8 (owner: "put it on github to show users exactly what is received"): Docs\SHARED-DATA.md shows each stored
     # record with exactly the fields the server's clean functions keep - no more, no fewer - and the dialog links to it.
     $sd=[IO.File]::ReadAllText((Join-Path $repo 'Docs\SHARED-DATA.md'))

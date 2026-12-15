@@ -3,7 +3,7 @@
 Sharing game results is **off** until you turn it on. One switch, **Share my game results** (Settings > Privacy and
 data), covers both kinds below. Before anything is sent, YUMRAM shows you the exact text of both ("Exactly what is
 shared") and asks once: **Yes, share automatically** or **No thanks**. Nothing is sent without that one yes. Once it is
-on, new results are sent by themselves after each game you play and after each "Measure games" (at most 5 times a day);
+on, new results are sent by themselves after each game you play and after each "Measure games" (game results at least 10 minutes apart; at most 20 sends a day);
 you never have to send anything yourself, and Settings > Privacy and data > "See what is shared" shows it any
 time, in plain words, with the exact text one click away. Turning it off stops sending at once and drops what was not sent yet.
 This page shows what the YUMRAM results
@@ -15,8 +15,12 @@ The examples below are **made up**. They show the shape of a stored result, not 
 
 ## 1. Games you played ("yumram-game-sessions")
 
-Sent after each game you play (at most 5 times a day) once you said yes to "Share my game results" (Settings >
-Privacy and data, or the question after you play or after "Measure games").
+Sent after each game you play (at least 10 minutes apart, at most 20 times a day) once you said yes to "Share my game
+results" (Settings > Privacy and data, or the question after you play or after "Measure games"). If you said yes before
+YUMRAM 5.28.9, results keep going out with only the fields you agreed to then (no FreedGB, StartFreeGB, GpuCheck,
+Priority, PowerMode, VramPeakPct or CommitPeakPct) until YUMRAM has shown you those once, in a notice on its window
+("OK" or "Turn off sharing"); from then on they are sent too. The list may grow again later: new numbers are always
+shown to you once before they are added, and you can turn sharing off any time.
 
 ```json
 {
