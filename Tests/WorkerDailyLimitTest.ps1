@@ -13,6 +13,8 @@ $src=[IO.File]::ReadAllText((Join-Path $repo 'Server\community-worker.js'))
 Assert-That ($src.Contains('const PER_ADDRESS_PER_DAY = 30;')) 'The limit is 30 sends per address per day.'
 Assert-That ($src.Contains('if (n >= PER_ADDRESS_PER_DAY) return bad("daily limit reached", 429);') -and $src -notmatch 'n >= \d') 'The check uses that one number (no second, hard-coded limit).'
 Assert-That ($src.Contains('to limit submissions to 30 per address per day')) 'The privacy note at the top says 30.'
+foreach($d in 'Docs\SHARED-DATA.md','Docs\COMMUNITY.md'){ $dt=[IO.File]::ReadAllText((Join-Path $repo $d)); Assert-That ($dt -notmatch '\b5 (results|submissions) (per address )?(a|per) day') ('{0} no longer says 5 a day.' -f $d) }
+Assert-That ([IO.File]::ReadAllText((Join-Path $repo 'Docs\SHARED-DATA.md')).Contains('at most 30 results per address per day')) 'SHARED-DATA.md says 30 per address per day.'
 Assert-That ($src.Contains('const MAX_BYTES = 16384;') -and $src.Contains('if (body.length > MAX_BYTES) return bad("too large", 413);')) 'The 16 KB limit is unchanged.'
 
 $node=Get-Command node -ErrorAction SilentlyContinue
