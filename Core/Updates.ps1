@@ -240,7 +240,7 @@ function Get-YumUpdateInfo {
         if($null -ne $cmp -and $cmp -le 0){$info.Status='UpToDate';$info.Message=('You have the latest version ({0}).' -f $shown)}
         elseif(-not $info.ZipUrl){$info.Status='Error';$info.Message=('Version {0} is out, but it has no YUMRAM zip to install. Download it from the release page.' -f $latest)}
         elseif(-not $info.Sha256){$info.Status='Error';$info.Message=('Version {0} is out, but YUMRAM can''t check it is genuine yet, so it won''t install it by itself. YUMRAM tries again later.' -f $latest)}
-        else{$info.Status='Available';$info.Message=('Version {0} is available (you have {1}).' -f $latest,$current)}
+        else{$info.Status='Available';$info.Message=('Version {0} is available (you have {1}).' -f $latest,$shown)}   # 5.29.0 (QA): the test build's -rN, as in the line above
     }catch{
         $msg=$_.Exception.Message
         if($msg -match '404'){$info.Status='NoRelease';$info.Message='No YUMRAM release has been published on GitHub yet.'}
