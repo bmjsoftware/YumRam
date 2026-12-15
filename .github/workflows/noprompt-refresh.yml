@@ -1,0 +1,56 @@
+# YUMRAM - "Start without asking" (NoPrompt): an install over it refreshes the admin-only copy; and going back from a
+# test build (-rN) keeps the published release on offer. QA 2026-12-14 (F7, CEO-approved; the -rN rollback after #98).
+# On a clean Windows runner only: the scripts in Tests/Ci create the real \YUMRAM task and the admin-only copy in Program
+# Files and run built YUMRAM.exe files, so they are not part of Run-AllTests and never run on a PC with YUMRAM.
+# Both the candidate and 5.28.9 are built from source here (no public download, so download counts stay honest).
+name: noprompt-refresh
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths: [ 'Core/Elevation.ps1', 'Core/Updates.ps1', 'App/**', 'UI/MainWindow.ps1', 'Launcher/**', 'Tools/Build-Release.ps1', 'Tests/Ci/NoPromptRefresh.ps1', 'Tests/Ci/PreReleaseRollback.ps1', '.github/workflows/noprompt-refresh.yml' ]
+permissions:
+  contents: read
+jobs:
+  noprompt-refresh:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0          # the v5.28.9 tag is needed for the base build
+      - name: Build the candidate, 5.28.9, an older build and a test build (outside the workspace)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\new"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git worktree add --detach "$env:RUNNER_TEMP\src5289" v5.28.9
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\src5289\Tools\Build-Release.ps1" -OutDir "$env:RUNNER_TEMP\base"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # The -rN rollback: today's code as an older build and as the test build 5.28.9-r11 (-AsInvoker: no UAC needed).
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -Version 5.28.7 -AsInvoker -OutDir "$env:RUNNER_TEMP\older"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -Version 5.28.9 -PreRelease r11 -AsInvoker -OutDir "$env:RUNNER_TEMP\pre"
+          exit $LASTEXITCODE
+      - name: Going back from a test build (5.28.9-r11 -> --rollback; 5.28.9 still offered)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\PreReleaseRollback.ps1 -OldZip "$env:RUNNER_TEMP\older\YUMRAM-5.28.7.zip" -PreZip "$env:RUNNER_TEMP\pre\YUMRAM-5.28.9-r11.zip" -ReleaseDir "$env:RUNNER_TEMP\base" -Out "$env:RUNNER_TEMP\noprompt\rollback-rN"
+          exit $LASTEXITCODE
+      - name: NoPrompt refresh (5.28.9 NoPrompt -> new setup /S; same version, one file changed; mutation)
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $new = Get-ChildItem "$env:RUNNER_TEMP\new\YUMRAM-Setup-*.exe" | Select-Object -First 1
+          $base = Get-ChildItem "$env:RUNNER_TEMP\base\YUMRAM-Setup-5.28.9.exe" | Select-Object -First 1
+          if (-not $new -or -not $base) { Write-Error 'a setup was not built'; exit 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\NoPromptRefresh.ps1 -Setup $new.FullName -SetupBase $base.FullName -Out "$env:RUNNER_TEMP\noprompt"
+          exit $LASTEXITCODE
+      - name: Keep the results and start logs (14 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (same pin as tests.yml)
+        with:
+          name: noprompt-refresh
+          path: ${{ runner.temp }}/noprompt
+          retention-days: 14
