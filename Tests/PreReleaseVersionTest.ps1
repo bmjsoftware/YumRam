@@ -52,6 +52,7 @@ function Invoke-YumUpdateRequest { param($Url,$OutFile) if($OutFile){ Copy-Item 
 function Confirm-YumUpdateManifest { param($Version,$ZipName) return $script:PkgSha }   # stands in for the signed manifest
 $i=Get-YumUpdateInfo
 Assert-That ($i.Status -eq 'Available' -and $i.Latest -eq '5.28.9' -and $i.Current -ceq '5.28.9-r11') ('5.28.9-r11 is offered 5.28.9 ({0}, {1} -> {2}: {3}).' -f $i.Status,$i.Current,$i.Latest,$i.Message)
+Assert-That ([string]$i.Message -ceq 'Version 5.28.9 is available (you have 5.28.9-r11).') ('The offer names the test build, not the same number twice: {0}' -f $i.Message)   # QA, 5.29.0 finals
 # ... and installs it (staged by the real Install-YumUpdate; nothing is started).
 $r=Install-YumUpdate -Info $i -NoLaunch
 Assert-That ([bool]$r.Success) ('The published 5.28.9 installs over 5.28.9-r11 ({0}).' -f $r.Message)
