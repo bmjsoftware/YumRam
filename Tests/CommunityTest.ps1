@@ -49,7 +49,9 @@ try{
     Assert-That (-not $r.Success -and $r.NoServer -and $r.Reason -match 'results server is live' -and $script:opened -eq '') 'Without a server: nothing is sent and no browser opens.'
     $script:Yum.Config['CommunityEndpoint']='https://results.example.test'
     $script:posted=$null;$r2=Send-YumCommunityResults -Payload $p -Poster { param($u,$b) $script:posted=@($u,$b); '{"ok":true}' }
-    Assert-That ($r2.Success -and $script:posted[0] -eq 'https://results.example.test/submit' -and $script:posted[1] -eq $text) 'With a server: exactly the shown text is POSTed to /submit.'
+    # 5.29.0: sent without the layout spaces (20 games went over the results server's 16 KB) - the same content as shown.
+    $same=((ConvertTo-Json -InputObject ($script:posted[1] | ConvertFrom-Json) -Depth 6) -eq (ConvertTo-Json -InputObject ($text | ConvertFrom-Json) -Depth 6))
+    Assert-That ($r2.Success -and $script:posted[0] -eq 'https://results.example.test/submit' -and $script:posted[1] -eq (ConvertTo-YumCommunitySendText -Payload $p) -and $same -and $script:posted[1].Length -lt $text.Length) 'With a server: the shown content, without layout spaces, is POSTed to /submit.'
     $r5=Send-YumCommunityResults -Payload $p -Poster { param($u,$b) 'Hello World!' }
     Assert-That (-not $r5.Success) 'Only the results server''s own answer counts as shared (not a placeholder page).'
     $r3=Send-YumCommunityResults -Payload $p -Poster { param($u,$b) throw 'offline' }
