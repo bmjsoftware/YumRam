@@ -119,7 +119,6 @@ ConvertTo-YumSid
 Get-YumSidName
 Get-YumVersionText
 Remove-YumProtectedCopy
-Set-YumAdminOnlyAcl
 # Core\GameCpuProfiles.ps1
 Get-YumCpuMask
 Get-YumGameCpuProfileFor
