@@ -488,10 +488,13 @@ function Send-YumCommunityGamesNow {
     }catch{}
     $new=@(Get-YumGameSessionsForSharing -Since (Get-YumGamesShareSince))
     if($new.Count -eq 0){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
-    $payload=New-YumGameSessionsPayload -Sessions $new
+    # 5.29.0 (QA): what fits one send (oldest first); the rest waits for the next send and is never marked as shared.
+    $pick=Select-YumGameSessionsToSend -Sessions $new
+    $payload=$pick.Payload
     if($null -eq $payload){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
+    if($pick.Left -gt 0){ try{ Write-YumLog ('Community: {0} newer game sessions wait for the next send (one send carries at most {1} games and {2} bytes).' -f $pick.Left,$script:YumCommunityMaxGames,$script:YumCommunityMaxBytes) }catch{} }
     $r=Send-YumCommunityResults -Payload $payload
-    if($r.Success){ Add-YumCommunitySend; Set-YumCommunityGamesSent -Sessions $new; Set-YumCommunityLastShared -What ('games:{0}' -f @($payload.Games).Count) }else{ try{ Write-YumLog ('Community: game results not shared this time - {0}' -f $r.Reason) }catch{}; Set-YumCommunityProblem -Reason $r.Reason }
+    if($r.Success){ Add-YumCommunitySend; Set-YumCommunityGamesSent -Sessions @($pick.Sessions); Set-YumCommunityLastShared -What ('games:{0}' -f @($payload.Games).Count) }else{ try{ Write-YumLog ('Community: game results not shared this time - {0}' -f $r.Reason) }catch{}; Set-YumCommunityProblem -Reason $r.Reason }
     return [pscustomobject]@{Tried=$true;Success=[bool]$r.Success;Reason=[string]$r.Reason}
 }
 

@@ -217,7 +217,8 @@ function Get-YumGameSessionsKeptHere {
 
 function New-YumGameSessionsPayload {
     # The exact text that would be shared about the games played on this PC, or $null when there is nothing.
-    param([object[]]$Sessions,$Machine=(Get-YumCommunityMachine),[string]$Gpu=(Get-YumCommunityGpuName),[int]$RamGB=(Get-YumCommunityRamGB))
+    # 5.29.0 (QA): -AllGames keeps every row (Select-YumGameSessionsToSend counts them); otherwise at most 40.
+    param([object[]]$Sessions,$Machine=(Get-YumCommunityMachine),[string]$Gpu=(Get-YumCommunityGpuName),[int]$RamGB=(Get-YumCommunityRamGB),[switch]$AllGames)
     # 5.28.9 (CEO, I2): one row per game (Get-YumGameKey), whatever names its sessions were saved under - their play time
     # and top-ups are ADDED (one session runs at a time, so they never overlap) - under the name people know.
     # 5.28.9 (CEO, I3c): a value that could not be measured is left out, never sent as 0 or empty.
@@ -266,7 +267,28 @@ function New-YumGameSessionsPayload {
     $m=[ordered]@{Cpu=(ConvertTo-YumCpuDisplayName ([string]$Machine.Cpu));CpuKey=[string]$Machine.CpuKey;Cores=[int]$Machine.Cores;Threads=[int]$Machine.Threads;Hybrid=[bool]$Machine.Hybrid;Laptop=[bool]$Machine.Laptop;Windows=[string]$Machine.Windows}
     if($Gpu){ $m.Gpu=$Gpu }
     if($RamGB -gt 0){ $m.RamGB=$RamGB }
-    return [ordered]@{Schema=$script:YumCommunitySchema;Kind='yumram-game-sessions';App=$ver;Day=(Get-Date).ToUniversalTime().ToString('yyyy-MM-dd');Machine=$m;Games=@($rows.ToArray() | Select-Object -First 40)}
+    $games=@($rows.ToArray()); if(-not $AllGames){ $games=@($games | Select-Object -First $script:YumCommunityMaxGames) }
+    return [ordered]@{Schema=$script:YumCommunitySchema;Kind='yumram-game-sessions';App=$ver;Day=(Get-Date).ToUniversalTime().ToString('yyyy-MM-dd');Machine=$m;Games=$games}
+}
+
+$script:YumCommunityMaxGames=40   # Test-YumGameSessionsPayload and Server\community-worker.js: 1 to 40 games a send
+
+function Select-YumGameSessionsToSend {
+    # 5.29.0 (QA, #103): what one send carries - the OLDEST game sessions whose result fits the results server (at most
+    # 40 games and $script:YumCommunityMaxBytes as sent). Before, a heavy player could be over the limit and refused on
+    # every try, and sessions past the 40th game were marked shared without being sent. Oldest first, because "shared"
+    # is remembered as the newest start time sent (Set-YumCommunityGamesSent): the newer sessions left out wait for the
+    # next send. Returns Sessions (to mark as shared after a send that worked), Payload ($null: nothing to send), Left.
+    param([object[]]$Sessions,$Machine=(Get-YumCommunityMachine),[string]$Gpu=(Get-YumCommunityGpuName),[int]$RamGB=(Get-YumCommunityRamGB),[int]$MaxBytes=$script:YumCommunityMaxBytes)
+    $sorted=@(@($Sessions | Where-Object { $null -ne $_ }) | Sort-Object -Property @{Expression={ try{ [datetime]::Parse([string]$_.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }catch{ [datetime]::MinValue } }})
+    $n=$sorted.Count
+    $build={ param([int]$k) if($k -le 0){ return $null }; New-YumGameSessionsPayload -Sessions @($sorted | Select-Object -First $k) -Machine $Machine -Gpu $Gpu -RamGB $RamGB -AllGames }
+    $fits={ param($p) if($null -eq $p){ return $true }; if(@($p.Games).Count -gt $script:YumCommunityMaxGames){ return $false }; return ([Text.Encoding]::UTF8.GetByteCount((ConvertTo-YumCommunitySendText -Payload $p)) -le $MaxBytes) }
+    $p=& $build $n
+    if(& $fits $p){ return [pscustomobject]@{Sessions=$sorted;Payload=$p;Left=0} }
+    $lo=0; $hi=$n   # fits with $lo sessions, not with $hi
+    while(($hi-$lo) -gt 1){ $mid=[int][math]::Floor(($lo+$hi)/2); if(& $fits (& $build $mid)){ $lo=$mid }else{ $hi=$mid } }
+    return [pscustomobject]@{Sessions=@($sorted | Select-Object -First $lo);Payload=(& $build $lo);Left=($n-$lo)}
 }
 
 function Get-YumMeasuredValue {

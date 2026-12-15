@@ -57,6 +57,46 @@ try{
     $script:YumCommunityMaxBytes=$keepMax
     Assert-That (-not $r.Success -and $script:Posted.Count -eq 0 -and $r.Reason -match '^Not sent: too much for one send') ('Over the limit: not sent, and said why: {0}' -f $r.Reason)
 
+    # ---- 4b (QA): too much for one send is trimmed to fit - the oldest sessions go, the rest waits and is never marked
+    $t0=[datetime]::UtcNow.AddDays(-2)
+    $s45=@(1..45 | ForEach-Object { & $ses ('Trim Game {0:00}' -f $_) 30 @{Started=$t0.AddMinutes($_*10).ToString('o')} })
+    $pk=Select-YumGameSessionsToSend -Sessions $s45 -Machine $machine -Gpu 'X' -RamGB 16
+    Assert-That (@($pk.Payload.Games).Count -eq 40 -and @($pk.Sessions).Count -eq 40 -and $pk.Left -eq 5 -and $pk.Sessions[39].Name -eq 'Trim Game 40') ('45 games: the oldest 40 go, 5 wait ({0} games, {1} left)' -f @($pk.Payload.Games).Count,$pk.Left)
+    $pk=Select-YumGameSessionsToSend -Sessions $s45 -Machine $machine -Gpu 'X' -RamGB 16 -MaxBytes 5000
+    $pkBytes=& $u8 (ConvertTo-YumCommunitySendText -Payload $pk.Payload)
+    Assert-That ($pkBytes -le 5000 -and $pk.Left -gt 0 -and @($pk.Sessions).Count -eq (45-$pk.Left) -and $pk.Sessions[0].Name -eq 'Trim Game 01' -and @($pk.Payload.Games).Count -eq @($pk.Sessions).Count) ('Over the byte limit: what fits ({0} bytes, {1} left)' -f $pkBytes,$pk.Left)
+    $pk=Select-YumGameSessionsToSend -Sessions @($s45 | Select-Object -First 3) -Machine $machine -Gpu 'X' -RamGB 16
+    Assert-That ($pk.Left -eq 0 -and @($pk.Sessions).Count -eq 3) 'Within the limits: everything goes.'
+    Assert-That ($null -eq (Select-YumGameSessionsToSend -Sessions @() -Machine $machine -Gpu 'X' -RamGB 16).Payload) 'Nothing: nothing to send.'
+    # QA's widest case at the real limit: 60-character names, every value at its widest, a long CPU name
+    $wideM=[pscustomobject]@{Cpu=('W'*120);CpuKey=('w'*120);Cores=256;Threads=512;Hybrid=$true;Laptop=$true;Windows='Windows 11 build 26300.12345'}
+    $wide=@(1..44 | ForEach-Object { & $ses (('Wide Game Name {0:00} ' -f $_)+('x'*42)) 99999 @{Started=$t0.AddMinutes($_).ToString('o');StartAvailableGB=4095.5;MinAvailableGB=4095.9;TopUps=99999;FreedGB=99999.9;CpuAvg=99.4;CpuMax=100;GpuMax=100;MaxTempC=124;GpuState='Integrated';PowerMode='Best power efficiency';VramPeakPct=100;CommitPeakPct=100;Priority='Raised';OnBattery=$true} })
+    $pk=Select-YumGameSessionsToSend -Sessions $wide -Machine $wideM -Gpu ('G'*120) -RamGB 4096
+    $full=& $u8 (ConvertTo-YumCommunitySendText -Payload (New-YumGameSessionsPayload -Sessions $wide -Machine $wideM -Gpu ('G'*120) -RamGB 4096 -AllGames))
+    $sent=& $u8 (ConvertTo-YumCommunitySendText -Payload $pk.Payload)
+    Assert-That ($sent -le 16384 -and $pk.Left -gt 0 -and (Test-YumGameSessionsPayload -Payload ((ConvertTo-YumCommunitySendText -Payload $pk.Payload) | ConvertFrom-Json) -PersonalWords @()) -eq '') ('Widest case: {0} bytes in all, {1} sent, {2} sessions wait' -f $full,$sent,$pk.Left)
+    # through the send step: several sends take every game exactly once; nothing is marked shared before it was sent
+    $c0=$script:Yum.Config
+    foreach($k in 'CommunityGamesSentThrough','CommunityShareFrom','CommunitySendDay','CommunitySendCount','CommunityLastProblem','CommunityLastProblemAt'){ $c0[$k]=$null }
+    $c0['CommunityShareResults']=$true; $c0['CommunityShareAsked']=$true; $c0['CommunityGamesListVersion']=$script:YumGamesShareListVersion; $c0['CommunityEndpoint']='https://results.example.test'
+    ConvertTo-Json -InputObject $s45 -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8
+    function Get-YumCommunityMachine { $machine }
+    function Get-YumCommunityGpuName { 'X' }
+    function Get-YumCommunityRamGB { 16 }
+    $keepSendR=${function:Send-YumCommunityResults}
+    $script:Sends=New-Object System.Collections.Generic.List[object]
+    function Send-YumCommunityResults { param($Payload,$Poster) $script:Sends.Add(((ConvertTo-YumCommunitySendText -Payload $Payload) | ConvertFrom-Json)); [pscustomobject]@{Success=$true;Reason='ok'} }
+    $keepMax=$script:YumCommunityMaxBytes; $script:YumCommunityMaxBytes=5000; $script:Logged.Clear()
+    try{
+        for($i=0; $i -lt 30; $i++){ $c0['CommunitySendDay']=''; $r=Send-YumCommunityGamesNow; if(-not $r.Tried){ break } }
+    }finally{ $script:YumCommunityMaxBytes=$keepMax; ${function:Send-YumCommunityResults}=$keepSendR }
+    $names=@($script:Sends | ForEach-Object { @($_.Games) | ForEach-Object { [string]$_.Game } })
+    Assert-That ($script:Sends.Count -gt 1 -and $names.Count -eq 45 -and @($names | Sort-Object -Unique).Count -eq 45) ('Every game sent exactly once over {0} sends ({1} rows)' -f $script:Sends.Count,$names.Count)
+    Assert-That (@($script:Sends | Where-Object { (& $u8 (ConvertTo-Json -InputObject $_ -Depth 6 -Compress)) -gt 5000 }).Count -eq 0) 'Each send fits.'
+    Assert-That (@($script:Logged | Where-Object { $_ -match '^Community: \d+ newer game sessions wait for the next send' }).Count -ge 1) 'The log says what waits.'
+    Assert-That ([string]$c0['CommunityGamesSentThrough'] -eq [string]$s45[44].Started) 'Shared through the newest session - only after it was sent.'
+    $c0['CommunityGamesSentThrough']=$null; $c0['CommunitySendDay']=''
+
     # ---- 3: the results server's own reason
     $resp={ param([int]$code,[string]$body) $o=[pscustomobject]@{StatusCode=$code}; $o | Add-Member ScriptMethod GetResponseStream ([scriptblock]::Create("New-Object IO.MemoryStream (,[Text.Encoding]::UTF8.GetBytes('$body'))")); $o }
     Assert-That ((Get-YumServerRefusal -Exception ([pscustomobject]@{Response=(& $resp 413 '{"ok":false,"error":"too large"}');InnerException=$null})) -eq '413: too large') 'A refusal with the server''s word.'
