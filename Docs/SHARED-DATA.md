@@ -168,6 +168,9 @@ kept off.
 ## 4. How long results are kept, and who can read them
 
 - Each result is deleted automatically at the end of the day, **2 years** after it arrived.
+- The server also keeps one key, **"pulse"**: a random code that changes whenever a new result arrives, so BMJ
+  Software sees new results sooner. It holds no time, no address and nothing about you or your results (not even which
+  result came in), and it is deleted at the end of the next UTC day.
 - Results are **private**. The server has no page and no download that gives out one person's results. Only the YUMRAM
   maintainer can look into the store, through Cloudflare's own tools, with a read-only key that is never in the app or
   in this repository.

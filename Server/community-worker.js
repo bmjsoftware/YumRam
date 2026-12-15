@@ -17,6 +17,11 @@
 // first request of each UTC day and deleted after 48 hours, so nobody (the maintainer included) can later test an
 // address against a counter key. Every expiry is set to the end of a UTC day, so nothing stored shows a time of day:
 // the salt and the counters go at the end of the next UTC day, shared results at the end of today plus 2 years.
+// 2026-12-15 (owner via CEO, "make it instant"): every accepted result also rewrites ONE key, "pulse", with a fresh random
+// UUID (not the result's ID, no time, no address, nothing from the payload), so the owner's Game Stats can see within
+// seconds that something new arrived without listing keys (free tier: 1,000 lists a day). It is deleted at the end of
+// the next UTC day. KV writes per accepted result: rate counter + result + pulse = 3 (free tier: 1,000 a day). A pulse
+// that cannot be written (KV takes about 1 write per second per key) never changes the answer to the sender.
 // Keep Workers logging off.
 //
 // Bindings: KV namespace "RESULTS". Trigger: one Cron Trigger a day (e.g. "15 0 * * *").
@@ -341,6 +346,7 @@ export default {
       if (n >= PER_ADDRESS_PER_DAY) return bad("daily limit reached", 429);
       await env.RESULTS.put(rlKey, String(n + 1), { expiration: endOfTodayUtc() + ONE_DAY_SECONDS });
       await env.RESULTS.put(`sub:${day}:${crypto.randomUUID()}`, JSON.stringify(p.Kind === "yumram-game-sessions" ? cleanSessions(p) : clean(p)), { expiration: endOfTodayUtc() + KEEP_RESULTS_SECONDS });
+      try { await env.RESULTS.put("pulse", crypto.randomUUID(), { expiration: endOfTodayUtc() + ONE_DAY_SECONDS }); } catch { }   // the pulse: see the header
       return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
     }
     // 5.28.9 (CEO): nothing else - no export, no summary, no page. Everything but POST /submit is 404.
