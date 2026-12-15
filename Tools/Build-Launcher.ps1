@@ -57,5 +57,6 @@ $cscArgs+=('"{0}"' -f $src),('"{0}"' -f (Join-Path $root 'Launcher\SafeZip.cs'))
 $cscOut=& $csc @cscArgs 2>&1
 try{ Remove-Item -LiteralPath $verCs -Force -ErrorAction SilentlyContinue }catch{}
 if($LASTEXITCODE -ne 0){throw ("csc failed:`n{0}" -f ($cscOut -join "`n"))}
+& (Join-Path $PSScriptRoot 'Set-ReproducibleExe.ps1') -Path $Out | Out-Null   # 5.29.0: same source, same bytes (before signing)
 $h=(Get-FileHash -LiteralPath $Out -Algorithm SHA256).Hash
 Write-Host ('Built {0} ({1:N0} KB, SHA-256 {2}){3}' -f $Out,((Get-Item $Out).Length/1KB),$h,$(if($AsInvoker){' [no admin manifest]'}else{''}))

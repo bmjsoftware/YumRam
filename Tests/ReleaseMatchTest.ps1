@@ -2,7 +2,8 @@
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 # 5.28.8 (QA safety item): Sign-UpdateManifest compares what GitHub serves with a build made here before signing.
-# Two local builds of the same code match (the exes differ in bytes but not in code); a changed script, an extra file,
+# Two builds of the same code match, also when the exes differ in bytes but not in code (code signing changes the bytes;
+# 5.29.0: two unsigned builds of one commit are now the same bytes, Tests\ReproducibleBuildTest.ps1); a changed script, an extra file,
 # a different YUMRAM.exe and an installer carrying another zip are each refused. The signer runs the check.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -15,12 +16,14 @@ function Invoke-Match([string]$Zip,[string]$Setup){ try{ return [string](& $chec
 function Edit-ZipCopy([string]$From,[string]$To,[scriptblock]$Change){ Copy-Item -LiteralPath $From -Destination $To; $za=[IO.Compression.ZipFile]::Open($To,'Update'); try{ & $Change $za }finally{ $za.Dispose() } }
 function Set-ZipEntry($Za,[string]$Name,[byte[]]$Bytes){ $e=$Za.GetEntry($Name); if($e){ $e.Delete() }; $n=$Za.CreateEntry($Name); $s=$n.Open(); try{ $s.Write($Bytes,0,$Bytes.Length) }finally{ $s.Dispose() } }
 try{
-    foreach($d in 'a','b'){
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'Tools\Build-Release.ps1') -Version 9.9.9 -OutDir (Join-Path $tmp $d) | Out-Null
-        Assert-That ($LASTEXITCODE -eq 0) "Build $d failed."
-        Start-Sleep -Seconds 2   # different timestamps in the two zips
-    }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'Tools\Build-Release.ps1') -Version 9.9.9 -OutDir (Join-Path $tmp 'a') | Out-Null
+    Assert-That ($LASTEXITCODE -eq 0) 'Build a failed.'
+    # Build b carries the same YUMRAM.exe with other bytes (its PE time stamp changed), as a signed exe on GitHub has.
     $za=Join-Path $tmp 'a\YUMRAM-9.9.9.zip'; $sa=Join-Path $tmp 'a\YUMRAM-Setup-9.9.9.exe'; $zb=Join-Path $tmp 'b\YUMRAM-9.9.9.zip'
+    $zr=[IO.Compression.ZipFile]::OpenRead($za); try{ $s=$zr.GetEntry('YUMRAM.exe').Open(); $ms=New-Object IO.MemoryStream; try{ $s.CopyTo($ms) }finally{ $s.Dispose() } }finally{ $zr.Dispose() }
+    $ex=$ms.ToArray(); $ts=[BitConverter]::ToInt32($ex,0x3C)+8; $ex[$ts]=$ex[$ts] -bxor 0xFF; $other=Join-Path $tmp 'other-bytes.exe'; [IO.File]::WriteAllBytes($other,$ex)
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'Tools\Build-Release.ps1') -Version 9.9.9 -OutDir (Join-Path $tmp 'b') -SignedExe $other | Out-Null
+    Assert-That ($LASTEXITCODE -eq 0) 'Build b failed.'
     Assert-That ((Get-FileHash $za).Hash -ne (Get-FileHash $zb).Hash) 'The two builds differ in bytes (as on GitHub vs. here).'
     $r=Invoke-Match $za $sa
     Assert-That ($r -match '^Matches the tag') ('Two builds of the same code match: '+$r)

@@ -86,13 +86,20 @@ try{
             # provider aliases that differ between the input path and enumerated children on Windows runners.
             $stageRoot=[IO.Path]::GetFullPath($stage).TrimEnd([char[]]@('\','/'))
             $stagePrefix=$stageRoot+[IO.Path]::DirectorySeparatorChar
-            foreach($file in (Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object FullName)){
+            # 5.29.0 (CEO): reproducible - one fixed time for every entry (the commit's own time, in UTC) and one order
+            # that does not depend on the PC's language, so two builds of one commit give the same zip.
+            $entryTime=$null
+            try{ $ct=[string](& git -C $root log -1 --format=%cI 2>$null); if($LASTEXITCODE -eq 0 -and $ct.Trim()){ $entryTime=[DateTimeOffset]::Parse($ct.Trim(),[Globalization.CultureInfo]::InvariantCulture).ToUniversalTime() } }catch{}
+            if($null -eq $entryTime){ $entryTime=New-Object DateTimeOffset 2026,1,1,0,0,0,([TimeSpan]::Zero); Write-Host 'No git commit here: the zip entries get the time 2026-01-01.' }
+            $byName=New-Object 'System.Collections.Generic.SortedDictionary[string,object]' ([StringComparer]::Ordinal)
+            foreach($sf in (Get-ChildItem -LiteralPath $stage -Recurse -File)){ $byName[[IO.Path]::GetFullPath([string]$sf.FullName)]=$sf }
+            foreach($file in $byName.Values){
                 $filePath=[IO.Path]::GetFullPath([string]$file.FullName)
                 if(-not $filePath.StartsWith($stagePrefix,[StringComparison]::OrdinalIgnoreCase)){ throw ("Release file is outside the staging directory: {0}" -f $filePath) }
                 $name=$filePath.Substring($stagePrefix.Length).Replace('\','/')
                 if([string]::IsNullOrWhiteSpace($name)){ throw ("Invalid empty ZIP entry for {0}" -f $filePath) }
                 $entry=$za.CreateEntry($name,[IO.Compression.CompressionLevel]::Optimal)
-                $entry.LastWriteTime=$file.LastWriteTime
+                $entry.LastWriteTime=$entryTime
                 $es=$entry.Open();$in=[IO.File]::OpenRead($file.FullName)
                 try{$in.CopyTo($es)}finally{$in.Dispose();$es.Dispose()}
             }
@@ -106,6 +113,7 @@ try{
     $setupOut=& $csc @setupArgs 2>&1
     try{ Remove-Item -LiteralPath $setupVer -Force -ErrorAction SilentlyContinue }catch{}
     if($LASTEXITCODE -ne 0){throw ("Building the installer failed:`n{0}" -f ($setupOut -join "`n"))}
+    & (Join-Path $PSScriptRoot 'Set-ReproducibleExe.ps1') -Path $setupExe | Out-Null   # 5.29.0: same source, same bytes (before signing)
     $hash=Write-YumReleaseSums -Dir $OutDir -Ver $Version
     Write-Host ('Installer: {0} ({1:N0} KB)' -f $setupExe,((Get-Item $setupExe).Length/1KB))
     Write-Host ('Release package: {0} ({1:N0} KB)' -f $zip,((Get-Item $zip).Length/1KB))
