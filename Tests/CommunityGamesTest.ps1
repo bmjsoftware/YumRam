@@ -442,7 +442,7 @@ console.log(JSON.stringify({ codes, early, sameDayGames: sameDay ? sameDay.Games
     $sh=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'Tools\Show-CommunityGames.ps1') -ExportFile $if -Pcs 2>&1 | Out-String
     Assert-That ($sh -match '5 shared game results read, 0 rejected, 1 games, 4 different PCs' -and $sh -match 'DREADMOOR') ('viewer: {0}' -f $sh)
     $dlg=[IO.File]::ReadAllText((Join-Path $repo 'UI\CommunityDialog.ps1'))
-    Assert-That ($dlg.Contains('if($r.Success){ Add-YumCommunitySend; Set-YumCommunityGamesSent -Sessions @($pick.Sessions); Set-YumCommunityLastShared') -and $dlg.Contains('if(-not $cfg.ShareResults -or $cfg.Endpoint -notmatch ''^https://''){ return')) 'only a send the results server confirms marks sessions as sent (#53)'
+    Assert-That (($dlg -match '(?m)^\s*if\(\$r\.Success\)\{ Add-YumCommunitySend;[^\r\n]*Set-YumCommunityGamesSent -Sessions @\(\$pick\.Sessions\);[^\r\n]*\}else\{') -and $dlg.Contains('if(-not $cfg.ShareResults -or $cfg.Endpoint -notmatch ''^https://''){ return')) 'only a send the results server confirms marks sessions as sent (#53)'
     # 5.28.8 (owner: "put it on github to show users exactly what is received"): Docs\SHARED-DATA.md shows each stored
     # record with exactly the fields the server's clean functions keep - no more, no fewer - and the dialog links to it.
     $sd=[IO.File]::ReadAllText((Join-Path $repo 'Docs\SHARED-DATA.md'))

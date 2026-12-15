@@ -190,7 +190,7 @@ try{
     $tick=[scriptblock]::Create($l1+"`r`n"+$l2)
     $restart={ foreach($k in 'CommunityReAskQueued','CommunityReAskLogged','CommunityReAskOffered','CommunityGamesPending','CommunityGamesNextTry'){ $script:Yum[$k]=$null }; $script:Yum['CommunityGamesPending']=$false; $script:Yum.Window=$null; $script:Yum.GameSession=$null }
     $script:Dlg=New-Object System.Collections.Generic.List[object]
-    function Show-YumCommunityShareDialog { param($Reason,$Games,$Bench,[switch]$ViewOnly,[switch]$ReAsk) $script:Dlg.Add([pscustomobject]@{ReAsk=[bool]$ReAsk;Reason=$Reason;Games=$Games}); return $false }
+    function Show-YumCommunityShareDialog { param($Reason,$Games,$Bench,[switch]$ViewOnly,[switch]$ReAsk) $script:Dlg.Add([pscustomobject]@{ReAsk=[bool]$ReAsk;Reason=$Reason;Games=$Games}); if($ReAsk){ [void](Set-YumShareNoticeShown) }; return $false }   # the real notice marks itself on ContentRendered
     $hidden={ $script:Yum.Window=$null }
     $shown={ $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Normal} }
     $later={ $script:Yum['CommunityGamesNextTry']=[datetime]::UtcNow.AddMinutes(-1) }   # a minute went by

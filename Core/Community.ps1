@@ -277,6 +277,7 @@ $script:YumCommunityMaxGames=40   # Test-YumGameSessionsPayload and Server\commu
 # (YUMRAM 5.28.8). Until they say yes to the few new numbers 5.28.9 added, their results keep going out with only these.
 $script:YumGamesOldListGameFields=@('Game','CareLevel','Sessions','Minutes','CpuAvg','CpuMax','GpuMax','LowestFreeGB','TopUps','HottestC','OnBattery')
 $script:YumGamesOldListMachineFields=@('Cpu','CpuKey','Cores','Threads','Hybrid','Laptop','Windows','Gpu','RamGB')
+$script:YumGamesOldListTopFields=@('Schema','Kind','App','Day','Machine','Games')   # QA: the 5.28.8 frame, nothing else
 
 function ConvertTo-YumGamesOldList {
     # A game result with only the 5.28.8 fields (the order kept); $null stays $null. Pure - nothing is sent here.
@@ -287,7 +288,7 @@ function ConvertTo-YumGamesOldList {
     foreach($k in @(Get-YumFieldNames $Payload)){
         if($k -eq 'Machine'){ $out.Machine=& $pick $Payload.Machine $script:YumGamesOldListMachineFields }
         elseif($k -eq 'Games'){ $out.Games=@(@($Payload.Games) | ForEach-Object { & $pick $_ $script:YumGamesOldListGameFields }) }
-        else{ $out[$k]=$Payload.$k }
+        elseif($k -in $script:YumGamesOldListTopFields){ $out[$k]=$Payload.$k }   # anything else at the top is left out
     }
     return $out
 }

@@ -31,7 +31,9 @@ try{
     $script:Sent=New-Object System.Collections.Generic.List[object]; $script:Answer=[pscustomobject]@{Success=$true;Reason='ok'}
     function Send-YumCommunityResults { param($Payload,$Poster) $script:Sent.Add(((ConvertTo-YumCommunityText -Payload $Payload) | ConvertFrom-Json)); return $script:Answer }
     $script:Asked=0
-    function Show-YumCommunityShareDialog { param($Reason,$Games,$Bench,[switch]$ViewOnly,[switch]$ReAsk) if($ReAsk){ $script:Asked++ }; return $false }
+    # the real notice marks itself shown from its ContentRendered (on screen); this stand-in does the same, unless it "fails"
+    $script:DialogFails=$false
+    function Show-YumCommunityShareDialog { param($Reason,$Games,$Bench,[switch]$ViewOnly,[switch]$ReAsk) if($ReAsk){ $script:Asked++; if(-not $script:DialogFails){ [void](Set-YumShareNoticeShown) } }; return $false }
     $c=$script:Yum.Config
     $reset={ foreach($k in @($c.Keys | Where-Object { $_ -like 'Community*' })){ $c.Remove($k) }; $c['CommunityEndpoint']='https://results.example.test'; $c['CommunityShareResults']=$true; $c['CommunityShareAsked']=$true; foreach($k in 'CommunityReAskQueued','CommunityReAskOffered','CommunityGamesPending'){ $script:Yum[$k]=$null }; $script:Sent.Clear(); $script:Logged.Clear(); $script:Toasts.Clear(); $script:Asked=0 }
     $fields={ param($p) @(@($p.Games)[0].PSObject.Properties.Name) }
@@ -42,6 +44,8 @@ try{
     Assert-That ((@(Get-YumFieldNames $o.Games[0]) -join ',') -eq ($script:YumGamesOldListGameFields -join ',')) ('Old list: exactly the 5.28.8 game fields, in order: {0}' -f (@(Get-YumFieldNames $o.Games[0]) -join ','))
     Assert-That ((@(Get-YumFieldNames $o.Machine) -join ',') -eq ($script:YumGamesOldListMachineFields -join ',') -and $o.Kind -eq 'yumram-game-sessions' -and $o.Schema -eq 1) 'Old list: the 5.28.8 machine fields; the frame (Schema, Kind, App, Day) unchanged.'
     Assert-That ($null -eq (ConvertTo-YumGamesOldList -Payload $null) -and (@(Get-YumFieldNames $one.Games[0]) -contains 'PowerMode')) 'Old list: nothing stays nothing; the original is not changed.'
+    $extra=[ordered]@{}; foreach($k in $one.Keys){ $extra[$k]=$one[$k] }; $extra['NewTop']='x'
+    Assert-That ((@(Get-YumFieldNames (ConvertTo-YumGamesOldList -Payload $extra)) -join ',') -eq ($script:YumGamesOldListTopFields -join ',')) 'Old list: a new top-level field is left out too (exactly the 5.28.8 frame).'
     Assert-That ((Test-YumGameSessionsPayload -Payload ((ConvertTo-YumCommunityText -Payload $o) | ConvertFrom-Json) -PersonalWords @()) -eq '') 'The shorter result passes the app''s own check (the server takes it as 5.28.8 results).'
     & $reset; $c['CommunityGamesListVersion']=$null
     & $play 'Game One'
@@ -56,8 +60,15 @@ try{
     }
     Assert-That (@($script:Logged | Where-Object { $_ -match '^Sharing notice shown' }).Count -eq 0) 'Not shown: nothing logged as shown.'
     $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Normal}; $script:Yum.GameSession=$null
+    # QA: a notice window that fails (never on screen) changes nothing - the previous list keeps going out
+    $script:DialogFails=$true; $c['CommunityLastGamesSendAt']=$null; & $play 'Game Two-a'
+    [void](Invoke-YumCommunityAfterGame)
+    Assert-That ($script:Asked -eq 1 -and -not (Test-YumGamesShareListAgreed)) 'The notice window failed: not counted as shown.'
+    $c['CommunityLastGamesSendAt']=$null; & $play 'Game Two-b'; $script:Yum.Window=$null; [void](Invoke-YumCommunityAfterGame)
+    $f=& $fields $script:Sent[$script:Sent.Count-1]; Assert-That (-not ($f -contains 'PowerMode')) 'After a failed notice: still the previous list.'
+    $script:DialogFails=$false; $script:Asked=0; $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Normal}
     $c['CommunityLastGamesSendAt']=$null; & $play 'Game Two'
-    Assert-That ((Invoke-YumCommunityAfterGame) -and $script:Asked -eq 1 -and (Test-YumGamesShareListAgreed)) 'Window on screen, no game: the notice shows once and counts as shown.'
+    Assert-That ((Invoke-YumCommunityAfterGame) -and $script:Asked -eq 1 -and (Test-YumGamesShareListAgreed)) 'Window on screen, no game: the notice shows once and counts as shown (when it is drawn).'
     Assert-That (@($script:Logged | Where-Object { $_ -eq ('Sharing notice shown (list {0})' -f $script:YumGamesShareListVersion) }).Count -eq 1) 'The log says "Sharing notice shown (list N)".'
     $c['CommunityLastGamesSendAt']=$null; & $play 'Game Three'
     Assert-That ((Invoke-YumCommunityAfterGame) -and $script:Asked -eq 1) 'Shown once only - no question again.'
@@ -70,6 +81,7 @@ try{
     $script:Yum.Window=$null; Assert-That (-not (Set-YumShareNoticeShown) -and -not (Test-YumGamesShareListAgreed)) 'Shown? hidden (tray): no.'
     $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Minimized}; Assert-That (-not (Set-YumShareNoticeShown) -and -not (Test-YumGamesShareListAgreed)) 'Shown? minimized: no.'
     $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Normal}; $script:Yum.GameSession=[pscustomobject]@{Name='x'}; Assert-That (-not (Set-YumShareNoticeShown) -and -not (Test-YumGamesShareListAgreed)) 'Shown? a game runs: no.'
+    $script:Yum.GameSession=$null; Assert-That ((Test-YumShareNoticeMoment) -and -not (Test-YumGamesShareListAgreed)) 'A calm moment is only a moment - nothing is marked by checking it.'
     $script:Yum.GameSession=$null; Assert-That ((Set-YumShareNoticeShown) -and (Test-YumGamesShareListAgreed)) 'Shown? on screen, no game: yes - the new numbers go from now on.'
     # ---- 2: the notice's words and its one choice; the first question's promises; nobody off is switched on
     $w=Get-YumCommunityShareDialogText -ReAsk -Games $one
@@ -83,6 +95,7 @@ try{
     Assert-That (-not (Get-YumCommunityShareDialogText -ViewOnly).How.Contains('may grow')) '"See what is shared" (view only) has no question words.'
     $dlg=[IO.File]::ReadAllText((Join-Path $repo 'UI\CommunityDialog.ps1'))
     Assert-That ($dlg.Contains('if([bool]$state.Off){ Set-YumShareResultsOff;') -and $dlg.Contains('$w.FindName(''No'').Add_Click({param($s,$e) $s.Tag.Off=$true;')) '"Turn off sharing" in the notice turns sharing off; OK and X do not.'
+    Assert-That ($dlg.Contains('if($ReAsk){ $w.Add_ContentRendered({ try{ [void](Set-YumShareNoticeShown) }catch{} }) }') -and -not ($dlg -match 'if\(-not \(Set-YumShareNoticeShown\)\)') -and ([regex]::Matches($dlg,'(?m)^[^#\r\n]*Set-YumShareNoticeShown\)').Count -eq 1)) 'The notice marks itself shown only when it is drawn - no caller marks it before.'
     & $reset; $c['CommunityGamesListVersion']=$null; & $play 'Game Seven'
     Set-YumShareResultsOff
     [void](Invoke-YumCommunityAfterGame); Assert-That (-not (Send-YumCommunityGamesNow).Tried -and $script:Sent.Count -eq 0 -and $script:Asked -eq 0) 'Turned off: nothing more is sent and no notice.'
