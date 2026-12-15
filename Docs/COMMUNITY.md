@@ -99,7 +99,9 @@ git add Community/cpu-community.json; git commit -m "Community results update"; 
 The server stores only the cleaned JSON and deletes it at the end of the day it arrived plus 2 years (every expiry is
 set to the end of a UTC day, so nothing stored shows a time of day); the IP address is never stored (it is hashed
 with that day's own random salt, which is deleted at the end of the next UTC day like the counters, only
-to limit each address to 30 submissions a day). Every submission is checked for plausible values on the
+to limit each address to 30 submissions a day). Each accepted submission also rewrites one key, "pulse", with a
+fresh random code (no time, no address, nothing from the result; deleted at the end of the next UTC day), so the
+owner's Game Stats sees new results within seconds without listing keys. Every submission is checked for plausible values on the
 client, on the server and again by the builder; the builder stores medians, so one odd or fake result cannot
 move a CPU's advice. The server's summary uses the same rules as the builder (one key per game, a value of 0 or less
 is "not measured", a PC is its CPU + memory group + laptop/desktop, halves rounded away from zero on both sides); `Tests\CommunityGamesTest.ps1` checks that both
