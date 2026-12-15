@@ -288,8 +288,6 @@ Initialize-YumLockCheckType
 New-YumRunLeftoverRow
 New-YumTaskLeftoverRow
 # Core\Updates.ps1
-Get-YumUpdateAttemptsPath
-Get-YumUpdateRollbackPath
 Receive-YumUpdateCheck
 Remove-YumUpdateNote
 Start-YumUpdateCheck
