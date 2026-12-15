@@ -597,7 +597,8 @@ function Invoke-YumCommunityAfterBenchmark {
 }
 
 function Set-YumCommunityGamesSent {
-    # Remembers which game sessions were shared (the newest start time sent), so the same ones are never sent twice.
+    # Remembers which game sessions were shared (the newest start time sent), so the same ones are not sent again - unless
+    # the server's confirmation was lost on the way (then they can arrive twice; Docs/COMMUNITY.md says so).
     param([object[]]$Sessions=@(Get-YumGameSessionsForSharing))
     try{
         $last=$null; $lastAt=[datetime]::MinValue
