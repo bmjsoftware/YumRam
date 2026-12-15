@@ -377,7 +377,27 @@ function Install-YumElevatedTask {
         if($why){ try{ Unregister-ScheduledTask -TaskName $script:YumElevatedTaskName -TaskPath '\' -Confirm:$false -ErrorAction Stop }catch{}; throw ('the new task did not check out ({0})' -f $why) }
         try{Write-YumLog ('No-prompt start set up: scheduled task "{0}" runs the admin-only copy in {1}{2}.' -f $script:YumElevatedTaskName,$prot,$(if($AtLogon){', also at sign-in'}else{''}))}catch{}
         return [pscustomobject]@{Success=$true;Message=$(if($AtLogon){'Set up: YUMRAM starts as administrator without asking, also when you sign in.'}else{'Set up: YUMRAM starts as administrator without asking.'})}
-    }catch{ return [pscustomobject]@{Success=$false;Message=('Windows refused to set it up: {0}' -f $_.Exception.Message)} }
+    }catch{
+        # 5.29.0 (QA, 2026-12-14): "Windows refused" only for a real denial; anything else (a copy that did not match,
+        # a task that did not check out) is YUMRAM's own failure and says so plainly.
+        $pre=$(if(Test-YumAccessDenied -Exception $_.Exception){'Windows refused to set it up'}else{'Could not set it up'})
+        return [pscustomobject]@{Success=$false;Message=('{0}: {1}' -f $pre,$_.Exception.Message)}
+    }
+}
+
+function Test-YumAccessDenied {
+    # $true when Windows itself said no: access denied (also from the Task Scheduler, CIM or a Win32 call) or the
+    # administrator prompt was cancelled. Looks through inner exceptions.
+    param($Exception)
+    $e=$Exception
+    for($i=0; $null -ne $e -and $i -lt 8; $i++){
+        if($e -is [UnauthorizedAccessException] -or $e -is [Security.SecurityException]){ return $true }
+        if([int]$e.HResult -eq -2147024891){ return $true }   # 0x80070005 E_ACCESSDENIED
+        if($e -is [ComponentModel.Win32Exception] -and @(5,1223) -contains [int]$e.NativeErrorCode){ return $true }   # access denied, prompt cancelled
+        if($e.GetType().FullName -eq 'Microsoft.Management.Infrastructure.CimException'){ try{ if([string]$e.NativeErrorCode -eq 'AccessDenied'){ return $true } }catch{} }
+        $e=$e.InnerException
+    }
+    return $false
 }
 
 function Remove-YumProtectedCopy {
@@ -410,7 +430,8 @@ function Invoke-YumElevationUpkeep {
             if(-not $why){ return }
             $sww=$false; try{ $sww=[bool]$script:Yum.Config['StartWithWindows'] }catch{}
             $r=Install-YumElevatedTask -AtLogon:$sww
-            try{ Write-YumLog ('No-prompt start repaired ({0}): {1}' -f $why,$r.Message) }catch{}
+            # 5.29.0 (QA): the log says what happened - a failed repair is not 'repaired'.
+            try{ Write-YumLog ($(if($r.Success){'No-prompt start repaired ({0}): {1}'}else{'No-prompt start could not be repaired ({0}): {1}'}) -f $why,$r.Message) }catch{}
         } elseif($null -eq (Get-YumElevatedTask)){
             Remove-YumProtectedCopy
         }
