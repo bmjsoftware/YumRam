@@ -18,7 +18,9 @@ The examples below are **made up**. They show the shape of a stored result, not 
 Sent after each game you play (at least 10 minutes apart, at most 20 times a day) once you said yes to "Share my game
 results" (Settings > Privacy and data, or the question after you play or after "Measure games"). If you said yes before
 YUMRAM 5.28.9, results keep going out with only the fields you agreed to then (no FreedGB, StartFreeGB, GpuCheck,
-Priority, PowerMode, VramPeakPct or CommitPeakPct) until you say yes to those too.
+Priority, PowerMode, VramPeakPct or CommitPeakPct) until YUMRAM has shown you those once, in a notice on its window
+("OK" or "Turn off sharing"); from then on they are sent too. The list may grow again later: new numbers are always
+shown to you once before they are added, and you can turn sharing off any time.
 
 ```json
 {

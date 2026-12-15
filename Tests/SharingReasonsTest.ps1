@@ -159,11 +159,11 @@ try{
     $script:SentPayloads=New-Object System.Collections.Generic.List[object]
     function Send-YumCommunityResults { param($Payload,$Poster) $script:SentPayloads.Add($Payload); [pscustomobject]@{Success=$true;Reason='ok'} }
     Assert-That (Test-YumShareReAskWaiting) 'Sharing on, the new list not agreed: the new numbers wait for an OK.'
-    Assert-That ((Get-YumCommunityShareStatusText) -match '^On: your game results go out after each game with the numbers you agreed to\. A few new numbers wait for your OK - press "Review the new numbers"\. ') ('Settings says it is on, and what waits: {0}' -f (Get-YumCommunityShareStatusText))
+    Assert-That ((Get-YumCommunityShareStatusText) -match '^On: your game results go out after each game\. A few new numbers are added after YUMRAM has shown them to you once - press "Show what is new" to see them now\. ') ('Settings says it is on, and what waits: {0}' -f (Get-YumCommunityShareStatusText))
     $script:Logged.Clear()
     Assert-That ((Request-YumShareReAskAtStart) -and [bool]$script:Yum['CommunityGamesPending']) 'At start: the question is queued (no new game needed).'
     Assert-That (-not (Request-YumShareReAskAtStart)) 'Once per start.'
-    Assert-That (@($script:Logged | Where-Object { $_ -match '^Community: game results go out with the numbers you agreed to; a few new numbers wait for your OK' }).Count -eq 1) 'The log says what is sent and what waits.'
+    Assert-That (@($script:Logged | Where-Object { $_ -match '^Community: game results go out after each game; YUMRAM shows the few new numbers once' }).Count -eq 1) 'The log says what is sent and what waits.'
     $script:Asked=0
     function Show-YumCommunityShareDialog { param($Reason,$Games,$Bench,[switch]$ViewOnly,[switch]$ReAsk) if($ReAsk){ $script:Asked++ }; return $false }
     $script:Yum.Window=$null; $script:Logged.Clear()
@@ -174,7 +174,7 @@ try{
     $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Normal}; $script:Yum.GameSession=$null
     Assert-That ((Invoke-YumCommunityAfterGame) -and $script:Asked -eq 1) 'Window on screen: asked.'
     $c['CommunityGamesListVersion']=$script:YumGamesShareListVersion
-    Assert-That (-not (Test-YumShareReAskWaiting) -and (Get-YumCommunityShareStatusText) -notmatch 'wait for your OK') 'Agreed: nothing waits.'
+    Assert-That (-not (Test-YumShareReAskWaiting) -and (Get-YumCommunityShareStatusText) -notmatch 'shown them to you once') 'Agreed: nothing waits.'
     $script:Yum['CommunityReAskQueued']=$null; Assert-That (-not (Request-YumShareReAskAtStart)) 'Nothing waiting at start: nothing queued.'
     $c['CommunityShareResults']=$false; $c['CommunityGamesListVersion']=$null
     Assert-That (-not (Test-YumShareReAskWaiting)) 'Sharing off: never "paused".'
@@ -198,7 +198,7 @@ try{
     $game=@((& $ses 'Game Two' 40 @{Started=[datetime]::UtcNow.AddMinutes(-30).ToString('o')}))
     ConvertTo-Json -InputObject $game -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8
     foreach($case in @(
-        @{Name='(a) both old switches on';Old=@{CommunityShareEnabled=$true;CommunityGamesShareEnabled=$true;CommunityAsked=$true;CommunityGamesAsked=$true};ReAsk=$true;Line='^On: your game results go out after each game with the numbers you agreed to'},
+        @{Name='(a) both old switches on';Old=@{CommunityShareEnabled=$true;CommunityGamesShareEnabled=$true;CommunityAsked=$true;CommunityGamesAsked=$true};ReAsk=$true;Line='^On: your game results go out after each game\. A few new numbers are added after YUMRAM has shown them to you once'},
         @{Name='(b) only the games switch on';Old=@{CommunityShareEnabled=$false;CommunityGamesShareEnabled=$true;CommunityGamesAsked=$true};ReAsk=$false;Line='^Off: the 5\.28\.9 update turned it off until you look at the new list of what is shared - press "Review what is shared"\.'},
         @{Name='(b) only the benchmark switch on';Old=@{CommunityShareEnabled=$true;CommunityGamesShareEnabled=$false;CommunityAsked=$true};ReAsk=$false;Line='^Off: the 5\.28\.9 update'})){
         & $fresh $case.Old
@@ -209,7 +209,7 @@ try{
         Assert-That ((Get-YumCommunityShareStatusText) -match $case.Line) ('{0}: Settings says why from startup: {1}' -f $case.Name,(Get-YumCommunityShareStatusText))
         & $tick; & $later; & $tick; & $later; & $tick
         Assert-That ($script:Dlg.Count -eq 0 -and [bool]$script:Yum['CommunityGamesPending']) ('{0}: tray only - nothing asked, still waiting' -f $case.Name)
-        Assert-That (@($script:Logged | Where-Object { $_ -match '^Community: game results (are off - |go out with the numbers you agreed to; )' }).Count -eq 1) ('{0}: the log says it once at start: {1}' -f $case.Name,($script:Logged -join ' | '))
+        Assert-That (@($script:Logged | Where-Object { $_ -match '^Community: game results (are off - |go out after each game; )' }).Count -eq 1) ('{0}: the log says it once at start: {1}' -f $case.Name,($script:Logged -join ' | '))
         Assert-That (@($script:Logged | Where-Object { $_ -match '^Community: game results not shared' }).Count -eq $(if($case.ReAsk){0}else{1})) ('{0}: (b) says once that it waits for the window; (a) sends meanwhile, so nothing to say' -f $case.Name)
         # QA: the window is shown while a game runs - no question in the middle of a game; asked once the game is over
         & $shown; $script:Yum.GameSession=[pscustomobject]@{Name='Running Game'}; & $later; & $tick; & $later; & $tick
@@ -217,10 +217,16 @@ try{
         $script:Yum.GameSession=$null; & $later; & $tick
         Assert-That ($script:Dlg.Count -eq 1 -and $script:Dlg[0].ReAsk -eq $case.ReAsk -and $null -ne $script:Dlg[0].Games -and -not [bool]$script:Yum['CommunityGamesPending']) ('{0}: first window show - asked once, with the games it would share' -f $case.Name)
         & $later; & $tick; Assert-That ($script:Dlg.Count -eq 1) ('{0}: asked once per start' -f $case.Name)
-        Assert-That (-not (Test-YumGamesShareListAgreed) -and $(if($case.ReAsk){$true}else{-not [bool]$c['CommunityShareResults']})) ('{0}: nothing resumes without the answer' -f $case.Name)
+        Assert-That ($(if($case.ReAsk){ (Test-YumGamesShareListAgreed) -and [bool]$c['CommunityShareResults'] }else{ -not (Test-YumGamesShareListAgreed) -and -not [bool]$c['CommunityShareResults'] })) ('{0}: (a) shares the new numbers once the notice was on screen; (b) stays off without its own yes' -f $case.Name)
         # Settings' button: the same question window, with what will be shared; nothing changes without the answer
-        $script:Dlg.Clear(); Assert-That (-not (Invoke-YumShareReview) -and $script:Dlg.Count -eq 1 -and $script:Dlg[0].ReAsk -eq $case.ReAsk -and $null -ne $script:Dlg[0].Games) ('{0}: "Review" opens the same question with the games' -f $case.Name)
-        Assert-That ((Test-YumShareReAskWaiting) -eq $case.ReAsk -and (Test-YumShareOffByUpdate) -eq (-not $case.ReAsk)) ('{0}: still waiting after only looking' -f $case.Name)
+        if($case.ReAsk){
+            # 5.29.1 ("either optin or no"): (a) got the notice at the first window show - done, the new numbers go now
+            Assert-That ((Test-YumGamesShareListAgreed) -and -not (Test-YumShareReAskWaiting)) '(a): once the notice was on screen, nothing waits'
+            $script:Dlg.Clear(); Assert-That (-not (Invoke-YumShareReview) -and $script:Dlg.Count -eq 0) '(a): Review then opens nothing'
+        }else{
+            $script:Dlg.Clear(); Assert-That (-not (Invoke-YumShareReview) -and $script:Dlg.Count -eq 1 -and -not $script:Dlg[0].ReAsk -and $null -ne $script:Dlg[0].Games) ('{0}: "Review" opens the same question with the games' -f $case.Name)
+            Assert-That ((Test-YumShareOffByUpdate) -and -not [bool]$c['CommunityShareResults']) ('{0}: still off after only looking' -f $case.Name)
+        }
     }
     # the answer ends it either way: Yes -> on and agreed; No -> off, never asked again, Settings stops saying "turned off"
     $keepSend=${function:Send-YumCommunityResults}; function Send-YumCommunityResults { param($Payload,$Poster) [pscustomobject]@{Success=$true;Reason='ok'} }
@@ -245,13 +251,13 @@ try{
     Assert-That ($btn.Visibility -eq 'Visible' -and $btn.Content -eq 'Review what is shared…' -and $tb.Text -match '^Off: the 5\.28\.9' -and -not $sw.IsChecked) ('(b) row: {0} / {1}' -f $btn.Content,$tb.Text)
     & $fresh @{CommunityShareEnabled=$true;CommunityGamesShareEnabled=$true}
     Update-YumShareSettingsRow -Last $tb -Button $btn -Switch $sw
-    Assert-That ($btn.Visibility -eq 'Visible' -and $btn.Content -eq 'Review the new numbers…' -and $tb.Text -match '^On: your game results go out' -and $sw.IsChecked) ('(a) row: {0} / {1}' -f $btn.Content,$tb.Text)
+    Assert-That ($btn.Visibility -eq 'Visible' -and $btn.Content -eq 'Show what is new…' -and $tb.Text -match '^On: your game results go out' -and $sw.IsChecked) ('(a) row: {0} / {1}' -f $btn.Content,$tb.Text)
     $c['CommunityGamesListVersion']=$script:YumGamesShareListVersion
-    Update-YumShareSettingsRow -Last $tb -Button $btn; Assert-That ($btn.Visibility -eq 'Collapsed' -and $tb.Text -notmatch 'wait for your OK') 'Agreed: no button.'
+    Update-YumShareSettingsRow -Last $tb -Button $btn; Assert-That ($btn.Visibility -eq 'Collapsed' -and $tb.Text -notmatch 'shown them to you once') 'Agreed: no button.'
 
     # ---- the wiring: Settings button and its row
     $x=[IO.File]::ReadAllText((Join-Path $repo 'UI\Xaml\Settings.xaml')); $d=[IO.File]::ReadAllText((Join-Path $repo 'UI\Dialogs.ps1'))
-    Assert-That ($x.Contains('x:Name="CommunityReAsk" Content="Review the new numbers…"') -and $x.Contains('Visibility="Collapsed"')) 'Settings has the button, hidden unless it applies.'
+    Assert-That ($x.Contains('x:Name="CommunityReAsk" Content="Show what is new…"') -and $x.Contains('Visibility="Collapsed"')) 'Settings has the button, hidden unless it applies.'
     Assert-That ($d.Contains("'CommunityReAsk'") -and $d.Contains('$ui.CommunityReAsk.Add_Click(') -and $d.Contains('[void](Invoke-YumShareReview)') -and $d.Contains('Update-YumShareSettingsRow -Last $ui.CommunityLastShared -Button $ui.CommunityReAsk')) 'Settings shows the status line and wires the button.'
     Write-Host 'SharingReasonsTest passed.'
 }finally{

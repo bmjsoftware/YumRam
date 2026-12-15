@@ -47,36 +47,51 @@ try{
     & $play 'Game One'
     $r=Send-YumCommunityGamesNow
     $f=& $fields $script:Sent[0]
-    Assert-That ($r.Tried -and $r.Success -and $script:Sent.Count -eq 1 -and @($f | Where-Object { $_ -notin $script:YumGamesOldListGameFields }).Count -eq 0) ('Not agreed yet: sent anyway, with the agreed numbers only: {0}' -f ($f -join ','))
+    Assert-That ($r.Tried -and $r.Success -and $script:Sent.Count -eq 1 -and @($f | Where-Object { $_ -notin $script:YumGamesOldListGameFields }).Count -eq 0) ('Before the notice: sent, with only the list already seen: {0}' -f ($f -join ','))
+    # not "shown" while hidden, minimized or in a game: the previous list keeps going, nothing waits
+    foreach($state in @(@{W=$null;G=$null;N='tray only'},@{W=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Minimized};G=$null;N='minimized'},@{W=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Normal};G=[pscustomobject]@{Name='Running'};N='in a game'})){
+        $script:Yum.Window=$state.W; $script:Yum.GameSession=$state.G; $c['CommunityLastGamesSendAt']=$null; $n=$script:Sent.Count; & $play ('Game '+$state.N)
+        Assert-That (-not (Invoke-YumCommunityAfterGame) -and $script:Sent.Count -eq ($n+1) -and $script:Asked -eq 0 -and -not (Test-YumGamesShareListAgreed)) ('{0}: sent with the previous list, notice not counted as shown' -f $state.N)
+        $f=& $fields $script:Sent[$script:Sent.Count-1]; Assert-That (-not ($f -contains 'PowerMode')) ('{0}: no new number yet' -f $state.N)
+    }
+    Assert-That (@($script:Logged | Where-Object { $_ -match '^Sharing notice shown' }).Count -eq 0) 'Not shown: nothing logged as shown.'
     $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Normal}; $script:Yum.GameSession=$null
     $c['CommunityLastGamesSendAt']=$null; & $play 'Game Two'
-    Assert-That ((Invoke-YumCommunityAfterGame) -and $script:Sent.Count -eq 2 -and $script:Asked -eq 1) 'After a game: sent first, then the question is offered once.'
+    Assert-That ((Invoke-YumCommunityAfterGame) -and $script:Asked -eq 1 -and (Test-YumGamesShareListAgreed)) 'Window on screen, no game: the notice shows once and counts as shown.'
+    Assert-That (@($script:Logged | Where-Object { $_ -eq ('Sharing notice shown (list {0})' -f $script:YumGamesShareListVersion) }).Count -eq 1) 'The log says "Sharing notice shown (list N)".'
     $c['CommunityLastGamesSendAt']=$null; & $play 'Game Three'
-    Assert-That ((Invoke-YumCommunityAfterGame) -and $script:Sent.Count -eq 3 -and $script:Asked -eq 1) 'The next game is sent; the question is not pushed again this start.'
-    $c['CommunityGamesListVersion']=$script:YumGamesShareListVersion; $c['CommunityLastGamesSendAt']=$null; & $play 'Game Four'
-    [void](Send-YumCommunityGamesNow); $f=& $fields $script:Sent[3]
-    Assert-That (($f -contains 'PowerMode') -and ($f -contains 'FreedGB') -and ($f -contains 'VramPeakPct')) 'After a yes: the new numbers go too.'
+    Assert-That ((Invoke-YumCommunityAfterGame) -and $script:Asked -eq 1) 'Shown once only - no question again.'
+    $f=& $fields $script:Sent[$script:Sent.Count-1]
+    Assert-That (($f -contains 'PowerMode') -and ($f -contains 'FreedGB') -and ($f -contains 'VramPeakPct')) 'After it was shown (OK or X): the new numbers go too.'
+    Assert-That (@(Get-YumShareNewNumbers).Count -eq 7 -and @(Get-YumShareNewNumbers)[0] -match ' - for example ') 'The notice names each new number with an example.'
 
-    # ---- 2: "Not now" / X keep sharing on and drop nothing; the question comes back in a week
-    & $reset; $c['CommunityGamesListVersion']=$null; $c['CommunityGamesSentThrough']=''
-    $before=@{From=[string]$c['CommunityShareFrom'];Through=[string]$c['CommunityGamesSentThrough']}
-    Set-YumShareReAskNotNow
-    Assert-That ([bool]$c['CommunityShareResults'] -and [string]$c['CommunityShareFrom'] -eq $before.From -and [string]$c['CommunityGamesSentThrough'] -eq $before.Through) 'Not now: sharing stays on and nothing is dropped.'
-    Assert-That ((Test-YumShareReAskSnoozed) -and @($script:Logged | Where-Object { $_ -match '^Community: the few new numbers stay off for now - game results keep going out' }).Count -eq 1) 'Not now: said in the log; not offered again for now.'
-    $c['CommunityLastGamesSendAt']=$null; & $play 'Game Five'
-    Assert-That ((Invoke-YumCommunityAfterGame) -and $script:Sent.Count -ge 1 -and $script:Asked -eq 0) 'After Not now: games still go out, no question.'
-    $script:Yum['CommunityReAskQueued']=$null; Assert-That (-not (Request-YumShareReAskAtStart)) 'After Not now: nothing queued at the next start either.'
-    $c['CommunityReAskNotNowUntil']=[datetime]::UtcNow.AddDays(-1).ToString('o'); $script:Yum['CommunityReAskOffered']=$null; $c['CommunityLastGamesSendAt']=$null; & $play 'Game Six'
-    Assert-That (-not (Test-YumShareReAskSnoozed) -and (Invoke-YumCommunityAfterGame) -and $script:Asked -eq 1) 'A week later: offered again.'
+    # "shown" counts only on screen, not minimized, no game (QA G2b/G3)
+    $c['CommunityGamesListVersion']=$null
+    $script:Yum.Window=$null; Assert-That (-not (Set-YumShareNoticeShown) -and -not (Test-YumGamesShareListAgreed)) 'Shown? hidden (tray): no.'
+    $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Minimized}; Assert-That (-not (Set-YumShareNoticeShown) -and -not (Test-YumGamesShareListAgreed)) 'Shown? minimized: no.'
+    $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Normal}; $script:Yum.GameSession=[pscustomobject]@{Name='x'}; Assert-That (-not (Set-YumShareNoticeShown) -and -not (Test-YumGamesShareListAgreed)) 'Shown? a game runs: no.'
+    $script:Yum.GameSession=$null; Assert-That ((Set-YumShareNoticeShown) -and (Test-YumGamesShareListAgreed)) 'Shown? on screen, no game: yes - the new numbers go from now on.'
+    # ---- 2: the notice's words and its one choice; the first question's promises; nobody off is switched on
+    $w=Get-YumCommunityShareDialogText -ReAsk -Games $one
+    Assert-That ($w.Yes -eq 'OK' -and $w.No -eq 'Turn off sharing' -and $w.Head -eq 'Game sharing now includes a few more numbers') ('Notice: "OK" and "Turn off sharing": {0} / {1}' -f $w.Yes,$w.No)
+    Assert-That ($w.How.Contains('Closing this window keeps sharing on, including these new numbers.') -and $w.How.Contains('press "Turn off sharing"')) 'Notice: closing keeps sharing on with the new numbers; how to stop.'
+    foreach($k in $script:YumGamesListNewFields){ $word=([string]$script:YumShareFieldWords[$k]).ToLower(); Assert-That ($w.Intro.ToLower().Contains($word)) ('Notice names {0}' -f $k) }
+    Assert-That ($w.Intro.Contains('0.4 GB') -and $w.Intro.Contains('Balanced') -and $w.Intro.Contains('80 %')) 'Notice: examples from this PC''s own result.'
+    Assert-That ((@(Get-YumShareNewNumbers) -join ' ').Contains('1.4 GB')) 'Notice without a result yet: plain default examples.'
+    $q=Get-YumCommunityShareDialogText -Reason 'x'
+    Assert-That ($q.How.Contains('The list of numbers may grow: YUMRAM always shows you what is new before it is added, and you can turn sharing off any time in Settings > Privacy and data.') -and $q.Yes -eq 'Yes, share automatically') 'The first question promises: may grow, shown first, off any time.'
+    Assert-That (-not (Get-YumCommunityShareDialogText -ViewOnly).How.Contains('may grow')) '"See what is shared" (view only) has no question words.'
     $dlg=[IO.File]::ReadAllText((Join-Path $repo 'UI\CommunityDialog.ps1'))
-    $i1=$dlg.IndexOf('if($ReAsk -and -not [bool]$state.Yes){ Set-YumShareReAskNotNow; return $false }'); $i2=$dlg.IndexOf('Set-YumCommunityChoice -On ([bool]$state.Yes)')
-    Assert-That ($i1 -gt 0 -and $i2 -gt $i1) 'In the question about the new numbers, closing it or "Not now" never reaches the off path.'
-    $w=Get-YumCommunityShareDialogText -ReAsk -Reason 'x'
-    Assert-That ($w.Yes -eq 'Add the new numbers' -and $w.No -eq 'Not now' -and $w.How.Contains('"Not now" or closing this window changes nothing') -and $w.How.Contains('To stop sharing, untick "Share my game results"')) 'The question says what Not now means and how to stop.'
-    & $reset; $c['CommunityGamesListVersion']=$script:YumGamesShareListVersion; & $play 'Game Seven'
+    Assert-That ($dlg.Contains('if([bool]$state.Off){ Set-YumShareResultsOff;') -and $dlg.Contains('$w.FindName(''No'').Add_Click({param($s,$e) $s.Tag.Off=$true;')) '"Turn off sharing" in the notice turns sharing off; OK and X do not.'
+    & $reset; $c['CommunityGamesListVersion']=$null; & $play 'Game Seven'
     Set-YumShareResultsOff
-    Assert-That (-not (Send-YumCommunityGamesNow).Tried -and $script:Sent.Count -eq 0) 'Unticking "Share my game results" still stops sending.'
-
+    [void](Invoke-YumCommunityAfterGame); Assert-That (-not (Send-YumCommunityGamesNow).Tried -and $script:Sent.Count -eq 0 -and $script:Asked -eq 0) 'Turned off: nothing more is sent and no notice.'
+    foreach($off in @(@{N='off, answered';R=$false;A=$true;F=''},@{N='turned off by 5.28.9 (case b), answered no';R=$false;A=$true;F=[datetime]::UtcNow.AddDays(-1).ToString('o')},@{N='never asked';R=$false;A=$false;F=''})){
+        & $reset; $c['CommunityShareResults']=$off.R; $c['CommunityShareAsked']=$off.A; $c['CommunityShareFrom']=$off.F; $c['CommunityGamesListVersion']=$null; & $play ('Game '+$off.N)
+        $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Normal}; $script:Yum.GameSession=$null
+        [void](Invoke-YumCommunityAfterGame)
+        Assert-That ($script:Sent.Count -eq 0 -and -not [bool]$c['CommunityShareResults'] -and -not (Test-YumGamesShareListAgreed)) ('{0}: stays off, nothing sent, no notice' -f $off.N)
+    }
     # ---- 3: after each game, all day - 10 minutes apart, at most 20 a day
     & $reset; $c['CommunityGamesListVersion']=$script:YumGamesShareListVersion
     & $play 'Game Eight'; [void](Send-YumCommunityGamesNow)
@@ -105,7 +120,7 @@ try{
     $script:Answer=[pscustomobject]@{Success=$true;Reason='ok'}
 
     # ---- words and limits
-    Assert-That ($script:YumCommunityDailySends -eq 20 -and $script:YumCommunityMinGapMinutes -eq 10 -and $script:YumShareNotNowDays -eq 7) 'Limits: 20 a day, 10 minutes apart, Not now for a week.'
+    Assert-That ($script:YumCommunityDailySends -eq 20 -and $script:YumCommunityMinGapMinutes -eq 10) 'Limits: 20 a day, 10 minutes apart.'
     $x=[IO.File]::ReadAllText((Join-Path $repo 'UI\Xaml\Settings.xaml'))
     Assert-That ($x.Contains('new results are sent by themselves after each game, privately') -and -not $x.Contains('5 times a day')) 'Settings says "after each game".'
     Assert-That ((Get-YumCommunityShareDialogText).How -notmatch '5 times a day') 'The question no longer says 5 times a day.'

@@ -118,7 +118,7 @@ try{
     $sent=(ConvertTo-YumCommunityText -Payload $script:LastSent) | ConvertFrom-Json
     Assert-That ([bool]$c['CommunityShareResults'] -and (Test-YumGamesShareListAgreed) -and $script:Posted -eq 2 -and @($sent.Games[0].PSObject.Properties.Name) -contains 'PowerMode') 'Add the new numbers: on, agreed, and sent with them.'
     $ra=Get-YumCommunityShareDialogText -ReAsk -Games ($okText | ConvertFrom-Json) -Reason 'x'
-    Assert-That ($ra.Yes -eq 'Add the new numbers' -and $ra.No -eq 'Not now' -and $ra.ViewText.Contains('free memory at the start') -and $ra.ViewText.Contains('power mode')) 'The re-ask and the first ask show the new list in words.'
+    Assert-That ($ra.Yes -eq 'OK' -and $ra.No -eq 'Turn off sharing' -and $ra.ViewText.Contains('free memory at the start') -and $ra.ViewText.Contains('power mode')) 'The re-ask and the first ask show the new list in words.'
 
     # 5.28.9 (owner, CEO): "Share my game results" ticked in Settings with nothing played or measured yet - the same
     # question, the list of both kinds, "Nothing played yet" / "Nothing measured yet"; No thanks or closing leaves it off.

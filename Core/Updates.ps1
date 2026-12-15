@@ -669,8 +669,11 @@ function Remove-YumOldUpdateFolders {
     # 5.28.5: every update left its work folder (the zip + a full unpacked copy) in Temp - 35 of them on a real PC.
     # Removes YUMRAM's own update folders older than an hour, except the one an update is staged in. Never follows a
     # link: a link (junction / symlink) inside is removed as a link, its target is not touched.
+    # 5.29.1 (QA, the owner's update): a folder for the version now running - or an older one - was already applied, so
+    # it goes at once (the admin-only copy kept 5.29.0's 1.5 MB staging folder after the restart that came minutes later).
     param([int]$MinAgeMinutes=60)
     $n=0
+    $cur=$null; try{ $cur=ConvertTo-YumVersion ([string]$script:Yum.Config.Version) }catch{}
     $keep=''; try{ $s=[string]$script:Yum['UpdateStaged']; if($s){ $keep=[IO.Path]::GetFullPath($s) } }catch{}
     $rmTree=$null
     $rmTree={ param([IO.DirectoryInfo]$D)
@@ -686,7 +689,9 @@ function Remove-YumOldUpdateFolders {
         foreach($d in @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'YUMRAM-update-*' -ErrorAction SilentlyContinue)){
             if($d.Name -notmatch '^YUMRAM-update-[0-9][0-9.]*(-[0-9a-f]{12})?$'){ continue }
             if($d.Attributes -band [IO.FileAttributes]::ReparsePoint){ continue }
-            if(((Get-Date)-$d.LastWriteTime).TotalMinutes -lt $MinAgeMinutes){ continue }
+            $applied=$false
+            if($null -ne $cur -and $d.Name -match '^YUMRAM-update-([0-9][0-9.]*?)(-[0-9a-f]{12})?$'){ $fv=$null; try{ $fv=ConvertTo-YumVersion $Matches[1] }catch{}; $applied=($null -ne $fv -and $fv -le $cur) }
+            if(-not $applied -and ((Get-Date)-$d.LastWriteTime).TotalMinutes -lt $MinAgeMinutes){ continue }
             if($keep -and $keep.StartsWith($d.FullName.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){ continue }
             try{ & $rmTree $d; $n++ }catch{}
         }

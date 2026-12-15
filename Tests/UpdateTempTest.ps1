@@ -39,12 +39,15 @@ try{
     New-Item -ItemType Directory "$oldD\staging\App" | Out-Null; 'x' | Set-Content "$oldD\staging\App\a.ps1"; Set-ItemProperty "$oldD\staging\App\a.ps1" -Name IsReadOnly -Value $true
     cmd /c mklink /J "$oldD\staging\link" "$target" | Out-Null
     (Get-Item $oldD).LastWriteTime=(Get-Date).AddHours(-3)
-    $young=Join-Path $env:TEMP ('YUMRAM-update-0.0.3-{0}' -f [guid]::NewGuid().ToString('N').Substring(0,12)); $made+=$young; New-Item -ItemType Directory $young | Out-Null
+    $young=Join-Path $env:TEMP ('YUMRAM-update-99.0.0-{0}' -f [guid]::NewGuid().ToString('N').Substring(0,12)); $made+=$young; New-Item -ItemType Directory $young | Out-Null
+    # 5.29.1 (QA): the folder of the version now running was applied already - it goes at once, however new
+    $done=Join-Path $env:TEMP ('YUMRAM-update-{0}-{1}' -f [string]$script:Yum.Config.Version,[guid]::NewGuid().ToString('N').Substring(0,12)); $made+=$done; New-Item -ItemType Directory "$done\staging" | Out-Null; 'x' | Set-Content "$done\staging\VERSION"
     (Get-Item $wd).LastWriteTime=(Get-Date).AddHours(-3); $script:Yum['UpdateStaged']="$wd\staging"
     [void](Remove-YumOldUpdateFolders)
     Assert-That (-not (Test-Path -LiteralPath $oldD)) 'An old update folder is removed.'
     Assert-That ((Test-Path -LiteralPath "$target\precious.txt")) 'A link inside it is removed as a link - its target keeps its files.'
-    Assert-That ((Test-Path -LiteralPath $young) -and (Test-Path -LiteralPath $exe)) 'A new folder and the staged update stay.'
+    Assert-That ((Test-Path -LiteralPath $young) -and (Test-Path -LiteralPath $exe)) 'A new folder for a newer version and the staged update stay.'
+    Assert-That (-not (Test-Path -LiteralPath $done)) ('The folder of the version now running ({0}) goes at once - it was applied.' -f $script:Yum.Config.Version)
 }finally{
     $script:Yum.ConfigDirectory=$old; $script:Yum['UpdateStaged']=$null
     foreach($m in $made){ if(Test-Path -LiteralPath "$m\staging\link"){ cmd /c rmdir "$m\staging\link" 2>$null }; Remove-Item -LiteralPath $m -Recurse -Force -ErrorAction SilentlyContinue }
