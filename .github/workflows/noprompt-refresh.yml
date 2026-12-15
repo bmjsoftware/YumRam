@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [ main ]
-    paths: [ 'Core/Elevation.ps1', 'Core/Updates.ps1', 'App/**', 'UI/MainWindow.ps1', 'Launcher/**', 'Tools/Build-Release.ps1', 'Tests/Ci/NoPromptRefresh.ps1', 'Tests/Ci/PreReleaseRollback.ps1', '.github/workflows/noprompt-refresh.yml' ]
+    paths: [ 'Core/Elevation.ps1', 'Core/Updates.ps1', 'App/**', 'UI/MainWindow.ps1', 'Launcher/**', 'Core/Logging.ps1', 'Core/Config.ps1', 'Tools/Build-Release.ps1', 'Tools/Build-Launcher.ps1', 'Tools/Set-ReproducibleExe.ps1', 'Tests/Ci/NoPromptRefresh.ps1', 'Tests/Ci/PreReleaseRollback.ps1', '.github/workflows/noprompt-refresh.yml' ]
 permissions:
   contents: read
 jobs:

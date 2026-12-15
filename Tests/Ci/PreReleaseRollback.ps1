@@ -108,6 +108,10 @@ finally{
     foreach($x in @(Get-CimInstance Win32_Process | Where-Object { [string]$_.ExecutablePath -like ($work+'\*') })){ try{ Stop-Process -Id $x.ProcessId -Force }catch{} }
     try{ [IO.Directory]::Delete($work,$true) }catch{ Say ('INFO the temp folder could not be removed: '+$_.Exception.Message) }
 }
+# QA (#102): what this does NOT cover. The "older" build here is today's code under 5.28.7. A real older release (5.28.9 and
+# earlier) reads the note "From 5.28.9-r11" as 5.28.9, so after going back to it 5.28.9 is offered with "Install and
+# restart" (one click) instead of automatically. Shipped code cannot change; only -rN testers meet it.
+Say 'INFO not covered: going back to a REAL older release (5.28.9 or earlier) - it reads "From 5.28.9-r11" as 5.28.9 and offers 5.28.9 with Install and restart (one click), not automatically. Only -rN testers meet it; shipped code cannot change.'
 Say ("RESULT: {0} FAIL" -f $fails)
 [IO.File]::WriteAllLines((Join-Path $Out 'result.txt'),$lines)
 if($env:GITHUB_STEP_SUMMARY){
