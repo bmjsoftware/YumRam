@@ -992,7 +992,9 @@ function Get-YumCredits {
     # The handle exactly as the person asked to be credited ("@userxnom"). On GitHub (CREDITS.md, CHANGELOG, release
     # notes) an @handle is written in `code` so GitHub does not notify whoever owns that name there.
     return @(
-        [pscustomobject]@{ Handle='@userxnom'; Where='dev.to'; How='Ideas for the virus scanner: spot drivers that are signed but known to be harmful, and a lasting test against false alarms.' }
+        [pscustomobject]@{ Handle='@userxnom'; Where='dev.to'; How='Suggested two ideas for the virus scanner: spotting drivers that are signed but known to be harmful, and a lasting test set that guards against false alarms. Thank you for helping make the scanner safer!' }
+        [pscustomobject]@{ Handle='Sir Penguin'; Where='Discord'; How='Told us that the files a removed program left behind looked like part of its description, and that the remove button was hard to find. That led to leftovers getting their own clear window right after an uninstall in YUMRAM 5.28.4 - thank you!' }
+        [pscustomobject]@{ Handle='fyuziekun'; Where='Discord'; How='Tested YUMRAM''s game CPU settings in a real game, and that test showed us shared game results were not arriving. That helped us find the old address they were going to, and since YUMRAM 5.28.7 they go to our own results server - thank you!' }
     )
 }
 

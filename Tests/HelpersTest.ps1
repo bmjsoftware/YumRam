@@ -73,7 +73,7 @@ $cr=@(Get-YumCredits); $md=[IO.File]::ReadAllText((Join-Path $repoRoot 'CREDITS.
 Assert-That ($cr.Count -ge 1) 'The Thanks list is not empty.'; Pass
 # A handle may be "@name" (as the person asked, 5.28.8); an e-mail address never. On GitHub an @handle is in `code`, so
 # GitHub does not notify whoever owns that name there - no bare "@name" in CREDITS.md (bmjsoftware@gmail.com is ours).
-foreach($c in $cr){ Assert-That ($c.Handle -and $c.Where -and $c.How -and $c.Handle -match '^@?[\w.-]+$' -and ($c.Where+$c.How) -notmatch '@') ('Public handle, place and help only: {0}' -f $c.Handle); $cell=$(if($c.Handle.StartsWith('@')){ '`'+$c.Handle+'`' }else{ $c.Handle }); Assert-That ($md -match ('\|\s*'+[regex]::Escape($cell)+'\s*\|\s*'+[regex]::Escape($c.Where)+'\s*\|')) ('CREDITS.md names {0} ({1}).' -f $cell,$c.Where) }; Pass
+foreach($c in $cr){ Assert-That ($c.Handle -and $c.Where -and $c.How -and $c.Handle -match '^@?[\w.-]+( [\w.-]+)*$' -and ($c.Where+$c.How) -notmatch '@') ('Public handle, place and help only: {0}' -f $c.Handle); $cell=$(if($c.Handle.StartsWith('@')){ '`'+$c.Handle+'`' }else{ $c.Handle }); Assert-That ($md -match ('\|\s*'+[regex]::Escape($cell)+'\s*\|\s*'+[regex]::Escape($c.Where)+'\s*\|')) ('CREDITS.md names {0} ({1}).' -f $cell,$c.Where) }; Pass
 Assert-That ($md -notmatch '(?<![\w`])@\w') 'No bare @handle in CREDITS.md - GitHub would notify that account.'; Pass
 $rows=@([regex]::Matches($md,'(?m)^\|\s*([^|\s][^|]*?)\s*\|') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notmatch '^(Name|-+)' })
 Assert-That ($rows.Count -eq $cr.Count) ('CREDITS.md and the About page list the same people ({0} / {1}).' -f $rows.Count,$cr.Count); Pass
