@@ -48,7 +48,8 @@ Committed locally, waiting for the weekly push:
 
 - [ ] **On or after 2026-12-23: remove the logging correction from Docs/SHARED-DATA.md** (CEO, 2026-12-15). The note
   under "3. What is never stored" says Cloudflare request logging was on until 2026-12-15 00:33 UTC; the kept entries
-  are gone 7 days later. Remove the note and its comment line, nothing else.- [ ] **Reproducible release builds** (about 2-3 h). Building the same commit twice gives different files today, so the
+  are gone 7 days later. Remove the note and its comment line, nothing else.
+- [x] **Reproducible release builds** (about 2-3 h). Building the same commit twice gives different files today, so the
   post-publish check has to compare the unpacked files one by one instead of whole-file SHA-256s.
   - Zip entry times come from the checkout's file times (Tools\Build-Release.ps1, `$entry.LastWriteTime`). Use one fixed
     time instead, the commit's own time (`git log -1 --format=%cI`).

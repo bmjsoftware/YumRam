@@ -70,7 +70,7 @@ function Restore-YumDelayedApp {
         else{ $b=New-Object byte[] 12; $b[0]=2; $k.SetValue($x.Name,$b,[Microsoft.Win32.RegistryValueKind]::Binary) }
         try{ Write-YumLog ('Start later: {0} starts with Windows again ({1}\{2}).' -f $Item.Friendly,$x.HiveName,$x.ApprovedKey) }catch{}
         return [pscustomobject]@{Success=$true;Reason=('{0} starts with Windows again, straight away.' -f $Item.Friendly)}
-    }catch{ return [pscustomobject]@{Success=$false;Reason=('Windows refused the change: {0}' -f $_.Exception.Message)} }
+    }catch{ return [pscustomobject]@{Success=$false;Reason=(Get-YumChangeFailedText $_.Exception)} }
     finally{ if($k){$k.Close()} }
 }
 function Restore-YumAllDelayedStarts {

@@ -48,3 +48,28 @@ function Write-YumLogException {
     $message = if ($Exception) { $Exception.Message } else { 'Unknown error' }
     Write-YumLog ("{0}: {1}" -f $Context,$message)
 }
+
+# 5.29.0: here (not in Elevation.ps1) so every part of YUMRAM that changes a setting can use it - the Startup page's
+# background work loads only Logging, Native and Startup.
+function Test-YumAccessDenied {
+    # $true when Windows itself said no: access denied (also from the Task Scheduler, CIM or a Win32 call) or the
+    # administrator prompt was cancelled. Looks through inner exceptions.
+    param($Exception)
+    $e=$Exception
+    for($i=0; $null -ne $e -and $i -lt 8; $i++){
+        if($e -is [UnauthorizedAccessException] -or $e -is [Security.SecurityException]){ return $true }
+        if([int]$e.HResult -eq -2147024891){ return $true }   # 0x80070005 E_ACCESSDENIED
+        if($e -is [ComponentModel.Win32Exception] -and @(5,1223) -contains [int]$e.NativeErrorCode){ return $true }   # access denied, prompt cancelled
+        if($e.GetType().FullName -eq 'Microsoft.Management.Infrastructure.CimException'){ try{ if([string]$e.NativeErrorCode -eq 'AccessDenied'){ return $true } }catch{} }
+        $e=$e.InnerException
+    }
+    return $false
+}
+
+function Get-YumChangeFailedText {
+    # 5.29.0 (QA M3f, CEO): the reason shown when a setting could not be changed. "Windows refused" only when Windows
+    # really said no; anything else (an entry removed meanwhile, unreadable data) says it could not be changed, and why.
+    param($Exception)
+    $m=''; try{ $m=[string]$Exception.Message }catch{}
+    return ('{0}: {1}' -f $(if(Test-YumAccessDenied -Exception $Exception){'Windows refused the change'}else{'Could not change it'}),$m)
+}
