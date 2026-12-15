@@ -385,21 +385,6 @@ function Install-YumElevatedTask {
     }
 }
 
-function Test-YumAccessDenied {
-    # $true when Windows itself said no: access denied (also from the Task Scheduler, CIM or a Win32 call) or the
-    # administrator prompt was cancelled. Looks through inner exceptions.
-    param($Exception)
-    $e=$Exception
-    for($i=0; $null -ne $e -and $i -lt 8; $i++){
-        if($e -is [UnauthorizedAccessException] -or $e -is [Security.SecurityException]){ return $true }
-        if([int]$e.HResult -eq -2147024891){ return $true }   # 0x80070005 E_ACCESSDENIED
-        if($e -is [ComponentModel.Win32Exception] -and @(5,1223) -contains [int]$e.NativeErrorCode){ return $true }   # access denied, prompt cancelled
-        if($e.GetType().FullName -eq 'Microsoft.Management.Infrastructure.CimException'){ try{ if([string]$e.NativeErrorCode -eq 'AccessDenied'){ return $true } }catch{} }
-        $e=$e.InnerException
-    }
-    return $false
-}
-
 function Remove-YumProtectedCopy {
     # Needs administrator. Deletes the admin-only copy (not while it is the YUMRAM that is running: its helpers are
     # loaded from it - then it goes at the next administrator start).

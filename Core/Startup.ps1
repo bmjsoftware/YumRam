@@ -236,7 +236,7 @@ function Set-YumStartupAppEnabled {
             $k.SetValue('State',$(if($Enabled){2}else{1}),[Microsoft.Win32.RegistryValueKind]::DWord)
             try{ Write-YumLog ('Startup app {0}: Store app {1} (same switch as Task Manager).' -f $(if($Enabled){'turned ON'}else{'turned OFF'}),$App.Name) }catch{}
             return [pscustomobject]@{Success=$true;Reason=$(if($Enabled){'{0} will start with Windows again.' -f $App.Friendly}else{'{0} will no longer start with Windows. It is still installed.' -f $App.Friendly})}
-        }catch{ return [pscustomobject]@{Success=$false;Reason=('Windows refused the change: {0}' -f $_.Exception.Message)} }
+        }catch{ return [pscustomobject]@{Success=$false;Reason=(Get-YumChangeFailedText $_.Exception)} }
         finally{ if($null -ne $k){$k.Close()} }
     }
     if([string]$App.ApprovedKey -eq 'ScheduledTask'){
@@ -246,7 +246,7 @@ function Set-YumStartupAppEnabled {
             if($Enabled){ Enable-ScheduledTask -TaskPath $tp -TaskName $tn -ErrorAction Stop | Out-Null } else { Disable-ScheduledTask -TaskPath $tp -TaskName $tn -ErrorAction Stop | Out-Null }
             try{ Write-YumLog ('Startup app {0}: scheduled task {1} (disabled/enabled, never deleted).' -f $(if($Enabled){'turned ON'}else{'turned OFF'}),$full) }catch{}
             return [pscustomobject]@{Success=$true;Reason=$(if($Enabled){'{0} runs at sign-in again.' -f $App.Friendly}else{'{0} will no longer run when you sign in. The task is kept (turned off), so you can turn it back on here.' -f $App.Friendly})}
-        }catch{ return [pscustomobject]@{Success=$false;Reason=$(if($_.Exception.Message -match 'denied'){'This task belongs to all users or runs with administrator rights; run YUMRAM as administrator to change it.'}else{('Windows refused the change: {0}' -f $_.Exception.Message)})} }
+        }catch{ return [pscustomobject]@{Success=$false;Reason=$(if((Test-YumAccessDenied -Exception $_.Exception) -or $_.Exception.Message -match 'denied'){'This task belongs to all users or runs with administrator rights; run YUMRAM as administrator to change it.'}else{(Get-YumChangeFailedText $_.Exception)})} }
     }
     $hive=if($App.HiveName -eq 'HKLM'){[Microsoft.Win32.Registry]::LocalMachine}else{[Microsoft.Win32.Registry]::CurrentUser}
     $k=$null
@@ -258,6 +258,6 @@ function Set-YumStartupAppEnabled {
         try{ Write-YumLog ('Startup app {0}: {1} ({2}\{3}). Same flag as Task Manager; the entry itself was not removed.' -f $(if($Enabled){'turned ON'}else{'turned OFF'}),$App.Name,$App.HiveName,$App.ApprovedKey) }catch{}
         return [pscustomobject]@{Success=$true;Reason=$(if($Enabled){'{0} will start with Windows again.' -f $App.Friendly}else{'{0} will no longer start with Windows. It is still installed - open it yourself whenever you want.' -f $App.Friendly})}
     }catch{
-        return [pscustomobject]@{Success=$false;Reason=('Windows refused the change: {0}' -f $_.Exception.Message)}
+        return [pscustomobject]@{Success=$false;Reason=(Get-YumChangeFailedText $_.Exception)}
     }finally{ if($null -ne $k){$k.Close()} }
 }
