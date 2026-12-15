@@ -4,8 +4,8 @@
 
 - **Game results go out after each game, all day.** If you share your game results, each game's results are sent
   when it closes - at least 10 minutes apart and at most 20 sends a day; anything more goes with the next send. The
-  results server now takes up to 30 sends a day from one internet address (it was 5), so several PCs in one home all
-  fit.
+  results server now takes up to 30 sends a day from one internet address (it was 5), so a home with more than one PC has
+  room for more.
 - **Sharing is one simple choice: on or off.** Sharing no longer waits for an answer for people who already share.
   When the list of shared numbers grows, YUMRAM shows you the new numbers once, with an example from your PC, in a
   notice with "OK" and "Turn off sharing" - closing it keeps sharing on. The new numbers are only added after that
