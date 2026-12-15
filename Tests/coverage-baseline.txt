@@ -245,7 +245,6 @@ Get-YumReadyHistory
 Get-YumReadyHistoryPath
 Get-YumWindowsBootMs
 Read-YumDelayedStartFile
-Restore-YumDelayedApp
 # Core\StartupInventory.ps1
 Get-YumComServerFile
 Get-YumInventoryApproved
