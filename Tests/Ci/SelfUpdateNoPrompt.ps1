@@ -87,6 +87,9 @@ param([string]$Prot,[string]$Zip,[string]$Ver,[string]$Json)
 $ErrorActionPreference='Stop'
 $r=[ordered]@{Error='';Status='';Latest='';Message='';Success=$false;Protected=$false;InstallRoot=''}
 try{
+    # exactly what App\YUMRAM.ps1 does in the admin-only copy before loading anything: the user's folder from
+    # install-root.txt as YUMRAM_DATA (settings, logs, the install root), Temp = the copy's admin-only Runtime\Temp
+    $d=([IO.File]::ReadAllText((Join-Path $Prot 'install-root.txt'))).Trim(); $env:YUMRAM_DATA=[IO.Path]::GetFullPath($d).TrimEnd('\')
     $env:TEMP=Join-Path $Prot 'Runtime\Temp'; $env:TMP=$env:TEMP; New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
     . (Join-Path $Prot 'App\Bootstrap.ps1'); Initialize-YumConfig
     $r.Protected=[bool](Test-YumRunningProtected); $r.InstallRoot=[string](Get-YumInstallRoot)
