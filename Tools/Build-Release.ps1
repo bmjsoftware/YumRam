@@ -10,6 +10,8 @@ for every asset; YUMRAM's updater prefers that and falls back to SHA256SUMS.txt.
 
   powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1
   -Version 9.9.9 -OutDir <dir>   (tests: build a package with another version number)
+  -PreRelease r11               5.29.0: a test build, version <VERSION>-r11 (shown in About). The updater ranks it
+                                below the release of the same number, so the published release replaces it.
 
 Code signing (GitHub #9, .github/workflows/release.yml) signs in two rounds, because YUMRAM.exe is inside the zip and
 the zip is inside the installer:
@@ -17,10 +19,16 @@ the zip is inside the installer:
   -SignedExe <file>        build the zip and the installer around this (signed) YUMRAM.exe instead of building one
   -SumsOnly                write SHA256SUMS.txt again for the zip and installer in -OutDir (after the installer is signed)
 #>
-param([string]$Version,[string]$OutDir,[switch]$AsInvoker,[switch]$ExeOnly,[string]$SignedExe,[switch]$SumsOnly)
+param([string]$Version,[string]$OutDir,[switch]$AsInvoker,[switch]$ExeOnly,[string]$SignedExe,[switch]$SumsOnly,[string]$PreRelease)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 if(-not $Version){$Version=([IO.File]::ReadAllText((Join-Path $root 'VERSION'))).Trim()}
+if($PreRelease){   # 5.29.0 (CEO): test builds never carry the release's own version
+    if($PreRelease -notmatch '^r\d{1,4}$'){ throw ('-PreRelease must look like r11, not "{0}".' -f $PreRelease) }
+    if($Version -match '-'){ throw ('{0} is already a pre-release version.' -f $Version) }
+    $Version=$Version+'-'+$PreRelease
+}
+if($Version -notmatch '^\d+\.\d+\.\d+(-r\d{1,4})?$'){ throw ('The version must look like 5.29.0 or 5.29.0-r1, not "{0}".' -f $Version) }
 if(-not $OutDir){$OutDir=Join-Path $root 'dist'}
 function Write-YumReleaseSums([string]$Dir,[string]$Ver){
     $z=Join-Path $Dir ('YUMRAM-{0}.zip' -f $Ver); $s=Join-Path $Dir ('YUMRAM-Setup-{0}.exe' -f $Ver)
@@ -55,7 +63,7 @@ try{
     $cfg=Join-Path $stage 'Config\default-config.json'
     $json=[IO.File]::ReadAllText($cfg)
     $json=[regex]::Replace($json,'"Version":\s*"[^"]*"',('"Version": "{0}"' -f $Version))
-    $json=[regex]::Replace($json,'"ResearchEngineVersion":\s*"[^"]*"',('"ResearchEngineVersion": "{0}"' -f $Version))
+    $json=[regex]::Replace($json,'"ResearchEngineVersion":\s*"[^"]*"',('"ResearchEngineVersion": "{0}"' -f ($Version -replace '-r\d+$','')))
     [IO.File]::WriteAllText($cfg,$json,(New-Object Text.UTF8Encoding($false)))
     $build=Join-Path $PSScriptRoot 'Build-Launcher.ps1'
     $buildArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$build,'-Out',(Join-Path $stage 'YUMRAM.exe'));if($AsInvoker){$buildArgs+='-AsInvoker'}

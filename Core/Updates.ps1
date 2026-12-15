@@ -22,6 +22,28 @@ function ConvertTo-YumVersion {
     try{ return [version]$m.Value }catch{ return $null }
 }
 
+# 5.29.0 (CEO, 2026-12-14): test builds carry a pre-release version below the release they lead to - 5.28.9-r11 comes
+# before 5.28.9 - so the published release replaces them. The owner ran an r11 test build labelled 5.28.9, and the
+# updater saw the published 5.28.9 as the same version and never installed it.
+function Get-YumVersionParts {
+    # @{Number=[version];Pre='r11' or ''} for "5.28.9", "v5.28.9" or "5.28.9-r11"; $null for anything else.
+    param([string]$Text)
+    $m=[regex]::Match((([string]$Text).Trim() -replace '^[vV]',''),'^(\d+(?:\.\d+){1,3})(?:-(r\d{1,4}))?$')
+    if(-not $m.Success){ return $null }
+    try{ return [pscustomobject]@{Number=[version]$m.Groups[1].Value;Pre=[string]$m.Groups[2].Value} }catch{ return $null }
+}
+function Compare-YumVersion {
+    # -1, 0 or 1 like CompareTo; $null when either is not a version. A release ranks above every pre-release of the
+    # same number (5.28.9 > 5.28.9-r11 > 5.28.9-r9 > 5.28.8).
+    param([string]$A,[string]$B)
+    $x=Get-YumVersionParts $A; $y=Get-YumVersionParts $B
+    if($null -eq $x -or $null -eq $y){ return $null }
+    $c=$x.Number.CompareTo($y.Number); if($c -ne 0){ return [Math]::Sign($c) }
+    if($x.Pre -eq $y.Pre){ return 0 }
+    if(-not $x.Pre){ return 1 }
+    if(-not $y.Pre){ return -1 }
+    return [Math]::Sign(([int]$x.Pre.Substring(1)).CompareTo([int]$y.Pre.Substring(1)))
+}
 # 5.25.0: the project moved from github.com/bigmanjer/YumRam to github.com/bmjsoftware/YumRam. GitHub redirects the old
 # address, so older copies keep finding updates - but only as long as nobody creates a new "bigmanjer/YumRam". This
 # version asks the new home first and the old one as a fallback, and moves a saved old name to the new one.
@@ -175,8 +197,10 @@ function Get-YumTrustedUpdateKeys {
 
 function Get-YumUpdateInfo {
     # Returns @{Status='UpToDate'|'Available'|'NoRelease'|'Error'; Current; Latest; Notes; ZipUrl; Sha256; PageUrl; Message}
-    $current=ConvertTo-YumVersion ([string]$script:Yum.Config.Version)
-    $info=[ordered]@{Status='Error';Current=[string]$current;Latest='';Notes='';ZipUrl='';ZipName='';Sha256='';PageUrl='';Message='';CheckedAt=(Get-Date)}
+    $currentText=([string]$script:Yum.Config.Version).Trim()
+    $current=ConvertTo-YumVersion $currentText
+    $shown=$(if(Get-YumVersionParts $currentText){ $currentText }else{ [string]$current })   # 5.29.0: a test build shows its -rN
+    $info=[ordered]@{Status='Error';Current=$shown;Latest='';Notes='';ZipUrl='';ZipName='';Sha256='';PageUrl='';Message='';CheckedAt=(Get-Date)}
     try{
         # 5.25.0: the first address that answers wins; a 404 or network error moves on to the next one.
         $json=$null; $errs=@(); $all404=$true
@@ -212,7 +236,8 @@ function Get-YumUpdateInfo {
                 }catch{}
             }
         }
-        if($latest -le $current){$info.Status='UpToDate';$info.Message=('You have the latest version ({0}).' -f $current)}
+        $cmp=Compare-YumVersion -A ([string]$latest) -B $currentText   # 5.29.0: 5.28.9 is newer than the test build 5.28.9-r11
+        if($null -ne $cmp -and $cmp -le 0){$info.Status='UpToDate';$info.Message=('You have the latest version ({0}).' -f $shown)}
         elseif(-not $info.ZipUrl){$info.Status='Error';$info.Message=('Version {0} is out, but it has no YUMRAM zip to install. Download it from the release page.' -f $latest)}
         elseif(-not $info.Sha256){$info.Status='Error';$info.Message=('Version {0} is out, but YUMRAM can''t check it is genuine yet, so it won''t install it by itself. YUMRAM tries again later.' -f $latest)}
         else{$info.Status='Available';$info.Message=('Version {0} is available (you have {1}).' -f $latest,$current)}
@@ -453,7 +478,7 @@ function Get-YumUpdateInstallBlock {
     }catch{}
     # 5.28.6 (GitHub #39): after going back to the previous version, that version (and older ones) waits for Install and restart.
     $rb=Get-YumUpdateRollback
-    if($null -ne $rb){ $v=ConvertTo-YumVersion $Version; if($null -ne $v -and $v -le [version]$rb.From){ return ('you went back from version {0}, so it is only installed when you press Install and restart' -f $rb.From) } }
+    if($null -ne $rb){ $c=Compare-YumVersion -A $Version -B ([string]$rb.From); if($null -ne $c -and $c -le 0){ return ('you went back from version {0}, so it is only installed when you press Install and restart' -f $rb.From) } }
     $a=Get-YumUpdateAttempts
     if($a -and [string]$a.Version -eq $Version -and [int]$a.Count -ge 2){ if($a.PSObject.Properties['Reason'] -and [string]$a.Reason){ return [string]$a.Reason }; return 'installing it did not work twice' }
     return ''
@@ -472,8 +497,9 @@ function Get-YumUpdateAttempts {
             # 5.28.6 (GitHub #39): YUMRAM now runs that version (or a newer one), so the install worked - it is not a failed
             # attempt. It was counted as one: going back twice then said "installing it did not work twice".
             $v=$null; if($a -and $a.PSObject.Properties['Version']){ $v=ConvertTo-YumVersion ([string]$a.Version) }
-            $cur=ConvertTo-YumVersion ([string]$script:Yum.Config['Version'])
-            if($null -ne $v -and $null -ne $cur -and $cur -ge $v){ Remove-YumUpdateNote -Path $p; return $null }
+            # 5.29.0: compared with the full version - a test build 5.28.9-r11 has not installed 5.28.9 yet.
+            $c=$null; if($null -ne $v){ $c=Compare-YumVersion -A ([string]$script:Yum.Config['Version']) -B ([string]$a.Version) }
+            if($null -ne $c -and $c -ge 0){ Remove-YumUpdateNote -Path $p; return $null }
             return $a
         }
     }catch{}
@@ -491,10 +517,11 @@ function Get-YumUpdateRollback {
         $p=Get-YumUpdateRollbackPath
         if(-not [IO.File]::Exists($p)){ return $null }
         $r=[IO.File]::ReadAllText($p) | ConvertFrom-Json
-        $from=$null; if($r -and $r.PSObject.Properties['From']){ $from=ConvertTo-YumVersion ([string]$r.From) }
-        if($null -eq $from){ return $null }
-        $cur=ConvertTo-YumVersion ([string]$script:Yum.Config['Version'])
-        if($null -ne $cur -and $cur -ge $from){ Remove-YumUpdateNote -Path $p; return $null }
+        # 5.29.0: a test build's -rN is kept (gone back from 5.28.9-r11, the published 5.28.9 is newer and still installs).
+        $from=''; if($r -and $r.PSObject.Properties['From']){ $from=([string]$r.From).Trim() }
+        if(-not (Get-YumVersionParts $from)){ $v=ConvertTo-YumVersion $from; if($null -eq $v){ return $null }; $from=[string]$v }
+        $c=Compare-YumVersion -A ([string]$script:Yum.Config['Version']) -B ([string]$from)   # 5.29.0: full version (a test build is older)
+        if($null -ne $c -and $c -ge 0){ Remove-YumUpdateNote -Path $p; return $null }
         $to=''; if($r.PSObject.Properties['To']){ $to=[string]$r.To }
         return [pscustomobject]@{From=[string]$from;To=$to}
     }catch{ return $null }
@@ -505,7 +532,8 @@ function Get-YumRollbackVersion {
     try{
         $p=Join-Path $Root '.previous'
         if(-not [IO.File]::Exists((Join-Path $p 'App\YUMRAM.ps1')) -or -not [IO.File]::Exists((Join-Path $p 'VERSION'))){ return '' }
-        $v=ConvertTo-YumVersion ([IO.File]::ReadAllText((Join-Path $p 'VERSION'))); if($null -eq $v){ return '' }
+        $txt=([IO.File]::ReadAllText((Join-Path $p 'VERSION'))).Trim(); if(Get-YumVersionParts $txt){ return $txt }   # 5.29.0: with a test build's -rN
+        $v=ConvertTo-YumVersion $txt; if($null -eq $v){ return '' }
         return [string]$v
     }catch{ return '' }
 }

@@ -308,27 +308,38 @@ static class YumramLauncher
     {
         try
         {
+            // 5.29.0: a test build keeps its -rN (5.28.9-r11), so going back from it never holds back the release 5.28.9.
             string v = File.ReadAllText(Path.Combine(dir, "VERSION")).Trim();
-            var sb = new System.Text.StringBuilder();
-            foreach (char c in v) { if ((c >= '0' && c <= '9') || c == '.') sb.Append(c); else break; }
-            Version parsed; return Version.TryParse(sb.ToString(), out parsed) ? sb.ToString() : "";
+            var m = System.Text.RegularExpressions.Regex.Match(v, @"^\d+(\.\d+){1,3}(-r\d{1,4}(?![0-9A-Za-z]))?");
+            Version n; int pre; return m.Success && TryVersionKey(m.Value, out n, out pre) ? m.Value : "";
         }
         catch { return ""; }
     }
 
     // 5.28.6 (GitHub #39): the version gone back from. Going back twice keeps the newest one noted (the second rollback
     // goes from the old version to itself), so the automatic update still leaves that version alone.
+    // 5.29.0 (CEO): "5.28.9" or a test build "5.28.9-r11", which ranks below 5.28.9 (pre = int.MaxValue for a release).
+    // Core\Updates.ps1 Compare-YumVersion ranks them the same way.
+    internal static bool TryVersionKey(string text, out Version number, out int pre)
+    {
+        number = null; pre = int.MaxValue;
+        var m = System.Text.RegularExpressions.Regex.Match(text ?? "", @"^(\d+(?:\.\d+){1,3})(?:-r(\d{1,4}))?$");
+        if (!m.Success || !Version.TryParse(m.Groups[1].Value, out number)) return false;
+        if (m.Groups[2].Success) pre = int.Parse(m.Groups[2].Value);
+        return true;
+    }
+
     static void WriteRollbackNote(string root, string from, string to)
     {
-        Version f, old;
-        if (!Version.TryParse(from, out f)) return;
+        Version f, old; int fp, op;
+        if (!TryVersionKey(from, out f, out fp)) return;
         string path = Path.Combine(root, RollbackNote);
         try
         {
             if (File.Exists(path))
             {
-                var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(path), "\"From\"\\s*:\\s*\"([0-9.]+)\"");
-                if (m.Success && Version.TryParse(m.Groups[1].Value, out old) && old > f) { from = m.Groups[1].Value; }
+                var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(path), "\"From\"\\s*:\\s*\"([0-9.]+(?:-r[0-9]{1,4})?)\"");
+                if (m.Success && TryVersionKey(m.Groups[1].Value, out old, out op) && (old > f || (old == f && op > fp))) { from = m.Groups[1].Value; }
             }
         }
         catch { }

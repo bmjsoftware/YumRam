@@ -688,11 +688,12 @@ function Initialize-YumConfig {
     Import-YumInstallChoices
     $versionPath=Join-Path $script:Yum.Root 'VERSION'
     $runtimeVersion=''
-    if(Test-Path -LiteralPath $versionPath){try{$candidateVersion=(Get-Content -LiteralPath $versionPath -Raw -ErrorAction Stop).Trim();if($candidateVersion -match '^\d+\.\d+\.\d+$'){$runtimeVersion=$candidateVersion}}catch{}}
+    if(Test-Path -LiteralPath $versionPath){try{$candidateVersion=(Get-Content -LiteralPath $versionPath -Raw -ErrorAction Stop).Trim();if($candidateVersion -match '^\d+\.\d+\.\d+(-r\d{1,4})?$'){$runtimeVersion=$candidateVersion}}catch{}}
     $script:Yum.Config.Version=$runtimeVersion
     # 5.5: the research engine version follows VERSION, so an upgrade re-checks Unknown results even when
     # config.json still carries the older value.
-    if(-not [string]::IsNullOrWhiteSpace($runtimeVersion)){$script:Yum.Config.ResearchEngineVersion=$runtimeVersion}
+    # 5.29.0: a test build (5.28.9-r11) shows its full version; the research engine version stays the number alone.
+    if(-not [string]::IsNullOrWhiteSpace($runtimeVersion)){$script:Yum.Config.ResearchEngineVersion=($runtimeVersion -replace '-r\d+$','')}
     # 5.3.3: honour the Settings checkbox. It defaults to off (default-config.json), but 5.2.x forced it
     # off here on every launch, so the "Start monitoring automatically" option never worked.
     # 5.28.9 (G1, CEO): the memory goal follows the installed RAM and the mode until the person sets one.
