@@ -206,7 +206,10 @@ try{
         Assert-That ($script:Dlg.Count -eq 0 -and [bool]$script:Yum['CommunityGamesPending']) ('{0}: tray only - nothing asked, still waiting' -f $case.Name)
         Assert-That (@($script:Logged | Where-Object { $_ -match '^Community: game results (are paused|are off) - ' }).Count -eq 1) ('{0}: the log says it once at start: {1}' -f $case.Name,($script:Logged -join ' | '))
         Assert-That (@($script:Logged | Where-Object { $_ -match '^Community: game results not shared' }).Count -eq 1) ('{0}: and once that it waits for the window' -f $case.Name)
-        & $shown; & $later; & $tick
+        # QA: the window is shown while a game runs - no question in the middle of a game; asked once the game is over
+        & $shown; $script:Yum.GameSession=[pscustomobject]@{Name='Running Game'}; & $later; & $tick; & $later; & $tick
+        Assert-That ($script:Dlg.Count -eq 0 -and [bool]$script:Yum['CommunityGamesPending']) ('{0}: a game is running - not asked, still waiting' -f $case.Name)
+        $script:Yum.GameSession=$null; & $later; & $tick
         Assert-That ($script:Dlg.Count -eq 1 -and $script:Dlg[0].ReAsk -eq $case.ReAsk -and $null -ne $script:Dlg[0].Games -and -not [bool]$script:Yum['CommunityGamesPending']) ('{0}: first window show - asked once, with the games it would share' -f $case.Name)
         & $later; & $tick; Assert-That ($script:Dlg.Count -eq 1) ('{0}: asked once per start' -f $case.Name)
         Assert-That (-not (Test-YumGamesShareListAgreed) -and $(if($case.ReAsk){$true}else{-not [bool]$c['CommunityShareResults']})) ('{0}: nothing resumes without the answer' -f $case.Name)
