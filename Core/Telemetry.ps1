@@ -27,12 +27,12 @@ function Get-YumMemoryTelemetry {
     try {
         $status=New-Object YumRamNative+MEMORYSTATUSEX
         if ([YumRamNative]::GlobalMemoryStatusEx($status)) {
-            $total=[double]$status.ullTotalPhys/1GB;$available=[double]$status.ullAvailPhys/1GB;$used=[math]::Max(0,$total-$available);$pct=if($total -gt 0){$used/$total*100}else{0}
+            $total=[double]$status.ullTotalPhys/1GB;$available=[double]$status.ullAvailPhys/1GB;$used=[math]::Max(0.0,$total-$available);$pct=if($total -gt 0){$used/$total*100}else{0}
             return [pscustomobject]@{TotalBytes=[uint64]$status.ullTotalPhys;AvailableBytes=[uint64]$status.ullAvailPhys;UsedBytes=[uint64]($status.ullTotalPhys-$status.ullAvailPhys);TotalGB=$total;UsedGB=$used;AvailableGB=$available;UsedPercent=$pct}
         }
     } catch { Write-YumLog ("GlobalMemoryStatusEx failed: {0}" -f $_.Exception.Message) }
     try {
-        $os=Get-CimInstance Win32_OperatingSystem -ErrorAction Stop;$total=[double]$os.TotalVisibleMemorySize/1MB;$available=[double]$os.FreePhysicalMemory/1MB;$used=[math]::Max(0,$total-$available);$pct=if($total -gt 0){$used/$total*100}else{0}
+        $os=Get-CimInstance Win32_OperatingSystem -ErrorAction Stop;$total=[double]$os.TotalVisibleMemorySize/1MB;$available=[double]$os.FreePhysicalMemory/1MB;$used=[math]::Max(0.0,$total-$available);$pct=if($total -gt 0){$used/$total*100}else{0}
         return [pscustomobject]@{TotalBytes=[uint64]($os.TotalVisibleMemorySize*1KB);AvailableBytes=[uint64]($os.FreePhysicalMemory*1KB);UsedBytes=[uint64](($os.TotalVisibleMemorySize-$os.FreePhysicalMemory)*1KB);TotalGB=$total;UsedGB=$used;AvailableGB=$available;UsedPercent=$pct}
     } catch { return $null }
 }

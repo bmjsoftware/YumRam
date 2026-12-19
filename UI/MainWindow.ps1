@@ -211,7 +211,7 @@ function Update-YumGraph {
             $total=0.0;$snap=Get-YumSnapshotCopy;if($snap -and $snap.Memory){$total=[double]$snap.Memory.TotalGB}
             $goalGB=[double]$script:Yum.Config.CleanupTargetAvailableGB
             if($total -gt 0 -and $goalGB -gt 0){
-                $gp=[math]::Min(100,($goalGB/$total)*100);$gy=$L.MemTop+$L.MemH-($gp/100.0)*$L.MemH
+                $gp=[math]::Min(100.0,($goalGB/$total)*100);$gy=$L.MemTop+$L.MemH-($gp/100.0)*$L.MemH
                 $L.Goal.Y1=$gy;$L.Goal.Y2=$gy;$L.Goal.Visibility='Visible'
                 $L.GoalText.Text=('goal {0:0.#} GB' -f $goalGB);[System.Windows.Controls.Canvas]::SetLeft($L.GoalText,[math]::Max($L.X0,$w-84));[System.Windows.Controls.Canvas]::SetTop($L.GoalText,$gy-16);$L.GoalText.Visibility='Visible'
             }else{$L.Goal.Visibility='Collapsed';$L.GoalText.Visibility='Collapsed'}
@@ -371,7 +371,7 @@ function Update-YumTargetUi {
         $m=$s.Memory
         $target=[double]$script:Yum.Config.MinimumAvailableGB
         if($target -le 0){$target=0.1}
-        $ratio=[math]::Min(100,([double]$m.AvailableGB/$target)*100)
+        $ratio=[math]::Min(100.0,([double]$m.AvailableGB/$target)*100)
         $text=if([double]$m.AvailableGB -ge $target){'Your goal: {0:N1} GB free - met' -f $target}else{'Your goal: {0:N1} GB free - {1:N1} GB short' -f $target,($target-[double]$m.AvailableGB)}
         # 5.3.2: show what this PC can realistically reach right now (current Available + what the
         # current mode may trim x the retention learned on this machine).

@@ -19,6 +19,15 @@ function Get-YumPressureDecision {
 }
 
 
+function Get-YumGainGB {
+    # 5.30.0 (#116): the gain from one memory reading to the next, in GB, never below 0, with its decimals.
+    # [math]::Max(0,$b-$a) gives a whole number in Windows PowerShell 5.1 when the first value is a whole number
+    # and the second is worked out at run time: a gain of 0.13 GB became 0, and 0.7 GB became 1. So every automatic
+    # clean reported its gain in whole GB, and the controller read a real 0.2-0.4 GB gain as "no progress".
+    param([double]$From,[double]$To)
+    [math]::Max([double]0,[double]($To-$From))
+}
+
 function Get-YumGoalNowGB {
     # 5.27.5: the goal automatic care aims for now - the measured game goal while a game runs (Core\Games.ps1).
     if(Get-Command Get-YumEffectiveGoalGB -ErrorAction SilentlyContinue){ return [double](Get-YumEffectiveGoalGB) }
@@ -70,7 +79,7 @@ function Get-YumTrimPlan {
         [Parameter(Mandatory)][int]$MaxTrimMBPerPass,
         [switch]$FallbackMode
     )
-    $gapMB=[math]::Max(0,($TargetGB-$AvailableGB)*1024.0)
+    $gapMB=[math]::Max(0.0,($TargetGB-$AvailableGB)*1024.0)
     if($gapMB -le 0){ return @() }
     # 5.3.1: plan in working-set MB, not Available MB. Measured: trimming 726 MB of working set
     # raised Available RAM by ~280-315 MB (~40%) after it settled, so planning working-set MB equal
@@ -260,7 +269,7 @@ function Invoke-YumCleanupCore {
         if($SafeOnly -and $selected.Count -eq 0){return [pscustomobject]@{Success=$true;Skipped=$false;Reason='Safe optimization found no eligible low-risk working sets within the gradual reclaim budget.';Candidates=@();BeforeAvailableGB=$before;AfterAvailableGB=$before;AvailableImprovementGB=0.0;WorkingSetReduced=0;Processes=0}}
         $gameActive=[bool]$snapshot.Game.Detected
         $allowOptional=(-not $gameActive -and -not $SafeOnly)
-        $remainingGapMB=[math]::Max(0,([double]$decision.StopTargetGB-$before)*1024.0)
+        $remainingGapMB=[math]::Max(0.0,([double]$decision.StopTargetGB-$before)*1024.0)
         # 5.15 (audit F2): automatic care closes a listed program only if the user turned on AutoCloseOptionalApps.
         # Before, it could close Widgets / Steam or Epic web helpers although the app promises "trim, do not close".
         $autoClose=$false;try{$autoClose=[bool]$script:Yum.Config['AutoCloseOptionalApps']}catch{}
@@ -288,7 +297,7 @@ function Invoke-YumCleanupCore {
             $current=Get-YumSnapshotCopy
             if($current -and $current.Memory.AvailableGB -ge [double]$decision.StopTargetGB){break}
             if($current){
-                $gapMB=[math]::Max(0,([double]$decision.StopTargetGB-[double]$current.Memory.AvailableGB)*1024.0)
+                $gapMB=[math]::Max(0.0,([double]$decision.StopTargetGB-[double]$current.Memory.AvailableGB)*1024.0)
                 if(([double]$app.WorkingSet/1MB) -gt $gapMB){break}
             }
             $r=Invoke-YumStopOptionalBackgroundProcess -Process $app.Process
@@ -318,7 +327,7 @@ function Invoke-YumCleanupCore {
         }
         $afterSnapshot=Get-YumSnapshotCopy
         if($afterSnapshot){$after=[double]$afterSnapshot.Memory.AvailableGB}else{$after=$before}
-        $improvement=[math]::Max(0,$after-$before)
+        $improvement=Get-YumGainGB -From $before -To $after
         $script:Yum.LastCleanup=$now;$script:Yum.CleanCount++;$script:Yum.TotalWorkingSetReduced+=$reduced;$script:Yum.TotalAvailableImprovement+=$improvement
         [pscustomobject]@{Success=$true;Skipped=$false;Preview=$false;Reason=$decision.Reason;BeforeAvailableGB=$before;AfterAvailableGB=$after;TargetGB=[double]$decision.StopTargetGB;TargetReached=($after -ge [double]$decision.StopTargetGB);AvailableImprovementGB=$improvement;WorkingSetReduced=$reduced;Processes=$used;Candidates=$rows.ToArray()}
     } catch { Write-YumLogException -Context 'Cleanup failed' -Exception $_.Exception; return [pscustomobject]@{Success=$false;Skipped=$false;Reason=$_.Exception.Message} }
@@ -391,7 +400,7 @@ function Invoke-YumCleanupToTarget {
     $serviceStops=0
     if(-not $safeOnlyRequested -and [bool]$script:Yum.Config.IntelligentServiceCleanupEnabled -and ($target-$before) -ge [double]$script:Yum.Config.IntelligentServiceStopThresholdGB){
         $serviceStops=Invoke-YumIntelligentServiceStops -AvailableGB $before -TargetGB $target
-        if($serviceStops -gt 0){$freshSvc=Get-YumMemoryTelemetry;if($freshSvc){Update-YumSnapshotMemory -Memory $freshSvc;$beforeSvc=[double]$freshSvc.AvailableGB}else{$beforeSvc=$before};if($beforeSvc -ge $target){return [pscustomobject]@{Success=$true;Skipped=$false;Preview=$false;Reason='Target reached after intelligent optional-service reclamation';StopReason='Target reached';TargetShortfallGB=0;BeforeAvailableGB=$before;AfterAvailableGB=$beforeSvc;TargetGB=$target;TargetReached=$true;AvailableImprovementGB=[math]::Max(0,$beforeSvc-$before);WorkingSetReduced=0;Processes=0;ServiceStops=$serviceStops;FallbackUsed=$false;Candidates=@()}}}
+        if($serviceStops -gt 0){$freshSvc=Get-YumMemoryTelemetry;if($freshSvc){Update-YumSnapshotMemory -Memory $freshSvc;$beforeSvc=[double]$freshSvc.AvailableGB}else{$beforeSvc=$before};if($beforeSvc -ge $target){return [pscustomobject]@{Success=$true;Skipped=$false;Preview=$false;Reason='Target reached after intelligent optional-service reclamation';StopReason='Target reached';TargetShortfallGB=0;BeforeAvailableGB=$before;AfterAvailableGB=$beforeSvc;TargetGB=$target;TargetReached=$true;AvailableImprovementGB=(Get-YumGainGB -From $before -To $beforeSvc);WorkingSetReduced=0;Processes=0;ServiceStops=$serviceStops;FallbackUsed=$false;Candidates=@()}}}
     }
 
     # Phase 1: low-stutter adaptive cleanup.
@@ -499,8 +508,8 @@ function Invoke-YumCleanupToTarget {
     $after=if($final){[double]$final.AvailableGB}else{$previous}
     if($totalProcesses -gt 0){try{if(Get-Command Save-YumReclaimLearning -ErrorAction SilentlyContinue){[void](Save-YumReclaimLearning)}}catch{}}
     $reason=if($after -ge $target){if($fallbackUsed){'Target reached using adaptive cleanup + legacy fallback'}else{'Target reached'}}elseif($fallbackUsed){'Target not reached after adaptive cleanup and legacy fallback; no meaningful further reclaim was observed'}else{'Adaptive cleanup stalled before target'}
-    $shortfall=[math]::Max(0,$target-$after)
-    return [pscustomobject]@{Success=$true;Skipped=$false;Preview=$false;Reason=$reason;StopReason=$stopReason;TargetShortfallGB=$shortfall;BeforeAvailableGB=$before;AfterAvailableGB=$after;TargetGB=$target;TargetReached=($after -ge $target);AvailableImprovementGB=[math]::Max(0,$after-$before);WorkingSetReduced=$totalReduced;Processes=$totalProcesses;ServiceStops=$serviceStops;FallbackUsed=$fallbackUsed;Candidates=$allRows.ToArray()}
+    $shortfall=Get-YumGainGB -From $after -To $target
+    return [pscustomobject]@{Success=$true;Skipped=$false;Preview=$false;Reason=$reason;StopReason=$stopReason;TargetShortfallGB=$shortfall;BeforeAvailableGB=$before;AfterAvailableGB=$after;TargetGB=$target;TargetReached=($after -ge $target);AvailableImprovementGB=(Get-YumGainGB -From $before -To $after);WorkingSetReduced=$totalReduced;Processes=$totalProcesses;ServiceStops=$serviceStops;FallbackUsed=$fallbackUsed;Candidates=$allRows.ToArray()}
 }
 
 function Invoke-YumBackgroundController {
@@ -532,7 +541,7 @@ function Invoke-YumBackgroundController {
         # configuration value for re-engagement tuning, but it must never suppress
         # a target-driven cleanup while Available RAM is actually below target.
         $interval=[double]$script:Yum.Config.ControllerMinIntervalSeconds
-        if($snapshot.Memory.TotalGB -gt 0){$distance=[math]::Max(0,(Get-YumGoalNowGB)-$snapshot.Memory.AvailableGB);$ratio=[math]::Min(1,$distance/[math]::Max(1,$snapshot.Memory.TotalGB*0.15));$interval=[double]$script:Yum.Config.ControllerMaxIntervalSeconds-(([double]$script:Yum.Config.ControllerMaxIntervalSeconds-$interval)*$ratio)}
+        if($snapshot.Memory.TotalGB -gt 0){$distance=Get-YumGainGB -From $snapshot.Memory.AvailableGB -To (Get-YumGoalNowGB);$ratio=[math]::Min(1.0,$distance/[math]::Max(1.0,[double]$snapshot.Memory.TotalGB*0.15));$interval=[double]$script:Yum.Config.ControllerMaxIntervalSeconds-(([double]$script:Yum.Config.ControllerMaxIntervalSeconds-$interval)*$ratio)}
         if($script:Yum.LastControllerClean -eq [datetime]::MinValue){$elapsed=99999}else{$elapsed=((Get-Date)-$script:Yum.LastControllerClean).TotalSeconds}
         # 5.3.1: no-progress backoff. With an unreachable target the controller used to restart a
         # full cleanup (process enumeration + classification) every 1-4 s indefinitely.
