@@ -91,7 +91,8 @@ fails if it stops doing so.
   that the read-back was done.
 - **Turning Worker logging back on is a privacy change.** It needs the privacy page (and SHARED-DATA.md) updated first
   and the CEO's OK. Not even for debugging: use a test Worker without real users instead.
-Collect and publish:
+Collect and publish (on hold since 2026-12-19: the tool stops without `-Out` until every published number is made from
+3 or more PCs; with `-Out <file outside the repository>` it builds a file for checking only):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowledge.ps1 -Account <account id> -Namespace <KV namespace id>

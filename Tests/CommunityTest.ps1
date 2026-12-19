@@ -97,6 +97,10 @@ try{
     $out=Join-Path $tmp 'community.json'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Tools\Build-CommunityKnowledge.ps1') -ExportFile $ex -Out $out | Out-Null
     $built=Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
+    # 2026-12-19 (CEO, QA): publishing is on hold - without -Out the tool stops and never writes the repository's public file.
+    $pub=Join-Path $root 'Community\cpu-community.json'; $pubBefore=[IO.File]::ReadAllText($pub)
+    $held=& { $ErrorActionPreference='Continue'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Tools\Build-CommunityKnowledge.ps1') -ExportFile $ex 2>&1 | Out-String }
+    Assert-That ($LASTEXITCODE -ne 0 -and $held -match 'on hold' -and [IO.File]::ReadAllText($pub) -eq $pubBefore) ('Without -Out the builder refuses and leaves the public file alone: {0}' -f $held)
     $c=@($built.Cpus)[0]
     Assert-That (@($built.Cpus).Count -eq 1 -and -not (Get-Content -LiteralPath $out -Raw).Contains('Rare CPU') -and -not (Get-Content -LiteralPath $out -Raw).Contains('One PC CPU')) 'A CPU with fewer than 3 different PCs is not published (one PC sharing 3 times counts once).'
     Assert-That ($c.Contributors -eq 3) ('Duplicate and junk not counted: {0} contributors.' -f $c.Contributors)
