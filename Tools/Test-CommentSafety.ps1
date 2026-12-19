@@ -1,4 +1,6 @@
-﻿<#
+﻿# Copyright (C) 2026 BMJ Software
+# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
+<#
 .SYNOPSIS
   Looks at one new or edited comment on this repository and hides (folds) it when an account that has never
   contributed here tells readers to run a pasted command or to download a file.
