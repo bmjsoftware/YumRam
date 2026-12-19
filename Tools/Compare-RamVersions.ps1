@@ -192,7 +192,11 @@ $metrics=@(
     @{ Name='Trims seen: idle programs';                   Get={ param($r) $r.Programs.Idle.MeasureWorkingSetDrops } }
     @{ Name='Trims seen: busy programs';                   Get={ param($r) $r.Programs.Busy.MeasureWorkingSetDrops } }
     @{ Name='Trims seen: test game';                       Get={ param($r) $r.Programs.Game.MeasureWorkingSetDrops } }
+    @{ Name='Idle programs: smallest working set (% of what they hold)'; Get={ param($r) $r.Programs.Idle.MeasureLowestWorkingSetPercent } }
+    @{ Name='Busy programs: smallest working set (% of what they hold)'; Get={ param($r) $r.Programs.Busy.MeasureLowestWorkingSetPercent } }
+    @{ Name='Pages idle programs had to get back, wake test';  Get={ param($r) $r.Programs.Idle.WakeFaultPages } }
     @{ Name='Pages busy programs had to get back';         Get={ param($r) $r.Programs.Busy.MeasureFaultPages } }
+    @{ Name='Pages the pressure program had to get back (should stay near 0)'; Get={ param($r) $r.Programs.Press.MeasureFaultPages } }
     @{ Name='Pages the test game had to get back';         Get={ param($r) $r.Programs.Game.MeasureFaultPages } }
     @{ Name='Hard-fault pages, while measured';            Get={ param($r) $r.Measure.HardFaultPages } }
     @{ Name='Hard-fault pages, wake test';                 Get={ param($r) $r.Wake.HardFaultPages } }
@@ -210,6 +214,9 @@ $metrics=@(
     @{ Name='Controller: longest call (ms)';               Get={ param($r) $r.EngineCallMsLongest } }
     @{ Name='Bench process: processor seconds';            Get={ param($r) $r.BenchProcessCpuSeconds } }
     @{ Name='Version''s own log: "Trimmed" lines (information only)'; Get={ param($r) $r.VersionsOwnLog.Trimmed } }
+    @{ Name='Version''s own log: trims that emptied a program (information only)'; Get={ param($r) $r.VersionsOwnLog.EmptiedToZero } }
+    @{ Name='Version''s own log: "Target not reachable" lines (information only)'; Get={ param($r) $r.VersionsOwnLog.NotReachable } }
+    @{ Name='Version''s own log: "target reached" lines (information only)'; Get={ param($r) $r.VersionsOwnLog.Reached } }
 )
 function Get-Value($Run,[scriptblock]$Getter){ if($null -eq $Run -or -not [bool]$Run.Valid){ return $null }; $v=$null; try{ $v=& $Getter $Run }catch{}; if($null -eq $v){ return $null }; [double]$v }
 function Format-Number($Value){ if($null -eq $Value){ return '-' }; $d=[double]$Value; if([math]::Abs($d) -ge 100 -or $d -eq [math]::Floor($d)){ return $d.ToString('N0',[Globalization.CultureInfo]::InvariantCulture) }; $d.ToString('N2',[Globalization.CultureInfo]::InvariantCulture) }

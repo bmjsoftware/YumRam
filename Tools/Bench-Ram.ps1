@@ -118,11 +118,13 @@ function Add-Sample([string]$Phase){
         if($wsMB -gt $e.HeldMB){ $e.HeldMB=$wsMB }
         if($null -ne $e.LastFaults){
             $delta=$faults-[double]$e.LastFaults; if($delta -lt 0){ $delta+=4294967296.0 }
-            $key=$e.Name+'|'+$Phase; if(-not $totals.ContainsKey($key)){ $totals[$key]=@{ Faults=0.0; Drops=0 } }
+            $key=$e.Name+'|'+$Phase; if(-not $totals.ContainsKey($key)){ $totals[$key]=@{ Faults=0.0; Drops=0; LowPercent=100.0 } }
             $totals[$key].Faults+=$delta
             # A working set that lost more than half of what the program holds, and at least 32 MB, since the last look.
             $lost=[double]$e.LastWsMB-$wsMB
             if($lost -ge 32.0 -and $lost -ge ($e.HeldMB*0.5)){ $totals[$key].Drops++ }
+            # The smallest its working set got, as a share of what it holds: shows trims that take a part at a time.
+            if($e.HeldMB -gt 0){ $share=100.0*$wsMB/$e.HeldMB; if($share -lt [double]$totals[$key].LowPercent){ $totals[$key].LowPercent=$share } }
         }
         $e.LastFaults=$faults; $e.LastWsMB=$wsMB
     }
@@ -241,9 +243,9 @@ $byKind=[ordered]@{}
 foreach($kind in 'Game','Idle','Busy','Press'){
     $o=[ordered]@{ Programs=@($programs | Where-Object { $_.Kind -eq $kind }).Count }
     foreach($ph in 'Settle','Pressure','Measure','Wake'){
-        $f=0.0; $d=0
-        foreach($e in @($programs | Where-Object { $_.Kind -eq $kind })){ $key=$e.Name+'|'+$ph; if($totals.ContainsKey($key)){ $f+=[double]$totals[$key].Faults; $d+=[int]$totals[$key].Drops } }
-        $o[$ph+'FaultPages']=$f; $o[$ph+'WorkingSetDrops']=$d
+        $f=0.0; $d=0; $low=100.0
+        foreach($e in @($programs | Where-Object { $_.Kind -eq $kind })){ $key=$e.Name+'|'+$ph; if($totals.ContainsKey($key)){ $f+=[double]$totals[$key].Faults; $d+=[int]$totals[$key].Drops; if([double]$totals[$key].LowPercent -lt $low){ $low=[double]$totals[$key].LowPercent } } }
+        $o[$ph+'FaultPages']=$f; $o[$ph+'WorkingSetDrops']=$d; $o[$ph+'LowestWorkingSetPercent']=[math]::Round($low,1)
     }
     $byKind[$kind]=$o
 }
