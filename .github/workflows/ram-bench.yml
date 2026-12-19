@@ -5,13 +5,17 @@ name: ram-bench
 # programs, hard-fault pages, the test game's frame times. It only gives numbers; the gate is QA's.
 # It trims real programs and fills memory, so it runs here and never on anyone's PC.
 #   push to bench/**       a short run (2 passes, 60 s each): does the bench itself work
-#   push to bench-full/**  the gate run (6 passes: 1 warm-up + 5, 120 s each), about 3 hours
-#   by hand                choose the old version, passes, seconds and scenarios
+#   push to bench-full/**  the gate run (6 passes: 1 warm-up + 5, 120 s each)
+#   push to bench-same/**  the same code on both sides (10 passes, 120 s each): how far two runs of one version
+#                          differ on this runner. QA sets the gate numbers from that table.
+#   by hand                choose the old version, passes and seconds
+# One job per situation, side by side, so each stays inside a job's time limit.
 on:
   push:
     branches:
       - 'bench/**'
       - 'bench-full/**'
+      - 'bench-same/**'
   workflow_dispatch:
     inputs:
       old:
@@ -23,9 +27,6 @@ on:
       seconds:
         description: Seconds measured per treatment
         default: '120'
-      scenarios:
-        description: Scenarios, with commas
-        default: DesktopOutOfReach,GameShort
 
 permissions:
   contents: read
@@ -38,11 +39,15 @@ jobs:
   bench:
     runs-on: windows-latest
     timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [DesktopOutOfReach, DesktopReachable, GameShort]
     env:
-      OLD_REF: ${{ inputs.old || 'v5.29.1' }}
-      PASSES: ${{ inputs.passes || (startsWith(github.ref_name, 'bench-full/') && '6' || '2') }}
-      SECONDS: ${{ inputs.seconds || (startsWith(github.ref_name, 'bench-full/') && '120' || '60') }}
-      SCENARIOS: ${{ inputs.scenarios || 'DesktopOutOfReach,GameShort' }}
+      OLD_REF: ${{ inputs.old || (startsWith(github.ref_name, 'bench-same/') && github.sha) || 'v5.29.1' }}
+      PASSES: ${{ inputs.passes || (startsWith(github.ref_name, 'bench-same/') && '10') || (startsWith(github.ref_name, 'bench-full/') && '6') || '2' }}
+      SECONDS: ${{ inputs.seconds || (startsWith(github.ref_name, 'bench/') && '60') || '120' }}
+      SCENARIOS: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,7 +74,8 @@ jobs:
       - name: Run the bench
         shell: powershell
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Compare-RamVersions.ps1 -OldRoot "$env:RUNNER_TEMP\yumram-old" -OutDir "$env:RUNNER_TEMP\ram-bench" -Passes $env:PASSES -Seconds $env:SECONDS -Scenarios $env:SCENARIOS -OldLabel $env:OLD_REF -NewLabel ("commit " + $env:GITHUB_SHA.Substring(0,7))
+          $oldLabel=if($env:OLD_REF -eq $env:GITHUB_SHA){ 'the same code, commit ' + $env:GITHUB_SHA.Substring(0,7) }else{ $env:OLD_REF }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Compare-RamVersions.ps1 -OldRoot "$env:RUNNER_TEMP\yumram-old" -OutDir "$env:RUNNER_TEMP\ram-bench" -Passes $env:PASSES -Seconds $env:SECONDS -Scenarios $env:SCENARIOS -OldLabel $oldLabel -NewLabel ("commit " + $env:GITHUB_SHA.Substring(0,7))
           if($LASTEXITCODE -ne 0){ throw 'The bench stopped with an error.' }
 
       - name: The table
@@ -83,7 +89,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ram-bench
+          name: ram-bench-${{ matrix.scenario }}
           path: |
             ${{ runner.temp }}/ram-bench/ram-bench.json
             ${{ runner.temp }}/ram-bench/ram-bench.md

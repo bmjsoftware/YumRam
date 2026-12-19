@@ -25,14 +25,16 @@ Scenarios:
   DesktopReachable   no game. Available sits 0.4 GB under the goal; trimming the idle programs reaches it.
   GameShort          the test game runs and Available is pushed to 1 GB, then a little lower for 30 s. Memory IS short.
 
-Treatments: Nothing (the engine is loaded but never called) and Automatic (the controller, once a second).
+Treatments: Nothing (the engine is loaded but never called), Automatic (the controller, once a second) and
+AutomaticNothingFiled (the controller, but the test programs are not filed, so it cannot trim them: what is left is
+what its other steps do and cost).
 
 THIS TRIMS REAL PROGRAMS AND FILLS MEMORY. It is made for a GitHub Actions runner. It refuses to run anywhere else
 unless -OnThisPc is given, and it always refuses while a YUMRAM is running on the PC.
 #>
 param([Parameter(Mandatory)][string]$CodeRoot,[Parameter(Mandatory)][string]$BinDir,[Parameter(Mandatory)][string]$WorkDir,[Parameter(Mandatory)][string]$OutFile,
       [ValidateSet('DesktopOutOfReach','DesktopReachable','GameShort')][string]$Scenario='DesktopOutOfReach',
-      [ValidateSet('Nothing','Automatic')][string]$Treatment='Nothing',
+      [ValidateSet('Nothing','Automatic','AutomaticNothingFiled')][string]$Treatment='Nothing',
       [int]$Seconds=120,[double]$GoalGB=0,[int]$SettleSeconds=15,[switch]$OnThisPc)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -and -not $OnThisPc){ throw 'The memory bench trims real programs and fills memory. It runs on a GitHub Actions runner only. Nothing was started. (On a test PC of your own: -OnThisPc, with YUMRAM closed.)' }
@@ -44,6 +46,7 @@ $scenarios=@{
     GameShort        =@{ GameMB=3072; Idle=6; Busy=2; ProgramMB=300; GapUnderGoalMB=0;    KeepUnderGoalMB=0;   AvailableTargetMB=1024; GrowMBPerSecond=8; GrowSeconds=30 }
 }
 $plan=$scenarios[$Scenario]
+$engineOn=($Treatment -ne 'Nothing'); $fileThem=($Treatment -ne 'AutomaticNothingFiled')
 $root=(Resolve-Path $CodeRoot).Path
 New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null
 $stopFile=Join-Path $WorkDir 'stop.flag'; $wakeFile=Join-Path $WorkDir 'wake.flag'
@@ -67,7 +70,7 @@ $script:Yum.Config['MinimumAvailableGB']=[double]$GoalGB
 $script:Yum.Config['CleanupTargetAvailableGB']=[double]$GoalGB
 $script:Yum.Config['TargetMaintenanceEnabled']=$true
 $script:Yum.Config['ProtectedProcesses']=@(@($script:Yum.Config.ProtectedProcesses)+@('yumpress'))
-$script:Yum.MonitoringActive=($Treatment -eq 'Automatic')
+$script:Yum.MonitoringActive=$engineOn
 $goalSeen=[double](Get-YumGoalNowGB)
 
 # ---------------------------------------------------------------- measuring, the bench's own
@@ -108,7 +111,7 @@ function Register-BenchProgram($Process){
 function Start-BenchProgram([string]$Kind,[string]$Exe,[string[]]$Arguments,[string]$Ready,[string]$Out){
     $proc=Start-Process -FilePath (Join-Path $BinDir $Exe) -ArgumentList $Arguments -PassThru -WindowStyle Hidden
     $null=$proc.Handle
-    if($Kind -ne 'Press'){ try{ Register-BenchProgram $proc }catch{ $script:FilingErrors++ } }
+    if($Kind -ne 'Press' -and $fileThem){ try{ Register-BenchProgram $proc }catch{ $script:FilingErrors++ } }
     $entry=[pscustomobject]@{ Kind=$Kind; Name=('{0}-{1}' -f $Kind,$proc.Id); Process=$proc; Ready=$Ready; Out=$Out; LastFaults=$null; LastWsMB=$null; HeldMB=0.0 }
     $programs.Add($entry); $entry
 }
@@ -188,6 +191,9 @@ $script:BenchGame=$null; $script:EngineMs=0.0; $script:EngineMaxMs=0.0; $script:
 $me=[Diagnostics.Process]::GetCurrentProcess()
 $result=[ordered]@{ Bench=1; Version=$version; CodeRoot=$root; Scenario=$Scenario; Treatment=$Treatment; Seconds=$Seconds; GoalGB=$GoalGB; GoalSeenByEngineGB=$goalSeen; TotalGB=[math]::Round($totalGB,2)
     Logical=[Environment]::ProcessorCount; StartedUtc=$runStart.ToString('o'); Valid=$true; Notes=@() }
+# The machine before this run starts anything: tells drift on the runner apart from what the version did.
+$beforeRun=Read-MemoryCounters
+$result.BeforeAvailableMB=[math]::Round($beforeRun.Available/1MB,0); $result.BeforeCommittedMB=[math]::Round($beforeRun.Committed/1MB,0); $result.BeforeCommitLimitMB=[math]::Round($beforeRun.CommitLimit/1MB,0)
 $notes=New-Object System.Collections.Generic.List[string]
 if([math]::Abs($goalSeen-$GoalGB) -gt 0.01){ $notes.Add(('The engine works toward {0:N2} GB, not the {1:N2} GB the bench set.' -f $goalSeen,$GoalGB)); $result.Valid=$false }
 $phases=@{}
@@ -208,9 +214,11 @@ try{
     Wait-Ready $programs.ToArray() 180 'A test program'   # not @($programs): on a typed list that fails in PowerShell 5.1 ("Argument types do not match")
     # Can the engine pick the idle and busy test programs at all? Asked once, in every arm, so every arm pays the same.
     $pickable=0
-    try{ $ownIds=@($programs | Where-Object { $_.Kind -ne 'Game' } | ForEach-Object { [int]$_.Process.Id }); $pickable=@(Get-YumCandidateProcesses -Mode 'Balanced' | Where-Object { $ownIds -contains [int]$_.PID }).Count }catch{}
-    $result.TestProgramsTheEngineMayClean=$pickable; $result.FilingErrors=$script:FilingErrors
-    if($pickable -lt ([int]$plan.Idle+[int]$plan.Busy)){ $notes.Add(('The engine may clean only {0} of the {1} idle and busy test programs: this run says little about trims.' -f $pickable,([int]$plan.Idle+[int]$plan.Busy))); $result.Valid=$false }
+    $seenAs=''
+    try{ $ownIds=@($programs | Where-Object { $_.Kind -ne 'Game' } | ForEach-Object { [int]$_.Process.Id }); $picked=@(Get-YumCandidateProcesses -Mode 'Balanced' | Where-Object { $ownIds -contains [int]$_.PID }); $pickable=$picked.Count; $seenAs=(@($picked | ForEach-Object { [string]$_.Risk } | Sort-Object -Unique) -join ', ') }catch{}
+    $result.TestProgramsTheEngineMayClean=$pickable; $result.TestProgramsSeenAs=$seenAs; $result.FilingErrors=$script:FilingErrors
+    if(-not $fileThem -and $pickable -gt 0){ $notes.Add(('The engine may clean {0} test programs although none was filed: this treatment is meant to show the engine without program trims.' -f $pickable)); $result.Valid=$false }
+    if($fileThem -and $pickable -lt ([int]$plan.Idle+[int]$plan.Busy)){ $notes.Add(('The engine may clean only {0} of the {1} idle and busy test programs: this run says little about trims.' -f $pickable,([int]$plan.Idle+[int]$plan.Busy))); $result.Valid=$false }
     $phases.Settle=Invoke-Phase 'Settle' $SettleSeconds
 
     # ------------------------------------------------------------ pressure
@@ -226,9 +234,9 @@ try{
     else{ $result.PressureReady=([IO.File]::ReadAllText($ready)).Trim(); if($result.PressureReady -match 'commit-short'){ $notes.Add('The pressure program stopped early: the machine was close to its commit limit.'); $result.Valid=$false } }
 
     # ------------------------------------------------------------ the treatment, measured
-    if($Treatment -eq 'Automatic' -and $null -ne $script:BenchGame){ $null=Set-BenchSnapshot; $null=Start-YumGameSession -Snapshot (Get-YumSnapshotCopy) -Name 'yumgame' }
+    if($engineOn -and $null -ne $script:BenchGame){ $null=Set-BenchSnapshot; $null=Start-YumGameSession -Snapshot (Get-YumSnapshotCopy) -Name 'yumgame' }
     $cpu0=$me.TotalProcessorTime.TotalSeconds
-    $phases.Measure=Invoke-Phase 'Measure' $Seconds -Engine:($Treatment -eq 'Automatic')
+    $phases.Measure=Invoke-Phase 'Measure' $Seconds -Engine:$engineOn
     $me.Refresh(); $result.BenchProcessCpuSeconds=[math]::Round($me.TotalProcessorTime.TotalSeconds-$cpu0,2); $result.BenchProcessWorkingSetMB=[math]::Round($me.WorkingSet64/1MB,0); $result.BenchProcessPrivateMB=[math]::Round($me.PrivateMemorySize64/1MB,0)
 
     # ------------------------------------------------------------ give-back: the idle programs use everything again
@@ -250,7 +258,7 @@ function Get-PhaseNumbers($Ph){
     if($null -eq $Ph -or $null -eq $Ph.First -or $null -eq $Ph.Last){ return $null }
     [ordered]@{ Seconds=[math]::Round(($Ph.EndUtc-$Ph.StartUtc).TotalSeconds,1); HardFaultPages=($Ph.Last.PagesInput-$Ph.First.PagesInput); PageReads=($Ph.Last.PageReads-$Ph.First.PageReads)
         TransitionFaults=($Ph.Last.TransitionFaults-$Ph.First.TransitionFaults); PageFaults=($Ph.Last.PageFaults-$Ph.First.PageFaults)
-        AvailableStartMB=[math]::Round($Ph.First.Available/1MB,0); AvailableEndMB=[math]::Round($Ph.Last.Available/1MB,0) }
+        AvailableStartMB=[math]::Round($Ph.First.Available/1MB,0); AvailableEndMB=[math]::Round($Ph.Last.Available/1MB,0); CommittedStartMB=[math]::Round($Ph.First.Committed/1MB,0); CommittedEndMB=[math]::Round($Ph.Last.Committed/1MB,0) }
 }
 foreach($name in 'Settle','Pressure','Measure','Wake','After'){ $result[$name]=Get-PhaseNumbers $phases[$name] }
 $measureRows=@($series | Where-Object { $_.Ph -eq 'Measure' })
@@ -266,9 +274,9 @@ $byKind=[ordered]@{}
 foreach($kind in 'Game','Idle','Busy','Press'){
     $o=[ordered]@{ Programs=@($programs | Where-Object { $_.Kind -eq $kind }).Count }
     foreach($ph in 'Settle','Pressure','Measure','Wake'){
-        $f=0.0; $d=0; $low=100.0; $falls=0; $fallMB=0.0
-        foreach($e in @($programs | Where-Object { $_.Kind -eq $kind })){ $key=$e.Name+'|'+$ph; if($totals.ContainsKey($key)){ $f+=[double]$totals[$key].Faults; $d+=[int]$totals[$key].Drops; $falls+=[int]$totals[$key].Falls; $fallMB+=[double]$totals[$key].FallMB; if([double]$totals[$key].LowPercent -lt $low){ $low=[double]$totals[$key].LowPercent } } }
-        $o[$ph+'FaultPages']=$f; $o[$ph+'WorkingSetDrops']=$d; $o[$ph+'WorkingSetFalls']=$falls; $o[$ph+'WorkingSetFallMB']=[math]::Round($fallMB,0); $o[$ph+'LowestWorkingSetPercent']=[math]::Round($low,1)
+        $f=0.0; $d=0; $low=100.0; $falls=0; $fallMB=0.0; $again=0
+        foreach($e in @($programs | Where-Object { $_.Kind -eq $kind })){ $key=$e.Name+'|'+$ph; if($totals.ContainsKey($key)){ $f+=[double]$totals[$key].Faults; $d+=[int]$totals[$key].Drops; $falls+=[int]$totals[$key].Falls; if([int]$totals[$key].Falls -gt 1){ $again+=[int]$totals[$key].Falls-1 }; $fallMB+=[double]$totals[$key].FallMB; if([double]$totals[$key].LowPercent -lt $low){ $low=[double]$totals[$key].LowPercent } } }
+        $o[$ph+'FaultPages']=$f; $o[$ph+'WorkingSetDrops']=$d; $o[$ph+'WorkingSetFalls']=$falls; $o[$ph+'RepeatFalls']=$again; $o[$ph+'WorkingSetFallMB']=[math]::Round($fallMB,0); $o[$ph+'LowestWorkingSetPercent']=[math]::Round($low,1)
     }
     $byKind[$kind]=$o
 }
@@ -283,7 +291,7 @@ if($null -ne $script:BenchGame -and (Test-Path -LiteralPath $script:BenchGame.Ou
     foreach($ph in 'Settle','Measure'){
         $fr=[double[]]$frameSets[$ph].ToArray(); if($fr.Count -eq 0){ continue }
         $med=Get-Median $fr
-        $game[$ph]=[ordered]@{ Frames=$fr.Count; MedianMs=[math]::Round($med,3); P99Ms=[math]::Round((Get-Percentile $fr 0.99),3); LongestMs=[math]::Round([double]($fr | Measure-Object -Maximum).Maximum,3); FramesOverTwiceMedian=@($fr | Where-Object { $_ -gt 2.0*$med }).Count }
+        $game[$ph]=[ordered]@{ Frames=$fr.Count; MedianMs=[math]::Round($med,3); P99Ms=[math]::Round((Get-Percentile $fr 0.99),3); LongestMs=[math]::Round([double]($fr | Measure-Object -Maximum).Maximum,3); FramesOverTwiceMedian=@($fr | Where-Object { $_ -gt 2.0*$med }).Count; FramesOver33Ms=@($fr | Where-Object { $_ -gt 33.0 }).Count }
     }
     $result.Game=$game
 } elseif($null -ne $script:BenchGame){ $notes.Add('The test game left no frame times.'); $result.Valid=$false }
@@ -313,6 +321,9 @@ $result.EngineCallMsTotal=[math]::Round($script:EngineMs,0); $result.EngineCallM
 $logLines=@(); try{ if(Test-Path -LiteralPath $engineLog){ $logLines=[IO.File]::ReadAllLines($engineLog) } }catch{}
 $result.VersionsOwnLog=[ordered]@{ Lines=$logLines.Count; Trimmed=@($logLines | Where-Object { $_ -match 'Trimmed ' }).Count; EmptiedToZero=@($logLines | Where-Object { $_ -match '-> 0 MB' }).Count
     NotReachable=@($logLines | Where-Object { $_ -match 'Target not reachable' }).Count; Reached=@($logLines | Where-Object { $_ -match '(?i)target reached' }).Count }
+# The same program trimmed more than once in this run, by the version's own "Trimmed" lines: counts only.
+$trimsByProgram=@{}; foreach($line in $logLines){ if($line -match 'Trimmed .*?PID (\d+)'){ $trimsByProgram[$Matches[1]]=1+[int]$trimsByProgram[$Matches[1]] } }
+$result.VersionsOwnLog.ProgramsTrimmed=$trimsByProgram.Count; $result.VersionsOwnLog.RepeatTrims=[int](@($trimsByProgram.Values | ForEach-Object { [int]$_-1 }) | Measure-Object -Sum).Sum
 if($byKind.Press.MeasureWorkingSetDrops -gt 0){ $notes.Add('The pressure program lost its working set during the measurement: the pressure was not steady.'); $result.Valid=$false }
 $result.Notes=@($notes.ToArray())
 $result.Series=@($series.ToArray())

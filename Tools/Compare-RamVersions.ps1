@@ -22,7 +22,7 @@ The table gives numbers only. What counts as a pass or a fail is QA's gate, not 
 THIS TRIMS REAL PROGRAMS AND FILLS MEMORY. GitHub Actions runner only, unless -OnThisPc (see Bench-Ram.ps1).
 #>
 param([Parameter(Mandatory)][string]$OldRoot,[string]$NewRoot='',[Parameter(Mandatory)][string]$OutDir,[int]$Passes=5,[int]$Seconds=120,
-      [string[]]$Scenarios=@('DesktopOutOfReach','GameShort'),[string[]]$Treatments=@('Nothing','Automatic'),[string]$OldLabel='',[string]$NewLabel='',[switch]$OnThisPc,[switch]$BuildOnly)
+      [string[]]$Scenarios=@('DesktopOutOfReach','GameShort'),[string[]]$Treatments=@('Nothing','AutomaticNothingFiled','Automatic'),[string]$OldLabel='',[string]$NewLabel='',[switch]$OnThisPc,[switch]$BuildOnly)
 $ErrorActionPreference='Stop'
 if(-not $NewRoot){ $NewRoot=Split-Path -Parent $PSScriptRoot }
 $Scenarios=@($Scenarios | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -195,6 +195,7 @@ $metrics=@(
     @{ Name='Trims seen: test game';                       Get={ param($r) $r.Programs.Game.MeasureWorkingSetFalls } }
     @{ Name='Taken from idle programs (MB, all falls together)'; Get={ param($r) $r.Programs.Idle.MeasureWorkingSetFallMB } }
     @{ Name='Taken from busy programs (MB, all falls together)'; Get={ param($r) $r.Programs.Busy.MeasureWorkingSetFallMB } }
+    @{ Name='Repeat trims seen: idle programs (a second fall or more of the same program)'; Get={ param($r) $r.Programs.Idle.MeasureRepeatFalls } }
     @{ Name='Idle programs: smallest working set (% of what they hold)'; Get={ param($r) $r.Programs.Idle.MeasureLowestWorkingSetPercent } }
     @{ Name='Busy programs: smallest working set (% of what they hold)'; Get={ param($r) $r.Programs.Busy.MeasureLowestWorkingSetPercent } }
     @{ Name='Pages idle programs had to get back, wake test';  Get={ param($r) $r.Programs.Idle.WakeFaultPages } }
@@ -209,13 +210,24 @@ $metrics=@(
     @{ Name='Test game: 99th-percentile frame (ms)';       Get={ param($r) $r.Game.Measure.P99Ms } }
     @{ Name='Test game: frames over twice the median';     Get={ param($r) $r.Game.Measure.FramesOverTwiceMedian } }
     @{ Name='Test game: longest frame (ms)';               Get={ param($r) $r.Game.Measure.LongestMs } }
+    @{ Name='Test game: frames over 33 ms';                Get={ param($r) $r.Game.Measure.FramesOver33Ms } }
+    @{ Name='Before the run: Available (MB)';              Get={ param($r) $r.BeforeAvailableMB } }
+    @{ Name='Before the run: committed (MB)';              Get={ param($r) $r.BeforeCommittedMB } }
+    @{ Name='Available at the start (MB)';                 Get={ param($r) $r.Measure.AvailableStartMB } }
+    @{ Name='Available, lowest (MB)';                      Get={ param($r) $r.AvailableLowestMB } }
     @{ Name='Available after 60 s (MB)';                   Get={ param($r) $r.AvailableAt60sMB } }
     @{ Name='Available at the end (MB)';                   Get={ param($r) $r.Measure.AvailableEndMB } }
     @{ Name='Commit peak (% of limit)';                    Get={ param($r) $r.CommitPeakPercent } }
+    @{ Name='Committed at the start (MB)';                 Get={ param($r) $r.Measure.CommittedStartMB } }
+    @{ Name='Committed at the end (MB)';                   Get={ param($r) $r.Measure.CommittedEndMB } }
     @{ Name='Idle programs: wake time, median (ms)';       Get={ param($r) $r.IdleWakeMedianMs } }
     @{ Name='Controller: time in its calls (ms)';          Get={ param($r) $r.EngineCallMsTotal } }
     @{ Name='Controller: longest call (ms)';               Get={ param($r) $r.EngineCallMsLongest } }
     @{ Name='Bench process: processor seconds';            Get={ param($r) $r.BenchProcessCpuSeconds } }
+    @{ Name='Bench process: memory in use (MB)';           Get={ param($r) $r.BenchProcessWorkingSetMB } }
+    @{ Name='Bench process: memory reserved for it alone (MB)'; Get={ param($r) $r.BenchProcessPrivateMB } }
+    @{ Name='Version''s own log: programs trimmed (information only)'; Get={ param($r) $r.VersionsOwnLog.ProgramsTrimmed } }
+    @{ Name='Version''s own log: repeat trims, a program trimmed again in the same run (information only)'; Get={ param($r) $r.VersionsOwnLog.RepeatTrims } }
     @{ Name='Version''s own log: "Trimmed" lines (information only)'; Get={ param($r) $r.VersionsOwnLog.Trimmed } }
     @{ Name='Version''s own log: trims that emptied a program (information only)'; Get={ param($r) $r.VersionsOwnLog.EmptiedToZero } }
     @{ Name='Version''s own log: "Target not reachable" lines (information only)'; Get={ param($r) $r.VersionsOwnLog.NotReachable } }
@@ -223,6 +235,7 @@ $metrics=@(
 )
 function Get-Value($Run,[scriptblock]$Getter){ if($null -eq $Run -or -not [bool]$Run.Valid){ return $null }; $v=$null; try{ $v=& $Getter $Run }catch{}; if($null -eq $v){ return $null }; [double]$v }
 function Format-Number($Value){ if($null -eq $Value){ return '-' }; $d=[double]$Value; if([math]::Abs($d) -ge 100 -or $d -eq [math]::Floor($d)){ return $d.ToString('N0',[Globalization.CultureInfo]::InvariantCulture) }; $d.ToString('N2',[Globalization.CultureInfo]::InvariantCulture) }
+function Format-Range($Values){ $v=@($Values.ToArray()); if($v.Count -eq 0){ return '-' }; $m=$v | Measure-Object -Minimum -Maximum; if($m.Minimum -eq $m.Maximum){ return (Format-Number $m.Minimum) }; (Format-Number $m.Minimum) + ' to ' + (Format-Number $m.Maximum) }
 $all=@($runs.ToArray())
 $oldVersion=[string](@($all | Where-Object { $_.Which -eq 'Old' -and $_.Version } | Select-Object -First 1).Version)
 $newVersion=[string](@($all | Where-Object { $_.Which -eq 'New' -and $_.Version } | Select-Object -First 1).Version)
@@ -233,12 +246,14 @@ $md.Add(('Machine: {0}, {1} GB, {2} logical processors. Memory compression: {3}.
 $md.Add(('{0} passes, {1} s measured per treatment. Pass 1 is warm-up and is left out of the middle values below.' -f $Passes,$Seconds))
 $notValid=@($all | Where-Object { -not [bool]$_.Valid })
 $md.Add(('Runs: {0}. Not valid: {1}.' -f $all.Count,$notValid.Count))
+$seenAs=(@($all | Where-Object { $_.TestProgramsSeenAs } | ForEach-Object { [string]$_.TestProgramsSeenAs } | Sort-Object -Unique) -join '; ')
+$md.Add(('The idle and busy test programs are filed by hand as background programs. The engine then sees them as: {0}.' -f $(if($seenAs){ $seenAs }else{ '-' })))
 $md.Add(''); $md.Add('Numbers only. What counts as a pass or a fail is QA''s gate. "Trims seen" is the bench''s own count: a test program''s working set was at least 32 MB smaller than one second before. A busy program takes its memory straight back, so for those "pages they had to get back" says more. Windows trims on its own under pressure too: compare with the "Nothing" arm. The test programs are filed by hand as ordinary programs (as a person can in the app); without that the engine leaves an unsigned program alone.'); $md.Add('')
 $summary=New-Object System.Collections.Generic.List[object]
 foreach($scenario in $Scenarios){
     foreach($treatment in $Treatments){
         $md.Add("## $scenario, $treatment"); $md.Add('')
-        $md.Add('| Measure | Old, middle | New, middle | New minus old, middle of the per-pass differences | Warm-up pass: old / new |'); $md.Add('|---|---|---|---|---|')
+        $md.Add('| Measure | Old, middle | Old, lowest to highest | New, middle | New, lowest to highest | New minus old, middle of the per-pass differences | Differences, lowest to highest | Warm-up pass: old / new |'); $md.Add('|---|---|---|---|---|---|---|---|')
         foreach($metric in $metrics){
             $oldVals=New-Object System.Collections.Generic.List[double]; $newVals=New-Object System.Collections.Generic.List[double]; $diffs=New-Object System.Collections.Generic.List[double]; $warm=@('-','-')
             for($pass=1;$pass -le $Passes;$pass++){
@@ -249,7 +264,7 @@ foreach($scenario in $Scenarios){
             }
             if($oldVals.Count -eq 0 -and $newVals.Count -eq 0){ continue }
             $mo=Get-Median ([double[]]$oldVals.ToArray()); $mn=Get-Median ([double[]]$newVals.ToArray()); $mdiff=Get-Median ([double[]]$diffs.ToArray())
-            $md.Add(('| {0} | {1} | {2} | {3} | {4} / {5} |' -f $metric.Name,(Format-Number $mo),(Format-Number $mn),(Format-Number $mdiff),$warm[0],$warm[1]))
+            $md.Add(('| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} / {8} |' -f $metric.Name,(Format-Number $mo),(Format-Range $oldVals),(Format-Number $mn),(Format-Range $newVals),(Format-Number $mdiff),(Format-Range $diffs),$warm[0],$warm[1]))
             $summary.Add([pscustomobject]@{ Scenario=$scenario; Treatment=$treatment; Measure=$metric.Name; Old=@($oldVals.ToArray()); New=@($newVals.ToArray()); OldMiddle=$mo; NewMiddle=$mn; DifferenceMiddle=$mdiff })
         }
         $md.Add('')
@@ -258,6 +273,9 @@ foreach($scenario in $Scenarios){
 if($notValid.Count -gt 0){ $md.Add('## Runs that are not valid'); $md.Add(''); foreach($bad in $notValid){ $md.Add(('- Pass {0}, {1}, {2}, {3}: {4}' -f $bad.Pass,$bad.Scenario,$bad.Which,$bad.Treatment,(@($bad.Notes) -join ' | '))) }; $md.Add('') }
 $md.Add('## Limits'); $md.Add('')
 $md.Add('- The test game is not a real game engine: no graphics card, no video memory, no driver.')
+$md.Add('- The engine does not know the test programs, so the bench files them by hand as background programs. The engine then picks them a little more readily than real programs: the trim counts here are an upper bound. How often real programs are trimmed needs a real log.')
+$md.Add('- "AutomaticNothingFiled" is automatic care with no test program filed: the engine cannot trim them, so it shows what its other steps do and cost.')
+$md.Add('- The runner is an administrator, as YUMRAM is when Windows'' question at the start is answered with Yes or it starts through its own task. Started without administrator rights, the engine''s system-wide steps do not run.')
 $md.Add('- The engine runs inside the bench''s own process: no window, no worker. "Bench process" figures are that process, not the whole app.')
 $md.Add('- A runner on Windows Server manages memory a little differently from Windows 11 (see the machine line above).')
 $md.Add('- Free RAM, Deep clean and the file-cache part of the design are not in this first piece.')
