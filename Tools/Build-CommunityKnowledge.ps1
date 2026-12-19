@@ -27,8 +27,13 @@ $root=Split-Path -Parent $PSScriptRoot
 # 2026-12-19 (CEO, QA): publishing is ON HOLD. A number in a game row could rest on 1 or 2 PCs (the "ran very hot"
 # shares; the lowest-free-memory median), which breaks the 3-PC promise. Until the results server and this tool carry
 # the "every published number from 3 or more PCs" rule (PR #112, with the 5.30.0 server change), this tool does not
-# write the public file: without -Out it stops here. With -Out it still builds a file elsewhere, for tests and checks.
-if(-not $Out){ throw 'Publishing the public tips file is on hold (a published number could rest on fewer than 3 PCs; see PR #112). Nothing was written. For a check, give -Out <a file outside the repository>.' }
+# write the public file: without -Out it stops here, and -Out must name a file outside the repository (QA: naming the
+# public file itself, or any file in the repository, would get round the hold).
+$holdText='Publishing the public tips file is on hold (a published number could rest on fewer than 3 PCs; see PR #112). Nothing was written. For a check, give -Out <a file outside the repository>.'
+if(-not $Out){ throw $holdText }
+$outFull=[IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out))
+$rootFull=[IO.Path]::GetFullPath($root).TrimEnd('\')+'\'
+if($outFull.StartsWith($rootFull,[StringComparison]::OrdinalIgnoreCase)){ throw $holdText }
 $script:Yum=@{Config=@{Version=''}}
 . (Join-Path $root 'Core\Community.ps1')
 . (Join-Path $root 'Core\Games.ps1')   # 5.28.7: Get-YumRamBand for the Games section
