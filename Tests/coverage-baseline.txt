@@ -38,11 +38,8 @@ Set-YumQuarantineItemState
 Get-YumGoalNowGB
 Get-YumIntelligentServiceCandidates
 Get-YumPassLimit
-Invoke-YumBackgroundController
 Invoke-YumCleanup
-Invoke-YumCleanupToTarget
 Invoke-YumIntelligentServiceStops
-Publish-YumCleanupResult
 Update-YumSnapshotMemory
 # Core\Community.ps1
 ConvertTo-YumCommunityGameName
