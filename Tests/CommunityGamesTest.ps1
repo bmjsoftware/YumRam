@@ -395,14 +395,15 @@ console.log(JSON.stringify({ codes, early, sameDayGames: sameDay ? sameDay.Games
 
     # ---- 5. using shared results: the weekly file's Games section and what YUMRAM does with it
     $mkSub={ param($cpu,$gpu,$ram,$lap,$low,$hot,$tops,$mins) [pscustomobject]@{Schema=1;Kind='yumram-game-sessions';App='5.28.7';Day='2026-12-12';Machine=[pscustomobject]@{Cpu=$cpu;CpuKey=$cpu.ToLower();Cores=8;Threads=16;Hybrid=$false;Laptop=$lap;Windows='Windows 11 build 26100';Gpu=$gpu;RamGB=$ram};Games=@([pscustomobject]@{Game='DREADMOOR';CareLevel='Balanced';Sessions=2;Minutes=$mins;CpuAvg=40;CpuMax=80;GpuMax=99;LowestFreeGB=$low;TopUps=$tops;HottestC=$hot;OnBattery=$false})} }
-    $subs=@((& $mkSub 'CPU A' 'GPU 1' 16 $true 0.9 97 3 60),(& $mkSub 'CPU B' 'GPU 2' 16 $true 1.2 96 2 60),(& $mkSub 'CPU C' 'GPU 3' 16 $false 1.0 70 2 60),(& $mkSub 'CPU A' 'GPU 1' 16 $true 1.4 80 1 30),(& $mkSub 'CPU D' 'GPU 4' 32 $false 9.5 60 0 60))
+    $subs=@((& $mkSub 'CPU A' 'GPU 1' 16 $true 0.9 97 3 60),(& $mkSub 'CPU B' 'GPU 2' 16 $true 1.2 96 2 60),(& $mkSub 'CPU C' 'GPU 3' 16 $false 1.0 70 2 60),(& $mkSub 'CPU A' 'GPU 1' 16 $true 1.4 80 1 30),(& $mkSub 'CPU D' 'GPU 4' 32 $false 9.5 60 0 60),(& $mkSub 'CPU E' 'GPU 5' 16 $true 1.0 95 2 60))
     $kn=@(New-YumGameKnowledge -Submissions $subs)
-    Assert-That ($kn.Count -eq 1) ('only DREADMOOR on 16 GB has 3 different PCs ({0} rows)' -f $kn.Count)
+    Assert-That ($kn.Count -eq 1) ('only DREADMOOR on 16 GB has 3 or more different PCs ({0} rows)' -f $kn.Count)
     $k=$kn[0]
-    Assert-That ($k.RamBand -eq '16' -and $k.Pcs -eq 3 -and $k.Hours -eq 3.5 -and $k.LowFreeGB -eq 1.0 -and $k.TopUpsPerHour -eq 2.29 -and $k.HotLaptopShare -eq 1 -and $k.HotDesktopShare -eq 0) ('summary: {0}' -f (ConvertTo-Json $k -Compress))
+    # 2026-12-19 (QA): 3 laptops (all very hot) give a share; the one desktop gives none (null, not 0).
+    Assert-That ($k.RamBand -eq '16' -and $k.Pcs -eq 4 -and $k.Hours -eq 4.5 -and $k.LowFreeGB -eq 1.0 -and $k.TopUpsPerHour -eq 2.22 -and $k.HotLaptopShare -eq 1 -and $k.Contains('HotDesktopShare') -and $null -eq $k.HotDesktopShare) ('summary: {0}' -f (ConvertTo-Json $k -Compress))
     $doc=[pscustomobject]@{Schema=1;Cpus=@();Games=@($kn | ForEach-Object { [pscustomobject]$_ })}
     $info=Get-YumCommunityGameInfo -Game 'DREADMOOR.exe' -TotalGB 15.7 -Doc $doc
-    Assert-That ($null -ne $info -and $info.RunsLow -and $info.HotLaptops -and -not $info.HotDesktops -and $info.Pcs -eq 3) 'this PC (16 GB) gets the 16 GB results'
+    Assert-That ($null -ne $info -and $info.RunsLow -and $info.HotLaptops -and -not $info.HotDesktops -and $info.Pcs -eq 4) 'this PC (16 GB) gets the 16 GB results'
     Assert-That ($null -eq (Get-YumCommunityGameInfo -Game 'DREADMOOR' -TotalGB 31.9 -Doc $doc)) 'a 32 GB PC does not get 16 GB results'
     Assert-That ($null -eq (Get-YumCommunityGameInfo -Game 'OtherGame' -TotalGB 16 -Doc $doc)) 'other games get nothing'
     Assert-That ($null -eq (Get-YumCommunityGameInfo -Game 'DREADMOOR' -TotalGB 16 -Doc ([pscustomobject]@{Schema=1;Cpus=@()}))) 'an older file without Games is fine'

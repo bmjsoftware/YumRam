@@ -280,9 +280,14 @@ function Get-YumCommunityGameInfo {
         $band=Get-YumRamBand -TotalGB $TotalGB; $key=Get-YumGameKey $Game   # 5.28.9 (I2): any name the game was shared under
         $row=@($Doc.Games | Where-Object { $null -ne $_ -and (Get-YumGameKey ([string]$_.Game)) -eq $key -and [string]$_.RamBand -eq $band -and [int]$_.Pcs -ge $MinPcs }) | Select-Object -First 1
         if($null -eq $row){ return $null }
+        # 5.30.0 (QA): a value that is null or left out is "not known" - never read as 0. The "ran very hot" shares are
+        # null when fewer than 3 laptops (or desktops) are behind them; a row without a measured lowest free memory
+        # no longer counts as "runs low" (null used to read as 0 GB).
+        $num={ param([string]$n) $f=$row.PSObject.Properties[$n]; if($null -ne $f -and $null -ne $f.Value){ [double]$f.Value }else{ $null } }
+        $lowGB=& $num 'LowFreeGB'; $topUps=& $num 'TopUpsPerHour'; $hotLap=& $num 'HotLaptopShare'; $hotDesk=& $num 'HotDesktopShare'
         return [pscustomobject]@{Game=[string]$row.Game;RamBand=$band;Pcs=[int]$row.Pcs
-            RunsLow=([double]$row.LowFreeGB -lt 1.5 -or [double]$row.TopUpsPerHour -ge 2)
-            HotLaptops=([double]$row.HotLaptopShare -ge 0.5); HotDesktops=([double]$row.HotDesktopShare -ge 0.5)}
+            RunsLow=(($null -ne $lowGB -and $lowGB -lt 1.5) -or ($null -ne $topUps -and $topUps -ge 2))
+            HotLaptops=($null -ne $hotLap -and $hotLap -ge 0.5); HotDesktops=($null -ne $hotDesk -and $hotDesk -ge 0.5)}
     }catch{ return $null }
 }
 

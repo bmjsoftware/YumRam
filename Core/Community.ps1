@@ -355,8 +355,10 @@ function New-YumGameKnowledge {
         $rows+=[ordered]@{Game=(Get-YumCommunityGameTitle -Names @($grp.Group | ForEach-Object { $_.Game }));RamBand=$grp.Group[0].Band;Pcs=$pcs.Count;Hours=[math]::Round($mins/60,1,[MidpointRounding]::AwayFromZero)
             LowFreeGB=$(if($null -ne ($v=& $med @($perPc | ForEach-Object { $_.Low }))){[math]::Round($v,1,[MidpointRounding]::AwayFromZero)}else{$null})
             TopUpsPerHour=$(if($mins -gt 0){[math]::Round($tops/($mins/60),2,[MidpointRounding]::AwayFromZero)}else{0})
-            HotLaptopShare=$(if($lap.Count){[math]::Round(@($lap | Where-Object { $_.Hot -ge 95 }).Count/$lap.Count,2,[MidpointRounding]::AwayFromZero)}else{0})
-            HotDesktopShare=$(if($desk.Count){[math]::Round(@($desk | Where-Object { $_.Hot -ge 90 }).Count/$desk.Count,2,[MidpointRounding]::AwayFromZero)}else{0})}
+            # 2026-12-19 (QA): a share only from $MinPcs or more PCs of that kind - a row of 3 PCs can hold 1 or 2 laptops, and
+            # their share would tell one player how the other's PC ran. $null = not enough PCs of that kind (never 0).
+            HotLaptopShare=$(if($lap.Count -ge $MinPcs){[math]::Round(@($lap | Where-Object { $_.Hot -ge 95 }).Count/$lap.Count,2,[MidpointRounding]::AwayFromZero)}else{$null})
+            HotDesktopShare=$(if($desk.Count -ge $MinPcs){[math]::Round(@($desk | Where-Object { $_.Hot -ge 90 }).Count/$desk.Count,2,[MidpointRounding]::AwayFromZero)}else{$null})}
     }
     return @($rows | Sort-Object { -[int]$_.Pcs },{ [string]$_.Game })
 }
@@ -378,6 +380,8 @@ function Test-YumCommunitySummary {
             if([string]$g.Game -notmatch '^[A-Za-z0-9 ._+\-]{1,60}$' -or (Test-YumNameHasPersonal -Name ([string]$g.Game) -Words @())){ return 'bad game name' }
             if([string]$g.RamBand -notin '8','16','32','64+'){ return 'bad memory group' }
             foreach($p in @(Get-YumFieldNames $g)){ if($p -notin $gameKeys){ return ('unexpected game field {0}' -f $p) } }
+            # 2026-12-19: a share is a part of 1 (0 to 1), or null when fewer than 3 PCs of that kind are behind it.
+            foreach($p in 'HotLaptopShare','HotDesktopShare'){ if((Test-YumHasField $g $p) -and $null -ne $g.$p -and ([double]$g.$p -lt 0 -or [double]$g.$p -gt 1)){ return 'a share outside 0 to 1' } }
         }
         return ''
     }catch{ return ('unreadable: {0}' -f $_.Exception.Message) }
