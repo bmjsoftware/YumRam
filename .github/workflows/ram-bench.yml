@@ -1,0 +1,92 @@
+name: ram-bench
+
+# The memory bench (Tools/Compare-RamVersions.ps1): the last release against this branch, both on the same GitHub
+# runner in the same job. It measures what automatic care does and what it costs: trims of the bench's own test
+# programs, hard-fault pages, the test game's frame times. It only gives numbers; the gate is QA's.
+# It trims real programs and fills memory, so it runs here and never on anyone's PC.
+#   push to bench/**       a short run (2 passes, 60 s each): does the bench itself work
+#   push to bench-full/**  the gate run (6 passes: 1 warm-up + 5, 120 s each), about 3 hours
+#   by hand                choose the old version, passes, seconds and scenarios
+on:
+  push:
+    branches:
+      - 'bench/**'
+      - 'bench-full/**'
+  workflow_dispatch:
+    inputs:
+      old:
+        description: The old version (a tag)
+        default: v5.29.1
+      passes:
+        description: Passes (the first is warm-up)
+        default: '6'
+      seconds:
+        description: Seconds measured per treatment
+        default: '120'
+      scenarios:
+        description: Scenarios, with commas
+        default: DesktopOutOfReach,GameShort
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ram-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 330
+    env:
+      OLD_REF: ${{ inputs.old || 'v5.29.1' }}
+      PASSES: ${{ inputs.passes || (startsWith(github.ref_name, 'bench-full/') && '6' || '2') }}
+      SECONDS: ${{ inputs.seconds || (startsWith(github.ref_name, 'bench-full/') && '120' || '60') }}
+      SCENARIOS: ${{ inputs.scenarios || 'DesktopOutOfReach,GameShort' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The old version, in its own folder
+        shell: powershell
+        run: |
+          if($env:OLD_REF -notmatch '^[A-Za-z0-9._/-]+$'){ throw 'The old version must be a plain tag or branch name.' }
+          if($env:PASSES -notmatch '^\d{1,2}$' -or $env:SECONDS -notmatch '^\d{2,3}$'){ throw 'Passes and seconds must be plain numbers.' }
+          if($env:SCENARIOS -notmatch '^[A-Za-z,]+$'){ throw 'Scenarios must be names with commas.' }
+          git worktree add --detach "$env:RUNNER_TEMP\yumram-old" $env:OLD_REF
+          if($LASTEXITCODE -ne 0){ throw 'The old version could not be checked out.' }
+          'Old: ' + (Get-Content "$env:RUNNER_TEMP\yumram-old\VERSION" -Raw).Trim() + '   New: ' + (Get-Content VERSION -Raw).Trim()
+
+      - name: The machine
+        shell: powershell
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,TotalVisibleMemorySize,FreePhysicalMemory
+          Get-CimInstance Win32_PageFileUsage | Format-List Name,AllocatedBaseSize,CurrentUsage
+          try{ Get-MMAgent | Format-List }catch{ 'Get-MMAgent: ' + $_.Exception.Message }
+
+      - name: Run the bench
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Compare-RamVersions.ps1 -OldRoot "$env:RUNNER_TEMP\yumram-old" -OutDir "$env:RUNNER_TEMP\ram-bench" -Passes $env:PASSES -Seconds $env:SECONDS -Scenarios $env:SCENARIOS
+          if($LASTEXITCODE -ne 0){ throw 'The bench stopped with an error.' }
+
+      - name: The table
+        if: always()
+        shell: powershell
+        run: |
+          $table="$env:RUNNER_TEMP\ram-bench\ram-bench.md"
+          if(Test-Path $table){ Get-Content $table -Encoding UTF8 | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8 }else{ 'No table was written.' }
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ram-bench
+          path: |
+            ${{ runner.temp }}/ram-bench/ram-bench.json
+            ${{ runner.temp }}/ram-bench/ram-bench.md
+            ${{ runner.temp }}/ram-bench/runs/**/run.json
+            ${{ runner.temp }}/ram-bench/runs/**/engine.log
+          if-no-files-found: warn
