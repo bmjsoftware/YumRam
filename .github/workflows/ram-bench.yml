@@ -6,16 +6,20 @@ name: ram-bench
 # It trims real programs and fills memory, so it runs here and never on anyone's PC.
 #   push to bench/**       a short run (2 passes, 60 s each): does the bench itself work
 #   push to bench-full/**  the gate run (6 passes: 1 warm-up + 5, 120 s each)
-#   push to bench-same/**  the same code on both sides (10 passes, 120 s each): how far two runs of one version
+#   push to bench-same/**  this branch's code on both sides (10 passes, 120 s each)
+#   push to bench-base/**  the last release on both sides (10 passes, 120 s each): how far two runs of one version
 #                          differ on this runner. QA sets the gate numbers from that table.
 #   by hand                choose the old version, passes and seconds
-# One job per situation, side by side, so each stays inside a job's time limit.
+# One job per situation, side by side, so each stays inside a job's time limit. The fourth job is the long pass for
+# repeat trims: the desktop with its goal out of reach, 600 s per treatment (1 warm-up + 3 passes), doing nothing
+# against automatic care. A program rests 60 s after a trim, so only a long pass can show it trimmed again and again.
 on:
   push:
     branches:
       - 'bench/**'
       - 'bench-full/**'
       - 'bench-same/**'
+      - 'bench-base/**'
   workflow_dispatch:
     inputs:
       old:
@@ -37,17 +41,32 @@ concurrency:
 
 jobs:
   bench:
+    name: bench (${{ matrix.name }})
     runs-on: windows-latest
-    timeout-minutes: 330
+    timeout-minutes: 345
     strategy:
       fail-fast: false
       matrix:
-        scenario: [DesktopOutOfReach, DesktopReachable, GameShort]
+        include:
+          - name: DesktopOutOfReach
+            scenario: DesktopOutOfReach
+            long: false
+          - name: DesktopReachable
+            scenario: DesktopReachable
+            long: false
+          - name: GameShort
+            scenario: GameShort
+            long: false
+          - name: DesktopOutOfReach-600s
+            scenario: DesktopOutOfReach
+            long: true
     env:
       OLD_REF: ${{ inputs.old || (startsWith(github.ref_name, 'bench-same/') && github.sha) || 'v5.29.1' }}
-      PASSES: ${{ inputs.passes || (startsWith(github.ref_name, 'bench-same/') && '10') || (startsWith(github.ref_name, 'bench-full/') && '6') || '2' }}
-      SECONDS: ${{ inputs.seconds || (startsWith(github.ref_name, 'bench/') && '60') || '120' }}
+      BOTH_OLD: ${{ startsWith(github.ref_name, 'bench-base/') && 'yes' || 'no' }}
+      PASSES: ${{ inputs.passes || (startsWith(github.ref_name, 'bench/') && '2') || (matrix.long && '4') || (startsWith(github.ref_name, 'bench-full/') && '6') || '10' }}
+      SECONDS: ${{ inputs.seconds || (startsWith(github.ref_name, 'bench/') && '60') || (matrix.long && '600') || '120' }}
       SCENARIOS: ${{ matrix.scenario }}
+      TREATMENTS: ${{ matrix.long && 'Nothing,Automatic' || 'Nothing,AutomaticNothingFiled,Automatic' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,7 +78,7 @@ jobs:
         run: |
           if($env:OLD_REF -notmatch '^[A-Za-z0-9._/-]+$'){ throw 'The old version must be a plain tag or branch name.' }
           if($env:PASSES -notmatch '^\d{1,2}$' -or $env:SECONDS -notmatch '^\d{2,3}$'){ throw 'Passes and seconds must be plain numbers.' }
-          if($env:SCENARIOS -notmatch '^[A-Za-z,]+$'){ throw 'Scenarios must be names with commas.' }
+          if($env:SCENARIOS -notmatch '^[A-Za-z,]+$' -or $env:TREATMENTS -notmatch '^[A-Za-z,]+$'){ throw 'Scenarios and treatments must be names with commas.' }
           git worktree add --detach "$env:RUNNER_TEMP\yumram-old" $env:OLD_REF
           if($LASTEXITCODE -ne 0){ throw 'The old version could not be checked out.' }
           'Old: ' + (Get-Content "$env:RUNNER_TEMP\yumram-old\VERSION" -Raw).Trim() + '   New: ' + (Get-Content VERSION -Raw).Trim()
@@ -74,8 +93,16 @@ jobs:
       - name: Run the bench
         shell: powershell
         run: |
+          $newRoot=(Get-Location).Path
+          $newLabel='commit ' + $env:GITHUB_SHA.Substring(0,7)
           $oldLabel=if($env:OLD_REF -eq $env:GITHUB_SHA){ 'the same code, commit ' + $env:GITHUB_SHA.Substring(0,7) }else{ $env:OLD_REF }
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Compare-RamVersions.ps1 -OldRoot "$env:RUNNER_TEMP\yumram-old" -OutDir "$env:RUNNER_TEMP\ram-bench" -Passes $env:PASSES -Seconds $env:SECONDS -Scenarios $env:SCENARIOS -OldLabel $oldLabel -NewLabel ("commit " + $env:GITHUB_SHA.Substring(0,7))
+          if($env:BOTH_OLD -eq 'yes'){
+            git worktree add --detach "$env:RUNNER_TEMP\yumram-old-b" $env:OLD_REF
+            if($LASTEXITCODE -ne 0){ throw 'The second copy of the old version could not be checked out.' }
+            $newRoot="$env:RUNNER_TEMP\yumram-old-b"
+            $newLabel=$env:OLD_REF + ' again, a second copy of the same code'
+          }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Compare-RamVersions.ps1 -OldRoot "$env:RUNNER_TEMP\yumram-old" -NewRoot $newRoot -OutDir "$env:RUNNER_TEMP\ram-bench" -Passes $env:PASSES -Seconds $env:SECONDS -Scenarios $env:SCENARIOS -Treatments $env:TREATMENTS -OldLabel $oldLabel -NewLabel $newLabel
           if($LASTEXITCODE -ne 0){ throw 'The bench stopped with an error.' }
 
       - name: The table
@@ -89,7 +116,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ram-bench-${{ matrix.scenario }}
+          name: ram-bench-${{ matrix.name }}
           path: |
             ${{ runner.temp }}/ram-bench/ram-bench.json
             ${{ runner.temp }}/ram-bench/ram-bench.md

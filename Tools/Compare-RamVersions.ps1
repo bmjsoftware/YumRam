@@ -26,6 +26,7 @@ param([Parameter(Mandatory)][string]$OldRoot,[string]$NewRoot='',[Parameter(Mand
 $ErrorActionPreference='Stop'
 if(-not $NewRoot){ $NewRoot=Split-Path -Parent $PSScriptRoot }
 $Scenarios=@($Scenarios | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$Treatments=@($Treatments | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if(-not $BuildOnly -and $env:GITHUB_ACTIONS -ne 'true' -and -not $OnThisPc){ throw 'The memory bench trims real programs and fills memory. It runs on a GitHub Actions runner only. Nothing was started. (On a test PC of your own: -OnThisPc, with YUMRAM closed.)' }
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $OutDir=(Resolve-Path $OutDir).Path
@@ -180,6 +181,8 @@ for($pass=1;$pass -le $Passes;$pass++){
                 $run | Add-Member -NotePropertyName LeftoversStopped -NotePropertyValue $killed -Force
                 $runs.Add($run)
                 ('[{0}] {1}{2}' -f $id,$said,$(if(-not $run.Valid){'  NOT VALID: ' + (@($run.Notes) -join ' | ')}else{''}))
+                # A run that is left out keeps its numbers here, so a disturbed run can be looked at.
+                if(-not [bool]$run.Valid){ try{ ('    left out| test game pages {0}, hard-fault pages {1}, longest frame {2} ms, frames over 33 ms {3}, Available at the start/end {4}/{5} MB, smallest share at the start {6} %, trims seen idle/busy {7}/{8}' -f $run.Programs.Game.MeasureFaultPages,$run.Measure.HardFaultPages,$run.Game.Measure.LongestMs,$run.Game.Measure.FramesOver33Ms,$run.Measure.AvailableStartMB,$run.Measure.AvailableEndMB,$run.SmallestShareWhenMeasurementBeganPercent,$run.Programs.Idle.MeasureWorkingSetFalls,$run.Programs.Busy.MeasureWorkingSetFalls) }catch{} }
                 # The version's own log for this run, into the job's output: which steps it took (the table only counts them).
                 if($treatment -ne 'Nothing'){ $logFile=Join-Path $work 'engine.log'; if(Test-Path -LiteralPath $logFile){ $shown=0; foreach($logLine in [IO.File]::ReadAllLines($logFile)){ if($shown -ge 200){ '    log| (more lines left out)'; break }; '    log| ' + $logLine; $shown++ } } }
                 Start-Sleep -Seconds 10
@@ -212,6 +215,7 @@ $metrics=@(
     @{ Name='Test game: 99th-percentile frame (ms)';       Get={ param($r) $r.Game.Measure.P99Ms } }
     @{ Name='Test game: frames over twice the median';     Get={ param($r) $r.Game.Measure.FramesOverTwiceMedian } }
     @{ Name='Test game: longest frame (ms)';               Get={ param($r) $r.Game.Measure.LongestMs } }
+    @{ Name='Test game: frames over 20 ms';                Get={ param($r) $r.Game.Measure.FramesOver20Ms } }
     @{ Name='Test game: frames over 33 ms';                Get={ param($r) $r.Game.Measure.FramesOver33Ms } }
     @{ Name='Before the run: Available (MB)';              Get={ param($r) $r.BeforeAvailableMB } }
     @{ Name='Before the run: committed (MB)';              Get={ param($r) $r.BeforeCommittedMB } }
@@ -258,6 +262,14 @@ $summary=New-Object System.Collections.Generic.List[object]
 foreach($scenario in $Scenarios){
     foreach($treatment in $Treatments){
         $md.Add("## $scenario, $treatment"); $md.Add('')
+        # Per side: runs made and runs left out, with the reason. If one side loses clearly more runs, QA treats the
+        # comparison as void.
+        foreach($side in 'Old','New'){
+            $mine=@($all | Where-Object { $_.Scenario -eq $scenario -and $_.Treatment -eq $treatment -and $_.Which -eq $side }); $leftOut=@($mine | Where-Object { -not [bool]$_.Valid })
+            $why=@($leftOut | ForEach-Object { $noteText=(@($_.Notes) -join ' '); if($noteText -match 'Windows itself had trimmed'){ 'trimmed by Windows before the engine was called' }elseif($noteText -match 'may clean only'){ 'the engine could not pick every test program' }else{ 'another reason, see the list at the end' } } | Group-Object | ForEach-Object { '{0} x {1}' -f $_.Count,$_.Name })
+            $md.Add(('{0} side: {1} runs made (warm-up pass included), {2} left out{3}.' -f $side,$mine.Count,$leftOut.Count,$(if($why.Count -gt 0){ ': ' + ($why -join '; ') }else{ '' })))
+        }
+        $md.Add('')
         $md.Add('| Measure | Old, middle | Old, lowest to highest | New, middle | New, lowest to highest | New minus old, middle of the per-pass differences | Differences, lowest to highest | Warm-up pass: old / new |'); $md.Add('|---|---|---|---|---|---|---|---|')
         foreach($metric in $metrics){
             $oldVals=New-Object System.Collections.Generic.List[double]; $newVals=New-Object System.Collections.Generic.List[double]; $diffs=New-Object System.Collections.Generic.List[double]; $warm=@('-','-')
@@ -279,6 +291,7 @@ if($notValid.Count -gt 0){ $md.Add('## Runs that are not valid'); $md.Add(''); f
 $md.Add('## Limits'); $md.Add('')
 $md.Add('- The test game is not a real game engine: no graphics card, no video memory, no driver.')
 $md.Add('- The engine does not know the test programs, so the bench files them by hand as background programs. The engine then picks them a little more readily than real programs: the trim counts here are an upper bound. How often real programs are trimmed needs a real log.')
+$md.Add('- The test game is filed by hand like the other test programs. So, as with a signed game the engine knows, only the engine''s own "this is the game" rule keeps it out of trimming.')
 $md.Add('- "AutomaticNothingFiled" is automatic care with no test program filed: the engine cannot trim them, so it shows what its other steps do and cost.')
 $md.Add('- The runner is an administrator, as YUMRAM is when Windows'' question at the start is answered with Yes or it starts through its own task. Started without administrator rights, the engine''s system-wide steps do not run.')
 $md.Add('- The engine runs inside the bench''s own process: no window, no worker. "Bench process" figures are that process, not the whole app.')

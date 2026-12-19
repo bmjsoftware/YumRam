@@ -296,7 +296,7 @@ if($null -ne $script:BenchGame -and (Test-Path -LiteralPath $script:BenchGame.Ou
     foreach($ph in 'Settle','Measure'){
         $fr=[double[]]$frameSets[$ph].ToArray(); if($fr.Count -eq 0){ continue }
         $med=Get-Median $fr
-        $game[$ph]=[ordered]@{ Frames=$fr.Count; MedianMs=[math]::Round($med,3); P99Ms=[math]::Round((Get-Percentile $fr 0.99),3); LongestMs=[math]::Round([double]($fr | Measure-Object -Maximum).Maximum,3); FramesOverTwiceMedian=@($fr | Where-Object { $_ -gt 2.0*$med }).Count; FramesOver33Ms=@($fr | Where-Object { $_ -gt 33.0 }).Count }
+        $game[$ph]=[ordered]@{ Frames=$fr.Count; MedianMs=[math]::Round($med,3); P99Ms=[math]::Round((Get-Percentile $fr 0.99),3); LongestMs=[math]::Round([double]($fr | Measure-Object -Maximum).Maximum,3); FramesOverTwiceMedian=@($fr | Where-Object { $_ -gt 2.0*$med }).Count; FramesOver20Ms=@($fr | Where-Object { $_ -gt 20.0 }).Count; FramesOver33Ms=@($fr | Where-Object { $_ -gt 33.0 }).Count }
     }
     $result.Game=$game
 } elseif($null -ne $script:BenchGame){ $notes.Add('The test game left no frame times.'); $result.Valid=$false }
