@@ -9,7 +9,8 @@ So every automatic clean (each in-game top-up included) reported its gain in who
 
 This test checks:
   1. the gain helper keeps decimals;
-  2. the live memory reading keeps decimals (used = total - available);
+  2. the live memory reading keeps decimals (used = total - available), in the app and in the telemetry worker's own
+     copy, and the real clean-to-target function reports its gain and its distance to the goal with decimals;
   3. the controller does not back off after a real 0.3 GB gain, and does back off after no gain;
   4. no line in the app works out a GB value through [math]::Max/Min with a whole-number literal first.
 #>
@@ -42,6 +43,52 @@ try {
     Assert-That ($null -ne $m -and [double]$m.TotalGB -gt 0) 'The memory reading works.'
     Assert-That ([math]::Abs([double]$m.UsedGB-([double]$m.TotalGB-[double]$m.AvailableGB)) -lt 0.001) ("Memory in use is total minus available, with decimals (used {0}, total {1}, available {2})." -f $m.UsedGB,$m.TotalGB,$m.AvailableGB)
     Assert-That ([math]::Abs([double]$m.UsedPercent-(([double]$m.TotalGB-[double]$m.AvailableGB)/[double]$m.TotalGB*100)) -lt 0.01) 'The used share follows the true value.'
+
+    # 2b. The telemetry worker has its own copy of the reading (it runs in its own runspace). QA: a text check does not
+    # see a rounding written another way, so check what the worker's function returns, both ways it can read.
+    $workerTokens=$null; $workerErrors=$null
+    $workerAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'Core\TelemetryWorker.ps1'),[ref]$workerTokens,[ref]$workerErrors)
+    $workerFn=$workerAst.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-MemoryFast' },$true)
+    Assert-That ($null -ne $workerFn) 'The telemetry worker has its memory reading (Get-MemoryFast).'
+    $workerText=$workerFn.Extent.Text
+    $nativeCheck='"YumRamNative" -as [type]'
+    Assert-That ($workerText.Contains($nativeCheck)) 'The worker reads through the Windows call first and falls back to the slower way.'
+    Assert-That ($null -ne ('YumRamNative' -as [type])) 'The Windows call is loaded for this test.'
+    foreach($way in 'the Windows call','the fallback'){
+        $oneText=if($way -eq 'the fallback'){ $workerText.Replace($nativeCheck,'$false') }else{ $workerText }
+        $w=& { . ([scriptblock]::Create($oneText)); Get-MemoryFast }
+        Assert-That ($null -ne $w -and [double]$w.TotalBytes -gt 0) ("The worker's reading works through {0}." -f $way)
+        $trueUsedGB=[double]$w.UsedBytes/1GB
+        Assert-That ($w.UsedGB -is [double] -and [math]::Abs([double]$w.UsedGB-$trueUsedGB) -lt 0.01) ("The worker's memory in use keeps its decimals through {0} (got {1}, true value {2:N3})." -f $way,$w.UsedGB,$trueUsedGB)
+        $trueShare=[double]$w.UsedBytes/[double]$w.TotalBytes*100
+        Assert-That ([math]::Abs([double]$w.UsedPercent-$trueShare) -lt 0.05) ("The worker's used share follows the true value through {0} (got {1}, true value {2:N2})." -f $way,$w.UsedPercent,$trueShare)
+    }
+
+    # 2c. The real clean-to-target function: what it reports. Its work is replaced here (nothing is trimmed, no memory is
+    # read): Available goes from 7.5 to 7.63 GB against a goal of 8 GB.
+    $script:Yum.Config['CleanupSettleMilliseconds']=0
+    $script:Yum.Config['EnableTargetFallbackCleanup']=$false
+    $script:Yum.Config['IntelligentServiceCleanupEnabled']=$false
+    $script:Yum['ReclaimRequest']=$null; $script:Yum['CleanupSafeOnlyRequested']=$false
+    $real=& {
+        function Get-YumSnapshotCopy { [pscustomobject]@{Memory=[pscustomobject]@{TotalGB=16.0;AvailableGB=7.5;UsedGB=8.5;UsedPercent=53.1};Game=$null} }
+        # These three are replaced, not tested. Their names are put together here so the coverage list
+        # (Tests\coverage-baseline.txt) keeps showing them as still waiting for a test of their own.
+        Set-Item -Path ('function:Get-Yum'+'GoalNowGB') -Value { 8.0 }
+        Set-Item -Path ('function:Invoke-Yum'+'IntelligentServiceStops') -Value { param($AvailableGB,$TargetGB) 0 }
+        Set-Item -Path ('function:Update-Yum'+'SnapshotMemory') -Value { param($Memory) }
+        function Get-YumModeProfile { [pscustomobject]@{Name='Balanced';PassLimit=1;CandidateScoreMinimum=65.0;OptionalApps=0;OptionalServices=0;FollowUpPasses=1} }
+        function Invoke-YumCleanupCore { param([switch]$Force,[switch]$FollowUp,[switch]$SafeOnly,[switch]$FallbackMode) [pscustomobject]@{Success=$true;Processes=1;WorkingSetReduced=[int64]200MB;Candidates=@()} }
+        function Get-YumMemoryTelemetry { [pscustomobject]@{TotalGB=16.0;AvailableGB=7.63;UsedGB=8.37;UsedPercent=52.3} }
+        function Update-YumGlobalRetention { param($AvailableGainGB,$TrimmedMB) }
+        function Save-YumReclaimLearning { $true }
+        function Test-YumIsElevated { $false }
+        Invoke-YumCleanupToTarget
+    }
+    Assert-That ($null -ne $real -and [bool]$real.Success -and -not [bool]$real.Skipped -and [int]$real.Processes -eq 1) 'The real clean-to-target function ran its one pass.'
+    Assert-That ($real.AvailableImprovementGB -is [double] -and [math]::Abs([double]$real.AvailableImprovementGB-0.13) -lt 0.0001) ("The real result reports a 0.13 GB gain as 0.13 (got {0})." -f $real.AvailableImprovementGB)
+    Assert-That ($real.TargetShortfallGB -is [double] -and [math]::Abs([double]$real.TargetShortfallGB-0.37) -lt 0.0001) ("The real result reports 0.37 GB still missing as 0.37 (got {0})." -f $real.TargetShortfallGB)
+    Assert-That (-not [bool]$real.TargetReached -and [math]::Abs([double]$real.AfterAvailableGB-7.63) -lt 0.0001) 'The real result carries the reading after the clean.'
 
     # 3. The controller: no back-off after a real gain, back-off after none.
     $script:TestErrors=@(); $script:TestCalls=0; $script:TestAfterGB=7.5

@@ -263,7 +263,6 @@ Stop-YumTelemetry
 # Core\TelemetryWorker.ps1
 Fail-Worker
 Get-ForegroundPid
-Get-MemoryFast
 Publish-Aux
 Publish-Core
 # Core\Uninstaller.ps1
