@@ -1,0 +1,34 @@
+name: comment-safety
+
+# Hides (folds) a new or edited comment when an account that has never contributed here tells readers to run a pasted
+# command or to download a file (Tools/Test-CommentSafety.ps1). Hide only: nothing is deleted, anyone can still unfold
+# the comment, and a person with access can unhide it. Each time, the issue gets the label "comment-hidden" and the
+# run's summary names the issue number and the account, so a person can look. Deleting, reporting and blocking stay
+# manual.
+# OFF until the repository variable COMMENT_SAFETY is set to "on".
+# The comment is read from the event file, never put on a command line: nothing a stranger typed is run or expanded.
+on:
+  issue_comment:
+    types: [created, edited]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  check:
+    if: vars.COMMENT_SAFETY == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The default branch's own copy of the script (this event never checks out a stranger's code).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: Tools/Test-CommentSafety.ps1
+          sparse-checkout-cone-mode: false
+
+      - name: Look at the comment
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./Tools/Test-CommentSafety.ps1 -EventPath $env:GITHUB_EVENT_PATH
