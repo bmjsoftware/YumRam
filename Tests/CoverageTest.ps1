@@ -24,6 +24,8 @@ $tests=(@(Get-ChildItem -LiteralPath $PSScriptRoot -Filter *.ps1 -File | Where-O
 # A name counts as tested when a test uses it. A place where a test only defines it ("function X { }" or "function:X",
 # a stand-in for the real one) is not a use of the real function, so those places are taken off the count
 # (QA, 2026-12-19: a replaced function came off the waiting list although nothing ran it).
+# Known limit: this counts text. A test that defines a stand-in and names it once more anywhere, even in a comment,
+# still counts as testing it.
 $byCase=[StringComparer]::OrdinalIgnoreCase
 $uses=New-Object 'System.Collections.Generic.Dictionary[string,int]' $byCase; $standIns=New-Object 'System.Collections.Generic.Dictionary[string,int]' $byCase
 foreach($m in [regex]::Matches($tests,'[A-Za-z]+-[A-Za-z][\w-]*')){ if($uses.ContainsKey($m.Value)){ $uses[$m.Value]++ }else{ $uses[$m.Value]=1 } }
