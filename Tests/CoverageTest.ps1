@@ -21,8 +21,15 @@ foreach($f in @(Get-ChildItem (Join-Path $repoRoot 'App'),(Join-Path $repoRoot '
 Assert-That ($where.Count -gt 1000) "Functions found ($($where.Count))."
 Assert-That ($dupes.Count -eq 0) ('The same function name is defined twice (the later file silently wins): ' + ($dupes -join '; '))
 $tests=(@(Get-ChildItem -LiteralPath $PSScriptRoot -Filter *.ps1 -File | Where-Object { $_.Name -ne 'CoverageTest.ps1' }) | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
-$named=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-foreach($m in [regex]::Matches($tests,'[A-Za-z]+-[A-Za-z][\w-]*')){ [void]$named.Add($m.Value) }
+# A name counts as tested when a test uses it. A place where a test only defines it ("function X { }" or "function:X",
+# a stand-in for the real one) is not a use of the real function, so those places are taken off the count
+# (QA, 2026-12-19: a replaced function came off the waiting list although nothing ran it).
+$byCase=[StringComparer]::OrdinalIgnoreCase
+$uses=New-Object 'System.Collections.Generic.Dictionary[string,int]' $byCase; $standIns=New-Object 'System.Collections.Generic.Dictionary[string,int]' $byCase
+foreach($m in [regex]::Matches($tests,'[A-Za-z]+-[A-Za-z][\w-]*')){ if($uses.ContainsKey($m.Value)){ $uses[$m.Value]++ }else{ $uses[$m.Value]=1 } }
+foreach($m in [regex]::Matches($tests,'(?i)\bfunction(?:\s+|:\\?)(?:(?:global|script|private):)?([A-Za-z]+-[A-Za-z][\w-]*)')){ $nm=$m.Groups[1].Value; if($standIns.ContainsKey($nm)){ $standIns[$nm]++ }else{ $standIns[$nm]=1 } }
+$named=New-Object 'System.Collections.Generic.HashSet[string]' $byCase
+foreach($nm in @($uses.Keys)){ $made=0; if($standIns.ContainsKey($nm)){ $made=$standIns[$nm] }; if($uses[$nm] -gt $made){ [void]$named.Add($nm) } }
 $untested=@($where.Keys | Where-Object { -not $named.Contains($_) } | Sort-Object)
 $basePath=Join-Path $PSScriptRoot 'coverage-baseline.txt'
 $base=@([IO.File]::ReadAllLines($basePath) | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })

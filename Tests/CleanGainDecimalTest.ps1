@@ -72,11 +72,11 @@ try {
     $script:Yum['ReclaimRequest']=$null; $script:Yum['CleanupSafeOnlyRequested']=$false
     $real=& {
         function Get-YumSnapshotCopy { [pscustomobject]@{Memory=[pscustomobject]@{TotalGB=16.0;AvailableGB=7.5;UsedGB=8.5;UsedPercent=53.1};Game=$null} }
-        # These three are replaced, not tested. Their names are put together here so the coverage list
-        # (Tests\coverage-baseline.txt) keeps showing them as still waiting for a test of their own.
-        Set-Item -Path ('function:Get-Yum'+'GoalNowGB') -Value { 8.0 }
-        Set-Item -Path ('function:Invoke-Yum'+'IntelligentServiceStops') -Value { param($AvailableGB,$TargetGB) 0 }
-        Set-Item -Path ('function:Update-Yum'+'SnapshotMemory') -Value { param($Memory) }
+        # These three are replaced, not tested. The coverage count (Tests\CoverageTest.ps1) does not take a stand-in
+        # as a test, so they stay on the waiting list (Tests\coverage-baseline.txt).
+        Set-Item -Path function:Get-YumGoalNowGB -Value { 8.0 }
+        Set-Item -Path function:Invoke-YumIntelligentServiceStops -Value { param($AvailableGB,$TargetGB) 0 }
+        Set-Item -Path function:Update-YumSnapshotMemory -Value { param($Memory) }
         function Get-YumModeProfile { [pscustomobject]@{Name='Balanced';PassLimit=1;CandidateScoreMinimum=65.0;OptionalApps=0;OptionalServices=0;FollowUpPasses=1} }
         function Invoke-YumCleanupCore { param([switch]$Force,[switch]$FollowUp,[switch]$SafeOnly,[switch]$FallbackMode) [pscustomobject]@{Success=$true;Processes=1;WorkingSetReduced=[int64]200MB;Candidates=@()} }
         function Get-YumMemoryTelemetry { [pscustomobject]@{TotalGB=16.0;AvailableGB=7.63;UsedGB=8.37;UsedPercent=52.3} }
