@@ -177,7 +177,7 @@ function Invoke-Phase([string]$Phase,[int]$ForSeconds,[scriptblock]$Until=$null,
         if($Engine){
             $call=[Diagnostics.Stopwatch]::StartNew()
             try{ $null=Set-BenchSnapshot; $null=Invoke-YumBackgroundController }catch{ $script:EngineErrors++ }
-            $ms=$call.Elapsed.TotalMilliseconds; $script:EngineMs+=$ms; if($ms -gt $script:EngineMaxMs){ $script:EngineMaxMs=$ms }
+            $ms=$call.Elapsed.TotalMilliseconds; $script:EngineMs+=$ms; if($ms -gt $script:EngineMaxMs){ $script:EngineMaxMs=$ms }; if($null -ne $script:BenchGame){ try{ if(-not [bool](Get-YumSnapshotCopy).Game.Detected){ $script:GameNotSeen++ } }catch{} }
         }
         $n++
         if($sw.Elapsed.TotalSeconds -ge $ForSeconds){ break }
@@ -186,7 +186,7 @@ function Invoke-Phase([string]$Phase,[int]$ForSeconds,[scriptblock]$Until=$null,
     }
     [pscustomobject]@{ Phase=$Phase; StartUtc=$phaseStart; EndUtc=[datetime]::UtcNow; First=$first; Last=$last; Samples=$n }
 }
-$script:FilingErrors=0
+$script:FilingErrors=0; $script:GameNotSeen=0
 $script:BenchGame=$null; $script:EngineMs=0.0; $script:EngineMaxMs=0.0; $script:EngineErrors=0
 $me=[Diagnostics.Process]::GetCurrentProcess()
 $result=[ordered]@{ Bench=1; Version=$version; CodeRoot=$root; Scenario=$Scenario; Treatment=$Treatment; Seconds=$Seconds; GoalGB=$GoalGB; GoalSeenByEngineGB=$goalSeen; TotalGB=[math]::Round($totalGB,2)
@@ -317,7 +317,7 @@ if($busyMeasure.Count -gt 0){
         MeasureCount=$busyMeasure.Count; MeasureSlow=@($busyMeasure | Where-Object { $_ -gt (3.0*$baseMs+5.0) }).Count }
 }
 # the controller's own cost, and what the version wrote in its own log (information only, never a gate)
-$result.EngineCallMsTotal=[math]::Round($script:EngineMs,0); $result.EngineCallMsLongest=[math]::Round($script:EngineMaxMs,0); $result.EngineErrors=$script:EngineErrors
+$result.EngineCallMsTotal=[math]::Round($script:EngineMs,0); $result.EngineCallMsLongest=[math]::Round($script:EngineMaxMs,0); $result.EngineErrors=$script:EngineErrors; $result.CallsAfterWhichTheEngineSawNoGame=$script:GameNotSeen
 $logLines=@(); try{ if(Test-Path -LiteralPath $engineLog){ $logLines=[IO.File]::ReadAllLines($engineLog) } }catch{}
 $result.VersionsOwnLog=[ordered]@{ Lines=$logLines.Count; Trimmed=@($logLines | Where-Object { $_ -match 'Trimmed ' }).Count; EmptiedToZero=@($logLines | Where-Object { $_ -match '-> 0 MB' }).Count
     NotReachable=@($logLines | Where-Object { $_ -match 'Target not reachable' }).Count; Reached=@($logLines | Where-Object { $_ -match '(?i)target reached' }).Count }

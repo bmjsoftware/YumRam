@@ -180,6 +180,8 @@ for($pass=1;$pass -le $Passes;$pass++){
                 $run | Add-Member -NotePropertyName LeftoversStopped -NotePropertyValue $killed -Force
                 $runs.Add($run)
                 ('[{0}] {1}{2}' -f $id,$said,$(if(-not $run.Valid){'  NOT VALID: ' + (@($run.Notes) -join ' | ')}else{''}))
+                # The version's own log for this run, into the job's output: which steps it took (the table only counts them).
+                if($treatment -ne 'Nothing'){ $logFile=Join-Path $work 'engine.log'; if(Test-Path -LiteralPath $logFile){ $shown=0; foreach($logLine in [IO.File]::ReadAllLines($logFile)){ if($shown -ge 200){ '    log| (more lines left out)'; break }; '    log| ' + $logLine; $shown++ } } }
                 Start-Sleep -Seconds 10
             }
         }
@@ -223,6 +225,7 @@ $metrics=@(
     @{ Name='Idle programs: wake time, median (ms)';       Get={ param($r) $r.IdleWakeMedianMs } }
     @{ Name='Controller: time in its calls (ms)';          Get={ param($r) $r.EngineCallMsTotal } }
     @{ Name='Controller: longest call (ms)';               Get={ param($r) $r.EngineCallMsLongest } }
+    @{ Name='Controller calls after which the engine no longer saw the test game'; Get={ param($r) $r.CallsAfterWhichTheEngineSawNoGame } }
     @{ Name='Bench process: processor seconds';            Get={ param($r) $r.BenchProcessCpuSeconds } }
     @{ Name='Bench process: memory in use (MB)';           Get={ param($r) $r.BenchProcessWorkingSetMB } }
     @{ Name='Bench process: memory reserved for it alone (MB)'; Get={ param($r) $r.BenchProcessPrivateMB } }
