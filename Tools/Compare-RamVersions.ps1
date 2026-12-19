@@ -225,6 +225,8 @@ $metrics=@(
     @{ Name='Idle programs: wake time, median (ms)';       Get={ param($r) $r.IdleWakeMedianMs } }
     @{ Name='Controller: time in its calls (ms)';          Get={ param($r) $r.EngineCallMsTotal } }
     @{ Name='Controller: longest call (ms)';               Get={ param($r) $r.EngineCallMsLongest } }
+    @{ Name='Smallest share of its memory a test program held when the measurement began (%)'; Get={ param($r) $r.SmallestShareWhenMeasurementBeganPercent } }
+    @{ Name='Controller: calls that ended in an error';     Get={ param($r) $r.EngineErrors } }
     @{ Name='Controller calls after which the engine no longer saw the test game'; Get={ param($r) $r.CallsAfterWhichTheEngineSawNoGame } }
     @{ Name='Bench process: processor seconds';            Get={ param($r) $r.BenchProcessCpuSeconds } }
     @{ Name='Bench process: memory in use (MB)';           Get={ param($r) $r.BenchProcessWorkingSetMB } }

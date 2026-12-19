@@ -146,8 +146,13 @@ function Add-Sample([string]$Phase){
             # The smallest its working set got, as a share of what it holds: shows trims that take a part at a time.
             if($e.HeldMB -gt 0){ $share=100.0*$wsMB/$e.HeldMB; if($share -lt [double]$totals[$key].LowPercent){ $totals[$key].LowPercent=$share } }
         }
+        # At the first look of the measurement, before the engine has been called: how much of its memory does each
+        # test program still have? Windows itself sometimes trims them while memory is being filled (seen on the runner
+        # with no engine at all); such a run says nothing about the version.
+        if($Phase -eq 'Measure' -and -not $script:MeasureSeen -and $e.Kind -ne 'Press' -and $e.HeldMB -gt 0){ $shareNow=100.0*$wsMB/$e.HeldMB; if($null -eq $script:StartShare -or $shareNow -lt $script:StartShare){ $script:StartShare=$shareNow } }
         $e.LastFaults=$faults; $e.LastWsMB=$wsMB
     }
+    if($Phase -eq 'Measure'){ $script:MeasureSeen=$true }
     $series.Add([pscustomobject]$row)
     $c
 }
@@ -186,7 +191,7 @@ function Invoke-Phase([string]$Phase,[int]$ForSeconds,[scriptblock]$Until=$null,
     }
     [pscustomobject]@{ Phase=$Phase; StartUtc=$phaseStart; EndUtc=[datetime]::UtcNow; First=$first; Last=$last; Samples=$n }
 }
-$script:FilingErrors=0; $script:GameNotSeen=0
+$script:FilingErrors=0; $script:GameNotSeen=0; $script:MeasureSeen=$false; $script:StartShare=$null
 $script:BenchGame=$null; $script:EngineMs=0.0; $script:EngineMaxMs=0.0; $script:EngineErrors=0
 $me=[Diagnostics.Process]::GetCurrentProcess()
 $result=[ordered]@{ Bench=1; Version=$version; CodeRoot=$root; Scenario=$Scenario; Treatment=$Treatment; Seconds=$Seconds; GoalGB=$GoalGB; GoalSeenByEngineGB=$goalSeen; TotalGB=[math]::Round($totalGB,2)
@@ -324,6 +329,10 @@ $result.VersionsOwnLog=[ordered]@{ Lines=$logLines.Count; Trimmed=@($logLines | 
 # The same program trimmed more than once in this run, by the version's own "Trimmed" lines: counts only.
 $trimsByProgram=@{}; foreach($line in $logLines){ if($line -match 'Trimmed .*?PID (\d+)'){ $trimsByProgram[$Matches[1]]=1+[int]$trimsByProgram[$Matches[1]] } }
 $result.VersionsOwnLog.ProgramsTrimmed=$trimsByProgram.Count; $result.VersionsOwnLog.RepeatTrims=[int](@($trimsByProgram.Values | ForEach-Object { [int]$_-1 }) | Measure-Object -Sum).Sum
+if($null -ne $script:StartShare){
+    $result.SmallestShareWhenMeasurementBeganPercent=[math]::Round([double]$script:StartShare,1)
+    if([double]$script:StartShare -lt 90.0){ $notes.Add(('When the measurement began, before the engine had been called, a test program held only {0:N0} % of its memory: Windows itself had trimmed it. The run says nothing about the version.' -f [double]$script:StartShare)); $result.Valid=$false }
+}
 if($byKind.Press.MeasureWorkingSetDrops -gt 0){ $notes.Add('The pressure program lost its working set during the measurement: the pressure was not steady.'); $result.Valid=$false }
 $result.Notes=@($notes.ToArray())
 $result.Series=@($series.ToArray())
