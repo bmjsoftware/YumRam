@@ -1,0 +1,38 @@
+name: comment-safety
+
+# For an account that has never contributed here: hides (folds) a new or edited comment, and labels a new or edited
+# issue, when it carries a link that is not to our own pages or command-like text (Tools/Test-CommentSafety.ps1).
+# Hide only: nothing is deleted, anyone can still unfold the comment, and a person with access can unhide it. GitHub's
+# notification mail with the full text has already gone out by then. An issue cannot be hidden, so it gets the label
+# "needs-a-look"; a hidden comment's issue gets "comment-hidden". The run's summary names the issue number and the
+# account, so a person can look. Deleting, reporting and blocking stay manual.
+# Not looked at: review comments on a pull request's lines, and discussions.
+# OFF until the repository variable COMMENT_SAFETY is set to "on".
+# The text is read from the event file, never put on a command line: nothing a stranger typed is run or expanded.
+on:
+  issue_comment:
+    types: [created, edited]
+  issues:
+    types: [opened, edited]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  check:
+    if: vars.COMMENT_SAFETY == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The default branch's own copy of the script (these events never check out a stranger's code).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: Tools/Test-CommentSafety.ps1
+          sparse-checkout-cone-mode: false
+
+      - name: Look at the comment or the issue
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./Tools/Test-CommentSafety.ps1 -EventPath $env:GITHUB_EVENT_PATH
