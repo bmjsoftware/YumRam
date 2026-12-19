@@ -91,9 +91,24 @@ function Read-MemoryCounters {
     $o
 }
 $programs=New-Object System.Collections.Generic.List[object]
+$filedByHand=@{}
+function Register-BenchProgram($Process){
+    # The engine leaves a program it cannot name alone, and an unsigned test program is one (run 3: not one test
+    # program was trimmed). A person can file such a program by hand in the app. The bench does the same, through the
+    # version's own function and into the bench's own settings folder, so the test programs count as ordinary known
+    # programs. The pressure program is never filed: it stays out of cleaning.
+    $exePath=[string]$Process.MainModule.FileName
+    if($filedByHand.ContainsKey($exePath)){ return }
+    $identity=$null; try{ $identity=Get-YumCachedExecutableIdentity -Path $exePath -VerifySignature }catch{}
+    $item=[pscustomobject]@{ Name=[string]$Process.ProcessName; Path=$exePath
+        Publisher=$(if($identity){ [string]$identity.Company }else{ '' }); FileHash=$(if($identity){ [string]$identity.FileHash }else{ '' }); SignerThumbprint=$(if($identity){ [string]$identity.SignerThumbprint }else{ '' }) }
+    $null=Set-YumManualOrganization -Item $item -Category 'Background Apps' -Placement 'Background' -ActionLane 'Trim when needed'
+    $filedByHand[$exePath]=$true
+}
 function Start-BenchProgram([string]$Kind,[string]$Exe,[string[]]$Arguments,[string]$Ready,[string]$Out){
     $proc=Start-Process -FilePath (Join-Path $BinDir $Exe) -ArgumentList $Arguments -PassThru -WindowStyle Hidden
     $null=$proc.Handle
+    if($Kind -ne 'Press'){ try{ Register-BenchProgram $proc }catch{ $script:FilingErrors++ } }
     $entry=[pscustomobject]@{ Kind=$Kind; Name=('{0}-{1}' -f $Kind,$proc.Id); Process=$proc; Ready=$Ready; Out=$Out; LastFaults=$null; LastWsMB=$null; HeldMB=0.0 }
     $programs.Add($entry); $entry
 }
@@ -118,10 +133,12 @@ function Add-Sample([string]$Phase){
         if($wsMB -gt $e.HeldMB){ $e.HeldMB=$wsMB }
         if($null -ne $e.LastFaults){
             $delta=$faults-[double]$e.LastFaults; if($delta -lt 0){ $delta+=4294967296.0 }
-            $key=$e.Name+'|'+$Phase; if(-not $totals.ContainsKey($key)){ $totals[$key]=@{ Faults=0.0; Drops=0; LowPercent=100.0 } }
+            $key=$e.Name+'|'+$Phase; if(-not $totals.ContainsKey($key)){ $totals[$key]=@{ Faults=0.0; Drops=0; Falls=0; FallMB=0.0; LowPercent=100.0 } }
             $totals[$key].Faults+=$delta
-            # A working set that lost more than half of what the program holds, and at least 32 MB, since the last look.
+            # A fall: the working set is at least 32 MB smaller than at the last look (a trim often takes only a part).
+            # A drop: it also lost more than half of what the program holds (used for the pressure program's check).
             $lost=[double]$e.LastWsMB-$wsMB
+            if($lost -ge 32.0){ $totals[$key].Falls++; $totals[$key].FallMB+=$lost }
             if($lost -ge 32.0 -and $lost -ge ($e.HeldMB*0.5)){ $totals[$key].Drops++ }
             # The smallest its working set got, as a share of what it holds: shows trims that take a part at a time.
             if($e.HeldMB -gt 0){ $share=100.0*$wsMB/$e.HeldMB; if($share -lt [double]$totals[$key].LowPercent){ $totals[$key].LowPercent=$share } }
@@ -166,6 +183,7 @@ function Invoke-Phase([string]$Phase,[int]$ForSeconds,[scriptblock]$Until=$null,
     }
     [pscustomobject]@{ Phase=$Phase; StartUtc=$phaseStart; EndUtc=[datetime]::UtcNow; First=$first; Last=$last; Samples=$n }
 }
+$script:FilingErrors=0
 $script:BenchGame=$null; $script:EngineMs=0.0; $script:EngineMaxMs=0.0; $script:EngineErrors=0
 $me=[Diagnostics.Process]::GetCurrentProcess()
 $result=[ordered]@{ Bench=1; Version=$version; CodeRoot=$root; Scenario=$Scenario; Treatment=$Treatment; Seconds=$Seconds; GoalGB=$GoalGB; GoalSeenByEngineGB=$goalSeen; TotalGB=[math]::Round($totalGB,2)
@@ -188,6 +206,11 @@ try{
         $null=Start-BenchProgram 'Busy' 'yumbusy.exe' @('busy',[string]$plan.ProgramMB,'2000',('"{0}"' -f $ready),('"{0}"' -f $out),('"{0}"' -f $stopFile),[string]$PID) $ready $out
     }
     Wait-Ready $programs.ToArray() 180 'A test program'   # not @($programs): on a typed list that fails in PowerShell 5.1 ("Argument types do not match")
+    # Can the engine pick the idle and busy test programs at all? Asked once, in every arm, so every arm pays the same.
+    $pickable=0
+    try{ $ownIds=@($programs | Where-Object { $_.Kind -ne 'Game' } | ForEach-Object { [int]$_.Process.Id }); $pickable=@(Get-YumCandidateProcesses -Mode 'Balanced' | Where-Object { $ownIds -contains [int]$_.PID }).Count }catch{}
+    $result.TestProgramsTheEngineMayClean=$pickable; $result.FilingErrors=$script:FilingErrors
+    if($pickable -lt ([int]$plan.Idle+[int]$plan.Busy)){ $notes.Add(('The engine may clean only {0} of the {1} idle and busy test programs: this run says little about trims.' -f $pickable,([int]$plan.Idle+[int]$plan.Busy))); $result.Valid=$false }
     $phases.Settle=Invoke-Phase 'Settle' $SettleSeconds
 
     # ------------------------------------------------------------ pressure
@@ -243,9 +266,9 @@ $byKind=[ordered]@{}
 foreach($kind in 'Game','Idle','Busy','Press'){
     $o=[ordered]@{ Programs=@($programs | Where-Object { $_.Kind -eq $kind }).Count }
     foreach($ph in 'Settle','Pressure','Measure','Wake'){
-        $f=0.0; $d=0; $low=100.0
-        foreach($e in @($programs | Where-Object { $_.Kind -eq $kind })){ $key=$e.Name+'|'+$ph; if($totals.ContainsKey($key)){ $f+=[double]$totals[$key].Faults; $d+=[int]$totals[$key].Drops; if([double]$totals[$key].LowPercent -lt $low){ $low=[double]$totals[$key].LowPercent } } }
-        $o[$ph+'FaultPages']=$f; $o[$ph+'WorkingSetDrops']=$d; $o[$ph+'LowestWorkingSetPercent']=[math]::Round($low,1)
+        $f=0.0; $d=0; $low=100.0; $falls=0; $fallMB=0.0
+        foreach($e in @($programs | Where-Object { $_.Kind -eq $kind })){ $key=$e.Name+'|'+$ph; if($totals.ContainsKey($key)){ $f+=[double]$totals[$key].Faults; $d+=[int]$totals[$key].Drops; $falls+=[int]$totals[$key].Falls; $fallMB+=[double]$totals[$key].FallMB; if([double]$totals[$key].LowPercent -lt $low){ $low=[double]$totals[$key].LowPercent } } }
+        $o[$ph+'FaultPages']=$f; $o[$ph+'WorkingSetDrops']=$d; $o[$ph+'WorkingSetFalls']=$falls; $o[$ph+'WorkingSetFallMB']=[math]::Round($fallMB,0); $o[$ph+'LowestWorkingSetPercent']=[math]::Round($low,1)
     }
     $byKind[$kind]=$o
 }
@@ -295,4 +318,4 @@ $result.Notes=@($notes.ToArray())
 $result.Series=@($series.ToArray())
 $json=ConvertTo-Json -InputObject ([pscustomobject]$result) -Depth 6 -Compress
 [IO.File]::WriteAllText($OutFile,$json,(New-Object Text.UTF8Encoding $false))
-('{0} {1} {2}: valid={3}, trims seen idle/busy/game {4}/{5}/{6}, hard-fault pages {7}' -f $version,$Scenario,$Treatment,$result.Valid,$byKind.Idle.MeasureWorkingSetDrops,$byKind.Busy.MeasureWorkingSetDrops,$byKind.Game.MeasureWorkingSetDrops,$(if($result.Measure){$result.Measure.HardFaultPages}else{'-'}))
+('{0} {1} {2}: valid={3}, trims seen idle/busy/game {4}/{5}/{6}, hard-fault pages {7}' -f $version,$Scenario,$Treatment,$result.Valid,$byKind.Idle.MeasureWorkingSetFalls,$byKind.Busy.MeasureWorkingSetFalls,$byKind.Game.MeasureWorkingSetFalls,$(if($result.Measure){$result.Measure.HardFaultPages}else{'-'}))

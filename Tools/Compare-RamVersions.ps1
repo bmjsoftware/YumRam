@@ -189,14 +189,17 @@ for($pass=1;$pass -le $Passes;$pass++){
 # ---------------------------------------------------------------- the numbers
 function Get-Median([double[]]$Values){ if($null -eq $Values -or $Values.Count -eq 0){ return $null }; $s=@($Values | Sort-Object); $n=$s.Count; if($n % 2 -eq 1){ return [double]$s[($n-1)/2] }; return ([double]$s[$n/2-1]+[double]$s[$n/2])/2.0 }
 $metrics=@(
-    @{ Name='Trims seen: idle programs';                   Get={ param($r) $r.Programs.Idle.MeasureWorkingSetDrops } }
-    @{ Name='Trims seen: busy programs';                   Get={ param($r) $r.Programs.Busy.MeasureWorkingSetDrops } }
-    @{ Name='Trims seen: test game';                       Get={ param($r) $r.Programs.Game.MeasureWorkingSetDrops } }
+    @{ Name='Test programs the engine may clean';          Get={ param($r) $r.TestProgramsTheEngineMayClean } }
+    @{ Name='Trims seen: idle programs';                   Get={ param($r) $r.Programs.Idle.MeasureWorkingSetFalls } }
+    @{ Name='Trims seen: busy programs';                   Get={ param($r) $r.Programs.Busy.MeasureWorkingSetFalls } }
+    @{ Name='Trims seen: test game';                       Get={ param($r) $r.Programs.Game.MeasureWorkingSetFalls } }
+    @{ Name='Taken from idle programs (MB, all falls together)'; Get={ param($r) $r.Programs.Idle.MeasureWorkingSetFallMB } }
+    @{ Name='Taken from busy programs (MB, all falls together)'; Get={ param($r) $r.Programs.Busy.MeasureWorkingSetFallMB } }
     @{ Name='Idle programs: smallest working set (% of what they hold)'; Get={ param($r) $r.Programs.Idle.MeasureLowestWorkingSetPercent } }
     @{ Name='Busy programs: smallest working set (% of what they hold)'; Get={ param($r) $r.Programs.Busy.MeasureLowestWorkingSetPercent } }
     @{ Name='Pages idle programs had to get back, wake test';  Get={ param($r) $r.Programs.Idle.WakeFaultPages } }
     @{ Name='Pages busy programs had to get back';         Get={ param($r) $r.Programs.Busy.MeasureFaultPages } }
-    @{ Name='Pages the pressure program had to get back (should stay near 0)'; Get={ param($r) $r.Programs.Press.MeasureFaultPages } }
+    @{ Name='Pages the pressure program touched (it grows on purpose when the goal is out of reach)'; Get={ param($r) $r.Programs.Press.MeasureFaultPages } }
     @{ Name='Pages the test game had to get back';         Get={ param($r) $r.Programs.Game.MeasureFaultPages } }
     @{ Name='Hard-fault pages, while measured';            Get={ param($r) $r.Measure.HardFaultPages } }
     @{ Name='Hard-fault pages, wake test';                 Get={ param($r) $r.Wake.HardFaultPages } }
@@ -230,7 +233,7 @@ $md.Add(('Machine: {0}, {1} GB, {2} logical processors. Memory compression: {3}.
 $md.Add(('{0} passes, {1} s measured per treatment. Pass 1 is warm-up and is left out of the middle values below.' -f $Passes,$Seconds))
 $notValid=@($all | Where-Object { -not [bool]$_.Valid })
 $md.Add(('Runs: {0}. Not valid: {1}.' -f $all.Count,$notValid.Count))
-$md.Add(''); $md.Add('Numbers only. What counts as a pass or a fail is QA''s gate. "Trims seen" is the bench''s own count: a test program''s working set fell by more than half between two looks one second apart.'); $md.Add('')
+$md.Add(''); $md.Add('Numbers only. What counts as a pass or a fail is QA''s gate. "Trims seen" is the bench''s own count: a test program''s working set was at least 32 MB smaller than one second before. A busy program takes its memory straight back, so for those "pages they had to get back" says more. Windows trims on its own under pressure too: compare with the "Nothing" arm. The test programs are filed by hand as ordinary programs (as a person can in the app); without that the engine leaves an unsigned program alone.'); $md.Add('')
 $summary=New-Object System.Collections.Generic.List[object]
 foreach($scenario in $Scenarios){
     foreach($treatment in $Treatments){
