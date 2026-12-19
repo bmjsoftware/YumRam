@@ -31,7 +31,9 @@ $root=Split-Path -Parent $PSScriptRoot
 # public file itself, or any file in the repository, would get round the hold).
 $holdText='Publishing the public tips file is on hold (a published number could rest on fewer than 3 PCs; see PR #112). Nothing was written. For a check, give -Out <a file outside the repository>.'
 if(-not $Out){ throw $holdText }
-$outFull=[IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out))
+# A long-path or device prefix names the same file; take it off before comparing. The test also pins the public file itself.
+$outPlain=$Out -replace '^\\\\[?.]\\UNC\\','\\' -replace '^\\\\[?.]\\',''
+$outFull=[IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($outPlain))
 $rootFull=[IO.Path]::GetFullPath($root).TrimEnd('\')+'\'
 if($outFull.StartsWith($rootFull,[StringComparison]::OrdinalIgnoreCase)){ throw $holdText }
 $script:Yum=@{Config=@{Version=''}}
