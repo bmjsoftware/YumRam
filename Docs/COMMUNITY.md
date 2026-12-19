@@ -61,7 +61,8 @@ and only until your own PC has measured games — your own measurements always w
   `game-results*.csv`). The private key `summary:overview` holds counts only (results per kind, days, PCs, rows
   published and kept back) for the weekly report.
 - **Public:** only `Community/cpu-community.json` on GitHub: combined numbers (medians and counts) for CPUs and games
-  with 3 or more contributing PCs. Nothing about one person or one PC. The server answers only `POST /submit` (404 to
+  with 3 or more contributing PCs. A game's "how many laptops (or desktops) ran very hot" is listed only when 3 or more
+  PCs of that kind are behind it; with fewer it is left empty. Nothing about one person or one PC. The server answers only `POST /submit` (404 to
   everything else); its daily combined numbers (`summary:public`) stay in its private store until the owner publishes
   them with the builder.
 - Shared results never go to GitHub (5.28.7 removed the old GitHub-issue route).

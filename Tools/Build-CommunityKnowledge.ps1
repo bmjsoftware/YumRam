@@ -36,6 +36,15 @@ if($Account -or $Namespace -or $SummaryFile){
     if($null -eq $doc){ throw 'The results server has no summary yet (its first daily run makes it).' }
     $why=Test-YumCommunitySummary -Doc $doc -MinPcs $MinPcs
     if($why){ throw ('The summary was not written: {0}.' -f $why) }
+    # 2026-12-19 (QA): a "ran very hot" share is published only when the summary says it was made from 3 or more PCs of
+    # that kind (HotShareMinPcs, written by the results server). A summary without it may hold a share of 1 or 2 laptops,
+    # which would tell one player how the other's PC ran: those shares are written as null ("not known").
+    $shareMin=0; try{ if(Test-YumHasField $doc 'HotShareMinPcs'){ $shareMin=[int]$doc.HotShareMinPcs } }catch{}
+    if($shareMin -lt $MinPcs -and (Test-YumHasField $doc 'Games')){
+        $cleared=0
+        foreach($g in @($doc.Games | Where-Object { $null -ne $_ })){ foreach($f in 'HotLaptopShare','HotDesktopShare'){ if((Test-YumHasField $g $f) -and $null -ne $g.$f){ $g.$f=$null; $cleared++ } } }
+        Write-Host ('This summary does not say its "ran very hot" shares come from {0} or more PCs of a kind: {1} share value(s) left out.' -f $MinPcs,$cleared)
+    }
     ConvertTo-Json -InputObject $doc -Depth 8 | Set-Content -LiteralPath $Out -Encoding UTF8
     Write-Host ('Summary of {0}: {1} CPUs, {2} game rows -> {3}' -f [string]$doc.Updated,@($doc.Cpus).Count,@($doc.Games).Count,$Out)
     return
@@ -76,6 +85,6 @@ $cpus=@($cpus | Where-Object { [int]$_.Contributors -ge $MinPcs })
 # 5.28.7: real games played (opt-in), per game and memory group, for every YUMRAM to use (Core\Games.ps1).
 $gameSubs=@($subs | Where-Object { [string]$_.Kind -eq 'yumram-game-sessions' -and -not (Test-YumGameSessionsPayload -Payload $_ -PersonalWords @()) })   # @(): not this PC's names - the senders' were checked on their PCs
 $games=@(New-YumGameKnowledge -Submissions $gameSubs -AuthorOf $authorOf -MinPcs $MinPcs)
-$doc=[ordered]@{Schema=1;Updated=(Get-Date).ToString('yyyy-MM-dd');Note='Combined YUMRAM game results (medians and counts only). Built by Tools/Build-CommunityKnowledge.ps1 from opt-in results. Only CPUs and games with 3 or more contributing PCs are listed.';Cpus=$cpus;Games=$games}
+$doc=[ordered]@{Schema=1;Updated=(Get-Date).ToString('yyyy-MM-dd');Note='Combined YUMRAM game results (medians and counts only). Built by Tools/Build-CommunityKnowledge.ps1 from opt-in results. Only CPUs and games with 3 or more contributing PCs are listed.';HotShareMinPcs=$MinPcs;Cpus=$cpus;Games=$games}
 ConvertTo-Json -InputObject $doc -Depth 8 | Set-Content -LiteralPath $Out -Encoding UTF8
 Write-Host ('{0} submissions read, {1} rejected, {2} unique, {3} CPUs published ({7} with fewer than {8} PCs kept private), {4} game rows from {5} game results -> {6}' -f $subs.Count,$rejected,$unique.Count,$cpus.Count,$games.Count,$gameSubs.Count,$Out,$hidden,$MinPcs)

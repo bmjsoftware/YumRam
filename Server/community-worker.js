@@ -166,12 +166,14 @@ async function sha256(text) {
 // time, top-ups, lowest free memory and hottest reading; the "Measure games" results as stored. Then the months (at most
 // 25) are combined into:
 //  - "summary:public" (private in KV until the owner publishes it): the shape of Community/cpu-community.json - medians
-//    and counts only, and only for a CPU or a game and memory group with 3 or more different PCs (MIN_PCS).
+//    and counts only, and only for a CPU or a game and memory group with 3 or more different PCs (MIN_PCS). A game's
+//    "ran very hot" share needs 3 or more laptops (or desktops) of its own, else it is null (HotShareMinPcs).
 //  - "summary:overview" (private, for the owner's report): counts only.
 // The same rules as YUMRAM's own builder (Core\Community.ps1 New-YumGameKnowledge and Get-YumCommunityGameTitle,
 // Tools\Build-CommunityKnowledge.ps1): one key per game (gameKey = Get-YumGameKey), a value of 0 or less is "not
 // measured" and never counted. A month's totals are deleted 2 years after its newest result, like the results.
 const MIN_PCS = 3;
+const HOT_SHARE_MIN_PCS = MIN_PCS;   // also written into the summary (HotShareMinPcs): the builder publishes shares only with it
 const ALIAS = { farmech: "lightyearfrontier", marvel: "marvelrivals" };
 const KNOWN_TITLES = { lightyearfrontier: "Lightyear Frontier", marvelrivals: "Marvel Rivals" };
 const SUFFIX = /(_(be|eac)|-(win64|win32|wingdk)-(shipping|test))$/i;
@@ -268,8 +270,11 @@ function gameRows(months) {
     const low = median(pcs.map(e => e.Low));
     rows.push({ Game: gameTitle(names), RamBand: pcs[0].Band, Pcs: pcs.length, Hours: round(mins / 60, 1),
       LowFreeGB: low === null ? null : round(low, 1), TopUpsPerHour: mins > 0 ? round(tops / (mins / 60), 2) : 0,
-      HotLaptopShare: lap.length ? round(lap.filter(e => e.Hot >= 95).length / lap.length, 2) : 0,
-      HotDesktopShare: desk.length ? round(desk.filter(e => e.Hot >= 90).length / desk.length, 2) : 0 });
+      // 2026-12-19 (QA): a share only from 3 or more PCs of that kind (HOT_SHARE_MIN_PCS). A row of 3 PCs can hold 1 or
+      // 2 laptops: their share would tell one player how the other's PC ran. null = not enough PCs of that kind (YUMRAM
+      // reads null as "no tip"; it is never 0, which means "3 or more, none ran hot").
+      HotLaptopShare: lap.length >= HOT_SHARE_MIN_PCS ? round(lap.filter(e => e.Hot >= 95).length / lap.length, 2) : null,
+      HotDesktopShare: desk.length >= HOT_SHARE_MIN_PCS ? round(desk.filter(e => e.Hot >= 90).length / desk.length, 2) : null });
   }
   rows.sort((a, b) => (b.Pcs - a.Pcs) || (a.Game.toLowerCase() < b.Game.toLowerCase() ? -1 : a.Game.toLowerCase() > b.Game.toLowerCase() ? 1 : 0));
   return { rows, kept };
@@ -322,7 +327,7 @@ async function buildSummary(env, now) {
   }
   const all = [...months.values()];
   const g = gameRows(all), c = cpuRows(all);
-  const doc = { Schema: 1, Updated: today, Note: "Combined YUMRAM game results (medians and counts only). Built by the YUMRAM results server once a day from opt-in results. Only CPUs and games with 3 or more contributing PCs are listed.", Cpus: c.cpus, Games: g.rows };
+  const doc = { Schema: 1, Updated: today, Note: "Combined YUMRAM game results (medians and counts only). Built by the YUMRAM results server once a day from opt-in results. Only CPUs and games with 3 or more contributing PCs are listed.", HotShareMinPcs: HOT_SHARE_MIN_PCS, Cpus: c.cpus, Games: g.rows };
   await env.RESULTS.put("summary:public", JSON.stringify(doc));
   const pcs = new Set(); for (const mo of all) for (const e of Object.values(mo.Games || {})) pcs.add(e.Pc);
   await env.RESULTS.put("summary:overview", JSON.stringify({ Kind: "yumram-results-overview", Updated: today,
