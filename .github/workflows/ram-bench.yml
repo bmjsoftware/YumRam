@@ -69,7 +69,7 @@ jobs:
       - name: Run the bench
         shell: powershell
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Compare-RamVersions.ps1 -OldRoot "$env:RUNNER_TEMP\yumram-old" -OutDir "$env:RUNNER_TEMP\ram-bench" -Passes $env:PASSES -Seconds $env:SECONDS -Scenarios $env:SCENARIOS
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Compare-RamVersions.ps1 -OldRoot "$env:RUNNER_TEMP\yumram-old" -OutDir "$env:RUNNER_TEMP\ram-bench" -Passes $env:PASSES -Seconds $env:SECONDS -Scenarios $env:SCENARIOS -OldLabel $env:OLD_REF -NewLabel ("commit " + $env:GITHUB_SHA.Substring(0,7))
           if($LASTEXITCODE -ne 0){ throw 'The bench stopped with an error.' }
 
       - name: The table

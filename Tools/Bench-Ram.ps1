@@ -185,7 +185,7 @@ try{
         $ready=Join-Path $WorkDir "busy$i.ready"; $out=Join-Path $WorkDir "busy$i.out"
         $null=Start-BenchProgram 'Busy' 'yumbusy.exe' @('busy',[string]$plan.ProgramMB,'2000',('"{0}"' -f $ready),('"{0}"' -f $out),('"{0}"' -f $stopFile),[string]$PID) $ready $out
     }
-    Wait-Ready @($programs) 180 'A test program'
+    Wait-Ready $programs.ToArray() 180 'A test program'   # not @($programs): on a typed list that fails in PowerShell 5.1 ("Argument types do not match")
     $phases.Settle=Invoke-Phase 'Settle' $SettleSeconds
 
     # ------------------------------------------------------------ pressure

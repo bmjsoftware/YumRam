@@ -22,7 +22,7 @@ The table gives numbers only. What counts as a pass or a fail is QA's gate, not 
 THIS TRIMS REAL PROGRAMS AND FILLS MEMORY. GitHub Actions runner only, unless -OnThisPc (see Bench-Ram.ps1).
 #>
 param([Parameter(Mandatory)][string]$OldRoot,[string]$NewRoot='',[Parameter(Mandatory)][string]$OutDir,[int]$Passes=5,[int]$Seconds=120,
-      [string[]]$Scenarios=@('DesktopOutOfReach','GameShort'),[string[]]$Treatments=@('Nothing','Automatic'),[switch]$OnThisPc,[switch]$BuildOnly)
+      [string[]]$Scenarios=@('DesktopOutOfReach','GameShort'),[string[]]$Treatments=@('Nothing','Automatic'),[string]$OldLabel='',[string]$NewLabel='',[switch]$OnThisPc,[switch]$BuildOnly)
 $ErrorActionPreference='Stop'
 if(-not $NewRoot){ $NewRoot=Split-Path -Parent $PSScriptRoot }
 $Scenarios=@($Scenarios | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -217,7 +217,8 @@ $all=@($runs.ToArray())
 $oldVersion=[string](@($all | Where-Object { $_.Which -eq 'Old' -and $_.Version } | Select-Object -First 1).Version)
 $newVersion=[string](@($all | Where-Object { $_.Which -eq 'New' -and $_.Version } | Select-Object -First 1).Version)
 $md=New-Object System.Collections.Generic.List[string]
-$md.Add('# Memory bench: ' + $oldVersion + ' (old) against ' + $newVersion + ' (new)'); $md.Add('')
+if($OldLabel){ $oldVersion=('{0} ({1})' -f $oldVersion,$OldLabel) }; if($NewLabel){ $newVersion=('{0} ({1})' -f $newVersion,$NewLabel) }
+$md.Add('# Memory bench: old = ' + $oldVersion + ', new = ' + $newVersion); $md.Add('')
 $md.Add(('Machine: {0}, {1} GB, {2} logical processors. Memory compression: {3}. SysMain: {4}.' -f $machine.Windows,$machine.TotalGB,$machine.Logical,$machine.MemoryCompression,$machine.SysMain))
 $md.Add(('{0} passes, {1} s measured per treatment. Pass 1 is warm-up and is left out of the middle values below.' -f $Passes,$Seconds))
 $notValid=@($all | Where-Object { -not [bool]$_.Valid })
