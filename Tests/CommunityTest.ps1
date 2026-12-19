@@ -97,6 +97,22 @@ try{
     $out=Join-Path $tmp 'community.json'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Tools\Build-CommunityKnowledge.ps1') -ExportFile $ex -Out $out | Out-Null
     $built=Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
+    # 2026-12-19 (CEO, QA): publishing is on hold - without -Out the tool stops and never writes the repository's public file.
+    $pub=Join-Path $root 'Community\cpu-community.json'; $pubBefore=[IO.File]::ReadAllText($pub)
+    $held=& { $ErrorActionPreference='Continue'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Tools\Build-CommunityKnowledge.ps1') -ExportFile $ex 2>&1 | Out-String }
+    Assert-That ($LASTEXITCODE -ne 0 -and $held -match 'on hold' -and [IO.File]::ReadAllText($pub) -eq $pubBefore) ('Without -Out the builder refuses and leaves the public file alone: {0}' -f $held)
+    # QA: naming the public file, or any file inside the repository, must not get round the hold.
+    $inside=Join-Path $root ('Community\hold-test-' + [guid]::NewGuid().ToString('N') + '.json')
+    foreach($target in $pub,$inside,'Community\cpu-community.json',('\\?\'+$pub),('\\.\'+$pub)){
+        Push-Location $root
+        try{ $held=& { $ErrorActionPreference='Continue'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Tools\Build-CommunityKnowledge.ps1') -ExportFile $ex -Out $target 2>&1 | Out-String } }finally{ Pop-Location }
+        Assert-That ($LASTEXITCODE -ne 0 -and $held -match 'on hold' -and [IO.File]::ReadAllText($pub) -eq $pubBefore -and -not (Test-Path -LiteralPath $inside)) ('-Out inside the repository ({0}) is refused and nothing is written: {1}' -f $target,$held)
+    }
+    # QA: guard the result, not only the path. While the hold is on, the public file must stay the one published on 2026-11-21,
+    # however anything tried to write it (line endings aside). Lifting the hold means changing this on purpose.
+    $pubSha=[Security.Cryptography.SHA256]::Create()
+    try{ $pubHash=([BitConverter]::ToString($pubSha.ComputeHash([Text.Encoding]::UTF8.GetBytes(([IO.File]::ReadAllText($pub) -replace "`r",''))))).Replace('-','') }finally{ $pubSha.Dispose() }
+    Assert-That ($pubHash -eq 'CAAC582B7E6A109F44AE28839D679D278A3D8D79D08253148573708875B8A6D1') ('While publishing is on hold the public tips file is unchanged: {0}' -f $pubHash)
     $c=@($built.Cpus)[0]
     Assert-That (@($built.Cpus).Count -eq 1 -and -not (Get-Content -LiteralPath $out -Raw).Contains('Rare CPU') -and -not (Get-Content -LiteralPath $out -Raw).Contains('One PC CPU')) 'A CPU with fewer than 3 different PCs is not published (one PC sharing 3 times counts once).'
     Assert-That ($c.Contributors -eq 3) ('Duplicate and junk not counted: {0} contributors.' -f $c.Contributors)
