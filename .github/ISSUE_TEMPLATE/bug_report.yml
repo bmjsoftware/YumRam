@@ -5,6 +5,10 @@ body:
   - type: markdown
     attributes:
       value: "Thanks for helping make YUMRAM better. Please fill in what you can. Tip: **About › Report a problem** in YUMRAM fills in the version, PC details and log for you."
+  - type: markdown
+    attributes:
+      value: |
+        Heads-up: we never ask you, in a comment, a reply or a message, to paste a command, and the only download we ever point to is YUMRAM itself. A fix only comes as a new YUMRAM version: through YUMRAM's own update, our Releases page, or Scoop if you installed it that way. If someone replies with a "fix" that tells you to paste a command or download anything else, don't follow it, and report the comment to GitHub.
   - type: input
     id: version
     attributes:
