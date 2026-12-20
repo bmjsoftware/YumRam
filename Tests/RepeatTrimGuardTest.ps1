@@ -147,7 +147,8 @@ try {
     Assert-That ([bool]$pass.Success -and (Get-Count 9101) -eq 1) 'With a game running, a program that grew straight back is not trimmed again.'
     Set-TestMemory 3.7
 
-    # A working program and a small gap: part of it. The same program and a big gap: all of it.    $script:Yum['TrimWatch']=$null; $script:Yum.ProcessCleanupTimes.Clear(); $script:Emptied.Clear()
+    # A working program and a small gap: part of it. The same program and a big gap: all of it.
+    $script:Yum['TrimWatch']=$null; $script:Yum.ProcessCleanupTimes.Clear(); $script:Emptied.Clear()
     $script:Candidates={ @(New-FakeCandidate 9003 'working' 2000MB 90 5.0) }
     Set-TestMemory 3.9
     $stopAt=[double](Get-YumPressureDecision -Memory (Get-YumMemoryTelemetry) -Mode 'Balanced').StopTargetGB
