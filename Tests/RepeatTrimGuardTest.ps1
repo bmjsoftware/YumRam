@@ -9,7 +9,8 @@ This test checks, with stand-ins for Windows (nothing is trimmed, no program is 
   1. a trim is judged about 30 s later; a program that took half or more back is left alone for 15, then 60, then
      240 minutes; one that stayed out is free to be trimmed again; nothing is trimmed twice before it is judged;
   2. a program that is working right now gives only what a small gap needs, and its whole working set for a big one;
-  3. one automatic pass obeys both rules, and a pass the person asked for still trims everything;
+  3. one automatic pass obeys both rules, with and without a game running, and a pass the person asked for still
+     trims everything;
   4. after three cleans in a row that missed the goal without getting further, automatic care waits 5, 15, then
      60 minutes; reaching the goal, a new goal, or memory getting shorter ends the wait; short memory never waits.
 #>
@@ -98,7 +99,7 @@ try {
     # ---- 3. One automatic pass --------------------------------------------------------------------------------
     $script:Avail=3.7
     function Get-YumMemoryTelemetry { [pscustomobject]@{TotalBytes=[uint64]16GB;AvailableBytes=[uint64]($script:Avail*1GB);UsedBytes=[uint64]((16.0-$script:Avail)*1GB);TotalGB=16.0;UsedGB=(16.0-$script:Avail);AvailableGB=$script:Avail;UsedPercent=(100.0*(16.0-$script:Avail)/16.0)} }
-    function Set-TestMemory([double]$AvailableGB){ $script:Avail=$AvailableGB; Update-YumSnapshot -Changes @{Memory=(Get-YumMemoryTelemetry);CPU=5.0;GPU3D=0.0;ForegroundProcessId=0;Game=[pscustomobject]@{ProcessId=0;ProcessName=$null;Detected=$false}} -CoreTelemetry }
+    function Set-TestMemory([double]$AvailableGB,[int]$GamePid=0){ $script:Avail=$AvailableGB; Update-YumSnapshot -Changes @{Memory=(Get-YumMemoryTelemetry);CPU=5.0;GPU3D=0.0;ForegroundProcessId=0;Game=[pscustomobject]@{ProcessId=$GamePid;ProcessName=$(if($GamePid -gt 0){'testgame'}else{$null});Detected=($GamePid -gt 0)}} -CoreTelemetry }
     function New-FakeCandidate([int]$Id,[string]$Name,[int64]$WorkingSet,[double]$Score,[double]$Cpu){
         [pscustomobject]@{Process=[pscustomobject]@{Id=$Id;ProcessName=$Name};PID=$Id;WorkingSet=$WorkingSet;CPU=$Cpu;Score=$Score;Optional=$false;Classification='Apps';Risk='Candidate';Recommendation='Candidate under memory pressure'}
     }
@@ -133,8 +134,20 @@ try {
     $pass=Invoke-YumCleanupCore -Force
     Assert-That ([bool]$pass.Success -and (Get-Count 9001) -eq 2) 'A clean the person asked for still trims every program.'
 
-    # A working program and a small gap: part of it. The same program and a big gap: all of it.
+    # The same while a game runs (the in-game top-up goes through this pass too): one trim, the judgement, no second trim.
     $script:Yum['TrimWatch']=$null; $script:Yum.ProcessCleanupTimes.Clear(); $script:Emptied.Clear()
+    $script:Candidates={ @(New-FakeCandidate 9101 'background' 110MB 80 0.2) }
+    Set-TestMemory 3.7 -GamePid 7777
+    $pass=Invoke-YumCleanupCore -Force -FollowUp
+    Assert-That ([bool]$pass.Success -and (Get-Count 9101) -eq 1) ("With a game running the background program is trimmed once (result: {0})." -f $pass.Reason)
+    $script:Sizes[9101]=300MB
+    Assert-That ((Update-YumTrimWatch -Now (Get-Date).AddSeconds(31) -WorkingSetOf $sizeOf) -eq 1) 'Its trim is judged at the next look, game or not.'
+    $script:Yum.ProcessCleanupTimes.Clear()
+    $pass=Invoke-YumCleanupCore -Force -FollowUp
+    Assert-That ([bool]$pass.Success -and (Get-Count 9101) -eq 1) 'With a game running, a program that grew straight back is not trimmed again.'
+    Set-TestMemory 3.7
+
+    # A working program and a small gap: part of it. The same program and a big gap: all of it.    $script:Yum['TrimWatch']=$null; $script:Yum.ProcessCleanupTimes.Clear(); $script:Emptied.Clear()
     $script:Candidates={ @(New-FakeCandidate 9003 'working' 2000MB 90 5.0) }
     Set-TestMemory 3.9
     $stopAt=[double](Get-YumPressureDecision -Memory (Get-YumMemoryTelemetry) -Mode 'Balanced').StopTargetGB
