@@ -114,6 +114,8 @@ try {
         Assert-That ($script:TestCalls -eq $n+1) 'The controller ran one clean.'
         Assert-That ([double]$script:Yum.ControllerBackoffSeconds -eq 0) ("No back-off after a real {0} GB gain (back-off {1} s)." -f $gain,$script:Yum.ControllerBackoffSeconds)
     }
+    # #119 counts cleans in a row that missed the goal (Tests\RepeatTrimGuardTest.ps1); this one is to be the first.
+    Reset-YumCareMissState
     $script:TestAfterGB=7.5; $script:Yum.LastControllerClean=[datetime]::MinValue; $script:Yum.ControllerBackoffSeconds=0.0
     Invoke-YumBackgroundController
     Assert-That ($script:TestErrors.Count -eq 0) ("The controller ran without an error: {0}" -f ($script:TestErrors -join '; '))
