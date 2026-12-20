@@ -12,7 +12,8 @@ This test checks, with stand-ins for Windows (nothing is trimmed, no program is 
   3. one automatic pass obeys both rules, with and without a game running, and a pass the person asked for still
      trims everything;
   4. after three cleans in a row that missed the goal without getting further, automatic care waits 5, 15, then
-     60 minutes; reaching the goal, a new goal, or memory getting shorter ends the wait; short memory never waits.
+     60 minutes; reaching the goal, a new goal, or memory getting shorter ends the wait; short memory never waits;
+     a clean that never ran (CPU safety limit) is not a miss, and the log says when nothing more could be freed.
 #>
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -203,6 +204,7 @@ try {
     Assert-That (-not $w.Paused -and $w.Misses -eq 1) 'Two misses half an hour ago do not make this one the third.'
 
     # 4b. The controller.
+    $realToTarget=${function:Invoke-YumCleanupToTarget}; $realSnapshotCopy=${function:Get-YumSnapshotCopy}; $realDecision=${function:Get-YumPressureDecision}   # for 4c
     $script:Yum['TrimWatch']=$null
     $script:TestErrors=@(); $script:TestCalls=0; $script:TestAfterGB=7.7; $script:TestReached=$false; $script:TestEmergency=$false; $script:TestAvail=7.5
     function Write-YumLogException { param($Context,$Exception) $script:TestErrors+=("{0}: {1}" -f $Context,$Exception.Message) }
@@ -278,6 +280,45 @@ try {
     Invoke-Tick 0
     Assert-That (Test-YumTrimWatchBlocked -ProcessId $PID) 'The controller judged the waiting trim on its own tick, monitoring on or off.'
     $script:Yum['TrimWatch']=$null
+
+    # 4c. The real clean through the controller (QA F1): a clean that never ran is not a miss. With the CPU over the
+    # safety limit every pass is skipped but the clean still reports Success; before the fix three of them started
+    # the 5-minute wait and the log said "what it freed did not stay free" although nothing was tried.
+    Set-Item -Path function:Invoke-YumCleanupToTarget -Value $realToTarget
+    Set-Item -Path function:Get-YumSnapshotCopy -Value $realSnapshotCopy
+    Set-Item -Path function:Get-YumPressureDecision -Value $realDecision
+    $script:Yum.Config['IntelligentServiceCleanupEnabled']=$false   # never stop a real service from a test
+    $script:Yum.Config['AutoMemoryAreaAssist']=$false
+    $script:Yum.Config.MinimumAvailableGB=8.0
+    $script:Yum.Config.MaxCPUPercent=90
+    # The controller worker runs without strict mode (Core\Controller.ps1 loads Get-YumControllerWorkerModules into a
+    # runspace of its own, and none of those files sets it), so this part runs the same way.
+    & {
+    Set-StrictMode -Off
+    function Set-TestCpu([double]$Cpu){ Update-YumSnapshot -Changes @{Memory=(Get-YumMemoryTelemetry);CPU=$Cpu;GPU3D=0.0;ForegroundProcessId=0;Game=[pscustomobject]@{ProcessId=0;ProcessName=$null;Detected=$false}} -CoreTelemetry }
+    $script:Candidates={ @(New-FakeCandidate 9201 'background' 300MB 80 0.2) }
+    $script:Yum['TrimWatch']=$null; $script:Yum.ProcessCleanupTimes.Clear(); $script:Emptied.Clear(); $script:Reduced.Clear()
+    $script:Yum.LastCleanup=[datetime]::MinValue; $script:Yum.MonitoringActive=$true
+    Reset-YumCareMissState; $script:Yum.ControllerBackoffSeconds=0.0; $script:Yum['CareSkipLog']=$null; $script:Lines.Clear()
+    $script:Avail=7.5; Set-TestCpu 95.0
+    $probe=Invoke-YumCleanupToTarget
+    Assert-That ([bool]$probe.Success -and -not [bool]$probe.Tried -and [int]$probe.CorePasses -eq 0 -and [string]$probe.SkipReason -eq 'CPU safety limit') ("A clean stopped by the CPU limit says so (Tried {0}, passes {1}, reason '{2}')." -f $probe.Tried,$probe.CorePasses,$probe.SkipReason)
+    foreach($n in 1..4){ Invoke-Tick -1 }
+    Assert-That ($script:Emptied.Count -eq 0) 'Nothing is trimmed while the CPU is over the limit.'
+    Assert-That ([double]$script:Yum.ControllerBackoffSeconds -lt 300 -and [int](Get-YumCareMissState).Count -eq 0 -and $null -eq (Get-YumCareMissState).PausedSince) ("Four cleans that never ran start no long wait (wait {0} s, misses {1})." -f $script:Yum.ControllerBackoffSeconds,(Get-YumCareMissState).Count)
+    Assert-That (@($script:Lines | Where-Object { $_ -match '^Automatic clean did not run: CPU safety limit\. Not counted as a miss' }).Count -eq 1) ("The log says once why the clean did not run. Lines: {0}" -f ($script:Lines -join ' | '))
+    Assert-That (@($script:Lines | Where-Object { $_ -match '^Automatic care is waiting' }).Count -eq 0) 'No "waiting" line for cleans that never ran.'
+
+    # The CPU calms down: the clean runs and trims. The program's trim then waits to be judged, so the next two cleans
+    # run but find nothing to trim: three misses, and the log says nothing more could be freed.
+    Set-TestCpu 5.0; $script:Yum.ControllerBackoffSeconds=0.0
+    Invoke-Tick -1
+    Assert-That ($script:Emptied.Count -eq 1 -and [int](Get-YumCareMissState).Count -eq 1) ("Once the CPU is calm the clean runs and counts (trims {0}, misses {1})." -f $script:Emptied.Count,(Get-YumCareMissState).Count)
+    Invoke-Tick -1; Invoke-Tick -1
+    Assert-That ($script:Emptied.Count -eq 1 -and [double]$script:Yum.ControllerBackoffSeconds -eq 300) ("Three real misses: the 5-minute wait (trims {0}, wait {1} s)." -f $script:Emptied.Count,$script:Yum.ControllerBackoffSeconds)
+    Assert-That (@($script:Lines | Where-Object { $_ -match '^Automatic care is waiting: .* and nothing more could be freed \(Available' }).Count -eq 1) ("When the last clean trimmed nothing the log says nothing more could be freed. Lines: {0}" -f ($script:Lines -join ' | '))
+    $script:Yum['TrimWatch']=$null; Reset-YumCareMissState; $script:Yum.ControllerBackoffSeconds=0.0
+    }
 
     'RepeatTrimGuardTest passed.'
 }
