@@ -1,5 +1,6 @@
 # Functions that still have no test (Tests\CoverageTest.ps1). This list only shrinks: write a test, then delete the line.
 # Never add a line here for new code - give new code a test instead.
+# 2026-12-19: the count no longer takes a name a test only defines (a stand-in) as tested. 40 functions came back onto this list that day; that was a correction of the count, not new code.
 # App\Bootstrap.ps1
 Write-YumBootLine
 # App\Cli.ps1
@@ -41,10 +42,13 @@ Get-YumPassLimit
 Invoke-YumCleanup
 Invoke-YumIntelligentServiceStops
 Update-YumSnapshotMemory
+Publish-YumCleanupResult
 # Core\Community.ps1
 ConvertTo-YumCommunityGameName
 Get-YumCommunityFilePath
 Start-YumCommunityFetch
+Get-YumCommunityMachine
+Get-YumCommunityRamGB
 # Core\Config.ps1
 Add-YumConfiguredName
 ConvertTo-YumHashtable
@@ -81,6 +85,10 @@ Read-YumAppUpdateJson
 Test-YumWingetSource
 Test-YumWingetVersionText
 Write-YumAppUpdateJson
+Get-YumDriverOffersNow
+Get-YumWindowsUpdateOffersNow
+Test-YumAppRunningByName
+Test-YumAutoAppUpdateConditions
 # Core\Diagnostics.ps1
 Add-YumDiagFact
 Add-YumDiagPossible
@@ -145,6 +153,7 @@ Get-YumCpuZoneTempC
 Get-YumGameFloorGB
 Set-YumGameGpuPreference
 Set-YumGameSessionValue
+Get-YumGameExePath
 # Core\Guard.ps1
 Complete-YumFileGuardScan
 Find-YumGuardKnownMalware
@@ -177,6 +186,7 @@ Initialize-YumNvmlType
 Start-YumLiveSampler
 # Core\Logging.ps1
 Get-YumLogPath
+Write-YumLogException
 # Core\MemoryReclaim.ps1
 Get-YumMemoryReclaimSnapshot
 Get-YumReclaimLearningKey
@@ -226,6 +236,7 @@ Get-YumExtensionName
 Get-YumFileSigner
 Get-YumJsonProp
 Get-YumPrivacyAccess
+Invoke-YumWingetRead
 # Core\Shredder.ps1
 Get-YumShredFiles
 Set-YumShredMenu
@@ -242,6 +253,8 @@ Get-YumReadyHistory
 Get-YumReadyHistoryPath
 Get-YumWindowsBootMs
 Read-YumDelayedStartFile
+Get-YumCpuTotalPercent
+Get-YumSignInTime
 # Core\StartupInventory.ps1
 Get-YumComServerFile
 Get-YumInventoryApproved
@@ -260,10 +273,10 @@ New-YumTelemetryRunspace
 Publish-YumSnapshot
 Start-YumTelemetry
 Stop-YumTelemetry
+Get-YumSnapshotCopy
 # Core\TelemetryWorker.ps1
 Fail-Worker
 Get-ForegroundPid
-Get-MemoryFast
 Publish-Aux
 Publish-Core
 # Core\Uninstaller.ps1
@@ -326,8 +339,12 @@ Save-YumOwnScanState
 Stop-YumMemoryFindProcess
 Test-YumLastScanFindsRecheck
 Test-YumOwnScanEngine
+Get-YumOwnScanState
 # Core\YumVpn.ps1
 Get-YumVpnEngineFolder
+Get-YumOwnTunnelStatus
+Get-YumVpnStatusFolder
+Invoke-YumWarpApi
 # UI\CommunityDialog.ps1
 # UI\ContextMenuDialog.ps1
 Get-YumMenuEffectText
@@ -368,6 +385,10 @@ Update-YumIntelligenceSelectionPanel
 Update-YumProcessExplanation
 Update-YumProcessRows
 Update-YumProcessVramText
+Get-YumDonateGoalText
+Invoke-YumSupportNote
+Remove-YumOwnedResearchLiveCheckpoint
+Update-YumIntelligenceActivityLook
 # UI\DiskCleanupPage.ps1
 Get-YumDiskPickable
 Get-YumDuplicateWhereChoices
@@ -390,6 +411,7 @@ Update-YumDiskPickAll
 Update-YumDiskSummary
 Update-YumDupGroupsAfterRemoval
 Update-YumOrphanSummary
+Invoke-YumDiskAutoCleanIfDue
 # UI\GameCpuProfilesDialog.ps1
 Get-YumGameCpuPriorityChoices
 New-YumGameCpuMap
@@ -417,6 +439,10 @@ Start-YumHealthCheck
 Update-YumHealthLink
 Update-YumNavBadges
 Update-YumViewModeButtons
+Show-YumStabilityChoice
+Start-YumSpeedTest
+Start-YumStabilityRun
+Switch-YumViewMode
 # UI\MainWindow.ps1
 Get-YumHistoryPath
 Get-YumUiSnapshot
@@ -436,6 +462,11 @@ Update-YumReclaimButtons
 Update-YumReclaimResultUI
 Update-YumUiFromSnapshot
 Update-YumUpdateUi
+Apply-YumUiConfig
+Get-YumInstalledRamInfo
+Invoke-YumInstallUpdate
+Update-YumCpuCardUi
+Update-YumTargetUi
 # UI\MiniBar.ps1
 Get-YumMiniBarItems
 Hide-YumMiniBar
@@ -461,6 +492,9 @@ Update-YumClamPanel
 Update-YumSecurityExplanation
 Update-YumWireGuardRows
 Watch-YumWireGuardJob
+Add-YumVpnConfigFile
+Get-YumOpenVpnPageState
+Start-YumClamOperation
 # UI\Shell.ps1
 Get-YumStatsPath
 Initialize-YumShell
@@ -471,6 +505,7 @@ Update-YumFreedStatsUi
 Update-YumNavSelection
 Update-YumSidebarStatus
 Update-YumSideScanUi
+Register-YumGlobalHotkey
 # UI\StartupPage.ps1
 Export-YumInventory
 Start-YumInventoryLoad
@@ -479,6 +514,7 @@ Update-YumInventoryDetails
 Update-YumInventoryList
 Update-YumStartupExplanation
 Update-YumStartupList
+Update-YumInventoryCategoryBox
 # UI\Themes.ps1
 ConvertFrom-YumHsl
 ConvertTo-YumHexShade
@@ -486,10 +522,12 @@ Get-YumHexLuminance
 Get-YumWindowsThemeInfo
 New-YumAccentRoles
 New-YumToneRoles
+Restart-YumApp
 # UI\Tray.ps1
 Hide-YumToTray
 Invoke-YumCloseToBackground
 New-YumTrayIconHandle
+Show-YumMainWindow
 # UI\UninstallerPage.ps1
 ConvertTo-YumUninstallRow
 Get-YumLeftoverReport
@@ -506,6 +544,7 @@ Stop-YumUninstallWait
 Update-YumUninstallExplanation
 Update-YumUninstallList
 Update-YumUninstallStrip
+Start-YumForcedRemoval
 # UI\UpdatesPage.ps1
 Invoke-YumUpdatesAction
 Set-YumUpdateRowState
@@ -517,6 +556,7 @@ Update-YumProgramRowsFromState
 Update-YumUpdateBusyUi
 Update-YumUpdatesExplanation
 Update-YumUpdatesList
+Invoke-YumPageRevisit
 # UI\WindowChrome.ps1
 ConvertTo-YumThemedIcon
 Register-YumWindowLook

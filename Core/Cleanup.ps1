@@ -207,6 +207,94 @@ function Invoke-YumIntelligentServiceStops {
     $count
 }
 
+# 5.30.0 (#119): the "grew back" guard for automatic care.
+# What was wrong: the one rule that left a program alone after poor results (below, "5.27.5") ran only while a
+# game was detected, and it read results that only the Free RAM / Deep buttons write, measured 1.5 s after the
+# trim. Automatic care never recorded how its own trims went. So on the desktop a program in use was emptied,
+# grew straight back, and was emptied again every time its 60 s wait ended - for as long as the goal was missed.
+# Now every automatic trim is judged about 30 s later (RegrowJudgeSeconds): if half or more of what was taken is
+# back in the program, it is left alone for 15 minutes, then 60, then 4 hours. A program whose last trim has not
+# been judged yet is not trimmed again. The same holds while a game runs. Kept in memory only, per process.
+function Get-YumTrimWatch {
+    if($null -eq $script:Yum['TrimWatch']){ $script:Yum['TrimWatch']=@{} }
+    $script:Yum['TrimWatch']
+}
+
+function Add-YumTrimWatch {
+    param([Parameter(Mandatory)][int]$ProcessId,[int64]$StartTicks=0,[string]$Name='',[int64]$BeforeBytes=0,[int64]$AfterBytes=0,[datetime]$Now=(Get-Date))
+    try{
+        $watch=Get-YumTrimWatch; $key=[string]$ProcessId; $poor=0
+        if($watch.ContainsKey($key) -and [int64]$watch[$key].StartTicks -eq $StartTicks){ $poor=[int]$watch[$key].Poor }
+        $watch[$key]=[pscustomobject]@{ProcessId=$ProcessId;StartTicks=$StartTicks;Name=$Name;BeforeBytes=$BeforeBytes;AfterBytes=$AfterBytes;At=$Now;Pending=$true;Poor=$poor;Until=[datetime]::MinValue}
+    }catch{}
+}
+
+function Update-YumTrimWatch {
+    # The "next look". Returns how many trims it judged. -WorkingSetOf lets a test stand in for Windows: it gets
+    # the process id and start time and returns the working set in bytes, or -1 when the program is gone.
+    param([datetime]$Now=(Get-Date),[scriptblock]$WorkingSetOf=$null)
+    $judged=0
+    try{
+        $watch=Get-YumTrimWatch
+        if($watch.Count -eq 0){ return 0 }
+        $judgeAfter=30.0; try{ if($null -ne $script:Yum.Config['RegrowJudgeSeconds']){ $judgeAfter=[math]::Max(0.0,[math]::Min(300.0,[double]$script:Yum.Config['RegrowJudgeSeconds'])) } }catch{}
+        foreach($key in @($watch.Keys)){
+            $entry=$watch[$key]
+            if(-not [bool]$entry.Pending){
+                # A settled entry is kept while it leaves the program alone, and one day longer so the next poor
+                # result still counts as the second or third one.
+                if([int]$entry.Poor -le 0 -or ($Now-[datetime]$entry.Until).TotalHours -ge 24){ $watch.Remove($key) }
+                continue
+            }
+            $age=($Now-[datetime]$entry.At).TotalSeconds
+            if($age -lt $judgeAfter){ continue }
+            # Not looked at for ten minutes (the PC slept, or monitoring was off): too late to say "straight back".
+            if($age -gt ($judgeAfter+600.0)){ $entry.Pending=$false; if([int]$entry.Poor -le 0){ $watch.Remove($key) }; continue }
+            $nowBytes=[int64]-1
+            try{
+                if($null -ne $WorkingSetOf){ $nowBytes=[int64](& $WorkingSetOf ([int]$entry.ProcessId) ([int64]$entry.StartTicks)) }
+                else{ $proc=Get-Process -Id ([int]$entry.ProcessId) -ErrorAction Stop; if([int64]$entry.StartTicks -le 0 -or (Get-YumProcessStartTicks $proc) -eq [int64]$entry.StartTicks){ $nowBytes=[int64]$proc.WorkingSet64 } }
+            }catch{ $nowBytes=[int64]-1 }
+            if($nowBytes -lt 0){ $watch.Remove($key); continue }   # it closed, or its number went to another program
+            $takenBytes=[double]([int64]$entry.BeforeBytes-[int64]$entry.AfterBytes)
+            if($takenBytes -lt 16MB){ $entry.Pending=$false; if([int]$entry.Poor -le 0){ $watch.Remove($key) }; continue }   # too little was taken to judge
+            $backBytes=[math]::Max(0.0,[double]($nowBytes-[int64]$entry.AfterBytes))
+            $judged++
+            if(($backBytes/$takenBytes) -ge 0.5){
+                $entry.Poor=[int]$entry.Poor+1; $entry.Pending=$false
+                $minutes=@(15,60,240)[[math]::Min([int]$entry.Poor,3)-1]
+                $entry.Until=$Now.AddMinutes($minutes)
+                try{Write-YumLog ('Left alone: {0} PID {1} took back {2:N0} of the {3:N0} MB that were freed; no automatic trim of it for {4} min.' -f [string]$entry.Name,[int]$entry.ProcessId,($backBytes/1MB),($takenBytes/1MB),$minutes)}catch{}
+            } else { $watch.Remove($key) }   # it stayed out: a good result, earlier poor ones are forgotten
+        }
+    }catch{ try{Write-YumLogException -Context 'Trim watch failed' -Exception $_.Exception}catch{} }
+    $judged
+}
+
+function Test-YumTrimWatchBlocked {
+    # $true while a program's last automatic trim waits to be judged, or while it is being left alone.
+    param([Parameter(Mandatory)][int]$ProcessId,[int64]$StartTicks=0,[datetime]$Now=(Get-Date))
+    try{
+        $watch=Get-YumTrimWatch; $key=[string]$ProcessId
+        if(-not $watch.ContainsKey($key)){ return $false }
+        $entry=$watch[$key]
+        if($StartTicks -gt 0 -and [int64]$entry.StartTicks -gt 0 -and [int64]$entry.StartTicks -ne $StartTicks){ $watch.Remove($key); return $false }
+        return ([bool]$entry.Pending -or [datetime]$entry.Until -gt $Now)
+    }catch{ return $false }
+}
+
+function Get-YumInUseTrimMB {
+    # 5.30.0 (#119): a program that is working right now is not emptied whole for a small gap. Returns how many MB
+    # to take from it instead, or 0 when the gap is big enough that the whole working set is wanted anyway.
+    # "Working right now" = 0.5 % of the processor or more in the last reading (the window in front and the game
+    # are never candidates at all).
+    param([double]$WorkingSetMB,[double]$Cpu,[double]$GapMB,[double]$Retention=0.4,[double]$OvershootMB=128.0)
+    if($Cpu -lt 0.5 -or $GapMB -le 0 -or $WorkingSetMB -le 0){ return 0.0 }
+    $needMB=[math]::Ceiling(($GapMB/[math]::Min(1.0,[math]::Max(0.15,$Retention)))+$OvershootMB)
+    if($needMB -ge ($WorkingSetMB-64.0)){ return 0.0 }
+    [math]::Max(32.0,[double]$needMB)
+}
+
 function Invoke-YumCleanupCore {
     param([switch]$Force,[switch]$FollowUp,[switch]$SafeOnly,[switch]$FallbackMode)
     $entered=$false
@@ -217,6 +305,7 @@ function Invoke-YumCleanupCore {
         $snapshot=Get-YumSnapshotCopy
         if($null -eq $snapshot -or $null -eq $snapshot.Memory){return [pscustomobject]@{Success=$false;Reason='No telemetry available'}}
         $now=Get-Date
+        [void](Update-YumTrimWatch -Now $now)   # 5.30.0 (#119): judge earlier trims before choosing again
         if(-not $Force -and -not $FollowUp -and (($now-$script:Yum.LastCleanup).TotalSeconds -lt [double]$script:Yum.Config.MinimumCleanIntervalSeconds)){return [pscustomobject]@{Success=$true;Skipped=$true;Reason='Cooldown'}}
         if($SafeOnly){$effectiveMode='Safe'}else{$effectiveMode=[string]$script:Yum.Config.Mode}
         $decision=Get-YumPressureDecision -Memory $snapshot.Memory -Mode $effectiveMode
@@ -259,6 +348,8 @@ function Invoke-YumCleanupCore {
         foreach($k in @($script:Yum.ProcessCleanupTimes.Keys)){ if((($nowCool-[datetime]$script:Yum.ProcessCleanupTimes[$k]).TotalSeconds) -ge $cooldownSeconds){ $script:Yum.ProcessCleanupTimes.Remove($k) } }
         if(-not ($Force -and -not $FollowUp)){
             $eligible=@($eligible | Where-Object { -not $script:Yum.ProcessCleanupTimes.ContainsKey([string][int]$_.Process.Id) })
+            # 5.30.0 (#119): nor a program whose last trim is not judged yet, or that grew straight back.
+            $eligible=@($eligible | Where-Object { $ticks=[int64]0; try{ if($_.PSObject.Properties['StartTicks']){ $ticks=[int64]$_.StartTicks } }catch{}; -not (Test-YumTrimWatchBlocked -ProcessId ([int]$_.Process.Id) -StartTicks $ticks -Now $nowCool) })
         }
         # 5.27.5: while a game runs, programs that grew straight back before (learned on this PC: 2+ samples, under
         # 10% of the trim stayed free) are left alone - trimming them only costs them page faults, mid-game.
@@ -315,11 +406,20 @@ function Invoke-YumCleanupCore {
             $tk=[int64]0;try{if($item.PSObject.Properties['StartTicks']){$tk=[int64]$item.StartTicks}}catch{}
             if(-not (Test-YumSameProcess -ProcessId ([int]$item.Process.Id) -StartTicks $tk)){ try{Write-YumLog ('Skipped PID {0}: it is no longer the process that was chosen (exited or PID reused).' -f $item.Process.Id)}catch{}; continue }
             $partialMB=0;try{if($item.PSObject.Properties['TrimMB']){$partialMB=[double]$item.TrimMB}}catch{}
+            # 5.30.0 (#119): a program that is working right now gives only what the gap still needs.
+            if($partialMB -le 0 -and -not $decision.Emergency){
+                try{
+                    $availNow=$before; if($current){ $availNow=[double]$current.Memory.AvailableGB }
+                    $keepRatio=0.4; try{ if(Get-Command Get-YumRetentionRatio -ErrorAction SilentlyContinue){ $keepRatio=[double](Get-YumRetentionRatio) } }catch{}
+                    $partialMB=Get-YumInUseTrimMB -WorkingSetMB ([double]$item.WorkingSet/1MB) -Cpu ([double]$item.CPU) -GapMB (([double]$decision.StopTargetGB-$availNow)*1024.0) -Retention $keepRatio
+                }catch{ $partialMB=0 }
+            }
             if($partialMB -gt 0){ $r=Invoke-YumReduceWorkingSet -Process $item.Process -ReduceBytes ([int64]($partialMB*1MB)) }
             else{ $r=Invoke-YumEmptyWorkingSet -Process $item.Process }
             # Record the attempt (success or failure) so neither a hot process nor one we cannot
             # open is retried on every pass.
             try{$script:Yum.ProcessCleanupTimes[[string][int]$item.Process.Id]=Get-Date}catch{}
+            if($r.Success){ Add-YumTrimWatch -ProcessId ([int]$item.Process.Id) -StartTicks $tk -Name ([string]$item.Process.ProcessName) -BeforeBytes ([int64]$r.Before) -AfterBytes ([int64]$r.After) }
             if($r.Success){$reduced+=[int64]$r.Reduced;$used++;[void]$rows.Add([pscustomobject]@{Time=(Get-Date).ToString('HH:mm:ss.fff');Type='Process';PID=$item.Process.Id;Process=$item.Process.ProcessName;BeforeMB=[math]::Round($r.Before/1MB);AfterMB=[math]::Round($r.After/1MB);ReducedMB=[math]::Round($r.Reduced/1MB);Action='Trimmed';Result=if($r.Success){'Completed'}else{'Failed'}});Write-YumLog ("Trimmed {0} PID {1}: {2:N0} MB -> {3:N0} MB; reduced {4:N0} MB" -f $item.Process.ProcessName,$item.Process.Id,($r.Before/1MB),($r.After/1MB),($r.Reduced/1MB))}else{Write-YumLog ("Trim failed for {0} PID {1}; Win32Error={2}" -f $item.Process.ProcessName,$item.Process.Id,$r.Win32Error)}
             Start-Sleep -Milliseconds ([int]$profile.StepDelayMs)
             $fresh=Get-YumMemoryTelemetry
@@ -512,6 +612,48 @@ function Invoke-YumCleanupToTarget {
     return [pscustomobject]@{Success=$true;Skipped=$false;Preview=$false;Reason=$reason;StopReason=$stopReason;TargetShortfallGB=$shortfall;BeforeAvailableGB=$before;AfterAvailableGB=$after;TargetGB=$target;TargetReached=($after -ge $target);AvailableImprovementGB=(Get-YumGainGB -From $before -To $after);WorkingSetReduced=$totalReduced;Processes=$totalProcesses;ServiceStops=$serviceStops;FallbackUsed=$fallbackUsed;Candidates=$allRows.ToArray()}
 }
 
+# 5.30.0 (#119): stop trying when the goal keeps being missed.
+# Before, a clean that gained 0.05 GB counted as progress even when the gain was gone again seconds later, so with
+# a goal the PC could not hold automatic care started a new clean every 1 to 4 seconds, for hours. Now it counts
+# cleans in a row that ended under the goal without ending at least 0.1 GB higher than the best one before. After
+# three it waits 5 minutes, then 15, then 60. A clean that reaches the goal, a changed goal, or Available falling
+# half a GB under where it stood before the last clean ends the wait. PausedSince is set while it waits: that is "automatic care cannot help right now".
+function Get-YumCareMissState {
+    if($null -eq $script:Yum['CareMiss']){ $script:Yum['CareMiss']=[pscustomobject]@{Count=0;BestAfterGB=$null;Step=0;PausedAtGB=$null;PausedSince=$null;GoalGB=$null;LastMissAt=$null} }
+    $script:Yum['CareMiss']
+}
+
+function Reset-YumCareMissState { $script:Yum['CareMiss']=$null }
+
+function Get-YumCareNextWait {
+    # Takes the result of one automatic clean and returns how long to wait before the next one:
+    # Seconds, Paused ($true for the long wait) and Misses. Changes -Miss (Get-YumCareMissState).
+    param([Parameter(Mandatory)]$Miss,[bool]$Reached,[double]$GainGB,[double]$AfterGB,[double]$GoalGB,[double]$Backoff=0.0,[double]$BeforeGB=-1.0,[bool]$Valid=$true,[bool]$Emergency=$false,[datetime]$Now=(Get-Date))
+    if($Reached){
+        $Miss.Count=0;$Miss.BestAfterGB=$null;$Miss.Step=0;$Miss.PausedAtGB=$null;$Miss.PausedSince=$null;$Miss.LastMissAt=$null;$Miss.GoalGB=$GoalGB
+        return [pscustomobject]@{Seconds=0.0;Paused=$false;Misses=0}
+    }
+    # The short wait as it was: none while a clean still gains, else 30, 60, 120 s.
+    $short=0.0
+    if($GainGB -lt 0.05){ if($Backoff -le 0){$short=30.0}elseif($Backoff -ge 120){$short=120.0}else{$short=[math]::Min(120.0,$Backoff*2)} }
+    # A clean that could not run, and really short memory, never start the long wait.
+    if(-not $Valid -or $Emergency){ return [pscustomobject]@{Seconds=$short;Paused=$false;Misses=[int]$Miss.Count} }
+    # Misses from an earlier spell of low memory do not count toward this one.
+    if($null -ne $Miss.LastMissAt -and ($Now-[datetime]$Miss.LastMissAt).TotalSeconds -gt ($Backoff+600.0)){ $Miss.Count=0;$Miss.BestAfterGB=$null;$Miss.Step=0;$Miss.PausedAtGB=$null;$Miss.PausedSince=$null }
+    if($null -eq $Miss.BestAfterGB){ $Miss.BestAfterGB=$AfterGB; $Miss.Count=[int]$Miss.Count+1 }
+    elseif($AfterGB -ge ([double]$Miss.BestAfterGB+0.10)){ $Miss.Count=1; $Miss.Step=0; $Miss.BestAfterGB=$AfterGB; $Miss.PausedSince=$null }
+    else{ $Miss.Count=[int]$Miss.Count+1 }
+    $Miss.GoalGB=$GoalGB; $Miss.LastMissAt=$Now
+    if([int]$Miss.Count -ge 3){
+        $step=[math]::Min([int]$Miss.Step,2)
+        $seconds=@(300.0,900.0,3600.0)[$step]
+        $Miss.Step=$step+1; $Miss.PausedAtGB=$(if($BeforeGB -ge 0){[math]::Min($BeforeGB,$AfterGB)}else{$AfterGB})   # where Available stood before this clean: what it freed may well be gone again in a minute
+        if($null -eq $Miss.PausedSince){ $Miss.PausedSince=$Now }
+        return [pscustomobject]@{Seconds=$seconds;Paused=$true;Misses=[int]$Miss.Count}
+    }
+    [pscustomobject]@{Seconds=$short;Paused=$false;Misses=[int]$Miss.Count}
+}
+
 function Invoke-YumBackgroundController {
     try {
         $request=$false;$force=$false
@@ -525,6 +667,9 @@ function Invoke-YumBackgroundController {
             Publish-YumCleanupResult -Result $result
             return
         }
+        # 5.30.0 (#119): judge earlier automatic trims here too, once a second, so "did it grow back" is always read
+        # about 30 s after the trim and not whenever the next clean happens to start.
+        try{ if((Get-YumTrimWatch).Count -gt 0 -and -not [bool]$script:Yum.CleanupRunning){ [void](Update-YumTrimWatch) } }catch{}
         # Automatic target maintenance only while the user has monitoring switched on.
         if(-not [bool]$script:Yum.MonitoringActive){return}
         if($script:Yum.Config.Contains('TargetMaintenanceEnabled') -and -not [bool]$script:Yum.Config.TargetMaintenanceEnabled){return}
@@ -546,19 +691,33 @@ function Invoke-YumBackgroundController {
         # 5.3.1: no-progress backoff. With an unreachable target the controller used to restart a
         # full cleanup (process enumeration + classification) every 1-4 s indefinitely.
         $backoff=0.0;try{if($script:Yum.Contains('ControllerBackoffSeconds')){$backoff=[double]$script:Yum.ControllerBackoffSeconds}}catch{}
+        # 5.30.0 (#119): a long wait (below) ends early when the goal changed - the person moved it, or a game
+        # started or ended - or when Available fell half a GB under where it stood before the last clean. Memory
+        # that is really short (the emergency level) is tried every two minutes at the latest, as before.
+        $miss=Get-YumCareMissState
+        $goalNow=Get-YumGoalNowGB
+        if($null -ne $miss.GoalGB -and [math]::Abs($goalNow-[double]$miss.GoalGB) -gt 0.01){
+            if($backoff -ge 300){ $backoff=0.0; $script:Yum.ControllerBackoffSeconds=0.0 }
+            Reset-YumCareMissState; $miss=Get-YumCareMissState
+        } elseif($backoff -ge 300){
+            if($null -ne $miss.PausedAtGB -and [double]$snapshot.Memory.AvailableGB -le ([double]$miss.PausedAtGB-0.5)){
+                try{Write-YumLog ('Automatic care tries again early: Available fell from {0:N2} to {1:N2} GB while it waited.' -f [double]$miss.PausedAtGB,[double]$snapshot.Memory.AvailableGB)}catch{}
+                $backoff=0.0; $script:Yum.ControllerBackoffSeconds=0.0; $miss.PausedAtGB=$null; $miss.BestAfterGB=$null
+            } elseif([bool]$decision.Emergency){ $backoff=[math]::Min($backoff,120.0) }
+        }
         $interval=[math]::Max($interval,$backoff)
         if($decision.ShouldClean -and $elapsed -ge $interval){
             $script:Yum.LastControllerClean=Get-Date
             $lastResult=Invoke-YumCleanupToTarget -Force:$false
             Publish-YumCleanupResult -Result $lastResult
             if($null -ne $script:Yum.GameSession -and -not [bool]$lastResult.Skipped){ Add-YumGameSessionTopUp -Result $lastResult }
-            $madeProgress=([bool]$lastResult.TargetReached -or [double]$lastResult.AvailableImprovementGB -ge 0.05)
-            if($madeProgress){$script:Yum.ControllerBackoffSeconds=0.0}
-            else{
-                $nextBackoff=if($backoff -le 0){30.0}else{[math]::Min(120.0,$backoff*2)}
-                if($nextBackoff -ne $backoff){try{Write-YumLog ('Target not reachable right now (Available {0:N2} GB, target {1:N2} GB); next automatic attempt in {2:N0}s.' -f [double]$lastResult.AfterAvailableGB,[double]$lastResult.TargetGB,$nextBackoff)}catch{}}
-                $script:Yum.ControllerBackoffSeconds=$nextBackoff
+            $next=Get-YumCareNextWait -Miss $miss -Reached ([bool]$lastResult.TargetReached) -GainGB ([double]$lastResult.AvailableImprovementGB) -AfterGB ([double]$lastResult.AfterAvailableGB) -GoalGB $goalNow -Backoff $backoff -BeforeGB ([double]$lastResult.BeforeAvailableGB) -Valid ([bool]$lastResult.Success) -Emergency ([bool]$decision.Emergency)
+            if([bool]$next.Paused){
+                try{Write-YumLog ('Automatic care is waiting: the goal of {0:N2} GB was missed {1} times in a row and what it freed did not stay free (Available {2:N2} GB). Next try in {3:N0} min, sooner if memory gets shorter.' -f [double]$lastResult.TargetGB,[int]$next.Misses,[double]$lastResult.AfterAvailableGB,([double]$next.Seconds/60.0))}catch{}
+            } elseif([double]$next.Seconds -gt 0 -and [double]$next.Seconds -ne $backoff){
+                try{Write-YumLog ('Target not reachable right now (Available {0:N2} GB, target {1:N2} GB); next automatic attempt in {2:N0}s.' -f [double]$lastResult.AfterAvailableGB,[double]$lastResult.TargetGB,[double]$next.Seconds)}catch{}
             }
+            $script:Yum.ControllerBackoffSeconds=[double]$next.Seconds
         }
     } catch {Write-YumLogException -Context 'Background controller failed' -Exception $_.Exception}
 }
