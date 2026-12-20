@@ -1,6 +1,28 @@
 # Changelog
 
-# YUMRAM 5.29.1 — Game results after every game
+# YUMRAM 5.29.2 — Automatic care that knows when to stop
+
+- **Automatic care leaves alone a program that takes its memory straight back.** About half a minute after each
+  trim, YUMRAM looks at the program again. If half or more of what was freed is back, automatic care leaves that
+  program alone for 15 minutes, then 60, then 4 hours if it keeps happening. Trimming it again would only slow it
+  down. This holds on the desktop and while a game runs. Your own Free RAM clicks are never held back.
+- **A program you are using is no longer emptied for a small gap.** When a program is working and only a little more
+  free memory is needed, automatic care takes only what the gap needs from it.
+- **When the Free RAM goal can't be reached, automatic care waits instead of trying again and again.** After three
+  automatic cleans in a row miss the goal without getting closer, it waits 5 minutes, then 15, then 60 before it
+  tries again. It tries sooner when memory gets shorter, when the goal changes, or when memory runs very low. The
+  log says why it is waiting. Your goal is never changed.
+- **A clean that could not run is not counted as a miss.** For example, when the processor is very busy. The log
+  says so once.
+- **Memory figures keep their decimals.** Each automatic clean counted what it freed in whole GB, so a real gain of
+  0.2 to 0.4 GB counted as nothing and 0.7 GB as 1 GB. The main window's "memory in use" figure and share were also
+  worked out from a whole number of GB. Both now use the exact amount, and so do the "freed" figures in the log, the
+  session report and shared game results, and the wait between automatic cleans.
+
+If you're coming from 5.28.9, this update also includes everything in 5.29.0:
+https://github.com/bmjsoftware/YumRam/releases/tag/v5.29.0
+
+If YUMRAM helps you, a star on GitHub helps other people find it.# YUMRAM 5.29.1 — Game results after every game
 
 - **Game results go out after each game, all day.** If you share your game results, each game's results are sent
   when it closes - at least 10 minutes apart and at most 20 sends a day; anything more goes with the next send. The
