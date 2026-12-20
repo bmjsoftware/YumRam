@@ -44,7 +44,10 @@ static class P{
   static readonly CultureInfo inv=CultureInfo.InvariantCulture;
   static string stopFile; static Process parent;
   static bool Stop(){ if(File.Exists(stopFile)) return true; try{ if(parent!=null && parent.HasExited) return true; }catch{ return true; } return false; }
-  static void AddBlock(){ var b=new byte[Block]; for(int i=0;i<Block;i+=Page) b[i]=1; lock(blocks){ blocks.Add(b); } }
+  // Every page gets a number of its own (this process's id and a running count). Pages that are all alike are joined
+  // by Windows when the engine asks it to join identical pages, which freed gigabytes of the bench's own filler.
+  static readonly long pageBase=((long)Process.GetCurrentProcess().Id)<<32; static long pageCount=0;
+  static void AddBlock(){ var b=new byte[Block]; for(int i=0;i<Block;i+=Page){ b[i]=1; long v=pageBase|(++pageCount); for(int k=0;k<8;k++) b[i+8+k]=(byte)(v>>(8*k)); } lock(blocks){ blocks.Add(b); } }
   static void Hold(int mb){ int n=(mb+15)/16; for(int i=0;i<n;i++) AddBlock(); }
   static long HeldMB(){ lock(blocks){ return (long)blocks.Count*16; } }
   static long TouchAll(){ byte[][] snap; lock(blocks){ snap=blocks.ToArray(); } long s=0; for(int k=0;k<snap.Length;k++){ var b=snap[k]; for(int i=0;i<Block;i+=Page){ b[i]++; s+=b[i]; } } return s; }
@@ -241,6 +244,9 @@ $metrics=@(
     @{ Name='Version''s own log: trims that emptied a program (information only)'; Get={ param($r) $r.VersionsOwnLog.EmptiedToZero } }
     @{ Name='Version''s own log: "Target not reachable" lines (information only)'; Get={ param($r) $r.VersionsOwnLog.NotReachable } }
     @{ Name='Version''s own log: "target reached" lines (information only)'; Get={ param($r) $r.VersionsOwnLog.Reached } }
+    @{ Name='Version''s own log: memory-area assist runs (information only)'; Get={ param($r) $r.VersionsOwnLog.AssistRuns } }
+    @{ Name='Version''s own log: identical pages the assist joined (MB, information only)'; Get={ param($r) $r.VersionsOwnLog.AssistJoinedMB } }
+    @{ Name='Version''s own log: Available the assist gave (MB, information only)'; Get={ param($r) $r.VersionsOwnLog.AssistGainMB } }
 )
 function Get-Value($Run,[scriptblock]$Getter){ if($null -eq $Run -or -not [bool]$Run.Valid){ return $null }; $v=$null; try{ $v=& $Getter $Run }catch{}; if($null -eq $v){ return $null }; [double]$v }
 function Format-Number($Value){ if($null -eq $Value){ return '-' }; $d=[double]$Value; if([math]::Abs($d) -ge 100 -or $d -eq [math]::Floor($d)){ return $d.ToString('N0',[Globalization.CultureInfo]::InvariantCulture) }; $d.ToString('N2',[Globalization.CultureInfo]::InvariantCulture) }
@@ -294,6 +300,8 @@ $md.Add('- The engine does not know the test programs, so the bench files them b
 $md.Add('- The test game is filed by hand like the other test programs. So, as with a signed game the engine knows, only the engine''s own "this is the game" rule keeps it out of trimming.')
 $md.Add('- "AutomaticNothingFiled" is automatic care with no test program filed: the engine cannot trim them, so it shows what its other steps do and cost.')
 $md.Add('- The runner is an administrator, as YUMRAM is when Windows'' question at the start is answered with Yes or it starts through its own task. Started without administrator rights, the engine''s system-wide steps do not run.')
+$md.Add('- The memory the test programs hold differs page by page, so the engine''s joining of identical pages finds nothing to join in it. On a real PC it finds some (the "assist" rows show what it gave here).')
+$md.Add('- "Target reached" is not written to the log by the engine itself (the app''s window writes it), so that row says nothing here.')
 $md.Add('- The engine runs inside the bench''s own process: no window, no worker. "Bench process" figures are that process, not the whole app.')
 $md.Add('- A runner on Windows Server manages memory a little differently from Windows 11 (see the machine line above).')
 $md.Add('- Free RAM, Deep clean and the file-cache part of the design are not in this first piece.')

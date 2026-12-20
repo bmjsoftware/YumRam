@@ -329,6 +329,15 @@ $result.VersionsOwnLog=[ordered]@{ Lines=$logLines.Count; Trimmed=@($logLines | 
 # The same program trimmed more than once in this run, by the version's own "Trimmed" lines: counts only.
 $trimsByProgram=@{}; foreach($line in $logLines){ if($line -match 'Trimmed .*?PID (\d+)'){ $trimsByProgram[$Matches[1]]=1+[int]$trimsByProgram[$Matches[1]] } }
 $result.VersionsOwnLog.ProgramsTrimmed=$trimsByProgram.Count; $result.VersionsOwnLog.RepeatTrims=[int](@($trimsByProgram.Values | ForEach-Object { [int]$_-1 }) | Measure-Object -Sum).Sum
+# The engine's "memory-area assist" (file cache trim, joining identical pages): how often it ran and what its own lines say it gave.
+# A lift in Available can then be put down to its cause. Counts only; the numbers are the version's own.
+$assistRuns=0; $assistJoinedMB=0.0; $assistGainMB=0.0; $assistCacheTrims=0
+foreach($line in $logLines){
+    if($line -match 'Memory-area assist: Combined [\d.,\s]+ identical pages \(([\d.,\s]+) MB\)'){ $digits=($Matches[1] -replace '[^\d]',''); if($digits){ $assistJoinedMB+=[double]$digits } }
+    elseif($line -match 'Memory-area assist: system file cache (\w+).*\(\+([\d.,]+) GB\)'){ $assistRuns++; if($Matches[1] -eq 'trimmed'){ $assistCacheTrims++ }
+        try{ $assistGainMB+=1024.0*[double]::Parse(($Matches[2] -replace ',','.'),[Globalization.CultureInfo]::InvariantCulture) }catch{} }
+}
+$result.VersionsOwnLog.AssistRuns=$assistRuns; $result.VersionsOwnLog.AssistFileCacheTrims=$assistCacheTrims; $result.VersionsOwnLog.AssistJoinedMB=[math]::Round($assistJoinedMB,0); $result.VersionsOwnLog.AssistGainMB=[math]::Round($assistGainMB,0)
 if($null -ne $script:StartShare){
     $result.SmallestShareWhenMeasurementBeganPercent=[math]::Round([double]$script:StartShare,1)
     if([double]$script:StartShare -lt 90.0){ $notes.Add(('When the measurement began, before the engine had been called, a test program held only {0:N0} % of its memory: Windows itself had trimmed it. The run says nothing about the version.' -f [double]$script:StartShare)); $result.Valid=$false }
