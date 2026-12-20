@@ -321,6 +321,12 @@ if($busyMeasure.Count -gt 0){
     $result.BusyTouch=[ordered]@{ SettleMedianMs=[math]::Round($baseMs,2); MeasureMedianMs=[math]::Round((Get-Median ([double[]]$busyMeasure.ToArray())),2); MeasureLongestMs=[math]::Round([double]($busyMeasure | Measure-Object -Maximum).Maximum,2)
         MeasureCount=$busyMeasure.Count; MeasureSlow=@($busyMeasure | Where-Object { $_ -gt (3.0*$baseMs+5.0) }).Count }
 }
+# pressure program: what it held, and how much it had to add to keep Available under the situation's ceiling (if it has one).
+# Once the ceiling is reached, Available is set by the bench: what the engine frees, the pressure program takes straight back.
+foreach($e in @($programs | Where-Object { $_.Kind -eq 'Press' })){
+    if(-not (Test-Path -LiteralPath $e.Out)){ continue }
+    try{ $pressSaid=[IO.File]::ReadAllText($e.Out); if($pressSaid -match 'heldAtReady=(\d+) grown=(\d+) extra=(\d+) held=(\d+)'){ $result.PressureProgram=[ordered]@{ HeldAtStartMB=[int]$Matches[1]; GrownOnPlanMB=[int]$Matches[2]; AddedToStayUnderCeilingMB=[int]$Matches[3]; HeldAtEndMB=[int]$Matches[4] } } }catch{}
+}
 # the controller's own cost, and what the version wrote in its own log (information only, never a gate)
 $result.EngineCallMsTotal=[math]::Round($script:EngineMs,0); $result.EngineCallMsLongest=[math]::Round($script:EngineMaxMs,0); $result.EngineErrors=$script:EngineErrors; $result.CallsAfterWhichTheEngineSawNoGame=$script:GameNotSeen
 $logLines=@(); try{ if(Test-Path -LiteralPath $engineLog){ $logLines=[IO.File]::ReadAllLines($engineLog) } }catch{}

@@ -209,6 +209,8 @@ $metrics=@(
     @{ Name='Pages idle programs had to get back, wake test';  Get={ param($r) $r.Programs.Idle.WakeFaultPages } }
     @{ Name='Pages busy programs had to get back';         Get={ param($r) $r.Programs.Busy.MeasureFaultPages } }
     @{ Name='Pages the pressure program touched (it grows on purpose when the goal is out of reach)'; Get={ param($r) $r.Programs.Press.MeasureFaultPages } }
+    @{ Name='Pressure program: MB it added to stay under the bench''s ceiling for Available (whole run)'; Get={ param($r) if([double]$r.PressureKeepBelowMB -gt 0){ $r.PressureProgram.AddedToStayUnderCeilingMB } } }
+    @{ Name='The bench''s ceiling for Available was reached (1 yes, 0 no)'; Get={ param($r) if([double]$r.PressureKeepBelowMB -gt 0 -and $null -ne $r.PressureProgram){ if([double]$r.PressureProgram.AddedToStayUnderCeilingMB -gt 0){ 1 }else{ 0 } } } }
     @{ Name='Pages the test game had to get back';         Get={ param($r) $r.Programs.Game.MeasureFaultPages } }
     @{ Name='Hard-fault pages, while measured';            Get={ param($r) $r.Measure.HardFaultPages } }
     @{ Name='Hard-fault pages, wake test';                 Get={ param($r) $r.Wake.HardFaultPages } }
@@ -300,7 +302,8 @@ $md.Add('- The engine does not know the test programs, so the bench files them b
 $md.Add('- The test game is filed by hand like the other test programs. So, as with a signed game the engine knows, only the engine''s own "this is the game" rule keeps it out of trimming.')
 $md.Add('- "AutomaticNothingFiled" is automatic care with no test program filed: the engine cannot trim them, so it shows what its other steps do and cost.')
 $md.Add('- The runner is an administrator, as YUMRAM is when Windows'' question at the start is answered with Yes or it starts through its own task. Started without administrator rights, the engine''s system-wide steps do not run.')
-$md.Add('- The memory the test programs hold differs page by page, so the engine''s joining of identical pages finds nothing to join in it. On a real PC it finds some (the "assist" rows show what it gave here).')
+$md.Add('- The memory the test programs hold differs on every page and stays different while they run, so the engine''s joining of identical pages finds nothing to join in it. The bench therefore shows nothing about what joining identical pages gives or costs on a real PC, in either direction. The "assist" rows only show what it did here.')
+$md.Add('- With the goal out of reach the pressure program adds memory to hold Available under a ceiling (the goal minus 300 MB). Once that ceiling is reached, Available is set by the bench, not by the version: read "MB it added" instead. The other situations have no ceiling.')
 $md.Add('- "Target reached" is not written to the log by the engine itself (the app''s window writes it), so that row says nothing here.')
 $md.Add('- The engine runs inside the bench''s own process: no window, no worker. "Bench process" figures are that process, not the whole app.')
 $md.Add('- A runner on Windows Server manages memory a little differently from Windows 11 (see the machine line above).')
