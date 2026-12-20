@@ -212,9 +212,11 @@ function Invoke-YumIntelligentServiceStops {
 # game was detected, and it read results that only the Free RAM / Deep buttons write, measured 1.5 s after the
 # trim. Automatic care never recorded how its own trims went. So on the desktop a program in use was emptied,
 # grew straight back, and was emptied again every time its 60 s wait ended - for as long as the goal was missed.
-# Now every automatic trim is judged about 30 s later (RegrowJudgeSeconds): if half or more of what was taken is
-# back in the program, it is left alone for 15 minutes, then 60, then 4 hours. A program whose last trim has not
-# been judged yet is not trimmed again. The same holds while a game runs. Kept in memory only, per process.
+# Now every trim made through this engine is judged about 30 s later (RegrowJudgeSeconds): if half or more of what
+# was taken is back in the program, automatic care leaves it alone for 15 minutes, then 60, then 4 hours. A program
+# whose last trim has not been judged yet is not trimmed again automatically. That includes a trim the person asked
+# for (a forced first pass): a program that grew straight back after their click would grow back after an automatic
+# trim too. Their own clicks are never held back by it. The same holds while a game runs. Kept in memory only.
 function Get-YumTrimWatch {
     if($null -eq $script:Yum['TrimWatch']){ $script:Yum['TrimWatch']=@{} }
     $script:Yum['TrimWatch']
@@ -272,7 +274,7 @@ function Update-YumTrimWatch {
 }
 
 function Test-YumTrimWatchBlocked {
-    # $true while a program's last automatic trim waits to be judged, or while it is being left alone.
+    # $true while a program's last trim waits to be judged, or while it is being left alone.
     param([Parameter(Mandatory)][int]$ProcessId,[int64]$StartTicks=0,[datetime]$Now=(Get-Date))
     try{
         $watch=Get-YumTrimWatch; $key=[string]$ProcessId
@@ -498,6 +500,11 @@ function Invoke-YumCleanupToTarget {
     $fallbackUsed=$false
     $fallbackReducedSession=[int64]0
     $serviceStops=0
+    # 5.30.0 (#119, QA F1): count the passes that really ran. A pass skipped for the CPU safety limit, a clean
+    # already running or the cooldown still reports Success; the controller must not count such a clean as a miss.
+    $corePassesRun=0
+    $skipReason=$null
+    $assistRan=$false
     if(-not $safeOnlyRequested -and [bool]$script:Yum.Config.IntelligentServiceCleanupEnabled -and ($target-$before) -ge [double]$script:Yum.Config.IntelligentServiceStopThresholdGB){
         $serviceStops=Invoke-YumIntelligentServiceStops -AvailableGB $before -TargetGB $target
         if($serviceStops -gt 0){$freshSvc=Get-YumMemoryTelemetry;if($freshSvc){Update-YumSnapshotMemory -Memory $freshSvc;$beforeSvc=[double]$freshSvc.AvailableGB}else{$beforeSvc=$before};if($beforeSvc -ge $target){return [pscustomobject]@{Success=$true;Skipped=$false;Preview=$false;Reason='Target reached after intelligent optional-service reclamation';StopReason='Target reached';TargetShortfallGB=0;BeforeAvailableGB=$before;AfterAvailableGB=$beforeSvc;TargetGB=$target;TargetReached=$true;AvailableImprovementGB=(Get-YumGainGB -From $before -To $beforeSvc);WorkingSetReduced=0;Processes=0;ServiceStops=$serviceStops;FallbackUsed=$false;Candidates=@()}}}
@@ -509,6 +516,7 @@ function Invoke-YumCleanupToTarget {
         # automatic pass (up to minutes with an out-of-reach goal). Yield to it immediately.
         if($null -ne $script:Yum.ReclaimRequest){$stopReason='Stopped early so Free RAM now / Deep reclaim can run.';break}
         $last=Invoke-YumCleanupCore -Force:$Force -FollowUp:($pass -gt 0) -SafeOnly:$safeOnlyRequested -FallbackMode:$false
+        $lastSkipped=$false;if($last -and $last.PSObject.Properties['Skipped']){$lastSkipped=[bool]$last.Skipped}; if($last -and [bool]$last.Success -and -not $lastSkipped){$corePassesRun++}elseif($lastSkipped){$skipReason=[string]$last.Reason}
         if($last -and $last.Candidates){foreach($r in @($last.Candidates)){[void]$allRows.Add($r)}}
         if($last){$totalReduced += [int64]$last.WorkingSetReduced;$totalProcesses += [int]$last.Processes}
         if($null -eq $last -or -not $last.Success){break}
@@ -552,6 +560,7 @@ function Invoke-YumCleanupToTarget {
         $gameNow=$false;try{$sg=Get-YumSnapshotCopy;$gameNow=[bool]($sg -and $sg.Game -and $sg.Game.Detected)}catch{}
         if($assistEnabled -and -not $gameNow -and ((Get-Date)-$lastAssist).TotalSeconds -ge $assistEvery -and (Test-YumIsElevated)){
             $script:Yum.LastMemoryAreaAssist=Get-Date
+            $assistRan=$true
             $assistBefore=$afterAdaptive
             $c1=Invoke-YumNativeMemoryCommand -Command TrimSystemFileCache
             # 5.15 (audit F1): automatic care no longer flushes the modified page list. Mem Reduct and WinMemClean
@@ -585,6 +594,7 @@ function Invoke-YumCleanupToTarget {
             if($null -ne $script:Yum.ReclaimRequest){$stopReason='Stopped early so Free RAM now / Deep reclaim can run.';break}
             if(($fallbackReducedSession/1MB) -ge $fallbackSessionCapMB){$stopReason='Legacy fallback session cap reached; stopping to avoid excessive working-set churn.';break}
             $last=Invoke-YumCleanupCore -Force:$true -FollowUp:$true -SafeOnly:$false -FallbackMode:$true
+            $lastSkipped=$false;if($last -and $last.PSObject.Properties['Skipped']){$lastSkipped=[bool]$last.Skipped}; if($last -and [bool]$last.Success -and -not $lastSkipped){$corePassesRun++}elseif($lastSkipped){$skipReason=[string]$last.Reason}
             if($last -and $last.Candidates){foreach($r in @($last.Candidates)){[void]$allRows.Add($r)}}
             if($last){$totalReduced += [int64]$last.WorkingSetReduced;$totalProcesses += [int]$last.Processes;$fallbackReducedSession += [int64]$last.WorkingSetReduced}
             if($null -eq $last -or -not $last.Success){break}
@@ -609,7 +619,9 @@ function Invoke-YumCleanupToTarget {
     if($totalProcesses -gt 0){try{if(Get-Command Save-YumReclaimLearning -ErrorAction SilentlyContinue){[void](Save-YumReclaimLearning)}}catch{}}
     $reason=if($after -ge $target){if($fallbackUsed){'Target reached using adaptive cleanup + legacy fallback'}else{'Target reached'}}elseif($fallbackUsed){'Target not reached after adaptive cleanup and legacy fallback; no meaningful further reclaim was observed'}else{'Adaptive cleanup stalled before target'}
     $shortfall=Get-YumGainGB -From $after -To $target
-    return [pscustomobject]@{Success=$true;Skipped=$false;Preview=$false;Reason=$reason;StopReason=$stopReason;TargetShortfallGB=$shortfall;BeforeAvailableGB=$before;AfterAvailableGB=$after;TargetGB=$target;TargetReached=($after -ge $target);AvailableImprovementGB=(Get-YumGainGB -From $before -To $after);WorkingSetReduced=$totalReduced;Processes=$totalProcesses;ServiceStops=$serviceStops;FallbackUsed=$fallbackUsed;Candidates=$allRows.ToArray()}
+    $tried=($corePassesRun -gt 0 -or $serviceStops -gt 0 -or $assistRan)
+    if($tried){$skipReason=$null}elseif([string]::IsNullOrEmpty($skipReason)){$skipReason=$stopReason}
+    return [pscustomobject]@{Success=$true;Skipped=$false;Preview=$false;Reason=$reason;StopReason=$stopReason;TargetShortfallGB=$shortfall;BeforeAvailableGB=$before;AfterAvailableGB=$after;TargetGB=$target;TargetReached=($after -ge $target);AvailableImprovementGB=(Get-YumGainGB -From $before -To $after);WorkingSetReduced=$totalReduced;Processes=$totalProcesses;ServiceStops=$serviceStops;FallbackUsed=$fallbackUsed;CorePasses=$corePassesRun;Tried=$tried;SkipReason=$skipReason;Candidates=$allRows.ToArray()}
 }
 
 # 5.30.0 (#119): stop trying when the goal keeps being missed.
@@ -711,9 +723,21 @@ function Invoke-YumBackgroundController {
             $lastResult=Invoke-YumCleanupToTarget -Force:$false
             Publish-YumCleanupResult -Result $lastResult
             if($null -ne $script:Yum.GameSession -and -not [bool]$lastResult.Skipped){ Add-YumGameSessionTopUp -Result $lastResult }
-            $next=Get-YumCareNextWait -Miss $miss -Reached ([bool]$lastResult.TargetReached) -GainGB ([double]$lastResult.AvailableImprovementGB) -AfterGB ([double]$lastResult.AfterAvailableGB) -GoalGB $goalNow -Backoff $backoff -BeforeGB ([double]$lastResult.BeforeAvailableGB) -Valid ([bool]$lastResult.Success) -Emergency ([bool]$decision.Emergency)
-            if([bool]$next.Paused){
-                try{Write-YumLog ('Automatic care is waiting: the goal of {0:N2} GB was missed {1} times in a row and what it freed did not stay free (Available {2:N2} GB). Next try in {3:N0} min, sooner if memory gets shorter.' -f [double]$lastResult.TargetGB,[int]$next.Misses,[double]$lastResult.AfterAvailableGB,([double]$next.Seconds/60.0))}catch{}
+            # A clean in which no pass ran (CPU safety limit, a clean already running, stopped for Free RAM) is not a
+            # miss (QA F1): it gets the short wait as before and one log line with the reason.
+            $tried=$true;try{ if($null -ne $lastResult -and $lastResult.PSObject.Properties['Tried']){ $tried=[bool]$lastResult.Tried } }catch{}
+            $next=Get-YumCareNextWait -Miss $miss -Reached ([bool]$lastResult.TargetReached) -GainGB ([double]$lastResult.AvailableImprovementGB) -AfterGB ([double]$lastResult.AfterAvailableGB) -GoalGB $goalNow -Backoff $backoff -BeforeGB ([double]$lastResult.BeforeAvailableGB) -Valid ([bool]$lastResult.Success -and $tried) -Emergency ([bool]$decision.Emergency)
+            if(-not $tried -and -not [bool]$lastResult.TargetReached){
+                $why='';try{$why=[string]$lastResult.SkipReason}catch{}; if([string]::IsNullOrEmpty($why)){$why='no pass ran'}
+                # Once per reason, then at most every 10 minutes while the same reason holds (a busy CPU can last hours).
+                $skipLog=$script:Yum['CareSkipLog']; $nowSkip=Get-Date
+                if($null -eq $skipLog -or [string]$skipLog.Reason -ne $why -or ($nowSkip-[datetime]$skipLog.At).TotalMinutes -ge 10){
+                    $script:Yum['CareSkipLog']=[pscustomobject]@{Reason=$why;At=$nowSkip}
+                    try{Write-YumLog ('Automatic clean did not run: {0}. Not counted as a miss; next automatic attempt in {1:N0}s.' -f $why,[double]$next.Seconds)}catch{}
+                }
+            } elseif([bool]$next.Paused){
+                $trimmedNow=0;try{ if($lastResult.PSObject.Properties['Processes']){ $trimmedNow=[int]$lastResult.Processes } }catch{}; if($trimmedNow -gt 0){ $what='what it freed did not stay free' }else{ $what='nothing more could be freed' }
+                try{Write-YumLog ('Automatic care is waiting: the goal of {0:N2} GB was missed {1} times in a row and {2} (Available {3:N2} GB). Next try in {4:N0} min, sooner if memory gets shorter.' -f [double]$lastResult.TargetGB,[int]$next.Misses,$what,[double]$lastResult.AfterAvailableGB,([double]$next.Seconds/60.0))}catch{}
             } elseif([double]$next.Seconds -gt 0 -and [double]$next.Seconds -ne $backoff){
                 try{Write-YumLog ('Target not reachable right now (Available {0:N2} GB, target {1:N2} GB); next automatic attempt in {2:N0}s.' -f [double]$lastResult.AfterAvailableGB,[double]$lastResult.TargetGB,[double]$next.Seconds)}catch{}
             }
