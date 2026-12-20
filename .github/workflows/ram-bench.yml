@@ -5,7 +5,7 @@ name: ram-bench
 # programs, hard-fault pages, the test game's frame times. It only gives numbers; the gate is QA's.
 # It trims real programs and fills memory, so it runs here and never on anyone's PC.
 #   push to bench/**       a short run (2 passes, 60 s each): does the bench itself work
-#   push to bench-full/**  the gate run (6 passes: 1 warm-up + 5, 120 s each)
+#   push to bench-full/**  the gate run (10 passes: 1 warm-up + 9, 120 s each; QA's gate wants 8 of 10 valid per arm)
 #   push to bench-same/**  this branch's code on both sides (10 passes, 120 s each)
 #   push to bench-base/**  the last release on both sides (10 passes, 120 s each): how far two runs of one version
 #                          differ on this runner. QA sets the gate numbers from that table.
@@ -63,7 +63,7 @@ jobs:
     env:
       OLD_REF: ${{ inputs.old || (startsWith(github.ref_name, 'bench-same/') && github.sha) || 'v5.29.1' }}
       BOTH_OLD: ${{ startsWith(github.ref_name, 'bench-base/') && 'yes' || 'no' }}
-      PASSES: ${{ inputs.passes || (startsWith(github.ref_name, 'bench/') && '2') || (matrix.long && '4') || (startsWith(github.ref_name, 'bench-full/') && '6') || '10' }}
+      PASSES: ${{ inputs.passes || (startsWith(github.ref_name, 'bench/') && '2') || (matrix.long && '4') || '10' }}
       SECONDS: ${{ inputs.seconds || (startsWith(github.ref_name, 'bench/') && '60') || (matrix.long && '600') || '120' }}
       SCENARIOS: ${{ matrix.scenario }}
       TREATMENTS: ${{ matrix.long && 'Nothing,Automatic' || 'Nothing,AutomaticNothingFiled,Automatic' }}
