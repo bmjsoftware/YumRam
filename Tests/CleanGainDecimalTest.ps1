@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 <#
-5.30.0 (#116): an automatic clean counts its gain with its decimals.
+5.29.2 (#116): an automatic clean counts its gain with its decimals.
 
 The bug: [math]::Max(0,$after-$before) gives a WHOLE number in Windows PowerShell 5.1 when the first value is a
 whole-number literal and the second is worked out at run time. A gain of 0.13 GB became 0, and 0.7 GB became 1.

@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 <#
-5.30.0 (#119): automatic care no longer trims the same programs again and again.
+5.29.2 (#119): automatic care no longer trims the same programs again and again.
 
 What was wrong: with a goal the PC could not hold, automatic care emptied the same programs every minute. They grew
 straight back, and a new clean started every few seconds, for hours.
