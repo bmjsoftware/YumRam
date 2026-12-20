@@ -246,6 +246,9 @@ $metrics=@(
     @{ Name='Version''s own log: trims that emptied a program (information only)'; Get={ param($r) $r.VersionsOwnLog.EmptiedToZero } }
     @{ Name='Version''s own log: "Target not reachable" lines (information only)'; Get={ param($r) $r.VersionsOwnLog.NotReachable } }
     @{ Name='Version''s own log: "target reached" lines (information only)'; Get={ param($r) $r.VersionsOwnLog.Reached } }
+    @{ Name='Version''s own log: "Automatic care is waiting" lines (information only)'; Get={ param($r) $r.VersionsOwnLog.CareWaiting } }
+    @{ Name='Version''s own log: "Automatic clean did not run" lines, any reason (information only)'; Get={ param($r) $r.VersionsOwnLog.CleanNotRun } }
+    @{ Name='Version''s own log: "did not run" lines for the CPU safety limit (information only)'; Get={ param($r) $r.VersionsOwnLog.CleanNotRunCpu } }
     @{ Name='Version''s own log: memory-area assist runs (information only)'; Get={ param($r) $r.VersionsOwnLog.AssistRuns } }
     @{ Name='Version''s own log: identical pages the assist joined (MB, information only)'; Get={ param($r) $r.VersionsOwnLog.AssistJoinedMB } }
     @{ Name='Version''s own log: Available the assist gave (MB, information only)'; Get={ param($r) $r.VersionsOwnLog.AssistGainMB } }

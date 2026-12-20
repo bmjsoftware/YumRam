@@ -223,7 +223,10 @@ try{
     try{ $ownIds=@($programs | Where-Object { $_.Kind -ne 'Game' } | ForEach-Object { [int]$_.Process.Id }); $picked=@(Get-YumCandidateProcesses -Mode 'Balanced' | Where-Object { $ownIds -contains [int]$_.PID }); $pickable=$picked.Count; $seenAs=(@($picked | ForEach-Object { [string]$_.Risk } | Sort-Object -Unique) -join ', ') }catch{}
     $result.TestProgramsTheEngineMayClean=$pickable; $result.TestProgramsSeenAs=$seenAs; $result.FilingErrors=$script:FilingErrors
     if(-not $fileThem -and $pickable -gt 0){ $notes.Add(('The engine may clean {0} test programs although none was filed: this treatment is meant to show the engine without program trims.' -f $pickable)); $result.Valid=$false }
-    if($fileThem -and $pickable -lt ([int]$plan.Idle+[int]$plan.Busy)){ $notes.Add(('The engine may clean only {0} of the {1} idle and busy test programs: this run says little about trims.' -f $pickable,([int]$plan.Idle+[int]$plan.Busy))); $result.Valid=$false }
+    # Which test programs the engine did not pick, with what they held and their CPU since start (QA asked what trips this check).
+    $notPicked='';try{ $pickedIds=@($picked | ForEach-Object { [int]$_.PID }); $notPicked=(@($programs | Where-Object { $_.Kind -ne 'Game' -and $_.Kind -ne 'Press' -and $pickedIds -notcontains [int]$_.Process.Id } | ForEach-Object { $q=$_.Process; $q.Refresh(); $age=[math]::Max(1.0,((Get-Date)-$q.StartTime).TotalSeconds); '{0} {1:N0} MB, CPU {2:N1} %' -f $_.Kind,($q.WorkingSet64/1MB),(100.0*$q.TotalProcessorTime.TotalSeconds/[Environment]::ProcessorCount/$age) }) -join '; ') }catch{}
+    $result.TestProgramsNotPicked=$notPicked
+    if($fileThem -and $pickable -lt ([int]$plan.Idle+[int]$plan.Busy)){ $notes.Add(('The engine may clean only {0} of the {1} idle and busy test programs: this run says little about trims. Not picked: {2}.' -f $pickable,([int]$plan.Idle+[int]$plan.Busy),$(if($notPicked){$notPicked}else{'-'}))); $result.Valid=$false }
     $phases.Settle=Invoke-Phase 'Settle' $SettleSeconds
 
     # ------------------------------------------------------------ pressure
@@ -331,7 +334,9 @@ foreach($e in @($programs | Where-Object { $_.Kind -eq 'Press' })){
 $result.EngineCallMsTotal=[math]::Round($script:EngineMs,0); $result.EngineCallMsLongest=[math]::Round($script:EngineMaxMs,0); $result.EngineErrors=$script:EngineErrors; $result.CallsAfterWhichTheEngineSawNoGame=$script:GameNotSeen
 $logLines=@(); try{ if(Test-Path -LiteralPath $engineLog){ $logLines=[IO.File]::ReadAllLines($engineLog) } }catch{}
 $result.VersionsOwnLog=[ordered]@{ Lines=$logLines.Count; Trimmed=@($logLines | Where-Object { $_ -match 'Trimmed ' }).Count; EmptiedToZero=@($logLines | Where-Object { $_ -match '-> 0 MB' }).Count
-    NotReachable=@($logLines | Where-Object { $_ -match 'Target not reachable' }).Count; Reached=@($logLines | Where-Object { $_ -match '(?i)target reached' }).Count }
+    NotReachable=@($logLines | Where-Object { $_ -match 'Target not reachable' }).Count; Reached=@($logLines | Where-Object { $_ -match '(?i)target reached' }).Count
+    CareWaiting=@($logLines | Where-Object { $_ -match 'Automatic care is waiting' }).Count; CleanNotRun=@($logLines | Where-Object { $_ -match 'Automatic clean did not run' }).Count
+    CleanNotRunCpu=@($logLines | Where-Object { $_ -match 'Automatic clean did not run: CPU safety limit' }).Count }
 # The same program trimmed more than once in this run, by the version's own "Trimmed" lines: counts only.
 $trimsByProgram=@{}; foreach($line in $logLines){ if($line -match 'Trimmed .*?PID (\d+)'){ $trimsByProgram[$Matches[1]]=1+[int]$trimsByProgram[$Matches[1]] } }
 $result.VersionsOwnLog.ProgramsTrimmed=$trimsByProgram.Count; $result.VersionsOwnLog.RepeatTrims=[int](@($trimsByProgram.Values | ForEach-Object { [int]$_-1 }) | Measure-Object -Sum).Sum
