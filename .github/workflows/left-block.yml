@@ -1,0 +1,29 @@
+name: left-block
+
+# One-off (never merged), 22 Dec 2026: an internet block left by YUMRAM's VPN with nothing that names it (Q-048).
+# See .github/oneoff/left-block.ps1.
+on:
+  push:
+    branches: [ 'pr/check-left-block' ]
+
+permissions:
+  contents: read
+
+jobs:
+  block:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ 'windows-2022', 'windows-2025', 'windows-11-arm' ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Leave a block, find it, remove it
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\oneoff\left-block.ps1
+          exit $LASTEXITCODE
