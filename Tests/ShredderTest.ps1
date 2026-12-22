@@ -87,6 +87,20 @@ try{
     Assert-That ($script:Asked[1] -notmatch 'another name' -and -not (Test-Path "$tmp\one.txt") -and -not (Test-Path "$tmp\two.txt") -and $script:Said.Count -eq 1 -and $script:Said[0] -match '^Shredded 2 files') ('OK: shredded and reported: {0}' -f ($script:Said -join ' / '))
     $script:Then=0; $script:Yum['ShredBusy']=$true; Start-YumShredWork -Paths @("$tmp\none") -Command 'Not-There' -With 7 -Then { param($r,$w) $script:Then=$w; $script:Yum['ShredBusy']=$false; if($null -ne $r){ throw 'x' } }; Assert-That ((& $pump) -and $script:Then -eq 7) 'A failed run still reports back.'
     $script:Answer=$false; Invoke-YumShredAsked -Paths @("$tmp\none") -Found ([pscustomobject]@{Files=1;Bytes=1L;CloudOnly=0;Kept=0;KeptAt='';Unknown=0}); Assert-That (-not $script:Yum['ShredBusy']) 'Cancel starts nothing.'
+    # 5.29.3 (Q-060): a folder Windows does not let YUMRAM look into: said before and after, never "everything is gone".
+    New-Item -ItemType Directory "$tmp\mix\open","$tmp\mix\closed" | Out-Null; [IO.File]::WriteAllText("$tmp\mix\open\a.txt",$body); [IO.File]::WriteAllText("$tmp\mix\closed\secret.txt",$body)
+    $user=[Security.Principal.WindowsIdentity]::GetCurrent().User; $deny=New-Object Security.AccessControl.FileSystemAccessRule($user,[Security.AccessControl.FileSystemRights]::ListDirectory,[Security.AccessControl.AccessControlType]::Deny)
+    $acl=[IO.Directory]::GetAccessControl("$tmp\mix\closed"); $acl.AddAccessRule($deny); [IO.Directory]::SetAccessControl("$tmp\mix\closed",$acl)
+    try{
+        $c=Get-YumShredCount -Paths @("$tmp\mix"); Assert-That ($c.Files -eq 1 -and $c.Closed -eq 1 -and $c.ClosedAt -like '*\closed') 'Counting notices the closed folder.'
+        $q=Get-YumShredQuestion -Paths @("$tmp\mix") -Found $c; Assert-That ($q -match 'cannot open 1 folder' -and $q -match 'will NOT be shredded') 'The question says it.'
+        $r9=Invoke-YumShred -Paths @("$tmp\mix")
+        Assert-That ($r9.Shredded -eq 1 -and $r9.Closed -eq 1 -and $r9.Message -match '^NOT everything was shredded: YUMRAM could not open 1 folder.*closed.*still there\. Shredded 1 file') ('The result says it first: {0}' -f $r9.Message)
+        $r10=Invoke-YumShred -Paths @("$tmp\mix"); Assert-That ($r10.Shredded -eq 0 -and $r10.Message -match 'Nothing was shredded' -and $r10.Message -notmatch 'cannot be recovered') ('Nothing done: said. {0}' -f $r10.Message)
+    }finally{ $acl=[IO.Directory]::GetAccessControl("$tmp\mix\closed"); [void]$acl.RemoveAccessRule($deny); [IO.Directory]::SetAccessControl("$tmp\mix\closed",$acl) }
+    Assert-That ([IO.File]::ReadAllText("$tmp\mix\closed\secret.txt") -ceq $body) 'The file in it was really still there.'
+    foreach($c in 1,3){ foreach($d in $true,$false){ Assert-That ((Get-YumShredClosedText -Count $c -Where 'D:\x' -Done:$d) -match ('\b{0} folder' -f $c)) 'The sentence names the count.' } }
+    $r11=Invoke-YumShred -Paths @("$tmp\mix"); Assert-That ($r11.Closed -eq 0 -and $r11.Shredded -eq 1 -and $r11.Message -notmatch 'NOT everything' -and -not (Test-Path "$tmp\mix")) ('Open again: all of it goes. {0}' -f $r11.Message)
     # Open elsewhere: nothing happens to it, and it stays read-only.
     [IO.File]::WriteAllText("$tmp\one.txt",$body); New-Item -ItemType HardLink -Path "$tmp\two.txt" -Value "$tmp\one.txt" | Out-Null; (Get-Item "$tmp\one.txt").IsReadOnly=$true
     $lock=[IO.File]::Open("$tmp\one.txt",'Open','Read','Read'); try{ $r6=Invoke-YumShred -Paths @("$tmp\one.txt") }finally{ $lock.Dispose() }

@@ -135,6 +135,9 @@
 - **Find duplicates leaves other people's files alone.** On a PC with several accounts, a search of the whole drive could
   tick files in someone else's folders. Those folders and the shared Public folder are now left out. A file on a shared drive
   that belongs to someone else is shown, never ticked.
+- **The shredder says when it could not get to everything.** A folder Windows didn't let YUMRAM open was skipped without a
+  word, and the result still said the files cannot be recovered. YUMRAM now says so before you press OK and again in the
+  result, with the name of the folder.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

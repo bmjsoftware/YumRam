@@ -326,6 +326,7 @@ function Get-YumShredQuestion {
     $more=if($refused.Count){ "`n`nSkipped (YUMRAM never shreds these):`n"+($refused -join "`n") }else{''}
     if($cloudOnly){ $more+=("`n`n{0} of them {1} stored online only (OneDrive or another cloud): YUMRAM can only delete {2}, not overwrite {2} - there is nothing on this PC to overwrite." -f $cloudOnly,$(if($cloudOnly -eq 1){'is'}else{'are'}),$(if($cloudOnly -eq 1){'it'}else{'them'})) }
     if($kept){ $more+=("`n`n"+(Get-YumShredKeptText -Count $kept -Where $keptAt)) }
+    if($Found.PSObject.Properties['Closed'] -and [int]$Found.Closed){ $more+=("`n`n"+(Get-YumShredClosedText -Count ([int]$Found.Closed) -Where ([string]$Found.ClosedAt))) }   # 5.29.3 (Q-060)
     if($unknown){ $more+=("`n`n{0} of them {1} as {2}: Windows doesn't say whether the same file also has another name, and shredding it would destroy it there too." -f $unknown,$(if($unknown -eq 1){'stays'}else{'stay'}),$(if($unknown -eq 1){'it is'}else{'they are'})) }
     return ("Shred {0} file{1} ({2})?`n`n{3}{4}`n`nShredded files can NEVER be recovered - not from the Recycle Bin, not with recovery tools, not by YUMRAM." -f $count,$(if($count -eq 1){''}else{'s'}),(Format-YumBytes ([long]$Found.Bytes)),$list,$more)
 }
@@ -346,8 +347,8 @@ function Invoke-YumShredAsked {
         param($r,$With)
         $script:Yum['ShredBusy']=$false
         if($null -eq $r){ Show-YumMessage -Message 'The shredder stopped before it finished. Files it had not reached are untouched - shred them again to finish.' -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Error'; return }
-        try{ Show-YumToast -Text ('Shredded {0} file{1}{2}' -f $r.Shredded,$(if($r.Shredded -eq 1){''}else{'s'}),$(if($r.PSObject.Properties['CloudOnly'] -and [int]$r.CloudOnly){', {0} online-only deleted' -f [int]$r.CloudOnly}else{''})+$(if([int]$r.Kept){', {0} kept under another name' -f [int]$r.Kept}else{''})) }catch{}
-        Show-YumMessage -Message ([string]$r.Message) -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon $(if($r.Failed){'Warning'}else{'Information'})
+        try{ Show-YumToast -Text ('Shredded {0} file{1}{2}' -f $r.Shredded,$(if($r.Shredded -eq 1){''}else{'s'}),$(if($r.PSObject.Properties['CloudOnly'] -and [int]$r.CloudOnly){', {0} online-only deleted' -f [int]$r.CloudOnly}else{''})+$(if([int]$r.Kept){', {0} kept under another name' -f [int]$r.Kept}else{''})+$(if([int]$r.Closed){' - not everything'}else{''})) }catch{}
+        Show-YumMessage -Message ([string]$r.Message) -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon $(if($r.Failed -or [int]$r.Closed){'Warning'}else{'Information'})
     }
 }
 

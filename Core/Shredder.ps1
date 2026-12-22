@@ -146,10 +146,11 @@ public static class YumShredNames {
 
 function Get-YumShredCount {
     # What the question before shredding says: how many files and bytes, how many are online only, how many stay under another
-    # name that was not picked (Kept, KeptAt = one such place), and how many are left alone because Windows does not say (Unknown).
+    # name that was not picked (Kept, KeptAt = one such place), and how many are left alone because Windows does not say (Unknown),
+    # and how many folders could not be opened (Closed, ClosedAt = one of them).
     # Runs in the background: tens of thousands of files take a while (UI\DiskCleanupPage.ps1).
     param([string[]]$Paths)
-    $all=@((Get-YumShredFiles -Paths $Paths).Files); $picked=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); foreach($f in $all){ [void]$picked.Add($f) }
+    $set=Get-YumShredFiles -Paths $Paths; $all=@($set.Files); $closed=@($set.Closed); $picked=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); foreach($f in $all){ [void]$picked.Add($f) }
     $bytes=0L; $cloud=0; $unknown=0; $more=@{}
     foreach($f in $all){
         if($f.StartsWith('link:')){ continue }
@@ -164,7 +165,7 @@ function Get-YumShredCount {
         }catch{ $unknown++ }
     }
     $kept=0; $at=''; foreach($m in $more.Values){ if($m.Picked -lt $m.Names){ $kept+=$m.Picked; if(-not $at){ $at=$m.At } } }
-    return [pscustomobject]@{Files=$all.Count;Bytes=$bytes;CloudOnly=$cloud;Kept=$kept;KeptAt=[string]$at;Unknown=$unknown}
+    return [pscustomobject]@{Files=$all.Count;Bytes=$bytes;CloudOnly=$cloud;Kept=$kept;KeptAt=[string]$at;Unknown=$unknown;Closed=$closed.Count;ClosedAt=[string]($closed | Select-Object -First 1)}
 }
 
 function Remove-YumShredFile {
@@ -227,9 +228,10 @@ function Test-YumShredFolderLink {
 
 function Get-YumShredFiles {
     # Every file under the given paths (folders recursively; links are removed, never followed). Refused paths are
-    # returned separately with their reason.
+    # returned separately with their reason. Closed (5.29.3, Q-060): folders Windows did not let YUMRAM look into (or that are
+    # gone) - what is in them is not shredded, and the question and the result say so.
     param([string[]]$Paths)
-    $files=New-Object Collections.Generic.List[string]; $dirs=New-Object Collections.Generic.List[string]; $refused=New-Object Collections.Generic.List[object]
+    $files=New-Object Collections.Generic.List[string]; $dirs=New-Object Collections.Generic.List[string]; $refused=New-Object Collections.Generic.List[object]; $closed=New-Object Collections.Generic.List[string]
     foreach($p in @($Paths | Where-Object { $_ })){
         $why=Get-YumShredRefusal -Path $p
         if($why){ $refused.Add([pscustomobject]@{Path=$p;Reason=$why}); continue }
@@ -243,18 +245,27 @@ function Get-YumShredFiles {
         $dirs.Add($full)
         $stack=New-Object Collections.Generic.Stack[string]; $stack.Push($full)
         while($stack.Count){
-            $d=$stack.Pop()
-            try{ foreach($f in [IO.Directory]::GetFiles($d)){ $files.Add($f) } }catch{}
-            try{
-                foreach($s in [IO.Directory]::GetDirectories($d)){
-                    $di=New-Object IO.DirectoryInfo($s)
-                    if(Test-YumShredFolderLink -Folder $di){ $files.Add('link:'+$s); continue }
+            $d=$stack.Pop(); $inside=@(); $all=$true
+            try{ foreach($f in [IO.Directory]::GetFiles($d)){ $files.Add($f) } }catch{ $all=$false }
+            try{ $inside=@([IO.Directory]::GetDirectories($d)) }catch{ $all=$false }
+            if(-not $all){ $closed.Add($d) }
+            foreach($s in $inside){
+                try{
+                    if(Test-YumShredFolderLink -Folder (New-Object IO.DirectoryInfo($s))){ $files.Add('link:'+$s); continue }
                     $dirs.Add($s); $stack.Push($s)
-                }
-            }catch{}
+                }catch{ $closed.Add($s) }
+            }
         }
     }
-    return [pscustomobject]@{Files=$files.ToArray();Folders=$dirs.ToArray();Refused=$refused.ToArray()}
+    return [pscustomobject]@{Files=$files.ToArray();Folders=$dirs.ToArray();Refused=$refused.ToArray();Closed=$closed.ToArray()}
+}
+
+function Get-YumShredClosedText {
+    # What is said about folders YUMRAM could not look into, before asking and (-Done) in the result (5.29.3, Q-060).
+    param([int]$Count,[string]$Where='',[switch]$Done)
+    $what=$(if($Count -eq 1){'1 folder'}else{'{0} folders' -f $Count}); $at=$(if($Where){', for example {0}' -f $Where}else{''})
+    if($Done){ return ('NOT everything was shredded: YUMRAM could not open {0}{1}. What is in {2} is still there.' -f $what,$at,$(if($Count -eq 1){'it'}else{'them'})) }
+    return ('YUMRAM cannot open {0}{1}. What is in {2} will NOT be shredded.' -f $what,$at,$(if($Count -eq 1){'it'}else{'them'}))
 }
 
 function Get-YumShredKeptText {
@@ -270,7 +281,7 @@ function Get-YumShredKeptText {
 }
 
 function Invoke-YumShred {
-    # Shreds files and folders. Returns @{Shredded;Kept;Failed;Bytes;Refused;Problems;Ssd;OneDrive;Message}.
+    # Shreds files and folders. Returns @{Shredded;Kept;Closed;Failed;Bytes;Refused;Problems;Ssd;OneDrive;Message}.
     param([string[]]$Paths)
     $set=Get-YumShredFiles -Paths $Paths
     $ok=0; $bytes=0L; $problems=New-Object Collections.Generic.List[string]; $ssd=$false; $od=$false; $cloud=0
@@ -295,15 +306,17 @@ function Invoke-YumShred {
     foreach($d in @($set.Folders | Sort-Object { $_.Length } -Descending)){
         try{ if(-not @([IO.Directory]::EnumerateFileSystemEntries($d)).Count){ $tmp=Join-Path ([IO.Path]::GetDirectoryName($d)) ([guid]::NewGuid().ToString('N').Substring(0,12)); [IO.Directory]::Move($d,$tmp); [IO.Directory]::Delete($tmp,$false) } }catch{}
     }
-    $msg=if($ok -gt 0 -or ($cloud -eq 0 -and $kept -eq 0)){ 'Shredded {0} file{1} ({2:N1} MB). They cannot be recovered.' -f $ok,$(if($ok -eq 1){''}else{'s'}),($bytes/1MB) }else{ '' }
+    $closed=@($set.Closed)
+    $msg=if($ok -gt 0){ 'Shredded {0} file{1} ({2:N1} MB). {3} cannot be recovered.' -f $ok,$(if($ok -eq 1){''}else{'s'}),($bytes/1MB),$(if($ok -eq 1){'It'}else{'They'}) }elseif($cloud -eq 0 -and $kept -eq 0){ 'Nothing was shredded.' }else{ '' }
+    if($closed.Count){ $msg=((Get-YumShredClosedText -Count $closed.Count -Where ([string]$closed[0]) -Done)+' '+$msg).Trim() }   # first: it matters most
     if($cloud){ $msg=($msg+(' Only deleted, not shredded: {0} file{1} stored online only (in OneDrive or another cloud), so there was nothing on this PC to overwrite. A copy stays in the cloud''s online recycle bin - empty it there to remove {2} for good.' -f $cloud,$(if($cloud -eq 1){''}else{'s'}),$(if($cloud -eq 1){'it'}else{'them'}))).Trim() }
     if($kept){ $msg=($msg+' '+(Get-YumShredKeptText -Count $kept -Where $where -Done)).Trim() }
     if($problems.Count){ $msg+=(' {0} could not be shredded: {1}' -f $problems.Count,((@($problems) | Select-Object -First 3) -join '; ')) }
     foreach($x in $set.Refused){ $msg+=(' Not shredded: {0} - {1}.' -f $x.Path,$x.Reason) }
     if($ssd){ $msg+=' Note: this is an SSD. SSDs move data around inside themselves, so a lab could still find old pieces in the drive''s spare area; turning on BitLocker or device encryption is what fully protects an SSD.' }
     if($od -and -not $cloud){ $msg+=' Note: OneDrive keeps deleted files in its online recycle bin for 30 days - empty it at onedrive.live.com too.' }
-    try{ Write-YumLog ('Shredder: {0} file(s), {1:N0} bytes, {2} online-only deleted, {5} kept under another name, {3} problem(s), {4} refused.' -f $ok,$bytes,$cloud,$problems.Count,@($set.Refused).Count,$kept) }catch{}
-    return [pscustomobject]@{Shredded=$ok;CloudOnly=$cloud;Kept=$kept;Failed=$problems.Count;Bytes=$bytes;Refused=@($set.Refused);Problems=$problems.ToArray();Ssd=$ssd;OneDrive=$od;Message=$msg}
+    try{ Write-YumLog ('Shredder: {0} file(s), {1:N0} bytes, {2} online-only deleted, {5} kept under another name, {3} problem(s), {4} refused, {6} folder(s) could not be opened.' -f $ok,$bytes,$cloud,$problems.Count,@($set.Refused).Count,$kept,$closed.Count) }catch{}
+    return [pscustomobject]@{Shredded=$ok;CloudOnly=$cloud;Kept=$kept;Closed=$closed.Count;Failed=$problems.Count;Bytes=$bytes;Refused=@($set.Refused);Problems=$problems.ToArray();Ssd=$ssd;OneDrive=$od;Message=$msg}
 }
 
 # Right-click "Shred with YUMRAM" (files and folders, per user, no administrator). YUMRAM.exe --shred hands the paths
