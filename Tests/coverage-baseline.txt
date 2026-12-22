@@ -268,13 +268,11 @@ Get-ForegroundPid
 Publish-Aux
 Publish-Core
 # Core\Uninstaller.ps1
-Add-YumLeftoverRowText
 Add-YumUninstallHistory
 Find-YumSteamGameFolder
 Get-YumFolderPersonalHint
 Get-YumFolderSizeMB
 Get-YumFolderStats
-Get-YumLeftoverUsedFolders
 Get-YumMsiProductState
 Get-YumProgramAiSummary
 Get-YumProgramInfoCachePath

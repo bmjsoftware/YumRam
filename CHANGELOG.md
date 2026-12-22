@@ -138,6 +138,15 @@
 - **The shredder says when it could not get to everything.** A folder Windows didn't let YUMRAM open was skipped without a
   word, and the result still said the files cannot be recovered. YUMRAM now says so before you press OK and again in the
   result, with the name of the folder.
+- **Uninstalling one copy of a program leaves the other copy alone.** With the 32-bit and the 64-bit version of the same
+  program installed, removing one could also take the folder, the settings or the list entry of the other. YUMRAM now
+  tells them apart and never offers what the other copy uses.
+- **Saves and mods outside Program Files are no longer ticked for removal.** After a game in a folder such as D:\Games or in
+  a Steam library was uninstalled, its folder was ticked although only saves or mods were left in it. It is now listed
+  under Check first.
+- **"Find leftovers" only calls a folder empty when it is empty.** Folders with plug-ins or other files were ticked as safe
+  because they held no program. They now need your own tick and a question follows, and folders with parts registered in
+  Windows are left out.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

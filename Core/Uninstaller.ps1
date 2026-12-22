@@ -382,24 +382,26 @@ function Get-YumInstalledPrograms {
                     # 5.18.0: the real key (32-bit entries live under WOW6432Node) - what a backup / removal must use.
                     $entry=if($r.Hive -eq 'HKLM' -and $r.View -eq 'Registry32'){ 'HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\'+$sub }else{ '{0}\{1}\{2}' -f $r.Hive,$r.Path,$sub }
                     $problem=Get-YumUninstallEntryProblem -IsMsi $isMsi -ProductCode $(if($isMsi){$sub}else{''}) -UninstallString $un -Location (([string]$k.GetValue('InstallLocation')).Trim().Trim('"').TrimEnd('\'))
+                    $loc=([string]$k.GetValue('InstallLocation')).Trim().Trim('"').TrimEnd('\')
+                    $icon=([string]$k.GetValue('DisplayIcon')) -replace ',\s*-?\d+$','' -replace '"',''
+                    # 5.29.3 (Q-056): what each entry of a program listed twice points to - the other one may be a real second copy.
+                    $copies=@([pscustomobject]@{Name=$name;EntryPath=$entry;InstallLocation=$loc;DisplayIcon=$icon;UninstallString=$un;Broken=[bool]$problem})
                     $dedupe=('{0}|{1}' -f $name,$ver).ToLowerInvariant()
                     if($seen.ContainsKey($dedupe)){
                         # The same program listed twice (64- and 32-bit key, or all users and this account): show one
                         # line, prefer the working entry, remember the others (a stale copy stays behind after uninstall).
                         $first=$out[[int]$seen[$dedupe]]
-                        $first.OtherEntries=@(@($first.OtherEntries)+$entry)
+                        $first.OtherEntries=@(@($first.OtherEntries)+$entry); $copies=@(@($first.Copies)+$copies); $first.Copies=$copies
                         if($first.Broken -and -not $problem){ $first.OtherEntries=@(@($first.OtherEntries | Where-Object { $_ -ne $entry })+$first.EntryPath) } else { continue }
                     }
                     $kb=$k.GetValue('EstimatedSize'); $mb=if($null -ne $kb){[math]::Round([double]$kb/1024,0)}else{$null}
                     $date=$null; $d=[string]$k.GetValue('InstallDate'); if($d -match '^\d{8}$'){ try{ $date=[datetime]::ParseExact($d,'yyyyMMdd',$null) }catch{} }
-                    $loc=([string]$k.GetValue('InstallLocation')).Trim().Trim('"').TrimEnd('\')
-                    $icon=([string]$k.GetValue('DisplayIcon')) -replace ',\s*-?\d+$','' -replace '"',''
                     $adv=if($problem){ @{Advice='Broken entry';Why=($problem+' "Clean up" removes the entry (backed up first) and anything it left behind.')} }else{ Get-YumProgramAdvice -Name $name -Publisher $pub }
                     $row=[pscustomobject]@{
                         Kind='Desktop';Name=$name;Publisher=$pub;Version=$ver;SizeMB=$mb;InstallDate=$date;InstallLocation=$loc;DisplayIcon=$icon
                         UninstallString=$un;QuietUninstallString=$quiet;IsMsi=$isMsi;ProductCode=$(if($isMsi){$sub}else{''})
                         Scope=$r.Scope;RegistryPath=('{0}\{1}\{2}' -f $r.Hive,$r.Path,$sub);RegistryView=$r.View;KeyName=$sub
-                        EntryPath=$entry;OtherEntries=@();Broken=[bool]$problem
+                        EntryPath=$entry;OtherEntries=@();Copies=$copies;Broken=[bool]$problem
                         Advice=$adv.Advice;Why=$adv.Why;PackageFullName=''}
                     if($seen.ContainsKey($dedupe)){ $row.OtherEntries=$first.OtherEntries; $out[[int]$seen[$dedupe]]=$row; continue }
                     $seen[$dedupe]=$out.Count
@@ -732,6 +734,54 @@ function Test-YumLeftoverFolderAllowed {
     return $true
 }
 
+function Get-YumProgramPlaces {
+    # Where a program (or one entry of it) lives, as far as Windows' list says: its install folder, its icon and its
+    # uninstaller (lower case).
+    param($Program)
+    $get={ param([string]$N) if($Program.PSObject.Properties[$N]){ [string]$Program.$N }else{ '' } }
+    $out=New-Object System.Collections.Generic.List[string]
+    foreach($p in @((& $get 'InstallLocation'),((& $get 'DisplayIcon') -replace ',\s*-?\d+$',''),[string](Split-YumCommandLine -Command (& $get 'UninstallString')).File)){
+        if($p -and $p.Length -gt 3){ try{ [void]$out.Add(([IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($p.Trim().Trim('"')))).TrimEnd('\').ToLowerInvariant()) }catch{} }
+    }
+    return $out.ToArray()
+}
+
+function Get-YumProgramHome {
+    # The one folder a program lives in: its install folder, otherwise where its uninstaller or its icon is. '' = not known.
+    param($Program)
+    $places=@(Get-YumProgramPlaces -Program $Program); $win=([string]$env:windir).ToLowerInvariant()+'\'
+    if($Program.PSObject.Properties['InstallLocation'] -and ([string]$Program.InstallLocation).Length -gt 3 -and $places.Count){ return $places[0] }
+    foreach($p in @($places | Select-Object -Last 1)+@($places | Select-Object -First 1)){ if($p -and -not $p.StartsWith($win)){ return [IO.Path]::GetDirectoryName($p) } }
+    return ''
+}
+
+function Test-YumSameProgram {
+    # Is -Other the program that is being removed, or another one? 5.29.3 (Q-056): the 32-bit and the 64-bit copy of a program
+    # often have the same name and the same key text. They are two programs, unless both live in the same folder (one
+    # installer that wrote two entries).
+    param($Program,$Other)
+    $get={ param($O,[string]$N) if($null -ne $O -and $O.PSObject.Properties[$N]){ [string]$O.$N }else{ '' } }
+    $a=& $get $Program 'EntryPath'; $b=& $get $Other 'EntryPath'
+    if($a -and $b){
+        if($a -eq $b){ return $true }
+        if((& $get $Program 'Name') -ne (& $get $Other 'Name')){ return $false }
+        $h=Get-YumProgramHome -Program $Program
+        return [bool]($h -and $h -eq (Get-YumProgramHome -Program $Other))
+    }
+    return ((& $get $Program 'RegistryPath') -eq (& $get $Other 'RegistryPath') -and (& $get $Program 'Name') -eq (& $get $Other 'Name'))
+}
+
+function Get-YumOtherCopies {
+    # Everything in the installed list that is not -Program itself, second copies behind one line included. Entries whose
+    # program is gone are left out.
+    param($Program,$Programs)
+    foreach($o in @($Programs)){
+        if($null -eq $o){ continue }
+        if($null -eq $Program -or -not (Test-YumSameProgram -Program $Program -Other $o)){ $o }
+        if($o.PSObject.Properties['Copies']){ foreach($c in @($o.Copies)){ if($null -ne $c -and [string]$c.EntryPath -ne [string]$o.EntryPath -and -not [bool]$c.Broken -and ($null -eq $Program -or -not (Test-YumSameProgram -Program $Program -Other $c))){ $c } } }
+    }
+}
+
 function Find-YumProgramLeftovers {
     # What an uninstalled program left behind - strict name matches only. Returns rows
     # @{Type=Folder|Shortcut|Registry; Path; Display; SizeMB; Ticked; Note}.
@@ -745,11 +795,13 @@ function Find-YumProgramLeftovers {
     # Short or shared names (Git, Steam) are not searched by name; its registered install folder is still checked.
     if($null -eq $OtherPrograms){ $OtherPrograms=@(Get-YumInstalledPrograms) }
     # Folders still used by programs that remain installed (their install folder, uninstaller or icon lives there).
-    $used=New-Object System.Collections.Generic.List[string]
-    foreach($o in @($OtherPrograms)){
-        if([string]$o.RegistryPath -eq [string]$Program.RegistryPath -and [string]$o.Name -eq [string]$Program.Name){continue}
-        foreach($p in @([string]$o.InstallLocation,[string]$o.DisplayIcon,[string](Split-YumCommandLine -Command ([string]$o.UninstallString)).File)){ if($p -and $p.Length -gt 3){ try{ [void]$used.Add(([IO.Path]::GetFullPath($p.Trim('"'))).TrimEnd('\').ToLowerInvariant()) }catch{} } }
-    }
+    $others=@(Get-YumOtherCopies -Program $Program -Programs $OtherPrograms)
+    $used=@(Get-YumLeftoverUsedFolders -Except $Program -Programs $OtherPrograms)
+    # 5.29.3 (Q-056): another copy of it is still installed (32-bit next to 64-bit): what is found by name alone may be that copy's.
+    $twin=@($others | Where-Object { -not ($_.PSObject.Properties['Broken'] -and [bool]$_.Broken) -and $name -and (ConvertTo-YumCleanProgramName ([string]$_.Name)) -ieq $name }).Count -gt 0
+    $twinNote='another copy of it is still installed and may use this - look first'
+    $forced=($Program.PSObject.Properties['Forced'] -and [bool]$Program.Forced)
+    $progRoots=@(Get-YumProgramRoots)
     $running=@(); try{ $running=@(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { try{ ([string]$_.Path).ToLowerInvariant() }catch{} } | Where-Object { $_ }) }catch{}
     $forbidden=@(Get-YumLeftoverForbiddenFolders)
     $addFolder={ param([string]$Path,[string]$Why)
@@ -774,7 +826,12 @@ function Find-YumProgramLeftovers {
             $userData=($low.StartsWith(([string]$env:APPDATA).ToLowerInvariant()+'\') -or $low.StartsWith(([string]$env:LOCALAPPDATA).ToLowerInvariant()+'\') -or $low.StartsWith((Join-Path $env:USERPROFILE 'AppData\LocalLow').ToLowerInvariant()+'\')) -and $Why -ne 'its install folder' -and -not $low.StartsWith((Join-Path $env:LOCALAPPDATA 'Programs').ToLowerInvariant()+'\')
             # 5.27.8 (audit): a folder right at the top of a drive (D:\Games) may hold more than this program: listed, not ticked.
             $topLevel=(Get-YumFolderDepth -Full $full) -lt 2
-            [void]$rows.Add([pscustomobject]@{Type='Folder';Path=$full;Display=$full;SizeMB=(Get-YumFolderSizeMB -Path $full);Ticked=(-not $userData -and -not $topLevel);Note=$(if($userData){'its settings and data - may include your own files; tick if you are sure'}elseif($topLevel){'a folder at the top of a drive - check it holds only this program before ticking'}else{$Why})})
+            $st=Get-YumFolderStats -Path $full -MaxFiles 200000
+            # 5.29.3 (Q-057): a game or program outside Program Files (D:\Games\Name), or in a Steam library: its uninstaller is
+            # done, so what is still in its folder was mostly put there later - saves, mods, settings. Only an empty one is ticked.
+            $kept=($Why -eq 'its install folder' -and -not $forced -and ($st.Files -gt 0 -or $st.Unread) -and (-not @($progRoots | Where-Object { $low.StartsWith($_) }).Count -or $low -like '*\steamapps\common\*'))
+            $shared=($twin -and $Why -ne 'its install folder')
+            [void]$rows.Add([pscustomobject]@{Type='Folder';Path=$full;Display=$full;SizeMB=$st.SizeMB;Files=$st.Files;Unread=$st.Unread;Ticked=(-not $userData -and -not $topLevel -and -not $kept -and -not $shared);Note=$(if($shared){$twinNote}elseif($kept){'what is left in its folder may be your saves, mods or settings - look first'}elseif($userData){'its settings and data - may include your own files; tick if you are sure'}elseif($topLevel){'a folder at the top of a drive - check it holds only this program before ticking'}else{$Why})})
         }catch{}
     }
     if([string]$Program.Kind -ne 'Store' -and [string]$Program.InstallLocation){ & $addFolder ([string]$Program.InstallLocation) 'its install folder' }
@@ -820,7 +877,7 @@ function Find-YumProgramLeftovers {
         }
     }
     foreach($k in @($keys | Select-Object -Unique)){
-        try{ if(Test-Path -LiteralPath ('Registry::'+$k.Replace('HKCU\','HKEY_CURRENT_USER\').Replace('HKLM\','HKEY_LOCAL_MACHINE\'))){ [void]$rows.Add([pscustomobject]@{Type='Registry';Path=$k;Display=$k;SizeMB=0;Ticked=$true;Note='its settings in the registry'}) } }catch{}
+        try{ if(Test-Path -LiteralPath ('Registry::'+$k.Replace('HKCU\','HKEY_CURRENT_USER\').Replace('HKLM\','HKEY_LOCAL_MACHINE\'))){ [void]$rows.Add([pscustomobject]@{Type='Registry';Path=$k;Display=$k;SizeMB=0;Ticked=(-not $twin);Note=$(if($twin){$twinNote}else{'its settings in the registry'})}) } }catch{}
     }
     # Its entries in the installed-programs list that are still there (5.18.0: also the second copy many installers
     # write, and entries whose program Windows Installer already removed - those are safe to remove and ticked).
@@ -828,6 +885,7 @@ function Find-YumProgramLeftovers {
         $gone=(-not (Test-YumProgramStillInstalled -Program $Program)) -or ($Program.PSObject.Properties['Broken'] -and [bool]$Program.Broken) -or ($Program.PSObject.Properties['Forced'] -and [bool]$Program.Forced)
         $entries=@(@($(if($Program.PSObject.Properties['EntryPath'] -and $Program.EntryPath){[string]$Program.EntryPath}else{[string]$Program.RegistryPath}))+@($(if($Program.PSObject.Properties['OtherEntries']){$Program.OtherEntries}else{@()})) | Where-Object { $_ } | Select-Object -Unique)
         foreach($e in $entries){
+            if(@($others | Where-Object { $_.PSObject.Properties['EntryPath'] -and [string]$_.EntryPath -eq $e -and -not ($_.PSObject.Properties['Broken'] -and [bool]$_.Broken) }).Count){ continue }   # 5.29.3 (Q-056): the entry of a copy that is still installed
             try{
                 if(-not (Test-Path -LiteralPath ('Registry::'+$e.Replace('HKCU\','HKEY_CURRENT_USER\').Replace('HKLM\','HKEY_LOCAL_MACHINE\')))){ continue }
                 [void]$rows.Add([pscustomobject]@{Type='Registry';Path=$e;Display=($e+'  (its entry in the installed-programs list)');SizeMB=0;Ticked=$gone
@@ -853,8 +911,8 @@ $script:YumPersonalFileStrong=@('.sav','.save','.savegame','.sl2','.ess','.doc',
 $script:YumPersonalFileWeak=@('.txt','.rtf','.csv','.pdf','.mp4','.mov','.jpg','.jpeg','.heic','.raw','.wav','.mp3','.flac','.zip','.7z','.rar')
 function Get-YumFolderPersonalHint {
     # 5.28.4 (GitHub #21): may a program folder hold the user's own things? 'Strong': saves, office documents, password
-    # databases, mail, or a Saves / Screenshots folder. 'Weak': pictures, video, music, text, archives, a Profiles /
-    # Backups / Mods folder, or more than 4000 entries (too many to judge). '' = nothing like that. Unreadable = 'Strong'.
+    # databases, mail, or a Saves / Screenshots / Mods folder. 'Weak': pictures, video, music, text, archives, a Profiles /
+    # Backups folder, or more than 4000 entries (too many to judge). '' = nothing like that. Unreadable = 'Strong'.
     param([string]$Path)
     try{
         if(-not [IO.Directory]::Exists($Path)){ return '' }
@@ -863,8 +921,8 @@ function Get-YumFolderPersonalHint {
             $n++; if($n -gt 4000){ return 'Weak' }
             $leaf=[IO.Path]::GetFileName($f)
             if([IO.Directory]::Exists($f)){
-                if($leaf -match '^(saves?|savegames?|saved ?games|my documents|screenshots)$'){ return 'Strong' }
-                if($leaf -match '^(saved|profiles?|userdata|user data|documents|backups?|mods)$'){ $weak=$true }
+                if($leaf -match '^(saves?|savegames?|saved ?games|my documents|screenshots|mods)$'){ return 'Strong' }
+                if($leaf -match '^(saved|profiles?|userdata|user data|documents|backups?)$'){ $weak=$true }
                 continue
             }
             $ext=[IO.Path]::GetExtension($f).ToLowerInvariant()
@@ -875,6 +933,11 @@ function Get-YumFolderPersonalHint {
     }catch{ return 'Strong' }
 }
 
+function Get-YumProgramRoots {
+    # The folders programs are installed in by default (lower case, with a trailing \).
+    return @(@($env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramW6432,(Join-Path $env:LOCALAPPDATA 'Programs')) | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimEnd('\').ToLowerInvariant()+'\' } | Select-Object -Unique)
+}
+
 function Set-YumLeftoverAutoFlags {
     # 5.28.4 (GitHub #21): which leftovers "Also remove the safe leftovers" removes without a second question. Only what
     # is clearly this program's and holds nothing personal: its install folder (or a folder named after it) inside
@@ -882,7 +945,7 @@ function Set-YumLeftoverAutoFlags {
     # Windows entries, and its entry in the installed-programs list. Settings folders (AppData, ProgramData), registry
     # settings, top-of-drive and shared folders, and folders with saves or documents always stay for review.
     param($Rows)
-    $progRoots=@(@($env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramW6432,(Join-Path $env:LOCALAPPDATA 'Programs')) | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimEnd('\').ToLowerInvariant()+'\' })
+    $progRoots=@(Get-YumProgramRoots)
     $menuRoots=@(@((Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'),(Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs')) | ForEach-Object { ([string]$_).TrimEnd('\').ToLowerInvariant()+'\' })
     foreach($r in @($Rows)){
         $auto=$false
@@ -891,10 +954,10 @@ function Set-YumLeftoverAutoFlags {
             if([string]$r.Type -eq 'Folder'){
                 $inProg=@($progRoots | Where-Object { $low.StartsWith($_) }).Count -gt 0
                 $inMenu=@($menuRoots | Where-Object { $low.StartsWith($_) }).Count -gt 0
-                $hint=''; if($inProg -or $inMenu){ $hint=Get-YumFolderPersonalHint -Path ([string]$r.Path) }
+                $hint=''; if($inProg -or $inMenu -or [bool]$r.Ticked){ $hint=Get-YumFolderPersonalHint -Path ([string]$r.Path) }
                 if($hint -eq 'Strong'){
-                    # Saves or documents inside: not ticked, never removed without a look.
-                    $r.Ticked=$false; $r.Note=([string]$r.Note+' - it holds saves or documents that may be yours: look first')
+                    # Saves or documents inside: not ticked, never removed without a look (5.29.3: outside Program Files too).
+                    $r.Ticked=$false; if([string]$r.Note -notmatch 'look first'){ $r.Note=([string]$r.Note+' - it holds saves, mods or documents that may be yours: look first') }
                 }
                 $auto=[bool]$r.Ticked -and ($inProg -or $inMenu) -and -not $hint
             }
@@ -914,7 +977,7 @@ function Add-YumLeftoverRowText {
         if([string]$r.Type -in 'Task','Startup'){ $short=[string]$r.Display }
         $kind=switch([string]$r.Type){'Folder'{'Folder'};'Shortcut'{'Shortcut'};'Task'{'Scheduled task'};'Startup'{'Start-with-Windows entry'};default{'Registry'}}
         # 5.27.3: how much is inside a folder (IObit lists every file; YUMRAM shows the count and size per folder).
-        $files=if($r.PSObject.Properties['Files'] -and [int]$r.Files -gt 0){'{0:N0} files, ' -f [int]$r.Files}elseif([string]$r.Type -eq 'Folder' -and [double]$r.SizeMB -le 0){'empty, '}else{''}
+        $files=if($r.PSObject.Properties['Unread'] -and [bool]$r.Unread){'could not be read in full, '}elseif($r.PSObject.Properties['Files'] -and [int]$r.Files -gt 0){'{0:N0} files, ' -f [int]$r.Files}elseif([string]$r.Type -eq 'Folder' -and [double]$r.SizeMB -le 0){'empty, '}else{''}
         $size=if([double]$r.SizeMB -gt 0){'{0:N1} MB' -f [double]$r.SizeMB}else{''}
         $inner=('{0}{1}' -f $files,$size).Trim(' ',',')
         $r | Add-Member -NotePropertyName ShortPath -NotePropertyValue $short -Force
@@ -981,12 +1044,8 @@ function Get-YumLeftoverUsedFolders {
     param($Except=$null,$Programs=$null)
     if($null -eq $Programs){ $Programs=@(Get-YumInstalledPrograms) }
     $used=New-Object System.Collections.Generic.List[string]
-    foreach($o in @($Programs)){
-        if($null -ne $Except -and $Except.PSObject.Properties['RegistryPath'] -and $o.PSObject.Properties['RegistryPath'] -and [string]$o.RegistryPath -eq [string]$Except.RegistryPath -and [string]$o.Name -eq [string]$Except.Name){ continue }
-        $get={ param([string]$N) if($o.PSObject.Properties[$N]){ [string]$o.$N }else{ '' } }
-        foreach($p in @((& $get 'InstallLocation'),((& $get 'DisplayIcon') -replace ',\s*-?\d+$',''),[string](Split-YumCommandLine -Command (& $get 'UninstallString')).File)){
-            if($p -and $p.Length -gt 3){ try{ [void]$used.Add(([IO.Path]::GetFullPath($p.Trim('"'))).TrimEnd('\').ToLowerInvariant()) }catch{} }
-        }
+    foreach($o in @(Get-YumOtherCopies -Program $Except -Programs $Programs)){   # 5.29.3 (Q-056): a second copy counts too
+        foreach($p in @(Get-YumProgramPlaces -Program $o)){ [void]$used.Add($p) }
     }
     return $used.ToArray()
 }
@@ -996,8 +1055,8 @@ function Get-YumLeftoverUsedFolders {
 # Safety first - something is only listed when nothing still installed, running, or registered uses it:
 #  - its name does not match any installed program or publisher, no installed program, service, driver, scheduled
 #    task, start-with-Windows entry or running process points into it, and it is not a Windows or shared folder;
-#  - program folders (Program Files) are ticked only when they hold no program files (.exe) and have not changed for
-#    30 days; settings folders (AppData, ProgramData) are only listed when unchanged for 180 days and never ticked;
+#  - program folders (Program Files) are listed when they have not changed for 30 days and ticked only when they are
+#    empty (5.29.3, Q-055: plug-ins for another program hold no .exe either); settings folders (AppData, ProgramData) are only listed when unchanged for 180 days and never ticked;
 #  - shortcuts, scheduled tasks and start-with-Windows entries are listed only when the file they start is gone.
 # Removal is the same as after an uninstall: Recycle Bin, and a backup of every registry entry and task.
 $script:YumOrphanNeverPrefixes=@('microsoft','windows','msbuild','reference assemblies','dotnet','modifiablewindowsapps','internet explorer','uninstall information','package cache','packages','regid.','ssh','crashdumps','d3dscache','connecteddevicesplatform','comms','placeholdertilelogofolder','publishers','virtualstore','isolatedstorage','squirreltemp','pip','npm-cache','fontconfig','history','inetcache','elevateddiagnostics','assembly','deliveryoptimization','usoshared','usoprivate','ssh','gamedvr','peernetworking','backup','identities','media player','yumram','nuget','nvidia','amd','intel','realtek','dell','hp','lenovo','asus','packageinstaller','winget','mozilla','google','adobe','apple','oracle','java','python','node','git','steam','epic','riot','valve','discord','spotify','zoom','teams','onedrive','skype','office','edge','chrome','opera','brave','vivaldi','firefox','common files','common','installshield','softwaredistribution','diagnostics','desktop.ini','temp','tmp','cache','logs','log','programs','start menu','default','public','all users')
@@ -1018,15 +1077,16 @@ function Test-YumLocalFileMissing {
 function Get-YumFolderStats {
     # Size, file count, whether it holds programs (.exe), and when anything in it last changed - one pass.
     param([string]$Path,[int]$MaxFiles=20000)
-    $s=[int64]0;$n=0;$exe=0;$newest=[datetime]::MinValue
+    # Unread = a folder in it could not be opened, so the numbers are not all of it.
+    $s=[int64]0;$n=0;$exe=0;$unread=$false;$newest=[datetime]::MinValue
     try{ $newest=[IO.Directory]::GetLastWriteTime($Path) }catch{}
     try{
         foreach($f in [IO.Directory]::EnumerateFiles($Path,'*',[IO.SearchOption]::AllDirectories)){
             try{ $fi=New-Object IO.FileInfo($f); $s+=$fi.Length; if($fi.LastWriteTime -gt $newest){ $newest=$fi.LastWriteTime }; if($fi.Extension -ieq '.exe'){ $exe++ } }catch{}
             if(++$n -ge $MaxFiles){ break }
         }
-    }catch{}
-    return [pscustomobject]@{SizeMB=[math]::Round($s/1MB,1);Files=$n;Exe=$exe;Newest=$newest;Capped=($n -ge $MaxFiles)}
+    }catch{ $unread=$true }
+    return [pscustomobject]@{SizeMB=[math]::Round($s/1MB,1);Files=$n;Exe=$exe;Newest=$newest;Capped=($n -ge $MaxFiles);Unread=$unread}
 }
 function Get-YumTaskLaunches {
     # Scheduled tasks outside \Microsoft\ and the file each one starts.
@@ -1057,11 +1117,31 @@ function Get-YumRunEntries {
 function New-YumTaskLeftoverRow { param($Task,[string]$Note) return [pscustomobject]@{Type='Task';Path=($Task.TaskPath+$Task.Name);Display=('Scheduled task: '+$Task.Name);SizeMB=0;Ticked=$true;Note=$Note;TaskPath=$Task.TaskPath;TaskName=$Task.Name} }
 function New-YumRunLeftoverRow { param($Entry,[string]$Note) return [pscustomobject]@{Type='Startup';Path=($Entry.Key+'\'+$Entry.Value);Display=('Starts with Windows: '+$Entry.Value);SizeMB=0;Ticked=$true;Note=$Note;Key=$Entry.Key;Value=$Entry.Value} }
 
+function Get-YumRegisteredParts {
+    # Files Windows has registered as parts of programs (COM parts such as right-click menus, codecs and plug-ins, App Paths)
+    # and the folders in PATH: something may still load them although no installed program owns the folder (5.29.3, Q-055).
+    $out=New-Object System.Collections.Generic.HashSet[string]
+    foreach($hive in 'LocalMachine','CurrentUser'){ foreach($view in 'Registry64','Registry32'){
+        $base=$null
+        try{
+            $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$hive,[Microsoft.Win32.RegistryView]$view)
+            $ids=$base.OpenSubKey('SOFTWARE\Classes\CLSID')
+            if($null -ne $ids){ try{ foreach($id in $ids.GetSubKeyNames()){ foreach($n in 'InprocServer32','LocalServer32'){
+                $k=$null; try{ $k=$ids.OpenSubKey($id+'\'+$n); if($null -ne $k){ $v=[string]$k.GetValue(''); if($v.Length -gt 3){ [void]$out.Add($(if($n -eq 'LocalServer32'){[string](Split-YumCommandLine -Command $v).File}else{$v.Trim('"')})) } } }catch{}finally{ if($null -ne $k){ $k.Dispose() } }
+            } } }finally{ $ids.Dispose() } }
+            $apps=$base.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths')
+            if($null -ne $apps){ try{ foreach($id in $apps.GetSubKeyNames()){ $k=$null; try{ $k=$apps.OpenSubKey($id); $v=[string]$k.GetValue(''); if($v.Length -gt 3){ [void]$out.Add($v.Trim('"')) } }catch{}finally{ if($null -ne $k){ $k.Dispose() } } } }finally{ $apps.Dispose() } }
+        }catch{}finally{ if($null -ne $base){ $base.Dispose() } }
+    } }
+    foreach($t in 'Machine','User'){ foreach($p in ([string][Environment]::GetEnvironmentVariable('PATH',$t)).Split(';')){ if($p.Trim().Length -gt 3){ [void]$out.Add($p.Trim().Trim('"')) } } }
+    return @($out)
+}
 function Find-YumOrphanLeftovers {
     # Returns the same rows as Find-YumProgramLeftovers, plus Program (who left it, when known).
-    # -Roots / -MenuFolders / -NoSystem: for tests (other folders; skip services, tasks and startup entries).
+    # -Roots / -MenuFolders / -NoSystem / -Registered: for tests (other folders; skip services, tasks, startup entries and
+    # registered parts; these registered parts instead).
     # -Progress (synchronized hashtable): Current / Done / Total for the page's progress strip.
-    param($Programs=$null,[int]$MaxSeconds=90,$Roots=$null,$MenuFolders=$null,[switch]$NoSystem,[hashtable]$Progress)
+    param($Programs=$null,[int]$MaxSeconds=90,$Roots=$null,$MenuFolders=$null,[switch]$NoSystem,[hashtable]$Progress,[string[]]$Registered=@())
     $sw=[Diagnostics.Stopwatch]::StartNew()
     $step={ param([string]$Text,[int]$Done) if($null -ne $Progress){ $Progress.Current=$Text; $Progress.Done=$Done } }
     if($null -ne $Progress){ $Progress.Total=10 }
@@ -1072,6 +1152,7 @@ function Find-YumOrphanLeftovers {
     $used=New-Object System.Collections.Generic.List[string]
     $addUsed={ param([string]$P) try{ $p=[Environment]::ExpandEnvironmentVariables(([string]$P).Trim().Trim('"')); if($p.Length -gt 3 -and $p -match '^[A-Za-z]:\\'){ $full=([IO.Path]::GetFullPath($p)).TrimEnd('\').ToLowerInvariant(); [void]$used.Add($full) } }catch{} }
     $keys=New-Object System.Collections.Generic.HashSet[string]
+    foreach($c in @(Get-YumOtherCopies -Program $null -Programs $Programs)){ foreach($p in @(Get-YumProgramPlaces -Program $c)){ & $addUsed $p } }   # 5.29.3 (Q-056): second copies too
     foreach($o in @($Programs)){
         foreach($p in @([string]$o.InstallLocation,([string]$o.DisplayIcon -replace ',\s*-?\d+$',''),[string](Split-YumCommandLine -Command ([string]$o.UninstallString)).File)){ & $addUsed $p }
         foreach($n in @([string]$o.Name,(ConvertTo-YumCleanProgramName ([string]$o.Name)),(ConvertTo-YumCleanPublisher ([string]$o.Publisher)))){ $k=ConvertTo-YumNameKey $n; if($k.Length -ge 4){ [void]$keys.Add($k) } }
@@ -1081,7 +1162,9 @@ function Find-YumOrphanLeftovers {
         try{ foreach($s in @(Get-CimInstance Win32_Service -ErrorAction Stop)){ & $addUsed ([string](Split-YumCommandLine -Command ([string]$s.PathName)).File) } }catch{}
         try{ foreach($s in @(Get-CimInstance Win32_SystemDriver -ErrorAction Stop)){ & $addUsed ([string]$s.PathName -replace '^\\\?\?\\','') } }catch{}
         $tasks=@(Get-YumTaskLaunches); $runs=@(Get-YumRunEntries)
+        $Registered=@(Get-YumRegisteredParts)
     }
+    foreach($p in @($Registered)){ & $addUsed $p }
     foreach($t in $tasks){ & $addUsed $t.File }; foreach($r in $runs){ & $addUsed $r.File }
     try{ foreach($pr in @(Get-Process -ErrorAction SilentlyContinue)){ try{ & $addUsed ([string]$pr.Path) }catch{} } }catch{}
     # Programs YUMRAM uninstalled before (uninstall-history.txt): a folder with that name is surely theirs.
@@ -1130,15 +1213,15 @@ function Find-YumOrphanLeftovers {
                 $age=($now-$st.Newest).TotalDays
                 if($r.Kind -eq 'Program'){
                     if($age -lt 30 -and -not $byHistory){ continue }
-                    $tick=($st.Exe -eq 0 -and -not $st.Capped)
-                    $note=if($byHistory){'left by {0}, which was uninstalled' -f $removed[$key].Name}elseif($st.Exe -gt 0){'holds programs that no installed program owns - maybe one copied here without installing: check before removing'}else{'program folder no installed program owns'}
+                    $tick=($st.Files -eq 0 -and -not $st.Unread)   # 5.29.3 (Q-055): only a really empty one
+                    $note=if($byHistory){'left by {0}, which was uninstalled' -f $removed[$key].Name}elseif($st.Exe -gt 0){'holds programs that no installed program owns - maybe one copied here without installing: check before removing'}elseif($tick){'empty program folder no installed program owns'}else{'program folder no installed program owns - may hold plug-ins or files another program uses: check before removing'}
                 } else {
                     if($age -lt 180 -and -not $byHistory){ continue }
                     if($st.SizeMB -lt 0.05 -and $st.Files -gt 0 -and -not $byHistory){ continue }
                     $tick=$false
                     $note=if($byHistory){'settings of {0}, which was uninstalled - may include your own files' -f $removed[$key].Name}else{'settings no installed program owns, unchanged for {0} - may include your own files (saves, templates): tick if you are sure' -f $(if($age -ge 365){'{0:N0} years' -f [math]::Floor($age/365)}else{'{0:N0} months' -f [math]::Floor($age/30)})}
                 }
-                [void]$rows.Add([pscustomobject]@{Type='Folder';Path=$d;Display=$d;SizeMB=$st.SizeMB;Files=$st.Files;Ticked=$tick;Note=$note})
+                [void]$rows.Add([pscustomobject]@{Type='Folder';Path=$d;Display=$d;SizeMB=$st.SizeMB;Files=$st.Files;Unread=$st.Unread;Ticked=$tick;Note=$note})
             }catch{}
         }
     }

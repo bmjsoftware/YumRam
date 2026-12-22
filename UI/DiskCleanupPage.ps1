@@ -519,7 +519,7 @@ function Start-YumOrphanScan {
             $st.Ui.Summary.Text='Nothing found - programs removed earlier cleaned up after themselves.'
         } else {
             $mb=Get-YumSum -Items $rows -Property SizeMB
-            $st.Ui.Summary.Text=('{0} things left by removed programs{1}. Ticked: safe - empty program folders, and shortcuts, tasks and start-with-Windows entries whose program is gone. Unticked: settings folders (they can hold game saves or your own files) and folders with programs in them - tick only what you recognise. Click a column title to sort.' -f $rows.Count,$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''}))
+            $st.Ui.Summary.Text=('{0} things left by removed programs{1}. Ticked: safe - empty folders, and shortcuts, tasks and start-with-Windows entries whose program is gone. Unticked: settings folders (they can hold game saves or your own files) and program folders that still hold something, such as plug-ins another program uses - tick only what you recognise. Click a column title to sort.' -f $rows.Count,$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''}))
         }
         $st.Ui.Details.Text=$(if($failed){ 'Leftover scan: could not finish. Press it again to try once more.' }else{ 'Leftover scan: {0} found.' -f $rows.Count })
     })
