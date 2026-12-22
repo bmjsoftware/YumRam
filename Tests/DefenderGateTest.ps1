@@ -24,13 +24,17 @@ $iTest=$s.IndexOf('https://secure.eicar.org/'); $iScan=$s.IndexOf("@('YUMRAM.exe
 Assert-That ($iTest -gt 0 -and $iScan -gt $iTest) 'The test file must be found before the release is scanned.'
 Assert-That ($s.Contains("`$state='Error'") -and $s.Contains("`$r.Code -eq 0 -and `$r.Text -match 'found no threats'")) 'Only a clear "no threats" counts as clean.'
 
-# On anybody's own PC it refuses before it does anything.
-$ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'; $saved=$env:GITHUB_ACTIONS; $eap=$ErrorActionPreference
-try{
-    $env:GITHUB_ACTIONS=''; $ErrorActionPreference='Continue'
-    $o=& $ps -NoProfile -ExecutionPolicy Bypass -File $p -Dir (Join-Path $env:TEMP 'nothing-here') -Version 9.9.9 2>&1; $code=$LASTEXITCODE
-}finally{ $env:GITHUB_ACTIONS=$saved; $ErrorActionPreference=$eap }
-Assert-That ($code -ne 0 -and ((($o | ForEach-Object { "$_" }) -join ' ') -replace '\s+',' ') -match 'runs only on a GitHub Actions') 'It refuses to run on a PC.'
+# On anybody's own PC it refuses before it does anything: the check is its first command.
+$iRefuse=$s.IndexOf("if([string]`$env:GITHUB_ACTIONS -ne 'true'){ throw "); $iFirst=$s.IndexOf('$work=Join-Path')
+Assert-That ($iRefuse -gt 0 -and $iRefuse -lt $iFirst -and $iFirst -lt $s.IndexOf('Get-MpPreference')) 'The refusal comes before anything else.'
+if([string]$env:GITHUB_ACTIONS -eq 'true'){   # the script itself is only ever started on GitHub's machine, here as if it were a PC
+    $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'; $saved=$env:GITHUB_ACTIONS; $eap=$ErrorActionPreference
+    try{
+        $env:GITHUB_ACTIONS=''; $ErrorActionPreference='Continue'
+        $o=& $ps -NoProfile -ExecutionPolicy Bypass -File $p -Dir (Join-Path $env:TEMP 'nothing-here') -Version 9.9.9 2>&1; $code=$LASTEXITCODE
+    }finally{ $env:GITHUB_ACTIONS=$saved; $ErrorActionPreference=$eap }
+    Assert-That ($code -ne 0 -and ((($o | ForEach-Object { "$_" }) -join ' ') -replace '\s+',' ') -match 'runs only on a GitHub Actions') 'It refuses to run on a PC.'
+}
 
 # The check of the gate itself never scans a pull request's own build.
 $g=[IO.File]::ReadAllText((Join-Path $repoRoot '.github\workflows\defender-gate.yml'))

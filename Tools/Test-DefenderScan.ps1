@@ -14,6 +14,9 @@ If a release file is found: nothing is published. The file goes to Microsoft for
 repeated until one gets past. Once Microsoft has cleared it, the release workflow is started again for the same tag. The
 build is reproducible, so it publishes exactly the files that were checked.
 
+A pass is not a promise: it says what this machine found with today's definitions. A home PC, with real-time protection
+and its own cloud check, can still decide differently, today or later.
+
 Runs only on GitHub's throwaway machines: scanning a release file on somebody's own PC can make Defender remove the
 YUMRAM installed there.
   -Dir dist -Version 5.29.3    scan the zip, everything in it, and the installer
@@ -64,11 +67,12 @@ try{
     if($u.Code -ne 0){ $u=Invoke-Mp @('-SignatureUpdate','-MMPC') }
     if($u.Code -ne 0){ throw ("Defender's definitions could not be updated (code {0}): {1}" -f $u.Code,$u.Text) }
     $mp=Get-MpCmdRun   # an update can bring a newer scanner
-    $s=Get-MpComputerStatus; $left=@((Get-MpPreference).ExclusionPath | Where-Object { $_ })
+    $s=Get-MpComputerStatus; $now=Get-MpPreference; $left=@($now.ExclusionPath | Where-Object { $_ })
     Say ('Defender: definitions {0} ({1:yyyy-MM-dd HH:mm}), engine {2}' -f $s.AntivirusSignatureVersion,$s.AntivirusSignatureLastUpdated,$s.AMEngineVersion)
     if(-not $s.AMServiceEnabled -or -not $s.AntivirusEnabled){ throw 'Defender is switched off on this machine, so the release cannot be checked.' }
     if(((Get-Date)-$s.AntivirusSignatureLastUpdated).TotalHours -gt 48){ throw 'Defender''s definitions are more than two days old, so the release cannot be checked.' }
-    if($left.Count){ throw ('Defender still skips: {0}' -f ($left -join ', ')) }
+    if($left.Count){ throw ('Not checked: Defender still skips {0}' -f ($left -join ', ')) }
+    if($now.DisableArchiveScanning -or [int]$now.MAPSReporting -eq 0 -or $now.DisableBlockAtFirstSeen){ throw ('Not checked: Defender''s normal settings did not come back (archives off {0}, cloud {1}, first-seen check off {2}).' -f $now.DisableArchiveScanning,$now.MAPSReporting,$now.DisableBlockAtFirstSeen) }
     $maps=Invoke-Mp @('-ValidateMapsConnection')
     Say ('Cloud check: {0}' -f $(if($maps.Code -eq 0){'reachable'}else{'NOT reachable (code '+$maps.Code+') - only the definitions on this machine were used'}))
 
