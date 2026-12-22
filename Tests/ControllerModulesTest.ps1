@@ -21,6 +21,7 @@ $notLoaded=[ordered]@{
     'Start-YumControllerWorker' ='starts the worker itself - called from the window (Start-YumControllerTimer, Request-YumSafeOptimization)'
     'Exit-YumApp'               ='Receive-YumQuitSignal runs on the window''s timer (Updates.ps1 is loaded for Guard''s updater check)'
     'Install-YumProtectedCopy'  ='Invoke-YumApplyStagedUpdate runs from the window when an update is installed'
+    'Format-YumBytes'           ='Get-YumRecycleBinNote (Config.ps1) is asked by the window before several copies are removed, never by the worker'
     'Test-YumRunningProtected'  ='Invoke-YumApplyStagedUpdate runs from the window when an update is installed'
 }
 

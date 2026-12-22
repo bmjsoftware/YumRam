@@ -12,7 +12,7 @@ $repoRoot=Split-Path -Parent $PSScriptRoot
 Initialize-YumConfig; $script:Yum.Config.Logging=$false
 . (Join-Path $repoRoot 'Core\DiskCleanup.ps1'); . (Join-Path $repoRoot 'Core\Duplicates.ps1')
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw $Message } }
-$tmp=Join-Path $env:TEMP ('yum-dupsafe-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory "$tmp\a","$tmp\b" | Out-Null
+$tmp=Join-Path ([IO.Path]::GetFullPath($env:TEMP)) ('yum-dupsafe-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory "$tmp\a","$tmp\b" | Out-Null
 $letter=[IO.Path]::GetPathRoot($tmp).Substring(0,2).ToUpperInvariant()
 $rnd=New-Object Random 51
 try{

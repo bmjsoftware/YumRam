@@ -8,7 +8,7 @@ $root=Split-Path -Parent $PSScriptRoot
 Initialize-YumConfig
 $script:Yum.Config.Logging=$false
 function Assert-That([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
-$tag=[guid]::NewGuid().ToString('N').Substring(0,8); $box=Join-Path $env:TEMP ('yum-copies-'+$tag)
+$tag=[guid]::NewGuid().ToString('N').Substring(0,8); $box=Join-Path ([IO.Path]::GetFullPath($env:TEMP)) ('yum-copies-'+$tag)
 $reg="HKCU:\Software\ZzqTwin$tag"; $oldPf=$env:ProgramFiles; $oldPf86=${env:ProgramFiles(x86)}; $oldPfW=$env:ProgramW6432
 try{
     # 1. Two copies (Q-056): same name, same key text, one in each Program Files.
