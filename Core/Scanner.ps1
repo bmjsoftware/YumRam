@@ -1,6 +1,7 @@
 ﻿#requires -Version 5.1
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
+if(-not (Get-Command Get-YumPartClaim -ErrorAction SilentlyContinue)){ . (Join-Path $PSScriptRoot 'PartClaims.ps1') }   # 5.29.3 (Q-095)
 function Get-YumStableIntelligenceKeyFromValues {
     param([string]$Source,[string]$Name,[string]$Path,[string]$Publisher,[string]$PackageFullName='')
     $sourceText=([string]$Source).Trim().ToLowerInvariant();$nameText=([string]$Name).Trim().ToLowerInvariant();$pathText=([string]$Path).Trim().ToLowerInvariant();$publisherText=([string]$Publisher).Trim().ToLowerInvariant();$pkg=([string]$PackageFullName).Trim().ToLowerInvariant()
@@ -39,12 +40,12 @@ function Initialize-YumScannerPublisherCache {
             $ps=[powershell]::Create();$ps.RunspacePool=$pool
             [void]$ps.AddScript({param($files)
                 foreach($f in $files){
-                    $publisher='Unknown';$company='';$product='';$signature='Unknown';$thumb=''
+                    $publisher='Unknown';$company='';$product='';$signature='Unknown';$thumb='';$sn=''
                     if(Test-Path -LiteralPath $f){
                         try{$vi=[Diagnostics.FileVersionInfo]::GetVersionInfo($f);$company=[string]$vi.CompanyName;$product=[string]$vi.ProductName;if(-not [string]::IsNullOrWhiteSpace($company)){$publisher=$company}}catch{}
                         try{$sig=Get-AuthenticodeSignature -FilePath $f -ErrorAction Stop;$signature=[string]$sig.Status;if($sig.SignerCertificate){try{$thumb=[string]$sig.SignerCertificate.Thumbprint}catch{};$sn=[string]$sig.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false);if($sn -and $publisher -eq 'Unknown'){$publisher=$sn}}}catch{}
                     }
-                    [pscustomobject]@{Path=$f;Publisher=$publisher;Company=$company;Product=$product;Signature=$signature;SignerThumbprint=$thumb}
+                    [pscustomobject]@{Path=$f;Publisher=$publisher;Company=$company;Product=$product;Signature=$signature;Signer=$sn;SignerThumbprint=$thumb}
                 }
             }).AddArgument($part)
             $jobs+=@{PS=$ps;Handle=$ps.BeginInvoke()}
@@ -60,8 +61,9 @@ function Get-YumScannerPublisherInfo {
     $product = ''
     $signature = 'Unknown'
     $signerThumbprint = ''
+    $signedPublisher = ''
     if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
-        return [pscustomobject]@{ Path=$Path; Publisher=$publisher; Company=$company; Product=$product; Signature=$signature; SignerThumbprint=$signerThumbprint }
+        return [pscustomobject]@{ Path=$Path; Publisher=$publisher; Company=$company; Product=$product; Signature=$signature; Signer=$signedPublisher; SignerThumbprint=$signerThumbprint }
     }
     try {
         $vi = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
@@ -80,7 +82,7 @@ function Get-YumScannerPublisherInfo {
             }
         }
     } catch {}
-    $meta=[pscustomobject]@{ Path=$Path; Publisher=$publisher; Company=$company; Product=$product; Signature=$signature; SignerThumbprint=$signerThumbprint }
+    $meta=[pscustomobject]@{ Path=$Path; Publisher=$publisher; Company=$company; Product=$product; Signature=$signature; Signer=$signedPublisher; SignerThumbprint=$signerThumbprint }
     $script:YumScannerMetaCache[$Path.ToLowerInvariant()]=$meta
     $meta
 }
@@ -96,25 +98,19 @@ function Test-YumScannerNameMatch {
 }
 
 function Test-YumScannerProtectedProcess {
-    param([string]$Name,[string]$Path,[string]$Company,[int]$ProcessId,[int]$ForegroundPid,[int]$GamePid)
+    # Unproven (Q-095): it says it is part of Windows, security or hardware software, and nothing shows that it is.
+    param([string]$Name,[string]$Path,[string]$Company,[int]$ProcessId,[int]$ForegroundPid,[int]$GamePid,[string]$Signature='',[string]$Signer='')
     if ($ProcessId -gt 0 -and $ProcessId -eq $ForegroundPid) { return @{ Protected=$true; Reason='Foreground application'; Category='Protected' } }
     if ($ProcessId -gt 0 -and $ProcessId -eq $GamePid) { return @{ Protected=$true; Reason='Active game'; Category='Games' } }
-    $n=[string]$Name
     $p=([string]$Path).ToLowerInvariant()
     $c=[string]$Company
-    if ($n -match '^(Idle|System|Registry|smss|csrss|wininit|services|lsass|svchost|winlogon|dwm|explorer|sihost|ctfmon|RuntimeBroker|StartMenuExperienceHost|SearchHost|SearchIndexer|ShellExperienceHost|fontdrvhost|conhost|spoolsv|dllhost|WmiPrvSE)$') {
-        return @{Protected=$true;Reason='Windows core process';Category='Protected'}
-    }
-    if ($p -like 'c:\windows\*' -or $p -like 'c:\program files\windowsapps\*') {
+    $claim=Get-YumPartClaim -Name $Name -Path $Path -Company $Company -Signature $Signature -Signer $Signer
+    if ($claim.Kind -eq 'Windows' -and $claim.Proven) { return @{Protected=$true;Reason='Windows core process';Category='Protected'} }
+    if (-not ($claim.Kind -and -not $claim.Proven) -and (($p -like 'c:\windows\*' -and $p -notlike 'c:\windows\temp\*') -or $p -like 'c:\program files\windowsapps\*')) {
         if ($c -match 'Microsoft|Windows') { return @{Protected=$true;Reason='Microsoft/Windows component';Category='Protected'} }
     }
-    if ($n -match 'MsMpEng|SecurityHealth|Antimalware|Defender|Malwarebytes|CrowdStrike|Sentinel|ESET|Bitdefender|Avast|AVG|Sophos|McAfee|Webroot') {
-        return @{Protected=$true;Reason='Security software';Category='Protected'}
-    }
-    if ($p -match '\\system32\\drivers\\|\\program files\\.*(nvidia|amd|intel|realtek|logitech|corsair)' -or $c -match 'NVIDIA|Advanced Micro Devices|AMD|Intel|Realtek|Logitech|Corsair') {
-        return @{Protected=$true;Reason='Driver or hardware component';Category='Protected'}
-    }
-    return @{Protected=$false;Reason='';Category='Apps'}
+    if ($claim.Kind -and $claim.Proven) { return @{Protected=$true;Reason=$(if($claim.Kind -eq 'Security'){'Security software'}else{'Driver or hardware component'});Category='Protected'} }
+    return @{Protected=$false;Reason='';Category='Apps';Unproven=[bool]$claim.Kind;SignedBy=[string]$claim.SignedBy;Text=[string]$claim.Text}
 }
 
 function Get-YumScannerProcessRows {
@@ -177,7 +173,8 @@ function Get-YumScannerProcessRows {
             if($p.Id -eq $GamePid){$game=$true}
             elseif(Test-YumScannerNameMatch -Name $p.ProcessName -Names $KnownGames){$game=$true}
             elseif(([string]$path).ToLowerInvariant() -match '\\steamapps\\common\\|\\epic games\\|\\riot games\\|\\battle\.net\\|\\ubisoft game launcher\\|\\games\\'){$game=$true}
-            $protection=Test-YumScannerProtectedProcess -Name $p.ProcessName -Path $path -Company $meta.Company -ProcessId ([int]$p.Id) -ForegroundPid $ForegroundPid -GamePid $GamePid
+            $protection=Test-YumScannerProtectedProcess -Name $p.ProcessName -Path $path -Company $meta.Company -ProcessId ([int]$p.Id) -ForegroundPid $ForegroundPid -GamePid $GamePid -Signature ([string]$meta.Signature) -Signer ([string]$meta.Signer)
+            $unproven=(-not $protection.Protected -and -not $game -and [bool]$protection.Unproven)
             $optional=Test-YumScannerNameMatch -Name $p.ProcessName -Names $OptionalApps
             $risk='Review'
             $category='Apps'
@@ -205,12 +202,18 @@ function Get-YumScannerProcessRows {
             if($identityUnknown) {
                 $category='Unknown';$risk='Unknown';$reason=if([string]::IsNullOrWhiteSpace($path)){'Executable identity/path unavailable'}else{'Unsigned or untrusted executable with no verified publisher identity'};$score=10
             }
+            # Q-095: it calls itself Windows, a security program or a hardware maker, and that isn't shown. Signed by somebody
+            # else: a program to look at. No valid signature: not known (never managed automatically, and looked up).
+            elseif($unproven) {
+                if([string]$protection.SignedBy){ $category='Apps';$risk='Review';$score=5 }else{ $category='Unknown';$risk='Unknown';$score=10 }
+                $reason=[string]$protection.Text
+            }
             [void]$rows.Add([pscustomobject]@{
                 Source='Process';Name=[string]$p.ProcessName;Process=[string]$p.ProcessName;PID=[int]$p.Id
                 MemoryMB=$memoryMB;CPU=$cpu;CPUTimeSeconds=[math]::Round($cpuTimeSeconds,1);ParentPID=$parentPid;SessionId=$(try{[int]$p.SessionId}catch{0})
                 Publisher=[string]$meta.Publisher;Company=[string]$meta.Company;Product=[string]$meta.Product;Signature=[string]$meta.Signature;SignerThumbprint=[string]$meta.SignerThumbprint;Path=[string]$path
                 IdentityState=if($risk -eq 'Unknown'){if([string]::IsNullOrWhiteSpace($path)){'Missing'}elseif([string]$meta.Signature -eq 'NotSigned'){'Unsigned'}else{'Untrusted'}}else{'Identified'};IdentityConfidence=if($risk -eq 'Unknown'){25}elseif($risk -eq 'Protected'){98}else{75};UnknownReason=if($risk -eq 'Unknown'){$reason}else{''};AutoResearchEligible=($risk -eq 'Unknown');
-                Risk=$risk;Category=$category;Score=$score;Reason=$reason;Foreground=($p.Id -eq $ForegroundPid);Game=$game;Optional=$optional
+                Risk=$risk;Category=$category;Score=$score;Reason=$reason;Foreground=($p.Id -eq $ForegroundPid);Game=$game;Optional=$optional;ClaimUnproven=$unproven
             })
             try{ Set-YumScannerKnownApp -Row $rows[$rows.Count-1] -Name ([string]$p.ProcessName) -Path ([string]$path) -Publisher ([string]$meta.Publisher) }catch{}
         } catch { if($scanErrors.Count -lt 25){[void]$scanErrors.Add(('Process {0}: {1}' -f $p.Id,$_.Exception.Message))} }
@@ -432,7 +435,7 @@ function Set-YumScannerKnownApp {
     if($null -eq $known){return}
     # A name alone proves nothing: an unidentified (unsigned / no publisher) file only gets a hint and stays
     # Unknown (never managed automatically, still researched).
-    if([string]$Row.Risk -eq 'Unknown'){ $Row.Reason=('Named like {0}, but the file''s publisher could not be verified. {1}' -f $known.Label,[string]$Row.Reason); return }
+    if([string]$Row.Risk -eq 'Unknown' -or ($null -ne $Row.PSObject.Properties['ClaimUnproven'] -and [bool]$Row.ClaimUnproven)){ $Row.Reason=('Named like {0}, but the file''s publisher could not be verified. {1}' -f $known.Label,[string]$Row.Reason); return }
     if(-not ([string]$Row.Risk -eq 'Protected' -and [string]$Row.Reason -match 'Foreground|Active game|Windows core')){
         $Row.Category=$known.Category;$Row.Risk=$known.Risk
     }
@@ -476,7 +479,7 @@ function Invoke-YumNewSystemScan {
     foreach($r in @($processes)){
         try {
             $confidence=if($r.Risk -eq 'Protected'){98}elseif($r.Risk -eq 'Safe to Manage' -or $r.Risk -eq 'Candidate'){88}elseif($r.Risk -eq 'Review'){70}else{35}
-            [void]$records.Add([pscustomobject]@{StableIdentityKey=(Get-YumStableIntelligenceKeyFromValues -Source 'Process' -Name ([string]$r.Name) -Path ([string]$r.Path) -Publisher ([string]$r.Publisher));Key=(Get-YumLiveIntelligenceRecordKey -StableIdentityKey (Get-YumStableIntelligenceKeyFromValues -Source 'Process' -Name ([string]$r.Name) -Path ([string]$r.Path) -Publisher ([string]$r.Publisher)) -Source 'Process' -ProcessId $r.PID);Name=$r.Name;Category=$r.Category;Memory=('{0:N0} MB' -f [double]$r.MemoryMB);CPU=('{0:N1}%' -f [double]$r.CPU);Risk=$r.Risk;Confidence=$confidence;ConfidenceText=('{0}%' -f $confidence);Recommendation=if($r.Risk -eq 'Protected'){'Never manage automatically'}elseif($r.Risk -eq 'Safe to Manage' -or $r.Risk -eq 'Candidate'){'Manage only when needed to reach target'}elseif($r.Risk -eq 'Unknown'){'Do not manage automatically'}else{'Review before management'};Reason=$r.Reason;Publisher=$r.Publisher;Path=$r.Path;PID=$r.PID;Source='Process';Live=$true;LastSeen=(Get-Date).ToString('o');StateText='LIVE';Placement='';ActionLane='';KnownApp=$(if($r.PSObject.Properties['KnownApp']){[string]$r.KnownApp}else{''});Advice=$(if($r.PSObject.Properties['Advice']){[string]$r.Advice}else{''});ResearchReason=$r.Reason;ResearchConfidence=$confidence;ResearchSources=@()})
+            [void]$records.Add([pscustomobject]@{StableIdentityKey=(Get-YumStableIntelligenceKeyFromValues -Source 'Process' -Name ([string]$r.Name) -Path ([string]$r.Path) -Publisher ([string]$r.Publisher));Key=(Get-YumLiveIntelligenceRecordKey -StableIdentityKey (Get-YumStableIntelligenceKeyFromValues -Source 'Process' -Name ([string]$r.Name) -Path ([string]$r.Path) -Publisher ([string]$r.Publisher)) -Source 'Process' -ProcessId $r.PID);Name=$r.Name;Category=$r.Category;Memory=('{0:N0} MB' -f [double]$r.MemoryMB);CPU=('{0:N1}%' -f [double]$r.CPU);Risk=$r.Risk;Confidence=$confidence;ConfidenceText=('{0}%' -f $confidence);Recommendation=if($r.Risk -eq 'Protected'){'Never manage automatically'}elseif($r.Risk -eq 'Safe to Manage' -or $r.Risk -eq 'Candidate'){'Manage only when needed to reach target'}elseif($r.Risk -eq 'Unknown'){'Do not manage automatically'}else{'Review before management'};Reason=$r.Reason;Publisher=$r.Publisher;Path=$r.Path;PID=$r.PID;Source='Process';Live=$true;LastSeen=(Get-Date).ToString('o');StateText='LIVE';Placement='';ActionLane='';KnownApp=$(if($r.PSObject.Properties['KnownApp']){[string]$r.KnownApp}else{''});Advice=$(if($r.PSObject.Properties['Advice']){[string]$r.Advice}else{''});ResearchReason=$r.Reason;ResearchConfidence=$confidence;ResearchSources=@();ClaimUnproven=[bool]$r.ClaimUnproven})
         } catch {}
     }
     foreach($s in @($services)){

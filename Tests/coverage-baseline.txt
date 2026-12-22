@@ -221,14 +221,11 @@ Test-YumProtectedProcess
 # Core\Scanner.ps1
 Get-YumProcessSnapshotRows
 Get-YumScannerAppRows
-Get-YumScannerProcessRows
-Get-YumScannerPublisherInfo
 Get-YumScannerServiceRows
 Get-YumServiceScanRows
 Get-YumSystemScan
 Initialize-YumScannerPublisherCache
 Test-YumScannerNameMatch
-Test-YumScannerProtectedProcess
 # Core\Security.ps1
 Get-YumAntivirusProducts
 Get-YumCellWidth

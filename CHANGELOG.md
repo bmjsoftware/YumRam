@@ -11,6 +11,10 @@
   a button that starts them or restarts YUMRAM. While the page is open it follows along by itself, and the ransomware
   guard's switch shows right away. The firewall entry notices when Windows' firewall service is stopped,
   and the memory integrity entry when it is switched on but not running.
+- **What's on my PC no longer takes a program's word for who made it.** A program that only wrote "Intel", "AMD" or
+  "NVIDIA" into its own file, or was called like a part of Windows or a security program, was shown as "Keep" and
+  98 % sure. Now a matching signature or the right protected folder has to show it. Otherwise the list says "Careful"
+  and why, and YUMRAM still leaves the program alone. "ESET" inside another word, such as "Reset", no longer counts.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.
