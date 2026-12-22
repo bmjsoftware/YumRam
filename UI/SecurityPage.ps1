@@ -595,11 +595,22 @@ function Invoke-YumSecurityLiveTick {
     [void](Update-YumSecurityLive -State $st)
 }
 
+function Test-YumVpnHomeKnown {
+    # 5.29.3 (Q-046): was this same network checked without a VPN since YUMRAM started? Kept in memory only.
+    # -Remember: it just was.
+    param([switch]$Remember)
+    $sig=''; try{ $sig=[string](Get-YumRealNetworkSig) }catch{}
+    if($Remember){ $script:Yum['VpnHomeSeenSig']=$sig }
+    return ($sig -ne '' -and [string]$script:Yum['VpnHomeSeenSig'] -eq $sig)
+}
+
 function Start-YumVpnNetworkLoad {
     # The VPN page's lines about this network and other VPN apps. -Quiet: a re-check by itself, the page isn't shown as busy.
     param([hashtable]$State,[switch]$Quiet)
     $State['NetSeen']=Get-YumNetworkSeen
-    Start-YumSecurityJob -State $State -Quiet:$Quiet -Argument $State['Conn'] -Work { param($c) $pl=Get-YumNetworkPlace; $tun=@(Get-YumVpnTunnels); $vst=Get-YumVpnState; [pscustomobject]@{Net=@(New-YumVpnRows -Place $pl -Tunnels $tun -Conn $c -HomeOrgs @($vst.HomeOrgs) -HomeDns @($vst.HomeDns) -Reach (Get-YumVpnWebReach));App=@(Get-YumVpnStatus -Conn $c)} } -Done {
+    # 5.29.3 (Q-046): what websites saw before the VPN went on or off says nothing about now.
+    if($State['ConnSeen'] -and [string]$State['NetSeen'] -and [string]$State['ConnSeen'] -ne [string]$State['NetSeen']){ $State['Conn']=$null; $State['ConnSeen']='' }
+    Start-YumSecurityJob -State $State -Quiet:$Quiet -Argument ([pscustomobject]@{Conn=$State['Conn'];Known=[bool](Test-YumVpnHomeKnown)}) -Work { param($a) $c=$a.Conn; $pl=Get-YumNetworkPlace; $tun=@(Get-YumVpnTunnels); $vst=Get-YumVpnState; [pscustomobject]@{Net=@(New-YumVpnRows -Place $pl -Tunnels $tun -Conn $c -HomeOrgs @($vst.HomeOrgs) -HomeDns @($vst.HomeDns) -Reach (Get-YumVpnWebReach) -HomeKnown $a.Known);App=@(Get-YumVpnStatus -Conn $c)} } -Done {
         param($st,$res) $r=$res | Select-Object -Last 1; if($r){ $st.Net=@($r.Net | Where-Object { $null -ne $_ }); $st.VpnApp=@($r.App | Where-Object { $null -ne $_ }) }; Update-YumSecurityList -State $st
     }
 }
@@ -613,7 +624,7 @@ function Invoke-YumVpnLiveTick {
     $changed=($Seen -and $null -ne $State['NetSeen'] -and [string]$State['NetSeen'] -ne $Seen)
     if($changed){
         # What was true for the old connection is not shown any more: the other VPN app's "connected", and what websites saw.
-        $State['Conn']=$null; $State.VpnApp=@($State['VpnApp'] | Where-Object { $null -ne $_ -and -not (Test-YumVpnRowConnected -Row $_) })
+        $State['Conn']=$null; $State['ConnSeen']=''; $State.VpnApp=@($State['VpnApp'] | Where-Object { $null -ne $_ -and -not (Test-YumVpnRowConnected -Row $_) })
         Update-YumSecurityList -State $State
         Start-YumVpnNetworkLoad -State $State -Quiet
     }
@@ -1240,8 +1251,10 @@ function Invoke-YumSecurityAction {
             }
             'vpncheck' {
                 $ui.Details.Text='Checking what websites see and who answers your name lookups (DNS)…'; $State.Message=''
-                Start-YumSecurityJob -State $State -Work { param($a) $cn=Get-YumPublicConnection; [pscustomobject]@{Conn=$cn;Tunnels=@(Get-YumVpnTunnels);Place=(Get-YumNetworkPlace);Reach=(Get-YumVpnWebReach);App=@(Get-YumVpnStatus -Conn $cn)} } -Done {
+                Start-YumSecurityJob -State $State -Work { param($a) $was=Get-YumNetworkSeen; $cn=Get-YumPublicConnection; [pscustomobject]@{Was=$was;Seen=(Get-YumNetworkSeen);Conn=$cn;Tunnels=@(Get-YumVpnTunnels);Place=(Get-YumNetworkPlace);Reach=(Get-YumVpnWebReach);App=@(Get-YumVpnStatus -Conn $cn)} } -Done {
                     param($st,$res) $r=$res | Select-Object -First 1; if($null -eq $r){ return }
+                    # 5.29.3 (Q-046): a VPN that went on or off during the check: the answer belongs to neither.
+                    if([string]$r.Was -and [string]$r.Seen -and [string]$r.Was -ne [string]$r.Seen){ $st.Conn=$null; $st['ConnSeen']=''; $st.Message='Your connection changed during the check. Press "Check my connection" again.'; $st.Ui.Details.Text=$st.Message; Start-YumVpnNetworkLoad -State $st -Quiet; return }
                     $vs=Get-YumVpnState; $homes=@($vs.HomeOrgs | Where-Object { $_ }); $homeDns=@($vs.HomeDns | Where-Object { $_ })
                     # Without a VPN, the provider websites see is yours: remember it to spot a leak later.
                     if($r.Conn.Ok -and -not @($r.Tunnels).Count){
@@ -1251,11 +1264,13 @@ function Invoke-YumSecurityAction {
                         $newHomes=@(@($homes)+@($r.Conn.Org)+@([string](Get-YumConnValue $r.Conn 'Org6')) | Where-Object { $_ } | Select-Object -Unique | Select-Object -Last 5)
                         $dnsNow=@(Get-YumConnDnsOwners $r.Conn | Where-Object { -not (Test-YumPublicDnsOwner $_) -or $newHomes -contains $_ }); $newDns=@(@($homeDns)+@($dnsNow) | Select-Object -Unique | Select-Object -Last 5)
                         if($newHomes.Count -ne $homes.Count -or $newDns.Count -ne $homeDns.Count -or @(Compare-Object $newDns $homeDns).Count){ $homes=$newHomes; $homeDns=$newDns; Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=$homes;HomeDns=$homeDns;WarnedWifi=@($vs.WarnedWifi)}) }
+                        if([string]$r.Conn.Org){ [void](Test-YumVpnHomeKnown -Remember) }
                     }
-                    $st.Conn=$r.Conn
-                    $st.Net=@(New-YumVpnRows -Place $r.Place -Tunnels $r.Tunnels -Conn $r.Conn -HomeOrgs $homes -HomeDns $homeDns -Reach ([string]$r.Reach))
+                    $known=[bool](Test-YumVpnHomeKnown)
+                    $st.Conn=$r.Conn; $st['ConnSeen']=[string]$r.Seen
+                    $st.Net=@(New-YumVpnRows -Place $r.Place -Tunnels $r.Tunnels -Conn $r.Conn -HomeOrgs $homes -HomeDns $homeDns -Reach ([string]$r.Reach) -HomeKnown $known)
                     if([string]$st['Mode'] -eq 'Vpn'){ $st.VpnApp=@($r.App | Where-Object { $null -ne $_ }) }
-                    $v=Get-YumVpnVerdict -Conn $r.Conn -Tunnels $r.Tunnels -HomeOrgs $homes -HomeDns $homeDns
+                    $v=Get-YumVpnVerdict -Conn $r.Conn -Tunnels $r.Tunnels -HomeOrgs $homes -HomeDns $homeDns -Reach ([string]$r.Reach) -HomeKnown $known
                     $st.Message=$v.Text; $st.Ui.Details.Text=$v.Text
                     Update-YumSecurityList -State $st
                     $row=$st.Net | Where-Object { $_.Name -eq 'What websites see' } | Select-Object -First 1; if($row){ $st.Ui.Items.SelectedItem=$row }
