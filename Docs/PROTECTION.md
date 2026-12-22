@@ -69,9 +69,11 @@ administrator rights and has no journal gaps to get wrong.)
 
 ## YUMRAM checks itself
 
-- The Security page never shows a part as on when it is not: an old or missing threat database turns the Update button
-  into the main button; the ransomware guard says when a folder is limited or degraded, when it is still starting,
-  when another YUMRAM window runs it, or that it could not start and why (it tries again every 10 minutes).
+- An old or missing threat database turns the Update button on the Security page into the main button.
+- Ransomware guard: the line at the top of the Security page says when a folder is limited or degraded, when the guard
+  is still starting, when another YUMRAM window runs it, or that it could not start and why. The "Ransomware guard"
+  entry in the list below shows only whether the guard is switched on, not whether it is running. If the line at the
+  top still says "ransomware guard starting" minutes after YUMRAM opened, the guard is not running: restart the PC.
 - `yumram.cmd status` (see `Docs/CLI.md`) reports the threat database version, age and whether a last known good copy
   is kept, the last virus scan, and whether the ransomware guard is switched on.
 - Updates of YUMRAM itself are checked against a signed manifest and every file is checked again before and after it
