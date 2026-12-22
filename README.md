@@ -91,7 +91,7 @@ YUMRAM is free, with no ads, no account and no tracking. If it helps you, a tip 
 |---|---|
 | <img src="Docs/Screenshots/WhatsRunning.png" width="430" alt="What's running: every program's RAM and CPU, explained"> | <img src="Docs/Screenshots/ReclaimCenter.png" width="430" alt="Reclaim Center: what was trimmed and what Windows gave back"> |
 | **Free VPN** | **Windows bloat** |
-| <img src="Docs/Screenshots/Vpn.png" width="430" alt="Free VPN with ad and tracker blocking, no account"> | <img src="Docs/Screenshots/WindowsBloat.png" width="430" alt="Windows bloat: preinstalled apps and ad settings, all reversible"> |
+| <img src="Docs/Screenshots/Vpn.png" width="430" alt="Free VPN with ad and tracker blocking, no account"> | <img src="Docs/Screenshots/WindowsBloat.png" width="430" alt="Windows bloat: preinstalled apps and ad settings"> |
 | **Startup apps** | **CPU care settings** |
 | <img src="Docs/Screenshots/StartupApps.png" width="430" alt="Startup apps including Store apps and sign-in tasks"> | <img src="Docs/Screenshots/Settings-CPU.png" width="430" alt="CPU care levels, this PC's layout and game measurement"> |
 | **Intelligence** | **Settings** |
@@ -120,6 +120,29 @@ combining). In **Settings › General › Administrator rights** choose *Ask eac
 asking* (set up once; no prompt after that) or *Never*.
 
 **Portable:** prefer no installer? Download the `.zip`, extract anywhere and run `YUMRAM.exe`.
+
+### No internet after you removed a VPN tunnel and uninstalled YUMRAM
+
+This is only for you if you used the VPN in YUMRAM, removed its tunnel, have already uninstalled YUMRAM, and no website loads any more. If YUMRAM is still installed, please don't do this. Follow "Removing a VPN tunnel can leave your internet blocked" in [our list of known problems](https://github.com/bmjsoftware/YumRam/issues/158) instead.
+
+1. On another device, download `YUMRAM-Setup-5.29.0.exe` from [our release page](https://github.com/bmjsoftware/YumRam/releases/tag/v5.29.0). Bring it over, for example on a USB stick, and install YUMRAM again. Keep the folder it suggests.
+2. Open the Start menu, type `cmd`, right-click "Command Prompt" and choose "Run as administrator". If Windows asks for the password of another account, choose No and stop here: these steps don't work from an account that isn't an administrator.
+3. Type this line exactly as it is here, with the quotation marks, and press Enter:
+
+   ```
+   "%LOCALAPPDATA%\Programs\YUMRAM\Core\YumTunnel.exe" --unblock yum-YUMRAM-Free-VPN
+   ```
+
+   That's for the free VPN. If you used your own VPN file, the last word is different: `yum-` and then the name of your file without `.conf`, with a `-` where there's a space. Capital and small letters count. For "Office VPN.conf" it's `yum-Office-VPN`. If the name of your file is longer than 28 characters, or has anything other than letters from A to Z, numbers and spaces in it, please stop here.
+4. It should answer "OK" and how many filters it removed. Open a website to check. If it says "removed 0 filters", compare the line with the one above once more. If it's the same, please don't try other names.
+
+**If you had to stop, or websites still don't load:** open an issue here from another device. Tell us your YUMRAM version and which step you got to. Please don't post the name or the content of your VPN file.
+
+**If Windows Security stops the installation or the line:** please leave Windows Security on, don't press Allow, and don't restore anything. Tell us in an issue the name it shows, your YUMRAM version and when it happened.
+
+The line starts YUMRAM's own VPN program for a moment. It removes the internet block YUMRAM made for that one tunnel, and nothing else. It doesn't connect to anything.
+
+We never ask anyone to type a command in a comment, a reply or a message. Commands from us are only ever on our own pages.
 
 ## How it works
 
