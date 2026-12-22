@@ -88,8 +88,8 @@ YUMRAM is free, with no ads, no account and no tracking. If it helps you, a tip 
 | What's running | Reclaim Center |
 |---|---|
 | <img src="Docs/Screenshots/WhatsRunning.png" width="430" alt="What's running: every program's RAM and CPU, explained"> | <img src="Docs/Screenshots/ReclaimCenter.png" width="430" alt="Reclaim Center: what was trimmed and what Windows gave back"> |
-| **Disk cleanup** | **Windows bloat** |
-| <img src="Docs/Screenshots/DiskCleanup.png" width="430" alt="Disk cleanup: sizes and plain explanations first, look before cleaning"> | <img src="Docs/Screenshots/WindowsBloat.png" width="430" alt="Windows bloat: preinstalled apps and ad settings, all reversible"> |
+| **Free VPN** | **Windows bloat** |
+| <img src="Docs/Screenshots/Vpn.png" width="430" alt="Free VPN with ad and tracker blocking, no account"> | <img src="Docs/Screenshots/WindowsBloat.png" width="430" alt="Windows bloat: preinstalled apps and ad settings, all reversible"> |
 | **Startup apps** | **CPU care settings** |
 | <img src="Docs/Screenshots/StartupApps.png" width="430" alt="Startup apps including Store apps and sign-in tasks"> | <img src="Docs/Screenshots/Settings-CPU.png" width="430" alt="CPU care levels, this PC's layout and game measurement"> |
 | **Intelligence** | **Settings** |
@@ -99,9 +99,9 @@ YUMRAM is free, with no ads, no account and no tracking. If it helps you, a tip 
 | **Health check** | **Updates** |
 | <img src="Docs/Screenshots/HealthCheck.png" width="430" alt="Health check: one score from every check, each line opens its page"> | <img src="Docs/Screenshots/Updates.png" width="430" alt="Updates: programs, drivers, firmware and BIOS in one list"> |
 | **About** | |
-| <img src="Docs/Screenshots/Vpn.png" width="430" alt="Free VPN with ad and tracker blocking, no account"> | <img src="Docs/Screenshots/About.png" width="430" alt="About YUMRAM"> |
+| <img src="Docs/Screenshots/About.png" width="430" alt="About YUMRAM"> | |
 
-Screenshots shown here were captured with YUMRAM 5.23.0 using `Tools\Capture-Screenshots.ps1` (user and computer name hidden). They may differ from the current 5.27.0 interface.
+These screenshots are from YUMRAM 5.28.4 and may look different from the current version. They were taken with `Tools\Capture-Screenshots.ps1` (user and computer name hidden).
 
 ## Install
 
