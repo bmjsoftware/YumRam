@@ -159,6 +159,14 @@
   marked "Worth a look", with the reason. That includes programs started from Windows' own Temp folder, where any program can
   put files. Startup apps follows the same rule: a program that only calls itself
   security software is no longer locked on.
+- **Setup updates the YUMRAM you have.** It always offered the standard folder. With YUMRAM in another folder, it made a second
+  copy with new settings and said your settings were kept. Now it finds the folder, shows the privacy choices saved there, and
+  asks before it makes a second copy.
+- **Setup closes an open YUMRAM first.** The old version kept running, and what you chose in setup could be lost. Now
+  YUMRAM is asked to close, which saves your settings, and opens again afterwards. If it doesn't close, nothing is changed
+  and setup says so.
+- **A power cut during an update no longer leaves a mix of old and new files.** YUMRAM notices it at the next start, goes back
+  to the version it kept, and tells you.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

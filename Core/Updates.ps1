@@ -577,7 +577,7 @@ function Receive-YumQuitSignal {
     $own=$false; try{ $own=[bool]$script:Yum.SingleInstanceOwned }catch{}
     if(-not $own){ return $false }
     if(-not $Signal.WaitOne(0)){ return $false }
-    try{ Write-YumLog 'Asked to close by YUMRAM.exe (uninstall or going back to the previous version); closing.' }catch{}
+    try{ Write-YumLog 'Asked to close by YUMRAM.exe (setup, uninstall or going back to the previous version); closing.' }catch{}
     try{ Exit-YumApp }catch{}
     return $true
 }

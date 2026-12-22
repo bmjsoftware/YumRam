@@ -132,4 +132,57 @@ namespace YumZip
             using (var s = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read)) return ExtractToNewFolder(s, folder);
         }
     }
+
+    // 5.29.3 (Q-088): copying program files so that a power cut half-way is noticed. A small file in the YUMRAM folder says
+    // "not finished" from before the first file is copied until after the last one. YUMRAM.exe sees it at the next start and
+    // puts the kept previous version (.previous) back. Used by YUMRAM-Setup.exe and YUMRAM.exe.
+    public static class ProgramCopy
+    {
+        public const string MarkName = "update-unfinished.txt";
+
+        // The file stays open while files are copied, so a YUMRAM started meanwhile can tell "still copying" from "stopped".
+        public static FileStream Begin(string dir)
+        {
+            var f = new FileStream(Path.Combine(dir, MarkName), FileMode.Create, FileAccess.Write, FileShare.None);
+            byte[] text = System.Text.Encoding.ASCII.GetBytes("YUMRAM is copying its program files. This file goes away when that is done.\r\n");
+            f.Write(text, 0, text.Length); f.Flush(true);
+            return f;
+        }
+        public static void End(FileStream mark) { string p = mark.Name; mark.Dispose(); File.Delete(p); }
+
+        // VERSION goes last, so the version number is never newer than the files. YUMRAM.exe goes first when a newer version
+        // is put in (it knows this file) and at the very end when an older one is put back (it may not know it).
+        public static List<string> Order(IEnumerable<string> files, string root, bool goingBack)
+        {
+            string exe = Path.Combine(root, "YUMRAM.exe"), version = Path.Combine(root, "VERSION");
+            var rest = new List<string>(); string e = null, v = null;
+            foreach (string f in files)
+            {
+                if (string.Equals(f, exe, StringComparison.OrdinalIgnoreCase)) e = f;
+                else if (string.Equals(f, version, StringComparison.OrdinalIgnoreCase)) v = f;
+                else rest.Add(f);
+            }
+            if (e != null && !goingBack) rest.Insert(0, e);
+            if (v != null) rest.Add(v);
+            if (e != null && goingBack) rest.Add(e);
+            return rest;
+        }
+
+        // Copies one file and has Windows write it to the drive now. replaceExe: YUMRAM.exe may be running - it can't be
+        // overwritten, but it can be renamed; the new one is complete before it takes the name.
+        public static void Put(string from, string dest, bool replaceExe)
+        {
+            if (!replaceExe || !File.Exists(dest)) { File.Copy(from, dest, true); ToDrive(dest); return; }
+            string fresh = dest + ".new", old = dest + ".old";
+            try
+            {
+                File.Copy(from, fresh, true); ToDrive(fresh);
+                try { if (File.Exists(old)) File.Delete(old); } catch { }
+                File.Move(dest, old);
+                try { File.Move(fresh, dest); } catch { File.Move(old, dest); throw; }
+            }
+            finally { try { if (File.Exists(fresh)) File.Delete(fresh); } catch { } }
+        }
+        static void ToDrive(string file) { try { using (var f = new FileStream(file, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) f.Flush(true); } catch { } }
+    }
 }

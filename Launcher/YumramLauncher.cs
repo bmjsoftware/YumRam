@@ -66,6 +66,7 @@ static class YumramLauncher
                 }
             }
             if (mode == "--rollback") return Rollback(exeDir, Array.IndexOf(args, "--no-restart") < 0);
+            if (mode == "--close-running") return CloseForSetup(Arg(args, "--target"));   // 5.29.3 (Q-085)
             if (mode == "--uninstall") return Uninstall(exeDir, Array.IndexOf(args, "/S") >= 0);
             if (mode == "--scan") return ScanRequest(args, exeDir, "scan-request.txt");
             if (mode == "--shred") return ScanRequest(args, exeDir, "shred-request.txt");
@@ -154,10 +155,46 @@ static class YumramLauncher
         return running ? 0 : StartYumram(exeDir);
     }
 
+    // 5.29.3 (Q-088): the last update or installation stopped half-way (power cut, PC switched off). null = YUMRAM can start,
+    // otherwise what to tell the user. The version that worked before is put back from .previous; settings are not touched.
+    internal static string FinishInterruptedUpdate(string root)
+    {
+        string mark = Path.Combine(root, YumZip.ProgramCopy.MarkName);
+        if (!File.Exists(mark) || IsDevCopy(root)) return null;
+        FileStream hold = null;
+        var sw = Stopwatch.StartNew();
+        while (hold == null)
+        {
+            try { hold = new FileStream(mark, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+            catch (FileNotFoundException) { return null; }   // that update has just finished
+            catch (IOException) { if (sw.ElapsedMilliseconds > InterruptedWaitMs) return "YUMRAM is being updated right now. Please start it again in a minute."; System.Threading.Thread.Sleep(300); }
+        }
+        try
+        {
+            string previous = Path.Combine(root, ".previous");
+            if (!File.Exists(Path.Combine(previous, @"App\YUMRAM.ps1"))) { hold.Dispose(); return "The last installation of YUMRAM was interrupted, so program files may be missing.\n\nPlease run YUMRAM-Setup again. Your settings are kept."; }
+            CopyProgramFiles(previous, root, false, true);
+            string v = ReadVersion(root);
+            YumZip.ProgramCopy.End(hold);
+            Log(root, "Updater: the last update was interrupted; the previous version" + (v.Length > 0 ? " (" + v + ")" : "") + " was put back.");
+            // Shown once by YUMRAM's window (Core\Config.ps1 reads this file).
+            try { string n = Path.Combine(root, "config-reset-notice.txt"); if (!File.Exists(n)) File.WriteAllText(n, "The last update was interrupted, so YUMRAM went back to version " + v + ". Your settings are unchanged. You can install the update again.", new System.Text.UTF8Encoding(false)); } catch { }
+            return null;
+        }
+        catch (Exception ex)
+        {
+            hold.Dispose();
+            return "The last update of YUMRAM was interrupted, and the version before it could not be put back:\n" + ex.Message + "\n\nPlease run YUMRAM-Setup again. Your settings are kept.";
+        }
+    }
+    internal static int InterruptedWaitMs = 90000;
+
     static int StartYumram(string root)
     {
         string script = Path.Combine(root, @"App\YUMRAM.ps1");
         string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
+        string stop = FinishInterruptedUpdate(root);
+        if (stop != null) { Log(root, "Launcher: " + stop); MessageBox.Show(stop, "YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
         if (!File.Exists(script)) throw new FileNotFoundException("App\\YUMRAM.ps1 is missing next to YUMRAM.exe.", script);
         if (!File.Exists(ps)) throw new FileNotFoundException("Windows PowerShell 5.1 was not found.", ps);
         // 5.29.3: no "-WindowStyle Hidden" - CreateNoWindow below already means there is no console window to hide.
@@ -220,26 +257,33 @@ static class YumramLauncher
 
         // 1) Back up the current program files (not user data) to .previous. 5.28.4 (#17): built as .previous-new and
         // checked first - the last good backup is only replaced once the new one is complete.
+        // 5.29.3 (Q-088): after an interrupted update the files here are a mix; the good backup from before it is kept.
         string previous = Path.Combine(target, ".previous"), fresh = Path.Combine(target, ".previous-new");
         if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
-        Directory.CreateDirectory(fresh);
-        CopyProgramFiles(target, fresh, true);
-        if (!File.Exists(Path.Combine(fresh, @"App\YUMRAM.ps1"))) throw new InvalidOperationException("The backup of the current version is incomplete; nothing was changed.");
-        if (Directory.Exists(previous)) Directory.Delete(previous, true);
-        Directory.Move(fresh, previous);
+        if (!(File.Exists(Path.Combine(target, YumZip.ProgramCopy.MarkName)) && File.Exists(Path.Combine(previous, @"App\YUMRAM.ps1"))))
+        {
+            Directory.CreateDirectory(fresh);
+            CopyProgramFiles(target, fresh, true, false);
+            if (!File.Exists(Path.Combine(fresh, @"App\YUMRAM.ps1"))) throw new InvalidOperationException("The backup of the current version is incomplete; nothing was changed.");
+            if (Directory.Exists(previous)) Directory.Delete(previous, true);
+            Directory.Move(fresh, previous);
+        }
 
         // 2) Copy the update in. The running YUMRAM.exe cannot be overwritten, but it can be renamed.
+        FileStream mark = YumZip.ProgramCopy.Begin(target);
         try
         {
-            CopyProgramFiles(staging, target, false);
+            CopyProgramFiles(staging, target, false, false);
             if (checkedFiles != null) VerifyFiles(target, checkedFiles, false, "After installing");   // 5.28.4 (#9): what landed is what was checked
         }
         catch (Exception ex)
         {
             Log(target, "Updater: copy failed, restoring the previous version: " + ex.Message);
-            CopyProgramFiles(previous, target, false);
+            try { CopyProgramFiles(previous, target, false, true); } catch { mark.Dispose(); throw; }   // the mark stays: the next start tries again
+            YumZip.ProgramCopy.End(mark);
             throw;
         }
+        YumZip.ProgramCopy.End(mark);
         Log(target, "Updater: update applied. Previous version kept in .previous (YUMRAM.exe --rollback).");
         // 5.28.6 (GitHub #39): an install that worked is not a failed attempt, and a version installed on purpose ends
         // "went back from this version".
@@ -465,15 +509,16 @@ static class YumramLauncher
     }
 
     // True when no YUMRAM of this folder is running any more. mayAsk: Windows may ask once to end an administrator YUMRAM.
-    internal static bool CloseRunningYumram(string rootFull, bool mayAsk)
+    internal static bool CloseRunningYumram(string rootFull, bool mayAsk) { return CloseRunningYumram(rootFull, mayAsk, true, 20000); }
+    static bool CloseRunningYumram(string rootFull, bool mayAsk, bool mayEnd, int waitMs)
     {
         var pids = FindRunningYumram(rootFull);
         if (pids.Count == 0) return true;
         Log(rootFull, "Closing the running YUMRAM (process " + string.Join(", ", pids) + ").");
         try { using (var ev = System.Threading.EventWaitHandle.OpenExisting(QuitSignal, System.Security.AccessControl.EventWaitHandleRights.Modify)) ev.Set(); }
         catch { }
-        var alive = WaitGone(pids, 20000);
-        foreach (int pid in alive) { try { using (var p = Process.GetProcessById(pid)) { p.Kill(); p.WaitForExit(5000); } } catch { } }
+        var alive = WaitGone(pids, waitMs);
+        if (mayEnd) foreach (int pid in alive) { try { using (var p = Process.GetProcessById(pid)) { p.Kill(); p.WaitForExit(5000); } } catch { } }
         alive = StillRunning(alive);
         if (alive.Count > 0 && mayAsk)
         {
@@ -489,6 +534,19 @@ static class YumramLauncher
         }
         if (alive.Count > 0) Log(rootFull, "YUMRAM is still running (process " + string.Join(", ", alive) + ").");
         return alive.Count == 0;
+    }
+
+    // 5.29.3 (Q-085): YUMRAM-Setup.exe asks this before it replaces files. YUMRAM is only asked to close (it saves first), never
+    // ended. 0 = it was open and has closed, 6 = no YUMRAM of this folder is open, 4 = it is still open.
+    static int CloseForSetup(string target)
+    {
+        try
+        {
+            string rootFull = Path.GetFullPath(target.Trim('"')).TrimEnd('\\');
+            if (FindRunningYumram(rootFull).Count == 0) return 6;
+            return CloseRunningYumram(rootFull, false, false, 45000) ? 0 : 4;
+        }
+        catch { return 4; }
     }
 
     // True when the process is gone (or cannot be found). Works even when the process may not be opened (e.g. an
@@ -538,7 +596,9 @@ static class YumramLauncher
             return 4;
         }
         string from = ReadVersion(rootFull), to = ReadVersion(previous);
-        CopyProgramFiles(previous, root, false);
+        FileStream mark = YumZip.ProgramCopy.Begin(root);   // 5.29.3 (Q-088): stopped half-way, the next start finishes it
+        try { CopyProgramFiles(previous, root, false, true); } catch { mark.Dispose(); throw; }
+        YumZip.ProgramCopy.End(mark);
         // 5.28.6 (GitHub #39): remember the version gone back from - the automatic update installed it again at its next
         // check - and start the attempt count afresh (the install that worked had been counted as a failed one).
         try { WriteRollbackNote(rootFull, from, to); } catch (Exception ex) { Log(root, "Updater: could not note the version gone back from (" + ex.Message + ")."); }
@@ -620,21 +680,15 @@ static class YumramLauncher
         return list;
     }
 
-    static void CopyProgramFiles(string from, string to, bool backup)
+    static void CopyProgramFiles(string from, string to, bool backup, bool goingBack)
     {
-        foreach (string file in ProgramFilesIn(from))
+        foreach (string file in YumZip.ProgramCopy.Order(ProgramFilesIn(from), from, goingBack))
         {
             string rel = file.Substring(from.Length).TrimStart('\\');
             if (!IsProgramFile(rel)) continue;
             string dest = Path.Combine(to, rel);
             Directory.CreateDirectory(Path.GetDirectoryName(dest));
-            if (!backup && File.Exists(dest) && string.Equals(Path.GetFileName(dest), "YUMRAM.exe", StringComparison.OrdinalIgnoreCase))
-            {
-                string old = dest + ".old";
-                try { if (File.Exists(old)) File.Delete(old); } catch { }
-                File.Move(dest, old);   // works even while this exe is running
-            }
-            File.Copy(file, dest, true);
+            YumZip.ProgramCopy.Put(file, dest, !backup && string.Equals(rel, "YUMRAM.exe", StringComparison.OrdinalIgnoreCase));
         }
     }
 
@@ -1286,7 +1340,7 @@ static class YumramLauncher
         "threat-db", "clamav", "uninstall-backups", "scan-quarantine", "dist", ".previous-new", "diagnostics", "threat-db.previous", "threat-db.new",
         "Game shortcuts" };   // 5.28.7: kept originals of swapped game shortcuts - put back by RemoveGameShortcuts first
     static readonly string[] OwnFilePatterns = { "icon-*.ico", "config.damaged-*.json", "*.tmp", "cpu-profile-test-*.json" };
-    static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "LICENSE", "YUMRAM.exe.old", "update-rollback.json", "config-reset-notice.txt", "cli-request.json", "cli-result.json", "cli-result.json.tmp", "app-update-holds.json", "app-update-known.json", "app-update-history.json", "app-update-auto.json",
+    static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "LICENSE", "YUMRAM.exe.old", "YUMRAM.exe.new", "update-unfinished.txt", "update-rollback.json", "config-reset-notice.txt", "cli-request.json", "cli-result.json", "cli-result.json.tmp", "app-update-holds.json", "app-update-known.json", "app-update-history.json", "app-update-auto.json",
         "warp-device.dat", "warp-forget.dat", "wireguard-tunnels.json", "vpn-state.json", "uninstall-history.txt", "uninstall-last.txt",
         "disk-cleanup-last.txt", "disk-usage-last.json", "health-known.json", "health-last.json", "last-yumram-scan.txt", "update-attempts.json", "update-trusted.json", "virustotal-cache.json",
         "last-scan.txt", "last-update.txt", "scan-list.txt", "scan-request.txt", "shred-request.txt", "play-request.txt", "game-launches.json", "program-info-cache.json",

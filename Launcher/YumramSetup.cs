@@ -1,7 +1,7 @@
 // Copyright (C) 2026 BMJ Software
 // YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 // YUMRAM-Setup.exe - per-user installer (5.12). The release zip is embedded as a resource.
-// Installs to %LOCALAPPDATA%\Programs\YUMRAM (no administrator), adds Start menu (+ optional desktop)
+// Installs to the folder YUMRAM is already in, else %LOCALAPPDATA%\Programs\YUMRAM (no administrator), adds Start menu (+ optional desktop)
 // shortcuts and an entry in Settings > Apps (HKCU ...\Uninstall\YUMRAM) whose Uninstall runs
 // "YUMRAM.exe --uninstall". Reinstalling/upgrading keeps the user's settings and data (root *.json / *.log).
 //   /S            silent      /D=<folder>   install folder      /NoShortcuts  /NoRegister  /NoLaunch
@@ -35,7 +35,7 @@ static class YumramSetup
     {
         bool silent = false, shortcuts = true, register = true, launch = true;
         var off = new System.Collections.Generic.List<string>();
-        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\YUMRAM");
+        string dir = InstalledFolder() ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\YUMRAM");
         foreach (var a in args)
         {
             if (a.Equals("/S", StringComparison.OrdinalIgnoreCase)) silent = true;
@@ -51,11 +51,62 @@ static class YumramSetup
         if (silent)
         {
             // A silent upgrade without switches keeps the choices already made; each switch turns its feature off.
-            try { Install(dir, shortcuts, false, register); if (off.Count > 0) WriteChoices(dir, off.Contains(ChoiceKeys[0]) ? false : (bool?)null, off.Contains(ChoiceKeys[1]) ? false : (bool?)null, off.Contains(ChoiceKeys[2]) ? false : (bool?)null); if (launch) Start(dir); return 0; }
+            // /NoLaunch: a YUMRAM that was open and had to close for the upgrade is opened again all the same (5.29.3).
+            try { Install(dir, shortcuts, false, register); if (off.Count > 0) WriteChoices(dir, off.Contains(ChoiceKeys[0]) ? false : (bool?)null, off.Contains(ChoiceKeys[1]) ? false : (bool?)null, off.Contains(ChoiceKeys[2]) ? false : (bool?)null); if (launch || ClosedRunning) Start(dir); return 0; }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
         }
         Application.EnableVisualStyles();
         using (var f = new SetupForm(dir)) { Application.Run(f); return f.Result; }
+    }
+
+    // 5.29.3 (Q-084): the folder YUMRAM is installed in (Settings > Apps knows it), or null. Setup always offered the standard
+    // folder, so a YUMRAM somewhere else got a second copy beside it, with new settings.
+    public static string InstalledFolder()
+    {
+        try
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM"))
+                return k == null ? null : UsableInstall(k.GetValue("InstallLocation", "") as string);
+        }
+        catch { return null; }
+    }
+    internal static string UsableInstall(string dir)
+    {
+        try { dir = Path.GetFullPath((dir ?? "").Trim().Trim('"')).TrimEnd('\\'); return HasYumram(dir) ? dir : null; } catch { return null; }
+    }
+    // Without YUMRAM.exe too: antivirus may have taken exactly that file, and setup is how people get it back.
+    internal static bool HasYumram(string dir) { try { return File.Exists(Path.Combine(dir, @"App\YUMRAM.ps1")); } catch { return false; } }
+    // The folder picked with Browse: a YUMRAM folder is used itself, in any other one YUMRAM gets its own folder.
+    internal static string PickedFolder(string picked) { return HasYumram(picked) ? picked : Path.Combine(picked, "YUMRAM"); }
+    internal static bool SameFolder(string a, string b)
+    {
+        try { return string.Equals(Path.GetFullPath(a).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); } catch { return false; }
+    }
+    // What the two privacy ticks show for a folder: the choices saved there, else setup's normal ones.
+    internal static bool UpdatesTick(string dir) { return CurrentChoice(dir, ChoiceKeys[0], true); }
+    // 5.28.8 (CEO): opt-in. A saved "on" counts only after 5.28.8 switched the old default off once
+    // (OnlineLookupsOptIn5288) - before that it was setup's own tick, not the user's choice.
+    internal static bool ResearchTick(string dir) { return CurrentChoice(dir, "OnlineLookupsOptIn5288", false) && CurrentChoice(dir, ChoiceKeys[1], false); }
+
+    // 5.29.3 (Q-085): a YUMRAM that stays open while its files are replaced keeps running the old version and writes its own
+    // settings over the choices made here. It is asked to close (it saves first); if it stays open, nothing is changed.
+    public static bool ClosedRunning;
+    static void CloseRunning(string staging, string dir)
+    {
+        try { using (System.Threading.Mutex.OpenExisting(@"Local\YUMRAM-V5-SingleInstance")) { } }
+        catch (System.Threading.WaitHandleCannotBeOpenedException) { return; }   // no YUMRAM is open
+        catch (UnauthorizedAccessException) { }                                  // open as administrator
+        int code = 4;
+        try
+        {
+            // The new YUMRAM.exe looks whether the open one is the one in this folder, and asks only that one.
+            using (var p = Process.Start(new ProcessStartInfo(Path.Combine(staging, "YUMRAM.exe"), "--close-running --target \"" + dir + "\"") { UseShellExecute = false, CreateNoWindow = true }))
+                if (p.WaitForExit(90000)) code = p.ExitCode;
+        }
+        catch (System.ComponentModel.Win32Exception) { }
+        if (code == 6) return;   // another folder's YUMRAM
+        if (code != 0) throw new IOException("YUMRAM is still open. Close it (right-click its icon near the clock > Exit) and try again. Nothing was changed.");
+        ClosedRunning = true;
     }
 
     static Stream Payload() { return Assembly.GetExecutingAssembly().GetManifestResourceStream("YUMRAM.zip"); }
@@ -92,23 +143,18 @@ static class YumramSetup
         foreach (string e in ProgramRootExtensions) if (string.Equals(e, ext, StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }
-    static void CopyTree(string from, string to, bool renameRunningExe)
+    static void CopyTree(string from, string to, bool renameRunningExe, bool goingBack)
     {
         var files = new System.Collections.Generic.List<string>(Directory.GetFiles(from, "*", SearchOption.TopDirectoryOnly));
         foreach (string d in ProgramDirs) { string p = Path.Combine(from, d); if (Directory.Exists(p)) files.AddRange(Directory.GetFiles(p, "*", SearchOption.AllDirectories)); }
-        foreach (string file in files)
+        foreach (string file in YumZip.ProgramCopy.Order(files, from, goingBack))
         {
             string rel = file.Substring(from.Length).TrimStart('\\');
             if (!IsProgramFile(rel)) continue;
             string dest = Path.Combine(to, rel);
             if (YumZip.SafeZip.HasReparsePoint(Path.GetDirectoryName(dest), to)) throw new IOException("a link inside the install folder: " + Path.GetDirectoryName(dest));
             Directory.CreateDirectory(Path.GetDirectoryName(dest));
-            if (renameRunningExe && File.Exists(dest) && string.Equals(Path.GetFileName(dest), "YUMRAM.exe", StringComparison.OrdinalIgnoreCase))
-            {
-                try { if (File.Exists(dest + ".old")) File.Delete(dest + ".old"); } catch { }
-                File.Move(dest, dest + ".old"); // works even while YUMRAM.exe runs
-            }
-            File.Copy(file, dest, true);
+            YumZip.ProgramCopy.Put(file, dest, renameRunningExe && string.Equals(rel, "YUMRAM.exe", StringComparison.OrdinalIgnoreCase));
         }
     }
 
@@ -124,6 +170,7 @@ static class YumramSetup
         // 5.28.5: never install over a development copy (a git folder, or a worktree where .git is a file).
         if (Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git"))) throw new IOException("This folder is a development copy of YUMRAM (git); choose another folder. Nothing was changed: " + dir);
         string staging = dir + ".setup-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        bool closed = false;
         string installed = Version;   // 5.28.9: Settings > Apps shows the package's own VERSION
         try
         {
@@ -134,23 +181,33 @@ static class YumramSetup
             if (Version != "?" && Version != "" && v != Version) throw new InvalidDataException("The package says version " + v + " but the installer is " + Version + ". Nothing was changed.");
             installed = v;
             Directory.CreateDirectory(dir);
-            bool upgrade = File.Exists(Path.Combine(dir, @"App\YUMRAM.ps1"));
+            bool upgrade = HasYumram(dir);
             string previous = Path.Combine(dir, ".previous"), fresh = Path.Combine(dir, ".previous-new");
-            if (upgrade)
+            if (upgrade) { ClosedRunning = false; CloseRunning(staging, dir); closed = ClosedRunning; }
+            // 5.29.3 (Q-088): after an interrupted update the files here are a mix: never a backup, the one from before is kept.
+            bool mixed = File.Exists(Path.Combine(dir, YumZip.ProgramCopy.MarkName));
+            bool canGoBack = mixed ? HasYumram(previous) : upgrade;
+            if (upgrade && !mixed)
             {
                 if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
-                CopyTree(dir, fresh, false);
+                CopyTree(dir, fresh, false, false);
                 if (!File.Exists(Path.Combine(fresh, @"App\YUMRAM.ps1"))) throw new IOException("The backup of the current version is incomplete. Nothing was changed.");
                 if (Directory.Exists(previous)) Directory.Delete(previous, true);
                 Directory.Move(fresh, previous);
             }
-            try { CopyTree(staging, dir, true); }
+            FileStream mark = YumZip.ProgramCopy.Begin(dir);
+            try { CopyTree(staging, dir, true, false); }
             catch
             {
-                if (upgrade) { try { CopyTree(previous, dir, true); } catch { } }
+                // Without a version to put back, or when that fails too, the mark stays: YUMRAM.exe says so at its next start.
+                bool back = false;
+                if (canGoBack) { try { CopyTree(previous, dir, true, true); back = true; } catch { } }
+                if (back) YumZip.ProgramCopy.End(mark); else mark.Dispose();
                 throw;
             }
+            YumZip.ProgramCopy.End(mark);
         }
+        catch { if (closed) { try { Start(dir); } catch { } } throw; }   // the YUMRAM that was open is opened again
         finally { try { if (Directory.Exists(staging)) Directory.Delete(staging, true); } catch { } }
         string exe = Path.Combine(dir, "YUMRAM.exe");
         if (startMenu) Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "YUMRAM.lnk"), exe, dir);
@@ -236,6 +293,7 @@ static class YumramSetup
     {
         public int Result = 1;
         TextBox path; CheckBox desktop, launch, updates, research; Button go, cancel; Label status;
+        bool updatesSet, researchSet;   // ticked or unticked by the person: a change of folder leaves it
         public SetupForm(string dir)
         {
             Text = "YUMRAM Setup"; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
@@ -244,18 +302,24 @@ static class YumramSetup
             try { Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); } catch { }
             var title = new Label { Text = "YUMRAM " + Version, Font = new Font("Segoe UI Semibold", 18f), AutoSize = true, Location = new Point(24, 20), ForeColor = Color.FromArgb(207, 168, 255) };
             var sub = new Label { Text = "Keeps RAM and CPU free for what you are using. Installs for you only - no administrator needed.\nYour settings and statistics are kept when you reinstall or update.", AutoSize = false, Size = new Size(470, 58), Location = new Point(26, 64), ForeColor = Color.FromArgb(190, 180, 205) };
-            var lbl = new Label { Text = "Install to", AutoSize = true, Location = new Point(26, 136) };
+            var lbl = new Label { Text = FolderLabel(dir), AutoSize = true, Location = new Point(26, 136) };
             path = new TextBox { Text = dir, Location = new Point(26, 158), Size = new Size(380, 26), BackColor = Color.FromArgb(36, 26, 48), ForeColor = ForeColor, BorderStyle = BorderStyle.FixedSingle };
             var browse = new Button { Text = "Browse...", Location = new Point(414, 156), Size = new Size(80, 28), FlatStyle = FlatStyle.Flat };
-            browse.Click += (s, e) => { using (var fb = new FolderBrowserDialog { SelectedPath = path.Text }) if (fb.ShowDialog(this) == DialogResult.OK) path.Text = Path.Combine(fb.SelectedPath, "YUMRAM"); };
+            browse.Click += (s, e) => { using (var fb = new FolderBrowserDialog { SelectedPath = path.Text }) if (fb.ShowDialog(this) == DialogResult.OK) path.Text = PickedFolder(fb.SelectedPath); };
             desktop = new CheckBox { Text = "Desktop shortcut", Checked = true, AutoSize = true, Location = new Point(26, 198) };
             launch = new CheckBox { Text = "Start YUMRAM when setup finishes", Checked = true, AutoSize = true, Location = new Point(26, 224) };
             // Privacy (issue #9): what contacts a service on its own, switchable before YUMRAM first runs.
             var priv = new Label { Text = "Privacy - these connect on their own (you can change them later in Settings):", AutoSize = false, Size = new Size(470, 20), Location = new Point(26, 260), ForeColor = Color.FromArgb(207, 168, 255) };
-            updates = new CheckBox { Text = "Check GitHub for YUMRAM updates (and a weekly file of game tips)", Checked = CurrentChoice(dir, ChoiceKeys[0], true), AutoSize = true, Location = new Point(26, 284) };
-            // 5.28.8 (CEO): opt-in. A saved "on" counts only after 5.28.8 switched the old default off once
-            // (OnlineLookupsOptIn5288) - before that it was setup's own tick, not the user's choice.
-            research = new CheckBox { Text = "Look up unknown programs online (Bing, Pollinations.ai, Wikipedia)", Checked = CurrentChoice(dir, "OnlineLookupsOptIn5288", false) && CurrentChoice(dir, ChoiceKeys[1], false), AutoSize = true, Location = new Point(26, 310) };
+            updates = new CheckBox { Text = "Check GitHub for YUMRAM updates (and a weekly file of game tips)", Checked = UpdatesTick(dir), AutoSize = true, Location = new Point(26, 284) };
+            research = new CheckBox { Text = "Look up unknown programs online (Bing, Pollinations.ai, Wikipedia)", Checked = ResearchTick(dir), AutoSize = true, Location = new Point(26, 310) };
+            updates.Click += (s, e) => updatesSet = true;
+            research.Click += (s, e) => researchSet = true;
+            path.TextChanged += (s, e) =>
+            {
+                lbl.Text = FolderLabel(path.Text);
+                if (!updatesSet) updates.Checked = UpdatesTick(path.Text);
+                if (!researchSet) research.Checked = ResearchTick(path.Text);
+            };
             var note = new Label { Text = "Sharing your own results stays off unless you choose it. The VPN, virus scanner and look-ups only connect when you use them.", AutoSize = false, Size = new Size(470, 36), Location = new Point(26, 342), ForeColor = Color.FromArgb(190, 180, 205) };
             var policy = new LinkLabel { Text = "Read the privacy policy", AutoSize = true, Location = new Point(26, 380), LinkColor = Color.FromArgb(207, 168, 255), ActiveLinkColor = Color.White };
             policy.LinkClicked += (s, e) => { try { Process.Start(new ProcessStartInfo(PrivacyUrl) { UseShellExecute = true }); } catch { } };
@@ -266,12 +330,16 @@ static class YumramSetup
             go.Click += (s, e) =>
             {
                 if (go.Text == "Finish") { Result = 0; if (launch.Checked) Start(path.Text); Close(); return; }
-                go.Enabled = false; cancel.Enabled = false; status.ForeColor = Color.FromArgb(240, 232, 248); status.Text = "Installing..."; Refresh();
+                string have = InstalledFolder();
+                if (have != null && !SameFolder(have, path.Text) && MessageBox.Show(this, "YUMRAM is already installed in\n" + have + "\n\nThis sets up a second copy in\n" + path.Text + "\n\nThe second copy has its own settings, not the ones you have now. The Start menu and Settings > Apps will open that one; the first copy stays in its folder.\n\nSet up a second copy?", "YUMRAM Setup", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                go.Enabled = false; cancel.Enabled = false; path.Enabled = false; browse.Enabled = false;
+                status.ForeColor = Color.FromArgb(240, 232, 248); status.Text = HasYumram(path.Text) ? "Installing... YUMRAM closes for this if it is open." : "Installing..."; Refresh();
                 try { Install(path.Text, true, desktop.Checked, true); WriteChoices(path.Text, updates.Checked, research.Checked, null); status.ForeColor = Color.FromArgb(134, 239, 172); status.Text = "Installed. YUMRAM is in the Start menu and in Settings > Apps."; go.Text = "Finish"; go.Enabled = true; }
-                catch (Exception ex) { status.ForeColor = Color.FromArgb(248, 113, 113); status.Text = "Could not install: " + ex.Message; go.Enabled = true; cancel.Enabled = true; }
+                catch (Exception ex) { status.ForeColor = Color.FromArgb(248, 113, 113); status.Text = "Could not install: " + ex.Message; go.Enabled = true; cancel.Enabled = true; path.Enabled = true; browse.Enabled = true; }
             };
             Controls.AddRange(new Control[] { title, sub, lbl, path, browse, desktop, launch, priv, updates, research, note, policy, status, go, cancel });
             AcceptButton = go; CancelButton = cancel;
         }
+        static string FolderLabel(string dir) { return HasYumram(dir) ? "Install to (YUMRAM is already here and will be updated)" : "Install to"; }
     }
 }
