@@ -1,7 +1,7 @@
 # Every sentence that promises something, and the test that proves it (CEO, D-041; 5.29.3). Checked by PromisesTest.ps1.
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 61
+# Without a test, at most: 59
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 ? | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -30,7 +30,7 @@ TempCleanOwnFilesTest | Core/DiskCleanup.ps1 | , so you can put them back.
 DiskCleanupTest | Core/DiskCleanup.ps1 | // reparse points (junctions, symlinks) are never entered, so cleaning can never leave the folder.
 no promise | Core/DiskCleanup.ps1 | // skipDirPrefix = folder names never entered (e.g.
 no promise | Core/DiskCleanup.ps1 | Deleted for good, so look first if you are not sure:
-? | Core/DiskCleanup.ps1 | Games, saves, downloads in progress and settings are never touched.
+PromiseCleanTest | Core/DiskCleanup.ps1 | Games, saves and settings are never touched.
 DiskCleanupMoreTest | Core/DiskCleanup.ps1 | Only files directly in Downloads; programs inside folders (unzipped tools) are never touched.
 PromisesKeptTest | Core/DiskCleanup.ps1 | Only files older than 10 days, so an update in progress is never touched.
 DiskCleanupTest | Core/DiskCleanup.ps1 | Only files older than 7 days, so an update in progress is never touched.
@@ -39,7 +39,7 @@ no promise | Core/DiskCleanup.ps1 | These are pieces of your own files that disk
 no promise | Core/DiskCleanup.ps1 | Windows could not keep some files in the Recycle Bin and removed them for good
 DiskCleanupTest | Core/DiskCleanup.ps1 | YUMRAM removes the folders itself (it takes ownership of the files Windows locked; links inside are never followed).
 DiskCleanupTest | Core/DiskCleanup.ps1 | never cookies, saved passwords, history or open tabs - you stay signed in.
-? | Core/DiskCleanup.ps1 | never your messages, logins, downloads, games, saves or settings.
+PromiseCleanTest | Core/DiskCleanup.ps1 | never your messages, logins, downloads, games, saves or settings.
 DiskCleanupTest | Core/DiskCleanup.ps1 | never your projects, installed packages or the pnpm store your projects link to.
 TempCleanOwnFilesTest | Core/DiskCleanup.ps1 | only file types that programs leave behind, never files from the last 24 hours or files in use.
 DiskCleanupTest | Core/DiskCleanup.ps1 | remove the link itself, never what it points to.
