@@ -57,15 +57,25 @@ $ErrorActionPreference="Stop"; . (Join-Path $Dir "App\Bootstrap.ps1"); Initializ
 $a=New-YumWgKeyPair; $b=New-YumWgKeyPair
 $ca="[Interface]`nPrivateKey = $($a.Private)`nAddress = 10.77.1.2/32`nDNS = 10.77.2.1`nListenPort = 51902`n`n[Peer]`nPublicKey = $($b.Public)`nAllowedIPs = 0.0.0.0/0`nEndpoint = 127.0.0.1:51901`nPersistentKeepalive = 15`n"
 $cb="[Interface]`nPrivateKey = $($b.Private)`nAddress = 10.77.2.1/32`nListenPort = 51901`n`n[Peer]`nPublicKey = $($a.Public)`nAllowedIPs = 10.77.1.2/32`nEndpoint = 127.0.0.1:51902`nPersistentKeepalive = 15`n"
-foreach($t in @(@("qa-server",$cb),@("qa-full",$ca))){
-    $j=Start-YumWireGuardAdd -Path (Join-Path $Work ($t[0]+".conf")) -Text $t[1]
-    $r=$null; for($i=0;$i -lt 90 -and $null -eq $r;$i++){ Start-Sleep 2; $r=Read-YumVpnAdminResult -Job $j.Job }
-    Remove-YumVpnStaging -Job $j.Job
-    if($null -eq $r){ "ADD $($t[0]): no answer"; exit 1 }; "ADD $($t[0]): ok=$($r.Ok) $(@($r.Errors) -join " ")"; if(-not $r.Ok){ exit 1 }
-    "INFO $($t[0]): service YumTunnel`$$($j.Name) full=$($j.Info.FullTunnel) killswitch=$($j.Info.KillSwitch)"
-    if($t[0] -eq "qa-server"){ Start-Sleep 1; if((Get-Service -Name ("YumTunnel`$"+$j.Name)).Status -ne "Running"){ Start-Service -Name ("YumTunnel`$"+$j.Name) } }
-    if($t[0] -eq "qa-full"){ Add-YumWireGuardListItem -Name $j.Name -Label "QA full" -Info $j.Info }
-}',(New-Object Text.UTF8Encoding $false))
+# both at the same time: a tunnel that gets no answer for 22 s gives up, and only the other one can answer it
+$stat=Join-Path $env:ProgramData "YUMRAM\VpnStatus"
+function Get-Run([string]$N){ return [string](Get-Service -Name ("YumTunnel`$"+$N) -ErrorAction SilentlyContinue | ForEach-Object { $_.Status }) }
+function Get-Told([string]$N){ try{ return [string](([IO.File]::ReadAllText((Join-Path $stat ($N+".json"))) | ConvertFrom-Json).State) }catch{ return "nothing" } }
+$j1=Start-YumWireGuardAdd -Path (Join-Path $Work "qa-server.conf") -Text $cb
+for($i=0;$i -lt 360;$i++){ if((Get-Run $j1.Name) -eq "Running" -or $null -ne (Read-YumVpnAdminResult -Job $j1.Job)){ break }; Start-Sleep -Milliseconds 500 }
+$j2=Start-YumWireGuardAdd -Path (Join-Path $Work "qa-full.conf") -Text $ca
+$r1=$null; $r2=$null; $again=0
+for($i=0;$i -lt 180 -and ($null -eq $r1 -or $null -eq $r2);$i++){
+    Start-Sleep 1; if($null -eq $r1){ $r1=Read-YumVpnAdminResult -Job $j1.Job }; if($null -eq $r2){ $r2=Read-YumVpnAdminResult -Job $j2.Job }
+    if($null -ne $r1 -and $null -eq $r2 -and (Get-Run $j1.Name) -ne "Running"){ $again++; Start-Service -Name ("YumTunnel`$"+$j1.Name) -ErrorAction SilentlyContinue }
+}
+Remove-YumVpnStaging -Job $j1.Job; Remove-YumVpnStaging -Job $j2.Job
+foreach($q in @(@("qa-server",$r1),@("qa-full",$r2))){ if($null -eq $q[1]){ "INFO $($q[0]): the helper gave no answer" }else{ "INFO $($q[0]): the helper said ok=$($q[1].Ok) $(@($q[1].Errors) -join " ")" } }
+"INFO qa-server started again $again times"; if($null -eq $r2 -or -not $r2.Ok){ "ADD qa-full: ok=False"; exit 1 }
+for($i=0;$i -lt 20 -and -not ((Get-Told $j1.Name) -eq "Connected" -and (Get-Told $j2.Name) -eq "Connected");$i++){ Start-Sleep 1 }
+foreach($j in $j1,$j2){ "ADD $($j.Name): ok=$((Get-Run $j.Name) -eq "Running" -and (Get-Told $j.Name) -eq "Connected") service $(Get-Run $j.Name), engine says $(Get-Told $j.Name), full=$($j.Info.FullTunnel) killswitch=$($j.Info.KillSwitch)" }
+Add-YumWireGuardListItem -Name $j2.Name -Label "QA full" -Info $j2.Info
+',(New-Object Text.UTF8Encoding $false))
 # a copy of the engine for the helper: an uninstall deletes YUMRAM's own
 $spare=Join-Path $Out 'engine-for-the-helper.exe'; Copy-Item -LiteralPath (Join-Path $dir 'Core\YumTunnel.exe') -Destination $spare
 $full='yum-qa-full'; $srv='yum-qa-server'; $svcFull='YumTunnel$'+$full; $svcSrv='YumTunnel$'+$srv; $eng=Join-Path $env:ProgramData 'YUMRAM\Vpn\YumTunnel.exe'
