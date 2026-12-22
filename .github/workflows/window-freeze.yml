@@ -51,10 +51,10 @@ jobs:
         os: [ 'windows-2022' ]
         try: [ 1, 2, 3, 4, 5 ]
         include:
+          - { version: '5.29.0', os: 'windows-2022', try: 6 }
+          - { version: '5.29.0', os: 'windows-2022', try: 7 }
           - { version: '5.29.0', os: 'windows-2025', try: 1 }
           - { version: '5.29.2', os: 'windows-2025', try: 1 }
-          - { version: '5.29.3', os: 'windows-2025', try: 1 }
-          - { version: '5.29.3', os: 'windows-2025', try: 2 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -65,7 +65,7 @@ jobs:
         with:
           name: zips
           path: zips
-      - name: Start it three times and watch the window
+      - name: Start it eight times and look at the window timer
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\window-freeze.ps1 -Zip "zips\${{ matrix.version }}.zip" -Row "${{ matrix.version }} ${{ matrix.os }} ${{ matrix.try }}" -Out "$env:RUNNER_TEMP\wf"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -90,8 +90,8 @@ jobs:
           path: all
       - name: Print the reports
         run: |
-          cat all/*/report.txt | tr -d '\r' | grep -E 'start [0-9]:|RESULT|machine'
-          echo "== where the frozen ones wait"
-          for f in all/*/report.txt; do tr -d '\r' < "$f" | awk '/ start [0-9]: /{on=/FROZEN/} on'; done | cut -c1-900
+          cat all/*/report.txt | tr -d '\r' | grep -E 'RESULT|FROZEN|did not start' | cut -c1-260
+          echo "== the frozen ones"
+          for f in all/*/report.txt; do tr -d '\r' < "$f" | awk '/ start [0-9]: /{on=/FROZEN/} on'; done | cut -c1-1500
           echo "== one that went on, to compare"
-          for f in $(ls all/*/report.txt | head -2); do tr -d '\r' < "$f" | cut -c1-600; done
+          for f in $(ls all/*/report.txt | head -1); do tr -d '\r' < "$f" | cut -c1-1500; done
