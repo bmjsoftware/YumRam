@@ -80,7 +80,7 @@ function Invoke-YumEndTask {
     try {
         $fg=Get-YumForegroundProcessId
         $game=Get-YumSnapshotCopy
-        $gamePid=if($game -and $game.Game.Detected){[int]$game.Game.ProcessId}else{0}
+        $gamePid=Get-YumGamePidToProtect -Snapshot $game
         if(Test-YumProtectedProcess -Process $Process -ForegroundPid $fg -GamePid $gamePid){return [pscustomobject]@{Success=$false;Reason='Protected by YUMRAM safety policy'}}
         $answer=[System.Windows.MessageBox]::Show($script:Yum.Window,("End {0}?`n`nIt closes now. Anything not saved in it may be lost." -f $Process.ProcessName),'YUMRAM - End Task','YesNo','Warning')
         if($answer -ne [System.Windows.MessageBoxResult]::Yes){return [pscustomobject]@{Success=$false;Reason='Cancelled'}}
@@ -219,7 +219,7 @@ function Update-YumProcessRows {
     param($State)
     $fg=Get-YumForegroundProcessId
     $snap=Get-YumSnapshotCopy
-    $gamePid=if($snap -and $snap.Game -and $snap.Game.Detected){[int]$snap.Game.ProcessId}else{0}
+    $gamePid=Get-YumGamePidToProtect -Snapshot $snap
     $groups=@{}
     # 5.9: live CPU per program from processor-time deltas between refreshes (same method Task Manager uses).
     if(-not $State.ContainsKey('CpuLast')){$State.CpuLast=@{};$State.CpuLastAt=$null}
@@ -687,7 +687,7 @@ function Update-YumSettingsGoalNote {
 function Show-YumSettings {
     try {
         $path=Join-Path $script:Yum.Root 'UI\Xaml\Settings.xaml';[xml]$xaml=Read-YumXamlText -Path $path;$reader=New-Object System.Xml.XmlNodeReader $xaml;$window=[Windows.Markup.XamlReader]::Load($reader)
-        $names=@('MinimumAvailable','CleanupTarget','Hysteresis','CleanInterval','ProcessCooldown','Mode','TelemetryInterval','GpuInterval','GameInterval','SafePressure','BalancedPressure','AggressivePressure','SafePass','BalancedPass','AggressivePass','AutoDetectGames','ProtectGame','AutoCleanOnGameStart','GameStandbyGuard','GamePriority','GamePowerMode','GamePowerHint','GamePowerPlan','GamePowerPlanBattery','GamePowerBatteryRow','GamePowerNow','EnableOptionalBackground','EnableOptionalServices','StartMonitoringAutomatically','ScannerMaxItems','EnableSystemScanner','EnableOnlineResearch','ShowTrayIcon','MinimizeToTray','CloseToBackground','MiniBarOnMinimize','GlobalHotkeyEnabled','GlobalHotkey','HotkeyState','CpuBalanceEnabled','CpuSystemPercent','CpuProcessPercent','CpuExclusions','CpuCareLevel','CpuCareStrongOnBattery','CpuProfileText','CpuCareAdaptive','CpuKnowledgeText','CpuBench','CommunityShareResults','CommunityLastShared','CommunityReAsk','CommunityShareNow','VirusTotalKey','VirusTotalKeyText','ElevationMode','ElevationHint','StartWithWindows','UpdateCheckEnabled','UpdateAutoInstall','Validation','Apply','Reset','Close','MemoryGoalAutoNote','GameCpuProfilesOpen','GameCpuProfilesNow','GamePlayOpen','GamePlayNow')
+        $names=@('MinimumAvailable','CleanupTarget','Hysteresis','CleanInterval','ProcessCooldown','Mode','TelemetryInterval','GpuInterval','GameInterval','SafePressure','BalancedPressure','AggressivePressure','SafePass','BalancedPass','AggressivePass','AutoDetectGames','ProtectGame','AutoCleanOnGameStart','GameStandbyGuard','GamePriority','GamePowerMode','GamePowerHint','GamePowerPlan','GamePowerPlanBattery','GamePowerBatteryRow','GamePowerNow','EnableOptionalBackground','EnableOptionalServices','StartMonitoringAutomatically','ScannerMaxItems','EnableSystemScanner','EnableOnlineResearch','ShowTrayIcon','MinimizeToTray','CloseToBackground','MiniBarOnMinimize','GlobalHotkeyEnabled','GlobalHotkey','HotkeyState','CpuBalanceEnabled','CpuSystemPercent','CpuProcessPercent','CpuExclusions','CpuCareLevel','CpuCareStrongOnBattery','CpuProfileText','CpuCareAdaptive','CpuKnowledgeText','CpuBench','CommunityShareResults','CommunityLastShared','CommunityReAsk','CommunityShareNow','VirusTotalKey','VirusTotalKeyText','ElevationMode','ElevationHint','StartWithWindows','UpdateCheckEnabled','UpdateAutoInstall','Validation','Apply','Reset','Close','MemoryGoalAutoNote','GameCpuProfilesOpen','GameCpuProfilesNow','GamePlayOpen','GamePlayNow','GameSessionsDelete','GameSessionsNow')
         $ui=@{};foreach($n in $names){$ui[$n]=$window.FindName($n)}
         $cfg=$script:Yum.Config
         foreach($pair in @(
@@ -704,6 +704,11 @@ function Show-YumSettings {
             $ui.GamePlayOpen.Add_Click({ param($sender,$e) try{ Show-YumGameLaunches; $sender.Tag.Text.Text=& $sender.Tag.Get }catch{ Write-YumLogException -Context 'Play with YUMRAM failed' -Exception $_.Exception } })
             $ui.GameCpuProfilesOpen.Add_Click({ param($sender,$e) try{ Show-YumGameCpuProfiles; $sender.Tag.Text=Get-YumGameCpuSummary }catch{ Write-YumLogException -Context 'Per-game CPU profiles failed' -Exception $_.Exception } })
         }catch{ Write-YumLogException -Context 'Per-game CPU profile settings failed' -Exception $_.Exception }
+        # Q-019 (CEO): delete the saved game sessions, next to "Detect games automatically". Works at once, not with Apply.
+        try{
+            $ui.GameSessionsNow.Text=Get-YumSavedGameSessionsLine; $ui.GameSessionsDelete.Tag=$ui.GameSessionsNow
+            $ui.GameSessionsDelete.Add_Click({ param($sender,$e) try{ [void](Invoke-YumDeleteGameSessionsFlow); $sender.Tag.Text=Get-YumSavedGameSessionsLine }catch{ Write-YumLogException -Context 'Delete saved game sessions failed' -Exception $_.Exception } })
+        }catch{ Write-YumLogException -Context 'Saved game sessions row failed' -Exception $_.Exception }
         $state=@{Window=$window;Ui=$ui;TimingAtOpen=('{0}|{1}|{2}' -f $cfg.TelemetryIntervalSeconds,$cfg.GPUIntervalSeconds,$cfg.GameDetectionIntervalSeconds)};$ui.Apply.Tag=$state;$ui.Reset.Tag=$state;$ui.Close.Tag=$state
         # 5.27.8: leaving with changes that were not applied asks once (they used to be thrown away without a word).
         $state.Snapshot=Get-YumSettingsSnapshot -Ui $ui; $state.Asked=$false; $window.Tag=$state   # 5.28.6: Asked must exist (strict mode threw, so the question was never asked)
@@ -910,7 +915,7 @@ function Invoke-YumSupportNote {
         if($script:Yum.Config['SupportNotes'] -eq $false){ return }
         if(-not $script:Yum.Window -or -not $script:Yum.Window.IsVisible){ return }
         if($null -eq $script:Yum['StartedAt'] -or ((Get-Date)-[datetime]$script:Yum['StartedAt']).TotalMinutes -lt 10){ return }
-        try{ if($script:Yum.Snapshot -and $script:Yum.Snapshot.Game -and [bool]$script:Yum.Snapshot.Game.Detected){ return } }catch{}
+        if((Get-YumGamePidToProtect -Snapshot $script:Yum.Snapshot) -gt 0){ return }
         $last=[datetime]::MinValue; try{ if($script:Yum.Config['SupportNoteAt']){ $last=[datetime]$script:Yum.Config['SupportNoteAt'] } }catch{}
         if(((Get-Date)-$last).TotalDays -lt 7){ return }
         Update-YumConfigValue -Name SupportNoteAt -Value ((Get-Date).ToString('o'))
@@ -2326,7 +2331,7 @@ function Start-YumIntelligenceScanAsync {
     $fg=0
     $gamePid=0
     try{$fg=[int](Get-YumForegroundProcessId)}catch{}
-    try{$snap=Get-YumSnapshotCopy;if($snap -and $snap.Game.Detected){$gamePid=[int]$snap.Game.ProcessId}}catch{}
+    try{$gamePid=Get-YumGamePidToProtect}catch{}
     $knownGames=@()
     $optionalApps=@()
     try{$knownGames=@($script:Yum.Config.KnownGames)}catch{}

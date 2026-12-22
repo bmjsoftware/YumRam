@@ -4,7 +4,7 @@
 # 5.29.0 (CEO, TODO "Reproducible release builds"): two builds of one commit give the same files, so SHA256SUMS can be
 # compared as a whole. Zip entries carry the commit's own time in one fixed order; Tools\Set-ReproducibleExe.ps1 sets
 # the three values the .NET Framework compiler makes new on every build (PE time stamp, module ID, one helper class
-# name) from the file's own content - and changes nothing else. Nothing built here is started: the exes are only loaded
+# name) - the time stamp to the commit's time (5.29.3), the others from the file's own content - and nothing else. Nothing built here is started: the exes are only loaded
 # into this test to run a method of theirs (CI's Release510UpdateTest starts the real ones).
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -52,6 +52,13 @@ try{
         $e=$za.GetEntry('YUMRAM.exe'); $s=$e.Open(); $ms=New-Object IO.MemoryStream; try{ $s.CopyTo($ms) }finally{ $s.Dispose() }
         $exeBytes=$ms.ToArray()
     }finally{ $za.Dispose() }
+
+    # ---------- 5.29.3: the build date in both programs is the commit's own time, not a made-up one
+    $wantStamp=[long]$ct.ToUnixTimeSeconds()
+    foreach($pair in @(@('YUMRAM.exe',$exeBytes),@('the installer',[IO.File]::ReadAllBytes((Join-Path $tmp 'a\YUMRAM-Setup-9.9.9.exe'))))){
+        $pb=[byte[]]$pair[1]; $got=[long][BitConverter]::ToUInt32($pb,[BitConverter]::ToInt32($pb,0x3C)+8)
+        Assert-That ($got -eq $wantStamp) ('The build date of {0} is the commit time ({1}, expected {2}).' -f $pair[0],$got,$wantStamp)
+    }
 
     # ---------- the patched programs load and run their code (never started as programs)
     $L=[Reflection.Assembly]::Load($exeBytes); $nps=[Reflection.BindingFlags]'NonPublic,Public,Static'

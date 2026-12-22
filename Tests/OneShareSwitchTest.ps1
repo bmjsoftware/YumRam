@@ -150,7 +150,7 @@ try{
     Assert-That ($script:Posted.Count -eq 0 -and $script:Shown.Count -eq 0) 'Both off: never sent, never asked again.'
     # a) both on: both kinds keep going, no question
     [void](& $mkOld $true $true $true $true $true ''); $c=$script:Yum.Config; $script:Yum.ConfigDirectory=$tmp
-    $c['CommunityEndpoint']='https://results.example.test'; $c['CommunityGamesSentThrough']=''; $c['CommunitySendDay']=''; $script:Posted.Clear(); $script:Shown.Clear()
+    $c['CommunityEndpoint']='https://results.example.test'; $c['CommunityGamesSentThrough']=[datetime]::UtcNow.AddDays(-5).ToString('o'); $c['CommunitySendDay']=''; $script:Posted.Clear(); $script:Shown.Clear()
     Invoke-YumCommunityAfterBenchmark; [void](Invoke-YumCommunityAfterGame)
     Assert-That (($script:Posted -join ',') -eq 'yumram-cpu-results,yumram-game-sessions' -and $script:Shown.Count -eq 0) ('Both on: both kinds sent, nothing asked: {0}' -f ($script:Posted -join ','))
     # never answered: nothing sent before the one yes

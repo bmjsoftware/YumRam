@@ -99,6 +99,8 @@ function New-YumRamRuntime {
         GameWasRunning = $false
         GameSession = $null          # 5.27.5: the running game's session (Core\Games.ps1)
         GameSessionLast = $null
+        GameSessionLock = New-Object object   # Q-019: game-sessions.json is written by the controller and deleted by the window
+        GameSessionsDeleted = 0
         GamePriorityBlocked = [hashtable]::Synchronized(@{})   # games whose anti-cheat refuses a priority change
         DeviceKind = ''
         # 5.27.5: YUMRAM Guard (Core\Guard.ps1) - written by the controller worker, read by the window.

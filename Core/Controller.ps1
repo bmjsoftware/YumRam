@@ -38,6 +38,8 @@ $script:YumControllerWorkerScript = {
             try{ [void](Get-YumFastReclaimCandidates -TopN 16) }catch{}
         }
         try {
+            # 5.29.3 (Q-021): is the window's timer still running? First, so that nothing below can keep it from being asked.
+            try{ Invoke-YumWindowWatch }catch{ try{Write-YumLogException -Context 'Window watch failed' -Exception $_.Exception}catch{} }
             # Manual Free RAM / Deep Reclaim requests run here, off the UI thread (5.3.1).
             $reclaimMode=$null
             [System.Threading.Monitor]::Enter($script:Yum.RequestLock)
@@ -47,10 +49,8 @@ $script:YumControllerWorkerScript = {
                 catch{ try{Write-YumLogException -Context 'Queued RAM reclaim failed' -Exception $_.Exception}catch{} }
                 finally{ $script:Yum.ReclaimTaken=$false; $script:Yum.ReclaimResultVersion++ }
             }
-            if([bool]$script:Yum.MonitoringActive){
-                $snap = Get-YumSnapshotCopy
-                if($null -ne $snap){ Update-YumGameState -Snapshot $snap }
-            }
+            # Q-019: a game is followed with Automatic care on and off (Core\Games.ps1).
+            Invoke-YumGameFollowTick
             # 5.28.4 (GitHub #27): Gaming power mode - a picked power plan while a game runs, the old one back after.
             try{ Invoke-YumGamePowerTick }catch{ try{Write-YumLogException -Context 'Gaming power mode tick failed' -Exception $_.Exception}catch{} }
             # 5.28.4 (GitHub #13): per-game CPU profiles (processors / priority), restored when the program closes.

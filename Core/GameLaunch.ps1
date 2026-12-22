@@ -20,7 +20,7 @@ $script:YumGameLaunchApi=@{
     Start={ param($Game,[hashtable]$Check) Start-YumGameLaunchProcess -Game $Game -Check $Check }
     Request={ param([string[]]$Protect,[int]$Budget) $script:Yum['GamePrepRequest']=@{Protect=@($Protect);Budget=$Budget}; Request-YumMemoryReclaim -Mode GamePrep }
     Busy={ Test-YumReclaimBusy }
-    GameRunning={ $s=$null; try{$s=Get-YumSnapshotCopy}catch{}; [bool]($s -and $s.Game -and $s.Game.Detected) }
+    GameRunning={ ((Get-YumGamePidToProtect) -gt 0) }
     # 5.28.6 (GitHub #40): the desktop shortcut runs while YUMRAM sits in the tray, where the toast and footer are
     # inside the hidden window - so a problem ("not in Play with YUMRAM any more") went unseen. Hidden: a tray notice.
     Notify={ param([string]$Text) if(-not (Test-YumMainWindowShowing)){ try{ Show-YumTrayNotice -Title 'Play with YUMRAM' -Text $Text }catch{} }; try{ Show-YumToast -Text $Text }catch{}; try{ Set-YumFooter (' '+$Text) }catch{} }

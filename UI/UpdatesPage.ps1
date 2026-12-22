@@ -470,6 +470,7 @@ function Invoke-YumPageRevisit {
     # 5.24.0 (user: "update amount changes so dont have to click check again every time"): coming back to a page
     # whose results are old reads them again by itself.
     param([string]$Key)
+    if($Key -eq 'Security'){ $sec=$script:Yum.Pages['Security']; if($null -ne $sec){ [void](Update-YumSecurityLive -State $sec.Window.Tag) }; return }   # 5.29.3 (Q-022)
     if($Key -ne 'Updates'){ return }
     $pg=$script:Yum.Pages['Updates']; if($null -eq $pg -or $null -eq $pg.Window.Tag){ return }
     $st=$pg.Window.Tag
@@ -522,7 +523,7 @@ function Invoke-YumUpdatesBackground {
         }
         if($null -eq $script:Yum['StartedAt']){ $script:Yum['StartedAt']=Get-Date; return }
         if(((Get-Date)-[datetime]$script:Yum['StartedAt']).TotalMinutes -lt 3){ return }
-        try{ if($script:Yum.Snapshot -and $script:Yum.Snapshot.Game -and [bool]$script:Yum.Snapshot.Game.Detected){ return } }catch{}
+        if((Get-YumGamePidToProtect -Snapshot $script:Yum.Snapshot) -gt 0){ return }
         $pg=$script:Yum.Pages['Updates']
         if($pg -and $pg.Window.Tag){ $st=$pg.Window.Tag; $last=$st['LastChecked']; if(-not [bool]$st['Busy'] -and [int]$st['Jobs'] -eq 0 -and $last -and ((Get-Date)-[datetime]$last).TotalHours -ge 4){ Start-YumUpdatesLoad -State $st }; return }
         if($bg -and $bg.Checked -and ((Get-Date)-[datetime]$bg.Checked).TotalHours -lt 4){ return }

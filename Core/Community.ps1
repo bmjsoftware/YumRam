@@ -112,6 +112,20 @@ function Test-YumGamesShareListAgreed {
     return ($v -ge $script:YumGamesShareListVersion)
 }
 
+function Test-YumFirstSendNoticeWaiting {
+    # Q-019 (CEO, 22 Dec 2026): from 5.29.3 on games are noticed with Automatic care off too. Someone who said yes earlier but
+    # from whose PC no game was ever sent sees once what is sent, with "Stop sharing", before the first game goes out. A yes
+    # given in 5.29.3 or later showed all of it already (Set-YumCommunityChoice marks that).
+    try{
+        $c=$script:Yum.Config; $cfg=Get-YumCommunityConfig
+        if(-not [bool]$cfg.ShareResults -or $cfg.Endpoint -notmatch '^https://'){ return $false }
+        $seen=$false; try{ $seen=[bool]$c['CommunityFirstSendNotice'] }catch{}
+        $sent=''; try{ $sent=[string]$c['CommunityGamesSentThrough'] }catch{}
+        $what=''; try{ $what=[string]$c['CommunityLastSharedWhat'] }catch{}
+        return (-not $seen -and [string]::IsNullOrWhiteSpace($sent) -and $what -notlike 'games*')
+    }catch{ return $true }   # not sure: no game is sent
+}
+
 function Get-YumGamesShareSince {
     # Games started at or before this are never sent: those already sent (CommunityGamesSentThrough) and - 5.28.9 - those
     # played before sharing was last turned off (CommunityShareFrom: turning it off drops what was not sent yet).

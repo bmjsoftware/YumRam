@@ -135,7 +135,9 @@ try{
         try{
             Start-Sleep -Milliseconds 300
             $snap=Get-GameSnapshot
-            $hit=([bool]$snap.Detected -and [int]$snap.ProcessId -eq $pr.Id)
+            # Q-019: detection is off here (only the known names count), so a known game gives its number to leave alone, no name
+            $hit=($null -ne $snap.PSObject.Properties['QuietPid'] -and [int]$snap.QuietPid -eq $pr.Id)
+            Assert-That (-not [bool]$snap.Detected -and -not [string]$snap.ProcessName) ('Detection off: no game is detected or named ("{0}")' -f $case[0])
             Assert-That ($hit -eq $case[1]) ('Minecraft.exe in "{0}" counts as a game: {1} (expect {2})' -f $case[0],$hit,$case[1])
         }finally{ try{ $pr.Kill(); $pr.WaitForExit(3000) | Out-Null }catch{} }
     }
@@ -199,7 +201,7 @@ try{
     $c=$script:Yum.Config
     foreach($k in 'CommunityShareAsked','CommunityGamesSentThrough','CommunityShareFrom','CommunityLastSharedAt','CommunityLastSharedWhat','CommunityShareResults','CommunityEndpoint','CommunitySendDay','CommunitySendCount','CommunityLastGamesSendAt'){ $c[$k]=$null }
     # 5.28.9: one switch. Off: no play session is sent (and here the window is hidden, so nothing is asked either)
-    $c['CommunityEndpoint']='https://results.example.test'; $script:Yum.Window=$null
+    $c['CommunityFirstSendNotice']=$true; $c['CommunityEndpoint']='https://results.example.test'; $script:Yum.Window=$null
     [void](Invoke-YumCommunityAfterGame)
     Assert-That ($script:Posted.Count -eq 0) 'sharing off: play sessions are not sent'
     Assert-That ((Get-YumCommunityLastSharedText) -eq 'Nothing shared yet.') 'Settings: "Nothing shared yet." before the first send'

@@ -321,10 +321,10 @@ function Invoke-YumCleanupCore {
 
         $before=[double]$snapshot.Memory.AvailableGB
         $fg=[int]$snapshot.ForegroundProcessId
-        if($snapshot.Game.Detected){$gamePid=[int]$snapshot.Game.ProcessId}else{$gamePid=0}
+        $gamePid=Get-YumGamePidToProtect -Snapshot $snapshot
         $candidates=Get-YumCandidateProcesses -ForegroundPid $fg -GamePid $gamePid -Mode $effectiveMode
         if($SafeOnly){$profile=[pscustomobject]@{Name='Safe';PassLimit=2;CandidateScoreMinimum=35.0;OptionalApps=0;OptionalServices=0;FollowUpPasses=8;StepDelayMs=[math]::Max(300,[int]$script:Yum.Config.CleanupStepDelayMs+150);MaxPassMilliseconds=[math]::Min(600,[int]$script:Yum.Config.CleanupMaxPassMilliseconds);MaxTrimMBPerPass=[math]::Min(192,[int]$script:Yum.Config.CleanupMaxTrimMBPerPass)}}else{$profile=Get-YumModeProfile}
-        if($snapshot.Game.Detected){$profile=Get-YumGamingCleanupProfile -BaseProfile $profile}
+        if($gamePid -gt 0){$profile=Get-YumGamingCleanupProfile -BaseProfile $profile}
         if($FallbackMode -and -not $SafeOnly){
             $fallbackPassLimit=[int]$script:Yum.Config.FallbackProcessesPerPass
             $fallbackMaxTrim=[int]$script:Yum.Config.FallbackMaxTrimMBPerPass
@@ -355,12 +355,12 @@ function Invoke-YumCleanupCore {
         }
         # 5.27.5: while a game runs, programs that grew straight back before (learned on this PC: 2+ samples, under
         # 10% of the trim stayed free) are left alone - trimming them only costs them page faults, mid-game.
-        if([bool]$snapshot.Game.Detected -and -not $decision.Emergency){
+        if($gamePid -gt 0 -and -not $decision.Emergency){
             $eligible=@($eligible | Where-Object { $keep=$true; try{ $l=Get-YumReclaimLearningForProcess -Process $_.Process; if([int]$l.Samples -ge 2 -and [double]$l.EwmaGainRatio -lt 0.10){ $keep=$false } }catch{}; $keep })
         }
         $selected=@(Get-YumTrimPlan -Candidates $eligible -AvailableGB $before -TargetGB ([double]$decision.StopTargetGB) -PassLimit $limit -MaxTrimMBPerPass $maxTrimForPass -FallbackMode:$FallbackMode)
         if($SafeOnly -and $selected.Count -eq 0){return [pscustomobject]@{Success=$true;Skipped=$false;Reason='Safe optimization found no eligible low-risk working sets within the gradual reclaim budget.';Candidates=@();BeforeAvailableGB=$before;AfterAvailableGB=$before;AvailableImprovementGB=0.0;WorkingSetReduced=0;Processes=0}}
-        $gameActive=[bool]$snapshot.Game.Detected
+        $gameActive=($gamePid -gt 0)
         $allowOptional=(-not $gameActive -and -not $SafeOnly)
         $remainingGapMB=[math]::Max(0.0,([double]$decision.StopTargetGB-$before)*1024.0)
         # 5.15 (audit F2): automatic care closes a listed program only if the user turned on AutoCloseOptionalApps.
@@ -557,7 +557,7 @@ function Invoke-YumCleanupToTarget {
         $assistEnabled=$true;try{if($script:Yum.Config.Contains('AutoMemoryAreaAssist')){$assistEnabled=[bool]$script:Yum.Config['AutoMemoryAreaAssist']}}catch{}
         $assistEvery=600.0;try{if($script:Yum.Config.Contains('AutoMemoryAreaAssistSeconds')){$assistEvery=[math]::Max(120.0,[double]$script:Yum.Config['AutoMemoryAreaAssistSeconds'])}}catch{}
         $lastAssist=[datetime]::MinValue;try{if($script:Yum.Contains('LastMemoryAreaAssist')){$lastAssist=[datetime]$script:Yum.LastMemoryAreaAssist}}catch{}
-        $gameNow=$false;try{$sg=Get-YumSnapshotCopy;$gameNow=[bool]($sg -and $sg.Game -and $sg.Game.Detected)}catch{}
+        $gameNow=((Get-YumGamePidToProtect) -gt 0)
         if($assistEnabled -and -not $gameNow -and ((Get-Date)-$lastAssist).TotalSeconds -ge $assistEvery -and (Test-YumIsElevated)){
             $script:Yum.LastMemoryAreaAssist=Get-Date
             $assistRan=$true
@@ -755,13 +755,14 @@ function Test-YumGameRamHold {
     param($Snapshot)
     try{
         $s=$script:Yum.GameSession
-        if($null -eq $s -or $null -eq $Snapshot -or $null -eq $Snapshot.Memory){ return $false }
+        $quiet=($null -eq $s -and [bool]$script:Yum['QuietGameRunning'])   # Q-019: detection off - no goal is measured, only the pace stays
+        if(($null -eq $s -and -not $quiet) -or $null -eq $Snapshot -or $null -eq $Snapshot.Memory){ return $false }
         $avail=[double]$Snapshot.Memory.AvailableGB
         if($avail -lt (Get-YumGameFloorGB)){ return $false }
-        if(-not [bool]$s['GoalMeasured']){ return $true }
+        if(-not $quiet -and -not [bool]$s['GoalMeasured']){ return $true }
         if($avail -ge (Get-YumEffectiveGoalGB)){ return $true }
         $every=3.0; try{ if($script:Yum.Config.Contains('GameTopUpMinutes')){ $every=[math]::Max(0.5,[double]$script:Yum.Config.GameTopUpMinutes) } }catch{}
-        $last=[datetime]::MinValue; try{ $last=[datetime]$s['LastTopUp'] }catch{}
+        $last=[datetime]::MinValue; try{ $last=$(if($quiet){ [datetime]$script:Yum.LastCleanup }else{ [datetime]$s['LastTopUp'] }) }catch{}
         return (((Get-Date)-$last).TotalMinutes -lt $every)
     }catch{ return $false }
 }

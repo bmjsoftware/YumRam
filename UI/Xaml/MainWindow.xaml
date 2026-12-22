@@ -460,10 +460,10 @@
                 <StackPanel>
                   <DockPanel>
                     <Button x:Name="Monitor" DockPanel.Dock="Right" Content=" Turn on" Padding="10,4" VerticalAlignment="Center"
-                            ToolTip="On: YUMRAM keeps free RAM above your goal automatically. Off: nothing happens automatically."/>
+                            ToolTip="On: YUMRAM keeps free RAM above your goal automatically. Off: YUMRAM frees no memory by itself."/>
                     <TextBlock Text="Automatic care" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" ToolTip="On: YUMRAM keeps free RAM above your goal by itself."/>
                   </DockPanel>
-                  <TextBlock x:Name="QuickMonitorStatus" Text="Off: nothing happens automatically" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Warning}" Margin="0,2,0,0"/>
+                  <TextBlock x:Name="QuickMonitorStatus" Text="Off: YUMRAM frees no memory by itself" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Warning}" Margin="0,2,0,0"/>
                   <TextBlock x:Name="QuickMonitorTelemetry" Text="" Style="{StaticResource Caption}" Margin="0,4,0,0" Visibility="Collapsed"/>
                   <Border Height="1" Background="{StaticResource Line}" Margin="0,12,0,10"/>
                   <Grid>
@@ -540,8 +540,9 @@
               <Expander Header="Game protection" IsExpanded="False" Margin="0,0,0,12">
                 <StackPanel>
                   <CheckBox x:Name="AutoGame" Content="Detect games automatically"/>
+                  <TextBlock Text="Also works while Automatic care is off. Your last 20 game sessions are kept on this PC, even when you don't share results. Delete them in Settings > CPU and gaming." Style="{StaticResource Caption}" Margin="0,0,0,6"/>
                   <CheckBox x:Name="ProtectGame" Content="Never trim the active game"/>
-                  <CheckBox x:Name="AutoClean" Content="Light RAM clean when a game is noticed" ToolTip="Runs after YUMRAM notices a game that is already running (a normal, light clean). To prepare memory BEFORE a game starts, use Play a game with YUMRAM."/>
+                  <CheckBox x:Name="AutoClean" Content="Light RAM clean when a game is noticed" ToolTip="Only while Automatic care is on. Runs after YUMRAM notices a game that is already running (a normal, light clean). To prepare memory BEFORE a game starts, use Play a game with YUMRAM."/>
                   <TextBlock Text="Game CPU priority" Style="{StaticResource Caption}" Margin="0,10,0,6"/>
                   <ComboBox x:Name="PriorityBox" AutomationProperties.Name="Game CPU priority">
                     <ComboBoxItem Content="Keep existing"/>
