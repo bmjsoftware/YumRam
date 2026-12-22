@@ -52,6 +52,39 @@ function Enable-YumEscapeClose {
     $Window.Add_KeyDown({param($s,$e) if($e.Key -eq [System.Windows.Input.Key]::Escape){ $e.Handled=$true; $s.Close() } })
 }
 
+function New-YumReportCheckWindow {
+    # 5.29.3 (Q-100): the report as it would go to GitHub, to read and change. Go is $true once "Open GitHub" was pressed.
+    param($Details)
+    [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ReportCheck.xaml')
+    $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+    $ctx=@{Go=$false;Window=$w;Pc=$w.FindName('Pc');Log=$w.FindName('Log')}
+    $w.FindName('About').Text=('YUMRAM {0}, administrator setting: {1}' -f [string]$Details.Version,[string]$Details.Admin)
+    $ctx.Pc.Text=[string]$Details.Pc -replace "`r?`n","`r`n"; $ctx.Log.Text=[string]$Details.Log -replace "`r?`n","`r`n"
+    $w.FindName('Open').Tag=$ctx
+    $w.FindName('Open').Add_Click({ param($s,$e) $s.Tag.Go=$true; $s.Tag.Window.Close() })
+    return $ctx
+}
+
+function Show-YumReportCheck {
+    # Returns the report as the person left it, or $null when they closed the window.
+    param($Details)
+    if($script:Yum['ReportCheckOpen']){ try{ [void]$script:Yum['ReportCheckOpen'].Activate() }catch{}; return $null }
+    $ctx=New-YumReportCheckWindow -Details $Details
+    try{
+        $script:Yum['ReportCheckOpen']=$ctx.Window
+        $shown=$false; try{ $shown=[bool]$script:Yum.Window.IsVisible }catch{}
+        if($shown){ $ctx.Window.Owner=$script:Yum.Window }else{ $ctx.Window.WindowStartupLocation='CenterScreen'; $ctx.Window.ShowInTaskbar=$true }   # from the tray
+        [void]$ctx.Window.ShowDialog()
+    } finally { $script:Yum['ReportCheckOpen']=$null }
+    if(-not $ctx.Go){ return $null }
+    return (Get-YumReportCheckResult -Context $ctx -Details $Details)
+}
+
+function Get-YumReportCheckResult {
+    param([hashtable]$Context,$Details)
+    return [pscustomobject]@{Version=[string]$Details.Version;Admin=[string]$Details.Admin;Pc=([string]$Context.Pc.Text -replace "`r`n","`n").Trim();Log=([string]$Context.Log.Text -replace "`r`n","`n").Trim()}
+}
+
 function Show-YumInfoWindow {
     param([string]$Title,[string]$Subtitle,[string[]]$Lines)
     try {

@@ -25,7 +25,7 @@ another.
 | Driver and BIOS updates | `Core\DeviceUpdates.ps1` | Windows Update queries through Windows; maker support pages open in the browser | Updates page (on demand) |
 | VPN and speed test | `Core\Vpn.ps1`, `Core\YumVpn.ps1`, `Core\WireGuard.ps1`, `Core\Admin\VpnAdmin.ps1` | Free VPN registration and tunnel; a connection check to 1.1.1.1 and 9.9.9.9 (port 443, no data sent) before and after connecting; speed test against Cloudflare's public test endpoints | VPN page (on demand) |
 | Ad and tracker blocking (5.28.4) | `Core\Dns.ps1`, `Core\Admin\SystemAdmin.ps1` | Nothing about the user: when the user turns it on or presses Update the list, the administrator helper downloads two public block lists from fixed addresses (pgl.yoyo.org, adaway.org) and writes them to the hosts file | VPN page (off) |
-| Report a problem | `Core\Report.ps1` | Nothing by itself: it opens a pre-filled GitHub issue in the browser; the user reads it and presses GitHub's own button | About (on demand) |
+| Report a problem | `Core\Report.ps1` | YUMRAM shows the report first. After the user's click it opens a pre-filled GitHub issue in the browser: GitHub receives the text then, and it is public after GitHub's own button | About (on demand) |
 | Diagnostics (crash and freeze recorder, #10) | `Core\Diagnostics.ps1` | **Nothing.** Local files only; export saves a text file the user chooses where to put | Diagnostics page |
 
 ## 2. The proposed programme: "Share anonymous reliability statistics"
@@ -90,7 +90,7 @@ YUMRAM's wording must not claim otherwise. The server must not store IP addresse
 
 Stays user-started and local-first:
 - the Diagnostics page (#10) builds a redacted text report and shows it before saving;
-- *Report a problem* opens a pre-filled GitHub issue that the user reviews and submits themselves.
+- *Report a problem* shows the report, then opens a pre-filled GitHub issue that the user submits themselves.
 
 Neither sends anything by itself. Full logs, ETW traces and dumps are never attached by YUMRAM. If a "send this
 report" button is ever added, it needs its own preview, its own consent and the same endpoint rules as above. It must
