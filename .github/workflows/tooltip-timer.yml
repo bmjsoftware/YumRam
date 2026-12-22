@@ -1,0 +1,30 @@
+# One-off (never merged), 22 Dec 2026 (Q-021): the small rebuild without YUMRAM, on GitHub's machines. Per Windows version:
+# the display time .NET gives a tooltip, what one timer that long does to the others, and where the pointer rests.
+name: tooltip-timer
+on:
+  push:
+    branches: [ pr/check-tooltip-timer ]
+permissions:
+  contents: read
+jobs:
+  look:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025, windows-11-arm ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rebuild
+        shell: powershell
+        run: |
+          powershell -NoProfile -STA -ExecutionPolicy Bypass -File .github\realtime\tooltip-timer.ps1
+      - name: Screen and pointer
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          "Windows $([Environment]::OSVersion.Version), screen $([Windows.Forms.Screen]::PrimaryScreen.Bounds), pointer $([Windows.Forms.Cursor]::Position)"
