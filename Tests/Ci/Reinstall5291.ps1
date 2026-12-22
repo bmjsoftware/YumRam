@@ -9,6 +9,8 @@
 param([Parameter(Mandatory=$true)][ValidateSet('A','B')][string]$Case,[Parameter(Mandatory=$true)][string]$Old,
       [Parameter(Mandatory=$true)][string]$New,[Parameter(Mandatory=$true)][string]$Out)
 $ErrorActionPreference='Stop'
+$oldVersion=[IO.Path]::GetFileNameWithoutExtension($Old) -replace '^YUMRAM-Setup-',''
+$newVersion=[IO.Path]::GetFileNameWithoutExtension($New) -replace '^YUMRAM-Setup-',''
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC.' }
 . (Join-Path $PSScriptRoot 'SetupWindowFirstStart.ps1') -Setup $New -Setup288 $Old -Out $Out -HelpersOnly
 
@@ -37,7 +39,7 @@ try{
     # ---- 5.29.2 as a person has it: installed with its window, opened, two settings changed, opened again
     $rc=Invoke-SetupWindow $Old $dir 'old'
     $o=Wait-YumOpen $dir 0 'old' 150
-    Check ($rc -eq 0 -and $o.Opened -and (Get-Ver $dir) -eq '5.29.2') '5.29.2 is installed and opens' "exit $rc, VERSION $(Get-Ver $dir), error '$($o.Error)'"
+    Check ($rc -eq 0 -and $o.Opened -and (Get-Ver $dir) -eq $oldVersion) "$oldVersion is installed and opens" "exit $rc, VERSION $(Get-Ver $dir), error '$($o.Error)'"
     Stop-Yum $dir
     $j=[IO.File]::ReadAllText($config) | ConvertFrom-Json
     $j.MemoryGoalAuto=$false; $j.MinimumAvailableGB=3.5; $j.UpdateAutoInstall=$false   # a goal of your own is not automatic
@@ -46,7 +48,7 @@ try{
     Start-Process -FilePath $exe -WorkingDirectory $dir
     $o=Wait-YumOpen $dir $from 'old-again' 150
     $s=Get-Settings
-    Check ($o.Opened -and $s.MinimumAvailableGB -eq '3.5' -and $s.UpdateAutoInstall -eq 'false') '5.29.2 opens again with the two changed settings' "goal $($s.MinimumAvailableGB), install updates $($s.UpdateAutoInstall)"
+    Check ($o.Opened -and $s.MinimumAvailableGB -eq '3.5' -and $s.UpdateAutoInstall -eq 'false') "$oldVersion opens again with the changed settings" "goal $($s.MinimumAvailableGB), install updates $($s.UpdateAutoInstall)"
 
     # ---- what is left after the program file was removed
     if($Case -eq 'A'){ Stop-Yum $dir }
@@ -54,18 +56,18 @@ try{
     Remove-Item -LiteralPath $exe
     foreach($l in $startLink,$deskLink){ if(Test-Path -LiteralPath $l){ Remove-Item -LiteralPath $l } }
     Say 'YUMRAM.exe and both shortcuts are deleted'
-    if($Case -eq 'B'){ Check ($oldProcess -ne '' -and (Get-MainProcess) -eq $oldProcess) 'B 5.29.2 still runs without its YUMRAM.exe' "process $oldProcess" }
+    if($Case -eq 'B'){ Check ($oldProcess -ne '' -and (Get-MainProcess) -eq $oldProcess) "B $oldVersion still runs without its YUMRAM.exe" "process $oldProcess" }
 
     # ---- the 5.29.1 installer
     $rc=Invoke-SetupWindow $New $dir $Case
-    Check ($rc -eq 0) "$Case the 5.29.1 setup window finishes" "exit $rc"
+    Check ($rc -eq 0) "$Case the $newVersion setup window finishes" "exit $rc"
     if($Case -eq 'A'){
         $o=Wait-YumOpen $dir $from 'A' 150
         Check $o.Opened 'A YUMRAM opens after Finish' "error '$($o.Error)' | windows: $($o.Tops)"
     }else{
         Start-Sleep -Seconds 25
         $now=Get-MainProcess; $text=Get-LogTail $log $from
-        if($now -eq $oldProcess){ Say 'INFO B after Finish the old 5.29.2 is still the one running' }else{ Say "INFO B after Finish another YUMRAM runs (process $now, before $oldProcess)" }
+        if($now -eq $oldProcess){ Say "INFO B after Finish the old $oldVersion is still the one running" }else{ Say "INFO B after Finish another YUMRAM runs (process $now, before $oldProcess)" }
         Say "INFO B the log says YUMRAM was already running: $($text -match 'already running'); windows: $(@([CiW]::VisibleTops()) -join ' ; ')"
         Check ($text -notmatch '(STARTUP|BOOTSTRAP) ERROR') 'B no start-up error while the old one is open'
         Save-Screen 'B-after-finish.png'
@@ -77,10 +79,10 @@ try{
     }
 
     # ---- what the person has now
-    Check ((Get-Ver $dir) -eq '5.29.1' -and (Test-Path -LiteralPath $exe)) "$Case 5.29.1 is installed and YUMRAM.exe is back" "VERSION $(Get-Ver $dir)"
+    Check ((Get-Ver $dir) -eq $newVersion -and (Test-Path -LiteralPath $exe)) "$Case $newVersion is installed and YUMRAM.exe is back" "VERSION $(Get-Ver $dir)"
     Check ((Test-Link $startLink) -and (Test-Link $deskLink)) "$Case the Start menu and desktop shortcuts are back"
     $app=Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM' -ErrorAction SilentlyContinue
-    Check ($app -and $app.DisplayVersion -eq '5.29.1' -and ([string]$app.UninstallString).Contains($exe)) "$Case the entry in Settings > Apps is right" "version $($app.DisplayVersion)"
+    Check ($app -and $app.DisplayVersion -eq $newVersion -and ([string]$app.UninstallString).Contains($exe)) "$Case the entry in Settings > Apps is right" "version $($app.DisplayVersion)"
     $s=Get-Settings; $other=@($before.Keys | Where-Object { $s[$_] -ne $before[$_] } | Sort-Object)
     Check ($s.MinimumAvailableGB -eq '3.5' -and $s.UpdateAutoInstall -eq 'false') "$Case the changed settings are kept" "settings that differ from before: $($other -join ', ')"
     Stop-Yum $dir
