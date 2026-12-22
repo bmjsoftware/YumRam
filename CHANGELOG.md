@@ -121,6 +121,9 @@
 - **"Report a problem" shows the report before anything leaves your PC.** The details are part of the GitHub page's
   address, so GitHub received them as soon as the page opened. Now you see and can change them first, and the page opens
   only after your click.
+- **Removing a VPN tunnel says what really happened.** YUMRAM always said "removed". If the tunnel's internet block could
+  not be taken away, nothing looked for it again and websites could stay blocked. YUMRAM now removes the block itself,
+  tells you when it can't, and tries again after a restart. The uninstaller finds such a block too.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.
