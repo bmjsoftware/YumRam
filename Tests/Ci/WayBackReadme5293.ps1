@@ -1,13 +1,13 @@
 #requires -Version 5.1
 # QA, 22 Dec 2026 (Q-048): the README steps for people whose internet stayed blocked after they removed a VPN tunnel and
-# uninstalled YUMRAM. The line is read out of readme-vpn-block.md and run in a Command Prompt as it stands there.
+# uninstalled YUMRAM. The line is read out of the README draft below and run in a Command Prompt as it stands there.
 # GITHUB'S MACHINES ONLY: it takes the machine's internet away for a few minutes at a time. It stops at once anywhere else.
 #   README   installed again in the usual folder, the README's line run: internet back
 #   WRONG    the line with another tunnel's name says "removed 0 filters" and doesn't bring the internet back, as the README says
 #   ORD-1    the account that added the tunnel, without administrator rights, may start the service "YUMRAM VPN unblock"
 #   ORD-2    another account without administrator rights may not (the service's rights name one account; here that name is swapped)
 # A helper outside this script gives the internet back after 8 minutes whatever happens, or GitHub would lose the machine.
-# Needs GuardStatus5290.ps1, SecurityPage5293.ps1 and readme-vpn-block.md next to it.
+# Needs GuardStatus5290.ps1 and SecurityPage5293.ps1 next to it.
 param(
     [Parameter(Mandatory=$true)][string]$Out,
     [string]$TunnelFile='YUMRAM-Free-VPN',[string]$Setup='',[string]$SetupSha='',[string]$Tag='v5.29.0',[string]$Version=''
@@ -164,7 +164,28 @@ function Start-AsBasic{
     for($i=0;$i -lt 30 -and -not (Test-Path -LiteralPath $ba);$i++){ Start-Sleep 2 }; Start-Sleep 2
     if(-not (Test-Path -LiteralPath $ba)){ return ('no answer; runas exit code {0}' -f $LASTEXITCODE) }; return [IO.File]::ReadAllText($ba)
 }
-$md=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'readme-vpn-block.md')); $m=[regex]::Matches($md,'(?m)^\s*("%LOCALAPPDATA%[^\r\n]+--unblock )(\S+)\s*$'); if($m.Count -ne 1){ throw 'the README must hold exactly one line to type' }
+# the README draft, word for word (rel5293/readme-vpn-block.md)
+$md=@'
+### No internet after you removed a VPN tunnel and uninstalled YUMRAM
+
+This is only for you if you used the VPN in YUMRAM, removed its tunnel, have already uninstalled YUMRAM, and no website loads any more. If YUMRAM is still installed, please don't do this. Follow "Removing a VPN tunnel can leave your internet blocked" in [our list of known problems](https://github.com/bmjsoftware/YumRam/issues/158) instead.
+
+1. On another device, download `YUMRAM-Setup-5.29.0.exe` from [our release page](https://github.com/bmjsoftware/YumRam/releases/tag/v5.29.0). Bring it over, for example on a USB stick, and install YUMRAM again. Keep the folder it suggests.
+2. Open the Start menu, type `cmd`, right-click "Command Prompt" and choose "Run as administrator".
+3. Type this line exactly as it is here, with the quotation marks, and press Enter:
+
+   ```
+   "%LOCALAPPDATA%\Programs\YUMRAM\Core\YumTunnel.exe" --unblock yum-YUMRAM-Free-VPN
+   ```
+
+   That's for the free VPN. If you used your own VPN file, the last word is different: `yum-` and then the name of your file without `.conf`, with a `-` for every space. For "Office VPN.conf" it's `yum-Office-VPN`.
+4. It should answer "OK" and how many filters it removed. Open a website to check. If it says "removed 0 filters", the name at the end wasn't the right one.
+
+The line starts YUMRAM's own VPN program for a moment. It removes the internet block YUMRAM made for that one tunnel, and nothing else. It doesn't connect to anything.
+
+We never send anyone a command in a reply or a message. This page is the only place where we give one.
+'@
+$md=$md; $m=[regex]::Matches($md,'(?m)^\s*("%LOCALAPPDATA%[^\r\n]+--unblock )(\S+)\s*$'); if($m.Count -ne 1){ throw 'the README must hold exactly one line to type' }
 $line=$m[0].Groups[1].Value+$full; if($TunnelFile -eq 'YUMRAM-Free-VPN' -and $m[0].Groups[2].Value -cne $full){ throw 'the README names another tunnel than the free VPN' }
 Say ('the line to type: '+$line); if($TunnelFile -ne 'YUMRAM-Free-VPN' -and -not $md.Contains($full)){ throw 'the README does not name this example' }
 function Invoke-Typed([string]$L){ $f=Join-Path $Out 'typed.cmd'; [IO.File]::WriteAllText($f,"@echo off`r`n$L`r`n",[Text.Encoding]::ASCII); $o=Invoke-Native { & cmd.exe /d /c $f }; Say ('Command Prompt answered: '+(($o | ForEach-Object { [string]$_ }) -join ' ')); return ($o -join ' ') }
