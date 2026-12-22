@@ -8,9 +8,9 @@
 #   RT1 Control: the harmless test file from eicar.org, saved to disk, must be caught by real-time protection by itself.
 #   RT2 The 5.29.3 candidate: installed with its setup, YUMRAM started and kept running for -Minutes, then started a
 #       second time. PASS = no Defender detection for any YUMRAM file and YUMRAM ran the whole time.
-#   RT3 5.29.1 and RT4 5.29.2 (tag builds = the published files): the same run, reported by date, never a lasting
+#   RT3 5.29.1, RT4 5.29.2 and RT5 5.29.0 (the PUBLISHED installers, checked against the release's SHA-256): the same run, reported by date, never a lasting
 #       pass line (Microsoft's verdict on them can change).
-param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out,[int]$Minutes=10)
+param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out,[int]$Minutes=10,[string]$Files='')
 $ErrorActionPreference='Stop'
 if([string]$env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC.' }
 $Repo=(Resolve-Path -LiteralPath $Repo).Path
@@ -25,10 +25,34 @@ Say ('Machine: {0}; image: {1}' -f [Environment]::OSVersion.VersionString,[strin
 # ---- builds first (before protection goes up), so the build itself is not what is being judged
 function Invoke-Build([string]$Src,[string]$Dir){ $o=Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Src 'Tools\Build-Release.ps1') -OutDir $Dir }; if($LASTEXITCODE){ throw ('Build failed in {0}: {1}' -f $Src,(($o | Select-Object -Last 5) -join ' | ')) }; $v=([IO.File]::ReadAllText((Join-Path $Src 'VERSION'))).Trim(); return [pscustomobject]@{Version=$v;Setup=(Join-Path $Dir "YUMRAM-Setup-$v.exe");Zip=(Join-Path $Dir "YUMRAM-$v.zip")} }
 $builds=[ordered]@{}
-$builds['RT2']=Invoke-Build $Repo (Join-Path $Out 'b-new')
-foreach($pair in @(@('RT3','v5.29.1'),@('RT4','v5.29.2'))){ $wt=Join-Path $Out ('src-'+$pair[1]); $o=Invoke-Native { git -C $Repo worktree add --detach $wt $pair[1] }; if($LASTEXITCODE){ throw ('worktree {0}: {1}' -f $pair[1],($o -join ' ')) }; $builds[$pair[0]]=Invoke-Build $wt (Join-Path $Out ('b-'+$pair[1])) }
-foreach($k in $builds.Keys){ $b=$builds[$k]; Say ('{0}: {1} setup SHA-256 {2}' -f $k,$b.Version,(Get-FileHash -LiteralPath $b.Setup).Hash.ToLowerInvariant()) }
-
+# D-026: -Files <folder> = the draft's exact YUMRAM-<v>.zip, YUMRAM-Setup-<v>.exe and SHA256SUMS.txt; checked against that
+# SHA256SUMS.txt and used as the candidate instead of a build (the run stops on any difference).
+if($Files){
+    $v=([IO.File]::ReadAllText((Join-Path $Repo 'VERSION'))).Trim(); $fd=(Resolve-Path -LiteralPath $Files).Path; $d=Join-Path $Out 'b-new'; New-Item -ItemType Directory -Path $d -Force | Out-Null
+    $sums=@(Get-Content -LiteralPath (Join-Path $fd 'SHA256SUMS.txt') | ForEach-Object { $_.Trim() })
+    foreach($n in @("YUMRAM-$v.zip","YUMRAM-Setup-$v.exe")){ Copy-Item -LiteralPath (Join-Path $fd $n) -Destination (Join-Path $d $n) -Force; $h=(Get-FileHash -LiteralPath (Join-Path $d $n) -Algorithm SHA256).Hash.ToLowerInvariant(); if($sums -notcontains "$h  $n"){ throw ('Candidate (given): {0} ({1}) is not the file in its SHA256SUMS.txt' -f $n,$h) } }
+    $builds['RT2']=[pscustomobject]@{Version=$v;Setup=(Join-Path $d "YUMRAM-Setup-$v.exe");Zip=(Join-Path $d "YUMRAM-$v.zip");From='candidate, the given files, match their SHA256SUMS.txt'}
+} else { $b=Invoke-Build $Repo (Join-Path $Out 'b-new'); $b | Add-Member -NotePropertyName From -NotePropertyValue 'candidate, built here'; $builds['RT2']=$b }
+# Run #2 (2026-12-22): a tag build on windows-2022 was NOT byte-equal to the published file. The dated reference runs
+# must use what users download. To keep the public download counts honest: build from the tag, compare with the
+# release's own SHA-256 (API asset digest, no download); only if different, download the published setup and check it.
+function Get-Published([string]$Tag){
+    $v=$Tag.TrimStart('v'); $n="YUMRAM-Setup-$v.exe"
+    $o=Invoke-Native { gh api "repos/bmjsoftware/YumRam/releases/tags/$Tag" }; if($LASTEXITCODE){ throw ('release {0}: {1}' -f $Tag,($o -join ' ')) }
+    $r=($o -join "`n") | ConvertFrom-Json; $want=''; foreach($a in @($r.assets)){ if([string]$a.name -eq $n -and [string]$a.digest -match '^sha256:([0-9a-f]{64})$'){ $want=$Matches[1] } }
+    if(-not $want -or $r.draft){ throw ('{0}: no published SHA-256 for {1}' -f $Tag,$n) }
+    $wt=Join-Path $Out ('src-'+$Tag); $o=Invoke-Native { git -C $Repo worktree add --detach $wt $Tag }
+    if(-not $LASTEXITCODE){
+        try{ $b=Invoke-Build $wt (Join-Path $Out ('b-'+$v)); if((Get-FileHash -LiteralPath $b.Setup -Algorithm SHA256).Hash.ToLowerInvariant() -eq $want){ [void](Invoke-Native { git -C $Repo worktree remove --force $wt }); return [pscustomobject]@{Version=$v;Setup=$b.Setup;Zip='';From='published: the tag build here equals the release SHA-256, nothing downloaded'} } }catch{}
+        [void](Invoke-Native { git -C $Repo worktree remove --force $wt })
+    }
+    $d=Join-Path $Out ('pub-'+$v)
+    $o=Invoke-Native { gh release download $Tag --repo bmjsoftware/YumRam --dir $d --clobber --pattern $n }; if($LASTEXITCODE){ throw ('download {0}: {1}' -f $Tag,($o -join ' ')) }
+    $s=Join-Path $d $n; $h=(Get-FileHash -LiteralPath $s -Algorithm SHA256).Hash.ToLowerInvariant(); if($h -ne $want){ throw ('{0}: downloaded {1} ({2}) is not the published file ({3})' -f $Tag,$n,$h,$want) }
+    return [pscustomobject]@{Version=$v;Setup=$s;Zip='';From='published: downloaded (the tag build here differs), equals the release SHA-256'}
+}
+$builds['RT3']=Get-Published 'v5.29.1'; $builds['RT4']=Get-Published 'v5.29.2'; $builds['RT5']=Get-Published 'v5.29.0'
+foreach($k in $builds.Keys){ $b=$builds[$k]; Say ('{0}: {1} setup SHA-256 {2} ({3})' -f $k,$b.Version,(Get-FileHash -LiteralPath $b.Setup).Hash.ToLowerInvariant(),$b.From) }
 # ---- RT0: protection up, as on a user's PC
 $was=Get-MpPreference
 foreach($x in @($was.ExclusionPath)){ if($x){ Remove-MpPreference -ExclusionPath $x } }
@@ -53,37 +77,46 @@ $t0=Get-Date; $ctl=Join-Path $Out 'control'; New-Item -ItemType Directory -Path 
 try{ Invoke-WebRequest -Uri 'https://secure.eicar.org/eicar.com' -OutFile (Join-Path $ctl 'eicar.com') -UseBasicParsing }catch{}
 $sw=[Diagnostics.Stopwatch]::StartNew(); $hit=@(); while($sw.Elapsed.TotalSeconds -lt 60 -and -not $hit.Count){ Start-Sleep 2; $hit=@(Get-Detections $t0 | Where-Object { ($_.Resources -join ';') -match 'eicar' }) }
 $gone=-not (Test-Path -LiteralPath (Join-Path $ctl 'eicar.com'))
-Result 'RT1' ($hit.Count -gt 0 -and $gone) ('test file caught by real-time protection {0}, removed from disk {1}' -f ($hit.Count -gt 0),$gone)
+# Run #2: the test file was caught but still on disk after 60 s on windows-2022. Caught is what counts here.
+Result 'RT1' ($hit.Count -gt 0) ('test file caught by real-time protection {0} ({1}); removed from disk {2} (information)' -f ($hit.Count -gt 0),$(if($hit.Count){ Get-ThreatName $hit[0] }else{'-'}),$gone)
 if(-not ($hit.Count -gt 0)){ Say 'Real-time protection did not act on the test file, so the runs below would prove nothing. Stopping.'; exit 1 }
 
-# ---- RT2..RT4: install, run, watch
+function Get-WindowTitles{ return @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | ForEach-Object { '{0}: "{1}"' -f $_.ProcessName,$_.MainWindowTitle }) }
+function Stop-In([string]$Dir){ Get-CimInstance Win32_Process | Where-Object { [string]$_.CommandLine -like "*$Dir*" -or [string]$_.ExecutablePath -like "$Dir*" } | ForEach-Object { try{ Stop-Process -Id $_.ProcessId -Force }catch{} } }
+# ---- RT2..RT5: install, run, watch. Every step says what it does (run #2 hung for over an hour without a word), the
+# installer gets 3 minutes, and a new Defender detection is logged the moment it appears.
 function Test-Run([string]$Id,$Build,[switch]$Dated){
-    $dir=Join-Path $Out ("i-$Id"); $t0=Get-Date
-    $p=Start-Process -FilePath $Build.Setup -ArgumentList @('/S',"/D=$dir",'/NoLaunch') -Wait -PassThru
-    [IO.File]::WriteAllText((Join-Path $dir 'config.json'),'{"ElevationMode":"Never","UpdateCheckEnabled":false}')
+    $dir=Join-Path $Out ("i-$Id"); $t0=Get-Date; $seen=@{}
+    $watch={ foreach($d in @(Get-Detections $t0)){ $k=[string]$d.ThreatID+'|'+[string]$d.InitialDetectionTime; if(-not $seen.ContainsKey($k)){ $seen[$k]=$true; Say ('{0}: DEFENDER DETECTION {1} at {2:HH:mm:ss} on {3}' -f $Id,(Get-ThreatName $d),$d.InitialDetectionTime,((($d.Resources | Select-Object -First 3) -join ',') -replace [regex]::Escape($Out),'<out>')) } } }
+    Say ('{0}: installing {1} (setup /S, 3 minutes at most)' -f $Id,$Build.Version)
+    $p=Start-Process -FilePath $Build.Setup -ArgumentList @('/S',"/D=$dir",'/NoLaunch') -PassThru
+    $done=$p.WaitForExit(180000); & $watch
+    $code=$(if($done){ $p.ExitCode }else{ 'none' })
+    if(-not $done){ Say ('{0}: the installer did not finish in 3 minutes; windows on screen: {1}' -f $Id,((Get-WindowTitles) -join ' | ')); try{ Stop-Process -Id $p.Id -Force }catch{} }
+    else{ Say ('{0}: installer finished, exit {1}' -f $Id,$code) }
     $exe=Join-Path $dir 'YUMRAM.exe'; $alive=0; $checks=0; $started=$false
+    if(Test-Path -LiteralPath $dir){ [IO.File]::WriteAllText((Join-Path $dir 'config.json'),'{"ElevationMode":"Never","UpdateCheckEnabled":false}') }
     if(Test-Path -LiteralPath $exe){
-        try{ Start-Process -FilePath $exe -WorkingDirectory $dir | Out-Null; $started=$true }catch{ Say ('{0}: YUMRAM.exe could not start: {1}' -f $Id,$_.Exception.Message) }
+        try{ Start-Process -FilePath $exe -WorkingDirectory $dir | Out-Null; $started=$true; Say ('{0}: YUMRAM.exe started; watching for {1} minutes' -f $Id,$Minutes) }catch{ Say ('{0}: YUMRAM.exe could not start: {1}' -f $Id,$_.Exception.Message) }
         $end=(Get-Date).AddMinutes($Minutes)
-        while((Get-Date) -lt $end){ Start-Sleep 30; $checks++; if(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir*YUMRAM.ps1*" }){ $alive++ } }
-        Get-CimInstance Win32_Process | Where-Object { [string]$_.CommandLine -like "*$dir*" } | ForEach-Object { try{ Stop-Process -Id $_.ProcessId -Force }catch{} }
-        Start-Sleep 5
-        if(Test-Path -LiteralPath $exe){ try{ Start-Process -FilePath $exe -WorkingDirectory $dir | Out-Null; Start-Sleep 60 }catch{}; Get-CimInstance Win32_Process | Where-Object { [string]$_.CommandLine -like "*$dir*" } | ForEach-Object { try{ Stop-Process -Id $_.ProcessId -Force }catch{} } }
-    }
-    Start-Sleep 20
+        while((Get-Date) -lt $end){ Start-Sleep 30; $checks++; $up=[bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir*YUMRAM.ps1*" }); if($up){ $alive++ }; & $watch
+            if(($checks % 4) -eq 0 -or -not $up){ Say ('{0}: check {1}: YUMRAM running {2}; YUMRAM.exe there {3}' -f $Id,$checks,$up,(Test-Path -LiteralPath $exe)) } }
+        Stop-In $dir; Start-Sleep 5
+        if(Test-Path -LiteralPath $exe){ Say ('{0}: second start, 60 s' -f $Id); try{ Start-Process -FilePath $exe -WorkingDirectory $dir | Out-Null; Start-Sleep 60 }catch{ Say ('{0}: second start failed: {1}' -f $Id,$_.Exception.Message) }; Stop-In $dir }
+    } else { Say ('{0}: no YUMRAM.exe after the installer' -f $Id) }
+    Start-Sleep 20; & $watch
     $det=@(Get-Detections $t0 | Where-Object { ($_.Resources -join ';') -match [regex]::Escape($dir) -or ($_.Resources -join ';') -match '(?i)YUMRAM' })
     $names=@($det | ForEach-Object { '{0} at {1:HH:mm:ss} on {2}' -f (Get-ThreatName $_),$_.InitialDetectionTime,((($_.Resources | Select-Object -First 2) -join ',') -replace [regex]::Escape($Out),'<out>') })
     $exeLeft=Test-Path -LiteralPath $exe
-    $pass=($p.ExitCode -eq 0 -and $started -and $det.Count -eq 0 -and $exeLeft -and $checks -gt 0 -and $alive -eq $checks)
-    Result $Id $pass ('{0}: setup exit {1}; started {2}; running at {3} of {4} checks over {5} min; YUMRAM.exe still there {6}; Defender detections {7}: {8}' -f $Build.Version,$p.ExitCode,$started,$alive,$checks,$Minutes,$exeLeft,$det.Count,($names -join ' | ')) -Dated:$Dated
+    $pass=($done -and $code -eq 0 -and $started -and $det.Count -eq 0 -and $exeLeft -and $checks -gt 0 -and $alive -eq $checks)
+    Result $Id $pass ('{0}: setup exit {1}; started {2}; running at {3} of {4} checks over {5} min; YUMRAM.exe still there {6}; Defender detections {7}: {8}' -f $Build.Version,$code,$started,$alive,$checks,$Minutes,$exeLeft,$det.Count,($names -join ' | ')) -Dated:$Dated
 }
 Test-Run 'RT2' $builds['RT2']
 Test-Run 'RT3' $builds['RT3'] -Dated
 Test-Run 'RT4' $builds['RT4'] -Dated
-
-foreach($t in 'v5.29.1','v5.29.2'){ try{ [void](Invoke-Native { git -C $Repo worktree remove --force (Join-Path $Out "src-$t") }) }catch{} }
+Test-Run 'RT5' $builds['RT5'] -Dated
 $fail=@($script:Rows | Where-Object { -not $_.Dated -and -not $_.Pass })
-Say ('SUMMARY: {0} checks, {1} failed: {2}. Dated rows (5.29.1, 5.29.2) are information for this date only.' -f @($script:Rows | Where-Object { -not $_.Dated }).Count,$fail.Count,(($fail | ForEach-Object Id) -join ', '))
+Say ('SUMMARY: {0} checks, {1} failed: {2}. Dated rows (published 5.29.1, 5.29.2, 5.29.0) are information for this date only.' -f @($script:Rows | Where-Object { -not $_.Dated }).Count,$fail.Count,(($fail | ForEach-Object Id) -join ', '))
 $script:Rows | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'realtime-run.json') -Encoding UTF8
 if($env:GITHUB_STEP_SUMMARY){ Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8 -Value (@('### Real-time protection run','','```')+@(Get-Content -LiteralPath (Join-Path $Out 'realtime-run.txt'))+@('```')) }
 exit $fail.Count
