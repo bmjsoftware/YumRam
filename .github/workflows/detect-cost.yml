@@ -1,0 +1,26 @@
+name: detect-cost
+
+# One-off (never merged), 22 Dec 2026: processor time of looking for games, for the design of Q-019. See detect-cost.ps1.
+on:
+  push:
+    branches: [ 'pr/check-detect-cost' ]
+
+permissions:
+  contents: read
+
+jobs:
+  cost:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 4264496a13af49f9f95a3467566632fac6c25e18
+          path: source
+          persist-credentials: false
+      - name: Processor time of looking for games
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\detect-cost.ps1 -Source "$env:GITHUB_WORKSPACE\source" -Seconds 240
