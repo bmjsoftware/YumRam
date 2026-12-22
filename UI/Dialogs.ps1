@@ -74,27 +74,94 @@ function Show-YumInfoWindow {
 }
 
 
+function Get-YumCloseState {
+    # 5.29.3 (Q-059): what a program does after it was asked to close. 'Closed'; 'Hung' = Windows gets no answer from it;
+    # 'Asking' = its main window is locked by a question of its own ("Save changes?"); 'NoWindow'; 'Open' = none of these.
+    # Newer programs ask inside their window, which can't be seen from here: they are 'Open'.
+    param([System.Diagnostics.Process]$Process,[IntPtr]$Window)
+    try{ $Process.Refresh(); if($Process.HasExited){ return 'Closed' } }catch{}
+    if($Window -eq [IntPtr]::Zero){ return 'NoWindow' }
+    try{
+        Add-YumCompiledType -TypeName 'YumCloseLook' -Source 'using System; using System.Runtime.InteropServices;
+public static class YumCloseLook {
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr w);
+}'
+        if(-not [YumCloseLook]::IsWindow($Window)){ return 'NoWindow' }
+        if([YumCloseLook]::IsHungAppWindow($Window)){ return 'Hung' }
+        if(-not [YumCloseLook]::IsWindowEnabled($Window)){ return 'Asking' }
+    }catch{}
+    return 'Open'
+}
+
+function Wait-YumProgramClose {
+    # Waits until the program has closed, has been asking for a second, or the time is over; returns the last state. YUMRAM's
+    # own window keeps working meanwhile.
+    param([System.Diagnostics.Process]$Process,[IntPtr]$Window,[double]$Seconds=6)
+    $frame=New-Object System.Windows.Threading.DispatcherFrame
+    $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(100)
+    $t.Tag=@{Frame=$frame;Process=$Process;Window=$Window;End=[datetime]::UtcNow.AddSeconds($Seconds);Asking=$null;State='Open'}
+    $t.Add_Tick({param($s,$e) $j=$s.Tag; $now=[datetime]::UtcNow
+        try{ $j.State=Get-YumCloseState -Process $j.Process -Window $j.Window }catch{ $j.State='Open' }
+        if($j.State -ne 'Asking'){ $j.Asking=$null }elseif($null -eq $j.Asking){ $j.Asking=$now }
+        # A window is also locked for a moment while a program saves: only a question stays.
+        if($j.State -eq 'Closed' -or $now -ge $j.End -or ($null -ne $j.Asking -and ($now-$j.Asking).TotalSeconds -ge 1)){ $s.Stop(); $j.Frame.Continue=$false }
+    })
+    $t.Start(); try{ [System.Windows.Threading.Dispatcher]::PushFrame($frame) }finally{ $t.Stop() }
+    return [string]$t.Tag.State
+}
+
+function Get-YumEndTaskQuestion {
+    # The second question of "Close program", for each state. It says what the program is doing before it offers force.
+    param([string]$Name,[string]$State)
+    $say=$(switch($State){
+        'Asking'   { '{0} is asking you something, for example whether to save your work. Answer it in its own window first; that window may be behind this one.' }
+        'Hung'     { '{0} isn''t responding. It may only be busy, for example with saving.' }
+        'NoWindow' { '{0} is still running, but it has no window YUMRAM could ask to close.' }
+        default    { '{0} is still open. It may be waiting for your answer, for example whether to save your work. Look at its own window first; it may be behind this one.' }
+    })
+    return (($say -f $Name)+"`n`nForce it to close anyway? Anything not saved in it is lost.")
+}
+
+function Show-YumEndTaskQuestion {
+    # Yes / No, with No as the default: Enter pressed without reading never throws work away.
+    param([string]$Text)
+    return ([System.Windows.MessageBox]::Show($script:Yum.Window,$Text,'YUMRAM - Confirm Force End','YesNo','Warning','No') -eq [System.Windows.MessageBoxResult]::Yes)
+}
+
+function Complete-YumEndTask {
+    # After the person agreed to close the program: ask it, wait, and offer force only with the reason why it is still there.
+    param([System.Diagnostics.Process]$Process,[string]$Name)
+    $window=[IntPtr]::Zero; try{ $window=$Process.MainWindowHandle }catch{}
+    try{ [void]$Process.CloseMainWindow() }catch{}
+    $state=Wait-YumProgramClose -Process $Process -Window $window -Seconds $(if($window -eq [IntPtr]::Zero){0.7}else{6})
+    if($state -eq 'Closed'){ return [pscustomobject]@{Success=$true;Reason='Application closed normally'} }
+    $force=Show-YumEndTaskQuestion -Text (Get-YumEndTaskQuestion -Name $Name -State $state)
+    # The person may have answered the program meanwhile.
+    try{ $Process.Refresh(); if($Process.HasExited){ return [pscustomobject]@{Success=$true;Reason='Application closed normally'} } }catch{}
+    if(-not $force){ return [pscustomobject]@{Success=$false;Reason=$(if($state -in 'Asking','Open'){'{0} is still open. It may be waiting for your answer in its own window.' -f $Name}else{'{0} is still running. YUMRAM left it alone.' -f $Name})} }
+    $Process.Kill()
+    return [pscustomobject]@{Success=$true;Reason='Process force-ended by user'}
+}
+
 function Invoke-YumEndTask {
     param([System.Diagnostics.Process]$Process)
     if($null -eq $Process){return [pscustomobject]@{Success=$false;Reason='No process selected'}}
+    if($script:Yum['EndTaskBusy']){return [pscustomobject]@{Success=$false;Reason='YUMRAM is still waiting for the last program to close.'}}
+    $script:Yum['EndTaskBusy']=$true
     try {
         $fg=Get-YumForegroundProcessId
         $game=Get-YumSnapshotCopy
         $gamePid=if($game -and $game.Game.Detected){[int]$game.Game.ProcessId}else{0}
         if(Test-YumProtectedProcess -Process $Process -ForegroundPid $fg -GamePid $gamePid){return [pscustomobject]@{Success=$false;Reason='Protected by YUMRAM safety policy'}}
-        $answer=[System.Windows.MessageBox]::Show($script:Yum.Window,("End {0}?`n`nIt closes now. Anything not saved in it may be lost." -f $Process.ProcessName),'YUMRAM - End Task','YesNo','Warning')
+        $answer=[System.Windows.MessageBox]::Show($script:Yum.Window,("End {0}?`n`nYUMRAM asks it to close, the same as its own X. If it asks whether to save, answer it there." -f $Process.ProcessName),'YUMRAM - End Task','YesNo','Warning')
         if($answer -ne [System.Windows.MessageBoxResult]::Yes){return [pscustomobject]@{Success=$false;Reason='Cancelled'}}
-        try {[void]$Process.CloseMainWindow()} catch {}
-        try { Start-Sleep -Milliseconds 700; $Process.Refresh() } catch {}
-        if($Process.HasExited){return [pscustomobject]@{Success=$true;Reason='Application closed normally'}}
-        $force=[System.Windows.MessageBox]::Show($script:Yum.Window,("{0} did not close.`n`nForce it to close? Anything not saved in it is lost." -f $Process.ProcessName),'YUMRAM - Confirm Force End','YesNo','Warning')
-        if($force -ne [System.Windows.MessageBoxResult]::Yes){return [pscustomobject]@{Success=$false;Reason='Process did not close and force action was cancelled'}}
-        $Process.Kill()
-        return [pscustomobject]@{Success=$true;Reason='Process force-ended by user'}
+        return (Complete-YumEndTask -Process $Process -Name $Process.ProcessName)
     } catch {
         Write-YumLogException -Context 'Manual end task failed' -Exception $_.Exception
         return [pscustomobject]@{Success=$false;Reason=$_.Exception.Message}
-    }
+    } finally { $script:Yum['EndTaskBusy']=$false }
 }
 
 function ConvertTo-YumPlainHashtable {

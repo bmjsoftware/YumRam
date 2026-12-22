@@ -40,7 +40,7 @@ Assert-That ([bool]$r.Success) ('The update is staged ({0}).' -f $r.Message)
 $w=$script:Yum['UpdateWork']
 Assert-That ($null -ne $w) 'The update this YUMRAM unpacks is known to the file guard.'
 $work=[string]$w.Folder
-Assert-That ($work -like (Join-Path $env:TEMP 'YUMRAM-update-9.9.8-*') -and (Test-YumUpdateWorkPath -Path (Join-Path $work 'x'))) ('It is the work folder Install-YumUpdate made ({0}).' -f $work)
+Assert-That ($work -like (Join-Path $cfg 'Runtime\Updates\YUMRAM-update-9.9.8-*') -and (Test-YumUpdateWorkPath -Path (Join-Path $work 'x'))) ('It is the work folder Install-YumUpdate made ({0}).' -f $work)
 $staging=Join-Path $work 'staging'
 $own="YUMRAM's own checked update"
 
@@ -79,6 +79,12 @@ Assert-That ($null -eq (Test-YumGuardFile -Path $exeOwn)) 'The checked updater i
 $elsewhere=Join-Path $env:TEMP 'other-place\YUMRAM.exe'; [void][IO.Directory]::CreateDirectory((Split-Path -Parent $elsewhere)); Copy-Item -LiteralPath $exeOwn -Destination $elsewhere
 $v=Test-YumGuardFile -Path $elsewhere
 Assert-That ($null -ne $v -and $v.Why -match 'temporary folder') 'The same YUMRAM.exe copied to another Temp folder is still flagged.'
+
+# ---------- 5.29.3: the update is unpacked in YUMRAM's own folder; Temp only when nothing can be made there
+Assert-That (@(Get-ChildItem -LiteralPath $env:TEMP -Directory | Where-Object { $_.FullName -ne $fake12 -and $_.Name -like 'YUMRAM-update-*' }).Count -eq 0) 'The update left nothing in Temp.'
+$noDir=Join-Path $tmp 'cfg2'; New-Item -ItemType Directory $noDir | Out-Null; [IO.File]::WriteAllText((Join-Path $noDir 'Runtime'),'a file, so no folder can be made here')
+try{ $script:Yum.ConfigDirectory=$noDir; $rt=Install-YumUpdate -Info $info -NoLaunch }finally{ $script:Yum.ConfigDirectory=$cfg }
+Assert-That ([bool]$rt.Success -and [string]$rt.Staging -like (Join-Path $env:TEMP 'YUMRAM-update-9.9.8-*')) ('Without a usable folder of its own the update still works, from Temp ({0}).' -f $rt.Message)
 
 # ---------- an update that fails after the check leaves nothing skipped
 $script:Yum['UpdateWork']=$null
