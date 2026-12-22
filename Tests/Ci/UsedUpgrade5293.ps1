@@ -18,6 +18,7 @@ $note=Join-Path $Out 'docs\note.txt'; $facts=Join-Path $Out 'facts.json'
 
 function Get-ApprovedText{ $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($approved); if($null -eq $k){ return 'none' }; try{ $v=$k.GetValue($appName,$null); if($null -eq $v){ return 'none' }; return [Convert]::ToBase64String([byte[]]$v) }finally{ $k.Close() } }
 function Get-TweakText($Tweak){ (@($Tweak.Values) | ForEach-Object { $k=Get-YumBloatRegistryKey -Scope $Tweak.Scope -Path $_.Path; $v='none'; if($null -ne $k){ try{ $x=$k.GetValue($_.Name,$null); if($null -ne $x){ $v=[string]$x } }finally{ $k.Close() } }; '{0}={1}' -f $_.Name,$v }) -join ';' }
+function Get-OwnStart{ $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($run); try{ return (@($k.GetValueNames() | Where-Object { [string]$k.GetValue($_) -match 'Programs\\YUMRAM\\' } | ForEach-Object { '{0}={1}' -f $_,$k.GetValue($_) }) -join ';') }finally{ $k.Close() } }
 function Get-TestTweak{ @($script:YumBloatTweaks | Where-Object { $_.Id -eq 'StartSuggestions' })[0] }
 function Get-TestProblem{ New-YumHealthItem 'Battery' 'Battery is worn: 61% left' 'Warning' 'Made up for this test.' }
 
@@ -25,7 +26,8 @@ function Get-TestProblem{ New-YumHealthItem 'Battery' 'Battery is worn: 61% left
 if($Step -eq 'seed'){
     . (Join-Path $Installed 'App\Bootstrap.ps1'); Initialize-YumConfig
     $f=[ordered]@{}; $bad=@()
-    foreach($x in @(@('ElevationMode','Never'),@('MinimumAvailableGB',7.5),@('CpuCareLevel','Gentle'))){ Update-YumConfigValue -Name $x[0] -Value $x[1] }
+    $r=Set-YumElevationChoice -Mode 'Never' -StartWithWindows $true; if(-not $r.Success){ $bad+="start with Windows: $($r.Message)" }; $f.OwnStart=Get-OwnStart
+    foreach($x in @(@('MinimumAvailableGB',7.5),@('CpuCareLevel','Gentle'))){ Update-YumConfigValue -Name $x[0] -Value $x[1] }
     New-Item -ItemType Directory -Path (Split-Path $note) -Force | Out-Null; [IO.File]::WriteAllText($note,'A harmless note, put in quarantine by hand.')
     $f.NoteHash=(Get-FileHash -LiteralPath $note -Algorithm SHA256).Hash
     $r=Move-YumToQuarantine -Path $note -Threat 'Test'; if(-not $r.Success -or (Test-Path -LiteralPath $note)){ $bad+="quarantine: $($r.Message)" }
@@ -46,7 +48,7 @@ if($Step -eq 'check'){
     . (Join-Path $Installed 'App\Bootstrap.ps1'); Initialize-YumConfig
     $f=[IO.File]::ReadAllText($facts) | ConvertFrom-Json; $o=New-Object Collections.Generic.List[object]
     function Add([string]$Id,[scriptblock]$What){ try{ $r=@(& $What); $o.Add(@{Id=$Id;Pass=[bool]$r[0];Detail=[string]$r[1]}) }catch{ $o.Add(@{Id=$Id;Pass=$false;Detail=('error: '+$_.Exception.Message)}) } }
-    Add 'U3 settings kept' { $c=$script:Yum.Config; ([double]$c['MinimumAvailableGB'] -eq 7.5 -and [string]$c['CpuCareLevel'] -eq 'Gentle' -and [string]$c['ElevationMode'] -eq 'Never'); ('goal {0}, CPU care {1}, administrator choice {2}' -f $c['MinimumAvailableGB'],$c['CpuCareLevel'],$c['ElevationMode']) }
+    Add 'U3 settings kept' { $c=$script:Yum.Config; ([double]$c['MinimumAvailableGB'] -eq 7.5 -and [bool]$c['StartWithWindows'] -and (Get-OwnStart) -eq $f.OwnStart -and [string]$c['CpuCareLevel'] -eq 'Gentle' -and [string]$c['ElevationMode'] -eq 'Never'); ('goal {0}, CPU care {1}, administrator choice {2}, starts with Windows as before {3}' -f $c['MinimumAvailableGB'],$c['CpuCareLevel'],$c['ElevationMode'],((Get-OwnStart) -eq $f.OwnStart)) }
     Add 'U4 quarantine: listed, and put back whole' { $q=@(Get-YumQuarantine | Where-Object { [string]$_.Original -eq $note }); $m='not listed'; $h=''; if($q.Count -eq 1){ $m=[string](Restore-YumFromQuarantine -Id $q[0].Id).Message; if(Test-Path -LiteralPath $note){ $h=(Get-FileHash -LiteralPath $note -Algorithm SHA256).Hash } }; ($q.Count -eq 1 -and $h -eq $f.NoteHash); ('listed {0}; {1}; same content {2}' -f $q.Count,$m,($h -eq $f.NoteHash)) }
     Add 'U5 Start later: still listed, and back exactly as Windows had it' { $d=@(Get-YumDelayedStarts | Where-Object { [string]$_.Key -like "*|$appName" }); $r='not listed'; if($d.Count -eq 1){ $a=@(Get-YumStartupApps | Where-Object { $_.Name -eq $appName }); $r=[string](Set-YumStartupDelay -App $a[0] -On $false).Reason }; $now=Get-ApprovedText; ($d.Count -eq 1 -and $now -eq $f.ApprovedBefore -and @(Get-YumDelayedStarts).Count -eq 0); ('listed {0}; {1}; Windows'' own value as before {2}' -f $d.Count,$r,($now -eq $f.ApprovedBefore)) }
     Add 'U6 Windows setting: still off, and put back' { $t=Get-TestTweak; $still=((Get-TweakText $t) -eq $f.TweakAfter); $r=Set-YumBloatTweak -Tweak $t -Undo; $now=Get-TweakText $t; ($still -and $r.Success -and $now -eq $f.TweakBefore); ('still off {0}; {1}; before "{2}", now "{3}"' -f $still,$r.Reason,$f.TweakBefore,$now) }
@@ -99,7 +101,7 @@ $p=Start-Process -FilePath $oldSetup -ArgumentList '/S','/NoLaunch' -PassThru; $
 Invoke-Inside 'seed'
 $f=[IO.File]::ReadAllText($facts) | ConvertFrom-Json; if($f.Bad){ throw ('5.29.0 could not be used as planned: {0}' -f $f.Bad) }
 $f | Add-Member -NotePropertyName ApprovedBefore -NotePropertyValue $before; [IO.File]::WriteAllText($facts,($f | ConvertTo-Json))
-if($f.ApprovedDelayed -eq $before -or $f.TweakAfter -eq $f.TweakBefore){ throw 'The changes of 5.29.0 did not reach Windows, so undoing them would prove nothing.' }
+if($f.ApprovedDelayed -eq $before -or $f.TweakAfter -eq $f.TweakBefore -or -not $f.OwnStart){ throw 'The changes of 5.29.0 did not reach Windows, so undoing them would prove nothing.' }
 $oldTemp=Join-Path ([IO.Path]::GetFullPath($env:TEMP)) 'YUMRAM-update-5.29.0-0123456789ab'; New-Item -ItemType Directory -Path $oldTemp -Force | Out-Null; [IO.File]::WriteAllText((Join-Path $oldTemp 'left.txt'),'left'); (Get-Item -LiteralPath $oldTemp).LastWriteTime=(Get-Date).AddDays(-10)
 Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
 if(-not (Wait-Until { Test-Window } 120)){ throw '5.29.0 did not open' }; Start-Sleep 40; Save-Picture '1-used-5.29.0'
