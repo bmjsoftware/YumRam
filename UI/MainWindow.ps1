@@ -668,14 +668,22 @@ function Update-YumNoticesUi {
         $goal=[double]$script:Yum.Config.MinimumAvailableGB
         $low=([double]$s.Memory.AvailableGB -lt ($goal-1.0))
         $alertOn=$true;try{if($script:Yum.Config.Contains('LowRamAlertEnabled')){$alertOn=[bool]$script:Yum.Config['LowRamAlertEnabled']}}catch{}
-        # Q-019: with Automatic care off, a game now updates this reading. No notice in the middle of a game then, as before.
-        $quiet=($null -eq $script:Yum.TelemetryTimer -and $null -ne $s.Game -and [bool]$s.Game.Detected)
+        # Q-019 (CEO): with Automatic care off, at most once per start of YUMRAM, not during a game, and only from a fresh
+        # reading. The game watch reads memory; without it (detection and sharing off) there is no fresh reading, so no
+        # notice. Before, the reading from YUMRAM's start was judged for hours.
+        $careOff=($null -eq $script:Yum.TelemetryTimer)
+        $quiet=$false
+        if($careOff){
+            $limit=15.0; try{ $limit=[math]::Max(15.0,3*[double]$script:Yum.Config.GameDetectionIntervalSeconds) }catch{}
+            $fresh=($null -ne $script:Yum['GameWatchPowerShell'] -and ((Get-Date)-[datetime]$s.Timestamp).TotalSeconds -le $limit)
+            $quiet=([bool]$script:Yum['LowRamCareOffShown'] -or -not $fresh -or ($null -ne $s.Game -and [bool]$s.Game.Detected))
+        }
         if(-not $low -or -not $alertOn -or $quiet){$script:Yum['LowRamSince']=$null;return}
         if($null -eq $script:Yum['LowRamSince']){$script:Yum['LowRamSince']=Get-Date;return}
         $helpless=($null -eq $script:Yum.TelemetryTimer) -or ([double]$script:Yum.ControllerBackoffSeconds -gt 0)
         $last=[datetime]::MinValue;try{if($script:Yum['LowRamNoticeAt']){$last=[datetime]$script:Yum['LowRamNoticeAt']}}catch{}
         if($helpless -and ((Get-Date)-[datetime]$script:Yum['LowRamSince']).TotalMinutes -ge 2 -and ((Get-Date)-$last).TotalMinutes -ge 60){
-            $script:Yum['LowRamNoticeAt']=Get-Date
+            $script:Yum['LowRamNoticeAt']=Get-Date; if($careOff){ $script:Yum['LowRamCareOffShown']=$true }
             $why=if($null -eq $script:Yum.TelemetryTimer){'Automatic care is off.'}else{'Nothing more can be trimmed right now.'}
             Show-YumTrayNotice -Title ('RAM is low: {0:N1} GB available' -f [double]$s.Memory.AvailableGB) -Text ('Your goal is {0:N1} GB. {1} Open "What''s running" to see what is using it.' -f $goal,$why)
         }

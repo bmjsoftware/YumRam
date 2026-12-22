@@ -51,7 +51,8 @@ function Publish-Watch {
         $old=$Cache['Snapshot']
         $mem=if($null -ne $Memory){$Memory}elseif($null -ne $old){$old.Memory}else{$null}
         $gpu=if($null -ne $old){[double]$old.GPU3D}else{0.0}
-        if($null -ne $mem){ $Cache['Snapshot']=[pscustomobject]@{Timestamp=(Get-Date);Memory=$mem;CPU=$CPU;GPU3D=$gpu;ForegroundProcessId=[int]$ForegroundPid;Game=$Game} }
+        $when=if($null -ne $Memory -or $null -eq $old){Get-Date}else{$old.Timestamp}   # an old memory reading keeps its old time
+        if($null -ne $mem){ $Cache['Snapshot']=[pscustomobject]@{Timestamp=$when;Memory=$mem;CPU=$CPU;GPU3D=$gpu;ForegroundProcessId=[int]$ForegroundPid;Game=$Game} }
         if($Looked){$Cache['LastGame']=$At}
     } finally { [System.Threading.Monitor]::Exit($Cache.SyncRoot) }
 }

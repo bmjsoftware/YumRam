@@ -125,10 +125,18 @@ try{
     $script:Notices=0; function Show-YumTrayNotice { param($Title,$Text) $script:Notices++ }
     function Get-YumCpuBalanceState { @{LeakNotices=$null} }
     & $clear; & $mode 'watch' $t; $c.MinimumAvailableGB=8.0; $c['LowRamAlertEnabled']=$true; $y['CommunityGamesPending']=$false; $y['CommunityPromptPending']=$false; $y.ControllerBackoffSeconds=0
-    $low={ param([bool]$Game) & $see $Game (Get-Date); $y['LowRamNoticeAt']=$null; $y['LowRamSince']=(Get-Date).AddMinutes(-3); Update-YumNoticesUi }
+    $low={ param([bool]$Game,[int]$OldSeconds=0) & $see $Game (Get-Date).AddSeconds(-1*$OldSeconds); $y['LowRamNoticeAt']=$null; $y['LowRamSince']=(Get-Date).AddMinutes(-3); Update-YumNoticesUi }
+    $y['LowRamCareOffShown']=$false
+    & $low $false 60; Assert-That ($script:Notices -eq 0) 'Care off, an old reading: no notice.'
+    & $mode 'none' $t; & $low $false; Assert-That ($script:Notices -eq 0) 'Care off and nothing looks for games: no fresh reading, so no notice.'
+    & $mode 'watch' $t
     & $low $true; Assert-That ($script:Notices -eq 0 -and $null -eq $y['LowRamSince']) 'Care off, a game runs: no notice, and the two minutes start again afterwards.'
-    & $low $false; Assert-That ($script:Notices -eq 1) 'Care off, no game, really low: the notice as before.'
-    & $mode 'care' $t; & $low $true; Assert-That ($script:Notices -eq 1) 'Care on: unchanged (no notice while it can still help).'
+    & $low $false; Assert-That ($script:Notices -eq 1) 'Care off, no game, really low: the notice, with the real number.'
+    & $low $false; Assert-That ($script:Notices -eq 1) 'Care off: not a second time, also hours later.'
+    $y['LowRamCareOffShown']=$false; & $low $false; Assert-That ($script:Notices -eq 2) 'After a new start of YUMRAM it may come once more.'
+    & $mode 'care' $t; & $low $true; Assert-That ($script:Notices -eq 2) 'Care on: unchanged (no notice while it can still help).'
+    $y.ControllerBackoffSeconds=60; & $low $true; Assert-That ($script:Notices -eq 3) 'Care on and nothing more to free: the notice as before.'
+    $y.ControllerBackoffSeconds=0
 
     # ---- 4: Gaming power mode
     $script:Restored=0; $script:PlanSet=''; $active='11111111-1111-1111-1111-111111111111'; $fast='22222222-2222-2222-2222-222222222222'

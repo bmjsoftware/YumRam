@@ -13,3 +13,5 @@
   already shared stay with us.
 - **Gaming power mode works with Automatic care off.** If you turned it on, YUMRAM now switches to the power plan you picked
   during every game it notices, and puts your own plan back afterwards.
+- **The "RAM is low" notice with Automatic care off is correct now.** It used the reading from when YUMRAM started. It now
+  uses the real one, comes at most once each time YUMRAM runs, and stays quiet while a game runs.
