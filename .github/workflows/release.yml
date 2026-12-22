@@ -1,8 +1,8 @@
 name: release
 
 # Builds a YUMRAM release on GitHub's own Windows machines (not on a PC): on a version tag (v5.26.0 ...) or by hand.
-# Checks VERSION matches the tag, runs every test, builds YUMRAM.exe, the zip and the installer, and attaches the zip,
-# YUMRAM-Setup-<version>.exe and SHA256SUMS.txt to the GitHub release (creating it from
+# Checks VERSION matches the tag, runs every test, builds YUMRAM.exe, the zip and the installer, scans them with
+# Microsoft Defender (a finding stops the release), and attaches the zip, YUMRAM-Setup-<version>.exe and SHA256SUMS.txt to the GitHub release (creating it from
 # Docs/History/RELEASE_NOTES_<version>.md when it does not exist yet).
 # Code signing (GitHub #9, Docs/CODE-SIGNING-POLICY.md): switches on by itself once the repository has the secret
 # SIGNPATH_API_TOKEN and the variable SIGNPATH_ORGANIZATION_ID (SignPath Foundation). Until then the release is built
@@ -140,6 +140,15 @@ jobs:
           if ((Get-AuthenticodeSignature $tmp).Status -ne 'Valid') { throw 'The YUMRAM.exe in the zip is not signed' }
           powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -SumsOnly -OutDir dist
           if ($LASTEXITCODE -ne 0) { throw 'SHA256SUMS failed' }
+
+      # 5.29.3: the last step before publishing. A finding, or a scan that did not finish, fails the job here and nothing
+      # is published. Then: send the file to Microsoft; once it is cleared, run this workflow again for the same tag.
+      - name: Microsoft Defender must find nothing in the files
+        shell: powershell
+        run: |
+          $v = $env:TAG.TrimStart('v')
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Test-DefenderScan.ps1 -Dir dist -Version $v
+          exit $LASTEXITCODE
 
       - name: Attach the files to the GitHub release
         shell: powershell
