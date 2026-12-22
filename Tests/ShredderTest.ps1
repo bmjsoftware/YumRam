@@ -60,6 +60,33 @@ try{
     # Both names picked at once: the file is shredded, and counted once per name.
     [IO.File]::WriteAllText("$tmp\one.txt",$body); New-Item -ItemType HardLink -Path "$tmp\two.txt" -Value "$tmp\one.txt" | Out-Null
     $r5=Invoke-YumShred -Paths @("$tmp\one.txt","$tmp\two.txt"); Assert-That ($r5.Shredded -eq 2 -and $r5.Kept -eq 0 -and $r5.Bytes -eq $body.Length -and $r5.Message -notmatch 'another name') ('Both names picked: {0}' -f $r5.Message)
+    # The same when Windows cannot list the names: the file is known by its number, not by its names.
+    $real=${function:Get-YumShredNames}; function Get-YumShredNames { param([string]$Path) $x=& $real -Path $Path; $x.Others=[string[]]@(); return $x }
+    [IO.File]::WriteAllText("$tmp\one.txt",$body); New-Item -ItemType HardLink -Path "$tmp\two.txt" -Value "$tmp\one.txt" | Out-Null
+    $c=Get-YumShredCount -Paths @("$tmp\one.txt","$tmp\two.txt"); Assert-That ($c.Kept -eq 0 -and $c.Files -eq 2) 'Names unknown, both picked: the question keeps quiet.'
+    $c=Get-YumShredCount -Paths @("$tmp\one.txt"); Assert-That ($c.Kept -eq 1 -and $c.KeptAt -eq '') ('Names unknown, one picked: said, without a place. {0} {1} [{2}]' -f $c.Files,$c.Kept,$c.KeptAt)
+    $r7=Invoke-YumShred -Paths @("$tmp\one.txt","$tmp\two.txt"); Assert-That ($r7.Shredded -eq 2 -and $r7.Kept -eq 0 -and $r7.Message -notmatch 'another name') ('Names unknown, both picked: shredded, and nothing else is said: {0}' -f $r7.Message)
+    # Windows does not say how many names: the file is left alone, and that is said before and after.
+    function Get-YumShredNames { param([string]$Path) [pscustomobject]@{Count=0;Others=[string[]]@();Id=''} }
+    [IO.File]::WriteAllText("$tmp\one.txt",$body); $c=Get-YumShredCount -Paths @("$tmp\one.txt"); $r8=Invoke-YumShred -Paths @("$tmp\one.txt")
+    Assert-That ($c.Unknown -eq 1 -and $r8.Failed -eq 1 -and $r8.Shredded -eq 0 -and $r8.Message -match 'Windows does not say' -and [IO.File]::ReadAllText("$tmp\one.txt") -ceq $body) ('Not known: not touched. {0}' -f $r8.Message)
+    ${function:Get-YumShredNames}=$real; Remove-Item "$tmp\one.txt"
+    # The question itself.
+    $q=Get-YumShredQuestion -Paths @('D:\a.txt') -Found ([pscustomobject]@{Files=3;Bytes=10L;CloudOnly=1;Kept=1;KeptAt='D:\b.txt';Unknown=1}) -Refused @('  -  x')
+    foreach($w in '^Shred 3 files','D:\\a\.txt','stored online only','D:\\b\.txt','1 of them stays as it is','never shreds these','can NEVER be recovered'){ Assert-That ($q -match $w) ("The question says: $w") }
+    $q=Get-YumShredQuestion -Paths @('D:\a.txt') -Found ([pscustomobject]@{Files=1;Bytes=10L;CloudOnly=0;Kept=0;KeptAt='';Unknown=0}); Assert-That ($q -match '^Shred 1 file \(' -and $q -notmatch 'of them|Skipped') 'An ordinary file: nothing extra.'
+    # The whole way in the window: counted in the background, asked, then shredded - and nothing at all after Cancel.
+    Add-Type -AssemblyName PresentationFramework,WindowsBase
+    Assert-That ((Get-Command Confirm-YumShred).Definition -match 'OKCancel' -and (Get-Command Confirm-YumShred).Definition -match 'MessageBoxResult\]::Cancel\) -eq') 'The question has Cancel as its default.'
+    $script:Asked=@(); $script:Said=@(); $script:Answer=$false; function Confirm-YumShred { param($Text) $script:Asked+=$Text; $script:Answer }; function Show-YumMessage { param($Message,$Title,$Buttons,$Icon) $script:Said+=$Message }; function Show-YumToast { param($Text) }; function Set-YumFooter { param($Text) }
+    $pump={ $end=(Get-Date).AddSeconds(40); while($script:Yum['ShredBusy'] -and (Get-Date) -lt $end){ $fr=New-Object Windows.Threading.DispatcherFrame; $tm=New-Object Windows.Threading.DispatcherTimer; $tm.Interval=[TimeSpan]::FromMilliseconds(100); $tm.Tag=$fr; $tm.Add_Tick({ param($s,$e) $s.Stop(); $s.Tag.Continue=$false }); $tm.Start(); [Windows.Threading.Dispatcher]::PushFrame($fr) }; -not $script:Yum['ShredBusy'] }
+    [IO.File]::WriteAllText("$tmp\one.txt",$body); New-Item -ItemType HardLink -Path "$tmp\two.txt" -Value "$tmp\one.txt" | Out-Null
+    Start-YumShredRun -Paths @("$tmp\one.txt"); Assert-That ([bool]$script:Yum['ShredBusy'] -and -not $script:Asked.Count) 'The window does not wait for the counting.'
+    Assert-That (& $pump) 'Counted.'; Assert-That ($script:Asked.Count -eq 1 -and $script:Asked[0] -match 'two\.txt' -and (Test-Path "$tmp\one.txt") -and -not $script:Said.Count) 'Asked with the other name; Cancel: nothing happens.'
+    $script:Answer=$true; Start-YumShredRun -Paths @("$tmp\one.txt","$tmp\two.txt"); Assert-That (& $pump) 'Shredded.'
+    Assert-That ($script:Asked[1] -notmatch 'another name' -and -not (Test-Path "$tmp\one.txt") -and -not (Test-Path "$tmp\two.txt") -and $script:Said.Count -eq 1 -and $script:Said[0] -match '^Shredded 2 files') ('OK: shredded and reported: {0}' -f ($script:Said -join ' / '))
+    $script:Then=0; $script:Yum['ShredBusy']=$true; Start-YumShredWork -Paths @("$tmp\none") -Command 'Not-There' -With 7 -Then { param($r,$w) $script:Then=$w; $script:Yum['ShredBusy']=$false; if($null -ne $r){ throw 'x' } }; Assert-That ((& $pump) -and $script:Then -eq 7) 'A failed run still reports back.'
+    $script:Answer=$false; Invoke-YumShredAsked -Paths @("$tmp\none") -Found ([pscustomobject]@{Files=1;Bytes=1L;CloudOnly=0;Kept=0;KeptAt='';Unknown=0}); Assert-That (-not $script:Yum['ShredBusy']) 'Cancel starts nothing.'
     # Open elsewhere: nothing happens to it, and it stays read-only.
     [IO.File]::WriteAllText("$tmp\one.txt",$body); New-Item -ItemType HardLink -Path "$tmp\two.txt" -Value "$tmp\one.txt" | Out-Null; (Get-Item "$tmp\one.txt").IsReadOnly=$true
     $lock=[IO.File]::Open("$tmp\one.txt",'Open','Read','Read'); try{ $r6=Invoke-YumShred -Paths @("$tmp\one.txt") }finally{ $lock.Dispose() }

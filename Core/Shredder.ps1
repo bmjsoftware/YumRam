@@ -97,10 +97,11 @@ function Get-YumShredItemKind {
 
 function Get-YumShredNames {
     # 5.29.3 (Q-052): a file can have a second name on the same drive (a hard link): one file, two places. Overwriting it
-    # through one name destroyed it under the other one too. Returns @{Count;Others}: how many names the file has (0 = Windows
-    # did not say) and the other names. Others can be empty although Count is above 1, when Windows cannot list them.
+    # through one name destroyed it under the other one too. Returns @{Count;Others;Id}: how many names the file has (0 = Windows
+    # did not say), the other names, and the file's number on its drive (the same under every name). Others can be empty although
+    # Count is above 1, when Windows cannot list them.
     param([string]$Path)
-    $others=@(); $count=0
+    $others=@(); $count=0; $id=''
     try{
         if(-not ('YumShredNames' -as [type])){
             $src=@'
@@ -115,9 +116,10 @@ public static class YumShredNames {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern uint GetLongPathNameW(string path, StringBuilder full, uint size);
     // "C:\Users\RUNNER~1" and "C:\Users\runneradmin" are the same folder; Names gives the long form.
     public static string Long(string path) { StringBuilder b = new StringBuilder(32768); uint n = GetLongPathNameW(path, b, 32768); return n == 0 || n >= 32768 ? path : b.ToString(); }
-    public static int Count(string path) {
+    // "names|drive-number", or "" when Windows does not say.
+    public static string Look(string path) {
         using (SafeFileHandle h = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
-            Info i; return (h.IsInvalid || !GetFileInformationByHandle(h, out i)) ? 0 : (int)i.Links;
+            Info i; return (h.IsInvalid || !GetFileInformationByHandle(h, out i)) ? "" : i.Links + "|" + i.Serial.ToString("x8") + "-" + i.IndexHigh.ToString("x8") + i.IndexLow.ToString("x8");
         }
     }
     // Every name of the file, each from the root of its drive ("\folder\name").
@@ -131,14 +133,38 @@ public static class YumShredNames {
 '@
             if(Get-Command Add-YumCompiledType -ErrorAction SilentlyContinue){ Add-YumCompiledType -TypeName 'YumShredNames' -Source $src } else { Add-Type -TypeDefinition $src }
         }
-        $full=[YumShredNames]::Long([IO.Path]::GetFullPath($Path)); $count=[YumShredNames]::Count($full)
+        $full=[YumShredNames]::Long([IO.Path]::GetFullPath($Path)); $look=[YumShredNames]::Look($full)
+        if($look){ $count=[int]$look.Split('|')[0]; $id=$look.Split('|')[1] }
         if($count -gt 1){
             $drive=[IO.Path]::GetPathRoot($full).TrimEnd('\'); $all=@([YumShredNames]::Names($full) | ForEach-Object { $drive+$_ })
             # Only when the file's own name is in the list do these paths fit the drive letter (not so for a mapped folder).
             if(@($all | Where-Object { $_ -ieq $full }).Count){ $others=@($all | Where-Object { $_ -ine $full }) }
         }
     }catch{}
-    return [pscustomobject]@{Count=[int]$count;Others=[string[]]$others}
+    return [pscustomobject]@{Count=[int]$count;Others=[string[]]$others;Id=$id}
+}
+
+function Get-YumShredCount {
+    # What the question before shredding says: how many files and bytes, how many are online only, how many stay under another
+    # name that was not picked (Kept, KeptAt = one such place), and how many are left alone because Windows does not say (Unknown).
+    # Runs in the background: tens of thousands of files take a while (UI\DiskCleanupPage.ps1).
+    param([string[]]$Paths)
+    $all=@((Get-YumShredFiles -Paths $Paths).Files); $picked=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); foreach($f in $all){ [void]$picked.Add($f) }
+    $bytes=0L; $cloud=0; $unknown=0; $more=@{}
+    foreach($f in $all){
+        if($f.StartsWith('link:')){ continue }
+        try{
+            $fi=New-Object IO.FileInfo($f); $a=[int]$fi.Attributes; $kind=Get-YumShredItemKind -Attributes $a -Tag $(if($a -band 0x400){Get-YumShredReparseTag -Path $f}else{[uint32]0})
+            if($kind -eq 'link'){ continue }
+            $bytes+=$fi.Length
+            if($kind -eq 'cloudonly'){ $cloud++; continue }
+            $n=Get-YumShredNames -Path $f
+            if($n.Count -lt 1){ $unknown++ }
+            elseif($n.Count -gt 1){ if(-not $more.ContainsKey($n.Id)){ $more[$n.Id]=@{Names=$n.Count;Picked=0;At=[string](@($n.Others | Where-Object { -not $picked.Contains($_) }) | Select-Object -First 1)} }; $more[$n.Id].Picked++ }
+        }catch{ $unknown++ }
+    }
+    $kept=0; $at=''; foreach($m in $more.Values){ if($m.Picked -lt $m.Names){ $kept+=$m.Picked; if(-not $at){ $at=$m.At } } }
+    return [pscustomobject]@{Files=$all.Count;Bytes=$bytes;CloudOnly=$cloud;Kept=$kept;KeptAt=[string]$at;Unknown=$unknown}
 }
 
 function Remove-YumShredFile {
@@ -155,11 +181,12 @@ function Remove-YumShredFile {
         if($kind -eq 'cloudonly'){ if($fi.IsReadOnly){ $fi.IsReadOnly=$false }; $fi.Delete(); return [pscustomobject]@{Ok=$true;Bytes=0L;Message='online-only file: deleted, not overwritten';CloudOnly=$true} }
         # 5.29.3 (Q-052): the same file under another name: only this name goes, the file stays whole under the other one.
         $names=Get-YumShredNames -Path $Path
+        if($names.Count -lt 1){ return [pscustomobject]@{Ok=$false;Bytes=0L;Message='left as it is, because Windows does not say whether the same file also has another name';CloudOnly=$false} }
         if($names.Count -gt 1){
             $locked=$fi.IsReadOnly
             try{ if($locked){ $fi.IsReadOnly=$false }; [IO.File]::Delete($Path) }
             finally{ if($locked){ foreach($n in @($Path)+@($names.Others)){ if([IO.File]::Exists($n)){ try{ (New-Object IO.FileInfo($n)).IsReadOnly=$true }catch{}; break } } } }   # all names share it
-            return [pscustomobject]@{Ok=$true;Bytes=0L;Message='only this name removed: the same file has another name';CloudOnly=$false;OtherNames=[string[]]@($names.Others)}
+            return [pscustomobject]@{Ok=$true;Bytes=0L;Message='only this name removed: the same file has another name';CloudOnly=$false;OtherNames=[string[]]@($names.Others);FileId=$names.Id}
         }
         if($fi.IsReadOnly){ $fi.IsReadOnly=$false }
         $len=$fi.Length
@@ -181,7 +208,7 @@ function Remove-YumShredFile {
         [IO.File]::Move($Path,$tmp)
         try{ $old=[datetime]'2000-01-01'; [IO.File]::SetCreationTime($tmp,$old); [IO.File]::SetLastWriteTime($tmp,$old); [IO.File]::SetLastAccessTime($tmp,$old) }catch{}
         [IO.File]::Delete($tmp)
-        return [pscustomobject]@{Ok=$true;Bytes=$len;Message='';CloudOnly=$false}
+        return [pscustomobject]@{Ok=$true;Bytes=$len;Message='';CloudOnly=$false;FileId=$names.Id}
     }catch [IO.IOException]{
         return [pscustomobject]@{Ok=$false;Bytes=0L;Message='it is open in another program - close it and try again';CloudOnly=$false}
     }catch [UnauthorizedAccessException]{
@@ -247,7 +274,7 @@ function Invoke-YumShred {
     param([string[]]$Paths)
     $set=Get-YumShredFiles -Paths $Paths
     $ok=0; $bytes=0L; $problems=New-Object Collections.Generic.List[string]; $ssd=$false; $od=$false; $cloud=0
-    $half=New-Object Collections.Generic.List[object]
+    $half=New-Object Collections.Generic.List[object]; $gone=@{}   # names removed only; files really overwritten, by their number
     foreach($f in $set.Files){
         if($f.StartsWith('link:')){ try{ [IO.Directory]::Delete($f.Substring(5),$false); $ok++ }catch{ $problems.Add(('{0}: {1}' -f $f.Substring(5),$_.Exception.Message)) }; continue }
         if((Get-YumShredDriveKind -Path $f) -eq 'SSD'){ $ssd=$true }
@@ -255,14 +282,14 @@ function Invoke-YumShred {
         $r=Remove-YumShredFile -Path $f
         # 5.28.6 (GitHub #37): online-only cloud files are only deleted - counted apart, never called "shredded".
         if($r.Ok -and $r.PSObject.Properties['CloudOnly'] -and [bool]$r.CloudOnly){ $cloud++; $od=$true }
-        elseif($r.Ok -and $r.PSObject.Properties['OtherNames']){ $half.Add([string[]]@($r.OtherNames)) }
-        elseif($r.Ok){ $ok++; $bytes+=[long]$r.Bytes } else { $problems.Add(('{0}: {1}' -f [IO.Path]::GetFileName($f),$r.Message)) }
+        elseif($r.Ok -and $r.PSObject.Properties['OtherNames']){ $half.Add($r) }
+        elseif($r.Ok){ $ok++; $bytes+=[long]$r.Bytes; if($r.PSObject.Properties['FileId'] -and $r.FileId){ $gone[[string]$r.FileId]=$true } } else { $problems.Add(('{0}: {1}' -f [IO.Path]::GetFileName($f),$r.Message)) }
     }
-    # 5.29.3 (Q-052): both names were picked: the last one was overwritten, so the file is gone and counts as shredded.
+    # 5.29.3 (Q-052): every name was picked: under the last one the file was overwritten, so it is gone and counts as shredded.
     $kept=0; $where=''
     foreach($h in $half){
-        $left=@($h | Where-Object { [IO.File]::Exists($_) })
-        if(@($h).Count -and -not $left.Count){ $ok++ } else { $kept++; if(-not $where -and $left.Count){ $where=$left[0] } }
+        if($gone.ContainsKey([string]$h.FileId)){ $ok++; continue }
+        $kept++; if(-not $where){ $where=[string](@($h.OtherNames | Where-Object { [IO.File]::Exists($_) }) | Select-Object -First 1) }
     }
     # Folders: deepest first, only once empty (a file that could not be shredded keeps its folder).
     foreach($d in @($set.Folders | Sort-Object { $_.Length } -Descending)){
