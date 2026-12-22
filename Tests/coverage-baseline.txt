@@ -292,7 +292,6 @@ Get-YumProgramAiSummary
 Get-YumProgramInfoCachePath
 Get-YumProgramMainExe
 Get-YumStoreApps
-Get-YumUninstallBackupDirectory
 Initialize-YumLockCheckType
 New-YumRunLeftoverRow
 New-YumTaskLeftoverRow

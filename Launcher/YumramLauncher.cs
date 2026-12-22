@@ -669,7 +669,7 @@ static class YumramLauncher
         // wanted), but their undo record goes with YUMRAM - so say so while the user can still undo them.
         string bloatNote = "";
         try { string u = Path.Combine(root, "windows-bloat-undo.json"); if (File.Exists(u) && new FileInfo(u).Length > 10) bloatNote = "\n\nWindows settings you turned off on the Windows bloat page stay off. To turn them back on, choose No, open YUMRAM > Windows bloat and press Undo first."; } catch { }
-        if (!silent && MessageBox.Show("Remove YUMRAM and its settings from this PC?" + bloatNote, "Uninstall YUMRAM", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 2;
+        if (!silent && MessageBox.Show("Remove YUMRAM and its settings from this PC?" + UninstallKeepsake.Note(root) + bloatNote, "Uninstall YUMRAM", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 2;
         // 5.12.1: touch only THIS copy. Another install (or a portable copy) keeps its shortcuts, sign-in
         // entry, task and Apps entry, and only YUMRAM's own files are deleted - never the whole folder, which
         // could be Downloads or the Desktop when the portable zip was extracted "here".
@@ -722,7 +722,10 @@ static class YumramLauncher
         foreach (var sf in new[] { Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.Desktop, Environment.SpecialFolder.MyPictures })
             foreach (var dn in new[] { "!YUMRAM guard - do not open.docx", "!YUMRAM guard - do not open.xlsx", "!YUMRAM guard - do not open.jpg" })
             { try { string p = Path.Combine(Environment.GetFolderPath(sf), dn); if (File.Exists(p)) { File.SetAttributes(p, FileAttributes.Normal); File.Delete(p); } } catch { } }
-        foreach (var d in OwnDirs) { try { string p = Path.Combine(rootFull, d); if (Directory.Exists(p)) Directory.Delete(p, true); } catch { } }
+        // 5.29.3 (Q-083): a quiet uninstall can't say that quarantined files and backups go for good, so it leaves them.
+        string kept = silent ? UninstallKeepsake.KeptNote(rootFull) : "";
+        if (kept.Length > 0) UninstallLog(kept);
+        foreach (var d in OwnDirs) UninstallKeepsake.DeleteFolder(rootFull, d, silent);
         foreach (var f in OwnFiles) { try { string p = Path.Combine(rootFull, f); if (File.Exists(p)) File.Delete(p); } catch { } }
         foreach (var pat in OwnFilePatterns) { try { foreach (string p in Directory.GetFiles(rootFull, pat, SearchOption.TopDirectoryOnly)) { try { File.Delete(p); } catch { } } } catch { } }
         // This exe cannot delete itself while running: a short-lived cmd removes it, then the folder only if empty.
@@ -1394,6 +1397,59 @@ internal static class PausedPrograms
         {
             var left = new List<string>(File.ReadAllLines(FileOf(root))); left.Remove(line);
             if (left.Count == 0) File.Delete(FileOf(root)); else File.WriteAllLines(FileOf(root), left.ToArray());
+        }
+        catch { }
+    }
+}
+
+// 5.29.3 (Q-083): what an uninstall deletes for good and the user may still want - files in quarantine, and the backups of
+// registry entries, tasks and startup entries that YUMRAM's leftover search removed (.reg and .xml, usable without YUMRAM).
+// Tests\UninstallSaysTest.ps1 compiles this class by itself.
+internal static class UninstallKeepsake
+{
+    static int Count(string dir, params string[] patterns)
+    {
+        int n = 0;
+        try { if (Directory.Exists(dir)) foreach (string x in patterns) n += Directory.GetFiles(dir, x, SearchOption.AllDirectories).Length; } catch { n = Math.Max(n, 1); }   // unreadable: say it rather than not
+        return n;
+    }
+    static string QuarantineDir(string root) { return Path.Combine(root, @"clamav\quarantine"); }
+    static string BackupDir(string root) { return Path.Combine(root, "uninstall-backups"); }
+    internal static int Quarantined(string root) { return Count(QuarantineDir(root), "*.quarantine"); }
+    internal static int Backups(string root) { return Count(BackupDir(root), "*.reg", "*.xml"); }
+
+    // Added to the question before anything is removed; empty when there is nothing to lose.
+    internal static string Note(string root)
+    {
+        int q = Quarantined(root), b = Backups(root); string s = "";
+        if (q > 0) s += "\n\n" + (q == 1 ? "1 file in YUMRAM's quarantine is" : q + " files in YUMRAM's quarantine are") + " deleted for good. If you still need " + (q == 1 ? "it" : "one") + ", choose No and put it back on YUMRAM's Security page first.";
+        if (b > 0) s += "\n\n" + (b == 1 ? "1 backup" : b + " backups") + " of registry, task and startup entries that YUMRAM removed with other programs " + (b == 1 ? "is" : "are") + " deleted for good. To keep " + (b == 1 ? "it" : "them") + ", choose No and copy this folder first:\n" + BackupDir(root);
+        return s;
+    }
+
+    internal static string KeptNote(string root)
+    {
+        string s = "";
+        if (Quarantined(root) > 0) s += " " + QuarantineDir(root);
+        if (Backups(root) > 0) s += " " + BackupDir(root);
+        return s.Length == 0 ? "" : "Kept, because a quiet uninstall can't ask (delete them yourself if you don't need them):" + s;
+    }
+
+    // Deletes one of YUMRAM's own folders. keep: leave quarantined files and backups where they are.
+    internal static void DeleteFolder(string root, string name, bool keep)
+    {
+        try
+        {
+            string p = Path.Combine(root, name);
+            if (!Directory.Exists(p)) return;
+            if (keep && name == "uninstall-backups" && Backups(root) > 0) return;
+            if (keep && name == "clamav" && Quarantined(root) > 0)
+            {
+                foreach (string f in Directory.GetFiles(p)) { try { File.Delete(f); } catch { } }
+                foreach (string d in Directory.GetDirectories(p)) { if (!string.Equals(Path.GetFileName(d), "quarantine", StringComparison.OrdinalIgnoreCase)) { try { Directory.Delete(d, true); } catch { } } }
+                return;
+            }
+            Directory.Delete(p, true);
         }
         catch { }
     }
