@@ -28,13 +28,18 @@ function Result([string]$Id,[bool]$Pass,[string]$Detail){ $script:Results.Add([p
 # Q-021 (22 Dec): a start whose window timer stops seconds in still shows a running process. Heartbeat (Engineering, no app
 # change): "Ransomware guard on" in YUMRAM.log within 60 s of "YUMRAM <version> starting." - written by the window timer
 # 20 s after it begins (guard on by default; one YUMRAM guarding). It proves the timer lived ~20 s, not later.
-function Test-WindowBeat([string]$LogFile,[datetime]$Since,[switch]$TenMinutes){
+# Test fault 16 (22 Dec): Get-Content held YUMRAM.log so that YUMRAM's own Add-Content failed and a log line was lost
+# (5.29.0 start S6, job 157744668812). Measured here: Add-Content fails even against a fully shared reader, so any open
+# handle can cost YUMRAM a line (Q-023). The test can only read briefly and rarely; it reads at fixed points, not in tight loops.
+function Read-LogShared([string]$Path){
+    try{ $fs=New-Object IO.FileStream($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)); try{ $sr=New-Object IO.StreamReader($fs,[Text.Encoding]::UTF8,$true); $t=$sr.ReadToEnd() }finally{ $fs.Dispose() }; return @($t -split "`r?`n" | Where-Object { $_ -ne '' }) }catch{ return @() }
+}function Test-WindowBeat([string]$LogFile,[datetime]$Since,[switch]$TenMinutes){
     # From 5.29.3 (ccf1348) YUMRAM writes its own heartbeat: "Window timer: running, N turns in the first minute." and
     # "... in the first 10 minutes."; any "Window timer: STOPPED" is a fail. Older builds: "Ransomware guard on" within
     # 60 s of "YUMRAM <version> starting." (proves ~20 s only).
     if(-not (Test-Path -LiteralPath $LogFile)){ return 'unknown (no YUMRAM.log)' }
     $st=$null; $beat=$null; $m1=$false; $m10=$false; $stop=$false
-    foreach($ln in @(Get-Content -LiteralPath $LogFile -ErrorAction SilentlyContinue)){
+    foreach($ln in @(Read-LogShared $LogFile)){
         if($ln -notmatch '^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)'){ continue }; $ts=[datetime]$Matches[1]; if($ts -lt $Since.AddSeconds(-5)){ continue }
         if($ln -match 'YUMRAM \S+ starting\.'){ $st=$ts; $beat=$null; $m1=$false; $m10=$false; $stop=$false }
         elseif($st -and $ln -match 'Window timer: running, \d+ turns in the first minute\.'){ $m1=$true }
@@ -48,7 +53,7 @@ function Test-WindowBeat([string]$LogFile,[datetime]$Since,[switch]$TenMinutes){
         if($TenMinutes -and -not $m10){ return 'False (own heartbeat: first-minute line, but no 10-minute line)' }
         return ('True (own heartbeat: first minute {0}, 10 minutes {1})' -f $m1,$m10)
     }
-    if($beat){ return ('True ({0:N0} s after the start line; older build, guard line)' -f ($beat-$st).TotalSeconds) }
+    if($beat){ return ('True ({0:N0} s after the start line: guard line; YUMRAM''s own heartbeat line not written yet or not in this version)' -f ($beat-$st).TotalSeconds) }
     return 'False (no heartbeat line and no "Ransomware guard on" within 60 s of the start line)'
 }function Invoke-Native([scriptblock]$Call){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ return @(& $Call 2>&1 | ForEach-Object { [string]$_ }) }finally{ $ErrorActionPreference=$e } }
 Say ('Machine: {0}; image: {1}' -f [Environment]::OSVersion.VersionString,[string]$env:ImageOS)
@@ -143,7 +148,7 @@ try{
     $logf=Join-Path $dir 'YUMRAM.log'; $sent=$false; $sw=[Diagnostics.Stopwatch]::StartNew()
     while($sw.Elapsed.TotalSeconds -lt 240 -and -not $sent){ Start-Sleep 5; $sent=@(Get-ChildItem -LiteralPath $got -Filter '*-submit.json' -ErrorAction SilentlyContinue).Count -gt 0 }
     Start-Sleep 20   # a second send, if any, would show now
-    $log=@(); if(Test-Path $logf){ $log=@(Get-Content -LiteralPath $logf | Where-Object { $_ -match '^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)' -and [datetime]$Matches[1] -ge $tg.AddMinutes(-1) }) }
+    $log=@(); if(Test-Path $logf){ $log=@(Read-LogShared $logf | Where-Object { $_ -match '^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)' -and [datetime]$Matches[1] -ge $tg.AddMinutes(-1) }) }
     $det=@($log | Where-Object { $_ -match 'Game detected:.*QaRacer' }); $closed=@($log | Where-Object { $_ -match 'Game closed' })
     $shared=@($log | Where-Object { $_ -match 'Community: shared game results' }); $reach=@($log | Where-Object { $_ -match '(?i)could not reach|refused it|did not confirm' })
     $sessions=@(); $sp=Join-Path $dir 'game-sessions.json'; if(Test-Path $sp){ try{ $sessions=@(Get-Content -LiteralPath $sp -Raw | ConvertFrom-Json) }catch{} }
