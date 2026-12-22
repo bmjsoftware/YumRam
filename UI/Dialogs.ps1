@@ -80,7 +80,7 @@ function Invoke-YumEndTask {
     try {
         $fg=Get-YumForegroundProcessId
         $game=Get-YumSnapshotCopy
-        $gamePid=if($game -and $game.Game.Detected){[int]$game.Game.ProcessId}else{0}
+        $gamePid=Get-YumGamePidToProtect -Snapshot $game
         if(Test-YumProtectedProcess -Process $Process -ForegroundPid $fg -GamePid $gamePid){return [pscustomobject]@{Success=$false;Reason='Protected by YUMRAM safety policy'}}
         $answer=[System.Windows.MessageBox]::Show($script:Yum.Window,("End {0}?`n`nIt closes now. Anything not saved in it may be lost." -f $Process.ProcessName),'YUMRAM - End Task','YesNo','Warning')
         if($answer -ne [System.Windows.MessageBoxResult]::Yes){return [pscustomobject]@{Success=$false;Reason='Cancelled'}}
@@ -219,7 +219,7 @@ function Update-YumProcessRows {
     param($State)
     $fg=Get-YumForegroundProcessId
     $snap=Get-YumSnapshotCopy
-    $gamePid=if($snap -and $snap.Game -and $snap.Game.Detected){[int]$snap.Game.ProcessId}else{0}
+    $gamePid=Get-YumGamePidToProtect -Snapshot $snap
     $groups=@{}
     # 5.9: live CPU per program from processor-time deltas between refreshes (same method Task Manager uses).
     if(-not $State.ContainsKey('CpuLast')){$State.CpuLast=@{};$State.CpuLastAt=$null}
@@ -915,7 +915,7 @@ function Invoke-YumSupportNote {
         if($script:Yum.Config['SupportNotes'] -eq $false){ return }
         if(-not $script:Yum.Window -or -not $script:Yum.Window.IsVisible){ return }
         if($null -eq $script:Yum['StartedAt'] -or ((Get-Date)-[datetime]$script:Yum['StartedAt']).TotalMinutes -lt 10){ return }
-        try{ if($script:Yum.Snapshot -and $script:Yum.Snapshot.Game -and [bool]$script:Yum.Snapshot.Game.Detected){ return } }catch{}
+        if((Get-YumGamePidToProtect -Snapshot $script:Yum.Snapshot) -gt 0){ return }
         $last=[datetime]::MinValue; try{ if($script:Yum.Config['SupportNoteAt']){ $last=[datetime]$script:Yum.Config['SupportNoteAt'] } }catch{}
         if(((Get-Date)-$last).TotalDays -lt 7){ return }
         Update-YumConfigValue -Name SupportNoteAt -Value ((Get-Date).ToString('o'))
@@ -2331,7 +2331,7 @@ function Start-YumIntelligenceScanAsync {
     $fg=0
     $gamePid=0
     try{$fg=[int](Get-YumForegroundProcessId)}catch{}
-    try{$snap=Get-YumSnapshotCopy;if($snap -and $snap.Game.Detected){$gamePid=[int]$snap.Game.ProcessId}}catch{}
+    try{$gamePid=Get-YumGamePidToProtect}catch{}
     $knownGames=@()
     $optionalApps=@()
     try{$knownGames=@($script:Yum.Config.KnownGames)}catch{}

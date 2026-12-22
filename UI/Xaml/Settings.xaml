@@ -334,7 +334,7 @@
           <Border Style="{StaticResource Group}"><StackPanel>
             <CheckBox x:Name="AutoDetectGames" Content="Detect games automatically" Margin="0"/>
             <TextBlock Text="Also works while Automatic care is off. YUMRAM then only notices your game and frees no memory. It keeps your last 20 game sessions on this PC, even when &quot;Share my game results&quot; is off. You can delete them here." Style="{StaticResource Detail}"/>
-            <TextBlock Text="If you turn this off but share your game results, YUMRAM still notices the games it knows by name, but not the other games in your game folders." Style="{StaticResource Detail}"/>
+            <TextBlock Text="Off: YUMRAM keeps no new game sessions, and games you play from now on aren't shared. It still checks whether a game it knows is running, only so that it doesn't disturb it. Gaming power mode, game CPU priority, the anti-stutter option and the light RAM clean do nothing then." Style="{StaticResource Detail}"/>
             <DockPanel Margin="0,10,0,0">
               <Button x:Name="GameSessionsDelete" DockPanel.Dock="Left" Content="Delete saved game sessions" Style="{StaticResource GhostButton}" Margin="0,0,14,0" ToolTip="Asks first. Results you already shared stay with us."/>
               <TextBlock x:Name="GameSessionsNow" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center"/>

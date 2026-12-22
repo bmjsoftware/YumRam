@@ -101,11 +101,31 @@ function Stop-YumTelemetry {
 # never frees memory and never reads the graphics card. Its state has its own names, because an empty TelemetryTimer means
 # "Automatic care is off" everywhere in the window and the tray menu.
 function Test-YumGameWatchWanted {
-    # -CareOn / -Config: stand-ins for tests.
-    param([bool]$CareOn=($null -ne $script:Yum.TelemetryTimer),$Config=$script:Yum.Config)
-    if($CareOn){ return $false }
-    foreach($k in 'AutoDetectGames','CommunityShareResults'){ try{ if($Config.Contains($k) -and [bool]$Config[$k]){ return $true } }catch{} }
-    return $false
+    # Whenever Automatic care doesn't look itself. Also with "Detect games automatically" off: a game is still left alone then
+    # (Test-YumGameDetectionOn). -CareOn: stand-in for tests.
+    param([bool]$CareOn=($null -ne $script:Yum.TelemetryTimer))
+    return (-not $CareOn)
+}
+
+function Test-YumGameDetectionOn {
+    # Q-019 (CEO, 22 Dec 2026): "Detect games automatically". Off: no game is detected - no session, nothing kept or shared, no
+    # name in the log, no learning per game, no power plan, priority or start clean. Two protections stay, for the games
+    # YUMRAM knows by name: the running game isn't trimmed or slowed down (Get-YumGamePidToProtect), and YUMRAM stays quiet
+    # (Test-YumGameQuiet). A setting that is missing counts as on, as in the defaults.
+    try{ if($script:Yum.Config.Contains('AutoDetectGames')){ return [bool]$script:Yum.Config['AutoDetectGames'] } }catch{}
+    return $true
+}
+
+function Get-YumGamePidToProtect {
+    # The process number of the running game, for leaving it alone: the detected one, or with detection off the one the
+    # worker only gives a number for. 0 = no game. Everything else asks Game.Detected, which stays $false with detection off.
+    param($Snapshot=(Get-YumSnapshotCopy))
+    try{
+        if($null -eq $Snapshot -or $null -eq $Snapshot.Game){ return 0 }
+        if([bool]$Snapshot.Game.Detected){ return [int]$Snapshot.Game.ProcessId }
+        if($null -ne $Snapshot.Game.PSObject.Properties['QuietPid']){ return [int]$Snapshot.Game.QuietPid }
+    }catch{}
+    return 0
 }
 
 function Start-YumGameWatch {

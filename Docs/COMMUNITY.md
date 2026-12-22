@@ -17,7 +17,8 @@ lowest free memory, memory top-ups, the hottest reading and the CPU care level i
 **Per PC:** CPU model and layout, graphics card, memory size, laptop or desktop, Windows build, YUMRAM version.
 **Never:** files or folders, other programs, user or PC names, accounts, addresses, IDs or times of day.
 
-Sharing is one on/off choice. Once you said yes, new sessions are sent by themselves after each game YUMRAM noticed (from version 5.29.4 it also notices games while Automatic care is off; before, only while it was on) (5.29.1:
+Sharing is one on/off choice. With "Detect games automatically" off, games you play from then on aren't shared (from version
+5.29.4). Once you said yes, new sessions are sent by themselves after each game YUMRAM noticed (from version 5.29.4 it also notices games while Automatic care is off; before, only while it was on) (5.29.1:
 at least 10 minutes apart and at most 20 times a day; the results server takes 30 a day per internet address; games
 beyond that go with the next send). A result counts as shared only once the results server has confirmed it, so YUMRAM
 never sends one again on purpose; if that confirmation is lost on the way (a timeout or a dropped connection), the same

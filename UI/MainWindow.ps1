@@ -431,7 +431,7 @@ function Update-YumUiFromSnapshot {
             $script:Yum.Ui.CPU.Text='{0:N1}%' -f $cpuNow
             $script:Yum.Ui.GPU.Text='{0:N0}%' -f $gpuNow
             Update-YumGpuRing -Percent $gpuNow
-            $script:Yum.Ui.Game.Text=if($s.Game.Detected){$s.Game.ProcessName}else{'None'}
+            $script:Yum.Ui.Game.Text=if($s.Game.Detected){$s.Game.ProcessName}elseif(-not (Test-YumGameDetectionOn)){'Detection is off'}else{'None'}
             try{ Update-YumGameCard -Snapshot $s }catch{}
             $availablePct=if([double]$m.TotalGB -gt 0){([double]$m.AvailableGB/[double]$m.TotalGB)*100}else{0}
             $script:Yum.Ui.Usage.Text='{0:N2} / {1:N2} GB  •  Available {2:N2} GB ({3:N1}%)' -f $m.UsedGB,$m.TotalGB,$m.AvailableGB,$availablePct
@@ -565,7 +565,7 @@ function Update-YumUpdateUi {
 }
 function Get-YumUpdateBlocker {
     # 5.15.3: an automatic update only restarts YUMRAM when nothing important is going on. Returns why not, or ''.
-    try{ $s=$script:Yum.Snapshot; if($null -ne $s -and $null -ne $s.Game -and [bool]$s.Game.Detected){ return ('a game is running ({0})' -f [string]$s.Game.ProcessName) } }catch{}
+    try{ $s=$script:Yum.Snapshot; if($null -ne $s -and $null -ne $s.Game -and [bool]$s.Game.Detected){ return ('a game is running ({0})' -f [string]$s.Game.ProcessName) }; if((Get-YumGamePidToProtect -Snapshot $s) -gt 0){ return 'a game is running' } }catch{}
     try{ if(Test-YumReclaimBusy){ return 'Free RAM is working' } }catch{}
     try{ $iw=$script:Yum.IntelligenceWindow; if((Test-YumPageAlive -Window $iw) -and $null -ne $iw.Tag -and ([bool]$iw.Tag.Busy -or [bool]$iw.Tag.ResearchBusy)){ return 'YUMRAM is identifying your programs' } }catch{}
     try{ if([bool]$script:Yum['DiskAutoRunning']){ return 'a disk clean is running' }; $dp=$script:Yum.Pages['DiskCleanup']; if($null -ne $dp -and $null -ne $dp.Window.Tag -and [bool]$dp.Window.Tag.Busy){ return 'Disk cleanup is working' } }catch{}
@@ -676,7 +676,7 @@ function Update-YumNoticesUi {
         if($careOff){
             $limit=15.0; try{ $limit=[math]::Max(15.0,3*[double]$script:Yum.Config.GameDetectionIntervalSeconds) }catch{}
             $fresh=($null -ne $script:Yum['GameWatchPowerShell'] -and ((Get-Date)-[datetime]$s.Timestamp).TotalSeconds -le $limit)
-            $quiet=([bool]$script:Yum['LowRamCareOffShown'] -or -not $fresh -or ($null -ne $s.Game -and [bool]$s.Game.Detected))
+            $quiet=([bool]$script:Yum['LowRamCareOffShown'] -or -not $fresh -or (Get-YumGamePidToProtect -Snapshot $s) -gt 0)
         }
         if(-not $low -or -not $alertOn -or $quiet){$script:Yum['LowRamSince']=$null;return}
         if($null -eq $script:Yum['LowRamSince']){$script:Yum['LowRamSince']=Get-Date;return}

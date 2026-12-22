@@ -225,6 +225,9 @@ function Get-GameSnapshot {
         if($hits.Count){
             $fg=0; try{ $w=[YumRamForegroundNative]::GetForegroundWindow(); if($w -ne [IntPtr]::Zero){ $u=[uint32]0; [void][YumRamForegroundNative]::GetWindowThreadProcessId($w,[ref]$u); $fg=[int]$u } }catch{}
             $c=Select-GameHit -Hits $hits.ToArray() -ForegroundPid $fg
+            # Q-019 (CEO, 22 Dec 2026): "Detect games automatically" is off. A game YUMRAM knows by name is not "detected": only
+            # its process number is passed on (QuietPid), so it isn't trimmed or disturbed. Its name never leaves this place.
+            if($null -ne $c -and -not $byFolder){ return [pscustomobject]@{ProcessId=0;ProcessName=$null;Title='';Detected=$false;Local=$false;QuietPid=[int]$c.ProcessId} }
             # 5.28.9 (CEO, #78): Local = an Unreal "-Shipping" program found only by its name (no store library title) - it is
             # tracked on this PC but never shared. Update-YumGameState (Core\Games.ps1) makes the final choice: shared only
             # with a store library title or when YUMRAM knows the game.

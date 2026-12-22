@@ -1341,7 +1341,7 @@ function Invoke-YumClamBackground {
             $lastReal=[datetime]::MinValue; try{ if($cs -and $cs.PSObject.Properties['LastRealScan']){ $lastReal=[datetime]::Parse([string]$cs.LastRealScan,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) } }catch{}   # only finished Quick / Full scans count, not folder scans
             try{ if($cs -and $cs.PSObject.Properties['WeeklyTry']){ $lastTry=[datetime]$cs.WeeklyTry } }catch{}
             $onPower=$true; try{ $onPower=([System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -ne 'Offline') }catch{}
-            $gaming=$false; try{ $gaming=[bool]($script:Yum.Snapshot -and $script:Yum.Snapshot.Game -and $script:Yum.Snapshot.Game.Detected) }catch{}
+            $gaming=((Get-YumGamePidToProtect -Snapshot $script:Yum.Snapshot) -gt 0)
             if(((Get-Date)-$lastReal).TotalDays -ge 7 -and ((Get-Date)-$lastTry).TotalHours -ge 20 -and $onPower -and -not $gaming){
                 Set-YumClamAvState -Values @{WeeklyTry=(Get-Date).ToString('o')}
                 $sh=[hashtable]::Synchronized(@{Files=0;Current='';Phase='';Cancel=$false;Kind='Quick';Found=[System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))})

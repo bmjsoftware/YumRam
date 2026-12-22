@@ -67,7 +67,7 @@ function Test-YumGameQuiet {
     # and download checks - one loads ~1 GB for half a minute - and the reachable-RAM estimate). GameQuietMode=false
     # turns this off.
     try{ if($script:Yum.Config.Contains('GameQuietMode') -and -not [bool]$script:Yum.Config.GameQuietMode){ return $false } }catch{}
-    try{ return ($null -ne $script:Yum.GameSession -or [bool]$script:Yum.GameWasRunning) }catch{ return $false }
+    try{ return ($null -ne $script:Yum.GameSession -or [bool]$script:Yum.GameWasRunning -or [bool]$script:Yum['QuietGameRunning']) }catch{ return $false }
 }
 
 function Get-YumGameFloorGB {
@@ -366,6 +366,7 @@ function Get-YumGameSessionPath { Join-Path $script:Yum.ConfigDirectory 'game-se
 function Stop-YumGameSession {
     $s=$script:Yum.GameSession; if($null -eq $s){ return }
     $script:Yum.GameSession=$null
+    if(-not (Test-YumGameDetectionOn)){ return }   # Q-019 (CEO): switched off during the game - nothing of it is kept
     # 5.28.9 (CEO, #78): a game that ran under 30 s is not a session - nothing is kept (Update-YumGameState confirms it).
     if($s.ContainsKey('Confirmed') -and -not [bool]$s['Confirmed']){ return }
     try{
@@ -654,6 +655,15 @@ function Update-YumGameState {
     param([Parameter(Mandatory)]$Snapshot,[datetime]$Now=(Get-Date),[scriptblock]$ParentOf=$null,[scriptblock]$IsAlive=$null,[switch]$CareOff)
     try {
         if($null -eq $IsAlive){ $IsAlive={ param($p) try{ [void][Diagnostics.Process]::GetProcessById([int]$p); $true }catch{ $false } } }
+        if(-not (Test-YumGameDetectionOn)){
+            # Q-019 (CEO): "Detect games automatically" is off. Only "a game runs, stay quiet" is known. A session that was
+            # running when the switch was turned off is dropped, not saved. No game is named in the log.
+            $script:Yum['QuietGameRunning']=((Get-YumGamePidToProtect -Snapshot $Snapshot) -gt 0)
+            if($null -ne $script:Yum.GameSession){ $script:Yum.GameSession=$null; Write-YumLog 'Detecting games was turned off: the running game session ends and is not kept.' }
+            $script:Yum.GameWasRunning=$false; $script:Yum.LastGamePid=0; $script:Yum['GameCandidate']=$null
+            return
+        }
+        $script:Yum['QuietGameRunning']=$false
         if($Snapshot.Game.Detected){
             $gPid=[int]$Snapshot.Game.ProcessId; $gName=[string]$Snapshot.Game.ProcessName
             $title=''; try{ if($Snapshot.Game.PSObject.Properties['Title']){ $title=[string]$Snapshot.Game.Title } }catch{}
@@ -727,8 +737,8 @@ function Invoke-YumGameFollowTick {
     # game watch runs instead (Core\Telemetry.ps1). -Now: tests.
     #  - Automatic care turned on or off during a game: the other one takes over, and the same session goes on. Until the
     #    new one has looked for the first time, nothing is decided (an older look would say "no game" or a closed one).
-    #  - nobody looks any more (Automatic care off, both switches off): the running session ends and is saved, and the last
-    #    reading is cleared. Before, it stayed open and "a game is running" stayed true until YUMRAM closed.
+    #  - nobody looks any more (the watch can't start): the running session ends and is saved, and the last reading is
+    #    cleared. Before, it stayed open and "a game is running" stayed true until YUMRAM closed.
     param([datetime]$Now=(Get-Date))
     $y=$script:Yum; $care=[bool]$y.MonitoringActive
     if($care -or $null -ne $y['GameWatchPowerShell']){
@@ -739,7 +749,7 @@ function Invoke-YumGameFollowTick {
         if($null -ne $snap){ Update-YumGameState -Snapshot $snap -Now $Now -CareOff:(-not $care) }
         return
     }
-    $snap=Get-YumSnapshotCopy; $seen=$false; try{ $seen=[bool]$snap.Game.Detected }catch{}
+    $snap=Get-YumSnapshotCopy; $seen=((Get-YumGamePidToProtect -Snapshot $snap) -gt 0 -or [bool]$y['QuietGameRunning'])
     if($null -eq $y.GameSession -and -not [bool]$y.GameWasRunning -and -not $seen){ $y['GameLookOffSince']=$null; return }
     if($null -eq $y['GameLookOffSince']){ $y['GameLookOffSince']=$Now }
     # one of the two is about to take over (the window's timer does it within a second)
@@ -747,5 +757,5 @@ function Invoke-YumGameFollowTick {
     $y['GameLookOffSince']=$null
     Clear-YumGameReading
     if($null -ne $y.GameSession){ Write-YumLog 'YUMRAM no longer looks for games: the running game session ends here.'; Close-YumGameSessionState }
-    $y.GameWasRunning=$false; $y.LastGamePid=0; $y['GameCandidate']=$null
+    $y.GameWasRunning=$false; $y.LastGamePid=0; $y['GameCandidate']=$null; $y['QuietGameRunning']=$false
 }

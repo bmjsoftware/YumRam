@@ -28,25 +28,21 @@ try{
     $noErrors={ $e=@($script:Logs | Where-Object { $_ -like 'ERROR *' }); Assert-That ($e.Count -eq 0) ('No errors in the log: {0}' -f ($e -join ' | ')) }
 
     # ---- 1: wanted or not
-    foreach($r in @(@($true,$true,$true,$false),@($false,$true,$false,$true),@($false,$false,$true,$true),@($false,$true,$true,$true),@($false,$false,$false,$false))){
-        $w=Test-YumGameWatchWanted -CareOn $r[0] -Config @{AutoDetectGames=$r[1];CommunityShareResults=$r[2]}
-        Assert-That ($w -eq $r[3]) ('Watch wanted: care {0}, detect {1}, share {2} -> {3}' -f $r[0],$r[1],$r[2],$w)
-    }
-    Assert-That (-not (Test-YumGameWatchWanted -CareOn $false -Config @{})) 'No switches at all: no watch.'
+    Assert-That ((Test-YumGameWatchWanted -CareOn $false) -and -not (Test-YumGameWatchWanted -CareOn $true)) 'The watch runs exactly while Automatic care does not look itself (GameDetectionOffTest: what it does with detection off).'
 
     # ---- 2: the real worker
-    $c.AutoDetectGames=$false; $c.KnownGames=@('svchost'); $c['CommunityShareResults']=$true; $c.GameDetectionIntervalSeconds=2.0
+    $c.AutoDetectGames=$true; $c.KnownGames=@('svchost'); $c['CommunityShareResults']=$false; $c.GameDetectionIntervalSeconds=2.0
     $y.TelemetryCache['Snapshot']=$null; $y.TelemetryCache['LastGame']=$null; $core0=$y.TelemetryCache['LastCore']; $v0=[int]$y.TelemetryCache['SnapshotVersion']; $gpu0=$y.TelemetryCache['LastGpu']
     $wait={ param([scriptblock]$Until,[int]$Seconds=40) $sw=[Diagnostics.Stopwatch]::StartNew(); while($sw.Elapsed.TotalSeconds -lt $Seconds){ if(& $Until){ return $true }; Start-Sleep -Milliseconds 200 }; return $false }
     Update-YumGameWatch
     Assert-That ($null -ne $y['GameWatchPowerShell'] -and $null -eq $y.TelemetryTimer -and -not [bool]$y.MonitoringActive) 'The watch runs and Automatic care still counts as off.'
     Assert-That (& $wait { $null -ne $y.TelemetryCache['LastGame'] }) 'The watch looked for a game.'
     $s=$y.TelemetryCache['Snapshot']
-    Assert-That ($null -ne $s -and [bool]$s.Game.Detected -and $s.Game.ProcessName -eq 'svchost' -and [double]$s.Memory.AvailableGB -gt 0) 'It found the "game" and read memory for it.'
+    Assert-That ($null -ne $s -and [bool]$s.Game.Detected -and [string]$s.Game.ProcessName -and [double]$s.Memory.AvailableGB -gt 0) 'It found the "game" (or a real one running here) and read memory for it.'
     Assert-That (& $wait { ([datetime]$y.TelemetryCache['Snapshot'].Timestamp) -gt ([datetime]$s.Timestamp) } 15) 'It keeps reading while the game runs.'
     Assert-That ($y.TelemetryCache['LastCore'] -eq $core0 -and [int]$y.TelemetryCache['SnapshotVersion'] -eq $v0 -and $y.TelemetryCache['LastGpu'] -eq $gpu0) 'Automatic care''s own readings and the graphics reading are untouched.'
-    $c['CommunityShareResults']=$false; Update-YumGameWatch
-    Assert-That ($null -eq $y['GameWatchPowerShell'] -and $null -eq $y['GameWatchRunspace']) 'Both switches off: the watch stops.'
+    $y.TelemetryTimer='x'; Update-YumGameWatch; $y.TelemetryTimer=$null
+    Assert-That ($null -eq $y['GameWatchPowerShell'] -and $null -eq $y['GameWatchRunspace']) 'Automatic care looks itself: the watch stops.'
     $c.KnownGames=@('no-such-game-q019'); $c.AutoDetectGames=$true; $y.TelemetryCache['LastGame']=$null
     # Games in library folders count too now; the look itself is what matters here, whatever runs on this PC.
     $y.TelemetryCache['Snapshot']=[pscustomobject]@{Timestamp=(Get-Date);Memory=[pscustomobject]@{TotalGB=15.7;AvailableGB=0.001;UsedPercent=99.9};CPU=90.0;GPU3D=0.0;ForegroundProcessId=0;Game=[pscustomobject]@{ProcessId=1;ProcessName='x';Title='x';Detected=$true;Local=$false}}
@@ -124,14 +120,13 @@ try{
     $l=@(& $saved); Assert-That ($l.Count -eq 1 -and [double]$l[0].Minutes -ge 2.9 -and [double]$l[0].Minutes -le 3.1 -and -not [bool]$l[0].CareOff) ('One session of 3 minutes ({0}).' -f ($l | ConvertTo-Json -Compress))
     & $noErrors
 
-    # Nobody looks any more: the session ends, is saved, and the old reading is gone
+    # Nobody looks any more (the watch can't start): the session ends, is saved, and the old reading is gone
     & $clear; & $mode 'watch' $t; & $run $t 90 $true
-    & $mode 'none' $t; $c.AutoDetectGames=$false; $c['CommunityShareResults']=$false
-    Invoke-YumGameFollowTick -Now $t.AddSeconds(90)
-    Assert-That ($null -eq $y.GameSession -and -not [bool]$y.GameWasRunning -and @(& $saved).Count -eq 1) 'Both switches off mid-game: the session ends and is saved.'
+    & $mode 'none' $t; Invoke-YumGameFollowTick -Now $t.AddSeconds(90); Invoke-YumGameFollowTick -Now $t.AddSeconds(121)
+    Assert-That ($null -eq $y.GameSession -and -not [bool]$y.GameWasRunning -and @(& $saved).Count -eq 1) 'Nobody looks: the session ends and is saved.'
     Assert-That (-not [bool](Get-YumSnapshotCopy).Game.Detected -and [double](Get-YumSnapshotCopy).Memory.AvailableGB -eq 9.5) 'The old "game running" is cleared, and memory is read again.'
     # An old reading alone (Automatic care turned off before this version left one behind)
-    & $see $true $t; $y.Snapshot=$y.TelemetryCache['Snapshot']; Invoke-YumGameFollowTick -Now $t.AddSeconds(91)
+    & $see $true $t; $y.Snapshot=$y.TelemetryCache['Snapshot']; Invoke-YumGameFollowTick -Now $t.AddSeconds(122); Invoke-YumGameFollowTick -Now $t.AddSeconds(153)
     Assert-That (-not [bool](Get-YumSnapshotCopy).Game.Detected) 'A leftover reading is cleared too.'
     # memory cannot be read at that moment: the game is cleared all the same
     & $see $true $t; $goodMemory=${function:Get-YumMemoryTelemetry}; function Get-YumMemoryTelemetry { $null }
@@ -248,7 +243,7 @@ try{
     # ---- 6: texts and what stays tied to Automatic care
     $sx=[IO.File]::ReadAllText((Join-Path $repo 'UI\Xaml\Settings.xaml')); $mx=[IO.File]::ReadAllText((Join-Path $repo 'UI\Xaml\MainWindow.xaml')); $mw=[IO.File]::ReadAllText((Join-Path $repo 'UI\MainWindow.ps1')); $doc=[IO.File]::ReadAllText((Join-Path $repo 'Docs\SHARED-DATA.md'))
     Assert-That ($sx -match 'x:Name="AutoDetectGames"[\s\S]{0,400}even when &quot;Share my game results&quot; is off\. You can delete them here\.' -and $sx -match 'x:Name="GameSessionsDelete"') 'Settings: kept on this PC even with sharing off, and the delete button right there.'
-    Assert-That ($sx -match 'still notices the games it knows by name') 'Settings: detection off with sharing on is explained.'
+    Assert-That ($sx -match 'keeps no new game sessions, and games you play from now on aren''t shared\. It still checks whether a game it knows is running, only so that it doesn''t disturb it') 'Settings: what "off" means is explained.'
     Assert-That ($mx -match 'x:Name="AutoGame"[\s\S]{0,300}Delete them in Settings') 'Overview: the same, with where to delete them.'
     Assert-That ($doc -match 'Delete saved game sessions' -and $doc -match 'game-sessions\.json') 'Docs\SHARED-DATA.md says it too.'
     foreach($f in 'Invoke-YumVramWatch','Invoke-YumGameStandbyGuard'){ Assert-That ($mw -match ('MonitoringActive\)\{ ?(try\{ ?)?'+$f)) ('{0} still runs only with Automatic care on.' -f $f) }
