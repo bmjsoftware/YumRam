@@ -14,6 +14,7 @@
 - **Uninstalling no longer leaves a program frozen.** When the ransomware guard has paused a program that you haven't
   decided about yet, the uninstall asks first: end it, let it carry on, or keep YUMRAM. Before, YUMRAM was removed
   without a word and the program stayed frozen. A quiet uninstall can't ask, so it removes nothing in that case.
+  The same when YUMRAM's note about paused programs can't be read: the uninstall says so and asks you to restart first.
 - **The uninstall says what it deletes for good.** When there are files in YUMRAM's quarantine, or backups of registry,
   task and startup entries that it removed with other programs, the question now names them and how to keep them. Before,
   they went without a word. A quiet uninstall can't ask, so it leaves them where they are.

@@ -675,6 +675,11 @@ static class YumramLauncher
         // could be Downloads or the Desktop when the portable zip was extracted "here".
         string rootFull = Path.GetFullPath(root).TrimEnd('\\');
         // 5.29.3 (Q-087): a quiet uninstall can't ask about a program the ransomware guard has paused, so it changes nothing.
+        if (silent && PausedPrograms.CantRead(rootFull))
+        {
+            UninstallLog(PausedPrograms.CantReadText.Replace("\n\n", " "));
+            return 5;
+        }
         if (silent && PausedPrograms.Read(rootFull).Count > 0)
         {
             UninstallLog("Nothing was removed: the ransomware guard has paused a program, and only you can decide about it. Open YUMRAM and answer its question, then uninstall again.");
@@ -691,8 +696,9 @@ static class YumramLauncher
         string pausedProblem;
         if (!PausedPrograms.Settle(rootFull, silent ? (Func<PausedPrograms.Item, char>)(i => 'C') : AskPaused, out pausedProblem))
         {
-            UninstallLog("Nothing was removed: a program the ransomware guard paused is still paused.");
-            if (!silent) MessageBox.Show((pausedProblem.Length > 0 ? pausedProblem + "\n\n" : "") + PausedPrograms.KeptText, "Uninstall YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            bool cantRead = pausedProblem == PausedPrograms.CantReadText;
+            UninstallLog(cantRead ? pausedProblem.Replace("\n\n", " ") : "Nothing was removed: a program the ransomware guard paused is still paused.");
+            if (!silent) MessageBox.Show(cantRead ? pausedProblem : (pausedProblem.Length > 0 ? pausedProblem + "\n\n" : "") + PausedPrograms.KeptText, "Uninstall YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 5;
         }
         RestoreDelayedApps(rootFull);
@@ -1317,6 +1323,9 @@ internal static class PausedPrograms
 
     internal const string KeptText = "Nothing was removed, and the program is still paused.\n\nOpen YUMRAM again: it asks about the program. Or restart the PC, which closes the program. Then run the uninstall again.";
 
+    internal const string CantReadText = "Nothing was removed. YUMRAM's note about programs the ransomware guard has paused can't be read, so the uninstaller can't tell whether a program is still paused.\n\nRestart the PC (choose Restart, not Shut down) and run the uninstall again. A restart closes every paused program.";
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern ulong GetTickCount64();
     [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long created, out long exited, out long kernel, out long user);
@@ -1333,6 +1342,20 @@ internal static class PausedPrograms
         if (h == IntPtr.Zero) return false;
         try { long c, e, k, u; return GetProcessTimes(h, out c, out e, out k, out u) && c == i.Start && act(h); }
         finally { CloseHandle(h); }
+    }
+
+    // A note that is there but can't be read is not "nothing paused" (QA). One written before Windows started is: a restart ended
+    // every program in it, so nobody is kept from uninstalling for good.
+    internal static bool CantRead(string root)
+    {
+        for (int t = 0; ; t++)
+        {
+            try { File.ReadAllLines(FileOf(root)); return false; }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+            catch { if (t < 4) { System.Threading.Thread.Sleep(250); continue; } }   // YUMRAM may be writing it
+            try { DateTime w = File.GetLastWriteTimeUtc(FileOf(root)); return w.Year < 2000 || w > DateTime.UtcNow.AddMilliseconds(-(double)GetTickCount64()); } catch { return true; }
+        }
     }
 
     // Programs in the note that are still open. One Windows won't let us look at counts when its name still fits.
@@ -1375,12 +1398,13 @@ internal static class PausedPrograms
     internal static bool Settle(string root, Func<Item, char> ask, out string problem)
     {
         problem = "";
+        if (CantRead(root)) { problem = CantReadText; return false; }
         foreach (var i in Read(root))
         {
             char a = ask(i);
             if (a != 'E' && a != 'R') return false;
             bool ok = a == 'E' ? OnSame(i, 0x0001, h => TerminateProcess(h, 1)) : OnSame(i, 0x0800, h => NtResumeProcess(h) == 0);
-            if (!ok && Read(root).Exists(x => x.Line == i.Line))   // it may simply have closed while the question was open
+            if (!ok && (CantRead(root) || Read(root).Exists(x => x.Line == i.Line)))   // it may simply have closed while the question was open
             {
                 problem = (a == 'E' ? "Windows did not let the uninstaller end this program:\n\n" : "Windows did not let the uninstaller wake this program up:\n\n") + i.Path;
                 return false;
