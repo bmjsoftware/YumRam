@@ -1,5 +1,5 @@
 # One-off (never merged), 22 Dec 2026, asked for by QA and the CEO (Q-021, Q-022): QA's own GuardStatus5290.ps1, unchanged,
-# with 5.29.3 built here from pull request 123 (3944ea68874fcbe2bffd4d1dac39e18d6a18bf80). Nothing of it is published.
+# with 5.29.3 built here from pull request 123 (f59b049aa681ed5f0e93702dbf3dfd3ba14de34a). Nothing of it is published.
 name: guard-fixed
 on:
   push:
@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 3944ea68874fcbe2bffd4d1dac39e18d6a18bf80
+          ref: f59b049aa681ed5f0e93702dbf3dfd3ba14de34a
           fetch-depth: 0
           persist-credentials: false
       - name: Build
@@ -37,11 +37,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [ windows-2022, windows-2025 ]
-        mode: [ Natural, Release, Switch, Tooltip ]
+        mode: [ Natural, Release, Switch, HeldLock, Tooltip ]
         include:
-          - { mode: Natural, starts: 3 }
+          - { mode: Natural, starts: 2 }
           - { mode: Release, starts: 1 }
           - { mode: Switch, starts: 1 }
+          - { mode: HeldLock, starts: 1 }
+          - { mode: Question, starts: 1, os: windows-2025 }
           - { mode: Tooltip, starts: 2, more: '-Fixed' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -58,7 +60,7 @@ jobs:
         run: |
           $h = (Get-FileHash .github\realtime\GuardStatus5290.ps1).Hash
           "SHA-256 $h"
-          if ($h -notlike '901A4065AB41*') { throw 'This is not the file QA handed over' }
+          if ($h -notlike '8F10A23899D2*') { throw 'This is not the file QA handed over' }
       - name: Look at the guard and the Security page
         shell: powershell
         run: |

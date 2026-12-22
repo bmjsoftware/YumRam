@@ -6,6 +6,7 @@ on:
     branches: [ pr/check-guard-status ]
 permissions:
   contents: read
+  actions: read
 jobs:
   look:
     name: ${{ matrix.mode }} ${{ matrix.tag }} ${{ matrix.os }} ${{ matrix.try }}
@@ -13,14 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { mode: Tooltip, tag: v5.29.2, os: windows-2022, starts: 3, try: 1 }
-          - { mode: Tooltip, tag: v5.29.2, os: windows-2025, starts: 3, try: 1 }
           - { mode: Tooltip, tag: v5.29.0, os: windows-2022, starts: 3, try: 1 }
-          - { mode: HeldLock, tag: v5.29.0, os: windows-2022, starts: 2, try: 1 }
-          - { mode: HeldLock, tag: v5.29.0, os: windows-2025, starts: 2, try: 1 }
-          - { mode: Natural, tag: v5.29.0, os: windows-2022, starts: 10, try: 1 }
-          - { mode: Natural, tag: v5.29.0, os: windows-2022, starts: 10, try: 2 }
-          - { mode: Natural, tag: v5.29.0, os: windows-2022, starts: 10, try: 3 }
+          - { mode: HeldLock, tag: v5.29.0, os: windows-2022, starts: 1, try: 1 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
@@ -32,7 +27,7 @@ jobs:
         run: |
           $h = (Get-FileHash .github\realtime\GuardStatus5290.ps1).Hash
           "SHA-256 $h"
-          if ($h -notlike '9094289F7BCA*') { throw 'This is not the file QA handed over' }
+          if ($h -notlike '8F10A23899D2*') { throw 'This is not the file QA handed over' }
       - name: Look at the guard and the Security page
         shell: powershell
         env:
@@ -48,3 +43,20 @@ jobs:
           path: |
             ${{ runner.temp }}/gs/guard-status.txt
             ${{ runner.temp }}/gs/YUMRAM.log
+
+  one-start:
+    # Run 51072476672, job "Natural v5.29.0 windows-2022 1": start S6 had no "starting" line. What did YUMRAM write then?
+    name: The kept log around the start without a line
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Print it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51072476672 --repo "$GITHUB_REPOSITORY" --name guard-Natural-v5.29.0-windows-2022-1 --dir kept
+          tr -d '\r' < kept/YUMRAM.log > one.log
+          echo "== starts in the whole log"
+          grep -nE 'launcher process started|Bootstrap load|YUMRAM [0-9.]+ starting|ERROR' one.log | cut -c1-200
+          echo "== everything from 14:18:40 to 14:22:20"
+          awk 'substr($0,13,8)>="14:18:40" && substr($0,13,8)<="14:22:20"' one.log | cut -c1-230

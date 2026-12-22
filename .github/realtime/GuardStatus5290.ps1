@@ -111,17 +111,21 @@ function Read-SecurityPage([int[]]$Pids){
     foreach($w in @($root.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition))){
         try{ if(($Pids -contains $w.Current.ProcessId) -and [string]$w.Current.Name -match 'YUMRAM'){ $win=$w; break } }catch{}
     }
-    if(-not $win){ return [pscustomobject]@{Read=$false;Why='no YUMRAM window found';Lines=@()} }
+    if(-not $win){ return [pscustomobject]@{Read=$false;Why='no YUMRAM window found';Lines=@();Row='';Top=''} }
     $btn=$win.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,'Security')))
-    if(-not $btn){ return [pscustomobject]@{Read=$false;Why='no Security button';Lines=@()} }
-    try{ ([Windows.Automation.InvokePattern]$btn.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke() }catch{ return [pscustomobject]@{Read=$false;Why=('Security button: '+$_.Exception.Message);Lines=@()} }
-    $lines=@(); $sw=[Diagnostics.Stopwatch]::StartNew()
+    if(-not $btn){ return [pscustomobject]@{Read=$false;Why='no Security button';Lines=@();Row='';Top=''} }
+    try{ ([Windows.Automation.InvokePattern]$btn.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke() }catch{ return [pscustomobject]@{Read=$false;Why=('Security button: '+$_.Exception.Message);Lines=@();Row='';Top=''} }
+    $lines=@(); $row=''; $top=''; $sw=[Diagnostics.Stopwatch]::StartNew()
     while($sw.Elapsed.TotalSeconds -lt 45){
         Start-Sleep 3
-        $lines=@(foreach($e in @($win.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))){ try{ $n=[string]$e.Current.Name; if($n -match '(?i)ransomware guard|decoy files|antivirus|YUMRAM Guard|real-time|firewall|memory integrity'){ ($n -replace '\s+',' ').Trim() } }catch{} }) | Select-Object -Unique
-        if(@($lines | Where-Object { $_ -match '^(On|Off): (hidden|there are no) decoy' }).Count){ break }
+        $all=@(foreach($e in @($win.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))){ try{ (([string]$e.Current.Name) -replace '\s+',' ').Trim() }catch{} }) | Where-Object { $_ }
+        $lines=@($all | Where-Object { $_ -match '(?i)ransomware guard|decoy files|antivirus|YUMRAM Guard|real-time|firewall|memory integrity' }) | Select-Object -Unique
+        # test fault 12 (22 Dec): the row is the text that follows the entry's own title, not any line that mentions decoys
+        $row=''; for($k=0;$k -lt $all.Count;$k++){ if($all[$k] -ceq 'Ransomware guard'){ for($m=$k+1;$m -lt [Math]::Min($all.Count,$k+5);$m++){ if($all[$m] -match '^(On|Off|Not running|Starting|Running|Only partly)\b'){ $row=$all[$m]; break } }; if($row){ break } } }
+        $top=[string](@($all | Where-Object { $_ -match '(?i)^\W*ransomware guard (on|starting|runs|NOT running)' }) | Select-Object -First 1)
+        if($row){ break }
     }
-    return [pscustomobject]@{Read=$true;Why='';Lines=@($lines)}
+    return [pscustomobject]@{Read=$true;Why=$(if($row){''}else{'the ransomware row was not found (hidden or not drawn)'});Lines=@($lines);Row=$row;Top=$top}
 }
 
 # ---- the published setup, checked against the release's own SHA-256
@@ -145,7 +149,7 @@ if($Mode -eq 'HeldLock'){ Say 'FAULT INJECTION: this test holds Local\YUMRAM-Ran
 $dir=Join-Path $env:LOCALAPPDATA 'QaGuardStatus\YUMRAM'
 $p=Start-Process -FilePath $setup -ArgumentList @('/S',"/D=$dir",'/NoLaunch') -PassThru; if(-not $p.WaitForExit(300000)){ throw 'setup did not finish in 5 min' }
 if($p.ExitCode -ne 0 -or -not (Test-Path (Join-Path $dir 'YUMRAM.exe'))){ throw ('setup exit {0}' -f $p.ExitCode) }
-$cfg=[ordered]@{ElevationMode='Never';UpdateCheckEnabled=$false;CommunityShareAsked=$true;CommunityShareResults=$false;StartMonitoringAutomatically=$false}
+$cfg=[ordered]@{ElevationMode='Never';UpdateCheckEnabled=$false;CommunityShareAsked=$true;CommunityShareResults=$false;StartMonitoringAutomatically=$false;ViewMode='Detailed'}   # test fault 11 (22 Dec): the default Simple view hides rows that are fine
 [IO.File]::WriteAllText((Join-Path $dir 'config.json'),($cfg | ConvertTo-Json),(New-Object Text.UTF8Encoding $false))
 $logf=Join-Path $dir 'YUMRAM.log'
 
@@ -164,10 +168,9 @@ function Get-PhaseState([string]$Name,[datetime]$Since,[datetime]$T0,[int[]]$Pid
 }
 function Read-Rows([int[]]$Pids,[string]$Name){
     $pg=Read-SecurityPage $Pids
-    $rg=@($pg.Lines | Where-Object { $_ -match '^(On|Off|Not running|Starting)\b' -and $_ -match '(?i)decoy|ransom' }) | Select-Object -First 1
-    $top=@($pg.Lines | Where-Object { $_ -match '(?i)^\W*ransomware guard' }) | Select-Object -First 1
+    $rg=[string]$pg.Row; $top=[string]$pg.Top
     Say ('{0}: page read {1}{2}; ransomware row: {3}; top line: {4}; all lines: {5}' -f $Name,$pg.Read,$(if($pg.Why){' ('+$pg.Why+')'}else{''}),$(if($rg){'"'+$rg+'"'}else{'none'}),$(if($top){'"'+$top+'"'}else{'none'}),$(if(@($pg.Lines).Count){ (@($pg.Lines) | ForEach-Object { '"'+$_+'"' }) -join ' | ' }else{'none'}))
-    return [pscustomobject]@{Read=$pg.Read;Row=[string]$rg;Top=[string]$top}
+    return [pscustomobject]@{Read=($pg.Read -and [bool]$rg);Row=[string]$rg;Top=[string]$top}
 }
 function Click-Element($El){
     try{ ([Windows.Automation.ScrollItemPattern]$El.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern)).ScrollIntoView() }catch{}
@@ -217,23 +220,26 @@ if($Mode -in 'Release','Switch'){    for($i=1;$i -le $Starts;$i++){
                 $a=Read-Rows $pids "R$i lock held by the test"
                 [void]$held.Release(); $held.Dispose(); $held=$null; Say "R${i}: the test let go of the lock"
                 Start-Sleep 30; $b=Read-Rows $pids "R$i 30 s after letting go"
-                Result ("Q022-R$i-after") ($b.Row -notmatch '^On:' -and $b.Top -notmatch 'other YUMRAM window') ('lock let go, guard not running here: the page must not call it on or say another window runs it. Row "{0}", top "{1}"' -f $b.Row,$b.Top)
+                Result ("Q022-R$i-after") ($b.Read -and $b.Row -match '^Not running' -and $b.Top -match 'NOT running') ('lock let go, guard not running here: row must say Not running and the top line NOT running (test fault 13: an empty row no longer passes). Row "{0}", top "{1}"' -f $b.Row,$b.Top)
                 $sw=[Diagnostics.Stopwatch]::StartNew(); $g=$null; while($sw.Elapsed.TotalMinutes -lt 11){ Start-Sleep 20; $g=Get-GuardState $t0; if($g.Running){ break } }
                 Say ('R{0}: guard took over: {1} after {2:N0} s ({3})' -f $i,$g.Running,$sw.Elapsed.TotalSeconds,$g.Text)
                 $c=Read-Rows $pids "R$i after the wait"
-                Result ("Q022-R$i-takeover") ($g.Running -and $c.Row -match '^On:') ('within 11 min the guard runs ({0}) and the row says On ({1})' -f $g.Running,$c.Row)
+                Result ("Q022-R$i-takeover") ($g.Running -and $c.Read -and $c.Row -match '^On:' -and $c.Top -notmatch '(?i)starting|other YUMRAM window|NOT running') ('within 11 min the guard runs ({0}); row "{1}"; top "{2}" (must not say starting / other window / NOT running)' -f $g.Running,$c.Row,$c.Top)
             } else {
                 $a=Read-Rows $pids "W$i before"
                 $sb=Find-SecurityButton $pids; $box=$null
                 if($sb){ $box=$sb.Win.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,'RansomGuardBox'))) }
                 if(-not $box){ Result ("W$i") $false 'no RansomGuardBox on the Security page'; continue }
+                # test fault 14 (22 Dec): the switch sits in the collapsed Scanner settings card; open it first
+                $ss=$sb.Win.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,'ScanSettings')))
+                if($ss){ try{ ([Windows.Automation.InvokePattern]$ss.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke(); Start-Sleep 2; Say "W${i}: Scanner settings opened" }catch{ Say ("W${i}: Scanner settings did not open: "+$_.Exception.Message) } } else { Say "W${i}: no Scanner settings button" }
                 Say ('W{0}: switch state {1}; clicking it off' -f $i,(Get-Toggle $box)); [void](Click-Element $box); Start-Sleep 5
                 $off=Read-Rows $pids "W$i switched off"; Say ('W{0}: switch state {1}' -f $i,(Get-Toggle $box))
                 Remove-Decoys; $ton=Get-Date; [void](Click-Element $box); Start-Sleep 2
                 $now=Read-Rows $pids "W$i just switched on"; Start-Sleep 45
                 $late=Read-Rows $pids "W$i 45 s after switching on"; $g=Get-GuardState $ton
-                Result ("W$i-off") ($off.Row -match '^Off:') ('switched off: row "{0}"' -f $off.Row)
-                Result ("W$i-on") ($g.Running -and $late.Row -match '^On:' -and $late.Top -notmatch '(?i)starting') ('45 s after switching on: guard running {0} ({1}); row "{2}"; top "{3}" (starting must be gone)' -f $g.Running,$g.Text,$late.Row,$late.Top)
+                Result ("W$i-off") ($off.Read -and $off.Row -match '^Off:') ('switched off: row "{0}"' -f $off.Row)
+                Result ("W$i-on") ($g.Running -and $late.Read -and $late.Row -match '^On:' -and $late.Top -notmatch '(?i)starting') ('45 s after switching on: guard running {0} ({1}); row "{2}"; top "{3}" (starting must be gone)' -f $g.Running,$g.Text,$late.Row,$late.Top)
             }
         } catch { Result ("$($Mode.Substring(0,1))$i") $false ('error: '+$_.Exception.Message) }
         finally{ if($held){ try{ [void]$held.Release() }catch{}; $held.Dispose() }; Move-PointerToTaskbar; foreach($q in @(Get-YumProcs $dir)){ try{ Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }catch{} }; Start-Sleep 5 }
@@ -262,13 +268,13 @@ if($Mode -eq 'Tooltip'){    for($i=1;$i -le $Starts;$i++){
             elseif($Fixed){
                 $lg=@(Get-LogSince $logf $t0); $hb=[bool]($lg | Where-Object { $_ -match 'Window timer: running, \d+ turns in the first minute\.' }); $stp=@($lg | Where-Object { $_ -match 'Window timer: STOPPED' }).Count
                 Result ("Q021-FIX-$i") ($h.Guard -and $hb -and $stp -eq 0) ('FIXED BUILD, tooltip open during the 90 s hover: guard running {0} (must be True); own heartbeat line {1} (must be True); "Window timer: STOPPED" lines {2} (must be 0)' -f $h.Guard,$hb,$stp)
-                if($h.Page -and $h.Page.Read){ Result ("Q022-FIX-$i") ([bool]($h.Page.Lines | Where-Object { $_ -match '^On: hidden decoy files' }) -eq $h.Guard) ('page row agrees with the real guard state (running {0})' -f $h.Guard) }
+                if($h.Page -and $h.Page.Read){ Result ("Q022-FIX-$i") ($h.Page.Row -ne '' -and (($h.Page.Row -match '^On:') -eq $h.Guard)) ('page row agrees with the real guard state (running {0}; row "{1}"; empty = no evidence)' -f $h.Guard,$h.Page.Row) }
             }
             else{
                 Result ("Q021-HOLD-$i") (-not $h.Guard) ('while the tooltip was open 90 s: guard running {0} (expected if the cause is right: False); log lines in that time {1} (information: background parts write too)' -f $h.Guard,$h.New)
                 $back=$(if($e.Guard -and -not $e.Tip){'after Esc'}elseif($o.Guard -and -not $o.Tip){'after the pointer moved off'}else{'NOT within 45 s of either'})
                 Result ("Q021-BACK-$i") ($o.Guard -and -not $o.Tip) ('the guard came up {0}; tooltip open after Esc {1}, after moving off {2}; window log lines after Esc {3}, after moving off {4}' -f $back,$e.Tip,$o.Tip,$e.New,$o.New)
-                if($h.Page -and $h.Page.Read -and -not $h.Guard){ Result ("Q022-T$i") (-not [bool]($h.Page.Lines | Where-Object { $_ -match '^On: hidden decoy files' })) 'frozen by the tooltip, guard NOT running: does the row say "On: hidden decoy files..."? (FAIL = yes)' }
+                if($h.Page -and $h.Page.Read -and -not $h.Guard){ Result ("Q022-T$i") ($h.Page.Row -ne '' -and $h.Page.Row -notmatch '^On:') ('frozen by the tooltip, guard NOT running: row "{0}" (FAIL = says On, or not found)' -f $h.Page.Row) }
             }
         } catch { Result ("T$i") $false ('error: '+$_.Exception.Message) }
         finally{ Move-PointerToTaskbar; foreach($q in @(Get-YumProcs $dir)){ try{ Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }catch{} }; Start-Sleep 5 }
@@ -296,12 +302,13 @@ for($i=1;$i -le $Starts;$i++){
         $running=($guardLine -and ($decoys -gt 0)) -and ($Mode -eq 'HeldLock' -or $lockSeen)
         $procs=@(Get-YumProcs $dir); $pids=@($procs | ForEach-Object { [int]$_.ProcessId })
         $page=Read-SecurityPage $pids
-        $rowOn=[bool]($page.Lines | Where-Object { $_ -match '^On: hidden decoy files' })
+        $rowOn=([string]$page.Row -match '^On:'); $rowSeen=([string]$page.Row -ne '')
         Say ('S{0}: window timer alive (Q-021): {1}; guard really running: {2} (log line {3}, decoys made {4}, lock seen {5}, "did not start" lines {6})' -f $i,$beat,$running,$guardLine,$decoys,$(if($Mode -eq 'HeldLock'){'n/a (held by the test)'}else{$lockSeen}),$notStarted)
         Say ('S{0}: Security page read {1}{2}; its lines about the guard: {3}' -f $i,$page.Read,$(if($page.Why){' ('+$page.Why+')'}else{''}),$(if(@($page.Lines).Count){ (@($page.Lines) | ForEach-Object { '"'+$_+'"' }) -join ' | ' }else{'none'}))
         # the finding: the page says on while the guard is not running
-        if($page.Read -and -not $running){ Result ("Q022-S$i") (-not $rowOn) ('{0} guard NOT running; the page''s row says "On: hidden decoy files..." {1}' -f $(if($beat -like 'False*'){'STUCK START:'}else{'start with the timer alive:'}),$rowOn) }
-        elseif($page.Read){ Result ("S$i") $rowOn ('guard running and the row says On: {0} (control)' -f $rowOn) }
+        if($page.Read -and -not $rowSeen){ Result ("S$i") $false ('the ransomware row was not found on the page: no evidence (top line "{0}")' -f $page.Top) }
+        elseif($page.Read -and -not $running){ Result ("Q022-S$i") (-not $rowOn) ('{0} guard NOT running; row "{1}"; top "{2}" (FAIL = the row says On)' -f $(if($beat -like 'False*'){'STUCK START:'}else{'start with the timer alive:'}),$page.Row,$page.Top) }
+        elseif($page.Read){ Result ("S$i") $rowOn ('guard running; row "{0}" (control: must say On)' -f $page.Row) }
         else{ Result ("S$i") $false ('page not read: '+$page.Why) }
         # closing it the way the window's X does
         $main=@(); if($pids.Count){ $main=@(Get-Process -Id $pids -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }) }
