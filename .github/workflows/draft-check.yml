@@ -86,6 +86,7 @@ jobs:
           - { test: 'setup-window', os: 'windows-latest' }
           - { test: 'start-without-asking', os: 'windows-latest' }
           - { test: 'self-update', os: 'windows-latest' }
+          - { test: 'setup-window', os: 'windows-11-arm' }   # real Windows 11, on an ARM machine: extra, replaces none of the others
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     env:
