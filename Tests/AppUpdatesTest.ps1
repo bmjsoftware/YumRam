@@ -153,6 +153,7 @@ try{
     function Test-YumAutoAppUpdateConditions { param([int]$IdleMinutes=10) [pscustomobject]@{Ok=$script:Away;Reason=$(if($script:Away){''}else{'you are using the PC'})} }
     $s=Invoke-YumAutoAppUpdates -Winget 'x'
     Assert-That (($script:Ran | ForEach-Object Id) -join ',' -eq 'T.T' -and [bool]$script:Ran[0].Unattended) ('Only the trusted, same-publisher, closed, not-held program is updated, unattended: '+(($script:Ran | ForEach-Object Id) -join ','))
+    Assert-That (@($s.Open) -join ',' -eq 'Open' -and @($s.CantTell) -join ',' -eq 'NoFolder' -and (@($s.New) -join ',') -eq 'NewOne,Renamed' -and -not @($s.Failed).Count) 'Each one that waits has its reason.'
     Assert-That (@($s.Updated) -join ',' -eq 'Trusted' -and @($s.Waiting) -contains 'NewOne' -and @($s.Waiting) -contains 'Renamed' -and @($s.Waiting) -contains 'Open' -and @($s.Waiting) -contains 'NoFolder') 'The others wait for you.'
     $last=@(Get-YumAppUpdateHistory)[0]; Assert-That ($last.Id -eq 'T.T' -and $last.How -eq 'Automatic' -and $last.Outcome -eq 'Updated' -and $last.Now -eq '2') 'The automatic update is in the history, confirmed.'
     function Get-YumWingetInstalledVersion { param($Winget,$Id) return '1' }

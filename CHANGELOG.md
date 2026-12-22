@@ -13,7 +13,8 @@
   and the memory integrity entry when it is switched on but not running.
 - **Automatic program updates leave open programs alone.** When Windows didn't say which folder a program is in, YUMRAM took it
   as closed and could update it while it was open. Now YUMRAM looks in more places, and when it still can't tell, the
-  program waits for you. (Automatic updates are off unless you turned them on.)
+  program waits for you. If you open a program while its update is still downloading, the update stops. The Updates page names
+  the programs that were left alone and why. (Automatic updates are off unless you turned them on.)
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

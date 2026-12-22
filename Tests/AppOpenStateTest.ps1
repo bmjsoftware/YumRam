@@ -33,6 +33,27 @@ try{
     # The real PC: read only, and always one of the three answers.
     $real=@(Get-YumUninstallEntries); $s=@($real | Select-Object -First 3 | ForEach-Object { Get-YumAppOpenState -Name $_.DisplayName -Entries $real }); Assert-That (-not @($s | Where-Object { $_ -notin 'Open','NotOpen','Unknown' }).Count) 'The real list can be read.'
     $src=[IO.File]::ReadAllText((Join-Path $repo 'Core\DeviceUpdates.ps1')); $auto=$src.Substring($src.IndexOf('function Invoke-YumAutoAppUpdates'))
-    Assert-That (([regex]::Matches($auto,"Get-YumAppOpenState -Name \`$a\.Name\) -ne 'NotOpen'")).Count -eq 2 -and $auto.LastIndexOf('Get-YumAppOpenState') -lt $auto.IndexOf('Invoke-YumWingetUpgrade -Winget') -and $src -notmatch 'Test-YumAppRunningByName') 'Asked twice, the last time right before the update.'
+    Assert-That (([regex]::Matches($auto,"Get-YumAppOpenState -Name \`$a\.Name")).Count -eq 2 -and $auto.LastIndexOf('Get-YumAppOpenState') -lt $auto.IndexOf('Invoke-YumWingetUpgrade -Winget') -and $src -notmatch 'Test-YumAppRunningByName') 'Asked twice, the last time right before the update.'
+    # Only downloading, or already installing? winget's own output, English and German.
+    $bar=[string][char]0x2588*9; $en="Found App [A.A] Version 2`r`nThis application is licensed to you by its owner.`r`nDownloading https://example.com/app.exe`r`n  $bar  3.00 MB / 20.0 MB"
+    Assert-That (Test-YumWingetDownloading $en) 'The bar is moving: still downloading.'
+    Assert-That (Test-YumWingetDownloading "Wird heruntergeladen https://example.com/app.exe`r`n") 'German: downloading.'
+    foreach($x in '',"Found App [A.A] Version 2`r`n","$en`r`nSuccessfully verified installer hash`r`n","$en`r`nPaketinstallation wird gestartet...`r`n"){ Assert-That (-not (Test-YumWingetDownloading $x)) ('Not (only) downloading: {0}' -f $x) }
+    Assert-That ((Read-YumOpenText "$tmp\nothing.txt") -eq '') 'No file: no text.'
+    # A stand-in for winget that "downloads" for 20 seconds: opened meanwhile = stopped, only for automatic updates.
+    $fake=Join-Path $tmp 'winget.cmd'; [IO.File]::WriteAllText($fake,"@echo Downloading https://example.com/app.exe`r`n@ping -n 20 127.0.0.1 >nul`r`n@echo done`r`n")
+    $real=${function:Get-YumAppOpenState}; $script:Is='Open'; function Get-YumAppOpenState { param($Name) $script:Is }
+    $w=[Diagnostics.Stopwatch]::StartNew(); $r=Invoke-YumWingetUpgrade -Winget $fake -Id 'T.T' -Name 'App A' -Unattended
+    Assert-That ($r.Hex -eq 'OPENED' -and -not $r.Ok -and $w.Elapsed.TotalSeconds -lt 12 -and $r.Text -match 'nothing was changed') ('Opened during the download: stopped after {0:N0} s.' -f $w.Elapsed.TotalSeconds)
+    [IO.File]::WriteAllText($fake,"@echo Downloading https://example.com/app.exe`r`n@echo Starting package install...`r`n@ping -n 6 127.0.0.1 >nul`r`n")
+    $r=Invoke-YumWingetUpgrade -Winget $fake -Id 'T.T' -Name 'App A' -Unattended; Assert-That ($r.Hex -ne 'OPENED') 'The installer has begun: never cut off.'
+    ${function:Get-YumAppOpenState}=$real
+    # What the page says.
+    $run=[pscustomobject]@{LastRun='2026-12-22T10:00:00.0000000Z';Open=@('A');CantTell=@('B','C');New=@('D');Failed=@('Gone')}
+    $n=Get-YumAutoUpdateNote -Run $run -Offered 'A','B','C','D'; Assert-That ($n -match 'A was open, so it was left alone\.' -and $n -match 'whether B, C are open\. Close them' -and $n -match 'D: update once yourself' -and $n -notmatch 'Gone') $n
+    Assert-That ((Get-YumAutoUpdateNote -Run $run -Offered @()) -eq '' -and (Get-YumAutoUpdateNote -Run $null -Offered 'A') -eq '' -and (Get-YumAutoUpdateNote -Run ([pscustomobject]@{LastRun='x'}) -Offered 'A') -eq '') 'Nothing waiting, never run, or an older file: silent.'
+    . (Join-Path $repo 'UI\UpdatesPage.ps1'); function Read-YumAppUpdateJson { param($Name,$Default) $run }; $st=@{Apps=@([pscustomobject]@{Name='A';Action='update'});Ui=@{AutoNote=[pscustomobject]@{Text='';Visibility=''}}}
+    $script:Yum.Config['AppAutoUpdate']=$true; Update-YumAutoUpdateNote -State $st; Assert-That ($st.Ui.AutoNote.Visibility -eq 'Visible' -and $st.Ui.AutoNote.Text -match 'A was open') 'Shown on the page.'
+    $script:Yum.Config['AppAutoUpdate']=$false; Update-YumAutoUpdateNote -State $st; Assert-That ($st.Ui.AutoNote.Visibility -eq 'Collapsed') 'Automatic updates off: hidden.'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 'AppOpenStateTest passed: only a program that is surely closed is updated by itself.'

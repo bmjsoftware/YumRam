@@ -436,9 +436,18 @@ function Get-YumWingetResult {
     return [pscustomobject]$r
 }
 
+function Test-YumWingetDownloading {
+    # Is winget still only downloading? Read from its output so far, in any language: the line with the address is the last
+    # one that says something (progress bars and "3 MB / 20 MB" don't count). Later lines mean the installer may have begun.
+    param([string]$Text)
+    $last=''
+    foreach($l in ($Text -split '[\r\n\b]+')){ $l=$l.Trim(); if($l -and $l -match '\p{L}{3,}' -and $l -notmatch '[\u2580-\u259F]'){ $last=$l } }
+    return [bool]($last -match 'https?://\S+$')
+}
 function Get-YumWingetStopResult {
     # 5.28.5: an update that was stopped (by you, or after the time limit) - in plain words, with what to do.
     param([string]$Why,[int]$Minutes=30)
+    if($Why -eq 'opened'){ return [pscustomobject]@{Code=-1;Hex='OPENED';InstallerCode=0;Ok=$false;Reboot=$false;TryAdmin=$false;Text='You opened it before its installer started, so nothing was changed.';Stopped=$true} }
     $t=if($Why -eq 'stopped'){ 'Stopped. The program may be half-updated - start it once; if it does not open, update it again.' }else{ ('No answer after {0} minutes, so YUMRAM stopped waiting. Its installer may still be open in the background (look for a window), or it may need you - update it again, or use the program''s own updater.' -f $Minutes) }
     return [pscustomobject]@{Code=-1;Hex=$(if($Why -eq 'stopped'){'STOPPED'}else{'TIMEOUT'});InstallerCode=0;Ok=$false;Reboot=$false;TryAdmin=$false;Text=$t;Stopped=$true}
 }
@@ -666,6 +675,12 @@ function Invoke-YumWingetAsDesktopUser {
     } finally { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue }
 }
 
+function Read-YumOpenText {
+    # The text of a file another program is still writing; '' when it can't be read.
+    param([string]$Path)
+    try{ $fs=New-Object IO.FileStream($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) }catch{ return '' }
+    try{ return (New-Object IO.StreamReader($fs,[Text.Encoding]::UTF8)).ReadToEnd() }catch{ return '' }finally{ $fs.Dispose() }
+}
 function Invoke-YumWingetUpgrade {
     # One "winget upgrade" with its output kept, so the result can be explained. Returns Get-YumWingetResult.
     # 5.28.5: -Stop (a synchronized hashtable; Stop=$true ends it) and -TimeoutMinutes. Start-Process -Wait also waited
@@ -682,8 +697,12 @@ function Invoke-YumWingetUpgrade {
     try{
         $p=Start-Process -FilePath $Winget -ArgumentList $wingetArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput $out
         $null=$p.Handle   # keeps the exit code readable after it ends
-        $until=(Get-Date).AddMinutes([math]::Max(1,$TimeoutMinutes)); $why=''
+        $until=(Get-Date).AddMinutes([math]::Max(1,$TimeoutMinutes)); $why=''; $look=0
         while(-not $p.WaitForExit(1000)){
+            # 5.29.3 (Q-037): an automatic update stops when you open the program while it is still being downloaded.
+            if($Unattended -and $Name -and (++$look)%3 -eq 0 -and (Test-YumWingetDownloading (Read-YumOpenText $out)) -and (Get-YumAppOpenState -Name $Name) -eq 'Open' -and (Test-YumWingetDownloading (Read-YumOpenText $out))){
+                try{ $p.Kill() }catch{}; try{ Write-YumLog ('winget {0}: the program was opened during the download, stopped before installing.' -f $Id) }catch{}; return (Get-YumWingetStopResult -Why 'opened')
+            }
             if($null -ne $Stop -and [bool]$Stop['Stop']){ $why='stopped' } elseif((Get-Date) -gt $until){ $why='timeout' }
             if($why){ try{ $p.Kill() }catch{}; try{ Write-YumLog ('winget {0}: {1}.' -f $Id,$(if($why -eq 'stopped'){'stopped by you'}else{'no answer after {0} minutes, stopped' -f $TimeoutMinutes})) }catch{}; return (Get-YumWingetStopResult -Why $why -Minutes $TimeoutMinutes) }
         }
@@ -699,6 +718,7 @@ function Invoke-YumWingetUpgrade {
             return $res
         }
         if($res.AsUser -and $elev){
+            if($Unattended -and $Name -and (Get-YumAppOpenState -Name $Name) -ne 'NotOpen'){ return (Get-YumWingetStopResult -Why 'opened') }
             try{ Write-YumLog ('winget {0}: installed for one account only - trying again with the signed-in user''s normal rights.' -f $Id) }catch{}
             $u=Invoke-YumWingetAsDesktopUser -Winget $Winget -Arguments $wingetArgs -Stop $Stop -TimeoutMinutes $TimeoutMinutes
             if($null -ne $u){ return $u }
@@ -1042,32 +1062,49 @@ function Get-YumAppOpenState {
     }
     return 'NotOpen'
 }
+function Get-YumAutoUpdateNote {
+    # What the last automatic run left for you, and why - only programs that still have an update. '' = nothing to say.
+    param($Run,[string[]]$Offered)
+    if($null -eq $Run -or -not $Run.PSObject.Properties['LastRun']){ return '' }
+    $when=''; try{ $when=[datetime]::Parse([string]$Run.LastRun,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime().ToString('g') }catch{}
+    $say=@()
+    foreach($x in @('Open','{0} {1} open, so {2} left alone.'),@('CantTell','YUMRAM can''t tell whether {0} {1} open. Close {3} and update {3} yourself.'),@('New','{0}: update once yourself first. YUMRAM only repeats what you have done before, from the same publisher.'),@('Failed','{0}: the update didn''t work.')){
+        $n=@(); if($Run.PSObject.Properties[$x[0]]){ $n=@(@($Run.($x[0])) | Where-Object { $_ -and $Offered -contains [string]$_ }) }; if(-not $n.Count){ continue }
+        $names=($n | Select-Object -First 4) -join ', '; if($n.Count -gt 4){ $names+=' and {0} more' -f ($n.Count-4) }
+        $many=$n.Count -gt 1; $be=$(if($x[0] -eq 'Open'){ if($many){'were'}else{'was'} }else{ if($many){'are'}else{'is'} })
+        $say+=$x[1] -f $names,$be,$(if($many){'they were'}else{'it was'}),$(if($many){'them'}else{'it'})
+    }
+    if(-not $say.Count){ return '' }
+    return ('Last automatic run{0}: {1}' -f $(if($when){' '+$when}else{''}),($say -join ' '))
+}
 function Invoke-YumAutoAppUpdates {
     # One unattended pass (background). Only programs you have updated with YUMRAM yourself before, from the same
     # source and the same publisher, not on hold, surely not open right now. No agreement is accepted on your behalf: a
-    # program that needs one waits for you. Every attempt goes into the history. Returns @{Updated;Skipped;Text}.
+    # program that needs one waits for you. Every attempt goes into the history. Returns @{Updated;Waiting;Open;CantTell;New;Failed;Text}
+    # (Waiting = all that were not updated; the lists after it say why, for the Updates page).
     param([Parameter(Mandatory=$true)][string]$Winget,[int]$Max=10)
-    $sum=[ordered]@{Updated=@();Waiting=@();Text=''}
+    $sum=[ordered]@{Updated=@();Waiting=@();Open=@();CantTell=@();New=@();Failed=@();Text=''}
     $o=Get-YumOutdatedApps; if(-not $o.Available -or -not $o.Readable){ $sum.Text=[string]$o.Note; return [pscustomobject]$sum }
     $holds=@(Get-YumAppHolds); $known=Get-YumAppKnown; $n=0
     foreach($a in @($o.Apps)){
         if($n -ge $Max){ break }
         if([bool]$a.Truncated -or -not (Test-YumWingetId $a.Id) -or $null -ne (Get-YumAppHold -App $a -Holds $holds)){ continue }
-        $key=('{0}|{1}' -f $a.Source,$a.Id); if(-not $known.PSObject.Properties[$key] -or -not [bool]$known.$key.Trusted){ $sum.Waiting+=$a.Name; continue }
+        $key=('{0}|{1}' -f $a.Source,$a.Id); if(-not $known.PSObject.Properties[$key] -or -not [bool]$known.$key.Trusted){ $sum.Waiting+=$a.Name; $sum.New+=$a.Name; continue }
         $c=Test-YumAutoAppUpdateConditions; if(-not $c.Ok){ $sum.Text=('Stopped: {0}.' -f $c.Reason); break }
         $info=Get-YumWingetPackageInfo -Winget $Winget -Id $a.Id -Source $a.Source
-        if((Get-YumAppPublisherState -Id $a.Id -Source $a.Source -Info $info) -ne 'Same'){ $sum.Waiting+=$a.Name; continue }
-        if((Get-YumAppOpenState -Name $a.Name) -ne 'NotOpen'){ $sum.Waiting+=$a.Name; continue }   # open, or YUMRAM can't tell
+        if((Get-YumAppPublisherState -Id $a.Id -Source $a.Source -Info $info) -ne 'Same'){ $sum.Waiting+=$a.Name; $sum.New+=$a.Name; continue }
+        $is=Get-YumAppOpenState -Name $a.Name; if($is -ne 'NotOpen'){ $sum.Waiting+=$a.Name; $sum[$(if($is -eq 'Open'){'Open'}else{'CantTell'})]+=$a.Name; continue }
         $pf=Test-YumWingetPreflight -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available -Name ([string]$a.Name)
-        if(-not $pf.Ok){ continue }
-        if((Get-YumAppOpenState -Name $a.Name) -ne 'NotOpen'){ $sum.Waiting+=$a.Name; continue }   # opened during the checks above
+        if(-not $pf.Ok){ $sum.Waiting+=$a.Name; $sum.Failed+=$a.Name; continue }
+        if((Get-YumAppOpenState -Name $a.Name) -ne 'NotOpen'){ $sum.Waiting+=$a.Name; $sum.Open+=$a.Name; continue }   # opened during the checks above
         $n++
         $r=Invoke-YumWingetUpgrade -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available -Unattended -Name ([string]$a.Name)
+        if([string]$r.Hex -eq 'OPENED'){ $sum.Waiting+=$a.Name; $sum.Open+=$a.Name; continue }
         $rk=Get-YumUpdateRowKey $a
         $now=$(if($rk -ne [string]$a.Id){ Get-YumRuntimeCopyVersion -Id $a.Id -Arch (Get-YumWingetArchitecture -Name ([string]$a.Name)) }else{ Get-YumWingetInstalledVersion -Winget $Winget -Id $a.Id })
         $out=if($r.Ok -and $null -ne $now -and [string]$now -ne '' -and [string]$now -ne [string]$a.Version){'Updated'}elseif($r.Ok -and $null -eq $now){'NotVerified'}elseif($r.Ok){'NotChanged'}elseif($null -ne $now -and [string]$now -eq ''){'Removed'}else{'Failed'}
         try{ Add-YumAppUpdateHistory @{Id=$a.Id;Name=$a.Name;Source=$a.Source;Publisher=[string]$info.Publisher;From=$a.Version;To=$a.Available;Now=[string]$now;Outcome=$out;Code=[string]$r.Hex;InstallerCode=[int]$r.InstallerCode;Reboot=[bool]$r.Reboot;How='Automatic';Note=[string]$r.Text} }catch{}
-        if($out -eq 'Updated'){ $sum.Updated+=$a.Name }else{ $sum.Waiting+=$a.Name }
+        if($out -eq 'Updated'){ $sum.Updated+=$a.Name }else{ $sum.Waiting+=$a.Name; $sum.Failed+=$a.Name }
     }
     $sum.Text=$(if(@($sum.Updated).Count){ 'Updated while you were away: {0}.' -f (@($sum.Updated) -join ', ') }else{ [string]$sum.Text })
     return [pscustomobject]$sum
