@@ -56,7 +56,7 @@ if($Step -eq 'check'){
     Add 'U8 known problem kept' { $i=Get-TestProblem; [void](Set-YumHealthKnownStates -Items @($i)); ([bool]$i.Known); ('shown as {0}' -f $i.StateText) }
     Add 'U9 game session kept' { $s=Get-YumLastGameSession; ($null -ne $s -and [string]$s.Name -eq 'UsedTestGame' -and [double]$s.Minutes -ge 19); $(if($null -eq $s){'none'}else{'{0}, {1} minutes' -f $s.Name,$s.Minutes}) }
     Add 'U10 freed-memory total kept' { $s=[IO.File]::ReadAllText((Join-Path $Installed 'stats.json')) | ConvertFrom-Json; ([double]$s.TotalGB -ge 42.5 -and [string]$s.Since -eq '2026-11-01'); ('{0} GB since {1}' -f $s.TotalGB,$s.Since) }
-    [IO.File]::WriteAllText((Join-Path $Out 'check.json'),(ConvertTo-Json -InputObject @($o) -Depth 3)); exit 0
+    [IO.File]::WriteAllText((Join-Path $Out 'check.json'),(ConvertTo-Json -InputObject $o.ToArray() -Depth 3)); exit 0
 }
 
 # ---------------------------------------------------------------- main
