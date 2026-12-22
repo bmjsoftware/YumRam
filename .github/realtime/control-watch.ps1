@@ -5,6 +5,12 @@ $t0 = (Get-Date).AddSeconds(-5); $seen = @{}
 $end = (Get-Date).AddMinutes(7); $n = 0
 while ((Get-Date) -lt $end) {
   Start-Sleep 30; $n++
+  if ($n -eq 3) {
+    foreach ($p in @(Get-Process -Name 'provjobd*' -ErrorAction SilentlyContinue)) {
+      Say ('CONTROL: now reading {0} once' -f (Split-Path $p.Path -Leaf))
+      try { Say ('CONTROL: read, SHA-256 {0}' -f (Get-FileHash -LiteralPath $p.Path -Algorithm SHA256).Hash) } catch { Say ('CONTROL: could not be read: {0}' -f $_.Exception.Message) }
+    }
+  }
   foreach ($d in @(Get-Detections $t0)) {
     $k = [string]$d.ThreatID + '|' + [string]$d.InitialDetectionTime
     if (-not $seen.ContainsKey($k)) {

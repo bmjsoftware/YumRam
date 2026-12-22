@@ -5,6 +5,7 @@ name: realtime-published
 # Tests/Ci/RealtimeRun5293.ps1, unchanged: the published files are given to it as the version to test (-Files), and its
 # cases for other versions are left out here, so each job gives one answer.
 # "none" is the control: the same machine and protection, without YUMRAM.
+# In run 2 the control stayed quiet. Now it also reads GitHub's own provjobd file once, as any virus check would.
 on:
   push:
     branches: [ 'pr/check-realtime-published' ]
@@ -20,11 +21,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [ 'none', '5.29.0', '5.28.9' ]
+        version: [ 'none' ]   # run 2 had 5.29.0 and 5.28.9 too; this one is only the control
         os: [ 'windows-2022', 'windows-2025' ]
         try: [ 1, 2 ]
-        exclude:
-          - { version: 'none', try: 2 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
