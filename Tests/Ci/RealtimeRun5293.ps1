@@ -8,9 +8,9 @@
 #   RT1 Control: the harmless test file from eicar.org, saved to disk, must be caught by real-time protection by itself.
 #   RT2 The 5.29.3 candidate: installed with its setup, YUMRAM started and kept running for -Minutes, then started a
 #       second time. PASS = no Defender detection for any YUMRAM file and YUMRAM ran the whole time.
-#   RT3 5.29.1, RT4 5.29.2 and RT5 5.29.0 (the PUBLISHED installers, checked against SHA256SUMS.txt): the same run, reported by date, never a lasting
+#   RT3 5.29.1, RT4 5.29.2 and RT5 5.29.0 (the PUBLISHED installers, checked against the release's SHA-256): the same run, reported by date, never a lasting
 #       pass line (Microsoft's verdict on them can change).
-param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out,[int]$Minutes=10)
+param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out,[int]$Minutes=10,[string]$Files='')
 $ErrorActionPreference='Stop'
 if([string]$env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC.' }
 $Repo=(Resolve-Path -LiteralPath $Repo).Path
@@ -25,21 +25,34 @@ Say ('Machine: {0}; image: {1}' -f [Environment]::OSVersion.VersionString,[strin
 # ---- builds first (before protection goes up), so the build itself is not what is being judged
 function Invoke-Build([string]$Src,[string]$Dir){ $o=Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Src 'Tools\Build-Release.ps1') -OutDir $Dir }; if($LASTEXITCODE){ throw ('Build failed in {0}: {1}' -f $Src,(($o | Select-Object -Last 5) -join ' | ')) }; $v=([IO.File]::ReadAllText((Join-Path $Src 'VERSION'))).Trim(); return [pscustomobject]@{Version=$v;Setup=(Join-Path $Dir "YUMRAM-Setup-$v.exe");Zip=(Join-Path $Dir "YUMRAM-$v.zip")} }
 $builds=[ordered]@{}
-$builds['RT2']=Invoke-Build $Repo (Join-Path $Out 'b-new')
-# Run #2 (2026-12-22): a tag build on windows-2022 was NOT byte-equal to the published file (built on another image).
-# The dated reference runs must use what users download: the published installer, checked against the published
-# SHA256SUMS.txt. 5.29.0 included (it is the version people are pointed to now).
+# D-026: -Files <folder> = the draft's exact YUMRAM-<v>.zip, YUMRAM-Setup-<v>.exe and SHA256SUMS.txt; checked against that
+# SHA256SUMS.txt and used as the candidate instead of a build (the run stops on any difference).
+if($Files){
+    $v=([IO.File]::ReadAllText((Join-Path $Repo 'VERSION'))).Trim(); $fd=(Resolve-Path -LiteralPath $Files).Path; $d=Join-Path $Out 'b-new'; New-Item -ItemType Directory -Path $d -Force | Out-Null
+    $sums=@(Get-Content -LiteralPath (Join-Path $fd 'SHA256SUMS.txt') | ForEach-Object { $_.Trim() })
+    foreach($n in @("YUMRAM-$v.zip","YUMRAM-Setup-$v.exe")){ Copy-Item -LiteralPath (Join-Path $fd $n) -Destination (Join-Path $d $n) -Force; $h=(Get-FileHash -LiteralPath (Join-Path $d $n) -Algorithm SHA256).Hash.ToLowerInvariant(); if($sums -notcontains "$h  $n"){ throw ('Candidate (given): {0} ({1}) is not the file in its SHA256SUMS.txt' -f $n,$h) } }
+    $builds['RT2']=[pscustomobject]@{Version=$v;Setup=(Join-Path $d "YUMRAM-Setup-$v.exe");Zip=(Join-Path $d "YUMRAM-$v.zip");From='candidate, the given files, match their SHA256SUMS.txt'}
+} else { $b=Invoke-Build $Repo (Join-Path $Out 'b-new'); $b | Add-Member -NotePropertyName From -NotePropertyValue 'candidate, built here'; $builds['RT2']=$b }
+# Run #2 (2026-12-22): a tag build on windows-2022 was NOT byte-equal to the published file. The dated reference runs
+# must use what users download. To keep the public download counts honest: build from the tag, compare with the
+# release's own SHA-256 (API asset digest, no download); only if different, download the published setup and check it.
 function Get-Published([string]$Tag){
-    $v=$Tag.TrimStart('v'); $d=Join-Path $Out ('pub-'+$v); New-Item -ItemType Directory -Path $d -Force | Out-Null
-    $o=Invoke-Native { gh release download $Tag --repo $env:GITHUB_REPOSITORY --dir $d --clobber --pattern ("YUMRAM-Setup-$v.exe") --pattern 'SHA256SUMS.txt' }
-    if($LASTEXITCODE){ throw ('download {0}: {1}' -f $Tag,($o -join ' ')) }
-    $s=Join-Path $d "YUMRAM-Setup-$v.exe"; $h=(Get-FileHash -LiteralPath $s -Algorithm SHA256).Hash.ToLowerInvariant()
-    if(-not (@(Get-Content -LiteralPath (Join-Path $d 'SHA256SUMS.txt')) -contains ("$h  YUMRAM-Setup-$v.exe"))){ throw ('{0}: the downloaded installer ({1}) is not the one in its SHA256SUMS.txt' -f $Tag,$h) }
-    return [pscustomobject]@{Version=$v;Setup=$s;Zip=''}
+    $v=$Tag.TrimStart('v'); $n="YUMRAM-Setup-$v.exe"
+    $o=Invoke-Native { gh api "repos/bmjsoftware/YumRam/releases/tags/$Tag" }; if($LASTEXITCODE){ throw ('release {0}: {1}' -f $Tag,($o -join ' ')) }
+    $r=($o -join "`n") | ConvertFrom-Json; $want=''; foreach($a in @($r.assets)){ if([string]$a.name -eq $n -and [string]$a.digest -match '^sha256:([0-9a-f]{64})$'){ $want=$Matches[1] } }
+    if(-not $want -or $r.draft){ throw ('{0}: no published SHA-256 for {1}' -f $Tag,$n) }
+    $wt=Join-Path $Out ('src-'+$Tag); $o=Invoke-Native { git -C $Repo worktree add --detach $wt $Tag }
+    if(-not $LASTEXITCODE){
+        try{ $b=Invoke-Build $wt (Join-Path $Out ('b-'+$v)); if((Get-FileHash -LiteralPath $b.Setup -Algorithm SHA256).Hash.ToLowerInvariant() -eq $want){ [void](Invoke-Native { git -C $Repo worktree remove --force $wt }); return [pscustomobject]@{Version=$v;Setup=$b.Setup;Zip='';From='published: the tag build here equals the release SHA-256, nothing downloaded'} } }catch{}
+        [void](Invoke-Native { git -C $Repo worktree remove --force $wt })
+    }
+    $d=Join-Path $Out ('pub-'+$v)
+    $o=Invoke-Native { gh release download $Tag --repo bmjsoftware/YumRam --dir $d --clobber --pattern $n }; if($LASTEXITCODE){ throw ('download {0}: {1}' -f $Tag,($o -join ' ')) }
+    $s=Join-Path $d $n; $h=(Get-FileHash -LiteralPath $s -Algorithm SHA256).Hash.ToLowerInvariant(); if($h -ne $want){ throw ('{0}: downloaded {1} ({2}) is not the published file ({3})' -f $Tag,$n,$h,$want) }
+    return [pscustomobject]@{Version=$v;Setup=$s;Zip='';From='published: downloaded (the tag build here differs), equals the release SHA-256'}
 }
 $builds['RT3']=Get-Published 'v5.29.1'; $builds['RT4']=Get-Published 'v5.29.2'; $builds['RT5']=Get-Published 'v5.29.0'
-foreach($k in $builds.Keys){ $b=$builds[$k]; Say ('{0}: {1} setup SHA-256 {2}{3}' -f $k,$b.Version,(Get-FileHash -LiteralPath $b.Setup).Hash.ToLowerInvariant(),$(if($k -eq 'RT2'){' (candidate, built here)'}else{' (published, matches its SHA256SUMS.txt)'})) }
-
+foreach($k in $builds.Keys){ $b=$builds[$k]; Say ('{0}: {1} setup SHA-256 {2} ({3})' -f $k,$b.Version,(Get-FileHash -LiteralPath $b.Setup).Hash.ToLowerInvariant(),$b.From) }
 # ---- RT0: protection up, as on a user's PC
 $was=Get-MpPreference
 foreach($x in @($was.ExclusionPath)){ if($x){ Remove-MpPreference -ExclusionPath $x } }

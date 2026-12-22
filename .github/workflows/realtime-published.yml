@@ -1,0 +1,108 @@
+name: realtime-published
+
+# One-off (never merged), 22 Dec 2026: what does Microsoft Defender's real-time protection do with the PUBLISHED versions
+# people can download today? One job per version, machine type and try, side by side. The test is QA's
+# Tests/Ci/RealtimeRun5293.ps1, unchanged: the published files are given to it as the version to test (-Files), and its
+# cases for other versions are left out here, so each job gives one answer.
+on:
+  push:
+    branches: [ 'pr/check-realtime-published' ]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  files:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # 5.29.0 is built from its tag and must be the published file, byte for byte (no download). 5.28.9 can't be built
+      # again exactly, so its zip and installer are downloaded once for the whole run.
+      - name: Get the published files once
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          foreach ($v in '5.29.0', '5.28.9') {
+            $d = "$env:RUNNER_TEMP\pub\$v"; New-Item -ItemType Directory $d -Force | Out-Null
+            $names = "YUMRAM-$v.zip", "YUMRAM-Setup-$v.exe"
+            gh release download "v$v" --repo $env:GITHUB_REPOSITORY --dir $d --pattern 'SHA256SUMS.txt'
+            if ($LASTEXITCODE -ne 0) { throw "No SHA256SUMS.txt for $v" }
+            if ($v -eq '5.29.0') {
+              git worktree add --quiet --detach "$env:RUNNER_TEMP\src" "v$v" | Out-Host
+              powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\src\Tools\Build-Release.ps1" -OutDir "$env:RUNNER_TEMP\built" | Out-Null
+              foreach ($n in $names) { Copy-Item "$env:RUNNER_TEMP\built\$n" $d -ErrorAction Stop }
+              $how = 'built from its tag'
+            } else {
+              gh release download "v$v" --repo $env:GITHUB_REPOSITORY --dir $d --pattern $names[0] --pattern $names[1]
+              if ($LASTEXITCODE -ne 0) { throw "$v could not be downloaded" }
+              $how = 'downloaded'
+            }
+            $sums = @(Get-Content "$d\SHA256SUMS.txt")
+            foreach ($n in $names) {
+              $line = (Get-FileHash "$d\$n" -Algorithm SHA256).Hash.ToLowerInvariant() + "  $n"
+              if ($sums -notcontains $line) { throw "$n is not the published file ($line)" }
+              "$line  ($how, matches the published SHA256SUMS.txt)"
+            }
+          }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: published
+          path: ${{ runner.temp }}/pub
+          retention-days: 7
+          if-no-files-found: error
+
+  realtime:
+    needs: files
+    name: ${{ matrix.version }} on ${{ matrix.os }}, try ${{ matrix.try }}
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [ '5.29.0', '5.28.9' ]
+        os: [ 'windows-2022', 'windows-2025' ]
+        try: [ 1, 2 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Real-time protection on; install and start the published version
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ matrix.version }}
+        run: |
+          gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --name published --dir "$env:RUNNER_TEMP\pub"
+          if ($LASTEXITCODE -ne 0) { throw 'The files could not be fetched' }
+          $env:GH_TOKEN = ''
+          # The script reads the version it tests from a VERSION file.
+          $repo = "$env:RUNNER_TEMP\version"; New-Item -ItemType Directory $repo | Out-Null; [IO.File]::WriteAllText("$repo\VERSION", $env:V)
+          # Leave out the cases for other versions (RT3-RT5): one line that fetches them, three that run them.
+          $lines = [IO.File]::ReadAllLines("$env:GITHUB_WORKSPACE\Tests\Ci\RealtimeRun5293.ps1")
+          $other = '^\$builds\[''RT3''\]=|^Test-Run ''RT[345]'' '
+          $cut = @($lines | Where-Object { $_ -match $other })
+          if ($cut.Count -ne 4) { throw "Expected 4 lines to leave out, found $($cut.Count)" }
+          $cut | ForEach-Object { "left out: $_" }
+          [IO.File]::WriteAllLines("$env:RUNNER_TEMP\one.ps1", [string[]]@($lines | Where-Object { $_ -notmatch $other }), (New-Object Text.UTF8Encoding $true))
+          "The version tested below as RT2 is the published $env:V"
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\one.ps1" -Repo $repo -Files "$env:RUNNER_TEMP\pub\$env:V" -Out "$env:RUNNER_TEMP\rt" -Minutes 5
+          exit $LASTEXITCODE
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: realtime-${{ matrix.version }}-${{ matrix.os }}-${{ matrix.try }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\rt\realtime-run.txt
+            ${{ runner.temp }}\rt\realtime-run.json
