@@ -2,8 +2,8 @@ name: release
 
 # Builds a YUMRAM release on GitHub's own Windows machines (not on a PC): on a version tag (v5.26.0 ...) or by hand.
 # Checks VERSION matches the tag, runs every test, builds YUMRAM.exe, the zip and the installer, scans them with
-# Microsoft Defender (a finding stops the release), and attaches the zip, YUMRAM-Setup-<version>.exe and SHA256SUMS.txt to the GitHub release (creating it from
-# Docs/History/RELEASE_NOTES_<version>.md when it does not exist yet).
+# Microsoft Defender on two kinds of machine (a finding stops it), and saves them with SHA256SUMS.txt as a DRAFT release
+# (text from Docs/History/RELEASE_NOTES_<version>.md). It never publishes: that is done by hand, as the last step.
 # Code signing (GitHub #9, Docs/CODE-SIGNING-POLICY.md): switches on by itself once the repository has the secret
 # SIGNPATH_API_TOKEN and the variable SIGNPATH_ORGANIZATION_ID (SignPath Foundation). Until then the release is built
 # unsigned, exactly as before. Signed in two rounds - YUMRAM.exe first (it goes inside the zip and the installer), then
@@ -19,13 +19,15 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read    # only the last job may write (the draft)
   actions: read   # SignPath reads this run's artifacts to sign them
 
 jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 45
+    outputs:
+      sums: ${{ steps.sums.outputs.hash }}
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
       SIGNPATH_ON: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
@@ -141,8 +143,56 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -SumsOnly -OutDir dist
           if ($LASTEXITCODE -ne 0) { throw 'SHA256SUMS failed' }
 
-      # 5.29.3: the last step before publishing. A finding, or a scan that did not finish, fails the job here and nothing
-      # is published. Then: send the file to Microsoft; once it is cleared, run this workflow again for the same tag.
+      # The scan and the draft get exactly these three files; this hash goes with them.
+      - name: Hash of SHA256SUMS.txt for the next jobs
+        id: sums
+        shell: powershell
+        run: |
+          $h = (Get-FileHash dist\SHA256SUMS.txt -Algorithm SHA256).Hash.ToLowerInvariant()
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Confirm-ReleaseFiles.ps1 -Dir dist -Version $env:TAG.TrimStart('v') -SumsHash $h
+          if ($LASTEXITCODE -ne 0) { throw 'The files do not fit together' }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "hash=$h"
+
+      - name: Keep the files for the scan and the draft
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            dist/YUMRAM-*.zip
+            dist/YUMRAM-Setup-*.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  # 5.29.3: Microsoft Defender on both kinds of Windows machine GitHub has. A finding, or a scan that did not finish, on
+  # either of them stops here and no draft is made. Then: send the file to Microsoft; never change or repeat the build
+  # to get past it.
+  scan:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ 'windows-2022', 'windows-2025' ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Get the built files and check they are the same ones
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMS_HASH: ${{ needs.build.outputs.sums }}
+        run: |
+          gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --name release-files --dir dist
+          if ($LASTEXITCODE -ne 0) { throw 'The built files could not be fetched' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Confirm-ReleaseFiles.ps1 -Dir dist -Version $env:TAG.TrimStart('v') -SumsHash $env:SUMS_HASH
+          exit $LASTEXITCODE
+
       - name: Microsoft Defender must find nothing in the files
         shell: powershell
         run: |
@@ -150,24 +200,56 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Test-DefenderScan.ps1 -Dir dist -Version $v
           exit $LASTEXITCODE
 
-      - name: Attach the files to the GitHub release
+  # 5.29.3: this workflow never publishes. It ends with a draft, which only the project's members can see: no updater,
+  # Scoop or SourceForge takes it. Publishing it, and making it "latest", is done by hand, after Microsoft's answer.
+  draft:
+    needs: [ build, scan ]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write   # to save the draft
+      actions: read
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Attach the files to a draft of the GitHub release
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
+          SUMS_HASH: ${{ needs.build.outputs.sums }}
         run: |
           $v = $env:TAG.TrimStart('v')
+          gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --name release-files --dir dist
+          if ($LASTEXITCODE -ne 0) { throw 'The built files could not be fetched' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Confirm-ReleaseFiles.ps1 -Dir dist -Version $v -SumsHash $env:SUMS_HASH
+          if ($LASTEXITCODE -ne 0) { throw 'These are not the files that were scanned' }
           $files = @("dist\YUMRAM-$v.zip", "dist\YUMRAM-Setup-$v.exe", "dist\SHA256SUMS.txt")
-          foreach ($f in $files) { if (-not (Test-Path $f)) { throw "Missing $f" } }
-          $exists = $true; try { gh release view $env:TAG 2>&1 | Out-Null; if ($LASTEXITCODE -ne 0) { $exists = $false } } catch { $exists = $false }
-          if (-not $exists) {
+
+          $list = gh release list --limit 200 --json tagName,isDraft
+          if ($LASTEXITCODE -ne 0) { throw 'The releases could not be read' }
+          $there = @(($list | ConvertFrom-Json) | Where-Object { $_.tagName -eq $env:TAG })
+          if (@($there | Where-Object { -not $_.isDraft }).Count) { throw "$env:TAG is already public. A published release is final; this workflow only makes drafts." }
+          if (-not $there.Count) {
             $notes = "Docs\History\RELEASE_NOTES_$v.md"
-            if (Test-Path $notes) { gh release create $env:TAG --title "YUMRAM $v" --notes-file $notes }
-            else { gh release create $env:TAG --title "YUMRAM $v" --generate-notes }
+            if (-not (Test-Path $notes)) { throw "Missing $notes" }
+            gh release create $env:TAG --draft --verify-tag --title "YUMRAM $v" --notes-file $notes
+            if ($LASTEXITCODE -ne 0) { throw 'The draft could not be made' }
           }
-          # Published files are final (winget and the updater pin their SHA-256): never replace one. Only files
-          # the release does not have yet are attached; a release published from a PC is left as it is.
+          # A file the draft already has (from an earlier run) is left as it is; the check below says if it differs.
           $have = @(gh release view $env:TAG --json assets --jq '.assets[].name')
+          if ($LASTEXITCODE -ne 0) { throw 'The draft could not be read' }
           $new = @($files | Where-Object { $have -notcontains (Split-Path $_ -Leaf) })
-          if ($new.Count -lt $files.Count) { "Already attached, left unchanged: " + (($files | Where-Object { $new -notcontains $_ } | ForEach-Object { Split-Path $_ -Leaf }) -join ', ') }
-          if ($new.Count) { gh release upload $env:TAG @new }
-          Get-Content dist\SHA256SUMS.txt
+          if ($new.Count) { gh release upload $env:TAG @new; if ($LASTEXITCODE -ne 0) { throw 'The files could not be attached' } }
+
+          # What the draft really holds must be the scanned files, and it must still be a draft.
+          gh release download $env:TAG --dir check
+          if ($LASTEXITCODE -ne 0) { throw 'The draft could not be read back' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Confirm-ReleaseFiles.ps1 -Dir check -Version $v -SumsHash $env:SUMS_HASH
+          if ($LASTEXITCODE -ne 0) { throw 'The draft holds other files than the scanned ones' }
+          if ((gh release view $env:TAG --json isDraft --jq '.isDraft') -ne 'true') { throw "$env:TAG is not a draft any more" }
+          "Draft of YUMRAM $v saved. Nothing is published."

@@ -15,8 +15,8 @@ Assert-That ($sign.Count -ge 7) ('All signing steps found ({0}).' -f $sign.Count
 foreach($s in $sign){ Assert-That ($s -match "if: env\.SIGNPATH_ON == 'true'") ('Signing step runs only with SignPath: {0}' -f ($s -split "`n")[0]) }
 foreach($m in [regex]::Matches($y,'uses: (\S+)')){ Assert-That ($m.Groups[1].Value -match '@[0-9a-f]{40}$') ('Action pinned to a commit: {0}' -f $m.Groups[1].Value) }
 Assert-That (([regex]::Matches($y,"Get-AuthenticodeSignature")).Count -ge 3 -and $y -match "Status -ne 'Valid'") 'Each signature (exe, installer, the exe in the zip) is checked.'
-$iExe=$y.IndexOf('Sign YUMRAM.exe with SignPath'); $iZip=$y.IndexOf('-SignedExe signed\exe\YUMRAM.exe'); $iSetup=$y.IndexOf('Sign the installer with SignPath'); $iSums=$y.IndexOf('-SumsOnly'); $iUp=$y.IndexOf('Attach the files to the GitHub release')
-Assert-That ($iExe -gt 0 -and $iExe -lt $iZip -and $iZip -lt $iSetup -and $iSetup -lt $iSums -and $iSums -lt $iUp) 'Order: sign the exe, build the zip and installer around it, sign the installer, write the sums, then publish.'
+$iExe=$y.IndexOf('Sign YUMRAM.exe with SignPath'); $iZip=$y.IndexOf('-SignedExe signed\exe\YUMRAM.exe'); $iSetup=$y.IndexOf('Sign the installer with SignPath'); $iSums=$y.IndexOf('-SumsOnly'); $iUp=$y.IndexOf('Attach the files to a draft of the GitHub release')
+Assert-That ($iExe -gt 0 -and $iExe -lt $iZip -and $iZip -lt $iSetup -and $iSetup -lt $iSums -and $iSums -lt $iUp) 'Order: sign the exe, build the zip and installer around it, sign the installer, write the sums, then save the draft.'
 Assert-That ($y -match 'actions: read') 'SignPath may read the run''s artifacts.'
 Assert-That ($y -notmatch 'secrets\.SIGNPATH_API_TOKEN \}\}[^\n]*\n[^\n]*echo') 'The token is never printed.'
 $pol=[IO.File]::ReadAllText((Join-Path $repoRoot 'Docs\CODE-SIGNING-POLICY.md'))

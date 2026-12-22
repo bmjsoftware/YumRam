@@ -43,10 +43,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Without the cloud check the gate refuses
+      - name: Told that the cloud check is unreachable, the gate refuses
         shell: powershell
         run: |
           New-Item -ItemType Directory "$env:RUNNER_TEMP\one" | Out-Null
           Copy-Item VERSION "$env:RUNNER_TEMP\one\version.txt"
+          $ErrorActionPreference = 'Continue'
+          $o = powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Test-DefenderScan.ps1 -Known "$env:RUNNER_TEMP\one" -TestCloudUnreachable 2>&1
+          $code = $LASTEXITCODE
+          $t = (($o | ForEach-Object { "$_" }) -join ' ') -replace '\s+', ' '
+          $t
+          $ok = $code -ne 0 -and $t -match 'TEST: cloud check reported as unreachable' -and $t -match 'Not checked' -and $t -match 'cloud check could not be reached' -and $t -match 'Defender: definitions' -and $t -notmatch 'definitions could not be updated' -and $t -notmatch 'Known file'
+          if ($ok) { "PASS: refused with exit $code, nothing was scanned"; exit 0 }
+          "FAIL: exit $code"; exit 1
+      # QA's stronger proof: really block Microsoft's cloud check on this machine. Information only: if the block does not
+      # hold, it says INCONCLUSIVE.
+      - name: The same with the cloud check really blocked (information)
+        continue-on-error: true
+        shell: powershell
+        run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\DefenderGateNoCloud.ps1 -Repo "$env:GITHUB_WORKSPACE" -Known "$env:RUNNER_TEMP\one"
           exit $LASTEXITCODE

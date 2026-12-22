@@ -12,7 +12,7 @@ updates the definitions, and must find the harmless antivirus test file from eic
 
 If a release file is found: nothing is published. The file goes to Microsoft for a check; the build is not changed or
 repeated until one gets past. Once Microsoft has cleared it, the release workflow is started again for the same tag. The
-build is reproducible, so it publishes exactly the files that were checked.
+build is reproducible, so the draft it makes has exactly the files that were checked.
 
 A pass is not a promise: it says what this machine found with today's definitions. A home PC, with real-time protection
 and its own cloud check, can still decide differently, today or later.
@@ -22,8 +22,10 @@ YUMRAM installed there.
   -Dir dist -Version 5.29.3    scan the zip, everything in it, and the installer
   -Known <folder>              only report what Defender says about each file in it (a finding does not fail): shows
                                whether this machine sees what users' PCs see
+  -TestCloudUnreachable        only for the test of this gate: acts as if the cloud check could not be reached. It can only
+                               make this refuse, never pass; release.yml never uses it (DefenderGateTest)
 #>
-param([string]$Dir,[string]$Version,[string]$Known)
+param([string]$Dir,[string]$Version,[string]$Known,[switch]$TestCloudUnreachable)
 $ErrorActionPreference='Stop'
 if([string]$env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC.' }
 if(-not $Known -and (-not $Dir -or -not $Version)){ throw 'Give -Dir and -Version, or -Known.' }
@@ -59,6 +61,7 @@ function Get-Verdict([string]$Path){
 }
 
 try{
+    if($TestCloudUnreachable){ Say 'TEST: cloud check reported as unreachable' }
     # ---- normal settings, as on a user's PC
     $was=Get-MpPreference
     foreach($x in @($was.ExclusionPath)){ if($x){ Remove-MpPreference -ExclusionPath $x } }
@@ -78,6 +81,7 @@ try{
     if($now.DisableArchiveScanning -or [int]$now.MAPSReporting -eq 0 -or $now.DisableBlockAtFirstSeen){ throw ('Not checked: Defender''s normal settings did not come back (archives off {0}, cloud {1}, first-seen check off {2}).' -f $now.DisableArchiveScanning,$now.MAPSReporting,$now.DisableBlockAtFirstSeen) }
     # It was only just switched on, so it gets up to three minutes to connect. Without it there is never a pass.
     for($try=1;$try -le 10;$try++){
+        if($TestCloudUnreachable){ $maps=[pscustomobject]@{Code=1;Text='TEST'}; break }
         $maps=Invoke-Mp @('-ValidateMapsConnection')
         if($maps.Code -eq 0){ break }
         if($try -eq 1){ Say ('Cloud check: no connection yet (code {0}): {1}' -f $maps.Code,($maps.Text -replace '\s+',' ')) }

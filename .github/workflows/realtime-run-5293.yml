@@ -1,0 +1,39 @@
+# YUMRAM 5.29.3 (Q-011, CEO decision (i) and (v)): Microsoft Defender with REAL-TIME protection on, on both GitHub
+# Windows images. Installs and runs YUMRAM for 10 minutes the way a user does, then reads Defender's history.
+# QA 2026-12-22; script Tests/Ci/RealtimeRun5293.ps1. Protection only goes up; GitHub's machines only.
+# Required before 5.29.3 becomes "latest": green on both images, run on the final commit.
+name: realtime-run-5293
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths: [ 'Launcher/**', 'App/**', 'Core/**', 'Config/**', 'UI/**', 'Tools/Build-Release.ps1', 'Tools/Build-Launcher.ps1', 'Tools/Set-ReproducibleExe.ps1', 'Tests/Ci/RealtimeRun5293.ps1', '.github/workflows/realtime-run-5293.yml' ]
+permissions:
+  contents: read
+jobs:
+  realtime:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0          # v5.29.1 and v5.29.2 tags for the dated reference runs
+          persist-credentials: false
+      - name: Real-time protection on; install and run YUMRAM like a user
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeRun5293.ps1 -Repo "$env:GITHUB_WORKSPACE" -Out "$env:RUNNER_TEMP\rt" -Minutes 10
+          exit $LASTEXITCODE
+      - name: Keep the results (14 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (same pin as tests.yml)
+        with:
+          name: realtime-run-5293-${{ matrix.os }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\rt\realtime-run.txt
+            ${{ runner.temp }}\rt\realtime-run.json

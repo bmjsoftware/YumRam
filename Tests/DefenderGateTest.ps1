@@ -13,8 +13,42 @@ $at=-1; for($i=0;$i -lt $steps.Count;$i++){ if($steps[$i] -match 'Test-DefenderS
 Assert-That ($at -gt 0 -and $at+1 -lt $steps.Count) 'The release workflow has a Defender step.'
 Assert-That ($steps[$at] -notmatch '(?m)^\s*if:' -and $steps[$at] -notmatch 'continue-on-error') 'It always runs, signed or not, and cannot be ignored.'
 Assert-That ($steps[$at] -match '-Dir dist -Version \$v' -and $steps[$at] -match 'exit \$LASTEXITCODE') 'It scans the files that get published, and its failure fails the job.'
-Assert-That ($steps[$at+1] -match '^name: Attach the files to the GitHub release') 'Publishing is the very next step: nothing changes the files in between.'
-Assert-That (@($steps[0..($at-1)] | Where-Object { $_ -match 'gh release (create|upload)' }).Count -eq 0) 'Nothing is published before the scan.'
+Assert-That (@($steps[0..$at] | Where-Object { $_ -match 'gh release ' }).Count -eq 0) 'No release is touched before the scan.'
+
+# Three jobs: build, scan on both kinds of machine, draft. The draft is made only after every scan passed, from the same files.
+$jobs=@{}; foreach($m in [regex]::Matches($y.Substring($y.IndexOf("`njobs:`n")+6),'(?ms)^  (\w+):\n(.*?)(?=^  \w+:\n|\z)')){ $jobs[$m.Groups[1].Value]=$m.Groups[2].Value }
+Assert-That ((@($jobs.Keys | Sort-Object) -join ',') -eq 'build,draft,scan') 'The jobs are build, scan and draft.'
+Assert-That ($jobs['scan'] -match "(?m)^    needs: build$" -and $jobs['scan'] -match "os: \[ 'windows-2022', 'windows-2025' \]" -and $jobs['scan'] -match 'runs-on: \$\{\{ matrix\.os \}\}' -and $jobs['scan'] -match 'Test-DefenderScan\.ps1') 'The scan runs on both kinds of machine.'
+Assert-That ($jobs['draft'] -match '(?m)^    needs: \[ build, scan \]$' -and $y -notmatch '(?m)^    if:' -and $y -notmatch 'continue-on-error') 'The draft waits for every scan, and no job skips a failure.'
+foreach($j in 'scan','draft'){ Assert-That ($jobs[$j] -match 'gh run download \$env:GITHUB_RUN_ID' -and $jobs[$j] -match 'SUMS_HASH: \$\{\{ needs\.build\.outputs\.sums \}\}' -and $jobs[$j] -match 'Confirm-ReleaseFiles\.ps1 -Dir dist' -and $jobs[$j] -notmatch 'Build-Release') ('{0}: uses exactly the built files and builds nothing itself.' -f $j) }
+# It never publishes: "latest" and publishing are done by hand.
+Assert-That (([regex]::Matches($y,'gh release create')).Count -eq 1 -and $y -match 'gh release create \$env:TAG --draft ') 'A release is only ever made as a draft.'
+Assert-That ($y -notmatch 'gh release edit' -and $y -notmatch '--latest' -and $y -notmatch '--prerelease' -and $y -notmatch '--draft=false' -and $y -notmatch 'gh api') 'Nothing here publishes the draft or changes "latest".'
+Assert-That ($jobs['draft'] -match 'Confirm-ReleaseFiles\.ps1 -Dir check' -and $jobs['draft'] -match 'is already public') 'The draft is read back, and a published release is never touched.'
+Assert-That (([regex]::Matches($y,'contents: write')).Count -eq 1 -and $jobs['draft'] -match 'contents: write') 'Only the draft job may write.'
+
+# The switch that plays "no cloud" is for the gate's own test only.
+foreach($f in Get-ChildItem -LiteralPath (Join-Path $repoRoot '.github\workflows') -Filter '*.yml'){
+    $t=[IO.File]::ReadAllText($f.FullName).Replace("`r`n","`n")
+    if($f.Name -eq 'defender-gate.yml'){ $cut=$t.IndexOf("`n  defender-gate-no-cloud:`n"); Assert-That ($cut -gt 0 -and $t.Substring($cut) -match '-TestCloudUnreachable') 'The no-cloud job uses the test switch.'; $t=$t.Substring(0,$cut) }
+    Assert-That ($t -notmatch '(?i)-TestC') ('{0} never uses the test switch.' -f $f.Name)
+}
+
+# The check that every job has the same files, with files made here.
+$confirm=Join-Path $repoRoot 'Tools\Confirm-ReleaseFiles.ps1'; $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$d=Join-Path $env:TEMP ('yumram-confirm-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d | Out-Null
+function Test-Confirm([string]$Hash){ $eap=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ & $ps -NoProfile -ExecutionPolicy Bypass -File $confirm -Dir $d -Version 9.9.9 -SumsHash $Hash 2>&1 | Out-Null; return ($LASTEXITCODE -eq 0) }finally{ $ErrorActionPreference=$eap } }
+try{
+    [IO.File]::WriteAllText((Join-Path $d 'YUMRAM-9.9.9.zip'),'zip'); [IO.File]::WriteAllText((Join-Path $d 'YUMRAM-Setup-9.9.9.exe'),'setup')
+    $sums=Join-Path $d 'SHA256SUMS.txt'
+    [IO.File]::WriteAllLines($sums,@('YUMRAM-9.9.9.zip','YUMRAM-Setup-9.9.9.exe' | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath (Join-Path $d $_) -Algorithm SHA256).Hash.ToLowerInvariant(),$_ }))
+    $good=(Get-FileHash -LiteralPath $sums -Algorithm SHA256).Hash.ToLowerInvariant()
+    Assert-That (Test-Confirm $good) 'The built files pass.'
+    Assert-That (-not (Test-Confirm ('0'*64))) 'Another SHA256SUMS.txt is refused.'
+    [IO.File]::WriteAllText((Join-Path $d 'more.txt'),'x'); Assert-That (-not (Test-Confirm $good)) 'An extra file is refused.'; Remove-Item -LiteralPath (Join-Path $d 'more.txt')
+    [IO.File]::WriteAllText((Join-Path $d 'YUMRAM-Setup-9.9.9.exe'),'other'); Assert-That (-not (Test-Confirm $good)) 'A changed installer is refused.'
+    Remove-Item -LiteralPath (Join-Path $d 'YUMRAM-Setup-9.9.9.exe'); Assert-That (-not (Test-Confirm $good)) 'A missing installer is refused.'
+}finally{ Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 
 $p=Join-Path $repoRoot 'Tools\Test-DefenderScan.ps1'; $s=[IO.File]::ReadAllText($p)
 $errs=$null; [void][Management.Automation.Language.Parser]::ParseFile($p,[ref]$null,[ref]$errs); Assert-That (@($errs).Count -eq 0) 'The script parses.'
@@ -40,4 +74,4 @@ if([string]$env:GITHUB_ACTIONS -eq 'true'){   # the script itself is only ever s
 # The check of the gate itself never scans a pull request's own build.
 $g=[IO.File]::ReadAllText((Join-Path $repoRoot '.github\workflows\defender-gate.yml'))
 Assert-That ($g -match 'Test-DefenderScan\.ps1 -Known' -and $g -notmatch '-File Tools\\Build-Release\.ps1' -and $g -notmatch 'Test-DefenderScan\.ps1 -Dir') 'The gate''s own check only looks at published versions.'
-'DefenderGateTest passed: every release is scanned right before publishing, with a test file that must be found first; a finding stops it.'
+'DefenderGateTest passed: every release is scanned on both kinds of machine, a finding stops it, and the workflow only ever makes a draft.'
