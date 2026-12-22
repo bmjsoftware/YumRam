@@ -53,7 +53,12 @@ Assert-That ($temp.Effect -match 'Every other type stays' -and $temp.Effect -mat
 foreach($k in 'UserTemp','WindowsTemp','StoreTemp'){ Assert-That ((Get-YumCleanupUndoText -Key $k) -match '^No, removing them is permanent') "Can I undo it, ${k}: says no." }
 # The last question (Q-050, Q-054): nothing is promised about own files that isn't true for what is ticked.
 $ask={ param([string[]]$Keys) Get-YumCleanupQuestionNote -Keys $Keys }
-$n=& $ask 'Browser','Logs'; Assert-That (-not $n.Own -and $n.Text -eq 'Files in use are skipped. Cookies and saved passwords stay.') ('Caches only: {0}' -f $n.Text)
+$n=& $ask 'Browser','Logs'; Assert-That (-not $n.Own -and $n.Text -eq 'Files in use are skipped. Of your browsers only the saved copies of web pages go: cookies and saved passwords stay.') ('Caches only: {0}' -f $n.Text)
+$n=& $ask 'Browser','PreviousWindows'; Assert-That ($n.Own -and $n.Text -notmatch 'saved passwords stay' -and $n.Text -match 'browser data') ('With Windows.old no promise about cookies and passwords: {0}' -f $n.Text)
+$n=& $ask 'Logs'; Assert-That ($n.Text -eq 'Files in use are skipped.') ('Without the browser entry nothing is said about cookies: {0}' -f $n.Text)
+# Every text a person can read about Disk cleanup, in one go: none of the old promises may come back (QA, 22 Dec).
+$said=foreach($f in 'UI\Xaml\MainWindow.xaml','UI\Xaml\DiskCleanup.xaml','UI\DiskCleanupPage.ps1','Core\HealthCheck.ps1','Core\DiskCleanup.ps1'){ foreach($line in [IO.File]::ReadAllLines((Join-Path $repo $f))){ if($line -notmatch '^\s*#'){ foreach($bad in 'Never your files','rebuild themselves','rebuild by themselves','Your own files only when you tick','own files are never in these','never cookies, saved passwords or browser history','Your call safe','safest leftovers','safe for everyone','never touches your documents'){ if($line -match [regex]::Escape($bad)){ '{0}: {1}' -f $f,$bad } } } } }
+Assert-That (-not @($said).Count) ('No old promise is left in the texts: {0}' -f (@($said) -join '; '))
 $n=& $ask 'UserTemp'; Assert-That (-not $n.Own -and $n.Text -match 'you put in a Temp folder yourself goes too') ('Temp: {0}' -f $n.Text)
 foreach($p in @('PreviousWindows','old Documents'),@('DiskCheck','pieces of your own files'),@('DriverSetup','C:\\AMD'),@('Recycle','everything in it')){ $n=& $ask $p[0]; Assert-That ($n.Own -and $n.Text -match $p[1] -and $n.Text -match 'Deleted for good') ('{0}: {1}' -f $p[0],$n.Text) }
 Assert-That ((& $ask 'OldInstallers').Text -match 'so you can put them back' -and (& $ask 'OldInstallers','Recycle').Text -match 'emptied as well') 'Installers: back from the bin, unless it is emptied too.'

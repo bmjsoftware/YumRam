@@ -74,6 +74,7 @@
   every other type stays. A file added in the last 24 hours stays too, however old the file itself is.
 - **The question before a cleanup says what can be lost.** It promised "Your own files are never touched" for everything, also
   for Windows.old, which can hold your old Documents. It now names what goes for good, and starts on No when that can be yours.
+  The same promise is gone from the menu, the page's heading, the Health check and "Can I undo it?".
 - **The VPN page no longer says more than is true.** With a VPN file from work or home that carries only part of the traffic,
   it said "You're protected. Everything this PC sends is encrypted". Now it asks YUMRAM's VPN itself how much it carries, says so
   when only part goes through it, and says "to the internet", because your home network stays outside the VPN. While a

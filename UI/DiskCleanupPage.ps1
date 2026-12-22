@@ -231,7 +231,7 @@ function Show-YumDiskCleanup {
         $ui.PickAll.Add_Click({param($s,$e) try{ Set-YumDiskPickAll -State $s.Tag -On ([bool]$s.IsChecked) }catch{} })
         $ui.Junk.Add_SelectionChanged({param($s,$e)try{ Update-YumDiskExplanation -State $s.Tag }catch{}})
         $ui.Reload.Add_Click({param($s,$e) $s.Tag.Progress=$null; Set-YumCleanProgress -State $s.Tag; Start-YumDiskMeasure -State $s.Tag })
-        $ui.AutoClean.Add_Click({param($s,$e) try{ Update-YumConfigValue -Name DiskAutoClean -Value ([bool]$s.IsChecked); Show-YumToast -Text $(if([bool]$s.IsChecked){'Automatic weekly clean on: only the safest leftovers.'}else{'Automatic weekly clean off.'}) }catch{} })
+        $ui.AutoClean.Add_Click({param($s,$e) try{ Update-YumConfigValue -Name DiskAutoClean -Value ([bool]$s.IsChecked); Show-YumToast -Text $(if([bool]$s.IsChecked){'Automatic weekly clean on: temporary files, crash reports, old logs and old update downloads.'}else{'Automatic weekly clean off.'}) }catch{} })
         $ui.CleanSelected.Add_Click({param($s,$e)
             $st=$s.Tag; if($st.Busy){return}
             $keys=@($st.Picked.Keys); $rows=@($st.Rows | Where-Object { $keys -contains $_.Key -and -not $_.Locked -and ($_.Bytes -gt 0 -or [string]$_.Special) })
