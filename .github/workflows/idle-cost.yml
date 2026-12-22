@@ -1,0 +1,41 @@
+name: idle-cost
+
+# One-off (never merged), 22 Dec 2026: what YUMRAM costs while nothing happens, 5.29.0 against the joined 5.29.3 build.
+# See .github/realtime/idle-cost.ps1. Both orders, both Windows versions, one after the other on the same machine.
+on:
+  push:
+    branches: [ 'pr/check-idle-cost' ]
+
+permissions:
+  contents: read
+
+jobs:
+  cost:
+    name: ${{ matrix.order }}, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        os: [ 'windows-2022', 'windows-2025' ]
+        order: [ 'old-first', 'new-first' ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v5.29.0
+          path: old
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dce800ab43fa0562fee3ec9812322703cfa1d479
+          path: new
+          persist-credentials: false
+      - name: Ten minutes each
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\idle-cost.ps1 -Old "$env:GITHUB_WORKSPACE\old" -New "$env:GITHUB_WORKSPACE\new" -Order ${{ matrix.order }}
+          exit $LASTEXITCODE
