@@ -272,7 +272,7 @@
       <TabItem Header="Memory">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="820" HorizontalAlignment="Left">
           <TextBlock Text="Memory" Style="{StaticResource PageTitle}"/>
-          <TextBlock Text="How much RAM YUMRAM keeps free and how far it may go to get there. Windows, security software, drivers, your game and the app you are using are never touched." Style="{StaticResource PageIntro}"/>
+          <TextBlock Text="How much RAM YUMRAM keeps free and how far it may go to get there. By itself it never takes memory from Windows, security software, drivers, your game or the app you are using." Style="{StaticResource PageIntro}"/>
           <TextBlock Text="Goal" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
