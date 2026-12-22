@@ -1,0 +1,43 @@
+# YUMRAM QA (22 Dec 2026): two of QA's own tests whose made-up game now counts as played, on 5.29.3 as it stands now.
+# Runs on GitHub's machines only, with read-only rights and no repository secrets. Nothing goes to the live results server
+# (a stand-in on the same machine takes its place). Keeps only the logs.
+name: qa-game-window
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/game-window' ]
+permissions:
+  contents: read
+env:
+  APP_COMMIT: dce800ab43fa0562fee3ec9812322703cfa1d479
+jobs:
+  test:
+    name: ${{ matrix.test }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [ share, privacy ]
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.APP_COMMIT }}
+          path: app
+      - name: One game noticed and shared (stand-in server only)
+        if: matrix.test == 'share'
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\GameShare5293.ps1 -Repo "$env:GITHUB_WORKSPACE\app" -Out "$env:RUNNER_TEMP\qa"
+          exit $LASTEXITCODE
+      - name: Which games are shared and which stay on the PC
+        if: matrix.test == 'privacy'
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\Privacy5293.ps1 -Repo "$env:GITHUB_WORKSPACE\app" -RunDir "$env:RUNNER_TEMP\qarun" -Ci
+          exit $LASTEXITCODE
