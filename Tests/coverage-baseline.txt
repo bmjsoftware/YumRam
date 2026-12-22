@@ -361,7 +361,6 @@ Update-YumIntelligenceSelectionPanel
 Update-YumProcessExplanation
 Update-YumProcessVramText
 Get-YumDonateGoalText
-Invoke-YumSupportNote
 Remove-YumOwnedResearchLiveCheckpoint
 Update-YumIntelligenceActivityLook
 # UI\DiskCleanupPage.ps1
