@@ -41,9 +41,11 @@ Test-Section 'Ransomware guard row' {
         Assert-That ([string]$rg.Action -eq 'ransomon' -and [string]$rg.ActionText -eq 'Turn on ransomware guard') ('Off: one Turn on button ({0} / {1}).' -f $rg.Action,$rg.ActionText)
         Assert-That ("$($rg.Text) $($rg.Advice)" -notmatch '(?i)\bor off\b|turn (it )?off|switch (it )?off') ('The wording never suggests turning it off: {0} {1}' -f $rg.Text,$rg.Advice)
         $script:Yum.Config['RansomGuard']=$true
+        # 5.29.3: "on" needs the running guard, not only the setting (a stand-in here).
+        $script:Yum['RansomGuardObject']=[pscustomobject]@{Running=$true;Health='Healthy';Folders=(New-Object System.Collections.ArrayList);Decoys=@();IncidentCount=0;DecoyRestores=0}
         $on=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Ransomware guard' })[0]
         Assert-That (-not [string]$on.Action -and $on.State -eq 'Good') 'On: no button.'
-    } finally { $script:Yum.Config['RansomGuard']=$keep }
+    } finally { $script:Yum.Config['RansomGuard']=$keep; $script:Yum['RansomGuardObject']=$null }
     $sp=Read-RepoFile 'UI\SecurityPage.ps1'; $act=Get-FunctionText $sp 'Invoke-YumSecurityAction'
     Assert-That ($act -match "'ransomon' \{\s+[^\r\n]*\s+Enable-YumRansomGuard") 'The button runs Enable-YumRansomGuard.'
     Assert-That ($sp -match 'RansomGuardBox\.Add_Click\(\{[^\r\n]*if\(\$on\)\{ Enable-YumRansomGuard \}') 'The tick box under Scanner settings uses the same Enable-YumRansomGuard.'
@@ -63,7 +65,7 @@ Test-Section 'Known-malicious extension' {
     $id='abcdefghijklmnopabcdefghijklmnop'
     $bad=New-Object 'System.Collections.Generic.HashSet[string]'; [void]$bad.Add($id)
     $x=@([pscustomobject]@{Browser='Chrome';Profile='Profile 2';Id=$id;Name='Bad helper';Version='1';FromStore=$true;Path='C:\x\a'})
-    $row=@(ConvertTo-YumExtensionRows -Extensions $x -BadIds $bad | Where-Object { $_.State -eq 'Bad' })[0]
+    $row=@(ConvertTo-YumExtensionRows -Extensions $x -BadIds $bad -Reasons @{$id='malware'} | Where-Object { $_.State -eq 'Bad' })[0]
     Assert-That ([string]$row.Action -eq 'openext' -and [string]$row.ActionText -eq 'Open Chrome extensions' -and [string]$row.Data.Browser -eq 'Chrome' -and [string]$row.Data.Profile -eq 'Profile 2' -and [string]$row.Data.Id -eq $id) ('The row has a button that opens Chrome''s extensions page: {0} / {1}' -f $row.Action,$row.ActionText)
     Assert-That ([string]$row.Advice -match 'click Remove' -and [string]$row.Text -notmatch '\b[a-p]{32}\b') 'One plain sentence on what to click; no 32-letter ID on screen.'
     $c=Get-YumExtensionPageCommand -Browser 'Chrome' -ProfileDir 'Profile 2' -Id $id -Exe 'C:\B\chrome.exe'

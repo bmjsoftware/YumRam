@@ -160,7 +160,8 @@ static class YumramLauncher
         string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
         if (!File.Exists(script)) throw new FileNotFoundException("App\\YUMRAM.ps1 is missing next to YUMRAM.exe.", script);
         if (!File.Exists(ps)) throw new FileNotFoundException("Windows PowerShell 5.1 was not found.", ps);
-        var psi = new ProcessStartInfo(ps, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"");
+        // 5.29.3: no "-WindowStyle Hidden" - CreateNoWindow below already means there is no console window to hide.
+        var psi = new ProcessStartInfo(ps, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script + "\"");
         // 5.28.4 (GitHub #16): the no-prompt admin-only copy starts through its own start.cmd (clears loader variables).
         string startCmd = Path.Combine(root, "start.cmd");
         if (File.Exists(startCmd) && File.Exists(Path.Combine(root, "install-root.txt")))

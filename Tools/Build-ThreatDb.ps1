@@ -172,12 +172,17 @@ try{
     $csv=Join-Path $work 'malext.csv'
     Note 'Downloading the known-malicious browser extension list (MalExt Sentry) …'
     $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-ThreatDb'; try{ $wc.DownloadFile('https://raw.githubusercontent.com/toborrm9/malicious_extension_sentry/main/Malicious-Extensions.csv',$csv) } finally { $wc.Dispose() }
-    $ids=@([regex]::Matches([IO.File]::ReadAllText($csv),'\b[a-p]{32}\b') | ForEach-Object { $_.Value } | Sort-Object -Unique)
-    if($ids.Count -lt 500){ throw ('only {0} ids - the list looks broken, not published' -f $ids.Count) }
-    $hdr=@('# Known-malicious browser extension IDs (Chrome, Edge, Brave, Opera, Vivaldi), one per line. Built '+$stamp+'.','# Extension IOC data from malext.io (malicious_extension_sentry), licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/','# Source: https://github.com/toborrm9/malicious_extension_sentry - modified: IDs only.')
+    $ids=@(& (Join-Path $PSScriptRoot 'Select-ExtensionIds.ps1') -Csv $csv)   # 22 Dec 2026: without extension-exceptions.txt; stops when the source looks broken
+    $hdr=@('# Known-malicious browser extension IDs (Chrome, Edge, Brave, Opera, Vivaldi), one per line. Built '+$stamp+'.','# Extension IOC data from malext.io (malicious_extension_sentry), licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/','# Source: https://github.com/toborrm9/malicious_extension_sentry - modified: IDs only, without the ones in Tools/extension-exceptions.txt.')
     [IO.File]::WriteAllLines((Join-Path $OutDir 'yumram-extensions.txt'),[string[]]($hdr+$ids))
     Note ('Malicious browser extensions: {0:N0} IDs.' -f $ids.Count)
 }catch{ Note ('  Malicious extension list skipped: {0}' -f $_.Exception.Message) }
+# 5.29.3 (Q-013): why each of them is listed - a file of its own, never a column in the ID list (older versions would refuse it).
+try{
+    $csv2=Join-Path $work 'malext-detailed.csv'
+    $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-ThreatDb'; try{ $wc.DownloadFile('https://raw.githubusercontent.com/toborrm9/malicious_extension_sentry/main/malicious_extensions_detailed.csv',$csv2) } finally { $wc.Dispose() }
+    foreach($line in @(& (Join-Path $PSScriptRoot 'Build-ExtensionReasons.ps1') -Csv $csv2 -Out (Join-Path $OutDir 'yumram-extension-reasons.txt') -Stamp $stamp)){ Note ([string]$line) }
+}catch{ Note ('  Extension reasons skipped: {0}' -f $_.Exception.Message) }
 [IO.File]::WriteAllLines((Join-Path $OutDir 'build-log.txt'),[string[]]$log)
 Note ('Threat database {0}: {1} rule files, {2} hashes, {3:N0} KB, SHA-256 {4}' -f $stamp,$manifest.RuleFiles,$manifest.Hashes,((Get-Item $zip).Length/1KB),$h)
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

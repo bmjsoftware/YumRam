@@ -48,7 +48,7 @@ function New-DeltaCompareEngine([string[]]$Paths){
             if([IO.File]::Exists((Join-Path $p 'yumram-threat-db.json'))){
                 foreach($f in @(Get-ChildItem -LiteralPath $p -File | Where-Object { ($_.Name -match '^yumram_.+\.(yar|yara|hsb|hdb)$' -and $_.Name -ne 'yumram_own.yar') -or $_.Name -eq 'yumram_disabled.txt' })){ $files.Add($f) }
             }else{
-                foreach($f in @(Get-ChildItem -LiteralPath $p -File -Include *.yar,*.yara,*.hsb,*.hdb,yumram-false-alarms.txt,yumram_disabled.txt -Recurse)){ $files.Add($f) }
+                foreach($f in @(Get-ChildItem -LiteralPath $p -File -Recurse | Where-Object { $_.Extension -in '.yar','.yara','.hsb','.hdb' -or $_.Name -in 'yumram-false-alarms.txt','yumram_disabled.txt' })){ $files.Add($f) }
             }
         }else{ throw ('Not found: {0}' -f $p) }
     }

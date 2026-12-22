@@ -29,6 +29,17 @@ jobs:
           ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-ThreatDb.ps1 -OutDir dist\threat-db
 
+      # 5.29.3 (Q-013, QA's H1): 5.29.2 and older refuse the whole ID list when one line is anything but an ID. So their own
+      # check, taken from the 5.29.2 tag, reads the new list first. If it can't, the run stops here and nothing is published.
+      - name: The extension list stays readable for older versions
+        shell: bash
+        run: |
+          [ -f dist/threat-db/yumram-extensions.txt ] || { echo "No extension list today; the published one stays."; exit 0; }
+          git fetch --quiet --depth 1 origin refs/tags/v5.29.2:refs/tags/v5.29.2
+          git show v5.29.2:Core/ClamAv.ps1 > dist/reader-5.29.2.ps1
+          reasons=""; [ -f dist/threat-db/yumram-extension-reasons.txt ] && reasons="dist/threat-db/yumram-extension-reasons.txt"
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools/Test-ExtensionLists.ps1 -Ids dist/threat-db/yumram-extensions.txt -Reasons "$reasons" -OldReader dist/reader-5.29.2.ps1
+
       - name: Sign the threat database (GitHub #11)
         shell: powershell
         env:
@@ -88,5 +99,6 @@ jobs:
           $files = @('dist\threat-db\yumram-threat-db.zip', 'dist\threat-db\yumram-threat-db.sha256', 'dist\threat-db\build-log.txt')
           $files += 'dist\threat-db\yumram-threat-db.sig'
           if (Test-Path dist\threat-db\yumram-extensions.txt) { $files += 'dist\threat-db\yumram-extensions.txt' }   # 5.27.8: known-malicious browser extensions (separate file)
+          if (Test-Path dist\threat-db\yumram-extension-reasons.txt) { $files += 'dist\threat-db\yumram-extension-reasons.txt' }   # 5.29.3: why each one is listed (older versions ignore it)
           gh release upload threat-db @files --clobber
           Get-Content dist\threat-db\build-log.txt
