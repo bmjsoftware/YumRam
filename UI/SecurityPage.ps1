@@ -1639,7 +1639,8 @@ function Complete-YumOpenWifiWatch {
     # log says "an open Wi-Fi network". Tests\Release513Test.ps1.
     param([string]$Sig,$Result)
     $script:Yum['WifiWatchBusy']=$false
-    if([string]$script:Yum['WifiGameSaid'] -ne $Sig){ $script:Yum['WifiGameSaid']='' }   # another network: say it again when you are back
+    # Another network: said again when you are back. A Wi-Fi that only drops for a moment: again after 10 minutes at the earliest (QA).
+    if(-not $Sig){ $script:Yum['WifiGameDropped']=$true }elseif([string]$script:Yum['WifiGameSaid'] -ne $Sig){ $script:Yum['WifiGameSaid']='' }
     if($null -eq $Result -or $null -eq $Result.Place -or -not $Result.Place.Open -or $Result.VpnUp){ return }
     $wifi=[string]$Result.Place.Name
     $named=('Open Wi-Fi "{0}"' -f $wifi)
@@ -1668,8 +1669,8 @@ function Complete-YumOpenWifiWatch {
         # 5.29.3 (Q-107): said each time you join, not once per Wi-Fi name: with a small game open all day the VPN stayed off all
         # day on a Wi-Fi YUMRAM had warned about before, and nobody knew.
         $script:Yum['WifiWatchGameSkip']=$true
-        if([string]$script:Yum['WifiGameSaid'] -eq $Sig){ return }
-        $script:Yum['WifiGameSaid']=$Sig
+        if([string]$script:Yum['WifiGameSaid'] -eq $Sig -and (-not $script:Yum['WifiGameDropped'] -or ([datetime]::UtcNow-[datetime]$script:Yum['WifiGameSaidAt']).TotalMinutes -lt 10)){ return }
+        $script:Yum['WifiGameSaid']=$Sig; $script:Yum['WifiGameSaidAt']=[datetime]::UtcNow; $script:Yum['WifiGameDropped']=$false
         try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text ('"{0}" is an open Wi-Fi (no password) and your VPN is not on yet: a game is open, and switching the VPN could drop an online game. YUMRAM connects it when the game is closed. Click to open the VPN page if you want it on now.' -f $wifi) -Warning -OnClick 'vpn' }catch{}
         try{ Show-YumToast -Text ('Open Wi-Fi "{0}" - your VPN waits until the game is closed' -f $wifi) -Kind Warn -Seconds 6 }catch{}
         try{ Write-YumLog 'This PC joined an open Wi-Fi network (no password). A game is open, so the VPN waits until it is closed.' }catch{}

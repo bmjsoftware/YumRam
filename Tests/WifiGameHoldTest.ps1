@@ -37,6 +37,12 @@ Assert-That (@($script:Logged | Where-Object { $_ -match 'Cafe' }).Count -eq 0 -
 # 2. Home (a password) and back: said again.
 $script:Sig='home'; $script:Open=$false; & $look 2; $script:Sig='cafe'; $script:Open=$true; & $look 5
 Assert-That ($script:Said.Count -eq 2 -and $script:Connects -eq 0) ('Joined again: said again ({0})' -f $script:Said.Count)
+# 2b. A weak Wi-Fi that drops for a moment, again and again: not said again before 10 minutes.
+foreach($n in 1..3){ $script:Sig=''; $script:Open=$false; & $look 2; $script:Sig='cafe'; $script:Open=$true; & $look 2 }
+Assert-That ($script:Said.Count -eq 2) ('Dropped three times within 10 minutes: not said again ({0})' -f $script:Said.Count)
+$script:Yum['WifiGameSaidAt']=[datetime]::UtcNow.AddMinutes(-11); $script:Sig=''; $script:Open=$false; & $look; $script:Sig='cafe'; $script:Open=$true; & $look 3; Assert-That ($script:Said.Count -eq 3) 'Joined again after 10 minutes: said once more.'
+$script:Yum['WifiGameSaidAt']=[datetime]::UtcNow.AddMinutes(-11); & $look 3; Assert-That ($script:Said.Count -eq 3) 'Not again while it stays connected.'
+$script:Said=@($script:Said | Select-Object -First 2)
 # 3. The game is closed: it connects, as it said.
 $script:Game=$false; & $look 5
 Assert-That ($script:Connects -eq 1 -and $script:Said.Count -eq 3 -and $script:Said[2] -match 'YUMRAM connected your VPN') ('Closed: {0} connects, "{1}"' -f $script:Connects,$script:Said[-1])
