@@ -26,6 +26,9 @@ $script:LogFile=Join-Path $Out 'update-paths-5293.txt'
 function Say([string]$t){ $l=('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'),$t); Write-Host $l; Add-Content -LiteralPath $script:LogFile -Value $l }
 function Result([string]$Id,[bool]$Pass,[string]$Detail){ $script:Results.Add([pscustomobject]@{Id=$Id;Pass=$Pass;Detail=$Detail}); Say ('{0} {1}: {2}' -f $(if($Pass){'PASS'}else{'FAIL'}),$Id,$Detail) }
 function Want([string]$Id){ return (-not $Only -or ($Only -split ',') -contains $Id) }
+# Windows PowerShell 5.1 turns a native program's redirected stderr (2>&1) into a terminating error under Stop (run #2
+# stopped on git's "Preparing worktree"). Native calls whose output is read go through this, with Continue.
+function Invoke-Native([scriptblock]$Call){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ return @(& $Call 2>&1 | ForEach-Object { [string]$_ }) }finally{ $ErrorActionPreference=$e } }
 $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 Say ("Machine: {0}; elevated: {1}; TEMP: {2}" -f [Environment]::OSVersion.VersionString,$admin,$env:TEMP)
 try{ $s=Get-MpComputerStatus; $p=Get-MpPreference; Say ('Defender (read only): real-time {0}, behavior {1}, protection updates {2} ({3}), MAPS {4}, samples {5}' -f $s.RealTimeProtectionEnabled,$s.BehaviorMonitorEnabled,$s.AntivirusSignatureVersion,$s.AntivirusSignatureLastUpdated,$p.MAPSReporting,$p.SubmitSamplesConsent) }catch{ Say ('Defender state could not be read: {0}' -f $_.Exception.Message) }
@@ -33,7 +36,7 @@ try{ $s=Get-MpComputerStatus; $p=Get-MpPreference; Say ('Defender (read only): r
 # ---------------------------------------------------------------- builds
 function Invoke-Build([string]$Src,[string]$Dir,[string]$Version=''){
     $a=@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $Src 'Tools\Build-Release.ps1'),'-OutDir',$Dir); if($Version){ $a+=@('-Version',$Version) }
-    & powershell.exe @a | Out-Null; if($LASTEXITCODE){ throw ('Build failed in {0} (exit {1})' -f $Src,$LASTEXITCODE) }
+    $bo=Invoke-Native { powershell.exe @a }; if($LASTEXITCODE){ throw ('Build failed in {0} (exit {1}): {2}' -f $Src,$LASTEXITCODE,(($bo | Select-Object -Last 5) -join ' | ')) }
     $v=$(if($Version){$Version}else{([IO.File]::ReadAllText((Join-Path $Src 'VERSION'))).Trim()})
     $z=Join-Path $Dir ("YUMRAM-{0}.zip" -f $v); $s=Join-Path $Dir ("YUMRAM-Setup-{0}.exe" -f $v)
     if(-not (Test-Path $z) -or -not (Test-Path $s)){ throw ('Build in {0} made no zip or setup for {1}' -f $Src,$v) }
@@ -41,7 +44,7 @@ function Invoke-Build([string]$Src,[string]$Dir,[string]$Version=''){
 }
 Say 'Building the candidate, 5.29.1 and 5.29.2 (old ones from their tags), and 9.9.9 (D cases)'
 $new=Invoke-Build $Repo (Join-Path $Out 'b-new')
-foreach($t in 'v5.29.1','v5.29.2'){ $wt=Join-Path $Out ("src-$t"); & git -C $Repo worktree add --detach $wt $t 2>&1 | Out-Null; if($LASTEXITCODE){ throw "worktree $t" } }
+foreach($t in 'v5.29.1','v5.29.2'){ $wt=Join-Path $Out ("src-$t"); $o=Invoke-Native { git -C $Repo worktree add --detach $wt $t }; if($LASTEXITCODE){ throw ('worktree {0}: {1}' -f $t,($o -join ' ')) } }
 $old1=Invoke-Build (Join-Path $Out 'src-v5.29.1') (Join-Path $Out 'b-5291')
 $old2=Invoke-Build (Join-Path $Out 'src-v5.29.2') (Join-Path $Out 'b-5292')
 $v999=Invoke-Build $Repo (Join-Path $Out 'b-999') '9.9.9'
@@ -117,7 +120,7 @@ function Invoke-Driver([string]$Installed,[string]$Mode,$Feed=$null,[string]$Jso
     $a=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$driver,'-Installed',$Installed,'-Mode',$Mode)
     if($Feed){ $a+=@('-Feed',$Feed.Feed,'-SigDir',$Feed.Sig,'-TestKey',$Feed.Key) }; if($Json){ $a+=@('-Json',$Json) }
     $saved=@{}; foreach($k in $Env.Keys){ $saved[$k]=[Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k,[string]$Env[$k]) }
-    try{ $o=@(& powershell.exe @a 2>&1 | ForEach-Object { [string]$_ }) }finally{ foreach($k in $saved.Keys){ [Environment]::SetEnvironmentVariable($k,$saved[$k]) } }
+    try{ $o=Invoke-Native { powershell.exe @a } }finally{ foreach($k in $saved.Keys){ [Environment]::SetEnvironmentVariable($k,$saved[$k]) } }
     $line=@($o | Where-Object { $_ -like 'RESULT=*' } | Select-Object -Last 1)
     if(-not $line){ throw ('driver {0} gave no result: {1}' -f $Mode,(($o | Select-Object -Last 5) -join ' | ')) }
     return ($line[0].Substring(7) | ConvertFrom-Json)
@@ -320,7 +323,7 @@ public static class QaWin {
 }catch{ Result 'W2' $false $_.Exception.Message } }
 
 # ---------------------------------------------------------------- summary
-foreach($t in 'v5.29.1','v5.29.2'){ try{ & git -C $Repo worktree remove --force (Join-Path $Out "src-$t") 2>&1 | Out-Null }catch{} }
+foreach($t in 'v5.29.1','v5.29.2'){ try{ [void](Invoke-Native { git -C $Repo worktree remove --force (Join-Path $Out "src-$t") }) }catch{} }
 $fail=@($script:Results | Where-Object { -not $_.Pass })
 Say ('SUMMARY: {0} checks, {1} failed: {2}' -f $script:Results.Count,$fail.Count,(($fail | ForEach-Object Id) -join ', '))
 $script:Results | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'update-paths-5293.json') -Encoding UTF8

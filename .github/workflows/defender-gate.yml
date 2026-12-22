@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [ main ]
-    paths: [ 'Tools/Test-DefenderScan.ps1', '.github/workflows/defender-gate.yml' ]
+    paths: [ 'Tools/Test-DefenderScan.ps1', 'Tests/Ci/DefenderGateNoCloud.ps1', '.github/workflows/defender-gate.yml' ]
 permissions:
   contents: read
 jobs:
@@ -34,4 +34,19 @@ jobs:
         shell: powershell
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Test-DefenderScan.ps1 -Known "$env:RUNNER_TEMP\known"
+          exit $LASTEXITCODE
+  # When Microsoft's cloud check can't be reached, the gate must say "not checked", never "clean" (QA's test).
+  defender-gate-no-cloud:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Without the cloud check the gate refuses
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\one" | Out-Null
+          Copy-Item VERSION "$env:RUNNER_TEMP\one\version.txt"
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\DefenderGateNoCloud.ps1 -Repo "$env:GITHUB_WORKSPACE" -Known "$env:RUNNER_TEMP\one"
           exit $LASTEXITCODE
