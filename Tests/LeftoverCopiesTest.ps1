@@ -9,13 +9,17 @@ Initialize-YumConfig
 $script:Yum.Config.Logging=$false
 function Assert-That([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
 $tag=[guid]::NewGuid().ToString('N').Substring(0,8); $box=Join-Path ([IO.Path]::GetFullPath($env:TEMP)) ('yum-copies-'+$tag)
-$reg="HKCU:\Software\ZzqTwin$tag"; $oldPf=$env:ProgramFiles; $oldPf86=${env:ProgramFiles(x86)}; $oldPfW=$env:ProgramW6432
+$reg="HKCU:\Software\ZzqTwin$tag"; $oldPf=$env:ProgramFiles; $oldPf86=${env:ProgramFiles(x86)}; $oldPfW=$env:ProgramW6432; $oldApp=$env:APPDATA; $oldLocal=$env:LOCALAPPDATA
 try{
     # 1. Two copies (Q-056): same name, same key text, one in each Program Files.
     $pf=Join-Path $box 'Program Files'; $pf86=Join-Path $box 'Program Files (x86)'; $n="ZzqTwin$tag"
     foreach($d in "$pf\$n","$pf86\$n"){ New-Item -ItemType Directory -Path $d -Force | Out-Null; [IO.File]::WriteAllText("$d\core.dll",'x') }
     New-Item -Path $reg -Force | Out-Null
     $env:ProgramFiles=$pf; ${env:ProgramFiles(x86)}=$pf86; $env:ProgramW6432=$pf
+    # Temp is inside AppData on most PCs, and YUMRAM never ticks a folder there by itself. The made-up Program Files must not
+    # count as AppData, so AppData is made up too. The check right below shows that the rule itself still holds.
+    $env:APPDATA=Join-Path $box 'AppData\Roaming'; $env:LOCALAPPDATA=Join-Path $box 'AppData\Local'
+    New-Item -ItemType Directory -Path "$env:LOCALAPPDATA\$n" -Force | Out-Null; [IO.File]::WriteAllText("$env:LOCALAPPDATA\$n\settings.ini",'x')
     $mk={ param([string]$Name,[string]$Entry,[string]$Folder,[bool]$Broken=$false,[string]$Uninst='') [pscustomobject]@{Kind='Desktop';Name=$Name;Publisher='';Version='1';InstallLocation=$Folder;DisplayIcon='';UninstallString=$Uninst;RegistryPath='HKLM\SOFTWARE\X\'+$n;RegistryView='Registry32';KeyName=$n;ProductCode='';EntryPath=$Entry;OtherEntries=@();Broken=$Broken} }
     $p32=& $mk $n 'HKLM\SOFTWARE\WOW6432Node\X\T' "$pf86\$n"; $p64=& $mk $n 'HKLM\SOFTWARE\X\T' "$pf\$n"
     Assert-That (-not (Test-YumSameProgram -Program $p32 -Other $p64) -and (Test-YumSameProgram -Program $p32 -Other $p32)) 'Same name and key text, other folder: two programs.'
@@ -31,6 +35,7 @@ try{
     Assert-That ($by.Count -eq 1 -and -not $by[0].Ticked -and -not $by[0].Auto -and $by[0].Note -match 'another copy') 'Found by name only: look first.'
     # Gone for good: as before.
     $rows=@(Find-YumProgramLeftovers -Program $p32 -OtherPrograms @()); Assert-That (@($rows | Where-Object { $_.Type -eq 'Registry' -and $_.Ticked }).Count -eq 1 -and @($rows | Where-Object { $_.Path -ieq "$pf\$n" -and $_.Ticked }).Count -eq 1) 'No other copy: ticked as before.'
+    $ad=@($rows | Where-Object { $_.Path -ieq "$env:LOCALAPPDATA\$n" }); Assert-That ($ad.Count -eq 1 -and -not $ad[0].Ticked) 'Its folder in AppData is listed, never ticked by itself.'
     # Behind one line in the list (same version too): the second copy still counts, a broken one does not.
     $line=& $mk $n 'HKLM\SOFTWARE\WOW6432Node\X\T' "$pf86\$n"; $line | Add-Member -NotePropertyName Copies -NotePropertyValue @($line,$p64)
     $used=@(Get-YumLeftoverUsedFolders -Except $p32 -Programs @($line)); Assert-That ($used.Count -eq 1 -and $used[0] -eq "$pf\$n".ToLowerInvariant()) ('Second copy behind the same line: {0}' -f ($used -join ','))
@@ -77,6 +82,7 @@ try{
     Assert-That ($parts.Count -gt 100 -and @($parts | Where-Object { $_ -match '(?i)\\system32\\' }).Count -gt 20) ('Registered parts are read: {0}' -f $parts.Count)
     'LeftoverCopiesTest passed ({0} registered parts in {1} ms)' -f $parts.Count,$ms
 }finally{
+    $env:APPDATA=$oldApp; $env:LOCALAPPDATA=$oldLocal
     $env:ProgramFiles=$oldPf; ${env:ProgramFiles(x86)}=$oldPf86; $env:ProgramW6432=$oldPfW
     Remove-Item -Path $reg -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue
 }
