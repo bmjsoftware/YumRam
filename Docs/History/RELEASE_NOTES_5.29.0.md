@@ -47,4 +47,4 @@
 Not in this release: making a first full virus scan faster still (#59), and the VPN block across Fast Startup and
 hibernate on a real PC. Both continue in a later update.
 
-If YUMRAM helps you, a star on GitHub helps other people find it.
+If YUMRAM helps you, a star on GitHub helps other people find it.
