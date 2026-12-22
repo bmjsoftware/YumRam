@@ -6,7 +6,7 @@
 
 **Free all-in-one PC care for Windows: RAM kept free, the CPU kept fair, junk cleaned, security checked and a free VPN — automatically.**
 
-[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE) [![Version](https://img.shields.io/badge/version-5.29.2-a855f7)](CHANGELOG.md)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE) [![Version](https://img.shields.io/badge/version-5.29.3-a855f7)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)](#requirements)
 [![Stage](https://img.shields.io/badge/stage-beta-22c55e)](#status)
 
@@ -23,9 +23,8 @@ If YUMRAM helped you, a ⭐ [star on GitHub](https://github.com/bmjsoftware/YumR
 > `SHA256SUMS.txt` on the release page, and all the code is here to read.
 >
 > **If Microsoft Defender names a threat, that is something else: don't override it.** Keep Defender on and tell us the name it
-> shows. Defender can remove YUMRAM 5.29.2, and on some PCs 5.29.1. We have sent 5.29.2 to Microsoft for a check and are
-> waiting for the answer.
-> Which version to use and all details: https://github.com/bmjsoftware/YumRam/issues/124
+> shows. Microsoft Defender has removed YUMRAM 5.29.2, and it has flagged 5.29.1. Microsoft's answer, which version to use and
+> all details: https://github.com/bmjsoftware/YumRam/issues/124
 
 > [!WARNING]
 > **Watch out for fake "fixes".** We never ask anyone, in a comment, a reply or a message, to paste a command. The only download we ever point to is YUMRAM itself. Any command you might need is written on our own pages: this repository's files or our website, bmjsoftware.github.io/yumram. A fix for YUMRAM only comes as a new YUMRAM version: through YUMRAM's own update (About > Check for updates), from this repository's Releases page, or through Scoop if you installed it that way. If a comment tells you to paste a command or download anything else, don't follow it: it is not from us and may be harmful. Report the comment to GitHub with the "..." menu on it.
