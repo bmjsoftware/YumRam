@@ -15,6 +15,11 @@
   a button that starts them or restarts YUMRAM. While the page is open it follows along by itself, and the ransomware
   guard's switch shows right away. The firewall entry notices when Windows' firewall service is stopped,
   and the memory integrity entry when it is switched on but not running.
+- **The BIOS button opens your own board's page.** For ASUS boards with spaces in the name (most desktop boards), the button
+  on the Updates page ended at ASUS's general support page. It now opens the BIOS page of exactly your board, after
+  checking that the page is there. If it isn't, you get a web search with the full name. YUMRAM also shows the newest BIOS
+  ASUS lists for these boards. MSI, ASRock and Acer: the button now looks for your model instead of a general page or an
+  internal code.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.
