@@ -251,7 +251,7 @@ try{
     Assert-That ($sx -match 'still notices the games it knows by name') 'Settings: detection off with sharing on is explained.'
     Assert-That ($mx -match 'x:Name="AutoGame"[\s\S]{0,300}Delete them in Settings') 'Overview: the same, with where to delete them.'
     Assert-That ($doc -match 'Delete saved game sessions' -and $doc -match 'game-sessions\.json') 'Docs\SHARED-DATA.md says it too.'
-    foreach($f in 'Invoke-YumVramWatch','Invoke-YumGameStandbyGuard'){ Assert-That ($mw -match ('MonitoringActive\)\{(try\{)?'+$f)) ('{0} still runs only with Automatic care on.' -f $f) }
+    foreach($f in 'Invoke-YumVramWatch','Invoke-YumGameStandbyGuard'){ Assert-That ($mw -match ('MonitoringActive\)\{ ?(try\{ ?)?'+$f)) ('{0} still runs only with Automatic care on.' -f $f) }
     Assert-That ($mw -match 'Stop-YumGameWatch -ForGood\}catch\{\};Stop-YumMonitoring' -and $mw -match 'Update-YumGameWatch') 'The window starts the watch and stops it for good on closing.'
     'PASS: games are noticed with Automatic care off, nothing is cleaned then, and saved game sessions can be deleted.'
 }finally{
