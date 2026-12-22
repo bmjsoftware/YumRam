@@ -59,7 +59,8 @@ function Set-YumCommunityProblem {
 function Test-YumShareReAskWaiting {
     # Sharing is on, but the few new numbers 5.28.9 added wait for the person's OK. 5.29.1 (owner via CEO, "never stop
     # sending"): in the meantime YUMRAM keeps sending, after each game, only the numbers they already agreed to.
-    try{ $cfg=Get-YumCommunityConfig; return ([bool]$cfg.ShareResults -and $cfg.Endpoint -match '^https://' -and -not (Test-YumGamesShareListAgreed)) }catch{ return $false }
+    # Q-019: never next to the notice before the first game - that one shows the whole list, so it counts for both.
+    try{ $cfg=Get-YumCommunityConfig; return ([bool]$cfg.ShareResults -and $cfg.Endpoint -match '^https://' -and -not (Test-YumGamesShareListAgreed) -and -not (Test-YumFirstSendNoticeWaiting)) }catch{ return $false }
 }
 
 # 5.29.1 (owner via CEO: "either optin or no"): one switch. People who share get a notice - not a question - when the list
@@ -90,7 +91,7 @@ function Test-YumShareNoticeMoment {
     # 5.29.1: a calm moment for the notice - YUMRAM's window is on screen (not hidden, not minimized) and no game runs.
     $w=$script:Yum.Window
     if($null -eq $w -or -not $w.IsVisible -or $w.WindowState -eq [System.Windows.WindowState]::Minimized){ return $false }
-    return ($null -eq $script:Yum.GameSession)
+    return ($null -eq $script:Yum.GameSession -and -not [bool]$script:Yum['QuietGameRunning'])
 }
 
 function Set-YumShareNoticeShown {
@@ -103,6 +104,40 @@ function Set-YumShareNoticeShown {
     try{ Write-YumLog ('Sharing notice shown (list {0})' -f $script:YumGamesShareListVersion) }catch{}
     return $true
 }
+function Set-YumFirstSendNoticeSeen {
+    # Q-019: the notice before the first game was seen: from now on games are sent, with the whole list it showed.
+    Update-YumConfigValue -Name CommunityFirstSendNotice -Value $true
+    Update-YumConfigValue -Name CommunityGamesListVersion -Value $script:YumGamesShareListVersion
+    try{ Write-YumLog 'Sharing notice shown (before the first game results are sent)' }catch{}
+}
+
+function Update-YumFirstSendNoticeSeen {
+    # Q-019 (QA): it counts as seen after 2 seconds in one piece in front of the person, not the moment it is drawn - a notice
+    # hidden right away was not seen. -OnScreen: it is in front now. Returns $true once it counts.
+    param([hashtable]$State,[bool]$OnScreen,[datetime]$Now=[datetime]::UtcNow)
+    if([bool]$State.Seen){ return $true }
+    if(-not $OnScreen){ $State.Since=$null; return $false }
+    if($null -eq $State.Since){ $State.Since=$Now; return $false }
+    if(($Now-[datetime]$State.Since).TotalSeconds -lt 2){ return $false }
+    $State.Seen=$true; Set-YumFirstSendNoticeSeen
+    return $true
+}
+
+function Complete-YumFirstSendNotice {
+    # Q-019: the notice is closed. A button or the X is an answer, however quick; YUMRAM itself closing is not one. Returns
+    # $true when sharing goes on ("Stop sharing" turns it off and drops what was not sent).
+    param([hashtable]$State)
+    if([bool]$State.Off){
+        if(-not [bool]$State.Seen){ $State.Seen=$true; Set-YumFirstSendNoticeSeen }
+        Set-YumShareResultsOff; try{ Write-YumLog 'Community: sharing turned off from the notice before the first game - no game was sent.' }catch{}
+        return $false
+    }
+    if([bool]$State.Seen){ return $true }
+    if(-not [bool]$State.Yes -and [bool]$script:Yum['ExitRequested']){ return $false }
+    $State.Seen=$true; Set-YumFirstSendNoticeSeen
+    return $true
+}
+
 function Test-YumShareOffByUpdate {
     # 5.29.0 (CEO, case b): 5.28.9 joined the two old switches into one. Someone who had exactly ONE of them on was
     # switched OFF and is to be asked again (Convert-YumShareSwitches). Only that leaves sharing off, not asked, with
@@ -125,7 +160,10 @@ function Request-YumShareReAskAtStart {
     # ("Paused"); (b) turned off by the 5.28.9 update. Returns $true when it queued it.
     if([bool]$script:Yum['CommunityReAskQueued']){ return $false }
     $script:Yum['CommunityReAskQueued']=$true
-    if(Test-YumShareReAskWaiting){
+    if(Test-YumFirstSendNoticeWaiting){
+        if(@(Get-YumGameSessionsForSharing -Since (Get-YumGamesShareSince)).Count -eq 0){ return $false }   # nothing to send yet
+        try{ Write-YumLog 'Community: before the first game results are sent, YUMRAM shows once what is sent (when its window is open and no game runs).' }catch{}
+    }elseif(Test-YumShareReAskWaiting){
         # 5.29.1: nothing is paused - results keep going out; the notice about the new numbers waits for the window.
         try{ Write-YumLog 'Community: game results go out after each game; YUMRAM shows the few new numbers once (when its window is open) before it adds them.' }catch{}
     }elseif(Test-YumShareOffByUpdate){
@@ -139,6 +177,12 @@ function Invoke-YumShareReview {
     # 5.29.0: Settings' "Review ..." button - the same question window as the one asked by itself, with the exact text of
     # what will be shared; nothing changes without the person's own answer there. Returns $true for yes.
     $p=Get-YumSharePayloads
+    if(Test-YumFirstSendNoticeWaiting){
+        if(-not (Test-YumShareNoticeMoment)){ return $false }
+        $on=[bool](Show-YumCommunityShareDialog -FirstSend -Games $p.Games -Bench $p.Bench)
+        if($on){ $script:Yum['CommunityGamesPending']=$true; $script:Yum['CommunityGamesNextTry']=[datetime]::UtcNow }   # what waited goes out now
+        return $on
+    }
     if(Test-YumShareReAskWaiting){
         if(-not (Test-YumShareNoticeMoment)){ return $false }
         $games=$p.Games; if($null -eq $games){ $games=(Get-YumSharePayloads -All).Games }   # 5.29.1: already sent - show the kind of result
@@ -156,7 +200,8 @@ function Update-YumShareSettingsRow {
     try{ if($null -ne $Switch){ $Switch.IsChecked=[bool](Get-YumCommunityConfig).ShareResults } }catch{}
     try{
         if($null -ne $Button){
-            if(Test-YumShareReAskWaiting){ $Button.Content='Show what is new…'; $Button.Visibility='Visible' }
+            if(Test-YumFirstSendNoticeWaiting){ $Button.Content='Show what is sent…'; $Button.Visibility='Visible' }
+            elseif(Test-YumShareReAskWaiting){ $Button.Content='Show what is new…'; $Button.Visibility='Visible' }
             elseif(Test-YumShareOffByUpdate){ $Button.Content='Review what is shared…'; $Button.Visibility='Visible' }
             else{ $Button.Visibility='Collapsed' }
         }
@@ -185,7 +230,10 @@ function Get-YumCommunityShareStatusText {
     # 5.29.0 (CEO, friends' sharing): Settings' line under the switch - "Last shared" plus, when it applies, that sharing
     # is paused until the person answers, and the last try that did not work (newer than the last send that did).
     $parts=New-Object System.Collections.Generic.List[string]
-    if(Test-YumShareReAskWaiting){ $parts.Add('On: your game results go out after each game. A few new numbers are added after YUMRAM has shown them to you once - press "Show what is new" to see them now.') }
+    $on=$false; try{ $on=[bool](Get-YumCommunityConfig).ShareResults }catch{}
+    if($on -and -not (Test-YumGameDetectionOn)){ $parts.Add('On, but games you play from now on aren''t shared, because "Detect games automatically" is off (Settings > CPU and gaming). "Measure games" results are still shared.') }
+    elseif(Test-YumFirstSendNoticeWaiting){ $parts.Add('On. Before the first game goes out, YUMRAM shows you once what is sent, the next time its window is open and no game is running.') }
+    elseif(Test-YumShareReAskWaiting){ $parts.Add('On: your game results go out after each game. A few new numbers are added after YUMRAM has shown them to you once - press "Show what is new" to see them now.') }
     elseif(Test-YumShareOffByUpdate){ $parts.Add('Off: the 5.28.9 update turned it off until you look at the new list of what is shared - press "Review what is shared".') }
     $parts.Add((Get-YumCommunityLastSharedText))
     $c=$script:Yum.Config
@@ -195,6 +243,8 @@ function Get-YumCommunityShareStatusText {
         $okt=[datetime]::MinValue; try{ if($ok){ $okt=[datetime]::Parse($ok,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) } }catch{}
         if($null -ne $pt -and $pt.ToUniversalTime() -gt $okt.ToUniversalTime()){ $parts.Add(('Last try did not work ({0}): {1}' -f $pt.ToLocalTime().ToString('g'),$why)) }
     }
+    # 5.29.3 (Q-014): why the last game was not shared - before, only the log knew, or nothing did.
+    if($on -and (Test-YumGameDetectionOn)){ try{ $w=Get-YumGameWaitCode; $say=Get-YumGameWaitText -Code $w.Code -Name $w.Name; if($say){ $parts.Add($say) } }catch{} }
     return ($parts -join ' ')
 }
 
@@ -369,7 +419,7 @@ function Add-YumShareReadableView {
 function Get-YumCommunityShareDialogText {
     # The question window's words (Show-YumCommunityShareDialog): always both kinds - the games (-Games, or "Nothing played
     # yet") and the "Measure games" results (-Bench, or "Nothing measured yet").
-    param([string]$Reason='',$Games=$null,$Bench=$null,[switch]$ViewOnly,[switch]$ReAsk)
+    param([string]$Reason='',$Games=$null,$Bench=$null,[switch]$ViewOnly,[switch]$ReAsk,[switch]$FirstSend)
     $nl=[Environment]::NewLine
     $gt=if($null -ne $Games){ ConvertTo-YumCommunityText -Payload $Games }else{ 'Nothing played yet. After each game you play, its numbers (as listed above) are what is shared.' }
     $bt=if($null -ne $Bench){ ConvertTo-YumCommunityText -Payload $Bench }else{ 'Nothing measured yet. After each "Measure games" (Settings › CPU and gaming), its results (as listed above) are what is shared.' }
@@ -377,17 +427,19 @@ function Get-YumCommunityShareDialogText {
     $cfg=Get-YumCommunityConfig
     $live=($cfg.Endpoint -match '^https://')
     $how=if($live){ 'When sharing is on, YUMRAM sends new results by itself after each game you play and after each "Measure games" privately to the YUMRAM results server over HTTPS. Only combined numbers from 3 or more PCs are ever published. Nothing already sent can be linked to you (no ID). The results server deletes what you sent about 2 years after it arrives. Turn it off any time in Settings › Privacy and data - nothing more is sent, and what was not sent yet is dropped.' }else{ 'Nothing is sent until the YUMRAM results server is live.' }
-    $title=if($ViewOnly){'What is shared when sharing is on'}elseif($ReAsk){'Game sharing now includes a few more numbers'}else{'Share your game results automatically to help everyone?'}
+    $title=if($ViewOnly){'What is shared when sharing is on'}elseif($FirstSend){'Before your first game results are shared'}elseif($ReAsk){'Game sharing now includes a few more numbers'}else{'Share your game results automatically to help everyone?'}
     $lead=$(if($Reason){$Reason+' '}else{''})
     # 5.28.9 (owner): the readable view below names every field, so the top keeps only why; the exact text stays too.
     $intro=$lead+(Get-YumShareWords).Purpose+' Everything that is shared is shown below - nothing else.'
     if($ReAsk){ $intro=('From now on your game results also include these numbers (example from this PC):'+$nl+((@(Get-YumShareNewNumbers -Games $Games) | ForEach-Object { '- '+$_ }) -join $nl)+$nl+'Everything that is shared is shown below - nothing else.') }
+    if($FirstSend){ $intro='You said yes to sharing your game results. No game has been sent from this PC so far. YUMRAM now notices your games with Automatic care off too, so your results go out after each game. Everything that is sent is shown below, nothing else.' }
     $view=Get-YumShareReadable -Games $Games -Bench $Bench
     $vt=@(@($view.Pc | ForEach-Object { '{0}: {1}' -f $_.Label,$_.Value })+$view.PcOther+@($view.Games | ForEach-Object { $_.Game })+$(if(@($view.Games).Count){$view.GamesOther}else{$view.NoGames})+@($view.Bench | ForEach-Object { $_.Game })+$(if(@($view.Bench).Count){$view.BenchOther}else{$view.NoBench})+$view.Never) -join [Environment]::NewLine
     # 5.29.1 (owner via CEO): the notice says plainly what closing it does; the first question promises how the list grows.
-    if($ReAsk){ $how=$how+' Closing this window keeps sharing on, including these new numbers. To stop sharing, press "Turn off sharing" here, or untick "Share my game results" in Settings > Privacy and data, any time.' }
+    if($FirstSend){ $how=$how+' If you close this window, sharing stays on, because you said yes to it. To stop, press "Stop sharing" here, or turn off "Share my game results" in Settings > Privacy and data, any time.' }
+    elseif($ReAsk){ $how=$how+' Closing this window keeps sharing on, including these new numbers. To stop sharing, press "Turn off sharing" here, or untick "Share my game results" in Settings > Privacy and data, any time.' }
     elseif(-not $ViewOnly){ $how=$how+' The list of numbers may grow: YUMRAM always shows you what is new before it is added, and you can turn sharing off any time in Settings > Privacy and data.' }
-    return [pscustomobject]@{Head=$title;Intro=$intro;View=$view;ViewText=$vt;Data=$text;How=$how;Yes=$(if($ReAsk){'OK'}else{'Yes, share automatically'});No=$(if($ReAsk){'Turn off sharing'}else{'No thanks'});Buttons=$(if($ViewOnly){@('Close')}else{@('No','Yes')})}
+    return [pscustomobject]@{Head=$title;Intro=$intro;View=$view;ViewText=$vt;Data=$text;How=$how;Yes=$(if($ReAsk -or $FirstSend){'OK'}else{'Yes, share automatically'});No=$(if($FirstSend){'Stop sharing'}elseif($ReAsk){'Turn off sharing'}else{'No thanks'});Buttons=$(if($ViewOnly){@('Close')}else{@('No','Yes')})}
 }
 
 function Get-YumSharePayloads {
@@ -414,10 +466,12 @@ function Show-YumCommunityShareDialog {
     # -ReAsk (5.28.9, CEO I4): sharing is on, but the list of what is sent grew. 5.29.1 (owner via CEO, "either optin or
     # no"): a notice, not a question - "OK" / "Turn off sharing"; closing it is OK. It marks itself shown once it is drawn
     # (ContentRendered -> Set-YumShareNoticeShown); a window that fails marks nothing. Returns $true unless "Turn off sharing" was pressed.
-    param([string]$Reason='',$Games=$null,$Bench=$null,[switch]$ViewOnly,[switch]$ReAsk)
+    # -FirstSend (Q-019): sharing is on, but no game was ever sent from this PC - a notice before the first one, "OK" / "Stop
+    # sharing"; closing it is OK. No game is sent while it is open. Returns $true when sharing goes on.
+    param([string]$Reason='',$Games=$null,$Bench=$null,[switch]$ViewOnly,[switch]$ReAsk,[switch]$FirstSend)
     try{
         if($ViewOnly -and $null -eq $Games -and $null -eq $Bench){ $p=Get-YumSharePayloads -All; $Games=$p.Games; $Bench=$p.Bench }
-        $words=Get-YumCommunityShareDialogText -Reason $Reason -Games $Games -Bench $Bench -ViewOnly:$ViewOnly -ReAsk:$ReAsk
+        $words=Get-YumCommunityShareDialogText -Reason $Reason -Games $Games -Bench $Bench -ViewOnly:$ViewOnly -ReAsk:$ReAsk -FirstSend:$FirstSend
         $xaml=@"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="YUMRAM - Help make games run better" UseLayoutRounding="True" Width="680" Height="640" MinWidth="520" MinHeight="420" WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
@@ -479,6 +533,14 @@ function Show-YumCommunityShareDialog {
         try{ $w.Owner=$script:Yum.Window }catch{}
         # 5.29.1 (QA): the notice about new numbers counts as shown only once it is really drawn on screen.
         if($ReAsk){ $w.Add_ContentRendered({ try{ [void](Set-YumShareNoticeShown) }catch{} }) }
+        if($FirstSend){
+            $state.Seen=$false; $state.Since=$null
+            $tick=New-Object System.Windows.Threading.DispatcherTimer; $tick.Interval=[TimeSpan]::FromMilliseconds(250); $tick.Tag=$state
+            $tick.Add_Tick({param($s,$e) try{ $d=$s.Tag.Window; if(Update-YumFirstSendNoticeSeen -State $s.Tag -OnScreen ($d.IsVisible -and $d.IsActive -and $d.WindowState -ne [System.Windows.WindowState]::Minimized -and (Test-YumShareNoticeMoment))){ $s.Stop() } }catch{ $s.Stop() } })
+            $script:Yum['CommunityFirstSendOpen']=$true; $tick.Start()
+            try{ [void]$w.ShowDialog() }finally{ $tick.Stop(); $script:Yum['CommunityFirstSendOpen']=$false }
+            return (Complete-YumFirstSendNotice -State $state)
+        }
         [void]$w.ShowDialog()
         if($ViewOnly){ return $false }
         # Closing the window without an answer counts as "No thanks": the question is never pushed again. 5.29.1: the
@@ -506,6 +568,7 @@ function Set-YumCommunityChoice {
         return
     }
     Update-YumConfigValue -Name CommunityShareResults -Value $true
+    Update-YumConfigValue -Name CommunityFirstSendNotice -Value $true   # Q-019: the question just showed everything
     Update-YumConfigValue -Name CommunityGamesListVersion -Value $script:YumGamesShareListVersion
     $tried=$false; $ok=$true; $why=New-Object System.Collections.Generic.List[string]
     foreach($r in @((Send-YumCommunityGamesNow),(Send-YumCommunityBenchNow))){
@@ -541,6 +604,8 @@ function Send-YumCommunityGamesNow {
     # Until the few new numbers are agreed to, only the numbers agreed to before are sent. Returns Tried / Success / Reason.
     $cfg=Get-YumCommunityConfig
     if(-not $cfg.ShareResults -or $cfg.Endpoint -notmatch '^https://'){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='sharing is off or the results server is not live'} }
+    # Q-019: no game before the person has seen what is sent, and none while that notice is open.
+    if((Test-YumFirstSendNoticeWaiting) -or [bool]$script:Yum['CommunityFirstSendOpen']){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='the first game waits until YUMRAM has shown once what is sent'} }
     $oldList=-not (Test-YumGamesShareListAgreed)   # 5.29.1 (owner via CEO): never stop sending - the agreed numbers only
     if((Get-YumCommunitySendsToday) -ge $script:YumCommunityDailySends){ return [pscustomobject]@{Tried=$false;Success=$false;Reason=('already sent {0} times today - the next send takes these too' -f $script:YumCommunityDailySends)} }
     # 5.29.0 (CEO, friends' sharing): a game kept on this PC (not from a game store's library, not a game YUMRAM knows) is
@@ -551,6 +616,7 @@ function Send-YumCommunityGamesNow {
             if($script:Yum['CommunityKeptLogged'].Add(([string]$k.Name+'|'+[string]$k.Started))){ Write-YumLog ('Community: {0} stays on this PC - it is not from a game store''s library and not a game YUMRAM knows, so it is never shared.' -f [string]$k.Name) }
         }
     }catch{}
+    $deletions=[int]$script:Yum['GameSessionsDeleted']   # Q-019: checked again right before sending
     $new=@(Get-YumGameSessionsForSharing -Since (Get-YumGamesShareSince))
     if($new.Count -eq 0){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
     $last=''; try{ $last=[string]$script:Yum.Config['CommunityLastGamesSendAt'] }catch{}   # games only: a "Measure games" send never holds a game back
@@ -566,6 +632,8 @@ function Send-YumCommunityGamesNow {
     if($null -eq $payload){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
     if($oldList){ $payload=ConvertTo-YumGamesOldList -Payload $payload }
     if($pick.Left -gt 0){ try{ Write-YumLog ('Community: {0} newer game sessions wait for the next send (one send carries at most {1} games and {2} bytes).' -f $pick.Left,$script:YumCommunityMaxGames,$script:YumCommunityMaxBytes) }catch{} }
+    # Q-019: the saved sessions were deleted since they were read above: they are never sent.
+    if([int]$script:Yum['GameSessionsDeleted'] -ne $deletions){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
     $r=Send-YumCommunityResults -Payload $payload
     if((-not $r.Success) -and ([string]$r.Reason -match '\(429: daily limit reached\)')){
         # 5.29.1: the results server's own daily limit (5 a day before its update, 30 after): not a problem - nothing is
@@ -576,6 +644,26 @@ function Send-YumCommunityGamesNow {
     }
     if($r.Success){ Add-YumCommunitySend; Update-YumConfigValue -Name CommunityLastGamesSendAt -Value ([datetime]::UtcNow.ToString('o')); Set-YumCommunityGamesSent -Sessions @($pick.Sessions); Set-YumCommunityLastShared -What ('games:{0}' -f @($payload.Games).Count) }else{ try{ Write-YumLog ('Community: game results not shared this time - {0}' -f $r.Reason) }catch{}; Set-YumCommunityProblem -Reason $r.Reason }
     return [pscustomobject]@{Tried=$true;Success=[bool]$r.Success;Reason=[string]$r.Reason}
+}
+
+function Get-YumSavedGameSessionsLine {
+    # Settings, next to "Delete saved game sessions": how many are kept on this PC.
+    $n=Get-YumSavedGameSessionCount
+    if($n -lt 0){ return 'The saved game sessions could not be read. You can still delete them.' }
+    if($n -eq 0){ return 'No game sessions are saved on this PC.' }
+    if($n -eq 1){ return '1 game session is saved on this PC.' }
+    return ('{0} game sessions are saved on this PC.' -f $n)
+}
+
+function Invoke-YumDeleteGameSessionsFlow {
+    # Q-019 (CEO): "Delete saved game sessions" - asks first, saying what goes and what stays. Returns $true when deleted.
+    $running=($null -ne $script:Yum.GameSession)
+    $a=Show-YumConfirmOption -Title 'YUMRAM - Delete saved game sessions' -Heading 'Delete the saved game sessions on this PC?' -Message (Get-YumDeleteGameSessionsText -Running $running) -OkText 'Delete' -CancelText 'Keep them' -Warning
+    if(-not [bool]$a.Ok){ return $false }
+    $r=Remove-YumGameSessions
+    if([bool]$r.Success){ Show-YumToast -Kind Ok -Text 'The saved game sessions are deleted.' }
+    else{ Show-YumToast -Kind Warn -Text 'The saved game sessions could not be deleted. Please try again.' }
+    return [bool]$r.Success
 }
 
 function Invoke-YumCommunityAfterBenchmark {
@@ -607,6 +695,18 @@ function Set-YumCommunityGamesSent {
     }catch{}
 }
 
+function Request-YumWaitingGamesAtStart {
+    # 5.29.3 (Q-014): when YUMRAM starts, games that are saved but not sent yet (YUMRAM was closed during or right after the
+    # game, the day's sends were used up, a send failed) go out by themselves two minutes later. Before, they waited for the
+    # next game. Only for someone who said yes to sharing; it never asks. Returns $true when something is waiting.
+    try{
+        $cfg=Get-YumCommunityConfig; if(-not [bool]$cfg.ShareResults -or $cfg.Endpoint -notmatch '^https://'){ return $false }
+        if(@(Get-YumGameSessionsForSharing -Since (Get-YumGamesShareSince)).Count -eq 0){ return $false }
+        $script:Yum['CommunityGamesNextTry']=[datetime]::UtcNow.AddMinutes(2); $script:Yum['CommunityGamesPending']=$true
+        return $true
+    }catch{ return $false }
+}
+
 function Invoke-YumCommunityAfterGame {
     # Called on the UI thread shortly after a game session was saved. Sharing on: sends the new sessions quietly (only to
     # the YUMRAM results server, after each game: 10 minutes apart, at most 20 a day). Never decided: asks once (both kinds), after 3 or more games,
@@ -614,6 +714,15 @@ function Invoke-YumCommunityAfterGame {
     # ($false: try again later, e.g. the window is hidden).
     try{
         $cfg=Get-YumCommunityConfig; $c=$script:Yum.Config
+        if(Test-YumFirstSendNoticeWaiting){
+            # Q-019 (CEO): an earlier yes, but no game was ever sent: the notice first, at a calm moment, then the games.
+            if(@(Get-YumGameSessionsForSharing -Since (Get-YumGamesShareSince)).Count -eq 0){ return $true }
+            if(-not (Test-YumShareNoticeMoment)){ return $false }
+            $p=Get-YumSharePayloads
+            if(-not (Show-YumCommunityShareDialog -FirstSend -Games $p.Games -Bench $p.Bench)){ return $true }
+            $r=Send-YumCommunityGamesNow
+            return (-not [bool]($null -ne $r -and $r.PSObject.Properties['Wait'] -and $r.Wait))
+        }
         if($cfg.ShareResults -and -not (Test-YumGamesShareListAgreed)){
             # 5.29.1 (owner via CEO, "either optin or no"): sharing was turned on for the older, shorter list. The results
             # go out first - after each game, with that list - and the notice about the few new numbers shows when the
@@ -642,7 +751,7 @@ function Invoke-YumCommunityAfterGame {
                 if(-not [bool]$script:Yum['CommunityReAskLogged']){ $script:Yum['CommunityReAskLogged']=$true; try{ Write-YumLog 'Community: game results not shared - the 5.28.9 update turned sharing off until you answer (it asks when its window is open).' }catch{} }
                 return $false
             }
-            if($null -ne $script:Yum.GameSession){ return $false }
+            if($null -ne $script:Yum.GameSession -or [bool]$script:Yum['QuietGameRunning']){ return $false }
             $p=Get-YumSharePayloads
             [void](Show-YumCommunityShareDialog -Reason $script:YumShareOffByUpdateReason -Games $p.Games -Bench $p.Bench)
             return $true
@@ -654,7 +763,7 @@ function Invoke-YumCommunityAfterGame {
         if(@(Get-YumGameSessionsForSharing).Count -lt 3){ return $true }
         $w=$script:Yum.Window
         if($null -eq $w -or -not $w.IsVisible -or $w.WindowState -eq [System.Windows.WindowState]::Minimized){ return $false }
-        if($null -ne $script:Yum.GameSession){ return $false }
+        if($null -ne $script:Yum.GameSession -or [bool]$script:Yum['QuietGameRunning']){ return $false }
         $p=Get-YumSharePayloads
         [void](Show-YumCommunityShareDialog -Reason 'You have played a few games with YUMRAM.' -Games $p.Games -Bench $p.Bench)
         return $true

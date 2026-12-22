@@ -6,6 +6,9 @@
 # 5.19.0: virus scans (5.27.8: YUMRAM's own engine only, ClamAV retired) - threat database, Quick / Full / folder
 # scan with live progress, quarantine (put back or delete). Program updates moved to the Updates page.
 
+# 5.29.3: the open Security page. The window's timer asks for it before the page was ever opened, so it has to exist.
+$script:YumSecurityState=$null
+
 function Start-YumSecurityJob {
     # -Quiet (5.28.5): a background re-check that does not mark the page busy (the VPN liveness check every 30 s).
     # 5.28.6 (GitHub #38): + Core\RansomGuard.ps1 - Get-YumSecurityChecks asks Test-YumRansomGuardOn, and without it the
@@ -514,11 +517,48 @@ function Update-YumClamPanel {
     $counts=if($ys.Rules){': {0:N0} malware rules, {1:N0} known-malware fingerprints' -f $ys.Rules,$ys.Hashes}elseif($ti){': {0:N0} known-malware fingerprints' -f [int]$ti.Hashes}else{''}
     $last=if($ys.LastScan){'  Last scan {0:g}: {1:N0} files, {2}.' -f $ys.LastScan,$ys.Files,$(if($ys.Found){'{0} found' -f $ys.Found}else{'nothing found'})}else{''}
     $db=if($ti -and $dbOld){'  •  threat database {0} is {1:N0} days old - press Update threat database now' -f $ti.Version,[math]::Floor($dbAge)}elseif($ti){'  •  threat database {0}' -f $ti.Version}else{''}
-    $rg=''; try{ $rgs=Get-YumRansomGuardStatus; $rg=$(if(-not $rgs.On){'  •  ransomware guard off'}elseif($rgs.Running){ Get-YumRansomGuardHealthText -Status $rgs }else{ Get-YumRansomGuardOffText }) }catch{}
+    $rg=''; try{ $rg=Get-YumRansomGuardLineText }catch{}
     # 5.28.8 (CEO): no threat list yet = said first, in plain words, with Try now - never "fully protected".
     $miss=Get-YumThreatDbMissingNote -Info $ti
     $ui.ClamStatus.Text=$(if($miss){('YUMRAM virus scanner - not fully protected yet. {0} Press Try now.{1}{2}' -f $miss,$last,$rg)}else{('YUMRAM virus scanner{0}.{1}{2}{3}' -f $counts,$last,$db,$rg)})
     $ui.SumClamRun.Text=if($miss){'Threat list missing'}elseif($ys.LastScan){ if($ys.Found){'{0} found' -f $ys.Found}else{'Clean'} }else{'Ready - not run'}
+}
+
+function Get-YumRansomGuardLineText {
+    # What the status line says about the ransomware guard right now.
+    param($Status=(Get-YumRansomGuardStatus))
+    if(-not $Status.On){ return '  •  ransomware guard off' }
+    if($Status.Running){ return (Get-YumRansomGuardHealthText -Status $Status) }
+    return (Get-YumRansomGuardOffText)
+}
+
+function Update-YumSecurityLive {
+    # 5.29.3 (Q-022): the page read its protection lines once, when it was opened, and is kept while YUMRAM runs - so it
+    # went on saying "starting", "off" or "runs in your other YUMRAM window" after that had changed. This renews the
+    # Antivirus, YUMRAM Guard and Ransomware guard entries and the status line when one of them says something else now.
+    # Nothing slow: the other antivirus programs are the ones the last full check found. Returns $true when it changed the page.
+    param([hashtable]$State,[switch]$Force)
+    if($null -eq $State -or $null -eq $State['Ui'] -or [string]$State['Mode'] -eq 'Vpn'){ return $false }
+    $new=@(New-YumRansomGuardRow)
+    if($null -ne $script:Yum['AvProducts']){ $new+=@(New-YumAntivirusRow -Products @($script:Yum['AvProducts'])) }
+    $says=@($new | ForEach-Object { '{0}: {1} {2} {3}' -f $_.Name,$_.State,$_.Text,$_.Action })+@((Get-YumRansomGuardLineText),(Get-YumRealtimeState),[string](Test-YumGameQuiet))
+    $says=$says -join '|'
+    if(-not $Force -and $says -eq [string]$State['LiveSays']){ return $false }
+    $State['LiveSays']=$says
+    $State.Checks=@(foreach($c in @($State.Checks)){ if($null -eq $c){ continue }; $n=@($new | Where-Object { $_.Name -eq $c.Name -and $_.Area -eq $c.Area }); if($n.Count){ $n[0] }else{ $c } })
+    $State.Guard=@(ConvertTo-YumGuardRows)
+    Update-YumClamPanel -State $State
+    Update-YumSecurityList -State $State
+    return $true
+}
+
+function Invoke-YumSecurityLiveTick {
+    # Window timer, and the window watch when that timer has stopped for good: every 2 seconds while the page is on screen.
+    $st=$script:YumSecurityState
+    if($null -eq $st -or -not (Test-YumPageShowing $st['Window'])){ return }
+    if($null -ne $st['LiveAt'] -and ([datetime]::UtcNow-[datetime]$st['LiveAt']).TotalSeconds -lt 2){ return }
+    $st['LiveAt']=[datetime]::UtcNow
+    [void](Update-YumSecurityLive -State $st)
 }
 
 function Start-YumSecurityLoad {
@@ -547,7 +587,7 @@ function Start-YumSecurityLoad {
     Update-YumClamPanel -State $State
     Start-YumSecurityJob -State $State -Work { param($a) @(Get-YumSecurityChecks) } -Done {
         param($st,$res)
-        $st.Checks=@($res | Where-Object { $null -ne $_ }); Update-YumSecurityList -State $st
+        $st.Checks=@($res | Where-Object { $null -ne $_ }); [void](Update-YumSecurityLive -State $st -Force)   # 5.29.3: the protection lines as they are now, not as they were when the check began
     }
     # 5.25.0: camera / microphone / location history, and programs that accept connections from the network.
     Start-YumSecurityJob -State $State -Work { param($a) [pscustomobject]@{Privacy=@(Get-YumPrivacyRows);Exposure=@(Get-YumNetworkExposureRows)} } -Done {
@@ -728,7 +768,7 @@ function Invoke-YumSecurityAction {
             'guardon' {
                 # 5.28.7: the Antivirus row's button - YUMRAM's own real-time protection (new files + starting programs).
                 $script:Yum.Config['GuardEnabled']=$true; $script:Yum.Config['GuardFiles']=$true; [void](Save-YumConfig)
-                $script:Yum.GuardKnown=@{}
+                $script:Yum.GuardKnown=@{}; $script:Yum['GuardOnAt']=Get-Date
                 $msg='YUMRAM protection is on - new files are checked as they arrive and programs as they start'
                 $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
                 $State.Guard=@(ConvertTo-YumGuardRows); Start-YumSecurityLoad -State $State
@@ -737,9 +777,14 @@ function Invoke-YumSecurityAction {
                 # 5.28.9 (TODO 170): the Ransomware guard row's button - the same switch as the tick box under Scanner settings.
                 Enable-YumRansomGuard
                 try{ $ui.RansomGuardBox.IsChecked=$true }catch{}
-                $msg='Ransomware guard is on - a program that locks the hidden decoy files is paused within moments'
+                $msg=Get-YumRansomGuardSwitchText   # 5.29.3 (Q-021): says "on" only when it really started
                 $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
                 Start-YumSecurityLoad -State $State
+            }
+            'restartapp' {
+                # 5.29.3 (Q-021): a part of YUMRAM has stopped. The X only hides YUMRAM, so the page restarts it with one press.
+                $ui.Details.Text='Restarting YUMRAM…'
+                if(-not (Restart-YumApp -Why 'a part of YUMRAM had stopped')){ $ui.Details.Text='YUMRAM could not restart by itself. Right-click its icon near the clock, choose Exit YUMRAM, then start it again.' }
             }
             'openext' {
                 # 5.28.9 (TODO 170): a known-malicious extension - its browser's extensions page, at that extension.
@@ -771,10 +816,10 @@ function Invoke-YumSecurityAction {
             'guardtoggle' {
                 $on=-not ($script:Yum.Config['GuardEnabled'] -ne $false)
                 $script:Yum.Config['GuardEnabled']=$on; [void](Save-YumConfig)
-                if($on){ $script:Yum.GuardKnown=@{} }   # start fresh: what is already running is not re-checked
+                if($on){ $script:Yum.GuardKnown=@{}; $script:Yum['GuardOnAt']=Get-Date }   # start fresh: what is already running is not re-checked
                 $msg=$(if($on){'YUMRAM Guard is on - programs are checked within a few seconds of starting (during a game, once it closes)'}else{'YUMRAM Guard is off'})
                 $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
-                $State.Guard=@(ConvertTo-YumGuardRows); Update-YumSecurityList -State $State; Update-YumSecurityExplanation -State $State
+                [void](Update-YumSecurityLive -State $State -Force); Update-YumSecurityExplanation -State $State
             }
             'guardstop' {
                 $g=$r.Data; $f=[string]$g.Path
@@ -1296,7 +1341,7 @@ function Invoke-YumClamBackground {
             $lastReal=[datetime]::MinValue; try{ if($cs -and $cs.PSObject.Properties['LastRealScan']){ $lastReal=[datetime]::Parse([string]$cs.LastRealScan,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) } }catch{}   # only finished Quick / Full scans count, not folder scans
             try{ if($cs -and $cs.PSObject.Properties['WeeklyTry']){ $lastTry=[datetime]$cs.WeeklyTry } }catch{}
             $onPower=$true; try{ $onPower=([System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -ne 'Offline') }catch{}
-            $gaming=$false; try{ $gaming=[bool]($script:Yum.Snapshot -and $script:Yum.Snapshot.Game -and $script:Yum.Snapshot.Game.Detected) }catch{}
+            $gaming=((Get-YumGamePidToProtect -Snapshot $script:Yum.Snapshot) -gt 0)
             if(((Get-Date)-$lastReal).TotalDays -ge 7 -and ((Get-Date)-$lastTry).TotalHours -ge 20 -and $onPower -and -not $gaming){
                 Set-YumClamAvState -Values @{WeeklyTry=(Get-Date).ToString('o')}
                 $sh=[hashtable]::Synchronized(@{Files=0;Current='';Phase='';Cancel=$false;Kind='Quick';Found=[System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))})
@@ -1549,7 +1594,18 @@ function ConvertTo-YumGuardRows {
     $n=0; try{ $n=[int]$script:Yum['GuardChecked'] }catch{}
     $nf=0; try{ $fg=$script:Yum['FileGuard']; if($fg){ $nf=[int]$fg.Checked } }catch{}
     $adv='Guard works in two ways. New files: programs, scripts, installers, disk images and archives that land in Downloads, on the desktop, in temporary folders, the Public folder or the Startup folders are checked with YUMRAM''s full scanner the moment they finish writing - before you open them. Known malware (an exact fingerprint match) goes straight to quarantine, where you can put it back; anything else the scanner finds is shown here with a Quarantine button. Programs: Guard flags a program within about 3 seconds when it is not signed by its maker and runs from a place malware drops itself, pretends to be a document (invoice.pdf.exe), or matches a known malware sample. Signed programs and anything in Program Files are skipped, and it stays quiet while you play.'+"`n`n"+'Honest note: blocking a program at the very moment Windows starts it needs a driver that only antivirus makers in Microsoft''s programme get, so keep Microsoft Defender (or your antivirus) on. Nothing leaves this PC.'
-    $rows+=New-YumSecurityRow 'Protection' 'YUMRAM Guard' $(if($on){'Good'}else{'Info'}) $(if($on){'On: new files are checked as they arrive and programs as they start ({0:N0} files and {1:N0} programs checked since YUMRAM started).' -f $nf,$n}else{'Off: new files and starting programs are not checked.'}) $adv 'guardtoggle' $(if($on){'Turn Guard off'}else{'Turn Guard on'})
+    # 5.29.3 (Q-021): what is really running, not only what is switched on.
+    $rt=Get-YumRealtimeState
+    $state=switch($rt){ 'On'{'Good'} 'ProgramsOnly'{'Good'} 'Off'{'Info'} 'Starting'{'Info'} default{'Warning'} }
+    $what=switch($rt){
+        'On'           { 'On: new files are checked as they arrive and programs as they start ({0:N0} files and {1:N0} programs checked since YUMRAM started).' -f $nf,$n }
+        'ProgramsOnly' { 'On for programs: they are checked as they start ({0:N0} checked since YUMRAM started). New files are not checked as they arrive - that part is switched off.' -f $n }
+        'Off'          { 'Off: new files and starting programs are not checked.' }
+        default        { Get-YumRealtimeStateText -State $rt }
+    }
+    if($rt -in 'On','ProgramsOnly' -and (Test-YumGameQuiet)){ $what+=' A game is running: files and programs that arrive now are checked once it closes.' }
+    if($rt -in 'Stopped','FilesStopped'){ $rows+=New-YumSecurityRow 'Protection' 'YUMRAM Guard' $state $what $adv 'restartapp' 'Restart YUMRAM' }
+    else { $rows+=New-YumSecurityRow 'Protection' 'YUMRAM Guard' $state $what $adv 'guardtoggle' $(if($on){'Turn Guard off'}else{'Turn Guard on'}) }
     # 5.27.7 (user: the list looked unprofessional with many alerts): the same file started again is one line, and only
     # the newest 5 files are listed - older alerts fold into one line you can dismiss (files are never touched by that).
     $alerts=@(Get-YumGuardAlerts | Sort-Object @{Expression={ try{ [datetime]$_.Time }catch{ [datetime]::MinValue } }} -Descending)
@@ -1820,6 +1876,7 @@ function Show-YumSecurity {
         foreach($n in 'Items','Sections','ViewMode','Reload','SimpleSec','DetailSec','SimpleItems','AdminPill','AdminText','SumState','SumFix','SumThreat','SumClam','SumClamRun','HeroIcon','ScanSettings','ClamOptionsCard','AreaProtection','AreaThreats','AreaPrivacy','AreaBrowsers','AreaProtectionValue','AreaPrivacyValue','AreaBrowsersValue','ListTitle','ShowAll','ClamStatus','ClamBar','ClamOptions','ClamWatch','ClamAuto','ClamUsb','ClamWeekly','RansomGuardBox','ClamMenu','ClamQuick','ClamFull','ClamFolder','ClamUpdate','ClamStop','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Security page control missing: $n" } }
         $state=@{Mode='Security';Window=$window;Ui=$ui;Checks=@();Net=@();Ext=@();Conn=$null;Threats=@();ClamFound=@();Quarantine=@();Privacy=@();Exposure=@();Dns=@();DnsJob=$null;Guard=@();DefJob=$null;Wg=@();WgJob=$null;ThreatDone=$null;Jobs=0;Busy=$false;ClamOp='';Progress=$null;Message=''}
         $window.Tag=$state; $script:YumSecurityState=$state   # 5.27.5: Guard alerts refresh an open page
+        $script:Yum['SecurityLiveCall']=[Action]{ try{ Invoke-YumSecurityLiveTick }catch{} }   # 5.29.3 (Q-022): for the window watch (Core\Guard.ps1)
         try{ $state.ClamFound=@(@(Get-YumLastScanFinds) | ForEach-Object { New-YumScanFindRow -Find $_ -Engine 'YUMRAM' }) }catch{}   # 5.28.6 (GitHub #36): last scan's finds after a restart
         $ui.ViewMode.Content=$(if((Get-YumViewMode) -eq 'Simple'){'Detailed view'}else{'Simple view'}); $ui.ViewMode.Add_Click({param($s,$e) try{ Switch-YumViewMode }catch{} })
         $ui.Sections.Tag=$state; $ui.Sections.Add_SelectionChanged({param($s,$e) try{ if($e.OriginalSource -eq $s){ Update-YumSecurityList -State $s.Tag; if($s.Tag.Ui.Items.Items.Count -and $null -eq $s.Tag.Ui.Items.SelectedItem){ $s.Tag.Ui.Items.SelectedIndex=0 } } }catch{} })   # 5.25.0 sections
@@ -1851,8 +1908,8 @@ function Show-YumSecurity {
             if($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath){ Start-YumClamScanRun -State $s.Tag -Kind Folder -Folder $dlg.SelectedPath } }catch{ $s.Tag.Ui.Details.Text=(ConvertTo-YumPlainError $_) } })
         # 5.28.4 (#11): this switch is now the real-time file check (on by default; Core\Guard.ps1).
         $ui.ClamWatch.IsChecked=($script:Yum.Config['GuardFiles'] -ne $false -and $script:Yum.Config['GuardEnabled'] -ne $false); $ui.ClamAuto.IsChecked=($script:Yum.Config['ClamAutoUpdate'] -ne $false)
-        $ui.ClamWatch.Add_Click({param($s,$e) try{ $on=[bool]$s.IsChecked; $script:Yum.Config['GuardFiles']=$on; if($on){ $script:Yum.Config['GuardEnabled']=$true }; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($on){'New files are checked as they arrive'}else{'New files are no longer checked as they arrive'}) }catch{}; try{ $s.Tag.Guard=@(ConvertTo-YumGuardRows); Update-YumSecurityList -State $s.Tag }catch{} }catch{} })
-        $ui.ClamWatch.Tag=$state
+        $ui.ClamWatch.Add_Click({param($s,$e) try{ $on=[bool]$s.IsChecked; $script:Yum.Config['GuardFiles']=$on; if($on){ $script:Yum.Config['GuardEnabled']=$true; $script:Yum['GuardOnAt']=Get-Date }; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($on){'New files are checked as they arrive'}else{'New files are no longer checked as they arrive'}) }catch{}; try{ [void](Update-YumSecurityLive -State $s.Tag -Force) }catch{} }catch{} })
+        $ui.ClamWatch.Tag=$state; $ui.RansomGuardBox.Tag=$state
         $ui.ClamAuto.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamAutoUpdate']=[bool]$s.IsChecked; [void](Save-YumConfig) }catch{} })
         # 5.25.1: USB drives and a weekly quick scan (both opt-in).
         $ui.ClamMenu.IsChecked=(Test-YumScanMenu); $ui.ClamMenu.Tag=$state
@@ -1863,7 +1920,7 @@ function Show-YumSecurity {
         $ui.ClamWeekly.Add_Click({param($s,$e) try{ $script:Yum.Config['ClamWeeklyScan']=[bool]$s.IsChecked; [void](Save-YumConfig); try{ Show-YumToast -Text $(if($s.IsChecked){'YUMRAM will run a quick scan once a week'}else{'Weekly quick scan turned off'}) }catch{} }catch{} })
         # 5.27.9: ransomware guard (on by default; off removes the decoy files).
         $ui.RansomGuardBox.IsChecked=(Test-YumRansomGuardOn)
-        $ui.RansomGuardBox.Add_Click({param($s,$e) try{ $on=[bool]$s.IsChecked; if($on){ Enable-YumRansomGuard }else{ $script:Yum.Config['RansomGuard']=$false; [void](Save-YumConfig); Stop-YumRansomGuard -RemoveDecoys }; try{ Show-YumToast -Text $(if($on){'Ransomware guard on: a program that locks your files is paused'}else{'Ransomware guard off (decoy files removed)'}) }catch{} }catch{} })
+        $ui.RansomGuardBox.Add_Click({param($s,$e) try{ $on=[bool]$s.IsChecked; if($on){ Enable-YumRansomGuard }else{ $script:Yum.Config['RansomGuard']=$false; [void](Save-YumConfig); Stop-YumRansomGuard -RemoveDecoys }; try{ Show-YumToast -Text $(if($on){Get-YumRansomGuardSwitchText}else{'Ransomware guard off (decoy files removed)'}) }catch{}; try{ [void](Update-YumSecurityLive -State $s.Tag -Force) }catch{} }catch{} })
         $ui.ClamStop.Add_Click({param($s,$e) try{ $sh=$s.Tag['ClamShared']; if($sh){ $sh.Cancel=$true }; $s.Tag.Ui.ClamStatus.Text='Stopping…' }catch{} })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Start-YumSecurityLoad -State $state

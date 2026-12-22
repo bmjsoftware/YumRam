@@ -7,17 +7,22 @@ switch. Two builds of the same source differ in exactly three places:
   - the PE time stamp (COFF header),
   - the module ID (the metadata #GUID heap),
   - the name of one helper class, <PrivateImplementationDetails>{GUID} (the metadata #Strings heap).
-This sets all three from the file's own content, the way deterministic compilers do: the three are blanked, the
-SHA-256 of the whole file is taken, and its bytes become the module ID, the time stamp and the helper's GUID (same
-length, so nothing moves). The same source then gives the same bytes; any other change gives other values. Running it
-twice changes nothing. Code, resources and the layout are untouched. It runs before code signing (Build-Launcher.ps1,
-Build-Release.ps1), never on a signed file. Anything it does not expect (debug information, more than one module ID,
+The module ID and the helper's GUID come from the file's own content, the way deterministic compilers do it: the three
+are blanked, the SHA-256 of the whole file is taken, and its bytes become those two (same length, so nothing moves).
+5.29.3: the time stamp is the commit's own time (as on the zip's entries), so the build date Windows and antivirus
+programs read is true - before, it came from the hash too and said years like 1986 or 1997. The same commit then gives
+the same bytes; any other change gives other values. Running it twice changes nothing. Code, resources and the layout
+are untouched. It runs before code signing (Build-Launcher.ps1, Build-Release.ps1), never on a signed file. Anything it does not expect (debug information, more than one module ID,
 a file that is not a .NET exe) stops the build instead of being guessed at.
   powershell -File Tools\Set-ReproducibleExe.ps1 -Path <file.exe>
 #>
 param([Parameter(Mandatory=$true)][string]$Path)
 $ErrorActionPreference='Stop'
 $b=[IO.File]::ReadAllBytes($Path)
+# The commit's time in whole seconds since 1970 (UTC): the same on every PC that builds this commit.
+$commitTime=[long]0
+try{ $ct=[string](& git -C (Split-Path -Parent $PSScriptRoot) log -1 --format=%ct 2>$null); if($LASTEXITCODE -eq 0 -and $ct.Trim() -match '^\d+$'){ $commitTime=[long]$ct.Trim() } }catch{}
+if($commitTime -le 0 -or $commitTime -gt [int]::MaxValue){ $commitTime=[long]1767225600; Write-Host 'No git commit here: the build date is set to 2026-01-01, as on the zip entries.' }
 function Read-PeU16([int]$At){ return [int][BitConverter]::ToUInt16($b,$At) }
 function Read-PeU32([int]$At){ return [long][BitConverter]::ToUInt32($b,$At) }
 if($b.Length -lt 0x200 -or $b[0] -ne 0x4D -or $b[1] -ne 0x5A){ throw ('{0} is not a Windows program.' -f $Path) }
@@ -62,7 +67,7 @@ foreach($i in 0..15){ $b[$guid.At+$i]=0 }
 foreach($h in $helpers){ foreach($i in 0..35){ $b[$h+$i]=[byte][char]'0' } }
 $sha=[Security.Cryptography.SHA256]::Create(); try{ $hash=$sha.ComputeHash($b) }finally{ $sha.Dispose() }
 [Array]::Copy($hash,0,$b,$guid.At,16)
-$stamp=[byte[]]@($hash[16],$hash[17],$hash[18],($hash[19] -band 0x7F)); [Array]::Copy($stamp,0,$b,$coff+4,4)
+[Array]::Copy([BitConverter]::GetBytes([uint32]$commitTime),0,$b,$coff+4,4)
 $name=[Text.Encoding]::ASCII.GetBytes((New-Object Guid (,[byte[]]$hash[0..15])).ToString('D').ToUpperInvariant())
 foreach($h in $helpers){ [Array]::Copy($name,0,$b,$h,36) }
 if($hadChecksum){
@@ -77,4 +82,4 @@ if($hadChecksum){
     [Array]::Copy([BitConverter]::GetBytes([uint32]$sum),0,$b,$checksumAt,4)
 }
 [IO.File]::WriteAllBytes($Path,$b)
-Write-Output ('Reproducible: {0} (time stamp, module ID and {1} helper name(s) set from its content)' -f [IO.Path]::GetFileName($Path),$helpers.Count)
+Write-Output ('Reproducible: {0} (time stamp from the commit; module ID and {1} helper name(s) from its content)' -f [IO.Path]::GetFileName($Path),$helpers.Count)

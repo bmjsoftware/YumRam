@@ -184,7 +184,7 @@ function Invoke-YumGamePowerTick {
     $st=Get-YumGamePowerState
     $cfg=if($null -ne $Settings){ $Settings }else{ $script:Yum.Config }
     $on=$false; try{ $on=[bool]$cfg['GamePowerMode'] }catch{}
-    $game=if($null -ne $GameRunning){ [bool]$GameRunning }else{ [bool]$script:Yum.MonitoringActive -and [bool]$script:Yum.GameWasRunning }
+    $game=if($null -ne $GameRunning){ [bool]$GameRunning }else{ [bool]$script:Yum.GameWasRunning }   # Q-019: also with Automatic care off (Invoke-YumGameFollowTick resets it when nothing looks for games)
     if([bool]$st.Recovered){
         $st.Recovered=$false
         if(-not ($on -and $game)){ [void](Restore-YumGamePower -Reason 'After YUMRAM was closed during a game'); return }

@@ -431,7 +431,7 @@ function Update-YumUiFromSnapshot {
             $script:Yum.Ui.CPU.Text='{0:N1}%' -f $cpuNow
             $script:Yum.Ui.GPU.Text='{0:N0}%' -f $gpuNow
             Update-YumGpuRing -Percent $gpuNow
-            $script:Yum.Ui.Game.Text=if($s.Game.Detected){$s.Game.ProcessName}else{'None'}
+            $script:Yum.Ui.Game.Text=if($s.Game.Detected){$s.Game.ProcessName}elseif(-not (Test-YumGameDetectionOn)){'Detection is off'}else{'None'}
             try{ Update-YumGameCard -Snapshot $s }catch{}
             $availablePct=if([double]$m.TotalGB -gt 0){([double]$m.AvailableGB/[double]$m.TotalGB)*100}else{0}
             $script:Yum.Ui.Usage.Text='{0:N2} / {1:N2} GB  •  Available {2:N2} GB ({3:N1}%)' -f $m.UsedGB,$m.TotalGB,$m.AvailableGB,$availablePct
@@ -486,6 +486,7 @@ function Update-YumGameCard {
         $user=[double]$script:Yum.Config.MinimumAvailableGB
         if($null -ne $live['GoalGB'] -and [double]$live['GoalGB'] -lt $user){ $info=('Game goal {0:N1} GB free while you play (normally {1:N1} GB) - what this PC reaches with the game running. YUMRAM tops up at most every few minutes and leaves the game alone.' -f [double]$live['GoalGB'],$user) }
         elseif($null -ne $live['GoalGB']){ $info=('Your goal ({0:N1} GB) still fits with the game running. The game is never touched.' -f $user) }
+        elseif($null -eq $script:Yum.TelemetryTimer){ $info='YUMRAM noticed your game. Automatic care is off, so it frees no memory by itself.' }   # Q-019
         else { $info='Game just started - measuring what free RAM this PC reaches with it running…' }
         $advice=@(Get-YumGameSessionAdvice -Session $live)
         try{ $g=$live['Gpu']; if($null -ne $g -and [string]$g.State -in 'Bad','Auto' -and [string]$g.Path){ $gpuPath=[string]$g.Path; $gpuName=[string]$g.Gpu; $gpuLine=[string]$g.Text } }catch{}
@@ -498,11 +499,11 @@ function Update-YumGameCard {
             # 5.28.6 (GitHub #40): graphics only when it was measured during the game.
             $gm=$null; try{ if($null -ne $last.PSObject.Properties['GpuMax']){ $gm=$last.GpuMax } }catch{}
             if($null -ne $last.CpuAvg){ $tip+=('Processor {0}% on average, {1}% at most{2}.' -f $last.CpuAvg,$last.CpuMax,$(if($null -ne $gm){'; graphics up to {0}%' -f $gm}else{''})) }
-            $tip+=('Device: {0}. Stored on this PC only (game-sessions.json).' -f $(if($last.Device){$last.Device}else{'unknown'}))
+            $tip+=('Device: {0}. Stored on this PC only (game-sessions.json). To delete it: Settings > CPU and gaming.' -f $(if($last.Device){$last.Device}else{'unknown'}))
             $ui.GameInfo.ToolTip=($tip -join [Environment]::NewLine)
             $advice=@(Get-YumGameSessionAdvice -Session $last)
             if([string]$last.GpuState -in 'Bad','Auto' -and [string]$last.GpuPath){ $gpuPath=[string]$last.GpuPath; $gpuLine=[string]$last.GpuText; $gpuName=([string]$last.GpuText -replace '^.*?(NVIDIA[^.]*?|AMD[^.]*?|Radeon[^.]*?|Intel Arc[^.]*?)( \(| makes|\.).*$','$1') }
-        }
+        }else{ $ui.GameInfo.ToolTip=$null }   # Q-019: deleted - its details go too
     }
     # 5.28.4 (GitHub #27): Gaming power mode - what plan is in use for the game, a button to put the user's plan back,
     # and a short note (in the window) each time it switches or restores.
@@ -564,7 +565,7 @@ function Update-YumUpdateUi {
 }
 function Get-YumUpdateBlocker {
     # 5.15.3: an automatic update only restarts YUMRAM when nothing important is going on. Returns why not, or ''.
-    try{ $s=$script:Yum.Snapshot; if($null -ne $s -and $null -ne $s.Game -and [bool]$s.Game.Detected){ return ('a game is running ({0})' -f [string]$s.Game.ProcessName) } }catch{}
+    try{ $s=$script:Yum.Snapshot; if($null -ne $s -and $null -ne $s.Game -and [bool]$s.Game.Detected){ return ('a game is running ({0})' -f [string]$s.Game.ProcessName) }; if((Get-YumGamePidToProtect -Snapshot $s) -gt 0){ return 'a game is running' } }catch{}
     try{ if(Test-YumReclaimBusy){ return 'Free RAM is working' } }catch{}
     try{ $iw=$script:Yum.IntelligenceWindow; if((Test-YumPageAlive -Window $iw) -and $null -ne $iw.Tag -and ([bool]$iw.Tag.Busy -or [bool]$iw.Tag.ResearchBusy)){ return 'YUMRAM is identifying your programs' } }catch{}
     try{ if([bool]$script:Yum['DiskAutoRunning']){ return 'a disk clean is running' }; $dp=$script:Yum.Pages['DiskCleanup']; if($null -ne $dp -and $null -ne $dp.Window.Tag -and [bool]$dp.Window.Tag.Busy){ return 'Disk cleanup is working' } }catch{}
@@ -667,12 +668,22 @@ function Update-YumNoticesUi {
         $goal=[double]$script:Yum.Config.MinimumAvailableGB
         $low=([double]$s.Memory.AvailableGB -lt ($goal-1.0))
         $alertOn=$true;try{if($script:Yum.Config.Contains('LowRamAlertEnabled')){$alertOn=[bool]$script:Yum.Config['LowRamAlertEnabled']}}catch{}
-        if(-not $low -or -not $alertOn){$script:Yum['LowRamSince']=$null;return}
+        # Q-019 (CEO): with Automatic care off, at most once per start of YUMRAM, not during a game, and only from a fresh
+        # reading. The game watch reads memory; without it (detection and sharing off) there is no fresh reading, so no
+        # notice. Before, the reading from YUMRAM's start was judged for hours.
+        $careOff=($null -eq $script:Yum.TelemetryTimer)
+        $quiet=$false
+        if($careOff){
+            $limit=15.0; try{ $limit=[math]::Max(15.0,3*[double]$script:Yum.Config.GameDetectionIntervalSeconds) }catch{}
+            $fresh=($null -ne $script:Yum['GameWatchPowerShell'] -and ((Get-Date)-[datetime]$s.Timestamp).TotalSeconds -le $limit)
+            $quiet=([bool]$script:Yum['LowRamCareOffShown'] -or -not $fresh -or (Get-YumGamePidToProtect -Snapshot $s) -gt 0)
+        }
+        if(-not $low -or -not $alertOn -or $quiet){$script:Yum['LowRamSince']=$null;return}
         if($null -eq $script:Yum['LowRamSince']){$script:Yum['LowRamSince']=Get-Date;return}
         $helpless=($null -eq $script:Yum.TelemetryTimer) -or ([double]$script:Yum.ControllerBackoffSeconds -gt 0)
         $last=[datetime]::MinValue;try{if($script:Yum['LowRamNoticeAt']){$last=[datetime]$script:Yum['LowRamNoticeAt']}}catch{}
         if($helpless -and ((Get-Date)-[datetime]$script:Yum['LowRamSince']).TotalMinutes -ge 2 -and ((Get-Date)-$last).TotalMinutes -ge 60){
-            $script:Yum['LowRamNoticeAt']=Get-Date
+            $script:Yum['LowRamNoticeAt']=Get-Date; if($careOff){ $script:Yum['LowRamCareOffShown']=$true }
             $why=if($null -eq $script:Yum.TelemetryTimer){'Automatic care is off.'}else{'Nothing more can be trimmed right now.'}
             Show-YumTrayNotice -Title ('RAM is low: {0:N1} GB available' -f [double]$s.Memory.AvailableGB) -Text ('Your goal is {0:N1} GB. {1} Open "What''s running" to see what is using it.' -f $goal,$why)
         }
@@ -802,7 +813,7 @@ function Start-YumMonitoring {
 }
 function Stop-YumMonitoring {
     $script:Yum.MonitoringActive=$false
-    Stop-YumTelemetry;$script:Yum.Ui.Monitor.Content=' Turn on';$script:Yum.Ui.Status.Text='● Paused';if($null -ne $script:Yum.Ui.QuickMonitorStatus){$script:Yum.Ui.QuickMonitorStatus.Text='Off: nothing happens automatically';$script:Yum.Ui.QuickMonitorStatus.Foreground=Get-YumBrush '#FDE68A'};$script:Yum.Ui.Status.Foreground=Get-YumBrush '#FDE68A';Write-YumLog 'Monitoring stopped.'
+    Stop-YumTelemetry;$script:Yum.Ui.Monitor.Content=' Turn on';$script:Yum.Ui.Status.Text='● Paused';if($null -ne $script:Yum.Ui.QuickMonitorStatus){$script:Yum.Ui.QuickMonitorStatus.Text='Off: YUMRAM frees no memory by itself';$script:Yum.Ui.QuickMonitorStatus.Foreground=Get-YumBrush '#FDE68A'};$script:Yum.Ui.Status.Foreground=Get-YumBrush '#FDE68A';Write-YumLog 'Monitoring stopped.'
 }
 # 5.28.6 (GitHub #40): the Overview box refused a memory goal above the installed RAM but Settings took up to 1000 GB.
 # One check for both (UI\Dialogs.ps1 Settings > Apply uses it too).
@@ -861,7 +872,90 @@ function Send-YumShowToRunning {
 
 function Test-YumSingleInstance {try{$mutex=New-Object System.Threading.Mutex($false,'Local\YUMRAM-V5-SingleInstance');$owned=$false;try{$owned=$mutex.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$owned=$true};if(-not $owned){$mutex.Dispose();$shown=$false;try{$ev=[System.Threading.EventWaitHandle]::OpenExisting('Local\YUMRAM-V5-ShowWindow');[void]$ev.Set();$ev.Dispose();$shown=$true}catch{};if(-not $shown){[System.Windows.MessageBox]::Show('YUMRAM is already running. Look for its icon near the clock.','YUMRAM','OK','Information')|Out-Null};return $false};try{$script:Yum['ShowSignal']=New-YumShowSignal}catch{};$script:Yum.SingleInstanceMutex=$mutex;$script:Yum.SingleInstanceOwned=$true;return $true}catch{Write-YumLogException -Context 'Single instance check failed' -Exception $_.Exception;return $true}}
 function Stop-YumSingleInstance {try{if($script:Yum.SingleInstanceOwned -and $script:Yum.SingleInstanceMutex){try{$script:Yum.SingleInstanceMutex.ReleaseMutex()}catch{};$script:Yum.SingleInstanceMutex.Dispose()}}catch{}finally{$script:Yum.SingleInstanceMutex=$null;$script:Yum.SingleInstanceOwned=$false}}
+function Resume-YumSingleInstance {
+    # 5.29.3: a restart let go of the "already running" lock, but the new copy did not start: this one takes it back.
+    param([string]$Name='Local\YUMRAM-V5-SingleInstance')
+    $m=New-Object System.Threading.Mutex($false,$Name)
+    if($m.WaitOne(0)){ $script:Yum.SingleInstanceMutex=$m; $script:Yum.SingleInstanceOwned=$true }else{ $m.Dispose() }
+}
+function Write-YumWindowStepError {
+    # 5.29.3 (Q-021): a step of the window's timer that failed goes to the log, the same error once an hour at most.
+    param($ErrorRecord)
+    try{
+        $line=''; try{ $line=[string]$ErrorRecord.InvocationInfo.ScriptLineNumber }catch{}
+        $key=('{0}|{1}' -f $line,[string]$ErrorRecord.Exception.Message)
+        if($null -eq $script:Yum['WindowStepErrors']){ $script:Yum['WindowStepErrors']=@{} }
+        $seen=$script:Yum['WindowStepErrors']
+        if($seen.ContainsKey($key) -and ((Get-Date)-[datetime]$seen[$key]).TotalMinutes -lt 60){ return }
+        if($seen.Count -ge 50){ $seen.Clear() }
+        $seen[$key]=Get-Date
+        Write-YumLogException -Context 'Window timer: a step failed, the others go on' -Exception $ErrorRecord.Exception
+    }catch{}
+}
+function Invoke-YumWindowTick {
+    # One turn of the window's regular timer: everything the window does by itself. 5.29.3 (Q-021): Windows starts the
+    # timer again only after this returned normally - one error that got out stopped it for good, without a word. So no
+    # error leaves this function: each step has its own catch, and what failed is logged.
+    # WindowTickUtc / WindowTickBusy tell the rest of YUMRAM that the timer is alive (Test-YumWindowTimerStopped).
+    param($Timer)
+    $script:Yum['WindowTickUtc']=[datetime]::UtcNow; $script:Yum['WindowTickBusy']=$true; $script:Yum['WindowTicks']=[long]$script:Yum['WindowTicks']+1
+    try{
+        try{$want=if($script:Yum.Window.IsVisible){[TimeSpan]::FromSeconds([double]$script:Yum.Config.UIRefreshIntervalSeconds)}else{[TimeSpan]::FromSeconds(1)};if($Timer.Interval -ne $want){$Timer.Interval=$want}}catch{ Write-YumWindowStepError $_ }
+        try{ $sig=$script:Yum['ShowSignal']; if($null -ne $sig -and $sig.WaitOne(0)){ Show-YumMainWindow } }catch{ Write-YumWindowStepError $_ }
+        try{ Update-YumUiFromSnapshot }catch{ Write-YumWindowStepError $_ }
+        try{ Update-YumCpuBalanceUi }catch{ Write-YumWindowStepError $_ }
+        try{ Update-YumUpdateUi }catch{ Write-YumWindowStepError $_ }
+        try{ Update-YumNoticesUi }catch{ Write-YumWindowStepError $_ }
+        try{ Update-YumSideScanUi }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumDiskAutoCleanIfDue }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumOpenWifiWatch }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumVpnConfigWatch }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumGuardNotify }catch{ Write-YumWindowStepError $_ }
+        try{ Update-YumHealthLink }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumHealthReminder }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumUpdatesBackground }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumStartupWatch }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumScanRequests }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumCliRequests }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumShredRequests }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumPlayRequests }catch{ Write-YumWindowStepError $_ }
+        try{ Update-YumPendingPlay }catch{ Write-YumWindowStepError $_ }
+        try{ Update-YumDiagBanner }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumWarpHealthWatch }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumVpnLivenessWatch }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumOldClamAvCleanup }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumRansomGuardWatch }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumSecurityLiveTick }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumClamBackground }catch{ Write-YumWindowStepError $_ }
+        try{ Update-YumGameWatch }catch{ Write-YumWindowStepError $_ }
+        try{ if([bool]$script:Yum.MonitoringActive){ Invoke-YumVramWatch } }catch{ Write-YumWindowStepError $_ }
+        try{ Update-YumAutoUpdate }catch{ Write-YumWindowStepError $_ }
+        try{ Start-YumIntelligenceDbPreload }catch{ Write-YumWindowStepError $_ }
+        try{ if([bool]$script:Yum.MonitoringActive){ Invoke-YumGameStandbyGuard } }catch{ Write-YumWindowStepError $_ }
+        try{ Start-YumProcessMetaWarmup }catch{ Write-YumWindowStepError $_ }
+        try{ Update-YumCleanupResultUI }catch{ Write-YumWindowStepError $_ }
+        try{ [void](Update-YumReclaimVerification) }catch{ Write-YumWindowStepError $_ }
+        try{ Update-YumReclaimResultUI }catch{ Write-YumWindowStepError $_ }
+    }finally{ $script:Yum['WindowTickUtc']=[datetime]::UtcNow; $script:Yum['WindowTickBusy']=$false }
+}
+function Set-YumToolTipLimit {
+    # 5.29.3 (Q-021): why the window's timers could stand still. Current .NET versions show a tooltip for up to
+    # 2,147,483,647 ms (24.8 days) and run a timer that long in the window while it is open. WPF adds that to the
+    # computer's clock, the number overflows, and when any other timer is already due at that moment WPF takes the
+    # 24.8 days for the next one: then no timer in the window runs until the tooltip closes - no notices, and no
+    # ransomware guard when it happens in the first 20 seconds. One hour is far from the overflow, and nobody sees the
+    # difference. For every window of YUMRAM, so it runs before the first one is made. Returns $true when it is set.
+    param([int]$Milliseconds=3600000)
+    $p=[System.Windows.Controls.ToolTipService]::ShowDurationProperty
+    foreach($t in [System.Windows.FrameworkElement],[System.Windows.FrameworkContentElement]){
+        if([int]$p.GetMetadata($t).DefaultValue -le $Milliseconds){ continue }   # older .NET (5 s), or set already
+        $p.OverrideMetadata($t,(New-Object System.Windows.FrameworkPropertyMetadata($Milliseconds)))
+    }
+    return ([int]$p.GetMetadata([System.Windows.Controls.Button]).DefaultValue -le $Milliseconds)
+}
 function Start-YumApplicationUi {
+    # 5.29.3 (Q-021): before the first window - see Set-YumToolTipLimit.
+    try{ if(-not (Set-YumToolTipLimit)){ Write-YumLog 'Tooltip limit was not set.' } }catch{ Write-YumLogException -Context 'Tooltip limit was not set' -Exception $_.Exception }
     $path=Join-Path $script:Yum.Root 'UI\Xaml\MainWindow.xaml';if(-not(Test-Path -LiteralPath $path)){throw "Missing main window XAML: $path"};[xml]$xaml=Read-YumXamlText -Path $path;$reader=New-Object System.Xml.XmlNodeReader $xaml;$script:Yum.Window=[Windows.Markup.XamlReader]::Load($reader);$script:Yum.Ui=[ordered]@{};foreach($n in @('Intelligence','Diagnostics','GameInfo','GameAdvice','GameGpuFix','GameGpuBar','GameGpuText','GamePowerRestore','GamePowerBar','GamePowerText','ReclaimAdminBar','ReclaimAdminText','ReclaimAdminRestart','GamePlayOpen','TelemetryStatus','QuickMonitorStatus','QuickMonitorTelemetry','ModeHelp','Mode','Status','Available','Memory','CPU','GPU','GpuVram','MiniBarButton','GpuName','CpuTemp','GpuTemp','DiskTemp','GpuRing','GpuRingTrack','GpuRingState','DiskCard','DiskRing','DiskRingTrack','DiskRingState','DiskFree','DiskBusy','DiskSpeed','DiskDetail','DiskSpaceBar','DiskSpaceText','SideScanPanel','SideScanText','SideScanBar','Game','Usage','MemoryBar','Target','TargetStatus','TargetBar','Graph','FreeRam','DeepReclaim','ReclaimCenter','ReclaimStatus','Monitor','ModeBox','TargetBox','TargetGoalHint','Apply','AutoGame','ProtectGame','AutoClean','PriorityBox','Processes','Settings','About','Footer','VersionStatus','MemoryRing','MemoryRingText','MemoryRingTrack','MemoryRingState','CpuRing','CpuRingText','CpuRingTrack','CpuRingState','CpuSpeed','CpuDetails','CpuBusiest','CpuCareStatus','Range30s','Range5m','Range1h','Range12h','GraphCaption','NavOverview','Health','HealthLink','NavHeadHome','NavHeadPerf','NavHeadStorage','NavHeadProtect','NavHeadKnow','BadgeHealth','BadgeHealthText','BadgeSecurity','BadgeSecurityText','BadgeUpdates','BadgeUpdatesText','Startup','WindowsBloat','DiskCleanup','Uninstaller','Security','Vpn','Updates','PageHost','OverviewPage','Sidebar','SidebarToggle','SideBrand','SideVersion','SideStatusPanel','SideRamText','SideRamBar','SideRamCompact','HotkeyHint','FreedToday','FreedTodayRuns','FreedTotal','FreedTotalRuns','CpuBalanceToggle','CpuBalanceText','CpuBalanceCount','CpuBalancePill','CpuCareTitle','UpdateBanner','UpdateNotes','UpdateInstall','UpdateTitle','UpdateText','IntelBanner','IntelRun','IntelLater','DiagBanner','DiagAnswer','DiagLater')){$script:Yum.Ui[$n]=$script:Yum.Window.FindName($n)};Apply-YumUiConfig;if($null -ne $script:Yum.Ui.VersionStatus){$script:Yum.Ui.VersionStatus.Text=('YUMRAM V{0}' -f [string]$script:Yum.Config.Version)};if($null -ne $script:Yum.Ui.SideVersion){$script:Yum.Ui.SideVersion.Text=('version {0} beta' -f [string]$script:Yum.Config.Version)}
     # 5.16.2: YUMRAM's own taskbar identity and window look (not PowerShell's).
     try{ Set-YumProcessIdentity; Register-YumWindowLook }catch{}
@@ -932,7 +1026,7 @@ function Start-YumApplicationUi {
     # 5.4: the main window runs with Show() + a DispatcherFrame instead of ShowDialog(), because hiding a
     # ShowDialog window (minimize to tray) ends the dialog and would quit YUMRAM.
     $script:Yum.MainFrame=New-Object System.Windows.Threading.DispatcherFrame
-    $script:Yum.Window.Add_Closed({try{Save-YumHistory}catch{};try{if($null -ne $script:Yum.PageFrame){$script:Yum.PageFrame.Continue=$false}}catch{};try{if($null -ne $script:Yum.Hotkey){$script:Yum.Hotkey.Dispose();$script:Yum.Hotkey=$null}}catch{};try{Remove-YumTray}catch{};try{Close-YumMiniBar}catch{};try{Stop-YumVramSampler}catch{};try{Stop-YumLiveSampler}catch{};try{Stop-YumDiagRecorder -Reason 'exit'}catch{};$script:Yum.StopRequested=$true;Stop-YumMonitoring;try{Stop-YumRansomGuard}catch{};try{Stop-YumControllerWorker}catch{};try{[void](Restore-YumGamePower -Reason 'YUMRAM closed')}catch{};try{[void](Restore-YumGameCpuProfiles -Reason 'YUMRAM closed')}catch{};try{[YumForegroundHook]::Stop()}catch{};try{Stop-YumCpuBalanceWorker}catch{};try{if($null -ne $script:Yum.UiTimer){$script:Yum.UiTimer.Stop()}}catch{};Restart-YumOptionalServices;Write-YumLog 'YUMRAM closed.';Stop-YumSingleInstance;try{$script:Yum.MainFrame.Continue=$false}catch{}})
+    $script:Yum.Window.Add_Closed({try{Save-YumHistory}catch{};try{if($null -ne $script:Yum.PageFrame){$script:Yum.PageFrame.Continue=$false}}catch{};try{if($null -ne $script:Yum.Hotkey){$script:Yum.Hotkey.Dispose();$script:Yum.Hotkey=$null}}catch{};try{Remove-YumTray}catch{};try{Close-YumMiniBar}catch{};try{Stop-YumVramSampler}catch{};try{Stop-YumLiveSampler}catch{};try{Stop-YumDiagRecorder -Reason 'exit'}catch{};$script:Yum.StopRequested=$true;try{Stop-YumGameWatch -ForGood}catch{};Stop-YumMonitoring;try{Stop-YumRansomGuard}catch{};try{Stop-YumControllerWorker}catch{};try{[void](Restore-YumGamePower -Reason 'YUMRAM closed')}catch{};try{[void](Restore-YumGameCpuProfiles -Reason 'YUMRAM closed')}catch{};try{Close-YumGameSessionState}catch{};try{[YumForegroundHook]::Stop()}catch{};try{Stop-YumCpuBalanceWorker}catch{};try{if($null -ne $script:Yum.UiTimer){$script:Yum.UiTimer.Stop()}}catch{};Restart-YumOptionalServices;Write-YumLog 'YUMRAM closed.';Stop-YumSingleInstance;try{$script:Yum.MainFrame.Continue=$false}catch{}})
     # 5.15.2: X keeps YUMRAM running in the background; Windows signing out / shutting down still quits cleanly.
     # 5.28.8: a real close (close-to-background off) asks first while a program is still paused; the tray's Exit asked already.
     $script:Yum.Window.Add_Closing({ param($s,$e) try{ if(Test-YumCloseToBackground){ $e.Cancel=$true; Invoke-YumCloseToBackground } elseif(-not [bool]$script:Yum['ExitRequested'] -and -not (Confirm-YumExitWithPausedPrograms)){ $e.Cancel=$true } }catch{} })
@@ -952,7 +1046,7 @@ function Start-YumApplicationUi {
         }catch{}
     })
     if([bool]$script:Yum.Config['ShowTrayIcon']){ try{ Initialize-YumTray }catch{ Write-YumLogException -Context 'Tray icon failed; continuing without it' -Exception $_.Exception } }
-    $timer=New-Object System.Windows.Threading.DispatcherTimer;$timer.Interval=[TimeSpan]::FromSeconds([double]$script:Yum.Config.UIRefreshIntervalSeconds);$timer.Add_Tick({param($tm,$te)try{$want=if($script:Yum.Window.IsVisible){[TimeSpan]::FromSeconds([double]$script:Yum.Config.UIRefreshIntervalSeconds)}else{[TimeSpan]::FromSeconds(1)};if($tm.Interval -ne $want){$tm.Interval=$want}}catch{};try{ $sig=$script:Yum['ShowSignal']; if($null -ne $sig -and $sig.WaitOne(0)){ Show-YumMainWindow } }catch{};Update-YumUiFromSnapshot;Update-YumCpuBalanceUi;Update-YumUpdateUi;Update-YumNoticesUi;Update-YumSideScanUi;Invoke-YumDiskAutoCleanIfDue;try{ Invoke-YumOpenWifiWatch }catch{};try{ Invoke-YumVpnConfigWatch }catch{};try{ Invoke-YumGuardNotify }catch{};try{ Update-YumHealthLink }catch{};try{ Invoke-YumHealthReminder }catch{}; try{ Invoke-YumUpdatesBackground }catch{}; try{ Invoke-YumStartupWatch }catch{}; try{ Invoke-YumScanRequests }catch{};try{ Invoke-YumCliRequests }catch{};try{ Invoke-YumShredRequests }catch{};try{ Invoke-YumPlayRequests }catch{};try{ Update-YumPendingPlay }catch{};try{ Update-YumDiagBanner }catch{};try{ Invoke-YumWarpHealthWatch }catch{};try{ Invoke-YumVpnLivenessWatch }catch{};try{ Invoke-YumOldClamAvCleanup }catch{};try{ Invoke-YumRansomGuardWatch }catch{};try{ Invoke-YumClamBackground }catch{};Invoke-YumVramWatch;Update-YumAutoUpdate;try{Start-YumIntelligenceDbPreload}catch{};try{Invoke-YumGameStandbyGuard}catch{};try{Start-YumProcessMetaWarmup}catch{};Update-YumCleanupResultUI;try{[void](Update-YumReclaimVerification)}catch{};Update-YumReclaimResultUI});$script:Yum.UiTimer=$timer;$timer.Start()
+    $timer=New-Object System.Windows.Threading.DispatcherTimer;$timer.Interval=[TimeSpan]::FromSeconds([double]$script:Yum.Config.UIRefreshIntervalSeconds);$timer.Add_Tick({param($tm,$te) try{ Invoke-YumWindowTick -Timer $tm }catch{ Write-YumWindowStepError $_ } });$script:Yum['WindowTickUtc']=[datetime]::UtcNow;$script:Yum.UiTimer=$timer;$timer.Start()
     try{$initialMemory=Get-YumMemoryTelemetry;if($null -ne $initialMemory){Update-YumSnapshot -Changes @{Memory=$initialMemory;CPU=0.0;GPU3D=0.0;ForegroundProcessId=0;Game=[pscustomobject]@{ProcessId=0;ProcessName=$null;Detected=$false}} -CoreTelemetry}}catch{Write-YumLogException -Context 'Initial memory telemetry failed' -Exception $_.Exception}
     # 5.10: the first snapshot does not bump the version counter; ask for one full draw (paused start showed '--').
     $script:Yum.UiNeedsFullRefresh=$true
@@ -961,6 +1055,7 @@ function Start-YumApplicationUi {
     # auto-clean on game start) are processed; automatic maintenance still waits for monitoring.
     # 5.28.8: how responsive the window is, logged every 5 minutes when it lagged (Core\Diagnostics.ps1).
     try{ $script:Yum['UiLagTimer']=Start-YumUiLagProbe }catch{}
+    try{[void](Restore-YumRunningGame)}catch{}; try{[void](Request-YumWaitingGamesAtStart)}catch{}   # 5.29.3 (Q-014): a game that was running when YUMRAM or the PC closed
     try{Start-YumControllerWorker}catch{Write-YumLogException -Context 'Controller worker start failed' -Exception $_.Exception}
     # 5.8: CPU balance runs on its own worker (independent of memory monitoring, like ProBalance).
     try{Start-YumCpuBalanceWorker}catch{Write-YumLogException -Context 'CPU balance worker start failed' -Exception $_.Exception}

@@ -418,7 +418,7 @@ function Invoke-YumHealthReminder {
         $script:Yum['LastHealthReminderTick']=Get-Date
         if($null -eq $script:Yum['StartedAt']){ $script:Yum['StartedAt']=Get-Date; return }
         if(((Get-Date)-[datetime]$script:Yum['StartedAt']).TotalMinutes -lt 10){ return }
-        try{ if($script:Yum.Snapshot -and $script:Yum.Snapshot.Game -and [bool]$script:Yum.Snapshot.Game.Detected){ return } }catch{}
+        if((Get-YumGamePidToProtect -Snapshot $script:Yum.Snapshot) -gt 0){ return }
         $last=Get-YumHealthLast; $age=999; try{ if($last){ $age=((Get-Date)-[datetime]$last.Checked).TotalDays } }catch{}
         if($age -lt 7){ return }
         $nudged=[datetime]::MinValue; try{ if($script:Yum.Config['HealthReminderAt']){ $nudged=[datetime]$script:Yum.Config['HealthReminderAt'] } }catch{}

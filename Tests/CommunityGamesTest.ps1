@@ -114,9 +114,10 @@ try{
     Assert-That ($me -like '*powershell.exe') ('the path of a running process is read ({0})' -f $me)
     # the live check runs over every process quickly (it runs every 2 s)
     $Config=$script:Yum.Config
-    $snapFn=[regex]::Match($wt,'(?ms)^function Get-GameSnapshot \{.*?^\}(?=\r?\n(function |\r?\n|try ))').Value; . ([scriptblock]::Create($snapFn))
-    # 5.28.9 (I5/I6): the snapshot's helpers (an Unreal game anywhere, the title from the folder, choosing one game).
-    foreach($hn in 'Test-UnrealGameName','Get-GameTitleFromPath','Select-GameHit'){ . ([scriptblock]::Create([regex]::Match($wt,('(?ms)^function {0} \{{.*?^\}}' -f $hn)).Value)) }
+    # 5.29.3: all of the worker's functions and start values, as in the app. A list of names missed new helpers, and looking for a
+    # missing one takes about 50 ms for every program.
+    $ast=[Management.Automation.Language.Parser]::ParseInput($wt,[ref]$null,[ref]$null)
+    . ([scriptblock]::Create((@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -or $_ -is [Management.Automation.Language.AssignmentStatementAst] }) | ForEach-Object { $_.Extent.Text }) -join "`n"))
     $script:KnownGameSet=$null; $script:GameFolderCache=New-Object 'System.Collections.Generic.Dictionary[int,string]'
     $sw=[Diagnostics.Stopwatch]::StartNew(); $first=Get-GameSnapshot; $cold=$sw.ElapsedMilliseconds
     $sw.Restart(); [void](Get-GameSnapshot); $warm=$sw.ElapsedMilliseconds
@@ -135,7 +136,9 @@ try{
         try{
             Start-Sleep -Milliseconds 300
             $snap=Get-GameSnapshot
-            $hit=([bool]$snap.Detected -and [int]$snap.ProcessId -eq $pr.Id)
+            # Q-019: detection is off here (only the known names count), so a known game gives its number to leave alone, no name
+            $hit=($null -ne $snap.PSObject.Properties['QuietPid'] -and [int]$snap.QuietPid -eq $pr.Id)
+            Assert-That (-not [bool]$snap.Detected -and -not [string]$snap.ProcessName) ('Detection off: no game is detected or named ("{0}")' -f $case[0])
             Assert-That ($hit -eq $case[1]) ('Minecraft.exe in "{0}" counts as a game: {1} (expect {2})' -f $case[0],$hit,$case[1])
         }finally{ try{ $pr.Kill(); $pr.WaitForExit(3000) | Out-Null }catch{} }
     }
@@ -199,7 +202,7 @@ try{
     $c=$script:Yum.Config
     foreach($k in 'CommunityShareAsked','CommunityGamesSentThrough','CommunityShareFrom','CommunityLastSharedAt','CommunityLastSharedWhat','CommunityShareResults','CommunityEndpoint','CommunitySendDay','CommunitySendCount','CommunityLastGamesSendAt'){ $c[$k]=$null }
     # 5.28.9: one switch. Off: no play session is sent (and here the window is hidden, so nothing is asked either)
-    $c['CommunityEndpoint']='https://results.example.test'; $script:Yum.Window=$null
+    $c['CommunityFirstSendNotice']=$true; $c['CommunityEndpoint']='https://results.example.test'; $script:Yum.Window=$null
     [void](Invoke-YumCommunityAfterGame)
     Assert-That ($script:Posted.Count -eq 0) 'sharing off: play sessions are not sent'
     Assert-That ((Get-YumCommunityLastSharedText) -eq 'Nothing shared yet.') 'Settings: "Nothing shared yet." before the first send'
