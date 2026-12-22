@@ -113,9 +113,9 @@ function Test-YumGamesShareListAgreed {
 }
 
 function Test-YumFirstSendNoticeWaiting {
-    # Q-019 (CEO, 22 Dec 2026): from 5.29.4 on games are noticed with Automatic care off too. Someone who said yes earlier but
+    # Q-019 (CEO, 22 Dec 2026): from 5.29.3 on games are noticed with Automatic care off too. Someone who said yes earlier but
     # from whose PC no game was ever sent sees once what is sent, with "Stop sharing", before the first game goes out. A yes
-    # given in 5.29.4 or later showed all of it already (Set-YumCommunityChoice marks that).
+    # given in 5.29.3 or later showed all of it already (Set-YumCommunityChoice marks that).
     try{
         $c=$script:Yum.Config; $cfg=Get-YumCommunityConfig
         if(-not [bool]$cfg.ShareResults -or $cfg.Endpoint -notmatch '^https://'){ return $false }

@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-# Q-019 (CEO, 22 Dec 2026): from 5.29.4 on games are noticed with Automatic care off too. Someone who said yes to sharing
+# Q-019 (CEO, 22 Dec 2026): from 5.29.3 on games are noticed with Automatic care off too. Someone who said yes to sharing
 # earlier, but from whose PC no game was ever sent, sees once what is sent, with "Stop sharing", before the first game goes out.
 #  1  who gets the notice, and who does not
 #  2  no game is sent before it, not while it is open, and never because of a hidden window or during a game
