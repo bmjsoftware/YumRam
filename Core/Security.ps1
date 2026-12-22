@@ -699,6 +699,14 @@ function New-YumListedExtensionRow {
     return (New-YumSecurityRow 'Browser' $name ([string]$r.State) ('{0}  •  {1}' -f $text,$place) $advice 'openext' ('Open {0} extensions' -f $x.Browser) ([pscustomobject]@{Browser=[string]$x.Browser;Profile=[string]$x.Profile;Id=[string]$x.Id;Name=[string]$x.Name}))
 }
 
+function Get-YumExtListNoteRow {
+    # 5.29.3 (Q-108): says that the list of harmful extensions is an old one, once it could not be updated for two days.
+    param([datetime]$Now=(Get-Date))
+    $h=0; try{ $h=[double](Get-YumExtListFailedHours -Now $Now) }catch{}
+    if($h -lt 48){ return }
+    return (New-YumSecurityRow -Area 'Browser' -Name 'The list of harmful browser extensions is an old one' -State 'Warning' -StateText 'Old list' -Text ('YUMRAM couldn''t update it for {0:N0} days, so newly found harmful extensions may be missing here.' -f [math]::Floor($h/24)) -Advice 'Press Update threat database in Virus scan. YUMRAM also tries again by itself.')
+}
+
 function ConvertTo-YumExtensionRows {
     # -Reasons (id -> reason) and -BadIds are for the tests; without them YUMRAM's own lists are used.
     param([object[]]$Extensions,$BadIds=$null,[hashtable]$Reasons=$null)

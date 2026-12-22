@@ -680,7 +680,7 @@ function Start-YumSecurityLoad {
         param($st,$res) $r=$res | Select-Object -Last 1; if($r){ $st.Privacy=@($r.Privacy | Where-Object { $null -ne $_ }); $st.Exposure=@($r.Exposure | Where-Object { $null -ne $_ }) }; Update-YumSecurityList -State $st
     }
     # 5.22.1: browser extensions - which ones did not come from the official store.
-    Start-YumSecurityJob -State $State -Work { param($a) $x=@(Get-YumBrowserExtensions); $x; 'done' } -Done { param($st,$res) $st['ExtDone']=(@($res | Where-Object { $_ -is [string] }).Count -gt 0); $st.Ext=@(ConvertTo-YumExtensionRows -Extensions @($res | Where-Object { $null -ne $_ -and $_ -isnot [string] })); Update-YumSecurityList -State $st }
+    Start-YumSecurityJob -State $State -Work { param($a) $x=@(Get-YumBrowserExtensions); $x; 'done' } -Done { param($st,$res) $st['ExtDone']=(@($res | Where-Object { $_ -is [string] }).Count -gt 0); $found=@($res | Where-Object { $null -ne $_ -and $_ -isnot [string] }); $st.Ext=@(@(ConvertTo-YumExtensionRows -Extensions $found)+@($(if(@($found | Where-Object { $_.Browser -ne 'Firefox' }).Count){ Get-YumExtListNoteRow }))); Update-YumSecurityList -State $st }
     Start-YumSecurityJob -State $State -Work { param($a) @(Get-YumThreatFindings) } -Done {
         param($st,$res)
         $st.Threats=@($res | Where-Object { $null -ne $_ } | ForEach-Object { ConvertTo-YumThreatRow $_ })
@@ -1423,7 +1423,8 @@ function Invoke-YumClamBackground {
             # 5.28.8 (CEO): with no threat list yet (offline, or a download failed or was refused) it tries again every
             # 30 minutes, so it arrives soon after the PC is back online; otherwise daily, and 6 hours after a failed try.
             $noDb=$false; try{ $noDb=[bool](Get-YumThreatDbMissingNote) }catch{}
-            if(($noDb -or ((Get-Date)-$checked).TotalHours -ge 24) -and ((Get-Date)-$try).TotalHours -ge $(if($noDb){0.5}else{6})){
+            # 5.29.3 (Q-108): also when only the extension list is missing its update.
+            if(($noDb -or ((Get-Date)-$checked).TotalHours -ge 24 -or (Get-YumExtListFailedHours) -gt 0) -and ((Get-Date)-$try).TotalHours -ge $(if($noDb){0.5}else{6})){
                 Set-YumClamAvState -Values @{AutoUpdateTry=(Get-Date).ToString('o')}
                 & $start 'update' { param($a) $r=Update-YumThreatDb; if($r.Success){ Set-YumClamAvState -Values @{ThreatDbChecked=(Get-Date).ToString('o')} }; $r } $null
                 return

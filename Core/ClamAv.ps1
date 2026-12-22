@@ -275,6 +275,39 @@ function Update-YumExtensionReasons {
     return $true
 }
 
+function ConvertFrom-YumListChecksums {
+    # 5.29.3 (Q-108): the published checksum file ("<sha256>  <file>" lines) as a release like the API gives it, so both ways
+    # run the same checks. Only the files YUMRAM knows.
+    param([string]$Text,[string]$Base)
+    $as=New-Object System.Collections.Generic.List[object]
+    foreach($m in [regex]::Matches([string]$Text,'(?m)^([0-9a-fA-F]{64})\s+\*?(yumram-threat-db\.zip|yumram-extensions\.txt|yumram-extension-reasons\.txt)\s*$')){
+        $as.Add([pscustomobject]@{name=$m.Groups[2].Value;size=0;digest=('sha256:'+$m.Groups[1].Value.ToLowerInvariant());browser_download_url=($Base+'/'+$m.Groups[2].Value)})
+    }
+    return [pscustomobject]@{assets=$as.ToArray()}
+}
+
+function Update-YumExtensionLists {
+    # 5.29.3 (Q-108): both extension lists. Returns '' when the list of harmful extensions is the newest one, else why not, and
+    # remembers since when (ExtListFailed), so the Security page can say that the list is an old one.
+    param($Release)
+    $why=''
+    $a=@($Release.assets | Where-Object { [string]$_.name -eq 'yumram-extensions.txt' -and [string]$_.digest -match '^sha256:[0-9a-fA-F]{64}$' })
+    if(-not $a.Count){ $why='GitHub gave no checksum for it.' }
+    else{ try{ [void](Update-YumBadExtensionList -Release $Release) }catch{ $why=ConvertTo-YumPlainError $_ } }
+    try{ [void](Update-YumExtensionReasons -Release $Release) }catch{}   # without it YUMRAM says that it has no reason yet
+    $since=''; try{ $since=[string](Get-YumClamAvState).ExtListFailed }catch{}
+    if(-not $why){ if($since){ Set-YumClamAvState -Values @{ExtListFailed=''} } }
+    elseif(-not $since){ Set-YumClamAvState -Values @{ExtListFailed=(Get-Date).ToString('o')} }
+    return $why
+}
+
+function Get-YumExtListFailedHours {
+    # For how many hours the list of harmful extensions could not be brought up to date (0 = it is).
+    param([datetime]$Now=(Get-Date))
+    try{ $f=[string](Get-YumClamAvState).ExtListFailed; if($f){ return [math]::Max(0.01,($Now-[datetime]$f).TotalHours) } }catch{}
+    return 0
+}
+
 function ConvertTo-YumPlainError {
     # 5.28.6 (GitHub #38): an error as one plain sentence. Offline, the threat database update, the VPN setup, the
     # connection check and the speed test showed .NET text such as 'Exception calling "DownloadString" with "1"
@@ -311,11 +344,10 @@ function Update-YumThreatDb {
     $dest=Get-YumThreatDbFolder
     try{
         [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        $r=$null; $a=$null; $sha=''
+        $r=$null; $a=$null; $sha=''; $ext=''
         try{ $r=Invoke-RestMethod -Uri $script:YumThreatDbApi -Headers @{'User-Agent'='YUMRAM-PC-care';'Accept'='application/vnd.github+json'} -TimeoutSec 30 }catch{ $r=$null }
         if($null -ne $r){
-            try{ [void](Update-YumBadExtensionList -Release $r) }catch{}   # 5.27.8: same release, its own small file
-            try{ [void](Update-YumExtensionReasons -Release $r) }catch{}
+            $ext=Update-YumExtensionLists -Release $r   # 5.27.8: same release, its own small files
             $a=$r.assets | Where-Object { [string]$_.name -eq 'yumram-threat-db.zip' } | Select-Object -First 1
             if($null -eq $a){ return [pscustomobject]@{Success=$false;Changed=$false;Message='The YUMRAM threat database is not published yet.'} }
             if([string]$a.digest -match '^sha256:([0-9a-fA-F]{64})$'){ $sha=$Matches[1].ToLowerInvariant() }
@@ -328,11 +360,13 @@ function Update-YumThreatDb {
             try{ $sumText=$wc.DownloadString($base+'/yumram-threat-db.sha256') } finally { $wc.Dispose() }
             if([string]$sumText -match '(?m)^([0-9a-fA-F]{64})\s+\*?yumram-threat-db\.zip\s*$'){ $sha=$Matches[1].ToLowerInvariant() }
             $a=[pscustomobject]@{browser_download_url=($base+'/yumram-threat-db.zip')}
+            $ext=Update-YumExtensionLists -Release (ConvertFrom-YumListChecksums -Text $sumText -Base $base)   # 5.29.3 (Q-108): this way too
         }
+        $extNote=$(if($ext){' The list of harmful browser extensions was not updated: '+$ext}else{''})
         if(-not $sha){ return [pscustomobject]@{Success=$false;Changed=$false;Message='GitHub gave no SHA-256 for the threat database, so it was not installed.'} }
         $st=Get-YumClamAvState; $have=''; try{ if($st -and $st.PSObject.Properties['ThreatDbSha']){ $have=[string]$st.ThreatDbSha } }catch{}
         $info=Get-YumThreatDbInfo
-        if($have -eq $sha -and $null -ne $info){ return [pscustomobject]@{Success=$true;Changed=$false;Message=('YUMRAM threat database is current ({0} rule files).' -f $info.RuleFiles)} }
+        if($have -eq $sha -and $null -ne $info){ return [pscustomobject]@{Success=$true;Changed=$false;Message=('YUMRAM threat database is current ({0} rule files).' -f $info.RuleFiles)+$extNote} }
         $tmp=Join-Path $env:TEMP ('yum-tdb-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $tmp | Out-Null
         try{
             $zip=Join-Path $tmp 'db.zip'
@@ -348,7 +382,7 @@ function Update-YumThreatDb {
         Set-YumClamAvState -Values @{ThreatDbSha=$sha;ThreatDbChecked=(Get-Date).ToString('o')}
         if($pol.Signed){ Set-YumClamAvState -Values @{ThreatDbBuilt=$pol.Built.ToString('o')} }
         $info=Get-YumThreatDbInfo
-        return [pscustomobject]@{Success=$true;Changed=$true;Message=('YUMRAM threat database {0}: {1} rule files{2}.' -f $info.Version,$info.RuleFiles,$(if([int]$info.Hashes){', {0:N0} malware hashes' -f [int]$info.Hashes}else{''}))}
+        return [pscustomobject]@{Success=$true;Changed=$true;Message=('YUMRAM threat database {0}: {1} rule files{2}.' -f $info.Version,$info.RuleFiles,$(if([int]$info.Hashes){', {0:N0} malware hashes' -f [int]$info.Hashes}else{''}))+$extNote}
     }catch{ return [pscustomobject]@{Success=$false;Changed=$false;Message=('YUMRAM threat database not updated. {0}' -f (ConvertTo-YumPlainError $_))} }   # 5.28.6 (#38): plain words
 }
 function Get-YumCommandFile {
