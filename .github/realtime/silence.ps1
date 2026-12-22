@@ -12,7 +12,8 @@ $as = @{}
 # "nolist": the same normal account, but the place the virus list comes from can't be reached for the first 22 minutes.
 $noList = $Mode -eq 'nolist'; if ($noList) { $Mode = 'user' }
 if ($Mode -eq 'user') { $dir = 'C:\yumtest\YUMRAM'; $CloseAfter = 0; $Seconds = $(if ($noList) { 2400 } else { 780 }) }
-if ($Mode -eq 'nometa') { $CloseAfter = 0; $Seconds = 780 }   # the whole 5.29.0 as usual, only Start-YumProcessMetaWarmup skipped: a comparison, never a pass
+# The comparison for Q-111: the same length and steps with YUMRAM ('full'), without it ('none') and without its look at the running programs ('nometa').
+if ($Mode -in 'none', 'full', 'nometa') { $CloseAfter = 0; $Seconds = 660 }   # the whole 5.29.0 as usual, only Start-YumProcessMetaWarmup skipped: a comparison, never a pass
 $hosts = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'; $saved = [IO.File]::ReadAllText($hosts); $blocked = $false
 function Say([string]$t) { Write-Host ('[{0:HH:mm:ss}] {1}' -f (Get-Date), $t) }
 

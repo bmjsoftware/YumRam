@@ -35,7 +35,7 @@ function Show-Program([string]$Name, $Procs) {
 }
 
 $start = Get-Date; $since = $start.AddSeconds(-5); $lastEvent = 0; $read = 0; $closed = $false; $n = 0; $lastSent = [datetime]::MinValue; $lastState = ''; $rules = 0
-$script:Alert = $null; $lastEnd = 0; $lastSys = 0
+$script:Alert = $null; $lastEnd = 0; $lastSys = 0; $lastLog = ''; $looks = @(); $lastLook = [datetime]::MinValue; $netOld = $null; $netAt = Get-Date
 auditpol /set /subcategory:"{0CCE922C-69AE-11D9-BED3-505054503030}" /success:enable | Out-Null   # this throw-away machine notes each program that ends
 Note ('recorder on its own (PID {0}); {1}' -f $PID, $c.Context) $true
 Send-Queue
@@ -52,6 +52,10 @@ while (((Get-Date) - $start).TotalSeconds -lt [int]$c.Seconds) {
     $lastSys = $e.RecordId; Note ('WINDOWS {0:HH:mm:ss} {1}: {2}' -f $e.TimeCreated, $e.Id, ($e.Message -replace '\s+', ' ')) $true
   }
   if ($fast) { Send-Queue }
+  # Processor load, and what went over the network since the last look.
+  $cpu = '?'; try { $cpu = [string](Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction Stop).PercentProcessorTime } catch { }
+  $net = [double]0; foreach ($i in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) { try { $s = $i.GetIPStatistics(); $net += $s.BytesReceived + $s.BytesSent } catch { } }
+  $kb = 0; $now = Get-Date; if ($null -ne $netOld) { $kb = [int](($net - $netOld) / 1024 / [math]::Max(0.5, ($now - $netAt).TotalSeconds)) }; $netOld = $net; $netAt = $now
   $procs = @(Get-Process -ErrorAction SilentlyContinue)
   $beat = -1; try { $beat = [int]((Get-Date) - (Get-Item -LiteralPath "$Folder\beat.txt" -ErrorAction Stop).LastWriteTime).TotalSeconds } catch { }
   $yum = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='YUMRAM.exe'" -ErrorAction SilentlyContinue | Where-Object { [string]$_.CommandLine -like "*$dir*" -or [string]$_.ExecutablePath -like "$dir*" })
@@ -59,9 +63,13 @@ while (((Get-Date) - $start).TotalSeconds -lt [int]$c.Seconds) {
   $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
   $mem = [int]($os.FreePhysicalMemory / 1024)
   $changed = ($state -replace '\d+ s$', '') -ne ($lastState -replace '\d+ s$', '')
-  $due = $fast -or ((Get-Date) - $lastSent).TotalSeconds -ge 20
-  Note ('{0}; free memory {1} MB, {2} programs' -f $state, $mem, $procs.Count) ($changed -or $due)
-  if ($changed -or $due) { $lastSent = Get-Date }
+  # On the machine: every look. Outside it: every change at once, else one short line every 45 s (every 5 s after an alert)
+  # with the looks of that time, 15 s apart: free MB/processor %/network KB per second, and YUMRAM's last log line.
+  if (((Get-Date) - $lastLook).TotalSeconds -ge $(if ($fast) { 5 } else { 15 })) { $lastLook = Get-Date; $looks += ('{0}/{1}/{2}' -f $mem, $cpu, $kb) }
+  $due = ((Get-Date) - $lastSent).TotalSeconds -ge $(if ($fast) { 5 } else { 45 })
+  Note ('{0}; free memory {1} MB, processor {2} %, network {3} KB/s, {4} programs' -f $state, $mem, $cpu, $kb, $procs.Count) $changed
+  if (-not $changed -and $due) { $queue.Enqueue(('[{0:HH:mm:ss}] same; {1}; {2}' -f (Get-Date), ($looks -join ' '), $lastLog)) }
+  if ($changed -or $due) { $lastSent = Get-Date; $looks = @() }
   $lastState = $state
 
   foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.RecordId -gt $lastEvent } | Sort-Object RecordId)) {
@@ -76,7 +84,7 @@ while (((Get-Date) - $start).TotalSeconds -lt [int]$c.Seconds) {
 
   $log = @(); try { $fs = New-Object IO.FileStream("$dir\YUMRAM.log", 'Open', 'Read', 'ReadWrite'); $sr = New-Object IO.StreamReader($fs); $log = @($sr.ReadToEnd() -split "`r?`n" | Where-Object { $_ }); $sr.Dispose() } catch { }
   while ($read -lt $log.Count) {
-    $t = $log[$read] -replace '^\[\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d)\.\d+\]', '$1'; $read++
+    $t = $log[$read] -replace '^\[\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d)\.\d+\]', '$1'; $read++; $lastLog = $t
     Note ('LOG ' + $t) ($fast -or $t -match '(?i)threat database|guard|scan|provjob|priority|paus|suspend|balance|stopped|trim|network|firewall|proxy|dns' -and $t -notmatch 'Startup phase|Bootstrap')
   }
 

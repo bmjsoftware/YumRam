@@ -1,0 +1,67 @@
+name: q111-compare
+
+# One-off (never merged), 22 Dec 2026, Q-111: why is GitHub's test machine lost after YUMRAM starts as administrator with
+# Defender on? Three ways, both Windows Server versions, three tries each, same length and steps, watched from outside:
+#   none   = without YUMRAM
+#   full   = the published YUMRAM 5.29.0 as it is
+#   nometa = the same YUMRAM without its look at the running programs just after the start (changed on that machine only)
+# A lost machine is "not tested", never a pass, and no run with something left out counts as a pass for the usual start.
+on:
+  push:
+    branches: [ 'pr/check-q111' ]
+
+permissions:
+  contents: read
+  actions: read
+  statuses: write   # a lost machine's own log is gone, so the main lines are also saved with the commit
+
+jobs:
+  watch:
+    name: ${{ matrix.mode }} ${{ matrix.try }}, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        try: [ 1, 2, 3 ]
+        mode: [ 'none', 'full', 'nometa' ]
+        os: [ 'windows-2022', 'windows-2025' ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Eleven minutes, watched from outside
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ matrix.mode }}
+          CONTEXT: ${{ matrix.mode }} ${{ matrix.try }} ${{ matrix.os }}
+        run: |
+          gh run download 51013141011 --repo $env:GITHUB_REPOSITORY --name published --dir "$env:RUNNER_TEMP\pub"   # the published files, already fetched and checked by that run
+          if ($LASTEXITCODE -ne 0) { throw 'The files could not be fetched' }
+          $env:RELAY_TOKEN = $env:GH_TOKEN
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\silence.ps1 -Mode $env:MODE -Protection on -Setup "$env:RUNNER_TEMP\pub\5.29.0\YUMRAM-Setup-5.29.0.exe" -Folder "$env:RUNNER_TEMP\si" -Context $env:CONTEXT
+          exit $LASTEXITCODE
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: q111-${{ matrix.mode }}-${{ matrix.try }}-${{ matrix.os }}
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}\si\recorder.txt
+            ${{ runner.temp }}\si\YUMRAM\YUMRAM.log
+
+  lines:
+    name: The lines kept outside the machines
+    needs: watch
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Print them, one machine after the other
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/statuses?per_page=100" --jq '.[] | [.context, (.id|tostring), .description] | @tsv' | sort -t "$(printf '\t')" -k1,1 -k2,2n | cut -f1,3
