@@ -1,0 +1,129 @@
+﻿#requires -Version 5.1
+# Copyright (C) 2026 BMJ Software
+# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
+# 5.29.3 (Q-021): the Security page says "On" only for protection that is really running, otherwise "not running" and why -
+# in the list and in the status line - and "tries again" only while something really does.
+# Reads and writes nothing outside this process; the guard objects are stand-ins, no decoy file is made.
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+$repoRoot=Split-Path -Parent $PSScriptRoot
+. (Join-Path $repoRoot 'App\Bootstrap.ps1'); Initialize-YumConfig
+$script:Yum.Config.Logging=$false
+function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
+function New-FakeStatus([bool]$On,[bool]$Running,[object[]]$Folders=@()){ [pscustomobject]@{On=$On;Running=$Running;Health='Healthy';Folders=$Folders;Decoys=9;Alarms=0;DecoyRestores=0} }
+
+$realLock=${function:Test-YumNamedLock}; $realAge=${function:Get-YumAppAgeSeconds}; $realGame=${function:Test-YumGameQuiet}
+$script:Elsewhere=$false; $script:AppRuns=$false; $script:Age=3600.0; $script:GameOn=$false
+Set-Item function:script:Test-YumNamedLock -Value { param([string]$Name,[switch]$Semaphore) if($Semaphore){ return $script:Elsewhere }; return $script:AppRuns }
+Set-Item function:script:Get-YumAppAgeSeconds -Value { return $script:Age }
+Set-Item function:script:Test-YumGameQuiet -Value { return $script:GameOn }
+try{
+    $script:Yum.Config['RansomGuard']=$true; $script:Yum.Config['GuardEnabled']=$true; $script:Yum.Config['GuardFiles']=$true
+    $script:Yum['RansomGuardProblem']=$null; $script:Yum['RansomGuardStart']=$null
+
+    # 1. The window's timer: alive, stopped, and busy with a question that waits for an answer.
+    Assert-That (-not (Test-YumWindowTimerStopped)) 'Without a window there is no stopped timer.'
+    $script:Yum.UiTimer=[pscustomobject]@{Name='stand-in'}
+    $script:Yum['WindowTickUtc']=[datetime]::UtcNow.AddSeconds(-5); $script:Yum['WindowTickBusy']=$false
+    Assert-That (-not (Test-YumWindowTimerStopped)) 'A turn 5 seconds ago: alive.'
+    $script:Yum['WindowTickUtc']=[datetime]::UtcNow.AddMinutes(-10)
+    Assert-That (Test-YumWindowTimerStopped) 'No turn for 10 minutes: stopped.'
+    $script:Yum['WindowTickBusy']=$true
+    Assert-That (-not (Test-YumWindowTimerStopped)) 'A turn that is still going on is not a stopped timer.'
+    $script:Yum['WindowTickBusy']=$false
+
+    # 2. Ransomware guard: the list entry.
+    $row=New-YumRansomGuardRow -Status (New-FakeStatus $true $true) -Problem $null -TimerStopped $false
+    Assert-That ($row.State -eq 'Good' -and $row.Text -match '^On: ' -and -not $row.Action) ('Running: {0}' -f $row.Text)
+    $row=New-YumRansomGuardRow -Status (New-FakeStatus $true $false) -Problem $null -TimerStopped $true
+    Assert-That ($row.State -eq 'Warning' -and $row.Text -match '^Not running: ' -and $row.Text -match 'start it again' -and $row.Text -notmatch 'tries again|trying') ('The found case (switched on, never started, timer stopped) is said: {0}' -f $row.Text)
+    $row=New-YumRansomGuardRow -Status (New-FakeStatus $true $true) -Problem $null -TimerStopped $true
+    Assert-That ($row.State -eq 'Warning' -and $row.Text -notmatch '^On: ' -and $row.Text -match 'has stopped') ('Running, but nobody would ask: {0}' -f $row.Text)
+    $row=New-YumRansomGuardRow -Status (New-FakeStatus $true $false) -Problem 'Access is denied.' -TimerStopped $false
+    Assert-That ($row.Text -match '^Not running: Access is denied\. YUMRAM tries again every 10 minutes' -and $row.Action -eq 'ransomon') ('A failed start: why, and that it really tries again: {0}' -f $row.Text)
+    $script:Elsewhere=$true
+    $row=New-YumRansomGuardRow -Status (New-FakeStatus $true $false) -Problem 'another' -TimerStopped $false
+    Assert-That ($row.State -eq 'Good' -and $row.Text -match 'other YUMRAM window') 'Another copy really runs it.'
+    $script:Elsewhere=$false
+    $row=New-YumRansomGuardRow -Status (New-FakeStatus $true $false) -Problem 'another' -TimerStopped $false
+    Assert-That ($row.State -eq 'Warning' -and $row.Text -match '^Not running: ' -and $row.Action -eq 'ransomon') ('The other copy has closed: {0}' -f $row.Text)
+    $script:Yum['RansomGuardStart']=Get-Date
+    $row=New-YumRansomGuardRow -Status (New-FakeStatus $true $false) -Problem $null -TimerStopped $false
+    Assert-That ($row.StateText -eq 'Starting' -and $row.Text -match '^Starting') 'The first seconds: starting.'
+    $script:Yum['RansomGuardStart']=(Get-Date).AddMinutes(-5)
+    $row=New-YumRansomGuardRow -Status (New-FakeStatus $true $false) -Problem $null -TimerStopped $false
+    Assert-That ($row.State -eq 'Warning' -and $row.Text -match '^Not running: it did not start') ('Not for ever "starting": {0}' -f $row.Text)
+    $missed=[pscustomobject]@{Folder='C:\Users\x\Documents';State='Degraded';Detail='too many changes at once';Lost=1}
+    $row=New-YumRansomGuardRow -Status (New-FakeStatus $true $true @($missed)) -Problem $null -TimerStopped $false
+    Assert-That ($row.State -eq 'Warning' -and $row.Text -match 'Documents' -and $row.Text -match 'missed') ('A folder that cannot be watched right now is said: {0}' -f $row.Text)
+    $row=New-YumRansomGuardRow -Status (New-FakeStatus $false $false) -Problem $null -TimerStopped $false
+    Assert-That ($row.Text -match '^Off: ' -and $row.Action -eq 'ransomon') 'Switched off: off, with its button.'
+
+    # 3. The status line says the same.
+    $line=Get-YumRansomGuardOffText -Problem $null -Started $null -TimerStopped $true -Elsewhere $false
+    Assert-That ($line -match 'NOT running' -and $line -match 'start it again' -and $line -notmatch 'tries again|trying') ('Status line, timer stopped: {0}' -f $line)
+    $line=Get-YumRansomGuardOffText -Problem 'Access is denied.' -Started (Get-Date) -TimerStopped $true -Elsewhere $false
+    Assert-That ($line -notmatch 'tries again') ('Nothing tries again once the timer has stopped: {0}' -f $line)
+    $line=Get-YumRansomGuardOffText -Problem $null -Started (Get-Date).AddMinutes(-5) -TimerStopped $false -Elsewhere $false
+    Assert-That ($line -match 'NOT running' -and $line -notmatch 'trying') ('Status line, never started: {0}' -f $line)
+
+    # The message after "Turn on" says what happened, not what was asked for.
+    $script:Yum['RansomGuardProblem']='Access is denied.'; $script:Yum['WindowTickUtc']=[datetime]::UtcNow
+    $said=Get-YumRansomGuardSwitchText; Assert-That ($said -match 'switched on\. Not running: Access is denied' -and $said -notmatch 'guard is on') ('It did not start: {0}' -f $said)
+    $script:Yum['RansomGuardProblem']=$null
+    Assert-That ((Test-YumRansomGuardLate -Started (Get-Date).AddMinutes(-2)) -and -not (Test-YumRansomGuardLate -Started (Get-Date)) -and (Test-YumRansomGuardLate -Started $null)) 'Late after a minute, or when the program has run for long and it was never asked.'
+    foreach($s in 'Starting','FilesStopped','Stopped','AppClosed','AppOpen'){ Assert-That ((Get-YumRealtimeStateText -State $s) -match 'YUMRAM''s own antivirus') ('There is a sentence for {0}.' -f $s) }
+
+    # 4. The guard is found from another runspace too (the Security page's checks run in one), through the shared table.
+    $script:Yum['RansomGuardObject']=[pscustomobject]@{Running=$true;Health='Healthy';Folders=(New-Object System.Collections.ArrayList);Decoys=@(1,2,3);IncidentCount=0;DecoyRestores=0}
+    $ps=[powershell]::Create()
+    try{
+        [void]$ps.AddScript({ param($Root,$Y) foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Security.ps1','Core\RansomGuard.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; (Get-YumRansomGuardStatus).Running }).AddArgument($repoRoot).AddArgument($script:Yum)
+        Assert-That ([bool](@($ps.Invoke())[-1])) 'The background check sees the running guard.'
+    } finally { $ps.Dispose(); $script:Yum['RansomGuardObject']=$null }
+    Assert-That (-not (Get-YumRansomGuardStatus).Running) 'No guard object: not running.'
+
+    # 5. The real-time check.
+    $script:Yum['WindowTickUtc']=[datetime]::UtcNow
+    $watch=@{Watch=[pscustomobject]@{Folders=@('C:\Users\x\Downloads')};Checked=0}
+    $script:Yum.LastGuardTick=Get-Date; $script:Yum['FileGuard']=$watch
+    Assert-That ((Get-YumRealtimeState) -eq 'On') 'It checked just now and watches folders: on.'
+    $av=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Antivirus' })[0]
+    Assert-That ($av.Text -match '^On: ') ('Antivirus entry, running: {0}' -f $av.Text)
+    $gr=@(ConvertTo-YumGuardRows)[0]; Assert-That ($gr.State -eq 'Good' -and $gr.Text -match '^On: ') 'YUMRAM Guard entry, running.'
+    $script:GameOn=$true; $gr=@(ConvertTo-YumGuardRows)[0]; $script:GameOn=$false
+    Assert-That ($gr.Text -match 'once it closes') ('During a game it says that checks wait: {0}' -f $gr.Text)
+    $script:Yum['FileGuard']=$null
+    Assert-That ((Get-YumRealtimeState) -eq 'FilesStopped') 'Programs yes, files no.'
+    $script:Yum.LastGuardTick=(Get-Date).AddMinutes(-30); $script:Yum['FileGuard']=$watch
+    Assert-That ((Get-YumRealtimeState) -eq 'Stopped') 'No check for half an hour: stopped.'
+    $av=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Antivirus' })[0]
+    Assert-That ($av.State -in 'Bad','Warning' -and $av.Text -match '^Not running: ' -and $av.Text -notmatch '^On: ') ('Antivirus entry, stopped: {0}' -f $av.Text)
+    $gr=@(ConvertTo-YumGuardRows)[0]; Assert-That ($gr.State -eq 'Warning' -and $gr.Text -match '^Not running: ') ('YUMRAM Guard entry, stopped: {0}' -f $gr.Text)
+    $script:Age=20.0; Assert-That ((Get-YumRealtimeState) -eq 'Starting') 'Right after the start: starting.'; $script:Age=3600.0
+    $script:Yum['GuardOnAt']=Get-Date; Assert-That ((Get-YumRealtimeState) -eq 'Starting') 'Switched on a moment ago: starting.'; $script:Yum['GuardOnAt']=$null
+    $script:Yum.LastGuardTick=Get-Date; $script:Yum['WindowTickUtc']=[datetime]::UtcNow.AddMinutes(-10)
+    $av=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Antivirus' })[0]
+    Assert-That ($av.State -eq 'Warning' -and $av.Text -match 'shows its warnings has stopped') ('It checks, but its warnings would not be shown: {0}' -f $av.Text)
+    $rg=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Ransomware guard' })[0]
+    Assert-That ($rg.Text -match '^Not running: ') ('Ransomware entry in the same case: {0}' -f $rg.Text)
+    $script:Yum.Config['GuardFiles']=$false; Assert-That ((Get-YumRealtimeState) -eq 'ProgramsOnly') 'New files switched off, programs checked.'; $script:Yum.Config['GuardFiles']=$true
+    $script:Yum.Config['GuardEnabled']=$false; Assert-That ((Get-YumRealtimeState) -eq 'Off') 'Switched off: off.'; $script:Yum.Config['GuardEnabled']=$true
+
+    # 6. The command line: nothing runs in that process, so it says what YUMRAM's own window does.
+    $script:Yum.UiTimer=$null; $script:Yum.LastGuardTick=[datetime]::MinValue; $script:Yum['FileGuard']=$null
+    Assert-That ((Get-YumRealtimeState) -eq 'AppClosed') 'YUMRAM closed.'
+    Assert-That ((New-YumRansomGuardRow -Status (New-FakeStatus $true $false) -Problem $null).Text -match '^Not running: ') 'Closed: the ransomware guard is not running.'
+    $script:AppRuns=$true; $script:Elsewhere=$true
+    Assert-That ((Get-YumRealtimeState) -eq 'AppOpen') 'YUMRAM open.'
+    Assert-That ((New-YumRansomGuardRow -Status (New-FakeStatus $true $false) -Problem $null).State -eq 'Good') 'Open and guarding.'
+} finally {
+    Set-Item function:script:Test-YumNamedLock -Value $realLock; Set-Item function:script:Get-YumAppAgeSeconds -Value $realAge; Set-Item function:script:Test-YumGameQuiet -Value $realGame
+    $script:Yum.UiTimer=$null
+}
+# 7. The real look at a named lock.
+$n='Local\YUMRAM-Test-'+[guid]::NewGuid().ToString('N')
+Assert-That (-not (Test-YumNamedLock -Name $n -Semaphore)) 'A lock nobody holds is not there.'
+$sem=New-Object Threading.Semaphore(1,1,$n); try{ Assert-That (Test-YumNamedLock -Name $n -Semaphore) 'A lock that is held is there.' }finally{ $sem.Dispose() }
+Assert-That ((Get-YumAppAgeSeconds) -gt 0) 'The age of this process.'
+'ProtectionStateTest passed.'

@@ -6,6 +6,13 @@
 
 **About 5.29.2 and 5.29.1:** Microsoft Defender can flag the main file of YUMRAM 5.29.2, and on some PCs that of 5.29.1, and remove it. We have changed how that file is built and how updates run. Before we publish a version, Microsoft Defender checks its files on a clean machine with that day's definitions and Microsoft's cloud check, and it found nothing in 5.29.3. Defender on your PC can still decide differently: we can't promise that it treats 5.29.3 differently on every PC. If Defender removed your copy, run the 5.29.3 installer; your settings are kept. Please leave Defender on. Details: https://github.com/bmjsoftware/YumRam/issues/124
 
+- **YUMRAM's window no longer stops its regular work without a word.** Now and then, while one of the small help texts
+  under the mouse was open, everything the window does by itself could stand still until that text closed: no notices,
+  and when it happened right after the start, no ransomware guard. The cause is fixed. If the window's regular work ever
+  stops for another reason, YUMRAM notices within about a minute and a half, starts it again and writes it in its log.
+- **The Security page says what is really running.** The antivirus, YUMRAM Guard and ransomware guard entries said "On"
+  as soon as they were switched on. They now say "On" only while they really run, and otherwise what is wrong and what
+  to do. Windows' firewall and memory integrity are checked the same way.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.
