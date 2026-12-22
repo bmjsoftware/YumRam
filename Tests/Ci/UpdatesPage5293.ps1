@@ -1,9 +1,11 @@
 #requires -Version 5.1
 # QA, 22 Dec 2026 (Q-034): does the Updates page say "Up to date" when Windows Update could not be asked?
-# GITHUB'S MACHINES ONLY. It stops at once anywhere else. It switches this throwaway machine's Windows Update service off
-# for the second half and puts it back at the end.
+# GITHUB'S MACHINES ONLY. It stops at once anywhere else. It gives this throwaway machine an update server that
+# doesn't answer for the second half, and takes that back at the end.
 #   WORKS    control: the service as it is; what the page shows, next to what Windows itself answers
-#   BROKEN   the service switched off, so the check can't be made; "Up to date" and "0" are then untrue
+#   BROKEN   an update server that doesn't answer (as on a company PC away from work), so the check can't be made; "Up to date" and "0"
+#            are then untrue. (First run, 22 Dec: the service switched off; Windows switched it on again by itself, nothing judged.)
+#   PROGRAMS WinGet's own source blocked in the hosts file: what WinGet says and with which code, and what the programs card shows
 # Needs GuardStatus5290.ps1 and SecurityPage5293.ps1 next to it (the checked reader and the start/stop helpers).
 param(
     [Parameter(Mandatory=$true)][string]$Out,
@@ -71,11 +73,14 @@ try{
     }
 }catch{ Result 'WORKS-control' $false ('error: '+$_.Exception.Message) }
 
-$svc=Get-CimInstance Win32_Service -Filter "Name='wuauserv'"; $mode=[string]$svc.StartMode
+$pol='HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'; $had=Test-Path $pol
 try{
-    Stop-Yum; Set-Service -Name wuauserv -StartupType Disabled; Stop-Service -Name wuauserv -Force -ErrorAction SilentlyContinue; Start-Sleep 5
-    $a=Ask-Windows; Say ('BROKEN: service {0}, {1}; Windows itself answers: {2}' -f (Get-Service wuauserv).Status,(Get-Service wuauserv).StartType,$a.Text)
-    if($a.Ok){ Note 'BROKEN: Windows Update still answers although its service is off; not judged' }
+    if($had){ throw 'this machine already has update rules; nothing changed' }
+    Stop-Yum; New-Item -Path "$pol\AU" -Force | Out-Null
+    foreach($n in 'WUServer','WUStatusServer'){ Set-ItemProperty -Path $pol -Name $n -Value 'http://127.0.0.1:9' }
+    Set-ItemProperty -Path "$pol\AU" -Name UseWUServer -Value 1 -Type DWord; Restart-Service -Name wuauserv -Force; Start-Sleep 5
+    $a=Ask-Windows; Say ('BROKEN: update server that does not answer; Windows itself answers: {0}' -f $a.Text)
+    if($a.Ok){ Note 'BROKEN: Windows Update still answers; not judged' }
     else{
         $r=Read-Page 'BROKEN'
         if($r.Windows -match '^checking'){ Note 'BROKEN: the page was still checking after 4 min; not judged' }
@@ -86,5 +91,22 @@ try{
         }
     }
 }catch{ Result 'BROKEN' $false ('error: '+$_.Exception.Message) }
-finally{ try{ Set-Service -Name wuauserv -StartupType $(if($mode -eq 'Auto'){'Automatic'}else{'Manual'}); Say ('the service is back to '+(Get-Service wuauserv).StartType) }catch{ Note ('the service could not be put back: '+$_.Exception.Message) } }
+finally{ if(-not $had){ try{ Remove-Item -Path $pol -Recurse -Force -ErrorAction Stop; Restart-Service -Name wuauserv -Force; Say 'the update server setting is taken back' }catch{ Note ('the update server setting could not be taken back: '+$_.Exception.Message) } } }
+
+$hosts=Join-Path $env:windir 'System32\drivers\etc\hosts'; $before=[IO.File]::ReadAllText($hosts)
+function Ask-Winget{ $o=@(); $ErrorActionPreference='Continue'; $o=@(& winget upgrade --source winget --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() -and $_ -notmatch '^[\s\-\\|/]+$' }); return [pscustomobject]@{Code=('0x{0:X8}' -f $LASTEXITCODE);Lines=$o.Count;First=(($o | Select-Object -First 4) -join ' / ')} }
+try{
+    if(-not (Get-Command winget -ErrorAction SilentlyContinue)){ Note 'PROGRAMS: no WinGet on this machine; not judged' }
+    else{
+        Stop-Yum; $w=Ask-Winget; Say ('PROGRAMS: source reachable: code {0}, {1} lines: {2}' -f $w.Code,$w.Lines,$w.First)
+        [IO.File]::WriteAllText($hosts,$before.TrimEnd()+"`r`n127.0.0.1 cdn.winget.microsoft.com`r`n127.0.0.1 winget.azureedge.net`r`n"); Clear-DnsClientCache
+        $x=Ask-Winget; Say ('PROGRAMS: source blocked, list from before still there: code {0}, {1} lines: {2}' -f $x.Code,$x.Lines,$x.First)
+        Get-AppxPackage Microsoft.Winget.Source* | Remove-AppxPackage -ErrorAction SilentlyContinue
+        $x=Ask-Winget; Say ('PROGRAMS: source blocked, no list from before: code {0}, {1} lines: {2}' -f $x.Code,$x.Lines,$x.First)
+        $r=Read-Page 'PROGRAMS'
+        if($x.Code -eq '0x00000000' -and $x.Lines -ge $w.Lines){ Note 'PROGRAMS: WinGet still gives its whole list; not judged' }
+        else{ Result 'PROGRAMS' ($r.Programs -ne '0' -and $r.Line -notmatch 'up to date') ('WinGet could not reach its source ({0}); the page must not say 0 or "up to date"; card "{1}", line "{2}"' -f $x.Code,$r.Programs,$r.Line) }
+    }
+}catch{ Result 'PROGRAMS' $false ('error: '+$_.Exception.Message) }
+finally{ try{ [IO.File]::WriteAllText($hosts,$before); Clear-DnsClientCache; Say 'the hosts file is back as it was' }catch{ Note ('the hosts file could not be put back: '+$_.Exception.Message) } }
 Say ('pictures: {0}; QA looks at each one' -f @(Get-ChildItem $pics).Count); Stop-Yum; Finish
