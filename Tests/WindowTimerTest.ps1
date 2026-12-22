@@ -25,9 +25,11 @@ Set-Item function:script:Write-YumLogException -Value { param([string]$Context,$
 
 # 1. Every step of a turn has its own catch: with ALL steps failing, all are still asked, and nothing gets out.
 $body=(Get-Command Invoke-YumWindowTick).ScriptBlock.ToString()
-$steps=@([regex]::Matches($body,'(?m)^\s+try\{ (?:if\([^{}]*\)\{ )?(?:\[void\]\()?((?:Update|Invoke|Start)-Yum\w+)\)?(?: \})? \}catch\{ Write-YumWindowStepError \$_ \}') | ForEach-Object { $_.Groups[1].Value })
+$steps=@([regex]::Matches($body,'(?m)^\s+\$y\[''WindowStep''\]=''\w+''; try\{ (?:if\([^{}]*\)\{ )?(?:\[void\]\()?((?:Update|Invoke|Start)-Yum\w+)\)?(?: \})? \}catch\{ Write-YumWindowStepError \$_ \}') | ForEach-Object { $_.Groups[1].Value })
 Assert-That ($steps.Count -ge 30 -and $steps -contains 'Invoke-YumRansomGuardWatch' -and $steps -contains 'Invoke-YumGuardNotify') ('The steps were found ({0}).' -f $steps.Count)
 Assert-That (@([regex]::Matches($body,'\b(?:Update|Invoke|Start)-Yum\w+')).Count -eq $steps.Count) 'No step stands outside a catch.'
+$named=@([regex]::Matches($body,'\$y\[''WindowStep''\]=''(\w+)''; try\{') | ForEach-Object { $_.Groups[1].Value })
+Assert-That (($named -join ',') -eq (@($steps | ForEach-Object { $_ -replace '^\w+-','' }) -join ',')) 'Every step leaves its own name for the log.'
 $script:Asked=New-Object System.Collections.Generic.List[string]
 foreach($s in $steps){ Set-Item ("function:script:$s") -Value ([scriptblock]::Create("`$script:Asked.Add('$s'); throw 'broken $s'")) }
 $script:Yum['ShowSignal']=$null; $script:Yum.MonitoringActive=$true

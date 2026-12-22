@@ -936,43 +936,44 @@ function Invoke-YumWindowTick {
     # WindowTickUtc / WindowTickBusy tell the rest of YUMRAM that the timer is alive (Test-YumWindowTimerStopped).
     param($Timer)
     $script:Yum['WindowTickUtc']=[datetime]::UtcNow; $script:Yum['WindowTickBusy']=$true; $script:Yum['WindowTicks']=[long]$script:Yum['WindowTicks']+1
+    $y=$script:Yum; $y['WindowStep']='start'   # for the log, when the window stands still (Write-YumWindowStandstill)
     try{
         try{$want=if($script:Yum.Window.IsVisible){[TimeSpan]::FromSeconds([double]$script:Yum.Config.UIRefreshIntervalSeconds)}else{[TimeSpan]::FromSeconds(1)};if($Timer.Interval -ne $want){$Timer.Interval=$want}}catch{ Write-YumWindowStepError $_ }
         try{ $sig=$script:Yum['ShowSignal']; if($null -ne $sig -and $sig.WaitOne(0)){ Show-YumMainWindow } }catch{ Write-YumWindowStepError $_ }
-        try{ Update-YumUiFromSnapshot }catch{ Write-YumWindowStepError $_ }
-        try{ Update-YumCpuBalanceUi }catch{ Write-YumWindowStepError $_ }
-        try{ Update-YumUpdateUi }catch{ Write-YumWindowStepError $_ }
-        try{ Update-YumNoticesUi }catch{ Write-YumWindowStepError $_ }
-        try{ Update-YumSideScanUi }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumDiskAutoCleanIfDue }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumOpenWifiWatch }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumVpnConfigWatch }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumGuardNotify }catch{ Write-YumWindowStepError $_ }
-        try{ Update-YumHealthLink }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumHealthReminder }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumUpdatesBackground }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumStartupWatch }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumScanRequests }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumCliRequests }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumShredRequests }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumPlayRequests }catch{ Write-YumWindowStepError $_ }
-        try{ Update-YumPendingPlay }catch{ Write-YumWindowStepError $_ }
-        try{ Update-YumDiagBanner }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumWarpHealthWatch }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumVpnLivenessWatch }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumOldClamAvCleanup }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumRansomGuardWatch }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumSecurityLiveTick }catch{ Write-YumWindowStepError $_ }
-        try{ Invoke-YumClamBackground }catch{ Write-YumWindowStepError $_ }
-        try{ Update-YumGameWatch }catch{ Write-YumWindowStepError $_ }
-        try{ if([bool]$script:Yum.MonitoringActive){ Invoke-YumVramWatch } }catch{ Write-YumWindowStepError $_ }
-        try{ Update-YumAutoUpdate }catch{ Write-YumWindowStepError $_ }
-        try{ Start-YumIntelligenceDbPreload }catch{ Write-YumWindowStepError $_ }
-        try{ if([bool]$script:Yum.MonitoringActive){ Invoke-YumGameStandbyGuard } }catch{ Write-YumWindowStepError $_ }
-        try{ Start-YumProcessMetaWarmup }catch{ Write-YumWindowStepError $_ }
-        try{ Update-YumCleanupResultUI }catch{ Write-YumWindowStepError $_ }
-        try{ [void](Update-YumReclaimVerification) }catch{ Write-YumWindowStepError $_ }
-        try{ Update-YumReclaimResultUI }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumUiFromSnapshot'; try{ Update-YumUiFromSnapshot }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumCpuBalanceUi'; try{ Update-YumCpuBalanceUi }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumUpdateUi'; try{ Update-YumUpdateUi }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumNoticesUi'; try{ Update-YumNoticesUi }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumSideScanUi'; try{ Update-YumSideScanUi }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumDiskAutoCleanIfDue'; try{ Invoke-YumDiskAutoCleanIfDue }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumOpenWifiWatch'; try{ Invoke-YumOpenWifiWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumVpnConfigWatch'; try{ Invoke-YumVpnConfigWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumGuardNotify'; try{ Invoke-YumGuardNotify }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumHealthLink'; try{ Update-YumHealthLink }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumHealthReminder'; try{ Invoke-YumHealthReminder }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumUpdatesBackground'; try{ Invoke-YumUpdatesBackground }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumStartupWatch'; try{ Invoke-YumStartupWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumScanRequests'; try{ Invoke-YumScanRequests }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumCliRequests'; try{ Invoke-YumCliRequests }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumShredRequests'; try{ Invoke-YumShredRequests }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumPlayRequests'; try{ Invoke-YumPlayRequests }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumPendingPlay'; try{ Update-YumPendingPlay }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumDiagBanner'; try{ Update-YumDiagBanner }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumWarpHealthWatch'; try{ Invoke-YumWarpHealthWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumVpnLivenessWatch'; try{ Invoke-YumVpnLivenessWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumOldClamAvCleanup'; try{ Invoke-YumOldClamAvCleanup }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumRansomGuardWatch'; try{ Invoke-YumRansomGuardWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumSecurityLiveTick'; try{ Invoke-YumSecurityLiveTick }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumClamBackground'; try{ Invoke-YumClamBackground }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumGameWatch'; try{ Update-YumGameWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumVramWatch'; try{ if([bool]$script:Yum.MonitoringActive){ Invoke-YumVramWatch } }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumAutoUpdate'; try{ Update-YumAutoUpdate }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumIntelligenceDbPreload'; try{ Start-YumIntelligenceDbPreload }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumGameStandbyGuard'; try{ if([bool]$script:Yum.MonitoringActive){ Invoke-YumGameStandbyGuard } }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumProcessMetaWarmup'; try{ Start-YumProcessMetaWarmup }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumCleanupResultUI'; try{ Update-YumCleanupResultUI }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumReclaimVerification'; try{ [void](Update-YumReclaimVerification) }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumReclaimResultUI'; try{ Update-YumReclaimResultUI }catch{ Write-YumWindowStepError $_ }
     }finally{ $script:Yum['WindowTickUtc']=[datetime]::UtcNow; $script:Yum['WindowTickBusy']=$false }
 }
 function Set-YumToolTipLimit {

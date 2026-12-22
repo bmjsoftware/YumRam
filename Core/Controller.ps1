@@ -39,6 +39,7 @@ $script:YumControllerWorkerScript = {
         }
         try {
             # 5.29.3 (Q-021): is the window's timer still running? First, so that nothing below can keep it from being asked.
+            try{ Write-YumStartCheck; Write-YumWindowStandstill }catch{}   # log lines only
             try{ Invoke-YumWindowWatch }catch{ try{Write-YumLogException -Context 'Window watch failed' -Exception $_.Exception}catch{} }
             # Manual Free RAM / Deep Reclaim requests run here, off the UI thread (5.3.1).
             $reclaimMode=$null

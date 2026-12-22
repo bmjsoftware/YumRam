@@ -516,6 +516,44 @@ function Invoke-YumFileGuardTick {
     if($fg.Watch.Pending -eq 0 -and -not $fg.Watch.CatchingUp){ Set-YumFileGuardWaiting -Waiting $false }   # nothing waits any more
 }
 
+function Get-YumPcStateText {
+    # For a log line: how busy this PC is now. The processor figure is YUMRAM's last reading, not a new one.
+    $cpu='not read yet'; try{ $s=$script:Yum.TelemetryCache['Snapshot']; if($null -ne $s -and $null -ne $s.CPU){ $cpu='{0:N0} %' -f [double]$s.CPU } }catch{}
+    $free='not read'; try{ $m=Get-YumMemoryTelemetry; if($null -ne $m){ $free='{0:N0} MB' -f ([double]$m.AvailableBytes/1MB) } }catch{}
+    return ('processor {0}, free memory {1}' -f $cpu,$free)
+}
+
+function Write-YumStartCheck {
+    # 5.29.3 (open problems 3 and 31): 30 seconds after YUMRAM started one line says how far it is, and at 60 seconds another
+    # one when the ransomware guard isn't on yet. A test machine that is lost early then still leaves something to go by.
+    param([double]$Age=([datetime]::Now-[Diagnostics.Process]::GetCurrentProcess().StartTime).TotalSeconds)
+    $told=[int]$script:Yum['StartCheckTold']; if($told -ge 2 -or $Age -lt 30 -or ($told -eq 1 -and $Age -lt 60)){ return }
+    $guard=$(if($script:Yum.Config['RansomGuard'] -eq $false){'switched off'}elseif($null -ne $script:Yum['RansomGuardObject']){'on'}elseif([string]$script:Yum['RansomGuardProblem']){'did not start'}elseif([bool]$script:Yum['RansomGuardTried']){'starting'}elseif($null -ne $script:Yum['RansomGuardStart']){'waits for its 20 seconds'}else{'not asked for yet'})
+    if($told -eq 1){ $script:Yum['StartCheckTold']=2; if($guard -in 'on','switched off'){ return } }else{ $script:Yum['StartCheckTold']=$(if($Age -ge 60){2}else{1}) }
+    Write-YumLog ('Start check: {0:N0} s after the start the window''s timer had {1} turns. Ransomware guard: {2}. This PC: {3}.' -f $Age,[long]$script:Yum['WindowTicks'],$guard,(Get-YumPcStateText))
+}
+
+function Write-YumWindowStandstill {
+    # 5.29.3 (open problems 3, 17 and 31): called by the controller worker every second. The window's own meter
+    # (Start-YumUiLagProbe) has a turn every 250 ms; a question that waits for an answer doesn't stop it. With no turn for 5
+    # seconds the window can't react: that goes to the log while it lasts, with what the window was doing, and when it is over.
+    # Before this it was known only afterwards, or never when YUMRAM or the PC was ended meanwhile. Three rounds in a row, so
+    # a PC that just woke up doesn't count. Nothing is changed or restarted here.
+    param([int]$LateMs=5000,[int]$Rounds=3,[int]$MaxNotes=20)
+    $p=$script:Yum['UiLagProbe']; if($null -eq $p){ return }
+    if($null -eq $script:Yum['WindowStill']){ $script:Yum['WindowStill']=@{Rounds=0;Worst=0L;Told=$false;Notes=0} }
+    $s=$script:Yum['WindowStill']; $late=[long]$p.Clock.ElapsedMilliseconds-[long]$p.Last-[long]$p.Interval
+    if($late -lt $LateMs){
+        if($s.Told){ Write-YumLog ('Window: answers again after about {0:N0} s.' -f ($s.Worst/1000)) }
+        $s.Told=$false; $s.Rounds=0; $s.Worst=0L; return
+    }
+    $s.Rounds=[int]$s.Rounds+1; $s.Worst=[Math]::Max([long]$s.Worst,$late)
+    if($s.Told -or $s.Rounds -lt $Rounds -or [int]$s.Notes -ge $MaxNotes){ return }
+    $s.Told=$true; $s.Notes=[int]$s.Notes+1
+    $what=$(if([bool]$script:Yum['WindowTickBusy']){'its regular turn, step '+[string]$script:Yum['WindowStep']}else{'something else than its regular turn (last step '+[string]$script:Yum['WindowStep']+')'})
+    Write-YumLog ('Window: no answer for {0:N0} s. Busy with {1}, page {2}. This PC: {3}.' -f ($late/1000),$what,[string]$script:Yum['CurrentPage'],(Get-YumPcStateText))
+}
+
 function Invoke-YumWindowWatch {
     # 5.29.3 (Q-021): called by the controller worker every second. The window's timer starts the ransomware guard and
     # shows every notice; when it stands still the window looks normal and nothing tells you. So this part, which runs
