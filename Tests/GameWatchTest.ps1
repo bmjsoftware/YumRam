@@ -221,7 +221,7 @@ try{
     function Get-YumCommunityRamGB { 16 }
     function Show-YumToast { param($Kind,$Text,$Seconds) }
     foreach($k in @($c.Keys | Where-Object { $_ -like 'Community*' })){ $c.Remove($k) }
-    $c['CommunityEndpoint']='https://results.example.test'; $c['CommunityShareResults']=$true; $c['CommunityShareAsked']=$true; $c['CommunityGamesListVersion']=$script:YumGamesShareListVersion
+    $c['CommunityEndpoint']='https://results.example.test'; $c['CommunityShareResults']=$true; $c['CommunityShareAsked']=$true; $c['CommunityFirstSendNotice']=$true; $c['CommunityGamesListVersion']=$script:YumGamesShareListVersion
     & $put @(& $ses 60); [void](Remove-YumGameSessions); $r=Send-YumCommunityGamesNow
     Assert-That (-not [bool]$r.Tried -and $script:Sent -eq 0) 'Deleted before the send: not sent.'
     & $put @(& $ses 60)

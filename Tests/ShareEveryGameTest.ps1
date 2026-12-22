@@ -35,7 +35,7 @@ try{
     $script:DialogFails=$false
     function Show-YumCommunityShareDialog { param($Reason,$Games,$Bench,[switch]$ViewOnly,[switch]$ReAsk) if($ReAsk){ $script:Asked++; if(-not $script:DialogFails){ [void](Set-YumShareNoticeShown) } }; return $false }
     $c=$script:Yum.Config
-    $reset={ foreach($k in @($c.Keys | Where-Object { $_ -like 'Community*' })){ $c.Remove($k) }; $c['CommunityEndpoint']='https://results.example.test'; $c['CommunityShareResults']=$true; $c['CommunityShareAsked']=$true; foreach($k in 'CommunityReAskQueued','CommunityReAskOffered','CommunityGamesPending'){ $script:Yum[$k]=$null }; $script:Sent.Clear(); $script:Logged.Clear(); $script:Toasts.Clear(); $script:Asked=0 }
+    $reset={ foreach($k in @($c.Keys | Where-Object { $_ -like 'Community*' })){ $c.Remove($k) }; $c['CommunityEndpoint']='https://results.example.test'; $c['CommunityShareResults']=$true; $c['CommunityShareAsked']=$true; $c['CommunityFirstSendNotice']=$true; foreach($k in 'CommunityReAskQueued','CommunityReAskOffered','CommunityGamesPending'){ $script:Yum[$k]=$null }; $script:Sent.Clear(); $script:Logged.Clear(); $script:Toasts.Clear(); $script:Asked=0 }
     $fields={ param($p) @(@($p.Games)[0].PSObject.Properties.Name) }
 
     # ---- 1: the agreed numbers keep going out; the new ones only after a yes

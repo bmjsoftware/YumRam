@@ -199,7 +199,7 @@ try{
     $c=$script:Yum.Config
     foreach($k in 'CommunityShareAsked','CommunityGamesSentThrough','CommunityShareFrom','CommunityLastSharedAt','CommunityLastSharedWhat','CommunityShareResults','CommunityEndpoint','CommunitySendDay','CommunitySendCount','CommunityLastGamesSendAt'){ $c[$k]=$null }
     # 5.28.9: one switch. Off: no play session is sent (and here the window is hidden, so nothing is asked either)
-    $c['CommunityEndpoint']='https://results.example.test'; $script:Yum.Window=$null
+    $c['CommunityFirstSendNotice']=$true; $c['CommunityEndpoint']='https://results.example.test'; $script:Yum.Window=$null
     [void](Invoke-YumCommunityAfterGame)
     Assert-That ($script:Posted.Count -eq 0) 'sharing off: play sessions are not sent'
     Assert-That ((Get-YumCommunityLastSharedText) -eq 'Nothing shared yet.') 'Settings: "Nothing shared yet." before the first send'
