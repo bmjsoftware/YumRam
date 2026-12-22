@@ -99,9 +99,18 @@ function Set-Block{   # the tunnel on, as after Connect
     $s=New-Object System.ServiceProcess.ServiceController $svcFull; if($s.Status -ne 'Running'){ $s.Start([string[]]@('connect')); $s.WaitForStatus('Running',[TimeSpan]::FromSeconds(30)) }; $s.Dispose()
     for($i=0;$i -lt 20;$i++){ if((Get-Engine) -match 'Connected'){ break }; Start-Sleep 2 }; Say ('VPN on: '+(Get-Engine))
 }
-function Break-Engine{  # ended again and again until Windows no longer restarts it
-    $still=0; for($i=0;$i -lt 60 -and $still -lt 14;$i++){ $id=[int](Get-CimInstance Win32_Service -Filter "Name='$svcFull'").ProcessId; if($id){ Stop-Process -Id $id -Force -ErrorAction SilentlyContinue; $still=0 }else{ $still++ }; Start-Sleep 2 }
-    Say ('engine ended until Windows gave up: '+(Get-Engine)); return ($still -ge 14)
+function Break-Engine{  # an engine that ended and doesn't come back. Windows restarts it after every crash (second run, 22 Dec), so its restart rule is taken away first.
+    $o=Invoke-Native { & sc.exe failure $svcFull reset= 0 actions= '""' }; Say ('restart rule taken away: exit code {0}' -f $LASTEXITCODE)
+    $id=[int](Get-CimInstance Win32_Service -Filter "Name='$svcFull'").ProcessId; if($id){ Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+    $dead=$true; for($i=0;$i -lt 20;$i++){ Start-Sleep 2; if([int](Get-CimInstance Win32_Service -Filter "Name='$svcFull'").ProcessId){ $dead=$false; break } }
+    Say ('engine ended, 40 s watched: '+(Get-Engine)); return $dead
+}
+function Start-Unblock{  # as "Start" in the Services window. The service ends by itself after its work, which Start-Service reports as an error.
+    $c=New-Object System.ServiceProcess.ServiceController 'YumTunnelUnblock'; $said='started'
+    try{ $c.Start() }catch{ $e=$_.Exception; while($e.InnerException){ $e=$e.InnerException }; $said='not started: '+$e.Message }
+    try{ Start-Sleep 1; $c.Refresh(); if($c.Status -ne 'Stopped'){ $c.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30)) } }catch{ $said+='; still running after 30 s' }finally{ $c.Dispose() }
+    $w=Get-CimInstance Win32_Service -Filter "Name='YumTunnelUnblock'"; Say ('"YUMRAM VPN unblock": {0}; now {1}, exit code {2}' -f $said,$w.State,$w.ExitCode)
+    $l=Join-Path $env:ProgramData 'YUMRAM\VpnStatus\YumTunnel-tools.log'; if(Test-Path -LiteralPath $l){ foreach($x in @(Get-Content -LiteralPath $l | Where-Object { $_ -match 'unblock service' } | Select-Object -Last 6)){ Say ('TOOLS LOG '+$x) } }
 }
 function Test-Gone([string]$Case){ $a=Test-Net; Start-Sleep 15; $b=Test-Net; $gone=(-not $a -and -not $b); Say ('{0}: internet there {1}, 15 s later {2}' -f $Case,$a,$b); if(-not $gone){ Note "${Case}: the internet was not gone, so the way back is not judged" }; return $gone }
 function Close-Case([string]$Case,[int]$Took,[string]$What){
@@ -133,7 +142,7 @@ if($ready){
     # ---- WAY-2
     try{
         Stop-Yum; Start-Helper 'WAY-2'; Set-Block; $dead=Break-Engine
-        if(-not $dead){ Note 'WAY-2: Windows kept restarting the engine; not judged' }
+        if(-not $dead){ Note 'WAY-2: the engine came back; not judged' }
         elseif(Test-Gone 'WAY-2'){
             Open-Vpn; $b=$null; for($i=0;$i -lt 16;$i++){ $b=Get-El 'BigOff'; if(Test-Shown $b){ break }; $b=$null; Start-Sleep 5 }
             Say ('WAY-2 page: '+(Get-Words)); Save-Picture 'WAY-2-before'
@@ -144,13 +153,13 @@ if($ready){
     # ---- WAY-3
     try{
         Stop-Yum; Start-Helper 'WAY-3'; Set-Block; $dead=Break-Engine
-        if(-not $dead){ Note 'WAY-3: Windows kept restarting the engine; not judged' }
-        elseif(Test-Gone 'WAY-3'){ $u=@(Get-Service -DisplayName 'YUMRAM VPN unblock' -ErrorAction SilentlyContinue)[0]; if(-not $u){ throw 'Windows has no service "YUMRAM VPN unblock"' }; Start-Service -InputObject $u; $t=Wait-Net 90; Close-Case 'WAY-3' $t 'Services window, "YUMRAM VPN unblock" started' }
+        if(-not $dead){ Note 'WAY-3: the engine came back; not judged' }
+        elseif(Test-Gone 'WAY-3'){ $u=@(Get-Service -DisplayName 'YUMRAM VPN unblock' -ErrorAction SilentlyContinue)[0]; if(-not $u){ throw 'Windows has no service "YUMRAM VPN unblock"' }; Start-Unblock; $t=Wait-Net 90; Close-Case 'WAY-3' $t 'Services window, "YUMRAM VPN unblock" started' }
     }catch{ Result 'WAY-3' $false ('error: '+$_.Exception.Message) }finally{ Restore-Net 'WAY-3' }
     # ---- WAY-4
     try{
         Stop-Yum; Start-Helper 'WAY-4'; Set-Block; $dead=Break-Engine
-        if(-not $dead){ Note 'WAY-4: Windows kept restarting the engine; not judged' }
+        if(-not $dead){ Note 'WAY-4: the engine came back; not judged' }
         elseif(Test-Gone 'WAY-4'){
             $q=[string](Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM').QuietUninstallString; if($q -notmatch '^"([^"]+)"\s*(.*)$'){ throw 'no uninstall entry' }
             $exe=$Matches[1]; $rest=$Matches[2]; $x=Start-Process -FilePath $exe -ArgumentList $rest -PassThru; [void]$x.WaitForExit(180000); $t=Wait-Net 90; Close-Case 'WAY-4' $t 'YUMRAM uninstalled'
@@ -192,17 +201,17 @@ if($ready){
     # ---- WAY-5
     try{
         Start-Helper 'WAY-5'; New-Fresh; Stop-Helper; Start-Helper 'WAY-5'; Set-Block; $dead=Break-Engine
-        if(-not $dead){ Note 'WAY-5: Windows kept restarting the engine; not judged' }
+        if(-not $dead){ Note 'WAY-5: the engine came back; not judged' }
         elseif(-not (Remove-Stuck 'WAY-5')){ Note 'WAY-5: the tunnel was not removed; not judged' }
         elseif(Test-Gone 'WAY-5'){
             Start-Yum; Start-Sleep 20; $self=Test-Net; Result 'SEEN-5' (-not $self) ('tunnel removed, block still on; internet there after YUMRAM was started again: {0}' -f $self); Save-Picture 'WAY-5-yumram'; Stop-Yum
-            if(-not $self){ $u=@(Get-Service -DisplayName 'YUMRAM VPN unblock' -ErrorAction SilentlyContinue)[0]; if(-not $u){ throw 'Windows has no service "YUMRAM VPN unblock"' }; Start-Service -InputObject $u; $t=Wait-Net 90; Close-Case 'WAY-5' $t 'tunnel removed with the block left; Services window, "YUMRAM VPN unblock" started' }
+            if(-not $self){ $u=@(Get-Service -DisplayName 'YUMRAM VPN unblock' -ErrorAction SilentlyContinue)[0]; if(-not $u){ throw 'Windows has no service "YUMRAM VPN unblock"' }; Start-Unblock; $t=Wait-Net 90; Close-Case 'WAY-5' $t 'tunnel removed with the block left; Services window, "YUMRAM VPN unblock" started' }
         }
     }catch{ Result 'WAY-5' $false ('error: '+$_.Exception.Message) }finally{ Restore-Net 'WAY-5' }
     # ---- WAY-6
     try{
         Start-Helper 'WAY-6'; New-Fresh; Stop-Helper; Start-Helper 'WAY-6'; Set-Block; $dead=Break-Engine
-        if(-not $dead){ Note 'WAY-6: Windows kept restarting the engine; not judged' }
+        if(-not $dead){ Note 'WAY-6: the engine came back; not judged' }
         elseif(-not (Remove-Stuck 'WAY-6')){ Note 'WAY-6: the tunnel was not removed; not judged' }
         else{
             Invoke-Uninstall
