@@ -21,7 +21,7 @@
   only for malware and spyware.
 - **Only extensions your browser really has count as installed.** Folders of extensions you removed long ago are now shown
   as left over. Extensions you turned off say so, and the profile has the name your browser shows. If YUMRAM can't
-  read the browser's own list, it says that. "Show its folder" keeps working after the browser updates an extension.
+  read the browser's own list, it says that, on the Browsers card too. "Show its folder" keeps working after the browser updates an extension.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

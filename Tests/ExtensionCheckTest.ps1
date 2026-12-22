@@ -8,6 +8,7 @@ Set-StrictMode -Version Latest
 $repoRoot=Split-Path -Parent $PSScriptRoot
 . (Join-Path $repoRoot 'App\Bootstrap.ps1'); Initialize-YumConfig
 $script:Yum.Config.Logging=$false
+Add-Type -AssemblyName PresentationFramework; . (Join-Path $repoRoot 'UI\SecurityPage.ps1')
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
 $utf8=New-Object Text.UTF8Encoding $false
 $tmp=Join-Path $env:TEMP ('yum-extcheck-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -71,6 +72,12 @@ try{
     Assert-That ($n.Count -eq 1 -and $n['Default'] -eq 'One') 'Profile names; one without a name is left out.'
     $s=Get-YumExtensionStates -ProfileDir $u; Assert-That (-not $s.Known -and $s.Map.Count -eq 0) 'No list: not known, instead of "nothing installed".'
     Set-Prefs $u 'Preferences' ('"{0}":{{"state":1}}' -f $on); $s=Get-YumExtensionStates -ProfileDir $u; Assert-That ($s.Known -and $s.Map[$on] -eq 'On') 'One readable list is enough.'
+    [IO.File]::WriteAllText((Join-Path $u 'Secure Preferences'),'{"protection":{}}',$utf8); $s=Get-YumExtensionStates -ProfileDir $u; Assert-That (-not $s.Known -and $s.Map[$on] -eq 'On') 'QA: "Secure Preferences" without a list: not known, whatever the other file says.'
+    Set-Prefs $u 'Preferences' ('"{0}":{{"ack_prompt_count":1}}' -f $on); $s=Get-YumExtensionStates -ProfileDir $u; Assert-That (-not $s.Known -and $s.Map.Count -eq 0) 'QA: and a note about an extension in the other file: not known.'
+    Set-Prefs $u 'Secure Preferences' ''; $s=Get-YumExtensionStates -ProfileDir $u; Assert-That (-not $s.Known) 'QA: an empty list is no proof.'
+    Set-Prefs $u 'Secure Preferences' ('"{0}":{{"state":2}}' -f $gone); $s=Get-YumExtensionStates -ProfileDir $u; Assert-That (-not $s.Known) 'Only removed ones: no proof either.'
+    Set-Prefs $u 'Secure Preferences' ('"{0}":{{"state":1}}' -f $side); $s=Get-YumExtensionStates -ProfileDir $u; Assert-That ($s.Known -and $s.Map[$side] -eq 'On' -and -not $s.Map.ContainsKey($on)) 'Read, with an installed one: known.'
+    Set-Prefs $u 'Preferences' ('"{0}":{{"state":1}}' -f $on)
     [IO.File]::WriteAllText((Join-Path $u 'Secure Preferences'),'{',$utf8); $s=Get-YumExtensionStates -ProfileDir $u; Assert-That (-not $s.Known -and $s.Map[$on] -eq 'On') 'One of the two is damaged: not known, but what was read counts.'
     $v=@('9.0_0','10.0_0','10.0.1_0','2.5_1' | Sort-Object { Get-YumVersionFolderKey $_ }); Assert-That (($v -join ' ') -eq '2.5_1 9.0_0 10.0_0 10.0.1_0') ('Version folders in the right order ({0}).' -f ($v -join ' '))
     $x=Get-YumExtensionFolderData ([pscustomobject]@{Browser='Edge';Path='C:\x\a\1'}); Assert-That ($x.Folder -eq 'C:\x\a\1' -and $x.Gone -like 'Edge removed or updated it*') 'Without its own folder the version folder is used.'
@@ -82,17 +89,21 @@ try{
         $x=@(Get-YumBrowserExtensions -Roots @{Chrome=$ud}); $rows=@(ConvertTo-YumExtensionRows -Extensions $x -BadIds $bad -Reasons $why)
         Assert-That (@(Find-Row $rows 'Chrome: could not check which extensions are installed').Count -eq 1) ('{0}: YUMRAM says that it could not check.' -f $What)
         $r=(Find-Row $rows 'Chrome: Listed one')[0]; Assert-That ($r.State -eq 'Bad' -and $r.Text -notmatch 'Left-over|still on disk' -and $r.Text -match 'could not check') ('{0}: a listed one stays red ({1}).' -f $What,$r.Text)
+        Assert-That ((Get-YumBrowsersSay -Rows $rows -ToLookAt 1) -eq '1 to look at' -and (Get-YumBrowsersSay -Rows @($rows | Where-Object { $_.State -ne 'Bad' }) -ToLookAt 0) -eq 'Could not check') ('{0}: the card never says "fine".' -f $What)
         $s=(Find-Row $rows 'Chrome extensions')[0]; Assert-That ($s.State -eq 'Info' -and $s.Text -like '2 found:*') ('{0}: "found", not "installed" ({1}).' -f $What,$s.Text)
     }
     & $blind 'Missing files'
     [IO.File]::WriteAllText((Join-Path $def 'Preferences'),'{"extensions":{"settings":{"',$utf8); & $blind 'A damaged file'
     [IO.File]::WriteAllText((Join-Path $def 'Preferences'),'{"browser":{}}',$utf8); & $blind 'A file without the list'
-    Set-Prefs $def 'Preferences' ''
+    Set-Prefs $def 'Preferences' ''; & $blind 'An empty list'
+    [IO.File]::WriteAllText((Join-Path $def 'Secure Preferences'),'{"protection":{}}',$utf8); Set-Prefs $def 'Preferences' ('"{0}":{{"ack_prompt_count":1}}' -f $on); & $blind 'QA: no list in the one, only a note in the other'
+    Remove-Item -LiteralPath (Join-Path $def 'Secure Preferences'); Set-Prefs $def 'Preferences' ('"{0}":{{"state":1}}' -f $on)
     $lock=New-Object IO.FileStream((Join-Path $def 'Preferences'),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     try{ & $blind 'A locked file' }finally{ $lock.Dispose() }
 
     # --- a listed one that is only left over: still a warning, never "installed".
     $x=@(Get-YumBrowserExtensions -Roots @{Chrome=$ud}); $rows=@(ConvertTo-YumExtensionRows -Extensions $x -BadIds $bad -Reasons $why); $r=(Find-Row $rows 'Chrome: Listed one')[0]
+    Assert-That ((Get-YumBrowsersSay -Rows @() -ToLookAt 0) -eq 'No extensions found' -and (Get-YumBrowsersSay -Rows @($rows | Where-Object { $_.State -eq 'Good' -or $_.State -eq 'Info' }) -ToLookAt 0) -eq 'Extensions look fine') 'The card, with every list read.'
     Assert-That ($r.State -eq 'Warning' -and $r.Text -like 'Files of a known harmful extension are still on disk; it is not installed in Chrome*' -and $r.ActionText -eq 'Show folder' -and $r.Advice -match $gone) ('Left-over files of a harmful one: {0}' -f $r.Text)
 
     # --- why it is listed: the right words, nothing more than the list says.
@@ -107,7 +118,8 @@ try{
             Assert-That (($all -match 'password') -eq $harm) ('{0}: passwords only where the reason is about them ({1}).' -f $what,$all)
             if($st -ne 'Left'){ Assert-That (($r.State -eq 'Bad') -eq $harm -and ($r.Text -match 'malicious') -eq $harm -and $r.Action -eq 'openext' -and $r.Text -notmatch '\b[a-p]{32}\b') ('{0}: only malware and spyware are red ({1}).' -f $what,$r.Text) }
             if(-not $harm){ Assert-That ($all -notmatch '(?i)malicious|steal|virus|known harmful') ('{0}: no claim the list does not make ({1}).' -f $what,$all) }
-            if($st -ne 'Left'){ Assert-That (($r.Advice -match 'can contain mistakes\. If you use it and trust it, you can keep it\.') -eq (-not $harm -and $k -ne 'vulnerable')) ('{0}: the fair sentence, never for malware, spyware or an open security hole ({1}).' -f $what,$r.Advice) }
+            Assert-That ($all -notmatch '(?i)harmful\.? *$|make it harmful|say it is harmful|trust it') ('{0}: YUMRAM doesn''t calm anyone on its own account ({1}).' -f $what,$all)
+            if($st -ne 'Left'){ Assert-That (($r.Advice -match 'can contain mistakes\. If you use it, whether to keep it is your decision\.') -eq (-not $harm -and $k -ne 'vulnerable')) ('{0}: the fair sentence, never for malware, spyware or an open security hole ({1}).' -f $what,$r.Advice) }
             Assert-That (($r.Text -match 'turned off') -eq ($st -eq 'Off')) ('{0}: turned off is said, and only then.' -f $what)
         }
     }

@@ -448,12 +448,14 @@ function Get-YumProfileNames {
 function Get-YumExtensionStates {
     # 5.29.3 (Q-012): which extensions this profile really has, from the browser's own list. Only the installed and
     # turned-off state is used, nothing else from those files. Known is $false when a file could not be read or holds no list.
+    # QA: where the browser keeps a "Secure Preferences", the list in there has to be read; notes in the other file are no proof.
+    # A list without one installed extension proves nothing either (browsers bring some of their own).
     param([string]$ProfileDir)
     $map=@{}; $lists=0; $failed=$false
     foreach($n in 'Secure Preferences','Preferences'){
         $f=Join-Path $ProfileDir $n; if(-not [IO.File]::Exists($f)){ continue }
         $d=Read-YumBrowserFile $f; if($null -eq $d){ $failed=$true; continue }
-        $set=Get-YumDictValue (Get-YumDictValue $d 'extensions') 'settings'; if($null -eq $set){ continue }
+        $set=Get-YumDictValue (Get-YumDictValue $d 'extensions') 'settings'; if($null -eq $set){ if($n -eq 'Secure Preferences'){ $failed=$true }; continue }
         $lists++
         foreach($id in @($set.Keys)){
             $e=$set[$id]; $state=Get-YumDictValue $e 'state'; $why=Get-YumDictValue $e 'disable_reasons'
@@ -463,7 +465,7 @@ function Get-YumExtensionStates {
             if($off -or -not $map.ContainsKey([string]$id)){ $map[[string]$id]=$(if($off){'Off'}else{'On'}) }
         }
     }
-    return [pscustomobject]@{Known=($lists -gt 0 -and -not $failed);Map=$map}
+    return [pscustomobject]@{Known=($lists -gt 0 -and $map.Count -gt 0 -and -not $failed);Map=$map}
 }
 
 function Get-YumVersionFolderKey {
@@ -576,15 +578,16 @@ $script:YumExtReasons=@{
     'bundled'=@{State='Warning';Words='On a public list: brings unwanted software along';Why='A public list of unwanted extensions names it for bringing unwanted software along.'}
     'unwanted'=@{State='Warning';Words='On a public list: possibly unwanted';Why='A public list calls it potentially unwanted software.'}
     'vulnerable'=@{State='Warning';Words='On a public list: serious security hole';Why='A public list says it has a critical security hole.'}
-    'policy'=@{State='Warning';Words='On a watch list: removed for a policy violation';Why='A public watch list says it was removed for a policy violation. The list doesn''t say which rule, and that alone doesn''t make it harmful.'}
-    'suspicious'=@{State='Warning';Words='On a watch list: called suspicious';Why='A public watch list calls it suspicious, although the store still had it. The list doesn''t say it is harmful.'}
-    'not-approved'=@{State='Warning';Words='On a watch list: not on the approved list';Why='A public watch list only says that the store has it and that it isn''t on their approved list. It doesn''t say it is harmful.'}
+    'policy'=@{State='Warning';Words='On a watch list: removed for a policy violation';Why='A public watch list says it was removed for a policy violation. The list doesn''t say which rule.'}
+    'suspicious'=@{State='Warning';Words='On a watch list: called suspicious';Why='A public watch list calls it suspicious, although the store still had it. The list gives no other reason.'}
+    'not-approved'=@{State='Warning';Words='On a watch list: not on the approved list';Why='A public watch list only says that the store has it and that it isn''t on their approved list.'}
     'unknown'=@{State='Warning';Words='On a watch list: removed from the store, reason not given';Why='A public watch list says it was removed from the store and that the reason isn''t known.'}
     ''=@{State='Warning';Words='On a public list of harmful or unwanted extensions';Why='A public list of harmful or unwanted extensions names it. YUMRAM doesn''t have the reason yet.'}
 }
 
 function Get-YumExtensionReason {
-    # The list's reason for one extension: the daily file, then the one shipped with YUMRAM. '' when neither has it.
+    # The list's reason for one extension: the daily file, then the one shipped with YUMRAM. '' when neither has it. The shipped
+    # one is as old as this YUMRAM: used only for an extension the daily file doesn't name.
     param([string]$Id,[string[]]$Paths)
     if($Id -notmatch '^[a-p]{32}$'){ return '' }
     if(-not $Paths){
@@ -626,7 +629,7 @@ function New-YumListedExtensionRow {
     $text=[string]$r.Words
     if($state -eq 'Off'){ $text+='  •  turned off' }elseif($state -eq 'Unknown'){ $text+='  •  could not check whether it is installed' }
     $do=('press "Open {0} extensions", find {1} and click Remove.' -f $x.Browser,$x.Name)
-    $advice=$(if($harm){'{0} P{1} Then change passwords you typed while it was installed.' -f $r.Why,$do.Substring(1)}elseif($Reason -eq 'vulnerable'){'{0} If there is no update for it, {1}' -f $r.Why,$do}else{'{0} The list says itself that it can contain mistakes. If you use it and trust it, you can keep it. If not, {1}' -f $r.Why,$do})
+    $advice=$(if($harm){'{0} P{1} Then change passwords you typed while it was installed.' -f $r.Why,$do.Substring(1)}elseif($Reason -eq 'vulnerable'){'{0} If there is no update for it, {1}' -f $r.Why,$do}else{'{0} The list says itself that it can contain mistakes. If you use it, whether to keep it is your decision. If not, {1}' -f $r.Why,$do})
     return (New-YumSecurityRow 'Browser' $name ([string]$r.State) ('{0}  •  {1}' -f $text,$place) $advice 'openext' ('Open {0} extensions' -f $x.Browser) ([pscustomobject]@{Browser=[string]$x.Browser;Profile=[string]$x.Profile;Id=[string]$x.Id;Name=[string]$x.Name}))
 }
 

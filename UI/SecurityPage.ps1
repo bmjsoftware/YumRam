@@ -434,7 +434,7 @@ function Update-YumSecurityList {
         Protection=@{Btn='AreaProtection';Val='AreaProtectionValue';Text={ param($n) if(-not @($State.Checks).Count){'checking…'}elseif($n){'{0} to fix or look at' -f $n}else{'All on'} }}
         Threats=@{Btn='AreaThreats';Val='SumThreat';Text={ param($n) if($null -eq $State['ThreatDone']){'checking…'}elseif($found){'{0} found' -f $found}elseif($low){'Nothing urgent  •  {0} low-risk to look at' -f $low}elseif(@($State.Quarantine).Count){'Nothing found  •  {0} in quarantine' -f @($State.Quarantine).Count}else{'Nothing found'} }}
         Privacy=@{Btn='AreaPrivacy';Val='AreaPrivacyValue';Text={ param($n) if(-not @($State.Privacy).Count){'checking…'}elseif($n){'{0} to look at' -f $n}else{'Nothing unusual'} }}
-        Browsers=@{Btn='AreaBrowsers';Val='AreaBrowsersValue';Text={ param($n) if($null -eq $State['ExtDone']){'checking…'}elseif(-not $State['ExtDone']){'Could not check'}elseif($n){'{0} to look at' -f $n}elseif(-not @($State.Ext).Count){'No extensions found'}else{'Extensions look fine'} }}
+        Browsers=@{Btn='AreaBrowsers';Val='AreaBrowsersValue';Text={ param($n) if($null -eq $State['ExtDone']){'checking…'}elseif(-not $State['ExtDone']){'Could not check'}else{ Get-YumBrowsersSay -Rows @($State.Ext) -ToLookAt $n } }}
     }
     foreach($k in $areas.Keys){
         $a=$areas[$k]; $n=& $count $k
@@ -458,6 +458,16 @@ function Update-YumSecurityList {
         if(@($State.Quarantine).Count){ $parts+=('{0} in quarantine' -f @($State.Quarantine).Count) }
         $ui.Details.Text=('{0}  •  {1:T}' -f ($parts -join '  •  '),(Get-Date))
     }
+}
+
+function Get-YumBrowsersSay {
+    # The Browsers card, once the check is done. "Look fine" only when every browser's own list could be read (QA).
+    param([object[]]$Rows,[int]$ToLookAt)
+    $blind=@($Rows | Where-Object { $null -ne $_ -and [string]$_.Name -like '*: could not check which extensions are installed' }).Count
+    if($ToLookAt){ return ('{0} to look at' -f $ToLookAt) }
+    if($blind){ return 'Could not check' }
+    if(-not @($Rows | Where-Object { $null -ne $_ }).Count){ return 'No extensions found' }
+    return 'Extensions look fine'
 }
 
 function New-YumScanFindRow {
