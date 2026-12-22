@@ -257,15 +257,57 @@ function Get-YumNetworkSeen {
     return ((@($up)+@($web)) -join '|')
 }
 
-function Get-YumVpnStatus {
-    # Connected VPN tunnels (any brand) and VPN apps installed but not connected.
+function Get-YumWebSources {
+    # 5.29.3 (Q-109): the PC's own address Windows would use for websites, asked for a few addresses spread over the internet
+    # (some VPNs carry only part of it). A connected UDP socket sends nothing. V6 is '' when there is no IPv6 way out.
+    $ask={ param([Net.Sockets.AddressFamily]$Family,[string]$To)
+        $s=$null
+        try{ $s=New-Object Net.Sockets.Socket($Family,[Net.Sockets.SocketType]::Dgram,[Net.Sockets.ProtocolType]::Udp); $s.Connect($To,443); ([string]$s.LocalEndPoint.Address -split '%')[0] }catch{ '' }finally{ if($null -ne $s){ $s.Dispose() } }
+    }
+    $v4=@(foreach($to in '23.1.1.1','52.1.1.1','104.16.1.1','142.250.1.1','151.101.1.1','199.1.1.1'){ & $ask ([Net.Sockets.AddressFamily]::InterNetwork) $to })
+    return [pscustomobject]@{V4=@($v4 | Where-Object { $_ });V6=[string](& $ask ([Net.Sockets.AddressFamily]::InterNetworkV6) '2606:4700:4700::1111')}
+}
+
+function Get-YumUpAdapters {
+    # The connections that are up, with their own addresses.
+    return @(foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
+        if([string]$n.OperationalStatus -ne 'Up'){ continue }
+        $ip=$null; try{ $ip=$n.GetIPProperties() }catch{}
+        [pscustomobject]@{Name=[string]$n.Name;Description=[string]$n.Description;Type=[string]$n.NetworkInterfaceType;Addresses=@(if($ip){ $ip.UnicastAddresses | ForEach-Object { ([string]$_.Address -split '%')[0] } })}
+    })
+}
+
+function Get-YumVpnReach {
+    # Pure (tested): do websites go through a VPN that is up? 'All', 'Part', 'None', 'Unknown', or 'AllButIPv6': IPv4 goes
+    # through it, and IPv6 has a way around it. '' = no VPN is up.
+    param([object[]]$Adapters,$Sources)
+    $vpn=@($Adapters | Where-Object { $null -ne $_ -and (Get-YumVpnAdapterKind -Text ('{0} {1}' -f $_.Name,$_.Description) -Type ([string]$_.Type)) -eq 'Vpn' })
+    if(-not $vpn.Count){ return '' }
+    $own=@($vpn | ForEach-Object { if($_.PSObject.Properties['Addresses']){ $_.Addresses } } | Where-Object { $_ })
+    $v4=@(if($null -ne $Sources){ $Sources.V4 | Where-Object { $_ } })
+    if(-not $own.Count -or -not $v4.Count){ return 'Unknown' }
+    $through=@($v4 | Where-Object { $own -contains $_ }).Count
+    if($through -eq 0){ return 'None' }
+    if($through -lt $v4.Count){ return 'Part' }
+    if([string]$Sources.V6 -and $own -notcontains [string]$Sources.V6){ return 'AllButIPv6' }
+    return 'All'
+}
+
+function Get-YumVpnWebReach { try{ return (Get-YumVpnReach -Adapters @(Get-YumUpAdapters) -Sources (Get-YumWebSources)) }catch{ return 'Unknown' } }
+
+function Get-YumVpnStatus {    # Connected VPN tunnels (any brand) and VPN apps installed but not connected.
     # 5.28.6 (GitHub #38): -Adapters (@{Name;Description;Type}) and -Programs let the tests pass their own. Tailscale /
     # ZeroTier alone are an Info line (a private network), never "Connected".
-    param([object[]]$Adapters=$null,[object[]]$Programs=$null)
+    # 5.29.3 (Q-109): a VPN that is up is Good only when websites really go through it (a work VPN carries only work).
+    # -Sources: see Get-YumWebSources; made-up adapters without it are only named, not judged. -Conn: the last connection check -
+    # when it found no IPv6, nothing goes around the VPN that way.
+    param([object[]]$Adapters=$null,[object[]]$Programs=$null,$Sources=$null,$Conn=$null)
     $rows=@()
-    $up=@(); $priv=@()
+    $up=@(); $priv=@(); $reach='All'
     try{
-        if($null -eq $Adapters){ $Adapters=@([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { [string]$_.OperationalStatus -eq 'Up' } | ForEach-Object { [pscustomobject]@{Name=[string]$_.Name;Description=[string]$_.Description;Type=[string]$_.NetworkInterfaceType} }) }
+        if($null -eq $Adapters){ $Adapters=@(Get-YumUpAdapters); if($null -eq $Sources){ $Sources=Get-YumWebSources } }
+        if($null -ne $Sources){ $reach=Get-YumVpnReach -Adapters $Adapters -Sources $Sources }
+        if($reach -eq 'AllButIPv6' -and $null -ne $Conn -and $Conn.PSObject.Properties['Ip6'] -and [bool]$Conn.Ok -and -not [string]$Conn.Ip6){ $reach='All' }
         foreach($n in @($Adapters)){
             $t=('{0} {1}' -f $n.Name,$n.Description)
             switch(Get-YumVpnAdapterKind -Text $t -Type ([string]$n.Type)){
@@ -280,7 +322,15 @@ function Get-YumVpnStatus {
     try{ if($null -eq $Programs){ $Programs=@(Get-YumInstalledPrograms) }; foreach($p in @($Programs)){ foreach($v in $script:YumSecurityVpnApps){ if([string]$p.Name -match $v.M){ $apps+=[pscustomobject]@{Name=$v.N;Exe=[string]$p.DisplayIcon;Location=[string]$p.InstallLocation} } } } }catch{}
     $apps=@($apps | Sort-Object Name -Unique)
     if($up.Count){
-        $rows+=New-YumSecurityRow 'Network' 'VPN' 'Good' ('Connected: {0}.' -f (($up | Select-Object -Unique) -join ', ')) $script:YumSecurityAdvice.Vpn
+        $names=(($up | Select-Object -Unique) -join ', ')
+        $say=$(switch($reach){
+            'Part'{ @('Info','Part of traffic',' Only part of what this PC sends goes through it. Some websites use your normal connection.') }
+            'None'{ @('Info','Not for websites',' Websites do not go through it, they use your normal connection. That is usual for a work or school VPN.') }
+            'AllButIPv6'{ @('Info','Check IPv6',' Websites go through it, but this PC also has an IPv6 connection beside it. Many VPN apps block that themselves. Press "Check my connection" to be sure.') }
+            'Unknown'{ @('Info','Not sure',' YUMRAM could not see whether websites go through it. Press "Check my connection".') }
+            default{ @('Good','Good','') }
+        })
+        $rows+=New-YumSecurityRow 'Network' 'VPN' $say[0] (('Connected: {0}.' -f $names)+$say[2]) $script:YumSecurityAdvice.Vpn -StateText $say[1] -Data ([pscustomobject]@{Reach=$reach})
     } elseif($apps.Count){
         $rows+=New-YumSecurityRow 'Network' 'VPN' 'Info' (('Not connected. {0} is installed too.' -f (($apps | ForEach-Object Name) -join ', '))+$privNote) ('Connect on public Wi-Fi (cafés, hotels, airports) or whenever you want privacy. '+$script:YumSecurityAdvice.Vpn) 'openvpn' 'Open YUMRAM VPN ›'
     } elseif($priv.Count){

@@ -69,13 +69,33 @@ function Get-YumVpnRowGroup {
     return 'Network'
 }
 
-function Update-YumVpnHero {
-    # VPN page banner: connected or not, and the one button that matters most right now.
+function Test-YumVpnRowConnected {
+    # A line of another VPN app that is on - also one that doesn't carry websites (Get-YumVpnStatus puts Reach in Data).
+    param($Row)
+    if($null -eq $Row){ return $false }
+    if([string]$Row.State -eq 'Good'){ return $true }
+    return ($Row.PSObject.Properties['Data'] -and $null -ne $Row.Data -and $Row.Data.PSObject.Properties['Reach'] -and [string]$Row.Data.Reach)
+}
+
+function Get-YumOtherVpnSay {
+    # 5.29.3 (Q-109): the big line for another VPN app that is on. "Protected" only when websites go through it and the last
+    # connection check found no leak. $null = no other VPN app is on.
+    param([hashtable]$State)
+    $row=@($State['VpnApp'] | Where-Object { Test-YumVpnRowConnected -Row $_ } | Select-Object -First 1)
+    if(-not $row.Count){ return $null }
+    $leak=@($State['Net'] | Where-Object { $null -ne $_ -and [string]$_.Name -eq 'What websites see' -and [string]$_.State -eq 'Bad' } | Select-Object -First 1)
+    if($leak.Count){ return [pscustomobject]@{Head='Your VPN app is leaking';Text=[string]$leak[0].Text;Color='Warning'} }
+    if([string]$row[0].State -eq 'Good'){ return [pscustomobject]@{Head='Protected by your VPN app';Text=[string]$row[0].Text;Color='Success'} }
+    $head=$(switch([string]$row[0].Data.Reach){ 'Part'{'Your VPN app covers only part of your traffic'}; 'None'{'Your VPN app doesn''t cover websites'}; default{'Your VPN app is connected'} })
+    return [pscustomobject]@{Head=$head;Text=[string]$row[0].Text;Color='Brand'}
+}
+
+function Update-YumVpnHero {    # VPN page banner: connected or not, and the one button that matters most right now.
     param([hashtable]$State)
     $ui=$State.Ui
     $wg=@($State['Wg'] | Where-Object { $null -ne $_ })
     $on=@($wg | Where-Object { [string]$_.Action -eq 'wgdisconnect' })
-    $other=@($State['VpnApp'] | Where-Object { $null -ne $_ -and $_.State -eq 'Good' -and -not $on.Count })
+    $other=@($State['VpnApp'] | Where-Object { $null -ne $_ -and ($_.State -eq 'Good' -or (Test-YumVpnRowConnected -Row $_)) -and -not $on.Count })
     $warp=@($wg | Where-Object { [string]$_.Action -eq 'warpon' })
     $first=@($wg | Where-Object { [string]$_.Action -eq 'wgconnect' } | Select-Object -First 1)
     $place=@($State['Net'] | Where-Object { $null -ne $_ -and [string]$_.Name -eq 'This network' } | Select-Object -First 1)
@@ -110,9 +130,10 @@ function Update-YumVpnHero {
         $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource($(if($reach -eq 'All'){'Success'}else{'Brand'}))
         $ui.HeroAct.Content='Disconnect'; $ui.HeroAct.Tag=$on[0]; $ui.HeroAct.Visibility='Visible'
     } elseif($other.Count){
-        $ui.SumState.Text='Protected by your VPN app'
-        $ui.SumFix.Text=[string]$other[0].Text
-        $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource('Success')
+        $say=Get-YumOtherVpnSay -State $State
+        $ui.SumState.Text=$say.Head
+        $ui.SumFix.Text=$say.Text
+        $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource($say.Color)
     } elseif(-not $wg.Count -and -not @($State['Net']).Count){
         $ui.SumState.Text='Checking your connection…'; $ui.SumFix.Text=''
         $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource('Brand')
@@ -158,7 +179,7 @@ function Update-YumVpnSimple {
     $wg=@($State['Wg'] | Where-Object { $null -ne $_ })
     $places=@(Get-YumVpnPlaces -WgRows $wg)
     $on=@($places | Where-Object { $_.On } | Select-Object -First 1)
-    $other=@($State['VpnApp'] | Where-Object { $null -ne $_ -and $_.State -eq 'Good' -and -not $on.Count })
+    $other=@($State['VpnApp'] | Where-Object { (Test-YumVpnRowConnected -Row $_) -and -not $on.Count })
     $loading=(-not $wg.Count -and -not @($State['Net']).Count)
     # Location: rebuilt only when the choices change, so a choice is never lost while the page refreshes.
     $labels=(@($places | ForEach-Object { $_.Label }) -join '|')
@@ -204,7 +225,7 @@ function Update-YumVpnSimple {
         $ui.BigPower.Background=$ui.BigState.TryFindResource('Accent'); $ui.BigPower.Foreground=(Get-YumBrush '#FFFFFE')   # OnAccent (#5): white only where it reads on the theme's accent
         $ui.BigPowerText.Text=$(if($State['WgConnectingNow']){'Connecting…'}else{'Connect'})
         if($loading){ $ui.BigState.Text='Checking your connection…'; $ui.BigSub.Text='' }
-        elseif($other.Count){ $ui.BigState.Text='Protected by your VPN app'; $ui.BigSub.Text=[string]$other[0].Text }
+        elseif($other.Count){ $say=Get-YumOtherVpnSay -State $State; $ui.BigState.Text=$say.Head; $ui.BigSub.Text=$say.Text }
         elseif(-not $places.Count){ $ui.BigState.Text='VPN not available'; $ui.BigSub.Text='Switch to Detailed view to add a VPN.' }
         else{
             $ui.BigState.Text='You''re not protected'
@@ -402,7 +423,7 @@ function Update-YumSecurityList {
         # Another VPN app: shown when it is installed or connected - not "no VPN installed" (the free VPN is right
         # there) and not when the connected adapter is just one of YUMRAM's own tunnels.
         $ours=@($State['Wg'] | Where-Object { [string]$_.Action -eq 'wgdisconnect' }).Count
-        $app=@($State['VpnApp'] | Where-Object { $null -ne $_ -and [string]$_.Action -ne 'openvpn' -and -not ($_.State -eq 'Good' -and $ours) })
+        $app=@($State['VpnApp'] | Where-Object { $null -ne $_ -and [string]$_.Action -ne 'openvpn' -and -not ($ours -and (Test-YumVpnRowConnected -Row $_)) })
         $rows=@(@($State['Wg'])+@($app)+@($State['Net'])+@($State['Speed'])+@($State['Dns'])+@($State['AdBlock']) | Where-Object { $null -ne $_ })
         foreach($r in $rows){ $r | Add-Member -NotePropertyName Group -NotePropertyValue (Get-YumVpnRowGroup $r) -Force }
         $order=@{'Your VPN'=0;'Network'=1;'Settings'=2}
@@ -578,7 +599,7 @@ function Start-YumVpnNetworkLoad {
     # The VPN page's lines about this network and other VPN apps. -Quiet: a re-check by itself, the page isn't shown as busy.
     param([hashtable]$State,[switch]$Quiet)
     $State['NetSeen']=Get-YumNetworkSeen
-    Start-YumSecurityJob -State $State -Quiet:$Quiet -Argument $State['Conn'] -Work { param($c) $pl=Get-YumNetworkPlace; $tun=@(Get-YumVpnTunnels); $vst=Get-YumVpnState; [pscustomobject]@{Net=@(New-YumVpnRows -Place $pl -Tunnels $tun -Conn $c -HomeOrgs @($vst.HomeOrgs) -HomeDns @($vst.HomeDns));App=@(Get-YumVpnStatus)} } -Done {
+    Start-YumSecurityJob -State $State -Quiet:$Quiet -Argument $State['Conn'] -Work { param($c) $pl=Get-YumNetworkPlace; $tun=@(Get-YumVpnTunnels); $vst=Get-YumVpnState; [pscustomobject]@{Net=@(New-YumVpnRows -Place $pl -Tunnels $tun -Conn $c -HomeOrgs @($vst.HomeOrgs) -HomeDns @($vst.HomeDns) -Reach (Get-YumVpnWebReach));App=@(Get-YumVpnStatus -Conn $c)} } -Done {
         param($st,$res) $r=$res | Select-Object -Last 1; if($r){ $st.Net=@($r.Net | Where-Object { $null -ne $_ }); $st.VpnApp=@($r.App | Where-Object { $null -ne $_ }) }; Update-YumSecurityList -State $st
     }
 }
@@ -592,7 +613,7 @@ function Invoke-YumVpnLiveTick {
     $changed=($Seen -and $null -ne $State['NetSeen'] -and [string]$State['NetSeen'] -ne $Seen)
     if($changed){
         # What was true for the old connection is not shown any more: the other VPN app's "connected", and what websites saw.
-        $State['Conn']=$null; $State.VpnApp=@($State['VpnApp'] | Where-Object { $null -ne $_ -and [string]$_.State -ne 'Good' })
+        $State['Conn']=$null; $State.VpnApp=@($State['VpnApp'] | Where-Object { $null -ne $_ -and -not (Test-YumVpnRowConnected -Row $_) })
         Update-YumSecurityList -State $State
         Start-YumVpnNetworkLoad -State $State -Quiet
     }
@@ -1219,7 +1240,7 @@ function Invoke-YumSecurityAction {
             }
             'vpncheck' {
                 $ui.Details.Text='Checking what websites see and who answers your name lookups (DNS)…'; $State.Message=''
-                Start-YumSecurityJob -State $State -Work { param($a) [pscustomobject]@{Conn=(Get-YumPublicConnection);Tunnels=@(Get-YumVpnTunnels);Place=(Get-YumNetworkPlace)} } -Done {
+                Start-YumSecurityJob -State $State -Work { param($a) $cn=Get-YumPublicConnection; [pscustomobject]@{Conn=$cn;Tunnels=@(Get-YumVpnTunnels);Place=(Get-YumNetworkPlace);Reach=(Get-YumVpnWebReach);App=@(Get-YumVpnStatus -Conn $cn)} } -Done {
                     param($st,$res) $r=$res | Select-Object -First 1; if($null -eq $r){ return }
                     $vs=Get-YumVpnState; $homes=@($vs.HomeOrgs | Where-Object { $_ }); $homeDns=@($vs.HomeDns | Where-Object { $_ })
                     # Without a VPN, the provider websites see is yours: remember it to spot a leak later.
@@ -1232,7 +1253,8 @@ function Invoke-YumSecurityAction {
                         if($newHomes.Count -ne $homes.Count -or $newDns.Count -ne $homeDns.Count -or @(Compare-Object $newDns $homeDns).Count){ $homes=$newHomes; $homeDns=$newDns; Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=$homes;HomeDns=$homeDns;WarnedWifi=@($vs.WarnedWifi)}) }
                     }
                     $st.Conn=$r.Conn
-                    $st.Net=@(New-YumVpnRows -Place $r.Place -Tunnels $r.Tunnels -Conn $r.Conn -HomeOrgs $homes -HomeDns $homeDns)
+                    $st.Net=@(New-YumVpnRows -Place $r.Place -Tunnels $r.Tunnels -Conn $r.Conn -HomeOrgs $homes -HomeDns $homeDns -Reach ([string]$r.Reach))
+                    if([string]$st['Mode'] -eq 'Vpn'){ $st.VpnApp=@($r.App | Where-Object { $null -ne $_ }) }
                     $v=Get-YumVpnVerdict -Conn $r.Conn -Tunnels $r.Tunnels -HomeOrgs $homes -HomeDns $homeDns
                     $st.Message=$v.Text; $st.Ui.Details.Text=$v.Text
                     Update-YumSecurityList -State $st
@@ -1572,9 +1594,11 @@ function Invoke-YumOpenWifiWatch {
         $script:Yum['WifiWatchBusy']=$true; $script:Yum['WifiWatchBusyAt']=Get-Date
         Start-YumSecurityJob -State @{Jobs=0;Sig=$sig} -Quiet -Argument ([pscustomobject]@{Auto=[bool]$auto}) -Work { param($a)
             $pl=Get-YumNetworkPlace
-            $o=[pscustomobject]@{Place=$pl;VpnUp=$false;Tried=$false;Tunnel=$null;Ok=$false;Off=$false}
+            $o=[pscustomobject]@{Place=$pl;VpnUp=$false;Part=$false;Tried=$false;Tunnel=$null;Ok=$false;Off=$false}
             if(-not $pl.Open){ return $o }
-            if(@(Get-YumVpnTunnels).Count){ $o.VpnUp=$true; return $o }
+            # 5.29.3 (Q-109): a VPN that doesn't carry websites (work, school) is no protection here. It stays as it is - no second
+            # VPN is started on top of it - but you are told.
+            if(@(Get-YumVpnTunnels).Count){ if((Get-YumVpnWebReach) -in 'Part','None'){ $o.Part=$true }else{ $o.VpnUp=$true }; return $o }
             if(-not $a.Auto){ return $o }
             # 5.27.5: connect your own tunnel by itself (no prompt). It counts only once traffic flows; a server that never
             # answers is switched off again so the kill switch does not leave you without internet.
@@ -1623,9 +1647,10 @@ function Complete-YumOpenWifiWatch {
     if($warned -contains $wifi){ return }
     Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=@($vs.HomeOrgs);HomeDns=@($vs.HomeDns);WarnedWifi=@(@($warned)+@($wifi) | Select-Object -Last 50)})
     $msg=('"{0}" is an open Wi-Fi (no password) and no VPN is on. Anyone nearby can read what is not encrypted - connect your VPN first.' -f $wifi)
+    if($Result.PSObject.Properties['Part'] -and [bool]$Result.Part){ $msg=('"{0}" is an open Wi-Fi (no password), and the VPN that is on does not carry all of your traffic. Anyone nearby can read what is not encrypted.' -f $wifi) }   # 5.29.3 (Q-109)
     try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text ($msg+' Click to open the VPN page, then press Connect.') -Warning -OnClick 'vpn' }catch{}   # 5.28.9 (TODO 170): opens the VPN page
     try{ Show-YumToast -Text ('Open Wi-Fi "{0}" - turn on your VPN' -f $wifi) }catch{}
-    try{ Write-YumLog 'Warned: this PC joined an open Wi-Fi network (no password) with no VPN on.' }catch{}
+    try{ Write-YumLog ("Warned: this PC joined an open Wi-Fi network (no password) with "+$(if($Result.PSObject.Properties['Part'] -and [bool]$Result.Part){'a VPN on that does not carry all traffic.'}else{'no VPN on.'})) }catch{}
 }
 
 # ------------------------------------------------------------------ 5.27.5: YUMRAM Guard

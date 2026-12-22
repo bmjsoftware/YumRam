@@ -17,6 +17,9 @@
 - **The VPN page follows by itself.** After another VPN app was switched off, it kept saying "Protected by your VPN app" until
   you pressed Check again. While the page is open, it now notices such a change within a few seconds. It also shows by itself
   when YUMRAM's own VPN stops or starts answering.
+- **"Protected by your VPN app" only when websites go through it.** A work or school VPN often carries only work traffic,
+  and YUMRAM still said you were protected. The VPN page now asks Windows which way websites take and says when they use
+  your normal connection. The warning about open Wi-Fi now also comes when only such a VPN is on.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

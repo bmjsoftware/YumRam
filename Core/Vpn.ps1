@@ -314,13 +314,14 @@ function Get-YumVpnVerdict {
 
 function New-YumVpnRows {
     # Rows for the Security page's Network area (besides the VPN row from Get-YumVpnStatus).
-    param($Place,[string[]]$Tunnels,$Conn=$null,[string[]]$HomeOrgs=@(),[string[]]$HomeDns=@())
+    # 5.29.3 (Q-109): -Reach (Get-YumVpnWebReach): on open Wi-Fi a VPN that doesn't carry websites is no protection.
+    param($Place,[string[]]$Tunnels,$Conn=$null,[string[]]$HomeOrgs=@(),[string[]]$HomeDns=@(),[string]$Reach='')
     $rows=@()
     if($Place -and $Place.Online){
         $kind=if($Place.Wifi){ if($Place.Open){'open Wi-Fi - no password'}else{'Wi-Fi with a password'} }else{'wired / other network'}
-        $st=if($Place.Open -and -not @($Tunnels).Count){'Warning'}else{'Good'}
+        $st=if($Place.Open -and (-not @($Tunnels).Count -or $Reach -in 'Part','None')){'Warning'}else{'Good'}
         $txt=('{0}: {1}{2}' -f $(if($Place.Name){$Place.Name}else{'This network'}),$kind,$(if($Place.Category -eq 'Public'){' • Windows treats it as public (other devices cannot see this PC)'}else{''}))
-        $adv=if($st -eq 'Warning'){'Anyone nearby can read traffic on an open Wi-Fi. Connect your VPN before you sign in anywhere.'}else{'Fine. On cafés, hotels and airports'' Wi-Fi, connect your VPN.'}
+        $adv=if($st -eq 'Warning' -and @($Tunnels).Count){'Anyone nearby can read traffic on an open Wi-Fi, and the VPN that is on does not carry all of yours. Connect one that does before you sign in anywhere.'}elseif($st -eq 'Warning'){'Anyone nearby can read traffic on an open Wi-Fi. Connect your VPN before you sign in anywhere.'}else{'Fine. On cafés, hotels and airports'' Wi-Fi, connect your VPN.'}
         # 5.28.9 (TODO 170): the open Wi-Fi warning has its fix right on it - the same as the big VPN button (connects the
         # chosen location, or sets up the free VPN once).
         $rows+=New-YumSecurityRow -Area 'Network' -Name 'This network' -State $st -Text $txt -Advice $adv -StateText $(if($st -eq 'Warning'){'Open Wi-Fi'}else{'Good'}) -Action $(if($st -eq 'Warning'){'vpnpower'}else{''}) -ActionText $(if($st -eq 'Warning'){'Connect the VPN'}else{''})
