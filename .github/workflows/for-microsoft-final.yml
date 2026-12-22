@@ -1,0 +1,77 @@
+# One-off (never merged), 22 Dec 2026, ordered by the CEO: the three files Microsoft is asked to look at, packed the way its
+# form asks for (one file per ZIP, password "infected", at most 50 MB). Packed here and not on a PC. Nothing is sent, and
+# nothing is built: installer and YUMRAM.exe are the finished files of 5.29.3 (run 51102575109), the rules file is the one
+# kept by run 51026958215. Any other checksum stops the job.
+name: for-microsoft-final
+on:
+  push:
+    branches: [ pr/for-microsoft-final ]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pack:
+    name: Three closed ZIPs for Microsoft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SETUP: 7cfd84ffa66b59275e8f14622eacff04e6860fe2d666ab23fb76f18841de2925
+      ZIP: 81718fdf89215afcdc7eb05ea5b1be7d87b3189d1578000bc3db02df8ba15877
+      EXE: 591c8ce4b832b224aaf9880d75b5100a1d08917dedcb7026fa18145ca6ced5bd
+      RULES: eea451c59b765d45a36e23d03323065bb897ade5c2e720b8045f79912beb16b7
+    steps:
+      - name: Take the kept files, check them, pack each one
+        run: |
+          set -euo pipefail
+          gh run download 51102575109 --repo "$GITHUB_REPOSITORY" --name release-files --dir files
+          gh run download 51026958215 --repo "$GITHUB_REPOSITORY" --name rules-file-for-microsoft --dir rules
+          mkdir one send
+          echo "$SETUP  files/YUMRAM-Setup-5.29.3.exe" | sha256sum -c -
+          echo "$ZIP  files/YUMRAM-5.29.3.zip" | sha256sum -c -
+          cp files/YUMRAM-Setup-5.29.3.exe one/
+          python3 - <<'EOF'
+          import zipfile, hashlib
+          whole = open('files/YUMRAM-5.29.3.zip', 'rb').read()
+          setup = open('files/YUMRAM-Setup-5.29.3.exe', 'rb').read()
+          print('the whole ZIP is inside the installer, byte for byte:', setup.find(whole) >= 0)
+          exe = zipfile.ZipFile('files/YUMRAM-5.29.3.zip').read('YUMRAM.exe')
+          open('one/YUMRAM.exe', 'wb').write(exe)
+          print('YUMRAM.exe', len(exe), 'bytes', hashlib.sha256(exe).hexdigest())
+          EOF
+          echo "$EXE  one/YUMRAM.exe" | sha256sum -c -
+          (cd one && zip -q -P infected ../send/YUMRAM-Setup-5.29.3.zip YUMRAM-Setup-5.29.3.exe && zip -q -P infected ../send/YUMRAM-exe-5.29.3.zip YUMRAM.exe)
+          cp rules/yumram_yaraforge_yara-rules-core.zip send/
+          echo "== the files themselves"; sha256sum one/*; wc -c one/*
+          echo "== unpacked again from each ZIP"
+          test "$(unzip -P infected -p send/YUMRAM-Setup-5.29.3.zip | sha256sum | cut -c1-64)" = "$SETUP"
+          test "$(unzip -P infected -p send/YUMRAM-exe-5.29.3.zip | sha256sum | cut -c1-64)" = "$EXE"
+          test "$(unzip -P infected -p send/yumram_yaraforge_yara-rules-core.zip | sha256sum | cut -c1-64)" = "$RULES"
+          echo "all three are right"
+          for f in send/*.zip; do unzip -l "$f"; done
+          echo "== the ZIPs to send"; sha256sum send/*; wc -c send/*
+      # One plain ZIP per download, so nothing has to be unpacked on the way to the form.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: send/YUMRAM-Setup-5.29.3.zip
+          archive: false
+          retention-days: 90
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: send/YUMRAM-exe-5.29.3.zip
+          archive: false
+          retention-days: 90
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: send/yumram_yaraforge_yara-rules-core.zip
+          archive: false
+          retention-days: 90
+          if-no-files-found: error
+      - name: YUMRAM's own log from the red Guard Natural job, for QA
+        if: always()
+        run: |
+          gh run download 51102575109 --repo "$GITHUB_REPOSITORY" --name guard-Natural-windows-2025 --dir log
+          sha256sum log/*; echo "lines: $(wc -l < log/YUMRAM.log)"
+          cut -c1-230 log/YUMRAM.log | head -150
