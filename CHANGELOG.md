@@ -14,6 +14,7 @@
 - **Uninstalling no longer leaves a program frozen.** When the ransomware guard has paused a program that you haven't
   decided about yet, the uninstall asks first: end it, let it carry on, or keep YUMRAM. Before, YUMRAM was removed
   without a word and the program stayed frozen. A quiet uninstall can't ask, so it removes nothing in that case.
+  The same when YUMRAM's note about paused programs can't be read: the uninstall says so and asks you to restart first.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.
