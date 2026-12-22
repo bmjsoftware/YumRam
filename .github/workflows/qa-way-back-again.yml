@@ -1,0 +1,38 @@
+# YUMRAM QA (22 Dec 2026): a way back from the VPN block after an uninstall, without a command, in the published 5.29.0
+# Runs on GitHub's machines only, with read-only rights and no repository secrets. Keeps only its log, text results and pictures.
+name: qa-way-back-again
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/way-back-again' ]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/WayBackAgain5293.ps1 -Out "$env:RUNNER_TEMP/qa"
+          exit $LASTEXITCODE
+      - name: Keep the pictures and text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: way-back-again-${{ matrix.os }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/pictures/*.png
+            ${{ runner.temp }}/qa/*.txt
