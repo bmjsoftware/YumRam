@@ -12,7 +12,8 @@
   guard's switch shows right away. The firewall entry notices when Windows' firewall service is stopped,
   and the memory integrity entry when it is switched on but not running.
 - **The VPN page no longer says more than is true.** With a VPN file from work or home that carries only part of the traffic,
-  it said "You're protected. Everything this PC sends is encrypted". Now it says that only part goes through the VPN. While a
+  it said "You're protected. Everything this PC sends is encrypted". Now it asks YUMRAM's VPN itself how much it carries, says so
+  when only part goes through it, and says "to the internet", because your home network stays outside the VPN. While a
   VPN is still waiting for its server, it says "Connecting" instead of "Connected".
 - **The VPN page follows by itself.** After another VPN app was switched off, it kept saying "Protected by your VPN app" until
   you pressed Check again. While the page is open, it now notices such a change within a few seconds. It also shows by itself

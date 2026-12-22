@@ -304,6 +304,9 @@ function Get-YumVpnVerdict {
     $dnsText=$(if($dnsOrgs.Count){' Name lookups (DNS) are answered by '+(& $end ($dnsOrgs -join ', '))}else{''})
     $org6=[string](Get-YumConnValue $Conn 'Org6'); $ip6=[string](Get-YumConnValue $Conn 'Ip6')
     if(@($Tunnels).Count){
+        # First: a VPN that carries no or not all websites (work, school). That websites see your own provider then is no leak (QA).
+        if($Reach -eq 'None'){ return [pscustomobject]@{State='Info';StateText='Not for websites';Text=('Your VPN is connected, but websites do not go through it. {0} That is usual for a work or school VPN.{1}' -f $seen,$dnsText);Leak=$false} }
+        if($Reach -eq 'Part'){ return [pscustomobject]@{State='Info';StateText='Part of traffic';Text=('Your VPN carries only part of your traffic, so other websites may see something else. {0}{1}' -f $seen,$dnsText);Leak=$false} }
         if($Conn.Org -and @($HomeOrgs) -contains $Conn.Org){ return [pscustomobject]@{State='Bad';StateText='Leaking';Text=('Your VPN is connected, but websites still see your own internet provider ({0}). Your traffic is not going through the VPN.' -f [string]$Conn.Org);Leak=$true} }
         if($ip6 -and $org6 -and $org6 -ne $Conn.Org -and @($HomeOrgs) -contains $org6){
             return [pscustomobject]@{State='Bad';StateText='IPv6 leak';Text=('Your VPN is connected, but IPv6 traffic goes around it: websites that use IPv6 see your address on the network of '+(& $end $org6));Leak=$true}
@@ -311,8 +314,6 @@ function Get-YumVpnVerdict {
         $dnsLeak=@($dnsOrgs | Where-Object { $_ -ne $Conn.Org -and ((@($HomeOrgs) -contains $_) -or (-not (Test-YumPublicDnsOwner $_) -and @($HomeDns) -contains $_)) })
         if($dnsLeak.Count){ return [pscustomobject]@{State='Bad';StateText='DNS leak';Text=('Your VPN is connected, but your name lookups (DNS) still go to {0}, the same as without the VPN - so it can see which websites you visit.' -f ($dnsLeak -join ', '));Leak=$true} }
         $compared=($HomeKnown -and [string]$Conn.Org)
-        if($Reach -eq 'None'){ return [pscustomobject]@{State='Info';StateText='Not for websites';Text=('Your VPN is connected, but websites do not go through it. {0}{1}' -f $seen,$dnsText);Leak=$false} }
-        if($Reach -eq 'Part'){ return [pscustomobject]@{State='Info';StateText='Part of traffic';Text=('Your VPN carries only part of your traffic, so other websites may see something else. {0}{1}' -f $seen,$dnsText);Leak=$false} }
         if($Reach -eq 'AllButIPv6' -and $ip6 -and $org6 -ne [string]$Conn.Org -and -not ($compared -and $org6)){
             return [pscustomobject]@{State='Warning';StateText='Check IPv6';Text=('Your VPN is connected, but IPv6 has its own way out beside it: websites that use IPv6 see you on the network of {0} {1}' -f (& $end $(if($org6){$org6}else{'an unknown provider'})),$seen);Leak=$false}
         }
@@ -321,6 +322,9 @@ function Get-YumVpnVerdict {
     }
     return [pscustomobject]@{State='Info';StateText='Not hidden';Text=('No VPN: {0} That is your real connection.{1}' -f $seen,$dnsText);Leak=$false}
 }
+
+# YUMRAM's own VPN blocks everything beside it, so another VPN can stop working meanwhile: said before you press Connect (QA).
+$script:YumOtherVpnNote='While YUMRAM''s VPN is on, your other VPN may not work.'
 
 function New-YumVpnRows {
     # Rows for the Security page's Network area (besides the VPN row from Get-YumVpnStatus).
@@ -331,7 +335,7 @@ function New-YumVpnRows {
         $kind=if($Place.Wifi){ if($Place.Open){'open Wi-Fi - no password'}else{'Wi-Fi with a password'} }else{'wired / other network'}
         $st=if($Place.Open -and (-not @($Tunnels).Count -or $Reach -in 'Part','None')){'Warning'}else{'Good'}
         $txt=('{0}: {1}{2}' -f $(if($Place.Name){$Place.Name}else{'This network'}),$kind,$(if($Place.Category -eq 'Public'){' • Windows treats it as public (other devices cannot see this PC)'}else{''}))
-        $adv=if($st -eq 'Warning' -and @($Tunnels).Count){'Anyone nearby can read traffic on an open Wi-Fi, and the VPN that is on does not carry all of yours. Connect one that does before you sign in anywhere.'}elseif($st -eq 'Warning'){'Anyone nearby can read traffic on an open Wi-Fi. Connect your VPN before you sign in anywhere.'}else{'Fine. On cafés, hotels and airports'' Wi-Fi, connect your VPN.'}
+        $adv=if($st -eq 'Warning' -and @($Tunnels).Count){'Anyone nearby can read traffic on an open Wi-Fi, and the VPN that is on does not carry all of yours. Connect one that does before you sign in anywhere. '+$script:YumOtherVpnNote}elseif($st -eq 'Warning'){'Anyone nearby can read traffic on an open Wi-Fi. Connect your VPN before you sign in anywhere.'}else{'Fine. On cafés, hotels and airports'' Wi-Fi, connect your VPN.'}
         # 5.28.9 (TODO 170): the open Wi-Fi warning has its fix right on it - the same as the big VPN button (connects the
         # chosen location, or sets up the free VPN once).
         $rows+=New-YumSecurityRow -Area 'Network' -Name 'This network' -State $st -Text $txt -Advice $adv -StateText $(if($st -eq 'Warning'){'Open Wi-Fi'}else{'Good'}) -Action $(if($st -eq 'Warning'){'vpnpower'}else{''}) -ActionText $(if($st -eq 'Warning'){'Connect the VPN'}else{''})
