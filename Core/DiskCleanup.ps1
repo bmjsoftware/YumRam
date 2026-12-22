@@ -19,6 +19,7 @@ public static class YumDiskWalk {
     static bool Match(string name, string[] patterns) {
         if (patterns == null || patterns.Length == 0) return true;
         foreach (var p in patterns) { if (string.IsNullOrEmpty(p) || p == "*") return true;
+            if (p == "*.") { if (name.IndexOf('.') < 0) return true; continue; }   // 5.29.3: names without any ending
             if (p.StartsWith("*") && p.EndsWith("*") && p.Length > 2) { if (name.IndexOf(p.Substring(1, p.Length - 2), StringComparison.OrdinalIgnoreCase) >= 0) return true; }
             else if (p.StartsWith("*")) { if (name.EndsWith(p.Substring(1), StringComparison.OrdinalIgnoreCase)) return true; }
             else if (p.EndsWith("*")) { if (name.StartsWith(p.Substring(0, p.Length - 1), StringComparison.OrdinalIgnoreCase)) return true; }
@@ -30,7 +31,10 @@ public static class YumDiskWalk {
     public static Result Walk(string root, string[] patterns, double minAgeHours, bool delete) { return WalkEx(root, patterns, minAgeHours, delete, null, null); }
     // 5.15.3: skipExt = file types never touched here (documents a person may have opened from an e-mail or a zip);
     // skipDirPrefix = folder names never entered (e.g. "Temp1_" = files Windows unpacked when you opened a zip).
-    public static Result WalkEx(string root, string[] patterns, double minAgeHours, bool delete, string[] skipExt, string[] skipDirPrefix) {
+    public static Result WalkEx(string root, string[] patterns, double minAgeHours, bool delete, string[] skipExt, string[] skipDirPrefix) { return WalkEx(root, patterns, minAgeHours, delete, skipExt, skipDirPrefix, false); }
+    // 5.29.3 (Q-050): anyDate = a file also counts as recent when it was added to the folder or opened after the cutoff. An old
+    // document unpacked or opened today keeps its old "last changed" date.
+    public static Result WalkEx(string root, string[] patterns, double minAgeHours, bool delete, string[] skipExt, string[] skipDirPrefix, bool anyDate) {
         var r = new Result();
         if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return r;
         DateTime cutoff = DateTime.UtcNow.AddHours(-minAgeHours);
@@ -54,6 +58,7 @@ public static class YumDiskWalk {
                     if (!Match(f.Name, patterns)) continue;
                     if (skipExt != null) { bool keep = false; foreach (var x in skipExt) if (!string.IsNullOrEmpty(x) && f.Name.EndsWith(x, StringComparison.OrdinalIgnoreCase)) { keep = true; break; } if (keep) continue; }
                     if (f.LastWriteTimeUtc > cutoff) continue;
+                    if (anyDate) { f.Refresh(); if (!f.Exists || f.LastWriteTimeUtc > cutoff || f.CreationTimeUtc > cutoff || f.LastAccessTimeUtc > cutoff) continue; }   // Refresh: the folder's own list can show an old "last opened"
                     r.Bytes += f.Length; r.Files++;
                     if (delete) {
                         // 5.15.3 test on a real PC: Windows lets you delete a file another program still has open (e.g. Chrome's
@@ -160,7 +165,11 @@ public static class YumDiskWalk {
 # 5.15.3 (user: "how do you know you're not deleting important things?"): files a person may have opened straight
 # from an e-mail or a zip land in Temp. These types and Windows' "opened from a zip" folders are never touched there.
 $script:YumTempKeepExt=@('.doc','.docx','.docm','.xls','.xlsx','.xlsm','.ppt','.pptx','.pdf','.odt','.ods','.odp','.rtf','.csv','.txt','.md','.psd','.ai','.indd','.blend','.dwg','.jpg','.jpeg','.png','.heic','.gif','.bmp','.tif','.tiff','.raw','.cr2','.nef','.mp4','.mov','.mkv','.avi','.mp3','.wav','.flac','.m4a','.zip','.rar','.7z','.eml','.msg','.vcf','.ics','.kdbx','.key','.pem','.pfx')
-$script:YumTempKeepDirs=@('Temp1_','Temp2_','Temp3_','Rar$','7z')
+$script:YumTempKeepDirs=@('Temp1_','Temp2_','Temp3_','Rar$','7z','.git')
+# 5.29.3 (Q-050): the list above can never be complete: .webp, .svg, .webm, .html, .iso and others were missing and were deleted
+# for good. So it is the other way round now: in a Temp folder only the types programs leave behind are deleted ("*." = no
+# ending at all), and every other type stays. The list above stays as a second check.
+$script:YumTempCleanTypes=@('*.','*.tmp','*.temp','*.log','*.etl','*.dmp','*.mdmp','*.hdmp','*.cache','*.pma','*.cvr','*.ses','*.cab','*.msi','*.msp','*.mst','*.msix','*.msixbundle','*.appx','*.appxbundle','*.exe','*.dll','*.ocx','*.sys','*.mui','*.cat','*.node','*.pyd','*.pyc')
 
 function Get-YumDiskJunkCategories {
     # 5.22.1: more app caches, from BleachBit's open-source cleaner definitions (Windows paths, caches and logs only -
@@ -195,10 +204,10 @@ function Get-YumDiskJunkCategories {
     $studio=@(); try{ $g=Join-Path $la 'Google'; if([IO.Directory]::Exists($g)){ foreach($v in [IO.Directory]::GetDirectories($g,'AndroidStudio*')){ foreach($s in 'caches','log'){ $x=Join-Path $v $s; if([IO.Directory]::Exists($x)){ $studio+=$x } } } } }catch{}
     $dl=Join-Path $env:USERPROFILE 'Downloads'; try{ $k=Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction Stop; $p=[Environment]::ExpandEnvironmentVariables([string]$k.'{374DE290-123F-4565-9164-39C4925E467B}'); if($p -and [IO.Directory]::Exists($p)){ $dl=$p } }catch{}
     @(
-        [pscustomobject]@{Key='UserTemp';Name='Temporary files (your account)';Advice='Clean';Admin=$false;Auto=$true;MinAgeHours=24;Patterns=@();SkipExt=$script:YumTempKeepExt;SkipDirs=$script:YumTempKeepDirs;Roots=@($env:TEMP)
-            Why='Leftover files programs and installers put in your Temp folder and forgot to delete.';Effect='Nothing you will notice. Never touched here: files from the last 24 hours, files still in use, documents, pictures, videos, music and archives (you may have opened them from an e-mail), and files Windows unpacked when you opened a zip.'}
-        [pscustomobject]@{Key='WindowsTemp';Name='Windows temporary files';Advice='Clean';Admin=$true;Auto=$true;MinAgeHours=24;Patterns=@();SkipExt=$script:YumTempKeepExt;SkipDirs=$script:YumTempKeepDirs;Roots=@((Join-Path $win 'Temp'))
-            Why='Windows'' own temporary folder (updates, installers, services).';Effect='Nothing you will notice. Recent and in-use files are skipped.'}
+        [pscustomobject]@{Key='UserTemp';Name='Temporary files (your account)';Advice='Clean';Admin=$false;Auto=$true;MinAgeHours=24;Patterns=@();SkipExt=$script:YumTempKeepExt;SkipDirs=$script:YumTempKeepDirs;Temp='*';Roots=@($env:TEMP)
+            Why='Leftover files programs and installers put in your Temp folder and forgot to delete.';Effect='Nothing you will notice. Only file types that programs leave behind are deleted: .tmp and .log files, crash reports, installers, program files and files without an ending. Every other type stays, for example documents, pictures, videos, music, web pages and archives. Files changed or added in the last 24 hours stay too, and so do files in use and files unpacked when you opened a zip.'}
+        [pscustomobject]@{Key='WindowsTemp';Name='Windows temporary files';Advice='Clean';Admin=$true;Auto=$true;MinAgeHours=24;Patterns=@();SkipExt=$script:YumTempKeepExt;SkipDirs=$script:YumTempKeepDirs;Temp='*';Roots=@((Join-Path $win 'Temp'))
+            Why='Windows'' own temporary folder (updates, installers, services).';Effect='Nothing you will notice. The same rules as for your own Temp folder: only file types that programs leave behind, never files from the last 24 hours or files in use.'}
         [pscustomobject]@{Key='Browser';Name='Web browser caches';Advice='Clean';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@();Roots=@($chromium+$firefox)
             Why='Copies of pictures and scripts from websites (Chrome, Edge, Brave, Opera, Vivaldi, Firefox). Only the cache: never cookies, saved passwords, history or open tabs - you stay signed in.';Effect='Websites load a little slower the first time you visit them again. Close the browser first for the biggest result (files in use are skipped).'}
         [pscustomobject]@{Key='Thumbnails';Name='Picture preview cache (thumbnails)';Advice='Clean';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@('thumbcache_*','iconcache_*');Roots=@((Join-Path $la 'Microsoft\Windows\Explorer'))
@@ -217,8 +226,8 @@ function Get-YumDiskJunkCategories {
         [pscustomobject]@{Key='AppCache';Name='App caches (Discord, Steam, Epic, Battle.net, GOG Galaxy, Teams, VS Code, Slack, Claude, Java, Adobe Reader, GIMP, VLC, Zoom, Office)';Advice='Clean';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@()
             Roots=@((Join-Path $env:APPDATA 'discord\Cache'),(Join-Path $env:APPDATA 'discord\Code Cache'),(Join-Path $env:APPDATA 'discord\GPUCache'),(Join-Path $la 'Steam\htmlcache\Cache'),(Join-Path $la 'Steam\htmlcache\Code Cache'),(Join-Path $la 'Steam\htmlcache\GPUCache'),(Join-Path $la 'EpicGamesLauncher\Saved\webcache'),(Join-Path $la 'EpicGamesLauncher\Saved\webcache_4430'),(Join-Path $la 'EpicGamesLauncher\Saved\webcache_4147'),(Join-Path $la 'Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\Default\Cache'),(Join-Path $env:APPDATA 'Code\Cache'),(Join-Path $env:APPDATA 'Code\CachedData'),(Join-Path $env:APPDATA 'Code\Code Cache'),(Join-Path $env:APPDATA 'Microsoft\Teams\Cache'),(Join-Path $env:APPDATA 'Microsoft\Teams\Code Cache'),(Join-Path $env:APPDATA 'Microsoft\Teams\GPUCache'))+$steam+$moreApps
             Why='Web pictures and scripts these apps saved to open faster, plus Steam''s own log files and crash reports. Only caches: never your messages, logins, downloads, games, saves or settings. (Spotify is left out on purpose: its folder can hold the songs you downloaded for offline listening.)';Effect='The apps load things again the first time. Close the apps first for the biggest result; files in use are skipped.'}
-        [pscustomobject]@{Key='StoreTemp';Name='Store app temporary files';Advice='Clean';Admin=$false;Auto=$false;MinAgeHours=24;Patterns=@();Roots=@($storeTemp)
-            Why='Temporary files and web caches of apps from the Microsoft Store (Photos, Widgets, Xbox, Teams and others) - only their Temp and web-cache folders, never the apps'' data or settings.';Effect='Nothing you will notice. Files from the last 24 hours and files in use are skipped.'}
+        [pscustomobject]@{Key='StoreTemp';Name='Store app temporary files';Advice='Clean';Admin=$false;Auto=$false;MinAgeHours=24;Patterns=@();Temp='*\Temp';Roots=@($storeTemp)
+            Why='Temporary files and web caches of apps from the Microsoft Store (Photos, Widgets, Xbox, Teams and others) - only their Temp and web-cache folders, never the apps'' data or settings.';Effect='Nothing you will notice. In the Temp folders only file types that programs leave behind are deleted. Files from the last 24 hours and files in use are skipped.'}
         [pscustomobject]@{Key='DevCaches';Name='Developer download caches (pip, NuGet, npm, pnpm, Yarn, Go, Android Studio, Docker Desktop)';Advice='YourCall';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@()
             Roots=@(@((Join-Path $la 'pip\Cache'),(Join-Path $la 'NuGet\v3-cache'),(Join-Path $la 'NuGet\plugins-cache'),(Join-Path $la 'npm-cache'),(Join-Path $la 'pnpm-cache'),(Join-Path $la 'Yarn\Cache'),(Join-Path $la 'go-build'),
                 (Join-Path $env:APPDATA 'Docker Desktop\Cache'),(Join-Path $env:APPDATA 'Docker Desktop\Code Cache'),(Join-Path $env:APPDATA 'Docker Desktop\GPUCache'))+$studio)
@@ -410,12 +419,13 @@ function Get-YumCleanupUndoText {
     # (rescued pieces of your own files) and C:\AMD / C:\NVIDIA (top-level folders where people do save things).
     param([string]$Key)
     switch($Key){
+        {$_ -in 'UserTemp','WindowsTemp','StoreTemp'} { return 'No, removing them is permanent. Programs make these files again when they need them; types that could be your own files stay where they are.' }
         'Recycle'         { return 'No. Emptying the Recycle Bin is permanent.' }
         'OldInstallers'   { return 'Yes, until the Recycle Bin is emptied: the installers go there first, and you can put any of them back.' }
         'PreviousWindows' { return 'No. Once it is removed you can no longer go back to your previous Windows, and the copy of your old files it holds (for example the old Documents folder) is gone. Look inside it first if you are unsure.' }
         'DiskCheck'       { return 'No. These are pieces of your own files that disk check rescued after a crash - almost never usable, but open the folder first if you lost something. Removing them is permanent.' }
         'DriverSetup'     { return 'No, removing them is permanent. Windows does not need them (the installed driver is not touched), but they are ordinary folders: if you ever saved your own files in C:\AMD or C:\NVIDIA, open the folder first.' }
-        default           { return 'Nothing to undo: these are copies and leftovers that Windows or the program creates again when it needs them. Your own files are never in these folders.' }
+        default           { return 'No, removing them is permanent. These are copies and leftovers: Windows and your programs make new ones when they need them.' }
     }
 }
 
@@ -438,6 +448,26 @@ function Get-YumOpenCacheApps {
     return @($names | Select-Object -Unique)
 }
 
+function Get-YumCleanupQuestionNote {
+    # 5.29.3 (Q-050, Q-054): what the last question before a clean says about your own files, by what is ticked. It used to
+    # promise "Your own files are never touched" for everything, also for Windows.old with your old Documents in it.
+    # Own = a ticked category can hold files of your own that are gone for good; the question then starts on No.
+    param([string[]]$Keys)
+    $say=@()
+    if($Keys -contains 'PreviousWindows'){ $say+='Windows.old: it can hold your old Documents, pictures, desktop and browser data.' }
+    if($Keys -contains 'DiskCheck'){ $say+='Disk check fragments: rescued pieces of your own files.' }
+    if($Keys -contains 'DriverSetup'){ $say+='Driver installer folders such as C:\AMD and C:\NVIDIA: anything you saved there goes too.' }
+    if($Keys -contains 'Recycle'){ $say+='Recycle Bin: everything in it.' }
+    $own=($say.Count -gt 0)
+    if(@($Keys | Where-Object { $_ -in 'UserTemp','WindowsTemp','StoreTemp' }).Count){ $say+='Temporary files: an installer or program you put in a Temp folder yourself goes too. Documents, pictures, videos, music and archives stay.' }
+    # Only the browser entry can promise this, and not together with Windows.old: old browser profiles are in there.
+    $t='Files in use are skipped.'
+    if($Keys -contains 'Browser' -and $Keys -notcontains 'PreviousWindows'){ $t+=' Of your browsers only the saved copies of web pages go: cookies and saved passwords stay.' }
+    if($say.Count){ $t+="`n`nDeleted for good, so look first if you are not sure:`n"+(($say | ForEach-Object { '  •  '+$_ }) -join "`n") }
+    if($Keys -contains 'OldInstallers'){ $t+="`n`nOld installers go to the Recycle Bin"+$(if($Keys -contains 'Recycle'){', which is emptied as well.'}else{', so you can put them back.'}) }
+    return [pscustomobject]@{Text=$t;Own=$own}
+}
+
 function Get-YumTopLevelFiles {
     # 5.27.7: the files directly in a category's folders (no sub-folders) that match its patterns and age.
     param($Category)
@@ -447,7 +477,7 @@ function Get-YumTopLevelFiles {
         foreach($p in @($Category.Patterns)){
             foreach($fi in @((New-Object IO.DirectoryInfo ([string]$r)).GetFiles([string]$p))){
                 if(($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($fi.Attributes -band [IO.FileAttributes]::System)){ continue }
-                if($fi.LastWriteTime -le $cut -and $fi.Extension -ieq [IO.Path]::GetExtension([string]$p)){ $fi }   # *.exe also matches .exe_ in .NET: the extension must be exact
+                if($fi.LastWriteTime -le $cut -and $fi.CreationTime -le $cut -and $fi.Extension -ieq [IO.Path]::GetExtension([string]$p)){ $fi }   # *.exe also matches .exe_ in .NET: the extension must be exact
             }
         }
     }
@@ -467,7 +497,7 @@ function Measure-YumDiskJunk {
         $bytes=0L;$files=0L
         # 5.18.0: every category is measured by YUMRAM's own walker (the Recycle Bin too - its folders on each drive).
         if($c.PSObject.Properties['TopOnly'] -and [bool]$c.TopOnly){ foreach($fi in @(Get-YumTopLevelFiles -Category $c)){ $bytes+=$fi.Length; $files++ } }
-        else{ foreach($r in @($c.Roots)){ if(-not $r){continue}; $w=[YumDiskWalk]::WalkEx([string]$r,[string[]]@($c.Patterns),[double]$c.MinAgeHours,$false,(Get-YumCatList $c 'SkipExt'),(Get-YumCatList $c 'SkipDirs')); $bytes+=$w.Bytes; $files+=$w.Files } }
+        else{ foreach($r in @($c.Roots)){ if(-not $r){continue}; $w=Invoke-YumCategoryWalk -Category $c -Root ([string]$r); $bytes+=$w.Bytes; $files+=$w.Files } }
         $locked=([bool]$c.Admin -and -not $admin)
         $special=if($c.PSObject.Properties['Special']){[string]$c.Special}else{''}
         $windowsSizes=($special -and @($c.Roots).Count -eq 0)   # Windows works the size out itself while cleaning
@@ -482,6 +512,15 @@ function Get-YumCatList {
     param($Category,[string]$Name)
     if($null -ne $Category.PSObject.Properties[$Name]){ return [string[]]@($Category.$Name) }
     return $null
+}
+function Invoke-YumCategoryWalk {
+    # One folder of a category: measured, or cleaned with -Delete, by the same rules, so the size shown is what a click removes.
+    # A category's Temp property says which of its folders are Temp folders: there only the types in $script:YumTempCleanTypes go.
+    param($Category,[string]$Root,[switch]$Delete)
+    Initialize-YumDiskWalkType
+    $like=$(if($null -ne $Category.PSObject.Properties['Temp']){ [string]$Category.Temp }else{ '' })
+    if($like -and $Root.TrimEnd('\') -like $like){ return [YumDiskWalk]::WalkEx($Root,[string[]]$script:YumTempCleanTypes,[double]$Category.MinAgeHours,[bool]$Delete,[string[]]$script:YumTempKeepExt,[string[]]$script:YumTempKeepDirs,$true) }
+    return [YumDiskWalk]::WalkEx($Root,[string[]]@($Category.Patterns),[double]$Category.MinAgeHours,[bool]$Delete,(Get-YumCatList $Category 'SkipExt'),(Get-YumCatList $Category 'SkipDirs'))
 }
 function Get-YumDiskCleanupLogPath {
     $dir=if($script:Yum -and $script:Yum.ConfigDirectory){[string]$script:Yum.ConfigDirectory}else{[string]$script:Yum.Root}
@@ -542,7 +581,7 @@ function Invoke-YumDiskCleanup {
                 Initialize-YumOwnedDeleteType
                 foreach($r in @($c.Roots)){ if(-not $r -or -not [IO.Directory]::Exists([string]$r)){continue}; $w=[YumOwnedDelete]::Delete([string]$r,$true); $freed+=$w.Freed; $del+=$w.Deleted; $skip+=$w.Skipped; foreach($dp in $w.DeletedPaths){ [void]$deletedList.Add(('{0}	{1}' -f $c.Name,$dp)) } }
             }
-            else { foreach($r in @($c.Roots)){ if(-not $r){continue}; $w=[YumDiskWalk]::WalkEx([string]$r,[string[]]@($c.Patterns),[double]$c.MinAgeHours,$true,(Get-YumCatList $c 'SkipExt'),(Get-YumCatList $c 'SkipDirs')); $freed+=$w.Freed; $del+=$w.Deleted; $skip+=$w.Skipped; foreach($dp in $w.DeletedPaths){ [void]$deletedList.Add(('{0}	{1}' -f $c.Name,$dp)) } } }
+            else { foreach($r in @($c.Roots)){ if(-not $r){continue}; $w=Invoke-YumCategoryWalk -Category $c -Root ([string]$r) -Delete; $freed+=$w.Freed; $del+=$w.Deleted; $skip+=$w.Skipped; foreach($dp in $w.DeletedPaths){ [void]$deletedList.Add(('{0}	{1}' -f $c.Name,$dp)) } } }
         }catch{ $note=$_.Exception.Message }
         if($null -ne $Progress){ $Progress.Done=[int]$Progress.Done+1; $Progress.Freed=[long]$Progress.Freed+$freed }
         [pscustomobject]@{Key=$c.Key;Name=$c.Name;Freed=$freed;Deleted=$del;Skipped=$skip;Note=$note}

@@ -470,6 +470,7 @@ function Invoke-YumPageRevisit {
     # 5.24.0 (user: "update amount changes so dont have to click check again every time"): coming back to a page
     # whose results are old reads them again by itself.
     param([string]$Key)
+    if($Key -eq 'Security'){ $sec=$script:Yum.Pages['Security']; if($null -ne $sec){ [void](Update-YumSecurityLive -State $sec.Window.Tag) }; return }   # 5.29.3 (Q-022)
     if($Key -ne 'Updates'){ return }
     $pg=$script:Yum.Pages['Updates']; if($null -eq $pg -or $null -eq $pg.Window.Tag){ return }
     $st=$pg.Window.Tag

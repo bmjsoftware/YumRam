@@ -31,7 +31,7 @@ $box=Join-Path $env:TEMP ('yum-oldinst-'+[guid]::NewGuid().ToString('N'))
 try{
     New-Item -ItemType Directory -Path (Join-Path $box 'PortableApp') -Force | Out-Null
     $old=(Get-Date).AddDays(-40)
-    foreach($n in 'setup.exe','tool.msi','PortableApp\app.exe','photo.jpg','weird.exe_'){ $p=Join-Path $box $n; Set-Content -LiteralPath $p -Value ('x'*500); (Get-Item -LiteralPath $p).LastWriteTime=$old }
+    foreach($n in 'setup.exe','tool.msi','PortableApp\app.exe','photo.jpg','weird.exe_'){ $p=Join-Path $box $n; Set-Content -LiteralPath $p -Value ('x'*500); (Get-Item -LiteralPath $p).LastWriteTime=$old; (Get-Item -LiteralPath $p).CreationTime=$old }
     Set-Content -LiteralPath (Join-Path $box 'fresh.exe') -Value 'new'
     $cat=[pscustomobject]@{Key='T';Name='Test installers';MinAgeHours=720;Patterns=$o.Patterns;Roots=@($box);TopOnly=$true;Recycle=$true;Admin=$false}
     $found=@(Get-YumTopLevelFiles -Category $cat | ForEach-Object { $_.Name } | Sort-Object)

@@ -146,7 +146,7 @@
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7E8;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Startup apps" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
           <TextBlock x:Name="NavHeadStorage" Text="Storage" Style="{StaticResource NavGroup}"/>
-          <Button x:Name="DiskCleanup" Style="{StaticResource NavButton}" ToolTip="Free disk space: caches and leftovers that rebuild themselves, and what is using your disk. Never your files. (Ctrl+9)" AutomationProperties.Name="Disk cleanup">
+          <Button x:Name="DiskCleanup" Style="{StaticResource NavButton}" ToolTip="Free disk space: caches and leftovers of Windows and your programs, and what is using your disk. (Ctrl+9)" AutomationProperties.Name="Disk cleanup">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xEA99;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Disk cleanup" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
           <Button x:Name="Uninstaller" Style="{StaticResource NavButton}" ToolTip="Uninstall programs and Store apps, then clean up what they leave behind (Recycle Bin and registry backup, so nothing is lost for good). (Ctrl+0)" AutomationProperties.Name="Uninstall programs">
