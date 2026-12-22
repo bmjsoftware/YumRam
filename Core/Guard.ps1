@@ -434,3 +434,42 @@ function Invoke-YumFileGuardTick {
     # Idle: free the scanner after a quiet while.
     if($fg.Runspace -and ([datetime]::UtcNow-[datetime]$fg.LastWork).TotalMinutes -ge $script:YumFileGuardIdleMinutes){ try{ $fg.Runspace.Dispose() }catch{}; $fg.Runspace=$null }
 }
+
+function Invoke-YumWindowWatch {
+    # 5.29.3 (Q-021): called by the controller worker every second. The window's timer starts the ransomware guard and
+    # shows every notice; when it stands still the window looks normal and nothing tells you. So this part, which runs
+    # apart from the window, looks whether the timer still has its turns (WindowTickUtc, UI\MainWindow.ps1) and starts it
+    # again when not - with a line in the log each time, never silently.
+    # Not a stopped timer: a turn still going on (WindowTickBusy: a question waits for an answer), and the first seconds
+    # after the PC slept - it must stand still for 20 rounds of this loop as well as 60 seconds.
+    # Stop and Start only take the timer's own locks, so they are used from here without waiting for the window.
+    param([int]$StillSeconds=60,[int]$Rounds=20,[int]$MaxRestarts=5)
+    $timer=$script:Yum['UiTimer']; $at=$script:Yum['WindowTickUtc']
+    if($null -eq $timer -or $null -eq $at){ return }
+    if($null -eq $script:Yum['WindowWatch']){ $script:Yum['WindowWatch']=@{SinceUtc=[datetime]::UtcNow;Still=0;Restarts=0;RestartTurns=-1L;GaveUp=$false;Told1=$false;Told10=$false} }
+    $w=$script:Yum['WindowWatch']; $turns=[long]$script:Yum['WindowTicks']; $still=([datetime]::UtcNow-[datetime]$at).TotalSeconds
+    if([bool]$script:Yum['WindowTickBusy']){ $w.Still=0; return }
+    if($still -lt $StillSeconds){
+        $w.Still=0
+        if($w.RestartTurns -ge 0 -and $turns -gt $w.RestartTurns){ Write-YumLog ('Window timer: running again after the restart ({0} turns so far).' -f $turns); $w.RestartTurns=-1L; $w.GaveUp=$false }
+        # Two lines per start that say it is alive: what a test or a look at the log needs ("the process runs" is not enough).
+        $age=([datetime]::UtcNow-[datetime]$w.SinceUtc).TotalMinutes
+        if(-not $w.Told1 -and $age -ge 1){ $w.Told1=$true; Write-YumLog ('Window timer: running, {0} turns in the first minute.' -f $turns) }
+        elseif(-not $w.Told10 -and $age -ge 10){ $w.Told10=$true; Write-YumLog ('Window timer: running, {0} turns in the first 10 minutes.' -f $turns) }
+        return
+    }
+    $w.Still=[int]$w.Still+1
+    if($w.Still -lt $Rounds){ return }
+    $w.Still=0
+    if($w.GaveUp){
+        # The timer that keeps an open Security page up to date is the one that stopped: the window is asked directly.
+        $call=$script:Yum['SecurityLiveCall']; $win=$script:Yum['Window']
+        if($null -ne $call -and $null -ne $win){ try{ [void]$win.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background,[Delegate]$call) }catch{} }
+        return
+    }
+    if([int]$w.Restarts -ge $MaxRestarts){ $w.GaveUp=$true; Write-YumLog ('Window timer: stopped again after {0} restarts - not tried again. The Security page offers Restart YUMRAM.' -f $w.Restarts); return }
+    $w.Restarts=[int]$w.Restarts+1; $w.RestartTurns=$turns
+    $probe=0; try{ $probe=[int]$script:Yum['UiLagProbe'].Ticks }catch{}
+    Write-YumLog ('Window timer: STOPPED - no turn for {0:N0} s after {1} turns (the window''s other timer: {2} turns in its current 5 minutes). Restart {3}.' -f $still,$turns,$probe,$w.Restarts)
+    $timer.Stop(); $timer.Start()
+}

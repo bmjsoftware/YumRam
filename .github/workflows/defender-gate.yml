@@ -1,0 +1,66 @@
+# YUMRAM - does the release gate work? (5.29.3; Tools/Test-DefenderScan.ps1, used by release.yml before publishing)
+# Proves on GitHub's own machine that the scan finds the harmless antivirus test file, alone and in a zip, and reports
+# what Defender says today about versions that are already published. It never scans a pull request's own build: a new
+# release is scanned once, at the gate, and never rebuilt until it gets past.
+name: defender-gate
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths: [ 'Tools/Test-DefenderScan.ps1', 'Tests/Ci/DefenderGateNoCloud.ps1', '.github/workflows/defender-gate.yml' ]
+permissions:
+  contents: read
+jobs:
+  defender-gate:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0          # the published versions' tags
+          persist-credentials: false
+      - name: Build the published 5.29.1 and 5.29.2 from their tags (same bytes; no public download)
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\known" | Out-Null
+          foreach ($v in '5.29.1','5.29.2') {
+            git worktree add --detach "$env:RUNNER_TEMP\src$v" "v$v"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\src$v\Tools\Build-Release.ps1" -OutDir "$env:RUNNER_TEMP\known"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          Remove-Item "$env:RUNNER_TEMP\known\SHA256SUMS.txt"
+      - name: The scan finds the test file; what it says about the published versions
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Test-DefenderScan.ps1 -Known "$env:RUNNER_TEMP\known"
+          exit $LASTEXITCODE
+  # When Microsoft's cloud check can't be reached, the gate must say "not checked", never "clean" (QA's test).
+  defender-gate-no-cloud:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Told that the cloud check is unreachable, the gate refuses
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\one" | Out-Null
+          Copy-Item VERSION "$env:RUNNER_TEMP\one\version.txt"
+          $ErrorActionPreference = 'Continue'
+          $o = powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Test-DefenderScan.ps1 -Known "$env:RUNNER_TEMP\one" -TestCloudUnreachable 2>&1
+          $code = $LASTEXITCODE
+          $t = (($o | ForEach-Object { "$_" }) -join ' ') -replace '\s+', ' '
+          $t
+          $ok = $code -ne 0 -and $t -match 'TEST: cloud check reported as unreachable' -and $t -match 'Not checked' -and $t -match 'cloud check could not be reached' -and $t -match 'Defender: definitions' -and $t -notmatch 'definitions could not be updated' -and $t -notmatch 'Known file'
+          if ($ok) { "PASS: refused with exit $code, nothing was scanned"; exit 0 }
+          "FAIL: exit $code"; exit 1
+      # QA's stronger proof: really block Microsoft's cloud check on this machine. Information only: if the block does not
+      # hold, it says INCONCLUSIVE.
+      - name: The same with the cloud check really blocked (information)
+        continue-on-error: true
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\DefenderGateNoCloud.ps1 -Repo "$env:GITHUB_WORKSPACE" -Known "$env:RUNNER_TEMP\one"
+          exit $LASTEXITCODE
