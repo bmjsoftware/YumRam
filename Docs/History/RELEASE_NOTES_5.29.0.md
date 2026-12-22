@@ -37,8 +37,8 @@
     say "repaired").
   - Startup apps and Start later: "Windows refused the change" only when Windows really refused; any other problem
     says "Could not change it" with the reason.
-- **Release files can be rebuilt exactly.** Building the same version twice now gives the same files, which makes it
-  possible to check a release against its published source.
+- **Release files can be rebuilt exactly on the same kind of build machine.** Building the same version twice there
+  gives the same files. A build on another kind of machine can differ.
 - **Privacy: the results server's request logs are switched off.** Cloudflare's request logs for it were on until
   December 15, 2026 (00:33 UTC); they are off now and stay off, and older entries are deleted automatically by
   December 22 (see SHARED-DATA.md).
