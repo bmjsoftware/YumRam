@@ -461,7 +461,7 @@ function Invoke-YumWindowWatch {
     $w.Still=[int]$w.Still+1
     if($w.Still -lt $Rounds -or $w.GaveUp){ return }
     $w.Still=0
-    if([int]$w.Restarts -ge $MaxRestarts){ $w.GaveUp=$true; Write-YumLog ('Window timer: stopped again after {0} restarts - not tried again. Close YUMRAM and start it again.' -f $w.Restarts); return }
+    if([int]$w.Restarts -ge $MaxRestarts){ $w.GaveUp=$true; Write-YumLog ('Window timer: stopped again after {0} restarts - not tried again. The Security page offers Restart YUMRAM.' -f $w.Restarts); return }
     $w.Restarts=[int]$w.Restarts+1; $w.RestartTurns=$turns
     $probe=0; try{ $probe=[int]$script:Yum['UiLagProbe'].Ticks }catch{}
     Write-YumLog ('Window timer: STOPPED - no turn for {0:N0} s after {1} turns (the window''s other timer: {2} turns in its current 5 minutes). Restart {3}.' -f $still,$turns,$probe,$w.Restarts)

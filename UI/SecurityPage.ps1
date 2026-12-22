@@ -741,6 +741,11 @@ function Invoke-YumSecurityAction {
                 $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
                 Start-YumSecurityLoad -State $State
             }
+            'restartapp' {
+                # 5.29.3 (Q-021): a part of YUMRAM has stopped. The X only hides YUMRAM, so the page restarts it with one press.
+                $ui.Details.Text='Restarting YUMRAM…'
+                if(-not (Restart-YumApp -Why 'a part of YUMRAM had stopped')){ $ui.Details.Text='YUMRAM could not restart by itself. Right-click its icon near the clock, choose Exit YUMRAM, then start it again.' }
+            }
             'openext' {
                 # 5.28.9 (TODO 170): a known-malicious extension - its browser's extensions page, at that extension.
                 $d=$r.Data; $c=Get-YumExtensionPageCommand -Browser ([string]$d.Browser) -ProfileDir ([string]$d.Profile) -Id ([string]$d.Id)
@@ -1559,7 +1564,8 @@ function ConvertTo-YumGuardRows {
         default        { Get-YumRealtimeStateText -State $rt }
     }
     if($rt -in 'On','ProgramsOnly' -and (Test-YumGameQuiet)){ $what+=' A game is running: files and programs that arrive now are checked once it closes.' }
-    $rows+=New-YumSecurityRow 'Protection' 'YUMRAM Guard' $state $what $adv 'guardtoggle' $(if($on){'Turn Guard off'}else{'Turn Guard on'})
+    if($rt -in 'Stopped','FilesStopped'){ $rows+=New-YumSecurityRow 'Protection' 'YUMRAM Guard' $state $what $adv 'restartapp' 'Restart YUMRAM' }
+    else { $rows+=New-YumSecurityRow 'Protection' 'YUMRAM Guard' $state $what $adv 'guardtoggle' $(if($on){'Turn Guard off'}else{'Turn Guard on'}) }
     # 5.27.7 (user: the list looked unprofessional with many alerts): the same file started again is one line, and only
     # the newest 5 files are listed - older alerts fold into one line you can dismiss (files are never touched by that).
     $alerts=@(Get-YumGuardAlerts | Sort-Object @{Expression={ try{ [datetime]$_.Time }catch{ [datetime]::MinValue } }} -Descending)

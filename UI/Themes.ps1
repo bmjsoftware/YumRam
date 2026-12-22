@@ -405,12 +405,13 @@ function Request-YumThemeRestart {
 
 function Restart-YumApp {
     # 5.28: start a fresh YUMRAM (same rights as now) and close this one - used after a theme change.
+    param([string]$Why='theme change')
     try{
         $scriptPath=Join-Path $script:Yum.Root 'App\YUMRAM.ps1'
         $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         Stop-YumSingleInstance
         $p=Start-Process -FilePath $powershell -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $scriptPath) -WorkingDirectory $script:Yum.Root -PassThru
-        if($null -ne $p){ Write-YumLog 'Restarting YUMRAM (theme change).'; Exit-YumApp; return $true }
+        if($null -ne $p){ Write-YumLog ('Restarting YUMRAM ({0}).' -f $Why); Exit-YumApp; return $true }
     }catch{ try{ Write-YumLogException -Context 'Restart failed' -Exception $_.Exception }catch{} }
     return $false
 }

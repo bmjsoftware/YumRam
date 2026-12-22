@@ -25,7 +25,32 @@ $script:Results=New-Object System.Collections.Generic.List[object]
 $script:LogFile=Join-Path $Out 'game-share-5293.txt'
 function Say([string]$t){ $l=('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'),$t); Write-Host $l; Add-Content -LiteralPath $script:LogFile -Value $l }
 function Result([string]$Id,[bool]$Pass,[string]$Detail){ $script:Results.Add([pscustomobject]@{Id=$Id;Pass=$Pass;Detail=$Detail}); Say ('{0} {1}: {2}' -f $(if($Pass){'PASS'}else{'FAIL'}),$Id,$Detail) }
-function Invoke-Native([scriptblock]$Call){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ return @(& $Call 2>&1 | ForEach-Object { [string]$_ }) }finally{ $ErrorActionPreference=$e } }
+# Q-021 (22 Dec): a start whose window timer stops seconds in still shows a running process. Heartbeat (Engineering, no app
+# change): "Ransomware guard on" in YUMRAM.log within 60 s of "YUMRAM <version> starting." - written by the window timer
+# 20 s after it begins (guard on by default; one YUMRAM guarding). It proves the timer lived ~20 s, not later.
+function Test-WindowBeat([string]$LogFile,[datetime]$Since,[switch]$TenMinutes){
+    # From 5.29.3 (ccf1348) YUMRAM writes its own heartbeat: "Window timer: running, N turns in the first minute." and
+    # "... in the first 10 minutes."; any "Window timer: STOPPED" is a fail. Older builds: "Ransomware guard on" within
+    # 60 s of "YUMRAM <version> starting." (proves ~20 s only).
+    if(-not (Test-Path -LiteralPath $LogFile)){ return 'unknown (no YUMRAM.log)' }
+    $st=$null; $beat=$null; $m1=$false; $m10=$false; $stop=$false
+    foreach($ln in @(Get-Content -LiteralPath $LogFile -ErrorAction SilentlyContinue)){
+        if($ln -notmatch '^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)'){ continue }; $ts=[datetime]$Matches[1]; if($ts -lt $Since.AddSeconds(-5)){ continue }
+        if($ln -match 'YUMRAM \S+ starting\.'){ $st=$ts; $beat=$null; $m1=$false; $m10=$false; $stop=$false }
+        elseif($st -and $ln -match 'Window timer: running, \d+ turns in the first minute\.'){ $m1=$true }
+        elseif($st -and $ln -match 'Window timer: running, \d+ turns in the first 10 minutes\.'){ $m10=$true }
+        elseif($st -and $ln -match 'Window timer: STOPPED'){ $stop=$true }
+        elseif($st -and -not $beat -and $ln -match 'Ransomware guard on' -and ($ts-$st).TotalSeconds -le 60){ $beat=$ts }
+    }
+    if(-not $st){ return 'unknown (no start line)' }
+    if($stop){ return 'False ("Window timer: STOPPED" in the log)' }
+    if($m1 -or $m10){
+        if($TenMinutes -and -not $m10){ return 'False (own heartbeat: first-minute line, but no 10-minute line)' }
+        return ('True (own heartbeat: first minute {0}, 10 minutes {1})' -f $m1,$m10)
+    }
+    if($beat){ return ('True ({0:N0} s after the start line; older build, guard line)' -f ($beat-$st).TotalSeconds) }
+    return 'False (no heartbeat line and no "Ransomware guard on" within 60 s of the start line)'
+}function Invoke-Native([scriptblock]$Call){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ return @(& $Call 2>&1 | ForEach-Object { [string]$_ }) }finally{ $ErrorActionPreference=$e } }
 Say ('Machine: {0}; image: {1}' -f [Environment]::OSVersion.VersionString,[string]$env:ImageOS)
 
 $live='yumram-results.bmjsoftware.workers.dev'; $port=8443; $endpoint="https://localhost:$port"
@@ -100,7 +125,7 @@ try{
     $cfg=[ordered]@{ElevationMode='Never';UpdateCheckEnabled=$false;CommunityEndpoint=$endpoint;CommunityEndpoint5287=$true;CommunityOneSwitch5289=$true;CommunityShareResults=$true;CommunityShareAsked=$true;CommunityGamesListVersion=2}
     if($MemoryCareOn){ $cfg['StartMonitoringAutomatically']=$true }
     [IO.File]::WriteAllText((Join-Path $dir 'config.json'),($cfg | ConvertTo-Json),(New-Object Text.UTF8Encoding $false))
-    Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
+    $tYum=Get-Date; Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
     $run=$false; $sw=[Diagnostics.Stopwatch]::StartNew(); while($sw.Elapsed.TotalSeconds -lt 90 -and -not $run){ $run=[bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir*YUMRAM.ps1*" }); Start-Sleep 1 }
     if(-not $run){ throw 'YUMRAM did not start' }
     Start-Sleep 30
@@ -138,8 +163,9 @@ try{
         [IO.File]::WriteAllText((Join-Path $Out 'check.mjs'),"import { readFileSync } from 'node:fs'; import { validate } from './worker.mjs'; const b=readFileSync(process.argv[2],'utf8'); const n=Buffer.byteLength(b); let e; try{ e = n>16384 ? 'too large' : validate(JSON.parse(b)); }catch(x){ e='not json: '+x.message; } console.log(e ? 'REFUSED: '+e : 'ACCEPTED ('+n+' bytes)');",(New-Object Text.UTF8Encoding $false))
         $verdict=(Invoke-Native { node (Join-Path $Out 'check.mjs') (Join-Path $Out 'sent-body.json') }) -join ' '
     }
+    $beat=Test-WindowBeat $logf $tYum; Say ('window timer alive after the start (Q-021): {0}' -f $beat)
     $req=@(); if(Test-Path (Join-Path $got 'requests.txt')){ $req=@(Get-Content -LiteralPath (Join-Path $got 'requests.txt')) }
-    Result $script:GId ($det.Count -gt 0 -and $closed.Count -gt 0 -and $mine.Count -ge 1 -and [double]$mine[-1].Minutes -ge 1 -and $subs.Count -eq 1 -and $inBody -and $shared.Count -eq 1 -and $verdict -like 'ACCEPTED*' -and $leak.Count -eq 0 -and $reach.Count -eq 0) ('noticed {0} ({1}); closed {2}; sessions saved {3} (minutes {4}, Local {5}); sends to the stand-in {6}, game in it {7}; "shared game results" lines {8}; server check {9}; path/user/PC words in the send {10}; "could not reach/refused" lines {11}; stand-in requests: {12}' -f ($det.Count -gt 0),(($det | Select-Object -First 1) -join ''),($closed.Count -gt 0),$mine.Count,$(if($mine.Count){[string]$mine[-1].Minutes}else{'-'}),$(if($mine.Count){[string]$mine[-1].Local}else{'-'}),$subs.Count,$inBody,$shared.Count,$verdict,$(if($leak.Count){$leak -join ','}else{'none'}),$reach.Count,($req -join ' / '))
+    Result $script:GId ($det.Count -gt 0 -and $closed.Count -gt 0 -and $mine.Count -ge 1 -and [double]$mine[-1].Minutes -ge 1 -and $subs.Count -eq 1 -and $inBody -and $shared.Count -eq 1 -and $verdict -like 'ACCEPTED*' -and $leak.Count -eq 0 -and $reach.Count -eq 0) ('noticed {0} ({1}); closed {2}; sessions saved {3} (minutes {4}, Local {5}); sends to the stand-in {6}, game in it {7}; "shared game results" lines {8}; server check {9}; path/user/PC words in the send {10}; "could not reach/refused" lines {11}; window timer alive {13}; stand-in requests: {12}' -f ($det.Count -gt 0),(($det | Select-Object -First 1) -join ''),($closed.Count -gt 0),$mine.Count,$(if($mine.Count){[string]$mine[-1].Minutes}else{'-'}),$(if($mine.Count){[string]$mine[-1].Local}else{'-'}),$subs.Count,$inBody,$shared.Count,$verdict,$(if($leak.Count){$leak -join ','}else{'none'}),$reach.Count,($req -join ' / '),$beat)
 }catch{ Result $script:GId $false $_.Exception.Message }finally{
     try{ Get-CimInstance Win32_Process | Where-Object { [string]$_.CommandLine -like "*$dir*" -or [string]$_.ExecutablePath -like "$dir*" } | ForEach-Object { try{ Stop-Process -Id $_.ProcessId -Force }catch{} } }catch{}
     if($gameProc -and -not $gameProc.HasExited){ try{ $gameProc.Kill() }catch{} }
