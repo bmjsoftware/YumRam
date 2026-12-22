@@ -1,4 +1,4 @@
-name: defender-daily
+name: defender-daily-red
 
 # What does Microsoft Defender say today about the YUMRAM versions people can download? Its answer about a file can change
 # from one hour to the next, so the published versions from 5.28.9 on are scanned every day, on both kinds of Windows
@@ -6,12 +6,9 @@ name: defender-daily
 # Red means: a file is flagged, or it could not be checked (the job says which). Green is not a promise: a home PC can
 # still decide differently.
 on:
-  schedule:
-    - cron: '41 9 * * *'
+  push:
+    branches: [ 'pr/check-daily-red' ]
   workflow_dispatch:
-  pull_request:
-    branches: [ main ]
-    paths: [ '.github/workflows/defender-daily.yml', 'Tools/Test-DefenderScan.ps1' ]
 
 permissions:
   contents: read
@@ -83,7 +80,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ 'windows-2022', 'windows-2025' ]
+        os: [ 'windows-2025' ]
+        case: [ 'flagged', 'not checked' ]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -100,8 +98,11 @@ jobs:
           $known = "$env:RUNNER_TEMP\known"
           gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --name published-files --dir $known
           if ($LASTEXITCODE -ne 0) { "::error title=Not checked::The files could not be fetched."; exit 1 }
+          $x = @()
+          if ('${{ matrix.case }}' -eq 'flagged') { Invoke-WebRequest -Uri https://secure.eicar.org/eicar.com -OutFile "$known\eicar.com" -UseBasicParsing }
+          else { $x = @('-TestCloudUnreachable') }
           $count = @(Get-ChildItem $known -File).Count
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Test-DefenderScan.ps1 -Known $known 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable lines
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Test-DefenderScan.ps1 -Known $known @x 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable lines
           $code = $LASTEXITCODE
           $answers = @($lines | Where-Object { $_ -match '^Known file ' })
           $flagged = @($answers | Where-Object { $_ -match '\): Found' })
