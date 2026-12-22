@@ -1,0 +1,102 @@
+# One-off (never merged), 22 Dec 2026, asked for by QA (Q-021): with 5.29.3 built here from pull request 123 (f34c8e0bcb95e87b914763039906151f9f1bf85d):
+#   Question - QA's own GuardStatus5290.ps1, unchanged: a question left open must not be taken for a stopped window.
+#   Restart  - restart-app.ps1: "Restart YUMRAM" brings YUMRAM and its ransomware guard back. Nothing of it is published.
+name: restart-question
+on:
+  push:
+    branches: [ pr/check-restart ]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build 5.29.3
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f34c8e0bcb95e87b914763039906151f9f1bf85d
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -OutDir built
+          if ($LASTEXITCODE -ne 0) { throw 'The build failed' }
+          Get-FileHash built\YUMRAM-Setup-5.29.3.exe, built\YUMRAM-5.29.3.zip | Format-List
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: built
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            built/YUMRAM-Setup-5.29.3.exe
+            built/YUMRAM-5.29.3.zip
+
+  question:
+    name: Question ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: built
+          path: built
+      - name: QA's script, unchanged
+        shell: powershell
+        run: |
+          $h = (Get-FileHash .github\realtime\GuardStatus5290.ps1).Hash
+          "SHA-256 $h"
+          if ($h -notlike '6604618C90E1*') { throw 'This is not the file QA handed over' }
+      - name: Leave the question open for five minutes
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\GuardStatus5290.ps1 -Out "$env:RUNNER_TEMP\gs" -Setup "$env:GITHUB_WORKSPACE\built\YUMRAM-Setup-5.29.3.exe" -Version 5.29.3-f34c8e0 -Mode Question -Starts 1
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: question-${{ matrix.os }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/gs/guard-status.txt
+            ${{ runner.temp }}/gs/YUMRAM.log
+
+  restart:
+    name: Restart ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: built
+          path: built
+      - name: Restart YUMRAM, three times normally and once with a stopped window
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\restart-app.ps1 -Zip built\YUMRAM-5.29.3.zip -Row "${{ matrix.os }}" -Out "$env:RUNNER_TEMP\ra"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: restart-${{ matrix.os }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/ra/report.txt
+            ${{ runner.temp }}/ra/YUMRAM.log

@@ -12,6 +12,11 @@
 #              takes over within 10 minutes), then waits up to 11 min for the guard to come up and reads the page again.
 #   Switch   - the ransomware guard switch (Scanner settings) clicked off and on with the real pointer: Off, then
 #              Starting, then On - and 'starting' must go away.
+#   Question - 5.29.3 watchdog must leave an open question alone (Engineering's ask). 75 s after the start a helper
+#              PowerShell (labelled, harmless: it only rewrites the guard's own decoy in Documents, as RansomGuardTest
+#              does) makes the ransomware guard ask its question. The question is left open 5 minutes. Pass: the
+#              question window is seen, still open after 5 min, and the log has no 'Window timer: STOPPED' and no
+#              'Restarting YUMRAM'. The helper is ended at the end.
 #   Tooltip  - Q-021 CAUSE CHECK (Engineering: an open tooltip stops the window's timers until it closes). The pointer
 #              is parked on the taskbar before each start, then put on YUMRAM's Security button within seconds of
 #              the window appearing (before the guard's 20 s start), held there 90 s, then: Esc with the pointer
@@ -26,7 +31,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$Out,
     [string]$Tag='v5.29.0',
-    [ValidateSet('Natural','HeldLock','Tooltip','Release','Switch')][string]$Mode='Natural',
+    [ValidateSet('Natural','HeldLock','Tooltip','Release','Switch','Question')][string]$Mode='Natural',
     [string]$Setup='',   # a built setup (e.g. 5.29.3 from PR 123) instead of a published -Tag; its SHA-256 is printed
     [string]$Version='',
     [switch]$Fixed,      # Tooltip mode on a build WITH the fix (5.29.3, PR 123): the expectation turns round
@@ -170,8 +175,37 @@ function Click-Element($El){
     Move-Pointer ([int]($rc.X+[Math]::Min(10,$rc.Width/2))) ([int]($rc.Y+$rc.Height/2)); [QaIn.U]::mouse_event(2,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 80; [QaIn.U]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep 1; Move-PointerToTaskbar; return $true
 }
 function Get-Toggle($El){ try{ return [string]([Windows.Automation.TogglePattern]$El.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState }catch{ return '?' } }
-if($Mode -in 'Release','Switch'){
+if($Mode -eq 'Question'){
     for($i=1;$i -le $Starts;$i++){
+        $child=$null
+        try{
+            Remove-Decoys; Move-PointerToTaskbar
+            $t0=Get-Date; Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
+            Start-Sleep 75; $pids=@(Get-YumProcs $dir | ForEach-Object { [int]$_.ProcessId }); $g=Get-GuardState $t0
+            Say ('Q{0}: window timer alive (Q-021): {1}; guard {2}' -f $i,(Test-WindowBeat $logf $t0),$g.Text)
+            if(-not $g.Running){ Result ("Q$i") $false 'guard not running before the question: cannot test'; continue }
+            $decoy=Join-Path ([Environment]::GetFolderPath('MyDocuments')) '!YUMRAM guard - do not open.docx'
+            $code='$fs=[IO.File]::Open(''DECOYPATH'',''Open'',''ReadWrite'',''ReadWrite''); $b=New-Object byte[] 4096; (New-Object Random).NextBytes($b); for($i=0;$i -lt 3000;$i++){ $fs.Position=0; $fs.Write($b,0,$b.Length); $fs.Flush(); Start-Sleep -Milliseconds 200 }'.Replace('DECOYPATH',$decoy.Replace("'","''"))
+            $tq=Get-Date; $child=Start-Process powershell.exe -ArgumentList '-NoProfile','-Command',$code -WindowStyle Hidden -PassThru
+            Say ('Q{0}: TEST HELPER started (PID {1}): it only rewrites the guard''s own decoy in Documents' -f $i,$child.Id)
+            $dlg=$null; $sw=[Diagnostics.Stopwatch]::StartNew()
+            while($sw.Elapsed.TotalSeconds -lt 45 -and -not $dlg){
+                Start-Sleep 2
+                foreach($w in @([Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition))){ try{ if(($pids -contains $w.Current.ProcessId) -and [string]$w.Current.Name -ne '' -and [string]$w.Current.Name -notmatch '^YUMRAM\b'){ $dlg=[string]$w.Current.Name } }catch{} }
+                if(-not $dlg){ $m=$null; $win=Find-SecurityButton $pids; if($win){ $m=$win.Win.FindFirst([Windows.Automation.TreeScope]::Children,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Window))); if($m){ $dlg=[string]$m.Current.Name } } }
+            }
+            Say ('Q{0}: question window: {1} after {2:N0} s; alarm lines: {3}' -f $i,$(if($dlg){'"'+$dlg+'"'}else{'NOT seen'}),$sw.Elapsed.TotalSeconds,(@(Get-LogSince $logf $tq) | Where-Object { $_ -match '(?i)ransom|paused' } | Select-Object -First 2 | ForEach-Object { $_.Substring(0,[Math]::Min(140,$_.Length)) }) -join ' / ')
+            if(-not $dlg){ Result ("Q$i") $false 'the question did not appear in 45 s: cannot test'; continue }
+            for($k=1;$k -le 10;$k++){ Start-Sleep 30; $stp=@(Get-LogSince $logf $tq | Where-Object { $_ -match 'Window timer: STOPPED|Restarting YUMRAM' }).Count; if($stp){ break } }
+            $still=$false; foreach($w in @([Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Window))))){ try{ if(($pids -contains $w.Current.ProcessId) -and [string]$w.Current.Name -eq $dlg){ $still=$true } }catch{} }
+            $bad=@(Get-LogSince $logf $tq | Where-Object { $_ -match 'Window timer: STOPPED|Restarting YUMRAM|Window timer: running again' })
+            Result ("WATCH-Q$i") ($still -and $bad.Count -eq 0 -and @(Get-YumProcs $dir).Count -gt 0) ('question open 5 min: still open {0}; watchdog lines {1}{2}; YUMRAM still running {3}' -f $still,$bad.Count,$(if($bad.Count){' ("'+($bad[0].Substring(0,[Math]::Min(120,$bad[0].Length)))+'")'}else{''}),(@(Get-YumProcs $dir).Count -gt 0))
+        } catch { Result ("Q$i") $false ('error: '+$_.Exception.Message) }
+        finally{ if($child){ try{ Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue }catch{}; Say "Q${i}: test helper ended" }; Move-PointerToTaskbar; foreach($q in @(Get-YumProcs $dir)){ try{ Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }catch{} }; Start-Sleep 5; Remove-Decoys }
+    }
+    $Starts=0
+}
+if($Mode -in 'Release','Switch'){    for($i=1;$i -le $Starts;$i++){
         $held=$null
         try{
             Remove-Decoys; Move-PointerToTaskbar
