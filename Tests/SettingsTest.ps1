@@ -31,6 +31,6 @@ Assert-That ($apply.IndexOf('$vals.SafePressurePercent -lt') -lt $apply.IndexOf(
 Assert-That ($body -match 'Add_Closing' -and $body -match 'did not press Apply') 'Leaving with changes asks first.'
 Assert-That ($body -notmatch "Get-YumBrush '#") 'Messages use the theme colours.'
 $j=Get-Content (Join-Path $root 'Config\default-config.json') -Raw | ConvertFrom-Json
-Assert-That ((-not [bool]$j.AutoCloseOptionalApps) -and $body -match 'EnableOptionalBackground\.IsChecked=\$false;' ) 'Reset defaults leaves closing background apps off, like a new install.'
-Assert-That ((-not [bool]$j.GameStandbyGuard) -and $body -match 'GameStandbyGuard\.IsChecked=\$false') 'Reset defaults turns the anti-stutter option off, like a new install.'
+Assert-That ((-not [bool]$j.AutoCloseOptionalApps) -and $d -match 'EnableOptionalBackground\.IsChecked=\(\[bool\]\$d\[''EnableOptionalBackgroundCleanup''\] -and \[bool\]\$d\[''AutoCloseOptionalApps''\]\)') 'Reset defaults leaves closing background apps off, like a new install.'
+Assert-That ((-not [bool]$j.GameStandbyGuard) -and $script:YumSettingsSwitches -contains 'GameStandbyGuard') 'Reset defaults turns the anti-stutter option off, like a new install.'
 Write-Host 'SettingsTest passed.'

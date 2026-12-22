@@ -578,11 +578,13 @@ function Initialize-YumConfig {
 
     $defaults = New-YumConfigFromDefaults
     $loaded = $false
+    $savedVersion = ''   # 5.29.3 (Q-039): the version that wrote config.json; the defaults always hold this version's number
     $savedGoal = $false; $savedGoalValue = $null; $savedAuto = $false; $savedAutoValue = $null
     if (Test-Path -LiteralPath $script:Yum.ConfigFile) {
         try {
             $current = ConvertTo-YumHashtable ((Get-Content -LiteralPath $script:Yum.ConfigFile -Raw) | ConvertFrom-Json)
             if ($null -eq $current -or -not ($current -is [System.Collections.IDictionary])) { throw 'config.json does not hold settings' }
+            if ($current.Contains('Version')) { $savedVersion = [string]$current['Version'] }
             $savedGoal = $current.Contains('MinimumAvailableGB')   # 5.28.9 (G1): before a bad value is dropped below
             if ($savedGoal) { $savedGoalValue = $current['MinimumAvailableGB'] }
             $savedAuto = $current.Contains('MemoryGoalAuto'); if ($savedAuto) { $savedAutoValue = $current['MemoryGoalAuto'] }
@@ -652,8 +654,11 @@ function Initialize-YumConfig {
     # 5.3.1 migration: raise values that are still at the old (too timid) defaults. Anything the
     # user changed away from the old default is left alone.
     # Each entry: @(new value, old default, older default...). 5.4 raised the per-pass defaults again.
+    # 5.29.3 (Q-039): only for settings written by a version before 5.16, the first with all of these values. It ran at every
+    # start, so someone who picked 30 seconds between cleanups, or 3 programs per round, got 15 and 10 back the next time.
     $oldDefaults=@{AutoMemoryAreaAssistSeconds=@(600,45);SafeProcessesPerPass=@(6,2,3);BalancedProcessesPerPass=@(10,3,5);AggressiveProcessesPerPass=@(16,5,8);MinimumCleanIntervalSeconds=@(15,30);ReclaimMaxProcessActions=@(8,3);GPUIntervalSeconds=@(5.0,3.0);ResearchInterItemDelayMs=@(50,250)}
-    foreach($k in $oldDefaults.Keys){
+    $fromOld=$loaded; try{ if($savedVersion -and [version]($savedVersion -replace '-r\d+$','') -ge [version]'5.16'){ $fromOld=$false } }catch{}
+    foreach($k in @($oldDefaults.Keys | Where-Object { $fromOld })){
         try{
             if(-not $script:Yum.Config.Contains($k)){continue}
             $entry=@($oldDefaults[$k]);$current=[double]$script:Yum.Config[$k]
