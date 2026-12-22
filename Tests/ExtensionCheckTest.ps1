@@ -58,6 +58,23 @@ try{
     $op=Join-Path $tmp 'Opera Stable'; New-Ext $op $on '1.0_0' 'Opera one'; Set-Prefs $op 'Preferences' ('"{0}":{{"state":1}}' -f $on)
     $x=@(Get-YumBrowserExtensions -Roots @{Opera=$op}); Assert-That ($x.Count -eq 1 -and $x[0].State -eq 'On' -and (Get-YumExtensionPlace $x[0]) -eq 'folder Opera Stable') 'Opera: installed, and only the folder is named.'
 
+    # --- the small readers on their own
+    $u=Join-Path $tmp 'direct'; New-Item -ItemType Directory -Path $u | Out-Null; $f=Join-Path $u 'x.json'
+    [IO.File]::WriteAllText($f,'{"Key":"upper","key":"lower","list":[1],"nothing":null}',$utf8); $d=Read-YumBrowserFile $f
+    Assert-That ((Get-YumDictValue $d 'Key') -ceq 'upper' -and (Get-YumDictValue $d 'key') -ceq 'lower') 'Names in upper and lower case are kept apart.'
+    Assert-That (@(Get-YumDictValue $d 'list').Count -eq 1 -and $null -eq (Get-YumDictValue $d 'nothing') -and $null -eq (Get-YumDictValue $d 'missing') -and $null -eq (Get-YumDictValue $null 'Key') -and $null -eq (Get-YumDictValue 'text' 'Key')) 'A list with one entry is read; what is not there is empty, no error.'
+    $w=New-Object IO.FileStream($f,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite)
+    try{ Assert-That ($null -ne (Read-YumBrowserFile $f)) 'A file the browser has open for writing is read.' }finally{ $w.Dispose() }
+    [IO.File]::WriteAllText($f,'[1,2]',$utf8); Assert-That ($null -eq (Read-YumBrowserFile $f) -and $null -eq (Read-YumBrowserFile (Join-Path $u 'no.json'))) 'Another kind of file or no file: empty, no error.'
+    Assert-That ((Get-YumProfileNames -Root $u).Count -eq 0) 'No Local State: no profile names.'
+    [IO.File]::WriteAllText((Join-Path $u 'Local State'),'{"profile":{"info_cache":{"Default":{"name":"One"},"Profile 2":{}}}}',$utf8); $n=Get-YumProfileNames -Root $u
+    Assert-That ($n.Count -eq 1 -and $n['Default'] -eq 'One') 'Profile names; one without a name is left out.'
+    $s=Get-YumExtensionStates -ProfileDir $u; Assert-That (-not $s.Known -and $s.Map.Count -eq 0) 'No list: not known, instead of "nothing installed".'
+    Set-Prefs $u 'Preferences' ('"{0}":{{"state":1}}' -f $on); $s=Get-YumExtensionStates -ProfileDir $u; Assert-That ($s.Known -and $s.Map[$on] -eq 'On') 'One readable list is enough.'
+    [IO.File]::WriteAllText((Join-Path $u 'Secure Preferences'),'{',$utf8); $s=Get-YumExtensionStates -ProfileDir $u; Assert-That (-not $s.Known -and $s.Map[$on] -eq 'On') 'One of the two is damaged: not known, but what was read counts.'
+    $v=@('9.0_0','10.0_0','10.0.1_0','2.5_1' | Sort-Object { Get-YumVersionFolderKey $_ }); Assert-That (($v -join ' ') -eq '2.5_1 9.0_0 10.0_0 10.0.1_0') ('Version folders in the right order ({0}).' -f ($v -join ' '))
+    $x=Get-YumExtensionFolderData ([pscustomobject]@{Browser='Edge';Path='C:\x\a\1'}); Assert-That ($x.Folder -eq 'C:\x\a\1' -and $x.Gone -like 'Edge removed or updated it*') 'Without its own folder the version folder is used.'
+
     # --- the browser's own list can't be read: say so, and never play a listed one down.
     $bad=New-Object 'System.Collections.Generic.HashSet[string]'; [void]$bad.Add($gone); $why=@{$gone='malware'}
     $ud=Join-Path $tmp 'Blind\User Data'; $def=Join-Path $ud 'Default'; New-Ext $def $on '1.0_0' 'Store helper'; New-Ext $def $gone '1.0_0' 'Listed one'
