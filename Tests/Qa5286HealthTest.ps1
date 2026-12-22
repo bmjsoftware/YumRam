@@ -167,7 +167,7 @@ try{
     Assert-That ($null -eq $dx.SelectSingleNode("//w:CheckBox[@x:Name='AutoClean']/following-sibling::w:CheckBox[@x:Name='ShredMenu']",$ns)) 'It left the weekly clean card.'
     Assert-That ($null -ne $sm.SelectSingleNode(".//w:TextBlock[@TextWrapping='Wrap']",$ns)) 'Its text wraps instead of being cut off.'
     $dt=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml'))
-    Assert-That ($dt -notmatch 'Never your files' -and $dt -match 'Your own files only when you tick them') 'The subtitle no longer promises "Never your files".'
+    Assert-That ($dt -notmatch 'Never your files' -and $dt -match 'can hold your own files: read them before you tick them') 'The subtitle no longer promises "Never your files".'
     [xml]$dxl=Read-YumXamlText -Path (Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml'); $dw=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $dxl))
     Assert-That ($null -ne $dw.FindName('ShredMenu') -and $null -ne $dw.FindName('Shred')) 'Disk cleanup still loads with both controls.'
 }finally{

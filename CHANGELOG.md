@@ -17,6 +17,7 @@
   every other type stays. A file added in the last 24 hours stays too, however old the file itself is.
 - **The question before a cleanup says what can be lost.** It promised "Your own files are never touched" for everything, also
   for Windows.old, which can hold your old Documents. It now names what goes for good, and starts on No when that can be yours.
+  The same promise is gone from the menu, the page's heading, the Health check and "Can I undo it?".
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

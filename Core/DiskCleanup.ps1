@@ -425,7 +425,7 @@ function Get-YumCleanupUndoText {
         'PreviousWindows' { return 'No. Once it is removed you can no longer go back to your previous Windows, and the copy of your old files it holds (for example the old Documents folder) is gone. Look inside it first if you are unsure.' }
         'DiskCheck'       { return 'No. These are pieces of your own files that disk check rescued after a crash - almost never usable, but open the folder first if you lost something. Removing them is permanent.' }
         'DriverSetup'     { return 'No, removing them is permanent. Windows does not need them (the installed driver is not touched), but they are ordinary folders: if you ever saved your own files in C:\AMD or C:\NVIDIA, open the folder first.' }
-        default           { return 'Nothing to undo: these are copies and leftovers that Windows or the program creates again when it needs them. Your own files are never in these folders.' }
+        default           { return 'No, removing them is permanent. These are copies and leftovers: Windows and your programs make new ones when they need them.' }
     }
 }
 
@@ -454,13 +454,15 @@ function Get-YumCleanupQuestionNote {
     # Own = a ticked category can hold files of your own that are gone for good; the question then starts on No.
     param([string[]]$Keys)
     $say=@()
-    if($Keys -contains 'PreviousWindows'){ $say+='Windows.old: it can hold your old Documents, pictures and desktop.' }
+    if($Keys -contains 'PreviousWindows'){ $say+='Windows.old: it can hold your old Documents, pictures, desktop and browser data.' }
     if($Keys -contains 'DiskCheck'){ $say+='Disk check fragments: rescued pieces of your own files.' }
     if($Keys -contains 'DriverSetup'){ $say+='Driver installer folders such as C:\AMD and C:\NVIDIA: anything you saved there goes too.' }
     if($Keys -contains 'Recycle'){ $say+='Recycle Bin: everything in it.' }
     $own=($say.Count -gt 0)
     if(@($Keys | Where-Object { $_ -in 'UserTemp','WindowsTemp','StoreTemp' }).Count){ $say+='Temporary files: an installer or program you put in a Temp folder yourself goes too. Documents, pictures, videos, music and archives stay.' }
-    $t='Files in use are skipped. Cookies and saved passwords stay.'
+    # Only the browser entry can promise this, and not together with Windows.old: old browser profiles are in there.
+    $t='Files in use are skipped.'
+    if($Keys -contains 'Browser' -and $Keys -notcontains 'PreviousWindows'){ $t+=' Of your browsers only the saved copies of web pages go: cookies and saved passwords stay.' }
     if($say.Count){ $t+="`n`nDeleted for good, so look first if you are not sure:`n"+(($say | ForEach-Object { '  •  '+$_ }) -join "`n") }
     if($Keys -contains 'OldInstallers'){ $t+="`n`nOld installers go to the Recycle Bin"+$(if($Keys -contains 'Recycle'){', which is emptied as well.'}else{', so you can put them back.'}) }
     return [pscustomobject]@{Text=$t;Own=$own}

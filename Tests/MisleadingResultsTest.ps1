@@ -25,9 +25,9 @@ function Read-YumSource([string]$File){ return [IO.File]::ReadAllText((Join-Path
 $safe='Your own files are never in these folders'
 foreach($k in 'PreviousWindows','DiskCheck','DriverSetup'){ $u=Get-YumCleanupUndoText -Key $k; Assert-That ($u -notmatch $safe -and $u -match '^No\.|^No,') ("{0}: says it cannot be undone and does not promise your files are never there: {1}" -f $k,$u) }; Pass
 Assert-That ((Get-YumCleanupUndoText -Key 'PreviousWindows') -match 'go back' -and (Get-YumCleanupUndoText -Key 'DiskCheck') -match 'your own files' -and (Get-YumCleanupUndoText -Key 'DriverSetup') -match 'C:\\AMD') 'Each says why in plain words.'; Pass
-Assert-That ((Get-YumCleanupUndoText -Key 'OldInstallers') -match 'Recycle Bin' -and (Get-YumCleanupUndoText -Key 'Recycle') -match 'permanent' -and (Get-YumCleanupUndoText -Key 'Browser') -match $safe -and (Get-YumCleanupUndoText -Key 'UserTemp') -notmatch $safe) 'Installers can be put back; the Recycle Bin is permanent; a cache keeps the promise, a Temp folder cannot.'; Pass
+Assert-That ((Get-YumCleanupUndoText -Key 'OldInstallers') -match 'Recycle Bin' -and (Get-YumCleanupUndoText -Key 'Recycle') -match 'permanent' -and (Get-YumCleanupUndoText -Key 'Browser') -match '^No, removing them is permanent') 'Installers can be put back; the Recycle Bin and a cache are gone for good.'; Pass
 $cats=@(Get-YumDiskJunkCategories)
-foreach($c in $cats){ $u=Get-YumCleanupUndoText -Key ([string]$c.Key); if([string]$c.Effect -match '(?i)open the folder first|Open folder first|go back to the previous Windows'){ Assert-That ($u -notmatch $safe) ('{0} may hold your files - no "never in these folders": {1}' -f $c.Key,$u) } }; Pass
+foreach($c in $cats){ $u=Get-YumCleanupUndoText -Key ([string]$c.Key); Assert-That ($u -notmatch $safe -and $u -notmatch 'Nothing to undo') ('{0}: no "never in these folders": {1}' -f $c.Key,$u) }; Pass
 Assert-That ((Read-YumSource 'UI\DiskCleanupPage.ps1') -match 'ExplainUndo\.Text=Get-YumCleanupUndoText') 'The page uses the per-category text.'; Pass
 
 # --- A failed read is never "nothing found"
