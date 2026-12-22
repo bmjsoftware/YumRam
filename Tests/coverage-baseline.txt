@@ -399,7 +399,6 @@ Start-YumDiskMeasure
 Start-YumDiskWork
 Start-YumOrphanRemoval
 Start-YumOrphanScan
-Start-YumShredRun
 Update-YumDiskButtons
 Update-YumDiskExplanation
 Update-YumDiskPickAll

@@ -90,6 +90,10 @@
 - **Open Wi-Fi while a game is open: you are told.** YUMRAM doesn't switch the VPN during a game, because that can drop an
   online game. On a Wi-Fi it knew, it said nothing about that. Now it says so each time you join, and connects once the
   game is closed.
+- **The shredder no longer destroys a file you didn't pick.** One file can have two names in two folders (a "hard link").
+  Shredding one of them destroyed the file in the other folder too. Now YUMRAM removes only the name you picked, leaves the
+  file whole in the other folder, and tells you so before and after. If Windows can't say whether a file has a second name, the
+  file is left alone. The window also stays usable while YUMRAM counts a large folder before asking.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.
