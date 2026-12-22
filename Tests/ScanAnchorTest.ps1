@@ -59,6 +59,8 @@ Assert-That ($listed -contains 'Cerberus' -and $listed -contains 'WarpStrings' -
 $ye=Initialize-YumScanEngine -Force
 $dis=$ye.GetType().GetField('disabled',[Reflection.BindingFlags]'NonPublic,Instance').GetValue($ye)
 Assert-That (@($listed | Where-Object { -not $dis.Contains($_) }).Count -eq 0) 'YUMRAM loads the false-alarm list when the scanner starts.'
+# 5.29.3 (Q-018): only rule and fingerprint files are read as rules. The extension lists next to them are not.
+Assert-That (@($ye.Report.Problems | Where-Object { $_ -like 'malicious-extensions*' -or $_ -like 'extension-reasons*' }).Count -eq 0) ('A text file in the rules folder was read as rules: ' + (@($ye.Report.Problems) -join ' | '))
 $fe=New-Object YumScan.Engine; $fe.LoadDisabledFile($fa)
 $fe.LoadRulesText('rule Cerberus { strings: $g = "cerberus" nocase condition: $g } rule StillOn { strings: $g = "cerberus" nocase condition: $g }','fa.yar')
 $fh=@($fe.ScanBytes('audio.dll',$asc.GetBytes('DTS APO Cerberus pipeline')) | ForEach-Object { $_.Threat })
