@@ -11,6 +11,9 @@
   a button that starts them or restarts YUMRAM. While the page is open it follows along by itself, and the ransomware
   guard's switch shows right away. The firewall entry notices when Windows' firewall service is stopped,
   and the memory integrity entry when it is switched on but not running.
+- **The shredder no longer destroys a file you didn't pick.** One file can have two names in two folders (a "hard link").
+  Shredding one of them destroyed the file in the other folder too. Now YUMRAM removes only the name you picked, leaves the
+  file whole in the other folder, and tells you so before and after.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

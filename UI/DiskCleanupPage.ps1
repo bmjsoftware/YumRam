@@ -293,12 +293,17 @@ function Start-YumShredRun {
     $bytes=0L; $count=0
     # Count with the shredder's own walk (links are not followed), so the question matches what will happen.
     # 5.28.6 (GitHub #37): files stored online only (OneDrive) have nothing on this PC to overwrite - said before asking.
-    $cloudOnly=0
-    foreach($f in @((Get-YumShredFiles -Paths ([string[]]$okPaths)).Files)){ $count++; if(-not $f.StartsWith('link:')){ try{ $fi=New-Object IO.FileInfo($f); $bytes+=$fi.Length; $a=[int]$fi.Attributes
-        if((Get-YumShredItemKind -Attributes $a -Tag $(if($a -band 0x400){Get-YumShredReparseTag -Path $f}else{[uint32]0})) -eq 'cloudonly'){ $cloudOnly++ } }catch{} } }
+    $cloudOnly=0; $kept=0; $keptAt=''   # 5.29.3 (Q-052): files that stay under another name, unless that one was picked too
+    $all=@((Get-YumShredFiles -Paths ([string[]]$okPaths)).Files); $picked=New-Object Collections.Generic.HashSet[string] ([StringComparer]::OrdinalIgnoreCase); foreach($f in $all){ [void]$picked.Add($f) }
+    foreach($f in $all){ $count++; if(-not $f.StartsWith('link:')){ try{ $fi=New-Object IO.FileInfo($f); $bytes+=$fi.Length; $a=[int]$fi.Attributes
+        if((Get-YumShredItemKind -Attributes $a -Tag $(if($a -band 0x400){Get-YumShredReparseTag -Path $f}else{[uint32]0})) -eq 'cloudonly'){ $cloudOnly++ }
+        elseif(-not ($a -band 0x400) -or (Get-YumShredReparseTag -Path $f) -notin [uint32]2684354572,[uint32]2684354563){
+            $n=Get-YumShredNames -Path $f; $out=@($n.Others | Where-Object { -not $picked.Contains($_) })
+            if($n.Count -gt 1 -and ($out.Count -or -not @($n.Others).Count)){ $kept++; if(-not $keptAt -and $out.Count){ $keptAt=$out[0] } } } }catch{} } }
     $list=(@($okPaths | Select-Object -First 8 | ForEach-Object { '  •  '+$_ }) -join "`n"); if($okPaths.Count -gt 8){ $list+=("`n  …and {0} more" -f ($okPaths.Count-8)) }
     $more=if($refused.Count){ "`n`nSkipped (YUMRAM never shreds these):`n"+($refused -join "`n") }else{''}
     if($cloudOnly){ $more+=("`n`n{0} of them {1} stored online only (OneDrive or another cloud): YUMRAM can only delete {2}, not overwrite {2} - there is nothing on this PC to overwrite." -f $cloudOnly,$(if($cloudOnly -eq 1){'is'}else{'are'}),$(if($cloudOnly -eq 1){'it'}else{'them'})) }
+    if($kept){ $more+=("`n`n"+(Get-YumShredKeptText -Count $kept -Where $keptAt)) }
     $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Shred {0} file{1} ({2})?`n`n{3}{4}`n`nShredded files can NEVER be recovered - not from the Recycle Bin, not with recovery tools, not by YUMRAM." -f $count,$(if($count -eq 1){''}else{'s'}),(Format-YumBytes $bytes),$list,$more),'YUMRAM - Shredder',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::Cancel)
     if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
     $script:Yum['ShredBusy']=$true
@@ -312,7 +317,7 @@ function Start-YumShredRun {
         $r=$null; try{ $r=@($j.Ps.EndInvoke($j.Handle)) | Select-Object -Last 1 }catch{ try{ Write-YumLogException -Context 'Shredder failed' -Exception $_.Exception }catch{} }
         try{ $j.Ps.Dispose() }catch{}
         if($null -eq $r){ Show-YumMessage -Message 'The shredder stopped before it finished. Files it had not reached are untouched - shred them again to finish.' -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Error'; return }
-        try{ Show-YumToast -Text ('Shredded {0} file{1}{2}' -f $r.Shredded,$(if($r.Shredded -eq 1){''}else{'s'}),$(if($r.PSObject.Properties['CloudOnly'] -and [int]$r.CloudOnly){', {0} online-only deleted' -f [int]$r.CloudOnly}else{''})) }catch{}
+        try{ Show-YumToast -Text ('Shredded {0} file{1}{2}' -f $r.Shredded,$(if($r.Shredded -eq 1){''}else{'s'}),$(if($r.PSObject.Properties['CloudOnly'] -and [int]$r.CloudOnly){', {0} online-only deleted' -f [int]$r.CloudOnly}else{''})+$(if([int]$r.Kept){', {0} kept under another name' -f [int]$r.Kept}else{''})) }catch{}
         Show-YumMessage -Message ([string]$r.Message) -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon $(if($r.Failed){'Warning'}else{'Information'})
     })
     $t.Start()
