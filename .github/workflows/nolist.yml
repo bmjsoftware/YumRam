@@ -1,0 +1,101 @@
+name: nolist
+
+# One-off (never merged), 22 Dec 2026: a new install of the published 5.29.0 that can't download the virus list, as if the
+# list were offline, and the file to send to Microsoft, prepared here and not on a PC. The published list is not touched.
+on:
+  push:
+    branches: [ 'pr/check-nolist' ]
+
+permissions:
+  contents: read
+  actions: read
+  statuses: write   # the job log can go silent, so the main lines are also saved with the commit
+
+jobs:
+  code:
+    name: What 5.29.0 says without the list, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ 'windows-2022', 'windows-2025' ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v5.29.0
+          path: v5290
+          persist-credentials: false
+      - name: The published version's own code, no list
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\nolist-code.ps1 -Source "$env:GITHUB_WORKSPACE\v5290" -Out "$env:RUNNER_TEMP\nl"
+          exit $LASTEXITCODE
+
+  install:
+    name: New install without the list, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ 'windows-2022', 'windows-2025' ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install and start 5.29.0; the list can't be reached for 22 minutes, then it can
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: nolist on ${{ matrix.os }}
+        run: |
+          gh run download 51013141011 --repo $env:GITHUB_REPOSITORY --name published --dir "$env:RUNNER_TEMP\pub"
+          if ($LASTEXITCODE -ne 0) { throw 'The files could not be fetched' }
+          $env:RELAY_TOKEN = $env:GH_TOKEN
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\silence.ps1 -Mode nolist -Protection on -Setup "$env:RUNNER_TEMP\pub\5.29.0\YUMRAM-Setup-5.29.0.exe" -Folder "$env:RUNNER_TEMP\si" -Context $env:CONTEXT
+          exit $LASTEXITCODE
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nolist-${{ matrix.os }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\si\recorder.txt
+            ${{ runner.temp }}\si\YUMRAM\YUMRAM.log
+
+  rules-file:
+    name: The rules file for Microsoft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Take it from the kept copy of the published list, compare it with YARA Forge, pack it as Microsoft asks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 51019707726 --repo "$GITHUB_REPOSITORY" --name list-published --dir list
+          sha256sum list/yumram-threat-db.zip
+          test "$(sha256sum list/yumram-threat-db.zip | cut -c1-64)" = "79f46c3ee2871a06e959f92158cca253d89753934b3e3b6e51b4b79c865b1278"
+          mkdir ours theirs send
+          unzip -q -j list/yumram-threat-db.zip yumram_yaraforge_yara-rules-core.yar -d ours
+          echo "== ours"; sha256sum ours/*; wc -c ours/*; head -40 ours/*.yar | cut -c1-160
+          test "$(sha256sum ours/yumram_yaraforge_yara-rules-core.yar | cut -c1-64)" = "eea451c59b765d45a36e23d03323065bb897ade5c2e720b8045f79912beb16b7"
+          echo "== YARA Forge, release 20261220"
+          curl -sSfL -A generic-client -o theirs.zip https://github.com/YARAHQ/yara-forge/releases/download/20261220/yara-forge-rules-core.zip
+          sha256sum theirs.zip; unzip -q -j theirs.zip '*.yar' -d theirs; sha256sum theirs/*; wc -c theirs/*
+          echo "== differences, line endings aside (first 40 lines)"
+          diff <(tr -d '\r' < ours/yumram_yaraforge_yara-rules-core.yar) <(cat theirs/*.yar | tr -d '\r') > d.txt || true
+          echo "different lines: $(grep -c '^[<>]' d.txt || true)"; head -40 d.txt | cut -c1-160
+          cd ours && zip -q -P infected ../send/yumram_yaraforge_yara-rules-core.zip yumram_yaraforge_yara-rules-core.yar && cd ..
+          echo "== to send (password: the word Microsoft's page asks for)"; sha256sum send/*; wc -c send/*
+          unzip -P infected -p send/yumram_yaraforge_yara-rules-core.zip | sha256sum
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rules-file-for-microsoft
+          retention-days: 30
+          path: send
