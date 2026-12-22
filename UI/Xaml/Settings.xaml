@@ -339,6 +339,10 @@
               <Button x:Name="GameSessionsDelete" DockPanel.Dock="Left" Content="Delete saved game sessions" Style="{StaticResource GhostButton}" Margin="0,0,14,0" ToolTip="Asks first. Results you already shared stay with us."/>
               <TextBlock x:Name="GameSessionsNow" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center"/>
             </DockPanel>
+            <DockPanel x:Name="GameNotGamesRow" Margin="0,10,0,0" Visibility="Collapsed">
+              <Button x:Name="GameNotGamesClear" DockPanel.Dock="Left" Content="Count them as games again" Style="{StaticResource GhostButton}" Margin="0,0,14,0"/>
+              <TextBlock x:Name="GameNotGamesNow" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            </DockPanel>
             <CheckBox x:Name="ProtectGame" Content="Never trim the active game" Style="{StaticResource Gap}"/>
             <CheckBox x:Name="AutoCleanOnGameStart" Content="Light RAM clean when a game is noticed" Style="{StaticResource Gap}" ToolTip="Only while Automatic care is on. Runs after YUMRAM notices a game that is already running (a normal, light clean). To prepare memory BEFORE a game starts, use Play with YUMRAM below."/>
             <CheckBox x:Name="GameStandbyGuard" Content="Anti-stutter while I play: empty Windows' standby cache when free memory runs low" Style="{StaticResource Gap}" ToolTip="Only while Automatic care is on. Like ISLC: while a game runs, when free memory is below 1 GB and the standby cache is above 1 GB, YUMRAM empties the standby cache (at most every 30 s). Helps some games that stutter when Windows is slow to hand out memory. Off by default."/>

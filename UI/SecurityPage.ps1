@@ -817,7 +817,7 @@ function Invoke-YumSecurityAction {
                 $on=-not ($script:Yum.Config['GuardEnabled'] -ne $false)
                 $script:Yum.Config['GuardEnabled']=$on; [void](Save-YumConfig)
                 if($on){ $script:Yum.GuardKnown=@{}; $script:Yum['GuardOnAt']=Get-Date }   # start fresh: what is already running is not re-checked
-                $msg=$(if($on){'YUMRAM Guard is on - programs are checked within a few seconds of starting (while you play a game, afterwards)'}else{'YUMRAM Guard is off'})
+                $msg=$(if($on){'YUMRAM Guard is on - programs are checked within a few seconds of starting (while you play a game: afterwards, or after an hour of play)'}else{'YUMRAM Guard is off'})
                 $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
                 [void](Update-YumSecurityLive -State $State -Force); Update-YumSecurityExplanation -State $State
             }
@@ -1249,6 +1249,13 @@ function Invoke-YumSecurityAction {
     }catch{ $ui.Details.Text=('Not done. {0}' -f (ConvertTo-YumPlainError $_)) }   # 5.28.6 (#38): plain words
 }
 
+function Test-YumThreatListOld {
+    # The threat list is missing or was last checked two days ago or more: then its update no longer waits for a game.
+    param([datetime]$Now=(Get-Date))
+    try{ if(Get-YumThreatDbMissingNote){ return $true } }catch{}
+    $at=[datetime]::MinValue; try{ $cs=Get-YumClamAvState; if($cs -and $cs.PSObject.Properties['ThreatDbChecked'] -and $cs.ThreatDbChecked){ $at=[datetime]$cs.ThreatDbChecked } }catch{}
+    return (($Now-$at).TotalHours -ge 48)
+}
 function Invoke-YumClamBackground {
     # 5.19.2 (user: "adapt ClamAV to our program and improve it"), 5.27.8 (user: "it should just be our antivirus"): the
     # background protection runs on YUMRAM's own scanner - no ClamAV:
@@ -1304,7 +1311,9 @@ function Invoke-YumClamBackground {
             $bg.Ps=$ps; $bg.Op=$Op; $bg.Handle=$ps.BeginInvoke()
         }
         # 5.27.5: nothing new starts while a game runs; pending downloads stay queued and are checked when the game closes.
-        try{ if(Test-YumGameQuiet){ return } }catch{}
+        # 5.29.3: except a threat list that is missing or two days old - a game that is always open no longer holds it up.
+        $quiet=$false; try{ $quiet=[bool](Test-YumGameQuiet) }catch{}
+        if($quiet -and -not (Test-YumThreatListOld)){ return }
         # 1. Daily threat database (YUMRAM's rules and known-malware hashes, a few MB).
         if($script:Yum.Config['ClamAutoUpdate'] -ne $false){
             $cs=Get-YumClamAvState; $checked=[datetime]::MinValue; $try=[datetime]::MinValue
@@ -1319,6 +1328,7 @@ function Invoke-YumClamBackground {
                 return
             }
         }
+        if($quiet){ return }
         # 5.28.3: once after an update, the last scan's finds are checked again (they may have been false alarms).
         if(Test-YumLastScanFindsRecheck){ & $start 'recheck' { param($a) Update-YumLastScanFinds } $null; return }
         # 5.25.1: USB drives (opt-in) - a stick plugged in while YUMRAM runs gets its risky files checked.
@@ -1603,7 +1613,7 @@ function ConvertTo-YumGuardRows {
         'Off'          { 'Off: new files and starting programs are not checked.' }
         default        { Get-YumRealtimeStateText -State $rt }
     }
-    if($rt -in 'On','ProgramsOnly' -and (Test-YumGameQuiet)){ $what+=' A game is running: files and programs that arrive now are checked once it closes, or once it has been in the background for 15 minutes.' }
+    if($rt -in 'On','ProgramsOnly' -and (Test-YumGameQuiet)){ $what+=' A game is running: files and programs that arrive now are checked once it closes, once nobody has played it for 15 minutes, or after an hour of play.' }
     if($rt -in 'Stopped','FilesStopped'){ $rows+=New-YumSecurityRow 'Protection' 'YUMRAM Guard' $state $what $adv 'restartapp' 'Restart YUMRAM' }
     else { $rows+=New-YumSecurityRow 'Protection' 'YUMRAM Guard' $state $what $adv 'guardtoggle' $(if($on){'Turn Guard off'}else{'Turn Guard on'}) }
     # 5.27.7 (user: the list looked unprofessional with many alerts): the same file started again is one line, and only

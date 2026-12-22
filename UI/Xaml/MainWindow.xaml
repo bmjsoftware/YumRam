@@ -493,6 +493,8 @@
                   <!-- 5.27.5: game goal while playing, the last game's short report and laptop/desktop-aware advice. -->
                   <TextBlock x:Name="GameInfo" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
                   <TextBlock x:Name="GameAdvice" Style="{StaticResource Caption}" Foreground="#FDE68A" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                  <Button x:Name="GameNotOne" Content="This isn't a game" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Visibility="Collapsed"
+                          ToolTip="For a program YUMRAM takes for a game by mistake, or a small companion you don't want counted. YUMRAM then treats it like any other program."/>
                   <!-- 5.28.8 (group 7, 1b): the graphics-chip fix and the power-plan restore are warning bars (Info) with the fix
                        button inside; the card is narrow, so the button sits under the sentence. -->
                   <Border x:Name="GameGpuBar" Style="{StaticResource InfoBar}" Tag="Info" Margin="0,8,0,0" Visibility="Collapsed">

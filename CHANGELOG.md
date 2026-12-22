@@ -40,6 +40,13 @@
   also checked when YUMRAM or the PC was closed before the game was: YUMRAM looks for them at its next start.
 - **With two games open, both are left alone.** Before, only one of them was safe from trimming and CPU care. The game you
   really play also stays the one YUMRAM follows when you look at another window, so its session isn't cut in two.
+- **A companion that is only open isn't counted as played.** A game gets a session, a light clean and a place in the shared
+  results only once it has been in front for about half a minute, and only the time you play counts.
+- **Guard no longer waits without end.** After an hour of play it checks what has arrived, then waits again. Programs that
+  started while you played are now checked too, also if they have ended since. Until now they were skipped, although the
+  Guard line promised a check afterwards. A threat list that is two days old is updated even while a game is open.
+- **New button "This isn't a game"** under the running game on the Overview. YUMRAM then treats it like any other program.
+  Settings > CPU and gaming brings it back.
 - **The "RAM is low" notice with Automatic care off is correct now.** It used the reading from when YUMRAM started. It now
   uses the real one, comes at most once each time YUMRAM runs, and stays quiet while a game runs.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the

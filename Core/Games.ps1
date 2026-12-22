@@ -85,6 +85,86 @@ function Test-YumGameQuiet {
     return (Test-YumGamePlaying)
 }
 
+$script:YumGuardWaitMinutes=60; $script:YumGuardBreakMinutes=5
+function Test-YumGuardWait {
+    # Guard waits while somebody plays, but not without end: after an hour it takes a break of 5 minutes, in which waiting files
+    # and programs are checked, then it waits again. Until 5.29.2 they waited for as long as the game ran. -Now: tests.
+    param([datetime]$Now=(Get-Date))
+    $y=$script:Yum
+    if(-not (Test-YumGameQuiet)){ $y['GuardQuietSince']=$null; $y['GuardBreakUntil']=$null; return $false }
+    if($null -ne $y['GuardBreakUntil']){ if($Now -lt [datetime]$y['GuardBreakUntil']){ return $false }; $y['GuardBreakUntil']=$null; $y['GuardQuietSince']=$Now; return $true }
+    if($null -eq $y['GuardQuietSince']){ $y['GuardQuietSince']=$Now; return $true }
+    if(($Now-[datetime]$y['GuardQuietSince']).TotalMinutes -lt $script:YumGuardWaitMinutes){ return $true }
+    $y['GuardBreakUntil']=$Now.AddMinutes($script:YumGuardBreakMinutes)
+    Write-YumLog ('A game has been played for {0} minutes: Guard checks what has arrived since, then waits again.' -f $script:YumGuardWaitMinutes)
+    return $false
+}
+
+# "This isn't a game" (5.29.3): programs the user took off the games. Kept in config.json on this PC as "name|place".
+function Get-YumNotGames {
+    $c=$script:Yum.Config; if(-not $c.Contains('NotGames')){ return }
+    foreach($n in @($c['NotGames'])){ $s=[string]$n; $i=$s.IndexOf('|'); if($i -gt 0){ [pscustomobject]@{Name=$s.Substring(0,$i);Key=$s.Substring($i+1)} } }
+}
+function Test-YumNotGame {
+    param([string]$Key='',[string]$Name='')
+    foreach($n in @(Get-YumNotGames)){ if(($Key -and $n.Key -eq $Key) -or ($Name -and $n.Name -eq $Name)){ return $true } }
+    return $false
+}
+function Add-YumNotGame {
+    # From now on the program is treated like any other. Its running session ends and isn't kept, and sessions already saved under
+    # its name aren't shared (Test-YumGameSessionShareable). A priority YUMRAM raised for it goes back to normal.
+    param([string]$Name,[string]$Key)
+    $Name=($Name -replace '[|\r\n]',' ').Trim(); if(-not $Name -or -not $Key){ return $false }
+    if(-not (Test-YumNotGame -Key $Key)){ Update-YumConfigValue -Name 'NotGames' -Value ([string[]]@(@(Get-YumNotGames | Select-Object -Last 99 | ForEach-Object { $_.Name+'|'+$_.Key })+($Name+'|'+$Key))) }
+    $s=$script:Yum.GameSession
+    if($null -ne $s -and [string]$s.Name -eq $Name){
+        if([string]$s['Priority'] -eq 'Raised'){ try{ $p=Get-Process -Id ([int]$s.ProcessId) -ErrorAction Stop; if([string]$p.PriorityClass -in 'AboveNormal','High'){ $p.PriorityClass=[Diagnostics.ProcessPriorityClass]::Normal } }catch{} }
+        $script:Yum.GameSession=$null; Remove-YumRunningGame; $script:Yum.GameWasRunning=$false; $script:Yum.LastGamePid=0; $script:Yum['GameCandidate']=$null
+    }
+    Write-YumLog ('You said {0} is not a game: YUMRAM treats it like any other program from now on.' -f $Name)
+    return $true
+}
+function Clear-YumNotGames {
+    Update-YumConfigValue -Name 'NotGames' -Value ([string[]]@()); Write-YumLog 'Programs you said are not games count as games again.'
+}
+function Get-YumNotGamesText {
+    $n=@(Get-YumNotGames | ForEach-Object { $_.Name } | Select-Object -Unique); if(-not $n.Count){ return '' }
+    return ('Not games, because you said so: {0}.' -f ($n -join ', '))
+}
+
+# What the last look said about how the followed game is played. A look without these values (an older one) counts as played.
+$script:YumGameFrontSeconds=25   # about half a minute in front (older time counts less)
+function Test-YumGameReallyPlayed {
+    # $true once the game has been in front for about half a minute. A companion that is only open never gets there.
+    param($Snapshot)
+    if($null -eq $Snapshot.Game.PSObject.Properties['FrontScore']){ return $true }
+    return ([double]$Snapshot.Game.FrontScore -ge $script:YumGameFrontSeconds)
+}
+function Test-YumGameTakesOver {
+    # Two games open: the other one becomes the game once it has been in front more than the present one lately - after a few
+    # minutes of play, not after 30 seconds of looking at it.
+    param($Snapshot,[int]$OldPid)
+    $g=$Snapshot.Game; if($null -eq $g.PSObject.Properties['FrontScore'] -or $null -eq $g.PSObject.Properties['Scores']){ return $true }
+    $old=0.0; $ids=@($g.Pids); $sc=@($g.Scores); for($i=0;$i -lt $ids.Count -and $i -lt $sc.Count;$i++){ if([int]$ids[$i] -eq $OldPid){ $old=[double]$sc[$i] } }
+    return ([double]$g.FrontScore -gt $old)
+}
+function Update-YumGameOpenTime {
+    # The time a game was open without anybody playing it (not in front for 15 minutes) doesn't count as played.
+    param($Session,$Snapshot,[datetime]$Now)
+    $g=$Snapshot.Game; if($null -eq $g.PSObject.Properties['FrontAt']){ return }
+    $at=$g.FrontAt; $open=($null -eq $at -or ($Now-[datetime]$at).TotalMinutes -ge 15)
+    if($open){ if($null -eq $Session['OnlyOpenFrom']){ $from=[datetime]$Session.Started; if($null -ne $at -and [datetime]$at -gt $from){ $from=[datetime]$at }; $Session['OnlyOpenFrom']=$from } }
+    elseif($null -ne $Session['OnlyOpenFrom']){ $Session['OnlyOpenMinutes']=[double]$Session['OnlyOpenMinutes']+[math]::Max(0.0,([datetime]$at-[datetime]$Session['OnlyOpenFrom']).TotalMinutes); $Session['OnlyOpenFrom']=$null }
+}
+function Get-YumGameOpenNote {
+    # The Overview's line for a game that is open but not (yet) played; '' while it is.
+    param($Session,[datetime]$Now=(Get-Date))
+    if($null -eq $Session){ return '' }
+    if([bool]$script:Yum['GameIdle']){ return 'This game is open, but nobody has played it for 15 minutes. YUMRAM leaves it alone and does its checks as usual.' }
+    if($Session.ContainsKey('Confirmed') -and -not [bool]$Session['Confirmed'] -and ($Now-[datetime]$Session.Started).TotalSeconds -ge 45){ return 'This game is open. YUMRAM leaves it alone and counts it as played once it has been in front for about half a minute.' }
+    return ''
+}
+
 function Get-YumGameFloorGB {
     $floor=2.0
     try{ if($script:Yum.Config.Contains('GameMinimumAvailableGB')){ $floor=[double]$script:Yum.Config.GameMinimumAvailableGB } }catch{}
@@ -326,7 +406,7 @@ function Update-YumGameSession {
                 else{ $s.CheckAfter=$now.AddSeconds(30) }
             }
         }
-        if($now -lt [datetime]$s.NextSample){ return }
+        if($now -lt [datetime]$s.NextSample -or $null -ne $s['OnlyOpenFrom']){ return }   # nobody plays: these readings say nothing about the game
         $s.NextSample=$now.AddSeconds(10)
         $avail=[double]$Snapshot.Memory.AvailableGB
         $s.Samples=[int]$s.Samples+1
@@ -384,7 +464,8 @@ function New-YumGameSessionRecord {
     $s=$Session
     # the session ends when the game was last seen, not after the 10 s wait for "Game closed"
     $end=Get-Date; try{ if($null -ne $s['LastSeen']){ $end=[datetime]$s['LastSeen'] } }catch{}
-    $mins=[math]::Round(($end-[datetime]$s.Started).TotalMinutes,1)
+    $open=0.0; try{ $open=[double]$s['OnlyOpenMinutes']; if($null -ne $s['OnlyOpenFrom']){ $open+=[math]::Max(0.0,($end-[datetime]$s['OnlyOpenFrom']).TotalMinutes) } }catch{}
+    $mins=[math]::Round([math]::Max(0.0,($end-[datetime]$s.Started).TotalMinutes-$open),1)   # 5.29.3: only while it was played
     $gpuState=''; $gpuText=''; $gpuPath=''; try{ if($null -ne $s.Gpu){ $gpuState=[string]$s.Gpu.State; $gpuText=[string]$s.Gpu.Text; $gpuPath=[string]$s.Gpu.Path } }catch{}
     # 5.28.7: the CPU care level in use, so shared game results can tell which level suits which game and PC.
     $care='Balanced'; try{ $c=$script:Yum.Config; if($c.Contains('CpuBalanceEnabled') -and -not [bool]$c['CpuBalanceEnabled']){ $care='Off' }elseif($c.Contains('CpuCareLevel') -and [string]$c['CpuCareLevel'] -in 'Gentle','Balanced','Strong'){ $care=[string]$c['CpuCareLevel'] } }catch{}
@@ -673,10 +754,13 @@ function Test-YumGameRelated {
 #  (b) automatic game-start cleans (after start, or "runs low" from shared results): at most one per 10 minutes.
 #  (c) while a session runs, another game takes over only after it has been the detected game for 30 s; back to the
 #      session's own process = the session simply goes on. (Its process gone = the new game takes over at once.)
+#      5.29.3: and only when it has been in front more than the session's game lately (Test-YumGameTakesOver).
 #  (d) the start clean waits until the game has run 30 s - a "game" that lives less gets none.
 #  (e) 5.28.9 (CEO, #78): a game becomes a session only once it has run 30 s - then "Game detected" is logged and its
 #      priority raised, on the program the session follows by then (the game, not its starter), once. Under 30 s: one
 #      short log line, nothing saved, no priority, no clean.
+#      5.29.3: and only once it has been in front for about half a minute. A companion game that is just open gets no
+#      session, no priority and no clean, and nothing of it is shared. Time nobody plays doesn't count (Update-YumGameOpenTime).
 #  (f) it ends ("Game closed") only after it has been missing for 10 s - one missed detection keeps the session.
 $script:YumGameConfirmSeconds=30
 $script:YumGameCloseGraceSeconds=10
@@ -712,7 +796,9 @@ function Close-YumGameSessionState {
     param([switch]$Closed)
     $s=$script:Yum.GameSession; if($null -eq $s){ return }
     if($s.ContainsKey('Confirmed') -and -not [bool]$s['Confirmed']){
-        Write-YumLog ('{0} PID {1} ran under {2} s - not counted as a game.' -f $s.Name,$s.ProcessId,$script:YumGameConfirmSeconds)
+        $long=$false; try{ $long=($null -ne $s['LastSeen'] -and ([datetime]$s['LastSeen']-[datetime]$s.Started).TotalSeconds -ge $script:YumGameConfirmSeconds) }catch{}
+        if($long){ Write-YumLog ('{0} PID {1} was open but not played - no game session.' -f $s.Name,$s.ProcessId) }
+        else{ Write-YumLog ('{0} PID {1} ran under {2} s - not counted as a game.' -f $s.Name,$s.ProcessId,$script:YumGameConfirmSeconds) }
         $script:Yum.GameSession=$null; return
     }
     if($Closed){ Write-YumLog 'Game closed.' }
@@ -736,7 +822,9 @@ function Update-YumGameState {
             return
         }
         $script:Yum['QuietGameRunning']=$false
-        if($Snapshot.Game.Detected){
+        $isGame=[bool]$Snapshot.Game.Detected
+        if($isGame -and $null -ne $Snapshot.Game.PSObject.Properties['Key'] -and (Test-YumNotGame -Key ([string]$Snapshot.Game.Key))){ $isGame=$false }   # said so just now; the next look leaves it out
+        if($isGame){
             $gPid=[int]$Snapshot.Game.ProcessId; $gName=[string]$Snapshot.Game.ProcessName
             $title=''; try{ if($Snapshot.Game.PSObject.Properties['Title']){ $title=[string]$Snapshot.Game.Title } }catch{}
             # 5.28.9 (CEO, #78 privacy MUST): kept on this PC only (Local) unless a game store's library named it (Title) or
@@ -766,7 +854,7 @@ function Update-YumGameState {
                 # (c) another game: it takes over only after being the detected game for 30 s.
                 $c=$script:Yum['GameCandidate']
                 if($null -eq $c -or [int]$c.Pid -ne $gPid){ $script:Yum['GameCandidate']=@{Pid=$gPid;Name=$gName;Since=$Now}; Write-YumLog ('Another game noticed: {0} PID {1} - {2} stays the game unless this one is still the game in {3} s.' -f $gName,$gPid,$s.Name,$script:YumGameTakeOverSeconds) }
-                elseif(($Now-[datetime]$c.Since).TotalSeconds -ge $script:YumGameTakeOverSeconds){ $start=$true; $since=[datetime]$c.Since }   # it has run since then
+                elseif(($Now-[datetime]$c.Since).TotalSeconds -ge $script:YumGameTakeOverSeconds -and (Test-YumGameTakesOver -Snapshot $Snapshot -OldPid ([int]$s.ProcessId))){ $start=$true; $since=[datetime]$c.Since; if($null -eq $s['LastSeen'] -or [datetime]$s['LastSeen'] -gt $since){ $s['LastSeen']=$since } }   # played since then; the first one ended then
             }
             if($start){
                 $script:Yum['GameCandidate']=$null
@@ -779,9 +867,10 @@ function Update-YumGameState {
             $s=$script:Yum.GameSession
             if($null -ne $s){
                 $s['LastSeen']=$Now; $s['MissingSince']=$null
+                Update-YumGameOpenTime -Session $s -Snapshot $Snapshot -Now $Now
                 if(-not $CareOff){ $s['CareOff']=$false }   # Automatic care was on for at least a part of this game
                 # (e) 30 s in: now it is a game session - logged once, priority on the program it follows by now.
-                if(-not [bool]$s['Confirmed'] -and ($Now-[datetime]$s.Started).TotalSeconds -ge $script:YumGameConfirmSeconds){
+                if(-not [bool]$s['Confirmed'] -and ($Now-[datetime]$s.Started).TotalSeconds -ge $script:YumGameConfirmSeconds -and (Test-YumGameReallyPlayed -Snapshot $Snapshot)){
                     $s['Confirmed']=$true
                     Write-YumLog ("Game detected: {0} PID {1}" -f $gName,$gPid)
                     $s['PriorityPid']=[int]$s.ProcessId

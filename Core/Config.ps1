@@ -627,7 +627,7 @@ function Initialize-YumConfig {
     $script:Yum.Config = $defaults
     # 5.16.1 repair: name lists must hold names. A list once saved as {} was shown in Settings as
     # 'system.collections.specialized.ordereddictionary' and saved back as an entry. Objects and such type names are dropped.
-    foreach($lk in 'CpuBalanceExclusions','ProtectedProcesses','KnownGames','OptionalBackgroundProcesses'){
+    foreach($lk in 'CpuBalanceExclusions','ProtectedProcesses','KnownGames','OptionalBackgroundProcesses','NotGames'){
         if(-not $script:Yum.Config.Contains($lk)){continue}
         $lv=$script:Yum.Config[$lk]
         $bad=($lv -is [System.Collections.IDictionary]) -or (@(@($lv) | Where-Object { -not ($_ -is [string]) -or [string]$_ -match '^(?i)system\.(collections|management)\.' }).Count -gt 0)

@@ -204,6 +204,7 @@ function Test-YumGameSessionShareable {
     # Local field) only when its name is a game YUMRAM knows - older copies also named games after any "Games" folder.
     param($Session)
     if($null -eq $Session){ return $false }
+    if(Test-YumNotGame -Name ([string]$Session.Name)){ return $false }   # 5.29.3: "This isn't a game"
     if(Test-YumHasField $Session 'Local'){ return (-not [bool]$Session.Local) }
     return (Test-YumKnownGameName ([string]$Session.Name))
 }
