@@ -28,6 +28,11 @@ try{
         $bad=@($script:Logs | Where-Object { $_ -like 'ERROR *' -or $_ -match $name }); Assert-That ($bad.Count -eq 0) ('{0}: no error and no game name in the log ({1})' -f $When,($bad -join ' | '))
         $files=@(Get-ChildItem -LiteralPath $tmp -Recurse -File | Where-Object { [IO.File]::ReadAllText($_.FullName) -match $name -or $_.Name -like 'game-sessions*' }); Assert-That ($files.Count -eq 0) ('{0}: no file about the game ({1})' -f $When,(($files | ForEach-Object { $_.Name }) -join ', ')) }
 
+    # ---- 0: the switch itself. A setting that is missing counts as on, as on a new install.
+    $c.AutoDetectGames=$false; Assert-That (-not (Test-YumGameDetectionOn)) 'Switched off: detection is off.'
+    $c.AutoDetectGames=$true; Assert-That (Test-YumGameDetectionOn) 'Switched on: detection is on.'
+    [void]$c.Remove('AutoDetectGames'); Assert-That (Test-YumGameDetectionOn) 'No setting saved: detection is on.'
+
     # ---- 1: the real worker. The "game" is a Windows process that already runs; only this test's list calls it a game.
     $c.AutoDetectGames=$false; $c.KnownGames=@('svchost'); $c['CommunityShareResults']=$false; $c.GameDetectionIntervalSeconds=2.0
     $y.TelemetryCache['Snapshot']=$null; $y.TelemetryCache['LastGame']=$null

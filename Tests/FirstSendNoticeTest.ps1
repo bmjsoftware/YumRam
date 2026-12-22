@@ -76,6 +76,8 @@ try{
     Assert-That (-not (Update-YumFirstSendNoticeSeen -State $s -OnScreen $true -Now $t) -and -not (Update-YumFirstSendNoticeSeen -State $s -OnScreen $true -Now $t.AddSeconds(1.9)) -and (Test-YumFirstSendNoticeWaiting)) 'Not after 1.9 seconds.'
     Assert-That (-not (Update-YumFirstSendNoticeSeen -State $s -OnScreen $false -Now $t.AddSeconds(1.95)) -and -not (Update-YumFirstSendNoticeSeen -State $s -OnScreen $true -Now $t.AddSeconds(5)) -and (Test-YumFirstSendNoticeWaiting)) 'Hidden in between: it starts from zero.'
     Assert-That ((Update-YumFirstSendNoticeSeen -State $s -OnScreen $true -Now $t.AddSeconds(7)) -and -not (Test-YumFirstSendNoticeWaiting)) 'After 2 seconds in one piece it counts.'
+    & $reset; $c['CommunityGamesListVersion']=$null; Set-YumFirstSendNoticeSeen
+    Assert-That (-not (Test-YumFirstSendNoticeWaiting) -and (Test-YumGamesShareListAgreed) -and @($script:Logged | Where-Object { $_ -match 'Sharing notice shown' }).Count -eq 1) 'Seen: it does not come again, the list it showed counts, and the log says it once.'
     & $reset; $script:Yum['ExitRequested']=$true
     Assert-That (-not (Complete-YumFirstSendNotice -State @{Seen=$false;Since=$null;Off=$false;Yes=$false}) -and (Test-YumFirstSendNoticeWaiting) -and [bool]$c['CommunityShareResults']) 'YUMRAM closed it: not seen, sharing stays as it was, it comes again.'
     & $reset; Assert-That ((Complete-YumFirstSendNotice -State @{Seen=$false;Since=$null;Off=$false;Yes=$false}) -and -not (Test-YumFirstSendNoticeWaiting) -and [bool]$c['CommunityShareResults']) 'Closed with the X right away: seen, and sharing stays on.'

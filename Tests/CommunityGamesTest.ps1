@@ -135,7 +135,9 @@ try{
         try{
             Start-Sleep -Milliseconds 300
             $snap=Get-GameSnapshot
-            $hit=([bool]$snap.Detected -and [int]$snap.ProcessId -eq $pr.Id)
+            # Q-019: detection is off here (only the known names count), so a known game gives its number to leave alone, no name
+            $hit=($null -ne $snap.PSObject.Properties['QuietPid'] -and [int]$snap.QuietPid -eq $pr.Id)
+            Assert-That (-not [bool]$snap.Detected -and -not [string]$snap.ProcessName) ('Detection off: no game is detected or named ("{0}")' -f $case[0])
             Assert-That ($hit -eq $case[1]) ('Minecraft.exe in "{0}" counts as a game: {1} (expect {2})' -f $case[0],$hit,$case[1])
         }finally{ try{ $pr.Kill(); $pr.WaitForExit(3000) | Out-Null }catch{} }
     }

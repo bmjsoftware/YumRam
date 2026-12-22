@@ -88,7 +88,6 @@ Write-YumAppUpdateJson
 Get-YumDriverOffersNow
 Get-YumWindowsUpdateOffersNow
 Test-YumAppRunningByName
-Test-YumAutoAppUpdateConditions
 # Core\Diagnostics.ps1
 Add-YumDiagFact
 Add-YumDiagPossible
@@ -217,7 +216,6 @@ Save-YumResearchCache
 Test-YumKnownSystemIdentity
 Test-YumResearchHasDurableIdentity
 # Core\Safety.ps1
-Test-YumProtectedProcess
 # Core\Scanner.ps1
 Get-YumProcessSnapshotRows
 Get-YumScannerAppRows
