@@ -27,6 +27,11 @@ numbers. It is removed when the game closes, when you turn off "Detect games aut
 sessions". While a game is running, the file is written again within a minute. After a sudden end it is saved as a normal
 session at the next start. If you restart YUMRAM during a game, that game counts as two sessions.
 
+From version 5.29.3 a game counts as played only once it has been in front for about half a minute, and only the time you play
+it counts. A game that is only open gets no session and is never shared. With **This isn't a game** (Overview) you can take a
+program off the games: no session of it is kept from then on, and those already saved aren't shared. YUMRAM remembers its name
+and place in its settings file on your PC. That list is never shared.
+
 If you turn off "Detect games automatically" (Settings > CPU and gaming), then from version 5.29.3 YUMRAM keeps no new game
 sessions, and games you play from then on aren't shared, even when "Share my game results" is on. A game that is running when
 you turn it off isn't kept either. YUMRAM still checks whether a game it knows is running, only so that it doesn't disturb it:
