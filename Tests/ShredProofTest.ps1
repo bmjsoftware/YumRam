@@ -40,11 +40,13 @@ try{
     Invoke-DiskPart @("create vdisk file=`"$vhd`" maximum=200 type=fixed","select vdisk file=`"$vhd`"",'attach vdisk','create partition primary','format fs=ntfs quick label=YUMTEST',"assign letter=$letter"); $attached=$true
     $root=$letter+':\'; $mark=[ordered]@{}; $rnd=New-Object Random 5; $id=[guid]::NewGuid().ToString('N').Substring(0,12)
     $body={ param([string]$M,[int]$Size) $b=New-Object byte[] $Size; $rnd.NextBytes($b); $m1=[Text.Encoding]::ASCII.GetBytes($M); for($i=0;$i+$m1.Length -le $Size;$i+=4096){ [Array]::Copy($m1,0,$b,$i,$m1.Length) }; ,$b }
-    foreach($k in 'deleted','large','middle','small','readonly','compressed','sparse'){ $mark[$k]=('YUMPROOF-{0}-{1}' -f $k.ToUpperInvariant(),$id) }
+    foreach($k in 'deleted','smalldel','large','middle','small','many','readonly','compressed','sparse'){ $mark[$k]=('YUMPROOF-{0}-{1}' -f $k.ToUpperInvariant(),$id) }
     [IO.File]::WriteAllBytes($root+'deleted.bin',(& $body $mark['deleted'] 300000))
     [IO.File]::WriteAllBytes($root+'large.bin',(& $body $mark['large'] 5000000))
     [IO.File]::WriteAllBytes($root+'middle.bin',(& $body $mark['middle'] 9000))
     [IO.File]::WriteAllText($root+'small.txt',$mark['small'])          # so small that Windows keeps it inside its list of files
+    [IO.File]::WriteAllText($root+'smalldel.txt',$mark['smalldel'])
+    [void][IO.Directory]::CreateDirectory($root+'many'); foreach($i in 1..60){ [IO.File]::WriteAllText($root+"many\$i.txt",$mark['many']+(' y'*($i*5))) }
     [IO.File]::WriteAllText($root+'readonly.txt',$mark['readonly']+(' x'*200)); (Get-Item ($root+'readonly.txt')).IsReadOnly=$true
     [void][IO.Directory]::CreateDirectory($root+'packed'); [void](& "$env:SystemRoot\System32\compact.exe" /c "$($root)packed")
     $c=New-Object byte[] 655360; for($i=0;$i -lt 10;$i++){ [Array]::Copy((& $body $mark['compressed'] 32768),0,$c,$i*65536,32768) }; [IO.File]::WriteAllBytes($root+'packed\compressed.bin',$c)
@@ -55,8 +57,8 @@ try{
 
     Invoke-DiskPart @("select vdisk file=`"$vhd`"",'attach vdisk'); $attached=$true
     $wait=[Diagnostics.Stopwatch]::StartNew(); while(-not [IO.File]::Exists($root+'large.bin') -and $wait.Elapsed.TotalSeconds -lt 30){ Start-Sleep -Milliseconds 300 }
-    [IO.File]::Delete($root+'deleted.bin')
-    $say=@{}; foreach($p in 'large.bin','middle.bin','small.txt','readonly.txt','packed\compressed.bin','sparse.bin'){ $r=Invoke-YumShred -Paths @($root+$p); Assert-That ($r.Shredded -eq 1 -and -not [IO.File]::Exists($root+$p)) ('{0}: {1}' -f $p,$r.Message); $say[[IO.Path]::GetFileNameWithoutExtension($p)]=[string]$r.Message }
+    [IO.File]::Delete($root+'deleted.bin'); [IO.File]::Delete($root+'smalldel.txt')
+    $say=@{}; foreach($p in 'large.bin','middle.bin','small.txt','readonly.txt','packed\compressed.bin','sparse.bin','many'){ $r=Invoke-YumShred -Paths @($root+$p); Assert-That ($r.Shredded -eq $(if($p -eq 'many'){60}else{1}) -and -not [IO.File]::Exists($root+$p) -and -not [IO.Directory]::Exists($root+$p)) ('{0}: {1}' -f $p,$r.Message); $say[[IO.Path]::GetFileNameWithoutExtension($p)]=[string]$r.Message }
     $offset=[long](Get-Partition -DriveLetter $letter).Offset
     Invoke-DiskPart @("select vdisk file=`"$vhd`"",'detach vdisk'); $attached=$false
     $after=Find-Marker @($mark.Values)
@@ -68,10 +70,14 @@ try{
         $where=@($after[$mark[$k]] | ForEach-Object { $cl=[long][math]::Floor(($_-$offset)/4096); $q=(@(& "$env:SystemRoot\System32\fsutil.exe" volume querycluster "$($letter):" $cl) -join ' '); if($q -match '(\\\$\w+)'){ $matches[1] }else{ 'free space' } } | Group-Object | ForEach-Object { '{0} x {1}' -f $_.Count,$_.Name })
         $left[$k]=$after[$mark[$k]].Count; Write-Output ('  {0,-11} before {1,5}, after {2,5}  {3}' -f $k,$before[$mark[$k]].Count,$left[$k],($where -join ', '))
     }
+    # "Wipe free space" uses this Windows tool
+    [void](& "$env:SystemRoot\System32\cipher.exe" "/w:$root"); Invoke-DiskPart @("select vdisk file=`"$vhd`"",'detach vdisk'); $attached=$false
+    $wiped=Find-Marker @($mark.Values); Write-Output ('  After "Wipe free space": {0}' -f ((@($mark.Keys) | ForEach-Object { '{0} {1}' -f $_,$wiped[$mark[$_]].Count }) -join ', '))
     if($Report){ return }
     Assert-That ($left['deleted'] -gt 0) 'A file that was only deleted is still on the drive: the search works.'
-    foreach($k in 'large','middle','small','readonly'){ Assert-That ($left[$k] -eq 0) ('Shredded, but still on the drive: {0}, {1} places.' -f $k,$left[$k]) }
+    foreach($k in 'large','middle','small','many','readonly'){ Assert-That ($left[$k] -eq 0) ('Shredded, but still on the drive: {0}, {1} places.' -f $k,$left[$k]) }
     foreach($k in 'compressed','sparse'){ Assert-That ($left[$k] -eq 0 -or $say[$k] -match 'free space') ('Pieces of the {0} file are still on the drive and the result does not say so: {1}' -f $k,$say[$k]) }
+    foreach($k in 'deleted','compressed'){ Assert-That ($wiped[$mark[$k]].Count -eq 0) ('"Wipe free space" overwrites it: {0}' -f $k) }
 }finally{
     if($attached){ try{ Invoke-DiskPart @("select vdisk file=`"$vhd`"",'detach vdisk') }catch{} }
     try{ [IO.Directory]::Delete($dir,$true) }catch{}

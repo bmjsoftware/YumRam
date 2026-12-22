@@ -31,5 +31,5 @@ jobs:
         if: always()
         shell: powershell
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\ShredProofTest.ps1 -Report -Shredder "$env:GITHUB_WORKSPACE\.github\oneoff\new-shredder.ps1"
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\ShredProofTest.ps1 -Shredder "$env:GITHUB_WORKSPACE\.github\oneoff\new-shredder.ps1"
           exit $LASTEXITCODE
