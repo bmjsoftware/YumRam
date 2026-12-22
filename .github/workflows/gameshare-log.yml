@@ -1,0 +1,25 @@
+# One-off (Engineering, 2026-12-22): prints the text files kept by game-share-5293 run 51055393046, so the reason of the
+# failed G1 on windows-2022 can be read. It reads this repository's own test results only; it changes and installs nothing.
+name: gameshare-log
+on:
+  push:
+    branches: [ pr/check-gameshare-log ]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  print:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        row: [ 'windows-2022-off', 'windows-2025-off' ]
+    steps:
+      - name: Print the kept files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51055393046 --repo "$GITHUB_REPOSITORY" --name "game-share-5293-${{ matrix.row }}" --dir kept
+          find kept -type f | sort
+          find kept -name 'YUMRAM.log' -exec cat {} \; | tr -d '\r'
