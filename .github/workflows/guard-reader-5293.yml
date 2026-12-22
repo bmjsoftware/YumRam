@@ -1,0 +1,78 @@
+# One-off, never merged (22 Dec 2026): line 3 of OPEN-PROBLEMS-5.29.3. The test "Guard Natural" broke off once on Server 2025
+# (job 157801750867). QA's corrected reader first proves itself on a window of its own; only then 40 plain starts of the kept
+# installer of 22 Dec (13d0cc3). That build isn't the release; it is used here to find the cause. Nothing is built.
+name: guard-reader-5293
+on:
+  push:
+    branches: [ pr/check-guard-reader ]
+permissions:
+  contents: read
+  actions: read
+env:
+  SCRIPT: E9EBF4E29D7CB7CDA38C19F7686696737108C8CEE9CD07F27A35D7DA6F084C4E
+  INSTALLER: 7cfd84ffa66b59275e8f14622eacff04e6860fe2d666ab23fb76f18841de2925
+jobs:
+  selftest:
+    name: The reader's self-test, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: QA's script, unchanged, on a window of its own
+        shell: powershell
+        run: |
+          $h = (Get-FileHash .github\realtime\GuardStatus5290.ps1).Hash
+          "SHA-256 $h"
+          if ($h -ne $env:SCRIPT) { throw 'This is not the file QA handed over' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\GuardStatus5290.ps1 -Out "$env:RUNNER_TEMP\gs" -Mode SelfTest
+          exit $LASTEXITCODE
+
+  natural:
+    name: Ten plain starts, ${{ matrix.os }} ${{ matrix.try }}
+    needs: selftest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, try: 1 }
+          - { os: windows-2025, try: 2 }
+          - { os: windows-2025, try: 3 }
+          - { os: windows-2022, try: 1 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: QA's script and the kept installer, both unchanged
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $h = (Get-FileHash .github\realtime\GuardStatus5290.ps1).Hash
+          "Script SHA-256 $h"
+          if ($h -ne $env:SCRIPT) { throw 'This is not the file QA handed over' }
+          gh run download 51102575109 --repo $env:GITHUB_REPOSITORY --name release-files --dir setup
+          if ($LASTEXITCODE -ne 0) { throw 'The kept files could not be fetched' }
+          $s = (Get-FileHash setup\YUMRAM-Setup-5.29.3.exe).Hash
+          "Installer SHA-256 $s"
+          if ($s -ne $env:INSTALLER) { throw 'This is not the kept installer' }
+      - name: Look at the guard and the Security page, ten starts
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\GuardStatus5290.ps1 -Out "$env:RUNNER_TEMP\gs" -Setup "$env:GITHUB_WORKSPACE\setup\YUMRAM-Setup-5.29.3.exe" -Version 5.29.3 -Mode Natural -Starts 10
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: guard-reader-${{ matrix.os }}-${{ matrix.try }}
+          retention-days: 90
+          path: |
+            ${{ runner.temp }}/gs/guard-status.txt
+            ${{ runner.temp }}/gs/YUMRAM.log

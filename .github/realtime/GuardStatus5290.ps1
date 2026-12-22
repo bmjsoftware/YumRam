@@ -31,7 +31,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$Out,
     [string]$Tag='v5.29.0',
-    [ValidateSet('Natural','HeldLock','Tooltip','Release','Switch','Question')][string]$Mode='Natural',
+    [ValidateSet('Natural','HeldLock','Tooltip','Release','Switch','Question','SelfTest')][string]$Mode='Natural',
     [string]$Setup='',   # a built setup (e.g. 5.29.3 from PR 123) instead of a published -Tag; its SHA-256 is printed
     [string]$Version='',
     [switch]$Fixed,      # Tooltip mode on a build WITH the fix (5.29.3, PR 123): the expectation turns round
@@ -97,15 +97,50 @@ function Remove-Decoys{
 
 # ---- the page's own text, through UI Automation (the window still answers in a stuck start - Engineering, run 51064931790)
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-Add-Type -Namespace QaIn -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int dx,int dy,uint d,System.IntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte vk,byte sc,uint f,System.IntPtr e); [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);'
+Add-Type -Namespace QaIn -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int dx,int dy,uint d,System.IntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte vk,byte sc,uint f,System.IntPtr e); [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h); [DllImport("user32.dll")] public static extern bool IsHungAppWindow(System.IntPtr h); [DllImport("user32.dll")] public static extern System.IntPtr SendMessageTimeout(System.IntPtr h,uint m,System.IntPtr w,System.IntPtr l,uint f,uint ms,out System.IntPtr r);'
+# Red row S1 of job 157801750867 (22 Dec, finished files): "FindAll ... Unrecognized error" ended the start, and nothing
+# showed whether YUMRAM's window stood still at that moment. Every FindAll now goes through Find-All: a failure is written
+# down with the call, the error code and whether the window answers right then; only after that it is tried again. A retry
+# never hides a window that doesn't answer: Test-ReaderErrors makes that a failed row of its own.
+$script:ReaderErrors=0; $script:WindowSilent=0
+function Get-WindowAnswer([int[]]$Pids){
+    # WM_NULL to YUMRAM's main windows, 10 s at most: Ms = the slowest answer, -1 = no answer, -2 = no window found
+    $ms=-2; $hung=$false; $procs=@(); if(@($Pids).Count){ $procs=@(Get-Process -Id $Pids -ErrorAction SilentlyContinue) }
+    foreach($q in $procs){
+        $h=$q.MainWindowHandle; if($h -eq [IntPtr]::Zero){ continue }
+        $o=[IntPtr]::Zero; $sw=[Diagnostics.Stopwatch]::StartNew(); $a=[QaIn.U]::SendMessageTimeout($h,0,[IntPtr]::Zero,[IntPtr]::Zero,0,10000,[ref]$o); $t=[int]$sw.ElapsedMilliseconds
+        if([QaIn.U]::IsHungAppWindow($h)){ $hung=$true }
+        if($a -eq [IntPtr]::Zero){ $ms=-1; break }; if($t -gt $ms){ $ms=$t }
+    }
+    return [pscustomobject]@{Ms=$ms;Hung=$hung;Silent=($ms -lt 0 -or $ms -gt 5000 -or $hung);Text=$(if($ms -eq -2){'no main window found'}elseif($ms -eq -1){'NO ANSWER in 10 s'}else{"answers in $ms ms"})+$(if($hung){', Windows calls it hung'}else{''})}
+}
+function Find-All($El,$Scope,$Cond,[string]$Where,[int[]]$Pids){
+    for($try=1;$try -le 4;$try++){
+        try{ $found=@(foreach($x in $El.FindAll($Scope,$Cond)){ $x }); return $found }
+        catch{
+            $e=$_.Exception; while($e.InnerException){ $e=$e.InnerException }
+            $script:ReaderErrors++; $w=Get-WindowAnswer $Pids; if($w.Silent){ $script:WindowSilent++ }
+            Say ('READER ERROR in {0}, try {1}: {2} 0x{3:X8} "{4}"; YUMRAM window {5}' -f $Where,$try,$e.GetType().Name,$e.HResult,$e.Message,$w.Text)
+            if($try -eq 4){ throw }
+            Start-Sleep 1
+        }
+    }
+}
+function Test-ReaderErrors([string]$Id,[datetime]$T0){
+    # after a reader error YUMRAM stays open 100 s more, so its own watch (more than a minute without a turn) can speak
+    if(-not $script:ReaderErrors){ return }
+    Start-Sleep 100
+    $stopped=@(Get-LogSince $logf $T0 | Where-Object { $_ -match 'Window timer: STOPPED' })
+    Result ("READER-$Id") ($script:WindowSilent -eq 0 -and $stopped.Count -eq 0) ('{0} reader errors; window did not answer at {1} of them; "Window timer: STOPPED" lines within 100 s after: {2} (FAIL = the window stood still)' -f $script:ReaderErrors,$script:WindowSilent,$stopped.Count)
+}
 function Move-Pointer([int]$X,[int]$Y){ [void][QaIn.U]::SetCursorPos($X,$Y); Start-Sleep -Milliseconds 150; [QaIn.U]::mouse_event(1,1,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 150; [QaIn.U]::mouse_event(1,-1,0,0,[IntPtr]::Zero) }
 function Move-PointerToTaskbar{ Move-Pointer 2 ([QaIn.U]::GetSystemMetrics(1)-2) }
 function Get-YumToolTips([int[]]$Pids){
     $c=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ToolTip)
-    return @(foreach($e in @([Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants,$c))){ try{ if($Pids -contains $e.Current.ProcessId){ ([string]$e.Current.Name -replace '\s+',' ').Trim() } }catch{} })
+    return @(foreach($e in @(Find-All ([Windows.Automation.AutomationElement]::RootElement) ([Windows.Automation.TreeScope]::Descendants) $c 'help text search' $Pids)){ try{ if($Pids -contains $e.Current.ProcessId){ ([string]$e.Current.Name -replace '\s+',' ').Trim() } }catch{} })
 }
 function Find-SecurityButton([int[]]$Pids){
-    foreach($w in @([Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition))){
+    foreach($w in @(Find-All ([Windows.Automation.AutomationElement]::RootElement) ([Windows.Automation.TreeScope]::Children) ([Windows.Automation.Condition]::TrueCondition) 'window list (button)' $Pids)){
         try{ if(($Pids -contains $w.Current.ProcessId) -and [string]$w.Current.Name -match 'YUMRAM'){ $b=$w.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,'Security'))); if($b){ return [pscustomobject]@{Win=$w;Btn=$b} } } }catch{}
     }
     return $null
@@ -113,11 +148,11 @@ function Find-SecurityButton([int[]]$Pids){
 # Test fault 17 (22 Dec): the Security list only creates the entries that are on screen (problems first), so an entry
 # that is fine did not exist for the reader. Collect names, then scroll every vertically scrollable part to 0/25/50/75/100%
 # and collect again; scroll back to the top at the end.
-function Get-AllNames($Win){
-    $get={ param($w) @(foreach($e in @($w.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))){ try{ (([string]$e.Current.Name) -replace '\s+',' ').Trim() }catch{} }) | Where-Object { $_ } }
+function Get-AllNames($Win,[int[]]$Pids){
+    $get={ param($w) @(foreach($e in @(Find-All $w ([Windows.Automation.TreeScope]::Descendants) ([Windows.Automation.Condition]::TrueCondition) 'page texts' $Pids)){ try{ (([string]$e.Current.Name) -replace '\s+',' ').Trim() }catch{} }) | Where-Object { $_ } }
     $names=New-Object Collections.Generic.List[string]; foreach($x in @(& $get $Win)){ $names.Add($x) }
     $c=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::IsScrollPatternAvailableProperty,$true)
-    foreach($s in @($Win.FindAll([Windows.Automation.TreeScope]::Descendants,$c))){
+    foreach($s in @(Find-All $Win ([Windows.Automation.TreeScope]::Descendants) $c 'scrollable parts' $Pids)){
         try{ $sp=[Windows.Automation.ScrollPattern]$s.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern); if(-not $sp.Current.VerticallyScrollable){ continue }
             foreach($pc in 0,25,50,75,100){ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,$pc); Start-Sleep -Milliseconds 400; foreach($x in @(& $get $Win)){ $names.Add($x) } }
             $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,0) }catch{}
@@ -127,7 +162,7 @@ function Get-AllNames($Win){
 function Read-SecurityPage([int[]]$Pids){
     $root=[Windows.Automation.AutomationElement]::RootElement
     $win=$null
-    foreach($w in @($root.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition))){
+    foreach($w in @(Find-All $root ([Windows.Automation.TreeScope]::Children) ([Windows.Automation.Condition]::TrueCondition) 'window list (page)' $Pids)){
         try{ if(($Pids -contains $w.Current.ProcessId) -and [string]$w.Current.Name -match 'YUMRAM'){ $win=$w; break } }catch{}
     }
     if(-not $win){ return [pscustomobject]@{Read=$false;Why='no YUMRAM window found';Lines=@();Row='';Top=''} }
@@ -135,9 +170,10 @@ function Read-SecurityPage([int[]]$Pids){
     if(-not $btn){ return [pscustomobject]@{Read=$false;Why='no Security button';Lines=@();Row='';Top=''} }
     try{ ([Windows.Automation.InvokePattern]$btn.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke() }catch{ return [pscustomobject]@{Read=$false;Why=('Security button: '+$_.Exception.Message);Lines=@();Row='';Top=''} }
     $lines=@(); $row=''; $top=''; $sw=[Diagnostics.Stopwatch]::StartNew()
+    Say ('Security page opened; YUMRAM window {0} (information)' -f (Get-WindowAnswer $Pids).Text)
     while($sw.Elapsed.TotalSeconds -lt 45){
         Start-Sleep 3
-        $all=@(Get-AllNames $win)
+        $all=@(Get-AllNames $win $Pids)
         $lines=@($all | Where-Object { $_ -match '(?i)ransomware guard|decoy files|antivirus|YUMRAM Guard|real-time|firewall|memory integrity' }) | Select-Object -Unique
         # test fault 12 (22 Dec): the row is the text that follows the entry's own title, not any line that mentions decoys
         $row=''; for($k=0;$k -lt $all.Count;$k++){ if($all[$k] -ceq 'Ransomware guard'){ for($m=$k+1;$m -lt [Math]::Min($all.Count,$k+5);$m++){ if($all[$m] -match '^(On|Off|Not running|Starting|Running|Only partly)\b'){ $row=$all[$m]; break } }; if($row){ break } } }
@@ -146,6 +182,29 @@ function Read-SecurityPage([int[]]$Pids){
         if($row){ break }
     }
     return [pscustomobject]@{Read=$true;Why=$(if($row){''}else{'the ransomware row was not found (hidden or not drawn)'});Lines=@($lines);Row=$row;Top=$top}
+}
+
+# ---- SelfTest: does the checked reader tell a busy window from one that answers? A window of the test's own, no YUMRAM.
+if($Mode -eq 'SelfTest'){
+    $code='Add-Type -AssemblyName System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.Text=''QA self-test window''; $t=New-Object Windows.Forms.Timer; $t.Interval=12000; $t.Add_Tick({ $t.Stop(); [Threading.Thread]::Sleep(40000) }); $f.Add_Shown({ $t.Start() }); [void]$f.ShowDialog()'
+    $cf=Join-Path $Out 'selftest-window.ps1'; [IO.File]::WriteAllText($cf,$code)   # a plain file, nothing encoded (D-025)
+    $child=Start-Process powershell.exe -ArgumentList '-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',('"{0}"' -f $cf) -PassThru
+    try{
+        $w=$null; $sw=[Diagnostics.Stopwatch]::StartNew()
+        while($sw.Elapsed.TotalSeconds -lt 60){ Start-Sleep -Milliseconds 500; $w=Get-WindowAnswer @($child.Id); if($w.Ms -ge 0){ break } }
+        Result 'SELF-answers' ($w.Ms -ge 0 -and -not $w.Silent) ('window that works: {0}' -f $w.Text)
+        $fake=[pscustomobject]@{N=0}; $fake | Add-Member ScriptMethod FindAll { param($a,$b) $this.N++; if($this.N -le 2){ throw (New-Object Runtime.InteropServices.COMException('made on purpose',-2147418113)) }; return @('a','b','c') }
+        $script:ReaderErrors=0; $script:WindowSilent=0
+        $got=@(Find-All $fake 0 0 'self-test, working window' @($child.Id))
+        Result 'SELF-retry' ($got.Count -eq 3 -and $script:ReaderErrors -eq 2 -and $script:WindowSilent -eq 0) ('2 errors made on purpose, then 3 items: items {0}, errors counted {1}, window silent {2}' -f $got.Count,$script:ReaderErrors,$script:WindowSilent)
+        Start-Sleep 15   # by now the window's own thread sleeps for 40 s
+        $fake.N=1; $script:ReaderErrors=0; $script:WindowSilent=0
+        $got=@(Find-All $fake 0 0 'self-test, window standing still' @($child.Id))
+        Result 'SELF-silent' ($script:ReaderErrors -eq 1 -and $script:WindowSilent -eq 1) ('1 error while the window stands still: errors counted {0}, window silent {1} (must be 1)' -f $script:ReaderErrors,$script:WindowSilent)
+        $w=Get-WindowAnswer @(); Result 'SELF-nowindow' ($w.Silent) ('no process given: {0} (must not count as fine)' -f $w.Text)
+    } finally { try{ Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue }catch{} }
+    $f=@($script:Rows | Where-Object { -not $_.Pass }); Say ('SUMMARY: {0} rows, {1} failed (self-test of the reader, no YUMRAM).' -f $script:Rows.Count,$f.Count)
+    if($f.Count){ exit 1 }; exit 0
 }
 
 # ---- the published setup, checked against the release's own SHA-256
@@ -214,13 +273,13 @@ if($Mode -eq 'Question'){
             $dlg=$null; $sw=[Diagnostics.Stopwatch]::StartNew()
             while($sw.Elapsed.TotalSeconds -lt 45 -and -not $dlg){
                 Start-Sleep 2
-                foreach($w in @([Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition))){ try{ if(($pids -contains $w.Current.ProcessId) -and [string]$w.Current.Name -ne '' -and [string]$w.Current.Name -notmatch '^YUMRAM\b'){ $dlg=[string]$w.Current.Name } }catch{} }
+                foreach($w in @(Find-All ([Windows.Automation.AutomationElement]::RootElement) ([Windows.Automation.TreeScope]::Children) ([Windows.Automation.Condition]::TrueCondition) 'question window' $pids)){ try{ if(($pids -contains $w.Current.ProcessId) -and [string]$w.Current.Name -ne '' -and [string]$w.Current.Name -notmatch '^YUMRAM\b'){ $dlg=[string]$w.Current.Name } }catch{} }
                 if(-not $dlg){ $m=$null; $win=Find-SecurityButton $pids; if($win){ $m=$win.Win.FindFirst([Windows.Automation.TreeScope]::Children,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Window))); if($m){ $dlg=[string]$m.Current.Name } } }
             }
             Say ('Q{0}: question window: {1} after {2:N0} s; alarm lines: {3}' -f $i,$(if($dlg){'"'+$dlg+'"'}else{'NOT seen'}),$sw.Elapsed.TotalSeconds,(@(Get-LogSince $logf $tq) | Where-Object { $_ -match '(?i)ransom|paused' } | Select-Object -First 2 | ForEach-Object { $_.Substring(0,[Math]::Min(140,$_.Length)) }) -join ' / ')
             if(-not $dlg){ Result ("Q$i") $false 'the question did not appear in 45 s: cannot test'; continue }
             for($k=1;$k -le 10;$k++){ Start-Sleep 30; $stp=@(Get-LogSince $logf $tq | Where-Object { $_ -match 'Window timer: STOPPED|Restarting YUMRAM' }).Count; if($stp){ break } }
-            $still=$false; foreach($w in @([Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Window))))){ try{ if(($pids -contains $w.Current.ProcessId) -and [string]$w.Current.Name -eq $dlg){ $still=$true } }catch{} }
+            $still=$false; foreach($w in @(Find-All ([Windows.Automation.AutomationElement]::RootElement) ([Windows.Automation.TreeScope]::Descendants) (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Window)) 'question window again' $pids)){ try{ if(($pids -contains $w.Current.ProcessId) -and [string]$w.Current.Name -eq $dlg){ $still=$true } }catch{} }
             $bad=@(Get-LogSince $logf $tq | Where-Object { $_ -match 'Window timer: STOPPED|Restarting YUMRAM|Window timer: running again' })
             Result ("WATCH-Q$i") ($still -and $bad.Count -eq 0 -and @(Get-YumProcs $dir).Count -gt 0) ('question open 5 min: still open {0}; watchdog lines {1}{2}; YUMRAM still running {3}' -f $still,$bad.Count,$(if($bad.Count){' ("'+($bad[0].Substring(0,[Math]::Min(120,$bad[0].Length)))+'")'}else{''}),(@(Get-YumProcs $dir).Count -gt 0))
         } catch { Result ("Q$i") $false ('error: '+$_.Exception.Message) }
@@ -310,7 +369,7 @@ if($Mode -eq 'Tooltip'){    for($i=1;$i -le $Starts;$i++){
 for($i=1;$i -le $Starts;$i++){
     $held=$null
     try{
-        Remove-Decoys
+        Remove-Decoys; $script:ReaderErrors=0; $script:WindowSilent=0; $pids=@()
         if($Mode -eq 'HeldLock'){ $held=New-Object Threading.Semaphore(1,1,'Local\YUMRAM-RansomGuard'); if(-not $held.WaitOne(0)){ throw 'could not take the lock' } }
         $t0=Get-Date
         Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
@@ -335,13 +394,14 @@ for($i=1;$i -le $Starts;$i++){
         elseif($page.Read -and -not $running){ Result ("Q022-S$i") (-not $rowOn) ('{0} guard NOT running; row "{1}"; top "{2}" (FAIL = the row says On)' -f $(if($beat -like 'False*'){'STUCK START:'}else{'start with the timer alive:'}),$page.Row,$page.Top) }
         elseif($page.Read){ Result ("S$i") $rowOn ('guard running; row "{0}" (control: must say On)' -f $page.Row) }
         else{ Result ("S$i") $false ('page not read: '+$page.Why) }
+        Test-ReaderErrors "S$i" $t0
         # closing it the way the window's X does
         $main=@(); if($pids.Count){ $main=@(Get-Process -Id $pids -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }) }
         foreach($m in $main){ [void]$m.CloseMainWindow() }
         $sw=[Diagnostics.Stopwatch]::StartNew(); while($sw.Elapsed.TotalSeconds -lt 30 -and @(Get-YumProcs $dir).Count){ Start-Sleep 2 }
         $left=@(Get-YumProcs $dir).Count
         Say ('S{0}: asked the window to close: YUMRAM {1}' -f $i,$(if($left){"still running after 30 s ($left process(es)); ended by force"}else{'ended by itself'}))
-    } catch { Result ("S$i") $false ('error: '+$_.Exception.Message) }
+    } catch { Result ("S$i") $false ('error: '+$_.Exception.Message); Test-ReaderErrors "S$i" $t0 }
     finally{
         foreach($q in @(Get-YumProcs $dir)){ try{ Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }catch{} }
         if($held){ try{ [void]$held.Release() }catch{}; $held.Dispose() }
