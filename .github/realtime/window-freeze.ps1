@@ -82,7 +82,12 @@ $force={
     }
     if($null -eq $disp){ 'the window''s dispatcher was not found'; return }
     $sleep=[Action[int]][Delegate]::CreateDelegate([Action[int]],[Threading.Thread].GetMethod('Sleep',[Type[]]@([int])))
-    [void]$disp.BeginInvoke($sleep,[Windows.Threading.DispatcherPriority]::Send,[object[]]@(1500))
+    $t=New-Object Windows.Threading.DispatcherTimer([Windows.Threading.DispatcherPriority]::Normal,$disp)
+    $t.Interval=[TimeSpan]::FromMilliseconds([int]::MaxValue)
+    # Both on the window's own thread, straight after each other, as when a tooltip opens in a busy window.
+    $go=[Action][Delegate]::CreateDelegate([Action],$t,[Windows.Threading.DispatcherTimer].GetMethod('Start',[Type[]]@()))
+    [void]$disp.BeginInvoke($sleep,[Windows.Threading.DispatcherPriority]::Send,[object[]]@(1500)); [void]$disp.BeginInvoke($go,[Windows.Threading.DispatcherPriority]::Send,[object[]]@())
+    [AppDomain]::CurrentDomain.SetData('window-freeze-timer',$t); 'started'; return
     Start-Sleep -Milliseconds 1000
     $t=New-Object Windows.Threading.DispatcherTimer([Windows.Threading.DispatcherPriority]::Normal,$disp)
     $t.Interval=[TimeSpan]::FromMilliseconds([int]::MaxValue); $t.Start()
@@ -164,8 +169,12 @@ foreach($n in 1..$Starts){
     if($n -eq $Starts -and -not $stuck -and $p){
         $tick={ $x=@(Get-WindowState $app.ProcessId $false | Where-Object { $_ -match '^probe timer: ticks=(\d+)' }); if($x.Count -and $x[0] -match 'ticks=(\d+)'){ [int]$Matches[1] }else{ -1 } }
         $lines=@(Get-NewLines 0).Count
-        Say ('FORCED: {0}' -f ((Invoke-Inside $app.ProcessId $force $false) -join '; '))
-        Start-Sleep 4; $a=& $tick; Start-Sleep 15; $b=& $tick
+        # Not every try stops it: up to 8, each with the earlier timer taken away first.
+        foreach($try in 1..8){
+            [void](Invoke-Inside $app.ProcessId $force $true); [void](Invoke-Inside $app.ProcessId $force $false); Start-Sleep 4; $a=& $tick; Start-Sleep 5; $b=& $tick
+            Say ('FORCED: try {0}: {1} turns in 5 s' -f $try,($b-$a)); if($b -eq $a){ break }
+        }
+        $a=& $tick; Start-Sleep 15; $b=& $tick
         Say ('FORCED: window timers in 15 s: {0} turns ({1})' -f ($b-$a),$(if($b -eq $a){'STANDS STILL'}else{'goes on'}))
         $s2=[Diagnostics.Stopwatch]::StartNew(); $back=0
         while($s2.Elapsed.TotalSeconds -lt 120 -and $back -eq 0){ Start-Sleep 5; $back=@(Get-NewLines $lines | Where-Object { $_ -match 'Window timer: running again' }).Count }
