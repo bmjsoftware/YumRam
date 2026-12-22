@@ -86,7 +86,7 @@ try{
     Remove-YumRunningGame
     $mw=[IO.File]::ReadAllText((Join-Path $repo 'UI\MainWindow.ps1'))
     Assert-That ($mw.IndexOf('Restore-YumRunningGame') -gt 0 -and $mw.IndexOf('Restore-YumRunningGame') -lt $mw.IndexOf('try{Start-YumControllerWorker}catch{')) 'At the start it is picked up before a new game can begin.'
-    Assert-That ($mw -match 'Stop-YumControllerWorker\}catch\{\};try\{Close-YumGameSessionState\}catch\{\}') 'Closing the window ends the session once nothing else works on it.'
+    Assert-That ($mw -match 'Restore-YumGameCpuProfiles -Reason ''YUMRAM closed''\)\}catch\{\};try\{Close-YumGameSessionState\}catch\{\}') 'Closing the window ends the session once nothing else works on it.'
 
     # ---- 3: the reason, in plain words
     $now=[datetime]::UtcNow; $rec=New-Object psobject -Property @{Name='Test Game';Started=$now.AddMinutes(-30).ToString('o');Minutes=20.0;Local=$false}
