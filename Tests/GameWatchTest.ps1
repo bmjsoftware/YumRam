@@ -56,6 +56,24 @@ try{
     Stop-YumGameWatch -ForGood; Update-YumGameWatch
     Assert-That ($null -eq $y['GameWatchPowerShell']) 'Closing YUMRAM: the window''s timer does not start it again.'
     $y['GameWatchClosed']=$false
+    # started twice: still one worker; and none while Automatic care is on
+    Start-YumGameWatch; $one=$y['GameWatchPowerShell']; Start-YumGameWatch
+    Assert-That ($null -ne $one -and [object]::ReferenceEquals($one,$y['GameWatchPowerShell'])) 'A second start does not make a second worker.'
+    Stop-YumGameWatch; $y.TelemetryTimer='x'; Start-YumGameWatch
+    Assert-That ($null -eq $y['GameWatchPowerShell']) 'With Automatic care on the watch does not start.'
+    $y.TelemetryTimer=$null
+    # what the worker writes down: a memory reading gets its own time; when memory cannot be read, the last one stays with
+    # its old time, so it never looks fresh (the "RAM is low" notice depends on that)
+    $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'Core\TelemetryWorker.ps1'),[ref]$null,[ref]$null)
+    $fn=@($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Publish-Watch' },$true))
+    . ([scriptblock]::Create($fn[0].Extent.Text))
+    $old=(Get-Date).AddMinutes(-10); $at=Get-Date; $g=[pscustomobject]@{ProcessId=5;ProcessName='REPO';Title='REPO';Detected=$true;Local=$false}
+    $Cache=[hashtable]::Synchronized(@{Snapshot=[pscustomobject]@{Timestamp=$old;Memory='old memory';CPU=1.0;GPU3D=7.0;ForegroundProcessId=0;Game=$null};LastCore='core';SnapshotVersion=3;LastGame=$null})
+    Publish-Watch -Memory $null -CPU 12.0 -Game $g -ForegroundPid 5 -Looked $true -At $at
+    $s=$Cache['Snapshot']; Assert-That ($s.Memory -eq 'old memory' -and $s.Timestamp -eq $old -and [bool]$s.Game.Detected -and $s.GPU3D -eq 7.0 -and $Cache['LastGame'] -eq $at) 'Memory not readable: the game is still written down, the old memory reading keeps its old time.'
+    Publish-Watch -Memory 'new memory' -CPU 12.0 -Game $g -ForegroundPid 5 -Looked $false -At (Get-Date)
+    $s=$Cache['Snapshot']; Assert-That ($s.Memory -eq 'new memory' -and ((Get-Date)-[datetime]$s.Timestamp).TotalSeconds -lt 30 -and $Cache['LastGame'] -eq $at) 'Memory read without a look for games: new time for memory, not for the look.'
+    Assert-That ($Cache['LastCore'] -eq 'core' -and $Cache['SnapshotVersion'] -eq 3) 'Automatic care''s own readings are not touched by it.'
     & $noErrors
 
     # ---- 3: the controller's part, with a stand-in clock
@@ -115,6 +133,11 @@ try{
     # An old reading alone (Automatic care turned off before this version left one behind)
     & $see $true $t; $y.Snapshot=$y.TelemetryCache['Snapshot']; Invoke-YumGameFollowTick -Now $t.AddSeconds(91)
     Assert-That (-not [bool](Get-YumSnapshotCopy).Game.Detected) 'A leftover reading is cleared too.'
+    # memory cannot be read at that moment: the game is cleared all the same
+    & $see $true $t; $goodMemory=${function:Get-YumMemoryTelemetry}; function Get-YumMemoryTelemetry { $null }
+    Clear-YumGameReading; $s=Get-YumSnapshotCopy
+    Assert-That (-not [bool]$s.Game.Detected -and [double]$s.Memory.AvailableGB -eq 6.0) 'Memory not readable: the game is cleared, the last memory reading stays.'
+    Set-Item -Path function:Get-YumMemoryTelemetry -Value $goodMemory
     # The watch cannot start: the session does not hang for ever
     & $clear; & $mode 'watch' $t; & $run $t 70 $true; & $mode 'none' $t; $c.AutoDetectGames=$true
     Invoke-YumGameFollowTick -Now $t.AddSeconds(70); Assert-That ($null -ne $y.GameSession) 'It waits for the watch first.'
@@ -211,6 +234,8 @@ try{
     Assert-That ($script:Sent -eq 1) 'Someone who said no: nothing is sent.'
 
     # the question itself
+    $quiet=Get-YumDeleteGameSessionsText; $busy=Get-YumDeleteGameSessionsText -Running $true
+    Assert-That ($busy.StartsWith($quiet) -and $busy.Length -gt $quiet.Length -and $busy -match 'saved as a new session when it ends') 'During a game the question adds that the game goes on, and says the rest unchanged.'
     $script:Asked=$null; $script:Answer=$false; function Show-YumConfirmOption { param($Title,$Heading,$Message,$Option,$OptionNote,$Checked,$OkText,$CancelText,[switch]$Warning) $script:Asked=@{Heading=$Heading;Message=$Message;Ok=$OkText}; [pscustomobject]@{Ok=$script:Answer;Checked=$false} }
     $y.GameSession=$null
     Assert-That (-not (Invoke-YumDeleteGameSessionsFlow) -and (Get-YumSavedGameSessionCount) -eq 1) 'Answered no: nothing is deleted.'

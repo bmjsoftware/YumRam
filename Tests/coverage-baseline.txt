@@ -273,7 +273,6 @@ New-YumTelemetryRunspace
 Publish-YumSnapshot
 Start-YumTelemetry
 Stop-YumTelemetry
-Get-YumSnapshotCopy
 # Core\TelemetryWorker.ps1
 Fail-Worker
 Get-ForegroundPid
