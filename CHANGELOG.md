@@ -11,6 +11,8 @@
   a button that starts them or restarts YUMRAM. While the page is open it follows along by itself, and the ransomware
   guard's switch shows right away. The firewall entry notices when Windows' firewall service is stopped,
   and the memory integrity entry when it is switched on but not running.
+- **Settings keeps every number you pick.** A few values, such as 30 seconds between cleanups or 3 programs per round, went
+  back to YUMRAM's own value at the next start.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.
