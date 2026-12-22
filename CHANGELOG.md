@@ -21,7 +21,8 @@
   Settings > Privacy and data any time.
 - **"Detect games automatically" off now means off.** Before, the games YUMRAM knows by name were still kept as game sessions
   and shared if you share your results. Now YUMRAM keeps no new sessions then, and games you play from then on aren't shared.
-  It still checks whether a game it knows is running, only so that it doesn't disturb it.
+  Games saved before that can still be shared while sharing is on. To stop that, turn off sharing or delete the saved sessions.
+  YUMRAM still checks whether a game it knows is running, only so that it doesn't disturb it.
 - **If you never answered whether you want to share game results,** YUMRAM may now ask you once, after you have played a few
   games. If you said no, it doesn't ask again and nothing is sent.
 - **Delete your saved game sessions.** YUMRAM keeps your last 20 game sessions on your PC, also when sharing is off. A new
@@ -127,7 +128,8 @@
   tells you when it can't, and tries again after a restart. The uninstaller finds such a block too.
 - **"Up to date" only after a check that worked.** When Windows Update or WinGet gave no answer, the Updates page could
   still say "Up to date" or 0, and after a failed update "Every program is up to date". It now says "Not checked" and why.
-  The same goes for a list YUMRAM could read only in part, and for the Health check. A program whose update could not be
+  The same goes for a list YUMRAM could read only in part, for an answer from only some of WinGet's sources, and for the
+  Health check. A program whose update could not be
   confirmed stays in the list.
 - **Find duplicates: what you move can really be got back.** YUMRAM looked at each file by itself. Many files together could
   be more than the Recycle Bin holds, and Windows then deletes the oldest ones in it for good. YUMRAM now moves only as much

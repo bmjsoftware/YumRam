@@ -36,7 +36,8 @@ If you turn off "Detect games automatically" (Settings > CPU and gaming), then f
 sessions, and games you play from then on aren't shared, even when "Share my game results" is on. A game that is running when
 you turn it off isn't kept either. YUMRAM still checks whether a game it knows is running, only so that it doesn't disturb it:
 it doesn't trim or slow down that game, and its own background jobs wait. Nothing about that is written down or sent. Sessions
-saved before you turned it off stay until you delete them, and those not sent yet can still be sent while sharing is on.
+saved before you turned it off stay until you delete them, and those not sent yet can still be shared while sharing is on. To
+stop that, turn off sharing or delete the saved sessions.
 
 To delete them: Settings > CPU and gaming > **Delete saved game sessions** (from version 5.29.3). Sessions that haven't
 been shared yet are then never shared. Results you already shared stay on our server (see below how to have those deleted).

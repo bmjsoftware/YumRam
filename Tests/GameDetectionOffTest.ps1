@@ -129,7 +129,7 @@ try{
 
     # ---- 5: texts
     $c['CommunityEndpoint']='https://example.invalid/results'; $c['CommunityShareResults']=$true; $c['CommunityFirstSendNotice']=$true
-    Assert-That ((Get-YumCommunityShareStatusText) -match 'games you play from now on aren''t shared.*"Measure games" results are still shared') 'Privacy: sharing on, detection off is said there.'
+    Assert-That ((Get-YumCommunityShareStatusText) -match 'games you play from now on aren''t shared.*Games saved before this can still be shared while sharing is on\. To stop that, turn off sharing or delete the saved sessions\. "Measure games" results are still shared') 'Privacy: sharing on, detection off is said there.'
     $c.AutoDetectGames=$true; Assert-That ((Get-YumCommunityShareStatusText) -notmatch 'from now on aren''t shared') 'Detection on: not said.'
     $c['CommunityShareResults']=$false; $c.AutoDetectGames=$false; Assert-That ((Get-YumCommunityShareStatusText) -notmatch 'from now on aren''t shared') 'Sharing off: not said.'
     $doc=[IO.File]::ReadAllText((Join-Path $repo 'Docs\SHARED-DATA.md'))

@@ -262,7 +262,7 @@ function Get-YumCommunityShareStatusText {
     # is paused until the person answers, and the last try that did not work (newer than the last send that did).
     $parts=New-Object System.Collections.Generic.List[string]
     $on=$false; try{ $on=[bool](Get-YumCommunityConfig).ShareResults }catch{}
-    if($on -and -not (Test-YumGameDetectionOn)){ $parts.Add('On, but games you play from now on aren''t shared, because "Detect games automatically" is off (Settings > CPU and gaming). "Measure games" results are still shared.') }
+    if($on -and -not (Test-YumGameDetectionOn)){ $parts.Add('On, but games you play from now on aren''t shared, because "Detect games automatically" is off (Settings > CPU and gaming). Games saved before this can still be shared while sharing is on. To stop that, turn off sharing or delete the saved sessions. "Measure games" results are still shared.') }
     elseif(Test-YumFirstSendNoticeWaiting){ $parts.Add('On. Before the first game goes out, YUMRAM shows you once what is sent, the next time its window is open and no game is running.') }
     elseif(Test-YumShareReAskWaiting){ $parts.Add('On: your game results go out after each game. A few new numbers are added after YUMRAM has shown them to you once - press "Show what is new" to see them now.') }
     elseif(Test-YumShareOffByUpdate){ $parts.Add('Off: the 5.28.9 update turned it off until you look at the new list of what is shared - press "Review what is shared".') }

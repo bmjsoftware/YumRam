@@ -225,8 +225,17 @@ try{
     $r=Send-YumCommunityGamesNow; Assert-That (-not [bool]$r.Tried -and $script:Sent -eq 0) 'Deleted while the send was being prepared: not sent.'
     Set-Item -Path function:Select-YumGameSessionsToSend -Value $realSelect
     & $put @(& $ses 60); $r=Send-YumCommunityGamesNow; Assert-That ([bool]$r.Success -and $script:Sent -eq 1) 'A new session afterwards is sent as usual, also one played with Automatic care off.'
+    # Q-019 (CEO, 22 Dec 2026): "Detect games automatically" off, games saved before. They can still be shared while sharing is on,
+    # and the text names two ways to stop that. Both have to work: deleting them, and turning sharing off.
+    $c.AutoDetectGames=$false; $c['CommunityLastGamesSendAt']=$null; & $put @(& $ses 55); $r=Send-YumCommunityGamesNow
+    Assert-That ([bool]$r.Success -and $script:Sent -eq 2) 'Detection off, sharing on: a game saved before is still shared, as the text says.'
+    $c['CommunityLastGamesSendAt']=$null; & $put @(& $ses 52); [void](Remove-YumGameSessions); $r=Send-YumCommunityGamesNow; [void](Invoke-YumCommunityAfterGame)
+    Assert-That (-not [bool]$r.Tried -and $script:Sent -eq 2) 'Detection off, saved sessions deleted: nothing more is sent.'
+    $c['CommunityShareResults']=$false; $c['CommunityLastGamesSendAt']=$null; & $put @(& $ses 51); $r=Send-YumCommunityGamesNow; [void](Invoke-YumCommunityAfterGame)
+    Assert-That (-not [bool]$r.Tried -and $script:Sent -eq 2) 'Detection off, sharing turned off: nothing more is sent.'
+    $c.AutoDetectGames=$true
     $c['CommunityShareResults']=$false; $c['CommunityLastGamesSendAt']=$null; & $put @(& $ses 50); [void](Invoke-YumCommunityAfterGame)
-    Assert-That ($script:Sent -eq 1) 'Someone who said no: nothing is sent.'
+    Assert-That ($script:Sent -eq 2) 'Someone who said no: nothing is sent.'
 
     # the question itself
     $quiet=Get-YumDeleteGameSessionsText; $busy=Get-YumDeleteGameSessionsText -Running $true
@@ -243,7 +252,7 @@ try{
     # ---- 6: texts and what stays tied to Automatic care
     $sx=[IO.File]::ReadAllText((Join-Path $repo 'UI\Xaml\Settings.xaml')); $mx=[IO.File]::ReadAllText((Join-Path $repo 'UI\Xaml\MainWindow.xaml')); $mw=[IO.File]::ReadAllText((Join-Path $repo 'UI\MainWindow.ps1')); $doc=[IO.File]::ReadAllText((Join-Path $repo 'Docs\SHARED-DATA.md'))
     Assert-That ($sx -match 'x:Name="AutoDetectGames"[\s\S]{0,400}even when &quot;Share my game results&quot; is off\. You can delete them here\.' -and $sx -match 'x:Name="GameSessionsDelete"') 'Settings: kept on this PC even with sharing off, and the delete button right there.'
-    Assert-That ($sx -match 'keeps no new game sessions, and games you play from now on aren''t shared\. It still checks whether a game it knows is running, only so that it doesn''t disturb it') 'Settings: what "off" means is explained.'
+    Assert-That ($sx -match 'keeps no new game sessions, and games you play from now on aren''t shared\. Games saved before this can still be shared while sharing is on\. To stop that, turn off sharing or delete the saved sessions\. YUMRAM still checks whether a game it knows is running, only so that it doesn''t disturb it') 'Settings: what "off" means is explained.'
     Assert-That ($mx -match 'x:Name="AutoGame"[\s\S]{0,300}Delete them in Settings') 'Overview: the same, with where to delete them.'
     Assert-That ($doc -match 'Delete saved game sessions' -and $doc -match 'game-sessions\.json') 'Docs\SHARED-DATA.md says it too.'
     foreach($f in 'Invoke-YumVramWatch','Invoke-YumGameStandbyGuard'){ Assert-That ($mw -match ('MonitoringActive\)\{ ?(try\{ ?)?'+$f)) ('{0} still runs only with Automatic care on.' -f $f) }
