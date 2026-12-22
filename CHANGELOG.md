@@ -23,6 +23,9 @@
 - **"VPN working" only when YUMRAM knows it.** "Check my connection" said so whenever it found no leak, also when it had
   never seen your own connection. It now needs proof that websites go through the VPN; otherwise it says it can't tell yet
   and how to find out. An older check is dropped when your VPN goes on or off.
+- **Open Wi-Fi while a game is open: you are told.** YUMRAM doesn't switch the VPN during a game, because that can drop an
+  online game. On a Wi-Fi it knew, it said nothing about that. Now it says so each time you join, and connects once the
+  game is closed.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

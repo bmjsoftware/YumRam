@@ -1605,20 +1605,23 @@ function Invoke-YumOpenWifiWatch {
         $pg=Get-YumOpenVpnPageState; if($pg -and $pg['WgConnectingNow']){ return }
         $script:Yum['WifiWatchSig']=$sig
         $auto=(($script:Yum.Config['VpnAutoConnectOpenWifi'] -ne $false) -and -not (Test-YumVpnAutoHeld -Sig $sig))
-        if($auto -and (Test-YumVpnGameRunning)){ $auto=$false; $script:Yum['WifiWatchGameSkip']=$true }
+        $held=$false; if($auto -and (Test-YumVpnGameRunning)){ $auto=$false; $held=$true; $script:Yum['WifiWatchGameSkip']=$true }
         $script:Yum['WifiWatchBusy']=$true; $script:Yum['WifiWatchBusyAt']=Get-Date
-        Start-YumSecurityJob -State @{Jobs=0;Sig=$sig} -Quiet -Argument ([pscustomobject]@{Auto=[bool]$auto}) -Work { param($a)
+        Start-YumSecurityJob -State @{Jobs=0;Sig=$sig} -Quiet -Argument ([pscustomobject]@{Auto=[bool]$auto;Held=$held}) -Work { param($a)
             $pl=Get-YumNetworkPlace
-            $o=[pscustomobject]@{Place=$pl;VpnUp=$false;Part=$false;Tried=$false;Tunnel=$null;Ok=$false;Off=$false}
+            $o=[pscustomobject]@{Place=$pl;VpnUp=$false;Part=$false;Game=$false;Tried=$false;Tunnel=$null;Ok=$false;Off=$false}
             if(-not $pl.Open){ return $o }
             # 5.29.3 (Q-109): a VPN that doesn't carry websites (work, school) is no protection here. It stays as it is - no second
             # VPN is started on top of it - but you are told.
             if(@(Get-YumVpnTunnels).Count){ if((Get-YumVpnWebReach) -in 'Part','None'){ $o.Part=$true }else{ $o.VpnUp=$true }; return $o }
+            # 5.29.3 (Q-107): a game holds the VPN back - you are told, when there is a VPN that would have connected.
+            $own={ @(Get-YumWireGuardTunnels | Where-Object { $_.Installed }).Count -gt 0 }
+            if($a.Held){ $o.Game=[bool](& $own) }
             if(-not $a.Auto){ return $o }
             # 5.27.5: connect your own tunnel by itself (no prompt). It counts only once traffic flows; a server that never
             # answers is switched off again so the kill switch does not leave you without internet.
             $t=Invoke-YumWireGuardAutoConnect
-            if($null -eq $t){ return $o }
+            if($null -eq $t){ if(Test-YumVpnGameRunning){ $o.Game=[bool](& $own) }; return $o }   # a game that was started just now
             $o.Tried=$true; $o.Tunnel=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label}
             $o.Ok=[bool](Wait-YumWireGuardTraffic -Seconds 30 -Name ([string]$t.Name))
             if(-not $o.Ok){ $o.Off=[bool](Set-YumWireGuardTunnelState -Name ([string]$t.Name) -Connect $false) }
@@ -1633,6 +1636,7 @@ function Complete-YumOpenWifiWatch {
     # log says "an open Wi-Fi network". Tests\Release513Test.ps1.
     param([string]$Sig,$Result)
     $script:Yum['WifiWatchBusy']=$false
+    if([string]$script:Yum['WifiGameSaid'] -ne $Sig){ $script:Yum['WifiGameSaid']='' }   # another network: say it again when you are back
     if($null -eq $Result -or $null -eq $Result.Place -or -not $Result.Place.Open -or $Result.VpnUp){ return }
     $wifi=[string]$Result.Place.Name
     $named=('Open Wi-Fi "{0}"' -f $wifi)
@@ -1657,7 +1661,18 @@ function Complete-YumOpenWifiWatch {
         try{ $pg=Get-YumOpenVpnPageState; if($pg -and $pg['Ui']){ Update-YumWireGuardRows -State $pg } }catch{}
         return
     }
-    # Not connected by YUMRAM (auto-connect off or held here, a game running, no tunnel): one notice per Wi-Fi name.
+    if($Result.PSObject.Properties['Game'] -and [bool]$Result.Game){
+        # 5.29.3 (Q-107): said each time you join, not once per Wi-Fi name: with a small game open all day the VPN stayed off all
+        # day on a Wi-Fi YUMRAM had warned about before, and nobody knew.
+        $script:Yum['WifiWatchGameSkip']=$true
+        if([string]$script:Yum['WifiGameSaid'] -eq $Sig){ return }
+        $script:Yum['WifiGameSaid']=$Sig
+        try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text ('"{0}" is an open Wi-Fi (no password) and your VPN is not on yet: a game is open, and switching the VPN could drop an online game. YUMRAM connects it when the game is closed. Click to open the VPN page if you want it on now.' -f $wifi) -Warning -OnClick 'vpn' }catch{}
+        try{ Show-YumToast -Text ('Open Wi-Fi "{0}" - your VPN waits until the game is closed' -f $wifi) -Kind Warn -Seconds 6 }catch{}
+        try{ Write-YumLog 'This PC joined an open Wi-Fi network (no password). A game is open, so the VPN waits until it is closed.' }catch{}
+        return
+    }
+    # Not connected by YUMRAM (auto-connect off or held here, no tunnel): one notice per Wi-Fi name.
     $vs=Get-YumVpnState; $warned=@($vs.WarnedWifi | Where-Object { $_ })
     if($warned -contains $wifi){ return }
     Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=@($vs.HomeOrgs);HomeDns=@($vs.HomeDns);WarnedWifi=@(@($warned)+@($wifi) | Select-Object -Last 50)})
