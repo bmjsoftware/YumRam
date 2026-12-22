@@ -33,6 +33,14 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeRun5293.ps1 -Repo "$env:GITHUB_WORKSPACE" -Out "$env:RUNNER_TEMP\rt" -Minutes 10 -Account ${{ matrix.account }}
           exit $LASTEXITCODE
+      # The upload takes files from one drive only: the results are on D:, YUMRAM's own log is on C:.
+      - name: Put YUMRAM's log next to the results
+        if: always()
+        shell: powershell
+        run: |
+          $n = 0
+          foreach ($f in @(Get-ChildItem 'C:\Users\yumqa*\AppData\Local\Programs\YUMRAM-RT*\YUMRAM.log', "$env:LOCALAPPDATA\Programs\YUMRAM*\YUMRAM.log" -ErrorAction SilentlyContinue)) { $n++; Copy-Item -LiteralPath $f.FullName -Destination "$env:RUNNER_TEMP\rt\YUMRAM-$n.log" }
+          "$n log(s) copied"
       - name: Keep the results (14 days)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (same pin as tests.yml)
@@ -44,4 +52,4 @@ jobs:
             ${{ runner.temp }}\rt\realtime-run.json
             ${{ runner.temp }}\rt\b-new\YUMRAM-Setup-*.exe
             ${{ runner.temp }}\rt\b-new\SHA256SUMS*
-            C:\Users\yumqa*\AppData\Local\Programs\YUMRAM-RT*\YUMRAM.log
+            ${{ runner.temp }}\rt\YUMRAM-*.log

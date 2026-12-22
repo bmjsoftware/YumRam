@@ -36,7 +36,32 @@ New-Item -ItemType Directory -Path $Out | Out-Null
 $script:Rows=New-Object System.Collections.Generic.List[object]
 function Say([string]$t){ $l=('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'),$t); Write-Host $l; Add-Content -LiteralPath (Join-Path $Out 'realtime-run.txt') -Value $l }
 function Result([string]$Id,[bool]$Pass,[string]$Detail,[switch]$Dated){ $script:Rows.Add([pscustomobject]@{Id=$Id;Pass=$Pass;Dated=[bool]$Dated;Detail=$Detail}); Say ('{0} {1}: {2}' -f $(if($Dated){'DATED'}elseif($Pass){'PASS'}else{'FAIL'}),$Id,$Detail) }
-function Invoke-Native([scriptblock]$Call){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ return @(& $Call 2>&1 | ForEach-Object { [string]$_ }) }finally{ $ErrorActionPreference=$e } }
+# Q-021 (22 Dec): a start whose window timer stops seconds in still shows a running process. Heartbeat (Engineering, no app
+# change): "Ransomware guard on" in YUMRAM.log within 60 s of "YUMRAM <version> starting." - written by the window timer
+# 20 s after it begins (guard on by default; one YUMRAM guarding). It proves the timer lived ~20 s, not later.
+function Test-WindowBeat([string]$LogFile,[datetime]$Since,[switch]$TenMinutes){
+    # From 5.29.3 (ccf1348) YUMRAM writes its own heartbeat: "Window timer: running, N turns in the first minute." and
+    # "... in the first 10 minutes."; any "Window timer: STOPPED" is a fail. Older builds: "Ransomware guard on" within
+    # 60 s of "YUMRAM <version> starting." (proves ~20 s only).
+    if(-not (Test-Path -LiteralPath $LogFile)){ return 'unknown (no YUMRAM.log)' }
+    $st=$null; $beat=$null; $m1=$false; $m10=$false; $stop=$false
+    foreach($ln in @(Get-Content -LiteralPath $LogFile -ErrorAction SilentlyContinue)){
+        if($ln -notmatch '^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)'){ continue }; $ts=[datetime]$Matches[1]; if($ts -lt $Since.AddSeconds(-5)){ continue }
+        if($ln -match 'YUMRAM \S+ starting\.'){ $st=$ts; $beat=$null; $m1=$false; $m10=$false; $stop=$false }
+        elseif($st -and $ln -match 'Window timer: running, \d+ turns in the first minute\.'){ $m1=$true }
+        elseif($st -and $ln -match 'Window timer: running, \d+ turns in the first 10 minutes\.'){ $m10=$true }
+        elseif($st -and $ln -match 'Window timer: STOPPED'){ $stop=$true }
+        elseif($st -and -not $beat -and $ln -match 'Ransomware guard on' -and ($ts-$st).TotalSeconds -le 60){ $beat=$ts }
+    }
+    if(-not $st){ return 'unknown (no start line)' }
+    if($stop){ return 'False ("Window timer: STOPPED" in the log)' }
+    if($m1 -or $m10){
+        if($TenMinutes -and -not $m10){ return 'False (own heartbeat: first-minute line, but no 10-minute line)' }
+        return ('True (own heartbeat: first minute {0}, 10 minutes {1})' -f $m1,$m10)
+    }
+    if($beat){ return ('True ({0:N0} s after the start line; older build, guard line)' -f ($beat-$st).TotalSeconds) }
+    return 'False (no heartbeat line and no "Ransomware guard on" within 60 s of the start line)'
+}function Invoke-Native([scriptblock]$Call){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ return @(& $Call 2>&1 | ForEach-Object { [string]$_ }) }finally{ $ErrorActionPreference=$e } }
 Say ('Machine: {0}; image: {1}; YUMRAM runs as: {2}' -f [Environment]::OSVersion.VersionString,[string]$env:ImageOS,$(switch($Account){'Standard'{'a normal account (not an administrator)'}'UserLike'{'like a user: downloaded setup with the internet mark, default folder, then started with administrator rights'}default{'the runner''s administrator account'}}))
 
 # ---- builds first (before protection goes up), so the build itself is not what is being judged
@@ -218,11 +243,13 @@ function Test-Run([string]$Id,$Build,[switch]$Dated){
     if($Account -eq 'UserLike' -and (Test-Path -LiteralPath $exe)){ $z=(Get-Content -LiteralPath $exe -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue) -join ' '; Say ('{0}: YUMRAM.exe carries the internet mark: {1}' -f $Id,$(if($z){$z}else{'no'})) }
     if(Test-Path -LiteralPath $dir){ [IO.File]::WriteAllText((Join-Path $dir 'config.json'),'{"ElevationMode":"Never","UpdateCheckEnabled":false}') }
     if(Test-Path -LiteralPath $exe){
+        $tYum=Get-Date; $beat='not read (machine lost before the first minute)'
         try{ [void](Start-As $exe @() $dir); $started=$true; Say ('{0}: YUMRAM.exe started{1}; watching for {2} minutes' -f $Id,$(switch($Account){'Standard'{' as the normal account'}'UserLike'{' with administrator rights (as after Yes to the Windows question)'}default{''}}),$Minutes) }catch{ Say ('{0}: YUMRAM.exe could not start: {1}' -f $Id,$_.Exception.Message) }
         $end=(Get-Date).AddMinutes($Minutes)
         while((Get-Date) -lt $end){ Start-Sleep 30; $checks++; $up=[bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir*YUMRAM.ps1*" }); if($up){ $alive++ }; & $watch
             if(($checks % 4) -eq 0 -or -not $up){ Say ('{0}: check {1}: YUMRAM running {2}; YUMRAM.exe there {3}' -f $Id,$checks,$up,(Test-Path -LiteralPath $exe)) }
-            if($checks -eq 2){ Say ('PHASE {0} first minute: running at {1} of 2 checks; YUMRAM.exe there {2}; Defender detections on YUMRAM {3}' -f $Id,$alive,(Test-Path -LiteralPath $exe),(& $yumDet)) } }
+            if($checks -eq 2){ $beat=Test-WindowBeat (Join-Path $dir 'YUMRAM.log') $tYum; Say ('WINDOW {0}: timer alive after the start (Q-021): {1}' -f $Id,$beat); Say ('PHASE {0} first minute: running at {1} of 2 checks; YUMRAM.exe there {2}; Defender detections on YUMRAM {3}' -f $Id,$alive,(Test-Path -LiteralPath $exe),(& $yumDet)) } }
+        if($Minutes -ge 10 -and $started){ $beat=Test-WindowBeat (Join-Path $dir 'YUMRAM.log') $tYum -TenMinutes; Say ('WINDOW {0}: timer alive at the end, 10-minute heartbeat asked (Q-021): {1}' -f $Id,$beat) }
         Say ('PHASE {0} {1} minutes: running at {2} of {3} checks; YUMRAM.exe there {4}; Defender detections on YUMRAM {5}' -f $Id,$Minutes,$alive,$checks,(Test-Path -LiteralPath $exe),(& $yumDet))
         Stop-In $dir; Start-Sleep 5
         if(Test-Path -LiteralPath $exe){ Say ('{0}: second start, 60 s' -f $Id); try{ [void](Start-As $exe @() $dir); Start-Sleep 60 }catch{ Say ('{0}: second start failed: {1}' -f $Id,$_.Exception.Message) }; Stop-In $dir }
@@ -231,6 +258,7 @@ function Test-Run([string]$Id,$Build,[switch]$Dated){
     $det=@(Get-Detections $t0 | Where-Object { ($_.Resources -join ';') -match [regex]::Escape($dir) -or ($_.Resources -join ';') -match '(?i)YUMRAM' })
     $names=@($det | ForEach-Object { '{0} at {1:HH:mm:ss} on {2}' -f (Get-ThreatName $_),$_.InitialDetectionTime,((($_.Resources | Select-Object -First 2) -join ',') -replace [regex]::Escape($Out),'<out>') })
     $exeLeft=Test-Path -LiteralPath $exe
+    if($started){ Result ('W'+$Id.Substring(2)) ([string]$beat -like 'True*') ('{0}: window timer alive after the start (Q-021, information next to {1}; judged apart from Defender): {2}' -f $Build.Version,$Id,$beat) -Dated:$Dated }
     $pass=($done -and $code -eq 0 -and $started -and $det.Count -eq 0 -and $exeLeft -and $checks -gt 0 -and $alive -eq $checks)
     Result $Id $pass ('{0}: setup exit {1}; started {2}; running at {3} of {4} checks over {5} min; YUMRAM.exe still there {6}; Defender detections {7}: {8}' -f $Build.Version,$code,$started,$alive,$checks,$Minutes,$exeLeft,$det.Count,($names -join ' | ')) -Dated:$Dated
 }

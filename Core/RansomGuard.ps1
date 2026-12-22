@@ -253,10 +253,10 @@ function Get-YumRansomGuardOffText {
     param([object]$Problem=$script:Yum['RansomGuardProblem'],$Started=$script:Yum['RansomGuardStart'],[bool]$TimerStopped=(Test-YumWindowTimerStopped),[bool]$Elsewhere=(Test-YumNamedLock -Name 'Local\YUMRAM-RansomGuard' -Semaphore))
     $dot=[string][char]0x2022
     if([string]$Problem -eq 'another' -and $Elsewhere){ return ('  {0}  ransomware guard runs in your other YUMRAM window' -f $dot) }
-    if($TimerStopped){ return ('  {0}  ransomware guard NOT running (the part of YUMRAM that starts it has stopped) - close YUMRAM and start it again' -f $dot) }
+    if($TimerStopped){ return ('  {0}  ransomware guard NOT running (the part of YUMRAM that starts it has stopped) - press Restart YUMRAM in the list below' -f $dot) }
     if($null -eq $Problem -or [string]$Problem -eq ''){
         if(-not (Test-YumRansomGuardLate -Started $Started)){ return ('  {0}  ransomware guard starting' -f $dot) }
-        return ('  {0}  ransomware guard NOT running (it did not start) - close YUMRAM and start it again' -f $dot)
+        return ('  {0}  ransomware guard NOT running (it did not start) - press Start it now in the list below' -f $dot)
     }
     if([string]$Problem -eq 'another'){ return ('  {0}  ransomware guard NOT running (another YUMRAM window ran it and has closed) - this one takes over within 10 minutes' -f $dot) }
     return ('  {0}  ransomware guard NOT running ({1}) - YUMRAM tries again every 10 minutes' -f $dot,([string]$Problem).TrimEnd('.'))

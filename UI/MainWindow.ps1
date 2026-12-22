@@ -872,6 +872,12 @@ function Send-YumShowToRunning {
 
 function Test-YumSingleInstance {try{$mutex=New-Object System.Threading.Mutex($false,'Local\YUMRAM-V5-SingleInstance');$owned=$false;try{$owned=$mutex.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$owned=$true};if(-not $owned){$mutex.Dispose();$shown=$false;try{$ev=[System.Threading.EventWaitHandle]::OpenExisting('Local\YUMRAM-V5-ShowWindow');[void]$ev.Set();$ev.Dispose();$shown=$true}catch{};if(-not $shown){[System.Windows.MessageBox]::Show('YUMRAM is already running. Look for its icon near the clock.','YUMRAM','OK','Information')|Out-Null};return $false};try{$script:Yum['ShowSignal']=New-YumShowSignal}catch{};$script:Yum.SingleInstanceMutex=$mutex;$script:Yum.SingleInstanceOwned=$true;return $true}catch{Write-YumLogException -Context 'Single instance check failed' -Exception $_.Exception;return $true}}
 function Stop-YumSingleInstance {try{if($script:Yum.SingleInstanceOwned -and $script:Yum.SingleInstanceMutex){try{$script:Yum.SingleInstanceMutex.ReleaseMutex()}catch{};$script:Yum.SingleInstanceMutex.Dispose()}}catch{}finally{$script:Yum.SingleInstanceMutex=$null;$script:Yum.SingleInstanceOwned=$false}}
+function Resume-YumSingleInstance {
+    # 5.29.3: a restart let go of the "already running" lock, but the new copy did not start: this one takes it back.
+    param([string]$Name='Local\YUMRAM-V5-SingleInstance')
+    $m=New-Object System.Threading.Mutex($false,$Name)
+    if($m.WaitOne(0)){ $script:Yum.SingleInstanceMutex=$m; $script:Yum.SingleInstanceOwned=$true }else{ $m.Dispose() }
+}
 function Write-YumWindowStepError {
     # 5.29.3 (Q-021): a step of the window's timer that failed goes to the log, the same error once an hour at most.
     param($ErrorRecord)
@@ -919,6 +925,7 @@ function Invoke-YumWindowTick {
         try{ Invoke-YumVpnLivenessWatch }catch{ Write-YumWindowStepError $_ }
         try{ Invoke-YumOldClamAvCleanup }catch{ Write-YumWindowStepError $_ }
         try{ Invoke-YumRansomGuardWatch }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumSecurityLiveTick }catch{ Write-YumWindowStepError $_ }
         try{ Invoke-YumClamBackground }catch{ Write-YumWindowStepError $_ }
         try{ Update-YumGameWatch }catch{ Write-YumWindowStepError $_ }
         try{ if([bool]$script:Yum.MonitoringActive){ Invoke-YumVramWatch } }catch{ Write-YumWindowStepError $_ }
