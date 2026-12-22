@@ -1,0 +1,51 @@
+name: last-words
+
+# One-off (never merged), 22 Dec 2026: why does GitHub's test machine go silent about a minute after YUMRAM starts, with
+# Defender's real-time protection on? See .github/realtime/last-words.ps1.
+on:
+  push:
+    branches: [ 'pr/check-silence' ]
+
+permissions:
+  contents: read
+  actions: read
+  statuses: write   # the job log goes silent, so the lines are also saved with the commit
+
+jobs:
+  watch:
+    name: 5.29.0, protection ${{ matrix.protection }}, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        protection: [ 'on', 'off' ]
+        os: [ 'windows-2022', 'windows-2025' ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install and start the published 5.29.0, and listen
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROTECTION: ${{ matrix.protection }}
+          CONTEXT: ${{ matrix.protection }} ${{ matrix.os }}
+          FILES_RUN: '51013141011'   # the published files, already fetched and checked by that run: no new download
+        run: |
+          gh run download $env:FILES_RUN --repo $env:GITHUB_REPOSITORY --name published --dir "$env:RUNNER_TEMP\pub"
+          if ($LASTEXITCODE -ne 0) { throw 'The files could not be fetched' }
+          $env:RELAY_TOKEN = $env:GH_TOKEN
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\last-words.ps1 -Setup "$env:RUNNER_TEMP\pub\5.29.0\YUMRAM-Setup-5.29.0.exe" -Out "$env:RUNNER_TEMP\lw" -Protection $env:PROTECTION -Context $env:CONTEXT
+          exit $LASTEXITCODE
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: last-words-${{ matrix.protection }}-${{ matrix.os }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\lw\last-words.txt
+            ${{ runner.temp }}\lw\YUMRAM\YUMRAM.log
