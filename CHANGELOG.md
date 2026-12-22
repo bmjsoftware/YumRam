@@ -11,6 +11,9 @@
   a button that starts them or restarts YUMRAM. While the page is open it follows along by itself, and the ransomware
   guard's switch shows right away. The firewall entry notices when Windows' firewall service is stopped,
   and the memory integrity entry when it is switched on but not running.
+- **Reset in Settings no longer turns "Look up unknown programs online" on.** That switch is off unless you turn it on, but
+  Reset followed by Apply switched it on. Reset now always uses the values YUMRAM comes with. If you used Reset before this
+  update, please check that switch in Settings > Privacy and data.
 - **Settings keeps every number you pick.** A few values, such as 30 seconds between cleanups or 3 programs per round, went
   back to YUMRAM's own value at the next start.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the

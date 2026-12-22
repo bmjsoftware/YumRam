@@ -56,7 +56,6 @@ Get-YumConfigResetNoticePath
 Get-YumDefaultConfigPath
 Get-YumOptionalServices
 Get-YumRecycleBinRoom
-New-YumConfigFromDefaults
 Remove-YumConfiguredName
 # Core\ContextMenu.ps1
 Get-YumMenuClassFile
