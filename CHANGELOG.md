@@ -74,6 +74,22 @@
   every other type stays. A file added in the last 24 hours stays too, however old the file itself is.
 - **The question before a cleanup says what can be lost.** It promised "Your own files are never touched" for everything, also
   for Windows.old, which can hold your old Documents. It now names what goes for good, and starts on No when that can be yours.
+- **The VPN page no longer says more than is true.** With a VPN file from work or home that carries only part of the traffic,
+  it said "You're protected. Everything this PC sends is encrypted". Now it asks YUMRAM's VPN itself how much it carries, says so
+  when only part goes through it, and says "to the internet", because your home network stays outside the VPN. While a
+  VPN is still waiting for its server, it says "Connecting" instead of "Connected".
+- **The VPN page follows by itself.** After another VPN app was switched off, it kept saying "Protected by your VPN app" until
+  you pressed Check again. While the page is open, it now notices such a change within a few seconds. It also shows by itself
+  when YUMRAM's own VPN stops or starts answering.
+- **"Protected by your VPN app" only when websites go through it.** A work or school VPN often carries only work traffic,
+  and YUMRAM still said you were protected. The VPN page now asks Windows which way websites take and says when they use
+  your normal connection. The warning about open Wi-Fi now also comes when only such a VPN is on.
+- **"VPN working" only when YUMRAM knows it.** "Check my connection" said so whenever it found no leak, also when it had
+  never seen your own connection. It now needs proof that websites go through the VPN; otherwise it says it can't tell yet
+  and how to find out. An older check is dropped when your VPN goes on or off.
+- **Open Wi-Fi while a game is open: you are told.** YUMRAM doesn't switch the VPN during a game, because that can drop an
+  online game. On a Wi-Fi it knew, it said nothing about that. Now it says so each time you join, and connects once the
+  game is closed.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

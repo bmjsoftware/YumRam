@@ -23,7 +23,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="VPN" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="A VPN encrypts everything this PC sends, so the Wi-Fi owner and your internet provider cannot see which sites you use, and websites see the VPN's address instead of yours. YUMRAM's free VPN runs on Cloudflare WARP (fast, nearest location); a WireGuard file from any VPN provider works too." ToolTipService.ShowDuration="60000"><Run Text="Free VPN, your tunnels and this network."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="A VPN encrypts everything this PC sends to the internet, so the Wi-Fi owner and your internet provider cannot see which sites you use, and websites see the VPN's address instead of yours. YUMRAM's free VPN runs on Cloudflare WARP (fast, nearest location); a WireGuard file from any VPN provider works too." ToolTipService.ShowDuration="60000"><Run Text="Free VPN, your tunnels and this network."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
     <!-- 5.30.0 (owner report): the page's own loading bar, in the strip under the header (UI\Shell.ps1 Update-YumPageBusyUi). -->
@@ -115,7 +115,7 @@
             <StackPanel>
               <TextBlock Text="THIS NETWORK" Style="{StaticResource StatLabel}"/>
               <TextBlock x:Name="TileNet" Text="Checking…" TextWrapping="Wrap" Margin="0,6,0,0" MinHeight="38" FontSize="13"/>
-              <CheckBox x:Name="AutoOpenWifi" Margin="0,10,0,0" ToolTip="Cafés, hotels and airports: when you join a Wi-Fi without a password, YUMRAM connects the VPN for you (never while a game runs)."><TextBlock Text="Connect by itself on open Wi-Fi" TextWrapping="Wrap"/></CheckBox>
+              <CheckBox x:Name="AutoOpenWifi" Margin="0,10,0,0" ToolTip="Cafés, hotels and airports: when you join a Wi-Fi without a password, YUMRAM connects the VPN for you. While a game is open it waits until the game is closed, and tells you so."><TextBlock Text="Connect by itself on open Wi-Fi" TextWrapping="Wrap"/></CheckBox>
             </StackPanel>
           </Border>
           <Border Style="{StaticResource Card}" Margin="6,0,0,0" Padding="16,12">
