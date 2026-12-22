@@ -92,6 +92,15 @@ function Get-YumOtherVpnSay {
     return [pscustomobject]@{Head=$head;Text=[string]$row[0].Text;Color='Brand'}
 }
 
+function Get-YumVpnBlockRow {
+    # 5.29.3 (Q-048, QA): the line of an internet block a VPN left behind, with or without a marker, or nothing. It comes before
+    # everything except a tunnel that is on: websites can't load, so "Connect" can't help. Both views show it.
+    param([object[]]$WgRows)
+    $rows=@($WgRows | Where-Object { $null -ne $_ })
+    if(@($rows | Where-Object { [string]$_.Action -eq 'wgdisconnect' }).Count){ return $null }
+    return ($rows | Where-Object { [string]$_.Action -eq 'wgunblock' -or ([string]$_.Action -eq 'wgforget' -and [string]$_.ActionText -eq 'Remove the block') } | Select-Object -First 1)
+}
+
 function Update-YumVpnHero {
     # VPN page banner: connected or not, and the one button that matters most right now.
     param([hashtable]$State)
@@ -132,6 +141,11 @@ function Update-YumVpnHero {
         $ui.SumFix.Text=Get-YumTunnelReachText -Reach $reach
         $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource($(if($reach -eq 'All'){'Success'}else{'Brand'}))
         $ui.HeroAct.Content='Disconnect'; $ui.HeroAct.Tag=$on[0]; $ui.HeroAct.Visibility='Visible'
+    } elseif($null -ne ($block=Get-YumVpnBlockRow -WgRows $wg)){
+        $ui.SumState.Text='An internet block is left'
+        $ui.SumFix.Text=[string]$block.Text+' '+[string]$block.Advice
+        $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource('Warning')
+        $ui.HeroAct.Content='Remove the block'; $ui.HeroAct.Tag=$block; $ui.HeroAct.Visibility='Visible'
     } elseif($other.Count){
         $say=Get-YumOtherVpnSay -State $State
         $ui.SumState.Text=$say.Head
@@ -201,7 +215,8 @@ function Update-YumVpnSimple {
     $ui.Place.IsEnabled=($places.Count -gt 1)
     $place=@($State['Net'] | Where-Object { $null -ne $_ -and [string]$_.Name -eq 'This network' } | Select-Object -First 1)
     $open=($place.Count -and $place[0].State -eq 'Warning')
-    $ui.BigPower.IsEnabled=(-not $loading -and $places.Count -gt 0 -and -not $State['WgConnectingNow'])
+    $block=Get-YumVpnBlockRow -WgRows $wg
+    $ui.BigPower.IsEnabled=(-not $loading -and ($places.Count -gt 0 -or $null -ne $block) -and -not $State['WgConnectingNow'])
     $dead=($on.Count -and [string]$on[0].Row.State -eq 'Warning')
     if($ui.Contains('BigOff')){ $ui.BigOff.Visibility=$(if($dead){'Visible'}else{'Collapsed'}); $ui.BigOff.IsEnabled=(-not $State['WgConnectingNow']) }
     if($dead){
@@ -224,6 +239,12 @@ function Update-YumVpnSimple {
             $ui.BigState.Text=$(switch($reach){ 'All'{'You''re protected'}; 'Part'{'Connected for part of your traffic'}; default{'Connected'} })
             $ui.BigSub.Text=('Connected: {0}. {1}' -f $on[0].Label,(Get-YumTunnelReachText -Reach $reach))
         }
+    } elseif($null -ne $block -and -not $State['WgConnectingNow']){
+        # 5.29.3 (Q-048, QA): this view said "Press Connect" while the block kept every website from loading.
+        $ui.BigPower.Background=$ui.BigState.TryFindResource('Warning'); $ui.BigPower.Foreground=$ui.BigState.TryFindResource('Bg')
+        $ui.BigPowerText.Text='Remove the block'
+        $ui.BigState.Text='An internet block is left'
+        $ui.BigSub.Text=[string]$block.Text+' '+[string]$block.Advice
     } else {
         $ui.BigPower.Background=$ui.BigState.TryFindResource('Accent'); $ui.BigPower.Foreground=(Get-YumBrush '#FFFFFE')   # OnAccent (#5): white only where it reads on the theme's accent
         $ui.BigPowerText.Text=$(if($State['WgConnectingNow']){'Connecting…'}else{'Connect'})
@@ -393,6 +414,7 @@ function Get-YumVpnBigPowerName {
     # ("Update the VPN and reconnect", not "Update VPN and reconnect the VPN").
     param([string]$Text)
     $t=$Text.TrimEnd([char]0x2026).Trim()
+    if($t -eq 'Remove the block'){ return 'Remove the internet block' }
     if($t -match '\bVPN\b'){ return ($t -replace '\bVPN\b','the VPN') }
     return ('{0} the VPN' -f $t)
 }
@@ -403,6 +425,16 @@ function Invoke-YumVpnBigPower {
     $places=@(Get-YumVpnPlaces -WgRows @($State['Wg']))
     $on=@($places | Where-Object { $_.On } | Select-Object -First 1)
     $chosen=@($places | Where-Object { $_.Label -eq [string]$State.Ui.Place.SelectedItem } | Select-Object -First 1)
+    # 5.29.3 (Q-048, QA): a block that is left goes first; nothing can connect through it.
+    $block=Get-YumVpnBlockRow -WgRows @($State['Wg'])
+    if($null -eq $Place -and $null -ne $block){
+        foreach($r in @($State.Ui.Items.ItemsSource)){ if([string]$r.Name -eq [string]$block.Name){ $State.Ui.Items.SelectedItem=$r } }
+        if([string]$State.Ui.Items.SelectedItem.Name -ne [string]$block.Name){ return }
+        $jobs=[int]$State['Jobs']; $State.Ui.BigPower.IsEnabled=$false   # one question from Windows at a time; the page's refresh switches it on again
+        Invoke-YumSecurityAction -State $State
+        if([int]$State['Jobs'] -le $jobs){ $State.Ui.BigPower.IsEnabled=$true }
+        return
+    }
     $target=$(if($null -ne $Place){$Place}elseif($on.Count){$on[0]}elseif($chosen.Count){$chosen[0]}elseif($places.Count){$places[0]}else{$null})
     if($null -eq $target){ return }
     $row=$target.Row

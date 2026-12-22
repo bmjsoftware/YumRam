@@ -74,9 +74,11 @@ try{
     Assert-That ((Get-YumVpnFilterOwnerState) -in 'There','None') 'Windows really answers, also without administrator rights.'
     Assert-That ((ConvertTo-YumVpnFilterOwnerState -Code ([YumWfpLook]::Provider([guid]'decc16ca-3f33-4346-be1e-8fb4ae0f3d62'))) -eq 'There' -and (ConvertTo-YumVpnFilterOwnerState -Code ([YumWfpLook]::Provider([guid]::NewGuid()))) -eq 'None') 'Something Windows has is found, something made up is not.'
     $script:Owner='There'; function Get-YumVpnFilterOwnerState { $script:Owner }
-    $script:Svc=@(); function Get-Service { param($Name,$ErrorAction) if($Name -eq 'YumTunnel$*'){ if($script:Svc -contains 'broken'){ throw 'x' }; return @($script:Svc | Where-Object { $_ -like 'YumTunnel$*' } | ForEach-Object { [pscustomobject]@{Name=$_;Status='Running'} }) }; if($script:Svc -contains $Name){ return [pscustomobject]@{Name=$Name;Status='Stopped'} }; if([string]$ErrorAction -ne 'SilentlyContinue'){ throw 'no service' } }
+    $script:Svc=@(); function Get-Service { param($Name,$ErrorAction) if($Name -eq 'YumTunnel$*'){ if($script:Svc -contains 'broken'){ throw 'x' }; return @($script:Svc | Where-Object { $_ -like 'YumTunnel$*' } | ForEach-Object { [pscustomobject]@{Name=($_ -replace '!off$','');Status=$(if($_ -like '*!off'){'Stopped'}else{'Running'})} }) }; if($script:Svc -contains $Name){ return [pscustomobject]@{Name=$Name;Status='Stopped'} }; if([string]$ErrorAction -ne 'SilentlyContinue'){ throw 'no service' } }
     Assert-That ((Get-YumVpnLeftBlockState) -eq 'There') 'No tunnel, no marker, but Windows still has it: found.'
-    $script:Svc=@('YumTunnel$yum-q'); Assert-That ((Get-YumVpnLeftBlockState) -eq 'None') 'With a tunnel on this PC it is that tunnel''s own block: never touched.'
+    $script:Svc=@('YumTunnel$yum-q'); Assert-That ((Get-YumVpnLeftBlockState) -eq 'None') 'With a running tunnel it is that tunnel''s own block: never touched.'
+    $script:Svc=@('YumTunnel$yum-q!off'); Assert-That ((Get-YumVpnLeftBlockState) -eq 'There') 'Installed again and another VPN file added, not running: the old block is still found.'
+    $script:Svc=@('YumTunnel$yum-q!off','YumTunnel$yum-r'); Assert-That ((Get-YumVpnLeftBlockState) -eq 'None') 'One of two is running: not touched.'
     $script:Svc=@('broken'); Assert-That ((Get-YumVpnLeftBlockState) -eq 'Unknown') 'Services can''t be read: not an answer.'
     $script:Svc=@(); [IO.File]::WriteAllText($m,'bootid=1'); Assert-That ((Get-YumVpnLeftBlockState) -eq 'None') 'With a marker the other look has it.'; [IO.File]::Delete($m)
     Save-YumWireGuardList -Items @(); $script:Unblocks=0
@@ -110,7 +112,8 @@ try{
     $script:Did=@(); $script:Svc=@(); $script:StartCode=0; Remove-VpnLeftBlock; Assert-That (($script:Did -join ',') -eq 'install,start,delete' -and -not [IO.File]::Exists($u)) ('Installed, run once, taken away: {0}' -f ($script:Did -join ','))
     $script:Did=@(); $script:Svc=@('YumTunnelUnblock'); Remove-VpnLeftBlock; Assert-That (($script:Did -join ',') -eq 'install,start' -and [IO.File]::Exists($u)) 'It was there before: it stays.'
     $script:Did=@(); $script:Svc=@(); $script:StartCode=5; $e=''; try{ Remove-VpnLeftBlock }catch{ $e=$_.Exception.Message }; Assert-That ($e -match 'did not start the VPN unblock service: refused' -and ($script:Did -join ',') -eq 'install,start,delete') 'It does not start: said, and nothing is left behind.'
-    $script:Did=@(); $script:Svc=@('YumTunnel$yum-q'); $e=''; try{ Remove-VpnLeftBlock }catch{ $e=$_.Exception.Message }; Assert-That ($e -match 'is on this PC again' -and $script:Did.Count -eq 0) 'A tunnel is there again: nothing is touched.'
+    $script:Did=@(); $script:Svc=@('YumTunnel$yum-q'); $e=''; try{ Remove-VpnLeftBlock }catch{ $e=$_.Exception.Message }; Assert-That ($e -match 'VPN is running' -and $script:Did.Count -eq 0) 'A tunnel is running: nothing is touched.'
+    $script:Did=@(); $script:Svc=@('YumTunnel$yum-q!off','YumTunnelUnblock'); $script:StartCode=0; Remove-VpnLeftBlock; Assert-That (($script:Did -join ',') -eq 'install,start') 'Only a stopped tunnel: the block goes, the service stays.'; [IO.File]::Delete($u)
     $script:Owner='None'; $script:Svc=@(); $script:StartCode=0; $script:Yum['VpnLeftBlock']=$false
 
     # QA (4): two administrator jobs at the same time: each gets its own result and its own tunnel (the real watcher).

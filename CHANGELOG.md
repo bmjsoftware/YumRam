@@ -174,10 +174,10 @@
 - **The list of harmful browser extensions is updated even when GitHub limits YUMRAM's questions.** YUMRAM then got the virus rules another way, but not this list, and still said everything was current. It now gets both. If the list can't be updated, YUMRAM says so, tries again after a few hours, and after two days the Security page shows that the list is an old one.
 - **Wiping free space gives the space back when it is cut off.** Closing YUMRAM or shutting down during a wipe left the folder that fills the drive behind. YUMRAM now asks before it closes, stops the wipe and frees the space. After a power cut it does that at its next start.
 - **YUMRAM's own update waits until its work is done.** It could restart YUMRAM in the middle of a virus scan or while programs were being updated. It now waits for all of YUMRAM's work and says what it is waiting for.
-- **An internet block a VPN left behind can be removed.** If the VPN's internet block could not be removed, YUMRAM now shows it on the VPN page with a **Remove the block** button. It also finds blocks that earlier versions left behind, even after YUMRAM was uninstalled and installed again. The uninstaller checks that the block is gone, and if it isn't, Windows removes it at the next start.
+- **An internet block a VPN left behind can be removed.** If the VPN's internet block could not be removed, YUMRAM now shows it on the VPN page with a **Remove the block** button. It also finds blocks that earlier versions left behind, even after YUMRAM was uninstalled and installed again. The uninstaller checks that the block is gone, and if it isn't, it tells you what to do.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
-  anyone can still build the same files again and compare them.
+  anyone can still build the same files again, with the same version of the compiler, and compare them.
 - **Updates are prepared in YUMRAM's own folder.** YUMRAM used to download and unpack an update in Windows' temporary
   folder and start it from there. It now uses its own folder (with "Start without asking",
   its protected admin-only folder, as before) and cleans it up afterwards. The update to 5.29.3 itself

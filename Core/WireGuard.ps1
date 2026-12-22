@@ -563,11 +563,12 @@ function ConvertTo-YumVpnFilterOwnerState {
 
 function Get-YumVpnLeftBlockState {
     # 5.29.3 (Q-048, QA): an internet block with nothing left that names it: the uninstall of 5.29.2 and older took the tunnel,
-    # the engine and the marker, but could leave the block. 'There' only when no YUMRAM tunnel is on this PC (a tunnel keeps the
-    # same provider while it runs) and no marker is left (Get-YumVpnLeftoverBlocks has those). 'None', or 'Unknown'.
+    # the engine and the marker, but could leave the block. 'There' only when every YUMRAM tunnel on this PC is stopped (one that
+    # runs has the same owner) and no marker is left (Get-YumVpnLeftoverBlocks has those). A stopped tunnel without a marker has no
+    # block of its own, so it doesn't hide an old one (QA: installed again, another VPN file added). 'None', or 'Unknown'.
     try{
         $svc=@(Get-Service -Name 'YumTunnel$*' -ErrorAction Stop)
-        if($svc.Count){ return 'None' }
+        if(@($svc | Where-Object { [string]$_.Status -ne 'Stopped' }).Count){ return 'None' }
         $dir=Get-YumVpnStatusFolder; if([IO.Directory]::Exists($dir) -and @([IO.Directory]::GetFiles($dir,'*.session')).Count){ return 'None' }
     }catch{ return 'Unknown' }
     return (Get-YumVpnFilterOwnerState)
@@ -613,7 +614,7 @@ function Invoke-YumVpnBootCleanupFallback {
             # 5.29.3 (Q-048, QA): and a block without a marker. With the unblock service still here it goes without a question;
             # otherwise the VPN page and a message show it, with the button that removes it as administrator.
             if((Get-YumVpnLeftBlockState) -ne 'There'){ return }
-            try{ Write-YumLog 'VPN: an internet block from a YUMRAM VPN that is no longer on this PC is still there.' }catch{}
+            try{ Write-YumLog 'VPN: an internet block from a YUMRAM VPN that isn''t running is still there.' }catch{}
             if(Get-Service -Name 'YumTunnelUnblock' -ErrorAction SilentlyContinue){ [void](Invoke-YumVpnUnblockStopped) }
             $script:Yum['VpnLeftBlock']=((Get-YumVpnLeftBlockState) -eq 'There')
             return
@@ -767,7 +768,7 @@ function New-YumWireGuardRows {
     # 5.27.7: the free VPN first, then the countries A-Z, each under its display name.
     # 5.29.3 (Q-048, QA): a block whose tunnel is gone altogether (YUMRAM was uninstalled with the VPN on, then installed again).
     if((Get-YumVpnLeftBlockState) -eq 'There'){
-        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Internet block left by a VPN' -State 'Warning' -Text 'A YUMRAM VPN that is no longer on this PC left its internet block on. Websites may not load.' -Advice 'Press Remove the block. Windows asks for administrator permission, and your normal internet comes back.' -Action 'wgunblock' -ActionText 'Remove the block' -StateText 'Block left'
+        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Internet block left by a VPN' -State 'Warning' -Text 'A YUMRAM VPN that isn''t running left its internet block on. Websites may not load.' -Advice 'Press Remove the block. Windows asks for administrator permission, and your normal internet comes back.' -Action 'wgunblock' -ActionText 'Remove the block' -StateText 'Block left'
     }
     $tunnels=@(Get-YumWireGuardTunnels | Sort-Object @{e={ try{ -not (Test-YumWarpTunnel $_) }catch{ $true } }},@{e={ Get-YumVpnTunnelDisplayLabel $_ }})
     foreach($t in $tunnels){

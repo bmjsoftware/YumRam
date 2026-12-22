@@ -581,7 +581,7 @@ function Remove-VpnLeftBlock {
     # tunnel that isn't on this PC or is stopped. It is installed from the checked engine, run once and taken away again when
     # it wasn't there before. YUMRAM asks Windows afterwards whether the block is really gone.
     $svc='YumTunnelUnblock'; $had=[bool](Get-Service -Name $svc -ErrorAction SilentlyContinue)
-    if(@(Get-Service -Name 'YumTunnel$*' -ErrorAction SilentlyContinue).Count){ throw 'A YUMRAM VPN is on this PC again. Use Turn VPN off or Disconnect on the VPN page.' }
+    if(@(Get-Service -Name 'YumTunnel$*' -ErrorAction SilentlyContinue | Where-Object { [string]$_.Status -ne 'Stopped' }).Count){ throw 'A YUMRAM VPN is running. Use Turn VPN off or Disconnect on the VPN page.' }
     Protect-VpnFolder -Path $script:VpnRoot
     try{
         Install-VpnUnblockService -Source $EngineFile -Hash $EngineHash

@@ -55,6 +55,26 @@ foreach($kill in $true,$false){
     Assert-That (($u.BigSub.Text -match 'no internet until') -eq $kill) 'With the kill switch on it says why nothing loads.'
 }
 
+# ---- Q-048 (QA): a block that is left, in both views, with and without a marker
+$left=New-YumSecurityRow -Area 'Network' -Name 'Internet block left by a VPN' -State 'Warning' -Text 'Left on.' -Advice 'Press Remove the block.' -Action 'wgunblock' -ActionText 'Remove the block'
+$mark=New-YumSecurityRow -Area 'Network' -Name 'VPN tunnel: Old' -State 'Warning' -Text 'Left on.' -Advice 'Press Remove the block.' -Action 'wgforget' -ActionText 'Remove the block'
+$gone=New-YumSecurityRow -Area 'Network' -Name 'VPN tunnel: Old' -State 'Warning' -Text 'Removed.' -Action 'wgforget' -ActionText 'Remove from the list'
+$free=New-YumSecurityRow -Area 'Network' -Name 'Free VPN (built into YUMRAM)' -State 'Warning' -Text 'x' -Action 'warpon'
+$appOn=[pscustomobject]@{Name='VPN';State='Good';Text='Connected: Other VPN.';StateText='Good';Action=''}
+foreach($b in $left,$mark){ foreach($more in @(@(),@($free))){ foreach($a in @($null,$appOn)){
+    $s=& $page (@($b)+@($more)) $a; Update-YumVpnHero -State $s; try{ Update-YumVpnSimple -State $s }catch{ if(-not $s.Ui.BigState.Text){ throw } }; $u=$s.Ui   # the made-up label has no font
+    Assert-That ($u.BigState.Text -eq 'An internet block is left' -and $u.BigPowerText.Text -eq 'Remove the block' -and $u.BigSub.Text -eq 'Left on. Press Remove the block.' -and $u.BigPower.IsEnabled -and $u.BigSub.Text -notmatch 'Press Connect') ('Simple view, {0}: {1}' -f $b.Action,$u.BigState.Text)
+    Assert-That ($u.SumState.Text -eq 'An internet block is left' -and $u.HeroAct.Content -eq 'Remove the block' -and $u.HeroAct.Visibility -eq 'Visible' -and [object]::ReferenceEquals($u.HeroAct.Tag,$b) -and [string]$s['HeroAction'] -eq '') ('Detailed view, {0}: {1}' -f $b.Action,$u.SumState.Text)
+} } }
+Assert-That ($null -eq (Get-YumVpnBlockRow -WgRows @($gone,$free)) -and $null -eq (Get-YumVpnBlockRow -WgRows @()) -and $null -eq (Get-YumVpnBlockRow -WgRows @($mark,(& $tunnel $true 'YUMRAM')))) 'No block, or a tunnel that is on: the page is as before.'
+# The button does what it says: this line's own action, once, with the button off while Windows asks.
+$act=${function:Invoke-YumSecurityAction}; function Invoke-YumSecurityAction { param([hashtable]$State,[switch]$Second,[string]$Action) $script:Ran+=$(if($Action){$Action}else{[string]$State.Ui.Items.SelectedItem.Action}); if($script:Starts){ $State.Jobs=[int]$State.Jobs+1 } }
+foreach($b in $left,$mark){ foreach($go in $true,$false){
+    $s=& $page @($b,$free) $null; $s.Ui['Items']=[pscustomobject]@{ItemsSource=@($b,$free);SelectedItem=$null}; try{ Update-YumVpnSimple -State $s }catch{ if(-not $s.Ui.BigState.Text){ throw } }; $script:Ran=@(); $script:Starts=$go; Invoke-YumVpnBigPower -State $s
+    Assert-That (($script:Ran -join ',') -eq [string]$b.Action -and $s.Ui.BigPower.IsEnabled -eq (-not $go)) ('Pressed, {0}, started {1}: {2}' -f $b.Action,$go,($script:Ran -join ','))
+} }
+${function:Invoke-YumSecurityAction}=$act
+
 # ---- 3 and 4
 $app=[pscustomobject]@{Name='VPN';State='Good';Text='Connected: Other VPN.';StateText='Good';Action=''}
 $u=& $both @() $app; Assert-That ($u.BigState.Text -eq 'Protected by your VPN app') 'The other app is on.'
