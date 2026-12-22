@@ -1238,7 +1238,7 @@ static class YumramLauncher
         {
             string text;
             try { string f = Path.Combine(root, name); if (!File.Exists(f)) continue; text = File.ReadAllText(f); } catch { continue; }
-            var objs = System.Text.RegularExpressions.Regex.Matches(text, @"\{[^{}]*\}");
+            var objs = JsonText.Objects(text);   // 5.29.3: also when a command or name holds a brace
             if (objs.Count == 0 && text.Trim().Length > 2) continue;   // unreadable: try the backup
             foreach (System.Text.RegularExpressions.Match o in objs)
             {
@@ -1446,7 +1446,7 @@ internal static class UninstallKeepsake
         {
             string p = Path.Combine(root, "dns-undo.json");
             if (!File.Exists(p)) return "";
-            foreach (System.Text.RegularExpressions.Match o in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(p), @"\{(?:""(?:[^""\\]|\\.)*""|[^{}""])*\}"))
+            foreach (System.Text.RegularExpressions.Match o in JsonText.Objects(File.ReadAllText(p)))
             {
                 var a = System.Text.RegularExpressions.Regex.Match(o.Value, @"""Alias""\s*:\s*""((?:[^""\\]|\\.)*)""");
                 if (!a.Success) continue;
@@ -1479,5 +1479,15 @@ internal static class UninstallKeepsake
             Directory.Delete(p, true);
         }
         catch { }
+    }
+}
+
+// The single records in one of YUMRAM's own JSON lists. A brace inside quotes belongs to the text: the first pattern stopped
+// at it, so an app with one in its command was skipped and stayed off after the uninstall (5.29.3).
+internal static class JsonText
+{
+    internal static System.Text.RegularExpressions.MatchCollection Objects(string text)
+    {
+        return System.Text.RegularExpressions.Regex.Matches(text, @"\{(?:""(?:[^""\\]|\\.)*""|[^{}""])*\}");
     }
 }

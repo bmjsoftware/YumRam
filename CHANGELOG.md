@@ -20,6 +20,8 @@
 - **Undo for DNS works for every network.** YUMRAM noted what you had only for the first network you changed. After a change
   on Wi-Fi and one on the cable, Undo put back Wi-Fi only. Each network now has its own Undo. The uninstall also says
   that the DNS you chose stays, and what you had before.
+- **Uninstalling gives every "Start later" app back to Windows.** An app with a brace in its path or command, such as
+  {1A2B...}, was skipped and no longer opened when you signed in.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.
