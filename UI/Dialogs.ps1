@@ -74,23 +74,36 @@ function Show-YumInfoWindow {
 }
 
 
+function Get-YumProgramWindow {
+    # The window a program shows now (0 = none); a program can have another one after its first has closed.
+    param([System.Diagnostics.Process]$Process)
+    try{ $Process.Refresh(); return [IntPtr]$Process.MainWindowHandle }catch{ return [IntPtr]::Zero }
+}
+
 function Get-YumCloseState {
     # 5.29.3 (Q-059): what a program does after it was asked to close. 'Closed'; 'Hung' = Windows gets no answer from it;
-    # 'Asking' = its main window is locked by a question of its own ("Save changes?"); 'NoWindow'; 'Open' = none of these.
+    # 'Asking' = its window is locked by a question of its own ("Save changes?"); 'Another' = that window closed and it has one
+    # more; 'Hidden' = it only put its window away (many programs stay by the clock); 'NoWindow'; 'Open' = none of these.
     # Newer programs ask inside their window, which can't be seen from here: they are 'Open'.
     param([System.Diagnostics.Process]$Process,[IntPtr]$Window)
     try{ $Process.Refresh(); if($Process.HasExited){ return 'Closed' } }catch{}
-    if($Window -eq [IntPtr]::Zero){ return 'NoWindow' }
     try{
         Add-YumCompiledType -TypeName 'YumCloseLook' -Source 'using System; using System.Runtime.InteropServices;
 public static class YumCloseLook {
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr w);
     [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr w);
 }'
-        if(-not [YumCloseLook]::IsWindow($Window)){ return 'NoWindow' }
+        $there=$Window -ne [IntPtr]::Zero -and [YumCloseLook]::IsWindow($Window); $free='Open'
+        if(-not $there -or -not [YumCloseLook]::IsWindowVisible($Window)){
+            $next=Get-YumProgramWindow -Process $Process
+            if($next -eq [IntPtr]::Zero -or $next -eq $Window){ return $(if($there){'Hidden'}else{'NoWindow'}) }
+            if($Window -ne [IntPtr]::Zero){ $free='Another' }; $Window=$next
+        }
         if([YumCloseLook]::IsHungAppWindow($Window)){ return 'Hung' }
         if(-not [YumCloseLook]::IsWindowEnabled($Window)){ return 'Asking' }
+        return $free
     }catch{}
     return 'Open'
 }
@@ -118,6 +131,8 @@ function Get-YumEndTaskQuestion {
     $say=$(switch($State){
         'Asking'   { '{0} is asking you something, for example whether to save your work. Answer it in its own window first; that window may be behind this one.' }
         'Hung'     { '{0} isn''t responding. It may only be busy, for example with saving.' }
+        'Another'  { 'One window of {0} has closed, but another one is still open. Look at that one first: it may be waiting for your answer, for example whether to save your work.' }
+        'Hidden'   { '{0} put its window away and keeps running in the background. Many programs do that; look for its icon near the clock.' }
         'NoWindow' { '{0} is still running, but it has no window YUMRAM could ask to close.' }
         default    { '{0} is still open. It may be waiting for your answer, for example whether to save your work. Look at its own window first; it may be behind this one.' }
     })
@@ -140,7 +155,7 @@ function Complete-YumEndTask {
     $force=Show-YumEndTaskQuestion -Text (Get-YumEndTaskQuestion -Name $Name -State $state)
     # The person may have answered the program meanwhile.
     try{ $Process.Refresh(); if($Process.HasExited){ return [pscustomobject]@{Success=$true;Reason='Application closed normally'} } }catch{}
-    if(-not $force){ return [pscustomobject]@{Success=$false;Reason=$(if($state -in 'Asking','Open'){'{0} is still open. It may be waiting for your answer in its own window.' -f $Name}else{'{0} is still running. YUMRAM left it alone.' -f $Name})} }
+    if(-not $force){ return [pscustomobject]@{Success=$false;Reason=$(if($state -in 'Asking','Open','Another'){'{0} is still open. It may be waiting for your answer in its own window.' -f $Name}else{'{0} is still running. YUMRAM left it alone.' -f $Name})} }
     $Process.Kill()
     return [pscustomobject]@{Success=$true;Reason='Process force-ended by user'}
 }

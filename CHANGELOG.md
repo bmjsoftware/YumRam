@@ -13,7 +13,7 @@
   and the memory integrity entry when it is switched on but not running.
 - **"Close program" gives you time to save.** When the program was asking "Save changes?", YUMRAM offered to force it closed
   after less than a second and didn't mention that question. Now it waits, tells you that the program may be waiting for your
-  answer, and "No" is the preselected choice.
+  answer, has another window open or only runs on in the background, and "No" is the preselected choice.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

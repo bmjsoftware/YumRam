@@ -3,10 +3,10 @@
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 # 5.29.3 (Q-059): "Close program" waited 0.7 seconds and then offered to force the program closed, also while it was asking
 # "Save changes?", without a word about that question.
-#  1  what a program is doing is recognised: closed, asking, no window, just open
+#  1  what a program is doing is recognised: closed, asking, another window, in the background, no window, just open
 #  2  the wait ends when it closes or asks, and never freezes YUMRAM's window
 #  3  force is offered only with the reason, never happens without a yes, and not when the program closed meanwhile
-# Uses a window of this test that is never shown, and a command line that waits; no program of the person is touched.
+# Uses two windows of this test far outside the screen, never in front, and a command line that waits; no program of the person is touched.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $repo=Split-Path -Parent $PSScriptRoot
@@ -14,13 +14,26 @@ $repo=Split-Path -Parent $PSScriptRoot
 Add-Type -AssemblyName PresentationFramework,System.Windows.Forms; . (Join-Path $repo 'UI\Dialogs.ps1')
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
 function New-Waiter{ $i=New-Object Diagnostics.ProcessStartInfo("$env:windir\System32\cmd.exe",'/c pause'); $i.UseShellExecute=$false; $i.CreateNoWindow=$true; $i.RedirectStandardInput=$true; $i.RedirectStandardOutput=$true; [Diagnostics.Process]::Start($i) }
-$form=New-Object Windows.Forms.Form; $w=$form.Handle; $all=New-Object Collections.Generic.List[object]
+Add-Type -Namespace YumTest -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint flags); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);'
+function New-FarWindow{ $f=New-Object Windows.Forms.Form; $f.FormBorderStyle='FixedToolWindow'; [void][YumTest.Win]::SetWindowPos($f.Handle,[IntPtr]::Zero,-31000,-31000,60,40,0x14); [void][YumTest.Win]::ShowWindow($f.Handle,4); $f }
+$form=New-FarWindow; $w=$form.Handle; $form2=New-FarWindow; $w2=$form2.Handle; $all=New-Object Collections.Generic.List[object]
 try{
     # ---- 1
     $p=New-Waiter; $all.Add($p)
     Assert-That ((Get-YumCloseState -Process $p -Window $w) -eq 'Open') 'A window that takes input: open.'
     $form.Enabled=$false; Assert-That ((Get-YumCloseState -Process $p -Window $w) -eq 'Asking') 'A window locked by its own question: asking.'
     Assert-That ((Get-YumCloseState -Process $p -Window ([IntPtr]::Zero)) -eq 'NoWindow') 'No window.'
+    # Two windows: the first one closed, the program lives on in the second (QA). Then only put away, not closed.
+    $form.Enabled=$true; $real=${function:Get-YumProgramWindow}; $script:Next=$w2; function Get-YumProgramWindow { param($Process) $script:Next }
+    $gone=New-Object Windows.Forms.Form; $old=$gone.Handle; $gone.Dispose()
+    Assert-That ((Get-YumCloseState -Process $p -Window $old) -eq 'Another') 'The first window closed, another is open.'
+    $form2.Enabled=$false; Assert-That ((Get-YumCloseState -Process $p -Window $old) -eq 'Asking') 'The second one asks.'; $form2.Enabled=$true
+    Assert-That ((Get-YumCloseState -Process $p -Window ([IntPtr]::Zero)) -eq 'Open') 'A window that came later: open, not "no window".'
+    [void][YumTest.Win]::ShowWindow($w,0); Assert-That ((Get-YumCloseState -Process $p -Window $w) -eq 'Another') 'First window put away, another is open.'
+    $script:Next=[IntPtr]::Zero; Assert-That ((Get-YumCloseState -Process $p -Window $w) -eq 'Hidden') 'Put away and no other: runs in the background.'
+    Assert-That ((Get-YumCloseState -Process $p -Window $old) -eq 'NoWindow') 'Closed and no other: no window.'
+    [void][YumTest.Win]::ShowWindow($w,4); $form.Enabled=$false; ${function:Get-YumProgramWindow}=$real
+    Assert-That ((Get-YumProgramWindow -Process $p) -eq [IntPtr]::Zero) 'The real look at a program without a window.'
     # ---- 2
     $t=[Diagnostics.Stopwatch]::StartNew(); $s=Wait-YumProgramClose -Process $p -Window $w -Seconds 6; $a=$t.Elapsed.TotalSeconds
     Assert-That ($s -eq 'Asking' -and $a -ge 0.9 -and $a -lt 4) ('It asks: seen after {0:N1} s, not cut short.' -f $a)
@@ -33,7 +46,7 @@ try{
     $t.Restart(); $s=Wait-YumProgramClose -Process $p -Window $w -Seconds 10; Assert-That ($s -eq 'Closed' -and $t.Elapsed.TotalSeconds -lt 8) 'Closed: the wait ends at once.'
     # ---- 3
     Assert-That ((Get-Command Show-YumEndTaskQuestion).Definition -match "MessageBox\]::Show\(.*'No'\) -eq") 'The real question: No is preselected.'   # it opens a window: not run here
-    foreach($st in 'Asking','Open','Hung','NoWindow'){ $q=Get-YumEndTaskQuestion -Name 'Notes' -State $st; Assert-That ($q -match '^Notes ' -and $q -match 'Force it to close anyway\? Anything not saved in it is lost\.$') $st; Assert-That (($q -match 'whether to save') -eq ($st -in 'Asking','Open')) ('{0}: {1}' -f $st,$q) }
+    foreach($st in 'Asking','Open','Another','Hung','Hidden','NoWindow'){ $q=Get-YumEndTaskQuestion -Name 'Notes' -State $st; Assert-That ($q -match '^(One window of )?Notes ' -and $q -match 'Force it to close anyway\? Anything not saved in it is lost\.$') $st; Assert-That (($q -match 'whether to save') -eq ($st -in 'Asking','Open','Another')) ('{0}: {1}' -f $st,$q) }
     $script:Asked=@(); $script:Answer=$false; $script:Meanwhile=$null
     function Show-YumEndTaskQuestion { param([string]$Text) $script:Asked+=$Text; if($script:Meanwhile){ $script:Meanwhile.StandardInput.WriteLine(); [void]$script:Meanwhile.WaitForExit(5000) }; return $script:Answer }
     $script:State='Asking'; function Wait-YumProgramClose { param($Process,$Window,$Seconds) $script:State }
@@ -44,5 +57,5 @@ try{
     $script:State='Closed'; $n=$script:Asked.Count; $r=Complete-YumEndTask -Process $p -Name 'Notes'; Assert-That ($r.Success -and $script:Asked.Count -eq $n) 'Closed by itself: no second question.'
     $script:Yum['EndTaskBusy']=$true; $r=Invoke-YumEndTask -Process $p; Assert-That (-not $r.Success -and $r.Reason -match 'still waiting') 'Not twice at the same time.'; $script:Yum['EndTaskBusy']=$false
     $src=[IO.File]::ReadAllText((Join-Path $repo 'UI\Dialogs.ps1')); Assert-That ($src -match "'YUMRAM - Confirm Force End','YesNo','Warning','No'\)" -and $src -notmatch 'Start-Sleep -Milliseconds 700') 'No is the default answer; no fixed 0.7 seconds.'
-}finally{ foreach($x in $all){ try{ if(-not $x.HasExited){ $x.Kill() } }catch{} }; $form.Dispose() }
+}finally{ foreach($x in $all){ try{ if(-not $x.HasExited){ $x.Kill() } }catch{} }; $form.Dispose(); $form2.Dispose() }
 'EndTaskTest passed: a program that asks "Save changes?" gets its time, and the person is told.'
