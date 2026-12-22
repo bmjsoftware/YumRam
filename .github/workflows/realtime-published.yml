@@ -4,6 +4,7 @@ name: realtime-published
 # people can download today? One job per version, machine type and try, side by side. The test is QA's
 # Tests/Ci/RealtimeRun5293.ps1, unchanged: the published files are given to it as the version to test (-Files), and its
 # cases for other versions are left out here, so each job gives one answer.
+# "none" is the control: the same machine and protection, without YUMRAM.
 on:
   push:
     branches: [ 'pr/check-realtime-published' ]
@@ -11,63 +12,19 @@ on:
 permissions:
   contents: read
   actions: read
+  statuses: write   # only for relay.ps1: the job log goes silent, so each result line is also saved with the commit
 
 jobs:
-  files:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      # 5.29.0 is built from its tag and must be the published file, byte for byte (no download). 5.28.9 can't be built
-      # again exactly, so its zip and installer are downloaded once for the whole run.
-      - name: Get the published files once
-        shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          foreach ($v in '5.29.0', '5.28.9') {
-            $d = "$env:RUNNER_TEMP\pub\$v"; New-Item -ItemType Directory $d -Force | Out-Null
-            $names = "YUMRAM-$v.zip", "YUMRAM-Setup-$v.exe"
-            gh release download "v$v" --repo $env:GITHUB_REPOSITORY --dir $d --pattern 'SHA256SUMS.txt'
-            if ($LASTEXITCODE -ne 0) { throw "No SHA256SUMS.txt for $v" }
-            if ($v -eq '5.29.0') {
-              git worktree add --quiet --detach "$env:RUNNER_TEMP\src" "v$v" | Out-Host
-              powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\src\Tools\Build-Release.ps1" -OutDir "$env:RUNNER_TEMP\built" | Out-Null
-              foreach ($n in $names) { Copy-Item "$env:RUNNER_TEMP\built\$n" $d -ErrorAction Stop }
-              $how = 'built from its tag'
-            } else {
-              gh release download "v$v" --repo $env:GITHUB_REPOSITORY --dir $d --pattern $names[0] --pattern $names[1]
-              if ($LASTEXITCODE -ne 0) { throw "$v could not be downloaded" }
-              $how = 'downloaded'
-            }
-            $sums = @(Get-Content "$d\SHA256SUMS.txt")
-            foreach ($n in $names) {
-              $line = (Get-FileHash "$d\$n" -Algorithm SHA256).Hash.ToLowerInvariant() + "  $n"
-              if ($sums -notcontains $line) { throw "$n is not the published file ($line)" }
-              "$line  ($how, matches the published SHA256SUMS.txt)"
-            }
-          }
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: published
-          path: ${{ runner.temp }}/pub
-          retention-days: 7
-          if-no-files-found: error
-
   realtime:
-    needs: files
     name: ${{ matrix.version }} on ${{ matrix.os }}, try ${{ matrix.try }}
     strategy:
       fail-fast: false
       matrix:
-        version: [ '5.29.0', '5.28.9' ]
+        version: [ 'none', '5.29.0', '5.28.9' ]
         os: [ 'windows-2022', 'windows-2025' ]
         try: [ 1, 2 ]
+        exclude:
+          - { version: 'none', try: 2 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -75,27 +32,51 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Before the test, what is provjobd on GitHub's machine?
+        if: matrix.version == 'none'
+        shell: powershell
+        run: |
+          $all = @(Get-CimInstance Win32_Process)
+          foreach ($p in $all | Where-Object { $_.Name -like '*provjob*' }) {
+            $up = $all | Where-Object { $_.ProcessId -eq $p.ParentProcessId }
+            "process $($p.Name), started $($p.CreationDate), from $($p.ExecutablePath), started by $($up.Name) ($($up.ExecutablePath))"
+          }
+          "files: " + ((Get-ChildItem $env:TEMP, "$env:SystemRoot\Temp" -Filter 'provjobd*' -Force -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName) $($_.Length) bytes, made $($_.CreationTime)" }) -join '; ')
+
       - name: Real-time protection on; install and start the published version
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ matrix.version }}
+          CONTEXT: ${{ matrix.version }} on ${{ matrix.os }}, try ${{ matrix.try }}
+          FILES_RUN: '51013141011'   # that run fetched and checked the published files; taking them from it adds no download
         run: |
-          gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --name published --dir "$env:RUNNER_TEMP\pub"
+          $files = $env:V; if ($env:V -eq 'none') { $files = '5.29.0' }
+          gh run download $env:FILES_RUN --repo $env:GITHUB_REPOSITORY --name published --dir "$env:RUNNER_TEMP\pub"
           if ($LASTEXITCODE -ne 0) { throw 'The files could not be fetched' }
-          $env:GH_TOKEN = ''
           # The script reads the version it tests from a VERSION file.
-          $repo = "$env:RUNNER_TEMP\version"; New-Item -ItemType Directory $repo | Out-Null; [IO.File]::WriteAllText("$repo\VERSION", $env:V)
+          $repo = "$env:RUNNER_TEMP\version"; New-Item -ItemType Directory $repo | Out-Null; [IO.File]::WriteAllText("$repo\VERSION", $files)
           # Leave out the cases for other versions (RT3-RT5): one line that fetches them, three that run them.
           $lines = [IO.File]::ReadAllLines("$env:GITHUB_WORKSPACE\Tests\Ci\RealtimeRun5293.ps1")
           $other = '^\$builds\[''RT3''\]=|^Test-Run ''RT[345]'' '
           $cut = @($lines | Where-Object { $_ -match $other })
           if ($cut.Count -ne 4) { throw "Expected 4 lines to leave out, found $($cut.Count)" }
           $cut | ForEach-Object { "left out: $_" }
-          [IO.File]::WriteAllLines("$env:RUNNER_TEMP\one.ps1", [string[]]@($lines | Where-Object { $_ -notmatch $other }), (New-Object Text.UTF8Encoding $true))
-          "The version tested below as RT2 is the published $env:V"
-          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\one.ps1" -Repo $repo -Files "$env:RUNNER_TEMP\pub\$env:V" -Out "$env:RUNNER_TEMP\rt" -Minutes 5
-          exit $LASTEXITCODE
+          $lines = @($lines | Where-Object { $_ -notmatch $other })
+          if ($env:V -eq 'none') {
+            $i = [array]::IndexOf($lines, 'Test-Run ''RT2'' $builds[''RT2'']')
+            if ($i -lt 0) { throw 'The line that installs YUMRAM was not found' }
+            $lines[$i] = ". '$env:GITHUB_WORKSPACE\.github\realtime\control-watch.ps1'"
+            'CONTROL: YUMRAM is left out'
+          } else { "The version tested below as RT2 is the published $env:V" }
+          [IO.File]::WriteAllLines("$env:RUNNER_TEMP\one.ps1", [string[]]$lines, (New-Object Text.UTF8Encoding $true))
+          $env:RELAY_TOKEN = $env:GH_TOKEN
+          Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$env:GITHUB_WORKSPACE\.github\realtime\relay.ps1`" -File `"$env:RUNNER_TEMP\rt\realtime-run.txt`" -Context `"$env:CONTEXT`""
+          $env:RELAY_TOKEN = ''; $env:GH_TOKEN = ''
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\one.ps1" -Repo $repo -Files "$env:RUNNER_TEMP\pub\$files" -Out "$env:RUNNER_TEMP\rt" -Minutes 5
+          $code = $LASTEXITCODE
+          Start-Sleep 20   # the last lines still have to go out
+          exit $code
 
       - name: Keep the results
         if: always()
