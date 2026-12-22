@@ -1,7 +1,7 @@
 # One-off (never merged). With YUMRAM running, GitHub's test machine goes silent within about a minute; without YUMRAM it does
 # not. This installs and starts the published version as usual, and sends out YUMRAM's own log and the state of the
 # machine every few seconds, to see the last thing that happened. It changes nothing in YUMRAM.
-param([string]$Setup, [string]$Out, [string]$Protection, [string]$Context, [int]$Minutes = 7)
+param([string]$Mode = "yumram", [string]$Setup, [string]$Out, [string]$Protection, [string]$Context, [int]$Minutes = 7)
 $ErrorActionPreference = 'Continue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 New-Item -ItemType Directory $Out -Force | Out-Null
@@ -33,27 +33,47 @@ if ($Protection -eq 'on') {
 Say 'machine' ('protection wanted {0}, real-time is {1}' -f $Protection, (Get-MpComputerStatus).RealTimeProtectionEnabled)
 
 $dir = "$Out\YUMRAM"
-$p = Start-Process -FilePath $Setup -ArgumentList '/S', "/D=$dir", '/NoLaunch' -PassThru
-if (-not $p.WaitForExit(180000)) { Say 'machine' 'the installer did not finish'; Send-Queue; exit 1 }
-Say 'machine' ('installer exit {0}; YUMRAM.exe there {1}' -f $p.ExitCode, (Test-Path "$dir\YUMRAM.exe"))
-[IO.File]::WriteAllText("$dir\config.json", '{"ElevationMode":"Never","UpdateCheckEnabled":false}')
-Send-Queue
-Start-Process -FilePath "$dir\YUMRAM.exe" -WorkingDirectory $dir
-Say 'machine' 'YUMRAM.exe started'
+if ($Mode -eq 'yumram') {
+  $p = Start-Process -FilePath $Setup -ArgumentList '/S', "/D=$dir", '/NoLaunch' -PassThru
+  if (-not $p.WaitForExit(180000)) { Say 'machine' 'the installer did not finish'; Send-Queue; exit 1 }
+  Say 'machine' ('installer exit {0}; YUMRAM.exe there {1}' -f $p.ExitCode, (Test-Path "$dir\YUMRAM.exe"))
+  [IO.File]::WriteAllText("$dir\config.json", '{"ElevationMode":"Never","UpdateCheckEnabled":false}')
+  Send-Queue
+  Start-Process -FilePath "$dir\YUMRAM.exe" -WorkingDirectory $dir
+  Say 'machine' 'YUMRAM.exe started'
+} else { Say 'machine' 'YUMRAM is NOT on this machine; its public virus list will be unpacked once' }
 
+$since = Get-Date; $lastEvent = 0; $n = 0
 $read = 0; $cpu0 = @{}; $end = (Get-Date).AddMinutes($Minutes)
 while ((Get-Date) -lt $end) {
-  Start-Sleep 4
+  Start-Sleep 1; $n++
+  if ($Mode -eq 'list' -and $n -eq 5) {
+    # What YUMRAM does with its list (Core\ClamAv.ps1): fetch the zip, unpack it into Temp, read the files.
+    try {
+      $x = "$env:TEMP\list-only"; New-Item -ItemType Directory $x -Force | Out-Null
+      Invoke-WebRequest 'https://github.com/bmjsoftware/YumRam/releases/download/threat-db/yumram-threat-db.zip' -OutFile "$x\db.zip" -UseBasicParsing
+      Say 'list' 'fetched'
+      Add-Type -AssemblyName System.IO.Compression.FileSystem
+      [IO.Compression.ZipFile]::ExtractToDirectory("$x\db.zip", "$x\x")
+      $all = @(Get-ChildItem "$x\x" -File); Say 'list' ('unpacked, {0} files' -f $all.Count)
+      $bad = @(); foreach ($f in $all) { try { [void][IO.File]::ReadAllBytes($f.FullName) } catch { $bad += $f.Name } }
+      Say 'list' ('read; not readable: {0} {1}' -f $bad.Count, (($bad | Select-Object -First 3) -join ', '))
+    } catch { Say 'list' ('stopped: {0}' -f $_.Exception.Message) }
+  }
   $log = @(); try { $fs = New-Object IO.FileStream("$dir\YUMRAM.log", 'Open', 'Read', 'ReadWrite'); $sr = New-Object IO.StreamReader($fs); $log = @($sr.ReadToEnd() -split "`r?`n" | Where-Object { $_ }); $sr.Dispose() } catch { }
   while ($read -lt $log.Count) { Say 'YUMRAM.log' ($log[$read] -replace '^\[\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d)\.\d+\]', '$1'); $read++ }
+  # What Defender says it found and did.
+  foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.RecordId -gt $lastEvent } | Sort-Object RecordId)) {
+    $lastEvent = $e.RecordId; $v = @{}
+    try { foreach ($d in ([xml]$e.ToXml()).Event.EventData.Data) { $v[[string]$d.Name] = [string]$d.'#text' } } catch { }
+    Say 'defender' ('{0:HH:mm:ss} id {1} {2} | {3} | {4} | by {5} {6}' -f $e.TimeCreated, $e.Id, $v['Threat Name'], $v['Action Name'], (([string]$v['Path']) -split '\\' | Select-Object -Last 1), (([string]$v['Process Name']) -split '\\' | Select-Object -Last 1), $v['Error Description'])
+  }
   $procs = @(Get-Process -ErrorAction SilentlyContinue)
   $busy = @($procs | Where-Object { $_.CPU } | ForEach-Object { $was = [double]$cpu0[$_.Id]; [pscustomobject]@{ N = $_.ProcessName; D = $_.CPU - $was } } | Sort-Object D -Descending | Select-Object -First 2 | ForEach-Object { '{0} {1:N0}s' -f $_.N, $_.D })
-  $cpu0 = @{}; foreach ($x in $procs) { if ($x.CPU) { $cpu0[$x.Id] = $x.CPU } }
-  $agent = @($procs | Where-Object { $_.ProcessName -like 'Runner.*' -or $_.ProcessName -like 'provjobd*' -or $_.ProcessName -like 'hosted-compute*' } | ForEach-Object { '{0} {1}' -f ($_.ProcessName -replace '\.exe\d+$', ''), $_.PriorityClass })
-  $free = [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024)
-  Say 'machine' ('free {0} MB; busy: {1}; agent: {2}' -f $free, ($busy -join ', '), ($agent -join ', '))
+  $cpu0 = @{}; foreach ($x1 in $procs) { if ($x1.CPU) { $cpu0[$x1.Id] = $x1.CPU } }
+  Say 'machine' ('provjobd {0}, runner {1}, agent {2}, all {3}; busy: {4}' -f @($procs | Where-Object { $_.ProcessName -like 'provjobd*' }).Count, @($procs | Where-Object { $_.ProcessName -like 'Runner.*' }).Count, @($procs | Where-Object { $_.ProcessName -like 'hosted-compute*' }).Count, $procs.Count, ($busy -join ', '))
   Send-Queue
 }
-Say 'machine' ('finished; YUMRAM running {0}' -f [bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir*" }))
+Say 'machine' ('finished; YUMRAM running {0}' -f [bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir\App*" }))
 Send-Queue
 exit 0
