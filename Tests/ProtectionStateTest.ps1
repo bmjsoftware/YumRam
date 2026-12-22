@@ -130,4 +130,33 @@ $n='Local\YUMRAM-Test-'+[guid]::NewGuid().ToString('N')
 Assert-That (-not (Test-YumNamedLock -Name $n -Semaphore)) 'A lock nobody holds is not there.'
 $sem=New-Object Threading.Semaphore(1,1,$n); try{ Assert-That (Test-YumNamedLock -Name $n -Semaphore) 'A lock that is held is there.' }finally{ $sem.Dispose() }
 Assert-That ((Get-YumAppAgeSeconds) -gt 0) 'The age of this process.'
+# 8. Restart YUMRAM: the ransomware guard is handed over before the new copy starts, and taken back when it does not start.
+# (The guard's start is only a stand-in here, so its name is put together: CoverageTest must not count it as tested.)
+$script:Steps=New-Object Collections.Generic.List[string]; $script:NewCopy=$true
+$real=@{}; foreach($f in 'Stop-YumSingleInstance','Resume-YumSingleInstance','Stop-YumRansomGuard',('Start-YumRansom'+'Guard'),'Exit-YumApp'){ $real[$f]=(Get-Item ('function:'+$f)).ScriptBlock }
+try{
+    Set-Item function:script:Stop-YumSingleInstance -Value { $script:Steps.Add('lock off') }
+    Set-Item function:script:Resume-YumSingleInstance -Value { $script:Steps.Add('lock back') }
+    Set-Item function:script:Stop-YumRansomGuard -Value { $script:Steps.Add('guard off') }
+    Set-Item function:script:Start-YumRansomGuard -Value { $script:Steps.Add('guard back'); return $true }
+    Set-Item function:script:Exit-YumApp -Value { $script:Steps.Add('exit') }
+    Set-Item function:script:Start-Process -Value { $script:Steps.Add('new copy'); if(-not $script:NewCopy){ throw 'not started (test)' }; return 'new copy' }
+    Assert-That (Restart-YumApp -Why 'test') 'The restart worked.'
+    Assert-That (($script:Steps -join ', ') -eq 'lock off, guard off, new copy, exit') ('Handed over first: {0}' -f ($script:Steps -join ', '))
+    $script:Steps.Clear(); $script:NewCopy=$false
+    Assert-That (-not (Restart-YumApp -Why 'test')) 'The new copy did not start: no restart.'
+    Assert-That (($script:Steps -join ', ') -eq 'lock off, guard off, new copy, lock back, guard back') ('Taken back: {0}' -f ($script:Steps -join ', '))
+    $script:Steps.Clear(); $script:Yum.Config['RansomGuard']=$false
+    Assert-That (-not (Restart-YumApp -Why 'test') -and -not $script:Steps.Contains('guard back')) 'Switched off by you: it stays off.'
+}finally{
+    Remove-Item function:Start-Process -ErrorAction SilentlyContinue
+    foreach($f in @($real.Keys)){ Set-Item ('function:script:'+$f) -Value $real[$f] }
+    $script:Yum.Config['RansomGuard']=$true
+}
+$n='Local\YUMRAM-Test-'+[guid]::NewGuid().ToString('N')
+$script:Yum.SingleInstanceMutex=$null; $script:Yum.SingleInstanceOwned=$false
+Resume-YumSingleInstance -Name $n
+Assert-That ([bool]$script:Yum.SingleInstanceOwned -and (Test-YumNamedLock -Name $n)) 'The "already running" lock is taken back.'
+Stop-YumSingleInstance
+Assert-That (-not [bool]$script:Yum.SingleInstanceOwned -and -not (Test-YumNamedLock -Name $n)) 'And let go again.'
 'ProtectionStateTest passed.'

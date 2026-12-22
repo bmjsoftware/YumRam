@@ -405,13 +405,18 @@ function Request-YumThemeRestart {
 
 function Restart-YumApp {
     # 5.28: start a fresh YUMRAM (same rights as now) and close this one - used after a theme change.
+    # 5.29.3 (QA): this copy lets go of the ransomware guard before the new one starts. Otherwise the new one could find
+    # it still taken and wait 10 minutes. If the new one does not start, this copy takes everything back and goes on.
     param([string]$Why='theme change')
     try{
         $scriptPath=Join-Path $script:Yum.Root 'App\YUMRAM.ps1'
         $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         Stop-YumSingleInstance
+        Stop-YumRansomGuard
         $p=Start-Process -FilePath $powershell -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $scriptPath) -WorkingDirectory $script:Yum.Root -PassThru
         if($null -ne $p){ Write-YumLog ('Restarting YUMRAM ({0}).' -f $Why); Exit-YumApp; return $true }
     }catch{ try{ Write-YumLogException -Context 'Restart failed' -Exception $_.Exception }catch{} }
+    try{ Resume-YumSingleInstance }catch{}
+    try{ if(Test-YumRansomGuardOn){ [void](Start-YumRansomGuard) } }catch{ try{ Write-YumLogException -Context 'Ransomware guard did not start again' -Exception $_.Exception }catch{} }
     return $false
 }
