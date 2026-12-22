@@ -1,0 +1,136 @@
+﻿#requires -Version 5.1
+# QA 2026-12-22 (D-026, round one on the finished code and round two on the draft's exact files): ONE game noticed and
+# shared by the real, installed YUMRAM - and NOTHING to the live results server. GitHub's Windows machine ONLY.
+#   G1 YUMRAM installed and started like a user's (sharing already answered Yes, list 2). A made-up game (a small program
+#      that only waits, in "C:\Program Files\Epic Games\QaRacer\") runs 100 s and closes. PASS =
+#      - YUMRAM's log notices the game and its end; game-sessions.json holds it (>= 1 minute, shareable);
+#      - the local stand-in received exactly one send, YUMRAM logged "shared game results";
+#      - the send is accepted by the results server's own check (validate() in Server\community-worker.js);
+#      - the send has no path, user name or PC name in it.
+# Why nothing can reach the live server: CommunityEndpoint (config.json) points at https://localhost:8443, a stand-in in
+# this script with a certificate trusted only on this throwaway machine; and the hosts file sends the live server's
+# name to 0.0.0.0 for the whole run (put back at the end). Any "could not reach" line is reported.
+# -Files <folder>: the draft's YUMRAM-<v>.zip, YUMRAM-Setup-<v>.exe and SHA256SUMS.txt, checked and used instead of a build.
+param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out,[string]$Files='',[int]$GameSeconds=100)
+$ErrorActionPreference='Stop'
+if([string]$env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC.' }
+$Repo=(Resolve-Path -LiteralPath $Repo).Path
+if(Test-Path -LiteralPath $Out){ Remove-Item -LiteralPath $Out -Recurse -Force }
+New-Item -ItemType Directory -Path $Out | Out-Null
+$script:Results=New-Object System.Collections.Generic.List[object]
+$script:LogFile=Join-Path $Out 'game-share-5293.txt'
+function Say([string]$t){ $l=('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'),$t); Write-Host $l; Add-Content -LiteralPath $script:LogFile -Value $l }
+function Result([string]$Id,[bool]$Pass,[string]$Detail){ $script:Results.Add([pscustomobject]@{Id=$Id;Pass=$Pass;Detail=$Detail}); Say ('{0} {1}: {2}' -f $(if($Pass){'PASS'}else{'FAIL'}),$Id,$Detail) }
+function Invoke-Native([scriptblock]$Call){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ return @(& $Call 2>&1 | ForEach-Object { [string]$_ }) }finally{ $ErrorActionPreference=$e } }
+Say ('Machine: {0}; image: {1}' -f [Environment]::OSVersion.VersionString,[string]$env:ImageOS)
+
+$live='yumram-results.bmjsoftware.workers.dev'; $port=8443; $endpoint="https://localhost:$port"
+$hostsPath=Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'; $hostsBefore=[IO.File]::ReadAllBytes($hostsPath)
+$gameDir=Join-Path $env:ProgramFiles 'Epic Games\QaRacer'; $listener=$null; $cert=$null; $gameProc=$null; $dir=Join-Path $Out 'i-G1'
+try{
+    # ---------------------------------------------------------------- guard 1: the live server's name goes nowhere
+    $e=[Text.Encoding]::GetEncoding(28591); $t=$e.GetString($hostsBefore); $sep=$(if($t.Length -and -not $t.EndsWith("`n")){"`r`n"}else{''})
+    [IO.File]::WriteAllBytes($hostsPath,$e.GetBytes($t+$sep+"0.0.0.0 $live`r`n")); try{ Clear-DnsClientCache }catch{}
+    $res=''; try{ $res=@([Net.Dns]::GetHostAddresses($live) | ForEach-Object { $_.IPAddressToString }) -join ',' }catch{ $res='not resolved' }
+    Say ('guard: hosts sends {0} to 0.0.0.0 (it resolves to: {1})' -f $live,$res)
+    if($res -notmatch '^(0\.0\.0\.0|not resolved)$'){ throw ('the hosts guard does not hold ({0}); stopping before anything starts' -f $res) }
+
+    # ---------------------------------------------------------------- the candidate
+    $v=([IO.File]::ReadAllText((Join-Path $Repo 'VERSION'))).Trim(); $cd=Join-Path $Out 'cand'; New-Item -ItemType Directory -Path $cd | Out-Null
+    if($Files){
+        $fd=(Resolve-Path -LiteralPath $Files).Path; $sums=@(Get-Content -LiteralPath (Join-Path $fd 'SHA256SUMS.txt') | ForEach-Object { $_.Trim() })
+        foreach($n in @("YUMRAM-$v.zip","YUMRAM-Setup-$v.exe")){ Copy-Item -LiteralPath (Join-Path $fd $n) -Destination (Join-Path $cd $n) -Force; $h=(Get-FileHash -LiteralPath (Join-Path $cd $n) -Algorithm SHA256).Hash.ToLowerInvariant(); if($sums -notcontains "$h  $n"){ throw ('Candidate (given): {0} ({1}) is not the file in its SHA256SUMS.txt' -f $n,$h) }; Say ('Candidate (given) {0}: {1}, matches its SHA256SUMS.txt' -f $n,$h) }
+    } else {
+        $o=Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Repo 'Tools\Build-Release.ps1') -OutDir $cd }
+        if($LASTEXITCODE){ throw ('Build failed: {0}' -f (($o | Select-Object -Last 5) -join ' | ')) }
+        Say ('Candidate built here: setup {0}' -f (Get-FileHash -LiteralPath (Join-Path $cd "YUMRAM-Setup-$v.exe")).Hash.ToLowerInvariant())
+    }
+
+    # ---------------------------------------------------------------- the stand-in results server (localhost only)
+    $cert=New-SelfSignedCertificate -DnsName 'localhost' -CertStoreLocation 'Cert:\LocalMachine\My' -NotAfter (Get-Date).AddDays(1) -FriendlyName 'QA stand-in 5293'
+    $cer=Join-Path $Out 'standin.cer'; [void](Export-Certificate -Cert $cert -FilePath $cer); [void](Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\LocalMachine\Root')
+    $app='{6f1c2a51-5293-4a5e-9d3c-0a1b2c3d4e5f}'
+    foreach($ip in @("0.0.0.0:$port","[::]:$port")){ $o=Invoke-Native { netsh http add sslcert ipport=$ip certhash=$($cert.Thumbprint) appid=$app }; if($LASTEXITCODE){ throw ('netsh sslcert {0}: {1}' -f $ip,($o -join ' ')) } }
+    $got=Join-Path $Out 'stand-in'; New-Item -ItemType Directory -Path $got | Out-Null
+    $listener=Start-Job -ArgumentList $port,$got -ScriptBlock { param($Port,$Got)
+        $l=New-Object Net.HttpListener; $l.Prefixes.Add("https://localhost:$Port/"); $l.Start(); $n=0; $end=(Get-Date).AddMinutes(25)
+        while((Get-Date) -lt $end){
+            $a=$l.BeginGetContext($null,$null); if(-not $a.AsyncWaitHandle.WaitOne(1000)){ continue }
+            $c=$l.EndGetContext($a); $n++
+            $body=(New-Object IO.StreamReader($c.Request.InputStream,[Text.Encoding]::UTF8)).ReadToEnd()
+            $path=$c.Request.Url.AbsolutePath
+            [IO.File]::WriteAllText((Join-Path $Got ('{0:D2}-{1}.json' -f $n,($path.Trim('/') -replace '[^a-z]',''))),$body,(New-Object Text.UTF8Encoding $false))
+            Add-Content -LiteralPath (Join-Path $Got 'requests.txt') -Value ('{0:HH:mm:ss} {1} {2} {3} bytes UA={4}' -f (Get-Date),$c.Request.HttpMethod,$path,[Text.Encoding]::UTF8.GetByteCount($body),$c.Request.UserAgent)
+            $out=[Text.Encoding]::UTF8.GetBytes($(if($path -in '/submit','/selftest'){'{"ok":true}'}else{'{"ok":false}'})); $c.Response.ContentType='application/json'; $c.Response.OutputStream.Write($out,0,$out.Length); $c.Response.Close()
+        }
+        $l.Stop()
+    }
+    Start-Sleep 3
+    # The stand-in must answer over HTTPS with a trusted certificate, as YUMRAM's WebClient needs; otherwise stop here.
+    try{ [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; $wc=New-Object Net.WebClient; $r=$wc.UploadString("$endpoint/selftest",'POST','{}'); $wc.Dispose() }catch{ throw ('the HTTPS stand-in does not work here ({0}); stopping, nothing else tried' -f $_.Exception.Message) }
+    Say ('stand-in: {0} answers {1} with a certificate trusted on this machine only' -f $endpoint,$r)
+
+    # ---------------------------------------------------------------- YUMRAM installed and started like a user's
+    Say ('installing {0} (setup /S, 3 minutes at most)' -f $v)
+    $p=Start-Process -FilePath (Join-Path $cd "YUMRAM-Setup-$v.exe") -ArgumentList @('/S',"/D=$dir",'/NoLaunch') -PassThru
+    if(-not $p.WaitForExit(180000)){ try{ Stop-Process -Id $p.Id -Force }catch{}; throw 'the installer did not finish in 3 minutes' }
+    if($p.ExitCode -or -not (Test-Path (Join-Path $dir 'YUMRAM.exe'))){ throw ('setup exit {0}, YUMRAM.exe there {1}' -f $p.ExitCode,(Test-Path (Join-Path $dir 'YUMRAM.exe'))) }
+    # A user who answered Yes to "Share my game results" with the current list (and whose older settings were already
+    # moved over by 5.28.7 and 5.28.9, so those one-time steps leave the answer alone). Nothing else is set.
+    $cfg=[ordered]@{ElevationMode='Never';UpdateCheckEnabled=$false;CommunityEndpoint=$endpoint;CommunityEndpoint5287=$true;CommunityOneSwitch5289=$true;CommunityShareResults=$true;CommunityShareAsked=$true;CommunityGamesListVersion=2}
+    [IO.File]::WriteAllText((Join-Path $dir 'config.json'),($cfg | ConvertTo-Json),(New-Object Text.UTF8Encoding $false))
+    Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
+    $run=$false; $sw=[Diagnostics.Stopwatch]::StartNew(); while($sw.Elapsed.TotalSeconds -lt 90 -and -not $run){ $run=[bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir*YUMRAM.ps1*" }); Start-Sleep 1 }
+    if(-not $run){ throw 'YUMRAM did not start' }
+    Start-Sleep 30
+    $win=@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'YUMRAM' } | ForEach-Object { '"{0}"' -f $_.MainWindowTitle })
+    Say ('YUMRAM running; windows: {0}' -f ($win -join ', '))
+
+    # ---------------------------------------------------------------- the made-up game: a program that only waits
+    New-Item -ItemType Directory -Path $gameDir -Force | Out-Null; $gameExe=Join-Path $gameDir 'QaRacer.exe'
+    Add-Type -OutputAssembly $gameExe -OutputType WindowsApplication -TypeDefinition 'public static class QaRacer { public static void Main(string[] a){ int s=90; if(a.Length>0) int.TryParse(a[0], out s); System.Threading.Thread.Sleep(s*1000); } }'
+    $tg=Get-Date; $gameProc=Start-Process -FilePath $gameExe -ArgumentList "$GameSeconds" -PassThru
+    Say ('game started: {0} (PID {1}) for {2} s' -f $gameExe,$gameProc.Id,$GameSeconds)
+    [void]$gameProc.WaitForExit(($GameSeconds+30)*1000); Say 'game ended'
+
+    # ---------------------------------------------------------------- wait for YUMRAM to notice the end and send
+    $logf=Join-Path $dir 'YUMRAM.log'; $sent=$false; $sw=[Diagnostics.Stopwatch]::StartNew()
+    while($sw.Elapsed.TotalSeconds -lt 240 -and -not $sent){ Start-Sleep 5; $sent=@(Get-ChildItem -LiteralPath $got -Filter '*-submit.json' -ErrorAction SilentlyContinue).Count -gt 0 }
+    Start-Sleep 20   # a second send, if any, would show now
+    $log=@(); if(Test-Path $logf){ $log=@(Get-Content -LiteralPath $logf | Where-Object { $_ -match '^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)' -and [datetime]$Matches[1] -ge $tg.AddMinutes(-1) }) }
+    $det=@($log | Where-Object { $_ -match 'Game detected:.*QaRacer' }); $closed=@($log | Where-Object { $_ -match 'Game closed' })
+    $shared=@($log | Where-Object { $_ -match 'Community: shared game results' }); $reach=@($log | Where-Object { $_ -match '(?i)could not reach|refused it|did not confirm' })
+    $sessions=@(); $sp=Join-Path $dir 'game-sessions.json'; if(Test-Path $sp){ try{ $sessions=@(Get-Content -LiteralPath $sp -Raw | ConvertFrom-Json) }catch{} }
+    $mine=@($sessions | Where-Object { [string]$_.Name -match 'QaRacer' -or [string]$_.Title -match 'QaRacer' })
+    $subs=@(Get-ChildItem -LiteralPath $got -Filter '*-submit.json' -ErrorAction SilentlyContinue)
+    $body=$(if($subs.Count){ [IO.File]::ReadAllText($subs[0].FullName) }else{ '' })
+    $inBody=$false; $leak=@()
+    if($body){
+        try{ $pj=$body | ConvertFrom-Json; $inBody=[bool](@($pj.Games) | Where-Object { [string]$_.Game -match 'QaRacer' }) }catch{}
+        foreach($w in @($env:USERNAME,$env:COMPUTERNAME,'C:\\','Program Files','Epic Games\\',$dir)){ if($w -and $body.IndexOf($w,[StringComparison]::OrdinalIgnoreCase) -ge 0){ $leak+=$w } }
+        [IO.File]::WriteAllText((Join-Path $Out 'sent-body.json'),$body,(New-Object Text.UTF8Encoding $false))
+    }
+    # the results server's own check, from this commit's Server\community-worker.js
+    $verdict='not checked'
+    if($body){
+        $w=[IO.File]::ReadAllText((Join-Path $Repo 'Server\community-worker.js')); [IO.File]::WriteAllText((Join-Path $Out 'worker.mjs'),$w+"`nexport { validate };`n",(New-Object Text.UTF8Encoding $false))
+        [IO.File]::WriteAllText((Join-Path $Out 'check.mjs'),"import { readFileSync } from 'node:fs'; import { validate } from './worker.mjs'; const b=readFileSync(process.argv[2],'utf8'); const n=Buffer.byteLength(b); let e; try{ e = n>16384 ? 'too large' : validate(JSON.parse(b)); }catch(x){ e='not json: '+x.message; } console.log(e ? 'REFUSED: '+e : 'ACCEPTED ('+n+' bytes)');",(New-Object Text.UTF8Encoding $false))
+        $verdict=(Invoke-Native { node (Join-Path $Out 'check.mjs') (Join-Path $Out 'sent-body.json') }) -join ' '
+    }
+    $req=@(); if(Test-Path (Join-Path $got 'requests.txt')){ $req=@(Get-Content -LiteralPath (Join-Path $got 'requests.txt')) }
+    Result 'G1' ($det.Count -gt 0 -and $closed.Count -gt 0 -and $mine.Count -ge 1 -and [double]$mine[-1].Minutes -ge 1 -and $subs.Count -eq 1 -and $inBody -and $shared.Count -eq 1 -and $verdict -like 'ACCEPTED*' -and $leak.Count -eq 0 -and $reach.Count -eq 0) ('noticed {0} ({1}); closed {2}; sessions saved {3} (minutes {4}, Local {5}); sends to the stand-in {6}, game in it {7}; "shared game results" lines {8}; server check {9}; path/user/PC words in the send {10}; "could not reach/refused" lines {11}; stand-in requests: {12}' -f ($det.Count -gt 0),(($det | Select-Object -First 1) -join ''),($closed.Count -gt 0),$mine.Count,$(if($mine.Count){[string]$mine[-1].Minutes}else{'-'}),$(if($mine.Count){[string]$mine[-1].Local}else{'-'}),$subs.Count,$inBody,$shared.Count,$verdict,$(if($leak.Count){$leak -join ','}else{'none'}),$reach.Count,($req -join ' / '))
+}catch{ Result 'G1' $false $_.Exception.Message }finally{
+    try{ Get-CimInstance Win32_Process | Where-Object { [string]$_.CommandLine -like "*$dir*" -or [string]$_.ExecutablePath -like "$dir*" } | ForEach-Object { try{ Stop-Process -Id $_.ProcessId -Force }catch{} } }catch{}
+    if($gameProc -and -not $gameProc.HasExited){ try{ $gameProc.Kill() }catch{} }
+    if($listener){ Stop-Job $listener -ErrorAction SilentlyContinue; Remove-Job $listener -Force -ErrorAction SilentlyContinue }
+    foreach($ip in @("0.0.0.0:$port","[::]:$port")){ [void](Invoke-Native { netsh http delete sslcert ipport=$ip }) }
+    if($cert){ foreach($st in 'Cert:\LocalMachine\My','Cert:\LocalMachine\Root'){ Get-ChildItem $st | Where-Object { $_.Thumbprint -eq $cert.Thumbprint } | Remove-Item -Force -ErrorAction SilentlyContinue } }
+    try{ [IO.File]::WriteAllBytes($hostsPath,$hostsBefore); Clear-DnsClientCache }catch{ Say ('could not put the hosts file back: {0}' -f $_.Exception.Message) }
+    if(Test-Path $gameDir){ Remove-Item -LiteralPath $gameDir -Recurse -Force -ErrorAction SilentlyContinue }; $ep=Split-Path $gameDir; if((Test-Path $ep) -and -not (Get-ChildItem -LiteralPath $ep -Force)){ Remove-Item -LiteralPath $ep -Force -ErrorAction SilentlyContinue }
+    if(Test-Path (Join-Path $dir 'YUMRAM.log')){ Copy-Item -LiteralPath (Join-Path $dir 'YUMRAM.log') -Destination (Join-Path $Out 'YUMRAM.log') -Force }
+}
+$fail=@($script:Results | Where-Object { -not $_.Pass })
+Say ('SUMMARY: {0} checks, {1} failed: {2}' -f $script:Results.Count,$fail.Count,(($fail | ForEach-Object Id) -join ', '))
+$script:Results | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'game-share-5293.json') -Encoding UTF8
+if($env:GITHUB_STEP_SUMMARY){ Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8 -Value (@('### One game noticed and shared (stand-in server only)','','```')+@(Get-Content -LiteralPath $script:LogFile)+@('```')) }
+exit $fail.Count

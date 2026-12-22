@@ -3,6 +3,7 @@
 # It builds, installs, starts and updates real YUMRAM.exe files, so it must never run on a real PC with YUMRAM.
 # Cases (TEST-PLAN.md in QA's folder):
 #   R2 build date = commit time   R1 two builds of one commit are identical (with -Files: the tag builds exactly the given files)
+#   C7 the published 5.28.9 setup over a 5.29.2 without YUMRAM.exe (possible fallback); C8 the same with "Start without asking"
 #   A0 5.29.0 -> candidate (restart) and A9 5.28.9 -> candidate, on their own updaters; all old versions are the PUBLISHED files
 #   A1 5.29.1 -> 5.29.3 and A2 5.29.2 -> 5.29.3 on the OLD updater (through Temp), A2 also restarts YUMRAM
 #   B1 5.29.2 with YUMRAM.exe + shortcut removed (as after a Defender removal), "running" (the driver stands in) -> update
@@ -183,6 +184,8 @@ function Get-TempUpdateFolders{ return @(Get-ChildItem -LiteralPath $env:TEMP -D
 function Stop-YumIn([string]$Dir){ Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='YUMRAM.exe' OR Name='cmd.exe'" | Where-Object { [string]$_.CommandLine -like "*$Dir*" } | ForEach-Object { try{ Stop-Process -Id $_.ProcessId -Force }catch{} } }
 function Remove-NoPrompt{ try{ Unregister-ScheduledTask -TaskName YUMRAM -TaskPath '\' -Confirm:$false -ErrorAction Stop }catch{}; $b=Join-Path $env:ProgramFiles 'BMJ Software\YUMRAM NoPrompt'; if(Test-Path $b){ Get-ChildItem $b -Directory | ForEach-Object { Stop-YumIn $_.FullName; Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue } } }
 function Get-ProtEnv([string]$Prot,[string]$UserDir){ $t=Join-Path $Prot 'Runtime\Temp'; New-Item -ItemType Directory -Path $t -Force | Out-Null; return @{TEMP=$t;TMP=$t;YUMRAM_DATA=$UserDir} }
+# Defined before A0 (line order matters in a script: run 51013740232 failed A0 with "Get-Old0 is not recognized").
+function Get-Old0{ if(-not $script:Map290){ $script:Map290=Get-ZipMap $script:Old0.Zip }; return $script:Old0 }   # the PUBLISHED 5.29.0 (downloaded above), for A0, C5 and C6
 
 # ---------------------------------------------------------------- A1 / A2 / B1 / B3: the old updater
 function Test-OldUpdate([string]$Id,$Old,[switch]$RemoveExe,[switch]$Restart){
@@ -290,7 +293,6 @@ if(Want 'C3'){ try{
     Start-Sleep 5; $err=@(Get-LogSince $dir (Get-Date).AddMinutes(-2) | Where-Object { $_ -match '(?i)startup error|exception|failed' } | Select-Object -First 3); Stop-YumIn $dir
     Result 'C3' ($bad.Count -eq 0 -and (Test-UserData $dir) -and (Test-Path $startLnk) -and $apps -eq $old1.Version -and $run) ('5.29.1 setup over 5.29.2 without YUMRAM.exe: files differing from 5.29.1 {0} {1}; 5.29.2-only files left {2} ({3}); settings kept {4}; Start menu shortcut {5}; Apps entry {6}; starts {7}; error lines {8}' -f $bad.Count,(($bad | Select-Object -First 3) -join ','),$extra.Count,(($extra | Select-Object -First 5) -join ','),(Test-UserData $dir),(Test-Path $startLnk),$apps,$run,($err -join ' / '))
 }catch{ Result 'C3' $false $_.Exception.Message } }
-function Get-Old0{ if(-not $script:Map290){ $script:Map290=Get-ZipMap $script:Old0.Zip }; return $script:Old0 }   # the PUBLISHED 5.29.0 (downloaded above), for A0, C5 and C6
 if(Want 'C5'){ try{
     # 2026-12-22 (CEO): the affected PC also flags 5.29.1, so 5.29.0 may become the advice. Same as C3 with 5.29.0.
     $old0=Get-Old0; $map290=$script:Map290
@@ -316,6 +318,26 @@ if(Want 'C6'){ if(-not $admin){ Result 'C6' $false 'SKIPPED: the machine is not 
     Install-Setup $old0.Setup $np.Dir
     Test-NoPromptRepair 'C6' $np $old0 $script:Map290
 }catch{ Result 'C6' $false $_.Exception.Message }finally{ Remove-NoPrompt } } }
+# 2026-12-22 (CEO): 5.28.9 is the possible fallback. Nobody is pointed at it before C7 has passed. C7 = C5 with the
+# PUBLISHED 5.28.9 setup; C8 = C6 with it (QA FALLBACK-5289.md E: the same one-question hand-over as 5.29.0).
+$map289=Get-ZipMap $old9.Zip
+if(Want 'C7'){ try{
+    $dir=Join-Path $Out 'i-C7'; Install-Setup $old2.Setup $dir; New-UserData $dir
+    Remove-Item -LiteralPath (Join-Path $dir 'YUMRAM.exe') -Force; if(Test-Path $startLnk){ Remove-Item -LiteralPath $startLnk -Force }
+    Install-Setup $old9.Setup $dir
+    $bad=Compare-Install $dir $map289; $apps=''; try{ $apps=[string](Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM').DisplayVersion }catch{}
+    $extra=@(Get-ChildItem -LiteralPath $dir -Recurse -File | Where-Object { $_.FullName -notmatch '\\(\.previous|Runtime)\\' } | ForEach-Object { $_.FullName.Substring($dir.Length+1) } | Where-Object { -not $map289.ContainsKey($_) -and $_ -notmatch '^[^\\]+\.(json|log|txt)$' })
+    $t0=Get-Date; $p0=Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir -PassThru; $run=$false; $sw=[Diagnostics.Stopwatch]::StartNew()
+    while($sw.Elapsed.TotalSeconds -lt 40 -and -not $run){ $run=[bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir*YUMRAM.ps1*" }); Start-Sleep 1 }
+    Start-Sleep 5; $err=@(Get-LogSince $dir $t0 | Where-Object { $_ -match '(?i)startup error|exception|failed' } | Select-Object -First 3); Stop-YumIn $dir
+    Result 'C7' ($bad.Count -eq 0 -and (Test-UserData $dir) -and (Test-Path $startLnk) -and $apps -eq $old9.Version -and $run) ('5.28.9 setup over 5.29.2 without YUMRAM.exe: files differing from 5.28.9 {0} {1}; newer files left {2} ({3}); settings kept {4}; Start menu shortcut {5}; Apps entry {6}; starts {7}; error lines {8}' -f $bad.Count,(($bad | Select-Object -First 3) -join ','),$extra.Count,(($extra | Select-Object -First 5) -join ','),(Test-UserData $dir),(Test-Path $startLnk),$apps,$run,($err -join ' / '))
+}catch{ Result 'C7' $false $_.Exception.Message } }
+if(Want 'C8'){ if(-not $admin){ Result 'C8' $false 'SKIPPED: the machine is not elevated' } else { try{
+    $np=New-NoPromptInstall 'C8' $old2
+    Remove-Item -LiteralPath (Join-Path $np.Dir 'YUMRAM.exe') -Force
+    Install-Setup $old9.Setup $np.Dir
+    Test-NoPromptRepair 'C8' $np $old9 $map289
+}catch{ Result 'C8' $false $_.Exception.Message }finally{ Remove-NoPrompt } } }
 # ---------------------------------------------------------------- D: 5.29.3 -> 9.9.9 (the new update folder)
 function New-CandidateInstall([string]$Id){ $dir=Join-Path $Out ("i-$Id"); Install-Setup $new.Setup $dir; New-UserData $dir; return $dir }
 if(Want 'D1'){ try{
