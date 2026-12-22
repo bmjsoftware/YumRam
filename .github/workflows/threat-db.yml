@@ -36,9 +36,9 @@ jobs:
         run: |
           [ -f dist/threat-db/yumram-extensions.txt ] || { echo "No extension list today; the published one stays."; exit 0; }
           git fetch --quiet --depth 1 origin refs/tags/v5.29.2:refs/tags/v5.29.2
-          git show v5.29.2:Core/ClamAv.ps1 > dist/ClamAv-5.29.2.ps1
+          git show v5.29.2:Core/ClamAv.ps1 > dist/reader-5.29.2.ps1
           reasons=""; [ -f dist/threat-db/yumram-extension-reasons.txt ] && reasons="dist/threat-db/yumram-extension-reasons.txt"
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tools/Test-ExtensionLists.ps1 -Ids dist/threat-db/yumram-extensions.txt -Reasons "$reasons" -OldClamAv dist/ClamAv-5.29.2.ps1
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools/Test-ExtensionLists.ps1 -Ids dist/threat-db/yumram-extensions.txt -Reasons "$reasons" -OldReader dist/reader-5.29.2.ps1
 
       - name: Sign the threat database (GitHub #11)
         shell: powershell

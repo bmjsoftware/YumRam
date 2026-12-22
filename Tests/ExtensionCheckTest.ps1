@@ -107,6 +107,7 @@ try{
             Assert-That (($all -match 'password') -eq $harm) ('{0}: passwords only where the reason is about them ({1}).' -f $what,$all)
             if($st -ne 'Left'){ Assert-That (($r.State -eq 'Bad') -eq $harm -and ($r.Text -match 'malicious') -eq $harm -and $r.Action -eq 'openext' -and $r.Text -notmatch '\b[a-p]{32}\b') ('{0}: only malware and spyware are red ({1}).' -f $what,$r.Text) }
             if(-not $harm){ Assert-That ($all -notmatch '(?i)malicious|steal|virus|known harmful') ('{0}: no claim the list does not make ({1}).' -f $what,$all) }
+            if($st -ne 'Left'){ Assert-That (($r.Advice -match 'can contain mistakes\. If you use it and trust it, you can keep it\.') -eq (-not $harm -and $k -ne 'vulnerable')) ('{0}: the fair sentence, never for malware, spyware or an open security hole ({1}).' -f $what,$r.Advice) }
             Assert-That (($r.Text -match 'turned off') -eq ($st -eq 'Off')) ('{0}: turned off is said, and only then.' -f $what)
         }
     }
@@ -121,7 +122,8 @@ try{
     Assert-That ((Test-YumExtensionReasonText -Text "# c`n$gone adware`n") -eq 1 -and (Test-YumExtensionReasonText -Text "$gone adware`n<script>") -eq 0 -and (Test-YumExtensionReasonText -Text $gone) -eq 0) 'A file with other lines is refused.'
     $ship=Join-Path $repoRoot 'Core\Rules\extension-reasons.txt'
     Assert-That ((Test-YumExtensionReasonText -Text ([IO.File]::ReadAllText($ship))) -ge 5000 -and [IO.File]::ReadAllText($ship) -match 'CC BY 4\.0') 'The shipped reasons load, with their credit.'
-    Assert-That ((Get-YumExtensionReason -Id 'jpkfgepcmmchgfbjblnodjhldacghenp' -Paths $ship) -eq 'adware') 'Pie Adblock stays listed, with the list''s own reason.'
+    $left=@([IO.File]::ReadAllLines((Join-Path $repoRoot 'Tools\extension-exceptions.txt')) | Where-Object { $_ -cmatch '^[a-p]{32}$' }); $listed=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Rules\malicious-extensions.txt'))
+    Assert-That ($left.Count -eq 1 -and @($left | Where-Object { (Get-YumExtensionReason -Id $_ -Paths $ship) -ne '' -or $listed.Contains($_) }).Count -eq 0) 'What YUMRAM leaves out (extension-exceptions.txt) is in neither shipped file.'
     $k=@{}; foreach($l in [IO.File]::ReadLines($ship)){ if($l -match '^[a-p]{32} (.+)$'){ $k[$Matches[1]]=1 } }; Assert-That (@($k.Keys | Where-Object { -not $script:YumExtReasons.ContainsKey($_) }).Count -eq 0) 'Every shipped reason has words.'
 
     # --- the download: its own file, only with a matching checksum; the ID list stays pure IDs for older versions.
@@ -136,14 +138,14 @@ try{
 
     # --- the check before publishing (QA's H1), and the script that writes the reasons.
     $check=Join-Path $repoRoot 'Tools\Test-ExtensionLists.ps1'; $ids=Join-Path $repoRoot 'Core\Rules\malicious-extensions.txt'
-    $o=@(& $check -Ids $ids -Reasons $ship -OldClamAv (Join-Path $repoRoot 'Core\ClamAv.ps1')); Assert-That (@($o | Where-Object { $_ -like 'The older version reads*' }).Count -eq 1) 'The check passes on the shipped lists.'
+    $o=@(& $check -Ids $ids -Reasons $ship -OldReader (Join-Path $repoRoot 'Core\ClamAv.ps1')); Assert-That (@($o | Where-Object { $_ -like 'The older version reads*' }).Count -eq 1) 'The check passes on the shipped lists.'
     $mixed=Join-Path $tmp 'mixed.txt'; [IO.File]::WriteAllText($mixed,([IO.File]::ReadAllText($ids)+"$gone adware`n"),$utf8)
     $threw=$false; try{ [void]@(& $check -Ids $mixed) }catch{ $threw=$true }; Assert-That $threw 'An ID list with a reason in it is never published.'
     $csv=Join-Path $tmp 'd.csv'; $body=New-Object Text.StringBuilder; [void]$body.Append("extension_id,name,reason,source`n")
-    0..599 | ForEach-Object { [void]$body.Append(($abc[$_ % 16]).ToString()+($abc[[int][math]::Floor($_/16) % 16]).ToString()+($abc[[int][math]::Floor($_/256)]).ToString()+('a'*29)+',"A ""quoted"", name",'+$(if($_ -eq 5){'Brand New Reason'}else{'Policy Violation'})+",x`n") }
+    0..599 | ForEach-Object { [void]$body.Append(($abc[$_ % 16]).ToString()+($abc[[int][math]::Floor($_/16) % 16]).ToString()+($abc[[int][math]::Floor($_/256)]).ToString()+('a'*29)+',"A ""quoted"", name",'+$(if($_ -eq 5){'Brand New Reason'}else{'Policy Violation'})+",x`n") }; [void]$body.Append($left[0]+",Left out,Adware,x`n")
     [IO.File]::WriteAllText($csv,$body.ToString(),$utf8); $made=Join-Path $tmp 'made.txt'
     $o=@(& (Join-Path $repoRoot 'Tools\Build-ExtensionReasons.ps1') -Csv $csv -Out $made -Stamp '20261222')
-    Assert-That ((Test-YumExtensionReasonText -Text ([IO.File]::ReadAllText($made))) -eq 599 -and @($o | Where-Object { $_ -like 'unknown-reason: "Brand New Reason"*' }).Count -eq 1) 'The reasons file is written from the list; a new reason is reported, not guessed.'
+    Assert-That ((Test-YumExtensionReasonText -Text ([IO.File]::ReadAllText($made))) -eq 599 -and -not [IO.File]::ReadAllText($made).Contains($left[0]) -and @($o | Where-Object { $_ -like 'unknown-reason: "Brand New Reason"*' }).Count -eq 1) 'The reasons file is written from the list; a new reason is reported, not guessed.'
 
     # --- profile names stay on the page: not in YUMRAM's log, and nothing here writes them down.
     $log=Join-Path $keepConfig 'YUMRAM.log'

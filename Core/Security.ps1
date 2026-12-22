@@ -626,7 +626,7 @@ function New-YumListedExtensionRow {
     $text=[string]$r.Words
     if($state -eq 'Off'){ $text+='  •  turned off' }elseif($state -eq 'Unknown'){ $text+='  •  could not check whether it is installed' }
     $do=('press "Open {0} extensions", find {1} and click Remove.' -f $x.Browser,$x.Name)
-    $advice=$(if($harm){'{0} P{1} Then change passwords you typed while it was installed.' -f $r.Why,$do.Substring(1)}elseif($Reason -eq 'vulnerable'){'{0} If there is no update for it, {1}' -f $r.Why,$do}elseif([string]$r.Words -like 'On a watch list*'){'{0} If you don''t need it, {1}' -f $r.Why,$do}else{'{0} Unless you are sure you want it, {1}' -f $r.Why,$do})
+    $advice=$(if($harm){'{0} P{1} Then change passwords you typed while it was installed.' -f $r.Why,$do.Substring(1)}elseif($Reason -eq 'vulnerable'){'{0} If there is no update for it, {1}' -f $r.Why,$do}else{'{0} The list says itself that it can contain mistakes. If you use it and trust it, you can keep it. If not, {1}' -f $r.Why,$do})
     return (New-YumSecurityRow 'Browser' $name ([string]$r.State) ('{0}  •  {1}' -f $text,$place) $advice 'openext' ('Open {0} extensions' -f $x.Browser) ([pscustomobject]@{Browser=[string]$x.Browser;Profile=[string]$x.Profile;Id=[string]$x.Id;Name=[string]$x.Name}))
 }
 

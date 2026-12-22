@@ -4,16 +4,16 @@
 <#
   5.29.3 (Q-013, QA's H1): run before the daily threat database is published. The ID list must stay readable for every
   YUMRAM that is out there: 5.29.2 and older refuse the whole list when one line is anything but an ID or a "#" comment.
-  -OldClamAv: Core\ClamAv.ps1 of the 5.29.2 tag. Its own check is run on the new list and must count the same IDs.
+  -OldReader: Core\ClamAv.ps1 of the 5.29.2 tag. Its own check is run on the new list and must count the same IDs.
   Throws when something is wrong, so nothing is published.
 #>
-param([Parameter(Mandatory=$true)][string]$Ids,[string]$Reasons='',[string]$OldClamAv='')
+param([Parameter(Mandatory=$true)][string]$Ids,[string]$Reasons='',[string]$OldReader='')
 $ErrorActionPreference='Stop'
 $text=[IO.File]::ReadAllText($Ids); $n=0
 foreach($l in ($text -split "`r?`n")){ if(-not $l -or $l.StartsWith('#')){ continue }; if($l -cnotmatch '^[a-p]{32}$'){ throw ('The ID list holds a line that is not an ID: {0}' -f $l) }; $n++ }
 if($n -lt 100){ throw ('The ID list holds only {0} IDs.' -f $n) }
-if($OldClamAv){
-    $errs=$null; $tok=$null; $ast=[Management.Automation.Language.Parser]::ParseFile($OldClamAv,[ref]$tok,[ref]$errs)
+if($OldReader){
+    $errs=$null; $tok=$null; $ast=[Management.Automation.Language.Parser]::ParseFile($OldReader,[ref]$tok,[ref]$errs)
     $f=$ast.Find({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Test-YumBadExtensionListText' },$true)
     if($null -eq $f){ throw 'The older version''s check was not found.' }
     . ([scriptblock]::Create($f.Extent.Text))
