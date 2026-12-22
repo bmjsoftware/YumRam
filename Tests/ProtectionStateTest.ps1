@@ -130,6 +130,62 @@ $n='Local\YUMRAM-Test-'+[guid]::NewGuid().ToString('N')
 Assert-That (-not (Test-YumNamedLock -Name $n -Semaphore)) 'A lock nobody holds is not there.'
 $sem=New-Object Threading.Semaphore(1,1,$n); try{ Assert-That (Test-YumNamedLock -Name $n -Semaphore) 'A lock that is held is there.' }finally{ $sem.Dispose() }
 Assert-That ((Get-YumAppAgeSeconds) -gt 0) 'The age of this process.'
+# 7b. Q-022: an open page follows what happens - with the real page's controls, not a copy of its text.
+Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
+[xml]$sx=Read-YumXamlText -Path (Join-Path $repoRoot 'UI\Xaml\Security.xaml')
+$win=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $sx))
+$ui=@{}; foreach($m in [regex]::Matches($sx.OuterXml,'x:Name="(\w+)"')){ $k=$m.Groups[1].Value; $c=$win.FindName($k); if($null -ne $c){ $ui[$k]=$c } }
+$realStatus=${function:Get-YumRansomGuardStatus}; $realLock=${function:Test-YumNamedLock}; $realShowing=${function:Test-YumPageShowing}
+$script:Status=New-FakeStatus $true $false; $script:Elsewhere=$true
+$view=[string]$script:Yum.Config['ViewMode']
+try{
+    Set-Item function:script:Get-YumRansomGuardStatus -Value { return $script:Status }
+    Set-Item function:script:Test-YumNamedLock -Value { param([string]$Name,[switch]$Semaphore) return $script:Elsewhere }
+    Set-Item function:script:Test-YumPageShowing -Value { param($Window) return $script:Showing }
+    $script:Yum.Config['ViewMode']='Detailed'; $script:Yum.UiTimer=[pscustomobject]@{Name='stand-in'}; $script:Yum['WindowTickUtc']=[datetime]::UtcNow; $script:Yum['WindowTickBusy']=$false
+    $script:Yum['RansomGuardProblem']='another'; $script:Yum['AvProducts']=@()
+    $st=@{Mode='Security';Ui=$ui;Window=$win;Checks=@((New-YumSecurityRow 'Protection' 'Firewall' 'Good' 'On'),(New-YumRansomGuardRow),(New-YumAntivirusRow));Guard=@();Exposure=@();Threats=@();Ext=@();ClamFound=@();Quarantine=@();Privacy=@();ThreatDone=$true;Message='';Busy=$false}
+    function Get-ShownRow([string]$Name){ return @($ui.Items.ItemsSource | Where-Object { $_.Name -eq $Name })[0] }
+    Assert-That ((Get-YumRansomGuardLineText -Status (New-FakeStatus $false $false)) -match 'ransomware guard off') 'The status line: off.'
+    Assert-That (Update-YumSecurityLive -State $st) 'The first look fills the page.'
+    Assert-That ($ui.ClamStatus.Text -match 'other YUMRAM window') ('Another copy runs it: {0}' -f $ui.ClamStatus.Text)
+    Assert-That (-not (Update-YumSecurityLive -State $st)) 'Nothing changed: the page is left alone.'
+    $script:Elsewhere=$false
+    Assert-That (Update-YumSecurityLive -State $st) 'The other copy has closed: the page changes.'
+    Assert-That ($ui.ClamStatus.Text -match 'NOT running' -and (Get-ShownRow 'Ransomware guard').Text -match '^Not running: ') ('Both say so: {0}' -f $ui.ClamStatus.Text)
+    $script:Status=New-FakeStatus $true $true; $script:Yum['RansomGuardProblem']=$null
+    $script:YumSecurityState=$st; $script:Showing=$false; $st['LiveAt']=$null; Invoke-YumSecurityLiveTick
+    Assert-That ((Get-ShownRow 'Ransomware guard').Text -match '^Not running: ') 'A page nobody looks at is not touched.'
+    $script:Showing=$true; Invoke-YumSecurityLiveTick
+    Assert-That ($ui.ClamStatus.Text -notmatch 'NOT running' -and (Get-ShownRow 'Ransomware guard').Text -match '^On: ') ('It took over: {0}' -f $ui.ClamStatus.Text)
+    $script:Status=New-FakeStatus $false $false; Invoke-YumSecurityLiveTick
+    Assert-That ((Get-ShownRow 'Ransomware guard').Text -match '^On: ') 'At most every 2 seconds.'
+    $st['LiveAt']=$null; Invoke-YumSecurityLiveTick
+    Assert-That ($ui.ClamStatus.Text -match 'ransomware guard off' -and (Get-ShownRow 'Ransomware guard').Text -match '^Off: ') ('Switched off: {0}' -f $ui.ClamStatus.Text)
+    $script:Yum.Config['GuardEnabled']=$false; [void](Update-YumSecurityLive -State $st)
+    Assert-That ((Get-ShownRow 'Antivirus').Text -match 'protection is off' -and (Get-ShownRow 'YUMRAM Guard').Text -match '^Off: ') 'The antivirus and YUMRAM Guard entries follow too.'
+    $script:Yum.Config['GuardEnabled']=$true
+    Assert-That ((Get-ShownRow 'Firewall').Text -eq 'On') 'The other entries stay.'
+    # The window's timer has stopped for good: the watch asks the window itself, from another thread.
+    $script:Status=New-FakeStatus $true $true; $st['LiveAt']=$null; $script:Yum.Window=$win
+    $script:Yum['SecurityLiveCall']=[Action]{ try{ Invoke-YumSecurityLiveTick }catch{} }
+    $script:Yum['WindowTickUtc']=[datetime]::UtcNow.AddMinutes(-10)
+    $script:Yum['WindowWatch']=@{SinceUtc=[datetime]::UtcNow;Still=0;Restarts=5;RestartTurns=-1L;GaveUp=$true;Told1=$true;Told10=$true}
+    $ps=[powershell]::Create()
+    try{
+        [void]$ps.AddScript({ param($Root,$Y) foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Guard.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; foreach($i in 1..20){ Invoke-YumWindowWatch } }).AddArgument($repoRoot).AddArgument($script:Yum)
+        [void]$ps.Invoke(); Assert-That ($ps.Streams.Error.Count -eq 0) ('No errors in the watch: {0}' -f ($ps.Streams.Error -join '; '))
+    }finally{ $ps.Dispose() }
+    $win.Dispatcher.Invoke([Action]{},[System.Windows.Threading.DispatcherPriority]::ApplicationIdle)
+    Assert-That ((Get-ShownRow 'Ransomware guard').Action -eq 'restartapp') ('An open page offers Restart YUMRAM by itself: {0}' -f (Get-ShownRow 'Ransomware guard').Text)
+}finally{
+    Set-Item function:script:Get-YumRansomGuardStatus -Value $realStatus; Set-Item function:script:Test-YumNamedLock -Value $realLock; Set-Item function:script:Test-YumPageShowing -Value $realShowing
+    $script:Yum.Config['ViewMode']=$view; $script:Yum.Config['GuardEnabled']=$true; $script:Yum.UiTimer=$null; $script:Yum.Window=$null
+    foreach($k in 'SecurityLiveCall','WindowWatch','AvProducts','RansomGuardProblem'){ $script:Yum[$k]=$null }; $script:YumSecurityState=$null; $win.Close()
+}
+foreach($p in "RansomGuardBox\.Add_Click\(.+Update-YumSecurityLive -State \`$s\.Tag -Force","ClamWatch\.Add_Click\(.+Update-YumSecurityLive -State \`$s\.Tag -Force",'RansomGuardBox\.Tag=\$state'){ Assert-That ($sp -match $p) ('The switches renew the page: {0}' -f $p) }
+Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')) -match 'try\{ Invoke-YumSecurityLiveTick \}') 'The window''s timer keeps an open page up to date.'
+Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\UpdatesPage.ps1')) -match "\`$Key -eq 'Security'.+Update-YumSecurityLive") 'Coming back to the page renews it.'
 # 8. Restart YUMRAM: the ransomware guard is handed over before the new copy starts, and taken back when it does not start.
 # (The guard's start is only a stand-in here, so its name is put together: CoverageTest must not count it as tested.)
 $script:Steps=New-Object Collections.Generic.List[string]; $script:NewCopy=$true

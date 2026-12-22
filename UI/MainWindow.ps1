@@ -914,6 +914,7 @@ function Invoke-YumWindowTick {
         try{ Invoke-YumVpnLivenessWatch }catch{ Write-YumWindowStepError $_ }
         try{ Invoke-YumOldClamAvCleanup }catch{ Write-YumWindowStepError $_ }
         try{ Invoke-YumRansomGuardWatch }catch{ Write-YumWindowStepError $_ }
+        try{ Invoke-YumSecurityLiveTick }catch{ Write-YumWindowStepError $_ }
         try{ Invoke-YumClamBackground }catch{ Write-YumWindowStepError $_ }
         try{ Invoke-YumVramWatch }catch{ Write-YumWindowStepError $_ }
         try{ Update-YumAutoUpdate }catch{ Write-YumWindowStepError $_ }

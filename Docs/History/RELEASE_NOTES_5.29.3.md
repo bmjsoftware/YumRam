@@ -12,7 +12,8 @@
   stops for another reason, YUMRAM notices within about a minute and a half, starts it again and writes it in its log.
 - **The Security page says what is really running.** The antivirus, YUMRAM Guard and ransomware guard entries said "On"
   as soon as they were switched on. They now say "On" only while they really run. Otherwise they say what is wrong, with
-  a button that starts them or restarts YUMRAM. The firewall entry notices when Windows' firewall service is stopped,
+  a button that starts them or restarts YUMRAM. While the page is open it follows along by itself, and the ransomware
+  guard's switch shows right away. The firewall entry notices when Windows' firewall service is stopped,
   and the memory integrity entry when it is switched on but not running.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and

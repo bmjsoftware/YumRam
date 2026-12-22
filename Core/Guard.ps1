@@ -459,8 +459,14 @@ function Invoke-YumWindowWatch {
         return
     }
     $w.Still=[int]$w.Still+1
-    if($w.Still -lt $Rounds -or $w.GaveUp){ return }
+    if($w.Still -lt $Rounds){ return }
     $w.Still=0
+    if($w.GaveUp){
+        # The timer that keeps an open Security page up to date is the one that stopped: the window is asked directly.
+        $call=$script:Yum['SecurityLiveCall']; $win=$script:Yum['Window']
+        if($null -ne $call -and $null -ne $win){ try{ [void]$win.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background,[Delegate]$call) }catch{} }
+        return
+    }
     if([int]$w.Restarts -ge $MaxRestarts){ $w.GaveUp=$true; Write-YumLog ('Window timer: stopped again after {0} restarts - not tried again. The Security page offers Restart YUMRAM.' -f $w.Restarts); return }
     $w.Restarts=[int]$w.Restarts+1; $w.RestartTurns=$turns
     $probe=0; try{ $probe=[int]$script:Yum['UiLagProbe'].Ticks }catch{}
