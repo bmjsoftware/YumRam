@@ -96,7 +96,7 @@
   file whole in the other folder, and tells you so before and after. If Windows can't say whether a file has a second name, the
   file is left alone. The window also stays usable while YUMRAM counts a large folder before asking.
 - **"Close program" gives you time to save.** When the program was asking "Save changes?", YUMRAM offered to force it closed
-  after less than a second and didn't mention that question. Now it waits, tells you that the program may be waiting for your
+  after about a second and didn't mention that question. Now it waits, tells you that the program may be waiting for your
   answer, has another window open or only runs on in the background, and "No" is the preselected choice.
 - **Automatic program updates leave open programs alone.** When Windows didn't say which folder a program is in, YUMRAM took it
   as closed and could update it while it was open. Now YUMRAM looks in more places, and when it still can't tell, the
