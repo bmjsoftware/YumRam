@@ -1,6 +1,6 @@
 # One-off (never merged), 22 Dec 2026: how often does YUMRAM's window stop after the start, in which versions, and where does
 # it wait? See .github/realtime/window-freeze.ps1. Published zips are fetched once and compared with the release's checksums;
-# 5.29.3 is built here from 4264496 (so not the file aefe2098, the same source).
+# 5.29.3 is built here from ccf1348, with the fix for the stopped window timer (Q-021).
 name: window-freeze
 on:
   push:
@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 4264496a13af49f9f95a3467566632fac6c25e18
+          ref: ccf1348571387034382c43e1e8718ccdc52d6acc
           fetch-depth: 0
           persist-credentials: false
       - name: Fetch the published zips, build 5.29.3
@@ -47,16 +47,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [ '5.29.0', '5.29.2', '5.29.3' ]
+        version: [ '5.29.3' ]
         os: [ 'windows-2022' ]
-        try: [ 1, 2, 3, 4, 5 ]
+        try: [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 ]
         include:
-          - { version: '5.29.0', os: 'windows-2022', try: 6 }
-          - { version: '5.29.0', os: 'windows-2022', try: 7 }
+          - { version: '5.29.0', os: 'windows-2022', try: 1 }
+          - { version: '5.29.0', os: 'windows-2022', try: 2 }
+          - { version: '5.29.0', os: 'windows-2022', try: 3 }
+          - { version: '5.29.3', os: 'windows-2025', try: 1 }
+          - { version: '5.29.2', os: 'windows-2022', try: 1 }
           - { version: '5.29.0', os: 'windows-2025', try: 1 }
           - { version: '5.29.2', os: 'windows-2025', try: 1 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,7 +68,7 @@ jobs:
         with:
           name: zips
           path: zips
-      - name: Start it eight times and look at the window timer
+      - name: Start it ten times and look at the window timer
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\window-freeze.ps1 -Zip "zips\${{ matrix.version }}.zip" -Row "${{ matrix.version }} ${{ matrix.os }} ${{ matrix.try }}" -Out "$env:RUNNER_TEMP\wf"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -90,8 +93,11 @@ jobs:
           path: all
       - name: Print the reports
         run: |
-          cat all/*/report.txt | tr -d '\r' | grep -E 'RESULT|FROZEN|did not start' | cut -c1-260
-          echo "== the frozen ones"
-          for f in all/*/report.txt; do tr -d '\r' < "$f" | awk '/ start [0-9]: /{on=/FROZEN/} on'; done | cut -c1-1500
-          echo "== one that went on, to compare"
-          for f in $(ls all/*/report.txt | head -1); do tr -d '\r' < "$f" | cut -c1-1500; done
+          cat all/*/report.txt | tr -d '\r' | grep -E 'RESULT|FROZEN|did not start|after moving the mouse' | cut -c1-230
+          echo "== the cause on purpose"
+          cat all/*/report.txt | tr -d '\r' | grep -E 'FORCED' | cut -c1-260
+          echo "== starts with the longest-possible timer in the list"
+          for v in 5.29.0 5.29.2 5.29.3; do echo "$v: $(cat all/report-$v-*/report.txt | tr -d '\r' | grep 'longest-possible' | sed 's/.*longest/longest/' | sort | uniq -c | tr '\n' ';')"; done
+      - name: Print the frozen ones
+        run: |
+          for f in all/*/report.txt; do tr -d '\r' < "$f" | awk '/ start [0-9]+: /{on=/FROZEN/} on'; done | cut -c1-900

@@ -3,7 +3,7 @@
 # stops a few seconds after the start, while the window still answers. This starts YUMRAM several times and, when the timer
 # stopped, reads the timer's own state inside that YUMRAM (with PowerShell's own debugging connection).
 # -Zip: the YUMRAM zip to test. Nothing is shared: "Share my game results" is answered No in the settings used here.
-param([Parameter(Mandatory=$true)][string]$Zip,[Parameter(Mandatory=$true)][string]$Row,[Parameter(Mandatory=$true)][string]$Out,[int]$Starts=8,[int]$WatchSeconds=70)
+param([Parameter(Mandatory=$true)][string]$Zip,[Parameter(Mandatory=$true)][string]$Row,[Parameter(Mandatory=$true)][string]$Out,[int]$Starts=10,[int]$WatchSeconds=70)
 $ErrorActionPreference='Stop'
 if([string]$env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC.' }
 [void](New-Item -ItemType Directory -Path $Out -Force)
@@ -70,14 +70,34 @@ $look={
         }
     }
 }
-function Get-WindowState([int]$ProcessId,[bool]$Try){
+# 5.29.3 (Q-021), the cause on purpose, inside a real YUMRAM: a timer with the longest possible wait (what .NET starts for an
+# open tooltip) begins while the window is a moment behind. -Off takes it away again (the tooltip closes).
+$force={
+    param([bool]$Off)
+    $any=[Reflection.BindingFlags]'Instance,Static,Public,NonPublic'
+    if($Off){ $t=[AppDomain]::CurrentDomain.GetData('window-freeze-timer'); if($t){ $t.Stop() }; 'taken away'; return }
+    $disp=$null
+    foreach($w in [Windows.Threading.Dispatcher].GetField('_dispatchers',$any).GetValue($null)){
+        $d=$w.Target; if($d -and $d.Thread.IsAlive -and $d.Thread.GetApartmentState() -eq 'STA' -and @($d.GetType().GetField('_timers',$any).GetValue($d)).Count -ge 3){ $disp=$d }
+    }
+    if($null -eq $disp){ 'the window''s dispatcher was not found'; return }
+    $sleep=[Action[int]][Delegate]::CreateDelegate([Action[int]],[Threading.Thread].GetMethod('Sleep',[Type[]]@([int])))
+    [void]$disp.BeginInvoke($sleep,[Windows.Threading.DispatcherPriority]::Send,[object[]]@(1500))
+    Start-Sleep -Milliseconds 1000
+    $t=New-Object Windows.Threading.DispatcherTimer([Windows.Threading.DispatcherPriority]::Normal,$disp)
+    $t.Interval=[TimeSpan]::FromMilliseconds([int]::MaxValue); $t.Start()
+    [AppDomain]::CurrentDomain.SetData('window-freeze-timer',$t)
+    'started'
+}
+function Get-WindowState([int]$ProcessId,[bool]$Try){ return @(Invoke-Inside $ProcessId $look $Try) }
+function Invoke-Inside([int]$ProcessId,[scriptblock]$Script,[bool]$Arg){
     $rs=$null; $ps=$null
     try{
         $ci=New-Object System.Management.Automation.Runspaces.NamedPipeConnectionInfo -ArgumentList $ProcessId
         $ci.OpenTimeout=15000
         $rs=[runspacefactory]::CreateRunspace($ci); $rs.Open()
         $ps=[powershell]::Create(); $ps.Runspace=$rs
-        [void]$ps.AddScript($look.ToString()).AddArgument($Try)
+        [void]$ps.AddScript($Script.ToString()).AddArgument($Arg)
         $h=$ps.BeginInvoke()
         if(-not $h.AsyncWaitHandle.WaitOne(30000)){ return @('no answer in 30 s') }
         return @(@($ps.EndInvoke($h) | ForEach-Object { [string]$_ })+@($ps.Streams.Error | Select-Object -First 5 | ForEach-Object { 'error: '+[string]$_ }))
@@ -127,6 +147,34 @@ foreach($n in 1..$Starts){
             foreach($l in @(Get-WindowState $app.ProcessId $false)){ Say ('   C {0}' -f $l) }
             foreach($l in @(Get-NewLines ($before+$new.Count))){ Say ('   log after the empty work: {0}' -f ([string]$l).Substring(0,[math]::Min(170,([string]$l).Length))) }
         }
+    }
+    # Every start: is a timer with the longest possible wait in the window's list, and how long may a tooltip stay?
+    if($p){
+        $st=@(Get-WindowState $app.ProcessId $false)
+        Say ('start {0}: longest-possible timer in the list: {1} | one-hour timer: {2}' -f $n,(@($st | Where-Object { $_ -match '_interval=24\.20:31:23' }).Count -gt 0),(@($st | Where-Object { $_ -match '_interval=01:00:00' }).Count -gt 0))
+    }
+    # A start that froze by itself: does moving the mouse away (the tooltip closes) bring the window's work back?
+    if($stuck -and $p){
+        Add-Type -Namespace Wf -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int x,int y,uint d,System.UIntPtr e);' -ErrorAction SilentlyContinue
+        [void][Wf.Mouse]::SetCursorPos(3,3); [Wf.Mouse]::mouse_event(1,2,2,0,[UIntPtr]::Zero)
+        $m=[Diagnostics.Stopwatch]::StartNew(); $g=0; while($m.Elapsed.TotalSeconds -lt 45 -and $g -eq 0){ Start-Sleep 3; $g=@(Get-NewLines $before | Where-Object { $_ -match 'Ransomware guard on' }).Count }
+        Say ('start {0}: after moving the mouse away: guard {1} after {2:N0} s' -f $n,$(if($g){'came on'}else{'did NOT come on'}),$m.Elapsed.TotalSeconds)
+    }
+    # The last start: the cause on purpose, and what this version makes of it.
+    if($n -eq $Starts -and -not $stuck -and $p){
+        $tick={ $x=@(Get-WindowState $app.ProcessId $false | Where-Object { $_ -match '^probe timer: ticks=(\d+)' }); if($x.Count -and $x[0] -match 'ticks=(\d+)'){ [int]$Matches[1] }else{ -1 } }
+        $lines=@(Get-NewLines 0).Count
+        Say ('FORCED: {0}' -f ((Invoke-Inside $app.ProcessId $force $false) -join '; '))
+        Start-Sleep 4; $a=& $tick; Start-Sleep 15; $b=& $tick
+        Say ('FORCED: window timers in 15 s: {0} turns ({1})' -f ($b-$a),$(if($b -eq $a){'STANDS STILL'}else{'goes on'}))
+        $s2=[Diagnostics.Stopwatch]::StartNew(); $back=0
+        while($s2.Elapsed.TotalSeconds -lt 120 -and $back -eq 0){ Start-Sleep 5; $back=@(Get-NewLines $lines | Where-Object { $_ -match 'Window timer: running again' }).Count }
+        foreach($l in @(Get-NewLines $lines | Where-Object { $_ -match 'Window timer' })){ Say ('FORCED: log {0}' -f $l) }
+        $c=& $tick; Start-Sleep 5; $d=& $tick
+        Say ('FORCED: {0:N0} s later, not touched: {1} turns in 5 s ({2})' -f ($s2.Elapsed.TotalSeconds+19),($d-$c),$(if($d -eq $c){'STANDS STILL'}else{'goes on'}))
+        Say ('FORCED: {0}' -f ((Invoke-Inside $app.ProcessId $force $true) -join '; '))
+        Start-Sleep 3; $c=& $tick; Start-Sleep 5; $d=& $tick
+        Say ('FORCED: after the tooltip''s timer was taken away: {0} turns in 5 s ({1})' -f ($d-$c),$(if($d -eq $c){'STANDS STILL'}else{'goes on'}))
     }
     foreach($x in @(Get-CimInstance Win32_Process | Where-Object { [string]$_.CommandLine -like "*$root*" -or [string]$_.ExecutablePath -like "$root*" })){ try{ Stop-Process -Id $x.ProcessId -Force }catch{} }
     Start-Sleep 4
