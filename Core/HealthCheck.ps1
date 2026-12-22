@@ -186,14 +186,17 @@ function Get-YumHealthReport {
     $add={ param([string]$Step,[scriptblock]$Do) $checks.Add(@{Step=$Step;Do=$Do}) }
     & $add 'Protection' {
         $c=@(Get-YumSecurityChecks); $bad=@($c | Where-Object { $_.State -eq 'Bad' }); $warn=@($c | Where-Object { $_.State -eq 'Warning' })
+        $no=@($c | Where-Object { $_.PSObject.Properties['NotMade'] -and $_.NotMade })   # 5.29.3 (D-041): no answer is not "on"
+        if($no.Count){ New-YumHealthItem 'Security' 'Protection only partly checked' 'Info' ('Not checked: {0}.' -f (($no | ForEach-Object Name) -join ', ')) 'Open Security and press Check again.' 'Security' -NotMade }
         if($bad.Count){ New-YumHealthItem 'Security' ('{0} protection gap{1}' -f $bad.Count,$(if($bad.Count -eq 1){''}else{'s'})) 'Bad' (($bad | ForEach-Object Name) -join ', ') 'These leave the PC open to attacks. The Security page explains each one and fixes most with one button.' 'Security' -Count $bad.Count }
         elseif($warn.Count){ New-YumHealthItem 'Security' ('{0} protection setting{1} worth a look' -f $warn.Count,$(if($warn.Count -eq 1){''}else{'s'})) 'Warning' (($warn | ForEach-Object Name) -join ', ') 'Safer if you change them; each one is explained on the Security page.' 'Security' -Count $warn.Count }
-        else{ New-YumHealthItem 'Security' 'Protection is on' 'Good' ('{0} checks: antivirus, firewall, administrator prompts and more.' -f $c.Count) '' 'Security' }
+        elseif(-not $no.Count){ New-YumHealthItem 'Security' 'Protection is on' 'Good' ('{0} checks: antivirus, firewall, administrator prompts and more.' -f $c.Count) '' 'Security' }
     }
     & $add 'Threat check' {
-        $f=@(Get-YumThreatFindings | Where-Object { $_.Severity -in 'High','Medium' })
+        $all=@(Get-YumThreatFindings); $f=@($all | Where-Object { $_.Severity -in 'High','Medium' }); $no=@($all | Where-Object { $_.Severity -eq 'Unread' })
+        if($no.Count){ New-YumHealthItem 'Security' 'Threat check only partly done' 'Info' ('Not checked: {0}.' -f $no[0].What) 'Open Security and press Check again.' 'Security' -NotMade }
         if($f.Count){ New-YumHealthItem 'Security' ('{0} suspicious startup item{1}' -f $f.Count,$(if($f.Count -eq 1){''}else{'s'})) $(if(@($f | Where-Object { $_.Severity -eq 'High' }).Count){'Bad'}else{'Warning'}) (($f | Select-Object -First 3 | ForEach-Object { $_.What }) -join ', ') 'Something starts from a place malware likes. Look at it on the Security page and scan it with YUMRAM.' 'Security' -Count $f.Count }
-        else{ New-YumHealthItem 'Security' 'Nothing suspicious starts with Windows' 'Good' 'Startup entries, tasks, services, the hosts file and browser policies look normal.' '' 'Security' }
+        elseif(-not $no.Count){ New-YumHealthItem 'Security' 'Nothing suspicious starts with Windows' 'Good' 'Startup entries, tasks, services, the hosts file and browser policies look normal.' '' 'Security' }
     }
     # 5.27.8 (user: "it should just be our antivirus"): YUMRAM's own scanner and its threat database, no ClamAV.
     & $add 'Virus scan' {
@@ -205,7 +208,7 @@ function Get-YumHealthReport {
             $hi=New-YumHealthItem 'Security' 'The threat list hasn''t downloaded yet' 'Warning' 'YUMRAM will try again when you''re online.' 'The YUMRAM virus scan is not fully protecting this PC until it arrives. Press Try now.' 'threatdb'
             $hi.ActionText='Try now ›'; $hi
         }
-        elseif($null -ne $age -and $age -gt 7){
+        elseif($null -eq $age -or $age -gt 7){   # 5.29.3 (D-041): a list without a readable date is not a fresh one
             # 5.28.3: the button updates it directly (Invoke-YumHealthAction 'threatdb'), not only opens Security.
             $hi=New-YumHealthItem 'Security' 'YUMRAM''s threat database is old' 'Warning' ('Threat database {0}.' -f $ti.Version) 'Press Update threat database - it downloads today''s malware rules and fingerprints (a few MB).' 'threatdb'
             $hi.ActionText='Update threat database ›'; $hi
@@ -238,7 +241,8 @@ function Get-YumHealthReport {
         $up=$null; try{ $up=(Get-Date)-(Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime }catch{}
         # 5.28.8 (group 7, 1b): Restart now (asks first) on the line and on the page's warning bar.
         if(Test-YumRestartPending){ New-YumHealthItem 'Windows' 'Windows needs a restart to finish installing updates' 'Warning' 'Windows installed updates that only take effect after a restart.' 'Restart when it suits you - until then some fixes are not active. Save your work first.' 'restart' | Set-YumHealthItemAction -Text 'Restart now' }
-        elseif($up -and $up.TotalDays -gt 7){ New-YumHealthItem 'Windows' ('On for {0:N0} days without a restart' -f $up.TotalDays) 'Info' 'Fast Startup keeps Windows running through shut-downs; only Restart starts fresh.' 'A restart now and then clears leaks and finishes updates.' '' 'Tip' }
+        elseif($null -eq $up){ New-YumHealthItem 'Windows' 'Restart not checked' 'Info' 'Windows did not say how long this PC has been on.' 'Run the check again.' -NotMade }
+        elseif($up.TotalDays -gt 7){ New-YumHealthItem 'Windows' ('On for {0:N0} days without a restart' -f $up.TotalDays) 'Info' 'Fast Startup keeps Windows running through shut-downs; only Restart starts fresh.' 'A restart now and then clears leaks and finishes updates.' '' 'Tip' }
     }
     & $add 'Drives' {
         $drives=@(Get-YumDriveHealth)
@@ -250,7 +254,8 @@ function Get-YumHealthReport {
         if($null -ne $bh){ Get-YumBatteryHealthItem -Battery $bh -Charge (Get-YumBatteryChargeState) }
     }
     & $add 'Junk files' {
-        $j=@(Measure-YumDiskJunk | Where-Object { $_.Advice -eq 'Clean' -and -not $_.Locked })
+        $all=@(Measure-YumDiskJunk); if(-not $all.Count){ throw 'YUMRAM could not look at the junk folders.' }
+        $j=@($all | Where-Object { $_.Advice -eq 'Clean' -and -not $_.Locked })
         $b=[long](Get-YumSum -Items $j -Property Bytes)
         $txt=Format-YumBytes $b
         if($b -ge 2GB){ New-YumHealthItem 'Disk' ('{0} of junk can be cleaned' -f $txt) 'Warning' 'Temporary files, caches and old logs of Windows and your programs.' 'Clean it on the Disk cleanup page - you see every size first.' 'DiskCleanup' }
@@ -260,8 +265,10 @@ function Get-YumHealthReport {
     & $add 'Free space' { Get-YumFreeSpaceHealth
     }
     & $add 'Startup apps' {
-        $s=@(Get-YumStartupApps | Where-Object { $_.Enabled -and [string]$_.Suggestion -match '^Turn off' })
+        $no=New-Object Collections.Generic.List[string]
+        $s=@(Get-YumStartupApps -Unread $no | Where-Object { $_.Enabled -and [string]$_.Suggestion -match '^Turn off' })
         if($s.Count){ $mb=[int](($s | Measure-Object MemoryMB -Sum).Sum); New-YumHealthItem 'Startup' ('{0} startup app{1} safe to turn off' -f $s.Count,$(if($s.Count -eq 1){''}else{'s'})) 'Warning' ('{0}{1}' -f (($s | Select-Object -First 4 | ForEach-Object Friendly) -join ', '),$(if($mb){'  •  using {0} MB now' -f $mb}else{''})) 'They start with Windows but nothing needs them then. Turning one off is reversible.' 'Startup' }
+        elseif($no.Count){ New-YumHealthItem 'Startup' 'Startup apps only partly checked' 'Info' ('Not checked: {0}.' -f ((@($no) | Select-Object -Unique) -join ', ')) 'Open Startup apps and press Check again.' 'Startup' -NotMade }
         else{ New-YumHealthItem 'Startup' 'Startup is lean' 'Good' 'Nothing YUMRAM would turn off starts with Windows.' '' 'Startup' }
     }
     & $add 'Windows bloat' {
@@ -275,12 +282,14 @@ function Get-YumHealthReport {
     # 5.24.0 (user: "not bloat but unneeded processes doing nothing"): services for hardware this PC lacks, and
     # windowless programs that sit idle while holding memory.
     & $add 'Idle services and programs' {
-        $sv=@(Get-YumWindowsBloatTweakRows -Tweaks @(Get-YumIdleServiceTweaks) | Where-Object { [string]$_.State -ne 'Off' })
+        $dev=Get-YumPresentDeviceClasses; $procs=@(Get-Process -ErrorAction SilentlyContinue).Count
+        if($null -eq $dev -or -not $procs){ New-YumHealthItem 'Windows' 'Idle services and programs only partly checked' 'Info' ('Not checked: {0}.' -f (@($(if($null -eq $dev){'the devices of this PC'}),$(if(-not $procs){'running programs'}) | Where-Object { $_ }) -join ', ')) 'Run the check again.' -NotMade }
+        $sv=@(Get-YumWindowsBloatTweakRows -Tweaks @(Get-YumIdleServiceTweaks -Classes $dev) | Where-Object { [string]$_.State -ne 'Off' })
         $ip=@(Get-YumIdleProcesses)
         $mb=0; foreach($x in $ip){ $mb+=[int]$x.MB }   # (Measure-Object on an empty list has no Sum under strict mode)
         if($sv.Count){ New-YumHealthItem 'Windows' ('{0} service{1} run for nothing on this PC' -f $sv.Count,$(if($sv.Count -eq 1){''}else{'s'})) 'Info' (($sv | Select-Object -First 4 | ForEach-Object Name) -join ', ') 'They start with Windows for hardware or features this PC does not have. On the Windows bloat page each can be set to start only when needed - Windows still starts it if something asks, and Undo puts it back.' 'WindowsBloat' 'Optional' -Count $sv.Count }
         if($ip.Count){ New-YumHealthItem 'Programs' ('{0} background program{1} idle, holding {2:N0} MB' -f $ip.Count,$(if($ip.Count -eq 1){''}else{'s'}),$mb) $(if($mb -ge 500){'Warning'}else{'Info'}) (($ip | Select-Object -First 5 | ForEach-Object { '{0} ({1} MB)' -f $_.Label,$_.MB }) -join ', ') 'No window, and almost no work since they started (under 0.1 % of the processor) - yet they keep their memory. If you do not need them always running, turn off their start with Windows on the Startup apps page, or close them from the tray.' 'Startup' -Count $ip.Count }
-        if(-not $sv.Count -and -not $ip.Count){ New-YumHealthItem 'Windows' 'Nothing runs for nothing' 'Good' 'No services for missing hardware, and no idle background programs holding memory.' }
+        if($null -ne $dev -and $procs -and -not $sv.Count -and -not $ip.Count){ New-YumHealthItem 'Windows' 'Nothing runs for nothing' 'Good' 'No services for missing hardware, and no idle background programs holding memory.' }
     }
     # 5.27.0: how long after sign-in the PC is ready (YUMRAM times it every time Windows starts).
     & $add 'Start-up speed' {
@@ -297,6 +306,9 @@ function Get-YumHealthReport {
     }
     & $add 'Network' {
         $pl=Get-YumNetworkPlace; $tun=@(Get-YumVpnTunnels)
+        # 5.29.3 (D-041): on Wi-Fi, but Windows did not say which network - then "open Wi-Fi" can't be ruled out.
+        $air=@(); try{ $air=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -eq 'Wireless80211' -and $_.GetIPProperties().GatewayAddresses.Count }) }catch{}
+        if($air.Count -and -not $pl.Wifi){ New-YumHealthItem 'Network' 'Wi-Fi not checked' 'Info' 'Windows did not tell YUMRAM whether this Wi-Fi has a password.' 'If you joined it without a password, connect your VPN.' 'Vpn' -NotMade }
         if($pl.Open -and -not $tun.Count){ New-YumHealthItem 'Network' 'Open Wi-Fi without a VPN' 'Warning' ('"{0}" has no password.' -f $pl.Name) 'Anyone nearby can read unencrypted traffic. Connect your VPN.' 'Vpn' }
         elseif($pl.Open -and (Get-YumVpnWebReach) -in 'Part','None'){ New-YumHealthItem 'Network' 'Open Wi-Fi, and your VPN does not cover websites' 'Warning' ('"{0}" has no password.' -f $pl.Name) 'Anyone nearby can read unencrypted traffic, and the VPN that is on does not carry all of yours. Connect one that does. While YUMRAM''s VPN is on, your other VPN may not work.' 'Vpn' }   # 5.29.3 (Q-109)
     }
@@ -357,4 +369,4 @@ function Set-YumHealthKnownStates {
         }
     }
     return @($Items)
-}
+}

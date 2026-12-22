@@ -498,11 +498,16 @@ function Update-YumSecurityList {
     # 5.28.6 (GitHub #38): a low-risk threat-check find (Info) made the banner red while it said "found nothing". Only
     # Bad / Warning finds count as found; low-risk ones are named as such.
     $found=@($State.Threats | Where-Object { $_.State -in 'Bad','Warning' }).Count+@($State.ClamFound).Count+@($State['Guard'] | Where-Object { $_.State -in 'Bad','Warning' }).Count
-    $low=@($State.Threats | Where-Object { $_.State -eq 'Info' }).Count
+    # 5.29.3 (D-041): a check without an answer is neither fine nor a low-risk find. The headline and the cards say so.
+    $isNo={ param($r) $null -ne $r.PSObject.Properties['NotMade'] -and [bool]$r.NotMade }
+    $none=@($all | Where-Object { & $isNo $_ }).Count
+    $noIn={ param($tag) @($all | Where-Object { (Get-YumSecuritySection $_) -eq $tag -and (& $isNo $_) }).Count }
+    $noThreat=@($State.Threats | Where-Object { & $isNo $_ }).Count
+    $low=@($State.Threats | Where-Object { $_.State -eq 'Info' -and -not (& $isNo $_) }).Count
     $areas=[ordered]@{
-        Protection=@{Btn='AreaProtection';Val='AreaProtectionValue';Text={ param($n) if(-not @($State.Checks).Count){'checking…'}elseif($n){'{0} to fix or look at' -f $n}else{'All on'} }}
-        Threats=@{Btn='AreaThreats';Val='SumThreat';Text={ param($n) if($null -eq $State['ThreatDone']){'checking…'}elseif($found){'{0} found' -f $found}elseif($low){'Nothing urgent  •  {0} low-risk to look at' -f $low}elseif(@($State.Quarantine).Count){'Nothing found  •  {0} in quarantine' -f @($State.Quarantine).Count}else{'Nothing found'} }}
-        Privacy=@{Btn='AreaPrivacy';Val='AreaPrivacyValue';Text={ param($n) if(-not @($State.Privacy).Count){'checking…'}elseif($n){'{0} to look at' -f $n}else{'Nothing unusual'} }}
+        Protection=@{Btn='AreaProtection';Val='AreaProtectionValue';Text={ param($n) if(-not @($State.Checks).Count){'checking…'}elseif($n){'{0} to fix or look at' -f $n}elseif(& $noIn 'Protection'){'{0} not checked' -f (& $noIn 'Protection')}else{'All on'} }}
+        Threats=@{Btn='AreaThreats';Val='SumThreat';Text={ param($n) if($null -eq $State['ThreatDone']){'checking…'}elseif($found){'{0} found' -f $found}elseif($noThreat){'Only partly checked'}elseif($low){'Nothing urgent  •  {0} low-risk to look at' -f $low}elseif(@($State.Quarantine).Count){'Nothing found  •  {0} in quarantine' -f @($State.Quarantine).Count}else{'Nothing found'} }}
+        Privacy=@{Btn='AreaPrivacy';Val='AreaPrivacyValue';Text={ param($n) if(-not @($State.Privacy).Count){'checking…'}elseif($n){'{0} to look at' -f $n}elseif(& $noIn 'Privacy'){'{0} not checked' -f (& $noIn 'Privacy')}else{'Nothing unusual'} }}
         Browsers=@{Btn='AreaBrowsers';Val='AreaBrowsersValue';Text={ param($n) if($null -eq $State['ExtDone']){'checking…'}elseif(-not $State['ExtDone']){'Could not check'}else{ Get-YumBrowsersSay -Rows @($State.Ext) -ToLookAt $n } }}
     }
     foreach($k in $areas.Keys){
@@ -517,13 +522,17 @@ function Update-YumSecurityList {
     # The banner: one verdict.
     $bad=@($checks | Where-Object { $_.State -eq 'Bad' }).Count; $warn=@($checks | Where-Object { $_.State -eq 'Warning' }).Count
     $todo=@($all | Where-Object { $_.State -in 'Bad','Warning' }).Count
-    $ui.SumState.Text=if(-not @($State.Checks).Count){'Checking your protection…'}elseif($bad -or $found){'Your PC needs attention'}elseif($todo){'Protected - a few things to look at'}else{'Your PC is protected'}
+    $ui.SumState.Text=if(-not @($State.Checks).Count){'Checking your protection…'}elseif($bad -or $found){'Your PC needs attention'}elseif($todo -and $none){'A few things to look at'}elseif($todo){'Protected - a few things to look at'}elseif($none){'Nothing wrong found, but not everything was checked'}else{'Your PC is protected'}
     $ui.SumFix.Text=if(-not @($State.Checks).Count){'Reading your antivirus, firewall and Windows protections.'}elseif($todo){'{0} thing{1} to fix or look at - {2}.' -f $todo,$(if($todo -eq 1){''}else{'s'}),$(if($bad -or $found){'start with the red ones at the top of the list'}else{'none of them is urgent'})}elseif($low){'Antivirus, firewall and Windows protections are on, and the threat check found nothing urgent ({0} low-risk line{1} to look at under Threats).' -f $low,$(if($low -eq 1){''}else{'s'})}else{'Antivirus, firewall and Windows protections are on, and the threat check found nothing.'}
-    try{ $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource($(if(-not @($State.Checks).Count){'Brand'}elseif($bad -or $found){'Danger'}elseif($todo){'Warning'}else{'Success'})) }catch{}
+    if(@($State.Checks).Count -and $none){
+        $say=('{0} check{1} gave no answer. Press Check again; if it stays like this, restart the PC.' -f $none,$(if($none -eq 1){''}else{'s'}))
+        $ui.SumFix.Text=$(if($todo){[string]$ui.SumFix.Text+' '+$say}else{$say})
+    }
+    try{ $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource($(if(-not @($State.Checks).Count){'Brand'}elseif($bad -or $found){'Danger'}elseif($todo){'Warning'}elseif($none){'TextMuted'}else{'Success'})) }catch{}
     if(-not [bool]$State['Busy'] -and -not [string]$State['Message']){
         $parts=@()
         if(@($State.Checks).Count){ $parts+=('{0} checks' -f @($State.Checks).Count) }else{ $parts+='checking protection…' }
-        $parts+=$(if($null -eq $State['ThreatDone']){'threat check running…'}elseif($found){'threat check: {0} to look at' -f $found}elseif($low){'threat check: {0} low-risk' -f $low}else{'threat check: nothing suspicious'})
+        $parts+=$(if($null -eq $State['ThreatDone']){'threat check running…'}elseif($found){'threat check: {0} to look at' -f $found}elseif($noThreat){'threat check: only partly done'}elseif($low){'threat check: {0} low-risk' -f $low}else{'threat check: nothing suspicious'})
         if(@($State.Quarantine).Count){ $parts+=('{0} in quarantine' -f @($State.Quarantine).Count) }
         $ui.Details.Text=('{0}  •  {1:T}' -f ($parts -join '  •  '),(Get-Date))
     }
@@ -703,9 +712,10 @@ function Start-YumSecurityLoad {
     $ui.Details.Text='Checking your protection and looking where malware hides…'
     Update-YumSecurityList -State $State
     Update-YumClamPanel -State $State
-    Start-YumSecurityJob -State $State -Work { param($a) @(Get-YumSecurityChecks) } -Done {
+    Start-YumSecurityJob -State $State -Work { param($a) $x=@(Get-YumSecurityChecks); $x; 'done' } -Done {
         param($st,$res)
-        $st.Checks=@($res | Where-Object { $null -ne $_ }); [void](Update-YumSecurityLive -State $st -Force)   # 5.29.3: the protection lines as they are now, not as they were when the check began
+        if(@($res | Where-Object { $_ -is [string] }).Count -eq 0){ $res=@($res)+@(New-YumSecurityRow 'Protection' 'Protection: the check broke off' 'Info' 'YUMRAM could not finish checking the protections of this PC.' 'Press Check again.' -NotMade) }   # 5.29.3 (D-041)
+        $st.Checks=@($res | Where-Object { $null -ne $_ -and $_ -isnot [string] }); [void](Update-YumSecurityLive -State $st -Force)   # 5.29.3: the protection lines as they are now, not as they were when the check began
     }
     # 5.25.0: camera / microphone / location history, and programs that accept connections from the network.
     Start-YumSecurityJob -State $State -Work { param($a) [pscustomobject]@{Privacy=@(Get-YumPrivacyRows);Exposure=@(Get-YumNetworkExposureRows)} } -Done {
@@ -713,9 +723,11 @@ function Start-YumSecurityLoad {
     }
     # 5.22.1: browser extensions - which ones did not come from the official store.
     Start-YumSecurityJob -State $State -Work { param($a) $x=@(Get-YumBrowserExtensions); $x; 'done' } -Done { param($st,$res) $st['ExtDone']=(@($res | Where-Object { $_ -is [string] }).Count -gt 0); $found=@($res | Where-Object { $null -ne $_ -and $_ -isnot [string] }); $st.Ext=@(@(ConvertTo-YumExtensionRows -Extensions $found)+@($(if(@($found | Where-Object { $_.Browser -ne 'Firefox' }).Count){ Get-YumExtListNoteRow }))); Update-YumSecurityList -State $st }
-    Start-YumSecurityJob -State $State -Work { param($a) @(Get-YumThreatFindings) } -Done {
+    Start-YumSecurityJob -State $State -Work { param($a) $x=@(Get-YumThreatFindings); $x; 'done' } -Done {
         param($st,$res)
-        $st.Threats=@($res | Where-Object { $null -ne $_ } | ForEach-Object { ConvertTo-YumThreatRow $_ })
+        # 5.29.3 (D-041): without 'done' the check broke off, and nothing found is no answer.
+        if(@($res | Where-Object { $_ -is [string] }).Count -eq 0){ $res=@($res)+@([pscustomobject]@{Severity='Unread';Where='Not checked';What='the check broke off';Why='';Path=''}) }
+        $st.Threats=@($res | Where-Object { $null -ne $_ -and $_ -isnot [string] } | ForEach-Object { ConvertTo-YumThreatRow $_ })
         if(-not $st.Threats.Count){ $st.Threats=@(New-YumSecurityRow 'Threat check' 'Threat check: nothing suspicious' 'Good' 'Startup entries, scheduled tasks, services, hidden WMI triggers, the hosts file, proxy settings and forced browser extensions look normal.' 'This is not a virus scan of your files - the button runs YUMRAM''s quick virus scan.' 'ownquick' 'Run a quick virus scan') }
         $st.ThreatDone=$true; Update-YumSecurityList -State $st
     }
@@ -723,6 +735,7 @@ function Start-YumSecurityLoad {
 
 function ConvertTo-YumThreatRow {
     param($F)
+    if([string]$F.Severity -eq 'Unread'){ return (New-YumSecurityRow 'Threat check' 'Threat check: not everything was checked' 'Info' ('Not checked: {0}. Something bad there would not be shown.' -f $F.What) $(if($F.What -match 'WMI' -and -not (Test-YumIsElevated)){'Start YUMRAM as administrator, then press Check again.'}else{'Press Check again. If it stays like this, restart the PC.'}) -NotMade) }
     $st=switch([string]$F.Severity){'High'{'Bad'};'Medium'{'Warning'};default{'Info'}}
     New-YumSecurityRow 'Threat check' ('{0}: {1}' -f $F.Where,$F.What) $st ('Looks suspicious: {0}.' -f $F.Why) $(if($F.Where -like 'Starts with Windows*' -or $F.Where -eq 'Startup folder'){'Turn it off in Startup apps (reversible), then scan the file with YUMRAM (Scan a folder). If you know the program, it is fine.'}elseif($F.Where -eq 'hosts file'){'Open the hosts file and remove the line if you did not add it (needs administrator).'}else{'If you do not recognise it, run a YUMRAM virus scan before removing anything.'}) $(if($F.Path){'openloc'}else{'ownquick'}) $(if($F.Path){'Show the file'}else{'Run a quick virus scan'}) $F
 }

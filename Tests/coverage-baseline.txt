@@ -157,7 +157,6 @@ Initialize-YumFileWatchType
 # Core\HealthCheck.ps1
 Get-YumHealthItemLegacyKey
 Get-YumHealthKnownPath
-Test-YumRestartPending
 # Core\Intelligence.ps1
 Apply-YumManualOrganizationToRecord
 Get-YumCachedExecutableIdentity
@@ -224,7 +223,6 @@ Get-YumCellWidth
 Get-YumExtensionName
 Get-YumFileSigner
 Get-YumJsonProp
-Get-YumPrivacyAccess
 Invoke-YumWingetRead
 # Core\Shredder.ps1
 Get-YumShredFiles
@@ -306,7 +304,6 @@ Get-YumBloatHistoryPath
 Get-YumBloatRegistryKey
 Get-YumBloatUndoPath
 Get-YumIdleProcesses
-Get-YumPresentDeviceClasses
 Open-YumBloatStorePage
 Read-YumBloatJson
 Test-YumBloatNeverRemove
@@ -322,7 +319,6 @@ Save-YumOwnScanState
 Stop-YumMemoryFindProcess
 Test-YumLastScanFindsRecheck
 Test-YumOwnScanEngine
-Get-YumOwnScanState
 # Core\YumVpn.ps1
 Get-YumVpnEngineFolder
 Get-YumOwnTunnelStatus
@@ -488,7 +484,6 @@ Stop-YumInventoryLoad
 Update-YumInventoryDetails
 Update-YumInventoryList
 Update-YumStartupExplanation
-Update-YumStartupList
 Update-YumInventoryCategoryBox
 # UI\Themes.ps1
 ConvertFrom-YumHsl

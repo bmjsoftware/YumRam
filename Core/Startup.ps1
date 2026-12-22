@@ -139,7 +139,8 @@ function Get-YumStartupApps {
     # Same places Task Manager lists (Run keys incl. 32-bit, Startup folders). RunOnce entries are one-shot
     # installers and are not shown by Windows either. -SkipExtras: leave out Store apps and sign-in tasks (the
     # Startup page loads those in the background - reading Task Scheduler and the Store can take seconds).
-    param([switch]$SkipExtras)
+    # -Unread (5.29.3, D-041): a list that gets the places Windows did not let YUMRAM read.
+    param([switch]$SkipExtras,[Collections.Generic.List[string]]$Unread)
     $hkcu=[Microsoft.Win32.Registry]::CurrentUser;$hklm=[Microsoft.Win32.Registry]::LocalMachine
     $sources=@(
         @{Hive=$hkcu;HiveName='HKCU';Key='Software\Microsoft\Windows\CurrentVersion\Run';Approved='Run';Scope='You'},
@@ -190,24 +191,24 @@ function Get-YumStartupApps {
                 $cmd=[string]$k.GetValue($n,'',[Microsoft.Win32.RegistryValueOptions]::None)
                 & $add $n $cmd (Get-YumStartupExePath -Command $cmd) $s.Hive $s.HiveName $s.Approved $s.Scope ('{0}\{1}' -f $s.HiveName,$s.Key)
             }
-        }catch{} finally{ if($null -ne $k){$k.Close()} }
+        }catch{ if($null -ne $Unread){ $Unread.Add('programs that start with Windows') } } finally{ if($null -ne $k){$k.Close()} }
     }
     foreach($f in @(@{Path=[Environment]::GetFolderPath('Startup');Hive=$hkcu;HiveName='HKCU';Scope='You'},@{Path=[Environment]::GetFolderPath('CommonStartup');Hive=$hklm;HiveName='HKLM';Scope='All users'})){
         try{
             if(-not (Test-Path -LiteralPath $f.Path)){continue}
-            foreach($file in @(Get-ChildItem -LiteralPath $f.Path -File -ErrorAction SilentlyContinue)){
+            foreach($file in @(Get-ChildItem -LiteralPath $f.Path -File -ErrorAction Stop)){
                 if($file.Name -ieq 'desktop.ini'){continue}
                 $target=if($file.Extension -ieq '.lnk'){Get-YumShortcutTarget -Path $file.FullName}else{$file.FullName}
                 & $add $file.Name $file.FullName $target $f.Hive $f.HiveName 'StartupFolder' $f.Scope $f.Path
             }
-        }catch{}
+        }catch{ if($null -ne $Unread){ $Unread.Add('the Startup folder') } }
     }
     # 5.15 review: Store apps that start with Windows (Task Manager lists them too) and third-party scheduled
     # tasks that run when you sign in (measured on the test PC: 7 Store entries and 13 tasks the page missed,
     # including vendor "sale" pop-up tasks).
     if(-not $SkipExtras){
-        try{ foreach($r in @(Get-YumStoreStartupTasks -ByPath $byPath)){ [void]$rows.Add($r) } }catch{}
-        try{ foreach($r in @(Get-YumSignInTasks -ByPath $byPath)){ [void]$rows.Add($r) } }catch{}
+        try{ foreach($r in @(Get-YumStoreStartupTasks -ByPath $byPath)){ [void]$rows.Add($r) } }catch{ if($null -ne $Unread){ $Unread.Add('Store apps') } }
+        try{ foreach($r in @(Get-YumSignInTasks -ByPath $byPath -Unread $Unread)){ [void]$rows.Add($r) } }catch{ if($null -ne $Unread){ $Unread.Add('scheduled tasks') } }
     }
     return @($rows.ToArray() | Sort-Object @{Expression={[int](-not $_.Enabled)}},@{Expression={-[double]$_.MemoryMB}},Friendly)
 }
@@ -263,10 +264,11 @@ function Get-YumStoreStartupTasks {
 
 function Get-YumSignInTasks {
     # Third-party scheduled tasks that run when you sign in (not under \Microsoft\). Disabled, never deleted.
-    param($ByPath=@{})
+    param($ByPath=@{},[Collections.Generic.List[string]]$Unread)
     $rows=New-Object System.Collections.Generic.List[object]
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().Name
-    foreach($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)){
+    $tasks=@(Get-ScheduledTask -ErrorAction SilentlyContinue); if(-not $tasks.Count -and $null -ne $Unread){ $Unread.Add('scheduled tasks') }   # Windows always has some
+    foreach($t in $tasks){
         try{
             if([string]$t.TaskPath -like '\Microsoft\*'){continue}
             if([string]$t.TaskName -eq 'YUMRAM' -and [string]$t.TaskPath -eq '\'){continue}   # YUMRAM's own no-prompt task: Settings > General

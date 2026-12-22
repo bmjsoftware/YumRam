@@ -455,22 +455,25 @@ function Get-YumWindowsBloatTweakRows {
 # (Manual = Windows still starts it the moment something asks for it), with the original value saved for exact Undo.
 # (2) Background programs with no window that sit idle (almost no CPU since they started) but hold memory.
 function Get-YumPresentDeviceClasses {
-    $c=@{}; try{ foreach($d in @(Get-CimInstance Win32_PnPEntity -ErrorAction Stop)){ $k=[string]$d.PNPClass; if($k){ $c[$k]=1+[int]$c[$k] } } }catch{}
+    # 5.29.3 (D-041): $null when Windows gave no list. An empty one read as "no Bluetooth, no card reader" on every PC.
+    $c=@{}; try{ foreach($d in @(Get-CimInstance Win32_PnPEntity -ErrorAction Stop)){ $k=[string]$d.PNPClass; if($k){ $c[$k]=1+[int]$c[$k] } } }catch{ return $null }
+    if(-not $c.Count){ return $null }
     return $c
 }
 function Get-YumIdleServiceTweaks {
     param([hashtable]$Classes=$null)
     if($null -eq $Classes){ $Classes=Get-YumPresentDeviceClasses }
-    $realPrinters=@(); try{ $realPrinters=@(Get-CimInstance Win32_Printer -ErrorAction Stop | Where-Object { [string]$_.Name -notmatch '(?i)Print to PDF|XPS Document Writer|OneNote|^Fax$|Send To|Snagit|Adobe PDF|PDF' }) }catch{}
+    $known=($null -ne $Classes); if(-not $known){ $Classes=@{} }   # no list: nothing is called missing
+    $printersRead=$false; $realPrinters=@(); try{ $realPrinters=@(Get-CimInstance Win32_Printer -ErrorAction Stop | Where-Object { [string]$_.Name -notmatch '(?i)Print to PDF|XPS Document Writer|OneNote|^Fax$|Send To|Snagit|Adobe PDF|PDF' }); $printersRead=$true }catch{}
     $locationOff=$false; try{ $locationOff=([string](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location' -ErrorAction Stop).Value -eq 'Deny') }catch{}
     $catalog=@(
-        @{Svc='Spooler';Name='Print Spooler - no printer connected';Need=($realPrinters.Count -eq 0);Suggest='Your call';Why='Print Spooler runs all the time for printing, but no real printer is set up on this PC (only Print to PDF / XPS). Set to start only when needed, it still starts by itself when you print - also to PDF.'}
-        @{Svc='Fax';Name='Fax service - no fax modem';Need=(-not $Classes.ContainsKey('Modem'));Suggest='Recommended';Why='Sends and receives faxes through a fax modem; this PC has none.'}
-        @{Svc='bthserv';Name='Bluetooth service - no Bluetooth on this PC';Need=(-not $Classes.ContainsKey('Bluetooth'));Suggest='Recommended';Why='Looks after Bluetooth devices; this PC has no Bluetooth radio.'}
-        @{Svc='SCardSvr';Name='Smart card service - no card reader';Need=(-not $Classes.ContainsKey('SmartCardReader'));Suggest='Recommended';Why='Reads smart cards (work or ID cards) through a card reader; none is connected.'}
-        @{Svc='ScDeviceEnum';Name='Smart card device enumeration - no card reader';Need=(-not $Classes.ContainsKey('SmartCardReader'));Suggest='Recommended';Why='Finds smart-card readers; none is connected.'}
-        @{Svc='WbioSrvc';Name='Biometric service - no fingerprint reader or face camera';Need=(-not $Classes.ContainsKey('Biometric'));Suggest='Your call';Why='Runs fingerprint readers and Windows Hello face cameras; this PC has neither.'}
-        @{Svc='SensrSvc';Name='Sensor monitoring - no sensors';Need=(-not $Classes.ContainsKey('Sensor'));Suggest='Your call';Why='Reads light and motion sensors (auto-brightness, rotation); this PC reports none.'}
+        @{Svc='Spooler';Name='Print Spooler - no printer connected';Need=($printersRead -and $realPrinters.Count -eq 0);Suggest='Your call';Why='Print Spooler runs all the time for printing, but no real printer is set up on this PC (only Print to PDF / XPS). Set to start only when needed, it still starts by itself when you print - also to PDF.'}
+        @{Svc='Fax';Name='Fax service - no fax modem';Need=($known -and -not $Classes.ContainsKey('Modem'));Suggest='Recommended';Why='Sends and receives faxes through a fax modem; this PC has none.'}
+        @{Svc='bthserv';Name='Bluetooth service - no Bluetooth on this PC';Need=($known -and -not $Classes.ContainsKey('Bluetooth'));Suggest='Recommended';Why='Looks after Bluetooth devices; this PC has no Bluetooth radio.'}
+        @{Svc='SCardSvr';Name='Smart card service - no card reader';Need=($known -and -not $Classes.ContainsKey('SmartCardReader'));Suggest='Recommended';Why='Reads smart cards (work or ID cards) through a card reader; none is connected.'}
+        @{Svc='ScDeviceEnum';Name='Smart card device enumeration - no card reader';Need=($known -and -not $Classes.ContainsKey('SmartCardReader'));Suggest='Recommended';Why='Finds smart-card readers; none is connected.'}
+        @{Svc='WbioSrvc';Name='Biometric service - no fingerprint reader or face camera';Need=($known -and -not $Classes.ContainsKey('Biometric'));Suggest='Your call';Why='Runs fingerprint readers and Windows Hello face cameras; this PC has neither.'}
+        @{Svc='SensrSvc';Name='Sensor monitoring - no sensors';Need=($known -and -not $Classes.ContainsKey('Sensor'));Suggest='Your call';Why='Reads light and motion sensors (auto-brightness, rotation); this PC reports none.'}
         @{Svc='lfsvc';Name='Geolocation service - location is turned off';Need=$locationOff;Suggest='Recommended';Why='Gives apps your location, but location is turned off in Windows settings.'}
         @{Svc='WMPNetworkSvc';Name='Windows Media Player network sharing';Need=$true;Suggest='Recommended';Why='Shares your Windows Media Player library with other devices on the network - rarely used.'}
         @{Svc='RemoteRegistry';Name='Remote Registry';Need=$true;Suggest='Recommended';Why='Lets other computers on the network change this PC''s settings. Not needed at home, and safer off.'}

@@ -32,7 +32,9 @@ function Update-YumStartupList {
     param([hashtable]$State,[string]$KeepName='')
     $ui=$State.Ui
     # 5.15: Run keys + Startup folders at once; Store apps and sign-in tasks come from a background read.
-    $all=@(Get-YumStartupApps -SkipExtras)+@($State['Extras'] | Where-Object { $null -ne $_ })
+    $no=New-Object Collections.Generic.List[string]   # 5.29.3 (D-041): what Windows did not let YUMRAM read is said, not left out
+    $all=@(Get-YumStartupApps -SkipExtras -Unread $no)+@($State['Extras'] | Where-Object { $null -ne $_ })
+    foreach($x in @($State['ExtrasUnread'])){ if($x){ $no.Add([string]$x) } }
     $impactMap=$null; try{ $impactMap=Get-YumStartupImpactMap }catch{}
     $apps=@($all | Sort-Object @{Expression={[int](-not $_.Enabled)}},@{Expression={-[double]$_.MemoryMB}},Friendly | ForEach-Object { ConvertTo-YumStartupRow -App $_ -Impact $impactMap })
     $State.Apps=$apps
@@ -46,6 +48,7 @@ function Update-YumStartupList {
     $ui.SumSuggest.Text=[string]@($on|Where-Object{$_.Suggestion -eq 'Turn off'}).Count
     $ready=$null; try{ $ready=Get-YumReadySummary }catch{}
     $ui.Details.Text=('{0} startup apps found • same list and on/off switch as Task Manager{2} • checked {1:T}' -f $apps.Count,(Get-Date),$(if($ready -and $ready.Text){' • '+$ready.Text}else{''}))
+    if($no.Count){ $ui.Details.Text=('Not checked: {0}. Press Check again. • {1}' -f ((@($no) | Select-Object -Unique) -join ', '),[string]$ui.Details.Text) }
     if($KeepName){ foreach($a in $apps){ if(('{0}|{1}|{2}' -f $a.HiveName,$a.ApprovedKey,$a.Name) -eq $KeepName){ $ui.Items.SelectedItem=$a; break } } }
     Update-YumStartupExplanation -State $State
 }
@@ -61,7 +64,10 @@ function Start-YumStartupExtras {
         $script:Yum=$Shared
         $byPath=@{}
         foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){ $path=$null;try{$path=$p.Path}catch{}; if([string]::IsNullOrWhiteSpace($path)){continue}; $k=$path.ToLowerInvariant(); if(-not $byPath.ContainsKey($k)){$byPath[$k]=[pscustomobject]@{Bytes=[int64]0;Count=0}}; $byPath[$k].Bytes+=[int64]$p.WorkingSet64;$byPath[$k].Count++ }
-        @(Get-YumStoreStartupTasks -ByPath $byPath)+@(Get-YumSignInTasks -ByPath $byPath)
+        $no=New-Object Collections.Generic.List[string]; $a=@(); $b=@()
+        try{ $a=@(Get-YumStoreStartupTasks -ByPath $byPath) }catch{ $no.Add('Store apps') }
+        try{ $b=@(Get-YumSignInTasks -ByPath $byPath -Unread $no) }catch{ $no.Add('scheduled tasks') }
+        [pscustomobject]@{Rows=@($a+$b);Unread=@($no)}
     }.ToString()).AddArgument($script:Yum).AddArgument([string]$script:Yum.Root)
     $State['ExtrasPs']=$ps;$State['ExtrasHandle']=$ps.BeginInvoke();$State['ExtrasKeep']=$KeepName
     $State.Ui.Details.Text='Also checking Store apps and tasks that run when you sign in…'
@@ -69,7 +75,7 @@ function Start-YumStartupExtras {
     $t.Add_Tick({param($s,$e)
         $st=$s.Tag; if(-not $st['ExtrasHandle'].IsCompleted -or (Test-YumNameProofBusy)){return}   # 5.29.3 (Q-113): the list below shows who signed what
         $s.Stop()
-        try{ $st['Extras']=@($st['ExtrasPs'].EndInvoke($st['ExtrasHandle'])) }catch{ $st['Extras']=@(); try{Write-YumLogException -Context 'Startup extras failed' -Exception $_.Exception}catch{} }
+        try{ $x=@($st['ExtrasPs'].EndInvoke($st['ExtrasHandle']))[-1]; $st['Extras']=@($x.Rows); $st['ExtrasUnread']=@($x.Unread) }catch{ $st['Extras']=@(); $st['ExtrasUnread']=@('Store apps and tasks that run when you sign in'); try{Write-YumLogException -Context 'Startup extras failed' -Exception $_.Exception}catch{} }
         try{$st['ExtrasPs'].Dispose()}catch{}; $st['ExtrasPs']=$null
         try{ Update-YumStartupList -State $st -KeepName ([string]$st['ExtrasKeep']) }catch{}
     })

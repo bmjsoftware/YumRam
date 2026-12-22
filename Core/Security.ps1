@@ -185,32 +185,36 @@ function Get-YumSecurityChecks {
     # 5.28.9 (TODO 170): off has its own Turn on button (the 'ransomon' action, Enable-YumRansomGuard).
     # 5.29.3 (Q-021): "On" only when the guard is really running (New-YumRansomGuardRow).
     try{ [void]$rows.Add((New-YumRansomGuardRow)) }catch{}
+    # 5.29.3 (D-041): a check that failed used to leave its line out, and Health check then said "Protection is on". Now it says so.
+    $none={ param([string]$Area,[string]$Name) [void]$rows.Add((New-YumSecurityRow $Area $Name 'Info' 'Not checked: Windows gave YUMRAM no answer.' 'Press Check again. If it stays like this, restart the PC.' -NotMade)) }
     # --- Firewall
     try{
         $fw=@(Get-NetFirewallProfile -ErrorAction Stop)
         $off=@($fw | Where-Object { -not $_.Enabled } | ForEach-Object { [string]$_.Name })
         # 5.29.3: the switches say "on" even when the firewall's service has been stopped, and then nothing is blocked.
         $svc=$null; try{ $svc=[string](Get-Service -Name MpsSvc -ErrorAction Stop).Status }catch{}
-        if(-not $off.Count -and $svc -and $svc -ne 'Running'){ [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' 'Bad' 'Not running: it is switched on, but Windows'' firewall service is stopped.' 'Restart the PC. If it says this again, open the firewall settings: they show what is wrong.' 'open:windowsdefender://network' 'Open firewall settings')) } else {
+        if(-not $fw.Count){ throw 'no profiles' }
+        if(-not $off.Count -and -not $svc){ [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' 'Info' 'Switched on. Windows did not say whether it is running.' 'Press Check again.' 'open:windowsdefender://network' 'Open firewall settings' -NotMade)) }
+        elseif(-not $off.Count -and $svc -ne 'Running'){ [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' 'Bad' 'Not running: it is switched on, but Windows'' firewall service is stopped.' 'Restart the PC. If it says this again, open the firewall settings: they show what is wrong.' 'open:windowsdefender://network' 'Open firewall settings')) } else {
         [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' $(if($off.Count){'Bad'}else{'Good'}) $(if($off.Count){'Off for: '+($off -join ', ')+'.'}else{'On for every network (home, work and public Wi-Fi).'}) $(if($off.Count){'Turn it back on - it blocks attacks from the network.'}else{''}) 'open:windowsdefender://network' 'Open firewall settings')) }
-    }catch{}
+    }catch{ & $none 'Protection' 'Firewall' }
     # --- Administrator prompts
     try{
         $sys=Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction Stop
-        $uac=[int]$sys.EnableLUA; $level=[int]$sys.ConsentPromptBehaviorAdmin
+        $uac=[int]$sys.EnableLUA; $level=$(if($null -ne $sys.PSObject.Properties['ConsentPromptBehaviorAdmin']){[int]$sys.ConsentPromptBehaviorAdmin}else{5})
         $st=if($uac -ne 1){'Bad'}elseif($level -eq 0){'Bad'}else{'Good'}
         [void]$rows.Add((New-YumSecurityRow 'Windows' 'Administrator prompts (UAC)' $st $(if($uac -ne 1){'Off: any program can change Windows without asking.'}elseif($level -eq 0){'Set to "never notify": programs get administrator rights silently.'}else{'On: programs must ask before changing Windows.'}) $(if($st -ne 'Good'){'Set User Account Control back to the default level.'}else{''}) 'open:useraccountcontrolsettings' 'Open the setting'))
-    }catch{}
+    }catch{ & $none 'Windows' 'Administrator prompts (UAC)' }
     # --- Secure Boot, disk encryption, memory integrity
     try{ $sb=(Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -ErrorAction Stop).UEFISecureBootEnabled
-         [void]$rows.Add((New-YumSecurityRow 'Windows' 'Secure Boot' $(if([int]$sb -eq 1){'Good'}else{'Warning'}) $(if([int]$sb -eq 1){'On: only signed software can start before Windows (stops boot-level malware).'}else{'Off: turn it on in the BIOS/UEFI settings.'}))) }catch{}
+         [void]$rows.Add((New-YumSecurityRow 'Windows' 'Secure Boot' $(if([int]$sb -eq 1){'Good'}else{'Warning'}) $(if([int]$sb -eq 1){'On: only signed software can start before Windows (stops boot-level malware).'}else{'Off: turn it on in the BIOS/UEFI settings.'}))) }catch [Management.Automation.ItemNotFoundException]{}catch{ & $none 'Windows' 'Secure Boot' }   # not there: an older PC without it
     try{
         $shell=New-Object -ComObject Shell.Application
         $bl=$shell.NameSpace(($env:SystemDrive+'\')).Self.ExtendedProperty('System.Volume.BitLockerProtection')
         # 1 = on, 2 = off, 3 = encrypting/decrypting or suspended, $null = not available on this edition/PC.
         $txt=switch([int]$bl){1{'On: the Windows drive is encrypted - a stolen laptop does not give your files away.'};3{'Paused or in progress.'};2{'Off: anyone with the drive can read your files.'};default{'Not available on this PC.'}}
         [void]$rows.Add((New-YumSecurityRow 'Windows' 'Disk encryption' $(switch([int]$bl){1{'Good'};2{'Warning'};default{'Info'}}) $txt $(if([int]$bl -eq 2){'Laptops: turn on Device encryption / BitLocker (Settings > Privacy & security). Keep the recovery key somewhere safe.'}else{''}) 'open:ms-settings:deviceencryption' 'Open the setting'))
-    }catch{}
+    }catch{ & $none 'Windows' 'Disk encryption' }
     try{
         $hv=Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -ErrorAction SilentlyContinue
         $on2=($null -ne $hv -and [int]$hv.Enabled -eq 1)
@@ -220,7 +224,7 @@ function Get-YumSecurityChecks {
     }catch{}
     # --- Network exposure
     try{ $rdp=[int](Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop).fDenyTSConnections
-         [void]$rows.Add((New-YumSecurityRow 'Network' 'Remote Desktop' $(if($rdp -eq 0){'Warning'}else{'Good'}) $(if($rdp -eq 0){'On: this PC accepts remote sign-ins from the network.'}else{'Off: nobody can sign in to this PC remotely.'}) $(if($rdp -eq 0){'Turn it off unless you use it (scammers and attackers target it).'}else{''}) $(if($rdp -eq 0){'open:ms-settings:remotedesktop'}else{''}) $(if($rdp -eq 0){'Open the setting'}else{''}))) }catch{}
+         [void]$rows.Add((New-YumSecurityRow 'Network' 'Remote Desktop' $(if($rdp -eq 0){'Warning'}else{'Good'}) $(if($rdp -eq 0){'On: this PC accepts remote sign-ins from the network.'}else{'Off: nobody can sign in to this PC remotely.'}) $(if($rdp -eq 0){'Turn it off unless you use it (scammers and attackers target it).'}else{''}) $(if($rdp -eq 0){'open:ms-settings:remotedesktop'}else{''}) $(if($rdp -eq 0){'Open the setting'}else{''}))) }catch{ & $none 'Network' 'Remote Desktop' }
     try{ $smb=Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mrxsmb10' -ErrorAction SilentlyContinue
          if($null -ne $smb){ [void]$rows.Add((New-YumSecurityRow 'Network' 'Old file sharing (SMBv1) on this PC' $(if([int]$smb.Start -ne 4){'Bad'}else{'Good'}) $(if([int]$smb.Start -ne 4){'This PC''s own setting: SMBv1 is installed and can run - the old protocol WannaCry spread through. (Read from Windows on this PC only.)'}else{'SMBv1 is installed but disabled.'}) $(if([int]$smb.Start -ne 4){'Remove "SMB 1.0/CIFS File Sharing Support" in Windows Features.'}else{''}))) } }catch{}
     # --- Updates
@@ -228,7 +232,8 @@ function Get-YumSecurityChecks {
         $last=@(Get-HotFix -ErrorAction Stop | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1)
         if($last.Count){ $days=[int]((Get-Date)-[datetime]$last[0].InstalledOn).TotalDays
             [void]$rows.Add((New-YumSecurityRow 'Windows' 'Windows updates' $(if($days -gt 60){'Bad'}elseif($days -gt 35){'Warning'}else{'Good'}) ('Last update installed {0} ({1} days ago).' -f ([datetime]$last[0].InstalledOn).ToString('d MMM yyyy'),$days) $(if($days -gt 35){'Open Windows Update and install what is waiting - most attacks use holes that updates already fixed.'}else{''}) 'open:ms-settings:windowsupdate' 'Open Windows Update')) }
-    }catch{}
+        else{ & $none 'Windows' 'Windows updates' }
+    }catch{ & $none 'Windows' 'Windows updates' }
     # --- VPN
     foreach($r in @(Get-YumVpnStatus)){ [void]$rows.Add($r) }
     return $rows.ToArray()
@@ -374,7 +379,9 @@ function Get-YumExeFromCommand {
 
 function Get-YumThreatFindings {
     # Looks where malware hides. Returns findings with Severity (High / Medium / Low), Where, What, Why. Read-only.
-    $out=New-Object System.Collections.Generic.List[object]
+    # 5.29.3 (D-041): one with Severity "Unread" names the places that could not be read: nothing found there is no answer.
+    $out=New-Object System.Collections.Generic.List[object]; $unread=New-Object System.Collections.Generic.List[string]
+    function Add-Unread([string]$What){ if(-not $unread.Contains($What)){ [void]$unread.Add($What) } }
     function Add-Finding([string]$Sev,[string]$Where,[string]$What,[string]$Why,[string]$Path=''){ [void]$out.Add([pscustomobject]@{Severity=$Sev;Where=$Where;What=$What;Why=$Why;Path=$Path}) }
     # 1. Run / RunOnce keys and Startup folders (T1547.001).
     foreach($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run','HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce','HKLM:\Software\Microsoft\Windows\CurrentVersion\Run','HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'){
@@ -386,18 +393,19 @@ function Get-YumThreatFindings {
                 if($why){ $exe=Get-YumExeFromCommand $cmd; $sig=if([IO.File]::Exists($exe)){Get-YumFileSigner $exe}else{''}
                     Add-Finding $(if($sig){'Low'}else{'High'}) ('Starts with Windows ({0})' -f ($k -replace '^HK(CU|LM):\\Software\\','')) ('{0}: {1}' -f $p.Name,$cmd) ($why+$(if($sig){" - but it is signed by $sig"}else{' and it is not signed'})) $exe }
             }
-        }catch{}
+        }catch [Management.Automation.ItemNotFoundException]{}catch{ Add-Unread 'programs that start with Windows' }
     }
     foreach($dir in @([Environment]::GetFolderPath('Startup'),[Environment]::GetFolderPath('CommonStartup'))){
         try{ foreach($f in [IO.Directory]::GetFiles($dir)){
             $ext=[IO.Path]::GetExtension($f).ToLowerInvariant()
             if($ext -in '.vbs','.js','.jse','.wsf','.hta','.ps1','.bat','.cmd','.scr'){ Add-Finding 'Medium' 'Startup folder' ([IO.Path]::GetFileName($f)) 'a script that runs at every sign-in (normal programs use shortcuts here)' $f }
-            elseif($ext -eq '.lnk'){ try{ $t=(New-Object -ComObject WScript.Shell).CreateShortcut($f); $why=Test-YumThreatCommand ('"{0}" {1}' -f $t.TargetPath,$t.Arguments); if($why){ Add-Finding 'High' 'Startup folder' ([IO.Path]::GetFileName($f)) $why $t.TargetPath } }catch{} }
-        } }catch{}
+            elseif($ext -eq '.lnk'){ try{ $t=(New-Object -ComObject WScript.Shell).CreateShortcut($f); $why=Test-YumThreatCommand ('"{0}" {1}' -f $t.TargetPath,$t.Arguments); if($why){ Add-Finding 'High' 'Startup folder' ([IO.Path]::GetFileName($f)) $why $t.TargetPath } }catch{ Add-Unread 'shortcuts in the Startup folder' } }
+        } }catch [IO.DirectoryNotFoundException]{}catch{ if($dir){ Add-Unread 'the Startup folder' } }
     }
     # 2. Scheduled tasks outside Microsoft's own folder (T1053.005).
     try{
-        foreach($t in @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskPath -notlike '\Microsoft\*' -and $_.State -ne 'Disabled' })){
+        $tasks=@(Get-ScheduledTask -ErrorAction SilentlyContinue); if(-not $tasks.Count){ Add-Unread 'scheduled tasks' }   # Windows always has some
+        foreach($t in @($tasks | Where-Object { $_.TaskPath -notlike '\Microsoft\*' -and $_.State -ne 'Disabled' })){
             foreach($a in @($t.Actions)){
                 if(-not $a.PSObject.Properties['Execute']){continue}
                 $cmd=('"{0}" {1}' -f [Environment]::ExpandEnvironmentVariables([string]$a.Execute),[string]$a.Arguments); $why=Test-YumThreatCommand $cmd
@@ -405,7 +413,7 @@ function Get-YumThreatFindings {
                     Add-Finding $(if($sig){'Low'}else{'High'}) 'Scheduled task' ('{0}{1}' -f $t.TaskPath,$t.TaskName) ($why+$(if($sig){" - signed by $sig"}else{''})) $exe }
             }
         }
-    }catch{}
+    }catch{ Add-Unread 'scheduled tasks' }
     # 3. Services running from user / temp folders (T1543.003).
     try{
         foreach($s in @(Get-CimInstance -ClassName Win32_Service -ErrorAction Stop)){
@@ -415,7 +423,7 @@ function Get-YumThreatFindings {
                 Add-Finding $(if($sig){'Low'}else{'High'}) 'Windows service' ('{0} ({1})' -f $s.DisplayName,$s.Name) ('a service that runs from a user or temporary folder'+$(if($sig){" - signed by $sig"}else{' and is not signed'})) $exe
             }
         }
-    }catch{}
+    }catch{ Add-Unread 'services' }
     # 4. WMI event subscriptions that run commands or scripts (T1546.003) - almost never legitimate on a home PC.
     try{
         foreach($c in @(Get-CimInstance -Namespace 'root/subscription' -ClassName __EventConsumer -ErrorAction Stop)){
@@ -426,7 +434,7 @@ function Get-YumThreatFindings {
                 Add-Finding 'High' 'Hidden WMI trigger' ('{0}: {1}' -f $c.Name,$what) 'a hidden trigger that runs a command by itself - a classic way malware survives restarts'
             }
         }
-    }catch{}
+    }catch{ Add-Unread 'hidden WMI triggers' }
     # 5. Hosts file redirecting well-known sites.
     try{
         $hosts=Join-Path $env:windir 'System32\drivers\etc\hosts'
@@ -440,19 +448,20 @@ function Get-YumThreatFindings {
                 }
             }
         }
-    }catch{}
+    }catch [IO.FileNotFoundException]{}catch{ Add-Unread 'the hosts file' }
     # 6. A proxy or proxy script set for your account (redirects all web traffic).
     try{
         $is=Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction Stop
-        if([int]$is.ProxyEnable -eq 1 -and [string]$is.ProxyServer){ Add-Finding 'Medium' 'Web proxy' ([string]$is.ProxyServer) 'all your web traffic goes through this proxy - fine if you or your work set it up, a hijack if not' }
+        if($is.PSObject.Properties['ProxyEnable'] -and [int]$is.ProxyEnable -eq 1 -and $is.PSObject.Properties['ProxyServer'] -and [string]$is.ProxyServer){ Add-Finding 'Medium' 'Web proxy' ([string]$is.ProxyServer) 'all your web traffic goes through this proxy - fine if you or your work set it up, a hijack if not' }
         if($is.PSObject.Properties['AutoConfigURL'] -and [string]$is.AutoConfigURL){ Add-Finding 'Medium' 'Web proxy script' ([string]$is.AutoConfigURL) 'a script decides where your web traffic goes - fine at work, a hijack at home' }
-    }catch{}
+    }catch [Management.Automation.ItemNotFoundException]{}catch{ Add-Unread 'proxy settings' }
     # 7. Browser policies that force extensions (adware installs itself this way).
     foreach($pk in 'HKLM:\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist','HKCU:\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist','HKLM:\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallForcelist','HKCU:\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallForcelist','HKLM:\SOFTWARE\Policies\BraveSoftware\Brave\ExtensionInstallForcelist'){
         try{ $p=Get-ItemProperty -Path $pk -ErrorAction Stop
-             foreach($v in $p.PSObject.Properties){ if($v.Name -like 'PS*'){continue}; Add-Finding 'Medium' ('Browser policy ({0})' -f $(if($pk -match 'Edge'){'Edge'}elseif($pk -match 'Brave'){'Brave'}else{'Chrome'})) ([string]$v.Value) 'an extension the browser is forced to install and you cannot remove - adware does this; fine only on a work PC' } }catch{}
+             foreach($v in $p.PSObject.Properties){ if($v.Name -like 'PS*'){continue}; Add-Finding 'Medium' ('Browser policy ({0})' -f $(if($pk -match 'Edge'){'Edge'}elseif($pk -match 'Brave'){'Brave'}else{'Chrome'})) ([string]$v.Value) 'an extension the browser is forced to install and you cannot remove - adware does this; fine only on a work PC' } }catch [Management.Automation.ItemNotFoundException]{}catch{ Add-Unread 'browser policies' }
     }
-    return @($out.ToArray() | Sort-Object @{Expression={ switch($_.Severity){'High'{0};'Medium'{1};default{2}} }})
+    if($unread.Count){ Add-Finding 'Unread' 'Not checked' ($unread -join ', ') 'Windows did not let YUMRAM read this' }
+    return @($out.ToArray() | Sort-Object @{Expression={ switch($_.Severity){'High'{0};'Medium'{1};'Unread'{3};default{2}} }})
 }
 
 # ------------------------------------------------------------------ 5.22.1: browser extension audit
@@ -930,7 +939,8 @@ function Format-YumAgo {
 function Get-YumPrivacyAccess {
     # Windows records when each app last used a sensitive device (Settings > Privacy & security > Camera / Microphone /
     # Location > "Recent activity"). One entry per app (newest), with whether it is using it right now.
-    param([string]$Capability)
+    # -Unread (5.29.3, D-041): a list that gets the capability's name when Windows did not let YUMRAM read the record.
+    param([string]$Capability,[Collections.Generic.List[string]]$Unread)
     $base='HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\'+$Capability
     $out=@{}
     $add={ param([string]$App,[string]$Path,$Props)
@@ -955,7 +965,7 @@ function Get-YumPrivacyAccess {
                 & $add $app '' $p
             }
         }
-    }catch{}
+    }catch [Management.Automation.ItemNotFoundException]{}catch{ if($null -ne $Unread){ $Unread.Add($Capability) } }
     return @($out.Values | Sort-Object Last -Descending)
 }
 function Test-YumOddProgramPlace {
@@ -971,7 +981,8 @@ function Test-YumOddProgramPlace {
 function Get-YumPrivacyRows {
     $rows=@()
     foreach($c in @(@{Cap='webcam';Name='Camera';Url='ms-settings:privacy-webcam'},@{Cap='microphone';Name='Microphone';Url='ms-settings:privacy-microphone'},@{Cap='location';Name='Location';Url='ms-settings:privacy-location'})){
-        $apps=@(Get-YumPrivacyAccess -Capability $c.Cap)
+        $no=New-Object Collections.Generic.List[string]; $apps=@(Get-YumPrivacyAccess -Capability $c.Cap -Unread $no)
+        if($no.Count){ $rows+=New-YumSecurityRow -Area 'Privacy' -Name ('{0}: not checked' -f $c.Name) -State 'Info' -Text 'Windows did not let YUMRAM read which apps used it.' -Advice 'Press Check again, or look in Windows'' privacy settings.' -Action ('open:'+$c.Url) -ActionText ('Open {0} privacy settings ›' -f $c.Name.ToLower()) -NotMade; continue }
         $now=@($apps | Where-Object { $_.InUse })
         $odd=@($apps | Where-Object { Test-YumOddProgramPlace $_.Path })
         $recent=@($apps | Where-Object { ((Get-Date)-$_.Last).TotalDays -le 30 })
@@ -1011,7 +1022,7 @@ function Get-YumNetworkExposure {
 function Get-YumNetworkExposureRows {
     param([object[]]$Listeners=$null)
     $ex=$(if($PSBoundParameters.ContainsKey('Listeners')){ Get-YumNetworkExposure -Listeners $Listeners }else{ Get-YumNetworkExposure })
-    if($null -eq $ex){ return @() }
+    if($null -eq $ex){ return @(New-YumSecurityRow -Area 'Network' -Name 'This PC: open connections not checked' -State 'Info' -Text 'Windows gave YUMRAM no list of programs that accept connections from the network.' -Advice 'Press Check again.' -NotMade) }   # 5.29.3 (D-041)
     $ex=@($ex)
     if(-not $ex.Count){ return @(New-YumSecurityRow -Area 'Network' -Name 'This PC: no program accepts connections from the network' -State 'Good' -Text 'Only Windows'' own services are listening (local check of this PC).' -Advice 'Nothing to do - other computers cannot connect to your programs.') }
     # 5.28.6 (GitHub #38): a program whose path Windows does not show (a SYSTEM service, without administrator) is not
