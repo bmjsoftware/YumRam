@@ -130,7 +130,7 @@ try{
     $script:askedNames=@(); Assert-That ((Confirm-YumExitWithPausedPrograms -Ask $ask) -and $script:askedNames.Count -eq 0) 'With nothing paused, exiting asks nothing.'
     Assert-That (@(Get-YumRansomPausedNow).Count -eq 0) 'Nothing is listed as paused any more.'
     $tray=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Tray.ps1')); $mwx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')); $rgx=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\RansomGuard.ps1'))
-    Assert-That ($tray.Contains('$go=Confirm-YumExitWithPausedPrograms }catch{}; if($go){ Exit-YumApp -Reason ''tray menu'' }') -and $mwx.Contains("elseif(-not [bool]`$script:Yum['ExitRequested'] -and -not (Confirm-YumExitWithPausedPrograms)){ `$e.Cancel=`$true }")) 'The tray''s Exit and a real window close both ask first.'
+    Assert-That ($tray.Contains('$go=((Confirm-YumExitWithPausedPrograms) -and (Confirm-YumExitWhileWiping)) }catch{}; if($go){ Exit-YumApp -Reason ''tray menu'' }') -and $mwx.Contains("elseif(-not [bool]`$script:Yum['ExitRequested'] -and -not ((Confirm-YumExitWithPausedPrograms) -and (Confirm-YumExitWhileWiping))){ `$e.Cancel=`$true }")) 'The tray''s Exit and a real window close both ask first.'
     Assert-That ($rgx.Contains('A suspicious program is still paused: {0}') -and $rgx.Contains('Content="End it"') -and $rgx.Contains('Content="Let it carry on"') -and $rgx.Contains('Content="Keep it paused and close"') -and $rgx.Contains('Content="Don''t close"')) 'The exit question offers End, carry on, keep paused and close, and don''t close.'
     [void][YumScan.RansomGuard]::Resume($k4.Id)
     # The guard switched off with an alarm not yet asked: it is kept and asked (the program stays paused).
