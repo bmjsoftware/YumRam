@@ -62,6 +62,12 @@
   checking that the page is there. If it isn't, you get a web search with the full name. YUMRAM also shows the newest BIOS
   ASUS lists for these boards. MSI, ASRock and Acer: the button now looks for your model instead of a general page or an
   internal code.
+- **Reset in Settings no longer turns "Look up unknown programs online" on.** That switch is off unless you turn it on, but
+  Reset on the "Privacy and data" page, or for all pages, followed by Apply switched it on. Reset now always uses the values
+  YUMRAM comes with. If the switch is on when you update, YUMRAM turns it off and asks you once; nothing is looked up before
+  you answer.
+- **Settings keeps every number you pick.** A few values, such as 30 seconds between cleanups or 3 programs per round, went
+  back to YUMRAM's own value at the next start.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

@@ -21,7 +21,7 @@ Assert-That (([regex]::Matches($cl,'ReclaimRequest\)\{\$stopReason=')).Count -ge
 
 # Settings: GPU interval matches the worker minimum; tray and timing apply live.
 $dl=Get-Content -Raw (Join-Path $root 'UI\Dialogs.ps1')
-Assert-That ($dl -match "GPUIntervalSeconds=@\(\`$u.GpuInterval.Text,5,60\)" -and $dl -match "GpuInterval='5'") 'GPU interval must default to 5 and accept 5-60 s.'
+Assert-That ($dl -match "GPUIntervalSeconds=@\(\`$u.GpuInterval.Text,5,60\)" -and $dl -match "GpuInterval='GPUIntervalSeconds'" -and [double](Get-Content -Raw (Join-Path $root 'Config\default-config.json') | ConvertFrom-Json).GPUIntervalSeconds -eq 5) 'GPU interval must default to 5 and accept 5-60 s.'
 Assert-That ($dl -match 'Initialize-YumTray' -and $dl -match 'Remove-YumTray' -and $dl -match 'Stop-YumMonitoring;Start-YumMonitoring') 'Settings must apply tray and sampling changes live.'
 $mw=Get-Content -Raw (Join-Path $root 'UI\MainWindow.ps1')
 Assert-That ($mw -match 'Ui\.Mode\.Text=\(\[string\]\$script:Yum\.Config\.Mode\)') 'Sidebar mode badge must follow config changes.'

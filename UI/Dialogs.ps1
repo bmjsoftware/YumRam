@@ -22,7 +22,7 @@ function Show-YumMessage {
 function Show-YumConfirmOption {
     # 5.28.4 (GitHub #21): a question with one tick box. Returns @{Ok=$true/$false; Checked=$true/$false}.
     # Falls back to Windows' message box (tick box on) if the window cannot be built.
-    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message,[string]$Option,[string]$OptionNote='',[bool]$Checked=$true,[string]$OkText='OK',[string]$CancelText='',[switch]$Warning)   # 5.28.7: no -Option = a plain two-button question
+    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message,[string]$Option,[string]$OptionNote='',[bool]$Checked=$true,[string]$OkText='OK',[string]$CancelText='',[switch]$Warning,[switch]$DefaultCancel)   # 5.28.7: no -Option = a plain two-button question; 5.29.3: -DefaultCancel = Enter alone never says yes
     try{
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ConfirmOption.xaml')
         $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
@@ -36,12 +36,13 @@ function Show-YumConfirmOption {
         if($Warning){ $i=$w.FindName('Icon'); $i.Text=[string][char]0xE7BA; try{ $i.Foreground=$w.FindResource('Warning') }catch{} }
         $ok=$w.FindName('Ok'); $ok.Content=$OkText; $ok.Tag=$w
         $ok.Add_Click({param($s,$e) $s.Tag.DialogResult=$true })
+        if($DefaultCancel){ $ok.IsDefault=$false; $no=$w.FindName('Cancel'); $no.IsDefault=$true; [void]$no.Focus() }
         try{ $w.Owner=$script:Yum.Window }catch{}
         $res=$w.ShowDialog()
         return [pscustomobject]@{Ok=[bool]$res;Checked=[bool]$w.FindName('Option').IsChecked}
     }catch{
         try{ Write-YumLogException -Context 'Question window failed' -Exception $_.Exception }catch{}
-        $a=[System.Windows.MessageBox]::Show($script:Yum.Window,(($Heading,$Message,$Option) -join "`n`n"),$Title,[System.Windows.MessageBoxButton]::OKCancel,$(if($Warning){[System.Windows.MessageBoxImage]::Warning}else{[System.Windows.MessageBoxImage]::Question}))
+        $a=[System.Windows.MessageBox]::Show($script:Yum.Window,(($Heading,$Message,$Option) -join "`n`n"),$Title,[System.Windows.MessageBoxButton]::OKCancel,$(if($Warning){[System.Windows.MessageBoxImage]::Warning}else{[System.Windows.MessageBoxImage]::Question}),$(if($DefaultCancel){[System.Windows.MessageBoxResult]::Cancel}else{[System.Windows.MessageBoxResult]::OK}))
         return [pscustomobject]@{Ok=($a -eq [System.Windows.MessageBoxResult]::OK);Checked=$Checked}
     }
 }
@@ -615,6 +616,29 @@ function Initialize-YumSettingsShell {
     Update-YumSettingsUnsaved -State $State
 }
 
+# The boxes with a number in Settings, and the setting each one shows.
+$script:YumSettingsBoxes=[ordered]@{MinimumAvailable='MinimumAvailableGB';CleanupTarget='CleanupTargetAvailableGB';Hysteresis='TargetHysteresisGB';CleanInterval='MinimumCleanIntervalSeconds';ProcessCooldown='ProcessCooldownSeconds';TelemetryInterval='TelemetryIntervalSeconds';GpuInterval='GPUIntervalSeconds';GameInterval='GameDetectionIntervalSeconds';SafePressure='SafePressurePercent';BalancedPressure='BalancedPressurePercent';AggressivePressure='AggressivePressurePercent';SafePass='SafeProcessesPerPass';BalancedPass='BalancedProcessesPerPass';AggressivePass='AggressiveProcessesPerPass';ScannerMaxItems='ScannerMaxItems'}
+# The switches whose box simply shows a setting.
+$script:YumSettingsSwitches=@('AutoDetectGames','ProtectGame','AutoCleanOnGameStart','GameStandbyGuard','StartMonitoringAutomatically','EnableSystemScanner','EnableOnlineResearch','ShowTrayIcon','MinimizeToTray','CloseToBackground','MiniBarOnMinimize','UpdateCheckEnabled','UpdateAutoInstall','GlobalHotkeyEnabled','CpuBalanceEnabled','CpuCareStrongOnBattery','CpuCareAdaptive','CommunityShareResults','GamePowerMode')
+
+function Set-YumSettingsDefaults {
+    # Reset: fills the boxes with the values YUMRAM comes with, read from Config\default-config.json. 5.29.3 (Q-038): they were
+    # typed in a second time here, and that copy turned "Look up unknown programs online" on although it comes switched off.
+    # Not touched: theme, administrator choice, "Start YUMRAM when I sign in". Nothing is saved until Apply.
+    param($Ui,$Defaults=(New-YumConfigFromDefaults))
+    $u=$Ui; $d=$Defaults
+    foreach($k in $script:YumSettingsBoxes.Keys){ $u[$k].Text=[string]$d[$script:YumSettingsBoxes[$k]] }
+    foreach($k in $script:YumSettingsSwitches){ if($null -ne $u[$k]){ $u[$k].IsChecked=[bool]$d[$k] } }
+    $u.EnableOptionalBackground.IsChecked=([bool]$d['EnableOptionalBackgroundCleanup'] -and [bool]$d['AutoCloseOptionalApps']); $u.EnableOptionalServices.IsChecked=[bool]$d['EnableOptionalServiceCleanup']
+    foreach($k in 'Mode','CpuCareLevel'){ if($null -eq $u[$k]){ continue }; $items=@($u[$k].Items); for($i=0;$i -lt $items.Count;$i++){ if([string]$items[$i].Tag -eq [string]$d[$k]){ $u[$k].SelectedIndex=$i; break } } }
+    $u.GamePriority.SelectedIndex=[math]::Max(0,[array]::IndexOf(@('KeepExisting','Normal','AboveNormal','High'),[string]$d['GamePriority']))
+    if($null -ne $u.GlobalHotkey){ $u.GlobalHotkey.Text=[string]$d['GlobalHotkey'] }
+    if($null -ne $u.CpuSystemPercent){ $u.CpuSystemPercent.Text=[string]$d['CpuBalanceSystemPercent']; $u.CpuProcessPercent.Text=[string]$d['CpuBalanceProcessPercent']; $u.CpuExclusions.Text=(@($d['CpuBalanceExclusions']) -join ', ') }
+    if($null -ne $u.GamePowerPlanBattery){ try{ $u.GamePowerPlanBattery.SelectedIndex=0 }catch{} }
+    try{ $u.Validation.Foreground=$u.Validation.TryFindResource('Warning') }catch{}
+    $u.Validation.Text='Defaults loaded. Press Apply to save them.'
+}
+
 function Reset-YumSettingsPage {
     # 5.28.4 (GitHub #23): Reset asks first, and can reset only the page you are on. Nothing is saved until Apply.
     param($State)
@@ -690,9 +714,7 @@ function Show-YumSettings {
         $names=@('MinimumAvailable','CleanupTarget','Hysteresis','CleanInterval','ProcessCooldown','Mode','TelemetryInterval','GpuInterval','GameInterval','SafePressure','BalancedPressure','AggressivePressure','SafePass','BalancedPass','AggressivePass','AutoDetectGames','ProtectGame','AutoCleanOnGameStart','GameStandbyGuard','GamePriority','GamePowerMode','GamePowerHint','GamePowerPlan','GamePowerPlanBattery','GamePowerBatteryRow','GamePowerNow','EnableOptionalBackground','EnableOptionalServices','StartMonitoringAutomatically','ScannerMaxItems','EnableSystemScanner','EnableOnlineResearch','ShowTrayIcon','MinimizeToTray','CloseToBackground','MiniBarOnMinimize','GlobalHotkeyEnabled','GlobalHotkey','HotkeyState','CpuBalanceEnabled','CpuSystemPercent','CpuProcessPercent','CpuExclusions','CpuCareLevel','CpuCareStrongOnBattery','CpuProfileText','CpuCareAdaptive','CpuKnowledgeText','CpuBench','CommunityShareResults','CommunityLastShared','CommunityReAsk','CommunityShareNow','VirusTotalKey','VirusTotalKeyText','ElevationMode','ElevationHint','StartWithWindows','UpdateCheckEnabled','UpdateAutoInstall','Validation','Apply','Reset','Close','MemoryGoalAutoNote','GameCpuProfilesOpen','GameCpuProfilesNow','GamePlayOpen','GamePlayNow','GameSessionsDelete','GameSessionsNow','GameNotGamesRow','GameNotGamesClear','GameNotGamesNow')
         $ui=@{};foreach($n in $names){$ui[$n]=$window.FindName($n)}
         $cfg=$script:Yum.Config
-        foreach($pair in @(
-            @('MinimumAvailable','MinimumAvailableGB'),@('CleanupTarget','CleanupTargetAvailableGB'),@('Hysteresis','TargetHysteresisGB'),@('CleanInterval','MinimumCleanIntervalSeconds'),@('ProcessCooldown','ProcessCooldownSeconds'),@('TelemetryInterval','TelemetryIntervalSeconds'),@('GpuInterval','GPUIntervalSeconds'),@('GameInterval','GameDetectionIntervalSeconds'),@('SafePressure','SafePressurePercent'),@('BalancedPressure','BalancedPressurePercent'),@('AggressivePressure','AggressivePressurePercent'),@('SafePass','SafeProcessesPerPass'),@('BalancedPass','BalancedProcessesPerPass'),@('AggressivePass','AggressiveProcessesPerPass'),@('ScannerMaxItems','ScannerMaxItems')
-        )){$ui[$pair[0]].Text=[string]$cfg[$pair[1]]}
+        foreach($k in $script:YumSettingsBoxes.Keys){$ui[$k].Text=[string]$cfg[$script:YumSettingsBoxes[$k]]}
         $ui.AutoDetectGames.IsChecked=[bool]$cfg.AutoDetectGames;$ui.ProtectGame.IsChecked=[bool]$cfg.ProtectGame;$ui.AutoCleanOnGameStart.IsChecked=[bool]$cfg.AutoCleanOnGameStart;try{$ui.GameStandbyGuard.IsChecked=[bool]$script:Yum.Config['GameStandbyGuard']}catch{};$ui.EnableOptionalBackground.IsChecked=([bool]$cfg.EnableOptionalBackgroundCleanup -and [bool]$cfg['AutoCloseOptionalApps']);$ui.EnableOptionalServices.IsChecked=[bool]$cfg.EnableOptionalServiceCleanup;$ui.StartMonitoringAutomatically.IsChecked=[bool]$cfg.StartMonitoringAutomatically;$ui.EnableOnlineResearch.IsChecked=[bool]$cfg.EnableOnlineResearch;$ui.ShowTrayIcon.IsChecked=[bool]$cfg['ShowTrayIcon'];$ui.MinimizeToTray.IsChecked=[bool]$cfg['MinimizeToTray'];if($null -ne $ui.MiniBarOnMinimize){$ui.MiniBarOnMinimize.IsChecked=[bool]$cfg['MiniBarOnMinimize']};if($null -ne $ui.CloseToBackground){$ui.CloseToBackground.IsChecked=($null -eq $cfg['CloseToBackground']) -or [bool]$cfg['CloseToBackground']};if($null -ne $ui.UpdateCheckEnabled){$ui.UpdateCheckEnabled.IsChecked=[bool]$cfg['UpdateCheckEnabled']};if($null -ne $ui.UpdateAutoInstall){$ui.UpdateAutoInstall.IsChecked=($null -eq $cfg['UpdateAutoInstall']) -or [bool]$cfg['UpdateAutoInstall']};if($null -ne $ui.ElevationMode){$em=Get-YumElevationMode;foreach($it in $ui.ElevationMode.Items){if([string]$it.Tag -eq $em){$ui.ElevationMode.SelectedItem=$it}};$ui.StartWithWindows.IsChecked=[bool]$cfg['StartWithWindows'];$ui.ElevationHint.Text=Get-YumElevationHint -Mode $em};if($null -ne $ui.GlobalHotkeyEnabled){$ui.GlobalHotkeyEnabled.IsChecked=[bool]$cfg['GlobalHotkeyEnabled'];$ui.GlobalHotkey.Text=[string]$cfg['GlobalHotkey'];$ui.HotkeyState.Text=[string]$script:Yum.HotkeyStatus};if($null -ne $ui.CpuBalanceEnabled){$cb=Get-YumCpuBalanceSettings;$ui.CpuBalanceEnabled.IsChecked=[bool]$cb.Enabled;$ui.CpuSystemPercent.Text=[string]$cb.SystemPercent;$ui.CpuProcessPercent.Text=[string]$cb.ProcessPercent;$ui.CpuExclusions.Text=(@($cb.Exclusions) -join ', ');if($null -ne $ui.CpuCareLevel){$lv='Balanced';try{if($cfg['CpuCareLevel']){$lv=[string]$cfg['CpuCareLevel']}}catch{};foreach($it in $ui.CpuCareLevel.Items){if([string]$it.Tag -eq $lv){$ui.CpuCareLevel.SelectedItem=$it}};$sb=$true;try{if($cfg.Contains('CpuCareStrongOnBattery')){$sb=[bool]$cfg['CpuCareStrongOnBattery']}}catch{};$ui.CpuCareStrongOnBattery.IsChecked=$sb;try{$ad=$true;if($cfg.Contains('CpuCareAdaptive')){$ad=[bool]$cfg['CpuCareAdaptive']};$ui.CpuCareAdaptive.IsChecked=$ad;$ui.CpuKnowledgeText.Text=(Get-YumCpuKnowledgeSummary)}catch{};try{$cc=Get-YumCommunityConfig;$ui.CommunityShareResults.IsChecked=$cc.ShareResults;Update-YumShareSettingsRow -Last $ui.CommunityLastShared -Button $ui.CommunityReAsk}catch{};try{$pr=Get-YumCpuProfile;$ui.CpuProfileText.Text=('{0}.{1} Right now: {2}{3}.' -f $pr.Summary,$(if([uint64]$pr.HogMask -ne 0){' When a background program hogs the CPU, '+$pr.RoomHow+'.'}else{' Too few cores to keep some free, so YUMRAM only lowers priority.'}),$(if(Get-YumOnBattery){'on battery'}else{'plugged in'}),$(if($pr.Laptop){', so Strong is used on battery if the option above is on'}else{''}))}catch{}}};$ui.EnableSystemScanner.IsChecked=[bool]$cfg.EnableSystemScanner;$modeItems=@($ui.Mode.Items);for($i=0;$i -lt $modeItems.Count;$i++){if([string]$modeItems[$i].Tag -eq [string]$cfg.Mode){$ui.Mode.SelectedIndex=$i;break}};$display=@('Keep Existing','Normal (Default)','Above Normal (Game Preference)','High (Advanced)');$stored=[string]$cfg.GamePriority;$label=switch($stored){'KeepExisting'{'Keep Existing'};'AboveNormal'{'Above Normal (Game Preference)'};'High'{'High (Advanced)'};default{'Normal (Default)'}};$ui.GamePriority.SelectedIndex=[array]::IndexOf($display,$label)
         try{ Initialize-YumGamePowerSettings -Ui $ui }catch{ Write-YumLogException -Context 'Gaming power settings failed' -Exception $_.Exception }
         try{ Initialize-YumElevationRestart -Window $window -Ui $ui }catch{ Write-YumLogException -Context 'Settings: Restart as administrator button failed' -Exception $_.Exception }
@@ -766,11 +788,7 @@ function Show-YumSettings {
                 [void](Restart-YumApp)
             }catch{ Write-YumLogException -Context 'Theme restart failed' -Exception $_.Exception } })
         }catch{ Write-YumLogException -Context 'Appearance tab failed' -Exception $_.Exception }
-        $loadDefaults={param($u)
-            $d=@{MinimumAvailable='4.0';CleanupTarget='4.0';Hysteresis='0.3';CleanInterval='15';ProcessCooldown='60';TelemetryInterval='0.5';GpuInterval='5';GameInterval='2';SafePressure='92';BalancedPressure='85';AggressivePressure='78';SafePass='6';BalancedPass='10';AggressivePass='16';ScannerMaxItems='80'}
-            foreach($k in $d.Keys){$u.$k.Text=$d[$k]};$modeItems=@($u.Mode.Items);for($i=0;$i -lt $modeItems.Count;$i++){if([string]$modeItems[$i].Tag -eq 'Balanced'){$u.Mode.SelectedIndex=$i;break}};$u.GamePriority.SelectedIndex=0;$u.AutoDetectGames.IsChecked=$true;$u.ProtectGame.IsChecked=$true;$u.AutoCleanOnGameStart.IsChecked=$false;$u.EnableOptionalBackground.IsChecked=$false;$u.EnableOptionalServices.IsChecked=$false;try{$u.GameStandbyGuard.IsChecked=$false}catch{};$u.StartMonitoringAutomatically.IsChecked=$false;$u.EnableSystemScanner.IsChecked=$true;$u.EnableOnlineResearch.IsChecked=$true;try{$u.CpuCareAdaptive.IsChecked=$true;$u.CommunityShareResults.IsChecked=$false}catch{};$u.ShowTrayIcon.IsChecked=$true;$u.MinimizeToTray.IsChecked=$true;if($null -ne $u.CloseToBackground){$u.CloseToBackground.IsChecked=$true};if($null -ne $u.MiniBarOnMinimize){$u.MiniBarOnMinimize.IsChecked=$false};if($null -ne $u.UpdateCheckEnabled){$u.UpdateCheckEnabled.IsChecked=$true};if($null -ne $u.UpdateAutoInstall){$u.UpdateAutoInstall.IsChecked=$true};if($null -ne $u.GlobalHotkeyEnabled){$u.GlobalHotkeyEnabled.IsChecked=$true;$u.GlobalHotkey.Text='Ctrl+Alt+R'};if($null -ne $u.CpuBalanceEnabled){$u.CpuBalanceEnabled.IsChecked=$true;$u.CpuSystemPercent.Text='70';$u.CpuProcessPercent.Text='10';$u.CpuExclusions.Text='';if($null -ne $u.CpuCareLevel){$u.CpuCareLevel.SelectedIndex=1;$u.CpuCareStrongOnBattery.IsChecked=$true}};try{$u.Validation.Foreground=$u.Validation.TryFindResource('Warning')}catch{};$u.Validation.Text='Defaults loaded. Press Apply to save them.'
-            try{ $u.GamePowerMode.IsChecked=$false; $u.GamePowerPlanBattery.SelectedIndex=0 }catch{}
-        }
+        $loadDefaults={param($u) Set-YumSettingsDefaults -Ui $u }
         $state.LoadDefaults=$loadDefaults
         $ui.Reset.Add_Click({param($sender,$e) try{ Reset-YumSettingsPage -State $sender.Tag }catch{ Write-YumLogException -Context 'Settings reset failed' -Exception $_.Exception } })
         # 5.28.5: the user's own VirusTotal key - add or remove it (removing stops every lookup).
