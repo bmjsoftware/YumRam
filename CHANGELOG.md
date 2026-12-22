@@ -22,7 +22,7 @@
 - **The "RAM is low" notice with Automatic care off is correct now.** It used the reading from when YUMRAM started. It now
   uses the real one, comes at most once each time YUMRAM runs, and stays quiet while a game runs.
 
-# YUMRAM 5.29.3 — A cleaner program file
+# YUMRAM 5.29.3 — A fix for pauses in YUMRAM's automatic work, and a more honest Security page
 
 - **YUMRAM's window no longer stops its regular work without a word.** Now and then, while one of the small help texts
   under the mouse was open, everything the window does by itself could stand still until that text closed: no notices,
@@ -42,9 +42,9 @@
   still goes the old way; every update after it goes the new way.
 - **YUMRAM.exe starts YUMRAM in a simpler way.** An extra "hidden window" setting it did not need is gone. Nothing
   changes on your screen.
-- **A Microsoft Defender check before publishing.** Before we publish a version, Microsoft Defender checks its files on a
-  clean machine with that day's definitions and Microsoft's cloud check, and it found nothing in 5.29.3. Defender on
-  your PC can still decide differently.
+- **A Microsoft Defender check before publishing.** Before we publish a version, we now have Microsoft Defender check its
+  files on a clean machine, with that day's definitions and Microsoft's cloud check. Defender on your PC can still decide
+  differently.
 
 # YUMRAM 5.29.2 — Automatic care that knows when to stop
 

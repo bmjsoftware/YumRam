@@ -1,10 +1,10 @@
-## YUMRAM 5.29.3 - A cleaner program file
+## YUMRAM 5.29.3 - A fix for pauses in YUMRAM's automatic work, and a more honest Security page
 
 > **Windows may say "Windows protected your PC" when you run the installer.** Windows shows this for new programs that are not code-signed, and YUMRAM is not code-signed yet. If you downloaded it from this page, click **More info**, then **Run anyway**. You can check the download against `SHA256SUMS.txt` below, and all the code is on this page to read.
 >
 > **If Microsoft Defender names a threat instead, don't override it.** Keep Defender on and tell us the name it shows ([issue 124](https://github.com/bmjsoftware/YumRam/issues/124)).
 
-**About 5.29.2 and 5.29.1:** Microsoft Defender can flag the main file of YUMRAM 5.29.2, and on some PCs that of 5.29.1, and remove it. We have changed how that file is built and how updates run. Before we publish a version, Microsoft Defender checks its files on a clean machine with that day's definitions and Microsoft's cloud check, and it found nothing in 5.29.3. Defender on your PC can still decide differently: we can't promise that it treats 5.29.3 differently on every PC. If Defender removed your copy, run the 5.29.3 installer; your settings are kept. Please leave Defender on. Details: https://github.com/bmjsoftware/YumRam/issues/124
+**About 5.29.2 and 5.29.1:** Microsoft Defender can flag the main file of YUMRAM 5.29.2, and on some PCs that of 5.29.1, and remove it. We have changed how that file is built and how updates run. Before we publish a version, we now have Microsoft Defender check its files on a clean machine, with that day's definitions and Microsoft's cloud check. Defender on your PC can still decide differently: we can't promise that it treats 5.29.3 differently on every PC. If Defender removed your copy, run the 5.29.3 installer; your settings are kept. Please leave Defender on. Details: https://github.com/bmjsoftware/YumRam/issues/124
 
 - **YUMRAM's window no longer stops its regular work without a word.** Now and then, while one of the small help texts
   under the mouse was open, everything the window does by itself could stand still until that text closed: no notices,
