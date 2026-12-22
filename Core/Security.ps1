@@ -295,7 +295,8 @@ function Get-YumVpnReach {
 
 function Get-YumVpnWebReach { try{ return (Get-YumVpnReach -Adapters @(Get-YumUpAdapters) -Sources (Get-YumWebSources)) }catch{ return 'Unknown' } }
 
-function Get-YumVpnStatus {    # Connected VPN tunnels (any brand) and VPN apps installed but not connected.
+function Get-YumVpnStatus {
+    # Connected VPN tunnels (any brand) and VPN apps installed but not connected.
     # 5.28.6 (GitHub #38): -Adapters (@{Name;Description;Type}) and -Programs let the tests pass their own. Tailscale /
     # ZeroTier alone are an Info line (a private network), never "Connected".
     # 5.29.3 (Q-109): a VPN that is up is Good only when websites really go through it (a work VPN carries only work).

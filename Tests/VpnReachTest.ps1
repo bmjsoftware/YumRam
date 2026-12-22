@@ -66,12 +66,14 @@ foreach($c in @(@($none,'covers? websites'),@($part,'only part'),@($six,'is conn
 }
 $leak=[pscustomobject]@{Name='What websites see';State='Bad';Text='Your VPN is connected, but websites still see your own internet provider.';StateText='Leaking'}
 $u=& $page $full $leak; Assert-That ($u.BigState.Text -eq 'Your VPN app is leaking' -and $u.SumState.Text -eq 'Your VPN app is leaking' -and $u.HeroIcon.Foreground -eq 'Warning' -and $u.BigSub.Text -eq $leak.Text) 'The check found a leak: the big line says so.'
+foreach($c in @(@($none,'covers? websites'),@($part,'only part'))){ $u=& $page $c[0] $leak; Assert-That ($u.BigState.Text -match $c[1] -and ($u.BigState.Text+$u.SumState.Text+$u.BigSub.Text) -notmatch '(?i)leak' -and $u.HeroIcon.Foreground -ne 'Warning') ('A work VPN is never called leaking: {0}' -f $u.BigState.Text) }
 Assert-That ($null -eq (Get-YumOtherVpnSay -State @{VpnApp=@();Net=@($leak)})) 'No other VPN app: nothing about one.'
 
 # 4. Open Wi-Fi: such a VPN is no protection.
 $open=[pscustomobject]@{Name='Cafe';Wifi=$true;Open=$true;Authentication='Open';Category='Public';Online=$true}
 foreach($c in @(@('None','Warning'),@('Part','Warning'),@('All','Good'),@('AllButIPv6','Good'),@('Unknown','Good'),@('','Good'))){
     $n=@(New-YumVpnRows -Place $open -Tunnels @('Work VPN') -Reach $c[0] | Where-Object { $_.Name -eq 'This network' })[0]
+    Assert-That (([string]$n.Advice -match 'your other VPN may not work') -eq ($c[1] -eq 'Warning')) 'Said before Connect: the other VPN may stop working.'
     Assert-That ($n.State -eq $c[1]) ('Open Wi-Fi, reach "{0}": {1}' -f $c[0],$n.State)
 }
 $script:Yum.Config['OpenWifiWarning']=$true; $script:Yum.Config['VpnAutoConnectOpenWifi']=$true
@@ -89,7 +91,7 @@ function Invoke-YumWireGuardAutoConnect { $script:Started++; $null }
 function Show-YumTrayNotice { param($Title,$Text,[switch]$Warning,$OnClick) $script:Said+=$Text }
 function Show-YumToast { param($Text,$Kind,$Seconds) }
 $look={ $script:Yum['LastWifiWatch']=(Get-Date).AddMinutes(-1); $script:Yum['WifiWatchSig']=''; $script:Yum['WifiWatchBusy']=$false; Invoke-YumOpenWifiWatch }
-& $look; Assert-That ($script:Said.Count -eq 1 -and $script:Said[0] -match 'does not carry all of your traffic' -and $script:Said[0] -notmatch 'no VPN is on') ('You are told: {0}' -f ($script:Said -join ' | '))
+& $look; Assert-That ($script:Said.Count -eq 1 -and $script:Said[0] -match 'does not carry all of your traffic' -and $script:Said[0] -notmatch 'no VPN is on' -and $script:Said[0] -match 'your other VPN may not work') ('You are told: {0}' -f ($script:Said -join ' | '))
 Assert-That ($script:Started -eq 0) 'No second VPN is started on top of the work VPN.'
 & $look; Assert-That ($script:Said.Count -eq 1) 'Once per Wi-Fi.'
 $script:Said=@(); $script:State.WarnedWifi=@(); $script:Reach='All'; & $look; Assert-That (-not $script:Said.Count) 'A VPN that carries websites: nothing to say.'
