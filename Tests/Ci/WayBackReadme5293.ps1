@@ -4,6 +4,7 @@
 # GITHUB'S MACHINES ONLY: it takes the machine's internet away for a few minutes at a time. It stops at once anywhere else.
 #   README   installed again in the usual folder, the README's line run: internet back
 #   WRONG    the line with another tunnel's name says "removed 0 filters" and doesn't bring the internet back, as the README says
+#   CASE     the right name in small letters only removes nothing: capital letters count
 #   ORD-1    the account that added the tunnel, without administrator rights, may start the service "YUMRAM VPN unblock"
 #   ORD-2    another account without administrator rights may not (the service's rights name one account; here that name is swapped)
 # A helper outside this script gives the internet back after 8 minutes whatever happens, or GitHub would lose the machine.
@@ -164,26 +165,30 @@ function Start-AsBasic{
     for($i=0;$i -lt 30 -and -not (Test-Path -LiteralPath $ba);$i++){ Start-Sleep 2 }; Start-Sleep 2
     if(-not (Test-Path -LiteralPath $ba)){ return ('no answer; runas exit code {0}' -f $LASTEXITCODE) }; return [IO.File]::ReadAllText($ba)
 }
-# the README draft, word for word (rel5293/readme-vpn-block.md)
+# the README draft 2, word for word (rel5293/readme-vpn-block-2.md)
 $md=@'
 ### No internet after you removed a VPN tunnel and uninstalled YUMRAM
 
 This is only for you if you used the VPN in YUMRAM, removed its tunnel, have already uninstalled YUMRAM, and no website loads any more. If YUMRAM is still installed, please don't do this. Follow "Removing a VPN tunnel can leave your internet blocked" in [our list of known problems](https://github.com/bmjsoftware/YumRam/issues/158) instead.
 
 1. On another device, download `YUMRAM-Setup-5.29.0.exe` from [our release page](https://github.com/bmjsoftware/YumRam/releases/tag/v5.29.0). Bring it over, for example on a USB stick, and install YUMRAM again. Keep the folder it suggests.
-2. Open the Start menu, type `cmd`, right-click "Command Prompt" and choose "Run as administrator".
+2. Open the Start menu, type `cmd`, right-click "Command Prompt" and choose "Run as administrator". If Windows asks for the password of another account, choose No and stop here: these steps don't work from an account that isn't an administrator.
 3. Type this line exactly as it is here, with the quotation marks, and press Enter:
 
    ```
    "%LOCALAPPDATA%\Programs\YUMRAM\Core\YumTunnel.exe" --unblock yum-YUMRAM-Free-VPN
    ```
 
-   That's for the free VPN. If you used your own VPN file, the last word is different: `yum-` and then the name of your file without `.conf`, with a `-` for every space. For "Office VPN.conf" it's `yum-Office-VPN`.
-4. It should answer "OK" and how many filters it removed. Open a website to check. If it says "removed 0 filters", the name at the end wasn't the right one.
+   That's for the free VPN. If you used your own VPN file, the last word is different: `yum-` and then the name of your file without `.conf`, with a `-` where there's a space. Capital and small letters count. For "Office VPN.conf" it's `yum-Office-VPN`. If the name of your file is longer than 28 characters, or has anything other than letters from A to Z, numbers and spaces in it, please stop here.
+4. It should answer "OK" and how many filters it removed. Open a website to check. If it says "removed 0 filters", compare the line with the one above once more. If it's the same, please don't try other names.
+
+**If you had to stop, or websites still don't load:** open an issue here from another device. Tell us your YUMRAM version and which step you got to. Please don't post the name or the content of your VPN file.
+
+**If Windows Security stops the installation or the line:** please leave Windows Security on, don't press Allow, and don't restore anything. Tell us in an issue the name it shows, your YUMRAM version and when it happened.
 
 The line starts YUMRAM's own VPN program for a moment. It removes the internet block YUMRAM made for that one tunnel, and nothing else. It doesn't connect to anything.
 
-We never send anyone a command in a reply or a message. This page is the only place where we give one.
+We never ask anyone to type a command in a comment, a reply or a message. Commands from us are only ever on our own pages.
 '@
 $md=$md; $m=[regex]::Matches($md,'(?m)^\s*("%LOCALAPPDATA%[^\r\n]+--unblock )(\S+)\s*$'); if($m.Count -ne 1){ throw 'the README must hold exactly one line to type' }
 $line=$m[0].Groups[1].Value+$full; if($TunnelFile -eq 'YUMRAM-Free-VPN' -and $m[0].Groups[2].Value -cne $full){ throw 'the README names another tunnel than the free VPN' }
@@ -198,8 +203,10 @@ if($ready){
             else{
                 Result 'ORD-1' ($x -match 'started') ('the account that added the tunnel, without administrator rights: '+$x); Start-Sleep 10
                 $sd=((Invoke-Native { & sc.exe sdshow YumTunnelUnblock }) -join '').Trim(); $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-                if(-not $sd.Contains($me)){ Note 'ORD-2: the service does not name this account; not judged' }
-                else{ $o=Invoke-Native { & sc.exe sdset YumTunnelUnblock ($sd.Replace($me,'S-1-5-21-1111111111-1111111111-1111111111-1001')) }; Say ('ORD-2: rights swapped, exit code {0}' -f $LASTEXITCODE)
+                # the machine's own account is the built-in Administrator: Windows writes it as "LA", not as a number (first run 51185130636)
+                $sw=$sd.Replace($me,'S-1-5-21-1111111111-1111111111-1111111111-1001'); if($me -match '-500$'){ $sw=$sw -creplace ';;;LA\)',';;;S-1-5-21-1111111111-1111111111-1111111111-1001)' }; Say ('ORD-2: rights now {0}' -f ($sd -replace 'S-1-5-21[-\d]+','<account>'))
+                if($sw -ceq $sd){ Note 'ORD-2: the service does not name this account; not judged' }
+                else{ $o=Invoke-Native { & sc.exe sdset YumTunnelUnblock $sw }; Say ('ORD-2: rights swapped, exit code {0}' -f $LASTEXITCODE)
                     $y=Start-AsBasic; Result 'ORD-2' ($y -match 'admin=False; refused') ('another account without administrator rights: '+$y); $o=Invoke-Native { & sc.exe sdset YumTunnelUnblock $sd } }
             }
         }
@@ -213,6 +220,7 @@ if($ready){
             if(Test-Gone 'README'){
                 Install-Again; $w=Test-Net; Say ('README: internet there after installing again: {0}' -f $w); if($w){ throw 'the internet was back before the line was typed' }
                 $o=Invoke-Typed ($m[0].Groups[1].Value+'yum-another-name'); $w=Test-Net; Result 'WRONG' ($o -match '^OK .*removed 0 filters' -and -not $w) ('another name: internet there {0}' -f $w)
+                $o=Invoke-Typed ($m[0].Groups[1].Value+$full.ToLowerInvariant()); $w=Test-Net; Result 'CASE' ($o -match '^OK .*removed 0 filters' -and -not $w) ('the same name in small letters only: internet there {0}' -f $w)
                 $o=Invoke-Typed $line; $t=Wait-Net 90; if($o -notmatch '^OK .*removed [1-9]\d* filters'){ Note 'the answer is not the one the README describes' }; Close-Case 'README' $t 'the README steps'
             }
         }
@@ -220,5 +228,5 @@ if($ready){
 }
 Stop-Yum; foreach($n in $svcFull,$svcSrv){ try{ Stop-Service -Name $n -Force -ErrorAction SilentlyContinue }catch{} }
 foreach($f in 'qa-server.conf',($TunnelFile+'.conf')){ $x=Join-Path $Out $f; if(Test-Path -LiteralPath $x){ Remove-Item -LiteralPath $x -Force; Note "a tunnel file was written in plain text: $f (removed)" } }
-if(@($script:Rows | Where-Object { $_.Id -match '^(README|WRONG|ORD-[12])$' }).Count -lt 4){ Result 'EVIDENCE' $false 'not every row was judged in this run' }
+if(@($script:Rows | Where-Object { $_.Id -match '^(README|WRONG|CASE|ORD-[12])$' }).Count -lt 5){ Result 'EVIDENCE' $false 'not every row was judged in this run' }
 Say 'NOT TESTED here: real clicks and typing, Windows 10 and 11, a second Windows account.'; Finish
