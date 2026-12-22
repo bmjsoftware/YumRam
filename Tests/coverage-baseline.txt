@@ -54,7 +54,6 @@ Add-YumConfiguredName
 Get-YumConfigResetNoticePath
 Get-YumDefaultConfigPath
 Get-YumOptionalServices
-Get-YumRecycleBinRoom
 Remove-YumConfiguredName
 # Core\ContextMenu.ps1
 Get-YumMenuClassFile
@@ -111,7 +110,6 @@ Get-YumHostsPath
 # Core\Duplicates.ps1
 Get-YumDuplicateSkipNames
 Get-YumQuickFingerprint
-Test-YumDuplicateSkipFolder
 Test-YumProgramFile
 Test-YumUnpackedProgram
 # Core\Elevation.ps1

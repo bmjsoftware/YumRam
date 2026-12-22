@@ -568,9 +568,10 @@ function Invoke-YumDiskCleanup {
             # (Recycle Bin and Delivery Optimization included) is cleaned by YUMRAM's own code.
             if($c.PSObject.Properties['Recycle'] -and [bool]$c.Recycle){
                 Add-Type -AssemblyName Microsoft.VisualBasic
+                Start-YumRecycleBatch   # 5.29.3 (Q-051): together they must fit, too
                 foreach($fi in @(Get-YumTopLevelFiles -Category $c)){
                     # 5.28.5: a file too big for the Recycle Bin would be deleted for good: skipped, and said so.
-                    if(-not (Get-YumRecycleBinRoom -Path $fi.FullName -Bytes $fi.Length).Fits){ $skip++; $note='some files were too big for the Recycle Bin and were left alone'; continue }
+                    if(-not (Get-YumRecycleBinRoom -Path $fi.FullName -Bytes $fi.Length).Fits){ $skip++; $note='some files did not fit in the Recycle Bin and were left alone'; continue }
                     try{ $len=$fi.Length; if(-not (Move-YumToRecycleBin -Path $fi.FullName -Bytes $len)){ $note='Windows could not keep some files in the Recycle Bin and removed them for good' }; $freed+=$len; $del++; [void]$deletedList.Add(('{0}	{1}	{2}' -f $c.Name,$fi.FullName,$len)) }catch{ $skip++ }
                 }
             }

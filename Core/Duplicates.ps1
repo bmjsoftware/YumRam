@@ -30,6 +30,46 @@ function Get-YumDuplicateSkipNames {
         'Ubisoft','Ubisoft Game Launcher','Battle.net','Blizzard App','Rockstar Games','Amazon Games')
 }
 
+function Get-YumOtherAccounts {
+    # 5.29.3 (Q-053): the other people on this PC, from Windows' own list of profiles: their folders (Paths), the folder all
+    # profiles are in (Root), your own (Mine) and their account numbers (Sids). YUMRAM as administrator can read their files, but
+    # they are not yours to tidy. -List/-Root/-MySid/-MyPath: tests.
+    param([object[]]$List,[string]$Root,[string]$MySid,[string]$MyPath)
+    if(-not $PSBoundParameters.ContainsKey('List')){
+        $cached=Get-Variable -Name YumOtherAccounts -Scope Script -ValueOnly -ErrorAction SilentlyContinue; if($null -ne $cached){ return $cached }
+        $key='HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+        try{ $Root=[Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty -LiteralPath $key -ErrorAction Stop).ProfilesDirectory) }catch{}
+        if(-not $Root){ $Root=Join-Path $env:SystemDrive 'Users' }
+        $List=@(Get-ChildItem -LiteralPath $key -ErrorAction SilentlyContinue | ForEach-Object { try{ [pscustomobject]@{Sid=[string]$_.PSChildName;Path=[Environment]::ExpandEnvironmentVariables([string]$_.GetValue('ProfileImagePath'))} }catch{} })
+        $MySid=[string][Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $MyPath=[string]$env:USERPROFILE
+    }
+    $o=[pscustomobject]@{Root=([string]$Root).TrimEnd('\');Mine=(New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase));Paths=(New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase));Sids=(New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase))}
+    if($MyPath){ [void]$o.Mine.Add($MyPath.TrimEnd('\')) }
+    foreach($p in @($List | Where-Object { $null -ne $_ -and [string]$_.Sid -match '^S-1-(5-21|12-1)-' })){
+        $path=([string]$p.Path).TrimEnd('\')
+        if([string]$p.Sid -eq $MySid){ if($path){ [void]$o.Mine.Add($path) } }else{ [void]$o.Sids.Add([string]$p.Sid); if($path){ [void]$o.Paths.Add($path) } }
+    }
+    if(-not $PSBoundParameters.ContainsKey('MySid')){ $script:YumOtherAccounts=$o }
+    return $o
+}
+
+function Test-YumOtherAccountFolder {
+    # $true for another person's profile folder, and for everything else next to your own in C:\Users (Public, Default, old profiles).
+    param([string]$Path,$Accounts=(Get-YumOtherAccounts))
+    $p=$Path.TrimEnd('\'); if($Accounts.Mine.Contains($p)){ return $false }
+    if($Accounts.Paths.Contains($p)){ return $true }
+    if(-not $Accounts.Root -or -not [string]::Equals([string][IO.Path]::GetDirectoryName($p),$Accounts.Root,[StringComparison]::OrdinalIgnoreCase)){ return $false }
+    foreach($m in $Accounts.Mine){ if($m.StartsWith($p+'\',[StringComparison]::OrdinalIgnoreCase)){ return $false } }
+    return $true
+}
+
+function Test-YumOtherAccountFile {
+    # $true when Windows says the file belongs to another person on this PC (a shared folder or drive). Unknown = $false.
+    param([string]$Path,$Accounts=(Get-YumOtherAccounts))
+    if($Accounts.Sids.Count -eq 0){ return $false }
+    try{ $s=[IO.File]::GetAccessControl($Path,[Security.AccessControl.AccessControlSections]::Owner).GetOwner([Security.Principal.SecurityIdentifier]); return ($null -ne $s -and $Accounts.Sids.Contains([string]$s.Value)) }catch{ return $false }
+}
+
 function Test-YumDuplicateSkipFolder {
     # $true for a folder neither search goes into: a link, a name on the list, "Program Files…" or "$Windows.~…" on any
     # drive, and this PC's own Windows, Program Files and ProgramData folders.
@@ -37,6 +77,7 @@ function Test-YumDuplicateSkipFolder {
     if($Dir.Attributes -band [IO.FileAttributes]::ReparsePoint){ return $true }
     $n=$Dir.Name
     if($Names -contains $n -or $n -like 'Program Files*' -or $n -like '$Windows.~*'){ return $true }
+    if(Test-YumOtherAccountFolder -Path $Dir.FullName){ return $true }   # 5.29.3 (Q-053)
     $full=$Dir.FullName.TrimEnd('\')
     foreach($p in @($env:windir,$env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramData)){ if($p -and [string]::Equals($full,$p.TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)){ return $true } }
     return $false
@@ -169,16 +210,19 @@ function Find-YumDuplicateFiles {
             $byFull=@{}
             foreach($f in $q){ try{ $h=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash; if(-not $byFull.ContainsKey($h)){ $byFull[$h]=New-Object System.Collections.Generic.List[object] }; $byFull[$h].Add($f) }catch{} }
             foreach($e in @($byFull.GetEnumerator() | Where-Object { $_.Value.Count -ge 2 })){
+                # 5.29.3 (Q-053): copies that belong to another person on this PC come last and are never ticked; the one that stays is yours.
+                $other=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+                foreach($x in $e.Value){ if(Test-YumOtherAccountFile -Path $x.FullName){ [void]$other.Add($x.FullName) } }
                 # Refresh metadata before sorting: the filesystem is authoritative for creation timestamps.
                 # A full-path tie-breaker makes the retained copy deterministic when timestamps have coarse resolution.
-                $ordered=@($e.Value | ForEach-Object { $_.Refresh(); $_ } | Sort-Object @{Expression={ [long]$_.CreationTimeUtc.Ticks };Ascending=$true},@{Expression={ [string]$_.FullName };Ascending=$true})
+                $ordered=@($e.Value | ForEach-Object { $_.Refresh(); $_ } | Sort-Object @{Expression={ [int]$other.Contains($_.FullName) };Ascending=$true},@{Expression={ [long]$_.CreationTimeUtc.Ticks };Ascending=$true},@{Expression={ [string]$_.FullName };Ascending=$true})
                 # 5.28.7 (QA): hard links are one file under two names - removing one frees nothing, so only the first is listed.
                 $ids=New-Object 'System.Collections.Generic.HashSet[string]'
                 $ordered=@($ordered | Where-Object { $id=Get-YumFileId -Path $_.FullName; ($null -eq $id) -or $ids.Add($id) })
                 if($ordered.Count -lt 2){ continue }
                 # #48: a file with another name elsewhere (a hard link) frees nothing when moved - Links tells the screen.
-                $files=@($ordered | ForEach-Object { [pscustomobject]@{Path=$_.FullName;Name=$_.Name;Folder=$_.DirectoryName;Modified=$_.LastWriteTime.ToString('yyyy-MM-dd');Size=[long]$_.Length;Links=[int](Get-YumFileLinkCount -Path $_.FullName)} })
-                $free=@($files | Select-Object -Skip 1 | Where-Object { [int]$_.Links -le 1 }).Count
+                $files=@($ordered | ForEach-Object { [pscustomobject]@{Path=$_.FullName;Name=$_.Name;Folder=$_.DirectoryName;Modified=$_.LastWriteTime.ToString('yyyy-MM-dd');Size=[long]$_.Length;Links=[int](Get-YumFileLinkCount -Path $_.FullName);Other=[bool]$other.Contains($_.FullName)} })
+                $free=@($files | Select-Object -Skip 1 | Where-Object { [int]$_.Links -le 1 -and -not $_.Other }).Count
                 if($free -lt 1){ continue }   # nothing here would free space
                 $groups.Add([pscustomobject]@{Size=[long]$c.Key;Hash=[string]$e.Key;Wasted=[long]$c.Key*$free;Files=$files})
             }
@@ -201,8 +245,9 @@ function ConvertTo-YumDuplicateRows {
             # 5.28.7 (QA): program and game parts (.exe, .dll, .pak…) are never ticked for you.
             $prog=Test-YumProgramFile -Name ([string]$f.Name)
             $linked=($f.PSObject.Properties['Links'] -and [int]$f.Links -gt 1)   # #48: another name of this file stays - moving it frees nothing
-            $note=$(if($i -eq 0){'Oldest - stays'}elseif($linked){'Has another name - frees nothing'}elseif($prog){'Program file - tick only if sure'}else{'Newer copy'})
-            $rows.Add([pscustomobject]@{Group=$g;GroupName=$head;Key=$f.Path;Path=$f.Path;Name=$f.Name;Folder=$f.Folder;Modified=$f.Modified;Size=$f.Size;SizeText=(Format-YumBytes ([double]$f.Size));Keep=($i -eq 0);Selected=($i -gt 0 -and -not $prog -and -not $linked);Pickable=$true;Program=[bool]$prog;Note=$note})
+            $theirs=($f.PSObject.Properties['Other'] -and [bool]$f.Other)   # 5.29.3 (Q-053)
+            $note=$(if($i -eq 0){'Oldest - stays'}elseif($theirs){'Belongs to someone else on this PC'}elseif($linked){'Has another name - frees nothing'}elseif($prog){'Program file - tick only if sure'}else{'Newer copy'})
+            $rows.Add([pscustomobject]@{Group=$g;GroupName=$head;Key=$f.Path;Path=$f.Path;Name=$f.Name;Folder=$f.Folder;Modified=$f.Modified;Size=$f.Size;SizeText=(Format-YumBytes ([double]$f.Size));Keep=($i -eq 0);Selected=($i -gt 0 -and -not $prog -and -not $linked -and -not $theirs);Pickable=$true;Program=[bool]$prog;Note=$note})
             $i++
         }
     }
@@ -213,6 +258,7 @@ function Remove-YumDuplicateCopies {
     # Ticked copies -> Recycle Bin. Refuses to remove every copy of a group. Returns @{Removed;Freed;Failed}.
     param([object[]]$Rows,[switch]$NoRecycleBin)   # -NoRecycleBin: tests only (temp files)
     $removed=0; $freed=[long]0; $failed=@()
+    Start-YumRecycleBatch   # 5.29.3 (Q-051): together they must fit in the Recycle Bin, or the first ones would be gone for good
     foreach($grp in @($Rows | Group-Object Group)){
         $left=@($grp.Group | Where-Object { -not [bool]$_.Selected -and [IO.File]::Exists($_.Path) }).Count
         $stay=@($grp.Group | Where-Object { -not [bool]$_.Selected -and [IO.File]::Exists($_.Path) } | Select-Object -First 1)

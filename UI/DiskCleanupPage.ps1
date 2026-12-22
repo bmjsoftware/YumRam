@@ -759,6 +759,7 @@ function Start-YumDupRemoval {
         $msg=('Move {0} empty folders and broken shortcuts to the Recycle Bin?{1}{1}You can get any of them back from the Recycle Bin.' -f $items.Count,$nl)
     } else {
         $msg=('Move {0} copies ({1}) to the Recycle Bin?{2}{2}One copy of every file stays where it is, and you can get these back from the Recycle Bin.' -f $items.Count,(Format-YumBytes (Get-YumSum -Items $items -Property Size)),$nl)
+        $room=Get-YumRecycleBinNote -Items $items; if($room){ $msg+=($nl+$nl+$room) }   # 5.29.3 (Q-051)
     }
     if($State.Window.IsVisible){
         $ans=[System.Windows.MessageBox]::Show($State.Window,$msg,'YUMRAM - Find duplicates',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)

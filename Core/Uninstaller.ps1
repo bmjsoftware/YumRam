@@ -1300,6 +1300,7 @@ function Remove-YumProgramLeftovers {
     $stamp=Get-Date -Format 'yyyyMMdd-HHmmss'
     $safe=(([string]$Program.Name) -replace '[^\w\.\- ]','_').Trim(); if($safe.Length -gt 40){$safe=$safe.Substring(0,40)}
     $bdir=Join-Path (Get-YumUninstallBackupDirectory) ('{0} {1}' -f $stamp,$safe)
+    Start-YumRecycleBatch   # 5.29.3 (Q-051): what is moved together must also fit in the Recycle Bin together
     $done=New-Object System.Collections.Generic.List[object]
     $used=@(); $running=@(); $forbidden=@(Get-YumLeftoverForbiddenFolders)
     if(@($Items | Where-Object { [string]$_.Type -eq 'Folder' }).Count){

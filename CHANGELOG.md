@@ -128,6 +128,13 @@
   still say "Up to date" or 0, and after a failed update "Every program is up to date". It now says "Not checked" and why.
   The same goes for a list YUMRAM could read only in part, and for the Health check. A program whose update could not be
   confirmed stays in the list.
+- **Find duplicates: what you move can really be got back.** YUMRAM looked at each file by itself. Many files together could
+  be more than the Recycle Bin holds, and Windows then deletes the oldest ones in it for good. YUMRAM now moves only as much
+  as fits and leaves the rest where it is. If the Recycle Bin is nearly full, it says so before you press OK. Old installers
+  and leftovers of removed programs follow the same rule.
+- **Find duplicates leaves other people's files alone.** On a PC with several accounts, a search of the whole drive could
+  tick files in someone else's folders. Those folders and the shared Public folder are now left out. A file on a shared drive
+  that belongs to someone else is shown, never ticked.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.
