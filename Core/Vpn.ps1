@@ -304,6 +304,9 @@ function Get-YumVpnVerdict {
     $dnsText=$(if($dnsOrgs.Count){' Name lookups (DNS) are answered by '+(& $end ($dnsOrgs -join ', '))}else{''})
     $org6=[string](Get-YumConnValue $Conn 'Org6'); $ip6=[string](Get-YumConnValue $Conn 'Ip6')
     if(@($Tunnels).Count){
+        # First: a VPN that carries no or not all websites (work, school). That websites see your own provider then is no leak (QA).
+        if($Reach -eq 'None'){ return [pscustomobject]@{State='Info';StateText='Not for websites';Text=('Your VPN is connected, but websites do not go through it. {0} That is usual for a work or school VPN.{1}' -f $seen,$dnsText);Leak=$false} }
+        if($Reach -eq 'Part'){ return [pscustomobject]@{State='Info';StateText='Part of traffic';Text=('Your VPN carries only part of your traffic, so other websites may see something else. {0}{1}' -f $seen,$dnsText);Leak=$false} }
         if($Conn.Org -and @($HomeOrgs) -contains $Conn.Org){ return [pscustomobject]@{State='Bad';StateText='Leaking';Text=('Your VPN is connected, but websites still see your own internet provider ({0}). Your traffic is not going through the VPN.' -f [string]$Conn.Org);Leak=$true} }
         if($ip6 -and $org6 -and $org6 -ne $Conn.Org -and @($HomeOrgs) -contains $org6){
             return [pscustomobject]@{State='Bad';StateText='IPv6 leak';Text=('Your VPN is connected, but IPv6 traffic goes around it: websites that use IPv6 see your address on the network of '+(& $end $org6));Leak=$true}
@@ -311,8 +314,6 @@ function Get-YumVpnVerdict {
         $dnsLeak=@($dnsOrgs | Where-Object { $_ -ne $Conn.Org -and ((@($HomeOrgs) -contains $_) -or (-not (Test-YumPublicDnsOwner $_) -and @($HomeDns) -contains $_)) })
         if($dnsLeak.Count){ return [pscustomobject]@{State='Bad';StateText='DNS leak';Text=('Your VPN is connected, but your name lookups (DNS) still go to {0}, the same as without the VPN - so it can see which websites you visit.' -f ($dnsLeak -join ', '));Leak=$true} }
         $compared=($HomeKnown -and [string]$Conn.Org)
-        if($Reach -eq 'None'){ return [pscustomobject]@{State='Info';StateText='Not for websites';Text=('Your VPN is connected, but websites do not go through it. {0}{1}' -f $seen,$dnsText);Leak=$false} }
-        if($Reach -eq 'Part'){ return [pscustomobject]@{State='Info';StateText='Part of traffic';Text=('Your VPN carries only part of your traffic, so other websites may see something else. {0}{1}' -f $seen,$dnsText);Leak=$false} }
         if($Reach -eq 'AllButIPv6' -and $ip6 -and $org6 -ne [string]$Conn.Org -and -not ($compared -and $org6)){
             return [pscustomobject]@{State='Warning';StateText='Check IPv6';Text=('Your VPN is connected, but IPv6 has its own way out beside it: websites that use IPv6 see you on the network of {0} {1}' -f (& $end $(if($org6){$org6}else{'an unknown provider'})),$seen);Leak=$false}
         }
