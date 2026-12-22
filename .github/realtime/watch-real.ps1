@@ -76,11 +76,21 @@ $root=$exe.DirectoryName
 $cfg=[ordered]@{ElevationMode='Never';UpdateCheckEnabled=$false;CommunityEndpoint5287=$true;CommunityOneSwitch5289=$true;CommunityShareResults=$false;CommunityShareAsked=$true}
 [IO.File]::WriteAllText((Join-Path $root 'config.json'),($cfg | ConvertTo-Json),(New-Object Text.UTF8Encoding $false))
 $logFile=Join-Path $root 'YUMRAM.log'
-function Get-NewLines([int]$Skip){ if(Test-Path -LiteralPath $logFile){ @(Get-Content -LiteralPath $logFile | Select-Object -Skip $Skip) } }
+# Read rarely and briefly: while any program has the log open, a line YUMRAM writes at that moment fails and is lost.
+function Get-NewLines([int]$Skip){
+    foreach($t in 1..40){
+        try{
+            $s=New-Object IO.FileStream($logFile,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]"ReadWrite,Delete")
+            try{ $b=New-Object byte[] ([int]$s.Length); $n=$s.Read($b,0,$b.Length) }finally{ $s.Dispose() }
+            return @([Text.Encoding]::UTF8.GetString($b,0,$n) -split "\r?\n" | Where-Object { $_ } | Select-Object -Skip $Skip)
+        }catch{ if(-not (Test-Path -LiteralPath $logFile)){ return }; Start-Sleep -Milliseconds 50 }
+    }
+    throw "the log could not be read"
+}
 function Get-Count([int]$Skip,[string]$Pattern){ return @(Get-NewLines $Skip | Where-Object { $_ -cmatch $Pattern }).Count }
 function Get-App { @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$root*YUMRAM.ps1*" } | ForEach-Object { [int]$_.ProcessId }) }
 function Stop-All { foreach($x in @(Get-CimInstance Win32_Process | Where-Object { [string]$_.CommandLine -like "*$root*" -or [string]$_.ExecutablePath -like "$root*" })){ try{ Stop-Process -Id $x.ProcessId -Force }catch{} }; Start-Sleep 4 }
-function Wait-Line([int]$Skip,[string]$Pattern,[int]$Seconds){ $w=[Diagnostics.Stopwatch]::StartNew(); while($w.Elapsed.TotalSeconds -lt $Seconds){ if(Get-Count $Skip $Pattern){ return [int]$w.Elapsed.TotalSeconds }; Start-Sleep 1 }; return -1 }
+function Wait-Line([int]$Skip,[string]$Pattern,[int]$Seconds){ $w=[Diagnostics.Stopwatch]::StartNew(); while($w.Elapsed.TotalSeconds -lt $Seconds){ if(Get-Count $Skip $Pattern){ return [int]$w.Elapsed.TotalSeconds }; Start-Sleep 4 }; return -1 }
 
 $pass=0; $fail=0; $unusable=0
 Say ('machine {0}' -f [Environment]::OSVersion.Version)

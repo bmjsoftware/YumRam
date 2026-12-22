@@ -1,5 +1,5 @@
 # One-off (never merged), 22 Dec 2026 (Q-021): the window of 5.29.3 is stopped with the real cause, on purpose. Does YUMRAM
-# notice it and start it again by itself? See .github/realtime/watch-real.ps1. Built here from pull request 123 (f59b049).
+# notice it and start it again by itself? See .github/realtime/watch-real.ps1. Built here from pull request 123 (2644b83).
 name: watch-real
 on:
   push:
@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: f59b049aa681ed5f0e93702dbf3dfd3ba14de34a
+          ref: 2644b83ddd4d3cbd918a0788073784d01db52241
           fetch-depth: 0
           persist-credentials: false
       - name: Build
