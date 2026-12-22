@@ -40,7 +40,7 @@ try{
     Check ($rc -eq 0 -and $o.Opened -and (Get-Ver $dir) -eq '5.29.2') '5.29.2 is installed and opens' "exit $rc, VERSION $(Get-Ver $dir), error '$($o.Error)'"
     Stop-Yum $dir
     $j=[IO.File]::ReadAllText($config) | ConvertFrom-Json
-    $j.MinimumAvailableGB=3.5; $j.UpdateAutoInstall=$false
+    $j.MemoryGoalAuto=$false; $j.MinimumAvailableGB=3.5; $j.UpdateAutoInstall=$false   # a goal of your own is not automatic
     [IO.File]::WriteAllText($config,(ConvertTo-Json -InputObject $j -Depth 8))
     $from=Get-LogLength
     Start-Process -FilePath $exe -WorkingDirectory $dir
