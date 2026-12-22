@@ -1,0 +1,35 @@
+name: shred-proof
+
+# One-off (never merged), 22 Dec 2026: is a shredded file's content really gone from the drive? With YUMRAM's shredder as it is
+# in the published versions, and with the changed one. See Tests/ShredProofTest.ps1.
+on:
+  push:
+    branches: [ 'pr/check-shred-proof' ]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ 'windows-2025', 'windows-11-arm' ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: As it is now
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\ShredProofTest.ps1 -Report
+          exit $LASTEXITCODE
+      - name: Changed
+        if: always()
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\ShredProofTest.ps1 -Report -Shredder "$env:GITHUB_WORKSPACE\.github\oneoff\new-shredder.ps1"
+          exit $LASTEXITCODE
