@@ -28,7 +28,7 @@ function Get-YumDnsAdapter {
             $servers=@((Get-DnsClientServerAddress -InterfaceIndex $r.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses | Where-Object { $_ })
             $static=$false
             try{ $k="HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$($a.InterfaceGuid)"; $ns=[string](Get-ItemProperty -LiteralPath $k -ErrorAction Stop).NameServer; $static=-not [string]::IsNullOrWhiteSpace($ns) }catch{}
-            return [pscustomobject]@{Index=[int]$r.InterfaceIndex;Alias=[string]$a.Name;Description=[string]$a.InterfaceDescription;Servers=$servers;Static=$static}
+            return [pscustomobject]@{Index=[int]$r.InterfaceIndex;Alias=[string]$a.Name;Guid=[string]$a.InterfaceGuid;Description=[string]$a.InterfaceDescription;Servers=$servers;Static=$static}
         }
     }catch{}
     return $null
@@ -81,23 +81,72 @@ function Start-YumDnsChange {
 
 function Save-YumDnsUndo {
     # What the adapter had before YUMRAM's first change (kept until Undo).
+    # 5.29.3 (Q-048): one record per adapter. Only the first adapter was noted before, so after a change on Wi-Fi and one on
+    # the cable, Undo put back Wi-Fi only.
     # 5.28.5: returns $true only when this call made the record, so a failed change removes only a record it made itself -
     # never the original one from an earlier change (Undo could not restore your own DNS after a declined second change).
     param($Adapter)
-    try{ $p=Get-YumDnsUndoPath; if([IO.File]::Exists($p)){ return $false }; ([pscustomobject]@{Index=$Adapter.Index;Alias=$Adapter.Alias;Static=[bool]$Adapter.Static;Servers=@($Adapter.Servers);Saved=(Get-Date).ToString('o')} | ConvertTo-Json) | Set-Content -LiteralPath $p -Encoding UTF8; return $true }catch{ return $false }
+    try{
+        if($null -ne (Get-YumDnsUndo -Adapter $Adapter -Exact)){ return $false }
+        $guid=''; if($Adapter.PSObject.Properties['Guid']){ $guid=[string]$Adapter.Guid }
+        $new=[pscustomobject]@{Index=$Adapter.Index;Alias=$Adapter.Alias;Guid=$guid;Static=[bool]$Adapter.Static;Servers=@($Adapter.Servers);Saved=(Get-Date).ToString('o')}
+        ConvertTo-Json -InputObject @(@(Get-YumDnsUndoList)+$new) -Depth 3 | Set-Content -LiteralPath (Get-YumDnsUndoPath) -Encoding UTF8 -ErrorAction Stop
+        return $true
+    }catch{ return $false }
 }
-function Get-YumDnsUndo { try{ $p=Get-YumDnsUndoPath; if([IO.File]::Exists($p)){ return (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json) } }catch{}; return $null }
-function Clear-YumDnsUndo { try{ Remove-Item -LiteralPath (Get-YumDnsUndoPath) -Force -ErrorAction SilentlyContinue }catch{} }
+function Get-YumDnsUndoList {
+    # Oldest first. Before 5.29.3 the file held one record instead of a list; that one is read too.
+    try{ $p=Get-YumDnsUndoPath; if([IO.File]::Exists($p)){ return @((Get-Content -LiteralPath $p -Raw -ErrorAction Stop | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $null -ne $_ }) } }catch{}
+    return @()
+}
+function Test-YumDnsUndoFor {
+    # Is this record about this adapter? By Windows' own id for it; records from before 5.29.3 only have its name.
+    param($Record,$Adapter)
+    if($null -eq $Record -or $null -eq $Adapter){ return $false }
+    $a=''; if($Record.PSObject.Properties['Guid']){ $a=[string]$Record.Guid }; $b=''; if($Adapter.PSObject.Properties['Guid']){ $b=[string]$Adapter.Guid }
+    if($a -and $b){ return ($a -eq $b) }
+    return ([string]$Record.Alias -eq [string]$Adapter.Alias)
+}
+function Get-YumDnsUndo {
+    # The record for this adapter; without one the newest for another adapter (so every change can be undone, one after the
+    # other). -Exact: only this adapter's. $null when there is none.
+    param($Adapter=$null,[switch]$Exact)
+    $all=@(Get-YumDnsUndoList)
+    $own=@($all | Where-Object { Test-YumDnsUndoFor -Record $_ -Adapter $Adapter })
+    if($own.Count){ return $own[0] }
+    if($Exact -or -not $all.Count){ return $null }
+    return $all[-1]
+}
+function Get-YumDnsUndoIndex {
+    # The adapter's number in Windows now (it can change after a restart or when an adapter is plugged in again); 0 = not here.
+    param($Record)
+    try{
+        foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
+            if(-not (Test-YumDnsUndoFor -Record $Record -Adapter ([pscustomobject]@{Guid=[string]$n.Id;Alias=[string]$n.Name}))){ continue }
+            return [int]$n.GetIPProperties().GetIPv4Properties().Index
+        }
+    }catch{}
+    return 0
+}
+function Clear-YumDnsUndo {
+    # Forgets this adapter's record; the other adapters' stay.
+    param($Record)
+    try{
+        $keep=@(Get-YumDnsUndoList | Where-Object { -not (Test-YumDnsUndoFor -Record $_ -Adapter $Record) })
+        if($keep.Count){ ConvertTo-Json -InputObject $keep -Depth 3 | Set-Content -LiteralPath (Get-YumDnsUndoPath) -Encoding UTF8 }
+        else{ Remove-Item -LiteralPath (Get-YumDnsUndoPath) -Force -ErrorAction SilentlyContinue }
+    }catch{}
+}
 
 function New-YumDnsRow {
     # The Security › Network line: before a test, after a test, and after a change.
     param($Bench=$null,$Adapter=$null)
-    $undo=Get-YumDnsUndo
     if($null -eq $Bench){
-        $ad=if($Adapter){$Adapter}else{Get-YumDnsAdapter}
+        $ad=if($Adapter){$Adapter}else{Get-YumDnsAdapter}; $undo=Get-YumDnsUndo -Adapter $ad
         $now=if($ad -and @($ad.Servers).Count){ ($ad.Servers -join ', ') }else{'unknown'}
         return New-YumSecurityRow -Area 'Network' -Name 'DNS speed: not tested yet' -State 'Info' -Text ('Your PC looks up websites with {0}{1}.' -f $now,$(if($ad -and -not $ad.Static){' (automatic, from your router)'}else{''})) -Advice 'Every new website starts with a DNS lookup. The test (about 10 seconds, nothing changes) compares your DNS with Cloudflare, Google, Quad9 and AdGuard - some of them also block malware or ads.' -Action 'dnstest' -ActionText 'Test DNS speed' -Data ([pscustomobject]@{Undo=$undo}) -StateText 'Not tested'
     }
+    $undo=$null; if($Bench.PSObject.Properties['Adapter']){ $undo=Get-YumDnsUndo -Adapter $Bench.Adapter }else{ $undo=Get-YumDnsUndo }
     $res=@($Bench.Results | Where-Object { [int]$_.Ms -ge 0 })
     $cur=$res | Where-Object { $_.Current } | Select-Object -First 1
     $best=$res | Select-Object -First 1

@@ -17,6 +17,9 @@
 - **The uninstall says what it deletes for good.** When there are files in YUMRAM's quarantine, or backups of registry,
   task and startup entries that it removed with other programs, the question now names them and how to keep them. Before,
   they went without a word. A quiet uninstall can't ask, so it leaves them where they are.
+- **Undo for DNS works for every network.** YUMRAM noted what you had only for the first network you changed. After a change
+  on Wi-Fi and one on the cable, Undo put back Wi-Fi only. Each network now has its own Undo. The uninstall also says
+  that the DNS you chose stays, and what you had before.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

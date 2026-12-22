@@ -669,7 +669,7 @@ static class YumramLauncher
         // wanted), but their undo record goes with YUMRAM - so say so while the user can still undo them.
         string bloatNote = "";
         try { string u = Path.Combine(root, "windows-bloat-undo.json"); if (File.Exists(u) && new FileInfo(u).Length > 10) bloatNote = "\n\nWindows settings you turned off on the Windows bloat page stay off. To turn them back on, choose No, open YUMRAM > Windows bloat and press Undo first."; } catch { }
-        if (!silent && MessageBox.Show("Remove YUMRAM and its settings from this PC?" + UninstallKeepsake.Note(root) + bloatNote, "Uninstall YUMRAM", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 2;
+        if (!silent && MessageBox.Show("Remove YUMRAM and its settings from this PC?" + UninstallKeepsake.Note(root) + UninstallKeepsake.DnsNote(root, false) + bloatNote, "Uninstall YUMRAM", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 2;
         // 5.12.1: touch only THIS copy. Another install (or a portable copy) keeps its shortcuts, sign-in
         // entry, task and Apps entry, and only YUMRAM's own files are deleted - never the whole folder, which
         // could be Downloads or the Desktop when the portable zip was extracted "here".
@@ -725,6 +725,8 @@ static class YumramLauncher
         // 5.29.3 (Q-083): a quiet uninstall can't say that quarantined files and backups go for good, so it leaves them.
         string kept = silent ? UninstallKeepsake.KeptNote(rootFull) : "";
         if (kept.Length > 0) UninstallLog(kept);
+        string dns = silent ? UninstallKeepsake.DnsNote(rootFull, true) : "";   // 5.29.3 (Q-048)
+        if (dns.Length > 0) UninstallLog(dns);
         foreach (var d in OwnDirs) UninstallKeepsake.DeleteFolder(rootFull, d, silent);
         foreach (var f in OwnFiles) { try { string p = Path.Combine(rootFull, f); if (File.Exists(p)) File.Delete(p); } catch { } }
         foreach (var pat in OwnFilePatterns) { try { foreach (string p in Directory.GetFiles(rootFull, pat, SearchOption.TopDirectoryOnly)) { try { File.Delete(p); } catch { } } } catch { } }
@@ -1433,6 +1435,31 @@ internal static class UninstallKeepsake
         if (Quarantined(root) > 0) s += " " + QuarantineDir(root);
         if (Backups(root) > 0) s += " " + BackupDir(root);
         return s.Length == 0 ? "" : "Kept, because a quiet uninstall can't ask (delete them yourself if you don't need them):" + s;
+    }
+
+    // 5.29.3 (Q-048): DNS servers chosen in YUMRAM keep working without it, but the note of what was there before goes with
+    // YUMRAM. So it is said, with what was there, while Undo is still possible. quiet: the line for the record. "" = no change.
+    internal static string DnsNote(string root, bool quiet)
+    {
+        string list = "";
+        try
+        {
+            string p = Path.Combine(root, "dns-undo.json");
+            if (!File.Exists(p)) return "";
+            foreach (System.Text.RegularExpressions.Match o in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(p), @"\{(?:""(?:[^""\\]|\\.)*""|[^{}""])*\}"))
+            {
+                var a = System.Text.RegularExpressions.Regex.Match(o.Value, @"""Alias""\s*:\s*""((?:[^""\\]|\\.)*)""");
+                if (!a.Success) continue;
+                string was = "";
+                if (System.Text.RegularExpressions.Regex.IsMatch(o.Value, @"""Static""\s*:\s*true"))
+                    foreach (System.Text.RegularExpressions.Match s in System.Text.RegularExpressions.Regex.Matches(System.Text.RegularExpressions.Regex.Match(o.Value, @"""Servers""\s*:\s*\[([^\]]*)\]").Groups[1].Value, @"""([0-9A-Fa-f.:]+)""")) was += (was.Length > 0 ? ", " : "") + s.Groups[1].Value;
+                list += (list.Length > 0 ? "; " : "") + System.Text.RegularExpressions.Regex.Unescape(a.Groups[1].Value) + " (before: " + (was.Length > 0 ? was : "automatic, from your router") + ")";
+            }
+        }
+        catch { }
+        if (list.Length == 0) return "";
+        if (quiet) return "The DNS servers chosen in YUMRAM stay in use: " + list + ". To go back, change them in Windows' network settings.";
+        return "\n\nThe DNS servers you chose in YUMRAM stay in use: " + list + ". To go back, choose No, open YUMRAM > Security, select the DNS line and press \"Undo the DNS change\" first.";
     }
 
     // Deletes one of YUMRAM's own folders. keep: leave quarantined files and backups where they are.

@@ -54,7 +54,7 @@ try{
 
     # 6. The uninstaller uses it: in the question, and for every folder it deletes.
     $u=$src.Substring($src.IndexOf('static int Uninstall(string root, bool silent)')); $u=$u.Substring(0,$u.IndexOf('internal static readonly string[] MenuKeys'))
-    Assert-That ($u.Contains('"Remove YUMRAM and its settings from this PC?" + UninstallKeepsake.Note(root)')) 'It is in the question.'
+    Assert-That ($u.Contains('"Remove YUMRAM and its settings from this PC?" + UninstallKeepsake.Note(root) + UninstallKeepsake.DnsNote(root, false)')) 'It is in the question.'
     Assert-That ($u.Contains('foreach (var d in OwnDirs) UninstallKeepsake.DeleteFolder(rootFull, d, silent);') -and -not $u.Contains('Directory.Delete(')) 'No folder is deleted past it.'
 }finally{
     $script:Yum.ConfigDirectory=$had
