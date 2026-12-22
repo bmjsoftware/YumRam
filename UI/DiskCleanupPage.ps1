@@ -253,7 +253,7 @@ function Show-YumDiskCleanup {
         # 5.27.8: file shredder - pick files, YUMRAM asks, then shreds them in the background.
         $ui.Shred.Add_Click({param($s,$e)
             try{
-                $dlg=New-Object Microsoft.Win32.OpenFileDialog; $dlg.Title='Choose files to shred (they can never be recovered)'; $dlg.Multiselect=$true; $dlg.CheckFileExists=$true
+                $dlg=New-Object Microsoft.Win32.OpenFileDialog; $dlg.Title='Choose files to shred (there is no way back)'; $dlg.Multiselect=$true; $dlg.CheckFileExists=$true
                 if(-not $dlg.ShowDialog($script:Yum.Window)){ return }
                 Start-YumShredRun -Paths ([string[]]@($dlg.FileNames))
             }catch{ try{ Write-YumLogException -Context 'Shredder failed' -Exception $_.Exception }catch{} }
@@ -327,8 +327,9 @@ function Get-YumShredQuestion {
     if($cloudOnly){ $more+=("`n`n{0} of them {1} stored online only (OneDrive or another cloud): YUMRAM can only delete {2}, not overwrite {2} - there is nothing on this PC to overwrite." -f $cloudOnly,$(if($cloudOnly -eq 1){'is'}else{'are'}),$(if($cloudOnly -eq 1){'it'}else{'them'})) }
     if($kept){ $more+=("`n`n"+(Get-YumShredKeptText -Count $kept -Where $keptAt)) }
     if($Found.PSObject.Properties['Closed'] -and [int]$Found.Closed){ $more+=("`n`n"+(Get-YumShredClosedText -Count ([int]$Found.Closed) -Where ([string]$Found.ClosedAt))) }   # 5.29.3 (Q-060)
+    $packed=$(if($Found.PSObject.Properties['Packed']){[int]$Found.Packed}else{0}); if($packed){ $more+=("`n`n"+(Get-YumShredPackedText -Count $packed -Ssd ([bool]$Found.Ssd))) }   # 5.29.3
     if($unknown){ $more+=("`n`n{0} of them {1} as {2}: Windows doesn't say whether the same file also has another name, and shredding it would destroy it there too." -f $unknown,$(if($unknown -eq 1){'stays'}else{'stay'}),$(if($unknown -eq 1){'it is'}else{'they are'})) }
-    return ("Shred {0} file{1} ({2})?`n`n{3}{4}`n`nShredded files can NEVER be recovered - not from the Recycle Bin, not with recovery tools, not by YUMRAM." -f $count,$(if($count -eq 1){''}else{'s'}),(Format-YumBytes ([long]$Found.Bytes)),$list,$more)
+    return ("Shred {0} file{1} ({2})?`n`n{3}{4}`n`nThere is no way back: shredded files are not in the Recycle Bin, and YUMRAM can't bring them back.{5} Copies in other places stay, for example in a backup, in OneDrive or in a Windows restore point." -f $count,$(if($count -eq 1){''}else{'s'}),(Format-YumBytes ([long]$Found.Bytes)),$list,$more,$(if($packed -and $packed -ge $count){''}else{' Recovery programs find only random data.'}))
 }
 
 function Confirm-YumShred {

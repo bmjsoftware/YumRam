@@ -109,7 +109,7 @@ try{
     Assert-That ([string]$r.Message -match 'Only deleted, not shredded: 1 file' -and [string]$r.Message -match 'nothing on this PC to overwrite') ('The result says the online-only file was only deleted: {0}' -f $r.Message)
     [IO.File]::WriteAllText($cloud,'cloud'); [IO.File]::SetAttributes($cloud,[IO.FileAttributes]::Offline)
     $r2=Invoke-YumShred -Paths @($cloud)
-    Assert-That (-not ([string]$r2.Message -match 'cannot be recovered') -and [int]$r2.Shredded -eq 0) ('Only online-only files: never "cannot be recovered": {0}' -f $r2.Message)
+    Assert-That (-not ([string]$r2.Message -match 'Recovery programs can') -and [int]$r2.Shredded -eq 0) ('Only online-only files: never "cannot be recovered": {0}' -f $r2.Message)
 
     # ---- 5. Texts and the Uninstaller link ----
     $dc=@($real | Where-Object { $_.Key -eq 'Delivery' })[0]

@@ -36,7 +36,7 @@ try{
     Assert-That ($res.Shredded -ge 3 -and -not (Test-Path "$tmp\sub") -and -not (Test-Path "$tmp\ok.txt")) ('Folder shredded: {0}' -f $res.Message)
     Assert-That ((Test-Path "$tmp\keep\k.txt") -and (Get-Content "$tmp\keep\k.txt") -eq 'keep me') 'A junction is removed, never followed.'
     Assert-That (@($res.Refused).Count -eq 1 -and $res.Message -match 'whole drive') 'The drive was refused and the result says so.'
-    Assert-That ($res.Bytes -ge 5000000 -and $res.Message -match 'cannot be recovered') ('Result: {0}' -f $res.Message)
+    Assert-That ($res.Bytes -ge 5000000 -and $res.Message -match 'Recovery programs can') ('Result: {0}' -f $res.Message)
     # 4b. The picked folder itself is a junction (a game moved to another drive): only the link goes.
     cmd /c mklink /J "$tmp\toplink" "$tmp\keep" | Out-Null
     $res2=Invoke-YumShred -Paths @("$tmp\toplink")
@@ -54,7 +54,7 @@ try{
     $r3=Invoke-YumShred -Paths @("$tmp\one.txt")
     Assert-That (-not (Test-Path "$tmp\one.txt") -and [IO.File]::ReadAllText("$tmp\keep\second.txt") -ceq $body -and [IO.File]::ReadAllText("$tmp\keep\copy.txt") -ceq $body) 'The picked name is gone, the file is whole under the other one.'
     Assert-That ((Get-Item "$tmp\keep\second.txt").IsReadOnly) 'It is still read-only there.'
-    Assert-That ($r3.Shredded -eq 0 -and $r3.Kept -eq 1 -and $r3.Failed -eq 0 -and $r3.Message -match '^Not shredded: 1 file that also has another name.*second\.txt' -and $r3.Message -notmatch 'cannot be recovered') ('The result says so: {0}' -f $r3.Message)
+    Assert-That ($r3.Shredded -eq 0 -and $r3.Kept -eq 1 -and $r3.Failed -eq 0 -and $r3.Message -match '^Not shredded: 1 file that also has another name.*second\.txt' -and $r3.Message -notmatch 'Recovery programs can') ('The result says so: {0}' -f $r3.Message)
     # The last name: now it is an ordinary file and is really overwritten.
     $r4=Invoke-YumShred -Paths @("$tmp\keep\second.txt"); Assert-That ($r4.Shredded -eq 1 -and $r4.Kept -eq 0 -and $r4.Bytes -eq $body.Length -and -not (Test-Path "$tmp\keep\second.txt")) ('Its last name: shredded: {0}' -f $r4.Message)
     # Both names picked at once: the file is shredded, and counted once per name.
@@ -71,9 +71,20 @@ try{
     [IO.File]::WriteAllText("$tmp\one.txt",$body); $c=Get-YumShredCount -Paths @("$tmp\one.txt"); $r8=Invoke-YumShred -Paths @("$tmp\one.txt")
     Assert-That ($c.Unknown -eq 1 -and $r8.Failed -eq 1 -and $r8.Shredded -eq 0 -and $r8.Message -match 'Windows does not say' -and [IO.File]::ReadAllText("$tmp\one.txt") -ceq $body) ('Not known: not touched. {0}' -f $r8.Message)
     ${function:Get-YumShredNames}=$real; Remove-Item "$tmp\one.txt"
+    # Kept compressed by Windows: deleted, but said that the old content is not overwritten (proved in ShredProofTest).
+    [void][IO.Directory]::CreateDirectory("$tmp\pack"); [void](& "$env:SystemRoot\System32\compact.exe" /c "$tmp\pack"); [IO.File]::WriteAllText("$tmp\pack\p.txt",$body); [IO.File]::WriteAllText("$tmp\one.txt",$body)
+    if([int][IO.File]::GetAttributes("$tmp\pack\p.txt") -band 0x800){
+        $c=Get-YumShredCount -Paths @("$tmp\pack"); Assert-That ($c.Files -eq 1 -and $c.Packed -eq 1) 'Counting notices it.'
+        $q=Get-YumShredQuestion -Paths @("$tmp\pack") -Found $c; Assert-That ($q -match '1 of them is compressed by Windows' -and $q -match 'recovery program may find it' -and $q -notmatch 'only random data') ('The question says it: {0}' -f $q)
+        $rp=Invoke-YumShred -Paths @("$tmp\pack"); Assert-That ($rp.Shredded -eq 1 -and $rp.Packed -eq 1 -and $rp.Message -match '^NOT overwritten: 1 file that Windows' -and $rp.Message -notmatch 'Recovery programs can|Nothing was shredded' -and -not (Test-Path "$tmp\pack")) ('The result says it: {0}' -f $rp.Message)
+        [void][IO.Directory]::CreateDirectory("$tmp\pack"); [void](& "$env:SystemRoot\System32\compact.exe" /c "$tmp\pack"); [IO.File]::WriteAllText("$tmp\pack\p.txt",$body)
+        $rp=Invoke-YumShred -Paths @("$tmp\pack","$tmp\one.txt"); Assert-That ($rp.Shredded -eq 2 -and $rp.Packed -eq 1 -and $rp.Message -match 'NOT overwritten: 1 file.*Shredded 1 file \(.*Recovery programs can''t bring it back') ('Both kinds: {0}' -f $rp.Message)
+    }else{ Write-Output 'ShredderTest: this drive keeps nothing compressed; that part was not checked.' }
+    foreach($n in 1,3){ foreach($d in $true,$false){ Assert-That ((Get-YumShredPackedText -Count $n -Ssd $false -Done:$d) -match ('\b{0} (file|of them).*Wipe free space' -f $n) -and (Get-YumShredPackedText -Count $n -Ssd $true -Done:$d) -notmatch 'Wipe') 'The way on fits the drive.' } }
+    if(Test-Path "$tmp\one.txt"){ Remove-Item "$tmp\one.txt" }
     # The question itself.
     $q=Get-YumShredQuestion -Paths @('D:\a.txt') -Found ([pscustomobject]@{Files=3;Bytes=10L;CloudOnly=1;Kept=1;KeptAt='D:\b.txt';Unknown=1}) -Refused @('  -  x')
-    foreach($w in '^Shred 3 files','D:\\a\.txt','stored online only','D:\\b\.txt','1 of them stays as it is','never shreds these','can NEVER be recovered'){ Assert-That ($q -match $w) ("The question says: $w") }
+    foreach($w in '^Shred 3 files','D:\\a\.txt','stored online only','D:\\b\.txt','1 of them stays as it is','never shreds these','There is no way back'){ Assert-That ($q -match $w) ("The question says: $w") }
     $q=Get-YumShredQuestion -Paths @('D:\a.txt') -Found ([pscustomobject]@{Files=1;Bytes=10L;CloudOnly=0;Kept=0;KeptAt='';Unknown=0}); Assert-That ($q -match '^Shred 1 file \(' -and $q -notmatch 'of them|Skipped') 'An ordinary file: nothing extra.'
     # The whole way in the window: counted in the background, asked, then shredded - and nothing at all after Cancel.
     Add-Type -AssemblyName PresentationFramework,WindowsBase
@@ -96,7 +107,7 @@ try{
         $q=Get-YumShredQuestion -Paths @("$tmp\mix") -Found $c; Assert-That ($q -match 'cannot open 1 folder' -and $q -match 'will NOT be shredded') 'The question says it.'
         $r9=Invoke-YumShred -Paths @("$tmp\mix")
         Assert-That ($r9.Shredded -eq 1 -and $r9.Closed -eq 1 -and $r9.Message -match '^NOT everything was shredded: YUMRAM could not open 1 folder.*closed.*still there\. Shredded 1 file') ('The result says it first: {0}' -f $r9.Message)
-        $r10=Invoke-YumShred -Paths @("$tmp\mix"); Assert-That ($r10.Shredded -eq 0 -and $r10.Message -match 'Nothing was shredded' -and $r10.Message -notmatch 'cannot be recovered') ('Nothing done: said. {0}' -f $r10.Message)
+        $r10=Invoke-YumShred -Paths @("$tmp\mix"); Assert-That ($r10.Shredded -eq 0 -and $r10.Message -match 'Nothing was shredded' -and $r10.Message -notmatch 'Recovery programs can') ('Nothing done: said. {0}' -f $r10.Message)
     }finally{ $acl=[IO.Directory]::GetAccessControl("$tmp\mix\closed"); [void]$acl.RemoveAccessRule($deny); [IO.Directory]::SetAccessControl("$tmp\mix\closed",$acl) }
     Assert-That ([IO.File]::ReadAllText("$tmp\mix\closed\secret.txt") -ceq $body) 'The file in it was really still there.'
     foreach($c in 1,3){ foreach($d in $true,$false){ Assert-That ((Get-YumShredClosedText -Count $c -Where 'D:\x' -Done:$d) -match ('\b{0} folder' -f $c)) 'The sentence names the count.' } }
@@ -113,7 +124,7 @@ try{
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\DiskCleanupPage.ps1')) -match 'if\(\$kept\)\{ \$more\+=.*Get-YumShredKeptText -Count \$kept -Where \$keptAt') 'The question speaks of the other name before anything happens.'
     $page=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\DiskCleanupPage.ps1')); $xaml=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml'))
     Assert-That ($xaml -match 'x:Name="Shred"' -and $xaml -match 'x:Name="ShredMenu"' -and $page -match "'Shred'," -and $page -match "'ShredMenu',") 'Shred button and right-click switch are on the Disk Cleanup page.'
-    Assert-That ($page -match 'can NEVER be recovered' -and $page -match 'MessageBoxResult\]::Cancel\)') 'YUMRAM always asks first, with Cancel as the default.'
+    Assert-That ($page -match 'There is no way back' -and $page -match 'MessageBoxResult\]::Cancel\)') 'YUMRAM always asks first, with Cancel as the default.'
     Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')) -match 'Invoke-YumShredRequests') 'Right-click requests are picked up by the window timer.'
     $cs=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs'))
     Assert-That ($cs -match '"--shred"\) return ScanRequest\(args, exeDir, "shred-request.txt"\)') 'The launcher hands right-click shreds over.'
