@@ -1,0 +1,30 @@
+# One-off, never merged, read only: the kept files of run 51102575109 against their commit (QA, 22 Dec 2026).
+name: check-files-5293
+on:
+  push:
+    branches: [ pr/check-final-files ]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    name: The kept files against the commit
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the kept files
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51102575109 --repo $env:GITHUB_REPOSITORY --name release-files --dir kept
+          if ($LASTEXITCODE -ne 0) { throw 'The kept files could not be fetched' }
+      - name: Compare
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\check-files.ps1 -Dir kept -Commit 13d0cc3ec2a7a2915556fab95f01124a5974995e
+          exit $LASTEXITCODE
