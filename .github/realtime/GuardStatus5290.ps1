@@ -259,7 +259,12 @@ if($Mode -in 'Release','Switch'){    for($i=1;$i -le $Starts;$i++){
                 $now=Read-Rows $pids "W$i just switched on"; Start-Sleep 45
                 $late=Read-Rows $pids "W$i 45 s after switching on"; $g=Get-GuardState $ton
                 Result ("W$i-off") ($off.Read -and $off.Row -match '^Off:') ('switched off: row "{0}"' -f $off.Row)
-                Result ("W$i-on") ($g.Running -and $late.Read -and $late.Row -match '^On:' -and $late.Top -notmatch '(?i)starting') ('45 s after switching on: guard running {0} ({1}); row "{2}"; top "{3}" (starting must be gone)' -f $g.Running,$g.Text,$late.Row,$late.Top)
+                # 22 Dec: with Scanner settings open the list is squeezed to a few pixels in a small window (Q-024, known, next
+                # patch), so W-on can be red for that alone. W-on-closed judges the entry with Scanner settings closed again.
+                $closed=$null; if($ss){ try{ ([Windows.Automation.InvokePattern]$ss.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke(); Start-Sleep 2; Say "W${i}: Scanner settings closed again" }catch{ Say ("W${i}: Scanner settings did not close: "+$_.Exception.Message) } }
+                $closed=Read-Rows $pids "W$i switched on, Scanner settings closed"; $g2=Get-GuardState $ton
+                Result ("W$i-on") ($g.Running -and $late.Read -and $late.Row -match '^On:' -and $late.Top -notmatch '(?i)starting') ('45 s after switching on, Scanner settings open: guard running {0} ({1}); row "{2}"; top "{3}" (starting must be gone; an empty row here can be Q-024, known)' -f $g.Running,$g.Text,$late.Row,$late.Top)
+                Result ("W$i-on-closed") ($g2.Running -and $closed.Read -and $closed.Row -match '^On:' -and $closed.Top -notmatch '(?i)starting|NOT running') ('switched on, Scanner settings closed again: guard running {0} ({1}); row "{2}"; top "{3}"' -f $g2.Running,$g2.Text,$closed.Row,$closed.Top)
             }
         } catch { Result ("$($Mode.Substring(0,1))$i") $false ('error: '+$_.Exception.Message) }
         finally{ if($held){ try{ [void]$held.Release() }catch{}; $held.Dispose() }; Move-PointerToTaskbar; foreach($q in @(Get-YumProcs $dir)){ try{ Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }catch{} }; Start-Sleep 5 }

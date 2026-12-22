@@ -1,0 +1,467 @@
+# The finished build of YUMRAM 5.29.3 and every test of exactly those files (CEO and QA, 22 Dec 2026; D-025, D-026).
+# One-off, never merged. The first job builds once from SOURCE and keeps the files for 90 days; every other job takes those
+# kept files and compares them with SHA256SUMS.txt first. Nothing is published, tagged or drafted here.
+# If a job has to run again: "Re-run failed jobs" only. "Re-run all jobs" would build again.
+name: final-5293
+on:
+  push:
+    branches: [ pr/final-5293 ]
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE: 13d0cc3ec2a7a2915556fab95f01124a5974995e
+jobs:
+  build:
+    name: The finished build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    outputs:
+      sums: ${{ steps.sums.outputs.hash }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build once, the way the release run does
+        shell: powershell
+        run: |
+          if ((git rev-parse HEAD) -ne $env:SOURCE) { throw 'This is not the commit to build' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -OutDir dist
+          if ($LASTEXITCODE -ne 0) { throw 'The build failed' }
+      - name: The checksums
+        id: sums
+        shell: powershell
+        run: |
+          $h = (Get-FileHash dist\SHA256SUMS.txt -Algorithm SHA256).Hash.ToLowerInvariant()
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Confirm-ReleaseFiles.ps1 -Dir dist -Version 5.29.3 -SumsHash $h
+          if ($LASTEXITCODE -ne 0) { throw 'The files do not fit together' }
+          "Machine image: $env:ImageOS $env:ImageVersion"
+          Get-Content dist\SHA256SUMS.txt
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "hash=$h"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          retention-days: 90
+          if-no-files-found: error
+          path: |
+            dist/YUMRAM-5.29.3.zip
+            dist/YUMRAM-Setup-5.29.3.exe
+            dist/SHA256SUMS.txt
+
+  suite:
+    name: Full test suite on the same commit (tests the code, not the files)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Run all tests
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Run-AllTests.ps1
+          exit $LASTEXITCODE
+
+  scan:
+    name: Defender file scan ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: dist
+      - name: The files are the built ones; scan them with the cloud check
+        shell: powershell
+        env:
+          SUMS_HASH: ${{ needs.build.outputs.sums }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Confirm-ReleaseFiles.ps1 -Dir dist -Version 5.29.3 -SumsHash $env:SUMS_HASH
+          if ($LASTEXITCODE -ne 0) { throw 'These are not the built files' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Test-DefenderScan.ps1 -Dir dist -Version 5.29.3
+          exit $LASTEXITCODE
+
+  realtime:
+    name: Real-time ${{ matrix.account }} ${{ matrix.os }} ${{ matrix.try }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+        # A normal account is its own line: never a pass for the usual start with administrator rights.
+        account: [ Standard, Admin, UserLike ]
+        try: [ 1, 2 ]
+        include:
+          - { os: windows-11-arm, account: Standard, try: 1 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files
+      - name: Real-time protection on; install and run the finished files for 10 minutes
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeRun5293.ps1 -Repo "$env:GITHUB_WORKSPACE" -Files "$env:RUNNER_TEMP\files" -Out "$env:RUNNER_TEMP\rt" -Minutes 10 -Account ${{ matrix.account }} -Only RT2
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: realtime-${{ matrix.account }}-${{ matrix.os }}-${{ matrix.try }}
+          retention-days: 90
+          path: |
+            ${{ runner.temp }}/rt/realtime-run.txt
+            ${{ runner.temp }}/rt/realtime-run.json
+
+  guard:
+    name: Guard ${{ matrix.mode }} ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+        mode: [ Natural, Release, Switch, HeldLock, Tooltip, Question ]
+        include:
+          - { mode: Natural, starts: 2 }
+          - { mode: Release, starts: 1 }
+          - { mode: Switch, starts: 1 }
+          - { mode: HeldLock, starts: 1 }
+          - { mode: Tooltip, starts: 2, more: '-Fixed' }
+          - { mode: Question, starts: 1 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: setup
+      - name: QA's script, unchanged
+        shell: powershell
+        run: |
+          $h = (Get-FileHash .github\realtime\GuardStatus5290.ps1).Hash
+          "SHA-256 $h"
+          if ($h -ne '7E3A6A75F8409399B94BF1FDA101A9D9FA552B5D46F19B092160491E785CDF45') { throw 'This is not the file QA handed over' }
+          $s = (Get-FileHash setup\YUMRAM-Setup-5.29.3.exe).Hash.ToLowerInvariant()
+          if (-not (Select-String -LiteralPath setup\SHA256SUMS.txt -Pattern $s -Quiet)) { throw 'This is not the built installer' }
+          "Installer $s"
+      - name: Look at the guard and the Security page
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\GuardStatus5290.ps1 -Out "$env:RUNNER_TEMP\gs" -Setup "$env:GITHUB_WORKSPACE\setup\YUMRAM-Setup-5.29.3.exe" -Version 5.29.3 -Mode ${{ matrix.mode }} -Starts ${{ matrix.starts }} ${{ matrix.more }}
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: guard-${{ matrix.mode }}-${{ matrix.os }}
+          retention-days: 90
+          path: |
+            ${{ runner.temp }}/gs/guard-status.txt
+            ${{ runner.temp }}/gs/YUMRAM.log
+
+  restart:
+    name: Automatic restart ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025, windows-11-arm ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: built
+      - name: Stop the window on purpose, then leave YUMRAM alone
+        shell: powershell
+        run: |
+          $s = (Get-FileHash built\YUMRAM-5.29.3.zip).Hash.ToLowerInvariant()
+          if (-not (Select-String -LiteralPath built\SHA256SUMS.txt -Pattern $s -Quiet)) { throw 'This is not the built ZIP' }
+          "ZIP $s"
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\watch-real.ps1 -Zip built\YUMRAM-5.29.3.zip -Row "${{ matrix.os }}" -Out "$env:RUNNER_TEMP\wr"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: restart-${{ matrix.os }}
+          retention-days: 90
+          path: |
+            ${{ runner.temp }}/wr/report.txt
+            ${{ runner.temp }}/wr/YUMRAM.log
+
+  restart-button:
+    name: Restart YUMRAM, normally and when stopped on purpose, ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: built
+      - name: Restart YUMRAM, three times normally and once with a stopped window
+        shell: powershell
+        run: |
+          $s = (Get-FileHash built\YUMRAM-5.29.3.zip).Hash.ToLowerInvariant()
+          if (-not (Select-String -LiteralPath built\SHA256SUMS.txt -Pattern $s -Quiet)) { throw 'This is not the built ZIP' }
+          "ZIP $s"
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\restart-app.ps1 -Zip built\YUMRAM-5.29.3.zip -Row "${{ matrix.os }}" -Out "$env:RUNNER_TEMP\ra"
+          exit $LASTEXITCODE
+
+  late-pause:
+    name: Help texts minutes after the start, ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: built
+      - name: Hover over YUMRAM's buttons, minutes 3 to 10
+        shell: powershell
+        run: |
+          $s = (Get-FileHash built\YUMRAM-5.29.3.zip).Hash.ToLowerInvariant()
+          if (-not (Select-String -LiteralPath built\SHA256SUMS.txt -Pattern $s -Quiet)) { throw 'This is not the built ZIP' }
+          "ZIP $s"
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\late-pause.ps1 -Zip built\YUMRAM-5.29.3.zip -Row "5.29.3 ${{ matrix.os }}" -Out "$env:RUNNER_TEMP\lp"
+          exit $LASTEXITCODE
+
+  # Not a second candidate: these files are compared and thrown away. It shows whether "anyone can build the same files
+  # again" is true, and whether the release run would make the same bytes.
+  rebuild:
+    name: Independent rebuild on ${{ matrix.os }}, compared file by file
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/kept
+      - name: Build again and compare
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\again"
+          if ($LASTEXITCODE -ne 0) { throw 'The build failed' }
+          "Machine image: $env:ImageOS $env:ImageVersion"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          function Get-Entries([string]$Zip) {
+            $m = @{}; $sha = [Security.Cryptography.SHA256]::Create(); $z = [IO.Compression.ZipFile]::OpenRead($Zip)
+            try { foreach ($e in $z.Entries) { $s = $e.Open(); try { $m[$e.FullName] = [BitConverter]::ToString($sha.ComputeHash($s)).Replace('-', '') } finally { $s.Dispose() } } } finally { $z.Dispose() }
+            return $m
+          }
+          $bad = 0
+          foreach ($n in 'YUMRAM-5.29.3.zip', 'YUMRAM-Setup-5.29.3.exe') {
+            $a = (Get-FileHash "$env:RUNNER_TEMP\kept\$n").Hash; $b = (Get-FileHash "$env:RUNNER_TEMP\again\$n").Hash
+            if ($a -ne $b) { $bad++ }
+            "{0} {1}: kept {2}, built again {3}" -f $(if ($a -eq $b) { 'SAME' } else { 'DIFFERENT' }), $n, $a, $b
+          }
+          $k = Get-Entries "$env:RUNNER_TEMP\kept\YUMRAM-5.29.3.zip"; $g = Get-Entries "$env:RUNNER_TEMP\again\YUMRAM-5.29.3.zip"
+          $diff = @(@($k.Keys) + @($g.Keys) | Sort-Object -Unique | Where-Object { $k[$_] -ne $g[$_] })
+          "Files inside the ZIP: $($k.Count) kept, $($g.Count) built again, $($diff.Count) different"
+          $diff | ForEach-Object { "DIFFERENT inside: $_" }
+          exit $bad
+
+  game-share:
+    name: Game sharing, Automatic care ${{ matrix.care }}, ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+        care: [ 'off', 'on' ]   # off stays red in 5.29.3: Q-019, fixed in the patch after it
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files
+      - name: One game noticed and shared (stand-in server only)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\GameShare5293.ps1 -Repo "$env:GITHUB_WORKSPACE" -Files "$env:RUNNER_TEMP\files" -Out "$env:RUNNER_TEMP\gs" ${{ matrix.care == 'on' && '-MemoryCareOn' || '' }}
+          exit $LASTEXITCODE
+
+  uninstall:
+    name: Uninstall ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files
+      - name: Install, then the real quiet uninstall
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\Uninstall5293.ps1 -Repo "$env:GITHUB_WORKSPACE" -Files "$env:RUNNER_TEMP\files" -Out "$env:RUNNER_TEMP\un"
+          exit $LASTEXITCODE
+
+  updates:
+    name: Updates and repairs from published versions
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files
+      - name: Update and repair paths
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\UpdatePaths5293.ps1 -Repo "$env:GITHUB_WORKSPACE" -Files "$env:RUNNER_TEMP\files" -Out "$env:RUNNER_TEMP\u5293"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: updates
+          retention-days: 90
+          path: |
+            ${{ runner.temp }}/u5293/update-paths-5293.txt
+            ${{ runner.temp }}/u5293/update-paths-5293.json
+
+  setup-window:
+    name: Setup window and first start
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files
+      - name: Setup window, Finish, YUMRAM opens
+        shell: powershell
+        run: |
+          git worktree add --detach "$env:RUNNER_TEMP\src5288" v5.28.8
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\src5288\Tools\Build-Release.ps1" -OutDir "$env:RUNNER_TEMP\old"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash "$env:RUNNER_TEMP\files\YUMRAM-Setup-5.29.3.exe" | Format-List
+          powershell -NoProfile -ExecutionPolicy Bypass -STA -File Tests\Ci\SetupWindowFirstStart.ps1 -Setup "$env:RUNNER_TEMP\files\YUMRAM-Setup-5.29.3.exe" -Setup288 "$env:RUNNER_TEMP\old\YUMRAM-Setup-5.28.8.exe" -Out "$env:RUNNER_TEMP\setupwin"
+          exit $LASTEXITCODE
+
+  noprompt:
+    name: Start without asking, refresh
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files
+      - name: 5.28.9 with "Start without asking", then the finished installer
+        shell: powershell
+        run: |
+          git worktree add --detach "$env:RUNNER_TEMP\src5289" v5.28.9
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\src5289\Tools\Build-Release.ps1" -OutDir "$env:RUNNER_TEMP\base"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash "$env:RUNNER_TEMP\files\YUMRAM-Setup-5.29.3.exe" | Format-List
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\NoPromptRefresh.ps1 -Setup "$env:RUNNER_TEMP\files\YUMRAM-Setup-5.29.3.exe" -SetupBase "$env:RUNNER_TEMP\base\YUMRAM-Setup-5.28.9.exe" -Out "$env:RUNNER_TEMP\noprompt"
+          exit $LASTEXITCODE
+
+  selfupdate:
+    name: Start without asking, 5.29.0 updates itself
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files
+      - name: The update asks no Windows question
+        shell: powershell
+        run: |
+          git worktree add --detach "$env:RUNNER_TEMP\src5290" v5.29.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\src5290\Tools\Build-Release.ps1" -OutDir "$env:RUNNER_TEMP\base5290"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash "$env:RUNNER_TEMP\files\YUMRAM-5.29.3.zip" | Format-List
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\SelfUpdateNoPrompt.ps1 -SetupBase "$env:RUNNER_TEMP\base5290\YUMRAM-Setup-5.29.0.exe" -NewZip "$env:RUNNER_TEMP\files\YUMRAM-5.29.3.zip" -Out "$env:RUNNER_TEMP\g10"
+          exit $LASTEXITCODE
