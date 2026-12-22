@@ -19,12 +19,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: 'windows-2025', protection: 'on', mode: 'normal' }
-          - { os: 'windows-2025', protection: 'on', mode: 'none-read' }
-          - { os: 'windows-2022', protection: 'on', mode: 'normal' }
-          - { os: 'windows-2025', protection: 'on', mode: 'four' }
+          - { os: 'windows-2025', protection: 'on', mode: 'user' }
+          - { os: 'windows-2022', protection: 'on', mode: 'user' }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 18
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

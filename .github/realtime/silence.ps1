@@ -6,6 +6,10 @@ $ErrorActionPreference = 'Continue'
 if ([string]$env:GITHUB_ACTIONS -ne 'true') { throw 'This runs only on a GitHub Actions machine, never on a PC.' }
 New-Item -ItemType Directory $Folder -Force | Out-Null
 $dir = "$Folder\YUMRAM"
+# "user": YUMRAM installed and started by a normal Windows account that is no administrator, watched for 13 minutes and not
+# closed (approved by the CEO on 22 Dec). Its own line: never a pass for the default start.
+$as = @{}
+if ($Mode -eq 'user') { $dir = 'C:\yumtest\YUMRAM'; $CloseAfter = 0; $Seconds = 780 }
 function Say([string]$t) { Write-Host ('[{0:HH:mm:ss}] {1}' -f (Get-Date), $t) }
 
 if ($Protection -eq 'on') {
@@ -31,7 +35,20 @@ $w = 0; while (-not (Test-Path "$Folder\recorder.txt") -and $w -lt 30) { Start-S
 Say ('recorder writing: {0}' -f (Test-Path "$Folder\recorder.txt"))
 
 if ($Mode -notlike 'none*') {
-  $p = Start-Process -FilePath $Setup -ArgumentList '/S', "/D=$dir", '/NoLaunch' -PassThru
+  if ($Mode -eq 'user') {
+    # An account that exists only on this throw-away machine; its password is made here and never shown.
+    $word = ConvertTo-SecureString ([guid]::NewGuid().ToString('N') + 'aA1!') -AsPlainText -Force
+    New-LocalUser -Name 'yumtest' -Password $word -ErrorAction Stop | Out-Null
+    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member 'yumtest' -ErrorAction SilentlyContinue   # Users, not Administrators
+    New-Item -ItemType Directory 'C:\yumtest' -Force | Out-Null
+    & icacls.exe 'C:\yumtest' /grant 'yumtest:(OI)(CI)F' | Out-Null
+    Copy-Item -LiteralPath $Setup -Destination 'C:\yumtest\setup.exe'; $Setup = 'C:\yumtest\setup.exe'
+    $as = @{ Credential = (New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\yumtest", $word)); WorkingDirectory = 'C:\yumtest' }
+    $admins = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*\yumtest' }).Count
+    Say ('normal account made; administrator: {0}' -f ($admins -gt 0))
+  }
+  $p = Start-Process -FilePath $Setup -ArgumentList '/S', "/D=$dir", '/NoLaunch' -PassThru @as
+  if (-not $p) { Say 'the installer did not start'; exit 1 }
   if (-not $p.WaitForExit(180000)) { Say 'the installer did not finish'; exit 1 }
   Say ('installer exit {0}; YUMRAM.exe there {1}' -f $p.ExitCode, (Test-Path "$dir\YUMRAM.exe"))
   $set = [ordered]@{ ElevationMode = 'Never'; UpdateCheckEnabled = $false }
@@ -44,9 +61,14 @@ if ($Mode -notlike 'none*') {
   }
   [IO.File]::WriteAllText("$dir\config.json", ($set | ConvertTo-Json))
   Say ('settings: {0}' -f (($set.Keys | ForEach-Object { '{0}={1}' -f $_, $set[$_] }) -join ', '))
-  Start-Process -FilePath "$dir\YUMRAM.exe" -WorkingDirectory $dir
+  $as['WorkingDirectory'] = $dir
+  Start-Process -FilePath "$dir\YUMRAM.exe" @as
   Set-Content -LiteralPath "$Folder\yumram-started.txt" -Value (Get-Date -Format o)
   Say 'YUMRAM.exe started'
+  if ($Mode -eq 'user') {
+    Start-Sleep 8
+    foreach ($q in @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ([string]$_.CommandLine -like '*yumtest*') })) { Say ('running: {0} ({1}) as {2}' -f $q.Name, $q.ProcessId, (Invoke-CimMethod -InputObject $q -MethodName GetOwner).User) }
+  }
 }
 $end = (Get-Date).AddSeconds($Seconds); $n = 0
 while ((Get-Date) -lt $end) {
@@ -63,6 +85,7 @@ while ((Get-Date) -lt $end) {
   $n++; Start-Sleep 3
 }
 Start-Sleep 15
+if ($Mode -eq 'user') { New-Item -ItemType Directory "$Folder\YUMRAM" -Force | Out-Null; Copy-Item -LiteralPath "$dir\YUMRAM.log" -Destination "$Folder\YUMRAM\YUMRAM.log" -ErrorAction SilentlyContinue }
 Say 'finished; the recorder''s file:'
 Get-Content -LiteralPath "$Folder\recorder.txt" | ForEach-Object { Write-Host $_ }
 exit 0
