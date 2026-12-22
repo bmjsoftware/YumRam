@@ -30,7 +30,7 @@ Start-ScheduledTask -TaskName 'realtime-recorder'
 $w = 0; while (-not (Test-Path "$Folder\recorder.txt") -and $w -lt 30) { Start-Sleep 1; $w++ }
 Say ('recorder writing: {0}' -f (Test-Path "$Folder\recorder.txt"))
 
-if ($Mode -ne 'none') {
+if ($Mode -notlike 'none*') {
   $p = Start-Process -FilePath $Setup -ArgumentList '/S', "/D=$dir", '/NoLaunch' -PassThru
   if (-not $p.WaitForExit(180000)) { Say 'the installer did not finish'; exit 1 }
   Say ('installer exit {0}; YUMRAM.exe there {1}' -f $p.ExitCode, (Test-Path "$dir\YUMRAM.exe"))
@@ -52,6 +52,14 @@ $end = (Get-Date).AddSeconds($Seconds); $n = 0
 while ((Get-Date) -lt $end) {
   Set-Content -LiteralPath "$Folder\beat.txt" -Value (Get-Date -Format o)
   if ($n % 10 -eq 0) { Say 'still here' }
+  # The two machines without YUMRAM. "none-quick": Defender's own quick scan, as Windows does it by itself. "none-read":
+  # each program that runs outside the Windows folder is read the way YUMRAM's check does (checksum and signature), twice.
+  if ($Mode -eq 'none-quick' -and $n -eq 10) { Say 'starting Defender''s own quick scan'; Start-Process -FilePath (Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe') -ArgumentList '-Scan', '-ScanType', '1' -WindowStyle Hidden }
+  if ($Mode -eq 'none-read' -and $n -in 10, 18) {
+    $files = @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { try { $_.MainModule.FileName } catch { } } | Where-Object { $_ -and $_ -notlike "$env:SystemRoot\*" } | Sort-Object -Unique)
+    foreach ($f in $files) { try { [void](Get-FileHash -LiteralPath $f -Algorithm SHA256 -ErrorAction Stop); [void](Get-AuthenticodeSignature -LiteralPath $f -ErrorAction Stop) } catch { Say ('could not read {0}: {1}' -f (Split-Path $f -Leaf), $_.Exception.Message) } }
+    Say ('read {0} running programs once' -f $files.Count)
+  }
   $n++; Start-Sleep 3
 }
 Start-Sleep 15

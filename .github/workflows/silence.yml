@@ -18,12 +18,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ 'windows-2025' ]
-        protection: [ 'on' ]
-        mode: [ 'normal', 'cpu', 'ransom', 'files', 'guard', 'four' ]
         include:
-          - { os: 'windows-2022', protection: 'on', mode: 'normal' }
-          - { os: 'windows-2025', protection: 'off', mode: 'normal' }
+          - { os: 'windows-2025', protection: 'on', mode: 'normal' }
+          - { os: 'windows-2025', protection: 'on', mode: 'none-quick' }
+          - { os: 'windows-2025', protection: 'on', mode: 'none-read' }
+          - { os: 'windows-2022', protection: 'on', mode: 'none-quick' }
+          - { os: 'windows-2022', protection: 'on', mode: 'none-read' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:
@@ -54,14 +54,3 @@ jobs:
             ${{ runner.temp }}\si\recorder.txt
             ${{ runner.temp }}\si\YUMRAM\YUMRAM.log
 
-  arm:
-    name: Does Windows 11 on ARM have GitHub's provjobd?
-    runs-on: windows-11-arm
-    timeout-minutes: 10
-    steps:
-      - name: Look only
-        shell: powershell
-        run: |
-          Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'provjobd|hosted-compute|Runner\.' } | Format-Table Name, ProcessId, ParentProcessId, ExecutablePath -AutoSize | Out-String -Width 220
-          Get-ChildItem "$env:TEMP\provjobd*", 'C:\ProgramData\GitHub' -ErrorAction SilentlyContinue | Format-Table FullName, Length, CreationTime -AutoSize | Out-String -Width 220
-          exit 0

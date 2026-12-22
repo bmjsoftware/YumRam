@@ -56,6 +56,7 @@ while (((Get-Date) - $start).TotalSeconds -lt [int]$c.Seconds) {
     try { foreach ($d in ([xml]$e.ToXml()).Event.EventData.Data) { $v[[string]$d.Name] = [string]$d.'#text' } } catch { }
     $leaf = ([string]$v['Path']) -split '\\' | Select-Object -Last 1
     Note ('DEFENDER {0:HH:mm:ss} {1} {2} {3} {4} by {5}' -f $e.TimeCreated, $e.Id, $v['Threat Name'], $v['Action Name'], $leaf, (([string]$v['Process Name']) -split '\\' | Select-Object -Last 1)) ($e.Id -in 1006, 1007, 1008, 1116, 1117, 1118, 1119, 5001)
+    if ($e.Id -in 1116, 1117, 1118, 1119) { Note ('  why: source {0}, type {1}, origin {2}, user {3}, action {4} {5}' -f $v['Source Name'], $v['Type Name'], $v['Origin Name'], (([string]$v['Detection User']) -split '\\' | Select-Object -Last 1), $v['Additional Actions String'], $v['Error Description']) $true }
     if ($e.Id -in 1116, 1117, 1118, 1119) { foreach ($k in $v.Keys) { Add-Content -LiteralPath $file -Value ('      {0} = {1}' -f $k, $v[$k]) } }
   }
 
