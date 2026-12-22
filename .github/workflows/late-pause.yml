@@ -1,0 +1,92 @@
+# One-off (never merged), 22 Dec 2026, asked for by QA (issue 131): can the pause also begin minutes after the start? The
+# test moves the pointer on purpose. See .github/realtime/late-pause.ps1. Published zips are compared with the release's
+# checksums; 5.29.3 is built here from 2644b83 for comparison.
+name: late-pause
+on:
+  push:
+    branches: [ pr/check-late-pause ]
+permissions:
+  contents: read
+jobs:
+  files:
+    name: Files
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 2644b83ddd4d3cbd918a0788073784d01db52241
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the published zips, build 5.29.3
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory zips | Out-Null
+          foreach ($v in '5.29.0', '5.29.2') {
+            gh release download "v$v" --repo $env:GITHUB_REPOSITORY --dir "r$v" --pattern "YUMRAM-$v.zip" --pattern 'SHA256SUMS.txt'
+            if ($LASTEXITCODE -ne 0) { throw "$v could not be fetched" }
+            $h = (Get-FileHash "r$v\YUMRAM-$v.zip").Hash.ToLowerInvariant()
+            if (@(Get-Content "r$v\SHA256SUMS.txt" | ForEach-Object { $_.Trim() }) -notcontains "$h  YUMRAM-$v.zip") { throw "$v is not the published file" }
+            Copy-Item "r$v\YUMRAM-$v.zip" "zips\$v.zip"; "$v $h = SHA256SUMS.txt"
+          }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -OutDir built
+          if ($LASTEXITCODE -ne 0) { throw 'The build failed' }
+          Copy-Item built\YUMRAM-5.29.3.zip zips\5.29.3.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zips
+          retention-days: 7
+          if-no-files-found: error
+          path: zips
+
+  late:
+    name: ${{ matrix.version }} ${{ matrix.os }} ${{ matrix.try }}
+    needs: files
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [ '5.29.0', '5.29.2' ]
+        os: [ 'windows-2022', 'windows-2025' ]
+        try: [ 1, 2 ]
+        include:
+          - { version: '5.29.3', os: 'windows-2022', try: 1 }
+          - { version: '5.29.3', os: 'windows-2025', try: 1 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: zips
+          path: zips
+      - name: Hover over YUMRAM's buttons, minutes after the start
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\late-pause.ps1 -Zip "zips\${{ matrix.version }}.zip" -Row "${{ matrix.version }} ${{ matrix.os }} ${{ matrix.try }}" -Out "$env:RUNNER_TEMP\lp"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: report-${{ matrix.version }}-${{ matrix.os }}-${{ matrix.try }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/lp/report.txt
+            ${{ runner.temp }}/lp/YUMRAM.log
+
+  together:
+    name: All reports
+    needs: late
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: report-*
+          path: all
+      - name: Print the results
+        run: cat all/*/report.txt | tr -d '\r' | grep -E 'RESULT|PAUSE|no pause' | cut -c1-400
