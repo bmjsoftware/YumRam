@@ -112,6 +112,22 @@ function Get-YumDriveHealth {
     })
 }
 
+function Get-YumDriveHealthItem {
+    # One line of the Health check for one drive. 5.29.3 (Q-063): "healthy" only when Windows says so. A drive Windows knows
+    # nothing about (many USB and RAID drives) was shown as healthy, in green.
+    param($Drive)
+    $d=$Drive
+    $extra=@(); if($null -ne $d.Wear){ $extra+=('{0}% worn' -f $d.Wear) }; if($d.TempC){ $extra+=('{0} °C' -f $d.TempC) }
+    $txt=('{0} ({1}, {2} GB){3}' -f $d.Name,$d.Media,$d.SizeGB,$(if($extra.Count){'  •  '+($extra -join ', ')}else{''}))
+    # 5.28.8 (group 7, 1b): named by its letter, with a button that opens it in File Explorer to copy files off.
+    $dl=@($d.Letters) | Select-Object -First 1
+    if($d.Health -eq 'Unhealthy' -and $dl){ New-YumHealthItem 'Hardware' ('Drive {0} is reporting errors and may fail' -f $dl) 'Bad' $txt ('Copy anything important from {0} to another drive soon, then plan to replace it.' -f $dl) ('opendrive:'+$dl) | Set-YumHealthItemAction -Text ('Open drive {0}' -f $dl) }
+    elseif($d.Health -eq 'Unhealthy'){ New-YumHealthItem 'Hardware' ('Drive failing: {0}' -f $d.Name) 'Bad' $txt 'Windows reports this drive as failing. Copy anything important from it to another drive soon, then plan to replace it.' '' }
+    elseif($d.Health -eq 'Warning' -or ($null -ne $d.Wear -and $d.Wear -ge 80)){ New-YumHealthItem 'Hardware' ('Drive wearing out: {0}' -f $d.Name) 'Warning' $txt 'Keep a backup of your files; consider replacing the drive in the next months.' '' }
+    elseif($d.Health -eq 'Healthy'){ New-YumHealthItem 'Hardware' ('Drive healthy: {0}' -f $d.Name) 'Good' $txt '' '' }
+    else{ New-YumHealthItem 'Hardware' ('Drive health not known: {0}' -f $(if($dl){'{0} ({1})' -f $d.Name,$dl}else{$d.Name})) 'Info' $txt 'Windows can''t tell how healthy this drive is, so YUMRAM can''t either. Keep a backup of your files on another drive.' '' }
+}
+
 function Test-YumRestartPending {
     foreach($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'){ if(Test-Path -LiteralPath $k){ return $true } }
     # 5.27.0 (found while fixing the OpenOffice update): Windows also queues files to replace at the next start
@@ -218,16 +234,9 @@ function Get-YumHealthReport {
         elseif($up -and $up.TotalDays -gt 7){ New-YumHealthItem 'Windows' ('On for {0:N0} days without a restart' -f $up.TotalDays) 'Info' 'Fast Startup keeps Windows running through shut-downs; only Restart starts fresh.' 'A restart now and then clears leaks and finishes updates.' '' 'Tip' }
     }
     & $add 'Drives' {
-        foreach($d in @(Get-YumDriveHealth)){
-            $extra=@(); if($null -ne $d.Wear){ $extra+=('{0}% worn' -f $d.Wear) }; if($d.TempC){ $extra+=('{0} °C' -f $d.TempC) }
-            $txt=('{0} ({1}, {2} GB){3}' -f $d.Name,$d.Media,$d.SizeGB,$(if($extra.Count){'  •  '+($extra -join ', ')}else{''}))
-            # 5.28.8 (group 7, 1b): named by its letter, with a button that opens it in File Explorer to copy files off.
-            $dl=@($d.Letters) | Select-Object -First 1
-            if($d.Health -eq 'Unhealthy' -and $dl){ New-YumHealthItem 'Hardware' ('Drive {0} is reporting errors and may fail' -f $dl) 'Bad' $txt ('Copy anything important from {0} to another drive soon, then plan to replace it.' -f $dl) ('opendrive:'+$dl) | Set-YumHealthItemAction -Text ('Open drive {0}' -f $dl) }
-            elseif($d.Health -eq 'Unhealthy'){ New-YumHealthItem 'Hardware' ('Drive failing: {0}' -f $d.Name) 'Bad' $txt 'Windows reports this drive as failing. Copy anything important from it to another drive soon, then plan to replace it.' '' }
-            elseif($d.Health -eq 'Warning' -or ($null -ne $d.Wear -and $d.Wear -ge 80)){ New-YumHealthItem 'Hardware' ('Drive wearing out: {0}' -f $d.Name) 'Warning' $txt 'Keep a backup of your files; consider replacing the drive in the next months.' '' }
-            else{ New-YumHealthItem 'Hardware' ('Drive healthy: {0}' -f $d.Name) 'Good' $txt '' '' }
-        }
+        $drives=@(Get-YumDriveHealth)
+        foreach($d in $drives){ Get-YumDriveHealthItem -Drive $d }
+        if(-not $drives.Count){ New-YumHealthItem 'Hardware' 'Drive health not known' 'Info' 'Windows gave no information about the drives in this PC.' 'Keep a backup of your files on another drive.' '' }
     }
     & $add 'Battery' {
         $bh=Get-YumBatteryHealth

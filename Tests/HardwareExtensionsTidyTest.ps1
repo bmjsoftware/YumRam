@@ -61,6 +61,11 @@ try{
     # 5. Hardware readings (live, read-only).
     $bh=Get-YumBatteryHealth; if($null -ne $bh){ Assert-That ($bh.Percent -ge 0 -and $bh.Percent -le 100 -and $bh.DesignWh -gt 0) 'Battery health in range.' }
     $dh=@(Get-YumDriveHealth); Assert-That ($dh.Count -ge 1 -and [string]$dh[0].Health) 'Drive health read.'
+    # 5.29.3 (Q-063): healthy only when Windows says so.
+    $mkd={ param($H,$W=$null,$L=@('D:')) Get-YumDriveHealthItem -Drive ([pscustomobject]@{Letters=$L;Name='Zz';Media='SSD';Health=$H;Status='';SizeGB=1;Wear=$W;TempC=$null}) }
+    foreach($h in 'Unknown','','5'){ $i=& $mkd $h; Assert-That ($i.State -eq 'Info' -and $i.Name -match 'not known' -and $i.Name -match 'D:' -and $i.Advice -match 'backup') ("Health '{0}' is not healthy: {1}" -f $h,$i.Name) }
+    Assert-That ((& $mkd 'Healthy').State -eq 'Good' -and (& $mkd 'Healthy' 90).State -eq 'Warning' -and (& $mkd 'Unknown' 90).State -eq 'Warning' -and (& $mkd 'Warning').State -eq 'Warning') 'Healthy and worn drives as before.'
+    Assert-That ((& $mkd 'Unhealthy').State -eq 'Bad' -and (& $mkd 'Unhealthy' $null @()).Name -match 'failing' -and (& $mkd 'Unknown' $null @()).Name -eq 'Drive health not known: Zz') 'A failing drive stays red.'
 
     # 6. More app caches (BleachBit-derived) are listed; nothing from Claude Code's own data.
     $ac=(Get-YumDiskJunkCategories | Where-Object Key -eq 'AppCache').Roots
