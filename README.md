@@ -12,6 +12,8 @@
 
 [Download](https://github.com/bmjsoftware/YumRam/releases/latest) · [Website](https://bmjsoftware.github.io/yumram/) · [What's new](CHANGELOG.md) · [How it works](#how-it-works) · [FAQ](#faq)
 
+**Known problems in YUMRAM 5.29.0:** please read [what you can do until the next version](https://github.com/bmjsoftware/YumRam/issues/158) before you use it.
+
 If YUMRAM helped you, a ⭐ [star on GitHub](https://github.com/bmjsoftware/YumRam) helps other people find it, and helps us get the installer code-signed.
 
 </div>
