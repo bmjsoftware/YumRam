@@ -51,7 +51,6 @@ Get-YumCommunityMachine
 Get-YumCommunityRamGB
 # Core\Config.ps1
 Add-YumConfiguredName
-ConvertTo-YumHashtable
 Get-YumConfigResetNoticePath
 Get-YumDefaultConfigPath
 Get-YumOptionalServices
