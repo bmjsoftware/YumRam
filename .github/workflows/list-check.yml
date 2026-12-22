@@ -1,0 +1,91 @@
+name: list-check
+
+# One-off (never merged), 22 Dec 2026, Q-016: does Defender react to YUMRAM's virus list by itself, without YUMRAM
+# installed? The list that is published now (kept here with its checksum, because the daily rebuild replaces it) and a
+# freshly built one that is NOT published. See .github/realtime/list-check.ps1.
+on:
+  push:
+    branches: [ 'pr/check-list' ]
+
+permissions:
+  contents: read
+
+jobs:
+  keep:
+    name: Keep the published list
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch it once, check it, keep it 30 days
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir list && cd list
+          gh release download threat-db --repo "$GITHUB_REPOSITORY"
+          sha256sum *
+          test "$(sha256sum yumram-threat-db.zip | cut -c1-64)" = "$(cut -c1-64 yumram-threat-db.sha256)"
+          cat build-log.txt
+          unzip -p yumram-threat-db.zip yumram-threat-db.json; echo
+          echo "== the YARA Forge file"
+          unzip -p yumram-threat-db.zip yumram_yaraforge_yara-rules-core.yar > /tmp/forge.yar
+          sha256sum /tmp/forge.yar; wc -c /tmp/forge.yar; head -60 /tmp/forge.yar | cut -c1-200
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: list-published
+          retention-days: 30
+          path: list
+
+  fresh:
+    name: Build a fresh list, not published
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Build (no signing, no upload to the release)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-ThreatDb.ps1 -OutDir dist\threat-db
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: list-fresh
+          retention-days: 30
+          path: dist/threat-db
+
+  check:
+    name: ${{ matrix.list }} list, ${{ matrix.os }}, try ${{ matrix.try }}
+    needs: [ keep, fresh ]
+    strategy:
+      fail-fast: false
+      matrix:
+        list: [ 'published', 'fresh' ]
+        os: [ 'windows-2022', 'windows-2025' ]
+        try: [ 1, 2 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v5.29.0
+          path: v5290
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: list-${{ matrix.list }}
+          path: list
+      - name: Unpack and load the list, Defender on
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\list-check.ps1 -Zip "$env:GITHUB_WORKSPACE\list\yumram-threat-db.zip" -Source "$env:GITHUB_WORKSPACE\v5290" -Out "$env:RUNNER_TEMP\lc"
+          exit $LASTEXITCODE
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: list-check-${{ matrix.list }}-${{ matrix.os }}-${{ matrix.try }}
+          retention-days: 30
+          path: ${{ runner.temp }}\lc\list-check.txt
