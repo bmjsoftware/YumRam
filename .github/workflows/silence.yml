@@ -20,10 +20,9 @@ jobs:
       matrix:
         include:
           - { os: 'windows-2025', protection: 'on', mode: 'normal' }
-          - { os: 'windows-2025', protection: 'on', mode: 'none-quick' }
           - { os: 'windows-2025', protection: 'on', mode: 'none-read' }
-          - { os: 'windows-2022', protection: 'on', mode: 'none-quick' }
-          - { os: 'windows-2022', protection: 'on', mode: 'none-read' }
+          - { os: 'windows-2022', protection: 'on', mode: 'normal' }
+          - { os: 'windows-2025', protection: 'on', mode: 'four' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:

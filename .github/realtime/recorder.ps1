@@ -35,10 +35,23 @@ function Show-Program([string]$Name, $Procs) {
 }
 
 $start = Get-Date; $since = $start.AddSeconds(-5); $lastEvent = 0; $read = 0; $closed = $false; $n = 0; $lastSent = [datetime]::MinValue; $lastState = ''; $rules = 0
+$script:Alert = $null; $lastEnd = 0; $lastSys = 0
+auditpol /set /subcategory:"{0CCE922C-69AE-11D9-BED3-505054503030}" /success:enable | Out-Null   # this throw-away machine notes each program that ends
 Note ('recorder on its own (PID {0}); {1}' -f $PID, $c.Context) $true
 Send-Queue
 while (((Get-Date) - $start).TotalSeconds -lt [int]$c.Seconds) {
-  Start-Sleep 2; $n++
+  # For 60 s after Defender's first alert it looks about once a second and sends every look.
+  $fast = $script:Alert -and ((Get-Date) - $script:Alert).TotalSeconds -lt 60
+  if ($fast) { Start-Sleep -Milliseconds 300 } else { Start-Sleep 2 }; $n++
+  # Which of GitHub's programs ended, with what code, and does Windows restart?
+  foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4689; StartTime = $since } -MaxEvents 400 -ErrorAction SilentlyContinue | Where-Object { $_.RecordId -gt $lastEnd } | Sort-Object RecordId)) {
+    $lastEnd = $e.RecordId; $x = [string]$e.Properties[6].Value
+    if ($x -match 'provjobd|hosted-compute|Runner\.|WindowsAzure|WaAppAgent|MsMpEng') { Note ('ENDED {0:HH:mm:ss.f} {1}, code {2}' -f $e.TimeCreated, (Split-Path $x -Leaf), $e.Properties[4].Value) $true }
+  }
+  foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 1074, 6006, 41, 7031, 7034; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.RecordId -gt $lastSys } | Sort-Object RecordId)) {
+    $lastSys = $e.RecordId; Note ('WINDOWS {0:HH:mm:ss} {1}: {2}' -f $e.TimeCreated, $e.Id, ($e.Message -replace '\s+', ' ')) $true
+  }
+  if ($fast) { Send-Queue }
   $procs = @(Get-Process -ErrorAction SilentlyContinue)
   $beat = -1; try { $beat = [int]((Get-Date) - (Get-Item -LiteralPath "$Folder\beat.txt" -ErrorAction Stop).LastWriteTime).TotalSeconds } catch { }
   $yum = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='YUMRAM.exe'" -ErrorAction SilentlyContinue | Where-Object { [string]$_.CommandLine -like "*$dir*" -or [string]$_.ExecutablePath -like "$dir*" })
@@ -46,7 +59,7 @@ while (((Get-Date) - $start).TotalSeconds -lt [int]$c.Seconds) {
   $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
   $mem = [int]($os.FreePhysicalMemory / 1024)
   $changed = ($state -replace '\d+ s$', '') -ne ($lastState -replace '\d+ s$', '')
-  $due = ((Get-Date) - $lastSent).TotalSeconds -ge 20
+  $due = $fast -or ((Get-Date) - $lastSent).TotalSeconds -ge 20
   Note ('{0}; free memory {1} MB, {2} programs' -f $state, $mem, $procs.Count) ($changed -or $due)
   if ($changed -or $due) { $lastSent = Get-Date }
   $lastState = $state
@@ -56,6 +69,7 @@ while (((Get-Date) - $start).TotalSeconds -lt [int]$c.Seconds) {
     try { foreach ($d in ([xml]$e.ToXml()).Event.EventData.Data) { $v[[string]$d.Name] = [string]$d.'#text' } } catch { }
     $leaf = ([string]$v['Path']) -split '\\' | Select-Object -Last 1
     Note ('DEFENDER {0:HH:mm:ss} {1} {2} {3} {4} by {5}' -f $e.TimeCreated, $e.Id, $v['Threat Name'], $v['Action Name'], $leaf, (([string]$v['Process Name']) -split '\\' | Select-Object -Last 1)) ($e.Id -in 1006, 1007, 1008, 1116, 1117, 1118, 1119, 5001)
+    if ($e.Id -eq 1116 -and -not $script:Alert) { $script:Alert = Get-Date }
     if ($e.Id -in 1116, 1117, 1118, 1119) { Note ('  why: source {0}, type {1}, origin {2}, user {3}, action {4} {5}' -f $v['Source Name'], $v['Type Name'], $v['Origin Name'], (([string]$v['Detection User']) -split '\\' | Select-Object -Last 1), $v['Additional Actions String'], $v['Error Description']) $true }
     if ($e.Id -in 1116, 1117, 1118, 1119) { foreach ($k in $v.Keys) { Add-Content -LiteralPath $file -Value ('      {0} = {1}' -f $k, $v[$k]) } }
   }
@@ -63,7 +77,7 @@ while (((Get-Date) - $start).TotalSeconds -lt [int]$c.Seconds) {
   $log = @(); try { $fs = New-Object IO.FileStream("$dir\YUMRAM.log", 'Open', 'Read', 'ReadWrite'); $sr = New-Object IO.StreamReader($fs); $log = @($sr.ReadToEnd() -split "`r?`n" | Where-Object { $_ }); $sr.Dispose() } catch { }
   while ($read -lt $log.Count) {
     $t = $log[$read] -replace '^\[\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d)\.\d+\]', '$1'; $read++
-    Note ('LOG ' + $t) ($t -match '(?i)threat database|guard|scan|provjob|priority|paus|suspend|balance|stopped|trim|network|firewall|proxy|dns' -and $t -notmatch 'Startup phase|Bootstrap')
+    Note ('LOG ' + $t) ($fast -or $t -match '(?i)threat database|guard|scan|provjob|priority|paus|suspend|balance|stopped|trim|network|firewall|proxy|dns' -and $t -notmatch 'Startup phase|Bootstrap')
   }
 
   if (-not $closed -and [int]$c.CloseAfter -gt 0 -and (Test-Path -LiteralPath "$Folder\yumram-started.txt") -and ((Get-Date) - (Get-Item -LiteralPath "$Folder\yumram-started.txt").LastWriteTime).TotalSeconds -ge [int]$c.CloseAfter) {
