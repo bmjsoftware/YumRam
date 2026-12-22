@@ -205,7 +205,7 @@ function Get-YumDiskJunkCategories {
     $dl=Join-Path $env:USERPROFILE 'Downloads'; try{ $k=Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction Stop; $p=[Environment]::ExpandEnvironmentVariables([string]$k.'{374DE290-123F-4565-9164-39C4925E467B}'); if($p -and [IO.Directory]::Exists($p)){ $dl=$p } }catch{}
     @(
         [pscustomobject]@{Key='UserTemp';Name='Temporary files (your account)';Advice='Clean';Admin=$false;Auto=$true;MinAgeHours=24;Patterns=@();SkipExt=$script:YumTempKeepExt;SkipDirs=$script:YumTempKeepDirs;Temp='*';Roots=@($env:TEMP)
-            Why='Leftover files programs and installers put in your Temp folder and forgot to delete.';Effect='Nothing you will notice. Only file types that programs leave behind are deleted: .tmp and .log files, crash reports, installers, program files and files without an ending. Every other type stays, for example documents, pictures, videos, music, web pages and archives. Files changed, added or opened in the last 24 hours stay too, and so do files in use and files unpacked when you opened a zip.'}
+            Why='Leftover files programs and installers put in your Temp folder and forgot to delete.';Effect='Nothing you will notice. Only file types that programs leave behind are deleted: .tmp and .log files, crash reports, installers, program files and files without an ending. Every other type stays, for example documents, pictures, videos, music, web pages and archives. Files changed or added in the last 24 hours stay too, and so do files in use and files unpacked when you opened a zip.'}
         [pscustomobject]@{Key='WindowsTemp';Name='Windows temporary files';Advice='Clean';Admin=$true;Auto=$true;MinAgeHours=24;Patterns=@();SkipExt=$script:YumTempKeepExt;SkipDirs=$script:YumTempKeepDirs;Temp='*';Roots=@((Join-Path $win 'Temp'))
             Why='Windows'' own temporary folder (updates, installers, services).';Effect='Nothing you will notice. The same rules as for your own Temp folder: only file types that programs leave behind, never files from the last 24 hours or files in use.'}
         [pscustomobject]@{Key='Browser';Name='Web browser caches';Advice='Clean';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@();Roots=@($chromium+$firefox)
@@ -446,6 +446,24 @@ function Get-YumOpenCacheApps {
     $running=@{}; foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){ $running[$p.ProcessName.ToLowerInvariant()]=$true }
     $names=foreach($k in @($Keys)){ foreach($e in @($map[$k])){ if($null -ne $e -and $running.ContainsKey(([string]$e[0]).ToLowerInvariant())){ $e[1] } } }
     return @($names | Select-Object -Unique)
+}
+
+function Get-YumCleanupQuestionNote {
+    # 5.29.3 (Q-050, Q-054): what the last question before a clean says about your own files, by what is ticked. It used to
+    # promise "Your own files are never touched" for everything, also for Windows.old with your old Documents in it.
+    # Own = a ticked category can hold files of your own that are gone for good; the question then starts on No.
+    param([string[]]$Keys)
+    $say=@()
+    if($Keys -contains 'PreviousWindows'){ $say+='Windows.old: it can hold your old Documents, pictures and desktop.' }
+    if($Keys -contains 'DiskCheck'){ $say+='Disk check fragments: rescued pieces of your own files.' }
+    if($Keys -contains 'DriverSetup'){ $say+='Driver installer folders such as C:\AMD and C:\NVIDIA: anything you saved there goes too.' }
+    if($Keys -contains 'Recycle'){ $say+='Recycle Bin: everything in it.' }
+    $own=($say.Count -gt 0)
+    if(@($Keys | Where-Object { $_ -in 'UserTemp','WindowsTemp','StoreTemp' }).Count){ $say+='Temporary files: an installer or program you put in a Temp folder yourself goes too. Documents, pictures, videos, music and archives stay.' }
+    $t='Files in use are skipped. Cookies and saved passwords stay.'
+    if($say.Count){ $t+="`n`nDeleted for good, so look first if you are not sure:`n"+(($say | ForEach-Object { '  •  '+$_ }) -join "`n") }
+    if($Keys -contains 'OldInstallers'){ $t+="`n`nOld installers go to the Recycle Bin"+$(if($Keys -contains 'Recycle'){', which is emptied as well.'}else{', so you can put them back.'}) }
+    return [pscustomobject]@{Text=$t;Own=$own}
 }
 
 function Get-YumTopLevelFiles {

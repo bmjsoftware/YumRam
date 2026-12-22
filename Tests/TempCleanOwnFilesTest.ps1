@@ -49,6 +49,17 @@ try{
 # No type is on both lists, and both real Temp folders use the rules.
 foreach($x in $script:YumTempCleanTypes){ Assert-That ($x.Substring(1) -notin $script:YumTempKeepExt) "On both lists: $x" }
 foreach($k in 'UserTemp','WindowsTemp'){ $c=@($cats | Where-Object Key -eq $k)[0]; Assert-That ([string]$c.Temp -eq '*' -and $c.MinAgeHours -eq 24) "$k follows the Temp rules." }
-Assert-That ($temp.Effect -match 'Every other type stays' -and $temp.Effect -match 'changed, added or opened in the last 24 hours') 'The page says what is deleted and what stays.'
+Assert-That ($temp.Effect -match 'Every other type stays' -and $temp.Effect -match 'changed or added in the last 24 hours' -and $temp.Effect -notmatch 'opened in the last') 'The page says what is deleted and what stays.'
 foreach($k in 'UserTemp','WindowsTemp','StoreTemp'){ Assert-That ((Get-YumCleanupUndoText -Key $k) -match '^No, removing them is permanent') "Can I undo it, ${k}: says no." }
+# The last question (Q-050, Q-054): nothing is promised about own files that isn't true for what is ticked.
+$ask={ param([string[]]$Keys) Get-YumCleanupQuestionNote -Keys $Keys }
+$n=& $ask 'Browser','Logs'; Assert-That (-not $n.Own -and $n.Text -eq 'Files in use are skipped. Cookies and saved passwords stay.') ('Caches only: {0}' -f $n.Text)
+$n=& $ask 'UserTemp'; Assert-That (-not $n.Own -and $n.Text -match 'you put in a Temp folder yourself goes too') ('Temp: {0}' -f $n.Text)
+foreach($p in @('PreviousWindows','old Documents'),@('DiskCheck','pieces of your own files'),@('DriverSetup','C:\\AMD'),@('Recycle','everything in it')){ $n=& $ask $p[0]; Assert-That ($n.Own -and $n.Text -match $p[1] -and $n.Text -match 'Deleted for good') ('{0}: {1}' -f $p[0],$n.Text) }
+Assert-That ((& $ask 'OldInstallers').Text -match 'so you can put them back' -and (& $ask 'OldInstallers','Recycle').Text -match 'emptied as well') 'Installers: back from the bin, unless it is emptied too.'
+$all=& $ask ([string[]]@($cats | ForEach-Object { [string]$_.Key })); Assert-That ($all.Own -and @($all.Text -split "`n" | Where-Object { $_ -match '•' }).Count -eq 5) ('Select all names each of them: {0}' -f $all.Text)
+# Every category whose own explanation says it can hold your files is named in the question.
+foreach($c in $cats){ if((Get-YumCleanupUndoText -Key ([string]$c.Key)) -match 'your own files|old files it holds' -and [string]$c.Key -notin 'UserTemp','WindowsTemp','StoreTemp' -and (Get-YumCleanupUndoText -Key ([string]$c.Key)) -notmatch 'never in these folders'){ Assert-That ((& $ask ([string]$c.Key)).Own) ('{0} is named in the question.' -f $c.Key) } }
+$pg=[IO.File]::ReadAllText((Join-Path $repo 'UI\DiskCleanupPage.ps1'))
+Assert-That ($pg -match 'Get-YumCleanupQuestionNote -Keys' -and $pg -notmatch 'Your own files, cookies and passwords are never touched' -and $pg -match 'if\(\$note\.Own\)\{\[System\.Windows\.MessageBoxResult\]::No\}') 'The page asks this way, and starts on No when own files can go.'
 'TempCleanOwnFilesTest passed: only program leftovers go; own files, recent files and unpacked files stay.'
