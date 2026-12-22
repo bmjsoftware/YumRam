@@ -848,7 +848,7 @@ function Get-YumResearchPlacement {
     if($Risk -eq 'Protected'){$scores.Security+=45;[void]$evidence.Add('Existing protected classification')}
     if($Category -match '(?i)startup'){$scores.Startup+=25;[void]$evidence.Add('Startup inventory source')}
 
-    if((Get-YumPlainPath -Path $Path) -match ('(?i)^'+[regex]::Escape(([string]$env:SystemRoot).TrimEnd('\'))+'\\system32\\(drivers|driverstore)\\')){$scores.Drivers+=45;[void]$evidence.Add('Windows driver path')}
+    if((Get-YumPartPlace -Path $Path).Place -eq 'Drivers'){$scores.Drivers+=45;[void]$evidence.Add('Windows driver path')}
     # Whole words ("Reset" and "Preset" are not ESET), and for a file whose signature was checked only when it is proven.
     $saysSecurity=($lower -match '(?i)(?<![a-z0-9])((windows)?defender|antimalware|securityhealth|crowdstrike|sentinelone|eset(?![a-z0-9])|bitdefender|malwarebytes|sophos|mcafee)')
     if(($claim.Kind -eq 'Security' -and $claim.Proven) -or ($saysSecurity -and -not $claimUnproven -and (-not $sigChecked -or $claim.SignedBy))){$scores.Security+=45;[void]$evidence.Add('Security software identity pattern')}

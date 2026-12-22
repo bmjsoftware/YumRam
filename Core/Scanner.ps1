@@ -102,13 +102,9 @@ function Test-YumScannerProtectedProcess {
     param([string]$Name,[string]$Path,[string]$Company,[int]$ProcessId,[int]$ForegroundPid,[int]$GamePid,[string]$Signature='',[string]$Signer='')
     if ($ProcessId -gt 0 -and $ProcessId -eq $ForegroundPid) { return @{ Protected=$true; Reason='Foreground application'; Category='Protected' } }
     if ($ProcessId -gt 0 -and $ProcessId -eq $GamePid) { return @{ Protected=$true; Reason='Active game'; Category='Games' } }
-    $p=([string]$Path).ToLowerInvariant()
-    $c=[string]$Company
     $claim=Get-YumPartClaim -Name $Name -Path $Path -Company $Company -Signature $Signature -Signer $Signer
     if ($claim.Kind -eq 'Windows' -and $claim.Proven) { return @{Protected=$true;Reason='Windows core process';Category='Protected'} }
-    if (-not ($claim.Kind -and -not $claim.Proven) -and (($p -like 'c:\windows\*' -and $p -notlike 'c:\windows\temp\*') -or $p -like 'c:\program files\windowsapps\*')) {
-        if ($c -match 'Microsoft|Windows') { return @{Protected=$true;Reason='Microsoft/Windows component';Category='Protected'} }
-    }
+    if ($claim.Kind -eq 'Microsoft' -and $claim.Proven) { return @{Protected=$true;Reason='Microsoft/Windows component';Category='Protected'} }
     if ($claim.Kind -and $claim.Proven) { return @{Protected=$true;Reason=$(if($claim.Kind -eq 'Security'){'Security software'}else{'Driver or hardware component'});Category='Protected'} }
     return @{Protected=$false;Reason='';Category='Apps';Unproven=[bool]$claim.Kind;SignedBy=[string]$claim.SignedBy;Text=[string]$claim.Text}
 }
@@ -215,7 +211,7 @@ function Get-YumScannerProcessRows {
                 IdentityState=if($risk -eq 'Unknown'){if([string]::IsNullOrWhiteSpace($path)){'Missing'}elseif([string]$meta.Signature -eq 'NotSigned'){'Unsigned'}else{'Untrusted'}}else{'Identified'};IdentityConfidence=if($risk -eq 'Unknown'){25}elseif($risk -eq 'Protected'){98}else{75};UnknownReason=if($risk -eq 'Unknown'){$reason}else{''};AutoResearchEligible=($risk -eq 'Unknown');
                 Risk=$risk;Category=$category;Score=$score;Reason=$reason;Foreground=($p.Id -eq $ForegroundPid);Game=$game;Optional=$optional;ClaimUnproven=$unproven
             })
-            try{ Set-YumScannerKnownApp -Row $rows[$rows.Count-1] -Name ([string]$p.ProcessName) -Path ([string]$path) -Publisher ([string]$meta.Publisher) }catch{}
+            try{ Set-YumScannerKnownApp -Row $rows[$rows.Count-1] -Name ([string]$p.ProcessName) -Path ([string]$path) -Publisher ([string]$meta.Publisher) -Signature ([string]$meta.Signature) -Signer ([string]$meta.Signer) -MustShow }catch{}
         } catch { if($scanErrors.Count -lt 25){[void]$scanErrors.Add(('Process {0}: {1}' -f $p.Id,$_.Exception.Message))} }
     }
     if($null -ne $ErrorSink){ foreach($e in $scanErrors.ToArray()){ [void]$ErrorSink.Add([string]$e) } }
@@ -417,11 +413,13 @@ function Get-YumScannerProgramRows {
                     $loc=& $gv 'InstallLocation'
                     if([string]::IsNullOrWhiteSpace($loc) -and $v.PSObject.Properties['DisplayIcon']){ $ic=((& $gv 'DisplayIcon') -replace ',\s*-?\d+$','').Trim('"'); if($ic -and (Test-Path -LiteralPath $ic -PathType Leaf)){$loc=$ic} }
                     $known=Get-YumKnownApp -Name $name -Path $loc -Publisher $pub -DisplayName $name
-                    $windows=($pub -match '^Microsoft' -and $name -match '(?i)visual c\+\+|\.net|windows|edge webview|runtime|redistributable|update health|sdk')
+                    # Q-095 (QA): an entry under HKCU can be written by any program, so there it only says so.
+                    $mine=($root -like 'HKCU:*')
+                    $windows=(-not $mine -and $pub -match '^Microsoft' -and $name -match '(?i)visual c\+\+|\.net|windows|edge webview|runtime|redistributable|update health|sdk')
                     $category=if($known){$known.Category}elseif($windows){'Protected'}else{'Apps'}
                     $risk=if($known){$known.Risk}elseif($windows){'Protected'}else{'Review'}
-                    $reason=if($known){'{0}: {1}' -f $known.Label,$known.What}elseif($windows){'Microsoft runtime or component other programs need'}elseif($pub){'Installed program from {0}' -f $pub}else{'Installed program'}
-                    [void]$rows.Add([pscustomobject]@{Source='Program';Name=$name;DisplayName=$name;Publisher=$(if($pub){$pub}else{'Unknown'});Path=$loc;Version=(& $gv 'DisplayVersion');Scope=$(if($root -like 'HKCU:*'){'User'}else{'Machine'});Category=$category;Risk=$risk;Confidence=$(if($known -or $windows){95}elseif($pub){80}else{55});Reason=$reason;KnownApp=$(if($known){$known.Label}else{''});Advice=$(if($known){$known.Advice}else{''})})
+                    $reason=if($known -and $mine){'It says it is {0}: {1}' -f $known.Label,$known.What}elseif($known){'{0}: {1}' -f $known.Label,$known.What}elseif($mine -and $pub){'Installed only for you. It says it comes from {0}' -f $pub}elseif($windows){'Microsoft runtime or component other programs need'}elseif($pub){'Installed program from {0}' -f $pub}else{'Installed program'}
+                    [void]$rows.Add([pscustomobject]@{Source='Program';Name=$name;DisplayName=$name;Publisher=$(if($pub){$pub}else{'Unknown'});Path=$loc;Version=(& $gv 'DisplayVersion');Scope=$(if($root -like 'HKCU:*'){'User'}else{'Machine'});Category=$category;Risk=$risk;Confidence=$(if($known -and $mine){60}elseif($known -or $windows){95}elseif($pub){80}else{55});Reason=$reason;KnownApp=$(if($known){$known.Label}else{''});Advice=$(if($known){$known.Advice}else{''})})
                 }catch{ if($null -ne $ErrorSink -and $ErrorSink.Count -lt 25){[void]$ErrorSink.Add(('Program {0}: {1}' -f $k.PSChildName,$_.Exception.Message))} }
             }
         }catch{}
@@ -430,12 +428,20 @@ function Get-YumScannerProgramRows {
 }
 function Set-YumScannerKnownApp {
     # Applies the catalog to a scanner row (keeps Windows-core / foreground / active-game protection).
-    param($Row,[string]$Name,[string]$Path,[string]$Publisher)
+    # -MustShow (Q-095): the name is all that is known, so "Keep" also needs a signature or a protected folder. Services and Store
+    # apps don't need it: only an administrator, or the Store, can put them there.
+    param($Row,[string]$Name,[string]$Path,[string]$Publisher,[string]$Signature='',[string]$Signer='',[switch]$MustShow)
     $known=Get-YumKnownApp -Name $Name -Path $Path -Publisher $Publisher
     if($null -eq $known){return}
     # A name alone proves nothing: an unidentified (unsigned / no publisher) file only gets a hint and stays
     # Unknown (never managed automatically, still researched).
     if([string]$Row.Risk -eq 'Unknown' -or ($null -ne $Row.PSObject.Properties['ClaimUnproven'] -and [bool]$Row.ClaimUnproven)){ $Row.Reason=('Named like {0}, but the file''s publisher could not be verified. {1}' -f $known.Label,[string]$Row.Reason); return }
+    if($MustShow -and ($known.Risk -eq 'Protected' -or $known.Advice -eq 'Keep') -and [string]$Row.Risk -ne 'Protected' -and -not (Test-YumKnownAppShown -Label $known.Label -Path $Path -Signature $Signature -Signer $Signer)){
+        $Row.Category='Unknown';$Row.Risk='Unknown';$Row.Score=10
+        $Row.Reason=('Named like {0}, but nothing shows that it is: {1}' -f $known.Label,$(if($Signature -eq 'Valid' -and $Signer){'it is signed by '+$Signer}else{'it has no valid signature and is not in Program Files'}))
+        foreach($x in @(@('ClaimUnproven',$true),@('UnknownReason',$Row.Reason),@('AutoResearchEligible',$true),@('IdentityConfidence',25),@('IdentityState',$(if($Signature -eq 'NotSigned'){'Unsigned'}else{'Untrusted'})))){ $Row|Add-Member -NotePropertyName $x[0] -NotePropertyValue $x[1] -Force }
+        return
+    }
     if(-not ([string]$Row.Risk -eq 'Protected' -and [string]$Row.Reason -match 'Foreground|Active game|Windows core')){
         $Row.Category=$known.Category;$Row.Risk=$known.Risk
     }

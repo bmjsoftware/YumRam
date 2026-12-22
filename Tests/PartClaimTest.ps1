@@ -19,6 +19,10 @@ Assert-That ((Get-YumPlainPath -Path '\SystemRoot\System32\drivers\a.sys') -eq "
 Assert-That ((Get-YumPlainPath -Path 'system32\drivers\a.sys') -eq "$win\system32\drivers\a.sys") 'The short system32 form.'
 Assert-That ((Get-YumPlainPath -Path '') -eq '') 'No path.'
 
+foreach($c in @(@("$win\explorer.exe",'Windows'),@("$win\System32\svchost.exe -k netsvcs",'Windows'),@("$win\Temp\a.exe",''),@("$win\System32\drivers\a.sys",'Drivers'),@("$win\System32\drivers\DriverData\a.sys",''),@('C:\Program Files\A\a.exe','Programs'),@('D:\Program Files\A\a.exe',''),@('D:\Windows\System32\svchost.exe',''),@('',''))){
+    $r=Get-YumPartPlace -Path $c[0]; Assert-That ([string]$r.Place -eq $c[1]) ('{0}: "{1}", got "{2}"' -f $c[0],$c[1],$r.Place) }
+Assert-That ((Test-YumKnownAppShown -Label 'Bloxstrap' -Path 'D:\x\a.exe' -Signature 'Valid' -Signer 'Anyone') -and -not (Test-YumKnownAppShown -Label 'ASUS Touchpad' -Path 'D:\x\a.exe' -Signature 'Valid' -Signer 'Anyone')) 'The guide names the maker: that one has to have signed it.'
+
 # 2. Claims: name, path, company, signature, signer -> kind, proven.
 $cases=@(
     # what QA found
@@ -59,6 +63,25 @@ $cases=@(
     @('explorer',"$win\explorer.exe",'','Unknown','','Windows',$true),
     @('conhost','D:\Tools\conhost.exe','Microsoft Corporation','Valid','Microsoft Corporation','Windows',$true),
     @('csrss','','','','','Windows',$true),
+    @('explorer',"$win\Microsoft.NET\explorer.exe",'Microsoft Corporation','NotSigned','','Windows',$false),
+    @('svchost',"$win\System32\Microsoft\Crypto\RSA\MachineKeys\svchost.exe",'Microsoft Corporation','NotSigned','','Windows',$false),
+    @('svchost',"$win\System32\..\Tasks\svchost.exe",'Microsoft Corporation','NotSigned','','Windows',$false),
+    @('SearchHost',"$win\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe",'Microsoft Corporation','Unknown','','Windows',$true),
+    @('WmiPrvSE',"$win\System32\wbem\WmiPrvSE.exe",'Microsoft Corporation','Valid','Microsoft Windows','Windows',$true),
+    @('svchost','D:\x\svchost.exe','','Valid','Microsoft Windows Hardware Compatibility Publisher','Windows',$false),
+    # QA: Program Files only where Windows has it
+    @('tool','D:\Program Files\Intel\tool.exe','','NotSigned','','',$false),
+    @('tool','D:\Program Files\Intel\tool.exe','Intel Corporation','NotSigned','','Hardware',$false),
+    @('tool','C:\Program Files\..\Users\a\Intel\tool.exe','Intel Corporation','NotSigned','','Hardware',$false),
+    # QA: "Microsoft" as its own company, somewhere in the Windows folder
+    @('x',"$win\Tasks\x.exe",'Microsoft Corporation','NotSigned','','Microsoft',$false),
+    @('x',"$win\tracing\x.exe",'Microsoft Corporation','NotSigned','','Microsoft',$false),
+    @('x',"$win\System32\spool\drivers\color\x.exe",'Microsoft Corporation','NotSigned','','Microsoft',$false),
+    @('x',"$win\System32\drivers\DriverData\x.exe",'Microsoft Corporation','NotSigned','','Microsoft',$false),
+    @('TiWorker',"$win\WinSxS\amd64_x\TiWorker.exe",'Microsoft Corporation','Valid','Microsoft Windows','Microsoft',$true),
+    @('taskhostw',"$win\System32\taskhostw.exe",'Microsoft Corporation','Unknown','','Microsoft',$true),
+    @('Notepad','C:\Program Files\WindowsApps\Microsoft.WindowsNotepad_11.0_x64__8wekyb3d8bbwe\Notepad\Notepad.exe','Microsoft Corporation','NotSigned','','Microsoft',$true),
+    @('x','C:\Program Files\WindowsApps\Somebody.App_1.0_x64__abcdefghjkmnp\x.exe','Microsoft Corporation','NotSigned','','',$false),
     # nothing special
     @('notepad++','C:\Program Files\Notepad++\notepad++.exe','Don HO','Valid','Notepad++','',$false)
 )
@@ -81,6 +104,38 @@ Assert-That ((Test-YumScannerProtectedProcess -Name 'tool' -Path 'D:\x\tool.exe'
 $row=[pscustomobject]@{Risk='Review';Category='Apps';Reason='It says so';ClaimUnproven=$true}
 Set-YumScannerKnownApp -Row $row -Name 'voicemeeter' -Path 'D:\x\voicemeeter.exe' -Publisher 'Intel'
 Assert-That ($row.Risk -eq 'Review' -and $row.Reason -match 'Named like VoiceMeeter') 'Only a hint.'
+
+# 4b. QA: a file that is only named like one from the guide.
+$new={ [pscustomobject]@{Risk='Candidate';Category='Apps';Reason='Idle';Score=60;ClaimUnproven=$false;UnknownReason='';AutoResearchEligible=$false;IdentityState='Identified';IdentityConfidence=75;Name='x'} }
+foreach($c in @(
+    @('voicemeeter','D:\x\voicemeeter.exe','Anything','NotSigned','',$false),
+    @('voicemeeter','D:\x\voicemeeter.exe','VB-Audio Software','NotSigned','',$false),
+    @('voicemeeter','D:\x\voicemeeter.exe','VB-Audio Software','Valid','Somebody Ltd',$false),
+    @('ArmouryCrate','C:\Users\a\ArmouryCrate.exe','ASUSTeK COMPUTER INC.','NotSigned','',$false),
+    @('OmenCommandCenter','D:\x\OmenCommandCenter.exe','HP Inc.','HashMismatch','HP Inc.',$false),
+    @('voicemeeter','D:\Program Files (x86)\VB\Voicemeeter\voicemeeter.exe','VB-Audio Software','NotSigned','',$false),
+    @('voicemeeter','C:\Program Files (x86)\VB\Voicemeeter\voicemeeter.exe','VB-Audio Software','NotSigned','',$true),
+    @('voicemeeter','D:\x\voicemeeter.exe','VB-Audio Software','Valid','Vincent Burel',$true),
+    @('ArmouryCrate','D:\x\ArmouryCrate.exe','ASUSTeK COMPUTER INC.','Valid','ASUSTeK COMPUTER INC.',$true),
+    @('OmenCommandCenter','D:\x\OmenCommandCenter.exe','HP Inc.','Valid','HP Inc.',$true),
+    @('RobloxPlayerBeta','C:\Users\a\AppData\Local\Roblox\Versions\v1\RobloxPlayerBeta.exe','Roblox Corporation','Valid','Roblox Corporation',$true))){
+    $row=& $new; $row.Name=$c[0]; Set-YumScannerKnownApp -Row $row -Name $c[0] -Path $c[1] -Publisher $c[2] -Signature $c[3] -Signer $c[4] -MustShow
+    $say=(Get-YumRecordAdvice -Record $row).Label
+    Assert-That (($say -eq 'Keep') -eq $c[5] -and ($row.Risk -eq 'Protected') -eq $c[5]) ('{0} in {1}, {2} "{3}": {4}, {5}' -f $c[0],$c[1],$c[3],$c[4],$row.Risk,$say)
+    if(-not $c[5]){ Assert-That ($say -eq 'Careful' -and $row.ClaimUnproven -and $row.AutoResearchEligible -and $row.Reason -match '^Named like .+ nothing shows that it is') ('Said why, and looked up: {0}' -f $row.Reason) }
+}
+$row=& $new; $row.Risk='Protected'; $row.Reason='Foreground application'; Set-YumScannerKnownApp -Row $row -Name 'voicemeeter' -Path 'D:\x\voicemeeter.exe' -Publisher 'x' -Signature 'NotSigned' -MustShow
+Assert-That ($row.Risk -eq 'Protected') 'The program in front stays protected.'
+$row=& $new; Set-YumScannerKnownApp -Row $row -Name 'AsusHotkey' -Path 'ASUS Hotkey' -Publisher 'ASUSTeK'; Assert-That ($row.Risk -eq 'Protected') 'A service: an administrator put it there.'
+# 4c. An installed program's entry that any program can write.
+$src=[IO.File]::ReadAllText((Join-Path $root 'Core\Scanner.ps1')); Assert-That ($src.Contains('-Signer ([string]$meta.Signer) -MustShow')) 'The scan asks for it.'
+function Get-ChildItem { param([string]$LiteralPath) if($LiteralPath -like 'HKCU:*'){ foreach($n in 'Microsoft Windows Runtime X','VoiceMeeter X'){ [pscustomobject]@{PSPath=$n} } }elseif($LiteralPath -notlike '*WOW6432Node*'){ [pscustomobject]@{PSPath='Microsoft Windows Runtime Y'} } }
+function Get-ItemProperty { param([string]$LiteralPath) [pscustomobject]@{DisplayName=$LiteralPath;Publisher='Microsoft Corporation'} }
+try{ $made=@(Get-YumScannerProgramRows) }finally{ Remove-Item function:Get-ChildItem,function:Get-ItemProperty }
+$pick={ param($n) @($made | Where-Object { $_.Name -eq $n })[0] }
+Assert-That ((& $pick 'Microsoft Windows Runtime X').Risk -eq 'Review' -and (& $pick 'Microsoft Windows Runtime X').Reason -match 'says it comes from Microsoft') 'Only for this user, "Microsoft": not Keep, it says so.'
+Assert-That ((& $pick 'Microsoft Windows Runtime Y').Risk -eq 'Protected') 'For everyone: as before.'
+Assert-That ((& $pick 'VoiceMeeter X').Reason -match '^It says it is VoiceMeeter' -and (& $pick 'VoiceMeeter X').Confidence -eq 60) 'A name from the guide: it says so.'
 
 # 5. The lookup doesn't give the "Keep" back.
 $no=[pscustomobject]@{Status='NotSigned';Signer='';Thumbprint=''}
