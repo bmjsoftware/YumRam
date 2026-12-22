@@ -106,6 +106,18 @@
   98 % sure. The same went for a file that was only named like VoiceMeeter or an ASUS or HP tool. Now a matching signature or
   the right protected folder has to show it. Otherwise the list says "Careful"
   and why, and YUMRAM still leaves the program alone. "ESET" inside another word, such as "Reset", no longer counts.
+- **Uninstalling no longer leaves a program frozen.** When the ransomware guard has paused a program that you haven't
+  decided about yet, the uninstall asks first: end it, let it carry on, or keep YUMRAM. Before, YUMRAM was removed
+  without a word and the program stayed frozen. A quiet uninstall can't ask, so it removes nothing in that case.
+  The same when YUMRAM's note about paused programs can't be read: the uninstall says so and asks you to restart first.
+- **The uninstall says what it deletes for good.** When there are files in YUMRAM's quarantine, or backups of registry,
+  task and startup entries that it removed with other programs, the question now names them and how to keep them. Before,
+  they went without a word. A quiet uninstall can't ask, so it leaves them where they are.
+- **Undo for DNS works for every network.** YUMRAM noted what you had only for the first network you changed. After a change
+  on Wi-Fi and one on the cable, Undo put back Wi-Fi only. Each network now has its own Undo. The uninstall also says
+  that the DNS you chose stays, and what you had before.
+- **Uninstalling gives every "Start later" app back to Windows.** An app with a brace in its path or command, such as
+  {1A2B...}, was skipped and no longer opened when you signed in.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

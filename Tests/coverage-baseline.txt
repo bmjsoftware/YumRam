@@ -107,7 +107,6 @@ Get-YumOpenCacheApps
 Test-YumDiskAutoCleanDue
 # Core\Dns.ps1
 Get-YumDnsBenchmark
-Get-YumDnsUndoPath
 Get-YumHostsPath
 # Core\Duplicates.ps1
 Get-YumDuplicateSkipNames
@@ -283,7 +282,6 @@ Get-YumProgramAiSummary
 Get-YumProgramInfoCachePath
 Get-YumProgramMainExe
 Get-YumStoreApps
-Get-YumUninstallBackupDirectory
 Initialize-YumLockCheckType
 New-YumRunLeftoverRow
 New-YumTaskLeftoverRow

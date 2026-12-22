@@ -707,7 +707,7 @@ function Update-YumSecurityExplanation {
     $ui.Act.Content=[string]$r.ActionText
     $ui.Act.Tag=$State
     # Second button: delete for good (quarantine and ClamAV finds).
-    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Check with VirusTotal'}; 'adblockupdate'{'Turn off'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change'}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
+    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Check with VirusTotal'}; 'adblockupdate'{'Turn off'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change ({0})' -f [string]$r.Data.Undo.Alias}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
     $ui.Act2.Visibility=$(if($second){'Visible'}else{'Collapsed'}); $ui.Act2.Content=$second; $ui.Act2.Tag=$State
 }
 
@@ -1188,24 +1188,29 @@ function Invoke-YumSecurityAction {
                 Start-YumSecurityJob -State $State -Work { param($a) Get-YumDnsBenchmark } -Done { param($st,$res) $b=$res | Select-Object -Last 1; if($b){ $st.Dns=@(New-YumDnsRow -Bench $b); $st.Ui.Details.Text=[string]$st.Dns[0].Name }; Update-YumSecurityList -State $st; Update-YumSecurityExplanation -State $st }
             }
             { $_ -in 'dnsset','dnsundo' } {
-                $d=$r.Data; $ad=$null; try{ $ad=$d.Bench.Adapter }catch{}; if($null -eq $ad){ $ad=Get-YumDnsAdapter }
-                if($null -eq $ad){ $ui.Details.Text='No network adapter to change.'; return }
+                $d=$r.Data
                 if($a -eq 'dnsset'){
+                    $ad=$null; try{ $ad=$d.Bench.Adapter }catch{}; if($null -eq $ad){ $ad=Get-YumDnsAdapter }
+                    if($null -eq $ad){ $ui.Details.Text='No network adapter to change.'; return }
                     $tg=$d.Target; if($null -eq $tg -or $null -eq $tg.Choice){ return }
                     $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Use {0} for {1}?`n`n{2}`n`nWindows asks for administrator permission. Undo puts back exactly what you have now ({3})." -f $tg.Choice.Name,$ad.Alias,$tg.Choice.Note,$(if($ad.Static){$ad.Servers -join ', '}else{'automatic from your router'})),'YUMRAM - DNS',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
                     if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
-                    $madeUndo=[bool](Save-YumDnsUndo -Adapter $ad)
+                    $madeUndo=[bool](Save-YumDnsUndo -Adapter $ad); $u=Get-YumDnsUndo -Adapter $ad -Exact
+                    if($null -eq $u){ $ui.Details.Text='DNS not changed: YUMRAM could not note down what you have now, so Undo would not work.'; return }   # 5.29.3 (Q-048)
                     $job=Start-YumDnsChange -Index $ad.Index -Servers @($tg.Choice.Primary,$tg.Choice.Secondary); $what=('Now using {0}.' -f $tg.Choice.Name)
                 } else {
-                    $madeUndo=$false; $u=Get-YumDnsUndo; if($null -eq $u){ return }
-                    $job=Start-YumDnsChange -Index ([int]$u.Index) -Servers $(if([bool]$u.Static -and @($u.Servers).Count){ @($u.Servers) }else{ @('reset') }); $what='DNS is back to what you had.'
+                    # 5.29.3 (Q-048): the adapter the button names, by the number it has now.
+                    $madeUndo=$false; $u=Get-YumDnsUndo -Adapter $d.Undo -Exact; if($null -eq $u){ $ui.Details.Text='That DNS change is already undone.'; return }
+                    $ix=Get-YumDnsUndoIndex -Record $u
+                    if($ix -lt 1){ $ui.Details.Text=('DNS not changed: the network adapter {0} is not on this PC right now. Plug it in or turn it on, then try again.' -f [string]$u.Alias); return }
+                    $job=Start-YumDnsChange -Index $ix -Servers $(if([bool]$u.Static -and @($u.Servers).Count){ @($u.Servers) }else{ @('reset') }); $what=('DNS for {0} is back to what you had.' -f [string]$u.Alias)
                 }
                 $ui.Details.Text='Waiting for Windows'' permission…'
-                $State.DnsJob=@{Job=$job;Undo=($a -eq 'dnsundo');What=$what;MadeUndo=$madeUndo}
+                $State.DnsJob=@{Job=$job;Undo=($a -eq 'dnsundo');What=$what;MadeUndo=$madeUndo;Record=$u}
                 $tm=New-Object System.Windows.Threading.DispatcherTimer; $tm.Interval=[TimeSpan]::FromMilliseconds(500); $tm.Tag=$State
                 $tm.Add_Tick({param($s,$e) $st=$s.Tag; $j=$st.DnsJob; if(-not $j.Job.Proc.HasExited){ return }; $s.Stop()
                     $res=$null; try{ $res=Get-Content -LiteralPath $j.Job.ResultFile -Raw | ConvertFrom-Json; Remove-Item -LiteralPath $j.Job.ResultFile -Force -ErrorAction SilentlyContinue }catch{}
-                    if($res -and $res.Ok){ if($j.Undo){ Clear-YumDnsUndo }; $msg=$j.What; try{ Write-YumLog ('DNS: {0}' -f $msg) }catch{} } else { $msg=('DNS not changed: {0}' -f $(if($res){[string]$res.Message}else{'Windows'' permission was not given.'})); if(-not $j.Undo -and $j['MadeUndo']){ Clear-YumDnsUndo } }   # 5.28.5: only a record this change made
+                    if($res -and $res.Ok){ if($j.Undo){ Clear-YumDnsUndo -Record $j.Record }; $msg=$j.What; try{ Write-YumLog ('DNS: {0}' -f $msg) }catch{} } else { $msg=('DNS not changed: {0}' -f $(if($res){[string]$res.Message}else{'Windows'' permission was not given.'})); if(-not $j.Undo -and $j['MadeUndo']){ Clear-YumDnsUndo -Record $j.Record } }   # 5.28.5: only a record this change made
                     $st.Ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}
                     Start-YumSecurityJob -State $st -Work { param($a) Get-YumDnsBenchmark } -Done { param($st2,$res2) $b=$res2 | Select-Object -Last 1; if($b){ $st2.Dns=@(New-YumDnsRow -Bench $b) }; Update-YumSecurityList -State $st2; Update-YumSecurityExplanation -State $st2 }
                 })
