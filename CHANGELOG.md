@@ -165,14 +165,14 @@
 - **Setup closes an open YUMRAM first.** The old version kept running, and what you chose in setup could be lost. Now
   YUMRAM is asked to close, which saves your settings, and opens again afterwards. If it doesn't close, nothing is changed
   and setup says so.
-- **A power cut during an update no longer leaves a mix of old and new files.** YUMRAM notices it at the next start, goes back
+- **A power cut during an update is put right.** It could leave a mix of old and new files. YUMRAM notices that at the next start, goes back
   to the version it kept, and tells you.
 - **Health check doesn't call something fine that it couldn't check.** When a check failed or gave no answer, the simple view counted it with the ones that are fine, and the top of the page said "All good". Such checks now have a line of their own with their names, and the page, the Overview and the message at the end say how many were not checked. "No Windows bloat left" and "0 apps" only show when Windows really gave a list of apps.
 - **Startup apps no longer calls updaters "safe to turn off".** An updater keeps its program free of known security holes, so YUMRAM now says to keep it on. For a scheduled task the page says that turning it off switches the whole task off, with its other times, and no longer recommends it.
 - **The list of harmful browser extensions is updated even when GitHub limits YUMRAM's questions.** YUMRAM then got the virus rules another way, but not this list, and still said everything was current. It now gets both. If the list can't be updated, YUMRAM says so, tries again after a few hours, and after two days the Security page shows that the list is an old one.
-- **Wiping free space never leaves your drive full.** Closing YUMRAM or shutting down during a wipe left the folder that fills the drive behind. YUMRAM now asks before it closes, stops the wipe and frees the space. After a power cut it does that at its next start.
+- **Wiping free space gives the space back when it is cut off.** Closing YUMRAM or shutting down during a wipe left the folder that fills the drive behind. YUMRAM now asks before it closes, stops the wipe and frees the space. After a power cut it does that at its next start.
 - **YUMRAM's own update waits until its work is done.** It could restart YUMRAM in the middle of a virus scan or while programs were being updated. It now waits for all of YUMRAM's work and says what it is waiting for.
-- **A removed VPN never leaves you without internet.** If the VPN's internet block could not be removed, YUMRAM now shows it on the VPN page with a **Remove the block** button. It also finds blocks that earlier versions left behind. The uninstaller checks that the block is gone, and if it isn't, Windows removes it at the next start.
+- **An internet block a VPN left behind can be removed.** If the VPN's internet block could not be removed, YUMRAM now shows it on the VPN page with a **Remove the block** button. It also finds blocks that earlier versions left behind. The uninstaller checks that the block is gone, and if it isn't, Windows removes it at the next start.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.
