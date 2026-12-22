@@ -366,7 +366,7 @@
           </StackPanel></Border>
           <TextBlock Text="Play with YUMRAM" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <TextBlock Style="{StaticResource Detail}" Margin="0" Text="Start a game from YUMRAM (or from a desktop shortcut it makes) and it first takes memory back from programs that are idle right now, then starts the game. Your launcher's own shortcuts are never changed."/>
+            <TextBlock Style="{StaticResource Detail}" Margin="0" Text="Start a game from YUMRAM (or from a desktop shortcut it makes) and it first takes memory back from programs that are idle right now, then starts the game. If you ask for a desktop shortcut, it takes the place of the game's own one; the original is kept and comes back when you remove the game from the list."/>
             <DockPanel Margin="0,14,0,0">
               <Button x:Name="GamePlayOpen" DockPanel.Dock="Left" Content="Play with YUMRAM…" Style="{StaticResource GhostButton}" Margin="0,0,14,0" ToolTip="Add your games, play them, or put a shortcut on the desktop."/>
               <TextBlock x:Name="GamePlayNow" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center"/>
@@ -416,7 +416,7 @@
               <Button x:Name="PrivacyTipsTurnOn" Content="Turn on" Style="{StaticResource GhostButton}" AutomationProperties.Name="Turn the game tips file on"/>
             </WrapPanel>
             <TextBlock Text="The VPN, speed tests, DNS test, VirusTotal look-ups and Report a problem go online only when you use them. The privacy policy lists every one, what it contacts and what is sent." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-            <TextBlock Text="Settings, logs, statistics and learned data stay in the YUMRAM folder on this PC and are never uploaded." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+            <TextBlock Text="Settings, logs, statistics and learned data are kept in the YUMRAM folder on this PC. Of these, only what you choose to share (your game results) or put in a report yourself is sent." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
             <WrapPanel Margin="0,14,0,0">
               <Button x:Name="GoUpdates" Content="Update settings" Style="{StaticResource GhostButton}" Margin="0,0,8,0"/>
               <Button x:Name="PrivacyDetails" Content="Read the privacy policy" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="https://bmjsoftware.github.io/privacy.html - opens in your browser."/>

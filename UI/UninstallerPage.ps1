@@ -407,7 +407,7 @@ function Show-YumLeftovers {
         $ui.Details.Text=$(if($AutoRan -and @($AutoDone | Where-Object Removed).Count){ '{0} was uninstalled and its leftovers removed. The list is in uninstall-last.txt in the YUMRAM folder.' -f $name }else{ '{0} was uninstalled; nothing was left behind.' -f $name })
     } else {
         $mb=Get-YumSum -Items $review -Property SizeMB
-        $rest=('{0} {1} left for you to decide{2}. The ones under Safe to remove are safe. The ones under Check first may hold your settings, saves or files, also when they are ticked - keep them if you are not sure.' -f @($review).Count,$(if(@($review).Count -eq 1){'thing is'}else{'things are'}),$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''}))
+        $rest=('{0} {1} left for you to decide{2}. The ones under Safe to remove are program files, shortcuts and start entries of the program itself. The ones under Check first may hold your settings, saves or files, also when they are ticked - keep them if you are not sure.' -f @($review).Count,$(if(@($review).Count -eq 1){'thing is'}else{'things are'}),$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''}))
         $ui.ExplainAdvice.Text=('{0} is uninstalled. What it left behind is open in its own window.' -f $name)
         $res=$null
         try{ $res=Show-YumLeftoverWindow -Program $Program -Rows $review -Summary ((($auto,$rest) | Where-Object { $_ }) -join ' ') -ShowBackups:(@($AutoDone | Where-Object { $_.Type -in 'Registry','Task','Startup' -and $_.Removed }).Count -gt 0) }

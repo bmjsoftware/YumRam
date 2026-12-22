@@ -33,7 +33,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Windows bloat" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Apps that came with Windows and Windows settings that show ads, tips and suggestions. Settings go back exactly as they were. Removed apps can be installed again from the Microsoft Store, but what was saved inside an app is deleted with it. YUMRAM never touches the Store, Edge, Windows Update, Defender or services.&#10;&#10;Our advice:  Remove / Turn off (recommended) almost nobody needs it&#10;Your call keep it if you use it, or if something of yours may be saved in it." ToolTipService.ShowDuration="60000"><Run Text="Preinstalled apps, ads and tips. Settings can be undone; apps come from the Microsoft Store again, without what was saved in them."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Apps that came with Windows and Windows settings that show ads, tips and suggestions. Settings go back exactly as they were. Removed apps can be installed again from the Microsoft Store, but what was saved inside an app is deleted with it. The Store, Edge, Windows Update and Defender are never removed.&#10;&#10;Our advice:  Remove / Turn off (recommended) almost nobody needs it&#10;Your call keep it if you use it, or if something of yours may be saved in it." ToolTipService.ShowDuration="60000"><Run Text="Preinstalled apps, ads and tips. Settings can be undone; apps come from the Microsoft Store again, without what was saved in them."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
 

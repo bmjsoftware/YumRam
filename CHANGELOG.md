@@ -141,6 +141,11 @@
 - **The shredder says when it could not get to everything.** A folder Windows didn't let YUMRAM open was skipped without a
   word, and the result still said the files cannot be recovered. YUMRAM now says so before you press OK and again in the
   result, with the name of the folder.
+- **The shredder leaves nothing of small files behind, and says what it can't overwrite.** From very small text files, a copy of the text could stay in Windows' own journal on
+  the drive after shredding. YUMRAM now overwrites them in a way that removes that too. Files that Windows keeps
+  compressed can't be overwritten in place: their old content stays in the free space for a while. YUMRAM now says so
+  before you press OK and again in the result. The question also names copies in other places, such as a backup, OneDrive
+  or a Windows restore point. A test now searches a whole test drive, byte by byte, after shredding.
 - **Uninstalling one copy of a program leaves the other copy alone.** With the 32-bit and the 64-bit version of the same
   program installed, removing one could also take the folder, the settings or the list entry of the other. YUMRAM now
   tells them apart and never offers what the other copy uses.
@@ -170,6 +175,12 @@
 - **A power cut during an update is put right.** It could leave a mix of old and new files. YUMRAM notices that at the next start, goes back
   to the version it kept, and tells you.
 - **Health check doesn't call something fine that it couldn't check.** When a check failed or gave no answer, the simple view counted it with the ones that are fine, and the top of the page said "All good". Such checks now have a line of their own with their names, and the page, the Overview and the message at the end say how many were not checked. "No Windows bloat left" and "0 apps" only show when Windows really gave a list of apps.
+- **The same for the Security page and Startup apps.** When Windows gave no answer about the firewall, the administrator
+  prompts, remote sign-ins or updates, that line was simply missing and the top of the page could still say "Your PC is
+  protected". The threat check said "nothing suspicious" about places it had not been able to read. Now each such line
+  says "Not checked", the threat check names the places, and the top of the page says that not everything was checked.
+- **YUMRAM no longer says "no Bluetooth on this PC" when it doesn't know.** If Windows gave no list of the PC's devices,
+  Windows bloat could call the Bluetooth, print or card reader service not needed. Now it says nothing about them then.
 - **Startup apps no longer calls updaters "safe to turn off".** An updater keeps its program free of known security holes, so YUMRAM now says to keep it on. For a scheduled task the page says that turning it off switches the whole task off, with its other times, and no longer recommends it.
 - **The list of harmful browser extensions is updated even when GitHub limits YUMRAM's questions.** YUMRAM then got the virus rules another way, but not this list, and still said everything was current. It now gets both. If the list can't be updated, YUMRAM says so, tries again after a few hours, and after two days the Security page shows that the list is an old one.
 - **Wiping free space gives the space back when it is cut off.** Closing YUMRAM or shutting down during a wipe left the folder that fills the drive behind. YUMRAM now asks before it closes, stops the wipe and frees the space. After a power cut it does that at its next start.
@@ -184,6 +195,10 @@
   still goes the old way; every update after it goes the new way.
 - **YUMRAM.exe starts YUMRAM in a simpler way.** An extra "hidden window" setting it did not need is gone. Nothing
   changes on your screen.
+- **Sentences that promised too much are corrected.** Settings said that statistics are never sent, though game results are
+  sent if you chose to share them. It also said a game's desktop shortcut is never changed, though YUMRAM changes it when
+  you ask for that. Windows bloat said it never touches Edge, Windows Update or services; it never removes them, but it can
+  change some of their settings when you choose to. Each sentence like these is now on a list with the test that proves it.
 - **A Microsoft Defender check before publishing.** Before we publish a version, we now have Microsoft Defender check its
   files on a clean machine, with that day's definitions and Microsoft's cloud check. Defender on your PC can still decide
   differently.
