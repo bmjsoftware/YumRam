@@ -80,6 +80,10 @@ Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $f
 $mp=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
 $u=Invoke-Native { & $mp -SignatureUpdate }; if($LASTEXITCODE){ $u=Invoke-Native { & $mp -SignatureUpdate -MMPC } }
 Start-Sleep -Seconds 10
+# Run 51033030676 (22 Dec, test fault 10): RT0 read 'real-time False' 13 s in, in the same second as Defender's event 5000
+# (protection on). Wait up to a minute for the three to read True; how long it took is logged.
+$w0=Get-Date; do{ $s=Get-MpComputerStatus; if([bool]$s.RealTimeProtectionEnabled -and [bool]$s.BehaviorMonitorEnabled -and [bool]$s.OnAccessProtectionEnabled){ break }; Start-Sleep -Seconds 3 }while(((Get-Date)-$w0).TotalSeconds -lt 60)
+Say ('RT0: protection read after {0:N0} s more' -f ((Get-Date)-$w0).TotalSeconds)
 $s=Get-MpComputerStatus; $p=Get-MpPreference; $left=@(@($p.ExclusionPath)+@($p.ExclusionExtension)+@($p.ExclusionProcess) | Where-Object { $_ })
 $maps=Invoke-Native { & $mp -ValidateMapsConnection }; $cloud=($LASTEXITCODE -eq 0)
 $rt0=([bool]$s.RealTimeProtectionEnabled -and [bool]$s.BehaviorMonitorEnabled -and [bool]$s.OnAccessProtectionEnabled -and $left.Count -eq 0 -and $cloud -and ((Get-Date)-$s.AntivirusSignatureLastUpdated).TotalHours -le 48)
@@ -117,7 +121,17 @@ if(-not $caught){ if($dlFailed -and $gone){ Say 'The test file could not be down
 
 # ---- RTA (only with -Account Standard): a normal account that can't see the runner's own files
 $script:Cred=$null; $script:UserHome=''; $script:Share=''; $script:UserName=''
+function Start-NoShell([string]$File,[string[]]$ArgList,[string]$Work){
+    # Run 51033030676 (22 Dec, test fault 9): in the UserLike row Start-Process (the Windows shell) never came back for the
+    # setup with the internet mark - most likely Windows' 'Open File - Security Warning' question, which nobody can answer
+    # on GitHub's machine. Started directly instead: the mark stays on the file for Defender; the question itself (and
+    # SmartScreen) is on the not-tested list.
+    $si=New-Object System.Diagnostics.ProcessStartInfo; $si.FileName=$File; $si.WorkingDirectory=$Work; $si.UseShellExecute=$false
+    if($ArgList -and $ArgList.Count){ $si.Arguments=($ArgList -join ' ') }
+    return [System.Diagnostics.Process]::Start($si)
+}
 function Start-As([string]$File,[string[]]$ArgList,[string]$Work){
+    if($Account -eq 'UserLike'){ return Start-NoShell $File $ArgList $Work }
     # As the normal account when -Account Standard, else as the runner (as before). Returns the process.
     $a=@{FilePath=$File;WorkingDirectory=$Work;PassThru=$true}; if($ArgList -and $ArgList.Count){ $a.ArgumentList=$ArgList }
     if($script:Cred){ $a.Credential=$script:Cred; $a.LoadUserProfile=$true }
@@ -187,6 +201,7 @@ function Test-Run([string]$Id,$Build,[switch]$Dated){
         $zone=(Get-Content -LiteralPath $setup -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue) -join ' '
         if($zone -notmatch 'ZoneId=3'){ throw ('{0}: the internet mark could not be put on the setup ({1})' -f $Id,$zone) }
         Say ('{0}: setup in Downloads with the internet mark: {1}' -f $Id,$zone)
+        Say ('{0}: started directly, not through the Windows shell, so Windows'' question for a downloaded file is not shown (not tested)' -f $Id)
     }
     $watch={ foreach($d in @(Get-Detections $t0)){ $k=[string]$d.ThreatID+'|'+[string]$d.InitialDetectionTime; if(-not $seen.ContainsKey($k)){ $seen[$k]=$true; Say ('{0}: DEFENDER DETECTION {1} at {2:HH:mm:ss} on {3}' -f $Id,(Get-ThreatName $d),$d.InitialDetectionTime,((($d.Resources | Select-Object -First 3) -join ',') -replace [regex]::Escape($Out),'<out>')) } } }
     Say ('{0}: installing {1} (setup /S, 3 minutes at most)' -f $Id,$Build.Version)
@@ -200,6 +215,7 @@ function Test-Run([string]$Id,$Build,[switch]$Dated){
     # unwritten: those go on the "Not tested" list, never into a pass.
     $yumDet={ @(Get-Detections $t0 | Where-Object { ($_.Resources -join ';') -match [regex]::Escape($dir) -or ($_.Resources -join ';') -match '(?i)YUMRAM' }).Count }
     Say ('PHASE {0} setup: {1} exit {2}; YUMRAM.exe there {3}; Defender detections on YUMRAM so far {4}' -f $Id,$Build.Version,$code,(Test-Path -LiteralPath $exe),(& $yumDet))
+    if($Account -eq 'UserLike' -and (Test-Path -LiteralPath $exe)){ $z=(Get-Content -LiteralPath $exe -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue) -join ' '; Say ('{0}: YUMRAM.exe carries the internet mark: {1}' -f $Id,$(if($z){$z}else{'no'})) }
     if(Test-Path -LiteralPath $dir){ [IO.File]::WriteAllText((Join-Path $dir 'config.json'),'{"ElevationMode":"Never","UpdateCheckEnabled":false}') }
     if(Test-Path -LiteralPath $exe){
         try{ [void](Start-As $exe @() $dir); $started=$true; Say ('{0}: YUMRAM.exe started{1}; watching for {2} minutes' -f $Id,$(switch($Account){'Standard'{' as the normal account'}'UserLike'{' with administrator rights (as after Yes to the Windows question)'}default{''}}),$Minutes) }catch{ Say ('{0}: YUMRAM.exe could not start: {1}' -f $Id,$_.Exception.Message) }
