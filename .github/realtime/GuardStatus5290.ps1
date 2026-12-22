@@ -46,13 +46,18 @@ function Result([string]$Id,[bool]$Pass,[string]$Detail){ $script:Rows.Add([pscu
 function Invoke-Native([scriptblock]$Call){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ return @(& $Call 2>&1 | ForEach-Object { [string]$_ }) }finally{ $ErrorActionPreference=$e } }
 
 # Q-021 heartbeat (same as GameShare5293 / RealtimeRun5293)
-function Test-WindowBeat([string]$LogFile,[datetime]$Since,[switch]$TenMinutes){
+# Test fault 16 (22 Dec): Get-Content held YUMRAM.log so that YUMRAM's own Add-Content failed and a log line was lost
+# (5.29.0 start S6, job 157744668812). Measured here: Add-Content fails even against a fully shared reader, so any open
+# handle can cost YUMRAM a line (Q-023). The test can only read briefly and rarely; it reads at fixed points, not in tight loops.
+function Read-LogShared([string]$Path){
+    try{ $fs=New-Object IO.FileStream($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)); try{ $sr=New-Object IO.StreamReader($fs,[Text.Encoding]::UTF8,$true); $t=$sr.ReadToEnd() }finally{ $fs.Dispose() }; return @($t -split "`r?`n" | Where-Object { $_ -ne '' }) }catch{ return @() }
+}function Test-WindowBeat([string]$LogFile,[datetime]$Since,[switch]$TenMinutes){
     # From 5.29.3 (ccf1348) YUMRAM writes its own heartbeat: "Window timer: running, N turns in the first minute." and
     # "... in the first 10 minutes."; any "Window timer: STOPPED" is a fail. Older builds: "Ransomware guard on" within
     # 60 s of "YUMRAM <version> starting." (proves ~20 s only).
     if(-not (Test-Path -LiteralPath $LogFile)){ return 'unknown (no YUMRAM.log)' }
     $st=$null; $beat=$null; $m1=$false; $m10=$false; $stop=$false
-    foreach($ln in @(Get-Content -LiteralPath $LogFile -ErrorAction SilentlyContinue)){
+    foreach($ln in @(Read-LogShared $LogFile)){
         if($ln -notmatch '^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)'){ continue }; $ts=[datetime]$Matches[1]; if($ts -lt $Since.AddSeconds(-5)){ continue }
         if($ln -match 'YUMRAM \S+ starting\.'){ $st=$ts; $beat=$null; $m1=$false; $m10=$false; $stop=$false }
         elseif($st -and $ln -match 'Window timer: running, \d+ turns in the first minute\.'){ $m1=$true }
@@ -66,11 +71,11 @@ function Test-WindowBeat([string]$LogFile,[datetime]$Since,[switch]$TenMinutes){
         if($TenMinutes -and -not $m10){ return 'False (own heartbeat: first-minute line, but no 10-minute line)' }
         return ('True (own heartbeat: first minute {0}, 10 minutes {1})' -f $m1,$m10)
     }
-    if($beat){ return ('True ({0:N0} s after the start line; older build, guard line)' -f ($beat-$st).TotalSeconds) }
+    if($beat){ return ('True ({0:N0} s after the start line: guard line; YUMRAM''s own heartbeat line not written yet or not in this version)' -f ($beat-$st).TotalSeconds) }
     return 'False (no heartbeat line and no "Ransomware guard on" within 60 s of the start line)'
 }function Get-LogSince([string]$LogFile,[datetime]$Since){
     if(-not (Test-Path -LiteralPath $LogFile)){ return @() }
-    return @(Get-Content -LiteralPath $LogFile -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)' -and [datetime]$Matches[1] -ge $Since.AddSeconds(-5) })
+    return @(Read-LogShared $LogFile | Where-Object { $_ -match '^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)' -and [datetime]$Matches[1] -ge $Since.AddSeconds(-5) })
 }
 function Get-YumProcs([string]$Dir){
     return @(Get-CimInstance Win32_Process | Where-Object { ([string]$_.Name -in 'powershell.exe','YUMRAM.exe') -and ([string]$_.CommandLine -like "*$Dir*" -or [string]$_.ExecutablePath -like "$Dir*") })
@@ -105,6 +110,20 @@ function Find-SecurityButton([int[]]$Pids){
     }
     return $null
 }
+# Test fault 17 (22 Dec): the Security list only creates the entries that are on screen (problems first), so an entry
+# that is fine did not exist for the reader. Collect names, then scroll every vertically scrollable part to 0/25/50/75/100%
+# and collect again; scroll back to the top at the end.
+function Get-AllNames($Win){
+    $get={ param($w) @(foreach($e in @($w.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))){ try{ (([string]$e.Current.Name) -replace '\s+',' ').Trim() }catch{} }) | Where-Object { $_ } }
+    $names=New-Object Collections.Generic.List[string]; foreach($x in @(& $get $Win)){ $names.Add($x) }
+    $c=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::IsScrollPatternAvailableProperty,$true)
+    foreach($s in @($Win.FindAll([Windows.Automation.TreeScope]::Descendants,$c))){
+        try{ $sp=[Windows.Automation.ScrollPattern]$s.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern); if(-not $sp.Current.VerticallyScrollable){ continue }
+            foreach($pc in 0,25,50,75,100){ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,$pc); Start-Sleep -Milliseconds 400; foreach($x in @(& $get $Win)){ $names.Add($x) } }
+            $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,0) }catch{}
+    }
+    return @($names)
+}
 function Read-SecurityPage([int[]]$Pids){
     $root=[Windows.Automation.AutomationElement]::RootElement
     $win=$null
@@ -118,11 +137,12 @@ function Read-SecurityPage([int[]]$Pids){
     $lines=@(); $row=''; $top=''; $sw=[Diagnostics.Stopwatch]::StartNew()
     while($sw.Elapsed.TotalSeconds -lt 45){
         Start-Sleep 3
-        $all=@(foreach($e in @($win.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))){ try{ (([string]$e.Current.Name) -replace '\s+',' ').Trim() }catch{} }) | Where-Object { $_ }
+        $all=@(Get-AllNames $win)
         $lines=@($all | Where-Object { $_ -match '(?i)ransomware guard|decoy files|antivirus|YUMRAM Guard|real-time|firewall|memory integrity' }) | Select-Object -Unique
         # test fault 12 (22 Dec): the row is the text that follows the entry's own title, not any line that mentions decoys
         $row=''; for($k=0;$k -lt $all.Count;$k++){ if($all[$k] -ceq 'Ransomware guard'){ for($m=$k+1;$m -lt [Math]::Min($all.Count,$k+5);$m++){ if($all[$m] -match '^(On|Off|Not running|Starting|Running|Only partly)\b'){ $row=$all[$m]; break } }; if($row){ break } } }
-        $top=[string](@($all | Where-Object { $_ -match '(?i)^\W*ransomware guard (on|starting|runs|NOT running)' }) | Select-Object -First 1)
+        # test fault 18 (22 Dec): the guard's part is the END of one long status line ("YUMRAM virus scanner: ... - ransomware guard ...")
+        $top=''; foreach($x in $all){ if($x -match '(?i)(ransomware guard (on|off|starting|runs|NOT running)[^\u2022]*)'){ $top=$Matches[1].Trim(); break } }
         if($row){ break }
     }
     return [pscustomobject]@{Read=$true;Why=$(if($row){''}else{'the ransomware row was not found (hidden or not drawn)'});Lines=@($lines);Row=$row;Top=$top}
@@ -290,7 +310,7 @@ for($i=1;$i -le $Starts;$i++){
         $t0=Get-Date
         Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
         $sw=[Diagnostics.Stopwatch]::StartNew(); $up=$false
-        while($sw.Elapsed.TotalSeconds -lt 120 -and -not $up){ Start-Sleep 2; $up=[bool](@(Get-LogSince $logf $t0) | Where-Object { $_ -match 'YUMRAM \S+ starting\.' }) }
+        while($sw.Elapsed.TotalSeconds -lt 120 -and -not $up){ Start-Sleep 6; $up=[bool](@(Get-LogSince $logf $t0) | Where-Object { $_ -match 'YUMRAM \S+ starting\.' }) }
         if(-not $up){ Result ("S$i") $false 'no "starting" line within 120 s'; continue }
         Start-Sleep 75   # the guard starts 20 s after the window timer begins; give it room
         $beat=Test-WindowBeat $logf $t0
