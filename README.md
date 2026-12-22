@@ -22,8 +22,9 @@ If YUMRAM helped you, a ⭐ [star on GitHub](https://github.com/bmjsoftware/YumR
 > this repository's Releases page, click **More info**, then **Run anyway**. You can check the download against
 > `SHA256SUMS.txt` on the release page, and all the code is here to read.
 >
-> **If Microsoft Defender names a threat, that is something else: don't override it.** Defender can remove YUMRAM 5.29.2.
-> We have sent that version to Microsoft for a check and are waiting for the answer.
+> **If Microsoft Defender names a threat, that is something else: don't override it.** Keep Defender on and tell us the name it
+> shows. Defender can remove YUMRAM 5.29.2. We have sent that version to Microsoft for a check and are waiting for the answer.
+> Details: https://github.com/bmjsoftware/YumRam/issues/124
 
 > [!WARNING]
 > **Watch out for fake "fixes".** We never ask anyone, in a comment, a reply or a message, to paste a command. The only download we ever point to is YUMRAM itself. Any command you might need is written on our own pages: this repository's files or our website, bmjsoftware.github.io/yumram. A fix for YUMRAM only comes as a new YUMRAM version: through YUMRAM's own update (About > Check for updates), from this repository's Releases page, or through Scoop if you installed it that way. If a comment tells you to paste a command or download anything else, don't follow it: it is not from us and may be harmful. Report the comment to GitHub with the "..." menu on it.
