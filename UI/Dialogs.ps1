@@ -2533,6 +2533,7 @@ function Start-YumIntelligenceScanAsync {
                                     if($currentHash -and $savedHash -and $currentHash -ne $savedHash){$identityCompatible=$false}
                                     if($currentSigner -and $savedSigner -and $currentSigner -ne $savedSigner){$identityCompatible=$false}
                                 }catch{}
+                                if($identityCompatible -and -not (Test-YumSavedAnswerFits -Record $record -Saved $savedProfile)){$identityCompatible=$false}   # Q-095
                                 if($identityCompatible){try{foreach($field in @('Category','Risk','Placement','ActionLane','Recommendation','ResearchStatus','ResearchComplete','ResearchPerformed','ResearchExhausted','ResearchConfidence','ResearchSources','ResearchLinks','ResearchReason','ResearchErrorState','ResearchStarted','ResearchCompleted','FileHash','SignerThumbprint','IdentityState','IdentityConfidence','UnknownReason','AutoResearchEligible','ManualOverride','ManualOrganizationUpdated')){if($null -ne $savedProfile.PSObject.Properties[$field]){$record|Add-Member -NotePropertyName $field -NotePropertyValue $savedProfile.$field -Force}}}catch{}}
                             }
                             # Clear stale research errors inherited from older queue semantics for protected terminal records.

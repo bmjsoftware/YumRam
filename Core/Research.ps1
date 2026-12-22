@@ -10,6 +10,8 @@ $script:YumResearchAppxInventory=$null
 $script:YumResearchServiceInventory=$null
 $script:YumResearchWinGetInventory=$null
 
+if(-not (Get-Command Get-YumPartClaim -ErrorAction SilentlyContinue)){ . (Join-Path $PSScriptRoot 'PartClaims.ps1') }   # 5.29.3 (Q-095)
+
 function Get-YumResearchSafeProperty {
     param([object]$Object,[string]$Name,[object]$Default='')
     if($null -eq $Object -or [string]::IsNullOrWhiteSpace($Name)){ return $Default }
@@ -831,7 +833,13 @@ function Get-YumResearchPlacement {
     $scores=@{Protected=0;Security=0;Drivers=0;Gaming=0;Background=0;Application=0;Startup=0;System=0;Unknown=0}
     $evidence=New-Object System.Collections.Generic.List[string]
     $whyParts=New-Object System.Collections.Generic.List[string]
-    if(Test-YumKnownSystemIdentity -Name $Name){
+    # Q-095: what the program says about itself, checked against its signature and folder (Core\PartClaims.ps1).
+    $sigStatus=if($null -ne $SignatureEvidence){[string]$SignatureEvidence.Status}else{''}
+    $fileSays=if($null -ne $FileEvidence -and [string]$FileEvidence.Company){[string]$FileEvidence.Company}else{[string]$Publisher}
+    $claim=Get-YumPartClaim -Name $Name -Path $Path -Company $fileSays -Signature $sigStatus -Signer $(if($null -ne $SignatureEvidence){[string]$SignatureEvidence.Signer}else{''})
+    $sigChecked=($sigStatus -and $sigStatus -ne 'Unknown')
+    $claimUnproven=([bool]$claim.Kind -and -not $claim.Proven -and ($sigChecked -or $claim.Kind -eq 'Windows'))
+    if((Test-YumKnownSystemIdentity -Name $Name) -and -not $claimUnproven){
         [void]$evidence.Add('Known Windows system identity')
         return [pscustomobject]@{Placement='Security';ActionLane='Protect; never manage automatically';Confidence=99;ResearchReason=('Known Windows system identity: {0}' -f $Name);EvidenceSources=@('Known Windows system identity');ResearchLinks=@();Scores=$scores;OnlineMatchConfidence=0;VerifiedSourceCount=0}
     }
@@ -840,8 +848,10 @@ function Get-YumResearchPlacement {
     if($Risk -eq 'Protected'){$scores.Security+=45;[void]$evidence.Add('Existing protected classification')}
     if($Category -match '(?i)startup'){$scores.Startup+=25;[void]$evidence.Add('Startup inventory source')}
 
-    if($lower -match '(?i)\\windows\\system32\\drivers\\|\\driverstore\\|\\drivers\\'){$scores.Drivers+=45;[void]$evidence.Add('Windows driver path')}
-    if($lower -match '(?i)defender|antimalware|securityhealth|crowdstrike|sentinelone|eset|bitdefender|malwarebytes|sophos|mcafee'){$scores.Security+=45;[void]$evidence.Add('Security software identity pattern')}
+    if((Get-YumPartPlace -Path $Path).Place -eq 'Drivers'){$scores.Drivers+=45;[void]$evidence.Add('Windows driver path')}
+    # Whole words ("Reset" and "Preset" are not ESET), and for a file whose signature was checked only when it is proven.
+    $saysSecurity=($lower -match '(?i)(?<![a-z0-9])((windows)?defender|antimalware|securityhealth|crowdstrike|sentinelone|eset(?![a-z0-9])|bitdefender|malwarebytes|sophos|mcafee)')
+    if(($claim.Kind -eq 'Security' -and $claim.Proven) -or ($saysSecurity -and -not $claimUnproven -and (-not $sigChecked -or $claim.SignedBy))){$scores.Security+=45;[void]$evidence.Add('Security software identity pattern')}
     if($lower -match '(?i)steam|epic|riot|ubisoft|battle\.net|xbox|roblox|bloxstrap|fishstrap|valorant|fortnite|minecraft|apex|overwatch|warframe|gta5'){$scores.Gaming+=35;[void]$evidence.Add('Gaming software identity pattern')}
     if($lower -match '(?i)onedrive|dropbox|googledrive|icloud|megasyn|teams|slack|discord|zoom|spotify|adobe|creative cloud'){$scores.Background+=25;[void]$evidence.Add('Background application identity pattern')}
 
@@ -957,6 +967,8 @@ function Get-YumResearchPlacement {
     if($baseName -match '(?i)\bdrivers?\b|chipset|firmware|\bphysx\b' -and $Publisher -match '(?i)nvidia|advanced micro devices|\bamd\b|intel|realtek|qualcomm|mediatek|broadcom|synaptics|elan|asus|dell|hp inc|lenovo|logitech|razer|corsair|dolby|dts|conexant|cirrus|microsoft'){
         $scores.Drivers=[math]::Max($scores.Drivers,[int]$scores.Application+10);[void]$evidence.Add('Hardware maker''s driver package')
     }
+    # Security software whose signature shows that it is what it says is security, however much app-style evidence it has.
+    if($claim.Kind -eq 'Security' -and $claim.Proven -and $claim.SignedBy){$scores.Security=[math]::Max($scores.Security,[int]$scores.Application+10)}
     $ordered=@($scores.GetEnumerator()|Sort-Object Value -Descending)
     $winner=$ordered[0].Key;$top=[int]$ordered[0].Value;$second=[int]$ordered[1].Value
     $confidence=[math]::Min(99,[math]::Max(0,50+$top-$second))
@@ -989,6 +1001,11 @@ function Get-YumResearchPlacement {
     elseif($strongProof){$confidence=[math]::Min(89,$confidence+4)}
     else{$confidence=[math]::Min(69,$confidence)}
     if($top -lt 35){$winner='Unknown';$confidence=[math]::Min($confidence,45)}
+    if($claimUnproven){
+        [void]$evidence.Add([string]$claim.Text)
+        if(-not $claim.SignedBy){$winner='Unknown';$confidence=[math]::Min($confidence,45)}
+        elseif($winner -in @('Security','Drivers','System')){$winner='Application';$confidence=[math]::Min($confidence,69)}
+    }
 
     switch($winner){
         'Security' {$placement='Security';$action='Protect; never manage automatically'}

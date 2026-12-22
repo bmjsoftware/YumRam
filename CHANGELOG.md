@@ -101,6 +101,11 @@
   as closed and could update it while it was open. Now YUMRAM looks in more places, and when it still can't tell, the
   program waits for you. If you open a program while its update is still downloading, the update stops. The Updates page names
   the programs that were left alone and why. (Automatic updates are off unless you turned them on.)
+- **What's on my PC no longer takes a program's word for who made it.** A program that only wrote "Intel", "AMD" or
+  "NVIDIA" into its own file, or was called like a part of Windows or a security program, was shown as "Keep" and
+  98 % sure. The same went for a file that was only named like VoiceMeeter or an ASUS or HP tool. Now a matching signature or
+  the right protected folder has to show it. Otherwise the list says "Careful"
+  and why, and YUMRAM still leaves the program alone. "ESET" inside another word, such as "Reset", no longer counts.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.
