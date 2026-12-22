@@ -1,0 +1,80 @@
+# YUMRAM - one-off check, never merged: does the hand-over of the files between the jobs of release.yml (5.29.3) work?
+# Uses the published 5.29.0 files. Builds nothing, scans nothing, makes no release and no draft (read-only token).
+name: release-handover
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'pr/check-published-scan' ]
+    paths: [ '.github/workflows/release-handover.yml', 'Tools/Confirm-ReleaseFiles.ps1' ]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    outputs:
+      sums: ${{ steps.sums.outputs.hash }}
+    env:
+      TAG: v5.29.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The published files instead of a build
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --dir dist --pattern 'YUMRAM-*.zip' --pattern 'YUMRAM-Setup-*.exe' --pattern 'SHA256SUMS.txt'
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          Get-ChildItem dist | ForEach-Object { $_.Name }
+      - name: Hash of SHA256SUMS.txt for the next jobs
+        id: sums
+        shell: powershell
+        run: |
+          $h = (Get-FileHash dist\SHA256SUMS.txt -Algorithm SHA256).Hash.ToLowerInvariant()
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Confirm-ReleaseFiles.ps1 -Dir dist -Version $env:TAG.TrimStart('v') -SumsHash $h
+          if ($LASTEXITCODE -ne 0) { throw 'The files do not fit together' }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "hash=$h"
+      - name: Keep the files for the scan and the draft
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          retention-days: 1
+          path: |
+            dist/YUMRAM-*.zip
+            dist/YUMRAM-Setup-*.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+  get:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ 'windows-2022', 'windows-2025' ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      TAG: v5.29.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the built files and check they are the same ones
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMS_HASH: ${{ needs.build.outputs.sums }}
+        run: |
+          gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --name release-files --dir dist
+          if ($LASTEXITCODE -ne 0) { throw 'The built files could not be fetched' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Confirm-ReleaseFiles.ps1 -Dir dist -Version $env:TAG.TrimStart('v') -SumsHash $env:SUMS_HASH
+          exit $LASTEXITCODE
+      - name: A wrong hash must be refused
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Confirm-ReleaseFiles.ps1 -Dir dist -Version $env:TAG.TrimStart('v') -SumsHash ('0' * 64)
+          if ($LASTEXITCODE -eq 0) { "FAIL: accepted"; exit 1 }
+          "PASS: refused"; exit 0
