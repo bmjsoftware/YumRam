@@ -147,6 +147,11 @@
 - **"Find leftovers" only calls a folder empty when it is empty.** Folders with plug-ins or other files were ticked as safe
   because they held no program. They now need your own tick and a question follows, and folders with parts registered in
   Windows are left out.
+- **Windows bloat says what goes with an app.** Removing a preinstalled app also deletes what was saved inside it: Clipchamp
+  projects, Sticky Notes, old OneNote notes, game progress. The page said "Your files are not touched". It now names what
+  can be lost before you confirm, and an app you have used is no longer part of "Remove all safe ones".
+- **Health check no longer calls a drive healthy when Windows doesn't know.** Such a drive is now shown as "Drive health not
+  known", with the advice to keep a backup.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

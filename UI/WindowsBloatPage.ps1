@@ -113,8 +113,10 @@ function Update-YumBloatExplanation {
     $admin=Test-YumIsElevated
     if($it.Kind -eq 'App'){
         $ui.ExplainSub.Text=('{0}  •  version {1}  •  advice: {2}' -f $it.Publisher,$it.Version,$it.Suggest)
-        $ui.ExplainEffect.Text='The app is uninstalled for your account. Your files are not touched. Nothing else in Windows changes.'
-        $ui.ExplainUndo.Text='Yes. It is listed under "Removed by YUMRAM" below; "Get it back" opens its Microsoft Store page, where you can install it again.'
+        # 5.29.3 (Q-058): "Your files are not touched" was not true for what an app keeps in its own folder.
+        $kept=$(if([long]$it.DataBytes -ge 1MB){' ({0} on this PC)' -f (Format-YumBytes ([long]$it.DataBytes))}else{''})
+        $ui.ExplainEffect.Text=('The app is uninstalled for your account. Windows also deletes everything the app saved inside itself{0}{1}. Files in your own folders, such as Documents and Pictures, stay.' -f $kept,$(if([string]$it.Own){': '+[string]$it.Own}else{', such as its settings'}))
+        $ui.ExplainUndo.Text='The app: yes, "Get it back" under "Removed by YUMRAM" opens its Microsoft Store page if it is still offered there. What was saved inside the app: no.'
         $ui.ForNewUsers.Visibility=if([bool]$it.Provisioned){'Visible'}else{'Collapsed'}
         $ui.ForNewUsers.IsEnabled=$admin
         $ui.Act.Content='Remove this app';$ui.Act.Visibility='Visible';$ui.Undo.Visibility='Collapsed'
@@ -156,7 +158,7 @@ function Invoke-YumBloatRemoveApps {
         param($st,$res)
         $st.Busy=$false
         $ok=@($res | Where-Object { $_.Success }).Count;$bad=@($res | Where-Object { -not $_.Success })
-        $msg=if(@($res).Count -eq 1){[string]@($res)[0].Reason}else{('{0} removed{1}. Get any of them back from "Removed by YUMRAM".' -f $ok,$(if($bad.Count){(', {0} could not be removed: {1}' -f $bad.Count,(($bad | ForEach-Object {$_.Reason}) -join '; '))}else{''}))}
+        $msg=if(@($res).Count -eq 1){[string]@($res)[0].Reason}else{('{0} removed{1}. To install one again, use "Removed by YUMRAM".' -f $ok,$(if($bad.Count){(', {0} could not be removed: {1}' -f $bad.Count,(($bad | ForEach-Object {$_.Reason}) -join '; '))}else{''}))}
         try{ Show-YumToast -Kind $(if($bad.Count){'Warn'}else{'Ok'}) -Text $msg }catch{}
         Start-YumBloatScan -State $st -Message $msg
     }
@@ -179,7 +181,7 @@ function Show-YumWindowsBloat {
         $ui.Act.Add_Click({param($s,$e)
             $st=$s.Tag;$it=Get-YumBloatSelection -State $st;if($null -eq $it -or $st.Busy){return}
             if($it.Kind -eq 'App'){
-                if(-not (Confirm-YumBloat -Message ('Remove {0}?{1}{1}It is uninstalled for your account. You can install it again from the Microsoft Store at any time.' -f $it.Name,[Environment]::NewLine))){return}
+                if(-not (Confirm-YumBloat -Message ('Remove {0}?{1}{1}It is uninstalled for your account. You can install it again from the Microsoft Store, if it is still offered there.{2}' -f $it.Name,[Environment]::NewLine,$(if([string]$it.Own){[Environment]::NewLine+[Environment]::NewLine+(Get-YumBloatOwnText -Apps @($it))}else{' Its own settings are deleted with it.'})))){return}
                 Invoke-YumBloatRemoveApps -State $st -Apps @($it) -ForNewUsers ([bool]$st.Ui.ForNewUsers.IsChecked)
             } else {
                 $r=Set-YumBloatTweak -Tweak $it.Tweak
@@ -200,7 +202,7 @@ function Show-YumWindowsBloat {
             $sel=@($st.Apps | Where-Object { $_.Suggest -eq 'Remove' })
             if($sel.Count -eq 0){ $st.Ui.Details.Text='Nothing marked Remove is installed - this PC is already clean of those.'; try{Show-YumToast -Text 'No apps marked Remove are installed.'}catch{}; return }
             $names=($sel | ForEach-Object { '  •  '+$_.Name }) -join [Environment]::NewLine
-            if(-not (Confirm-YumBloat -Message ('Remove these {0} apps?{1}{1}{2}{1}{1}They are uninstalled for your account and can be installed again from the Microsoft Store. Apps marked "Your call" are not included.' -f $sel.Count,[Environment]::NewLine,$names))){return}
+            if(-not (Confirm-YumBloat -Message ('Remove these {0} apps?{1}{1}{2}{1}{1}They are uninstalled for your account and can be installed again from the Microsoft Store, if they are still offered there. Their own settings are deleted with them. Apps marked "Your call" are not included, and neither are apps in which something of yours may be saved.' -f $sel.Count,[Environment]::NewLine,$names))){return}
             Invoke-YumBloatRemoveApps -State $st -Apps $sel -ForNewUsers $false   # review fix: bulk removal is for your account only (new-user removal is per app, by checkbox)
         })
         $ui.ApplyRecommended.Add_Click({param($s,$e)

@@ -33,7 +33,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Windows bloat" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Apps that came with Windows and Windows settings that show ads, tips and suggestions. Everything here can be undone: removed apps come back from the Microsoft Store, and settings go back exactly as they were. YUMRAM never touches the Store, Edge, Windows Update, Defender or services.&#10;&#10;Our advice:  Remove / Turn off (recommended) almost nobody needs it&#10;Your call keep it if you use it. Everything can be undone." ToolTipService.ShowDuration="60000"><Run Text="Preinstalled apps, ads and tips - everything can be undone."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Apps that came with Windows and Windows settings that show ads, tips and suggestions. Settings go back exactly as they were. Removed apps can be installed again from the Microsoft Store, but what was saved inside an app is deleted with it. YUMRAM never touches the Store, Edge, Windows Update, Defender or services.&#10;&#10;Our advice:  Remove / Turn off (recommended) almost nobody needs it&#10;Your call keep it if you use it, or if something of yours may be saved in it." ToolTipService.ShowDuration="60000"><Run Text="Preinstalled apps, ads and tips. Settings can be undone; apps come from the Microsoft Store again, without what was saved in them."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
 
@@ -58,7 +58,7 @@
         <Border Style="{StaticResource Card}" Padding="0">
           <DockPanel>
             <DockPanel DockPanel.Dock="Top" Margin="14,10,10,6">
-              <Button x:Name="RemoveSuggested" DockPanel.Dock="Right" Content="Remove all safe ones" Style="{StaticResource GhostButton}" Padding="10,3" ToolTip="Removes every app marked Remove, after you confirm the list."/>
+              <Button x:Name="RemoveSuggested" DockPanel.Dock="Right" Content="Remove all safe ones" Style="{StaticResource GhostButton}" Padding="10,3" ToolTip="Removes every app marked Remove, after you confirm the list. Apps in which something of yours may be saved are not included."/>
               <TextBlock Text="Preinstalled apps" Style="{StaticResource StatLabel}" VerticalAlignment="Center"/>
             </DockPanel>
             <ListView x:Name="Apps" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
