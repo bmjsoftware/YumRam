@@ -106,18 +106,70 @@ $script:KnownGameSet=$null
 # the "Detect games automatically" switch only reached a helper the live loop did not use. Each new process's
 # path is looked up once (QueryFullProcessImageName, limited rights - works for games running as administrator).
 $script:GameFolderCache=New-Object 'System.Collections.Generic.Dictionary[int,string]'
+$script:YumEpicFolders=$null; $script:YumEpicStamp=''; $script:YumEpicNext=[datetime]::MinValue
+function Get-YumEpicGameFolders {
+    # 5.29.3 (Q-014): where Epic's launcher says it installed its games, whatever the folder is called ("D:\Spiele\Hades").
+    # Read from the launcher's own install records (one small JSON file per install), at most once a minute and only again
+    # when they changed. Games only: no add-ons, engines or plug-ins. Returns @{Folder;Title}, longest folder first; the title
+    # is the store's own name for the game. -Path: tests.
+    param([string]$Path='',[switch]$Fresh)
+    if(-not $Path){ $Path=Join-Path $env:ProgramData 'Epic\EpicGamesLauncher\Data\Manifests' }
+    if(-not $Fresh -and $null -ne $script:YumEpicFolders -and [datetime]::UtcNow -lt $script:YumEpicNext){ return $script:YumEpicFolders }
+    $script:YumEpicNext=[datetime]::UtcNow.AddMinutes(1)
+    try{
+        $files=@(); if([IO.Directory]::Exists($Path)){ $files=@([IO.DirectoryInfo]::new($Path).GetFiles('*.item') | Select-Object -First 500) }
+        $stamp=($Path+'|'+(@($files | ForEach-Object { '{0}:{1}:{2}' -f $_.Name,$_.Length,$_.LastWriteTimeUtc.Ticks }) -join '|'))
+        if($null -ne $script:YumEpicFolders -and $stamp -eq $script:YumEpicStamp){ return $script:YumEpicFolders }
+        $list=New-Object System.Collections.Generic.List[object]
+        foreach($f in $files){
+            try{
+                if($f.Length -lt 2 -or $f.Length -gt 5MB){ continue }
+                $j=[IO.File]::ReadAllText($f.FullName) | ConvertFrom-Json
+                $dir=''; $name=''; $cat=@()
+                if($j.PSObject.Properties['InstallLocation']){ $dir=([string]$j.InstallLocation).Replace('/','\').TrimEnd('\') }
+                if($j.PSObject.Properties['DisplayName']){ $name=([string]$j.DisplayName).Trim() }
+                if($j.PSObject.Properties['AppCategories']){ $cat=@($j.AppCategories | ForEach-Object { ([string]$_).ToLowerInvariant() }) }
+                if($dir -notmatch '^[A-Za-z]:\\[^\\]' -or $cat -notcontains 'games' -or @($cat | Where-Object { $_ -match '^(addons|plugins|engines)(/|$)' -and $_ -ne 'addons/launchable' }).Count){ continue }
+                $list.Add([pscustomobject]@{Folder=($dir+'\');Title=$name})
+            }catch{}   # a record that is being written, or is not one
+        }
+        $script:YumEpicFolders=@($list.ToArray() | Sort-Object { $_.Folder.Length } -Descending); $script:YumEpicStamp=$stamp
+    }catch{ if($null -eq $script:YumEpicFolders){ $script:YumEpicFolders=@() } }
+    return $script:YumEpicFolders
+}
+function Get-YumEpicGame {
+    # The Epic game a program belongs to (@{Folder;Title}), or $null. Pure when -Folders is given.
+    param([string]$Path,$Folders=$null)
+    if([string]::IsNullOrWhiteSpace($Path)){ return $null }
+    if($null -eq $Folders){ $Folders=Get-YumEpicGameFolders }
+    foreach($e in @($Folders)){ if($null -ne $e -and $Path.StartsWith([string]$e.Folder,[StringComparison]::OrdinalIgnoreCase)){ return $e } }
+    return $null
+}
+function Get-GameVerdict {
+    # Is this program a game, and what does its store call it? @{IsGame;Title}. The library folder's name comes first, as
+    # before; Epic's own title is used where the folder says nothing (never the folder's name: it can be the user's own).
+    # A title with the Windows or PC name in it is never sent (Test-YumNameHasPersonal, Core\Games.ps1).
+    param([string]$Name,[string]$Path,$EpicFolders=$null)
+    $e=Get-YumEpicGame -Path $Path -Folders $EpicFolders
+    $is=((Test-GameFolderPath -Name $Name -Path $Path -InStore:($null -ne $e)) -or (Test-UnrealGameName -Name $Name -Path $Path))
+    if(-not $is){ return [pscustomobject]@{IsGame=$false;Title=''} }
+    $t=Get-GameTitleFromPath -Path $Path
+    if(-not $t -and $null -ne $e){ $t=([string]$e.Title -replace '[\u2122\u00AE\u00A9|]','').Trim() }
+    return [pscustomobject]@{IsGame=$true;Title=$t}
+}
 function Test-GameFolderPath {
     # $true when an executable at $Path, called $Name, is a game (not a launcher, crash reporter, installer or helper).
-    param([string]$Name,[string]$Path)
+    # -InStore (Q-014): a store says it is one of its games, so the folder needs no library word.
+    param([string]$Name,[string]$Path,[switch]$InStore)
     if([string]::IsNullOrWhiteSpace($Path)){ return $false }
     $lp=$Path.ToLowerInvariant()
     $bnet='\\(call of duty|overwatch|diablo iv|diablo iii|diablo ii resurrected|world of warcraft|hearthstone|starcraft ii|starcraft|heroes of the storm|warcraft iii|warcraft rumble)\\'
     # QA 6704474: only HoYoPlay's games folder - the launcher folder beside it holds its helpers (QtWebEngineProcess, 7z).
     $hoyo='\\hoyoplay\\games\\|\\(genshin impact|honkai star rail|star rail|zenless zone zero|honkai impact 3rd)( game(s)?)?\\'
     $libs='\\steamapps\\common\\|\\epic games\\|\\gog games\\|\\gog galaxy\\games\\|\\xboxgames\\|\\ea games\\|\\ubisoft game launcher\\games\\|\\riot games\\|\\rockstar games\\|\\amazon games\\library\\|\\games\\'
-    if($lp -notmatch ($libs+'|'+$bnet+'|'+$hoyo)){ return $false }
+    if(-not $InStore -and $lp -notmatch ($libs+'|'+$bnet+'|'+$hoyo)){ return $false }
     # A game's name in Documents (Documents\Call of Duty\players) is its settings folder, not an install.
-    if($lp -match '\\users\\[^\\]+\\(onedrive[^\\]*\\)?documents\\' -and $lp -notmatch $libs){ return $false }
+    if(-not $InStore -and $lp -match '\\users\\[^\\]+\\(onedrive[^\\]*\\)?documents\\' -and $lp -notmatch $libs){ return $false }
     # 5.28.8: Ubisoft's own game library sits inside "Ubisoft Game Launcher" - its games are not the launcher.
     $lpx=$lp.Replace('\ubisoft game launcher\games\','\ubisoft-games\')
     if($lpx -match '\\engine\\binaries\\|\\steamworks shared\\|\\_commonredist\\|\\redist\\|\\redistributables?\\|\\directx\\|\\prereq|\\installers?\\|\\support\\|\\riot client\\|\\social club\\|\\steamvr\\|\\[^\\]*launcher[^\\]*\\|\\[^\\]*(editor|tools?|sdk|mod ?tools?|dedicated server)\\'){ return $false }   # 5.28.7 (#53): any launcher / editor / tools folder
@@ -215,8 +267,8 @@ function Get-GameSnapshot {
                 $seen=$null
                 if(-not $script:GameFolderCache.TryGetValue([int]$p.Id,[ref]$seen) -or -not $seen.StartsWith($p.ProcessName+'|')){
                     $ip=Get-GameImagePath -ProcessId ([int]$p.Id)
-                    $isGame=((Test-GameFolderPath -Name $p.ProcessName -Path $ip) -or (Test-UnrealGameName -Name $p.ProcessName -Path $ip))
-                    $seen=$p.ProcessName+'|'+$(if($isGame){'1|'+(Get-GameTitleFromPath -Path $ip)}else{'0'}); $script:GameFolderCache[[int]$p.Id]=$seen
+                    $v=Get-GameVerdict -Name $p.ProcessName -Path $ip
+                    $seen=$p.ProcessName+'|'+$(if($v.IsGame){'1|'+$v.Title}else{'0'}); $script:GameFolderCache[[int]$p.Id]=$seen
                 }
                 $parts=$seen.Substring($p.ProcessName.Length+1)
                 if($parts.StartsWith('1')){ $hits.Add([pscustomobject]@{ProcessId=[int]$p.Id;ProcessName=$p.ProcessName;Title=$(if($parts.Length -gt 2){$parts.Substring(2)}else{''});WorkingSet=[int64]$p.WorkingSet64;Detected=$true}) }

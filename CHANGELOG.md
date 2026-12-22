@@ -28,6 +28,11 @@
   already shared stay with us.
 - **Gaming power mode works with Automatic care off.** If you turned it on, YUMRAM now switches to the power plan you picked
   during every game it notices, and puts your own plan back afterwards.
+- **Games that were not shared, and nobody said why.** Three things were behind that. Epic games in a folder not called
+  "Epic Games" weren't noticed: YUMRAM now also reads Epic's own list of installed games on your PC. A game that was still
+  running when YUMRAM or the PC was closed was lost: it is now kept (up to a minute of its end can be missing), and what
+  wasn't sent yet goes out soon after YUMRAM starts, if you share your results. And if your
+  last game wasn't shared, Settings > Privacy and data now says why, in plain words.
 - **The "RAM is low" notice with Automatic care off is correct now.** It used the reading from when YUMRAM started. It now
   uses the real one, comes at most once each time YUMRAM runs, and stays quiet while a game runs.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the

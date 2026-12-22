@@ -20,7 +20,7 @@ $script:Yum.ConfigDirectory=$tmp
 # The worker's detection functions, loaded as they are in the product.
 $src=Get-Content (Join-Path $Repo 'Core\TelemetryWorker.ps1') -Raw
 $ast=[Management.Automation.Language.Parser]::ParseInput($src,[ref]$null,[ref]$null)
-$fns=@($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -in 'Test-GameFolderPath','Test-UnrealGameName','Get-GameTitleFromPath','Select-GameHit','Get-GameSnapshot' },$true))
+$fns=@($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -in 'Test-GameFolderPath','Test-UnrealGameName','Get-GameTitleFromPath','Select-GameHit','Get-GameSnapshot','Get-GameVerdict','Get-YumEpicGame','Get-YumEpicGameFolders' },$true))
 . ([scriptblock]::Create(($fns | ForEach-Object { $_.Extent.Text }) -join "`n"))
 
 # A. Install-folder titles.

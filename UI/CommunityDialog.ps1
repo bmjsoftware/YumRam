@@ -243,6 +243,8 @@ function Get-YumCommunityShareStatusText {
         $okt=[datetime]::MinValue; try{ if($ok){ $okt=[datetime]::Parse($ok,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) } }catch{}
         if($null -ne $pt -and $pt.ToUniversalTime() -gt $okt.ToUniversalTime()){ $parts.Add(('Last try did not work ({0}): {1}' -f $pt.ToLocalTime().ToString('g'),$why)) }
     }
+    # 5.29.3 (Q-014): why the last game was not shared - before, only the log knew, or nothing did.
+    if($on -and (Test-YumGameDetectionOn)){ try{ $w=Get-YumGameWaitCode; $say=Get-YumGameWaitText -Code $w.Code -Name $w.Name; if($say){ $parts.Add($say) } }catch{} }
     return ($parts -join ' ')
 }
 
@@ -691,6 +693,18 @@ function Set-YumCommunityGamesSent {
         foreach($s in @($Sessions)){ try{ $t=[datetime]::Parse([string]$s.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime(); if($t -gt $lastAt){ $lastAt=$t; $last=[string]$s.Started } }catch{} }
         if($last){ Update-YumConfigValue -Name CommunityGamesSentThrough -Value $last }
     }catch{}
+}
+
+function Request-YumWaitingGamesAtStart {
+    # 5.29.3 (Q-014): when YUMRAM starts, games that are saved but not sent yet (YUMRAM was closed during or right after the
+    # game, the day's sends were used up, a send failed) go out by themselves two minutes later. Before, they waited for the
+    # next game. Only for someone who said yes to sharing; it never asks. Returns $true when something is waiting.
+    try{
+        $cfg=Get-YumCommunityConfig; if(-not [bool]$cfg.ShareResults -or $cfg.Endpoint -notmatch '^https://'){ return $false }
+        if(@(Get-YumGameSessionsForSharing -Since (Get-YumGamesShareSince)).Count -eq 0){ return $false }
+        $script:Yum['CommunityGamesNextTry']=[datetime]::UtcNow.AddMinutes(2); $script:Yum['CommunityGamesPending']=$true
+        return $true
+    }catch{ return $false }
 }
 
 function Invoke-YumCommunityAfterGame {

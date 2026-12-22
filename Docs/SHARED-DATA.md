@@ -21,6 +21,11 @@ YUMRAM keeps your last 20 game sessions in a file on your PC (`game-sessions.jso
 sharing is off. From version 5.29.3 it does this with Automatic care on or off, so more PCs have this file. Nothing in it
 leaves your PC unless you said yes to sharing.
 
+From version 5.29.3, while you play, YUMRAM also writes the running session to a second file next to it once a minute
+(`game-session-running.json`), so that it isn't lost when YUMRAM or the PC is closed before the game. It holds the same
+numbers. It is removed when the game closes, when you turn off "Detect games automatically" and with "Delete saved game
+sessions". After a sudden end it is saved as a normal session at the next start.
+
 If you turn off "Detect games automatically" (Settings > CPU and gaming), then from version 5.29.3 YUMRAM keeps no new game
 sessions, and games you play from then on aren't shared, even when "Share my game results" is on. A game that is running when
 you turn it off isn't kept either. YUMRAM still checks whether a game it knows is running, only so that it doesn't disturb it:
@@ -96,7 +101,7 @@ shown to you once before they are added, and you can turn sharing off any time.
 | Machine.Windows | The Windows version and build number | `Windows 11 build 26100` |
 | Machine.Gpu | The model name of the graphics chip games run on (on a PC with two, the faster one) | `Example Graphics 4060` |
 | Machine.RamGB | How much memory (RAM) is installed in the PC, in GB | `32` |
-| Games[].Game | The game's name: its folder name in a game store's library (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot, Rockstar, Amazon, HoYoPlay), YUMRAM's name for a game it knows, or its program's name (letters, digits, spaces and . _ + - only). A game YUMRAM recognised only because its program looks like a game is never shared, and neither is a name with your user or PC name in it | `Example game` |
+| Games[].Game | The game's name: its folder name in a game store's library (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot, Rockstar, Amazon, HoYoPlay), from version 5.29.3 the name Epic's own launcher gives it when it is installed somewhere else, YUMRAM's name for a game it knows, or its program's name (letters, digits, spaces and . _ + - only). A game YUMRAM recognised only because its program looks like a game is never shared, and neither is a name with your user or PC name in it | `Example game` |
 | Games[].CareLevel | YUMRAM's CPU care level while you played | `Balanced` |
 | Games[].Sessions, Minutes | How many times you played it and for how long in total | `3`, `145` |
 | Games[].CpuAvg, CpuMax | Average and highest processor load while playing, in % | `38`, `91` |
