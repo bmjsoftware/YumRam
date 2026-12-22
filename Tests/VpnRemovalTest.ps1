@@ -29,7 +29,7 @@ try{
         Save-YumWireGuardList -Items @([pscustomobject]@{Name='yum-x';Label='Office'},[pscustomobject]@{Name='yum-y';Label='Other'})
         $m=Join-Path $status 'yum-x.session'; if($Marker){ [IO.File]::WriteAllText($m,'bootid=1') }elseif([IO.File]::Exists($m)){ [IO.File]::Delete($m) }
         $script:There=$There; $script:UnblockWorks=$Works; $script:Unblocks=0; $script:Forgot=0
-        $st=@{WgPending=$t;Ui=@{Details=[pscustomobject]@{Text=''}}}
+        $st=@{WgPending=[pscustomobject]@{Name='yum-y';Label='Other';Provider=''};Ui=@{Details=[pscustomobject]@{Text=''}}}
         $first=[string](Complete-YumVpnRemoval -State $st -Tunnel $t -Result $Result)
         [pscustomobject]@{First=$first;Last=[string]$st.Ui.Details.Text;Listed=(@(Get-YumWireGuardList | ForEach-Object { [string]$_.Name }) -contains 'yum-x');Other=(@(Get-YumWireGuardList | ForEach-Object { [string]$_.Name }) -contains 'yum-y')} }
     $ok=[pscustomobject]@{Ok=$true;Errors=@()}; $bad=[pscustomobject]@{Ok=$false;Errors=@('The VPN''s internet block could not be removed: busy')}
@@ -40,7 +40,7 @@ try{
     $r=& $go $bad $false $true; Assert-That ($r.First -match '^Not removed: the tunnel is still on this PC' -and $r.Listed -and $script:Forgot -eq 0) ('Its service is still there: {0}' -f $r.First)
     $r=& $go $ok $false $true; Assert-That ($r.First -match 'Restart the PC and try again' -and $r.Listed) 'Still there without a reason: it says what to do.'
     $r=& $go $bad $true; Assert-That ($script:Unblocks -eq 1 -and $r.Last -eq 'VPN tunnel and its internet block removed.' -and -not $r.Listed -and $script:Forgot -eq 1) ('The block stayed: YUMRAM removes it: {0}' -f $r.Last)
-    $r=& $go $bad $true $false $false; Assert-That ($script:Unblocks -eq 1 -and $r.Last -match 'internet block is still there' -and $r.Last -match 'Restart the PC and open YUMRAM' -and $r.Listed -and $script:Forgot -eq 0) ('It can''t be removed now: said, and the tunnel stays listed: {0}' -f $r.Last)
+    $r=& $go $bad $true $false $false; Assert-That ($script:Unblocks -eq 1 -and $r.Last -match 'internet block is still there' -and $r.Last -match 'Press Remove the block' -and $r.Listed -and $script:Forgot -eq 0) ('It can''t be removed now: said, and the tunnel stays listed: {0}' -f $r.Last)
     $r=& $go ([pscustomobject]@{Ok=$false;Errors=@('A file is in use.')}); Assert-That ($r.First -match 'not everything went well: A file is in use' -and -not $r.Listed) 'A smaller problem is said too.'
 
     # The promise "it removes the block then": YUMRAM's look after the next Windows start finds the listed tunnel.
@@ -48,9 +48,66 @@ try{
     function Get-YumWindowsBootId { [long]2 }
     Invoke-YumVpnBootCleanupFallback; Assert-That ($script:Unblocks -eq 1 -and -not (Test-YumTunnelSessionMarker -Name 'yum-x')) 'After a restart the block goes.'
 
-    # The page uses it, for "Remove this tunnel" and for taking a left-over line off the list.
+    # QA (1): someone who removed the tunnel with 5.29.0 has only the marker left; it is not in the list. It is found, whatever
+    # Windows start it is from (nothing can start that tunnel again), and when it can't be removed the page shows it.
+    $m=Join-Path $status 'yum-x.session'; $script:There=$false
+    foreach($boot in 'bootid=1','bootid=2','x'){
+        Save-YumWireGuardList -Items @([pscustomobject]@{Name='yum-y';Label='Other'}); [IO.File]::WriteAllText($m,$boot); $script:Unblocks=0; $script:UnblockWorks=$true; $script:Yum['VpnBootCleanupDone']=$false
+        Invoke-YumVpnBootCleanupFallback; Assert-That ($script:Unblocks -eq 1 -and -not [IO.File]::Exists($m) -and @(Get-YumWireGuardList).Count -eq 1) ('A left-over block outside the list goes ({0}).' -f $boot)
+    }
+    [IO.File]::WriteAllText($m,'bootid=2'); $script:UnblockWorks=$false; $script:Yum['VpnBootCleanupDone']=$false; Invoke-YumVpnBootCleanupFallback
+    Assert-That (@(Get-YumWireGuardList | Where-Object { [string]$_.Name -eq 'yum-x' -and [string]$_.Engine -eq 'YUMRAM' }).Count -eq 1) 'It can''t be removed: the page gets a line for it.'
+    Remove-YumWireGuardListItem -Name 'yum-y'   # a short made-up line; real ones have every field
+    $rows=@(New-YumWireGuardRows | Where-Object { [string]$_.Action -eq 'wgforget' -and [string]$_.ActionText -eq 'Remove the block' }); Assert-That ($rows.Count -eq 1 -and [string]$rows[0].Text -match 'websites do not load') 'With the button Remove the block.'
+    $script:There=$true; function Get-Service { param($Name,$ErrorAction) [pscustomobject]@{Name=$Name;Status='Running'} }
+    Assert-That (@(Get-YumVpnLeftoverBlocks -Now 9).Count -eq 0) 'A running tunnel is never touched.'
+    function Get-Service { param($Name,$ErrorAction) [pscustomobject]@{Name=$Name;Status='Stopped'} }
+    Save-YumWireGuardList -Items @(); Assert-That (@(Get-YumVpnLeftoverBlocks -Now 2).Count -eq 0 -and @(Get-YumVpnLeftoverBlocks -Now 3).Count -eq 1) 'A tunnel with a service: only a block from an earlier Windows start.'
+    function Get-Service { param($Name,$ErrorAction) throw 'no service' }
+    $script:Yum['VpnBootCleanupDone']=$true; $script:Yum['VpnBootCleanupJob']=$null; Start-YumVpnBootCleanup; Assert-That ($null -eq $script:Yum['VpnBootCleanupJob']) 'Once per start.'
+    [IO.File]::Delete($m)
+
+    # QA (4): two administrator jobs at the same time: each gets its own result and its own tunnel (the real watcher).
+    function Read-YumVpnAdminResult { param($Job) $Job.Result }
+    function Remove-YumVpnStaging { param($Job) }
+    function Start-YumVpnAdmin { param($Action,$Parameters,$Staging) $script:Par=$Parameters; $script:NextJob }
+    function Find-YumWireGuard { '' }
+    Save-YumWireGuardList -Items @([pscustomobject]@{Name='yum-x';Label='Office'},[pscustomobject]@{Name='yum-y';Label='Other'},[pscustomobject]@{Name='yum-z';Label='Third'})
+    $st=@{Jobs=0;Ui=@{Details=[pscustomobject]@{Text=''}}}
+    $j1=[pscustomobject]@{Proc=[pscustomobject]@{HasExited=$false};Result=$ok}; $j2=[pscustomobject]@{Proc=[pscustomobject]@{HasExited=$false};Result=$null}
+    $script:NextJob=$j1; Start-YumVpnRemoval -State $st -Tunnel ([pscustomobject]@{Name='yum-x';Label='Office';Provider=''})
+    $script:NextJob=$j2; Start-YumVpnRemoval -State $st -Tunnel ([pscustomobject]@{Name='yum-y';Label='Other';Provider=''})
+    Assert-That ($st.Jobs -eq 2 -and [string]$script:Par.EngineHash -match '^[0-9A-F]{64}$') 'Both count as work, and YUMRAM''s own engine goes along.'
+    $pump={ param([int]$Ms) $f=New-Object System.Windows.Threading.DispatcherFrame; $q=New-Object System.Windows.Threading.DispatcherTimer; $q.Interval=[TimeSpan]::FromMilliseconds($Ms); $q.Tag=$f; $q.Add_Tick({ param($s,$e) $s.Stop(); $s.Tag.Continue=$false }); $q.Start(); [System.Windows.Threading.Dispatcher]::PushFrame($f) }
+    $j1.Proc.HasExited=$true; & $pump 1500
+    $left=@(Get-YumWireGuardList | ForEach-Object { [string]$_.Name }) -join ','; Assert-That ($left -eq 'yum-y,yum-z' -and $st.Jobs -eq 1) ('The first one is done: only it leaves the list: {0}' -f $left)
+    $j2.Proc.HasExited=$true; & $pump 1500
+    $left=@(Get-YumWireGuardList | ForEach-Object { [string]$_.Name }) -join ','; Assert-That ($left -eq 'yum-y,yum-z' -and $st.Jobs -eq 0 -and $st.Ui.Details.Text -match 'permission was not given') 'The second one was refused: nothing leaves the list.'
+
+    # QA (2): the administrator step without the engine. The real function, with a made-up engine and a temporary folder.
+    $adm=[IO.File]::ReadAllText((Join-Path $repo 'Core\Admin\VpnAdmin.ps1')); $ast=[Management.Automation.Language.Parser]::ParseInput($adm,[ref]$null,[ref]$null)
+    . ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-VpnUnblock' },$true).Extent.Text))
+    $script:VpnRoot=Join-Path $tmp 'Vpn'; $script:VpnStatus=$status; $EngineFile='shipped'; $EngineHash='h'; $script:Codes=@{}; $script:Ran=@()
+    function Test-VpnTunnelName { param($N) $true }
+    function Get-VpnFolderProblem { param($Path) '' }
+    function Get-VpnItemProblem { param($Path,$IsDir) '' }
+    function Test-VpnReparse { param($Path) $false }
+    function Protect-VpnFolder { param($Path) }
+    function Copy-VpnEngineChecked { param($Source,$Hash,$To) if($script:NoShipped){ throw 'Reinstall YUMRAM.' }; [IO.File]::WriteAllText($To,'x') }
+    function Invoke-VpnTool { param($File,$Arguments,$TimeoutSeconds) $k=[IO.Path]::GetFileName($File) -replace '-[0-9a-f]{8}',''; $script:Ran+=$k; [pscustomobject]@{Code=[int]$script:Codes[$k];Output='busy'} }
+    $e1=Join-Path $script:VpnRoot 'YumTunnel.exe'; $e2=Join-Path $script:VpnRoot 'YumUnblock.exe'; $script:NoShipped=$false
+    Assert-That ((Invoke-VpnUnblock -N 'yum-x') -eq '' -and $script:Ran.Count -eq 0) 'No engine and no marker: nothing to do.'
+    [IO.File]::WriteAllText($m,'bootid=1')
+    Assert-That ((Invoke-VpnUnblock -N 'yum-x') -eq '' -and ($script:Ran -join ',') -eq 'YumTunnel.exe' -and @([IO.Directory]::GetFiles($script:VpnRoot,'*.exe')).Count -eq 0) 'No engine but a block: a checked copy of YUMRAM''s own does it, and goes again.'
+    $script:NoShipped=$true; Assert-That ((Invoke-VpnUnblock -N 'yum-x') -match 'could not be removed: Reinstall YUMRAM') 'No engine at all: said, never "done".'
+    [IO.File]::WriteAllText($e2,'x'); $script:Ran=@(); Assert-That ((Invoke-VpnUnblock -N 'yum-x') -eq '' -and ($script:Ran -join ',') -eq 'YumUnblock.exe') 'The second copy of the engine does it.'
+    [IO.File]::WriteAllText($e1,'x'); $script:Codes=@{'YumTunnel.exe'=2;'YumUnblock.exe'=1}; Assert-That ((Invoke-VpnUnblock -N 'yum-x') -match 'could not be removed: busy') 'Too old, then busy: not done.'
+    [IO.File]::Delete($m); $script:Codes=@{'YumTunnel.exe'=2}; Assert-That ((Invoke-VpnUnblock -N 'yum-x') -eq '') 'An old engine without a marker: nothing to do.'
+    [IO.File]::Delete($e1); [IO.File]::Delete($e2)
+
+    # The page uses it, for "Remove this tunnel" and for a left-over block.
     $sp=[IO.File]::ReadAllText((Join-Path $repo 'UI\SecurityPage.ps1'))
-    Assert-That (@([regex]::Matches($sp,'Complete-YumVpnRemoval -State \$')).Count -eq 2 -and $sp -match "'wgforget' \{[^\r\n]*Test-YumTunnelSessionMarker") 'Both ways out use it.'
+    Assert-That (@([regex]::Matches($sp,'Start-YumVpnRemoval -State \$')).Count -eq 2 -and $sp -match "'wgforget' \{[^\r\n]*Test-YumTunnelSessionMarker" -and $sp -notmatch 'WgPending') 'Both ways out use it, and nothing is kept for the whole page.'
     Assert-That ((Complete-YumVpnBlockRemoval -Tunnel $t -Still $true) -match 'websites may not load') 'It says what you would notice.'
     Assert-That (-not (Test-YumVpnServiceThere -Name 'yum-x')) 'No service.'; Remove-YumVpnListEntry -Tunnel $t
 
@@ -60,5 +117,28 @@ try{
     foreach($f in 'Vpn\yum-a.conf','VpnStatus\yum-b.session','VpnStatus\yum-a.json'){ [IO.File]::WriteAllText((Join-Path $tmp $f),'x') }
     $names=& { $ErrorActionPreference='SilentlyContinue'; $pd=$tmp; function Get-Service { param($Name) }; . ([scriptblock]::Create($line)); $names }
     Assert-That ((@($names | Sort-Object) -join ',') -eq 'yum-a,yum-b') ('The uninstaller unblocks: {0}' -f (@($names) -join ','))
+    # QA (3): its whole VPN step, in the temporary folder. Services, schtasks and the engine are stand-ins (small .cmd files).
+    $part=[regex]::Match($cs,'(?s)internal const string VpnRemovalPart =(.*?);\r?\n\r?\n').Groups[1].Value
+    $text=(@([regex]::Matches($part,'(?m)^\s*"((?:[^"\\]|\\.)*)"') | ForEach-Object { $_.Groups[1].Value }) -join '') -replace '\\n',"`n" -replace '\\"','"' -replace '\\\\','\'
+    $perr=$null; [void][Management.Automation.Language.Parser]::ParseInput($text,[ref]$null,[ref]$perr); Assert-That ($text.Length -gt 2000 -and -not $perr) 'The step is found and has no mistake.'
+    $sys=Join-Path $tmp 'sys'; [void][IO.Directory]::CreateDirectory($sys); $tasks=Join-Path $tmp 'tasks.txt'
+    $text=$text.Replace("'schtasks.exe'","'schtasks.cmd'").Replace('$sys=[Environment]::SystemDirectory','$sys=$fakeSys').Replace("[Environment]::GetFolderPath('CommonApplicationData')",'$fakeData').Replace('YumTunnel.exe','YumTunnel.cmd').Replace('YumUnblock.exe','YumUnblock.cmd').Replace('Start-Sleep -Seconds 3','').Replace('(Join-Path $sys ''cmd.exe'')','(Join-Path ([Environment]::SystemDirectory) ''cmd.exe'')')
+    [IO.File]::WriteAllText((Join-Path $sys 'schtasks.cmd'),('@echo %* >> "{0}"' -f $tasks)); $data=Join-Path $tmp 'data'
+    $run={ param([int]$Code,[bool]$Engine=$true,[bool]$Marker=$true)
+        if([IO.Directory]::Exists($data)){ [IO.Directory]::Delete($data,$true) }; if([IO.File]::Exists($tasks)){ [IO.File]::Delete($tasks) }
+        foreach($d in 'Vpn','VpnStatus','Work'){ [void][IO.Directory]::CreateDirectory((Join-Path $data "YUMRAM\$d")) }
+        [IO.File]::WriteAllText((Join-Path $data 'YUMRAM\Vpn\yum-a.conf'),'key'); [IO.File]::WriteAllText((Join-Path $data 'YUMRAM\VpnStatus\yum-a.json'),'x')
+        if($Engine){ foreach($e in 'YumTunnel.cmd','YumUnblock.cmd'){ [IO.File]::WriteAllText((Join-Path $data "YUMRAM\Vpn\$e"),"@exit /b $Code") } }
+        if($Marker){ [IO.File]::WriteAllText((Join-Path $data 'YUMRAM\VpnStatus\yum-a.session'),'bootid=1') }
+        $err=''; try{ & { $fakeSys=$sys; $fakeData=$data; function Get-Service { param($Name) }; . ([scriptblock]::Create($text)) } | Out-Null }catch{ $err=$_.Exception.Message }
+        [pscustomobject]@{Err=$err;Files=(@($(if([IO.Directory]::Exists($data)){ [IO.Directory]::GetFiles($data,'*','AllDirectories') }) | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ',');Tasks=$(if([IO.File]::Exists($tasks)){[IO.File]::ReadAllText($tasks)}else{''})} }
+    $r=& $run 0; Assert-That ($r.Err -eq '' -and $r.Files -eq '' -and $r.Tasks -notmatch '/Create') ('The block is gone: everything goes: {0} {1}' -f $r.Err,$r.Files)
+    $r=& $run 1; Assert-That ($r.Err -match 'internet block is still there: yum-a' -and $r.Files -eq 'yum-a.session,YumTunnel.cmd,YumUnblock.cmd' -and $r.Tasks -match '/Create /F /TN "\\YUMRAM VPN boot cleanup yum-a" /SC ONSTART /RU SYSTEM' -and $r.Tasks -match '--boot-cleanup yum-a') ('The block stays: engine, marker and a task for the next start stay, the key goes: {0} | {1} | {2}' -f $r.Err,$r.Files,$r.Tasks)
+    $r=& $run 2; Assert-That ($r.Err -match 'still there') 'An engine too old for it: not "done".'
+    $r=& $run 2 $true $false; Assert-That ($r.Err -eq '' -and $r.Files -eq '') 'An old engine without a marker left no block.'
+    $r=& $run 1 $true $false; Assert-That ($r.Files -match 'yum-a\.session') 'A failure without a marker writes one: the task at the next start needs it.'
+    $r=& $run 0 $false; Assert-That ($r.Err -match 'still there: yum-a' -and $r.Files -eq 'yum-a.session') 'No engine: the marker stays, so a new YUMRAM finds the block.'
+    $r=& $run 0 $false $false; Assert-That ($r.Err -eq '' -and $r.Files -eq '') 'No engine and no marker: everything goes.'
+    Assert-That ($cs -match 'if \(VpnBlockLeft\(\)\) note \+= VpnBlockNote; else if \(left\) note \+= VpnLeftNote;' -and $cs -match 'Restart the PC: Windows removes the block then') 'And the last message says what to do.'
 } finally { $script:Yum.ConfigDirectory=$savedDir; $script:Yum.ConfigFile=$savedFile; Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 'VpnRemovalTest passed: removed, not removed and "the block is still there" are told apart, and nothing is forgotten.'

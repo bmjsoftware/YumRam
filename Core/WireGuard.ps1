@@ -507,6 +507,31 @@ function Invoke-YumVpnUnblockStopped {
     }catch{ try{ Write-YumLog ('VPN: the unblock service could not run: {0}' -f $_.Exception.Message) }catch{}; return $false }
 }
 
+function Get-YumVpnLeftoverBlocks {
+    # The tunnels whose internet block (kill switch) was left behind: Name, Listed. 5.29.3 (Q-048, QA): not only those in this
+    # account's list. Up to 5.29.2 a removed tunnel left the list even when its block stayed; only "<name>.session" is left.
+    # A tunnel with a service, or in the list: only a marker from an EARLIER Windows start, with the engine stopped (a crash
+    # restart may be on its way). No service and not in the list: nothing can start it again, so any marker counts.
+    param([long]$Now)
+    $listed=@(Get-YumWireGuardList | ForEach-Object { [string]$_.Name }); $names=@($listed)
+    try{ $names+=@([IO.Directory]::GetFiles((Get-YumVpnStatusFolder),'*.session') | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Where-Object { $_ -cmatch '^[A-Za-z0-9_=+.-]{1,32}$' }) }catch{}
+    foreach($n in @($names | Sort-Object -Unique)){
+        if(-not (Test-YumTunnelSessionMarker -Name $n)){ continue }
+        $in=($listed -contains $n); $svc=$null; try{ $svc=Get-Service -Name ('YumTunnel$'+$n) -ErrorAction Stop }catch{}
+        if($svc -and [string]$svc.Status -ne 'Stopped'){ continue }
+        if($in -or $svc){ $b=Get-YumTunnelSessionBootId -Name $n; if($Now -lt 0 -or $b -lt 0 -or $b -eq $Now){ continue } }
+        [pscustomobject]@{Name=$n;Listed=$in}
+    }
+}
+
+function Start-YumVpnBootCleanup {
+    # 5.29.3: that look in the background; the unblock service can take 25 seconds and used to hold up the window meanwhile.
+    if($script:Yum['VpnBootCleanupDone'] -or $null -ne $script:Yum['VpnBootCleanupJob']){ return }
+    $ps=[powershell]::Create()
+    [void]$ps.AddScript({ param([string]$Root,$Y) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\YumVpn.ps1','Core\WireGuard.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Invoke-YumVpnBootCleanupFallback }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum)
+    $script:Yum['VpnBootCleanupJob']=@{Ps=$ps;Handle=$ps.BeginInvoke()}
+}
+
 function Invoke-YumVpnBootCleanupFallback {
     # 5.28.9 (CEO, GitHub #61): once per YUMRAM start - a tunnel whose session marker is from an EARLIER Windows start and
     # whose engine is stopped still blocks the internet (a power loss mid-update, an engine that did not start at boot):
@@ -514,18 +539,12 @@ function Invoke-YumVpnBootCleanupFallback {
     # be on its way), never without a marker.
     if($script:Yum['VpnBootCleanupDone']){ return }; $script:Yum['VpnBootCleanupDone']=$true
     try{
-        $now=Get-YumWindowsBootId; if($now -lt 0){ return }
-        $hit=@()
-        foreach($t in @(Get-YumWireGuardList)){
-            $n=[string]$t.Name; if(-not (Test-YumTunnelSessionMarker -Name $n)){ continue }
-            $b=Get-YumTunnelSessionBootId -Name $n; if($b -lt 0 -or $b -eq $now){ continue }
-            $svc=$null; try{ $svc=Get-Service -Name ('YumTunnel$'+$n) -ErrorAction Stop }catch{}
-            if($svc -and [string]$svc.Status -ne 'Stopped'){ continue }
-            $hit+=$n
-        }
+        $hit=@(Get-YumVpnLeftoverBlocks -Now (Get-YumWindowsBootId))
         if(-not $hit.Count){ return }
-        try{ Write-YumLog ('VPN: boot cleanup - a block from an earlier Windows start is still there ({0}).' -f ($hit -join ', ')) }catch{}
+        try{ Write-YumLog ('VPN: boot cleanup - a block that was left behind is still there ({0}).' -f (@($hit | ForEach-Object { $_.Name }) -join ', ')) }catch{}
         [void](Invoke-YumVpnUnblockStopped)
+        # Still there: the VPN page must show it, with the button that removes it as administrator.
+        foreach($h in $hit){ if(-not $h.Listed -and (Test-YumTunnelSessionMarker -Name $h.Name)){ Add-YumWireGuardListItem -Name $h.Name -Label $h.Name -Info ([pscustomobject]@{Server='';Provider='';KillSwitch=$true;Engine='YUMRAM'}) } }
     }catch{ try{ Write-YumLog ('VPN: boot cleanup failed: {0}' -f $_.Exception.Message) }catch{} }
 }
 
@@ -673,6 +692,11 @@ function New-YumWireGuardRows {
     foreach($t in $tunnels){
         $shown=Get-YumVpnTunnelDisplayLabel $t
         $ks=if($t.KillSwitch){'kill switch on (nothing leaks if the tunnel drops)'}else{'kill switch off (only some traffic goes through it)'}
+        if(-not $t.Installed -and (Test-YumTunnelSessionMarker -Name ([string]$t.Name))){
+            # 5.29.3 (Q-048)
+            $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $shown) -State 'Warning' -Text 'This tunnel is gone, but its internet block may still be on. Then websites do not load.' -Advice 'Press Remove the block. Windows asks for administrator permission, and your normal internet comes back.' -Action 'wgforget' -ActionText 'Remove the block' -Data $t -StateText 'Block left'
+            continue
+        }
         if(-not $t.Installed){
             $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $shown) -State 'Warning' -Text 'This tunnel was removed outside YUMRAM. Add the config again.' -Advice $why -Action 'wgforget' -ActionText 'Remove from the list' -Data $t -StateText 'Missing'
             continue

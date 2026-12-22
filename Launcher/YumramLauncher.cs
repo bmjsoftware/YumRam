@@ -886,6 +886,19 @@ static class YumramLauncher
         return false;
     }
 
+    // 5.29.3 (Q-048): the internet block of a removed tunnel is still there: its "<name>.session" without its service.
+    static bool VpnBlockLeft()
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"YUMRAM\VpnStatus");
+            foreach (string f in Directory.GetFiles(dir, "*.session"))
+                using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\YumTunnel$" + Path.GetFileNameWithoutExtension(f))) { if (k == null) return true; }
+        }
+        catch { }
+        return false;
+    }
+
     static bool HasOwnTunnels()
     {
         try { using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services")) { if (k != null) foreach (string n in k.GetSubKeyNames()) { if (n.StartsWith("YumTunnel$", StringComparison.OrdinalIgnoreCase)) return true; } } } catch { }
@@ -1015,13 +1028,14 @@ static class YumramLauncher
         {
             bool left = HasOwnTunnels();
             UninstallLog("VPN tunnels: " + (left ? "still there" : "removed") + " - " + PartLine(resultFile, "vpn"));
-            if (left) note += VpnLeftNote;
+            if (VpnBlockLeft()) note += VpnBlockNote; else if (left) note += VpnLeftNote;
         }
         if (hostsPart) note += HostsAfterStep(hosts, hostsResult, code, silent);
         return note;
     }
 
     internal const string TaskLeftNote = "\n\nYUMRAM's \"Start without asking\" task could not be removed. Run the uninstall again, or delete the task named YUMRAM in Task Scheduler as an administrator.";
+    internal const string VpnBlockNote = "\n\nYUMRAM's VPN is removed, but its internet block is still on, so websites may not load. Restart the PC: Windows removes the block then. If websites still don't load, install YUMRAM again, open its VPN page and press \"Remove the block\".";
     internal const string VpnLeftNote = "\n\nYUMRAM's VPN tunnels could not all be removed. Restart the PC and run the uninstall again, or remove the YumTunnel services as an administrator.";
 
     // The notes when the one administrator prompt was declined (nothing ran).
@@ -1089,10 +1103,19 @@ static class YumramLauncher
             "Get-Service -Name 'YumTunnel$*' | ForEach-Object { Stop-Service -Name $_.Name -Force; & (Join-Path $sys 'sc.exe') delete $_.Name | Out-Null }\n" +
             // 5.28.9 (GitHub #61): a crashed engine's kill switch outlives its service; the engine removes each tunnel's.
             // 5.28.9.2 (probe65): the start-up safety task's top-level name, and the old \YUMRAM\ one in case it was ever made.
-            "$eng=Join-Path $pd 'Vpn\\YumTunnel.exe'\n" +
-            "foreach($n in ($names | Where-Object { $_ -cmatch '^[A-Za-z0-9_=+.-]{1,32}$' } | Sort-Object -Unique)){ if([IO.File]::Exists($eng)){ & $eng --unblock $n | Out-Null }; foreach($tn in ('\\YUMRAM VPN boot cleanup '+$n),('\\YUMRAM\\VPN boot cleanup '+$n)){ & (Join-Path $sys 'schtasks.exe') /Delete /TN $tn /F 2>&1 | Out-Null } }\n" +
+            // 5.29.3 (Q-048, QA): its answer counts. A block that stays (busy, or no engine) used to lose the engine, the service and
+            // its marker, and with them every way to remove it. Now the engine and the marker stay and a one-time task tries again
+            // at the next Windows start (the same task the VPN update uses; it deletes itself).
+            "$eng=@('YumTunnel.exe','YumUnblock.exe' | ForEach-Object { Join-Path $pd ('Vpn\\'+$_) } | Where-Object { [IO.File]::Exists($_) }); $stuck=@()\n" +
+            "foreach($n in ($names | Where-Object { $_ -cmatch '^[A-Za-z0-9_=+.-]{1,32}$' } | Sort-Object -Unique)){ $ses=Join-Path $pd ('VpnStatus\\'+$n+'.session'); $ok=($eng.Count -eq 0 -and -not [IO.File]::Exists($ses))\n" +
+            "foreach($try in 1,2){ foreach($e in $eng){ if($ok){ break }; $global:LASTEXITCODE=-1; try{ & $e --unblock $n | Out-Null }catch{}; $ok=($LASTEXITCODE -eq 0 -or ($LASTEXITCODE -eq 2 -and -not [IO.File]::Exists($ses))) }; if($ok -or $eng.Count -eq 0){ break }; if($try -eq 1){ Start-Sleep -Seconds 3 } }\n" +
+            "foreach($tn in ('\\YUMRAM VPN boot cleanup '+$n),('\\YUMRAM\\VPN boot cleanup '+$n)){ & (Join-Path $sys 'schtasks.exe') /Delete /TN $tn /F 2>&1 | Out-Null }\n" +
+            "if(-not $ok){ $stuck+=$n; if($eng.Count){ if(-not [IO.File]::Exists($ses)){ try{ [IO.File]::WriteAllText($ses,'bootid=0') }catch{} }; & (Join-Path $sys 'schtasks.exe') /Create /F /TN ('\\YUMRAM VPN boot cleanup '+$n) /SC ONSTART /RU SYSTEM /RL HIGHEST /TR ('\\\"'+$eng[-1]+'\\\" --boot-cleanup '+$n) 2>&1 | Out-Null } } }\n" +
             "if(Get-Service -Name 'YumTunnelUnblock'){ Stop-Service -Name 'YumTunnelUnblock' -Force; & (Join-Path $sys 'sc.exe') delete 'YumTunnelUnblock' | Out-Null }\n" +
-            "foreach($d in 'Vpn','VpnStatus','WireGuard','Results','Work'){ $p=Join-Path $pd $d; if([IO.Directory]::Exists($p)){ & (Join-Path $sys 'cmd.exe') /d /c rd /s /q \"$p\" } }\n" +
+            "foreach($d in 'Vpn','VpnStatus','WireGuard','Results','Work'){ $p=Join-Path $pd $d; if(-not [IO.Directory]::Exists($p)){ continue }\n" +
+            "if($stuck.Count -and $d -like 'Vpn*'){ foreach($f in [IO.Directory]::GetFiles($p)){ $k=[IO.Path]::GetFileName($f); if($k -notin 'YumTunnel.exe','YumUnblock.exe' -and $k -notin @($stuck | ForEach-Object { $_+'.session' })){ try{ [IO.File]::Delete($f) }catch{} } } }\n" +
+            "else{ & (Join-Path $sys 'cmd.exe') /d /c rd /s /q \"$p\" } }\n" +
+            "if($stuck.Count){ throw ('The internet block is still there: '+($stuck -join ', ')) }\n" +
             "if([IO.Directory]::Exists($pd) -and -not [IO.Directory]::EnumerateFileSystemEntries($pd).GetEnumerator().MoveNext()){ [IO.Directory]::Delete($pd,$false) }\n" +
             "$left=@(@(Get-Service -Name 'YumTunnel$*' | ForEach-Object { $_.Name }) + @('Vpn','VpnStatus','WireGuard','Results','Work' | Where-Object { [IO.Directory]::Exists((Join-Path $pd $_)) }))\n" +
             "if($left.Count){ throw ('Still there: '+($left -join ', ')) }\n";
