@@ -2,7 +2,8 @@
 # QA 2026-12-22 (incident D-025 / Q-011): the 5.29.3 update and repair paths, on a GitHub Windows machine ONLY.
 # It builds, installs, starts and updates real YUMRAM.exe files, so it must never run on a real PC with YUMRAM.
 # Cases (TEST-PLAN.md in QA's folder):
-#   R2 build date = commit time   R1 two builds of one commit are identical
+#   R2 build date = commit time   R1 two builds of one commit are identical (with -Files: the tag builds exactly the given files)
+#   A0 5.29.0 -> candidate (restart) and A9 5.28.9 -> candidate, on their own updaters; all old versions are the PUBLISHED files
 #   A1 5.29.1 -> 5.29.3 and A2 5.29.2 -> 5.29.3 on the OLD updater (through Temp), A2 also restarts YUMRAM
 #   B1 5.29.2 with YUMRAM.exe + shortcut removed (as after a Defender removal), "running" (the driver stands in) -> update
 #   B3 rollback after B1   B2 the same as B1 with "Start without asking" (admin-only copy + task)
@@ -16,7 +17,7 @@
 #   W2 no console window appears when YUMRAM.exe starts YUMRAM
 # Signing: a throw-away test key that only the driver's own YUMRAM trusts (in memory), as Tests\Release510UpdateTest.ps1.
 # The real automatic-update timer is not exercised (the driver calls the same Install-YumUpdate the timer calls).
-param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out,[string]$Only='')
+param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out,[string]$Only='',[string]$Files='')
 $ErrorActionPreference='Stop'
 $Repo=(Resolve-Path -LiteralPath $Repo).Path
 if(Test-Path -LiteralPath $Out){ Remove-Item -LiteralPath $Out -Recurse -Force }
@@ -42,13 +43,60 @@ function Invoke-Build([string]$Src,[string]$Dir,[string]$Version=''){
     if(-not (Test-Path $z) -or -not (Test-Path $s)){ throw ('Build in {0} made no zip or setup for {1}' -f $Src,$v) }
     return [pscustomobject]@{Version=$v;Zip=$z;Setup=$s;Dir=$Dir}
 }
-Say 'Building the candidate, 5.29.1 and 5.29.2 (old ones from their tags), and 9.9.9 (D cases)'
-$new=Invoke-Build $Repo (Join-Path $Out 'b-new')
-foreach($t in 'v5.29.1','v5.29.2'){ $wt=Join-Path $Out ("src-$t"); $o=Invoke-Native { git -C $Repo worktree add --detach $wt $t }; if($LASTEXITCODE){ throw ('worktree {0}: {1}' -f $t,($o -join ' ')) } }
-$old1=Invoke-Build (Join-Path $Out 'src-v5.29.1') (Join-Path $Out 'b-5291')
-$old2=Invoke-Build (Join-Path $Out 'src-v5.29.2') (Join-Path $Out 'b-5292')
+# D-026 (2026-12-22): -Files <folder> = the draft's exact YUMRAM-<v>.zip, YUMRAM-Setup-<v>.exe and SHA256SUMS.txt. They
+# are copied, checked against that SHA256SUMS.txt (the run stops on any difference) and used as the candidate. -Repo
+# stays the tag's source: R1 then proves the tag builds exactly these files, R2 reads their dates, 9.9.9 is built from it.
+function Get-Checked([string]$Dir,[string]$Version,[string]$To,[string]$What){
+    New-Item -ItemType Directory -Path $To -Force | Out-Null
+    $sums=@(Get-Content -LiteralPath (Join-Path $Dir 'SHA256SUMS.txt') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    foreach($n in @("YUMRAM-$Version.zip","YUMRAM-Setup-$Version.exe",'SHA256SUMS.txt')){ Copy-Item -LiteralPath (Join-Path $Dir $n) -Destination (Join-Path $To $n) -Force }
+    $h=@{}
+    foreach($n in @("YUMRAM-$Version.zip","YUMRAM-Setup-$Version.exe")){ $h[$n]=(Get-FileHash -LiteralPath (Join-Path $To $n) -Algorithm SHA256).Hash.ToLowerInvariant(); if($sums -notcontains ('{0}  {1}' -f $h[$n],$n)){ throw ('{0}: {1} ({2}) is not the file in its SHA256SUMS.txt' -f $What,$n,$h[$n]) } }
+    Say ('{0} {1}: zip {2}, setup {3}, SHA256SUMS.txt {4} (both match it)' -f $What,$Version,$h["YUMRAM-$Version.zip"],$h["YUMRAM-Setup-$Version.exe"],(Get-FileHash -LiteralPath (Join-Path $To 'SHA256SUMS.txt') -Algorithm SHA256).Hash.ToLowerInvariant())
+    return [pscustomobject]@{Version=$Version;Zip=(Join-Path $To "YUMRAM-$Version.zip");Setup=(Join-Path $To "YUMRAM-Setup-$Version.exe");Dir=$To}
+}
+# The versions people have now must be the PUBLISHED files: real-time run 51008397667 showed tag builds on windows-2022
+# differ from them. To keep the public download counts honest, the old version is first built from its tag and compared
+# with the published files' SHA-256 that the release API gives (asset "digest"; reading it downloads nothing). Equal =
+# it IS the published file. Different = the published zip and setup are downloaded and checked against that digest
+# (and the run says so). Needs GH_TOKEN (read-only).
+function Get-PublishedDigests([string]$Tag){
+    $o=Invoke-Native { gh api "repos/bmjsoftware/YumRam/releases/tags/$Tag" }
+    if($LASTEXITCODE){ throw ('release {0}: {1}' -f $Tag,($o -join ' ')) }
+    $r=($o -join "`n") | ConvertFrom-Json; if($r.draft){ throw ('{0} is a draft, not a published release' -f $Tag) }
+    $m=@{}; foreach($a in @($r.assets)){ if([string]$a.digest -match '^sha256:([0-9a-f]{64})$'){ $m[[string]$a.name]=$Matches[1] } }
+    return $m
+}
+function Get-PublishedOld([string]$Tag){
+    $v=$Tag.TrimStart('v'); $names=@("YUMRAM-$v.zip","YUMRAM-Setup-$v.exe")
+    $dg=Get-PublishedDigests $Tag; foreach($n in $names){ if(-not $dg[$n]){ throw ('{0}: the release gives no SHA-256 for {1}' -f $Tag,$n) } }
+    $wt=Join-Path $Out ("src-$Tag"); $o=Invoke-Native { git -C $Repo worktree add --detach $wt $Tag }; if($LASTEXITCODE){ throw ('worktree {0}: {1}' -f $Tag,($o -join ' ')) }
+    $b=$null; try{ $b=Invoke-Build $wt (Join-Path $Out "b-$v") }catch{ Say ('{0}: tag build failed ({1}); using the published files' -f $Tag,$_.Exception.Message) }
+    try{ [void](Invoke-Native { git -C $Repo worktree remove --force $wt }) }catch{}
+    if($b){
+        $same=@($names | Where-Object { (Get-FileHash -LiteralPath (Join-Path $b.Dir $_) -Algorithm SHA256).Hash.ToLowerInvariant() -eq $dg[$_] }).Count -eq 2
+        if($same){ Say ('{0}: the tag build here IS the published zip ({1}) and setup ({2}); nothing downloaded' -f $Tag,$dg[$names[0]],$dg[$names[1]]); return $b }
+        Say ('{0}: the tag build here differs from the published files; downloading the published zip and setup' -f $Tag)
+    }
+    $d=Join-Path $Out ("pub-$v")
+    $o=Invoke-Native { gh release download $Tag --repo bmjsoftware/YumRam --dir $d --clobber --pattern $names[0] --pattern $names[1] }
+    if($LASTEXITCODE){ throw ('download {0}: {1}' -f $Tag,($o -join ' ')) }
+    foreach($n in $names){ $h=(Get-FileHash -LiteralPath (Join-Path $d $n) -Algorithm SHA256).Hash.ToLowerInvariant(); if($h -ne $dg[$n]){ throw ('{0}: downloaded {1} ({2}) is not the published file ({3})' -f $Tag,$n,$h,$dg[$n]) } }
+    Say ('{0}: published zip {1} and setup {2} downloaded and checked' -f $Tag,$dg[$names[0]],$dg[$names[1]])
+    return [pscustomobject]@{Version=$v;Zip=(Join-Path $d $names[0]);Setup=(Join-Path $d $names[1]);Dir=$d}
+}
+$repoVersion=([IO.File]::ReadAllText((Join-Path $Repo 'VERSION'))).Trim()
+if($Files){
+    Say ('Candidate = the given files in {0} (not built here)' -f $Files)
+    $new=Get-Checked (Resolve-Path -LiteralPath $Files).Path $repoVersion (Join-Path $Out 'b-new') 'Candidate (given)'
+} else {
+    Say 'Building the candidate from -Repo'
+    $new=Invoke-Build $Repo (Join-Path $Out 'b-new')
+}
+Say 'Old versions: the published 5.29.2, 5.29.1, 5.29.0 and 5.28.9; 9.9.9 (D cases) built from -Repo'
+$old2=Get-PublishedOld 'v5.29.2'; $old1=Get-PublishedOld 'v5.29.1'; $script:Old0=Get-PublishedOld 'v5.29.0'; $old9=Get-PublishedOld 'v5.28.9'
 $v999=Invoke-Build $Repo (Join-Path $Out 'b-999') '9.9.9'
-Say ('Candidate {0}; old {1} and {2}' -f $new.Version,$old1.Version,$old2.Version)
+Say ('Candidate {0}; old {1}, {2}, {3} and {4}' -f $new.Version,$old2.Version,$old1.Version,$script:Old0.Version,$old9.Version)
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 function Get-ZipMap([string]$Zip){
@@ -68,14 +116,14 @@ if(Want 'R2'){ try{
     $ct=[long]((& git -C $Repo log -1 --format=%ct).Trim())
     $ok=$true; $d=@()
     foreach($pair in @(@('YUMRAM.exe',(Get-ZipEntryBytes $new.Zip 'YUMRAM.exe')),@('installer',[IO.File]::ReadAllBytes($new.Setup)))){ $b=[byte[]]$pair[1]; $st=[long][BitConverter]::ToUInt32($b,[BitConverter]::ToInt32($b,0x3C)+8); $d+=('{0} {1}' -f $pair[0],[DateTimeOffset]::FromUnixTimeSeconds($st).UtcDateTime.ToString('u')); if($st -ne $ct){ $ok=$false } }
-    $ob=[byte[]](Get-ZipEntryBytes $old2.Zip 'YUMRAM.exe'); $os=[long][BitConverter]::ToUInt32($ob,[BitConverter]::ToInt32($ob,0x3C)+8); $d+=('(5.29.2 tag build, for the notes: {0})' -f [DateTimeOffset]::FromUnixTimeSeconds($os).UtcDateTime.ToString('u'))
+    $ob=[byte[]](Get-ZipEntryBytes $old2.Zip 'YUMRAM.exe'); $os=[long][BitConverter]::ToUInt32($ob,[BitConverter]::ToInt32($ob,0x3C)+8); $d+=('(published 5.29.2, for the notes: {0})' -f [DateTimeOffset]::FromUnixTimeSeconds($os).UtcDateTime.ToString('u'))
     Result 'R2' $ok ('commit {0}; {1}' -f [DateTimeOffset]::FromUnixTimeSeconds($ct).UtcDateTime.ToString('u'),($d -join '; '))
 }catch{ Result 'R2' $false $_.Exception.Message } }
 if(Want 'R1'){ try{
     $again=Invoke-Build $Repo (Join-Path $Out 'b-new-again')
     $h=@{}; foreach($b in $new,$again){ $h[$b.Dir]=@((Get-FileHash $b.Zip).Hash,(Get-FileHash $b.Setup).Hash,(Get-FileHash -InputStream (New-Object IO.MemoryStream(,(Get-ZipEntryBytes $b.Zip 'YUMRAM.exe')))).Hash) }
     $same=(($h[$new.Dir] -join ',') -eq ($h[$again.Dir] -join ','))
-    Result 'R1' $same ('zip, installer, YUMRAM.exe: {0} vs {1}' -f ($h[$new.Dir] -join ' '),($h[$again.Dir] -join ' '))
+    Result 'R1' $same ('{2}zip, installer, YUMRAM.exe: {0} vs {1}' -f ($h[$new.Dir] -join ' '),($h[$again.Dir] -join ' '),$(if($Files){'given files vs this machine''s build of -Repo: '}else{'two builds of -Repo: '}))
 }catch{ Result 'R1' $false $_.Exception.Message } }
 
 # ---------------------------------------------------------------- feeds (test key, in memory only)
@@ -158,6 +206,9 @@ function Test-OldUpdate([string]$Id,$Old,[switch]$RemoveExe,[switch]$Restart){
 }
 if(Want 'A1'){ try{ [void](Test-OldUpdate 'A1' $old1) }catch{ Result 'A1' $false $_.Exception.Message } }
 if(Want 'A2'){ try{ [void](Test-OldUpdate 'A2' $old2 -Restart) }catch{ Result 'A2' $false $_.Exception.Message } }
+# D-026 (Engineering): 5.29.0 is "latest" now, so 5.29.0 -> candidate is the most common update; 5.28.9 too. Both PUBLISHED.
+if(Want 'A0'){ try{ [void](Test-OldUpdate 'A0' (Get-Old0) -Restart) }catch{ Result 'A0' $false $_.Exception.Message } }
+if(Want 'A9'){ try{ [void](Test-OldUpdate 'A9' $old9) }catch{ Result 'A9' $false $_.Exception.Message } }
 $b1dir=$null
 if(Want 'B1'){ try{ $b1dir=Test-OldUpdate 'B1' $old2 -RemoveExe; $u=''; try{ $u=[string](Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM').UninstallString }catch{}; Result 'B1-uninstall-entry' ($u -match [regex]::Escape((Join-Path $b1dir 'YUMRAM.exe')) -and (Test-Path (Join-Path $b1dir 'YUMRAM.exe'))) ('UninstallString {0} (read only, not run)' -f $u) }catch{ Result 'B1' $false $_.Exception.Message } }
 if((Want 'B3') -and $b1dir){ try{
@@ -239,13 +290,7 @@ if(Want 'C3'){ try{
     Start-Sleep 5; $err=@(Get-LogSince $dir (Get-Date).AddMinutes(-2) | Where-Object { $_ -match '(?i)startup error|exception|failed' } | Select-Object -First 3); Stop-YumIn $dir
     Result 'C3' ($bad.Count -eq 0 -and (Test-UserData $dir) -and (Test-Path $startLnk) -and $apps -eq $old1.Version -and $run) ('5.29.1 setup over 5.29.2 without YUMRAM.exe: files differing from 5.29.1 {0} {1}; 5.29.2-only files left {2} ({3}); settings kept {4}; Start menu shortcut {5}; Apps entry {6}; starts {7}; error lines {8}' -f $bad.Count,(($bad | Select-Object -First 3) -join ','),$extra.Count,(($extra | Select-Object -First 5) -join ','),(Test-UserData $dir),(Test-Path $startLnk),$apps,$run,($err -join ' / '))
 }catch{ Result 'C3' $false $_.Exception.Message } }
-function Get-Old0{   # the v5.29.0 tag build, made once, for C5 and C6
-    if(-not $script:Old0){
-        $wt0=Join-Path $Out 'src-v5.29.0'; $o=Invoke-Native { git -C $Repo worktree add --detach $wt0 v5.29.0 }; if($LASTEXITCODE){ throw ('worktree v5.29.0: {0}' -f ($o -join ' ')) }
-        $script:Old0=Invoke-Build $wt0 (Join-Path $Out 'b-5290'); $script:Map290=Get-ZipMap $script:Old0.Zip
-    }
-    return $script:Old0
-}
+function Get-Old0{ if(-not $script:Map290){ $script:Map290=Get-ZipMap $script:Old0.Zip }; return $script:Old0 }   # the PUBLISHED 5.29.0 (downloaded above), for A0, C5 and C6
 if(Want 'C5'){ try{
     # 2026-12-22 (CEO): the affected PC also flags 5.29.1, so 5.29.0 may become the advice. Same as C3 with 5.29.0.
     $old0=Get-Old0; $map290=$script:Map290
@@ -362,7 +407,6 @@ public static class QaWin {
 }catch{ Result 'W2' $false $_.Exception.Message } }
 
 # ---------------------------------------------------------------- summary
-foreach($t in 'v5.29.0','v5.29.1','v5.29.2'){ if(-not (Test-Path -LiteralPath (Join-Path $Out "src-$t"))){ continue }; try{ [void](Invoke-Native { git -C $Repo worktree remove --force (Join-Path $Out "src-$t") }) }catch{} }
 $fail=@($script:Results | Where-Object { -not $_.Pass })
 Say ('SUMMARY: {0} checks, {1} failed: {2}' -f $script:Results.Count,$fail.Count,(($fail | ForEach-Object Id) -join ', '))
 $script:Results | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'update-paths-5293.json') -Encoding UTF8
