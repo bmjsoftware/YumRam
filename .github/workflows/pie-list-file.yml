@@ -1,0 +1,63 @@
+# One-off, never merged (22 Dec 2026, D-029): makes today's published browser extension list without Pie Adblock and tries it.
+# The new file is the published one minus one line, byte for byte. It is tried in the published versions' own code and with
+# Defender on. NOTHING IS PUBLISHED here: the job can only read, and the file is kept as an artifact for QA.
+name: pie-list-file
+on:
+  push:
+    branches: [ pr/pie-list-file ]
+permissions:
+  contents: read
+env:
+  LIVE_LIST: 88d59df2d6b6d2a4734c3cb95f73e152f25d427e9845c5cb86cb8ff05c9883a7
+  LIVE_ZIP: 79f46c3ee2871a06e959f92158cca253d89753934b3e3b6e51b4b79c865b1278
+jobs:
+  make:
+    name: The list without Pie, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2025, windows-2022 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Defender on, newest definitions, a control file is found
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\oneoff\pie-defender.ps1 -Step On
+      - name: Make the file from the published one
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rel = gh api repos/$env:GITHUB_REPOSITORY/releases/tags/threat-db | ConvertFrom-Json
+          $rel.assets | ForEach-Object { '{0} {1} {2}' -f $_.name, $_.size, $_.digest }
+          $list = $rel.assets | Where-Object { $_.name -eq 'yumram-extensions.txt' }
+          $zip = $rel.assets | Where-Object { $_.name -eq 'yumram-threat-db.zip' }
+          if ($list.digest -ne "sha256:$env:LIVE_LIST" -or $zip.digest -ne "sha256:$env:LIVE_ZIP") { throw 'The published files are not the ones this was written for' }
+          gh release download threat-db --repo $env:GITHUB_REPOSITORY --pattern yumram-extensions.txt --dir live
+          if ($LASTEXITCODE -ne 0) { throw 'The published list could not be fetched' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\oneoff\pie-make.ps1 -Live live\yumram-extensions.txt -Want $env:LIVE_LIST -Out new\yumram-extensions.txt
+          exit $LASTEXITCODE
+      - name: The published versions read it
+        shell: powershell
+        run: |
+          $bad = 0
+          foreach ($v in 'v5.27.8', 'v5.28.9', 'v5.29.0', 'v5.29.1', 'v5.29.2') {
+            git worktree add --quiet --detach "$env:RUNNER_TEMP\$v" "refs/tags/$v"
+            if ($LASTEXITCODE -ne 0) { "NOT TESTED ${v}: no such tag"; $bad++; continue }
+            powershell -NoProfile -ExecutionPolicy Bypass -File .github\oneoff\pie-try.ps1 -Root "$env:RUNNER_TEMP\$v" -Old live\yumram-extensions.txt -New new\yumram-extensions.txt -Work "$env:RUNNER_TEMP\try-$v"
+            if ($LASTEXITCODE -ne 0) { "FAIL $v"; $bad++ }
+          }
+          if ($bad) { throw "$bad versions did not pass" }
+      - name: Defender finds nothing in it
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\oneoff\pie-defender.ps1 -Step Check -File new\yumram-extensions.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-list-without-pie-${{ matrix.os }}
+          path: new/yumram-extensions.txt
+          retention-days: 90
+          if-no-files-found: error
