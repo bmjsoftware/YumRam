@@ -141,6 +141,13 @@ try{
             Assert-That ($hit -eq $case[1]) ('Minecraft.exe in "{0}" counts as a game: {1} (expect {2})' -f $case[0],$hit,$case[1])
         }finally{ try{ $pr.Kill(); $pr.WaitForExit(3000) | Out-Null }catch{} }
     }
+    # QA: the same known name with detection ON: detected, and named.
+    $Config=@{AutoDetectGames=$true;KnownGames=@('Minecraft')}
+    $exe=Join-Path $tmp 'Games\Minecraft Java\Minecraft.exe'; $pr=Start-Process -FilePath $exe -ArgumentList '-n','30','127.0.0.1' -WindowStyle Hidden -PassThru
+    try{
+        Start-Sleep -Milliseconds 300; $snap=Get-GameSnapshot
+        Assert-That ([bool]$snap.Detected -and [int]$snap.ProcessId -eq $pr.Id -and [string]$snap.ProcessName -eq 'Minecraft') ('Detection on: a known game is detected and named ("{0}")' -f $snap.ProcessName)
+    }finally{ try{ $pr.Kill(); $pr.WaitForExit(3000) | Out-Null }catch{} }
     $script:KnownGameSet=$kn0
     Assert-That (-not ((Get-Content -Raw (Join-Path $repo 'Config\default-config.json') | ConvertFrom-Json).KnownGames -contains 'Minecraft')) 'Minecraft (the launcher name) is not on the known games list'
     $dlgs=[IO.File]::ReadAllText((Join-Path $repo 'UI\Dialogs.ps1'))

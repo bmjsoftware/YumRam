@@ -12,6 +12,35 @@ function Test-YumNameInList {
 # 5.28.8: games are detected by the telemetry worker (Core\TelemetryWorker.ps1, Test-GameFolderPath and KnownGames).
 # The older copy of that rule that lived here was no longer used and had fallen behind, so it was removed.
 
+function Save-YumGamePriorityWas {
+    # 5.29.3 (Q-019, QA): which priority the game had before YUMRAM raised it, so that it can be put back. In memory only.
+    param($Process,[string]$Was,[string]$Set)
+    try {
+        if ($null -eq $script:Yum['GamePriorityWas']) { $script:Yum['GamePriorityWas'] = [hashtable]::Synchronized(@{}) }
+        $all = $script:Yum['GamePriorityWas']; $started = ''; try { $started = [string]$Process.StartTime.Ticks } catch { }
+        $old = $all[[int]$Process.Id]
+        if ($null -ne $old -and [string]$old.Started -eq $started) { $old.Set = $Set; return }   # raised before: the first one counts
+        $all[[int]$Process.Id] = @{ Started = $started; Was = $Was; Set = $Set }
+    } catch { }
+}
+function Restore-YumGamePriority {
+    # The games YUMRAM gave another priority get their own back: when "Detect games automatically" is switched off during a game,
+    # or when another game takes over. Not when somebody changed it since, and never on another program with the same number.
+    $all = $script:Yum['GamePriorityWas']; if ($null -eq $all) { return 0 }
+    $n = 0
+    foreach ($id in @($all.Keys)) {
+        $r = $all[$id]; [void]$all.Remove($id)
+        if ([string]$r.Was -eq [string]$r.Set) { continue }
+        $p = $null
+        try {
+            $p = [Diagnostics.Process]::GetProcessById([int]$id); $started = ''; try { $started = [string]$p.StartTime.Ticks } catch { }
+            if ($started -eq [string]$r.Started -and [string]$p.PriorityClass -eq [string]$r.Set) { $p.PriorityClass = [Diagnostics.ProcessPriorityClass]([string]$r.Was); $n++ }
+        } catch { } finally { if ($null -ne $p) { $p.Dispose() } }
+    }
+    if ($n) { Write-YumLog ('Game priority put back as it was ({0}).' -f $n) }
+    return $n
+}
+
 function Set-YumGamePriority {
     param([System.Diagnostics.Process]$Process)
     if ($null -eq $Process) { return $false }
@@ -31,7 +60,9 @@ function Set-YumGamePriority {
             'High' { [Diagnostics.ProcessPriorityClass]::High }
             default { [Diagnostics.ProcessPriorityClass]::AboveNormal }
         }
+        $was = [string]$Process.PriorityClass
         $Process.PriorityClass = $priority
+        Save-YumGamePriorityWas -Process $Process -Was $was -Set ([string]$priority)
         Write-YumLog ("Game priority set: {0} -> {1}" -f $Process.ProcessName,$preference)
         Set-YumGameSessionValue 'Priority' 'Raised'
         return $true
@@ -660,6 +691,7 @@ function Update-YumGameState {
             # running when the switch was turned off is dropped, not saved. No game is named in the log.
             $script:Yum['QuietGameRunning']=((Get-YumGamePidToProtect -Snapshot $Snapshot) -gt 0)
             if($null -ne $script:Yum.GameSession){ $script:Yum.GameSession=$null; Write-YumLog 'Detecting games was turned off: the running game session ends and is not kept.' }
+            [void](Restore-YumGamePriority)
             $script:Yum.GameWasRunning=$false; $script:Yum.LastGamePid=0; $script:Yum['GameCandidate']=$null
             return
         }
@@ -698,6 +730,7 @@ function Update-YumGameState {
             }
             if($start){
                 $script:Yum['GameCandidate']=$null
+                [void](Restore-YumGamePriority)   # another game takes over: the one before gets its own priority back
                 $script:Yum.GameWasRunning=$true
                 $script:Yum.LastGamePid=$gPid
                 if($null -ne $script:Yum.GameSession){ Close-YumGameSessionState }
