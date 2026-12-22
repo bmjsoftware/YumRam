@@ -38,6 +38,17 @@ try{
     Assert-That (@($o.Apps).Count -eq 1 -and @($o.Pinned).Count -eq 1 -and [bool]$o.Complete) 'Programs WinGet holds back count as read.'
     $script:FakeStop=$true; $o=Get-YumOutdatedApps; $script:FakeStop=$false
     Assert-That ([bool]$o.Available -and -not [bool]$o.Readable) 'WinGet could not be started: that is "not checked", not "not installed".'
+    # QA, 22 Dec 2026: WinGet's source blocked on a GitHub machine, no list from before: code 0x8A15000F and these words
+    $script:FakeCode=[int]0x8A15000F; $script:FakeLines=@('Failed when opening source(s); try the ''source reset'' command if the problem persists.','An unexpected error occurred while executing the command:','0x8a15000f : Data required by the source is missing'); $o=Get-YumOutdatedApps
+    Assert-That ([bool]$o.Available -and -not [bool]$o.Readable -and [string]$o.Note -match '8A15000F') 'WinGet cannot reach its source: not checked, with its code.'
+    $script:FakeCode=0; $script:FakeLines=@('Failed when searching source; results will not be included: winget','No installed package found matching input criteria.'); $o=Get-YumOutdatedApps
+    Assert-That (-not [bool]$o.Readable -and [string]$o.Note -match 'all of its sources') 'Code 0, but one source did not answer and there is no list: not checked.'
+    $script:FakeLines=@('Echec lors de la recherche de la source : msstore')+$head+@($a,'1 upgrades available.'); $o=Get-YumOutdatedApps
+    Assert-That ([bool]$o.Readable -and -not [bool]$o.Complete -and @($o.Apps).Count -eq 1 -and [string]$o.Note -match 'all of its sources') 'A list from only one of two sources, in another language: shown, and marked as not complete.'
+    $script:FakeLines=@(); $o=Get-YumOutdatedApps; Assert-That (-not [bool]$o.Readable) 'No word from WinGet at all: not checked.'
+    $script:FakeLines=@('','No installed package has an available upgrade.'); $o=Get-YumOutdatedApps; Assert-That ([bool]$o.Readable -and [bool]$o.Complete -and @($o.Apps).Count -eq 0) 'WinGet says there is nothing: that is up to date.'
+    $cli=[IO.File]::ReadAllText((Join-Path $repoRoot 'App\Cli.ps1')); $w0=$cli.IndexOf('Asking WinGet for program updates'); $part=$cli.Substring($w0,$cli.IndexOf('$apps=@(@($o.Apps)',$w0)-$w0)
+    Assert-That ($part -match '-not \[bool\]\$o\.Complete\)\{ \$un\+=') 'The command line says when it has only part of the list.'
     'List: OK'
 
     # ---- 2. The numbers above the list

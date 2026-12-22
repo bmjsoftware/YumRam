@@ -885,7 +885,11 @@ function Get-YumOutdatedApps {
     try{
         $r=Invoke-YumWingetRead -Winget $w -Arguments @('upgrade','--accept-source-agreements','--disable-interactivity')
         $tables=@(Read-YumWingetTables -Lines $r.Lines)
-        $apps=@(); $pinned=@(); $complete=$true
+        $apps=@(); $pinned=@(); $complete=$true; $note=''
+        # 5.29.3 (Q-034): with more than one source, WinGet carries on when one can't be reached. It ends with code 0 and only
+        # says so in a line above the list, in Windows' language; the source's own name in it is never translated.
+        $before=@(); foreach($l in @($r.Lines)){ if([string]$l -match '^-{10,}\s*$'){ $before=@($before | Select-Object -SkipLast 1); break }; if(([string]$l).Trim()){ $before+=[string]$l } }
+        $missed=(@($before | Where-Object { $_ -cmatch '(?<![\w.-])(winget|msstore)(?![\w-])' }).Count -gt 0)
         if($tables.Count){
             $first=$tables[0]
             if(@($first.Starts).Count -lt 4){ return [pscustomobject]@{Available=$true;Readable=$false;Complete=$false;Apps=@();Pinned=@();Note='YUMRAM could not read WinGet''s list on this PC, so it shows no program updates rather than guess. Use WinGet or each program''s own updater.'} }
@@ -893,13 +897,16 @@ function Get-YumOutdatedApps {
             if($tables.Count -ge 2){ $pinned=@(ConvertTo-YumWingetPackageRows -Table $tables[1]) }
             $all=0; foreach($t in $tables){ $all+=@($t.Rows).Count }
             $complete=($first.Skipped -eq 0 -and $first.Said -le $all -and $apps.Count -eq @($first.Rows).Count -and @($apps | Where-Object { -not $_.Available }).Count -eq 0)
+            if($missed){ $complete=$false; $note='WinGet could not reach all of its sources, so there may be more updates.' }
+        } elseif($r.Code -eq 0 -and ($missed -or $before.Count -eq 0)){
+            return [pscustomobject]@{Available=$true;Readable=$false;Complete=$false;Apps=@();Pinned=@();Note=$(if($missed){'WinGet could not reach all of its sources, so YUMRAM can''t tell whether there are updates.'}else{'WinGet gave no answer.'})}
         } elseif($r.Code -ne 0){
             return [pscustomobject]@{Available=$true;Readable=$false;Complete=$false;Apps=@();Pinned=@();Note=('WinGet could not check for updates (0x{0:X8}).' -f $r.Code)}
         }
         $apps=@($apps | Where-Object { $_.Available })
         # 5.28.8 (#56): a 32-bit (or other) build of a .NET runtime that winget's list leaves out (one ID for every build).
         if(Get-Command Get-YumRuntimeArchUpdates -ErrorAction SilentlyContinue){ try{ $apps+=@(Get-YumRuntimeArchUpdates -Winget $w -Listed $apps) }catch{} }
-        return [pscustomobject]@{Available=$true;Readable=$true;Complete=$complete;Apps=$apps;Pinned=$pinned;Note=$(if($complete){''}else{'YUMRAM could read only part of WinGet''s list, so there may be more updates.'})}
+        return [pscustomobject]@{Available=$true;Readable=$true;Complete=$complete;Apps=$apps;Pinned=$pinned;Note=$(if($complete){''}elseif($note){$note}else{'YUMRAM could read only part of WinGet''s list, so there may be more updates.'})}
     }catch{ return [pscustomobject]@{Available=$true;Readable=$false;Complete=$false;Apps=@();Pinned=@();Note=$_.Exception.Message} }
 }
 
