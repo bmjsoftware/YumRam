@@ -104,6 +104,8 @@ jobs:
           path: |
             ${{ runner.temp }}\rt\realtime-run.txt
             ${{ runner.temp }}\rt\realtime-run.json
+            ${{ runner.temp }}\rt\i-*\YUMRAM.log
+            C:\Users\*\AppData\Local\Programs\YUMRAM*\YUMRAM.log
 
   # The installer Defender blocked on windows-2022 in runs 51011941545 (its own build) and 51027674106 was not kept. The same
   # code on the same machine type gives the same bytes. Kept here for Microsoft only; nothing is tested with it.

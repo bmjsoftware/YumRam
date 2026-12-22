@@ -72,4 +72,6 @@ jobs:
           path: |
             ${{ runner.temp }}\rt\realtime-run.txt
             ${{ runner.temp }}\rt\realtime-run.json
+            ${{ runner.temp }}\rt\i-*\YUMRAM.log
+            C:\Users\*\AppData\Local\Programs\YUMRAM*\YUMRAM.log
 
