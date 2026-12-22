@@ -17,10 +17,13 @@ If YUMRAM helped you, a ⭐ [star on GitHub](https://github.com/bmjsoftware/YumR
 </div>
 
 > [!IMPORTANT]
-> **Windows may say "Windows protected your PC" the first time you run the installer. YUMRAM is not a virus.**
-> Windows shows this for every new program that is not code-signed yet (signing is applied for and free for open source,
-> but not approved yet). Click **More info**, then **Run anyway**. Microsoft Defender finds nothing in YUMRAM; you can
-> check the download against `SHA256SUMS.txt` on the release page, and all the code is here to read.
+> **Windows may say "Windows protected your PC" the first time you run the installer.**
+> Windows shows this for new programs that are not code-signed, and YUMRAM isn't signed yet. If you downloaded it from
+> this repository's Releases page, click **More info**, then **Run anyway**. You can check the download against
+> `SHA256SUMS.txt` on the release page, and all the code is here to read.
+>
+> **If Microsoft Defender names a threat, that is something else: don't override it.** Defender can remove YUMRAM 5.29.2.
+> We have sent that version to Microsoft for a check and are waiting for the answer.
 
 > [!WARNING]
 > **Watch out for fake "fixes".** We never ask anyone, in a comment, a reply or a message, to paste a command. The only download we ever point to is YUMRAM itself. Any command you might need is written on our own pages: this repository's files or our website, bmjsoftware.github.io/yumram. A fix for YUMRAM only comes as a new YUMRAM version: through YUMRAM's own update (About > Check for updates), from this repository's Releases page, or through Scoop if you installed it that way. If a comment tells you to paste a command or download anything else, don't follow it: it is not from us and may be harmful. Report the comment to GitHub with the "..." menu on it.
