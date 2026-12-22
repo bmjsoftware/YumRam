@@ -1,0 +1,56 @@
+name: gameshare-published
+
+# One-off (never merged), 22 Dec 2026: is a game noticed and shared by the PUBLISHED 5.29.0 once memory care is on (Q-019)?
+# QA's Tests/Ci/GameShare5293.ps1, unchanged; it sends only to a stand-in on the machine itself, never the live server.
+# G1 = memory care off, as on a new install. G2 = memory care on.
+on:
+  push:
+    branches: [ 'pr/check-gameshare' ]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  game-share:
+    name: 5.29.0, memory care ${{ matrix.care }}, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        care: [ 'on', 'off' ]
+        os: [ 'windows-2022', 'windows-2025' ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v5.29.0
+          path: source
+          persist-credentials: false
+      - name: One game noticed and shared (stand-in server only)
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CARE: ${{ matrix.care }}
+        run: |
+          gh run download 51013141011 --repo $env:GITHUB_REPOSITORY --name published --dir "$env:RUNNER_TEMP\pub"   # already fetched and checked by that run
+          if ($LASTEXITCODE -ne 0) { throw 'The files could not be fetched' }
+          $env:GH_TOKEN = ''
+          $more = @(); if ($env:CARE -eq 'on') { $more = @('-MemoryCareOn') }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\GameShare5293.ps1 -Repo "$env:GITHUB_WORKSPACE\source" -Files "$env:RUNNER_TEMP\pub\5.29.0" -Out "$env:RUNNER_TEMP\gs" @more
+          exit $LASTEXITCODE
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: game-share-5290-${{ matrix.care }}-${{ matrix.os }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\gs\game-share-5293.txt
+            ${{ runner.temp }}\gs\game-share-5293.json
+            ${{ runner.temp }}\gs\sent-body.json
+            ${{ runner.temp }}\gs\stand-in\requests.txt
+            ${{ runner.temp }}\gs\YUMRAM.log
