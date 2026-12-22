@@ -434,7 +434,7 @@ function Update-YumSecurityList {
         Protection=@{Btn='AreaProtection';Val='AreaProtectionValue';Text={ param($n) if(-not @($State.Checks).Count){'checking…'}elseif($n){'{0} to fix or look at' -f $n}else{'All on'} }}
         Threats=@{Btn='AreaThreats';Val='SumThreat';Text={ param($n) if($null -eq $State['ThreatDone']){'checking…'}elseif($found){'{0} found' -f $found}elseif($low){'Nothing urgent  •  {0} low-risk to look at' -f $low}elseif(@($State.Quarantine).Count){'Nothing found  •  {0} in quarantine' -f @($State.Quarantine).Count}else{'Nothing found'} }}
         Privacy=@{Btn='AreaPrivacy';Val='AreaPrivacyValue';Text={ param($n) if(-not @($State.Privacy).Count){'checking…'}elseif($n){'{0} to look at' -f $n}else{'Nothing unusual'} }}
-        Browsers=@{Btn='AreaBrowsers';Val='AreaBrowsersValue';Text={ param($n) if(-not @($State.Ext).Count){'checking…'}elseif($n){'{0} not from the store' -f $n}else{'Extensions look fine'} }}
+        Browsers=@{Btn='AreaBrowsers';Val='AreaBrowsersValue';Text={ param($n) if($null -eq $State['ExtDone']){'checking…'}elseif(-not $State['ExtDone']){'Could not check'}else{ Get-YumBrowsersSay -Rows @($State.Ext) -ToLookAt $n } }}
     }
     foreach($k in $areas.Keys){
         $a=$areas[$k]; $n=& $count $k
@@ -458,6 +458,16 @@ function Update-YumSecurityList {
         if(@($State.Quarantine).Count){ $parts+=('{0} in quarantine' -f @($State.Quarantine).Count) }
         $ui.Details.Text=('{0}  •  {1:T}' -f ($parts -join '  •  '),(Get-Date))
     }
+}
+
+function Get-YumBrowsersSay {
+    # The Browsers card, once the check is done. "Look fine" only when every browser's own list could be read (QA).
+    param([object[]]$Rows,[int]$ToLookAt)
+    $blind=@($Rows | Where-Object { $null -ne $_ -and [string]$_.Name -like '*: could not check which extensions are installed' }).Count
+    if($ToLookAt){ return ('{0} to look at' -f $ToLookAt) }
+    if($blind){ return 'Could not check' }
+    if(-not @($Rows | Where-Object { $null -ne $_ }).Count){ return 'No extensions found' }
+    return 'Extensions look fine'
 }
 
 function New-YumScanFindRow {
@@ -594,7 +604,7 @@ function Start-YumSecurityLoad {
         param($st,$res) $r=$res | Select-Object -Last 1; if($r){ $st.Privacy=@($r.Privacy | Where-Object { $null -ne $_ }); $st.Exposure=@($r.Exposure | Where-Object { $null -ne $_ }) }; Update-YumSecurityList -State $st
     }
     # 5.22.1: browser extensions - which ones did not come from the official store.
-    Start-YumSecurityJob -State $State -Work { param($a) @(Get-YumBrowserExtensions) } -Done { param($st,$res) $st.Ext=@(ConvertTo-YumExtensionRows -Extensions @($res | Where-Object { $null -ne $_ })); Update-YumSecurityList -State $st }
+    Start-YumSecurityJob -State $State -Work { param($a) $x=@(Get-YumBrowserExtensions); $x; 'done' } -Done { param($st,$res) $st['ExtDone']=(@($res | Where-Object { $_ -is [string] }).Count -gt 0); $st.Ext=@(ConvertTo-YumExtensionRows -Extensions @($res | Where-Object { $null -ne $_ -and $_ -isnot [string] })); Update-YumSecurityList -State $st }
     Start-YumSecurityJob -State $State -Work { param($a) @(Get-YumThreatFindings) } -Done {
         param($st,$res)
         $st.Threats=@($res | Where-Object { $null -ne $_ } | ForEach-Object { ConvertTo-YumThreatRow $_ })
@@ -1173,6 +1183,11 @@ function Invoke-YumSecurityAction {
                 }
             }
             'openloc' {
+                if($null -ne $r.Data.PSObject.Properties['Folder']){
+                    # 5.29.3 (Q-012): a browser extension - its own folder, which stays when the browser updates it.
+                    if([IO.Directory]::Exists([string]$r.Data.Folder)){ Start-Process explorer.exe -ArgumentList ('"{0}"' -f [string]$r.Data.Folder) } else { $ui.Details.Text=[string]$r.Data.Gone }
+                    return
+                }
                 $f=[string]$r.Data.Path
                 if($f -and [IO.File]::Exists($f)){ Start-Process explorer.exe -ArgumentList ('/select,"{0}"' -f $f) } elseif($f){ $ui.Details.Text=('The file is not there any more: {0}' -f $f) }
             }

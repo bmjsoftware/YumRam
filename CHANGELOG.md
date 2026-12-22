@@ -50,6 +50,13 @@
   Settings > CPU and gaming brings it back.
 - **The "RAM is low" notice with Automatic care off is correct now.** It used the reading from when YUMRAM started. It now
   uses the real one, comes at most once each time YUMRAM runs, and stays quiet while a game runs.
+- **The browser extension check says what the list really says.** YUMRAM compares your extensions with a public list. It
+  called every match "Known malicious" and told you to change your passwords, but that list names many of them for other
+  reasons, such as adware or a broken store rule. YUMRAM now shows the list's own reason, and talks about passwords
+  only for malware and spyware.
+- **Only extensions your browser really has count as installed.** Folders of extensions you removed long ago are now shown
+  as left over. Extensions you turned off say so, and the profile has the name your browser shows. If YUMRAM can't
+  read the browser's own list, it says that, on the Browsers card too. "Show its folder" keeps working after the browser updates an extension.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

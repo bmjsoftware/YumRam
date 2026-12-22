@@ -65,7 +65,7 @@ Test-Section 'Known-malicious extension' {
     $id='abcdefghijklmnopabcdefghijklmnop'
     $bad=New-Object 'System.Collections.Generic.HashSet[string]'; [void]$bad.Add($id)
     $x=@([pscustomobject]@{Browser='Chrome';Profile='Profile 2';Id=$id;Name='Bad helper';Version='1';FromStore=$true;Path='C:\x\a'})
-    $row=@(ConvertTo-YumExtensionRows -Extensions $x -BadIds $bad | Where-Object { $_.State -eq 'Bad' })[0]
+    $row=@(ConvertTo-YumExtensionRows -Extensions $x -BadIds $bad -Reasons @{$id='malware'} | Where-Object { $_.State -eq 'Bad' })[0]
     Assert-That ([string]$row.Action -eq 'openext' -and [string]$row.ActionText -eq 'Open Chrome extensions' -and [string]$row.Data.Browser -eq 'Chrome' -and [string]$row.Data.Profile -eq 'Profile 2' -and [string]$row.Data.Id -eq $id) ('The row has a button that opens Chrome''s extensions page: {0} / {1}' -f $row.Action,$row.ActionText)
     Assert-That ([string]$row.Advice -match 'click Remove' -and [string]$row.Text -notmatch '\b[a-p]{32}\b') 'One plain sentence on what to click; no 32-letter ID on screen.'
     $c=Get-YumExtensionPageCommand -Browser 'Chrome' -ProfileDir 'Profile 2' -Id $id -Exe 'C:\B\chrome.exe'

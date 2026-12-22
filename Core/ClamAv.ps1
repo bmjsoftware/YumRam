@@ -229,7 +229,7 @@ function Update-YumBadExtensionList {
     # 5.27.8: the known-malicious browser extension list (MalExt Sentry, CC BY 4.0), published next to the threat database.
     # Downloaded only when it changed, after GitHub's SHA-256 matches; must hold only extension IDs.
     param($Release)
-    $a=@($Release.assets | Where-Object { [string]$_.name -eq 'yumram-extensions.txt' })[0]
+    $a=$Release.assets | Where-Object { [string]$_.name -eq 'yumram-extensions.txt' } | Select-Object -First 1
     if($null -eq $a -or [long]$a.size -gt 5MB){ return $false }
     $sha=''; if([string]$a.digest -match '^sha256:([0-9a-fA-F]{64})$'){ $sha=$Matches[1].ToLowerInvariant() }; if(-not $sha){ return $false }
     $dest=Join-Path (Get-YumThreatDbFolder) 'extensions.txt'
@@ -243,6 +243,35 @@ function Update-YumBadExtensionList {
     if((Test-YumBadExtensionListText -Text $text) -lt 100){ throw 'The extension list is not in the expected format.' }
     [IO.File]::WriteAllText($dest,$text,(New-Object Text.UTF8Encoding $false))
     Set-YumClamAvState -Values @{ExtListSha=$sha}
+    return $true
+}
+
+function Test-YumExtensionReasonText {
+    # Only comment lines and "<extension id> <reason>" - anything else and the file is refused.
+    param([string]$Text)
+    $n=0
+    foreach($l in ($Text -split "`r?`n")){ $t=$l.Trim(); if(-not $t -or $t.StartsWith('#')){ continue }; if($t -cnotmatch '^[a-p]{32} [a-z-]{3,20}$'){ return 0 }; $n++ }
+    return $n
+}
+
+function Update-YumExtensionReasons {
+    # 5.29.3 (Q-013): why each extension is on that list. A file of its own, because YUMRAM 5.29.2 and older refuse the ID
+    # list when it holds anything but IDs. Same rules: only when it changed, only after GitHub's SHA-256 matches.
+    param($Release)
+    $a=$Release.assets | Where-Object { [string]$_.name -eq 'yumram-extension-reasons.txt' } | Select-Object -First 1
+    if($null -eq $a -or [long]$a.size -gt 5MB){ return $false }
+    $sha=''; if([string]$a.digest -match '^sha256:([0-9a-fA-F]{64})$'){ $sha=$Matches[1].ToLowerInvariant() }; if(-not $sha){ return $false }
+    $dest=Join-Path (Get-YumThreatDbFolder) 'extension-reasons.txt'
+    $st=Get-YumClamAvState; $have=''; try{ if($st -and $st.PSObject.Properties['ExtReasonSha']){ $have=[string]$st.ExtReasonSha } }catch{}
+    if($have -eq $sha -and [IO.File]::Exists($dest)){ return $false }
+    $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-PC-care'
+    $data=$null; try{ $data=$wc.DownloadData([string]$a.browser_download_url) } finally { $wc.Dispose() }
+    $got=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($data)) -replace '-','').ToLowerInvariant()
+    if($got -ne $sha){ throw 'The list of reasons does not match its published SHA-256.' }
+    $text=[Text.Encoding]::UTF8.GetString($data)
+    if((Test-YumExtensionReasonText -Text $text) -lt 100){ throw 'The list of reasons is not in the expected format.' }
+    [IO.File]::WriteAllText($dest,$text,(New-Object Text.UTF8Encoding $false))
+    Set-YumClamAvState -Values @{ExtReasonSha=$sha}
     return $true
 }
 
@@ -286,6 +315,7 @@ function Update-YumThreatDb {
         try{ $r=Invoke-RestMethod -Uri $script:YumThreatDbApi -Headers @{'User-Agent'='YUMRAM-PC-care';'Accept'='application/vnd.github+json'} -TimeoutSec 30 }catch{ $r=$null }
         if($null -ne $r){
             try{ [void](Update-YumBadExtensionList -Release $r) }catch{}   # 5.27.8: same release, its own small file
+            try{ [void](Update-YumExtensionReasons -Release $r) }catch{}
             $a=$r.assets | Where-Object { [string]$_.name -eq 'yumram-threat-db.zip' } | Select-Object -First 1
             if($null -eq $a){ return [pscustomobject]@{Success=$false;Changed=$false;Message='The YUMRAM threat database is not published yet.'} }
             if([string]$a.digest -match '^sha256:([0-9a-fA-F]{64})$'){ $sha=$Matches[1].ToLowerInvariant() }
