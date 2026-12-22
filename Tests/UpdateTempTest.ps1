@@ -17,6 +17,7 @@ Assert-That (-not (Test-YumUpdateWorkPath -Path "$tmp\evil\YUMRAM.exe")) 'Any ot
 Assert-That (-not (Test-YumUpdateWorkPath -Path "$tmp\YUMRAM-update-5.28.5-0123456789ab..\..\x.exe")) 'No climbing out with ..'
 
 $cfg=Join-Path $env:TEMP ('yum-updtmp-cfg-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $cfg | Out-Null
+$cfg=[IO.Path]::GetFullPath($cfg)   # GitHub's TEMP is a short name (RUNNER~1); YUMRAM answers with full paths
 $old=$script:Yum.ConfigDirectory; $made=@(); $target=$null
 try{
     $script:Yum.ConfigDirectory=$cfg
