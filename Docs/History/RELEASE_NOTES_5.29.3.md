@@ -4,7 +4,7 @@
 >
 > **If Microsoft Defender names a threat instead, don't override it.** Keep Defender on and tell us the name it shows ([issue 124](https://github.com/bmjsoftware/YumRam/issues/124)).
 
-**About 5.29.2:** Microsoft Defender can flag the main file of YUMRAM 5.29.2 and remove it. We have changed how that file is built and how updates run, and every release is now scanned with Microsoft Defender before we publish it. If Defender removed your copy, run the 5.29.3 installer; your settings are kept. Please leave Defender on. Details: https://github.com/bmjsoftware/YumRam/issues/124
+**About 5.29.2 and 5.29.1:** Microsoft Defender can flag the main file of YUMRAM 5.29.2, and on some PCs of 5.29.1, and remove it. We have changed how that file is built and how updates run. Before we publish a version, Microsoft Defender checks its files on a clean machine with that day's definitions and Microsoft's cloud check, and it found nothing in 5.29.3. Defender on your PC can still decide differently: we can't promise that it treats 5.29.3 differently on every PC. If Defender removed your copy, run the 5.29.3 installer; your settings are kept. Please leave Defender on. Details: https://github.com/bmjsoftware/YumRam/issues/124
 
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and

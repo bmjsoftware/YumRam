@@ -225,6 +225,20 @@ if(Want 'C3'){ try{
     Start-Sleep 5; $err=@(Get-LogSince $dir (Get-Date).AddMinutes(-2) | Where-Object { $_ -match '(?i)startup error|exception|failed' } | Select-Object -First 3); Stop-YumIn $dir
     Result 'C3' ($bad.Count -eq 0 -and (Test-UserData $dir) -and (Test-Path $startLnk) -and $apps -eq $old1.Version -and $run) ('5.29.1 setup over 5.29.2 without YUMRAM.exe: files differing from 5.29.1 {0} {1}; 5.29.2-only files left {2} ({3}); settings kept {4}; Start menu shortcut {5}; Apps entry {6}; starts {7}; error lines {8}' -f $bad.Count,(($bad | Select-Object -First 3) -join ','),$extra.Count,(($extra | Select-Object -First 5) -join ','),(Test-UserData $dir),(Test-Path $startLnk),$apps,$run,($err -join ' / '))
 }catch{ Result 'C3' $false $_.Exception.Message } }
+if(Want 'C5'){ try{
+    # 2026-12-22 (CEO): the affected PC also flags 5.29.1, so 5.29.0 may become the advice. Same as C3 with 5.29.0.
+    $wt0=Join-Path $Out 'src-v5.29.0'; $o=Invoke-Native { git -C $Repo worktree add --detach $wt0 v5.29.0 }; if($LASTEXITCODE){ throw ('worktree v5.29.0: {0}' -f ($o -join ' ')) }
+    $old0=Invoke-Build $wt0 (Join-Path $Out 'b-5290'); $map290=Get-ZipMap $old0.Zip
+    $dir=Join-Path $Out 'i-C5'; Install-Setup $old2.Setup $dir; New-UserData $dir
+    Remove-Item -LiteralPath (Join-Path $dir 'YUMRAM.exe') -Force; if(Test-Path $startLnk){ Remove-Item -LiteralPath $startLnk -Force }
+    Install-Setup $old0.Setup $dir
+    $bad=Compare-Install $dir $map290; $apps=''; try{ $apps=[string](Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\YUMRAM').DisplayVersion }catch{}
+    $p0=Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir -PassThru; $run=$false; $sw=[Diagnostics.Stopwatch]::StartNew()
+    while($sw.Elapsed.TotalSeconds -lt 40 -and -not $run){ $run=[bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir*YUMRAM.ps1*" }); Start-Sleep 1 }
+    Start-Sleep 5; Stop-YumIn $dir
+    Result 'C5' ($bad.Count -eq 0 -and (Test-UserData $dir) -and (Test-Path $startLnk) -and $apps -eq $old0.Version -and $run) ('5.29.0 setup over 5.29.2 without YUMRAM.exe: files differing from 5.29.0 {0} {1}; settings kept {2}; Start menu shortcut {3}; Apps entry {4}; starts {5}' -f $bad.Count,(($bad | Select-Object -First 3) -join ','),(Test-UserData $dir),(Test-Path $startLnk),$apps,$run)
+    try{ [void](Invoke-Native { git -C $Repo worktree remove --force $wt0 }) }catch{}
+}catch{ Result 'C5' $false $_.Exception.Message } }
 if(Want 'C4'){ if(-not $admin){ Result 'C4' $false 'SKIPPED: the machine is not elevated' } else { try{
     $np=New-NoPromptInstall 'C4' $old2
     Remove-Item -LiteralPath (Join-Path $np.Dir 'YUMRAM.exe') -Force

@@ -76,7 +76,13 @@ try{
     if(((Get-Date)-$s.AntivirusSignatureLastUpdated).TotalHours -gt 48){ throw 'Defender''s definitions are more than two days old, so the release cannot be checked.' }
     if($left.Count){ throw ('Not checked: Defender still skips {0}' -f ($left -join ', ')) }
     if($now.DisableArchiveScanning -or [int]$now.MAPSReporting -eq 0 -or $now.DisableBlockAtFirstSeen){ throw ('Not checked: Defender''s normal settings did not come back (archives off {0}, cloud {1}, first-seen check off {2}).' -f $now.DisableArchiveScanning,$now.MAPSReporting,$now.DisableBlockAtFirstSeen) }
-    $maps=Invoke-Mp @('-ValidateMapsConnection')
+    # It was only just switched on, so it gets up to three minutes to connect. Without it there is never a pass.
+    for($try=1;$try -le 10;$try++){
+        $maps=Invoke-Mp @('-ValidateMapsConnection')
+        if($maps.Code -eq 0){ break }
+        if($try -eq 1){ Say ('Cloud check: no connection yet (code {0}): {1}' -f $maps.Code,($maps.Text -replace '\s+',' ')) }
+        if($try -lt 10){ Start-Sleep -Seconds 20 }
+    }
     Say ('Cloud check: {0}' -f $(if($maps.Code -eq 0){'reachable'}else{'NOT reachable (code '+$maps.Code+')'}))
     if($maps.Code -ne 0){ throw 'Not checked: Defender''s cloud check could not be reached. Users'' PCs use it, so a scan without it says too little. Start the workflow again later.' }
 

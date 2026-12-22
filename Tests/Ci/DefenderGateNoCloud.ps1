@@ -20,16 +20,29 @@ try{
     $okA=($a.Code -eq 0 -and $a.Text -match 'Cloud check: reachable')
     Write-Host ('{0} N1 cloud reachable: exit {1}; "reachable" in the log {2}' -f $(if($okA){'PASS'}else{'FAIL'}),$a.Code,($a.Text -match 'Cloud check: reachable')); if(-not $okA){ $fail++; Write-Host $a.Text }
     # 2. Block the cloud hosts only, flush DNS, run the gate again.
-    Add-Content -LiteralPath $hosts -Value ("`r`n# QA no-cloud test`r`n"+(($cloud | ForEach-Object { "0.0.0.0 $_" }) -join "`r`n")) -Encoding ASCII
+    # Run #6: a hosts list alone did not hold (MAPS still connected). So first learn which names and addresses the cloud
+    # check really uses on this machine (DNS cache after a fresh check), then block those names AND their addresses
+    # (outbound firewall rule). Names that look like definition updates are never blocked (N3 checks that).
+    & ipconfig.exe /flushdns | Out-Null
+    [void](Invoke-Native { & (Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe') -ValidateMapsConnection })
+    $seen=@(Get-DnsClientCache -ErrorAction SilentlyContinue | Where-Object { [string]$_.Entry -match '(?i)(wd\.microsoft\.com|wdcp|wdcpalt|smartscreen|cp\.wd|mpsapi|wd-prod)' -and [string]$_.Entry -notmatch '(?i)update|download|definition' })
+    $names=@($cloud+@($seen | ForEach-Object { [string]$_.Entry }) | Sort-Object -Unique)
+    $ips=@($seen | Where-Object { $_.Type -in 1,28 -and $_.Data } | ForEach-Object { [string]$_.Data } | Sort-Object -Unique)
+    Write-Host ('Cloud names seen: {0}; addresses: {1}' -f ((@($seen | ForEach-Object { [string]$_.Entry }) | Sort-Object -Unique) -join ', '),($ips -join ', '))
+    Add-Content -LiteralPath $hosts -Value ("`r`n# QA no-cloud test`r`n"+(($names | ForEach-Object { "0.0.0.0 $_" }) -join "`r`n")) -Encoding ASCII
+    if($ips.Count){ New-NetFirewallRule -DisplayName 'QA no-cloud test' -Direction Outbound -Action Block -RemoteAddress $ips | Out-Null }
     & ipconfig.exe /flushdns | Out-Null
     $v=Invoke-Native { & (Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe') -ValidateMapsConnection }; Write-Host ('MAPS check with the block (exit {0}): {1}' -f $LASTEXITCODE,(($v | Select-Object -Last 2) -join ' '))
     $b=Invoke-Gate
-    $okB=($b.Code -ne 0 -and $b.Text -match '(?i)cloud' -and $b.Text -match '(?i)not checked|nothing is published|cannot be checked')
-    Write-Host ('{0} N2 cloud blocked: exit {1}; refusal names the cloud {2}' -f $(if($okB){'PASS'}else{'FAIL'}),$b.Code,($b.Text -match '(?i)cloud')); if(-not $okB){ $fail++; Write-Host $b.Text }
+    $blocked=($v -join ' ') -notmatch '(?i)successfully established'
+    $okB=($b.Code -ne 0 -and $b.Text -match '(?i)cloud check could not be reached')
+    if(-not $blocked){ Write-Host 'INCONCLUSIVE N2: the block did not hold (MAPS still connected), so the gate''s cloud rule was not exercised.'; $fail++ }
+    else{ Write-Host ('{0} N2 cloud blocked: exit {1}; refusal names the cloud {2}' -f $(if($okB){'PASS'}else{'FAIL'}),$b.Code,($b.Text -match '(?i)cloud check could not be reached')); if(-not $okB){ $fail++; Write-Host $b.Text } }
     # 3. The refusal must come from the cloud rule, not from a failed definition update (which would hide the test).
     $okC=($b.Text -notmatch "definitions could not be updated")
     Write-Host ('{0} N3 the definitions still updated with the block (the refusal is the cloud rule)' -f $(if($okC){'PASS'}else{'FAIL'})); if(-not $okC){ $fail++ }
 }finally{
     [IO.File]::WriteAllText($hosts,$saved,[Text.Encoding]::ASCII); & ipconfig.exe /flushdns | Out-Null
+    Get-NetFirewallRule -DisplayName 'QA no-cloud test' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 }
 exit $fail

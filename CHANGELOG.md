@@ -11,8 +11,9 @@
   still goes the old way; every update after it goes the new way.
 - **YUMRAM.exe starts YUMRAM in a simpler way.** An extra "hidden window" setting it did not need is gone. Nothing
   changes on your screen.
-- **Every release is now checked with Microsoft Defender before it is published.** If Defender finds something, or the
-  check can't finish, that version isn't published.
+- **A Microsoft Defender check before publishing.** Before we publish a version, Microsoft Defender checks its files on a
+  clean machine with that day's definitions and Microsoft's cloud check, and it found nothing in 5.29.3. Defender on
+  your PC can still decide differently.
 
 # YUMRAM 5.29.2 — Automatic care that knows when to stop
 
