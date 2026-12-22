@@ -376,7 +376,6 @@ Update-YumDiagStatusView
 Get-YumResearchStatusForUi
 Get-YumSettingsSearchIndex
 Initialize-YumSettingsShell
-Invoke-YumEndTask
 Set-YumIntelligenceFilter
 Show-YumTopProcesses
 Start-YumIntelligenceScanAsync
