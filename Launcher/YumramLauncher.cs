@@ -1035,7 +1035,7 @@ static class YumramLauncher
     }
 
     internal const string TaskLeftNote = "\n\nYUMRAM's \"Start without asking\" task could not be removed. Run the uninstall again, or delete the task named YUMRAM in Task Scheduler as an administrator.";
-    internal const string VpnBlockNote = "\n\nYUMRAM's VPN is removed, but its internet block is still on, so websites may not load. Restart the PC: Windows removes the block then. If websites still don't load, install YUMRAM again, open its VPN page and press \"Remove the block\".";
+    internal const string VpnBlockNote = "\n\nYUMRAM's VPN is removed, but its internet block is still on, so websites may not load. Restart the PC. If websites still don't load, install YUMRAM again, open its VPN page and press \"Remove the block\".";
     internal const string VpnLeftNote = "\n\nYUMRAM's VPN tunnels could not all be removed. Restart the PC and run the uninstall again, or remove the YumTunnel services as an administrator.";
 
     // The notes when the one administrator prompt was declined (nothing ran).

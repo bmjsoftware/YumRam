@@ -65,7 +65,7 @@ function Get-YumVpnRowGroup {
     param($Row)
     $a=[string]$Row.Action; $n=[string]$Row.Name
     if($a -eq 'wgauto'){ return 'Settings' }
-    if($n -like 'VPN tunnel:*' -or $a -in 'warpon','warpdns','warpfix','wgadd','openvpn' -or $n -eq 'VPN'){ return 'Your VPN' }
+    if($n -like 'VPN tunnel:*' -or $a -in 'warpon','warpdns','warpfix','wgadd','wgunblock','openvpn' -or $n -eq 'VPN'){ return 'Your VPN' }
     return 'Network'
 }
 
@@ -293,7 +293,7 @@ function Invoke-YumVpnLivenessWatch {
     # "Reconnect the VPN" item in the tray menu - also with the VPN page closed. Cleared when it answers again or is off.
     $now=Get-Date; $last=$script:Yum['VpnWatchAt']; if($last -and ($now-[datetime]$last).TotalSeconds -lt 10){ return }; $script:Yum['VpnWatchAt']=$now
     # 5.28.9 (CEO, GitHub #61): once per YUMRAM start, a block left from an earlier Windows start is removed.
-    try{ Start-YumVpnBootCleanup; $bj=$script:Yum['VpnBootCleanupJob']; if($null -ne $bj -and $null -ne $bj['Ps'] -and $bj.Handle.IsCompleted){ $p=$bj.Ps; $bj['Ps']=$null; try{ [void]$p.EndInvoke($bj.Handle) }finally{ $p.Dispose() } } }catch{ try{ Write-YumLogException -Context 'VPN boot cleanup' -Exception $_.Exception }catch{} }
+    try{ Start-YumVpnBootCleanup; $bj=$script:Yum['VpnBootCleanupJob']; if($null -ne $bj -and $null -ne $bj['Ps'] -and $bj.Handle.IsCompleted){ $p=$bj.Ps; $bj['Ps']=$null; try{ [void]$p.EndInvoke($bj.Handle) }finally{ $p.Dispose() }; Show-YumVpnLeftBlockNotice } }catch{ try{ Write-YumLogException -Context 'VPN boot cleanup' -Exception $_.Exception }catch{} }
     $bad=$null
     foreach($t in @(Get-YumWireGuardList)){
         $eng=$(if($t.PSObject.Properties['Engine'] -and [string]$t.Engine){[string]$t.Engine}else{'WireGuard'}); if($eng -ne 'YUMRAM'){ continue }
@@ -1169,6 +1169,11 @@ function Invoke-YumSecurityAction {
                 if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
                 Start-YumVpnRemoval -State $State -Tunnel $t
             }
+            # 5.29.3 (Q-048): a block that no tunnel is left for.
+            'wgunblock' {
+                try{ $job=Start-YumVpnLeftBlockRemoval }catch{ $State.Ui.Details.Text=$(if($_.Exception.Message -match 'Reinstall YUMRAM'){ 'Not removed: '+$_.Exception.Message }else{ 'Not removed: Windows'' administrator permission was not given.' }); return }
+                Watch-YumWireGuardJob -State $State -Job $job -Done { param($st,$res,$d) Complete-YumVpnLeftBlockRemoval -Result $res }
+            }
             'wgforget' { if(Test-YumTunnelSessionMarker -Name ([string]$r.Data.Name)){ Start-YumVpnRemoval -State $State -Tunnel $r.Data }else{ Remove-YumWireGuardListItem -Name ([string]$r.Data.Name); Update-YumWireGuardRows -State $State } }
             'wgauto' {
                 $on=($script:Yum.Config['VpnAutoConnectOpenWifi'] -eq $false); $script:Yum.Config['VpnAutoConnectOpenWifi']=$on; [void](Save-YumConfig)
@@ -1827,6 +1832,14 @@ function Start-YumDefenderJob {
 function Update-YumWireGuardRows {
     param([hashtable]$State)
     Start-YumSecurityJob -State $State -Work { param($a) @(New-YumWireGuardRows) } -Done { param($st,$res) $st.Wg=@($res | Where-Object { $null -ne $_ }); Update-YumSecurityList -State $st; Update-YumSecurityExplanation -State $st }
+}
+
+function Show-YumVpnLeftBlockNotice {
+    # 5.29.3 (Q-048): someone whose websites don't load would not look on the VPN page of a program they have just installed.
+    if(-not $script:Yum['VpnLeftBlock']){ return }
+    try{ Show-YumTrayNotice -Title 'Websites may not load' -Text 'An earlier YUMRAM VPN left its internet block on. Click here, then press Remove the block.' -Warning -OnClick 'vpn' }catch{}
+    try{ Show-YumToast -Text 'An earlier YUMRAM VPN left its internet block on, so websites may not load. Open the VPN page and press Remove the block.' -Kind 'Warn' -Seconds 12 }catch{}
+    try{ $pg=$script:Yum.Pages['Vpn']; if($pg -and $pg.Window.Tag){ Update-YumWireGuardRows -State $pg.Window.Tag } }catch{}
 }
 
 function Start-YumVpnRemoval {

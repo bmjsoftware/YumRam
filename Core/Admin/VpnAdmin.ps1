@@ -575,6 +575,29 @@ function Set-VpnServiceSid {
     if($r.Code -ne 0){ throw ('Windows did not give the tunnel service its own identity: {0}' -f $r.Output.Trim()) }
 }
 
+function Remove-VpnLeftBlock {
+    # 5.29.3 (Q-048, QA): an internet block whose tunnel, engine and marker are gone (YUMRAM was uninstalled with the VPN on).
+    # Nothing names it any more, so "--unblock <name>" can't be used. YumTunnelUnblock can: it removes the block of every YUMRAM
+    # tunnel that isn't on this PC or is stopped. It is installed from the checked engine, run once and taken away again when
+    # it wasn't there before. YUMRAM asks Windows afterwards whether the block is really gone.
+    $svc='YumTunnelUnblock'; $had=[bool](Get-Service -Name $svc -ErrorAction SilentlyContinue)
+    if(@(Get-Service -Name 'YumTunnel$*' -ErrorAction SilentlyContinue).Count){ throw 'A YUMRAM VPN is on this PC again. Use Turn VPN off or Disconnect on the VPN page.' }
+    Protect-VpnFolder -Path $script:VpnRoot
+    try{
+        Install-VpnUnblockService -Source $EngineFile -Hash $EngineHash
+        $r=Invoke-VpnSc ('start "{0}"' -f $svc)
+        if($r.Code -ne 0){ throw ('Windows did not start the VPN unblock service: {0}' -f ([string]$r.Output).Trim()) }
+        for($i=0;$i -lt 240;$i++){ if([string](Get-Service -Name $svc).Status -eq 'Stopped'){ break }; Start-Sleep -Milliseconds 250 }
+        if([string](Get-Service -Name $svc).Status -ne 'Stopped'){ throw 'Removing the VPN''s internet block took too long.' }
+    }finally{
+        if(-not $had){
+            [void](Invoke-VpnSc ('delete "{0}"' -f $svc))
+            $exe=Join-Path $script:VpnRoot 'YumUnblock.exe'
+            for($i=0;$i -lt 20 -and [IO.File]::Exists($exe);$i++){ try{ [IO.File]::Delete($exe) }catch{ Start-Sleep -Milliseconds 250 } }
+        }
+    }
+}
+
 function Register-VpnBootCleanup {
     # 5.28.9 (CEO, GitHub #61): a one-shot SYSTEM start-up task for the seconds of an engine swap - after a power loss
     # then, it removes tunnel $N's block at the next Windows start (only a block from an earlier Windows start, with the
@@ -914,6 +937,8 @@ if($Action){
                 $text=$null
             }
             'Remove' { $err+=@(Remove-VpnTunnel) }
+            # 5.29.3 (Q-048): a block without a tunnel (see Remove-VpnLeftBlock).
+            'RemoveLeftBlock' { Remove-VpnLeftBlock; $state='Done' }
             # 5.28.8: a tunnel added with an older YumTunnel.exe gets the one this YUMRAM ships (hash-checked; running
             # tunnels are stopped and started again by Install-VpnEngine). Nothing else changes.
             'UpdateEngine' {

@@ -354,7 +354,7 @@ function New-YumVpnStaging {
 
 function Start-YumVpnAdmin {
     # Starts the VPN helper as administrator (Windows asks). Returns @{Proc;ResultFile;Staging}; throws when refused.
-    param([ValidateSet('Add','AddWireGuard','Remove','UpdateEngine','UpdateEngineKeep','RepairFreeVpn')][string]$Action,[hashtable]$Parameters=@{},[string]$Staging='')
+    param([ValidateSet('Add','AddWireGuard','Remove','UpdateEngine','UpdateEngineKeep','RepairFreeVpn','RemoveLeftBlock')][string]$Action,[hashtable]$Parameters=@{},[string]$Staging='')
     $id=[guid]::NewGuid().ToString('N')
     $p=@{Action=$Action;ResultId=$id}; foreach($k in @($Parameters.Keys)){ $p[[string]$k]=[string]$Parameters[$k] }
     $proc=Start-YumVerifiedAdminScript -Name 'VpnAdmin.ps1' -Parameters $p
@@ -524,11 +524,80 @@ function Get-YumVpnLeftoverBlocks {
     }
 }
 
+function Get-YumVpnFilterOwnerState {
+    # 5.29.3 (Q-048, QA): does Windows still hold anything under the name YUMRAM's VPN gives its internet block (the provider
+    # KillSwitch.Provider in Core\VpnTunnel.cs)? 'There', 'None', or 'Unknown'. It only asks and changes nothing. Without
+    # administrator rights Windows answers "access denied" for one that is there and "not found" for one that isn't.
+    try{
+        if(-not ('YumWfpLook' -as [type])){
+            $src=@'
+using System;
+using System.Runtime.InteropServices;
+public static class YumWfpLook
+{
+    [DllImport("fwpuclnt.dll")] static extern uint FwpmEngineOpen0([MarshalAs(UnmanagedType.LPWStr)] string server, uint authn, IntPtr identity, IntPtr session, out IntPtr engine);
+    [DllImport("fwpuclnt.dll")] static extern uint FwpmEngineClose0(IntPtr engine);
+    [DllImport("fwpuclnt.dll")] static extern uint FwpmProviderGetByKey0(IntPtr engine, ref Guid key, out IntPtr provider);
+    [DllImport("fwpuclnt.dll")] static extern void FwpmFreeMemory0(ref IntPtr p);
+    // Windows' answer for one provider; 0xFFFFFFFF when the question could not be asked.
+    public static uint Provider(Guid key)
+    {
+        IntPtr e; if (FwpmEngineOpen0(null, 10, IntPtr.Zero, IntPtr.Zero, out e) != 0) return 0xFFFFFFFF;
+        try { IntPtr p; uint r = FwpmProviderGetByKey0(e, ref key, out p); if (r == 0) FwpmFreeMemory0(ref p); return r; }
+        finally { FwpmEngineClose0(e); }
+    }
+}
+'@
+            if(Get-Command Add-YumCompiledType -ErrorAction SilentlyContinue){ Add-YumCompiledType -TypeName 'YumWfpLook' -Source $src }else{ Add-Type -TypeDefinition $src }
+        }
+        return (ConvertTo-YumVpnFilterOwnerState -Code ([YumWfpLook]::Provider([guid]'e5d5446e-3811-49a0-a680-3d2a6d9918f5')))
+    }catch{ try{ Write-YumLog ('VPN: Windows could not be asked about a left-over internet block: {0}' -f $_.Exception.Message) }catch{}; return 'Unknown' }
+}
+
+function ConvertTo-YumVpnFilterOwnerState {
+    # 0 = read, 5 = access denied (it is there), 0x80320005 = no such provider. Anything else is not an answer.
+    param([uint32]$Code)
+    switch($Code){ 0{ return 'There' }; 5{ return 'There' }; 2150760453{ return 'None' } }
+    return 'Unknown'
+}
+
+function Get-YumVpnLeftBlockState {
+    # 5.29.3 (Q-048, QA): an internet block with nothing left that names it: the uninstall of 5.29.2 and older took the tunnel,
+    # the engine and the marker, but could leave the block. 'There' only when no YUMRAM tunnel is on this PC (a tunnel keeps the
+    # same provider while it runs) and no marker is left (Get-YumVpnLeftoverBlocks has those). 'None', or 'Unknown'.
+    try{
+        $svc=@(Get-Service -Name 'YumTunnel$*' -ErrorAction Stop)
+        if($svc.Count){ return 'None' }
+        $dir=Get-YumVpnStatusFolder; if([IO.Directory]::Exists($dir) -and @([IO.Directory]::GetFiles($dir,'*.session')).Count){ return 'None' }
+    }catch{ return 'Unknown' }
+    return (Get-YumVpnFilterOwnerState)
+}
+
+function Start-YumVpnLeftBlockRemoval {
+    # "Remove the block" for a block without a tunnel (one Windows prompt). The engine this YUMRAM ships goes along: after an
+    # uninstall there is none on the PC.
+    $ef=Join-Path ([string]$script:Yum.Root) 'Core\YumTunnel.exe'
+    if(-not [IO.File]::Exists($ef)){ throw 'YUMRAM''s VPN engine (Core\YumTunnel.exe) is missing. Reinstall YUMRAM.' }
+    return (Start-YumVpnAdmin -Action RemoveLeftBlock -Parameters @{Name='left-block';EngineFile=$ef;EngineHash=(Get-FileHash -LiteralPath $ef -Algorithm SHA256).Hash;UserSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value})
+}
+
+function Complete-YumVpnLeftBlockRemoval {
+    # Whatever the administrator step reported: Windows is asked again, and only its "not there" counts as removed.
+    param($Result)
+    if($null -eq $Result){ return 'Not removed: Windows'' administrator permission was not given.' }
+    $why=(@($Result.Errors | Where-Object { $_ }) -join ' ')
+    if($Result.PSObject.Properties['NotRun']){ return ('Not removed: '+$why) }
+    $now=Get-YumVpnLeftBlockState; $script:Yum['VpnLeftBlock']=($now -eq 'There')
+    if($now -eq 'None'){ return 'The internet block is removed. Websites should load again.' }
+    if($now -eq 'There'){ return ('The internet block is still there. '+$(if($why){$why+' '}else{''})+'Restart the PC and press Remove the block again.') }
+    return ('YUMRAM could not check whether the internet block is gone. '+$(if($why){$why+' '}else{''})+'If websites still don''t load, restart the PC and open the VPN page again.')
+}
+
 function Start-YumVpnBootCleanup {
     # 5.29.3: that look in the background; the unblock service can take 25 seconds and used to hold up the window meanwhile.
     if($script:Yum['VpnBootCleanupDone'] -or $null -ne $script:Yum['VpnBootCleanupJob']){ return }
     $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\YumVpn.ps1','Core\WireGuard.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Invoke-YumVpnBootCleanupFallback }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum)
+    [void]$ps.AddScript({ param([string]$Root,$Y) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\YumVpn.ps1','Core\WireGuard.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Invoke-YumVpnBootCleanupFallback }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum)
     $script:Yum['VpnBootCleanupJob']=@{Ps=$ps;Handle=$ps.BeginInvoke()}
 }
 
@@ -540,7 +609,15 @@ function Invoke-YumVpnBootCleanupFallback {
     if($script:Yum['VpnBootCleanupDone']){ return }; $script:Yum['VpnBootCleanupDone']=$true
     try{
         $hit=@(Get-YumVpnLeftoverBlocks -Now (Get-YumWindowsBootId))
-        if(-not $hit.Count){ return }
+        if(-not $hit.Count){
+            # 5.29.3 (Q-048, QA): and a block without a marker. With the unblock service still here it goes without a question;
+            # otherwise the VPN page and a message show it, with the button that removes it as administrator.
+            if((Get-YumVpnLeftBlockState) -ne 'There'){ return }
+            try{ Write-YumLog 'VPN: an internet block from a YUMRAM VPN that is no longer on this PC is still there.' }catch{}
+            if(Get-Service -Name 'YumTunnelUnblock' -ErrorAction SilentlyContinue){ [void](Invoke-YumVpnUnblockStopped) }
+            $script:Yum['VpnLeftBlock']=((Get-YumVpnLeftBlockState) -eq 'There')
+            return
+        }
         try{ Write-YumLog ('VPN: boot cleanup - a block that was left behind is still there ({0}).' -f (@($hit | ForEach-Object { $_.Name }) -join ', ')) }catch{}
         [void](Invoke-YumVpnUnblockStopped)
         # Still there: the VPN page must show it, with the button that removes it as administrator.
@@ -688,6 +765,10 @@ function New-YumWireGuardRows {
     # 5.27.6: no VPN app needed - YUMRAM's own engine runs WireGuard's signed driver itself (5.28.8: always, for new tunnels).
     $own=((Get-YumVpnEngine) -eq 'YUMRAM')
     # 5.27.7: the free VPN first, then the countries A-Z, each under its display name.
+    # 5.29.3 (Q-048, QA): a block whose tunnel is gone altogether (YUMRAM was uninstalled with the VPN on, then installed again).
+    if((Get-YumVpnLeftBlockState) -eq 'There'){
+        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Internet block left by a VPN' -State 'Warning' -Text 'A YUMRAM VPN that is no longer on this PC left its internet block on. Websites may not load.' -Advice 'Press Remove the block. Windows asks for administrator permission, and your normal internet comes back.' -Action 'wgunblock' -ActionText 'Remove the block' -StateText 'Block left'
+    }
     $tunnels=@(Get-YumWireGuardTunnels | Sort-Object @{e={ try{ -not (Test-YumWarpTunnel $_) }catch{ $true } }},@{e={ Get-YumVpnTunnelDisplayLabel $_ }})
     foreach($t in $tunnels){
         $shown=Get-YumVpnTunnelDisplayLabel $t
