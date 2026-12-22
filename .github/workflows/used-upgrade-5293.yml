@@ -3,6 +3,8 @@
 name: used-upgrade-5293
 on:
   workflow_dispatch:
+  push:
+    branches: [ pr/check-used-upgrade ]
   pull_request:
     branches: [ main ]
     paths: [ 'Launcher/**', 'App/**', 'Core/**', 'Config/**', 'UI/**', 'Tests/Ci/UsedUpgrade5293.ps1', '.github/workflows/used-upgrade-5293.yml' ]
