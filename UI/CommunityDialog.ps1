@@ -551,6 +551,7 @@ function Send-YumCommunityGamesNow {
             if($script:Yum['CommunityKeptLogged'].Add(([string]$k.Name+'|'+[string]$k.Started))){ Write-YumLog ('Community: {0} stays on this PC - it is not from a game store''s library and not a game YUMRAM knows, so it is never shared.' -f [string]$k.Name) }
         }
     }catch{}
+    $deletions=[int]$script:Yum['GameSessionsDeleted']   # Q-019: checked again right before sending
     $new=@(Get-YumGameSessionsForSharing -Since (Get-YumGamesShareSince))
     if($new.Count -eq 0){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
     $last=''; try{ $last=[string]$script:Yum.Config['CommunityLastGamesSendAt'] }catch{}   # games only: a "Measure games" send never holds a game back
@@ -566,6 +567,8 @@ function Send-YumCommunityGamesNow {
     if($null -eq $payload){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
     if($oldList){ $payload=ConvertTo-YumGamesOldList -Payload $payload }
     if($pick.Left -gt 0){ try{ Write-YumLog ('Community: {0} newer game sessions wait for the next send (one send carries at most {1} games and {2} bytes).' -f $pick.Left,$script:YumCommunityMaxGames,$script:YumCommunityMaxBytes) }catch{} }
+    # Q-019: the saved sessions were deleted since they were read above: they are never sent.
+    if([int]$script:Yum['GameSessionsDeleted'] -ne $deletions){ return [pscustomobject]@{Tried=$false;Success=$false;Reason='nothing new to send'} }
     $r=Send-YumCommunityResults -Payload $payload
     if((-not $r.Success) -and ([string]$r.Reason -match '\(429: daily limit reached\)')){
         # 5.29.1: the results server's own daily limit (5 a day before its update, 30 after): not a problem - nothing is
@@ -576,6 +579,26 @@ function Send-YumCommunityGamesNow {
     }
     if($r.Success){ Add-YumCommunitySend; Update-YumConfigValue -Name CommunityLastGamesSendAt -Value ([datetime]::UtcNow.ToString('o')); Set-YumCommunityGamesSent -Sessions @($pick.Sessions); Set-YumCommunityLastShared -What ('games:{0}' -f @($payload.Games).Count) }else{ try{ Write-YumLog ('Community: game results not shared this time - {0}' -f $r.Reason) }catch{}; Set-YumCommunityProblem -Reason $r.Reason }
     return [pscustomobject]@{Tried=$true;Success=[bool]$r.Success;Reason=[string]$r.Reason}
+}
+
+function Get-YumSavedGameSessionsLine {
+    # Settings, next to "Delete saved game sessions": how many are kept on this PC.
+    $n=Get-YumSavedGameSessionCount
+    if($n -lt 0){ return 'The saved game sessions could not be read. You can still delete them.' }
+    if($n -eq 0){ return 'No game sessions are saved on this PC.' }
+    if($n -eq 1){ return '1 game session is saved on this PC.' }
+    return ('{0} game sessions are saved on this PC.' -f $n)
+}
+
+function Invoke-YumDeleteGameSessionsFlow {
+    # Q-019 (CEO): "Delete saved game sessions" - asks first, saying what goes and what stays. Returns $true when deleted.
+    $running=($null -ne $script:Yum.GameSession)
+    $a=Show-YumConfirmOption -Title 'YUMRAM - Delete saved game sessions' -Heading 'Delete the saved game sessions on this PC?' -Message (Get-YumDeleteGameSessionsText -Running $running) -OkText 'Delete' -CancelText 'Keep them' -Warning
+    if(-not [bool]$a.Ok){ return $false }
+    $r=Remove-YumGameSessions
+    if([bool]$r.Success){ Show-YumToast -Kind Ok -Text 'The saved game sessions are deleted.' }
+    else{ Show-YumToast -Kind Warn -Text 'The saved game sessions could not be deleted. Please try again.' }
+    return [bool]$r.Success
 }
 
 function Invoke-YumCommunityAfterBenchmark {

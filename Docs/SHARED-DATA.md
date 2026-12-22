@@ -3,7 +3,7 @@
 Sharing game results is **off** until you turn it on. One switch, **Share my game results** (Settings > Privacy and
 data), covers both kinds below. Before anything is sent, YUMRAM shows you the exact text of both ("Exactly what is
 shared") and asks once: **Yes, share automatically** or **No thanks**. Nothing is sent without that one yes. Once it is
-on, new results are sent by themselves after each game YUMRAM noticed and after each "Measure games" (at most 5 sends a day; from version 5.29.1 game results at least 10 minutes apart and at most 20 sends a day). YUMRAM notices games while Automatic care is on. A game it noticed is still sent if you turn Automatic care off later; turning off "Share my game results" is what stops sending.
+on, new results are sent by themselves after each game YUMRAM noticed and after each "Measure games" (at most 5 sends a day; from version 5.29.1 game results at least 10 minutes apart and at most 20 sends a day). From version 5.29.4 YUMRAM notices games with Automatic care on or off; before, only while it was on. Turning off "Share my game results" is what stops sending.
 You never have to send anything yourself, and Settings > Privacy and data > "See what is shared" shows it any
 time, in plain words, with the exact text one click away. Turning it off stops sending at once and drops what was not sent yet.
 This page shows what the YUMRAM results
@@ -13,9 +13,21 @@ server keeps from it, field by field. The proof is the server's own code, which 
 
 The examples below are **made up**. They show the shape of a stored result, not anyone's real data.
 
+## What stays on your PC
+
+YUMRAM keeps your last 20 game sessions in a file on your PC (`game-sessions.json`, in YUMRAM's data folder), also when
+sharing is off. From version 5.29.4 it does this with Automatic care on or off, so more PCs have this file. Nothing in it
+leaves your PC unless you said yes to sharing. If you turn off "Detect games automatically" (Settings > CPU and gaming),
+sharing and Automatic care, YUMRAM no longer looks for games and keeps no new sessions.
+
+To delete them: Settings > CPU and gaming > **Delete saved game sessions** (from version 5.29.4). Sessions that haven't
+been shared yet are then never shared. Results you already shared stay on our server (see below how to have those deleted).
+Your game settings, your "Measure games" results and YUMRAM's log stay on your PC too, and the log can still name games you
+played.
+
 ## 1. Games you played ("yumram-game-sessions")
 
-Sent after each game YUMRAM noticed (it notices games while Automatic care is on; at most 5 times a day; from version 5.29.1 at least 10 minutes apart and at most 20 times a day) once you said yes to "Share my game
+Sent after each game YUMRAM noticed (from version 5.29.4 with Automatic care on or off, before only while it was on; at most 5 times a day; from version 5.29.1 at least 10 minutes apart and at most 20 times a day) once you said yes to "Share my game
 results" (Settings > Privacy and data, or the question after you play or after "Measure games"). If you said yes before
 YUMRAM 5.28.9, results keep going out with only the fields you agreed to then (no FreedGB, StartFreeGB, GpuCheck,
 Priority, PowerMode, VramPeakPct or CommitPeakPct) until YUMRAM has shown you those once, in a notice on its window

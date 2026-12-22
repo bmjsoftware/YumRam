@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory=$true)]$Cache,
     [Parameter(Mandatory=$true)]$Config,
     [Parameter(Mandatory=$true)]$StopEvent,
-    [Parameter(Mandatory=$true)][ValidateSet('Core','Aux')][string]$Mode
+    [Parameter(Mandatory=$true)][ValidateSet('Core','Aux','Watch')][string]$Mode
 )
 
 function Publish-Core {
@@ -39,6 +39,20 @@ function Publish-Aux {
         if($GpuSampled){$Cache['LastGpu']=$now}
         if($GameSampled){$Cache['LastGame']=$now}
         $Cache['AuxCount']=[int]$Cache['AuxCount']+1
+    } finally { [System.Threading.Monitor]::Exit($Cache.SyncRoot) }
+}
+
+function Publish-Watch {
+    # Q-019: what the game watch saw (mode Watch). $Memory is $null while no game runs - then the last memory reading stays.
+    # SnapshotVersion and LastCore stay as they are: those belong to Automatic care's own readings.
+    param($Memory,[double]$CPU,$Game,$ForegroundPid,[bool]$Looked,[datetime]$At)
+    [System.Threading.Monitor]::Enter($Cache.SyncRoot)
+    try {
+        $old=$Cache['Snapshot']
+        $mem=if($null -ne $Memory){$Memory}elseif($null -ne $old){$old.Memory}else{$null}
+        $gpu=if($null -ne $old){[double]$old.GPU3D}else{0.0}
+        if($null -ne $mem){ $Cache['Snapshot']=[pscustomobject]@{Timestamp=(Get-Date);Memory=$mem;CPU=$CPU;GPU3D=$gpu;ForegroundProcessId=[int]$ForegroundPid;Game=$Game} }
+        if($Looked){$Cache['LastGame']=$At}
     } finally { [System.Threading.Monitor]::Exit($Cache.SyncRoot) }
 }
 
@@ -264,6 +278,32 @@ if($Mode -eq 'Core'){
         } catch { Fail-Worker $_.Exception }
         Start-Sleep -Milliseconds ([int][math]::Max(50,([double]$Config.TelemetryIntervalSeconds*1000)))
     }
+} elseif($Mode -eq 'Watch'){
+    # Q-019: Automatic care is off - only look for a game, every 5 seconds (or the longer interval set in Settings). Memory
+    # and processor are read every 2 seconds while a game runs, because a game session needs them. No graphics reading.
+    $cpuCounter=$null; $cpu=0.0; $fg=0; $lastLook=Get-Date '2000-01-01'
+    $game=[pscustomobject]@{ProcessId=0;ProcessName=$null;Title='';Detected=$false;Local=$false}
+    while(-not $StopEvent.IsSet){
+        $every=5.0
+        try {
+            try{ $every=[math]::Max(5.0,[double]$Config.GameDetectionIntervalSeconds) }catch{}
+            $now=Get-Date; $looked=$false
+            if(($now-$lastLook).TotalSeconds -ge $every){ $game=Get-GameSnapshot; $fg=Get-ForegroundPid; $lastLook=$now; $looked=$true }
+            if([bool]$game.Detected){
+                if($null -eq $cpuCounter){
+                    try{ $cpuCounter=New-Object System.Diagnostics.PerformanceCounter('Processor','% Processor Time','_Total'); [void]$cpuCounter.NextValue() }catch{ $cpuCounter=$null }
+                } else { $cpu=[math]::Round([double]$cpuCounter.NextValue(),1) }
+                Publish-Watch -Memory (Get-MemoryFast) -CPU $cpu -Game $game -ForegroundPid $fg -Looked:$looked -At $now
+            } elseif($looked){
+                if($null -ne $cpuCounter){ try{$cpuCounter.Dispose()}catch{}; $cpuCounter=$null }
+                $cpu=0.0
+                Publish-Watch -Memory $null -CPU 0.0 -Game $game -ForegroundPid $fg -Looked:$true -At $now
+            }
+        } catch { Fail-Worker $_.Exception }
+        $wait=if([bool]$game.Detected){2000}else{[int][math]::Max(250,1000*($every-((Get-Date)-$lastLook).TotalSeconds))}
+        [void]$StopEvent.Wait($wait)
+    }
+    if($null -ne $cpuCounter){ try{$cpuCounter.Dispose()}catch{} }
 } else {
     $lastGpu=Get-Date '2000-01-01'; $lastGame=Get-Date '2000-01-01'; $gpu=0.0; $game=[pscustomobject]@{ProcessId=0;ProcessName=$null;Detected=$false}; $fg=0
     # 5.3.1: Get-Counter '\GPU Engine(*)\...' cost ~1.4 s of CPU per call (about half a core at a

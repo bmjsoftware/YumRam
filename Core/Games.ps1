@@ -288,7 +288,8 @@ function Get-YumCommunityGameInfo {
 
 function Update-YumGameSession {
     # Called about once a second by the controller while the game runs; does real work every ~5-15 s.
-    param([Parameter(Mandatory)]$Snapshot)
+    # -CareOff (Q-019): Automatic care is off, so there is no memory goal to measure for this game.
+    param([Parameter(Mandatory)]$Snapshot,[switch]$CareOff)
     $s=$script:Yum.GameSession; if($null -eq $s){ return }
     $now=Get-Date
     try{
@@ -326,7 +327,8 @@ function Update-YumGameSession {
         if(([int]$s.Samples % 3) -eq 1){ $t=Get-YumCpuZoneTempC; if($null -ne $t -and ($null -eq $s.MaxTempC -or $t -gt [double]$s.MaxTempC)){ $s.MaxTempC=$t } }
         $floor=Get-YumGameFloorGB; $user=[double]$script:Yum.Config.MinimumAvailableGB; $s.UserGoalGB=$user
         $reach=[math]::Round($avail-0.25,1)
-        if(-not [bool]$s.GoalMeasured -and ($now-[datetime]$s.Started).TotalSeconds -ge 25){
+        if($CareOff){ $s.GoalGB=$null; $s.GoalMeasured=$false }   # measured again when Automatic care is turned on
+        elseif(-not [bool]$s.GoalMeasured -and ($now-[datetime]$s.Started).TotalSeconds -ge 25){
             $s.GoalGB=[math]::Max($floor,[math]::Min($user,$reach)); $s.GoalMeasured=$true
             Write-YumLog ("Game goal for {0}: {1:N1} GB free (normal goal {2:N1} GB; measured {3:N1} GB with the game running)." -f $s.Name,[double]$s.GoalGB,$user,$avail)
         } elseif([bool]$s.GoalMeasured -and $reach -gt ([double]$s.GoalGB+0.5)){
@@ -381,19 +383,62 @@ function Stop-YumGameSession {
             CpuAvg=$(if([int]$s.Samples -gt 0){[math]::Round([double]$s.CpuSum/[int]$s.Samples,0)}else{$null}); CpuMax=$(if([int]$s.Samples -gt 0){[math]::Round([double]$s.CpuMax,0)}else{$null}); GpuMax=$(if([int]$s.GpuSamples -gt 0){[math]::Round([double]$s.GpuMax,0)}else{$null})
             PowerMode=[string]$s['PowerMode']; VramPeakPct=$(if($null -ne $s['VramPeakPct']){[math]::Round([double]$s['VramPeakPct'],1)}else{$null}); CommitPeakPct=$(if($null -ne $s['CommitPeakPct']){[math]::Round([double]$s['CommitPeakPct'],1)}else{$null})
             MaxTempC=$s.MaxTempC; Priority=[string]$s.Priority; Device=[string]$s.Device; OnBattery=[bool]$s.OnBattery
-            GpuState=$gpuState; GpuText=$gpuText; GpuPath=$gpuPath; CareLevel=$care; Local=[bool]$s['Local']
+            GpuState=$gpuState; GpuText=$gpuText; GpuPath=$gpuPath; CareLevel=$care; Local=[bool]$s['Local']; CareOff=[bool]$s['CareOff']
             Community=$(if($null -ne $s.Community){ $s.Community }else{ $null }) }
-        $script:Yum.GameSessionLast=$r
-        if($mins -ge 1){
-            $path=Get-YumGameSessionPath; $list=@()
-            if(Test-Path -LiteralPath $path){ try{ $list=@(Read-YumJsonList -Path $path) }catch{ $list=@() } }
-            $list=@(@($list)+@($r) | Select-Object -Last 20)
-            $tmp="$path.tmp"; ConvertTo-Json -InputObject @($list) -Depth 4 | Set-Content -LiteralPath $tmp -Encoding UTF8; Move-Item -LiteralPath $tmp -Destination $path -Force
-            # 5.28.7: the window shares these (opted in) or asks once, after a few games (UI\CommunityDialog.ps1).
-            try{ $script:Yum['CommunityGamesPending']=$true }catch{}
-        }
+        # Q-019: one lock with Remove-YumGameSessions - without it, a list read just before the person deleted the saved
+        # sessions was written back afterwards, with the old ones in it.
+        [System.Threading.Monitor]::Enter($script:Yum.GameSessionLock)
+        try{
+            $script:Yum.GameSessionLast=$r
+            if($mins -ge 1){
+                $path=Get-YumGameSessionPath; $list=@()
+                if(Test-Path -LiteralPath $path){ try{ $list=@(Read-YumJsonList -Path $path) }catch{ $list=@() } }
+                $list=@(@($list)+@($r) | Select-Object -Last 20)
+                $tmp="$path.tmp"; ConvertTo-Json -InputObject @($list) -Depth 4 | Set-Content -LiteralPath $tmp -Encoding UTF8; Move-Item -LiteralPath $tmp -Destination $path -Force
+                # 5.28.7: the window shares these (opted in) or asks once, after a few games (UI\CommunityDialog.ps1).
+                try{ $script:Yum['CommunityGamesPending']=$true }catch{}
+            }
+        }finally{ [System.Threading.Monitor]::Exit($script:Yum.GameSessionLock) }
         Write-YumLog ("Game session: {0}, {1} min, {2} top-ups freed {3:N2} GB, lowest free {4:N1} GB, hottest {5}." -f $r.Name,$mins,$r.TopUps,$r.FreedGB,$r.MinAvailableGB,$(if($null -ne $r.MaxTempC){"$($r.MaxTempC) °C"}else{'n/a'}))
     }catch{ try{ Write-YumLogException 'Game session report failed' $_.Exception }catch{} }
+}
+
+function Get-YumSavedGameSessionCount {
+    # How many game sessions are kept on this PC (game-sessions.json); -1 when the file is there but cannot be read.
+    [System.Threading.Monitor]::Enter($script:Yum.GameSessionLock)
+    try{ $p=Get-YumGameSessionPath; if(-not (Test-Path -LiteralPath $p)){ return 0 }; return @(Read-YumJsonList -Path $p).Count }
+    catch{ return -1 }
+    finally{ [System.Threading.Monitor]::Exit($script:Yum.GameSessionLock) }
+}
+
+function Remove-YumGameSessions {
+    # Q-019 (CEO): "Delete saved game sessions" in Settings. Deletes the saved sessions and the last-game report on this PC;
+    # those not shared yet are gone with them, so they are never sent. A game that is running lives in memory: it goes on
+    # and is saved as a new session when it ends. Results already shared, per-game settings, the "Measure games" results
+    # and the log stay (Get-YumDeleteGameSessionsText says so). Returns Success / Count / Reason.
+    $count=0
+    [System.Threading.Monitor]::Enter($script:Yum.GameSessionLock)
+    try{
+        $path=Get-YumGameSessionPath
+        if(Test-Path -LiteralPath $path){ try{ $count=@(Read-YumJsonList -Path $path).Count }catch{ $count=0 } }
+        foreach($p in $path,"$path.tmp"){ if(Test-Path -LiteralPath $p){ Remove-Item -LiteralPath $p -Force -ErrorAction Stop } }
+        $script:Yum.GameSessionLast=$null
+        $script:Yum['GameSessionsDeleted']=[int]$script:Yum['GameSessionsDeleted']+1   # a send that has read the old list stops (UI\CommunityDialog.ps1)
+        $script:Yum['CommunityGamesPending']=$false
+    }catch{
+        try{ Write-YumLogException -Context 'Saved game sessions could not be deleted' -Exception $_.Exception }catch{}
+        return [pscustomobject]@{Success=$false;Count=0;Reason=[string]$_.Exception.Message}
+    }finally{ [System.Threading.Monitor]::Exit($script:Yum.GameSessionLock) }
+    try{ Write-YumLog ('Saved game sessions deleted from this PC ({0}).' -f $count) }catch{}
+    return [pscustomobject]@{Success=$true;Count=$count;Reason=''}
+}
+
+function Get-YumDeleteGameSessionsText {
+    # The question before Remove-YumGameSessions: what goes and what stays. -Running: a game runs right now.
+    param([bool]$Running=$false)
+    $t=@('Sessions that haven''t been shared yet will then never be shared.','Results you already shared stay with us. Your game settings, your "Measure games" results and YUMRAM''s log on this PC stay too. The log can still name games you played.')
+    if($Running){ $t+='The game you are playing now goes on. It is saved as a new session when it ends.' }
+    return ($t -join "`n`n")
 }
 
 function Read-YumJsonList {
@@ -418,8 +463,10 @@ function Read-YumJsonList {
 }
 
 function Get-YumLastGameSession {
-    try{ if($null -ne $script:Yum.GameSessionLast){ return $script:Yum.GameSessionLast } }catch{}
+    try{ $last=$script:Yum.GameSessionLast; if($null -ne $last){ return $last } }catch{}
+    [System.Threading.Monitor]::Enter($script:Yum.GameSessionLock)
     try{ $path=Get-YumGameSessionPath; if(Test-Path -LiteralPath $path){ $l=@(Read-YumJsonList -Path $path); if($l.Count){ $script:Yum.GameSessionLast=$l[-1]; return $l[-1] } } }catch{}
+    finally{ [System.Threading.Monitor]::Exit($script:Yum.GameSessionLock) }
     return $null
 }
 
@@ -428,7 +475,8 @@ function Format-YumGameSessionLine {
     param($Session)
     if($null -eq $Session){ return '' }
     $parts=@([string]$Session.Name, ('{0:N0} min' -f [double]$Session.Minutes))
-    $parts+= if([int]$Session.TopUps -eq 0){'no RAM top-ups needed'}else{('{0} RAM top-up{1} ({2:N1} GB)' -f [int]$Session.TopUps,$(if([int]$Session.TopUps -eq 1){''}else{'s'}),[double]$Session.FreedGB)}
+    $careOff=$false; try{ if($null -ne $Session.PSObject.Properties['CareOff']){ $careOff=[bool]$Session.CareOff } }catch{}   # Q-019
+    $parts+= if($careOff){'Automatic care was off'}elseif([int]$Session.TopUps -eq 0){'no RAM top-ups needed'}else{('{0} RAM top-up{1} ({2:N1} GB)' -f [int]$Session.TopUps,$(if([int]$Session.TopUps -eq 1){''}else{'s'}),[double]$Session.FreedGB)}
     if($null -ne $Session.MaxTempC){ $parts+=('hottest {0} °C' -f $Session.MaxTempC) }
     return ($parts -join '  •  ')
 }
@@ -602,7 +650,8 @@ function Close-YumGameSessionState {
 
 function Update-YumGameState {
     # -Now / -ParentOf / -IsAlive: stand-ins for tests (the clock, a process's parent, whether a process still runs).
-    param([Parameter(Mandatory)]$Snapshot,[datetime]$Now=(Get-Date),[scriptblock]$ParentOf=$null,[scriptblock]$IsAlive=$null)
+    # -CareOff (Q-019): Automatic care is off - the game is followed the same way, but no memory is freed for it.
+    param([Parameter(Mandatory)]$Snapshot,[datetime]$Now=(Get-Date),[scriptblock]$ParentOf=$null,[scriptblock]$IsAlive=$null,[switch]$CareOff)
     try {
         if($null -eq $IsAlive){ $IsAlive={ param($p) try{ [void][Diagnostics.Process]::GetProcessById([int]$p); $true }catch{ $false } } }
         if($Snapshot.Game.Detected){
@@ -643,11 +692,12 @@ function Update-YumGameState {
                 $script:Yum.LastGamePid=$gPid
                 if($null -ne $script:Yum.GameSession){ Close-YumGameSessionState }
                 Start-YumGameSession -Snapshot $Snapshot -Name $shown -Now $since
-                $n=$script:Yum.GameSession; $n['Confirmed']=$false; $n['Local']=$local; $n['PriorityPid']=0; $n['MissingSince']=$null
+                $n=$script:Yum.GameSession; $n['Confirmed']=$false; $n['Local']=$local; $n['PriorityPid']=0; $n['MissingSince']=$null; $n['CareOff']=[bool]$CareOff
             }
             $s=$script:Yum.GameSession
             if($null -ne $s){
                 $s['LastSeen']=$Now; $s['MissingSince']=$null
+                if(-not $CareOff){ $s['CareOff']=$false }   # Automatic care was on for at least a part of this game
                 # (e) 30 s in: now it is a game session - logged once, priority on the program it follows by now.
                 if(-not [bool]$s['Confirmed'] -and ($Now-[datetime]$s.Started).TotalSeconds -ge $script:YumGameConfirmSeconds){
                     $s['Confirmed']=$true
@@ -656,9 +706,9 @@ function Update-YumGameState {
                     try{$gp=Get-Process -Id ([int]$s.ProcessId) -ErrorAction Stop;[void](Set-YumGamePriority -Process $gp)}catch{}
                 }
                 # (d) the start clean, once the game has run 30 s (and (b) at most one per 10 minutes).
-                if([bool]$s['Confirmed'] -and -not [bool]$s['CleanChecked'] -and ($Now-[datetime]$s.Started).TotalSeconds -ge $script:YumGameCleanAfterSeconds){ Invoke-YumGameStartClean -Now $Now }
+                if([bool]$s['Confirmed'] -and -not [bool]$s['CleanChecked'] -and ($Now-[datetime]$s.Started).TotalSeconds -ge $script:YumGameCleanAfterSeconds){ if($CareOff){ $s['CleanChecked']=$true }else{ Invoke-YumGameStartClean -Now $Now } }
             }
-            Update-YumGameSession -Snapshot $Snapshot
+            Update-YumGameSession -Snapshot $Snapshot -CareOff:$CareOff
         } else {
             $s=$script:Yum.GameSession
             if($null -ne $s){
@@ -670,4 +720,32 @@ function Update-YumGameState {
             $script:Yum.GameWasRunning=$false;$script:Yum.LastGamePid=0;$script:Yum['GameCandidate']=$null
         }
     } catch {Write-YumLogException -Context 'Game state update failed' -Exception $_.Exception}
+}
+
+function Invoke-YumGameFollowTick {
+    # Q-019: called about once a second by the controller. Follows the game while Automatic care is on, or while the small
+    # game watch runs instead (Core\Telemetry.ps1). -Now: tests.
+    #  - Automatic care turned on or off during a game: the other one takes over, and the same session goes on. Until the
+    #    new one has looked for the first time, nothing is decided (an older look would say "no game" or a closed one).
+    #  - nobody looks any more (Automatic care off, both switches off): the running session ends and is saved, and the last
+    #    reading is cleared. Before, it stayed open and "a game is running" stayed true until YUMRAM closed.
+    param([datetime]$Now=(Get-Date))
+    $y=$script:Yum; $care=[bool]$y.MonitoringActive
+    if($care -or $null -ne $y['GameWatchPowerShell']){
+        $y['GameLookOffSince']=$null
+        $since=$y['GameLookSince']; $look=$null; try{ $look=$y.TelemetryCache['LastGame'] }catch{}
+        if($null -ne $since -and ($null -eq $look -or [datetime]$look -lt [datetime]$since) -and ($Now-[datetime]$since).TotalSeconds -lt 30){ return }
+        $snap=Get-YumSnapshotCopy
+        if($null -ne $snap){ Update-YumGameState -Snapshot $snap -Now $Now -CareOff:(-not $care) }
+        return
+    }
+    $snap=Get-YumSnapshotCopy; $seen=$false; try{ $seen=[bool]$snap.Game.Detected }catch{}
+    if($null -eq $y.GameSession -and -not [bool]$y.GameWasRunning -and -not $seen){ $y['GameLookOffSince']=$null; return }
+    if($null -eq $y['GameLookOffSince']){ $y['GameLookOffSince']=$Now }
+    # one of the two is about to take over (the window's timer does it within a second)
+    if(($null -ne $y.TelemetryTimer -or (Test-YumGameWatchWanted)) -and ($Now-[datetime]$y['GameLookOffSince']).TotalSeconds -lt 30){ return }
+    $y['GameLookOffSince']=$null
+    Clear-YumGameReading
+    if($null -ne $y.GameSession){ Write-YumLog 'YUMRAM no longer looks for games: the running game session ends here.'; Close-YumGameSessionState }
+    $y.GameWasRunning=$false; $y.LastGamePid=0; $y['GameCandidate']=$null
 }
