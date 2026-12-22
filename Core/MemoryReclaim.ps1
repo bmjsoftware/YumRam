@@ -264,7 +264,7 @@ function Get-YumFastReclaimCandidates {
                 $ws=[int64]$p.WorkingSet64
                 $wsMB=[double]$ws/1MB
                 if($wsMB -lt $MinimumWorkingSetMB){continue}
-                if($p.Id -eq $PID -or $p.Id -eq $ForegroundPid -or $p.Id -eq $GamePid){continue}
+                if($p.Id -eq $PID -or $p.Id -eq $ForegroundPid -or $p.Id -eq $GamePid -or (Test-YumRunningGamePid -Id ([int]$p.Id))){continue}
                 if($protectedNames -contains $nameKey -or $coreNames -contains $nameKey){continue}
                 $cpu=0.0
                 try {

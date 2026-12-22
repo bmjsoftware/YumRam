@@ -62,12 +62,27 @@ function Set-YumGamePriority {
 #  - A short local report of the session (nothing is sent anywhere).
 function Set-YumGameSessionValue([string]$Name,$Value){ try { $s=$script:Yum.GameSession; if($null -ne $s){ $s[$Name]=$Value } } catch { } }
 
+function Test-YumGamePlaying {
+    # A game runs and somebody plays it. 5.29.3: a game that is only open (not in front for 15 minutes, nothing full screen) is
+    # left alone, but nothing waits for it any more. A small companion game on the desktop is open all day; until now new files
+    # and programs weren't checked, and lists and updates waited, for as long as it was.
+    try{ return (($null -ne $script:Yum.GameSession -or [bool]$script:Yum.GameWasRunning -or [bool]$script:Yum['QuietGameRunning']) -and -not [bool]$script:Yum['GameIdle']) }catch{ return $false }
+}
+
+function Set-YumGameIdle {
+    # What the last look said about the running game; one log line per change, without the game's name.
+    param([bool]$Idle)
+    if([bool]$script:Yum['GameIdle'] -eq $Idle){ return }
+    $script:Yum['GameIdle']=$Idle
+    Write-YumLog $(if($Idle){ 'A game is open, but nobody has played it for 15 minutes: YUMRAM does its checks again and still leaves the game alone.' }else{ 'The game is being played again, or it was closed.' })
+}
+
 function Test-YumGameQuiet {
     # 5.27.5: $true while a game runs, so YUMRAM's own background jobs wait (weekly disk clean, ClamAV list updates
     # and download checks - one loads ~1 GB for half a minute - and the reachable-RAM estimate). GameQuietMode=false
     # turns this off.
     try{ if($script:Yum.Config.Contains('GameQuietMode') -and -not [bool]$script:Yum.Config.GameQuietMode){ return $false } }catch{}
-    try{ return ($null -ne $script:Yum.GameSession -or [bool]$script:Yum.GameWasRunning -or [bool]$script:Yum['QuietGameRunning']) }catch{ return $false }
+    return (Test-YumGamePlaying)
 }
 
 function Get-YumGameFloorGB {
@@ -81,7 +96,7 @@ function Get-YumEffectiveGoalGB {
     # The free-RAM goal automatic care works toward right now: the game goal while a game session runs.
     $goal=[double]$script:Yum.Config.MinimumAvailableGB
     try{
-        $s=$script:Yum.GameSession
+        $s=$script:Yum.GameSession; if([bool]$script:Yum['GameIdle']){ $s=$null }   # only open, nobody plays: the normal goal
         # Until it is measured the normal goal stays, so the start-of-game clean aims for the full goal.
         if($null -ne $s -and $null -ne $s['GoalGB']){ return [math]::Min($goal,[double]$s['GoalGB']) }
     }catch{}
@@ -710,6 +725,8 @@ function Update-YumGameState {
     param([Parameter(Mandatory)]$Snapshot,[datetime]$Now=(Get-Date),[scriptblock]$ParentOf=$null,[scriptblock]$IsAlive=$null,[switch]$CareOff)
     try {
         if($null -eq $IsAlive){ $IsAlive={ param($p) try{ [void][Diagnostics.Process]::GetProcessById([int]$p); $true }catch{ $false } } }
+        $idle=$false; try{ if($null -ne $Snapshot.Game.PSObject.Properties['Idle']){ $idle=[bool]$Snapshot.Game.Idle } }catch{}
+        Set-YumGameIdle -Idle $idle
         if(-not (Test-YumGameDetectionOn)){
             # Q-019 (CEO): "Detect games automatically" is off. Only "a game runs, stay quiet" is known. A session that was
             # running when the switch was turned off is dropped, not saved. No game is named in the log.
@@ -813,5 +830,5 @@ function Invoke-YumGameFollowTick {
     $y['GameLookOffSince']=$null
     Clear-YumGameReading
     if($null -ne $y.GameSession){ Write-YumLog 'YUMRAM no longer looks for games: the running game session ends here.'; Close-YumGameSessionState }
-    $y.GameWasRunning=$false; $y.LastGamePid=0; $y['GameCandidate']=$null; $y['QuietGameRunning']=$false
+    $y.GameWasRunning=$false; $y.LastGamePid=0; $y['GameCandidate']=$null; $y['QuietGameRunning']=$false; $y['GameIdle']=$false
 }

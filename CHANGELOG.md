@@ -33,6 +33,12 @@
   running when YUMRAM or the PC was closed was lost: it is now kept (up to a minute of its end can be missing), and what
   wasn't sent yet goes out soon after YUMRAM starts, if you share your results. And if your
   last game wasn't shared, Settings > Privacy and data now says why, in plain words.
+- **Two games at once, or a small companion game that is open all day.** YUMRAM treated any open game as being played. While a
+  desktop companion from Steam was open, new files and programs weren't checked, and list updates and the weekly clean waited,
+  even for the whole day. Now a game counts as played while it is in front or something is full screen, and for 15 minutes after
+  that. A game that is only open in the background no longer holds anything back.
+- **With two games open, both are left alone.** Before, only one of them was safe from trimming and CPU care. The game you
+  really play also stays the one YUMRAM follows when you look at another window, so its session isn't cut in two.
 - **The "RAM is low" notice with Automatic care off is correct now.** It used the reading from when YUMRAM started. It now
   uses the real one, comes at most once each time YUMRAM runs, and stays quiet while a game runs.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the

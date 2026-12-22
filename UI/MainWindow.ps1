@@ -565,7 +565,7 @@ function Update-YumUpdateUi {
 }
 function Get-YumUpdateBlocker {
     # 5.15.3: an automatic update only restarts YUMRAM when nothing important is going on. Returns why not, or ''.
-    try{ $s=$script:Yum.Snapshot; if($null -ne $s -and $null -ne $s.Game -and [bool]$s.Game.Detected){ return ('a game is running ({0})' -f [string]$s.Game.ProcessName) }; if((Get-YumGamePidToProtect -Snapshot $s) -gt 0){ return 'a game is running' } }catch{}
+    try{ $s=$script:Yum.Snapshot; if([bool]$script:Yum['GameIdle']){ $s=$null }; if($null -ne $s -and $null -ne $s.Game -and [bool]$s.Game.Detected){ return ('a game is running ({0})' -f [string]$s.Game.ProcessName) }; if((Get-YumGamePidToProtect -Snapshot $s) -gt 0){ return 'a game is running' } }catch{}
     try{ if(Test-YumReclaimBusy){ return 'Free RAM is working' } }catch{}
     try{ $iw=$script:Yum.IntelligenceWindow; if((Test-YumPageAlive -Window $iw) -and $null -ne $iw.Tag -and ([bool]$iw.Tag.Busy -or [bool]$iw.Tag.ResearchBusy)){ return 'YUMRAM is identifying your programs' } }catch{}
     try{ if([bool]$script:Yum['DiskAutoRunning']){ return 'a disk clean is running' }; $dp=$script:Yum.Pages['DiskCleanup']; if($null -ne $dp -and $null -ne $dp.Window.Tag -and [bool]$dp.Window.Tag.Busy){ return 'Disk cleanup is working' } }catch{}

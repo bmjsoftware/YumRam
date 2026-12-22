@@ -204,6 +204,44 @@ function Get-GameTitleFromPath {
     foreach($w in @(@($env:USERNAME,$env:COMPUTERNAME) | ForEach-Object { ([string]$_).ToLowerInvariant() -split '[^a-z0-9]+' })){ if($w.Length -ge 3 -and $w -notin $skip -and $lt.Contains($w)){ return '' } }
     return $t
 }
+# 5.29.3 (owner: "what if people play more than one game", for example with a small companion game on the desktop): how long
+# each running game has been the one in front. Kept in memory only, by process number.
+$script:GameFront=@{}; $script:GameFrontAt=$null
+$script:GameIdleMinutes=15   # not in front for this long, and nothing full screen: open, but nobody is playing it
+function Test-SameGameFolder {
+    # $true when the program in front belongs to the game: one of them lies in the other's folder (some games open their window
+    # from a second program). Not a launcher whose folder holds the whole library ("Steam\steamapps\common\...").
+    param([string]$GamePath,[string]$FrontPath)
+    if([string]::IsNullOrWhiteSpace($GamePath) -or [string]::IsNullOrWhiteSpace($FrontPath)){ return $false }
+    try{ $g=[IO.Path]::GetDirectoryName($GamePath).TrimEnd('\')+'\'; $f=[IO.Path]::GetDirectoryName($FrontPath).TrimEnd('\')+'\' }catch{ return $false }
+    if($g.Length -le 3 -or $f.Length -le 3){ return $false }
+    if($f.StartsWith($g,[StringComparison]::OrdinalIgnoreCase)){ return $true }
+    return ($g.StartsWith($f,[StringComparison]::OrdinalIgnoreCase) -and $g.Substring($f.Length) -notmatch '(?i)(^|\\)(steamapps|games|library)\\')
+}
+function Update-GameFront {
+    # Notes for every running game how long it has been in front (Score, in seconds; older time counts half after every 10
+    # minutes) and when it last was (Last). Returns $true when no running game is being played (Idle). A game counts as played
+    # when it starts, while it or a program from its folder is in front, and while anything is full screen. Tests give -Now.
+    param([object[]]$Hits,[int]$ForegroundPid=0,[string]$ForegroundPath='',[bool]$FullScreen=$false,[datetime]$Now=(Get-Date))
+    $dt=0.0; if($null -ne $script:GameFrontAt){ $dt=[math]::Max(0.0,[math]::Min(60.0,($Now-[datetime]$script:GameFrontAt).TotalSeconds)) }; $script:GameFrontAt=$Now
+    $next=@{}; $idle=$true
+    foreach($h in @($Hits | Where-Object { $null -ne $_ })){
+        $id=[int]$h.ProcessId; $r=$script:GameFront[$id]
+        if($null -eq $r -or [string]$r.Name -ne [string]$h.ProcessName){ $r=@{Name=[string]$h.ProcessName;Score=0.0;Last=$Now} }
+        $r.Score=[double]$r.Score*[math]::Pow(0.5,$dt/600.0)
+        $path=''; if($null -ne $h.PSObject.Properties['Path']){ $path=[string]$h.Path }
+        if($ForegroundPid -gt 0 -and ($id -eq $ForegroundPid -or (Test-SameGameFolder -GamePath $path -FrontPath $ForegroundPath))){ $r.Score+=$dt; $r.Last=$Now }
+        elseif($FullScreen){ $r.Last=$Now }
+        if(($Now-[datetime]$r.Last).TotalMinutes -lt $script:GameIdleMinutes){ $idle=$false }
+        $next[$id]=$r; Add-Member -InputObject $h -NotePropertyName FrontScore -NotePropertyValue ([double]$r.Score) -Force
+    }
+    $script:GameFront=$next
+    return $idle
+}
+function Test-ForegroundFullScreen {
+    # The window in front covers its whole screen (a game, a film). The desktop itself doesn't count.
+    try{ return [YumRamFullScreen]::IsFullScreen() }catch{ return $false }
+}
 function Select-GameHit {
     # 5.28.9 (CEO, I5/I6): several game processes at once (an Unreal game's starter and its "-Win64-Shipping" child, a
     # game and its own helper) - before, the first one in Windows' process list won, so detection could flip between
@@ -214,6 +252,10 @@ function Select-GameHit {
     if(-not $h.Count){ return $null }
     $fg=@($h | Where-Object { [int]$_.ProcessId -eq $ForegroundPid -and $ForegroundPid -gt 0 }) | Select-Object -First 1
     if($null -ne $fg){ return $fg }
+    # 5.29.3: nothing in front is a game: the one that was played most lately stays the game, also beside a second one that
+    # uses more memory. Otherwise a look at another window cut the game's session in two.
+    $played=@($h | Where-Object { $null -ne $_.PSObject.Properties['FrontScore'] -and [double]$_.FrontScore -ge 1 } | Sort-Object { [double]$_.FrontScore } -Descending) | Select-Object -First 1
+    if($null -ne $played){ return $played }
     $ship=@($h | Where-Object { [string]$_.ProcessName -match '(?i)-(Win64|WinGDK)-Shipping$' } | Sort-Object { [int64]$_.WorkingSet } -Descending) | Select-Object -First 1
     if($null -ne $ship){ return $ship }
     return (@($h | Sort-Object { [int64]$_.WorkingSet } -Descending) | Select-Object -First 1)
@@ -274,16 +316,20 @@ function Get-GameSnapshot {
                 if($parts.StartsWith('1')){ $hits.Add([pscustomobject]@{ProcessId=[int]$p.Id;ProcessName=$p.ProcessName;Title=$(if($parts.Length -gt 2){$parts.Substring(2)}else{''});WorkingSet=[int64]$p.WorkingSet64;Detected=$true}) }
             } catch {}
         }
+        if(-not $hits.Count){ $script:GameFront=@{} }
         if($hits.Count){
             $fg=0; try{ $w=[YumRamForegroundNative]::GetForegroundWindow(); if($w -ne [IntPtr]::Zero){ $u=[uint32]0; [void][YumRamForegroundNative]::GetWindowThreadProcessId($w,[ref]$u); $fg=[int]$u } }catch{}
+            foreach($h in $hits){ Add-Member -InputObject $h -NotePropertyName Path -NotePropertyValue ([string](Get-GameImagePath -ProcessId ([int]$h.ProcessId))) }
+            $idle=Update-GameFront -Hits $hits.ToArray() -ForegroundPid $fg -ForegroundPath $(if($fg -gt 0){ [string](Get-GameImagePath -ProcessId $fg) }else{ '' }) -FullScreen (Test-ForegroundFullScreen)
+            $pids=[int[]]@($hits | ForEach-Object { [int]$_.ProcessId })   # every running game, for leaving them alone
             $c=Select-GameHit -Hits $hits.ToArray() -ForegroundPid $fg
             # Q-019 (CEO, 22 Dec 2026): "Detect games automatically" is off. A game YUMRAM knows by name is not "detected": only
             # its process number is passed on (QuietPid), so it isn't trimmed or disturbed. Its name never leaves this place.
-            if($null -ne $c -and -not $byFolder){ return [pscustomobject]@{ProcessId=0;ProcessName=$null;Title='';Detected=$false;Local=$false;QuietPid=[int]$c.ProcessId} }
+            if($null -ne $c -and -not $byFolder){ return [pscustomobject]@{ProcessId=0;ProcessName=$null;Title='';Detected=$false;Local=$false;QuietPid=[int]$c.ProcessId;Pids=$pids;Idle=$idle} }
             # 5.28.9 (CEO, #78): Local = an Unreal "-Shipping" program found only by its name (no store library title) - it is
             # tracked on this PC but never shared. Update-YumGameState (Core\Games.ps1) makes the final choice: shared only
             # with a store library title or when YUMRAM knows the game.
-            if($null -ne $c){ return [pscustomobject]@{ProcessId=[int]$c.ProcessId;ProcessName=[string]$c.ProcessName;Title=[string]$c.Title;Detected=$true;Local=([string]::IsNullOrWhiteSpace([string]$c.Title) -and [string]$c.ProcessName -match '(?i)-(Win64|WinGDK)-Shipping$')} }
+            if($null -ne $c){ return [pscustomobject]@{ProcessId=[int]$c.ProcessId;ProcessName=[string]$c.ProcessName;Title=[string]$c.Title;Detected=$true;Local=([string]::IsNullOrWhiteSpace([string]$c.Title) -and [string]$c.ProcessName -match '(?i)-(Win64|WinGDK)-Shipping$');Pids=$pids;Idle=$idle} }
         }
     } catch {}
     return [pscustomobject]@{ProcessId=0;ProcessName=$null;Title='';Detected=$false;Local=$false}
@@ -304,6 +350,27 @@ public static class YumRamNative {
         Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class YumRamForegroundNative { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId); }
+"@
+    }
+    if(-not ('YumRamFullScreen' -as [type])){
+        Add-Type @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class YumRamFullScreen {
+  [StructLayout(LayoutKind.Sequential)] struct Rect { public int L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] struct MonitorInfo { public int Size; public Rect Monitor; public Rect Work; public uint Flags; }
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MonitorInfo i);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  public static bool IsFullScreen() {
+    IntPtr h = GetForegroundWindow(); if (h == IntPtr.Zero) return false;
+    var c = new StringBuilder(64); GetClassName(h, c, c.Capacity); string n = c.ToString(); if (n == "Progman" || n == "WorkerW") return false;
+    Rect r; if (!GetWindowRect(h, out r)) return false;
+    var i = new MonitorInfo(); i.Size = Marshal.SizeOf(typeof(MonitorInfo)); if (!GetMonitorInfo(MonitorFromWindow(h, 2), ref i)) return false;
+    return r.L <= i.Monitor.L && r.T <= i.Monitor.T && r.R >= i.Monitor.R && r.B >= i.Monitor.B;
+  }
+}
 "@
     }
 } catch { Fail-Worker $_.Exception }

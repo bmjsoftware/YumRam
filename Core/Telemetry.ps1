@@ -128,6 +128,13 @@ function Get-YumGamePidToProtect {
     return 0
 }
 
+function Test-YumRunningGamePid {
+    # $true for every running game, not only the one YUMRAM follows: with two games open neither is trimmed or slowed down.
+    param([int]$Id,$Snapshot=$script:Yum.Snapshot)
+    try{ if($Id -gt 0 -and $null -ne $Snapshot -and $null -ne $Snapshot.Game -and $null -ne $Snapshot.Game.PSObject.Properties['Pids']){ return (@($Snapshot.Game.Pids) -contains $Id) } }catch{}
+    return $false
+}
+
 function Start-YumGameWatch {
     if($null -ne $script:Yum['GameWatchPowerShell'] -or $null -ne $script:Yum.TelemetryTimer){ return }
     $script:Yum['GameLookSince']=Get-Date

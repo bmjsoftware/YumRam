@@ -91,7 +91,7 @@ function Test-YumShareNoticeMoment {
     # 5.29.1: a calm moment for the notice - YUMRAM's window is on screen (not hidden, not minimized) and no game runs.
     $w=$script:Yum.Window
     if($null -eq $w -or -not $w.IsVisible -or $w.WindowState -eq [System.Windows.WindowState]::Minimized){ return $false }
-    return ($null -eq $script:Yum.GameSession -and -not [bool]$script:Yum['QuietGameRunning'])
+    return (-not (Test-YumGamePlaying))
 }
 
 function Set-YumShareNoticeShown {
@@ -751,7 +751,7 @@ function Invoke-YumCommunityAfterGame {
                 if(-not [bool]$script:Yum['CommunityReAskLogged']){ $script:Yum['CommunityReAskLogged']=$true; try{ Write-YumLog 'Community: game results not shared - the 5.28.9 update turned sharing off until you answer (it asks when its window is open).' }catch{} }
                 return $false
             }
-            if($null -ne $script:Yum.GameSession -or [bool]$script:Yum['QuietGameRunning']){ return $false }
+            if(Test-YumGamePlaying){ return $false }
             $p=Get-YumSharePayloads
             [void](Show-YumCommunityShareDialog -Reason $script:YumShareOffByUpdateReason -Games $p.Games -Bench $p.Bench)
             return $true
@@ -763,7 +763,7 @@ function Invoke-YumCommunityAfterGame {
         if(@(Get-YumGameSessionsForSharing).Count -lt 3){ return $true }
         $w=$script:Yum.Window
         if($null -eq $w -or -not $w.IsVisible -or $w.WindowState -eq [System.Windows.WindowState]::Minimized){ return $false }
-        if($null -ne $script:Yum.GameSession -or [bool]$script:Yum['QuietGameRunning']){ return $false }
+        if(Test-YumGamePlaying){ return $false }
         $p=Get-YumSharePayloads
         [void](Show-YumCommunityShareDialog -Reason 'You have played a few games with YUMRAM.' -Games $p.Games -Bench $p.Bench)
         return $true

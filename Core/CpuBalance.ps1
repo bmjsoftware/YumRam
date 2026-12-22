@@ -252,7 +252,7 @@ function Test-YumCpuBalanceEligible {
     # Pure policy check (unit-tested). $P: Name, Id, SessionId, Priority, Path.
     param($P,[int]$ForegroundPid,[string]$ForegroundName,[int]$GamePid,$Settings)
     $n=([string]$P.Name).ToLowerInvariant()
-    if([int]$P.Id -le 4 -or [int]$P.Id -eq $PID -or [int]$P.Id -eq $ForegroundPid -or ($GamePid -gt 0 -and [int]$P.Id -eq $GamePid)){return 'protected-id'}
+    if([int]$P.Id -le 4 -or [int]$P.Id -eq $PID -or [int]$P.Id -eq $ForegroundPid -or ($GamePid -gt 0 -and [int]$P.Id -eq $GamePid) -or (Test-YumRunningGamePid -Id ([int]$P.Id))){return 'protected-id'}
     if($ForegroundName -and $n -eq $ForegroundName.ToLowerInvariant()){return 'same app as foreground'}
     if([int]$P.SessionId -eq 0){return 'service'}
     try{ $gc=$script:Yum['GameCpu']; if($null -ne $gc -and $gc.Pids.ContainsKey([int]$P.Id)){return 'per-game CPU profile'} }catch{}   # 5.28.4 (#13): the profile owns it

@@ -754,6 +754,7 @@ function Test-YumGameRamHold {
     #  - below it: at most one top-up every GameTopUpMinutes (3).
     param($Snapshot)
     try{
+        if([bool]$script:Yum['GameIdle']){ return $false }   # 5.29.3: the game is only open, nobody plays it
         $s=$script:Yum.GameSession
         $quiet=($null -eq $s -and [bool]$script:Yum['QuietGameRunning'])   # Q-019: detection off - no goal is measured, only the pace stays
         if(($null -eq $s -and -not $quiet) -or $null -eq $Snapshot -or $null -eq $Snapshot.Memory){ return $false }

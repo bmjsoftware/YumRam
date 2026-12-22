@@ -974,7 +974,7 @@ public static class YumAppIdle {
 function Test-YumAutoAppUpdateConditions {
     # @{Ok;Reason}. Only while you are away, on mains power, not during a game, no restart or other installation waiting.
     param([int]$IdleMinutes=10)
-    try{ if([bool]$script:Yum['QuietGameRunning'] -or ($script:Yum.Snapshot -and $script:Yum.Snapshot.Game -and [bool]$script:Yum.Snapshot.Game.Detected)){ return [pscustomobject]@{Ok=$false;Reason='a game is running'} } }catch{}
+    try{ if(-not [bool]$script:Yum['GameIdle'] -and ([bool]$script:Yum['QuietGameRunning'] -or ($script:Yum.Snapshot -and $script:Yum.Snapshot.Game -and [bool]$script:Yum.Snapshot.Game.Detected))){ return [pscustomobject]@{Ok=$false;Reason='a game is running'} } }catch{}
     $idle=Get-YumIdleSeconds; if($idle -lt 0 -or $idle -lt $IdleMinutes*60){ return [pscustomobject]@{Ok=$false;Reason='you are using the PC'} }
     try{ Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue; if([string][System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq 'Offline'){ return [pscustomobject]@{Ok=$false;Reason='on battery'} } }catch{}
     try{ if(Get-Command Test-YumRestartPending -ErrorAction SilentlyContinue){ if(Test-YumRestartPending){ return [pscustomobject]@{Ok=$false;Reason='Windows waits for a restart'} } } }catch{}

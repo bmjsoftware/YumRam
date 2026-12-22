@@ -817,7 +817,7 @@ function Invoke-YumSecurityAction {
                 $on=-not ($script:Yum.Config['GuardEnabled'] -ne $false)
                 $script:Yum.Config['GuardEnabled']=$on; [void](Save-YumConfig)
                 if($on){ $script:Yum.GuardKnown=@{}; $script:Yum['GuardOnAt']=Get-Date }   # start fresh: what is already running is not re-checked
-                $msg=$(if($on){'YUMRAM Guard is on - programs are checked within a few seconds of starting (during a game, once it closes)'}else{'YUMRAM Guard is off'})
+                $msg=$(if($on){'YUMRAM Guard is on - programs are checked within a few seconds of starting (while you play a game, afterwards)'}else{'YUMRAM Guard is off'})
                 $ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}; try{ Write-YumLog $msg }catch{}
                 [void](Update-YumSecurityLive -State $State -Force); Update-YumSecurityExplanation -State $State
             }
@@ -1603,7 +1603,7 @@ function ConvertTo-YumGuardRows {
         'Off'          { 'Off: new files and starting programs are not checked.' }
         default        { Get-YumRealtimeStateText -State $rt }
     }
-    if($rt -in 'On','ProgramsOnly' -and (Test-YumGameQuiet)){ $what+=' A game is running: files and programs that arrive now are checked once it closes.' }
+    if($rt -in 'On','ProgramsOnly' -and (Test-YumGameQuiet)){ $what+=' A game is running: files and programs that arrive now are checked once it closes, or once it has been in the background for 15 minutes.' }
     if($rt -in 'Stopped','FilesStopped'){ $rows+=New-YumSecurityRow 'Protection' 'YUMRAM Guard' $state $what $adv 'restartapp' 'Restart YUMRAM' }
     else { $rows+=New-YumSecurityRow 'Protection' 'YUMRAM Guard' $state $what $adv 'guardtoggle' $(if($on){'Turn Guard off'}else{'Turn Guard on'}) }
     # 5.27.7 (user: the list looked unprofessional with many alerts): the same file started again is one line, and only
