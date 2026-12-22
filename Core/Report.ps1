@@ -3,9 +3,10 @@
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 # 5.13: "Report a problem" (About page and tray menu).
 # Opens GitHub's bug-report form in the browser with the details filled in: YUMRAM version, administrator
-# mode, Windows version, CPU, RAM and the last lines of YUMRAM.log. Nothing is sent by YUMRAM itself: the
-# person sees everything on the GitHub page, can edit or delete it, and only their own "Create" click posts
-# it (a GitHub account is needed). Your user name, PC name and user-folder path are replaced in the log.
+# mode, Windows version, CPU, RAM and the last lines of YUMRAM.log. The details are part of the address that is opened,
+# so GitHub receives them when its page opens. 5.29.3 (Q-100): that is why YUMRAM shows them first, and opens the page
+# only when the person says so, with the text as they left it. Only their own "Create" click makes it public
+# (a GitHub account is needed). Your user name, PC name and user-folder path are replaced in the log.
 # Issues opened this way start with "[From app]" so they are easy to find and triage.
 
 function Protect-YumReportText {
@@ -131,13 +132,14 @@ function Get-YumReportText {
 
 function Open-YumReportProblem {
     try{
-        $d=Get-YumReportDetails
-        $url=Get-YumReportUrl -Details $d
-        # 5.28.9 (TODO 185): sending on GitHub needs a free GitHub account - said plainly, and the report is copied too.
+        # Shown first (UI\Dialogs.ps1). No window, no details: then the empty form opens.
+        $d=Show-YumReportCheck -Details (Get-YumReportDetails)
+        if($null -eq $d){ try{Write-YumLog 'Report a problem: closed without opening GitHub. Nothing left this PC.'}catch{}; return $false }
+        $url=Get-YumReportUrl -Details $d        # 5.28.9 (TODO 185): sending on GitHub needs a free GitHub account - said plainly, and the report is copied too.
         $copied=$false; try{ Set-Clipboard -Value (Get-YumReportText -Details $d); $copied=$true }catch{}
         Start-Process $url
         try{ if(Get-Command Show-YumToast -ErrorAction SilentlyContinue){ Show-YumToast -Seconds 10 -Text $(if($copied){'The report form is open in your browser. Sending it there needs a free GitHub account - the report is also copied, so you can paste it into an e-mail to bmjsoftware@gmail.com instead (E-mail a problem).'}else{'The report form is open in your browser. Sending it there needs a free GitHub account.'}) } }catch{}
-        try{Write-YumLog 'Report a problem: opened the GitHub bug-report form in the browser (nothing is sent until you press Create).'}catch{}
+        try{Write-YumLog 'Report a problem: opened GitHub''s bug-report form in the browser with the report you checked (it is public only after you press Create).'}catch{}
         return $true
     }catch{
         try{Write-YumLogException -Context 'Report a problem failed' -Exception $_.Exception}catch{}

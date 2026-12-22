@@ -1,0 +1,23 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- 5.29.3 (Q-100): "Report a problem" shows the report before GitHub's page is opened, because GitHub receives it then.
+     Names used by New-YumReportCheckWindow in UI\Dialogs.ps1: About, Pc, Log, Open, Cancel. -->
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="YUMRAM - Report a problem" Width="680" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14" UseLayoutRounding="True">
+  <StackPanel Margin="22,18,22,16">
+    <TextBlock Text="Check your report first" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+    <TextBlock TextWrapping="Wrap" LineHeight="20" Margin="0,8,0,0"
+               Text="GitHub receives the text below as soon as its page opens. Other people can see it only after you press Create there. Change or delete anything you don't want to send."/>
+    <TextBlock x:Name="About" TextWrapping="Wrap" Foreground="{StaticResource TextMuted}" Margin="0,12,0,0"/>
+    <TextBlock Text="About this PC" FontWeight="SemiBold" Margin="0,12,0,4"/>
+    <TextBox x:Name="Pc" AutomationProperties.Name="About this PC, you can change it" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="130" Padding="6,4" VerticalScrollBarVisibility="Auto"/>
+    <TextBlock Text="Last lines of the YUMRAM log" FontWeight="SemiBold" Margin="0,12,0,4"/>
+    <TextBox x:Name="Log" AutomationProperties.Name="Last lines of the log, you can change them" AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Consolas" FontSize="12" Height="190" Padding="6,4" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+    <TextBlock FontSize="12" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,8,0,0"
+               Text="Your user name, PC name and the names of your own folders are already taken out. Sending on GitHub needs a free account there."/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+      <Button x:Name="Open" Content="Open GitHub with this report" Style="{StaticResource PrimaryButton}" MinWidth="120" Margin="0,0,8,0"/>
+      <Button x:Name="Cancel" Content="Cancel" Style="{StaticResource GhostButton}" MinWidth="80" IsCancel="True"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

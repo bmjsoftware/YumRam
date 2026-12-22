@@ -81,7 +81,7 @@ function Initialize-YumTray {
     $vpnOff.Add_Click({ try{ Invoke-YumVpnReconnectFromTray -Action wgdisconnect }catch{ Write-YumLogException -Context 'Tray VPN off failed' -Exception $_.Exception } })
     $script:Yum['TrayMenuVpnOff']=$vpnOff
     [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
-    $report=$menu.Items.Add('Report a problem…');$report.ToolTipText='Opens the GitHub bug form in your browser, filled in (no user or PC names). Nothing is posted until you press Create.'
+    $report=$menu.Items.Add('Report a problem…');$report.ToolTipText='Shows you the report first (no user or PC names in it), then opens GitHub''s form in your browser, filled in. It is public only after you press Create there.'
     $report.Add_Click({ [void](Open-YumReportProblem) })
     $mail=$menu.Items.Add('E-mail a problem…');$mail.ToolTipText='Opens your mail program addressed to bmjsoftware@gmail.com, with the report copied to paste in. No account needed; nothing is sent until you press Send.'
     $mail.Add_Click({ [void](Open-YumReportEmail) })
