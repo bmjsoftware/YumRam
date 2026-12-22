@@ -1,0 +1,76 @@
+name: startparts
+
+# One-off (never merged), 22 Dec 2026: which piece of YUMRAM's start sets off Defender's alert on GitHub's own program?
+# piece, watched from outside; the piece is closed after 3 minutes. Never a pass for anything.
+# See .github/realtime/silence.ps1 and recorder.ps1. Runs with a feature off never count as a pass for the default setup.
+on:
+  push:
+    branches: [ 'pr/check-start' ]
+
+permissions:
+  contents: read
+  actions: read
+  statuses: write   # the job log goes silent, so the main lines are also saved with the commit
+
+jobs:
+  watch:
+    name: ${{ matrix.mode }}, protection ${{ matrix.protection }}, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: 'windows-2025', protection: 'on', mode: 'part-load' }
+          - { os: 'windows-2022', protection: 'on', mode: 'part-load' }
+          - { os: 'windows-2025', protection: 'on', mode: 'part-open' }
+          - { os: 'windows-2022', protection: 'on', mode: 'part-open' }
+          - { os: 'windows-2025', protection: 'on', mode: 'part-identity' }
+          - { os: 'windows-2022', protection: 'on', mode: 'part-identity' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v5.29.0
+          path: v5290
+          persist-credentials: false
+      - name: One piece of the published 5.29.0, watched from outside
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ matrix.mode }}
+          PROTECTION: ${{ matrix.protection }}
+          CONTEXT: ${{ matrix.mode }} ${{ matrix.protection }} ${{ matrix.os }}
+        run: |
+          $env:RELAY_TOKEN = $env:GH_TOKEN
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\silence.ps1 -Mode $env:MODE -Protection $env:PROTECTION -Source "$env:GITHUB_WORKSPACE\v5290" -Folder "$env:RUNNER_TEMP\si" -Context $env:CONTEXT
+          exit $LASTEXITCODE
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: parts-${{ matrix.mode }}-${{ matrix.protection }}-${{ matrix.os }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\si\recorder.txt
+            ${{ runner.temp }}\si\YUMRAM\YUMRAM.log
+
+
+  note:
+    name: The scanner with only YUMRAM's own rules
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v5.29.0
+          path: v5290
+          persist-credentials: false
+      - name: Name the problem
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\engine-note.ps1 -Source "$env:GITHUB_WORKSPACE\v5290"

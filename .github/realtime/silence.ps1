@@ -1,7 +1,7 @@
 ﻿# One-off (never merged), 22 Dec 2026: what makes GitHub's test machine go silent after YUMRAM starts? Installs and starts the
 # published 5.29.0 with one feature switched off at a time (QA's list), and lets recorder.ps1 watch from outside GitHub's
 # own programs. Runs with a feature off never count as a pass for the default setup.
-param([string]$Mode, [string]$Protection, [string]$Setup, [string]$Folder, [string]$Context, [int]$CloseAfter = 180, [int]$Seconds = 480)
+param([string]$Mode, [string]$Source, [string]$Protection, [string]$Setup, [string]$Folder, [string]$Context, [int]$CloseAfter = 180, [int]$Seconds = 480)
 $ErrorActionPreference = 'Continue'
 if ([string]$env:GITHUB_ACTIONS -ne 'true') { throw 'This runs only on a GitHub Actions machine, never on a PC.' }
 New-Item -ItemType Directory $Folder -Force | Out-Null
@@ -37,7 +37,14 @@ Start-ScheduledTask -TaskName 'realtime-recorder'
 $w = 0; while (-not (Test-Path "$Folder\recorder.txt") -and $w -lt 30) { Start-Sleep 1; $w++ }
 Say ('recorder writing: {0}' -f (Test-Path "$Folder\recorder.txt"))
 
-if ($Mode -notlike 'none*') {
+if ($Mode -like 'part-*') {
+  # One piece of 5.29.0's own code by itself, no window and no installation (part.ps1).
+  New-Item -ItemType Directory $dir -Force | Out-Null
+  Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'part.ps1'), '-Source', $Source, '-Folder', $dir, '-Part', ($Mode -replace '^part-', '') -WindowStyle Hidden
+  Set-Content -LiteralPath "$Folder\yumram-started.txt" -Value (Get-Date -Format o)
+  Say 'the piece started'
+}
+elseif ($Mode -notlike 'none*') {
   if ($Mode -eq 'user') {
     # An account that exists only on this throw-away machine; its password is made here and never shown.
     $word = ConvertTo-SecureString ([guid]::NewGuid().ToString('N') + 'aA1!') -AsPlainText -Force
