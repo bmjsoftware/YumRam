@@ -117,6 +117,37 @@ function Test-YumShareOffByUpdate {
     }catch{ return $false }
 }
 
+function Get-YumOnlineLookupsQuestion {
+    # What the one-time question about online lookups says: why it is asked, what is sent and to whom. Pure.
+    return @'
+This was on. In earlier versions, Reset in Settings could turn it on without telling you. So YUMRAM turned it off, and nothing is looked up until you answer.
+
+When it is on, only for programs YUMRAM can't identify on this PC:
+• What's on my PC sends the program, publisher and product name to Bing (Microsoft), then opens up to 4 of the most trustworthy result pages. Those sites see a visit from YUMRAM.
+• "Look it up" in Uninstall programs sends the name and publisher to Pollinations.ai (a free automated text service), then to Wikipedia.
+
+No files, no ID and no account are sent. When it is off, YUMRAM still names the programs it can identify on this PC.
+
+You can change this at any time in Settings > Privacy and data.
+'@
+}
+
+function Request-YumOnlineLookupsAnswer {
+    # 5.29.3 (Q-038, CEO): asked once, when YUMRAM's window is on screen and no game runs. Closing the window means no.
+    # Returns $true when it asked.
+    if(-not $script:Yum.Config.Contains('OnlineLookupsAsk')){ return $false }
+    if([bool]$script:Yum.Config['EnableOnlineResearch']){ $script:Yum.Config.Remove('OnlineLookupsAsk'); [void](Save-YumConfig); return $false }   # turned on in Settings or setup meanwhile
+    if([bool]$script:Yum['OnlineLookupsAsking'] -or -not (Test-YumShareNoticeMoment)){ return $false }
+    $script:Yum['OnlineLookupsAsking']=$true
+    try{
+        $a=Show-YumConfirmOption -Title 'YUMRAM - Privacy' -Heading 'Look up unknown programs online?' -Message (Get-YumOnlineLookupsQuestion) -OkText 'Turn it on' -CancelText 'Leave it off' -DefaultCancel
+        $yes=($null -ne $a -and [bool]$a.Ok)
+        $script:Yum.Config.Remove('OnlineLookupsAsk'); Update-YumConfigValue -Name EnableOnlineResearch -Value $yes
+        try{ Write-YumLog ('Looking up unknown programs online: asked once after the update, answer: {0}.' -f $(if($yes){'on'}else{'off'})) }catch{}
+    }finally{ $script:Yum['OnlineLookupsAsking']=$false }
+    return $true
+}
+
 function Request-YumShareReAskAtStart {
     # 5.29.0 (CEO, friends' sharing): the one-time question was only asked right after a new game, with the window open,
     # in the same run - someone who keeps YUMRAM in the tray never saw it, and nothing was ever sent while Settings said

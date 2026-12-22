@@ -691,6 +691,7 @@ function Initialize-YumConfig {
     # 5.28.9 (owner, CEO), once: the two game-sharing switches became one (Convert-YumShareSwitches).
     Convert-YumShareSwitches -Config $script:Yum.Config
     Import-YumInstallChoices
+    Set-YumOnlineLookupsCheck -Config $script:Yum.Config -Existing $loaded
     $versionPath=Join-Path $script:Yum.Root 'VERSION'
     $runtimeVersion=''
     if(Test-Path -LiteralPath $versionPath){try{$candidateVersion=(Get-Content -LiteralPath $versionPath -Raw -ErrorAction Stop).Trim();if($candidateVersion -match '^\d+\.\d+\.\d+(-r\d{1,4})?$'){$runtimeVersion=$candidateVersion}}catch{}}
@@ -709,6 +710,16 @@ function Initialize-YumConfig {
     if ([string]::IsNullOrWhiteSpace($dbName)) { $dbName = 'intelligence-db.json' }
     $script:Yum.IntelligenceDbFile = Join-Path $script:Yum.ConfigDirectory $dbName
     [void](Save-YumConfig)
+}
+
+function Set-YumOnlineLookupsCheck {
+    # 5.29.3 (Q-038, CEO), once per config: Reset in Settings could turn "Look up unknown programs online" on without a word, so
+    # a saved "on" may not be the person's choice. It goes off, and YUMRAM asks once (Request-YumOnlineLookupsAnswer,
+    # UI\CommunityDialog.ps1); nothing is looked up before the answer. A new install keeps what was ticked in setup.
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config,[bool]$Existing)
+    if($Config.Contains('OnlineLookupsCheck5293')){ return }
+    $Config['OnlineLookupsCheck5293']=$true
+    if($Existing -and [bool]$Config['EnableOnlineResearch']){ $Config['EnableOnlineResearch']=$false; $Config['OnlineLookupsAsk']=$true }
 }
 
 function Convert-YumShareSwitches {

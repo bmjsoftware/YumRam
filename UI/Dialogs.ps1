@@ -22,7 +22,7 @@ function Show-YumMessage {
 function Show-YumConfirmOption {
     # 5.28.4 (GitHub #21): a question with one tick box. Returns @{Ok=$true/$false; Checked=$true/$false}.
     # Falls back to Windows' message box (tick box on) if the window cannot be built.
-    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message,[string]$Option,[string]$OptionNote='',[bool]$Checked=$true,[string]$OkText='OK',[string]$CancelText='',[switch]$Warning)   # 5.28.7: no -Option = a plain two-button question
+    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message,[string]$Option,[string]$OptionNote='',[bool]$Checked=$true,[string]$OkText='OK',[string]$CancelText='',[switch]$Warning,[switch]$DefaultCancel)   # 5.28.7: no -Option = a plain two-button question; 5.29.3: -DefaultCancel = Enter alone never says yes
     try{
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ConfirmOption.xaml')
         $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
@@ -36,12 +36,13 @@ function Show-YumConfirmOption {
         if($Warning){ $i=$w.FindName('Icon'); $i.Text=[string][char]0xE7BA; try{ $i.Foreground=$w.FindResource('Warning') }catch{} }
         $ok=$w.FindName('Ok'); $ok.Content=$OkText; $ok.Tag=$w
         $ok.Add_Click({param($s,$e) $s.Tag.DialogResult=$true })
+        if($DefaultCancel){ $ok.IsDefault=$false; $no=$w.FindName('Cancel'); $no.IsDefault=$true; [void]$no.Focus() }
         try{ $w.Owner=$script:Yum.Window }catch{}
         $res=$w.ShowDialog()
         return [pscustomobject]@{Ok=[bool]$res;Checked=[bool]$w.FindName('Option').IsChecked}
     }catch{
         try{ Write-YumLogException -Context 'Question window failed' -Exception $_.Exception }catch{}
-        $a=[System.Windows.MessageBox]::Show($script:Yum.Window,(($Heading,$Message,$Option) -join "`n`n"),$Title,[System.Windows.MessageBoxButton]::OKCancel,$(if($Warning){[System.Windows.MessageBoxImage]::Warning}else{[System.Windows.MessageBoxImage]::Question}))
+        $a=[System.Windows.MessageBox]::Show($script:Yum.Window,(($Heading,$Message,$Option) -join "`n`n"),$Title,[System.Windows.MessageBoxButton]::OKCancel,$(if($Warning){[System.Windows.MessageBoxImage]::Warning}else{[System.Windows.MessageBoxImage]::Question}),$(if($DefaultCancel){[System.Windows.MessageBoxResult]::Cancel}else{[System.Windows.MessageBoxResult]::OK}))
         return [pscustomobject]@{Ok=($a -eq [System.Windows.MessageBoxResult]::OK);Checked=$Checked}
     }
 }
