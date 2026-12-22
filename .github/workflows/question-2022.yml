@@ -1,0 +1,71 @@
+# One-off (never merged), 22 Dec 2026, asked for by QA and the CEO (Q-021, Q-022): QA's own GuardStatus5290.ps1, unchanged,
+# with 5.29.3 built here from pull request 123 (292a4f53aaca5dcd2594de15914752307a1f89f4). Nothing of it is published.
+name: question-2022
+on:
+  push:
+    branches: [ pr/check-question ]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build 5.29.3
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 292a4f53aaca5dcd2594de15914752307a1f89f4
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -OutDir built
+          if ($LASTEXITCODE -ne 0) { throw 'The build failed' }
+          Get-FileHash built\YUMRAM-Setup-5.29.3.exe | Format-List
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup
+          retention-days: 7
+          if-no-files-found: error
+          path: built/YUMRAM-Setup-5.29.3.exe
+
+  look:
+    name: ${{ matrix.mode }} ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022 ]
+        mode: [ Question ]
+        include:
+          - { mode: Question, starts: 1 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: setup
+          path: setup
+      - name: QA's script, unchanged
+        shell: powershell
+        run: |
+          $h = (Get-FileHash .github\realtime\GuardStatus5290.ps1).Hash
+          "SHA-256 $h"
+          if ($h -notlike 'C896C4163D37*') { throw 'This is not the file QA handed over' }
+      - name: Look at the guard and the Security page
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\GuardStatus5290.ps1 -Out "$env:RUNNER_TEMP\gs" -Setup "$env:GITHUB_WORKSPACE\setup\YUMRAM-Setup-5.29.3.exe" -Version 5.29.3 -Mode ${{ matrix.mode }} -Starts ${{ matrix.starts }} ${{ matrix.more }}
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: question-${{ matrix.mode }}-${{ matrix.os }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/gs/guard-status.txt
+            ${{ runner.temp }}/gs/YUMRAM.log
