@@ -154,7 +154,7 @@ function New-YumDnsRow {
     $list=(@($Bench.Results | ForEach-Object { '{0} - {1}' -f $_.Name,$(if([int]$_.Ms -lt 0){'no answer'}else{'{0} ms' -f $_.Ms}) }) -join "`n")
     $vpnNote=if($Bench.Vpn){"`n`nA VPN is connected: while it is on, the VPN answers your lookups (that is good for privacy). A change here applies to {0} - used whenever the VPN is off." -f $(if($Bench.Adapter){$Bench.Adapter.Alias}else{'your network'})}else{''}
     if($null -eq $cur -or $null -eq $best){
-        return New-YumSecurityRow -Area 'Network' -Name 'DNS speed: could not test' -State 'Info' -Text 'Your DNS did not answer the test lookups (offline, or a firewall blocks direct lookups).' -Advice ($list+$vpnNote) -Action 'dnstest' -ActionText 'Test again' -Data ([pscustomobject]@{Bench=$Bench;Undo=$undo})
+        return New-YumSecurityRow -NotMade -Area 'Network' -Name 'DNS speed: could not test' -State 'Info' -Text 'Your DNS did not answer the test lookups (offline, or a firewall blocks direct lookups).' -Advice ($list+$vpnNote) -Action 'dnstest' -ActionText 'Test again' -Data ([pscustomobject]@{Bench=$Bench;Undo=$undo})
     }
     $faster=(-not $best.Current) -and ([int]$cur.Ms -ge 1.25*[int]$best.Ms) -and (([int]$cur.Ms-[int]$best.Ms) -ge 15)
     $name=if($faster){ 'DNS: {0} answers in {1} ms - {2} takes {3} ms' -f $cur.Name,$cur.Ms,$best.Name,$best.Ms }else{ 'DNS is fast: {0} answers in {1} ms' -f $cur.Name,$cur.Ms }

@@ -34,10 +34,11 @@ $script:YumSecurityAdvice=[ordered]@{
     Vpn='A VPN hides your traffic on public Wi-Fi and from your internet provider. YUMRAM has its own free VPN - no account, no data cap - on the VPN page: one click connects.'
 }
 function New-YumSecurityRow {
-    param([string]$Area,[string]$Name,[string]$State,[string]$Text,[string]$Advice='',[string]$Action='',[string]$ActionText='',$Data=$null,[string]$StateText='')
+    param([string]$Area,[string]$Name,[string]$State,[string]$Text,[string]$Advice='',[string]$Action='',[string]$ActionText='',$Data=$null,[string]$StateText='',[switch]$NotMade)
+    # NotMade (5.29.3, Q-064): the check gave no answer, so the simple view never counts it as fine.
     # State: Good / Warning / Bad / Info. Action: an id the page knows how to run (never runs by itself).
     if(-not $StateText){ $StateText=switch($State){'Good'{'Good'};'Warning'{'Worth a look'};'Bad'{'Fix this'};default{'Info'}} }
-    [pscustomobject]@{Area=$Area;Name=$Name;State=$State;Text=$Text;Advice=$Advice;Action=$Action;ActionText=$ActionText;Data=$Data;StateText=$StateText}
+    [pscustomobject]@{Area=$Area;Name=$Name;State=$State;Text=$Text;Advice=$Advice;Action=$Action;ActionText=$ActionText;Data=$Data;StateText=$StateText;NotMade=[bool]$NotMade}
 }
 
 
@@ -713,7 +714,7 @@ function ConvertTo-YumExtensionRows {
         $listed=@($all | Where-Object { $g.Name -ne 'Firefox' -and $BadIds.Contains([string]$_.Id) }).Count
         $side=@($all | Where-Object { -not $_.FromStore -and ($g.Name -eq 'Firefox' -or -not $BadIds.Contains([string]$_.Id)) })
         if($blind){
-            $rows+=New-YumSecurityRow 'Browser' ('{0}: could not check which extensions are installed' -f $g.Name) 'Info' ('YUMRAM could not read {0}''s own list of extensions. It shows the ones whose files are on this PC.' -f $g.Name) ('Some of them may be left over from earlier. Close {0} and press Check again.' -f $g.Name)
+            $rows+=New-YumSecurityRow -NotMade 'Browser' ('{0}: could not check which extensions are installed' -f $g.Name) 'Info' ('YUMRAM could not read {0}''s own list of extensions. It shows the ones whose files are on this PC.' -f $g.Name) ('Some of them may be left over from earlier. Close {0} and press Check again.' -f $g.Name)
         }
         if($all.Count){
             $names=(($all | Select-Object -First 8 | ForEach-Object { '{0}{1}' -f $_.Name,$(if([string](Get-YumJsonProp $_ 'State') -eq 'Off'){' (turned off)'}else{''}) }) -join ', ')+$(if($all.Count -gt 8){', …'}else{''})

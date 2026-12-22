@@ -44,8 +44,8 @@ function Update-YumBloatButtons {
 function Update-YumBloatSummary {
     param([hashtable]$State)
     $ui=$State.Ui
-    $ui.SumApps.Text=[string]@($State.Apps).Count
-    $ui.SumSuggest.Text=[string]@($State.Apps | Where-Object { $_.Suggest -eq 'Remove' }).Count
+    $ui.SumApps.Text=$(if($State['AppsUnread']){'?'}else{[string]@($State.Apps).Count})   # 5.29.3 (Q-064): not read is not 0
+    $ui.SumSuggest.Text=$(if($State['AppsUnread']){'?'}else{[string]@($State.Apps | Where-Object { $_.Suggest -eq 'Remove' }).Count})
     $ui.SumSettings.Text=[string]@($State.Settings | Where-Object { $_.State -ne 'Off' }).Count
     $hist=@(Get-YumBloatHistory)
     $ui.SumRemoved.Text=[string]$hist.Count
@@ -84,14 +84,16 @@ function Start-YumBloatScan {
     param([hashtable]$State,[string]$KeepKey='',[string]$Message='')
     $State.Ui.Details.Text='Reading the app list from Windows…'
     $State.KeepKey=$KeepKey;$State.AfterMessage=$Message
-    Start-YumBloatWork -State $State -Work { param($a) [pscustomobject]@{Apps=@(Get-YumWindowsBloatApps);Idle=@(Get-YumIdleServiceTweaks)} } -Argument $null -Done {
+    Start-YumBloatWork -State $State -Work { param($a) $l=Get-YumWindowsBloatList; [pscustomobject]@{Read=[bool]$l.Read;Apps=@($l.Apps);Idle=@(Get-YumIdleServiceTweaks)} } -Argument $null -Done {
         param($st,$res)
         $st.Busy=$false
         $r=@($res) | Select-Object -Last 1
         $st.IdleTweaks=if($r -and $null -ne $r.PSObject.Properties['Idle']){ @($r.Idle) }else{ @() }
-        Set-YumBloatAppRows -State $st -Rows $(if($r -and $null -ne $r.PSObject.Properties['Apps']){ @($r.Apps) }else{ @($res) }) -KeepKey ([string]$st.KeepKey)
+        # 5.29.3 (Q-064): no answer, or no app list from Windows, is said - never "0 apps".
+        $st['AppsUnread']=(-not $r -or $null -eq $r.PSObject.Properties['Read'] -or -not [bool]$r.Read)
+        Set-YumBloatAppRows -State $st -Rows $(if($r -and $null -ne $r.PSObject.Properties['Apps']){ @($r.Apps) }else{ @() }) -KeepKey ([string]$st.KeepKey)
         Update-YumBloatSettingsList -State $st
-        $st.Ui.Details.Text=if($st.AfterMessage){[string]$st.AfterMessage}else{('{0} preinstalled apps from YUMRAM''s list are on this PC  •  {1} ad and tip settings checked  •  {2:T}' -f @($st.Apps).Count,@($st.Settings).Count,(Get-Date))}
+        $st.Ui.Details.Text=if($st.AfterMessage){[string]$st.AfterMessage}elseif($st['AppsUnread']){'Windows gave YUMRAM no list of installed apps, so it can''t say which preinstalled ones are here. Press Check again.'}else{('{0} preinstalled apps from YUMRAM''s list are on this PC  •  {1} ad and tip settings checked  •  {2:T}' -f @($st.Apps).Count,@($st.Settings).Count,(Get-Date))}
         Update-YumBloatButtons -State $st
     }
 }

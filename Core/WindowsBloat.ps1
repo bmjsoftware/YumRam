@@ -305,12 +305,16 @@ function ConvertTo-YumBloatAppRows {
     return @($rows | Sort-Object @{Expression={if($_.Suggest -eq 'Remove'){0}else{1}}},Name)
 }
 
-function Get-YumWindowsBloatApps {
-    # Real scan. Provisioned packages are only readable as administrator.
-    $pk=@();try{ $pk=@(Get-AppxPackage -ErrorAction Stop) }catch{ try{Write-YumLog ('Windows bloat: app list unavailable: {0}' -f $_.Exception.Message)}catch{} }
+function Get-YumWindowsBloatList {
+    # Real scan: @{Read;Apps}. Provisioned packages are only readable as administrator.
+    # 5.29.3 (Q-064): Read=$false when Windows gave no app list (an error, or not one app: Windows itself always has some), so
+    # nobody takes an empty list for "nothing left".
+    $pk=@();try{ $pk=@(Get-AppxPackage -ErrorAction Stop | Where-Object { $null -ne $_ }) }catch{ try{Write-YumLog ('Windows bloat: app list unavailable: {0}' -f $_.Exception.Message)}catch{} }
     $prov=@();try{ if(Test-YumIsElevated){ $prov=@(Get-AppxProvisionedPackage -Online -ErrorAction Stop) } }catch{}
-    return @(ConvertTo-YumBloatAppRows -Packages $pk -Provisioned $prov)
+    return [pscustomobject]@{Read=($pk.Count -gt 0);Apps=@(ConvertTo-YumBloatAppRows -Packages $pk -Provisioned $prov)}
 }
+
+function Get-YumWindowsBloatApps { return @((Get-YumWindowsBloatList).Apps) }
 
 function Add-YumBloatHistory {
     param([object]$Entry)

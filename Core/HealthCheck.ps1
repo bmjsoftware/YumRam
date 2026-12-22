@@ -17,10 +17,17 @@ function Get-YumHealthPageName {
 }
 
 function New-YumHealthItem {
-    param([string]$Area,[string]$Name,[string]$State,[string]$Text,[string]$Advice='',[string]$Page='',[string]$StateText='',[int]$Count=0)
+    param([string]$Area,[string]$Name,[string]$State,[string]$Text,[string]$Advice='',[string]$Page='',[string]$StateText='',[int]$Count=0,[switch]$NotMade)
+    # NotMade (5.29.3, Q-064): this check gave no answer. Such a line never counts as fine.
     if(-not $StateText){ $StateText=switch($State){'Good'{'Good'};'Warning'{'Worth a look'};'Bad'{'Fix this'};default{'Info'}} }
     $pt=if($Page -and (Get-Command Get-YumPageTitle -ErrorAction SilentlyContinue)){ Get-YumPageTitle -Key $Page }else{ Get-YumHealthPageName -Key $Page }
-    [pscustomobject]@{Area=$Area;Name=$Name;State=$State;StateText=$StateText;Text=$Text;Advice=$Advice;Page=$Page;ActionText=$(if($Page){'Open {0} ›' -f $pt}else{''});Count=$Count;Known=$false;OriginalState=$State;OriginalStateText=$StateText;OriginalAdvice=$Advice}
+    [pscustomobject]@{Area=$Area;Name=$Name;State=$State;StateText=$StateText;Text=$Text;Advice=$Advice;Page=$Page;ActionText=$(if($Page){'Open {0} ›' -f $pt}else{''});Count=$Count;Known=$false;OriginalState=$State;OriginalStateText=$StateText;OriginalAdvice=$Advice;NotMade=[bool]$NotMade}
+}
+
+function Get-YumHealthNotMade {
+    # 5.29.3 (Q-064): the lines of checks that gave no answer (also on the Security page). Always an array.
+    param([object[]]$Items)
+    return ,@($Items | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['NotMade'] -and [bool]$_.NotMade })
 }
 
 function Get-YumHealthScore {
@@ -125,7 +132,7 @@ function Get-YumDriveHealthItem {
     elseif($d.Health -eq 'Unhealthy'){ New-YumHealthItem 'Hardware' ('Drive failing: {0}' -f $d.Name) 'Bad' $txt 'Windows reports this drive as failing. Copy anything important from it to another drive soon, then plan to replace it.' '' }
     elseif($d.Health -eq 'Warning' -or ($null -ne $d.Wear -and $d.Wear -ge 80)){ New-YumHealthItem 'Hardware' ('Drive wearing out: {0}' -f $d.Name) 'Warning' $txt 'Keep a backup of your files; consider replacing the drive in the next months.' '' }
     elseif($d.Health -eq 'Healthy'){ New-YumHealthItem 'Hardware' ('Drive healthy: {0}' -f $d.Name) 'Good' $txt '' '' }
-    else{ New-YumHealthItem 'Hardware' ('Drive health not known: {0}' -f $(if($dl){'{0} ({1})' -f $d.Name,$dl}else{$d.Name})) 'Info' $txt 'Windows can''t tell how healthy this drive is, so YUMRAM can''t either. Keep a backup of your files on another drive.' '' }
+    else{ New-YumHealthItem -NotMade 'Hardware' ('Drive health not known: {0}' -f $(if($dl){'{0} ({1})' -f $d.Name,$dl}else{$d.Name})) 'Info' $txt 'Windows can''t tell how healthy this drive is, so YUMRAM can''t either. Keep a backup of your files on another drive.' '' }
 }
 
 function Test-YumRestartPending {
@@ -213,17 +220,17 @@ function Get-YumHealthReport {
             $o=Get-YumOutdatedApps; $full=([bool]$o.Readable -and [bool]$o.Complete); $why=[string]$o.Note
             # 5.28.4 (#19): programs you put on hold ("Skip this version", "Never update this") do not count.
             try{ if(Get-Command Get-YumAppHold -ErrorAction SilentlyContinue){ $hl=@(Get-YumAppHolds); $o=[pscustomobject]@{Available=$o.Available;Apps=@(@($o.Apps) | Where-Object { $null -eq (Get-YumAppHold -App $_ -Holds $hl) })} } }catch{}
-            if(-not $o.Available){ New-YumHealthItem 'Updates' 'Program updates not checked' 'Info' 'winget (App Installer) is not installed.' '' 'Updates' }
+            if(-not $o.Available){ New-YumHealthItem 'Updates' 'Program updates not checked' 'Info' 'winget (App Installer) is not installed.' '' 'Updates' -NotMade }
             elseif(@($o.Apps).Count){ New-YumHealthItem 'Updates' ('{0} program update{1} waiting' -f @($o.Apps).Count,$(if(@($o.Apps).Count -eq 1){''}else{'s'})) $(if(@($o.Apps).Count -ge 10){'Bad'}else{'Warning'}) ((@($o.Apps) | Select-Object -First 4 | ForEach-Object Name) -join ', ') 'Old versions are how most attacks get in. Tick them on the Updates page and press Update selected.' 'Updates' -Count @($o.Apps).Count }
-            elseif(-not $full){ New-YumHealthItem 'Updates' 'Program updates not checked' 'Info' $(if($why){$why}else{'WinGet gave no answer YUMRAM could read.'}) 'Open Updates and press Check again.' 'Updates' }   # 5.29.3 (Q-034)
+            elseif(-not $full){ New-YumHealthItem 'Updates' 'Program updates not checked' 'Info' $(if($why){$why}else{'WinGet gave no answer YUMRAM could read.'}) 'Open Updates and press Check again.' 'Updates' -NotMade }   # 5.29.3 (Q-034)
             else{ New-YumHealthItem 'Updates' 'Programs are up to date' 'Good' 'winget found no newer versions.' '' 'Updates' }
         }
         & $add 'Drivers and firmware' {
             $w=Get-YumWindowsUpdateOffers
             $d=@($w.Items | Where-Object { $_.Kind -in 'Driver','Firmware' })
-            if(-not $w.Available){ New-YumHealthItem 'Updates' 'Driver updates not checked' 'Info' ([string]$w.Note) '' 'Updates' }
+            if(-not $w.Available){ New-YumHealthItem 'Updates' 'Driver updates not checked' 'Info' ([string]$w.Note) '' 'Updates' -NotMade }
             elseif($d.Count){ New-YumHealthItem 'Updates' ('{0} driver / firmware update{1} waiting' -f $d.Count,$(if($d.Count -eq 1){''}else{'s'})) 'Warning' (($d | Select-Object -First 2 | ForEach-Object Title) -join ', ') 'From the hardware makers, through Windows Update. Install the ones you pick on the Updates page.' 'Updates' -Count $d.Count }
-            elseif($w.PSObject.Properties['Complete'] -and -not [bool]$w.Complete){ New-YumHealthItem 'Updates' 'Driver updates not checked' 'Info' ([string]$w.Note) '' 'Updates' }
+            elseif($w.PSObject.Properties['Complete'] -and -not [bool]$w.Complete){ New-YumHealthItem 'Updates' 'Driver updates not checked' 'Info' ([string]$w.Note) '' 'Updates' -NotMade }
             else{ New-YumHealthItem 'Updates' 'Drivers are up to date' 'Good' 'Windows Update has no newer drivers or firmware for this PC.' '' 'Updates' }
         }
     }
@@ -236,7 +243,7 @@ function Get-YumHealthReport {
     & $add 'Drives' {
         $drives=@(Get-YumDriveHealth)
         foreach($d in $drives){ Get-YumDriveHealthItem -Drive $d }
-        if(-not $drives.Count){ New-YumHealthItem 'Hardware' 'Drive health not known' 'Info' 'Windows gave no information about the drives in this PC.' 'Keep a backup of your files on another drive.' '' }
+        if(-not $drives.Count){ New-YumHealthItem 'Hardware' 'Drive health not known' 'Info' 'Windows gave no information about the drives in this PC.' 'Keep a backup of your files on another drive.' '' -NotMade }
     }
     & $add 'Battery' {
         $bh=Get-YumBatteryHealth
@@ -258,10 +265,12 @@ function Get-YumHealthReport {
         else{ New-YumHealthItem 'Startup' 'Startup is lean' 'Good' 'Nothing YUMRAM would turn off starts with Windows.' '' 'Startup' }
     }
     & $add 'Windows bloat' {
-        $a=@(Get-YumWindowsBloatApps | Where-Object { $_.Suggest -eq 'Remove' })
+        # 5.29.3 (Q-064): no app list from Windows is not "no apps left".
+        $bl=Get-YumWindowsBloatList; $a=@($bl.Apps | Where-Object { $_.Suggest -eq 'Remove' })
+        if(-not $bl.Read){ New-YumHealthItem 'Windows' 'Preinstalled apps not checked' 'Info' 'Windows gave YUMRAM no list of installed apps.' 'Open Windows bloat and press Check again.' 'WindowsBloat' -NotMade }
         $t=@(Get-YumWindowsBloatTweakRows | Where-Object { $_.Suggest -eq 'Recommended' -and [string]$_.State -ne 'Off' -and -not ($_.Scope -eq 'Machine' -and -not (Test-YumIsElevated)) })
-        if($a.Count -or $t.Count){ New-YumHealthItem 'Windows' ('{0} preinstalled app{1}, {2} ad setting{3} on' -f $a.Count,$(if($a.Count -eq 1){''}else{'s'}),$t.Count,$(if($t.Count -eq 1){''}else{'s'})) 'Info' ((@($a | ForEach-Object Name)+@($t | ForEach-Object Name) | Select-Object -First 4) -join ', ') 'Remove the apps and turn off the ads in one go on the Windows bloat page - every setting can be undone exactly; removed apps come back from the Microsoft Store.' 'WindowsBloat' 'Optional' }
-        else{ New-YumHealthItem 'Windows' 'No Windows bloat left' 'Good' 'The preinstalled apps and ad settings YUMRAM knows are gone or off.' '' 'WindowsBloat' }
+        if($a.Count -or $t.Count){ New-YumHealthItem 'Windows' $(if($bl.Read){'{0} preinstalled app{1}, {2} ad setting{3} on' -f $a.Count,$(if($a.Count -eq 1){''}else{'s'}),$t.Count,$(if($t.Count -eq 1){''}else{'s'})}else{'{0} ad setting{1} on' -f $t.Count,$(if($t.Count -eq 1){''}else{'s'})}) 'Info' ((@($a | ForEach-Object Name)+@($t | ForEach-Object Name) | Select-Object -First 4) -join ', ') 'Remove the apps and turn off the ads in one go on the Windows bloat page - every setting can be undone exactly; removed apps come back from the Microsoft Store.' 'WindowsBloat' 'Optional' }
+        elseif($bl.Read){ New-YumHealthItem 'Windows' 'No Windows bloat left' 'Good' 'The preinstalled apps and ad settings YUMRAM knows are gone or off.' '' 'WindowsBloat' }
     }
     # 5.24.0 (user: "not bloat but unneeded processes doing nothing"): services for hardware this PC lacks, and
     # windowless programs that sit idle while holding memory.
@@ -296,7 +305,7 @@ function Get-YumHealthReport {
     foreach($c in $checks){
         if($Progress){ $Progress.Step=[string]$c.Step; if($Progress['Cancel']){ break } }
         try{ foreach($r in @(& $c.Do)){ if($null -ne $r){ $items.Add($r) } } }
-        catch{ $items.Add((New-YumHealthItem 'YUMRAM' ('{0}: not checked' -f $c.Step) 'Info' $_.Exception.Message)) }
+        catch{ $items.Add((New-YumHealthItem 'YUMRAM' ('{0}: not checked' -f $c.Step) 'Info' $_.Exception.Message -NotMade)) }
         if($Progress){ $Progress.Done=[int]$Progress.Done+1 }
     }
     $arr=@(Set-YumHealthKnownStates -Items $items.ToArray())   # 5.27.0: problems you marked as known do not lower the score

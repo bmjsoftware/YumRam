@@ -167,6 +167,7 @@
   and setup says so.
 - **A power cut during an update no longer leaves a mix of old and new files.** YUMRAM notices it at the next start, goes back
   to the version it kept, and tells you.
+- **Health check doesn't call something fine that it couldn't check.** When a check failed or gave no answer, the simple view counted it with the ones that are fine, and the top of the page said "All good". Such checks now have a line of their own with their names, and the page, the Overview and the message at the end say how many were not checked. "No Windows bloat left" and "0 apps" only show when Windows really gave a list of apps.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

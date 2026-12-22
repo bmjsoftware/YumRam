@@ -307,7 +307,6 @@ Get-YumBloatRegistryKey
 Get-YumBloatUndoPath
 Get-YumIdleProcesses
 Get-YumPresentDeviceClasses
-Get-YumWindowsBloatApps
 Open-YumBloatStorePage
 Read-YumBloatJson
 Test-YumBloatNeverRemove
@@ -410,14 +409,11 @@ Show-YumGameLaunches
 Show-YumGameLaunchInEditor
 Update-YumGameLaunchList
 # UI\HealthPage.ps1
-Get-YumHealthLast
 Get-YumHealthLastPath
 Get-YumNavCounts
 Get-YumViewMode
 Invoke-YumHealthAction
-Save-YumHealthLast
 Start-YumHealthCheck
-Update-YumHealthLink
 Update-YumNavBadges
 Update-YumViewModeButtons
 Show-YumStabilityChoice
@@ -548,4 +544,3 @@ Start-YumBloatWork
 Update-YumBloatButtons
 Update-YumBloatExplanation
 Update-YumBloatSettingsList
-Update-YumBloatSummary
