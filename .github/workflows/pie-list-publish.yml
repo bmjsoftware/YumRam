@@ -1,0 +1,51 @@
+# One-off, never merged (D-029): puts the tried extension list (today's minus Pie Adblock) on the "threat-db" release.
+# QA reviewed this file and passed the list (run 51125004701), CEO go 22 Dec 13:22, PR 135 merged first. It replaces one file,
+# yumram-extensions.txt. The rules package, its signature and its checksum are not touched, and that is checked afterwards.
+name: pie-list-publish
+on:
+  push:
+    branches: [ pr/pie-list-publish ]
+permissions:
+  contents: write
+  actions: read
+concurrency: threat-db
+env:
+  TRY_RUN: '51125004701'
+  OLD_LIST: 88d59df2d6b6d2a4734c3cb95f73e152f25d427e9845c5cb86cb8ff05c9883a7
+  NEW_LIST: e83bd1e6b479c1afc2193dd8c7b9f7daa0228d8836534556f8e821c1c5617677
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Take the tried file, check it, replace the one file, look again
+        run: |
+          set -euo pipefail
+          show() { gh api "repos/$GH_REPO/releases/tags/threat-db" --jq '.assets[] | "\(.name) \(.digest)"' | sort; }
+          gh run download "$TRY_RUN" --name extension-list-without-pie-windows-2025 --dir a
+          gh run download "$TRY_RUN" --name extension-list-without-pie-windows-2022 --dir b
+          echo "$NEW_LIST  a/yumram-extensions.txt" | sha256sum -c -
+          echo "$NEW_LIST  b/yumram-extensions.txt" | sha256sum -c -
+          show > before.txt; cat before.txt
+          grep -qx "yumram-extensions.txt sha256:$OLD_LIST" before.txt || { echo "The published list is not the expected one. Nothing changed."; exit 1; }
+          mkdir keep; gh release download threat-db --pattern yumram-extensions.txt --dir keep
+          echo "$OLD_LIST  keep/yumram-extensions.txt" | sha256sum -c -
+          put_back() { trap - ERR; echo "Putting the old list back"; for i in 1 2 3; do gh release upload threat-db keep/yumram-extensions.txt --clobber && break || sleep 10; done; show; exit 1; }
+          trap put_back ERR
+          gh release upload threat-db a/yumram-extensions.txt --clobber
+          show > after.txt; cat after.txt
+          grep -qx "yumram-extensions.txt sha256:$NEW_LIST" after.txt
+          diff <(grep -v '^yumram-extensions.txt ' before.txt) <(grep -v '^yumram-extensions.txt ' after.txt)
+          echo "Published. Only yumram-extensions.txt changed."
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: list-before-and-after
+          path: |
+            keep/
+            before.txt
+            after.txt
+          retention-days: 90
