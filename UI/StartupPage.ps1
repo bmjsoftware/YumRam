@@ -88,13 +88,14 @@ function Update-YumStartupExplanation {
     try{ $pp=Get-YumPurpose -Name ([string]$a.Name) -Path ([string]$a.ExePath) -Publisher ([string]$a.Publisher) -DisplayName ([string]$a.Friendly); if($pp.Text){ $ui.ExplainAdvice.Text=('{0}{1}{1}{2}' -f $pp.Text,[Environment]::NewLine,[string]$a.Advice) } }catch{}
     $ui.ExplainNow.Text=if($a.Running){('Running and using {0} of RAM ({1} process{2}).' -f $a.MemoryText,$a.ProcessCount,$(if([int]$a.ProcessCount -eq 1){''}else{'es'}))}else{'Not running right now, so it is not using any RAM.'}
     if([string]$a.ImpactLevel){ $ui.ExplainNow.Text+=(' Startup impact: {0} - {1}' -f $a.ImpactLevel,[string]$a.ImpactTip) }
-    $ui.ExplainEffect.Text=if($a.Enabled){'It will not open by itself next time you sign in, so it will not use RAM in the background. It stays installed - open it from the Start menu whenever you want. It keeps running until then if it is open now.'}else{'It is already off. Turning it back on makes it start by itself next time you sign in.'}
+    $ui.ExplainEffect.Text=if($a.Enabled){Get-YumStartupEffectText -App $a}else{'It is already off. Turning it back on makes it start by itself next time you sign in.'}
     $ui.ExplainPath.Text=if($a.ExePath){[string]$a.ExePath}else{[string]$a.Command}
     $ui.OpenLocation.IsEnabled=($a.FileExists -eq $true)
     if($a.Enabled){
-        $ui.Toggle.Content='Turn off at startup'
+        $task=([string]$a.ApprovedKey -eq 'ScheduledTask')   # 5.29.3 (Q-072): the button says what it does
+        $ui.Toggle.Content=$(if($task){'Turn the whole task off'}else{'Turn off at startup'})
         $ui.Toggle.IsEnabled=-not [bool]$a.Locked
-        $ui.Toggle.ToolTip=if($a.Locked){'YUMRAM keeps security and anti-cheat software starting with Windows.'}else{'Uses the same switch as Task Manager. Nothing is deleted.'}
+        $ui.Toggle.ToolTip=if($a.Locked){'YUMRAM keeps security and anti-cheat software starting with Windows.'}elseif($task){'Switches the task off in Windows'' Task Scheduler. Nothing is deleted.'}else{'Uses the same switch as Task Manager. Nothing is deleted.'}
     } else {
         $ui.Toggle.Content='Turn back on'
         $ui.Toggle.IsEnabled=$true
