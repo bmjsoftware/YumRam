@@ -1,0 +1,67 @@
+name: silence
+
+# One-off (never merged), 22 Dec 2026: what makes GitHub's test machine go silent after YUMRAM starts? One machine per
+# switched-off feature, watched from outside GitHub's own programs, and YUMRAM is closed after 3 minutes.
+# See .github/realtime/silence.ps1 and recorder.ps1. Runs with a feature off never count as a pass for the default setup.
+on:
+  push:
+    branches: [ 'pr/check-silence' ]
+
+permissions:
+  contents: read
+  actions: read
+  statuses: write   # the job log goes silent, so the main lines are also saved with the commit
+
+jobs:
+  watch:
+    name: ${{ matrix.mode }}, protection ${{ matrix.protection }}, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ 'windows-2025' ]
+        protection: [ 'on' ]
+        mode: [ 'normal', 'cpu', 'ransom', 'files', 'guard', 'four' ]
+        include:
+          - { os: 'windows-2022', protection: 'on', mode: 'normal' }
+          - { os: 'windows-2025', protection: 'off', mode: 'normal' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install and start the published 5.29.0, watched from outside
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ matrix.mode }}
+          PROTECTION: ${{ matrix.protection }}
+          CONTEXT: ${{ matrix.mode }} ${{ matrix.protection }} ${{ matrix.os }}
+          FILES_RUN: '51013141011'   # the published files, already fetched and checked by that run: no new download
+        run: |
+          gh run download $env:FILES_RUN --repo $env:GITHUB_REPOSITORY --name published --dir "$env:RUNNER_TEMP\pub"
+          if ($LASTEXITCODE -ne 0) { throw 'The files could not be fetched' }
+          $env:RELAY_TOKEN = $env:GH_TOKEN
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\silence.ps1 -Mode $env:MODE -Protection $env:PROTECTION -Setup "$env:RUNNER_TEMP\pub\5.29.0\YUMRAM-Setup-5.29.0.exe" -Folder "$env:RUNNER_TEMP\si" -Context $env:CONTEXT
+          exit $LASTEXITCODE
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: silence-${{ matrix.mode }}-${{ matrix.protection }}-${{ matrix.os }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\si\recorder.txt
+            ${{ runner.temp }}\si\YUMRAM\YUMRAM.log
+
+  arm:
+    name: Does Windows 11 on ARM have GitHub's provjobd?
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - name: Look only
+        shell: powershell
+        run: |
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'provjobd|hosted-compute|Runner\.' } | Format-Table Name, ProcessId, ParentProcessId, ExecutablePath -AutoSize | Out-String -Width 220
+          Get-ChildItem "$env:TEMP\provjobd*", 'C:\ProgramData\GitHub' -ErrorAction SilentlyContinue | Format-Table FullName, Length, CreationTime -AutoSize | Out-String -Width 220
+          exit 0
