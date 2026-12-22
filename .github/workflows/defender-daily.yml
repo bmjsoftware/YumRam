@@ -1,0 +1,113 @@
+name: defender-daily
+
+# What does Microsoft Defender say today about the YUMRAM versions people can download? Its answer about a file can change
+# from one hour to the next, so the published versions from 5.28.9 on are scanned every day, on both kinds of Windows
+# machine GitHub has. Runs only on GitHub's machines, reads only, and changes no release.
+# Red means: a file is flagged, or it could not be checked (the job says which). Green is not a promise: a home PC can
+# still decide differently.
+on:
+  schedule:
+    - cron: '41 9 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths: [ '.github/workflows/defender-daily.yml', 'Tools/Test-DefenderScan.ps1' ]
+
+permissions:
+  contents: read
+  actions: read   # the scan gets the files from the first job
+
+jobs:
+  files:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0          # the published versions' tags
+          persist-credentials: false
+
+      # From 5.29.0 on a version is built again from its tag: that gives the same files, byte for byte, and does not count
+      # as a download. The published SHA256SUMS.txt decides; anything that differs is downloaded instead.
+      - name: Get the published files
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $known = "$env:RUNNER_TEMP\known"
+          New-Item -ItemType Directory $known | Out-Null
+          $json = gh release list --repo $env:GITHUB_REPOSITORY --limit 200 --json tagName,isDraft,isPrerelease
+          if ($LASTEXITCODE -ne 0) { throw 'The releases could not be read' }
+          $versions = @(($json | ConvertFrom-Json) | Where-Object { -not $_.isDraft -and -not $_.isPrerelease -and $_.tagName -match '^v\d+\.\d+\.\d+$' } | ForEach-Object { [version]$_.tagName.Substring(1) } | Where-Object { $_ -ge [version]'5.28.9' } | Sort-Object)
+          if ($versions.Count -lt 4) { throw "Only $($versions.Count) published versions found" }
+          foreach ($version in $versions) {
+            $v = "$version"; $d = "$env:RUNNER_TEMP\published\$v"; $names = "YUMRAM-$v.zip", "YUMRAM-Setup-$v.exe"
+            gh release download "v$v" --repo $env:GITHUB_REPOSITORY --dir "$env:RUNNER_TEMP\sums\$v" --pattern 'SHA256SUMS.txt'
+            if ($LASTEXITCODE -ne 0) { throw "No SHA256SUMS.txt for $v" }
+            $sums = @(Get-Content "$env:RUNNER_TEMP\sums\$v\SHA256SUMS.txt")
+            $same = { @($names | Where-Object { $n = $_; (Test-Path "$d\$n") -and $sums -contains ((Get-FileHash "$d\$n" -Algorithm SHA256).Hash.ToLowerInvariant() + "  $n") }).Count -eq 2 }
+            $how = 'built from its tag'
+            if ($version -ge [version]'5.29.0') {
+              git worktree add --detach "$env:RUNNER_TEMP\src$v" "v$v" 2>&1 | Out-Null
+              powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\src$v\Tools\Build-Release.ps1" -OutDir $d 2>&1 | Out-Null
+            }
+            if (-not (& $same)) {
+              $how = 'downloaded'
+              gh release download "v$v" --repo $env:GITHUB_REPOSITORY --dir $d --clobber --pattern $names[0] --pattern $names[1]
+              if ($LASTEXITCODE -ne 0) { throw "$v could not be downloaded" }
+              if (-not (& $same)) { throw "$v does not match its SHA256SUMS.txt" }
+            }
+            foreach ($n in $names) { Copy-Item "$d\$n" $known -ErrorAction Stop }
+            $z = [IO.Compression.ZipFile]::OpenRead("$d\YUMRAM-$v.zip")
+            try {
+              $e = @($z.Entries | Where-Object { $_.FullName -eq 'YUMRAM.exe' })
+              if ($e.Count -ne 1) { throw "$v has $($e.Count) YUMRAM.exe" }
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($e[0], "$known\$v-YUMRAM.exe")
+            } finally { $z.Dispose() }
+            "$v matches the published SHA256SUMS.txt ($how)"
+          }
+          exit 0
+
+      - name: Hand them to the scan
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: published-files
+          path: ${{ runner.temp }}/known
+          retention-days: 1
+          if-no-files-found: error
+
+  scan:
+    needs: files
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ 'windows-2022', 'windows-2025' ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: What Microsoft Defender says about them today
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $known = "$env:RUNNER_TEMP\known"
+          gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --name published-files --dir $known
+          if ($LASTEXITCODE -ne 0) { "::error title=Not checked::The files could not be fetched."; exit 1 }
+          $count = @(Get-ChildItem $known -File).Count
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Test-DefenderScan.ps1 -Known $known 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable lines
+          $code = $LASTEXITCODE
+          $answers = @($lines | Where-Object { $_ -match '^Known file ' })
+          $flagged = @($answers | Where-Object { $_ -match '\): Found' })
+          $clean = @($answers | Where-Object { $_ -match '\): Clean\s*$' })
+          foreach ($f in $flagged) { "::error title=Flagged by Microsoft Defender::$f" }
+          if ($flagged.Count) { exit 1 }
+          if ($code -ne 0 -or $count -lt 12 -or $clean.Count -ne $count) { "::error title=Not checked::Exit $code, $($clean.Count) of $count files got a clear answer. This is not a finding."; exit 1 }
+          "Nothing found in all $count files."
+          exit 0
