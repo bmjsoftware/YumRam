@@ -51,6 +51,8 @@ Committed locally, waiting for the weekly push:
   are gone 7 days later. Remove the note and its comment line, nothing else.
 - [x] **Reproducible release builds** (about 2-3 h). Building the same commit twice gives different files today, so the
   post-publish check has to compare the unpacked files one by one instead of whole-file SHA-256s.
+  - 2026-12-22: this holds per kind of build machine only. The same commit gave two different installers on windows-2022
+    (d850afc0) and windows-2025 (d2915db4). Compare a release with a build on the same image.
   - Zip entry times come from the checkout's file times (Tools\Build-Release.ps1, `$entry.LastWriteTime`). Use one fixed
     time instead, the commit's own time (`git log -1 --format=%cI`).
   - The stock .NET Framework compiler (csc 4.x, C# 5) has no /deterministic switch (checked 2026-12-14). Each build gets
