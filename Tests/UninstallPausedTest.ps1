@@ -78,8 +78,21 @@ try{
     $ask2=[scriptblock]{ param($i) $go.Kill(); [void]$go.WaitForExit(5000); [char]'R' } -as ([Func``2].MakeGenericType($itemType,[char]))
     $a=[object[]]@([string]$root,$ask2,$null); Assert-That ([bool]$c.GetMethod('Settle',$any).Invoke($null,$a)) 'It closed by itself: go on.'
 
+    # 5b. The note is there but can't be read (another program holds it): that is not "nothing paused".
+    $cant={ [bool]$c.GetMethod('CantRead',$any).Invoke($null,[object[]]@([string]$root)) }
+    Assert-That (-not (& $cant)) 'A readable note, or none, is fine.'
+    [IO.File]::WriteAllText($note,('{0}|{1}|0|||||C:\x\y.docx|C:\Made up\held.exe' -f $keep.Id,[YumScan.RansomGuard]::StartTimeOf($keep.Id))+"`r`n")
+    $hold=[IO.File]::Open($note,'Open','ReadWrite','None')
+    try{
+        Assert-That (& $cant) 'Held by another program: can''t be read.'
+        $r=& $settle; Assert-That (-not $r.Ok -and $script:asked.Count -eq 0 -and $r.Problem -match "can't be read" -and $r.Problem -match 'Restart the PC') ('The uninstall stops and says so: {0}' -f $r.Problem)
+    }finally{ $hold.Dispose() }
+    [IO.File]::SetLastWriteTimeUtc($note,[datetime]::UtcNow.AddDays(-900)); $hold=[IO.File]::Open($note,'Open','ReadWrite','None')
+    try{ Assert-That (-not (& $cant)) 'Written before Windows started: nothing in it can still be paused, so the uninstall is not blocked for good.' }finally{ $hold.Dispose() }
+
     # 6. The uninstaller asks before it removes anything, and a quiet one never closes YUMRAM or removes anything then.
     $u=$src.Substring($src.IndexOf('static int Uninstall(string root, bool silent)')); $u=$u.Substring(0,$u.IndexOf('internal static readonly string[] MenuKeys'))
+    $blind=$u.IndexOf('silent && PausedPrograms.CantRead(rootFull)'); Assert-That ($blind -gt 0 -and $blind -lt $u.IndexOf('CloseRunningYumram(rootFull, true)')) 'Quiet: an unreadable note stops it too, before YUMRAM is closed.'
     $quiet=$u.IndexOf('silent && PausedPrograms.Read(rootFull).Count > 0'); $close=$u.IndexOf('CloseRunningYumram(rootFull, true)'); $ask=$u.IndexOf('PausedPrograms.Settle(rootFull'); $first=$u.IndexOf('RestoreDelayedApps(rootFull)'); $del=$u.IndexOf('File.Delete(')
     Assert-That ($quiet -gt 0 -and $quiet -lt $close) 'Quiet: checked before YUMRAM is closed.'
     Assert-That ($close -lt $ask -and $ask -lt $first -and $ask -lt $del) 'Asked after YUMRAM is closed and before anything is removed.'
