@@ -17,7 +17,7 @@ jobs:
       matrix:
         os: [ windows-2022, windows-2025 ]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,6 +25,8 @@ jobs:
           persist-credentials: false
       - name: Real-time protection on; install and run YUMRAM like a user
         shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # the published 5.29.0-5.29.2 installers for the dated reference runs
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeRun5293.ps1 -Repo "$env:GITHUB_WORKSPACE" -Out "$env:RUNNER_TEMP\rt" -Minutes 10
           exit $LASTEXITCODE
