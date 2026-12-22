@@ -42,4 +42,6 @@ jobs:
           path: |
             ${{ runner.temp }}\rt\realtime-run.txt
             ${{ runner.temp }}\rt\realtime-run.json
+            ${{ runner.temp }}\rt\b-new\YUMRAM-Setup-*.exe
+            ${{ runner.temp }}\rt\b-new\SHA256SUMS*
             C:\Users\yumqa*\AppData\Local\Programs\YUMRAM-RT*\YUMRAM.log

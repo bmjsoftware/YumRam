@@ -17,7 +17,17 @@
 #   (run 51017860747) and the machine stops reporting. No Defender exclusion. Its rows are their own line: they never
 #   stand in for a start with administrator rights (that stays on the not-tested list), and a failed RTA says nothing.
 #   The account's password is random, made here, kept only in memory and never written or printed.
-param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out,[int]$Minutes=10,[string]$Files='',[ValidateSet('Admin','Standard')][string]$Account='Admin')
+# -Account UserLike (CEO 22 Dec: the MAIN row of the deciding test, closest to a user): (a) every setup is copied to
+#   Downloads with the internet mark a browser writes (Zone.Identifier, ZoneId=3, the release download address); (b) the
+#   setup runs without /D, so it installs where a double-click does (%LOCALAPPDATA%\Programs\YUMRAM); (c) YUMRAM is then
+#   started with administrator rights, as after Yes to Windows' question. Different from a user's PC, so on the "Not
+#   tested" list: the setup itself also runs with administrator rights here (a user's runs without), and Windows' question
+#   is never shown (GitHub's runner never asks).
+# Every row writes three PHASE lines as they happen: setup, first minute, -Minutes. A lost machine leaves the later ones out.
+# -Only RT2 (deciding test, 22 Dec): only the given file (RT2) is judged. The published 5.29.1/5.29.2/5.29.0 (RT3-RT5) are
+#   neither fetched nor run, so no extra downloads count on GitHub and each job judges one file. The 5.29.0 comparison
+#   then runs as its own job: -Repo a v5.29.0 checkout, -Files the published files.
+param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out,[int]$Minutes=10,[string]$Files='',[ValidateSet('Admin','Standard','UserLike')][string]$Account='Admin',[ValidateSet('','RT2')][string]$Only='')
 $ErrorActionPreference='Stop'
 if([string]$env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC.' }
 $Repo=(Resolve-Path -LiteralPath $Repo).Path
@@ -27,7 +37,7 @@ $script:Rows=New-Object System.Collections.Generic.List[object]
 function Say([string]$t){ $l=('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'),$t); Write-Host $l; Add-Content -LiteralPath (Join-Path $Out 'realtime-run.txt') -Value $l }
 function Result([string]$Id,[bool]$Pass,[string]$Detail,[switch]$Dated){ $script:Rows.Add([pscustomobject]@{Id=$Id;Pass=$Pass;Dated=[bool]$Dated;Detail=$Detail}); Say ('{0} {1}: {2}' -f $(if($Dated){'DATED'}elseif($Pass){'PASS'}else{'FAIL'}),$Id,$Detail) }
 function Invoke-Native([scriptblock]$Call){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ return @(& $Call 2>&1 | ForEach-Object { [string]$_ }) }finally{ $ErrorActionPreference=$e } }
-Say ('Machine: {0}; image: {1}; YUMRAM runs as: {2}' -f [Environment]::OSVersion.VersionString,[string]$env:ImageOS,$(if($Account -eq 'Standard'){'a normal account (not an administrator)'}else{'the runner''s administrator account'}))
+Say ('Machine: {0}; image: {1}; YUMRAM runs as: {2}' -f [Environment]::OSVersion.VersionString,[string]$env:ImageOS,$(switch($Account){'Standard'{'a normal account (not an administrator)'}'UserLike'{'like a user: downloaded setup with the internet mark, default folder, then started with administrator rights'}default{'the runner''s administrator account'}}))
 
 # ---- builds first (before protection goes up), so the build itself is not what is being judged
 function Invoke-Build([string]$Src,[string]$Dir){ $o=Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Src 'Tools\Build-Release.ps1') -OutDir $Dir }; if($LASTEXITCODE){ throw ('Build failed in {0}: {1}' -f $Src,(($o | Select-Object -Last 5) -join ' | ')) }; $v=([IO.File]::ReadAllText((Join-Path $Src 'VERSION'))).Trim(); return [pscustomobject]@{Version=$v;Setup=(Join-Path $Dir "YUMRAM-Setup-$v.exe");Zip=(Join-Path $Dir "YUMRAM-$v.zip")} }
@@ -58,7 +68,8 @@ function Get-Published([string]$Tag){
     $s=Join-Path $d $n; $h=(Get-FileHash -LiteralPath $s -Algorithm SHA256).Hash.ToLowerInvariant(); if($h -ne $want){ throw ('{0}: downloaded {1} ({2}) is not the published file ({3})' -f $Tag,$n,$h,$want) }
     return [pscustomobject]@{Version=$v;Setup=$s;Zip='';From='published: downloaded (the tag build here differs), equals the release SHA-256'}
 }
-$builds['RT3']=Get-Published 'v5.29.1'; $builds['RT4']=Get-Published 'v5.29.2'; $builds['RT5']=Get-Published 'v5.29.0'
+if($Only -eq 'RT2'){ Say 'Only RT2: the published 5.29.1, 5.29.2 and 5.29.0 are not fetched or run in this job.' }
+else{ $builds['RT3']=Get-Published 'v5.29.1'; $builds['RT4']=Get-Published 'v5.29.2'; $builds['RT5']=Get-Published 'v5.29.0' }
 foreach($k in $builds.Keys){ $b=$builds[$k]; Say ('{0}: {1} setup SHA-256 {2} ({3})' -f $k,$b.Version,(Get-FileHash -LiteralPath $b.Setup).Hash.ToLowerInvariant(),$b.From) }
 # ---- RT0: protection up, as on a user's PC
 $was=Get-MpPreference
@@ -69,6 +80,10 @@ Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $f
 $mp=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
 $u=Invoke-Native { & $mp -SignatureUpdate }; if($LASTEXITCODE){ $u=Invoke-Native { & $mp -SignatureUpdate -MMPC } }
 Start-Sleep -Seconds 10
+# Run 51033030676 (22 Dec, test fault 10): RT0 read 'real-time False' 13 s in, in the same second as Defender's event 5000
+# (protection on). Wait up to a minute for the three to read True; how long it took is logged.
+$w0=Get-Date; do{ $s=Get-MpComputerStatus; if([bool]$s.RealTimeProtectionEnabled -and [bool]$s.BehaviorMonitorEnabled -and [bool]$s.OnAccessProtectionEnabled){ break }; Start-Sleep -Seconds 3 }while(((Get-Date)-$w0).TotalSeconds -lt 60)
+Say ('RT0: protection read after {0:N0} s more' -f ((Get-Date)-$w0).TotalSeconds)
 $s=Get-MpComputerStatus; $p=Get-MpPreference; $left=@(@($p.ExclusionPath)+@($p.ExclusionExtension)+@($p.ExclusionProcess) | Where-Object { $_ })
 $maps=Invoke-Native { & $mp -ValidateMapsConnection }; $cloud=($LASTEXITCODE -eq 0)
 $rt0=([bool]$s.RealTimeProtectionEnabled -and [bool]$s.BehaviorMonitorEnabled -and [bool]$s.OnAccessProtectionEnabled -and $left.Count -eq 0 -and $cloud -and ((Get-Date)-$s.AntivirusSignatureLastUpdated).TotalHours -le 48)
@@ -106,11 +121,25 @@ if(-not $caught){ if($dlFailed -and $gone){ Say 'The test file could not be down
 
 # ---- RTA (only with -Account Standard): a normal account that can't see the runner's own files
 $script:Cred=$null; $script:UserHome=''; $script:Share=''; $script:UserName=''
+function Start-NoShell([string]$File,[string[]]$ArgList,[string]$Work){
+    # Run 51033030676 (22 Dec, test fault 9): in the UserLike row Start-Process (the Windows shell) never came back for the
+    # setup with the internet mark - most likely Windows' 'Open File - Security Warning' question, which nobody can answer
+    # on GitHub's machine. Started directly instead: the mark stays on the file for Defender; the question itself (and
+    # SmartScreen) is on the not-tested list.
+    $si=New-Object System.Diagnostics.ProcessStartInfo; $si.FileName=$File; $si.WorkingDirectory=$Work; $si.UseShellExecute=$false
+    if($ArgList -and $ArgList.Count){ $si.Arguments=($ArgList -join ' ') }
+    return [System.Diagnostics.Process]::Start($si)
+}
 function Start-As([string]$File,[string[]]$ArgList,[string]$Work){
+    if($Account -eq 'UserLike'){ return Start-NoShell $File $ArgList $Work }
     # As the normal account when -Account Standard, else as the runner (as before). Returns the process.
     $a=@{FilePath=$File;WorkingDirectory=$Work;PassThru=$true}; if($ArgList -and $ArgList.Count){ $a.ArgumentList=$ArgList }
     if($script:Cred){ $a.Credential=$script:Cred; $a.LoadUserProfile=$true }
-    return (Start-Process @a)
+    $p=Start-Process @a
+    # Run 51027674106 (22 Dec): with -Credential the exit code came back empty ("installer finished, exit "), which made the
+    # pass rule fail for a fine install. Opening the process handle right away keeps the exit code readable afterwards.
+    try{ [void]$p.Handle }catch{ Say ('note: no handle for process {0} ({1}); its exit code may be unknown' -f $p.Id,$_.Exception.Message) }
+    return $p
 }
 if($Account -eq 'Standard'){
     $script:UserName='yumqa'+(Get-Random -Minimum 1000 -Maximum 9999)
@@ -151,26 +180,50 @@ function Stop-In([string]$Dir){ Get-CimInstance Win32_Process | Where-Object { [
 # installer gets 3 minutes, and a new Defender detection is logged the moment it appears.
 function Test-Run([string]$Id,$Build,[switch]$Dated){
     $dir=Join-Path $Out ("i-$Id"); $t0=Get-Date; $seen=@{}; $setup=$Build.Setup
+    $setupArgs=@('/S',"/D=$dir",'/NoLaunch')
     if($script:Cred){
         # The normal account's own %LOCALAPPDATA%\Programs (where the setup installs by default, one folder per version here).
-        $dir=Join-Path $script:UserHome ("AppData\Local\Programs\YUMRAM-$Id")
+        $dir=Join-Path $script:UserHome ("AppData\Local\Programs\YUMRAM-$Id"); $setupArgs=@('/S',"/D=$dir",'/NoLaunch')
         $setup=Join-Path $script:Share ([IO.Path]::GetFileName($Build.Setup)); Copy-Item -LiteralPath $Build.Setup -Destination $setup -Force
         if((Get-FileHash -LiteralPath $setup).Hash -ne (Get-FileHash -LiteralPath $Build.Setup).Hash){ throw ('{0}: the setup copy for the normal account differs' -f $Id) }
     }
+    if($Account -eq 'UserLike'){
+        # (b) the setup's own default folder (no /D), as a double-click puts it: %LOCALAPPDATA%\Programs\YUMRAM. One version at
+        # a time there, so an earlier row's copy is closed and removed first.
+        $dir=Join-Path $env:LOCALAPPDATA 'Programs\YUMRAM'; $setupArgs=@('/S','/NoLaunch')
+        if(Test-Path -LiteralPath $dir){ Stop-In $dir; Start-Sleep 3; Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        # (a) saved in Downloads with the internet mark a browser writes (zone 3 = Internet, the release download address).
+        $dl=Join-Path $env:USERPROFILE 'Downloads'; New-Item -ItemType Directory -Path $dl -Force | Out-Null
+        $setup=Join-Path $dl ([IO.Path]::GetFileName($Build.Setup)); Copy-Item -LiteralPath $Build.Setup -Destination $setup -Force
+        if((Get-FileHash -LiteralPath $setup).Hash -ne (Get-FileHash -LiteralPath $Build.Setup).Hash){ throw ('{0}: the setup copy in Downloads differs' -f $Id) }
+        $url=('https://github.com/bmjsoftware/YumRam/releases/download/v{0}/{1}' -f $Build.Version,[IO.Path]::GetFileName($Build.Setup))
+        Set-Content -LiteralPath $setup -Stream 'Zone.Identifier' -Value @('[ZoneTransfer]','ZoneId=3','ReferrerUrl=https://github.com/bmjsoftware/YumRam/releases',"HostUrl=$url") -Encoding Ascii
+        $zone=(Get-Content -LiteralPath $setup -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue) -join ' '
+        if($zone -notmatch 'ZoneId=3'){ throw ('{0}: the internet mark could not be put on the setup ({1})' -f $Id,$zone) }
+        Say ('{0}: setup in Downloads with the internet mark: {1}' -f $Id,$zone)
+        Say ('{0}: started directly, not through the Windows shell, so Windows'' question for a downloaded file is not shown (not tested)' -f $Id)
+    }
     $watch={ foreach($d in @(Get-Detections $t0)){ $k=[string]$d.ThreatID+'|'+[string]$d.InitialDetectionTime; if(-not $seen.ContainsKey($k)){ $seen[$k]=$true; Say ('{0}: DEFENDER DETECTION {1} at {2:HH:mm:ss} on {3}' -f $Id,(Get-ThreatName $d),$d.InitialDetectionTime,((($d.Resources | Select-Object -First 3) -join ',') -replace [regex]::Escape($Out),'<out>')) } } }
     Say ('{0}: installing {1} (setup /S, 3 minutes at most)' -f $Id,$Build.Version)
-    $p=Start-As $setup @('/S',"/D=$dir",'/NoLaunch') (Split-Path -Parent $setup)
+    $p=Start-As $setup $setupArgs (Split-Path -Parent $setup)
     $done=$p.WaitForExit(180000); & $watch
-    $code=$(if($done){ $p.ExitCode }else{ 'none' })
+    $code=$(if($done){ $p.ExitCode }else{ 'none' }); if($done -and $null -eq $code){ $code='unknown (not readable)' }
     if(-not $done){ Say ('{0}: the installer did not finish in 3 minutes; windows on screen: {1}' -f $Id,((Get-WindowTitles) -join ' | ')); try{ Stop-Process -Id $p.Id -Force }catch{} }
     else{ Say ('{0}: installer finished, exit {1}' -f $Id,$code) }
     $exe=Join-Path $dir 'YUMRAM.exe'; $alive=0; $checks=0; $started=$false
+    # CEO 22 Dec: three phases, each on its own line the moment it is seen. A machine lost later leaves the later phases
+    # unwritten: those go on the "Not tested" list, never into a pass.
+    $yumDet={ @(Get-Detections $t0 | Where-Object { ($_.Resources -join ';') -match [regex]::Escape($dir) -or ($_.Resources -join ';') -match '(?i)YUMRAM' }).Count }
+    Say ('PHASE {0} setup: {1} exit {2}; YUMRAM.exe there {3}; Defender detections on YUMRAM so far {4}' -f $Id,$Build.Version,$code,(Test-Path -LiteralPath $exe),(& $yumDet))
+    if($Account -eq 'UserLike' -and (Test-Path -LiteralPath $exe)){ $z=(Get-Content -LiteralPath $exe -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue) -join ' '; Say ('{0}: YUMRAM.exe carries the internet mark: {1}' -f $Id,$(if($z){$z}else{'no'})) }
     if(Test-Path -LiteralPath $dir){ [IO.File]::WriteAllText((Join-Path $dir 'config.json'),'{"ElevationMode":"Never","UpdateCheckEnabled":false}') }
     if(Test-Path -LiteralPath $exe){
-        try{ [void](Start-As $exe @() $dir); $started=$true; Say ('{0}: YUMRAM.exe started{1}; watching for {2} minutes' -f $Id,$(if($script:Cred){' as the normal account'}else{''}),$Minutes) }catch{ Say ('{0}: YUMRAM.exe could not start: {1}' -f $Id,$_.Exception.Message) }
+        try{ [void](Start-As $exe @() $dir); $started=$true; Say ('{0}: YUMRAM.exe started{1}; watching for {2} minutes' -f $Id,$(switch($Account){'Standard'{' as the normal account'}'UserLike'{' with administrator rights (as after Yes to the Windows question)'}default{''}}),$Minutes) }catch{ Say ('{0}: YUMRAM.exe could not start: {1}' -f $Id,$_.Exception.Message) }
         $end=(Get-Date).AddMinutes($Minutes)
         while((Get-Date) -lt $end){ Start-Sleep 30; $checks++; $up=[bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir*YUMRAM.ps1*" }); if($up){ $alive++ }; & $watch
-            if(($checks % 4) -eq 0 -or -not $up){ Say ('{0}: check {1}: YUMRAM running {2}; YUMRAM.exe there {3}' -f $Id,$checks,$up,(Test-Path -LiteralPath $exe)) } }
+            if(($checks % 4) -eq 0 -or -not $up){ Say ('{0}: check {1}: YUMRAM running {2}; YUMRAM.exe there {3}' -f $Id,$checks,$up,(Test-Path -LiteralPath $exe)) }
+            if($checks -eq 2){ Say ('PHASE {0} first minute: running at {1} of 2 checks; YUMRAM.exe there {2}; Defender detections on YUMRAM {3}' -f $Id,$alive,(Test-Path -LiteralPath $exe),(& $yumDet)) } }
+        Say ('PHASE {0} {1} minutes: running at {2} of {3} checks; YUMRAM.exe there {4}; Defender detections on YUMRAM {5}' -f $Id,$Minutes,$alive,$checks,(Test-Path -LiteralPath $exe),(& $yumDet))
         Stop-In $dir; Start-Sleep 5
         if(Test-Path -LiteralPath $exe){ Say ('{0}: second start, 60 s' -f $Id); try{ [void](Start-As $exe @() $dir); Start-Sleep 60 }catch{ Say ('{0}: second start failed: {1}' -f $Id,$_.Exception.Message) }; Stop-In $dir }
     } else { Say ('{0}: no YUMRAM.exe after the installer' -f $Id) }
@@ -182,9 +235,11 @@ function Test-Run([string]$Id,$Build,[switch]$Dated){
     Result $Id $pass ('{0}: setup exit {1}; started {2}; running at {3} of {4} checks over {5} min; YUMRAM.exe still there {6}; Defender detections {7}: {8}' -f $Build.Version,$code,$started,$alive,$checks,$Minutes,$exeLeft,$det.Count,($names -join ' | ')) -Dated:$Dated
 }
 Test-Run 'RT2' $builds['RT2']
-Test-Run 'RT3' $builds['RT3'] -Dated
-Test-Run 'RT4' $builds['RT4'] -Dated
-Test-Run 'RT5' $builds['RT5'] -Dated
+if($Only -ne 'RT2'){
+    Test-Run 'RT3' $builds['RT3'] -Dated
+    Test-Run 'RT4' $builds['RT4'] -Dated
+    Test-Run 'RT5' $builds['RT5'] -Dated
+}
 if($script:Cred){ try{ Remove-LocalUser -Name $script:UserName -ErrorAction Stop }catch{ Say ('the normal account could not be removed: {0}' -f $_.Exception.Message) }; $script:Cred=$null }
 $fail=@($script:Rows | Where-Object { -not $_.Dated -and -not $_.Pass })
 Say ('SUMMARY: {0} checks, {1} failed: {2}. Dated rows (published 5.29.1, 5.29.2, 5.29.0) are information for this date only.' -f @($script:Rows | Where-Object { -not $_.Dated }).Count,$fail.Count,(($fail | ForEach-Object Id) -join ', '))

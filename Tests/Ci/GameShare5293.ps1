@@ -11,7 +11,11 @@
 # this script with a certificate trusted only on this throwaway machine; and the hosts file sends the live server's
 # name to 0.0.0.0 for the whole run (put back at the end). Any "could not reach" line is reported.
 # -Files <folder>: the draft's YUMRAM-<v>.zip, YUMRAM-Setup-<v>.exe and SHA256SUMS.txt, checked and used instead of a build.
-param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out,[string]$Files='',[int]$GameSeconds=100)
+#   G2 (-MemoryCareOn, 22 Dec): the same with memory care switched on (StartMonitoringAutomatically). Run 51027673904 showed G1
+#      noticing no game on a new install, where memory care is off by default (Q-019). G1 stays as it is so that fault shows;
+#      G2 shows whether the game is noticed and shared once memory care is on.
+param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out,[string]$Files='',[int]$GameSeconds=100,[switch]$MemoryCareOn)
+$script:GId=$(if($MemoryCareOn){'G2'}else{'G1'})
 $ErrorActionPreference='Stop'
 if([string]$env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC.' }
 $Repo=(Resolve-Path -LiteralPath $Repo).Path
@@ -94,6 +98,7 @@ try{
     # A user who answered Yes to "Share my game results" with the current list (and whose older settings were already
     # moved over by 5.28.7 and 5.28.9, so those one-time steps leave the answer alone). Nothing else is set.
     $cfg=[ordered]@{ElevationMode='Never';UpdateCheckEnabled=$false;CommunityEndpoint=$endpoint;CommunityEndpoint5287=$true;CommunityOneSwitch5289=$true;CommunityShareResults=$true;CommunityShareAsked=$true;CommunityGamesListVersion=2}
+    if($MemoryCareOn){ $cfg['StartMonitoringAutomatically']=$true }
     [IO.File]::WriteAllText((Join-Path $dir 'config.json'),($cfg | ConvertTo-Json),(New-Object Text.UTF8Encoding $false))
     Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
     $run=$false; $sw=[Diagnostics.Stopwatch]::StartNew(); while($sw.Elapsed.TotalSeconds -lt 90 -and -not $run){ $run=[bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir*YUMRAM.ps1*" }); Start-Sleep 1 }
@@ -134,8 +139,8 @@ try{
         $verdict=(Invoke-Native { node (Join-Path $Out 'check.mjs') (Join-Path $Out 'sent-body.json') }) -join ' '
     }
     $req=@(); if(Test-Path (Join-Path $got 'requests.txt')){ $req=@(Get-Content -LiteralPath (Join-Path $got 'requests.txt')) }
-    Result 'G1' ($det.Count -gt 0 -and $closed.Count -gt 0 -and $mine.Count -ge 1 -and [double]$mine[-1].Minutes -ge 1 -and $subs.Count -eq 1 -and $inBody -and $shared.Count -eq 1 -and $verdict -like 'ACCEPTED*' -and $leak.Count -eq 0 -and $reach.Count -eq 0) ('noticed {0} ({1}); closed {2}; sessions saved {3} (minutes {4}, Local {5}); sends to the stand-in {6}, game in it {7}; "shared game results" lines {8}; server check {9}; path/user/PC words in the send {10}; "could not reach/refused" lines {11}; stand-in requests: {12}' -f ($det.Count -gt 0),(($det | Select-Object -First 1) -join ''),($closed.Count -gt 0),$mine.Count,$(if($mine.Count){[string]$mine[-1].Minutes}else{'-'}),$(if($mine.Count){[string]$mine[-1].Local}else{'-'}),$subs.Count,$inBody,$shared.Count,$verdict,$(if($leak.Count){$leak -join ','}else{'none'}),$reach.Count,($req -join ' / '))
-}catch{ Result 'G1' $false $_.Exception.Message }finally{
+    Result $script:GId ($det.Count -gt 0 -and $closed.Count -gt 0 -and $mine.Count -ge 1 -and [double]$mine[-1].Minutes -ge 1 -and $subs.Count -eq 1 -and $inBody -and $shared.Count -eq 1 -and $verdict -like 'ACCEPTED*' -and $leak.Count -eq 0 -and $reach.Count -eq 0) ('noticed {0} ({1}); closed {2}; sessions saved {3} (minutes {4}, Local {5}); sends to the stand-in {6}, game in it {7}; "shared game results" lines {8}; server check {9}; path/user/PC words in the send {10}; "could not reach/refused" lines {11}; stand-in requests: {12}' -f ($det.Count -gt 0),(($det | Select-Object -First 1) -join ''),($closed.Count -gt 0),$mine.Count,$(if($mine.Count){[string]$mine[-1].Minutes}else{'-'}),$(if($mine.Count){[string]$mine[-1].Local}else{'-'}),$subs.Count,$inBody,$shared.Count,$verdict,$(if($leak.Count){$leak -join ','}else{'none'}),$reach.Count,($req -join ' / '))
+}catch{ Result $script:GId $false $_.Exception.Message }finally{
     try{ Get-CimInstance Win32_Process | Where-Object { [string]$_.CommandLine -like "*$dir*" -or [string]$_.ExecutablePath -like "$dir*" } | ForEach-Object { try{ Stop-Process -Id $_.ProcessId -Force }catch{} } }catch{}
     if($gameProc -and -not $gameProc.HasExited){ try{ $gameProc.Kill() }catch{} }
     if($listener){ Stop-Job $listener -ErrorAction SilentlyContinue; Remove-Job $listener -Force -ErrorAction SilentlyContinue }
