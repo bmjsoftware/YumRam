@@ -114,9 +114,10 @@ try{
     Assert-That ($me -like '*powershell.exe') ('the path of a running process is read ({0})' -f $me)
     # the live check runs over every process quickly (it runs every 2 s)
     $Config=$script:Yum.Config
-    $snapFn=[regex]::Match($wt,'(?ms)^function Get-GameSnapshot \{.*?^\}(?=\r?\n(function |\r?\n|try ))').Value; . ([scriptblock]::Create($snapFn))
-    # 5.28.9 (I5/I6): the snapshot's helpers (an Unreal game anywhere, the title from the folder, choosing one game).
-    foreach($hn in 'Test-UnrealGameName','Get-GameTitleFromPath','Select-GameHit'){ . ([scriptblock]::Create([regex]::Match($wt,('(?ms)^function {0} \{{.*?^\}}' -f $hn)).Value)) }
+    # 5.29.3: all of the worker's functions and start values, as in the app. A list of names missed new helpers, and looking for a
+    # missing one takes about 50 ms for every program.
+    $ast=[Management.Automation.Language.Parser]::ParseInput($wt,[ref]$null,[ref]$null)
+    . ([scriptblock]::Create((@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -or $_ -is [Management.Automation.Language.AssignmentStatementAst] }) | ForEach-Object { $_.Extent.Text }) -join "`n"))
     $script:KnownGameSet=$null; $script:GameFolderCache=New-Object 'System.Collections.Generic.Dictionary[int,string]'
     $sw=[Diagnostics.Stopwatch]::StartNew(); $first=Get-GameSnapshot; $cold=$sw.ElapsedMilliseconds
     $sw.Restart(); [void](Get-GameSnapshot); $warm=$sw.ElapsedMilliseconds
