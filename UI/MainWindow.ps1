@@ -676,8 +676,8 @@ function Update-YumNoticesUi {
         $low=([double]$s.Memory.AvailableGB -lt ($goal-1.0))
         $alertOn=$true;try{if($script:Yum.Config.Contains('LowRamAlertEnabled')){$alertOn=[bool]$script:Yum.Config['LowRamAlertEnabled']}}catch{}
         # Q-019 (CEO): with Automatic care off, at most once per start of YUMRAM, not during a game, and only from a fresh
-        # reading. The game watch reads memory; without it (detection and sharing off) there is no fresh reading, so no
-        # notice. Before, the reading from YUMRAM's start was judged for hours.
+        # reading. The game watch reads memory; when it doesn't run (it stopped, or was not started yet) there is no fresh
+        # reading, so no notice. Before, the reading from YUMRAM's start was judged for hours.
         $careOff=($null -eq $script:Yum.TelemetryTimer)
         $quiet=$false
         if($careOff){

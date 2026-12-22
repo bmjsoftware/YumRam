@@ -12,9 +12,10 @@
   guard's switch shows right away. The firewall entry notices when Windows' firewall service is stopped,
   and the memory integrity entry when it is switched on but not running.
 - **YUMRAM notices your games with Automatic care off too.** Before, it looked for games only while Automatic care was on,
-  and that is off on a new install. While it is off, YUMRAM only looks for a game every few seconds and, while you play,
-  measures memory and processor for your game session. It frees no memory, and Automatic care stays off until you turn it on.
-- **If you already said yes to "Share my game results":** with Automatic care off, nothing about your games was sent so far.
+  and that is off on a new install. While it is off, YUMRAM looks for a game and at your
+  free memory every few seconds and, while you play, measures memory and processor for your game session. It frees no memory, and Automatic care stays off until you turn it on.
+- **If you already said yes to "Share my game results":** with Automatic care off, YUMRAM noticed no
+  games, so it had none to send.
   After this update your game results go out after each game, as you agreed. If no game was ever sent from your PC, YUMRAM
   first shows you once what is sent, with a "Stop sharing" button. You can also turn off "Share my game results" in
   Settings > Privacy and data any time.

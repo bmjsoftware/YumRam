@@ -47,6 +47,17 @@ try{
     Clear-YumGameReading; Assert-That ((Get-YumGamePidToProtect) -eq 0) 'Cleared reading: no game to protect.'
     Assert-That ((Get-YumGamePidToProtect -Snapshot $null) -eq 0 -and (Get-YumGamePidToProtect -Snapshot ([pscustomobject]@{Game=$null})) -eq 0) 'No reading at all: no game, no error.'
 
+    # ---- 1b (QA): a game's priority is put back. Tried on this test's own process.
+    $me=[Diagnostics.Process]::GetCurrentProcess(); $own=$me.PriorityClass; $wish=[string]$c.GamePriority
+    try{
+        $me.PriorityClass='BelowNormal'; $c.GamePriority='Normal'; $me.Refresh(); [void](Set-YumGamePriority -Process $me); $me.Refresh()
+        Assert-That ([string]$me.PriorityClass -eq 'Normal') 'Raised.'
+        [void](Set-YumGamePriority -Process $me); Assert-That ((Restore-YumGamePriority) -eq 1) 'One is put back, also when it was set twice.'
+        $me.Refresh(); Assert-That ([string]$me.PriorityClass -eq 'BelowNormal' -and (Restore-YumGamePriority) -eq 0) 'As it was before, and once.'
+        [void](Set-YumGamePriority -Process $me); $me.PriorityClass='AboveNormal'; [void](Restore-YumGamePriority); $me.Refresh(); Assert-That ([string]$me.PriorityClass -eq 'AboveNormal') 'Somebody changed it since: left alone.'
+        Save-YumGamePriorityWas -Process ([pscustomobject]@{Id=$PID;StartTime=[datetime]'2001-01-01'}) -Was 'BelowNormal' -Set 'AboveNormal'; Assert-That ((Restore-YumGamePriority) -eq 0) 'Another program with the same number: left alone.'
+    }finally{ $me.PriorityClass=$own; $c.GamePriority=$wish }
+
     # ---- stand-ins for the controller's part
     $script:Cleans=0; $script:Prio=0
     function Request-YumCleanup { param([switch]$Force) $script:Cleans++; return $true }
@@ -83,9 +94,11 @@ try{
     foreach($how in 'the controller','closing YUMRAM'){
         & $clear; & $mode 'watch'; $c.AutoDetectGames=$true; & $run $seen $t 120
         Assert-That ($null -ne $y.GameSession -and [bool]$y.GameSession['Confirmed']) 'On: the game is a session.'
+        $script:Back=0; function Restore-YumGamePriority { $script:Back++; return 0 }
         $script:Logs.Clear(); $c.AutoDetectGames=$false
         if($how -eq 'closing YUMRAM'){ Stop-YumGameSession }else{ & $put $seen $t.AddSeconds(120); Invoke-YumGameFollowTick -Now $t.AddSeconds(120) }
         Assert-That ($null -eq $y.GameSession -and $null -eq $y.GameSessionLast -and -not [bool]$y['CommunityGamesPending']) ('Off during a game ({0}): the session is dropped.' -f $how)
+        if($how -eq 'the controller'){ Assert-That ($script:Back -ge 1) 'And the game gets its own priority back.' }
         & $clean ('off during a game, '+$how)
     }
     & $clear; $c.AutoDetectGames=$false; & $run $quiet $t 40; $c.AutoDetectGames=$true; & $run $seen $t.AddSeconds(40) 40
