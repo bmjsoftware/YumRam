@@ -91,7 +91,7 @@ YUMRAM is free, with no ads, no account and no tracking. If it helps you, a tip 
 |---|---|
 | <img src="Docs/Screenshots/WhatsRunning.png" width="430" alt="What's running: every program's RAM and CPU, explained"> | <img src="Docs/Screenshots/ReclaimCenter.png" width="430" alt="Reclaim Center: what was trimmed and what Windows gave back"> |
 | **Free VPN** | **Windows bloat** |
-| <img src="Docs/Screenshots/Vpn.png" width="430" alt="Free VPN with ad and tracker blocking, no account"> | <img src="Docs/Screenshots/WindowsBloat.png" width="430" alt="Windows bloat: preinstalled apps and ad settings, all reversible"> |
+| <img src="Docs/Screenshots/Vpn.png" width="430" alt="Free VPN with ad and tracker blocking, no account"> | <img src="Docs/Screenshots/WindowsBloat.png" width="430" alt="Windows bloat: preinstalled apps and ad settings"> |
 | **Startup apps** | **CPU care settings** |
 | <img src="Docs/Screenshots/StartupApps.png" width="430" alt="Startup apps including Store apps and sign-in tasks"> | <img src="Docs/Screenshots/Settings-CPU.png" width="430" alt="CPU care levels, this PC's layout and game measurement"> |
 | **Intelligence** | **Settings** |
