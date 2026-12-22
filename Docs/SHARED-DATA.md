@@ -24,7 +24,8 @@ leaves your PC unless you said yes to sharing.
 From version 5.29.3, while you play, YUMRAM also writes the running session to a second file next to it once a minute
 (`game-session-running.json`), so that it isn't lost when YUMRAM or the PC is closed before the game. It holds the same
 numbers. It is removed when the game closes, when you turn off "Detect games automatically" and with "Delete saved game
-sessions". After a sudden end it is saved as a normal session at the next start.
+sessions". While a game is running, the file is written again within a minute. After a sudden end it is saved as a normal
+session at the next start. If you restart YUMRAM during a game, that game counts as two sessions.
 
 If you turn off "Detect games automatically" (Settings > CPU and gaming), then from version 5.29.3 YUMRAM keeps no new game
 sessions, and games you play from then on aren't shared, even when "Share my game results" is on. A game that is running when
