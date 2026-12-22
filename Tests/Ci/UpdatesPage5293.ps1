@@ -73,10 +73,12 @@ try{
     }
 }catch{ Result 'WORKS-control' $false ('error: '+$_.Exception.Message) }
 
-$pol='HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'; $had=Test-Path $pol
+$pol='HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'; $set=$false
+# GitHub's machines have update rules of their own (second run, 22 Dec): they stay as they are, only three values are added and taken away again
 try{
-    if($had){ throw 'this machine already has update rules; nothing changed' }
-    Stop-Yum; New-Item -Path "$pol\AU" -Force | Out-Null
+    foreach($k in $pol,"$pol\AU"){ if(Test-Path $k){ Say ('BROKEN: rules this machine already has in {0}: {1}' -f (Split-Path $k -Leaf),(@((Get-Item $k).Property) -join ', ')) } }
+    if((Test-Path $pol) -and @((Get-Item $pol).Property) -contains 'WUServer'){ throw 'this machine already has an update server of its own; nothing changed' }
+    Stop-Yum; foreach($k in $pol,"$pol\AU"){ if(-not (Test-Path $k)){ New-Item -Path $k -Force | Out-Null } }; $set=$true
     foreach($n in 'WUServer','WUStatusServer'){ Set-ItemProperty -Path $pol -Name $n -Value 'http://127.0.0.1:9' }
     Set-ItemProperty -Path "$pol\AU" -Name UseWUServer -Value 1 -Type DWord; Restart-Service -Name wuauserv -Force; Start-Sleep 5
     $a=Ask-Windows; Say ('BROKEN: update server that does not answer; Windows itself answers: {0}' -f $a.Text)
@@ -91,7 +93,7 @@ try{
         }
     }
 }catch{ Result 'BROKEN' $false ('error: '+$_.Exception.Message) }
-finally{ if(-not $had){ try{ Remove-Item -Path $pol -Recurse -Force -ErrorAction Stop; Restart-Service -Name wuauserv -Force; Say 'the update server setting is taken back' }catch{ Note ('the update server setting could not be taken back: '+$_.Exception.Message) } } }
+finally{ if($set){ try{ foreach($n in 'WUServer','WUStatusServer'){ Remove-ItemProperty -Path $pol -Name $n -ErrorAction SilentlyContinue }; Remove-ItemProperty -Path "$pol\AU" -Name UseWUServer -ErrorAction SilentlyContinue; Restart-Service -Name wuauserv -Force; Say 'the update server setting is taken back' }catch{ Note ('the update server setting could not be taken back: '+$_.Exception.Message) } } }
 
 $hosts=Join-Path $env:windir 'System32\drivers\etc\hosts'; $before=[IO.File]::ReadAllText($hosts)
 function Ask-Winget{ $o=@(); $ErrorActionPreference='Continue'; $o=@(& winget upgrade --source winget --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() -and $_ -notmatch '^[\s\-\\|/]+$' }); return [pscustomobject]@{Code=('0x{0:X8}' -f $LASTEXITCODE);Lines=$o.Count;First=(($o | Select-Object -First 4) -join ' / ')} }
