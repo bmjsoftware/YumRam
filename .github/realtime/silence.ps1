@@ -12,6 +12,7 @@ $as = @{}
 # "nolist": the same normal account, but the place the virus list comes from can't be reached for the first 22 minutes.
 $noList = $Mode -eq 'nolist'; if ($noList) { $Mode = 'user' }
 if ($Mode -eq 'user') { $dir = 'C:\yumtest\YUMRAM'; $CloseAfter = 0; $Seconds = $(if ($noList) { 2400 } else { 780 }) }
+if ($Mode -eq 'nometa') { $CloseAfter = 0; $Seconds = 780 }   # the whole 5.29.0 as usual, only Start-YumProcessMetaWarmup skipped: a comparison, never a pass
 $hosts = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'; $saved = [IO.File]::ReadAllText($hosts); $blocked = $false
 function Say([string]$t) { Write-Host ('[{0:HH:mm:ss}] {1}' -f (Get-Date), $t) }
 
@@ -62,6 +63,11 @@ elseif ($Mode -notlike 'none*') {
   if (-not $p.WaitForExit(180000)) { Say 'the installer did not finish'; exit 1 }
   Say ('installer exit {0}; YUMRAM.exe there {1}' -f $p.ExitCode, (Test-Path "$dir\YUMRAM.exe"))
   $set = [ordered]@{ ElevationMode = 'Never'; UpdateCheckEnabled = $false }
+  if ($Mode -eq 'nometa') {
+    $d = "$dir\UI\Dialogs.ps1"; $t = [IO.File]::ReadAllText($d); $n = $t.Replace('function Start-YumProcessMetaWarmup {', "function Start-YumProcessMetaWarmup {`r`n    return")
+    if ($n.Length -eq $t.Length) { Say 'the function was not found'; exit 1 }
+    [IO.File]::WriteAllText($d, $n, (New-Object Text.UTF8Encoding $true)); Say 'changed on this machine only: Start-YumProcessMetaWarmup does nothing'
+  }
   switch ($Mode) {
     'cpu'    { $set.CpuBalanceEnabled = $false }
     'ransom' { $set.RansomGuard = $false }

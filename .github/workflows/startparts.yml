@@ -19,12 +19,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: 'windows-2025', protection: 'on', mode: 'part-load' }
-          - { os: 'windows-2022', protection: 'on', mode: 'part-load' }
-          - { os: 'windows-2025', protection: 'on', mode: 'part-open' }
-          - { os: 'windows-2022', protection: 'on', mode: 'part-open' }
-          - { os: 'windows-2025', protection: 'on', mode: 'part-identity' }
-          - { os: 'windows-2022', protection: 'on', mode: 'part-identity' }
+          - { os: 'windows-2025', protection: 'on', mode: 'part-names' }
+          - { os: 'windows-2022', protection: 'on', mode: 'part-names' }
+          - { os: 'windows-2025', protection: 'on', mode: 'nometa' }
+          - { os: 'windows-2022', protection: 'on', mode: 'nometa' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -44,8 +42,10 @@ jobs:
           PROTECTION: ${{ matrix.protection }}
           CONTEXT: ${{ matrix.mode }} ${{ matrix.protection }} ${{ matrix.os }}
         run: |
+          gh run download 51013141011 --repo $env:GITHUB_REPOSITORY --name published --dir "$env:RUNNER_TEMP\pub"   # already fetched and checked by that run
+          if ($LASTEXITCODE -ne 0) { throw 'The files could not be fetched' }
           $env:RELAY_TOKEN = $env:GH_TOKEN
-          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\silence.ps1 -Mode $env:MODE -Protection $env:PROTECTION -Source "$env:GITHUB_WORKSPACE\v5290" -Folder "$env:RUNNER_TEMP\si" -Context $env:CONTEXT
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\silence.ps1 -Mode $env:MODE -Protection $env:PROTECTION -Source "$env:GITHUB_WORKSPACE\v5290" -Setup "$env:RUNNER_TEMP\pub\5.29.0\YUMRAM-Setup-5.29.0.exe" -Folder "$env:RUNNER_TEMP\si" -Context $env:CONTEXT
           exit $LASTEXITCODE
       - name: Keep the results
         if: always()
@@ -58,19 +58,3 @@ jobs:
             ${{ runner.temp }}\si\YUMRAM\YUMRAM.log
 
 
-  note:
-    name: The scanner with only YUMRAM's own rules
-    runs-on: windows-2025
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: v5.29.0
-          path: v5290
-          persist-credentials: false
-      - name: Name the problem
-        shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\engine-note.ps1 -Source "$env:GITHUB_WORKSPACE\v5290"
