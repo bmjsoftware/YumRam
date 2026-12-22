@@ -47,7 +47,8 @@ if($p.ExitCode -ne 0 -or -not (Test-Path (Join-Path $dir 'YUMRAM.exe'))){ throw 
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $A=[Windows.Automation.AutomationElement]; $TS=[Windows.Automation.TreeScope]; $CT=[Windows.Automation.ControlType]
 function New-Cond($Property,$Value){ New-Object Windows.Automation.PropertyCondition($Property,$Value) }
-function Find-Dialog([string]$Title){ $c=New-Cond $A::NameProperty $Title; $q=$null; try{ $q=$A::RootElement.FindFirst($TS::Children,$c) }catch{}; if(-not $q){ try{ $q=$script:Win.FindFirst($TS::Descendants,$c) }catch{} }; return $q }
+# 22 Dec, second run: a question that belongs to the made program hangs under that program's window, not under the desktop.
+function Find-Dialog([string]$Title){ $c=New-Cond $A::NameProperty $Title; $q=$null; if($Title -like 'QaNote *'){ try{ $n=$A::RootElement.FindFirst($TS::Children,(New-Cond $A::NameProperty 'QaNote')); if($n){ $q=$n.FindFirst($TS::Descendants,$c) } }catch{} }; if($q){ return $q }; try{ $q=$A::RootElement.FindFirst($TS::Children,$c) }catch{}; if(-not $q){ try{ $q=$script:Win.FindFirst($TS::Descendants,$c) }catch{} }; return $q }
 function Wait-Dialog([string]$Title,[int]$Seconds){ $sw=[Diagnostics.Stopwatch]::StartNew(); while($sw.Elapsed.TotalSeconds -lt $Seconds){ $q=Find-Dialog $Title; if($q){ return $q }; Start-Sleep -Milliseconds 200 }; return $null }
 function Get-DialogText($Dialog){ return ((@($Dialog.FindAll($TS::Descendants,(New-Cond $A::ControlTypeProperty $CT::Text)) | ForEach-Object { [string]$_.Current.Name }) -join ' ') -replace '\s+',' ').Trim() }
 function Push-Button($Dialog,[string]$Id){ $b=$Dialog.FindFirst($TS::Descendants,(New-Cond $A::AutomationIdProperty $Id)); if(-not $b){ throw "no button $Id" }; Invoke-El $b }
@@ -87,7 +88,7 @@ try{
     Result 'CLOSE-control' ($ended -and $r.Force -lt 0) ('control: a program without unsaved work closes and YUMRAM offers no force; closed: {0}, force offered: {1}' -f $ended,($r.Force -ge 0))
     if(-not $ended){ $r.Process.Kill() }; Start-Sleep 5
     $r=Close-WithYumram 'CLOSE' 'ask'
-    if($r.Asks -lt 0){ Note 'CLOSE: the program did not ask "Save changes?"; not judged' }else{
+    if($r.Asks -lt 0){ Note ('CLOSE: the program was not seen asking "Save changes?"; not judged; program still open: {0}; YUMRAM offered force after {1:N1} s (-1 = never): "{2}"' -f (-not $r.Process.HasExited),$r.Force,$r.Text) }else{
         Say ('CLOSE: the program asks "Save changes?" (seen after {0:N1} s); YUMRAM offers to force it closed after {1:N1} s (-1 = never in 15 s): "{2}"' -f $r.Asks,$r.Force,$r.Text)
         Result 'CLOSE' ($r.Force -lt 0 -or $r.Text -match '(?i)asking|waiting|has a question|answer') 'while a program asks "Save changes?" YUMRAM must wait, or say that the program is waiting for an answer'
         if($r.Force -ge 0){ Push-Button (Find-Dialog 'YUMRAM - Confirm Force End') '6'; $gone=$r.Process.WaitForExit(10000); Say ('CLOSE: "Yes" pressed there: program gone: {0}; its work was saved: {1}' -f $gone,(Test-Path -LiteralPath $saved)); Save-Screen 'CLOSE-4-forced' }
