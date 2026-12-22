@@ -1,0 +1,57 @@
+# One-off, never merged, read only: two questions about the finished 5.29.3's test round (22 Dec 2026).
+name: why-5293
+on:
+  push:
+    branches: [ pr/check-why ]
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE: 13d0cc3ec2a7a2915556fab95f01124a5974995e
+jobs:
+  rebuild:
+    name: Why YUMRAM.exe differs, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tool
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          path: src
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the kept files, build YUMRAM.exe again, compare
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51102575109 --repo $env:GITHUB_REPOSITORY --name release-files --dir kept
+          if ($LASTEXITCODE -ne 0) { throw 'The kept files could not be fetched' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File src\Tools\Build-Release.ps1 -ExeOnly -OutDir again
+          if ($LASTEXITCODE -ne 0) { throw 'The build failed' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z = [IO.Compression.ZipFile]::OpenRead((Resolve-Path 'kept\YUMRAM-5.29.3.zip').Path)
+          try { [IO.Compression.ZipFileExtensions]::ExtractToFile($z.GetEntry('YUMRAM.exe'), "$pwd\kept\YUMRAM.exe") } finally { $z.Dispose() }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tool\.github\realtime\why-rebuild.ps1 -Kept "$pwd\kept\YUMRAM.exe" -Again "$pwd\again\YUMRAM.exe"
+          exit $LASTEXITCODE
+  arm:
+    name: Why the definitions stay old, windows-11-arm
+    runs-on: windows-11-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Ask Defender to update itself and show every answer
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\arm-definitions.ps1
+          exit $LASTEXITCODE
