@@ -285,6 +285,19 @@ if($Mode -in 'Release','Switch'){    for($i=1;$i -le $Starts;$i++){
                 try{ ([Windows.Automation.InvokePattern]$ss.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke(); Start-Sleep 3; Say "W${i}: Scanner settings closed again" }catch{ Say ("W${i}: Scanner settings did not close: "+$_.Exception.Message) }
                 Show-ListSize $sb.Win "W$i on, settings closed"
                 $shut=Read-Rows $pids "W$i on, settings closed"
+                # QA's two questions on Q-024: the smallest and the usual window size (set by the test, on purpose), Scanner settings
+                # closed and open, guard on and then off. The page never says a fault here by itself: these lines only measure.
+                $toggleCard={ try{ ([Windows.Automation.InvokePattern]$ss.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke(); Start-Sleep 2 }catch{ Say ('Scanner settings button: '+$_.Exception.Message) } }
+                $sizes={ param($What)
+                    foreach($wh in @(900,560),@(1280,800)){
+                        try{ ([Windows.Automation.TransformPattern]$sb.Win.GetCurrentPattern([Windows.Automation.TransformPattern]::Pattern)).Resize($wh[0],$wh[1]); Start-Sleep 3 }catch{ Say ('resize: '+$_.Exception.Message) }
+                        Show-ListSize $sb.Win ('{0}, asked for {1}x{2}, settings closed' -f $What,$wh[0],$wh[1])
+                        & $toggleCard; Show-ListSize $sb.Win ('{0}, asked for {1}x{2}, settings open' -f $What,$wh[0],$wh[1]); & $toggleCard
+                    }
+                }
+                & $sizes "W$i guard on"
+                & $toggleCard; [void](Click-Element $box); Start-Sleep 5; Say ('W{0}: switch state {1}' -f $i,(Get-Toggle $box)); & $toggleCard
+                & $sizes "W$i guard off"
                 Result ("W$i-on-closed") ($shut.Read -and $shut.Row -match '^On:') ('switched on, Scanner settings closed again: row "{0}"' -f $shut.Row)
                 Result ("W$i-off") ($off.Read -and $off.Row -match '^Off:') ('switched off: row "{0}"' -f $off.Row)
                 Result ("W$i-on") ($g.Running -and $late.Read -and $late.Row -match '^On:' -and $late.Top -notmatch '(?i)starting') ('45 s after switching on: guard running {0} ({1}); row "{2}"; top "{3}" (starting must be gone)' -f $g.Running,$g.Text,$late.Row,$late.Top)

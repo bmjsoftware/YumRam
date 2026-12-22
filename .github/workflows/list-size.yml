@@ -1,0 +1,67 @@
+# One-off (never merged), 22 Dec 2026, asked for by QA and the CEO (Q-024): how high the Security page's list is in the smallest
+# and in the usual window, with Scanner settings closed and open, in published 5.29.0 and in a test build of 5.29.3 (292a4f5).
+# The test sets the window size itself. A marked copy of QA's script. Nothing here is published.
+name: list-size
+on:
+  push:
+    branches: [ pr/check-list-size ]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build 5.29.3
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 292a4f53aaca5dcd2594de15914752307a1f89f4
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -OutDir built
+          if ($LASTEXITCODE -ne 0) { throw 'The build failed' }
+          Get-FileHash built\YUMRAM-Setup-5.29.3.exe | Format-List
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup
+          retention-days: 7
+          if-no-files-found: error
+          path: built/YUMRAM-Setup-5.29.3.exe
+
+  new:
+    name: 5.29.3 windows-2025
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: setup
+          path: setup
+      - name: Measure the list
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\switch-look.ps1 -Out "$env:RUNNER_TEMP\gs" -Setup "$env:GITHUB_WORKSPACE\setup\YUMRAM-Setup-5.29.3.exe" -Version 5.29.3 -Mode Switch -Starts 1
+          exit $LASTEXITCODE
+
+  published:
+    name: published 5.29.0 windows-2025
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Measure the list
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\realtime\switch-look.ps1 -Out "$env:RUNNER_TEMP\gs" -Tag v5.29.0 -Mode Switch -Starts 1
+          exit $LASTEXITCODE
