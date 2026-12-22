@@ -18,6 +18,8 @@ jobs:
   files:
     runs-on: windows-latest
     timeout-minutes: 40
+    outputs:
+      count: ${{ steps.get.outputs.count }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,6 +29,7 @@ jobs:
       # From 5.29.0 on a version is built again from its tag: that gives the same files, byte for byte, and does not count
       # as a download. The published SHA256SUMS.txt decides; anything that differs is downloaded instead.
       - name: Get the published files
+        id: get
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,6 +68,7 @@ jobs:
             } finally { $z.Dispose() }
             "$v matches the published SHA256SUMS.txt ($how)"
           }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "count=$($versions.Count * 3)"   # zip, installer and YUMRAM.exe of each
           exit 0
 
       - name: Hand them to the scan
@@ -93,6 +97,7 @@ jobs:
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.files.outputs.count }}
         run: |
           $ErrorActionPreference = 'Continue'
           $known = "$env:RUNNER_TEMP\known"
@@ -101,14 +106,11 @@ jobs:
           $x = @()
           if ('${{ matrix.case }}' -eq 'flagged') { Invoke-WebRequest -Uri https://secure.eicar.org/eicar.com -OutFile "$known\eicar.com" -UseBasicParsing }
           else { $x = @('-TestCloudUnreachable') }
-          $count = @(Get-ChildItem $known -File).Count
+          # The names are written down before the scan: every one of them needs its own "Clean".
+          $names = "$env:RUNNER_TEMP\names.txt"; $log = "$env:RUNNER_TEMP\scan.txt"
+          [IO.File]::WriteAllLines($names, [string[]]@(Get-ChildItem $known -File | ForEach-Object { $_.Name }))
           powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Test-DefenderScan.ps1 -Known $known @x 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable lines
           $code = $LASTEXITCODE
-          $answers = @($lines | Where-Object { $_ -match '^Known file ' })
-          $flagged = @($answers | Where-Object { $_ -match '\): Found' })
-          $clean = @($answers | Where-Object { $_ -match '\): Clean\s*$' })
-          foreach ($f in $flagged) { "::error title=Flagged by Microsoft Defender::$f" }
-          if ($flagged.Count) { exit 1 }
-          if ($code -ne 0 -or $count -lt 12 -or $clean.Count -ne $count) { "::error title=Not checked::Exit $code, $($clean.Count) of $count files got a clear answer. This is not a finding."; exit 1 }
-          "Nothing found in all $count files."
-          exit 0
+          [IO.File]::WriteAllLines($log, [string[]]@($lines))
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Confirm-DefenderAnswers.ps1 -Log $log -ExitCode $code -FileNames $names -Expected $env:EXPECTED
+          exit $LASTEXITCODE
