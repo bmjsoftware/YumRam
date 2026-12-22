@@ -16,10 +16,10 @@ jobs:
     timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
-      SETUP: 7cfd84ffa66b59275e8f14622eacff04e6860fe2d666ab23fb76f18841de2925
-      ZIP: 81718fdf89215afcdc7eb05ea5b1be7d87b3189d1578000bc3db02df8ba15877
-      EXE: 591c8ce4b832b224aaf9880d75b5100a1d08917dedcb7026fa18145ca6ced5bd
-      RULES: eea451c59b765d45a36e23d03323065bb897ade5c2e720b8045f79912beb16b7
+      WANT_SETUP: 7cfd84ffa66b59275e8f14622eacff04e6860fe2d666ab23fb76f18841de2925
+      WANT_PACKAGE: 81718fdf89215afcdc7eb05ea5b1be7d87b3189d1578000bc3db02df8ba15877
+      WANT_EXE: 591c8ce4b832b224aaf9880d75b5100a1d08917dedcb7026fa18145ca6ced5bd
+      WANT_RULES: eea451c59b765d45a36e23d03323065bb897ade5c2e720b8045f79912beb16b7
     steps:
       - name: Take the kept files, check them, pack each one
         run: |
@@ -27,8 +27,8 @@ jobs:
           gh run download 51102575109 --repo "$GITHUB_REPOSITORY" --name release-files --dir files
           gh run download 51026958215 --repo "$GITHUB_REPOSITORY" --name rules-file-for-microsoft --dir rules
           mkdir one send
-          echo "$SETUP  files/YUMRAM-Setup-5.29.3.exe" | sha256sum -c -
-          echo "$ZIP  files/YUMRAM-5.29.3.zip" | sha256sum -c -
+          echo "$WANT_SETUP  files/YUMRAM-Setup-5.29.3.exe" | sha256sum -c -
+          echo "$WANT_PACKAGE  files/YUMRAM-5.29.3.zip" | sha256sum -c -
           cp files/YUMRAM-Setup-5.29.3.exe one/
           python3 - <<'EOF'
           import zipfile, hashlib
@@ -39,14 +39,14 @@ jobs:
           open('one/YUMRAM.exe', 'wb').write(exe)
           print('YUMRAM.exe', len(exe), 'bytes', hashlib.sha256(exe).hexdigest())
           EOF
-          echo "$EXE  one/YUMRAM.exe" | sha256sum -c -
+          echo "$WANT_EXE  one/YUMRAM.exe" | sha256sum -c -
           (cd one && zip -q -P infected ../send/YUMRAM-Setup-5.29.3.zip YUMRAM-Setup-5.29.3.exe && zip -q -P infected ../send/YUMRAM-exe-5.29.3.zip YUMRAM.exe)
           cp rules/yumram_yaraforge_yara-rules-core.zip send/
           echo "== the files themselves"; sha256sum one/*; wc -c one/*
           echo "== unpacked again from each ZIP"
-          test "$(unzip -P infected -p send/YUMRAM-Setup-5.29.3.zip | sha256sum | cut -c1-64)" = "$SETUP"
-          test "$(unzip -P infected -p send/YUMRAM-exe-5.29.3.zip | sha256sum | cut -c1-64)" = "$EXE"
-          test "$(unzip -P infected -p send/yumram_yaraforge_yara-rules-core.zip | sha256sum | cut -c1-64)" = "$RULES"
+          test "$(unzip -P infected -p send/YUMRAM-Setup-5.29.3.zip | sha256sum | cut -c1-64)" = "$WANT_SETUP"
+          test "$(unzip -P infected -p send/YUMRAM-exe-5.29.3.zip | sha256sum | cut -c1-64)" = "$WANT_EXE"
+          test "$(unzip -P infected -p send/yumram_yaraforge_yara-rules-core.zip | sha256sum | cut -c1-64)" = "$WANT_RULES"
           echo "all three are right"
           for f in send/*.zip; do unzip -l "$f"; done
           echo "== the ZIPs to send"; sha256sum send/*; wc -c send/*
@@ -69,9 +69,3 @@ jobs:
           archive: false
           retention-days: 90
           if-no-files-found: error
-      - name: YUMRAM's own log from the red Guard Natural job, for QA
-        if: always()
-        run: |
-          gh run download 51102575109 --repo "$GITHUB_REPOSITORY" --name guard-Natural-windows-2025 --dir log
-          sha256sum log/*; echo "lines: $(wc -l < log/YUMRAM.log)"
-          cut -c1-230 log/YUMRAM.log | head -150
