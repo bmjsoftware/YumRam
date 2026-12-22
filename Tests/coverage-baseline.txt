@@ -536,7 +536,6 @@ Set-YumUpdatesPickAll
 Start-YumProgramUpdates
 Start-YumPublisherCheck
 Start-YumUpdatesLoad
-Update-YumProgramRowsFromState
 Update-YumUpdateBusyUi
 Update-YumUpdatesExplanation
 Update-YumUpdatesList

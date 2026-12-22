@@ -772,7 +772,9 @@ function Test-YumWingetRowShape {
     return $true
 }
 function Read-YumWingetTables {
-    # Every table in WinGet's output: @{Header;Starts;Rows=@(string[])}. Lines are the printed lines (progress removed).
+    # Every table in WinGet's output: @{Header;Starts;Rows=@(string[]);Skipped;Said}. Lines are the printed lines (progress
+    # removed). 5.29.3 (Q-034): one line YUMRAM can't read no longer ends the list without a word. Skipped = lines between the
+    # rows that could not be read; Said = the number in WinGet's own sentence after the table ("4 upgrades available."), or -1.
     param([string[]]$Lines)
     $tables=@()
     for($i=1;$i -lt $Lines.Count;$i++){
@@ -780,17 +782,28 @@ function Read-YumWingetTables {
         $h=[string]$Lines[$i-1]; if(-not $h.Trim()){ continue }
         $starts=@(); $col=0; $prevSpace=$true
         for($j=0;$j -lt $h.Length;$j++){ $sp=[char]::IsWhiteSpace($h[$j]); if(-not $sp -and $prevSpace){ $starts+=$col }; $prevSpace=$sp; $col+=Get-YumCellWidth ([int]$h[$j]) }
-        $rows=@()
+        $rows=@(); $skipped=0; $said=-1
         for($k=$i+1;$k -lt $Lines.Count;$k++){
             $l=[string]$Lines[$k]
             if(-not $l.Trim()){ break }
             if($k+1 -lt $Lines.Count -and [string]$Lines[$k+1] -match '^-{10,}\s*$'){ break }   # the next table's header
             $w=0; foreach($ch in $l.ToCharArray()){ $w+=Get-YumCellWidth ([int]$ch) }
-            if($starts.Count -ge 2 -and $w -le $starts[1]){ break }                                   # a sentence after the table
-            if(-not (Test-YumWingetRowShape -Line $l -Starts $starts)){ break }
+            if(($starts.Count -ge 2 -and $w -le $starts[1]) -or -not (Test-YumWingetRowShape -Line $l -Starts $starts)){
+                # A sentence after the table, or a row that can't be read: it is a row when more rows follow.
+                $more=$false
+                if($starts.Count -ge 3){
+                    for($m=$k+1;$m -lt $Lines.Count;$m++){
+                        $nl=[string]$Lines[$m]; if(-not $nl.Trim() -or ($m+1 -lt $Lines.Count -and [string]$Lines[$m+1] -match '^-{10,}\s*$')){ break }
+                        if(Test-YumWingetRowShape -Line $nl -Starts $starts){ $nc=Split-YumWingetLine -Line $nl -Starts $starts; if($nc.Count -ge 3 -and [string]$nc[1] -and [string]$nc[1] -notmatch '\s' -and [string]$nc[2]){ $more=$true; break } }
+                    }
+                }
+                if($more){ $skipped++; continue }
+                for($m=$k;$m -lt $Lines.Count -and ([string]$Lines[$m]).Trim();$m++){ if([string]$Lines[$m] -match '^\s*(\d{1,5})\s'){ $said=[int]$Matches[1]; break } }
+                break
+            }
             $rows+=,(Split-YumWingetLine -Line $l -Starts $starts)
         }
-        $tables+=[pscustomobject]@{Header=$h;Starts=$starts;Rows=$rows}
+        $tables+=[pscustomobject]@{Header=$h;Starts=$starts;Rows=$rows;Skipped=$skipped;Said=$said}
     }
     return $tables
 }
@@ -857,25 +870,28 @@ function Get-YumOutdatedApps {
     # Programs with a newer version (winget, built into Windows 10/11). ~5-15 s; runs in the background.
     # Apps: updates WinGet offers. Pinned: updates WinGet holds back because of a pin ("explicit targeting" table).
     # Readable=$false: WinGet answered with something YUMRAM could not read - nothing is shown rather than guessed.
+    # Complete=$false (5.29.3, Q-034): only part of the list could be read. A program that is missing from it is then not "up to date".
     $w=Get-YumWingetPath
-    if(-not $w){ return [pscustomobject]@{Available=$false;Readable=$true;Apps=@();Pinned=@();Note='winget (App Installer) is not installed.'} }
+    if(-not $w){ return [pscustomobject]@{Available=$false;Readable=$true;Complete=$false;Apps=@();Pinned=@();Note='winget (App Installer) is not installed.'} }
     try{
         $r=Invoke-YumWingetRead -Winget $w -Arguments @('upgrade','--accept-source-agreements','--disable-interactivity')
         $tables=@(Read-YumWingetTables -Lines $r.Lines)
-        $apps=@(); $pinned=@()
+        $apps=@(); $pinned=@(); $complete=$true
         if($tables.Count){
             $first=$tables[0]
-            if(@($first.Starts).Count -lt 4){ return [pscustomobject]@{Available=$true;Readable=$false;Apps=@();Pinned=@();Note='YUMRAM could not read WinGet''s list on this PC, so it shows no program updates rather than guess. Use WinGet or each program''s own updater.'} }
+            if(@($first.Starts).Count -lt 4){ return [pscustomobject]@{Available=$true;Readable=$false;Complete=$false;Apps=@();Pinned=@();Note='YUMRAM could not read WinGet''s list on this PC, so it shows no program updates rather than guess. Use WinGet or each program''s own updater.'} }
             $apps=@(ConvertTo-YumWingetPackageRows -Table $first)
             if($tables.Count -ge 2){ $pinned=@(ConvertTo-YumWingetPackageRows -Table $tables[1]) }
+            $all=0; foreach($t in $tables){ $all+=@($t.Rows).Count }
+            $complete=($first.Skipped -eq 0 -and $first.Said -le $all -and $apps.Count -eq @($first.Rows).Count -and @($apps | Where-Object { -not $_.Available }).Count -eq 0)
         } elseif($r.Code -ne 0){
-            return [pscustomobject]@{Available=$true;Readable=$false;Apps=@();Pinned=@();Note=('WinGet could not check for updates (0x{0:X8}).' -f $r.Code)}
+            return [pscustomobject]@{Available=$true;Readable=$false;Complete=$false;Apps=@();Pinned=@();Note=('WinGet could not check for updates (0x{0:X8}).' -f $r.Code)}
         }
         $apps=@($apps | Where-Object { $_.Available })
         # 5.28.8 (#56): a 32-bit (or other) build of a .NET runtime that winget's list leaves out (one ID for every build).
         if(Get-Command Get-YumRuntimeArchUpdates -ErrorAction SilentlyContinue){ try{ $apps+=@(Get-YumRuntimeArchUpdates -Winget $w -Listed $apps) }catch{} }
-        return [pscustomobject]@{Available=$true;Readable=$true;Apps=$apps;Pinned=$pinned;Note=''}
-    }catch{ return [pscustomobject]@{Available=$false;Readable=$false;Apps=@();Pinned=@();Note=$_.Exception.Message} }
+        return [pscustomobject]@{Available=$true;Readable=$true;Complete=$complete;Apps=$apps;Pinned=$pinned;Note=$(if($complete){''}else{'YUMRAM could read only part of WinGet''s list, so there may be more updates.'})}
+    }catch{ return [pscustomobject]@{Available=$true;Readable=$false;Complete=$false;Apps=@();Pinned=@();Note=$_.Exception.Message} }
 }
 
 # 5.25.0 (user: "better security page"; Windows' privacy dashboard, GlassWire, TCPView): which apps used the camera,

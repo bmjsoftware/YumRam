@@ -124,6 +124,10 @@
 - **Removing a VPN tunnel says what really happened.** YUMRAM always said "removed". If the tunnel's internet block could
   not be taken away, nothing looked for it again and websites could stay blocked. YUMRAM now removes the block itself,
   tells you when it can't, and tries again after a restart. The uninstaller finds such a block too.
+- **"Up to date" only after a check that worked.** When Windows Update or WinGet gave no answer, the Updates page could
+  still say "Up to date" or 0, and after a failed update "Every program is up to date". It now says "Not checked" and why.
+  The same goes for a list YUMRAM could read only in part, and for the Health check. A program whose update could not be
+  confirmed stays in the list.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

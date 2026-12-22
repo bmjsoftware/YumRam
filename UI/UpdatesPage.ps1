@@ -35,6 +35,59 @@ function Update-YumAutoUpdateNote {
     $State.Ui.AutoNote.Text=$t; $State.Ui.AutoNote.Visibility=$(if($t){'Visible'}else{'Collapsed'})
 }
 
+function Get-YumUpdatesSummary {
+    # 5.29.3 (Q-034): the numbers above the list and the line under it. "Up to date" and "0" only after a check that worked;
+    # otherwise "Not checked". A number with + = there may be more. AppsUnread / DevicesUnread: why a check has no full answer.
+    param([hashtable]$State)
+    $apps=@($State.Apps | Where-Object { $null -ne $_ -and $_.Action -eq 'update' }); $dev=@($State.Devices | Where-Object { $null -ne $_ })
+    $noApps=[string]$State['AppsUnread']; $noDev=[string]$State['DevicesUnread']
+    $say={ param([int]$n,[string]$Unread) if(-not $Unread){ [string]$n }elseif($n){ ('{0}+' -f $n) }else{ 'Not checked' } }
+    $drv=@($dev | Where-Object { $_.Area -eq 'Driver' -and $_.Action -eq 'wu' }).Count
+    $fw=@($dev | Where-Object { $_.Area -eq 'Firmware' -and $_.Action -eq 'wu' }).Count
+    $bios=$dev | Where-Object { $_.Area -eq 'Firmware' -and $_.Action -ne 'wu' } | Select-Object -First 1
+    $win=$dev | Where-Object { $_.Area -eq 'Windows' -and $null -ne $_.Data } | Select-Object -First 1
+    $o=[ordered]@{Apps='checking…';Drivers='checking…';Firmware='checking…';Windows='checking…';AppsLine='looking for program updates…';DevicesLine='asking Windows Update for drivers and firmware…'}
+    if($null -ne $State['AppsDone']){
+        $o.Apps=$(if(-not $State.AppsAvailable){'—'}else{ & $say @($apps | Where-Object { $_.StateText -ne 'Updated ' }).Count $noApps })
+        $o.AppsLine=$(if(-not $State.AppsAvailable){'program updates: winget is not installed'}elseif($noApps -and -not $apps.Count){'program updates could not be checked'}elseif($noApps){'at least {0} programs can be updated' -f $apps.Count}else{'{0} programs can be updated' -f $apps.Count})
+    }
+    if($null -ne $State['DevicesDone']){
+        $o.Drivers=(& $say $drv $noDev)
+        $o.Firmware=$(if($fw){'{0} update{1}' -f $fw,$(if($fw -eq 1){''}else{'s'})}elseif($bios){[string]$bios.Data.BiosVersion}elseif($noDev){'Not checked'}else{'—'})
+        $o.Windows=$(if($win){'{0} waiting' -f @($win.Data).Count}elseif($noDev){'Not checked'}else{'Up to date'})
+        $o.DevicesLine=$(if($noDev){'drivers and Windows: '+$noDev}else{'{0} driver and {1} firmware updates' -f $drv,$fw})
+    }
+    return [pscustomobject]$o
+}
+
+function New-YumNotCheckedRow {
+    # The line in the list for a check that gave no answer, or only part of one (5.29.3, Q-034).
+    param([ValidateSet('Program','Driver')][string]$Area,[string]$Why,[bool]$Partly=$false)
+    $name=$(if($Area -eq 'Program'){ if($Partly){'There may be more program updates'}else{'Program updates could not be checked'} }else{ if($Partly){'There may be more driver and Windows updates'}else{'Driver and Windows updates could not be checked'} })
+    $adv=$(if($Area -eq 'Program'){'Press Check again. If it stays like this, use each program''s own "check for updates" for now.'}else{'Press Check again. If it stays like this, open Windows Settings > Windows Update and look there.'})
+    return (New-YumUpdateRow -Area $Area -Name $name -State 'Info' -StateText 'Not checked' -Text $Why -Advice $adv)
+}
+
+function Get-YumProgramsAfterRun {
+    # What still waits after an update run. When the second look failed or was only partly read, the programs from before that
+    # are neither confirmed as updated nor in the new list stay in the list (5.29.3, Q-034). -Confirmed: row keys.
+    param([object[]]$Before,[object[]]$Fresh,[bool]$FreshOk,[string[]]$Confirmed=@())
+    $out=@($Fresh | Where-Object { $null -ne $_ }); if($FreshOk){ return $out }
+    $have=@($out | ForEach-Object { Get-YumUpdateRowKey $_ })+@($Confirmed)
+    return @($out+@($Before | Where-Object { $null -ne $_ -and $have -notcontains (Get-YumUpdateRowKey $_) }))
+}
+
+function Get-YumUnconfirmedRows {
+    # Programs from the run that did not end as updated and have no line in the list: never leave them out without a word.
+    param([object[]]$RunRows,[hashtable]$Final,[object[]]$Shown)
+    $have=@($Shown | Where-Object { $null -ne $_ -and $null -ne $_.Data } | ForEach-Object { Get-YumUpdateRowKey $_.Data })
+    foreach($r in @($RunRows | Where-Object { $null -ne $_ })){
+        $k=Get-YumUpdateRowKey $r.Data; $f=$Final[$k]
+        if($null -eq $f -or [bool]$f.Ok -or $have -contains $k){ continue }
+        New-YumUpdateRow -Area 'Program' -Name $r.Data.Name -State 'Warning' -StateText 'Not confirmed' -Text ('{0} -> {1}' -f $r.Data.Version,$r.Data.Available) -Advice ([string]$f.Text) -Data $r.Data
+    }
+}
+
 function Update-YumUpdatesList {
     param([hashtable]$State)
     $ui=$State.Ui
@@ -56,31 +109,23 @@ function Update-YumUpdatesList {
     $ui.UpdatePicked.Content=$(if($chosen.Count){'Update selected ({0})' -f $chosen.Count}else{'Update selected'}); $ui.UpdatePicked.IsEnabled=($chosen.Count -gt 0 -and -not [bool]$State['Busy'])
     $ui.PickAll.IsChecked=($pick.Count -gt 0 -and $chosen.Count -eq $pick.Count); $ui.PickAll.IsEnabled=($pick.Count -gt 0 -and -not [bool]$State['Busy'])
     if($null -ne $sel){ foreach($r in $rows){ if([string]$r.Name -eq [string]$sel.Name -and [string]$r.Area -eq [string]$sel.Area){ $ui.Items.SelectedItem=$r; break } } }
-    $ui.SumApps.Text=if($null -eq $State['AppsDone']){'checking…'}elseif(-not $State.AppsAvailable){'—'}else{('{0}' -f @($State.Apps | Where-Object { $_.Action -eq 'update' -and $_.StateText -ne 'Updated ' }).Count)}
-    $drv=@($State.Devices | Where-Object { $_.Area -eq 'Driver' -and $_.Action -eq 'wu' }).Count
-    $fw=@($State.Devices | Where-Object { $_.Area -eq 'Firmware' -and $_.Action -eq 'wu' }).Count
-    $bios=$State.Devices | Where-Object { $_.Area -eq 'Firmware' -and $_.Action -ne 'wu' } | Select-Object -First 1
-    $ui.SumDrivers.Text=if($null -eq $State['DevicesDone']){'checking…'}else{('{0}' -f $drv)}
-    $ui.SumFirmware.Text=if($null -eq $State['DevicesDone']){'checking…'}elseif($fw){('{0} update{1}' -f $fw,$(if($fw -eq 1){''}else{'s'}))}elseif($bios){('{0}' -f $bios.Data.BiosVersion)}else{'—'}
-    $win=$State.Devices | Where-Object { $_.Area -eq 'Windows' } | Select-Object -First 1
-    $ui.SumWindows.Text=if($null -eq $State['DevicesDone']){'checking…'}elseif($win){('{0} waiting' -f @($win.Data).Count)}else{'Up to date'}
+    $say=Get-YumUpdatesSummary -State $State
+    $ui.SumApps.Text=$say.Apps; $ui.SumDrivers.Text=$say.Drivers; $ui.SumFirmware.Text=$say.Firmware; $ui.SumWindows.Text=$say.Windows
     $ui.UpdateAll.IsEnabled=(-not [bool]$State['Busy']) -and (@($State.Apps | Where-Object { $_.Action -eq 'update' }).Count -gt 0)
     if(-not [bool]$State['Busy'] -and -not [string]$State['Message']){
-        $parts=@()
-        $parts+=$(if($null -eq $State['AppsDone']){'looking for program updates…'}elseif($State.AppsAvailable){'{0} programs can be updated' -f @($State.Apps | Where-Object { $_.Action -eq 'update' }).Count}else{'program updates: winget is not installed'})
-        $parts+=$(if($null -eq $State['DevicesDone']){'asking Windows Update for drivers and firmware…'}elseif([string]$State['DevicesNote']){'drivers: '+[string]$State.DevicesNote}else{'{0} driver and {1} firmware updates' -f $drv,$fw})
-        $ui.Details.Text=('{0}  •  {1:T}' -f ($parts -join '  •  '),(Get-Date))
+        $ui.Details.Text=('{0}  •  {1}  •  {2:T}' -f $say.AppsLine,$say.DevicesLine,(Get-Date))
     }
 }
 
 function Start-YumUpdatesLoad {
     param([hashtable]$State)
-    $State.Apps=@(); $State.Devices=@(); $State.AppsDone=$null; $State.DevicesDone=$null; $State.AppsAvailable=$true; $State.DevicesNote=''; $State.Message=''
+    $State.Apps=@(); $State.Devices=@(); $State.AppsDone=$null; $State.DevicesDone=$null; $State.AppsAvailable=$true; $State.AppsUnread=''; $State.DevicesUnread=''; $State.Message=''
     Update-YumUpdatesList -State $State
     Start-YumUpdatesJob -State $State -Work { param($a) Get-YumOutdatedApps } -Done {
         param($st,$res)
-        $r=$res | Select-Object -First 1; if($null -eq $r){ $r=[pscustomobject]@{Available=$false;Apps=@();Note='The program check stopped.'} }; $st.AppsDone=$true; $st.AppsAvailable=[bool]$r.Available
-        $st.RawApps=@($r.Apps); $st.RawPinned=@($(if($r.PSObject.Properties['Pinned']){$r.Pinned}else{@()})); $st.LastChecked=Get-Date; $st.Publishers=@{}; $readable=$(if($r.PSObject.Properties['Readable']){[bool]$r.Readable}else{$true})
+        $r=$res | Select-Object -First 1; if($null -eq $r){ $r=[pscustomobject]@{Available=$true;Readable=$false;Complete=$false;Apps=@();Pinned=@();Note='The program check stopped.'} }; $st.AppsDone=$true; $st.AppsAvailable=[bool]$r.Available
+        $st.RawApps=@($r.Apps); $st.RawPinned=@($(if($r.PSObject.Properties['Pinned']){$r.Pinned}else{@()})); $st.LastChecked=Get-Date; $st.Publishers=@{}; $readable=[bool]$r.Readable
+        $st.AppsUnread=$(if($st.AppsAvailable -and -not ($readable -and [bool]$r.Complete)){ if([string]$r.Note){[string]$r.Note}else{'WinGet gave no answer YUMRAM could read.'} }else{''})
         if(-not $st.AppsAvailable){ $st.RawApps=$null; $st.Apps=@(New-YumUpdateRow -Area 'Program' -Name 'Program updates need winget' -State 'Info' -Text 'winget (App Installer) is not on this PC.' -Advice 'winget is free and open source. Install "App Installer" from the Microsoft Store to let YUMRAM update programs.' -Action 'open:https://apps.microsoft.com/detail/9NBLGGH4NNS1' -ActionText 'Get App Installer ›') }
         elseif(-not $readable){ $st.RawApps=$null; $st.Apps=@(New-YumUpdateRow -Area 'Program' -Name 'Program updates could not be read' -State 'Info' -StateText 'Not checked' -Text ([string]$r.Note) -Advice 'YUMRAM only updates a program when it can read exactly which package it is. Press Check again later, or run "winget upgrade" in a terminal.') }
         else{ Update-YumProgramRowsFromState -State $st; Start-YumPublisherCheck -State $st }
@@ -88,10 +133,12 @@ function Start-YumUpdatesLoad {
     }
     Start-YumUpdatesJob -State $State -Work { param($a) [pscustomobject]@{Offers=(Get-YumWindowsUpdateOffers);Firmware=(Get-YumFirmwareInfo);Gpus=@(Get-YumGraphicsDrivers)} } -Done {
         param($st,$res)
-        $r=$res | Select-Object -First 1; $st.DevicesDone=$true; if($null -eq $r){ $st.DevicesNote='the check stopped - press Check again'; Update-YumUpdatesList -State $st; return }
-        $st.DevicesNote=if(-not $r.Offers.Available){[string]$r.Offers.Note}else{''}
+        $r=$res | Select-Object -First 1; $st.DevicesDone=$true; if($null -eq $r){ $st.DevicesUnread='The check stopped.'; $st.Devices=@(New-YumNotCheckedRow -Area Driver -Why $st.DevicesUnread); Update-YumUpdatesList -State $st; return }
+        $full=([bool]$r.Offers.Available -and (-not $r.Offers.PSObject.Properties['Complete'] -or [bool]$r.Offers.Complete))
+        $st.DevicesUnread=$(if($full){''}elseif([string]$r.Offers.Note){[string]$r.Offers.Note}else{'Windows Update gave no answer.'})
         $st.Devices=@(ConvertTo-YumDeviceUpdateRows -Offers $r.Offers -Firmware $r.Firmware -Gpus $r.Gpus)
-        if($r.Offers.Available -and -not @($st.Devices | Where-Object { $_.Action -eq 'wu' }).Count){ $st.Devices=@(@(New-YumUpdateRow -Area 'Driver' -Name 'No driver or firmware updates waiting' -State 'Good' -Text 'Windows Update''s hardware catalogue has nothing newer for this PC.' -Advice 'The graphics driver and BIOS lines below show what you have.' -StateText 'Up to date')+$st.Devices) }
+        if(-not $full){ $st.Devices=@(@(New-YumNotCheckedRow -Area Driver -Why $st.DevicesUnread -Partly ([bool]$r.Offers.Available))+$st.Devices) }
+        if($full -and -not @($st.Devices | Where-Object { $_.Action -eq 'wu' }).Count){ $st.Devices=@(@(New-YumUpdateRow -Area 'Driver' -Name 'No driver or firmware updates waiting' -State 'Good' -Text 'Windows Update''s hardware catalogue has nothing newer for this PC.' -Advice 'The graphics driver and BIOS lines below show what you have.' -StateText 'Up to date')+$st.Devices) }
         Update-YumUpdatesList -State $st
     }
 }
@@ -209,6 +256,7 @@ function Update-YumProgramRowsFromState {
     if($null -eq $State['RawApps']){ return }
     $info=@{}; try{ if($State['Publishers']){ $info=$State.Publishers } }catch{}
     $rows=@(New-YumProgramRows -Apps @($State.RawApps) -Pinned @($State['RawPinned']) -Info $info)
+    if([string]$State['AppsUnread']){ $rows+=New-YumNotCheckedRow -Area Program -Why ([string]$State.AppsUnread) -Partly ($rows.Count -gt 0) }
     if(-not $rows.Count){ $rows=@(New-YumUpdateRow -Area 'Program' -Name 'Every program is up to date' -State 'Good' -Text 'winget found no newer versions.' -Advice 'Programs winget does not know (some games and tools) update themselves.' -StateText 'Up to date') }
     foreach($k in @($State.Picked.Keys)){ if(-not @($rows | Where-Object { [string]$_.Key -eq $k -and [bool]$_.Pickable }).Count -and $k -like 'Program|*'){ [void]$State.Picked.Remove($k) } }
     $State.Apps=$rows
@@ -344,14 +392,14 @@ function Start-YumProgramUpdates {
             param($st2,$res)
             $c=$st2.Verify; $st2.Verify=$null; $v=$res | Select-Object -First 1
             $fresh=@(); $inst=@{}; if($v){ $fresh=@($v.Fresh.Apps); $inst=$v.Installed }
-            $ok=0; $failed=@(); $reboot=$false; $doneRows=@()
+            $ok=0; $failed=@(); $reboot=$false; $doneRows=@(); $sure=@(); $freshOk=$false
             foreach($r in @($c.Rows)){
                 $id=[string]$r.Data.Id; $rk=Get-YumUpdateRowKey $r.Data; $res1=$c.Final[$rk]; $now=$null; if($inst -and $inst.ContainsKey($rk)){ $now=$inst[$rk] }
                 # 5.28.4 (GitHub #19): no success without proof. A program from a list counts once WinGet lists it as
                 # installed; an update counts once the fresh list no longer offers it (or the version changed). When the
                 # fresh list could not be read, a finished installer is "not confirmed", never "updated".
                 $isInstall=($r.Data.PSObject.Properties['Mode'] -and [string]$r.Data.Mode -eq 'install')
-                $freshOk=($null -ne $v -and [bool]$v.Fresh.Available -and (-not $v.Fresh.PSObject.Properties['Readable'] -or [bool]$v.Fresh.Readable))
+                $freshOk=($null -ne $v -and [bool]$v.Fresh.Available -and [bool]$v.Fresh.Readable -and [bool]$v.Fresh.Complete)   # 5.29.3 (Q-034): a list read only in part proves nothing
                 $out=if($isInstall){ if($null -ne $now -and [string]$now -ne ''){'Installed'}elseif($res1.Ok){'NotVerified'}else{'Failed'} }
                      elseif($freshOk){ Resolve-YumUpdateOutcome -Result $res1 -Id $id -Key $rk -OldVersion ([string]$r.Data.Version) -Fresh $fresh -Installed $now }
                      elseif($null -ne $now -and [string]$now -ne '' -and [string]$now -ne [string]$r.Data.Version){'Updated'}elseif($res1.Ok){'NotVerified'}else{'Failed'}
@@ -362,7 +410,7 @@ function Start-YumProgramUpdates {
                     if($out -in 'Updated','Installed'){ [void](Update-YumAppKnown -Id $id -Source $src -Publisher $pub -Trusted) }
                 }catch{ try{ Write-YumLogException -Context 'Update history' -Exception $_.Exception }catch{} }
                 switch($out){
-                    'Updated' { $ok++; if($res1.Reboot){ $reboot=$true }
+                    'Updated' { $ok++; $sure+=$rk; if($res1.Reboot){ $reboot=$true }
                         $doneRows+=New-YumUpdateRow -Area 'Program' -Name $r.Data.Name -State 'Good' -StateText 'Updated ' -Text ('{0} -> {1}{2}' -f $r.Data.Version,$(if($now){$now}else{$r.Data.Available}),$(if($res1.Reboot){'  •  restart to finish'}else{''})) -Advice 'winget confirmed the new version is installed.' -Data $r.Data }
                     'NotChanged' { $failed+=$r.Data.Name; $c.Final[$rk]=[pscustomobject]@{Ok=$false;Text='The installer ran, but the installed version did not change. This program updates itself: open it and use its own "check for updates", or get the new version from its website.'} }
                     'Removed' { $failed+=$r.Data.Name; $c.Final[$rk]=[pscustomobject]@{Ok=$false;Text='The old version was removed but the new one did not install. Install it again from the program''s website (or winget install).'}
@@ -374,6 +422,8 @@ function Start-YumProgramUpdates {
                 }
             }
             # The list: what still waits (with the reason it did not update) + what was confirmed updated.
+            $st2.AppsUnread=$(if($freshOk){''}elseif($null -ne $v -and [string]$v.Fresh.Note){[string]$v.Fresh.Note}else{'WinGet did not answer after the update.'})
+            $fresh=@(Get-YumProgramsAfterRun -Before @($st2['RawApps']) -Fresh $fresh -FreshOk $freshOk -Confirmed $sure)
             $st2.RawApps=@($fresh); $rows=@(New-YumProgramRows -Apps $fresh -Pinned @($st2['RawPinned']) -Info $(if($st2['Publishers']){$st2.Publishers}else{@{}}))
             $pages=@{}; $restart=$false; try{ if($v){ $pages=$v.Pages; $restart=[bool]$v.Restart } }catch{}
             foreach($row in $rows){ $f=$c.Final[(Get-YumUpdateRowKey $row.Data)]; if($f -and -not $f.Ok){
@@ -387,7 +437,8 @@ function Start-YumProgramUpdates {
                 $row.Advice=($why+$(if($page){' If it still does not update, get the new version from the program''s own website (the button) and install it over the old one - your files and settings stay.'}else{''}))
                 if($page -and -not $restart){ $row.Action=('open:'+$page); $row.ActionText='Get it from the website ›' }
             } }
-            $st2.Apps=@($rows+$doneRows)
+            $st2.Apps=@($rows+$doneRows); $st2.Apps=@($st2.Apps+@(Get-YumUnconfirmedRows -RunRows @($c.Rows) -Final $c.Final -Shown $st2.Apps))
+            if([string]$st2.AppsUnread){ $st2.Apps=@($st2.Apps+@(New-YumNotCheckedRow -Area Program -Why ([string]$st2.AppsUnread) -Partly ($st2.Apps.Count -gt 0))) }
             if(-not $st2.Apps.Count){ $st2.Apps=@(New-YumUpdateRow -Area 'Program' -Name 'Every program is up to date' -State 'Good' -Text 'winget found no newer versions.' -Advice '' -StateText 'Up to date') }
             foreach($r in @($c.Rows)){ [void]$st2.Picked.Remove([string]$r.Key) }
             $st2.Busy=$false; $st2.Progress=$null; $st2.AppsDone=$true; $st2.LastChecked=Get-Date
@@ -607,7 +658,7 @@ function Show-YumUpdates {
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
         foreach($n in 'ActStop','ListTitle','History','HoldPanel','HoldVersion','HoldAlways','AutoUpdate','AutoNote','ExportList','ImportList','Items','Reload','UpdateAll','UpdatePicked','PickAll','AdminPill','AdminText','SumApps','SumDrivers','SumFirmware','SumWindows','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','ActBusy','ActBusyText','ActBusyBar','ActBusyCount','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Updates page control missing: $n" } }
-        $state=@{Window=$window;Ui=$ui;Apps=@();ShowHistory=$false;Imported=@();RawApps=$null;RawPinned=@();Publishers=@{};Devices=@();AppsDone=$null;DevicesDone=$null;AppsAvailable=$true;DevicesNote='';Busy=$false;Jobs=0;Progress=$null;Message='';WuJob=$null;BusyText='';BusyStarted=(Get-Date);Picked=@{};PendingWu=@()}
+        $state=@{Window=$window;Ui=$ui;Apps=@();ShowHistory=$false;Imported=@();RawApps=$null;RawPinned=@();Publishers=@{};Devices=@();AppsDone=$null;DevicesDone=$null;AppsAvailable=$true;AppsUnread='';DevicesUnread='';Busy=$false;Jobs=0;Progress=$null;Message='';WuJob=$null;BusyText='';BusyStarted=(Get-Date);Picked=@{};PendingWu=@()}
         $window.Tag=$state
         foreach($c in 'Items','Reload','UpdateAll','UpdatePicked','PickAll','Act','Close'){ $ui[$c].Tag=$state }
         if(Test-YumIsElevated){ $ui.AdminPill.Visibility='Collapsed' }else{ $ui.AdminText.Text='Drivers and firmware ask Windows for permission' }

@@ -417,7 +417,10 @@ function Get-YumWindowsUpdateOffersNow {
             $date=$null; try{ $date=if($isDriver){[datetime]$u.DriverVerDate}else{[datetime]$u.LastDeploymentChangeTime} }catch{}
             [pscustomobject]@{Kind=$kind;Title=[string]$u.Title;UpdateId=[string]$u.Identity.UpdateID;Class=$cls;Maker=$(try{[string]$u.DriverManufacturer}catch{''});Date=$date;SizeMB=[math]::Round([double]$u.MaxDownloadSize/1MB,1);Severity=[string]$u.MsrcSeverity;Categories=($cats -join ', ');Description=[string]$u.Description;RebootLikely=([int]$u.InstallationBehavior.RebootBehavior -ne 0)}
         }
-        return [pscustomobject]@{Available=$true;Items=@($items);Note=''}
+        # 5.29.3 (Q-034): 2 = the search worked, 3 = only partly, anything else = it failed. Only a full answer means "nothing waiting".
+        $code=2; try{ $code=[int]$r.ResultCode }catch{}
+        if($code -notin 2,3){ return [pscustomobject]@{Available=$false;Complete=$false;Items=@();Note='Windows Update could not finish the check.'} }
+        return [pscustomobject]@{Available=$true;Complete=($code -eq 2);Items=@($items);Note=$(if($code -eq 2){''}else{'Windows Update answered only in part, so there may be more updates.'})}
     }catch{
         $msg=$_.Exception.Message
         if($msg -match '8024402C|80072EE7|80072EFD'){ $msg='No internet connection to Windows Update.' }
