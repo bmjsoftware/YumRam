@@ -1,5 +1,16 @@
 # Changelog
 
+# YUMRAM 5.29.3 — A cleaner program file
+
+- **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
+  file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
+  anyone can still build the same files again and compare them.
+- **Updates are prepared in YUMRAM's own folder.** YUMRAM used to download and unpack an update in Windows' temporary
+  folder and start it from there. It now uses its own folder and cleans it up afterwards. The update to 5.29.3 itself
+  still goes the old way; every update after it goes the new way.
+- **YUMRAM.exe starts YUMRAM in a simpler way.** An extra "hidden window" setting it did not need is gone. Nothing
+  changes on your screen.
+
 # YUMRAM 5.29.2 — Automatic care that knows when to stop
 
 - **Automatic care leaves alone a program that takes its memory straight back.** About half a minute after each
