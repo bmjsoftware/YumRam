@@ -162,8 +162,9 @@ function New-Block([string]$Case,[string]$File,[switch]$Keep){   # $true = tunne
     return (Test-Gone $Case)
 }
 $A=[Windows.Automation.AutomationElement]; $TS=[Windows.Automation.TreeScope]; $CT=[Windows.Automation.ControlType]
-function Find-Button{   # a real button with exactly this text, on the screen and usable
+function Find-Button{   # a real button with this text, on the screen and usable (the simple view's big button has a name of its own for screen readers)
     $c=New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty,$CT::Button)),(New-Object Windows.Automation.PropertyCondition($A::NameProperty,'Remove the block')))
+    $big=Get-El 'BigPower'; $bt=Get-El 'BigPowerText'; if((Test-Shown $big) -and (($bt -and [string]$bt.Current.Name -eq 'Remove the block') -or [string]$big.Current.Name -eq 'Remove the internet block')){ return $big }
     foreach($e in @($script:Win.FindAll($TS::Descendants,$c))){ if(Test-Shown $e){ return $e } }; return $null
 }
 function Select-Line([string]$Text){   # picks the list line that holds this text
@@ -188,7 +189,7 @@ if($ready){
     try{
         if(New-Block 'LEFT' $Old){
             Install-File $Setup; Set-Config @{ViewMode=$null}; Say ('LEFT: internet there after installing: {0}' -f (Test-Net)); $t0=Get-Date; Start-Yum
-            $l=Show-Log 'LEFT' $t0; Result 'LEFT-found' (@($l | Where-Object { $_ -match 'no longer on this PC is still there' }).Count -gt 0) 'YUMRAM''s log says at its start that a block is left'
+            $l=Show-Log 'LEFT' $t0; Result 'LEFT-found' (@($l | Where-Object { $_ -match '(no longer on this PC|isn.t running) is still there' }).Count -gt 0) 'YUMRAM''s log says at its start that a block is left'
             Test-Page 'LEFT' 'Internet block left by a VPN'
             Stop-Yum; $t1=Get-Date; Start-Yum; Invoke-El (Get-El 'Vpn'); Start-Sleep 15; $l=Show-Log 'LEFT-after' $t1; $b=Find-Button; $sv=[bool](Get-Service -Name 'YumTunnelUnblock' -ErrorAction SilentlyContinue)
             Result 'LEFT-after' ((Test-Net) -and -not $b -and -not $sv -and @($l | Where-Object { $_ -match 'is still there' }).Count -eq 0) ('after a new start: button there {0}, helper service left {1}, internet there {2}' -f ($null -ne $b),$sv,(Test-Net)); Save-Picture 'LEFT-4-after'
