@@ -1,0 +1,85 @@
+name: for-microsoft
+
+# One-off (never merged), 22 Dec 2026, ordered by the CEO: the three files Microsoft is asked to look at, packed the way its
+# form asks for (one file per ZIP, password "infected", at most 50 MB). Packed here and not on a PC. Nothing is sent, and
+# nothing is built: the files are the ones the test runs kept.
+on:
+  push:
+    branches: [ 'pr/check-for-microsoft' ]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Take the kept files, check them, pack each one
+        run: |
+          set -euo pipefail
+          gh run download 51033030676 --repo "$GITHUB_REPOSITORY" --name files --dir files
+          gh run download 51026958215 --repo "$GITHUB_REPOSITORY" --name rules-file-for-microsoft --dir rules
+          mkdir one send
+          cp files/5.29.3/YUMRAM-Setup-5.29.3.exe one/
+          unzip -q -j files/5.29.3/YUMRAM-5.29.3.zip '*YUMRAM.exe' -d one
+          echo "== SHA256SUMS of that build"; cat files/5.29.3/SHA256SUMS.txt
+          test "$(sha256sum one/YUMRAM-Setup-5.29.3.exe | cut -c1-64)" = "aefe20982edf60147c3487a235409598e36b4566f2030b76a1cacbe12dc65352"
+          echo "== is the program inside the installer the same one as in the ZIP?"
+          python3 - <<'EOF'
+          import io, zipfile, hashlib
+          setup = open('one/YUMRAM-Setup-5.29.3.exe', 'rb').read()
+          whole = open('files/5.29.3/YUMRAM-5.29.3.zip', 'rb').read()
+          print('the whole ZIP is inside the installer, byte for byte:', setup.find(whole) >= 0)
+          exe = open('one/YUMRAM.exe', 'rb').read()
+          print('YUMRAM.exe', len(exe), 'bytes', hashlib.sha256(exe).hexdigest())
+          at = setup.find(b'PK\x03\x04')
+          while at >= 0:
+              try:
+                  z = zipfile.ZipFile(io.BytesIO(setup[at:]))
+                  names = [n for n in z.namelist() if n.split('/')[-1] == 'YUMRAM.exe']
+                  for n in names:
+                      print('inside the installer:', n, hashlib.sha256(z.read(n)).hexdigest())
+                  if names:
+                      break
+              except Exception as e:
+                  print('at', at, type(e).__name__)
+              at = setup.find(b'PK\x03\x04', at + 1)
+          EOF
+          (cd one && zip -q -P infected ../send/YUMRAM-Setup-5.29.3.zip YUMRAM-Setup-5.29.3.exe && zip -q -P infected ../send/YUMRAM-exe-5.29.3.zip YUMRAM.exe)
+          cp rules/yumram_yaraforge_yara-rules-core.zip send/
+          echo "== the files themselves"; sha256sum one/*; wc -c one/*
+          echo "== unpacked again from each ZIP"
+          for f in send/*.zip; do echo "$f  $(unzip -P infected -p "$f" | sha256sum | cut -c1-64)"; done
+          test "$(unzip -P infected -p send/yumram_yaraforge_yara-rules-core.zip | sha256sum | cut -c1-64)" = "eea451c59b765d45a36e23d03323065bb897ade5c2e720b8045f79912beb16b7"
+          echo "== the ZIPs to send"; sha256sum send/*; wc -c send/*
+      # One plain ZIP per download, so nothing has to be unpacked on the way to the form.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: send/YUMRAM-Setup-5.29.3.zip
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: send/YUMRAM-exe-5.29.3.zip
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: send/yumram_yaraforge_yara-rules-core.zip
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
+      - name: The full record of the machine that blocked it
+        run: |
+          set -uo pipefail
+          for i in $(seq 1 30); do
+            if gh run download 51033030676 --repo "$GITHUB_REPOSITORY" --name result-5.29.3-Standard-windows-2025-2 --dir record 2>/dev/null; then break; fi
+            sleep 60
+          done
+          for f in record/*; do echo "== $f"; tr -d '\r' < "$f"; echo; done
