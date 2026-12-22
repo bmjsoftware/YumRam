@@ -160,7 +160,8 @@ static class YumramLauncher
         string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
         if (!File.Exists(script)) throw new FileNotFoundException("App\\YUMRAM.ps1 is missing next to YUMRAM.exe.", script);
         if (!File.Exists(ps)) throw new FileNotFoundException("Windows PowerShell 5.1 was not found.", ps);
-        var psi = new ProcessStartInfo(ps, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"");
+        // 5.29.3: no "-WindowStyle Hidden" - CreateNoWindow below already means there is no console window to hide.
+        var psi = new ProcessStartInfo(ps, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script + "\"");
         // 5.28.4 (GitHub #16): the no-prompt admin-only copy starts through its own start.cmd (clears loader variables).
         string startCmd = Path.Combine(root, "start.cmd");
         if (File.Exists(startCmd) && File.Exists(Path.Combine(root, "install-root.txt")))
@@ -1257,7 +1258,7 @@ static class YumramLauncher
         "warp-device.dat", "warp-forget.dat", "wireguard-tunnels.json", "vpn-state.json", "uninstall-history.txt", "uninstall-last.txt",
         "disk-cleanup-last.txt", "disk-usage-last.json", "health-known.json", "health-last.json", "last-yumram-scan.txt", "update-attempts.json", "update-trusted.json", "virustotal-cache.json",
         "last-scan.txt", "last-update.txt", "scan-list.txt", "scan-request.txt", "shred-request.txt", "play-request.txt", "game-launches.json", "program-info-cache.json",
-        "defender-boost-undo.json", "delayed-start.json", "dns-undo.json", "game-sessions.json", "game-power.json", "game-cpu-profiles.json", "game-cpu-state.json", "install-choices.json",
+        "defender-boost-undo.json", "delayed-start.json", "dns-undo.json", "game-sessions.json", "game-session-running.json", "game-power.json", "game-cpu-profiles.json", "game-cpu-state.json", "install-choices.json",
         "ready-after-signin.json", "startup-impact.json", "delayed-start.json.tmp", "delayed-start.json.bak", "delayed-start-session.txt", "scan-clean.bin", "scan-clean.bin.tmp", "ransom-paused.txt", "ransom-paused.txt.tmp",
         "config.json", "state.json", "stats.json", "history.json", "cpu-balance.json", "reclaim-learning.json", "intelligence-db.json",
         "manual-organizations.json", "research-cache.json", "research-history.json", "research-status.json",

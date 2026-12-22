@@ -51,7 +51,6 @@ Get-YumCommunityMachine
 Get-YumCommunityRamGB
 # Core\Config.ps1
 Add-YumConfiguredName
-ConvertTo-YumHashtable
 Get-YumConfigResetNoticePath
 Get-YumDefaultConfigPath
 Get-YumOptionalServices
@@ -88,7 +87,6 @@ Write-YumAppUpdateJson
 Get-YumDriverOffersNow
 Get-YumWindowsUpdateOffersNow
 Test-YumAppRunningByName
-Test-YumAutoAppUpdateConditions
 # Core\Diagnostics.ps1
 Add-YumDiagFact
 Add-YumDiagPossible
@@ -217,7 +215,6 @@ Save-YumResearchCache
 Test-YumKnownSystemIdentity
 Test-YumResearchHasDurableIdentity
 # Core\Safety.ps1
-Test-YumProtectedProcess
 # Core\Scanner.ps1
 Get-YumProcessSnapshotRows
 Get-YumScannerAppRows
@@ -273,7 +270,6 @@ New-YumTelemetryRunspace
 Publish-YumSnapshot
 Start-YumTelemetry
 Stop-YumTelemetry
-Get-YumSnapshotCopy
 # Core\TelemetryWorker.ps1
 Fail-Worker
 Get-ForegroundPid
@@ -449,7 +445,6 @@ Get-YumUiSnapshot
 Set-YumGraphRange
 Start-YumApplicationUi
 Start-YumFirstIntelligenceScan
-Stop-YumSingleInstance
 Test-YumAdministrator
 Update-YumAutoUpdate
 Update-YumCleanupResultUI
@@ -522,7 +517,6 @@ Get-YumHexLuminance
 Get-YumWindowsThemeInfo
 New-YumAccentRoles
 New-YumToneRoles
-Restart-YumApp
 # UI\Tray.ps1
 Hide-YumToTray
 Invoke-YumCloseToBackground

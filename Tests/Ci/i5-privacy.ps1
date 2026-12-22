@@ -20,7 +20,8 @@ $script:Yum.ConfigDirectory=$tmp
 # The worker's detection functions, loaded as they are in the product.
 $src=Get-Content (Join-Path $Repo 'Core\TelemetryWorker.ps1') -Raw
 $ast=[Management.Automation.Language.Parser]::ParseInput($src,[ref]$null,[ref]$null)
-$fns=@($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -in 'Test-GameFolderPath','Test-UnrealGameName','Get-GameTitleFromPath','Select-GameHit','Get-GameSnapshot' },$true))
+# 5.29.3: all of its functions and start values, not a list of names: a new helper that was not on the list made every game "not found".
+$fns=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -or $_ -is [Management.Automation.Language.AssignmentStatementAst] })
 . ([scriptblock]::Create(($fns | ForEach-Object { $_.Extent.Text }) -join "`n"))
 
 # A. Install-folder titles.

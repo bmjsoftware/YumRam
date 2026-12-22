@@ -252,7 +252,7 @@ function Test-YumCpuBalanceEligible {
     # Pure policy check (unit-tested). $P: Name, Id, SessionId, Priority, Path.
     param($P,[int]$ForegroundPid,[string]$ForegroundName,[int]$GamePid,$Settings)
     $n=([string]$P.Name).ToLowerInvariant()
-    if([int]$P.Id -le 4 -or [int]$P.Id -eq $PID -or [int]$P.Id -eq $ForegroundPid -or ($GamePid -gt 0 -and [int]$P.Id -eq $GamePid)){return 'protected-id'}
+    if([int]$P.Id -le 4 -or [int]$P.Id -eq $PID -or [int]$P.Id -eq $ForegroundPid -or ($GamePid -gt 0 -and [int]$P.Id -eq $GamePid) -or (Test-YumRunningGamePid -Id ([int]$P.Id))){return 'protected-id'}
     if($ForegroundName -and $n -eq $ForegroundName.ToLowerInvariant()){return 'same app as foreground'}
     if([int]$P.SessionId -eq 0){return 'service'}
     try{ $gc=$script:Yum['GameCpu']; if($null -ne $gc -and $gc.Pids.ContainsKey([int]$P.Id)){return 'per-game CPU profile'} }catch{}   # 5.28.4 (#13): the profile owns it
@@ -466,6 +466,8 @@ function Invoke-YumCpuBalanceTick {
     try{ if([int]$script:Yum['CpuCareForegroundOverride'] -gt 0){$fgPid=[int]$script:Yum['CpuCareForegroundOverride']} }catch{}   # measurement tests only
     $gamePid=0;try{$snap=Get-YumSnapshotCopy;if($snap -and $snap.Game -and $snap.Game.Detected){$gamePid=[int]$snap.Game.ProcessId}}catch{}
     try{ if([int]$script:Yum['CpuCareGameOverride'] -gt 0){$gamePid=[int]$script:Yum['CpuCareGameOverride']} }catch{}             # measurement tests only
+    # Q-019: with "Detect games automatically" off a game is only never slowed down; $gamePid (what suits this game) stays 0.
+    $protectPid=$gamePid; if($protectPid -le 0){ try{ $protectPid=Get-YumGamePidToProtect }catch{} }
     $usage=@{};$byId=@{};$total=0.0;$newLast=@{}
     $snapAll=$null;try{$snapAll=[YumProcTree]::Snapshot()}catch{}   # 5.15: one call (~4 ms) instead of one per process
     $st['Snapshot']=$snapAll
@@ -556,7 +558,7 @@ function Invoke-YumCpuBalanceTick {
         $prio='';try{$prio=[string]$p.PriorityClass}catch{continue}   # access denied -> not ours to change
         $path='';try{$path=[string]$p.Path}catch{}
         $sess=0;try{$sess=[int]$p.SessionId}catch{}
-        $why=Test-YumCpuBalanceEligible -P ([pscustomobject]@{Name=$p.ProcessName;Id=$id;SessionId=$sess;Priority=$prio;Path=$path}) -ForegroundPid $fgPid -ForegroundName $fgName -GamePid $gamePid -Settings $cfg
+        $why=Test-YumCpuBalanceEligible -P ([pscustomobject]@{Name=$p.ProcessName;Id=$id;SessionId=$sess;Priority=$prio;Path=$path}) -ForegroundPid $fgPid -ForegroundName $fgName -GamePid $protectPid -Settings $cfg
         if($why){continue}
         # Children of the foreground app (e.g. a game's helper) are part of what you are using.
         if($null -eq $parents){ $parents=@{}; try{ if($null -ne $snapAll){ foreach($kv in $snapAll.GetEnumerator()){ $parents[[int]$kv.Key]=[int]$kv.Value.Parent } } else { $parents=[YumProcTree]::Parents() } }catch{} }

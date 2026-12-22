@@ -10,7 +10,7 @@ function Test-YumProtectedProcess {
         if(Test-YumNameInList -Name $Process.ProcessName -List @($script:Yum.Config.ProtectedProcesses)){return $true}
         try{ if(Test-YumTuningTool -Name $Process.ProcessName){return $true} }catch{}   # 5.16.1: overclock / undervolt tools
         if([bool]$script:Yum.Config.ProtectForegroundProcess -and $ForegroundPid -gt 0 -and $Process.Id -eq $ForegroundPid){return $true}
-        if([bool]$script:Yum.Config.ProtectGame -and $GamePid -gt 0 -and $Process.Id -eq $GamePid){return $true}
+        if([bool]$script:Yum.Config.ProtectGame -and (($GamePid -gt 0 -and $Process.Id -eq $GamePid) -or (Test-YumRunningGamePid -Id ([int]$Process.Id)))){return $true}
         if($Process.PriorityClass -eq [Diagnostics.ProcessPriorityClass]::RealTime){return $true}
     } catch {return $true}
     return $false
@@ -28,7 +28,8 @@ function Test-YumSameProcess {
 function Get-YumCandidateProcesses {
     param([int]$ForegroundPid=0,[int]$GamePid=0,[string]$Mode='Balanced')
     $rows=New-Object System.Collections.Generic.List[object]
-    $cacheKey=('fg={0}|game={1}|mode={2}|rev={3}' -f $ForegroundPid,$GamePid,$Mode,[int]$script:Yum.IntelligenceViewRevision)
+    $games=''; try{ $games=(@($script:Yum.Snapshot.Game.Pids | Sort-Object) -join ',') }catch{}
+    $cacheKey=('fg={0}|game={1}|mode={2}|rev={3}|games={4}' -f $ForegroundPid,$GamePid,$Mode,[int]$script:Yum.IntelligenceViewRevision,$games)
     try {
         $cacheAge=if($null -ne $script:Yum.CleanupCandidateSnapshotUtc){((Get-Date).ToUniversalTime()-[datetime]$script:Yum.CleanupCandidateSnapshotUtc).TotalSeconds}else{9999}
         if([bool]$script:Yum.CleanupRunning -and [string]$script:Yum.CleanupCandidateSnapshotKey -eq $cacheKey -and $cacheAge -le 1.5 -and @($script:Yum.CleanupCandidateSnapshot).Count -gt 0){

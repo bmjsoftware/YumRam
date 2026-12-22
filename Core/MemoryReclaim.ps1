@@ -168,7 +168,7 @@ function Get-YumReachableEstimate {
     if($null -eq $m){return $null}
     $snap=Get-YumSnapshotCopy
     $fg=if($snap){[int]$snap.ForegroundProcessId}else{0}
-    $gamePid=if($snap -and $snap.Game -and $snap.Game.Detected){[int]$snap.Game.ProcessId}else{0}
+    $gamePid=Get-YumGamePidToProtect -Snapshot $snap
     $profile=Get-YumModeProfile
     $eligible=@(Get-YumCandidateProcesses -ForegroundPid $fg -GamePid $gamePid -Mode $Mode | Where-Object {$_.Score -ge $profile.CandidateScoreMinimum})
     $wsMB=0.0;foreach($c in $eligible){$wsMB+=[double]$c.WorkingSet/1MB}
@@ -264,7 +264,7 @@ function Get-YumFastReclaimCandidates {
                 $ws=[int64]$p.WorkingSet64
                 $wsMB=[double]$ws/1MB
                 if($wsMB -lt $MinimumWorkingSetMB){continue}
-                if($p.Id -eq $PID -or $p.Id -eq $ForegroundPid -or $p.Id -eq $GamePid){continue}
+                if($p.Id -eq $PID -or $p.Id -eq $ForegroundPid -or $p.Id -eq $GamePid -or (Test-YumRunningGamePid -Id ([int]$p.Id))){continue}
                 if($protectedNames -contains $nameKey -or $coreNames -contains $nameKey){continue}
                 $cpu=0.0
                 try {
@@ -474,7 +474,7 @@ function Invoke-YumReclaimProcessPass {
     $before=Get-YumMemoryReclaimSnapshot
     $snapshot=Get-YumSnapshotCopy
     $fg=if($snapshot){[int]$snapshot.ForegroundProcessId}else{Get-YumForegroundProcessId}
-    $game=if($snapshot -and $snapshot.Game -and $snapshot.Game.Detected){[int]$snapshot.Game.ProcessId}else{0}
+    $game=Get-YumGamePidToProtect -Snapshot $snapshot
     $keep=@(@($pol.Keep)+@($ProtectNames | ForEach-Object { ([string]$_ -replace '\.exe$','').ToLowerInvariant() }) | Where-Object { $_ })
     $rows=New-Object System.Collections.Generic.List[object]
     $trimmed=New-Object System.Collections.Generic.List[object]
@@ -507,7 +507,7 @@ function Invoke-YumReclaimProcessPass {
             if($null -eq $now -or [int64]$now[0] -ne [int64]$a[0] -or [string](& $api.ImagePath $id) -ne [string]$paths[$id]){ & $skip $candidate 'It closed or changed meanwhile.' $cpuPct; continue }
             $p=& $api.Open $id
             $snapNow=Get-YumSnapshotCopy
-            $gameNow=if($snapNow -and $snapNow.Game -and $snapNow.Game.Detected){[int]$snapNow.Game.ProcessId}else{$game}
+            $gameNow=Get-YumGamePidToProtect -Snapshot $snapNow; if($gameNow -le 0){ $gameNow=$game }
             $fgNow=Get-YumForegroundProcessId
             if($id -eq $fgNow -or $id -eq $gameNow -or (Test-YumProtectedProcess -Process $p -ForegroundPid $fgNow -GamePid $gameNow)){ & $skip $candidate 'In use or protected.' $cpuPct; continue }
             $start=[int64]$p.WorkingSet64
@@ -573,7 +573,7 @@ function Invoke-YumMemoryReclaim {
         $rows=New-Object System.Collections.Generic.List[object]
         $notes=New-Object System.Collections.Generic.List[string]
         $gameActive=$false
-        try{$s=Get-YumSnapshotCopy;$gameActive=[bool]($s -and $s.Game -and $s.Game.Detected)}catch{}
+        try{$s=Get-YumSnapshotCopy;$gameActive=((Get-YumGamePidToProtect -Snapshot $s) -gt 0)}catch{}
 
         # 5.3.1 order: low-priority standby -> trim processes (and let them settle) -> Deep only:
         # flush the modified list (turns trimmed dirty pages into Available) -> purge standby ->

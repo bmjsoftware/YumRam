@@ -437,7 +437,7 @@ function Test-YumVpnGameRunning {
     # A game is running (YUMRAM's game detection). Connecting or switching a VPN then changes the PC's IP and route,
     # which drops online games (Phasmophobia and other Photon/Steam lobbies kick you; matches desync). YUMRAM never
     # does that by itself during a game and asks first when you press Connect.
-    try{ return ($null -ne $script:Yum['GameSession'] -or [bool]$script:Yum['GameWasRunning']) }catch{ return $false }
+    try{ return ($null -ne $script:Yum['GameSession'] -or [bool]$script:Yum['GameWasRunning'] -or [bool]$script:Yum['QuietGameRunning']) }catch{ return $false }
 }
 
 function Get-YumTunnelServiceName {
