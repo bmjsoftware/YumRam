@@ -24,7 +24,8 @@ function Import-From([string]$File,[string[]]$Names,[switch]$Types){
     if($Types){ foreach($l in [IO.File]::ReadAllLines($f)){ if($l -match '^Add-Type '){ $l } } }
 }
 foreach($t in @(Import-From 'GuardStatus5290.ps1' @('Say','Result','Invoke-Native','Read-LogShared','Get-LogSince','Get-YumProcs','Get-WindowAnswer','Find-All','Move-Pointer','Move-PointerToTaskbar','Find-SecurityButton','Get-AllNames') -Types)){ . ([scriptblock]::Create($t)) }
-foreach($t in @(Import-From 'SecurityPage5293.ps1' @('Note','Finish','Set-Config','Stop-Yum','Start-Yum','Get-El','Invoke-El','Save-Picture'))){ . ([scriptblock]::Create($t)) }
+foreach($t in @(Import-From 'SecurityPage5293.ps1' @('Note','Finish','Set-Config','Stop-Yum','Start-Yum','Get-El','Invoke-El','Read-Page','Save-Picture'))){ . ([scriptblock]::Create($t)) }
+$script:Names=@()   # QA 22 Dec 17:30: Read-Page was missing in the first run (51181686718); that error also left the control's YUMRAM open, so AUTO-fetch looked at one with updates off
 Add-Type -AssemblyName System.Drawing
 $pics=Join-Path $Out 'pictures'; New-Item -ItemType Directory -Path $pics -Force | Out-Null
 
@@ -85,6 +86,7 @@ try{   # control: the list that came with this version
 }catch{ Result 'SHIPPED-control' $false ('error: '+$_.Exception.Message) }
 
 try{   # YUMRAM gets it by itself
+    Stop-Yum; if(@(Get-YumProcs $dir).Count){ throw 'a YUMRAM from the part before is still open' }
     $left=Get-Allowance; Say ('AUTO: anonymous questions left at GitHub for this address: {0}' -f $left); $t0=Get-Date; Set-Config @{ClamAutoUpdate=$true}; Start-Yum; $s=Wait-List $new 900; Show-Log $t0
     if($s -lt 0 -and ($left -lt 3 -or (Get-Allowance) -lt 1)){ Note 'AUTO: the list did not come, but this address had no questions left at GitHub; not judged' }else{
         Result 'AUTO-fetch' ($s -ge 0) ('YUMRAM {0} fetched the new list by itself; seconds after its page opened: {1:N0} (-1 = not in 15 min); file now {2}' -f $v,$s,$(if(Find-List){Get-Sum (Find-List)}else{'none'}))
