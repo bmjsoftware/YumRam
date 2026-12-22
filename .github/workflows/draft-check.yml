@@ -86,9 +86,14 @@ jobs:
           - { test: 'setup-window', os: 'windows-latest' }
           - { test: 'start-without-asking', os: 'windows-latest' }
           - { test: 'self-update', os: 'windows-latest' }
-          - { test: 'setup-window', os: 'windows-11-arm' }   # real Windows 11, on an ARM machine: extra, replaces none of the others
+          # The build machine's image: R1 compares the files with a build made on this machine, and builds differ between images.
+          - { test: 'update-paths', os: 'windows-latest' }
+          - { test: 'realtime', os: 'windows-2022' }
+          - { test: 'realtime', os: 'windows-2025' }
+          - { test: 'uninstall', os: 'windows-2022' }
+          - { test: 'uninstall', os: 'windows-2025' }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 100
     env:
       V: ${{ needs.files.outputs.version }}
     steps:
@@ -112,6 +117,7 @@ jobs:
         shell: powershell
         env:
           TEST: ${{ matrix.test }}
+          GH_TOKEN: ${{ github.token }}   # read-only: the published older versions (their SHA-256; the files only if a build from the tag differs)
         run: |
           $zip = "$env:RUNNER_TEMP\draft\YUMRAM-$env:V.zip"; $setup = "$env:RUNNER_TEMP\draft\YUMRAM-Setup-$env:V.exe"; $out = "$env:RUNNER_TEMP\out"
           function Get-OldSetup([string]$Old) {   # built from its tag: the same file people have, and it counts as no download
@@ -122,10 +128,21 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "$Old could not be built" }
             return "$env:RUNNER_TEMP\old-$Old\YUMRAM-Setup-$Old.exe"
           }
+          # QA's three scripts want the source the files were built from: the tag, or in a rehearsal this branch.
+          $source = $env:GITHUB_WORKSPACE
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $source = "$env:RUNNER_TEMP\src-tag"
+            git worktree add --quiet --detach $source "v$env:V" | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "No source for the tag v$env:V" }
+          }
+          $work = "$env:RUNNER_TEMP\work"; $files = "$env:RUNNER_TEMP\draft"
           switch ($env:TEST) {
             'setup-window'         { $old = Get-OldSetup '5.28.8'; powershell -NoProfile -ExecutionPolicy Bypass -STA -File Tests\Ci\SetupWindowFirstStart.ps1 -Setup $setup -Setup288 $old -Out $out }
             'start-without-asking' { $old = Get-OldSetup '5.28.9'; powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\NoPromptRefresh.ps1 -Setup $setup -SetupBase $old -Out $out }
             'self-update'          { $old = Get-OldSetup '5.29.0'; powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\SelfUpdateNoPrompt.ps1 -SetupBase $old -NewZip $zip -Out $out }
+            'update-paths'         { powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\UpdatePaths5293.ps1 -Repo $source -Files $files -Out $work }
+            'realtime'             { powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeRun5293.ps1 -Repo $source -Files $files -Out $work -Minutes 10 }
+            'uninstall'            { powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\Uninstall5293.ps1 -Repo $source -Files $files -Out $work }
             default                { throw "No such test: $env:TEST" }
           }
           exit $LASTEXITCODE
@@ -144,5 +161,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: draft-check-${{ matrix.test }}-${{ matrix.os }}
-          path: ${{ runner.temp }}/out
+          path: |
+            ${{ runner.temp }}/out
+            ${{ runner.temp }}/work/*.txt
+            ${{ runner.temp }}/work/*.json
+            ${{ runner.temp }}/work/*.log
+            ${{ runner.temp }}/work/i-*/YUMRAM.log
           retention-days: 30
