@@ -1083,9 +1083,9 @@ function Invoke-YumSecurityAction {
                 if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
                 try{ $job=Start-YumVpnAdmin -Action Remove -Parameters @{Name=[string]$t.Name;Exe=[string](Find-YumWireGuard)} }catch{ $ui.Details.Text='Not removed: Windows'' administrator permission was not given.'; return }
                 $State.WgPending=$t
-                Watch-YumWireGuardJob -State $State -Job $job -Done { param($st,$res) if($res -and -not $res.PSObject.Properties['NotRun']){ Remove-YumWireGuardListItem -Name ([string]$st.WgPending.Name); if(Test-YumWarpTunnel $st.WgPending){ Remove-YumWarpRegistration }; 'VPN tunnel removed.' } elseif($res){ 'Not removed: '+(@($res.Errors) -join ' ') } else { 'Not removed: Windows'' administrator permission was not given.' } }
+                Watch-YumWireGuardJob -State $State -Job $job -Done { param($st,$res) Complete-YumVpnRemoval -State $st -Tunnel $st.WgPending -Result $res }
             }
-            'wgforget' { Remove-YumWireGuardListItem -Name ([string]$r.Data.Name); Update-YumWireGuardRows -State $State }
+            'wgforget' { $State.WgPending=$r.Data; if(Test-YumTunnelSessionMarker -Name ([string]$r.Data.Name)){ $ui.Details.Text=[string](Complete-YumVpnRemoval -State $State -Tunnel $r.Data -Result ([pscustomobject]@{Errors=@()})) }else{ Remove-YumWireGuardListItem -Name ([string]$r.Data.Name) }; Update-YumWireGuardRows -State $State }
             'wgauto' {
                 $on=($script:Yum.Config['VpnAutoConnectOpenWifi'] -eq $false); $script:Yum.Config['VpnAutoConnectOpenWifi']=$on; [void](Save-YumConfig)
                 $script:Yum['WifiWatchSig']=''   # look at the current network again
@@ -1698,6 +1698,51 @@ function Start-YumDefenderJob {
 function Update-YumWireGuardRows {
     param([hashtable]$State)
     Start-YumSecurityJob -State $State -Work { param($a) @(New-YumWireGuardRows) } -Done { param($st,$res) $st.Wg=@($res | Where-Object { $null -ne $_ }); Update-YumSecurityList -State $st; Update-YumSecurityExplanation -State $st }
+}
+
+function Complete-YumVpnRemoval {
+    # 5.29.3 (Q-048): what the administrator step really did. It used to say "removed" whatever the step reported. A tunnel whose
+    # internet block (kill switch) stayed was gone from the list then, and nothing in YUMRAM looked for that block again.
+    param([hashtable]$State,$Tunnel,$Result)
+    if($null -eq $Result){ return 'Not removed: Windows'' administrator permission was not given.' }
+    $why=(@($Result.Errors | Where-Object { $_ }) -join ' ')
+    if($Result.PSObject.Properties['NotRun']){ return ('Not removed: '+$why) }
+    $n=[string]$Tunnel.Name
+    if(Test-YumVpnServiceThere -Name $n){ return ('Not removed: the tunnel is still on this PC. '+$(if($why){$why}else{'Restart the PC and try again.'})).Trim() }   # it stays in the list
+    if(Test-YumTunnelSessionMarker -Name $n){
+        # The block is still there. The unblock service removes it (no prompt, up to about 25 s, so not on the window's thread).
+        Start-YumSecurityJob -State $State -Quiet -Argument $n -Work { param($a) [void](Invoke-YumVpnUnblockStopped); [pscustomobject]@{Still=[bool](Test-YumTunnelSessionMarker -Name $a)} } -Done { param($st,$res)
+            $r=$res | Where-Object { $_ -and $_.PSObject.Properties['Still'] } | Select-Object -Last 1
+            $m=Complete-YumVpnBlockRemoval -Tunnel $st.WgPending -Still ([bool]($null -eq $r -or $r.Still))
+            try{ Write-YumLog ('VPN: {0}' -f $m) }catch{}; $st.Ui.Details.Text=$m; try{ Show-YumToast -Text $m }catch{}
+            Update-YumWireGuardRows -State $st
+        }
+        return 'VPN tunnel removed. Removing its internet block too...'
+    }
+    Remove-YumVpnListEntry -Tunnel $Tunnel
+    if($why){ return ('VPN tunnel removed, but not everything went well: '+$why) }
+    return 'VPN tunnel removed.'
+}
+
+function Complete-YumVpnBlockRemoval {
+    # -Still: the block could not be removed. The tunnel stays in the list then: YUMRAM's own look after the next Windows start
+    # (Invoke-YumVpnBootCleanupFallback) goes by that list.
+    param($Tunnel,[bool]$Still)
+    if($Still){ return 'The tunnel is removed, but its internet block is still there, so websites may not load. Restart the PC and open YUMRAM: it removes the block then. The tunnel stays in the list so that YUMRAM still knows about it.' }
+    Remove-YumVpnListEntry -Tunnel $Tunnel
+    return 'VPN tunnel and its internet block removed.'
+}
+
+function Remove-YumVpnListEntry {
+    param($Tunnel)
+    Remove-YumWireGuardListItem -Name ([string]$Tunnel.Name); if(Test-YumWarpTunnel $Tunnel){ Remove-YumWarpRegistration }
+}
+
+function Test-YumVpnServiceThere {
+    # Is one of the two engines' services for this tunnel still on the PC?
+    param([string]$Name)
+    foreach($s in ('YumTunnel$'+$Name),('WireGuardTunnel$'+$Name)){ try{ if(Get-Service -Name $s -ErrorAction Stop){ return $true } }catch{} }
+    return $false
 }
 
 function Watch-YumWireGuardJob {

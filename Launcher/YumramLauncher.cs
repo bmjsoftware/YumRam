@@ -999,7 +999,8 @@ static class YumramLauncher
             "$ErrorActionPreference='SilentlyContinue'\n" +
             "$sys=[Environment]::SystemDirectory\n" +
             "$pd=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM'\n" +
-            "$names=@(Get-Service -Name 'YumTunnel$*' | ForEach-Object { $_.Name.Substring(10) }) + @(Get-ChildItem -LiteralPath (Join-Path $pd 'Vpn') -Filter '*.conf' | ForEach-Object { $_.BaseName })\n" +
+            // 5.29.3 (Q-048): also a tunnel that was removed but whose internet block stayed: only its "<name>.session" is left.
+            "$names=@(Get-Service -Name 'YumTunnel$*' | ForEach-Object { $_.Name.Substring(10) }) + @(Get-ChildItem -LiteralPath (Join-Path $pd 'Vpn') -Filter '*.conf' | ForEach-Object { $_.BaseName }) + @(Get-ChildItem -LiteralPath (Join-Path $pd 'VpnStatus') -Filter '*.session' | ForEach-Object { $_.BaseName })\n" +
             "Get-Service -Name 'YumTunnel$*' | ForEach-Object { Stop-Service -Name $_.Name -Force; & (Join-Path $sys 'sc.exe') delete $_.Name | Out-Null }\n" +
             // 5.28.9 (GitHub #61): a crashed engine's kill switch outlives its service; the engine removes each tunnel's.
             // 5.28.9.2 (probe65): the start-up safety task's top-level name, and the old \YUMRAM\ one in case it was ever made.

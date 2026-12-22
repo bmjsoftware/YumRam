@@ -330,7 +330,6 @@ Test-YumBloatNeverRemove
 Find-YumWireGuard
 Get-YumVpnTunnelDisplayLabel
 Get-YumWireGuardStorePath
-Save-YumWireGuardList
 # Core\YumScan.ps1
 Get-YumScanEngineInfo
 Get-YumScanSigner
