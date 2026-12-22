@@ -1,0 +1,28 @@
+# One-off, never merged, read only: YUMRAM's own log from the red job "Guard Natural windows-2025" (157801750867),
+# with the green one on Server 2022 next to it. Text files only; nothing is built, installed or started.
+name: guard-log-5293
+on:
+  push:
+    branches: [ pr/check-guard-log ]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Show the kept text files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for a in guard-Natural-windows-2025 guard-Natural-windows-2022; do
+            echo "== $a"
+            gh run download 51102575109 --repo "$GITHUB_REPOSITORY" --name "$a" --dir "$a"
+            find "$a" -type f -exec sha256sum {} +
+            f=$(find "$a" -type f -name YUMRAM.log | head -1)
+            if [ -z "$f" ]; then echo "NO YUMRAM.log kept"; continue; fi
+            echo "lines: $(wc -l < "$f"); error or warning lines: $(grep -ciE 'error|exception|failed|warning' "$f")"
+            cut -c1-230 "$f" | head -150
+          done
+          echo END
