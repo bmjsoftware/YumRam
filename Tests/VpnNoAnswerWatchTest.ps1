@@ -123,7 +123,7 @@ try{
 $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1'))
 $tr=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Tray.ps1'))
 $sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1'))
-Assert-That ($mw -match 'try\{ Invoke-YumVpnLivenessWatch \}catch\{\}') 'The main window timer runs the VPN watch.'
+Assert-That ($mw -match 'try\{ Invoke-YumVpnLivenessWatch \}catch\{ Write-YumWindowStepError \$_ \}') 'The main window timer runs the VPN watch.'
 Assert-That ($tr -match "Items\.Add\('Reconnect the VPN'\)" -and $tr -match "TrayMenuVpn'\]\.Visible=\[bool\]\[string\]\`$script:Yum\['VpnNoAnswer'\]" -and $tr -match 'Add_BalloonTipClicked' -and $tr -match 'VPN not answering') 'The tray has "Reconnect the VPN" (only while it gets no answer), a clickable message and the tooltip text.'
 Assert-That ($sp -match "'wgreconnect' \{" -and $sp -match "WgQueued'\]=\[pscustomobject\]@\{Row=\`$r;Action='wgconnect';Keep=\(-not \`$own\)\}" -and $sp -match 'Request-YumTunnelReconnect -Name \$a\.Name') 'Reconnect: in place on the new engine, else off and a queued connect that keeps the block.'
 # CEO: a fresh Connect still gives the internet back when the server never answers; a Reconnect with the kill switch never does.
