@@ -1,7 +1,7 @@
 # Known-malicious browser extension IDs (Chrome, Edge, Brave, Opera, Vivaldi), one per line - the copy shipped with YUMRAM
 # (snapshot 2026-12-06; the daily threat database brings a newer one).
 # Extension IOC data from malext.io (malicious_extension_sentry), licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
-# Source: https://github.com/toborrm9/malicious_extension_sentry - modified: IDs only.
+# Source: https://github.com/toborrm9/malicious_extension_sentry - modified: IDs only, without the ones in Tools/extension-exceptions.txt.
 aaakfiobbojanlacpbeejjimehmpoffh
 aabaifmlfkdolhdbbhjblkeekaijfdfh
 aabgnmkhnpodneeddjlibehbjckckngo
@@ -5698,7 +5698,6 @@ jpifkbikhaakajfklldhhhfpakaflndi
 jpikbgdjifjhfchihkibclhkiljoplfe
 jpjofmmoeemjinenjmoodejoinaimcjf
 jpkchelokjcmfpehglcmjeggndgokodl
-jpkfgepcmmchgfbjblnodjhldacghenp
 jpkjmbgojfamdbanomiieehgaejbnmpa
 jplfgijkbgcpbhoknoddbpgbgmoafloh
 jplfoohkminficpdmiipkekbcdhdgibp
