@@ -7,6 +7,11 @@
 #   HeldLock - FAULT INJECTION, labelled: this test holds the guard's own lock (Local\YUMRAM-RansomGuard) before
 #              YUMRAM starts, so the guard cannot start. Real only when a second YUMRAM guards; it shows on a real
 #              screen what the row reads, not how often users meet it.
+#   Release  - FAULT INJECTION, labelled: the test holds the guard's lock before the start (the page should say
+#              another window runs it), then lets go 75 s in (the page should no longer call it on; 5.29.3 says it
+#              takes over within 10 minutes), then waits up to 11 min for the guard to come up and reads the page again.
+#   Switch   - the ransomware guard switch (Scanner settings) clicked off and on with the real pointer: Off, then
+#              Starting, then On - and 'starting' must go away.
 #   Tooltip  - Q-021 CAUSE CHECK (Engineering: an open tooltip stops the window's timers until it closes). The pointer
 #              is parked on the taskbar before each start, then put on YUMRAM's Security button within seconds of
 #              the window appearing (before the guard's 20 s start), held there 90 s, then: Esc with the pointer
@@ -14,12 +19,18 @@
 #              tooltip open, new log lines from the window, is the guard really running, what the Security page
 #              says. Expected if the cause is right: nothing while the tooltip is open, everything after it closes.
 #              A deliberate pointer position, labelled; it shows the mechanism, not how often users meet it.
+#              With -Fixed (a build with the 1-hour tooltip limit): the guard must run DURING the 90 s hover, YUMRAM's
+#              own 'Window timer: running ... first minute' line must be there, and no 'Window timer: STOPPED'.
 # After each start the test asks the window to close (as the window's X does) and records whether YUMRAM ended by
 # itself; only then is it ended by force. That is evidence for "close YUMRAM and start it again", nothing more.
 param(
     [Parameter(Mandatory=$true)][string]$Out,
     [string]$Tag='v5.29.0',
-    [ValidateSet('Natural','HeldLock','Tooltip')][string]$Mode='Natural',
+    [ValidateSet('Natural','HeldLock','Tooltip','Release','Switch')][string]$Mode='Natural',
+    [string]$Setup='',   # a built setup (e.g. 5.29.3 from PR 123) instead of a published -Tag; its SHA-256 is printed
+    [string]$Version='',
+    [switch]$Fixed,      # Tooltip mode on a build WITH the fix (5.29.3, PR 123): the expectation turns round
+
     [int]$Starts=6
 )
 $ErrorActionPreference='Stop'; Set-StrictMode -Version 2
@@ -109,6 +120,9 @@ function Read-SecurityPage([int[]]$Pids){
 }
 
 # ---- the published setup, checked against the release's own SHA-256
+if($Setup){
+    if(-not (Test-Path -LiteralPath $Setup)){ throw "no setup at $Setup" }; $v=$(if($Version){$Version}else{'built'}); $setup=$Setup; $h=(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant(); $src='built here (not published)'
+} else {
 $v=$Tag.TrimStart('v'); $n="YUMRAM-Setup-$v.exe"
 $o=Invoke-Native { gh api "repos/bmjsoftware/YumRam/releases/tags/$Tag" }; if($LASTEXITCODE){ throw ('release {0}: {1}' -f $Tag,($o -join ' ')) }
 $rel=($o -join "`n") | ConvertFrom-Json; $want=''; foreach($a in @($rel.assets)){ if([string]$a.name -eq $n -and [string]$a.digest -match '^sha256:([0-9a-f]{64})$'){ $want=$Matches[1] } }
@@ -116,8 +130,11 @@ if(-not $want){ throw "$Tag has no published SHA-256 for $n" }
 $d=Join-Path $Out 'pub'; $o=Invoke-Native { gh release download $Tag --repo bmjsoftware/YumRam --dir $d --clobber --pattern $n }; if($LASTEXITCODE){ throw ('download: '+($o -join ' ')) }
 $setup=Join-Path $d $n; $h=(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 if($h -ne $want){ throw "downloaded $n ($h) is not the published file ($want)" }
+$src='published (equals the release digest)'
+}
 $os=(Get-CimInstance Win32_OperatingSystem)
-Say ('Machine: {0} build {1}; mode {2}; {3} starts; published {4} setup SHA-256 {5} (equals the release digest)' -f $os.Caption,$os.BuildNumber,$Mode,$Starts,$v,$h)
+Say ('Machine: {0} build {1}; mode {2}; {3} starts; {4} setup SHA-256 {5}, {6}' -f $os.Caption,$os.BuildNumber,$Mode,$Starts,$v,$h,$src)
+if($Mode -eq 'Release'){ Say 'FAULT INJECTION: the test holds Local\YUMRAM-RansomGuard for the first 75 s of every start, then lets go.' }
 if($Mode -eq 'HeldLock'){ Say 'FAULT INJECTION: this test holds Local\YUMRAM-RansomGuard before every start, so the guard cannot start. Not a user case except a second YUMRAM.' }
 
 $dir=Join-Path $env:LOCALAPPDATA 'QaGuardStatus\YUMRAM'
@@ -140,8 +157,56 @@ function Get-PhaseState([string]$Name,[datetime]$Since,[datetime]$T0,[int[]]$Pid
     if($pg){ Say ('{0}: Security page read {1}{2}; its lines: {3}; tooltip open after the read {4}' -f $Name,$pg.Read,$(if($pg.Why){' ('+$pg.Why+')'}else{''}),$(if(@($pg.Lines).Count){ (@($pg.Lines) | ForEach-Object { '"'+$_+'"' }) -join ' | ' }else{'none'}),[bool]$after.Count) }
     return [pscustomobject]@{Tip=[bool]$tips.Count;TipAfter=[bool]$after.Count;New=$new;Guard=$g.Running;Page=$pg}
 }
-if($Mode -eq 'Tooltip'){
+function Read-Rows([int[]]$Pids,[string]$Name){
+    $pg=Read-SecurityPage $Pids
+    $rg=@($pg.Lines | Where-Object { $_ -match '^(On|Off|Not running|Starting)\b' -and $_ -match '(?i)decoy|ransom' }) | Select-Object -First 1
+    $top=@($pg.Lines | Where-Object { $_ -match '(?i)^\W*ransomware guard' }) | Select-Object -First 1
+    Say ('{0}: page read {1}{2}; ransomware row: {3}; top line: {4}; all lines: {5}' -f $Name,$pg.Read,$(if($pg.Why){' ('+$pg.Why+')'}else{''}),$(if($rg){'"'+$rg+'"'}else{'none'}),$(if($top){'"'+$top+'"'}else{'none'}),$(if(@($pg.Lines).Count){ (@($pg.Lines) | ForEach-Object { '"'+$_+'"' }) -join ' | ' }else{'none'}))
+    return [pscustomobject]@{Read=$pg.Read;Row=[string]$rg;Top=[string]$top}
+}
+function Click-Element($El){
+    try{ ([Windows.Automation.ScrollItemPattern]$El.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern)).ScrollIntoView() }catch{}
+    Start-Sleep 1; $rc=$El.Current.BoundingRectangle; if($rc.Width -le 0){ return $false }
+    Move-Pointer ([int]($rc.X+[Math]::Min(10,$rc.Width/2))) ([int]($rc.Y+$rc.Height/2)); [QaIn.U]::mouse_event(2,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 80; [QaIn.U]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep 1; Move-PointerToTaskbar; return $true
+}
+function Get-Toggle($El){ try{ return [string]([Windows.Automation.TogglePattern]$El.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState }catch{ return '?' } }
+if($Mode -in 'Release','Switch'){
     for($i=1;$i -le $Starts;$i++){
+        $held=$null
+        try{
+            Remove-Decoys; Move-PointerToTaskbar
+            if($Mode -eq 'Release'){ $held=New-Object Threading.Semaphore(1,1,'Local\YUMRAM-RansomGuard'); if(-not $held.WaitOne(0)){ throw 'could not take the lock' } }
+            $t0=Get-Date; Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
+            Start-Sleep 75; $pids=@(Get-YumProcs $dir | ForEach-Object { [int]$_.ProcessId })
+            Say ('{0}{1}: window timer alive (Q-021): {2}; guard {3}' -f $Mode.Substring(0,1),$i,(Test-WindowBeat $logf $t0),(Get-GuardState $t0).Text)
+            if($Mode -eq 'Release'){
+                $a=Read-Rows $pids "R$i lock held by the test"
+                [void]$held.Release(); $held.Dispose(); $held=$null; Say "R${i}: the test let go of the lock"
+                Start-Sleep 30; $b=Read-Rows $pids "R$i 30 s after letting go"
+                Result ("Q022-R$i-after") ($b.Row -notmatch '^On:' -and $b.Top -notmatch 'other YUMRAM window') ('lock let go, guard not running here: the page must not call it on or say another window runs it. Row "{0}", top "{1}"' -f $b.Row,$b.Top)
+                $sw=[Diagnostics.Stopwatch]::StartNew(); $g=$null; while($sw.Elapsed.TotalMinutes -lt 11){ Start-Sleep 20; $g=Get-GuardState $t0; if($g.Running){ break } }
+                Say ('R{0}: guard took over: {1} after {2:N0} s ({3})' -f $i,$g.Running,$sw.Elapsed.TotalSeconds,$g.Text)
+                $c=Read-Rows $pids "R$i after the wait"
+                Result ("Q022-R$i-takeover") ($g.Running -and $c.Row -match '^On:') ('within 11 min the guard runs ({0}) and the row says On ({1})' -f $g.Running,$c.Row)
+            } else {
+                $a=Read-Rows $pids "W$i before"
+                $sb=Find-SecurityButton $pids; $box=$null
+                if($sb){ $box=$sb.Win.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,'RansomGuardBox'))) }
+                if(-not $box){ Result ("W$i") $false 'no RansomGuardBox on the Security page'; continue }
+                Say ('W{0}: switch state {1}; clicking it off' -f $i,(Get-Toggle $box)); [void](Click-Element $box); Start-Sleep 5
+                $off=Read-Rows $pids "W$i switched off"; Say ('W{0}: switch state {1}' -f $i,(Get-Toggle $box))
+                Remove-Decoys; $ton=Get-Date; [void](Click-Element $box); Start-Sleep 2
+                $now=Read-Rows $pids "W$i just switched on"; Start-Sleep 45
+                $late=Read-Rows $pids "W$i 45 s after switching on"; $g=Get-GuardState $ton
+                Result ("W$i-off") ($off.Row -match '^Off:') ('switched off: row "{0}"' -f $off.Row)
+                Result ("W$i-on") ($g.Running -and $late.Row -match '^On:' -and $late.Top -notmatch '(?i)starting') ('45 s after switching on: guard running {0} ({1}); row "{2}"; top "{3}" (starting must be gone)' -f $g.Running,$g.Text,$late.Row,$late.Top)
+            }
+        } catch { Result ("$($Mode.Substring(0,1))$i") $false ('error: '+$_.Exception.Message) }
+        finally{ if($held){ try{ [void]$held.Release() }catch{}; $held.Dispose() }; Move-PointerToTaskbar; foreach($q in @(Get-YumProcs $dir)){ try{ Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }catch{} }; Start-Sleep 5 }
+    }
+    $Starts=0
+}
+if($Mode -eq 'Tooltip'){    for($i=1;$i -le $Starts;$i++){
         try{
             Remove-Decoys; Move-PointerToTaskbar
             $t0=Get-Date; Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
@@ -160,6 +225,11 @@ if($Mode -eq 'Tooltip'){
             $to=Get-Date; Move-PointerToTaskbar; Start-Sleep 45
             $o=Get-PhaseState ("T$i pointer moved off, 45 s") $to $t0 $pids -ReadPage
             if(-not $h.Tip){ Result ("T$i") $true 'no YUMRAM tooltip opened under the pointer: no evidence either way (not counted)' }
+            elseif($Fixed){
+                $lg=@(Get-LogSince $logf $t0); $hb=[bool]($lg | Where-Object { $_ -match 'Window timer: running, \d+ turns in the first minute\.' }); $stp=@($lg | Where-Object { $_ -match 'Window timer: STOPPED' }).Count
+                Result ("Q021-FIX-$i") ($h.Guard -and $hb -and $stp -eq 0) ('FIXED BUILD, tooltip open during the 90 s hover: guard running {0} (must be True); own heartbeat line {1} (must be True); "Window timer: STOPPED" lines {2} (must be 0)' -f $h.Guard,$hb,$stp)
+                if($h.Page -and $h.Page.Read){ Result ("Q022-FIX-$i") ([bool]($h.Page.Lines | Where-Object { $_ -match '^On: hidden decoy files' }) -eq $h.Guard) ('page row agrees with the real guard state (running {0})' -f $h.Guard) }
+            }
             else{
                 Result ("Q021-HOLD-$i") (-not $h.Guard) ('while the tooltip was open 90 s: guard running {0} (expected if the cause is right: False); log lines in that time {1} (information: background parts write too)' -f $h.Guard,$h.New)
                 $back=$(if($e.Guard -and -not $e.Tip){'after Esc'}elseif($o.Guard -and -not $o.Tip){'after the pointer moved off'}else{'NOT within 45 s of either'})
