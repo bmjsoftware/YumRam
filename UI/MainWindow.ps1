@@ -668,7 +668,9 @@ function Update-YumNoticesUi {
         $goal=[double]$script:Yum.Config.MinimumAvailableGB
         $low=([double]$s.Memory.AvailableGB -lt ($goal-1.0))
         $alertOn=$true;try{if($script:Yum.Config.Contains('LowRamAlertEnabled')){$alertOn=[bool]$script:Yum.Config['LowRamAlertEnabled']}}catch{}
-        if(-not $low -or -not $alertOn){$script:Yum['LowRamSince']=$null;return}
+        # Q-019: with Automatic care off, a game now updates this reading. No notice in the middle of a game then, as before.
+        $quiet=($null -eq $script:Yum.TelemetryTimer -and $null -ne $s.Game -and [bool]$s.Game.Detected)
+        if(-not $low -or -not $alertOn -or $quiet){$script:Yum['LowRamSince']=$null;return}
         if($null -eq $script:Yum['LowRamSince']){$script:Yum['LowRamSince']=Get-Date;return}
         $helpless=($null -eq $script:Yum.TelemetryTimer) -or ([double]$script:Yum.ControllerBackoffSeconds -gt 0)
         $last=[datetime]::MinValue;try{if($script:Yum['LowRamNoticeAt']){$last=[datetime]$script:Yum['LowRamNoticeAt']}}catch{}

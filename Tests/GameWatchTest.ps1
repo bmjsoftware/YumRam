@@ -49,8 +49,10 @@ try{
     Assert-That ($null -eq $y['GameWatchPowerShell'] -and $null -eq $y['GameWatchRunspace']) 'Both switches off: the watch stops.'
     $c.KnownGames=@('no-such-game-q019'); $c.AutoDetectGames=$true; $y.TelemetryCache['LastGame']=$null
     # Games in library folders count too now; the look itself is what matters here, whatever runs on this PC.
+    $y.TelemetryCache['Snapshot']=[pscustomobject]@{Timestamp=(Get-Date);Memory=[pscustomobject]@{TotalGB=15.7;AvailableGB=0.001;UsedPercent=99.9};CPU=90.0;GPU3D=0.0;ForegroundProcessId=0;Game=[pscustomobject]@{ProcessId=1;ProcessName='x';Title='x';Detected=$true;Local=$false}}
     Update-YumGameWatch
     Assert-That (& $wait { $null -ne $y.TelemetryCache['LastGame'] }) 'Detection on, sharing off: the watch looks too.'
+    Assert-That ([double]$y.TelemetryCache['Snapshot'].Memory.AvailableGB -ne 0.001) 'The low memory reading of a game that closed does not stay.'
     Stop-YumGameWatch -ForGood; Update-YumGameWatch
     Assert-That ($null -eq $y['GameWatchPowerShell']) 'Closing YUMRAM: the window''s timer does not start it again.'
     $y['GameWatchClosed']=$false
@@ -63,6 +65,7 @@ try{
     function Get-YumParentProcessId { param([int]$ProcessId) return 0 }
     $c.AutoCleanOnGameStart=$true
     $mem=[pscustomobject]@{TotalGB=15.7;AvailableGB=6.0;UsedPercent=60.0}
+    function Get-YumMemoryTelemetry { [pscustomobject]@{TotalGB=15.7;AvailableGB=9.5;UsedPercent=39.5} }
     $see={ param([bool]$On,[datetime]$At) $y.TelemetryCache['Snapshot']=[pscustomobject]@{Timestamp=$At;Memory=$mem;CPU=20.0;GPU3D=0.0;ForegroundProcessId=0;Game=[pscustomobject]@{Detected=$On;ProcessId=$(if($On){$PID}else{0});ProcessName=$(if($On){'REPO'}else{$null});Title=$(if($On){'REPO'}else{''});Local=$false}}; $y.TelemetryCache['LastGame']=$At }
     $mode={ param([string]$To,[datetime]$At) $y.MonitoringActive=($To -eq 'care'); $y.TelemetryTimer=$(if($To -eq 'care'){'x'}else{$null}); $y['GameWatchPowerShell']=$(if($To -eq 'watch'){'x'}else{$null}); if($To -ne 'none'){ $y['GameLookSince']=$At } }
     $clear={ $y.GameSession=$null; $y.GameSessionLast=$null; $y.GameWasRunning=$false; $y.LastGamePid=0; $y['GameCandidate']=$null; $y['GameAutoCleanAt']=$null; $y['LastGamePrepUtc']=$null; $y['GameLookOffSince']=$null; $script:Cleans=0; $script:Prio=0; $script:Logs.Clear(); Remove-Item -LiteralPath (Get-YumGameSessionPath) -Force -ErrorAction SilentlyContinue }
@@ -108,7 +111,7 @@ try{
     & $mode 'none' $t; $c.AutoDetectGames=$false; $c['CommunityShareResults']=$false
     Invoke-YumGameFollowTick -Now $t.AddSeconds(90)
     Assert-That ($null -eq $y.GameSession -and -not [bool]$y.GameWasRunning -and @(& $saved).Count -eq 1) 'Both switches off mid-game: the session ends and is saved.'
-    Assert-That (-not [bool](Get-YumSnapshotCopy).Game.Detected -and [double](Get-YumSnapshotCopy).Memory.AvailableGB -eq 6.0) 'The old "game running" is cleared, the memory reading stays.'
+    Assert-That (-not [bool](Get-YumSnapshotCopy).Game.Detected -and [double](Get-YumSnapshotCopy).Memory.AvailableGB -eq 9.5) 'The old "game running" is cleared, and memory is read again.'
     # An old reading alone (Automatic care turned off before this version left one behind)
     & $see $true $t; $y.Snapshot=$y.TelemetryCache['Snapshot']; Invoke-YumGameFollowTick -Now $t.AddSeconds(91)
     Assert-That (-not [bool](Get-YumSnapshotCopy).Game.Detected) 'A leftover reading is cleared too.'
@@ -117,6 +120,15 @@ try{
     Invoke-YumGameFollowTick -Now $t.AddSeconds(70); Assert-That ($null -ne $y.GameSession) 'It waits for the watch first.'
     Invoke-YumGameFollowTick -Now $t.AddSeconds(101); Assert-That ($null -eq $y.GameSession -and @(& $saved).Count -eq 1) 'After 30 s without anyone looking, the session is saved.'
     & $noErrors
+
+    # The "RAM is low" notice with Automatic care off: not during a game, and not from the game's old reading afterwards
+    $script:Notices=0; function Show-YumTrayNotice { param($Title,$Text) $script:Notices++ }
+    function Get-YumCpuBalanceState { @{LeakNotices=$null} }
+    & $clear; & $mode 'watch' $t; $c.MinimumAvailableGB=8.0; $c['LowRamAlertEnabled']=$true; $y['CommunityGamesPending']=$false; $y['CommunityPromptPending']=$false; $y.ControllerBackoffSeconds=0
+    $low={ param([bool]$Game) & $see $Game (Get-Date); $y['LowRamNoticeAt']=$null; $y['LowRamSince']=(Get-Date).AddMinutes(-3); Update-YumNoticesUi }
+    & $low $true; Assert-That ($script:Notices -eq 0 -and $null -eq $y['LowRamSince']) 'Care off, a game runs: no notice, and the two minutes start again afterwards.'
+    & $low $false; Assert-That ($script:Notices -eq 1) 'Care off, no game, really low: the notice as before.'
+    & $mode 'care' $t; & $low $true; Assert-That ($script:Notices -eq 1) 'Care on: unchanged (no notice while it can still help).'
 
     # ---- 4: Gaming power mode
     $script:Restored=0; $script:PlanSet=''; $active='11111111-1111-1111-1111-111111111111'; $fast='22222222-2222-2222-2222-222222222222'

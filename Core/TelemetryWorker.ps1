@@ -43,7 +43,7 @@ function Publish-Aux {
 }
 
 function Publish-Watch {
-    # Q-019: what the game watch saw (mode Watch). $Memory is $null while no game runs - then the last memory reading stays.
+    # Q-019: what the game watch saw (mode Watch). $Memory $null (it could not be read): the last memory reading stays.
     # SnapshotVersion and LastCore stay as they are: those belong to Automatic care's own readings.
     param($Memory,[double]$CPU,$Game,$ForegroundPid,[bool]$Looked,[datetime]$At)
     [System.Threading.Monitor]::Enter($Cache.SyncRoot)
@@ -280,7 +280,8 @@ if($Mode -eq 'Core'){
     }
 } elseif($Mode -eq 'Watch'){
     # Q-019: Automatic care is off - only look for a game, every 5 seconds (or the longer interval set in Settings). Memory
-    # and processor are read every 2 seconds while a game runs, because a game session needs them. No graphics reading.
+    # is read at every look; memory and processor every 2 seconds while a game runs, because a game session needs them. No
+    # graphics reading.
     $cpuCounter=$null; $cpu=0.0; $fg=0; $lastLook=Get-Date '2000-01-01'
     $game=[pscustomobject]@{ProcessId=0;ProcessName=$null;Title='';Detected=$false;Local=$false}
     while(-not $StopEvent.IsSet){
@@ -297,7 +298,7 @@ if($Mode -eq 'Core'){
             } elseif($looked){
                 if($null -ne $cpuCounter){ try{$cpuCounter.Dispose()}catch{}; $cpuCounter=$null }
                 $cpu=0.0
-                Publish-Watch -Memory $null -CPU 0.0 -Game $game -ForegroundPid $fg -Looked:$true -At $now
+                Publish-Watch -Memory (Get-MemoryFast) -CPU 0.0 -Game $game -ForegroundPid $fg -Looked:$true -At $now   # memory too: the last reading of a game that closed must not stay (a false "RAM is low")
             }
         } catch { Fail-Worker $_.Exception }
         $wait=if([bool]$game.Detected){2000}else{[int][math]::Max(250,1000*($every-((Get-Date)-$lastLook).TotalSeconds))}

@@ -97,7 +97,7 @@ function Stop-YumTelemetry {
 # ---------------------------------------------------------------- Q-019: games are noticed without Automatic care
 # Looking for games was part of Automatic care, which is off on a new install: no game was noticed, so nothing was kept,
 # shared or kept quiet, and Gaming power mode did nothing. While Automatic care is off, this one small worker (mode Watch
-# of Core\TelemetryWorker.ps1) looks for a game every 5 seconds and reads memory and processor only while one runs. It
+# of Core\TelemetryWorker.ps1) looks for a game (and at the free memory) every 5 seconds; more often only while one runs. It
 # never frees memory and never reads the graphics card. Its state has its own names, because an empty TelemetryTimer means
 # "Automatic care is off" everywhere in the window and the tray menu.
 function Test-YumGameWatchWanted {
@@ -154,13 +154,14 @@ function Update-YumGameWatch {
 function Clear-YumGameReading {
     # Nothing looks for games any more: the last "game running" must not stay, or cleans, update checks and other
     # background jobs would keep waiting for a game that closed long ago.
-    $cache=$script:Yum.TelemetryCache
+    # Memory is read once more: the low reading of a game that closed must not stay either (a false "RAM is low").
+    $cache=$script:Yum.TelemetryCache; $mem=$null; try{ $mem=Get-YumMemoryTelemetry }catch{}
     [System.Threading.Monitor]::Enter($script:Yum.CacheLock)
     try{
         [System.Threading.Monitor]::Enter($cache.SyncRoot)
         try{
             $old=$cache['Snapshot']; if($null -eq $old){ $old=$script:Yum.Snapshot }; if($null -eq $old){ return }
-            $next=[pscustomobject]@{Timestamp=$old.Timestamp;Memory=$old.Memory;CPU=$old.CPU;GPU3D=$old.GPU3D;ForegroundProcessId=$old.ForegroundProcessId;Game=[pscustomobject]@{ProcessId=0;ProcessName=$null;Title='';Detected=$false;Local=$false}}
+            $next=[pscustomobject]@{Timestamp=$old.Timestamp;Memory=$(if($null -ne $mem){$mem}else{$old.Memory});CPU=0.0;GPU3D=$old.GPU3D;ForegroundProcessId=$old.ForegroundProcessId;Game=[pscustomobject]@{ProcessId=0;ProcessName=$null;Title='';Detected=$false;Local=$false}}
             $cache['Snapshot']=$next; $script:Yum.Snapshot=$next
         }finally{ [System.Threading.Monitor]::Exit($cache.SyncRoot) }
     }finally{ [System.Threading.Monitor]::Exit($script:Yum.CacheLock) }
