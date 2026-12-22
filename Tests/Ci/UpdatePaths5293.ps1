@@ -176,6 +176,25 @@ function New-NoPromptInstall([string]$Id,$Build){
     if(-not (Get-ScheduledTask -TaskName YUMRAM -TaskPath '\' -ErrorAction SilentlyContinue)){ throw 'no YUMRAM task after NoPrompt setup' }
     return [pscustomobject]@{Dir=$dir;Prot=[string]$r.Prot}
 }
+# Run #3 (B2): the admin-only copy holds only App, Config, Core, UI and the files in Core\Elevation.ps1's
+# $script:YumProgramFiles - never YUMRAM.exe, README.md or CHANGELOG.md. Compared against that set only.
+function Get-ProtMap($Map){ $m=@{}; foreach($k in $Map.Keys){ if($k -match '^(App|Config|Core|UI)\\' -or $k -in @('Launcher\YUMRAM.ico','Launcher\SafeZip.cs','Tools\Bench-CpuCare.ps1','LICENSE','VERSION')){ $m[$k]=$Map[$k] } }; return $m }
+# Run #3 (C2, C4): GitHub's desktop runs as administrator, so the admin-only copy cannot hand over to the user's YUMRAM
+# with normal rights. On a user's PC the hand-over ends in ONE Windows question (Start-YumInstalledCopyForRepair). So:
+# step 1 the task start must NOTICE the out-of-date copy (log); step 2 an administrator start of the user's YUMRAM
+# (what Windows' yes gives) must refresh the copy. The hand-over itself is not provable here and is not claimed.
+function Test-NoPromptRepair([string]$Id,$Np,$Want,$Map){
+    $t0=Get-Date; & schtasks.exe /Run /TN YUMRAM | Out-Null; Start-Sleep 25
+    $seen=@(Get-LogSince $Np.Dir $t0 | Where-Object { $_ -match 'No-prompt start:' } | Select-Object -First 2)
+    Stop-YumIn $Np.Dir; Stop-YumIn $Np.Prot
+    $t1=Get-Date; Start-Process -FilePath (Join-Path $Np.Dir 'YUMRAM.exe') -WorkingDirectory $Np.Dir | Out-Null
+    $ok=Wait-Version $Np.Prot $Want.Version 180
+    Start-Sleep 5; Stop-YumIn $Np.Dir; Stop-YumIn $Np.Prot
+    $pv=''; try{ $pv=([IO.File]::ReadAllText((Join-Path $Np.Prot 'VERSION'))).Trim() }catch{}
+    $badP=Compare-Install $Np.Prot (Get-ProtMap $Map)
+    $elev=@(Get-LogSince $Np.Dir $t0 | Where-Object { $_ -match 'Requesting elevation' })
+    Result $Id ($seen.Count -gt 0 -and $ok -and $badP.Count -eq 0 -and (Test-TaskPointsAt $Np.Prot) -and (Test-UserData $Np.Dir)) ('task start noticed the old copy {0} ({1}); after an administrator start the copy is {2} (wanted {3}), differing {4} {5}; task points at the copy {6}; settings kept {7}; elevation requests logged {8} (a user''s PC: one Windows question by design; the hand-over is not provable on GitHub)' -f ($seen.Count -gt 0),($seen -join ' / '),$pv,$Want.Version,$badP.Count,(($badP | Select-Object -First 3) -join ','),(Test-TaskPointsAt $Np.Prot),(Test-UserData $Np.Dir),$elev.Count)
+}
 function Test-TaskPointsAt([string]$Prot){ $t=Get-ScheduledTask -TaskName YUMRAM -TaskPath '\' -ErrorAction SilentlyContinue; if(-not $t){ return $false }; return ((($t.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' ') -like "*$Prot*") }
 if(Want 'B2'){ if(-not $admin){ Result 'B2' $false 'SKIPPED: the machine is not elevated' } else { try{
     $np=New-NoPromptInstall 'B2' $old2
@@ -183,7 +202,7 @@ if(Want 'B2'){ if(-not $admin){ Result 'B2' $false 'SKIPPED: the machine is not 
     $t0=Get-Date
     $r=Invoke-Driver $np.Prot 'install' $feedNew '' (Get-ProtEnv $np.Prot $np.Dir)
     $ok=($r.Success -and (Wait-Version $np.Dir $new.Version 180) -and (Wait-Version $np.Prot $new.Version 30))
-    $badU=Compare-Install $np.Dir $mapNew; $badP=Compare-Install $np.Prot $mapNew
+    $badU=Compare-Install $np.Dir $mapNew; $badP=Compare-Install $np.Prot (Get-ProtMap $mapNew)
     $elev=@(Get-LogSince $np.Dir $t0 | Where-Object { $_ -match 'Requesting elevation' })
     Result 'B2' ($ok -and $badU.Count -eq 0 -and $badP.Count -eq 0 -and (Test-TaskPointsAt $np.Prot) -and $elev.Count -eq 0 -and (Test-UserData $np.Dir)) ('update via admin-only copy: {0}; user folder differing {1}; admin-only copy differing {2}; task points at the copy {3}; elevation requests {4}; settings kept {5}; staged in {6}' -f $r.Message,$badU.Count,$badP.Count,(Test-TaskPointsAt $np.Prot),$elev.Count,(Test-UserData $np.Dir),$r.Staging)
 }catch{ Result 'B2' $false $_.Exception.Message }finally{ Remove-NoPrompt } } }
@@ -202,12 +221,7 @@ if(Want 'C2'){ if(-not $admin){ Result 'C2' $false 'SKIPPED: the machine is not 
     $np=New-NoPromptInstall 'C2' $old2
     Remove-Item -LiteralPath (Join-Path $np.Dir 'YUMRAM.exe') -Force
     Install-Setup $new.Setup $np.Dir
-    $t0=Get-Date; & schtasks.exe /Run /TN YUMRAM | Out-Null
-    $ok=Wait-Version $np.Prot $new.Version 180
-    Start-Sleep 5; Stop-YumIn $np.Dir; Stop-YumIn $np.Prot
-    $lines=@(Get-LogSince $np.Dir $t0 | Where-Object { $_ -match 'No-prompt|admin-only|Requesting elevation' } | Select-Object -First 4)
-    $elev=@(Get-LogSince $np.Dir $t0 | Where-Object { $_ -match 'Requesting elevation' })
-    Result 'C2' ($ok -and (Compare-Install $np.Prot $mapNew).Count -eq 0 -and (Test-TaskPointsAt $np.Prot) -and $elev.Count -eq 0 -and (Test-UserData $np.Dir)) ('admin-only copy refreshed to {0}: {1}; task points at the copy {2}; elevation requests {3}; log: {4}' -f $new.Version,$ok,(Test-TaskPointsAt $np.Prot),$elev.Count,($lines -join ' / '))
+    Test-NoPromptRepair 'C2' $np $new $mapNew
 }catch{ Result 'C2' $false $_.Exception.Message }finally{ Remove-NoPrompt } } }
 
 # ---------------------------------------------------------------- C3 / C4: issue 124's advice "install 5.29.1" over a 5.29.2
@@ -225,10 +239,16 @@ if(Want 'C3'){ try{
     Start-Sleep 5; $err=@(Get-LogSince $dir (Get-Date).AddMinutes(-2) | Where-Object { $_ -match '(?i)startup error|exception|failed' } | Select-Object -First 3); Stop-YumIn $dir
     Result 'C3' ($bad.Count -eq 0 -and (Test-UserData $dir) -and (Test-Path $startLnk) -and $apps -eq $old1.Version -and $run) ('5.29.1 setup over 5.29.2 without YUMRAM.exe: files differing from 5.29.1 {0} {1}; 5.29.2-only files left {2} ({3}); settings kept {4}; Start menu shortcut {5}; Apps entry {6}; starts {7}; error lines {8}' -f $bad.Count,(($bad | Select-Object -First 3) -join ','),$extra.Count,(($extra | Select-Object -First 5) -join ','),(Test-UserData $dir),(Test-Path $startLnk),$apps,$run,($err -join ' / '))
 }catch{ Result 'C3' $false $_.Exception.Message } }
+function Get-Old0{   # the v5.29.0 tag build, made once, for C5 and C6
+    if(-not $script:Old0){
+        $wt0=Join-Path $Out 'src-v5.29.0'; $o=Invoke-Native { git -C $Repo worktree add --detach $wt0 v5.29.0 }; if($LASTEXITCODE){ throw ('worktree v5.29.0: {0}' -f ($o -join ' ')) }
+        $script:Old0=Invoke-Build $wt0 (Join-Path $Out 'b-5290'); $script:Map290=Get-ZipMap $script:Old0.Zip
+    }
+    return $script:Old0
+}
 if(Want 'C5'){ try{
     # 2026-12-22 (CEO): the affected PC also flags 5.29.1, so 5.29.0 may become the advice. Same as C3 with 5.29.0.
-    $wt0=Join-Path $Out 'src-v5.29.0'; $o=Invoke-Native { git -C $Repo worktree add --detach $wt0 v5.29.0 }; if($LASTEXITCODE){ throw ('worktree v5.29.0: {0}' -f ($o -join ' ')) }
-    $old0=Invoke-Build $wt0 (Join-Path $Out 'b-5290'); $map290=Get-ZipMap $old0.Zip
+    $old0=Get-Old0; $map290=$script:Map290
     $dir=Join-Path $Out 'i-C5'; Install-Setup $old2.Setup $dir; New-UserData $dir
     Remove-Item -LiteralPath (Join-Path $dir 'YUMRAM.exe') -Force; if(Test-Path $startLnk){ Remove-Item -LiteralPath $startLnk -Force }
     Install-Setup $old0.Setup $dir
@@ -237,20 +257,20 @@ if(Want 'C5'){ try{
     while($sw.Elapsed.TotalSeconds -lt 40 -and -not $run){ $run=[bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir*YUMRAM.ps1*" }); Start-Sleep 1 }
     Start-Sleep 5; Stop-YumIn $dir
     Result 'C5' ($bad.Count -eq 0 -and (Test-UserData $dir) -and (Test-Path $startLnk) -and $apps -eq $old0.Version -and $run) ('5.29.0 setup over 5.29.2 without YUMRAM.exe: files differing from 5.29.0 {0} {1}; settings kept {2}; Start menu shortcut {3}; Apps entry {4}; starts {5}' -f $bad.Count,(($bad | Select-Object -First 3) -join ','),(Test-UserData $dir),(Test-Path $startLnk),$apps,$run)
-    try{ [void](Invoke-Native { git -C $Repo worktree remove --force $wt0 }) }catch{}
 }catch{ Result 'C5' $false $_.Exception.Message } }
 if(Want 'C4'){ if(-not $admin){ Result 'C4' $false 'SKIPPED: the machine is not elevated' } else { try{
     $np=New-NoPromptInstall 'C4' $old2
     Remove-Item -LiteralPath (Join-Path $np.Dir 'YUMRAM.exe') -Force
     Install-Setup $old1.Setup $np.Dir
-    $t0=Get-Date; & schtasks.exe /Run /TN YUMRAM | Out-Null
-    $ok=Wait-Version $np.Prot $old1.Version 180
-    Start-Sleep 5; Stop-YumIn $np.Dir; Stop-YumIn $np.Prot
-    $pv=''; try{ $pv=([IO.File]::ReadAllText((Join-Path $np.Prot 'VERSION'))).Trim() }catch{}
-    $lines=@(Get-LogSince $np.Dir $t0 | Where-Object { $_ -match 'No-prompt|admin-only|Requesting elevation|Startup error' } | Select-Object -First 4)
-    $elev=@(Get-LogSince $np.Dir $t0 | Where-Object { $_ -match 'Requesting elevation' })
-    Result 'C4' ($ok -and (Compare-Install $np.Prot $map291).Count -eq 0 -and (Test-TaskPointsAt $np.Prot) -and $elev.Count -eq 0 -and (Test-UserData $np.Dir)) ('"Start without asking": admin-only copy now {0} (wanted {1}); task points at the copy {2}; elevation requests {3}; settings kept {4}; log: {5}' -f $pv,$old1.Version,(Test-TaskPointsAt $np.Prot),$elev.Count,(Test-UserData $np.Dir),($lines -join ' / '))
+    Test-NoPromptRepair 'C4' $np $old1 $map291
 }catch{ Result 'C4' $false $_.Exception.Message }finally{ Remove-NoPrompt } } }
+if(Want 'C6'){ if(-not $admin){ Result 'C6' $false 'SKIPPED: the machine is not elevated' } else { try{
+    $old0=Get-Old0
+    $np=New-NoPromptInstall 'C6' $old2
+    Remove-Item -LiteralPath (Join-Path $np.Dir 'YUMRAM.exe') -Force
+    Install-Setup $old0.Setup $np.Dir
+    Test-NoPromptRepair 'C6' $np $old0 $script:Map290
+}catch{ Result 'C6' $false $_.Exception.Message }finally{ Remove-NoPrompt } } }
 # ---------------------------------------------------------------- D: 5.29.3 -> 9.9.9 (the new update folder)
 function New-CandidateInstall([string]$Id){ $dir=Join-Path $Out ("i-$Id"); Install-Setup $new.Setup $dir; New-UserData $dir; return $dir }
 if(Want 'D1'){ try{
@@ -295,9 +315,14 @@ foreach($case in @(@('D5a','file'),@('D5b','updates-link'),@('D5c','runtime-link
     $r=Invoke-Driver $dir 'install' $feed999
     $ok=($r.Success -and (Wait-Version $dir '9.9.9' 180))
     $inTemp=([string]$r.Staging).StartsWith(([IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)
-    $tgtOk=$true; if($sent){ $tgtOk=(@(Get-ChildItem -LiteralPath $tgt -Force -Recurse).Count -eq 1 -and (Test-Path $sent)) }
+    # Run #3: YUMRAM writes its compiled helpers to Runtime\TypeCache at every start (TypeCache.ps1, as in 5.29.2), link
+    # or not. That is not the update. Fail only on update files written through the link; list everything found.
+    $tgtOk=$true; $found=@()
+    if($sent){ $found=@(Get-ChildItem -LiteralPath $tgt -Force -Recurse | ForEach-Object { $_.FullName.Substring($tgt.Length).TrimStart('\') } | Where-Object { $_ -ne 'sentinel.txt' })
+        $upd=@($found | Where-Object { $_ -match '(?i)(^|\\)(YUMRAM-update-[^\\]*|Updates)(\\|$)' })
+        $tgtOk=((Test-Path $sent) -and $upd.Count -eq 0) }
     [void](Invoke-Driver $dir 'cleanup')
-    Result $case[0] ($ok -and $inTemp -and $tgtOk) ('{0}: updated {1}; staged in Temp {2} ({3}); link target untouched {4}' -f $case[1],$ok,$inTemp,$r.Staging,$tgtOk)
+    Result $case[0] ($ok -and $inTemp -and $tgtOk) ('{0}: updated {1}; staged in Temp {2} ({3}); no update files through the link {4}; other files there: {5}' -f $case[1],$ok,$inTemp,$r.Staging,$tgtOk,$(if($found.Count){ (($found | Select-Object -First 6) -join ', ')+$(if($found.Count -gt 6){' ...'}else{''}) }else{'none'}))
 }catch{ Result $case[0] $false $_.Exception.Message } }
 if(Want 'D6'){ if(-not $admin){ Result 'D6' $false 'SKIPPED: the machine is not elevated' } else { try{
     $np=New-NoPromptInstall 'D6' $new
@@ -337,7 +362,7 @@ public static class QaWin {
 }catch{ Result 'W2' $false $_.Exception.Message } }
 
 # ---------------------------------------------------------------- summary
-foreach($t in 'v5.29.1','v5.29.2'){ try{ [void](Invoke-Native { git -C $Repo worktree remove --force (Join-Path $Out "src-$t") }) }catch{} }
+foreach($t in 'v5.29.0','v5.29.1','v5.29.2'){ if(-not (Test-Path -LiteralPath (Join-Path $Out "src-$t"))){ continue }; try{ [void](Invoke-Native { git -C $Repo worktree remove --force (Join-Path $Out "src-$t") }) }catch{} }
 $fail=@($script:Results | Where-Object { -not $_.Pass })
 Say ('SUMMARY: {0} checks, {1} failed: {2}' -f $script:Results.Count,$fail.Count,(($fail | ForEach-Object Id) -join ', '))
 $script:Results | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'update-paths-5293.json') -Encoding UTF8
