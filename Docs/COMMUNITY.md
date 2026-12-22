@@ -17,7 +17,7 @@ lowest free memory, memory top-ups, the hottest reading and the CPU care level i
 **Per PC:** CPU model and layout, graphics card, memory size, laptop or desktop, Windows build, YUMRAM version.
 **Never:** files or folders, other programs, user or PC names, accounts, addresses, IDs or times of day.
 
-Sharing is one on/off choice. Once you said yes, new sessions are sent by themselves after each game you play (5.29.1:
+Sharing is one on/off choice. Once you said yes, new sessions are sent by themselves after each game YUMRAM noticed (it notices games while Automatic care is on) (5.29.1:
 at least 10 minutes apart and at most 20 times a day; the results server takes 30 a day per internet address; games
 beyond that go with the next send). A result counts as shared only once the results server has confirmed it, so YUMRAM
 never sends one again on purpose; if that confirmation is lost on the way (a timeout or a dropped connection), the same
@@ -40,7 +40,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Show-CommunityGames.ps
 
 | Setting | Default | What it does |
 |---|---|---|
-| **Share my game results** (Settings › Privacy and data) | **Off** | One switch for both kinds: how your games run and your "Measure games" results. After three games, or when "Measure games" finishes (whichever comes first), YUMRAM shows the exact text of both and asks once. After a yes, new results are sent by themselves after each game and each "Measure games" (at least 10 minutes apart, at most 20 times a day). Turning it off stops at once and drops what was not sent yet. |
+| **Share my game results** (Settings › Privacy and data) | **Off** | One switch for both kinds: how your games run and your "Measure games" results. After three games YUMRAM noticed (it notices games while Automatic care is on), or when "Measure games" finishes (whichever comes first), YUMRAM shows the exact text of both and asks once. After a yes, new results are sent by themselves after each game and each "Measure games" (at least 10 minutes apart, at most 20 times a day). Turning it off stops at once and drops what was not sent yet. |
 | **Check GitHub for a new YUMRAM** (Settings › General) - no switch of its own since 5.28.9 | On | Once a week it also downloads the public game tips file from GitHub (`Community/cpu-community.json`). The request carries nothing about you, and it does not depend on sharing your own. Turned off before 5.28.9 ("Use game results shared by other people"): it stays off. |
 
 **Shared:** CPU model and layout (cores, threads, hybrid, cache groups), laptop or desktop, Windows build,
