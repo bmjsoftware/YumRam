@@ -12,6 +12,7 @@ try{
     Copy-Item (Join-Path $repoRoot 'VERSION') (Join-Path $tmp 'VERSION')
     $user=Get-Content (Join-Path $repoRoot 'Config\default-config.json') -Raw | ConvertFrom-Json
     $user.AutoMemoryAreaAssistSeconds=45
+    $user.Version='5.14.0'   # 5.29.3 (Q-039): the version that wrote the file decides; this test copied today's number into its "5.14" config
     $user.PSObject.Properties.Remove('AutoCloseOptionalApps')
     $user.Logging=$false
     $user | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $tmp 'config.json') -Encoding UTF8
@@ -21,6 +22,12 @@ try{
     $c=$script:Yum.Config
     Assert-That ([double]$c.AutoMemoryAreaAssistSeconds -eq 600) ('Old default 45 s should migrate to 600 s, got {0}.' -f $c.AutoMemoryAreaAssistSeconds)
     Assert-That ($c.Contains('AutoCloseOptionalApps') -and -not [bool]$c.AutoCloseOptionalApps) 'Existing users get AutoCloseOptionalApps = false.'
+
+    # The same 45 in a file written by a version that already had 600: the person picked it, so it stays.
+    $user.Version='5.29.2'; $user | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $tmp 'config.json') -Encoding UTF8
+    Initialize-YumConfig
+    Assert-That ([double]$script:Yum.Config.AutoMemoryAreaAssistSeconds -eq 45) 'A picked 45 s stays.'
+    $user.Version='5.14.0'
 
     # A value the user chose themselves is kept.
     $user.AutoMemoryAreaAssistSeconds=300
