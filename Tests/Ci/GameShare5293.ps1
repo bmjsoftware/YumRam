@@ -1,4 +1,6 @@
 ﻿#requires -Version 5.1
+# QA 22 Dec 2026, 17:25: since Q-082 a game that was never in front counts as "only open". The made-up game had no window, so the
+# test failed on the fixed version. It now has a window that comes to the front (taken over from Engineering's copy, dce6fbf).
 # QA 2026-12-22 (D-026, round one on the finished code and round two on the draft's exact files): ONE game noticed and
 # shared by the real, installed YUMRAM - and NOTHING to the live results server. GitHub's Windows machine ONLY.
 #   G1 YUMRAM installed and started like a user's (sharing already answered Yes, list 2). A made-up game (a small program
@@ -142,10 +144,23 @@ try{
 
     # ---------------------------------------------------------------- the made-up game: a program that only waits
     New-Item -ItemType Directory -Path $gameDir -Force | Out-Null; $gameExe=Join-Path $gameDir 'QaRacer.exe'
-    Add-Type -OutputAssembly $gameExe -OutputType WindowsApplication -TypeDefinition 'public static class QaRacer { public static void Main(string[] a){ int s=90; if(a.Length>0) int.TryParse(a[0], out s); System.Threading.Thread.Sleep(s*1000); } }'
+    Add-Type -OutputAssembly $gameExe -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Windows.Forms;
+public static class QaRacer {
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [STAThread] public static void Main(string[] a){
+        int s=90, n=0; if(a.Length>0) int.TryParse(a[0], out s);
+        Form f=new Form(); f.Text="QaRacer"; f.Width=900; f.Height=600; f.StartPosition=FormStartPosition.CenterScreen;
+        Timer t=new Timer(); t.Interval=1000; t.Tick+=delegate { n++; if(n%5==1){ f.Activate(); SetForegroundWindow(f.Handle); } if(n>=s) f.Close(); }; t.Start();
+        Application.Run(f);
+    }
+}
+'@
+    Add-Type -Namespace Qa -Name Front -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);'
     $tg=Get-Date; $gameProc=Start-Process -FilePath $gameExe -ArgumentList "$GameSeconds" -PassThru
     Say ('game started: {0} (PID {1}) for {2} s' -f $gameExe,$gameProc.Id,$GameSeconds)
-    [void]$gameProc.WaitForExit(($GameSeconds+30)*1000); Say 'game ended'
+    for($q=0;$q -lt ($GameSeconds+30) -and -not $gameProc.HasExited;$q+=10){ [void]$gameProc.WaitForExit(10000); $fp=[uint32]0; [void][Qa.Front]::GetWindowThreadProcessId([Qa.Front]::GetForegroundWindow(),[ref]$fp); Say ('in front: {0}' -f $(try{ (Get-Process -Id $fp -ErrorAction Stop).ProcessName }catch{ 'nothing' })) }
+    Say 'game ended'
 
     # ---------------------------------------------------------------- wait for YUMRAM to notice the end and send
     $logf=Join-Path $dir 'YUMRAM.log'; $sent=$false; $sw=[Diagnostics.Stopwatch]::StartNew()

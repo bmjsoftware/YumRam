@@ -86,6 +86,8 @@ $cases=@(
     @{Exe='QaPuzzle';            Path='F:\Games\QaPuzzle\QaPuzzle.exe'; Share=$false}
   @{Exe='QaGame-Win64-Shipping';Path='E:\SteamLibrary\steamapps\common\QA Test Game\QaGame\Binaries\Win64\QaGame-Win64-Shipping.exe'; Share=$true; Want='QA Test Game'}
   @{Exe='QaShooter_EAC';        Path='E:\SteamLibrary\steamapps\common\QaShooter\QaShooter_EAC.exe'; Share=$true; Want='QaShooter'}
+    # QA 22 Dec 2026 (Q-082): only open, never in front - no session, never shared
+  @{Exe='QaCompanion';         Path='E:\SteamLibrary\steamapps\common\QaCompanion\QaCompanion.exe'; Share=$false; OnlyOpen=$true}
 )
 $started=New-Object System.Collections.Generic.List[object]
 try{
@@ -97,13 +99,20 @@ try{
     if([int]$snapGame.ProcessId -ne [int]$p.Id){ $out.Add(("INCONCLUSIVE C {0}: detection picked PID {1} ({2}), not ours {3}" -f $c.Exe,$snapGame.ProcessId,$snapGame.ProcessName,$p.Id)); $fails++; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; continue }
     $script:Yum.GameSession=$null; $script:Yum.GameWasRunning=$false; $script:Yum.LastGamePid=0; $script:Yum['GameCandidate']=$null; $script:Yum['GameAutoCleanAt']=$null
     $t0=(Get-Date).AddMinutes(-5)
-    for($i=0;$i -le 60;$i+=2){ Update-YumGameState -Snapshot ([pscustomobject]@{Game=$snapGame;Memory=[pscustomobject]@{AvailableGB=6.0;TotalGB=15.7};CPU=20;GPU3D=50}) -Now $t0.AddSeconds($i) -ParentOf { param($x) 0 } -IsAlive { param($x) $true } }
+    # QA 22 Dec 2026 (Q-082): a game counts as played only after about half a minute in front. YUMRAM's own counting is used, with the
+    # test's clock: the made-up game is "in front" the whole minute, QaCompanion never. The real window is tried in GameShare5293.ps1.
+    $count=[bool](Get-Command Update-GameFront -ErrorAction SilentlyContinue); if($count){ $script:GameFront=@{}; $script:GameFrontAt=$null }
+    for($i=0;$i -le 60;$i+=2){
+      if($count){ [void](Update-GameFront -Hits @($snapGame) -ForegroundPid $(if($c['OnlyOpen']){0}else{[int]$p.Id}) -ForegroundPath $(if($c['OnlyOpen']){''}else{$c.Path}) -FullScreen $false -Now $t0.AddSeconds($i)) }
+      Update-YumGameState -Snapshot ([pscustomobject]@{Game=$snapGame;Memory=[pscustomobject]@{AvailableGB=6.0;TotalGB=15.7};CPU=20;GPU3D=50}) -Now $t0.AddSeconds($i) -ParentOf { param($x) 0 } -IsAlive { param($x) $true } }
     $out.Add(("INFO C {0}: session '{1}'" -f $c.Exe,$(if($null -ne $script:Yum.GameSession){$script:Yum.GameSession.Name}else{'(none)'})))
     Stop-YumGameSession
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
   }
   $local=@(); try{ $local=@((Get-Content (Join-Path $tmp 'game-sessions.json') -Raw | ConvertFrom-Json) | ForEach-Object { $_ }) }catch{}
-  Check ($local.Count -eq $cases.Count) ("C all {1} games tracked locally (game-sessions.json has {0})" -f $local.Count,$cases.Count)
+  $played=@($cases | Where-Object { -not $_['OnlyOpen'] }).Count
+  Check ($local.Count -eq $played) ("C all {1} played games tracked locally (game-sessions.json has {0})" -f $local.Count,$played)
+  if($count){ Check (-not @($local | Where-Object { [string]$_.Name -match 'QaCompanion' })) 'C a game that was only open is not kept as played' }
   $payload=New-YumGameSessionsPayload -Sessions @(Get-YumGameSessionsForSharing) -Machine ([pscustomobject]@{Cpu='QA CPU';CpuKey='qa';Cores=8;Threads=16;Hybrid=$false;Laptop=$true;Windows='26300'}) -Gpu 'QA GPU' -RamGB 16
   $text=if($null -ne $payload){ ConvertTo-Json -InputObject $payload -Depth 6 }else{ '' }
   $names=@(if($null -ne $payload){ @($payload.Games) | ForEach-Object { [string]$_.Game } })
