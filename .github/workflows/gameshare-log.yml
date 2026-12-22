@@ -1,5 +1,6 @@
-# One-off (Engineering, 2026-12-22): prints the text files kept by game-share-5293 run 51055393046, so the reason of the
-# failed G1 on windows-2022 can be read. It reads this repository's own test results only; it changes and installs nothing.
+# One-off (Engineering, 2026-12-22): on one machine of game-share-5293 run 51055393046 YUMRAM's window stopped working 8
+# seconds after the start. This reads the logs kept by every run of that test and says for each start whether the window
+# went on (its later start-up lines are there). It reads this repository's own test results only.
 name: gameshare-log
 on:
   push:
@@ -10,16 +11,18 @@ permissions:
 jobs:
   print:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        row: [ 'windows-2022-off', 'windows-2025-off' ]
+    timeout-minutes: 15
     steps:
       - name: Print the kept files
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 51055393046 --repo "$GITHUB_REPOSITORY" --name "game-share-5293-${{ matrix.row }}" --dir kept
-          find kept -type f | sort
-          find kept -name 'YUMRAM.log' -exec cat {} \; | tr -d '\r'
+          for run in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow game-share-5293.yml --limit 40 --json databaseId --jq '.[].databaseId'); do
+            sha=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json headSha --jq '.headSha[0:7]')
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --dir "kept/$run" >/dev/null 2>&1 || true
+            for f in $(find "kept/$run" -name YUMRAM.log 2>/dev/null | sort); do
+              row=$(basename "$(dirname "$f")")
+              n=$(grep -c -E 'Startup impact measured|Ready after sign-in|YUMRAM threat database|Ransomware guard on' "$f" || true)
+              echo "$run $sha $row | YUMRAM $(grep -o -m1 'YUMRAM 5[0-9.]* starting' "$f") | window lines after the start: $n of 4 | lines $(wc -l < "$f") | last: $(tail -1 "$f" | tr -d '\r' | cut -c1-110)"
+            done
+          done
