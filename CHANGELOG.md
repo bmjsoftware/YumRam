@@ -68,6 +68,12 @@
   you answer.
 - **Settings keeps every number you pick.** A few values, such as 30 seconds between cleanups or 3 programs per round, went
   back to YUMRAM's own value at the next start.
+- **Cleaning temporary files leaves your own files alone.** Disk cleanup promised to keep documents, pictures, videos, music
+  and archives in the Temp folders, but some types weren't on its list and were deleted for good, for example .webp and .svg
+  pictures, .webm and .wmv videos, .html pages and .iso files. Now only file types that programs leave behind are deleted, and
+  every other type stays. A file added in the last 24 hours stays too, however old the file itself is.
+- **The question before a cleanup says what can be lost.** It promised "Your own files are never touched" for everything, also
+  for Windows.old, which can hold your old Documents. It now names what goes for good, and starts on No when that can be yours.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.
