@@ -419,7 +419,7 @@ function Get-YumCleanupUndoText {
     # (rescued pieces of your own files) and C:\AMD / C:\NVIDIA (top-level folders where people do save things).
     param([string]$Key)
     switch($Key){
-        {$_ -in 'UserTemp','WindowsTemp','StoreTemp'} { return 'No, removing them is permanent. Programs make these files again when they need them; types that could be your own files stay where they are.' }
+        {$_ -in 'UserTemp','WindowsTemp','StoreTemp'} { return 'No, removing them is permanent. Programs make these files again when they need them. Documents, pictures and other types that could be your own stay. Programs, installers and files without an ending can go, so don''t keep your own in this folder.' }
         'Recycle'         { return 'No. Emptying the Recycle Bin is permanent.' }
         'OldInstallers'   { return 'Yes, until the Recycle Bin is emptied: the installers go there first, and you can put any of them back.' }
         'PreviousWindows' { return 'No. Once it is removed you can no longer go back to your previous Windows, and the copy of your old files it holds (for example the old Documents folder) is gone. Look inside it first if you are unsure.' }
