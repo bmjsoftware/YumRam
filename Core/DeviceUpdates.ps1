@@ -7,27 +7,78 @@
 # that is not in that catalogue is the PC maker's job: YUMRAM shows your BIOS version and age and opens the
 # maker's support page.
 
+function Get-YumAsusModelNames {
+    # 5.29.3 (Q-015): the names ASUS may know this PC by, best first: the board's full name ("ROG STRIX B550-F GAMING"), the
+    # same without brackets ("... WIFI (D4)" is "... WIFI D4" on ASUS's site), then a laptop's model code (FA706IC). No word
+    # is ever left out: that would be another board.
+    param([string]$Board='',[string]$Model='')
+    $out=New-Object System.Collections.Generic.List[string]
+    $put={ param($v) $v=(([string]$v) -replace '\s+',' ').Trim(); if($v -match '^[A-Za-z0-9][A-Za-z0-9 ()+._/-]{2,59}$' -and $v -notmatch '(?i)to be filled|default string|^system product|^not (applicable|available)' -and -not $out.Contains($v)){ $out.Add($v) } }
+    & $put $Board
+    & $put (([string]$Board) -replace '[()]',' ')
+    & $put (([string]$Model) -split '[\s_]' | Where-Object { $_ -match '^[A-Z]{1,3}\d{3,4}[A-Z0-9]{0,4}$' } | Select-Object -Last 1)
+    return $out.ToArray()
+}
+
+function Get-YumAsusBiosPageUrl {
+    # The BIOS page for one of those names. ASUS leaves a slash in a name out of its addresses.
+    param([Parameter(Mandatory)][string]$Name)
+    return ('https://www.asus.com/supportonly/{0}/helpdesk_bios/' -f [uri]::EscapeDataString($Name.Replace('/','').ToLowerInvariant()))
+}
+
+function Test-YumAsusBiosPage {
+    # Is there such a page? ASUS answers an unknown name with an error. Only the answer's head is asked for.
+    param([Parameter(Mandatory)][string]$Name,[int]$TimeoutSec=8)
+    try{
+        [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $r=Invoke-WebRequest -Uri (Get-YumAsusBiosPageUrl -Name $Name) -Method Head -UseBasicParsing -TimeoutSec $TimeoutSec -UserAgent 'YUMRAM'
+        $end=''; try{ $end=[string]$r.BaseResponse.ResponseUri.AbsoluteUri }catch{}
+        return ([int]$r.StatusCode -eq 200 -and $end -match '^https://www\.asus\.com/.*helpdesk_bios')   # sent on to a general page: not this board's
+    }catch{ return $false }
+}
+
+function Find-YumAsusBios {
+    # Asks ASUS about each name until one is known. Name: '' = no page of its own was found, so the button searches the web.
+    # Latest: the newest BIOS ASUS lists, or $null. Stops after about 20 seconds.
+    param([string[]]$Names=@())
+    $sw=[Diagnostics.Stopwatch]::StartNew()
+    foreach($n in @($Names | Where-Object { $_ })){
+        if($sw.Elapsed.TotalSeconds -gt 12){ break }
+        $lt=Get-YumAsusBiosLatest -Code $n -TimeoutSec 8
+        $page=Test-YumAsusBiosPage -Name $n
+        if($page -or $null -ne $lt){ return [pscustomobject]@{Name=$(if($page){$n}else{''});Latest=$lt} }
+    }
+    return [pscustomobject]@{Name='';Latest=$null}
+}
+
 function Get-YumVendorSupportUrl {
     # 5.24.0 (user: "BIOS update brings you to the download centre, not the page for the PC"): straight to this
-    # model's BIOS downloads where the maker has such a page - ASUS by model code (FA706IC -> its BIOS page),
-    # Dell and Lenovo by the PC's service tag / serial number (what their own support tools do).
-    param([string]$Manufacturer,[string]$Model,[string]$Board='',[string]$Serial='')
+    # model's BIOS downloads where the maker has such a page - ASUS by the board's name or model code (FA706IC -> its BIOS
+    # page), Acer by model code, Dell and Lenovo by the PC's service tag / serial number (what their own support tools do).
+    # 5.29.3 (Q-015): -AsusName is the name Find-YumAsusBios found a page for; '' = none, then a web search with the full
+    # name (ASUS's own search ends on its general support page). Not given: the best name, unchecked.
+    # MSI, Gigabyte and ASRock don't answer programs, so their pages can't be checked: their own search, with the name on the box.
+    param([string]$Manufacturer,[string]$Model,[string]$Board='',[string]$Serial='',[AllowEmptyString()][string]$AsusName='')
     $m=[string]$Manufacturer
-    $code=([string]$Board).Trim(); if(-not $code -or $code -match '\s'){ $code=(([string]$Model) -split '[\s_]' | Where-Object { $_ -match '^[A-Z]{1,3}\d{3,4}[A-Z0-9]{0,4}$' } | Select-Object -Last 1) }
     $sn=([string]$Serial).Trim(); if($sn -match '(?i)to be filled|default|^0+$|^none$' -or $sn -notmatch '^[A-Za-z0-9-]{4,30}$'){ $sn='' }
     $esc={ param($s) [uri]::EscapeDataString([string]$s) }
+    $asus=$(if($PSBoundParameters.ContainsKey('AsusName')){ $AsusName }else{ [string](@(Get-YumAsusModelNames -Board $Board -Model $Model) | Select-Object -First 1) })
+    # MSI: "MAG B550 TOMAHAWK (MS-7C91)" is the name plus an internal number; a desktop's model is often only that number.
+    $msi=[string](@($Model,$Board) | ForEach-Object { (([string]$_) -replace '\(MS-\w+\)','').Trim() } | Where-Object { $_ -and $_ -notmatch '^MS-\w+$' } | Select-Object -First 1); if(-not $msi){ $msi=$(if($Model){$Model}else{$Board}) }
+    $acer=[regex]::Match([string]$Model,'(?<![A-Za-z0-9-])[A-Z]{1,4}\d{2,3}-\d{2}[A-Z]{0,3}(?![A-Za-z0-9-])').Value
+    $name=$(if($Board){$Board}else{$Model})
     $url=switch -Regex ($m){
-        'ASUS'      { if($code -and $code -match '^[A-Za-z0-9-]+$'){ 'https://www.asus.com/supportonly/{0}/helpdesk_bios/' -f $code.ToLowerInvariant() }else{ 'https://www.asus.com/support/search-result/?searchType=support&searchKey={0}' -f (& $esc $(if($Board){$Board}else{$Model})) } }
-        'Dell'      { if($sn){ 'https://www.dell.com/support/home/product-support/servicetag/{0}/drivers' -f $sn }else{ 'https://www.dell.com/support/home/' } }
-        'Lenovo'    { if($sn){ 'https://pcsupport.lenovo.com/search?query={0}' -f (& $esc $sn) }else{ 'https://pcsupport.lenovo.com/' } }
-        'HP|Hewlett'{ 'https://support.hp.com/drivers' }
-        'Acer'      { 'https://www.acer.com/support' }
-        'Micro-Star|MSI'{ 'https://www.msi.com/search/{0}' -f (& $esc $(if($Model){$Model}else{$Board})) }
-        'Gigabyte'  { 'https://www.gigabyte.com/Search?kw={0}' -f (& $esc $(if($Board){$Board}else{$Model})) }
-        'ASRock'    { 'https://www.asrock.com/support/index.asp?cat=BIOS' }
-        'Microsoft' { 'https://support.microsoft.com/surface' }
-        'Samsung'   { 'https://www.samsung.com/support/' }
-        'Razer'     { 'https://mysupport.razer.com/' }
+        'ASUS'      { if($asus){ Get-YumAsusBiosPageUrl -Name $asus }elseif($name){ 'https://duckduckgo.com/?q={0}' -f (& $esc ('ASUS {0} BIOS download' -f $name)) }else{ 'https://www.asus.com/support/' }; break }
+        'Dell'      { if($sn){ 'https://www.dell.com/support/home/product-support/servicetag/{0}/drivers' -f $sn }else{ 'https://www.dell.com/support/home/' }; break }
+        'Lenovo'    { if($sn){ 'https://pcsupport.lenovo.com/search?query={0}' -f (& $esc $sn) }else{ 'https://pcsupport.lenovo.com/' }; break }
+        'HP|Hewlett'{ 'https://support.hp.com/drivers'; break }
+        'Acer'      { if($acer){ 'https://www.acer.com/us-en/support/product-support/{0}/downloads' -f $acer }else{ 'https://www.acer.com/support' }; break }
+        'Micro-Star|MSI'{ 'https://www.msi.com/search/{0}' -f (& $esc $msi); break }
+        'Gigabyte'  { 'https://www.gigabyte.com/Search?kw={0}' -f (& $esc $name); break }
+        'ASRock'    { if($name){ 'https://www.asrock.com/support/index.asp?Model={0}' -f (& $esc $name) }else{ 'https://www.asrock.com/support/index.asp?cat=BIOS' }; break }
+        'Microsoft' { 'https://support.microsoft.com/surface'; break }
+        'Samsung'   { 'https://www.samsung.com/support/'; break }
+        'Razer'     { 'https://mysupport.razer.com/'; break }
         default     { '' }
     }
     if(-not $url){ $url='https://duckduckgo.com/?q='+[uri]::EscapeDataString(('{0} {1} BIOS download' -f $m,$Model).Trim()) }
@@ -38,15 +89,17 @@ function Get-YumAsusBiosLatest {
     # 5.27.3 (user: "BIOS update doesn't take you to the direct updating page, just the download centre"): ASUS's own
     # support data for this model (the list its BIOS tab shows) - newest version, date and the direct link to ASUS's
     # Windows BIOS updater (or the BIOS file when there is no updater). Only ASUS's download server is accepted.
+    # 5.29.3 (Q-015): full board names too. ASUS only answers to the exact name; an answer about another model is not used.
     param([string]$Code,[int]$TimeoutSec=12)
-    if(-not $Code -or $Code -notmatch '^[A-Za-z0-9-]{4,20}$'){ return $null }
-    $m=$Code.ToLowerInvariant()
-    $u='https://www.asus.com/support/webapi/ProductV2/GetPDBIOS?website=global&model={0}&pdhashedid=&pdid=99999&cpu={1}&siteID=www&sitelang=' -f $m,$Code.ToUpperInvariant()
+    if(-not $Code -or $Code -notmatch '^[A-Za-z0-9][A-Za-z0-9 ()+._/-]{2,59}$'){ return $null }
+    $u='https://www.asus.com/support/webapi/ProductV2/GetPDBIOS?website=global&model={0}&pdhashedid=&pdid=99999&cpu={1}&siteID=www&sitelang=' -f [uri]::EscapeDataString($Code.ToLowerInvariant()),[uri]::EscapeDataString($Code.ToUpperInvariant())
     try{
         [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $r=Invoke-WebRequest -Uri $u -UseBasicParsing -TimeoutSec $TimeoutSec -UserAgent 'YUMRAM'
         $j=$r.Content | ConvertFrom-Json
         if([string]$j.Status -ne 'SUCCESS' -or $null -eq $j.Result){ return $null }
+        $about=''; if($j.Result.PSObject.Properties['Model']){ $about=[string]$j.Result.Model }
+        if($about -and $about.Trim() -ne $Code.Trim()){ return $null }
         $groups=@($j.Result.Obj)
         $pick=$null; $kind=''
         foreach($pref in @('BIOS Update (Windows)','BIOS')){
@@ -265,12 +318,12 @@ function Get-YumFirmwareInfo {
     # MM/DD/YYYY) is the exact date; it is shown spelled out ("16 Jun 2026").
     $date=Get-YumBiosDate -Cim $b
     # 5.27.3: ASUS - ask ASUS's support data for this model's newest BIOS (version, date, direct updater link).
-    $latest=$null
+    $latest=$null; $asus=@{}
     if($maker -match 'ASUS' -and -not $NoOnline){
-        $code=([string]$bb.Product).Trim(); if(-not $code -or $code -match '\s'){ $code=(([string]$model) -split '[\s_]' | Where-Object { $_ -match '^[A-Z]{1,3}\d{3,4}[A-Z0-9]{0,4}$' } | Select-Object -Last 1) }
-        $latest=Get-YumAsusBiosLatest -Code ([string]$code)
+        $found=Find-YumAsusBios -Names (Get-YumAsusModelNames -Board ([string]$bb.Product) -Model $model)
+        $latest=$found.Latest; $asus=@{AsusName=[string]$found.Name}   # 5.29.3 (Q-015): the button only offers a page that is there
     }
-    return [pscustomobject]@{Latest=$latest;Maker=$maker;Model=$model;Board=[string]$bb.Product;BiosVersion=[string]$b.SMBIOSBIOSVersion;BiosVendor=[string]$b.Manufacturer;BiosDate=$date;SupportUrl=(Get-YumVendorSupportUrl -Manufacturer $maker -Model $model -Board ([string]$bb.Product) -Serial ([string]$b.SerialNumber))}
+    return [pscustomobject]@{Latest=$latest;Maker=$maker;Model=$model;Board=[string]$bb.Product;BiosVersion=[string]$b.SMBIOSBIOSVersion;BiosVendor=[string]$b.Manufacturer;BiosDate=$date;SupportUrl=(Get-YumVendorSupportUrl -Manufacturer $maker -Model $model -Board ([string]$bb.Product) -Serial ([string]$b.SerialNumber) @asus)}
 }
 
 function Get-YumGraphicsDrivers {
@@ -1047,7 +1100,8 @@ function ConvertTo-YumDeviceUpdateRows {
         $age=if($Firmware.BiosDate){ ((Get-Date)-$Firmware.BiosDate).TotalDays }else{ -1 }
         $st=if($age -gt 730){'Info'}else{'Good'}
         $when=if($Firmware.BiosDate){ 'built {0} ({1})' -f $Firmware.BiosDate.ToString('d MMM yyyy',[Globalization.CultureInfo]::InvariantCulture),$(if($age -lt 60){'recent'}elseif($age -lt 365){'{0:N0} months old' -f ($age/30)}else{'{0:N1} years old' -f ($age/365)}) }else{'date unknown'}
-        $rows+=New-YumUpdateRow -Area 'Firmware' -Name ('BIOS / UEFI {0}' -f $Firmware.BiosVersion) -State $st -StateText $(if($st -eq 'Good'){'Recent'}else{'Check maker'}) -Text ('{0} {1}  •  {2}' -f $Firmware.Maker,$Firmware.Model,$when) -Advice ('If Windows Update has a firmware update for this PC it is listed above. Otherwise {0} publishes BIOS updates on this model''s support page - the button opens it. The date here is the firmware''s build date; the maker''s site often lists a release date a few weeks or months later for the same version, so compare the version number ({2}). Only update the BIOS if the maker lists a fix you need, with the charger plugged in.' -f $(if($Firmware.Maker){$Firmware.Maker}else{'the maker'}),$Firmware.Model,$Firmware.BiosVersion) -Action ('open:'+$Firmware.SupportUrl) -ActionText ('Open {0} support ›' -f $(if($Firmware.Maker -match 'ASUS'){'ASUS'}elseif($Firmware.Maker){($Firmware.Maker -split '\s')[0]}else{'maker'})) -Data $Firmware
+        $search=([string]$Firmware.SupportUrl -like 'https://duckduckgo.com/*')
+        $rows+=New-YumUpdateRow -Area 'Firmware' -Name ('BIOS / UEFI {0}' -f $Firmware.BiosVersion) -State $st -StateText $(if($st -eq 'Good'){'Recent'}else{'Check maker'}) -Text ('{0} {1}  •  {2}' -f $Firmware.Maker,$Firmware.Model,$when) -Advice ('If Windows Update has a firmware update for this PC it is listed above. Otherwise {0} publishes BIOS updates on this model''s support page - {3}. The date here is the firmware''s build date; the maker''s site often lists a release date a few weeks or months later for the same version, so compare the version number ({2}). Only update the BIOS if the maker lists a fix you need, with the charger plugged in.' -f $(if($Firmware.Maker){$Firmware.Maker}else{'the maker'}),$Firmware.Model,$Firmware.BiosVersion,$(if($search){'the button searches the web for it'}else{'the button opens the maker''s site for it'})) -Action ('open:'+$Firmware.SupportUrl) -ActionText $(if($search){'Search the web for it ›'}else{('Open {0} support ›' -f $(if($Firmware.Maker -match 'ASUS'){'ASUS'}elseif($Firmware.Maker){($Firmware.Maker -split '\s')[0]}else{'maker'}))}) -Data $Firmware
         # 5.27.3: what ASUS lists as newest for this model - "Latest", or "Update available" with ASUS's own updater.
         $lt=$null; if($Firmware.PSObject.Properties['Latest']){ $lt=$Firmware.Latest }
         if($null -ne $lt -and [string]$lt.Version){
@@ -1056,8 +1110,15 @@ function ConvertTo-YumDeviceUpdateRows {
             if($cmp -eq -1){
                 $r.State='Warning'; $r.StateText='Update available'
                 $r.Text=('{0}  •  ASUS has BIOS {1} ({2}, {3})' -f $r.Text,$lt.Version,$ld,$lt.Size)
-                $r.Action=('open:'+[string]$lt.Url); $r.ActionText=('Download BIOS {0} from ASUS ›' -f $lt.Version)
-                $r.Advice=('ASUS lists BIOS {0} ({1}) for this {2}; this PC has {3}. The button downloads ASUS''s own {4} straight from ASUS''s server (dlcdnets.asus.com). Before running it: plug in the charger, close your work, and do not turn the PC off while it updates - it restarts by itself. Only update if you want the fixes ASUS lists on the model''s BIOS page ({5}).' -f $lt.Version,$ld,$Firmware.Model,$Firmware.BiosVersion,$lt.Kind,$Firmware.SupportUrl)
+                if([string]$lt.Kind -like 'BIOS file*'){
+                    # 5.29.3 (Q-015): a desktop board. There is only a file for the BIOS's own update tool, nothing to run in Windows:
+                    # the button opens the board's page, where ASUS explains the steps, instead of downloading that file.
+                    $r.State='Info'
+                    $r.Advice=('ASUS lists BIOS {0} ({1}) for this {2}; this PC has {3}. This board is updated from inside its BIOS (ASUS calls it EZ Flash), not from Windows. {4}. If the PC runs fine you can leave it: only update if ASUS lists a fix you need, and never turn the PC off while it updates.' -f $lt.Version,$ld,$Firmware.Model,$Firmware.BiosVersion,$(if($search){'The button searches the web for this board''s page'}else{'The button opens this board''s page, with the file and ASUS''s steps'}))
+                } else {
+                    $r.Action=('open:'+[string]$lt.Url); $r.ActionText=('Download BIOS {0} from ASUS ›' -f $lt.Version)
+                    $r.Advice=('ASUS lists BIOS {0} ({1}) for this {2}; this PC has {3}. The button downloads ASUS''s own {4} straight from ASUS''s server (dlcdnets.asus.com). Before running it: plug in the charger, close your work, and do not turn the PC off while it updates - it restarts by itself. Only update if you want the fixes ASUS lists on the model''s BIOS page ({5}).' -f $lt.Version,$ld,$Firmware.Model,$Firmware.BiosVersion,$lt.Kind,$Firmware.SupportUrl)
+                }
             } elseif($null -ne $cmp){
                 $r.State='Good'; $r.StateText='Latest'
                 $r.Text=('{0}  •  newest on ASUS''s site: {1} ({2})' -f $r.Text,$lt.Version,$ld)
