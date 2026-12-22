@@ -27,13 +27,17 @@ if($Step -eq 'seed'){
     . (Join-Path $Installed 'App\Bootstrap.ps1'); Initialize-YumConfig
     $f=[ordered]@{}; $bad=@()
     $r=Set-YumElevationChoice -Mode 'Never' -StartWithWindows $true; if(-not $r.Success){ $bad+="start with Windows: $($r.Message)" }; $f.OwnStart=Get-OwnStart
-    foreach($x in @(@('MinimumAvailableGB',7.5),@('CpuCareLevel','Gentle'))){ Update-YumConfigValue -Name $x[0] -Value $x[1] }
+    # The goal as the main window saves it: MemoryGoalAuto off, or YUMRAM works the goal out from the RAM again.
+    foreach($x in @(@('MemoryGoalAuto',$false),@('MinimumAvailableGB',7.5),@('CleanupTargetAvailableGB',7.5),@('CpuCareLevel','Gentle'))){ Update-YumConfigValue -Name $x[0] -Value $x[1] }
     New-Item -ItemType Directory -Path (Split-Path $note) -Force | Out-Null; [IO.File]::WriteAllText($note,'A harmless note, put in quarantine by hand.')
     $f.NoteHash=(Get-FileHash -LiteralPath $note -Algorithm SHA256).Hash
     $r=Move-YumToQuarantine -Path $note -Threat 'Test'; if(-not $r.Success -or (Test-Path -LiteralPath $note)){ $bad+="quarantine: $($r.Message)" }
     $app=@(Get-YumStartupApps | Where-Object { $_.Name -eq $appName })
     if($app.Count -ne 1){ $bad+="startup app found $($app.Count) times" }else{ $r=Set-YumStartupDelay -App $app[0] -On $true -Seconds 60; if(-not $r.Success){ $bad+="start later: $($r.Reason)" } }
     $f.ApprovedDelayed=Get-ApprovedText
+    # "Start later" apps are opened once per sign-in, and today's turn is over, as on a PC in use. On GitHub's machines the desktop runs
+    # as administrator: there YUMRAM opens nothing for you and gives the app back to Windows. So the opening itself is NOT tested here.
+    $signIn=Get-YumSignInTime; if($null -eq $signIn){ $bad+='no sign-in time' }else{ [IO.File]::WriteAllText((Join-Path $Installed 'delayed-start-session.txt'),([datetime]$signIn).ToUniversalTime().ToString('o')) }
     $t=Get-TestTweak; $f.TweakBefore=Get-TweakText $t; $r=Set-YumBloatTweak -Tweak $t; if(-not $r.Success){ $bad+="windows setting: $($r.Reason)" }; $f.TweakAfter=Get-TweakText $t
     Set-YumAppHold -Id 'Used.Test' -Source 'winget' -Mode 'Always' -Name 'Used Test'
     Set-YumHealthKnown -Item (Get-TestProblem)
@@ -75,7 +79,8 @@ function Get-LogLines{ $p=Join-Path $dir 'YUMRAM.log'; if(-not (Test-Path -Liter
 function Save-Picture([string]$Name){ try{ Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $bmp.Save((Join-Path $Out "$Name.png")); $g.Dispose(); $bmp.Dispose() }catch{ Say ('No picture: {0}' -f $_.Exception.Message) } }
 # A mistake in YUMRAM's own code, as PowerShell words it. Other lines with "failed" are printed for the reader, not counted.
 $codeError='is not recognized as the name|cannot be found on this object|has not been set|null-valued expression|Cannot bind (argument|parameter)|Cannot convert|Cannot index into|Exception calling|Unhandled|Cannot find an overload|Method invocation failed'
-function Show-NewLines([int]$From){ $l=@(Get-LogLines | Select-Object -Skip $From); $e=@($l | Where-Object { $_ -match $codeError }); foreach($x in @($l | Where-Object { $_ -match '(?i)\berror\b|failed|could not' } | Select-Object -First 40)){ Say ('  log: {0}' -f $x) }; return ,$e }
+function Show-NewLines([int]$From){ $l=@(Get-LogLines | Select-Object -Skip $From); $e=@($l | Where-Object { $_ -match $codeError -and $_ -notmatch 'the desktop itself runs as administrator' });   # that one is YUMRAM's own refusal, see the seed part
+    foreach($x in @($l | Where-Object { $_ -match '(?i)\berror\b|failed|could not' } | Select-Object -First 40)){ Say ('  log: {0}' -f $x) }; return ,$e }
 function Invoke-Inside([string]$What){ $o=Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Step $What -Installed $dir -Out $Out }; if($LASTEXITCODE){ throw ('{0}: {1}' -f $What,(($o | Select-Object -Last 6) -join ' | ')) } }
 
 $dir=Join-Path $env:LOCALAPPDATA 'Programs\YUMRAM'
