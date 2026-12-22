@@ -888,7 +888,15 @@ function Get-YumOutdatedApps {
         $apps=@(); $pinned=@(); $complete=$true; $note=''
         # 5.29.3 (Q-034): with more than one source, WinGet carries on when one can't be reached. It ends with code 0 and only
         # says so in a line above the list, in Windows' language; the source's own name in it is never translated.
+        # On its first use WinGet also names the Store's source above the list, to show that source's terms: that sentence has a
+        # link right below it. It isn't a source that failed (QA), and terms alone are no answer either.
         $before=@(); foreach($l in @($r.Lines)){ if([string]$l -match '^-{10,}\s*$'){ $before=@($before | Select-Object -SkipLast 1); break }; if(([string]$l).Trim()){ $before+=[string]$l } }
+        $said=@(); for($i=0;$i -lt $before.Count;$i++){
+            if($before[$i] -match 'https?://|"US"'){ continue }
+            if($i+1 -lt $before.Count -and $before[$i+1] -match 'https?://'){ continue }
+            $said+=$before[$i]
+        }
+        $before=$said
         $missed=(@($before | Where-Object { $_ -cmatch '(?<![\w.-])(winget|msstore)(?![\w-])' }).Count -gt 0)
         if($tables.Count){
             $first=$tables[0]

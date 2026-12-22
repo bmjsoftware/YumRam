@@ -45,6 +45,13 @@ try{
     Assert-That (-not [bool]$o.Readable -and [string]$o.Note -match 'all of its sources') 'Code 0, but one source did not answer and there is no list: not checked.'
     $script:FakeLines=@('Echec lors de la recherche de la source : msstore')+$head+@($a,'1 upgrades available.'); $o=Get-YumOutdatedApps
     Assert-That ([bool]$o.Readable -and -not [bool]$o.Complete -and @($o.Apps).Count -eq 1 -and [string]$o.Note -match 'all of its sources') 'A list from only one of two sources, in another language: shown, and marked as not complete.'
+    # QA: WinGet's first use shows the Store source's terms above the list. The source's name is in them, but nothing failed.
+    $terms=@('The `msstore` source requires that you view the following agreements before using.','Terms of Transaction: https://aka.ms/microsoft-store-terms-of-transaction','The source requires the current machine''s 2-letter geographic region to be sent to the backend service to function properly (ex. "US").')
+    $script:FakeLines=$terms+$head+@($a,'1 upgrades available.'); $o=Get-YumOutdatedApps; Assert-That ([bool]$o.Readable -and [bool]$o.Complete -and @($o.Apps).Count -eq 1) 'The Store''s terms above a list: a full list.'
+    $script:FakeLines=$terms+@('No installed package has an available upgrade.'); $o=Get-YumOutdatedApps; Assert-That ([bool]$o.Readable -and [bool]$o.Complete) 'The Store''s terms, then nothing to update: up to date.'
+    $script:FakeLines=@('Failed when searching source; results will not be included: winget')+$terms+$head+@($a,'1 upgrades available.'); $o=Get-YumOutdatedApps; Assert-That (-not [bool]$o.Complete) 'A source that failed next to the terms still counts.'
+    $script:FakeLines=$terms+@('Failed when searching source; results will not be included: msstore')+$head+@($a,'1 upgrades available.'); $o=Get-YumOutdatedApps; Assert-That (-not [bool]$o.Complete) 'Also when it is the Store that failed after its terms.'
+    $script:FakeLines=$terms; $o=Get-YumOutdatedApps; Assert-That (-not [bool]$o.Readable) 'Only the terms and no word about updates: not checked.'
     $script:FakeLines=@(); $o=Get-YumOutdatedApps; Assert-That (-not [bool]$o.Readable) 'No word from WinGet at all: not checked.'
     $script:FakeLines=@('','No installed package has an available upgrade.'); $o=Get-YumOutdatedApps; Assert-That ([bool]$o.Readable -and [bool]$o.Complete -and @($o.Apps).Count -eq 0) 'WinGet says there is nothing: that is up to date.'
     $cli=[IO.File]::ReadAllText((Join-Path $repoRoot 'App\Cli.ps1')); $w0=$cli.IndexOf('Asking WinGet for program updates'); $part=$cli.Substring($w0,$cli.IndexOf('$apps=@(@($o.Apps)',$w0)-$w0)
