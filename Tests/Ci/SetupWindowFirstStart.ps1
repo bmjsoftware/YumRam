@@ -11,7 +11,7 @@
 # Drives the WinForms window with plain Win32 messages (WM_SETTEXT / BM_CLICK). It never READS a checkbox
 # (BM_GETCHECK says 0 even when ticked - QA 2026-12-14); the Start box is simply left at its default.
 param([Parameter(Mandatory)][string]$Setup,[Parameter(Mandatory)][string]$Setup288,[Parameter(Mandatory)][string]$Out,
-      [int]$OpenSec=150,[switch]$AllowOutsideCi,[switch]$NoFinish)
+      [int]$OpenSec=150,[switch]$AllowOutsideCi,[switch]$NoFinish,[switch]$HelpersOnly)
 $ErrorActionPreference='Stop'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $fails=0; $lines=New-Object System.Collections.Generic.List[string]
@@ -101,6 +101,8 @@ function Stop-Yum([string]$dir){
     if($held){ throw "a YUMRAM is still running after ending the one in $dir - the next part could not be trusted" }
 }
 function Get-Ver([string]$dir){ $v=Join-Path $dir 'VERSION'; if(Test-Path -LiteralPath $v){ ([IO.File]::ReadAllText($v)).Trim() }else{ '(none)' } }
+
+if($HelpersOnly){ return }   # Reinstall5291.ps1 uses the functions above, not the parts below
 
 if([IO.Path]::GetFileName($Setup) -notmatch '^YUMRAM-Setup-(\d+\.\d+\.\d+)\.exe$'){ throw 'The candidate setup must be named YUMRAM-Setup-<version>.exe' }; $newVer=$Matches[1]; Say "candidate setup $Setup ($newVer); control $Setup288"
 $base=Join-Path $env:LOCALAPPDATA 'YumCiSetupWindow'

@@ -1,0 +1,45 @@
+# YUMRAM - issue 124: the published 5.29.1 installer on a PC where 5.29.2's YUMRAM.exe is gone.
+# A one-off check on its own branch, never merged. The steps are in Tests/Ci/Reinstall5291.ps1.
+name: reinstall-5291
+on:
+  push:
+    branches: [ 'pr/check-5291-reinstall' ]
+permissions:
+  contents: read
+jobs:
+  reinstall:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [ 'A', 'B' ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the two published installers and compare them with their checksums
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          foreach ($v in '5.29.1','5.29.2') {
+            $d = "$env:RUNNER_TEMP\published\$v"
+            gh release download "v$v" --repo bmjsoftware/YumRam --dir $d --pattern "YUMRAM-Setup-$v.exe" --pattern 'SHA256SUMS.txt'
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $h = (Get-FileHash "$d\YUMRAM-Setup-$v.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+            if (-not (Select-String -LiteralPath "$d\SHA256SUMS.txt" -SimpleMatch $h -Quiet)) { Write-Error "$v does not match its checksum"; exit 1 }
+            "YUMRAM-Setup-$v.exe  $h"
+          }
+      - name: Case ${{ matrix.case }}
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -STA -File Tests\Ci\Reinstall5291.ps1 -Case ${{ matrix.case }} -Old "$env:RUNNER_TEMP\published\5.29.2\YUMRAM-Setup-5.29.2.exe" -New "$env:RUNNER_TEMP\published\5.29.1\YUMRAM-Setup-5.29.1.exe" -Out "$env:RUNNER_TEMP\r5291"
+          exit $LASTEXITCODE
+      - name: Keep the screenshots and logs (14 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (same pin as tests.yml)
+        with:
+          name: reinstall-5291-${{ matrix.case }}
+          path: ${{ runner.temp }}/r5291
+          retention-days: 14
