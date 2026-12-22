@@ -60,21 +60,25 @@ function Get-Verdict([string]$Path){
 
 try{
     # ---- normal settings, as on a user's PC
-    foreach($x in @((Get-MpPreference).ExclusionPath)){ if($x){ Remove-MpPreference -ExclusionPath $x } }
+    $was=Get-MpPreference
+    foreach($x in @($was.ExclusionPath)){ if($x){ Remove-MpPreference -ExclusionPath $x } }
+    foreach($x in @($was.ExclusionExtension)){ if($x){ Remove-MpPreference -ExclusionExtension $x } }
+    foreach($x in @($was.ExclusionProcess)){ if($x){ Remove-MpPreference -ExclusionProcess $x } }
     Set-MpPreference -DisableArchiveScanning $false -DisableBlockAtFirstSeen $false -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -PUAProtection Enabled
     $mp=Get-MpCmdRun
     $u=Invoke-Mp @('-SignatureUpdate')
     if($u.Code -ne 0){ $u=Invoke-Mp @('-SignatureUpdate','-MMPC') }
     if($u.Code -ne 0){ throw ("Defender's definitions could not be updated (code {0}): {1}" -f $u.Code,$u.Text) }
     $mp=Get-MpCmdRun   # an update can bring a newer scanner
-    $s=Get-MpComputerStatus; $now=Get-MpPreference; $left=@($now.ExclusionPath | Where-Object { $_ })
+    $s=Get-MpComputerStatus; $now=Get-MpPreference; $left=@(@($now.ExclusionPath)+@($now.ExclusionExtension)+@($now.ExclusionProcess) | Where-Object { $_ })
     Say ('Defender: definitions {0} ({1:yyyy-MM-dd HH:mm}), engine {2}' -f $s.AntivirusSignatureVersion,$s.AntivirusSignatureLastUpdated,$s.AMEngineVersion)
     if(-not $s.AMServiceEnabled -or -not $s.AntivirusEnabled){ throw 'Defender is switched off on this machine, so the release cannot be checked.' }
     if(((Get-Date)-$s.AntivirusSignatureLastUpdated).TotalHours -gt 48){ throw 'Defender''s definitions are more than two days old, so the release cannot be checked.' }
     if($left.Count){ throw ('Not checked: Defender still skips {0}' -f ($left -join ', ')) }
     if($now.DisableArchiveScanning -or [int]$now.MAPSReporting -eq 0 -or $now.DisableBlockAtFirstSeen){ throw ('Not checked: Defender''s normal settings did not come back (archives off {0}, cloud {1}, first-seen check off {2}).' -f $now.DisableArchiveScanning,$now.MAPSReporting,$now.DisableBlockAtFirstSeen) }
     $maps=Invoke-Mp @('-ValidateMapsConnection')
-    Say ('Cloud check: {0}' -f $(if($maps.Code -eq 0){'reachable'}else{'NOT reachable (code '+$maps.Code+') - only the definitions on this machine were used'}))
+    Say ('Cloud check: {0}' -f $(if($maps.Code -eq 0){'reachable'}else{'NOT reachable (code '+$maps.Code+')'}))
+    if($maps.Code -ne 0){ throw 'Not checked: Defender''s cloud check could not be reached. Users'' PCs use it, so a scan without it says too little. Start the workflow again later.' }
 
     # ---- can this scan find anything? The harmless antivirus test file, from its official source.
     [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12

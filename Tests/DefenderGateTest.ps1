@@ -19,6 +19,7 @@ Assert-That (@($steps[0..($at-1)] | Where-Object { $_ -match 'gh release (create
 $p=Join-Path $repoRoot 'Tools\Test-DefenderScan.ps1'; $s=[IO.File]::ReadAllText($p)
 $errs=$null; [void][Management.Automation.Language.Parser]::ParseFile($p,[ref]$null,[ref]$errs); Assert-That (@($errs).Count -eq 0) 'The script parses.'
 Assert-That ($s -match 'Remove-MpPreference -ExclusionPath' -and $s -match '-DisableArchiveScanning \$false' -and $s -match "'-SignatureUpdate'") 'Normal settings and new definitions come first.'
+Assert-That ($s -match '-ExclusionExtension \$x' -and $s -match '-ExclusionProcess \$x' -and $s -match 'if\(\$maps\.Code -ne 0\)\{ throw') 'Skipped file types and programs are cleared too, and no cloud check means not checked.'
 Assert-That ($s -notmatch 'Add-MpPreference' -and $s -notmatch '(?i)-Disable\w+ \$true') 'It only turns protection up: no exclusion is added and nothing is switched off.'
 $iTest=$s.IndexOf('https://secure.eicar.org/'); $iScan=$s.IndexOf("@('YUMRAM.exe',`$exe)")
 Assert-That ($iTest -gt 0 -and $iScan -gt $iTest) 'The test file must be found before the release is scanned.'

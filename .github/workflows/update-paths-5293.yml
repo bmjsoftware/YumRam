@@ -1,0 +1,46 @@
+# YUMRAM 5.29.3 (incident D-025): the real update and repair paths, on a clean Windows runner (no YUMRAM runs there).
+# QA 2026-12-22. Steps by QA; the script is Tests/Ci/UpdatePaths5293.ps1. It is not part of Run-AllTests: it builds,
+# installs, starts and updates real YUMRAM.exe files, so it runs only on GitHub's machines, never on a real PC.
+# Required before tagging 5.29.3: Actions > update-paths-5293 > Run workflow on the release branch, and it must be green.
+# The old versions are built from their tags here (no public download, so the download counts stay honest).
+name: update-paths-5293
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Optional: only these cases, comma separated (e.g. B1,B3)'
+        required: false
+        default: ''
+  pull_request:
+    branches: [ main ]
+    paths: [ 'Launcher/**', 'App/**', 'Core/**', 'Config/**', 'UI/**', 'Tools/Build-Release.ps1', 'Tools/Build-Launcher.ps1', 'Tools/Set-ReproducibleExe.ps1', 'Tests/Ci/UpdatePaths5293.ps1', '.github/workflows/update-paths-5293.yml' ]
+permissions:
+  contents: read
+jobs:
+  update-paths:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0          # the v5.29.1 and v5.29.2 tags are needed for the old builds
+      - name: Update and repair paths (A, B, C, D, R, W)
+        shell: powershell
+        env:
+          ONLY: ${{ github.event.inputs.only }}
+        run: |
+          # Windows PowerShell drops an empty argument, so -Only is given only when it has a value.
+          $a = @('-NoProfile','-ExecutionPolicy','Bypass','-File','Tests\Ci\UpdatePaths5293.ps1','-Repo',$env:GITHUB_WORKSPACE,'-Out',"$env:RUNNER_TEMP\u5293")
+          if ($env:ONLY) { $a += @('-Only', $env:ONLY) }
+          powershell @a
+          exit $LASTEXITCODE
+      - name: Keep the results (14 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (same pin as tests.yml)
+        with:
+          name: update-paths-5293
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\u5293\update-paths-5293.txt
+            ${{ runner.temp }}\u5293\update-paths-5293.json
+            ${{ runner.temp }}\u5293\i-*\YUMRAM.log
