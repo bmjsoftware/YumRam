@@ -89,7 +89,7 @@ function Initialize-YumTray {
     $open.Add_Click({ Show-YumMainWindow })
     $free.Add_Click({ try{ if(Request-YumMemoryReclaim -Mode Quick){ $script:Yum.TrayReclaimPending=$true; Set-YumFooter 'Freeing RAM from the tray…' } }catch{ Write-YumLogException -Context 'Tray Free RAM failed' -Exception $_.Exception } })
     $mon.Add_Click({ try{ if($null -eq $script:Yum.TelemetryTimer){Start-YumMonitoring}else{Stop-YumMonitoring} }catch{ Write-YumLogException -Context 'Tray monitoring toggle failed' -Exception $_.Exception } })
-    $exit.Add_Click({ $go=$true; try{ $go=Confirm-YumExitWithPausedPrograms }catch{}; if($go){ Exit-YumApp -Reason 'tray menu' } })   # 5.28.8: asks first while a program is still paused
+    $exit.Add_Click({ $go=$true; try{ $go=((Confirm-YumExitWithPausedPrograms) -and (Confirm-YumExitWhileWiping)) }catch{}; if($go){ Exit-YumApp -Reason 'tray menu' } })   # 5.28.8: asks first while a program is still paused
     $menu.Add_Opening({
         try{
             $script:Yum.TrayMenuMonitor.Text=if($null -eq $script:Yum.TelemetryTimer){'Start monitoring'}else{'Stop monitoring'}
@@ -192,6 +192,7 @@ function Restart-YumAsAdministrator {
     # 5.15.2: one click from a page that needs administrator (Disk cleanup's Windows files, hidden system programs).
     # Uses the no-prompt task when it is set up, otherwise one Windows prompt. If the prompt is declined, nothing changes.
     if(Test-YumIsElevated){return $true}
+    if(-not (Confirm-YumExitWhileWiping)){ return $false }
     try{
         if((Test-YumElevatedTaskCurrent)){
             Stop-YumSingleInstance

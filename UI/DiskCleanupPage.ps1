@@ -388,6 +388,7 @@ function Start-YumFreeSpaceWipeRun {
     $d=$d[0]
     $msg=("Wipe the free space on {0}: ({1} free)?`n`nWindows' own tool overwrites all free space three times, so files deleted earlier can't be brought back by recovery tools. Your files are not touched.`n`nIt takes about {2}. While it runs the drive fills up for a while, so save your work and don't copy big files to it. You can keep using the PC, and press the button again to stop." -f $d.Letter,(Format-YumBytes $d.Free),(Format-YumDuration (Get-YumFreeSpaceWipeEstimate $d.Free)))
     if([System.Windows.MessageBox]::Show($script:Yum.Window,$msg,$title,[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question) -ne [System.Windows.MessageBoxResult]::OK){ return }
+    Update-YumConfigValue -Name WipeDrive -Value ([string]$d.Letter)   # 5.29.3 (Q-080): remembered until the space is free again
     $proc=Start-YumFreeSpaceWipe -Letter $d.Letter
     $job=@{Process=$proc;Letter=$d.Letter;Started=(Get-Date);Stopped=$false;Button=$Button}
     $script:Yum['WipeJob']=$job
@@ -401,6 +402,7 @@ function Start-YumFreeSpaceWipeRun {
         $s.Stop(); $script:Yum['WipeJob']=$null
         $code=-1; try{ $code=$j.Process.ExitCode }catch{}
         [void](Remove-YumFreeSpaceWipeLeftover -Letter $j.Letter)
+        if(-not (Test-YumFreeSpaceWipeLeftover -Letter $j.Letter)){ Update-YumConfigValue -Name WipeDrive -Value '' }
         try{ $pg=$script:Yum.Pages['DiskCleanup']; $b=$(if($pg -and $pg.Window.Tag){ $pg.Window.Tag.Ui.Wipe }else{ $j.Button }); if($b){ $b.Content=[string][char]0xE75C+'  Wipe free space…' } }catch{}
         $mins=[int]((Get-Date)-$j.Started).TotalMinutes
         $text=$(if($j.Stopped){ 'Free-space wipe on {0}: stopped. The space it had filled is free again.' -f $j.Letter }elseif($code -eq 0){ 'Free space on {0}: wiped ({1} min). Files deleted before now can''t be recovered.' -f $j.Letter,$mins }else{ 'The free-space wipe on {0}: did not finish (Windows'' tool reported {1}). The space it had filled is free again; you can try again.' -f $j.Letter,$code })
@@ -408,6 +410,23 @@ function Start-YumFreeSpaceWipeRun {
         try{ Show-YumToast -Text $text -Kind $(if($code -eq 0 -or $j.Stopped){'Ok'}else{'Warn'}) -Seconds 8 }catch{}
     })
     $t.Start()
+}
+
+function Stop-YumFreeSpaceWipeOnExit {
+    # 5.29.3 (Q-080): YUMRAM is closing: Windows' tool stops with it and the space it had filled is free again.
+    $j=$script:Yum['WipeJob']; if($null -eq $j){ return }
+    $script:Yum['WipeJob']=$null; $j.Stopped=$true
+    [void](Stop-YumFreeSpaceWipe -Process $j.Process -Letter $j.Letter)
+    if(Test-YumFreeSpaceWipeLeftover -Letter $j.Letter){ try{ Write-YumLog ('The free-space wipe on {0}: stopped because YUMRAM closed; the space it had filled is freed at the next start.' -f $j.Letter) }catch{}; return }
+    Update-YumConfigValue -Name WipeDrive -Value ''
+    try{ Write-YumLog ('The free-space wipe on {0}: stopped because YUMRAM closed. The space it had filled is free again.' -f $j.Letter) }catch{}
+}
+
+function Confirm-YumExitWhileWiping {
+    # Closing or restarting YUMRAM by hand ends a wipe that may have run for hours: asks first (No is the default).
+    param([scriptblock]$Ask={ param($Text) [System.Windows.MessageBox]::Show($script:Yum.Window,$Text,'YUMRAM - Wipe free space',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question,[System.Windows.MessageBoxResult]::No) -eq [System.Windows.MessageBoxResult]::Yes })
+    $j=$script:Yum['WipeJob']; if($null -eq $j){ return $true }
+    return [bool](& $Ask ("YUMRAM is still wiping the free space on {0}:. If it closes now, the wipe stops, and files deleted earlier may still be recoverable.`n`nClose YUMRAM anyway?" -f $j.Letter))
 }
 
 function Invoke-YumShredRequests {

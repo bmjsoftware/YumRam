@@ -408,6 +408,7 @@ function Restart-YumApp {
     # 5.29.3 (QA): this copy lets go of the ransomware guard before the new one starts. Otherwise the new one could find
     # it still taken and wait 10 minutes. If the new one does not start, this copy takes everything back and goes on.
     param([string]$Why='theme change')
+    if(-not (Confirm-YumExitWhileWiping)){ return $false }   # 5.29.3 (Q-080)
     try{
         $scriptPath=Join-Path $script:Yum.Root 'App\YUMRAM.ps1'
         $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'

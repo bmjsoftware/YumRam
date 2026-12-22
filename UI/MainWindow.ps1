@@ -562,7 +562,7 @@ function Update-YumUpdateUi {
         if([string]$r.Status -eq 'Available'){
             $ui.UpdateTitle.Text=('YUMRAM {0} is available' -f $r.Latest)
             $ui.UpdateText.Text=('You have {0}. The download is checked against its published SHA-256 before anything is installed; your settings and statistics are kept, and the current version is kept so you can go back.' -f $r.Current)
-            if(Test-YumAutoUpdateEnabled){ $ui.UpdateText.Text=('You have {0}. YUMRAM downloads it in the background, checks its SHA-256 and installs it right away - it only waits while you play. Your settings are kept. Or press Install and restart now.' -f $r.Current) }
+            if(Test-YumAutoUpdateEnabled){ $ui.UpdateText.Text=('You have {0}. YUMRAM downloads it in the background, checks its SHA-256 and installs it right away - it waits while you play and while YUMRAM is busy, for example with a virus scan or an update. Your settings are kept. Or press Install and restart now.' -f $r.Current) }
             $ui.UpdateBanner.Visibility='Visible'
             if(-not $script:Yum.Window.IsVisible -and -not (Test-YumAutoUpdateEnabled)){Show-YumTrayNotice -Title ('YUMRAM {0} is available' -f $r.Latest) -Text 'Open YUMRAM to install it.'}
         } else { $ui.UpdateBanner.Visibility='Collapsed' }
@@ -570,14 +570,41 @@ function Update-YumUpdateUi {
         try{ $a=$script:Yum.Pages['About']; if($null -ne $a){ $a.Window.FindName('UpdateStatus').Text=[string]$r.Message } }catch{}
     }catch{ Write-YumLogException -Context 'Update UI failed' -Exception $_.Exception }
 }
+function Get-YumWorkInProgress {
+    # 5.29.3 (Q-086): what YUMRAM is doing that a restart would cut off, in plain words, or ''. -Hard: only work that changes the
+    # PC (installing, uninstalling, cleaning, shredding, wiping): that also makes "Install and restart" wait.
+    # Every page says itself when it works (Busy, Jobs). A page that says so for a whole day is stuck and doesn't count.
+    param([switch]$Hard,[datetime]$Now=(Get-Date))
+    if($script:Yum['WipeJob']){ return 'YUMRAM is wiping free space' }
+    if([bool]$script:Yum['ShredBusy']){ return 'YUMRAM is shredding files' }
+    if([bool]$script:Yum['DiskAutoRunning']){ return 'a disk clean is running' }
+    $names=@{Updates='the Updates page is working';Uninstaller='the Uninstall page is working';WindowsBloat='the Windows bloat page is working';DiskCleanup='Disk cleanup is working';Security='a virus scan or security check is running';Vpn='the VPN page is working';Health='a health check is running'}
+    $since=$script:Yum['WorkSince']; if($null -eq $since){ $since=@{}; $script:Yum['WorkSince']=$since }
+    $why=''
+    foreach($k in @($script:Yum.Pages.Keys)){
+        $on=$false; try{ $t=$script:Yum.Pages[$k].Window.Tag; if($t -is [hashtable]){ $on=([bool]$t['Busy'] -or [int]$t['Jobs'] -gt 0 -or [bool]$t['SpeedBusy'] -or [bool]$t['FileBusy'] -or $null -ne $t['DupPs'] -or $null -ne $t['TidyPs'] -or ($null -ne $t['UpdateProc'] -and -not $t['UpdateProc'].Proc.HasExited)) } }catch{}
+        if(-not $on){ $since.Remove($k); continue }
+        if(-not $since.ContainsKey($k)){ $since[$k]=$Now }
+        if(($Now-[datetime]$since[$k]).TotalHours -ge 24){ continue }
+        if($Hard -and $k -notin 'Updates','Uninstaller','WindowsBloat','DiskCleanup'){ continue }
+        if(-not $why){ $why=$(if($names.ContainsKey([string]$k)){$names[[string]$k]}else{'an open page is working'}) }
+    }
+    if($why -or $Hard){ return $why }
+    try{ $bg=$script:Yum['ClamBg']; if($null -ne $bg -and $null -ne $bg.Ps -and -not $bg.Handle.IsCompleted){ return $(if([string]$bg.Op -eq 'update'){'the threat database is being updated'}else{'a virus scan is running'}) } }catch{}
+    return ''
+}
+
 function Get-YumUpdateBlocker {
     # 5.15.3: an automatic update only restarts YUMRAM when nothing important is going on. Returns why not, or ''.
+    # -Pressed: the user pressed Install and restart; then only work that changes the PC is waited for.
+    param([switch]$Pressed)
+    $work=''; try{ $work=Get-YumWorkInProgress -Hard:$Pressed }catch{ try{ Write-YumLogException -Context 'Update wait check' -Exception $_.Exception }catch{} }
+    if($Pressed){ return $work }
     try{ $s=$script:Yum.Snapshot; if([bool]$script:Yum['GameIdle']){ $s=$null }; if($null -ne $s -and $null -ne $s.Game -and [bool]$s.Game.Detected){ return ('a game is running ({0})' -f [string]$s.Game.ProcessName) }; if((Get-YumGamePidToProtect -Snapshot $s) -gt 0){ return 'a game is running' } }catch{}
     try{ if(Test-YumReclaimBusy){ return 'Free RAM is working' } }catch{}
     try{ $iw=$script:Yum.IntelligenceWindow; if((Test-YumPageAlive -Window $iw) -and $null -ne $iw.Tag -and ([bool]$iw.Tag.Busy -or [bool]$iw.Tag.ResearchBusy)){ return 'YUMRAM is identifying your programs' } }catch{}
-    try{ if([bool]$script:Yum['DiskAutoRunning']){ return 'a disk clean is running' }; $dp=$script:Yum.Pages['DiskCleanup']; if($null -ne $dp -and $null -ne $dp.Window.Tag -and [bool]$dp.Window.Tag.Busy){ return 'Disk cleanup is working' } }catch{}
     try{ $b=[int]$script:Yum['CpuBenchPid']; if($b -gt 0 -and (Get-Process -Id $b -ErrorAction SilentlyContinue)){ return 'Measure games is running' } }catch{}
-    return ''
+    return $work
 }
 
 function Update-YumAutoUpdate {
@@ -618,8 +645,9 @@ function Update-YumAutoUpdate {
             if($null -eq $script:Yum['UpdateDownloadPs'] -and [int]$script:Yum['UpdateFailures'] -lt 3){ Start-YumUpdateDownload -Info $info }
             return
         }
-        $why=Get-YumUpdateBlocker
-        if($why -and -not $manual){ $script:Yum['UpdateHeadsUpAt']=[datetime]::MinValue; try{ $script:Yum.Ui.UpdateText.Text=('YUMRAM {0} is downloaded and checked. It installs automatically as soon as {1} has finished - or press Install and restart.' -f $info.Latest,$why) }catch{}; return }
+        $why=Get-YumUpdateBlocker -Pressed:$manual
+        if($why -and $manual){ try{ $script:Yum.Ui.UpdateText.Text=('YUMRAM {0} is downloaded and checked. It waits because {1}, and installs right after that.' -f $info.Latest,$why) }catch{}; return }   # 5.29.3 (Q-086)
+        if($why){ $script:Yum['UpdateHeadsUpAt']=[datetime]::MinValue; try{ $script:Yum.Ui.UpdateText.Text=('YUMRAM {0} is downloaded and checked. It waits because {1}, and installs by itself after that. Or press Install and restart.' -f $info.Latest,$why) }catch{}; return }
         # 5.15.6: no waiting for "a quiet moment" any more - only gaming (and YUMRAM's own work) delays it. If the window
         # is open, a 10-second heads-up first so nobody is surprised mid-click.
         if($script:Yum.Window.IsVisible -and -not $manual){
@@ -1036,10 +1064,10 @@ function Start-YumApplicationUi {
     # 5.4: the main window runs with Show() + a DispatcherFrame instead of ShowDialog(), because hiding a
     # ShowDialog window (minimize to tray) ends the dialog and would quit YUMRAM.
     $script:Yum.MainFrame=New-Object System.Windows.Threading.DispatcherFrame
-    $script:Yum.Window.Add_Closed({try{Save-YumHistory}catch{};try{if($null -ne $script:Yum.PageFrame){$script:Yum.PageFrame.Continue=$false}}catch{};try{if($null -ne $script:Yum.Hotkey){$script:Yum.Hotkey.Dispose();$script:Yum.Hotkey=$null}}catch{};try{Remove-YumTray}catch{};try{Close-YumMiniBar}catch{};try{Stop-YumVramSampler}catch{};try{Stop-YumLiveSampler}catch{};try{Stop-YumDiagRecorder -Reason 'exit'}catch{};$script:Yum.StopRequested=$true;try{Stop-YumGameWatch -ForGood}catch{};Stop-YumMonitoring;try{Stop-YumRansomGuard}catch{};try{Stop-YumControllerWorker}catch{};try{[void](Restore-YumGamePower -Reason 'YUMRAM closed')}catch{};try{[void](Restore-YumGameCpuProfiles -Reason 'YUMRAM closed')}catch{};try{Close-YumGameSessionState}catch{};try{[YumForegroundHook]::Stop()}catch{};try{Stop-YumCpuBalanceWorker}catch{};try{if($null -ne $script:Yum.UiTimer){$script:Yum.UiTimer.Stop()}}catch{};Restart-YumOptionalServices;Write-YumLog 'YUMRAM closed.';Stop-YumSingleInstance;try{$script:Yum.MainFrame.Continue=$false}catch{}})
+    $script:Yum.Window.Add_Closed({try{Save-YumHistory}catch{};try{Stop-YumFreeSpaceWipeOnExit}catch{};try{if($null -ne $script:Yum.PageFrame){$script:Yum.PageFrame.Continue=$false}}catch{};try{if($null -ne $script:Yum.Hotkey){$script:Yum.Hotkey.Dispose();$script:Yum.Hotkey=$null}}catch{};try{Remove-YumTray}catch{};try{Close-YumMiniBar}catch{};try{Stop-YumVramSampler}catch{};try{Stop-YumLiveSampler}catch{};try{Stop-YumDiagRecorder -Reason 'exit'}catch{};$script:Yum.StopRequested=$true;try{Stop-YumGameWatch -ForGood}catch{};Stop-YumMonitoring;try{Stop-YumRansomGuard}catch{};try{Stop-YumControllerWorker}catch{};try{[void](Restore-YumGamePower -Reason 'YUMRAM closed')}catch{};try{[void](Restore-YumGameCpuProfiles -Reason 'YUMRAM closed')}catch{};try{Close-YumGameSessionState}catch{};try{[YumForegroundHook]::Stop()}catch{};try{Stop-YumCpuBalanceWorker}catch{};try{if($null -ne $script:Yum.UiTimer){$script:Yum.UiTimer.Stop()}}catch{};Restart-YumOptionalServices;Write-YumLog 'YUMRAM closed.';Stop-YumSingleInstance;try{$script:Yum.MainFrame.Continue=$false}catch{}})
     # 5.15.2: X keeps YUMRAM running in the background; Windows signing out / shutting down still quits cleanly.
     # 5.28.8: a real close (close-to-background off) asks first while a program is still paused; the tray's Exit asked already.
-    $script:Yum.Window.Add_Closing({ param($s,$e) try{ if(Test-YumCloseToBackground){ $e.Cancel=$true; Invoke-YumCloseToBackground } elseif(-not [bool]$script:Yum['ExitRequested'] -and -not (Confirm-YumExitWithPausedPrograms)){ $e.Cancel=$true } }catch{} })
+    $script:Yum.Window.Add_Closing({ param($s,$e) try{ if(Test-YumCloseToBackground){ $e.Cancel=$true; Invoke-YumCloseToBackground } elseif(-not [bool]$script:Yum['ExitRequested'] -and -not ((Confirm-YumExitWithPausedPrograms) -and (Confirm-YumExitWhileWiping))){ $e.Cancel=$true } }catch{} })
     try{
         $script:Yum.Window.Add_SourceInitialized({
             try{ Set-YumWindowLook -Window $script:Yum.Window -Main }catch{}   # 5.16.2: icon, taskbar identity, dark title bar
@@ -1081,6 +1109,7 @@ function Start-YumApplicationUi {
     try{ Update-YumFreedStatsUi }catch{}
     # 5.10: once-a-day GitHub release check in the background (Settings > General to turn off).
     try{ Start-YumUpdateCheck }catch{ Write-YumLogException -Context 'Update check start failed' -Exception $_.Exception }
+    try{ $wl=Clear-YumFreeSpaceWipeAtStart; if($wl){ $wt=('A free-space wipe on {0}: was cut off. YUMRAM freed the space it had filled; run it again if you still want it.' -f $wl); Write-YumLog $wt; Show-YumToast -Text $wt -Kind 'Warn' -Seconds 8 } }catch{ Write-YumLogException -Context 'Wipe leftover' -Exception $_.Exception }   # 5.29.3 (Q-080)
     try{ Start-YumCommunityFetch }catch{}   # 5.15: shared game results (weekly, public file, sends nothing about you)
     [System.Windows.Threading.Dispatcher]::PushFrame($script:Yum.MainFrame)   # returns when the window closes
 }

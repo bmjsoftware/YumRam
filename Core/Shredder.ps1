@@ -400,6 +400,27 @@ function Remove-YumFreeSpaceWipeLeftover {
         return $true
     }catch{ return $false }
 }
+function Test-YumFreeSpaceWipeLeftover {
+    # Is the fill folder of a wipe on this drive?
+    param([string]$Letter)
+    if($Letter -notmatch '^[A-Za-z]$'){ return $false }
+    try{ return [IO.Directory]::Exists(('{0}:\{1}' -f $Letter.ToUpperInvariant(),$script:YumWipeFolderName)) }catch{ return $false }
+}
+function Clear-YumFreeSpaceWipeAtStart {
+    # 5.29.3 (Q-080): the PC went off, or YUMRAM ended, in the middle of a wipe: its fill folder still takes the drive's free
+    # space. YUMRAM remembers the drive while a wipe runs (config WipeDrive) and frees the space at its next start. Returns the
+    # drive's letter when it did that, else ''. While Windows' tool still runs nothing is touched: it cleans up itself.
+    param([scriptblock]$Running={ @(Get-Process -Name 'cipher' -ErrorAction SilentlyContinue).Count -gt 0 })
+    $l=[string]$script:Yum.Config['WipeDrive']; if(-not $l){ return '' }
+    if($l -notmatch '^[A-Za-z]$'){ Update-YumConfigValue -Name WipeDrive -Value ''; return '' }
+    if(& $Running){ return '' }
+    if(-not [IO.Directory]::Exists(('{0}:\' -f $l))){ return '' }   # not plugged in now: asked again at the next start
+    $was=Test-YumFreeSpaceWipeLeftover -Letter $l
+    if($was){ [void](Remove-YumFreeSpaceWipeLeftover -Letter $l) }
+    if(Test-YumFreeSpaceWipeLeftover -Letter $l){ return '' }   # in use or not allowed now: again at the next start
+    Update-YumConfigValue -Name WipeDrive -Value ''
+    return $(if($was){$l}else{''})
+}
 function Stop-YumFreeSpaceWipe {
     param($Process,[string]$Letter)
     try{ if($Process -and -not $Process.HasExited){ $Process.Kill(); [void]$Process.WaitForExit(15000) } }catch{}

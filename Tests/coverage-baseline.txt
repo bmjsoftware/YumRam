@@ -427,7 +427,6 @@ Set-YumGraphRange
 Start-YumApplicationUi
 Start-YumFirstIntelligenceScan
 Test-YumAdministrator
-Update-YumAutoUpdate
 Update-YumCleanupResultUI
 Update-YumCpuBalanceUi
 Update-YumGameCard
