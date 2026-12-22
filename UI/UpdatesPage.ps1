@@ -27,6 +27,14 @@ function Start-YumUpdatesJob {
     $t.Start()
 }
 
+function Update-YumAutoUpdateNote {
+    # 5.29.3 (Q-037): programs the automatic run left alone are named, with the reason. They used to wait without a word.
+    param([hashtable]$State)
+    $t=''
+    if([bool]$script:Yum.Config['AppAutoUpdate']){ $t=Get-YumAutoUpdateNote -Run (Read-YumAppUpdateJson 'app-update-auto.json' $null) -Offered @($State.Apps | Where-Object { $null -ne $_ -and $_.Action -eq 'update' } | ForEach-Object { [string]$_.Name }) }
+    $State.Ui.AutoNote.Text=$t; $State.Ui.AutoNote.Visibility=$(if($t){'Visible'}else{'Collapsed'})
+}
+
 function Update-YumUpdatesList {
     param([hashtable]$State)
     $ui=$State.Ui
@@ -35,6 +43,7 @@ function Update-YumUpdatesList {
     else{ $rows=@(@($State.Apps)+@($State.Devices)+@($State['Imported']) | Where-Object { $null -ne $_ }) }
     try{ $ui.History.Content=$(if([bool]$State['ShowHistory']){'Back to updates'}else{'History'}) }catch{}
     try{ $hv=[bool]$State['ShowHistory']; $ui.ListTitle.Text=$(if($hv){'Update history'}else{'Updates waiting'}); foreach($c in 'UpdateAll','UpdatePicked','PickAll'){ $ui[$c].Visibility=$(if($hv){'Collapsed'}else{'Visible'}) } }catch{}
+    try{ Update-YumAutoUpdateNote -State $State }catch{}
     $rank=@{Bad=0;Warning=1;Info=2;Good=3}
     # Waiting updates first - firmware, then drivers, then Windows, then programs - then the information lines.
     $kind=@{Firmware=0;Driver=1;Windows=2;Program=3;Install=4;History=5}
@@ -490,7 +499,8 @@ function Invoke-YumUpdatesBackground {
             if($ab.Handle.IsCompleted){
                 $r=$null; try{ $r=@($ab.Ps.EndInvoke($ab.Handle)) | Select-Object -First 1 }catch{}; try{ $ab.Ps.Dispose() }catch{}
                 $script:Yum['AppAutoBg']=@{Handle=$null;Tried=(Get-Date)}
-                try{ Write-YumAppUpdateJson 'app-update-auto.json' ([pscustomobject]@{LastRun=(Get-Date).ToUniversalTime().ToString('o')}) }catch{}
+                try{ Write-YumAppUpdateJson 'app-update-auto.json' ([pscustomobject]@{LastRun=(Get-Date).ToUniversalTime().ToString('o');Open=@($(if($r){$r.Open}));CantTell=@($(if($r){$r.CantTell}));New=@($(if($r){$r.New}));Failed=@($(if($r){$r.Failed}))}) }catch{}
+                try{ $pg=$script:Yum.Pages['Updates']; if($pg -and $pg.Window.Tag){ Update-YumAutoUpdateNote -State $pg.Window.Tag } }catch{}
                 if($r -and @($r.Updated).Count){ try{ Show-YumToast -Text ([string]$r.Text) }catch{}; try{ Write-YumLog ('Automatic program updates: {0}' -f $r.Text) }catch{} }
             }
         } elseif([bool]$script:Yum.Config['AppAutoUpdate']){
@@ -596,7 +606,7 @@ function Show-YumUpdates {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Updates.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'ActStop','ListTitle','History','HoldPanel','HoldVersion','HoldAlways','AutoUpdate','ExportList','ImportList','Items','Reload','UpdateAll','UpdatePicked','PickAll','AdminPill','AdminText','SumApps','SumDrivers','SumFirmware','SumWindows','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','ActBusy','ActBusyText','ActBusyBar','ActBusyCount','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Updates page control missing: $n" } }
+        foreach($n in 'ActStop','ListTitle','History','HoldPanel','HoldVersion','HoldAlways','AutoUpdate','AutoNote','ExportList','ImportList','Items','Reload','UpdateAll','UpdatePicked','PickAll','AdminPill','AdminText','SumApps','SumDrivers','SumFirmware','SumWindows','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','ActBusy','ActBusyText','ActBusyBar','ActBusyCount','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "Updates page control missing: $n" } }
         $state=@{Window=$window;Ui=$ui;Apps=@();ShowHistory=$false;Imported=@();RawApps=$null;RawPinned=@();Publishers=@{};Devices=@();AppsDone=$null;DevicesDone=$null;AppsAvailable=$true;DevicesNote='';Busy=$false;Jobs=0;Progress=$null;Message='';WuJob=$null;BusyText='';BusyStarted=(Get-Date);Picked=@{};PendingWu=@()}
         $window.Tag=$state
         foreach($c in 'Items','Reload','UpdateAll','UpdatePicked','PickAll','Act','Close'){ $ui[$c].Tag=$state }
@@ -642,10 +652,10 @@ function Show-YumUpdates {
         $ui.AutoUpdate.Add_Click({param($s,$e) try{
             $on=[bool]$s.IsChecked
             if($on){
-                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Update programs automatically while you are away?`n`n- Only programs you have updated with YUMRAM before, from the same source and the same publisher.`n- Never programs on hold, programs that are open, or anything that needs you to accept new terms.`n- Only when you have been away from the PC for 10 minutes, on mains power and not during a game.`n`nEverything is in History. You can turn this off here any time.",'YUMRAM - Automatic program updates',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Update programs automatically while you are away?`n`n- Only programs you have updated with YUMRAM before, from the same source and the same publisher.`n- Never programs on hold, programs that are open (or where YUMRAM can't tell), or anything that needs you to accept new terms.`n- Only when you have been away from the PC for 10 minutes, on mains power and not during a game.`n`nEverything is in History. You can turn this off here any time.",'YUMRAM - Automatic program updates',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
                 if($ans -ne [System.Windows.MessageBoxResult]::OK){ $s.IsChecked=$false; return }
             }
-            Update-YumConfigValue -Name AppAutoUpdate -Value $on } catch{} })
+            Update-YumConfigValue -Name AppAutoUpdate -Value $on; Update-YumAutoUpdateNote -State $s.Tag } catch{} })
         $ui.ExportList.Add_Click({param($s,$e) try{
             $st=$s.Tag; $w=Get-YumWingetPath; if(-not $w){ $st.Ui.Details.Text='WinGet (App Installer) is not on this PC.'; return }
             $dlg=New-Object Microsoft.Win32.SaveFileDialog; $dlg.Filter='Program list (*.json)|*.json'; $dlg.FileName=('Programs {0}.json' -f (Get-Date -Format 'yyyy-MM-dd')); $dlg.InitialDirectory=[Environment]::GetFolderPath('Desktop')

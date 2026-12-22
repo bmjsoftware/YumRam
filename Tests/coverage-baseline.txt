@@ -85,7 +85,6 @@ Test-YumWingetVersionText
 Write-YumAppUpdateJson
 Get-YumDriverOffersNow
 Get-YumWindowsUpdateOffersNow
-Test-YumAppRunningByName
 # Core\Diagnostics.ps1
 Add-YumDiagFact
 Add-YumDiagPossible
