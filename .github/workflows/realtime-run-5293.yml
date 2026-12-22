@@ -12,10 +12,13 @@ permissions:
   contents: read
 jobs:
   realtime:
+    name: realtime (${{ matrix.os }}, ${{ matrix.account }})
     strategy:
       fail-fast: false
       matrix:
         os: [ windows-2022, windows-2025 ]
+        # Standard = a normal Windows account, its own line: never a pass for the usual start with administrator rights.
+        account: [ Admin, Standard ]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 100
     steps:
@@ -28,14 +31,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}   # read-only: the published 5.29.0-5.29.2 SHA-256 (and the setup only if the tag build differs)
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeRun5293.ps1 -Repo "$env:GITHUB_WORKSPACE" -Out "$env:RUNNER_TEMP\rt" -Minutes 10
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeRun5293.ps1 -Repo "$env:GITHUB_WORKSPACE" -Out "$env:RUNNER_TEMP\rt" -Minutes 10 -Account ${{ matrix.account }}
           exit $LASTEXITCODE
       - name: Keep the results (14 days)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (same pin as tests.yml)
         with:
-          name: realtime-run-5293-${{ matrix.os }}
+          name: realtime-run-5293-${{ matrix.os }}-${{ matrix.account }}
           retention-days: 14
           path: |
             ${{ runner.temp }}\rt\realtime-run.txt
             ${{ runner.temp }}\rt\realtime-run.json
+            C:\Users\yumqa*\AppData\Local\Programs\YUMRAM-RT*\YUMRAM.log

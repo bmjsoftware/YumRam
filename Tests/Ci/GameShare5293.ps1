@@ -52,11 +52,16 @@ try{
     $app='{6f1c2a51-5293-4a5e-9d3c-0a1b2c3d4e5f}'
     foreach($ip in @("0.0.0.0:$port","[::]:$port")){ $o=Invoke-Native { netsh http add sslcert ipport=$ip certhash=$($cert.Thumbprint) appid=$app }; if($LASTEXITCODE){ throw ('netsh sslcert {0}: {1}' -f $ip,($o -join ' ')) } }
     $got=Join-Path $Out 'stand-in'; New-Item -ItemType Directory -Path $got | Out-Null
+    # Round one (run 51023244022, 22 Dec): G1's selftest timed out on both images. My fault: every loop below started a NEW
+    # BeginGetContext while the old one was still waiting, and a request completes the OLDEST one, whose handle nobody
+    # watched anymore, so no request was ever answered. Now one pending wait at a time, and the job says when it listens.
     $listener=Start-Job -ArgumentList $port,$got -ScriptBlock { param($Port,$Got)
         $l=New-Object Net.HttpListener; $l.Prefixes.Add("https://localhost:$Port/"); $l.Start(); $n=0; $end=(Get-Date).AddMinutes(25)
+        [IO.File]::WriteAllText((Join-Path $Got 'listening.txt'),(Get-Date -Format 'HH:mm:ss')); $a=$null
         while((Get-Date) -lt $end){
-            $a=$l.BeginGetContext($null,$null); if(-not $a.AsyncWaitHandle.WaitOne(1000)){ continue }
-            $c=$l.EndGetContext($a); $n++
+            if($null -eq $a){ $a=$l.BeginGetContext($null,$null) }
+            if(-not $a.AsyncWaitHandle.WaitOne(1000)){ continue }
+            $c=$l.EndGetContext($a); $a=$null; $n++
             $body=(New-Object IO.StreamReader($c.Request.InputStream,[Text.Encoding]::UTF8)).ReadToEnd()
             $path=$c.Request.Url.AbsolutePath
             [IO.File]::WriteAllText((Join-Path $Got ('{0:D2}-{1}.json' -f $n,($path.Trim('/') -replace '[^a-z]',''))),$body,(New-Object Text.UTF8Encoding $false))
@@ -65,9 +70,20 @@ try{
         }
         $l.Stop()
     }
-    Start-Sleep 3
+    $sw=[Diagnostics.Stopwatch]::StartNew(); while($sw.Elapsed.TotalSeconds -lt 60 -and -not (Test-Path -LiteralPath (Join-Path $got 'listening.txt')) -and $listener.State -eq 'Running'){ Start-Sleep 1 }
+    if(-not (Test-Path -LiteralPath (Join-Path $got 'listening.txt'))){ throw ('the stand-in did not start listening in 60 s (job {0}: {1}); stopping, nothing else tried' -f $listener.State,((Receive-Job $listener -ErrorAction SilentlyContinue 2>&1 | ForEach-Object { [string]$_ }) -join ' | ')) }
     # The stand-in must answer over HTTPS with a trusted certificate, as YUMRAM's WebClient needs; otherwise stop here.
-    try{ [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; $wc=New-Object Net.WebClient; $r=$wc.UploadString("$endpoint/selftest",'POST','{}'); $wc.Dispose() }catch{ throw ('the HTTPS stand-in does not work here ({0}); stopping, nothing else tried' -f $_.Exception.Message) }
+    [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $r=$null; $errs=@()
+    foreach($try in 1..3){
+        try{ $rq=[Net.HttpWebRequest]::Create("$endpoint/selftest"); $rq.Method='POST'; $rq.Timeout=15000; $rq.ContentType='application/json'; $bd=[Text.Encoding]::UTF8.GetBytes('{}'); $rq.ContentLength=$bd.Length; $st=$rq.GetRequestStream(); $st.Write($bd,0,$bd.Length); $st.Close()
+            $rs=$rq.GetResponse(); $r=(New-Object IO.StreamReader($rs.GetResponseStream())).ReadToEnd(); $rs.Close(); break }
+        catch{ $errs+=('try {0}: {1}' -f $try,$_.Exception.Message); Start-Sleep 2 }
+    }
+    if($null -eq $r){
+        $tcp=@(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $_.LocalAddress }) -join ','
+        throw ('the HTTPS stand-in does not work here ({0}; listening on {1}; job {2}: {3}); stopping, nothing else tried' -f ($errs -join ' / '),$(if($tcp){$tcp}else{'nothing'}),$listener.State,((Receive-Job $listener -Keep -ErrorAction SilentlyContinue 2>&1 | ForEach-Object { [string]$_ }) -join ' | '))
+    }
     Say ('stand-in: {0} answers {1} with a certificate trusted on this machine only' -f $endpoint,$r)
 
     # ---------------------------------------------------------------- YUMRAM installed and started like a user's

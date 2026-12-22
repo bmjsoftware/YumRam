@@ -10,7 +10,14 @@
 #       second time. PASS = no Defender detection for any YUMRAM file and YUMRAM ran the whole time.
 #   RT3 5.29.1, RT4 5.29.2 and RT5 5.29.0 (the PUBLISHED installers, checked against the release's SHA-256): the same run, reported by date, never a lasting
 #       pass line (Microsoft's verdict on them can change).
-param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out,[int]$Minutes=10,[string]$Files='')
+# -Account Standard (CEO 2026-12-22): RTA makes a normal local account (not an administrator) and checks it can NOT read
+#   the runner's own Temp folder; then every install, start and second start runs AS THAT ACCOUNT, with its own profile,
+#   Temp and %LOCALAPPDATA%\Programs install, as most users have it. Reason: with YUMRAM running as the runner's
+#   administrator, YUMRAM's real-time file check reads the runner's Temp, Defender quarantines GitHub's own provjobd.exe
+#   (run 51017860747) and the machine stops reporting. No Defender exclusion. Its rows are their own line: they never
+#   stand in for a start with administrator rights (that stays on the not-tested list), and a failed RTA says nothing.
+#   The account's password is random, made here, kept only in memory and never written or printed.
+param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out,[int]$Minutes=10,[string]$Files='',[ValidateSet('Admin','Standard')][string]$Account='Admin')
 $ErrorActionPreference='Stop'
 if([string]$env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC.' }
 $Repo=(Resolve-Path -LiteralPath $Repo).Path
@@ -20,7 +27,7 @@ $script:Rows=New-Object System.Collections.Generic.List[object]
 function Say([string]$t){ $l=('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'),$t); Write-Host $l; Add-Content -LiteralPath (Join-Path $Out 'realtime-run.txt') -Value $l }
 function Result([string]$Id,[bool]$Pass,[string]$Detail,[switch]$Dated){ $script:Rows.Add([pscustomobject]@{Id=$Id;Pass=$Pass;Dated=[bool]$Dated;Detail=$Detail}); Say ('{0} {1}: {2}' -f $(if($Dated){'DATED'}elseif($Pass){'PASS'}else{'FAIL'}),$Id,$Detail) }
 function Invoke-Native([scriptblock]$Call){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ return @(& $Call 2>&1 | ForEach-Object { [string]$_ }) }finally{ $ErrorActionPreference=$e } }
-Say ('Machine: {0}; image: {1}' -f [Environment]::OSVersion.VersionString,[string]$env:ImageOS)
+Say ('Machine: {0}; image: {1}; YUMRAM runs as: {2}' -f [Environment]::OSVersion.VersionString,[string]$env:ImageOS,$(if($Account -eq 'Standard'){'a normal account (not an administrator)'}else{'the runner''s administrator account'}))
 
 # ---- builds first (before protection goes up), so the build itself is not what is being judged
 function Invoke-Build([string]$Src,[string]$Dir){ $o=Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Src 'Tools\Build-Release.ps1') -OutDir $Dir }; if($LASTEXITCODE){ throw ('Build failed in {0}: {1}' -f $Src,(($o | Select-Object -Last 5) -join ' | ')) }; $v=([IO.File]::ReadAllText((Join-Path $Src 'VERSION'))).Trim(); return [pscustomobject]@{Version=$v;Setup=(Join-Path $Dir "YUMRAM-Setup-$v.exe");Zip=(Join-Path $Dir "YUMRAM-$v.zip")} }
@@ -74,22 +81,85 @@ function Get-ThreatName($d){ try{ return [string](Get-MpThreat -ThreatID $d.Thre
 # ---- RT1: does real-time protection act here at all?
 $t0=Get-Date; $ctl=Join-Path $Out 'control'; New-Item -ItemType Directory -Path $ctl | Out-Null
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-try{ Invoke-WebRequest -Uri 'https://secure.eicar.org/eicar.com' -OutFile (Join-Path $ctl 'eicar.com') -UseBasicParsing }catch{}
-$sw=[Diagnostics.Stopwatch]::StartNew(); $hit=@(); while($sw.Elapsed.TotalSeconds -lt 60 -and -not $hit.Count){ Start-Sleep 2; $hit=@(Get-Detections $t0 | Where-Object { ($_.Resources -join ';') -match 'eicar' }) }
-$gone=-not (Test-Path -LiteralPath (Join-Path $ctl 'eicar.com'))
+# Round one (run 51023243714, 22 Dec): RT1 failed on both images and the log could not say why: a download error was
+# swallowed here (on windows-2025 the file was not on disk) and Get-MpThreatDetection can lag behind Defender's own event
+# log. Now: the download result is logged, and a failed download is "no result" (no local copy is made: D-025, nothing
+# encoded); after 20 s without a hit the file is opened once (an on-access read); Defender's event log (1116/1117) counts
+# as well as Get-MpThreatDetection; 120 s in all.
+$eicarFile=Join-Path $ctl 'eicar.com'; $how=''; $dlFailed=$false
+try{ $wr=Invoke-WebRequest -Uri 'https://secure.eicar.org/eicar.com' -OutFile $eicarFile -UseBasicParsing -PassThru -TimeoutSec 30; $how=('downloaded from eicar.org (HTTP {0})' -f [int]$wr.StatusCode) }catch{ $dlFailed=$true; $how=('download failed ({0})' -f $_.Exception.Message) }
+Say ('RT1: test file {0}; on disk now {1}' -f $how,(Test-Path -LiteralPath $eicarFile))
+# A download that Defender itself blocked is a catch, not a failure: the event log decides below. Only a download that failed
+# with nothing reported by Defender is "no result".
+function Get-EicarEvents([datetime]$Since){ return @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1116,1117;StartTime=$Since.AddSeconds(-2)} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match '(?i)eicar' }) }
+$sw=[Diagnostics.Stopwatch]::StartNew(); $hit=@(); $ev=@(); $read=$false
+while($sw.Elapsed.TotalSeconds -lt 120 -and -not ($hit.Count -or $ev.Count)){
+    Start-Sleep 2
+    $hit=@(Get-Detections $t0 | Where-Object { ($_.Resources -join ';') -match 'eicar' }); $ev=@(Get-EicarEvents $t0)
+    if(-not $read -and $sw.Elapsed.TotalSeconds -ge 20 -and -not ($hit.Count -or $ev.Count)){ $read=$true; try{ [void][IO.File]::ReadAllBytes($eicarFile); Say 'RT1: no report after 20 s; the file was opened once (on-access read)' }catch{ Say ('RT1: opening the file was refused ({0})' -f $_.Exception.Message) } }
+}
+$gone=-not (Test-Path -LiteralPath $eicarFile); $caught=($hit.Count -gt 0 -or $ev.Count -gt 0)
+$name=$(if($hit.Count){ Get-ThreatName $hit[0] }elseif($ev.Count){ ([regex]::Match($ev[0].Message,'(?i)Virus:DOS/EICAR[^\s]*')).Value }else{'-'})
 # Run #2: the test file was caught but still on disk after 60 s on windows-2022. Caught is what counts here.
-Result 'RT1' ($hit.Count -gt 0) ('test file caught by real-time protection {0} ({1}); removed from disk {2} (information)' -f ($hit.Count -gt 0),$(if($hit.Count){ Get-ThreatName $hit[0] }else{'-'}),$gone)
-if(-not ($hit.Count -gt 0)){ Say 'Real-time protection did not act on the test file, so the runs below would prove nothing. Stopping.'; exit 1 }
+Result 'RT1' $caught ('test file caught by real-time protection {0} ({1}; in Defender''s list {2}, in its event log {3}) after {4:N0} s; opened once {5}; removed from disk {6} (information)' -f $caught,$name,($hit.Count -gt 0),($ev.Count -gt 0),$sw.Elapsed.TotalSeconds,$read,$gone)
+if(-not $caught){ if($dlFailed -and $gone){ Say 'The test file could not be downloaded and Defender reported nothing: no result, the runs below would prove nothing. Stopping.' }else{ Say 'Real-time protection did not act on the test file, so the runs below would prove nothing. Stopping.' }; exit 1 }
+
+# ---- RTA (only with -Account Standard): a normal account that can't see the runner's own files
+$script:Cred=$null; $script:UserHome=''; $script:Share=''; $script:UserName=''
+function Start-As([string]$File,[string[]]$ArgList,[string]$Work){
+    # As the normal account when -Account Standard, else as the runner (as before). Returns the process.
+    $a=@{FilePath=$File;WorkingDirectory=$Work;PassThru=$true}; if($ArgList -and $ArgList.Count){ $a.ArgumentList=$ArgList }
+    if($script:Cred){ $a.Credential=$script:Cred; $a.LoadUserProfile=$true }
+    return (Start-Process @a)
+}
+if($Account -eq 'Standard'){
+    $script:UserName='yumqa'+(Get-Random -Minimum 1000 -Maximum 9999)
+    $rng=New-Object Security.Cryptography.RNGCryptoServiceProvider; $bytes=New-Object byte[] 24; $rng.GetBytes($bytes); $rng.Dispose()
+    $sec=New-Object Security.SecureString; foreach($b in $bytes){ $sec.AppendChar([char](35+($b % 90))) }; foreach($c in [char[]]'Aa1!'){ $sec.AppendChar($c) }; $sec.MakeReadOnly(); $bytes=$null
+    New-LocalUser -Name $script:UserName -Password $sec -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword | Out-Null
+    try{ Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $script:UserName -ErrorAction Stop }catch{}   # Users (normally automatic)
+    $script:Cred=New-Object Management.Automation.PSCredential (".\"+$script:UserName),$sec
+    # A folder both accounts can use: the setup files are copied here (the runner's work folder is not the user's to read).
+    $script:Share=Join-Path $env:SystemDrive ('yumqa-share-'+[guid]::NewGuid().ToString('N').Substring(0,8)); New-Item -ItemType Directory -Path $script:Share | Out-Null
+    [void](Invoke-Native { icacls.exe $script:Share /grant ('{0}:(OI)(CI)M' -f $script:UserName) })
+    $adminTemp=(Get-Item -LiteralPath $env:TEMP).FullName
+    [IO.File]::WriteAllText((Join-Path $script:Share 'pre.ps1'),@'
+param([string]$AdminTemp,[string]$OutFile)
+$id=[Security.Principal.WindowsIdentity]::GetCurrent()
+$r=[ordered]@{Admin=([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);Home=$env:USERPROFILE;Temp=$env:TEMP;LocalAppData=$env:LOCALAPPDATA}
+try{ [void](Get-ChildItem -LiteralPath $AdminTemp -Force -ErrorAction Stop); $r.ReadsAdminTemp=$true }catch{ $r.ReadsAdminTemp=$false }
+$r | ConvertTo-Json | Set-Content -LiteralPath $OutFile -Encoding UTF8
+'@,(New-Object Text.UTF8Encoding $true))
+    $pre=Join-Path $script:Share 'pre.json'; $ok=$false; $why=''
+    try{
+        $p=Start-As 'powershell.exe' @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"{0}"' -f (Join-Path $script:Share 'pre.ps1')),'-AdminTemp',('"{0}"' -f $adminTemp),'-OutFile',('"{0}"' -f $pre)) $script:Share
+        if(-not $p.WaitForExit(120000)){ $why='the check did not finish in 2 minutes' }
+        elseif(-not (Test-Path -LiteralPath $pre)){ $why=('the check wrote nothing (exit {0})' -f $p.ExitCode) }
+        else{
+            $r=Get-Content -LiteralPath $pre -Raw | ConvertFrom-Json; $script:UserHome=[string]$r.Home
+            $ok=(-not [bool]$r.Admin -and -not [bool]$r.ReadsAdminTemp -and $script:UserHome -and (Test-Path -LiteralPath $script:UserHome) -and ([string]$r.Temp -notlike "$adminTemp*"))
+            $why=('administrator {0}; can read the runner''s Temp {1}; own profile {2}; own Temp {3}' -f [bool]$r.Admin,[bool]$r.ReadsAdminTemp,[bool]($script:UserHome -and (Test-Path -LiteralPath $script:UserHome)),([string]$r.Temp -notlike "$adminTemp*"))
+        }
+    }catch{ $why=$_.Exception.Message }
+    Result 'RTA' $ok ('a normal account for YUMRAM: {0}' -f $why)
+    if(-not $ok){ Say 'The normal account is not set up as on a user''s PC, so this run says nothing. Stopping.'; exit 1 }
+}
 
 function Get-WindowTitles{ return @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | ForEach-Object { '{0}: "{1}"' -f $_.ProcessName,$_.MainWindowTitle }) }
 function Stop-In([string]$Dir){ Get-CimInstance Win32_Process | Where-Object { [string]$_.CommandLine -like "*$Dir*" -or [string]$_.ExecutablePath -like "$Dir*" } | ForEach-Object { try{ Stop-Process -Id $_.ProcessId -Force }catch{} } }
 # ---- RT2..RT5: install, run, watch. Every step says what it does (run #2 hung for over an hour without a word), the
 # installer gets 3 minutes, and a new Defender detection is logged the moment it appears.
 function Test-Run([string]$Id,$Build,[switch]$Dated){
-    $dir=Join-Path $Out ("i-$Id"); $t0=Get-Date; $seen=@{}
+    $dir=Join-Path $Out ("i-$Id"); $t0=Get-Date; $seen=@{}; $setup=$Build.Setup
+    if($script:Cred){
+        # The normal account's own %LOCALAPPDATA%\Programs (where the setup installs by default, one folder per version here).
+        $dir=Join-Path $script:UserHome ("AppData\Local\Programs\YUMRAM-$Id")
+        $setup=Join-Path $script:Share ([IO.Path]::GetFileName($Build.Setup)); Copy-Item -LiteralPath $Build.Setup -Destination $setup -Force
+        if((Get-FileHash -LiteralPath $setup).Hash -ne (Get-FileHash -LiteralPath $Build.Setup).Hash){ throw ('{0}: the setup copy for the normal account differs' -f $Id) }
+    }
     $watch={ foreach($d in @(Get-Detections $t0)){ $k=[string]$d.ThreatID+'|'+[string]$d.InitialDetectionTime; if(-not $seen.ContainsKey($k)){ $seen[$k]=$true; Say ('{0}: DEFENDER DETECTION {1} at {2:HH:mm:ss} on {3}' -f $Id,(Get-ThreatName $d),$d.InitialDetectionTime,((($d.Resources | Select-Object -First 3) -join ',') -replace [regex]::Escape($Out),'<out>')) } } }
     Say ('{0}: installing {1} (setup /S, 3 minutes at most)' -f $Id,$Build.Version)
-    $p=Start-Process -FilePath $Build.Setup -ArgumentList @('/S',"/D=$dir",'/NoLaunch') -PassThru
+    $p=Start-As $setup @('/S',"/D=$dir",'/NoLaunch') (Split-Path -Parent $setup)
     $done=$p.WaitForExit(180000); & $watch
     $code=$(if($done){ $p.ExitCode }else{ 'none' })
     if(-not $done){ Say ('{0}: the installer did not finish in 3 minutes; windows on screen: {1}' -f $Id,((Get-WindowTitles) -join ' | ')); try{ Stop-Process -Id $p.Id -Force }catch{} }
@@ -97,12 +167,12 @@ function Test-Run([string]$Id,$Build,[switch]$Dated){
     $exe=Join-Path $dir 'YUMRAM.exe'; $alive=0; $checks=0; $started=$false
     if(Test-Path -LiteralPath $dir){ [IO.File]::WriteAllText((Join-Path $dir 'config.json'),'{"ElevationMode":"Never","UpdateCheckEnabled":false}') }
     if(Test-Path -LiteralPath $exe){
-        try{ Start-Process -FilePath $exe -WorkingDirectory $dir | Out-Null; $started=$true; Say ('{0}: YUMRAM.exe started; watching for {1} minutes' -f $Id,$Minutes) }catch{ Say ('{0}: YUMRAM.exe could not start: {1}' -f $Id,$_.Exception.Message) }
+        try{ [void](Start-As $exe @() $dir); $started=$true; Say ('{0}: YUMRAM.exe started{1}; watching for {2} minutes' -f $Id,$(if($script:Cred){' as the normal account'}else{''}),$Minutes) }catch{ Say ('{0}: YUMRAM.exe could not start: {1}' -f $Id,$_.Exception.Message) }
         $end=(Get-Date).AddMinutes($Minutes)
         while((Get-Date) -lt $end){ Start-Sleep 30; $checks++; $up=[bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir*YUMRAM.ps1*" }); if($up){ $alive++ }; & $watch
             if(($checks % 4) -eq 0 -or -not $up){ Say ('{0}: check {1}: YUMRAM running {2}; YUMRAM.exe there {3}' -f $Id,$checks,$up,(Test-Path -LiteralPath $exe)) } }
         Stop-In $dir; Start-Sleep 5
-        if(Test-Path -LiteralPath $exe){ Say ('{0}: second start, 60 s' -f $Id); try{ Start-Process -FilePath $exe -WorkingDirectory $dir | Out-Null; Start-Sleep 60 }catch{ Say ('{0}: second start failed: {1}' -f $Id,$_.Exception.Message) }; Stop-In $dir }
+        if(Test-Path -LiteralPath $exe){ Say ('{0}: second start, 60 s' -f $Id); try{ [void](Start-As $exe @() $dir); Start-Sleep 60 }catch{ Say ('{0}: second start failed: {1}' -f $Id,$_.Exception.Message) }; Stop-In $dir }
     } else { Say ('{0}: no YUMRAM.exe after the installer' -f $Id) }
     Start-Sleep 20; & $watch
     $det=@(Get-Detections $t0 | Where-Object { ($_.Resources -join ';') -match [regex]::Escape($dir) -or ($_.Resources -join ';') -match '(?i)YUMRAM' })
@@ -115,6 +185,7 @@ Test-Run 'RT2' $builds['RT2']
 Test-Run 'RT3' $builds['RT3'] -Dated
 Test-Run 'RT4' $builds['RT4'] -Dated
 Test-Run 'RT5' $builds['RT5'] -Dated
+if($script:Cred){ try{ Remove-LocalUser -Name $script:UserName -ErrorAction Stop }catch{ Say ('the normal account could not be removed: {0}' -f $_.Exception.Message) }; $script:Cred=$null }
 $fail=@($script:Rows | Where-Object { -not $_.Dated -and -not $_.Pass })
 Say ('SUMMARY: {0} checks, {1} failed: {2}. Dated rows (published 5.29.1, 5.29.2, 5.29.0) are information for this date only.' -f @($script:Rows | Where-Object { -not $_.Dated }).Count,$fail.Count,(($fail | ForEach-Object Id) -join ', '))
 $script:Rows | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'realtime-run.json') -Encoding UTF8
