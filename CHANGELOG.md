@@ -11,6 +11,12 @@
   a button that starts them or restarts YUMRAM. While the page is open it follows along by itself, and the ransomware
   guard's switch shows right away. The firewall entry notices when Windows' firewall service is stopped,
   and the memory integrity entry when it is switched on but not running.
+- **The VPN page no longer says more than is true.** With a VPN file from work or home that carries only part of the traffic,
+  it said "You're protected. Everything this PC sends is encrypted". Now it says that only part goes through the VPN. While a
+  VPN is still waiting for its server, it says "Connecting" instead of "Connected".
+- **The VPN page follows by itself.** After another VPN app was switched off, it kept saying "Protected by your VPN app" until
+  you pressed Check again. While the page is open, it now notices such a change within a few seconds. It also shows by itself
+  when YUMRAM's own VPN stops or starts answering.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

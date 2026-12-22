@@ -97,10 +97,17 @@ function Update-YumVpnHero {
         # the repair updates an older engine itself) - never by turning the VPN off first.
         if(Test-YumVpnRepairNeeded -Tunnel $on[0].Data){ $ui.SumFix.Text='This free VPN needs a new key. Press Repair VPN: YUMRAM repairs it through the VPN itself and the kill switch keeps blocking meanwhile, so nothing goes around the VPN (Windows asks for permission once). Or turn the VPN off for internet without it.'; $ui.HeroAct.Content='Repair VPN'; $State['HeroAction']='warpfix' }
         try{ Invoke-YumVpnPendingReconnect -State $State }catch{}
+    } elseif($on.Count -and [string]$on[0].StateText -eq 'Connecting'){
+        # 5.29.3 (Q-045): the server has not answered yet - this said "Connected".
+        $ui.SumState.Text=('Connecting to {0}' -f ([string]$on[0].Name -replace '^VPN tunnel: ',''))
+        $ui.SumFix.Text=[string]$on[0].Text
+        $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource('Brand')
+        $ui.HeroAct.Content='Disconnect'; $ui.HeroAct.Tag=$on[0]; $ui.HeroAct.Visibility='Visible'
     } elseif($on.Count){
-        $ui.SumState.Text=('Connected - {0}' -f ([string]$on[0].Name -replace '^VPN tunnel: ',''))
-        $ui.SumFix.Text='Everything this PC sends is encrypted. Websites see the VPN''s address, not yours.'
-        $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource('Success')
+        $reach=Get-YumTunnelReach -Tunnel $on[0].Data   # 5.29.3 (Q-044)
+        $ui.SumState.Text=$(if($reach -eq 'Part'){'Connected for part of your traffic - {0}'}else{'Connected - {0}'}) -f ([string]$on[0].Name -replace '^VPN tunnel: ','')
+        $ui.SumFix.Text=Get-YumTunnelReachText -Reach $reach
+        $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource($(if($reach -eq 'All'){'Success'}else{'Brand'}))
         $ui.HeroAct.Content='Disconnect'; $ui.HeroAct.Tag=$on[0]; $ui.HeroAct.Visibility='Visible'
     } elseif($other.Count){
         $ui.SumState.Text='Protected by your VPN app'
@@ -183,10 +190,16 @@ function Update-YumVpnSimple {
         elseif(Test-YumVpnUpdateToReconnect -Tunnel $on[0].Row.Data){ $ui.BigSub.Text='The VPN server stopped answering. The kill switch keeps blocking, so nothing goes around the VPN. Press Update VPN and reconnect (YUMRAM''s VPN part needs an update to reconnect without opening the block - Windows asks for permission once), or turn the VPN off for internet without it.' }
         if(Test-YumVpnRepairNeeded -Tunnel $on[0].Row.Data){ $ui.BigSub.Text='This free VPN needs a new key. Press Repair VPN: YUMRAM repairs it through the VPN itself and the kill switch keeps blocking meanwhile, so nothing goes around the VPN (Windows asks for permission once). Or turn the VPN off for internet without it.'; $ui.BigPowerText.Text='Repair VPN' }   # 5.28.9 (A1)
     } elseif($on.Count){
-        $ui.BigPower.Background=$ui.BigState.TryFindResource('Success'); $ui.BigPower.Foreground=$ui.BigState.TryFindResource('Bg')
         $ui.BigPowerText.Text='Disconnect'
-        $ui.BigState.Text='You''re protected'
-        $ui.BigSub.Text=('Connected: {0}. Everything this PC sends is encrypted, and websites see the VPN''s address instead of yours.' -f $on[0].Label)
+        $reach=Get-YumTunnelReach -Tunnel $on[0].Row.Data; $waiting=([string]$on[0].Row.StateText -eq 'Connecting')
+        if($reach -eq 'All' -and -not $waiting){ $ui.BigPower.Background=$ui.BigState.TryFindResource('Success'); $ui.BigPower.Foreground=$ui.BigState.TryFindResource('Bg') }
+        else{ $ui.BigPower.Background=$ui.BigState.TryFindResource('Accent'); $ui.BigPower.Foreground=(Get-YumBrush '#FFFFFE') }   # not green: green means protected
+        if($waiting){ $ui.BigState.Text='Connecting'+[char]0x2026; $ui.BigSub.Text=[string]$on[0].Row.Text }   # 5.29.3 (Q-045): see Update-YumVpnHero
+        else{
+            # 5.29.3 (Q-044): "protected" only when everything goes through the VPN.
+            $ui.BigState.Text=$(switch($reach){ 'All'{'You''re protected'}; 'Part'{'Connected for part of your traffic'}; default{'Connected'} })
+            $ui.BigSub.Text=('Connected: {0}. {1}' -f $on[0].Label,(Get-YumTunnelReachText -Reach $reach))
+        }
     } else {
         $ui.BigPower.Background=$ui.BigState.TryFindResource('Accent'); $ui.BigPower.Foreground=(Get-YumBrush '#FFFFFE')   # OnAccent (#5): white only where it reads on the theme's accent
         $ui.BigPowerText.Text=$(if($State['WgConnectingNow']){'Connecting…'}else{'Connect'})
@@ -561,6 +574,36 @@ function Invoke-YumSecurityLiveTick {
     [void](Update-YumSecurityLive -State $st)
 }
 
+function Start-YumVpnNetworkLoad {
+    # The VPN page's lines about this network and other VPN apps. -Quiet: a re-check by itself, the page isn't shown as busy.
+    param([hashtable]$State,[switch]$Quiet)
+    $State['NetSeen']=Get-YumNetworkSeen
+    Start-YumSecurityJob -State $State -Quiet:$Quiet -Argument $State['Conn'] -Work { param($c) $pl=Get-YumNetworkPlace; $tun=@(Get-YumVpnTunnels); $vst=Get-YumVpnState; [pscustomobject]@{Net=@(New-YumVpnRows -Place $pl -Tunnels $tun -Conn $c -HomeOrgs @($vst.HomeOrgs) -HomeDns @($vst.HomeDns));App=@(Get-YumVpnStatus)} } -Done {
+        param($st,$res) $r=$res | Select-Object -Last 1; if($r){ $st.Net=@($r.Net | Where-Object { $null -ne $_ }); $st.VpnApp=@($r.App | Where-Object { $null -ne $_ }) }; Update-YumSecurityList -State $st
+    }
+}
+
+function Invoke-YumVpnLiveTick {
+    # Every 5 seconds while the VPN page is on screen. 5.29.3 (Q-043, Q-045): the page kept "Protected by your VPN app" after that
+    # app was switched off, and its re-check of YUMRAM's own tunnel never ran: it asked a window that is never shown itself.
+    param([hashtable]$State,[string]$Seen,[datetime]$Now=[datetime]::UtcNow)
+    if(-not (Test-YumPageShowing -Window $State.Window) -or $State['WgLiveBusy'] -or $State['WgConnectingNow'] -or [int]$State['Jobs'] -gt 0){ return }
+    if(-not $PSBoundParameters.ContainsKey('Seen')){ $Seen=Get-YumNetworkSeen }
+    $changed=($Seen -and $null -ne $State['NetSeen'] -and [string]$State['NetSeen'] -ne $Seen)
+    if($changed){
+        # What was true for the old connection is not shown any more: the other VPN app's "connected", and what websites saw.
+        $State['Conn']=$null; $State.VpnApp=@($State['VpnApp'] | Where-Object { $null -ne $_ -and [string]$_.State -ne 'Good' })
+        Update-YumSecurityList -State $State
+        Start-YumVpnNetworkLoad -State $State -Quiet
+    }
+    $on=@($State['Wg'] | Where-Object { $null -ne $_ -and [string]$_.Action -eq 'wgdisconnect' })
+    if(-not $changed -and -not $on.Count){ return }
+    $wait=$(if($on.Count -and [string]$on[0].State -eq 'Good'){30}else{5})   # connecting or not answering: looked at more often
+    if(-not $changed -and $null -ne $State['WgLiveAt'] -and ($Now-[datetime]$State['WgLiveAt']).TotalSeconds -lt $wait-1){ return }
+    $State['WgLiveAt']=$Now; $State['WgLiveBusy']=$true
+    Start-YumSecurityJob -State $State -Quiet -Work { param($a) @(New-YumWireGuardRows) } -Done { param($st,$res) $st['WgLiveBusy']=$false; $rows=@($res | Where-Object { $null -ne $_ }); if($rows.Count){ $st.Wg=$rows; Update-YumSecurityList -State $st } }
+}
+
 function Start-YumSecurityLoad {
     param([hashtable]$State)
     $ui=$State.Ui
@@ -570,9 +613,7 @@ function Start-YumSecurityLoad {
         $ui.Details.Text='Reading your VPN tunnels and this network…'
         Update-YumSecurityList -State $State
         Start-YumSecurityJob -State $State -Work { param($a) @(New-YumWireGuardRows) } -Done { param($st,$res) $st.Wg=@($res | Where-Object { $null -ne $_ }); Update-YumSecurityList -State $st }
-        Start-YumSecurityJob -State $State -Argument $State['Conn'] -Work { param($c) $pl=Get-YumNetworkPlace; $tun=@(Get-YumVpnTunnels); $vst=Get-YumVpnState; [pscustomobject]@{Net=@(New-YumVpnRows -Place $pl -Tunnels $tun -Conn $c -HomeOrgs @($vst.HomeOrgs) -HomeDns @($vst.HomeDns));App=@(Get-YumVpnStatus)} } -Done {
-            param($st,$res) $r=$res | Select-Object -Last 1; if($r){ $st.Net=@($r.Net | Where-Object { $null -ne $_ }); $st.VpnApp=@($r.App | Where-Object { $null -ne $_ }) }; Update-YumSecurityList -State $st
-        }
+        Start-YumVpnNetworkLoad -State $State
         Start-YumSecurityJob -State $State -Work { param($a) @(New-YumHostsBlockRow) } -Done { param($st,$res) $st.AdBlock=@($res | Where-Object { $null -ne $_ }); Update-YumSecurityList -State $st }   # 5.28.4
         Start-YumSecurityJob -State $State -Work { param($a) @(New-YumDnsRow) } -Done { param($st,$res) if(-not @($st['Dns']).Count -or [string]@($st['Dns'])[0].Action -ne 'dnsset'){ $st.Dns=@($res | Where-Object { $null -ne $_ }) }; Update-YumSecurityList -State $st }
         return
@@ -1851,14 +1892,8 @@ function Show-YumVpn {
         Start-YumSecurityLoad -State $state
         # 5.28.5: while a tunnel is on, re-read it every 30 s (quietly, off the window's thread), so "VPN not working"
         # shows when the server stops answering - the page used to keep saying "Connected" until it was reopened.
-        $live=New-Object System.Windows.Threading.DispatcherTimer; $live.Interval=[TimeSpan]::FromSeconds(30); $live.Tag=$state
-        $live.Add_Tick({param($s,$e) try{
-            $st=$s.Tag
-            if(-not $st.Window.IsVisible -or $st['WgLiveBusy'] -or $st['WgConnectingNow']){ return }
-            if(-not @($st['Wg'] | Where-Object { $null -ne $_ -and [string]$_.Action -eq 'wgdisconnect' }).Count){ return }
-            $st['WgLiveBusy']=$true
-            Start-YumSecurityJob -State $st -Quiet -Work { param($a) @(New-YumWireGuardRows) } -Done { param($st2,$res) $st2['WgLiveBusy']=$false; $rows=@($res | Where-Object { $null -ne $_ }); if($rows.Count){ $st2.Wg=$rows; Update-YumSecurityList -State $st2 } }
-        }catch{ try{ $s.Tag['WgLiveBusy']=$false }catch{} } })
+        $live=New-Object System.Windows.Threading.DispatcherTimer; $live.Interval=[TimeSpan]::FromSeconds(5); $live.Tag=$state   # 5.29.3: 5 s, Invoke-YumVpnLiveTick decides what is due
+        $live.Add_Tick({param($s,$e) try{ Invoke-YumVpnLiveTick -State $s.Tag }catch{ try{ $s.Tag['WgLiveBusy']=$false; if(-not $s.Tag['LiveErrorLogged']){ $s.Tag['LiveErrorLogged']=$true; Write-YumLogException -Context 'VPN page re-check failed' -Exception $_.Exception } }catch{} } })
         $live.Start(); $state['WgLiveTimer']=$live
         $window.Add_Closed({param($s,$e) try{ $s.Tag['WgLiveTimer'].Stop() }catch{} })
         if(-not (Enter-YumPage -Key 'Vpn' -Window $window -Persistent)){

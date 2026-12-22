@@ -243,6 +243,20 @@ function Get-YumVpnAdapterKind {
     return ''
 }
 
+function Get-YumNetworkSeen {
+    # 5.29.3 (Q-043): which connections are up and which one websites use, as one text. The VPN page compares it with the last
+    # one: when another VPN app goes on or off, it reads its lines again. Kept in memory only. A connected UDP socket sends
+    # nothing; Windows only says which address it would use.
+    $up=@(); $web=''
+    try{ $up=@([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { [string]$_.OperationalStatus -eq 'Up' } | ForEach-Object { '{0}/{1}' -f $_.Id,$_.Name } | Sort-Object) }catch{ return '' }
+    $s=$null
+    try{
+        $s=New-Object Net.Sockets.Socket([Net.Sockets.AddressFamily]::InterNetwork,[Net.Sockets.SocketType]::Dgram,[Net.Sockets.ProtocolType]::Udp)
+        $s.Connect('1.1.1.1',53); $web=[string]$s.LocalEndPoint.Address
+    }catch{}finally{ if($null -ne $s){ $s.Dispose() } }
+    return ((@($up)+@($web)) -join '|')
+}
+
 function Get-YumVpnStatus {
     # Connected VPN tunnels (any brand) and VPN apps installed but not connected.
     # 5.28.6 (GitHub #38): -Adapters (@{Name;Description;Type}) and -Programs let the tests pass their own. Tailscale /
