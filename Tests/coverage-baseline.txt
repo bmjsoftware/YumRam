@@ -111,7 +111,6 @@ Get-YumOpenCacheApps
 Test-YumDiskAutoCleanDue
 # Core\Dns.ps1
 Get-YumDnsBenchmark
-Get-YumDnsUndoPath
 Get-YumHostsPath
 # Core\Duplicates.ps1
 Get-YumDuplicateSkipNames
@@ -292,7 +291,6 @@ Get-YumProgramAiSummary
 Get-YumProgramInfoCachePath
 Get-YumProgramMainExe
 Get-YumStoreApps
-Get-YumUninstallBackupDirectory
 Initialize-YumLockCheckType
 New-YumRunLeftoverRow
 New-YumTaskLeftoverRow
@@ -449,7 +447,6 @@ Get-YumUiSnapshot
 Set-YumGraphRange
 Start-YumApplicationUi
 Start-YumFirstIntelligenceScan
-Stop-YumSingleInstance
 Test-YumAdministrator
 Update-YumAutoUpdate
 Update-YumCleanupResultUI
@@ -522,7 +519,6 @@ Get-YumHexLuminance
 Get-YumWindowsThemeInfo
 New-YumAccentRoles
 New-YumToneRoles
-Restart-YumApp
 # UI\Tray.ps1
 Hide-YumToTray
 Invoke-YumCloseToBackground

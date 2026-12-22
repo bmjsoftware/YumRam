@@ -41,9 +41,11 @@ Test-Section 'Ransomware guard row' {
         Assert-That ([string]$rg.Action -eq 'ransomon' -and [string]$rg.ActionText -eq 'Turn on ransomware guard') ('Off: one Turn on button ({0} / {1}).' -f $rg.Action,$rg.ActionText)
         Assert-That ("$($rg.Text) $($rg.Advice)" -notmatch '(?i)\bor off\b|turn (it )?off|switch (it )?off') ('The wording never suggests turning it off: {0} {1}' -f $rg.Text,$rg.Advice)
         $script:Yum.Config['RansomGuard']=$true
+        # 5.29.3: "on" needs the running guard, not only the setting (a stand-in here).
+        $script:Yum['RansomGuardObject']=[pscustomobject]@{Running=$true;Health='Healthy';Folders=(New-Object System.Collections.ArrayList);Decoys=@();IncidentCount=0;DecoyRestores=0}
         $on=@(Get-YumSecurityChecks | Where-Object { $_.Name -eq 'Ransomware guard' })[0]
         Assert-That (-not [string]$on.Action -and $on.State -eq 'Good') 'On: no button.'
-    } finally { $script:Yum.Config['RansomGuard']=$keep }
+    } finally { $script:Yum.Config['RansomGuard']=$keep; $script:Yum['RansomGuardObject']=$null }
     $sp=Read-RepoFile 'UI\SecurityPage.ps1'; $act=Get-FunctionText $sp 'Invoke-YumSecurityAction'
     Assert-That ($act -match "'ransomon' \{\s+[^\r\n]*\s+Enable-YumRansomGuard") 'The button runs Enable-YumRansomGuard.'
     Assert-That ($sp -match 'RansomGuardBox\.Add_Click\(\{[^\r\n]*if\(\$on\)\{ Enable-YumRansomGuard \}') 'The tick box under Scanner settings uses the same Enable-YumRansomGuard.'
