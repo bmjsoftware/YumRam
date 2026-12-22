@@ -40,6 +40,80 @@ function New-YumSecurityRow {
     [pscustomobject]@{Area=$Area;Name=$Name;State=$State;Text=$Text;Advice=$Advice;Action=$Action;ActionText=$ActionText;Data=$Data;StateText=$StateText}
 }
 
+
+# ------------------------------------------------------------------ 5.29.3 (Q-021): what is really running, not what is switched on
+# The Security page said "On" from the settings alone, also when the guard had never started. These read the real state.
+# YUMRAM's window leaves the time of its timer's last turn in $script:Yum['WindowTickUtc'] (UI\MainWindow.ps1); the
+# controller leaves LastGuardTick; the ransomware guard itself is in $script:Yum['RansomGuardObject'].
+function Test-YumWindowTimerStopped {
+    # $true: this is YUMRAM with its window, and the window's regular timer has not had a turn for over 90 seconds.
+    # A turn that is still going on (a question it opened waits for an answer) is not a stopped timer.
+    if($null -eq $script:Yum['UiTimer'] -or $null -eq $script:Yum['WindowTickUtc'] -or [bool]$script:Yum['WindowTickBusy']){ return $false }
+    return (([datetime]::UtcNow-[datetime]$script:Yum['WindowTickUtc']).TotalSeconds -gt 90)
+}
+function Get-YumAppAgeSeconds { try{ return ((Get-Date)-[Diagnostics.Process]::GetCurrentProcess().StartTime).TotalSeconds }catch{ return 9999.0 } }
+function Test-YumNamedLock {
+    # $true when another program (or this one) holds that named lock open now. No access to it also means it is there.
+    param([string]$Name,[switch]$Semaphore)
+    $h=$null
+    try{
+        $there=$(if($Semaphore){ [Threading.Semaphore]::TryOpenExisting($Name,[ref]$h) }else{ [Threading.Mutex]::TryOpenExisting($Name,[ref]$h) })
+        if($h){ $h.Dispose() }
+        return [bool]$there
+    }catch [UnauthorizedAccessException]{ return $true }catch{ return $false }
+}
+function Get-YumRealtimeState {
+    # YUMRAM's own real-time check: Off / On / ProgramsOnly (new-file check switched off) / Starting / FilesStopped /
+    # Stopped, and from the command line, where nothing runs in this process: AppClosed / AppOpen.
+    if($script:Yum.Config['GuardEnabled'] -eq $false){ return 'Off' }
+    $files=($script:Yum.Config['GuardFiles'] -ne $false)
+    $last=[datetime]::MinValue; try{ $last=[datetime]$script:Yum['LastGuardTick'] }catch{}
+    $idle=((Get-Date)-$last).TotalSeconds
+    $watching=$false; try{ $fg=$script:Yum['FileGuard']; $watching=($null -ne $fg -and $null -ne $fg.Watch -and @($fg.Watch.Folders).Count -gt 0) }catch{}
+    if($idle -le 180 -and ($watching -or -not $files)){ return $(if($files){'On'}else{'ProgramsOnly'}) }
+    if($null -eq $script:Yum['UiTimer']){ return $(if(Test-YumNamedLock -Name 'Local\YUMRAM-V5-SingleInstance'){'AppOpen'}else{'AppClosed'}) }
+    $new=((Get-YumAppAgeSeconds) -lt 60)
+    if(-not $new -and $null -ne $script:Yum['GuardOnAt']){ $new=(((Get-Date)-[datetime]$script:Yum['GuardOnAt']).TotalSeconds -lt 30) }   # switched on just now
+    if($new){ return 'Starting' }
+    return $(if($idle -le 180){'FilesStopped'}else{'Stopped'})
+}
+function Get-YumRealtimeStateText {
+    # The sentence for each state that is not Off / On / ProgramsOnly.
+    param([string]$State)
+    switch($State){
+        'Starting'     { 'Starting: YUMRAM''s own antivirus begins to check within a minute.' }
+        'FilesStopped' { 'Only partly running: programs are checked as they start, but YUMRAM''s own antivirus is not checking new files as they arrive. Press Restart YUMRAM.' }
+        'Stopped'      { 'Not running: YUMRAM''s own antivirus is switched on, but it has stopped checking. Press Restart YUMRAM.' }
+        'AppClosed'    { 'Not running: YUMRAM is closed, so YUMRAM''s own antivirus checks nothing. It runs while YUMRAM is open.' }
+        'AppOpen'      { 'Switched on: YUMRAM''s own antivirus checks new files and programs while YUMRAM is open. Its Security page shows whether it is running right now.' }
+        default        { '' }
+    }
+}
+function New-YumRansomGuardRow {
+    # The "Ransomware guard" line: "On" only when the guard is really running.
+    param($Status=(Get-YumRansomGuardStatus),[object]$Problem=$script:Yum['RansomGuardProblem'],[bool]$TimerStopped=(Test-YumWindowTimerStopped))
+    $advice='Ransomware usually locks every file it can reach, the decoys too. When a program locks a decoy file, YUMRAM pauses that program within moments and asks you what to do.'
+    $what='hidden decoy files in Documents, Desktop and Pictures. A program that locks them is paused within moments and you choose what happens.'
+    $restart='Press Restart YUMRAM.'
+    if(-not $Status.On){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' 'Off: there are no decoy files in Documents, Desktop and Pictures, so a program that starts locking your files is not paused.' $advice 'ransomon' 'Turn on ransomware guard') }
+    if($Status.Running){
+        if($TimerStopped){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' ('Running, but the part of YUMRAM that asks you what to do has stopped. '+$restart) $advice 'restartapp' 'Restart YUMRAM') }
+        $bad=@($Status.Folders | Where-Object { $_.State -in 'Degraded','Unavailable' })
+        if($bad.Count){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' ('Running, but changes can be missed right now in {0} ({1}).' -f $bad[0].Folder,([string]$bad[0].Detail).TrimEnd('.')) $advice) }
+        return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Good' ('On: '+$what) $advice)
+    }
+    $elsewhere=Test-YumNamedLock -Name 'Local\YUMRAM-RansomGuard' -Semaphore
+    if($null -eq $script:Yum['UiTimer']){   # the command line: the guard runs in YUMRAM's window, not here
+        if($elsewhere){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Good' ('On: '+$what) $advice) }
+        return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' 'Not running: it is switched on, but it runs only while YUMRAM is open.' $advice)
+    }
+    if($elsewhere -and [string]$Problem -eq 'another'){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Good' ('On, in your other YUMRAM window: '+$what) $advice) }
+    if($TimerStopped){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' ('Not running: the part of YUMRAM that starts it has stopped. '+$restart) $advice 'restartapp' 'Restart YUMRAM') }
+    if([string]$Problem -eq 'another'){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' 'Not running: another YUMRAM window ran it and has closed. This one takes over within 10 minutes, or right away with the button.' $advice 'ransomon' 'Start it now') }
+    if([string]$Problem){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' ('Not running: {0}. YUMRAM tries again every 10 minutes.' -f ([string]$Problem).TrimEnd('.')) $advice 'ransomon' 'Try again now') }
+    if(Test-YumRansomGuardLate){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' 'Not running: it did not start. Press Start it now.' $advice 'ransomon' 'Start it now') }
+    return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Info' 'Starting: it comes on about 20 seconds after YUMRAM opens.' $advice -StateText 'Starting')
+}
 function ConvertFrom-YumProductState {
     # Windows Security Center productState: bits 12-15 scanner on (1 or 3), bits 4-7 definitions out of date.
     param([uint32]$State)
@@ -59,17 +133,14 @@ function Get-YumAntivirusProducts {
     return $out
 }
 
-function Get-YumSecurityChecks {
-    # The status rows. Read-only, ~1-3 s (runs in the background). Works without administrator; a few details need it.
-    $rows=New-Object System.Collections.Generic.List[object]
-    # 5.27.5: inline check - the Security page's background runspace does not load Core\Native.ps1, so
-    # Test-YumIsElevated was missing there and the exclusions line never showed, even as administrator.
-    $admin=$false; try{ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }catch{}
+function New-YumAntivirusRow {
+    # The "Antivirus" line. 5.29.3 (Q-021): its own function, so an open Security page can renew it without the slow checks.
+    param([object[]]$Products=@())
     # 5.28.8 (group 7, 1b): YUMRAM Guard counts as the antivirus - Bad (the red warning bar) only when it is off and no other
     # antivirus is on; the button says what it does: Turn on protection (turning on is safe, so no question first).
     # --- Antivirus: YUMRAM's own (5.28.7, user: "do it itself") - real-time file check + program check (YUMRAM Guard),
     # the scanner and the ransomware guard. Other antivirus programs registered with Windows are listed, never offered.
-    $av=@(Get-YumAntivirusProducts)
+    $av=@($Products | Where-Object { $null -ne $_ })
     $on=@($av | Where-Object On)
     $yOn=($script:Yum.Config['GuardEnabled'] -ne $false -and $script:Yum.Config['GuardFiles'] -ne $false)
     # 5.28.7 (QA #45): say which part is off. GuardEnabled is the master switch (off = nothing is checked, Guard.ps1);
@@ -80,25 +151,47 @@ function Get-YumSecurityChecks {
     $names=@($on | ForEach-Object { if($_.IsMicrosoft){'Microsoft Defender (built into Windows)'}else{$_.Name} })
     $also=$(if($names.Count){' Also on: {0}.{1}' -f ($names -join ', '),$(if($stale.Count){' Its virus list is out of date - open it and update.'}else{''})}else{''})
     $clash=$(if($third.Count -gt 1){' Two other real-time antivirus programs fight each other and slow the PC - keep one.'}else{''})
-    if($yOn){
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($clash -or $stale.Count){'Warning'}else{'Good'}) ('On: YUMRAM''s own antivirus checks new files as they arrive and programs as they start.'+$also+$clash) $script:YumSecurityAdvice.Antivirus))
+    # 5.29.3 (Q-021): switched on is not the same as running (Get-YumRealtimeState).
+    $rt=Get-YumRealtimeState
+    if($yOn -and $rt -eq 'On' -and (Test-YumWindowTimerStopped)){
+        return (New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ('YUMRAM''s own antivirus is checking, but the part of YUMRAM that shows its warnings has stopped. Press Restart YUMRAM.'+$also+$clash) $script:YumSecurityAdvice.Antivirus 'restartapp' 'Restart YUMRAM')
+    } elseif($yOn -and $rt -ne 'On'){
+        $st=switch($rt){ 'Starting'{'Info'} 'AppOpen'{$(if($clash -or $stale.Count){'Warning'}else{'Good'})} 'AppClosed'{'Warning'} default{$(if($on.Count){'Warning'}else{'Bad'})} }
+        return (New-YumSecurityRow 'Protection' 'Antivirus' $st ((Get-YumRealtimeStateText -State $rt)+$also+$clash) $script:YumSecurityAdvice.Antivirus $(if($rt -in 'Stopped','FilesStopped'){'restartapp'}else{''}) $(if($rt -in 'Stopped','FilesStopped'){'Restart YUMRAM'}else{''}) -StateText $(if($rt -eq 'Starting'){'Starting'}else{''}))
+    } elseif($yOn){
+        return (New-YumSecurityRow 'Protection' 'Antivirus' $(if($clash -or $stale.Count){'Warning'}else{'Good'}) ('On: YUMRAM''s own antivirus checks new files as they arrive and programs as they start.'+$also+$clash) $script:YumSecurityAdvice.Antivirus)
     } elseif($on.Count){
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ($yOffPart+$also+$clash) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
+        return (New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ($yOffPart+$also+$clash) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection')
     } else {
         # 5.28.9 (TODO 170): the red row counts YUMRAM's own protection and its one button turns it on (the 'guardon' action).
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($yOffPart -like '*real-time protection is off.'){'Bad'}else{'Warning'}) $(if($yOffPart -like '*real-time protection is off.'){'YUMRAM''s own real-time protection is off: new files are not checked as they arrive, and programs are not checked as they start.'}else{$yOffPart}) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
+        return (New-YumSecurityRow 'Protection' 'Antivirus' $(if($yOffPart -like '*real-time protection is off.'){'Bad'}else{'Warning'}) $(if($yOffPart -like '*real-time protection is off.'){'YUMRAM''s own real-time protection is off: new files are not checked as they arrive, and programs are not checked as they start.'}else{$yOffPart}) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection')
     }
+}
+
+function Get-YumSecurityChecks {
+    # The status rows. Read-only, ~1-3 s (runs in the background). Works without administrator; a few details need it.
+    $rows=New-Object System.Collections.Generic.List[object]
+    # 5.27.5: inline check - the Security page's background runspace does not load Core\Native.ps1, so
+    # Test-YumIsElevated was missing there and the exclusions line never showed, even as administrator.
+    $admin=$false; try{ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }catch{}
+    # Kept for New-YumAntivirusRow on an open Security page.
+    $script:Yum['AvProducts']=@(Get-YumAntivirusProducts)
+    [void]$rows.Add((New-YumAntivirusRow -Products @($script:Yum['AvProducts'])))
     # 5.28.8 (QA): no Microsoft Defender rows any more (real-time scanning, tamper protection, PUA, folder lock, boost,
     # exclusions) - YUMRAM is the antivirus (Defender and ClamAV retired 2026-12-06). Defender, when on, is named in the
     # Antivirus line above; a boost YUMRAM made earlier can still be undone (Get-YumDefenderUndoRow, UI\SecurityPage.ps1).
     # 5.27.9: YUMRAM's own ransomware guard (Core\RansomGuard.ps1).
     # 5.28.9 (TODO 170): off has its own Turn on button (the 'ransomon' action, Enable-YumRansomGuard).
-    try{ $rgOn=(Test-YumRansomGuardOn); [void]$rows.Add((New-YumSecurityRow 'Protection' 'Ransomware guard' $(if($rgOn){'Good'}else{'Warning'}) $(if($rgOn){'On: hidden decoy files in Documents, Desktop and Pictures. A program that locks them is paused within moments and you choose what happens.'}else{'Off: there are no decoy files in Documents, Desktop and Pictures, so a program that starts locking your files is not paused.'}) 'Ransomware usually locks every file it can reach, the decoys too. When a program locks a decoy file, YUMRAM pauses that program within moments and asks you what to do.' $(if($rgOn){''}else{'ransomon'}) $(if($rgOn){''}else{'Turn on ransomware guard'}))) }catch{}
+    # 5.29.3 (Q-021): "On" only when the guard is really running (New-YumRansomGuardRow).
+    try{ [void]$rows.Add((New-YumRansomGuardRow)) }catch{}
     # --- Firewall
     try{
         $fw=@(Get-NetFirewallProfile -ErrorAction Stop)
         $off=@($fw | Where-Object { -not $_.Enabled } | ForEach-Object { [string]$_.Name })
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' $(if($off.Count){'Bad'}else{'Good'}) $(if($off.Count){'Off for: '+($off -join ', ')+'.'}else{'On for every network (home, work and public Wi-Fi).'}) $(if($off.Count){'Turn it back on - it blocks attacks from the network.'}else{''}) 'open:windowsdefender://network' 'Open firewall settings'))
+        # 5.29.3: the switches say "on" even when the firewall's service has been stopped, and then nothing is blocked.
+        $svc=$null; try{ $svc=[string](Get-Service -Name MpsSvc -ErrorAction Stop).Status }catch{}
+        if(-not $off.Count -and $svc -and $svc -ne 'Running'){ [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' 'Bad' 'Not running: it is switched on, but Windows'' firewall service is stopped.' 'Restart the PC. If it says this again, open the firewall settings: they show what is wrong.' 'open:windowsdefender://network' 'Open firewall settings')) } else {
+        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' $(if($off.Count){'Bad'}else{'Good'}) $(if($off.Count){'Off for: '+($off -join ', ')+'.'}else{'On for every network (home, work and public Wi-Fi).'}) $(if($off.Count){'Turn it back on - it blocks attacks from the network.'}else{''}) 'open:windowsdefender://network' 'Open firewall settings')) }
     }catch{}
     # --- Administrator prompts
     try{
@@ -120,7 +213,9 @@ function Get-YumSecurityChecks {
     try{
         $hv=Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -ErrorAction SilentlyContinue
         $on2=($null -ne $hv -and [int]$hv.Enabled -eq 1)
-        [void]$rows.Add((New-YumSecurityRow 'Windows' 'Memory integrity (core isolation)' 'Info' $(if($on2){'On.'}else{'Off.'}) 'Your call. It makes kernel malware harder, but it also blocks undervolting / overclocking tools such as ThrottleStop and some old drivers. If you tune your CPU or GPU, leaving it off is normal.' 'open:windowsdefender://coreisolation' 'Open the setting'))
+        # 5.29.3: switched on is not yet running (it starts at the next restart, and not at all on some PCs).
+        $live=$null; if($on2){ try{ $live=(@((Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -OperationTimeoutSec 10 -ErrorAction Stop).SecurityServicesRunning) -contains 2) }catch{} }
+        [void]$rows.Add((New-YumSecurityRow 'Windows' 'Memory integrity (core isolation)' 'Info' $(if(-not $on2){'Off.'}elseif($null -eq $live){'Switched on. Windows did not say whether it is running.'}elseif($live){'On.'}else{'Switched on, but not running. It starts after Windows restarts, if this PC can use it.'}) 'Your call. It makes kernel malware harder, but it also blocks undervolting / overclocking tools such as ThrottleStop and some old drivers. If you tune your CPU or GPU, leaving it off is normal.' 'open:windowsdefender://coreisolation' 'Open the setting'))
     }catch{}
     # --- Network exposure
     try{ $rdp=[int](Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop).fDenyTSConnections
@@ -148,15 +243,71 @@ function Get-YumVpnAdapterKind {
     return ''
 }
 
-function Get-YumVpnStatus {
-    # Connected VPN tunnels (any brand) and VPN apps installed but not connected.
+function Get-YumNetworkSeen {
+    # 5.29.3 (Q-043): which connections are up and which one websites use, as one text. The VPN page compares it with the last
+    # one: when another VPN app goes on or off, it reads its lines again. Kept in memory only. A connected UDP socket sends
+    # nothing; Windows only says which address it would use.
+    $up=@(); $web=''
+    try{ $up=@([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { [string]$_.OperationalStatus -eq 'Up' } | ForEach-Object { '{0}/{1}' -f $_.Id,$_.Name } | Sort-Object) }catch{ return '' }
+    $s=$null
+    try{
+        $s=New-Object Net.Sockets.Socket([Net.Sockets.AddressFamily]::InterNetwork,[Net.Sockets.SocketType]::Dgram,[Net.Sockets.ProtocolType]::Udp)
+        $s.Connect('1.1.1.1',53); $web=[string]$s.LocalEndPoint.Address
+    }catch{}finally{ if($null -ne $s){ $s.Dispose() } }
+    return ((@($up)+@($web)) -join '|')
+}
+
+function Get-YumWebSources {
+    # 5.29.3 (Q-109): the PC's own address Windows would use for websites, asked for a few addresses spread over the internet
+    # (some VPNs carry only part of it). A connected UDP socket sends nothing. V6 is '' when there is no IPv6 way out.
+    $ask={ param([Net.Sockets.AddressFamily]$Family,[string]$To)
+        $s=$null
+        try{ $s=New-Object Net.Sockets.Socket($Family,[Net.Sockets.SocketType]::Dgram,[Net.Sockets.ProtocolType]::Udp); $s.Connect($To,443); ([string]$s.LocalEndPoint.Address -split '%')[0] }catch{ '' }finally{ if($null -ne $s){ $s.Dispose() } }
+    }
+    $v4=@(foreach($to in '23.1.1.1','52.1.1.1','104.16.1.1','142.250.1.1','151.101.1.1','199.1.1.1'){ & $ask ([Net.Sockets.AddressFamily]::InterNetwork) $to })
+    return [pscustomobject]@{V4=@($v4 | Where-Object { $_ });V6=[string](& $ask ([Net.Sockets.AddressFamily]::InterNetworkV6) '2606:4700:4700::1111')}
+}
+
+function Get-YumUpAdapters {
+    # The connections that are up, with their own addresses.
+    return @(foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
+        if([string]$n.OperationalStatus -ne 'Up'){ continue }
+        $ip=$null; try{ $ip=$n.GetIPProperties() }catch{}
+        [pscustomobject]@{Name=[string]$n.Name;Description=[string]$n.Description;Type=[string]$n.NetworkInterfaceType;Addresses=@(if($ip){ $ip.UnicastAddresses | ForEach-Object { ([string]$_.Address -split '%')[0] } })}
+    })
+}
+
+function Get-YumVpnReach {
+    # Pure (tested): do websites go through a VPN that is up? 'All', 'Part', 'None', 'Unknown', or 'AllButIPv6': IPv4 goes
+    # through it, and IPv6 has a way around it. '' = no VPN is up.
+    param([object[]]$Adapters,$Sources)
+    $vpn=@($Adapters | Where-Object { $null -ne $_ -and (Get-YumVpnAdapterKind -Text ('{0} {1}' -f $_.Name,$_.Description) -Type ([string]$_.Type)) -eq 'Vpn' })
+    if(-not $vpn.Count){ return '' }
+    $own=@($vpn | ForEach-Object { if($_.PSObject.Properties['Addresses']){ $_.Addresses } } | Where-Object { $_ })
+    $v4=@(if($null -ne $Sources){ $Sources.V4 | Where-Object { $_ } })
+    if(-not $own.Count -or -not $v4.Count){ return 'Unknown' }
+    $through=@($v4 | Where-Object { $own -contains $_ }).Count
+    if($through -eq 0){ return 'None' }
+    if($through -lt $v4.Count){ return 'Part' }
+    if([string]$Sources.V6 -and $own -notcontains [string]$Sources.V6){ return 'AllButIPv6' }
+    return 'All'
+}
+
+function Get-YumVpnWebReach { try{ return (Get-YumVpnReach -Adapters @(Get-YumUpAdapters) -Sources (Get-YumWebSources)) }catch{ return 'Unknown' } }
+
+function Get-YumVpnStatus {    # Connected VPN tunnels (any brand) and VPN apps installed but not connected.
     # 5.28.6 (GitHub #38): -Adapters (@{Name;Description;Type}) and -Programs let the tests pass their own. Tailscale /
     # ZeroTier alone are an Info line (a private network), never "Connected".
-    param([object[]]$Adapters=$null,[object[]]$Programs=$null)
+    # 5.29.3 (Q-109): a VPN that is up is Good only when websites really go through it (a work VPN carries only work).
+    # -Sources: see Get-YumWebSources; made-up adapters without it are only named, not judged. -Conn: the last connection check -
+    # when it found no IPv6, nothing goes around the VPN that way.
+    param([object[]]$Adapters=$null,[object[]]$Programs=$null,$Sources=$null,$Conn=$null)
     $rows=@()
-    $up=@(); $priv=@()
+    $up=@(); $priv=@(); $reach='All'
     try{
-        if($null -eq $Adapters){ $Adapters=@([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { [string]$_.OperationalStatus -eq 'Up' } | ForEach-Object { [pscustomobject]@{Name=[string]$_.Name;Description=[string]$_.Description;Type=[string]$_.NetworkInterfaceType} }) }
+        if($null -eq $Adapters){ $Adapters=@(Get-YumUpAdapters); if($null -eq $Sources){ $Sources=Get-YumWebSources } }
+        if($null -ne $Sources){ $reach=Get-YumVpnReach -Adapters $Adapters -Sources $Sources }
+        if($reach -eq 'AllButIPv6' -and $null -ne $Conn -and $Conn.PSObject.Properties['Ip6'] -and [bool]$Conn.Ok -and -not [string]$Conn.Ip6){ $reach='All' }
         foreach($n in @($Adapters)){
             $t=('{0} {1}' -f $n.Name,$n.Description)
             switch(Get-YumVpnAdapterKind -Text $t -Type ([string]$n.Type)){
@@ -171,7 +322,15 @@ function Get-YumVpnStatus {
     try{ if($null -eq $Programs){ $Programs=@(Get-YumInstalledPrograms) }; foreach($p in @($Programs)){ foreach($v in $script:YumSecurityVpnApps){ if([string]$p.Name -match $v.M){ $apps+=[pscustomobject]@{Name=$v.N;Exe=[string]$p.DisplayIcon;Location=[string]$p.InstallLocation} } } } }catch{}
     $apps=@($apps | Sort-Object Name -Unique)
     if($up.Count){
-        $rows+=New-YumSecurityRow 'Network' 'VPN' 'Good' ('Connected: {0}.' -f (($up | Select-Object -Unique) -join ', ')) $script:YumSecurityAdvice.Vpn
+        $names=(($up | Select-Object -Unique) -join ', ')
+        $say=$(switch($reach){
+            'Part'{ @('Info','Part of traffic',' Only part of what this PC sends goes through it. Some websites use your normal connection.') }
+            'None'{ @('Info','Not for websites',' Websites do not go through it, they use your normal connection. That is usual for a work or school VPN.') }
+            'AllButIPv6'{ @('Info','Check IPv6',' Websites go through it, but this PC also has an IPv6 connection beside it. Many VPN apps block that themselves. Press "Check my connection" to be sure.') }
+            'Unknown'{ @('Info','Not sure',' YUMRAM could not see whether websites go through it. Press "Check my connection".') }
+            default{ @('Good','Good','') }
+        })
+        $rows+=New-YumSecurityRow 'Network' 'VPN' $say[0] (('Connected: {0}.' -f $names)+$say[2]) $script:YumSecurityAdvice.Vpn -StateText $say[1] -Data ([pscustomobject]@{Reach=$reach})
     } elseif($apps.Count){
         $rows+=New-YumSecurityRow 'Network' 'VPN' 'Info' (('Not connected. {0} is installed too.' -f (($apps | ForEach-Object Name) -join ', '))+$privNote) ('Connect on public Wi-Fi (cafés, hotels, airports) or whenever you want privacy. '+$script:YumSecurityAdvice.Vpn) 'openvpn' 'Open YUMRAM VPN ›'
     } elseif($priv.Count){

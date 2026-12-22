@@ -76,7 +76,7 @@ $w=$ww.IndexOf('-Work {'); $before=$ww.Substring(0,$w)
 Assert-That ($w -gt 0 -and $before -notmatch 'Invoke-YumWireGuardAutoConnect|Set-YumWireGuardTunnelState|Wait-YumWireGuardTraffic|Get-YumNetworkPlace') 'The open-Wi-Fi look never connects or waits on the window thread.'
 Assert-That ($ww -match 'Get-YumRealNetworkSig' -and $ww -notmatch 'GetAllNetworkInterfaces' -and $ww -match 'Test-YumVpnAutoHeld' -and $ww -match 'Test-YumVpnAutoRetryDue') 'The watch uses the real network, the hold and the back-off.'
 $cw=Get-FunctionText $sp 'Complete-YumOpenWifiWatch'
-Assert-That ($cw -match 'Register-YumVpnAutoFailure' -and @([regex]::Matches($cw,'Show-YumTrayNotice')).Count -eq 3) 'Notices: connected, gave up (once), open Wi-Fi warning - nothing on the first failure.'
+Assert-That ($cw -match 'Register-YumVpnAutoFailure' -and @([regex]::Matches($cw,'Show-YumTrayNotice')).Count -eq 4) 'Notices: connected, gave up (once), a game holds the VPN back (5.29.3, Q-107), open Wi-Fi warning - nothing on the first failure.'
 $con=$sp.Substring($sp.IndexOf("{ `$_ -in 'wgconnect','wgdisconnect' } {")); $con=$con.Substring(0,$con.IndexOf("'wgremove'"))
 Assert-That ($con -match "if\(-not \`$c\)\{ Set-YumVpnAutoHold -Why 'off' \}" -and $con -match "Set-YumVpnAutoHold -Why 'failed'") 'Turning off by hand, or a server that did not answer, holds this network.'
 Assert-That ((Get-FunctionText $sp 'Invoke-YumSecurityAction') -match 'Clear-YumVpnAutoHold' -and $sp -match 'if\(\$s\.IsChecked\)\{ Clear-YumVpnAutoHold') 'Switching auto-connect on clears the hold.'

@@ -246,6 +246,29 @@ function ConvertTo-YumVpnErrorText {
     return 'The VPN could not start. Press Connect to try again; if it keeps happening, restart the PC.'
 }
 
+function Get-YumTunnelReach {
+    # 5.29.3 (Q-044): how much of this PC's traffic a tunnel carries. The VPN page said "You're protected. Everything this PC
+    # sends is encrypted" for a work or home file that carries one network only. YUMRAM's engine has the kill switch on exactly
+    # when the tunnel takes everything; the WireGuard app also leaves it off for some tunnels that do, so there it is unknown.
+    # Pure (tested): 'All', 'Part' or 'Unknown'.
+    param($Tunnel)
+    try{
+        if([bool]$Tunnel.KillSwitch){ return 'All' }
+        if([string]$Tunnel.Engine -eq 'YUMRAM'){ return 'Part' }
+    }catch{}
+    return 'Unknown'
+}
+
+function Get-YumTunnelReachText {
+    # The sentence under "connected" on the VPN page, for each answer of Get-YumTunnelReach.
+    param([string]$Reach)
+    switch($Reach){
+        'All' { 'Everything this PC sends is encrypted. Websites see the VPN''s address, not yours.' }
+        'Part' { 'Only traffic to this VPN''s own network (for example work or home) goes through it. Everything else, usually websites too, uses your normal connection.' }
+        default { 'What goes through this VPN is encrypted. Its kill switch is off, so some traffic can go around it.' }
+    }
+}
+
 function Get-YumTunnelLiveness {
     # 5.28.4 (GitHub #11): "Connected" only while the server really answers. WireGuard renews its handshake at least
     # every 2 minutes while the tunnel is used (YUMRAM's engine writes the time every 3 s), so no answer for 5 minutes,
