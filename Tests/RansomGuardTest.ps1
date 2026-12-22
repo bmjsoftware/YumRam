@@ -80,7 +80,7 @@ $l=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs')); f
 $s=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Security.ps1')); Assert-That ($s -match "'Ransomware guard'") 'The Security list shows the guard.'
 # 5.28.4 (GitHub #11): on but not running is never shown as on - starting, another window, or the reason it failed.
 Assert-That ((Get-YumRansomGuardOffText -Problem $null -Started (Get-Date)) -match 'starting') 'Just switched on: starting.'
-Assert-That ((Get-YumRansomGuardOffText -Problem 'another' -Started (Get-Date).AddMinutes(-5)) -match 'other YUMRAM window') 'Another copy guards.'
+Assert-That ((Get-YumRansomGuardOffText -Problem 'another' -Started (Get-Date).AddMinutes(-5) -Elsewhere $true) -match 'other YUMRAM window') 'Another copy guards.'
 Assert-That ((Get-YumRansomGuardOffText -Problem 'Access is denied.' -Started (Get-Date).AddMinutes(-5)) -match 'NOT running \(Access is denied\) - YUMRAM tries again') 'A failed start says why and that it retries.'
-$sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1')); Assert-That ($sp.Contains('else{ Get-YumRansomGuardOffText })')) 'The Security page shows it.'
+$sp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1')); Assert-That ($sp.Contains('$rg=Get-YumRansomGuardLineText') -and $sp -match '(?s)function Get-YumRansomGuardLineText \{.{0,400}return \(Get-YumRansomGuardOffText\)') 'The Security page shows it (5.29.3: ProtectionStateTest looks at the real page).'
 Write-Host 'RansomGuardTest passed (decoys, one guard per user, locker found and paused, rename burst, safe processes, not-running state).'

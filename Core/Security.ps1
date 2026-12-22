@@ -40,6 +40,80 @@ function New-YumSecurityRow {
     [pscustomobject]@{Area=$Area;Name=$Name;State=$State;Text=$Text;Advice=$Advice;Action=$Action;ActionText=$ActionText;Data=$Data;StateText=$StateText}
 }
 
+
+# ------------------------------------------------------------------ 5.29.3 (Q-021): what is really running, not what is switched on
+# The Security page said "On" from the settings alone, also when the guard had never started. These read the real state.
+# YUMRAM's window leaves the time of its timer's last turn in $script:Yum['WindowTickUtc'] (UI\MainWindow.ps1); the
+# controller leaves LastGuardTick; the ransomware guard itself is in $script:Yum['RansomGuardObject'].
+function Test-YumWindowTimerStopped {
+    # $true: this is YUMRAM with its window, and the window's regular timer has not had a turn for over 90 seconds.
+    # A turn that is still going on (a question it opened waits for an answer) is not a stopped timer.
+    if($null -eq $script:Yum['UiTimer'] -or $null -eq $script:Yum['WindowTickUtc'] -or [bool]$script:Yum['WindowTickBusy']){ return $false }
+    return (([datetime]::UtcNow-[datetime]$script:Yum['WindowTickUtc']).TotalSeconds -gt 90)
+}
+function Get-YumAppAgeSeconds { try{ return ((Get-Date)-[Diagnostics.Process]::GetCurrentProcess().StartTime).TotalSeconds }catch{ return 9999.0 } }
+function Test-YumNamedLock {
+    # $true when another program (or this one) holds that named lock open now. No access to it also means it is there.
+    param([string]$Name,[switch]$Semaphore)
+    $h=$null
+    try{
+        $there=$(if($Semaphore){ [Threading.Semaphore]::TryOpenExisting($Name,[ref]$h) }else{ [Threading.Mutex]::TryOpenExisting($Name,[ref]$h) })
+        if($h){ $h.Dispose() }
+        return [bool]$there
+    }catch [UnauthorizedAccessException]{ return $true }catch{ return $false }
+}
+function Get-YumRealtimeState {
+    # YUMRAM's own real-time check: Off / On / ProgramsOnly (new-file check switched off) / Starting / FilesStopped /
+    # Stopped, and from the command line, where nothing runs in this process: AppClosed / AppOpen.
+    if($script:Yum.Config['GuardEnabled'] -eq $false){ return 'Off' }
+    $files=($script:Yum.Config['GuardFiles'] -ne $false)
+    $last=[datetime]::MinValue; try{ $last=[datetime]$script:Yum['LastGuardTick'] }catch{}
+    $idle=((Get-Date)-$last).TotalSeconds
+    $watching=$false; try{ $fg=$script:Yum['FileGuard']; $watching=($null -ne $fg -and $null -ne $fg.Watch -and @($fg.Watch.Folders).Count -gt 0) }catch{}
+    if($idle -le 180 -and ($watching -or -not $files)){ return $(if($files){'On'}else{'ProgramsOnly'}) }
+    if($null -eq $script:Yum['UiTimer']){ return $(if(Test-YumNamedLock -Name 'Local\YUMRAM-V5-SingleInstance'){'AppOpen'}else{'AppClosed'}) }
+    $new=((Get-YumAppAgeSeconds) -lt 60)
+    if(-not $new -and $null -ne $script:Yum['GuardOnAt']){ $new=(((Get-Date)-[datetime]$script:Yum['GuardOnAt']).TotalSeconds -lt 30) }   # switched on just now
+    if($new){ return 'Starting' }
+    return $(if($idle -le 180){'FilesStopped'}else{'Stopped'})
+}
+function Get-YumRealtimeStateText {
+    # The sentence for each state that is not Off / On / ProgramsOnly.
+    param([string]$State)
+    switch($State){
+        'Starting'     { 'Starting: YUMRAM''s own antivirus begins to check within a minute.' }
+        'FilesStopped' { 'Only partly running: programs are checked as they start, but YUMRAM''s own antivirus is not checking new files as they arrive. Press Restart YUMRAM.' }
+        'Stopped'      { 'Not running: YUMRAM''s own antivirus is switched on, but it has stopped checking. Press Restart YUMRAM.' }
+        'AppClosed'    { 'Not running: YUMRAM is closed, so YUMRAM''s own antivirus checks nothing. It runs while YUMRAM is open.' }
+        'AppOpen'      { 'Switched on: YUMRAM''s own antivirus checks new files and programs while YUMRAM is open. Its Security page shows whether it is running right now.' }
+        default        { '' }
+    }
+}
+function New-YumRansomGuardRow {
+    # The "Ransomware guard" line: "On" only when the guard is really running.
+    param($Status=(Get-YumRansomGuardStatus),[object]$Problem=$script:Yum['RansomGuardProblem'],[bool]$TimerStopped=(Test-YumWindowTimerStopped))
+    $advice='Ransomware usually locks every file it can reach, the decoys too. When a program locks a decoy file, YUMRAM pauses that program within moments and asks you what to do.'
+    $what='hidden decoy files in Documents, Desktop and Pictures. A program that locks them is paused within moments and you choose what happens.'
+    $restart='Press Restart YUMRAM.'
+    if(-not $Status.On){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' 'Off: there are no decoy files in Documents, Desktop and Pictures, so a program that starts locking your files is not paused.' $advice 'ransomon' 'Turn on ransomware guard') }
+    if($Status.Running){
+        if($TimerStopped){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' ('Running, but the part of YUMRAM that asks you what to do has stopped. '+$restart) $advice 'restartapp' 'Restart YUMRAM') }
+        $bad=@($Status.Folders | Where-Object { $_.State -in 'Degraded','Unavailable' })
+        if($bad.Count){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' ('Running, but changes can be missed right now in {0} ({1}).' -f $bad[0].Folder,([string]$bad[0].Detail).TrimEnd('.')) $advice) }
+        return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Good' ('On: '+$what) $advice)
+    }
+    $elsewhere=Test-YumNamedLock -Name 'Local\YUMRAM-RansomGuard' -Semaphore
+    if($null -eq $script:Yum['UiTimer']){   # the command line: the guard runs in YUMRAM's window, not here
+        if($elsewhere){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Good' ('On: '+$what) $advice) }
+        return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' 'Not running: it is switched on, but it runs only while YUMRAM is open.' $advice)
+    }
+    if($elsewhere -and [string]$Problem -eq 'another'){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Good' ('On, in your other YUMRAM window: '+$what) $advice) }
+    if($TimerStopped){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' ('Not running: the part of YUMRAM that starts it has stopped. '+$restart) $advice 'restartapp' 'Restart YUMRAM') }
+    if([string]$Problem -eq 'another'){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' 'Not running: another YUMRAM window ran it and has closed. This one takes over within 10 minutes, or right away with the button.' $advice 'ransomon' 'Start it now') }
+    if([string]$Problem){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' ('Not running: {0}. YUMRAM tries again every 10 minutes.' -f ([string]$Problem).TrimEnd('.')) $advice 'ransomon' 'Try again now') }
+    if(Test-YumRansomGuardLate){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' 'Not running: it did not start. Press Start it now.' $advice 'ransomon' 'Start it now') }
+    return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Info' 'Starting: it comes on about 20 seconds after YUMRAM opens.' $advice -StateText 'Starting')
+}
 function ConvertFrom-YumProductState {
     # Windows Security Center productState: bits 12-15 scanner on (1 or 3), bits 4-7 definitions out of date.
     param([uint32]$State)
@@ -59,17 +133,14 @@ function Get-YumAntivirusProducts {
     return $out
 }
 
-function Get-YumSecurityChecks {
-    # The status rows. Read-only, ~1-3 s (runs in the background). Works without administrator; a few details need it.
-    $rows=New-Object System.Collections.Generic.List[object]
-    # 5.27.5: inline check - the Security page's background runspace does not load Core\Native.ps1, so
-    # Test-YumIsElevated was missing there and the exclusions line never showed, even as administrator.
-    $admin=$false; try{ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }catch{}
+function New-YumAntivirusRow {
+    # The "Antivirus" line. 5.29.3 (Q-021): its own function, so an open Security page can renew it without the slow checks.
+    param([object[]]$Products=@())
     # 5.28.8 (group 7, 1b): YUMRAM Guard counts as the antivirus - Bad (the red warning bar) only when it is off and no other
     # antivirus is on; the button says what it does: Turn on protection (turning on is safe, so no question first).
     # --- Antivirus: YUMRAM's own (5.28.7, user: "do it itself") - real-time file check + program check (YUMRAM Guard),
     # the scanner and the ransomware guard. Other antivirus programs registered with Windows are listed, never offered.
-    $av=@(Get-YumAntivirusProducts)
+    $av=@($Products | Where-Object { $null -ne $_ })
     $on=@($av | Where-Object On)
     $yOn=($script:Yum.Config['GuardEnabled'] -ne $false -and $script:Yum.Config['GuardFiles'] -ne $false)
     # 5.28.7 (QA #45): say which part is off. GuardEnabled is the master switch (off = nothing is checked, Guard.ps1);
@@ -80,25 +151,47 @@ function Get-YumSecurityChecks {
     $names=@($on | ForEach-Object { if($_.IsMicrosoft){'Microsoft Defender (built into Windows)'}else{$_.Name} })
     $also=$(if($names.Count){' Also on: {0}.{1}' -f ($names -join ', '),$(if($stale.Count){' Its virus list is out of date - open it and update.'}else{''})}else{''})
     $clash=$(if($third.Count -gt 1){' Two other real-time antivirus programs fight each other and slow the PC - keep one.'}else{''})
-    if($yOn){
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($clash -or $stale.Count){'Warning'}else{'Good'}) ('On: YUMRAM''s own antivirus checks new files as they arrive and programs as they start.'+$also+$clash) $script:YumSecurityAdvice.Antivirus))
+    # 5.29.3 (Q-021): switched on is not the same as running (Get-YumRealtimeState).
+    $rt=Get-YumRealtimeState
+    if($yOn -and $rt -eq 'On' -and (Test-YumWindowTimerStopped)){
+        return (New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ('YUMRAM''s own antivirus is checking, but the part of YUMRAM that shows its warnings has stopped. Press Restart YUMRAM.'+$also+$clash) $script:YumSecurityAdvice.Antivirus 'restartapp' 'Restart YUMRAM')
+    } elseif($yOn -and $rt -ne 'On'){
+        $st=switch($rt){ 'Starting'{'Info'} 'AppOpen'{$(if($clash -or $stale.Count){'Warning'}else{'Good'})} 'AppClosed'{'Warning'} default{$(if($on.Count){'Warning'}else{'Bad'})} }
+        return (New-YumSecurityRow 'Protection' 'Antivirus' $st ((Get-YumRealtimeStateText -State $rt)+$also+$clash) $script:YumSecurityAdvice.Antivirus $(if($rt -in 'Stopped','FilesStopped'){'restartapp'}else{''}) $(if($rt -in 'Stopped','FilesStopped'){'Restart YUMRAM'}else{''}) -StateText $(if($rt -eq 'Starting'){'Starting'}else{''}))
+    } elseif($yOn){
+        return (New-YumSecurityRow 'Protection' 'Antivirus' $(if($clash -or $stale.Count){'Warning'}else{'Good'}) ('On: YUMRAM''s own antivirus checks new files as they arrive and programs as they start.'+$also+$clash) $script:YumSecurityAdvice.Antivirus)
     } elseif($on.Count){
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ($yOffPart+$also+$clash) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
+        return (New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ($yOffPart+$also+$clash) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection')
     } else {
         # 5.28.9 (TODO 170): the red row counts YUMRAM's own protection and its one button turns it on (the 'guardon' action).
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($yOffPart -like '*real-time protection is off.'){'Bad'}else{'Warning'}) $(if($yOffPart -like '*real-time protection is off.'){'YUMRAM''s own real-time protection is off: new files are not checked as they arrive, and programs are not checked as they start.'}else{$yOffPart}) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
+        return (New-YumSecurityRow 'Protection' 'Antivirus' $(if($yOffPart -like '*real-time protection is off.'){'Bad'}else{'Warning'}) $(if($yOffPart -like '*real-time protection is off.'){'YUMRAM''s own real-time protection is off: new files are not checked as they arrive, and programs are not checked as they start.'}else{$yOffPart}) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection')
     }
+}
+
+function Get-YumSecurityChecks {
+    # The status rows. Read-only, ~1-3 s (runs in the background). Works without administrator; a few details need it.
+    $rows=New-Object System.Collections.Generic.List[object]
+    # 5.27.5: inline check - the Security page's background runspace does not load Core\Native.ps1, so
+    # Test-YumIsElevated was missing there and the exclusions line never showed, even as administrator.
+    $admin=$false; try{ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }catch{}
+    # Kept for New-YumAntivirusRow on an open Security page.
+    $script:Yum['AvProducts']=@(Get-YumAntivirusProducts)
+    [void]$rows.Add((New-YumAntivirusRow -Products @($script:Yum['AvProducts'])))
     # 5.28.8 (QA): no Microsoft Defender rows any more (real-time scanning, tamper protection, PUA, folder lock, boost,
     # exclusions) - YUMRAM is the antivirus (Defender and ClamAV retired 2026-12-06). Defender, when on, is named in the
     # Antivirus line above; a boost YUMRAM made earlier can still be undone (Get-YumDefenderUndoRow, UI\SecurityPage.ps1).
     # 5.27.9: YUMRAM's own ransomware guard (Core\RansomGuard.ps1).
     # 5.28.9 (TODO 170): off has its own Turn on button (the 'ransomon' action, Enable-YumRansomGuard).
-    try{ $rgOn=(Test-YumRansomGuardOn); [void]$rows.Add((New-YumSecurityRow 'Protection' 'Ransomware guard' $(if($rgOn){'Good'}else{'Warning'}) $(if($rgOn){'On: hidden decoy files in Documents, Desktop and Pictures. A program that locks them is paused within moments and you choose what happens.'}else{'Off: there are no decoy files in Documents, Desktop and Pictures, so a program that starts locking your files is not paused.'}) 'Ransomware usually locks every file it can reach, the decoys too. When a program locks a decoy file, YUMRAM pauses that program within moments and asks you what to do.' $(if($rgOn){''}else{'ransomon'}) $(if($rgOn){''}else{'Turn on ransomware guard'}))) }catch{}
+    # 5.29.3 (Q-021): "On" only when the guard is really running (New-YumRansomGuardRow).
+    try{ [void]$rows.Add((New-YumRansomGuardRow)) }catch{}
     # --- Firewall
     try{
         $fw=@(Get-NetFirewallProfile -ErrorAction Stop)
         $off=@($fw | Where-Object { -not $_.Enabled } | ForEach-Object { [string]$_.Name })
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' $(if($off.Count){'Bad'}else{'Good'}) $(if($off.Count){'Off for: '+($off -join ', ')+'.'}else{'On for every network (home, work and public Wi-Fi).'}) $(if($off.Count){'Turn it back on - it blocks attacks from the network.'}else{''}) 'open:windowsdefender://network' 'Open firewall settings'))
+        # 5.29.3: the switches say "on" even when the firewall's service has been stopped, and then nothing is blocked.
+        $svc=$null; try{ $svc=[string](Get-Service -Name MpsSvc -ErrorAction Stop).Status }catch{}
+        if(-not $off.Count -and $svc -and $svc -ne 'Running'){ [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' 'Bad' 'Not running: it is switched on, but Windows'' firewall service is stopped.' 'Restart the PC. If it says this again, open the firewall settings: they show what is wrong.' 'open:windowsdefender://network' 'Open firewall settings')) } else {
+        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' $(if($off.Count){'Bad'}else{'Good'}) $(if($off.Count){'Off for: '+($off -join ', ')+'.'}else{'On for every network (home, work and public Wi-Fi).'}) $(if($off.Count){'Turn it back on - it blocks attacks from the network.'}else{''}) 'open:windowsdefender://network' 'Open firewall settings')) }
     }catch{}
     # --- Administrator prompts
     try{
@@ -120,7 +213,9 @@ function Get-YumSecurityChecks {
     try{
         $hv=Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -ErrorAction SilentlyContinue
         $on2=($null -ne $hv -and [int]$hv.Enabled -eq 1)
-        [void]$rows.Add((New-YumSecurityRow 'Windows' 'Memory integrity (core isolation)' 'Info' $(if($on2){'On.'}else{'Off.'}) 'Your call. It makes kernel malware harder, but it also blocks undervolting / overclocking tools such as ThrottleStop and some old drivers. If you tune your CPU or GPU, leaving it off is normal.' 'open:windowsdefender://coreisolation' 'Open the setting'))
+        # 5.29.3: switched on is not yet running (it starts at the next restart, and not at all on some PCs).
+        $live=$null; if($on2){ try{ $live=(@((Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -OperationTimeoutSec 10 -ErrorAction Stop).SecurityServicesRunning) -contains 2) }catch{} }
+        [void]$rows.Add((New-YumSecurityRow 'Windows' 'Memory integrity (core isolation)' 'Info' $(if(-not $on2){'Off.'}elseif($null -eq $live){'Switched on. Windows did not say whether it is running.'}elseif($live){'On.'}else{'Switched on, but not running. It starts after Windows restarts, if this PC can use it.'}) 'Your call. It makes kernel malware harder, but it also blocks undervolting / overclocking tools such as ThrottleStop and some old drivers. If you tune your CPU or GPU, leaving it off is normal.' 'open:windowsdefender://coreisolation' 'Open the setting'))
     }catch{}
     # --- Network exposure
     try{ $rdp=[int](Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop).fDenyTSConnections

@@ -160,7 +160,8 @@ static class YumramLauncher
         string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
         if (!File.Exists(script)) throw new FileNotFoundException("App\\YUMRAM.ps1 is missing next to YUMRAM.exe.", script);
         if (!File.Exists(ps)) throw new FileNotFoundException("Windows PowerShell 5.1 was not found.", ps);
-        var psi = new ProcessStartInfo(ps, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"");
+        // 5.29.3: no "-WindowStyle Hidden" - CreateNoWindow below already means there is no console window to hide.
+        var psi = new ProcessStartInfo(ps, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script + "\"");
         // 5.28.4 (GitHub #16): the no-prompt admin-only copy starts through its own start.cmd (clears loader variables).
         string startCmd = Path.Combine(root, "start.cmd");
         if (File.Exists(startCmd) && File.Exists(Path.Combine(root, "install-root.txt")))
@@ -998,7 +999,8 @@ static class YumramLauncher
             "$ErrorActionPreference='SilentlyContinue'\n" +
             "$sys=[Environment]::SystemDirectory\n" +
             "$pd=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM'\n" +
-            "$names=@(Get-Service -Name 'YumTunnel$*' | ForEach-Object { $_.Name.Substring(10) }) + @(Get-ChildItem -LiteralPath (Join-Path $pd 'Vpn') -Filter '*.conf' | ForEach-Object { $_.BaseName })\n" +
+            // 5.29.3 (Q-048): also a tunnel that was removed but whose internet block stayed: only its "<name>.session" is left.
+            "$names=@(Get-Service -Name 'YumTunnel$*' | ForEach-Object { $_.Name.Substring(10) }) + @(Get-ChildItem -LiteralPath (Join-Path $pd 'Vpn') -Filter '*.conf' | ForEach-Object { $_.BaseName }) + @(Get-ChildItem -LiteralPath (Join-Path $pd 'VpnStatus') -Filter '*.session' | ForEach-Object { $_.BaseName })\n" +
             "Get-Service -Name 'YumTunnel$*' | ForEach-Object { Stop-Service -Name $_.Name -Force; & (Join-Path $sys 'sc.exe') delete $_.Name | Out-Null }\n" +
             // 5.28.9 (GitHub #61): a crashed engine's kill switch outlives its service; the engine removes each tunnel's.
             // 5.28.9.2 (probe65): the start-up safety task's top-level name, and the old \YUMRAM\ one in case it was ever made.
