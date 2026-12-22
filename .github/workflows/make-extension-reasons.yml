@@ -1,0 +1,29 @@
+# One-off, never merged (22 Dec 2026, Q-013): writes the reasons file that ships with YUMRAM, with the same script the daily
+# database will use, and commits it to this branch only.
+name: make-extension-reasons
+on:
+  push:
+    branches: [ pr/make-extension-reasons ]
+permissions:
+  contents: write
+jobs:
+  make:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Write the file
+        shell: powershell
+        run: |
+          $csv = Join-Path $env:RUNNER_TEMP 'detailed.csv'
+          (New-Object Net.WebClient).DownloadFile('https://raw.githubusercontent.com/toborrm9/malicious_extension_sentry/main/malicious_extensions_detailed.csv', $csv)
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-ExtensionReasons.ps1 -Csv $csv -Out "$env:GITHUB_WORKSPACE\extension-reasons.txt"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-Content extension-reasons.txt -TotalCount 6
+          "SHA-256 $((Get-FileHash extension-reasons.txt).Hash)"
+      - name: Commit it to this branch
+        shell: bash
+        run: |
+          git add extension-reasons.txt
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m "Extension reasons"
+          git push -q origin HEAD:refs/heads/pr/make-extension-reasons
