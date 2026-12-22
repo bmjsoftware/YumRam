@@ -6,6 +6,7 @@
 #  2  a game nobody has played for 15 minutes is "only open"
 #  3  every running game is left alone, whichever one YUMRAM follows
 #  4  nothing waits for a game that is only open, and everything waits again as soon as it is played
+#  5  files that waited for a game are looked at after the next start (Q-082)
 # Made-up games, windows and clock. No program is started, trimmed or slowed down.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -13,9 +14,9 @@ $repo=Split-Path -Parent $PSScriptRoot
 . (Join-Path $repo 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
 $tmp=Join-Path ([IO.Path]::GetTempPath()) ('yum-twogames-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $tmp | Out-Null
-$savedDir=$script:Yum.ConfigDirectory
+$savedDir=$script:Yum.ConfigDirectory; $savedFile=$script:Yum.ConfigFile
 try{
-    $script:Yum.ConfigDirectory=$tmp; $y=$script:Yum
+    $script:Yum.ConfigDirectory=$tmp; $script:Yum.ConfigFile=(Join-Path $tmp 'config.json'); $y=$script:Yum
     $script:Logs=New-Object System.Collections.Generic.List[string]
     function Write-YumLog { param([string]$Message) $script:Logs.Add($Message) }
     function Write-YumLogException { param([string]$Context,$Exception) $script:Logs.Add(('ERROR {0}: {1}' -f $Context,$Exception.Message)) }
@@ -89,6 +90,30 @@ try{
     $y.Config['AutoDetectGames']=$true; $y.GameSession=$null; $y.GameWasRunning=$false
     Update-YumGameState -Snapshot ([pscustomobject]@{Game=[pscustomobject]@{ProcessId=0;ProcessName=$null;Title='';Detected=$false;Local=$false}}); Assert-That (-not [bool]$y['GameIdle'] -and -not (Test-YumGameQuiet)) 'Closed: forgotten.'
     Set-YumGameIdle -Idle $true; Assert-That ([bool]$y['GameIdle']) 'The mark itself.'; Set-YumGameIdle -Idle $false
+    # ---- 5: a made-up watched folder; the scan itself is replaced by a list
+    $w=Join-Path $tmp 'watched'; $deep=Join-Path $w 'a\b'; $top=Join-Path $tmp 'top'; New-Item -ItemType Directory -Path $deep,(Join-Path $top 'sub') | Out-Null
+    function Get-YumFileGuardFolders { @([pscustomobject]@{Path=$w;Sub=$true},[pscustomobject]@{Path=$top;Sub=$false}) }
+    function Get-YumFileGuardExclusions { @() }
+    $script:Scanned=@(); function Start-YumFileGuardScan { param([string[]]$Paths) $script:Scanned+=@($Paths | ForEach-Object { [IO.Path]::GetFileName($_) }) }
+    $put={ param($Path,$When) [IO.File]::WriteAllText($Path,'made-up'); if($When){ [IO.File]::SetCreationTimeUtc($Path,$When); [IO.File]::SetLastWriteTimeUtc($Path,$When) } }
+    $until={ param($Test) $end=(Get-Date).AddSeconds(15); while(-not (& $Test) -and (Get-Date) -lt $end){ Start-Sleep -Milliseconds 100 }; [bool](& $Test) }
+    & $put (Join-Path $w 'old.zip') ([datetime]::UtcNow.AddDays(-3))
+    $y.Config['GuardEnabled']=$true; $y.Config['GuardFiles']=$true; $y['FileGuard']=$null; $y['GameIdle']=$false; $y.GameWasRunning=$true
+    Invoke-YumFileGuardTick; Assert-That (-not [string]$y.Config['GuardWaitingSince']) 'Nothing waits: nothing is written.'
+    & $put (Join-Path $deep 'during.zip'); & $put (Join-Path $top 'startup.bat'); & $put (Join-Path $top 'sub\notwatched.bat'); & $put (Join-Path $w 'photo.jpg')
+    Assert-That (& $until { $y.FileGuard.Watch.Pending -eq 2 }) 'Two files wait for the game.'
+    Invoke-YumFileGuardTick; $mark=[string]$y.Config['GuardWaitingSince']; Assert-That ($mark -and -not $script:Scanned.Count) 'During the game: not looked at, and the time is kept.'
+    $file=[IO.File]::ReadAllText((Join-Path $tmp 'config.json')); Assert-That ($file.Contains('GuardWaitingSince') -and $file -notmatch 'during\.zip|startup\.bat') 'Only the time is saved, no file name.'
+    Invoke-YumFileGuardTick; Assert-That ([string]$y.Config['GuardWaitingSince'] -eq $mark) 'The first time stays.'
+    # the PC is shut down during the game, and started again
+    [void](Stop-YumFileGuard); $y['FileGuard']=$null; $y.GameWasRunning=$false; $y.Config=(ConvertTo-YumHashtable ($file | ConvertFrom-Json))
+    Assert-That ([string]$y.Config['GuardWaitingSince'] -eq $mark) ('Read back at the next start: {0} | {1}' -f $mark,$y.Config['GuardWaitingSince'])
+    Invoke-YumFileGuardTick; Assert-That (& $until { -not $y.FileGuard.Watch.CatchingUp -and $y.FileGuard.Watch.Pending -eq 2 }) ('Both are found again: {0}' -f $y.FileGuard.Watch.Pending)
+    Start-Sleep -Milliseconds 2300; Invoke-YumFileGuardTick
+    Assert-That ((@($script:Scanned | Sort-Object) -join '|') -eq 'during.zip|startup.bat') ('Both are checked, nothing older or elsewhere: {0}' -f ($script:Scanned -join '|'))
+    Invoke-YumFileGuardTick; Assert-That (-not [string]$y.Config['GuardWaitingSince']) 'Afterwards the time is gone.'
+    $y.Config['GuardWaitingSince']='rubbish'; Assert-That (-not (Start-YumFileGuardCatchUp -Watch $y.FileGuard.Watch) -and -not [string]$y.Config['GuardWaitingSince']) 'A broken value is dropped.'
+    Set-YumFileGuardWaiting -Waiting $false; [void](Stop-YumFileGuard)
     Assert-That (-not (@($script:Logs) -match '^ERROR')) ('No errors: {0}' -f ($script:Logs -join ' | '))
-}finally{ $script:Yum.ConfigDirectory=$savedDir; Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+}finally{ $script:Yum.ConfigDirectory=$savedDir; $script:Yum.ConfigFile=$savedFile; Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 'TwoGamesTest passed: the played game stays the game, every game is left alone, and nothing waits for one that is only open.'

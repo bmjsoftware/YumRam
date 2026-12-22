@@ -36,7 +36,8 @@
 - **Two games at once, or a small companion game that is open all day.** YUMRAM treated any open game as being played. While a
   desktop companion from Steam was open, new files and programs weren't checked, and list updates and the weekly clean waited,
   even for the whole day. Now a game counts as played while it is in front or something is full screen, and for 15 minutes after
-  that. A game that is only open in the background no longer holds anything back.
+  that. A game that is only open in the background no longer holds anything back. Files that arrive while you play are now
+  also checked when YUMRAM or the PC was closed before the game was: YUMRAM looks for them at its next start.
 - **With two games open, both are left alone.** Before, only one of them was safe from trimming and CPU care. The game you
   really play also stays the one YUMRAM follows when you look at another window, so its session isn't cut in two.
 - **The "RAM is low" notice with Automatic care off is correct now.** It used the reading from when YUMRAM started. It now
