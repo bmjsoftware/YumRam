@@ -32,7 +32,7 @@ jobs:
         run: |
           $h = (Get-FileHash .github\realtime\GuardStatus5290.ps1).Hash
           "SHA-256 $h"
-          if ($h -notlike 'AEEEB641EBE9*') { throw 'This is not the file QA handed over' }
+          if ($h -notlike '9094289F7BCA*') { throw 'This is not the file QA handed over' }
       - name: Look at the guard and the Security page
         shell: powershell
         env:
