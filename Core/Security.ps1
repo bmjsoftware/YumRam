@@ -413,7 +413,67 @@ function Get-YumExtensionName {
     return $n
 }
 
+function Get-YumDictValue {
+    # One value of a parsed browser file (dictionaries whose names keep upper and lower case apart), $null when it isn't there.
+    param($Dict,[string]$Name)
+    if($Dict -is [Collections.Generic.IDictionary[string,object]] -and $Dict.ContainsKey($Name)){ return ,$Dict[$Name] }
+    return $null
+}
+
+function Read-YumBrowserFile {
+    # A browser's own settings file, opened so that the browser can keep writing it. $null when it can't be read. Not
+    # ConvertFrom-Json: Windows PowerShell refuses files that hold the same name in upper and lower case, and these do.
+    param([string]$Path)
+    try{
+        Add-Type -AssemblyName System.Web.Extensions
+        $fs=New-Object IO.FileStream($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try{ $text=(New-Object IO.StreamReader($fs,[Text.Encoding]::UTF8)).ReadToEnd() }finally{ $fs.Dispose() }
+        $js=New-Object Web.Script.Serialization.JavaScriptSerializer; $js.MaxJsonLength=[int]::MaxValue; $js.RecursionLimit=500
+        $d=$js.DeserializeObject($text)
+        if($d -is [Collections.Generic.IDictionary[string,object]]){ return ,$d }
+    }catch{}
+    return $null
+}
+
+function Get-YumProfileNames {
+    # Folder -> the name the browser shows for that profile ("Profile 1" -> "Work"). Often a person's name: shown on the
+    # page only, never written to YUMRAM.log or a report.
+    param([string]$Root)
+    $names=@{}; $f=Join-Path $Root 'Local State'; if(-not [IO.File]::Exists($f)){ return $names }
+    $cache=Get-YumDictValue (Get-YumDictValue (Read-YumBrowserFile $f) 'profile') 'info_cache'
+    if($null -ne $cache){ foreach($k in @($cache.Keys)){ $n=[string](Get-YumDictValue $cache[$k] 'name'); if($n){ $names[[string]$k]=$n } } }
+    return $names
+}
+
+function Get-YumExtensionStates {
+    # 5.29.3 (Q-012): which extensions this profile really has, from the browser's own list. Only the installed and
+    # turned-off state is used, nothing else from those files. Known is $false when a file could not be read or holds no list.
+    param([string]$ProfileDir)
+    $map=@{}; $lists=0; $failed=$false
+    foreach($n in 'Secure Preferences','Preferences'){
+        $f=Join-Path $ProfileDir $n; if(-not [IO.File]::Exists($f)){ continue }
+        $d=Read-YumBrowserFile $f; if($null -eq $d){ $failed=$true; continue }
+        $set=Get-YumDictValue (Get-YumDictValue $d 'extensions') 'settings'; if($null -eq $set){ continue }
+        $lists++
+        foreach($id in @($set.Keys)){
+            $e=$set[$id]; $state=Get-YumDictValue $e 'state'; $why=Get-YumDictValue $e 'disable_reasons'
+            if($null -eq $state -and $null -eq $why -and $null -eq (Get-YumDictValue $e 'path') -and $null -eq (Get-YumDictValue $e 'location')){ continue }   # a note about an extension, not an installed one
+            if([string]$state -eq '2'){ continue }   # 2 = the person removed it
+            $off=([string]$state -eq '0' -or @($why | Where-Object { $null -ne $_ -and [string]$_ -ne '0' }).Count -gt 0)
+            if($off -or -not $map.ContainsKey([string]$id)){ $map[[string]$id]=$(if($off){'Off'}else{'On'}) }
+        }
+    }
+    return [pscustomobject]@{Known=($lists -gt 0 -and -not $failed);Map=$map}
+}
+
+function Get-YumVersionFolderKey {
+    # Sorts "10.0_0" after "9.0_0" (as text it came before).
+    param([string]$Name)
+    return ((@($Name -split '[._]') | ForEach-Object { $_.PadLeft(12,'0') }) -join '')
+}
+
 function Get-YumBrowserExtensions {
+    # State: On / Off (turned off) / Left (files only, the browser doesn't have it) / Unknown (the browser's list can't be read).
     param([hashtable]$Roots)   # tests pass their own; default = this PC's browsers
     $la=$env:LOCALAPPDATA; $ra=$env:APPDATA
     if(-not $Roots){ $Roots=[ordered]@{Chrome=(Join-Path $la 'Google\Chrome\User Data');Edge=(Join-Path $la 'Microsoft\Edge\User Data');Brave=(Join-Path $la 'BraveSoftware\Brave-Browser\User Data');Vivaldi=(Join-Path $la 'Vivaldi\User Data');Opera=(Join-Path $ra 'Opera Software\Opera Stable')} }
@@ -422,15 +482,18 @@ function Get-YumBrowserExtensions {
         $root=[string]$Roots[$b]; if(-not [IO.Directory]::Exists($root)){ continue }
         $profiles=@(); if([IO.Directory]::Exists((Join-Path $root 'Extensions'))){ $profiles+=$root }
         $profiles+=@([IO.Directory]::GetDirectories($root) | Where-Object { (Split-Path $_ -Leaf) -match '^(Default|Profile \d+)$' })
+        $names=Get-YumProfileNames -Root $root
         foreach($pr in $profiles){
             $ext=Join-Path $pr 'Extensions'; if(-not [IO.Directory]::Exists($ext)){ continue }
+            $folder=Split-Path $pr -Leaf; $states=Get-YumExtensionStates -ProfileDir $pr
             foreach($idDir in [IO.Directory]::GetDirectories($ext)){
                 $id=Split-Path $idDir -Leaf; if($id -eq 'Temp'){ continue }
-                $ver=[IO.Directory]::GetDirectories($idDir) | Sort-Object -Descending | Select-Object -First 1; if(-not $ver){ continue }
+                $ver=[IO.Directory]::GetDirectories($idDir) | Sort-Object { Get-YumVersionFolderKey (Split-Path $_ -Leaf) } -Descending | Select-Object -First 1; if(-not $ver){ continue }
                 $m=$null; try{ $m=Get-Content -LiteralPath (Join-Path $ver 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json }catch{ continue }
                 $name=Get-YumExtensionName -Dir $ver -Manifest $m
                 $store=([string](Get-YumJsonProp $m 'update_url') -match $script:YumStoreUpdateRx)
-                $out.Add([pscustomobject]@{Browser=$b;Profile=(Split-Path $pr -Leaf);Id=$id;Name=$name;Version=[string](Get-YumJsonProp $m 'version');FromStore=$store;Path=$ver})
+                $state=$(if($states.Map.ContainsKey($id)){ $states.Map[$id] }elseif($states.Known){'Left'}else{'Unknown'})
+                $out.Add([pscustomobject]@{Browser=$b;Profile=$folder;ProfileName=[string]$names[$folder];Id=$id;Name=$name;Version=[string](Get-YumJsonProp $m 'version');FromStore=$store;Path=$ver;Folder=$idDir;State=$state})
             }
         }
     }
@@ -501,20 +564,100 @@ function Get-YumExtensionPageCommand {
     return [pscustomobject]@{Browser=$Browser;Exe=[string]$Exe;Arguments=($args2 -join ' ');Url=$url}
 }
 
+# 5.29.3 (Q-013): the outside list gives a reason for every extension, and most aren't "malicious" (of 9,138 on 22 Dec 2026,
+# 2,589 are malware or spyware). The words say what the list says and nothing more. "Change your passwords" only where the
+# reason is about harm to the person's data. The reasons are in a file of their own: YUMRAM 5.29.2 and older refuse the ID
+# list when a line holds anything but an ID.
+$script:YumExtReasons=@{
+    'malware'=@{State='Bad';Words='Known malicious extension';Why='It is on a public list of harmful extensions, as malware.'}
+    'spyware'=@{State='Bad';Words='Known malicious extension (spyware)';Why='It is on a public list of harmful extensions, as spyware.'}
+    'search-hijacking'=@{State='Warning';Words='On a public list: takes over your searches';Why='A public list of unwanted extensions names it for taking over web searches.'}
+    'adware'=@{State='Warning';Words='On a public list: adware';Why='A public list of unwanted extensions calls it adware.'}
+    'bundled'=@{State='Warning';Words='On a public list: brings unwanted software along';Why='A public list of unwanted extensions names it for bringing unwanted software along.'}
+    'unwanted'=@{State='Warning';Words='On a public list: possibly unwanted';Why='A public list calls it potentially unwanted software.'}
+    'vulnerable'=@{State='Warning';Words='On a public list: serious security hole';Why='A public list says it has a critical security hole.'}
+    'policy'=@{State='Warning';Words='On a watch list: removed for a policy violation';Why='A public watch list says it was removed for a policy violation. The list doesn''t say which rule, and that alone doesn''t make it harmful.'}
+    'suspicious'=@{State='Warning';Words='On a watch list: called suspicious';Why='A public watch list calls it suspicious, although the store still had it. The list doesn''t say it is harmful.'}
+    'not-approved'=@{State='Warning';Words='On a watch list: not on the approved list';Why='A public watch list only says that the store has it and that it isn''t on their approved list. It doesn''t say it is harmful.'}
+    'unknown'=@{State='Warning';Words='On a watch list: removed from the store, reason not given';Why='A public watch list says it was removed from the store and that the reason isn''t known.'}
+    ''=@{State='Warning';Words='On a public list of harmful or unwanted extensions';Why='A public list of harmful or unwanted extensions names it. YUMRAM doesn''t have the reason yet.'}
+}
+
+function Get-YumExtensionReason {
+    # The list's reason for one extension: the daily file, then the one shipped with YUMRAM. '' when neither has it.
+    param([string]$Id,[string[]]$Paths)
+    if($Id -notmatch '^[a-p]{32}$'){ return '' }
+    if(-not $Paths){
+        $Paths=@(); try{ $Paths+=(Join-Path ([string]$script:Yum.ConfigDirectory) 'threat-db\extension-reasons.txt') }catch{}
+        $Paths+=(Join-Path $PSScriptRoot 'Rules\extension-reasons.txt')
+    }
+    foreach($p in $Paths){
+        try{ if([IO.File]::Exists($p)){ $m=[regex]::Match([IO.File]::ReadAllText($p),('(?m)^{0} ([a-z-]+)\r?$' -f $Id)); if($m.Success -and $script:YumExtReasons.ContainsKey($m.Groups[1].Value)){ return $m.Groups[1].Value } } }catch{}
+    }
+    return ''
+}
+
+function Get-YumExtensionPlace {
+    # "profile Work (folder Profile 1)": the name the browser shows, and the folder. Only the folder when there is no name.
+    param($Extension)
+    if([string]$Extension.Browser -eq 'Firefox'){ return ('profile {0}' -f $Extension.Profile) }
+    $n=[string](Get-YumJsonProp $Extension 'ProfileName')
+    if($n){ return ('profile {0} (folder {1})' -f $n,$Extension.Profile) }
+    return ('folder {0}' -f $Extension.Profile)
+}
+
+function Get-YumExtensionFolderData {
+    # For "Show folder": the extension's own folder. It stays the same when the browser updates the extension.
+    param($Extension)
+    $f=[string](Get-YumJsonProp $Extension 'Folder'); if(-not $f){ $f=[string]$Extension.Path }
+    return [pscustomobject]@{Folder=$f;Gone=('{0} removed or updated it since the last check. Press Check again.' -f $Extension.Browser)}
+}
+
+function New-YumListedExtensionRow {
+    # One extension that is on the outside list. Never Good or Info, whatever its state.
+    param($Extension,[string]$Reason='')
+    $x=$Extension; $r=$script:YumExtReasons[$Reason]; if($null -eq $r){ $r=$script:YumExtReasons[''] }
+    $harm=([string]$r.State -eq 'Bad'); $state=[string](Get-YumJsonProp $x 'State'); $place=Get-YumExtensionPlace $x; $name=('{0}: {1}' -f $x.Browser,$x.Name)
+    if($state -eq 'Left'){
+        $text=$(if($harm){'Files of a known harmful extension are still on disk; it is not installed in {0}' -f $x.Browser}else{'Left-over files of an extension on a public list; it is not installed in {0}' -f $x.Browser})
+        $advice=('{0} You can delete its folder: close {1}, press "Show folder" and delete the folder named {2}.{3}' -f $r.Why,$x.Browser,$x.Id,$(if($harm){' If you typed passwords while it was installed, change them.'}else{''}))
+        return (New-YumSecurityRow 'Browser' $name 'Warning' ('{0}  •  {1}' -f $text,$place) $advice 'openloc' 'Show folder' (Get-YumExtensionFolderData $x))
+    }
+    $text=[string]$r.Words
+    if($state -eq 'Off'){ $text+='  •  turned off' }elseif($state -eq 'Unknown'){ $text+='  •  could not check whether it is installed' }
+    $do=('press "Open {0} extensions", find {1} and click Remove.' -f $x.Browser,$x.Name)
+    $advice=$(if($harm){'{0} P{1} Then change passwords you typed while it was installed.' -f $r.Why,$do.Substring(1)}elseif($Reason -eq 'vulnerable'){'{0} If there is no update for it, {1}' -f $r.Why,$do}elseif([string]$r.Words -like 'On a watch list*'){'{0} If you don''t need it, {1}' -f $r.Why,$do}else{'{0} Unless you are sure you want it, {1}' -f $r.Why,$do})
+    return (New-YumSecurityRow 'Browser' $name ([string]$r.State) ('{0}  •  {1}' -f $text,$place) $advice 'openext' ('Open {0} extensions' -f $x.Browser) ([pscustomobject]@{Browser=[string]$x.Browser;Profile=[string]$x.Profile;Id=[string]$x.Id;Name=[string]$x.Name}))
+}
+
 function ConvertTo-YumExtensionRows {
-    param([object[]]$Extensions,$BadIds=$null)
+    # -Reasons (id -> reason) and -BadIds are for the tests; without them YUMRAM's own lists are used.
+    param([object[]]$Extensions,$BadIds=$null,[hashtable]$Reasons=$null)
     if($null -eq $BadIds){ $BadIds=Get-YumBadExtensionIds }
     $rows=@()
     foreach($x in @($Extensions | Where-Object { $_.Browser -ne 'Firefox' -and $BadIds.Contains([string]$_.Id) })){
-        $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $x.Browser,$x.Name) 'Bad' ('Known malicious extension  •  profile {0}' -f $x.Profile) ('This extension is on a public list of extensions caught stealing data, injecting ads or hijacking searches (many were removed from the store after they were installed). Press "Open {0} extensions", find {1} and click Remove. Then change passwords you typed while it was installed.' -f $x.Browser,$x.Name) 'openext' ('Open {0} extensions' -f $x.Browser) ([pscustomobject]@{Browser=[string]$x.Browser;Profile=[string]$x.Profile;Id=[string]$x.Id;Name=[string]$x.Name})
+        $rows+=New-YumListedExtensionRow -Extension $x -Reason $(if($null -ne $Reasons){ [string]$Reasons[[string]$x.Id] }else{ Get-YumExtensionReason -Id ([string]$x.Id) })
     }
+    $rows=@(@($rows | Where-Object { $_.State -eq 'Bad' })+@($rows | Where-Object { $_.State -ne 'Bad' }))
     foreach($g in @($Extensions | Group-Object Browser)){
-        $all=@($g.Group); $side=@($all | Where-Object { -not $_.FromStore -and -not $BadIds.Contains([string]$_.Id) })
-        $names=(($all | Select-Object -First 8 | ForEach-Object Name) -join ', ')+$(if($all.Count -gt 8){', …'}else{''})
-        # 5.28.6 (GitHub #38): the summary is Info - one sideloaded extension was counted twice (this line and its own).
-        $rows+=New-YumSecurityRow 'Browser' ('{0} extensions' -f $g.Name) $(if($side.Count){'Info'}else{'Good'}) ('{0} installed: {1}' -f $all.Count,$names) $(if($side.Count){'Most extensions come from the browser''s own store. The ones listed separately did not - check them.'}else{'All come from the official store. Remove any you no longer use - every extension can read the pages you visit.'}) '' '' $null $(if($side.Count){'{0} not from store' -f $side.Count}else{''})
+        $left=@($g.Group | Where-Object { [string](Get-YumJsonProp $_ 'State') -eq 'Left' }); $all=@($g.Group | Where-Object { [string](Get-YumJsonProp $_ 'State') -ne 'Left' })
+        $blind=(@($all | Where-Object { [string](Get-YumJsonProp $_ 'State') -eq 'Unknown' }).Count -gt 0)
+        $listed=@($all | Where-Object { $g.Name -ne 'Firefox' -and $BadIds.Contains([string]$_.Id) }).Count
+        $side=@($all | Where-Object { -not $_.FromStore -and ($g.Name -eq 'Firefox' -or -not $BadIds.Contains([string]$_.Id)) })
+        if($blind){
+            $rows+=New-YumSecurityRow 'Browser' ('{0}: could not check which extensions are installed' -f $g.Name) 'Info' ('YUMRAM could not read {0}''s own list of extensions. It shows the ones whose files are on this PC.' -f $g.Name) ('Some of them may be left over from earlier. Close {0} and press Check again.' -f $g.Name)
+        }
+        if($all.Count){
+            $names=(($all | Select-Object -First 8 | ForEach-Object { '{0}{1}' -f $_.Name,$(if([string](Get-YumJsonProp $_ 'State') -eq 'Off'){' (turned off)'}else{''}) }) -join ', ')+$(if($all.Count -gt 8){', …'}else{''})
+            # 5.28.6 (GitHub #38): the summary is Info - one sideloaded extension was counted twice (this line and its own).
+            $rows+=New-YumSecurityRow 'Browser' ('{0} extensions' -f $g.Name) $(if($side.Count -or $listed -or $blind){'Info'}else{'Good'}) ('{0} {1}: {2}' -f $all.Count,$(if($blind){'found'}else{'installed'}),$names) $(if($side.Count){'Most extensions come from the browser''s own store. The ones listed separately did not - check them.'}elseif($listed){'The ones on a public list have a line of their own - check them. Remove any you no longer use - every extension can read the pages you visit.'}else{'All come from the official store. Remove any you no longer use - every extension can read the pages you visit.'}) '' '' $null $(if($side.Count){'{0} not from store' -f $side.Count}else{''})
+        }
         foreach($x in $side){
-            $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $g.Name,$x.Name) 'Warning' ('Not from the official store  •  version {0}  •  profile {1}' -f $x.Version,$x.Profile) ('Sideloaded extensions are a common way adware and data-stealers get in. If you did not add it yourself (for example as a developer), remove it in the browser''s extensions page, then run a YUMRAM scan.') 'openloc' 'Show its folder' ([pscustomobject]@{Path=(Join-Path $x.Path 'manifest.json')}) 'Not from store'
+            $off=$(if([string](Get-YumJsonProp $x 'State') -eq 'Off'){'  •  turned off'}else{''})
+            $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $g.Name,$x.Name) 'Warning' ('Not from the official store{0}  •  version {1}  •  {2}' -f $off,$x.Version,(Get-YumExtensionPlace $x)) ('Sideloaded extensions are a common way adware and data-stealers get in. If you did not add it yourself (for example as a developer), remove it in the browser''s extensions page, then run a YUMRAM scan.{0}' -f $(if($g.Name -ne 'Firefox'){' Its folder is named {0}.' -f $x.Id}else{''})) 'openloc' 'Show its folder' $(if($g.Name -eq 'Firefox'){[pscustomobject]@{Path=[string]$x.Path}}else{Get-YumExtensionFolderData $x}) 'Not from store'
+        }
+        foreach($x in @($left | Where-Object { -not $BadIds.Contains([string]$_.Id) })){
+            $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $g.Name,$x.Name) 'Info' ('Left-over folder, not installed in {0}  •  {1}' -f $g.Name,(Get-YumExtensionPlace $x)) ('{0} doesn''t have this extension any more; only its files are still on disk. The folder is named {1}.' -f $g.Name,$x.Id) 'openloc' 'Show folder' (Get-YumExtensionFolderData $x) 'Left over'
         }
     }
     return $rows

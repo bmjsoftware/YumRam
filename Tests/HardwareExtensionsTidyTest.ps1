@@ -16,6 +16,8 @@ try{
     [IO.File]::WriteAllText((Join-Path $a 'manifest.json'),('{"name":"Good Blocker'+[char]0x2122+' '+[char]0x2014+' test","version":"1.0","update_url":"https://clients2.google.com/service/update2/crx"}'),(New-Object Text.UTF8Encoding $false))
     '{"name":"__MSG_appName__","version":"2.0","default_locale":"en"}' | Set-Content (Join-Path $b 'manifest.json') -Encoding UTF8
     '{"appName":{"message":"Shady Coupons"}}' | Set-Content (Join-Path $b '_locales\en\messages.json') -Encoding UTF8
+    # 5.29.3 (Q-012): the browser's own list says which ones are installed.
+    [IO.File]::WriteAllText((Join-Path $ud 'Default\Preferences'),'{"extensions":{"settings":{"aaaa":{"state":1},"bbbb":{"state":1}}}}',(New-Object Text.UTF8Encoding $false))
     $x=@(Get-YumBrowserExtensions -Roots @{Chrome=$ud})
     Assert-That ($x.Count -eq 2) ("Two extensions found: {0}" -f $x.Count)
     Assert-That (@($x | Where-Object { $_.Name -eq ('Good Blocker'+[char]0x2122+' '+[char]0x2014+' test') }).Count -eq 1) ('UTF-8 names read correctly: {0}' -f (($x | ForEach-Object Name) -join ' | '))
@@ -28,7 +30,7 @@ try{
     # 5.27.8: known-malicious extensions (MalExt Sentry list) are "Fix this", even from the store.
     $good=@($x | Where-Object { $_.FromStore })[0]
     $bad=New-Object 'System.Collections.Generic.HashSet[string]'; [void]$bad.Add([string]$good.Id)
-    $rows2=@(ConvertTo-YumExtensionRows -Extensions $x -BadIds $bad)
+    $rows2=@(ConvertTo-YumExtensionRows -Extensions $x -BadIds $bad -Reasons @{([string]$good.Id)='malware'})
     Assert-That ($rows2[0].State -eq 'Bad' -and $rows2[0].Text -match 'Known malicious') ('A listed extension is Fix this: {0}' -f $rows2[0].Name)
     $shipped=Get-YumBadExtensionIds -Path (Join-Path $repoRoot 'Core\Rules\malicious-extensions.txt')
     Assert-That ($shipped.Count -ge 1000) ('The shipped list loads: {0} IDs' -f $shipped.Count)

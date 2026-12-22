@@ -11,6 +11,13 @@
   a button that starts them or restarts YUMRAM. While the page is open it follows along by itself, and the ransomware
   guard's switch shows right away. The firewall entry notices when Windows' firewall service is stopped,
   and the memory integrity entry when it is switched on but not running.
+- **The browser extension check says what the list really says.** YUMRAM compares your extensions with a public list. It
+  called every match "Known malicious" and told you to change your passwords, but that list names many of them for other
+  reasons, such as adware or a broken store rule. YUMRAM now shows the list's own reason, and talks about passwords
+  only for malware and spyware.
+- **Only extensions your browser really has count as installed.** Folders of extensions you removed long ago are now shown
+  as left over. Extensions you turned off say so, and the profile has the name your browser shows. If YUMRAM can't
+  read the browser's own list, it says that. "Show its folder" keeps working after the browser updates an extension.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.
