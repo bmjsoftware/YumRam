@@ -2,12 +2,30 @@
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 
+function Get-YumProcessImagePath {
+    # Where a running program's file is, '' = Windows doesn't say. Also works for programs with higher rights than YUMRAM.
+    param([System.Diagnostics.Process]$Process)
+    # Process.Path asks for more rights than this and fails slowly, so it is no second try for an empty answer.
+    try{ return [string][YumRamProcActivity]::ImagePath($Process.Id) }catch{}
+    try{ return [string]$Process.Path }catch{ return '' }
+}
+
+function Test-YumNotWindowsProcess {
+    # 5.29.3 (Q-113): does a program only have the name of a part of Windows or of security software? Known from What's running
+    # (Core\ProcessGuide.ps1); as long as nothing is known, the name counts.
+    param([System.Diagnostics.Process]$Process)
+    $files=$script:Yum['NotWindowsFiles']
+    if($null -eq $files -or $files.Count -eq 0){ return $false }
+    $path=Get-YumProcessImagePath -Process $Process
+    return ($path -and $files.ContainsKey($path.ToLowerInvariant()))
+}
+
 function Test-YumProtectedProcess {
     param([System.Diagnostics.Process]$Process,[int]$ForegroundPid=0,[int]$GamePid=0)
     if($null -eq $Process){return $true}
     try {
         if($Process.Id -eq $PID){return $true}
-        if(Test-YumNameInList -Name $Process.ProcessName -List @($script:Yum.Config.ProtectedProcesses)){return $true}
+        if(Test-YumNameInList -Name $Process.ProcessName -List @($script:Yum.Config.ProtectedProcesses)){ if(-not (Test-YumNotWindowsProcess -Process $Process)){return $true} }
         try{ if(Test-YumTuningTool -Name $Process.ProcessName){return $true} }catch{}   # 5.16.1: overclock / undervolt tools
         if([bool]$script:Yum.Config.ProtectForegroundProcess -and $ForegroundPid -gt 0 -and $Process.Id -eq $ForegroundPid){return $true}
         if([bool]$script:Yum.Config.ProtectGame -and (($GamePid -gt 0 -and $Process.Id -eq $GamePid) -or (Test-YumRunningGamePid -Id ([int]$Process.Id)))){return $true}

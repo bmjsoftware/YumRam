@@ -4,6 +4,9 @@
 # Is a program what it says it is? Loaded by Core\Scanner.ps1 and Core\Research.ps1 themselves: What's on my PC runs its scan and
 # its lookup in runspaces that load only those files.
 
+$script:YumPartClaimsFile=$PSCommandPath
+$script:YumPartPlaces=[hashtable]::Synchronized(@{})
+
 function Get-YumPlainPath {
     # A program's path without quotes and the short forms Windows uses for services ("\??\C:\...", "\SystemRoot\...").
     param([string]$Path)
@@ -23,9 +26,11 @@ function Get-YumPartPlace {
     # folder are made from who signed it). Programs: this PC's own Program Files, not a folder of that name on another drive.
     # InWindows: anywhere in the Windows folder. The folders come from Windows itself, not from variables a user can set.
     param([string]$Path)
+    $o=$script:YumPartPlaces[$Path]; if($null -ne $o){ return $o }   # asked for every running program every 2 s
     $p=(Get-YumPlainPath -Path $Path).Replace('/','\')
     try{ if($p -match '^[A-Za-z]:\\'){ $m=[regex]::Match($p,'(?i)^.+?\.(exe|dll|sys)(?=$|[\s",])'); $p=[IO.Path]::GetFullPath($(if($m.Success){$m.Value}else{$p})) } }catch{ $p='' }   # "..\" in a path says where it really is
     $o=[pscustomobject]@{Place='';InWindows=$false;Rest='';Path=$p.ToLowerInvariant()}
+    if($script:YumPartPlaces.Count -gt 5000){ $script:YumPartPlaces.Clear() }; $script:YumPartPlaces[$Path]=$o
     $under={ param([string]$Dir) $d=$Dir.TrimEnd('\'); if($d -and $p.StartsWith($d+'\',[StringComparison]::OrdinalIgnoreCase)){ $p.Substring($d.Length+1) }else{ $null } }
     $rest=& $under ([Environment]::GetFolderPath('Windows'))
     if($null -ne $rest){
@@ -87,8 +92,71 @@ function Test-YumKnownAppShown {
     param([string]$Label,[string]$Path,[string]$Signature='',[string]$Signer='')
     if((Get-YumPartPlace -Path $Path).Place){ return $true }
     if($Signature -ne 'Valid' -or [string]::IsNullOrWhiteSpace($Signer)){ return $false }
-    $maker=$(switch -Regex ($Label){ '^ASUS|^MyASUS'{'asus'}; '^HP |^OMEN'{'\bhp\b|hewlett|bromium'}; '^Roblox$'{'roblox'}; 'VB-Audio'{'vb-audio|burel'}; default{'.'} })
+    # 5.29.3 (Q-113): the names of the running-programs guide too. A name without a maker here takes any valid signature.
+    $maker=[string]@($(switch -Regex ($Label){ '^ASUS|^MyASUS'{'asus'}; '^HP |^OMEN'{'\bhp\b|hewlett|bromium'}; '^Roblox( Studio| Crash Handler| Launcher)?$'{'roblox'}; 'VB-Audio|^VoiceMeeter'{'vb-audio|burel'}
+        '^NVIDIA'{'nvidia'}; '^AMD '{'advanced micro devices|\bamd\b'}; '^Logitech'{'logitech'}; '^Corsair'{'corsair'}; '^Razer'{'razer'}; '^Realtek'{'realtek'}; '^MSI '{'micro-star|\bmsi\b'}
+        '^Google Chrome$'{'google'}; '^Mozilla'{'mozilla'}; '^Opera'{'opera'}; '^Brave$'{'brave'}; '^Discord$'{'discord'}; '^Steam'{'valve'}; '^Epic Games'{'epic games'}; '^Battle\.net$'{'blizzard'}; '^EA app$'{'electronic arts'}
+        '^Spotify$'{'spotify'}; '^Slack$'{'slack|salesforce'}; '^Zoom$'{'zoom'}; '^Claude$'{'anthropic'}; '^Overwolf'{'overwolf'}; '^Microsoft |^Windows |^OneDrive$|^Edge |^Phone Link$|^Visual Studio Code$|^PowerShell'{'microsoft'}; default{'.'} }))[0]
     return ($Signer -match ('(?i)'+$maker) -or $Signer -match '(?i)Microsoft Windows Hardware Compatibility')
+}
+function Test-YumNameShown {
+    # 5.29.3 (Q-113): is a program the one its file name says? 'Yes'; 'No' = it lies elsewhere and its signature is missing or
+    # somebody else's; 'Ask' = its signature hasn't been read yet; 'Unsure' = it couldn't be read, or the file is in the Windows
+    # folder without one. Kind: what the name stands for (Windows and Security need Microsoft or a security maker).
+    param([string]$Name,[string]$Label,[string]$Kind,[string]$Path,$Proof)
+    if([string]::IsNullOrWhiteSpace($Path)){ return 'Yes' }   # Windows hides it even from an administrator: its own protected parts
+    $at=Get-YumPartPlace -Path $Path
+    if($at.Place -in 'Windows','Store'){ return 'Yes' }
+    if($Kind -ne 'Windows' -and $at.Place){ return 'Yes' }
+    if($null -eq $Proof){ return 'Ask' }
+    $status=[string]$Proof.Status; $by=[string]$Proof.By
+    if($status -eq 'Valid' -and $by){
+        $microsoft=($by -match '(?i)^Microsoft ' -and $by -notmatch '(?i)Hardware Compatibility|Third Party')
+        $fits=$(if($Kind -eq 'Windows'){ $microsoft }elseif($Kind -eq 'Security'){ $microsoft -or (Get-YumPartClaim -Name $Name -Path $Path -Company '' -Signature 'Valid' -Signer $by).Proven }else{ Test-YumKnownAppShown -Label $Label -Path $Path -Signature 'Valid' -Signer $by })
+        return $(if($fits){'Yes'}else{'No'})
+    }
+    # A check that failed says nothing about the file. Signed with a certificate Windows doesn't trust counts as a result.
+    if($at.InWindows -or -not ($status -in 'NotSigned','HashMismatch','NotTrusted' -or ($status -eq 'UnknownError' -and $by))){ return 'Unsure' }
+    return 'No'
+}
+function Read-YumNameProof {
+    # Reads who signed a file. Slow for a big one: in the background, or where waiting is fine.
+    param([string]$Path)
+    $r=[pscustomobject]@{Status='Failed';By='';At=[datetime]::UtcNow}
+    try{ $s=Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop; if($s.SignerCertificate){ $r.By=[string]$s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) }; $r.Status=[string]$s.Status }catch{}
+    return $r
+}
+function Get-YumNameProof {
+    # What is known about a file's signature in this session; $null = not read yet, and then it is asked for in the background.
+    # -Wait reads it now. A check that failed is tried again after a minute.
+    param([string]$Path,[switch]$Wait)
+    if([string]::IsNullOrWhiteSpace($Path)){ return $null }
+    foreach($t in 'NameProofs','NameProofsWanted'){ if($null -eq $script:Yum[$t]){ $script:Yum[$t]=[hashtable]::Synchronized(@{}) } }
+    $key=$Path.ToLowerInvariant(); $have=$script:Yum['NameProofs'][$key]
+    if($null -ne $have -and ($have.Status -ne 'Failed' -or ([datetime]::UtcNow-$have.At).TotalSeconds -lt 60)){ return $have }
+    if($Wait){ $have=Read-YumNameProof -Path $Path; $script:Yum['NameProofs'][$key]=$have; return $have }
+    $script:Yum['NameProofsWanted'][$key]=$Path
+    Start-YumNameProofWork
+    return $have
+}
+function Test-YumNameProofBusy {
+    # Is a signature still being read in the background?
+    $w=$script:Yum['NameProofWork']
+    return ($null -ne $w -and -not $w.Handle.IsCompleted)
+}
+function Start-YumNameProofWork {
+    # One background worker at a time reads the signatures that are wanted.
+    if(Test-YumNameProofBusy){ return }
+    $w=$script:Yum['NameProofWork']
+    if($null -ne $w){ $script:Yum['NameProofWork']=$null; try{ [void]$w.Ps.EndInvoke($w.Handle) }catch{}; try{ $w.Ps.Dispose() }catch{} }
+    if($null -eq $script:Yum['NameProofsWanted'] -or $script:Yum['NameProofsWanted'].Count -eq 0){ return }
+    $ps=[powershell]::Create()
+    [void]$ps.AddScript({
+        param($Wanted,$Proofs,[string]$File) try{ [void][YumRamBackground]::Enter() }catch{}
+        . $File
+        while($Wanted.Count){ foreach($k in @($Wanted.Keys)){ $Proofs[$k]=Read-YumNameProof -Path ([string]$Wanted[$k]); $Wanted.Remove($k) } }
+    }).AddArgument($script:Yum['NameProofsWanted']).AddArgument($script:Yum['NameProofs']).AddArgument($script:YumPartClaimsFile)
+    $script:Yum['NameProofWork']=@{Ps=$ps;Handle=$ps.BeginInvoke()}
 }
 function Test-YumSavedAnswerFits {
     # Q-095: may a saved answer about a program replace what the scan just found? Not when the saved one is "Protected" and

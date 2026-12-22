@@ -285,21 +285,74 @@ public static class YumWindowPids {
 '@
 }
 
+function Get-YumProcessPlace {
+    # 5.29.3 (Q-113): the file of a running program and the row it belongs to. Programs share a row only when it is the same
+    # file; Windows' own (System32 and SysWOW64) stay together. Read once per started program (number + start time).
+    param([hashtable]$State,[System.Diagnostics.Process]$Process,[int64]$Started)
+    if($null -eq $State['Places']){ $State['Places']=@{} }; if($null -eq $State['RowOf']){ $State['RowOf']=@{} }
+    $seen=$State['Places'][$Process.Id]
+    if($null -ne $seen -and $Started -ne 0 -and $seen.Started -eq $Started){ return $seen }
+    $path=Get-YumProcessImagePath -Process $Process; $name=$Process.ProcessName.ToLowerInvariant(); $row=$name
+    if($path){
+        $file=$path.ToLowerInvariant(); $known=$State['RowOf'][$file]; $now=[datetime]::UtcNow
+        if($null -eq $known){ $known=@{Row=$(if((Get-YumPartPlace -Path $path).Place -ne 'Windows'){$name+'|'+$file}else{$name});At=[datetime]::MinValue}; $State['RowOf'][$file]=$known }
+        $row=$known.Row
+        if(($now-$known.At).TotalSeconds -gt 1){ $known.At=$now; Update-YumProcessFile -State $State -File $file }
+    }
+    $seen=[pscustomobject]@{Started=$Started;Path=$path;Row=$row}
+    $State['Places'][$Process.Id]=$seen
+    return $seen
+}
+
+function Update-YumProcessFile {
+    # The file may have been replaced since a program of that place was looked at: then what is known about it is forgotten.
+    param([hashtable]$State,[string]$File)
+    $old=$State.Meta[$File]; if($null -eq $old -and $null -ne $script:Yum['ProcessMetaCache']){ $old=$script:Yum['ProcessMetaCache'][$File] }
+    if($null -eq $old){ return }
+    $now=[int64]0; try{ $now=[IO.File]::GetLastWriteTimeUtc($File).Ticks }catch{}
+    if($now -eq [int64]$old.Stamp){ return }
+    $State.Meta.Remove($File); if($null -ne $State['Shown']){ $State['Shown'].Remove($File) }
+    foreach($t in 'ProcessMetaCache','NameProofs','NotWindowsFiles'){ if($null -ne $script:Yum[$t]){ $script:Yum[$t].Remove($File) } }
+}
+
+function Get-YumProcessRecord {
+    # What's on my PC's knowledge about exactly this file. By name alone only when either side has no path.
+    param($State,[string]$Name,[string]$Path)
+    if($Path -and $State.ContainsKey('IntelByPath') -and $State.IntelByPath.ContainsKey($Path.ToLowerInvariant())){ return $State.IntelByPath[$Path.ToLowerInvariant()] }
+    $r=$State.IntelByName[$Name.ToLowerInvariant()]; if($null -eq $r){ return $null }
+    $at=''; try{ $at=[string]$r.Path }catch{}
+    if($Path -and $at){ return $null }
+    return $r
+}
+
+function Get-YumProcessShown {
+    # Get-YumNameShown, remembered while the page is open; an answer that is still open is asked for again.
+    param($State,[string]$Name,[string]$Path)
+    if(-not $Path){ return 'Yes' }
+    if(-not $State.ContainsKey('Shown')){ $State.Shown=@{} }
+    $key=$Path.ToLowerInvariant(); $have=[string]$State.Shown[$key]
+    if($have -in 'Yes','No'){ return $have }
+    $have=Get-YumNameShown -Name $Name -Path $Path
+    $State.Shown[$key]=$have
+    return $have
+}
+
 function Get-YumProcessMeta {
-    # Path / description / company for a process name, cached for the life of the window.
-    param($State,[System.Diagnostics.Process]$Process)
-    $key=$Process.ProcessName.ToLowerInvariant()
+    # Path / description / company of a program, cached for the life of the window. 5.29.3 (Q-113): per file, not per name,
+    # so a second program of the same name never gets the first one's details.
+    param($State,[System.Diagnostics.Process]$Process,[string]$Path='')
+    if(-not $Path){ $Path=Get-YumProcessImagePath -Process $Process }
+    $key=$(if($Path){$Path}else{$Process.ProcessName}).ToLowerInvariant()
     if($State.Meta.ContainsKey($key)){return $State.Meta[$key]}
     # 5.16.1: details live for the whole session (filled in the background after start - Start-YumProcessMetaWarmup),
     # so opening What's running again does not read ~100 program files again.
     $shared=$script:Yum['ProcessMetaCache']
     if($null -ne $shared -and $shared.ContainsKey($key)){ $m=$shared[$key]; $State.Meta[$key]=$m; return $m }
-    $path='';$desc='';$company=''
-    try{$path=[string]$Process.Path}catch{}
-    if(-not [string]::IsNullOrWhiteSpace($path)){
-        try{$vi=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($path);$desc=[string]$vi.FileDescription;$company=[string]$vi.CompanyName}catch{}
+    $desc='';$company='';$stamp=[int64]0
+    if(-not [string]::IsNullOrWhiteSpace($Path)){
+        try{$stamp=[IO.File]::GetLastWriteTimeUtc($Path).Ticks;$vi=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($Path);$desc=[string]$vi.FileDescription;$company=[string]$vi.CompanyName}catch{}
     }
-    $meta=[pscustomobject]@{Path=$path;Description=$desc.Trim();Company=$company.Trim()}
+    $meta=[pscustomobject]@{Path=$Path;Description=$desc.Trim();Company=$company.Trim();Stamp=$stamp}
     $State.Meta[$key]=$meta
     try{ if($null -ne $shared){ $shared[$key]=$meta } }catch{}
     return $meta
@@ -311,26 +364,33 @@ function Start-YumProcessMetaWarmup {
     if($null -ne $script:Yum['ProcessMetaCache']){return}
     $cache=[hashtable]::Synchronized(@{})
     $script:Yum['ProcessMetaCache']=$cache
+    if($null -eq $script:Yum['NameProofs']){ $script:Yum['NameProofs']=[hashtable]::Synchronized(@{}) }
     try{
         $ps=[powershell]::Create()
         [void]$ps.AddScript({
-            param($C)
+            param($C,$Proofs,[string[]]$Known,[string]$File)
+            $names=@{}
             foreach($p in [System.Diagnostics.Process]::GetProcesses()){
                 try{
-                    $k=$p.ProcessName.ToLowerInvariant(); if($C.ContainsKey($k)){continue}
-                    $path='';$desc='';$company=''
-                    try{$path=[string]$p.MainModule.FileName}catch{}
-                    if($path){ try{$vi=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($path);$desc=[string]$vi.FileDescription;$company=[string]$vi.CompanyName}catch{} }
-                    if($path){ $C[$k]=[pscustomobject]@{Path=$path;Description=$desc.Trim();Company=$company.Trim()} }
+                    $path='';$desc='';$company='';$stamp=[int64]0
+                    try{$path=[string][YumRamProcActivity]::ImagePath($p.Id)}catch{}
+                    if(-not $path){continue}
+                    $k=$path.ToLowerInvariant(); if($C.ContainsKey($k)){continue}
+                    try{$stamp=[IO.File]::GetLastWriteTimeUtc($path).Ticks;$vi=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($path);$desc=[string]$vi.FileDescription;$company=[string]$vi.CompanyName}catch{}
+                    $C[$k]=[pscustomobject]@{Path=$path;Description=$desc.Trim();Company=$company.Trim();Stamp=$stamp}
+                    $names[$k]=$p.ProcessName.ToLowerInvariant()
                 }catch{}
             }
-        }).AddArgument($cache)
+            # 5.29.3 (Q-113): who signed the programs whose name says something and whose folder doesn't show it.
+            . $File
+            foreach($k in @($names.Keys)){ try{ $at=Get-YumPartPlace -Path $k; if(-not $at.Place -and ($at.InWindows -or $Known -contains $names[$k]) -and -not $Proofs.ContainsKey($k)){ $Proofs[$k]=Read-YumNameProof -Path $k } }catch{} }
+        }).AddArgument($cache).AddArgument($script:Yum['NameProofs']).AddArgument([string[]]@($script:YumProcessGuide.Keys)).AddArgument($script:YumPartClaimsFile)
         $script:Yum['ProcessMetaWarmup']=@{Ps=$ps;Handle=$ps.BeginInvoke()}
     }catch{}
 }
 
 function Update-YumProcessRows {
-    # Groups running processes by program, then updates the bound rows in place (add / update / remove /
+    # Groups running processes by program (the same file, Get-YumProcessPlace), then updates the bound rows in place (add / update / remove /
     # reorder) so the list never flickers or loses the selection.
     param($State)
     $fg=Get-YumForegroundProcessId
@@ -344,9 +404,12 @@ function Update-YumProcessRows {
     # 5.15.9: CPU time of every process in one call and main windows in one walk (was one OS call per process).
     $snapCpu=$null;try{$snapCpu=[YumProcTree]::Snapshot()}catch{}
     $winPids=$null;try{$winPids=[YumWindowPids]::WithMainWindow()}catch{}
+    if(-not $State.ContainsKey('Places')){ $State.Places=@{} }; if(-not $State.ContainsKey('Shown')){ $State.Shown=@{} }; $places=$State.Places
     foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){
         if($p.Id -eq 0){continue}
-        $k=$p.ProcessName.ToLowerInvariant()
+        $started=[int64]0; if($null -ne $snapCpu -and $snapCpu.ContainsKey($p.Id)){$started=[int64]$snapCpu[$p.Id].CreateTime}
+        $seen=$places[$p.Id]; if($null -eq $seen -or $started -eq 0 -or $seen.Started -ne $started){ $seen=Get-YumProcessPlace -State $State -Process $p -Started $started }   # looked up here: this runs for every program every 2 s
+        $k=$seen.Row
         if(-not $groups.ContainsKey($k)){$groups[$k]=New-Object System.Collections.Generic.List[System.Diagnostics.Process]}
         $groups[$k].Add($p)
         try{
@@ -355,6 +418,7 @@ function Update-YumProcessRows {
         }catch{}
     }
     $State.CpuLast=$cpuNext
+    foreach($id in @($State.Places.Keys)){ if(-not $cpuNext.ContainsKey($id)){ $State.Places.Remove($id) } }   # programs that have closed
     $held=@{};try{foreach($r in @((Get-YumCpuBalanceState).Restrained.Values)){$held[([string]$r.Name).ToLowerInvariant()]=$true}}catch{}
     $growing=@{};try{$gw=(Get-YumCpuBalanceState)['Growing'];if($gw){foreach($gk in @($gw.Keys)){$growing[[string]$gk]=$gw[$gk]}}}catch{}
     $State.Growing=$growing
@@ -373,21 +437,24 @@ function Update-YumProcessRows {
         $cpuPct=[double]$groupCpu[$k]
         if($mb -lt 15 -and $cpuPct -lt 1.0){continue}   # small but busy programs still show up
         $rep=if($null -ne $withWindow){$withWindow}else{$main}
-        $meta=Get-YumProcessMeta -State $State -Process $rep
+        $nameKey=$rep.ProcessName.ToLowerInvariant()
+        $file=[string]$State.Places[$rep.Id].Path
+        $meta=Get-YumProcessMeta -State $State -Process $rep -Path $file
+        $shown=$(if($file){[string]$State.Shown[$file.ToLowerInvariant()]}else{'Yes'}); if($shown -notin 'Yes','No'){ $shown=Get-YumProcessShown -State $State -Name $rep.ProcessName -Path $file }
         # Protection is re-checked at most every 30 s per program (it can call into the classifier).
         $prot=$false
         $pc=$State.ProtectedCache[$k]
-        if($null -ne $pc -and ($now-$pc.At).TotalSeconds -lt 30){$prot=[bool]$pc.Value}
-        else{try{$prot=[bool](Test-YumProtectedProcess -Process $rep -ForegroundPid $fg -GamePid $gamePid)}catch{};$State.ProtectedCache[$k]=[pscustomobject]@{At=$now;Value=$prot}}
-        $record=$null;if($State.IntelByName.ContainsKey($k)){$record=$State.IntelByName[$k]}
-        $kind=Get-YumProcessKind -Name $rep.ProcessName -Path $meta.Path -Company $meta.Company -HasWindow:($null -ne $withWindow) -IsGame:$isGame -Record $record
+        if($null -ne $pc -and $pc.Shown -eq $shown -and ($now-$pc.At).TotalSeconds -lt 30){$prot=[bool]$pc.Value}
+        else{try{$prot=[bool](Test-YumProtectedProcess -Process $rep -ForegroundPid $fg -GamePid $gamePid)}catch{};$State.ProtectedCache[$k]=[pscustomobject]@{At=$now;Value=$prot;Shown=$shown}}
+        $record=Get-YumProcessRecord -State $State -Name $rep.ProcessName -Path $file
+        $kind=Get-YumProcessKind -Name $rep.ProcessName -Path $meta.Path -Company $meta.Company -HasWindow:($null -ne $withWindow) -IsGame:$isGame -Record $record -Shown $shown
         if($kind -in @('Windows','Security')){$prot=$true}
-        $guideKey=$rep.ProcessName.ToLowerInvariant()
-        $title=if($script:YumProcessGuide.ContainsKey($guideKey)){[string]$script:YumProcessGuide[$guideKey][0]}elseif(-not [string]::IsNullOrWhiteSpace($meta.Description)){$meta.Description}else{$rep.ProcessName}
+        $title=if($shown -ne 'Yes'){$rep.ProcessName+'.exe'}elseif($script:YumProcessGuide.ContainsKey($nameKey)){[string]$script:YumProcessGuide[$nameKey][0]}elseif(-not [string]::IsNullOrWhiteSpace($meta.Description)){$meta.Description}else{$rep.ProcessName}
         $sub=$rep.ProcessName+'.exe'
         if($list.Count -gt 1){$sub+=('  •  {0} processes' -f $list.Count)}
-        if(-not [string]::IsNullOrWhiteSpace($meta.Company)){$sub+=('  •  '+$meta.Company)}
-        $built.Add([pscustomobject]@{Key=$k;Name=$rep.ProcessName;Title=$title;SubTitle=$sub;MB=$mb;Cpu=$cpuPct;Held=$held.ContainsKey($k);Kind=$kind;Protected=$prot;Path=$meta.Path;Company=$meta.Company;Description=$meta.Description;Count=$list.Count;MainPid=$rep.Id})
+        if($shown -ne 'Yes'){$sub+=$(if($shown -eq 'Ask'){'  •  being checked'}else{'  •  not confirmed to be what its name says'})}
+        elseif(-not [string]::IsNullOrWhiteSpace($meta.Company)){$sub+=('  •  '+$meta.Company)}
+        $built.Add([pscustomobject]@{Key=$k;Name=$rep.ProcessName;Title=$title;SubTitle=$sub;MB=$mb;Cpu=$cpuPct;Held=$held.ContainsKey($nameKey);NameKey=$nameKey;Shown=$shown;Kind=$kind;Protected=$prot;Path=$meta.Path;Company=$meta.Company;Description=$meta.Description;Count=$list.Count;MainPid=$rep.Id})
     }
     $sortCpu=([string]$State['SortBy'] -eq 'CPU')
     $ordered=if($sortCpu){@($built | Sort-Object @{Expression='Cpu';Descending=$true},@{Expression='MB';Descending=$true} | Select-Object -First 80)}else{@($built | Sort-Object MB -Descending | Select-Object -First 80)}
@@ -406,7 +473,7 @@ function Update-YumProcessRows {
         $row.CpuText=if($cpuElapsed -le 0){'…'}elseif([double]$b.Cpu -lt 0.1){'0%'}elseif([double]$b.Cpu -lt 10){'{0:N1}%' -f [double]$b.Cpu}else{'{0:N0}%' -f [double]$b.Cpu}
         $row.CpuBar=[math]::Round(100.0*[double]$b.Cpu/$topCpu,1)
         $row.CpuState=if($b.Held){'Held back'}else{''}
-        $row.Kind=$b.Kind;$row.Protected=$b.Protected;$row.YumText=if($growing.ContainsKey($b.Key)){'Growing +{0:N1} GB' -f ([double]$growing[$b.Key].GrowthMB/1024)}elseif($b.Held){'CPU held back'}elseif($b.Protected){'Never touched'}else{'Can free its RAM'}
+        $row.Kind=$b.Kind;$row.Protected=$b.Protected;$row.YumText=if($b.Shown -in 'No','Unsure'){'Worth a look'}elseif($growing.ContainsKey($b.NameKey)){'Growing +{0:N1} GB' -f ([double]$growing[$b.NameKey].GrowthMB/1024)}elseif($b.Held){'CPU held back'}elseif($b.Protected){'Never touched'}else{'Can free its RAM'}
         $row.Path=$b.Path;$row.Company=$b.Company;$row.Description=$b.Description;$row.Count=$b.Count;$row.MainPid=$b.MainPid
         $at=$State.Rows.IndexOf($row)
         if($at -ne $i -and $at -ge 0){$State.Rows.Move($at,$i)}
@@ -474,20 +541,21 @@ function Update-YumProcessExplanation {
         $u.ExplainBody.Visibility='Collapsed';$u.EndTask.IsEnabled=$false
         return
     }
-    $record=$null;if($State.IntelByName.ContainsKey($row.Key)){$record=$State.IntelByName[$row.Key]}
-    $x=Get-YumProcessExplanation -Name $row.Name -Description $row.Description -Company $row.Company -Path $row.Path -Kind $row.Kind -Protected $row.Protected -MemoryMB $row.MemoryMB -Count $row.Count -TotalRamGB ([double]$State.TotalRamGB) -Record $record
+    $record=Get-YumProcessRecord -State $State -Name ([string]$row.Name) -Path ([string]$row.Path)
+    $shown=Get-YumProcessShown -State $State -Name ([string]$row.Name) -Path ([string]$row.Path)
+    $x=Get-YumProcessExplanation -Name $row.Name -Description $row.Description -Company $row.Company -Path $row.Path -Kind $row.Kind -Protected $row.Protected -MemoryMB $row.MemoryMB -Count $row.Count -TotalRamGB ([double]$State.TotalRamGB) -Record $record -Shown $shown
     $u.ExplainTitle.Text=$x.Title
     $u.ExplainSub.Text=('{0}  •  {1}' -f $row.Kind,$row.SubTitle)
     $u.ExplainWhat.Text=$x.What
     # 5.15.2: say what it is for (which device / feature), not only what it is.
-    try{
+    if($shown -eq 'Yes'){ try{
         $pp=Get-YumPurpose -Name ([string]$row.Name) -Path ([string]$row.Path) -Publisher ([string]$row.Company) -Description ([string]$row.Description)
         $guided=$script:YumProcessGuide.ContainsKey(([string]$row.Name).ToLowerInvariant())
         if(-not $guided -and $pp.What -and $pp.What -ne $x.Title){ $u.ExplainWhat.Text=('{0} {1}' -f $pp.What,$x.What) }
         if($pp.UsedFor -and $u.ExplainWhat.Text -notmatch 'Used for:'){ $u.ExplainWhat.Text+=(' Used for: {0}.' -f $pp.UsedFor) }
-    }catch{}
+    }catch{} }
     $u.ExplainMemory.Text=$x.Memory
-    try{ if($State.ContainsKey('Growing') -and $State.Growing.ContainsKey($row.Key)){ $gr=$State.Growing[$row.Key]; $u.ExplainMemory.Text+=(' It has grown from {0:N1} GB to {1:N1} GB in the last {2} minutes and keeps growing - that usually means a memory leak. Closing and reopening it gives the memory back.' -f ([double]$gr.FromMB/1024),([double]$gr.ToMB/1024),[int]$gr.Minutes) } }catch{}
+    try{ if($State.ContainsKey('Growing') -and $State.Growing.ContainsKey(([string]$row.Name).ToLowerInvariant())){ $gr=$State.Growing[([string]$row.Name).ToLowerInvariant()]; $u.ExplainMemory.Text+=(' It has grown from {0:N1} GB to {1:N1} GB in the last {2} minutes and keeps growing - that usually means a memory leak. Closing and reopening it gives the memory back.' -f ([double]$gr.FromMB/1024),([double]$gr.ToMB/1024),[int]$gr.Minutes) } }catch{}
     if($null -ne $u['ExplainCpu']){
         $c=[double]$row.CpuPercent
         $u.ExplainCpu.Text=if($row.CpuState -eq 'Held back'){'Busy: {0} of your whole CPU. CPU balance is letting the app you are using go first until it calms down; it still gets plenty of CPU.' -f $row.CpuText}
@@ -500,7 +568,7 @@ function Update-YumProcessExplanation {
     $u.ExplainSafe.Text=$x.Safe
     try{ Update-YumProcessVramText -State $State -Row $row }catch{}   # 5.15.2: graphics memory + power-saving chip
     $u.ExplainYum.Text=$x.Yumram
-    $u.ExplainPath.Text=if([string]::IsNullOrWhiteSpace($row.Path)){'Windows keeps this location private (protected process).'}else{$row.Path}
+    $u.ExplainPath.Text=if([string]::IsNullOrWhiteSpace($row.Path)){'Windows doesn''t say where this program is, not even to YUMRAM. That is normal for its own protected parts. YUMRAM goes by its name here.'}else{$row.Path}
     $u.OpenLocation.IsEnabled=-not [string]::IsNullOrWhiteSpace($row.Path)
     try{$nm=[string]$row.Name;$u.RuleNeverTrim.IsChecked=(@(@($script:Yum.Config['ProtectedProcesses']) | Where-Object { ([string]$_ -replace '\.exe$','') -ieq $nm }).Count -gt 0);$u.RuleNeverHold.IsChecked=(@(@($script:Yum.Config['CpuBalanceExclusions']) | Where-Object { ([string]$_ -replace '\.exe$','') -ieq $nm }).Count -gt 0);$isWin=($row.Kind -in @('Windows','Security'));$u.RuleNeverTrim.IsEnabled=-not $isWin;$u.RuleNeverHold.IsEnabled=-not $isWin}catch{}
     $u.ExplainBody.Visibility='Visible'
@@ -518,12 +586,12 @@ function Show-YumTopProcesses {
         $rows=New-Object 'System.Collections.ObjectModel.ObservableCollection[object]'
         $ui.Items.ItemsSource=$rows
         # Intelligence knowledge by program name (used for kinds and explanations).
-        $intel=@{}
+        $intel=@{};$intelPath=@{}
         try{
             Wait-YumIntelligenceDbPreload; if($null -eq $script:Yum.IntelligenceDb -and (Get-Command Load-YumIntelligenceDb -ErrorAction SilentlyContinue)){$script:Yum.IntelligenceDb=Load-YumIntelligenceDb}
-            if($null -ne $script:Yum.IntelligenceDb){foreach($rec in @($script:Yum.IntelligenceDb.Values)){try{$n=([string]$rec.Name).ToLowerInvariant();if($n -and -not $intel.ContainsKey($n)){$intel[$n]=$rec}}catch{}}}
+            if($null -ne $script:Yum.IntelligenceDb){foreach($rec in @($script:Yum.IntelligenceDb.Values)){try{$n=([string]$rec.Name).ToLowerInvariant();if($n -and -not $intel.ContainsKey($n)){$intel[$n]=$rec};$f=([string]$rec.Path).ToLowerInvariant();if($f -and -not $intelPath.ContainsKey($f)){$intelPath[$f]=$rec}}catch{}}}
         }catch{}
-        $state=@{Window=$window;Ui=$ui;Rows=$rows;Meta=@{};ProtectedCache=@{};IntelByName=$intel;TotalRamGB=0.0;Paused=$false}
+        $state=@{Window=$window;Ui=$ui;Rows=$rows;Meta=@{};ProtectedCache=@{};IntelByName=$intel;IntelByPath=$intelPath;TotalRamGB=0.0;Paused=$false}
         $window.Tag=$state
         $timer=New-Object System.Windows.Threading.DispatcherTimer
         $timer.Interval=[TimeSpan]::FromSeconds(2)

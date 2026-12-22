@@ -46,11 +46,33 @@ function Get-YumStartupApprovedState {
     finally{ if($null -ne $k){$k.Close()} }
 }
 
+if(-not (Get-Command Get-YumPartClaim -ErrorAction SilentlyContinue)){ . (Join-Path $PSScriptRoot 'PartClaims.ps1') }   # 5.29.3 (Q-113)
+
+function Get-YumStartupFileShown {
+    # 5.29.3 (Q-113): a startup entry's name and company are its own words. 'Yes' = its file lies where only an administrator puts
+    # programs, or has a valid signature; 'No'; 'Ask' = the signature is still being read; 'Unsure'. A program that runs whatever
+    # it is given (cmd, PowerShell ...) shows nothing about the entry.
+    param([string]$ExePath,[switch]$Wait)
+    if([string]::IsNullOrWhiteSpace($ExePath)){ return 'Unsure' }
+    if([IO.Path]::GetFileName($ExePath) -match '(?i)^(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|conhost|forfiles)\.exe$'){ return 'No' }
+    $at=Get-YumPartPlace -Path $ExePath; if($at.Place){ return 'Yes' }
+    $p=Get-YumNameProof -Path $ExePath -Wait:$Wait
+    if($null -eq $p){ return 'Ask' }
+    if($p.Status -eq 'Valid'){ return 'Yes' }
+    if($p.Status -in 'NotSigned','HashMismatch','NotTrusted' -or ($p.Status -eq 'UnknownError' -and $p.By)){ return 'No' }
+    return 'Unsure'
+}
+
 function Get-YumStartupSuggestion {
     # Plain-language advice + whether YUMRAM lets you change it.
-    param([string]$Name,[string]$ExePath,[string]$Publisher,[string]$Kind)
+    # NameShown: Get-YumNameShown's answer about its file; -Wait reads a missing signature now (never on the window's own thread).
+    param([string]$Name,[string]$ExePath,[string]$Publisher,[string]$Kind,[string]$NameShown='Yes',[switch]$Wait,[switch]$FromStore)
+    if($NameShown -ne 'Yes'){ return [pscustomobject]@{Level='Your call';Text=(Get-YumNameShownText -Name ([IO.Path]::GetFileNameWithoutExtension([string]$ExePath)) -Path $ExePath -Shown $NameShown);Locked=$false} }
     $n=('{0} {1} {2}' -f $Name,[IO.Path]::GetFileNameWithoutExtension([string]$ExePath),$Publisher).ToLowerInvariant()
     if($Kind -eq 'Security' -or $n -match 'securityhealth|defender|msmpeng|antivirus|vanguard|vgtray|faceit|easyanticheat|battleye'){
+        $file=$(if($FromStore){'Yes'}else{Get-YumStartupFileShown -ExePath $ExePath -Wait:$Wait})   # Store apps come signed
+        if($file -eq 'Ask'){ return [pscustomobject]@{Level='Your call';Text='It is named like security or anti-cheat software. YUMRAM is checking whether it is; that takes a few seconds.';Locked=$false} }
+        if($file -ne 'Yes'){ return [pscustomobject]@{Level='Your call';Text='It is named like security or anti-cheat software, but its file doesn''t show that. If you don''t know it, turn it off and scan your PC on the Security page.';Locked=$false} }
         return [pscustomobject]@{Level='Keep';Text='Keep on. Security or anti-cheat software must start with Windows to protect you (or let your games run).';Locked=$true}
     }
     # 5.15.2: specific well-known programs (VoiceMeeter, ASUS / HP extras...) get their own advice.
@@ -61,6 +83,7 @@ function Get-YumStartupSuggestion {
             if($k.Advice -eq 'Keep'){ return [pscustomobject]@{Level='Careful';Text=('Keep on. {0}: {1}' -f $k.Label,$k.What);Locked=$false} }
         }
     }    if($Kind -in @('Drivers','Windows') -or $n -match 'realtek|nvidia|amd|radeon|intel|synaptics|elan|logi|lghub|razer|corsair|steelseries|asus|armoury|msi|dell|hp |lenovo|noisesuppression|audio|hidhide|touchpad'){
+        if(-not $FromStore -and (Get-YumStartupFileShown -ExePath $ExePath -Wait:$Wait) -eq 'No'){ return [pscustomobject]@{Level='Your call';Text='It says it belongs to your hardware, but its file doesn''t show that. If you don''t know it, scan your PC on the Security page before you trust it.';Locked=$false} }
         return [pscustomobject]@{Level='Careful';Text='Probably keep on. It belongs to your hardware (sound, mouse, keyboard, lighting or display); features may stop working until you open it yourself.';Locked=$false}
     }
     if($n -match 'onedrive|dropbox|googledrive|google drive|icloud|backup|vpn|proton|nordvpn|expressvpn|warp|cloudflare'){
@@ -101,12 +124,15 @@ function Get-YumStartupApps {
         $exe=[string]$ExePath;$publisher='';$friendly='';$exists=$false
         try{ if($exe -and (Test-Path -LiteralPath $exe -PathType Leaf)){ $exists=$true; $vi=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe); $publisher=[string]$vi.CompanyName; $friendly=[string]$vi.FileDescription } }catch{}
         $guide=$null;try{ $base=[IO.Path]::GetFileNameWithoutExtension($exe); if($base -and $script:YumProcessGuide -and $script:YumProcessGuide.ContainsKey($base.ToLowerInvariant())){$guide=$script:YumProcessGuide[$base.ToLowerInvariant()]} }catch{}
+        # 5.29.3 (Q-113): a name from the guide counts only when the file is that program.
+        $shown='Yes'; try{ if($exists -and (Get-Command Get-YumNameShown -ErrorAction SilentlyContinue)){ $shown=Get-YumNameShown -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -Path $exe -Wait:(-not $SkipExtras) } }catch{}
+        if($shown -ne 'Yes'){$guide=$null;$friendly=[IO.Path]::GetFileName($exe)}
         if($null -ne $guide){$friendly=[string]$guide[0]}
         if([string]::IsNullOrWhiteSpace($friendly)){$friendly=$Name}
         $kind='App'
-        try{ if(Get-Command Get-YumProcessKind -ErrorAction SilentlyContinue){ $kind=Get-YumProcessKind -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -Path $exe -Company $publisher -HasWindow:$true -IsGame:$false -Record $null } }catch{}
+        try{ if(Get-Command Get-YumProcessKind -ErrorAction SilentlyContinue){ $kind=Get-YumProcessKind -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -Path $exe -Company $publisher -HasWindow:$true -IsGame:$false -Record $null -Shown $shown } }catch{}
         $mem=$null;if($exe){$mem=$byPath[$exe.ToLowerInvariant()]}
-        $sugg=Get-YumStartupSuggestion -Name $Name -ExePath $exe -Publisher $publisher -Kind $kind
+        $sugg=Get-YumStartupSuggestion -Name $Name -ExePath $exe -Publisher $publisher -Kind $kind -NameShown $shown -Wait:(-not $SkipExtras)
         $needsAdmin=($HiveName -eq 'HKLM')
         [void]$rows.Add([pscustomobject]@{
             Name=[string]$Name;Friendly=[string]$friendly;Publisher=$(if($publisher){$publisher}else{'Unknown publisher'});Command=[string]$Command;ExePath=$exe;FileExists=$exists
@@ -153,7 +179,7 @@ function New-YumStartupRow {
     $bytes=[int64]0;$count=0
     if($MemoryPrefix){ $pre=$MemoryPrefix.TrimEnd('\').ToLowerInvariant()+'\'; foreach($k in @($ByPath.Keys)){ if(([string]$k).StartsWith($pre)){ $bytes+=[int64]$ByPath[$k].Bytes;$count+=[int]$ByPath[$k].Count } } }
     elseif($ExePath){ $m=$ByPath[$ExePath.ToLowerInvariant()]; if($null -ne $m){$bytes=[int64]$m.Bytes;$count=[int]$m.Count} }
-    $sugg=Get-YumStartupSuggestion -Name $Name -ExePath $ExePath -Publisher $Publisher -Kind 'App'
+    $sugg=Get-YumStartupSuggestion -Name $Name -ExePath $ExePath -Publisher $Publisher -Kind 'App' -Wait -FromStore:($ApprovedKey -eq 'StoreTask')   # 5.29.3 (Q-113): read in the background, so waiting is fine
     if($Locked){ $sugg=[pscustomobject]@{Level='Keep';Text=$LockedWhy;Locked=$true} }
     return [pscustomobject]@{
         Name=$Name;Friendly=$(if($Friendly){$Friendly}else{$Name});Publisher=$(if($Publisher){$Publisher}else{'Unknown publisher'});Command=$Command;ExePath=$ExePath;FileExists=$exists

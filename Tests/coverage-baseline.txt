@@ -366,7 +366,6 @@ Start-YumIntelligenceScanAsync
 Update-YumIntelligenceCardHighlight
 Update-YumIntelligenceSelectionPanel
 Update-YumProcessExplanation
-Update-YumProcessRows
 Update-YumProcessVramText
 Get-YumDonateGoalText
 Invoke-YumSupportNote

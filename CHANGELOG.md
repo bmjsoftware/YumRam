@@ -152,6 +152,11 @@
   can be lost before you confirm, and an app you have used is no longer part of "Remove all safe ones".
 - **Health check no longer calls a drive healthy when Windows doesn't know.** Such a drive is now shown as "Drive health not
   known", with the advice to keep a backup.
+- **What's running no longer trusts a program's name alone.** Any file called "svchost.exe", in any folder, was shown as
+  part of Windows, with "Keep", and couldn't be closed there; any "spotify.exe" was shown as Spotify. Now the name counts
+  only when the file lies where Windows or an administrator put it, or when its maker signed it. Anything else gets its own line,
+  marked "Worth a look", with the reason. Startup apps follows the same rule: a program that only calls itself
+  security software is no longer locked on.
 - **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
   file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
   anyone can still build the same files again and compare them.

@@ -67,7 +67,7 @@ function Start-YumStartupExtras {
     $State.Ui.Details.Text='Also checking Store apps and tasks that run when you sign in…'
     $t=New-Object System.Windows.Threading.DispatcherTimer;$t.Interval=[TimeSpan]::FromMilliseconds(300);$t.Tag=$State
     $t.Add_Tick({param($s,$e)
-        $st=$s.Tag; if(-not $st['ExtrasHandle'].IsCompleted){return}
+        $st=$s.Tag; if(-not $st['ExtrasHandle'].IsCompleted -or (Test-YumNameProofBusy)){return}   # 5.29.3 (Q-113): the list below shows who signed what
         $s.Stop()
         try{ $st['Extras']=@($st['ExtrasPs'].EndInvoke($st['ExtrasHandle'])) }catch{ $st['Extras']=@(); try{Write-YumLogException -Context 'Startup extras failed' -Exception $_.Exception}catch{} }
         try{$st['ExtrasPs'].Dispose()}catch{}; $st['ExtrasPs']=$null

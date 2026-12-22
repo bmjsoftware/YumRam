@@ -6,6 +6,7 @@ Plain-language process guide (5.5). Used by the Top Processes window to explain,
 what a running program is, whether it is safe to close, and what YUMRAM does with it.
 Kinds: Windows, Security, Hardware, Game, App, Background, Unknown.
 #>
+if(-not (Get-Command Get-YumPartClaim -ErrorAction SilentlyContinue)){ . (Join-Path $PSScriptRoot 'PartClaims.ps1') }   # 5.29.3 (Q-113)
 
 $script:YumProcessGuide=@{
     'memory compression'=@('Memory Compression','Windows squeezes memory that programs are not using right now into a smaller space, so more fits in your RAM. A big number here is normal and is actually saving you memory.','Windows')
@@ -117,11 +118,57 @@ $script:YumProcessGuide=@{
     'sysinfocap'=@('HP System Info','HP helper that collects system information for HP support apps. Optional.','Background')
 }
 
+function Get-YumNameMeaning {
+    # What a program's file name stands for: @{Label;Kind}, or $null when YUMRAM doesn't know the name.
+    param([string]$Name,[string]$Path)
+    $key=([string]$Name).ToLowerInvariant()
+    if($script:YumProcessGuide.ContainsKey($key)){ return [pscustomobject]@{Label=[string]$script:YumProcessGuide[$key][0];Kind=[string]$script:YumProcessGuide[$key][2]} }
+    if($Path -and (Get-YumPartPlace -Path $Path).InWindows){ return [pscustomobject]@{Label='';Kind='Windows'} }   # its folder says Windows
+    $k=$null; try{ if(Get-Command Get-YumKnownApp -ErrorAction SilentlyContinue){ $k=Get-YumKnownApp -Name $Name } }catch{}
+    if($null -ne $k){ return [pscustomobject]@{Label=[string]$k.Label;Kind='App'} }
+    return $null
+}
+
+function Get-YumNameShown {
+    # 5.29.3 (Q-113): anyone can call a file svchost.exe. 'Yes' = nothing speaks against what the name says (or it says nothing);
+    # else 'No', 'Ask' or 'Unsure' (Test-YumNameShown). -Wait reads a missing signature now instead of in the background.
+    param([string]$Name,[string]$Path,[switch]$Wait)
+    if([string]::IsNullOrWhiteSpace($Path)){ return 'Yes' }
+    $m=Get-YumNameMeaning -Name $Name -Path $Path; if($null -eq $m){ return 'Yes' }
+    $a=@{Name=$Name;Label=$m.Label;Kind=$m.Kind;Path=$Path}
+    $shown=Test-YumNameShown @a
+    if($shown -eq 'Ask'){ $shown=Test-YumNameShown @a -Proof (Get-YumNameProof -Path $Path -Wait:$Wait) }
+    # For "End task" (Core\Safety.ps1): the name svchost protects Windows' own file, not every file of that name.
+    if($m.Kind -in 'Windows','Security'){
+        if($null -eq $script:Yum['NotWindowsFiles']){ $script:Yum['NotWindowsFiles']=[hashtable]::Synchronized(@{}) }
+        $file=$Path.ToLowerInvariant(); if($shown -eq 'No'){ $script:Yum['NotWindowsFiles'][$file]=$true }else{ $script:Yum['NotWindowsFiles'].Remove($file) }
+    }
+    return $shown
+}
+
+function Get-YumNameShownText {
+    # Why YUMRAM doesn't take a program for what its name says, in plain words.
+    param([string]$Name,[string]$Path,[string]$Shown)
+    $m=Get-YumNameMeaning -Name $Name -Path $Path; if($null -eq $m -or $Shown -eq 'Yes'){ return '' }
+    $what=$(if($m.Kind -eq 'Windows'){'a part of Windows'}elseif($m.Label){$m.Label}else{'a known program'})
+    if($Shown -eq 'Ask'){ return ('YUMRAM is checking whether this really is {0}. That takes a few seconds.' -f $what) }
+    $inWindows=(Get-YumPartPlace -Path $Path).InWindows
+    $p=Get-YumNameProof -Path $Path
+    if($Shown -eq 'Unsure'){
+        if($inWindows -and $null -ne $p -and $p.Status -ne 'Failed'){ return 'It is in the Windows folder, but a valid signature from Microsoft is missing. YUMRAM can''t say whether it belongs there.' }
+        return ('It is named like {0}, but YUMRAM couldn''t check whether it really is.' -f $what)
+    }
+    $why=$(if($null -ne $p -and $p.Status -eq 'Valid' -and $p.By){ 'it is signed by {0}' -f $p.By }elseif($m.Kind -eq 'Windows' -and -not $inWindows){ 'it is not in the Windows folder and Microsoft''s signature is missing' }else{ 'a valid signature that shows this is missing' })
+    return ('It is named like {0}, but {1}. If you don''t know it, scan your PC on the Security page before you trust it.' -f $what,$why)
+}
+
 function Get-YumProcessKind {
-    # Best plain-language kind for a running program.
-    param([string]$Name,[string]$Path,[string]$Company,[bool]$HasWindow,[bool]$IsGame,$Record)
+    # Best plain-language kind for a running program. Shown: what Get-YumNameShown said; a name that isn't shown counts for nothing.
+    param([string]$Name,[string]$Path,[string]$Company,[bool]$HasWindow,[bool]$IsGame,$Record,[string]$Shown='')
     $key=([string]$Name).ToLowerInvariant()
     if($IsGame){return 'Game'}
+    if(-not $Shown){ $Shown=Get-YumNameShown -Name $Name -Path $Path }
+    if($Shown -ne 'Yes'){return 'Unknown'}
     if($script:YumProcessGuide.ContainsKey($key)){return [string]$script:YumProcessGuide[$key][2]}
     if($null -ne $Record){
         $cat=''
@@ -131,7 +178,7 @@ function Get-YumProcessKind {
         if($cat -match '(?i)driver|hardware'){return 'Hardware'}
         if($cat -match '(?i)windows system|protected'){return 'Windows'}
     }
-    if($Path -match '(?i)^[a-z]:\\windows\\'){return 'Windows'}
+    if($Path -and (Get-YumPartPlace -Path $Path).InWindows){return 'Windows'}
     if([string]::IsNullOrWhiteSpace($Path) -and [string]::IsNullOrWhiteSpace($Company)){return 'Unknown'}
     if($HasWindow){return 'App'}
     return 'Background'
@@ -139,10 +186,11 @@ function Get-YumProcessKind {
 
 function Get-YumProcessExplanation {
     # Returns plain-language text blocks for the "What is this?" panel.
-    param([string]$Name,[string]$Description,[string]$Company,[string]$Path,[string]$Kind,[bool]$Protected,[double]$MemoryMB,[int]$Count=1,[double]$TotalRamGB=0,$Record)
+    param([string]$Name,[string]$Description,[string]$Company,[string]$Path,[string]$Kind,[bool]$Protected,[double]$MemoryMB,[int]$Count=1,[double]$TotalRamGB=0,$Record,[string]$Shown='')
     $key=([string]$Name).ToLowerInvariant()
-    $guide=if($script:YumProcessGuide.ContainsKey($key)){$script:YumProcessGuide[$key]}else{$null}
-    $title=if($null -ne $guide){[string]$guide[0]}elseif(-not [string]::IsNullOrWhiteSpace($Description)){$Description}else{$Name}
+    if(-not $Shown){ $Shown=Get-YumNameShown -Name $Name -Path $Path }
+    $guide=if($Shown -eq 'Yes' -and $script:YumProcessGuide.ContainsKey($key)){$script:YumProcessGuide[$key]}else{$null}
+    $title=if($Shown -ne 'Yes'){$Name+'.exe'}elseif($null -ne $guide){[string]$guide[0]}elseif(-not [string]::IsNullOrWhiteSpace($Description)){$Description}else{$Name}
     $what=if($null -ne $guide){[string]$guide[1]}else{
         switch($Kind){
             'Windows'    {'This is part of Windows itself.'}
@@ -154,8 +202,9 @@ function Get-YumProcessExplanation {
             default      {"YUMRAM could not identify this yet. Open What's on my PC and press Identify programs."}
         }
     }
-    if($null -eq $guide -and -not [string]::IsNullOrWhiteSpace($Company)){$what+=(' Made by {0}.' -f $Company)}
-    if($null -ne $Record){
+    if($Shown -ne 'Yes'){$what=Get-YumNameShownText -Name $Name -Path $Path -Shown $Shown}
+    elseif($null -eq $guide -and -not [string]::IsNullOrWhiteSpace($Company)){$what+=(' Made by {0}.' -f $Company)}
+    if($null -ne $Record -and $Shown -eq 'Yes'){
         try{$r=[string]$Record.ResearchReason;if($Kind -eq 'Unknown' -and -not [string]::IsNullOrWhiteSpace($r)){$what+=(' Notes: {0}' -f ($r -split ';')[0])}}catch{}
     }
     $safe=switch($Kind){
@@ -181,7 +230,7 @@ function Get-YumKindAdvice {
     # 5.15.2: the same four answers as Intelligence / Startup (Keep / Turn off is fine / Your call / Careful) for a
     # running program; specific well-known programs (VoiceMeeter, ASUS / HP extras...) use their own advice.
     param([string]$Kind,[string]$Name,[string]$Path='',[string]$Company='')
-    $k=$null;try{ if(Get-Command Get-YumKnownApp -ErrorAction SilentlyContinue){ $k=Get-YumKnownApp -Name $Name -Path $Path -Publisher $Company } }catch{}
+    $k=$null;try{ if(Get-Command Get-YumKnownApp -ErrorAction SilentlyContinue){ $k=Get-YumKnownApp -Name $Name -Path $(if((Get-YumPartPlace -Path $Path).Place){$Path}else{''}) -Publisher $Company } }catch{}   # a folder anyone can make says nothing
     if($Kind -eq 'Unknown'){ return [pscustomobject]@{Label='Careful';Color='#F87171'} }
     if($null -ne $k -and $k.Label -notin @('ASUS software','HP software')){
         if($k.Advice -eq 'YourCall'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC'} }
