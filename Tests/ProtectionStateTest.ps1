@@ -130,6 +130,9 @@ $n='Local\YUMRAM-Test-'+[guid]::NewGuid().ToString('N')
 Assert-That (-not (Test-YumNamedLock -Name $n -Semaphore)) 'A lock nobody holds is not there.'
 $sem=New-Object Threading.Semaphore(1,1,$n); try{ Assert-That (Test-YumNamedLock -Name $n -Semaphore) 'A lock that is held is there.' }finally{ $sem.Dispose() }
 Assert-That ((Get-YumAppAgeSeconds) -gt 0) 'The age of this process.'
+# 7a. The window's timer runs before the Security page was ever opened (found on GitHub in the real window: an error in the log).
+$early=''; try{ Invoke-YumSecurityLiveTick }catch{ $early=$_.Exception.Message }
+Assert-That ($early -eq '') ('No error while the Security page was never opened: {0}' -f $early)
 # 7b. Q-022: an open page follows what happens - with the real page's controls, not a copy of its text.
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 [xml]$sx=Read-YumXamlText -Path (Join-Path $repoRoot 'UI\Xaml\Security.xaml')

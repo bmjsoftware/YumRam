@@ -6,6 +6,9 @@
 # 5.19.0: virus scans (5.27.8: YUMRAM's own engine only, ClamAV retired) - threat database, Quick / Full / folder
 # scan with live progress, quarantine (put back or delete). Program updates moved to the Updates page.
 
+# 5.29.3: the open Security page. The window's timer asks for it before the page was ever opened, so it has to exist.
+$script:YumSecurityState=$null
+
 function Start-YumSecurityJob {
     # -Quiet (5.28.5): a background re-check that does not mark the page busy (the VPN liveness check every 30 s).
     # 5.28.6 (GitHub #38): + Core\RansomGuard.ps1 - Get-YumSecurityChecks asks Test-YumRansomGuardOn, and without it the
