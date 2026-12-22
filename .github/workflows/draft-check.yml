@@ -1,0 +1,147 @@
+name: draft-check
+
+# The second round of tests before a release: on the exact files in the draft, not on a new build of the same code.
+# By hand, after release.yml has saved the draft: Run workflow, with the tag and the number of the release run. It takes
+# that run's own files (release.yml checks that the draft holds the same ones), so it needs no key and may only read.
+# The tests come from the branch this runs on; the source code they compare with comes from the tag.
+# A push to pr/draft-check is a rehearsal: it builds the files itself and then does the same.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The draft''s tag, e.g. v5.29.3'
+        required: true
+      run:
+        description: 'Number of the release run that made the draft'
+        required: true
+  push:
+    branches: [ 'pr/draft-check' ]
+
+permissions:
+  contents: read
+  actions: read   # the release run's files
+
+jobs:
+  files:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.get.outputs.version }}
+      sums: ${{ steps.get.outputs.sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the files of the draft
+        id: get
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          RELEASE_RUN: ${{ inputs.run }}
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "Not a release tag: $env:TAG" }
+            if ($env:RELEASE_RUN -notmatch '^\d+$') { throw "Not a run number: $env:RELEASE_RUN" }
+            $v = $env:TAG.Substring(1)
+            $api = "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RELEASE_RUN"
+            $path = gh api $api --jq '.path'
+            if ($LASTEXITCODE -ne 0 -or $path -notlike '.github/workflows/release.yml*') { throw "Run $env:RELEASE_RUN is not a release run ($path)" }
+            $draft = gh api "$api/jobs?filter=latest" --jq '.jobs[] | select(.name == \"draft\") | .conclusion'
+            if ($LASTEXITCODE -ne 0 -or $draft -ne 'success') { throw "Run $env:RELEASE_RUN saved no draft ($draft)" }
+            gh run download $env:RELEASE_RUN --repo $env:GITHUB_REPOSITORY --name release-files --dir dist
+            if ($LASTEXITCODE -ne 0) { throw 'The files of the release run could not be fetched' }
+            "The files of release run $env:RELEASE_RUN" | Tee-Object -Variable from
+          } else {
+            $v = (Get-Content VERSION -Raw).Trim()
+            powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\built"
+            if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+            New-Item -ItemType Directory dist | Out-Null
+            foreach ($n in "YUMRAM-$v.zip", "YUMRAM-Setup-$v.exe", 'SHA256SUMS.txt') { Copy-Item "$env:RUNNER_TEMP\built\$n" dist -ErrorAction Stop }
+            'REHEARSAL: built here, not the files of a draft' | Tee-Object -Variable from
+          }
+          $h = (Get-FileHash dist\SHA256SUMS.txt -Algorithm SHA256).Hash.ToLowerInvariant()
+          $lines = @(powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Confirm-ReleaseFiles.ps1 -Dir dist -Version $v -SumsHash $h)
+          if ($LASTEXITCODE -ne 0) { throw 'The files do not fit together' }
+          $lines
+          # For the comparison by hand with the checksums GitHub shows on the draft.
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding UTF8 -Value (@("### YUMRAM $v", "$from", '', '```') + $lines + @("$h  SHA256SUMS.txt", '```'))
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$v", "sums=$h"
+
+      - name: Hand them to the tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: draft-files
+          path: dist
+          if-no-files-found: error
+
+  check:
+    needs: files
+    name: ${{ matrix.test }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { test: 'setup-window', os: 'windows-latest' }
+          - { test: 'start-without-asking', os: 'windows-latest' }
+          - { test: 'self-update', os: 'windows-latest' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      V: ${{ needs.files.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # the tags of the versions people have now
+          persist-credentials: false
+
+      - name: Get the files and check they are the same ones
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMS_HASH: ${{ needs.files.outputs.sums }}
+        run: |
+          gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --name draft-files --dir "$env:RUNNER_TEMP\draft"
+          if ($LASTEXITCODE -ne 0) { throw 'The files could not be fetched' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Confirm-ReleaseFiles.ps1 -Dir "$env:RUNNER_TEMP\draft" -Version $env:V -SumsHash $env:SUMS_HASH
+          exit $LASTEXITCODE
+
+      - name: Test
+        shell: powershell
+        env:
+          TEST: ${{ matrix.test }}
+        run: |
+          $zip = "$env:RUNNER_TEMP\draft\YUMRAM-$env:V.zip"; $setup = "$env:RUNNER_TEMP\draft\YUMRAM-Setup-$env:V.exe"; $out = "$env:RUNNER_TEMP\out"
+          function Get-OldSetup([string]$Old) {   # built from its tag: the same file people have, and it counts as no download
+            $src = "$env:RUNNER_TEMP\src-$Old"
+            git worktree add --quiet --detach $src "v$Old" | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "No source for $Old" }
+            powershell -NoProfile -ExecutionPolicy Bypass -File "$src\Tools\Build-Release.ps1" -OutDir "$env:RUNNER_TEMP\old-$Old" | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "$Old could not be built" }
+            return "$env:RUNNER_TEMP\old-$Old\YUMRAM-Setup-$Old.exe"
+          }
+          switch ($env:TEST) {
+            'setup-window'         { $old = Get-OldSetup '5.28.8'; powershell -NoProfile -ExecutionPolicy Bypass -STA -File Tests\Ci\SetupWindowFirstStart.ps1 -Setup $setup -Setup288 $old -Out $out }
+            'start-without-asking' { $old = Get-OldSetup '5.28.9'; powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\NoPromptRefresh.ps1 -Setup $setup -SetupBase $old -Out $out }
+            'self-update'          { $old = Get-OldSetup '5.29.0'; powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\SelfUpdateNoPrompt.ps1 -SetupBase $old -NewZip $zip -Out $out }
+            default                { throw "No such test: $env:TEST" }
+          }
+          exit $LASTEXITCODE
+
+      - name: The files are still the same after the test
+        if: ${{ !cancelled() }}
+        shell: powershell
+        env:
+          SUMS_HASH: ${{ needs.files.outputs.sums }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Confirm-ReleaseFiles.ps1 -Dir "$env:RUNNER_TEMP\draft" -Version $env:V -SumsHash $env:SUMS_HASH
+          exit $LASTEXITCODE
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: draft-check-${{ matrix.test }}-${{ matrix.os }}
+          path: ${{ runner.temp }}/out
+          retention-days: 30
