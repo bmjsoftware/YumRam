@@ -116,7 +116,9 @@ function Test-YumNameShown {
         return $(if($fits){'Yes'}else{'No'})
     }
     # A check that failed says nothing about the file. Signed with a certificate Windows doesn't trust counts as a result.
-    if($at.InWindows -or -not ($status -in 'NotSigned','HashMismatch','NotTrusted' -or ($status -eq 'UnknownError' -and $by))){ return 'Unsure' }
+    # Q-065: anyone can put a file into some folders inside Windows (Temp ...): there it is a "no" too.
+    $open=($at.InWindows -and $at.Path -match '^[a-z]:\\[^\\]+\\(temp|tasks|tracing|debug|system32\\(tasks|spool\\drivers\\color)|syswow64\\tasks)\\')
+    if(($at.InWindows -and -not $open) -or -not ($status -in 'NotSigned','HashMismatch','NotTrusted' -or ($status -eq 'UnknownError' -and $by))){ return 'Unsure' }
     return 'No'
 }
 function Read-YumNameProof {

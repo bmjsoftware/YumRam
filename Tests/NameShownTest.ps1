@@ -29,7 +29,9 @@ $cases=@(
     @('explorer','Windows Explorer','Windows','D:\x\explorer.exe',(P 'Failed'),'Unsure'),
     @('explorer','Windows Explorer','Windows','D:\x\explorer.exe',(P 'UnknownError'),'Unsure'),
     @('wmiprvse','WMI Provider Host','Windows',"$win\System32\wbem\WmiPrvSE.exe",(P 'Valid' 'Microsoft Windows'),'Yes'),
-    @('svchost','Windows Service Host','Windows',"$win\Temp\svchost.exe",(P 'NotSigned'),'Unsure'),
+    @('svchost','Windows Service Host','Windows',"$win\Temp\svchost.exe",(P 'NotSigned'),'No'),
+    @('zzz','','Windows',"$win\Temp\zzz.exe",(P 'NotSigned'),'No'),
+    @('zzz','','Windows',"$win\Microsoft.NET\zzz.exe",(P 'NotSigned'),'Unsure'),
     @('msmpeng','Microsoft Defender Antivirus','Security','C:\ProgramData\Microsoft\Windows Defender\Platform\4.18\MsMpEng.exe',(P 'Valid' 'Microsoft Windows Publisher'),'Yes'),
     @('msmpeng','Microsoft Defender Antivirus','Security','D:\x\MsMpEng.exe',(P 'Valid' 'Somebody Ltd'),'No'),
     @('spotify','Spotify','App','C:\Users\a\AppData\Roaming\Spotify\Spotify.exe',(P 'Valid' 'Spotify AB'),'Yes'),
@@ -56,8 +58,10 @@ Assert-That ((Get-YumKindAdvice -Kind 'Unknown' -Name 'svchost' -Path $fake).Lab
 $sp='C:\Users\a\AppData\Roaming\x\spotify.exe'; $proofs[$sp.ToLowerInvariant()]=P 'Valid' 'Somebody Ltd'
 Assert-That ((Get-YumNameShownText -Name 'spotify' -Path $sp -Shown 'No') -match 'named like Spotify, but it is signed by Somebody Ltd') 'It says who signed it.'
 Assert-That ((Get-YumNameShownText -Name 'svchost' -Path "$win\Temp\svchost.exe" -Shown 'Ask') -match 'is checking whether this really is a part of Windows') 'While it is being read.'
-$proofs["$win\temp\svchost.exe".ToLowerInvariant()]=P 'NotSigned'
-Assert-That ((Get-YumNameShownText -Name 'svchost' -Path "$win\Temp\svchost.exe" -Shown 'Unsure') -match 'is in the Windows folder, but a valid signature') 'In the Windows folder without a signature.'
+$proofs["$win\temp\zzz.exe".ToLowerInvariant()]=P 'NotSigned'; $proofs["$win\microsoft.net\zzz.exe".ToLowerInvariant()]=P 'NotSigned'
+Assert-That ((Get-YumProcessKind -Name 'zzz' -Path "$win\Temp\zzz.exe" -Company '' -HasWindow:$true -IsGame:$false -Record $null) -eq 'Unknown') 'Q-065: a program started from Windows'' Temp folder is not part of Windows.'
+Assert-That ((Get-YumNameShownText -Name 'zzz' -Path "$win\Temp\zzz.exe" -Shown 'No') -match 'lies in the Windows folder, but a valid signature') 'Q-065: said as it is.'
+Assert-That ((Get-YumNameShownText -Name 'zzz' -Path "$win\Microsoft.NET\zzz.exe" -Shown 'Unsure') -match 'is in the Windows folder, but a valid signature') 'In the Windows folder without a signature.'
 
 # 3. Reading signatures: now, in the background, and again after a failure.
 $ps=[Diagnostics.Process]::GetCurrentProcess().MainModule.FileName

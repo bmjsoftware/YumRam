@@ -158,6 +158,8 @@ function Get-YumNameShownText {
         if($inWindows -and $null -ne $p -and $p.Status -ne 'Failed'){ return 'It is in the Windows folder, but a valid signature from Microsoft is missing. YUMRAM can''t say whether it belongs there.' }
         return ('It is named like {0}, but YUMRAM couldn''t check whether it really is.' -f $what)
     }
+    if($inWindows -and -not $m.Label -and -not ($null -ne $p -and $p.Status -eq 'Valid')){ return 'It lies in the Windows folder, but a valid signature from Microsoft is missing, and any program can put files where it lies. If you don''t know it, scan your PC on the Security page before you trust it.' }
+    if($inWindows -and -not $m.Label){ return ('It lies in the Windows folder, but it is signed by {0}, not by Microsoft. That is usual for some hardware software.' -f $p.By) }
     $why=$(if($null -ne $p -and $p.Status -eq 'Valid' -and $p.By){ 'it is signed by {0}' -f $p.By }elseif($m.Kind -eq 'Windows' -and -not $inWindows){ 'it is not in the Windows folder and Microsoft''s signature is missing' }else{ 'a valid signature that shows this is missing' })
     return ('It is named like {0}, but {1}. If you don''t know it, scan your PC on the Security page before you trust it.' -f $what,$why)
 }
