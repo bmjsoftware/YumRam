@@ -120,7 +120,7 @@
               <Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <TextBlock Text="&#xE9D9;" Style="{StaticResource Glyph}"/><TextBlock Grid.Column="1" Style="{StaticResource Body}" Text="Keeps RAM and CPU free for the app or game you are using; Windows, security software and your game are never touched."/></Grid>
               <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                <TextBlock Text="&#xE74D;" Style="{StaticResource Glyph}"/><TextBlock Grid.Column="1" Style="{StaticResource Body}" Text="Cleans disk space, removes programs with their leftovers, and turns off Windows bloat - with undo."/></Grid>
+                <TextBlock Text="&#xE74D;" Style="{StaticResource Glyph}"/><TextBlock Grid.Column="1" Style="{StaticResource Body}" Text="Cleans disk space, removes programs with their leftovers, and turns off Windows bloat (you can undo that)."/></Grid>
               <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <TextBlock Text="&#xE7B5;" Style="{StaticResource Glyph}"/><TextBlock Grid.Column="1" Style="{StaticResource Body}" Text="Startup apps, updates for programs and drivers, and a one-click health check."/></Grid>
               <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>

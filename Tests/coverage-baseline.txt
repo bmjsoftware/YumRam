@@ -20,7 +20,6 @@ Get-YumOptionalBackgroundProcessCandidates
 Get-YumOptionalBackgroundProcesses
 Get-YumOptionalServiceCandidates
 Invoke-YumIntelligentStopService
-Invoke-YumStopOptionalBackgroundProcess
 Invoke-YumStopOptionalService
 Save-YumServiceJournal
 Test-YumOptionalBackgroundProcess
@@ -90,7 +89,6 @@ Add-YumDiagPossible
 Add-YumDiagStep
 Get-YumBootTimeUtc
 Get-YumDiagCoverage
-Get-YumDiagDumps
 Get-YumDiagHardware
 Get-YumDiagSettings
 Get-YumDiagStorageMB
