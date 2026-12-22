@@ -1,0 +1,6 @@
+# Browser extensions that YUMRAM leaves out of the outside list (malicious_extension_sentry), one ID per line.
+# Rule (22 Dec 2026): an entry is left out only when the report it rests on claims no changed pages, no account data and no
+# control from outside, only undisclosed statistics. Being here doesn't mean that YUMRAM has tested an extension or calls it safe.
+#
+# Pie Adblock. Its only source is https://github.com/detrin/extensions_report (page read in full on 22 Dec 2026).
+jpkfgepcmmchgfbjblnodjhldacghenp
