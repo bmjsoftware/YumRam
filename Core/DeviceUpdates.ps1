@@ -981,23 +981,70 @@ function Test-YumAutoAppUpdateConditions {
     if(@(Get-Process -Name msiexec -ErrorAction SilentlyContinue).Count -gt 1){ return [pscustomobject]@{Ok=$false;Reason='another installation is running'} }
     return [pscustomobject]@{Ok=$true;Reason=''}
 }
-function Test-YumAppRunningByName {
-    # Is a program from this package's install folder running? (The uninstall entry with the same name tells the folder.)
-    param([string]$Name)
-    $dirs=@()
+function Get-YumUninstallEntries {
+    # The programs in Windows' own list, with the three places that can name their folder.
     foreach($k in 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'){
         foreach($e in @(Get-ItemProperty -Path $k -ErrorAction SilentlyContinue)){
-            $dn=''; $loc=''; try{ $dn=[string]$e.DisplayName; $loc=[string]$e.InstallLocation }catch{}
-            if($dn -and $dn -eq $Name -and $loc -and [IO.Directory]::Exists($loc.Trim('"'))){ $dirs+=[IO.Path]::GetFullPath($loc.Trim('"')).TrimEnd('\')+'\' }
+            $v=@{}; foreach($n in 'DisplayName','InstallLocation','DisplayIcon','UninstallString'){ $v[$n]=$(if($e.PSObject.Properties[$n]){[string]$e.$n}else{''}) }
+            if($v.DisplayName){ [pscustomobject]$v }
         }
     }
-    if(-not $dirs.Count){ return $false }
-    foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){ $path=''; try{ $path=[string]$p.Path }catch{}; if(-not $path){ continue }; foreach($d in $dirs){ if($path.StartsWith($d,[StringComparison]::OrdinalIgnoreCase)){ return $true } } }
-    return $false
+}
+function Get-YumAppFolders {
+    # The folders a program runs from. Many entries name none (58 of 103 on one PC): then its icon or its uninstaller tells.
+    # A folder counts only when a program is in it that is not just its setup or uninstaller.
+    param([string]$Name,[object[]]$Entries)
+    $out=@()
+    foreach($e in @($Entries | Where-Object { [string]$_.DisplayName -eq $Name })){
+        $try=@(([string]$e.InstallLocation).Trim().Trim('"'))
+        $icon=(([string]$e.DisplayIcon) -replace ',\s*-?\d+\s*$','').Trim().Trim('"'); if($icon -match '\.(exe|ico)$'){ $try+=$icon }
+        $un=[string]$e.UninstallString; if($un -match '^\s*"([^"]+\.exe)"' -or $un -match '^\s*(.+?\.exe)(\s|$)'){ $try+=$Matches[1] }
+        foreach($p in $try){
+            if(-not $p){ continue }
+            try{
+                $p=[IO.Path]::GetFullPath($p); if($p -match '\.(exe|ico)$'){ if(-not [IO.File]::Exists($p)){ continue }; $p=[IO.Path]::GetDirectoryName($p) }
+                while([IO.Path]::GetFileName($p) -match '^(_?uninst.*|installer|setup)$'){ $p=[IO.Path]::GetDirectoryName($p) }
+                # Setup files kept by Windows or by an installer are not where the program runs.
+                if(-not [IO.Directory]::Exists($p) -or $p -match '\\(Package Cache|InstallShield Installation Information)(\\|$)' -or ($env:windir -and ($p.TrimEnd('\')+'\').StartsWith($env:windir.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase))){ continue }
+                $has=$false; foreach($x in [IO.Directory]::EnumerateFiles($p,'*.exe',[IO.SearchOption]::AllDirectories)){ if([IO.Path]::GetFileName($x) -notmatch '^(unins|uninst|setup|install)'){ $has=$true; break } }
+                if($has){ $out+=$p.TrimEnd('\')+'\'; break }
+            }catch{}
+        }
+    }
+    return @($out | Select-Object -Unique)
+}
+function ConvertTo-YumPlainAppName {
+    # 'Notepad++ (64-bit x64) 8.7' and 'Notepad++' are the same program.
+    param([string]$Name)
+    return ((($Name -replace '\([^)]*\)',' ' -replace '(?i)\b(x64|x86|64-bit|32-bit|version|v?\d+(\.\d+)*)\b',' ') -replace '[^\p{L}\p{N}+#]','').ToLowerInvariant())
+}
+function Get-YumAppOpenState {
+    # 5.29.3 (Q-037): is this program open? 'Open', 'NotOpen' or 'Unknown'. Without a known folder the answer used to be "not
+    # open", so an open program could be updated, although the question promises never to do that. Unknown now waits as well.
+    param([string]$Name,[object[]]$Entries,[object[]]$Running)
+    if(-not $PSBoundParameters.ContainsKey('Entries')){ $Entries=@(Get-YumUninstallEntries) }
+    $dirs=@(Get-YumAppFolders -Name $Name -Entries $Entries); if(-not $dirs.Count){ return 'Unknown' }
+    if(-not $PSBoundParameters.ContainsKey('Running')){
+        $Running=@(foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){
+            $path=''; $title=''; $sid=0; try{ $path=[string]$p.Path }catch{}; try{ $sid=[int]$p.SessionId }catch{}
+            if($path){ try{ $title=[string][Diagnostics.FileVersionInfo]::GetVersionInfo($path).ProductName }catch{} }
+            [pscustomobject]@{Name=[string]$p.ProcessName;Path=$path;Title=$title;Session=$sid} })
+    }
+    $want=ConvertTo-YumPlainAppName $Name
+    foreach($r in @($Running)){
+        if($r.Path){
+            foreach($d in $dirs){ if(([string]$r.Path).StartsWith($d,[StringComparison]::OrdinalIgnoreCase)){ return 'Open' } }
+            if($want -and $r.Title -and (ConvertTo-YumPlainAppName ([string]$r.Title)) -eq $want){ return 'Open' }   # runs from another folder
+        }elseif([int]$r.Session -gt 0){
+            # Windows does not say where a program with administrator rights runs: its file name in the folder tells.
+            foreach($d in $dirs){ try{ if(@([IO.Directory]::EnumerateFiles($d,([string]$r.Name+'.exe'),[IO.SearchOption]::AllDirectories) | Select-Object -First 1).Count){ return 'Open' } }catch{ return 'Unknown' } }
+        }
+    }
+    return 'NotOpen'
 }
 function Invoke-YumAutoAppUpdates {
     # One unattended pass (background). Only programs you have updated with YUMRAM yourself before, from the same
-    # source and the same publisher, not on hold, not open right now. No agreement is accepted on your behalf: a
+    # source and the same publisher, not on hold, surely not open right now. No agreement is accepted on your behalf: a
     # program that needs one waits for you. Every attempt goes into the history. Returns @{Updated;Skipped;Text}.
     param([Parameter(Mandatory=$true)][string]$Winget,[int]$Max=10)
     $sum=[ordered]@{Updated=@();Waiting=@();Text=''}
@@ -1010,9 +1057,10 @@ function Invoke-YumAutoAppUpdates {
         $c=Test-YumAutoAppUpdateConditions; if(-not $c.Ok){ $sum.Text=('Stopped: {0}.' -f $c.Reason); break }
         $info=Get-YumWingetPackageInfo -Winget $Winget -Id $a.Id -Source $a.Source
         if((Get-YumAppPublisherState -Id $a.Id -Source $a.Source -Info $info) -ne 'Same'){ $sum.Waiting+=$a.Name; continue }
-        if(Test-YumAppRunningByName -Name $a.Name){ $sum.Waiting+=$a.Name; continue }
+        if((Get-YumAppOpenState -Name $a.Name) -ne 'NotOpen'){ $sum.Waiting+=$a.Name; continue }   # open, or YUMRAM can't tell
         $pf=Test-YumWingetPreflight -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available -Name ([string]$a.Name)
         if(-not $pf.Ok){ continue }
+        if((Get-YumAppOpenState -Name $a.Name) -ne 'NotOpen'){ $sum.Waiting+=$a.Name; continue }   # opened during the checks above
         $n++
         $r=Invoke-YumWingetUpgrade -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available -Unattended -Name ([string]$a.Name)
         $rk=Get-YumUpdateRowKey $a

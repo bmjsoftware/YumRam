@@ -137,7 +137,8 @@ $r=Install-YumUpdate -Info $i -NoRestart
     # 5. 5.15.7 real-PC failure: the old YUMRAM's process stayed alive after its window closed; the updater gave up
     #    after 60 s and the user was left with no YUMRAM. Now it ends the lingering process and installs anyway.
     # 5.28.5: the work folder has a random name (YUMRAM-update-<version>-<random>); take the newest.
-    $stagedDir=Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'YUMRAM-update-9.9.9-*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    # 5.29.3: in the installed YUMRAM's own folder, not in Temp.
+    $stagedDir=Get-ChildItem -LiteralPath (Join-Path $installed 'Runtime\Updates') -Directory -Filter 'YUMRAM-update-9.9.9-*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     $stagedExe=if($stagedDir){ Get-ChildItem -LiteralPath $stagedDir.FullName -Recurse -Filter 'YUMRAM.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 }else{ $null }
     Assert-That ($null -ne $stagedExe) 'The automatic path should have left a staged 9.9.9 update.'
     $staging=$stagedExe.DirectoryName

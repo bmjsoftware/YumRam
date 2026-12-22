@@ -470,6 +470,7 @@ function Invoke-YumPageRevisit {
     # 5.24.0 (user: "update amount changes so dont have to click check again every time"): coming back to a page
     # whose results are old reads them again by itself.
     param([string]$Key)
+    if($Key -eq 'Security'){ $sec=$script:Yum.Pages['Security']; if($null -ne $sec){ [void](Update-YumSecurityLive -State $sec.Window.Tag) }; return }   # 5.29.3 (Q-022)
     if($Key -ne 'Updates'){ return }
     $pg=$script:Yum.Pages['Updates']; if($null -eq $pg -or $null -eq $pg.Window.Tag){ return }
     $st=$pg.Window.Tag
@@ -641,7 +642,7 @@ function Show-YumUpdates {
         $ui.AutoUpdate.Add_Click({param($s,$e) try{
             $on=[bool]$s.IsChecked
             if($on){
-                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Update programs automatically while you are away?`n`n- Only programs you have updated with YUMRAM before, from the same source and the same publisher.`n- Never programs on hold, programs that are open, or anything that needs you to accept new terms.`n- Only when you have been away from the PC for 10 minutes, on mains power and not during a game.`n`nEverything is in History. You can turn this off here any time.",'YUMRAM - Automatic program updates',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Update programs automatically while you are away?`n`n- Only programs you have updated with YUMRAM before, from the same source and the same publisher.`n- Never programs on hold, programs that are open (or where YUMRAM can't tell), or anything that needs you to accept new terms.`n- Only when you have been away from the PC for 10 minutes, on mains power and not during a game.`n`nEverything is in History. You can turn this off here any time.",'YUMRAM - Automatic program updates',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
                 if($ans -ne [System.Windows.MessageBoxResult]::OK){ $s.IsChecked=$false; return }
             }
             Update-YumConfigValue -Name AppAutoUpdate -Value $on } catch{} })
