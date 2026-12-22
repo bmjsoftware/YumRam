@@ -1,0 +1,49 @@
+# YUMRAM - what does Microsoft Defender say today about the versions that are already published?
+# Runs only on GitHub's machines. It reports; it changes no release. The scan is Tools/Test-DefenderScan.ps1 -Known.
+name: defender-published
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'pr/check-published-scan' ]
+permissions:
+  contents: read
+jobs:
+  published:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ 'windows-2022', 'windows-2025' ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the published files and compare them with their checksums
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $known = "$env:RUNNER_TEMP\known"
+          New-Item -ItemType Directory $known | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($v in '5.28.9','5.29.0','5.29.1','5.29.2') {
+            $d = "$env:RUNNER_TEMP\published\$v"
+            gh release download "v$v" --repo bmjsoftware/YumRam --dir $d --pattern "YUMRAM-Setup-$v.exe" --pattern "YUMRAM-$v.zip" --pattern 'SHA256SUMS.txt'
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            foreach ($f in "YUMRAM-Setup-$v.exe","YUMRAM-$v.zip") {
+              $h = (Get-FileHash "$d\$f" -Algorithm SHA256).Hash.ToLowerInvariant()
+              if (-not (Select-String -LiteralPath "$d\SHA256SUMS.txt" -SimpleMatch $h -Quiet)) { Write-Error "$f does not match its checksum"; exit 1 }
+              Copy-Item "$d\$f" $known
+            }
+            $z = [IO.Compression.ZipFile]::OpenRead("$d\YUMRAM-$v.zip")
+            $e = @($z.Entries | Where-Object { $_.Name -eq 'YUMRAM.exe' })
+            if ($e.Count -ne 1) { Write-Error "$v has $($e.Count) YUMRAM.exe"; exit 1 }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($e[0], "$known\$v-YUMRAM.exe")
+            $z.Dispose()
+          }
+      - name: What Microsoft Defender says about them today
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Test-DefenderScan.ps1 -Known "$env:RUNNER_TEMP\known"
+          exit $LASTEXITCODE
