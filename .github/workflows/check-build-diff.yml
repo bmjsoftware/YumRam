@@ -1,4 +1,5 @@
-# One-off, never merged (Q-131): do two builds of this commit give the same files?
+# One-off, never merged: ReproducibleBuildTest from a fresh copy, with the packing script before and after the fix, and how long
+# the three KeepAdvice tests take here.
 name: check-build-diff
 on:
   push:
@@ -6,16 +7,37 @@ on:
 permissions:
   contents: read
 jobs:
-  diff:
+  build:
     strategy:
       fail-fast: false
       matrix:
         os: [ windows-2022, windows-2025 ]
+        script: [ before, after ]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - if: matrix.script == 'before'
+        shell: powershell
+        run: git checkout a97becb -- Tools/Build-Release.ps1
       - shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\oneoff\launcher-diff.ps1 -Repo $env:GITHUB_WORKSPACE
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\ReproducibleBuildTest.ps1
+  keep:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: |
+          $bad = 0
+          foreach ($t in 'KeepAdviceTest','KeepAdviceScratchTest','KeepAdvicePageTest') { $w = [Diagnostics.Stopwatch]::StartNew(); powershell -NoProfile -ExecutionPolicy Bypass -File "Tests\$t.ps1"; if ($LASTEXITCODE) { $bad++ }; '{0}: exit {1}, {2:N0} s' -f $t, $LASTEXITCODE, $w.Elapsed.TotalSeconds }
+          exit $bad
