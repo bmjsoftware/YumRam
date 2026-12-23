@@ -130,7 +130,7 @@ $madeApps=@(
     @{N='Microsoft.WindowsCalculator';Id='8wekyb3d8bbwe';P='CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US';K='Store';No=$false;Say='Your call'}, @{N='Microsoft.GamingApp';Id='8wekyb3d8bbwe';P='CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US';K='Store';No=$false;Say='Your call'},
     @{N='Microsoft.SecHealthUI';Id='8wekyb3d8bbwe';P='CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US';K='Store';No=$true;Say='Keep'}, @{N='Best.Game.Xbox';Id='abcdefghjkmnp';P='CN=Somebody Ltd';K='Developer';No=$false;Say='Your call'})
 try{
-    Set-Item function:script:Get-ItemProperty -Value { param([string]$LiteralPath,$ErrorAction) $o=New-Object psobject; if($LiteralPath -match 'CURRENT_USER.*\\Run$'){ foreach($e in $madeEntries.GetEnumerator()){ $o|Add-Member -NotePropertyName $e.Key -NotePropertyValue $e.Value } }; $o }
+    Set-Item function:script:Get-ItemProperty -Value { param([string]$LiteralPath,$ErrorAction) $o=New-Object psobject; if($LiteralPath -match 'LOCAL_MACHINE.*\\Run$'){ foreach($e in $madeEntries.GetEnumerator()){ $o|Add-Member -NotePropertyName $e.Key -NotePropertyValue $e.Value } }; $o }
     Set-Item function:script:Get-AppxPackage -Value { param($ErrorAction) foreach($a in $madeApps){ [pscustomobject]@{Name=$a.N;PackageFullName=('{0}_1.0.0.0_x64__{1}' -f $a.N,$a.Id);PublisherId=$a.Id;Publisher=$a.P;SignatureKind=$a.K;IsFramework=$false;NonRemovable=$a.No;InstallLocation='C:\Program Files\WindowsApps\x'} } }
     $made=Invoke-YumNewSystemScan -MaxItems 500 -SkipParentMap
 }finally{ Remove-Item function:Get-ItemProperty,function:Get-AppxPackage -ErrorAction SilentlyContinue }
