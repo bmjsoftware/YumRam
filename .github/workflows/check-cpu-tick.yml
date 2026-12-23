@@ -1,0 +1,21 @@
+# One-off, never merged: which step of a CPU care check takes seconds under full load (CpuCareGamesTest, two of 20 runs)?
+name: check-cpu-tick
+on:
+  push:
+    branches: ['pr/check-cpu-tick']
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\oneoff\cpu-tick.ps1
