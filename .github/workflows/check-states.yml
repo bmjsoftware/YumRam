@@ -1,0 +1,21 @@
+# One-off, never merged: which states of apps, drives and Wi-Fi do GitHub's machines have?
+name: check-states
+on:
+  push:
+    branches: ['pr/check-states']
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025, windows-11-arm ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\oneoff\states.ps1
