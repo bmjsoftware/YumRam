@@ -6,21 +6,8 @@ on:
 permissions:
   contents: read
 jobs:
-  diff:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ windows-2022, windows-2025 ]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\oneoff\launcher-diff.ps1 -Repo $env:GITHUB_WORKSPACE
   parts:
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,7 +15,7 @@ jobs:
           persist-credentials: false
       - shell: powershell
         run: |
-          foreach ($t in 'SetupUpgradeTest','AppsEntryVersionTest','ReproducibleBuildTest') { powershell -NoProfile -ExecutionPolicy Bypass -File "Tests\$t.ps1"; if ($LASTEXITCODE) { "$t failed"; exit 1 } }
+          foreach ($t in 'KeepAdviceTest','KeepAdvicePageTest') { powershell -NoProfile -ExecutionPolicy Bypass -File "Tests\$t.ps1"; if ($LASTEXITCODE) { "$t failed"; exit 1 } }
   stuck:
     strategy:
       fail-fast: false
