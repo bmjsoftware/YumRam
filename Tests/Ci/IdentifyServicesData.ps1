@@ -1,7 +1,7 @@
 #requires -Version 5.1
 # QA, 23 Dec 2026: which parts of Windows does an ORDINARY identification (no "Look this item up again") call "Turn off is fine"?
 # GITHUB'S MACHINES ONLY. "Look up unknown programs online" is off.
-param([Parameter(Mandatory=$true)][string]$Out,[Parameter(Mandatory=$true)][string]$Root,[string]$QaVer="")
+param([Parameter(Mandatory=$true)][string]$Out,[Parameter(Mandatory=$true)][string]$Root,[string]$QaVer="",[switch]$Judge,[switch]$ListOnly)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only.' }
 [void][IO.Directory]::CreateDirectory($Out); $script:QaBad=$false
@@ -40,13 +40,44 @@ function Compare-Direction([object[]]$A,[object[]]$B,[string]$What,[switch]$Name
     if($Names){ foreach($e in @($list | Sort-Object @{E={ if($_.D -eq 'MORE'){1}else{0} }},{ $_.X.Name })){ Write-Qa ('    {0} {1} ({2}): label "{3}" -> "{4}"; risk {5} -> {6}; {7} -> {8}; group {9} -> {10}' -f $e.D,$e.X.Name,$e.X.Source,$e.X.Label,$e.Y.Label,$e.X.Risk,$e.Y.Risk,$e.X.ActionLane,$e.Y.ActionLane,$e.X.Placement,$e.Y.Placement) } }
     return ,$list
 }
+function Get-Yardstick{
+    # QA's own yardstick, without YUMRAM's rule: a running service is part of Windows when its own file (the DLL inside svchost.exe,
+    # else the program) is validly signed as "Microsoft Windows".
+    foreach($s in @(Get-CimInstance Win32_Service | Where-Object { $_.State -eq 'Running' })){
+        $f=''; foreach($n in @($s.Name,($s.Name -replace '_[0-9a-fA-F]{4,8}$',''))){ foreach($sub in '\Parameters',''){ if(-not $f){ try{ $f=[string][Microsoft.Win32.Registry]::GetValue(('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\{0}{1}' -f $n,$sub),'ServiceDll','') }catch{} } } }
+        if(-not $f){ $f=[string]$s.PathName -replace '^"([^"]+)".*$','$1' -replace '(?i)^(\S.*?\.exe)(\s.*)?$','$1' }
+        $f=[Environment]::ExpandEnvironmentVariables($f); $by='no file'; $ok=$false
+        if($f -and (Test-Path -LiteralPath $f)){ $g=Get-AuthenticodeSignature -LiteralPath $f; $by=('{0} {1}' -f $g.Status,$(if($g.SignerCertificate){ $g.SignerCertificate.Subject -replace '^CN="?([^",]+).*$','$1' })).Trim(); $ok=($g.Status -eq 'Valid' -and $g.SignerCertificate.Subject -match '^CN=Microsoft Windows( Publisher)?,') }
+        [pscustomobject]@{Name=[string]$s.DisplayName;Short=[string]$s.Name;File=[IO.Path]::GetFileName($f);By=$by;Windows=$ok}
+    }
+}
+function Write-Yardstick([object[]]$Shown,[string]$When){
+    $h=@{}; foreach($r in $Shown){ if($r.Source -eq 'Service'){ $h[($r.Name -replace '_[0-9a-fA-F]{4,8}$','')]=$r.Label } }
+    $y=@(Get-Yardstick); $w=@($y | Where-Object { $_.Windows }); $lab=@{}; $gone=@(); $wrong=@()
+    foreach($e in $w){ $l=$h[($e.Name -replace '_[0-9a-fA-F]{4,8}$','')]; if(-not $l){ $gone+=$e.Name; continue }; $lab[$l]=1+[int]$lab[$l]; if($l -ne 'Keep'){ $wrong+=('{0} ({1}) "{2}"' -f $e.Name,$e.File,$l) } }
+    Write-Qa ('YARDSTICK {0}, {1}: {2} running services, {3} signed as Windows itself; their labels: {4}; not in the list: {5}' -f $QaVer,$When,$y.Count,$w.Count,(@($lab.GetEnumerator() | Sort-Object Name | ForEach-Object { '"{0}" {1}' -f $_.Key,$_.Value }) -join ', '),$gone.Count)
+    foreach($n in $gone){ Write-Qa ('    not in the list: {0}' -f $n) }
+    foreach($n in $wrong){ Write-Qa ('    NOT KEEP: {0}' -f $n) }
+    foreach($e in @($y | Where-Object { -not $_.Windows })){ Write-Qa ('    other service: {0} ({1}; {2}): "{3}"' -f $e.Name,$e.File,$e.By,$h[($e.Name -replace '_[0-9a-fA-F]{4,8}$','')]) }
+    if($Judge){ $ok=(-not $wrong.Count -and $w.Count -ge 30); Write-Qa ('{0} WINDOWS-KEEP {1}, {2}: every service signed as Windows itself says "Keep"' -f $(if($ok){'PASS'}else{'FAIL'}),$QaVer,$When); if(-not $ok){ $script:QaBad=$true } }
+}
+function Write-Rest([object[]]$Recs,[object[]]$Shown,[string]$When){
+    $fine=@(for($i=0;$i -lt $Recs.Count;$i++){ if($Shown[$i].Label -eq 'Turn off is fine' -and ([string]$Recs[$i].Publisher -match 'Microsoft|^\s*$|^Unknown$' -and ($Shown[$i].Source -eq 'Service' -or [string]$Recs[$i].Publisher -match 'Microsoft'))){ '{0} ({1}, {2})' -f $Shown[$i].Name,$Shown[$i].Source,$Recs[$i].Publisher } })
+    Write-Qa ('MICROSOFT {0}, {1}: "Turn off is fine" for {2} items made by Microsoft or services without a known maker' -f $QaVer,$When,$fine.Count); if($Judge){ foreach($n in $fine){ Write-Qa ('    FINE: {0}' -f $n) }; $ok=(-not $fine.Count); Write-Qa ('{0} MICROSOFT-FINE {1}, {2}' -f $(if($ok){'PASS'}else{'FAIL'}),$QaVer,$When); if(-not $ok){ $script:QaBad=$true } }
+    foreach($s in @($Shown | Where-Object { $_.Source -eq 'Startup' })){ Write-Qa ('    START-UP {0}, {1}: "{2}" says "{3}"' -f $QaVer,$When,$s.Name,$s.Label) }
+}
+
 try{
     . (Join-Path $Root 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false; . (Join-Path $Root 'Core\Research.ps1')
     if([bool]$script:Yum.Config.EnableOnlineResearch){ throw 'the online switch must be off here' }
     $d=Join-Path $Out "data-$QaVer"; [void][IO.Directory]::CreateDirectory($d); $script:Yum.ConfigDirectory=$d
+    if($ListOnly){ Write-Yardstick @(Convert-Qa @((Invoke-YumNewSystemScan -MaxItems 400).Records)) 'only the scan'; exit 0 }
     $rec=@((Invoke-YumNewSystemScan -MaxItems 400).Records); $first=@(Convert-Qa @($rec | ForEach-Object { $_.PSObject.Copy() }))
     $x=Invoke-YumResearch -Records @($rec | ForEach-Object { $_.PSObject.Copy() }) -RunId ([guid]::NewGuid().ToString('N'))
     $all=@($x.Records); $after=@(Convert-Qa $all); $was=@{}; foreach($f in $first){ $was[$f.Key]=$f.Label }
+    Write-Yardstick $first 'right after the scan'; Write-Yardstick $after 'after a look-up'; Write-Rest $all $after 'after a look-up'
+    if((Get-Command Invoke-YumResearch).Parameters.ContainsKey('ForceFreshResearch')){ $x2=@((Invoke-YumResearch -Records @($rec | ForEach-Object { $_.PSObject.Copy() }) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch).Records); $z=@(Convert-Qa $x2); Write-Yardstick $z 'looked up from scratch'; Write-Rest $x2 $z 'looked up from scratch' }
+    if(Get-Command Test-YumServiceOfWindows -ErrorAction SilentlyContinue){ foreach($c in 'cmd.exe /c C:\Qa\a.exe','rundll32.exe C:\Qa\a.dll,Run','WindowsPowerShell\v1.0\powershell.exe -File C:\Qa\a.ps1','svchost.exe -k QaNobody'){ Write-Qa ('HOST {0}: a service "{1}" of somebody else counts as part of Windows: {2}' -f $QaVer,$c,(Test-YumServiceOfWindows -ServiceName 'QaNobody' -Path ("$env:SystemRoot\System32\"+$c) -Company 'Microsoft Corporation' -Signature 'Valid' -Signer 'Microsoft Windows')) } }
     $win=@(for($i=0;$i -lt $all.Count;$i++){ $p=[string]$all[$i].Publisher; $q=[string]$all[$i].Path
         if($p -match '^Microsoft (Corporation|Windows)$' -and ($q -match '(?i)\\Windows\\|svchost\.exe' -or $all[$i].Source -eq 'Service')){ [pscustomobject]@{Name=$after[$i].Name;Source=$after[$i].Source;Label=$after[$i].Label;Was=$was[$after[$i].Key];Place=$after[$i].Placement} } })
     foreach($s in 'Service','Process'){

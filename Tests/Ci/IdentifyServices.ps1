@@ -44,6 +44,7 @@ function Install-Qa([string]$File){
     Say ('installed: YUMRAM {0}' -f ([IO.File]::ReadAllText((Join-Path $dir 'VERSION'))).Trim())
 }
 function Get-Text([string]$Id){ try{ $e=Get-El $Id; if($e){ return ([string]$e.Current.Name).Trim() } }catch{}; return '' }
+function Get-Shown([string]$Id){ try{ $e=Get-El $Id; if($e -and -not $e.Current.BoundingRectangle.IsEmpty){ return ([string]$e.Current.Name).Trim() } }catch{}; return "" }   # a hidden line is still in the tree, without a place on the screen
 function Wait-Identify([string]$What,[int]$Minutes=20){
     # finished = the page says so and the button can be pressed again, twice in a row
     $t=Get-Date; $ok=0; $last=''; Start-Sleep 8
@@ -98,10 +99,14 @@ function Press-Again([string]$What,[string]$Name){
 }
 try{
     $logf=Join-Path $dir 'YUMRAM.log'; Install-Qa $old
-    $f=Join-Path $Out 'fine-5.29.0.lst'; $names=@(); if(Test-Path -LiteralPath $f){ $names=@([IO.File]::ReadAllLines($f) | Where-Object { $_ }) }
-    Say ('to look at: {0}' -f ($names -join '; ')); if(-not $names.Count){ throw 'the data part named no service' }
-    Set-Config; Start-Yum; Open-List; Invoke-Identify '5.29.0'; $a=Read-Labels '5.29.0' $names
-    foreach($n in $names){ Say ('MEASURED service "{0}": published 5.29.0, ordinary identification: list "{1}", panel "{2}"' -f $n,$a[$n].Pill,$a[$n].Panel) }
-    Result 'SERVICES-5290' (@($names | Where-Object { $a[$_] -and $a[$_].Pill -eq 'Turn off is fine' }).Count -eq 0) 'no Windows service says "Turn off is fine" on the page after an ordinary identification'
+    $f=Join-Path $Out 'fine-5.29.0.lst'; $svc=@(); if(Test-Path -LiteralPath $f){ $svc=@([IO.File]::ReadAllLines($f) | Where-Object { $_ }) }
+    foreach($s in 'mpssvc','WinDefend','wuauserv','Dnscache','Spooler','BFE'){ $x=Get-Service $s -ErrorAction SilentlyContinue; if($x -and $x.Status -eq 'Running'){ $svc+=[string]$x.DisplayName } else{ Say ('{0} is not running here' -f $s) } }
+    $svc=@($svc | Select-Object -Unique); $start='QA Sean','QA Folder','QA Security','QA Plain'; Say ('to look at: {0}; start-up entries: {1}' -f ($svc -join '; '),($start -join '; ')); if(-not $svc.Count){ throw 'no service to look at' }; if(-not $Setup){ throw 'no new setup' }
+    Set-Config; Start-Yum; Open-List; Invoke-Identify '5.29.0'; $a=Read-Labels '5.29.0' ($svc+$start); Stop-Yum
+    Install-Qa $Setup; $t0=Get-Date; Start-Yum; Open-List; for($i=0;$i -lt 48;$i++){ if(@(Get-LogSince $logf $t0 | Where-Object { $_ -match 'Research queue prepared' }).Count){ break }; Start-Sleep 5 }; Start-Sleep 6
+    foreach($l in @(Get-LogSince $logf $t0 | Where-Object { $_ -match 'Saved advice' })){ Say ('LOG new version, first visit: {0}' -f $l) }; Say ('LINE first visit: "{0}"' -f (Get-Shown 'KeepRepaired')); Save-Picture 'first-visit'
+    $b=Read-Labels 'new-first-visit' ($svc+$start); Invoke-Identify 'new version'; $c=Read-Labels 'new-identified' ($svc+$start); Invoke-Again 'new version'; $z=Read-Labels 'new-all-again' ($svc+$start)
+    foreach($n in $svc+$start){ Say ('MEASURED "{0}": 5.29.0 "{1}"; new version: first visit "{2}", identified "{3}", all looked up again "{4}"' -f $n,$a[$n].Pill,$b[$n].Pill,$c[$n].Pill,$z[$n].Pill) }
+    foreach($e in @(@('PAGE-SAVED',$b,'right after the update'),@('PAGE-IDENTIFY',$c,'after identifying'),@('PAGE-AGAIN',$z,'after "Identify all again"'))){ $h=$e[1]; $no=@($svc | Where-Object { -not $h[$_] -or $h[$_].Pill -ne 'Keep' -or $h[$_].Panel -ne 'Keep' }); Result $e[0] (-not $no.Count) ('{0}: all {1} services say "Keep", in the list and in the panel; not: {2}' -f $e[2],$svc.Count,($no -join '; ')) }
 }catch{ Result 'RUN' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); try{ Save-Picture 'error' }catch{} }
 Stop-Yum; Finish
