@@ -3,3 +3,6 @@ contact_links:
   - name: Read the FAQ first
     url: https://github.com/bmjsoftware/YumRam#faq
     about: Common questions about trimming, Free vs Available RAM, and CPU care.
+  - name: Discord
+    url: https://discord.gg/UU6x5PxwhV
+    about: Questions, ideas, or just want to talk? Join us on Discord.
