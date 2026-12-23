@@ -49,7 +49,13 @@ try{
     # ---- 2
     foreach($mode in 'Safe','Balanced','Aggressive'){
         & $reset; $n=@(Get-YumCandidateProcesses -Mode $mode).Count
-        if($mode -ne 'Safe'){ Assert-That ($n -eq 1) ('{0}: an idle, identified program is picked.' -f $mode) }
+        Assert-That ($n -eq 1) ('{0}: a large, idle, identified program is picked.' -f $mode)
+        # README > Modes: a smaller program counts as "not known to be low-risk". Safe leaves it, Balanced asks for a valid signature.
+        $script:Only.WorkingSet64=[int64]200MB
+        $n=@(Get-YumCandidateProcesses -Mode $mode).Count; Assert-That ($n -eq [int]($mode -ne 'Safe')) ('{0}: smaller, signed: picked {1}.' -f $mode,$n)
+        & $reset; $script:Is=& $say 'Test Vendor' 'Test Vendor' 'NotSigned'; $n=@(Get-YumCandidateProcesses -Mode $mode).Count
+        Assert-That ($n -eq [int]($mode -eq 'Aggressive')) ('{0}: smaller, not signed: picked {1}.' -f $mode,$n)
+        $script:Only.WorkingSet64=[int64]600MB
         foreach($c in $cases){ & $reset; & $c[3]; Assert-That (@(Get-YumCandidateProcesses -ForegroundPid $c[1] -GamePid $c[2] -Mode $mode).Count -eq 0) ('Automatic care ({0}) leaves {1} alone.' -f $mode,$c[0]) }
     }
 

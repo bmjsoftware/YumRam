@@ -129,7 +129,6 @@ Test-YumSameIds
 # Core\GameLaunch.ps1
 Find-YumGameDesktopShortcut
 Get-YumGameDesktopFolders
-Get-YumGameLaunchPath
 Get-YumGameShortcutExe
 Start-YumGameLaunchProcess
 Test-YumMainWindowShowing

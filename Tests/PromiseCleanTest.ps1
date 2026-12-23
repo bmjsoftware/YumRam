@@ -2,7 +2,7 @@
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 # D-041 (CEO, 5.29.3): Disk cleanup, "only caches: never your messages, logins, downloads, games, saves or settings", and
-# "games, saves and settings are never touched" for the Steam libraries. Tests\promises.txt names this test next to both.
+# "games, saves and settings are never touched" for the Steam libraries; browsers keep cookies and saved passwords. Tests\promises.txt names this test next to both.
 # A made-up user folder with every app the list knows and a made-up Steam library. Next to each folder that is cleaned lie
 # the things people care about. Then both entries are cleaned for real, and everything of the person must still be there.
 # Before the clean: every folder it would go to must lie inside the made-up one. Otherwise the test stops.
@@ -25,15 +25,19 @@ try{
     foreach($s in 'steamapps\common\Game\game.exe','steamapps\common\Game\saves\slot1.sav','steamapps\downloading\440\part.bin','steamapps\workshop\content\440\1\mod.bin','steamapps\appmanifest_440.acf','userdata\1\440\remote\save.dat','userdata\1\config\localconfig.vdf','config\loginusers.vdf'){ & $put (Join-Path $steam $s) }
     # Apps whose folder is only on the list when it is there.
     foreach($s in 'Local\Packages\Claude_test\LocalCache\Roaming\Claude\Cache','Local\Adobe\Acrobat\DC\Cache','Roaming\GIMP\2.10\tmp'){ & $put (Join-Path $u "AppData\$s\junk.bin") }
-    $keys='AppCache','SteamLibraries'
+    # Browsers: two profiles each, and Firefox.
+    foreach($b in 'Local\Google\Chrome\User Data','Local\Microsoft\Edge\User Data','Local\BraveSoftware\Brave-Browser\User Data','Local\Vivaldi\User Data','Roaming\Opera Software\Opera Stable'){ foreach($s in 'Default','Profile 1'){ foreach($c in 'Cache','Code Cache','GPUCache'){ & $put (Join-Path $u "AppData\$b\$s\$c\junk.bin") } } }
+    & $put (Join-Path $u 'AppData\Local\Mozilla\Firefox\Profiles\x.default\cache2\junk.bin')
+    foreach($s in 'logins.json','key4.db','cookies.sqlite','places.sqlite'){ & $put (Join-Path $u "AppData\Roaming\Mozilla\Firefox\Profiles\x.default\$s") }
+    $keys='AppCache','SteamLibraries','Browser'
     $roots=@(Get-YumDiskJunkCategories | Where-Object { $keys -contains $_.Key } | ForEach-Object { $_.Roots } | Where-Object { $_ })
     $out=@($roots | Where-Object { -not ([IO.Path]::GetFullPath([string]$_)).StartsWith($tmp+'\',[StringComparison]::OrdinalIgnoreCase) })
-    Assert-That ($roots.Count -ge 35 -and $out.Count -eq 0) ('Every folder lies inside the made-up one ({0}); outside: {1}' -f $roots.Count,($out -join '; '))
+    Assert-That ($roots.Count -ge 60 -and $out.Count -eq 0) ('Every folder lies inside the made-up one ({0}); outside: {1}' -f $roots.Count,($out -join '; '))
     # Beside every cleaned folder: what must stay.
     foreach($r in $roots){
         & $put (Join-Path $r 'f_000001'); & $put (Join-Path $r 'deep\er\data_1')
         $p=Split-Path $r
-        foreach($s in 'Cookies','Login Data','settings.json','Preferences','Local Storage\leveldb\000003.log','IndexedDB\messages\1.ldb','Session Storage\1.log','downloads\mine.zip','saves\slot1.sav','Backups\note.txt'){ $f=Join-Path $p $s; if(@($roots | Where-Object { $f.StartsWith($_+'\',[StringComparison]::OrdinalIgnoreCase) }).Count -eq 0){ & $put $f } }
+        foreach($s in 'Cookies','Network\Cookies','Login Data','History','Bookmarks','settings.json','Preferences','Local Storage\leveldb\000003.log','IndexedDB\messages\1.ldb','Session Storage\1.log','downloads\mine.zip','saves\slot1.sav','Backups\note.txt'){ $f=Join-Path $p $s; if(@($roots | Where-Object { $f.StartsWith($_+'\',[StringComparison]::OrdinalIgnoreCase) }).Count -eq 0){ & $put $f } }
     }
     $inside={ param([string]$File) @($roots | Where-Object { $File.StartsWith($_+'\',[StringComparison]::OrdinalIgnoreCase) }).Count -gt 0 }
     $all=@([IO.Directory]::GetFiles($tmp,'*','AllDirectories')); $junk=@($all | Where-Object { & $inside $_ }); $mine=@($all | Where-Object { -not (& $inside $_) })
@@ -41,7 +45,7 @@ try{
 
     $r=Invoke-YumDiskCleanup -Keys $keys
     $left=@($junk | Where-Object { [IO.File]::Exists($_) })
-    Assert-That (@($r.Rows).Count -eq 2 -and $left.Count -eq 0) ('It really cleaned; left: {0}' -f ($left -join '; '))
+    Assert-That (@($r.Rows).Count -eq 3 -and $left.Count -eq 0) ('It really cleaned; left: {0}' -f ($left -join '; '))
     $gone=@($mine | Where-Object { -not [IO.File]::Exists($_) -or [IO.File]::ReadAllText($_) -cne ('mine: '+$_) })
     Assert-That ($gone.Count -eq 0) ('Everything of the person is there, unchanged. Not: {0}' -f ($gone -join '; '))
     Write-Host ('PASS: PromiseCleanTest ({0} folders, {1} files cleaned, {2} kept)' -f $roots.Count,$junk.Count,$mine.Count)

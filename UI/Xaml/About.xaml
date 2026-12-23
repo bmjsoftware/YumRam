@@ -116,7 +116,7 @@
           <StackPanel>
             <TextBlock Text="What YUMRAM does" Style="{StaticResource GroupTitle}"/>
             <Border Style="{StaticResource Group}"><StackPanel x:Name="Capabilities">
-              <TextBlock Style="{StaticResource Body}" Text="One free program to keep a Windows PC fast, clean and safe - with no account, no ads and nothing that runs behind your back."/>
+              <TextBlock Style="{StaticResource Body}" Text="One free program to look after a Windows PC: memory, speed, clean-up and security. No account and no ads."/>
               <Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <TextBlock Text="&#xE9D9;" Style="{StaticResource Glyph}"/><TextBlock Grid.Column="1" Style="{StaticResource Body}" Text="Keeps RAM and CPU free for the app or game you are using. By itself it never takes memory from Windows, security software or your game."/></Grid>
               <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>

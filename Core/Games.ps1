@@ -283,7 +283,7 @@ function Get-YumGameGpuCheck {
         $pref=$null; try{ $pref=[string](Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' -Name $ExePath -ErrorAction Stop).$ExePath }catch{}
         if($pref -match 'GpuPreference=2;'){ return [pscustomobject]@{State='Good';Gpu=$fastName;Path=$ExePath;Text=('Runs on the {0} (High performance).' -f $fastName)} }
         if($pref -match 'GpuPreference=1;'){ return [pscustomobject]@{State='Bad';Gpu=$fastName;Path=$ExePath;Text=('Set to Power saving - it runs on the slower built-in graphics, not the {0}.' -f $fastName)} }
-        return [pscustomobject]@{State='Auto';Gpu=$fastName;Path=$ExePath;Text=('Windows picks the graphics chip itself. Choosing the {0} makes sure it never runs on the slower built-in one.' -f $fastName)}
+        return [pscustomobject]@{State='Auto';Gpu=$fastName;Path=$ExePath;Text=('Windows picks the graphics chip itself. Choosing the {0} asks Windows to run it there, not on the slower built-in one.' -f $fastName)}
     }catch{ return $null }
 }
 

@@ -373,8 +373,8 @@ function Get-YumRecordAdvice {
     if($advice -eq 'Game' -or $cat -match '(?i)game'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='A game or game launcher. Protected while you play.'} }
     if($advice -eq 'Keep'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='Needed for your devices or the PC to work normally.'} }
     if($advice -eq 'YourCall'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='Optional extra. The PC works the same without it; turn it off if you do not use it.'} }
-    if($risk -eq 'Protected'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='Part of Windows, your security or your hardware. YUMRAM never touches it.'} }
-    if($risk -in @('Safe to Manage','Candidate')){ return [pscustomobject]@{Label='Turn off is fine';Color='#4ADE80';Why='Safe to close when you are not using it. YUMRAM may trim its memory when RAM is short.'} }
+    if($risk -eq 'Protected'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='Part of Windows, your security or your hardware. Automatic care and Free RAM now leave it alone.'} }
+    if($risk -in @('Safe to Manage','Candidate')){ return [pscustomobject]@{Label='Turn off is fine';Color='#4ADE80';Why='You can close it when you are not using it (save your work in it first). YUMRAM may trim its memory when RAM is short.'} }
     return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='A normal program. Keep it if you use it; YUMRAM only trims it with your approval.'}
 }
 function Resolve-YumRecordLocation {
