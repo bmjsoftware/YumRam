@@ -387,7 +387,7 @@
       <TabItem Header="Privacy and data">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="820" HorizontalAlignment="Left">
           <TextBlock Text="Privacy and data" Style="{StaticResource PageTitle}"/>
-          <TextBlock Text="YUMRAM has no tracking, analytics or ads and no account. Everything it measures stays on this PC. Each feature that goes online has its own switch below, and each one does only what its text says." Style="{StaticResource PageIntro}"/>
+          <TextBlock Text="YUMRAM has no tracking, analytics or ads and no account. Each feature that goes online has its own switch below, and each one does only what its text says." Style="{StaticResource PageIntro}"/>
           <TextBlock Text="Naming programs YUMRAM does not know" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <CheckBox x:Name="EnableOnlineResearch" Content="Look up unknown programs online" Margin="0" ToolTip="Off unless you turn it on. Only for programs YUMRAM cannot identify on this PC. What's on my PC sends the program's name, publisher and product name to Bing (Microsoft) and opens up to 4 of the most trustworthy result pages. Look it up in Uninstall programs sends the program's name and publisher to Pollinations.ai (a free automated text service) and, if that has none, to Wikipedia. Nothing else is sent: no files, no ID, no account."/>

@@ -214,7 +214,7 @@ function Get-YumSecurityChecks {
         $shell=New-Object -ComObject Shell.Application
         $bl=$shell.NameSpace(($env:SystemDrive+'\')).Self.ExtendedProperty('System.Volume.BitLockerProtection')
         # 1 = on, 2 = off, 3 = encrypting/decrypting or suspended, $null = not available on this edition/PC.
-        $txt=switch([int]$bl){1{'On: the Windows drive is encrypted - a stolen laptop does not give your files away.'};3{'Paused or in progress.'};2{'Off: anyone with the drive can read your files.'};default{'Not available on this PC.'}}
+        $txt=switch([int]$bl){1{'On: the Windows drive is encrypted, which helps keep your files private if the PC is stolen.'};3{'Paused or in progress.'};2{'Off: anyone with the drive can read your files.'};default{'Not available on this PC.'}}
         [void]$rows.Add((New-YumSecurityRow 'Windows' 'Disk encryption' $(switch([int]$bl){1{'Good'};2{'Warning'};default{'Info'}}) $txt $(if([int]$bl -eq 2){'Laptops: turn on Device encryption / BitLocker (Settings > Privacy & security). Keep the recovery key somewhere safe.'}else{''}) 'open:ms-settings:deviceencryption' 'Open the setting'))
     }catch{ & $none 'Windows' 'Disk encryption' }
     try{

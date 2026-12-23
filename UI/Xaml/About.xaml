@@ -132,7 +132,7 @@
           <StackPanel Grid.Column="2">
             <TextBlock Text="Privacy" Style="{StaticResource GroupTitle}"/>
             <Border Style="{StaticResource Group}"><StackPanel>
-              <TextBlock Style="{StaticResource Body}" Text="No tracking, analytics or ads. Settings, logs, statistics and learned data stay in the YUMRAM folder on this PC. YUMRAM goes online only for features that need it, each with its own switch or only when you click it."/>
+              <TextBlock Style="{StaticResource Body}" Text="No tracking, analytics or ads. YUMRAM keeps settings, logs, statistics and learned data in its own folder on this PC. Game results are sent only if you turn on sharing. YUMRAM goes online only for features that need it, each with its own switch or only when you click it."/>
               <Border Background="{StaticResource Bg}" CornerRadius="8" Padding="14,10" Margin="0,14,0,0">
                 <StackPanel>
                   <TextBlock Text="ON THIS PC NOW" Style="{StaticResource StatLabel}" Margin="0,0,0,4"/>
