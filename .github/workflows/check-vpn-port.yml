@@ -1,0 +1,24 @@
+# One-off: does a port that Windows keeps for itself stop a VPN with "could not be switched on (5)"? (run 51326908595)
+name: check-vpn-port
+on:
+  push:
+    branches: ['pr/check-vpn-port']
+permissions:
+  contents: read
+jobs:
+  port:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The same VPN with its port free, reserved, free
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\VpnPortTaken5293.ps1 -Out "$env:RUNNER_TEMP\port"
+          exit $LASTEXITCODE
