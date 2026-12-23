@@ -117,10 +117,15 @@ function Get-YumDnsUndo {
     if($Exact -or -not $all.Count){ return $null }
     return $all[-1]
 }
-function Test-YumDnsSetByHand {
-    # Does this adapter use a DNS server that was set by hand (by a person or by YUMRAM), not the router's?
-    param([string]$Guid)
-    try{ return (-not [string]::IsNullOrWhiteSpace([string](Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{0}' -f $Guid) -ErrorAction Stop).NameServer)) }catch{ return $false }
+function Test-YumDnsLeftByYumram {
+    # Does this adapter use exactly the two DNS servers of one of YUMRAM's choices, in that order? The choices are the same in every
+    # version so far. A server somebody set on their own is not enough (QA). -Servers is for tests (else what Windows has now).
+    param([string]$Guid,[string]$Servers)
+    try{
+        if(-not $PSBoundParameters.ContainsKey('Servers')){ $Servers=[string](Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{0}' -f $Guid) -ErrorAction Stop).NameServer }
+        $now=@($Servers -split '[,\s]+' | Where-Object { $_ }) -join ','
+        return (@($script:YumDnsChoices | Where-Object { ('{0},{1}' -f $_.Primary,$_.Secondary) -eq $now }).Count -gt 0)
+    }catch{ return $false }
 }
 function Get-YumDnsUndoIndex {
     # The adapter's number in Windows now (it can change after a restart or when an adapter is plugged in again); 0 = not here.
@@ -130,14 +135,15 @@ function Get-YumDnsUndoIndex {
             if(-not (Test-YumDnsUndoFor -Record $Record -Adapter ([pscustomobject]@{Guid=[string]$n.Id;Alias=[string]$n.Name}))){ continue }
             return [int]$n.GetIPProperties().GetIPv4Properties().Index
         }
-        # A record from before 5.29.3 has only the name and the number. After a rename the number still finds the adapter; it counts
-        # only while a DNS server is set by hand there, as YUMRAM left it, and nothing else was noted for that adapter.
+        # A record from before 5.29.3 has only the name and the number. After a rename the number still finds the adapter, but after a
+        # restart it can belong to another one. So it counts only while YUMRAM's own two servers are set there, and nothing else was
+        # noted for that adapter.
         if([string]$Record.PSObject.Properties['Guid'] -eq '' -and [int]$Record.Index -gt 0){
             foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
                 $ix=0; try{ $ix=[int]$n.GetIPProperties().GetIPv4Properties().Index }catch{}
                 if($ix -ne [int]$Record.Index){ continue }
                 if($null -ne (Get-YumDnsUndo -Adapter ([pscustomobject]@{Guid=[string]$n.Id;Alias=[string]$n.Name}) -Exact)){ return 0 }
-                return $(if(Test-YumDnsSetByHand -Guid ([string]$n.Id)){ $ix }else{ 0 })
+                return $(if(Test-YumDnsLeftByYumram -Guid ([string]$n.Id)){ $ix }else{ 0 })
             }
         }
     }catch{}
