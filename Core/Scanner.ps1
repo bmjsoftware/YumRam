@@ -552,7 +552,10 @@ function Invoke-YumNewSystemScan {
             [void]$records.Add([pscustomobject]@{StableIdentityKey=$key;Key=$key;Name=$st.Name;Category=$st.Category;Memory='—';CPU='—';Risk=$st.Risk;ScanRisk=[string]$st.Risk;Confidence=$st.Confidence;ConfidenceText=('{0}%' -f $st.Confidence);Recommendation=$st.Recommendation;Reason=$st.Reason;Publisher=$st.Publisher;Path=$st.Path;PID='—';Source='Startup';StartSigned=[bool]$st.StartSigned;Live=$true;LastSeen=$st.LastSeen;StateText='LIVE';Placement=$st.Placement;ActionLane=$st.Recommendation;ResearchReason=$st.Reason;ResearchConfidence=$st.Confidence;ResearchSources=@()})
         } catch {}
     }
-    foreach($r in $records){ Limit-YumMicrosoftAdvice -Record $r }
+    foreach($r in $records){
+        if([string]$r.Source -in 'Process','Service' -and [string]$r.Risk -ne 'Protected'){ Set-YumMicrosoftSigned -Record $r -Info $(if([string]$r.Path){ Get-YumScannerPublisherInfo -Path ([string]$r.Path -replace '^["]*([^"]+?\.exe).*$','$1') }) }
+        Limit-YumMicrosoftAdvice -Record $r
+    }
     Set-YumScanKeep -Records $records.ToArray()
     $elapsed=[int]((Get-Date)-$started).TotalMilliseconds
     $nonAppErrorCount=@($errors.ToArray() | Where-Object {$_ -notmatch '^Apps: scanner returned zero'}).Count

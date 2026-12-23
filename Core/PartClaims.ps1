@@ -181,10 +181,19 @@ function Test-YumStartupEntryOfWindows {
     if($null -eq $Proof){ $Proof=Get-YumFileProof -Path $file }
     return [bool](Test-YumWindowsFile -Path $file -Signature ([string]$Proof.Status) -Signer ([string]$Proof.By))
 }
+function Set-YumMicrosoftSigned {
+    # Is a program's or service's file signed by Microsoft? The scan and the look-ups ask, in the background: a big file takes a
+    # while. The window only reads what is written on the record here. -Info: what the scan has read about the file already.
+    param($Record,$Info=$null)
+    if($null -eq $Record -or [string]$Record.Source -notin 'Process','Service' -or $null -ne $Record.PSObject.Properties['MicrosoftSigned']){ return }
+    if($null -ne $Info -and [string]$Info.Signature -notin '','Unknown'){ $o=[pscustomobject]@{Status=[string]$Info.Signature;By=[string]$Info.Signer} }
+    else{ $o=Get-YumFileProof -Path (Get-YumPartPlace -Path ([string]$Record.Path)).Path }
+    $Record|Add-Member -NotePropertyName MicrosoftSigned -NotePropertyValue ([bool]($o.Status -eq 'Valid' -and [string]$o.By -match '^Microsoft(?![a-z])')) -Force
+}
 function Limit-YumMicrosoftAdvice {
     # Q-141 (D-047): what YUMRAM may say about something, whatever a look-up found. What the person chose by hand stays.
-    # 1. "Turn off is fine" is never said about something made by Microsoft, something in the Windows folder, or a service whose
-    #    maker isn't known: it could be a part of Windows that YUMRAM doesn't know. It says "Your call". There is no list of
+    # 1. "Turn off is fine" is never said about something made by Microsoft (by the maker shown, or by the valid signature on its
+    #    file: the Azure Guest Agent shows another name), something in the Windows folder, or a service whose maker isn't known: it could be a part of Windows that YUMRAM doesn't know. It says "Your call". There is no list of
     #    exceptions; each one needs a source and QA's check first.
     # 2. A start-up entry says "Keep" when the scan found that it starts a part of Windows (Q-143). Otherwise "Your call" when its
     #    program is identified: a look-up named it, or its file is validly signed. If not, "Careful" (addendum 3). What a look-up
@@ -217,7 +226,9 @@ function Limit-YumMicrosoftAdvice {
         return
     }
     if($risk -notin 'Candidate','Safe','Safe to Manage'){ return }
-    if($microsoft -or ($src -eq 'Service' -and $by -in '','Unknown') -or ($src -in 'Process','Service' -and $path -and (Get-YumPartPlace -Path $path).InWindows)){ $Record.Risk='Review' }
+    if($microsoft -or ($src -eq 'Service' -and $by -in '','Unknown') -or ($src -in 'Process','Service' -and $path -and (Get-YumPartPlace -Path $path).InWindows)){ $Record.Risk='Review'; return }
+    # Not asked yet (an answer of an older version about something that isn't running): "Your call" until the next scan or look-up.
+    if($src -in 'Process','Service'){ $signed=& $g 'MicrosoftSigned'; if($null -eq $signed -or [bool]$signed){ $Record.Risk='Review' } }
 }
 function Test-YumKnownAppShown {
     # Q-095 (QA): is a program the one from the program guide it is named after? Shown by a valid signature (by that maker, where

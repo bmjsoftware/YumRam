@@ -1501,7 +1501,7 @@ function Invoke-YumResearch {
                 }
                 $r|Add-Member -NotePropertyName Category -NotePropertyValue $resolvedCategory -Force
             }
-            Limit-YumMicrosoftAdvice -Record $r   # Q-141
+            Set-YumMicrosoftSigned -Record $r; Limit-YumMicrosoftAdvice -Record $r   # Q-141
             # Publish the single authoritative research state to the record before persistence/UI merge.
             if($null -eq $finalResearchStatus){ $finalResearchStatus=if($null -ne $r.PSObject.Properties['ResearchStatus'] -and [string]$r.ResearchStatus){[string]$r.ResearchStatus}else{'Not Researched'}; $researchTerminal=($finalResearchStatus -in @('Organized','Unknown','Research Error')) }
             $r|Add-Member -NotePropertyName ResearchComplete -NotePropertyValue ([bool]$researchTerminal) -Force

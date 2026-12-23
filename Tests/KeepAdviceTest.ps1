@@ -176,9 +176,23 @@ foreach($c in 'Game / Launcher','Security / System','Games / Gaming','Unknown / 
 }
 $x=[pscustomobject]@{Name='tool';Source='Process';Publisher='';Risk='Candidate';Category='Identified Applications';Path="$dirW\tool.exe"}; Limit-YumMicrosoftAdvice -Record $x
 Assert-That ((& $label $x) -eq 'Your call') ('A program in the Windows folder that doesn''t say who made it: "{0}"' -f (& $label $x))
+# The Azure Guest Agent: another name is shown, but the file is signed by Microsoft (QA, 23 Dec).
+$proofWas=${function:Get-YumFileProof}
+try{
+    foreach($c in @(@('Valid','Microsoft Corporation','Your call'),@('NotSigned','Microsoft Corporation','Turn off is fine'),@('Valid','Microsofter Ltd','Turn off is fine'),@('','','Turn off is fine'))){
+        $script:madeProof=[pscustomobject]@{Status=$c[0];By=$c[1]}; Set-Item function:script:Get-YumFileProof -Value { param([string]$Path) if($Path -ne 'D:\agent\agent.exe'){ throw "asked about $Path" }; $script:madeProof }
+        foreach($src in 'Service','Process'){
+            $x=[pscustomobject]@{Name='agent';Source=$src;Publisher='Agent';Risk='Candidate';Category='Identified Applications';Path='"D:\agent\agent.exe" -run'}; $new=& $copy $x
+            Limit-YumMicrosoftAdvice -Record $new; Assert-That ((& $label $new) -eq 'Your call') ('{0}, nobody has asked who signed it: "{1}"' -f $src,(& $label $new))
+            $new=& $copy $x; Set-YumMicrosoftSigned -Record $new -Info ([pscustomobject]@{Signature='Valid';Signer='Microsoft Corporation'}); Assert-That ([bool]$new.MicrosoftSigned) 'What the scan has read counts.'
+            Set-YumMicrosoftSigned -Record $x -Info ([pscustomobject]@{Signature='Unknown';Signer=''}); Limit-YumMicrosoftAdvice -Record $x
+            Assert-That ((& $label $x) -eq $c[2]) ('{0} that shows another maker, signature "{1}" by "{2}": "{3}"' -f $src,$c[0],$c[1],(& $label $x))
+        }
+    }
+}finally{ Set-Item function:script:Get-YumFileProof -Value $proofWas }
 foreach($c in @(@('Service','Microsoft Corporation','Candidate',$false,'Your call'),@('Process','Microsoft Corporation','Safe to Manage',$false,'Your call'),@('Service','Unknown','Candidate',$false,'Your call'),@('Process','Unknown','Candidate',$false,'Turn off is fine'),
     @('Service','Somebody','Candidate',$false,'Turn off is fine'),@('Service','Microsoft Corporation','Candidate',$true,'Turn off is fine'),@('Process','Microsofter Ltd','Candidate',$false,'Turn off is fine'),@('Service','Microsoft Corporation','Protected',$false,'Keep'))){
-    $x=[pscustomobject]@{Name='thing';Source=$c[0];Publisher=$c[1];Risk=$c[2];Category='Identified Applications';ManualOverride=$c[3]}; Limit-YumMicrosoftAdvice -Record $x
+    $x=[pscustomobject]@{Name='thing';Source=$c[0];Publisher=$c[1];Risk=$c[2];Category='Identified Applications';ManualOverride=$c[3];MicrosoftSigned=$false}; Limit-YumMicrosoftAdvice -Record $x
     Assert-That ((& $label $x) -eq $c[4]) ('{0} from {1}, {2}, chosen by hand {3}: "{4}"' -f $c[0],$c[1],$c[2],$c[3],(& $label $x))
 }
 $old=& $copy $parts['mpssvc']; foreach($x in 'ScanRisk','ScanKeep'){ $old.PSObject.Properties.Remove($x) }
