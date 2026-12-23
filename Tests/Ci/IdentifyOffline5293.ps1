@@ -50,6 +50,11 @@ try{
     $rec=@($scan.Value.Records); Check ($rec.Count -ge 20) 'programs found' ([string]$rec.Count)
     $look=Watch-While { Invoke-YumResearch -Records @($rec | Select-Object -First 60) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch } 'the look-up itself, up to 60 programs'
     $done=@($look.Value.Records); Check ($done.Count -ge 20) 'the look-up answered' ('{0} programs, {1} not identified' -f $done.Count,$look.Value.UnknownCount)
+    # Q-137: a part of nearly every Windows PC must not say "Careful". This test compares no other answers.
+    $all=@((Invoke-YumNewSystemScan -MaxItems 500).Records | Where-Object { [string]$_.Name -eq 'Microsoft Edge WebView2 Runtime' } | Select-Object -First 1)
+    if($all.Count){ $was=('maker in Windows'' list: {0}; folder there: {1}' -f [string]$all[0].Publisher,[bool][string]$all[0].Path); $wv=@((Invoke-YumResearch -Records $all -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch).Records)[0]; $tag=(Get-YumRecordAdvice -Record $wv).Label
+        Check ($tag -eq 'Keep') 'WebView2 is known and not "Careful"' ('label {0}; {1}; {2}' -f $tag,$was,[string]$wv.ResearchReason) }
+    else{ Say 'NOT TESTED: WebView2 is not among the programs found on this machine' }
     $own=@(@($scan.Asked)+@($look.Asked) | Where-Object { $_ -match '<- (winget|WindowsPackageManagerServer|powershell|process no longer running|AppInstaller\w*)$' } | Sort-Object -Unique)
     Check ($own.Count -eq 0) 'switch off: identifying programs looks up no internet name' ($own -join '; ')
     Check (@($scan.Winget).Count+@($look.Winget).Count -eq 0) 'identifying programs starts no winget' ''

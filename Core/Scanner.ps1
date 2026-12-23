@@ -323,6 +323,8 @@ function Get-YumScannerAppRows {
 # Roblox beta, ASUS and HP software). Matched on name, file path, publisher or installed-program name.
 # Advice: Keep = needed for the PC or your devices; YourCall = optional extra, fine to turn off; Game = protected.
 $script:YumKnownApps=@(
+    # 5.29.3 (Q-137): its entry in Windows' list of programs can come without a maker, and then it was "Careful"
+    @{M='(?i)^microsoft edge webview2 runtime$';L='Microsoft Edge WebView2';C='Apps';R='Review';A='Keep';W='Lets other programs show web pages inside their own windows. Many programs need it.'}
     @{M='(?i)^roblox(playerbeta|playerlauncher|player|studiobeta|studiolauncherbeta|studio|crashhandler)?$|\\roblox\\versions\\|^roblox player|^roblox studio';L='Roblox';C='Games';R='Protected';A='Game';W='The Roblox game client. "RobloxPlayerBeta.exe" is simply the normal Roblox player''s file name, not a test version.'}
     @{M='(?i)^(bloxstrap|fishstrap|voidstrap)\b';L='Roblox launcher (Bloxstrap / Fishstrap)';C='Games';R='Protected';A='Game';W='A community launcher that starts Roblox with extra settings.'}
     @{M='(?i)^voicemeeter|\\vb\\voicemeeter\\|vb-audio voicemeeter|^voicemeeter';L='VoiceMeeter (VB-Audio)';C='Drivers / Hardware';R='Protected';A='Keep';W='A virtual audio mixer that routes your microphone and speakers. Closing it cuts your sound until you open it again.'}

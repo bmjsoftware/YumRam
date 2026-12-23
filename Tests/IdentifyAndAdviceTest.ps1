@@ -82,6 +82,26 @@ Assert-That ((Get-YumResearchOverlapFast ([string[]]@(Convert-YumResearchText 'G
 $drv=Get-YumResearchPlacement -Name 'NVIDIA Graphics Driver 617.42' -Publisher 'NVIDIA Corporation' -Category 'Apps' -Risk 'Review' -RegistryEvidence @([pscustomobject]@{Score=70;Publisher='NVIDIA Corporation'})
 Assert-That ($drv.Placement -eq 'Drivers / Hardware') ('Driver package placed as {0}' -f $drv.Placement)
 
+# 7b. 5.29.3 (Q-137): WebView2 is known, also when Windows' list of programs names no maker (then the entry scores 50).
+$wv='Microsoft Edge WebView2 Runtime'; $noMaker=@([pscustomobject]@{Score=50;Publisher=''})
+$guide=Get-YumKnownApp -Name $wv -DisplayName $wv; Assert-That ($null -ne $guide -and $guide.Advice -eq 'Keep') 'WebView2 is in the program guide.'
+Assert-That ($null -eq (Get-YumKnownApp -Name 'msedgewebview2' -Path 'C:\x\msedgewebview2.exe' -DisplayName 'x')) 'Only that exact name is meant, not every file named like it.'
+$with=Get-YumResearchPlacement -Name $wv -Path '' -Publisher 'Unknown' -Category 'Apps' -Risk 'Review' -RegistryEvidence $noMaker -KnownLabel $guide.Label -KnownCategory $guide.Category
+$bare=Get-YumResearchPlacement -Name $wv -Path '' -Publisher 'Unknown' -Category 'Apps' -Risk 'Review' -RegistryEvidence $noMaker
+Assert-That ($with.Placement -eq 'Identified Applications') ('WebView2 without a maker is identified: {0}' -f $with.Placement)
+Assert-That ($bare.Placement -match '^Unknown') ('Control: without the guide it is not: {0}' -f $bare.Placement)
+#     (Q-099) What was found stays in a normal look-up; "Identify all again" looks the same program up anew.
+$rec=[pscustomobject]@{Key=('prog:'+$wv);Source='Program';Name=$wv;DisplayName=$wv;Publisher='Unknown';Path='';Version='1.0';Category='Apps';Risk='Review';Confidence=55;Reason='Installed program';Live=$true}
+$look={ param($Record,[switch]$Again) @((Invoke-YumResearch -Records @($Record) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch:$Again).Records)[0] }
+$first=& $look $rec; $how1=[string]$first.ResearchRunDisposition; $label1=(Get-YumRecordAdvice -Record $first).Label
+$first.Risk='Review'; $first.ActionLane='remembered'; $next=& $look $first; $how2=[string]$next.ResearchRunDisposition; $lane2=[string]$next.ActionLane
+$fresh=& $look $next -Again; $how3=[string]$fresh.ResearchRunDisposition
+Assert-That ($how1 -eq 'Researched' -and $label1 -eq 'Keep') ('WebView2 is looked up: {0}, {1}' -f $how1,$label1)
+Assert-That ($how2 -eq 'Unchanged' -and $lane2 -eq 'remembered') ('A normal look-up keeps the answer it has: {0}, {1}' -f $how2,$lane2)
+Assert-That ($how3 -eq 'Researched' -and [string]$fresh.ActionLane -ne 'remembered') ('A look-up from scratch does not keep it: {0}, {1}' -f $how3,$fresh.ActionLane)
+$scanDone=[IO.File]::ReadAllText((Join-Path $root 'UI\Dialogs.ps1'))
+Assert-That ($scanDone.Contains('$again=[bool]$ctx.State[''RecheckAll'']') -and $scanDone.Contains('$ctx.State.ForceFreshResearch=$again') -and $scanDone -notmatch '\$ctx\.State\.ForceFreshResearch=\$false\s+try \{\s+\$ctx\.State\.ActivityStatus') '"Identify all again" really asks for a look-up from scratch.'
+
 # 8. Signer / publisher check (5.15.2 fix: the old check compared the wrong way round and never matched).
 Assert-That (Test-YumSignerMatchesPublisher -Signer 'CN=Discord Inc., O=Discord Inc., L=San Francisco, S=California, C=US' -Publisher 'Discord Inc.') 'Discord signer matches Discord publisher.'
 Assert-That (Test-YumSignerMatchesPublisher -Signer 'CN="Anthropic, PBC", O="Anthropic, PBC", L=San Francisco, S=California, C=US' -Publisher 'Anthropic, PBC') 'Quoted certificate names are read.'
