@@ -3,8 +3,8 @@
 # GITHUB'S MACHINES ONLY. It stops at once anywhere else. It changes the firewall of that throwaway machine.
 #   NORMAL   control: the firewall line is there
 #   OFF      control: the firewall is off for one network type; the page must say so
-#   SERVICE  the firewall service is switched off and stopped, as some "debloat" scripts leave a PC: what does Windows answer,
-#            is the firewall line still there, and what do the headline and the Protection card say?
+#   SILENT   Windows' own firewall commands are taken away before YUMRAM starts, so its question gets no answer. The firewall keeps
+#            running. (Two earlier runs stopped the service itself; both machines stopped answering, so no result.)
 # Needs GuardStatus5290.ps1 and SecurityPage5293.ps1 next to it (the checked reader and the start/stop helpers).
 param(
     [Parameter(Mandatory=$true)][string]$Out,
@@ -57,10 +57,11 @@ function Read-Security([string]$Case){
     Say ('{0}: headline "{1}" / "{2}"' -f $Case,$r.Head,$r.Fix); Say ('{0}: Protection card "{1}"' -f $Case,$r.Card)
     Say ('{0}: firewall line: {1}' -f $Case,$(if($fw){'"'+$fw+'"'}else{'NOT THERE'})); Say ('{0}: lines found: {1}' -f $Case,($r.Shown -join ', ')); Save-Picture $Case; return $r
 }
-function Restore-Firewall {   # the machine needs its firewall services back, or GitHub loses it
-    Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\MpsSvc' -Name Start -Value 2
-    foreach($s in 'BFE','MpsSvc'){ [void](Invoke-Native { sc.exe start $s }) }
-    Start-Sleep 5; Say ('restored: ' + ((Get-Service BFE,MpsSvc | ForEach-Object { '{0} {1}' -f $_.Name,$_.Status }) -join ', '))
+function Set-Commands([bool]$There){   # the folder with Get-NetFirewallProfile; only its name changes
+    $m=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'; $a=Join-Path $m 'NetSecurity'; $b=Join-Path $m 'NetSecurity-qa'
+    if($There){ if(Test-Path -LiteralPath $b){ Rename-Item -LiteralPath $b -NewName 'NetSecurity' } }
+    else{ [void](Invoke-Native { takeown.exe /f $a /r /a /d y }); [void](Invoke-Native { icacls.exe $a /grant '*S-1-5-32-544:F' /t /q }); Rename-Item -LiteralPath $a -NewName 'NetSecurity-qa' }
+    Say ('firewall commands there: {0}; firewall service: {1}' -f (Test-Path -LiteralPath $a),(Get-Service MpsSvc).Status)
 }
 
 try{
@@ -72,23 +73,16 @@ try{
     [void](Invoke-Native { netsh.exe advfirewall set privateprofile state off }); [void](Show-Windows 'OFF'); $o=Read-Security 'OFF'
     Result 'OFF-control' ($o.Firewall -match 'Off for') ('control: one network type off, the page says: {0}' -f $o.Firewall)
     [void](Invoke-Native { netsh.exe advfirewall set allprofiles state on })
-    # ---- SERVICE
-    # A second safeguard: if this script hangs, another process starts the services again after 4 minutes.
-    $undo="Start-Sleep 240; Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\MpsSvc' Start 2; sc.exe start BFE; sc.exe start MpsSvc"
-    $uf=Join-Path $Out "restore.ps1"; [IO.File]::WriteAllText($uf,$undo); Start-Process powershell.exe -ArgumentList "-NoProfile","-File",$uf
-    $restored=$false
-    $svc=Get-CimInstance Win32_Service -Filter "Name='MpsSvc'"; $id=[int]$svc.ProcessId
-    Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\MpsSvc' -Name Start -Value 4
-    [void](Invoke-Native { sc.exe stop MpsSvc }); Start-Sleep 8
-    if((Get-Service MpsSvc).Status -ne 'Stopped' -and $id -gt 4){ Say 'Windows does not stop the service on request; its host process is ended instead'; Stop-Process -Id $id -Force -ErrorAction SilentlyContinue; Start-Sleep 8 }
-    $w=Show-Windows 'SERVICE'; $st=[string](Get-Service MpsSvc).Status; $x=Read-Security 'SERVICE'
-    Restore-Firewall; $restored=$true
-    if($st -ne 'Stopped'){ Note ('the firewall service could not be stopped ('+$st+'); SERVICE is not judged') }
-    elseif(-not $n.Firewall){ Note 'the control failed; SERVICE is not judged' }
+    # ---- SILENT
+    Stop-Yum; Set-Commands $false
+    $w=(Invoke-Native { powershell.exe -NoProfile -Command 'try{ (Get-NetFirewallProfile -ErrorAction Stop) | Out-Null; Write-Output ANSWER }catch{ Write-Output NO-ANSWER }' }) -join ' '; Say ('SILENT: a new PowerShell asks Windows about the firewall: '+$w)
+    Start-Yum; $x=Read-Security 'SILENT'; Stop-Yum; Set-Commands $true
+    if($w -notmatch 'NO-ANSWER'){ Note 'Windows still answered; SILENT is not judged' }
+    elseif(-not $n.Firewall){ Note 'the control failed; SILENT is not judged' }
     else{
-        Result 'SERVICE-line' ([bool]$x.Firewall -and $x.Firewall -notmatch 'On for every network') ('firewall service stopped, the page says about the firewall: {0}' -f $(if($x.Firewall){$x.Firewall}else{'nothing'}))
-        Result 'SERVICE-card' ($x.Card -ne 'All on') ('firewall service stopped, the Protection card says: {0}' -f $x.Card)
-        Result 'SERVICE-head' ($x.Head -notmatch '(?i)protected') ('firewall service stopped, the headline says: {0}' -f $x.Head)
+        Result 'SILENT-line' ([bool]$x.Firewall) ('no answer about the firewall, the page says about it: {0}' -f $(if($x.Firewall){$x.Firewall}else{'nothing'}))
+        Result 'SILENT-card' ($x.Card -ne 'All on') ('no answer about the firewall, the Protection card says: {0} (with an answer: {1})' -f $x.Card,$n.Card)
+        Result 'SILENT-head' ($x.Head -notmatch '(?i)protected') ('no answer about the firewall, the headline says: {0} (with an answer: {1})' -f $x.Head,$n.Head)
     }
-}catch{ Result 'RUN' $false ('error: '+$_.Exception.Message); if($restored -eq $false){ Restore-Firewall } }
+}catch{ Result 'RUN' $false ('error: '+$_.Exception.Message); try{ Set-Commands $true }catch{} }
 Say ('pictures: {0}; QA looks at each one' -f @(Get-ChildItem $pics).Count); Stop-Yum; Finish
