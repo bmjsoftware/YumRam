@@ -1,0 +1,25 @@
+# YUMRAM QA (23 Dec 2026): is the zip inside the published 5.29.0 installer the published zip, byte for byte?
+# GitHub's machine only, read-only rights, no repository secrets, nothing started, nothing published. 1 machine.
+name: qa-zip-inside
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/zip-inside' ]
+permissions:
+  contents: read
+jobs:
+  inside:
+    name: inside (windows-2022)
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/ZipInside5290.ps1 -Out "$env:RUNNER_TEMP/qa"
+          exit $LASTEXITCODE
