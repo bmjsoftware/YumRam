@@ -17,8 +17,9 @@ $reads=@('Add-Member','ConvertFrom-Json','ConvertTo-Json','ForEach-Object','Get-
 $logs='^Write-YumLog'
 $writes=@('Move-Item','New-Item','Remove-Item','Set-Content')   # only inside the functions below: YUMRAM's own notes about programs
 $savers='^(Write|Set|Save|Clear|Add)-YumResearch\w+$'   # a pattern, not the names: this test doesn't test what they save
-# What runs through "& something": the parts file, small blocks in the same file, and winget, which is only asked for a list.
-$calls=@('$g','$gv','$cut','$Provider','$cmd.Source',"(Join-Path `$PSScriptRoot 'PartClaims.ps1')")
+# What runs through "& something": the parts file (also by its own background worker, $File), small blocks in the same file, and
+# winget, which is only asked for a list.
+$calls=@('$g','$gv','$cut','$under','$File','$Provider','$cmd.Source',"(Join-Path `$PSScriptRoot 'PartClaims.ps1')")
 $badMethod='^(Kill|Stop|Start|Delete|DeleteValue|DeleteSubKey|DeleteSubKeyTree|SetValue|CreateSubKey|MoveTo|Uninstall|InvokeMethod|Change|SetAccessControl)$'
 function Get-Harm([string]$Text,[string[]]$Own){
     $a=[Management.Automation.Language.Parser]::ParseInput($Text,[ref]$null,[ref]$null)
@@ -36,10 +37,10 @@ function Get-Harm([string]$Text,[string[]]$Own){
     }
 }
 # ---- 1
-$src=@{}; foreach($f in 'Scanner','Research'){ $src[$f]=[IO.File]::ReadAllText((Join-Path $repo "Core\$f.ps1")) }
+$src=@{}; foreach($f in 'Scanner','Research','PartClaims'){ $src[$f]=[IO.File]::ReadAllText((Join-Path $repo "Core\$f.ps1")) }
 $own=@(foreach($t in $src.Values){ [regex]::Matches($t,'(?m)^\s*function\s+([\w-]+)') | ForEach-Object { $_.Groups[1].Value } })
 Assert-That ($own.Count -gt 50 -and 'Invoke-YumNewSystemScan' -in $own -and 'Invoke-YumResearch' -in $own) 'The scan and the look-up are where they were.'
-foreach($f in 'Scanner','Research'){ $h=@(Get-Harm $src[$f] $own); Assert-That ($h.Count -eq 0) ('Identifying programs only reads: nothing is changed or removed. Look at: {0}: {1}' -f $f,($h -join '; ')) }
+foreach($f in 'Scanner','Research','PartClaims'){ $h=@(Get-Harm $src[$f] $own); Assert-That ($h.Count -eq 0) ('Identifying programs only reads: nothing is changed or removed. Look at: {0}: {1}' -f $f,($h -join '; ')) }
 
 # ---- 2
 $at='function Get-YumScannerServiceRows {'; Assert-That ($src['Scanner'].Contains($at)) 'The place for the added line is there.'
