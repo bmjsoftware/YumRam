@@ -256,7 +256,10 @@ try{
         Check (@($came -eq 'registration').Count -eq 1 -and -not @($came | Where-Object { $_ -notin 'registration','lookup of the registration server' }).Count) 'REPAIR: only YUMRAM''s VPN part reaches the registration server, once' ('{0} visits' -f $came.Count)
         $k=@($rec.REPAIR.Sent | Where-Object { $_.To -eq $api }); $web=@($k | Where-Object Kind -eq 'tcp' | ForEach-Object From | Select-Object -Unique); $ask4=@($k | Where-Object Kind -eq 'udp' | ForEach-Object From | Select-Object -Unique)
         Check ($web.Count -eq 1 -and $ask4.Count -eq 1) 'REPAIR: the key goes out over the network card, in one connection and one lookup' ('connections {0}, lookups {1}, packets {2}' -f $web.Count,$ask4.Count,$k.Count)
-        Start-Watch 'REPAIRED'; Send-Second; Send-All; Send-Second; Start-Sleep 2; $rec.REPAIRED=Stop-Watch 'REPAIRED'; $came=@(Get-NewSeen)
+        Start-Watch 'REPAIRED'; $rounds=0; $sw=[Diagnostics.Stopwatch]::StartNew()
+        while($sw.Elapsed.TotalSeconds -lt 90){ Send-Second; Send-All; [void](New-Object Net.NetworkInformation.Ping).Send($boxIp,1500); $rounds++ }
+        Send-Second; Start-Sleep 2; $rec.REPAIRED=Stop-Watch 'REPAIRED'; $came=@(Get-NewSeen); $home2=@($rec.REPAIRED.Sent | Where-Object { $_.To -eq $boxIp }).Count
+        Check ($home2 -gt 0) 'control: the watch after the repair sees packets on the card (pings to the home network device)' ('{0} packets in {1:N0} s, {2} rounds of all attempts' -f $home2,$sw.Elapsed.TotalSeconds,$rounds)
         Check (-not $came.Count -and -not @($rec.REPAIRED.Sent | Where-Object { $_.To -eq $api }).Count) 'REPAIRED: nobody reaches the stand-in past the VPN any more' ('{0} visits' -f $came.Count)
     }
 
