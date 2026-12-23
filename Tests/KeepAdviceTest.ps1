@@ -5,7 +5,9 @@
 # Windows firewall (mpssvc) and Microsoft Defender (WinDefend), and saved it. This test stays in the test set:
 #  1. no look-up, normal or from scratch, takes "Keep" from what the scan protects;
 #  2. the page itself, with a list as 5.29.0 saved it: it checks by itself, puts the wrong answers right, says so once, keeps
-#     what the person chose, and the button changes nothing about the firewall and Defender.
+#     what the person chose, and the button changes nothing about the firewall and Defender;
+#  3. (Q-141, D-047) no service of Windows says "Turn off is fine", after an ordinary look-up or one from scratch: the firewall,
+#     Defender, Windows Update, DNS and printing by name, and every other one that runs here. There are no exceptions.
 # No window is shown. It reads this PC and changes nothing; every file it writes is in TEMP or in this copy of YUMRAM.
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -28,18 +30,18 @@ $keeps=@($scan.Records | Where-Object { [bool]$_.ScanKeep })
 Assert-That (@($scan.Records | Where-Object { $null -eq $_.PSObject.Properties['ScanKeep'] }).Count -eq 0) 'Every record says whether the scan protects it.'
 Assert-That ($keeps.Count -ge 20) ('The scan protects parts of Windows: {0}' -f $keeps.Count)
 $parts=[ordered]@{}
-foreach($n in 'mpssvc','WinDefend','RpcSs','DcomLaunch','Dnscache','Dhcp','EventLog','CryptSvc','Schedule'){
+foreach($n in 'mpssvc','WinDefend','wuauserv','Dnscache','Spooler','RpcSs','DcomLaunch','Dhcp','EventLog','CryptSvc','Schedule','BFE','SENS','Themes','ProfSvc'){
     $svc=Get-Service -Name $n -ErrorAction SilentlyContinue; $r=$null
     if($null -ne $svc){ $r=$scan.Records | Where-Object { $_.Source -eq 'Service' -and $_.Name -eq $svc.DisplayName } | Select-Object -First 1 }
     if($null -eq $r){   # not running here: as the scan writes it where it runs
-        $names=@{mpssvc='Windows Defender Firewall';WinDefend='Microsoft Defender Antivirus Service'}; if(-not $names.ContainsKey($n)){ continue }
+        $names=@{mpssvc='Windows Defender Firewall';WinDefend='Microsoft Defender Antivirus Service';wuauserv='Windows Update';Dnscache='DNS Client';Spooler='Print Spooler'}; if(-not $names.ContainsKey($n)){ continue }
         $r=[pscustomobject]@{Key=('service|'+$n);Source='Service';Name=$names[$n];DisplayName=$names[$n];Publisher='Microsoft Corporation';Path=("$env:SystemRoot\System32\svchost.exe -k $n -p");Category='Services';Risk='Protected';ScanRisk='Protected';Confidence=98;Reason=$(if($n -eq 'mpssvc'){'Service reports it cannot be stopped'}else{'Protected Windows/security service'});Live=$true}
         Set-YumScanKeep -Records @($r); Write-Host ('  {0} is not running here: tested with a made-up entry' -f $n)
     }
     Assert-That ([bool]$r.ScanKeep -and (& $label $r) -eq 'Keep') ('{0}: the scan says "{1}", protected for good: {2}' -f $n,(& $label $r),$r.ScanKeep)
     $parts[$n]=$r
 }
-Assert-That ($parts.Contains('mpssvc') -and $parts.Contains('WinDefend')) 'The firewall and Defender are tested.'
+Assert-That (@('mpssvc','WinDefend','wuauserv','Dnscache','Spooler' | Where-Object { -not $parts.Contains($_) }).Count -eq 0) 'The firewall, Defender, Windows Update, DNS and printing are tested.'
 
 # 1. Every look-up, normal and from scratch, also of an answer that is already wrong.
 foreach($again in $false,$true){
@@ -52,7 +54,45 @@ $res=Invoke-YumResearch -Records @($rest | ForEach-Object { & $copy $_ }) -RunId
 $bad=@($res.Records | Where-Object { (& $label $_) -ne 'Keep' } | ForEach-Object { '{0}: {1}' -f $_.Name,(& $label $_) })
 Assert-That ($bad.Count -eq 0) ('{0} of {1} lost "Keep" in a look-up from scratch: {2}' -f $bad.Count,$rest.Count,($bad -join ', '))
 
+# Every service that runs here (Q-141).
+$svcs=@($scan.Records | Where-Object { $_.Source -eq 'Service' }); $ofWindows=@($svcs | Where-Object { $_.Reason -match '^(Part of|Protected) Windows' })
+Assert-That ($ofWindows.Count -ge 30) ('Windows'' own services are recognised: {0} of {1}' -f $ofWindows.Count,$svcs.Count)
+foreach($again in $false,$true){
+    $res=@((Invoke-YumResearch -Records @($svcs | ForEach-Object { & $copy $_ }) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch:$again).Records)
+    $green=@($res | Where-Object { $_.Publisher -match '^(Microsoft|Unknown|$)' -and (& $label $_) -eq 'Turn off is fine' } | ForEach-Object { [string]$_.Name })
+    Assert-That ($res.Count -eq $svcs.Count -and $green.Count -eq 0) ('Services of Microsoft that say "Turn off is fine": {0}' -f ($green -join ', '))
+    $not=@($res | Where-Object { $_.Name -in @($ofWindows | ForEach-Object { $_.Name }) -and (& $label $_) -ne 'Keep' } | ForEach-Object { '{0}: {1}' -f $_.Name,(& $label $_) })
+    Assert-That ($not.Count -eq 0) ('Parts of Windows that do not say "Keep": {0}' -f ($not -join ', '))
+}
+$green=@($scan.Records | Where-Object { $_.Publisher -match '^Microsoft' -and (& $label $_) -eq 'Turn off is fine' } | ForEach-Object { [string]$_.Name })
+Assert-That ($green.Count -eq 0) ('From Microsoft, "Turn off is fine" right after the scan: {0}' -f ($green -join ', '))
+
 # 2. The pieces.
+$dirW=[Environment]::GetFolderPath('Windows'); $dirP=[Environment]::GetFolderPath('ProgramFiles'); $dirD=[Environment]::GetFolderPath('CommonApplicationData')+'\Microsoft\Windows Defender\Platform\4.18'
+foreach($c in @(
+    @("$dirW\System32\a.exe",'Microsoft Corporation','','',$true), @("$dirW\System32\a.exe",'Somebody','NotSigned','',$false), @("$dirW\System32\sub\a.exe",'Microsoft Corporation','NotSigned','',$false),
+    @("$dirW\System32\sub\a.exe",'','Valid','Microsoft Windows',$true), @("$dirW\Temp\a.exe",'Microsoft Corporation','Valid','Microsoft Windows',$false), @("$dirW\System32\a.exe",'DTS Inc.','Valid','Microsoft Windows Hardware Compatibility Publisher',$false),
+    @("$dirD\MsMpEng.exe",'Microsoft Corporation','Valid','Microsoft Windows',$true), @("$dirD\MsMpEng.exe",'Microsoft Corporation','NotSigned','',$false), @("$dirP\Microsoft Office\a.exe",'Microsoft Corporation','Valid','Microsoft Corporation',$false),
+    @("$dirP\Windows Defender\a.exe",'Microsoft Corporation','Valid','CN=Microsoft Windows Publisher, O=Microsoft Corporation',$true), @('D:\x\svchost.exe','Microsoft Corporation','Valid','Microsoft Windows',$false), @('','','','',$false))){
+    Assert-That ((Test-YumWindowsFile -Path $c[0] -Company $c[1] -Signature $c[2] -Signer $c[3]) -eq $c[4]) ('A file of Windows? {0}, {1}, {2} {3}' -f $c[0],$c[1],$c[2],$c[3])
+}
+Assert-That ((Get-YumServiceDllPath -ServiceName 'Themes') -match '(?i)\\system32\\themeservice\.dll$' -and (Get-YumServiceDllPath -ServiceName 'YUMRAM test, no service') -eq '') 'The file behind a service in svchost.exe is found.'
+$sv="$dirW\System32\svchost.exe -k x"
+Assert-That ((Test-YumServiceOfWindows -ServiceName 'Themes' -Path $sv -Company 'Microsoft Corporation') -and (Test-YumServiceOfWindows -ServiceName 'LSM' -Path '') -and -not (Test-YumServiceOfWindows -ServiceName 'x' -Path "$dirP\Somebody\a.exe" -Company 'Somebody' -Signature 'Valid' -Signer 'Somebody')) 'Services of Windows and of somebody else are told apart.'
+$p=Test-YumScannerProtectedProcess -Name 'notepad' -Path "$dirW\System32\notepad.exe" -Company 'Microsoft Corporation' -ProcessId 77 -ForegroundPid 77 -GamePid 0
+Assert-That ($p.Protected -and $p.Reason -ne 'Foreground application') ('A program of Windows that is in front: {0}' -f $p.Reason)
+$k=Get-YumProcessKind -Name 'DefenderSessionHelper' -Path "$dirD\DefenderSessionHelper.exe" -Company 'Microsoft Corporation' -HasWindow $true -Shown 'Yes'
+Assert-That ((Get-YumKindAdvice -Kind $k -Name 'DefenderSessionHelper' -Path "$dirD\DefenderSessionHelper.exe" -Company 'Microsoft Corporation').Label -eq 'Keep') ('Defender''s helper on "What''s running": {0}' -f $k)
+$dllWas=${function:Get-YumServiceDllPath}
+try{
+    Set-Item function:script:Get-YumServiceDllPath -Value { param([string]$ServiceName) 'C:\Users\Public\x.dll' }
+    Assert-That (-not (Test-YumServiceOfWindows -ServiceName 'x' -Path $sv -Company 'Microsoft Corporation')) 'Somebody else''s file inside svchost.exe is not a part of Windows.'
+}finally{ Set-Item function:script:Get-YumServiceDllPath -Value $dllWas }
+foreach($c in @(@('Service','Microsoft Corporation','Candidate',$false,'Your call'),@('Process','Microsoft Corporation','Safe to Manage',$false,'Your call'),@('Service','Unknown','Candidate',$false,'Your call'),@('Process','Unknown','Candidate',$false,'Turn off is fine'),
+    @('Service','Somebody','Candidate',$false,'Turn off is fine'),@('Service','Microsoft Corporation','Candidate',$true,'Turn off is fine'),@('Process','Microsofter Ltd','Candidate',$false,'Turn off is fine'),@('Service','Microsoft Corporation','Protected',$false,'Keep'))){
+    $x=[pscustomobject]@{Name='thing';Source=$c[0];Publisher=$c[1];Risk=$c[2];Category='Identified Applications';ManualOverride=$c[3]}; Limit-YumMicrosoftAdvice -Record $x
+    Assert-That ((& $label $x) -eq $c[4]) ('{0} from {1}, {2}, chosen by hand {3}: "{4}"' -f $c[0],$c[1],$c[2],$c[3],(& $label $x))
+}
 $old=& $copy $parts['mpssvc']; foreach($x in 'ScanRisk','ScanKeep'){ $old.PSObject.Properties.Remove($x) }
 foreach($x in @(@('Risk','Candidate'),@('Category','Identified Applications'),@('Placement','Identified Applications'),@('ActionLane','Candidate under memory pressure'),@('ResearchStatus','Organized'),@('ManualOverride',$false))){ $old|Add-Member -NotePropertyName $x[0] -NotePropertyValue $x[1] -Force }
 Assert-That ((& $label $old) -eq 'Turn off is fine') 'That is what 5.29.0 saved.'
@@ -70,8 +110,8 @@ foreach($c in @(@('Protected Windows/security service','Microsoft Corporation',$
 }
 $win=[Environment]::GetFolderPath('Windows'); $host1="$win\System32\svchost.exe -k netsvcs -p"
 $gone={ param([string]$Source,[string]$Name,[string]$Path,[string]$Risk='Candidate',[bool]$Hand=$false) [pscustomobject]@{Source=$Source;Name=$Name;DisplayName=$Name;Path=$Path;Publisher='Microsoft Corporation';Risk=$Risk;Category='Identified Applications';ManualOverride=$Hand;Reason='Saved earlier; not running or installed right now.'} }
-foreach($c in @(@((& $gone 'Service' 'Windows Update' $host1),'Corrected'),@((& $gone 'Process' 'RuntimeBroker' "$win\System32\RuntimeBroker.exe"),'Corrected'),@((& $gone 'Service' 'Some Windows Service' $host1),'Drop'),@((& $gone 'Service' 'Some Windows Service' $host1 'Review'),'Stays'),@((& $gone 'Service' 'Windows Update' $host1 'Candidate' $true),'Stays'),@((& $gone 'Process' 'RuntimeBroker' 'D:\x\RuntimeBroker.exe'),'Stays'),@((& $gone 'Program' 'Notes' 'D:\x'),'Stays'))){
-    $did=Repair-YumSavedPart -Saved $c[0] -ProtectedServices @('Windows Update')
+foreach($c in @(@((& $gone 'Service' 'Windows Update' $host1),'Corrected'),@((& $gone 'Service' 'Themes' $host1),'Corrected'),@((& $gone 'Process' 'RuntimeBroker' "$win\System32\RuntimeBroker.exe"),'Corrected'),@((& $gone 'Service' 'Some Windows Service' $host1),'Drop'),@((& $gone 'Service' 'Some Windows Service' $host1 'Review'),'Stays'),@((& $gone 'Service' 'Windows Update' $host1 'Candidate' $true),'Stays'),@((& $gone 'Process' 'RuntimeBroker' 'D:\x\RuntimeBroker.exe'),'Stays'),@((& $gone 'Program' 'Notes' 'D:\x'),'Stays'))){
+    $did=Repair-YumSavedPart -Saved $c[0] -ServiceNames @{'Windows Update'='wuauserv';'Themes'='Themes'}
     Assert-That ($did -eq $c[1] -and ($did -ne 'Corrected' -or (& $label $c[0]) -eq 'Keep')) ('{0} at {1}, not running: {2}, "{3}"' -f $c[0].Name,$c[0].Path,$did,(& $label $c[0]))
 }
 Assert-That ((Get-YumKeepRepairText -Count 0) -eq '' -and (Get-YumKeepRepairText -Count 1) -eq 'We corrected wrong advice for 1 part of Windows. It says "Keep" again, so please leave it on.' -and (Get-YumKeepRepairText -Count 7) -eq 'We corrected wrong advice for 7 parts of Windows. They say "Keep" again, so please leave them on.') 'The words on the page.'

@@ -100,11 +100,13 @@ function Test-YumScannerNameMatch {
 function Test-YumScannerProtectedProcess {
     # Unproven (Q-095): it says it is part of Windows, security or hardware software, and nothing shows that it is.
     param([string]$Name,[string]$Path,[string]$Company,[int]$ProcessId,[int]$ForegroundPid,[int]$GamePid,[string]$Signature='',[string]$Signer='')
-    if ($ProcessId -gt 0 -and $ProcessId -eq $ForegroundPid) { return @{ Protected=$true; Reason='Foreground application'; Category='Protected' } }
     if ($ProcessId -gt 0 -and $ProcessId -eq $GamePid) { return @{ Protected=$true; Reason='Active game'; Category='Games' } }
     $claim=Get-YumPartClaim -Name $Name -Path $Path -Company $Company -Signature $Signature -Signer $Signer
     if ($claim.Kind -eq 'Windows' -and $claim.Proven) { return @{Protected=$true;Reason='Windows core process';Category='Protected'} }
     if ($claim.Kind -eq 'Microsoft' -and $claim.Proven) { return @{Protected=$true;Reason='Microsoft/Windows component';Category='Protected'} }
+    if ($Path -and (Test-YumWindowsFile -Path $Path -Company $Company -Signature $Signature -Signer $Signer)) { return @{Protected=$true;Reason='Part of Windows';Category='Protected'} }   # Q-141
+    # A Windows program in front was checked above: it is part of Windows whether it's in front or not.
+    if ($ProcessId -gt 0 -and $ProcessId -eq $ForegroundPid) { return @{ Protected=$true; Reason='Foreground application'; Category='Protected' } }
     if ($claim.Kind -and $claim.Proven) { return @{Protected=$true;Reason=$(if($claim.Kind -eq 'Security'){'Security software'}else{'Driver or hardware component'});Category='Protected'} }
     return @{Protected=$false;Reason='';Category='Apps';Unproven=[bool]$claim.Kind;SignedBy=[string]$claim.SignedBy;Text=[string]$claim.Text}
 }
@@ -269,22 +271,24 @@ function Get-YumScannerServiceRows {
             $cim=$null;if($cimByName.ContainsKey([string]$svc.Name)){$cim=$cimByName[[string]$svc.Name]}
             # 5.29.3: without administrator rights Windows doesn't say what depends on its core services (the firewall, RPC). They were left out of the list.
             $dependents=@($svc.DependentServices | Where-Object {$null -ne $_ -and $_.Status -eq 'Running'})
-            $risk='Review';$reason='Running service requires dependency-aware review';$score=20
-            if($protectedNames -contains [string]$svc.Name){$risk='Protected';$reason='Protected Windows/security service';$score=0}
-            elseif(-not $svc.CanStop){$risk='Protected';$reason='Service reports it cannot be stopped';$score=0}
-            elseif($dependents.Count -gt 0){$risk='Review';$reason='Running dependent services exist';$score=5}
-            $path='';$startMode='Unknown';$company='Unknown'
+            $path='';$startMode='Unknown';$company='Unknown';$meta=$null
             if($null -ne $cim){$path=[string]$cim.PathName;$startMode=[string]$cim.StartMode}
             if(-not [string]::IsNullOrWhiteSpace($path)){
                 $exe=$path -replace '^[\"]*([^\"]+?\.exe).*$','$1'
                 $meta=Get-YumScannerPublisherInfo -Path $exe
                 if($meta.Company){$company=$meta.Company}
             }
+            $risk='Review';$reason='Running service requires dependency-aware review';$score=20
+            if($protectedNames -contains [string]$svc.Name){$risk='Protected';$reason='Protected Windows/security service';$score=0}
+            # Q-141 (D-047): only the short list above and what can't be stopped was protected; dozens of Windows' own services weren't.
+            elseif($null -ne $cim -and (Test-YumServiceOfWindows -ServiceName ([string]$svc.Name) -Path $path -Company $company -Signature $(if($null -ne $meta){[string]$meta.Signature}else{''}) -Signer $(if($null -ne $meta){[string]$meta.Signer}else{''}))){$risk='Protected';$reason='Part of Windows';$score=0}
+            elseif(-not $svc.CanStop){$risk='Protected';$reason='Service reports it cannot be stopped';$score=0}
+            elseif($dependents.Count -gt 0){$risk='Review';$reason='Running dependent services exist';$score=5}
             # 5.24.0: Windows per-user services ("Clipboard User Service_18fc80") get a new suffix every sign-in, so each
             # session added new records and the old ones stayed in Review forever. Name them after their template.
             $shown=Get-YumServiceStableName -Name ([string]$svc.Name) -DisplayName ([string]$svc.DisplayName) -Known $cimByName
             [void]$rows.Add([pscustomobject]@{Source='Service';Name=$shown;ServiceName=[string]$svc.Name;DisplayName=$shown;StartMode=$startMode;CanStop=[bool]$svc.CanStop;Dependents=$dependents.Count;Path=$path;Publisher=$company;Risk=$risk;Category='Services';Score=$score;Reason=$reason})
-            try{ if($risk -ne 'Protected' -or $reason -notmatch 'Protected Windows'){ Set-YumScannerKnownApp -Row $rows[$rows.Count-1] -Name ([string]$svc.Name) -Path ([string]$svc.DisplayName) -Publisher ([string]$company) } }catch{}
+            try{ if($risk -ne 'Protected' -or $reason -notmatch '^(Protected|Part of) Windows'){ Set-YumScannerKnownApp -Row $rows[$rows.Count-1] -Name ([string]$svc.Name) -Path ([string]$svc.DisplayName) -Publisher ([string]$company) } }catch{}
         } catch { if($serviceErrors.Count -lt 25){[void]$serviceErrors.Add(('Service {0}: {1}' -f $svc.Name,$_.Exception.Message))} }
     }
     if($null -ne $ErrorSink){ foreach($e in $serviceErrors.ToArray()){ [void]$ErrorSink.Add([string]$e) } }
@@ -533,6 +537,7 @@ function Invoke-YumNewSystemScan {
             [void]$records.Add([pscustomobject]@{StableIdentityKey=$key;Key=$key;Name=$st.Name;Category=$st.Category;Memory='—';CPU='—';Risk=$st.Risk;ScanRisk=[string]$st.Risk;Confidence=$st.Confidence;ConfidenceText=('{0}%' -f $st.Confidence);Recommendation=$st.Recommendation;Reason=$st.Reason;Publisher=$st.Publisher;Path=$st.Path;PID='—';Source='Startup';Live=$true;LastSeen=$st.LastSeen;StateText='LIVE';Placement=$st.Placement;ActionLane=$st.Recommendation;ResearchReason=$st.Reason;ResearchConfidence=$st.Confidence;ResearchSources=@()})
         } catch {}
     }
+    foreach($r in $records){ Limit-YumMicrosoftAdvice -Record $r }
     Set-YumScanKeep -Records $records.ToArray()
     $elapsed=[int]((Get-Date)-$started).TotalMilliseconds
     $nonAppErrorCount=@($errors.ToArray() | Where-Object {$_ -notmatch '^Apps: scanner returned zero'}).Count

@@ -2636,8 +2636,8 @@ function Start-YumIntelligenceScanAsync {
                     $previousStableDb=@{}
                     # Q-140: 5.29.0 saved "Turn off is fine" for parts of Windows. What the scan protects now wins over that, once.
                     $keepRepair=([string]$ctx.State.Data.Status -ne 'Failed' -and $live.Count -gt 0 -and (Test-YumSavedAnswersOld -Items @($script:Yum.IntelligenceDb.Values)))
-                    $keepFixed=0;$keepWindows=0;$keepServices=@()
-                    if($keepRepair){ try{ $keepServices=@(Get-Service -Name $script:YumProtectedServices -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.DisplayName }) }catch{} }
+                    $keepFixed=0;$keepWindows=0;$keepServices=@{}
+                    if($keepRepair){ try{ foreach($ks in @(Get-Service -ErrorAction SilentlyContinue)){ $keepServices[[string]$ks.DisplayName]=[string]$ks.Name } }catch{} }
                     try{foreach($entry in @($script:Yum.IntelligenceDb.GetEnumerator())){if($null -ne $entry -and $null -ne $entry.Value){$previousDb[[string]$entry.Key]=$entry.Value;try{$stableKey=Get-YumStableIntelligenceKey -Record $entry.Value;if(-not [string]::IsNullOrWhiteSpace($stableKey)){$previousStableDb[$stableKey]=$entry.Value}}catch{}}}}catch{}
                     foreach($record in $live){
                         if($null -ne $record){
@@ -2696,7 +2696,7 @@ function Start-YumIntelligenceScanAsync {
                         $savedStable='';try{$savedStable=Get-YumStableIntelligenceKey -Record $saved}catch{}
                         if(((-not [string]::IsNullOrWhiteSpace($savedStable)) -and $liveStableKeys.ContainsKey($savedStable)) -or ((-not [string]::IsNullOrWhiteSpace($savedKey)) -and $liveKeys.ContainsKey($savedKey))){continue}
                         if($keepRepair){
-                            $did='Stays'; try{ $did=Repair-YumSavedPart -Saved $saved -ProtectedServices $keepServices }catch{ Write-YumLogException -Context 'Saved advice could not be checked' -Exception $_.Exception }
+                            $did='Stays'; try{ $did=Repair-YumSavedPart -Saved $saved -ServiceNames $keepServices }catch{ Write-YumLogException -Context 'Saved advice could not be checked' -Exception $_.Exception }
                             if($did -eq 'Drop'){ foreach($dk in @($script:Yum.IntelligenceDb.Keys | Where-Object { [object]::ReferenceEquals($script:Yum.IntelligenceDb[$_],$saved) })){ [void]$script:Yum.IntelligenceDb.Remove($dk) }; continue }
                             if($did -eq 'Corrected'){ $keepFixed++; $keepWindows++ }
                             if($null -eq $saved.PSObject.Properties['ScanRisk']){ $saved|Add-Member -NotePropertyName ScanRisk -NotePropertyValue '' -Force }
@@ -2720,6 +2720,7 @@ function Start-YumIntelligenceScanAsync {
                     foreach($boundRecord in @($merged)){
                         if($null -eq $boundRecord){continue}
                         [void](Ensure-YumIntelligenceRecordSchema -Record $boundRecord)
+                        Limit-YumMicrosoftAdvice -Record $boundRecord   # Q-141: also what an older version saved
                         if($null -eq $boundRecord.PSObject.Properties['ResearchStatus']){throw ('Intelligence record schema validation failed for {0}: ResearchStatus missing.' -f [string]$boundRecord.Name)}
                         if($null -eq $boundRecord.PSObject.Properties['ManualOverride']){throw ('Intelligence record schema validation failed for {0}: ManualOverride missing.' -f [string]$boundRecord.Name)}
                     }

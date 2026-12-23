@@ -6,6 +6,8 @@
 
 $script:YumPartClaimsFile=$PSCommandPath
 $script:YumPartPlaces=[hashtable]::Synchronized(@{})
+# Folders inside the Windows folder that anyone can put files into (Q-065).
+$script:YumOpenInWindows='^[a-z]:\\[^\\]+\\(temp|tasks|tracing|debug|system32\\(tasks|spool\\drivers\\color)|syswow64\\tasks)\\'
 
 function Get-YumPlainPath {
     # A program's path without quotes and the short forms Windows uses for services ("\??\C:\...", "\SystemRoot\...").
@@ -86,6 +88,55 @@ function Get-YumPartClaim {
     }
     return [pscustomobject]@{Kind=$kind;Who=$who;Proven=$proven;SignedBy=$by;Text=$text}
 }
+# Where Microsoft Defender keeps its programs; only Windows itself can write there.
+$script:YumDefenderPlace=([Environment]::GetFolderPath('CommonApplicationData')+'\Microsoft\Windows Defender\').ToLowerInvariant()
+function Test-YumWindowsFile {
+    # Q-141 (D-047): is a file part of Windows itself? It lies where only an administrator puts files, and it's signed as Windows
+    # ("Microsoft Windows"; Office, Edge and hardware makers' drivers are signed with other names), or it's Microsoft's and lies
+    # in Windows or System32 itself.
+    param([string]$Path,[string]$Company='',[string]$Signature='',[string]$Signer='')
+    $at=Get-YumPartPlace -Path $Path; if(-not $at.Path){ return $false }
+    $inside=($at.InWindows -and $at.Path -notmatch $script:YumOpenInWindows)
+    if(-not ($inside -or ($at.Place -and -not $at.InWindows) -or $at.Path.StartsWith($script:YumDefenderPlace,[StringComparison]::Ordinal))){ return $false }
+    if($Signature -eq 'Valid' -and $Signer -match $(if($inside){'(?i)(^|CN=)Microsoft (Windows( Publisher)?|Corporation)(,|$)'}else{'(?i)(^|CN=)Microsoft Windows( Publisher)?(,|$)'})){ return $true }
+    return ($at.Place -eq 'Windows' -and $Company -match '^Microsoft( |$)')
+}
+function Get-YumServiceDllPath {
+    # The file of a service that runs inside Windows' svchost.exe. '' = Windows doesn't say. A service made for one sign-in
+    # ("..._18fc80") is described under its template's name.
+    param([string]$ServiceName)
+    foreach($n in @(@($ServiceName,($ServiceName -replace '_[0-9a-fA-F]{4,8}$','')) | Select-Object -Unique)){
+        foreach($sub in '\Parameters',''){
+            $v=''; try{ $v=[string][Microsoft.Win32.Registry]::GetValue(('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\{0}{1}' -f $n,$sub),'ServiceDll','') }catch{}
+            if($v){ return (Get-YumPlainPath -Path $v) }
+        }
+    }
+    return ''
+}
+function Test-YumServiceOfWindows {
+    # Q-141 (D-047): is a service part of Windows? One that runs inside svchost.exe is only that if its own file is. A service whose
+    # file Windows keeps to itself is one of its own.
+    param([string]$ServiceName,[string]$Path,[string]$Company='',[string]$Signature='',[string]$Signer='')
+    if([string]::IsNullOrWhiteSpace($Path)){ return $true }
+    if(-not (Test-YumWindowsFile -Path $Path -Company $Company -Signature $Signature -Signer $Signer)){ return $false }
+    if((Get-YumPartPlace -Path $Path).Path -notmatch '\\svchost\.exe$'){ return $true }
+    $dll=Get-YumServiceDllPath -ServiceName $ServiceName; if(-not $dll){ return $true }
+    $made=''; try{ $made=[string][Diagnostics.FileVersionInfo]::GetVersionInfo($dll).CompanyName }catch{}
+    if(Test-YumWindowsFile -Path $dll -Company $made){ return $true }
+    $by=Read-YumNameProof -Path $dll
+    return [bool](Test-YumWindowsFile -Path $dll -Company $made -Signature ([string]$by.Status) -Signer ([string]$by.By))
+}
+function Limit-YumMicrosoftAdvice {
+    # Q-141 (D-047): nothing made by Microsoft, and no service whose maker isn't known, says "Turn off is fine", whatever a look-up
+    # found: it could be a part of Windows that YUMRAM doesn't know. It says "Your call". There is no list of exceptions; each one
+    # needs a source and QA's check first. What the person chose by hand stays.
+    param($Record)
+    if($null -eq $Record){ return }
+    $g={param([string]$p) if($null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
+    if([string](& $g 'Risk') -notin 'Candidate','Safe','Safe to Manage' -or [bool](& $g 'ManualOverride')){ return }
+    $by=([string](& $g 'Publisher')).Trim()
+    if($by -match '^(Microsoft|Windows)(?![a-z])' -or ([string](& $g 'Source') -eq 'Service' -and $by -in '','Unknown')){ $Record.Risk='Review' }
+}
 function Test-YumKnownAppShown {
     # Q-095 (QA): is a program the one from the program guide it is named after? Shown by a valid signature (by that maker, where
     # the guide's name says who it is) or by lying in this PC's Program Files or in Windows, where only an administrator puts files.
@@ -131,6 +182,7 @@ function Test-YumScannedPartHolds {
     $scan=[string](& $g 'ScanRisk'); if(-not $scan){ $scan=[string](& $g 'Risk') }
     if($scan -ne 'Protected' -or [bool](& $g 'ClaimUnproven')){ return $false }
     $why=[string](& $g 'Reason'); if($why -match '^(Foreground application|Active game)'){ return $false }
+    if($why -match '^Part of Windows'){ return $true }   # Q-141: the scan looked at the file itself
     $claim=Get-YumPartClaim -Name ([string](& $g 'Name')) -Path ([string](& $g 'Path')) -Company $Company -Signature $Signature -Signer $Signer
     $checked=($Signature -and $Signature -ne 'Unknown')
     if($claim.Kind -and -not $claim.Proven -and ($checked -or $claim.Kind -eq 'Windows')){ return $false }
@@ -164,7 +216,7 @@ function Test-YumNameShown {
     }
     # A check that failed says nothing about the file. Signed with a certificate Windows doesn't trust counts as a result.
     # Q-065: anyone can put a file into some folders inside Windows (Temp ...): there it is a "no" too.
-    $open=($at.InWindows -and $at.Path -match '^[a-z]:\\[^\\]+\\(temp|tasks|tracing|debug|system32\\(tasks|spool\\drivers\\color)|syswow64\\tasks)\\')
+    $open=($at.InWindows -and $at.Path -match $script:YumOpenInWindows)
     if(($at.InWindows -and -not $open) -or -not ($status -in 'NotSigned','HashMismatch','NotTrusted' -or ($status -eq 'UnknownError' -and $by))){ return 'Unsure' }
     return 'No'
 }
@@ -218,18 +270,23 @@ function Test-YumPartOfWindows {
     param($Record)
     $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }
     $why=& $g 'Reason'
-    if($why -match '^(Protected Windows/security service|Windows core process|Microsoft/Windows component|Built-in Windows component|Windows framework package)'){ return $true }
+    if($why -match '^(Part of Windows|Protected Windows/security service|Windows core process|Microsoft/Windows component|Built-in Windows component|Windows framework package)'){ return $true }
     return ((& $g 'Publisher') -match '^Microsoft' -and $why -match '^(Service reports it cannot be stopped|Security software)')
 }
 function Repair-YumSavedPart {
     # Q-140: a saved answer from before 5.29.3 about something that isn't running now, so the scan has no say of its own.
     # 'Corrected' = a part of Windows, it says "Keep" again. 'Drop' = it lies in the Windows folder, was called fine to turn off, and
     # nothing here can check that: it isn't kept, and the scan judges it anew when it runs. 'Stays' = everything else.
-    param($Saved,[string[]]$ProtectedServices=@())
+    # ServiceNames: this PC's services, shown name = its name in Windows.
+    param($Saved,[hashtable]$ServiceNames=@{})
     $g={param([string]$p) if($null -ne $Saved.PSObject.Properties[$p]){$Saved.$p}else{$null} }
     if($null -ne $Saved.PSObject.Properties['ScanRisk'] -or [bool](& $g 'ManualOverride') -or [string](& $g 'Risk') -eq 'Protected'){ return 'Stays' }
     $src=[string](& $g 'Source'); $name=[string](& $g 'Name'); $path=[string](& $g 'Path'); $why=''
-    if($src -eq 'Service'){ if($ProtectedServices -contains $name){ $why='Protected Windows/security service' } }
+    if($src -eq 'Service'){
+        $svc=[string]$ServiceNames[$name]
+        if($svc -and $script:YumProtectedServices -contains $svc){ $why='Protected Windows/security service' }
+        elseif($svc -and (Test-YumServiceOfWindows -ServiceName $svc -Path $path -Company ([string](& $g 'Publisher')))){ $why='Part of Windows' }
+    }
     elseif($src -eq 'Process'){
         $claim=Get-YumPartClaim -Name $name -Path $path -Company ([string](& $g 'Publisher'))
         if($path -and $claim.Proven -and $claim.Kind -in 'Windows','Microsoft'){ $why=$(if($claim.Kind -eq 'Windows'){'Windows core process'}else{'Microsoft/Windows component'}) }

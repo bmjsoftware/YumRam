@@ -181,6 +181,7 @@ function Get-YumProcessKind {
         if($cat -match '(?i)windows system|protected'){return 'Windows'}
     }
     if($Path -and (Get-YumPartPlace -Path $Path).InWindows){return 'Windows'}
+    if($Path -and (Get-YumPartPlace -Path $Path).Path.StartsWith($script:YumDefenderPlace,[StringComparison]::Ordinal)){return 'Security'}   # Q-141: Microsoft Defender's own programs
     if([string]::IsNullOrWhiteSpace($Path) -and [string]::IsNullOrWhiteSpace($Company)){return 'Unknown'}
     if($HasWindow){return 'App'}
     return 'Background'
