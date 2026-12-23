@@ -315,10 +315,9 @@ function Invoke-YumNativeMemoryCommand {
     $map=@{EmptyWorkingSets=2;FlushModifiedList=3;PurgeStandby=4;PurgeLowPriorityStandby=5}
     if($Command -eq 'TrimSystemFileCache'){ $r=Invoke-YumTrimSystemFileCache; return [pscustomobject]@{Success=$r.Success;Command=$Command;Status=$r.Status;Reason=$r.Reason;ErrorCategory=$r.ErrorCategory} }
     try {
-        if($Command -ne 'EmptyWorkingSets'){
-            $priv=Enable-YumNativePrivilege -Privilege 'SeProfileSingleProcessPrivilege'
-            if(-not $priv.Success){ try{ Write-YumLog ('Memory list {0}: privilege not enabled (Win32 {1}).' -f $Command,$priv.Error) }catch{}; return [pscustomobject]@{Success=$false;Command=$Command;Status=$priv.Error;Reason='Windows didn''t allow this without administrator rights.';ErrorCategory='Privilege'}}   # 5.28.8: codes are logged, not shown
-        }
+        # 5.29.3: for every command. EmptyWorkingSets was left out, so Windows refused it unless an earlier step had asked (run 51326908474).
+        $priv=Enable-YumNativePrivilege -Privilege 'SeProfileSingleProcessPrivilege'
+        if(-not $priv.Success){ try{ Write-YumLog ('Memory list {0}: privilege not enabled (Win32 {1}).' -f $Command,$priv.Error) }catch{}; return [pscustomobject]@{Success=$false;Command=$Command;Status=$priv.Error;Reason='Windows didn''t allow this without administrator rights.';ErrorCategory='Privilege'}}   # 5.28.8: codes are logged, not shown
         $r=Invoke-YumSetSystemMemoryListCommand -Command $map[$Command]
         # 5.28.8 (group 7, part 4): plain words on screen; the Windows status code goes to the log.
         $code='0x{0:X8}' -f [BitConverter]::ToUInt32([BitConverter]::GetBytes([int32]$r.Status),0)
