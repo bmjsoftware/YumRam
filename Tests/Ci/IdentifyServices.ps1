@@ -16,6 +16,15 @@ function Import-From([string]$File,[string[]]$Names,[switch]$Types){
 }
 foreach($t in @(Import-From 'GuardStatus5290.ps1' @('Say','Result','Invoke-Native','Read-LogShared','Get-LogSince','Get-YumProcs','Get-WindowAnswer','Find-All','Move-Pointer','Move-PointerToTaskbar','Find-SecurityButton') -Types)){ . ([scriptblock]::Create($t)) }
 foreach($t in @(Import-From 'SecurityPage5293.ps1' @('Note','Finish','Set-Config','Stop-Yum','Start-Yum','Get-El','Invoke-El','Save-Picture'))){ . ([scriptblock]::Create($t)) }
+function Get-El([string]$Id){   # a slow machine can take longer than Windows waits: ask again, and write down whether the window answered
+    for($try=1;$try -le 5;$try++){
+        try{ return $script:Win.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,$Id))) }
+        catch{
+            $e=$_.Exception; while($e.InnerException){ $e=$e.InnerException }; $script:ReaderErrors++; $w=Get-WindowAnswer $script:Pids; if($w.Silent){ $script:WindowSilent++ }
+            Say ('READER ERROR at {0}, try {1}: 0x{2:X8}; YUMRAM window {3}' -f $Id,$try,$e.HResult,$w.Text); if($try -eq 5){ throw }; Start-Sleep 3
+        }
+    }
+}
 Add-Type -AssemblyName System.Drawing
 $pics=Join-Path $Out 'pictures'; New-Item -ItemType Directory -Path $pics -Force | Out-Null
 $os=Get-CimInstance Win32_OperatingSystem; Say ('Machine: {0} build {1}, {2}' -f $os.Caption,$os.BuildNumber,$env:PROCESSOR_ARCHITECTURE)
@@ -101,7 +110,7 @@ try{
     $logf=Join-Path $dir 'YUMRAM.log'; Install-Qa $old
     $f=Join-Path $Out 'fine-5.29.0.lst'; $svc=@(); if(Test-Path -LiteralPath $f){ $svc=@([IO.File]::ReadAllLines($f) | Where-Object { $_ }) }
     foreach($s in 'mpssvc','WinDefend','wuauserv','Dnscache','Spooler','BFE'){ $x=Get-Service $s -ErrorAction SilentlyContinue; if($x -and $x.Status -eq 'Running'){ $svc+=[string]$x.DisplayName } else{ Say ('{0} is not running here' -f $s) } }
-    $svc=@($svc | Select-Object -Unique); $start='QA Sean','QA Folder','QA Security','QA Plain','QA Runner','QA Windows','QA Git','QA Own Service'; Say ('to look at: {0}; start-up entries: {1}' -f ($svc -join '; '),($start -join '; ')); if(-not $svc.Count){ throw 'no service to look at' }; if(-not $Setup){ throw 'no new setup' }
+    $svc=@($svc | Select-Object -Unique); $start='QA Sean','QA Folder','QA Security','QA Plain','QA Runner','QA Windows','QA Git','QA Signed','QA Own Service'; Say ('to look at: {0}; start-up entries: {1}' -f ($svc -join '; '),($start -join '; ')); if(-not $svc.Count){ throw 'no service to look at' }; if(-not $Setup){ throw 'no new setup' }
     Set-Config; Start-Yum; Open-List; Invoke-Identify '5.29.0'; $a=Read-Labels '5.29.0' ($svc+$start); Stop-Yum
     Install-Qa $Setup; $t0=Get-Date; Start-Yum; Open-List; for($i=0;$i -lt 48;$i++){ if(@(Get-LogSince $logf $t0 | Where-Object { $_ -match 'Research queue prepared' }).Count){ break }; Start-Sleep 5 }; Start-Sleep 6
     foreach($l in @(Get-LogSince $logf $t0 | Where-Object { $_ -match 'Saved advice' })){ Say ('LOG new version, first visit: {0}' -f $l) }; Say ('LINE first visit: "{0}"' -f (Get-Shown 'KeepRepaired')); Save-Picture 'first-visit'
