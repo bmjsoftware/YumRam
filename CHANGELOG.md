@@ -1290,6 +1290,8 @@ A usability review went through every page and found 42 problems (GitHub #37-#41
 
 # YUMRAM 5.27.7 — Signed updates, VPN countries, a new Security page and its own VPN page, readable themes, more disk cleanup
 
+Correction, 23 December 2026: setup shows only some of the features that connect on their own. YUMRAM also checks for program and driver updates by itself, see our privacy page: https://bmjsoftware.github.io/privacy.html
+
 - **More disk cleanup** (user: "research multiple disk cleaners, at least 8, one being BleachBit"): compared with
   BleachBit, CCleaner, Microsoft PC Manager, Windows Storage Sense, Wise Disk Cleaner, PrivaZer, Glary Utilities,
   Czkawka, WizTree and the winapp2 list. New: Battle.net and GOG Galaxy web caches (App caches); Android Studio
