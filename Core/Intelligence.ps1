@@ -198,6 +198,40 @@ function Set-YumManualDecisionState {
     }
     return $Record
 }
+function Set-YumPartAnswer {
+    # D-047, addendum 4: the answer to the notice "{name} is a part of Windows". -Keep takes the choice away, so the advice for parts of
+    # Windows applies again; without it the choice stays and the notice doesn't come back. Nothing is turned on or off.
+    # $false = it couldn't be saved, and everything is as it was.
+    param([Parameter(Mandatory)]$Record,[switch]$Keep)
+    $before=@{}; foreach($x in $Record.PSObject.Properties){ $before[$x.Name]=$x.Value }
+    $was=@{}; $now=@{}; $saved=Load-YumManualOrganizations; foreach($k in $saved.Keys){ $was[$k]=$saved[$k]; $now[$k]=$saved[$k] }
+    $stable=[string](Get-YumStableIntelligenceKey -Record $Record); if([string]::IsNullOrWhiteSpace($stable)){ $stable=[string]$Record.Key }
+    $hadRow=$script:Yum.IntelligenceDb.ContainsKey($stable); $row=$script:Yum.IntelligenceDb[$stable]; $ok=$false; $orgsSaved=$false
+    try{
+        $id=Get-YumRecordIdentityFields -Item $Record
+        $own=@((Get-YumManualOrganizationKey -Name ([string]$Record.Name) -Path ([string]$Record.Path) -Publisher ([string]$Record.Publisher) -FileHash $id.FileHash -SignerThumbprint $id.SignerThumbprint),(Get-YumManualOrganizationKey -Name ([string]$Record.Name) -Path ([string]$Record.Path) -Publisher ([string]$Record.Publisher)))
+        $mark='answered '+[string]$Record.ManualOrganizationUpdated
+        foreach($k in @($now.Keys)){
+            $o=$now[$k]; if($k -notin $own -and -not ([string]$o.Name -eq [string]$Record.Name -and [string]$o.Path -eq [string]$Record.Path)){ continue }
+            if($Keep){ $now.Remove($k) }else{ $copy=$o | Select-Object -Property *; $copy|Add-Member -NotePropertyName PartAnswered -NotePropertyValue ('answered '+[string]$o.Updated) -Force; $now[$k]=$copy }
+        }
+        if(-not (Save-YumManualOrganizations -Organizations $now)){ throw 'The choices could not be saved.' }
+        $orgsSaved=$true
+        if($Keep){
+            foreach($x in @(@('ManualOverride',$false),@('ManualOrganizationUpdated',''),@('Advice',''),@('Case',''),@('ClaimUnproven',$false))){ $Record|Add-Member -NotePropertyName $x[0] -NotePropertyValue $x[1] -Force }
+            Set-YumPartKeep -Saved $Record -Why 'Part of Windows'
+        }else{ $Record|Add-Member -NotePropertyName PartAnswered -NotePropertyValue $mark -Force }
+        $script:Yum.IntelligenceDb[$stable]=$Record
+        if(-not (Save-YumIntelligenceDb -Database $script:Yum.IntelligenceDb)){ throw 'The list could not be saved.' }
+        $ok=$true
+    }catch{ Write-YumLogException -Context 'The answer about a part of Windows was not saved' -Exception $_.Exception }
+    if(-not $ok){
+        if($orgsSaved){ [void](Save-YumManualOrganizations -Organizations $was) }
+        foreach($x in @($Record.PSObject.Properties | ForEach-Object { $_.Name })){ if($before.ContainsKey($x)){ $Record.$x=$before[$x] }else{ $Record.PSObject.Properties.Remove($x) } }
+        if($hadRow){ $script:Yum.IntelligenceDb[$stable]=$row }else{ $script:Yum.IntelligenceDb.Remove($stable) }
+    }
+    return $ok
+}
 function Apply-YumManualOrganizationToRecord {
     param([Parameter(Mandatory)]$Record)
     $org=Get-YumManualOrganization -Item $Record
@@ -215,6 +249,7 @@ function Apply-YumManualOrganizationToRecord {
     }
     try{[void](Set-YumManualDecisionState -Record $Record -Risk ([string]$org.Risk) -Category ([string]$org.Category))}catch{}
     foreach($pair in @(@('Category',[string]$org.Category),@('Placement',[string]$org.Placement),@('ActionLane',[string]$org.ActionLane),@('Risk',[string]$org.Risk),@('ManualOverride',$true),@('ManualOrganizationUpdated',[string]$org.Updated),@('Recommendation',[string]$org.ActionLane))){try{if($null -eq $Record.PSObject.Properties[$pair[0]]){$Record|Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1]}else{$Record.($pair[0])=$pair[1]}}catch{}}
+    if($null -ne $org.PSObject.Properties['PartAnswered']){ $Record|Add-Member -NotePropertyName PartAnswered -NotePropertyValue ([string]$org.PartAnswered) -Force }
     return $Record
 }
 $script:YumIntelligenceRecordDefaults=$null

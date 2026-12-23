@@ -226,6 +226,7 @@ if(-not $Page){ Write-Host ('KeepAdviceTest passed. The scan protects {0} things
 
 # 3. The page, with a list as 5.29.0 saved it.
 $box=Join-Path $env:TEMP ('keepadvice-'+[guid]::NewGuid().ToString('N')); [void](New-Item -ItemType Directory -Path $box)
+$configWas=$script:Yum.ConfigDirectory; $script:Yum.ConfigDirectory=$box; $script:Yum['ManualOrganizationsCache']=$null   # its own list of choices by hand
 $script:Yum['IntelligenceDbFile']=Join-Path $box 'list.json'; $script:Yum.IntelligenceDb=$null; $script:Yum['IntelligencePreload']=$null
 Remove-Item function:Start-Sleep; $took.Add('pieces and made-up entries until {0:N0} s' -f $clock.Elapsed.TotalSeconds)
 $pump={ param([scriptblock]$Until,[int]$Seconds) $end=(Get-Date).AddSeconds($Seconds)
@@ -243,6 +244,9 @@ try{
     $w=& $gone 'Service' 'YUMRAM test, not a real service' $host1; $w|Add-Member -NotePropertyName Key -NotePropertyValue 'service|none'; $items+=$w
     [IO.File]::WriteAllText($script:Yum['IntelligenceDbFile'],([ordered]@{Version='1';Updated=(Get-Date).ToString('o');Items=$items}|ConvertTo-Json -Depth 8))
     $expect=$here.Count-1+$more
+    # The choice by hand, as 5.29.0 kept it: in its own file too (that code hasn't changed since).
+    $chosen=$items | Where-Object { [bool]$_.ManualOverride } | Select-Object -First 1
+    $org=Set-YumManualOrganization -Item $chosen -Category 'Identified Applications' -Placement 'Identified Applications' -ActionLane 'Candidate under memory pressure when research supports it'
 
     Show-YumIntelligence
     $st=$script:Yum.IntelligenceWindow.Tag
@@ -255,6 +259,12 @@ try{
     if($more){ $r=@(& $find ([string]$stopped.DisplayName)); Assert-That ($r.Count -eq 1 -and (& $label $r[0]) -eq 'Keep') ('{0}, which is stopped: "{1}"' -f $stopped.Name,(& $label $r[0])) }
     Assert-That (@(& $find 'YUMRAM test, not a real service').Count -eq 0) 'An answer nothing can check is not kept.'
     Assert-That ($st.KeepRepaired.Text -eq (Get-YumKeepRepairText -Windows $expect) -and [string]$st.KeepRepaired.Visibility -eq 'Visible') ('The line for {0}: "{1}"' -f $expect,$st.KeepRepaired.Text)
+    # D-047, addendum 4: the notice for the one chosen by hand. Leaving the page is not an answer; "Leave my choice" is.
+    $cards={ param($State) ,@($State.PartNotices.ItemsSource | Where-Object { $null -ne $_ }) }
+    $c1=& $cards $st; Assert-That ($c1.Count -eq 1 -and $c1[0].Title -ceq ('{0} is a part of Windows' -f $parts[$byHand].Name) -and [string]$st.PartNotices.Visibility -eq 'Visible') ('One notice, for {0}: {1}' -f $byHand,(@($c1 | ForEach-Object { $_.Title }) -join ', '))
+    Assert-That ($c1[0].Said -ceq 'You marked it as "App". YUMRAM then said "Turn off is fine". That advice was wrong: please leave it on.') ('What it says: {0}' -f $c1[0].Said)
+    Assert-That ((Load-YumManualOrganizations -Force).Count -eq 1) 'Before a button is pressed the choice is as it was.'
+    Show-YumPartNotices -State $st; Assert-That ((& $cards $st).Count -eq 1) 'The next visit shows it again.'
     $file=[IO.File]::ReadAllText($script:Yum['IntelligenceDbFile'])|ConvertFrom-Json
     Assert-That (-not (Test-YumSavedAnswersOld -Items @($file.Items)) -and @($file.Items | Where-Object { $_.Name -eq $parts[$here[0]].Name -and $_.Risk -eq 'Protected' }).Count -eq 1) 'The right answers are saved.'
 
@@ -278,5 +288,6 @@ try{
     $st.Timer.Stop(); $script:Yum.IntelligenceWindow=$null; $script:Yum.IntelligenceDb=$null
     Show-YumIntelligence; $st2=$script:Yum.IntelligenceWindow.Tag; $st2.Timer.Stop()
     Assert-That (-not $st2.Busy -and -not $st2.KeepCheck -and @($st2.Data.Records).Count -gt 0 -and [string]$st2.KeepRepaired.Visibility -eq 'Collapsed') 'The next start shows the list at once and says nothing.'
-}finally{ Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue }
+    $c2=& $cards $st2; Assert-That ($c2.Count -eq 1 -and [string]$c2[0].Open -eq 'Visible') 'After a restart the notice that nobody answered is still there.'
+}finally{ $script:Yum.ConfigDirectory=$configWas; $script:Yum['ManualOrganizationsCache']=$null; Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host ('KeepAdvicePageTest passed. The scan protects {0} things here; {1} answers were put right, one chosen by hand stayed. {2}, all {3:N0} s.' -f $keeps.Count,$expect,($took -join ', '),$clock.Elapsed.TotalSeconds)

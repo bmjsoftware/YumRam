@@ -1660,7 +1660,7 @@ function Show-YumIntelligence {
                     $desired = switch($InitialFilter){'Apps'{'Apps'};'Background'{'Apps'};'Games'{'Games'};'Protected'{'Protected'};'Services'{'Services'};'Review'{'Review Queue'};'Unknown'{'Unknown'};default{'All Items'}}
                     for($i=0;$i -lt $existing.Filter.Items.Count;$i++){if((Get-YumComboItemKey $existing.Filter.Items[$i]) -eq $desired){$existing.Filter.SelectedIndex=$i;break}}
                     $script:Yum.IntelligenceWindow.Title = if($InitialFilter -eq 'All'){'YUMRAM - What''s on my PC'}else{('YUMRAM - What''s on my PC — {0}' -f $InitialFilter)}
-                    try{ Show-YumKeepRepair -State $existing }catch{}
+                    try{ Show-YumKeepRepair -State $existing; Show-YumPartNotices -State $existing }catch{}
                     if($script:Yum.IntelligenceWindow.IsVisible){$script:Yum.IntelligenceWindow.Activate()}else{Open-YumPage -Key 'Intelligence'}
                     return
                 }
@@ -1678,7 +1678,7 @@ function Show-YumIntelligence {
             ListView=$window.FindName('IntelligenceResults'); Filter=$window.FindName('Filter'); Search=$window.FindName('Search')
             Refresh=$window.FindName('Refresh'); RefreshView=$window.FindName('RefreshView'); RunResearch=$window.FindName('RunResearch'); ResearchSelected=$window.FindName('ResearchSelected'); Close=$window.FindName('Close'); ApplyOrganization=$window.FindName('ApplyOrganization'); ClearOrganization=$window.FindName('ClearOrganization'); ManualCategory=$window.FindName('ManualCategory'); ManualOrganizationStatus=$window.FindName('ManualOrganizationStatus')
             Details=$window.FindName('Details'); Summary=$window.FindName('Summary'); LastScan=$window.FindName('LastScan')
-            KeepRepaired=$window.FindName('KeepRepaired'); KeepRepairSeen=$false; KeepCheck=$false
+            KeepRepaired=$window.FindName('KeepRepaired'); KeepRepairSeen=$false; KeepCheck=$false; PartNotices=$window.FindName('PartNotices')
             Busy=$false; ResearchBusy=$false; ResearchRunId=''; ForceFreshResearch=$false; ResearchConcurrency=1; ResearchProgressCount=0; ResearchProgressText='Ready'; ResearchPendingManual=$false; Data=$null; Timer=$null; SearchTimer=$null; LastListSignature='';LastRenderedRevision=-1
             ScannedCount=$window.FindName('ScannedCount'); ReviewCount=$window.FindName('ReviewCount'); ResearchingCount=$window.FindName('ResearchingCount'); ResolvedCount=$window.FindName('ResolvedCount'); UnknownCount=$window.FindName('UnknownCount'); ProtectedCount=$window.FindName('ProtectedCount'); CachedCount=$window.FindName('CachedCount'); ResearchErrorCount=$window.FindName('ResearchErrorCount')
             OverviewMessage=$window.FindName('OverviewMessage'); DatabaseStatus=$window.FindName('DatabaseStatus'); DatabaseCount=$window.FindName('DatabaseCount'); ResearchProgress=$window.FindName('ResearchProgress'); ActivityStatus=$window.FindName('ActivityStatus'); ActivityDetail=$window.FindName('ActivityDetail'); ActivityProgress=$window.FindName('ActivityProgress'); ActivityCard=$window.FindName('ActivityCard'); ActivityPercent=$window.FindName('ActivityPercent'); SelectedResearch=$window.FindName('SelectedResearch'); SelectedAction=$window.FindName('SelectedAction'); SelectedAdvice=$window.FindName('SelectedAdvice'); SelectedAdviceBadge=$window.FindName('SelectedAdviceBadge'); SelectedAdviceWhy=$window.FindName('SelectedAdviceWhy'); SelectedPurpose=$window.FindName('SelectedPurpose'); OpenLocation=$window.FindName('OpenLocation'); SearchOnline=$window.FindName('SearchOnline')
@@ -1712,12 +1712,17 @@ function Show-YumIntelligence {
         }
         foreach($c in @($state.Filter,$state.Search,$state.Refresh,$state.RefreshView,$state.RunResearch,$state.ResearchSelected,$state.Close,$state.ApplyOrganization,$state.ClearOrganization,$state.ManualCategory)){$c.Tag=$state}
         $state['ListView'].Tag=$state
+        if($null -ne $state.PartNotices){
+            $state.PartNotices.Tag=$state
+            $state.PartNotices.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{ param($s,$e) try{ Set-YumPartNoticeAnswer -State $s.Tag -Item $e.OriginalSource.DataContext -Keep:([string]$e.OriginalSource.Tag -eq 'Keep') }catch{ Write-YumLogException -Context 'The notice about a part of Windows failed' -Exception $_.Exception } })
+        }
         try { Add-YumOrganizationContextMenu -ListView $state.ListView -State $state -Mode 'Intelligence' } catch { Write-YumLogException -Context 'Intelligence organization menu attach failed' -Exception $_.Exception }
         # 5.28.9 (C6): "Your decision" shows the same plain names as the Organize menu; each item keeps its stored key as Tag.
         try { foreach($ci in @($state.ManualCategory.Items)){ $k=Get-YumComboItemKey $ci; $ch=@(Get-YumOrganizeChoices | Where-Object { $_.Category -eq $k }); if($ch.Count){ $ci.Tag=$k; $ci.Content=[string]$ch[0].Label } } } catch { Write-YumLogException -Context 'Your decision names failed' -Exception $_.Exception }
         try { [void](Add-YumOrganizeButton -ListView $state.ListView -State $state -NextTo $state.RefreshView -Mode 'Intelligence') } catch { Write-YumLogException -Context 'Organize button failed to attach' -Exception $_.Exception }
         $window.Tag=$state
         $script:Yum.IntelligenceWindow=$window
+        try{ Show-YumPartNotices -State $state }catch{ Write-YumLogException -Context 'The notice about a part of Windows failed' -Exception $_.Exception }
 
         $state.Refresh.Add_Click({
             param($s,$e)
@@ -2540,6 +2545,32 @@ function Show-YumKeepRepair {
     if($text){ $line.Text=$text; $line.Visibility='Visible'; $State.KeepRepairSeen=$false }
     elseif([bool]$State['KeepRepairSeen']){ $line.Visibility='Collapsed' }
 }
+function Show-YumPartNotices {
+    # D-047, addendum 4: a notice for each choice by hand after which a part of Windows didn't say "Keep" or "Careful". It stays, on
+    # every visit, until one of its two buttons is pressed; leaving the page is not an answer. The words are QA's.
+    param([Parameter(Mandatory)][hashtable]$State)
+    $box=$State['PartNotices']; if($null -eq $box -or $null -eq $State.Data){ return }
+    $items=@(foreach($r in @($State.Data.Records)){
+        if(-not (Test-YumPartChoiceOpen -Record $r)){ continue }
+        [pscustomobject]@{Record=$r;Name=[string]$r.Name;Title=('{0} is a part of Windows' -f [string]$r.Name);Open='Visible';Done='Collapsed';Result=''
+            Said=('You marked it as "{0}". YUMRAM then said "{1}". That advice was wrong: please leave it on.' -f (Get-YumOrganizeLabel -Category ([string]$r.Category)),(Get-YumRecordAdvice -Record $r).Label)
+            Did='Your choice didn''t turn anything off. At most, YUMRAM freed some of its memory. If you turned it off yourself, please turn it back on in Windows.'}
+    })
+    $box.ItemsSource=[object[]]$items; $box.Visibility=$(if($items.Count){'Visible'}else{'Collapsed'})
+}
+function Set-YumPartNoticeAnswer {
+    # One of the two buttons of a notice was pressed. The notice then says what happened; it is gone on the next visit.
+    param([Parameter(Mandatory)][hashtable]$State,$Item,[switch]$Keep)
+    if($null -eq $Item -or [string]$Item.Open -ne 'Visible'){ return }
+    $choice=Get-YumOrganizeLabel -Category ([string]$Item.Record.Category)
+    if(Set-YumPartAnswer -Record $Item.Record -Keep:$Keep){
+        $Item.Open='Collapsed'; $Item.Result=$(if($Keep){'{0} now says "Keep".' -f $Item.Name}else{'Nothing was changed. {0} is still marked as "{1}".' -f $Item.Name,$choice})
+        Write-YumLog ('A part of Windows that was marked by hand: {0}.' -f $(if($Keep){'the choice was taken away, it says "Keep"'}else{'the choice stays'}))
+    }else{ $Item.Result='That didn''t save. Nothing was changed. Please try again.' }
+    $Item.Done='Visible'
+    $all=@($State.PartNotices.ItemsSource); $State.PartNotices.ItemsSource=$null; $State.PartNotices.ItemsSource=[object[]]$all
+    if($Keep){ Update-YumIntelligenceList -State $State -Force; try{ Update-YumIntelligenceSelectionPanel -State $State }catch{} }
+}
 
 function Start-YumIntelligenceScanAsync {
     param([Parameter(Mandatory)][hashtable]$State)
@@ -2638,13 +2669,14 @@ function Start-YumIntelligenceScanAsync {
                     # Q-140: 5.29.0 saved "Turn off is fine" for parts of Windows. What the scan protects now wins over that, once.
                     $keepRepair=([string]$ctx.State.Data.Status -ne 'Failed' -and $live.Count -gt 0 -and (Test-YumSavedAnswersOld -Items @($script:Yum.IntelligenceDb.Values)))
                     $keepFixed=0;$keepWindows=0;$keepServices=@{}
-                    if($keepRepair){ try{ foreach($ks in @(Get-Service -ErrorAction SilentlyContinue)){ $keepServices[[string]$ks.DisplayName]=[string]$ks.Name } }catch{} }
+                    if($keepRepair -or @($script:Yum.IntelligenceDb.Values | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['ManualOverride'] -and [bool]$_.ManualOverride -and $null -eq $_.PSObject.Properties['PartWindows'] }).Count){ try{ foreach($ks in @(Get-Service -ErrorAction SilentlyContinue)){ $keepServices[[string]$ks.DisplayName]=[string]$ks.Name } }catch{} }
                     try{foreach($entry in @($script:Yum.IntelligenceDb.GetEnumerator())){if($null -ne $entry -and $null -ne $entry.Value){$previousDb[[string]$entry.Key]=$entry.Value;try{$stableKey=Get-YumStableIntelligenceKey -Record $entry.Value;if(-not [string]::IsNullOrWhiteSpace($stableKey)){$previousStableDb[$stableKey]=$entry.Value}}catch{}}}}catch{}
                     foreach($record in $live){
                         if($null -ne $record){
                             $key=[string]$record.Key
                             $stableKey='';try{$stableKey=Get-YumStableIntelligenceKey -Record $record}catch{}
                             $savedProfile=$null
+                            $record|Add-Member -NotePropertyName PartWindows -NotePropertyValue ([bool]($null -ne $record.PSObject.Properties['ScanKeep'] -and [bool]$record.ScanKeep -and (Test-YumPartOfWindows -Record $record))) -Force
                             if(-not [string]::IsNullOrWhiteSpace($stableKey) -and $previousStableDb.ContainsKey($stableKey)){$savedProfile=$previousStableDb[$stableKey]}
                             elseif(-not [string]::IsNullOrWhiteSpace($key) -and $previousDb.ContainsKey($key)){$savedProfile=$previousDb[$key]}
                             if($null -ne $savedProfile){
@@ -2660,7 +2692,7 @@ function Start-YumIntelligenceScanAsync {
                                 $keepLess=($null -ne $record.PSObject.Properties['ScanKeep'] -and [bool]$record.ScanKeep -and [string]$savedProfile.Risk -ne 'Protected' -and -not [bool]$savedProfile.ManualOverride)
                                 if($keepLess -and (Get-YumRecordAdvice -Record $savedProfile).Label -ne 'Keep' -and (Get-YumRecordAdvice -Record $record).Label -eq 'Keep'){ $keepFixed++; if(Test-YumPartOfWindows -Record $record){ $keepWindows++ } }   # Q-140
                                 if($identityCompatible -and -not (Test-YumSavedAnswerFits -Record $record -Saved $savedProfile)){$identityCompatible=$false}   # Q-095
-                                if($identityCompatible){try{foreach($field in @('Category','Risk','Placement','ActionLane','Recommendation','ResearchStatus','ResearchComplete','ResearchPerformed','ResearchExhausted','ResearchConfidence','ResearchSources','ResearchLinks','ResearchReason','ResearchErrorState','ResearchStarted','ResearchCompleted','FileHash','SignerThumbprint','IdentityState','IdentityConfidence','UnknownReason','AutoResearchEligible','ManualOverride','ManualOrganizationUpdated')){if($null -ne $savedProfile.PSObject.Properties[$field]){$record|Add-Member -NotePropertyName $field -NotePropertyValue $savedProfile.$field -Force}}}catch{}}
+                                if($identityCompatible){try{foreach($field in @('Category','Risk','Placement','ActionLane','Recommendation','ResearchStatus','ResearchComplete','ResearchPerformed','ResearchExhausted','ResearchConfidence','ResearchSources','ResearchLinks','ResearchReason','ResearchErrorState','ResearchStarted','ResearchCompleted','FileHash','SignerThumbprint','IdentityState','IdentityConfidence','UnknownReason','AutoResearchEligible','ManualOverride','ManualOrganizationUpdated','PartAnswered')){if($null -ne $savedProfile.PSObject.Properties[$field]){$record|Add-Member -NotePropertyName $field -NotePropertyValue $savedProfile.$field -Force}}}catch{}}
                             }
                             # Clear stale research errors inherited from older queue semantics for protected terminal records.
                             try{
@@ -2702,6 +2734,10 @@ function Start-YumIntelligenceScanAsync {
                             if($did -eq 'Corrected'){ $keepFixed++; $keepWindows++ }
                             if($null -eq $saved.PSObject.Properties['ScanRisk']){ $saved|Add-Member -NotePropertyName ScanRisk -NotePropertyValue '' -Force }
                         }
+                        if([bool]$saved.ManualOverride -and $null -eq $saved.PSObject.Properties['PartWindows']){   # chosen by hand and not running now: asked once
+                            $partOf=$false; try{ $partOf=[bool](Get-YumSavedPartReason -Saved $saved -ServiceNames $keepServices) }catch{ Write-YumLogException -Context 'A choice by hand could not be checked' -Exception $_.Exception }
+                            $saved|Add-Member -NotePropertyName PartWindows -NotePropertyValue $partOf -Force
+                        }
                         # 5.24.0: a per-user service instance from an earlier sign-in ("…User Service_18fc80") no longer
                         # exists; the live scan now lists it once under its stable name. Drop the old copy for good.
                         if([string]$saved.Source -eq 'Service' -and [string]$saved.Name -match '_[0-9a-f]{4,8}$'){
@@ -2730,6 +2766,7 @@ function Start-YumIntelligenceScanAsync {
                     $ctx.State.Data=[pscustomobject]@{Records=@($ctx.State.Data.Records);Timestamp=$ctx.State.Data.Timestamp;ProcessCount=$ctx.State.Data.ProcessCount;ServiceCount=$ctx.State.Data.ServiceCount;AppCount=$ctx.State.Data.AppCount;Errors=@($ctx.State.Data.Errors);Status=$ctx.State.Data.Status;DurationMs=$ctx.State.Data.DurationMs;SavedCount=[int]$script:Yum.IntelligenceDb.Count;DatabaseCount=[int]$script:Yum.IntelligenceDb.Count;ResearchCount=@($ctx.State.Data.Records|Where-Object{$null -ne $_.PSObject.Properties['ResearchPerformed'] -and [bool]$_.ResearchPerformed}).Count;ReviewResolvedCount=@($ctx.State.Data.Records|Where-Object{$null -ne $_.ResearchStatus -and $_.ResearchStatus -in @('Organized','Unknown')}).Count;UnknownCount=@($ctx.State.Data.Records|Where-Object{$_.Risk -eq 'Unknown'}).Count}
                     [void](Save-YumIntelligenceDb -Database $script:Yum.IntelligenceDb)
                     if($keepFixed -gt 0){ Write-YumLog ('Saved advice put right: {0} say "Keep" again, {1} of them are parts of Windows.' -f $keepFixed,$keepWindows); Show-YumKeepRepair -State $ctx.State -Windows $keepWindows -Others ($keepFixed-$keepWindows) }
+                    Show-YumPartNotices -State $ctx.State
                 } catch {
                     $savedCount=if($null -ne $script:Yum.IntelligenceDb -and $script:Yum.IntelligenceDb -is [hashtable]){[int]$script:Yum.IntelligenceDb.Count}else{0};$ctx.State.Data=[pscustomobject]@{Records=@($ctx.State.Data.Records);Timestamp=$ctx.State.Data.Timestamp;ProcessCount=$ctx.State.Data.ProcessCount;ServiceCount=$ctx.State.Data.ServiceCount;AppCount=$ctx.State.Data.AppCount;Errors=@($ctx.State.Data.Errors)+@('Database merge failed');Status=$ctx.State.Data.Status;DurationMs=$ctx.State.Data.DurationMs;SavedCount=$savedCount;DatabaseCount=$savedCount}
                     Write-YumLogException -Context 'Intelligence database merge failed' -Exception $_.Exception

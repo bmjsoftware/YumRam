@@ -395,14 +395,10 @@ function Test-YumPartOfWindows {
     if($why -match '^(Part of Windows|Protected Windows/security service|Windows core process|Microsoft/Windows component|Built-in Windows component|Windows framework package)'){ return $true }
     return ((& $g 'Publisher') -match '^Microsoft' -and $why -match '^(Service reports it cannot be stopped|Security software)')
 }
-function Repair-YumSavedPart {
-    # Q-140: a saved answer from before 5.29.3 about something that isn't running now, so the scan has no say of its own.
-    # 'Corrected' = a part of Windows, it says "Keep" again. 'Drop' = it lies in the Windows folder, was called fine to turn off, and
-    # nothing here can check that: it isn't kept, and the scan judges it anew when it runs. 'Stays' = everything else.
-    # ServiceNames: this PC's services, shown name = its name in Windows.
+function Get-YumSavedPartReason {
+    # Why something saved, a service or a program that isn't running now, is a part of Windows; '' = nothing shows that it is.
     param($Saved,[hashtable]$ServiceNames=@{})
     $g={param([string]$p) if($null -ne $Saved.PSObject.Properties[$p]){$Saved.$p}else{$null} }
-    if($null -ne $Saved.PSObject.Properties['ScanRisk'] -or [bool](& $g 'ManualOverride') -or [string](& $g 'Risk') -eq 'Protected'){ return 'Stays' }
     $src=[string](& $g 'Source'); $name=[string](& $g 'Name'); $path=[string](& $g 'Path'); $why=''
     if($src -eq 'Service'){
         $svc=[string]$ServiceNames[$name]
@@ -414,11 +410,36 @@ function Repair-YumSavedPart {
         $claim=Get-YumPartClaim -Name $name -Path $path -Company ([string](& $g 'Publisher')) -Signature ([string]$by.Status) -Signer ([string]$by.By)
         if($path -and $claim.Proven -and $claim.Kind -in 'Windows','Microsoft'){ $why=$(if($claim.Kind -eq 'Windows'){'Windows core process'}else{'Microsoft/Windows component'}) }
     }
+    return $why
+}
+function Set-YumPartKeep {
+    # A part of Windows says "Keep" (again).
+    param($Saved,[string]$Why)
+    foreach($x in @(@('Risk','Protected'),@('ScanRisk','Protected'),@('ScanKeep',$true),@('Category','Windows System Components'),@('Placement','Windows System Components'),@('ActionLane','Protect; never manage automatically'),@('Recommendation','Protect; never manage automatically'),@('Reason',$why),@('ResearchReason','Part of Windows or protected - nothing to look up.'),@('ResearchStatus','Organized'),@('ResearchComplete',$true),@('ResearchExhausted',$true),@('ResearchErrorState',''))){ $Saved|Add-Member -NotePropertyName $x[0] -NotePropertyValue $x[1] -Force }
+}
+function Test-YumPartChoiceOpen {
+    # D-047, addendum 4: the person marked a part of Windows as something else, the page then didn't say "Keep" or "Careful", and they
+    # haven't answered the notice about it yet. A later choice for the same thing is a new one (it has another time).
+    param($Record)
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
+    if(-not [bool](& $g 'ManualOverride') -or -not [bool](& $g 'PartWindows')){ return $false }
+    if([string](& $g 'PartAnswered') -eq ('answered '+[string](& $g 'ManualOrganizationUpdated'))){ return $false }
+    return ((Get-YumRecordAdvice -Record $Record).Label -notin 'Keep','Careful')
+}
+function Repair-YumSavedPart {
+    # Q-140: a saved answer from before 5.29.3 about something that isn't running now, so the scan has no say of its own.
+    # 'Corrected' = a part of Windows, it says "Keep" again. 'Drop' = it lies in the Windows folder, was called fine to turn off, and
+    # nothing here can check that: it isn't kept, and the scan judges it anew when it runs. 'Stays' = everything else.
+    # ServiceNames: this PC's services, shown name = its name in Windows.
+    param($Saved,[hashtable]$ServiceNames=@{})
+    $g={param([string]$p) if($null -ne $Saved.PSObject.Properties[$p]){$Saved.$p}else{$null} }
+    if($null -ne $Saved.PSObject.Properties['ScanRisk'] -or [bool](& $g 'ManualOverride') -or [string](& $g 'Risk') -eq 'Protected'){ return 'Stays' }
+    $src=[string](& $g 'Source'); $path=[string](& $g 'Path'); $why=Get-YumSavedPartReason -Saved $Saved -ServiceNames $ServiceNames
     if(-not $why){
         if($src -in 'Service','Process' -and [string](& $g 'Risk') -in 'Candidate','Safe to Manage' -and $path -and (Get-YumPartPlace -Path $path).InWindows){ return 'Drop' }
         return 'Stays'
     }
-    foreach($x in @(@('Risk','Protected'),@('ScanRisk','Protected'),@('ScanKeep',$true),@('Category','Windows System Components'),@('Placement','Windows System Components'),@('ActionLane','Protect; never manage automatically'),@('Recommendation','Protect; never manage automatically'),@('Reason',$why),@('ResearchReason','Part of Windows or protected - nothing to look up.'),@('ResearchStatus','Organized'),@('ResearchComplete',$true),@('ResearchExhausted',$true),@('ResearchErrorState',''))){ $Saved|Add-Member -NotePropertyName $x[0] -NotePropertyValue $x[1] -Force }
+    Set-YumPartKeep -Saved $Saved -Why $why
     return 'Corrected'
 }
 function Get-YumKeepRepairText {

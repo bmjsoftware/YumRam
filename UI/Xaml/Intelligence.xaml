@@ -56,6 +56,27 @@
         <TextBlock Text="What's on my PC" Style="{StaticResource AppTitle}"/>
         <TextBlock x:Name="OverviewMessage" Text="Identifies every process, service, app and startup item so YUMRAM knows what to leave alone. Programs YUMRAM already knows are recognised at once; the others are looked up for you." Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap"/>
         <TextBlock x:Name="KeepRepaired" Visibility="Collapsed" Text="" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Success}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+        <!-- 5.29.3: one notice for each choice by hand on a part of Windows (Show-YumPartNotices); it stays until it is answered -->
+        <ScrollViewer MaxHeight="230" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+          <ItemsControl x:Name="PartNotices" Visibility="Collapsed" Focusable="False">
+            <ItemsControl.ItemTemplate><DataTemplate>
+              <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,8,8,0" BorderBrush="{StaticResource Warning}" BorderThickness="1">
+                <StackPanel>
+                  <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                  <StackPanel Visibility="{Binding Open}">
+                    <TextBlock Text="{Binding Said}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <TextBlock Text="{Binding Did}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <WrapPanel Margin="0,8,0,0">
+                      <Button Content="Set to Keep" Tag="Keep" Style="{StaticResource PrimaryButton}" AutomationProperties.HelpText="{Binding Title}"/>
+                      <Button Content="Leave my choice" Tag="Leave" Margin="8,0,0,0" Style="{StaticResource GhostButton}" AutomationProperties.HelpText="{Binding Title}"/>
+                    </WrapPanel>
+                  </StackPanel>
+                  <TextBlock Text="{Binding Result}" Visibility="{Binding Done}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+                </StackPanel>
+              </Border>
+            </DataTemplate></ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
       </StackPanel>
     </DockPanel>
 

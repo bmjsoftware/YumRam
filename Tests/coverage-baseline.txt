@@ -155,7 +155,6 @@ Initialize-YumFileWatchType
 Get-YumHealthItemLegacyKey
 Get-YumHealthKnownPath
 # Core\Intelligence.ps1
-Apply-YumManualOrganizationToRecord
 Get-YumCachedExecutableIdentity
 Get-YumExecutableIdentity
 Get-YumIntelligenceDbKey
@@ -164,7 +163,6 @@ Get-YumManualOrganizationPath
 Get-YumManualOrganizationsFromObject
 Get-YumRecordIdentityFields
 Load-YumIntelligenceDb
-Load-YumManualOrganizations
 # Core\LiveReadings.ps1
 Get-YumDiskTypes
 Get-YumGpuShortName
