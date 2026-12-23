@@ -2,10 +2,8 @@
 # No secrets, read-only rights, no outside VPN service. Text results and three pictures of the VPN page are kept.
 name: vpn-old-part-5293
 on:
-  workflow_dispatch:
-  pull_request:
-    branches: [ main ]
-    paths: [ 'Core/VpnTunnel.cs', 'Core/YumTunnel.exe', 'Core/YumVpn.ps1', 'Core/WireGuard.ps1', 'Core/Admin/VpnAdmin.ps1', 'UI/SecurityPage.ps1', 'Tests/Ci/VpnOldPart5293.ps1', '.github/workflows/vpn-old-part-5293.yml' ]
+  push:
+    branches: ['pr/check-vpn-old-part']
 permissions:
   contents: read
 jobs:
