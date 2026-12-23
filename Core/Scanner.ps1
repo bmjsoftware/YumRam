@@ -412,16 +412,18 @@ function Get-YumScannerProgramRows {
                     if(($v.PSObject.Properties['SystemComponent'] -and [int]$v.SystemComponent -eq 1) -or $v.PSObject.Properties['ParentKeyName'] -or $v.PSObject.Properties['ReleaseType']){continue}
                     if($seen.ContainsKey($name.ToLowerInvariant())){continue};$seen[$name.ToLowerInvariant()]=$true
                     $pub=& $gv 'Publisher'
-                    $loc=& $gv 'InstallLocation'
-                    if([string]::IsNullOrWhiteSpace($loc) -and $v.PSObject.Properties['DisplayIcon']){ $ic=((& $gv 'DisplayIcon') -replace ',\s*-?\d+$','').Trim('"'); if($ic -and (Test-Path -LiteralPath $ic -PathType Leaf)){$loc=$ic} }
+                    $loc=& $gv 'InstallLocation'; $ic=((& $gv 'DisplayIcon') -replace ',\s*-?\d+$','').Trim('"')
+                    if([string]::IsNullOrWhiteSpace($loc) -and $ic -and (Test-Path -LiteralPath $ic -PathType Leaf)){$loc=$ic}
                     $known=Get-YumKnownApp -Name $name -Path $loc -Publisher $pub -DisplayName $name
                     # Q-095 (QA): an entry under HKCU can be written by any program, so there it only says so.
                     $mine=($root -like 'HKCU:*')
+                    # A name from the guide gives it "Keep" only when its file shows it (Test-YumOwnEntryShown); else it's "Your call".
+                    $saysSo=($mine -and $known -and ($known.Risk -eq 'Protected' -or $known.Advice -in 'Keep','Game') -and -not (Test-YumOwnEntryShown -Label $known.Label -File $ic))
                     $windows=(-not $mine -and $pub -match '^Microsoft' -and $name -match '(?i)visual c\+\+|\.net|windows|edge webview|runtime|redistributable|update health|sdk')
-                    $category=if($known){$known.Category}elseif($windows){'Protected'}else{'Apps'}
-                    $risk=if($known){$known.Risk}elseif($windows){'Protected'}else{'Review'}
+                    $category=if($saysSo){'Apps'}elseif($known){$known.Category}elseif($windows){'Protected'}else{'Apps'}
+                    $risk=if($saysSo){'Review'}elseif($known){$known.Risk}elseif($windows){'Protected'}else{'Review'}
                     $reason=if($known -and $mine){'It says it is {0}: {1}' -f $known.Label,$known.What}elseif($known){'{0}: {1}' -f $known.Label,$known.What}elseif($mine -and $pub){'Installed only for you. It says it comes from {0}' -f $pub}elseif($windows){'Microsoft runtime or component other programs need'}elseif($pub){'Installed program from {0}' -f $pub}else{'Installed program'}
-                    [void]$rows.Add([pscustomobject]@{Source='Program';Name=$name;DisplayName=$name;Publisher=$(if($pub){$pub}else{'Unknown'});Path=$loc;Version=(& $gv 'DisplayVersion');Scope=$(if($root -like 'HKCU:*'){'User'}else{'Machine'});Category=$category;Risk=$risk;Confidence=$(if($known -and $mine){60}elseif($known -or $windows){95}elseif($pub){80}else{55});Reason=$reason;KnownApp=$(if($known){$known.Label}else{''});Advice=$(if($known){$known.Advice}else{''})})
+                    [void]$rows.Add([pscustomobject]@{Source='Program';Name=$name;DisplayName=$name;Publisher=$(if($pub){$pub}else{'Unknown'});Path=$loc;Version=(& $gv 'DisplayVersion');Scope=$(if($root -like 'HKCU:*'){'User'}else{'Machine'});Category=$category;Risk=$risk;Confidence=$(if($known -and $mine){60}elseif($known -or $windows){95}elseif($pub){80}else{55});Reason=$reason;KnownApp=$(if($saysSo){''}elseif($known){$known.Label}else{''});Advice=$(if($saysSo){'SaysSo'}elseif($known){$known.Advice}else{''});ClaimUnproven=($mine -and ($saysSo -or -not $known -or $known.Risk -ne 'Protected'))})
                 }catch{ if($null -ne $ErrorSink -and $ErrorSink.Count -lt 25){[void]$ErrorSink.Add(('Program {0}: {1}' -f $k.PSChildName,$_.Exception.Message))} }
             }
         }catch{}
@@ -504,7 +506,7 @@ function Invoke-YumNewSystemScan {
     foreach($pr in @($programs)){
         try {
             $key=Get-YumStableIntelligenceKeyFromValues -Source 'Program' -Name ([string]$pr.Name) -Path ([string]$pr.Scope) -Publisher ([string]$pr.Publisher)
-            [void]$records.Add([pscustomobject]@{StableIdentityKey=$key;Key=$key;Name=$pr.Name;Category=$pr.Category;Memory='—';CPU='—';Risk=$pr.Risk;Confidence=$pr.Confidence;ConfidenceText=('{0}%' -f $pr.Confidence);Recommendation=if($pr.Risk -eq 'Protected'){'Leave installed; needed by the PC or a device'}else{'Installed program; YUMRAM only acts on it while it runs'};Reason=$pr.Reason;Publisher=$pr.Publisher;DisplayName=$pr.DisplayName;Product=$pr.Name;Version=$pr.Version;Path=$pr.Path;PID='—';Source='Program';Live=$true;LastSeen=(Get-Date).ToString('o');StateText='INSTALLED';Placement='';ActionLane='';ResearchReason=$pr.Reason;ResearchConfidence=$pr.Confidence;ResearchSources=@();KnownApp=$pr.KnownApp;Advice=$pr.Advice;IdentityState='Identified';AutoResearchEligible=$false})
+            [void]$records.Add([pscustomobject]@{StableIdentityKey=$key;Key=$key;Name=$pr.Name;Category=$pr.Category;Memory='—';CPU='—';Risk=$pr.Risk;Confidence=$pr.Confidence;ConfidenceText=('{0}%' -f $pr.Confidence);Recommendation=if($pr.Risk -eq 'Protected'){'Leave installed; needed by the PC or a device'}else{'Installed program; YUMRAM only acts on it while it runs'};Reason=$pr.Reason;Publisher=$pr.Publisher;DisplayName=$pr.DisplayName;Product=$pr.Name;Version=$pr.Version;Path=$pr.Path;PID='—';Source='Program';Live=$true;LastSeen=(Get-Date).ToString('o');StateText='INSTALLED';Placement='';ActionLane='';ResearchReason=$pr.Reason;ResearchConfidence=$pr.Confidence;ResearchSources=@();KnownApp=$pr.KnownApp;Advice=$pr.Advice;ClaimUnproven=[bool]$pr.ClaimUnproven;IdentityState='Identified';AutoResearchEligible=$false})
         } catch {}
     }    foreach($st in @($startup)) {
         try {

@@ -332,6 +332,9 @@ WindowsBloatTest | UI/Xaml/WindowsBloat.xaml | The Store, Edge, Windows Update a
 NoAccountTest [No window asks for a name, an e-mail address or a password], PromiseNetworkTest [Nothing that names this person or this PC] | Core/Security.ps1 | one click connects, with no account.
 VpnAround5293 [none of the attempts left through the network card], VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/WireGuard.ps1 | New connections to the internet go through this VPN and are encrypted.
 VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/WireGuard.ps1 | encrypts what this PC sends to the internet, so the Wi-Fi owner and your internet provider can't read it.
+# Websites and the VPN's address: ours up to the VPN server is VpnEncrypted5293 [What comes out of the VPN carries the VPN address] with VpnAround5293 (UDP
+#   from the network card's own address too, as calls in a browser send it). After the server it is the provider's word: Cloudflare, https://developers.cloudflare.com/warp-client/known-issues-and-faq/
+#   (its own app lets calls in the browser go around the VPN; YUMRAM's VPN part has no such exception). Leaves "?" once that check is green.
 ? | UI/Xaml/Vpn.xaml | A VPN encrypts the internet traffic that goes through it, so the Wi-Fi owner and your internet provider can't read it, and websites see the VPN's address instead of yours.
 NoAccountTest [No window asks for a name, an e-mail address or a password], PromiseNetworkTest [Nothing that names this person or this PC] | README.md | one click, no account, no config file.
 NoAccountTest [No window asks for a name, an e-mail address or a password], PromiseNetworkTest [Nothing that names this person or this PC] | UI/SecurityPage.ps1 | It runs on Cloudflare WARP (free, no account).

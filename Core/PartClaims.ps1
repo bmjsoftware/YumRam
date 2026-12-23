@@ -99,6 +99,28 @@ function Test-YumKnownAppShown {
         '^Spotify$'{'spotify'}; '^Slack$'{'slack|salesforce'}; '^Zoom$'{'zoom'}; '^Claude$'{'anthropic'}; '^Overwolf'{'overwolf'}; '^Microsoft |^Windows |^OneDrive$|^Edge |^Phone Link$|^Visual Studio Code$|^PowerShell'{'microsoft'}; default{'.'} }))[0]
     return ($Signer -match ('(?i)'+$maker) -or $Signer -match '(?i)Microsoft Windows Hardware Compatibility')
 }
+function Test-YumOwnEntryShown {
+    # Q-095 (QA): an entry in the list of installed programs that any program can write uses a name from the program guide.
+    # Shown only when the file it points to has that program's own file name and is signed by its maker. Its folder says nothing
+    # here: the entry could point at any file. -Proof is for tests (else the signature is read now).
+    param([string]$Label,[string]$File,$Proof)
+    if([string]::IsNullOrWhiteSpace($File) -or $File -notmatch '(?i)\.exe$'){ return $false }
+    $k=Get-YumKnownApp -Name ([IO.Path]::GetFileNameWithoutExtension($File))
+    if($null -eq $k -or $k.Label -ne $Label){ return $false }
+    if($null -eq $Proof){ $Proof=Read-YumNameProof -Path $File }
+    return [bool](Test-YumKnownAppShown -Label $Label -Path '' -Signature ([string]$Proof.Status) -Signer ([string]$Proof.By))
+}
+function Limit-YumOwnWordPlacement {
+    # Q-095 (QA): what a look-up may say about such an entry: never "part of Windows, a driver or security", because all it has is
+    # the entry's own word; and with a name from the guide (Advice 'SaysSo') no more than "Your call". Changes the placement it gets.
+    param($Record,$Placement)
+    $g={param($o,[string]$p) if($null -ne $o -and $null -ne $o.PSObject.Properties[$p]){$o.$p}else{$null} }
+    if([string](& $g $Record 'Source') -ne 'Program' -or -not [bool](& $g $Record 'ClaimUnproven')){ return $Placement }
+    $is=[string](& $g $Placement 'Placement'); $says=([string](& $g $Record 'Advice') -eq 'SaysSo')
+    if(-not $is -or $is -eq 'Unknown / Quarantine for Review' -or -not ($says -or $is -in 'Security','Windows System Components','Drivers / Hardware')){ return $Placement }
+    foreach($x in @(@('Placement','Identified Applications'),@('ActionLane','Review until identity is corroborated'),@('Confidence',[math]::Min(69,[int](& $g $Placement 'Confidence'))))){ $Placement|Add-Member -NotePropertyName $x[0] -NotePropertyValue $x[1] -Force }
+    return $Placement
+}
 function Test-YumNameShown {
     # 5.29.3 (Q-113): is a program the one its file name says? 'Yes'; 'No' = it lies elsewhere and its signature is missing or
     # somebody else's; 'Ask' = its signature hasn't been read yet; 'Unsure' = it couldn't be read, or the file is in the Windows

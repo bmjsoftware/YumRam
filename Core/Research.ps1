@@ -1430,6 +1430,7 @@ function Invoke-YumResearch {
                 if($null -ne $cached){$placement=$cached}
                 else{$placement=Get-YumResearchPlacement -Name ([string]$r.Name) -Path ([string]$r.Path) -Publisher ([string]$r.Publisher) -Product '' -Signature '' -AppxEvidence @() -Category ([string]$r.Category) -Risk ([string]$r.Risk) -Reason ([string]$r.Reason)}
             }
+            $placement=Limit-YumOwnWordPlacement -Record $r -Placement $placement   # Q-095: an entry any program can write
 
             foreach($p in @('Placement','ActionLane','ResearchReason')){
                 if($null -ne $placement.PSObject.Properties[$p]){$r|Add-Member -NotePropertyName $p -NotePropertyValue ([string]$placement.$p) -Force}

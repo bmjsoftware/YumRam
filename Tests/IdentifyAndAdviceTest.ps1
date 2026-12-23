@@ -99,6 +99,12 @@ $fresh=& $look $next -Again; $how3=[string]$fresh.ResearchRunDisposition
 Assert-That ($how1 -eq 'Researched' -and $label1 -eq 'Keep') ('WebView2 is looked up: {0}, {1}' -f $how1,$label1)
 Assert-That ($how2 -eq 'Unchanged' -and $lane2 -eq 'remembered') ('A normal look-up keeps the answer it has: {0}, {1}' -f $how2,$lane2)
 Assert-That ($how3 -eq 'Researched' -and [string]$fresh.ActionLane -ne 'remembered') ('A look-up from scratch does not keep it: {0}, {1}' -f $how3,$fresh.ActionLane)
+#     (Q-095, QA) The same name in an entry any program can write: "Your call" before and after the look-up. So does "Microsoft".
+foreach($c in @(@($wv,'Unknown','SaysSo'),@('Microsoft Windows Runtime X','Microsoft Corporation',''))){
+    $own=[pscustomobject]@{Key=('own:'+$c[0]);Source='Program';Name=$c[0];DisplayName=$c[0];Publisher=$c[1];Path='';Version='1.0';Category='Apps';Risk='Review';Confidence=60;Reason='It says so';Live=$true;KnownApp='';Advice=$c[2];ClaimUnproven=$true}
+    $before=(Get-YumRecordAdvice -Record $own).Label; $after=& $look $own; $says=(Get-YumRecordAdvice -Record $after).Label
+    Assert-That ($before -eq 'Your call' -and [string]$after.ResearchRunDisposition -eq 'Researched' -and $says -in 'Your call','Careful') ('{0}, only for this user: {1}, after the look-up {2}' -f $c[0],$before,$says)
+}
 
 # 8. Signer / publisher check (5.15.2 fix: the old check compared the wrong way round and never matched).
 Assert-That (Test-YumSignerMatchesPublisher -Signer 'CN=Discord Inc., O=Discord Inc., L=San Francisco, S=California, C=US' -Publisher 'Discord Inc.') 'Discord signer matches Discord publisher.'

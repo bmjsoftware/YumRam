@@ -136,6 +136,19 @@ $pick={ param($n) @($made | Where-Object { $_.Name -eq $n })[0] }
 Assert-That ((& $pick 'Microsoft Windows Runtime X').Risk -eq 'Review' -and (& $pick 'Microsoft Windows Runtime X').Reason -match 'says it comes from Microsoft') 'Only for this user, "Microsoft": not Keep, it says so.'
 Assert-That ((& $pick 'Microsoft Windows Runtime Y').Risk -eq 'Protected') 'For everyone: as before.'
 Assert-That ((& $pick 'VoiceMeeter X').Reason -match '^It says it is VoiceMeeter' -and (& $pick 'VoiceMeeter X').Confidence -eq 60) 'A name from the guide: it says so.'
+# QA, line 95: and such a name doesn't make it "Keep", neither at once nor after a look-up.
+$label={ param($Row) (Get-YumRecordAdvice -Record $Row).Label }
+Assert-That ((& $label (& $pick 'VoiceMeeter X')) -eq 'Your call' -and (& $pick 'VoiceMeeter X').ClaimUnproven) ('A name from the guide in such an entry: {0}' -f (& $label (& $pick 'VoiceMeeter X')))
+Assert-That ((& $label (& $pick 'Microsoft Windows Runtime Y')) -eq 'Keep' -and -not (& $pick 'Microsoft Windows Runtime Y').ClaimUnproven) 'For everyone: still Keep.'
+$rob=(Get-YumKnownApp -Name 'RobloxPlayerBeta').Label; $good=[pscustomobject]@{Status='Valid';By='Roblox Corporation'}
+foreach($c in @(@('D:\r\RobloxPlayerBeta.exe',$good,$true),@('D:\r\RobloxPlayerBeta.exe',[pscustomobject]@{Status='Valid';By='Somebody Ltd'},$false),@('D:\r\RobloxPlayerBeta.exe',[pscustomobject]@{Status='NotSigned';By=''},$false),@('C:\Windows\notepad.exe',$good,$false),@('',$good,$false),@('C:\Program Files\Roblox',$good,$false))){
+    Assert-That ((Test-YumOwnEntryShown -Label $rob -File $c[0] -Proof $c[1]) -eq $c[2]) ('The entry''s file "{0}", {1} "{2}"' -f $c[0],$c[1].Status,$c[1].By) }
+$entry={ param([string]$Advice,[bool]$Unproven=$true) [pscustomobject]@{Source='Program';Name='x';Risk='Review';Category='Apps';Advice=$Advice;ClaimUnproven=$Unproven} }
+$found={ param([string]$Place) [pscustomobject]@{Placement=$Place;ActionLane='Protect; never manage automatically';Confidence=99} }
+foreach($c in @(@('SaysSo','Games / Gaming',$true),@('SaysSo','Identified Applications',$true),@('','Security',$true),@('','Drivers / Hardware',$true),@('','Windows System Components',$true),@('','Games / Gaming',$false),@('SaysSo','Unknown / Quarantine for Review',$false))){
+    $p=Limit-YumOwnWordPlacement -Record (& $entry $c[0]) -Placement (& $found $c[1])
+    Assert-That (($p.Placement -eq 'Identified Applications' -and $p.ActionLane -match 'Review' -and $p.Confidence -eq 69) -eq $c[2]) ('A look-up''s "{0}" for an entry ({1}): {2}, {3} %' -f $c[1],$c[0],$p.Placement,$p.Confidence) }
+Assert-That ((Limit-YumOwnWordPlacement -Record (& $entry '' $false) -Placement (& $found 'Security')).Placement -eq 'Security') 'An entry for everyone: the look-up decides as before.'
 
 # 5. The lookup doesn't give the "Keep" back.
 $no=[pscustomobject]@{Status='NotSigned';Signer='';Thumbprint=''}
