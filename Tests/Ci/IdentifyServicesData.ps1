@@ -84,18 +84,42 @@ function Write-Rest([object[]]$Recs,[object[]]$Shown,[string]$When){
     }
 }
 
+function Get-FileSigner([string]$File){
+    # who validly signed it; '' = nobody, or there is no such file
+    if(-not $File -or -not (Test-Path -LiteralPath $File -PathType Leaf)){ return '' }
+    $s=Get-AuthenticodeSignature -LiteralPath $File; if([string]$s.Status -ne 'Valid' -or -not $s.SignerCertificate){ return '' }
+    return [string]$s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false)
+}
+function Get-CaseFile([string]$Key){
+    $p=(($Key -split '\|',3)[2] -replace '#\d+$','').Trim(); if($p -match '^"([^"]+)"'){ return $Matches[1] }
+    if($p -match '(?i)^(.+?\.exe)(\s|$)'){ return $Matches[1] }; return $p
+}
+function Show-Programs([object[]]$Shown){
+    # The CEO's question, 23 Dec (Q-157): installed programs that say "Keep". Could a signature show it? Only counted, nothing judged.
+    $have=@(foreach($r in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'){ foreach($k in @(Get-ChildItem -LiteralPath $r -ErrorAction SilentlyContinue)){ [pscustomobject]@{Name=[string]$k.GetValue('DisplayName');Icon=[string]$k.GetValue('DisplayIcon');Remove=[string]$k.GetValue('UninstallString');All=($r -like 'HKLM*')} } })
+    $n=@{}; foreach($x in @($Shown | Where-Object { $_.Source -eq 'Program' -and $_.Label -eq 'Keep' } | Sort-Object Name)){
+        $e=@($have | Where-Object { $_.Name -eq $x.Name })[0]; $file=''; $by=''
+        if($e){ foreach($c in (($e.Icon -replace ',\s*-?\d+$','').Trim().Trim('"')),$e.Remove){ $f=$c; if($f -match '^"([^"]+)"'){ $f=$Matches[1] }elseif($f -match '(?i)^(.+?\.exe)(\s|$)'){ $f=$Matches[1] }
+            if($f -match '(?i)\\msiexec\.exe$|^msiexec'){ continue }; $g=Get-FileSigner $f; if($g){ $file=$f; $by=$g; break }; if(-not $file -and $f -match '(?i)\.exe$' -and (Test-Path -LiteralPath $f)){ $file=$f } } }
+        $first=([regex]::Match($x.Maker,'[A-Za-z0-9]{3,}')).Value; $k=$(if(-not $file){'no program file named'}elseif(-not $by){'file not signed'}elseif($first -and $by -match [regex]::Escape($first)){'file signed by the maker it names'}else{'file signed by somebody else'}); $n[$k]=1+[int]$n[$k]
+        Write-Qa ('    INSTALLED KEEP [{0}] {1} (maker "{2}", signed by "{3}", for all users {4}): {5}' -f $k,$x.Name,$x.Maker,$by,$(if($e){$e.All}else{'not found'}),$x.Why)
+    }
+    Write-Qa ('INSTALLED {0}: "Keep" for {1} installed programs ({2})' -f $QaVer,(@($n.Values | Measure-Object -Sum).Sum+0),((@($n.GetEnumerator() | Sort-Object Name | ForEach-Object { '{0}: {1}' -f $_.Key,$_.Value })) -join '; '))
+}
 function Compare-Advice([object[]]$Old,[object[]]$New,[string]$What){
     # CEO, D-047 addendum 3: no case gets less careful advice than the same case in 5.29.0, outside the decided list.
     # Label only: "Turn off is fine" 0, "Your call" 1, "Careful" and "Keep" 2.
-    $rank=@{'Turn off is fine'=0;'Your call'=1;'Careful'=2;'Keep'=2}; $h=@{}; foreach($y in $New){ $h[$y.Key]=$y }; $both=0; $up=0; $kinds=@{}; $bySource=@{}; $lines=@()
+    $rank=@{'Turn off is fine'=0;'Your call'=1;'Careful'=2;'Keep'=2}; $h=@{}; foreach($y in $New){ $h[$y.Key]=$y }; $both=0; $up=0; $kinds=@{}; $bySource=@{}; $lines=@(); $lostAll=@()
     foreach($x in $Old){
-        $y=$h[$x.Key]; if($null -eq $y){ continue }; $both++; $bySource[$x.Source]=1+[int]$bySource[$x.Source]
+        $y=$h[$x.Key]; if($null -eq $y){ continue }; $both++; $bySource[$x.Source]=1+[int]$bySource[$x.Source]; $by=''; $lost=($x.Source -in 'Process','Service' -and $x.Label -eq 'Keep' -and $y.Label -in 'Your call','Careful')
+        if($lost){ $by=Get-FileSigner (Get-CaseFile $x.Key); $lostAll+=('    KEEP LOST {0} ({1}, maker "{2}", signed by "{3}", file {4}): "Keep" -> "{5}"; 5.29.0 said: {6}' -f $x.Name,$x.Source,$x.Maker,$by,(Get-CaseFile $x.Key),$y.Label,$x.Why) }
         if($rank[$y.Label] -gt $rank[$x.Label]){ $up++ }; if($rank[$y.Label] -ge $rank[$x.Label]){ continue }
-        $k=$(if($x.Source -eq 'App' -and $x.Key -match '(?i)_(8wekyb3d8bbwe|cw5n1h2txyewy)' -and $x.Label -eq 'Keep' -and $y.Label -eq 'Your call'){'decided: removable app of Microsoft'}elseif($x.Label -eq 'Keep' -and $y.Label -eq 'Your call' -and ($x.Source -eq 'Startup' -or $x.Why -match '(?i)cannot be stopped|game|gaming|foreground application' -or $x.Category -match '(?i)game' -or $x.Name -match '(?i)game|steam')){'decided (b): Keep only by its own word'}elseif($x.Source -eq 'Process' -and $x.Label -eq 'Keep' -and $y.Label -eq 'Your call' -and $x.Why -match '^Driver or hardware component' -and $x.Key -match '(?i)\\program files( \(x86\))?\\([^\\]+\\)*?(nvidia|amd|intel|realtek|logitech|corsair)[^\\]*\\'){'decided (addendum 8): in a hardware maker''s folder, signed by somebody else'}else{'NOT DECIDED'})
+        $k=$(if($x.Source -eq 'App' -and $x.Key -match '(?i)_(8wekyb3d8bbwe|cw5n1h2txyewy)' -and $x.Label -eq 'Keep' -and $y.Label -eq 'Your call'){'decided: removable app of Microsoft'}elseif($x.Label -eq 'Keep' -and $y.Label -eq 'Your call' -and ($x.Source -eq 'Startup' -or $x.Why -match '(?i)cannot be stopped|game|gaming|foreground application' -or $x.Category -match '(?i)game' -or $x.Name -match '(?i)game|steam')){'decided (b): Keep only by its own word'}elseif($x.Source -eq 'Process' -and $x.Label -eq 'Keep' -and $y.Label -eq 'Your call' -and $x.Why -match '^Driver or hardware component' -and $x.Key -match '(?i)\\program files( \(x86\))?\\([^\\]+\\)*?(nvidia|amd|intel|realtek|logitech|corsair)[^\\]*\\'){'decided (addendum 8): in a hardware maker''s folder, signed by somebody else'}elseif($lost -and $by -notmatch '^Microsoft Windows'){'decided (addenda 9 and 12): not shown by today''s scan or its maker''s signature'}else{'NOT DECIDED'})
         $kinds[$k]=1+[int]$kinds[$k]; $lines+=('    LESS CAREFUL [{0}] {1} ({2}, maker "{3}"): "{4}" -> "{5}"; 5.29.0 said: {6}' -f $k,$x.Name,$x.Source,$x.Maker,$x.Label,$y.Label,$x.Why)
     }
     Write-Qa ('ADVICE {0}: {1} cases in both versions ({2}); more careful {3}, less careful {4} ({5})' -f $What,$both,((@($bySource.GetEnumerator() | Sort-Object Name | ForEach-Object { '{0} {1}' -f $_.Key,$_.Value })) -join ', '),$up,$lines.Count,((@($kinds.GetEnumerator() | ForEach-Object { '{0}: {1}' -f $_.Key,$_.Value })) -join '; '))
     foreach($l in @($lines | Sort-Object)){ Write-Qa $l }
+    Write-Qa ('KEEP LOST {0}: {1} programs and services go from "Keep" to "Your call" or "Careful"' -f $What,$lostAll.Count); foreach($l in @($lostAll | Sort-Object)){ Write-Qa $l }
     $open=[int]$kinds['NOT DECIDED']
     Write-Qa ('{0} ADVICE-DIRECTION {1}: {2} less careful outside the decided list' -f $(if($both -lt 100){'NO RESULT'}elseif($open){'FAIL'}else{'PASS'}),$What,$open); if($open -or $both -lt 100){ $script:QaBad=$true }
 }
@@ -106,9 +130,10 @@ try{
     $d=Join-Path $Out "data-$QaVer"; [void][IO.Directory]::CreateDirectory($d); $script:Yum.ConfigDirectory=$d
     if($ListOnly){ Write-Yardstick @(Convert-Qa @((Invoke-YumNewSystemScan -MaxItems 400).Records)) 'only the scan'; exit 0 }
     $rec=@((Invoke-YumNewSystemScan -MaxItems 400).Records); $first=@(Convert-Qa @($rec | ForEach-Object { $_.PSObject.Copy() }))
+    if(-not $first.Count){ throw 'the scan found nothing' }
     $x=Invoke-YumResearch -Records @($rec | ForEach-Object { $_.PSObject.Copy() }) -RunId ([guid]::NewGuid().ToString('N'))
     $all=@($x.Records); $after=@(Convert-Qa $all); $was=@{}; foreach($f in $first){ $was[$f.Key]=$f.Label }
-    Write-Yardstick $first 'right after the scan'; Write-Yardstick $after 'after a look-up'; Write-Rest $all $after 'after a look-up'
+    Write-Yardstick $first 'right after the scan'; Write-Yardstick $after 'after a look-up'; Write-Rest $all $after 'after a look-up'; Show-Programs $after
     if((Get-Command Invoke-YumResearch).Parameters.ContainsKey('ForceFreshResearch')){ $x2=@((Invoke-YumResearch -Records @($rec | ForEach-Object { $_.PSObject.Copy() }) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch).Records); $z=@(Convert-Qa $x2); Write-Yardstick $z 'looked up from scratch'; Write-Rest $x2 $z 'looked up from scratch' }
     # the same cases, 5.29.0 against the new version
     $sets=@{'right after the scan'=$first;'after a look-up'=$after}; if($z){ $sets['looked up from scratch']=$z }; $sets | Export-Clixml -LiteralPath (Join-Path $Out "labels-$QaVer.xml") -Depth 4
