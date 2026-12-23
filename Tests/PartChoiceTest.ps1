@@ -68,6 +68,15 @@ try{
     Show-YumPartNotices -State $st; Assert-That ((& $names $st) -eq 'ABC') 'Leaving the page and coming back is not an answer.'
     $st=& $open; Assert-That ((& $names $st) -eq 'ABC' -and (Load-YumManualOrganizations).Count -eq 7) 'Neither is closing YUMRAM, and nothing has changed.'
 
+    # 1b. Q-165: the box "Details" of a selected entry has no inner word for its risk; an old saved reason is shown in the new words.
+    $was=$st.Data.Records
+    foreach($why in 'Known optional background application','This name is on YUMRAM''s own list of background programs'){
+        $r=[pscustomobject]@{Key='process|qa helper';Source='Process';Name='QA helper';DisplayName='QA helper';Publisher='Somebody';Path='D:\QA\helper.exe';Category='Apps';Placement='Apps';Risk='Safe to Manage';ScanRisk='Safe to Manage';ScanKeep=$false;PartWindows=$false;Reason=$why;Advice='';Case='';ManualOverride=$false}
+        [void](Ensure-YumIntelligenceRecordSchema -Record $r); $st.ListView.SelectedItem=$null; $st.Data.Records=[object[]]@($r); Update-YumIntelligenceList -State $st -Force; $st.ListView.SelectedIndex=0
+        $box2=[string]$st.Details.Text; Assert-That ($box2 -match '(?m)^Name: QA helper\r?$' -and $box2 -match '(?m)^Why: This name is on YUMRAM''s own list of background programs\r?$' -and $box2 -match '(?m)^Sources: ' -and $box2 -notmatch '(?i)risk:|safe to manage|optional') ('The box "Details": {0}' -f $box2)
+    }
+    $st.ListView.SelectedItem=$null; $st.Data.Records=$was; Update-YumIntelligenceList -State $st -Force
+
     # 2. Saving fails, once for each of the two files: it says so, and nothing has changed.
     foreach($which in 'Save-YumIntelligenceDb','Save-YumManualOrganizations'){
         $was=(Get-Item ('function:'+$which)).ScriptBlock; $script:failOnce=$true; $script:failReal=$was

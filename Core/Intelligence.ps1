@@ -54,7 +54,7 @@ function Get-YumIntelligenceClassification {
         return [pscustomobject]@{Category=if($isGameRelated -and $isGame){'Active Game'}elseif($launcher){'Game Launcher'}else{'Game Related'};Risk='Protected';Recommendation=if($isGame){'Protect while running'}else{'Leave available for gaming'};Confidence=95;Reason='Game or game-launcher indicators detected'}
     }
     if($isOptional) {
-        return [pscustomobject]@{Category='Apps';Risk='Safe to Manage';Recommendation='Manage when RAM pressure is high';Confidence=92;Reason='Known optional background application'}
+        return [pscustomobject]@{Category='Apps';Risk='Safe to Manage';Recommendation='Manage when RAM pressure is high';Confidence=92;Reason='This name is on YUMRAM''s own list of background programs'}
     }
     if($unknown) {
         $reason='Not sure enough what this program is to clean it up by itself'

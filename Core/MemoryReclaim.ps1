@@ -301,7 +301,7 @@ function Get-YumFastReclaimCandidates {
                 $optionalBonus=if($optionalNames -contains $nameKey){15.0}else{0.0}
                 $learning=Get-YumReclaimLearningForProcess -Process $p
                 $score=[math]::Round($sizeScore+$idleScore+$optionalBonus+[double]$learning.HistoricalBonus,1)
-                $reason=if($learning.Samples -ge 2 -and $learning.EwmaGainRatio -ge 0.25){'Freeing it worked well before on this PC'}elseif($learning.Samples -ge 2 -and $learning.EwmaGainRatio -lt 0.03){'Freeing it barely helped before, so it goes last'}elseif($optionalBonus -gt 0){'Optional background program holding a lot of RAM'}elseif($cpu -lt 1){'Idle right now and holding a lot of RAM'}else{'Holding a lot of RAM'}
+                $reason=if($learning.Samples -ge 2 -and $learning.EwmaGainRatio -ge 0.25){'Freeing it worked well before on this PC'}elseif($learning.Samples -ge 2 -and $learning.EwmaGainRatio -lt 0.03){'Freeing it barely helped before, so it goes last'}elseif($optionalBonus -gt 0){'Background program holding a lot of RAM'}elseif($cpu -lt 1){'Idle right now and holding a lot of RAM'}else{'Holding a lot of RAM'}
                 [void]$rows.Add([pscustomobject]@{Process=$p;PID=[int]$p.Id;ProcessName=[string]$p.ProcessName;WorkingSetBytes=$ws;WorkingSetMB=[math]::Round($wsMB,0);CPU=[math]::Round($cpu,1);Score=$score;Optional=($optionalBonus -gt 0);Reason=$reason;Policy=if($optionalBonus -gt 0){'Candidate'}else{'Review'};HistoricalSamples=$learning.Samples;HistoricalEffectiveness=[math]::Round($learning.EwmaGainRatio,3);HistoricalGainMB=[math]::Round($learning.EwmaGainMB,1);HistoricalBonus=$learning.HistoricalBonus})
                 if($rows.Count -ge $TopN){break}
             } catch {}

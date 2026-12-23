@@ -187,7 +187,7 @@ function Get-YumScannerProcessRows {
             } elseif($game) {
                 $risk='Protected';$category='Games';$reason='Game or game-location indicators detected';$score=0
             } elseif($optional) {
-                $category='Apps';$risk='Safe to Manage';$reason='Known optional background application';$score=80
+                $category='Apps';$risk='Safe to Manage';$reason='This name is on YUMRAM''s own list of background programs';$score=80
             } elseif($cpu -lt 0.5 -and $memoryMB -ge 250) {
                 $category='Apps';$risk='Candidate';$reason='Idle process with meaningful resident memory';$score=[math]::Round([math]::Min(100,40+($memoryMB/100)+20),1)
             } elseif($cpu -lt 2 -and $memoryMB -ge 500) {
