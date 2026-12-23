@@ -94,12 +94,10 @@ YUMRAM is free, with no ads, no account and no tracking. If it helps you, a tip 
 | <img src="Docs/Screenshots/About.png" width="430" alt="About YUMRAM"> | <img src="Docs/Screenshots/WindowsBloat.png" width="430" alt="Windows bloat: preinstalled apps and ad settings"> |
 | **Startup apps** | **CPU care settings** |
 | <img src="Docs/Screenshots/StartupApps.png" width="430" alt="Startup apps including Store apps and sign-in tasks"> | <img src="Docs/Screenshots/Settings-CPU.png" width="430" alt="CPU care levels, this PC's layout and game measurement"> |
-| **Intelligence** | **Settings** |
-| <img src="Docs/Screenshots/Intelligence.png" width="430" alt="Intelligence: identity and safety of every process, service and app"> | <img src="Docs/Screenshots/Settings.png" width="430" alt="Settings"> |
+| **Settings** | **Updates** |
+| <img src="Docs/Screenshots/Settings.png" width="430" alt="Settings"> | <img src="Docs/Screenshots/Updates.png" width="430" alt="Updates: programs, drivers, firmware and BIOS in one list"> |
 | **Uninstall programs** | **Security** |
 | <img src="Docs/Screenshots/Uninstaller.png" width="430" alt="Uninstall programs: sizes, dates, advice and leftover clean-up"> | <img src="Docs/Screenshots/Security.png" width="430" alt="Security: YUMRAM virus scan, any antivirus and VPN, own threat check"> |
-| **Health check** | **Updates** |
-| <img src="Docs/Screenshots/HealthCheck.png" width="430" alt="Health check: one score and a list of what was found"> | <img src="Docs/Screenshots/Updates.png" width="430" alt="Updates: programs, drivers, firmware and BIOS in one list"> |
 
 These screenshots are from YUMRAM 5.28.4 and may look different from the current version. They were taken with `Tools\Capture-Screenshots.ps1` (user and computer name hidden).
 
