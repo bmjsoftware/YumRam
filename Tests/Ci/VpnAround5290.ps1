@@ -187,5 +187,7 @@ finally{
     foreach($f in $add,$rp,$eng){ try{ [IO.File]::Delete($f) }catch{} }; foreach($f in @([IO.Directory]::GetFiles($Out,'*.etl'))+@([IO.Directory]::GetFiles($Out,'*.tmp'))){ [IO.File]::Delete($f) }
     [IO.File]::WriteAllLines((Join-Path $Out 'result.txt'),$lines)
 }
+# The same lines as in the log, also on the run page (GitHub shows them there without a sign-in): one note with everything.
+Write-Host ("::notice title=VpnAround ${Kind}::"+((@($lines | ForEach-Object { $_ -replace "%","%25" -replace "`r","" -replace "`n"," " })) -join "%0A"))
 $ran=@('BEFORE','ON','SILENT','KILLED','AFTER' | Where-Object { $rec[$_] }).Count; if($ran -ne 5){ Write-Host "[$(Get-Date -Format HH:mm:ss)] NO RESULT: $ran of 5 parts ran"; exit 1 }
 Write-Host "[$(Get-Date -Format HH:mm:ss)] MEASURED ${Kind}: all 5 parts ran; $fails statement(s) above are not true for 5.29.0"; exit 0
