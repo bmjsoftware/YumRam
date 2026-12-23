@@ -1,0 +1,34 @@
+# YUMRAM QA (22 Dec 2026, line 121, D-042): does the corrected Quick scan leave Windows' sign-in program alone? Windows records it.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published. 2 machines.
+name: qa-scan-rule
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/scan-rule' ]
+permissions:
+  contents: read
+env:
+  APP_COMMIT: 0a0d131ae499ef6a6100964363d85a7d88e1bd3b
+jobs:
+  rule:
+    name: Rule (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.APP_COMMIT }}
+          path: app
+      - name: Test
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/ScanRule5293.ps1 -App "$env:GITHUB_WORKSPACE\app" -Out "$env:RUNNER_TEMP\qa"
+          exit $LASTEXITCODE
