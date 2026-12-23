@@ -290,8 +290,8 @@
           </StackPanel></Border>
           <TextBlock Text="Extras when RAM is low" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <CheckBox x:Name="EnableOptionalBackground" Content="Close approved optional background apps when RAM is low" Margin="0"/>
-            <TextBlock Text="Only apps you approved. They are asked to close, never killed." Style="{StaticResource Detail}"/>
+            <CheckBox x:Name="EnableOptionalBackground" Content="When RAM is low, ask these background programs to close" Margin="0"/>
+            <TextBlock Text="Windows Widgets, the Xbox Game Bar helper, and the web helpers of Steam and Epic Games. YUMRAM only asks them and never forces them to close. It doesn't ask while it sees a game running, or in the mode &quot;Safe&quot;." Style="{StaticResource Detail}"/>
             <CheckBox x:Name="EnableOptionalServices" Content="Temporarily stop approved optional services (restarted when YUMRAM exits)" Style="{StaticResource Gap}"/>
           </StackPanel></Border>
           <TextBlock Text="When automatic care starts and how long it waits: Advanced." Style="{StaticResource Caption}" Margin="2,0,0,8"/>

@@ -1189,8 +1189,8 @@ function Get-YumModeHelpText {
     # 5.28.8 (group 7, part 4): what each Free RAM mode does, in plain words (was "candidates" and "passes").
     param([string]$Mode)
     switch($Mode){
-        'Safe'       { 'Safe: only programs that are clearly idle, a few at a time. Optional apps and services are never closed.' }
-        'Aggressive' { 'Aggressive: more programs at once, and approved optional apps may be closed, until your goal is reached.' }
+        'Safe'       { 'Safe: only programs that are clearly idle, a few at a time. No program is asked to close.' }
+        'Aggressive' { 'Aggressive: more programs at once, until your goal is reached.' }
         default      { 'Balanced (recommended): idle programs in small steps until your goal is reached. Protected and unknown programs are left alone.' }
     }
 }

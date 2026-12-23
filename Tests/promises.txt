@@ -208,7 +208,7 @@ DuplicatesWindowTest | UI/DiskCleanupPage.ps1 | Windows and program folders are 
 ShredProofTest ["Wipe free space" overwrites it: {0}] | UI/DiskCleanupPage.ps1 | Windows' own tool overwrites all free space three times, so recovery tools no longer find deleted files there.
 Release5273Test | UI/DiskCleanupPage.ps1 | safe - empty folders, and shortcuts, tasks and start-with-Windows entries whose program is gone.
 ShredderTest | UI/DiskCleanupPage.ps1 | shredded files are not in the Recycle Bin, and YUMRAM can't bring them back.{5} Copies in other places stay, for example in a backup, in OneDrive or in a Windows restore point.
-PromisesKeptTest | UI/MainWindow.ps1 | Optional apps and services are never closed.
+PromisesKeptTest | UI/MainWindow.ps1 | No program is asked to close.
 PromiseTrimTest | UI/MainWindow.ps1 | Protected and unknown programs are left alone.
 GamePrepTest,GameDetectionOffTest | UI/MainWindow.ps1 | Memory care leaves the game alone.
 no promise | UI/MiniBar.ps1 | Click the YUMRAM icon near the clock (it may be under the ^ arrow) to bring it back.
@@ -310,7 +310,8 @@ OnlinePlacesTest | UI/Xaml/Settings.xaml | The privacy policy says more about th
 VirusTotalTest | UI/Xaml/Settings.xaml | Then, after each scan, YUMRAM sends only the SHA-256 fingerprint of up to 8 flagged files (never the file, its name or its path) and takes off the list the ones about 70 antivirus engines all call clean.
 UpdatesAskFirstTest [Looking for updates installs nothing.] | UI/Xaml/Settings.xaml | This check itself installs nothing.
 UpdatesAskFirstTest [Switched off, YUMRAM asks for no updates by itself], UpdatesAskFirstTest [With the check switched off, only] | UI/Xaml/Settings.xaml | When off, YUMRAM asks only when you use the Updates or Health check page, or if you turned on "Update automatically while I'm away" on the Updates page.
-PromisesKeptTest | UI/Xaml/Settings.xaml | They are asked to close, never killed.
+PromisesKeptTest [Nothing in it can force a program to close.] | UI/Xaml/Settings.xaml | YUMRAM only asks them and never forces them to close.
+PromisesKeptTest [asked {4} times] | UI/Xaml/Settings.xaml | It doesn't ask while it sees a game running, or in the mode "Safe".
 no promise | UI/Xaml/Settings.xaml | What goes online, local data
 OneShareSwitchTest,CommunityGamesTest | UI/Xaml/Settings.xaml | When you tick it, YUMRAM shows the exact text first; once you say yes, new results are sent by themselves after each game, privately to the YUMRAM results server, and only combined numbers from 3 or more PCs are ever published.
 PromiseHostsTest [An address that is on no list. Put it on the privacy page first] | UI/Xaml/Settings.xaml | YUMRAM has no tracking, analytics or ads and no account.
