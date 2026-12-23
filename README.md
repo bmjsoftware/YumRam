@@ -190,7 +190,7 @@ use Aggressive mode. YUMRAM keeps trying with a back-off instead of hammering th
 </details>
 
 <details><summary><b>Does CPU care conflict with anti-cheat?</b></summary>
-No. YUMRAM never touches the game process; it only lowers background programs.
+CPU care only holds back background programs, never a game YUMRAM recognises. YUMRAM changes a game's own CPU settings only if you pick a "Game CPU priority" in Settings or make a per-game CPU profile. If the game's anti-cheat refuses that, YUMRAM doesn't try to get around it.
 </details>
 
 <details><summary><b>Something went wrong.</b></summary>
