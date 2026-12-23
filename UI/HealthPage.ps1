@@ -59,7 +59,7 @@ function Update-YumHealthView {
     $none=(Get-YumHealthNotMade -Items @($r.Items)).Count   # 5.29.3 (Q-064): said next to the score, never "All good"
     $ui.Status.Text=$(if($r.Bad){'{0} thing{1} to fix' -f $r.Bad,$(if($r.Bad -eq 1){''}else{'s'})}elseif($r.Warning){'{0} thing{1} worth a look' -f $r.Warning,$(if($r.Warning -eq 1){''}else{'s'})}elseif($none){'Nothing wrong found'}else{'All good'})
     try{ $ui.Status.Foreground=$ui.Status.TryFindResource($(if($r.Bad){'Danger'}elseif($r.Warning){'Warning'}elseif($none){'Info'}else{'Success'})) }catch{}
-    $ui.Detail.Text=('Checked {0:g}. {1}' -f [datetime]$r.Checked,$(if((Get-YumViewMode) -eq 'Simple'){'Each card has a button that opens the page that fixes it.'}else{'Click a line to see what it means and open the page that fixes it.'}))
+    $ui.Detail.Text=('Checked {0:g}. {1}' -f [datetime]$r.Checked,$(if((Get-YumViewMode) -eq 'Simple'){'Many cards have a button that takes you to the right page.'}else{'Click a line to see what it means. Many have a button that takes you to the right page.'}))
     $ui.Counts.Text=('{0} to fix  •  {1} worth a look  •  {2} good' -f $r.Bad,$r.Warning,@($r.Items | Where-Object { $_.State -eq 'Good' }).Count)+$(if($none){'  •  {0} not checked' -f $none}else{''})
     $ui.Bar.IsIndeterminate=$false; $ui.Bar.Value=100
     $ui.Details.Text=('Health score {0} ({1}) • {2} checks • {3:T}' -f $r.Score,$r.Label,@($r.Items).Count,[datetime]$r.Checked)

@@ -4,7 +4,7 @@
 # 5.21.0: one-click PC health check (what CCleaner "Health Check", Microsoft PC Manager "Health check" and Advanced
 # SystemCare's one-click scan do), built from YUMRAM's own checks: protection gaps, threat check, program / driver /
 # firmware updates, junk, free space, startup apps, Windows bloat, broken uninstall entries, virus scans, open Wi-Fi,
-# a restart waiting for updates and long uptime. Read-only: every line opens the page that fixes it.
+# a restart waiting for updates and long uptime. Read-only: many lines have a button to the right page.
 # Deliberately NOT included: "registry cleaning" - it gives no measurable speed-up and is a known cause of breakage.
 
 # 5.28.6 (GitHub #40): the background health job does not load UI\Shell.ps1, so Get-YumPageTitle is missing there and

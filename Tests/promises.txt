@@ -1,13 +1,15 @@
 # Every sentence that promises something, and the test that proves it (CEO, D-041; 5.29.3). Checked by PromisesTest.ps1.
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
+#   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 36
+# Without a test, at most: 37
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
 VpnRepairTest | Core/Admin/VpnAdmin.ps1 | The free VPN's registration server could not be reached safely, so nothing was changed.
 no promise | Core/Admin/VpnAdmin.ps1 | The tunnel service's rights are not safe:
+no promise | Core/Benchmark.ps1 | The graphics card part needs Direct3D 11, which every graphics card of the last ten years has - updating the graphics driver (Updates page) usually fixes this.
 no promise | Core/ClamAv.ps1 | Recovered after an interrupted quarantine
 QuarantineSafetyTest | Core/ClamAv.ps1 | Where this file came from is not known (it was recovered after an interrupted quarantine), so it cannot be put back.
 no promise | Core/ClamAv.ps1 | Windows did not allow it (the file is in a protected folder or in use).
@@ -25,8 +27,11 @@ no promise | Core/CpuBalance.ps1 | Nothing is hogging the CPU (PC at {0:N0}%).
 MisleadingResultsTest | Core/Defender.ps1 | Nothing was forgotten - press Undo the boost again later.
 no promise | Core/Defender.ps1 | Undo could not be confirmed:
 Release5275Test | Core/Defender.ps1 | YUMRAM turns on only the ones that almost never block normal programs or games, and Undo puts back exactly what you had.
+no promise | Core/DeviceUpdates.ps1 | Only update if you want the fixes ASUS lists on the model's BIOS page ({5}).
+no promise | Core/DeviceUpdates.ps1 | Windows' own fixes - the security ones close holes attackers use.
 no promise | Core/DeviceUpdates.ps1 | only update if ASUS lists a fix you need, and never turn the PC off while it updates.
 no promise | Core/DeviceUpdates.ps1 | winget no longer finds this program.
+no promise | Core/Diagnostics.ps1 | PC restarted or lost power unexpectedly
 no promise | Core/Diagnostics.ps1 | Undo any overclock or undervolt; check that the PC gets enough power
 no promise | Core/Diagnostics.ps1 | Undo any overclock, undervolt or XMP/EXPO memory profile if problems follow
 no promise | Core/Diagnostics.ps1 | Undo any overclock, undervolt or XMP/EXPO memory profile, then test
@@ -38,6 +43,7 @@ PromiseCleanTest | Core/DiskCleanup.ps1 | Games, saves and settings are never to
 DiskCleanupMoreTest | Core/DiskCleanup.ps1 | Only files directly in Downloads; programs inside folders (unzipped tools) are never touched.
 PromisesKeptTest | Core/DiskCleanup.ps1 | Only files older than 10 days, so an update in progress is never touched.
 DiskCleanupTest | Core/DiskCleanup.ps1 | Only files older than 7 days, so an update in progress is never touched.
+no promise | Core/DiskCleanup.ps1 | Open the folder first if you lost something.
 no promise | Core/DiskCleanup.ps1 | Programs and installers can go, so don't keep your own in this folder.
 DiskCleanupTest,TempCleanOwnFilesTest | Core/DiskCleanup.ps1 | Temporary files and web caches of apps from the Microsoft Store (Photos, Widgets, Xbox, Teams and others) - only their Temp and web-cache folders, never the apps' data or settings.
 no promise | Core/DiskCleanup.ps1 | Windows could not keep some files in the Recycle Bin and removed them for good
@@ -46,6 +52,7 @@ DiskCleanupTest | Core/DiskCleanup.ps1 | never cookies, saved passwords, history
 PromiseCleanTest | Core/DiskCleanup.ps1 | never your messages, logins, downloads, games, saves or settings.
 DiskCleanupTest | Core/DiskCleanup.ps1 | never your projects, installed packages or the pnpm store your projects link to.
 TempCleanOwnFilesTest | Core/DiskCleanup.ps1 | only file types that programs leave behind, never files from the last 24 hours or files in use.
+no promise | Core/DiskCleanup.ps1 | open the folder first if you lost something after a crash.
 DiskCleanupTest | Core/DiskCleanup.ps1 | remove the link itself, never what it points to.
 TempCleanOwnFilesTest | Core/DiskCleanup.ps1 | skipExt = file types never touched here (documents a person may have opened from an e-mail or a zip);
 no promise | Core/Dns.ps1 | Block ads and trackers in every browser and app - free, no extension, no account.
@@ -61,6 +68,8 @@ GameCpuProfilesTest | Core/GameCpuProfiles.ps1 | {0} (or another program) change
 GameWatchTest | Core/Games.ps1 | Sessions that haven't been shared yet will then never be shared.
 Release524Test | Core/HealthCheck.ps1 | On the Windows bloat page each can be set to start only when needed - Windows still starts it if something asks, and Undo puts it back.
 WindowsBloatTest | Core/HealthCheck.ps1 | Remove the apps and turn off the ads in one go on the Windows bloat page - every setting can be undone exactly; removed apps come back from the Microsoft Store.
+no promise | Core/HealthCheck.ps1 | Restart when it suits you - until then some fixes are not active.
+? | Core/HealthCheck.ps1 | The Security page explains each one and fixes most with one button.
 Release57StartupTest | Core/HealthCheck.ps1 | Turning one off is reversible.
 Release57StartupTest | Core/HealthCheck.ps1 | {0} startup app{1} safe to turn off
 no promise | Core/Intelligence.ps1 | Normal user application; no safe automatic action established
@@ -115,13 +124,15 @@ VpnAdminSafetyTest | Core/WireGuard.ps1 | YUMRAM's folder in ProgramData was mad
 ? | Core/WireGuard.ps1 | Your internet stays blocked, so nothing goes around the VPN.
 no promise | Core/WireGuard.ps1 | anyone nearby can read what is not encrypted on an open Wi-Fi.
 VirusTotalTest | Core/YumScan.ps1 | Too big to check (over 200 MB) - not read, never called clean:
-ProcessRightsTest | Core/YumScan.ps1 | Windows' own, protected ones, other accounts' and those Windows said nothing about.
+ProcessRightsTest | Core/YumScan.ps1 | Windows' sign-in program, protected programs, other accounts' programs and those Windows gave no answer about.
 QuarantineSafetyTest | Launcher/YumramLauncher.cs | , choose No and put it back on YUMRAM's Security page first.
 ? | Launcher/YumramLauncher.cs | Its file stays on this PC.
 DnsUndoTest | Launcher/YumramLauncher.cs | To go back, choose No, open YUMRAM > Security, select the DNS line and press "Undo the DNS change" first.
 WindowsBloatTest | Launcher/YumramLauncher.cs | To turn them back on, choose No, open YUMRAM > Windows bloat and press Undo first.
+no promise | Launcher/YumramLauncher.cs | What isn't saved in it is lost.
 MisleadingResultsTest | README.md | (A Defender boost from an earlier YUMRAM can still be undone on the Security page.) |
 no promise | README.md | > The installer is not code-signed yet, so Windows SmartScreen may say *"Windows protected your PC"*.
+no promise | README.md | > Watch out for fake "fixes".
 no promise | README.md | > Windows may say "Windows protected your PC" the first time you run the installer.
 GamePrepTest | README.md | A game started elsewhere is only noticed after it starts; YUMRAM says so and never calls that a preparation.
 GameCpuProfilesTest,Release5275Test | README.md | Anti-cheat refusals are reported, never bypassed.
@@ -179,6 +190,7 @@ no promise | UI/ContextMenuDialog.ps1 | YUMRAM could not read the right-click me
 no promise | UI/ContextMenuDialog.ps1 | turn it off if you never use it from the right-click menu.
 no promise | UI/DiagnosticsPage.ps1 | Gaps in a line are times YUMRAM was not running or recording was off - nothing is drawn where nothing was measured.
 no promise | UI/Dialogs.ps1 | (?i)Research completed without enough evidence to safely identify the item\.
+no promise | UI/Dialogs.ps1 | Anything not saved in it is lost.
 PromiseTrimTest | UI/Dialogs.ps1 | Free RAM now takes a few seconds and never touches what you are using.
 no promise | UI/Dialogs.ps1 | Looked up, but not sure enough to identify it safely.
 ? | UI/Dialogs.ps1 | Nothing is saved until you press Apply, and Close without Apply keeps your current settings.
@@ -285,7 +297,7 @@ Release57StartupTest | UI/Xaml/MainWindow.xaml | see what they cost in RAM and t
 no promise | UI/Xaml/MemoryReclaim.xaml | RAM nothing is using at all.
 FileGuardTest | UI/Xaml/Security.xaml | Known malware goes straight to quarantine (you can put it back).
 PromisesKeptTest | UI/Xaml/Security.xaml | When the last scan is a week old, YUMRAM runs a quick scan in the background - only on mains power, never while you play.
-ProcessRightsTest | UI/Xaml/Security.xaml | Windows' own and protected programs and those of other accounts are left out, so harmful code that is only in their memory is not found.
+ProcessRightsTest [The button says what is left out.] | UI/Xaml/Security.xaml | Windows' sign-in program, protected programs and those of other accounts are left out, so harmful code that is only in their memory is not found.
 PromiseNetworkTest | UI/Xaml/Settings.xaml | Asks GitHub for the latest release; nothing about you or your PC is sent.
 no promise | UI/Xaml/Settings.xaml | Below this nothing is changed.
 PromiseTrimTest | UI/Xaml/Settings.xaml | By itself it never takes memory from Windows, security software, drivers, your game or the app you are using.

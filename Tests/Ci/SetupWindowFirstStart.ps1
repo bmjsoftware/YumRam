@@ -71,20 +71,28 @@ function Invoke-SetupWindow([string]$exe,[string]$dir,[string]$tag){
     return $p.ExitCode
 }
 # Read while YUMRAM is writing to it (run 51207591043: ReadAllText lets nobody write, and failed when YUMRAM just did).
-function Read-Log([string]$log){ $s=New-Object IO.StreamReader((New-Object IO.FileStream($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]'ReadWrite,Delete'))); try{ return $s.ReadToEnd() }finally{ $s.Dispose() } }
+function Read-Log([string]$log){
+    # While YUMRAM writes a line, Windows refuses every reader, so this tries again for a while. Never a text that wasn't read.
+    for($i=0;$i -lt 20;$i++){
+        try{ $s=New-Object IO.StreamReader((New-Object IO.FileStream($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]'ReadWrite,Delete'))); try{ return $s.ReadToEnd() }finally{ $s.Dispose() } }
+        catch{ $why=$_.Exception.GetBaseException().Message; Start-Sleep -Milliseconds 250 }
+    }
+    throw ('YUMRAM.log not read, 20 tries: '+$why)
+}
 function Get-LogTail([string]$log,[long]$from){ if(-not (Test-Path -LiteralPath $log)){ return '' }; $all=Read-Log $log; if($from -gt $all.Length){ $from=0 }; return $all.Substring([int]$from) }
 function Wait-YumOpen([string]$dir,[long]$logFrom,[string]$tag,[int]$sec){
     # Opened = the log (written by this start) says "loading main UI" AND a visible top-level window titled "YUMRAM"
     # belongs to the YUMRAM process tree. Failed = STARTUP/BOOTSTRAP ERROR in this start's log, or time out.
-    $log=Join-Path $dir 'YUMRAM.log'; $sw=[Diagnostics.Stopwatch]::StartNew(); $r=[ordered]@{Opened=$false;Error='';Ui=$false;Window=$false;Tops=''}
+    $log=Join-Path $dir 'YUMRAM.log'; $sw=[Diagnostics.Stopwatch]::StartNew(); $r=[ordered]@{Opened=$false;Error='';Ui=$false;Window=$false;Tops=''}; $unread=''
     while($sw.Elapsed.TotalSeconds -lt $sec){ Start-Sleep -Seconds 2
-        $t=Get-LogTail $log $logFrom
+        try{ $t=Get-LogTail $log $logFrom; $unread='' }catch{ $unread=$_.Exception.Message; Say ("$tag "+$unread); continue }
         if($t -match '(STARTUP|BOOTSTRAP) ERROR[^\r\n]*'){ $r.Error=$Matches[0]; break }
         $r.Ui=($t -match 'Startup phase: loading main UI\.')
         $pids=@(Get-YumProcs $dir | ForEach-Object { [string]$_.ProcessId })
         $tops=@([CiW]::VisibleTops()); $r.Tops=($tops -join ' ; ')
         $r.Window=@($tops | Where-Object { $_ -match '^(\d+)\|YUMRAM$' -and $pids -contains $Matches[1] }).Count -gt 0
-        if($r.Ui -and $r.Window){ Start-Sleep -Seconds 5; $t=Get-LogTail $log $logFrom; if($t -match '(STARTUP|BOOTSTRAP) ERROR[^\r\n]*'){ $r.Error=$Matches[0] }else{ $r.Opened=$true }; break } }
+        if($r.Ui -and $r.Window){ Start-Sleep -Seconds 5; try{ $t=Get-LogTail $log $logFrom }catch{ $unread=$_.Exception.Message; Say ("$tag "+$unread); continue }; if($t -match '(STARTUP|BOOTSTRAP) ERROR[^\r\n]*'){ $r.Error=$Matches[0] }else{ $r.Opened=$true }; break } }
+    if($unread -and -not $r.Opened -and -not $r.Error){ $r.Error=$unread }
     Save-Screen "$tag-3-after-finish.png"
     try{ Copy-Item -LiteralPath $log -Destination (Join-Path $Out "$tag-YUMRAM.log") -Force }catch{}
     return [pscustomobject]$r

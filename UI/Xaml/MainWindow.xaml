@@ -149,7 +149,7 @@
           <Button x:Name="DiskCleanup" Style="{StaticResource NavButton}" ToolTip="Free disk space: caches and leftovers of Windows and your programs, and what is using your disk. (Ctrl+9)" AutomationProperties.Name="Disk cleanup">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xEA99;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Disk cleanup" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
-          <Button x:Name="Uninstaller" Style="{StaticResource NavButton}" ToolTip="Uninstall programs and Store apps, then clean up what they leave behind. Leftovers go to the Recycle Bin and registry entries are backed up first. (Ctrl+0)" AutomationProperties.Name="Uninstall programs">
+          <Button x:Name="Uninstaller" Style="{StaticResource NavButton}" ToolTip="Uninstall programs and Store apps, then clean up what they leave behind. Leftovers normally go to the Recycle Bin and registry entries are backed up first. (Ctrl+0)" AutomationProperties.Name="Uninstall programs">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74D;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Uninstall programs" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
           <TextBlock x:Name="NavHeadProtect" Text="Protection" Style="{StaticResource NavGroup}"/>

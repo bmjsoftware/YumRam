@@ -133,5 +133,5 @@ Assert-That ($wrong.Count -eq 0) ('Windows'' own programs that would be read: {0
 Assert-That (@(Get-Process -Name lsass).Count -ge 1 -and $no -ge 5 -and $yes -ge 1) ('Of the programs running here {0} may be read and {1} are left alone.' -f $yes,$no)
 $ls=@([Diagnostics.Process]::GetProcessesByName('lsass')); foreach($p in $ls){ Assert-That (-not [YumScan.Engine]::MemoryAllowed([int]$p.Id)) 'The real sign-in program is left out.' }
 $x=[IO.File]::ReadAllText((Join-Path $repo 'UI\Xaml\Security.xaml'))
-Assert-That ($x -match 'memory of your own running programs\. Windows'' own and protected programs and those of other accounts are left out, so harmful code that is only in their memory is not found') 'The button says what is left out.'
+Assert-That ($x -match 'memory of your own running programs\. Windows'' sign-in program, protected programs and those of other accounts are left out, so harmful code that is only in their memory is not found') 'The button says what is left out.'
 Write-Host ('ProcessRightsTest passed: {0} files, the Quick scan alone asks for the right to read memory; here {1} programs may be read, {2} are left alone.' -f $files.Count,$yes,$no)

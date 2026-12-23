@@ -281,7 +281,7 @@ function Invoke-YumOwnScan {
     try{
         $log=Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'
         $lines=@(('YUMRAM scan {0:u} - engine: {1:N0} rules, {2:N0} hashes' -f (Get-Date),$e.RuleCount,$e.HashCount),('Scanned: '+($Targets -join '; ')),('Files: {0:N0}, found: {1}, unreadable: {2}, skipped (empty or over 200 MB): {3}, unchanged since checked clean: {5:N0}, {4:N1} s' -f [int]$Shared.Files,$found.Count,$e.Errors,$e.Skipped,$sw.Elapsed.TotalSeconds,$e.CleanSkipped))
-        if($memCount -or $memLeft){ $lines+=('Memory of {0:N0} of your running programs checked. {1:N0} left alone: Windows'' own, protected ones, other accounts'' and those Windows said nothing about.' -f $memCount,$memLeft) }
+        if($memCount -or $memLeft){ $lines+=('Memory of {0:N0} of your running programs checked. {1:N0} left alone: Windows'' sign-in program, protected programs, other accounts'' programs and those Windows gave no answer about.' -f $memCount,$memLeft) }
         # 5.28.9 (#59): after a threat-database update, files checked clean before are only checked against what is new.
         try{ if($e.DeltaChecked -or $e.HashOnlyChecked -or $e.FullRechecked){ $lines+=('Checked clean before, so only checked against the threat database''s new rules ({3:N0}) and hashes: {0:N0} file(s); only against its new hashes: {1:N0}; in full again: {2:N0}.' -f $e.DeltaChecked,$e.HashOnlyChecked,$e.FullRechecked,$e.DeltaRuleCount) } }catch{}
         # 5.28.8 (#59): where the time went, summed over all workers - for support and speed work.

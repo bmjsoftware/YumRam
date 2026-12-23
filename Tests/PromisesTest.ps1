@@ -16,7 +16,7 @@ Set-StrictMode -Version Latest
 $repoRoot=Split-Path -Parent $PSScriptRoot
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
 
-$words=New-Object regex '\b(never|safe|safely|undo|undone|protected|reversible|put (it|them|everything) back|for good|no way back|random data|(recovered|brought back|bring (it|them) back)|(is|are|be|gets?) sent|uploaded|sends? nothing|nothing (else )?(is|goes|leaves)|(stays?|stay only|kept|keeps?( \w+){0,4}) (on|in) (this|your|the|its own) (PC|YUMRAM folder|folder)|no (tracking|telemetry|analytics|account)|around the VPN|keeps? blocking|(is|are|stays?) hidden|hides your|encrypted|no longer finds?|(can''t|cannot|can not) be (found|recovered))\b','IgnoreCase'
+$words=New-Object regex '\b(never|safe|safely|undo|undone|protected|reversible|put (it|them|everything) back|for good|no way back|random data|(recovered|brought back|bring (it|them) back)|(is|are|be|gets?) sent|uploaded|sends? nothing|nothing (else )?(is|goes|leaves)|(stays?|stay only|kept|keeps?( \w+){0,4}) (on|in) (this|your|the|its own) (PC|YUMRAM folder|folder)|no (tracking|telemetry|analytics|account)|around the VPN|fixes|lost|opens? the page|keeps? blocking|(is|are|stays?) hidden|hides your|encrypted|no longer finds?|(can''t|cannot|can not) be (found|recovered))\b','IgnoreCase'
 function Get-PromiseSentences{
     # Sentences of at least five words with one of the promise words.
     param([string]$Text,[switch]$All)   # -All: every sentence, for lines a person added
@@ -71,7 +71,7 @@ try{
     Assert-That ((& $see 'a.ps1') -eq 'Your files are never deleted here. | It can be undone at any time, {0}.') ('Read from PowerShell: {0}' -f (& $see 'a.ps1'))
     Assert-That ((& $see 'b.xaml') -eq 'Every change here can be undone | This one is really safe to use') ('Read from a page: {0}' -f (& $see 'b.xaml'))
     Assert-That (@(Get-ShownTexts "$own\a.ps1" -All | ForEach-Object { Get-PromiseSentences $_ -All }) -contains 'It can be undone at any time, {0}.' -and @(Get-ShownTexts "$own\b.xaml" -All | ForEach-Object { Get-PromiseSentences $_ -All }) -contains 'Second line is not one') 'A line added by a person is found without a search word.'
-    foreach($p in 'With the switch on, nothing goes around the VPN.','The kill switch keeps blocking until then.','While connected your IP is hidden from them.','Everything stays on this PC, always.','This list stays in the YUMRAM folder.','The button itself sends nothing to anyone.','The saved file is encrypted for you.','Recovery tools no longer find deleted files there.','There is no tracking in this program.'){ Assert-That (@(Get-PromiseSentences $p).Count -eq 1) ('Seen as a promise: '+$p) }
+    foreach($p in 'With the switch on, nothing goes around the VPN.','The kill switch keeps blocking until then.','While connected your IP is hidden from them.','Everything stays on this PC, always.','This list stays in the YUMRAM folder.','The button itself sends nothing to anyone.','The saved file is encrypted for you.','Recovery tools no longer find deleted files there.','There is no tracking in this program.','Each line opens the page for it.','Nothing is ever lost by this.','One click fixes all of it.'){ Assert-That (@(Get-PromiseSentences $p).Count -eq 1) ('Seen as a promise: '+$p) }
     Assert-That ((& $see 'c.cs') -eq 'We never touch "your" own files. | And this is safe for all of you.') ('Read from C#: {0}' -f (& $see 'c.cs'))
 }finally{ [IO.Directory]::Delete($own,$true) }
 

@@ -22,7 +22,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Health check" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="Everything YUMRAM checks, in one list with one score: protection, threats, program and driver updates, junk, free space, startup apps, Windows bloat and more. It only looks - each line opens the page that fixes it." ToolTipService.ShowDuration="60000"><Run Text="Everything YUMRAM checks, in one list with one score."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="Everything YUMRAM checks, in one list with one score: protection, threats, program and driver updates, junk, free space, startup apps, Windows bloat and more. It only looks - many lines have a button that takes you to the right page." ToolTipService.ShowDuration="60000"><Run Text="Everything YUMRAM checks, in one list with one score."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
 
