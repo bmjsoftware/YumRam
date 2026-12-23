@@ -71,6 +71,11 @@ try{
     }finally{$k.Close()}
     Assert-That (-not (Test-YumBloatTweakUndoable -Tweak $tw)) 'Undo record cleared after undo.'
     Assert-That (-not (Set-YumBloatTweak -Tweak $tw -Undo).Success) 'Undo with nothing saved is refused.'
+    # Q-152: the sentence for a service, WORDS-BLOAT-UNDO-LINE-QA-v1.md
+    $sv=$tw.Clone(); $sv.Name='Print Spooler'; $sv.When='Next restart (it keeps running until then)'
+    Assert-That ((Set-YumBloatTweak -Tweak $sv).Reason -ceq 'Done: Print Spooler. Takes effect: Next restart (it keeps running until then).') 'Turning it off: it does run until then.'
+    Assert-That ((Set-YumBloatTweak -Tweak $sv -Undo).Reason -ceq 'Undone: Print Spooler is back to how it was. Takes effect: Next restart.') 'After Undo nothing says that it is running.'
+    Assert-That (@(Get-YumIdleServiceTweaks | Where-Object { [string]$_.When -notin 'Next restart','Next restart (it keeps running until then)' }).Count -eq 0) 'The services on this PC use that sentence.'
 
     # 5. Whole-PC settings need administrator.
     if(-not (Test-YumIsElevated)){

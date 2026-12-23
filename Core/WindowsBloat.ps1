@@ -426,7 +426,8 @@ function Set-YumBloatTweak {
             $undoAll.Remove($Tweak.Id)
             ConvertTo-Json -InputObject $undoAll -Depth 5 | Set-Content -LiteralPath (Get-YumBloatUndoPath) -Encoding UTF8
             try{Write-YumLog ('Windows bloat: undid "{0}" (original values restored).' -f $Tweak.Name)}catch{}
-            return [pscustomobject]@{Success=$true;Reason=('Undone: {0} is back to how it was. Takes effect: {1}.' -f $Tweak.Name,$Tweak.When)}
+            # Q-152: a service that was turned off here may have stopped already, so nothing about it still running.
+            return [pscustomobject]@{Success=$true;Reason=('Undone: {0} is back to how it was. Takes effect: {1}.' -f $Tweak.Name,([string]$Tweak.When).Replace(' (it keeps running until then)',''))}
         }
     }catch{
         try{Write-YumLogException -Context ('Windows bloat setting "{0}" failed' -f $Tweak.Name) -Exception $_.Exception}catch{}
