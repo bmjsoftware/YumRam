@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 20
+# Without a test, at most: 17
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -94,7 +94,7 @@ PromiseTrimTest | Core/Scanner.ps1 | Hardware parts are protected; extras like a
 no promise | Core/Security.ps1 | Keep the recovery key somewhere safe.
 ? | Core/Security.ps1 | YUMRAM has its own free VPN - no account, no data cap - on the VPN page:
 Release526Test | Core/Security.ps1 | YUMRAM reads Windows' own list of programs on this computer that wait for connections - it never contacts or probes other computers.{0}{0}Listening on this PC:{0}{1}{0}{0}Games, Steam, Spotify and sharing apps do this for local features (Steam downloads from your other PCs, casting).
-? | Core/Security.ps1 | YUMRAM's own antivirus is built in and free, with no account:
+NoAccountTest [No account is needed for it] | Core/Security.ps1 | YUMRAM's own antivirus is built in and free, with no account:
 ? | Core/Security.ps1 | the Windows drive is encrypted, which helps keep your files private if the PC is stolen.
 Release57StartupTest | Core/Startup.ps1 | Probably safe to turn off if you do not need it the moment you sign in.
 no promise | Core/StartupDelay.ps1 | // From this run's own process handle, so it is always this program, never a later one with the same id.
@@ -267,7 +267,7 @@ PromiseTrimTest | UI/Xaml/About.xaml | By itself it never takes memory from Wind
 WindowsBloatTest | UI/Xaml/About.xaml | Cleans disk space, removes programs with their leftovers, and turns off Windows bloat (you can undo that).
 OneShareSwitchTest [Both off: never sent, never asked again.] | UI/Xaml/About.xaml | Game results are sent only if you turn on sharing.
 PromiseNetworkTest | UI/Xaml/About.xaml | Never at start-up; nothing is sent anywhere.
-? | UI/Xaml/About.xaml | No account and no ads.
+NoAccountTest [No window asks for a name, an e-mail address or a password], NoAccountTest [No window shows a web page or a picture from the internet] | UI/Xaml/About.xaml | No account and no ads.
 PromiseHostsTest [An address that is on no list. Put it on the privacy page first] | UI/Xaml/About.xaml | No tracking, analytics or ads.
 PromiseNetworkTest | UI/Xaml/About.xaml | Nothing about you or your PC is sent.
 no promise | UI/Xaml/About.xaml | What goes online and why
@@ -322,7 +322,7 @@ no promise | UI/Xaml/Settings.xaml | What goes online, local data
 OneShareSwitchTest,CommunityGamesTest | UI/Xaml/Settings.xaml | When you tick it, YUMRAM shows the exact text first; once you say yes, new results are sent by themselves after each game, privately to the YUMRAM results server, and only combined numbers from 3 or more PCs are ever published.
 PromiseHostsTest [An address that is on no list. Put it on the privacy page first] | UI/Xaml/Settings.xaml | YUMRAM has no tracking, analytics or ads and no account.
 PromisesKeptTest | UI/Xaml/Settings.xaml | YUMRAM only picks a plan Windows already has; it never changes the plans themselves.
-? | UI/Xaml/Settings.xaml | no files, no ID, no account.
+LookupSendsTest [Nothing else is sent: no files, no ID, no account.] | UI/Xaml/Settings.xaml | no files, no ID, no account.
 no promise | UI/Xaml/Startup.xaml | Every one that starts uses RAM all day, even if you never open it.
 no promise | UI/Xaml/Startup.xaml | What programs add to File Explorer's right-click menu - turn off what you never use.
 no promise | UI/Xaml/StartupInventory.xaml | Untick to show all - nothing is removed from the list.
