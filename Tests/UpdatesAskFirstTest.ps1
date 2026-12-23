@@ -47,7 +47,7 @@ function Start-YumWuInstall { [IO.File]::AppendAllText('MARK','x') }
     $script:Yum.Config['AppAutoUpdate']=$true; Invoke-Rounds 2
     Assert-That ([IO.File]::Exists($mark)) 'With the switch on, the automatic updates start (so the test would have seen them).'
 
-    # 5.29.3 (D-046): "When off, YUMRAM asks only when you open Updates or Health check."
+    # 5.29.3 (D-046): "When off, YUMRAM asks only when you use the Updates or Health check page, or if you turned on ..."
     $wait={ foreach($k in 'UpdatesBg','AppAutoBg'){ $b=$script:Yum[$k]; if($b -and $b.Handle){ [void]$b.Handle.AsyncWaitHandle.WaitOne(20000) } }; Invoke-YumUpdatesBackground }
     & $wait; $script:Yum.Config['AppAutoUpdate']=$false; Assert-That ([bool](New-YumConfigFromDefaults)['UpdatesAutoCheck']) 'The check by itself comes switched on.'
     $script:Yum.Config['UpdatesAutoCheck']=$false; Invoke-Rounds 1; [IO.File]::Delete($asked); Invoke-Rounds 6

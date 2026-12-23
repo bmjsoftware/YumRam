@@ -61,9 +61,9 @@ try{
     Assert-That (-not [bool]$c['CommunityShareResults'] -and -not [bool]$c['CommunityShareAsked']) 'Never answered: off, and the one ask still comes.'
     Assert-That (-not $c.Contains('CommunityUseShared') -and (Test-YumUseSharedResults) -and (Get-YumCommunityConfig).UseShared) 'Using shared results was on (the old default): the key goes, and the weekly file follows the update check.'
     $c['UpdateCheckEnabled']=$false; Assert-That (-not (Test-YumUseSharedResults) -and -not (Get-YumCommunityConfig).UseShared) 'Update check off: no weekly game tips file either.'
-    Assert-That ((Get-YumAboutPrivacyText) -match '^On this PC now: update checks off  •') 'About: update checks off, no game tips file mentioned.'
-    $c['UpdateCheckEnabled']=$true; Assert-That ((Get-YumAboutPrivacyText) -match 'update checks on \(with the weekly game tips file\)') 'About: the game tips file follows the update check.'
-    $c['CommunityUseShared']=$false; Assert-That ((Get-YumAboutPrivacyText) -match 'update checks on \(game tips file off\)') 'About: a kept "off" is shown.'
+    Assert-That ((Get-YumAboutPrivacyText) -match '^On this PC now: checks for a new YUMRAM off  •') 'About: checks for a new YUMRAM off, no game tips file mentioned.'
+    $c['UpdateCheckEnabled']=$true; Assert-That ((Get-YumAboutPrivacyText) -match 'checks for a new YUMRAM on \(with the weekly game tips file\)') 'About: the game tips file follows the update check.'
+    $c['CommunityUseShared']=$false; Assert-That ((Get-YumAboutPrivacyText) -match 'checks for a new YUMRAM on \(game tips file off\)') 'About: a kept "off" is shown.'
     [void]$c.Remove('CommunityUseShared')
     # c) only "Share how my games run" on -> OFF, asked again, games played so far dropped
     $c=& $mkOld $false $true $false $true $true ''

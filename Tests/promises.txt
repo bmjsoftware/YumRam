@@ -316,7 +316,7 @@ Release58CpuBalanceTest | UI/Xaml/Settings.xaml | The app you are using, your ga
 OnlinePlacesTest | UI/Xaml/Settings.xaml | The privacy policy says more about them.
 VirusTotalTest | UI/Xaml/Settings.xaml | Then, after each scan, YUMRAM sends only the SHA-256 fingerprint of up to 8 flagged files (never the file, its name or its path) and takes off the list the ones about 70 antivirus engines all call clean.
 UpdatesAskFirstTest [Looking for updates installs nothing.] | UI/Xaml/Settings.xaml | This check itself installs nothing.
-UpdatesAskFirstTest [Switched off, YUMRAM asks for no updates by itself] | UI/Xaml/Settings.xaml | When off, YUMRAM asks only when you open Updates or Health check.
+UpdatesAskFirstTest [Switched off, YUMRAM asks for no updates by itself] | UI/Xaml/Settings.xaml | When off, YUMRAM asks only when you use the Updates or Health check page, or if you turned on "Update automatically while I'm away" on the Updates page.
 PromisesKeptTest | UI/Xaml/Settings.xaml | They are asked to close, never killed.
 no promise | UI/Xaml/Settings.xaml | What goes online, local data
 OneShareSwitchTest,CommunityGamesTest | UI/Xaml/Settings.xaml | When you tick it, YUMRAM shows the exact text first; once you say yes, new results are sent by themselves after each game, privately to the YUMRAM results server, and only combined numbers from 3 or more PCs are ever published.

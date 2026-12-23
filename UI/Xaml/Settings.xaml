@@ -396,8 +396,8 @@
           <!-- 5.29.3 (D-046): the check was there before, but no page offered its switch. -->
           <TextBlock Text="Updates for your programs and drivers" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <CheckBox x:Name="UpdatesAutoCheck" Content="Look for program, driver and firmware updates by itself" Margin="0"/>
-            <TextBlock Text="On unless you turn it off. About 3 minutes after YUMRAM starts and then about every 4 hours, but not during a game, YUMRAM asks two parts of Windows which updates there are: Windows Package Manager (winget) and Windows Update. They contact their own servers, normally Microsoft's, and those see your internet address. This check itself installs nothing. When off, YUMRAM asks only when you open Updates or Health check. &quot;Update automatically while I'm away&quot; on the Updates page has its own switch." Style="{StaticResource Detail}"/>
+            <CheckBox x:Name="UpdatesAutoCheck" Content="Look for program, driver and firmware updates automatically" Margin="0"/>
+            <TextBlock Text="On unless you turn it off. About 3 minutes after YUMRAM starts and then about every 4 hours, YUMRAM asks two parts of Windows which updates there are: Windows Package Manager (winget) and Windows Update. They contact their own servers, normally Microsoft's, and those see your internet address. YUMRAM waits with this while you play a game it has noticed. This check itself installs nothing. When off, YUMRAM asks only when you use the Updates or Health check page, or if you turned on &quot;Update automatically while I'm away&quot; on the Updates page." Style="{StaticResource Detail}"/>
           </StackPanel></Border>
           <TextBlock Text="Game results" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>

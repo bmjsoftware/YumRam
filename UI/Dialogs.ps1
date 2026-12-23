@@ -1173,7 +1173,7 @@ function Get-YumAboutPrivacyText {
     # 5.28.9: the weekly game tips file has no switch of its own; it follows the update check (Test-YumUseSharedResults).
     $upd=& $on 'UpdateCheckEnabled' $true
     $tips=''; try{ if($upd -eq 'on'){ $tips=$(if(Test-YumUseSharedResults){' (with the weekly game tips file)'}else{' (game tips file off)'}) } }catch{}
-    return ('On this PC now: update checks {0}{1}  •  looking for program and driver updates {4}  •  looking up unknown programs online {2}  •  sharing your game results {3}.' -f $upd,$tips,(& $on 'EnableOnlineResearch' $false),(& $on 'CommunityShareResults' $false),(& $on 'UpdatesAutoCheck' $true))
+    return ('On this PC now: checks for a new YUMRAM {0}{1}  •  looking for program and driver updates {4}  •  looking up unknown programs online {2}  •  sharing your game results {3}.' -f $upd,$tips,(& $on 'EnableOnlineResearch' $false),(& $on 'CommunityShareResults' $false),(& $on 'UpdatesAutoCheck' $true))
 }
 
 function Test-YumTipsTurnedOff {

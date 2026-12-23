@@ -204,9 +204,10 @@
   sent if you chose to share them. It also said a game's desktop shortcut is never changed, though YUMRAM changes it when
   you ask for that. Windows bloat said it never touches Edge, Windows Update or services; it never removes them, but it can
   change some of their settings when you choose to. Each sentence like these is now on a list with the test that proves it.
-- **Identifying programs no longer contacts Microsoft.** "Identify my programs" said "offline", but it also asked Windows
+- **Identifying programs no longer uses winget.** "Identify my programs" said "offline", but it also asked Windows
   Package Manager (winget) for its list, and winget contacted Microsoft's servers, even with "Look up unknown programs
-  online" off. YUMRAM no longer uses winget for this. With that switch off, everything is checked on your PC only.
+  online" off. YUMRAM no longer uses winget for this. With that switch off, YUMRAM looks nothing up online when it
+  identifies programs.
 - **A switch for the update check of your programs and drivers.** YUMRAM looks for these updates about 3 minutes after it
   starts and then about every 4 hours, and no page offered a way to turn that off. Settings > Privacy and data now has the
   switch and says what is contacted. It stays on unless you turn it off, and the check installs nothing. Settings and

@@ -40,4 +40,4 @@ $other=@{EnableOptionalBackground='two settings together';EnableOptionalServices
 $boxes=@([regex]::Matches($xaml,'<CheckBox\b[^>]*?x:Name="(\w+)"') | ForEach-Object { $_.Groups[1].Value }); Assert-That ($boxes.Count -ge 20) ('Switches found: {0}' -f $boxes.Count)
 $missing=@($boxes | Where-Object { $_ -notin $script:YumSettingsSwitches -and -not $other.ContainsKey($_) }); Assert-That (-not $missing.Count) ('Not put back by Reset: {0}' -f ($missing -join ', '))
 Assert-That ($dlg -match '\$loadDefaults=\{param\(\$u\) Set-YumSettingsDefaults -Ui \$u \}' -and $dlg -match '\$State\.LoadDefaults \$u') 'The Reset button uses it.'
-'SettingsResetTest passed: Reset puts back what YUMRAM comes with, and never turns an online feature on.'
+'SettingsResetTest passed: Reset puts back what YUMRAM comes with, and never turns online look-ups or sharing on.'
