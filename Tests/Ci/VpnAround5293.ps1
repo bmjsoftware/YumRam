@@ -50,12 +50,16 @@ function Stop-Watch([string]$Case){
     # Everything that left the cards: protocol, where to, how many. Read from the monitor's own text form.
     $f=Join-Path $Out "$Case.etl"; $t=Join-Path $Out "$Case-packets.tmp"; [void](Invoke-Native { pktmon.exe stop }); $o=Invoke-Native { pktmon.exe etl2txt $f --out $t }
     if(-not [IO.File]::Exists($t)){ throw ('pktmon wrote no text: '+($o -join ' ')) }
-    $sent=New-Object Collections.Generic.List[object]; $tx=$false; $all=0; $odd=0
+    $sent=New-Object Collections.Generic.List[object]; $tx=$false; $at='?'; $all=0; $odd=0
     foreach($l in [IO.File]::ReadLines($t)){
-        if($l -match 'Direction (Tx|Rx)'){ $tx=($Matches[1] -eq 'Tx') }
+        if($l -match 'Direction (Tx|Rx)'){ $tx=($Matches[1] -eq 'Tx'); $at=$(if($l -match '(\d\d:\d\d:\d\d\.\d{3})'){$Matches[1]}else{'?'}) }
         if(-not $tx -or $l -notmatch 'ethertype IPv[46]'){ continue }
         $all++
-        if($l -notmatch 'length \d+: (?:\([^)]*\) )?(?:IP6? )?(?<s>[0-9a-fA-F:.]+) > (?<d>[0-9a-fA-F:.]+?): (?<r>.*)$'){ $odd++; continue }
+        if($l -notmatch 'length \d+: (?:\([^)]*\) )?(?:IP6? )?(?<s>[0-9a-fA-F:.]+) > (?<d>[0-9a-fA-F:.]+?): (?<r>.*)$'){
+            $odd++   # its shape only: every address, port and number of the connection is taken out
+            if($odd -le 6){ Say ('{0}: not readable, {1}: {2}' -f $Case,$at,((($l -replace '^.*?ethertype','ethertype') -replace '\d+\.\d+\.\d+\.\d+(\.\d+)?','<addr>' -replace '(?i)[0-9a-f]{0,4}(:[0-9a-f]{0,4}){3,}(\.\d+)?','<addr>' -replace '(seq|ack|ecr|val) [\d:]+','$1 #') -replace '0x[0-9a-fA-F]{5,}','#')) }
+            continue
+        }
         $d=$Matches['d']; $s=$Matches['s']; $r=$Matches['r']; $dp=''; $sp=''
         if($d -match '^(\d+\.\d+\.\d+\.\d+)(?:\.(\d+))?$'){ $d=$Matches[1]; $dp=[string]$Matches[2] }elseif($d -match '^([0-9a-fA-F:]+)\.(\d+)$'){ $d=$Matches[1]; $dp=$Matches[2] }
         if($s -match '^(\d+\.\d+\.\d+\.\d+)(?:\.(\d+))?$'){ $sp=[string]$Matches[2] }elseif($s -match '\.(\d+)$'){ $sp=$Matches[1] }
@@ -68,7 +72,7 @@ function Stop-Watch([string]$Case){
         $flags=$(if($r -match '^Flags \[([^\]]*)\]'){$Matches[1]}else{''}); $data=$(if($r -match 'length (\d+)\s*$' -or $r -match 'length (\d+)'){[int]$Matches[1]}else{-1})
         # Said: a new connection, or anything with content (or a length that could not be read). Closing: an old TCP connection's empty packet.
         $said=($kind -ne 'tcp' -or $data -ne 0 -or $flags -match 'S')
-        $sent.Add([pscustomobject]@{Kind=$kind;To=$d;Port=$dp;From=$sp;Free=$free;Flags=$flags;Data=$data;Said=$said;What=$what})
+        $sent.Add([pscustomobject]@{Kind=$kind;To=$d;Port=$dp;From=$sp;Free=$free;Flags=$flags;Data=$data;Said=$said;What=$what;At=$at})
     }
     [IO.File]::Delete($t); [IO.File]::Delete($f)
     Say ('{0}: {1} packets left the card, {2} of them not readable, {3} allowed ones ({4})' -f $Case,$all,$odd,@($sent | Where-Object Free).Count,(@($sent | Where-Object Free | Group-Object Free | ForEach-Object { $_.Name+' '+$_.Count }) -join ', '))
@@ -188,6 +192,8 @@ try{
         Check ($rec[$c].Odd -eq 0) ("${c}: every packet that left could be read") ('{0} could not' -f $rec[$c].Odd)
         Check ($new.Count -eq 0) ("${c}: Windows' and GitHub's own programs open no new connection past the VPN") ('{0} packets; {1}' -f $new.Count,(Get-Kinds $new))
         Check ($loud.Count -eq 0) ("${c}: their connections from before the VPN send no content past it") ('{0} packets; {1}' -f $loud.Count,(Get-Kinds $loud))
+        # what such a connection did, in order: time, TCP flags, bytes of content
+        foreach($g in @($loud | Group-Object To,From | Select-Object -First 4)){ $x=$g.Group[0]; Say ('{0}: that connection (port {1}): {2}' -f $c,$x.Port,((@($rest | Where-Object { $_.To -eq $x.To -and $_.From -eq $x.From } | Select-Object -First 10 | ForEach-Object { '{0} {1} {2}' -f $_.At,$_.Flags,$_.Data }) -join ' ; '))) }
         Say ("NOTE ${c}: closing packets of connections from before the VPN, without content: {0}; {1}" -f @($rest | Where-Object { -not $_.Said }).Count,(Get-Kinds @($rest | Where-Object { -not $_.Said })))
     }
 }catch{ Check $false 'the test ran to its end' $_.Exception.Message }
