@@ -1,0 +1,56 @@
+# YUMRAM QA (23 Dec 2026, Q-131 / D-048): updating a published 5.29.0 whose window clock stands still, through Scoop and through
+# the updater's own hand-over. GitHub's machines only, read-only rights, no repository secrets, nothing published but logs and pictures.
+name: qa-stuck-update
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/stuck-update' ]
+permissions:
+  contents: read
+env:
+  APP_COMMIT: ca70e9dd3594bc3ef696780f51602493c36e21b5
+jobs:
+  test:
+    name: ${{ matrix.case }}-${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [ Scoop, Updater ]
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.APP_COMMIT }}
+          path: app
+      - name: Build the new version from that commit
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File app\Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\build"
+          if($LASTEXITCODE){ throw 'the build failed' }
+          $v=([IO.File]::ReadAllText('app\VERSION')).Trim(); $z=Join-Path $env:RUNNER_TEMP "build\YUMRAM-$v.zip"
+          if(-not (Test-Path -LiteralPath $z)){ throw 'no zip after the build' }
+          "NEWZIP=$z" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
+          "NEWVERSION=$v" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
+      - name: Update a 5.29.0 that stands still
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/StuckUpdate5290.ps1 -Out "$env:RUNNER_TEMP/qa" -Zip "$env:NEWZIP" -NewVersion "$env:NEWVERSION" -Case ${{ matrix.case }}
+          exit $LASTEXITCODE
+      - name: Keep the pictures and the text result (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stuck-update-${{ matrix.case }}-${{ matrix.os }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/*.png
+            ${{ runner.temp }}/qa/stuck-update.txt
