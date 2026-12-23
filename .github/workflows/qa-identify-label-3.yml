@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_COMMIT: d283f386e1cd63ae821c9377d44ad2ed46d3b19f
+  APP_COMMIT: 33ec706e5dc994978d16db1d5f75e16602ad4002
 jobs:
   test:
     name: ${{ matrix.name }}
