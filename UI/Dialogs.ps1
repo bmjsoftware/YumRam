@@ -2990,7 +2990,7 @@ function Show-YumMemoryReclaim {
                 $State.LastGain.Text='—'
                 $State.Summary.Text='No reclaim yet - press Free RAM now to see what YUMRAM takes back.'
                 $State.Measurement.Text='The Center intentionally does not scan processes just to open this window.'
-                $State.Footer.Text='Free RAM now takes a few seconds and never touches what you are using.'
+                $State.Footer.Text='Free RAM now takes a few seconds. It leaves alone the process whose window is in front.'
                 return
             }
             if($rebuild){foreach($row in @($view.Rows)){[void]$State.Items.Items.Add($row)}}

@@ -425,7 +425,7 @@
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <Button x:Name="FreeRam" Content="Free RAM now" Style="{StaticResource PrimaryButton}" MinHeight="36" Margin="0,0,8,0"
-                            ToolTip="Takes back memory that idle programs are not using. Protected programs, the window you are using and games are never touched."/>
+                            ToolTip="Takes back memory that idle programs are not using. Protected programs, the process whose window is in front and games YUMRAM recognises are left alone."/>
                     <Button x:Name="DeepReclaim" Grid.Column="1" Content="Deep" MinHeight="36" Padding="14,4"
                             ToolTip="Deep reclaim: Free RAM now, plus emptying Windows' memory cache (needs administrator). Programs may feel slower for a few seconds. Skipped while a game runs."/>
                   </Grid>
@@ -525,7 +525,7 @@
 
               <!-- 5.8/5.11: CPU care -->
               <Border Style="{StaticResource Card}" Margin="0,0,0,12" Padding="16,14"
-                      ToolTip="When the PC is busy and a background program hogs the CPU, YUMRAM briefly lowers that program's priority so the app you are using stays smooth. It is put back as soon as it calms down. The app you are using and your game are never touched.">
+                      ToolTip="When the PC is busy and a background program hogs the CPU, YUMRAM briefly lowers that program's priority so the app you are using stays smooth. It is put back as soon as it calms down. The program whose window is in front and a game YUMRAM recognises are left alone.">
                 <StackPanel>
                   <DockPanel Margin="0,0,0,6">
                     <CheckBox x:Name="CpuBalanceToggle" DockPanel.Dock="Right" Content="On" VerticalAlignment="Center" AutomationProperties.Name="CPU balance"/>

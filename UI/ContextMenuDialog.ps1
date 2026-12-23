@@ -20,7 +20,7 @@ function Get-YumMenuEffectText {
     }else{
         '"{0}" disappears from the menu when you right-click ({1}). The program itself is not changed and still opens normally.' -f $Entry.Label,$where
     }
-    if($Entry.Missing){ $t='The program behind it is not on this PC any more - a leftover. Safe to turn off. '+$t }
+    if($Entry.Missing){ $t='YUMRAM didn''t find the program behind it. It may be a leftover, or on a drive that isn''t connected. You can turn the entry on again here. '+$t }
     if($Entry.Off){ $t='It is turned off now. Turn on puts it back exactly as it was.' }
     return $t
 }
@@ -31,7 +31,7 @@ function Update-YumMenuDetails {
     if($null -eq $e){ $ui.ExplainTitle.Text='Click an entry'; $ui.ExplainSub.Text=''; $ui.ExplainBody.Visibility='Collapsed'; return }
     $ui.ExplainTitle.Text=[string]$e.Label
     $ui.ExplainSub.Text=('{0}  •  {1}' -f $e.Publisher,$(if($e.Kind -eq 'Handler'){'menu add-on'}else{'menu command'}))
-    $ui.ExplainAdvice.Text=$(if($e.Missing){'Turn it off: the program is gone, so this entry is left over.'}elseif($e.Off){'Hidden from your right-click menu.'}else{'Your call: turn it off if you never use it from the right-click menu.'})
+    $ui.ExplainAdvice.Text=$(if($e.Missing){'Your call: YUMRAM didn''t find the program behind it, so it may be a leftover.'}elseif($e.Off){'Hidden from your right-click menu.'}else{'Your call: turn it off if you never use it from the right-click menu.'})
     $ui.ExplainEffect.Text=Get-YumMenuEffectText -Entry $e
     $ui.ExplainPath.Text=('{0}{1}' -f $e.File,$(if($e.Kind -eq 'Handler'){"`nAdd-on class "+$e.Clsid}else{"`nCommand "+$e.Key}))
     $ui.Toggle.Content=$(if($e.Off){'Turn on'}else{'Turn off'})

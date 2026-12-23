@@ -144,7 +144,7 @@ We never ask anyone to type a command in a comment, a reply or a message. Comman
 | **Available vs Free** | Available = Free + Standby cache. Deep reclaim empties the cache, so Windows' *Free* jumps by GBs — YUMRAM reports the real Available gain and tells you the difference. |
 | **CPU care** | Gentle = Below Normal priority for a background hog. Balanced = also keeps it off some whole cores while you use an app (games: within 1 s) and undoes that if your app did not get more CPU. Strong = Windows Efficiency mode (Idle priority + EcoQoS). Everything is undone when the program calms down. |
 | **Never trimmed** | Windows core processes, what YUMRAM recognises as security software, a driver or a game, the process whose window is in front, and anything unidentified. One exception, only when you press it: Deep reclaim as administrator empties every program's memory once, also programs with the rule "Never trim this program", but not while a game runs. Nothing is lost; programs can feel slower for a few seconds. |
-| **Never held back** | CPU care never slows down Windows' core processes and services, Microsoft Defender, your game or the program you are using. |
+| **Never held back** | CPU care doesn't slow down Windows services, the core Windows processes it knows, Microsoft Defender, the program whose window is in front, or a game YUMRAM recognises. |
 
 Measured on a Ryzen 7 4800H laptop: a simulated 8-thread game next to a 32-thread background hog ran at
 **11 FPS** with nothing, **131–135 FPS** with priority alone and **147–152 FPS** with CPU care Balanced
@@ -191,7 +191,7 @@ use Aggressive mode. YUMRAM keeps trying with a back-off instead of hammering th
 </details>
 
 <details><summary><b>Does CPU care conflict with anti-cheat?</b></summary>
-No. YUMRAM never touches the game process; it only lowers background programs.
+CPU care only holds back background programs, never a game YUMRAM recognises. YUMRAM changes a game's own CPU settings only if you pick a "Game CPU priority" in Settings or make a per-game CPU profile. If the game's anti-cheat refuses that, YUMRAM doesn't try to get around it.
 </details>
 
 <details><summary><b>Something went wrong.</b></summary>

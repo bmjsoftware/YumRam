@@ -306,7 +306,7 @@
           <TextBlock Text="CPU care" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <CheckBox x:Name="CpuBalanceEnabled" Content="Keep the app I am using smooth when a background program hogs the CPU" Margin="0"/>
-            <TextBlock Text="The busy background program is briefly lowered and put back as soon as it calms down. The app you are using, your game, Windows and services are never touched. Works with or without memory care." Style="{StaticResource Detail}" Margin="0,3,90,20"/>
+            <TextBlock Text="The busy background program is briefly lowered and put back as soon as it calms down. The program whose window is in front, a game YUMRAM recognises, Windows' core processes and services are left alone. Works with or without memory care." Style="{StaticResource Detail}" Margin="0,3,90,20"/>
             <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="How strong" Style="{StaticResource RowLabel}"/>
                 <TextBlock Text="Gentle: it waits its turn. Balanced (recommended): also keeps it off part of the CPU and undoes that if it did not help. Strong: Windows' Efficiency mode, steps in sooner - best on battery." Style="{StaticResource RowHint}"/></StackPanel>

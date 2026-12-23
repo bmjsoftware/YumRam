@@ -156,7 +156,7 @@ Test-Plain 'Shipped words (no lookup jargon)' {
     Assert-That ($hits.Count -eq 0) ("Shown words that should be plain:`n" + ($hits -join "`n"))
     # The words QA found, one by one (What's on my PC).
     $ix=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Intelligence.xaml')); $dx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
-    foreach($w in 'Checking now','Will retry','Already known','Identified','Not identified','Never touched','All items'){ Assert-That ($ix -match ('<ComboBoxItem Content="{0}" Tag="' -f $w)) ("The Show list says ""{0}"" like its card." -f $w) }
+    foreach($w in 'Checking now','Will retry','Already known','Identified','Not identified','Left alone','All items'){ Assert-That ($ix -match ('<ComboBoxItem Content="{0}" Tag="' -f $w)) ("The Show list says ""{0}"" like its card." -f $w) }
     Assert-That ($ix -notmatch 'researched automatically|online search only corroborates|Saved knowledge refreshes' -and $ix -match 'Expander Header="Details"' -and $ix -match 'Content="Look this item up again"') 'The page intro, the help text and the details box speak plainly.'
     Assert-That ($dx -notmatch 'classified records|manual retry queued|identity evidence|optional corroboration|Use Run Scan|Press Run Scan|Run Scan checks|research application failed|Starting queued manual|Manual research started|Researching unknown items') 'The status lines speak plainly and name the Identify programs button.'
     Assert-That ($dx -match "\('Saved on this PC $([char]0x2022) \{0:N0\} programs' -f" -and $dx -match 'Lookup finished') 'Saved programs and finished lookups in the page''s words.'

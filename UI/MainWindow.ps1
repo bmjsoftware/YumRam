@@ -486,7 +486,7 @@ function Update-YumGameCard {
         $user=[double]$script:Yum.Config.MinimumAvailableGB; $openNote=Get-YumGameOpenNote -Session $live
         if($openNote){ $info=$openNote }
         elseif($null -ne $live['GoalGB'] -and [double]$live['GoalGB'] -lt $user){ $info=('Game goal {0:N1} GB free while you play (normally {1:N1} GB) - what this PC reaches with the game running. YUMRAM tops up at most every few minutes and leaves the game alone.' -f [double]$live['GoalGB'],$user) }
-        elseif($null -ne $live['GoalGB']){ $info=('Your goal ({0:N1} GB) still fits with the game running. The game is never touched.' -f $user) }
+        elseif($null -ne $live['GoalGB']){ $info=('Your goal ({0:N1} GB) still fits with the game running. Memory care leaves the game alone.' -f $user) }
         elseif($null -eq $script:Yum.TelemetryTimer){ $info='YUMRAM noticed your game. Automatic care is off, so it frees no memory by itself.' }   # Q-019
         else { $info='Game just started - measuring what free RAM this PC reaches with it running…' }
         $advice=@(Get-YumGameSessionAdvice -Session $live)
