@@ -89,7 +89,7 @@ try{
     foreach($n in 'Reload','Items','Empty','ExplainTitle','ExplainSub','ExplainAdvice','ExplainBody','ExplainEffect','ExplainPath','Toggle','OpenLocation','Close','RestartExplorer','Details'){ Assert-That ($null -ne $w.FindName($n)) "The window has $n." }
     $st=@{Ui=@{}}; foreach($n in 'ExplainTitle','ExplainSub','ExplainAdvice','ExplainBody','ExplainEffect','ExplainPath','Toggle','OpenLocation','Items'){ $st.Ui[$n]=$w.FindName($n) }
     $row=ConvertTo-YumMenuRow $h[0]; $st.Ui.Items.ItemsSource=@($row); $st.Ui.Items.SelectedItem=$row; Update-YumMenuDetails -State $st
-    Assert-That ([string]$st.Ui.Toggle.Content -eq 'Turn off' -and [string]$st.Ui.ExplainEffect.Text -match 'leftover' -and [string]$st.Ui.ExplainAdvice.Text -match 'Turn it off') 'A leftover add-on is explained and the button says Turn off.'
+    Assert-That ([string]$st.Ui.Toggle.Content -eq 'Turn off' -and [string]$st.Ui.ExplainEffect.Text -clike 'YUMRAM didn''t find the program behind it. It may be a leftover, or on a drive that isn''t connected. You can turn the entry on again here. *' -and [string]$st.Ui.ExplainAdvice.Text -ceq 'Your call: YUMRAM didn''t find the program behind it, so it may be a leftover.') 'A leftover add-on is explained and the button says Turn off.'
     Write-Host ('ContextMenuTest passed ({0} entries on this PC; all-users command tested: {1}).' -f @($all).Count,$machineNote)
 }finally{
     foreach($p in @($verbKey,$handlerKey,$classKey)){ try{ $cu.DeleteSubKeyTree($p,$false) }catch{} }
