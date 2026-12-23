@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 29
+# Without a test, at most: 22
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -68,7 +68,7 @@ GameWatchTest | Core/Games.ps1 | Sessions that haven't been shared yet will then
 Release524Test | Core/HealthCheck.ps1 | On the Windows bloat page each can be set to start only when needed - Windows still starts it if something asks, and Undo puts it back.
 WindowsBloatTest | Core/HealthCheck.ps1 | Remove the apps and turn off the ads in one go on the Windows bloat page - every setting can be undone exactly; removed apps come back from the Microsoft Store.
 no promise | Core/HealthCheck.ps1 | Restart when it suits you - until then some fixes are not active.
-? | Core/HealthCheck.ps1 | The Security page explains each one and fixes most with one button.
+ProtectionGapsTest [Each protection gap is explained and says what to do: ] | Core/HealthCheck.ps1 | The Security page explains each one and says what to do.
 Release57StartupTest | Core/HealthCheck.ps1 | Turning one off is reversible.
 Release57StartupTest | Core/HealthCheck.ps1 | {0} startup app{1} safe to turn off
 no promise | Core/Intelligence.ps1 | Normal user application; no safe automatic action established
@@ -146,10 +146,10 @@ OneShareSwitchTest [Both off: never sent, never asked again.] | README.md | Game
 GamePowerModeTest | README.md | It is also undone after a crash, and changes nothing on battery unless you choose to.
 GamePrepTest | README.md | It never touches the game, its launcher, voice chat, overlays or anti-cheat, and treats programs it cannot identify as protected.
 PromiseHostsTest,StartupInventoryTest | README.md | It only looks, never changes anything, and says when a category could only be partly read.
-? | README.md | It sends nothing about you and does not depend on sharing.
+PromiseNetworkTest,OneShareSwitchTest | README.md | It sends nothing about you and does not depend on sharing.
 LeftoverCleanupTest | README.md | Leftovers of removed programs* (started by you, never automatic) finds what programs uninstalled earlier — also without YUMRAM — left behind:
-? | README.md | Nothing is closed and nothing is lost; the program pages back in what it needs.
-? | README.md | Nothing is lost; programs can feel slower for a few seconds.
+TrimKeepsDataTest [Nothing is closed and nothing is lost when memory is taken back.] | README.md | Nothing is closed and nothing is lost; the program pages back in what it needs.
+TrimKeepsDataTest [Nothing is lost when Deep reclaim empties every program] | README.md | Nothing is lost; programs can feel slower for a few seconds.
 LeftoverCleanupTest | README.md | One tick box in the uninstall question (*Also remove the safe leftovers*, on by default) removes its program folder, shortcuts and start entries as soon as Windows confirms it is gone; settings, saves and documents are listed for you to decide.
 GameCpuProfilesTest | README.md | Priority is unchanged by default, High asks first and Real-time is never used.
 WindowsBloatTest | README.md | Store, Edge, Windows Update and Defender are never removed; every setting can be undone exactly; removed apps can be installed again from the Microsoft Store, but what was saved inside an app is deleted with it (YUMRAM says so first).
@@ -287,13 +287,14 @@ PromiseHostsTest | UI/Xaml/GameLaunches.xaml | Your launcher is never changed.
 no promise | UI/Xaml/Intelligence.xaml | Nothing is being checked right now.
 LookRemovesNothingTest [Leftovers of removed programs] | UI/Xaml/Leftovers.xaml | Nothing is removed until you choose.
 UninstallerTest | UI/Xaml/Leftovers.xaml | double-click one to put it back.
+IdentifyOfflineTest [With the online switch off, identifying programs never starts winget.] | UI/Xaml/MainWindow.xaml | It goes online only if "Look up unknown programs online" is on.
 PromiseTrimTest,Release58CpuBalanceTest | UI/Xaml/MainWindow.xaml | It is protected while it runs.
 GameDetectionOffTest | UI/Xaml/MainWindow.xaml | Never trim the active game
-? | UI/Xaml/MainWindow.xaml | Nothing is changed or removed.
+ScanChangesNothingTest [Identifying programs only reads: nothing is changed or removed.] | UI/Xaml/MainWindow.xaml | Nothing is changed or removed.
 PromiseTrimTest | UI/Xaml/MainWindow.xaml | Protected programs, the window you are using and games are never touched.
 Release58CpuBalanceTest | UI/Xaml/MainWindow.xaml | The app you are using and your game are never touched.
 no promise | UI/Xaml/MainWindow.xaml | Works even when YUMRAM is hidden in the tray.
-? | UI/Xaml/MainWindow.xaml | Your last 20 game sessions are kept on this PC, even when you don't share results.
+GameNotSharedTest [With sharing off the last 20 game sessions are kept on this PC] | UI/Xaml/MainWindow.xaml | Your last 20 game sessions are kept on this PC, even when you don't share results.
 Release57StartupTest | UI/Xaml/MainWindow.xaml | see what they cost in RAM and turn them off safely.
 no promise | UI/Xaml/MemoryReclaim.xaml | RAM nothing is using at all.
 FileGuardTest | UI/Xaml/Security.xaml | Known malware goes straight to quarantine (you can put it back).
@@ -310,7 +311,7 @@ SettingsAboutLayoutTest [Nothing is saved before Apply: not by a change, not by 
 OneShareSwitchTest,ReportCheckTest | UI/Xaml/Settings.xaml | Of these, only what you choose to share (your game results) or put in a report yourself is sent.
 PromiseNetworkTest | UI/Xaml/Settings.xaml | Once a week it also downloads a public file of game tips from other players (nothing about you is sent).
 Release58CpuBalanceTest | UI/Xaml/Settings.xaml | Programs CPU balance never holds back
-? | UI/Xaml/Settings.xaml | Settings, logs, statistics and learned data are kept in the YUMRAM folder on this PC.
+DataPlacesTest [YUMRAM keeps its data in the YUMRAM folder, the VPN in ProgramData] | UI/Xaml/Settings.xaml | Settings, logs, statistics and learned data are kept in the YUMRAM folder on this PC.
 Release58CpuBalanceTest | UI/Xaml/Settings.xaml | The app you are using, your game, Windows and services are never touched.
 PromiseHostsTest | UI/Xaml/Settings.xaml | The privacy policy lists every one, what it contacts and what is sent.
 VirusTotalTest | UI/Xaml/Settings.xaml | Then, after each scan, YUMRAM sends only the SHA-256 fingerprint of up to 8 flagged files (never the file, its name or its path) and takes off the list the ones about 70 antivirus engines all call clean.

@@ -46,7 +46,7 @@ if($sys.Count -gt 0){
 
 # WinGet inventory loads once and gives exact matches.
 if(Get-Command winget.exe -ErrorAction SilentlyContinue){
-    $script:YumResearchWinGetInventory=$null
+    $script:YumResearchWinGetInventory=$null; $script:Yum.Config.EnableOnlineResearch=$true   # in memory only; winget is asked only with the switch on (IdentifyOfflineTest)
     $inv=Get-YumWinGetInventory
     if($inv.Count -lt 5){throw "WinGet inventory parsed only $($inv.Count) entries."}
     $first=$inv[0]

@@ -72,6 +72,11 @@ try{
     Add-YumGameSessionRecord -Record $one; Assert-That ($y.GameSessionLast -eq $one -and @(Read-YumJsonList -Path $all | Where-Object Name -eq 'Made Up').Count -eq 1) 'The same session twice is one entry.'
     & $new -Local $true; [void](Save-YumRunningGame); $y.GameSession=$null; [void](Restore-YumRunningGame)
     Assert-That (@(Get-YumGameSessionsForSharing).Count -eq 3 -and @(Get-YumGameSessionsKeptHere).Count -eq 1) 'A game that is never shared stays that way.'
+    # D-041: "Your last 20 game sessions are kept on this PC, even when you don't share results."
+    $shareWas=$c['CommunityShareResults']; $c['CommunityShareResults']=$false; [void](Remove-YumGameSessions)
+    foreach($i in 1..25){ $g=$one.PSObject.Copy(); $g.Name='Game '+$i; $g.Started=(Get-Date).AddDays(-40+$i).ToString('o'); Add-YumGameSessionRecord -Record $g }
+    $l=@(Read-YumJsonList -Path $all | ForEach-Object { [string]$_.Name }); Assert-That (($l -join ',') -eq ((6..25 | ForEach-Object { 'Game '+$_ }) -join ',') -and -not (Get-YumCommunityConfig).ShareResults) ('With sharing off the last 20 game sessions are kept on this PC ({0}).' -f $l.Count)
+    $c['CommunityShareResults']=$shareWas
     & $new; [void](Save-YumRunningGame); Assert-That ([bool](Remove-YumGameSessions).Success -and -not (Test-Path -LiteralPath $run) -and -not (Test-Path -LiteralPath $all)) '"Delete saved game sessions" takes it too.'
     $y.GameSession['NextKeep']=$null; [void](Save-YumRunningGame); $c.AutoDetectGames=$false
     Assert-That (-not (Save-YumRunningGame -Now (Get-Date).AddMinutes(5))) 'Detecting off: nothing more is written.'

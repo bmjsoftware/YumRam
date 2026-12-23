@@ -457,6 +457,8 @@ function Get-YumWinGetInventory {
     # process per researched item (~3.5 s each). Parsed from the fixed-width table by header columns.
     # Get-Variable instead of a direct read: under StrictMode an unset script variable throws, which the
     # caller's try/catch turned into "no WinGet evidence" without any error.
+    # 5.29.3 (D-041): only with "Look up unknown programs online" on: winget contacts Microsoft's servers when it lists programs.
+    if($null -eq $script:Yum.Config -or -not [bool]$script:Yum.Config.EnableOnlineResearch){return ,(New-Object System.Collections.Generic.List[object])}
     $existing=Get-Variable -Scope Script -Name YumResearchWinGetInventory -ValueOnly -ErrorAction SilentlyContinue
     if($null -ne $existing){return ,$existing}
     $inv=New-Object System.Collections.Generic.List[object]
