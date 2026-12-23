@@ -37,6 +37,9 @@ Assert-That ($p.UsedFor -match 'printers' -and $w.UsedFor -ceq '' -and $w.Text -
 Assert-That ((Get-YumPurpose -Name 'zzqq-b' -Publisher 'Microsoft Corporation').Text -ceq 'Made by Microsoft Corporation.' -and (Get-YumPurpose -Name 'zzqq-c' -Publisher 'Zzqq Inc.').Text -ceq 'Made by Zzqq Inc.') 'Only the maker is known.'
 foreach($d in $script:YumPurposeDevices){ Assert-That ($d.U -notmatch '(?i)optional|keep it|turn (it )?off|not needed') ('No advice under "What is it for?": {0}' -f $d.U) }
 Assert-That ((Get-YumPurpose -Name 'qa20' -Description 'Diagnostics and feedback').UsedFor -ceq 'sending usage or crash reports to the maker' -and (Get-YumPurpose -Name 'qa21' -Description 'Visual C++ Redistributable').UsedFor -ceq 'other apps need it to run (a shared building block)') 'The two endings are gone.'
+# D-047 addendum 18: no description on "What's running" hints that turning off or closing is fine.
+Assert-That ($script:YumProcessGuide.Count -gt 100) 'The guide is there.'
+foreach($k in $script:YumProcessGuide.Keys){ Assert-That ([string]$script:YumProcessGuide[$k][1] -notmatch '(?i)\boptional\b|not needed|safe to|fine to|you can (close|turn|remove|disable)|can be (closed|turned off|removed|disabled)') ('{0}: "{1}"' -f $k,$script:YumProcessGuide[$k][1]) }
 $old=[Text.RegularExpressions.Regex]::Escape('-PartOfWindows:'); Assert-That (([regex]::Matches([IO.File]::ReadAllText((Join-Path $root 'UI\Dialogs.ps1'))+[IO.File]::ReadAllText((Join-Path $root 'UI\StartupPage.ps1')),$old)).Count -eq 3) 'All three pages say what is a part of Windows.'
 
 # 2. A real service gets Windows' own description (read-only), and it is cheap after the first call.

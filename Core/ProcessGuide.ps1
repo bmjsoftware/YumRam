@@ -107,17 +107,17 @@ $script:YumProcessGuide=@{
     'asusosd'=@('ASUS On-Screen Display','Shows the pop-up when you press Fn keys (volume, brightness).','Hardware')
     'asushotkey'=@('ASUS Fn Keys','Makes the Fn keys work.','Hardware')
     'asusoptimization'=@('ASUS Optimization (MyASUS)','Battery care, fan profiles and other MyASUS hardware settings.','Hardware')
-    'asussystemanalysis'=@('ASUS System Analysis (MyASUS)','MyASUS health checks in the background. Optional.','Background')
-    'asussystemdiagnosis'=@('ASUS System Diagnosis (MyASUS)','MyASUS diagnostics in the background. Optional.','Background')
-    'asussoftwaremanager'=@('ASUS Software Manager (MyASUS)','Checks for ASUS app and driver updates. Optional.','Background')
-    'asusswitch'=@('ASUS Switch (MyASUS Link)','Connects your phone or another ASUS PC. Optional.','Background')
-    'asuswifismartconnect'=@('ASUS WiFi SmartConnect','Switches to the strongest Wi-Fi automatically. Optional.','Background')
+    'asussystemanalysis'=@('ASUS System Analysis (MyASUS)','MyASUS health checks in the background.','Background')
+    'asussystemdiagnosis'=@('ASUS System Diagnosis (MyASUS)','MyASUS diagnostics in the background.','Background')
+    'asussoftwaremanager'=@('ASUS Software Manager (MyASUS)','Checks for ASUS app and driver updates.','Background')
+    'asusswitch'=@('ASUS Switch (MyASUS Link)','Connects your phone or another ASUS PC.','Background')
+    'asuswifismartconnect'=@('ASUS WiFi SmartConnect','Switches to the strongest Wi-Fi automatically.','Background')
     'armourycratecontrolinterface'=@('ASUS Armoury Crate','ASUS control for fans, performance modes and lighting.','Hardware')
     'armourycratekeycontrol'=@('ASUS Armoury Crate Keys','Makes the Armoury Crate key and keyboard shortcuts work.','Hardware')
     'hpaudioswitch'=@('HP Audio Switch','Switches between speakers and headsets.','Hardware')
     'hphotkeymonitor'=@('HP Fn Keys','Makes the Fn keys work.','Hardware')
     'omencommandcenter'=@('OMEN Gaming Hub','HP OMEN control for fans, performance modes and lighting.','Hardware')
-    'sysinfocap'=@('HP System Info','HP helper that collects system information for HP support apps. Optional.','Background')
+    'sysinfocap'=@('HP System Info','HP helper that collects system information for HP support apps.','Background')
 }
 
 function Get-YumNameMeaning {
