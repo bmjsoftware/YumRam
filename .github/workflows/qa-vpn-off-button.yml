@@ -1,0 +1,28 @@
+# YUMRAM QA (23 Dec 2026, Q-138): the VPN page of the published 5.29.0 without an answer from the server, and its own off buttons
+# Runs on GitHub's machines only, with read-only rights and no repository secrets. Keeps only its log, text results and pictures.
+name: qa-vpn-off-button
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/vpn-off-button' ]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/VpnOffButton5290.ps1 -Out "$env:RUNNER_TEMP/qa"
+          exit $LASTEXITCODE
