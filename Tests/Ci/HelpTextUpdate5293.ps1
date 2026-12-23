@@ -13,7 +13,7 @@ $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'This test runs only on GitHub''s machines.' }
 $Repo=(Resolve-Path -LiteralPath $Repo).Path; if(Test-Path -LiteralPath $Out){ Remove-Item -LiteralPath $Out -Recurse -Force }; [void][IO.Directory]::CreateDirectory($Out)
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase,System.Windows.Forms,System.Drawing
-Add-Type -Namespace Yum -Name Pointer -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int x,int y,uint d,System.UIntPtr e); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+Add-Type -Namespace Yum -Name Pointer -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int x,int y,uint d,System.UIntPtr e); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);'
 [void][Yum.Pointer]::SetProcessDPIAware()
 $dir=Join-Path $env:LOCALAPPDATA 'Programs\YUMRAM'; $script:Bad=0; $script:Log=Join-Path $Out 'help-text.txt'; $script:Ran=@{}
 $A=[Windows.Automation.AutomationElement]; $T=[Windows.Automation.TreeScope]
@@ -26,8 +26,8 @@ function Get-Window{ foreach($i in Get-Yum){ $p=Get-Process -Id $i -ErrorAction 
 function Get-LogLines{ $p=Join-Path $dir 'YUMRAM.log'; if(-not (Test-Path -LiteralPath $p)){ return @() }; $s=New-Object IO.StreamReader((New-Object IO.FileStream($p,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]'ReadWrite,Delete'))); try{ return @($s.ReadToEnd() -split "`r?`n" | Where-Object { $_ }) }finally{ $s.Dispose() } }
 function Show-Log([int]$Last,[string]$When){ Say ('5.29.0''s own log, {0}:' -f $When); foreach($l in @(Get-LogLines | Select-Object -Last $Last)){ Say ('    {0}' -f ($l -replace '(?i)[a-z]:\\[^"|]*\\','...\')) } }
 function Save-Picture([string]$Name){ try{ $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $m=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $m.Save((Join-Path $Out "$Name.png")); $g.Dispose(); $m.Dispose() }catch{ Say ('No picture: {0}' -f $_.Exception.Message) } }
-function Move-To([int]$X,[int]$Y){ [void][Yum.Pointer]::SetCursorPos($X-3,$Y); Start-Sleep -Milliseconds 60; [void][Yum.Pointer]::SetCursorPos($X,$Y); [Yum.Pointer]::mouse_event(1,1,0,0,[UIntPtr]::Zero) }
-function Move-Away{ $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; Move-To ($b.Width-4) 4 }
+function Move-To([int]$X,[int]$Y){ [void][Yum.Pointer]::SetCursorPos($X,$Y); Start-Sleep -Milliseconds 100; [Yum.Pointer]::mouse_event(1,1,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 100; [Yum.Pointer]::mouse_event(1,-1,0,0,[UIntPtr]::Zero) }
+function Move-Away{ $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; Move-To 2 ($b.Height-2) }   # the corner of the taskbar
 function Test-ClockRuns{
     # True = a window timer took the signal. When none did, the signal is taken back here, so nothing is left waiting.
     $ev=[Threading.EventWaitHandle]::OpenExisting('Local\YUMRAM-V5-ShowWindow')
@@ -42,35 +42,55 @@ function Install-Old{
     Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
     if(-not (Wait-Until { $null -ne (Get-Window) } 120)){ throw '5.29.0 did not open' }; Start-Sleep 40
 }
-function Get-HelpWindows{ $n=0; $w=Get-Window; if($null -eq $w){ return 0 }; foreach($x in @($A::RootElement.FindAll($T::Children,(New-Object Windows.Automation.PropertyCondition($A::ProcessIdProperty,[int]$w.Id))))){ try{ if([int]$x.Current.NativeWindowHandle -ne [int]$w.MainWindowHandle -and -not $x.Current.IsOffscreen){ $n++ } }catch{} }; return $n }
+function Get-HelpTexts{
+    $w=Get-Window; if($null -eq $w){ return @() }
+    $c=New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition($A::ProcessIdProperty,[int]$w.Id)),(New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty,[Windows.Automation.ControlType]::ToolTip)))
+    return @(foreach($x in @($A::RootElement.FindAll($T::Descendants,$c))){ try{ ([string]$x.Current.Name -replace '\s+',' ').Trim() }catch{} })
+}
+function Open-Old{
+    foreach($i in Get-Yum){ Stop-Process -Id $i -Force -ErrorAction SilentlyContinue }; Start-Sleep 4
+    Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
+    if(-not (Wait-Until { $null -ne (Get-Window) } 120)){ throw '5.29.0 did not open' }
+}
+function Test-Stopped{ return (-not (Test-ClockRuns) -and -not (Test-ClockRuns)) }
 function Stop-Clock([string]$Case){
-    # Holds the pointer on a line whose help text has no time limit in 5.29.0. The clock only stops when another of the window's
-    # timers is late at the very moment the text opens. A busy window is what makes them late; here a second PowerShell keeps it
-    # busy by asking for its contents, as a screen reader does. Nothing of YUMRAM is changed. Tried again until it happens.
-    $opened=0; $busy=[powershell]::Create(); $box=[hashtable]::Synchronized(@{Go=$false;Stop=$false;Handle=(Get-Window).MainWindowHandle;Asked=0})
+    # The clock of 5.29.0 stops when a help text without a time limit opens while another of the window's timers is late.
+    # First way: YUMRAM is started with the pointer on its Security button. The window is busy with its own start then, and
+    # nothing is forced: this is what a person's pointer does when it happens to lie there.
+    $button=New-Object Windows.Automation.PropertyCondition($A::AutomationIdProperty,'Security'); $spot=$null; $seen=0
+    for($try=1;$try -le 12;$try++){
+        Move-Away; if($spot -and $try % 2 -eq 0){ Move-To $spot.X $spot.Y }
+        Open-Old; $b=$null; $clock=[Diagnostics.Stopwatch]::StartNew()
+        while($null -eq $b -and $clock.Elapsed.TotalSeconds -lt 60){ try{ $b=$A::FromHandle((Get-Window).MainWindowHandle).FindFirst($T::Descendants,$button) }catch{}; if($null -eq $b){ Start-Sleep -Milliseconds 300 } }
+        if($null -eq $b){ throw 'the Security button of 5.29.0 was not found' }
+        [void][Yum.Pointer]::SetForegroundWindow((Get-Window).MainWindowHandle); $r=$b.Current.BoundingRectangle
+        $spot=[pscustomobject]@{X=[int]($r.X+$r.Width/2);Y=[int]($r.Y+$r.Height/2)}; Move-To $spot.X $spot.Y
+        Start-Sleep 25; $tips=@(Get-HelpTexts); if($tips.Count){ $seen++ }
+        if($try -le 3){ Say ('{0}: start {1}, pointer on the Security button: help text open {2}' -f $Case,$try,[bool]$tips.Count); Save-Picture ('{0}-start-{1}' -f $Case,$try) }
+        if($tips.Count -and (Test-Stopped)){
+            Say ('{0}: the window clock of 5.29.0 stands still BY ITSELF (start {1}): only the pointer was put on a button while YUMRAM opened, nothing kept the window busy. Help text "{2}"' -f $Case,$try,$tips[0].Substring(0,[Math]::Min(60,$tips[0].Length))); return $true
+        }
+    }
+    Say ('{0}: help text open at {1} of 12 starts, the clock ran on each time' -f $Case,$seen)
+    # Second way: buttons and lines with a help text, one after the other, minutes after the start. In two of three tries a second
+    # PowerShell keeps the window busy by asking for its contents, as a screen reader does. The log says which it was.
+    Start-Sleep 30; $opened=0; $busy=[powershell]::Create(); $box=[hashtable]::Synchronized(@{Go=$false;Stop=$false;Handle=(Get-Window).MainWindowHandle;Asked=0})
     [void]$busy.AddScript({ param($B) Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $E=[Windows.Automation.AutomationElement]
         while(-not $B.Stop){ if($B.Go){ try{ [void]$E::FromHandle($B.Handle).FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition).Count; $B.Asked++ }catch{} }else{ Start-Sleep -Milliseconds 20 } } }).AddArgument($box); $h=$busy.BeginInvoke()
     try{
-        $w=$A::FromHandle((Get-Window).MainWindowHandle)
-        for($try=1;$try -le 150;$try++){
-            Move-Away; $box.Go=$false; Start-Sleep -Milliseconds (700+(Get-Random -Maximum 900))
-            if($try % 10 -eq 1){
-                $page=$(if($try % 20 -eq 1){'Startup apps'}else{"What's running"})
-                $b=Find-In $w $page ([Windows.Automation.ControlType]::Button); if($null -eq $b){ throw "the button $page was not found" }
-                $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 4
-                $line=@($w.FindAll($T::Descendants,(New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty,[Windows.Automation.ControlType]::Text))) | Where-Object { $_.Current.HelpText.Length -gt 60 -and $_.Current.BoundingRectangle.Width -gt 100 -and -not $_.Current.IsOffscreen })[0]
-                if($null -eq $line){ Say ('try {0}: no line with a help text on this page yet' -f $try); continue }
-                $r=$line.Current.BoundingRectangle; $text=[string]$line.Current.HelpText
-            }
-            if($null -eq $line){ continue }
-            $box.Go=($try % 3 -ne 0); Move-To ([int]($r.X+60)) ([int]($r.Y+$r.Height/2)); Start-Sleep -Milliseconds 2600; $box.Go=$false; Start-Sleep -Milliseconds 400
-            $open=Get-HelpWindows; if($open){ $opened++ }
-            if($try -in 1,2,3,11){ Say ('try {0}, page {1}: help text open: {2}' -f $try,$page,[bool]$open); if($try -in 1,11){ Save-Picture ('{0}-try-{1}' -f $Case,$try) } }
-            if($open -and -not (Test-ClockRuns)){
-                Say ('{0}: the window clock of 5.29.0 stands still (try {1}, page {2}, window kept busy {3}, help text "{4}...")' -f $Case,$try,$page,($try % 3 -ne 0),$text.Substring(0,50)); return $true
+        $w=$A::FromHandle((Get-Window).MainWindowHandle); $frame=$w.Current.BoundingRectangle
+        $places=@(foreach($e in @($w.FindAll($T::Descendants,[Windows.Automation.Condition]::TrueCondition))){ try{ $c=$e.Current; $r=$c.BoundingRectangle; if([string]$c.HelpText -and -not $c.IsOffscreen -and $r.Width -gt 8 -and $r.Height -gt 8 -and $frame.Contains($r)){ [pscustomobject]@{X=[int]($r.X+[Math]::Min(20,$r.Width/2));Y=[int]($r.Y+$r.Height/2)} } }catch{} })
+        if($places.Count -lt 3){ Say ('{0}: only {1} places with a help text' -f $Case,$places.Count); return $false }
+        for($try=1;$try -le 180;$try++){
+            Move-Away; $box.Go=$false; Start-Sleep -Milliseconds (500+(Get-Random -Maximum 900)); $forced=($try % 3 -ne 0); $p=$places[$try % $places.Count]
+            $box.Go=$forced; Move-To $p.X $p.Y; Start-Sleep -Milliseconds 2600; $box.Go=$false; Start-Sleep -Milliseconds 300
+            $tips=@(Get-HelpTexts); if($tips.Count){ $opened++ }
+            if($tips.Count -and (Test-Stopped)){
+                $why=$(if($forced){'THE WINDOW WAS KEPT BUSY FROM OUTSIDE BY THIS TEST, so this one did not happen by itself'}else{'nothing kept the window busy at this try'})
+                Say ('{0}: the window clock of 5.29.0 stands still (try {1}). {2}. Help text "{3}"' -f $Case,$try,$why,$tips[0].Substring(0,[Math]::Min(60,$tips[0].Length))); return $true
             }
         }
-        Say ('{0}: help text open in {1} of 150 tries; the window was asked for its contents {2} times' -f $Case,$opened,$box.Asked); return $false
+        Say ('{0}: help text open in {1} of 180 tries; the window was asked for its contents {2} times' -f $Case,$opened,$box.Asked); return $false
     }finally{ $box.Stop=$true; try{ [void]$busy.EndInvoke($h) }catch{}; $busy.Dispose() }
 }
 function Get-Program{ $h=@{}; foreach($f in @(Get-ChildItem -LiteralPath (Join-Path $dir 'App'),(Join-Path $dir 'Core'),(Join-Path $dir 'UI') -Recurse -File)+@(Get-Item -LiteralPath (Join-Path $dir 'YUMRAM.exe'),(Join-Path $dir 'VERSION'))){ $h[$f.FullName]=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash }; return $h }
@@ -95,8 +115,8 @@ try{
     $new5=([IO.File]::ReadAllText((Join-Path $Repo 'VERSION'))).Trim(); $NewSetup=Join-Path $Out "new\YUMRAM-Setup-$new5.exe"; Say ('the published 5.29.0 (checksum compared) and the new setup {0}' -f $new5)
 
     # ---- a and b
-    Install-Old; Result 'control' (Test-ClockRuns) 'without a help text the window clock of 5.29.0 runs'
-    if(-not (Stop-Clock 'a')){ Save-Picture 'a-clock-never-stopped'; throw 'a: the clock never stopped in 150 tries, so there is no result' }
+    Move-Away; Install-Old; Result 'control' (Test-ClockRuns) 'without a help text the window clock of 5.29.0 runs'
+    if(-not (Stop-Clock 'a')){ Save-Picture 'a-clock-never-stopped'; throw 'a: the clock never stopped, so there is no result' }
     Save-Picture 'a-help-text-open'; Test-GivesUp 'a'
     Result 'a the help text was still holding the clock at the end' (-not (Test-ClockRuns)) 'measured again after the setup'
     Move-Away; $runs=$false; for($i=1;$i -le 5 -and -not $runs;$i++){ $runs=Test-ClockRuns }; Result 'b pointer away, the clock runs again' $runs ('at measurement {0}' -f ($i-1)); Save-Picture 'b-pointer-away'
@@ -105,7 +125,7 @@ try{
 
     # ---- c, from a fresh 5.29.0
     Move-Away; Remove-Item -LiteralPath $dir -Recurse -Force; Install-Old
-    if(-not (Stop-Clock 'c')){ Save-Picture 'c-clock-never-stopped'; throw 'c: the clock never stopped in 150 tries, so there is no result' }
+    if(-not (Stop-Clock 'c')){ Save-Picture 'c-clock-never-stopped'; throw 'c: the clock never stopped, so there is no result' }
     Test-GivesUp 'c'
     # "Exit YUMRAM" from the icon near the clock, with the mouse, as the setup's message says.
     $root=$A::RootElement; $tray=$root.FindFirst($T::Children,(New-Object Windows.Automation.PropertyCondition($A::ClassNameProperty,'Shell_TrayWnd'))); if($null -eq $tray){ throw 'c: this machine shows no taskbar, so there is no result' }
