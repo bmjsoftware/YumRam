@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 17
+# Without a test, at most: 11
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -90,7 +90,7 @@ no promise | Core/ScanEngine.cs | program code is encrypted or compressed
 PromiseTrimTest | Core/Scanner.ps1 | Hardware parts (fans, keys, touchpad) are protected; extras like diagnostics and update checkers are optional.
 PromiseTrimTest | Core/Scanner.ps1 | Hardware parts are protected; extras like analytics and support apps are optional.
 # The next sentence rests on WireGuard's documentation (it encrypts what goes through the tunnel), not measured by us (QA, 23 Dec 2026).
-? | Core/Security.ps1 | A VPN encrypts the internet traffic that goes through it, so others on a public Wi-Fi and your internet provider can't read it.
+VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/Security.ps1 | A VPN encrypts the internet traffic that goes through it, so others on a public Wi-Fi and your internet provider can't read it.
 no promise | Core/Security.ps1 | Keep the recovery key somewhere safe.
 ? | Core/Security.ps1 | YUMRAM has its own free VPN - no account, no data cap - on the VPN page:
 Release526Test | Core/Security.ps1 | YUMRAM reads Windows' own list of programs on this computer that wait for connections - it never contacts or probes other computers.{0}{0}Listening on this PC:{0}{1}{0}{0}Games, Steam, Spotify and sharing apps do this for local features (Steam downloads from your other PCs, casting).
@@ -116,12 +116,12 @@ no promise | Core/WindowsBloat.ps1 | Nothing to undo for "{0}":
 no promise | Core/WindowsBloat.ps1 | Starts with Windows even if you never use offline maps.
 no promise | Core/WindowsBloat.ps1 | chats and files that were kept on this PC
 no promise | Core/WindowsBloat.ps1 | files and settings it kept on this PC
-? | Core/WireGuard.ps1 | Everything this PC sends to the internet is encrypted.
+VpnAround5293 [none of the attempts left through the network card], VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/WireGuard.ps1 | Everything this PC sends to the internet is encrypted.
 ? | Core/WireGuard.ps1 | Free, no account, no data limit.
-? | Core/WireGuard.ps1 | What goes through this VPN is encrypted.
+VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/WireGuard.ps1 | What goes through this VPN is encrypted.
 PromiseNetworkTest | Core/WireGuard.ps1 | YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent.
 VpnAdminSafetyTest | Core/WireGuard.ps1 | YUMRAM's folder in ProgramData was made by another program and could not be made safe, so nothing was done.
-? | Core/WireGuard.ps1 | Your internet stays blocked, so programs can't open new connections around the VPN.
+VpnAround5293 [none of the attempts left through the network card] | Core/WireGuard.ps1 | Your internet stays blocked, so programs can't open new connections around the VPN.
 no promise | Core/WireGuard.ps1 | anyone nearby can read what is not encrypted on an open Wi-Fi.
 VirusTotalTest | Core/YumScan.ps1 | Too big to check (over 200 MB) - not read, never called clean:
 ProcessRightsTest | Core/YumScan.ps1 | Windows' sign-in program, protected programs, other accounts' programs and those Windows gave no answer about.
@@ -237,7 +237,7 @@ QuarantineSafetyTest | UI/SecurityPage.ps1 | Quarantine (you can put it back lat
 DnsUndoTest | UI/SecurityPage.ps1 | That DNS change is already undone.
 VpnAdminSafetyTest | UI/SecurityPage.ps1 | The config (with its private key) is kept where only administrators can read it, and from then on Connect / Disconnect is one click with no prompt - you never need the file again.
 ? | UI/SecurityPage.ps1 | The kill switch keeps blocking - press Turn VPN off for internet without the VPN.
-? | UI/SecurityPage.ps1 | The kill switch keeps blocking, so programs can't open new connections around the VPN.
+VpnAround5293 [none of the attempts left through the network card] | UI/SecurityPage.ps1 | The kill switch keeps blocking, so programs can't open new connections around the VPN.
 Release57StartupTest | UI/SecurityPage.ps1 | Turn it off in Startup apps (reversible), then scan the file with YUMRAM (Scan a folder).
 DnsUndoTest | UI/SecurityPage.ps1 | Undo puts back exactly what you have now ({3}).
 DnsUndoTest | UI/SecurityPage.ps1 | Undo the DNS change ({0})
@@ -249,7 +249,7 @@ FileGuardTest | UI/SecurityPage.ps1 | YUMRAM moved it to quarantine before it wa
 no promise | UI/SecurityPage.ps1 | YUMRAM virus scanner - not fully protected yet.
 no promise | UI/SecurityPage.ps1 | You are on an open Wi-Fi (no password) - anyone nearby can read what is not encrypted.
 QuarantineSafetyTest | UI/SecurityPage.ps1 | You can put it back from quarantine later.
-? | UI/SecurityPage.ps1 | Your internet stays blocked, so programs can't open new connections around the VPN.
+VpnAround5293 [none of the attempts left through the network card] | UI/SecurityPage.ps1 | Your internet stays blocked, so programs can't open new connections around the VPN.
 no promise | UI/SecurityPage.ps1 | a few details are hidden
 ScanCoverageTest,VirusScanTest | UI/SecurityPage.ps1 | it cannot run from there, and you can put it back if it turns out to be a false alarm.
 WindowsBloatTest | UI/Shell.ps1 | Preinstalled Windows apps that are safe to remove are listed here.
