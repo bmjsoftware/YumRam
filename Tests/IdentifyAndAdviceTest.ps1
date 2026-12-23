@@ -115,6 +115,11 @@ try{
     }
 }finally{ Remove-Item -LiteralPath $fake -Force -ErrorAction SilentlyContinue }
 
+# 7c. 5.29.3: every running service is on the list, also those Windows says nothing more about without administrator rights.
+$sink=New-Object System.Collections.Generic.List[string]; $listed=@(Get-YumScannerServiceRows -MaxItems 5000 -ErrorSink $sink | ForEach-Object { $_.ServiceName })
+$left=@(foreach($n in 'mpssvc','BFE','RpcSs','RpcEptMapper','DcomLaunch','WinDefend','EventLog','Dnscache'){ $s=Get-Service -Name $n -ErrorAction SilentlyContinue; if($null -ne $s -and [string]$s.Status -eq 'Running' -and $listed -notcontains $n){ $n } })
+Assert-That ($left.Count -eq 0) ('Running, but not on the list: {0} ({1})' -f ($left -join ', '),($sink -join ' / '))
+
 # 8. Signer / publisher check (5.15.2 fix: the old check compared the wrong way round and never matched).
 Assert-That (Test-YumSignerMatchesPublisher -Signer 'CN=Discord Inc., O=Discord Inc., L=San Francisco, S=California, C=US' -Publisher 'Discord Inc.') 'Discord signer matches Discord publisher.'
 Assert-That (Test-YumSignerMatchesPublisher -Signer 'CN="Anthropic, PBC", O="Anthropic, PBC", L=San Francisco, S=California, C=US' -Publisher 'Anthropic, PBC') 'Quoted certificate names are read.'

@@ -237,7 +237,7 @@ function Get-YumServiceStableName {
 
 function Get-YumScannerServiceRows {
     param([int]$MaxItems=80,[System.Collections.Generic.List[string]]$ErrorSink=$null)
-    $protectedNames=@('EventLog','RpcSs','DcomLaunch','RpcEptMapper','PlugPlay','Power','ProfSvc','SamSs','Schedule','W32Time','Winmgmt','BITS','wuauserv','WinDefend','SecurityHealthService','LanmanWorkstation','LanmanServer','Dhcp','Dnscache','NlaSvc','Netman','AudioSrv','Audiosrv','Spooler','CryptSvc','Winlogon')
+    $protectedNames=@('EventLog','RpcSs','DcomLaunch','RpcEptMapper','PlugPlay','Power','ProfSvc','SamSs','Schedule','W32Time','Winmgmt','BITS','wuauserv','WinDefend','mpssvc','BFE','SecurityHealthService','LanmanWorkstation','LanmanServer','Dhcp','Dnscache','NlaSvc','Netman','AudioSrv','Audiosrv','Spooler','CryptSvc','Winlogon')
     $rows=New-Object System.Collections.Generic.List[object]
     $serviceErrors=New-Object System.Collections.Generic.List[string]
     $cimByName=@{}
@@ -249,7 +249,8 @@ function Get-YumScannerServiceRows {
         if($rows.Count -ge $MaxItems){break}
         try {
             $cim=$null;if($cimByName.ContainsKey([string]$svc.Name)){$cim=$cimByName[[string]$svc.Name]}
-            $dependents=@($svc.DependentServices | Where-Object {$_.Status -eq 'Running'})
+            # 5.29.3: without administrator rights Windows doesn't say what depends on its core services (the firewall, RPC). They were left out of the list.
+            $dependents=@($svc.DependentServices | Where-Object {$null -ne $_ -and $_.Status -eq 'Running'})
             $risk='Review';$reason='Running service requires dependency-aware review';$score=20
             if($protectedNames -contains [string]$svc.Name){$risk='Protected';$reason='Protected Windows/security service';$score=0}
             elseif(-not $svc.CanStop){$risk='Protected';$reason='Service reports it cannot be stopped';$score=0}
