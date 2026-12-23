@@ -55,6 +55,26 @@ foreach($p in 'HP Inc.','ASUSTeK COMPUTER INC.'){ $w=(Get-YumKnownApp -Name 'som
 # ---- 2. The page: labels, the number at the top, the switch
 $row={ param([string]$Level,[bool]$On=$true) [pscustomobject]@{Name='x';Friendly='x';Publisher='y';ExePath='';Enabled=$On;Running=$false;MemoryMB=0;ProcessCount=0;Scope='You';ApprovedKey='Run';HiveName='HKCU';DisabledAt=$null;Suggestion=$Level} }
 foreach($x in @('Keep','Keep on (required)'),@('Careful','Careful'),@('Your call','Your call'),@('','Your call')){ $l=(ConvertTo-YumStartupRow -App (& $row $x[0])).AdviceLabel; Assert-That ($l -eq $x[1]) ('Label for "{0}": {1}' -f $x[0],$l) }
+# The button, run with made-up controls (Q-149, D-051): what is off can be turned back on, security software too.
+$fake=@{}; foreach($n in 'Items','ExplainTitle','ExplainSub','ExplainAdvice','ExplainBody','ExplainNow','ExplainEffect','ExplainPath','Toggle','StartLater','OpenLocation'){ $fake[$n]=[pscustomobject]@{Text='';Visibility='';IsEnabled=$null;Content='';ToolTip='';SelectedItem=$null} }
+$elevatedWas=${function:Test-YumIsElevated}
+try{
+    foreach($x in @(
+        # on, locked, for all users, YUMRAM as administrator, the button, can be pressed
+        @($false,$true,$false,$false,'Turn back on',$true),
+        @($false,$true,$true,$true,'Turn back on',$true),
+        @($false,$true,$true,$false,'Turn back on',$false),
+        @($false,$false,$false,$false,'Turn back on',$true),
+        @($true,$true,$false,$true,'Turn off at startup',$false),
+        @($true,$false,$false,$false,'Turn off at startup',$true)
+    )){
+        $script:QaElevated=$x[3]; Set-Item function:script:Test-YumIsElevated -Value { $script:QaElevated }
+        $fake.Items.SelectedItem=[pscustomobject]@{Name='QA Antivirus';Friendly='QA Antivirus';Publisher='Somebody';Command='';ExePath='';FileExists=$false;Enabled=$x[0];Locked=$x[1];NeedsAdmin=$x[2];Running=$false;MemoryText='';ProcessCount=0;ImpactLevel='';ImpactTip='';Advice='';ApprovedKey='Run';HiveName='HKCU';Kind='App';Scope='You';Suggestion='Keep';Delayed=$false}
+        Update-YumStartupExplanation -State @{Ui=$fake}
+        Assert-That ($fake.Toggle.Content -eq $x[4] -and $fake.Toggle.IsEnabled -eq $x[5]) ('On {0}, locked {1}, all users {2}, administrator {3}: "{4}", can be pressed {5}' -f $x[0],$x[1],$x[2],$x[3],$fake.Toggle.Content,$fake.Toggle.IsEnabled)
+    }
+}finally{ Set-Item function:script:Test-YumIsElevated -Value $elevatedWas }
+'The button: OK'
 $page=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Startup.xaml')); $code=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\StartupPage.ps1')); $core=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Startup.ps1'))
 Assert-That ($page -notmatch '(?i)safe to turn off|recommended|nothing breaks' -and $code -notmatch '(?i)safe to turn off|\(recommended\)') 'No words on the page say so either.'
 Assert-That ($page -match 'Text="Your call" Style="\{StaticResource StatLabel\}"' -and $code -match 'SumSuggest\.Text=\[string\]@\(\$on\|Where-Object\{\$_\.AdviceLabel -eq ''Your call''\}\)\.Count') 'The number at the top counts what is on and "Your call".'

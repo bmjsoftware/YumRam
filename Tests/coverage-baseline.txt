@@ -473,7 +473,6 @@ Start-YumInventoryLoad
 Stop-YumInventoryLoad
 Update-YumInventoryDetails
 Update-YumInventoryList
-Update-YumStartupExplanation
 Update-YumInventoryCategoryBox
 # UI\Themes.ps1
 ConvertFrom-YumHsl
