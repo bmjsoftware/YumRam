@@ -1,0 +1,174 @@
+# One-off: the changed check of D-045 on the list that is online now. Builds and publishes nothing.
+name: check-list2
+on:
+  push:
+    branches: ['pr/check-list-d045-2']
+
+permissions:
+  contents: read   # only the last job, "publish", may write
+
+# One run at a time: a scheduled and a manual run together would race for the stats branch.
+concurrency: check-list2
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    outputs:
+      files: ${{ steps.sum.outputs.files }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build the threat database
+        if: ${{ false }}
+        shell: powershell
+        env:
+          ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-ThreatDb.ps1 -OutDir dist\threat-db
+
+      - name: Sign the threat database (GitHub #11)
+        if: ${{ false }}
+        shell: powershell
+        env:
+          THREATDB_SIGNING_KEY: ${{ secrets.THREATDB_SIGNING_KEY }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Sign-ThreatDb.ps1 -Zip dist\threat-db\yumram-threat-db.zip
+
+      - name: Take the list that is online now
+        if: ${{ true }}
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download threat-db --dir dist\threat-db
+
+      - name: The checksum of every file
+        id: sum
+        shell: powershell
+        run: |
+          if (-not (Test-Path dist\threat-db\yumram-threat-db.sig)) { throw 'No signature.' }
+          $files = @(Get-ChildItem dist\threat-db -File | Sort-Object Name | ForEach-Object { '{0}={1}' -f $_.Name, (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() })
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "files=$($files -join ';')`n")   # no byte order mark
+          $files | ForEach-Object { Write-Host $_ }
+
+      - name: Keep the list inside this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: new-list
+          retention-days: 7
+          if-no-files-found: error
+          path: dist/threat-db
+
+  round1:
+    name: round 1 (${{ matrix.os }}, ${{ matrix.account }} ${{ matrix.nr }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, account: admin, nr: 1 }
+          - { os: windows-2022, account: normal, nr: 1 }
+          - { os: windows-2022, account: normal, nr: 2 }
+          - { os: windows-2025, account: admin, nr: 1 }
+          - { os: windows-2025, account: admin, nr: 2 }
+          - { os: windows-2025, account: normal, nr: 1 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: new-list
+          path: new-list
+      - name: The published YUMRAM loads the new list, Defender on
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # read-only here
+          LIST_FILES: ${{ needs.build.outputs.files }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ThreatListCheck.ps1 -List new-list -Out "$env:RUNNER_TEMP\list-check" -Account ${{ matrix.account }} -Sums $env:LIST_FILES -JobName "round 1 (${{ matrix.os }}, ${{ matrix.account }} ${{ matrix.nr }})"
+          exit $LASTEXITCODE
+      - name: Keep the result of this try (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: list-check-1-${{ matrix.os }}-${{ matrix.account }}-${{ matrix.nr }}-try${{ github.run_attempt }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/list-check/result.*
+
+  wait:
+    name: three hours between the rounds
+    needs: round1
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - run: sleep 10800
+
+  round2:
+    name: round 2 (${{ matrix.os }}, ${{ matrix.account }} ${{ matrix.nr }})
+    needs: [ build, wait ]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, account: admin, nr: 1 }
+          - { os: windows-2022, account: normal, nr: 1 }
+          - { os: windows-2022, account: normal, nr: 2 }
+          - { os: windows-2025, account: admin, nr: 1 }
+          - { os: windows-2025, account: admin, nr: 2 }
+          - { os: windows-2025, account: normal, nr: 1 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: new-list
+          path: new-list
+      - name: The published YUMRAM loads the new list, Defender on
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # read-only here
+          LIST_FILES: ${{ needs.build.outputs.files }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ThreatListCheck.ps1 -List new-list -Out "$env:RUNNER_TEMP\list-check" -Account ${{ matrix.account }} -Sums $env:LIST_FILES -JobName "round 2 (${{ matrix.os }}, ${{ matrix.account }} ${{ matrix.nr }})"
+          exit $LASTEXITCODE
+      - name: Keep the result of this try (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: list-check-2-${{ matrix.os }}-${{ matrix.account }}-${{ matrix.nr }}-try${{ github.run_attempt }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/list-check/result.*
+
+  verdict:
+    needs: [ build, round1, round2 ]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read   # the list of this run's jobs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The results of every try
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: list-check-*
+          path: results
+      - name: May this list be published?
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIST_FILES: ${{ needs.build.outputs.files }}
+        run: |
+          $jobs = @(gh api --paginate "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/jobs?filter=all&per_page=100" --jq '.jobs[] | {name,run_attempt,conclusion,steps:[.steps[]|{name,conclusion}]}')
+          if ($LASTEXITCODE) { throw 'The list of the jobs could not be read - nothing is published.' }
+          [IO.File]::WriteAllLines("$env:RUNNER_TEMP\jobs.txt", [string[]]$jobs)
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ThreatListVerdict.ps1 -Results results -Jobs "$env:RUNNER_TEMP\jobs.txt" -Files $env:LIST_FILES
+          exit $LASTEXITCODE
