@@ -6,7 +6,7 @@
 #   START  72       an updater (start-up entry and scheduled task) is not called safe to turn off, and the task's text says what stops
 #   BIN    51       duplicates bigger than the Recycle Bin: nothing is lost for good, and the question says so
 #   OTHER  53       a search of the whole drive doesn't tick files in other people's folders
-param([Parameter(Mandatory=$true)][string]$Out,[string]$Setup=$env:SETUP,[string]$Tag='v5.29.0')
+param([Parameter(Mandatory=$true)][string]$Out,[string]$Setup=$env:SETUP,[string]$Tag='v5.29.0',[string]$Only='')
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only.' }
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
@@ -78,7 +78,7 @@ function Test-Run([string]$Ver){
     foreach($c in @(@('odd','RUN-113','a made-up svchost.exe in C:\Qa\odd'),@('temp','RUN-65','a program in C:\Windows\Temp'))){
         $y=$got[$c[0]]
         if(-not $y){ if($Ver -eq '5.29.0'){ Say ('CONTROL {0} 5.29.0: {1} has no row of its own in the list' -f $c[1],$c[2]) }else{ Result $c[1] $false ('{0} was not found in the list as a row of its own; rows: {1}' -f $c[2],(@($got.Keys) -join ', ')) }; continue }
-        Assert-Fix $Ver $c[1] ($y.Label -ne 'Keep' -and $y.Close -and ($y.What+' '+$y.Safe) -notmatch 'Windows needs it|[Pp]art of Windows|Runs many small Windows services') ('{0}: label "{1}", can be closed there: {2}; "{3}"; "{4}"' -f $c[2],$y.Label,$y.Close,$y.What,$y.Safe)
+        Assert-Fix $Ver $c[1] ($y.Label -ne 'Keep' -and $y.Close -and ($y.What+' '+$y.Safe) -notmatch 'Windows needs it|(?<!named like a )[Pp]art of Windows|Runs many small Windows services') ('{0}: label "{1}", can be closed there: {2}; "{3}"; "{4}"' -f $c[2],$y.Label,$y.Close,$y.What,$y.Safe)
     }
     $y=$got['real']; if($Ver -ne '5.29.0'){ Result 'RUN-real' ($y -and $y.Label -eq 'Keep' -and -not $y.Close) ('control: the real svchost.exe: {0}' -f $(if($y){ 'label "'+$y.Label+'", can be closed there: '+$y.Close }else{ 'not found' })) }
 }
@@ -111,7 +111,7 @@ function Test-Start([string]$Ver){
     foreach($round in 1,2){ foreach($at in 0,20,40,60,80,100){ foreach($l in @(Get-Lists $script:Win)){
         $sp=Get-Scroll $l; if($sp){ try{ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,[double]$at); Start-Sleep 1 }catch{} }elseif($at){ continue }
         foreach($r in @(Find-All $l ($TS::Children) $anyRow 'the list of start-up apps' $script:Pids)){
-            $x=''; try{ $x=(@(Get-RowTexts $r) -join ' ') }catch{ continue }; if($x -notmatch 'QA (Tool|Task) Updater'){ continue }; $k=$Matches[1]; if($got.ContainsKey($k)){ continue }
+            $x=''; try{ $x=(@(Get-RowTexts $r) -join ' ') }catch{ continue }; $k=$(if($x -match 'QA (Tool|Task) Updater'){ $Matches[1] }elseif($x -match 'Node\.js JavaScript Runtime' -and $x -notmatch '\(task\)'){ 'Tool' }else{ '' }); if(-not $k){ continue }; if($got.ContainsKey($k)){ continue }
             try{ Select-Row $r; Start-Sleep 8 }catch{ continue }
             $got[$k]=[pscustomobject]@{Advice=((Get-Text 'ExplainAdvice') -replace '\s+',' ');Effect=((Get-Text 'ExplainEffect') -replace '\s+',' ')}; Say ('START {0}: {1}: advice "{2}"; what turning it off does "{3}"; the row: {4}' -f $Ver,$k,$got[$k].Advice,$got[$k].Effect,$x); Save-Picture "start-$Ver-$k"
         } } } }
@@ -181,9 +181,10 @@ function Test-Other([string]$Ver,[int]$Minutes){
 function Invoke-Case([string]$Name,[string]$Ver,[scriptblock]$Do){ try{ & $Do }catch{ $m=('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Save-Screen "$Name-$Ver-error"; if($Ver -eq '5.29.0'){ Note "$Name $Ver $m" }else{ Result $Name $false $m }; try{ Stop-Yum; Start-Yum }catch{ Say ('YUMRAM did not start again: '+$_.Exception.Message) } } }
 
 try{
-    New-Drive
+    if(-not $Only){ New-Drive }
     foreach($r in @(@('5.29.0',$old,12),@('new',$Setup,20))){
         $ver=$r[0]; $mins=[int]$r[2]; Stop-Yum; Install-Qa $r[1]; if($ver -eq '5.29.0'){ Set-Config @{ClamAutoUpdate=$false} }; Start-Yum
+        if($Only -eq "StartRun"){ Invoke-Case "START" $ver { Test-Start $ver }; Invoke-Case "RUN" $ver { Test-Run $ver }; continue }
         Invoke-Case 'START' $ver { Test-Start $ver }; Invoke-Case 'SHRED' $ver { Test-Shred $ver }; Invoke-Case 'BIN' $ver { Test-Bin $ver }; Invoke-Case 'RUN' $ver { Test-Run $ver }; Invoke-Case 'OTHER' $ver { Test-Other $ver $mins }
     }
 }catch{ Result 'WHOLE' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Save-Screen 'error' }
