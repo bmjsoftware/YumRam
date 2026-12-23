@@ -1,0 +1,40 @@
+# One-off, never merged: builds Core\YumTunnel.exe from Core\VpnTunnel.cs on GitHub's Windows Server 2025, lets Defender look at
+# it there, and commits the two files to this branch. Write access is this run's own and only to this repository.
+name: build-vpn-engine
+on:
+  push:
+    branches: [ 'pr/build-vpn-engine-2' ]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the engine
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-VpnEngine.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-FileHash Core\YumTunnel.exe -Algorithm SHA256 | Format-List Hash, Path
+      - name: Defender looks at the new file
+        shell: powershell
+        run: |
+          $mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
+          if (-not $mp) { $mp = Get-Item "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
+          & $mp.FullName -SignatureUpdate | Out-Host
+          $s = Get-MpComputerStatus; "Definitions $($s.AntivirusSignatureVersion)"
+          & $mp.FullName -Scan -ScanType 3 -File (Resolve-Path Core\YumTunnel.exe).Path -DisableRemediation | Out-Host
+          if ($LASTEXITCODE -ne 0) { "Defender: not clean or not checked (code $LASTEXITCODE). Nothing is committed."; exit 1 }
+          'Defender: nothing found.'
+      - name: Commit the two files
+        shell: powershell
+        run: |
+          git config user.name 'BigManJer'
+          git config user.email 'bmjsoftware@gmail.com'
+          git add Core/YumTunnel.exe Core/YumTunnel.source-sha256.txt
+          git commit -q -m 'VPN engine 5.29.3.2, built on Windows Server 2025 from Core/VpnTunnel.cs'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          git push -q origin HEAD:refs/heads/pr/build-vpn-engine-2
+          exit $LASTEXITCODE
