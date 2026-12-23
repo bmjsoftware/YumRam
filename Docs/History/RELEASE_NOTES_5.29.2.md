@@ -1,3 +1,5 @@
+Correction, 23 December 2026: automatic care can still empty a program you are using, for example one that is open but quiet at that moment. It takes less only from a program that is working when YUMRAM looks, and not when memory runs very low. And waiting doesn't change your goal; a goal that YUMRAM set by itself still follows the mode you choose.
+
 ## YUMRAM 5.29.2 - Automatic care that knows when to stop
 
 > **Windows may say "Windows protected your PC" when you run the installer. YUMRAM is not a virus.** Windows shows this for new programs that are not code-signed yet (signing is applied for). Click **More info**, then **Run anyway**. You can check the download against `SHA256SUMS.txt` below, and all the code is on this page to read.
