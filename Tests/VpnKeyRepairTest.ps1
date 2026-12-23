@@ -115,9 +115,9 @@ try{
     [IO.File]::WriteAllText((Join-Path $status 'yum-Test-VPN.json'),'{"Name":"yum-Test-VPN","State":"Connected","Engine":"5.28.8.2"}')
     Assert-That (Test-YumVpnEngineOutdated -Name 'yum-Test-VPN') 'An older engine (5.28.8.2) is outdated.'; Pass
     # 5.29.3 (Q-127): an old engine in use is said on the VPN page and after an automatic connect. The text names the IPv6 ping, so it is
-    # looked at again when the engine changes (the build below).
+    # looked at again when the engine changes (the build below). 5.29.3.2: still true for every older engine that was published.
     $kt=[pscustomobject]@{Name='yum-Test-VPN';KillSwitch=$true}
-    Assert-That ((Get-YumVpnOldEngineText -Tunnel $kt) -match '^YUMRAM''s VPN part needs an update\. Until then, an IPv6 ping can go past the VPN .* Press Disconnect, then Connect' -and [YumVpn.Tunnel]::EngineBuild -eq '5.29.3.1') 'An old engine in use: what it means and what to press.'; Pass
+    Assert-That ((Get-YumVpnOldEngineText -Tunnel $kt) -match '^YUMRAM''s VPN part needs an update\. Until then, an IPv6 ping can go past the VPN .* Press Disconnect, then Connect' -and [YumVpn.Tunnel]::EngineBuild -eq '5.29.3.2') 'An old engine in use: what it means and what to press.'; Pass
     Assert-That ((Get-YumVpnOldEngineText -Tunnel ([pscustomobject]@{Name='yum-Test-VPN';KillSwitch=$false})) -eq '' -and (Get-YumVpnOldEngineText -Tunnel $null) -eq '' -and (Get-YumVpnOldEngineText -Tunnel ([pscustomobject]@{Name='never-ran';KillSwitch=$true})) -eq '') 'Without the kill switch, without a tunnel or without a status: nothing is said.'; Pass
     [IO.File]::WriteAllText((Join-Path $status 'yum-Test-VPN.json'),('{{"Name":"yum-Test-VPN","State":"Connected","Engine":"{0}"}}' -f [YumVpn.Tunnel]::EngineBuild))
     Assert-That ((Get-YumVpnOldEngineText -Tunnel $kt) -eq '') 'The shipped engine in use: nothing is said.'; Pass
