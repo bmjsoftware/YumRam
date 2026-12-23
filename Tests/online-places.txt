@@ -53,7 +53,7 @@ Core/DeviceUpdates.ps1 > Invoke-YumWingetUpgrade > winget | install
 Core/DeviceUpdates.ps1 > Read-YumWingetImport > winget | nothing | reads a file on this PC
 Core/DeviceUpdates.ps1 > Test-YumAsusBiosPage > web request | bios
 Core/DeviceUpdates.ps1 > Test-YumWingetPreflight > winget | install
-Core/Dns.ps1 > Measure-YumDnsServer > name look-up | dns-test
+Core/Dns.ps1 > Measure-YumDnsServer > name look-up | dns-test | asks Google's DNS service (8.8.8.8) and three others for ten names, google.com is one of them; the page names both
 Core/PartClaims.ps1 > - > web request | nothing | a list of program names, to see what a start-up entry or a service runs
 Core/Report.ps1 > Open-YumReportProblem > opens a page | links
 Core/Research.ps1 > Get-YumOnlineResearch > web request | identify
@@ -70,7 +70,7 @@ Core/Uninstaller.ps1 > Get-YumProgramOnlineSummary > web request | look-it-up
 Core/Uninstaller.ps1 > Invoke-YumWingetReadTimed > winget | look-it-up
 Core/Updates.ps1 > Invoke-YumUpdateRequest > web request | update
 Core/VirusTotal.ps1 > Invoke-YumVirusTotalLookup > web request | virustotal
-Core/Vpn.ps1 > Get-YumDnsResolverIps > name look-up | vpn-check
+Core/Vpn.ps1 > Get-YumDnsResolverIps > name look-up | vpn-check | asks for a name of Akamai's and one of Google's (o-o.myaddr.l.google.com); the page names both
 Core/Vpn.ps1 > Get-YumIpOwner > web request | vpn-check
 Core/Vpn.ps1 > Get-YumPublicConnection > web request | vpn-check
 Core/Vpn.ps1 > Measure-YumInternetSpeed > web request | speed-test

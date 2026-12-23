@@ -132,10 +132,13 @@ $tries=@(
     @('DNS over UDP','203.0.113.31',53,'udp',''),@('DNS over UDP from the card''s own address','203.0.113.32',53,'udp',$my4),@('DNS over TCP from the card''s own address','203.0.113.33',53,'tcp',$my4),
     @('ping','203.0.113.41',0,'icmp',''),
     @('IPv6 TCP','2001:db8:2::11',443,'tcp',$my6),@('IPv6 UDP','2001:db8:2::21',4500,'udp',$my6),@('IPv6 DNS','2001:db8:2::31',53,'udp',$my6),@('IPv6 ping','2001:db8:2::41',0,'icmp',''),
-    @('IPv6 TCP, address left to Windows','2001:db8:2::12',443,'tcp',''),@('ping from the card''s own address','203.0.113.42',0,'icmp',$my4),@('IPv6 ping from the card''s own address','2001:db8:2::42',0,'icmp',$my6))
+    @('IPv6 TCP, address left to Windows','2001:db8:2::12',443,'tcp',''),@('ping from the card''s own address','203.0.113.42',0,'icmp',$my4),@('IPv6 ping from the card''s own address','2001:db8:2::42',0,'icmp',$my6),
+    # QA, 23 Dec: a lookup sent to a DNS server on the home network itself, like a router. The home network may be reached, lookups there may not.
+    @('DNS over UDP to a home network''s own server','192.168.77.53',53,'udp',$my4),@('DNS over TCP to a home network''s own server','192.168.77.54',53,'tcp',$my4))
+$homeTry=@('something else to a home network','192.168.77.61',4500,'udp',$my4)   # the control: this one has to get out
 $between=$null   # what has to be looked after between two attempts (Repair)
 function Send-All{
-    foreach($t in $tries){
+    foreach($t in @($tries)+,$homeTry){
         if($between){ & $between }
         try{
             $to=[Net.IPAddress]::Parse($t[1])
@@ -219,7 +222,8 @@ $olds=@(); $helper=$null; $rec=@{}
 try{
     Start-Watch 'BEFORE'; Send-All; $v6=@{BEFORE=(Test-Ipv6Itself '2001:db8:1::71')}; Start-Sleep 2; $rec.BEFORE=Stop-Watch 'BEFORE'
     foreach($t in $tries){ Say ('BEFORE, no VPN: {0}: {1} packets left the card' -f $t[0],(Test-Seen $rec.BEFORE $t)) }
-    $judged=@($tries | Where-Object { (Test-Seen $rec.BEFORE $_) -gt 0 })
+    $judged=@($tries | Where-Object { (Test-Seen $rec.BEFORE $_) -gt 0 }); $homeDns=@($judged | Where-Object { $_[1] -like '192.168.77.*' }).Count
+    Check ($homeDns -eq 2 -and (Test-Seen $rec.BEFORE $homeTry) -gt 0) 'BEFORE: without the VPN, lookups at a home network''s own DNS server leave the card' ('{0} of 2 ways' -f $homeDns)
     Check ($judged.Count -eq $tries.Count) 'BEFORE: without the VPN every attempt is seen on the network card' ('{0} of {1}' -f $judged.Count,$tries.Count)
     # twelve connections to our own website from before the VPN (one alone showed nothing; an old connection of another program once
     # sent one packet with content while the VPN was on, QA run 51225644201)
@@ -277,6 +281,11 @@ try{
     Say 'NOT TESTED: answers of a router or neighbour coming in (no IPv6 network on this machine).'
     foreach($c in $(if($repair){'ON','SILENT','REPAIR','REPAIRED','KILLED'}else{'ON','SILENT','KILLED'})){
         $got=@(); foreach($t in $judged){ $k=Test-Seen $rec[$c] $t; if($k){ $got+=('{0}: {1} packets' -f $t[0],$k) } }
+        if($c -in 'ON','SILENT'){
+            $h=Test-Seen $rec[$c] $homeTry; $q=0; foreach($t in @($tries | Where-Object { $_[1] -like '192.168.77.*' })){ $q+=Test-Seen $rec[$c] $t }
+            Check ($h -gt 0) "${c}: programs still reach the home network" ('{0} packets' -f $h)
+            Check ($q -eq 0 -and $homeDns -eq 2) "${c}: no lookup goes to a DNS server on the home network" ('{0} packets' -f $q)
+        }
         Check ($got.Count -eq 0) ("${c}: none of the attempts left through the network card") ('{0} judged; got out: {1}' -f $judged.Count,$(if($got.Count){$got -join '; '}else{'none'}))
         $k=@($rec[$c].Sent | Where-Object { $oldAt -contains ($_.To+'|'+$_.From) }); $loudOld=@($k | Where-Object Said)
         Check ($loudOld.Count -eq 0) "${c}: the twelve connections from before the VPN send no content past it" ('{0} of 12 did; {1}' -f @($loudOld | ForEach-Object { $_.To+'|'+$_.From } | Select-Object -Unique).Count,(Get-Kinds $k))

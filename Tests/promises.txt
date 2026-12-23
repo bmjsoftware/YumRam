@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 4
+# Without a test, at most: 2
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -241,7 +241,7 @@ DnsUndoTest | UI/SecurityPage.ps1 | YUMRAM could not note down what you have now
 no promise | UI/SecurityPage.ps1 | YUMRAM could not read the file (it is in use or protected).
 PromiseNetworkTest | UI/SecurityPage.ps1 | YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent.
 FileGuardTest | UI/SecurityPage.ps1 | YUMRAM moved it to quarantine before it was opened - you can put it back from Security if you are sure it is safe.
-? | UI/SecurityPage.ps1 | YUMRAM's VPN part gets one straight from Cloudflare, outside the VPN, while the kill switch keeps blocking other programs (Windows asks for permission once).
+VpnAround5293 [VPN part reaches the registration server, once], VpnAround5293 [none of the attempts left through the network card] | UI/SecurityPage.ps1 | YUMRAM's VPN part gets one straight from Cloudflare, outside the VPN, while the kill switch keeps blocking other programs (Windows asks for permission once).
 no promise | UI/SecurityPage.ps1 | YUMRAM virus scanner - not fully protected yet.
 no promise | UI/SecurityPage.ps1 | You are on an open Wi-Fi (no password) - anyone nearby can read what is not encrypted.
 QuarantineSafetyTest | UI/SecurityPage.ps1 | You can put it back from quarantine later.
@@ -335,7 +335,7 @@ VpnAround5293 [none of the attempts left through the network card], VpnEncrypted
 VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/WireGuard.ps1 | encrypts what this PC sends to the internet, so the Wi-Fi owner and your internet provider can't read it.
 # Websites and the VPN's address: ours up to the VPN server is VpnEncrypted5293 [What comes out of the VPN carries the VPN address] with VpnAround5293 (UDP
 #   from the network card's own address too, as calls in a browser send it). After the server it is the provider's word: Cloudflare, https://developers.cloudflare.com/warp-client/known-issues-and-faq/
-#   (its own app lets calls in the browser go around the VPN; YUMRAM's VPN part has no such exception). Leaves "?" once that check is green.
-? | UI/Xaml/Vpn.xaml | A VPN encrypts the internet traffic that goes through it, so the Wi-Fi owner and your internet provider can't read it, and websites see the VPN's address instead of yours.
+#   (its own app lets calls in the browser go around the VPN; YUMRAM's VPN part has no such exception). Passed by QA on d283f38, 23 December 2026; if YumTunnel.exe changes, it runs again.
+VpnEncrypted5293 [What goes through the VPN cannot be read on the way], VpnEncrypted5293 [What comes out of the VPN carries the VPN address], VpnAround5293 [none of the attempts left through the network card] | UI/Xaml/Vpn.xaml | A VPN encrypts the internet traffic that goes through it, so the Wi-Fi owner and your internet provider can't read it, and websites see the VPN's address instead of yours.
 NoAccountTest [No window asks for a name, an e-mail address or a password], PromiseNetworkTest [Nothing that names this person or this PC] | README.md | one click, no account, no config file.
 NoAccountTest [No window asks for a name, an e-mail address or a password], PromiseNetworkTest [Nothing that names this person or this PC] | UI/SecurityPage.ps1 | It runs on Cloudflare WARP (free, no account).
