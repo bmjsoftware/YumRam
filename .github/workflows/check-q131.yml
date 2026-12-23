@@ -1,0 +1,37 @@
+# One-off (Q-131): why did an open 5.29.0 once not close for the new setup? Normal account, Server 2022, eight machines.
+name: check-q131
+on:
+  push:
+    branches: ['pr/check-q131']
+permissions:
+  contents: read
+jobs:
+  used-upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        seconds: [ 40, 300 ]
+        run: [ 1, 2, 3, 4 ]
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: New setup over a used 5.29.0
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\UsedUpgrade5293.ps1 -Step normal -OpenSeconds ${{ matrix.seconds }} -Repo $env:GITHUB_WORKSPACE -Out "$env:RUNNER_TEMP\used5293"
+          exit $LASTEXITCODE
+      - name: Keep the results (14 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: q131-${{ matrix.seconds }}-${{ matrix.run }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\used5293\used-upgrade-5293.txt
+            ${{ runner.temp }}\used5293\*.png
+            ${{ runner.temp }}\used5293\YUMRAM.log
