@@ -136,7 +136,7 @@ function Get-YumProgramAiSummary {
     if(-not $Name){ return $fail }
     $who=if($Publisher){ ' (publisher: {0})' -f $Publisher }else{ '' }
     $body=@{model='openai';private=$true;messages=@(
-        @{role='system';content='You help ordinary Windows users decide whether to keep or uninstall programs. Answer in plain English, at most 3 short sentences, no lists, no markdown: what the program is and who makes it, what it is used for, and whether removing it is safe or breaks something. If you do not recognise the program, reply exactly: UNKNOWN'},
+        @{role='system';content='You help ordinary Windows users decide whether to keep or uninstall programs. Answer in plain English, at most 3 short sentences, no lists, no markdown: what the program is and who makes it, what it is used for, and what stops working when it is removed. If you do not recognise the program, reply exactly: UNKNOWN'},
         @{role='user';content=('Windows program: "{0}"{1}' -f $Name,$who)})} | ConvertTo-Json -Depth 5 -Compress
     try{
         [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12

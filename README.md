@@ -48,7 +48,7 @@ Most "RAM cleaners" flush everything and show a big number. YUMRAM is different:
 - **It handles the CPU too.** When a background program hogs the CPU, the app or game you are using
   gets priority and whole cores — and YUMRAM checks that it actually helped.
 - **It explains things in plain words.** Every program, startup item and setting says what it is and
-  whether it is safe to touch.
+  what happens without it.
 
 ## Features
 

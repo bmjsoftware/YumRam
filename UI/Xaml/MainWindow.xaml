@@ -243,7 +243,7 @@
             </StackPanel>
             <StackPanel VerticalAlignment="Center">
               <TextBlock Text="New here? Let YUMRAM get to know your PC first" FontWeight="SemiBold"/>
-              <TextBlock Text="One scan (a minute or two) learns every program, service and startup entry on this PC and what each one is, so Free RAM, Startup apps and Windows bloat can tell what is safe to touch. Nothing is changed or removed." Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+              <TextBlock Text="One scan (a minute or two) learns every program, service and startup entry on this PC and what each one is, so Free RAM, Startup apps and Windows bloat know more about it. Nothing is changed or removed." Style="{StaticResource Caption}" TextWrapping="Wrap"/>
             </StackPanel>
           </DockPanel>
         </Border>

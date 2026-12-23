@@ -104,7 +104,7 @@
             <TextBlock Text="Should I turn it off?" Style="{StaticResource StatLabel}"/>
             <TextBlock x:Name="ExplainTitle" Text="Click a program" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextWrapping="Wrap" Margin="0,4,0,0"/>
             <TextBlock x:Name="ExplainSub" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
-            <TextBlock x:Name="ExplainAdvice" Text="Pick a program to see what it is, how much RAM it uses right now, and whether it is safe to stop it from starting with Windows." Style="{StaticResource Answer}" Margin="0,10,0,0"/>
+            <TextBlock x:Name="ExplainAdvice" Text="Pick a program to see what it is, how much RAM it uses right now, and what happens if it no longer starts with Windows." Style="{StaticResource Answer}" Margin="0,10,0,0"/>
             <StackPanel x:Name="ExplainBody" Visibility="Collapsed">
               <TextBlock Text="Right now" Style="{StaticResource Question}"/>
               <TextBlock x:Name="ExplainNow" Style="{StaticResource Answer}"/>

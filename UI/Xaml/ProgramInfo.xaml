@@ -41,7 +41,7 @@
     <DockPanel Grid.Row="3" Margin="0,14,0,0">
       <Button x:Name="Close" DockPanel.Dock="Right" Content="Done" Style="{StaticResource PrimaryButton}" MinWidth="100" IsDefault="True" IsCancel="True"/>
       <Button x:Name="Homepage" DockPanel.Dock="Right" Content="Maker's website ›" Style="{StaticResource GhostButton}" Margin="0,0,8,0" Visibility="Collapsed" ToolTip="Opens the maker's own website (from Windows' package catalogue) in your browser."/>
-      <Button x:Name="WebSearch" DockPanel.Dock="Right" Content="Search the web ›" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Opens a Bing search in your browser for this program's name and publisher. Bing (Microsoft) sees that search - nothing else is sent."/>
+      <Button x:Name="WebSearch" DockPanel.Dock="Right" Content="Search the web ›" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Opens a Bing search in your browser for this program's name and publisher. Bing (Microsoft) sees that search; YUMRAM itself sends nothing."/>
       <TextBlock/>
     </DockPanel>
   </Grid>

@@ -118,7 +118,7 @@
             <TextBlock Text="What is it?" Style="{StaticResource StatLabel}"/>
             <TextBlock x:Name="ExplainTitle" Text="Click an app or a setting" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextWrapping="Wrap" Margin="0,4,0,0"/>
             <TextBlock x:Name="ExplainSub" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
-            <TextBlock x:Name="ExplainWhy" Text="Pick an app to see what it is and whether it is safe to remove, or a setting to see what turning it off does." Style="{StaticResource Answer}" Margin="0,10,0,0"/>
+            <TextBlock x:Name="ExplainWhy" Text="Pick an app to see what it is and what you lose when it is removed, or a setting to see what turning it off does." Style="{StaticResource Answer}" Margin="0,10,0,0"/>
             <StackPanel x:Name="ExplainBody" Visibility="Collapsed">
               <TextBlock Text="What happens?" Style="{StaticResource Question}"/>
               <TextBlock x:Name="ExplainEffect" Style="{StaticResource Answer}"/>

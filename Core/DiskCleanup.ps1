@@ -261,7 +261,7 @@ function Get-YumDiskJunkCategories {
         [pscustomobject]@{Key='SteamLibraries';Name='Steam libraries on every drive: shader caches and temp files';Advice='YourCall';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@();Roots=@(Get-YumSteamLibraryJunk)
             Why='Each Steam game library (on any drive) keeps compiled graphics shaders per game and temporary files from installs and updates. Found through Steam''s own list of libraries.';Effect='Your call: Steam builds the shaders again, so a game''s first start can take longer or stutter for a minute. Games, saves and settings are never touched. Let Steam finish its downloads and updates first.'}
         [pscustomobject]@{Key='DiskCheck';Name='Disk check fragments (FOUND.000) on every drive';Advice='YourCall';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@();Roots=@(Get-YumDiskCheckFolders)
-            Why='Pieces of broken files that Windows'' disk check (chkdsk) rescued after a crash or power cut, saved as FILE0000.CHK files in FOUND.000 folders at the top of a drive.';Effect='Your call: they are almost never usable - open the folder first if you lost something after a crash.'}
+            Why='Pieces of broken files that Windows'' disk check (chkdsk) rescued after a crash or power cut, saved as FILE0000.CHK files in FOUND.000 folders at the top of a drive.';Effect='Your call: open the folder first if you lost something after a crash. Pieces of your files can be in there.'}
         [pscustomobject]@{Key='Recycle';Name='Recycle Bin';Advice='YourCall';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@();Roots=@(Get-YumRecycleBinFolders)
             Why='Files you deleted. They stay in the Recycle Bin until it is emptied.';Effect='Your call: emptying it is permanent - check there is nothing you still want first. YUMRAM empties your own Recycle Bin on every drive itself; other accounts'' are not touched. It is emptied first, so files another ticked category sends to the Recycle Bin in the same clean are kept there.'}
     )
@@ -424,7 +424,7 @@ function Get-YumCleanupUndoText {
         'Recycle'         { return 'No. Emptying the Recycle Bin is permanent.' }
         'OldInstallers'   { return 'Yes, until the Recycle Bin is emptied: the installers go there first, and you can put any of them back.' }
         'PreviousWindows' { return 'No. Once it is removed you can no longer go back to your previous Windows, and the copy of your old files it holds (for example the old Documents folder) is gone. Look inside it first if you are unsure.' }
-        'DiskCheck'       { return 'No. These are pieces of your own files that disk check rescued after a crash - almost never usable, but open the folder first if you lost something. Removing them is permanent.' }
+        'DiskCheck'       { return 'No. These are pieces of your own files that disk check rescued after a crash. Open the folder first if you lost something. Removing them is permanent.' }
         'DriverSetup'     { return 'No, removing them is permanent. Windows does not need them (the installed driver is not touched), but they are ordinary folders: if you ever saved your own files in C:\AMD or C:\NVIDIA, open the folder first.' }
         default           { return 'No, removing them is permanent. These are copies and leftovers: Windows and your programs make new ones when they need them.' }
     }
