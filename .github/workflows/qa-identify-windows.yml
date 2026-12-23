@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_COMMIT: 209047f8c62809855f8bde713e450aa9f6f7da1a
+  APP_COMMIT: d0cf1817e396f4d082d42bd388af637b90221849
 jobs:
   test:
     name: ${{ matrix.name }}
@@ -40,12 +40,19 @@ jobs:
         shell: powershell
         run: |
           $k='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; if(-not (Test-Path $k)){ New-Item $k -Force | Out-Null }
-          foreach($e in @(@('QA Sean','C:\Qa\Sean\tool.exe'),@('QA Folder','C:\Qa\Windows\tool.exe'),@('QA Security','C:\Qa\tool.exe'),@('QA Plain','C:\Qa\tool.exe'))){ New-ItemProperty -Path $k -Name $e[0] -Value $e[1] -PropertyType String -Force | Out-Null }
+          foreach($e in @(@('QA Sean','C:\Qa\Sean\tool.exe'),@('QA Folder','C:\Qa\Windows\tool.exe'),@('QA Security','C:\Qa\tool.exe'),@('QA Plain','C:\Qa\tool.exe'),@('QA Runner','C:\Windows\System32\cmd.exe /c C:\Qa\tool.exe'),@('QA Windows','C:\Windows\System32\notepad.exe'))){ New-ItemProperty -Path $k -Name $e[0] -Value $e[1] -PropertyType String -Force | Out-Null }
+      - name: A service of somebody else that writes Microsoft's name into its own file (not signed, does nothing)
+        shell: powershell
+        run: |
+          $src='using System.Reflection;using System.ServiceProcess;[assembly:AssemblyCompany("Microsoft Corporation")][assembly:AssemblyProduct("QA test")]public class QaOwn:ServiceBase{public QaOwn(){ServiceName="QaOwnService";}public static void Main(){ServiceBase.Run(new QaOwn());}}'
+          $f="$env:SystemRoot\System32\qaownservice.exe"; Add-Type -TypeDefinition $src -ReferencedAssemblies System.ServiceProcess -OutputAssembly $f -OutputType ConsoleApplication
+          New-Service -Name QaOwnService -DisplayName 'QA Own Service' -BinaryPathName $f -StartupType Manual | Out-Null; Start-Service QaOwnService
+          Write-Host ('[{0:HH:mm:ss}] QA Own Service: {1}, maker in its file "{2}", signature {3}' -f (Get-Date),(Get-Service QaOwnService).Status,(Get-Item $f).VersionInfo.CompanyName,(Get-AuthenticodeSignature $f).Status)
       - name: Which services, both versions
         shell: powershell
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app290" -QaVer '5.29.0'; $a=$LASTEXITCODE
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer '209047f' -Judge; $b=$LASTEXITCODE
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer 'd0cf181' -Judge; $b=$LASTEXITCODE
           if($a -or $b){ exit 1 }
       - name: The list without administrator rights
         if: success() || failure()
