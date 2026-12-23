@@ -20,8 +20,7 @@ DuplicatesSafetyTest | Core/Config.ps1 | this drive letter points to a folder (i
 DuplicatesSafetyTest | Core/Config.ps1 | {0}, so removing it could not be undone
 MisleadingResultsTest | Core/Defender.ps1 | Nothing was forgotten - press Undo the boost again later.
 no promise | Core/Defender.ps1 | Undo could not be confirmed:
-no promise | Core/Defender.ps1 | YUMRAM turns on only the ones that almost never block normal programs or games, and Undo puts back exactly what you had.
-no promise | Core/Defender.ps1 | {4} on, which is safe.{2}{3}
+Release5275Test | Core/Defender.ps1 | YUMRAM turns on only the ones that almost never block normal programs or games, and Undo puts back exactly what you had.
 no promise | Core/DeviceUpdates.ps1 | only update if ASUS lists a fix you need, and never turn the PC off while it updates.
 no promise | Core/Diagnostics.ps1 | Undo any overclock or undervolt; check that the PC gets enough power
 no promise | Core/Diagnostics.ps1 | Undo any overclock, undervolt or XMP/EXPO memory profile if problems follow
@@ -121,8 +120,7 @@ no promise | README.md | We never ask anyone to type a command in a comment, a r
 no promise | README.md | We never ask anyone, in a comment, a reply or a message, to paste a command.
 Release58CpuBalanceTest | README.md | YUMRAM never touches the game process; it only lowers background programs.
 PromiseMoreTest | README.md | Yes, it is safe, and no data is lost.
-no promise | README.md | asking* (set up once; no prompt after that) or *Never*.
-no promise | README.md | program YUMRAM cannot identify locally is sent to Bing search; up to 4 trustworthy result pages (e.g.
+PromiseAskTest | README.md | program YUMRAM cannot identify locally is sent to Bing search; up to 4 trustworthy result pages (e.g.
 PromiseTrimTest | README.md | there by trimming only idle, identified programs — never what you are using, never your game.
 no promise | README.md | whether it is safe to touch.
 GameResultsTest,CommunityGamesTest | README.md | your PC's model parts (CPU, graphics card, RAM size, laptop/desktop, Windows build), each game's name and how it ran - never your IP address, time of day, user name, file paths or program list.
@@ -133,14 +131,14 @@ no promise | README.md | | Security | Is this PC protected?
 Release57StartupTest | README.md | | Startup apps | What starts with Windows, what it costs in RAM, and safe on/off using the same switch as Task Manager.
 UpdateSignatureTest,PromiseMoreTest | README.md | | Tray & updates | Lives in the tray with live RAM %, low-RAM and leak notices; checks GitHub for updates every 15 minutes and installs them by itself (SHA-256 verified, never while you play, short heads-up first; can be turned off).
 PromiseTrimTest,Release58CpuBalanceTest | README.md | | What's running | Live RAM and CPU per program, sortable, explained in plain words, with your own rules (*never trim*, *never hold back*).
-no promise | UI/CommunityDialog.ps1 | <Expander x:Name="ExactBox" Header="Show the exact text that is sent" IsExpanded="False" Margin="0,12,0,0" Foreground="{StaticResource Text}" AutomationProperties.Name="Show the exact text that is sent">
-no promise | UI/CommunityDialog.ps1 | <TextBox x:Name="Data" AutomationProperties.Name="Exactly what is sent" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Surface2}" Foreground="{StaticResource Text}" BorderThickness="0" Padding="8"/>
+OneShareSwitchTest | UI/CommunityDialog.ps1 | <Expander x:Name="ExactBox" Header="Show the exact text that is sent" IsExpanded="False" Margin="0,12,0,0" Foreground="{StaticResource Text}" AutomationProperties.Name="Show the exact text that is sent">
+OneShareSwitchTest | UI/CommunityDialog.ps1 | <TextBox x:Name="Data" AutomationProperties.Name="Exactly what is sent" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Surface2}" Foreground="{StaticResource Text}" BorderThickness="0" Padding="8"/>
 FirstSendNoticeTest | UI/CommunityDialog.ps1 | Before the first game goes out, YUMRAM shows you once what is sent, the next time its window is open and no game is running.
 FirstSendNoticeTest | UI/CommunityDialog.ps1 | Everything that is sent is shown below, nothing else.
 OnlineLookupsAskTest | UI/CommunityDialog.ps1 | No files, no ID and no account are sent.
 CommunityTest | UI/CommunityDialog.ps1 | Nothing is sent until the YUMRAM results server is live.
 FirstSendNoticeTest | UI/CommunityDialog.ps1 | Turn it off any time in Settings › Privacy and data - nothing more is sent, and what was not sent yet is dropped.
-no promise | UI/CommunityDialog.ps1 | the day it is sent (no time of day)
+OneShareSwitchTest | UI/CommunityDialog.ps1 | the day it is sent (no time of day)
 FirstSendNoticeTest | UI/CommunityDialog.ps1 | the first game waits until YUMRAM has shown once what is sent
 no promise | UI/ContextMenuDialog.ps1 | turn it off if you never use it from the right-click menu.
 no promise | UI/Dialogs.ps1 | (?i)Research completed without enough evidence to safely identify the item\.
@@ -148,7 +146,7 @@ PromiseTrimTest | UI/Dialogs.ps1 | Free RAM now takes a few seconds and never to
 no promise | UI/Dialogs.ps1 | Looked up, but not sure enough to identify it safely.
 OneShareSwitchTest | UI/Dialogs.ps1 | Nothing more is sent; nothing already sent can be linked to you (no ID).
 no promise | UI/Dialogs.ps1 | Part of Windows or protected - nothing to look up.
-no promise | UI/Dialogs.ps1 | Protected by YUMRAM safety policy
+PromiseTrimTest | UI/Dialogs.ps1 | Protected by YUMRAM safety policy
 no promise | UI/Dialogs.ps1 | Safe - programs per round
 no promise | UI/Dialogs.ps1 | Safe - starts at % RAM used
 no promise | UI/Dialogs.ps1 | Safe should start at the same or a higher % than Balanced.
@@ -177,7 +175,7 @@ QuarantineSafetyTest | UI/SecurityPage.ps1 | If you do not know where it came fr
 FileGuardTest | UI/SecurityPage.ps1 | Known malware (an exact fingerprint match) goes straight to quarantine, where you can put it back; anything else the scanner finds is shown here with a Quarantine button.
 no promise | UI/SecurityPage.ps1 | Not found" there means nobody has uploaded this exact file yet.
 Release5275Test | UI/SecurityPage.ps1 | Only if one of them blocks a program you need, Undo the boost switches off just these extra protections, back to how they were before.
-no promise | UI/SecurityPage.ps1 | Protected - a few things to look at
+BrokenChecksTest | UI/SecurityPage.ps1 | Protected - a few things to look at
 VpnReachTest,VpnPageTruthTest | UI/SecurityPage.ps1 | Protected by your VPN app
 QuarantineSafetyTest | UI/SecurityPage.ps1 | Quarantine (you can put it back later).
 DnsUndoTest | UI/SecurityPage.ps1 | That DNS change is already undone.
@@ -231,12 +229,11 @@ OnlineLookupsOptInTest | UI/Xaml/ProgramInfo.xaml | Bing (Microsoft) sees that s
 FileGuardTest | UI/Xaml/Security.xaml | Known malware goes straight to quarantine (you can put it back).
 PromisesKeptTest | UI/Xaml/Security.xaml | When the last scan is a week old, YUMRAM runs a quick scan in the background - only on mains power, never while you play.
 PromiseNetworkTest | UI/Xaml/Settings.xaml | Asks GitHub for the latest release; nothing about you or your PC is sent.
-no promise | UI/Xaml/Settings.xaml | Never - run without administrator
 GameDetectionOffTest | UI/Xaml/Settings.xaml | Never trim the active game
 PromiseMoreTest | UI/Xaml/Settings.xaml | Never while you play; your settings are kept.
 OneShareSwitchTest,ReportCheckTest | UI/Xaml/Settings.xaml | Of these, only what you choose to share (your game results) or put in a report yourself is sent.
 PromiseNetworkTest | UI/Xaml/Settings.xaml | Once a week it also downloads a public file of game tips from other players (nothing about you is sent).
-no promise | UI/Xaml/Settings.xaml | Programs CPU balance never holds back
+Release58CpuBalanceTest | UI/Xaml/Settings.xaml | Programs CPU balance never holds back
 Release58CpuBalanceTest | UI/Xaml/Settings.xaml | The app you are using, your game, Windows and services are never touched.
 PromiseHostsTest | UI/Xaml/Settings.xaml | The privacy policy lists every one, what it contacts and what is sent.
 VirusTotalTest | UI/Xaml/Settings.xaml | Then, after each scan, YUMRAM sends only the SHA-256 fingerprint of up to 8 flagged files (never the file, its name or its path) and takes off the list the ones about 70 antivirus engines all call clean.
@@ -247,7 +244,7 @@ no promise | UI/Xaml/Startup.xaml | Every one that starts uses RAM all day, even
 no promise | UI/Xaml/Startup.xaml | Pick a program to see what it is, how much RAM it uses right now, and whether it is safe to stop it from starting with Windows.
 no promise | UI/Xaml/Startup.xaml | What programs add to File Explorer's right-click menu - turn off what you never use.
 Release58CpuBalanceTest | UI/Xaml/TopProcesses.xaml | CPU care will never lower its priority or move it off cores.
-no promise | UI/Xaml/TopProcesses.xaml | Never hold back its CPU
+Release58CpuBalanceTest | UI/Xaml/TopProcesses.xaml | Never hold back its CPU
 EndTaskTest,PromiseTrimTest | UI/Xaml/TopProcesses.xaml | YUMRAM asks you twice before forcing it, and never closes protected programs.
 VirusTotalTest | UI/Xaml/VirusTotalKey.xaml | Only the file's fingerprint (SHA-256) is sent - never the file, its name or where it is.
 no promise | UI/Xaml/WindowsBloat.xaml | Pick an app to see what it is and whether it is safe to remove, or a setting to see what turning it off does.
@@ -258,5 +255,7 @@ GamePrepTest,PromiseTrimTest | README.md | Deep looks at more programs, trims mo
 PromiseTrimTest | README.md | The program you are using and your game are never trimmed, except by Deep reclaim:
 PromiseTrimTest | UI/Xaml/About.xaml | By itself it never takes memory from Windows, security software or your game.
 PromiseTrimTest | UI/Xaml/Settings.xaml | By itself it never takes memory from Windows, security software, drivers, your game or the app you are using.
+PromiseAskTest | UI/Xaml/Settings.xaml | Never - start without administrator
 PromiseTrimTest | README.md | | Never trimmed | Windows core processes, security software, drivers, your game, the window you are using, anything unidentified.
 Release58CpuBalanceTest | README.md | | Never held back | CPU care never slows down Windows' core processes and services, Microsoft Defender, your game or the program you are using.
+PromiseAskTest | README.md | asking* (set up once; Windows asks again only if YUMRAM has to repair it) or *Never*.

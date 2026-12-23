@@ -45,6 +45,9 @@ try{
     & $reset
     Assert-That (@(Get-YumFastReclaimCandidates -TopN 24).Count -eq 1) 'An idle, identified program is picked, so the cases below mean something.'
     foreach($c in $cases){ & $reset; & $c[3]; Assert-That (@(Get-YumFastReclaimCandidates -TopN 24 -ForegroundPid $c[1] -GamePid $c[2]).Count -eq 0) ('Free RAM now leaves {0} alone.' -f $c[0]) }
+    # A look that fails is no reason to trim (Q-120).
+    & $reset; $look=${function:Get-YumIntelligenceClassification}; function Get-YumIntelligenceClassification { throw 'broken on purpose' }
+    try{ Assert-That (@(Get-YumFastReclaimCandidates -TopN 24).Count -eq 0) 'Free RAM and Deep leave a program alone when YUMRAM could not look at it.' }finally{ Set-Item function:script:Get-YumIntelligenceClassification -Value $look; Set-Item function:Get-YumIntelligenceClassification -Value $look }
 
     # ---- 2
     foreach($mode in 'Safe','Balanced','Aggressive'){

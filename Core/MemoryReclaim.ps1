@@ -247,8 +247,7 @@ function Get-YumFastReclaimCandidates {
         [int]$TopN=12,
         [int]$ForegroundPid=0,
         [int]$GamePid=0,
-        [int]$MinimumWorkingSetMB=128,
-        [switch]$StrictUnknown   # 5.28.4 (#12) Game preparation: a program YUMRAM cannot classify is left alone
+        [int]$MinimumWorkingSetMB=128
     )
     $rows=New-Object System.Collections.Generic.List[object]
     $protectedNames=@($script:Yum.Config.ProtectedProcesses | ForEach-Object {([string]$_ -replace '\.exe$','').ToLowerInvariant()})+@($script:YumTuningToolNames)   # 5.16.1: + overclock / undervolt tools
@@ -287,15 +286,15 @@ function Get-YumFastReclaimCandidates {
                 # Free RAM / Deep Reclaim only checked a name list and trimmed e.g. steamwebhelper,
                 # which Intelligence classifies as a Protected game launcher (overlay hitches).
                 # Identity results are cached per executable, and this now runs on the worker thread.
-                if($StrictUnknown -and [string]::IsNullOrWhiteSpace($manual) -and -not (Get-Command Get-YumIntelligenceClassification -ErrorAction SilentlyContinue)){continue}
-                if([string]::IsNullOrWhiteSpace($manual) -and (Get-Command Get-YumIntelligenceClassification -ErrorAction SilentlyContinue)){
+                # 5.29.3 (Q-120): a program YUMRAM can't look at is left alone. Until now only Game preparation did that (5.28.4, #12).
+                if([string]::IsNullOrWhiteSpace($manual)){
                     try {
                         if(-not $path){try{$path=$p.MainModule.FileName}catch{}}
                         $identity=if(Get-Command Get-YumCachedExecutableIdentity -ErrorAction SilentlyContinue){Get-YumCachedExecutableIdentity -Path $path -VerifySignature}else{$null}
                         $cls=Get-YumIntelligenceClassification -Process $p -Identity $identity -ForegroundPid $ForegroundPid -GamePid $GamePid -Cpu $cpu -MemoryMB ([math]::Round($wsMB))
                         if([string]$cls.Risk -in @('Protected','Unknown')){continue}
                         if([string]$cls.Category -match '(?i)security|driver|hardware|game|launcher|overlay|anti-?cheat'){continue}
-                    } catch { if($StrictUnknown){continue} }
+                    } catch { continue }
                 }
                 $idleScore=[math]::Max(0,20.0-[math]::Min(20.0,$cpu))
                 $sizeScore=[math]::Min(45.0,$wsMB/64.0)
@@ -426,7 +425,7 @@ public static class YumRamProcActivity {
 }
 # Swappable for tests (Tests\GamePrepTest.ps1); the real calls otherwise.
 $script:YumReclaimApi=@{
-    Candidates={ param($TopN,$ForegroundPid,$GamePid,$MinimumWorkingSetMB,$StrictUnknown) Get-YumFastReclaimCandidates -TopN $TopN -ForegroundPid $ForegroundPid -GamePid $GamePid -MinimumWorkingSetMB $MinimumWorkingSetMB -StrictUnknown:$StrictUnknown }
+    Candidates={ param($TopN,$ForegroundPid,$GamePid,$MinimumWorkingSetMB) Get-YumFastReclaimCandidates -TopN $TopN -ForegroundPid $ForegroundPid -GamePid $GamePid -MinimumWorkingSetMB $MinimumWorkingSetMB }
     Sample={ param([int]$Id) [YumRamProcActivity]::Sample($Id) }
     ImagePath={ param([int]$Id) [YumRamProcActivity]::ImagePath($Id) }
     Open={ param([int]$Id) [System.Diagnostics.Process]::GetProcessById($Id) }
@@ -444,9 +443,9 @@ function Get-YumReclaimPolicy {
     $cfgMax=1;try{$cfgMax=[math]::Max(1,[int]$script:Yum.Config.ReclaimMaxProcessActions)}catch{}
     $fullEmpty=$false;try{$fullEmpty=[bool]$script:Yum.Config['ReclaimAllowFullEmpty']}catch{}
     switch($Mode){
-        'Deep'     { return @{Mode='Deep';TopN=32;MaxActions=[math]::Max(16,$cfgMax*2);Fraction=0.5;CapMB=2048;SampleMs=750;CpuPct=2.0;IoMBps=1.0;StrictUnknown=$false;FullEmpty=$fullEmpty;Keep=@($script:YumReclaimKeepNames)} }
-        'GamePrep' { return @{Mode='GamePrep';TopN=32;MaxActions=16;Fraction=0.4;CapMB=1024;SampleMs=750;CpuPct=1.5;IoMBps=0.5;StrictUnknown=$true;FullEmpty=$false;Keep=@($script:YumReclaimKeepNames)+@($script:YumGamePrepKeepNames)} }
-        default    { return @{Mode='Quick';TopN=24;MaxActions=[math]::Max(12,$cfgMax);Fraction=0.25;CapMB=512;SampleMs=500;CpuPct=2.0;IoMBps=1.0;StrictUnknown=$false;FullEmpty=$false;Keep=@($script:YumReclaimKeepNames)} }
+        'Deep'     { return @{Mode='Deep';TopN=32;MaxActions=[math]::Max(16,$cfgMax*2);Fraction=0.5;CapMB=2048;SampleMs=750;CpuPct=2.0;IoMBps=1.0;FullEmpty=$fullEmpty;Keep=@($script:YumReclaimKeepNames)} }
+        'GamePrep' { return @{Mode='GamePrep';TopN=32;MaxActions=16;Fraction=0.4;CapMB=1024;SampleMs=750;CpuPct=1.5;IoMBps=0.5;FullEmpty=$false;Keep=@($script:YumReclaimKeepNames)+@($script:YumGamePrepKeepNames)} }
+        default    { return @{Mode='Quick';TopN=24;MaxActions=[math]::Max(12,$cfgMax);Fraction=0.25;CapMB=512;SampleMs=500;CpuPct=2.0;IoMBps=1.0;FullEmpty=$false;Keep=@($script:YumReclaimKeepNames)} }
     }
 }
 
@@ -479,7 +478,7 @@ function Invoke-YumReclaimProcessPass {
     $rows=New-Object System.Collections.Generic.List[object]
     $trimmed=New-Object System.Collections.Generic.List[object]
     $skip={ param($c,[string]$why,$cpu='—') [void]$rows.Add([pscustomobject]@{Type='Process';PID=[int]$c.PID;Process=[string]$c.ProcessName;BeforeMB=$c.WorkingSetMB;AfterMB='—';ReducedMB=0;AvailableGainMB=0;Action='Left alone';Result='Skipped';Reason=$why;CPU=$cpu;Score=$c.Score;HistoricalEffectiveness=$c.HistoricalEffectiveness;HistoricalSamples=$c.HistoricalSamples}) }
-    $all=@(& $api.Candidates $TopN $fg $game $MinimumWorkingSetMB ([bool]$pol.StrictUnknown))
+    $all=@(& $api.Candidates $TopN $fg $game $MinimumWorkingSetMB)
     $candidates=New-Object System.Collections.Generic.List[object]
     foreach($c in $all){ if($keep -contains ([string]$c.ProcessName).ToLowerInvariant()){ & $skip $c $(if($Mode -eq 'GamePrep'){'Kept ready for the game (overlay, voice chat, launcher or anti-cheat).'}else{'Overlay, capture or graphics tool: trimming it would hitch on screen.'}) }else{ [void]$candidates.Add($c) } }
     # Recent activity: two samples over a short window (one wait for all candidates).

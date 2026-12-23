@@ -117,7 +117,7 @@ These screenshots are from YUMRAM 5.28.4 and may look different from the current
 
 **Administrator rights** make the strongest reclaim possible (file cache, memory lists, memory
 combining). In **Settings › General › Administrator rights** choose *Ask each time*, *Start without
-asking* (set up once; no prompt after that) or *Never*.
+asking* (set up once; Windows asks again only if YUMRAM has to repair it) or *Never*.
 
 **Portable:** prefer no installer? Download the `.zip`, extract anywhere and run `YUMRAM.exe`.
 

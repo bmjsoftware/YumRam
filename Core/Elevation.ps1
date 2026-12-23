@@ -428,7 +428,7 @@ function Get-YumElevationHint {
     $admin=Test-YumIsElevated
     switch($Mode){
         'NoPrompt'{ if(Test-YumElevatedTaskCurrent){'Set up: YUMRAM starts as administrator without asking. It runs an admin-only copy of its program files (Program Files\BMJ Software) that programs running as you cannot change; settings stay in your YUMRAM folder. Choose "Ask each time" to remove it.'}elseif($admin){'Press Apply to set it up (one time): YUMRAM copies its program files to an admin-only folder in Program Files and starts that copy as administrator without asking. Programs running as you cannot change that copy.'}else{'This needs administrator once to set up (or to finish after an update). Press Restart as administrator - YUMRAM then finishes the setup by itself.'} }
-        'Never'{ 'YUMRAM never asks. Free RAM now and automatic care still trim programs; the file cache, memory lists, memory combining and "all users" startup apps are skipped.' }
+        'Never'{ 'YUMRAM starts without administrator rights and doesn''t ask for them at the start. A job that needs them, such as setting up the VPN, still asks when you press it. Free RAM now and automatic care still trim programs; the file cache, memory lists, memory combining and "all users" startup apps are skipped.' }
         default{ $(if($admin){'Windows asks each time YUMRAM starts (running as administrator now).'}else{'Windows asks each time YUMRAM starts (not running as administrator now).'}) }
     }
 }

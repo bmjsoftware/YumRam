@@ -163,7 +163,7 @@
               <ComboBox x:Name="ElevationMode" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Administrator rights when YUMRAM starts">
                 <ComboBoxItem Content="Ask each time (Windows prompt)" Tag="Ask"/>
                 <ComboBoxItem Content="Start without asking (set up once)" Tag="NoPrompt"/>
-                <ComboBoxItem Content="Never - run without administrator" Tag="Never"/>
+                <ComboBoxItem Content="Never - start without administrator" Tag="Never"/>
               </ComboBox></Grid>
             <TextBlock x:Name="ElevationHint" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
             <!-- 5.28.9 (TODO 170): a choice that needs administrator once has its fix here (Update-YumElevationRestartButton). -->
