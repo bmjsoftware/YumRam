@@ -1,0 +1,31 @@
+# YUMRAM QA (22 Dec 2026, D-044): what goes past the VPN block of the PUBLISHED 5.29.0? Second check of Engineering's find, with
+# their real-connection test. GitHub's machines only, read-only rights, no repository secrets, own endpoints on the same machine,
+# documentation addresses as targets, no key and no address in the log, nothing published. 4 machines.
+name: qa-vpn-around
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/vpn-around' ]
+permissions:
+  contents: read
+jobs:
+  around:
+    name: ${{ matrix.kind }} 1 (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [ without6, with6 ]
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Watch the network card with and without the VPN of 5.29.0
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/VpnAround5290.ps1 -Out "$env:RUNNER_TEMP/around" -Kind ${{ matrix.kind }}
+          exit $LASTEXITCODE
