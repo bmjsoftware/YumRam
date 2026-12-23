@@ -425,7 +425,7 @@
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <Button x:Name="FreeRam" Content="Free RAM now" Style="{StaticResource PrimaryButton}" MinHeight="36" Margin="0,0,8,0"
-                            ToolTip="Takes back memory that idle programs are not using. Protected programs, the process whose window is in front and games YUMRAM recognises are left alone."/>
+                            ToolTip="Takes back memory that idle programs are not using. The process whose window is in front and a game while YUMRAM sees that it's running are left alone."/>
                     <Button x:Name="DeepReclaim" Grid.Column="1" Content="Deep" MinHeight="36" Padding="14,4"
                             ToolTip="Deep reclaim: Free RAM now, plus emptying Windows' memory cache (needs administrator). Programs may feel slower for a few seconds. Skipped while a game runs."/>
                   </Grid>

@@ -2,7 +2,7 @@
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 # D-041 (CEO, 5.29.3): "Windows, security software, drivers, your game and the app you are using are never touched", and
-# "Protected programs, the process whose window is in front and games YUMRAM recognises are left alone". Tests\promises.txt names this test next to each such sentence.
+# "The process whose window is in front and a game while YUMRAM sees that it's running are left alone". Tests\promises.txt names this test next to each such sentence.
 #  1  Free RAM now: which programs it picks. One harmless program, described each time as something else.
 #  2  automatic care: the same, in every mode
 #  3  Free RAM now never uses the step that empties every program's memory; Deep reclaim does, and the texts say so

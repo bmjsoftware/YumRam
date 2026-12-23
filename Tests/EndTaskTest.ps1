@@ -6,6 +6,7 @@
 #  1  what a program is doing is recognised: closed, asking, another window, in the background, no window, just open
 #  2  the wait ends when it closes or asks, and never freezes YUMRAM's window
 #  3  force is offered only with the reason, never happens without a yes, and not when the program closed meanwhile
+#  4  the first question comes before anything else; a no leaves the program alone
 # Uses two windows of this test far outside the screen, never in front, and a command line that waits; no program of the person is touched.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -56,6 +57,18 @@ try{
     $script:Meanwhile=$null; $script:Answer=$true; $p=New-Waiter; $all.Add($p); $r=Complete-YumEndTask -Process $p -Name 'Notes'; Assert-That ($r.Success -and $p.WaitForExit(5000) -and $r.Reason -match 'force-ended') 'Yes: it is closed.'
     $script:State='Closed'; $n=$script:Asked.Count; $r=Complete-YumEndTask -Process $p -Name 'Notes'; Assert-That ($r.Success -and $script:Asked.Count -eq $n) 'Closed by itself: no second question.'
     $script:Yum['EndTaskBusy']=$true; $r=Invoke-YumEndTask -Process $p; Assert-That (-not $r.Success -and $r.Reason -match 'still waiting') 'Not twice at the same time.'; $script:Yum['EndTaskBusy']=$false
+    # ---- 4: the real function, only its message box is a stand-in
+    $def=(Get-Command Invoke-YumEndTask).Definition; $box='[System.Windows.MessageBox]::Show('; Assert-That ($def.Contains($box)) 'The first question is a message box.'
+    ${function:Invoke-YumEndTask}=[scriptblock]::Create($def.Replace($box,'$script:First.Show('))
+    function Test-YumProtectedProcess { param($Process,$ForegroundPid,$GamePid) $false }
+    function Get-YumSnapshotCopy { $null }
+    $script:Yum['Window']=$null; $script:FirstAsked=0; $script:FirstAnswer=[System.Windows.MessageBoxResult]::No; $script:Closing=0
+    $script:First=New-Object psobject; Add-Member -InputObject $script:First -MemberType ScriptMethod -Name Show -Value { $script:FirstAsked++; $script:ClosingAtQuestion=$script:Closing; $script:FirstAnswer }
+    function Complete-YumEndTask { param($Process,$Name) $script:Closing++; [pscustomobject]@{Success=$true;Reason='went on'} }
+    $p=New-Waiter; $all.Add($p); $r=Invoke-YumEndTask -Process $p
+    Assert-That ($script:FirstAsked -eq 1 -and $script:Closing -eq 0 -and -not $r.Success -and $r.Reason -eq 'Cancelled' -and -not $p.HasExited) ('Nothing happens before the first yes: asked {0}, closing {1}, {2}' -f $script:FirstAsked,$script:Closing,$r.Reason)
+    $script:FirstAnswer=[System.Windows.MessageBoxResult]::Yes; $r=Invoke-YumEndTask -Process $p
+    Assert-That ($script:FirstAsked -eq 2 -and $script:ClosingAtQuestion -eq 0 -and $script:Closing -eq 1 -and $r.Reason -eq 'went on') 'Only a yes goes on.'
     $src=[IO.File]::ReadAllText((Join-Path $repo 'UI\Dialogs.ps1')); Assert-That ($src -match "'YUMRAM - Confirm Force End','YesNo','Warning','No'\)" -and $src -notmatch 'Start-Sleep -Milliseconds 700') 'No is the default answer; no fixed 0.7 seconds.'
 }finally{ foreach($x in $all){ try{ if(-not $x.HasExited){ $x.Kill() } }catch{} }; $form.Dispose(); $form2.Dispose() }
 'EndTaskTest passed: a program that asks "Save changes?" gets its time, and the person is told.'

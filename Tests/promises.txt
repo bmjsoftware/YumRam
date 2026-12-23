@@ -282,7 +282,7 @@ IdentifyOfflineTest [Identifying programs never starts winget or any other progr
 PromiseTrimTest,Release58CpuBalanceTest | UI/Xaml/MainWindow.xaml | It is protected while it runs.
 GameDetectionOffTest | UI/Xaml/MainWindow.xaml | Never trim the active game
 ScanChangesNothingTest [Identifying programs only reads: nothing is changed or removed.] | UI/Xaml/MainWindow.xaml | Nothing is changed or removed.
-PromiseTrimTest | UI/Xaml/MainWindow.xaml | Protected programs, the process whose window is in front and games YUMRAM recognises are left alone.
+PromiseTrimTest [Free RAM now leaves {0} alone.], GamePrepTest [The program that came to the front meanwhile is left alone] | UI/Xaml/MainWindow.xaml | The process whose window is in front and a game while YUMRAM sees that it's running are left alone.
 Release58CpuBalanceTest | UI/Xaml/MainWindow.xaml | The program whose window is in front and a game YUMRAM recognises are left alone.
 no promise | UI/Xaml/MainWindow.xaml | Works even when YUMRAM is hidden in the tray.
 GameNotSharedTest [With sharing off the last 20 game sessions are kept on this PC] | UI/Xaml/MainWindow.xaml | Your last 20 game sessions are kept on this PC, even when you don't share results.
@@ -320,7 +320,7 @@ no promise | UI/Xaml/Startup.xaml | What programs add to File Explorer's right-c
 no promise | UI/Xaml/StartupInventory.xaml | Untick to show all - nothing is removed from the list.
 Release58CpuBalanceTest | UI/Xaml/TopProcesses.xaml | CPU care will never lower its priority or move it off cores.
 Release58CpuBalanceTest | UI/Xaml/TopProcesses.xaml | Never hold back its CPU
-EndTaskTest,PromiseTrimTest | UI/Xaml/TopProcesses.xaml | YUMRAM asks you twice before forcing it, and never closes protected programs.
+EndTaskTest [Nothing happens before the first yes], EndTaskTest [No: it is left alone] | UI/Xaml/TopProcesses.xaml | YUMRAM asks you twice before forcing it.
 UpdatesAskFirstTest [Looking for updates installs nothing.] | UI/Xaml/Updates.xaml | None of them is installed until you press a button, unless you turn on "Update automatically while I'm away".
 VirusTotalTest [The VirusTotal key is sealed by Windows for this account only.] | UI/Xaml/VirusTotalKey.xaml | Kept encrypted for your Windows account.
 VirusTotalTest | UI/Xaml/VirusTotalKey.xaml | Only the file's fingerprint (SHA-256) is sent - never the file, its name or where it is.

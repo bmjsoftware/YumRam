@@ -71,6 +71,12 @@ try{
     Assert-That ($why['obs64'] -like 'Skipped: Kept ready*' -and $why['mylauncher'] -like 'Skipped: Kept ready*') 'Overlay and the named launcher kept.'
     Assert-That ($why['thegame'] -like 'Skipped: In use or protected*') ('The running game is never trimmed: '+$why['thegame'])
     Assert-That ([int64]$script:Trims[0] -le 1GB -and [int64]$script:Trims[0] -gt 0) 'A bounded partial trim was asked.'
+    # Free RAM now looks at the window in front once more right before each program: someone may have switched to it meanwhile.
+    foreach($k in @($script:SimCalls.Keys)){ $script:SimCalls[$k]=0 }; $script:Trims.Clear(); $front=(Get-Command Get-YumForegroundProcessId).ScriptBlock
+    function Get-YumForegroundProcessId { 101 }
+    $r=Invoke-YumReclaimProcessPass -Mode Quick; $row=@($r.Rows | Where-Object { [string]$_.Process -eq 'idleapp' })
+    Assert-That ($script:Trims.Count -eq 0 -and $row.Count -eq 1 -and [string]$row[0].Reason -like 'In use or protected*') ('The program that came to the front meanwhile is left alone ({0} trims).' -f $script:Trims.Count)
+    Set-Item function:Get-YumForegroundProcessId -Value $front
     # Deep: the same busy checks (no bypass any more), and the time budget / action limit.
     foreach($k in @($script:SimCalls.Keys)){ $script:SimCalls[$k]=0 }; $script:Trims.Clear(); $script:FakeSnap=$null
     $r=Invoke-YumReclaimProcessPass -Mode Deep
