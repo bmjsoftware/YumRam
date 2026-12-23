@@ -39,6 +39,9 @@ Say ('Machine: {0}; network card: {1}' -f (Get-CimInstance Win32_OperatingSystem
 Start-Sleep 4
 
 # ---- the packet monitor: only the cards that are there before any tunnel is
+# Windows hands big pieces to the network card in one go and leaves cutting them to the card; the monitor can't read those
+# (their length says 0). On this throwaway machine Windows does the cutting itself, so every packet can be read.
+try{ Set-NetOffloadGlobalSetting -TaskOffload Disabled -ErrorAction Stop; Start-Sleep 5; Say 'Windows cuts its packets itself now: every packet can be read.' }catch{ Say ('Big packets stay unreadable: '+$_.Exception.Message) }
 $cards=@(); foreach($l in @(Invoke-Native { pktmon.exe list })){ if($l -match '^\s*(\d+)\s+([0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5})\s+(.+?)\s*$'){ $cards+=[pscustomobject]@{Id=$Matches[1];Name=$Matches[3]}; Say ('watched card {0}: {1}' -f $Matches[1],$Matches[3]) } }
 if(-not $cards.Count){ throw 'the packet monitor shows no network card' }
 function Start-Watch([string]$Case){ $f=Join-Path $Out "$Case.etl"; [void](Invoke-Native { pktmon.exe stop }); $a=@('start','--capture','--comp')+@($cards | ForEach-Object { $_.Id })+@('--pkt-size','128','--file-name',$f); $o=Invoke-Native { pktmon.exe @a }; if($LASTEXITCODE){ throw ('pktmon did not start: '+($o -join ' ')) } }
@@ -156,7 +159,8 @@ try{
         $k=@($rec[$c].Sent | Where-Object { $_.To -eq $oldTo -and $_.From -eq $oldPort }); if($c -eq 'ON'){ Check (@($k | Where-Object Said).Count -eq 0) "${c}: the connection from before the VPN sends no content past it" (Get-Kinds $k); Check ($k.Count -eq 0) "${c}: the connection from before the VPN sends nothing at all past it" "$($k.Count) packets" }
         $mine=@($tries | ForEach-Object { $_[1] }); $rest=@($rec[$c].Sent | Where-Object { -not $_.Free -and $mine -notcontains $_.To -and -not ($_.To -eq $oldTo -and $_.From -eq $oldPort) })
         $loud=@($rest | Where-Object Said)
-        Check ($loud.Count -eq 0 -and $rec[$c].Odd -eq 0) ("${c}: Windows' and GitHub's own programs open no connection and send no content past the VPN") ('{0} packets; {1}' -f $loud.Count,(Get-Kinds $loud))
+        Check ($rec[$c].Odd -eq 0) ("${c}: every packet that left could be read") ('{0} could not' -f $rec[$c].Odd)
+        Check ($loud.Count -eq 0) ("${c}: Windows' and GitHub's own programs open no connection and send no content past the VPN") ('{0} packets; {1}' -f $loud.Count,(Get-Kinds $loud))
         Check ($rest.Count -eq 0) ("${c}: Windows' and GitHub's own programs send nothing at all past the VPN") ('{0} packets; {1}' -f $rest.Count,(Get-Kinds $rest))
     }
 }catch{ Check $false 'the test ran to its end' $_.Exception.Message }
