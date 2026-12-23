@@ -7,6 +7,8 @@
 #   b) pointer away: 5.29.0 hears the setup's request now, closes by itself, and the same setup works
 #   c) a new 5.29.0, help text open, clock stopped, the setup is asking: a small window of the test appears under the pointer, the
 #      help text closes, and the setup goes through. The pointer itself is not moved. (An idea for the setup, measured first.)
+#   d) somebody is typing while that small window appears: every letter still arrives, and the window typed in stays in front.
+#      Counter-test: an ordinary window in its place does take the letters or the front, so this check would notice it.
 # How the clock is seen from outside: YUMRAM's window timer takes its own "show the window" signal every second or two. The
 # signal is set here; if it is still there 8 seconds later, no window timer has run.
 param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out)
@@ -16,6 +18,19 @@ $Repo=(Resolve-Path -LiteralPath $Repo).Path; if(Test-Path -LiteralPath $Out){ R
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase,System.Windows.Forms,System.Drawing
 Add-Type -Namespace Yum -Name Pointer -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int x,int y,uint d,System.UIntPtr e); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);'
 [void][Yum.Pointer]::SetProcessDPIAware()
+# The small window: it never becomes the active one (WS_EX_NOACTIVATE), isn't on the taskbar, and lies on top.
+Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+using System; using System.Drawing; using System.Runtime.InteropServices; using System.Windows.Forms;
+public class YumQuietWindow : Form {
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | 0x8; return p; } }
+}
+public static class YumFront {
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+    public static IntPtr UnderPointer() { return WindowFromPoint(Cursor.Position); }
+}
+'@
 $dir=Join-Path $env:LOCALAPPDATA 'Programs\YUMRAM'; $script:Bad=0; $script:Log=Join-Path $Out 'help-text.txt'; $script:Ran=@{}
 $A=[Windows.Automation.AutomationElement]; $T=[Windows.Automation.TreeScope]
 function Say([string]$t){ $l='[{0:HH:mm:ss}] {1}' -f (Get-Date),$t; Write-Host $l; Add-Content -LiteralPath $script:Log -Value $l }
@@ -99,10 +114,29 @@ function Invoke-NewSetup([scriptblock]$Meanwhile){
     $t=Get-Date; $p=Start-Process -FilePath $NewSetup -ArgumentList '/S','/NoLaunch' -PassThru; $null=$p.Handle; if($Meanwhile){ & $Meanwhile $p }
     $c=$(if($p.WaitForExit(240000)){ [string]$p.ExitCode }else{ 'no end within 4 minutes' }); Say ('the new setup ran {0:HH:mm:ss} to {1:HH:mm:ss} and ended with {2}' -f $t,(Get-Date),$c); return $c
 }
+function New-SmallWindow([bool]$Quiet){
+    $at=[Windows.Forms.Cursor]::Position; $w=$(if($Quiet){ New-Object YumQuietWindow }else{ New-Object Windows.Forms.Form }); $w.FormBorderStyle='None'; $w.ShowInTaskbar=$false; $w.StartPosition='Manual'
+    if(-not $Quiet){ $w.TopMost=$true }; $w.Size=New-Object Drawing.Size 260,60; $w.Location=New-Object Drawing.Point ($at.X-20),($at.Y-20); return $w
+}
+function Wait-Events([int]$Ms){ $s=[Diagnostics.Stopwatch]::StartNew(); while($s.ElapsedMilliseconds -lt $Ms){ [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 15 } }
+function Test-Typing([bool]$Quiet){
+    # A window of the test with a text box, the pointer in it, and letters typed before, during and after the small window.
+    $f=New-Object Windows.Forms.Form; $f.StartPosition='Manual'; $f.Location=New-Object Drawing.Point 200,200; $f.Size=New-Object Drawing.Size 600,300; $b=New-Object Windows.Forms.TextBox; $b.Multiline=$true; $b.Dock='Fill'; $f.Controls.Add($b); $w=$null
+    try{
+        $f.Show(); $f.Activate(); [void][Yum.Pointer]::SetForegroundWindow($f.Handle); [void]$b.Focus(); Move-To 500 350; Wait-Events 800
+        $front=([YumFront]::GetForegroundWindow() -eq $f.Handle); $lost=0; $under=0
+        foreach($k in 'abc'.ToCharArray()){ [Windows.Forms.SendKeys]::SendWait([string]$k); Wait-Events 80 }; $first=$b.Text
+        $w=New-SmallWindow $Quiet; $w.Show(); Wait-Events 300
+        foreach($k in '0123456789'.ToCharArray()){ [Windows.Forms.SendKeys]::SendWait([string]$k); Wait-Events 200; if([YumFront]::GetForegroundWindow() -ne $f.Handle){ $lost++ }; if([YumFront]::UnderPointer() -eq $w.Handle){ $under++ } }
+        if($Quiet){ Save-Picture 'd-typing' }; $w.Close(); Wait-Events 300
+        foreach($k in 'xyz'.ToCharArray()){ [Windows.Forms.SendKeys]::SendWait([string]$k); Wait-Events 80 }
+        return [pscustomobject]@{Ready=($front -and $first -eq 'abc');Text=$b.Text;Whole=($b.Text -eq 'abc0123456789xyz');Lost=$lost;Under=$under}
+    }finally{ if($w){ $w.Dispose() }; $f.Close(); $f.Dispose() }
+}
 function Show-SmallWindow($Setup){
-    # 12 seconds after the setup began to ask: a small window under the pointer for 3 seconds. It takes no focus and no click.
+    # 12 seconds after the setup began to ask: a small window under the pointer for 3 seconds.
     Start-Sleep 12; if($Setup.HasExited){ Say 'the setup was through before the window was needed'; return }
-    $at=[Windows.Forms.Cursor]::Position; $w=New-Object Windows.Forms.Form; $w.FormBorderStyle='None'; $w.ShowInTaskbar=$false; $w.StartPosition='Manual'; $w.TopMost=$true; $w.Size=New-Object Drawing.Size 260,60; $w.Location=New-Object Drawing.Point ($at.X-20),($at.Y-20)
+    $at=[Windows.Forms.Cursor]::Position; $w=New-SmallWindow $true
     $w.Show(); Save-Picture 'c-window-under-the-pointer'; $s=[Diagnostics.Stopwatch]::StartNew(); while($s.Elapsed.TotalSeconds -lt 3){ [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }; $w.Close(); $w.Dispose(); $now=[Windows.Forms.Cursor]::Position
     Say ('a small window was under the pointer for 3 s; the pointer moved by {0} points; help text open now: {1}' -f ([Math]::Abs($now.X-$at.X)+[Math]::Abs($now.Y-$at.Y)),[bool]@(Get-HelpTexts).Count)
 }
@@ -119,6 +153,10 @@ function Test-Works([string]$Id){ $c=Invoke-NewSetup; Result "$Id the same setup
 
 try{
     Say ('Machine: {0}' -f (Get-CimInstance Win32_OperatingSystem).Caption)
+    # ---- d, first, because it needs no YUMRAM
+    $o=Test-Typing $false; Result 'd control: an ordinary window is noticed' ($o.Ready -and (-not $o.Whole -or $o.Lost -gt 0)) ('typing worked before it: {0}; all letters arrived: {1}; another window was in front at {2} of 10 letters' -f $o.Ready,$o.Whole,$o.Lost)
+    $q=Test-Typing $true; Result 'd the small window takes nothing from somebody typing' ($q.Ready -and $q.Whole -and $q.Lost -eq 0 -and $q.Under -eq 10) ('typing worked before it: {0}; all letters arrived: {1}; another window was in front at {2} of 10 letters; the small window was under the pointer at {3} of 10' -f $q.Ready,$q.Whole,$q.Lost,$q.Under)
+
     # ---- the published 5.29.0, compared with its published checksum, and the new setup of this branch
     $o=Invoke-Native { gh release download v5.29.0 --repo $env:GITHUB_REPOSITORY --dir (Join-Path $Out 'pub') --pattern 'YUMRAM-Setup-5.29.0.exe' }; if($LASTEXITCODE){ throw ($o -join ' ') }
     $OldSetup=Join-Path $Out 'pub\YUMRAM-Setup-5.29.0.exe'; if((Get-FileHash -LiteralPath $OldSetup -Algorithm SHA256).Hash -ne '0ca3f97e2d3fe31061b8e1c8776f303a471ce96166ae3f4c3df342ad63b25c88'){ throw 'Not the published 5.29.0.' }
@@ -142,5 +180,5 @@ try{
     Result 'c a window under the pointer: the setup goes through at the first try' ($c -eq '0' -and (Get-Version) -eq $new5) ('exit {0}; version there {1}' -f $c,(Get-Version))
 }catch{ $script:Bad++; Say ('NO RESULT: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Show-Log 12 'at that moment' }
 finally{ foreach($i in Get-Yum){ Stop-Process -Id $i -Force -ErrorAction SilentlyContinue } }
-Say ('SUMMARY: {0} of 6 checks ran, {1} not passed' -f $script:Ran.Count,$script:Bad)
-if($script:Bad -or $script:Ran.Count -ne 6){ exit 1 }; exit 0
+Say ('SUMMARY: {0} of 8 checks ran, {1} not passed' -f $script:Ran.Count,$script:Bad)
+if($script:Bad -or $script:Ran.Count -ne 8){ exit 1 }; exit 0
