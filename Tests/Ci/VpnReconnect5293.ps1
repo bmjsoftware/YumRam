@@ -88,7 +88,13 @@ try{
             for($i=0;$i -lt 40 -and -not ($j -and [string]$j.State -eq 'Connected');$i++){ Start-Sleep -Milliseconds 100; $j=Get-State $cli }
             if(-not $j -or -not [string]$j.LastHandshake){ Say 'no handshake within 4 s; not counted'; continue }
             $n++; $gaps+=([datetime]::Parse([string]$j.LastHandshake).ToUniversalTime()-[datetime]::Parse([string]$j.Started).ToUniversalTime()).TotalMilliseconds
-            if([string]$j.State -ne 'Connected'){ $hit++ }
+            if([string]$j.State -ne 'Connected'){ $hit++
+                if($hit -eq 1){   # QA: how long does it go on? Something is sent through the VPN every second, as on a PC in use.
+                    $u=New-Object Net.Sockets.UdpClient; $from=[Diagnostics.Stopwatch]::StartNew()
+                    try{ while($from.Elapsed.TotalSeconds -lt 180){ [void]$u.Send([byte[]](1..24),24,'203.0.113.50',9); Start-Sleep -Seconds 1; $j=Get-State $cli; if($j -and [string]$j.State -eq 'Connected'){ break } } }finally{ $u.Close() }
+                    Say ('server {0} ms away: missed; YUMRAM {1} {2:N0} s after it was first looked at' -f $ms,$(if($j -and [string]$j.State -eq 'Connected'){'says "Connected"'}else{'STILL says "Connecting"'}),$from.Elapsed.TotalSeconds)
+                }
+            }
         }
         $all+=$n; $bad+=$hit
         Say ('server {0} ms away: {1} reconnects with an answer, YUMRAM still says "Connecting" in {2}; answer minus start in ms: {3}' -f $ms,$n,$hit,(($gaps | ForEach-Object { '{0:N1}' -f $_ }) -join ' '))
