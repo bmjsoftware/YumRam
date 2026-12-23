@@ -91,6 +91,8 @@ static class YumramSetup
     // 5.29.3 (Q-085): a YUMRAM that stays open while its files are replaced keeps running the old version and writes its own
     // settings over the choices made here. It is asked to close (it saves first); if it stays open, nothing is changed.
     public static bool ClosedRunning;
+    // 5.29.3 (Q-131): the pointer moving away is what frees a YUMRAM that can't answer; its own Exit works then too.
+    internal const string StillOpen = "YUMRAM is still open, and nothing was changed. Move the mouse, wait a few seconds and try again. If that doesn't help, right-click YUMRAM's icon near the clock, choose Exit, and try again.";
     static void CloseRunning(string staging, string dir)
     {
         try { using (System.Threading.Mutex.OpenExisting(@"Local\YUMRAM-V5-SingleInstance")) { } }
@@ -105,7 +107,7 @@ static class YumramSetup
         }
         catch (System.ComponentModel.Win32Exception) { }
         if (code == 6) return;   // another folder's YUMRAM
-        if (code != 0) throw new IOException("YUMRAM is still open. Close it (right-click its icon near the clock > Exit) and try again. Nothing was changed.");
+        if (code != 0) throw new IOException(StillOpen);
         ClosedRunning = true;
     }
 
@@ -335,10 +337,17 @@ static class YumramSetup
                 go.Enabled = false; cancel.Enabled = false; path.Enabled = false; browse.Enabled = false;
                 status.ForeColor = Color.FromArgb(240, 232, 248); status.Text = HasYumram(path.Text) ? "Installing... YUMRAM closes for this if it is open." : "Installing..."; Refresh();
                 try { Install(path.Text, true, desktop.Checked, true); WriteChoices(path.Text, updates.Checked, research.Checked, null); status.ForeColor = Color.FromArgb(134, 239, 172); status.Text = "Installed. YUMRAM is in the Start menu and in Settings > Apps."; go.Text = "Finish"; go.Enabled = true; }
-                catch (Exception ex) { status.ForeColor = Color.FromArgb(248, 113, 113); status.Text = "Could not install: " + ex.Message; go.Enabled = true; cancel.Enabled = true; path.Enabled = true; browse.Enabled = true; }
+                catch (Exception ex) { Problem(ex.Message); go.Enabled = true; cancel.Enabled = true; path.Enabled = true; browse.Enabled = true; }
             };
             Controls.AddRange(new Control[] { title, sub, lbl, path, browse, desktop, launch, priv, updates, research, note, policy, status, go, cancel });
             AcceptButton = go; CancelButton = cancel;
+        }
+        // The whole message is readable: the window grows with it.
+        internal void Problem(string why)
+        {
+            status.ForeColor = Color.FromArgb(248, 113, 113); status.Text = "Could not install: " + why;
+            int need = TextRenderer.MeasureText(status.Text, status.Font, new Size(status.Width - 8, 0), TextFormatFlags.WordBreak).Height + 6, more = need - status.Height;
+            if (more > 0) { ClientSize = new Size(ClientSize.Width, ClientSize.Height + more); status.Height = need; }
         }
         static string FolderLabel(string dir) { return HasYumram(dir) ? "Install to (YUMRAM is already here and will be updated)" : "Install to"; }
     }

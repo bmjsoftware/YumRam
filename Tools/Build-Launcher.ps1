@@ -50,7 +50,7 @@ try{
 
 # --- Compile. ---
 $src=Join-Path $root 'Launcher\YumramLauncher.cs'
-$cscArgs=@('/nologo','/target:winexe','/optimize+','/platform:anycpu',('/out:"{0}"' -f $Out),('/win32icon:"{0}"' -f $ico),'/reference:System.Windows.Forms.dll','/reference:System.Management.dll','/reference:System.IO.Compression.dll')
+$cscArgs=@('/nologo','/target:winexe','/optimize+','/platform:anycpu',('/out:"{0}"' -f $Out),('/win32icon:"{0}"' -f $ico),'/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Management.dll','/reference:System.IO.Compression.dll')
 if(-not $AsInvoker){$cscArgs+=('/win32manifest:"{0}"' -f (Join-Path $root 'Launcher\YUMRAM.manifest'))}
 $verCs=& (Join-Path $PSScriptRoot 'New-VersionInfo.ps1')   # 5.26.0: version details from VERSION
 $cscArgs+=('"{0}"' -f $src),('"{0}"' -f (Join-Path $root 'Launcher\SafeZip.cs')),('"{0}"' -f $verCs)

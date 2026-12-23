@@ -16,7 +16,7 @@ $standIn=$null
 try{
     $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'; if(-not (Test-Path -LiteralPath $csc)){ $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
     & $put "$t\payload\VERSION" "9.9.9`r`n"; & $put "$t\payload\YUMRAM.exe" 'stand-in 9'; & $put "$t\payload\App\YUMRAM.ps1" '# nine'
-    Add-Type -AssemblyName System.IO.Compression.FileSystem; Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.IO.Compression.FileSystem; Add-Type -AssemblyName System.Windows.Forms,System.Drawing
     [IO.Compression.ZipFile]::CreateFromDirectory("$t\payload","$t\payload.zip")
     $o=& $csc /nologo /target:library "/out:$t\launcher.dll" /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.IO.Compression.dll "$repo\Launcher\YumramLauncher.cs" "$repo\Launcher\SafeZip.cs"
     Assert-That ($LASTEXITCODE -eq 0) ('The launcher compiles: {0}' -f ($o -join ' '))
@@ -47,9 +47,21 @@ try{
         $path.Text="$t\new"; $upd.GetType().GetMethod('OnClick',$npi).Invoke($upd,[object[]]@([EventArgs]::Empty))
         Assert-That (-not $upd.Checked) 'Unticked by the person.'
         $path.Text="$t\before 5288"; Assert-That (-not $upd.Checked -and -not $res.Checked) 'A choice made in the window stays when the folder changes.'
+        $st=& $f 'status'; $was=$form.ClientSize.Height; $still=[string]$S.GetField('StillOpen',$nps).GetValue($null); [void]$form.GetType().GetMethod('Problem',$npi).Invoke($form,[object[]]@($still))
+        $need=[Windows.Forms.TextRenderer]::MeasureText($st.Text,$st.Font,(New-Object Drawing.Size ($st.Width-8),0),[Windows.Forms.TextFormatFlags]::WordBreak).Height
+        Assert-That ($st.Text.EndsWith($still) -and $need -gt 52 -and $st.Height -ge $need -and $st.Bottom -le $form.ClientSize.Height -and $form.ClientSize.Height -gt $was) ('The whole message fits: needs {0}, has {1}' -f $need,$st.Height)
     }finally{ $form.Dispose() }
 
-    # 2. Q-085: only the YUMRAM of this folder is asked, it is never ended, and "still open" is said.
+    # 2. Q-131: the note at the pointer can't take the keyboard, isn't in Alt+Tab, and the pointer is always on it. Never shown here.
+    $note=[Activator]::CreateInstance($L.GetNestedType('ClosingNote',$nps),$npi,$null,$null,$null)
+    try{
+        $style=[int]$note.GetType().GetProperty('CreateParams',$npi).GetValue($note,$null).ExStyle
+        Assert-That (($style -band 0x08000088) -eq 0x08000088 -and [bool]$note.GetType().GetProperty('ShowWithoutActivation',$npi).GetValue($note,$null) -and -not $note.ShowInTaskbar) ('The note never becomes the active window: {0:x}' -f $style)
+        Assert-That ($note.Bounds.Contains([Windows.Forms.Cursor]::Position) -and $note.Text -eq 'YUMRAM is closing for the update' -and -not $note.Visible) ('The pointer is on the note: {0}' -f $note.Bounds)
+    }finally{ $note.Dispose() }
+    $src=[IO.File]::ReadAllText("$repo\Launcher\YumramLauncher.cs"); Assert-That ($src -notmatch 'SetCursorPos|mouse_event|SendInput|SetForegroundWindow') 'Setup never moves the pointer, clicks, or puts a window in front.'
+
+    # Q-085: only the YUMRAM of this folder is asked, it is never ended, and "still open" is said.
     $signal='Local\YUMRAM-V5-Quit'
     & $put "$t\open\App\YUMRAM.ps1" ('param([switch]$Deaf); $e=New-Object Threading.EventWaitHandle($false,[Threading.EventResetMode]::AutoReset,"'+$signal+'"); [IO.File]::WriteAllText("'+$t+'\up.txt","up"); if($Deaf){ Start-Sleep 300 }; [void]$e.WaitOne(120000)')
     $ps=Join-Path $PSHOME 'powershell.exe'
@@ -63,6 +75,8 @@ try{
         $standIn=Start-Process -FilePath $ps -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"{0}\open\App\YUMRAM.ps1"' -f $t),'-Deaf') -WindowStyle Hidden -PassThru
         $w=[Diagnostics.Stopwatch]::StartNew(); while(-not (Test-Path -LiteralPath "$t\up.txt") -and $w.Elapsed.TotalSeconds -lt 60){ Start-Sleep -Milliseconds 200 }
         Assert-That ([int](& $lc 'CloseForSetup' @([string]"$t\open")) -eq 4 -and -not $standIn.HasExited) 'One that does not close is not ended, and setup hears it.'
+        $e=[Threading.EventWaitHandle]::OpenExisting($signal); try{ Assert-That (-not $e.WaitOne(0)) 'The request is taken back, so it does not close later by itself (Q-131).' }finally{ $e.Dispose() }
+        Assert-That ((& $get "$t\open\YUMRAM.log") -match 'taken back, so it stays open') 'The log says so.'
         $standIn.Kill(); [void]$standIn.WaitForExit(5000); $standIn=$null
     }
 

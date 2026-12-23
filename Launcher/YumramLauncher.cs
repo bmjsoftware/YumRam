@@ -517,7 +517,7 @@ static class YumramLauncher
         Log(rootFull, "Closing the running YUMRAM (process " + string.Join(", ", pids) + ").");
         try { using (var ev = System.Threading.EventWaitHandle.OpenExisting(QuitSignal, System.Security.AccessControl.EventWaitHandleRights.Modify)) ev.Set(); }
         catch { }
-        var alive = WaitGone(pids, waitMs);
+        var alive = mayEnd ? WaitGone(pids, waitMs) : WaitGoneForSetup(rootFull, pids, waitMs);
         if (mayEnd) foreach (int pid in alive) { try { using (var p = Process.GetProcessById(pid)) { p.Kill(); p.WaitForExit(5000); } } catch { } }
         alive = StillRunning(alive);
         if (alive.Count > 0 && mayAsk)
@@ -534,6 +534,82 @@ static class YumramLauncher
         }
         if (alive.Count > 0) Log(rootFull, "YUMRAM is still running (process " + string.Join(", ", alive) + ").");
         return alive.Count == 0;
+    }
+
+    // 5.29.3 (Q-131, D-048): a YUMRAM up to 5.29.2 reads the request with its window clock, and that clock can stand still while a
+    // help text is open under the mouse pointer. A window that appears there closes the help text, and the clock runs again. So after
+    // 10 seconds setup says there, for a few seconds, what is going on (twice at most). When YUMRAM stays open all the same, the
+    // request is taken back: otherwise it would close later, when the pointer moves, with nothing to open it again.
+    internal static int NoteAfterMs = 10000;
+    static List<int> WaitGoneForSetup(string rootFull, List<int> pids, int waitMs)
+    {
+        var sw = Stopwatch.StartNew();
+        var alive = WaitGone(pids, Math.Min(NoteAfterMs, waitMs));
+        for (int i = 0; alive.Count > 0 && i < 2 && sw.ElapsedMilliseconds < waitMs; i++)
+        {
+            if (PointerIsOn(alive))
+            {
+                Log(rootFull, "It is still open after " + sw.ElapsedMilliseconds / 1000 + " seconds; a small note is shown at the mouse pointer.");
+                try { ClosingNote.ShowFor(4000); } catch { }
+            }
+            alive = WaitGone(alive, (int)Math.Max(0, Math.Min(i == 0 ? 12000 : waitMs, waitMs - sw.ElapsedMilliseconds)));
+        }
+        if (alive.Count == 0) return alive;
+        if (TakeBackQuit()) Log(rootFull, "YUMRAM did not answer. The request to close was taken back, so it stays open.");
+        else alive = WaitGone(alive, 25000);   // it has heard the request and is closing
+        return alive;
+    }
+
+    // True when the request was still waiting: nobody has heard it, and now nobody will.
+    internal static bool TakeBackQuit()
+    {
+        try { using (var ev = System.Threading.EventWaitHandle.OpenExisting(QuitSignal, System.Security.AccessControl.EventWaitHandleRights.Modify | System.Security.AccessControl.EventWaitHandleRights.Synchronize)) return ev.WaitOne(0); }
+        catch { return false; }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr WindowFromPoint(System.Drawing.Point point);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
+
+    // The note appears only on YUMRAM's own window, never over another program (a game, or something being typed in).
+    static bool PointerIsOn(List<int> pids)
+    {
+        try
+        {
+            IntPtr w = WindowFromPoint(Cursor.Position); int pid;
+            return w != IntPtr.Zero && GetWindowThreadProcessId(w, out pid) != 0 && pids.Contains(pid);
+        }
+        catch { return false; }   // no desktop
+    }
+
+    // It never becomes the active window, so the keyboard stays where it is; it moves and clicks nothing and goes away by itself.
+    internal sealed class ClosingNote : Form
+    {
+        internal const string Words = "YUMRAM is closing for the update";
+        internal ClosingNote()
+        {
+            FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None;
+            Text = Words; Font = new System.Drawing.Font("Segoe UI", 10.5f); BackColor = System.Drawing.Color.FromArgb(28, 20, 38); ForeColor = System.Drawing.Color.White;
+            var size = TextRenderer.MeasureText(Words, Font);
+            Controls.Add(new Label { Text = Words, Dock = DockStyle.Fill, TextAlign = System.Drawing.ContentAlignment.MiddleCenter });
+            var at = Cursor.Position; var screen = Screen.FromPoint(at).Bounds;
+            int w = size.Width + size.Height * 2, h = size.Height * 3;
+            // The pointer is always on it, also at the edge of the screen.
+            Bounds = new System.Drawing.Rectangle(Math.Max(screen.Left, Math.Min(at.X - h / 2, screen.Right - w)), Math.Max(screen.Top, Math.Min(at.Y - h / 2, screen.Bottom - h)), w, h);
+        }
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | 0x8; return p; } }   // no activation, not in Alt+Tab, on top
+        internal static void ShowFor(int ms)
+        {
+            using (var note = new ClosingNote())
+            {
+                note.Show();
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < ms) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+                note.Close();
+            }
+        }
     }
 
     // 5.29.3 (Q-085): YUMRAM-Setup.exe asks this before it replaces files. YUMRAM is only asked to close (it saves first), never
