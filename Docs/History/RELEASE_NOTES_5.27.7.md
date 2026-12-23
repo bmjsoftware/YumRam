@@ -1,3 +1,5 @@
+Correction, 23 December 2026: setup shows only some of the features that connect on their own. YUMRAM also checks for program and driver updates by itself, see our privacy page: https://bmjsoftware.github.io/privacy.html
+
 ## YUMRAM 5.27.7 - Signed updates, a new Security page and its own VPN page, VPN countries, more disk cleanup
 
 - **Signed updates**: YUMRAM now installs an update only if it is signed with BMJ Software's own key and its files match the signed SHA-256. A tampered or unsigned download is refused.
