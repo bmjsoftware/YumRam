@@ -86,12 +86,20 @@ function Send-Pings([string]$Case){
     foreach($l in [IO.File]::ReadLines($t)){ if($l -match 'Direction (Tx|Rx)'){ $tx=($Matches[1] -eq 'Tx') }; if($tx -and $l -match 'ethertype IPv[46]'){ $all++; if($l -match '2001:db8:2::4[12]\b.*echo request'){ $n++ } } }
     [IO.File]::Delete($t); [IO.File]::Delete($f); Say ('{0}: 8 pings sent, {1} left the card ({2} packets of any kind did)' -f $Case,$n,$all); return $n
 }
+function Show-Tunnels([string]$When){
+    # What both VPN parts say themselves, without any address. The other one is this test's own server.
+    foreach($n in $srv,$full){
+        $s=Get-Service -Name ('YumTunnel$'+$n) -ErrorAction SilentlyContinue; Say ('  {0}, {1}: service {2}' -f $When,$n,$(if($s){$s.Status}else{'missing'})); $l=@()
+        try{ $r=New-Object IO.StreamReader((New-Object IO.FileStream((Join-Path $stat ($n+'.log')),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]'ReadWrite,Delete'))); $l=@($r.ReadToEnd() -split "`r?`n" | Where-Object { $_ }); $r.Dispose() }catch{ $l=@('its log could not be read: '+$_.Exception.Message) }
+        foreach($x in @($l | Select-Object -Last 22)){ $y=[regex]::Replace($x,'\d{1,3}(\.\d{1,3}){3}|(?i)\b[0-9a-f]{0,4}(:[0-9a-f]{0,4}){3,}','(address)'); Say ('    '+$y.Substring(0,[Math]::Min(230,$y.Length))) }
+    }
+}
 function Invoke-Page([string]$What){
     $o=Invoke-Native { powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $PSCommandPath -Step page -Installed $dir -Out $Out -Do $What -Name $full }; $p=Join-Path $Out "page-$What.json"
     if(-not [IO.File]::Exists($p)){ throw ('the page gave no answer: '+(($o | Select-Object -Last 5) -join ' | ')) }
-    $j=[IO.File]::ReadAllText($p) | ConvertFrom-Json; Say ("page ({0}): shows '{1}'; detailed view '{2}'; pressed '{3}'; administrator steps {4}; said '{5}'{6}" -f $What,$j.Shown,$j.Detail,$j.Pressed,$j.Asked,$j.Said,$(if($j.Problem){'; PROBLEM '+$j.Problem}else{''})); return $j
+    $j=[IO.File]::ReadAllText($p) | ConvertFrom-Json; Say ("page ({0}): shows '{1}'; detailed view '{2}'; pressed '{3}'; administrator steps {4}; said '{5}'{6}" -f $What,$j.Shown,$j.Detail,$j.Pressed,$j.Asked,$j.Said,$(if($j.Problem){'; PROBLEM '+$j.Problem}else{''})); if($What -ne 'look'){ Show-Tunnels $What }; return $j
 }
-$old="YUMRAM's VPN part needs an update. Until then, an IPv6 ping can go past the VPN"; $eng=Join-Path $Out 'engine-for-the-helper.exe'; $helper=$null; $mark=Join-Path $Out 'helper.txt'; $rp=Join-Path $Out 'helper.ps1'
+$old="YUMRAM's VPN part needs an update. Until then, an IPv6 ping can go past the VPN"; $eng=Join-Path $Out 'engine-for-the-helper.exe'; $helper=$null; $web=$null; $mark=Join-Path $Out 'helper.txt'; $rp=Join-Path $Out 'helper.ps1'
 try{
     Say ('Machine: {0}' -f (Get-CimInstance Win32_OperatingSystem).Caption)
     # ---- the published 5.29.0 (built from its tag, compared with the published checksum, else downloaded) and the new version
@@ -110,6 +118,11 @@ try{
     $if=[int]@(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object { $_.RouteMetric+$_.InterfaceMetric })[0].InterfaceIndex; $my6='2001:db8:1::2'
     [void](New-NetIPAddress -InterfaceIndex $if -IPAddress $my6 -PrefixLength 64 -SkipAsSource $false); [void](New-NetNeighbor -InterfaceIndex $if -IPAddress '2001:db8:1::1' -LinkLayerAddress '02-00-00-00-00-01' -State Permanent); [void](New-NetRoute -InterfaceIndex $if -DestinationPrefix '::/0' -NextHop '2001:db8:1::1'); Start-Sleep 4
     $cards=@(); foreach($l in @(Invoke-Native { pktmon.exe list })){ if($l -match '^\s*(\d+)\s+([0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5})\s+(.+?)\s*$'){ $cards+=$Matches[1] } }; if(-not $cards.Count){ throw 'the packet monitor shows no network card' }
+    # YUMRAM counts a Connect as working only when the internet answers through the VPN, and turns the VPN off otherwise. This
+    # test's server leads nowhere, so the first address YUMRAM tries (1.1.1.1, port 443) is answered on this machine itself.
+    [void](New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress '1.1.1.1' -PrefixLength 32 -SkipAsSource $true -PolicyStore ActiveStore); Start-Sleep 4
+    $web=New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Parse('1.1.1.1')),443; $web.Start(200)
+    $c=New-Object Net.Sockets.TcpClient; try{ $c.Connect('1.1.1.1',443) }catch{ throw 'the stand-in for the internet does not answer; nothing is judged' }finally{ $c.Close() }
     if((Send-Pings 'BEFORE') -lt 8){ throw 'without a VPN the pings are not all seen; nothing is judged' }
 
     # ---- 5.29.0 sets up the VPN, then the new setup runs over it
@@ -139,8 +152,8 @@ try{
 }catch{ Check $false 'the test ran to its end' $_.Exception.Message }
 finally{
     Stop-Service -Name ('YumTunnel$'+$full) -Force -ErrorAction SilentlyContinue; if([IO.File]::Exists($eng)){ [void](Invoke-Native { & $eng --unblock $full }) }; Stop-Service -Name ('YumTunnel$'+$srv) -Force -ErrorAction SilentlyContinue
-    if($helper -and -not $helper.HasExited){ $helper.Kill() }; if([IO.File]::Exists($mark)){ Check $false 'the helper had to give the internet back' }
-    try{ Start-Sleep 5; if($cards){ $n=Send-Pings 'AFTER'; Check ($n -eq 8) 'AFTER: with the VPN off every ping is seen again' "$n of 8" } }catch{ Check $false 'AFTER' $_.Exception.Message }
+    if($web){ $web.Stop() }; if($helper -and -not $helper.HasExited){ $helper.Kill() }; if([IO.File]::Exists($mark)){ Check $false 'the helper had to give the internet back' }
+    try{ Start-Sleep 5; if($cards){ $n=Send-Pings 'AFTER'; Check ($n -ge 8) 'AFTER: with the VPN off every ping is seen again' "$n of 8" } }catch{ Check $false 'AFTER' $_.Exception.Message }
     foreach($f in $rp,$eng){ try{ [IO.File]::Delete($f) }catch{} }
     [IO.File]::WriteAllLines((Join-Path $Out 'result.txt'),$lines)
 }
