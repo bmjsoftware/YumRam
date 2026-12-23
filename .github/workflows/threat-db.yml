@@ -10,7 +10,8 @@ name: threat-db
 # published YUMRAM loads it on 12 of GitHub's machines with Microsoft Defender on, no exclusion and its newest definitions: 6
 # machines, at least 3 hours, 6 more (Tests/Ci/ThreatListCheck.ps1). One report anywhere, or a list that doesn't load: nothing
 # is published and the old list stays. The list is never changed so that it is reported less. A machine without a result
-# also stops it: "Re-run failed jobs" tries those again and goes on from there. A clean check is not a clearance.
+# also stops it: "Re-run failed jobs" tries those again and goes on from there. A report is final for that list: every try
+# writes its own result, and the job "verdict" (Tests/Ci/ThreatListVerdict.ps1) reads them all. A clean check is not a clearance.
 # Run by hand with "only_check": the list that is online now goes through the same check; nothing is built or published.
 on:
   schedule:
@@ -33,7 +34,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     outputs:
-      sha: ${{ steps.sum.outputs.sha }}
+      files: ${{ steps.sum.outputs.files }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -58,14 +59,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release download threat-db --dir dist\threat-db
 
-      - name: Its checksum
+      - name: The checksum of every file
         id: sum
         shell: powershell
         run: |
           if (-not (Test-Path dist\threat-db\yumram-threat-db.sig)) { throw 'No signature.' }
-          $sha = (Get-FileHash dist\threat-db\yumram-threat-db.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "sha=$sha`n")   # no byte order mark
-          Write-Host "List SHA-256: $sha"
+          $files = @(Get-ChildItem dist\threat-db -File | Sort-Object Name | ForEach-Object { '{0}={1}' -f $_.Name, (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() })
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "files=$($files -join ';')`n")   # no byte order mark
+          $files | ForEach-Object { Write-Host $_ }
 
       - name: Keep the list inside this run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -102,18 +103,18 @@ jobs:
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}   # read-only here
-          LIST_SHA: ${{ needs.build.outputs.sha }}
+          LIST_FILES: ${{ needs.build.outputs.files }}
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ThreatListCheck.ps1 -List new-list -Out "$env:RUNNER_TEMP\list-check" -Account ${{ matrix.account }} -Expect $env:LIST_SHA
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ThreatListCheck.ps1 -List new-list -Out "$env:RUNNER_TEMP\list-check" -Account ${{ matrix.account }} -Sums $env:LIST_FILES -JobName "round 1 (${{ matrix.os }}, ${{ matrix.account }} ${{ matrix.nr }})"
           exit $LASTEXITCODE
-      - name: Keep the text result (30 days)
+      - name: Keep the result of this try (30 days)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: list-check-1-${{ matrix.os }}-${{ matrix.account }}-${{ matrix.nr }}
+          name: list-check-1-${{ matrix.os }}-${{ matrix.account }}-${{ matrix.nr }}-try${{ github.run_attempt }}
           retention-days: 30
           if-no-files-found: ignore
-          path: ${{ runner.temp }}/list-check/result.txt
+          path: ${{ runner.temp }}/list-check/result.*
 
   wait:
     name: three hours between the rounds
@@ -150,21 +151,49 @@ jobs:
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}   # read-only here
-          LIST_SHA: ${{ needs.build.outputs.sha }}
+          LIST_FILES: ${{ needs.build.outputs.files }}
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ThreatListCheck.ps1 -List new-list -Out "$env:RUNNER_TEMP\list-check" -Account ${{ matrix.account }} -Expect $env:LIST_SHA
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ThreatListCheck.ps1 -List new-list -Out "$env:RUNNER_TEMP\list-check" -Account ${{ matrix.account }} -Sums $env:LIST_FILES -JobName "round 2 (${{ matrix.os }}, ${{ matrix.account }} ${{ matrix.nr }})"
           exit $LASTEXITCODE
-      - name: Keep the text result (30 days)
+      - name: Keep the result of this try (30 days)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: list-check-2-${{ matrix.os }}-${{ matrix.account }}-${{ matrix.nr }}
+          name: list-check-2-${{ matrix.os }}-${{ matrix.account }}-${{ matrix.nr }}-try${{ github.run_attempt }}
           retention-days: 30
           if-no-files-found: ignore
-          path: ${{ runner.temp }}/list-check/result.txt
+          path: ${{ runner.temp }}/list-check/result.*
+
+  verdict:
+    needs: [ build, round1, round2 ]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read   # the list of this run's jobs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The results of every try
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: list-check-*
+          path: results
+      - name: May this list be published?
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIST_FILES: ${{ needs.build.outputs.files }}
+        run: |
+          $jobs = @(gh api --paginate "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/jobs?filter=all&per_page=100" --jq '.jobs[] | {name,run_attempt,conclusion,steps:[.steps[]|{name,conclusion}]}')
+          if ($LASTEXITCODE) { throw 'The list of the jobs could not be read - nothing is published.' }
+          [IO.File]::WriteAllLines("$env:RUNNER_TEMP\jobs.txt", [string[]]$jobs)
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ThreatListVerdict.ps1 -Results results -Jobs "$env:RUNNER_TEMP\jobs.txt" -Files $env:LIST_FILES
+          exit $LASTEXITCODE
 
   publish:
-    needs: [ build, round1, round2 ]
+    needs: [ build, round1, round2, verdict ]
     if: ${{ !inputs.only_check && github.ref == 'refs/heads/main' }}   # and only when every job above ended well
     runs-on: windows-latest
     timeout-minutes: 20
@@ -176,12 +205,13 @@ jobs:
         with:
           name: new-list
           path: dist/threat-db
-      - name: The same list that was checked?
+      - name: The same files that were checked?
         shell: powershell
         env:
-          LIST_SHA: ${{ needs.build.outputs.sha }}
+          LIST_FILES: ${{ needs.build.outputs.files }}
         run: |
-          if ((Get-FileHash dist\threat-db\yumram-threat-db.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:LIST_SHA) { throw 'Not the list that was checked - nothing is published.' }
+          $have = @(Get-ChildItem dist\threat-db -File | Sort-Object Name | ForEach-Object { '{0}={1}' -f $_.Name, (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }) -join ';'
+          if (-not $env:LIST_FILES -or $have -cne $env:LIST_FILES) { throw 'Not the files that were checked - nothing is published.' }
 
       # 5.28.9 (CEO-approved): the upload below replaces the zip (--clobber), which resets GitHub's download counter. Just
       # before that, append the current zip's count to stats/threat-db-downloads.csv on the orphan branch "stats" (main
@@ -241,7 +271,7 @@ jobs:
 
   held-back:
     name: the new list was not published
-    needs: [ build, round1, wait, round2, publish ]
+    needs: [ build, round1, wait, round2, verdict, publish ]
     if: ${{ always() && !inputs.only_check && needs.publish.result != 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

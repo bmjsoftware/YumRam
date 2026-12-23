@@ -6,10 +6,12 @@
 # the new list with its own update function. The only difference from a real PC: the list comes from this machine itself,
 # because it isn't published yet. The window isn't opened (that loses GitHub's machine).
 # -Account normal does the installing and loading as a normal Windows account made for this.
-# Ends with 0 = loaded and nothing reported, 1 = reported or not loaded (the list isn't published), 2 = no result (run it again).
+# Ends with 0 = loaded and nothing reported, 1 = reported or not loaded (the list isn't published), 2 = no result (run it again),
+# 3 = held: Defender reported something and it isn't clear what (somebody reads the log first). 1 and 3 are final for this list:
+# result.json keeps them, and ThreatListVerdict.ps1 refuses the list whatever a second try says.
 # Nothing here changes the list. A clean result is an observation on this machine, never a clearance.
 param([ValidateSet('all','part','serve')][string]$Step='all',[string]$List='',[Parameter(Mandatory=$true)][string]$Out,
-    [ValidateSet('admin','normal')][string]$Account='admin',[string]$Setup='',[string]$Expect='',[int]$Port=8765)
+    [ValidateSet('admin','normal')][string]$Account='admin',[string]$Setup='',[string]$Sums='',[string]$JobName='',[int]$Port=8765)
 $ErrorActionPreference='Stop'
 if(($env:GITHUB_ACTIONS -ne 'true' -and $PSScriptRoot -notlike '*\yumlist-*') -or (-not (Test-Path 'D:\a') -and -not (Test-Path 'C:\a'))){ throw 'This check runs only on GitHub''s machines.' }
 
@@ -20,7 +22,7 @@ if($Step -eq 'serve'){
         $c=$l.GetContext(); $name=[IO.Path]::GetFileName($c.Request.Url.AbsolutePath); $f=Join-Path $List $name
         try{
             if($name -eq 'list.json'){
-                $assets=@(Get-ChildItem -LiteralPath $List -File | ForEach-Object { [ordered]@{name=$_.Name;digest=('sha256:'+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant());browser_download_url="http://localhost:$Port/$($_.Name)"} })
+                $assets=@(Get-ChildItem -LiteralPath $List -File | ForEach-Object { [ordered]@{name=$_.Name;size=$_.Length;digest=('sha256:'+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant());browser_download_url="http://localhost:$Port/$($_.Name)"} })
                 $b=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @{assets=$assets} -Depth 4)); $c.Response.ContentType='application/json'
             }elseif([IO.File]::Exists($f)){ $b=[IO.File]::ReadAllBytes($f) }else{ $c.Response.StatusCode=404; $b=[byte[]]@() }
             $c.Response.ContentLength64=$b.Length; $c.Response.OutputStream.Write($b,0,$b.Length)
@@ -30,7 +32,7 @@ if($Step -eq 'serve'){
 
 # ---------------------------------------------------------------- install the published YUMRAM and load the list (either account)
 if($Step -eq 'part'){
-    $r=[ordered]@{Setup='';Success=$false;Message='';Version='';Folder='';Sha='';Error=''}; $file=Join-Path $Out 'load.json'
+    $r=[ordered]@{Setup='';Success=$false;Message='';Version='';Folder='';Sha='';ExtSha='';ExtPath='';ExtCount=0;Error=''}; $file=Join-Path $Out 'load.json'
     try{
         $dir=Join-Path $env:LOCALAPPDATA 'Programs\YUMRAM'
         $p=Start-Process -FilePath $Setup -ArgumentList '/S','/NoLaunch' -PassThru; $null=$p.Handle
@@ -41,6 +43,7 @@ if($Step -eq 'part'){
         $u=Update-YumThreatDb; $i=Get-YumThreatDbInfo; $s=Get-YumClamAvState
         $r.Success=[bool]$u.Success; $r.Message=[string]$u.Message; $r.Folder=[string](Get-YumThreatDbFolder)
         if($i){ $r.Version=[string]$i.Version }; if($s -and $s.PSObject.Properties['ThreatDbSha']){ $r.Sha=[string]$s.ThreatDbSha }
+        if($s -and $s.PSObject.Properties['ExtListSha']){ $r.ExtSha=[string]$s.ExtListSha }; $r.ExtPath=[string](Get-YumBadExtensionListPath); $r.ExtCount=[int](Get-YumBadExtensionIds).Count
     }catch{ $r.Error=$_.Exception.Message }
     [IO.File]::WriteAllText($file,($r | ConvertTo-Json)); exit 0
 }
@@ -53,12 +56,15 @@ function Invoke-Native([scriptblock]$Call){ $e=$ErrorActionPreference; $ErrorAct
 function Get-Mp{ for($k=0;;$k++){ try{ return (Get-MpComputerStatus -ErrorAction Stop) }catch{ if($k -ge 20){ throw }; Start-Sleep 6 } } }   # Defender restarts itself while it updates
 function Stop-Check([int]$Code,[string]$Text){
     if($server){ try{ $server.Kill() }catch{} }
-    $what=@{0='CLEAN';1='NOT PUBLISHED';2='NO RESULT'}[$Code]; Say ('RESULT: {0}: {1}; definitions {2} at the start, {3} at the end' -f $what,$Text,$defs,$defsEnd)
+    [IO.File]::WriteAllText((Join-Path $Out 'result.json'),([ordered]@{Name=$JobName;Attempt=[int]$env:GITHUB_RUN_ATTEMPT;Code=$Code;Text=$Text;Files=$Sums;Definitions=@($defs,$defsEnd)} | ConvertTo-Json))
+    $what=@{0='CLEAN';1='NOT PUBLISHED';2='NO RESULT';3='HELD, READ THIS LOG'}[$Code]; Say ('RESULT: {0}: {1}; definitions {2} at the start, {3} at the end' -f $what,$Text,$defs,$defsEnd)
     if($env:GITHUB_STEP_SUMMARY){ Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8 -Value ('**{0}** ({1}, {2} account): {3}. Definitions {4} to {5}. List {6}. An observation, not a clearance.' -f $what,$os.Caption,$Account,$Text,$defs,$defsEnd,$sha.Substring(0,[Math]::Min(12,$sha.Length))) }
     exit $Code
 }
 $zip=Join-Path $List 'yumram-threat-db.zip'; $sha=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-if($Expect -and $Expect -ne $sha){ throw 'This is not the list the build made.' }
+# Every file that would be published, not only the zip: the names and checksums the build wrote down.
+$have=(@(Get-ChildItem -LiteralPath $List -File | Sort-Object Name | ForEach-Object { '{0}={1}' -f $_.Name,(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }) -join ';')
+if($Sums -and $Sums -cne $have){ throw 'These are not the files the build made.' }; $Sums=$have
 if(-not (Test-Path -LiteralPath (Join-Path $List 'yumram-threat-db.sig'))){ throw 'The list has no signature.' }
 Say ('Machine: {0} build {1}, {2} account; list SHA-256 {3}' -f $os.Caption,$os.BuildNumber,$Account,$sha)
 
@@ -71,7 +77,8 @@ try{
     Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples
     $pf=Get-MpPreference
     foreach($x in @($pf.ExclusionPath)){ if($x){ Remove-MpPreference -ExclusionPath $x } }; foreach($x in @($pf.ExclusionProcess)){ if($x){ Remove-MpPreference -ExclusionProcess $x } }; foreach($x in @($pf.ExclusionExtension)){ if($x){ Remove-MpPreference -ExclusionExtension $x } }
-    for($i=1;$i -le 4;$i++){ try{ Update-MpSignature -ErrorAction Stop; break }catch{ Say ('fetching the definitions, try {0}: {1}' -f $i,$_.Exception.Message); Start-Sleep 40 } }
+    $fetched=$false; for($i=1;$i -le 6;$i++){ try{ Update-MpSignature -ErrorAction Stop; $fetched=$true; break }catch{ Say ('fetching the definitions, try {0}: {1}' -f $i,$_.Exception.Message); Start-Sleep 40 } }
+    if(-not $fetched){ $defs=[string](Get-Mp).AntivirusSignatureVersion; Stop-Check 2 'the newest definitions could not be fetched' }
     for($i=0;$i -lt 24;$i++){ $q=Get-Mp; if($q.RealTimeProtectionEnabled -and $q.BehaviorMonitorEnabled){ break }; Start-Sleep 5 }; Start-Sleep 15
     $st=Get-Mp; $pf=Get-MpPreference; $left=@(@($pf.ExclusionPath)+@($pf.ExclusionProcess)+@($pf.ExclusionExtension) | Where-Object { $_ }).Count; $defs=[string]$st.AntivirusSignatureVersion
     $mp=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
@@ -97,11 +104,13 @@ try{
         }
     }
     function Test-Reports{   # stops the check when Defender reported something
-        Read-Reports; if(-not $script:Reports.Count){ return }
-        $defsEnd=[string](Get-Mp).AntivirusSignatureVersion; $names=(@($script:Reports | ForEach-Object { $_.Threat } | Where-Object { $_ } | Select-Object -Unique) -join ', ')
-        if(@($script:Reports | Where-Object { $_.Path -match '(?i)threat-db|yum-tdb-|yumram_' }).Count){ Stop-Check 1 ('Defender reported the list ({0})' -f $names) }
-        if(@($script:Reports | Where-Object { $_.Path -match '(?i)yumram' }).Count){ Stop-Check 1 ('Defender reported the published YUMRAM itself ({0}): tell the CEO at once' -f $names) }
-        Stop-Check 2 ('Defender reported something that is neither YUMRAM nor the list ({0})' -f $names)
+        Read-Reports; $rep=@($script:Reports | Where-Object { $_.Threat -notmatch 'EICAR' }); if(-not $rep.Count){ return }   # the harmless test file at the end doesn't count here
+        $defsEnd=[string](Get-Mp).AntivirusSignatureVersion; $names=(@($rep | ForEach-Object { $_.Threat } | Where-Object { $_ } | Select-Object -Unique) -join ', ')
+        if(@($rep | Where-Object { $_.Path -match '(?i)threat-db|yum-tdb-|yumram_' }).Count){ Stop-Check 1 ('Defender reported the list ({0})' -f $names) }
+        if(@($rep | Where-Object { $_.Path -match '(?i)yumram' }).Count){ Stop-Check 1 ('Defender reported the published YUMRAM itself ({0}): tell the CEO at once' -f $names) }
+        # No file named, or only PowerShell: it could still be about the list, so nobody gets the list before the log is read.
+        if(@($rep | Where-Object { $_.Id -ne 5001 -and ($_.Path -notmatch '\\' -or $_.Path -match '(?i)powershell|pwsh|amsi|yumlist-|CmdLine') }).Count){ Stop-Check 3 ('Defender reported something without a clear file ({0})' -f $names) }
+        Stop-Check 2 ('Defender reported a file that is neither YUMRAM nor the list, or was switched off ({0})' -f $names)
     }
 
     # ---- install and load, as this account or as a normal one
@@ -129,10 +138,18 @@ try{
     Test-Reports
     if($j.Error){ Stop-Check 2 'YUMRAM could not be installed or started for this' }
     if(-not $j.Success -or $j.Sha -ne $sha){ Stop-Check 1 'YUMRAM did not load the list' }
+    # The list of harmful browser extensions is a file of its own; YUMRAM skips it without a word when something is wrong with it.
+    $xf=Join-Path $List 'yumram-extensions.txt'; $xsha=''
+    if(Test-Path -LiteralPath $xf){
+        $xsha=(Get-FileHash -LiteralPath $xf -Algorithm SHA256).Hash.ToLowerInvariant(); $xn=@([IO.File]::ReadAllLines($xf) | Where-Object { $_ -match '^[a-p]{32}$' }).Count
+        Say ('extensions file: {0} entries; YUMRAM reads {1} from {2}; the new one is in use: {3}' -f $xn,$j.ExtCount,(Split-Path ([string]$j.ExtPath) -Leaf),($j.ExtSha -eq $xsha))
+        if($j.ExtSha -ne $xsha -or [int]$j.ExtCount -ne $xn -or $j.ExtPath -ne (Join-Path ([string]$j.Folder) 'extensions.txt')){ Stop-Check 1 'YUMRAM did not load the extensions file' }
+    }else{ Say 'no extensions file in this build; the one that is online stays' }
 
     # ---- every file of the list, right after, after 3 minutes, and after Defender's own scan of the folder
     Add-Type -AssemblyName System.IO.Compression.FileSystem; $files=@{}; $za=[IO.Compression.ZipFile]::OpenRead($zip); $hash=[Security.Cryptography.SHA256]::Create()
     try{ foreach($e in $za.Entries){ $s=$e.Open(); try{ $files[$e.Name]=[BitConverter]::ToString($hash.ComputeHash($s)) }finally{ $s.Dispose() } } }finally{ $za.Dispose() }
+    if($xsha){ $files['extensions.txt']=[BitConverter]::ToString($hash.ComputeHash([IO.File]::ReadAllBytes($xf))) }
     function Get-Gone{ @($files.Keys | Where-Object { $ok=$false; try{ $s=[IO.File]::OpenRead((Join-Path ([string]$j.Folder) $_)); try{ $ok=([BitConverter]::ToString($hash.ComputeHash($s)) -eq $files[$_]) }finally{ $s.Dispose() } }catch{}; -not $ok }) }
     $g=@(Get-Gone); Say ('{0} files in the list; not whole right after: {1} {2}' -f $files.Count,$g.Count,($g -join ', ')); Test-Reports; if($g.Count){ Stop-Check 1 'files of the list are missing or changed' }
     Start-Sleep 180; Test-Reports; $g=@(Get-Gone); Say ('3 minutes later, not whole: {0}' -f $g.Count); if($g.Count){ Stop-Check 1 'files of the list went missing' }
@@ -143,11 +160,11 @@ try{
     try{ Invoke-WebRequest -Uri 'https://secure.eicar.org/eicar.com' -OutFile (Join-Path $share 'eicar.com') -UseBasicParsing; [void][IO.File]::ReadAllBytes((Join-Path $share 'eicar.com')) }catch{ Say ('the test file: {0}' -f $_.Exception.Message) }
     $seen=$false; $t0=Get-Date; for($i=0;$i -lt 60 -and -not $seen;$i++){ Start-Sleep 5; Read-Reports; $seen=@($script:Reports | Where-Object { $_.Threat -match 'EICAR' }).Count -gt 0 }
     $defsEnd=[string](Get-Mp).AntivirusSignatureVersion
-    if(@($script:Reports | Where-Object { $_.Threat -notmatch 'EICAR' }).Count){ Test-Reports }
+    Test-Reports
     if($seen){ Say ('the test file was reported after {0:N0} s' -f ((Get-Date)-$t0).TotalSeconds) }
     else{ $err=@(); $l=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';StartTime=$since} -ErrorAction SilentlyContinue -ErrorVariable err); Say ('Defender''s event log since the start: {0} entries ({1}); {2}' -f $l.Count,((@($l | Group-Object Id | ForEach-Object { '{0} x{1}' -f $_.Name,$_.Count })) -join ', '),(@($err | Select-Object -First 1) -join '')) }
     if(-not $seen){ Stop-Check 2 'Defender did not report the harmless test file, so it may be asleep' }
     Stop-Check 0 ('the published YUMRAM {0} loaded all {1} files and Defender reported none of them; it did report the test file' -f $rel.tag_name,$files.Count)
 }catch{
-    Say ('stopped: {0}' -f $_.Exception.Message); Stop-Check 2 'the check itself stopped'
+    Say ('stopped: {0}' -f $_.Exception.Message); if(Get-Command Test-Reports -ErrorAction SilentlyContinue){ try{ Test-Reports }catch{} }; Stop-Check 2 'the check itself stopped'
 }
