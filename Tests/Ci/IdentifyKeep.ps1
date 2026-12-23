@@ -102,10 +102,21 @@ try{
     $names=@(foreach($s in 'mpssvc','WinDefend'){ $x=Get-Service $s -ErrorAction SilentlyContinue; if($x){ [string]$x.DisplayName } }); $f=Join-Path $Out 'keep-5.29.0.lst'
     if(Test-Path -LiteralPath $f){ $names+=@([IO.File]::ReadAllLines($f)) }; $names=@($names | Where-Object { $_ } | Select-Object -Unique); Say ('to look at: {0}' -f ($names -join '; ')); if(-not $names.Count){ throw 'nothing to look at' }
     Set-Config; Start-Yum; Open-List; Invoke-Identify '5.29.0'; $a=Read-Labels '5.29.0' $names; foreach($n in $names){ Press-Again '5.29.0' $n }; $b=Read-Labels '5.29.0-looked-up-again' $names; Stop-Yum
-    Install-Qa $Setup; Read-Data '5.29.3'; Start-Yum; Open-List; Invoke-Identify '5.29.3 over it'; $c=Read-Labels '5.29.3-over-it' $names; foreach($n in $names){ Press-Again '5.29.3' $n }; $z=Read-Labels '5.29.3-looked-up-again' $names
+    Install-Qa $Setup; Read-Data '5.29.3'; $t0=Get-Date; Start-Yum; Open-List
+    # the first visit after the update: nobody presses anything
+    $m=@(); for($i=0;$i -lt 36;$i++){ $m=@(Get-LogSince $logf $t0 | Where-Object { $_ -match 'Saved advice put right|Research queue prepared|Saved advice could not be checked' }); if(@($m | Where-Object { $_ -match 'Research queue prepared' }).Count){ break }; Start-Sleep 5 }
+    Start-Sleep 6; foreach($l in $m){ Say ('LOG 5.29.3 first visit: {0}' -f $l) }; if(-not $m.Count){ Say 'first visit: nothing about saved advice or a scan in the log' }
+    $line=Get-Text 'KeepRepaired'; Say ('LINE first visit: "{0}"' -f $line); Save-Picture 'first-visit'
+    $c0=Read-Labels '5.29.3-first-visit' $names; Say ('LINE after looking at the list: "{0}"' -f (Get-Text 'KeepRepaired'))
+    Invoke-El (Get-El 'Security'); Start-Sleep 8; Open-List; $line2=Get-Text 'KeepRepaired'; Say ('LINE second visit: "{0}"' -f $line2)
+    Result 'KEEP-LINE' ($line -match '^We corrected wrong advice for (\d+ parts|1 part) of Windows\. (They say|It says) "Keep" again, so please leave (them|it) on\.$') 'the page says once, on the first visit after the update, that wrong advice was corrected'
+    Result 'KEEP-LINE-ONCE' ($line -and -not $line2) 'the line is gone on the second visit'
+    Invoke-Identify '5.29.3 over it'
+
+    $c=Read-Labels '5.29.3-over-it' $names; foreach($n in $names){ Press-Again '5.29.3' $n }; $z=Read-Labels '5.29.3-looked-up-again' $names
     foreach($n in $names){ Say ('MEASURED "{0}": 5.29.0 "{1}", looked up again "{2}"; 5.29.3 over it "{3}", looked up again "{4}"' -f $n,$a[$n].Pill,$b[$n].Pill,$c[$n].Pill,$z[$n].Pill) }
     $lost=@($names | Where-Object { $a[$_] -and $b[$_] -and $a[$_].Pill -eq 'Keep' -and $b[$_].Pill -ne 'Keep' }); Say ('5.29.0: "Keep" lost by the button for {0} of {1}' -f $lost.Count,$names.Count)
     Result 'KEEP-5293' (@($names | Where-Object { -not $z[$_] -or $z[$_].Pill -ne 'Keep' }).Count -eq 0) 'in 5.29.3 all of them say "Keep" after "Look this item up again"'
-    Result 'KEEP-SAVED' (@($names | Where-Object { -not $c[$_] -or $c[$_].Pill -ne 'Keep' -or $c[$_].Panel -ne 'Keep' }).Count -eq 0) 'the wrong answers 5.29.0 had saved are put right by the update, without a press on the button (line 140)'
+    Result 'KEEP-SAVED' (@($names | Where-Object { -not $c0[$_] -or $c0[$_].Pill -ne 'Keep' -or $c0[$_].Panel -ne 'Keep' -or -not $c[$_] -or $c[$_].Pill -ne 'Keep' -or $c[$_].Panel -ne 'Keep' }).Count -eq 0) 'the wrong answers 5.29.0 had saved are put right by the update, without a press on the button (line 140)'
 }catch{ Result 'RUN' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); try{ Save-Picture 'error' }catch{} }
 Stop-Yum; Finish
