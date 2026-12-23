@@ -107,6 +107,15 @@ foreach($c in @(@('Protected',@{},'Valid','App: Your call'),@('Protected',@{},'N
 }
 $x=Get-YumProcessKind -Name 'svchost' -Path "$win\System32\svchost.exe" -Company 'Microsoft Corporation' -HasWindow $false -IsGame $false -Record (& $old 'Protected') -Shown 'Yes'; Assert-That ($x -eq 'Windows' -and (Get-YumKindAdvice -Kind $x -Name 'svchost' -Path "$win\System32\svchost.exe").Label -eq 'Keep') 'The real svchost.exe: still "Keep".'
 $x=Get-YumProcessKind -Name 'qatool' -Path "$win\System32\qatool.exe" -Company 'Microsoft Corporation' -HasWindow $false -IsGame $false -Record (& $old 'Protected') -Shown 'Yes'; Assert-That ($x -eq 'Windows') 'A part of Windows the guide doesn''t name: known by its folder.'
+# Windows' own parts that run without a file: known by name, with or without a saved answer. With a file, the name alone shows nothing.
+foreach($n in 'Secure System','vmmemCmZygote'){
+    foreach($rec in $null,(& $old 'Protected')){
+        $x=Get-YumProcessKind -Name $n -Path '' -Company '' -HasWindow $false -IsGame $false -Record $rec
+        Assert-That ($x -eq 'Windows' -and (Get-YumKindAdvice -Kind $x -Name $n).Label -eq 'Keep' -and (Get-YumProcessExplanation -Name $n -Kind $x -Protected $true -MemoryMB 50).What -notmatch 'could not identify') "${n}: a part of Windows ($x)."
+    }
+    $proofs["d:\x\$n.exe".ToLowerInvariant()]=P 'NotSigned'
+    $x=Get-YumProcessKind -Name $n -Path "D:\x\$n.exe" -Company 'Microsoft Corporation' -HasWindow $false -IsGame $false -Record $null; Assert-That ($x -eq 'Unknown') "$n with a file somewhere else isn't Windows: $x"
+}
 # The row itself: "End task" can be pressed. This PowerShell plays the program; its name is taken out of the guide meanwhile.
 $guide=$script:YumProcessGuide['powershell']; $protWas=${function:Test-YumProtectedProcess}
 try{
