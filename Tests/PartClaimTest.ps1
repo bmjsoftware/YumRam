@@ -44,7 +44,13 @@ $cases=@(
     # real ones
     @('igfx','D:\x\igfx.exe','Intel Corporation','Valid','Intel Corporation','Hardware',$true),
     @('igfx','D:\x\igfx.exe','Intel Corporation','Valid','CN=Intel(R) Software, O=Intel Corporation, C=US','Hardware',$true),
-    @('rtk','D:\x\rtk.exe','Realtek Semiconductor','Valid','Microsoft Windows Hardware Compatibility Publisher','Hardware',$true),
+    @('rtk','D:\x\rtk.exe','Realtek Semiconductor','Valid','Microsoft Windows Hardware Compatibility Publisher','Hardware',$true,$true),
+    @('rtk','D:\x\rtk.exe','Realtek Semiconductor','Valid','Microsoft Windows Hardware Compatibility Something','Hardware',$false),
+    @('rtk','D:\x\rtk.exe','Realtek Semiconductor','Valid','Microsoft Windows Third Party Application Component','Hardware',$false),
+    @('Sentinel','D:\x\Sentinel.exe','','Valid','Microsoft Windows Hardware Compatibility Publisher','Security',$true,$true),
+    @('Sentinel','D:\x\Sentinel.exe','','Valid','Microsoft Windows Hardware Compatibility Something','Security',$false),
+    @('rtk',"$win\System32\DriverStore\FileRepository\a.inf_amd64_1\rtk.exe",'Realtek Semiconductor','Valid','Microsoft Windows Hardware Compatibility Publisher','Hardware',$true),
+    @('AMD Crash Defender Service',"$win\System32\DriverStore\FileRepository\a.inf_amd64_1\amdfendrsr.exe",'Advanced Micro Devices, Inc.','Valid','Microsoft Windows Hardware Compatibility Publisher','Security',$true),
     @('radeon','C:\Program Files\AMD\CNext\CNext\radeon.exe','','Valid','Advanced Micro Devices Inc.','Hardware',$true),
     @('nvc','C:\Program Files\NVIDIA Corporation\NvContainer\nvc.exe','NVIDIA Corporation','Valid','NVIDIA Corporation','Hardware',$true),
     # Q-153: a maker's folder in Program Files alone
@@ -95,10 +101,15 @@ foreach($c in $cases){
     Assert-That ([string]$r.Kind -eq $c[5] -and [bool]$r.Proven -eq $c[6]) ('{0}: got "{1}" {2}, want "{3}" {4}' -f $what,$r.Kind,$r.Proven,$c[5],$c[6])
     Assert-That ([bool]$r.Text -eq ([bool]$c[5] -and -not $c[6])) ('{0}: a reason exactly when something is not shown ("{1}")' -f $what,$r.Text)
     $s=Test-YumScannerProtectedProcess -Name $c[0] -Path $c[1] -Company $c[2] -ProcessId 999999 -ForegroundPid 0 -GamePid 0 -Signature $c[3] -Signer $c[4]
-    if($c[5] -and $c[6]){ Assert-That ([bool]$s.Protected) ('{0}: stays protected' -f $what) }
+    $only=($c.Count -gt 7 -and $c[7]); Assert-That ([bool]$r.DriverOnly -eq $only) ('{0}: shown by Microsoft''s signature for drivers alone? {1}' -f $what,$r.DriverOnly)
+    if($only){ Assert-That (-not $s.Protected -and -not $s.Unproven) ('{0}: the scan neither protects nor doubts it (D-047, addendum 16)' -f $what) }
+    elseif($c[5] -and $c[6]){ Assert-That ([bool]$s.Protected) ('{0}: stays protected' -f $what) }
     elseif($c[5]){ Assert-That (-not $s.Protected -and $s.Unproven) ('{0}: not "protected" on its own word' -f $what) }
 }
 Assert-That ((Get-YumPartClaim -Name 'tool' -Path 'D:\x\tool.exe' -Company 'Intel' -Signature 'Valid' -Signer 'Somebody Ltd').Text -match 'says it comes from Intel, but it is signed by Somebody Ltd') 'The reason names who really signed it.'
+
+foreach($c in @(@('Microsoft Windows Hardware Compatibility Publisher',$true),@('CN=Microsoft Windows Hardware Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US',$true),@('Microsoft Windows Hardware Compatibility',$false),@('Microsoft Windows Hardware Compatibility Publisher Ltd',$false),@('CN=Somebody, OU=Microsoft Windows Hardware Compatibility Publisher',$false),@('Microsoft Windows',$false),@('',$false))){
+    Assert-That ((Test-YumDriverSigner -Signer $c[0]) -eq $c[1]) ('Microsoft''s signature for drivers, the whole name: "{0}" {1}' -f $c[0],$c[1]) }
 
 # 3. The program in front and the running game stay protected whatever they say.
 Assert-That ((Test-YumScannerProtectedProcess -Name 'tool' -Path 'D:\x\tool.exe' -Company 'Intel' -ProcessId 5 -ForegroundPid 5 -GamePid 0 -Signature 'NotSigned').Protected) 'In front: protected.'

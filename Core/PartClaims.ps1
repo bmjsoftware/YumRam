@@ -49,12 +49,28 @@ function Get-YumPartPlace {
     }
     return $o
 }
+function Test-YumDriverSigner {
+    # Microsoft's signature for drivers of other makers (D-047, addendum 16): exactly this name, not one that only contains it.
+    param([string]$Signer)
+    $m=[regex]::Match($Signer,'(?i)(?:^|,\s*)CN=("[^"]+"|[^,]+)'); $name=$(if($m.Success){$m.Groups[1].Value.Trim('"')}else{$Signer})
+    return ($name.Trim() -eq 'Microsoft Windows Hardware Compatibility Publisher')
+}
+function Test-YumKeepFound {
+    # Did the program guide or a look-up find that something is a part of Windows, security or a driver? Not when only a scan said
+    # so, by the thing's own word: 5.29.0 saved that with neither, or with "Existing protected classification" as its source.
+    param($Record)
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
+    if([string](& $g 'KnownApp')){ return $true }
+    return [bool](@(& $g 'ResearchSources') -match '(?i)^YUMRAM program guide|driver|^Security software|^Windows system (service|component)|^Known Windows system|^Protected (Microsoft|Windows) process').Count
+}
 function Get-YumPartClaim {
     # 5.29.3 (Q-095): does a program say it is part of Windows, security software or a hardware maker's software, and is that
     # proven? Anyone can write "Intel" into a file as its company, or call a file svchost.exe. Proven = a valid signature by
     # such a maker (or Microsoft), or a folder of Windows that only an administrator can fill. A maker's folder in Program Files isn't enough.
     # Kind: '' (says nothing of the sort), Windows, Security, Hardware or Microsoft (in the Windows folder, with Microsoft as its
     # company). SignedBy: who validly signed it, '' = nobody.
+    # DriverOnly: nothing but Microsoft's signature for drivers shows it. That confirms what the guide or a look-up found, and never
+    # makes a "Keep" by itself (addendum 16).
     # A program that hides its path from YUMRAM runs with higher rights than YUMRAM; its name is taken as it is.
     param([string]$Name,[string]$Path,[string]$Company,[string]$Signature='',[string]$Signer='')
     $n=([string]$Name).Trim() -replace '(?i)\.exe$',''
@@ -69,16 +85,16 @@ function Get-YumPartClaim {
     $makers='(?i)(?<![a-z0-9])(nvidia|advanced micro devices|amd|intel|realtek|logitech|corsair)(?![a-z0-9])'
     $guards='(?i)MsMpEng|SecurityHealth|Antimalware|Defender|Malwarebytes|CrowdStrike|Sentinel|Bitdefender|Avast|Sophos|McAfee|Webroot|(?<![a-z])(ESET(?!up)|AVG)'   # short ones only at the start of a word
     $guardSigners='(?i)(?<![a-z0-9])(microsoft|malwarebytes|crowdstrike|sentinelone|sentinel labs|eset|bitdefender|avast|avg|gen digital|nortonlifelock|sophos|mcafee|musarubra|trellix|webroot|open text)(?![a-z0-9])'
-    $byMicrosoft=($by -match '(?i)^Microsoft (Windows|Corporation)')   # also signs hardware makers' drivers
+    $byMicrosoft=($by -match '(?i)^Microsoft (Windows|Corporation)'); $driver=($by -and (Test-YumDriverSigner -Signer $Signer)); $only=$false
     $ownMicrosoft=($byMicrosoft -and $by -notmatch '(?i)Hardware Compatibility|Third Party')
     $kind='';$who='';$proven=$false
     if($n -match '(?i)^(Idle|System|Registry|smss|csrss|wininit|services|lsass|svchost|winlogon|dwm|explorer|sihost|ctfmon|RuntimeBroker|StartMenuExperienceHost|SearchHost|SearchIndexer|ShellExperienceHost|fontdrvhost|conhost|spoolsv|dllhost|WmiPrvSE)$'){
         $kind='Windows';$who='Windows';$proven=(-not $p -or $at.Place -in 'Windows','Store' -or $ownMicrosoft)
     }
-    elseif($n -match $guards){ $kind='Security';$who='a security program';$proven=(-not $p -or $by -match $guardSigners) }
+    elseif($n -match $guards){ $kind='Security';$who='a security program';$proven=(-not $p -or ($by -match $guardSigners -and ($ownMicrosoft -or $driver -or -not $byMicrosoft))); $only=($p -and $driver -and $at.Place -ne 'Drivers') }   # Windows' own driver folder shows it, whatever its name (AMD Crash Defender)
     elseif($at.Place -eq 'Drivers'){ $kind='Hardware';$who='Windows'' drivers';$proven=$true }
-    elseif($at.Place -eq 'Programs' -and $at.Rest -match '(?i)^([^\\]+\\)*?(nvidia|amd|intel|realtek|logitech|corsair)(?![a-z0-9])[^\\]*\\'){ $kind='Hardware';$who=$Matches[2].ToLowerInvariant();$proven=($by -match $makers -or $byMicrosoft) }   # Q-153: a setup program picks its folder itself
-    elseif([string]$Company -match $makers){ $kind='Hardware';$who=$Matches[1];$proven=($by -match $makers -or $byMicrosoft) }
+    elseif($at.Place -eq 'Programs' -and $at.Rest -match '(?i)^([^\\]+\\)*?(nvidia|amd|intel|realtek|logitech|corsair)(?![a-z0-9])[^\\]*\\'){ $kind='Hardware';$who=$Matches[2].ToLowerInvariant();$proven=($by -match $makers -or $ownMicrosoft -or $driver); $only=$driver }   # Q-153: a setup program picks its folder itself
+    elseif([string]$Company -match $makers){ $kind='Hardware';$who=$Matches[1];$proven=($by -match $makers -or $ownMicrosoft -or $driver); $only=$driver }
     elseif($by -match $makers){ $kind='Hardware';$who=$Matches[1];$proven=$true }
     elseif(($at.InWindows -or $at.Place -eq 'Store') -and [string]$Company -match 'Microsoft|Windows'){ $kind='Microsoft';$who='Microsoft';$proven=($ownMicrosoft -or $at.Place -eq 'Store' -or ($at.Place -eq 'Windows' -and $Signature -in '','Unknown')) }   # '' = its signature wasn't read
     $text=''
@@ -86,7 +102,7 @@ function Get-YumPartClaim {
         $text=if($kind -in 'Hardware','Microsoft'){'It says it comes from {0}, but ' -f $who}else{'It is named like a part of {0}, but ' -f $who}
         $text+=if($by){'it is signed by {0}' -f $by}elseif($kind -eq 'Windows'){'it is not in the Windows folder and Microsoft''s signature is missing'}else{'a valid signature that shows this is missing'}
     }
-    return [pscustomobject]@{Kind=$kind;Who=$who;Proven=$proven;SignedBy=$by;Text=$text}
+    return [pscustomobject]@{Kind=$kind;Who=$who;Proven=$proven;DriverOnly=[bool]($proven -and $only);SignedBy=$by;Text=$text}
 }
 # Programs of Windows that are there to run something else. That one of them is Microsoft's says nothing about what it runs.
 $script:YumRunners='^(cmd|powershell|powershell_ise|pwsh|rundll32|regsvr32|regsvcs|regasm|installutil|msbuild|wscript|cscript|mshta|msiexec|conhost|explorer|forfiles|pcalua|schtasks|at|wmic|dllhost|bash|wsl|wt|control|hh|runas|ftp|curl|certutil|bitsadmin|scriptrunner|cmstp|odbcconf|presentationhost|syncappvpublishingserver|appvlp|mavinject|ie4uinit)\.exe$'
@@ -199,12 +215,13 @@ function Test-YumFileIdentified {
 function Test-YumMakerSigned {
     # D-047, addenda 13 and 15: is a file validly signed by a maker of hardware that YUMRAM knows? The makers are those the look-up knows.
     # Read from the signature only, never from a name: it confirms a "Keep" that a look-up found, it doesn't make one. Microsoft's
-    # "Hardware Compatibility Publisher" counts too: it signs the drivers of makers that Microsoft has checked.
+    # "Hardware Compatibility Publisher" counts too, as a written exception (addendum 16): drivers of other makers that Microsoft signs.
     param([string]$Signature,[string]$Signer)
     if($Signature -ne 'Valid' -or [string]::IsNullOrWhiteSpace($Signer)){ return $false }
+    if(Test-YumDriverSigner -Signer $Signer){ return $true }
     $by=@([regex]::Matches($Signer,'(?i)(?:^|,\s*)(?:CN|O)=("[^"]+"|[^,]+)') | ForEach-Object { $_.Groups[1].Value.Trim('"') }) -join ' / '
     if(-not $by){ $by=$Signer.Trim() }
-    return ($by -match '(?i)(?<![a-z0-9])(nvidia|advanced micro devices|amd|intel|realtek|logitech|corsair|razer|asus|asustek|micro-star|msi|dolby|dts|synaptics|elan micro-?electronics?|qualcomm|broadcom|rivet networks|mediatek|dell|hp inc|hewlett[- ]packard|lenovo|conexant|cirrus logic|Microsoft Windows Hardware Compatibility)(?![a-z0-9])')
+    return ($by -match '(?i)(?<![a-z0-9])(nvidia|advanced micro devices|amd|intel|realtek|logitech|corsair|razer|asus|asustek|micro-star|msi|dolby|dts|synaptics|elan micro-?electronics?|qualcomm|broadcom|rivet networks|mediatek|dell|hp inc|hewlett[- ]packard|lenovo|conexant|cirrus logic)(?![a-z0-9])')
 }
 function Set-YumMicrosoftSigned {
     # Is a program's or service's file signed by Microsoft? The scan and the look-ups ask, in the background: a big file takes a
@@ -215,6 +232,7 @@ function Set-YumMicrosoftSigned {
     else{ $o=Get-YumFileProof -Path (Get-YumPartPlace -Path ([string]$Record.Path)).Path }
     $Record|Add-Member -NotePropertyName MicrosoftSigned -NotePropertyValue ([bool]($o.Status -eq 'Valid' -and [string]$o.By -match '^Microsoft(?![a-z])')) -Force
     if($null -eq $Record.PSObject.Properties['FileSigned'] -or $null -eq $Record.FileSigned){ $Record|Add-Member -NotePropertyName FileSigned -NotePropertyValue ([bool](Test-YumFileIdentified -Path ([string]$Record.Path) -Status ([string]$o.Status))) -Force }
+    if([string]$Record.Source -eq 'Process' -and $null -eq $Record.PSObject.Properties['DriverOnly']){ $Record|Add-Member -NotePropertyName DriverOnly -NotePropertyValue ([bool]($o.Status -eq 'Valid' -and (Test-YumDriverSigner -Signer ([string]$o.By)) -and (Get-YumPartPlace -Path ([string]$Record.Path)).Place -ne 'Drivers')) -Force }
     # A service brings its own answer: inside svchost.exe the file to look at is another one.
     if([string]$Record.Source -eq 'Process' -and $null -eq $Record.PSObject.Properties['MakerShown']){ $Record|Add-Member -NotePropertyName MakerShown -NotePropertyValue ([bool]((Test-YumMakerSigned -Signature ([string]$o.Status) -Signer ([string]$o.By)) -and -not ($null -ne $Record.PSObject.Properties['ClaimUnproven'] -and [bool]$Record.ClaimUnproven))) -Force }
 }
@@ -258,11 +276,12 @@ function Test-YumKeepNotShown {
     # It is earned when today's scan protects the service or program (a part of Windows; the maker's signature for the guide, security
     # and hardware), or MakerShown: signed by a maker YUMRAM knows, so a look-up or a saved answer may say it. Just anybody isn't enough. A game isn't meant
     # here (it never says "Keep" by itself), nor a program that hides its path: a look-up checks that one through Windows.
-    param($Record,[string]$Risk,[string]$Category)
+    # DriverOnly: Microsoft's signature for drivers confirms only what the guide or a look-up found (addendum 16). -From: the saved answer.
+    param($Record,[string]$Risk,[string]$Category,$From=$Record)
     $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
     if($Risk -ne 'Protected' -or $Category -match '(?i)game' -or [string](& $g 'ScanRisk') -in '','Protected'){ return $false }
     $src=[string](& $g 'Source'); if($src -ne 'Service' -and -not ($src -eq 'Process' -and [string](& $g 'Path'))){ return $false }
-    return (-not [bool](& $g 'MakerShown'))
+    return (-not [bool](& $g 'MakerShown') -or ([bool](& $g 'DriverOnly') -and -not (Test-YumKeepFound -Record $From)))
 }
 function Limit-YumMicrosoftAdvice {
     # Q-141 (D-047): what YUMRAM may say about something, whatever a look-up found. What the person chose by hand stays.
@@ -321,7 +340,7 @@ function Test-YumKnownAppShown {
         '^NVIDIA'{'nvidia'}; '^AMD '{'advanced micro devices|\bamd\b'}; '^Logitech'{'logitech'}; '^Corsair'{'corsair'}; '^Razer'{'razer'}; '^Realtek'{'realtek'}; '^MSI '{'micro-star|\bmsi\b'}
         '^Google Chrome$'{'google'}; '^Mozilla'{'mozilla'}; '^Opera'{'opera'}; '^Brave$'{'brave'}; '^Discord$'{'discord'}; '^Steam'{'valve'}; '^Epic Games'{'epic games'}; '^Battle\.net$'{'blizzard'}; '^EA app$'{'electronic arts'}
         '^Spotify$'{'spotify'}; '^Slack$'{'slack|salesforce'}; '^Zoom$'{'zoom'}; '^Claude$'{'anthropic'}; '^Overwolf'{'overwolf'}; '^Microsoft |^Windows |^OneDrive$|^Edge |^Phone Link$|^Visual Studio Code$|^PowerShell'{'microsoft'}; default{'.'} }))[0]
-    return ($Signer -match ('(?i)'+$maker) -or $Signer -match '(?i)Microsoft Windows Hardware Compatibility')
+    return ($Signer -match ('(?i)'+$maker) -or (Test-YumDriverSigner -Signer $Signer))
 }
 function Test-YumOwnEntryShown {
     # Q-095 (QA): an entry in the list of installed programs that any program can write uses a name from the program guide.
@@ -489,11 +508,13 @@ function Test-YumSavedKeepShown {
     else{ $file=(Get-YumPartPlace -Path $path).Path }
     $proof=Get-YumFileProof -Path $file
     $claim=Get-YumPartClaim -Name $name -Path $file -Company $by -Signature ([string]$proof.Status) -Signer ([string]$proof.By)
-    if($claim.Proven -and $claim.Kind -in 'Security','Hardware'){ return $true }
+    # Microsoft's signature for drivers alone confirms only what the guide or a look-up found (addendum 16).
+    $found=((Get-YumPartPlace -Path $file).Place -eq 'Drivers' -or [string]$proof.Status -ne 'Valid' -or -not (Test-YumDriverSigner -Signer ([string]$proof.By)) -or (Test-YumKeepFound -Record $Saved))
+    if($claim.Proven -and $claim.Kind -in 'Security','Hardware' -and $found){ return $true }
     $known=Get-YumKnownApp -Name $(if($svc){$svc}else{$name}) -Path $(if($svc){$name}else{$path}) -Publisher $by   # as in the scan: signed by somebody else isn't enough
     if($null -ne $known -and ($known.Risk -eq 'Protected' -or $known.Advice -eq 'Keep')){ return [bool](Test-YumKnownAppShown -Label $known.Label -Signature ([string]$proof.Status) -Signer ([string]$proof.By)) }
     if($claim.Kind -in 'Security','Hardware'){ return $false }   # it names a maker, and that one didn't sign it
-    return [bool](Test-YumMakerSigned -Signature ([string]$proof.Status) -Signer ([string]$proof.By))
+    return [bool]($found -and (Test-YumMakerSigned -Signature ([string]$proof.Status) -Signer ([string]$proof.By)))
 }
 function Repair-YumSavedPart {
     # Q-140: a saved answer from before 5.29.3 about something that isn't running now, so the scan has no say of its own.
@@ -544,7 +565,7 @@ function Test-YumSavedAnswerFits {
     # Saved while the program was in front, or the game being played: that isn't so any more.
     if([string](& $g $Saved 'Risk') -eq 'Protected' -and [string](& $g $Record 'ScanRisk') -notin '','Protected' -and ([string](& $g $Saved 'Case') -eq 'Front' -or [string](& $g $Saved 'Reason') -match '^(Foreground application|Active game)')){ return $false }
     # Q-153: a saved "Keep" that today's scan doesn't give would stay for good. "Identify all again" leaves out what is protected already.
-    if(Test-YumKeepNotShown -Record $Record -Risk ([string](& $g $Saved 'Risk')) -Category ([string](& $g $Saved 'Category'))){ return $false }
+    if(Test-YumKeepNotShown -Record $Record -Risk ([string](& $g $Saved 'Risk')) -Category ([string](& $g $Saved 'Category')) -From $Saved){ return $false }
     if(-not [bool](& $g $Record 'ClaimUnproven')){ return $true }
     return ([string](& $g $Saved 'Risk') -ne 'Protected')
 }

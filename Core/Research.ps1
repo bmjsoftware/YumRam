@@ -726,7 +726,7 @@ function Get-YumPathlessProcessIdentity {
             if([string]$sig.Status -eq 'Valid' -and $null -ne $sig.SignerCertificate){
                 $subject=[string]$sig.SignerCertificate.Subject
                 $org=if($subject -match 'O="([^"]+)"'){$Matches[1]}elseif($subject -match 'O=([^,]+)'){$Matches[1].Trim()}else{''}
-                return [pscustomobject]@{Path=$c.Path;Signer=$org;Microsoft=($org -match '(?i)^Microsoft');UnderWindows=$underWindows;How=$c.How}
+                return [pscustomobject]@{Path=$c.Path;Signer=$org;Microsoft=($org -match '(?i)^Microsoft' -and -not (Test-YumDriverSigner -Signer $subject));UnderWindows=$underWindows;How=$c.How}
             }
         }catch{}
     }

@@ -1320,8 +1320,9 @@ function Format-YumResearchSummary {
     $get={ param($n) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$n]){ $Record.$n }else{ $null } }
     $status=[string](& $get 'ResearchStatus')
     if($status -eq 'Organized' -and -not (Test-YumLookupIdentified -Record $Record)){ $status='Unknown' }
+    $byName=Test-YumKeepByName -Record $Record   # Q-157: nobody checked that, so no number either (WORDS-PANEL-ADDITIONS-QA-v1.md)
     $line=switch($status){
-        'Organized' {'Identified'}
+        'Organized' {$(if($byName){'By its name, not checked'}else{'Identified'})}
         'Unknown' {'Could not be identified - YUMRAM leaves it alone'}
         'Research Error' {'The lookup did not work this time - it is tried again on the next scan'}
         'Researching' {'Checking now'}
@@ -1332,10 +1333,19 @@ function Format-YumResearchSummary {
     }
     $out='Lookup: '+$line
     $conf=0; try{ $conf=[int](& $get 'ResearchConfidence') }catch{}
-    if($conf -gt 0 -and $status -ne 'Research Error'){ $out+=("`nHow sure YUMRAM is: {0}%" -f $conf) }
+    if($conf -gt 0 -and $status -ne 'Research Error' -and -not $byName){ $out+=("`nHow sure YUMRAM is: {0}%" -f $conf) }
     return $out
 }
 
+function Get-YumIdentityText {
+    # "Details", the line "Identity". Q-157: an installed program that says "Keep" only by its own entry wasn't checked, so no number.
+    param($Record)
+    if(Test-YumKeepByName -Record $Record){ return 'Identity: By its name, not checked' }
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
+    $state=[string](& $g 'IdentityState'); if([string]::IsNullOrWhiteSpace($state)){ $state='Not recorded' }
+    $sure=$(if($null -ne $Record.PSObject.Properties['IdentityConfidence']){[int]$Record.IdentityConfidence}else{[int](& $g 'Confidence')})
+    return ('Identity: {0} ({1}% confidence)' -f (Get-YumLookupDetailWords -Text $state -Fallback 'Not recorded'),$sure)
+}
 function Get-YumOrganizeChoices {
     # 5.28.9 (CEO, C6): what the Organize menu offers. Label is what you see - the names the page itself uses (the Kind
     # column, the counters); Category / Placement / Action are the stored keys and stay exactly as they were.
@@ -1624,15 +1634,15 @@ function Update-YumIntelligenceCardHighlight {
 
 function Get-YumRecordKindText {
     # "What's on my PC", the line under the name: what kind of thing it is. Q-156 (D-047, addendum 11): something shown from the saved
-    # list says so. The words are QA's. Only once a scan has looked: before that, the whole list is a saved one, and most of it runs.
+    # list says so. The words are QA's. Whether it runs is said only once a scan has looked, and only if that one didn't stop at its limit.
     param($Record,$Data=$null)
     $g={param($o,[string]$p) if($null -ne $o -and $null -ne $o.PSObject.Properties[$p]){$o.$p}else{$null} }
     $src=[string](& $g $Record 'Source'); $most=500; try{ $most=[math]::Max(500,[int]$script:Yum.Config['ScannerMaxItems']) }catch{}   # the scan stops there, and doesn't know about the rest
     $seen=[int](& $g $Data $(if($src -eq 'Service'){'ServiceCount'}else{'ProcessCount'}))
-    $saved=($seen -gt 0 -and $seen -lt $most -and $null -ne $Record.PSObject.Properties['Live'] -and -not [bool]$Record.Live)
+    $saved=($null -ne $Record.PSObject.Properties['Live'] -and -not [bool]$Record.Live); $looked=($seen -gt 0 -and $seen -lt $most)
     switch($src){
-        'Process'{ if($saved){'Not running now, saved answer'}else{'Running program'} }
-        'Service'{ if($saved){'Windows service, not running now, saved answer'}else{'Windows service (runs in the background)'} }
+        'Process'{ if(-not $saved){'Running program'}elseif($looked){'Not running now, saved answer'}else{'Program, saved answer'} }
+        'Service'{ if(-not $saved){'Windows service (runs in the background)'}elseif($looked){'Windows service, not running now, saved answer'}else{'Windows service, saved answer'} }
         'App'{'Store app'}
         'Program'{'Installed program'}
         'Startup'{'Starts with Windows'}
@@ -1795,7 +1805,7 @@ function Show-YumIntelligence {
                     $r=$s.SelectedItem
                     try{[void](Ensure-YumIntelligenceRecordSchema -Record $r)}catch{Write-YumLogException -Context 'Intelligence selection schema normalization failed' -Exception $_.Exception}
 $stateLabel=if($null -ne $r.StateText){[string]$r.StateText}else{if($r.Live){'LIVE'}else{'Saved'}};$manual=if($null -ne $r.PSObject.Properties['ManualOverride'] -and [bool]$r.ManualOverride){'YES'}else{'NO'};$sources=if($null -ne $r.PSObject.Properties['ResearchSources']){(@($r.ResearchSources) -join ', ')}else{''};$links=if($null -ne $r.PSObject.Properties['ResearchLinks']){(@($r.ResearchLinks) -join '
-')}else{''};$identityState=[string]$r.IdentityState;if([string]::IsNullOrWhiteSpace($identityState)){$identityState='Not recorded'};$identityConfidence=if($null -ne $r.PSObject.Properties['IdentityConfidence']){[int]$r.IdentityConfidence}else{[int]$r.Confidence};$unknownReason=[string]$r.UnknownReason;if([string]::IsNullOrWhiteSpace($unknownReason)){$unknownReason=[string]$r.ResearchReason};$hash='';try{if($null -ne $r.PSObject.Properties['FileHash']){$hash=[string]$r.FileHash}}catch{};if([string]::IsNullOrWhiteSpace($hash)){$hash='Not calculated yet'};$signature='Unknown';try{if($null -ne $r.PSObject.Properties['Signature']){$signature=[string]$r.Signature};if([string]::IsNullOrWhiteSpace($signature) -and $null -ne $r.PSObject.Properties['SignerThumbprint']){$signature=[string]$r.SignerThumbprint}}catch{};if([string]::IsNullOrWhiteSpace($signature)){$signature='Unknown'};$ctx.Details.Text=("State: {0}`nName: {1}`nCategory: {2}`nRisk: {3}`nPlacement: {4}`nPublisher: {5}`nIdentity: {6} ({7}% confidence)`nSignature: {8}`nSHA-256: {9}`nManual override: {10}`nWhy: {11}`nWhy not identified: {12}`nSources: {13}" -f $stateLabel,$r.Name,(Get-YumOrganizeLabel ([string]$r.Category)),$r.Risk,(Get-YumOrganizeLabel ([string]$r.Placement)),$r.Publisher,(Get-YumLookupDetailWords -Text $identityState -Fallback 'Not recorded'),$identityConfidence,$signature,$hash,$manual,(Get-YumLookupDetailWords -Text ([string]$r.Reason)),(Get-YumLookupDetailWords -Text $unknownReason),(Get-YumLookupDetailWords -Text $sources -Fallback 'YUMRAM''s own list'));if($null -ne $ctx.SelectedResearch){$liveStage=if($null -ne $r.PSObject.Properties['ResearchProgressStage']){[string]$r.ResearchProgressStage}else{''};$liveMessage=if($null -ne $r.PSObject.Properties['ResearchProgressMessage']){[string]$r.ResearchProgressMessage}else{''};$liveLine=if(-not [string]::IsNullOrWhiteSpace($liveStage)){("`nNow: {0}" -f (Get-YumResearchStageWords -Stage $liveStage))}else{''};$ctx.SelectedResearch.Text=((Format-YumResearchSummary -Record $r)+$liveLine)};if($null -ne $ctx.SelectedAction){$ctx.SelectedAction.Text=((@([string]$r.ActionLane,[string]$r.Recommendation) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-YumLookupActionWords $_ } | Select-Object -Unique) -join "`n")}};try{if($null -ne $ctx.ManualOrganizationStatus){$ctx.ManualOrganizationStatus.Text=if([bool]$r.ManualOverride){('Your choice: ' + (Get-YumOrganizeLabel -Category ([string]$r.Category)))}else{'No choice made - YUMRAM decides.'}}}catch{}
+')}else{''};$unknownReason=[string]$r.UnknownReason;if([string]::IsNullOrWhiteSpace($unknownReason)){$unknownReason=[string]$r.ResearchReason};$hash='';try{if($null -ne $r.PSObject.Properties['FileHash']){$hash=[string]$r.FileHash}}catch{};if([string]::IsNullOrWhiteSpace($hash)){$hash='Not calculated yet'};$signature='Unknown';try{if($null -ne $r.PSObject.Properties['Signature']){$signature=[string]$r.Signature};if([string]::IsNullOrWhiteSpace($signature) -and $null -ne $r.PSObject.Properties['SignerThumbprint']){$signature=[string]$r.SignerThumbprint}}catch{};if([string]::IsNullOrWhiteSpace($signature)){$signature='Unknown'};$ctx.Details.Text=("State: {0}`nName: {1}`nCategory: {2}`nRisk: {3}`nPlacement: {4}`nPublisher: {5}`n{6}`nSignature: {7}`nSHA-256: {8}`nManual override: {9}`nWhy: {10}`nWhy not identified: {11}`nSources: {12}" -f $stateLabel,$r.Name,(Get-YumOrganizeLabel ([string]$r.Category)),$r.Risk,(Get-YumOrganizeLabel ([string]$r.Placement)),$r.Publisher,(Get-YumIdentityText -Record $r),$signature,$hash,$manual,(Get-YumLookupDetailWords -Text ([string]$r.Reason)),(Get-YumLookupDetailWords -Text $unknownReason),(Get-YumLookupDetailWords -Text $sources -Fallback 'YUMRAM''s own list'));if($null -ne $ctx.SelectedResearch){$liveStage=if($null -ne $r.PSObject.Properties['ResearchProgressStage']){[string]$r.ResearchProgressStage}else{''};$liveMessage=if($null -ne $r.PSObject.Properties['ResearchProgressMessage']){[string]$r.ResearchProgressMessage}else{''};$liveLine=if(-not [string]::IsNullOrWhiteSpace($liveStage)){("`nNow: {0}" -f (Get-YumResearchStageWords -Stage $liveStage))}else{''};$ctx.SelectedResearch.Text=((Format-YumResearchSummary -Record $r)+$liveLine)};if($null -ne $ctx.SelectedAction){$ctx.SelectedAction.Text=((@([string]$r.ActionLane,[string]$r.Recommendation) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-YumLookupActionWords $_ } | Select-Object -Unique) -join "`n")}};try{if($null -ne $ctx.ManualOrganizationStatus){$ctx.ManualOrganizationStatus.Text=if([bool]$r.ManualOverride){('Your choice: ' + (Get-YumOrganizeLabel -Category ([string]$r.Category)))}else{'No choice made - YUMRAM decides.'}}}catch{}
             } catch { Write-YumLogException -Context 'Intelligence selection update failed' -Exception $_.Exception }
         })
 

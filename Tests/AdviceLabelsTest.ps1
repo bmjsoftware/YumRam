@@ -181,6 +181,10 @@ try{
         @('Made-up Defender Guard',"$sys\svchost.exe -k x",'D:\x\a.dll',$false,'Bitdefender SRL','Keep','the same, signed by a maker of security software'),
         @('Made-up Defender Guard','D:\x\a.exe','',$false,'','Careful','named like security software, can''t be stopped'),
         @('Made-up Audio Service','D:\x\a.exe','',$false,'Dolby Laboratories, Inc.','Keep','that can''t be stopped, signed by a maker of hardware YUMRAM knows','Dolby Laboratories'),
+        @('Made-up Audio Service','D:\x\a.exe','',$false,'Microsoft Windows Hardware Compatibility Publisher','Your call','that can''t be stopped, with nothing but Microsoft''s signature for drivers','Dolby Laboratories'),
+        @('Realtek Made-up Service','D:\x\a.exe','',$false,'Microsoft Windows Hardware Compatibility Publisher','Your call','the same, and it names Realtek','Realtek Semiconductor'),
+        @('Made-up Audio Service',"$sys\DriverStore\FileRepository\a.inf_amd64_1\a.exe",'',$false,'Microsoft Windows Hardware Compatibility Publisher','Keep','the same signature, in Windows'' own driver folder','Realtek Semiconductor'),
+        @('AMD Crash Defender Service',"$sys\DriverStore\FileRepository\a.inf_amd64_1\a.exe",'',$false,'Microsoft Windows Hardware Compatibility Publisher','Keep','the same, with a name like security software','Advanced Micro Devices, Inc.'),
         @('X Audio Driver','D:\x\a.exe','',$false,'X Audio GmbH','Your call','that calls itself a driver, signed by a maker YUMRAM doesn''t know','X Audio GmbH'),
         @('Made-up thing',"$sys\svchost.exe -k x",'',$true,'','Careful','inside svchost.exe without a file of its own'))){
         $script:Co=$(if($c.Count -gt 7){$c[7]}else{'HP Inc.'}); $script:Shown=$c[0]; $script:Cmd=$c[1]; $script:Dll=$c[2]; $script:Stops=$c[3]; $script:By=@{}; $script:By["$sys\svchost.exe".ToLowerInvariant()]='Microsoft Windows Publisher'
@@ -277,7 +281,7 @@ foreach($f in 'Core\Safety.ps1','Core\MemoryReclaim.ps1','Core\Intelligence.ps1'
 }
 # 6b. D-047, addenda 13 and 15: which maker's signature confirms a "Keep" that a look-up found. Read from the signature, never from a name.
 foreach($c in @(@('Synaptics Incorporated',$true),@('CN="Dell Technologies Inc.", O="Dell Technologies Inc.", L=Round Rock, S=Texas, C=US',$true),@('HP Inc.',$true),@('Hewlett-Packard Company',$true),@('ELAN Microelectronics Corp.',$true),@('Micro-Star International CO., LTD.',$true),
-    @('Microsoft Windows Hardware Compatibility Publisher',$true),@('X Audio GmbH',$false),@('Elan Travel Ltd',$false),@('Cirrus Tours',$false),@('Dellwood Software',$false),@('CN=Somebody, O=Somebody, L=Intel Street',$false),@('Microsoft Corporation',$false),@('',$false))){
+    @('Microsoft Windows Hardware Compatibility Publisher',$true),@('CN=Microsoft Windows Hardware Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US',$true),@('Microsoft Windows Hardware Compatibility Something',$false),@('X Microsoft Windows Hardware Compatibility Publisher',$false),@('CN=Somebody, O=Microsoft Windows Hardware Compatibility Publisher',$false),@('X Audio GmbH',$false),@('Elan Travel Ltd',$false),@('Cirrus Tours',$false),@('Dellwood Software',$false),@('CN=Somebody, O=Somebody, L=Intel Street',$false),@('Microsoft Corporation',$false),@('',$false))){
     Assert-That ((Test-YumMakerSigned -Signature 'Valid' -Signer $c[0]) -eq $c[1]) ('Signed by "{0}": a maker YUMRAM knows {1}' -f $c[0],$c[1]); Assert-That (-not (Test-YumMakerSigned -Signature 'NotSigned' -Signer $c[0])) 'Without a valid signature it shows nothing.'
 }
 foreach($c in @(@('Dolby Laboratories, Inc.',$false,'Keep'),@('X Audio GmbH',$false,'Your call'),@('Dell Inc',$true,'Your call'))){   # the last one says it's another maker's
@@ -285,6 +289,32 @@ foreach($c in @(@('Dolby Laboratories, Inc.',$false,'Keep'),@('X Audio GmbH',$fa
     Assert-That ((Get-YumRecordAdvice -Record $x).Label -eq 'Your call') ('{0}: the signature alone doesn''t make a "Keep".' -f $c[0])
     $x.Risk='Protected'; $x.Category='Drivers / Hardware'; Limit-YumMicrosoftAdvice -Record $x; $say=(Get-YumRecordAdvice -Record $x).Label; Assert-That ($say -eq $c[2]) ('After a look-up that says "driver", signed by {0}: "{1}"' -f $c[0],$say)
 }
+
+# 6d. D-047, addendum 16: Microsoft's signature for drivers of other makers confirms a "Keep" that the guide or a look-up found. It
+# never makes one, neither in a scan nor for what an older version saved by the thing's own word.
+$whcp='Microsoft Windows Hardware Compatibility Publisher'; $found=@('Hardware maker''s driver package'); $was=(Get-Item function:Get-YumFileProof).ScriptBlock
+try{
+    Set-Item function:script:Get-YumFileProof -Value { param([string]$Path) [pscustomobject]@{Status='Valid';By=$whcp} }
+    foreach($c in @(@($found,'','Keep'),@(@(),'Realtek audio','Keep'),@(@(),'','Your call'),@(@('Existing protected classification','Valid Authenticode signature'),'','Your call'))){
+        foreach($src in 'Process','Service'){
+            $what='{0}, sources "{1}", guide "{2}"' -f $src,($c[0] -join ', '),$c[1]
+            $new={ $o=& $rec @{Source=$src;Name='Made-up thing';Publisher='Realtek Semiconductor';ScanRisk='Review';FileSigned=$true;ClaimUnproven=$false}; if($src -eq 'Service'){ $o|Add-Member -NotePropertyName MakerShown -NotePropertyValue $true; $o|Add-Member -NotePropertyName DriverOnly -NotePropertyValue $true }
+                $o.PSObject.Properties.Remove('MicrosoftSigned'); Set-YumMicrosoftSigned -Record $o -Info ([pscustomobject]@{Signature='Valid';Signer=$whcp}); $o }
+            $x=& $new; Assert-That ((Get-YumRecordAdvice -Record $x).Label -eq 'Your call' -and $x.DriverOnly -and $x.MakerShown) ('The scan alone, {0}' -f $what)
+            $old=& $rec @{Source=$src;Name='Made-up thing';Publisher='Realtek Semiconductor';Risk='Protected';Category='Drivers / Hardware';ResearchSources=$c[0];KnownApp=$c[1]}
+            Assert-That ((Test-YumSavedAnswerFits -Record $x -Saved $old) -eq ($c[2] -eq 'Keep')) ('It runs and was saved as "Keep", {0}' -f $what)
+            Assert-That ((Repair-YumSavedPart -Saved $old -ServiceNames @{'Made-up thing'='madeup'}) -eq $(if($c[2] -eq 'Keep'){'Stays'}else{'Drop'})) ('It doesn''t run and was saved as "Keep", {0}' -f $what)
+            $x.Risk='Protected'; $x.Category='Drivers / Hardware'; $x|Add-Member -NotePropertyName ResearchSources -NotePropertyValue $c[0] -Force; $x|Add-Member -NotePropertyName KnownApp -NotePropertyValue $c[1] -Force
+            Limit-YumMicrosoftAdvice -Record $x; $say=(Get-YumRecordAdvice -Record $x).Label; Assert-That ($say -eq $c[2]) ('Looked up, {0}: "{1}"' -f $what,$say)
+            Assert-That ((Test-YumKeepFound -Record $old) -eq ($c[2] -eq 'Keep')) ('Found by the guide or a look-up? {0}' -f $what)
+        }
+    }
+}finally{ Set-Item function:script:Get-YumFileProof -Value $was }
+foreach($c in @(@("$sys\DriverStore\FileRepository\a.inf_amd64_1\a.exe",$false),@('D:\x\a.exe',$true))){ $x=& $rec @{Path=$c[0]}; $x.PSObject.Properties.Remove('MicrosoftSigned'); Set-YumMicrosoftSigned -Record $x -Info ([pscustomobject]@{Signature='Valid';Signer=$whcp}); Assert-That ([bool]$x.DriverOnly -eq $c[1]) ('Only the signature shows it, {0}: {1}' -f $c[0],$x.DriverOnly) }
+$protWas=${function:Test-YumProtectedProcess}
+try{ Set-Item function:script:Test-YumProtectedProcess -Value { $false }
+    $r=Get-YumIntelligenceClassification -Process ([pscustomobject]@{ProcessName='rtk';Id=999999}) -Identity ([pscustomobject]@{Path='D:\x\rtk.exe';Company='Realtek Semiconductor';Publisher='Realtek Semiconductor';Product='';Signature='Valid'}); Assert-That ($r.Risk -eq 'Protected') 'Automatic care and Free RAM now still leave Realtek''s program alone.'
+}finally{ Set-Item function:script:Test-YumProtectedProcess -Value $protWas }
 
 # 6c. Q-157 and Q-158 (D-047, addendum 14): what "Keep" rests on, in the panel and in the column "Checked?".
 $byEntry='By its name and maker, Windows, a device or other programs need this. YUMRAM takes that from Windows'' list of installed programs and hasn''t checked it. Keep it installed if you aren''t sure.'
@@ -296,10 +326,16 @@ foreach($c in @(@(@{Source='Program'},$byEntry,'By its name'),@(@{Source='Progra
     $h=@{Risk='Protected';Category='Protected';Publisher='x';ResearchStatus='Organized'}; foreach($k in $c[0].Keys){ $h[$k]=$c[0][$k] }; $x=& $rec $h; $what=($c[0].Keys | Sort-Object | ForEach-Object { '{0}={1}' -f $_,$c[0][$_] }) -join ', '
     $a=Get-YumRecordAdvice -Record $x; Assert-That ($a.Label -eq 'Keep' -and $a.Why -ceq $c[1]) ('{0}: "{1}", {2}' -f $what,$a.Label,$a.Why)
     Assert-That ((Get-YumKeepText -Record $x -Text $byWindows).Length -gt 0 -and (Test-YumKeepByEntry -Record $x) -eq ($c[1] -ceq $byEntry)) ('By its own entry? {0}' -f $what)
-    Set-YumAdviceLabel -Records @($x); $show=New-Object Windows.Controls.ContentPresenter; $show.ContentTemplate=$cell; $show.Content=$x; $show.Measure((New-Object Windows.Size 400,40)); $show.Arrange((New-Object Windows.Rect 0,0,400,40)); $show.UpdateLayout()
+    foreach($n in 'ResearchConfidence','IdentityConfidence'){ $x|Add-Member -NotePropertyName $n -NotePropertyValue 95 -Force }; $x|Add-Member -NotePropertyName IdentityState -NotePropertyValue 'Identified' -Force; $mine=($c[1] -ceq $byEntry)
+    $say=Format-YumResearchSummary -Record $x; Assert-That ($say -ceq $(if($mine){'Lookup: By its name, not checked'}else{"Lookup: Identified`nHow sure YUMRAM is: 95%"})) ('The card "Lookup", {0}: "{1}"' -f $what,$say)
+    $say=Get-YumIdentityText -Record $x; Assert-That ($say -ceq $(if($mine){'Identity: By its name, not checked'}else{'Identity: Identified (95% confidence)'})) ('"Details", {0}: "{1}"' -f $what,$say)
+    $x.ResearchStatus='Review'; $say=Format-YumResearchSummary -Record $x; Assert-That ($say -ceq $(if($mine){'Lookup: Not looked up yet'}else{"Lookup: Not looked up yet`nHow sure YUMRAM is: 95%"})) ('Not looked up yet, {0}: "{1}"' -f $what,$say); $x.ResearchStatus='Organized'
+    Set-YumAdviceLabel -Records @($x); Assert-That ([bool]$x.KeepByName -eq (Test-YumKeepByName -Record $x)) 'The column and the panel ask the same.'; $show=New-Object Windows.Controls.ContentPresenter; $show.ContentTemplate=$cell; $show.Content=$x; $show.Measure((New-Object Windows.Size 400,40)); $show.Arrange((New-Object Windows.Rect 0,0,400,40)); $show.UpdateLayout()
     $say=[string]$cell.FindName('StText',$show).Text; Assert-That ($say -ceq $c[2]) ('The column "Checked?", {0}: "{1}"' -f $what,$say)
 }
 $x=& $rec @{Source='Program';Risk='Review'}; Set-YumAdviceLabel -Records @($x); Assert-That (-not $x.KeepByName) 'Only "Keep" says so.'
+$x=& $rec @{Source='Program';ResearchStatus='Organized';ResearchConfidence=95}; Assert-That ((Format-YumResearchSummary -Record $x) -ceq "Lookup: Identified`nHow sure YUMRAM is: 95%") 'An installed program that says "Your call": as before.'
+Assert-That ([IO.File]::ReadAllText((Join-Path $root 'UI\Dialogs.ps1')).Contains('(Get-YumIdentityText -Record $r),$signature')) '"Details" shows this line.'
 Assert-That ([IO.File]::ReadAllText((Join-Path $root 'UI\Dialogs.ps1')).Contains('if(Test-YumKeepByEntry -Record $r){''By its name, something that Windows, a device or other programs use.''}')) '"What is it for?" doesn''t sound as if it was checked.'
 foreach($x in @(Get-YumScannerProgramRows | Where-Object { $_.EntryShown })){ Assert-That ($x.Scope -eq 'User') ('{0}: only the file of an entry for one user is looked at.' -f $x.Name) }
 
@@ -308,7 +344,7 @@ $tree=[Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'UI\Di
 . ([scriptblock]::Create($tree.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-YumRecordKindText' },$true).Extent.Text))
 $before=[pscustomobject]@{ProcessCount=0;ServiceCount=0}; $after=[pscustomobject]@{ProcessCount=250;ServiceCount=120}; $full=[pscustomobject]@{ProcessCount=[math]::Max(500,[int]$script:Yum.Config.ScannerMaxItems);ServiceCount=120}
 foreach($c in @(@('Process',$false,$after,'Not running now, saved answer'),@('Service',$false,$after,'Windows service, not running now, saved answer'),@('Process',$true,$after,'Running program'),@('Service',$true,$after,'Windows service (runs in the background)'),
-    @('Process',$false,$before,'Running program'),@('Service',$false,$before,'Windows service (runs in the background)'),@('Process',$false,$full,'Running program'),@('Process',$false,$null,'Running program'),
+    @('Process',$false,$before,'Program, saved answer'),@('Service',$false,$before,'Windows service, saved answer'),@('Process',$false,$full,'Program, saved answer'),@('Service',$false,[pscustomobject]@{ProcessCount=250;ServiceCount=$full.ProcessCount},'Windows service, saved answer'),@('Process',$false,$null,'Program, saved answer'),@('Process',$true,$full,'Running program'),
     @('App',$false,$after,'Store app'),@('Program',$false,$after,'Installed program'),@('Startup',$false,$after,'Starts with Windows'))){
     $x=Get-YumRecordKindText -Record (& $rec @{Source=$c[0];Live=$c[1]}) -Data $c[2]; Assert-That ($x -ceq $c[3]) ('{0}, running {1}: "{2}", expected "{3}"' -f $c[0],$c[1],$x,$c[3])
 }
