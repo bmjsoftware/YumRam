@@ -19,6 +19,15 @@ function Test-YumNotWindowsProcess {
     return ($path -and $files.ContainsKey($path.ToLowerInvariant()))
 }
 
+function Test-YumInUseNow {
+    # 5.29.3 (Q-178): is this program in front, or a running game, at this moment? Asked right before automatic care touches it:
+    # a round can take about 3 seconds, and somebody may have switched to the program since it was chosen.
+    param([int]$ProcessId)
+    if($ProcessId -le 0){ return $false }
+    $snapshot=Get-YumSnapshotCopy
+    return ($ProcessId -eq (Get-YumForegroundProcessId) -or $ProcessId -eq (Get-YumGamePidToProtect -Snapshot $snapshot) -or (Test-YumRunningGamePid -Id $ProcessId -Snapshot $snapshot))
+}
+
 function Test-YumProtectedProcess {
     param([System.Diagnostics.Process]$Process,[int]$ForegroundPid=0,[int]$GamePid=0)
     if($null -eq $Process){return $true}

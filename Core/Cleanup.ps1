@@ -393,6 +393,7 @@ function Invoke-YumCleanupCore {
                 $gapMB=[math]::Max(0.0,([double]$decision.StopTargetGB-[double]$current.Memory.AvailableGB)*1024.0)
                 if(([double]$app.WorkingSet/1MB) -gt $gapMB){break}
             }
+            if(Test-YumInUseNow -ProcessId ([int]$app.Process.Id)){continue}
             $r=Invoke-YumStopOptionalBackgroundProcess -Process $app.Process
             if($r.Success){$used++;[void]$rows.Add([pscustomobject]@{Time=(Get-Date).ToString('HH:mm:ss.fff');Type='Optional App';PID=$app.Process.Id;Process=$app.Process.ProcessName;BeforeMB=[math]::Round($app.WorkingSet/1MB);AfterMB=0;ReducedMB=0;Action='Closed cooperatively';Result=if($r.Success){'Completed'}else{'Failed'};Reason=$r.Reason})}
             Start-Sleep -Milliseconds ([int]$profile.StepDelayMs)
@@ -416,6 +417,7 @@ function Invoke-YumCleanupCore {
                     $partialMB=Get-YumInUseTrimMB -WorkingSetMB ([double]$item.WorkingSet/1MB) -Cpu ([double]$item.CPU) -GapMB (([double]$decision.StopTargetGB-$availNow)*1024.0) -Retention $keepRatio
                 }catch{ $partialMB=0 }
             }
+            if(Test-YumInUseNow -ProcessId ([int]$item.Process.Id)){continue}   # 5.29.3 (Q-178)
             if($partialMB -gt 0){ $r=Invoke-YumReduceWorkingSet -Process $item.Process -ReduceBytes ([int64]($partialMB*1MB)) }
             else{ $r=Invoke-YumEmptyWorkingSet -Process $item.Process }
             # Record the attempt (success or failure) so neither a hot process nor one we cannot
