@@ -479,6 +479,7 @@ function Test-YumSavedKeepShown {
     if($claim.Proven -and $claim.Kind -in 'Security','Hardware'){ return $true }
     $known=Get-YumKnownApp -Name $(if($svc){$svc}else{$name}) -Path $(if($svc){$name}else{$path}) -Publisher $by   # as in the scan: signed by somebody else isn't enough
     if($null -ne $known -and ($known.Risk -eq 'Protected' -or $known.Advice -eq 'Keep')){ return [bool](Test-YumKnownAppShown -Label $known.Label -Signature ([string]$proof.Status) -Signer ([string]$proof.By)) }
+    if($claim.Kind -in 'Security','Hardware'){ return $false }   # it says it is such a maker's, or lies in such a folder, and somebody else signed it (D-047, addendum 8)
     return [bool](Test-YumFileIdentified -Path $file -Status ([string]$proof.Status))
 }
 function Repair-YumSavedPart {

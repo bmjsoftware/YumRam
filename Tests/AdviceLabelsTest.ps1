@@ -174,14 +174,28 @@ try{
         $old.ManualOverride=$true; Assert-That ((Repair-YumSavedPart -Saved $old -ServiceNames @{$c[0]='madeup'}) -eq 'Stays') 'What the person chose stays.'
     }
     # A program that isn't running; a game never says "Keep" by itself, so it stays.
-    foreach($c in @(@('D:\x\tool.exe','','Apps','Drop'),@('D:\x\tool.exe','Somebody','Apps','Stays'),@('D:\x\tool.exe','','Games / Gaming','Stays'))){
+    # D-047, addendum 8: named after a hardware maker, by its folder or its company, and signed by somebody else: "Your call" while it runs, so no "Keep" here.
+    foreach($c in @(@('D:\x\tool.exe','','Apps','Drop'),@('D:\x\tool.exe','Somebody','Apps','Drop'),@('D:\x\tool.exe','Intel Corporation','Apps','Stays'),@('D:\x\tool.exe','','Games / Gaming','Stays'),
+        @("$pf\NVIDIA QaTest\tool.exe",'Somebody','Apps','Drop','Somebody'),@("$pf\NVIDIA QaTest\tool.exe",'NVIDIA Corporation','Apps','Stays','Somebody'),@('D:\x\tool.exe','Somebody','Apps','Stays','Somebody'))){
         $script:By=@{}; if($c[1]){ $script:By[$c[0]]=$c[1] }
-        $did=Repair-YumSavedPart -Saved ([pscustomobject]@{Source='Process';Name='tool';Path=$c[0];Publisher='Intel Corporation';Risk='Protected';Category=$c[2];ManualOverride=$false;Reason='x'}); Assert-That ($did -eq $c[3]) ('A saved program, {0} {1}: {2}' -f $c[1],$c[2],$did)
+        $did=Repair-YumSavedPart -Saved ([pscustomobject]@{Source='Process';Name='tool';Path=$c[0];Publisher=$(if($c.Count -gt 4){$c[4]}else{'Intel Corporation'});Risk='Protected';Category=$c[2];ManualOverride=$false;Reason='x'}); Assert-That ($did -eq $c[3]) ('A saved program, {0} {1}: {2}' -f $c[1],$c[2],$did)
     }
     $old=[pscustomobject]@{Source='App';Name='x';Path='';Publisher='x';Risk='Protected';Category='Apps';ManualOverride=$false}; Assert-That ((Repair-YumSavedPart -Saved $old) -eq 'Stays') 'Store apps have a rule of their own.'
 }finally{ foreach($f in $was.Keys){ Set-Item "function:script:$f" -Value $was[$f] }; Remove-Item function:Get-CimInstance,function:Get-Service -ErrorAction SilentlyContinue }
 Assert-That ((Get-YumServiceOwnFile -ServiceName 'EventLog' -Path "$sys\svchost.exe -k LocalServiceNetworkRestricted -p") -match '(?i)\\wevtsvc\.dll$') 'The real thing: the file of a service inside svchost.exe.'
 Assert-That (-not (Test-YumSavedKeepShown -Saved ([pscustomobject]@{Source='Service';Name='YUMRAM test, no service';Path='D:\x\none.exe';Publisher='Microsoft Corporation'}))) 'A service that is gone, with a file that is gone: nothing shows it.'
+
+# D-047, addendum 8: in a folder named after a hardware maker, signed by somebody else. The label changes, automatic care doesn't.
+$at="$pf\NVIDIA QaTest\tool.exe"
+$s=Test-YumScannerProtectedProcess -Name 'tool' -Path $at -Company 'Somebody' -ProcessId 999999 -ForegroundPid 0 -GamePid 0 -Signature 'Valid' -Signer 'Somebody'
+Assert-That (-not $s.Protected -and $s.Unproven -and $s.SignedBy -eq 'Somebody') 'The scan: not shown to be NVIDIA''s.'
+$x=& $rec @{Name='tool';Path=$at;Publisher='Somebody';ScanRisk='Review';ClaimUnproven=$true;FileSigned=$true}; Assert-That ((Get-YumRecordAdvice -Record $x).Label -eq 'Your call') 'It says "Your call".'
+Assert-That (-not (Test-YumSavedAnswerFits -Record $x -Saved (& $rec @{Name='tool';Path=$at;Risk='Protected';Category='Drivers / Hardware'}))) 'While it runs, a saved "Keep" doesn''t replace that.'
+$was=(Get-Item function:Test-YumProtectedProcess).ScriptBlock
+try{
+    Set-Item function:script:Test-YumProtectedProcess -Value { $false }
+    foreach($c in @(@('Valid','Protected'),@('NotSigned','Protected'),@('Unknown','Protected'))){ $r=Get-YumIntelligenceClassification -Process ([pscustomobject]@{ProcessName='tool';Id=999999}) -Identity ([pscustomobject]@{Path=$at;Company='Somebody';Publisher='Somebody';Product='';Signature=$c[0]}); Assert-That ($r.Risk -eq $c[1]) ('Automatic care and Free RAM now leave it alone, signature {0}: {1}' -f $c[0],$r.Risk) }
+}finally{ Set-Item function:script:Test-YumProtectedProcess -Value $was }
 
 # 4c. Q-154: "Not identified" and "Identified" side by side. The cell of the list is built from the page's own XAML.
 Add-Type -AssemblyName PresentationFramework
