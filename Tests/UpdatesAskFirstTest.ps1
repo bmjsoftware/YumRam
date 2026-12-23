@@ -1,0 +1,64 @@
+﻿#requires -Version 5.1
+# Copyright (C) 2026 BMJ Software
+# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
+# D-041 (CEO, 5.29.3), Updates page: "Nothing is installed until you press a button, unless you turn on "Update automatically
+# while I'm away"". The page's own background work runs here with everything in favour of updating (you are away, a program and
+# a driver are waiting) and with made-up modules that write down when they are asked to install. So this test installs nothing.
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+$repo=Split-Path -Parent $PSScriptRoot
+. (Join-Path $repo 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false
+function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
+$tmp=Join-Path ([IO.Path]::GetFullPath($env:TEMP)) ('yum-ask-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path (Join-Path $tmp 'Core') | Out-Null
+$oldRoot=$script:Yum.Root; $oldDir=$script:Yum.ConfigDirectory; $oldFile=$script:Yum.ConfigFile; $mark=Join-Path $tmp 'installed.txt'; $asked=Join-Path $tmp 'looked.txt'
+try{
+    $script:Yum.Root=$tmp; $script:Yum.ConfigDirectory=$tmp; $script:Yum.ConfigFile=Join-Path $tmp 'config.json'
+    foreach($m in 'Logging','Config','Elevation','Uninstaller','Security','HealthCheck'){ [IO.File]::WriteAllText((Join-Path $tmp "Core\$m.ps1"),'') }
+    [IO.File]::WriteAllText((Join-Path $tmp 'Core\DeviceUpdates.ps1'),(@'
+function Get-YumWingetPath { 'none' }
+function Get-YumAppHolds { }
+function Get-YumAppHold { param($App,$Holds) }
+function Get-YumOutdatedApps { [IO.File]::AppendAllText('LOOKED','x'); [pscustomobject]@{Available=$true;Readable=$true;Apps=@([pscustomobject]@{Id='A.B';Name='A';Source='winget'});Note=''} }
+function Get-YumWindowsUpdateOffers { [pscustomobject]@{Available=$true;Items=@([pscustomobject]@{Kind='Driver'})} }
+function Invoke-YumAutoAppUpdates { param($Winget) [IO.File]::AppendAllText('MARK','x'); [pscustomobject]@{Updated=@();Open=@();CantTell=@();New=@();Failed=@();Text=''} }
+function Invoke-YumWingetUpgrade { [IO.File]::AppendAllText('MARK','x') }
+function Start-YumWuInstall { [IO.File]::AppendAllText('MARK','x') }
+'@).Replace('LOOKED',$asked).Replace('MARK',$mark))
+    # You are away, no game, winget is there: nothing stands in the way of an update except the switch.
+    function Test-YumAutoAppUpdateConditions { [pscustomobject]@{Ok=$true;Reason=''} }
+    function Get-YumWingetPath { 'none' }
+    function Get-YumGamePidToProtect { 0 }
+    function Invoke-YumWingetUpgrade { [IO.File]::AppendAllText($mark,'x') }
+    function Start-YumWuInstall { [IO.File]::AppendAllText($mark,'x') }
+    function Invoke-Rounds([int]$Hours){
+        # The window calls this again and again; between the rounds the clock of each part is put back, as if hours had gone by.
+        foreach($i in 1..$Hours){
+            $script:Yum['StartedAt']=(Get-Date).AddHours(-9); foreach($k in 'UpdatesBg','AppAutoBg'){ $b=$script:Yum[$k]; if($b -and $b.Contains('Checked')){ $b.Checked=(Get-Date).AddHours(-9) }; if($b -and $b.Contains('Tried')){ $b.Tried=(Get-Date).AddHours(-9) } }
+            Invoke-YumUpdatesBackground
+            foreach($k in 'UpdatesBg','AppAutoBg'){ $b=$script:Yum[$k]; if($b -and $b.Handle){ [void]$b.Handle.AsyncWaitHandle.WaitOne(20000) } }
+        }
+    }
+    $def=New-YumConfigFromDefaults; Assert-That (-not [bool]$def['AppAutoUpdate']) '"Update automatically while I''m away" is off until you turn it on.'
+    $script:Yum.Config['UpdatesAutoCheck']=$true; $script:Yum.Config['AppAutoUpdate']=$false; $script:Yum['UpdatesBg']=$null; $script:Yum['AppAutoBg']=$null
+    Invoke-Rounds 6
+    Assert-That ([IO.File]::Exists($asked) -and [int]$script:Yum['UpdatesBg'].Count -eq 2) 'It did look, and found the program and the driver (else this proves nothing).'
+    Assert-That (-not [IO.File]::Exists($mark)) 'Looking for updates installs nothing.'
+    # The control: the same with the switch on does start the automatic updates.
+    $script:Yum.Config['AppAutoUpdate']=$true; Invoke-Rounds 2
+    Assert-That ([IO.File]::Exists($mark)) 'With the switch on, the automatic updates start (so the test would have seen them).'
+
+    # Who can install at all: the automatic run above, and the functions behind the page's buttons.
+    $by=New-Object Collections.Generic.List[string]
+    foreach($f in @(Get-ChildItem -LiteralPath (Join-Path $repo 'Core'),(Join-Path $repo 'UI'),(Join-Path $repo 'App') -Filter *.ps1 -Recurse)){
+        $t=$null; $e=$null; $ast=[Management.Automation.Language.Parser]::ParseFile($f.FullName,[ref]$t,[ref]$e)
+        foreach($c in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and [string]$n.GetCommandName() -in 'Invoke-YumWingetUpgrade','Start-YumWuInstall','Start-YumWuInstallRun','Start-YumProgramUpdates','Invoke-YumUpdatesAction','Invoke-YumAutoAppUpdates' },$true)){
+            $p=$c.Parent; $button=$false
+            while($p -and $p -isnot [Management.Automation.Language.FunctionDefinitionAst]){ if($p -is [Management.Automation.Language.InvokeMemberExpressionAst] -and [string]$p.Member -eq 'Add_Click'){ $button=$true }; $p=$p.Parent }
+            $by.Add(('{0} < {1}' -f $c.GetCommandName(),$(if($button){'a button'}elseif($p){$p.Name}else{'?'}))) } }
+    $list=(@($by | Sort-Object -Unique) -join '; '); Write-Host $list
+    $known='Invoke-YumAutoAppUpdates < Invoke-YumUpdatesBackground','Invoke-YumWingetUpgrade < Invoke-YumAutoAppUpdates','Invoke-YumWingetUpgrade < Start-YumProgramUpdates','Start-YumWuInstall < Start-YumWuInstallRun','Start-YumWuInstallRun < Start-YumProgramUpdates','Start-YumProgramUpdates < Invoke-YumUpdatesAction','Start-YumWuInstallRun < Invoke-YumUpdatesAction','Start-YumProgramUpdates < a button','Start-YumWuInstallRun < a button','Invoke-YumUpdatesAction < a button'
+    $new=@($by | Sort-Object -Unique | Where-Object { $known -cnotcontains $_ }); Assert-That ($new.Count -eq 0) ('A new way to install: only a button may lead there. '+($new -join '; '))
+    'UpdatesAskFirstTest passed.'
+}finally{
+    $script:Yum.Root=$oldRoot; $script:Yum.ConfigDirectory=$oldDir; $script:Yum.ConfigFile=$oldFile; Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
