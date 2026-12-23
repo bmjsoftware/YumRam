@@ -142,7 +142,7 @@ We never ask anyone to type a command in a comment, a reply or a message. Comman
 | **Trim, don't kill** | Trimming asks Windows to move a program's pages out of RAM. Nothing is closed and nothing is lost; the program pages back in what it needs. |
 | **Available vs Free** | Available = Free + Standby cache. Deep reclaim empties the cache, so Windows' *Free* jumps by GBs — YUMRAM reports the real Available gain and tells you the difference. |
 | **CPU care** | Gentle = Below Normal priority for a background hog. Balanced = also keeps it off some whole cores while you use an app (games: within 1 s) and undoes that if your app did not get more CPU. Strong = Windows Efficiency mode (Idle priority + EcoQoS). Everything is undone when the program calms down. |
-| **Normally not trimmed** | Windows core processes, the process whose window is in front, and a game while YUMRAM sees that it's running. Deep reclaim is different, and it runs only when you press it: as administrator it empties every program's memory once, also programs with the rule "Never trim this program", but not while a game runs. Nothing is lost; programs can feel slower for a few seconds. |
+| **Normally not trimmed** | Windows core processes, the process whose window is in front, and a game while YUMRAM sees that it's running. Deep reclaim is different, and it runs only when you press it: as administrator it empties every program's memory once, also programs with the rule "Never trim this program". Nothing is lost; programs can feel slower for a few seconds. |
 
 Measured on a Ryzen 7 4800H laptop: a simulated 8-thread game next to a 32-thread background hog ran at
 **11 FPS** with nothing, **131–135 FPS** with priority alone and **147–152 FPS** with CPU care Balanced
@@ -175,7 +175,7 @@ Measured on a Ryzen 7 4800H laptop: a simulated 8-thread game next to a 32-threa
 <details><summary><b>Is trimming RAM safe? Will my programs lose data?</b></summary>
 Yes, it is safe, and no data is lost. Trimmed pages stay on disk or in the standby list and come back
 when the program needs them. Normally, YUMRAM doesn't trim the process whose window is in front, or a game while it sees that it's running. Deep reclaim is different: as administrator it empties every
-program's memory once, so programs can feel slower for a few seconds. It skips that while a game runs.
+program's memory once, so programs can feel slower for a few seconds.
 </details>
 
 <details><summary><b>Why does Windows' "Free" memory jump more than YUMRAM reports?</b></summary>
