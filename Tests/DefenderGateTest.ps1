@@ -57,6 +57,16 @@ Assert-That ($s -match '-ExclusionExtension \$x' -and $s -match '-ExclusionProce
 Assert-That ($s -notmatch 'Add-MpPreference' -and $s -notmatch '(?i)-Disable\w+ \$true') 'It only turns protection up: no exclusion is added and nothing is switched off.'
 $iTest=$s.IndexOf('https://secure.eicar.org/'); $iScan=$s.IndexOf("@('YUMRAM.exe',`$exe)")
 Assert-That ($iTest -gt 0 -and $iScan -gt $iTest) 'The test file must be found before the release is scanned.'
+# D-052: every file Defender names is in the log with its checksum (made-up scanner output; nothing is scanned here).
+$fn=[Management.Automation.Language.Parser]::ParseInput($s,[ref]$null,[ref]$null).Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-NamedFiles'},$true)
+. ([scriptblock]::Create($fn.Extent.Text)); $work=Join-Path $env:TEMP ('yum-gate-'+[guid]::NewGuid().ToString('N')); [void](New-Item -ItemType Directory -Path $work)
+try{
+    $one=Join-Path $work 'one.txt'; [IO.File]::WriteAllText($one,'abc'); $abc='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    $named=@(Get-NamedFiles ("Scan starting...`r`nThreat                  : Name`r`nResources               : 3 total`r`n    file                : $one`r`n    containerfile       : $one`r`n    file                : $one->in\two.txt`r`n    file                : $work\gone.txt`r`n"))
+    Assert-That ($named.Count -eq 3 -and $named -contains "  Defender names: one.txt  SHA-256 $abc" -and $named -contains "  Defender names: one.txt->in\two.txt  SHA-256 of the archive $abc" -and $named -contains '  Defender names: gone.txt  SHA-256 not readable') ('Named files with checksums: {0}' -f ($named -join ' | '))
+    Assert-That (@(Get-NamedFiles 'Scan finished. found no threats').Count -eq 0) 'Nothing named, nothing listed.'
+}finally{ Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+Assert-That (([regex]::Matches($s,'Get-NamedFiles \$v\.Text')).Count -eq 3) 'The test file, a known file and the release all list them.'
 Assert-That ($s.Contains("`$state='Error'") -and $s.Contains("`$r.Code -eq 0 -and `$r.Text -match 'found no threats'")) 'Only a clear "no threats" counts as clean.'
 
 # On anybody's own PC it refuses before it does anything: the check is its first command.
