@@ -91,14 +91,15 @@ static class YumramSetup
     // 5.29.3 (Q-085): a YUMRAM that stays open while its files are replaced keeps running the old version and writes its own
     // settings over the choices made here. It is asked to close (it saves first); if it stays open, nothing is changed.
     public static bool ClosedRunning;
-    // 5.29.3 (Q-131): the pointer moving away is what frees a YUMRAM that can't answer; its own Exit works then too.
-    internal const string StillOpen = "YUMRAM is still open, and nothing was changed. Move the mouse, wait a few seconds and try again. If that doesn't help, right-click YUMRAM's icon near the clock, choose Exit, and try again.";
+    // 5.29.3 (Q-131): the pointer moving away is what frees a YUMRAM that can't answer; its own Exit works then too. The words are
+    // QA's (D-048). They are true only when the request to close was taken back and YUMRAM was seen open after that (code 4).
+    internal const string StillOpen = "YUMRAM couldn't be updated because it didn't close. Nothing was changed, and your old version is still open.\n\nPlease move the mouse away from YUMRAM's window, wait a few seconds, and start this setup again. If that doesn't help, right-click YUMRAM's icon near the clock, choose \"Exit YUMRAM\", and start the setup again.";
     static void CloseRunning(string staging, string dir)
     {
         try { using (System.Threading.Mutex.OpenExisting(@"Local\YUMRAM-V5-SingleInstance")) { } }
         catch (System.Threading.WaitHandleCannotBeOpenedException) { return; }   // no YUMRAM is open
         catch (UnauthorizedAccessException) { }                                  // open as administrator
-        int code = 4;
+        int code = 7;
         try
         {
             // The new YUMRAM.exe looks whether the open one is the one in this folder, and asks only that one.
@@ -107,7 +108,8 @@ static class YumramSetup
         }
         catch (System.ComponentModel.Win32Exception) { }
         if (code == 6) return;   // another folder's YUMRAM
-        if (code != 0) throw new IOException(StillOpen);
+        if (code == 4) throw new IOException(StillOpen);
+        if (code != 0) throw new IOException("YUMRAM is still open. Close it (right-click its icon near the clock > Exit) and try again. Nothing was changed.");
         ClosedRunning = true;
     }
 
@@ -345,7 +347,7 @@ static class YumramSetup
         // The whole message is readable: the window grows with it.
         internal void Problem(string why)
         {
-            status.ForeColor = Color.FromArgb(248, 113, 113); status.Text = "Could not install: " + why;
+            status.ForeColor = Color.FromArgb(248, 113, 113); status.Text = why == StillOpen ? why : "Could not install: " + why;
             int need = TextRenderer.MeasureText(status.Text, status.Font, new Size(status.Width - 8, 0), TextFormatFlags.WordBreak).Height + 6, more = need - status.Height;
             if (more > 0) { ClientSize = new Size(ClientSize.Width, ClientSize.Height + more); status.Height = need; }
         }

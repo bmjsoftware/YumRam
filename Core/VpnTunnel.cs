@@ -26,8 +26,8 @@ using System.Text;
 using System.Threading;
 
 // 5.28.9 (QA): the build in File Properties too - the same text as Tunnel.EngineBuild (VpnEngineTest checks).
-[assembly: System.Reflection.AssemblyFileVersion("5.29.3.1")]
-[assembly: System.Reflection.AssemblyInformationalVersion("5.29.3.1")]
+[assembly: System.Reflection.AssemblyFileVersion("5.29.3.2")]
+[assembly: System.Reflection.AssemblyInformationalVersion("5.29.3.2")]
 [assembly: System.Reflection.AssemblyProduct("YUMRAM VPN engine")]
 
 namespace YumVpn
@@ -960,7 +960,7 @@ namespace YumVpn
                     if (bytes > 0) { IntPtr m = Marshal.AllocHGlobal((int)bytes); try { if (dll.GetConfig(adapter, m, ref bytes)) { var itf = (WG_INTERFACE)Marshal.PtrToStructure(m, typeof(WG_INTERFACE)); if (itf.PrivateKey != null) Array.Clear(itf.PrivateKey, 0, itf.PrivateKey.Length); if (keyId.Length == 0) keyId = KeyId(itf.PublicKey); listenPort = itf.ListenPort; int off = Marshal.SizeOf(typeof(WG_INTERFACE)); for (int i = 0; i < itf.PeersCount; i++) { var p = (WG_PEER)Marshal.PtrToStructure(m + off, typeof(WG_PEER)); rx += p.RxBytes; tx += p.TxBytes; if ((long)p.LastHandshake > hs) hs = (long)p.LastHandshake; off += Marshal.SizeOf(typeof(WG_PEER)) + (int)p.AllowedIPsCount * Marshal.SizeOf(typeof(WG_ALLOWED_IP)); } } } finally { for (int i = 0; i < bytes; i++) Marshal.WriteByte(m, i, 0); Marshal.FreeHGlobal(m); } }
                 }
                 lastRx = rx; lastTx = tx;
-                if (state == "Up") state = hs > 0 && hs > attemptSince ? "Connected" : "Connecting";   // after Reconnect: a new answer only
+                if (state == "Up") state = hs > 0 && hs >= attemptSince ? "Connected" : "Connecting";   // after Reconnect: a new answer only. Same moment counts: Windows' clock moves in steps of up to 16 ms (Q-138)
                 lastState = state;
                 string hsText = hs > 0 ? DateTime.FromFileTimeUtc(hs).ToString("o") : "";
                 string json = string.Format("{{\"Name\":\"{0}\",\"State\":\"{1}\",\"Error\":\"{2}\",\"Endpoint\":\"{3}\",\"Started\":\"{4}\",\"LastHandshake\":\"{5}\",\"RxBytes\":{6},\"TxBytes\":{7},\"KillSwitch\":{8},\"Updated\":\"{9}\",\"Pid\":{10},\"KeyId\":\"{11}\",\"Engine\":\"{12}\",\"ListenPort\":{13}}}",
@@ -980,7 +980,7 @@ namespace YumVpn
         // 5.28.8: which engine build runs (status "Engine"). An installed tunnel keeps the YumTunnel.exe it was added
         // with; YUMRAM compares this with the build it ships (Core\VpnTunnel.cs) and updates the engine on Connect.
         // Raise it with every change to this file.
-        public const string EngineBuild = "5.29.3.1";
+        public const string EngineBuild = "5.29.3.2";
         static string KeyId(byte[] publicKey)
         {
             if (publicKey == null || publicKey.Length != 32) return "";

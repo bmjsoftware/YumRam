@@ -49,7 +49,9 @@ try{
         $path.Text="$t\before 5288"; Assert-That (-not $upd.Checked -and -not $res.Checked) 'A choice made in the window stays when the folder changes.'
         $st=& $f 'status'; $was=$form.ClientSize.Height; $still=[string]$S.GetField('StillOpen',$nps).GetValue($null); [void]$form.GetType().GetMethod('Problem',$npi).Invoke($form,[object[]]@($still))
         $need=[Windows.Forms.TextRenderer]::MeasureText($st.Text,$st.Font,(New-Object Drawing.Size ($st.Width-8),0),[Windows.Forms.TextFormatFlags]::WordBreak).Height
-        Assert-That ($st.Text.EndsWith($still) -and $need -gt 52 -and $st.Height -ge $need -and $st.Bottom -le $form.ClientSize.Height -and $form.ClientSize.Height -gt $was) ('The whole message fits: needs {0}, has {1}' -f $need,$st.Height)
+        Assert-That ($st.Text -eq $still -and $need -gt 52 -and $st.Height -ge $need -and $st.Bottom -le $form.ClientSize.Height -and $form.ClientSize.Height -gt $was) ('The whole message fits: needs {0}, has {1}' -f $need,$st.Height)
+        [void]$form.GetType().GetMethod('Problem',$npi).Invoke($form,[object[]]@('The disk is full.')); Assert-That ($st.Text -eq 'Could not install: The disk is full.') 'Every other problem says that it could not install.'
+        Assert-That ($still -match '^YUMRAM couldn''t be updated because it didn''t close\. Nothing was changed, and your old version is still open\.\n\nPlease move the mouse away' -and $still -match 'choose "Exit YUMRAM", and start the setup again\.$') 'The words QA wrote.'
     }finally{ $form.Dispose() }
 
     # 2. Q-131: the note at the pointer can't take the keyboard, isn't in Alt+Tab, and the pointer is always on it. Never shown here.
@@ -76,7 +78,14 @@ try{
         $w=[Diagnostics.Stopwatch]::StartNew(); while(-not (Test-Path -LiteralPath "$t\up.txt") -and $w.Elapsed.TotalSeconds -lt 60){ Start-Sleep -Milliseconds 200 }
         Assert-That ([int](& $lc 'CloseForSetup' @([string]"$t\open")) -eq 4 -and -not $standIn.HasExited) 'One that does not close is not ended, and setup hears it.'
         $e=[Threading.EventWaitHandle]::OpenExisting($signal); try{ Assert-That (-not $e.WaitOne(0)) 'The request is taken back, so it does not close later by itself (Q-131).' }finally{ $e.Dispose() }
-        Assert-That ((& $get "$t\open\YUMRAM.log") -match 'taken back, so it stays open') 'The log says so.'
+        Assert-That ((& $get "$t\open\YUMRAM.log") -match '(?s)The request to close was taken back\..*It stays open, and nothing was changed\.') 'The log says so, and that it looked again afterwards.'
+        $standIn.Kill(); [void]$standIn.WaitForExit(5000); $standIn=$null
+        # One that has heard the request and still doesn't close: setup doesn't claim that the request was taken back.
+        Remove-Item -LiteralPath "$t\up.txt" -Force
+        & $put "$t\open\App\YUMRAM.ps1" ('$e=New-Object Threading.EventWaitHandle($false,[Threading.EventResetMode]::AutoReset,"'+$signal+'"); [IO.File]::WriteAllText("'+$t+'\up.txt","up"); [void]$e.WaitOne(120000); Start-Sleep 300')
+        $standIn=Start-Process -FilePath $ps -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"{0}\open\App\YUMRAM.ps1"' -f $t)) -WindowStyle Hidden -PassThru
+        $w=[Diagnostics.Stopwatch]::StartNew(); while(-not (Test-Path -LiteralPath "$t\up.txt") -and $w.Elapsed.TotalSeconds -lt 60){ Start-Sleep -Milliseconds 200 }
+        Assert-That ([int](& $lc 'CloseForSetup' @([string]"$t\open")) -eq 7 -and -not $standIn.HasExited) 'One that heard it but stays open is another answer.'
         $standIn.Kill(); [void]$standIn.WaitForExit(5000); $standIn=$null
     }
 

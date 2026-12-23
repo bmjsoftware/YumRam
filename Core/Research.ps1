@@ -266,8 +266,8 @@ function Get-YumStartupRows {
                     $command=[string]$prop.Value
                     $name=[string]$prop.Name
                     $risk='Review';$category='Startup App';$reason='Startup command requires identity review';$confidence=60
-                    if($command -match '(?i)\\(windows|system32)\\' -or $name -match '(?i)security|defender|antivirus'){ $risk='Protected';$category='Security / System';$reason='System/security startup indicator';$confidence=90 }
-                    elseif($command -match '(?i)steam|epic|riot|ubisoft|battle\.net|ea|xbox|game'){ $risk='Protected';$category='Game / Launcher';$reason='Gaming startup indicator; protect from automatic management';$confidence=90 }
+                    # Q-143: "\Windows\" somewhere in the command, or a word like "security" or "game", said "Keep" here. A program writes those itself.
+                    if(Test-YumStartupEntryOfWindows -Command $command){ $risk='Protected';$category='Security / System';$reason='Part of Windows: the file it starts is Windows'' own';$confidence=95 }
                     [void]$rows.Add([pscustomobject]@{Source='Startup';Name=$name;Command=$command;Scope=$loc.Scope;Kind=$loc.Kind;Path=$command;Publisher='Unknown';Category=$category;Risk=$risk;Confidence=$confidence;Reason=$reason;Placement='Startup Inventory';Recommendation=if($risk -eq 'Protected'){'Protect; do not manage automatically'}else{'Review before startup changes'};LastSeen=(Get-Date).ToString('o')})
                 }
             } else {

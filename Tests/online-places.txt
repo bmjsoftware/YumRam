@@ -54,6 +54,7 @@ Core/DeviceUpdates.ps1 > Read-YumWingetImport > winget | nothing | reads a file 
 Core/DeviceUpdates.ps1 > Test-YumAsusBiosPage > web request | bios
 Core/DeviceUpdates.ps1 > Test-YumWingetPreflight > winget | install
 Core/Dns.ps1 > Measure-YumDnsServer > name look-up | dns-test
+Core/PartClaims.ps1 > - > web request | nothing | a list of program names, to see what a start-up entry or a service runs
 Core/Report.ps1 > Open-YumReportProblem > opens a page | links
 Core/Research.ps1 > Get-YumOnlineResearch > web request | identify
 Core/ScanEngine.cs > - > web request | nothing | words the virus scan looks for in files

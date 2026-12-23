@@ -7,7 +7,9 @@
 #      Counter-test: an ordinary window in its place does take the letters or the front, so this check would notice it.
 #   a) 5.29.0 can't answer at all (it is frozen from outside): the setup gives up, nothing has changed, and no note appears over
 #      another program. Then 5.29.0 runs on: it stays open, isn't closed by the old request, and its Guard still notices a program.
+#      The same with the setup's own window: the message QA wrote is on the screen (a picture is kept).
 #   b) the same setup again works.
+#   e) 5.29.0 closes in the few seconds after the setup took its request back: the update goes on, and no message appears.
 #   c) a new 5.29.0 whose window clock stands still because of an open help text (Q-021): the setup's own note at the pointer
 #      closes the help text, and the setup goes through at the first try. Nobody moves the pointer.
 # How the clock is seen from outside: YUMRAM's window timer takes its own "show the window" signal every second or two. The
@@ -24,7 +26,8 @@ using System; using System.Drawing; using System.Runtime.InteropServices; using 
 public static class YumFront {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
-    public static IntPtr UnderPointer() { return WindowFromPoint(Cursor.Position); }
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr w, uint f);
+    public static IntPtr UnderPointer() { return GetAncestor(WindowFromPoint(Cursor.Position), 2); }   // the whole window, not the text in it
     [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
     [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
 }
@@ -140,6 +143,12 @@ function Test-GuardNotices{
     try{ return (Wait-Until { @(Get-LogLines | Where-Object { $_ -match "Guard: .*$name" }).Count -gt 0 } 50) }finally{ if(-not $p.HasExited){ $p.Kill() }; Start-Sleep 1; Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue }
 }
 function Get-Version{ return ([IO.File]::ReadAllText((Join-Path $dir 'VERSION'))).Trim() }
+function Remove-Yum{
+    # Everything that runs from the folder goes, also YUMRAM's own background helpers, then the folder.
+    foreach($q in @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ([string]$_.CommandLine).IndexOf($dir,[StringComparison]::OrdinalIgnoreCase) -ge 0 })){ Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }
+    if(-not (Wait-Until { try{ if(Test-Path -LiteralPath $dir){ Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction Stop }; $true }catch{ $script:Held=$_.Exception.Message; $false } } 40)){
+        Say ('still running: {0}' -f ((Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'powershell|YUMRAM|csc' } | ForEach-Object { '{0} {1}: {2}' -f $_.ProcessId,$_.Name,([string]$_.CommandLine -replace '\s+',' ') }) -join ' | ')); throw $script:Held }
+}
 function Test-Works([string]$Id){ $c=Invoke-NewSetup; Result "$Id the same setup works" ($c -eq '0' -and (Get-Version) -eq $new5) ('exit {0}; version there {1}' -f $c,(Get-Version)) }
 
 try{
@@ -166,15 +175,32 @@ try{
     $after=Get-Program; $diff=@($before.Keys | Where-Object { $after[$_] -ne $before[$_] }).Count+[Math]::Abs($after.Count-$before.Count)
     Result 'a the setup gives up, nothing has changed' ($c -eq '1' -and $old.Count -eq 1 -and (Get-Version) -eq '5.29.0' -and $diff -eq 0) ('exit {0}; version there {1}; program files changed {2} of {3}' -f $c,(Get-Version),$diff,$before.Count)
     Start-Sleep 60; $new=@(Get-LogLines | Select-Object -Skip $n); Show-Log 8 'a minute after 5.29.0 could run again'; Save-Picture 'a-a-minute-later'
-    $asked=@($new | Where-Object { $_ -match 'Asked to close' }).Count; $back=@($new | Where-Object { $_ -match 'taken back, so it stays open' }).Count
+    $asked=@($new | Where-Object { $_ -match 'Asked to close' }).Count; $back=@($new | Where-Object { $_ -match 'request to close was taken back' }).Count
     Result 'a 5.29.0 stays open' ((@(Get-Yum) -join ',') -eq ($old -join ',') -and $asked -eq 0 -and $back -eq 1 -and (Test-ClockRuns)) ('the same YUMRAM is open; it was not told to close later: {0}; the setup wrote that it took its request back: {1}; its window clock runs' -f ($asked -eq 0),($back -eq 1))
     Result 'a 5.29.0 still protects' (Test-GuardNotices) 'its Guard writes about another harmless program from Downloads'
     Result 'a no note over another program' (@($new | Where-Object { $_ -match 'small note is shown' }).Count -eq 0) 'the pointer was on the taskbar, not on YUMRAM'
+    # The same with the setup's window: "Install" is pressed through Windows' own interface for screen readers.
+    $p=Get-Process -Id $old[0]; [void][YumFront]::NtSuspendProcess($p.Handle); $said=''; $w=$null
+    try{
+        $s=Start-Process -FilePath $NewSetup -PassThru; $null=$s.Handle; $idIs=New-Object Windows.Automation.PropertyCondition($A::ProcessIdProperty,[int]$s.Id)
+        if(-not (Wait-Until { $script:Win=$A::RootElement.FindFirst($T::Children,$idIs); $null -ne $script:Win } 60)){ throw 'the setup''s window did not open' }
+        (Find-In $script:Win 'Install' ([Windows.Automation.ControlType]::Button)).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        [void](Wait-Until { @($script:Win.FindAll($T::Descendants,[Windows.Automation.Condition]::TrueCondition) | Where-Object { [string]$_.Current.Name -match "couldn't be updated|Could not install|^Installed" }).Count -gt 0 } 120)
+        $said=[string]@($script:Win.FindAll($T::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { [string]$_.Current.Name } | Where-Object { $_ -match "couldn't be updated|Could not install|^Installed" })[0]; Save-Picture 'a-the-message'
+    }finally{ [void][YumFront]::NtResumeProcess($p.Handle); if($s -and -not $s.HasExited){ [void]$s.CloseMainWindow(); if(-not $s.WaitForExit(10000)){ $s.Kill() } } }
+    Result 'a the message on the screen' ($said -match "^YUMRAM couldn't be updated because it didn't close\. Nothing was changed, and your old version is still open\." -and (Get-Version) -eq '5.29.0' -and (@(Get-Yum) -join ',') -eq ($old -join ',')) ('the window said "{0}"; version there {1}' -f ($said -replace '\s+',' '),(Get-Version))
+    Start-Sleep 15
     Test-Works 'b'
-    foreach($i in Get-Yum){ Stop-Process -Id $i -Force -ErrorAction SilentlyContinue }; Start-Sleep 5
+
+    # ---- e, from a fresh 5.29.0: it is ended from outside right after the setup took its request back
+    Remove-Yum; Install-Old
+    $n=@(Get-LogLines).Count; $e0=@(Get-Yum); $p=Get-Process -Id $e0[0]; [void][YumFront]::NtSuspendProcess($p.Handle)
+    $c=Invoke-NewSetup { param($s) $w=[Diagnostics.Stopwatch]::StartNew(); while($w.Elapsed.TotalSeconds -lt 90 -and -not $s.HasExited -and -not @(Get-LogLines | Select-Object -Skip $n | Where-Object { $_ -match 'request to close was taken back' }).Count){ Start-Sleep -Milliseconds 100 }; Stop-Process -Id $e0[0] -Force -ErrorAction SilentlyContinue }
+    $on=@(Get-LogLines | Select-Object -Skip $n | Where-Object { $_ -match 'closed in the meantime, so the update goes on' }).Count
+    Result 'e it closes after all: the update goes on' ($c -eq '0' -and (Get-Version) -eq $new5 -and $on -eq 1) ('exit {0}; version there {1}; the setup wrote that it goes on: {2}' -f $c,(Get-Version),($on -eq 1))
 
     # ---- c, from a fresh 5.29.0
-    Move-Away; Remove-Item -LiteralPath $dir -Recurse -Force; Install-Old
+    Move-Away; Remove-Yum; Install-Old
     if(-not (Stop-Clock 'c')){ Save-Picture 'c-clock-never-stopped'; throw 'c: the clock never stopped, so there is no result' }
     $n=@(Get-LogLines).Count; $at=[Windows.Forms.Cursor]::Position; $front=[YumFront]::GetForegroundWindow(); $script:SameFront=$false
     $c=Invoke-NewSetup { param($p) $w=[Diagnostics.Stopwatch]::StartNew(); while($w.Elapsed.TotalSeconds -lt 40 -and -not $p.HasExited -and -not @(Get-LogLines | Select-Object -Skip $n | Where-Object { $_ -match 'small note is shown' }).Count){ Start-Sleep -Milliseconds 200 }
@@ -184,5 +210,5 @@ try{
     Result 'c nothing was moved or put in front, and YUMRAM is open again' ($now -eq $at -and $script:SameFront -and (Wait-Until { @(Get-Yum).Count -eq 1 } 60)) ('pointer where it was: {0}; the same window in front while the note was there: {1}' -f ($now -eq $at),$script:SameFront)
 }catch{ $script:Bad++; Say ('NO RESULT: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Show-Log 12 'at that moment' }
 finally{ foreach($i in Get-Yum){ Stop-Process -Id $i -Force -ErrorAction SilentlyContinue } }
-Say ('SUMMARY: {0} of 10 checks ran, {1} not passed' -f $script:Ran.Count,$script:Bad)
-if($script:Bad -or $script:Ran.Count -ne 10){ exit 1 }; exit 0
+Say ('SUMMARY: {0} of 12 checks ran, {1} not passed' -f $script:Ran.Count,$script:Bad)
+if($script:Bad -or $script:Ran.Count -ne 12){ exit 1 }; exit 0

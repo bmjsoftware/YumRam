@@ -540,7 +540,10 @@ static class YumramLauncher
     // help text is open under the mouse pointer. A window that appears there closes the help text, and the clock runs again. So after
     // 10 seconds setup says there, for a few seconds, what is going on (twice at most). When YUMRAM stays open all the same, the
     // request is taken back: otherwise it would close later, when the pointer moves, with nothing to open it again.
-    internal static int NoteAfterMs = 10000;
+    // It says that it gave up only after it has seen, a few seconds later, that YUMRAM really is still open. If it closed in that
+    // moment, the update goes on.
+    internal static int NoteAfterMs = 10000, LookAgainMs = 4000;
+    static bool requestTakenBack;
     static List<int> WaitGoneForSetup(string rootFull, List<int> pids, int waitMs)
     {
         var sw = Stopwatch.StartNew();
@@ -555,8 +558,11 @@ static class YumramLauncher
             alive = WaitGone(alive, (int)Math.Max(0, Math.Min(i == 0 ? 12000 : waitMs, waitMs - sw.ElapsedMilliseconds)));
         }
         if (alive.Count == 0) return alive;
-        if (TakeBackQuit()) Log(rootFull, "YUMRAM did not answer. The request to close was taken back, so it stays open.");
-        else alive = WaitGone(alive, 25000);   // it has heard the request and is closing
+        requestTakenBack = TakeBackQuit();
+        if (!requestTakenBack) return WaitGone(alive, 25000);   // it has heard the request and is closing
+        Log(rootFull, "YUMRAM did not answer. The request to close was taken back.");
+        alive = WaitGone(alive, LookAgainMs);
+        Log(rootFull, alive.Count == 0 ? "It has closed in the meantime, so the update goes on." : "It stays open, and nothing was changed.");
         return alive;
     }
 
@@ -613,16 +619,17 @@ static class YumramLauncher
     }
 
     // 5.29.3 (Q-085): YUMRAM-Setup.exe asks this before it replaces files. YUMRAM is only asked to close (it saves first), never
-    // ended. 0 = it was open and has closed, 6 = no YUMRAM of this folder is open, 4 = it is still open.
+    // ended. 0 = it was open and has closed, 6 = no YUMRAM of this folder is open, 4 = it is still open and the request was taken
+    // back, 7 = it is still open, and it may have heard the request.
     static int CloseForSetup(string target)
     {
         try
         {
             string rootFull = Path.GetFullPath(target.Trim('"')).TrimEnd('\\');
             if (FindRunningYumram(rootFull).Count == 0) return 6;
-            return CloseRunningYumram(rootFull, false, false, 45000) ? 0 : 4;
+            return CloseRunningYumram(rootFull, false, false, 45000) ? 0 : requestTakenBack ? 4 : 7;
         }
-        catch { return 4; }
+        catch { return 7; }
     }
 
     // True when the process is gone (or cannot be found). Works even when the process may not be opened (e.g. an

@@ -1659,7 +1659,7 @@ function Show-YumIntelligence {
                     $desired = switch($InitialFilter){'Apps'{'Apps'};'Background'{'Apps'};'Games'{'Games'};'Protected'{'Protected'};'Services'{'Services'};'Review'{'Review Queue'};'Unknown'{'Unknown'};default{'All Items'}}
                     for($i=0;$i -lt $existing.Filter.Items.Count;$i++){if((Get-YumComboItemKey $existing.Filter.Items[$i]) -eq $desired){$existing.Filter.SelectedIndex=$i;break}}
                     $script:Yum.IntelligenceWindow.Title = if($InitialFilter -eq 'All'){'YUMRAM - What''s on my PC'}else{('YUMRAM - What''s on my PC — {0}' -f $InitialFilter)}
-                    try{ Show-YumKeepRepair -State $existing -Count 0 }catch{}
+                    try{ Show-YumKeepRepair -State $existing }catch{}
                     if($script:Yum.IntelligenceWindow.IsVisible){$script:Yum.IntelligenceWindow.Activate()}else{Open-YumPage -Key 'Intelligence'}
                     return
                 }
@@ -2532,10 +2532,10 @@ function Update-YumIntelligenceActivityLook {
     }catch{}
 }
 function Show-YumKeepRepair {
-    # Q-140: says once that wrong saved advice was put right. The next visit to the page takes the line away (-Count 0).
-    param([Parameter(Mandatory)][hashtable]$State,[int]$Count)
+    # Q-140: says once that wrong saved advice was put right. The next visit to the page takes the line away (without numbers).
+    param([Parameter(Mandatory)][hashtable]$State,[int]$Windows=0,[int]$Others=0)
     $line=$State['KeepRepaired']; if($null -eq $line){ return }
-    $text=Get-YumKeepRepairText -Count $Count
+    $text=Get-YumKeepRepairText -Windows $Windows -Others $Others
     if($text){ $line.Text=$text; $line.Visibility='Visible'; $State.KeepRepairSeen=$false }
     elseif([bool]$State['KeepRepairSeen']){ $line.Visibility='Collapsed' }
 }
@@ -2728,7 +2728,7 @@ function Start-YumIntelligenceScanAsync {
                     foreach($live in @($ctx.State.Data.Records)){try{if($null -eq $live.PSObject.Properties['StateText']){$live|Add-Member -NotePropertyName StateText -NotePropertyValue 'LIVE' -Force};if($null -eq $live.PSObject.Properties['Placement']){$live|Add-Member -NotePropertyName Placement -NotePropertyValue '' -Force};if($null -eq $live.PSObject.Properties['ActionLane']){$live|Add-Member -NotePropertyName ActionLane -NotePropertyValue $live.Recommendation -Force}}catch{}}
                     $ctx.State.Data=[pscustomobject]@{Records=@($ctx.State.Data.Records);Timestamp=$ctx.State.Data.Timestamp;ProcessCount=$ctx.State.Data.ProcessCount;ServiceCount=$ctx.State.Data.ServiceCount;AppCount=$ctx.State.Data.AppCount;Errors=@($ctx.State.Data.Errors);Status=$ctx.State.Data.Status;DurationMs=$ctx.State.Data.DurationMs;SavedCount=[int]$script:Yum.IntelligenceDb.Count;DatabaseCount=[int]$script:Yum.IntelligenceDb.Count;ResearchCount=@($ctx.State.Data.Records|Where-Object{$null -ne $_.PSObject.Properties['ResearchPerformed'] -and [bool]$_.ResearchPerformed}).Count;ReviewResolvedCount=@($ctx.State.Data.Records|Where-Object{$null -ne $_.ResearchStatus -and $_.ResearchStatus -in @('Organized','Unknown')}).Count;UnknownCount=@($ctx.State.Data.Records|Where-Object{$_.Risk -eq 'Unknown'}).Count}
                     [void](Save-YumIntelligenceDb -Database $script:Yum.IntelligenceDb)
-                    if($keepFixed -gt 0){ Write-YumLog ('Saved advice put right: {0} say "Keep" again, {1} of them are parts of Windows.' -f $keepFixed,$keepWindows); Show-YumKeepRepair -State $ctx.State -Count $keepWindows }
+                    if($keepFixed -gt 0){ Write-YumLog ('Saved advice put right: {0} say "Keep" again, {1} of them are parts of Windows.' -f $keepFixed,$keepWindows); Show-YumKeepRepair -State $ctx.State -Windows $keepWindows -Others ($keepFixed-$keepWindows) }
                 } catch {
                     $savedCount=if($null -ne $script:Yum.IntelligenceDb -and $script:Yum.IntelligenceDb -is [hashtable]){[int]$script:Yum.IntelligenceDb.Count}else{0};$ctx.State.Data=[pscustomobject]@{Records=@($ctx.State.Data.Records);Timestamp=$ctx.State.Data.Timestamp;ProcessCount=$ctx.State.Data.ProcessCount;ServiceCount=$ctx.State.Data.ServiceCount;AppCount=$ctx.State.Data.AppCount;Errors=@($ctx.State.Data.Errors)+@('Database merge failed');Status=$ctx.State.Data.Status;DurationMs=$ctx.State.Data.DurationMs;SavedCount=$savedCount;DatabaseCount=$savedCount}
                     Write-YumLogException -Context 'Intelligence database merge failed' -Exception $_.Exception

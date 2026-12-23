@@ -88,6 +88,20 @@ function Get-YumPartClaim {
     }
     return [pscustomobject]@{Kind=$kind;Who=$who;Proven=$proven;SignedBy=$by;Text=$text}
 }
+# Programs of Windows that are there to run something else. That one of them is Microsoft's says nothing about what it runs.
+$script:YumRunners='^(cmd|powershell|powershell_ise|pwsh|rundll32|regsvr32|regsvcs|regasm|installutil|msbuild|wscript|cscript|mshta|msiexec|conhost|explorer|forfiles|pcalua|schtasks|at|wmic|dllhost|bash|wsl|wt|control|hh|runas|ftp|curl|certutil|bitsadmin|scriptrunner|cmstp|odbcconf|presentationhost|syncappvpublishingserver|appvlp|mavinject|ie4uinit)\.exe$'
+function Test-YumRunsSomethingElse {
+    # Q-141, Q-143: does the command of a service or a start-up entry use a program of Windows to run something else ("cmd /c ...",
+    # "rundll32 x.dll,Start"), or hand it another file? Two of Windows' own services look like that and are named here.
+    param([string]$Command)
+    $plain=(Get-YumPlainPath -Path $Command).Replace('/','\')
+    $m=[regex]::Match($plain,'(?i)^.*?([^\\"]+?\.(exe|com|cmd|bat|scr))(?=$|[\s",])'); if(-not $m.Success){ return $false }
+    $file=$m.Groups[1].Value.Trim(); $rest=$plain.Substring($m.Length).Trim(' ','"',',')
+    if($file -eq 'msiexec.exe' -and $rest -eq '\V'){ return $false }                                                      # Windows Installer
+    if($file -eq 'dllhost.exe' -and $rest -eq '\Processid:{02D4B3F1-FD88-11D1-960D-00805FC79235}'){ return $false }       # COM+ System Application
+    if($file -match '(?i)\.(com|cmd|bat|scr)$' -or $file -match ('(?i)'+$script:YumRunners)){ return $true }
+    return ($rest -match '(?i)[a-z]:\\|\\\\|https?:|%[^%\s]+%|\.(exe|dll|com|cmd|bat|scr|ps1|psm1|vbs|vbe|js|jse|wsf|hta|msi|cpl|lnk|url|jar|py)\b')
+}
 # Where Microsoft Defender keeps its programs; only Windows itself can write there.
 $script:YumDefenderPlace=([Environment]::GetFolderPath('CommonApplicationData')+'\Microsoft\Windows Defender\').ToLowerInvariant()
 function Test-YumWindowsFile {
@@ -118,6 +132,7 @@ function Test-YumServiceOfWindows {
     # file Windows keeps to itself is one of its own.
     param([string]$ServiceName,[string]$Path,[string]$Company='',[string]$Signature='',[string]$Signer='')
     if([string]::IsNullOrWhiteSpace($Path)){ return $true }
+    if(Test-YumRunsSomethingElse -Command $Path){ return $false }
     if(-not (Test-YumWindowsFile -Path $Path -Company $Company -Signature $Signature -Signer $Signer)){ return $false }
     if((Get-YumPartPlace -Path $Path).Path -notmatch '\\svchost\.exe$'){ return $true }
     $dll=Get-YumServiceDllPath -ServiceName $ServiceName; if(-not $dll){ return $true }
@@ -126,16 +141,45 @@ function Test-YumServiceOfWindows {
     $by=Read-YumNameProof -Path $dll
     return [bool](Test-YumWindowsFile -Path $dll -Company $made -Signature ([string]$by.Status) -Signer ([string]$by.By))
 }
+function Test-YumStartupEntryOfWindows {
+    # Q-143: is a start-up entry a part of Windows? Only the file it starts decides: where it lies and who signed it. Its name and
+    # the rest of its command are written by the program itself. -Proof is for tests (else the signature is read now).
+    param([string]$Command,$Proof)
+    if([string]::IsNullOrWhiteSpace($Command) -or (Test-YumRunsSomethingElse -Command $Command)){ return $false }
+    $file=(Get-YumPartPlace -Path $Command).Path
+    if($file -notmatch '^[a-z]:\\.+\.exe$'){ return $false }
+    if($null -eq $Proof){ if(-not [IO.File]::Exists($file)){ return $false }; $Proof=Read-YumNameProof -Path $file }
+    return [bool](Test-YumWindowsFile -Path $file -Signature ([string]$Proof.Status) -Signer ([string]$Proof.By))
+}
 function Limit-YumMicrosoftAdvice {
-    # Q-141 (D-047): nothing made by Microsoft, and no service whose maker isn't known, says "Turn off is fine", whatever a look-up
-    # found: it could be a part of Windows that YUMRAM doesn't know. It says "Your call". There is no list of exceptions; each one
-    # needs a source and QA's check first. What the person chose by hand stays.
+    # Q-141 (D-047): what YUMRAM may say about something, whatever a look-up found. What the person chose by hand stays.
+    # 1. "Turn off is fine" is never said about something made by Microsoft, something in the Windows folder, or a service whose
+    #    maker isn't known: it could be a part of Windows that YUMRAM doesn't know. It says "Your call". There is no list of
+    #    exceptions; each one needs a source and QA's check first.
+    # 2. A start-up entry says "Keep" when the scan found that it starts a part of Windows, and "Your call" otherwise (Q-143).
+    # 3. An app of Microsoft's that Windows lets people remove says "Your call", not "Keep". For the other apps only the scan can
+    #    say "Keep" (it knows the maker the Store checked); a look-up also counts words like "game" in a name.
     param($Record)
     if($null -eq $Record){ return }
     $g={param([string]$p) if($null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
-    if([string](& $g 'Risk') -notin 'Candidate','Safe','Safe to Manage' -or [bool](& $g 'ManualOverride')){ return }
-    $by=([string](& $g 'Publisher')).Trim()
-    if($by -match '^(Microsoft|Windows)(?![a-z])' -or ([string](& $g 'Source') -eq 'Service' -and $by -in '','Unknown')){ $Record.Risk='Review' }
+    if([bool](& $g 'ManualOverride')){ return }
+    $by=([string](& $g 'Publisher')).Trim(); $src=[string](& $g 'Source'); $risk=[string](& $g 'Risk'); $path=[string](& $g 'Path')
+    $microsoft=($by -match '^(Microsoft|Windows)(?![a-z])'); $say=''
+    if($src -eq 'Startup'){
+        $keep=([bool](& $g 'ScanKeep') -or ([string](& $g 'ScanRisk') -eq 'Protected' -and [string](& $g 'Reason') -match '^Part of Windows'))
+        $say=$(if($keep){'Keep'}else{'YourCall'})
+    }
+    elseif($src -eq 'App' -and [string](& $g 'ScanRisk') -ne 'Protected' -and ($risk -eq 'Protected' -or [string](& $g 'Advice') -in 'Keep','Game' -or
+        ($risk -in 'Candidate','Safe','Safe to Manage' -and ($microsoft -or $path -match '(?i)_(8wekyb3d8bbwe|cw5n1h2txyewy)$')))){ $say='YourCall' }
+    if($say){
+        $Record.Risk=$(if($say -eq 'Keep'){'Protected'}else{'Review'})
+        $Record|Add-Member -NotePropertyName Advice -NotePropertyValue $say -Force
+        if($say -eq 'YourCall' -and [string](& $g 'Category') -match '(?i)game|unknown|security|windows|driver|protected'){ $Record.Category=$(if($src -eq 'Startup'){'Startup Inventory'}else{'Identified Applications'}) }
+        if($say -eq 'Keep' -and [string](& $g 'Category') -match '(?i)game|unknown'){ $Record.Category='Windows System Components' }
+        return
+    }
+    if($risk -notin 'Candidate','Safe','Safe to Manage'){ return }
+    if($microsoft -or ($src -eq 'Service' -and $by -in '','Unknown') -or ($src -in 'Process','Service' -and $path -and (Get-YumPartPlace -Path $path).InWindows)){ $Record.Risk='Review' }
 }
 function Test-YumKnownAppShown {
     # Q-095 (QA): is a program the one from the program guide it is named after? Shown by a valid signature (by that maker, where
@@ -300,10 +344,19 @@ function Repair-YumSavedPart {
 }
 function Get-YumKeepRepairText {
     # Q-140: the line on "What's on my PC" after the update has put wrong saved advice right. '' = nothing was corrected.
-    param([int]$Count)
-    if($Count -le 0){ return '' }
-    if($Count -eq 1){ return 'We corrected wrong advice for 1 part of Windows. It says "Keep" again, so please leave it on.' }
-    return ('We corrected wrong advice for {0} parts of Windows. They say "Keep" again, so please leave them on.' -f $Count)
+    # Windows: how many of them are parts of Windows. Others: drivers, games and programs that others need. The words are QA's.
+    param([int]$Windows,[int]$Others=0)
+    $w=[math]::Max(0,$Windows); $o=[math]::Max(0,$Others)
+    if($w+$o -eq 0){ return '' }
+    if($o -eq 0){
+        if($w -eq 1){ return 'We corrected wrong advice for 1 part of Windows. It says "Keep" again, so please leave it on.' }
+        return ('We corrected wrong advice for {0} parts of Windows. They say "Keep" again, so please leave them on.' -f $w)
+    }
+    if($w -eq 0){
+        if($o -eq 1){ return 'We corrected wrong advice for 1 item. It says "Keep" again, so please keep it.' }
+        return ('We corrected wrong advice for {0} items, such as drivers or programs that others need. They say "Keep" again, so please keep them.' -f $o)
+    }
+    return ('We corrected wrong advice for {0} items, such as parts of Windows and drivers. They say "Keep" again, so please leave them on and keep them.' -f ($w+$o))
 }
 function Test-YumSavedAnswerFits {
     # Q-095: may a saved answer about a program replace what the scan just found? Not when the saved one is "Protected" and

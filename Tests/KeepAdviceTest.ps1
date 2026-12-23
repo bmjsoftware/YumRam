@@ -7,7 +7,9 @@
 #  2. the page itself, with a list as 5.29.0 saved it: it checks by itself, puts the wrong answers right, says so once, keeps
 #     what the person chose, and the button changes nothing about the firewall and Defender;
 #  3. (Q-141, D-047) no service of Windows says "Turn off is fine", after an ordinary look-up or one from scratch: the firewall,
-#     Defender, Windows Update, DNS and printing by name, and every other one that runs here. There are no exceptions.
+#     Defender, Windows Update, DNS and printing by name, and every other one that runs here. There are no exceptions;
+#  4. (Q-143, D-047) a start-up entry says "Keep" only when the file it starts is Windows' own, whatever words are in it, and a
+#     Store app from Microsoft that Windows lets people remove says "Your call". The entries and apps are made up.
 # No window is shown. It reads this PC and changes nothing; every file it writes is in TEMP or in this copy of YUMRAM.
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -88,6 +90,48 @@ try{
     Set-Item function:script:Get-YumServiceDllPath -Value { param([string]$ServiceName) 'C:\Users\Public\x.dll' }
     Assert-That (-not (Test-YumServiceOfWindows -ServiceName 'x' -Path $sv -Company 'Microsoft Corporation')) 'Somebody else''s file inside svchost.exe is not a part of Windows.'
 }finally{ Set-Item function:script:Get-YumServiceDllPath -Value $dllWas }
+# A program of Windows that runs something else is no proof (QA on Q-141).
+foreach($c in @(@("$dirW\System32\cmd.exe /c C:\x\a.exe",$true),@("`"$dirW\System32\WindowsPowerShell\v1.0\powershell.exe`" -File C:\x\a.ps1",$true),@("$dirW\System32\rundll32.exe shell32.dll,Control_RunDLL",$true),@('%SystemRoot%\System32\wscript.exe //B a.vbs',$true),
+    @('cmd.exe /c a',$true),@("$dirW\System32\notepad.exe D:\x\a.txt",$true),@("$dirW\System32\spoolsv.exe",$false),@($sv,$false),@("$dirW\system32\msiexec.exe /V",$false),@("$dirW\system32\msiexec.exe /i \\pc\a.msi",$true),
+    @("$dirW\system32\dllhost.exe /Processid:{02D4B3F1-FD88-11D1-960D-00805FC79235}",$false),@("$dirW\system32\dllhost.exe /Processid:{11111111-FD88-11D1-960D-00805FC79235}",$true),@("$dirP\Somebody\a.exe --tray",$false),@('',$false))){
+    Assert-That ((Test-YumRunsSomethingElse -Command $c[0]) -eq $c[1]) ('Does it run something else? {0}' -f $c[0])
+}
+foreach($c in "$dirW\System32\cmd.exe /c C:\x\a.exe","$dirW\System32\rundll32.exe C:\x\a.dll,Start","$dirW\System32\WindowsPowerShell\v1.0\powershell.exe -File a.ps1"){
+    Assert-That (-not (Test-YumServiceOfWindows -ServiceName 'x' -Path $c -Company 'Microsoft Corporation' -Signature 'Valid' -Signer 'Microsoft Windows')) ('A service started through a program of Windows is not a part of Windows: {0}' -f $c)
+}
+# Every service of Windows that is set up here, running or not, looks like one of its own.
+$odd=@(foreach($n in 'msiserver','COMSysApp','EventLog','Spooler','WinDefend','mpssvc','TrustedInstaller','WSearch'){ $ip=''; try{ $ip=[string][Microsoft.Win32.Registry]::GetValue("HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\$n",'ImagePath','') }catch{}; if($ip -and (Test-YumRunsSomethingElse -Command $ip)){ "${n}: $ip" } })
+Assert-That ($odd.Count -eq 0) ('Windows'' own services that look as if they ran something else: {0}' -f ($odd -join ', '))
+
+# Start-up entries (Q-143): the words in them, their name and a "\Windows\" somewhere decide nothing.
+foreach($c in @(@("$dirW\System32\SecurityHealthSystray.exe",'Valid','Microsoft Windows',$true),@("`"$dirW\System32\SecurityHealthSystray.exe`" -x",'Valid','Microsoft Windows Publisher',$true),@("$dirW\System32\a.exe",'NotSigned','',$false),@("$dirW\System32\a.exe",'Valid','Somebody',$false),
+    @("$dirW\Temp\a.exe",'Valid','Microsoft Windows',$false),@('D:\Windows\System32\a.exe','Valid','Microsoft Windows',$false),@("$dirW\System32\..\..\x\a.exe",'Valid','Microsoft Windows',$false),@("$dirW\System32\cmd.exe /c a",'Valid','Microsoft Windows',$false),@('a.exe','Valid','Microsoft Windows',$false),@('','Valid','Microsoft Windows',$false))){
+    Assert-That ((Test-YumStartupEntryOfWindows -Command $c[0] -Proof ([pscustomobject]@{Status=$c[1];By=$c[2]})) -eq $c[3]) ('Does this entry start a part of Windows? {0}, {1} {2}' -f $c[0],$c[1],$c[2])
+}
+$madeEntries=[ordered]@{
+    'Windows Defender Security'='C:\Users\Public\Windows\System32\a.exe'; 'Steam game helper'='C:\Users\Public\steam\games\a.exe'; 'Antivirus'=("$dirW\System32\cmd.exe /c C:\Users\Public\a.exe"); 'Creative'='D:\Creative\ea\a.exe'
+    'YUMRAM test, real'=("$dirW\System32\notepad.exe")
+}
+$madeApps=@(
+    @{N='Microsoft.WindowsCalculator';Id='8wekyb3d8bbwe';P='CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US';K='Store';No=$false;Say='Your call'}, @{N='Microsoft.GamingApp';Id='8wekyb3d8bbwe';P='CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US';K='Store';No=$false;Say='Your call'},
+    @{N='Microsoft.SecHealthUI';Id='8wekyb3d8bbwe';P='CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US';K='Store';No=$true;Say='Keep'}, @{N='Best.Game.Xbox';Id='abcdefghjkmnp';P='CN=Somebody Ltd';K='Developer';No=$false;Say='Your call'})
+try{
+    Set-Item function:script:Get-ItemProperty -Value { param([string]$LiteralPath,$ErrorAction) $o=New-Object psobject; if($LiteralPath -match 'CURRENT_USER.*\\Run$'){ foreach($e in $madeEntries.GetEnumerator()){ $o|Add-Member -NotePropertyName $e.Key -NotePropertyValue $e.Value } }; $o }
+    Set-Item function:script:Get-AppxPackage -Value { param($ErrorAction) foreach($a in $madeApps){ [pscustomobject]@{Name=$a.N;PackageFullName=('{0}_1.0.0.0_x64__{1}' -f $a.N,$a.Id);PublisherId=$a.Id;Publisher=$a.P;SignatureKind=$a.K;IsFramework=$false;NonRemovable=$a.No;InstallLocation='C:\Program Files\WindowsApps\x'} } }
+    $made=Invoke-YumNewSystemScan -MaxItems 500 -SkipParentMap
+}finally{ Remove-Item function:Get-ItemProperty,function:Get-AppxPackage -ErrorAction SilentlyContinue }
+$want=@{}; foreach($e in $madeEntries.Keys){ $want[$e]=$(if($e -eq 'YUMRAM test, real'){'Keep'}else{'Your call'}) }; foreach($a in $madeApps){ $want[$a.N]=$a.Say }
+$mine=@($made.Records | Where-Object { $_.Source -in 'Startup','App' -and $want.ContainsKey([string]$_.Name) })
+Assert-That ($mine.Count -eq $madeEntries.Count+$madeApps.Count) ('The made-up entries and apps are in the list: {0}' -f $mine.Count)
+$check={ param($Rows,[string]$When) $no=@($Rows | Where-Object { (& $label $_) -ne $want[[string]$_.Name] } | ForEach-Object { '{0} "{1}"' -f $_.Name,(& $label $_) }); Assert-That (@($Rows).Count -eq $mine.Count -and $no.Count -eq 0) ('{0}: {1}' -f $When,($no -join ', ')) }
+& $check $mine 'Right after the scan'
+foreach($again in $false,$true){ & $check @((Invoke-YumResearch -Records @($mine | ForEach-Object { & $copy $_ }) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch:$again).Records) ('Looked up{0}' -f $(if($again){' from scratch'}else{''})) }
+foreach($c in 'Game / Launcher','Security / System','Games / Gaming','Unknown / Quarantine'){   # as 5.29.0 saved it
+    $x=[pscustomobject]@{Name='Creative';Source='Startup';Publisher='Unknown';Risk='Protected';Category=$c;Reason='Gaming startup indicator; protect from automatic management';Path='D:\Creative\a.exe'}; Limit-YumMicrosoftAdvice -Record $x
+    Assert-That ((& $label $x) -eq 'Your call' -and $x.Category -eq 'Startup Inventory') ('A start-up entry saved as {0}: "{1}"' -f $c,(& $label $x))
+}
+$x=[pscustomobject]@{Name='tool';Source='Process';Publisher='';Risk='Candidate';Category='Identified Applications';Path="$dirW\tool.exe"}; Limit-YumMicrosoftAdvice -Record $x
+Assert-That ((& $label $x) -eq 'Your call') ('A program in the Windows folder that doesn''t say who made it: "{0}"' -f (& $label $x))
 foreach($c in @(@('Service','Microsoft Corporation','Candidate',$false,'Your call'),@('Process','Microsoft Corporation','Safe to Manage',$false,'Your call'),@('Service','Unknown','Candidate',$false,'Your call'),@('Process','Unknown','Candidate',$false,'Turn off is fine'),
     @('Service','Somebody','Candidate',$false,'Turn off is fine'),@('Service','Microsoft Corporation','Candidate',$true,'Turn off is fine'),@('Process','Microsofter Ltd','Candidate',$false,'Turn off is fine'),@('Service','Microsoft Corporation','Protected',$false,'Keep'))){
     $x=[pscustomobject]@{Name='thing';Source=$c[0];Publisher=$c[1];Risk=$c[2];Category='Identified Applications';ManualOverride=$c[3]}; Limit-YumMicrosoftAdvice -Record $x
@@ -114,7 +158,11 @@ foreach($c in @(@((& $gone 'Service' 'Windows Update' $host1),'Corrected'),@((& 
     $did=Repair-YumSavedPart -Saved $c[0] -ServiceNames @{'Windows Update'='wuauserv';'Themes'='Themes'}
     Assert-That ($did -eq $c[1] -and ($did -ne 'Corrected' -or (& $label $c[0]) -eq 'Keep')) ('{0} at {1}, not running: {2}, "{3}"' -f $c[0].Name,$c[0].Path,$did,(& $label $c[0]))
 }
-Assert-That ((Get-YumKeepRepairText -Count 0) -eq '' -and (Get-YumKeepRepairText -Count 1) -eq 'We corrected wrong advice for 1 part of Windows. It says "Keep" again, so please leave it on.' -and (Get-YumKeepRepairText -Count 7) -eq 'We corrected wrong advice for 7 parts of Windows. They say "Keep" again, so please leave them on.') 'The words on the page.'
+foreach($c in @(@(0,0,''),@(1,0,'We corrected wrong advice for 1 part of Windows. It says "Keep" again, so please leave it on.'),@(7,0,'We corrected wrong advice for 7 parts of Windows. They say "Keep" again, so please leave them on.'),
+    @(0,1,'We corrected wrong advice for 1 item. It says "Keep" again, so please keep it.'),@(0,4,'We corrected wrong advice for 4 items, such as drivers or programs that others need. They say "Keep" again, so please keep them.'),
+    @(2,1,'We corrected wrong advice for 3 items, such as parts of Windows and drivers. They say "Keep" again, so please leave them on and keep them.'))){
+    Assert-That ((Get-YumKeepRepairText -Windows $c[0] -Others $c[1]) -eq $c[2]) ('The words on the page for {0} and {1}.' -f $c[0],$c[1])
+}
 
 # 3. The page, with a list as 5.29.0 saved it.
 $box=Join-Path $env:TEMP ('keepadvice-'+[guid]::NewGuid().ToString('N')); [void](New-Item -ItemType Directory -Path $box)
@@ -145,7 +193,7 @@ try{
     foreach($n in $here){ $r=@(& $find $parts[$n].Name); $want=$(if($n -eq $byHand){'Turn off is fine'}else{'Keep'}); Assert-That ($r.Count -eq 1 -and (& $label $r[0]) -eq $want) ('{0} after the update: {1} time(s), "{2}" instead of "{3}"' -f $n,$r.Count,(& $label $r[0]),$want) }
     if($more){ $r=@(& $find ([string]$stopped.DisplayName)); Assert-That ($r.Count -eq 1 -and (& $label $r[0]) -eq 'Keep') ('{0}, which is stopped: "{1}"' -f $stopped.Name,(& $label $r[0])) }
     Assert-That (@(& $find 'YUMRAM test, not a real service').Count -eq 0) 'An answer nothing can check is not kept.'
-    Assert-That ($st.KeepRepaired.Text -eq (Get-YumKeepRepairText -Count $expect) -and [string]$st.KeepRepaired.Visibility -eq 'Visible') ('The line for {0}: "{1}"' -f $expect,$st.KeepRepaired.Text)
+    Assert-That ($st.KeepRepaired.Text -eq (Get-YumKeepRepairText -Windows $expect) -and [string]$st.KeepRepaired.Visibility -eq 'Visible') ('The line for {0}: "{1}"' -f $expect,$st.KeepRepaired.Text)
     $file=[IO.File]::ReadAllText($script:Yum['IntelligenceDbFile'])|ConvertFrom-Json
     Assert-That (-not (Test-YumSavedAnswersOld -Items @($file.Items)) -and @($file.Items | Where-Object { $_.Name -eq $parts[$here[0]].Name -and $_.Risk -eq 'Protected' }).Count -eq 1) 'The right answers are saved.'
 
@@ -163,8 +211,9 @@ try{
         Write-Host ('  {0}: the button was pressed, it says "{1}"' -f $n,(& $label $r))
     }
     # The next visit takes the line away once it has been seen; the next start checks nothing.
-    $st.KeepRepairSeen=$false; Show-YumKeepRepair -State $st -Count 0; Assert-That ([string]$st.KeepRepaired.Visibility -eq 'Visible') 'Not seen yet: the line stays.'
-    $st.KeepRepairSeen=$true; Show-YumKeepRepair -State $st -Count 0; Assert-That ([string]$st.KeepRepaired.Visibility -eq 'Collapsed') 'Seen: gone.'
+    $st.KeepRepairSeen=$false; Show-YumKeepRepair -State $st; Assert-That ([string]$st.KeepRepaired.Visibility -eq 'Visible') 'Not seen yet: the line stays.'
+    Show-YumKeepRepair -State $st -Windows 2 -Others 1; Assert-That ($st.KeepRepaired.Text -match '^We corrected wrong advice for 3 items') 'Parts of Windows and others together.'
+    $st.KeepRepairSeen=$true; Show-YumKeepRepair -State $st; Assert-That ([string]$st.KeepRepaired.Visibility -eq 'Collapsed') 'Seen: gone.'
     $st.Timer.Stop(); $script:Yum.IntelligenceWindow=$null; $script:Yum.IntelligenceDb=$null
     Show-YumIntelligence; $st2=$script:Yum.IntelligenceWindow.Tag; $st2.Timer.Stop()
     Assert-That (-not $st2.Busy -and -not $st2.KeepCheck -and @($st2.Data.Records).Count -gt 0 -and [string]$st2.KeepRepaired.Visibility -eq 'Collapsed') 'The next start shows the list at once and says nothing.'
