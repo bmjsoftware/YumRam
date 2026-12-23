@@ -83,7 +83,7 @@ if($currentSessionId -eq 0){
         # CPU-layout lookup (Get-YumCpuProfile, cached afterwards) used to land inside a timed tick. Not a product problem.
         $null=Get-YumCpuProfile; $null=Get-YumCpuCareLevel; $null=Get-YumCpuBalanceSettings; $null=[YumProcTree]::Snapshot(); $null=Get-YumForegroundProcessId
         $ms=@()
-        for($i=0;$i -lt 7;$i++){ $sw=[Diagnostics.Stopwatch]::StartNew(); Invoke-YumCpuBalanceTick; $ms+=$sw.Elapsed.TotalMilliseconds; Start-Sleep -Milliseconds ([math]::Max(50,1000-[int]$sw.Elapsed.TotalMilliseconds)) }
+        $own=@(); for($i=0;$i -lt 7;$i++){ $me.Refresh(); $cpu0=$me.TotalProcessorTime; $sw=[Diagnostics.Stopwatch]::StartNew(); Invoke-YumCpuBalanceTick; $ms+=$sw.Elapsed.TotalMilliseconds; $me.Refresh(); $own+=($me.TotalProcessorTime-$cpu0).TotalMilliseconds; Start-Sleep -Milliseconds ([math]::Max(50,1000-[int]$sw.Elapsed.TotalMilliseconds)) }
         $st=Get-YumCpuBalanceState
         $hogProcess=Get-Process -Id $hog.Id -ErrorAction Stop
         $hogSessionId=[int]$hogProcess.SessionId
@@ -102,7 +102,7 @@ if($currentSessionId -eq 0){
         # Judged by the median of the last 3 ticks, with a hard cap on the worst, so one slow runner moment does not fail
         # the run but a real slowdown still does.
         $last=@($ms | Select-Object -Last 3 | Sort-Object); $median=[double]$last[1]; $worst=[double]$last[2]
-        Assert-That ($median -lt 600 -and $worst -lt 2000) ('Steady checks under full load should be well under 1 s: median of the last 3 {0:N0} ms (limit 600), worst {1:N0} ms (limit 2,000); all: {2}.' -f $median,$worst,(($ms | ForEach-Object { '{0:N0}' -f $_ }) -join ', '))
+        Assert-That ($median -lt 600 -and $worst -lt 2000) ('Checks took {2} ms; their own CPU time {3} ms. Under full load they should be well under 1 s: median of the last 3 {0:N0} ms (limit 600), worst {1:N0} ms (limit 2,000).' -f $median,$worst,(($ms | ForEach-Object { '{0:0}' -f $_ }) -join ' '),(($own | ForEach-Object { '{0:0}' -f $_ }) -join ' '))   # the times first: the list of results keeps only 160 characters
     }finally{
         try{ Restore-YumCpuBalanceAll -Why 'test' }catch{}
         foreach($p in $hog,$game){ try{$p.Kill()}catch{} }
