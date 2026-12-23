@@ -106,5 +106,6 @@ try{
     foreach($n in $names){ Say ('MEASURED "{0}": 5.29.0 "{1}", looked up again "{2}"; 5.29.3 over it "{3}", looked up again "{4}"' -f $n,$a[$n].Pill,$b[$n].Pill,$c[$n].Pill,$z[$n].Pill) }
     $lost=@($names | Where-Object { $a[$_] -and $b[$_] -and $a[$_].Pill -eq 'Keep' -and $b[$_].Pill -ne 'Keep' }); Say ('5.29.0: "Keep" lost by the button for {0} of {1}' -f $lost.Count,$names.Count)
     Result 'KEEP-5293' (@($names | Where-Object { -not $z[$_] -or $z[$_].Pill -ne 'Keep' }).Count -eq 0) 'in 5.29.3 all of them say "Keep" after "Look this item up again"'
+    Result 'KEEP-SAVED' (@($names | Where-Object { -not $c[$_] -or $c[$_].Pill -ne 'Keep' -or $c[$_].Panel -ne 'Keep' }).Count -eq 0) 'the wrong answers 5.29.0 had saved are put right by the update, without a press on the button (line 140)'
 }catch{ Result 'RUN' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); try{ Save-Picture 'error' }catch{} }
 Stop-Yum; Finish
