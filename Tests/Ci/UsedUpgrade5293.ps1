@@ -160,6 +160,8 @@ Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | O
 if(-not (Wait-Until { Test-Window } 120)){ throw '5.29.0 did not open' }; Start-Sleep 40; Save-Picture '1-used-5.29.0'
 $old=@(Get-Yum); $from=@(Get-LogLines).Count; Say ('5.29.0 is used and open (process {0}, {1} log lines). Files it left: {2}' -f ($old -join ','),$from,((Get-ChildItem -LiteralPath $dir -File | ForEach-Object Name) -join ', '))
 
+# 5.29.0 hears "please close" only while its window's clock runs; an open help text stops that clock (Q-021). Its guard line shows it ran.
+$beat=@(@(Get-LogLines) | Select-Object -Last 20 | Where-Object { $_ -match 'Ransomware guard on' }).Count; Say ('5.29.0 before the setup: guard line among its last 20 log lines: {0} (0 = its window clock may stand still, Q-021)' -f $beat)
 $p=Start-Process -FilePath $NewSetup -ArgumentList '/S','/NoLaunch' -PassThru; $null=$p.Handle; $c=$(if($p.WaitForExit(240000)){ [string]$p.ExitCode }else{ 'no end within 4 minutes' })
 $again=Wait-Until { (Test-Window) -and @(Get-Yum | Where-Object { $old -contains $_ }).Count -eq 0 } 120
 $v=([IO.File]::ReadAllText((Join-Path $dir 'VERSION'))).Trim()
