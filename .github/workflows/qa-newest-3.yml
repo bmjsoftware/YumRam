@@ -1,0 +1,58 @@
+# YUMRAM QA (22 Dec 2026): QA's screen tests on 5.29.3 as it stands now, built here from the joined branch at one fixed commit.
+# Runs on GitHub's machines only, with read-only rights and no repository secrets. The built setup stays on the machine and is
+# not uploaded; only the log, text results and pictures are kept. At most 3 machines at a time, worst harm first.
+name: qa-newest-3
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/newest-3' ]
+permissions:
+  contents: read
+env:
+  APP_COMMIT: 9d6dcd4a1b85049d1297ee5e7e3255b0c71c3fbf
+jobs:
+  test:
+    name: ${{ matrix.test }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        test: [ TempClean, LeftBlock ]
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.APP_COMMIT }}
+          path: app
+      - name: Build the setup from that commit
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File app\Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\build"
+          if($LASTEXITCODE){ throw 'the build failed' }
+          $v=([IO.File]::ReadAllText('app\VERSION')).Trim(); $s=Join-Path $env:RUNNER_TEMP "build\YUMRAM-Setup-$v.exe"
+          if(-not (Test-Path -LiteralPath $s)){ throw 'no setup after the build' }
+          $h=(Get-FileHash -LiteralPath $s -Algorithm SHA256).Hash; "Built $v from $env:APP_COMMIT, setup SHA-256 $h"
+          "SETUP=$s","SETUPSHA=$h","SETUPVER=$v" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
+      - name: Test
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/${{ matrix.test }}5293.ps1 -Out "$env:RUNNER_TEMP/qa" -Setup $env:SETUP -SetupSha $env:SETUPSHA -Version $env:SETUPVER
+          exit $LASTEXITCODE
+      - name: Keep the pictures and text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: newest3-${{ matrix.test }}-${{ matrix.os }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/pictures/*.png
+            ${{ runner.temp }}/qa/*.txt
