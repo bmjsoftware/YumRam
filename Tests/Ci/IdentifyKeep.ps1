@@ -1,6 +1,5 @@
 #requires -Version 5.1
-# QA, 23 Dec 2026 (D-046 addendum 2, Q-099): the label of up to six programs on the page of the published 5.29.0, after 5.29.3 over it with the
-#   saved answers kept, and after 5.29.3 without saved answers (as on a new PC). The log says whether "Identify all again" starts from scratch.
+# QA, 23 Dec 2026: "Look this item up again" pressed on Windows' own protection (firewall, Defender) in the published 5.29.0 and in 5.29.3 over it.
 # GITHUB'S MACHINES ONLY. It stops at once anywhere else. Needs GuardStatus5290.ps1 and SecurityPage5293.ps1 next to it.
 param([Parameter(Mandatory=$true)][string]$Out,[string]$Setup=$env:SETUP,[string]$Tag='v5.29.0',[switch]$AddWinget)
 $ErrorActionPreference='Stop'
@@ -65,7 +64,7 @@ function Read-Labels([string]$What,[string[]]$Names){
     foreach($n in $Names){
         $box=Get-El 'Search'; ([Windows.Automation.ValuePattern]$box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)).SetValue($n); Start-Sleep 3
         $list=Get-El 'IntelligenceResults'; $hit=$null; $texts=@()
-        foreach($r in @(Find-All $list ([Windows.Automation.TreeScope]::Children) $any 'the list' $script:Pids)){ $x=@(Get-RowTexts $r); if($x -ccontains $n -and ($x -join ' ') -match 'Program'){ $hit=$r; $texts=$x; break } }
+        foreach($r in @(Find-All $list ([Windows.Automation.TreeScope]::Children) $any 'the list' $script:Pids)){ $x=@(Get-RowTexts $r); if($x -ccontains $n){ $hit=$r; $texts=$x; break } }
         if(-not $hit){ Say ('SCREEN {0}: "{1}" is not in the list' -f $What,$n); continue }
         ([Windows.Automation.SelectionItemPattern]$hit.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Start-Sleep 2
         $pill=@($texts | Where-Object { $_ -in 'Turn off is fine','Your call','Careful','Keep' })[0]; $sel=Get-Text 'SelectedName'; $adv=Get-Text 'SelectedAdvice'
@@ -84,16 +83,28 @@ function Invoke-Again([string]$What){
     $t=Get-Date; Invoke-El $ok; if(-not (Wait-Identify $What)){ throw 'identifying all again did not finish' }; Say ('AGAIN {0}: finished after {1:N0} s' -f $What,((Get-Date)-$t).TotalSeconds); Show-Look $What $t
 }
 function Invoke-Identify([string]$What){ $t=Get-Date; Invoke-El (Get-El 'Refresh'); if(-not (Wait-Identify $What)){ throw "identifying did not finish: $What" }; Say ('IDENTIFY {0}: finished after {1:N0} s' -f $What,((Get-Date)-$t).TotalSeconds); Show-Look $What $t }
+function Read-Data([string]$What){
+    $o=Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'IdentifyKeepData.ps1') -Out $Out -Root $dir }; $c=$LASTEXITCODE
+    Result "DATA-$What" ($c -eq 0) "exit $c"; foreach($x in @($o)){ if([string]$x -notmatch '^\[\d\d:\d\d:\d\d\] '){ Say ('DATA {0}: {1}' -f $What,$x) }else{ Write-Host $x } }
+}
+function Press-Again([string]$What,[string]$Name){
+    # select the item and press "Look this item up again"
+    $any=New-Object Windows.Automation.OrCondition((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::DataItem)),(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem)))
+    $box=Get-El 'Search'; ([Windows.Automation.ValuePattern]$box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)).SetValue($Name); Start-Sleep 3; $hit=$null
+    foreach($r in @(Find-All (Get-El 'IntelligenceResults') ([Windows.Automation.TreeScope]::Children) $any 'the list' $script:Pids)){ if(@(Get-RowTexts $r) -ccontains $Name){ $hit=$r; break } }
+    if(-not $hit){ Say ('PRESS {0}: "{1}" is not in the list' -f $What,$Name); return }
+    ([Windows.Automation.SelectionItemPattern]$hit.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Start-Sleep 2
+    if((Get-Text 'SelectedName') -cne $Name){ throw ('the panel shows another item: '+(Get-Text 'SelectedName')) }
+    $t=Get-Date; Invoke-El (Get-El 'ResearchSelected'); $done=Wait-Identify "$What $Name" 5; Say ('PRESS {0}: "{1}" looked up again, finished {2}' -f $What,$Name,$done); Show-Look $What $t
+}
 try{
-    $logf=Join-Path $dir 'YUMRAM.log'; Install-Qa $old
-    $all=@(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.PSObject.Properties['DisplayName'].Value } | Where-Object { $_ })
-    $names=@(foreach($p in '^Git$','^7-Zip ','^Mozilla Firefox','^OpenSSL ','^Node\.js','^CMake$'){ @($all | Where-Object { $_ -match $p })[0] }) | Where-Object { $_ }; $names=@($names); Say ('to look at: {0}' -f ($names -join '; ')); if(-not $names.Count){ throw 'no program to look at' }
-    Set-Config; Start-Yum; Open-List; Invoke-Identify '5.29.0'; $a=Read-Labels '5.29.0' $names; Invoke-Again '5.29.0 all again'; Stop-Yum
-    Install-Qa $Setup; Start-Yum; Open-List; Invoke-Identify '5.29.3 over it'; $b=Read-Labels '5.29.3-over-it' $names; Invoke-Again '5.29.3 all again'; $c=Read-Labels '5.29.3-all-again' $names; Stop-Yum
-    foreach($f in 'intelligence-db.json','research-cache.json','research-history.json','research-live-results.json','research-status.json'){ foreach($x in @(Get-ChildItem -LiteralPath $dir -Filter $f -Recurse -File -ErrorAction SilentlyContinue)){ Remove-Item -LiteralPath $x.FullName -Force; Say ('saved answers removed: {0}' -f $x.Name) } }
-    Start-Yum; Open-List; Invoke-Identify '5.29.3 no saved answers'; $z=Read-Labels '5.29.3-no-saved' $names
-    function Count-Changed($X,$Y){ return @($names | Where-Object { $X[$_] -and $Y[$_] -and $X[$_].Pill -eq 'Turn off is fine' -and $X[$_].Panel -eq 'Turn off is fine' -and $Y[$_].Pill -eq 'Your call' -and $Y[$_].Panel -eq 'Your call' }).Count }
-    Say ('MEASURED: of {0} programs, "Turn off is fine" in 5.29.0 became "Your call": after the update {1}, after "Identify all again" {2}, without saved answers {3}' -f $names.Count,(Count-Changed $a $b),(Count-Changed $a $c),(Count-Changed $a $z))
-    Result 'LABEL' ((Count-Changed $a $z) -gt 0) 'the changed label is seen on the page of 5.29.3 when there are no saved answers'
+    $logf=Join-Path $dir 'YUMRAM.log'; Install-Qa $old; Read-Data '5.29.0'
+    $names=@(foreach($s in 'mpssvc','WinDefend'){ $x=Get-Service $s -ErrorAction SilentlyContinue; if($x){ [string]$x.DisplayName } }); $f=Join-Path $Out 'keep-5.29.0.lst'
+    if(Test-Path -LiteralPath $f){ $names+=@([IO.File]::ReadAllLines($f)) }; $names=@($names | Where-Object { $_ } | Select-Object -Unique); Say ('to look at: {0}' -f ($names -join '; ')); if(-not $names.Count){ throw 'nothing to look at' }
+    Set-Config; Start-Yum; Open-List; Invoke-Identify '5.29.0'; $a=Read-Labels '5.29.0' $names; foreach($n in $names){ Press-Again '5.29.0' $n }; $b=Read-Labels '5.29.0-looked-up-again' $names; Stop-Yum
+    Install-Qa $Setup; Read-Data '5.29.3'; Start-Yum; Open-List; Invoke-Identify '5.29.3 over it'; $c=Read-Labels '5.29.3-over-it' $names; foreach($n in $names){ Press-Again '5.29.3' $n }; $z=Read-Labels '5.29.3-looked-up-again' $names
+    foreach($n in $names){ Say ('MEASURED "{0}": 5.29.0 "{1}", looked up again "{2}"; 5.29.3 over it "{3}", looked up again "{4}"' -f $n,$a[$n].Pill,$b[$n].Pill,$c[$n].Pill,$z[$n].Pill) }
+    $lost=@($names | Where-Object { $a[$_] -and $b[$_] -and $a[$_].Pill -eq 'Keep' -and $b[$_].Pill -ne 'Keep' }); Say ('5.29.0: "Keep" lost by the button for {0} of {1}' -f $lost.Count,$names.Count)
+    Result 'KEEP-5293' (@($names | Where-Object { -not $z[$_] -or $z[$_].Pill -ne 'Keep' }).Count -eq 0) 'in 5.29.3 all of them say "Keep" after "Look this item up again"'
 }catch{ Result 'RUN' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); try{ Save-Picture 'error' }catch{} }
 Stop-Yum; Finish
