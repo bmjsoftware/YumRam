@@ -27,6 +27,8 @@ public static class YumFront {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr w, uint f);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+    public static bool Press(int button) { return PostMessage(new IntPtr(button), 0xF5, IntPtr.Zero, IntPtr.Zero); }   // BM_CLICK
     public static IntPtr UnderPointer() { return GetAncestor(WindowFromPoint(Cursor.Position), 2); }   // the whole window, not the text in it
     [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
     [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
@@ -179,14 +181,14 @@ try{
     Result 'a 5.29.0 stays open' ((@(Get-Yum) -join ',') -eq ($old -join ',') -and $asked -eq 0 -and $back -eq 1 -and (Test-ClockRuns)) ('the same YUMRAM is open; it was not told to close later: {0}; the setup wrote that it took its request back: {1}; its window clock runs' -f ($asked -eq 0),($back -eq 1))
     Result 'a 5.29.0 still protects' (Test-GuardNotices) 'its Guard writes about another harmless program from Downloads'
     Result 'a no note over another program' (@($new | Where-Object { $_ -match 'small note is shown' }).Count -eq 0) 'the pointer was on the taskbar, not on YUMRAM'
-    # The same with the setup's window: "Install" is pressed through Windows' own interface for screen readers.
+    # The same with the setup's window: "Install" is found by its name and pressed.
     $p=Get-Process -Id $old[0]; [void][YumFront]::NtSuspendProcess($p.Handle); $said=''; $w=$null
     try{
         $s=Start-Process -FilePath $NewSetup -PassThru; $null=$s.Handle; $idIs=New-Object Windows.Automation.PropertyCondition($A::ProcessIdProperty,[int]$s.Id)
         # The window is there before its buttons are, and it doesn't answer while it installs: both are waited for.
         $texts={ try{ @($A::RootElement.FindFirst($T::Children,$idIs).FindAll($T::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { [string]$_.Current.Name }) }catch{} }
-        if(-not (Wait-Until { $script:Go=$null; try{ $script:Go=Find-In ($A::RootElement.FindFirst($T::Children,$idIs)) 'Install' ([Windows.Automation.ControlType]::Button) }catch{}; $null -ne $script:Go } 90)){ throw ('the setup''s window or its button "Install" is not there; texts: '+(@(& $texts) -join ' | ')) }
-        try{ $script:Go.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }catch{ Say ('pressing "Install": '+$_.Exception.Message) }
+        if(-not (Wait-Until { $script:Go=$null; try{ $script:Go=Find-In ($A::RootElement.FindFirst($T::Children,$idIs)) 'Install' }catch{}; $null -ne $script:Go } 90)){ throw ('the setup''s window or its button "Install" is not there; texts: '+(@(& $texts) -join ' | ')) }
+        if(-not [YumFront]::Press($script:Go.Current.NativeWindowHandle)){ throw 'the button "Install" could not be pressed' }
         [void](Wait-Until { $script:Said=[string](@(& $texts) | Where-Object { $_ -match 'Could not install|^Installed\.' } | Select-Object -First 1); $script:Said -ne '' } 150)
         $said=$script:Said; Save-Picture 'a-the-message'
     }finally{ [void][YumFront]::NtResumeProcess($p.Handle); if($s -and -not $s.HasExited){ [void]$s.CloseMainWindow(); if(-not $s.WaitForExit(10000)){ $s.Kill() } } }
