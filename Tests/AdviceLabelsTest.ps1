@@ -21,6 +21,7 @@ $t=@{
     Else='YUMRAM can''t tell whether you need this. Keep it if you use it or aren''t sure what it does.'
     GameUnsure='By its name or folder, this may be a game. YUMRAM couldn''t check who made it. Leave it alone if you aren''t sure.'
     NoStopUnsure='This service tells Windows that it can''t be stopped, and YUMRAM couldn''t check who made it. Leave it alone if you don''t know what it belongs to.'
+    Unsigned='YUMRAM couldn''t check who made this. Leave it alone if you don''t know what it belongs to.'
     Unsure='Not identified yet. Leave it alone until YUMRAM has looked it up, or search the web for it / open its file location to see what it is.'
 }
 $rec={ param([hashtable]$With) $o=[ordered]@{Name='thing';Source='Process';Publisher='Somebody';Path='D:\x\thing.exe';Risk='Review';Category='Apps';Advice='';Reason='';Case='';FileSigned=$null;MicrosoftSigned=$false;ManualOverride=$false}; foreach($k in $With.Keys){ $o[$k]=$With[$k] }; [pscustomobject]$o }
@@ -34,7 +35,9 @@ $cases=@(
     @('A start-up entry, signed, with "security" in it',@{Source='Startup';Category='Security';Risk='Protected';StartSigned=$true},'Your call','Startup'),
     @('The same, not signed',@{Source='Startup';Category='Security';Risk='Protected';StartSigned=$false},'Careful','Unsure'),
     @('The program in front, signed',@{Risk='Protected';Case='Front';FileSigned=$true},'Your call','Front'),
-    @('The same, not signed',@{Risk='Protected';Case='Front';FileSigned=$false},'Careful','Unsure'),
+    @('The same, not signed',@{Risk='Protected';Case='Front';FileSigned=$false},'Careful','Unsigned'),
+    @('The same, never asked',@{Risk='Protected';Case='Front'},'Careful','Unsure'),
+    @('Not identified and not signed',@{Risk='Unknown';Category='Unknown';FileSigned=$false},'Careful','Unsure'),
     @('A running game, signed',@{Risk='Protected';Category='Games';Case='Game';FileSigned=$true},'Your call','Game'),
     @('The same, not signed',@{Risk='Protected';Category='Games';Case='Game';FileSigned=$false},'Careful','GameUnsure'),
     @('A running game a look-up found, signed',@{Risk='Protected';Category='Games / Gaming';FileSigned=$true},'Your call','Game'),
@@ -44,9 +47,9 @@ $cases=@(
     @('An app a look-up calls a game',@{Source='App';Path='Best.Game_1.0_x64__abcdefghjkmnp';Risk='Protected';Category='Games / Gaming'},'Your call','GameApp'),
     @('Calculator',@{Source='App';Path='Microsoft.WindowsCalculator_1.0_x64__8wekyb3d8bbwe';Publisher='Microsoft Corporation'},'Your call','OwnApp'),
     @('An ordinary program',@{},'Your call','Else'),
-    @('An ordinary program, its file not signed',@{FileSigned=$false},'Careful','Unsure'),
-    @('An ordinary service, its file not signed',@{Source='Service';FileSigned=$false},'Careful','Unsure'),
-    @('What said "Turn off is fine", its file not signed',@{Risk='Candidate';FileSigned=$false},'Careful','Unsure'),
+    @('An ordinary program, its file not signed',@{FileSigned=$false},'Careful','Unsigned'),
+    @('An ordinary service, its file not signed',@{Source='Service';FileSigned=$false},'Careful','Unsigned'),
+    @('What said "Turn off is fine", its file not signed',@{Risk='Candidate';FileSigned=$false},'Careful','Unsigned'),
     @('An installed program: nothing was read',@{Source='Program';FileSigned=$false},'Your call','Else'),
     @('What said "Turn off is fine"',@{Risk='Candidate'},'Your call','Else'),
     @('The same, from the list of optional programs',@{Risk='Safe to Manage'},'Your call','Else'),

@@ -408,6 +408,7 @@ function Get-YumKnownApp {
     return $null
 }
 $script:YumYourCallText='YUMRAM can''t tell whether you need this. Keep it if you use it or aren''t sure what it does.'
+$script:YumUnsignedText='YUMRAM couldn''t check who made this. Leave it alone if you don''t know what it belongs to.'   # QA's words; a look-up can't change this one
 function Get-YumRecordAdvice {
     # 5.15.2 (user report: "hard to find out what is recommended / your call / keep"). One plain answer per item,
     # same words and colours on every page: Keep (pink) / Turn off is fine (green) / Your call (blue) / Careful (red).
@@ -423,7 +424,7 @@ function Get-YumRecordAdvice {
             return [pscustomobject]@{Label='Careful';Color='#F87171';Why=$(switch($case){
                 'Game'{'By its name or folder, this may be a game. YUMRAM couldn''t check who made it. Leave it alone if you aren''t sure.'}
                 'NoStop'{'This service tells Windows that it can''t be stopped, and YUMRAM couldn''t check who made it. Leave it alone if you don''t know what it belongs to.'}
-                default{'Not identified yet. Leave it alone until YUMRAM has looked it up, or search the web for it / open its file location to see what it is.'} })}
+                default{ if((& $g 'FileSigned') -eq 'False' -and $risk -ne 'Unknown' -and $cat -notmatch '(?i)^unknown'){$script:YumUnsignedText}else{'Not identified yet. Leave it alone until YUMRAM has looked it up, or search the web for it / open its file location to see what it is.'} } })}
         }
         return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why=$(switch($case){
             'NoStop'{'This service tells Windows that it can''t be stopped. Security programs and drivers often do that. Leave it on if you don''t know what it belongs to.'}
@@ -434,7 +435,7 @@ function Get-YumRecordAdvice {
     if($risk -eq 'Unknown' -or $cat -eq 'Unknown'){ return [pscustomobject]@{Label='Careful';Color='#F87171';Why='Not identified yet. Leave it alone until YUMRAM has looked it up, or search the web for it / open its file location to see what it is.'} }
     # A running program or a service whose file has no valid signature: the maker's name in it is its own word, and so is a guide or a
     # look-up that goes by the name (D-047, rule 3). Not asked yet (an answer saved by an older version) = not said here.
-    if(-not $hand -and $risk -ne 'Protected' -and $advice -ne 'Keep' -and (& $g 'Source') -in 'Process','Service' -and (& $g 'FileSigned') -eq 'False'){ return [pscustomobject]@{Label='Careful';Color='#F87171';Why='Not identified yet. Leave it alone until YUMRAM has looked it up, or search the web for it / open its file location to see what it is.'} }
+    if(-not $hand -and $risk -ne 'Protected' -and $advice -ne 'Keep' -and (& $g 'Source') -in 'Process','Service' -and (& $g 'FileSigned') -eq 'False'){ return [pscustomobject]@{Label='Careful';Color='#F87171';Why=$script:YumUnsignedText} }
     if($case -eq 'GameApp'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='By its name, this is a game or belongs to one. YUMRAM can''t check that. Keep it if you play it or aren''t sure.'} }
     if($case -eq 'OwnApp'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='Windows lets you remove this app, but other apps may need it. Keep it if you use it or aren''t sure.'} }
     if($hand -and $cat -match '(?i)game'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='A game or game launcher. Protected while you play.'} }
