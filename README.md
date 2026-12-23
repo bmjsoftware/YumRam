@@ -151,7 +151,7 @@ We never ask anyone to type a command in a comment, a reply or a message. Comman
 | **Trim, don't kill** | Trimming asks Windows to move a program's idle pages out of RAM. Nothing is closed and nothing is lost; the program pages back in what it needs. |
 | **Available vs Free** | Available = Free + Standby cache. Deep reclaim empties the cache, so Windows' *Free* jumps by GBs — YUMRAM reports the real Available gain and tells you the difference. |
 | **CPU care** | Gentle = Below Normal priority for a background hog. Balanced = also keeps it off some whole cores while you use an app (games: within 1 s) and undoes that if your app did not get more CPU. Strong = Windows Efficiency mode (Idle priority + EcoQoS). Everything is undone when the program calms down. |
-| **Never trimmed** | Windows core processes, security software, drivers, your game, the window you are using, anything unidentified. One exception, only when you press it: Deep reclaim as administrator empties every program's memory once, but not while a game runs. |
+| **Never trimmed** | Windows core processes, security software, drivers, your game, the window you are using, and anything unidentified. One exception, only when you press it: Deep reclaim as administrator empties every program's memory once, also programs with the rule "Never trim this program", but not while a game runs. Nothing is lost; programs can feel slower for a few seconds. |
 | **Never held back** | CPU care never slows down Windows' core processes and services, Microsoft Defender, your game or the program you are using. |
 
 Measured on a Ryzen 7 4800H laptop: a simulated 8-thread game next to a 32-thread background hog ran at

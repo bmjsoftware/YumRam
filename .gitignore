@@ -58,3 +58,48 @@ yumram-results*.json
 results-export*.json
 game-results*.csv
 export.json
+
+# Everything else YUMRAM writes next to itself (the lists OwnFiles, OwnDirs and OwnFilePatterns in Launcher/YumramLauncher.cs;
+# Tests/IgnoreListTest.ps1 fails when one is missing here). Personal: paths, programs, times. .github/check-commit-files.sh
+# stops a commit that has one of them.
+*-last.txt
+*-last.json
+config.damaged-*.json
+config-reset-notice.txt
+YUMRAM.exe.new
+update-unfinished.txt
+update-rollback.json
+update-attempts.json
+update-trusted.json
+cli-request.json
+cli-result.json
+app-update-*.json
+health-known.json
+virustotal-cache.json
+last-*.txt
+scan-list.txt
+scan-request.txt
+shred-request.txt
+play-request.txt
+game-launches.json
+delayed-start.json
+delayed-start.json.bak
+delayed-start-session.txt
+dns-undo.json
+game-power.json
+game-cpu-profiles.json
+game-cpu-state.json
+cpu-profile-test-*.json
+install-choices.json
+ready-after-signin.json
+startup-impact.json
+ransom-paused.txt
+cpu-bench/
+diagnostics/
+.previous-new/
+threat-db.previous/
+threat-db.new/
+Game shortcuts/
+
+# On purpose public: the tips made from the results of three or more PCs.
+!/Community/cpu-community.json
