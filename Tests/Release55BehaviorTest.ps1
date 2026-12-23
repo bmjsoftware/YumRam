@@ -20,7 +20,7 @@ Assert-That ($x.Title -eq 'Google Chrome') 'Friendly title missing.'
 Assert-That ($x.Memory -match '2\.0 GB' -and $x.Memory -match '12 processes' -and $x.Memory -match 'a lot') "Memory sentence wrong: $($x.Memory)"
 Assert-That ($x.Safe -match '^Yes') 'An app should be safe to close.'
 $w=Get-YumProcessExplanation -Name 'csrss' -Description '' -Company '' -Path '' -Kind 'Windows' -Protected $true -MemoryMB 10 -TotalRamGB 16
-Assert-That ($w.Safe -match '^No' -and $w.Yumram -match 'never touches') 'Windows processes must say No / never touched.'
+Assert-That ($w.Safe -match '^No' -and $w.Yumram -match 'Free RAM now leave it alone, and YUMRAM never closes it') 'Windows processes must say No, and that YUMRAM leaves them alone and never closes them.'
 
 # 2. Manual decisions resolve the item; Review Queue does not pin it
 $rec=[pscustomobject]@{Name='x';Risk='Unknown';ResearchStatus='Unknown';ResearchComplete=$false;ResearchConfidence=0}
