@@ -572,8 +572,9 @@ function Invoke-YumMemoryReclaim {
         $listsBefore=Get-YumMemoryListsGB
         $rows=New-Object System.Collections.Generic.List[object]
         $notes=New-Object System.Collections.Generic.List[string]
-        $gameActive=$false
-        try{$s=Get-YumSnapshotCopy;$gameActive=((Get-YumGamePidToProtect -Snapshot $s) -gt 0)}catch{}
+        # Asked again before each step on the whole PC's memory: a game can open while the programs are being trimmed.
+        $seeGame={ if($gameActive){ return $true }; try{ return ((Get-YumGamePidToProtect -Snapshot (Get-YumSnapshotCopy)) -gt 0) }catch{ return $false } }
+        $gameActive=$false; $gameActive=& $seeGame
 
         # 5.3.1 order: low-priority standby -> trim processes (and let them settle) -> Deep only:
         # flush the modified list (turns trimmed dirty pages into Available) -> purge standby ->
@@ -627,6 +628,7 @@ function Invoke-YumMemoryReclaim {
         # pages move to standby, which counts as Available). Previously only Deep did any of this, which
         # is why Deep gained 3-4x more. Deep still alone purges standby and empties every working set.
         $elevated=Test-YumIsElevated
+        $gameActive=& $seeGame
         $assistOk=($elevated -and -not $gameActive -and ($Force -or $Mode -eq 'Deep'))
         if($assistOk -and $(if($script:Yum.Config.Contains('ReclaimSystemFileCache')){[bool]$script:Yum.Config['ReclaimSystemFileCache']}else{$true})){ & $runMemoryArea 'TrimSystemFileCache' 'System file cache' }
         if($assistOk -and [bool]$script:Yum.Config.ReclaimModifiedPageList){ & $runMemoryArea 'FlushModifiedList' 'Changes waiting to be saved' }
@@ -641,11 +643,13 @@ function Invoke-YumMemoryReclaim {
         if(-not $elevated){[void]$notes.Add('YUMRAM isn''t running as administrator, so Windows'' file cache and memory lists were left alone; only programs were trimmed.')}
         # 5.28.4 (#12): never while a game runs (it would read its own files back from disk) - same rule as the file
         # cache trim and the modified-list flush above.
+        $gameActive=& $seeGame
         if($Mode -eq 'Deep' -and [bool]$script:Yum.Config.ReclaimStandbyList){ if($gameActive){ [void]$notes.Add('The cache was kept because a game is running.') }else{ & $runMemoryArea 'PurgeStandby' 'All cache (standby)' } }
 
         # A manual deep reclaim can optionally clear system working sets last.
         # It is intentionally not part of automatic monitoring because it is more
         # likely to cause immediate page faults in active applications.
+        $gameActive=& $seeGame
         if($Mode -eq 'Deep' -and [bool]$script:Yum.Config.ReclaimSystemWorkingSet -and $Force -and -not $gameActive){
             $r2=Invoke-YumNativeMemoryCommand -Command EmptyWorkingSets
             [void]$rows.Add([pscustomobject]@{Type='Memory Area';PID='—';Process='Every program''s memory';BeforeMB='—';AfterMB='—';ReducedMB='—';Action='Emptied every program''s memory';Result=if($r2.Success){'Completed'}else{'Failed'};Reason=$r2.Reason;CPU='—';Score=0})

@@ -6,6 +6,7 @@
 #  1  Free RAM now: which programs it picks. One harmless program, described each time as something else.
 #  2  automatic care: the same, in every mode
 #  3  Free RAM now never uses the step that empties every program's memory; Deep reclaim does, and the texts say so
+#     A game that opens while Deep reclaim works: the steps on the whole PC's memory that are still to come are left out
 #  4  What's running: a protected program is never closed
 # Nothing is trimmed here: only the choice is looked at, and Windows' memory commands are stand-ins.
 $ErrorActionPreference='Stop'
@@ -75,6 +76,16 @@ try{
     Assert-That ($script:Areas.Count -gt 0 -and -not $script:Areas.Contains('EmptyWorkingSets') -and -not $script:Areas.Contains('PurgeStandby')) ('Free RAM now: {0}' -f ($script:Areas -join ','))
     $script:Areas.Clear(); [void](Invoke-YumMemoryReclaim -Mode Deep -Force)
     Assert-That ($script:Areas.Contains('EmptyWorkingSets')) 'Deep reclaim empties every program''s memory. If that ever changes, the texts can promise more again.'
+    # A game opens in the middle: right after the step named here, the next look finds it.
+    $game=[pscustomobject]@{Game=[pscustomobject]@{Detected=$true;ProcessId=$p.Id;ProcessName='made-up'}}
+    function Get-YumSnapshotCopy { if($script:Opened){ $game }else{ $null } }
+    function Invoke-YumReclaimProcessPass { param($Mode,$MinimumWorkingSetMB) if($script:OpensAt -eq 'Programs'){ $script:Opened=$true }; [pscustomobject]@{Rows=@();WorkingSetReducedMB=0.0} }
+    function Invoke-YumNativeMemoryCommand { param($Command) $script:Areas.Add([string]$Command); if($script:OpensAt -eq $Command){ $script:Opened=$true }; [pscustomobject]@{Success=$true;Reason=''} }
+    foreach($c in @('never','EmptyWorkingSets,PurgeStandby',''),@('Programs','','EmptyWorkingSets,PurgeStandby,TrimSystemFileCache,FlushModifiedList'),@('FlushModifiedList','FlushModifiedList','EmptyWorkingSets,PurgeStandby'),@('PurgeStandby','PurgeStandby','EmptyWorkingSets')){
+        $script:OpensAt=$c[0]; $script:Opened=$false; $script:Areas.Clear(); [void](Invoke-YumMemoryReclaim -Mode Deep -Force)
+        foreach($a in @($c[1] -split ',' | Where-Object { $_ })){ Assert-That ($script:Areas.Contains($a)) ('Deep reclaim, a game opens at "{0}": {1} is done.' -f $c[0],$a) }
+        foreach($a in @($c[2] -split ',' | Where-Object { $_ })){ Assert-That (-not $script:Areas.Contains($a)) ('Deep reclaim, a game opens at "{0}": {1} is left out.' -f $c[0],$a) }
+    }
     $read={ param($f) [IO.File]::ReadAllText((Join-Path $repo $f)) }
     Assert-That ((& $read 'UI\Xaml\TopProcesses.xaml') -match 'x:Name="RuleNeverTrim"[^>]*Deep reclaim still empties') 'The "never trim" rule says what Deep reclaim does.'
     Assert-That ((& $read 'UI\Xaml\MemoryReclaim.xaml') -match 'Empties every program''s memory at once' -and (& $read 'UI\Xaml\MemoryReclaim.xaml') -notmatch 'Trims active programs too') 'The Deep reclaim card says what it does.'
