@@ -167,7 +167,7 @@ Measured on a Ryzen 7 4800H laptop: a simulated 8-thread game next to a 32-threa
 
 ## Privacy
 
-- No account, no telemetry. Settings, statistics and learned data stay in the YUMRAM folder.
+- No account, no tracking. YUMRAM keeps settings, statistics and learned data in its own folder. Game results are sent only if you turn on sharing (see below).
 - **Online research** (off unless you turn it on, Settings › Privacy and data): only the name, publisher and product of a
   program YUMRAM cannot identify locally is sent to Bing search; up to 4 trustworthy result pages (e.g. the publisher's site) are then opened to check the answer.
 - **Update check** (every 15 minutes, can be turned off): one request to GitHub's public releases API; an update is downloaded from GitHub only when there is one.
