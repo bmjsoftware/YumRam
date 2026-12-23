@@ -746,9 +746,13 @@ function Get-YumServiceResearch {
         $nameScore=if($Name){Get-YumResearchOverlapFast $nameTok $svc.NameSet}else{0};$pathScore=0
         if($targetFull -and $exeNorm -and $targetFull -eq $exeNorm){$pathScore=100}elseif($targetFull -and $exeNorm -and [IO.Path]::GetDirectoryName($targetFull) -eq [IO.Path]::GetDirectoryName($exeNorm)){$pathScore=85}elseif($Path -and $svc.PathName -and $svc.PathName -like ('*'+$Name+'*')){$pathScore=45}
         $score=[int][math]::Max($nameScore,$pathScore)
-        if($score -ge 30){$folder=Get-YumResearchParentFolderEvidence -Path $exe;[void]$rows.Add([pscustomobject]@{Name=$svc.Name;DisplayName=$svc.DisplayName;PathName=$svc.PathName;ExecutablePath=$exe;ParentFolder=if($folder){$folder.FolderPath}else{''};ParentFolderName=if($folder){$folder.FolderName}else{''};Company=if($folder){$folder.Company}else{''};Product=if($folder){$folder.Product}else{''};Version=if($folder){$folder.Version}else{''};FileHash=if($folder){$folder.FileHash}else{''};StartMode=$svc.StartMode;State=$svc.State;Score=$score;PathMatchScore=$pathScore;ExactPathMatch=($pathScore -ge 100)})}
+        if($score -ge 30){[void]$rows.Add([pscustomobject]@{Svc=$svc;Exe=$exe;Score=$score;PathMatchScore=$pathScore})}
     }
-    @($rows|Sort-Object Score,PathMatchScore -Descending|Select-Object -First 8)
+    # 5.29.3: the eight that count are picked first. Before, the folder of every match was looked at too, and all services in svchost.exe match.
+    foreach($m in @($rows|Sort-Object Score,PathMatchScore -Descending|Select-Object -First 8)){
+        $svc=$m.Svc;$exe=$m.Exe;$folder=Get-YumResearchParentFolderEvidence -Path $exe
+        [pscustomobject]@{Name=$svc.Name;DisplayName=$svc.DisplayName;PathName=$svc.PathName;ExecutablePath=$exe;ParentFolder=if($folder){$folder.FolderPath}else{''};ParentFolderName=if($folder){$folder.FolderName}else{''};Company=if($folder){$folder.Company}else{''};Product=if($folder){$folder.Product}else{''};Version=if($folder){$folder.Version}else{''};FileHash=if($folder){$folder.FileHash}else{''};StartMode=$svc.StartMode;State=$svc.State;Score=$m.Score;PathMatchScore=$m.PathMatchScore;ExactPathMatch=($m.PathMatchScore -ge 100)}
+    }
 }
 function Get-YumResearchEvidenceFingerprint {
     param([object]$FileEvidence,[object]$SignatureEvidence,[object[]]$RegistryEvidence=@(),[object]$WingetEvidence=$null,[object[]]$AppxEvidence=@(),[object]$OnlineEvidence=$null,[object[]]$ServiceEvidence=@())
