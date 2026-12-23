@@ -57,10 +57,13 @@ function Read-Security([string]$Case){
     Say ('{0}: headline "{1}" / "{2}"' -f $Case,$r.Head,$r.Fix); Say ('{0}: Protection card "{1}"' -f $Case,$r.Card)
     Say ('{0}: firewall line: {1}' -f $Case,$(if($fw){'"'+$fw+'"'}else{'NOT THERE'})); Say ('{0}: lines found: {1}' -f $Case,($r.Shown -join ', ')); Save-Picture $Case; return $r
 }
-function Set-Commands([bool]$There){   # the folder with Get-NetFirewallProfile; only its name changes
-    $m=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'; $a=Join-Path $m 'NetSecurity'; $b=Join-Path $m 'NetSecurity-qa'
-    if($There){ if(Test-Path -LiteralPath $b){ Rename-Item -LiteralPath $b -NewName 'NetSecurity' } }
-    else{ [void](Invoke-Native { takeown.exe /f $a /r /a /d y }); [void](Invoke-Native { icacls.exe $a /grant '*S-1-5-32-544:F' /t /q }); Rename-Item -LiteralPath $a -NewName 'NetSecurity-qa' }
+function Set-Commands([bool]$There){   # the one file that makes Get-NetFirewallProfile available; only its name changes
+    $m=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules\NetSecurity'; $a=Join-Path $m 'NetSecurity.psd1'; $b=Join-Path $m 'NetSecurity.psd1.qa'
+    if($There){ if(Test-Path -LiteralPath $b){ Rename-Item -LiteralPath $b -NewName 'NetSecurity.psd1' } }
+    else{
+        foreach($x in $m,$a){ $o=(Invoke-Native { takeown.exe /f $x /a }) -join ' '; $q=(Invoke-Native { icacls.exe $x /grant '*S-1-5-32-544:F' }) -join ' '; Say ('rights on {0}: {1} / {2}' -f (Split-Path $x -Leaf),$o.Trim(),$q.Trim()) }
+        Rename-Item -LiteralPath $a -NewName 'NetSecurity.psd1.qa'
+    }
     Say ('firewall commands there: {0}; firewall service: {1}' -f (Test-Path -LiteralPath $a),(Get-Service MpsSvc).Status)
 }
 
@@ -81,8 +84,8 @@ try{
     elseif(-not $n.Firewall){ Note 'the control failed; SILENT is not judged' }
     else{
         Result 'SILENT-line' ([bool]$x.Firewall) ('no answer about the firewall, the page says about it: {0}' -f $(if($x.Firewall){$x.Firewall}else{'nothing'}))
-        Result 'SILENT-card' ($x.Card -ne 'All on') ('no answer about the firewall, the Protection card says: {0} (with an answer: {1})' -f $x.Card,$n.Card)
-        Result 'SILENT-head' ($x.Head -notmatch '(?i)protected') ('no answer about the firewall, the headline says: {0} (with an answer: {1})' -f $x.Head,$n.Head)
+        Result 'SILENT-card' ($x.Card -ne $n.Card) ('no answer about the firewall, the Protection card says: {0} (with an answer: {1})' -f $x.Card,$n.Card)
+        Result 'SILENT-head' ($x.Head -ne $n.Head -or $x.Fix -ne $n.Fix) ('no answer about the firewall, the headline says: {0} {1} (with an answer: {2} {3})' -f $x.Head,$x.Fix,$n.Head,$n.Fix)
     }
 }catch{ Result 'RUN' $false ('error: '+$_.Exception.Message); try{ Set-Commands $true }catch{} }
 Say ('pictures: {0}; QA looks at each one' -f @(Get-ChildItem $pics).Count); Stop-Yum; Finish
