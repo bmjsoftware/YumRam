@@ -4,8 +4,9 @@
 # Q-131: an open help text can stop the window clock of the published 5.29.0 (Q-021), and then it doesn't hear the new setup
 # asking it to close. GitHub's machines ONLY: it installs, opens and closes YUMRAM and moves the mouse pointer.
 #   a) help text open, clock stopped: the new setup gives up and nothing has changed
-#   b) pointer away, the clock runs again: the same setup works
-#   c) a new 5.29.0, help text open, clock stopped: the setup gives up; then "Exit YUMRAM" from the icon near the clock: the setup works
+#   b) pointer away: 5.29.0 hears the setup's request now, closes by itself, and the same setup works
+#   c) a new 5.29.0, help text open, clock stopped, the setup is asking: a small window of the test appears under the pointer, the
+#      help text closes, and the setup goes through. The pointer itself is not moved. (An idea for the setup, measured first.)
 # How the clock is seen from outside: YUMRAM's window timer takes its own "show the window" signal every second or two. The
 # signal is set here; if it is still there 8 seconds later, no window timer has run.
 param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][string]$Out)
@@ -94,7 +95,17 @@ function Stop-Clock([string]$Case){
     }finally{ $box.Stop=$true; try{ [void]$busy.EndInvoke($h) }catch{}; $busy.Dispose() }
 }
 function Get-Program{ $h=@{}; foreach($f in @(Get-ChildItem -LiteralPath (Join-Path $dir 'App'),(Join-Path $dir 'Core'),(Join-Path $dir 'UI') -Recurse -File)+@(Get-Item -LiteralPath (Join-Path $dir 'YUMRAM.exe'),(Join-Path $dir 'VERSION'))){ $h[$f.FullName]=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash }; return $h }
-function Invoke-NewSetup{ $t=Get-Date; $p=Start-Process -FilePath $NewSetup -ArgumentList '/S','/NoLaunch' -PassThru; $null=$p.Handle; $c=$(if($p.WaitForExit(240000)){ [string]$p.ExitCode }else{ 'no end within 4 minutes' }); Say ('the new setup ran {0:HH:mm:ss} to {1:HH:mm:ss} and ended with {2}' -f $t,(Get-Date),$c); return $c }
+function Invoke-NewSetup([scriptblock]$Meanwhile){
+    $t=Get-Date; $p=Start-Process -FilePath $NewSetup -ArgumentList '/S','/NoLaunch' -PassThru; $null=$p.Handle; if($Meanwhile){ & $Meanwhile $p }
+    $c=$(if($p.WaitForExit(240000)){ [string]$p.ExitCode }else{ 'no end within 4 minutes' }); Say ('the new setup ran {0:HH:mm:ss} to {1:HH:mm:ss} and ended with {2}' -f $t,(Get-Date),$c); return $c
+}
+function Show-SmallWindow($Setup){
+    # 12 seconds after the setup began to ask: a small window under the pointer for 3 seconds. It takes no focus and no click.
+    Start-Sleep 12; if($Setup.HasExited){ Say 'the setup was through before the window was needed'; return }
+    $at=[Windows.Forms.Cursor]::Position; $w=New-Object Windows.Forms.Form; $w.FormBorderStyle='None'; $w.ShowInTaskbar=$false; $w.StartPosition='Manual'; $w.TopMost=$true; $w.Size=New-Object Drawing.Size 260,60; $w.Location=New-Object Drawing.Point ($at.X-20),($at.Y-20)
+    $w.Show(); Save-Picture 'c-window-under-the-pointer'; $s=[Diagnostics.Stopwatch]::StartNew(); while($s.Elapsed.TotalSeconds -lt 3){ [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }; $w.Close(); $w.Dispose(); $now=[Windows.Forms.Cursor]::Position
+    Say ('a small window was under the pointer for 3 s; the pointer moved by {0} points; help text open now: {1}' -f ([Math]::Abs($now.X-$at.X)+[Math]::Abs($now.Y-$at.Y)),[bool]@(Get-HelpTexts).Count)
+}
 function Get-Version{ return ([IO.File]::ReadAllText((Join-Path $dir 'VERSION'))).Trim() }
 function Test-GivesUp([string]$Id){
     $before=Get-Program; $old=@(Get-Yum); $n=@(Get-LogLines).Count; $c=Invoke-NewSetup; Save-Picture "$Id-after-the-setup"
@@ -119,29 +130,17 @@ try{
     if(-not (Stop-Clock 'a')){ Save-Picture 'a-clock-never-stopped'; throw 'a: the clock never stopped, so there is no result' }
     Save-Picture 'a-help-text-open'; Test-GivesUp 'a'
     Result 'a the help text was still holding the clock at the end' (-not (Test-ClockRuns)) 'measured again after the setup'
-    Move-Away; $runs=$false; for($i=1;$i -le 5 -and -not $runs;$i++){ $runs=Test-ClockRuns }; Result 'b pointer away, the clock runs again' $runs ('at measurement {0}' -f ($i-1)); Save-Picture 'b-pointer-away'
+    $t0=Get-Date; Move-Away; $gone=Wait-Until { @(Get-Yum).Count -eq 0 } 60; Save-Picture 'b-pointer-away'; Show-Log 10 'after the pointer moved away'
+    Result 'b pointer away: 5.29.0 hears the request from before and closes by itself' $gone ('{0:N0} s after the pointer moved; nothing opened it again: {1}' -f ((Get-Date)-$t0).TotalSeconds,(-not @(Get-Yum).Count))
     Test-Works 'b'
     foreach($i in Get-Yum){ Stop-Process -Id $i -Force -ErrorAction SilentlyContinue }; Start-Sleep 5
 
     # ---- c, from a fresh 5.29.0
     Move-Away; Remove-Item -LiteralPath $dir -Recurse -Force; Install-Old
     if(-not (Stop-Clock 'c')){ Save-Picture 'c-clock-never-stopped'; throw 'c: the clock never stopped, so there is no result' }
-    Test-GivesUp 'c'
-    # "Exit YUMRAM" from the icon near the clock, with the mouse, as the setup's message says.
-    $root=$A::RootElement; $tray=$root.FindFirst($T::Children,(New-Object Windows.Automation.PropertyCondition($A::ClassNameProperty,'Shell_TrayWnd'))); if($null -eq $tray){ throw 'c: this machine shows no taskbar, so there is no result' }
-    function Get-Icon{ foreach($w in @($root.FindAll($T::Children,[Windows.Automation.Condition]::TrueCondition)) | Where-Object { $_.Current.ClassName -match 'Shell_TrayWnd|NotifyIconOverflowWindow|TopLevelWindowForOverflowXamlIsland' }){ foreach($b in $w.FindAll($T::Descendants,(New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty,[Windows.Automation.ControlType]::Button)))){ if($b.Current.Name -match '^YUMRAM' -and $b.Current.BoundingRectangle.Width -gt 4 -and -not $b.Current.IsOffscreen){ return $b } } }; return $null }
-    $icon=Get-Icon
-    if($null -eq $icon){
-        $more=@($tray.FindAll($T::Descendants,(New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty,[Windows.Automation.ControlType]::Button))) | Where-Object { $_.Current.Name -match 'Chevron|hidden icons' })[0]
-        if($null -ne $more){ $r=$more.Current.BoundingRectangle; Move-To ([int]($r.X+$r.Width/2)) ([int]($r.Y+$r.Height/2)); [Yum.Pointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [Yum.Pointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep 3; $icon=Get-Icon }
-    }
-    if($null -eq $icon){ Save-Picture 'c-no-icon'; throw 'c: the icon near the clock was not found, so there is no result' }
-    $r=$icon.Current.BoundingRectangle; Move-To ([int]($r.X+$r.Width/2)) ([int]($r.Y+$r.Height/2)); [Yum.Pointer]::mouse_event(8,0,0,0,[UIntPtr]::Zero); [Yum.Pointer]::mouse_event(16,0,0,0,[UIntPtr]::Zero); Start-Sleep 3; Save-Picture 'c-menu-of-the-icon'
-    $exit=Find-In $root 'Exit YUMRAM' ([Windows.Automation.ControlType]::MenuItem); if($null -eq $exit){ throw 'c: the menu of the icon was not found, so there is no result' }
-    $r=$exit.Current.BoundingRectangle; Move-To ([int]($r.X+$r.Width/2)) ([int]($r.Y+$r.Height/2)); [Yum.Pointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [Yum.Pointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-    $gone=Wait-Until { @(Get-Yum).Count -eq 0 } 90; Show-Log 8 'after Exit YUMRAM'; Result 'c Exit YUMRAM from the icon closes it' $gone 'clicked with the mouse'
-    Test-Works 'c'
+    $c=Invoke-NewSetup { param($p) Show-SmallWindow $p }; Show-Log 8 'after the setup'
+    Result 'c a window under the pointer: the setup goes through at the first try' ($c -eq '0' -and (Get-Version) -eq $new5) ('exit {0}; version there {1}' -f $c,(Get-Version))
 }catch{ $script:Bad++; Say ('NO RESULT: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Show-Log 12 'at that moment' }
 finally{ foreach($i in Get-Yum){ Stop-Process -Id $i -Force -ErrorAction SilentlyContinue } }
-Say ('SUMMARY: {0} of 8 checks ran, {1} not passed' -f $script:Ran.Count,$script:Bad)
-if($script:Bad -or $script:Ran.Count -ne 8){ exit 1 }; exit 0
+Say ('SUMMARY: {0} of 6 checks ran, {1} not passed' -f $script:Ran.Count,$script:Bad)
+if($script:Bad -or $script:Ran.Count -ne 6){ exit 1 }; exit 0
