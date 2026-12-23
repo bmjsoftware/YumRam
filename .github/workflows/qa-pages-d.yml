@@ -1,0 +1,60 @@
+# YUMRAM QA (23 Dec 2026): group A lines whose fix nobody had seen on a screen yet: 46, 58, 86.
+# The published 5.29.0 is the control. Every file is made up; the VPN is two tunnels on one machine.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 5 machines.
+name: qa-pages-d
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/pages-d' ]
+permissions:
+  contents: read
+env:
+  APP_COMMIT: 087eb092079a3ed88b025bd854d51da4de890b7c
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: bloat arm, os: windows-11-arm, run: Bloat, which: both }
+          - { name: bloat 2025, os: windows-2025, run: Bloat, which: both }
+          - { name: vpn, os: windows-2025, run: Vpn, which: both }
+          - { name: update old, os: windows-2025, run: Update, which: old }
+          - { name: update new, os: windows-2025, run: Update, which: new }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.APP_COMMIT }}
+          path: app293
+      - name: Build the setup from that commit
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File app293\Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\build"
+          if($LASTEXITCODE){ throw 'the build failed' }
+          $v=([IO.File]::ReadAllText('app293\VERSION')).Trim(); $s=Join-Path $env:RUNNER_TEMP "build\YUMRAM-Setup-$v.exe"
+          if(-not (Test-Path -LiteralPath $s)){ throw 'no setup after the build' }
+          "SETUP=$s" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
+      - name: On the pages, published 5.29.0, then the new version over it
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/PagesD.ps1 -Out "$env:RUNNER_TEMP/qa" -Do ${{ matrix.run }} -Which ${{ matrix.which }}
+          exit $LASTEXITCODE
+      - name: Keep the pictures and text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pages-d-${{ matrix.run }}-${{ matrix.which }}-${{ matrix.os }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/pictures/*.png
+            ${{ runner.temp }}/qa/*.txt
