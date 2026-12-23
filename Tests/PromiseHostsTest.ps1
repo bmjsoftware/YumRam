@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
-# D-041 (CEO, 5.29.3): "The privacy policy lists every one, what it contacts and what is sent." Tests\promises.txt names this test.
+# D-041 (CEO, 5.29.3): the addresses in the code and the privacy page. Tests\promises.txt names this test; see Tests\OnlinePlacesTest.ps1 too.
 #  1  Every internet address in the code is on one of the two lists below. A new one fails here: put it on the privacy page
 #     (bmjsoftware.github.io/privacy.html) FIRST, then on the list. The lists were compared with the page on 22 Dec 2026.
 #  2  An address that is only ever opened in the browser is not contacted by YUMRAM itself.

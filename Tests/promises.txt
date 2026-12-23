@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 22
+# Without a test, at most: 20
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -271,9 +271,9 @@ PromiseNetworkTest | UI/Xaml/About.xaml | Never at start-up; nothing is sent any
 PromiseHostsTest [An address that is on no list. Put it on the privacy page first] | UI/Xaml/About.xaml | No tracking, analytics or ads.
 PromiseNetworkTest | UI/Xaml/About.xaml | Nothing about you or your PC is sent.
 no promise | UI/Xaml/About.xaml | What goes online and why
-? | UI/Xaml/About.xaml | YUMRAM goes online only for features that need it, each with its own switch or only when you click it.
+OnlinePlacesTest | UI/Xaml/About.xaml | a few by themselves, such as the checks for updates, and others only when you use them.
 ReportCheckTest | UI/Xaml/About.xaml | You check it before it is sent
-PromiseHostsTest | UI/Xaml/About.xaml | https://bmjsoftware.github.io/privacy.html - every network feature, who it contacts and what is sent.
+OnlinePlacesTest | UI/Xaml/About.xaml | https://bmjsoftware.github.io/privacy.html - what YUMRAM goes online for, who it contacts and what we know about what is sent.
 ContextMenuTest | UI/Xaml/ContextMenu.xaml | Turn off what you never use - nothing is deleted, only your account changes, and Turn on brings it back.
 PromisesKeptTest | UI/Xaml/Diagnostics.xaml | Crash dump files are listed by name only - never included.
 LookRemovesNothingTest [only opens the folder.] | UI/Xaml/DiskCleanup.xaml | Opening the folder deletes nothing.
@@ -303,7 +303,7 @@ ProcessRightsTest [The button says what is left out.] | UI/Xaml/Security.xaml | 
 PromiseNetworkTest | UI/Xaml/Settings.xaml | Asks GitHub for the latest release; nothing about you or your PC is sent.
 no promise | UI/Xaml/Settings.xaml | Below this nothing is changed.
 PromiseTrimTest | UI/Xaml/Settings.xaml | By itself it never takes memory from Windows, security software, drivers, your game or the app you are using.
-? | UI/Xaml/Settings.xaml | Each feature that goes online has its own switch below, and each one does only what its text says.
+OnlinePlacesTest | UI/Xaml/Settings.xaml | a few by themselves, such as the checks for updates, and others only when you use them.
 PromiseAskTest | UI/Xaml/Settings.xaml | Never - start without administrator
 GameDetectionOffTest | UI/Xaml/Settings.xaml | Never trim the active game
 PromiseMoreTest | UI/Xaml/Settings.xaml | Never while you play; your settings are kept.
@@ -313,7 +313,7 @@ PromiseNetworkTest | UI/Xaml/Settings.xaml | Once a week it also downloads a pub
 Release58CpuBalanceTest | UI/Xaml/Settings.xaml | Programs CPU balance never holds back
 DataPlacesTest [YUMRAM keeps its data in the YUMRAM folder, the VPN in ProgramData] | UI/Xaml/Settings.xaml | Settings, logs, statistics and learned data are kept in the YUMRAM folder on this PC.
 Release58CpuBalanceTest | UI/Xaml/Settings.xaml | The app you are using, your game, Windows and services are never touched.
-PromiseHostsTest | UI/Xaml/Settings.xaml | The privacy policy lists every one, what it contacts and what is sent.
+OnlinePlacesTest | UI/Xaml/Settings.xaml | The privacy policy says more about them.
 VirusTotalTest | UI/Xaml/Settings.xaml | Then, after each scan, YUMRAM sends only the SHA-256 fingerprint of up to 8 flagged files (never the file, its name or its path) and takes off the list the ones about 70 antivirus engines all call clean.
 UpdatesAskFirstTest [Looking for updates installs nothing.] | UI/Xaml/Settings.xaml | This check itself installs nothing.
 UpdatesAskFirstTest [Switched off, YUMRAM asks for no updates by itself] | UI/Xaml/Settings.xaml | When off, YUMRAM asks only when you open Updates or Health check.
