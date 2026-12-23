@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 6
+# Without a test, at most: 3
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -94,7 +94,7 @@ VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/Se
 no promise | Core/Security.ps1 | Keep the recovery key somewhere safe.
 Release526Test | Core/Security.ps1 | YUMRAM reads Windows' own list of programs on this computer that wait for connections - it never contacts or probes other computers.{0}{0}Listening on this PC:{0}{1}{0}{0}Games, Steam, Spotify and sharing apps do this for local features (Steam downloads from your other PCs, casting).
 NoAccountTest [No account is needed for it] | Core/Security.ps1 | YUMRAM's own antivirus is built in and free, with no account:
-? | Core/Security.ps1 | the Windows drive is encrypted, which helps keep your files private if the PC is stolen.
+no promise | Core/Security.ps1 | the Windows drive is encrypted, which helps keep your files private if the PC is stolen.
 Release57StartupTest | Core/Startup.ps1 | Probably safe to turn off if you do not need it the moment you sign in.
 no promise | Core/StartupDelay.ps1 | // From this run's own process handle, so it is always this program, never a later one with the same id.
 no promise | Core/StartupDelay.ps1 | // ends exactly the processes in this job - never processes picked by a parent process id, which Windows can give to
@@ -225,13 +225,13 @@ QuarantineSafetyTest | UI/SecurityPage.ps1 | If you do not know where it came fr
 FileGuardTest | UI/SecurityPage.ps1 | Known malware (an exact fingerprint match) goes straight to quarantine, where you can put it back; anything else the scanner finds is shown here with a Quarantine button.
 no promise | UI/SecurityPage.ps1 | Not found" there means nobody has uploaded this exact file yet.
 Release5275Test | UI/SecurityPage.ps1 | Only if one of them blocks a program you need, Undo the boost switches off just these extra protections, back to how they were before.
-? | UI/SecurityPage.ps1 | Press Connect - it's free, with no account.
+NoAccountTest [No window asks for a name, an e-mail address or a password], PromiseNetworkTest [Nothing that names this person or this PC] | UI/SecurityPage.ps1 | Press Connect - it's free, with no account.
 BrokenChecksTest | UI/SecurityPage.ps1 | Protected - a few things to look at
 VpnReachTest,VpnPageTruthTest | UI/SecurityPage.ps1 | Protected by your VPN app
 QuarantineSafetyTest | UI/SecurityPage.ps1 | Quarantine (you can put it back later).
 DnsUndoTest | UI/SecurityPage.ps1 | That DNS change is already undone.
 VpnAdminSafetyTest | UI/SecurityPage.ps1 | The config (with its private key) is kept where only administrators can read it, and from then on Connect / Disconnect is one click with no prompt - you never need the file again.
-? | UI/SecurityPage.ps1 | The kill switch keeps blocking - press Turn VPN off for internet without the VPN.
+VpnAround5293 [none of the attempts left through the network card] | UI/SecurityPage.ps1 | The kill switch keeps blocking - press Turn VPN off for internet without the VPN.
 VpnAround5293 [none of the attempts left through the network card] | UI/SecurityPage.ps1 | The kill switch keeps blocking, so programs can't open new connections around the VPN.
 Release57StartupTest | UI/SecurityPage.ps1 | Turn it off in Startup apps (reversible), then scan the file with YUMRAM (Scan a folder).
 DnsUndoTest | UI/SecurityPage.ps1 | Undo puts back exactly what you have now ({3}).
