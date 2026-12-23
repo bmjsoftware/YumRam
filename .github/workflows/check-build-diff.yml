@@ -1,0 +1,21 @@
+# One-off, never merged (Q-131): do two builds of this commit give the same files?
+name: check-build-diff
+on:
+  push:
+    branches: ['pr/check-build-diff']
+permissions:
+  contents: read
+jobs:
+  diff:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\oneoff\launcher-diff.ps1 -Repo $env:GITHUB_WORKSPACE
