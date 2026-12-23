@@ -31,7 +31,7 @@ $script:YumSecurityVpnApps=@(
 # 5.28.7: YUMRAM's own protection and VPN are what the page offers - no other products or their websites.
 $script:YumSecurityAdvice=[ordered]@{
     Antivirus='YUMRAM''s own antivirus is built in and free, with no account: new files are checked as they arrive (Downloads, desktop, temporary and startup folders), programs are checked within a few seconds of starting (during a game, once it closes), the virus scanner uses a threat database updated every day, and the ransomware guard pauses a program that starts locking your files. Microsoft Defender, built into Windows, can keep running next to it.'
-    Vpn='A VPN encrypts the internet traffic that goes through it, so others on a public Wi-Fi and your internet provider can''t read it. YUMRAM has its own free VPN - no account, no data cap - on the VPN page: one click connects.'
+    Vpn='A VPN encrypts the internet traffic that goes through it, so others on a public Wi-Fi and your internet provider can''t read it. YUMRAM has its own free VPN on the VPN page: one click connects, with no account.'
 }
 function New-YumSecurityRow {
     param([string]$Area,[string]$Name,[string]$State,[string]$Text,[string]$Advice='',[string]$Action='',[string]$ActionText='',$Data=$null,[string]$StateText='',[switch]$NotMade)

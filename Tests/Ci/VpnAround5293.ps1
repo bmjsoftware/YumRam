@@ -118,15 +118,27 @@ function Test-Ipv6Itself([string]$Address){
 function Get-Asked($Rec,[string]$What){ return @($Rec.Sent | Where-Object { $_.Kind -eq 'icmp' -and $_.What -match $What }).Count }
 function Test-Seen($Rec,$Try){ return @($Rec.Sent | Where-Object { $_.To -eq $Try[1] }).Count }
 
+# ---- two ports that are free right now, for IPv4 and IPv6. Windows keeps some blocks of ports for itself, and a VPN file with one of
+# those can't connect (Q-134, a test of its own). QA: the numbers go into the log; without two free ones there is no result.
+function Get-FreePorts{
+    $got=@(); $held=@()
+    try{
+        for($i=0;$i -lt 40 -and $got.Count -lt 2;$i++){
+            $x=$null; $y=$null
+            try{ $x=New-Object Net.Sockets.UdpClient (New-Object Net.IPEndPoint ([Net.IPAddress]::Any),0); $held+=$x; $p=([Net.IPEndPoint]$x.Client.LocalEndPoint).Port; $y=New-Object Net.Sockets.UdpClient (New-Object Net.IPEndPoint ([Net.IPAddress]::IPv6Any),$p); $held+=$y; $got+=$p }catch{}
+        }
+    }finally{ foreach($h in $held){ $h.Close() } }
+    return $got
+}
 # ---- the two tunnels, added by YUMRAM's own code in a process of its own. Keys are made there and never printed.
 $add=Join-Path $Out 'tunnels.ps1'
 [IO.File]::WriteAllText($add,@'
-param([string]$Root,[string]$Work,[string]$Full,[string]$Server,[string]$Kind)
+param([string]$Root,[string]$Work,[string]$Full,[string]$Server,[string]$Kind,[int]$PortFull,[int]$PortServer)
 $ErrorActionPreference="Stop"; . (Join-Path $Root "App\Bootstrap.ps1"); Initialize-YumConfig
 $a=New-YumWgKeyPair; $b=New-YumWgKeyPair
 $six=($Kind -eq "with6"); $a6=$(if($six){", fd77::2/128"}else{""}); $all6=$(if($six){", ::/0"}else{""}); $s6=$(if($six){", fd77::1/128"}else{""})
-$ca="[Interface]`nPrivateKey = $($a.Private)`nAddress = 10.77.1.2/32$a6`nDNS = 10.77.2.1`nListenPort = 51902`n`n[Peer]`nPublicKey = $($b.Public)`nAllowedIPs = 0.0.0.0/0$all6`nEndpoint = 127.0.0.1:51901`nPersistentKeepalive = 15`n"
-$cb="[Interface]`nPrivateKey = $($b.Private)`nAddress = 10.77.2.1/32$s6`nListenPort = 51901`n`n[Peer]`nPublicKey = $($a.Public)`nAllowedIPs = 10.77.1.2/32$a6`nEndpoint = 127.0.0.1:51902`nPersistentKeepalive = 15`n"
+$ca="[Interface]`nPrivateKey = $($a.Private)`nAddress = 10.77.1.2/32$a6`nDNS = 10.77.2.1`nListenPort = $PortFull`n`n[Peer]`nPublicKey = $($b.Public)`nAllowedIPs = 0.0.0.0/0$all6`nEndpoint = 127.0.0.1:$PortServer`nPersistentKeepalive = 15`n"
+$cb="[Interface]`nPrivateKey = $($b.Private)`nAddress = 10.77.2.1/32$s6`nListenPort = $PortServer`n`n[Peer]`nPublicKey = $($a.Public)`nAllowedIPs = 10.77.1.2/32$a6`nEndpoint = 127.0.0.1:$PortFull`nPersistentKeepalive = 15`n"
 # both at the same time: a tunnel without an answer gives up after 22 s, and only the other one can answer it
 $j1=Start-YumWireGuardAdd -Path (Join-Path $Work ($Server+".conf")) -Text $cb
 for($i=0;$i -lt 360;$i++){ if([string](Get-Service -Name ("YumTunnel`$"+$j1.Name) -ErrorAction SilentlyContinue | ForEach-Object { $_.Status }) -eq "Running" -or $null -ne (Read-YumVpnAdminResult -Job $j1.Job)){ break }; Start-Sleep -Milliseconds 500 }
@@ -158,7 +170,8 @@ try{
     $works=0; foreach($x in $olds){ try{ $x.S.Write($ask,0,$ask.Length); if($x.S.Read($buf,0,4096) -gt 0){ $works++ } }catch{} }; Say ('connections from before the VPN that work: {0} of 12' -f $works); if($works -lt 12){ throw 'the old connections do not work here; nothing is judged' }
 
     $helper=Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$rp`"",'-Eng',"`"$eng`"",'-Full',$full,'-Mark',"`"$mark`""
-    foreach($l in @(Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $add -Root $repoRoot -Work $Out -Full 'around-full' -Server 'around-server' -Kind $Kind })){ if($l -match '^ADD |rror'){ Say $l } }
+    $ports=@(Get-FreePorts); if($ports.Count -ne 2){ throw 'NO RESULT: no two free ports on this machine, so there is no VPN to test' }; Say ('ports: VPN {0}, server {1}' -f $ports[0],$ports[1])
+    foreach($l in @(Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $add -Root $repoRoot -Work $Out -Full 'around-full' -Server 'around-server' -Kind $Kind -PortFull $ports[0] -PortServer $ports[1] })){ if($l -match '^ADD |rror'){ Say $l } }
     for($i=0;$i -lt 20 -and -not ((Get-Engine $full) -match 'Connected' -and (Get-Engine $srv) -match 'Connected');$i++){ Start-Sleep 2 }
     $on=((Get-Engine $full) -match 'Running.*Connected'); Say ('full: {0}; server: {1}' -f (Get-Engine $full),(Get-Engine $srv))
     if(-not $on){ throw 'the VPN did not connect on this machine; nothing is judged' }

@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 10
+# Without a test, at most: 6
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -92,7 +92,6 @@ PromiseTrimTest | Core/Scanner.ps1 | Hardware parts are protected; extras like a
 # The next sentence rests on WireGuard's documentation (it encrypts what goes through the tunnel), not measured by us (QA, 23 Dec 2026).
 VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/Security.ps1 | A VPN encrypts the internet traffic that goes through it, so others on a public Wi-Fi and your internet provider can't read it.
 no promise | Core/Security.ps1 | Keep the recovery key somewhere safe.
-? | Core/Security.ps1 | YUMRAM has its own free VPN - no account, no data cap - on the VPN page:
 Release526Test | Core/Security.ps1 | YUMRAM reads Windows' own list of programs on this computer that wait for connections - it never contacts or probes other computers.{0}{0}Listening on this PC:{0}{1}{0}{0}Games, Steam, Spotify and sharing apps do this for local features (Steam downloads from your other PCs, casting).
 NoAccountTest [No account is needed for it] | Core/Security.ps1 | YUMRAM's own antivirus is built in and free, with no account:
 ? | Core/Security.ps1 | the Windows drive is encrypted, which helps keep your files private if the PC is stolen.
@@ -116,8 +115,6 @@ no promise | Core/WindowsBloat.ps1 | Nothing to undo for "{0}":
 no promise | Core/WindowsBloat.ps1 | Starts with Windows even if you never use offline maps.
 no promise | Core/WindowsBloat.ps1 | chats and files that were kept on this PC
 no promise | Core/WindowsBloat.ps1 | files and settings it kept on this PC
-VpnAround5293 [none of the attempts left through the network card], VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/WireGuard.ps1 | Everything this PC sends to the internet is encrypted.
-? | Core/WireGuard.ps1 | Free, no account, no data limit.
 VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/WireGuard.ps1 | What goes through this VPN is encrypted.
 PromiseNetworkTest | Core/WireGuard.ps1 | YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent.
 VpnAdminSafetyTest | Core/WireGuard.ps1 | YUMRAM's folder in ProgramData was made by another program and could not be made safe, so nothing was done.
@@ -162,7 +159,6 @@ VpnTermsTest [YUMRAM registers this PC only after Yes to Cloudflare] | README.md
 Release58CpuBalanceTest | README.md | YUMRAM never touches the game process; it only lowers background programs.
 PromiseMoreTest | README.md | Yes, it is safe, and no data is lost.
 PromiseAskTest | README.md | asking* (set up once; Windows asks again only if YUMRAM has to repair it) or *Never*.
-? | README.md | one click, no account, no config file, no data limit.
 PromiseAskTest | README.md | program YUMRAM cannot identify locally is sent to Bing search; up to 4 trustworthy result pages (e.g.
 PromiseTrimTest | README.md | there by trimming only idle, identified programs — never what you are using, never your game.
 ? | README.md | while the VPN is connected, programs can't open new connections to the internet outside it (your home network, like printers, still works; in 5.29.0, pings to IPv6 addresses can still get out, see [#158]), and DNS lookups go only to the VPN's DNS servers.
@@ -226,7 +222,6 @@ VirusTotalTest | UI/SecurityPage.ps1 | Asking VirusTotal about {0}… (only its 
 QuarantineSafetyTest | UI/SecurityPage.ps1 | Delete it for good, or put it back if you are sure it is a false alarm (check it at virustotal.com first).
 no promise | UI/SecurityPage.ps1 | Delete this file for good?
 QuarantineSafetyTest | UI/SecurityPage.ps1 | If you do not know where it came from, move it to quarantine (you can put it back).
-? | UI/SecurityPage.ps1 | It runs on Cloudflare WARP (free, no account, no data limit).
 FileGuardTest | UI/SecurityPage.ps1 | Known malware (an exact fingerprint match) goes straight to quarantine, where you can put it back; anything else the scanner finds is shown here with a Quarantine button.
 no promise | UI/SecurityPage.ps1 | Not found" there means nobody has uploaded this exact file yet.
 Release5275Test | UI/SecurityPage.ps1 | Only if one of them blocks a program you need, Undo the boost switches off just these extra protections, back to how they were before.
@@ -316,7 +311,7 @@ Release58CpuBalanceTest | UI/Xaml/Settings.xaml | The app you are using, your ga
 OnlinePlacesTest | UI/Xaml/Settings.xaml | The privacy policy says more about them.
 VirusTotalTest | UI/Xaml/Settings.xaml | Then, after each scan, YUMRAM sends only the SHA-256 fingerprint of up to 8 flagged files (never the file, its name or its path) and takes off the list the ones about 70 antivirus engines all call clean.
 UpdatesAskFirstTest [Looking for updates installs nothing.] | UI/Xaml/Settings.xaml | This check itself installs nothing.
-UpdatesAskFirstTest [Switched off, YUMRAM asks for no updates by itself] | UI/Xaml/Settings.xaml | When off, YUMRAM asks only when you use the Updates or Health check page, or if you turned on "Update automatically while I'm away" on the Updates page.
+UpdatesAskFirstTest [Switched off, YUMRAM asks for no updates by itself], UpdatesAskFirstTest [With the check switched off, only] | UI/Xaml/Settings.xaml | When off, YUMRAM asks only when you use the Updates or Health check page, or if you turned on "Update automatically while I'm away" on the Updates page.
 PromisesKeptTest | UI/Xaml/Settings.xaml | They are asked to close, never killed.
 no promise | UI/Xaml/Settings.xaml | What goes online, local data
 OneShareSwitchTest,CommunityGamesTest | UI/Xaml/Settings.xaml | When you tick it, YUMRAM shows the exact text first; once you say yes, new results are sent by themselves after each game, privately to the YUMRAM results server, and only combined numbers from 3 or more PCs are ever published.
@@ -334,3 +329,9 @@ VirusTotalTest [The VirusTotal key is sealed by Windows for this account only.] 
 VirusTotalTest | UI/Xaml/VirusTotalKey.xaml | Only the file's fingerprint (SHA-256) is sent - never the file, its name or where it is.
 WindowsBloatTest | UI/Xaml/WindowsBloat.xaml | Settings can be undone; apps come from the Microsoft Store again, without what was saved in them.
 WindowsBloatTest | UI/Xaml/WindowsBloat.xaml | The Store, Edge, Windows Update and Defender are never removed.
+NoAccountTest [No window asks for a name, an e-mail address or a password], PromiseNetworkTest [Nothing that names this person or this PC] | Core/Security.ps1 | one click connects, with no account.
+VpnAround5293 [none of the attempts left through the network card], VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/WireGuard.ps1 | New connections to the internet go through this VPN and are encrypted.
+VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/WireGuard.ps1 | encrypts what this PC sends to the internet, so the Wi-Fi owner and your internet provider can't read it.
+VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | UI/Xaml/Vpn.xaml | A VPN encrypts the internet traffic that goes through it, so the Wi-Fi owner and your internet provider can't read it, and websites see the VPN's address instead of yours.
+NoAccountTest [No window asks for a name, an e-mail address or a password], PromiseNetworkTest [Nothing that names this person or this PC] | README.md | one click, no account, no config file.
+NoAccountTest [No window asks for a name, an e-mail address or a password], PromiseNetworkTest [Nothing that names this person or this PC] | UI/SecurityPage.ps1 | It runs on Cloudflare WARP (free, no account).

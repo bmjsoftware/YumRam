@@ -136,10 +136,10 @@ function Update-YumVpnHero {
         $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource('Brand')
         $ui.HeroAct.Content='Disconnect'; $ui.HeroAct.Tag=$on[0]; $ui.HeroAct.Visibility='Visible'
     } elseif($on.Count){
-        $reach=Get-YumTunnelReach -Tunnel $on[0].Data   # 5.29.3 (Q-044)
-        $ui.SumState.Text=$(if($reach -eq 'Part'){'Connected for part of your traffic - {0}'}else{'Connected - {0}'}) -f ([string]$on[0].Name -replace '^VPN tunnel: ','')
-        $ui.SumFix.Text=(((Get-YumTunnelReachText -Reach $reach)+' '+(Get-YumVpnOldEngineText -Tunnel $on[0].Data)).Trim())   # 5.29.3 (Q-127)
-        $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource($(if($reach -eq 'All'){'Success'}else{'Brand'}))
+        $reach=Get-YumTunnelReach -Tunnel $on[0].Data; $old=Get-YumVpnOldEngineText -Tunnel $on[0].Data   # 5.29.3 (Q-044, Q-127)
+        $ui.SumState.Text=$(if($old){'Connected, update needed - {0}'}elseif($reach -eq 'Part'){'Connected for part of your traffic - {0}'}else{'Connected - {0}'}) -f ([string]$on[0].Name -replace '^VPN tunnel: ','')
+        $ui.SumFix.Text=(((Get-YumTunnelReachText -Reach $reach)+' '+$old).Trim())
+        $ui.HeroIcon.Foreground=$ui.SumState.TryFindResource($(if($reach -eq 'All' -and -not $old){'Success'}else{'Brand'}))
         $ui.HeroAct.Content='Disconnect'; $ui.HeroAct.Tag=$on[0]; $ui.HeroAct.Visibility='Visible'
     } elseif($null -ne ($block=Get-YumVpnBlockRow -WgRows $wg)){
         $ui.SumState.Text='An internet block is left'
@@ -230,14 +230,14 @@ function Update-YumVpnSimple {
         if(Test-YumVpnRepairNeeded -Tunnel $on[0].Row.Data){ $ui.BigSub.Text='This free VPN needs a new key. Press Repair VPN: YUMRAM''s VPN part gets one straight from Cloudflare, outside the VPN, while the kill switch keeps blocking other programs (Windows asks for permission once). Or turn the VPN off for internet without it.'; $ui.BigPowerText.Text='Repair VPN' }   # 5.28.9 (A1)
     } elseif($on.Count){
         $ui.BigPowerText.Text='Disconnect'
-        $reach=Get-YumTunnelReach -Tunnel $on[0].Row.Data; $waiting=([string]$on[0].Row.StateText -eq 'Connecting')
-        if($reach -eq 'All' -and -not $waiting){ $ui.BigPower.Background=$ui.BigState.TryFindResource('Success'); $ui.BigPower.Foreground=$ui.BigState.TryFindResource('Bg') }
+        $reach=Get-YumTunnelReach -Tunnel $on[0].Row.Data; $old=Get-YumVpnOldEngineText -Tunnel $on[0].Row.Data; $waiting=([string]$on[0].Row.StateText -eq 'Connecting')
+        if($reach -eq 'All' -and -not $old -and -not $waiting){ $ui.BigPower.Background=$ui.BigState.TryFindResource('Success'); $ui.BigPower.Foreground=$ui.BigState.TryFindResource('Bg') }
         else{ $ui.BigPower.Background=$ui.BigState.TryFindResource('Accent'); $ui.BigPower.Foreground=(Get-YumBrush '#FFFFFE') }   # not green: green means protected
         if($waiting){ $ui.BigState.Text='Connecting'+[char]0x2026; $ui.BigSub.Text=[string]$on[0].Row.Text }   # 5.29.3 (Q-045): see Update-YumVpnHero
         else{
-            # 5.29.3 (Q-044): "protected" only when everything goes through the VPN.
-            $ui.BigState.Text=$(switch($reach){ 'All'{'You''re protected'}; 'Part'{'Connected for part of your traffic'}; default{'Connected'} })
-            $ui.BigSub.Text=(('Connected: {0}. {1} {2}' -f $on[0].Label,(Get-YumTunnelReachText -Reach $reach),(Get-YumVpnOldEngineText -Tunnel $on[0].Row.Data)).Trim())
+            # 5.29.3 (Q-044): "protected" only when everything goes through the VPN. Q-127 (QA): not above "can go past the VPN" either.
+            $ui.BigState.Text=$(if($old){'Connected, update needed'}else{switch($reach){ 'All'{'You''re protected'}; 'Part'{'Connected for part of your traffic'}; default{'Connected'} }})
+            $ui.BigSub.Text=(('Connected: {0}. {1} {2}' -f $on[0].Label,(Get-YumTunnelReachText -Reach $reach),$old).Trim())
         }
     } elseif($null -ne $block -and -not $State['WgConnectingNow']){
         # 5.29.3 (Q-048, QA): this view said "Press Connect" while the block kept every website from loading.
@@ -992,7 +992,7 @@ function Invoke-YumSecurityAction {
             'wgadd' { Select-YumVpnConfigFile -State $State }
             'warpon' {
                 # 5.27.6: the free built-in VPN. The user accepts Cloudflare's terms here (YUMRAM never does it for them).
-                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Turn on YUMRAM's free VPN?`n`nIt runs on Cloudflare WARP (free, no account, no data limit). YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent.`n`nBy pressing Yes you accept Cloudflare's terms and privacy policy:`n{0}`n{1}`n`nThen Windows asks for administrator permission once.{2}" -f $script:YumWarpTermsUrl,$script:YumWarpPrivacyUrl,$(if(Test-YumVpnGameRunning){"`n`nA game is running - connecting changes this PC's internet address and online games will disconnect."}else{''})),'YUMRAM - free VPN',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question)
+                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Turn on YUMRAM's free VPN?`n`nIt runs on Cloudflare WARP (free, no account). YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent.`n`nBy pressing Yes you accept Cloudflare's terms and privacy policy:`n{0}`n{1}`n`nThen Windows asks for administrator permission once.{2}" -f $script:YumWarpTermsUrl,$script:YumWarpPrivacyUrl,$(if(Test-YumVpnGameRunning){"`n`nA game is running - connecting changes this PC's internet address and online games will disconnect."}else{''})),'YUMRAM - free VPN',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question)
                 if($ans -ne [System.Windows.MessageBoxResult]::Yes){ return }
                 $ui.Details.Text='Setting up your free VPN…'
                 Start-YumSecurityJob -State $State -Work { param($a) try{ [pscustomobject]@{Conf=(New-YumWarpConfig);Error=''} }catch{ [pscustomobject]@{Conf=$null;Error=(ConvertTo-YumPlainError $_)} } } -Done { param($st,$res)

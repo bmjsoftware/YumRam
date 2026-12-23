@@ -23,7 +23,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="VPN" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="A VPN encrypts everything this PC sends to the internet, so the Wi-Fi owner and your internet provider cannot see which sites you use, and websites see the VPN's address instead of yours. YUMRAM's free VPN runs on Cloudflare WARP (fast, nearest location); a WireGuard file from any VPN provider works too." ToolTipService.ShowDuration="60000"><Run Text="Free VPN, your tunnels and this network."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="A VPN encrypts the internet traffic that goes through it, so the Wi-Fi owner and your internet provider can't read it, and websites see the VPN's address instead of yours. YUMRAM's free VPN runs on Cloudflare WARP (fast, nearest location); a WireGuard file from any VPN provider works too." ToolTipService.ShowDuration="60000"><Run Text="Free VPN, your tunnels and this network."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
     <!-- 5.30.0 (owner report): the page's own loading bar, in the strip under the header (UI\Shell.ps1 Update-YumPageBusyUi). -->

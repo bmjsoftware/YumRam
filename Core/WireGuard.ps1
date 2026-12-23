@@ -276,7 +276,7 @@ function Get-YumTunnelReachText {
     # The sentence under "connected" on the VPN page, for each answer of Get-YumTunnelReach.
     param([string]$Reach)
     switch($Reach){
-        'All' { 'Everything this PC sends to the internet is encrypted. Websites see the VPN''s address, not yours.' }
+        'All' { 'New connections to the internet go through this VPN and are encrypted. Websites see the VPN''s address, not yours.' }
         'Part' { 'Only traffic to this VPN''s own network (for example work or home) goes through it. Everything else, usually websites too, uses your normal connection.' }
         default { 'What goes through this VPN is encrypted. YUMRAM can''t tell whether everything does, so some traffic may go around it.' }
     }
@@ -794,7 +794,7 @@ function New-YumWireGuardRows {
     } }catch{}
     # 5.27.6: the free built-in VPN - one click, no account, no file (Cloudflare WARP through YUMRAM's own engine).
     if($own -and -not @($tunnels | Where-Object { Test-YumWarpTunnel $_ }).Count){
-        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Free VPN (built into YUMRAM)' -State $(if($tunnels.Count){'Info'}else{'Warning'}) -Text 'One click: encrypts everything this PC sends to the internet, so the Wi-Fi owner and your internet provider cannot see what you do. Free, no account, no data limit.' -Advice ('Runs on Cloudflare WARP, a free service from Cloudflare, through YUMRAM''s own VPN engine with the kill switch and DNS leak blocking. YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent. Websites still see roughly your country; to appear in another country, add a WireGuard config from a VPN provider below.'+"`n`n"+'Turning it on asks you to accept Cloudflare''s terms once, then Windows asks for administrator permission once. After that: one click to connect or disconnect.') -Action 'warpon' -ActionText 'Turn on free VPN' -StateText $(if($tunnels.Count){'Off'}else{'Not set up'})
+        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Free VPN (built into YUMRAM)' -State $(if($tunnels.Count){'Info'}else{'Warning'}) -Text 'One click: encrypts what this PC sends to the internet, so the Wi-Fi owner and your internet provider can''t read it. Free, with no account.' -Advice ('Runs on Cloudflare WARP, a free service from Cloudflare, through YUMRAM''s own VPN engine with the kill switch and DNS leak blocking. YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent. Websites still see roughly your country; to appear in another country, add a WireGuard config from a VPN provider below.'+"`n`n"+'Turning it on asks you to accept Cloudflare''s terms once, then Windows asks for administrator permission once. After that: one click to connect or disconnect.') -Action 'warpon' -ActionText 'Turn on free VPN' -StateText $(if($tunnels.Count){'Off'}else{'Not set up'})
     }
     $rows+=New-YumSecurityRow -Area 'Network' -Name $(if($tunnels.Count){'Add another VPN tunnel'}else{'Your own VPN tunnel (WireGuard)'}) -State 'Info' -Text $(if($tunnels.Count){'Have a WireGuard file (.conf) from any VPN provider or your own server? Add it here.'}else{ if($own){'Add a WireGuard config file (.conf) and YUMRAM connects it with its own VPN engine - no VPN app needed.'}else{'WireGuard is installed. Add a config file (.conf) and YUMRAM connects it for you.'} }) -Advice $why -Action 'wgadd' -ActionText 'Add a WireGuard config…' -StateText $(if($tunnels.Count){'Info'}else{'Not set up'})
     # Settings last.

@@ -24,7 +24,7 @@ $kinds=[ordered]@{
     'Defender'     ='(?i)\bUpdate-MpSignature\b|\bMpCmdRun(\.exe)?\b.{0,60}SignatureUpdate|\bStart-MpScan\b'
 }
 
-function Get-Places {
+function Get-Places([string]$repo) {
     # file > function > kind. Comments don't count. In C#, XAML and command files there is no function: '-'.
     $r=@{}
     $files=@(foreach($d in 'App','Core','UI','Launcher','Config','Installer','Tools\Runtime'){ $p=Join-Path $repo $d; if([IO.Directory]::Exists($p)){ [IO.Directory]::GetFiles($p,'*.*','AllDirectories') | Where-Object { $_ -match '\.(ps1|psm1|cs|xaml|cmd|bat|nsi|nsh|iss|vbs)$' } } })
@@ -50,7 +50,7 @@ function Get-Places {
     }
     return $r
 }
-$places=Get-Places
+$places=Get-Places $repo
 $file=Join-Path $PSScriptRoot 'online-places.txt'; $rows=@{}; $lines=@{}; $bad=New-Object Collections.Generic.List[string]
 if([IO.File]::Exists($file)){
     foreach($l in [IO.File]::ReadAllLines($file)){
@@ -62,6 +62,12 @@ if([IO.File]::Exists($file)){
 $new=@($places.Keys | Where-Object { -not $lines.ContainsKey($_) } | Sort-Object)
 if($Missing){ foreach($k in $new){ '{0}   ## {1}' -f $k,$places[$k] }; return }
 
+# QA: a made-up new place, in a folder of its own, has to be found as "on no list"; the same words in a comment are not a place.
+$try=Join-Path ([IO.Path]::GetFullPath($env:TEMP)) ('yum-place-'+[guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory((Join-Path $try 'Core'))
+try{
+    [IO.File]::WriteAllText((Join-Path $try 'Core\MadeUp.ps1'),"function Get-MadeUp { Invoke-WebRequest -Uri 'https://made-up.example/list' }`r`nfunction Get-Nothing { 1 }   # Invoke-WebRequest, only in a comment`r`n")
+    $found=@((Get-Places $try).Keys); Assert-That (($found -join ',') -eq 'Core/MadeUp.ps1 > Get-MadeUp > web request' -and -not $lines.ContainsKey($found[0])) ('A made-up address in the code is found and is on no list, so it stops the build: {0}' -f ($found -join ', '))
+}finally{ [IO.Directory]::Delete($try,$true) }
 Assert-That ($bad.Count -eq 0) ('Tests\online-places.txt: {0}' -f ($bad -join '; '))
 Assert-That ($new.Count -eq 0) ('These places go online, or start something that does, and are on no list. Put them on the privacy page first, then in Tests\online-places.txt: {0}' -f ($new -join '; '))
 $gone=@($lines.Keys | Where-Object { -not $places.ContainsKey($_) } | Sort-Object); Assert-That ($gone.Count -eq 0) ('No longer in the code: take the line off, and see whether the privacy page still needs its row: {0}' -f ($gone -join '; '))

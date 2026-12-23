@@ -2,7 +2,7 @@
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 # 5.29.3: what the VPN page says about being protected.
-#  1  Q-044: "Everything this PC sends is encrypted" only for a tunnel that carries everything
+#  1  Q-044: "New connections go through this VPN" only for a tunnel that carries everything
 #  2  Q-045: not "Connected" before the server has answered
 #  3  Q-043: another VPN app that was switched off is no longer shown as protecting this PC
 #  4  the page's own re-check runs while the page is shown, and only then
@@ -27,7 +27,7 @@ $both={ param($Wg,$App) $s=& $page $Wg $App; Update-YumVpnHero -State $s; try{ U
 
 # ---- 1
 Assert-That ((Get-YumTunnelReach -Tunnel (& $tunnel $true 'YUMRAM').Data) -eq 'All' -and (Get-YumTunnelReach -Tunnel (& $tunnel $false 'YUMRAM').Data) -eq 'Part' -and (Get-YumTunnelReach -Tunnel (& $tunnel $false 'WireGuard').Data) -eq 'Unknown' -and (Get-YumTunnelReach -Tunnel $null) -eq 'Unknown') 'How much a tunnel carries.'
-Assert-That (@('All','Part','Unknown' | Where-Object { (Get-YumTunnelReachText -Reach $_) -match '^Everything this PC sends to the internet' }).Count -eq 1) 'Only one of the three sentences says everything, and only about the internet.'
+Assert-That (@('All','Part','Unknown' | Where-Object { (Get-YumTunnelReachText -Reach $_) -match '^New connections to the internet go through this VPN and are encrypted' }).Count -eq 1) 'Only one of the three sentences says all new connections, and only about the internet.'
 # YUMRAM's engine says it, not what was saved with the file (QA).
 $st={ param($State,$Kill) [pscustomobject]@{State=$State;KillSwitch=$Kill} }
 foreach($c in @(@('Connected',$true,$true),@('Connecting',$true,$true),@('Connected',$false,$false),@('Connecting',$false,$null),@('Stopped',$true,$null),@('Failed',$true,$null))){ Assert-That ((Get-YumEngineKillSwitch -Status (& $st $c[0] $c[1])) -eq $c[2] -and ($null -eq (Get-YumEngineKillSwitch -Status (& $st $c[0] $c[1]))) -eq ($null -eq $c[2])) ('Engine: {0}, block {1}' -f $c[0],$c[1]) }
@@ -40,12 +40,16 @@ foreach($c in @(@($false,'Connected',$true,'All',$true),@($true,'Connected',$fal
 ${function:Get-YumWireGuardList}=$list; ${function:Get-YumOwnTunnelStatus}=$own
 $key="PrivateKey = {0}`nAddress = 10.7.0.2/32`n`n[Peer]`nPublicKey = {0}`nEndpoint = 192.0.2.1:51820`nAllowedIPs = {1}`n"; $k=[Convert]::ToBase64String([byte[]](1..32))
 foreach($c in @(@('10.0.0.0/8',$false),@('0.0.0.0/0',$true),@('0.0.0.0/1, 128.0.0.0/1',$true),@('0.0.0.0/1',$false))){ Assert-That ([bool](ConvertFrom-YumWireGuardConfig -Text ("[Interface]`n"+($key -f $k,$c[0]))).FullTunnel -eq $c[1]) ('A file with AllowedIPs {0}: everything = {1}' -f $c[0],$c[1]) }
-$u=& $both (& $tunnel $true 'YUMRAM'); Assert-That ($u.BigState.Text -eq 'You''re protected' -and $u.BigSub.Text -match 'Everything this PC sends to the internet is encrypted' -and $u.SumFix.Text -match '^Everything this PC sends to the internet is encrypted' -and $u.BigPower.Background -eq 'Success') 'Everything goes through it: protected, as before.'
+$u=& $both (& $tunnel $true 'YUMRAM'); Assert-That ($u.BigState.Text -eq 'You''re protected' -and $u.BigSub.Text -match 'New connections to the internet go through this VPN and are encrypted' -and $u.SumFix.Text -match '^New connections to the internet go through this VPN and are encrypted' -and $u.BigPower.Background -eq 'Success') 'Everything goes through it: protected, as before.'
 foreach($e in 'YUMRAM','WireGuard'){
     $u=& $both (& $tunnel $false $e); $all=($u.BigState.Text,$u.BigSub.Text,$u.SumState.Text,$u.SumFix.Text -join ' | ')
-    Assert-That ($all -notmatch '(?i)protected|everything this PC sends') ('{0}, kill switch off: no such claim: {1}' -f $e,$all)
+    Assert-That ($all -notmatch '(?i)protected|everything this PC sends|New connections to the internet go') ('{0}, kill switch off: no such claim: {1}' -f $e,$all)
     Assert-That ($u.BigPower.Background -ne 'Success' -and $u.HeroIcon.Foreground -ne 'Success' -and $u.BigPowerText.Text -eq 'Disconnect') 'Not green, and it can be switched off.'
 }
+# An old VPN part in use (Q-127, QA): not "protected" and not green above "an IPv6 ping can go past the VPN".
+$say=${function:Get-YumVpnOldEngineText}; function Get-YumVpnOldEngineText { param($Tunnel) 'An IPv6 ping can go past the VPN.' }
+$u=& $both (& $tunnel $true 'YUMRAM'); ${function:Get-YumVpnOldEngineText}=$say
+Assert-That ($u.BigState.Text -eq 'Connected, update needed' -and $u.SumState.Text -match '^Connected, update needed - ' -and ($u.BigState.Text+$u.BigSub.Text+$u.SumState.Text+$u.SumFix.Text) -notmatch '(?i)protected' -and $u.BigSub.Text -match 'can go past the VPN' -and $u.BigPower.Background -ne 'Success' -and $u.HeroIcon.Foreground -ne 'Success') ('An old VPN part: {0} | {1}' -f $u.BigState.Text,$u.SumState.Text)
 $u=& $both (& $tunnel $false 'YUMRAM'); Assert-That ($u.BigState.Text -eq 'Connected for part of your traffic' -and $u.BigSub.Text -match 'your normal connection' -and $u.SumState.Text -match 'part of your traffic - Office$') 'It says what goes through it.'
 
 # ---- 2

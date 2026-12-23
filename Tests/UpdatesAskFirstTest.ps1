@@ -10,6 +10,15 @@ $repo=Split-Path -Parent $PSScriptRoot
 . (Join-Path $repo 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
 $tmp=Join-Path ([IO.Path]::GetFullPath($env:TEMP)) ('yum-ask-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path (Join-Path $tmp 'Core') | Out-Null
+# 5.29.3 (D-046, QA): whoever had already set UpdatesAutoCheck to false in config.json (the changelog of 5.24.0 names it) keeps it off
+# after the update. YUMRAM's own start reads a settings file of 5.29.0 here, once with the entry and once without.
+$script:RealRuntime=${function:New-YumRamRuntime}; $script:SavedIn=$tmp
+function New-YumRamRuntime { $y=& $script:RealRuntime; $y.ConfigDirectory=$script:SavedIn; return $y }
+foreach($c in @(@('{"Version":"5.29.0","UpdatesAutoCheck":false}',$false),@('{"Version":"5.29.0"}',$true))){
+    [IO.File]::WriteAllText((Join-Path $tmp 'config.json'),$c[0]); Initialize-YumConfig
+    Assert-That ([string]$script:Yum.ConfigFile -eq (Join-Path $tmp 'config.json') -and [bool]$script:Yum.Config['UpdatesAutoCheck'] -eq $c[1]) ('After the update the check for updates by itself stays as it was set: {0}' -f $c[0])
+}
+${function:New-YumRamRuntime}=$script:RealRuntime; [IO.File]::Delete((Join-Path $tmp 'config.json')); Initialize-YumConfig; $script:Yum.Config.Logging=$false
 $oldRoot=$script:Yum.Root; $oldDir=$script:Yum.ConfigDirectory; $oldFile=$script:Yum.ConfigFile; $mark=Join-Path $tmp 'installed.txt'; $asked=Join-Path $tmp 'looked.txt'
 try{
     $script:Yum.Root=$tmp; $script:Yum.ConfigDirectory=$tmp; $script:Yum.ConfigFile=Join-Path $tmp 'config.json'
@@ -52,6 +61,11 @@ function Start-YumWuInstall { [IO.File]::AppendAllText('MARK','x') }
     & $wait; $script:Yum.Config['AppAutoUpdate']=$false; Assert-That ([bool](New-YumConfigFromDefaults)['UpdatesAutoCheck']) 'The check by itself comes switched on.'
     $script:Yum.Config['UpdatesAutoCheck']=$false; Invoke-Rounds 1; [IO.File]::Delete($asked); Invoke-Rounds 6
     Assert-That (-not [IO.File]::Exists($asked) -and $null -eq $script:Yum['UpdatesBg']) 'Switched off, YUMRAM asks for no updates by itself, and no old number stays next to Updates.'
+    # "... or if you turned on "Update automatically while I'm away"": that part has its own switch and still asks.
+    foreach($x in [IO.Directory]::GetFiles($tmp,'app-update-auto.json','AllDirectories')){ [IO.File]::Delete($x) }   # it runs once a day at most, and has run above
+    [IO.File]::Delete($mark); $script:Yum['AppAutoBg']=$null; $script:Yum.Config['AppAutoUpdate']=$true; Invoke-Rounds 2
+    Assert-That ([IO.File]::Exists($mark) -and -not [IO.File]::Exists($asked)) 'With the check switched off, only "Update automatically while I''m away" still asks, when you turned it on.'
+    & $wait; $script:Yum.Config['AppAutoUpdate']=$false
     $script:Yum.Config['UpdatesAutoCheck']=$true; Invoke-Rounds 2; Assert-That ([IO.File]::Exists($asked)) 'Switched on again, it asks again.'
 
     # Who can install at all: the automatic run above, and the functions behind the page's buttons.
