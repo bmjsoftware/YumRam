@@ -329,7 +329,7 @@ function Get-YumShredQuestion {
     if($Found.PSObject.Properties['Closed'] -and [int]$Found.Closed){ $more+=("`n`n"+(Get-YumShredClosedText -Count ([int]$Found.Closed) -Where ([string]$Found.ClosedAt))) }   # 5.29.3 (Q-060)
     $packed=$(if($Found.PSObject.Properties['Packed']){[int]$Found.Packed}else{0}); if($packed){ $more+=("`n`n"+(Get-YumShredPackedText -Count $packed -Ssd ([bool]$Found.Ssd))) }   # 5.29.3
     if($unknown){ $more+=("`n`n{0} of them {1} as {2}: Windows doesn't say whether the same file also has another name, and shredding it would destroy it there too." -f $unknown,$(if($unknown -eq 1){'stays'}else{'stay'}),$(if($unknown -eq 1){'it is'}else{'they are'})) }
-    return ("Shred {0} file{1} ({2})?`n`n{3}{4}`n`nThere is no way back: shredded files are not in the Recycle Bin, and YUMRAM can't bring them back.{5} Copies in other places stay, for example in a backup, in OneDrive or in a Windows restore point." -f $count,$(if($count -eq 1){''}else{'s'}),(Format-YumBytes ([long]$Found.Bytes)),$list,$more,$(if($packed -and $packed -ge $count){''}else{' Recovery programs find only random data.'}))
+    return ("Shred {0} file{1} ({2})?`n`n{3}{4}`n`nThere is no way back: shredded files are not in the Recycle Bin, and YUMRAM can't bring them back.{5} Copies in other places stay, for example in a backup, in OneDrive or in a Windows restore point." -f $count,$(if($count -eq 1){''}else{'s'}),(Format-YumBytes ([long]$Found.Bytes)),$list,$more,$(if($packed -or $cloudOnly -or $kept -or $unknown -or ($Found.PSObject.Properties['Closed'] -and [int]$Found.Closed)){''}else{' Recovery programs find only random data.'}))   # 5.29.3: only when it is true for every file
 }
 
 function Confirm-YumShred {
@@ -387,7 +387,7 @@ function Start-YumFreeSpaceWipeRun {
     $d=@($ok | Where-Object { $_.Letter -eq $Letter.ToUpperInvariant() } | Select-Object -First 1)
     if(-not $d.Count){ return }
     $d=$d[0]
-    $msg=("Wipe the free space on {0}: ({1} free)?`n`nWindows' own tool overwrites all free space three times, so files deleted earlier can't be brought back by recovery tools. Your files are not touched.`n`nIt takes about {2}. While it runs the drive fills up for a while, so save your work and don't copy big files to it. You can keep using the PC, and press the button again to stop." -f $d.Letter,(Format-YumBytes $d.Free),(Format-YumDuration (Get-YumFreeSpaceWipeEstimate $d.Free)))
+    $msg=("Wipe the free space on {0}: ({1} free)?`n`nWindows' own tool overwrites all free space three times, so recovery tools no longer find deleted files there. Pieces of very small files can stay, because Windows also keeps those in other places on the drive. Your files are not touched.`n`nIt takes about {2}. While it runs the drive fills up for a while, so save your work and don't copy big files to it. You can keep using the PC, and press the button again to stop." -f $d.Letter,(Format-YumBytes $d.Free),(Format-YumDuration (Get-YumFreeSpaceWipeEstimate $d.Free)))
     if([System.Windows.MessageBox]::Show($script:Yum.Window,$msg,$title,[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question) -ne [System.Windows.MessageBoxResult]::OK){ return }
     Update-YumConfigValue -Name WipeDrive -Value ([string]$d.Letter)   # 5.29.3 (Q-080): remembered until the space is free again
     $proc=Start-YumFreeSpaceWipe -Letter $d.Letter
@@ -406,7 +406,7 @@ function Start-YumFreeSpaceWipeRun {
         if(-not (Test-YumFreeSpaceWipeLeftover -Letter $j.Letter)){ Update-YumConfigValue -Name WipeDrive -Value '' }
         try{ $pg=$script:Yum.Pages['DiskCleanup']; $b=$(if($pg -and $pg.Window.Tag){ $pg.Window.Tag.Ui.Wipe }else{ $j.Button }); if($b){ $b.Content=[string][char]0xE75C+'  Wipe free space…' } }catch{}
         $mins=[int]((Get-Date)-$j.Started).TotalMinutes
-        $text=$(if($j.Stopped){ 'Free-space wipe on {0}: stopped. The space it had filled is free again.' -f $j.Letter }elseif($code -eq 0){ 'Free space on {0}: wiped ({1} min). Files deleted before now can''t be recovered.' -f $j.Letter,$mins }else{ 'The free-space wipe on {0}: did not finish (Windows'' tool reported {1}). The space it had filled is free again; you can try again.' -f $j.Letter,$code })
+        $text=$(if($j.Stopped){ 'Free-space wipe on {0}: stopped. The space it had filled is free again.' -f $j.Letter }elseif($code -eq 0){ 'Free space on {0}: wiped ({1} min). Pieces of very small deleted files can still be on the drive.' -f $j.Letter,$mins }else{ 'The free-space wipe on {0}: did not finish (Windows'' tool reported {1}). The space it had filled is free again; you can try again.' -f $j.Letter,$code })
         try{ Write-YumLog $text }catch{}
         try{ Show-YumToast -Text $text -Kind $(if($code -eq 0 -or $j.Stopped){'Ok'}else{'Warn'}) -Seconds 8 }catch{}
     })

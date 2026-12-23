@@ -78,6 +78,8 @@ try{
     foreach($k in 'large','middle','small','many','readonly'){ Assert-That ($left[$k] -eq 0) ('Shredded, but still on the drive: {0}, {1} places.' -f $k,$left[$k]) }
     foreach($k in 'compressed','sparse'){ Assert-That ($left[$k] -eq 0 -or $say[$k] -match 'free space') ('Pieces of the {0} file are still on the drive and the result does not say so: {1}' -f $k,$say[$k]) }
     foreach($k in 'deleted','compressed'){ Assert-That ($wiped[$mark[$k]].Count -eq 0) ('"Wipe free space" overwrites it: {0}' -f $k) }
+    # Pieces of very small deleted files can survive the wipe (QA, 22 Dec 2026): then every wipe text has to say so.
+    if(@('smalldel','small','many' | Where-Object { $wiped[$mark[$_]].Count -gt 0 }).Count){ foreach($f in 'UI\DiskCleanupPage.ps1','UI\Xaml\DiskCleanup.xaml'){ Assert-That ([IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) $f)) -match 'Pieces of very small') ('Small pieces stayed after the wipe and {0} does not say so.' -f $f) } }
 }finally{
     if($attached){ try{ Invoke-DiskPart @("select vdisk file=`"$vhd`"",'detach vdisk') }catch{} }
     try{ [IO.Directory]::Delete($dir,$true) }catch{}

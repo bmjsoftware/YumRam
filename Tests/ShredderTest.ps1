@@ -82,7 +82,10 @@ try{
     }else{ Write-Output 'ShredderTest: this drive keeps nothing compressed; that part was not checked.' }
     foreach($n in 1,3){ foreach($d in $true,$false){ Assert-That ((Get-YumShredPackedText -Count $n -Ssd $false -Done:$d) -match ('\b{0} (file|of them).*Wipe free space' -f $n) -and (Get-YumShredPackedText -Count $n -Ssd $true -Done:$d) -notmatch 'Wipe') 'The way on fits the drive.' } }
     if(Test-Path "$tmp\one.txt"){ Remove-Item "$tmp\one.txt" }
-    # The question itself.
+    # The question itself. "Only random data" is said only when it is true for every file (QA, 22 Dec 2026).
+    $plain=@{Files=2;Bytes=10L;CloudOnly=0;Kept=0;KeptAt='';Unknown=0;Closed=0;ClosedAt='';Packed=0;Ssd=$false}
+    Assert-That ((Get-YumShredQuestion -Paths @('D:\a.txt') -Found ([pscustomobject]$plain)) -match 'only random data') 'Every file is overwritten: said.'
+    foreach($k in 'Packed','CloudOnly','Kept','Unknown','Closed'){ $one=$plain.Clone(); $one[$k]=1; Assert-That ((Get-YumShredQuestion -Paths @('D:\a.txt') -Found ([pscustomobject]$one)) -notmatch 'random data') ('One file with {0}: not said for all.' -f $k) }
     $q=Get-YumShredQuestion -Paths @('D:\a.txt') -Found ([pscustomobject]@{Files=3;Bytes=10L;CloudOnly=1;Kept=1;KeptAt='D:\b.txt';Unknown=1}) -Refused @('  -  x')
     foreach($w in '^Shred 3 files','D:\\a\.txt','stored online only','D:\\b\.txt','1 of them stays as it is','never shreds these','There is no way back'){ Assert-That ($q -match $w) ("The question says: $w") }
     $q=Get-YumShredQuestion -Paths @('D:\a.txt') -Found ([pscustomobject]@{Files=1;Bytes=10L;CloudOnly=0;Kept=0;KeptAt='';Unknown=0}); Assert-That ($q -match '^Shred 1 file \(' -and $q -notmatch 'of them|Skipped') 'An ordinary file: nothing extra.'

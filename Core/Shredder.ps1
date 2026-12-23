@@ -326,7 +326,7 @@ function Invoke-YumShred {
     $msg=if($ok -gt $packed){ 'Shredded {0} file{1} ({2:N1} MB). Recovery programs can''t bring {3} back.' -f ($ok-$packed),$(if($ok-$packed -eq 1){''}else{'s'}),($bytes/1MB),$(if($ok-$packed -eq 1){'it'}else{'them'}) }elseif($packed){ '' }elseif($cloud -eq 0 -and $kept -eq 0){ 'Nothing was shredded.' }else{ '' }
     if($packed){ $msg=((Get-YumShredPackedText -Count $packed -Ssd $ssd -Done)+' '+$msg).Trim() }
     if($closed.Count){ $msg=((Get-YumShredClosedText -Count $closed.Count -Where ([string]$closed[0]) -Done)+' '+$msg).Trim() }   # first: it matters most
-    if($cloud){ $msg=($msg+(' Only deleted, not shredded: {0} file{1} stored online only (in OneDrive or another cloud), so there was nothing on this PC to overwrite. A copy stays in the cloud''s online recycle bin - empty it there to remove {2} for good.' -f $cloud,$(if($cloud -eq 1){''}else{'s'}),$(if($cloud -eq 1){'it'}else{'them'}))).Trim() }
+    if($cloud){ $msg=($msg+(' Only deleted, not shredded: {0} file{1} stored online only (in OneDrive or another cloud), so there was nothing on this PC to overwrite. A copy stays in the cloud''s online recycle bin - empty it there too.' -f $cloud,$(if($cloud -eq 1){''}else{'s'}))).Trim() }
     if($kept){ $msg=($msg+' '+(Get-YumShredKeptText -Count $kept -Where $where -Done)).Trim() }
     if($problems.Count){ $msg+=(' {0} could not be shredded: {1}' -f $problems.Count,((@($problems) | Select-Object -First 3) -join '; ')) }
     foreach($x in $set.Refused){ $msg+=(' Not shredded: {0} - {1}.' -f $x.Path,$x.Reason) }
