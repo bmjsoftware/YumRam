@@ -1,0 +1,38 @@
+# YUMRAM QA (23 Dec 2026, line 145): what the published 5.29.0 says on "Startup apps" about made-up entries with certain makers' names.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 2 machines.
+name: qa-startup-word
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/startup-word' ]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2025, windows-2022 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look at Startup apps and the Health check
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/StartupWord5290.ps1 -Out "$env:RUNNER_TEMP/qa"
+          exit $LASTEXITCODE
+      - name: Keep the pictures and text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: startup-word-${{ matrix.os }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/pictures/*.png
+            ${{ runner.temp }}/qa/*.txt
