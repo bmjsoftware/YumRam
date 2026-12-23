@@ -167,9 +167,10 @@ public static class YumDiskWalk {
 $script:YumTempKeepExt=@('.doc','.docx','.docm','.xls','.xlsx','.xlsm','.ppt','.pptx','.pdf','.odt','.ods','.odp','.rtf','.csv','.txt','.md','.psd','.ai','.indd','.blend','.dwg','.jpg','.jpeg','.png','.heic','.gif','.bmp','.tif','.tiff','.raw','.cr2','.nef','.mp4','.mov','.mkv','.avi','.mp3','.wav','.flac','.m4a','.zip','.rar','.7z','.eml','.msg','.vcf','.ics','.kdbx','.key','.pem','.pfx')
 $script:YumTempKeepDirs=@('Temp1_','Temp2_','Temp3_','Rar$','7z','.git')
 # 5.29.3 (Q-050): the list above can never be complete: .webp, .svg, .webm, .html, .iso and others were missing and were deleted
-# for good. So it is the other way round now: in a Temp folder only the types programs leave behind are deleted ("*." = no
-# ending at all), and every other type stays. The list above stays as a second check.
-$script:YumTempCleanTypes=@('*.','*.tmp','*.temp','*.log','*.etl','*.dmp','*.mdmp','*.hdmp','*.cache','*.pma','*.cvr','*.ses','*.cab','*.msi','*.msp','*.mst','*.msix','*.msixbundle','*.appx','*.appxbundle','*.exe','*.dll','*.ocx','*.sys','*.mui','*.cat','*.node','*.pyd','*.pyc')
+# for good. So it is the other way round now: in a Temp folder only the types programs leave behind are deleted, and every
+# other type stays, also a file without any ending (README, LICENSE, or something a person saved that way). The list above
+# stays as a second check.
+$script:YumTempCleanTypes=@('*.tmp','*.temp','*.log','*.etl','*.dmp','*.mdmp','*.hdmp','*.cache','*.pma','*.cvr','*.ses','*.cab','*.msi','*.msp','*.mst','*.msix','*.msixbundle','*.appx','*.appxbundle','*.exe','*.dll','*.ocx','*.sys','*.mui','*.cat','*.node','*.pyd','*.pyc')
 
 function Get-YumDiskJunkCategories {
     # 5.22.1: more app caches, from BleachBit's open-source cleaner definitions (Windows paths, caches and logs only -
@@ -205,7 +206,7 @@ function Get-YumDiskJunkCategories {
     $dl=Join-Path $env:USERPROFILE 'Downloads'; try{ $k=Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction Stop; $p=[Environment]::ExpandEnvironmentVariables([string]$k.'{374DE290-123F-4565-9164-39C4925E467B}'); if($p -and [IO.Directory]::Exists($p)){ $dl=$p } }catch{}
     @(
         [pscustomobject]@{Key='UserTemp';Name='Temporary files (your account)';Advice='Clean';Admin=$false;Auto=$true;MinAgeHours=24;Patterns=@();SkipExt=$script:YumTempKeepExt;SkipDirs=$script:YumTempKeepDirs;Temp='*';Roots=@($env:TEMP)
-            Why='Leftover files programs and installers put in your Temp folder and forgot to delete.';Effect='Nothing you will notice. Only file types that programs leave behind are deleted: .tmp and .log files, crash reports, installers, program files and files without an ending. Every other type stays, for example documents, pictures, videos, music, web pages and archives. Files changed or added in the last 24 hours stay too, and so do files in use and files unpacked when you opened a zip.'}
+            Why='Leftover files programs and installers put in your Temp folder and forgot to delete.';Effect='Nothing you will notice. Only file types that programs leave behind are deleted: .tmp and .log files, crash reports, installers and program files. Every other type stays, for example documents, pictures, videos, music, web pages and archives. Files changed or added in the last 24 hours stay too, and so do files in use and files unpacked when you opened a zip.'}
         [pscustomobject]@{Key='WindowsTemp';Name='Windows temporary files';Advice='Clean';Admin=$true;Auto=$true;MinAgeHours=24;Patterns=@();SkipExt=$script:YumTempKeepExt;SkipDirs=$script:YumTempKeepDirs;Temp='*';Roots=@((Join-Path $win 'Temp'))
             Why='Windows'' own temporary folder (updates, installers, services).';Effect='Nothing you will notice. The same rules as for your own Temp folder: only file types that programs leave behind, never files from the last 24 hours or files in use.'}
         [pscustomobject]@{Key='Browser';Name='Web browser caches';Advice='Clean';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@();Roots=@($chromium+$firefox)
@@ -419,7 +420,7 @@ function Get-YumCleanupUndoText {
     # (rescued pieces of your own files) and C:\AMD / C:\NVIDIA (top-level folders where people do save things).
     param([string]$Key)
     switch($Key){
-        {$_ -in 'UserTemp','WindowsTemp','StoreTemp'} { return 'No, removing them is permanent. Programs make these files again when they need them. Documents, pictures and other types that could be your own stay. Programs, installers and files without an ending can go, so don''t keep your own in this folder.' }
+        {$_ -in 'UserTemp','WindowsTemp','StoreTemp'} { return 'No, removing them is permanent. Programs make these files again when they need them. Documents, pictures and other types that could be your own stay. Programs and installers can go, so don''t keep your own in this folder.' }
         'Recycle'         { return 'No. Emptying the Recycle Bin is permanent.' }
         'OldInstallers'   { return 'Yes, until the Recycle Bin is emptied: the installers go there first, and you can put any of them back.' }
         'PreviousWindows' { return 'No. Once it is removed you can no longer go back to your previous Windows, and the copy of your old files it holds (for example the old Documents folder) is gone. Look inside it first if you are unsure.' }

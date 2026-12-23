@@ -16,8 +16,8 @@ $left={ param([string]$Rel) [IO.File]::Exists((Join-Path $box $Rel)) }
 $cats=@(Get-YumDiskJunkCategories); $temp=@($cats | Where-Object Key -eq 'UserTemp')[0]
 try{
     # Own files: everything Q-050 names, the types that were safe before, and types nobody thought of.
-    $own=@('a.webp','a.svg','a.webm','a.wmv','a.ogg','a.aac','page.html','page.htm','book.epub','disc.iso','b.tar','b.gz','b.tgz','sheet.xlsb','note.pages','report.docx','PHOTO.JPG','song.mp3','c.zip','mail.eml','save.sav','world.dat','work.bak','Word.asd','data.json','script.ps1','model.stl','x.neverheardof','.settings','tmp.txt','my.tmp.docx')
-    $junk=@('a.tmp','B.TMP','setup.log','trace.etl','crash.dmp','part.cab','setup.msi','setup.exe','lib.dll','addon.node','f_00001a','sub\deeper\c.tmp')
+    $own=@('a.webp','a.svg','a.webm','a.wmv','a.ogg','a.aac','page.html','page.htm','book.epub','disc.iso','b.tar','b.gz','b.tgz','sheet.xlsb','note.pages','report.docx','PHOTO.JPG','song.mp3','c.zip','mail.eml','save.sav','world.dat','work.bak','Word.asd','data.json','script.ps1','model.stl','x.neverheardof','.settings','tmp.txt','my.tmp.docx','README','LICENSE','my notes','f_00001a','unpacked\Makefile')
+    $junk=@('a.tmp','B.TMP','setup.log','trace.etl','crash.dmp','part.cab','setup.msi','setup.exe','lib.dll','addon.node','sub\deeper\c.tmp')
     foreach($f in $own+$junk){ & $add $f }
     & $add 'Temp1_holiday.zip\readme'; & $add '7zO4C1\tool.exe'; & $add 'project\.git\objects\ab12'
     $safe=@('Temp1_holiday.zip\readme','7zO4C1\tool.exe','project\.git\objects\ab12')

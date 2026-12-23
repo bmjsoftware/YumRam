@@ -72,7 +72,7 @@
 - **Cleaning temporary files leaves your own files alone.** Disk cleanup promised to keep documents, pictures, videos, music
   and archives in the Temp folders, but some types weren't on its list and were deleted for good, for example .webp and .svg
   pictures, .webm and .wmv videos, .html pages and .iso files. Now only file types that programs leave behind are deleted, and
-  every other type stays. A file added in the last 24 hours stays too, however old the file itself is.
+  every other type stays, also a file without any ending. A file added in the last 24 hours stays too, however old the file itself is.
 - **The question before a cleanup says what can be lost.** It promised "Your own files are never touched" for everything, also
   for Windows.old, which can hold your old Documents. It now names what goes for good, and starts on No when that can be yours.
   The same promise is gone from the menu, the page's heading, the Health check and "Can I undo it?".
