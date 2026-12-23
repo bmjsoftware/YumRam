@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 43
+# Without a test, at most: 35
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -107,7 +107,7 @@ no promise | Core/Uninstaller.ps1 | removed for good - Windows could not keep a 
 DuplicatesSafetyTest | Core/Uninstaller.ps1 | {0}, so removing it could not be undone.
 Release510UpdateTest | Core/Updates.ps1 | This YUMRAM runs from a source (git) folder - update it with git; the updater never overwrites it.
 no promise | Core/VirusTotal.ps1 | VirusTotal has never seen this exact file, so it cannot say.
-? | Core/VirusTotal.ps1 | VirusTotal key saved (encrypted for your Windows account).
+VirusTotalTest [The VirusTotal key is sealed by Windows for this account only.] | Core/VirusTotal.ps1 | VirusTotal key saved (encrypted for your Windows account).
 PromiseNetworkTest | Core/Vpn.ps1 | Nothing about your PC is sent; it only downloads and uploads test data.
 ? | Core/Vpn.ps1 | Nothing is kept except the names of your own provider and DNS, to spot a leak later.
 no promise | Core/VpnTunnel.cs | could not be opened safely (
@@ -195,7 +195,7 @@ PromiseTrimTest | UI/Dialogs.ps1 | Free RAM now takes a few seconds and never to
 no promise | UI/Dialogs.ps1 | Looked up, but not sure enough to identify it safely.
 ? | UI/Dialogs.ps1 | Nothing is saved until you press Apply, and Close without Apply keeps your current settings.
 OneShareSwitchTest | UI/Dialogs.ps1 | Nothing more is sent; nothing already sent can be linked to you (no ID).
-? | UI/Dialogs.ps1 | On - your VirusTotal key is saved (encrypted).
+VirusTotalTest [The VirusTotal key is not readable in what is saved.] | UI/Dialogs.ps1 | On - your VirusTotal key is saved (encrypted).
 no promise | UI/Dialogs.ps1 | Part of Windows or protected - nothing to look up.
 PromiseTrimTest | UI/Dialogs.ps1 | Protected by YUMRAM safety policy
 no promise | UI/Dialogs.ps1 | Safe - programs per round
@@ -205,8 +205,8 @@ no promise | UI/Dialogs.ps1 | That is normal for its own protected parts.
 no promise | UI/Dialogs.ps1 | public bool Protected { get { return _prot; } set { Set(ref _prot, value, "Protected"); } }
 Release58CpuBalanceTest | UI/Dialogs.ps1 | will never be held back.
 no promise | UI/DiskCleanupPage.ps1 | Choose files to shred (there is no way back)
-? | UI/DiskCleanupPage.ps1 | Measuring every category - nothing is removed.
-? | UI/DiskCleanupPage.ps1 | Nothing is removed until you choose.
+LookRemovesNothingTest [Disk cleanup, measuring] | UI/DiskCleanupPage.ps1 | Measuring every category - nothing is removed.
+LookRemovesNothingTest [The duplicates window, Search pressed] | UI/DiskCleanupPage.ps1 | Nothing is removed until you choose.
 PromiseMoreTest | UI/DiskCleanupPage.ps1 | Program and app-data folders are never offered.
 ShredProofTest | UI/DiskCleanupPage.ps1 | Recovery programs find only random data.
 ShredderTest | UI/DiskCleanupPage.ps1 | Skipped (YUMRAM never shreds these):
@@ -276,16 +276,16 @@ ReportCheckTest | UI/Xaml/About.xaml | You check it before it is sent
 PromiseHostsTest | UI/Xaml/About.xaml | https://bmjsoftware.github.io/privacy.html - every network feature, who it contacts and what is sent.
 ContextMenuTest | UI/Xaml/ContextMenu.xaml | Turn off what you never use - nothing is deleted, only your account changes, and Turn on brings it back.
 PromisesKeptTest | UI/Xaml/Diagnostics.xaml | Crash dump files are listed by name only - never included.
-? | UI/Xaml/DiskCleanup.xaml | Nothing is deleted until you press Clean selected.
+LookRemovesNothingTest [only opens the folder.] | UI/Xaml/DiskCleanup.xaml | Opening the folder deletes nothing.
 ShredderTest [YUMRAM always asks first, with Cancel as the default.], ShredderTest [The question says it] | UI/Xaml/DiskCleanup.xaml | There is no way back, so YUMRAM asks first and says which files it can't overwrite.
 LeftoverCleanupTest | UI/Xaml/DiskCleanup.xaml | You see the list and choose; never part of the automatic clean.
-? | UI/Xaml/Duplicates.xaml | Nothing is removed until you choose.
+LookRemovesNothingTest [Remove with nothing ticked] | UI/Xaml/Duplicates.xaml | Nothing is removed until you choose.
 DuplicatesWindowTest | UI/Xaml/Duplicates.xaml | Windows and program folders are never searched.
 GameCpuProfilesTest | UI/Xaml/GameCpuProfiles.xaml | Games protected by anti-cheat may refuse - YUMRAM then says so and never tries to get around it.
 GamePrepTest | UI/Xaml/GameLaunches.xaml | It never touches the game, its launcher, voice chat, overlays or anti-cheat, and it never empties the whole cache (the game would read it back from disk).
 PromiseHostsTest | UI/Xaml/GameLaunches.xaml | Your launcher is never changed.
 no promise | UI/Xaml/Intelligence.xaml | Nothing is being checked right now.
-? | UI/Xaml/Leftovers.xaml | Nothing is removed until you choose.
+LookRemovesNothingTest [Leftovers of removed programs] | UI/Xaml/Leftovers.xaml | Nothing is removed until you choose.
 UninstallerTest | UI/Xaml/Leftovers.xaml | double-click one to put it back.
 PromiseTrimTest,Release58CpuBalanceTest | UI/Xaml/MainWindow.xaml | It is protected while it runs.
 GameDetectionOffTest | UI/Xaml/MainWindow.xaml | Never trim the active game
@@ -327,7 +327,7 @@ Release58CpuBalanceTest | UI/Xaml/TopProcesses.xaml | CPU care will never lower 
 Release58CpuBalanceTest | UI/Xaml/TopProcesses.xaml | Never hold back its CPU
 EndTaskTest,PromiseTrimTest | UI/Xaml/TopProcesses.xaml | YUMRAM asks you twice before forcing it, and never closes protected programs.
 ? | UI/Xaml/Updates.xaml | Nothing is installed until you press a button, unless you turn on "Update automatically while I'm away".
-? | UI/Xaml/VirusTotalKey.xaml | Kept encrypted for your Windows account.
+VirusTotalTest [The VirusTotal key is sealed by Windows for this account only.] | UI/Xaml/VirusTotalKey.xaml | Kept encrypted for your Windows account.
 VirusTotalTest | UI/Xaml/VirusTotalKey.xaml | Only the file's fingerprint (SHA-256) is sent - never the file, its name or where it is.
 WindowsBloatTest | UI/Xaml/WindowsBloat.xaml | Settings can be undone; apps come from the Microsoft Store again, without what was saved in them.
 WindowsBloatTest | UI/Xaml/WindowsBloat.xaml | The Store, Edge, Windows Update and Defender are never removed.

@@ -134,6 +134,11 @@ try{
         $k=('0123456789abcdef'*4)
         Assert-That (Set-YumVirusTotalKey -Key $k).Ok 'A key is saved.'
         Assert-That ([string]$script:Yum.Config['VirusTotalKeyProtected'] -notmatch $k) 'The key is never stored as plain text.'
+        # What is written to disk is the whole configuration as text: the key must not be in it, and only this Windows account can open it.
+        $blob=[Convert]::FromBase64String([string]$script:Yum.Config['VirusTotalKeyProtected']); $disk=$script:Yum.Config | ConvertTo-Json -Depth 8
+        Assert-That (-not $disk.Contains($k) -and -not [Text.Encoding]::UTF8.GetString($blob).Contains($k) -and -not [Text.Encoding]::Unicode.GetString($blob).Contains($k)) 'The VirusTotal key is not readable in what is saved.'
+        # Windows' own mark in the sealed data (byte 40, value 4) would say: any account on this PC may open it.
+        Assert-That ([BitConverter]::ToInt32($blob,0) -eq 1 -and ([BitConverter]::ToInt32($blob,40) -band 4) -eq 0) 'The VirusTotal key is sealed by Windows for this account only.'
         Assert-That ((Get-YumVirusTotalKey) -eq $k) 'The key reads back.'
         Assert-That (Set-YumVirusTotalKey -Key '').Ok 'Removing works.'
         Assert-That (-not (Test-YumVirusTotalReady)) 'Removed.'
