@@ -38,9 +38,9 @@ Only the latest release receives fixes. YUMRAM updates itself (About › Check f
   the WireGuard app), which only SYSTEM and administrators can read. On the way there, the key exists only in memory
   or in one file sealed for your Windows account (DPAPI), which YUMRAM deletes once the helper is done. The key is
   never logged and is not part of any report.
-- **Privacy:** no account, no telemetry. Network use: the update check (GitHub, about every 15 minutes while YUMRAM runs; it can be turned off in Settings), optional online research
+- **Privacy:** no account, no tracking. Network use: the update check (GitHub, about every 15 minutes while YUMRAM runs; it can be turned off in Settings), optional online research
   (Bing plus up to 4 trustworthy result pages), the weekly shared game-results file (GitHub, sends nothing about
-  you), and only if you opt in, your game benchmark results. Details: README › Privacy and Docs/COMMUNITY.md.
+  you), and only if you opt in, your game results with your PC's hardware and Windows version. Details: README › Privacy and Docs/COMMUNITY.md.
 
 ## Update signing keys
 
