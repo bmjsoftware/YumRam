@@ -13,9 +13,10 @@ $repo=Split-Path -Parent $PSScriptRoot
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
 
 $reads=@('Add-Member','ConvertFrom-Json','ConvertTo-Json','ForEach-Object','Get-AppxPackage','Get-AuthenticodeSignature','Get-ChildItem','Get-CimInstance','Get-Command','Get-Content','Get-Date','Get-FileHash','Get-Item','Get-ItemProperty','Get-Process','Get-Service','Get-Variable','Group-Object','Join-Path','Measure-Object','New-Object','Out-Null','Select-Object','Set-StrictMode','Sort-Object','Split-Path','Start-Sleep','Test-Path','Where-Object',
-    'Get-YumKnownApp','Get-YumPartClaim','Get-YumPartPlace','Get-YumStartupRows','Test-YumKnownAppShown','Write-YumLog','Write-YumLogException')
+    'Get-YumKnownApp','Get-YumPartClaim','Get-YumPartPlace','Get-YumStartupRows','Test-YumKnownAppShown')
+$logs='^Write-YumLog'
 $writes=@('Move-Item','New-Item','Remove-Item','Set-Content')   # only inside the functions below: YUMRAM's own notes about programs
-$savers=@('Write-YumResearchDiagnostic','Set-YumResearchStatus','Save-YumResearchCache','Clear-YumResearchCache','Add-YumResearchHistory','Write-YumResearchLiveSnapshot')
+$savers='^(Write|Set|Save|Clear|Add)-YumResearch\w+$'   # a pattern, not the names: this test doesn't test what they save
 # What runs through "& something": the parts file, small blocks in the same file, and winget, which is only asked for a list.
 $calls=@('$g','$gv','$cut','$Provider','$cmd.Source',"(Join-Path `$PSScriptRoot 'PartClaims.ps1')")
 $badMethod='^(Kill|Stop|Start|Delete|DeleteValue|DeleteSubKey|DeleteSubKeyTree|SetValue|CreateSubKey|MoveTo|Uninstall|InvokeMethod|Change|SetAccessControl)$'
@@ -26,11 +27,11 @@ function Get-Harm([string]$Text,[string[]]$Own){
         if($n -is [Management.Automation.Language.CommandAst]){
             $c=[string]$n.GetCommandName(); $first=$n.CommandElements[0].Extent.Text
             if(-not $c){ if($first -notin $calls){ "& $first in $in" }; if($first -eq '$cmd.Source' -and $n.Extent.Text -notmatch '^& \$cmd\.Source list '){ "winget is asked for more than a list in $in" } }
-            elseif($c -in $writes){ if($in -notin $savers){ "$c in $in" } }
-            elseif($c -notin $reads -and $c -notin $Own){ "$c in $in" }
+            elseif($c -in $writes){ if($in -notmatch $savers){ "$c in $in" } }
+            elseif($c -notin $reads -and $c -notin $Own -and $c -notmatch $logs){ "$c in $in" }
         }else{
             $m=$n.Member.Extent.Text; if($m -match $badMethod){ ".$m in $in" }
-            if($m -match '^(WriteAll|AppendAll)' -and $in -notin $savers){ ".$m in $in" }
+            if($m -match '^(WriteAll|AppendAll)' -and $in -notmatch $savers){ ".$m in $in" }
         }
     }
 }

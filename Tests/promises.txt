@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 27
+# Without a test, at most: 26
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -310,7 +310,7 @@ SettingsAboutLayoutTest [Nothing is saved before Apply: not by a change, not by 
 OneShareSwitchTest,ReportCheckTest | UI/Xaml/Settings.xaml | Of these, only what you choose to share (your game results) or put in a report yourself is sent.
 PromiseNetworkTest | UI/Xaml/Settings.xaml | Once a week it also downloads a public file of game tips from other players (nothing about you is sent).
 Release58CpuBalanceTest | UI/Xaml/Settings.xaml | Programs CPU balance never holds back
-? | UI/Xaml/Settings.xaml | Settings, logs, statistics and learned data are kept in the YUMRAM folder on this PC.
+DataPlacesTest [YUMRAM keeps its data in the YUMRAM folder, the VPN in ProgramData] | UI/Xaml/Settings.xaml | Settings, logs, statistics and learned data are kept in the YUMRAM folder on this PC.
 Release58CpuBalanceTest | UI/Xaml/Settings.xaml | The app you are using, your game, Windows and services are never touched.
 PromiseHostsTest | UI/Xaml/Settings.xaml | The privacy policy lists every one, what it contacts and what is sent.
 VirusTotalTest | UI/Xaml/Settings.xaml | Then, after each scan, YUMRAM sends only the SHA-256 fingerprint of up to 8 flagged files (never the file, its name or its path) and takes off the list the ones about 70 antivirus engines all call clean.
