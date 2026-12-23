@@ -207,8 +207,9 @@
 - **Identifying programs no longer uses winget.** "Identify my programs" said "offline", but it also asked Windows
   Package Manager (winget) for its list, and winget contacted Microsoft's servers, even with "Look up unknown programs
   online" off. YUMRAM no longer uses winget for this. With that switch off, YUMRAM looks nothing up online when it
-  identifies programs. Some programs now say "Your call" instead of "Turn off is fine", because YUMRAM has one source less
-  to be sure what they are.
+  identifies programs. When YUMRAM identifies a program for the first time, it now says "Your call" more often instead of
+  "Turn off is fine", because it has one source less to be sure what the program is. Programs it has already identified
+  keep their answer when you update.
 - **A switch for the update check of your programs and drivers.** YUMRAM looks for these updates about 3 minutes after it
   starts and then about every 4 hours, and no page offered a way to turn that off. Settings > Privacy and data now has the
   switch and says what is contacted. It stays on unless you turn it off, and the check installs nothing. Settings and
