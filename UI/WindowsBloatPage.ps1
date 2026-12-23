@@ -98,6 +98,33 @@ function Start-YumBloatScan {
     }
 }
 
+function Update-YumBloatServices {
+    # 5.29.3 (Q-148): reads only the services again, in the background. Without it a service kept its old row after Undo: "Press Undo",
+    # and the button that changes it once more, on a Windows that doesn't start it by itself.
+    param([hashtable]$State,[string]$KeepKey='')
+    $State.KeepKey=$KeepKey
+    Start-YumBloatWork -State $State -Work { param($a) [pscustomobject]@{Idle=@(Get-YumIdleServiceTweaks)} } -Argument $null -Done {
+        param($st,$res)
+        $st.Busy=$false
+        $r=@($res) | Select-Object -Last 1
+        if($r -and $null -ne $r.PSObject.Properties['Idle']){ $st.IdleTweaks=@($r.Idle) }   # no answer: the rows stay as they are
+        Update-YumBloatSettingsList -State $st -KeepKey ([string]$st.KeepKey)
+        Update-YumBloatButtons -State $st
+    }
+}
+
+function Invoke-YumBloatSetting {
+    # The buttons "Turn it off" / "Start only when needed" and "Undo" for the setting that is selected.
+    param([hashtable]$State,$Item,[switch]$Undo)
+    $r=Set-YumBloatTweak -Tweak $Item.Tweak -Undo:$Undo
+    $State.Ui.Details.Text=[string]$r.Reason
+    try{ Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason) }catch{}
+    $id=[string]$Item.Tweak.Id
+    if($Undo -and $r.Success){ $State.IdleTweaks=@($State['IdleTweaks'] | Where-Object { $null -ne $_ -and -not ([string]$_.Id -eq $id -and [bool]$_['Stuck']) }) }   # undone: "Press Undo" is over at once
+    Update-YumBloatSettingsList -State $State -KeepKey ([string]$Item.Key)
+    if($id -like 'Svc*'){ Update-YumBloatServices -State $State -KeepKey ([string]$Item.Key) }
+}
+
 function Get-YumBloatSelection {
     param([hashtable]$State)
     if($State.Focus -eq 'Settings'){ return $State.Ui.Settings.SelectedItem }
@@ -188,18 +215,12 @@ function Show-YumWindowsBloat {
                 if(-not (Confirm-YumBloat -Message ('Remove {0}?{1}{1}It is uninstalled for your account. You can install it again from the Microsoft Store, if it is still offered there.{2}' -f $it.Name,[Environment]::NewLine,$(if([string]$it.Own){[Environment]::NewLine+[Environment]::NewLine+(Get-YumBloatOwnText -Apps @($it))}else{' Its own settings are deleted with it.'})))){return}
                 Invoke-YumBloatRemoveApps -State $st -Apps @($it) -ForNewUsers ([bool]$st.Ui.ForNewUsers.IsChecked)
             } else {
-                $r=Set-YumBloatTweak -Tweak $it.Tweak
-                $st.Ui.Details.Text=[string]$r.Reason
-                try{ Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason) }catch{}
-                Update-YumBloatSettingsList -State $st -KeepKey ([string]$it.Key)
+                Invoke-YumBloatSetting -State $st -Item $it
             }
         })
         $ui.Undo.Add_Click({param($s,$e)
-            $st=$s.Tag;$it=Get-YumBloatSelection -State $st;if($null -eq $it -or $it.Kind -ne 'Setting'){return}
-            $r=Set-YumBloatTweak -Tweak $it.Tweak -Undo
-            $st.Ui.Details.Text=[string]$r.Reason
-            try{ Show-YumToast -Kind $(if($r.Success){'Ok'}else{'Warn'}) -Text ([string]$r.Reason) }catch{}
-            Update-YumBloatSettingsList -State $st -KeepKey ([string]$it.Key)
+            $st=$s.Tag;$it=Get-YumBloatSelection -State $st;if($null -eq $it -or $it.Kind -ne 'Setting' -or $st.Busy){return}
+            Invoke-YumBloatSetting -State $st -Item $it -Undo
         })
         $ui.RemoveSuggested.Add_Click({param($s,$e)
             $st=$s.Tag;if($st.Busy){return}

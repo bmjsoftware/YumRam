@@ -101,4 +101,45 @@ Assert-That (-not $ui.Act.IsEnabled) 'Without a start rule the button does nothi
 & $show 'StartSuggestions' 'On' $false $false $false
 Assert-That ($ui.Act.IsEnabled -and $ui.ExplainEffect.Text -match '^Windows stops showing it') 'An ordinary setting is as before.'
 'Services: OK'
+
+# ---- 4. After "Undo" the services are read again: no "Press Undo" and no "Start only when needed" left over from before.
+# The page's own code; what is changed on the PC and the background work are made up here.
+foreach($n in 'Reload','RemoveSuggested','ApplyRecommended'){ $ui[$n]=New-Object Windows.Controls.Button }; foreach($n in 'SumApps','SumSuggest','SumSettings','SumRemoved','Details'){ $ui[$n]=New-Object Windows.Controls.TextBlock }
+[void]$ui.Settings.Items.Clear()
+# First the real thing once: the background work reads this PC's services (nothing is changed) and the page gets an answer.
+$real=@{Ui=$ui;Apps=@();Settings=@();Focus='Settings';Busy=$false;IdleTweaks=@('not read yet')}
+Start-YumBloatWork -State $real -Work { param($a) [pscustomobject]@{Idle=@(Get-YumIdleServiceTweaks)} } -Argument $null -Done { param($st,$res) $st.Got=@($res)[-1]; $st.Busy=$false }
+Assert-That ($real.Busy -and -not $ui.Reload.IsEnabled) 'While it reads, "Check again" waits.'
+$until=(Get-Date).AddSeconds(60)
+while($real.Busy -and (Get-Date) -lt $until){ [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{},[Windows.Threading.DispatcherPriority]::Background); Start-Sleep -Milliseconds 50 }
+Assert-That (-not $real.Busy -and $null -ne $real['Got'] -and $null -ne $real.Got.PSObject.Properties['Idle'] -and @($real.Got.Idle | Where-Object { [string]$_.Id -notlike 'Svc*' }).Count -eq 0) 'The services are read in the background.'
+function Show-YumToast { param($Kind,$Text) }
+function Get-YumBloatHistory { }
+function Get-YumWindowsBloatTweakRows { param($Tweaks) foreach($t in @($Tweaks)){ if($null -ne $t){ [pscustomobject]@{Kind='Setting';Key=('set|'+$t.Id);Tweak=$t;Name=$t.Id;Suggest=$t.Suggest;Why='w';When='Next restart';Scope='Machine';State='On';Undoable=[bool]$script:Kept[$t.Id]} } } }
+function Get-YumIdleServiceTweaks { $script:Reads++; return $script:Fresh }
+function Set-YumBloatTweak { param($Tweak,[switch]$Undo) if($script:Works){ $script:Kept[$Tweak.Id]=(-not $Undo) }; return [pscustomobject]@{Success=$script:Works;Reason='r'} }
+$script:Answers=$true; $script:Between=''
+function Start-YumBloatWork { param($State,$Work,$Argument,$Done) $State.Busy=$true; Update-YumBloatButtons -State $State; $script:Between=(@($State.Ui.Settings.ItemsSource | ForEach-Object { $_.Suggest }) -join ',')+'/'+$State.Ui.Act.IsEnabled; & $Done $State $(if($script:Answers){ & $Work $Argument }) }
+$press={ param($Id,$Suggest,$Fresh,$Works,[bool]$Undo) $script:Reads=0; $script:Fresh=$Fresh; $script:Works=$Works; $script:Kept=@{$Id=$Undo}
+    $tw=@{Id=$Id;Suggest=$Suggest}; if($Suggest -eq 'Press Undo'){ $tw.Stuck=$true }
+    $st=@{Ui=$ui;Apps=@();Settings=@();Focus='Settings';Busy=$false;IdleTweaks=@($tw)}
+    Update-YumBloatSettingsList -State $st -KeepKey ('set|'+$Id); Invoke-YumBloatSetting -State $st -Item $ui.Settings.SelectedItem -Undo:$Undo; return $st }
+foreach($s in 'SvcSpooler','SvcFax'){
+    $script:Itself=$false; $st=& $press $s 'Press Undo' @() $true $true
+    Assert-That (@($ui.Settings.ItemsSource).Count -eq 0 -and $null -eq $ui.Settings.SelectedItem -and $ui.ExplainBody.Visibility -eq 'Collapsed' -and $script:Reads -eq 1 -and -not $st.Busy) ('{0}, no start rule: after Undo it is no longer offered.' -f $s)
+    Assert-That ($script:Between -notmatch 'Press Undo') ('{0}: "Press Undo" is gone at once, not only after the new look.' -f $s)
+    $script:Itself=$true; $st=& $press $s 'Press Undo' @(@{Id=$s;Suggest='Your call'}) $true $true; $now=$ui.Settings.SelectedItem
+    Assert-That ($null -ne $now -and $now.Suggest -eq 'Your call' -and $ui.Undo.Visibility -eq 'Collapsed' -and $ui.Act.IsEnabled) ('{0}, with a start rule: back to "Your call", still selected.' -f $s)
+}
+$script:Itself=$false; $st=& $press 'SvcSpooler' 'Press Undo' @(@{Id='SvcSpooler';Suggest='Press Undo';Stuck=$true}) $false $true
+Assert-That ($ui.Settings.SelectedItem.Suggest -eq 'Press Undo' -and $ui.Undo.Visibility -eq 'Visible' -and $ui.Undo.IsEnabled) 'Undo failed: the row and its Undo stay.'
+$script:Itself=$true; $st=& $press 'SvcbthServ' 'Your call' @(@{Id='SvcbthServ';Suggest='Your call'}) $true $false
+Assert-That ($script:Reads -eq 1 -and $ui.Undo.Visibility -eq 'Visible' -and $script:Between -match 'False$') 'After "Start only when needed" they are read again too; the button waits meanwhile.'
+$script:Answers=$false; $st=& $press 'SvcbthServ' 'Your call' @() $true $true; $script:Answers=$true
+Assert-That (@($ui.Settings.ItemsSource).Count -eq 1 -and -not $st.Busy) 'No answer from the background: the rows stay and the buttons work again.'
+$st=& $press 'StartSuggestions' 'Recommended' @() $true $true
+Assert-That ($script:Reads -eq 0) 'An ordinary setting reads no services.'
+Assert-That (([regex]::Matches($code,'Invoke-YumBloatSetting -State \$st -Item \$it(?: -Undo)?\r?\n')).Count -eq 2) 'Both buttons on the page use this.'
+$null=Get-Command Update-YumBloatServices
+'After Undo: OK'
 'WindowsBloatWordsTest passed.'

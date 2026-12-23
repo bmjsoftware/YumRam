@@ -520,6 +520,3 @@ Get-YumBloatSelection
 Invoke-YumBloatRemoveApps
 Set-YumBloatAppRows
 Start-YumBloatScan
-Start-YumBloatWork
-Update-YumBloatButtons
-Update-YumBloatSettingsList
