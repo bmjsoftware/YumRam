@@ -52,6 +52,22 @@ function Find-Dialog([string]$Title){
     return $null
 }
 function Get-DialogText($Dlg){ return ((@($Dlg.FindAll($D,(New-Object Windows.Automation.PropertyCondition($W::ControlTypeProperty,[Windows.Automation.ControlType]::Text))) | ForEach-Object { [string]$_.Current.Name }) -join ' ') -replace '\s+',' ').Trim() }
+Add-Type -Namespace QaPress -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int dx,int dy,uint d,System.IntPtr e);'
+function Switch-Off($Box,[string]$Setting){
+    # Presses a switch as a person does: first the space bar, then the mouse. Windows 11 doesn't always hand a robot the keyboard.
+    try{ $Box.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView(); Start-Sleep 1 }catch{}
+    foreach($how in 'space bar','mouse','mouse'){
+        if((Get-Setting $Setting) -eq $false){ return }
+        [void][QaPress.U]::SetForegroundWindow([IntPtr]$script:Win.Current.NativeWindowHandle); Start-Sleep 1; $o=$Box.Current.IsOffscreen
+        if($how -eq 'space bar'){ $Box.SetFocus(); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait(' ') }
+        else{ $r=$Box.Current.BoundingRectangle; [void][QaPress.U]::SetCursorPos([int]($r.X+[Math]::Min(12,$r.Width/2)),[int]($r.Y+$r.Height/2)); Start-Sleep 1; [QaPress.U]::mouse_event(2,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 80; [QaPress.U]::mouse_event(4,0,0,0,[IntPtr]::Zero) }
+        Start-Sleep 3; Say ('switch pressed with the {0}: the setting is now {1}; keyboard on it: {2}; off the screen: {3}' -f $how,(Get-Setting $Setting),$Box.Current.HasKeyboardFocus,$o)
+    }
+}
+function Get-Label($El){
+    # What is written on a button. Its name for screen readers can be another one.
+    $w=[Windows.Automation.TreeWalker]::RawViewWalker; $x=$w.GetFirstChild($El); $l=@(); while($x){ if([string]$x.Current.Name){ $l+=[string]$x.Current.Name }else{ $y=$w.GetFirstChild($x); if($y){ $l+=[string]$y.Current.Name } }; $x=$w.GetNextSibling($x) }; return (($l | Where-Object { $_ }) -join ' ')
+}
 function Press-Dialog($Dlg,[string]$Id){ Invoke-El ($Dlg.FindFirst($D,(New-Object Windows.Automation.PropertyCondition($W::AutomationIdProperty,$Id)))); Start-Sleep 3 }
 function Find-DnsUndo([string]$What){
     # opens the VPN page and picks the line about DNS; true when its second button offers the way back
@@ -131,12 +147,12 @@ try{
 
     # 3. the advice of the question: switch "Automatic weekly clean" off, by the keyboard (a robot's toggle would skip the page's own click)
     Invoke-El (Get-El 'DiskCleanup'); Start-Sleep 12; $box=Get-Shown 'AutoClean'; if(-not $box){ throw 'the switch is not on the page' }; $was=Get-Setting 'DiskAutoClean'
-    for($i=0;$i -lt 3 -and (Get-Setting 'DiskAutoClean') -ne $false;$i++){ $box.SetFocus(); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait(' '); Start-Sleep 3 }; $now=Get-Setting 'DiskAutoClean'; Save-Picture 'weekly_clean_off'
+    Switch-Off $box 'DiskAutoClean'; $now=Get-Setting 'DiskAutoClean'; Save-Picture 'weekly_clean_off'
     Say "weekly clean in the settings: before $was, after the press $now"; if($now -ne $false){ throw 'the switch could not be pressed' }
 
     # 4. the question: Cancel changes nothing
     $want=('YUMRAM {0} can delete some of your own files when it cleans up. Switch off "Automatic weekly clean" before you go back, and don''t press "Clean selected" there. It also has other problems that are fixed in the version you have now.' -f $v)
-    Invoke-El (Get-El 'About'); Start-Sleep 8; $b=Get-Shown 'Rollback'; if(-not $b){ throw 'no button to go back' }; Say ('SCREEN About: button "{0}"' -f $b.Current.Name); Result 'BUTTON' ($b.Current.Name -eq "Go back to version $v") 'the About page still offers the way back'
+    Invoke-El (Get-El 'About'); Start-Sleep 8; $b=Get-Shown 'Rollback'; if(-not $b){ throw 'no button to go back' }; $label=Get-Label $b; Say ('SCREEN About: button says "{0}"; for screen readers "{1}"' -f $label,$b.Current.Name); Result 'BUTTON' ($label -eq "Go back to version $v" -and $b.Current.Name -match '^Go back to ') 'the About page still offers the way back'
     Invoke-El $b; $dlg=Find-Dialog 'Go back to the previous version'; if(-not $dlg){ throw 'the question did not open' }; $t=Get-DialogText $dlg; Save-Picture 'question'; Say "SCREEN question: $t"
     Result 'QUESTION' ($t.Contains($want)) 'the question warns with the approved words (WORDS-GO-BACK-QA-v2)'
     Press-Dialog $dlg '2'; Start-Sleep 5; Result 'CANCEL' ((Get-Ver $dir) -eq $newVer -and @(Get-YumProcs $dir).Count -gt 0) 'Cancel changes nothing'
