@@ -41,6 +41,16 @@ try{
     $none=$null; try{ $none=(Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' -Name $exe -ErrorAction Stop).$exe }catch{}
     Assert-That ($null -eq $none) 'No leftover registry value after undo.'
     Assert-That (-not (Set-YumGpuPreference -ExePath (Join-Path $tmp 'missing.exe')).Success) 'A missing program file is refused.'
+    # 5.29.3 (D-051): noted by 5.29.0 under a linked folder, shown now where the file really lies: "Undo" is still there and works.
+    $link=Join-Path $tmp 'linked'; $real=Join-Path $tmp 'real'; [void][IO.Directory]::CreateDirectory($real); [void](New-Item -ItemType Junction -Path $link -Target $real)
+    $other=Join-Path $tmp 'other'; [void][IO.Directory]::CreateDirectory($other)
+    try{
+        $a=Join-Path $link 'yum-dummy-app.exe'; $b=Join-Path $real 'yum-dummy-app.exe'; $c=Join-Path $other 'yum-dummy-app.exe'
+        [IO.File]::WriteAllBytes($b,[byte[]](0x4D,0x5A)); [IO.File]::WriteAllBytes($c,[byte[]](0x4D,0x5A,0x00))
+        Assert-That ((Set-YumGpuPreference -ExePath $a).Success -and (Get-YumGpuUndoKey -ExePath $b) -eq $a -and (Test-YumGpuPreferenceChangedByYumram -ExePath $b)) 'The same file under its real path is found.'
+        Assert-That (-not (Test-YumGpuPreferenceChangedByYumram -ExePath $c) -and (Get-YumGpuUndoKey -ExePath '') -eq '') 'Another program with the same name is not.'
+        Assert-That ((Set-YumGpuPreference -ExePath $b -Undo).Success -and (Get-YumGpuPreference -ExePath $a) -eq 'Default' -and -not (Test-YumGpuPreferenceChangedByYumram -ExePath $b)) 'Undo puts back the choice under the path it was made for.'
+    }finally{ Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' -Name $a -ErrorAction SilentlyContinue; [IO.Directory]::Delete($link,$false) }
 
     # 5.15.5: network speed in the background (mini bar), never on the UI thread.
     $sw=[Diagnostics.Stopwatch]::StartNew(); [void](Get-YumLiveNetwork); Assert-That ($sw.ElapsedMilliseconds -lt 300) 'Network speed must not block the UI.'
