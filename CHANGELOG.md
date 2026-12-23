@@ -223,6 +223,10 @@
   a security program or an updater because of it, please select it on that page and press "Turn back on".
 - **"Windows bloat" no longer calls apps safe to remove.** YUMRAM can't know whether you use an app, so it now says "Your
   call". Windows services on that page no longer say "Turn off (recommended)" either.
+- **"Start only when needed" no longer stops printing without telling you.** In 5.29.0, YUMRAM offered it for Windows'
+  print service and said printing would still start it. On some versions of Windows it doesn't. YUMRAM now offers it only
+  where Windows has its own rule for starting the service. If you pressed it in an earlier version and printing may not
+  work, the Health check tells you how to put it back.
 - **"What's on my PC" now lists the Windows firewall and other core services without administrator rights too.** Before,
   it left some of them out.
 - **The update no longer leaves you without YUMRAM when the old version doesn't answer.** Version 5.29.0 could fail to close

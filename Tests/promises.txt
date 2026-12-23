@@ -65,6 +65,7 @@ GameCpuProfilesTest | Core/GameCpuProfiles.ps1 | Real-time priority is never use
 GameCpuProfilesTest | Core/GameCpuProfiles.ps1 | Windows refused - it is protected by its anti-cheat (YUMRAM does not get around that).
 GameCpuProfilesTest | Core/GameCpuProfiles.ps1 | {0} (or another program) changed its {1} after YUMRAM set it - YUMRAM leaves that alone and will not put it back.
 GameWatchTest | Core/Games.ps1 | Sessions that haven't been shared yet will then never be shared.
+WindowsBloatWordsTest [One yellow line, with the button to the page] | Core/HealthCheck.ps1 | On the Windows bloat page, click "Print Spooler", press "Undo" and restart the PC.
 no promise | Core/HealthCheck.ps1 | Restart when it suits you - until then some fixes are not active.
 ProtectionGapsTest [Each protection gap is explained and says what to do: ] | Core/HealthCheck.ps1 | The Security page explains each one and says what to do.
 no promise | Core/Intelligence.ps1 | Normal user application; no safe automatic action established
@@ -105,6 +106,7 @@ PromiseNetworkTest | Core/Vpn.ps1 | Nothing about your PC is sent; it only downl
 VpnWorkingProofTest [Only the names of your own provider and DNS are kept, but this was written too: ] | Core/Vpn.ps1 | Nothing is kept except the names of your own provider and DNS, to spot a leak later.
 no promise | Core/VpnTunnel.cs | could not be opened safely (
 WindowsBloatTest | Core/WindowsBloat.ps1 | Nothing is removed; Undo puts it back.
+WindowsBloatWordsTest [the line that says what is wrong and what to press] | Core/WindowsBloat.ps1 | Press "Undo", then restart the PC.
 no promise | Core/WindowsBloat.ps1 | Nothing to undo for "{0}":
 no promise | Core/WindowsBloat.ps1 | Starts with Windows even if you never use offline maps.
 no promise | Core/WindowsBloat.ps1 | chats and files that were kept on this PC
@@ -249,7 +251,8 @@ LeftoverCleanupTest | UI/UninstallerPage.ps1 | The ones under Safe to remove are
 LeftoverCleanupTest | UI/UninstallerPage.ps1 | removes its safe leftovers and shows the rest
 AppUpdatesTest,AppOpenStateTest | UI/UpdatesPage.ps1 | Never programs on hold, programs that are open (or where YUMRAM can't tell), or anything that needs you to accept new terms.
 WindowsBloatTest | UI/WindowsBloatPage.ps1 | Turn off these {0}?{1}{1}{2}{1}{1}YUMRAM saves the original values first, so each one can be undone exactly.
-no promise | UI/WindowsBloatPage.ps1 | If something stopped working, such as printing, press Undo.
+WindowsBloatWordsTest [A start trigger is seen] | UI/WindowsBloatPage.ps1 | It stays on this PC, and Windows has its own rule for starting it when it's needed.
+WindowsBloatWordsTest [Undo can be pressed, and the page says so] | UI/WindowsBloatPage.ps1 | Press "Undo", then restart the PC.
 WindowsBloatTest | UI/WindowsBloatPage.ps1 | YUMRAM saved the original values when it turned this off; Undo puts them back exactly.
 WindowsBloatTest | UI/WindowsBloatPage.ps1 | YUMRAM saves the original values before changing anything, so Undo puts them back exactly.
 PromiseTrimTest | UI/Xaml/About.xaml | By itself it never takes memory from Windows, security software or your game.

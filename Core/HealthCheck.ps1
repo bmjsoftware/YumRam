@@ -285,12 +285,16 @@ function Get-YumHealthReport {
     & $add 'Idle services and programs' {
         $dev=Get-YumPresentDeviceClasses; $procs=@(Get-Process -ErrorAction SilentlyContinue).Count
         if($null -eq $dev -or -not $procs){ New-YumHealthItem 'Windows' 'Idle services and programs only partly checked' 'Info' ('Not checked: {0}.' -f (@($(if($null -eq $dev){'the devices of this PC'}),$(if(-not $procs){'running programs'}) | Where-Object { $_ }) -join ', ')) 'Run the check again.' -NotMade }
-        $sv=@(Get-YumWindowsBloatTweakRows -Tweaks @(Get-YumIdleServiceTweaks -Classes $dev) | Where-Object { [string]$_.State -ne 'Off' })
+        $all=@(Get-YumWindowsBloatTweakRows -Tweaks @(Get-YumIdleServiceTweaks -Classes $dev))
+        # 5.29.3 (Q-148, D-051): an older version set the print service so, and this Windows has no rule for starting it.
+        $stuck=@($all | Where-Object { [string]$_.Suggest -eq 'Press Undo' })
+        if(@($stuck | Where-Object { [string]$_.Tweak.Id -eq 'SvcSpooler' }).Count){ New-YumHealthItem 'Windows' 'Printing may not work' 'Warning' 'Print Spooler' 'YUMRAM set the print service to start only when needed, but this Windows doesn''t start it by itself. On the Windows bloat page, click "Print Spooler", press "Undo" and restart the PC.' 'WindowsBloat' }
+        $sv=@($all | Where-Object { [string]$_.State -ne 'Off' -and (Test-YumServiceStartsItself -Service (([string]$_.Tweak.Id).Substring(3))) })
         $ip=@(Get-YumIdleProcesses)
         $mb=0; foreach($x in $ip){ $mb+=[int]$x.MB }   # (Measure-Object on an empty list has no Sum under strict mode)
         if($sv.Count){ New-YumHealthItem 'Windows' $(if($sv.Count -eq 1){'1 Windows service could start only when needed'}else{'{0} Windows services could start only when needed' -f $sv.Count}) 'Info' (($sv | Select-Object -First 4 | ForEach-Object Name) -join ', ') 'They start with Windows. On the Windows bloat page, you can read what each one does and set it to start only when needed. Undo puts it back.' 'WindowsBloat' 'Optional' -Count $sv.Count }
         if($ip.Count){ New-YumHealthItem 'Programs' ('{0} background program{1} idle, holding {2:N0} MB' -f $ip.Count,$(if($ip.Count -eq 1){''}else{'s'}),$mb) $(if($mb -ge 500){'Warning'}else{'Info'}) (($ip | Select-Object -First 5 | ForEach-Object { '{0} ({1} MB)' -f $_.Label,$_.MB }) -join ', ') 'No window, and almost no work since they started (under 0.1 % of the processor) - yet they keep their memory. If you do not need them always running, turn off their start with Windows on the Startup apps page, or close them from the tray.' 'Startup' -Count $ip.Count }
-        if($null -ne $dev -and $procs -and -not $sv.Count -and -not $ip.Count){ New-YumHealthItem 'Windows' 'No idle extras found' 'Good' 'No services for missing hardware, and no idle background programs holding memory.' }
+        if($null -ne $dev -and $procs -and -not $sv.Count -and -not $ip.Count -and -not $stuck.Count){ New-YumHealthItem 'Windows' 'No idle extras found' 'Good' 'No services for missing hardware, and no idle background programs holding memory.' }
     }
     # 5.27.0: how long after sign-in the PC is ready (YUMRAM times it every time Windows starts).
     & $add 'Start-up speed' {

@@ -479,7 +479,7 @@ function Get-YumIdleServiceTweaks {
     $printersRead=$false; $realPrinters=@(); try{ $realPrinters=@(Get-CimInstance Win32_Printer -ErrorAction Stop | Where-Object { [string]$_.Name -notmatch '(?i)Print to PDF|XPS Document Writer|OneNote|^Fax$|Send To|Snagit|Adobe PDF|PDF' }); $printersRead=$true }catch{}
     $locationOff=$false; try{ $locationOff=([string](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location' -ErrorAction Stop).Value -eq 'Deny') }catch{}
     $catalog=@(
-        @{Svc='Spooler';Name='Print Spooler - no printer connected';Need=($printersRead -and $realPrinters.Count -eq 0);Suggest='Your call';Why='Looks after printing, also to PDF. No real printer is set up on this PC (only Print to PDF / XPS).'}
+        @{Svc='Spooler';Name='Print Spooler - no printer connected';Need=($printersRead -and $realPrinters.Count -eq 0);Suggest='Your call';Why='The print service runs all the time, but no real printer is set up on this PC. If you print or save as PDF, or want to add a printer, keep it as it is.'}
         @{Svc='Fax';Name='Fax service - no fax modem';Need=($known -and -not $Classes.ContainsKey('Modem'));Suggest='Your call';Why='Sends and receives faxes through a fax modem; this PC has none.'}
         @{Svc='bthserv';Name='Bluetooth service - no Bluetooth on this PC';Need=($known -and -not $Classes.ContainsKey('Bluetooth'));Suggest='Your call';Why='Looks after Bluetooth devices; this PC has no Bluetooth radio.'}
         @{Svc='SCardSvr';Name='Smart card service - no card reader';Need=($known -and -not $Classes.ContainsKey('SmartCardReader'));Suggest='Your call';Why='Reads smart cards (work or ID cards) through a card reader; none is connected.'}
@@ -488,18 +488,27 @@ function Get-YumIdleServiceTweaks {
         @{Svc='SensrSvc';Name='Sensor monitoring - no sensors';Need=($known -and -not $Classes.ContainsKey('Sensor'));Suggest='Your call';Why='Reads light and motion sensors (auto-brightness, rotation); this PC reports none.'}
         @{Svc='lfsvc';Name='Geolocation service - location is turned off';Need=$locationOff;Suggest='Your call';Why='Gives apps your location, but location is turned off in Windows settings.'}
         @{Svc='WMPNetworkSvc';Name='Windows Media Player network sharing';Need=$true;Suggest='Your call';Why='Shares your Windows Media Player library with other devices on the network - rarely used.'}
-        @{Svc='RemoteRegistry';Name='Remote Registry';Need=$true;Suggest='Your call';Why='Lets other computers on the network change this PC''s settings. Not needed at home, and safer off.'}
+        @{Svc='RemoteRegistry';Name='Remote Registry';Need=$false;Suggest='Your call';Why='Lets other computers on the network change this PC''s settings.'}
         @{Svc='MapsBroker';Name='Downloaded Maps Manager';Need=$true;Suggest='Your call';Why='Keeps offline maps for the Maps app up to date. Starts with Windows even if you never use offline maps.'}
     )
     $out=@()
     foreach($c in $catalog){
-        if(-not $c.Need){ continue }
         $path='SYSTEM\CurrentControlSet\Services\'+$c.Svc
         $start=$null; try{ $k=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($path); if($null -eq $k){ continue }; try{ $start=$k.GetValue('Start',$null) }finally{ $k.Close() } }catch{ continue }
         $id='Svc'+$c.Svc
         $tw=@{Id=$id;Name=$c.Name;Scope='Machine';Suggest=$c.Suggest;When='Next restart (it keeps running until then)';Why=($c.Why+' Nothing is removed; Undo puts it back.');Values=@(@{Path=$path;Name='Start';Value=3})}
-        # Listed while it starts with Windows (Automatic), or when YUMRAM changed it (so Undo stays available).
-        if(([int]$start -eq 2 -and (Test-YumServiceStartsItself -Service $c.Svc)) -or (Test-YumBloatTweakUndoable -Tweak $tw)){ $out+=$tw }
+        # Offered while it starts with Windows (Automatic) and Windows has its own rule for starting it when it's needed (Q-148).
+        # What YUMRAM changed stays listed until it's undone, whatever hardware is found; the name then claims nothing about that.
+        $itself=Test-YumServiceStartsItself -Service $c.Svc
+        if(Test-YumBloatTweakUndoable -Tweak $tw){
+            if(-not $c.Need){ $tw.Name=($c.Name -replace ' - .*$','') }
+            if([int]$start -eq 3 -and -not $itself){
+                $tw.Stuck=$true; $tw.Suggest='Press Undo'; $tw.Name=($c.Name -replace ' - .*$','')
+                $tw.Why=$(if($c.Svc -eq 'Spooler'){'An earlier version of YUMRAM set the print service to start only when needed. This Windows doesn''t start it by itself, so printing, saving as PDF and adding a printer may not work. Press "Undo", then restart the PC.'}else{'An earlier version of YUMRAM set this service to start only when needed. This Windows doesn''t start it by itself, so what needs it may not work. Press "Undo", then restart the PC.'})
+            }
+            $out+=$tw
+        }
+        elseif($c.Need -and [int]$start -eq 2 -and $itself){ $out+=$tw }
     }
     return $out
 }

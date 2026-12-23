@@ -524,5 +524,4 @@ Set-YumBloatAppRows
 Start-YumBloatScan
 Start-YumBloatWork
 Update-YumBloatButtons
-Update-YumBloatExplanation
 Update-YumBloatSettingsList

@@ -58,7 +58,7 @@
         <Border Style="{StaticResource Card}" Padding="0">
           <DockPanel>
             <DockPanel DockPanel.Dock="Top" Margin="14,10,10,6">
-              <Button x:Name="RemoveSuggested" DockPanel.Dock="Right" Content="Remove several at once" Style="{StaticResource GhostButton}" Padding="10,3" ToolTip="Shows a list of preinstalled apps, such as news apps, promoted games and apps Microsoft has retired. Nothing is removed before you confirm the list."/>
+              <Button x:Name="RemoveSuggested" DockPanel.Dock="Right" Content="Remove several at once" Style="{StaticResource GhostButton}" Padding="10,3" ToolTip="Shows a list of preinstalled apps, such as news apps, promoted games and apps Microsoft has retired. Nothing is removed before you confirm the list. Anything saved inside an app is deleted with it."/>
               <TextBlock Text="Preinstalled apps" Style="{StaticResource StatLabel}" VerticalAlignment="Center"/>
             </DockPanel>
             <ListView x:Name="Apps" BorderThickness="0" Style="{StaticResource CardList}" Margin="1" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled">

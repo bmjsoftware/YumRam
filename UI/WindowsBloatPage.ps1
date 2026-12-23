@@ -131,10 +131,10 @@ function Update-YumBloatExplanation {
         $ui.Act.Content='Turn it off';$ui.Act.Visibility=if($it.State -eq 'Off'){'Collapsed'}else{'Visible'}
         # 5.24.0: a service for hardware this PC lacks - it is set to start only when needed, not turned off.
         if([string]$it.Tweak.Id -like 'Svc*'){
-            $ui.ExplainSub.Text=('Windows service  •  now: {0}  •  advice: {1}' -f $(if($it.State -eq 'Off'){'starts only when needed'}else{'starts with Windows'}),$it.Suggest)
-            $ui.ExplainEffect.Text=('{0} Windows still starts it the moment a program asks for it. Takes effect: {1}.' -f $(if($it.State -eq 'Off'){'It already starts only when needed.'}else{'It stops starting with Windows.'}),$it.When)
-            # 5.29.3 (Q-148): changed by an older version, although Windows has no start trigger for it here.
-            if(-not (Test-YumServiceStartsItself -Service (([string]$it.Tweak.Id).Substring(3)))){ $ui.ExplainEffect.Text='It doesn''t start with Windows any more, and YUMRAM can''t tell whether Windows starts it when something needs it. If something stopped working, such as printing, press Undo.' }
+            $stuck=[bool]$it.Tweak['Stuck']   # 5.29.3 (Q-148): changed by an older version, and this Windows has no rule for starting it
+            $ui.ExplainSub.Text=('Windows service  •  now: {0}  •  advice: {1}' -f $(if($stuck){'set to start only when needed'}elseif($it.State -eq 'Off'){'starts only when needed'}else{'starts with Windows'}),$it.Suggest)
+            $ui.ExplainEffect.Text=('{0} Takes effect: {1}.' -f $(if($it.State -eq 'Off'){'It already starts only when needed. Windows has its own rule for that.'}else{'It no longer starts together with Windows. It stays on this PC, and Windows has its own rule for starting it when it''s needed.'}),$it.When)
+            if($stuck){ $ui.ExplainEffect.Text='Press "Undo", then restart the PC.' }
             $ui.Act.Content='Start only when needed'
         }
         $ui.Undo.Visibility=if($it.Undoable){'Visible'}else{'Collapsed'}
@@ -206,7 +206,7 @@ function Show-YumWindowsBloat {
             $sel=@($st.Apps | Where-Object { $_.Suggest -eq 'Remove' })
             if($sel.Count -eq 0){ $none='None of the apps that can be removed together is installed.'; $st.Ui.Details.Text=$none; try{Show-YumToast -Text $none}catch{}; return }
             $names=($sel | ForEach-Object { '  •  '+$_.Name }) -join [Environment]::NewLine
-            if(-not (Confirm-YumBloat -Message ('Remove these {0} apps?{1}{1}{2}{1}{1}Please only go on if you don''t use any of them. They are uninstalled for your account, and their own settings are deleted with them. You can install them again from the Microsoft Store, if it still offers them.' -f $sel.Count,[Environment]::NewLine,$names))){return}
+            if(-not (Confirm-YumBloat -Message ('Remove these {0} apps?{1}{1}{2}{1}{1}Please only go on if you don''t use any of them. They are uninstalled for your account. Anything saved inside them is deleted too, such as game progress or settings. You can install them again from the Microsoft Store if it still offers them, but without what was saved in them.' -f $sel.Count,[Environment]::NewLine,$names))){return}
             Invoke-YumBloatRemoveApps -State $st -Apps $sel -ForNewUsers $false   # review fix: bulk removal is for your account only (new-user removal is per app, by checkbox)
         })
         $ui.ApplyRecommended.Add_Click({param($s,$e)
