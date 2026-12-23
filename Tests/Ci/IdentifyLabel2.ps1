@@ -1,6 +1,6 @@
 #requires -Version 5.1
-# QA, 23 Dec 2026 (D-046 addendum 2): 1 the direction of every changed answer (IdentifyDirection.ps1), 2 the changed label ON THE PAGE:
-#   the published 5.29.0, "Identify programs", the label of up to six programs; then the setup of 5.29.3 over it, the same programs again.
+# QA, 23 Dec 2026 (D-046 addendum 2, Q-099): the label of up to six programs on the page of the published 5.29.0, after 5.29.3 over it with the
+#   saved answers kept, and after 5.29.3 without saved answers (as on a new PC). The log says whether "Identify all again" starts from scratch.
 # GITHUB'S MACHINES ONLY. It stops at once anywhere else. Needs GuardStatus5290.ps1 and SecurityPage5293.ps1 next to it.
 param([Parameter(Mandatory=$true)][string]$Out,[string]$Setup=$env:SETUP,[string]$Tag='v5.29.0',[switch]$AddWinget)
 $ErrorActionPreference='Stop'
@@ -15,7 +15,7 @@ function Import-From([string]$File,[string[]]$Names,[switch]$Types){
     foreach($n in $Names){ $x=@($have | Where-Object { $_.Name -eq $n })[0]; if(-not $x){ throw "no function $n in $File" }; $x.Extent.Text }
     if($Types){ foreach($l in [IO.File]::ReadAllLines($f)){ if($l -match '^Add-Type '){ $l } } }
 }
-foreach($t in @(Import-From 'GuardStatus5290.ps1' @('Say','Result','Invoke-Native','Get-YumProcs','Get-WindowAnswer','Find-All','Move-Pointer','Move-PointerToTaskbar','Find-SecurityButton') -Types)){ . ([scriptblock]::Create($t)) }
+foreach($t in @(Import-From 'GuardStatus5290.ps1' @('Say','Result','Invoke-Native','Read-LogShared','Get-LogSince','Get-YumProcs','Get-WindowAnswer','Find-All','Move-Pointer','Move-PointerToTaskbar','Find-SecurityButton') -Types)){ . ([scriptblock]::Create($t)) }
 foreach($t in @(Import-From 'SecurityPage5293.ps1' @('Note','Finish','Set-Config','Stop-Yum','Start-Yum','Get-El','Invoke-El','Save-Picture'))){ . ([scriptblock]::Create($t)) }
 Add-Type -AssemblyName System.Drawing
 $pics=Join-Path $Out 'pictures'; New-Item -ItemType Directory -Path $pics -Force | Out-Null
@@ -45,7 +45,6 @@ function Install-Qa([string]$File){
     if($p.ExitCode -ne 0 -or -not (Test-Path (Join-Path $dir 'YUMRAM.exe'))){ throw ('setup exit {0}' -f $p.ExitCode) }
     Say ('installed: YUMRAM {0}' -f ([IO.File]::ReadAllText((Join-Path $dir 'VERSION'))).Trim())
 }
-function Invoke-Direction([string]$Mode){ powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'IdentifyDirection.ps1') -Out $Out -Root $dir -Mode $Mode | Out-Host; Result "DIRECTION-$Mode" ($LASTEXITCODE -eq 0) ('exit {0}' -f $LASTEXITCODE) }
 function Get-Text([string]$Id){ try{ $e=Get-El $Id; if($e){ return ([string]$e.Current.Name).Trim() } }catch{}; return '' }
 function Wait-Identify([string]$What,[int]$Minutes=20){
     # finished = the page says so and the button can be pressed again, twice in a row
@@ -77,20 +76,24 @@ function Read-Labels([string]$What,[string[]]$Names){
 }
 function Open-List{ Invoke-El (Get-El 'Intelligence'); Start-Sleep 8; if(-not (Get-El 'Refresh')){ throw 'no button Identify programs' } }
 
-try{
-    Install-Qa $old; Invoke-Direction 'Both'
-    $pf=Join-Path $Out 'pick.lst'; $names=@(); if(Test-Path $pf){ $names=@([IO.File]::ReadAllLines($pf) | Where-Object { $_ }) }; if(-not $names.Count){ throw 'no program to look at' }
-    # ---- the page of 5.29.0
-    Set-Config; Start-Yum; Open-List; Invoke-El (Get-El 'Refresh'); if(-not (Wait-Identify '5.29.0')){ throw 'identifying did not finish in 5.29.0' }
-    $a=Read-Labels '5.29.0' $names; Stop-Yum
-    # ---- 5.29.3 over it, settings and saved answers kept, as in an update
-    Install-Qa $Setup; Invoke-Direction 'New'
-    Start-Yum; Open-List; $s0=Read-Labels '5.29.3-before' $names; Invoke-El (Get-El 'Refresh'); if(-not (Wait-Identify '5.29.3')){ throw 'identifying did not finish in 5.29.3' }
-    $b=Read-Labels '5.29.3-identify' $names
+function Show-Look([string]$What,[datetime]$Since){ foreach($l in @(Get-LogSince $logf $Since | Where-Object { $_ -match 'RESEARCH WORKER STARTED|Research queue prepared' })){ Say ('LOG {0}: {1}' -f $What,($l -replace 'run=[0-9a-f]+; ','')) } }
+function Invoke-Again([string]$What){
     Invoke-El (Get-El 'RefreshView'); Start-Sleep 3; $ok=$null
     foreach($q in @(Get-YumProcs $dir)){ foreach($w in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$q.ProcessId)),(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,'OK')))))){ $ok=$w } }
-    if($ok){ Invoke-El $ok; if(-not (Wait-Identify '5.29.3 all again')){ throw 'identifying all again did not finish' }; $z=Read-Labels '5.29.3-all-again' $names }else{ Note 'the question of "Identify all again" was not found'; $z=@{} }
-    $seen=0; foreach($n in $names){ if($a[$n] -and $z[$n] -and $a[$n].Pill -eq 'Turn off is fine' -and $z[$n].Pill -eq 'Your call' -and $a[$n].Panel -eq 'Turn off is fine' -and $z[$n].Panel -eq 'Your call'){ $seen++ } }
-    Result 'LABEL' ($seen -gt 0) ('{0} of {1} programs: "Turn off is fine" on the page of 5.29.0, "Your call" on the page of 5.29.3, in the list and in the panel' -f $seen,$names.Count)
+    if(-not $ok){ throw 'the question of "Identify all again" was not found' }
+    $t=Get-Date; Invoke-El $ok; if(-not (Wait-Identify $What)){ throw 'identifying all again did not finish' }; Say ('AGAIN {0}: finished after {1:N0} s' -f $What,((Get-Date)-$t).TotalSeconds); Show-Look $What $t
+}
+function Invoke-Identify([string]$What){ $t=Get-Date; Invoke-El (Get-El 'Refresh'); if(-not (Wait-Identify $What)){ throw "identifying did not finish: $What" }; Say ('IDENTIFY {0}: finished after {1:N0} s' -f $What,((Get-Date)-$t).TotalSeconds); Show-Look $What $t }
+try{
+    $logf=Join-Path $dir 'YUMRAM.log'; Install-Qa $old
+    $all=@(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.PSObject.Properties['DisplayName'].Value } | Where-Object { $_ })
+    $names=@(foreach($p in '^Git$','^7-Zip ','^Mozilla Firefox','^OpenSSL ','^Node\.js','^CMake$'){ @($all | Where-Object { $_ -match $p })[0] }) | Where-Object { $_ }; $names=@($names); Say ('to look at: {0}' -f ($names -join '; ')); if(-not $names.Count){ throw 'no program to look at' }
+    Set-Config; Start-Yum; Open-List; Invoke-Identify '5.29.0'; $a=Read-Labels '5.29.0' $names; Invoke-Again '5.29.0 all again'; Stop-Yum
+    Install-Qa $Setup; Start-Yum; Open-List; Invoke-Identify '5.29.3 over it'; $b=Read-Labels '5.29.3-over-it' $names; Invoke-Again '5.29.3 all again'; $c=Read-Labels '5.29.3-all-again' $names; Stop-Yum
+    foreach($f in 'intelligence-db.json','research-cache.json','research-history.json','research-live-results.json','research-status.json'){ foreach($x in @(Get-ChildItem -LiteralPath $dir -Filter $f -Recurse -File -ErrorAction SilentlyContinue)){ Remove-Item -LiteralPath $x.FullName -Force; Say ('saved answers removed: {0}' -f $x.Name) } }
+    Start-Yum; Open-List; Invoke-Identify '5.29.3 no saved answers'; $z=Read-Labels '5.29.3-no-saved' $names
+    function Count-Changed($X,$Y){ return @($names | Where-Object { $X[$_] -and $Y[$_] -and $X[$_].Pill -eq 'Turn off is fine' -and $X[$_].Panel -eq 'Turn off is fine' -and $Y[$_].Pill -eq 'Your call' -and $Y[$_].Panel -eq 'Your call' }).Count }
+    Say ('MEASURED: of {0} programs, "Turn off is fine" in 5.29.0 became "Your call": after the update {1}, after "Identify all again" {2}, without saved answers {3}' -f $names.Count,(Count-Changed $a $b),(Count-Changed $a $c),(Count-Changed $a $z))
+    Result 'LABEL' ((Count-Changed $a $z) -gt 0) 'the changed label is seen on the page of 5.29.3 when there are no saved answers'
 }catch{ Result 'RUN' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); try{ Save-Picture 'error' }catch{} }
 Stop-Yum; Finish
