@@ -100,6 +100,10 @@ function Get-Published([string]$Tag){
 }
 if($Only -eq 'RT2'){ Say 'Only RT2: the published 5.29.1, 5.29.2 and 5.29.0 are not fetched or run in this job.' }
 else{ $builds['RT3']=Get-Published 'v5.29.1'; $builds['RT4']=Get-Published 'v5.29.2'; $builds['RT5']=Get-Published 'v5.29.0' }
+# D-052: YUMRAM.exe's own checksum, read inside the zip and before protection goes up, so the reading can't change what Defender does later.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Get-ZipExeSum([string]$Zip){ $z=[IO.Compression.ZipFile]::OpenRead($Zip); try{ $e=$z.GetEntry('YUMRAM.exe'); if(-not $e){ return 'not in the zip' }; $m=$e.Open(); $sha=[Security.Cryptography.SHA256]::Create(); try{ return ((@($sha.ComputeHash($m)) | ForEach-Object { $_.ToString('x2') }) -join '') }finally{ $m.Dispose(); $sha.Dispose() } }finally{ $z.Dispose() } }
+foreach($k in $builds.Keys){ $b=$builds[$k]; if($b.Zip){ $sum=$(try{ Get-ZipExeSum $b.Zip }catch{ 'not readable: '+$_.Exception.Message }); Say ('{0}: {1} YUMRAM.exe in the zip of the same build: SHA-256 {2}' -f $k,$b.Version,$sum) } }
 foreach($k in $builds.Keys){ $b=$builds[$k]; Say ('{0}: {1} setup SHA-256 {2} ({3})' -f $k,$b.Version,(Get-FileHash -LiteralPath $b.Setup).Hash.ToLowerInvariant(),$b.From) }
 # ---- RT0: protection up, as on a user's PC
 $was=Get-MpPreference
@@ -121,6 +125,9 @@ Result 'RT0' $rt0 ('real-time {0}, behavior {1}, on-access {2}, IOAV {3}, cloud 
 if(-not $rt0){ Say 'Protection could not be brought to a user PC''s level here, so this run says nothing. Stopping.'; exit 1 }
 
 function Get-Detections([datetime]$Since){ return @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.InitialDetectionTime -ge $Since.AddSeconds(-2) }) }
+# D-052: Defender's definitions can change while the test runs, so they are read again at each start. This asks Defender only and opens no file.
+function Say-Definitions([string]$Id,[string]$When){ try{ $q=Get-MpComputerStatus -ErrorAction Stop; Say ('{0}: DEFINITIONS {1}: {2} ({3}); real-time {4}' -f $Id,$When,$q.AntivirusSignatureVersion,$q.AntivirusSignatureLastUpdated,$q.RealTimeProtectionEnabled) }catch{ Say ('{0}: DEFINITIONS {1}: not readable: {2}' -f $Id,$When,$_.Exception.Message) } }
+function Get-Sum([string]$File){ try{ return (Get-FileHash -LiteralPath $File -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() }catch{ return ('not readable: '+$_.Exception.Message) } }
 function Get-ThreatName($d){ try{ return [string](Get-MpThreat -ThreatID $d.ThreatID -ErrorAction Stop).ThreatName }catch{ return ('ThreatID '+$d.ThreatID) } }
 
 # ---- RT1: does real-time protection act here at all?
@@ -249,7 +256,7 @@ function Test-Run([string]$Id,$Build,[switch]$Dated){
     if(Test-Path -LiteralPath $dir){ [IO.File]::WriteAllText((Join-Path $dir 'config.json'),'{"ElevationMode":"Never","UpdateCheckEnabled":false}') }
     if(Test-Path -LiteralPath $exe){
         $tYum=Get-Date; $beat='not read (machine lost before the first minute)'
-        try{ [void](Start-As $exe @() $dir); $started=$true; Say ('{0}: YUMRAM.exe started{1}; watching for {2} minutes' -f $Id,$(switch($Account){'Standard'{' as the normal account'}'UserLike'{' with administrator rights (as after Yes to the Windows question)'}default{''}}),$Minutes) }catch{ Say ('{0}: YUMRAM.exe could not start: {1}' -f $Id,$_.Exception.Message) }
+        Say-Definitions $Id 'at the first start'; try{ [void](Start-As $exe @() $dir); $started=$true; Say ('{0}: YUMRAM.exe started{1}; watching for {2} minutes' -f $Id,$(switch($Account){'Standard'{' as the normal account'}'UserLike'{' with administrator rights (as after Yes to the Windows question)'}default{''}}),$Minutes) }catch{ Say ('{0}: YUMRAM.exe could not start: {1}' -f $Id,$_.Exception.Message) }
         $end=(Get-Date).AddMinutes($Minutes)
         while((Get-Date) -lt $end){ Start-Sleep 30; $checks++; $up=[bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir*YUMRAM.ps1*" }); if($up){ $alive++ }; & $watch
             if(($checks % 4) -eq 0 -or -not $up){ Say ('{0}: check {1}: YUMRAM running {2}; YUMRAM.exe there {3}' -f $Id,$checks,$up,(Test-Path -LiteralPath $exe)) }
@@ -258,12 +265,15 @@ function Test-Run([string]$Id,$Build,[switch]$Dated){
            Say ('WINDOW {0}: timer alive at the end, 10-minute heartbeat asked (Q-021): {1}' -f $Id,$beat) }
         Say ('PHASE {0} {1} minutes: running at {2} of {3} checks; YUMRAM.exe there {4}; Defender detections on YUMRAM {5}' -f $Id,$Minutes,$alive,$checks,(Test-Path -LiteralPath $exe),(& $yumDet))
         Stop-In $dir; Start-Sleep 5
-        if(Test-Path -LiteralPath $exe){ Say ('{0}: second start, 60 s' -f $Id); try{ [void](Start-As $exe @() $dir); Start-Sleep 60 }catch{ Say ('{0}: second start failed: {1}' -f $Id,$_.Exception.Message) }; Stop-In $dir }
+        if(Test-Path -LiteralPath $exe){ Say-Definitions $Id 'at the second start'; Say ('{0}: second start, 60 s' -f $Id); try{ [void](Start-As $exe @() $dir); Start-Sleep 60 }catch{ Say ('{0}: second start failed: {1}' -f $Id,$_.Exception.Message) }; Stop-In $dir; Say-Definitions $Id 'after the second start' }
+        # the installed file's checksum comes last: reading a file makes Defender look at it. A report that comes from this reading still counts below.
+        if(Test-Path -LiteralPath $exe){ Say ('{0}: reading the installed YUMRAM.exe now' -f $Id); Say ('{0}: installed YUMRAM.exe SHA-256 {1}' -f $Id,(Get-Sum $exe)) }else{ Say ('{0}: the installed YUMRAM.exe is gone, no checksum' -f $Id) }
     } else { Say ('{0}: no YUMRAM.exe after the installer' -f $Id) }
     Start-Sleep 20; & $watch
     $det=@(Get-Detections $t0 | Where-Object { ($_.Resources -join ';') -match [regex]::Escape($dir) -or ($_.Resources -join ';') -match '(?i)YUMRAM' })
     $names=@($det | ForEach-Object { '{0} at {1:HH:mm:ss} on {2}' -f (Get-ThreatName $_),$_.InitialDetectionTime,((($_.Resources | Select-Object -First 2) -join ',') -replace [regex]::Escape($Out),'<out>') })
     $exeLeft=Test-Path -LiteralPath $exe
+    foreach($f in @($det | ForEach-Object { $_.Resources } | ForEach-Object { if([string]$_ -match '^(?:container)?file:_(.+?)(?:->.*)?$'){ $Matches[1] } } | Sort-Object -Unique)){ Say ('{0}: DEFENDER NAMES {1}  SHA-256 {2}' -f $Id,($f -replace [regex]::Escape($Out),'<out>'),(Get-Sum $f)) }
     if($started){ Result ('W'+$Id.Substring(2)) ([string]$beat -like 'True*') ('{0}: window timer alive after the start (Q-021, information next to {1}; judged apart from Defender): {2}' -f $Build.Version,$Id,$beat) -Dated:$Dated }
     $pass=($done -and $code -eq 0 -and $started -and $det.Count -eq 0 -and $exeLeft -and $checks -gt 0 -and $alive -eq $checks)
     Result $Id $pass ('{0}: setup exit {1}; started {2}; running at {3} of {4} checks over {5} min; YUMRAM.exe still there {6}; Defender detections {7}: {8}' -f $Build.Version,$code,$started,$alive,$checks,$Minutes,$exeLeft,$det.Count,($names -join ' | ')) -Dated:$Dated
