@@ -27,6 +27,7 @@ public static class YumFront {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr w, uint f);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr w, out uint process);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
     public static bool Press(int button) { return PostMessage(new IntPtr(button), 0xF5, IntPtr.Zero, IntPtr.Zero); }   // BM_CLICK
     public static IntPtr UnderPointer() { return GetAncestor(WindowFromPoint(Cursor.Position), 2); }   // the whole window, not the text in it
@@ -189,8 +190,15 @@ try{
         $texts={ try{ @($A::RootElement.FindFirst($T::Children,$idIs).FindAll($T::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { [string]$_.Current.Name }) }catch{} }
         if(-not (Wait-Until { $script:Go=$null; try{ $script:Go=Find-In ($A::RootElement.FindFirst($T::Children,$idIs)) 'Install' }catch{}; $null -ne $script:Go } 90)){ throw ('the setup''s window or its button "Install" is not there; texts: '+(@(& $texts) -join ' | ')) }
         if(-not [YumFront]::Press($script:Go.Current.NativeWindowHandle)){ throw 'the button "Install" could not be pressed' }
-        [void](Wait-Until { $script:Said=[string](@(& $texts) | Where-Object { $_ -match 'Could not install|^Installed\.' } | Select-Object -First 1); $script:Said -ne '' } 150)
-        $said=$script:Said; Save-Picture 'a-the-message'
+        # What the window says is written down each time it changes, with the second it was seen at.
+        $clock=[Diagnostics.Stopwatch]::StartNew(); $before2=''
+        while($clock.Elapsed.TotalSeconds -lt 150 -and -not $said){
+            Start-Sleep -Milliseconds 500; $all=@(& $texts); $now2=(@($all | Where-Object { $_ -match 'nstall' -and $_ -notmatch '^(Keeps RAM|Install to|YUMRAM)' }) -join ' | ')
+            if($now2 -ne $before2){ $before2=$now2; Say ('    the setup''s window after {0:N0} s ({1} texts, still open {2}): {3}' -f $clock.Elapsed.TotalSeconds,$all.Count,(-not $s.HasExited),($now2 -replace '\s+',' ')) }
+            $hit=@($all | Where-Object { $_ -match 'Could not install|^Installed\.' }); if($hit.Count){ $said=[string]$hit[0] }
+            if($s.HasExited){ Say ('    the setup has ended by itself with {0}' -f $s.ExitCode); break }
+        }
+        Save-Picture 'a-the-message'; Show-Log 6 'while the setup''s window is open'
     }finally{ [void][YumFront]::NtResumeProcess($p.Handle); if($s -and -not $s.HasExited){ [void]$s.CloseMainWindow(); if(-not $s.WaitForExit(10000)){ $s.Kill() } } }
     Result 'a the message on the screen' ($said -match "^Could not install: YUMRAM didn't close, so nothing was changed\. Your old version is still open\." -and (Get-Version) -eq '5.29.0' -and (@(Get-Yum) -join ',') -eq ($old -join ',')) ('the window said "{0}"; version there {1}' -f ($said -replace '\s+',' '),(Get-Version))
     Start-Sleep 15
@@ -206,12 +214,16 @@ try{
     # ---- c, from a fresh 5.29.0
     Move-Away; Remove-Yum; Install-Old
     if(-not (Stop-Clock 'c')){ Save-Picture 'c-clock-never-stopped'; throw 'c: the clock never stopped, so there is no result' }
-    $n=@(Get-LogLines).Count; $at=[Windows.Forms.Cursor]::Position; $front=[YumFront]::GetForegroundWindow(); $script:SameFront=$false
-    $c=Invoke-NewSetup { param($p) $w=[Diagnostics.Stopwatch]::StartNew(); while($w.Elapsed.TotalSeconds -lt 40 -and -not $p.HasExited -and -not @(Get-LogLines | Select-Object -Skip $n | Where-Object { $_ -match 'small note is shown' }).Count){ Start-Sleep -Milliseconds 200 }
-        Start-Sleep -Milliseconds 700; $script:SameFront=([YumFront]::GetForegroundWindow() -eq $front); Save-Picture 'c-the-note' }
+    $n=@(Get-LogLines).Count; $at=[Windows.Forms.Cursor]::Position; $script:Fronts=New-Object Collections.Generic.List[string]; $was=@(Get-Yum)
+    # Which window is in front from the start of the setup until 5.29.0 has closed: its program, and "new" for one of YUMRAM's that
+    # wasn't open before. That 5.29.0 itself leaves the front when it closes is what the update is for.
+    $look={ param($Setup) $h=[YumFront]::GetForegroundWindow(); $id=[uint32]0; [void][YumFront]::GetWindowThreadProcessId($h,[ref]$id); $q=Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue
+        $o=$(if($h -eq [IntPtr]::Zero -or $null -eq $q){'none'}elseif($was -contains [int]$id){'5.29.0'}elseif([int]$id -eq $Setup.Id -or $q.ProcessName -match 'YUMRAM'){'THE SETUP ('+$q.ProcessName+')'}else{$q.ProcessName}); if(-not $script:Fronts.Contains($o)){ $script:Fronts.Add($o) } }
+    $c=Invoke-NewSetup { param($p) $w=[Diagnostics.Stopwatch]::StartNew(); while($w.Elapsed.TotalSeconds -lt 40 -and -not $p.HasExited -and -not @(Get-LogLines | Select-Object -Skip $n | Where-Object { $_ -match 'small note is shown' }).Count){ & $look $p; Start-Sleep -Milliseconds 20 }
+        Save-Picture 'c-the-note'; while($w.Elapsed.TotalSeconds -lt 60 -and -not $p.HasExited -and (Get-Process -Id $was[0] -ErrorAction SilentlyContinue)){ & $look $p; Start-Sleep -Milliseconds 20 } }
     $now=[Windows.Forms.Cursor]::Position; Show-Log 14 'after the setup'; $noted=@(Get-LogLines | Select-Object -Skip $n | Where-Object { $_ -match 'small note is shown' }).Count
     Result 'c the setup frees a stuck 5.29.0 at the first try' ($c -eq '0' -and (Get-Version) -eq $new5 -and $noted -ge 1) ('exit {0}; version there {1}; notes shown {2}' -f $c,(Get-Version),$noted)
-    Result 'c nothing was moved or put in front, and YUMRAM is open again' ($now -eq $at -and $script:SameFront -and (Wait-Until { @(Get-Yum).Count -eq 1 } 60)) ('pointer where it was: {0}; the same window in front while the note was there: {1}' -f ($now -eq $at),$script:SameFront)
+    Result 'c nothing was moved or put in front, and YUMRAM is open again' ($now -eq $at -and $script:Fronts.Count -gt 0 -and -not @($script:Fronts | Where-Object { $_ -match '^THE SETUP' }).Count -and (Wait-Until { @(Get-Yum).Count -eq 1 } 60)) ('pointer where it was: {0}; in front until 5.29.0 had closed: {1}' -f ($now -eq $at),($script:Fronts -join ', '))
 }catch{ $script:Bad++; Say ('NO RESULT: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Show-Log 12 'at that moment' }
 finally{ foreach($i in Get-Yum){ Stop-Process -Id $i -Force -ErrorAction SilentlyContinue } }
 Say ('SUMMARY: {0} of 12 checks ran, {1} not passed' -f $script:Ran.Count,$script:Bad)
