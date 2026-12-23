@@ -25,6 +25,8 @@ $script:Yum.Config['AppAutoUpdate']=$false
 
 # ---- 1: QA's list (WORDS-NEVER-MANAGE-QA-v1), and every action text the code can store
 $gone='Never manage automatically','Protect; never manage automatically','Protect; do not manage automatically','Do not manage automatically','Protect during gaming','Review until identity is corroborated','Left alone until YUMRAM is sure what it is','YUMRAM leaves it alone until it is sure what it is.','Leave running unless user-approved','Require explicit approval; check dependencies','Require explicit approval','Research quarantine queue'
+# QA's four half-promises (WORDS-HALF-PROMISES-QA-v1.md), also as older versions saved them
+$gone+='Review before management','Research/review before management','Look it up before YUMRAM manages it','Candidate under memory pressure when research supports it','Can be trimmed when memory runs low, once YUMRAM is sure what it is','Installed program; YUMRAM only acts on it while it runs'
 foreach($t in $gone){
     Assert-That ((Get-YumLookupActionWords $t) -ceq '') ('Not shown any more: {0}' -f $t)
     foreach($s in 'Process','App','Program','Startup'){ foreach($live in $true,$false){
@@ -33,8 +35,8 @@ foreach($t in $gone){
 }
 $stored=@(foreach($f in @(Get-ChildItem (Join-Path $repo 'Core') -Filter *.ps1)+@(Get-ChildItem (Join-Path $repo 'UI') -Filter *.ps1)){ foreach($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName),'(?i)(?:ActionLane|Recommendation|\$action)''?\s*(?:=|-NotePropertyValue|,)\s*\(?(?:if|\$\(if|switch)?[^''\r\n]{0,60}''([^''\r\n]{6,90})''')){ $m.Groups[1].Value } }) | Sort-Object -Unique
 Assert-That ($stored.Count -ge 12) ('The stored action texts are found: {0}' -f $stored.Count)
-foreach($t in $stored){ $w=Get-YumLookupActionWords $t; Assert-That ($w -notmatch '(?i)\bnever\b|^\s*protect\b|do not manage|leaves? it alone|left alone|approv') ('"{0}" is shown as "{1}"' -f $t,$w) }
-foreach($t in 'Manage only when needed to reach target','Review before management','Leave available; framework or game package','Leave installed; needed by the PC or a device'){ Assert-That ((Get-YumLookupActionWords $t) -ceq $t) ('The other texts stay: {0}' -f $t) }
+foreach($t in $stored){ $w=Get-YumLookupActionWords $t; Assert-That ($w -notmatch '(?i)\bnever\b|^\s*protect\b|do not manage|leaves? it alone|left alone|approv|before management|manages it|sure what it is|only acts on it') ('"{0}" is shown as "{1}"' -f $t,$w) }
+foreach($t in 'Manage only when needed to reach target','Leave available; framework or game package','Leave installed; needed by the PC or a device'){ Assert-That ((Get-YumLookupActionWords $t) -ceq $t) ('The other texts stay: {0}' -f $t) }
 Assert-That ((Read-Code 'UI\Dialogs.ps1').Contains('$doing=Get-YumRecordActionWords -Record $r;$ctx.SelectedAction.Text=$(if($doing){$doing}else{')) 'The page shows exactly these words.'
 
 # ---- 7 (QA's words, WORDS-LEAVES-ALONE-QA-v2.md; D-041 note 9). CPU care can hold back a program that isn't identified.

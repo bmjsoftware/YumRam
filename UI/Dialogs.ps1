@@ -2532,8 +2532,9 @@ function Get-YumLookupStatusWords {
     return ('Looking up: {0}' -f (Get-YumResearchStageWords -Stage $Stage))
 }
 # Line 166: no stored text that promises to leave something alone is shown. CPU care and freeing memory don't ask this page, and
-# there is nowhere to approve anything.
-$script:YumActionPromise='(?i)\bnever\b|^\s*protect\b|\bdo not manage\b|\bleft alone\b|\bleaves? it alone\b|\buser-approved\b|\bexplicit approval\b'
+# there is nowhere to approve anything. The second line (WORDS-HALF-PROMISES-QA-v1.md): four texts that are not always true either.
+$script:YumActionPromise='(?i)\bnever\b|^\s*protect\b|\bdo not manage\b|\bleft alone\b|\bleaves? it alone\b|\buser-approved\b|\bexplicit approval\b' +
+    '|^\s*review before management\b|\blook it up before YUMRAM manages it\b|\bonce YUMRAM is sure what it is\b|\bonly acts on it while it runs\b'
 function Get-YumLookupActionWords {
     # "What YUMRAM will do" for a stored action (ActionLane / Recommendation). The stored value stays as it is: the
     # engine compares it.
