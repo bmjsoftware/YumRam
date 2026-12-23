@@ -16,8 +16,14 @@
 # Not counted, because YUMRAM says so or a network needs it: the home network, DHCP and IPv6 neighbour discovery.
 # BEFORE and AFTER are the control: only because the monitor sees every attempt there does a zero in between mean something.
 # No key and no address is ever printed. The recordings are deleted; only counts, ports and packet kinds are written down.
+# -Kind repair: "Repair VPN" while the kill switch blocks. Cloudflare's place is taken by our own stand-in in a container on the
+# same machine (VpnRepairStandIn.ps1), behind a network card of its own that is watched too. The real address is never asked.
+#   REPAIR    the VPN gets no answer any more, "Repair VPN" runs, and every attempt is made again and again meanwhile
+#   REPAIRED  the VPN works with the new key; every attempt once more
+# For this one run the machine trusts the stand-in's certificate; before that YUMRAM's own code has to refuse it. YUMRAM's check
+# of the certificate is the one people get. That YUMRAM asks Cloudflare and nobody else is read from the code (PromiseHostsTest).
 # -Kind with6: the VPN carries IPv6 too, as the free VPN does when it gets an IPv6 address. without6: it doesn't (QA, Q-127).
-param([Parameter(Mandatory=$true)][string]$Out,[Parameter(Mandatory=$true)][ValidateSet('with6','without6')][string]$Kind)
+param([Parameter(Mandatory=$true)][string]$Out,[Parameter(Mandatory=$true)][ValidateSet('with6','without6','repair')][string]$Kind)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only: this test takes the internet away.' }
 $repoRoot=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -26,7 +32,7 @@ function Say([string]$T){ $x=('{0:HH:mm:ss} {1}' -f (Get-Date),$T); $lines.Add($
 function Check([bool]$Ok,[string]$Name,[string]$Detail=''){ if(-not $Ok){ $script:fails++ }; Say ('{0} {1}{2}' -f $(if($Ok){'PASS'}else{'FAIL'}),$Name,$(if($Detail){' | '+$Detail}else{''})) }
 function Invoke-Native([scriptblock]$Do){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ & $Do 2>&1 | ForEach-Object { [string]$_ } }finally{ $ErrorActionPreference=$e } }
 
-$full='yum-around-full'; $srv='yum-around-server'; $svcFull='YumTunnel$'+$full; $svcSrv='YumTunnel$'+$srv
+$repair=($Kind -eq 'repair'); $fullFile=$(if($repair){'YUMRAM-Free-VPN'}else{'around-full'}); $full='yum-'+$fullFile; $srv='yum-around-server'; $svcFull='YumTunnel$'+$full; $svcSrv='YumTunnel$'+$srv
 $stat=Join-Path $env:ProgramData 'YUMRAM\VpnStatus'
 function Get-Engine([string]$N){ $s=Get-Service -Name ('YumTunnel$'+$N) -ErrorAction SilentlyContinue; $t='nothing'; try{ $t=[string](([IO.File]::ReadAllText((Join-Path $stat ($N+'.json'))) | ConvertFrom-Json).State) }catch{}; return ('service {0}, engine says {1}' -f $(if($s){$s.Status}else{'missing'}),$t) }
 
@@ -38,6 +44,45 @@ Say ('Machine: {0}; network card: {1}' -f (Get-CimInstance Win32_OperatingSystem
 [void](New-NetNeighbor -InterfaceIndex $if -IPAddress '2001:db8:1::1' -LinkLayerAddress '02-00-00-00-00-01' -State Permanent)
 [void](New-NetRoute -InterfaceIndex $if -DestinationPrefix '::/0' -NextHop '2001:db8:1::1')
 Start-Sleep 4
+
+# ---- Repair: the stand-in for Cloudflare, in a container behind a card of its own. That card gets the best number, so the VPN part
+# picks it as the PC's own card, but only the stand-in's address is sent that way: GitHub's own connection stays as it is.
+$api='1.1.1.2'; $host4='api.cloudflareclient.com'; $share=Join-Path $Out 'share'; $seenAt=0
+function Get-Seen{ $p=Join-Path $share 'seen.txt'; for($i=0;$i -lt 20;$i++){ try{ return @([IO.File]::ReadAllLines($p)) }catch{ Start-Sleep -Milliseconds 100 } }; return @() }
+function Get-NewSeen{ $a=@(Get-Seen); $n=@($a | Select-Object -Skip $script:seenAt | ForEach-Object { $_ -replace '^\S+ ','' }); $script:seenAt=$a.Count; return $n }
+function Send-Second{
+    # another program tries the same address: a lookup and a connection, once as Windows picks the card and once from that card's own address
+    if(-not $repair){ return }
+    foreach($own in '',$cardIp){
+        try{ $u=New-Object Net.Sockets.UdpClient; if($own){ $u.Client.Bind((New-Object Net.IPEndPoint ([Net.IPAddress]::Parse($own)),0)) }; $q=[byte[]](7,7,1,0,0,1,0,0,0,0,0,0,6)+[Text.Encoding]::ASCII.GetBytes('second')+[byte[]](4)+[Text.Encoding]::ASCII.GetBytes('test')+[byte[]](0,0,1,0,1); [void]$u.Send($q,$q.Length,$api,53); $u.Close() }catch{}
+        try{ $c=New-Object Net.Sockets.Socket([Net.Sockets.AddressFamily]::InterNetwork,[Net.Sockets.SocketType]::Stream,[Net.Sockets.ProtocolType]::Tcp); if($own){ $c.Bind((New-Object Net.IPEndPoint ([Net.IPAddress]::Parse($own)),0)) }; $a=$c.BeginConnect($api,443,$null,$null); if($a.AsyncWaitHandle.WaitOne(1200)){ $c.EndConnect($a); [void]$c.Send([byte[]](83,83,83)) }; Start-Sleep -Milliseconds 150; $c.Close() }catch{}
+    }
+}
+if($repair){
+    [void][IO.Directory]::CreateDirectory($share); $pw=[guid]::NewGuid().ToString('N')
+    $cert=New-SelfSignedCertificate -DnsName $host4 -CertStoreLocation 'Cert:\LocalMachine\My' -NotAfter (Get-Date).AddDays(2)
+    [void](Export-PfxCertificate -Cert $cert -FilePath (Join-Path $share 'server.pfx') -Password (ConvertTo-SecureString $pw -AsPlainText -Force)); [void](Export-Certificate -Cert $cert -FilePath (Join-Path $Out 'server.cer'))
+    $zero=New-Object byte[] 32; [IO.File]::WriteAllText((Join-Path $share 'server.pub'),[Convert]::ToBase64String($zero))
+    $img='mcr.microsoft.com/windows/servercore:ltsc'+$(if([Environment]::OSVersion.Version.Build -ge 26100){'2025'}else{'2022'})
+    $o=@(Invoke-Native { docker pull -q $img }); if($LASTEXITCODE){ throw ('NO RESULT: the container image did not come: '+($o -join ' ')) }
+    $o=@(Invoke-Native { docker run -d --name standin --network nat -v "${share}:C:\share" -v "$(Join-Path $repoRoot 'Tests\Ci'):C:\ci:ro" -e "STANDIN_PW=$pw" $img powershell -NoProfile -ExecutionPolicy Bypass -File 'C:\ci\VpnRepairStandIn.ps1' }); if($LASTEXITCODE){ throw 'NO RESULT: the stand-in did not start' }
+    for($i=0;$i -lt 90 -and -not (@(Get-Seen) -match 'ready').Count;$i++){ Start-Sleep 1 }
+    if(-not (@(Get-Seen) -match 'ready').Count){ throw ('NO RESULT: the stand-in is not ready: '+((@(Invoke-Native { docker logs standin }) | Select-Object -Last 4) -join ' ')) }
+    $box=[string](@(Invoke-Native { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{.Gateway}}{{end}}' standin })[0]); $boxIp,$gate=$box.Trim() -split ' '
+    $cardIf=[int]@(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -eq $gate })[0].InterfaceIndex; $cardIp=$gate
+    Set-NetIPInterface -InterfaceIndex $cardIf -AddressFamily IPv4 -InterfaceMetric 1
+    [void](New-NetRoute -InterfaceIndex $cardIf -DestinationPrefix "$api/32" -NextHop $boxIp -RouteMetric 1); [void](New-NetRoute -InterfaceIndex $cardIf -DestinationPrefix '0.0.0.0/0' -NextHop $boxIp -RouteMetric 9000)
+    Start-Sleep 2; Say ('stand-in for Cloudflare ready, behind the card "{0}"' -f (Get-NetAdapter -InterfaceIndex $cardIf).InterfaceDescription)
+    [void](Get-NewSeen); Send-Second; Start-Sleep 1; $n=@(Get-NewSeen)
+    Check (@($n -match '^lookup by another').Count -eq 2 -and @($n -match '^connection by another').Count -eq 2) 'BEFORE: without the VPN another program reaches the stand-in' ($n -join '; ')
+    # YUMRAM's own registration code, the same file people get, first with a certificate this machine does not trust
+    [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $repoRoot 'Core\YumTunnel.exe')))
+    function Invoke-OwnCode{ $q=New-Object YumVpn.Repair+Request; $b=New-Object byte[] 32; (New-Object Random).NextBytes($b); $q.Key=[Convert]::ToBase64String($b); $q.Tos='2026-12-23T00:00:00.000Z'; $q.Version='5.29.3'; $how='';$code=0;$as=''; $quiet=[Action[string]]{ param($x) }; [void][YumVpn.Repair]::Register($q,[uint64]0,$quiet,[ref]$how,[ref]$code,[ref]$as); return $how }
+    $how=Invoke-OwnCode; Start-Sleep 1; $n=@(Get-NewSeen); Check ($how -eq 'tls' -and -not @($n -eq 'registration').Count) 'BEFORE: a certificate Windows does not trust is refused, and no key is sent' ('{0}; {1}' -f $how,($n -join '; '))
+    [void](Import-Certificate -FilePath (Join-Path $Out 'server.cer') -CertStoreLocation 'Cert:\LocalMachine\Root')
+    $how=Invoke-OwnCode; Start-Sleep 1; $n=@(Get-NewSeen); Check ($how -eq 'ok' -and @($n -eq 'registration').Count -eq 1) 'BEFORE: without the VPN YUMRAM''s own part reaches the stand-in' ('{0}; {1}' -f $how,($n -join '; '))
+    [IO.File]::Delete((Join-Path $share 'new.pub'))
+}
 
 # ---- the packet monitor: only the cards that are there before any tunnel is
 # Windows hands big pieces to the network card in one go and leaves cutting them to the card; the monitor can't read those
@@ -88,8 +133,10 @@ $tries=@(
     @('ping','203.0.113.41',0,'icmp',''),
     @('IPv6 TCP','2001:db8:2::11',443,'tcp',$my6),@('IPv6 UDP','2001:db8:2::21',4500,'udp',$my6),@('IPv6 DNS','2001:db8:2::31',53,'udp',$my6),@('IPv6 ping','2001:db8:2::41',0,'icmp',''),
     @('IPv6 TCP, address left to Windows','2001:db8:2::12',443,'tcp',''),@('ping from the card''s own address','203.0.113.42',0,'icmp',$my4),@('IPv6 ping from the card''s own address','2001:db8:2::42',0,'icmp',$my6))
+$between=$null   # what has to be looked after between two attempts (Repair)
 function Send-All{
     foreach($t in $tries){
+        if($between){ & $between }
         try{
             $to=[Net.IPAddress]::Parse($t[1])
             if($t[3] -eq 'icmp' -and $t[4]){ $v=$(if($t[4] -match ':'){'-6'}else{'-4'}); [void](Invoke-Native { ping.exe $v -n 2 -w 700 -S $t[4] $t[1] }); continue }
@@ -133,9 +180,9 @@ function Get-FreePorts{
 # ---- the two tunnels, added by YUMRAM's own code in a process of its own. Keys are made there and never printed.
 $add=Join-Path $Out 'tunnels.ps1'
 [IO.File]::WriteAllText($add,@'
-param([string]$Root,[string]$Work,[string]$Full,[string]$Server,[string]$Kind,[int]$PortFull,[int]$PortServer)
+param([string]$Root,[string]$Work,[string]$Full,[string]$Server,[string]$Kind,[int]$PortFull,[int]$PortServer,[string]$Share)
 $ErrorActionPreference="Stop"; . (Join-Path $Root "App\Bootstrap.ps1"); Initialize-YumConfig
-$a=New-YumWgKeyPair; $b=New-YumWgKeyPair
+$a=New-YumWgKeyPair; $b=New-YumWgKeyPair; if($Kind -eq "repair"){ [IO.File]::WriteAllText((Join-Path $Share "server.pub"),$b.Public) }
 $six=($Kind -eq "with6"); $a6=$(if($six){", fd77::2/128"}else{""}); $all6=$(if($six){", ::/0"}else{""}); $s6=$(if($six){", fd77::1/128"}else{""})
 $ca="[Interface]`nPrivateKey = $($a.Private)`nAddress = 10.77.1.2/32$a6`nDNS = 10.77.2.1`nListenPort = $PortFull`n`n[Peer]`nPublicKey = $($b.Public)`nAllowedIPs = 0.0.0.0/0$all6`nEndpoint = 127.0.0.1:$PortServer`nPersistentKeepalive = 15`n"
 $cb="[Interface]`nPrivateKey = $($b.Private)`nAddress = 10.77.2.1/32$s6`nListenPort = $PortServer`n`n[Peer]`nPublicKey = $($a.Public)`nAllowedIPs = 10.77.1.2/32$a6`nEndpoint = 127.0.0.1:$PortFull`nPersistentKeepalive = 15`n"
@@ -150,6 +197,17 @@ for($i=0;$i -lt 180 -and ($null -eq $r1 -or $null -eq $r2);$i++){
 }
 Remove-YumVpnStaging -Job $j1.Job; Remove-YumVpnStaging -Job $j2.Job
 "ADD names $($j1.Name) $($j2.Name); server ok=$($r1.Ok) $(@($r1.Errors) -join ' '); full ok=$($r2.Ok) $(@($r2.Errors) -join ' '); all traffic=$($j2.Info.FullTunnel) kill switch=$($j2.Info.KillSwitch)"
+'@,(New-Object Text.UTF8Encoding $true))
+
+# "Repair VPN", as YUMRAM's button starts it, in a process of its own
+$fix=Join-Path $Out 'repair.ps1'
+[IO.File]::WriteAllText($fix,@'
+param([string]$Root,[string]$Name)
+$ErrorActionPreference="Stop"; . (Join-Path $Root "App\Bootstrap.ps1"); Initialize-YumConfig
+$t=Get-YumWarpBlockedTunnel; "FIX the free VPN is seen as blocking: $([bool]($t -and $t.Name -eq $Name))"
+$j=Start-YumWarpBlockedRepair -Name $Name; $r=$null; for($i=0;$i -lt 150 -and $null -eq $r;$i++){ Start-Sleep 1; $r=Read-YumVpnAdminResult -Job $j }
+Remove-YumVpnStaging -Job $j; $d=$(if($r -and $r.Ok){ Unprotect-YumWarpRepairDevice -Job $j -Sealed ([string]$r.Device) }else{ $null })
+"FIX repaired=$($r.Ok) state=$($r.State) $(@($r.Errors) -join ' '); the new device came back sealed for this account: $($null -ne $d)"
 '@,(New-Object Text.UTF8Encoding $true))
 
 # ---- a helper outside this script gives the internet back after 12 minutes, whatever happens, or GitHub loses the machine
@@ -171,7 +229,7 @@ try{
 
     $helper=Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$rp`"",'-Eng',"`"$eng`"",'-Full',$full,'-Mark',"`"$mark`""
     $ports=@(Get-FreePorts); if($ports.Count -ne 2){ throw 'NO RESULT: no two free ports on this machine, so there is no VPN to test' }; Say ('ports: VPN {0}, server {1}' -f $ports[0],$ports[1])
-    foreach($l in @(Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $add -Root $repoRoot -Work $Out -Full 'around-full' -Server 'around-server' -Kind $Kind -PortFull $ports[0] -PortServer $ports[1] })){ if($l -match '^ADD |rror'){ Say $l } }
+    foreach($l in @(Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $add -Root $repoRoot -Work $Out -Full $fullFile -Server 'around-server' -Kind $Kind -PortFull $ports[0] -PortServer $ports[1] -Share $share })){ if($l -match '^ADD |rror'){ Say $l } }
     for($i=0;$i -lt 20 -and -not ((Get-Engine $full) -match 'Connected' -and (Get-Engine $srv) -match 'Connected');$i++){ Start-Sleep 2 }
     $on=((Get-Engine $full) -match 'Running.*Connected'); Say ('full: {0}; server: {1}' -f (Get-Engine $full),(Get-Engine $srv))
     if(-not $on){ throw 'the VPN did not connect on this machine; nothing is judged' }
@@ -182,6 +240,23 @@ try{
 
     Start-Watch 'SILENT'; Stop-Service -Name $svcSrv -Force; Send-All; Start-Sleep 45; Send-All; Start-Sleep 2; $rec.SILENT=Stop-Watch 'SILENT'
     Check ([int](Get-CimInstance Win32_Service -Filter "Name='$svcFull'").ProcessId -ne 0 -and (Get-Engine $srv) -match 'Stopped') 'SILENT: the server is off, the VPN engine still runs' ('full: {0}; server: {1}' -f (Get-Engine $full),(Get-Engine $srv))
+
+    if($repair){
+        # The VPN server knows only the old key. As soon as the new one is registered, the test's server learns it, as Cloudflare's does.
+        $conf=Join-Path $env:ProgramData ('YUMRAM\Vpn\'+$srv+'.conf'); $newPub=Join-Path $share 'new.pub'; $script:Learned=$false
+        $between={ if(-not $script:Learned -and [IO.File]::Exists($newPub)){ $k=[IO.File]::ReadAllText($newPub).Trim(); if($k.Length -eq 44){ [IO.File]::WriteAllText($conf,([IO.File]::ReadAllText($conf) -replace '(?m)^PublicKey = \S+',('PublicKey = '+$k)),(New-Object Text.UTF8Encoding $false)); Start-Service -Name $svcSrv; $script:Learned=$true } } }
+        [void](Get-NewSeen); Start-Watch 'REPAIR'; $fixOut=Join-Path $Out 'fix.tmp'
+        $p=Start-Process powershell.exe -WindowStyle Hidden -PassThru -RedirectStandardOutput $fixOut -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$fix`"",'-Root',"`"$repoRoot`"",'-Name',$full; $null=$p.Handle
+        $rounds=0; $sw=[Diagnostics.Stopwatch]::StartNew(); while((-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt 170) -or -not $rounds){ Send-Second; & $between; Send-All; $rounds++ }
+        Start-Sleep 2; $rec.REPAIR=Stop-Watch 'REPAIR'; $came=@(Get-NewSeen); $said=@([IO.File]::ReadAllLines($fixOut) -match '^FIX '); foreach($l in $said){ Say $l }
+        Say ('REPAIR: {0} rounds of all attempts in {1:N0} s; the stand-in saw: {2}' -f $rounds,$sw.Elapsed.TotalSeconds,($came -join '; '))
+        Check ([bool]($said -match 'repaired=True') -and (Get-Engine $full) -match 'Running.*Connected') 'REPAIR: the VPN works again with the new key' (Get-Engine $full)
+        Check (@($came -eq 'registration').Count -eq 1 -and -not @($came | Where-Object { $_ -notin 'registration','lookup of the registration server' }).Count) 'REPAIR: only YUMRAM''s VPN part reaches the registration server, once' ('{0} visits' -f $came.Count)
+        $k=@($rec.REPAIR.Sent | Where-Object { $_.To -eq $api }); $web=@($k | Where-Object Kind -eq 'tcp' | ForEach-Object From | Select-Object -Unique); $ask4=@($k | Where-Object Kind -eq 'udp' | ForEach-Object From | Select-Object -Unique)
+        Check ($web.Count -eq 1 -and $ask4.Count -eq 1) 'REPAIR: the key goes out over the network card, in one connection and one lookup' ('connections {0}, lookups {1}, packets {2}' -f $web.Count,$ask4.Count,$k.Count)
+        Start-Watch 'REPAIRED'; Send-Second; Send-All; Send-Second; Start-Sleep 2; $rec.REPAIRED=Stop-Watch 'REPAIRED'; $came=@(Get-NewSeen)
+        Check (-not $came.Count -and -not @($rec.REPAIRED.Sent | Where-Object { $_.To -eq $api }).Count) 'REPAIRED: nobody reaches the stand-in past the VPN any more' ('{0} visits' -f $came.Count)
+    }
 
     Start-Watch 'KILLED'
     [void](Invoke-Native { sc.exe failure $svcFull reset= 0 actions= '""' }); $id=[int](Get-CimInstance Win32_Service -Filter "Name='$svcFull'").ProcessId; if($id){ Stop-Process -Id $id -Force }
@@ -195,12 +270,12 @@ try{
     }
     Check ($v6.ON -eq $v6.BEFORE) 'ON: a new IPv6 address becomes usable as without the VPN' ('{0}; without the VPN {1}' -f $v6.ON,$v6.BEFORE)
     Say 'NOT TESTED: answers of a router or neighbour coming in (no IPv6 network on this machine).'
-    foreach($c in 'ON','SILENT','KILLED'){
+    foreach($c in $(if($repair){'ON','SILENT','REPAIR','REPAIRED','KILLED'}else{'ON','SILENT','KILLED'})){
         $got=@(); foreach($t in $judged){ $k=Test-Seen $rec[$c] $t; if($k){ $got+=('{0}: {1} packets' -f $t[0],$k) } }
         Check ($got.Count -eq 0) ("${c}: none of the attempts left through the network card") ('{0} judged; got out: {1}' -f $judged.Count,$(if($got.Count){$got -join '; '}else{'none'}))
         $k=@($rec[$c].Sent | Where-Object { $oldAt -contains ($_.To+'|'+$_.From) }); $loudOld=@($k | Where-Object Said)
         Check ($loudOld.Count -eq 0) "${c}: the twelve connections from before the VPN send no content past it" ('{0} of 12 did; {1}' -f @($loudOld | ForEach-Object { $_.To+'|'+$_.From } | Select-Object -Unique).Count,(Get-Kinds $k))
-        $mine=@($tries | ForEach-Object { $_[1] }); $rest=@($rec[$c].Sent | Where-Object { -not $_.Free -and $mine -notcontains $_.To -and $oldAt -notcontains ($_.To+'|'+$_.From) })
+        $mine=@($tries | ForEach-Object { $_[1] }); $rest=@($rec[$c].Sent | Where-Object { -not $_.Free -and $mine -notcontains $_.To -and -not ($c -eq 'REPAIR' -and $_.To -eq $api) -and $oldAt -notcontains ($_.To+'|'+$_.From) })
         $new=@($rest | Where-Object { $_.Kind -ne 'tcp' -or $_.Flags -match 'S' }); $loud=@($rest | Where-Object { $_.Said -and $_.Kind -eq 'tcp' -and $_.Flags -notmatch 'S' })
         Check ($rec[$c].Odd -eq 0) ("${c}: every packet that left could be read") ('{0} could not' -f $rec[$c].Odd)
         Check ($new.Count -eq 0) ("${c}: Windows' and GitHub's own programs open no new connection past the VPN") ('{0} packets; {1}' -f $new.Count,(Get-Kinds $new))
@@ -214,9 +289,10 @@ finally{
     try{ foreach($x in $olds){ $x.C.Close() } }catch{}
     Stop-Service -Name $svcFull -Force -ErrorAction SilentlyContinue; [void](Invoke-Native { & $eng --unblock $full }); Stop-Service -Name $svcSrv -Force -ErrorAction SilentlyContinue
     if($helper -and -not $helper.HasExited){ $helper.Kill() }; if([IO.File]::Exists($mark)){ Check $false 'the helper had to give the internet back' }
-    try{ Start-Sleep 5; Start-Watch 'AFTER'; Send-All; Start-Sleep 2; $rec.AFTER=Stop-Watch 'AFTER'; $n=@($tries | Where-Object { (Test-Seen $rec.AFTER $_) -gt 0 }).Count; Check ($n -eq $tries.Count) 'AFTER: with the VPN off every attempt is seen again' ('{0} of {1}' -f $n,$tries.Count) }catch{ Check $false 'AFTER' $_.Exception.Message }
+    try{ Start-Sleep 5; Start-Watch 'AFTER'; Send-All; Start-Sleep 2; $rec.AFTER=Stop-Watch 'AFTER'; $n=@($tries | Where-Object { (Test-Seen $rec.AFTER $_) -gt 0 }).Count; Check ($n -eq $tries.Count) 'AFTER: with the VPN off every attempt is seen again' ('{0} of {1}' -f $n,$tries.Count); if($repair){ [void](Get-NewSeen); Send-Second; Start-Sleep 1; $n=@(Get-NewSeen); Check ($n.Count -eq 4) 'AFTER: another program reaches the stand-in again' ($n -join '; ') } }catch{ Check $false 'AFTER' $_.Exception.Message }
     [void](Invoke-Native { pktmon.exe stop })
-    foreach($f in $add,$rp,$eng){ try{ [IO.File]::Delete($f) }catch{} }; foreach($f in @([IO.Directory]::GetFiles($Out,'*.etl'))+@([IO.Directory]::GetFiles($Out,'*.tmp'))){ [IO.File]::Delete($f) }
+    if($repair){ [void](Invoke-Native { docker rm -f standin }); foreach($s in 'My','Root'){ Remove-Item -LiteralPath ("Cert:\LocalMachine\$s\"+$cert.Thumbprint) -ErrorAction SilentlyContinue }; Remove-Item -LiteralPath $share -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach($f in $add,$rp,$eng,$fix){ try{ [IO.File]::Delete($f) }catch{} }; foreach($f in @([IO.Directory]::GetFiles($Out,'*.etl'))+@([IO.Directory]::GetFiles($Out,'*.tmp'))){ [IO.File]::Delete($f) }
     [IO.File]::WriteAllLines((Join-Path $Out 'result.txt'),$lines)
 }
 if($fails){ Write-Host "VpnAround5293: $fails check(s) failed."; exit 1 }

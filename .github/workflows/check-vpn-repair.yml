@@ -1,0 +1,24 @@
+# One-off: "Repair VPN" while the kill switch blocks, with our own stand-in for Cloudflare (VpnAround5293.ps1 -Kind repair).
+name: check-vpn-repair
+on:
+  push:
+    branches: ['pr/check-vpn-repair']
+permissions:
+  contents: read
+jobs:
+  repair:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Watch the network cards while the VPN is repaired
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\VpnAround5293.ps1 -Out "$env:RUNNER_TEMP\around" -Kind repair
+          exit $LASTEXITCODE
