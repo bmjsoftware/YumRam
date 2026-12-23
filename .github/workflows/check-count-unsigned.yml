@@ -1,0 +1,21 @@
+# One-off, never merged: how many entries would say "Careful" if a maker's name in an unsigned file no longer counted. Reads only.
+name: check-count-unsigned
+on:
+  push:
+    branches: ['pr/check-count-unsigned']
+permissions:
+  contents: read
+jobs:
+  count:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025, windows-11-arm ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\ZzCountUnsigned.ps1
