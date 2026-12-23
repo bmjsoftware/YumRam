@@ -120,7 +120,7 @@ try{
     $cards=@(); foreach($l in @(Invoke-Native { pktmon.exe list })){ if($l -match '^\s*(\d+)\s+([0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5})\s+(.+?)\s*$'){ $cards+=$Matches[1] } }; if(-not $cards.Count){ throw 'the packet monitor shows no network card' }
     # YUMRAM counts a Connect as working only when the internet answers through the VPN, and turns the VPN off otherwise. This
     # test's server leads nowhere, so the first address YUMRAM tries (1.1.1.1, port 443) is answered on this machine itself.
-    [void](New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress '1.1.1.1' -PrefixLength 32 -SkipAsSource $true); Start-Sleep 4
+    [void](New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress '1.1.1.1' -PrefixLength 32 -SkipAsSource $true -PolicyStore ActiveStore); Start-Sleep 4
     $web=New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Parse('1.1.1.1')),443; $web.Start(200)
     $c=New-Object Net.Sockets.TcpClient; try{ $c.Connect('1.1.1.1',443) }catch{ throw 'the stand-in for the internet does not answer; nothing is judged' }finally{ $c.Close() }
     if((Send-Pings 'BEFORE') -lt 8){ throw 'without a VPN the pings are not all seen; nothing is judged' }
