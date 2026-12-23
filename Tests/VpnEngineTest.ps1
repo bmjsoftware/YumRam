@@ -67,6 +67,13 @@ Assert-That ($src -notmatch 'udpOnly' -and $src -match 'fresh\.Add\(AddDynamic\(
 $dnsBlock=[regex]::Match($src,'(?s)// 15/14: DNS only.*?foreach \(byte proto').Value
 $dnsRx='Permit DNS to the tunnel''s server", 15, PERMIT, Cond\(C_REMOTE_ADDR[^;]*, dnsPort, inTunnel\)'
 Assert-That ($dnsBlock -match 'if \(luid != 0\)' -and ([regex]::Matches($dnsBlock,$dnsRx)).Count -eq 2 -and $dnsBlock -match 'var dnsPort = Cond\(C_REMOTE_PORT, M_EQUAL, T_UINT16, \(IntPtr\)53\); var inTunnel = Cond\(C_LOCAL_IF, M_EQUAL, T_UINT64, U64\(luid\)\)') 'DNS permit: the tunnel''s DNS servers, port 53, inside the tunnel only (IPv4 and IPv6); none without the adapter.'
+# 5.29.3 (D-044): an IPv6 ping went past the kill switch, because every ICMPv6 message was allowed. Only the five kinds of
+# neighbour discovery are, each with its type; the real packets are checked by Tests\Ci\VpnAround5293.ps1 on GitHub.
+$nd=@([regex]::Matches($src,'(?m)^.*\bIcmp6\("[^"]+", L_\w+, \d+.*$') | ForEach-Object Value) -join "`n"
+$kinds=@([regex]::Matches($nd,'Icmp6\("[^"]+", (L_\w+), (\d+)') | ForEach-Object { $_.Groups[2].Value+' '+$_.Groups[1].Value }) -join ', '
+Assert-That ($kinds -eq '133 L_CONNECT6, 134 L_ACCEPT6, 135 L_CONNECT6, 135 L_ACCEPT6, 136 L_CONNECT6, 136 L_ACCEPT6, 137 L_ACCEPT6') ('Kill switch, ICMPv6: only neighbour discovery passes, no ping: {0}' -f $kinds)
+Assert-That (([regex]::Matches($src,'\(IntPtr\)58\)')).Count -eq 1 -and $src -match '\(IntPtr\)58\), Cond\(C_LOCAL_PORT, M_EQUAL, T_UINT16, \(IntPtr\)type\), Cond\(C_REMOTE_PORT, M_EQUAL, T_UINT16, \(IntPtr\)0\)') 'Kill switch, ICMPv6: no permit without the message''s type and code.'
+Assert-That ($nd -match '133, Cond\(C_REMOTE_ADDR, M_EQUAL, T_ARRAY16, V6\("ff02::2"\)\)' -and $nd -match '134, nearby\)' -and $nd -match '137, nearby\)' -and $src -match 'nearby = Cond\(C_REMOTE_ADDR, M_EQUAL, T_V6MASK, V6Mask\("fe80::", 10\)\)') 'Kill switch, ICMPv6: routers only from the own network.'
 Assert-That ([YumVpn.Tunnel]::AdapterGuid('a') -eq [YumVpn.Tunnel]::AdapterGuid('a') -and [YumVpn.Tunnel]::AdapterGuid('a') -ne [YumVpn.Tunnel]::AdapterGuid('b')) 'Each tunnel keeps one adapter GUID (one Windows network profile, not a new one per connect).'
 
 # 5.28.9 (GitHub #61): the kill switch outlives a crash or kill of the engine (persistent filters, removed on Disconnect).
