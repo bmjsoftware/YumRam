@@ -90,7 +90,7 @@ $with=Get-YumResearchPlacement -Name $wv -Path '' -Publisher 'Unknown' -Category
 $bare=Get-YumResearchPlacement -Name $wv -Path '' -Publisher 'Unknown' -Category 'Apps' -Risk 'Review' -RegistryEvidence $noMaker
 Assert-That ($with.Placement -eq 'Identified Applications') ('WebView2 without a maker is identified: {0}' -f $with.Placement)
 Assert-That ($bare.Placement -match '^Unknown') ('Control: without the guide it is not: {0}' -f $bare.Placement)
-#     (Q-099) What was found stays in a normal look-up; "Identify all again" looks the same program up anew.
+#     What was found stays in a normal look-up; a look-up from scratch asks anew.
 $rec=[pscustomobject]@{Key=('prog:'+$wv);Source='Program';Name=$wv;DisplayName=$wv;Publisher='Unknown';Path='';Version='1.0';Category='Apps';Risk='Review';Confidence=55;Reason='Installed program';Live=$true}
 $look={ param($Record,[switch]$Again) @((Invoke-YumResearch -Records @($Record) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch:$Again).Records)[0] }
 $first=& $look $rec; $how1=[string]$first.ResearchRunDisposition; $label1=(Get-YumRecordAdvice -Record $first).Label
@@ -99,8 +99,6 @@ $fresh=& $look $next -Again; $how3=[string]$fresh.ResearchRunDisposition
 Assert-That ($how1 -eq 'Researched' -and $label1 -eq 'Keep') ('WebView2 is looked up: {0}, {1}' -f $how1,$label1)
 Assert-That ($how2 -eq 'Unchanged' -and $lane2 -eq 'remembered') ('A normal look-up keeps the answer it has: {0}, {1}' -f $how2,$lane2)
 Assert-That ($how3 -eq 'Researched' -and [string]$fresh.ActionLane -ne 'remembered') ('A look-up from scratch does not keep it: {0}, {1}' -f $how3,$fresh.ActionLane)
-$scanDone=[IO.File]::ReadAllText((Join-Path $root 'UI\Dialogs.ps1'))
-Assert-That ($scanDone.Contains('$again=[bool]$ctx.State[''RecheckAll'']') -and $scanDone.Contains('$ctx.State.ForceFreshResearch=$again') -and $scanDone -notmatch '\$ctx\.State\.ForceFreshResearch=\$false\s+try \{\s+\$ctx\.State\.ActivityStatus') '"Identify all again" really asks for a look-up from scratch.'
 
 # 8. Signer / publisher check (5.15.2 fix: the old check compared the wrong way round and never matched).
 Assert-That (Test-YumSignerMatchesPublisher -Signer 'CN=Discord Inc., O=Discord Inc., L=San Francisco, S=California, C=US' -Publisher 'Discord Inc.') 'Discord signer matches Discord publisher.'

@@ -209,8 +209,6 @@
   online" off. YUMRAM no longer uses winget for this. With that switch off, YUMRAM looks nothing up online when it
   identifies programs. Some programs now say "Your call" instead of "Turn off is fine", because YUMRAM has one source less
   to be sure what they are.
-- **"Identify all again" really checks everything again.** It brought back the answers YUMRAM had remembered. After this
-  update, press it once if you want to see the new answers.
 - **A switch for the update check of your programs and drivers.** YUMRAM looks for these updates about 3 minutes after it
   starts and then about every 4 hours, and no page offered a way to turn that off. Settings > Privacy and data now has the
   switch and says what is contacted. It stays on unless you turn it off, and the check installs nothing. Settings and

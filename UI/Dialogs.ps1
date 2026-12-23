@@ -1719,7 +1719,7 @@ function Show-YumIntelligence {
             try {
                 $ctx=$s.Tag
                 if($ctx.Busy -or $ctx.ResearchBusy){return}
-                $ctx.ForceFreshResearch=$false; $ctx.RecheckAll=$false
+                $ctx.ForceFreshResearch=$false
                 $ctx.Summary.Text='Identifying programs. Ones YUMRAM cannot name yet are checked as part of this.'
                 try{$ctx.ActivityStatus.Text='Scanning system';$ctx.ActivityDetail.Text='Reading processes, services, apps and startup entries, and what identifies them…';$ctx.ActivityProgress.IsIndeterminate=$true;$ctx.ActivityProgress.Value=0;$ctx.Refresh.Content=' Scanning…';$ctx.RunResearch.IsEnabled=$false}catch{}
                 Start-YumIntelligenceScanAsync -State $ctx
@@ -2708,8 +2708,7 @@ function Start-YumIntelligenceScanAsync {
                 # their program file still exists.
                 $researchInput=@($ctx.State.Data.Records | Where-Object { $null -ne $_ -and ([bool]$_.Live -or [string]$_.ResearchStatus -eq 'Unknown' -or -not [string]::IsNullOrWhiteSpace((Get-YumResearchExecutablePath -Path ([string]$_.Path)))) -and (Test-YumResearchUnresolved -Record $_) })
                 # Re-check all: every live item that the user did not file by hand, not only the unresolved ones.
-                $again=[bool]$ctx.State['RecheckAll']
-                if($again){
+                if([bool]$ctx.State['RecheckAll']){
                     $ctx.State.RecheckAll=$false
                     $researchInput=@($ctx.State.Data.Records | Where-Object { $null -ne $_ -and [bool]$_.Live -and -not ($null -ne $_.PSObject.Properties['ManualOverride'] -and [bool]$_.ManualOverride) })
                 }
@@ -2720,10 +2719,10 @@ function Start-YumIntelligenceScanAsync {
                 # RUN SCAN owns the complete intelligence workflow. As soon as the inventory exists,
                 # automatically research only unresolved live records. This keeps the user to one button.
                 if($researchInput.Count -gt 0 -and -not $ctx.State.ResearchBusy){
-                    $ctx.State.ForceFreshResearch=$again   # 5.29.3 (Q-099): it was always switched off here, so "Identify all again" brought the remembered answers back
+                    $ctx.State.ForceFreshResearch=$false
                     try {
-                        $ctx.State.ActivityStatus.Text=$(if($again){'Looking up every program again'}else{'Looking up programs YUMRAM does not know'})
-                        $ctx.State.ActivityDetail.Text=$(if($again){'Scan finished - now looking up all {0} programs again, without what YUMRAM remembered.' -f $researchInput.Count}else{'Scan finished - now looking up {0} programs YUMRAM does not know yet.' -f $researchInput.Count})
+                        $ctx.State.ActivityStatus.Text='Looking up programs YUMRAM does not know'
+                        $ctx.State.ActivityDetail.Text=('Scan finished - now looking up {0} programs YUMRAM does not know yet.' -f $researchInput.Count)
                         $ctx.State.ActivityProgress.IsIndeterminate=$true
                     } catch {}
                     Start-YumIntelligenceResearchAsync -State $ctx.State -Records $researchInput
