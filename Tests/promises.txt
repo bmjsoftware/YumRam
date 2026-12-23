@@ -74,7 +74,7 @@ no promise | Core/MemoryReclaim.ps1 | no idle program above {1} MB right now (au
 no promise | Core/ProcessGuide.ps1 | A helper Windows uses to run small parts of programs safely, for example making thumbnails.
 no promise | Core/ProcessGuide.ps1 | It keeps your PC protected.
 no promise | Core/ProcessGuide.ps1 | It scans files to keep your PC safe.
-PromiseTrimTest | Core/ProcessGuide.ps1 | automatic care and Free RAM now leave it alone, and YUMRAM never closes it.
+ActionWordsTest [the sentence and the button say the same] | Core/ProcessGuide.ps1 | You can't close it from here.
 RansomGuardTest | Core/RansomGuard.cs | It is safe to delete:
 no promise | Core/RansomGuard.cs | changed a protected decoy file
 no promise | Core/RansomGuard.cs | locked a protected decoy file
@@ -129,7 +129,6 @@ no promise | README.md | > Watch out for fake "fixes".
 no promise | README.md | > Windows may say "Windows protected your PC" the first time you run the installer.
 GamePrepTest | README.md | A game started elsewhere is only noticed after it starts; YUMRAM says so and never calls that a preparation.
 GameCpuProfilesTest,Release5275Test | README.md | Anti-cheat refusals are reported, never bypassed.
-PromiseTrimTest | README.md | Automatic care and Free RAM now only trim identified, non-protected programs.
 WifiGameHoldTest,VpnEngineTest | README.md | Connect and disconnect without administrator prompts; YUMRAM checks traffic really flows, can connect by itself on open Wi-Fi, and never switches your connection during a game.
 GamePrepTest,PromiseTrimTest | README.md | Deep looks at more programs, trims more, and also empties memory lists, merges identical pages and, as administrator, empties every program's memory once, but never the cache while a game runs.
 PromiseTrimTest | README.md | Deep reclaim as administrator empties every program's memory once, also programs with the rule "Never trim this program", but not while a game runs.
@@ -209,7 +208,6 @@ ShredProofTest ["Wipe free space" overwrites it: {0}] | UI/DiskCleanupPage.ps1 |
 Release5273Test | UI/DiskCleanupPage.ps1 | safe - empty folders, and shortcuts, tasks and start-with-Windows entries whose program is gone.
 ShredderTest | UI/DiskCleanupPage.ps1 | shredded files are not in the Recycle Bin, and YUMRAM can't bring them back.{5} Copies in other places stay, for example in a backup, in OneDrive or in a Windows restore point.
 PromisesKeptTest | UI/MainWindow.ps1 | No program is asked to close.
-PromiseTrimTest | UI/MainWindow.ps1 | Protected and unknown programs are left alone.
 GamePrepTest,GameDetectionOffTest | UI/MainWindow.ps1 | Memory care leaves the game alone.
 no promise | UI/MiniBar.ps1 | Click the YUMRAM icon near the clock (it may be under the ^ arrow) to bring it back.
 no promise | UI/SecurityPage.ps1 | ({0} file{1} could not be read - in use or protected)

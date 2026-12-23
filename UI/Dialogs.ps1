@@ -473,7 +473,7 @@ function Update-YumProcessRows {
         $row.CpuText=if($cpuElapsed -le 0){'…'}elseif([double]$b.Cpu -lt 0.1){'0%'}elseif([double]$b.Cpu -lt 10){'{0:N1}%' -f [double]$b.Cpu}else{'{0:N0}%' -f [double]$b.Cpu}
         $row.CpuBar=[math]::Round(100.0*[double]$b.Cpu/$topCpu,1)
         $row.CpuState=if($b.Held){'Held back'}else{''}
-        $row.Kind=$b.Kind;$row.Protected=$b.Protected;$row.YumText=if($b.Shown -in 'No','Unsure'){'Worth a look'}elseif($growing.ContainsKey($b.NameKey)){'Growing +{0:N1} GB' -f ([double]$growing[$b.NameKey].GrowthMB/1024)}elseif($b.Held){'CPU held back'}elseif($b.Protected){'Left alone'}else{'Can free its RAM'}
+        $row.Kind=$b.Kind;$row.Protected=$b.Protected;$row.YumText=if($b.Shown -in 'No','Unsure'){'Worth a look'}elseif($growing.ContainsKey($b.NameKey)){'Growing +{0:N1} GB' -f ([double]$growing[$b.NameKey].GrowthMB/1024)}elseif($b.Held){'CPU held back'}elseif($b.Protected){'—'}else{'Can free its RAM'}
         $row.Path=$b.Path;$row.Company=$b.Company;$row.Description=$b.Description;$row.Count=$b.Count;$row.MainPid=$b.MainPid
         $at=$State.Rows.IndexOf($row)
         if($at -ne $i -and $at -ge 0){$State.Rows.Move($at,$i)}

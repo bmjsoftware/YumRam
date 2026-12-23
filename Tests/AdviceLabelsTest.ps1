@@ -15,7 +15,7 @@ $t=@{
     NoStop='This service tells Windows that it can''t be stopped. Security programs and drivers often do that. Leave it on if you don''t know what it belongs to.'
     Startup='This starts together with Windows. Turn it off only if you know what it does and don''t need it.'
     Front='You were using this program when YUMRAM looked. Closing it can lose work you haven''t saved.'
-    Game='By its name or folder, this is a game or belongs to one. Closing it can lose progress you haven''t saved. YUMRAM''s automatic memory care leaves it alone.'
+    Game='By its name or folder, this is a game or belongs to one. Closing it can lose progress you haven''t saved.'
     GameApp='By its name, this is a game or belongs to one. YUMRAM can''t check that. Keep it if you play it or aren''t sure.'
     OwnApp='Windows lets you remove this app, but other apps may need it. Keep it if you use it or aren''t sure.'
     Else='YUMRAM can''t tell whether you need this. Keep it if you use it or aren''t sure what it does.'
@@ -318,7 +318,7 @@ try{ Set-Item function:script:Test-YumProtectedProcess -Value { $false }
 
 # 6c. Q-157 and Q-158 (D-047, addendum 14): what "Keep" rests on, in the panel and in the column "Checked?".
 $byEntry='By its name and maker, Windows, a device or other programs need this. YUMRAM takes that from Windows'' list of installed programs and hasn''t checked it. Keep it installed if you aren''t sure.'
-$byWindows='Part of Windows, your security or your hardware. Automatic care and Free RAM now leave it alone.'; $needed='Needed for your devices or the PC to work normally.'; $hidden=' YUMRAM couldn''t see this program''s file, so it goes by the name only. That''s normal for many parts of Windows.'
+$byWindows='Part of Windows, your security or your hardware.'; $needed='Needed for your devices or the PC to work normally.'; $hidden=' YUMRAM couldn''t see this program''s file, so it goes by the name only. That''s normal for many parts of Windows.'
 foreach($c in @(@(@{Source='Program'},$byEntry,'By its name'),@(@{Source='Program';Advice='Keep'},$byEntry,'By its name'),@(@{Source='Program';Advice='Keep';EntryShown=$true},$needed,'Identified'),@(@{Source='Program';ManualOverride=$true},$byWindows,'Identified'),
     @(@{Source='Service'},$byWindows,'Identified'),@(@{Source='Process'},$byWindows,'Identified'),@(@{Source='App'},$byWindows,'Identified'),@(@{Source='Process';Path=''},($byWindows+$hidden),'Identified'),
     @(@{Source='Process';Path='';ResearchSources=@('Protected Windows process: C:\WINDOWS\System32\WUDFHost.exe, signed by Microsoft (Windows folder)')},$byWindows,'Identified'),@(@{Source='Process';Path='';ResearchSources=@('Known Windows system identity')},($byWindows+$hidden),'Identified'),

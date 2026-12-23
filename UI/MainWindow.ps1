@@ -1191,7 +1191,7 @@ function Get-YumModeHelpText {
     switch($Mode){
         'Safe'       { 'Safe: only programs that are clearly idle, a few at a time. No program is asked to close.' }
         'Aggressive' { 'Aggressive: more programs at once, until your goal is reached.' }
-        default      { 'Balanced (recommended): idle programs in small steps until your goal is reached. Protected and unknown programs are left alone.' }
+        default      { 'Balanced (recommended): idle programs in small steps until your goal is reached.' }
     }
 }
 function Update-YumCleanupResultUI {

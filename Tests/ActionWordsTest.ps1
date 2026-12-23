@@ -9,6 +9,7 @@
 #  5  whole cleanups: no service is stopped, also with the old hidden setting on, and no other program is asked to close
 #  6  YUMRAM turns off only VPN connections that were added in YUMRAM
 #  7  line 170 (Q-170): nothing on that page says that YUMRAM leaves alone what isn't identified, also not for an entry saved by an older version
+#  8  line 171 (Q-171): no page says that automatic care and Free RAM now leave a program alone because it is shown as protected
 # Stand-ins only; nothing on this PC is touched.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -67,9 +68,29 @@ foreach($t in $saved.Keys){
 Assert-That ((Format-YumResearchSummary -Record (& $row 'Process' 'made-up' '' @{ResearchStatus='Unknown';Risk='Unknown'})) -ceq 'Lookup: Could not be identified') 'The look-up box.'
 $page=Read-Code 'UI\Xaml\Intelligence.xaml'
 Assert-That ($page.Contains('AutomationProperties.Name="Not identified" ToolTip="Could not be identified. Use Search the web or Open file location to check them. Click to show them."')) 'The hint on the counter "Not identified".'
-# What is left: the counter "Left alone" with its own hint, its entry in the list "Show", and nothing else.
-$left=@([regex]::Matches($page,'(?i)leaves? (these|them|it) alone|left alone')).Count; Assert-That ($left -eq 4) ('"Left alone" on the page: {0} times, only for the counter of that name.' -f $left)
+Assert-That ($page -notmatch '(?i)leaves? (these|them|it) alone|left alone') 'Nothing on the page says that something is left alone.'
 $words=@($script:YumPlainLookupWords+$script:YumPlainLookupWordSwaps | Where-Object { [string]$_[1] -match $alone } | ForEach-Object { [string]$_[1] }); Assert-That ($words.Count -eq 0) ('No translation says it: {0}' -f ($words -join '; '))
+
+# ---- 8 (QA's words, WORDS-FREEING-PROMISE-QA-v1.md; D-041 note 10). Freeing doesn't know every program that a page shows as protected.
+$trims='(?i)(automatic care|memory care|Free RAM now)[^.'']{0,40}\bleaves? (it|these|them) alone|(protected|unknown) programs are left alone|only trims? identified'
+foreach($f in 'Core\Scanner.ps1','Core\ProcessGuide.ps1','UI\MainWindow.ps1','UI\Xaml\Intelligence.xaml','UI\Xaml\TopProcesses.xaml','README.md'){ $m=[regex]::Match((Read-Code $f),$trims); Assert-That (-not $m.Success) ('{0} says "{1}"' -f $f,$m.Value) }
+Assert-That ([regex]::Matches($page,'"System and games"').Count -eq 3 -and $page.Contains('ToolTip="Windows, security, drivers and games, as far as YUMRAM recognises them. Click to show them."')) 'The counter, its name for a screen reader and the list "Show" have the same name.'
+Assert-That ((Read-Code 'UI\Dialogs.ps1').Contains('elseif($b.Protected){''—''}else{''Can free its RAM''}')) 'What''s running: a dash for a protected program.'
+# What's running, the real box with stand-ins for its controls: the sentence and the button that closes a program belong together.
+$ui=@{}; foreach($n in 'ExplainTitle','ExplainSub','ExplainWhat','ExplainMemory','ExplainSafe','ExplainYum','ExplainPath','ExplainAdviceLabel','ExplainVram'){ $ui[$n]=[pscustomobject]@{Text=''} }
+$ui.ExplainBody=[pscustomobject]@{Visibility=''}; $ui.EndTask=[pscustomobject]@{IsEnabled=$null}; $ui.OpenLocation=[pscustomobject]@{IsEnabled=$null}; $ui.Items=[pscustomobject]@{SelectedItem=$null}
+function Get-YumProcessRecord { param($State,$Name,$Path) $null }
+function Get-YumProcessShown { param($State,$Name,$Path) 'Yes' }
+function Update-YumProcessVramText { param($State,$Row) }
+$state=@{Ui=$ui;TotalRamGB=16.0}
+foreach($kind in 'Windows','Security','Hardware','Game','App','Background','Unknown'){ foreach($prot in $true,$false){
+    $ui.EndTask.IsEnabled=$null
+    $ui.Items.SelectedItem=[pscustomobject]@{Name='zzmadeup';Path='C:\Made up\a.exe';Description='';Company='';Kind=$kind;Protected=$prot;MemoryMB=100;Count=1;SubTitle='';CpuPercent=0.0;CpuState='';CpuText=''}
+    Update-YumProcessExplanation -State $state
+    $can=($ui.ExplainYum.Text -cne 'You can''t close it from here.')
+    Assert-That ($can -eq (-not $prot) -and $ui.EndTask.IsEnabled -eq $can) ('{0}, protected {1}: the sentence and the button say the same (button {2}, "{3}")' -f $kind,$prot,$ui.EndTask.IsEnabled,$ui.ExplainYum.Text)
+} }
+Assert-That ([regex]::Matches((Read-Code 'UI\Dialogs.ps1'),'EndTask\.IsEnabled\s*=').Count -eq 2) 'Nothing else turns that button on.'
 
 # ---- 2
 foreach($n in 'Widgets','GameBarFTServer','steamwebhelper','EpicWebHelper'){

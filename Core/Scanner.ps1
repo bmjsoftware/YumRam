@@ -461,7 +461,7 @@ function Get-YumRecordAdvice {
         return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why=$(switch($case){
             'NoStop'{'This service tells Windows that it can''t be stopped. Security programs and drivers often do that. Leave it on if you don''t know what it belongs to.'}
             'Front'{'You were using this program when YUMRAM looked. Closing it can lose work you haven''t saved.'}
-            'Game'{'By its name or folder, this is a game or belongs to one. Closing it can lose progress you haven''t saved. YUMRAM''s automatic memory care leaves it alone.'}
+            'Game'{'By its name or folder, this is a game or belongs to one. Closing it can lose progress you haven''t saved.'}
             default{$script:YumYourCallText} })}
     }
     if($risk -eq 'Unknown' -or $cat -eq 'Unknown'){ return [pscustomobject]@{Label='Careful';Color='#F87171';Why='Not identified yet. Leave it alone until YUMRAM has looked it up, or search the web for it / open its file location to see what it is.'} }
@@ -474,7 +474,7 @@ function Get-YumRecordAdvice {
     if($advice -eq 'Keep'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why=(Get-YumKeepText -Record $Record -Text 'Needed for your devices or the PC to work normally.')} }
     if($advice -eq 'YourCall' -and (& $g 'Source') -eq 'Startup'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='This starts together with Windows. Turn it off only if you know what it does and don''t need it.'} }
     if($advice -eq 'YourCall'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why=$script:YumYourCallText} }
-    if($risk -eq 'Protected'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why=(Get-YumKeepText -Record $Record -Text 'Part of Windows, your security or your hardware. Automatic care and Free RAM now leave it alone.')} }
+    if($risk -eq 'Protected'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why=(Get-YumKeepText -Record $Record -Text 'Part of Windows, your security or your hardware.')} }
     if($hand -and $risk -in @('Safe to Manage','Candidate')){ return [pscustomobject]@{Label='Turn off is fine';Color='#4ADE80';Why='You can close it when you are not using it (save your work in it first). YUMRAM may trim its memory when RAM is short.'} }
     return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why=$script:YumYourCallText}
 }

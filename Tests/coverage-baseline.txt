@@ -349,7 +349,6 @@ Show-YumTopProcesses
 Start-YumIntelligenceScanAsync
 Update-YumIntelligenceCardHighlight
 Update-YumIntelligenceSelectionPanel
-Update-YumProcessExplanation
 Update-YumProcessVramText
 Get-YumDonateGoalText
 Remove-YumOwnedResearchLiveCheckpoint

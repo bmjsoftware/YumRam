@@ -226,7 +226,7 @@ function Get-YumProcessExplanation {
         'Background' {'Only if you know what it is. The app it belongs to may stop working properly until it''s started again.'}
         default      {'Only if you know what it is.'}
     }
-    $yum=if($Protected){'Protected: automatic care and Free RAM now leave it alone, and YUMRAM never closes it.'}else{'When RAM runs low, YUMRAM may ask Windows to move the memory it is not using out of RAM. The program keeps running normally.'}
+    $yum=if($Protected){'You can''t close it from here.'}else{'When RAM runs low, YUMRAM may ask Windows to move the memory it is not using out of RAM. The program keeps running normally.'}
     $size=if($MemoryMB -ge 1024){'{0:N1} GB' -f ($MemoryMB/1024)}else{'{0:N0} MB' -f $MemoryMB}
     $amount=if($MemoryMB -ge 1024){'That is a lot.'}elseif($MemoryMB -ge 300){'That is a moderate amount.'}else{'That is a small amount.'}
     $share=if($TotalRamGB -gt 0){(' ({0:N1}% of your {1:N0} GB)' -f (($MemoryMB/1024)/$TotalRamGB*100),$TotalRamGB)}else{''}
