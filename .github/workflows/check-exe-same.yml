@@ -1,0 +1,18 @@
+# One-off, never merged: is YUMRAM.exe the same file in three test builds of 23 Dec?
+name: check-exe-same
+on:
+  push:
+    branches: ['pr/check-exe-same']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\oneoff\exe-same.ps1
