@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 32
+# Without a test, at most: 30
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -109,7 +109,7 @@ Release510UpdateTest | Core/Updates.ps1 | This YUMRAM runs from a source (git) f
 no promise | Core/VirusTotal.ps1 | VirusTotal has never seen this exact file, so it cannot say.
 VirusTotalTest [The VirusTotal key is sealed by Windows for this account only.] | Core/VirusTotal.ps1 | VirusTotal key saved (encrypted for your Windows account).
 PromiseNetworkTest | Core/Vpn.ps1 | Nothing about your PC is sent; it only downloads and uploads test data.
-? | Core/Vpn.ps1 | Nothing is kept except the names of your own provider and DNS, to spot a leak later.
+VpnWorkingProofTest [Only the names of your own provider and DNS are kept, but this was written too: ] | Core/Vpn.ps1 | Nothing is kept except the names of your own provider and DNS, to spot a leak later.
 no promise | Core/VpnTunnel.cs | could not be opened safely (
 WindowsBloatTest | Core/WindowsBloat.ps1 | Nothing is removed; Undo puts it back.
 no promise | Core/WindowsBloat.ps1 | Nothing to undo for "{0}":
@@ -126,7 +126,7 @@ no promise | Core/WireGuard.ps1 | anyone nearby can read what is not encrypted o
 VirusTotalTest | Core/YumScan.ps1 | Too big to check (over 200 MB) - not read, never called clean:
 ProcessRightsTest | Core/YumScan.ps1 | Windows' sign-in program, protected programs, other accounts' programs and those Windows gave no answer about.
 QuarantineSafetyTest | Launcher/YumramLauncher.cs | , choose No and put it back on YUMRAM's Security page first.
-? | Launcher/YumramLauncher.cs | Its file stays on this PC.
+UninstallPausedTest [Its file stays on this PC, as the question says.] | Launcher/YumramLauncher.cs | Its file stays on this PC.
 DnsUndoTest | Launcher/YumramLauncher.cs | To go back, choose No, open YUMRAM > Security, select the DNS line and press "Undo the DNS change" first.
 WindowsBloatTest | Launcher/YumramLauncher.cs | To turn them back on, choose No, open YUMRAM > Windows bloat and press Undo first.
 no promise | Launcher/YumramLauncher.cs | What isn't saved in it is lost.
