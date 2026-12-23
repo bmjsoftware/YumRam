@@ -188,7 +188,7 @@ function Get-YumHealthReport {
         $c=@(Get-YumSecurityChecks); $bad=@($c | Where-Object { $_.State -eq 'Bad' }); $warn=@($c | Where-Object { $_.State -eq 'Warning' })
         $no=@($c | Where-Object { $_.PSObject.Properties['NotMade'] -and $_.NotMade })   # 5.29.3 (D-041): no answer is not "on"
         if($no.Count){ New-YumHealthItem 'Security' 'Protection only partly checked' 'Info' ('Not checked: {0}.' -f (($no | ForEach-Object Name) -join ', ')) 'Open Security and press Check again.' 'Security' -NotMade }
-        if($bad.Count){ New-YumHealthItem 'Security' ('{0} protection gap{1}' -f $bad.Count,$(if($bad.Count -eq 1){''}else{'s'})) 'Bad' (($bad | ForEach-Object Name) -join ', ') 'These leave the PC open to attacks. The Security page explains each one and fixes most with one button.' 'Security' -Count $bad.Count }
+        if($bad.Count){ New-YumHealthItem 'Security' ('{0} protection gap{1}' -f $bad.Count,$(if($bad.Count -eq 1){''}else{'s'})) 'Bad' (($bad | ForEach-Object Name) -join ', ') 'These leave the PC open to attacks. The Security page explains each one and says what to do.' 'Security' -Count $bad.Count }
         elseif($warn.Count){ New-YumHealthItem 'Security' ('{0} protection setting{1} worth a look' -f $warn.Count,$(if($warn.Count -eq 1){''}else{'s'})) 'Warning' (($warn | ForEach-Object Name) -join ', ') 'Safer if you change them; each one is explained on the Security page.' 'Security' -Count $warn.Count }
         elseif(-not $no.Count){ New-YumHealthItem 'Security' 'Protection is on' 'Good' ('{0} checks: antivirus, firewall, administrator prompts and more.' -f $c.Count) '' 'Security' }
     }

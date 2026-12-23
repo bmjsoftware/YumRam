@@ -25,7 +25,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Updates" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="Programs, drivers and firmware with a newer version, in one list. Old versions are how most attacks get in, and new drivers fix crashes and add performance. Nothing is installed until you press a button, unless you turn on &quot;Update automatically while I'm away&quot;.&#10;&#10;Update ready a newer version is waiting&#10;Recent / Up to date&#10;Check maker older - see the maker's page" ToolTipService.ShowDuration="60000"><Run Text="Programs, drivers and firmware with a newer version."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="Programs, drivers and firmware with a newer version, in one list. Old versions are how most attacks get in, and new drivers fix crashes and add performance. None of them is installed until you press a button, unless you turn on &quot;Update automatically while I'm away&quot;.&#10;&#10;Update ready a newer version is waiting&#10;Recent / Up to date&#10;Check maker older - see the maker's page" ToolTipService.ShowDuration="60000"><Run Text="Programs, drivers and firmware with a newer version."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
 

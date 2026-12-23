@@ -40,10 +40,11 @@ try{
     $script:Yum.ConfigDirectory=$root; Initialize-YumRansomGuardType
     Assert-That ([YumScan.RansomGuard]::LeaseFile -eq $note) 'The guard writes the note the uninstaller reads.'
     $g=New-Object YumScan.RansomGuard
+    $endFile=Join-Path $root 'its own file.exe'; [IO.File]::WriteAllText($endFile,'stands for the program to end')
     $end=Start-Waiter; $go=Start-Waiter; $keep=Start-Waiter; $free=Start-Waiter
     foreach($k in $end,$go,$keep){
         $s=[YumScan.RansomGuard]::StartTimeOf($k.Id); Assert-That ($g.SuspendLeased($k.Id,$s)) 'Paused by the guard.'
-        $inc=New-Object YumScan.RansomIncident; $inc.Pid=$k.Id; $inc.StartTime=$s; $inc.ExePath=('C:\Made up\program {0}.exe' -f $k.Id); $inc.Reason='changed a decoy'; $inc.How='had the file open'; $inc.File='C:\x\y.docx'
+        $inc=New-Object YumScan.RansomIncident; $inc.Pid=$k.Id; $inc.StartTime=$s; $inc.ExePath=('C:\Made up\program {0}.exe' -f $k.Id); if($k.Id -eq $end.Id){ $inc.ExePath=$endFile }; $inc.Reason='changed a decoy'; $inc.How='had the file open'; $inc.File='C:\x\y.docx'
         [YumScan.RansomGuard]::RememberLease($inc)
     }
     # ... and there are two old lines: a program that is gone, and a number that belongs to another program now.
@@ -61,13 +62,14 @@ try{
     Assert-That (Test-Frozen $keep.Id) 'The third stays paused.'
     Assert-That ([IO.File]::ReadAllText($note) -match ('(?m)^{0}\|' -f $keep.Id)) 'The third stays in the note, so YUMRAM asks about it again.'
     $q=$script:asked[0]
-    Assert-That ($q -match 'C:\\Made up\\program \d+\.exe' -and $q -match "isn't saved in it is lost" -and $q -match 'let it carry on' -and $q -match 'Cancel: keep YUMRAM') ('The question names the program and every answer: {0}' -f $q)
+    Assert-That ($q.Contains($endFile) -and $q -match "isn't saved in it is lost" -and $q -match 'let it carry on' -and $q -match 'Cancel: keep YUMRAM') ('The question names the program and every answer: {0}' -f $q)
 
     # 4. The rest answered: every program is awake or ended, and the note is empty of them.
     $script:answers=@{$end.Id='E';$go.Id='R';$keep.Id='R'}
     $r=& $settle
     Assert-That ($r.Ok) ('Now the uninstall goes on. {0}' -f $r.Problem)
     Assert-That ($end.WaitForExit(5000)) 'The one to end has ended.'
+    Assert-That ([IO.File]::Exists($endFile) -and [IO.File]::ReadAllText($endFile) -eq 'stands for the program to end') 'Its file stays on this PC, as the question says.'
     foreach($k in $go,$keep){ Assert-That (-not $k.HasExited -and -not (Test-Frozen $k.Id)) 'The others carry on.' }
     Assert-That (-not $free.HasExited -and -not (Test-Frozen $free.Id)) 'A program that was never paused is not touched.'
     Assert-That ((& $read).Count -eq 0) 'Nothing is paused any more.'

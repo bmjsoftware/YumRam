@@ -416,7 +416,7 @@
               <Button x:Name="PrivacyTipsTurnOn" Content="Turn on" Style="{StaticResource GhostButton}" AutomationProperties.Name="Turn the game tips file on"/>
             </WrapPanel>
             <TextBlock Text="The VPN, speed tests, DNS test, VirusTotal look-ups and Report a problem go online only when you use them. The privacy policy lists every one, what it contacts and what is sent." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-            <TextBlock Text="Settings, logs, statistics and learned data are kept in the YUMRAM folder on this PC. Of these, only what you choose to share (your game results) or put in a report yourself is sent." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+            <TextBlock Text="Settings, logs, statistics and learned data are kept in the YUMRAM folder on this PC. Of these, only what you choose to share (your game results) or put in a report yourself is sent. The VPN's settings, key and log are in C:\ProgramData\YUMRAM." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
             <WrapPanel Margin="0,14,0,0">
               <Button x:Name="GoUpdates" Content="Update settings" Style="{StaticResource GhostButton}" Margin="0,0,8,0"/>
               <Button x:Name="PrivacyDetails" Content="Read the privacy policy" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="https://bmjsoftware.github.io/privacy.html - opens in your browser."/>

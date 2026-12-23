@@ -58,6 +58,7 @@ function Get-YumVpnTunnels { $script:Tun }
 function Get-YumVpnWebReach { $script:Reach }
 function Get-YumVpnStatus { param($Conn) @() }
 function Get-YumNetworkPlace { $null }
+$realRead=${function:Get-YumVpnState}; $realSave=${function:Save-YumVpnState}   # used again in part 4
 function Get-YumVpnState { $script:Kept }
 function Save-YumVpnState { param($State) $script:Kept=$State }
 function Update-YumSecurityList { param([hashtable]$State) }
@@ -83,4 +84,16 @@ $script:Now='cafe|vpn'; $script:Sig='cafe'; $r=& $press; Assert-That ($r -eq 'No
 # The VPN goes off in the middle of the check.
 $script:Tun=@(); $script:Kept=[pscustomobject]@{HomeOrgs=@();HomeDns=@();WarnedWifi=@()}; $script:During='cafe'; $script:Answer=& $conn 'VPN Company'
 $r=& $press; Assert-That ($r -eq 'Not checked' -and $st.Ui.Details.Text -match 'changed during the check' -and -not @($script:Kept.HomeOrgs).Count) ('Changed during the check: {0}, and the VPN''s company is not taken for yours' -f $r)
+# 4. "Nothing is kept except the names of your own provider and DNS" (D-041): the same button with the real saving and the log on.
+# Everything YUMRAM wrote is read afterwards: no address, no country, no other name.
+$box=Join-Path ([IO.Path]::GetTempPath()) ('yum-kept-'+[guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($box); $wasDir=$script:Yum.ConfigDirectory; $wasFile=$script:Yum.ConfigFile
+try{
+    ${function:Get-YumVpnState}=$realRead; ${function:Save-YumVpnState}=$realSave; $script:Yum.ConfigDirectory=$box; $script:Yum.ConfigFile=Join-Path $box 'config.json'; $script:Yum.Config.Logging=$true
+    $script:Now='wifi'; $script:During=''; $script:Tun=@(); $script:Reach=''; $script:Answer=& $conn 'Home ISP Inc' '2001:db8::77' 'Home ISP v6'
+    $script:Answer.Dns=@([pscustomobject]@{Ip='198.51.100.53';Org='Home DNS Co'},[pscustomobject]@{Ip='8.8.8.8';Org='Google LLC'})
+    [void](& $press); $script:Tun=@('VPN'); $script:Now='wifi|vpn'; $script:Answer=& $conn 'VPN Company'; [void](& $press); [void](Save-YumConfig)
+    $kept=Get-YumVpnState; Assert-That ((@($kept.HomeOrgs) -join ',') -eq 'Home ISP Inc,Home ISP v6' -and (@($kept.HomeDns) -join ',') -eq 'Home DNS Co') ('Kept: {0} / {1}' -f (@($kept.HomeOrgs) -join ','),(@($kept.HomeDns) -join ','))
+    $all=(@(Get-ChildItem -LiteralPath $box -File -Recurse | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"); Assert-That ($all.Contains('Home ISP Inc')) 'What was written is read here.'
+    foreach($x in '203.0.113.7','2001:db8::77','198.51.100.53','Canada','Google LLC','VPN Company'){ Assert-That (-not $all.Contains($x)) ('Only the names of your own provider and DNS are kept, but this was written too: '+$x) }
+}finally{ $script:Yum.Config.Logging=$false; $script:Yum.ConfigDirectory=$wasDir; $script:Yum.ConfigFile=$wasFile; Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue }
 'VpnWorkingProofTest passed: {0} verdicts, and the button from "not sure" to "protected".' -f $cases.Count

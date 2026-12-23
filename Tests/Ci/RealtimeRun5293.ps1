@@ -278,5 +278,9 @@ if($script:Cred){ try{ Remove-LocalUser -Name $script:UserName -ErrorAction Stop
 $fail=@($script:Rows | Where-Object { -not $_.Dated -and -not $_.Pass })
 Say ('SUMMARY: {0} checks, {1} failed: {2}. Dated rows (published 5.29.1, 5.29.2, 5.29.0) are information for this date only.' -f @($script:Rows | Where-Object { -not $_.Dated }).Count,$fail.Count,(($fail | ForEach-Object Id) -join ', '))
 $script:Rows | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'realtime-run.json') -Encoding UTF8
-if($env:GITHUB_STEP_SUMMARY){ Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8 -Value (@('### Real-time protection run','','```')+@(Get-Content -LiteralPath (Join-Path $Out 'realtime-run.txt'))+@('```')) }
+# A published version that Defender reports doesn't turn this run red (dated rows), so it was missed once (22 Dec 19:59, found the
+# next morning). Now it stands at the top of the summary and as a warning on the run (QA, 23 Dec).
+$blocked=@($script:Rows | Where-Object { $_.Dated -and [string]$_.Detail -match 'Defender detections [1-9]' } | ForEach-Object { '{0} {1}' -f $_.Id,$_.Detail })
+$top=@(); if($blocked.Count){ $top=@('## DEFENDER REPORTED A PUBLISHED VERSION: tell QA and the CEO right away','')+@($blocked | ForEach-Object { '- '+$_ })+@(''); foreach($b in $blocked){ Say ('PUBLISHED VERSION REPORTED: {0}' -f $b); Write-Host ('::warning title=Defender reported a published version::{0}' -f $b) } }
+if($env:GITHUB_STEP_SUMMARY){ Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8 -Value ($top+@('### Real-time protection run','','```')+@(Get-Content -LiteralPath (Join-Path $Out 'realtime-run.txt'))+@('```')) }
 exit $fail.Count

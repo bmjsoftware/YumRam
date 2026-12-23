@@ -510,10 +510,8 @@ Update-YumUninstallList
 Update-YumUninstallStrip
 Start-YumForcedRemoval
 # UI\UpdatesPage.ps1
-Invoke-YumUpdatesAction
 Set-YumUpdateRowState
 Set-YumUpdatesPickAll
-Start-YumProgramUpdates
 Start-YumPublisherCheck
 Start-YumUpdatesLoad
 Update-YumUpdateBusyUi

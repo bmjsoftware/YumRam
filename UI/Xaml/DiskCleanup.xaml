@@ -135,7 +135,7 @@
                 <TextBlock x:Name="ExplainEffect" Style="{StaticResource Answer}"/>
                 <TextBlock Text="Can I undo it?" Style="{StaticResource Question}"/>
                 <TextBlock x:Name="ExplainUndo" Style="{StaticResource Answer}"/>
-                <Button x:Name="OpenFolder" Content="&#xE838;  Look in the folder first" Style="{StaticResource GhostButton}" Padding="10,3" Margin="0,12,0,0" HorizontalAlignment="Left" ToolTip="Opens this category's folder in File Explorer so you can see exactly what is there. Nothing is deleted until you press Clean selected."/>
+                <Button x:Name="OpenFolder" Content="&#xE838;  Look in the folder first" Style="{StaticResource GhostButton}" Padding="10,3" Margin="0,12,0,0" HorizontalAlignment="Left" ToolTip="Opens this category's folder in File Explorer so you can see exactly what is there. Opening the folder deletes nothing."/>
               </StackPanel>
               <Border Height="1" Background="{StaticResource Line}" Margin="0,16,0,12"/>
               <TextBlock Text="Last clean" Style="{StaticResource StatLabel}"/>
