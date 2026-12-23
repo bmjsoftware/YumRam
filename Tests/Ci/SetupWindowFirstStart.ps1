@@ -70,7 +70,9 @@ function Invoke-SetupWindow([string]$exe,[string]$dir,[string]$tag){
     if(-not $p.WaitForExit(60000)){ throw "${tag}: setup did not close" }
     return $p.ExitCode
 }
-function Get-LogTail([string]$log,[long]$from){ if(-not (Test-Path -LiteralPath $log)){ return '' }; $all=[IO.File]::ReadAllText($log); if($from -gt $all.Length){ $from=0 }; return $all.Substring([int]$from) }
+# Read while YUMRAM is writing to it (run 51207591043: ReadAllText lets nobody write, and failed when YUMRAM just did).
+function Read-Log([string]$log){ $s=New-Object IO.StreamReader((New-Object IO.FileStream($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]'ReadWrite,Delete'))); try{ return $s.ReadToEnd() }finally{ $s.Dispose() } }
+function Get-LogTail([string]$log,[long]$from){ if(-not (Test-Path -LiteralPath $log)){ return '' }; $all=Read-Log $log; if($from -gt $all.Length){ $from=0 }; return $all.Substring([int]$from) }
 function Wait-YumOpen([string]$dir,[long]$logFrom,[string]$tag,[int]$sec){
     # Opened = the log (written by this start) says "loading main UI" AND a visible top-level window titled "YUMRAM"
     # belongs to the YUMRAM process tree. Failed = STARTUP/BOOTSTRAP ERROR in this start's log, or time out.
@@ -121,7 +123,7 @@ try{
         Stop-Yum $dirR }
 
     # ---- C the new setup window over the broken 5.28.8 install repairs it
-    $logR=Join-Path $dirR 'YUMRAM.log'; $from=$(if(Test-Path -LiteralPath $logR){ ([IO.File]::ReadAllText($logR)).Length }else{ 0 })
+    $logR=Join-Path $dirR 'YUMRAM.log'; $from=$(if(Test-Path -LiteralPath $logR){ (Read-Log $logR).Length }else{ 0 })
     $rc=Invoke-SetupWindow $Setup $dirR 'C'
     Check ($rc -eq 0 -and (Get-Ver $dirR) -eq $newVer) 'C the new setup window installed over 5.28.8' ("exit $rc, VERSION $(Get-Ver $dirR)")
     if(-not $NoFinish){ $o=Wait-YumOpen $dirR $from 'C' $OpenSec
