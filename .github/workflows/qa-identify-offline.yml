@@ -1,0 +1,49 @@
+# YUMRAM QA (23 Dec 2026): does the published YUMRAM start a program that goes online, and does winget change any answer?
+# Runs on GitHub's machines only, with read-only rights and no repository secrets. Keeps only its text results and pictures.
+name: qa-identify-offline
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/identify-offline' ]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 2025-plain, os: windows-2025, more: '' }
+          - { name: 2025-home-programs, os: windows-2025, more: '-HomePrograms' }
+          - { name: 2022-winget-added, os: windows-2022, more: '-AddWinget -HomePrograms' }
+          - { name: win11-arm-winget-added, os: windows-11-arm, more: '-AddWinget' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Watch the published YUMRAM
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyOffline5290.ps1 -Out "$env:RUNNER_TEMP/qa" ${{ matrix.more }}
+          exit $LASTEXITCODE
+      - name: Compare the answers with and without winget
+        if: always()
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyCompare5290.ps1 -Out "$env:RUNNER_TEMP/qa"
+          exit $LASTEXITCODE
+      - name: Keep the pictures and text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: identify-${{ matrix.name }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/pictures/*.png
+            ${{ runner.temp }}/qa/*.txt
