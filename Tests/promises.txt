@@ -89,7 +89,8 @@ no promise | Core/ScanEngine.cs | Windows did not allow it (the file is in a pro
 no promise | Core/ScanEngine.cs | program code is encrypted or compressed
 PromiseTrimTest | Core/Scanner.ps1 | Hardware parts (fans, keys, touchpad) are protected; extras like diagnostics and update checkers are optional.
 PromiseTrimTest | Core/Scanner.ps1 | Hardware parts are protected; extras like analytics and support apps are optional.
-? | Core/Security.ps1 | A VPN hides your traffic on public Wi-Fi and from your internet provider.
+# The next sentence rests on WireGuard's documentation (it encrypts what goes through the tunnel), not measured by us (QA, 23 Dec 2026).
+? | Core/Security.ps1 | A VPN encrypts the internet traffic that goes through it, so others on a public Wi-Fi and your internet provider can't read it.
 no promise | Core/Security.ps1 | Keep the recovery key somewhere safe.
 ? | Core/Security.ps1 | YUMRAM has its own free VPN - no account, no data cap - on the VPN page:
 Release526Test | Core/Security.ps1 | YUMRAM reads Windows' own list of programs on this computer that wait for connections - it never contacts or probes other computers.{0}{0}Listening on this PC:{0}{1}{0}{0}Games, Steam, Spotify and sharing apps do this for local features (Steam downloads from your other PCs, casting).
