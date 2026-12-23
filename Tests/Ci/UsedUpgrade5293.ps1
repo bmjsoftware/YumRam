@@ -12,7 +12,7 @@
 # -Step seed / check / damaged are the parts that run inside the installed YUMRAM's own code; the main part calls them.
 # -Step normal makes a normal Windows account and runs all of it as that account. Only there can YUMRAM open an app of "Start
 # later" (U14): the desktop of GitHub's machines runs as administrator, and with that YUMRAM opens nothing for you.
-param([string]$Repo='',[Parameter(Mandatory=$true)][string]$Out,[ValidateSet('all','normal','seed','check','damaged')][string]$Step='all',[string]$Installed='',[string]$OldSetup='',[string]$NewSetup='',[string]$NewVersion='')
+param([string]$Repo='',[Parameter(Mandatory=$true)][string]$Out,[ValidateSet('all','normal','seed','check','damaged')][string]$Step='all',[string]$Installed='',[string]$OldSetup='',[string]$NewSetup='',[string]$NewVersion='',[int]$OpenSeconds=40)   # -OpenSeconds: how long 5.29.0 is open before the setup (Q-131)
 $ErrorActionPreference='Stop'
 if(-not $env:GITHUB_ACTIONS){ throw 'This test runs only on GitHub''s machines.' }
 $run='Software\Microsoft\Windows\CurrentVersion\Run'; $approved='Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'; $appName='UsedTestApp'
@@ -127,7 +127,7 @@ if($Step -eq 'normal'){
     $r=Invoke-Native { icacls.exe $share /grant ('{0}:(OI)(CI)M' -f $name) }; if($LASTEXITCODE){ throw ($r -join ' ') }
     foreach($x in $PSCommandPath,$OldSetup,$NewSetup){ Copy-Item -LiteralPath $x -Destination $share }
     $go=Join-Path $share 'go.ps1'
-    $goText=('$env:GITHUB_ACTIONS="true"; Set-Location $PSScriptRoot'+"`r`n"+'try{{ & (Join-Path $PSScriptRoot "{0}") -Out (Join-Path $PSScriptRoot "run") -OldSetup (Join-Path $PSScriptRoot "{1}") -NewSetup (Join-Path $PSScriptRoot "{2}") -NewVersion "{3}" *> (Join-Path $PSScriptRoot "words.txt") }}catch{{ [IO.File]::WriteAllText((Join-Path $PSScriptRoot "stopped.txt"),($_ | Out-String)); exit 1 }}'+"`r`n"+'exit $LASTEXITCODE') -f (Split-Path $PSCommandPath -Leaf),(Split-Path $OldSetup -Leaf),(Split-Path $NewSetup -Leaf),$NewVersion
+    $goText=('$env:GITHUB_ACTIONS="true"; Set-Location $PSScriptRoot'+"`r`n"+'try{{ & (Join-Path $PSScriptRoot "{0}") -Out (Join-Path $PSScriptRoot "run") -OldSetup (Join-Path $PSScriptRoot "{1}") -NewSetup (Join-Path $PSScriptRoot "{2}") -NewVersion "{3}" -OpenSeconds {4} *> (Join-Path $PSScriptRoot "words.txt") }}catch{{ [IO.File]::WriteAllText((Join-Path $PSScriptRoot "stopped.txt"),($_ | Out-String)); exit 1 }}'+"`r`n"+'exit $LASTEXITCODE') -f (Split-Path $PSCommandPath -Leaf),(Split-Path $OldSetup -Leaf),(Split-Path $NewSetup -Leaf),$NewVersion,$OpenSeconds
     [IO.File]::WriteAllText($go,$goText,(New-Object Text.UTF8Encoding $true))
     $p=Start-Process powershell.exe -Credential (New-Object Management.Automation.PSCredential(".\$name",$sec)) -LoadUserProfile -WorkingDirectory $share -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',('"{0}"' -f $go)
     $null=$p.Handle; $end=$p.WaitForExit(1500000); $code=$(if($end){ $p.ExitCode }else{ 'no end within 25 minutes' })
@@ -157,12 +157,21 @@ $f | Add-Member -NotePropertyName ApprovedBefore -NotePropertyValue $before; [IO
 if($f.ApprovedDelayed -eq $before -or $f.TweakAfter -eq $f.TweakBefore -or -not $f.OwnStart){ throw 'The changes of 5.29.0 did not reach Windows, so undoing them would prove nothing.' }
 $oldTemp=Join-Path ([IO.Path]::GetFullPath($env:TEMP)) 'YUMRAM-update-5.29.0-0123456789ab'; New-Item -ItemType Directory -Path $oldTemp -Force | Out-Null; [IO.File]::WriteAllText((Join-Path $oldTemp 'left.txt'),'left'); (Get-Item -LiteralPath $oldTemp).LastWriteTime=(Get-Date).AddDays(-10)
 Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
-if(-not (Wait-Until { Test-Window } 120)){ throw '5.29.0 did not open' }; Start-Sleep 40; Save-Picture '1-used-5.29.0'
+if(-not (Wait-Until { Test-Window } 120)){ throw '5.29.0 did not open' }; Start-Sleep $OpenSeconds; Save-Picture '1-used-5.29.0'
 $old=@(Get-Yum); $from=@(Get-LogLines).Count; Say ('5.29.0 is used and open (process {0}, {1} log lines). Files it left: {2}' -f ($old -join ','),$from,((Get-ChildItem -LiteralPath $dir -File | ForEach-Object Name) -join ', '))
 
 # 5.29.0 hears "please close" only while its window's clock runs; an open help text stops that clock (Q-021). Its guard line shows it ran.
 $beat=@(@(Get-LogLines) | Select-Object -Last 20 | Where-Object { $_ -match 'Ransomware guard on' }).Count; Say ('5.29.0 before the setup: guard line among its last 20 log lines: {0} (0 = its window clock may stand still, Q-021)' -f $beat)
+$asked=Get-Date; $n0=@(Get-LogLines).Count
 $p=Start-Process -FilePath $NewSetup -ArgumentList '/S','/NoLaunch' -PassThru; $null=$p.Handle; $c=$(if($p.WaitForExit(240000)){ [string]$p.ExitCode }else{ 'no end within 4 minutes' })
+if($c -ne '0'){
+    # Q-131: why did 5.29.0 stay open? "Asked to close" there = it heard the setup but didn't finish. Not there, but other lines after
+    # the start = the signal didn't arrive. No line at all after the start = its window clock stood still.
+    Save-Picture '1b-setup-gave-up'; $all=@(Get-LogLines); $since=@($all | Select-Object -Skip $n0)
+    Say ('Q-131: the setup started at {0:HH:mm:ss} and gave up at {1:HH:mm:ss}; 5.29.0 had been open for {2} seconds or more; log lines since: {3}; "Asked to close by YUMRAM.exe" among them: {4}' -f $asked,(Get-Date),$OpenSeconds,$since.Count,[bool]@($since | Where-Object { $_ -match 'Asked to close by YUMRAM\.exe' }).Count)
+    foreach($i in $old){ $q=Get-Process -Id $i -ErrorAction SilentlyContinue; Say ('Q-131: old process {0}: there {1}; window "{2}"; answering {3}' -f $i,($null -ne $q),$(if($q){$q.MainWindowTitle}else{''}),$(if($q){$q.Responding}else{''})) }
+    foreach($l in @($all | Select-Object -Last ([Math]::Max(15,$since.Count+5)))){ Say ('  5.29.0 log: {0}' -f ($l -replace '(?i)[a-z]:\\[^"|]*\\','...\')) }
+}
 $again=Wait-Until { (Test-Window) -and @(Get-Yum | Where-Object { $old -contains $_ }).Count -eq 0 } 120
 $v=([IO.File]::ReadAllText((Join-Path $dir 'VERSION'))).Trim()
 Result 'U1 setup over the open, used 5.29.0' ($c -eq '0' -and $v -eq $ver -and $again) ('exit {0}; version there {1}; YUMRAM open again by itself {2}' -f $c,$v,$again)
