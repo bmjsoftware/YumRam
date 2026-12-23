@@ -82,6 +82,9 @@ function Invoke-YumStopOptionalService { param($Service) $script:Stopped+='optio
 function Invoke-YumStopOptionalBackgroundProcess { param($Process) $script:Asked+=[string]$Process.ProcessName; [pscustomobject]@{Success=$false;Reason='made up'} }
 $script:Yum.Config.MinimumAvailableGB=4.0; $script:Yum.Config.EnableOptionalBackgroundCleanup=$true; $script:Yum.Config.AutoCloseOptionalApps=$true
 $script:Yum.Config['EnableServiceTermination']=$true; $script:Yum.Config['IntelligentServiceStopThresholdGB']=0.1; $script:Yum.Config['IntelligentServiceMaxStopsPerSession']=2
+# The older list of services a person approved: no version fills it any more, and the cleanup doesn't use it, also when it has a name.
+$script:Yum.Config['EnableOptionalServiceCleanup']=$true; $script:Yum.Config['OptionalServices']=@('MadeUp')
+function Get-YumOptionalServiceCandidates { [pscustomobject]@{Service=$null;Name='MadeUp';DisplayName='MadeUp';Reason='made up'} }
 foreach($hidden in $false,$true){ foreach($mode in 'Safe','Balanced','Aggressive'){
     $script:Yum.Config['IntelligentServiceCleanupEnabled']=$hidden; $script:Yum.Config.Mode=$mode
     Update-YumSnapshot -Changes @{Memory=$mem;CPU=5.0;GPU3D=0.0;ForegroundProcessId=0;Game=[pscustomobject]@{ProcessId=0;ProcessName=$null;Detected=$false;QuietPid=0}} -CoreTelemetry
