@@ -55,7 +55,7 @@ Add-YumWireGuardListItem -Name $j2.Name -Label "QA VPN" -Info $j2.Info
 "OFF before the window opens: $(Set-YumWireGuardTunnelState -Name $j2.Name -Connect $false)"
 '@,(New-Object Text.UTF8Encoding $true))
 
-function Get-Name([string]$Id){ $e=$null; try{ $e=Get-El $Id }catch{}; if($e){ return ([string]$e.Current.Name -replace '\s+',' ').Trim() }; return '' }
+function Get-Name([string]$Id){ $e=$null; try{ $e=Get-El $Id }catch{}; if($e -and -not $e.Current.BoundingRectangle.IsEmpty){ return ([string]$e.Current.Name -replace '\s+',' ').Trim() }; return '' }
 function Read-Page{   # what a person sees now; '' = not on the page
     $x=[ordered]@{}; foreach($i in 'BigState','BigSub','BigPowerText','BigPower','BigOff','SumState','SumFix','HeroAct','HeroOff'){ $x[$i]=Get-Name $i }; return [pscustomobject]$x
 }
@@ -82,7 +82,7 @@ $eng=Join-Path $Out 'engine-for-the-helper.exe'; [IO.File]::Copy((Join-Path $dir
 [IO.File]::WriteAllText($rp,"param([string]`$Eng,[string]`$Full,[string]`$Mark)`r`nStart-Sleep 1500; [IO.File]::WriteAllText(`$Mark,'stepped in')`r`nfor(`$i=0;`$i -lt 3;`$i++){ Stop-Service -Name ('YumTunnel$'+`$Full) -Force -ErrorAction SilentlyContinue; & `$Eng --unblock `$Full | Out-Null; Start-Sleep 20 }`r`n",(New-Object Text.UTF8Encoding $true))
 try{
     $helper=Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$rp`"",'-Eng',"`"$eng`"",'-Full',$full,'-Mark',"`"$mark`""
-    Set-Config @{ViewMode=$null}
+    Set-Config @{ViewMode=$null;VpnPlace="QA VPN"}   # the location a person picked; without it the big button offers the free VPN
     foreach($l in @(Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $hp -Root $dir -Work $Out })){ if($l -match '^(ADD|OFF) |rror'){ Say $l } }
     if((Get-Svc $full) -eq 'missing'){ throw 'the VPN could not be added on this machine; nothing is judged' }
     Say ('a website with the VPN off: {0}' -f (Test-Web)); Start-Yum; Invoke-El (Get-El 'Vpn'); Start-Sleep 12; Show-Page 'at the start' (Read-Page)
