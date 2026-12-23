@@ -75,6 +75,22 @@ try{
     }
 }finally{ Set-Item function:script:Test-YumIsElevated -Value $elevatedWas }
 'The button: OK'
+# Q-161: "Used for" is a guess from words, so an entry that starts Windows' own file has none. Everything else keeps it.
+$sys=[Environment]::GetFolderPath('System')
+foreach($x in @(
+    # the command, its file, of Windows, a "Used for"
+    @("$sys\notepad.exe","$sys\notepad.exe",$true,$false),
+    @("`"$sys\cmd.exe`" /c D:\QA\printer.exe","$sys\cmd.exe",$false,$true),
+    @("$sys\no-such-file-qa.exe","$sys\no-such-file-qa.exe",$false,$true),
+    @('D:\QA\printer.exe','D:\QA\printer.exe',$false,$true),
+    @('','',$false,$true)
+)){
+    $a=[pscustomobject]@{Name='QA printer page';Friendly='QA printer page';Publisher='Microsoft Corporation';Command=$x[0];ExePath=$x[1];FileExists=$false;Enabled=$true;Locked=$false;NeedsAdmin=$false;Running=$false;MemoryText='';ProcessCount=0;ImpactLevel='';ImpactTip='';Advice='The advice.';ApprovedKey='Run';HiveName='HKCU';Kind='App';Scope='You';Suggestion='Your call';Delayed=$false}
+    $fake.Items.SelectedItem=$a; Update-YumStartupExplanation -State @{Ui=$fake}; $t=[string]$fake.ExplainAdvice.Text
+    Assert-That ((Test-YumStartupAppOfWindows -App $a) -eq $x[2] -and ($t -match 'Used for: ') -eq $x[3] -and $t.EndsWith('The advice.') -and $t -notmatch '\(optional\)|keep it|Part of: made by') ('"{0}": of Windows {1}, text "{2}"' -f $x[0],(Test-YumStartupAppOfWindows -App $a),$t)
+}
+$a.Kind='Windows'; Assert-That (Test-YumStartupAppOfWindows -App $a) 'A kind that was checked before counts.'
+'What it is for: OK'
 $page=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Startup.xaml')); $code=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\StartupPage.ps1')); $core=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Startup.ps1'))
 Assert-That ($page -notmatch '(?i)safe to turn off|recommended|nothing breaks' -and $code -notmatch '(?i)safe to turn off|\(recommended\)') 'No words on the page say so either.'
 Assert-That ($page -match 'Text="Your call" Style="\{StaticResource StatLabel\}"' -and $code -match 'SumSuggest\.Text=\[string\]@\(\$on\|Where-Object\{\$_\.AdviceLabel -eq ''Your call''\}\)\.Count') 'The number at the top counts what is on and "Your call".'

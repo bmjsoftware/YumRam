@@ -203,6 +203,13 @@ function Test-YumStartupEntryOfWindows {
     if($null -eq $Proof){ $Proof=Get-YumFileProof -Path $file }
     return [bool](Test-YumWindowsFile -Path $file -Signature ([string]$Proof.Status) -Signer ([string]$Proof.By))
 }
+function Test-YumStartupAppOfWindows {
+    # Q-161: the same for a row of the page "Startup apps". The signature is only read for a file in Windows' own folders.
+    param($App)
+    if([string]$App.Kind -eq 'Windows'){ return $true }
+    if((Get-YumPartPlace -Path ([string]$App.ExePath)).Place -ne 'Windows'){ return $false }
+    return (Test-YumStartupEntryOfWindows -Command $(if([string]$App.Command){[string]$App.Command}else{[string]$App.ExePath}))
+}
 function Test-YumFileIdentified {
     # Is a file identified by something a program can't fake: a valid signature, or its place in a Store package? Windows checks
     # the signature of the whole package and closes that folder to everybody, but the files in it often have none of their own.

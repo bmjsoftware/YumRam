@@ -92,7 +92,7 @@ function Update-YumStartupExplanation {
     $ui.ExplainSub.Text=('{0}  •  {1}' -f $a.Publisher,$(if($a.Enabled){'starts with Windows'}else{'does not start with Windows'}))
     $ui.ExplainAdvice.Text=[string]$a.Advice
     # 5.15.2: what it is for (which device / feature), so the advice makes sense.
-    try{ $pp=Get-YumPurpose -Name ([string]$a.Name) -Path ([string]$a.ExePath) -Publisher ([string]$a.Publisher) -DisplayName ([string]$a.Friendly) -PartOfWindows:([string]$a.Kind -eq 'Windows' -or (Get-YumPartPlace -Path ([string]$a.ExePath)).Place -eq 'Windows'); if($pp.Text){ $ui.ExplainAdvice.Text=('{0}{1}{1}{2}' -f $pp.Text,[Environment]::NewLine,[string]$a.Advice) } }catch{}
+    try{ $pp=Get-YumPurpose -Name ([string]$a.Name) -Path ([string]$a.ExePath) -Publisher ([string]$a.Publisher) -DisplayName ([string]$a.Friendly) -PartOfWindows:(Test-YumStartupAppOfWindows -App $a); if($pp.Text){ $ui.ExplainAdvice.Text=('{0}{1}{1}{2}' -f $pp.Text,[Environment]::NewLine,[string]$a.Advice) } }catch{}
     $ui.ExplainNow.Text=if($a.Running){('Running and using {0} of RAM ({1} process{2}).' -f $a.MemoryText,$a.ProcessCount,$(if([int]$a.ProcessCount -eq 1){''}else{'es'}))}else{'Not running right now, so it is not using any RAM.'}
     if([string]$a.ImpactLevel){ $ui.ExplainNow.Text+=(' Startup impact: {0} - {1}' -f $a.ImpactLevel,[string]$a.ImpactTip) }
     $ui.ExplainEffect.Text=if($a.Enabled){Get-YumStartupEffectText -App $a}else{'It is already off. Turning it back on makes it start by itself next time you sign in.'}
