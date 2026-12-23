@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 25
+# Without a test, at most: 22
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -146,10 +146,10 @@ OneShareSwitchTest [Both off: never sent, never asked again.] | README.md | Game
 GamePowerModeTest | README.md | It is also undone after a crash, and changes nothing on battery unless you choose to.
 GamePrepTest | README.md | It never touches the game, its launcher, voice chat, overlays or anti-cheat, and treats programs it cannot identify as protected.
 PromiseHostsTest,StartupInventoryTest | README.md | It only looks, never changes anything, and says when a category could only be partly read.
-? | README.md | It sends nothing about you and does not depend on sharing.
+PromiseNetworkTest,OneShareSwitchTest | README.md | It sends nothing about you and does not depend on sharing.
 LeftoverCleanupTest | README.md | Leftovers of removed programs* (started by you, never automatic) finds what programs uninstalled earlier — also without YUMRAM — left behind:
-? | README.md | Nothing is closed and nothing is lost; the program pages back in what it needs.
-? | README.md | Nothing is lost; programs can feel slower for a few seconds.
+TrimKeepsDataTest [Nothing is closed and nothing is lost when memory is taken back.] | README.md | Nothing is closed and nothing is lost; the program pages back in what it needs.
+TrimKeepsDataTest [Nothing is lost when Deep reclaim empties every program] | README.md | Nothing is lost; programs can feel slower for a few seconds.
 LeftoverCleanupTest | README.md | One tick box in the uninstall question (*Also remove the safe leftovers*, on by default) removes its program folder, shortcuts and start entries as soon as Windows confirms it is gone; settings, saves and documents are listed for you to decide.
 GameCpuProfilesTest | README.md | Priority is unchanged by default, High asks first and Real-time is never used.
 WindowsBloatTest | README.md | Store, Edge, Windows Update and Defender are never removed; every setting can be undone exactly; removed apps can be installed again from the Microsoft Store, but what was saved inside an app is deleted with it (YUMRAM says so first).
