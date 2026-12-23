@@ -76,6 +76,45 @@ try{
     if(-not $p.WaitForExit(180000)){ throw 'the change did not finish' }; $t=(@(Get-Content -LiteralPath $o) -join '; ')
     Say ('5.29.0 changes DNS: {0}; now {1}; record: {2}' -f $t,(Get-Dns),([IO.File]::Exists($undo))); if((Get-Dns) -ne $quad -or -not [IO.File]::Exists($undo)){ throw '5.29.0 made no change or no record' }
 }
+function Invoke-Undo290([string]$Root,[string]$Settings){
+    # 5.29.0's own two steps behind its button "Undo the DNS change" (read the note, put it back), with 5.29.0's own functions.
+    # Needed here because 5.29.0's button first looks for an adapter and leaves out "Hyper-V" ones; GitHub's machines have only those.
+    $f=Join-Path $env:RUNNER_TEMP ('und'+[guid]::NewGuid().ToString('N')+'.ps1'); $o="$f.txt"
+    [IO.File]::WriteAllText($f,@'
+param($Root,$Settings)
+$ErrorActionPreference='Stop'
+try{
+    . (Join-Path $Root 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.ConfigDirectory=$Settings
+    foreach($m in 'Core\Security.ps1','Core\Dns.ps1'){ . (Join-Path $Root $m) }
+    $u=Get-YumDnsUndo; if($null -eq $u){ throw 'no note' }; "adapters in the note: $(@($u.Index).Count)"
+    $j=Start-YumDnsChange -Index ([int]$u.Index) -Servers $(if([bool]$u.Static -and @($u.Servers).Count){ @($u.Servers) }else{ @('reset') }); if(-not $j.Proc.WaitForExit(60000)){ throw 'no answer in 60 s' }
+    $r=Get-Content -LiteralPath $j.ResultFile -Raw | ConvertFrom-Json; "change ok: $($r.Ok) $($r.Message)"; if($r.Ok){ Clear-YumDnsUndo }
+}catch{ 'error: '+$_.Exception.Message }
+'@)
+    $p=Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$f`"",'-Root',"`"$Root`"",'-Settings',"`"$Settings`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput $o
+    if(-not $p.WaitForExit(180000)){ throw '5.29.0 did not finish the undo' }; Start-Sleep 2
+    Say ('5.29.0''s own undo steps, without its button: {0}; DNS now "{1}" (empty = automatic)' -f (@(Get-Content -LiteralPath $o) -join '; '),(Get-Dns))
+}
+function Invoke-Dns293{
+    # two notes as the new version writes them (this adapter, and one that is not here now), made by its own functions
+    $f=Join-Path $env:RUNNER_TEMP ('two'+[guid]::NewGuid().ToString('N')+'.ps1'); $o="$f.txt"
+    [IO.File]::WriteAllText($f,@'
+param($Root,[int]$Ix)
+$ErrorActionPreference='Stop'
+try{
+    . (Join-Path $Root 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.ConfigDirectory=$Root
+    foreach($m in 'Core\Security.ps1','Core\Dns.ps1'){ . (Join-Path $Root $m) }
+    $a=Get-NetAdapter -InterfaceIndex $Ix
+    "this adapter: $(Save-YumDnsUndo -Adapter ([pscustomobject]@{Index=$Ix;Alias=[string]$a.Name;Guid=[string]$a.InterfaceGuid;Static=$false;Servers=@()}))"
+    Start-Sleep 2
+    "another one: $(Save-YumDnsUndo -Adapter ([pscustomobject]@{Index=9999;Alias='QA dock';Guid=[guid]::NewGuid().ToString('B');Static=$false;Servers=@()}))"
+    "notes: $(@(Get-YumDnsUndoList).Count)"
+}catch{ 'error: '+$_.Exception.Message }
+'@)
+    $p=Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$f`"",'-Root',"`"$dir`"",'-Ix',$ix -PassThru -WindowStyle Hidden -RedirectStandardOutput $o
+    if(-not $p.WaitForExit(120000)){ throw 'the notes were not written' }; $t=(@(Get-Content -LiteralPath $o) -join '; '); Say "the new version notes two DNS changes: $t"; if($t -notmatch 'notes: 2'){ throw 'not two notes' }
+    Set-DnsClientServerAddress -InterfaceIndex $ix -ServerAddresses '9.9.9.9','149.112.112.112'; Start-Sleep 2
+}
 function Press-Undo([string]$What){
     $b=Get-Shown 'Act2'; if(-not $b.Current.IsEnabled){ throw 'the button cannot be pressed' }; Invoke-El $b; Start-Sleep 3; $say=Get-ShownText 'Details'
     for($i=0;$i -lt 12 -and $say -match 'Waiting for';$i++){ Start-Sleep 2; $say=Get-ShownText 'Details' }; Start-Sleep 3
@@ -93,9 +132,10 @@ try{
 
     # 1. 5.29.0 alone: the way back it offers after the adapter got another name
     Install-Qa $file; Set-Config; Set-Dns ''; Invoke-Change290; Copy-Item -LiteralPath $undo -Destination $keep -Force; Set-Name $new
-    Start-Yum; $u=Find-DnsRow '5.29.0 renamed'; if($u){ [void](Press-Undo '5.29.0 renamed') }
+    Start-Yum; $u=Find-DnsRow '5.29.0 renamed'; if($u){ $s=Press-Undo '5.29.0 renamed'; if($s -match 'No network adapter'){ Invoke-Undo290 $dir $dir } }
     Result 'BEFORE-5290' ($u -and (Get-Dns) -eq '') '5.29.0: after the rename, "Undo the DNS change" is there and DNS is automatic again'; Stop-Yum
     if([IO.File]::Exists($undo)){ Remove-Item -LiteralPath $undo -Force }
+    $app290=Join-Path $env:RUNNER_TEMP 'app5290'; Copy-Item -LiteralPath $dir -Destination $app290 -Recurse -Force   # its program files, for part 5
 
     # 2. the person had their own DNS server, 5.29.0 changed it, the adapter got another name, then 5.29.3 is installed
     Set-Name $name; Set-Dns $own; Invoke-Change290; Set-Name $new; Install-Qa $Setup
@@ -110,6 +150,12 @@ try{
     # 4. the record's number now belongs to an adapter where the person set a DNS server themselves (not one of YUMRAM's): it must stay
     Copy-Item -LiteralPath $keep -Destination $undo -Force; Set-Dns $own
     Start-Yum; $u=Find-DnsRow 'new version, somebody else''s server'; if($u){ $s=Press-Undo 'new version, somebody else''s server'; Result 'NOT-MINE' ((Get-Dns) -eq $own) 'Undo leaves a DNS server alone that YUMRAM did not set' }else{ Result 'NOT-MINE' ((Get-Dns) -eq $own) 'no Undo is offered, and the DNS server stays' }
+    Stop-Yum
+
+    # 5. DNS changed on two adapters with the new version, then back to 5.29.0: it must still undo the first one, and the new version the second later
+    $more=Join-Path $dir 'dns-undo-more.json'; foreach($x in $undo,$more){ if([IO.File]::Exists($x)){ Remove-Item -LiteralPath $x -Force } }; Set-Dns ''; Invoke-Dns293
+    Invoke-Undo290 $app290 $dir; Result 'BACK-5290' ((Get-Dns) -eq '' -and -not [IO.File]::Exists($undo)) 'after going back, 5.29.0 can undo the first of two DNS changes'
+    Result 'SECOND-KEPT' ([IO.File]::Exists($more) -and [IO.File]::ReadAllText($more) -match 'QA dock') 'the note about the second adapter is still there for the new version'
 }catch{ Result 'RUN' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); try{ Save-Picture 'error' }catch{} }
 finally{ try{ Set-Dns $first; Set-Name $name }catch{ Say 'the adapter could not be set back (this machine is thrown away)' } }
 Stop-Yum; Finish
