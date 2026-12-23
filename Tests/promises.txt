@@ -243,6 +243,7 @@ PromiseTrimTest | README.md | The program you are using and your game are never 
 PromiseTrimTest | UI/Xaml/About.xaml | By itself it never takes memory from Windows, security software or your game.
 PromiseTrimTest | UI/Xaml/Settings.xaml | By itself it never takes memory from Windows, security software, drivers, your game or the app you are using.
 PromiseAskTest | UI/Xaml/Settings.xaml | Never - start without administrator
-PromiseTrimTest | README.md | | Never trimmed | Windows core processes, security software, drivers, your game, the window you are using, anything unidentified.
+PromiseTrimTest | README.md | | Never trimmed | Windows core processes, security software, drivers, your game, the window you are using, and anything unidentified.
+PromiseTrimTest | README.md | Deep reclaim as administrator empties every program's memory once, also programs with the rule "Never trim this program", but not while a game runs.
 Release58CpuBalanceTest | README.md | | Never held back | CPU care never slows down Windows' core processes and services, Microsoft Defender, your game or the program you are using.
 PromiseAskTest | README.md | asking* (set up once; Windows asks again only if YUMRAM has to repair it) or *Never*.
