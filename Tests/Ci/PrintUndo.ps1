@@ -45,7 +45,7 @@ function Find-SpoolRow([string]$What){
     $sp=$null; try{ $sp=[Windows.Automation.ScrollPattern]$list.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern) }catch{}; $seen=@{}; $end=$false
     for($step=0;$step -le 60 -and -not $end;$step++){
         $can=($sp -and $sp.Current.VerticallyScrollable); if($can){ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,[Math]::Min(100,$step*2.5)); Start-Sleep -Milliseconds 500 }; $end=(-not $can -or $step*2.5 -ge 100)
-        foreach($r in @($list.FindAll([Windows.Automation.TreeScope]::Children,$any))){ $x=@(); try{ $x=@(Get-RowTexts $r) }catch{}; if(-not $x.Count){ continue }; $seen[$x[0]]=$true
+        foreach($r in @($list.FindAll([Windows.Automation.TreeScope]::Children,$any))){ $x=@(); try{ $x=@(Get-RowTexts $r) }catch{}; if(-not $x.Count){ continue }; $seen[($x -join ' / ')]=$true
             if(($x -join ' ') -match 'Print Spooler'){ ([Windows.Automation.SelectionItemPattern]$r.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Start-Sleep 2
                 Say ('SCREEN {0}: row "{1}"; {2}; effect: {3}; way back: {4}; button "{5}", Undo shown: {6}' -f $What,($x -join ' / '),(Get-ShownText 'ExplainSub'),(Get-ShownText 'ExplainEffect'),(Get-ShownText 'ExplainUndo'),(Get-ShownText 'Act'),[bool](Get-Shown 'Undo')); Say ('SCREEN {0}: why: {1}' -f $What,(Get-ShownText 'ExplainWhy')); Save-Picture ($What -replace '[^A-Za-z0-9.]+','_'); return $true } }
     }
