@@ -533,6 +533,7 @@ function Invoke-YumCpuBalanceTick {
         $pct=if($usage.ContainsKey($id)){[double]$usage[$id]}else{0.0}
         $r.LastPercent=$pct
         if($id -eq $fgPid -or ($fgName -and [string]$r.Name -ieq $fgName)){Restore-YumCpuBalanceProcess -Record $r -Why 'you switched to it';continue}
+        if($id -eq $protectPid -or (Test-YumRunningGamePid -Id $id)){Restore-YumCpuBalanceProcess -Record $r -Why 'it is a game';continue}   # 5.29.3 (Q-178): noticed as a game only after it was held back
         # Measured flip-flop: once room is made the hog itself keeps the PC near 50 %, so "PC calm" fired,
         # the hog was restored, took everything again and was restrained again. With room made, only the
         # hog quieting down counts as calm.

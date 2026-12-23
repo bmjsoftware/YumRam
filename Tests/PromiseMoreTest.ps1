@@ -65,6 +65,13 @@ try{
     for($i=0;$i -lt 8 -and $st.Restrained.ContainsKey($p.Id);$i++){ Invoke-YumCpuBalanceTick; Start-Sleep -Milliseconds 1000 }
     $p.Refresh()
     Assert-That (-not $st.Restrained.ContainsKey($p.Id) -and [string]$p.PriorityClass -eq 'Normal' -and [int64]$p.ProcessorAffinity -eq $all) ('Calm again: priority {0}, cores as before {1}.' -f $p.PriorityClass,([int64]$p.ProcessorAffinity -eq $all))
+    # Q-178: a program that was held back before YUMRAM noticed that it is a game is let go at the next look, not when it calms down.
+    $hold={ $p.PriorityClass='BelowNormal'; $st.Restrained[$p.Id]=@{Id=$p.Id;Name=$p.ProcessName;Since=Get-Date;StartTicks=$p.StartTime.Ticks;LastPercent=50.0;CalmTicks=0;AppliedPriority='BelowNormal';RoomMask=[uint64]0;OriginalAffinity=$all;Room=$false;Eco=$false;Mem=$false;RoomFailed=$false;RoomChecked=$false;RoomTicks=0;FgBefore=0.0} }
+    foreach($c in @(@('no game',0,@(),$true),@('the game',$p.Id,@($p.Id),$false),@('a second running game',4,@(4,$p.Id),$false))){
+        & $hold; $script:Yum.Snapshot=[pscustomobject]@{ForegroundProcessId=0;Game=[pscustomobject]@{Detected=([int]$c[1] -gt 0);ProcessId=[int]$c[1];ProcessName='made up';Pids=[int[]]$c[2]}}; $script:Yum.TelemetryCache['Snapshot']=$null
+        $st.LastTick=[datetime]::UtcNow.AddSeconds(-1); Invoke-YumCpuBalanceTick; $p.Refresh()
+        Assert-That ($st.Restrained.ContainsKey($p.Id) -eq $c[3] -and ([string]$p.PriorityClass -eq 'BelowNormal') -eq $c[3]) ('CPU care lets go of a game at the next look: {0}: held {1}, priority {2}.' -f $c[0],$st.Restrained.ContainsKey($p.Id),$p.PriorityClass)
+    }
     Write-Host 'PASS: PromiseMoreTest'
 }finally{
     $script:Yum.ConfigDirectory=$oldDir; if($null -ne $p){ try{ $p.Kill() }catch{} }
