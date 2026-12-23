@@ -72,6 +72,25 @@ function Find-DnsUndo([string]$What){
     throw 'the line about DNS was not found'
 }
 function Get-Dns{ return (([string](Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid").NameServer) -replace '[\s,]+',',').Trim(',') }   # '' = automatic from the router
+function Invoke-Undo290([string]$Root,[string]$Settings){
+    # 5.29.0's own two steps behind its button "Undo the DNS change" (read the note, put it back), with 5.29.0's own functions.
+    # Needed here because 5.29.0's button first looks for an adapter and leaves out "Hyper-V" ones; GitHub's machines have only those.
+    $f=Join-Path $env:RUNNER_TEMP ('und'+[guid]::NewGuid().ToString('N')+'.ps1'); $o="$f.txt"
+    [IO.File]::WriteAllText($f,@'
+param($Root,$Settings)
+$ErrorActionPreference='Stop'
+try{
+    . (Join-Path $Root 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.ConfigDirectory=$Settings
+    foreach($m in 'Core\Security.ps1','Core\Dns.ps1'){ . (Join-Path $Root $m) }
+    $u=Get-YumDnsUndo; if($null -eq $u){ throw 'no note' }; "adapters in the note: $(@($u.Index).Count)"
+    $j=Start-YumDnsChange -Index ([int]$u.Index) -Servers $(if([bool]$u.Static -and @($u.Servers).Count){ @($u.Servers) }else{ @('reset') }); if(-not $j.Proc.WaitForExit(60000)){ throw 'no answer in 60 s' }
+    $r=Get-Content -LiteralPath $j.ResultFile -Raw | ConvertFrom-Json; "change ok: $($r.Ok) $($r.Message)"; if($r.Ok){ Clear-YumDnsUndo }
+}catch{ 'error: '+$_.Exception.Message }
+'@)
+    $p=Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$f`"",'-Root',"`"$Root`"",'-Settings',"`"$Settings`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput $o
+    if(-not $p.WaitForExit(180000)){ throw '5.29.0 did not finish the undo' }; Start-Sleep 2
+    Say ('5.29.0''s own undo steps, without its button: {0}; DNS now "{1}" (empty = automatic)' -f (@(Get-Content -LiteralPath $o) -join '; '),(Get-Dns))
+}
 function Invoke-Dns293{
     # two notes as the new version writes them (this adapter, and one that is not here now), made by its own functions
     $f=Join-Path $env:RUNNER_TEMP ('two'+[guid]::NewGuid().ToString('N')+'.ps1'); $o="$f.txt"
@@ -131,7 +150,7 @@ try{
     $after=Open-Pages '5.29.0 after going back'; $new=@($after.Log | Where-Object { $before.Log -notcontains $_ }); Result 'PAGES' (-not $after.Bad.Count) 'every page of 5.29.0 opens with what the new version saved'
     if($new.Count){ Note ('complaints in the log that 5.29.0 did not have before: '+($new -join ' | ')) }
     Invoke-El (Get-El 'DiskCleanup'); Start-Sleep 12; $box=Get-Shown 'AutoClean'; $st=([Windows.Automation.TogglePattern]$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState; Save-Picture 'weekly_clean_after'; Result 'STAYS-OFF-PAGE' ("$st" -eq 'Off') "the page shows the weekly clean as $st"
-    $u=Find-DnsUndo '5.29.0 after going back'; if($u){ Invoke-El (Get-Shown 'Act2'); for($i=0;$i -lt 15 -and (Get-Dns) -ne '';$i++){ Start-Sleep 2 }; Start-Sleep 2 }
+    $u=Find-DnsUndo '5.29.0 after going back'; if($u){ Invoke-El (Get-Shown 'Act2'); for($i=0;$i -lt 15 -and (Get-Dns) -ne '';$i++){ Start-Sleep 2 }; Start-Sleep 2; if((Get-ShownText 'Details') -match 'No network adapter'){ Invoke-Undo290 $dir $dir } }
     Result 'DNS-BACK' ($u -and (Get-Dns) -eq '') ('5.29.0 can undo the DNS change; page says "{0}"; DNS now "{1}" (empty = automatic)' -f (Get-ShownText 'Details'),(Get-Dns))
 }catch{ Result 'RUN' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); try{ Save-Picture 'error' }catch{} }
 finally{ try{ Set-DnsClientServerAddress -InterfaceIndex $ix -ResetServerAddresses }catch{} }
