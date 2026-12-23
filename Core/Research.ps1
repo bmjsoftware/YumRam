@@ -1431,6 +1431,12 @@ function Invoke-YumResearch {
                 else{$placement=Get-YumResearchPlacement -Name ([string]$r.Name) -Path ([string]$r.Path) -Publisher ([string]$r.Publisher) -Product '' -Signature '' -AppxEvidence @() -Category ([string]$r.Category) -Risk ([string]$r.Risk) -Reason ([string]$r.Reason)}
             }
             $placement=Limit-YumOwnWordPlacement -Record $r -Placement $placement   # Q-095: an entry any program can write
+            # 5.29.3 (QA): what the scan protects stays protected, unless the program isn't what it says it is.
+            $says=if($null -ne $fileEvidenceForKey -and [string]$fileEvidenceForKey.Company){[string]$fileEvidenceForKey.Company}else{[string]$r.Publisher}
+            if(-not $manual -and (Test-YumScannedPartHolds -Record $r -Company $says -Signature $(if($null -ne $signatureForKey){[string]$signatureForKey.Status}else{''}) -Signer $(if($null -ne $signatureForKey){[string]$signatureForKey.Signer}else{''}))){
+                $placement=Get-YumScannedPartPlacement -Record $r -Placement $placement
+                if(-not $researchErrorState){ $finalResearchStatus='Organized'; $researchTerminal=$true }
+            }
 
             foreach($p in @('Placement','ActionLane','ResearchReason')){
                 if($null -ne $placement.PSObject.Properties[$p]){$r|Add-Member -NotePropertyName $p -NotePropertyValue ([string]$placement.$p) -Force}

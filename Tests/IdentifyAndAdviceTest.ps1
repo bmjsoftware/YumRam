@@ -105,6 +105,15 @@ foreach($c in @(@($wv,'Unknown','SaysSo'),@('Microsoft Windows Runtime X','Micro
     $before=(Get-YumRecordAdvice -Record $own).Label; $after=& $look $own; $says=(Get-YumRecordAdvice -Record $after).Label
     Assert-That ($before -eq 'Your call' -and [string]$after.ResearchRunDisposition -eq 'Researched' -and $says -in 'Your call','Careful') ('{0}, only for this user: {1}, after the look-up {2}' -f $c[0],$before,$says)
 }
+#     (QA) The whole look-up from scratch, both ways: a part of Windows keeps "Keep"; a file that only calls itself one doesn't.
+$fake=Join-Path $env:TEMP 'SecurityHealthTool.txt'; [IO.File]::WriteAllText($fake,'no program, only a file')
+try{
+    foreach($c in @(@('Microsoft Visual Studio 2010 Tools for Office Runtime (x64)','','Program','Microsoft runtime or component other programs need',$true),@('Windows Defender Firewall',"$env:SystemRoot\System32\svchost.exe",'Service','Service reports it cannot be stopped',$true),@('SecurityHealth',$fake,'Process','Security software',$false))){
+        $part=[pscustomobject]@{Key=('part:'+$c[0]);Source=$c[2];Name=$c[0];DisplayName=$c[0];Publisher='Microsoft Corporation';Path=$c[1];Version='1.0';Category='Protected';Risk='Protected';ScanRisk='Protected';Confidence=98;Reason=$c[3];Live=$true}
+        $after=& $look $part -Again; $says=(Get-YumRecordAdvice -Record $after).Label
+        Assert-That ([string]$after.ResearchRunDisposition -eq 'Researched' -and ($says -eq 'Keep') -eq $c[4]) ('{0} at "{1}", looked up from scratch: {2} ({3})' -f $c[0],$c[1],$says,$after.Placement)
+    }
+}finally{ Remove-Item -LiteralPath $fake -Force -ErrorAction SilentlyContinue }
 
 # 8. Signer / publisher check (5.15.2 fix: the old check compared the wrong way round and never matched).
 Assert-That (Test-YumSignerMatchesPublisher -Signer 'CN=Discord Inc., O=Discord Inc., L=San Francisco, S=California, C=US' -Publisher 'Discord Inc.') 'Discord signer matches Discord publisher.'

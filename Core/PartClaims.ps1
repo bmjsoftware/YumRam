@@ -121,6 +121,31 @@ function Limit-YumOwnWordPlacement {
     foreach($x in @(@('Placement','Identified Applications'),@('ActionLane','Review until identity is corroborated'),@('Confidence',[math]::Min(69,[int](& $g $Placement 'Confidence'))))){ $Placement|Add-Member -NotePropertyName $x[0] -NotePropertyValue $x[1] -Force }
     return $Placement
 }
+function Test-YumScannedPartHolds {
+    # 5.29.3 (QA): the scan marked something as protected ("Keep"). May a look-up from scratch take that away? It did, for example
+    # for Microsoft's runtimes, because a look-up only counts what it finds. Now only when the program isn't what it says it is.
+    # $true = the scan's "Keep" stays. A program that was only in front, or the game being played, isn't a lasting "Keep"; a service
+    # that only says it can't be stopped needs its signature to show who made it.
+    param($Record,[string]$Company,[string]$Signature,[string]$Signer)
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
+    $scan=[string](& $g 'ScanRisk'); if(-not $scan){ $scan=[string](& $g 'Risk') }
+    if($scan -ne 'Protected' -or [bool](& $g 'ClaimUnproven')){ return $false }
+    $why=[string](& $g 'Reason'); if($why -match '^(Foreground application|Active game)'){ return $false }
+    $claim=Get-YumPartClaim -Name ([string](& $g 'Name')) -Path ([string](& $g 'Path')) -Company $Company -Signature $Signature -Signer $Signer
+    $checked=($Signature -and $Signature -ne 'Unknown')
+    if($claim.Kind -and -not $claim.Proven -and ($checked -or $claim.Kind -eq 'Windows')){ return $false }
+    if($why -match 'cannot be stopped'){ return [bool]($claim.Kind -and $claim.Proven) }
+    return $true
+}
+function Get-YumScannedPartPlacement {
+    # The placement for something that keeps the scan's "Keep" (Test-YumScannedPartHolds).
+    param($Record,$Placement)
+    $g={param($o,[string]$p) if($null -ne $o -and $null -ne $o.PSObject.Properties[$p]){$o.$p}else{$null} }
+    if([string](& $g $Placement 'Placement') -in 'Security','Windows System Components','Drivers / Hardware','Games / Gaming'){ return $Placement }
+    $about=[string](& $g $Record 'Category')+' '+[string](& $g $Record 'Reason')
+    $is=switch -Regex ($about){ '(?i)\bgames?\b'{'Games / Gaming';break} '(?i)driver|hardware'{'Drivers / Hardware';break} '(?i)security'{'Security';break} default{'Windows System Components'} }
+    return [pscustomobject]@{Placement=$is;ActionLane=$(if($is -eq 'Games / Gaming'){'Protect during gaming'}else{'Protect; never manage automatically'});Confidence=92;ResearchReason=[string](& $g $Record 'Reason');EvidenceSources=@(& $g $Placement 'EvidenceSources');ResearchLinks=@(& $g $Placement 'ResearchLinks')}
+}
 function Test-YumNameShown {
     # 5.29.3 (Q-113): is a program the one its file name says? 'Yes'; 'No' = it lies elsewhere and its signature is missing or
     # somebody else's; 'Ask' = its signature hasn't been read yet; 'Unsure' = it couldn't be read, or the file is in the Windows

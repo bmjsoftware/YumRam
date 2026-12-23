@@ -168,6 +168,27 @@ Assert-That ($ms.Placement -eq 'Security') ('Defender stays security: got {0}' -
 Assert-That ((& $look 'svchost' "$win\System32\svchost.exe" 'Microsoft Corporation' $no).Placement -eq 'Security') 'The real svchost stays protected.'
 Assert-That ((Get-YumResearchPlacement -Name 'csrss' -Path '' -Publisher '' -Product '' -Signature '' -Category 'Unknown' -Risk 'Unknown' -Reason '').Placement -eq 'Security') 'A Windows process that hides its path stays protected.'
 
+# 5b. (QA) The other direction: what the scan protects keeps its "Keep" through a look-up, unless it isn't what it says it is.
+$ms='CN=Microsoft Windows Publisher, O=Microsoft Corporation'; $svch="$win\System32\svchost.exe -k LocalServiceNoNetworkFirewall -p"
+$scanned={ param([string]$Name,[string]$Path,[string]$Reason,[string]$Risk='Protected',[string]$Now='Protected') [pscustomobject]@{Name=$Name;Path=$Path;Reason=$Reason;Risk=$Now;ScanRisk=$Risk;Category='Protected'} }
+foreach($c in @(
+    @((& $scanned 'Windows Defender Firewall' $svch 'Service reports it cannot be stopped'),'Microsoft Corporation','Valid',$ms,$true),
+    @((& $scanned 'Microsoft Defender Antivirus Service' 'C:\ProgramData\Microsoft\Windows Defender\Platform\4.18\MsMpEng.exe' 'Protected Windows/security service'),'Microsoft Corporation','Valid',$ms,$true),
+    @((& $scanned 'Microsoft Visual Studio 2010 Tools for Office Runtime (x64)' '' 'Microsoft runtime or component other programs need'),'Microsoft Corporation','Unknown','',$true),
+    @((& $scanned 'Windows Defender Firewall' 'D:\x\fw.exe' 'Service reports it cannot be stopped'),'Microsoft Corporation','NotSigned','',$false),
+    @((& $scanned 'Some Service' 'D:\x\s.exe' 'Service reports it cannot be stopped'),'Somebody','Valid','CN=Somebody Ltd',$false),
+    @((& $scanned 'tool' 'D:\x\tool.exe' 'Driver or hardware component'),'Intel Corporation','NotSigned','',$false),
+    @((& $scanned 'tool' 'D:\x\tool.exe' 'Driver or hardware component'),'Intel Corporation','Valid','CN=Somebody Ltd, O=Somebody Ltd',$false),
+    @((& $scanned 'svchost' 'C:\Users\a\svchost.exe' 'Windows core process'),'Microsoft Corporation','NotSigned','',$false),
+    @((& $scanned 'tool' 'D:\x\tool.exe' 'It says it comes from Intel' 'Review'),'Intel Corporation','NotSigned','',$false),
+    @((& $scanned 'notes' 'D:\x\notes.exe' 'Foreground application'),'Somebody','Valid','CN=Somebody Ltd',$false))){
+    Assert-That ((Test-YumScannedPartHolds -Record $c[0] -Company $c[1] -Signature $c[2] -Signer $c[3]) -eq $c[4]) ('{0} in "{1}", {2}, {3} "{4}": the "Keep" of the scan should {5}' -f $c[0].Name,$c[0].Path,$c[0].Reason,$c[2],$c[3],$(if($c[4]){'stay'}else{'go'}))
+}
+$fine=[pscustomobject]@{Placement='Identified Applications';ActionLane='Candidate under memory pressure';Confidence=99;EvidenceSources=@('x');ResearchLinks=@()}
+foreach($c in @(@('Protected','Protected Windows/security service','Security'),@('Protected','Driver or hardware component','Drivers / Hardware'),@('Games','Game process detected','Games / Gaming'),@('Protected','Microsoft runtime or component other programs need','Windows System Components'))){
+    $p=Get-YumScannedPartPlacement -Record ([pscustomobject]@{Category=$c[0];Reason=$c[1]}) -Placement $fine
+    Assert-That ($p.Placement -eq $c[2] -and $p.ActionLane -match '^Protect' -and $p.ResearchReason -eq $c[1]) ('{0}: {1}' -f $c[1],$p.Placement) }
+
 # 6. A saved answer.
 $rec=[pscustomobject]@{Name='tool';Risk='Unknown';ClaimUnproven=$true}
 Assert-That (-not (Test-YumSavedAnswerFits -Record $rec -Saved ([pscustomobject]@{Risk='Protected';ManualOverride=$false}))) 'An old "Keep" doesn''t come back.'
