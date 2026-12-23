@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 2
+# Without a test, at most: 1
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -158,7 +158,7 @@ PromiseMoreTest | README.md | Yes, it is safe, and no data is lost.
 PromiseAskTest | README.md | asking* (set up once; Windows asks again only if YUMRAM has to repair it) or *Never*.
 PromiseAskTest | README.md | program YUMRAM cannot identify locally is sent to Bing search; up to 4 trustworthy result pages (e.g.
 PromiseTrimTest | README.md | there by trimming only idle, identified programs, and never a game it recognises.
-? | README.md | while the VPN is connected, programs can't open new connections to the internet outside it (your home network, like printers, still works; in 5.29.0, pings to IPv6 addresses can still get out, see [#158]), and DNS lookups go only to the VPN's DNS servers.
+VpnAround5293 [none of the attempts left through the network card], VpnAround5293 [programs still reach the home network], VpnAround5293 [no lookup goes to a DNS server on the home network] | README.md | while the VPN is connected, programs can't open new connections to the internet outside it (your home network, like printers, still works; in 5.29.0, pings to IPv6 addresses can still get out, see [#158]), and DNS lookups go only to the VPN's DNS servers.
 GameResultsTest,CommunityGamesTest | README.md | your PC's model parts (CPU, graphics card, RAM size, laptop/desktop, Windows build), each game's name and how it ran - never your IP address, time of day, user name, file paths or program list.
 PromiseTrimTest,PromiseMoreTest | README.md | | Balanced (default) | Safe + programs with a valid publisher signature | up to 10 |
 PromiseTrimTest,GameCpuProfilesTest | README.md | | Game sessions | While Automatic care is on and you play, YUMRAM keeps the RAM goal it measured with the game running, tops up at most every few minutes, keeps its own background jobs quiet and leaves anti-cheat-protected games alone.
