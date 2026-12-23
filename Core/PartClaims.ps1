@@ -204,10 +204,10 @@ function Test-YumStartupEntryOfWindows {
     return [bool](Test-YumWindowsFile -Path $file -Signature ([string]$Proof.Status) -Signer ([string]$Proof.By))
 }
 function Test-YumStartupAppOfWindows {
-    # Q-161: the same for a row of the page "Startup apps". The signature is only read for a file in Windows' own folders.
+    # Q-161: the same for a row of the page "Startup apps". The row's Kind doesn't count: it says "Windows" for the folder alone (QA).
+    # The signature is only read for a file in the Windows folder.
     param($App)
-    if([string]$App.Kind -eq 'Windows'){ return $true }
-    if((Get-YumPartPlace -Path ([string]$App.ExePath)).Place -ne 'Windows'){ return $false }
+    if(-not (Get-YumPartPlace -Path ([string]$App.ExePath)).InWindows){ return $false }
     return (Test-YumStartupEntryOfWindows -Command $(if([string]$App.Command){[string]$App.Command}else{[string]$App.ExePath}))
 }
 function Test-YumFileIdentified {
