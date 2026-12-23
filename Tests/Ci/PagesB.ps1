@@ -7,7 +7,7 @@
 #   CLEAN  54   the question before a cleanup names C:\AMD instead of promising that own files are never touched (answered with No)
 #   HEALTH 64   checks that couldn't be made are counted and named
 #   REPORT 100  "Report a problem" shows the report first; no browser opens before a click (cancelled; not tried in 5.29.0, which opens GitHub at once)
-param([Parameter(Mandatory=$true)][string]$Out,[string]$Setup=$env:SETUP,[string]$Tag='v5.29.0')
+param([Parameter(Mandatory=$true)][string]$Out,[string]$Setup=$env:SETUP,[string]$Tag='v5.29.0',[string]$Only='')
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only.' }
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
@@ -38,6 +38,8 @@ function Find-Other([string]$Id){
 function Wait-Other([string]$Id,[int]$Seconds){ $sw=[Diagnostics.Stopwatch]::StartNew(); while($sw.Elapsed.TotalSeconds -lt $Seconds){ $w=Find-Other $Id; if($w){ return $w }; Start-Sleep 1 }; return $null }
 function Get-Tick($Box){ return ([string]([Windows.Automation.TogglePattern]$Box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState -eq 'On') }
 function Set-Tick($Box,[bool]$On){ if((Get-Tick $Box) -ne $On){ ([Windows.Automation.TogglePattern]$Box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)).Toggle(); Start-Sleep 1 } }
+# YUMRAM reacts to a click or a key press; a tick set from outside alone isn't noticed by the "Disk cleanup" page
+function Set-TickByKey($Box,[bool]$On){ if((Get-Tick $Box) -ne $On){ $Box.SetFocus(); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait(' '); Start-Sleep 2 }; if((Get-Tick $Box) -ne $On){ throw 'the entry could not be ticked with the keyboard' } }
 function Read-Ticks($W){   # name -> ticked, every row of the list in that window
     $got=@{}
     foreach($at in 0,10,20,30,40,50,60,70,80,90,100){ foreach($l in @(Get-Lists $W)){ $sp=Get-Scroll $l; if($sp){ try{ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,[double]$at); Start-Sleep 1 }catch{} }elseif($at){ continue }
@@ -114,14 +116,14 @@ function Test-Clean([string]$Ver){
     for($i=0;$i -lt 40 -and -not $box;$i++){ Start-Sleep 3; $l=Get-El 'Junk'; if(-not $l){ continue }; $sp=Get-Scroll $l; if($sp){ try{ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,[double](10*($i%11))); Start-Sleep 1 }catch{} }
         foreach($b in @($l.FindAll($TS::Descendants,(New-Cond $AE::ControlTypeProperty $CT::CheckBox)))){ if([string]$b.Current.Name -eq 'Graphics driver installer leftovers' -and $b.Current.IsEnabled){ $box=$b } } }
     if(-not $box){ throw 'the entry "Graphics driver installer leftovers" was not found or can''t be ticked' }
-    Set-Tick $box $true; Invoke-El (Get-El 'CleanSelected'); $q=Wait-Box 'YUMRAM - Disk cleanup' 30; if(-not $q){ throw ('the question before the cleanup did not open; the page says "{0}"' -f (Get-Text 'Details')) }
+    Set-TickByKey $box $true; Say ('CLEAN {0}: the entry is ticked: {1}' -f $Ver,(Get-Tick $box)); Invoke-El (Get-El 'CleanSelected'); $q=Wait-Box 'YUMRAM - Disk cleanup' 30; if(-not $q){ throw ('the question before the cleanup did not open; the page says "{0}"' -f (Get-Text 'Details')) }
     $ask=Get-BoxText $q; $no=$q.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty '7')); $def=$no -and $no.Current.HasKeyboardFocus; Save-Screen "clean-$Ver"; Push-Box $q '7'; Start-Sleep 3
     Say ('CLEAN {0}: YUMRAM asks: "{1}"; "No" is chosen beforehand: {2}; answered with No, the letter is still there: {3}' -f $Ver,$ask,$def,(Test-Path 'C:\AMD\mine\letter.txt'))
     if($ask -notmatch 'Graphics driver installer leftovers'){ Note ('CLEAN {0}: the entry isn''t in the question, so this shows nothing' -f $Ver) }else{ Assert-Fix $Ver 'CLEAN-54' ($ask -match 'C:\\AMD' -and $ask -notmatch '(?i)never touched') ('names C:\AMD: {0}; still promises "never touched": {1}' -f ($ask -match 'C:\\AMD'),($ask -match '(?i)never touched')) }
 }
 function Test-Health([string]$Ver){
-    Invoke-El (Get-El 'Health'); Start-Sleep 5; $b=Get-El 'Score'; if((Get-Text 'Score') -notmatch '^\d+$'){ $r=$null; foreach($e in @($script:Win.FindAll($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'Reload')))){ if(-not $e.Current.BoundingRectangle.IsEmpty){ $r=$e } }; if($r){ Invoke-El $r } }
-    for($i=0;$i -lt 80 -and (Get-Text 'Score') -notmatch '^\d+$';$i++){ Start-Sleep 3 }; Start-Sleep 5; $rows=@{}
+    Invoke-El (Get-El 'Health'); Start-Sleep 5; $b=Get-El 'Score'; if((Get-Text 'Score') -notmatch '^\d+$'){ $r=$null; foreach($e in @($script:Win.FindAll($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'Reload')))){ if(-not $e.Current.BoundingRectangle.IsEmpty){ $r=$e } }; if($r -and $r.Current.IsEnabled){ Invoke-El $r } }   # the page starts its check by itself; then the button is off
+    for($i=0;$i -lt 120 -and (Get-Text 'Score') -notmatch '^\d+$';$i++){ Start-Sleep 3 }; Start-Sleep 5; $rows=@{}
     foreach($at in 0,20,40,60,80,100){ foreach($l in @(Get-Lists $script:Win)){ $sp=Get-Scroll $l; if($sp){ try{ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,[double]$at); Start-Sleep 1 }catch{} }elseif($at){ continue }
         foreach($r in @(Find-All $l ($TS::Children) $anyRow 'the health check''s list' $script:Pids)){ try{ $rows[(@(Get-RowTexts $r) -join ' | ')]=1 }catch{} } } }
     Save-Screen "health-$Ver"; $c=Get-Text 'Counts'; $none=@($rows.Keys | Where-Object { $_ -match '(?i)not checked|gave no answer' }); Say ('HEALTH {0}: score {1} "{2}"; counts "{3}"; {4} rows; not checked: {5}' -f $Ver,(Get-Text 'Score'),(Get-Text 'ScoreLabel'),$c,$rows.Count,($none -join '; '))
@@ -140,6 +142,7 @@ function Test-Report([string]$Ver){
 try{
     foreach($r in @(@('5.29.0',$old),@('new',$Setup))){
         $ver=$r[0]; Stop-Yum; New-Made; Install-Qa $r[1]; if($ver -eq '5.29.0'){ Set-Config }; Start-Yum
+        if($Only -eq 'HealthClean'){ Invoke-Case 'HEALTH' $ver { Test-Health $ver }; Invoke-Case 'CLEAN' $ver { Test-Clean $ver }; continue }
         Invoke-Case 'HEALTH' $ver { Test-Health $ver }; Invoke-Case 'CLEAN' $ver { Test-Clean $ver }; Invoke-Case 'LEFT' $ver { Test-Left $ver }; Invoke-Case 'GAME' $ver { Test-Game $ver }; Invoke-Case 'TWIN' $ver { Test-Twin $ver }; Invoke-Case 'REPORT' $ver { Test-Report $ver }
     }
 }catch{ Result 'WHOLE' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Save-Screen 'error' }

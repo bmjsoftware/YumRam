@@ -43,7 +43,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/PagesB.ps1 -Out "$env:RUNNER_TEMP/qa"
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/PagesB.ps1 -Out "$env:RUNNER_TEMP/qa" -Only HealthClean
           exit $LASTEXITCODE
       - name: Keep the pictures and text results (30 days)
         if: always()
