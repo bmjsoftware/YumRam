@@ -349,14 +349,14 @@ function Get-YumKeepRepairText {
     $w=[math]::Max(0,$Windows); $o=[math]::Max(0,$Others)
     if($w+$o -eq 0){ return '' }
     if($o -eq 0){
-        if($w -eq 1){ return 'We corrected wrong advice for 1 part of Windows. It says "Keep" again, so please leave it on.' }
-        return ('We corrected wrong advice for {0} parts of Windows. They say "Keep" again, so please leave them on.' -f $w)
+        if($w -eq 1){ return 'We corrected wrong advice for 1 part of Windows. It now says "Keep", so please leave it on.' }
+        return ('We corrected wrong advice for {0} parts of Windows. They now say "Keep", so please leave them on.' -f $w)
     }
     if($w -eq 0){
-        if($o -eq 1){ return 'We corrected wrong advice for 1 item. It says "Keep" again, so please keep it.' }
-        return ('We corrected wrong advice for {0} items, such as drivers or programs that others need. They say "Keep" again, so please keep them.' -f $o)
+        if($o -eq 1){ return 'We corrected wrong advice for 1 item. It now says "Keep", so please keep it.' }
+        return ('We corrected wrong advice for {0} items, such as drivers or programs that others need. They now say "Keep", so please keep them.' -f $o)
     }
-    return ('We corrected wrong advice for {0} items, such as parts of Windows and drivers. They say "Keep" again, so please leave them on and keep them.' -f ($w+$o))
+    return ('We corrected wrong advice for {0} items, such as parts of Windows and drivers. They now say "Keep", so please leave them on and keep them.' -f ($w+$o))
 }
 function Test-YumSavedAnswerFits {
     # Q-095: may a saved answer about a program replace what the scan just found? Not when the saved one is "Protected" and

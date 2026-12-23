@@ -183,12 +183,14 @@ try{
     $p=Get-Process -Id $old[0]; [void][YumFront]::NtSuspendProcess($p.Handle); $said=''; $w=$null
     try{
         $s=Start-Process -FilePath $NewSetup -PassThru; $null=$s.Handle; $idIs=New-Object Windows.Automation.PropertyCondition($A::ProcessIdProperty,[int]$s.Id)
-        if(-not (Wait-Until { $script:Win=$A::RootElement.FindFirst($T::Children,$idIs); $null -ne $script:Win } 60)){ throw 'the setup''s window did not open' }
-        (Find-In $script:Win 'Install' ([Windows.Automation.ControlType]::Button)).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-        [void](Wait-Until { @($script:Win.FindAll($T::Descendants,[Windows.Automation.Condition]::TrueCondition) | Where-Object { [string]$_.Current.Name -match "couldn't be updated|Could not install|^Installed" }).Count -gt 0 } 120)
-        $said=[string]@($script:Win.FindAll($T::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { [string]$_.Current.Name } | Where-Object { $_ -match "couldn't be updated|Could not install|^Installed" })[0]; Save-Picture 'a-the-message'
+        # The window is there before its buttons are, and it doesn't answer while it installs: both are waited for.
+        $texts={ try{ @($A::RootElement.FindFirst($T::Children,$idIs).FindAll($T::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { [string]$_.Current.Name }) }catch{} }
+        if(-not (Wait-Until { $script:Go=$null; try{ $script:Go=Find-In ($A::RootElement.FindFirst($T::Children,$idIs)) 'Install' ([Windows.Automation.ControlType]::Button) }catch{}; $null -ne $script:Go } 90)){ throw ('the setup''s window or its button "Install" is not there; texts: '+(@(& $texts) -join ' | ')) }
+        try{ $script:Go.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }catch{ Say ('pressing "Install": '+$_.Exception.Message) }
+        [void](Wait-Until { $script:Said=[string](@(& $texts) | Where-Object { $_ -match 'Could not install|^Installed\.' } | Select-Object -First 1); $script:Said -ne '' } 150)
+        $said=$script:Said; Save-Picture 'a-the-message'
     }finally{ [void][YumFront]::NtResumeProcess($p.Handle); if($s -and -not $s.HasExited){ [void]$s.CloseMainWindow(); if(-not $s.WaitForExit(10000)){ $s.Kill() } } }
-    Result 'a the message on the screen' ($said -match "^YUMRAM couldn't be updated because it didn't close\. Nothing was changed, and your old version is still open\." -and (Get-Version) -eq '5.29.0' -and (@(Get-Yum) -join ',') -eq ($old -join ',')) ('the window said "{0}"; version there {1}' -f ($said -replace '\s+',' '),(Get-Version))
+    Result 'a the message on the screen' ($said -match "^Could not install: YUMRAM didn't close, so nothing was changed\. Your old version is still open\." -and (Get-Version) -eq '5.29.0' -and (@(Get-Yum) -join ',') -eq ($old -join ',')) ('the window said "{0}"; version there {1}' -f ($said -replace '\s+',' '),(Get-Version))
     Start-Sleep 15
     Test-Works 'b'
 

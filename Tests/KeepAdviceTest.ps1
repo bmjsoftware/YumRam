@@ -11,6 +11,9 @@
 #  4. (Q-143, D-047) a start-up entry says "Keep" only when the file it starts is Windows' own, whatever words are in it, and a
 #     Store app from Microsoft that Windows lets people remove says "Your call". The entries and apps are made up.
 # No window is shown. It reads this PC and changes nothing; every file it writes is in TEMP or in this copy of YUMRAM.
+# Together that takes too long for one test, so there are three: this one looks up in the ordinary way and does the pieces and the made-up
+# entries, KeepAdviceScratchTest.ps1 looks up from scratch, and KeepAdvicePageTest.ps1 does the page. The other two call this file.
+param([switch]$Page,[switch]$Scratch)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'App\Bootstrap.ps1'); Initialize-YumConfig
@@ -25,6 +28,10 @@ Set-Item function:script:Write-YumLogException -Value { param($Context,$Exceptio
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw $Message } }
 $label={ param($Record) [string](Get-YumRecordAdvice -Record $Record).Label }
 $copy={ param($Record) $Record | ConvertTo-Json -Depth 6 | ConvertFrom-Json }
+# A look-up rests 1/8 s after every item, so that the PC stays quick. Here that would be most of the test's time, so it is left out;
+# the rest of the look-up is the real one. The page further down has its own pace again.
+$clock=[Diagnostics.Stopwatch]::StartNew(); $took=New-Object System.Collections.Generic.List[string]
+Set-Item function:script:Start-Sleep -Value { param([int]$Milliseconds,[int]$Seconds) if($Seconds -gt 0 -or $Milliseconds -gt 125){ Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds ($Seconds*1000+$Milliseconds) } }
 
 # What the scan itself says, on this PC.
 $scan=Invoke-YumNewSystemScan -MaxItems 500 -SkipParentMap
@@ -45,21 +52,24 @@ foreach($n in 'mpssvc','WinDefend','wuauserv','Dnscache','Spooler','RpcSs','Dcom
 }
 Assert-That (@('mpssvc','WinDefend','wuauserv','Dnscache','Spooler' | Where-Object { -not $parts.Contains($_) }).Count -eq 0) 'The firewall, Defender, Windows Update, DNS and printing are tested.'
 
+if(-not $Page){
 # 1. Every look-up, normal and from scratch, also of an answer that is already wrong.
-foreach($again in $false,$true){
+foreach($again in [bool]$Scratch){
     $res=Invoke-YumResearch -Records @($parts.Values | ForEach-Object { & $copy $_ }) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch:$again
     $bad=@($res.Records | Where-Object { (& $label $_) -ne 'Keep' } | ForEach-Object { '{0}: {1}' -f $_.Name,(& $label $_) })
     Assert-That (@($res.Records).Count -eq $parts.Count -and $bad.Count -eq 0) ('Looked up{0}: {1}' -f $(if($again){' from scratch'}else{''}),($bad -join ', '))
 }
-$rest=@($keeps | Where-Object { $_.Source -in 'Service','App','Program' } | Select-Object -First 60)
+if($Scratch){
+$rest=@($keeps | Where-Object { $_.Source -in 'App','Program' } | Select-Object -First 25)   # the services all follow below
 $res=Invoke-YumResearch -Records @($rest | ForEach-Object { & $copy $_ }) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch
 $bad=@($res.Records | Where-Object { (& $label $_) -ne 'Keep' } | ForEach-Object { '{0}: {1}' -f $_.Name,(& $label $_) })
 Assert-That ($bad.Count -eq 0) ('{0} of {1} lost "Keep" in a look-up from scratch: {2}' -f $bad.Count,$rest.Count,($bad -join ', '))
+}
 
 # Every service that runs here (Q-141).
 $svcs=@($scan.Records | Where-Object { $_.Source -eq 'Service' }); $ofWindows=@($svcs | Where-Object { $_.Reason -match '^(Part of|Protected) Windows' })
 Assert-That ($ofWindows.Count -ge 30) ('Windows'' own services are recognised: {0} of {1}' -f $ofWindows.Count,$svcs.Count)
-foreach($again in $false,$true){
+foreach($again in [bool]$Scratch){
     $res=@((Invoke-YumResearch -Records @($svcs | ForEach-Object { & $copy $_ }) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch:$again).Records)
     $green=@($res | Where-Object { $_.Publisher -match '^(Microsoft|Unknown|$)' -and (& $label $_) -eq 'Turn off is fine' } | ForEach-Object { [string]$_.Name })
     Assert-That ($res.Count -eq $svcs.Count -and $green.Count -eq 0) ('Services of Microsoft that say "Turn off is fine": {0}' -f ($green -join ', '))
@@ -68,6 +78,10 @@ foreach($again in $false,$true){
 }
 $green=@($scan.Records | Where-Object { $_.Publisher -match '^Microsoft' -and (& $label $_) -eq 'Turn off is fine' } | ForEach-Object { [string]$_.Name })
 Assert-That ($green.Count -eq 0) ('From Microsoft, "Turn off is fine" right after the scan: {0}' -f ($green -join ', '))
+
+}
+$took.Add('look-ups {0:N0} s' -f $clock.Elapsed.TotalSeconds)
+if($Scratch){ Write-Host ('KeepAdviceScratchTest passed. The scan protects {0} things here. {1}.' -f $keeps.Count,($took -join ', ')); return }
 
 # 2. The pieces.
 $dirW=[Environment]::GetFolderPath('Windows'); $dirP=[Environment]::GetFolderPath('ProgramFiles'); $dirD=[Environment]::GetFolderPath('CommonApplicationData')+'\Microsoft\Windows Defender\Platform\4.18'
@@ -158,15 +172,18 @@ foreach($c in @(@((& $gone 'Service' 'Windows Update' $host1),'Corrected'),@((& 
     $did=Repair-YumSavedPart -Saved $c[0] -ServiceNames @{'Windows Update'='wuauserv';'Themes'='Themes'}
     Assert-That ($did -eq $c[1] -and ($did -ne 'Corrected' -or (& $label $c[0]) -eq 'Keep')) ('{0} at {1}, not running: {2}, "{3}"' -f $c[0].Name,$c[0].Path,$did,(& $label $c[0]))
 }
-foreach($c in @(@(0,0,''),@(1,0,'We corrected wrong advice for 1 part of Windows. It says "Keep" again, so please leave it on.'),@(7,0,'We corrected wrong advice for 7 parts of Windows. They say "Keep" again, so please leave them on.'),
-    @(0,1,'We corrected wrong advice for 1 item. It says "Keep" again, so please keep it.'),@(0,4,'We corrected wrong advice for 4 items, such as drivers or programs that others need. They say "Keep" again, so please keep them.'),
-    @(2,1,'We corrected wrong advice for 3 items, such as parts of Windows and drivers. They say "Keep" again, so please leave them on and keep them.'))){
+foreach($c in @(@(0,0,''),@(1,0,'We corrected wrong advice for 1 part of Windows. It now says "Keep", so please leave it on.'),@(7,0,'We corrected wrong advice for 7 parts of Windows. They now say "Keep", so please leave them on.'),
+    @(0,1,'We corrected wrong advice for 1 item. It now says "Keep", so please keep it.'),@(0,4,'We corrected wrong advice for 4 items, such as drivers or programs that others need. They now say "Keep", so please keep them.'),
+    @(2,1,'We corrected wrong advice for 3 items, such as parts of Windows and drivers. They now say "Keep", so please leave them on and keep them.'))){
     Assert-That ((Get-YumKeepRepairText -Windows $c[0] -Others $c[1]) -eq $c[2]) ('The words on the page for {0} and {1}.' -f $c[0],$c[1])
 }
+
+if(-not $Page){ Write-Host ('KeepAdviceTest passed. The scan protects {0} things here. {1}, all {2:N0} s.' -f $keeps.Count,($took -join ', '),$clock.Elapsed.TotalSeconds); return }
 
 # 3. The page, with a list as 5.29.0 saved it.
 $box=Join-Path $env:TEMP ('keepadvice-'+[guid]::NewGuid().ToString('N')); [void](New-Item -ItemType Directory -Path $box)
 $script:Yum['IntelligenceDbFile']=Join-Path $box 'list.json'; $script:Yum.IntelligenceDb=$null; $script:Yum['IntelligencePreload']=$null
+Remove-Item function:Start-Sleep; $took.Add('pieces and made-up entries until {0:N0} s' -f $clock.Elapsed.TotalSeconds)
 $pump={ param([scriptblock]$Until,[int]$Seconds) $end=(Get-Date).AddSeconds($Seconds)
     while(-not (& $Until) -and (Get-Date) -lt $end){ $f=New-Object System.Windows.Threading.DispatcherFrame; $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(100); $t.Tag=$f; $t.Add_Tick({param($s,$e) $s.Stop(); $s.Tag.Continue=$false}); $t.Start(); [System.Windows.Threading.Dispatcher]::PushFrame($f) }
     return [bool](& $Until) }
@@ -218,4 +235,4 @@ try{
     Show-YumIntelligence; $st2=$script:Yum.IntelligenceWindow.Tag; $st2.Timer.Stop()
     Assert-That (-not $st2.Busy -and -not $st2.KeepCheck -and @($st2.Data.Records).Count -gt 0 -and [string]$st2.KeepRepaired.Visibility -eq 'Collapsed') 'The next start shows the list at once and says nothing.'
 }finally{ Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue }
-Write-Host ('KeepAdviceTest passed. The scan protects {0} things here; {1} answers were put right, one chosen by hand stayed.' -f $keeps.Count,$expect)
+Write-Host ('KeepAdvicePageTest passed. The scan protects {0} things here; {1} answers were put right, one chosen by hand stayed. {2}, all {3:N0} s.' -f $keeps.Count,$expect,($took -join ', '),$clock.Elapsed.TotalSeconds)
