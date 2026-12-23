@@ -52,7 +52,7 @@ jobs:
         shell: powershell
         run: |
           New-Item -ItemType Directory 'C:\Program Files\QaName','C:\QaName2','C:\Program Files\NVIDIA QaTest' -Force | Out-Null
-          foreach($e in @(@('QaStoppedService','QA Stopped Service',"$env:SystemRoot\System32\qastoppedservice.exe",'Microsoft Corporation'),@('QaNameService','QA HP WMI Service','C:\Program Files\QaName\qaname.exe','QA test'),@('QaNameTwoService','QA HP WMI Service Two','C:\QaName2\qaname2.exe','QA test'),@('QaFolderService','QA Folder Service','C:\Program Files\NVIDIA QaTest\qafolder.exe','QA test'))){
+          foreach($e in @(@('QaStoppedService','QA Stopped Service',"$env:SystemRoot\System32\qastoppedservice.exe",'Microsoft Corporation'),@('QaNameService','QA HP WMI Service','C:\Program Files\QaName\qaname.exe','QA test'),@('QaNameTwoService','QA HP WMI Service Two','C:\QaName2\qaname2.exe','QA test'),@('QaFolderService','QA Folder Service','C:\Program Files\NVIDIA QaTest\qafolder.exe','QA test'),@('QaNameStopService','QA HP WMI Stopped','C:\QaName2\qanamestop.exe','QA test'))){
             $src='using System.Reflection;using System.ServiceProcess;[assembly:AssemblyCompany("'+$e[3]+'")][assembly:AssemblyProduct("QA test")]public class '+$e[0]+':ServiceBase{public '+$e[0]+'(){ServiceName="'+$e[0]+'";}public static void Main(){ServiceBase.Run(new '+$e[0]+'());}}'
             Add-Type -TypeDefinition $src -ReferencedAssemblies System.ServiceProcess -OutputAssembly $e[2] -OutputType ConsoleApplication
             New-Service -Name $e[0] -DisplayName $e[1] -BinaryPathName ('"'+$e[2]+'"') -StartupType Manual | Out-Null; Start-Service $e[0]
@@ -67,7 +67,7 @@ jobs:
         shell: powershell
         run: |
           $node=@('C:\Program Files\nodejs\node.exe',(Get-Command node.exe -ErrorAction SilentlyContinue).Source | Where-Object { $_ -and (Test-Path $_) })[0]
-          foreach($e in @(@('C:\Games\QaPlay','qaplay'),@('C:\Qa\front','qafront'),@('C:\Qa\control','qacontrol'))){
+          foreach($e in @(@('C:\Games\QaPlay','qaplay'),@('C:\Qa\front','qafront'),@('C:\Qa\control','qacontrol'),@('C:\Program Files\NVIDIA QaTest','qamaker'),@('C:\Program Files\NVIDIA QaTest','qamakerstop'),@('C:\Qa\saved','qasaved'),@('C:\Qa\savedstop','qasavedstop'))){
             New-Item -ItemType Directory $e[0] -Force | Out-Null; $f=Join-Path $e[0] ($e[1]+'.exe'); Copy-Item $node $f -Force
             Start-Process -FilePath $f -ArgumentList '-e','"const b=Buffer.alloc(3e8,1);setInterval(()=>{for(let i=0;i<b.length;i+=4096)b[i]=1},3000)"' -WindowStyle Hidden
           }
@@ -77,7 +77,7 @@ jobs:
           New-Item -ItemType Directory 'C:\Program Files\QaHold' -Force | Out-Null; $f='C:\Program Files\QaHold\qahold.exe'; Add-Type -TypeDefinition $src -ReferencedAssemblies System.ServiceProcess -OutputAssembly $f -OutputType ConsoleApplication
           New-Service -Name QaHoldService -DisplayName 'QA Hold Service' -BinaryPathName ('"'+$f+'"') -StartupType Manual | Out-Null; Start-Service QaHoldService
           $k='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\QaGameStudio'; New-Item $k -Force | Out-Null; foreach($v in @(@('DisplayName','QA Game Studio'),@('Publisher','QA test'),@('DisplayVersion','1.0'),@('InstallLocation','C:\Games\QaOwn'),@('UninstallString','C:\Games\QaOwn\qaown.exe'))){ New-ItemProperty $k -Name $v[0] -Value $v[1] -Force | Out-Null }
-          Start-Sleep 5; foreach($p in Get-Process qaplay,qafront,qacontrol,qaown,qahold -ErrorAction SilentlyContinue){ Write-Host ('[{0:HH:mm:ss}] runs: {1}, {2:N0} MB, signature {3}' -f (Get-Date),$p.ProcessName,($p.WorkingSet64/1MB),(Get-AuthenticodeSignature $p.Path).Status) }
+          Start-Sleep 5; foreach($p in Get-Process qaplay,qafront,qacontrol,qaown,qahold,qamaker,qamakerstop,qasaved,qasavedstop -ErrorAction SilentlyContinue){ Write-Host ('[{0:HH:mm:ss}] runs: {1}, {2:N0} MB, signature {3}' -f (Get-Date),$p.ProcessName,($p.WorkingSet64/1MB),(Get-AuthenticodeSignature $p.Path).Status) }
           Write-Host ('[{0:HH:mm:ss}] QA Hold Service: {1}, can be stopped: {2}' -f (Get-Date),(Get-Service QaHoldService).Status,(Get-Service QaHoldService).CanStop)
       - name: Which services, both versions
         shell: powershell
