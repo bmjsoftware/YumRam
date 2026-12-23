@@ -92,8 +92,8 @@ static class YumramSetup
     // settings over the choices made here. It is asked to close (it saves first); if it stays open, nothing is changed.
     public static bool ClosedRunning;
     // 5.29.3 (Q-131): the pointer moving away is what frees a YUMRAM that can't answer; its own Exit works then too. The words are
-    // QA's (D-048). They are true only when the request to close was taken back and YUMRAM was seen open after that (code 4).
-    internal const string StillOpen = "YUMRAM couldn't be updated because it didn't close. Nothing was changed, and your old version is still open.\n\nPlease move the mouse away from YUMRAM's window, wait a few seconds, and start this setup again. If that doesn't help, right-click YUMRAM's icon near the clock, choose \"Exit YUMRAM\", and start the setup again.";
+    // QA's (D-048). They are true only when YUMRAM never got the request to close, or it was taken back, and YUMRAM was seen open after that (code 4).
+    internal const string StillOpen = "YUMRAM didn't close, so nothing was changed. Your old version is still open. Please move the mouse away from YUMRAM's window, wait a few seconds, and try again. If that doesn't help, right-click YUMRAM's icon near the clock, choose \"Exit YUMRAM\", and try again.";
     static void CloseRunning(string staging, string dir)
     {
         try { using (System.Threading.Mutex.OpenExisting(@"Local\YUMRAM-V5-SingleInstance")) { } }
@@ -347,7 +347,7 @@ static class YumramSetup
         // The whole message is readable: the window grows with it.
         internal void Problem(string why)
         {
-            status.ForeColor = Color.FromArgb(248, 113, 113); status.Text = why == StillOpen ? why : "Could not install: " + why;
+            status.ForeColor = Color.FromArgb(248, 113, 113); status.Text = "Could not install: " + why;
             int need = TextRenderer.MeasureText(status.Text, status.Font, new Size(status.Width - 8, 0), TextFormatFlags.WordBreak).Height + 6, more = need - status.Height;
             if (more > 0) { ClientSize = new Size(ClientSize.Width, ClientSize.Height + more); status.Height = need; }
         }

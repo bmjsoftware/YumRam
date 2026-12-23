@@ -515,9 +515,10 @@ static class YumramLauncher
         var pids = FindRunningYumram(rootFull);
         if (pids.Count == 0) return true;
         Log(rootFull, "Closing the running YUMRAM (process " + string.Join(", ", pids) + ").");
-        try { using (var ev = System.Threading.EventWaitHandle.OpenExisting(QuitSignal, System.Security.AccessControl.EventWaitHandleRights.Modify)) ev.Set(); }
+        bool asked = false;
+        try { using (var ev = System.Threading.EventWaitHandle.OpenExisting(QuitSignal, System.Security.AccessControl.EventWaitHandleRights.Modify)) asked = ev.Set(); }
         catch { }
-        var alive = mayEnd ? WaitGone(pids, waitMs) : WaitGoneForSetup(rootFull, pids, waitMs);
+        var alive = mayEnd ? WaitGone(pids, waitMs) : WaitGoneForSetup(rootFull, pids, waitMs, asked);
         if (mayEnd) foreach (int pid in alive) { try { using (var p = Process.GetProcessById(pid)) { p.Kill(); p.WaitForExit(5000); } } catch { } }
         alive = StillRunning(alive);
         if (alive.Count > 0 && mayAsk)
@@ -543,8 +544,8 @@ static class YumramLauncher
     // It says that it gave up only after it has seen, a few seconds later, that YUMRAM really is still open. If it closed in that
     // moment, the update goes on.
     internal static int NoteAfterMs = 10000, LookAgainMs = 4000;
-    static bool requestTakenBack;
-    static List<int> WaitGoneForSetup(string rootFull, List<int> pids, int waitMs)
+    static bool nothingAsked;   // YUMRAM never got the request, or it was taken back
+    static List<int> WaitGoneForSetup(string rootFull, List<int> pids, int waitMs, bool asked)
     {
         var sw = Stopwatch.StartNew();
         var alive = WaitGone(pids, Math.Min(NoteAfterMs, waitMs));
@@ -558,9 +559,9 @@ static class YumramLauncher
             alive = WaitGone(alive, (int)Math.Max(0, Math.Min(i == 0 ? 12000 : waitMs, waitMs - sw.ElapsedMilliseconds)));
         }
         if (alive.Count == 0) return alive;
-        requestTakenBack = TakeBackQuit();
-        if (!requestTakenBack) return WaitGone(alive, 25000);   // it has heard the request and is closing
-        Log(rootFull, "YUMRAM did not answer. The request to close was taken back.");
+        nothingAsked = !asked || TakeBackQuit();
+        if (!nothingAsked) return WaitGone(alive, 25000);   // it has heard the request and is closing
+        Log(rootFull, asked ? "YUMRAM did not answer. The request to close was taken back." : "YUMRAM could not be asked to close.");
         alive = WaitGone(alive, LookAgainMs);
         Log(rootFull, alive.Count == 0 ? "It has closed in the meantime, so the update goes on." : "It stays open, and nothing was changed.");
         return alive;
@@ -619,15 +620,15 @@ static class YumramLauncher
     }
 
     // 5.29.3 (Q-085): YUMRAM-Setup.exe asks this before it replaces files. YUMRAM is only asked to close (it saves first), never
-    // ended. 0 = it was open and has closed, 6 = no YUMRAM of this folder is open, 4 = it is still open and the request was taken
-    // back, 7 = it is still open, and it may have heard the request.
+    // ended. 0 = it was open and has closed, 6 = no YUMRAM of this folder is open, 4 = it is still open and never got the request, or
+    // it was taken back, 7 = it is still open, and it may have heard the request.
     static int CloseForSetup(string target)
     {
         try
         {
             string rootFull = Path.GetFullPath(target.Trim('"')).TrimEnd('\\');
             if (FindRunningYumram(rootFull).Count == 0) return 6;
-            return CloseRunningYumram(rootFull, false, false, 45000) ? 0 : requestTakenBack ? 4 : 7;
+            return CloseRunningYumram(rootFull, false, false, 45000) ? 0 : nothingAsked ? 4 : 7;
         }
         catch { return 7; }
     }

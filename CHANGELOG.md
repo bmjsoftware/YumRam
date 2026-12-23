@@ -213,10 +213,16 @@
 - **YUMRAM no longer calls parts of Windows fine to turn off.** On "What's on my PC", many services of Windows said
   "Turn off is fine". "Look this item up again" could also change "Keep" to that, even for the Windows firewall and
   Microsoft Defender. That was wrong. Parts of Windows now say "Keep", and wrong answers from before are corrected after
-  the update. Microsoft's other programs no longer say "Turn off is fine" either, unless you chose that yourself. If you
-  turned something off because of it, please turn it back on in Windows.
+  the update. If you turned something off because of it, please turn it back on in Windows.
 - **"What's on my PC" now lists the Windows firewall and other core services without administrator rights too.** Before,
   it left some of them out.
+- **The update no longer leaves you without YUMRAM when the old version doesn't answer.** Version 5.29.0 could fail to close
+  when the mouse rested on one of its buttons. The update then gave up, and YUMRAM could close a little later without opening
+  again. Now the setup shows a small note at the mouse, which can help YUMRAM close. If it still doesn't close, your old
+  version stays open and a message says what to do.
+- **YUMRAM no longer misses a quick answer from the VPN server.** After "Reconnect" or "Repair VPN", it could miss the answer
+  when the server was very near. "Repair VPN" then put the old settings back, and the internet could stay blocked until you
+  turned the VPN off.
 - **A switch for the update check of your programs and drivers.** YUMRAM looks for these updates about 3 minutes after it
   starts and then about every 4 hours, and no page offered a way to turn that off. Settings > Privacy and data now has the
   switch and says what is contacted. It stays on unless you turn it off, and the check installs nothing. Settings and
