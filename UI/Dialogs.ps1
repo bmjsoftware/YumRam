@@ -565,7 +565,7 @@ function Update-YumProcessExplanation {
             else{'Resting - it is not using the CPU right now.'}
     }
     try{ $proof=Get-YumNameProof -Path ([string]$row.Path); $is=($null -ne $proof -and (Test-YumFileIdentified -Path ([string]$row.Path) -Status ([string]$proof.Status)))   # read in the background; $null = not yet
-        $adv=Get-YumKindAdvice -Kind ([string]$row.Kind) -Name ([string]$row.Name) -Path ([string]$row.Path) -Company ([string]$row.Company) -Signed $is -NotSigned ($null -ne $proof -and [string]$proof.Status -ne 'Failed' -and -not $is); $u.ExplainAdviceLabel.Text=$adv.Label; $u.ExplainAdviceLabel.Foreground=Get-YumBrush $adv.Color; $u.ExplainAdviceBadge.BorderBrush=Get-YumBrush $adv.Color }catch{}   # 5.15.2
+        $adv=Get-YumKindAdvice -Kind ([string]$row.Kind) -Name ([string]$row.Name) -Path ([string]$row.Path) -Company ([string]$row.Company) -Signed $is -NotSigned ($null -ne $proof -and [string]$proof.Status -ne 'Failed' -and -not $is) -Signer $(if($null -ne $proof){[string]$proof.By}else{''}) -Unread ($null -ne $proof -and [string]$proof.Status -eq 'Failed'); $u.ExplainAdviceLabel.Text=$adv.Label; $u.ExplainAdviceLabel.Foreground=Get-YumBrush $adv.Color; $u.ExplainAdviceBadge.BorderBrush=Get-YumBrush $adv.Color }catch{}   # 5.15.2
     $u.ExplainSafe.Text=$x.Safe
     try{ Update-YumProcessVramText -State $State -Row $row }catch{}   # 5.15.2: graphics memory + power-saving chip
     $u.ExplainYum.Text=$x.Yumram

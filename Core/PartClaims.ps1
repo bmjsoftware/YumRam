@@ -52,7 +52,7 @@ function Get-YumPartPlace {
 function Get-YumPartClaim {
     # 5.29.3 (Q-095): does a program say it is part of Windows, security software or a hardware maker's software, and is that
     # proven? Anyone can write "Intel" into a file as its company, or call a file svchost.exe. Proven = a valid signature by
-    # such a maker (or Microsoft), or a folder of that maker or of Windows that only an administrator can fill.
+    # such a maker (or Microsoft), or a folder of Windows that only an administrator can fill. A maker's folder in Program Files isn't enough.
     # Kind: '' (says nothing of the sort), Windows, Security, Hardware or Microsoft (in the Windows folder, with Microsoft as its
     # company). SignedBy: who validly signed it, '' = nobody.
     # A program that hides its path from YUMRAM runs with higher rights than YUMRAM; its name is taken as it is.
@@ -77,7 +77,7 @@ function Get-YumPartClaim {
     }
     elseif($n -match $guards){ $kind='Security';$who='a security program';$proven=(-not $p -or $by -match $guardSigners) }
     elseif($at.Place -eq 'Drivers'){ $kind='Hardware';$who='Windows'' drivers';$proven=$true }
-    elseif($at.Place -eq 'Programs' -and $at.Rest -match '(?i)^([^\\]+\\)*?(nvidia|amd|intel|realtek|logitech|corsair)(?![a-z0-9])[^\\]*\\'){ $kind='Hardware';$who=$Matches[2].ToLowerInvariant();$proven=$true }
+    elseif($at.Place -eq 'Programs' -and $at.Rest -match '(?i)^([^\\]+\\)*?(nvidia|amd|intel|realtek|logitech|corsair)(?![a-z0-9])[^\\]*\\'){ $kind='Hardware';$who=$Matches[2].ToLowerInvariant();$proven=($by -match $makers -or $byMicrosoft) }   # Q-153: a setup program picks its folder itself
     elseif([string]$Company -match $makers){ $kind='Hardware';$who=$Matches[1];$proven=($by -match $makers -or $byMicrosoft) }
     elseif($by -match $makers){ $kind='Hardware';$who=$Matches[1];$proven=$true }
     elseif(($at.InWindows -or $at.Place -eq 'Store') -and [string]$Company -match 'Microsoft|Windows'){ $kind='Microsoft';$who='Microsoft';$proven=($ownMicrosoft -or $at.Place -eq 'Store' -or ($at.Place -eq 'Windows' -and $Signature -in '','Unknown')) }   # '' = its signature wasn't read
@@ -301,9 +301,8 @@ function Limit-YumMicrosoftAdvice {
 }
 function Test-YumKnownAppShown {
     # Q-095 (QA): is a program the one from the program guide it is named after? Shown by a valid signature (by that maker, where
-    # the guide's name says who it is) or by lying in this PC's Program Files or in Windows, where only an administrator puts files.
-    param([string]$Label,[string]$Path,[string]$Signature='',[string]$Signer='')
-    if((Get-YumPartPlace -Path $Path).Place){ return $true }
+    # the guide's name says who it is). Where it lies shows nothing (Q-153): a setup program picks the folder and the name itself.
+    param([string]$Label,[string]$Signature='',[string]$Signer='')
     if($Signature -ne 'Valid' -or [string]::IsNullOrWhiteSpace($Signer)){ return $false }
     # 5.29.3 (Q-113): the names of the running-programs guide too. A name without a maker here takes any valid signature.
     $maker=[string]@($(switch -Regex ($Label){ '^ASUS|^MyASUS'{'asus'}; '^HP |^OMEN'{'\bhp\b|hewlett|bromium'}; '^Roblox( Studio| Crash Handler| Launcher)?$'{'roblox'}; 'VB-Audio|^VoiceMeeter'{'vb-audio|burel'}
@@ -321,7 +320,7 @@ function Test-YumOwnEntryShown {
     $k=Get-YumKnownApp -Name ([IO.Path]::GetFileNameWithoutExtension($File))
     if($null -eq $k -or $k.Label -ne $Label){ return $false }
     if($null -eq $Proof){ $Proof=Read-YumNameProof -Path $File }
-    return [bool](Test-YumKnownAppShown -Label $Label -Path '' -Signature ([string]$Proof.Status) -Signer ([string]$Proof.By))
+    return [bool](Test-YumKnownAppShown -Label $Label -Signature ([string]$Proof.Status) -Signer ([string]$Proof.By))
 }
 function Limit-YumOwnWordPlacement {
     # Q-095 (QA): what a look-up may say about such an entry: never "part of Windows, a driver, security or a game", because all it has is
@@ -373,7 +372,7 @@ function Test-YumNameShown {
     $status=[string]$Proof.Status; $by=[string]$Proof.By
     if($status -eq 'Valid' -and $by){
         $microsoft=($by -match '(?i)^Microsoft ' -and $by -notmatch '(?i)Hardware Compatibility|Third Party')
-        $fits=$(if($Kind -eq 'Windows'){ $microsoft }elseif($Kind -eq 'Security'){ $microsoft -or (Get-YumPartClaim -Name $Name -Path $Path -Company '' -Signature 'Valid' -Signer $by).Proven }else{ Test-YumKnownAppShown -Label $Label -Path $Path -Signature 'Valid' -Signer $by })
+        $fits=$(if($Kind -eq 'Windows'){ $microsoft }elseif($Kind -eq 'Security'){ $microsoft -or (Get-YumPartClaim -Name $Name -Path $Path -Company '' -Signature 'Valid' -Signer $by).Proven }else{ Test-YumKnownAppShown -Label $Label -Signature 'Valid' -Signer $by })
         return $(if($fits){'Yes'}else{'No'})
     }
     # A check that failed says nothing about the file. Signed with a certificate Windows doesn't trust counts as a result.
@@ -468,7 +467,7 @@ function Test-YumPartChoiceOpen {
 }
 function Test-YumSavedKeepShown {
     # Q-153: "Keep", saved by a version before 5.29.3, about a service or program that isn't running now. Does anything but its own
-    # word show it: a part of Windows, a valid signature, or being the maker's or the guide's program it says it is?
+    # word show it: a part of Windows, or a valid signature, and by its maker when it's named like a program from the guide?
     param($Saved,[hashtable]$ServiceNames=@{})
     $g={param([string]$p) if($null -ne $Saved.PSObject.Properties[$p]){[string]$Saved.$p}else{''} }
     if(Get-YumSavedPartReason -Saved $Saved -ServiceNames $ServiceNames){ return $true }
@@ -479,7 +478,7 @@ function Test-YumSavedKeepShown {
     $claim=Get-YumPartClaim -Name $name -Path $file -Company $by -Signature ([string]$proof.Status) -Signer ([string]$proof.By)
     if($claim.Proven -and $claim.Kind -in 'Security','Hardware'){ return $true }
     $known=Get-YumKnownApp -Name $(if($svc){$svc}else{$name}) -Path $(if($svc){$name}else{$path}) -Publisher $by   # as in the scan: signed by somebody else isn't enough
-    if($null -ne $known -and ($known.Risk -eq 'Protected' -or $known.Advice -eq 'Keep')){ return [bool](Test-YumKnownAppShown -Label $known.Label -Path $file -Signature ([string]$proof.Status) -Signer ([string]$proof.By)) }
+    if($null -ne $known -and ($known.Risk -eq 'Protected' -or $known.Advice -eq 'Keep')){ return [bool](Test-YumKnownAppShown -Label $known.Label -Signature ([string]$proof.Status) -Signer ([string]$proof.By)) }
     return [bool](Test-YumFileIdentified -Path $file -Status ([string]$proof.Status))
 }
 function Repair-YumSavedPart {

@@ -154,7 +154,8 @@ try{
         @($guide,'D:\x\a.exe','',$true,'','Careful','named like the guide''s, not signed'),
         @($guide,'D:\x\a.exe','',$true,'ASUSTeK COMPUTER INC.','Keep','the same, signed by the maker'),
         @($guide,'D:\x\a.exe','',$true,'Somebody Else Ltd','Careful','the same, signed by somebody else'),
-        @($guide,"$pf\Maker\a.exe",'',$true,'','Keep','the same, in Program Files, as for running programs'),
+        @($guide,"$pf\Maker\a.exe",'',$true,'','Careful','the same, in Program Files: a setup program picks its folder itself'),
+        @($guide,"$pf\Maker\a.exe",'',$true,'ASUSTeK COMPUTER INC.','Keep','the same, in Program Files and signed by the maker'),
         @($guide,"$sys\svchost.exe -k x",'D:\x\a.dll',$true,'','Careful','the same inside svchost.exe: Microsoft''s signature there isn''t its own'),
         @($guide,"$sys\svchost.exe -k x",'?',$true,'','Careful','the same, and it hides its file'),
         @($guide,"$sys\cmd.exe /c D:\x\a.exe",'',$true,'','Careful','the same, started through cmd.exe'),
@@ -199,6 +200,12 @@ foreach($c in @(@('Game',$true,'Your call'),@('Game',$false,'Careful'),@('App',$
     $say=(Get-YumKindAdvice -Kind $c[0] -Name 'thing' -Path 'D:\x\thing.exe' -Company 'Somebody' -Signed $c[1]).Label; Assert-That ($say -eq $c[2]) ('What''s running, {0}, signed {1}: "{2}"' -f $c[0],$c[1],$say)
 }
 foreach($c in @(@('App','thing','Careful'),@('Background','AsusSoftwareManager','Careful'),@('Windows','thing','Keep'))){ $say=(Get-YumKindAdvice -Kind $c[0] -Name $c[1] -Path 'D:\x\thing.exe' -Company 'Somebody' -NotSigned $true).Label; Assert-That ($say -eq $c[2]) ('What''s running, {0}, its file not signed: "{1}"' -f $c[1],$say) }
+# Q-153: "Keep" needs the maker's signature here too; Program Files alone shows nothing.
+foreach($c in @(@('Hardware','voicemeeter',@{NotSigned=$true},'Careful'),@('Hardware','voicemeeter',@{Unread=$true},'Careful'),@('Hardware','voicemeeter',@{Signed=$true;Signer='Somebody Ltd'},'Careful'),@('Hardware','voicemeeter',@{Signed=$true;Signer='Vincent Burel'},'Keep'),
+    @('Hardware','lghub',@{Signed=$true;Signer='Somebody Ltd'},'Careful'),@('Hardware','lghub',@{Signed=$true;Signer='Logitech Inc'},'Keep'),@('Hardware','lghub',@{NotSigned=$true},'Careful'),@('Security','thing',@{NotSigned=$true},'Careful'),@('Windows','thing',@{Unread=$true},'Keep'))){
+    $a=$c[2]; $say=(Get-YumKindAdvice -Kind $c[0] -Name $c[1] -Path "$pf\Maker\$($c[1]).exe" -Company 'Somebody' @a).Label; Assert-That ($say -eq $c[3]) ('What''s running, {0} in Program Files, {1}: "{2}"' -f $c[1],(@($a.Keys) -join ' '),$say)
+}
+Assert-That ((Get-YumKindAdvice -Kind 'Security' -Name 'MsMpEng' -Path "$([Environment]::GetFolderPath('CommonApplicationData'))\Microsoft\Windows Defender\Platform\4\MsMpEng.exe" -Unread $true).Label -eq 'Keep') 'Defender''s own folder: Windows closes it to everybody.'
 # A Store package: Windows checked the whole package, its files often have no signature of their own.
 $store=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps\Some.App_1.0_x64__abcdefghjkmnp\app.exe'
 Assert-That ((Test-YumFileIdentified -Path 'D:\x\a.exe' -Status 'Valid') -and (Test-YumFileIdentified -Path $store -Status 'NotSigned')) 'Signed, or in a Store package: identified.'

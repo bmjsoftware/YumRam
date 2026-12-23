@@ -234,16 +234,21 @@ function Get-YumKindAdvice {
     # running program; specific well-known programs (VoiceMeeter, ASUS / HP extras...) use their own advice.
     # D-047, addendum 4: a game says "Your call" when its file is validly signed (-Signed), else "Careful"; nothing says "Turn off is
     # fine" by itself. -NotSigned: its file was read and nothing in it can be relied on, so its maker's name says nothing: "Careful".
-    param([string]$Kind,[string]$Name,[string]$Path='',[string]$Company='',[bool]$Signed=$false,[bool]$NotSigned=$false)
+    # Q-153: "Keep" as well. -Signer: a program named like one from the guide must be signed by that maker; its folder shows nothing.
+    # -Unread: its signature couldn't be read (a program can lock its own file). Windows' own parts are known by their folder.
+    param([string]$Kind,[string]$Name,[string]$Path='',[string]$Company='',[bool]$Signed=$false,[bool]$NotSigned=$false,[string]$Signer='',[bool]$Unread=$false)
     $k=$null;try{ if(Get-Command Get-YumKnownApp -ErrorAction SilentlyContinue){ $k=Get-YumKnownApp -Name $Name -Path $(if((Get-YumPartPlace -Path $Path).Place){$Path}else{''}) -Publisher $Company } }catch{}   # a folder anyone can make says nothing
+    $open=($Kind -ne 'Windows' -and ($NotSigned -or ($Unread -and -not (Get-YumPartPlace -Path $Path).Path.StartsWith($script:YumDefenderPlace,[StringComparison]::Ordinal))))
+    if($Signed -and $Signer -and $Kind -ne 'Windows'){ $m=Get-YumNameMeaning -Name $Name -Path $Path; if($null -ne $m -and $m.Label -and -not (Test-YumKnownAppShown -Label $m.Label -Signature 'Valid' -Signer $Signer)){ $open=$true } }
     if($Kind -eq 'Unknown'){ return [pscustomobject]@{Label='Careful';Color='#F87171'} }
     if($Kind -eq 'Game' -or ($null -ne $k -and $k.Advice -eq 'Game')){ if($Signed){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC'} }; return [pscustomobject]@{Label='Careful';Color='#F87171'} }
     if($null -ne $k -and $k.Label -notin @('ASUS software','HP software')){
         if($k.Advice -eq 'YourCall'){ if($NotSigned){ return [pscustomobject]@{Label='Careful';Color='#F87171'} }; return [pscustomobject]@{Label='Your call';Color='#7DD3FC'} }
+        if($open){ return [pscustomobject]@{Label='Careful';Color='#F87171'} }
         return [pscustomobject]@{Label='Keep';Color='#F9A8D4'}
     }
     switch($Kind){
-        {$_ -in @('Windows','Security','Hardware')} { return [pscustomobject]@{Label='Keep';Color='#F9A8D4'} }
+        {$_ -in @('Windows','Security','Hardware')} { if($open){ return [pscustomobject]@{Label='Careful';Color='#F87171'} }; return [pscustomobject]@{Label='Keep';Color='#F9A8D4'} }
         default { if($NotSigned){ return [pscustomobject]@{Label='Careful';Color='#F87171'} }; return [pscustomobject]@{Label='Your call';Color='#7DD3FC'} }
     }
 }
