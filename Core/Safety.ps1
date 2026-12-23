@@ -5,9 +5,8 @@
 function Get-YumProcessImagePath {
     # Where a running program's file is, '' = Windows doesn't say. Also works for programs with higher rights than YUMRAM.
     param([System.Diagnostics.Process]$Process)
-    # Process.Path asks for more rights than this and fails slowly, so it is no second try for an empty answer.
-    try{ return [string][YumRamProcActivity]::ImagePath($Process.Id) }catch{}
-    try{ return [string]$Process.Path }catch{ return '' }
+    # Process.Path asks for the right to read the program's memory, so it is never a second try for an empty answer.
+    try{ return [string][YumRamProcActivity]::ImagePath($Process.Id) }catch{ return '' }
 }
 
 function Test-YumNotWindowsProcess {
@@ -75,7 +74,7 @@ function Get-YumCandidateProcesses {
                 if(Test-YumProtectedProcess -Process $p -ForegroundPid $ForegroundPid -GamePid $GamePid){continue}
                 $ws=[int64]$p.WorkingSet64
                 if($ws -lt 100MB){continue}
-                $path='';try{$path=$p.MainModule.FileName}catch{}
+                $path='';try{$path=[string][YumRamProcActivity]::ImagePath($p.Id)}catch{}
                 if(Get-Command Get-YumCachedExecutableIdentity -ErrorAction SilentlyContinue){$identity=Get-YumCachedExecutableIdentity -Path $path -VerifySignature}else{$identity=Get-YumExecutableIdentity -Path $path -VerifySignature}
                 $memoryMB=[math]::Round($ws/1MB,0)
                 $cpu=0.0

@@ -146,12 +146,12 @@ function Get-YumScannerProcessRows {
     $serviceExe=@{}
     try{ foreach($sv in @(Get-CimInstance Win32_Service -ErrorAction Stop)){ $exe=([string]$sv.PathName) -replace '^[\"]*([^\"]+?\.exe).*$','$1'; if($exe -match '(?i)\.exe$'){ $b=[IO.Path]::GetFileNameWithoutExtension($exe).ToLowerInvariant(); if(-not $serviceExe.ContainsKey($b) -and $b -ne 'svchost'){ $serviceExe[$b]=$exe } } } }catch{}
     $pathOf=@{}
-    foreach($pp in @($processes | Select-Object -First $MaxItems)){ $f='';try{$f=$pp.MainModule.FileName}catch{}; if(-not $f){ $b=([string]$pp.ProcessName).ToLowerInvariant(); if($serviceExe.ContainsKey($b) -and (Test-Path -LiteralPath $serviceExe[$b] -PathType Leaf)){ $f=$serviceExe[$b] } }; $pathOf[[int]$pp.Id]=$f }
+    foreach($pp in @($processes | Select-Object -First $MaxItems)){ $f='';try{$f=[string][YumRamProcActivity]::ImagePath($pp.Id)}catch{}; if(-not $f){ $b=([string]$pp.ProcessName).ToLowerInvariant(); if($serviceExe.ContainsKey($b) -and (Test-Path -LiteralPath $serviceExe[$b] -PathType Leaf)){ $f=$serviceExe[$b] } }; $pathOf[[int]$pp.Id]=$f }
     try{ Initialize-YumScannerPublisherCache -Paths @($pathOf.Values) }catch{}
     foreach($p in $processes) {
         if($rows.Count -ge $MaxItems){break}
         try {
-            $path=''; if($pathOf.ContainsKey([int]$p.Id)){$path=[string]$pathOf[[int]$p.Id]}else{try{$path=$p.MainModule.FileName}catch{}}
+            $path=''; if($pathOf.ContainsKey([int]$p.Id)){$path=[string]$pathOf[[int]$p.Id]}else{try{$path=[string][YumRamProcActivity]::ImagePath($p.Id)}catch{}}
             $meta=Get-YumScannerPublisherInfo -Path $path
             $cpu=0.0
             $cpuTimeSeconds=0.0

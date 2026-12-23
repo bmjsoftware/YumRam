@@ -802,7 +802,7 @@ function Find-YumProgramLeftovers {
     $twinNote='another copy of it is still installed and may use this - look first'
     $forced=($Program.PSObject.Properties['Forced'] -and [bool]$Program.Forced)
     $progRoots=@(Get-YumProgramRoots)
-    $running=@(); try{ $running=@(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { try{ ([string]$_.Path).ToLowerInvariant() }catch{} } | Where-Object { $_ }) }catch{}
+    $running=@(); try{ $running=@(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { try{ ([string][YumRamProcActivity]::ImagePath($_.Id)).ToLowerInvariant() }catch{} } | Where-Object { $_ }) }catch{}
     $forbidden=@(Get-YumLeftoverForbiddenFolders)
     $addFolder={ param([string]$Path,[string]$Why)
         try{
@@ -1166,7 +1166,7 @@ function Find-YumOrphanLeftovers {
     }
     foreach($p in @($Registered)){ & $addUsed $p }
     foreach($t in $tasks){ & $addUsed $t.File }; foreach($r in $runs){ & $addUsed $r.File }
-    try{ foreach($pr in @(Get-Process -ErrorAction SilentlyContinue)){ try{ & $addUsed ([string]$pr.Path) }catch{} } }catch{}
+    try{ foreach($pr in @(Get-Process -ErrorAction SilentlyContinue)){ try{ & $addUsed ([string][YumRamProcActivity]::ImagePath($pr.Id)) }catch{} } }catch{}
     # Programs YUMRAM uninstalled before (uninstall-history.txt): a folder with that name is surely theirs.
     # 5.28.6 (GitHub #37): with the time of the newest uninstall, so a folder that changed after it (the program came
     # back) is no longer treated as "left by a program that was uninstalled".
@@ -1388,7 +1388,7 @@ function Remove-YumProgramLeftovers {
     $used=@(); $running=@(); $forbidden=@(Get-YumLeftoverForbiddenFolders)
     if(@($Items | Where-Object { [string]$_.Type -eq 'Folder' }).Count){
         $used=@(Get-YumLeftoverUsedFolders -Except $Program -Programs $OtherPrograms)
-        try{ $running=@(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { try{ ([string]$_.Path).ToLowerInvariant() }catch{} } | Where-Object { $_ }) }catch{}
+        try{ $running=@(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { try{ ([string][YumRamProcActivity]::ImagePath($_.Id)).ToLowerInvariant() }catch{} } | Where-Object { $_ }) }catch{}
     }
     foreach($it in @($Items)){
         $ok=$false;$why=''

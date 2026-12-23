@@ -1102,7 +1102,7 @@ function Get-YumAppOpenState {
     $dirs=@(Get-YumAppFolders -Name $Name -Entries $Entries); if(-not $dirs.Count){ return 'Unknown' }
     if(-not $PSBoundParameters.ContainsKey('Running')){
         $Running=@(foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){
-            $path=''; $title=''; $sid=0; try{ $path=[string]$p.Path }catch{}; try{ $sid=[int]$p.SessionId }catch{}
+            $path=''; $title=''; $sid=0; try{ $path=[string][YumRamProcActivity]::ImagePath($p.Id) }catch{}; try{ $sid=[int]$p.SessionId }catch{}
             if($path){ try{ $title=[string][Diagnostics.FileVersionInfo]::GetVersionInfo($path).ProductName }catch{} }
             [pscustomobject]@{Name=[string]$p.ProcessName;Path=$path;Title=$title;Session=$sid} })
     }

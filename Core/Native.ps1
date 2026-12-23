@@ -14,9 +14,6 @@ using System.Runtime.InteropServices;
 
 public static class YumRamNative
 {
-    [DllImport("kernel32.dll", SetLastError=true)]
-    public static extern bool K32EmptyWorkingSet(IntPtr hProcess);
-
     [StructLayout(LayoutKind.Sequential)]
     public class MEMORYSTATUSEX
     {
@@ -198,6 +195,22 @@ public static class YumRamWorkingSet
     public static extern bool SetProcessWorkingSetSizeEx(IntPtr hProcess, UIntPtr min, UIntPtr max, uint flags);
     [DllImport("kernel32.dll", SetLastError=true)]
     public static extern bool GetProcessWorkingSetSizeEx(IntPtr hProcess, out UIntPtr min, out UIntPtr max, out uint flags);
+    [DllImport("kernel32.dll", SetLastError=true)] static extern bool K32EmptyWorkingSet(IntPtr hProcess);
+    [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    // 5.29.3 (D-042): a program is opened for trimming with SET_QUOTA (0x0100) and QUERY_LIMITED (0x1000) only. Process.Handle,
+    // used until now, asks for every right, reading the program's memory included. Both give 0, or Windows' error number.
+    public static int Limit(int pid, UIntPtr min, UIntPtr max, uint flags)
+    {
+        IntPtr h = OpenProcess(0x0100 | 0x1000, false, pid); if (h == IntPtr.Zero) return Error();
+        try { return SetProcessWorkingSetSizeEx(h, min, max, flags) ? 0 : Error(); } finally { CloseHandle(h); }
+    }
+    public static int Empty(int pid)
+    {
+        IntPtr h = OpenProcess(0x0100 | 0x1000, false, pid); if (h == IntPtr.Zero) return Error();
+        try { return K32EmptyWorkingSet(h) ? 0 : Error(); } finally { CloseHandle(h); }
+    }
+    static int Error() { int e = Marshal.GetLastWin32Error(); return e == 0 ? -1 : e; }
 }
 '@
 }
@@ -213,15 +226,13 @@ function Invoke-YumReduceWorkingSet {
         if ($before -lt 100MB) { return [pscustomobject]@{Success=$false;Before=$before;After=$before;Reduced=0;Win32Error=0;Reason='Below threshold'} }
         $keep=[math]::Max([int64]64MB,$before-$ReduceBytes)
         if ($keep -ge $before) { return [pscustomobject]@{Success=$false;Before=$before;After=$before;Reduced=0;Win32Error=0;Reason='Nothing to trim'} }
-        $h=$Process.Handle
         $min=[UIntPtr][uint64][math]::Min(16MB,[math]::Floor($keep/4))
         # Soft limits only: QUOTA_LIMITS_HARDWS_MIN_DISABLE (0x2) | QUOTA_LIMITS_HARDWS_MAX_DISABLE (0x8).
         # Measured: Windows trims to exactly the new maximum (2,014 -> 1,314 MB asked 1,314) and the program
         # may grow past it again. Do NOT "restore" the old sizes: the default maximum is ~1.4 MB, and setting
         # it back emptied the whole working set in testing.
-        $ok=[YumRamWorkingSet]::SetProcessWorkingSetSizeEx($h,$min,[UIntPtr][uint64]$keep,[uint32]10)
-        $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
-        if (-not $ok) { return [pscustomobject]@{Success=$false;Before=$before;After=$before;Reduced=0;Win32Error=$code;Reason='Windows didn''t allow this one.'} }   # 5.28.8: the Win32 code stays in Win32Error, not on screen
+        $code=[YumRamWorkingSet]::Limit($Process.Id,$min,[UIntPtr][uint64]$keep,[uint32]10)
+        if ($code -ne 0) { return [pscustomobject]@{Success=$false;Before=$before;After=$before;Reduced=0;Win32Error=$code;Reason='Windows didn''t allow this one.'} }   # 5.28.8: the Win32 code stays in Win32Error, not on screen
         $Process.Refresh()
         $after=[int64]$Process.WorkingSet64
         return [pscustomobject]@{Success=$true;Before=$before;After=$after;Reduced=[math]::Max([int64]0,$before-$after);Win32Error=0;Reason='Partly trimmed'}
@@ -235,10 +246,8 @@ function Invoke-YumEmptyWorkingSet {
     try {
         $before=[int64]$Process.WorkingSet64
         if ($before -lt 100MB) { return [pscustomobject]@{Success=$false;Before=$before;After=$before;Reduced=0;Win32Error=0;Reason='Below threshold'} }
-        $handle=$Process.Handle
-        $ok=[YumRamNative]::K32EmptyWorkingSet($handle)
-        if (-not $ok) {
-            $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        $code=[YumRamWorkingSet]::Empty($Process.Id)
+        if ($code -ne 0) {
             return [pscustomobject]@{Success=$false;Before=$before;After=$before;Reduced=0;Win32Error=$code;Reason='K32EmptyWorkingSet failed'}
         }
         $Process.Refresh()

@@ -556,7 +556,7 @@ function Invoke-YumCpuBalanceTick {
         if([int]$hot[$id] -lt $cfg.HotSeconds){continue}
         $p=$byId[$id]
         $prio='';try{$prio=[string]$p.PriorityClass}catch{continue}   # access denied -> not ours to change
-        $path='';try{$path=[string]$p.Path}catch{}
+        $path='';try{$path=[string][YumRamProcActivity]::ImagePath($id)}catch{}
         $sess=0;try{$sess=[int]$p.SessionId}catch{}
         $why=Test-YumCpuBalanceEligible -P ([pscustomobject]@{Name=$p.ProcessName;Id=$id;SessionId=$sess;Priority=$prio;Path=$path}) -ForegroundPid $fgPid -ForegroundName $fgName -GamePid $protectPid -Settings $cfg
         if($why){continue}

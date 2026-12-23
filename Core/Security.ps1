@@ -1012,8 +1012,8 @@ function Get-YumNetworkExposure {
             $p=$null; try{ $p=Get-Process -Id $c.OwningProcess -ErrorAction Stop }catch{}
             $n=if($p){$p.ProcessName}else{'pid '+$c.OwningProcess}
             if($windows -contains $n.ToLowerInvariant()){ continue }
-            $path=''; try{ $path=[string]$p.Path }catch{}
-            if(-not $by.ContainsKey($n)){ $by[$n]=[pscustomobject]@{Name=$n;Path=$path;Ports=New-Object System.Collections.Generic.List[int];Company=$(try{[string]$p.Company}catch{''})} }
+            $path=''; try{ $path=[string][YumRamProcActivity]::ImagePath($c.OwningProcess) }catch{}
+            if(-not $by.ContainsKey($n)){ $by[$n]=[pscustomobject]@{Name=$n;Path=$path;Ports=New-Object System.Collections.Generic.List[int];Company=$(try{[string][Diagnostics.FileVersionInfo]::GetVersionInfo($path).CompanyName}catch{''})} }
             if(-not $by[$n].Ports.Contains([int]$c.LocalPort)){ [void]$by[$n].Ports.Add([int]$c.LocalPort) }
         }
     }catch{ return $null }

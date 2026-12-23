@@ -3010,16 +3010,44 @@ namespace YumScan
         // ---- memory of running programs (5.27.9)
         // Malware that never touches the disk, or unpacks itself only once it runs, is visible in the program's memory.
         // Only code nobody loaded from a file is read: private, executable memory (where injected and unpacked code
-        // lives). The rules run on it; the heuristics do not (they judge files). Programs of this user only - read-only.
+        // lives). The rules run on it; the heuristics do not (they judge files). Read-only.
+        // 5.29.3 (Q-121, D-042): only programs of the account YUMRAM runs in. Windows' sign-in program (lsass), everything
+        // Windows marks as protected and programs of other accounts are never opened for reading; when Windows gives no
+        // answer about a program, it is left out too. The look before that asks for QUERY_LIMITED (0x1000) only.
         public int MaxMemoryRegionBytes = 16 * 1024 * 1024;
         public long MaxMemoryPerProcess = 64L * 1024 * 1024;
+        // The rule itself, without a program, so a test can go through every case. protection = Windows' own number for it.
+        public static bool MemoryAllowed(string file, long protection, string owner, string self)
+        {
+            if (string.IsNullOrEmpty(file) || string.IsNullOrEmpty(owner) || string.IsNullOrEmpty(self)) return false;
+            string n; try { n = Path.GetFileNameWithoutExtension(file).Trim(); } catch (ArgumentException) { return false; }
+            if (n.Length == 0 || n.StartsWith("lsass", StringComparison.OrdinalIgnoreCase) || n.StartsWith("lsaiso", StringComparison.OrdinalIgnoreCase)) return false;
+            if (protection != MemNative.NotProtected) return false;
+            if (self == "S-1-5-18" || self == "S-1-5-19" || self == "S-1-5-20") return false;   // as Windows itself, "the same account" would be Windows' own programs
+            return string.Equals(owner, self, StringComparison.Ordinal);
+        }
+        // Is this running program one whose memory a scan may read? Asks with the small right only.
+        public static bool MemoryAllowed(int pid)
+        {
+            IntPtr q = MemNative.OpenProcess(0x1000, false, pid); if (q == IntPtr.Zero) return false;
+            try { return MemoryAllowed(q); } finally { MemNative.CloseHandle(q); }
+        }
+        static bool MemoryAllowed(IntPtr q)
+        {
+            try { return MemoryAllowed(MemNative.ImagePath(q), MemNative.Protection(q), MemNative.Owner(q), MemNative.Self()); } catch (Exception) { return false; }
+        }
         public List<ScanHit> ScanProcessMemory(int pid, string label)
         {
             var hits = new List<ScanHit>();
-            IntPtr h = MemNative.OpenProcess(0x0400 | 0x0010, false, pid);   // query + read
-            if (h == IntPtr.Zero) return hits;
+            // This handle stays open until the end: as long as it does, Windows can't give the number to another program.
+            IntPtr q = MemNative.OpenProcess(0x1000, false, pid);
+            if (q == IntPtr.Zero) { MemoryLeftAlone++; return hits; }
+            IntPtr h = IntPtr.Zero;
             try
             {
+                if (MemoryAllowed(q)) h = MemNative.OpenProcess(0x0400 | 0x0010, false, pid);   // query + read: the only place that asks for it
+                if (h == IntPtr.Zero) { MemoryLeftAlone++; return hits; }
+                MemoryProcesses++;
                 // Regions are joined into one block per program (a browser has thousands of small code regions, and each
                 // separate pass costs a walk over every rule - 57 s for a PC); a region that starts with a program header
                 // (an injected program) is also checked on its own, so rules about "the file starts with MZ" still work.
@@ -3058,11 +3086,11 @@ namespace YumScan
                 }
             }
             catch (Exception) { }
-            finally { MemNative.CloseHandle(h); }
+            finally { if (h != IntPtr.Zero) MemNative.CloseHandle(h); MemNative.CloseHandle(q); }
             return hits;
         }
 
-        // Every program running now (but YUMRAM itself). Shared: Phase / Current / Cancel as in ScanTree; returns the finds.
+        // Every program of this account running now (but YUMRAM itself). Shared: Phase / Current / Cancel as in ScanTree; returns the finds.
         public List<ScanHit> ScanMemory(System.Collections.Hashtable shared)
         {
             var all = new List<ScanHit>(); int self = System.Diagnostics.Process.GetCurrentProcess().Id;
@@ -3072,17 +3100,16 @@ namespace YumScan
                 {
                     if (shared != null) { object c = shared["Cancel"]; if (c is bool && (bool)c) break; }
                     if (p.Id <= 4 || p.Id == self) continue;
-                    string exe = ""; try { exe = p.MainModule.FileName; } catch (Exception) { exe = p.ProcessName + ".exe"; }
+                    string exe = MemNative.ImagePath(p.Id); if (exe.Length == 0) exe = p.ProcessName + ".exe";
                     if (shared != null) shared["Current"] = exe;
                     all.AddRange(ScanProcessMemory(p.Id, exe + ">memory (PID " + p.Id + ")"));
-                    MemoryProcesses++;
                 }
                 catch (Exception) { }
                 finally { p.Dispose(); }
             }
             return all;
         }
-        public int MemoryProcesses; public long MemoryBytes;
+        public int MemoryProcesses, MemoryLeftAlone; public long MemoryBytes;
 
         static string Hex(byte[] b) { var sb = new StringBuilder(b.Length * 2); foreach (byte x in b) sb.Append(x.ToString("x2")); return sb.ToString(); }
 
@@ -3835,5 +3862,22 @@ namespace YumScan
         [System.Runtime.InteropServices.DllImport("kernel32.dll")] internal static extern bool CloseHandle(IntPtr h);
         [System.Runtime.InteropServices.DllImport("kernel32.dll")] internal static extern IntPtr VirtualQueryEx(IntPtr h, IntPtr addr, out MBI info, IntPtr size);
         [System.Runtime.InteropServices.DllImport("kernel32.dll")] internal static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
+        // Everything below works with PROCESS_QUERY_LIMITED_INFORMATION (0x1000).
+        internal const long NotProtected = 0xFFFFFFFE;   // PROTECTION_LEVEL_NONE
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr h, int f, StringBuilder s, ref int n);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GetProcessInformation(IntPtr h, int cls, out uint info, int size);
+        [System.Runtime.InteropServices.DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr h, int access, out IntPtr token);
+        internal static string ImagePath(IntPtr h) { var s = new StringBuilder(1024); int n = s.Capacity; return QueryFullProcessImageNameW(h, 0, s, ref n) ? s.ToString() : ""; }
+        internal static string ImagePath(int pid) { IntPtr h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return ""; try { return ImagePath(h); } finally { CloseHandle(h); } }
+        // Windows' own number for the protection of a program (ProcessProtectionLevelInfo = 7); -1 = no answer.
+        internal static long Protection(IntPtr h) { uint v; return GetProcessInformation(h, 7, out v, 4) ? (long)v : -1; }
+        internal static string Owner(IntPtr h)
+        {
+            IntPtr t; if (!OpenProcessToken(h, 0x0008, out t)) return "";   // TOKEN_QUERY
+            try { using (var id = new System.Security.Principal.WindowsIdentity(t)) return id.User == null ? "" : id.User.Value; }
+            catch (Exception) { return ""; }
+            finally { CloseHandle(t); }
+        }
+        internal static string Self() { using (var id = System.Security.Principal.WindowsIdentity.GetCurrent()) return id.User == null ? "" : id.User.Value; }
     }
 }

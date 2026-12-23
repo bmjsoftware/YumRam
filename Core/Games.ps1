@@ -303,7 +303,7 @@ function Set-YumGameGpuPreference {
 function Get-YumGameExePath {
     param([int]$ProcessId)
     try{ $p=[string](Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $ProcessId) -ErrorAction Stop).ExecutablePath; if($p){ return $p } }catch{}
-    try{ return [string](Get-Process -Id $ProcessId -ErrorAction Stop).MainModule.FileName }catch{}
+    try{ return [string][YumRamProcActivity]::ImagePath($ProcessId) }catch{}
     return ''
 }
 

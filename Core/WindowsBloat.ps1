@@ -499,9 +499,9 @@ function Get-YumIdleProcesses {
     foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){
         try{
             if($p.Id -le 4 -or $p.ProcessName -match $skip){ continue }
-            $path=[string]$p.Path; if(-not $path -or $path.StartsWith($env:windir,[StringComparison]::OrdinalIgnoreCase)){ continue }
+            $path=[string][YumRamProcActivity]::ImagePath($p.Id); if(-not $path -or $path.StartsWith($env:windir,[StringComparison]::OrdinalIgnoreCase)){ continue }
             $n=$p.ProcessName.ToLowerInvariant()
-            if(-not $groups.ContainsKey($n)){ $groups[$n]=@{Name=$p.ProcessName;Path=$path;Company=$(try{[string]$p.Company}catch{''});Window=$false;Cpu=0.0;Age=0.0;Bytes=[int64]0;Count=0} }
+            if(-not $groups.ContainsKey($n)){ $groups[$n]=@{Name=$p.ProcessName;Path=$path;Company=$(try{[string][Diagnostics.FileVersionInfo]::GetVersionInfo($path).CompanyName}catch{''});Window=$false;Cpu=0.0;Age=0.0;Bytes=[int64]0;Count=0} }
             $g=$groups[$n]; $g.Count++
             if($p.MainWindowHandle -ne [IntPtr]::Zero){ $g.Window=$true }
             $g.Bytes+=[int64]$p.WorkingSet64; $g.Cpu+=$p.TotalProcessorTime.TotalSeconds; $g.Age=[math]::Max($g.Age,($now-$p.StartTime).TotalSeconds)

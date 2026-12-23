@@ -6,7 +6,7 @@
 # a YARA-language rule engine and zip archives - no ClamAV, no YARA library, no Microsoft Defender. Rules: YUMRAM's own
 # (Core\Rules) plus the daily-built YUMRAM threat database (<settings>\threat-db). 5.27.8: the only scanner - ClamAV is
 # no longer used (user: "it should just be our antivirus").
-# 5.27.9: a Quick scan also reads the memory of the programs running now (ScanMemory).
+# 5.27.9: a Quick scan also reads the memory of the programs running now (ScanMemory); 5.29.3: only of this account's own programs.
 
 $script:YumScanEngine=$null; $script:YumScanEngineStamp=''
 
@@ -261,10 +261,10 @@ function Invoke-YumOwnScan {
     $e.ScanTree([string[]]$Targets,$Shared,[string[]]$exclude)
     if($cleanFile){ try{ $e.SaveCleanCache($cleanFile) }catch{} }
     # 5.27.9: a Quick scan also reads the memory of the programs running now (code that never touched the disk).
-    $memCount=0
+    $memCount=0; $memLeft=0
     if($Memory -and -not $Shared['Cancel']){
         $Shared.Phase='Checking the programs running now (memory)…'
-        $m0=$e.MemoryProcesses; $mem=@($e.ScanMemory($Shared)); $memCount=$e.MemoryProcesses-$m0
+        $m0=$e.MemoryProcesses; $l0=$e.MemoryLeftAlone; $mem=@($e.ScanMemory($Shared)); $memCount=$e.MemoryProcesses-$m0; $memLeft=$e.MemoryLeftAlone-$l0
         foreach($h in $mem){ [void]$Shared.Found.Add($h) }
     }
     $partly=[int]($e.RegexBudgetHits-$budget0)
@@ -281,7 +281,7 @@ function Invoke-YumOwnScan {
     try{
         $log=Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'
         $lines=@(('YUMRAM scan {0:u} - engine: {1:N0} rules, {2:N0} hashes' -f (Get-Date),$e.RuleCount,$e.HashCount),('Scanned: '+($Targets -join '; ')),('Files: {0:N0}, found: {1}, unreadable: {2}, skipped (empty or over 200 MB): {3}, unchanged since checked clean: {5:N0}, {4:N1} s' -f [int]$Shared.Files,$found.Count,$e.Errors,$e.Skipped,$sw.Elapsed.TotalSeconds,$e.CleanSkipped))
-        if($memCount){ $lines+=('Memory of {0:N0} running programs checked.' -f $memCount) }
+        if($memCount -or $memLeft){ $lines+=('Memory of {0:N0} of your running programs checked. {1:N0} left alone: Windows'' own, protected ones, other accounts'' and those Windows said nothing about.' -f $memCount,$memLeft) }
         # 5.28.9 (#59): after a threat-database update, files checked clean before are only checked against what is new.
         try{ if($e.DeltaChecked -or $e.HashOnlyChecked -or $e.FullRechecked){ $lines+=('Checked clean before, so only checked against the threat database''s new rules ({3:N0}) and hashes: {0:N0} file(s); only against its new hashes: {1:N0}; in full again: {2:N0}.' -f $e.DeltaChecked,$e.HashOnlyChecked,$e.FullRechecked,$e.DeltaRuleCount) } }catch{}
         # 5.28.8 (#59): where the time went, summed over all workers - for support and speed work.
@@ -420,7 +420,7 @@ function Stop-YumMemoryFindProcess {
     param([int]$ProcessId,[string]$ExePath)
     if($ProcessId -le 4 -or $ProcessId -eq $PID){ return [pscustomobject]@{Success=$false;Message='YUMRAM does not end that one.'} }
     $p=$null; try{ $p=Get-Process -Id $ProcessId -ErrorAction Stop }catch{ return [pscustomobject]@{Success=$true;Message='That program has already closed.'} }
-    $now=''; try{ $now=[string]$p.MainModule.FileName }catch{ $now=[string]$p.ProcessName+'.exe' }
+    $now=''; try{ $now=[string][YumRamProcActivity]::ImagePath($p.Id) }catch{}; if(-not $now){ $now=[string]$p.ProcessName+'.exe' }
     if($ExePath -and $now -and -not [string]::Equals($now,$ExePath,[StringComparison]::OrdinalIgnoreCase) -and -not [string]::Equals([IO.Path]::GetFileName($now),[IO.Path]::GetFileName($ExePath),[StringComparison]::OrdinalIgnoreCase)){
         return [pscustomobject]@{Success=$true;Message='That program has already closed (another one has its number now, so it was left alone).'}
     }

@@ -26,7 +26,7 @@ function Remove-YumOldClamAv {
     # can still be restored or deleted on the Security page.
     $info=Get-YumOldClamAvInfo
     if($null -eq $info){ return [pscustomobject]@{Success=$true;Message='ClamAV is already removed.'} }
-    $busy=@(Get-Process -Name clamscan,freshclam,clamd -ErrorAction SilentlyContinue | Where-Object { try{ $_.Path -and $_.Path.StartsWith($script:Yum.ConfigDirectory,[StringComparison]::OrdinalIgnoreCase) }catch{ $false } })
+    $busy=@(Get-Process -Name clamscan,freshclam,clamd -ErrorAction SilentlyContinue | Where-Object { try{ ([string][YumRamProcActivity]::ImagePath($_.Id)).StartsWith($script:Yum.ConfigDirectory,[StringComparison]::OrdinalIgnoreCase) }catch{ $false } })
     if($busy.Count){ return [pscustomobject]@{Success=$false;Message='ClamAV is still running a scan or an update - try again in a minute.'} }
     foreach($p in $info.Folders){ Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
     # state.json stays: it also records the threat database's updates.
@@ -420,7 +420,7 @@ function Get-YumAutorunFiles {
     foreach($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run','HKLM:\Software\Microsoft\Windows\CurrentVersion\Run','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run','HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce','HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce'){
         try{ foreach($pr in @((Get-ItemProperty -LiteralPath $k -ErrorAction Stop).PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' })){ & $put (Get-YumCommandFile ([string]$pr.Value)) } }catch{}
     }
-    try{ foreach($pp in @([Diagnostics.Process]::GetProcesses())){ try{ & $put $pp.MainModule.FileName }catch{} finally{ $pp.Dispose() } } }catch{}
+    try{ foreach($pp in @([Diagnostics.Process]::GetProcesses())){ try{ & $put ([string][YumRamProcActivity]::ImagePath($pp.Id)) }catch{} finally{ $pp.Dispose() } } }catch{}
     try{
         $svc=New-Object -ComObject Schedule.Service; $svc.Connect()
         $folders=New-Object System.Collections.Generic.Queue[object]; $folders.Enqueue($svc.GetFolder('\'))

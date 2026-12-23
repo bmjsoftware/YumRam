@@ -109,7 +109,7 @@ function Get-YumReclaimLearningKey {
     param([Parameter(Mandatory=$true)]$Process)
     $name='';$path=''
     try{$name=[string]$Process.ProcessName}catch{}
-    try{$path=[string]$Process.MainModule.FileName}catch{}
+    try{$path=[string][YumRamProcActivity]::ImagePath($Process.Id)}catch{}
     $norm=('process|{0}|{1}' -f $name.Trim().ToLowerInvariant(),$path.Trim().ToLowerInvariant())
     $sha=[Security.Cryptography.SHA256]::Create()
     try{return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($norm))).Replace('-','')).ToLowerInvariant()}finally{$sha.Dispose()}
@@ -275,7 +275,7 @@ function Get-YumFastReclaimCandidates {
                 $manual=''
                 try {
                     if(Get-Command Get-YumManualOrganization -ErrorAction SilentlyContinue){
-                        $path='';try{$path=$p.MainModule.FileName}catch{}
+                        $path='';try{$path=[string][YumRamProcActivity]::ImagePath($p.Id)}catch{}
                         $item=[pscustomobject]@{Name=$p.ProcessName;Path=$path;Publisher='';FileHash='';SignerThumbprint=''}
                         $org=Get-YumManualOrganization -Item $item
                         if($org){$manual=[string](Get-YumSafePropertyValue $org 'Category' '')}
@@ -289,7 +289,7 @@ function Get-YumFastReclaimCandidates {
                 # 5.29.3 (Q-120): a program YUMRAM can't look at is left alone. Until now only Game preparation did that (5.28.4, #12).
                 if([string]::IsNullOrWhiteSpace($manual)){
                     try {
-                        if(-not $path){try{$path=$p.MainModule.FileName}catch{}}
+                        if(-not $path){try{$path=[string][YumRamProcActivity]::ImagePath($p.Id)}catch{}}
                         $identity=if(Get-Command Get-YumCachedExecutableIdentity -ErrorAction SilentlyContinue){Get-YumCachedExecutableIdentity -Path $path -VerifySignature}else{$null}
                         $cls=Get-YumIntelligenceClassification -Process $p -Identity $identity -ForegroundPid $ForegroundPid -GamePid $GamePid -Cpu $cpu -MemoryMB ([math]::Round($wsMB))
                         if([string]$cls.Risk -in @('Protected','Unknown')){continue}
@@ -415,6 +415,8 @@ public static class YumRamProcActivity {
         try { long c, e, k, u; if (!GetProcessTimes(h, out c, out e, out k, out u)) return null; IO io; long b = -1; if (GetProcessIoCounters(h, out io)) b = (long)(io.RB + io.WB); return new long[] { c, k + u, b }; }
         finally { CloseHandle(h); }
     }
+    // 5.29.3 (Q-121, D-042): THE way to ask where a running program's file is. Process.MainModule, .Path and .Company ask for
+    // the right to read the program's memory (0x0410), Process.Handle for every right; Tests\ProcessRightsTest.ps1 fails on those.
     public static string ImagePath(int pid) {
         IntPtr h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return "";
         try { var s = new StringBuilder(1024); int n = s.Capacity; return QueryFullProcessImageNameW(h, 0, s, ref n) ? s.ToString() : ""; }

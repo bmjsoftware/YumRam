@@ -63,7 +63,7 @@ function Start-YumStartupExtras {
         foreach($m in 'Core\Logging.ps1','Core\Native.ps1','Core\Startup.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Shared
         $byPath=@{}
-        foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){ $path=$null;try{$path=$p.Path}catch{}; if([string]::IsNullOrWhiteSpace($path)){continue}; $k=$path.ToLowerInvariant(); if(-not $byPath.ContainsKey($k)){$byPath[$k]=[pscustomobject]@{Bytes=[int64]0;Count=0}}; $byPath[$k].Bytes+=[int64]$p.WorkingSet64;$byPath[$k].Count++ }
+        foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){ $path='';try{$path=[string][YumRamProcActivity]::ImagePath($p.Id)}catch{}; if([string]::IsNullOrWhiteSpace($path)){continue}; $k=$path.ToLowerInvariant(); if(-not $byPath.ContainsKey($k)){$byPath[$k]=[pscustomobject]@{Bytes=[int64]0;Count=0}}; $byPath[$k].Bytes+=[int64]$p.WorkingSet64;$byPath[$k].Count++ }
         $no=New-Object Collections.Generic.List[string]; $a=@(); $b=@()
         try{ $a=@(Get-YumStoreStartupTasks -ByPath $byPath) }catch{ $no.Add('Store apps') }
         try{ $b=@(Get-YumSignInTasks -ByPath $byPath -Unread $no) }catch{ $no.Add('scheduled tasks') }

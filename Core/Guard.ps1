@@ -179,7 +179,6 @@ function Invoke-YumGuardTick {
             if($first -or $known.ContainsKey($id) -or $id -le 4){ continue }
             $path=Get-YumGuardProgramPath -Id $id
             if($wait){ if($path -and $script:Yum['GuardWaitPrograms'].Count -lt 500){ $script:Yum['GuardWaitPrograms'][$path]=$id }; continue }   # a game is played: only noted, checked afterwards
-            if(-not $path){ try{ $path=$p.MainModule.FileName }catch{} }
             if(-not $path){ continue }
             $script:Yum.GuardChecked=[int]$script:Yum.GuardChecked+1
             $v=Test-YumGuardFile -Path $path

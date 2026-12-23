@@ -963,7 +963,7 @@ function Invoke-YumSecurityAction {
                 if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
                 # Stop only the process that still runs this exact file (a reused process id is left alone).
                 foreach($p in @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -eq [int]$g.ProcessId -or $_.ProcessName -eq [IO.Path]::GetFileNameWithoutExtension($f) })){
-                    try{ if([string]$p.MainModule.FileName -eq $f){ $p.Kill(); [void]$p.WaitForExit(3000) } }catch{}
+                    try{ if([string][YumRamProcActivity]::ImagePath($p.Id) -eq $f){ $p.Kill(); [void]$p.WaitForExit(3000) } }catch{}
                 }
                 $gs=''; if($g.PSObject.Properties['Sha256']){ $gs=[string]$g.Sha256 }   # 5.28.4 (#15): only the exact file Guard flagged
                 # 5.28.6 (GitHub #38): the file is checked and moved in the background (Start-YumFileWork).

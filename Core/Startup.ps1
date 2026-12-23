@@ -151,7 +151,7 @@ function Get-YumStartupApps {
     $byPath=@{}
     try{
         foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){
-            $path=$null;try{$path=$p.Path}catch{}
+            $path='';try{$path=[string][YumRamProcActivity]::ImagePath($p.Id)}catch{}
             if([string]::IsNullOrWhiteSpace($path)){continue}
             $key=$path.ToLowerInvariant()
             if(-not $byPath.ContainsKey($key)){$byPath[$key]=[pscustomobject]@{Bytes=[int64]0;Count=0}}

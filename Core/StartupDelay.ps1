@@ -255,7 +255,7 @@ function Start-YumDelayedApp {
             $same=if([string]$Item.Signer){ [string]$id.Signer -eq [string]$Item.Signer }else{ [string]$id.Sha256 -eq [string]$Item.Sha256 }
             if(-not $same){ & $giveBack 'the program file is not the same one as when Start later was chosen'; return }
         }
-        $running=$false; try{ if([string]$Item.ExePath){ $running=(@(Get-Process -ErrorAction SilentlyContinue | Where-Object { try{ [string]$_.Path -ieq [string]$Item.ExePath }catch{ $false } }).Count -gt 0) } }catch{}
+        $running=$false; try{ if([string]$Item.ExePath){ $running=(@(Get-Process -ErrorAction SilentlyContinue | Where-Object { try{ [string][YumRamProcActivity]::ImagePath($_.Id) -ieq [string]$Item.ExePath }catch{ $false } }).Count -gt 0) } }catch{}
         if($running){ return }
         $wd=$null; try{ if([IO.File]::Exists($file)){ $wd=[IO.Path]::GetDirectoryName($file) } }catch{}
         if(Test-YumIsElevated){

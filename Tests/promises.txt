@@ -93,6 +93,7 @@ no promise | Core/WindowsBloat.ps1 | Starts with Windows even if you never use o
 PromiseNetworkTest | Core/WireGuard.ps1 | YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent.
 VpnAdminSafetyTest | Core/WireGuard.ps1 | YUMRAM's folder in ProgramData was made by another program and could not be made safe, so nothing was done.
 VirusTotalTest | Core/YumScan.ps1 | Too big to check (over 200 MB) - not read, never called clean:
+ProcessRightsTest | Core/YumScan.ps1 | Windows' own, protected ones, other accounts' and those Windows said nothing about.
 QuarantineSafetyTest | Launcher/YumramLauncher.cs | , choose No and put it back on YUMRAM's Security page first.
 DnsUndoTest | Launcher/YumramLauncher.cs | To go back, choose No, open YUMRAM > Security, select the DNS line and press "Undo the DNS change" first.
 WindowsBloatTest | Launcher/YumramLauncher.cs | To turn them back on, choose No, open YUMRAM > Windows bloat and press Undo first.
@@ -215,6 +216,7 @@ Release58CpuBalanceTest | UI/Xaml/MainWindow.xaml | The app you are using and yo
 Release57StartupTest | UI/Xaml/MainWindow.xaml | see what they cost in RAM and turn them off safely.
 FileGuardTest | UI/Xaml/Security.xaml | Known malware goes straight to quarantine (you can put it back).
 PromisesKeptTest | UI/Xaml/Security.xaml | When the last scan is a week old, YUMRAM runs a quick scan in the background - only on mains power, never while you play.
+ProcessRightsTest | UI/Xaml/Security.xaml | Windows' own and protected programs and those of other accounts are left out, so harmful code that is only in their memory is not found.
 PromiseNetworkTest | UI/Xaml/Settings.xaml | Asks GitHub for the latest release; nothing about you or your PC is sent.
 GameDetectionOffTest | UI/Xaml/Settings.xaml | Never trim the active game
 PromiseMoreTest | UI/Xaml/Settings.xaml | Never while you play; your settings are kept.

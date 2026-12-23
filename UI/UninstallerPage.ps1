@@ -183,7 +183,7 @@ function Start-YumUninstallFlow {
     # 5.24.0: a program Windows does not list has no uninstaller - YUMRAM removes it itself (forced uninstall).
     if([string]$p.Kind -eq 'Unlisted'){
         $low=([string]$p.InstallLocation).TrimEnd('\').ToLowerInvariant()
-        $open=@(Get-Process -ErrorAction SilentlyContinue | Where-Object { try{ ([string]$_.Path).ToLowerInvariant().StartsWith($low+'\') }catch{ $false } })
+        $open=@(Get-Process -ErrorAction SilentlyContinue | Where-Object { try{ ([string][YumRamProcActivity]::ImagePath($_.Id)).ToLowerInvariant().StartsWith($low+'\') }catch{ $false } })
         if($open.Count){ [void][System.Windows.MessageBox]::Show($script:Yum.Window,("Close ""$($p.Name)"" first - it is running ($((@($open | ForEach-Object { $_.ProcessName } | Select-Object -Unique) -join ', '))). Also check the tray."),'YUMRAM - Remove program',[System.Windows.MessageBoxButton]::OK,[System.Windows.MessageBoxImage]::Information); return }
         $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Remove ""$($p.Name)""?`n`nIt is not in Windows' installed-programs list, so it has no uninstaller. YUMRAM looks for its folder ($($p.InstallLocation)), shortcuts and settings and shows them before removing anything. Files go to the Recycle Bin; registry keys are backed up."),'YUMRAM - Remove program (forced)',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
         if($ans -eq [System.Windows.MessageBoxResult]::OK){ Start-YumLeftoverSearch -State $State -Program $p }
@@ -323,7 +323,7 @@ function Start-YumForcedRemoval {
     param([hashtable]$State,$Program)
     $low=([string]$Program.InstallLocation).TrimEnd('\').ToLowerInvariant()
     if($low.Length -gt 3){
-        $open=@(Get-Process -ErrorAction SilentlyContinue | Where-Object { try{ ([string]$_.Path).ToLowerInvariant().StartsWith($low+'\') }catch{ $false } })
+        $open=@(Get-Process -ErrorAction SilentlyContinue | Where-Object { try{ ([string][YumRamProcActivity]::ImagePath($_.Id)).ToLowerInvariant().StartsWith($low+'\') }catch{ $false } })
         if($open.Count){ [void][System.Windows.MessageBox]::Show($script:Yum.Window,("Close ""$($Program.Name)"" first - it is running ($((@($open | ForEach-Object { $_.ProcessName } | Select-Object -Unique) -join ', ')))."),'YUMRAM - Remove program',[System.Windows.MessageBoxButton]::OK,[System.Windows.MessageBoxImage]::Information); return }
     }
     $c=$Program.PSObject.Copy(); $c | Add-Member -NotePropertyName Forced -NotePropertyValue $true -Force

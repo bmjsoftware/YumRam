@@ -234,6 +234,8 @@ try{
     Assert-That (@($t.ScanProcessMemory(999999,'gone')).Count -eq 0) 'A program that is gone is skipped.'
     $sw=[Diagnostics.Stopwatch]::StartNew(); $all=@($t.ScanMemory([hashtable]::Synchronized(@{Cancel=$false})))
     Assert-That (@($all | Where-Object { $_.Path -match "\(PID $PID\)" }).Count -eq 0) 'YUMRAM never checks its own memory.'
+    # 5.29.3 (Q-121, D-042): Windows' own, protected and other accounts' programs are counted as left alone, not as checked.
+    Assert-That ($t.MemoryLeftAlone -ge 5 -and @($all | Where-Object { $_.Path -match '\\(lsass|csrss|wininit|services|winlogon)\.exe' }).Count -eq 0) ('{0} programs were left alone.' -f $t.MemoryLeftAlone)
     $mine=@($all | Where-Object { $_.Path -match "\(PID $($cx.Id)\)" }); $refs=@($mine | Where-Object { $_.Threat -eq 'Ref' })
     Assert-That ($refs.Count -ge 1) ('The whole-PC memory check finds it too ({0} programs in {1:N1} s; {2} find(s) for it: {3}).' -f $t.MemoryProcesses,$sw.Elapsed.TotalSeconds,$mine.Count,(($mine | ForEach-Object { [string]$_.Threat }) -join ','))
 }finally{ foreach($c in $cx,$cd){ try{ $c.Kill() }catch{} } }

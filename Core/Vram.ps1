@@ -48,7 +48,7 @@ function Start-YumVramSampler {
                         if($v -lt 20MB){continue}
                         if([string]$k -notmatch '^pid_(\d+)_(luid_0x[0-9a-f]+_0x[0-9a-f]+)'){continue}
                         $procId=[int]$Matches[1]; $luid=$Matches[2].ToLowerInvariant()
-                        if(-not $names.ContainsKey($procId)){ $n='';$p='';try{ $pr=[Diagnostics.Process]::GetProcessById($procId); $n=$pr.ProcessName; try{$p=$pr.MainModule.FileName}catch{} }catch{}; $names[$procId]=@($n,$p) }
+                        if(-not $names.ContainsKey($procId)){ $n='';$p='';try{ $pr=[Diagnostics.Process]::GetProcessById($procId); $n=$pr.ProcessName; try{$p=[string][YumRamProcActivity]::ImagePath($procId)}catch{} }catch{}; $names[$procId]=@($n,$p) }
                         [void]$rows.Add([pscustomobject]@{Pid=$procId;Name=[string]$names[$procId][0];Path=[string]$names[$procId][1];Luid=$luid;MB=[math]::Round($v/1MB)})
                     }
                     $S.Users=@($rows | Sort-Object MB -Descending); $S.Updated=Get-Date; $S.Error=''
