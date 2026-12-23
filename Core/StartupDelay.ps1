@@ -220,7 +220,7 @@ function Invoke-YumStartupWatch {
             $due=$q | Where-Object { $since -ge [int]$_.Seconds } | Select-Object -First 1
             if($due){
                 $w.Queue=@($q | Where-Object { $_ -ne $due }); $w.Next=$now.ToBinary()
-                if($null -eq $w.Apps){ $w.Apps=@(); try{ $w.Apps=@(Get-YumStartupApps -SkipExtras) }catch{} }; Start-YumDelayedApp -Item $due -Apps $(if(@($w.Apps).Count){$w.Apps}else{$null})
+                if($null -eq $w.Apps){ $w.Apps=@(); try{ $w.Apps=@(Get-YumStartupApps -SkipExtras -NoAdvice) }catch{} }; Start-YumDelayedApp -Item $due -Apps $(if(@($w.Apps).Count){$w.Apps}else{$null})
             }
         }
         # 3. 5.28.4: startup impact per program, read once about 90 s after sign-in.

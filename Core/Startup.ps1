@@ -48,19 +48,31 @@ function Get-YumStartupApprovedState {
 
 if(-not (Get-Command Get-YumPartClaim -ErrorAction SilentlyContinue)){ . (Join-Path $PSScriptRoot 'PartClaims.ps1') }   # 5.29.3 (Q-113)
 
+$script:YumStartupRunners='(?i)^(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|conhost|forfiles)\.exe$'
 function Get-YumStartupFileShown {
     # 5.29.3 (Q-113): a startup entry's name and company are its own words. 'Yes' = its file lies where only an administrator puts
     # programs, or has a valid signature; 'No'; 'Ask' = the signature is still being read; 'Unsure'. A program that runs whatever
     # it is given (cmd, PowerShell ...) shows nothing about the entry.
     param([string]$ExePath,[switch]$Wait)
     if([string]::IsNullOrWhiteSpace($ExePath)){ return 'Unsure' }
-    if([IO.Path]::GetFileName($ExePath) -match '(?i)^(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|conhost|forfiles)\.exe$'){ return 'No' }
+    if([IO.Path]::GetFileName($ExePath) -match $script:YumStartupRunners){ return 'No' }
     $at=Get-YumPartPlace -Path $ExePath; if($at.Place){ return 'Yes' }
     $p=Get-YumNameProof -Path $ExePath -Wait:$Wait
     if($null -eq $p){ return 'Ask' }
     if($p.Status -eq 'Valid'){ return 'Yes' }
     if($p.Status -in 'NotSigned','HashMismatch','NotTrusted' -or ($p.Status -eq 'UnknownError' -and $p.By)){ return 'No' }
     return 'Unsure'
+}
+
+function Get-YumStartupMaker {
+    # 5.29.3 (Q-145): could YUMRAM check who made it? 'Yes' = its file has a valid signature; 'Ask' = it is still being read; else 'No'.
+    # A program that runs whatever it is given says nothing about the entry. Store apps come signed.
+    param([string]$ExePath,[switch]$Wait,[switch]$FromStore)
+    if($FromStore){ return 'Yes' }
+    if([string]::IsNullOrWhiteSpace($ExePath) -or [IO.Path]::GetFileName($ExePath) -match $script:YumStartupRunners){ return 'No' }
+    $p=Get-YumNameProof -Path $ExePath -Wait:$Wait
+    if($null -eq $p){ return 'Ask' }
+    return $(if($p.Status -eq 'Valid'){'Yes'}else{'No'})
 }
 
 function Test-YumStartupUpdater {
@@ -97,42 +109,47 @@ function Get-YumStartupEffectText {
 
 function Get-YumStartupSuggestion {
     # Plain-language advice + whether YUMRAM lets you change it.
+    # 5.29.3 (Q-145, D-047): it goes by names, so it never calls anything safe to turn off, and "Careful" stands wherever YUMRAM
+    # couldn't check the file. The words are QA's (WORDS-STARTUP-PAGE-QA-v1).
     # NameShown: Get-YumNameShown's answer about its file; -Wait reads a missing signature now (never on the window's own thread).
     param([string]$Name,[string]$ExePath,[string]$Publisher,[string]$Kind,[string]$NameShown='Yes',[switch]$Wait,[switch]$FromStore,[switch]$Task)
-    if($NameShown -ne 'Yes'){ return [pscustomobject]@{Level='Your call';Text=(Get-YumNameShownText -Name ([IO.Path]::GetFileNameWithoutExtension([string]$ExePath)) -Path $ExePath -Shown $NameShown);Locked=$false} }
+    if($NameShown -ne 'Yes'){ return [pscustomobject]@{Level=$(if($NameShown -eq 'Ask'){'Your call'}else{'Careful'});Text=(Get-YumNameShownText -Name ([IO.Path]::GetFileNameWithoutExtension([string]$ExePath)) -Path $ExePath -Shown $NameShown);Locked=$false} }
     $n=('{0} {1} {2}' -f $Name,[IO.Path]::GetFileNameWithoutExtension([string]$ExePath),$Publisher).ToLowerInvariant()
     if($Kind -eq 'Security' -or $n -match 'securityhealth|defender|msmpeng|antivirus|vanguard|vgtray|faceit|easyanticheat|battleye'){
         $file=$(if($FromStore){'Yes'}else{Get-YumStartupFileShown -ExePath $ExePath -Wait:$Wait})   # Store apps come signed
         if($file -eq 'Ask'){ return [pscustomobject]@{Level='Your call';Text='It is named like security or anti-cheat software. YUMRAM is checking whether it is; that takes a few seconds.';Locked=$false} }
-        if($file -ne 'Yes'){ return [pscustomobject]@{Level='Your call';Text='It is named like security or anti-cheat software, but its file doesn''t show that. If you don''t know it, turn it off and scan your PC on the Security page.';Locked=$false} }
+        if($file -ne 'Yes'){ return [pscustomobject]@{Level='Careful';Text='It is named like security or anti-cheat software, but its file doesn''t show that. If you don''t know it, scan your PC on the Security page before you trust it.';Locked=$false} }
         return [pscustomobject]@{Level='Keep';Text='Keep on. Security or anti-cheat software must start with Windows to protect you (or let your games run).';Locked=$true}
     }
+    $maker=Get-YumStartupMaker -ExePath $ExePath -Wait:$Wait -FromStore:$FromStore
+    $unknown=[pscustomobject]@{Level='Careful';Text='YUMRAM couldn''t check who made this. If you don''t know it, scan your PC on the Security page before you trust it.';Locked=$false}
     # 5.15.2: specific well-known programs (VoiceMeeter, ASUS / HP extras...) get their own advice.
     if(Get-Command Get-YumKnownApp -ErrorAction SilentlyContinue){
         $k=$null;try{ $k=Get-YumKnownApp -Name ([IO.Path]::GetFileNameWithoutExtension([string]$ExePath)) -Path ([string]$ExePath) -Publisher '' -DisplayName $Name }catch{}
         if($null -ne $k){
-            if($k.Advice -eq 'YourCall'){ return [pscustomobject]@{Level='Your call';Text=('{0}: {1}' -f $k.Label,$k.What);Locked=$false} }
-            if($k.Advice -eq 'Keep'){ return [pscustomobject]@{Level='Careful';Text=('Keep on. {0}: {1}' -f $k.Label,$k.What);Locked=$false} }
+            if($k.Advice -eq 'YourCall'){ if($maker -eq 'No'){ return $unknown }; return [pscustomobject]@{Level='Your call';Text=('{0}: {1}' -f $k.Label,$k.What);Locked=$false} }
+            if($k.Advice -eq 'Keep'){ return [pscustomobject]@{Level='Careful';Text=('Better leave it on. {0}: {1}' -f $k.Label,$k.What);Locked=$false} }
         }
     }
     # 5.29.3 (Q-072): an updater is not "only a click": without it a program can stay on a version with a security hole.
     if(Test-YumStartupUpdater -Name $Name -ExePath $ExePath){
-        if(-not $FromStore -and (Get-YumStartupFileShown -ExePath $ExePath -Wait:$Wait) -eq 'No'){ return [pscustomobject]@{Level='Your call';Text='It says it updates a program, but its file doesn''t show that. If you don''t know it, scan your PC on the Security page before you trust it.';Locked=$false} }
+        if(-not $FromStore -and (Get-YumStartupFileShown -ExePath $ExePath -Wait:$Wait) -eq 'No'){ return [pscustomobject]@{Level='Careful';Text='It says it updates a program, but its file doesn''t show that. If you don''t know it, scan your PC on the Security page before you trust it.';Locked=$false} }
         return [pscustomobject]@{Level='Your call';Text='Better keep it on. It looks for new versions of its program, and old versions can have security holes. Turn it off only if you update that program yourself.';Locked=$false}
     }
     if($Kind -in @('Drivers','Windows') -or $n -match 'realtek|nvidia|amd|radeon|intel|synaptics|elan|logi|lghub|razer|corsair|steelseries|asus|armoury|msi|dell|hp |lenovo|noisesuppression|audio|hidhide|touchpad'){
-        if(-not $FromStore -and (Get-YumStartupFileShown -ExePath $ExePath -Wait:$Wait) -eq 'No'){ return [pscustomobject]@{Level='Your call';Text='It says it belongs to your hardware, but its file doesn''t show that. If you don''t know it, scan your PC on the Security page before you trust it.';Locked=$false} }
-        return [pscustomobject]@{Level='Careful';Text='Probably keep on. It belongs to your hardware (sound, mouse, keyboard, lighting or display); features may stop working until you open it yourself.';Locked=$false}
+        if(-not $FromStore -and (Get-YumStartupFileShown -ExePath $ExePath -Wait:$Wait) -eq 'No'){ return [pscustomobject]@{Level='Careful';Text='It says it belongs to your hardware, but its file doesn''t show that. If you don''t know it, scan your PC on the Security page before you trust it.';Locked=$false} }
+        return [pscustomobject]@{Level='Careful';Text='Better leave it on. By its name, it belongs to your hardware (sound, mouse, keyboard, lighting or display). Features may stop working without it.';Locked=$false}
     }
+    if($maker -eq 'No'){ return $unknown }
     if($n -match 'onedrive|dropbox|googledrive|google drive|icloud|backup|vpn|proton|nordvpn|expressvpn|warp|cloudflare'){
-        return [pscustomobject]@{Level='Your call';Text='Your choice. Syncing, backup or VPN only works while it runs; turn it off if you start it yourself when you need it.';Locked=$false}
+        return [pscustomobject]@{Level='Your call';Text='Syncing, backup or VPN only works while it runs. Leave it on unless you start it yourself when you need it.';Locked=$false}
     }
     if($n -match 'steam|epic|riot|ubisoft|battle\.net|origin|eadesktop|ea app|gog|overwolf|curseforge|discord|spotify|teams|slack|zoom|skype|whatsapp|telegram|chrome|edge|opera|brave|firefox|idman|utorrent|utweb|bittorrent|ollama|docker|advanced systemcare|smartram|iobit|ccleaner|java'){
         # 5.29.3 (Q-072): a task is not the program itself, and off means off for all its times.
-        if($Task){ return [pscustomobject]@{Level='Your call';Text='Your choice. It is a task of this program, not the program itself, and YUMRAM can''t tell what it does.';Locked=$false} }
-        return [pscustomobject]@{Level='Turn off';Text='Safe to turn off. It only saves you a click: you can still open it yourself whenever you want, and it will not use RAM until you do.';Locked=$false}
+        if($Task){ return [pscustomobject]@{Level='Your call';Text='This is a task of the program, not the program itself, and YUMRAM can''t tell what it does. Leave it on if you aren''t sure.';Locked=$false} }
+        return [pscustomobject]@{Level='Your call';Text='By its name, this is a program you can also open yourself. Turn it off only if you know it and don''t need what it does in the background, such as messages, updates or protection.';Locked=$false}
     }
-    return [pscustomobject]@{Level='Your call';Text='Probably safe to turn off if you do not need it the moment you sign in. You can always turn it back on here or in Task Manager.';Locked=$false}
+    return [pscustomobject]@{Level='Your call';Text='This starts together with Windows. Turn it off only if you know what it does and don''t need it. You can turn it back on here.';Locked=$false}
 }
 
 function Get-YumStartupApps {
@@ -140,7 +157,8 @@ function Get-YumStartupApps {
     # installers and are not shown by Windows either. -SkipExtras: leave out Store apps and sign-in tasks (the
     # Startup page loads those in the background - reading Task Scheduler and the Store can take seconds).
     # -Unread (5.29.3, D-041): a list that gets the places Windows did not let YUMRAM read.
-    param([switch]$SkipExtras,[Collections.Generic.List[string]]$Unread)
+    # -NoAdvice (5.29.3, Q-145): names, switches and memory only; no signature is read for the advice.
+    param([switch]$SkipExtras,[Collections.Generic.List[string]]$Unread,[switch]$NoAdvice)
     $hkcu=[Microsoft.Win32.Registry]::CurrentUser;$hklm=[Microsoft.Win32.Registry]::LocalMachine
     $sources=@(
         @{Hive=$hkcu;HiveName='HKCU';Key='Software\Microsoft\Windows\CurrentVersion\Run';Approved='Run';Scope='You'},
@@ -173,7 +191,7 @@ function Get-YumStartupApps {
         $kind='App'
         try{ if(Get-Command Get-YumProcessKind -ErrorAction SilentlyContinue){ $kind=Get-YumProcessKind -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -Path $exe -Company $publisher -HasWindow:$true -IsGame:$false -Record $null -Shown $shown } }catch{}
         $mem=$null;if($exe){$mem=$byPath[$exe.ToLowerInvariant()]}
-        $sugg=Get-YumStartupSuggestion -Name $Name -ExePath $exe -Publisher $publisher -Kind $kind -NameShown $shown -Wait:(-not $SkipExtras)
+        $sugg=$(if($NoAdvice){[pscustomobject]@{Level='';Text='';Locked=$false}}else{Get-YumStartupSuggestion -Name $Name -ExePath $exe -Publisher $publisher -Kind $kind -NameShown $shown -Wait:(-not $SkipExtras)})
         $needsAdmin=($HiveName -eq 'HKLM')
         [void]$rows.Add([pscustomobject]@{
             Name=[string]$Name;Friendly=[string]$friendly;Publisher=$(if($publisher){$publisher}else{'Unknown publisher'});Command=[string]$Command;ExePath=$exe;FileExists=$exists
@@ -207,20 +225,20 @@ function Get-YumStartupApps {
     # tasks that run when you sign in (measured on the test PC: 7 Store entries and 13 tasks the page missed,
     # including vendor "sale" pop-up tasks).
     if(-not $SkipExtras){
-        try{ foreach($r in @(Get-YumStoreStartupTasks -ByPath $byPath)){ [void]$rows.Add($r) } }catch{ if($null -ne $Unread){ $Unread.Add('Store apps') } }
-        try{ foreach($r in @(Get-YumSignInTasks -ByPath $byPath -Unread $Unread)){ [void]$rows.Add($r) } }catch{ if($null -ne $Unread){ $Unread.Add('scheduled tasks') } }
+        try{ foreach($r in @(Get-YumStoreStartupTasks -ByPath $byPath -NoAdvice:$NoAdvice)){ [void]$rows.Add($r) } }catch{ if($null -ne $Unread){ $Unread.Add('Store apps') } }
+        try{ foreach($r in @(Get-YumSignInTasks -ByPath $byPath -Unread $Unread -NoAdvice:$NoAdvice)){ [void]$rows.Add($r) } }catch{ if($null -ne $Unread){ $Unread.Add('scheduled tasks') } }
     }
     return @($rows.ToArray() | Sort-Object @{Expression={[int](-not $_.Enabled)}},@{Expression={-[double]$_.MemoryMB}},Friendly)
 }
 
 function New-YumStartupRow {
-    param([string]$Name,[string]$Friendly,[string]$Publisher,[string]$Command,[string]$ExePath,[string]$HiveName,[string]$ApprovedKey,[string]$Scope,[string]$Location,[bool]$Enabled,[bool]$NeedsAdmin,$ByPath,[string]$MemoryPrefix='',[bool]$Locked=$false,[string]$LockedWhy='',[string]$AlsoRuns='')
+    param([string]$Name,[string]$Friendly,[string]$Publisher,[string]$Command,[string]$ExePath,[string]$HiveName,[string]$ApprovedKey,[string]$Scope,[string]$Location,[bool]$Enabled,[bool]$NeedsAdmin,$ByPath,[string]$MemoryPrefix='',[bool]$Locked=$false,[string]$LockedWhy='',[string]$AlsoRuns='',[switch]$NoAdvice)
     $exists=$false;try{ $exists=($ExePath -and (Test-Path -LiteralPath $ExePath -PathType Leaf)) }catch{}
     if(-not $Publisher -and $exists){ try{ $Publisher=[string]([Diagnostics.FileVersionInfo]::GetVersionInfo($ExePath)).CompanyName }catch{} }
     $bytes=[int64]0;$count=0
     if($MemoryPrefix){ $pre=$MemoryPrefix.TrimEnd('\').ToLowerInvariant()+'\'; foreach($k in @($ByPath.Keys)){ if(([string]$k).StartsWith($pre)){ $bytes+=[int64]$ByPath[$k].Bytes;$count+=[int]$ByPath[$k].Count } } }
     elseif($ExePath){ $m=$ByPath[$ExePath.ToLowerInvariant()]; if($null -ne $m){$bytes=[int64]$m.Bytes;$count=[int]$m.Count} }
-    $sugg=Get-YumStartupSuggestion -Name $Name -ExePath $ExePath -Publisher $Publisher -Kind 'App' -Wait -FromStore:($ApprovedKey -eq 'StoreTask') -Task:($ApprovedKey -eq 'ScheduledTask')   # 5.29.3 (Q-113): read in the background, so waiting is fine
+    $sugg=$(if($NoAdvice){[pscustomobject]@{Level='';Text='';Locked=$false}}else{Get-YumStartupSuggestion -Name $Name -ExePath $ExePath -Publisher $Publisher -Kind 'App' -Wait -FromStore:($ApprovedKey -eq 'StoreTask') -Task:($ApprovedKey -eq 'ScheduledTask')})   # 5.29.3 (Q-113): read in the background, so waiting is fine
     if($AlsoRuns -and -not [bool]$sugg.Locked){ $sugg.Text+=(' It also runs {0}.' -f $AlsoRuns) }   # 5.29.3 (Q-072)
     if($Locked){ $sugg=[pscustomobject]@{Level='Keep';Text=$LockedWhy;Locked=$true} }
     return [pscustomobject]@{
@@ -235,7 +253,7 @@ $script:YumStoreStartupRoot='Software\Classes\Local Settings\Software\Microsoft\
 function Get-YumStoreStartupTasks {
     # Store/MSIX apps declare a "startup task"; its per-user state is the value Task Manager flips:
     # 0 off (default), 1 off by you, 2 on, 3 off by policy, 4 on by policy.
-    param($ByPath=@{})
+    param($ByPath=@{},[switch]$NoAdvice)
     $rows=New-Object System.Collections.Generic.List[object]
     $root=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($script:YumStoreStartupRoot,$false)
     if($null -eq $root){return @()}
@@ -253,7 +271,7 @@ function Get-YumStoreStartupTasks {
                         if($null -ne $pkg){ $loc=[string]$pkg.InstallLocation; $pub=$(if([string]$pkg.Publisher -match 'CN=([^,]+)'){$Matches[1]}else{''}); try{ $props=(Get-AppxPackageManifest -Package $pkg.PackageFullName).Package.Properties; $dn=[string]$props.DisplayName; if($dn -and $dn -notmatch '^ms-resource:'){$friendly=$dn}; $pd=[string]$props.PublisherDisplayName; if($pd -and $pd -notmatch '^ms-resource:'){$pub=$pd} }catch{}; if($pub -match '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-'){$pub=''} }
                         if(-not $friendly){ $friendly=(($pfn -split '_')[0] -split '\.')[-1] }
                         $policy=($state -in 3,4)
-                        [void]$rows.Add((New-YumStartupRow -Name ('{0}|{1}' -f $pfn,$task) -Friendly $friendly -Publisher $pub -Command ('Store app startup task "{0}"' -f $task) -ExePath '' -HiveName 'HKCU' -ApprovedKey 'StoreTask' -Scope 'You' -Location 'Store app' -Enabled ($state -in 2,4) -NeedsAdmin $false -ByPath $ByPath -MemoryPrefix $loc -Locked $policy -LockedWhy 'Your organisation (a Windows policy) decides whether this starts.'))
+                        [void]$rows.Add((New-YumStartupRow -Name ('{0}|{1}' -f $pfn,$task) -Friendly $friendly -Publisher $pub -Command ('Store app startup task "{0}"' -f $task) -ExePath '' -HiveName 'HKCU' -ApprovedKey 'StoreTask' -Scope 'You' -Location 'Store app' -Enabled ($state -in 2,4) -NeedsAdmin $false -ByPath $ByPath -MemoryPrefix $loc -NoAdvice:$NoAdvice -Locked $policy -LockedWhy 'Your organisation (a Windows policy) decides whether this starts.'))
                     }finally{$tk.Close()}
                 }
             }finally{$pkey.Close()}
@@ -264,7 +282,7 @@ function Get-YumStoreStartupTasks {
 
 function Get-YumSignInTasks {
     # Third-party scheduled tasks that run when you sign in (not under \Microsoft\). Disabled, never deleted.
-    param($ByPath=@{},[Collections.Generic.List[string]]$Unread)
+    param($ByPath=@{},[Collections.Generic.List[string]]$Unread,[switch]$NoAdvice)
     $rows=New-Object System.Collections.Generic.List[object]
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().Name
     $tasks=@(Get-ScheduledTask -ErrorAction SilentlyContinue); if(-not $tasks.Count -and $null -ne $Unread){ $Unread.Add('scheduled tasks') }   # Windows always has some
@@ -284,7 +302,7 @@ function Get-YumSignInTasks {
             # (an account identifier, and unreadable). The real task name is kept for turning it on/off.
             $shownName=([string]$t.TaskName -replace '[_ -]?S-1-5-21(-\d+)+','').Trim(); if(-not $shownName){ $shownName=[string]$t.TaskName }
             $friendly=$shownName; try{ if($exe -and (Test-Path -LiteralPath $exe -PathType Leaf)){ $d=[string]([Diagnostics.FileVersionInfo]::GetVersionInfo($exe)).FileDescription; if($d){ $friendly=$(if($d -ieq $shownName){$d}else{'{0} ({1})' -f $d,$shownName}) } } }catch{}
-            [void]$rows.Add((New-YumStartupRow -Name ('{0}{1}' -f $t.TaskPath,$t.TaskName) -Friendly $friendly -Publisher '' -Command $cmd -ExePath $exe -HiveName 'Task' -ApprovedKey 'ScheduledTask' -Scope $(if($mine){'You'}else{'All users'}) -Location ('Task Scheduler {0}' -f $t.TaskPath) -Enabled ([string]$t.State -ne 'Disabled') -NeedsAdmin $needsAdmin -ByPath $ByPath -AlsoRuns (Get-YumTaskTimes -Triggers $t.Triggers)))
+            [void]$rows.Add((New-YumStartupRow -Name ('{0}{1}' -f $t.TaskPath,$t.TaskName) -Friendly $friendly -Publisher '' -Command $cmd -ExePath $exe -HiveName 'Task' -ApprovedKey 'ScheduledTask' -Scope $(if($mine){'You'}else{'All users'}) -Location ('Task Scheduler {0}' -f $t.TaskPath) -Enabled ([string]$t.State -ne 'Disabled') -NeedsAdmin $needsAdmin -ByPath $ByPath -NoAdvice:$NoAdvice -AlsoRuns (Get-YumTaskTimes -Triggers $t.Triggers)))
         }catch{}
     }
     return @($rows.ToArray())

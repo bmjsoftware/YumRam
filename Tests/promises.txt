@@ -65,12 +65,8 @@ GameCpuProfilesTest | Core/GameCpuProfiles.ps1 | Real-time priority is never use
 GameCpuProfilesTest | Core/GameCpuProfiles.ps1 | Windows refused - it is protected by its anti-cheat (YUMRAM does not get around that).
 GameCpuProfilesTest | Core/GameCpuProfiles.ps1 | {0} (or another program) changed its {1} after YUMRAM set it - YUMRAM leaves that alone and will not put it back.
 GameWatchTest | Core/Games.ps1 | Sessions that haven't been shared yet will then never be shared.
-Release524Test | Core/HealthCheck.ps1 | On the Windows bloat page each can be set to start only when needed - Windows still starts it if something asks, and Undo puts it back.
-WindowsBloatTest | Core/HealthCheck.ps1 | Remove the apps and turn off the ads in one go on the Windows bloat page - every setting can be undone exactly; removed apps come back from the Microsoft Store.
 no promise | Core/HealthCheck.ps1 | Restart when it suits you - until then some fixes are not active.
 ProtectionGapsTest [Each protection gap is explained and says what to do: ] | Core/HealthCheck.ps1 | The Security page explains each one and says what to do.
-Release57StartupTest | Core/HealthCheck.ps1 | Turning one off is reversible.
-Release57StartupTest | Core/HealthCheck.ps1 | {0} startup app{1} safe to turn off
 no promise | Core/Intelligence.ps1 | Normal user application; no safe automatic action established
 GamePrepTest | Core/MemoryReclaim.ps1 | Game preparation never empties the whole cache or every program's memory:
 no promise | Core/MemoryReclaim.ps1 | no idle program above {1} MB right now (automatic care may already have trimmed them, or they are protected).
@@ -87,15 +83,13 @@ QuarantineSafetyTest | Core/RansomGuard.ps1 | end it and move it to quarantine (
 no promise | Core/Research.ps1 | Research completed without enough evidence to safely identify the item.
 no promise | Core/ScanEngine.cs | Windows did not allow it (the file is in a protected folder).
 no promise | Core/ScanEngine.cs | program code is encrypted or compressed
-PromiseTrimTest | Core/Scanner.ps1 | Hardware parts (fans, keys, touchpad) are protected; extras like diagnostics and update checkers are optional.
-PromiseTrimTest | Core/Scanner.ps1 | Hardware parts are protected; extras like analytics and support apps are optional.
+PromiseTrimTest | Core/Scanner.ps1 | Hardware parts (fans, keys, touchpad) are protected.
 # The next sentence rests on WireGuard's documentation (it encrypts what goes through the tunnel), not measured by us (QA, 23 Dec 2026).
 VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/Security.ps1 | A VPN encrypts the internet traffic that goes through it, so others on a public Wi-Fi and your internet provider can't read it.
 no promise | Core/Security.ps1 | Keep the recovery key somewhere safe.
 Release526Test | Core/Security.ps1 | YUMRAM reads Windows' own list of programs on this computer that wait for connections - it never contacts or probes other computers.{0}{0}Listening on this PC:{0}{1}{0}{0}Games, Steam, Spotify and sharing apps do this for local features (Steam downloads from your other PCs, casting).
 NoAccountTest [No account is needed for it] | Core/Security.ps1 | YUMRAM's own antivirus is built in and free, with no account:
 no promise | Core/Security.ps1 | the Windows drive is encrypted, which helps keep your files private if the PC is stolen.
-Release57StartupTest | Core/Startup.ps1 | Probably safe to turn off if you do not need it the moment you sign in.
 no promise | Core/StartupDelay.ps1 | // From this run's own process handle, so it is always this program, never a later one with the same id.
 no promise | Core/StartupDelay.ps1 | // ends exactly the processes in this job - never processes picked by a parent process id, which Windows can give to
 no promise | Core/StartupInventory.ps1 | protected folder (could not check)
@@ -149,9 +143,9 @@ TrimKeepsDataTest [Nothing is closed and nothing is lost when memory is taken ba
 TrimKeepsDataTest [Nothing is lost when Deep reclaim empties every program] | README.md | Nothing is lost; programs can feel slower for a few seconds.
 LeftoverCleanupTest | README.md | One tick box in the uninstall question (*Also remove the safe leftovers*, on by default) removes its program folder, shortcuts and start entries as soon as Windows confirms it is gone; settings, saves and documents are listed for you to decide.
 GameCpuProfilesTest | README.md | Priority is unchanged by default, High asks first and Real-time is never used.
-WindowsBloatTest | README.md | Store, Edge, Windows Update and Defender are never removed; every setting can be undone exactly; removed apps can be installed again from the Microsoft Store, but what was saved inside an app is deleted with it (YUMRAM says so first).
+WindowsBloatTest | README.md | Store, Edge, Windows Update and Defender are never removed; settings can be undone; you can install a removed app again from the Microsoft Store if it still offers it, but without what was saved in it.
 GameCpuProfilesTest | README.md | The layout comes from Windows, never from CPU numbering, and choices your CPU does not have are not offered.
-PromiseTrimTest | README.md | The program you are using and your game are never trimmed, except by Deep reclaim:
+PromiseTrimTest | README.md | The process whose window is in front and a game YUMRAM recognises are never trimmed, except by Deep reclaim:
 no promise | README.md | We never ask anyone to type a command in a comment, a reply or a message.
 no promise | README.md | We never ask anyone, in a comment, a reply or a message, to paste a command.
 PromiseHostsTest [An address that is on no list. Put it on the privacy page first] | README.md | YUMRAM is free, with no ads, no account and no tracking.
@@ -160,16 +154,15 @@ Release58CpuBalanceTest | README.md | YUMRAM never touches the game process; it 
 PromiseMoreTest | README.md | Yes, it is safe, and no data is lost.
 PromiseAskTest | README.md | asking* (set up once; Windows asks again only if YUMRAM has to repair it) or *Never*.
 PromiseAskTest | README.md | program YUMRAM cannot identify locally is sent to Bing search; up to 4 trustworthy result pages (e.g.
-PromiseTrimTest | README.md | there by trimming only idle, identified programs — never what you are using, never your game.
+PromiseTrimTest | README.md | there by trimming only idle, identified programs, and never a game it recognises.
 ? | README.md | while the VPN is connected, programs can't open new connections to the internet outside it (your home network, like printers, still works; in 5.29.0, pings to IPv6 addresses can still get out, see [#158]), and DNS lookups go only to the VPN's DNS servers.
 GameResultsTest,CommunityGamesTest | README.md | your PC's model parts (CPU, graphics card, RAM size, laptop/desktop, Windows build), each game's name and how it ran - never your IP address, time of day, user name, file paths or program list.
 PromiseTrimTest,PromiseMoreTest | README.md | | Balanced (default) | Safe + programs with a valid publisher signature | up to 10 |
 PromiseTrimTest,GameCpuProfilesTest | README.md | | Game sessions | While Automatic care is on and you play, YUMRAM keeps the RAM goal it measured with the game running, tops up at most every few minutes, keeps its own background jobs quiet and leaves anti-cheat-protected games alone.
 Release58CpuBalanceTest | README.md | | Never held back | CPU care never slows down Windows' core processes and services, Microsoft Defender, your game or the program you are using.
-PromiseTrimTest | README.md | | Never trimmed | Windows core processes, security software, drivers, your game, the window you are using, and anything unidentified.
+PromiseTrimTest | README.md | | Never trimmed | Windows core processes, what YUMRAM recognises as security software, a driver or a game, the process whose window is in front, and anything unidentified.
 PromiseTrimTest,PromiseMoreTest | README.md | | Safe | Identified, low-risk idle programs | up to 6 |
 no promise | README.md | | Security | Is this PC protected?
-Release57StartupTest | README.md | | Startup apps | What starts with Windows, what it costs in RAM, and safe on/off using the same switch as Task Manager.
 UpdateSignatureTest,PromiseMoreTest | README.md | | Tray & updates | Lives in the tray with live RAM %, low-RAM and leak notices; checks GitHub for updates every 15 minutes and installs them by itself (SHA-256 verified, never while you play, short heads-up first; can be turned off).
 PromiseTrimTest,Release58CpuBalanceTest | README.md | | What's running | Live RAM and CPU per program, sortable, explained in plain words, with your own rules (*never trim*, *never hold back*).
 OneShareSwitchTest | UI/CommunityDialog.ps1 | <Expander x:Name="ExactBox" Header="Show the exact text that is sent" IsExpanded="False" Margin="0,12,0,0" Foreground="{StaticResource Text}" AutomationProperties.Name="Show the exact text that is sent">
@@ -248,7 +241,6 @@ QuarantineSafetyTest | UI/SecurityPage.ps1 | You can put it back from quarantine
 VpnAround5293 [none of the attempts left through the network card] | UI/SecurityPage.ps1 | Your internet stays blocked, so programs can't open new connections around the VPN.
 no promise | UI/SecurityPage.ps1 | a few details are hidden
 ScanCoverageTest,VirusScanTest | UI/SecurityPage.ps1 | it cannot run from there, and you can put it back if it turns out to be a false alarm.
-WindowsBloatTest | UI/Shell.ps1 | Preinstalled Windows apps that are safe to remove are listed here.
 no promise | UI/StartupPage.ps1 | Nothing is shown because it could not be read - not because nothing is there.
 PromiseMoreTest | UI/Tray.ps1 | No account needed; nothing is sent until you press Send.
 LeftoverCleanupTest | UI/UninstallerPage.ps1 | Also remove the safe leftovers it leaves behind
@@ -257,6 +249,7 @@ LeftoverCleanupTest | UI/UninstallerPage.ps1 | The ones under Safe to remove are
 LeftoverCleanupTest | UI/UninstallerPage.ps1 | removes its safe leftovers and shows the rest
 AppUpdatesTest,AppOpenStateTest | UI/UpdatesPage.ps1 | Never programs on hold, programs that are open (or where YUMRAM can't tell), or anything that needs you to accept new terms.
 WindowsBloatTest | UI/WindowsBloatPage.ps1 | Turn off these {0}?{1}{1}{2}{1}{1}YUMRAM saves the original values first, so each one can be undone exactly.
+no promise | UI/WindowsBloatPage.ps1 | If something stopped working, such as printing, press Undo.
 WindowsBloatTest | UI/WindowsBloatPage.ps1 | YUMRAM saved the original values when it turned this off; Undo puts them back exactly.
 WindowsBloatTest | UI/WindowsBloatPage.ps1 | YUMRAM saves the original values before changing anything, so Undo puts them back exactly.
 PromiseTrimTest | UI/Xaml/About.xaml | By itself it never takes memory from Windows, security software or your game.
@@ -319,7 +312,7 @@ OneShareSwitchTest,CommunityGamesTest | UI/Xaml/Settings.xaml | When you tick it
 PromiseHostsTest [An address that is on no list. Put it on the privacy page first] | UI/Xaml/Settings.xaml | YUMRAM has no tracking, analytics or ads and no account.
 PromisesKeptTest | UI/Xaml/Settings.xaml | YUMRAM only picks a plan Windows already has; it never changes the plans themselves.
 LookupSendsTest [Nothing else is sent: no files, no ID, no account.] | UI/Xaml/Settings.xaml | no files, no ID, no account.
-no promise | UI/Xaml/Startup.xaml | Every one that starts uses RAM all day, even if you never open it.
+no promise | UI/Xaml/Startup.xaml | Some of them use RAM all day, even if you never open them.
 no promise | UI/Xaml/Startup.xaml | What programs add to File Explorer's right-click menu - turn off what you never use.
 no promise | UI/Xaml/StartupInventory.xaml | Untick to show all - nothing is removed from the list.
 Release58CpuBalanceTest | UI/Xaml/TopProcesses.xaml | CPU care will never lower its priority or move it off cores.
@@ -329,7 +322,9 @@ UpdatesAskFirstTest [Looking for updates installs nothing.] | UI/Xaml/Updates.xa
 VirusTotalTest [The VirusTotal key is sealed by Windows for this account only.] | UI/Xaml/VirusTotalKey.xaml | Kept encrypted for your Windows account.
 VirusTotalTest | UI/Xaml/VirusTotalKey.xaml | Only the file's fingerprint (SHA-256) is sent - never the file, its name or where it is.
 WindowsBloatTest | UI/Xaml/WindowsBloat.xaml | Settings can be undone; apps come from the Microsoft Store again, without what was saved in them.
+WindowsBloatWordsTest [The button shows the list and asks first] | UI/Xaml/WindowsBloat.xaml | Nothing is removed before you confirm the list.
 WindowsBloatTest | UI/Xaml/WindowsBloat.xaml | The Store, Edge, Windows Update and Defender are never removed.
+WindowsBloatTest | UI/Xaml/WindowsBloat.xaml | Undo puts the setting back.
 NoAccountTest [No window asks for a name, an e-mail address or a password], PromiseNetworkTest [Nothing that names this person or this PC] | Core/Security.ps1 | one click connects, with no account.
 VpnAround5293 [none of the attempts left through the network card], VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/WireGuard.ps1 | New connections to the internet go through this VPN and are encrypted.
 VpnEncrypted5293 [What goes through the VPN cannot be read on the way] | Core/WireGuard.ps1 | encrypts what this PC sends to the internet, so the Wi-Fi owner and your internet provider can't read it.

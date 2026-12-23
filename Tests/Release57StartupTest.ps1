@@ -16,7 +16,7 @@ Assert-That ((Get-YumStartupExePath -Command '%windir%\system32\x.exe /q') -like
 # 2. Advice.
 Assert-That ((Get-YumStartupSuggestion -Name 'SecurityHealth' -ExePath 'C:\Windows\system32\SecurityHealthSystray.exe' -Publisher 'Microsoft' -Kind 'Windows').Locked) 'Windows Security must be locked on.'
 Assert-That ((Get-YumStartupSuggestion -Name 'Riot Vanguard' -ExePath 'C:\Program Files\Riot Vanguard\vgtray.exe' -Publisher 'Riot' -Kind 'App').Level -eq 'Keep') 'Anti-cheat must be Keep.'
-Assert-That ((Get-YumStartupSuggestion -Name 'Steam' -ExePath 'C:\Steam\steam.exe' -Publisher 'Valve' -Kind 'App').Level -eq 'Turn off') 'Launchers are safe to turn off.'
+Assert-That ((Get-YumStartupSuggestion -Name 'Steam' -ExePath 'C:\Steam\steam.exe' -Publisher 'Valve' -Kind 'App' -FromStore).Level -eq 'Your call') 'Launchers are your call (Q-145: never "safe to turn off").'
 Assert-That ((Get-YumStartupSuggestion -Name 'RtkAudUService' -ExePath 'C:\x\RtkAudUService64.exe' -Publisher 'Realtek' -Kind 'App').Level -eq 'Careful') 'Hardware helpers are Careful.'
 $locked=[pscustomobject]@{Name='SecurityHealth';Friendly='Windows Security';Locked=$true;NeedsAdmin=$false;HiveName='HKCU';ApprovedKey='Run'}
 Assert-That (-not (Set-YumStartupAppEnabled -App $locked -Enabled $false).Success) 'Locked apps must refuse to be turned off.'

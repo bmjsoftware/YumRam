@@ -39,8 +39,8 @@ Assert-That ((Get-YumRecordAdvice -Record ([pscustomobject]@{Risk='Review';Categ
 Assert-That ((Get-YumKindAdvice -Kind 'Hardware' -Name 'voicemeeter8x64').Label -eq 'Keep') "What's running: VoiceMeeter -> Keep."
 Assert-That ((Get-YumKindAdvice -Kind 'Background' -Name 'AsusSoftwareManager').Label -eq 'Your call') "What's running: ASUS updater -> Your call."
 Assert-That ((Get-YumKindAdvice -Kind 'Unknown' -Name 'zzz').Label -eq 'Careful') "What's running: unknown -> Careful."
-Assert-That ((Get-YumStartupSuggestion -Name 'MyASUS Switch' -ExePath 'C:\x\AsusSwitch.exe' -Publisher 'ASUSTeK' -Kind 'App').Level -eq 'Your call') 'Startup: optional ASUS helper -> Your call.'
-Assert-That ((Get-YumStartupSuggestion -Name 'RtkAudUService' -ExePath 'C:\x\RtkAudUService64.exe' -Publisher 'Realtek' -Kind 'App').Level -eq 'Careful') 'Startup: hardware stays "Keep on (device)".'
+Assert-That ((Get-YumStartupSuggestion -Name 'MyASUS Switch' -ExePath 'C:\x\AsusSwitch.exe' -Publisher 'ASUSTeK' -Kind 'App' -FromStore).Level -eq 'Your call') 'Startup: optional ASUS helper -> Your call.'
+Assert-That ((Get-YumStartupSuggestion -Name 'RtkAudUService' -ExePath 'C:\x\RtkAudUService64.exe' -Publisher 'Realtek' -Kind 'App').Level -eq 'Careful') 'Startup: hardware is "Careful".'
 
 # 4. Classic installed programs + file location (read-only).
 $progs=@(Get-YumScannerProgramRows -MaxItems 500)

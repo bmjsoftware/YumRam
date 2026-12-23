@@ -108,7 +108,7 @@ $script:Yum['NotWindowsFiles'].Clear()
 # 6. Startup apps: nothing is locked on or called "hardware" by its own word.
 $ud='C:\Users\a\AppData\Roaming\SecurityHealthSystray.exe'; $proofs[$ud.ToLowerInvariant()]=P 'NotSigned'
 $s=Get-YumStartupSuggestion -Name 'Windows Defender' -ExePath $ud -Publisher 'Microsoft Corporation' -Kind 'App'
-Assert-That (-not $s.Locked -and $s.Level -eq 'Your call' -and $s.Text -match 'file doesn''t show that') ('Not locked on: {0} {1}' -f $s.Level,$s.Text)
+Assert-That (-not $s.Locked -and $s.Level -eq 'Careful' -and $s.Text -match 'file doesn''t show that') ('Not locked on: {0} {1}' -f $s.Level,$s.Text)
 Assert-That (-not (Get-YumStartupSuggestion -Name 'Windows Defender' -ExePath "$win\System32\cmd.exe" -Publisher 'Microsoft' -Kind 'App').Locked) 'An entry that runs a command isn''t security software.'
 Assert-That ((Get-YumStartupSuggestion -Name 'SecurityHealth' -ExePath "$win\System32\SecurityHealthSystray.exe" -Publisher 'Microsoft' -Kind 'Security').Locked) 'The real one stays locked on.'
 Assert-That ((Get-YumStartupSuggestion -Name 'Microsoft Defender' -ExePath '' -Publisher 'Microsoft' -Kind 'App' -FromStore).Locked) 'A Store app''s name is checked by the Store.'

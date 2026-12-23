@@ -23,7 +23,8 @@ function ConvertTo-YumStartupRow {
     $App | Add-Member -NotePropertyName ImpactText -NotePropertyValue $(if($im){[string]$im.Level}elseif($null -eq $Impact){'Not measured'}else{'—'}) -Force
     $App | Add-Member -NotePropertyName ImpactTip -NotePropertyValue $(if($im){'{0:N1} s of processor time and {1:N1} MB read and written in the first 90 seconds after sign-in (average of {2} of the last {3} sign-ins).' -f ([double]$im.CpuMs/1000),[double]$im.IoMB,[int]$im.Seen,[int]$im.Of}elseif($null -eq $Impact){'Measured about 90 seconds after you sign in, when YUMRAM starts with Windows. Restart your PC to see it.'}else{'Did not run in the first 90 seconds of the last sign-ins.'}) -Force
     # 5.15.2: say plainly what to do (user report: hard to tell recommended / your call / keep).
-    $label=switch([string]$App.Suggestion){'Turn off'{'Turn off (recommended)'};'Keep'{'Keep on (required)'};'Careful'{'Keep on (device)'};default{'Your call'}}
+    # 5.29.3 (Q-145): the names of programs decide much of it, so no answer recommends turning one off.
+    $label=switch([string]$App.Suggestion){'Keep'{'Keep on (required)'};'Careful'{'Careful'};default{'Your call'}}
     $App | Add-Member -NotePropertyName AdviceLabel -NotePropertyValue $label -Force
     return $App
 }
@@ -45,7 +46,7 @@ function Update-YumStartupList {
     $ui.SumOff.Text=[string]@($apps|Where-Object{-not $_.Enabled}).Count
     $ramMB=Get-YumSum -Items $on -Property MemoryMB
     $ui.SumRam.Text=if($ramMB -ge 1024){'{0:N1} GB' -f ($ramMB/1024)}else{'{0:N0} MB' -f $ramMB}
-    $ui.SumSuggest.Text=[string]@($on|Where-Object{$_.Suggestion -eq 'Turn off'}).Count
+    $ui.SumSuggest.Text=[string]@($on|Where-Object{$_.AdviceLabel -eq 'Your call'}).Count
     $ready=$null; try{ $ready=Get-YumReadySummary }catch{}
     $ui.Details.Text=('{0} startup apps found • same list and on/off switch as Task Manager{2} • checked {1:T}' -f $apps.Count,(Get-Date),$(if($ready -and $ready.Text){' • '+$ready.Text}else{''}))
     if($no.Count){ $ui.Details.Text=('Not checked: {0}. Press Check again. • {1}' -f ((@($no) | Select-Object -Unique) -join ', '),[string]$ui.Details.Text) }

@@ -460,6 +460,18 @@ function Get-YumPresentDeviceClasses {
     if(-not $c.Count){ return $null }
     return $c
 }
+function Test-YumServiceStartsItself {
+    # 5.29.3 (Q-148, D-047 addendum 7): does Windows itself start this service when something needs it? Only then may the page offer
+    # "Start only when needed". Windows keeps that as a start trigger with the service (TriggerInfo, Action 1 = start), and not every
+    # Windows has one for each service: without it, the print service stayed off and printing failed.
+    param([string]$Service)
+    $yes=$false
+    try{
+        $k=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Services\'+$Service+'\TriggerInfo')
+        if($null -ne $k){ try{ foreach($n in $k.GetSubKeyNames()){ $t=$k.OpenSubKey($n); if($null -ne $t){ try{ if([int]$t.GetValue('Action',0) -eq 1){ $yes=$true } }finally{ $t.Close() } } } }finally{ $k.Close() } }
+    }catch{ $yes=$false }
+    return $yes
+}
 function Get-YumIdleServiceTweaks {
     param([hashtable]$Classes=$null)
     if($null -eq $Classes){ $Classes=Get-YumPresentDeviceClasses }
@@ -467,17 +479,17 @@ function Get-YumIdleServiceTweaks {
     $printersRead=$false; $realPrinters=@(); try{ $realPrinters=@(Get-CimInstance Win32_Printer -ErrorAction Stop | Where-Object { [string]$_.Name -notmatch '(?i)Print to PDF|XPS Document Writer|OneNote|^Fax$|Send To|Snagit|Adobe PDF|PDF' }); $printersRead=$true }catch{}
     $locationOff=$false; try{ $locationOff=([string](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location' -ErrorAction Stop).Value -eq 'Deny') }catch{}
     $catalog=@(
-        @{Svc='Spooler';Name='Print Spooler - no printer connected';Need=($printersRead -and $realPrinters.Count -eq 0);Suggest='Your call';Why='Print Spooler runs all the time for printing, but no real printer is set up on this PC (only Print to PDF / XPS). Set to start only when needed, it still starts by itself when you print - also to PDF.'}
-        @{Svc='Fax';Name='Fax service - no fax modem';Need=($known -and -not $Classes.ContainsKey('Modem'));Suggest='Recommended';Why='Sends and receives faxes through a fax modem; this PC has none.'}
-        @{Svc='bthserv';Name='Bluetooth service - no Bluetooth on this PC';Need=($known -and -not $Classes.ContainsKey('Bluetooth'));Suggest='Recommended';Why='Looks after Bluetooth devices; this PC has no Bluetooth radio.'}
-        @{Svc='SCardSvr';Name='Smart card service - no card reader';Need=($known -and -not $Classes.ContainsKey('SmartCardReader'));Suggest='Recommended';Why='Reads smart cards (work or ID cards) through a card reader; none is connected.'}
-        @{Svc='ScDeviceEnum';Name='Smart card device enumeration - no card reader';Need=($known -and -not $Classes.ContainsKey('SmartCardReader'));Suggest='Recommended';Why='Finds smart-card readers; none is connected.'}
+        @{Svc='Spooler';Name='Print Spooler - no printer connected';Need=($printersRead -and $realPrinters.Count -eq 0);Suggest='Your call';Why='Looks after printing, also to PDF. No real printer is set up on this PC (only Print to PDF / XPS).'}
+        @{Svc='Fax';Name='Fax service - no fax modem';Need=($known -and -not $Classes.ContainsKey('Modem'));Suggest='Your call';Why='Sends and receives faxes through a fax modem; this PC has none.'}
+        @{Svc='bthserv';Name='Bluetooth service - no Bluetooth on this PC';Need=($known -and -not $Classes.ContainsKey('Bluetooth'));Suggest='Your call';Why='Looks after Bluetooth devices; this PC has no Bluetooth radio.'}
+        @{Svc='SCardSvr';Name='Smart card service - no card reader';Need=($known -and -not $Classes.ContainsKey('SmartCardReader'));Suggest='Your call';Why='Reads smart cards (work or ID cards) through a card reader; none is connected.'}
+        @{Svc='ScDeviceEnum';Name='Smart card device enumeration - no card reader';Need=($known -and -not $Classes.ContainsKey('SmartCardReader'));Suggest='Your call';Why='Finds smart-card readers; none is connected.'}
         @{Svc='WbioSrvc';Name='Biometric service - no fingerprint reader or face camera';Need=($known -and -not $Classes.ContainsKey('Biometric'));Suggest='Your call';Why='Runs fingerprint readers and Windows Hello face cameras; this PC has neither.'}
         @{Svc='SensrSvc';Name='Sensor monitoring - no sensors';Need=($known -and -not $Classes.ContainsKey('Sensor'));Suggest='Your call';Why='Reads light and motion sensors (auto-brightness, rotation); this PC reports none.'}
-        @{Svc='lfsvc';Name='Geolocation service - location is turned off';Need=$locationOff;Suggest='Recommended';Why='Gives apps your location, but location is turned off in Windows settings.'}
-        @{Svc='WMPNetworkSvc';Name='Windows Media Player network sharing';Need=$true;Suggest='Recommended';Why='Shares your Windows Media Player library with other devices on the network - rarely used.'}
-        @{Svc='RemoteRegistry';Name='Remote Registry';Need=$true;Suggest='Recommended';Why='Lets other computers on the network change this PC''s settings. Not needed at home, and safer off.'}
-        @{Svc='MapsBroker';Name='Downloaded Maps Manager';Need=$true;Suggest='Recommended';Why='Keeps offline maps for the Maps app up to date. Starts with Windows even if you never use offline maps.'}
+        @{Svc='lfsvc';Name='Geolocation service - location is turned off';Need=$locationOff;Suggest='Your call';Why='Gives apps your location, but location is turned off in Windows settings.'}
+        @{Svc='WMPNetworkSvc';Name='Windows Media Player network sharing';Need=$true;Suggest='Your call';Why='Shares your Windows Media Player library with other devices on the network - rarely used.'}
+        @{Svc='RemoteRegistry';Name='Remote Registry';Need=$true;Suggest='Your call';Why='Lets other computers on the network change this PC''s settings. Not needed at home, and safer off.'}
+        @{Svc='MapsBroker';Name='Downloaded Maps Manager';Need=$true;Suggest='Your call';Why='Keeps offline maps for the Maps app up to date. Starts with Windows even if you never use offline maps.'}
     )
     $out=@()
     foreach($c in $catalog){
@@ -487,7 +499,7 @@ function Get-YumIdleServiceTweaks {
         $id='Svc'+$c.Svc
         $tw=@{Id=$id;Name=$c.Name;Scope='Machine';Suggest=$c.Suggest;When='Next restart (it keeps running until then)';Why=($c.Why+' Nothing is removed; Undo puts it back.');Values=@(@{Path=$path;Name='Start';Value=3})}
         # Listed while it starts with Windows (Automatic), or when YUMRAM changed it (so Undo stays available).
-        if([int]$start -eq 2 -or (Test-YumBloatTweakUndoable -Tweak $tw)){ $out+=$tw }
+        if(([int]$start -eq 2 -and (Test-YumServiceStartsItself -Service $c.Svc)) -or (Test-YumBloatTweakUndoable -Tweak $tw)){ $out+=$tw }
     }
     return $out
 }

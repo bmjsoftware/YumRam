@@ -59,7 +59,7 @@ function Update-YumBloatSettingsList {
         $_ | Add-Member -NotePropertyName SubTitle -NotePropertyValue $(if($_.Scope -eq 'Machine'){'whole PC • needs administrator'}else{'your account'}) -Force; $_ })
     # 5.24.0: services that start with Windows for hardware / features this PC does not have (found by the scan).
     $idle=@($State['IdleTweaks'] | Where-Object { $null -ne $_ })
-    if($idle.Count){ $rows=@($rows+@(Get-YumWindowsBloatTweakRows -Tweaks $idle | ForEach-Object { $_ | Add-Member -NotePropertyName SubTitle -NotePropertyValue 'runs for nothing on this PC • service • needs administrator' -Force; $_ })) }
+    if($idle.Count){ $rows=@($rows+@(Get-YumWindowsBloatTweakRows -Tweaks $idle | ForEach-Object { $_ | Add-Member -NotePropertyName SubTitle -NotePropertyValue 'service • needs administrator' -Force; $_ })) }
     $State.Settings=$rows
     $State.Ui.Settings.ItemsSource=$null
     $State.Ui.Settings.ItemsSource=$rows
@@ -114,7 +114,7 @@ function Update-YumBloatExplanation {
     $ui.ExplainWhy.Text=[string]$it.Why
     $admin=Test-YumIsElevated
     if($it.Kind -eq 'App'){
-        $ui.ExplainSub.Text=('{0}  •  version {1}  •  advice: {2}' -f $it.Publisher,$it.Version,$it.Suggest)
+        $ui.ExplainSub.Text=('{0}  •  version {1}  •  advice: Your call' -f $it.Publisher,$it.Version)   # 5.29.3 (Q-147): YUMRAM can't know whether someone uses an app
         # 5.29.3 (Q-058): "Your files are not touched" was not true for what an app keeps in its own folder.
         $kept=$(if([long]$it.DataBytes -ge 1MB){' ({0} on this PC)' -f (Format-YumBytes ([long]$it.DataBytes))}else{''})
         $ui.ExplainEffect.Text=('The app is uninstalled for your account. Windows also deletes everything the app saved inside itself{0}{1}. Files in your own folders, such as Documents and Pictures, stay.' -f $kept,$(if([string]$it.Own){': '+[string]$it.Own}else{', such as its settings'}))
@@ -133,11 +133,13 @@ function Update-YumBloatExplanation {
         if([string]$it.Tweak.Id -like 'Svc*'){
             $ui.ExplainSub.Text=('Windows service  •  now: {0}  •  advice: {1}' -f $(if($it.State -eq 'Off'){'starts only when needed'}else{'starts with Windows'}),$it.Suggest)
             $ui.ExplainEffect.Text=('{0} Windows still starts it the moment a program asks for it. Takes effect: {1}.' -f $(if($it.State -eq 'Off'){'It already starts only when needed.'}else{'It stops starting with Windows.'}),$it.When)
+            # 5.29.3 (Q-148): changed by an older version, although Windows has no start trigger for it here.
+            if(-not (Test-YumServiceStartsItself -Service (([string]$it.Tweak.Id).Substring(3)))){ $ui.ExplainEffect.Text='It doesn''t start with Windows any more, and YUMRAM can''t tell whether Windows starts it when something needs it. If something stopped working, such as printing, press Undo.' }
             $ui.Act.Content='Start only when needed'
         }
         $ui.Undo.Visibility=if($it.Undoable){'Visible'}else{'Collapsed'}
         $needAdmin=($it.Scope -eq 'Machine' -and -not $admin)
-        $ui.Act.IsEnabled=-not $needAdmin -and -not [bool]$State.Busy
+        $ui.Act.IsEnabled=(-not $needAdmin -and -not [bool]$State.Busy -and -not ([string]$it.Tweak.Id -like 'Svc*' -and -not (Test-YumServiceStartsItself -Service (([string]$it.Tweak.Id).Substring(3)))))
         $ui.Undo.IsEnabled=-not $needAdmin -and -not [bool]$State.Busy
         $ui.Act.ToolTip=if($needAdmin){'This is a Windows policy for the whole PC; run YUMRAM as administrator to change it.'}else{$null}
     }
@@ -202,9 +204,9 @@ function Show-YumWindowsBloat {
         $ui.RemoveSuggested.Add_Click({param($s,$e)
             $st=$s.Tag;if($st.Busy){return}
             $sel=@($st.Apps | Where-Object { $_.Suggest -eq 'Remove' })
-            if($sel.Count -eq 0){ $st.Ui.Details.Text='Nothing marked Remove is installed - this PC is already clean of those.'; try{Show-YumToast -Text 'No apps marked Remove are installed.'}catch{}; return }
+            if($sel.Count -eq 0){ $none='None of the apps that can be removed together is installed.'; $st.Ui.Details.Text=$none; try{Show-YumToast -Text $none}catch{}; return }
             $names=($sel | ForEach-Object { '  •  '+$_.Name }) -join [Environment]::NewLine
-            if(-not (Confirm-YumBloat -Message ('Remove these {0} apps?{1}{1}{2}{1}{1}They are uninstalled for your account and can be installed again from the Microsoft Store, if they are still offered there. Their own settings are deleted with them. Apps marked "Your call" are not included, and neither are apps in which something of yours may be saved.' -f $sel.Count,[Environment]::NewLine,$names))){return}
+            if(-not (Confirm-YumBloat -Message ('Remove these {0} apps?{1}{1}{2}{1}{1}Please only go on if you don''t use any of them. They are uninstalled for your account, and their own settings are deleted with them. You can install them again from the Microsoft Store, if it still offers them.' -f $sel.Count,[Environment]::NewLine,$names))){return}
             Invoke-YumBloatRemoveApps -State $st -Apps $sel -ForNewUsers $false   # review fix: bulk removal is for your account only (new-user removal is per app, by checkbox)
         })
         $ui.ApplyRecommended.Add_Click({param($s,$e)

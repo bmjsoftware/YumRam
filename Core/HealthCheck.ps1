@@ -266,17 +266,18 @@ function Get-YumHealthReport {
     }
     & $add 'Startup apps' {
         $no=New-Object Collections.Generic.List[string]
-        $s=@(Get-YumStartupApps -Unread $no | Where-Object { $_.Enabled -and [string]$_.Suggestion -match '^Turn off' })
-        if($s.Count){ $mb=[int](($s | Measure-Object MemoryMB -Sum).Sum); New-YumHealthItem 'Startup' ('{0} startup app{1} safe to turn off' -f $s.Count,$(if($s.Count -eq 1){''}else{'s'})) 'Warning' ('{0}{1}' -f (($s | Select-Object -First 4 | ForEach-Object Friendly) -join ', '),$(if($mb){'  •  using {0} MB now' -f $mb}else{''})) 'They start with Windows but nothing needs them then. Turning one off is reversible.' 'Startup' }
-        elseif($no.Count){ New-YumHealthItem 'Startup' 'Startup apps only partly checked' 'Info' ('Not checked: {0}.' -f ((@($no) | Select-Object -Unique) -join ', ')) 'Open Startup apps and press Check again.' 'Startup' -NotMade }
-        else{ New-YumHealthItem 'Startup' 'Startup is lean' 'Good' 'Nothing YUMRAM would turn off starts with Windows.' '' 'Startup' }
+        # 5.29.3 (Q-145): how many start, not which are "safe to turn off": YUMRAM can't know that.
+        $s=@(Get-YumStartupApps -Unread $no -NoAdvice | Where-Object { $_.Enabled })
+        if($no.Count){ New-YumHealthItem 'Startup' 'Startup apps only partly checked' 'Info' ('Not checked: {0}.' -f ((@($no) | Select-Object -Unique) -join ', ')) 'Open Startup apps and press Check again.' 'Startup' -NotMade }
+        if($s.Count){ $mb=[int](($s | Measure-Object MemoryMB -Sum).Sum); New-YumHealthItem 'Startup' $(if($s.Count -eq 1){'1 app starts with Windows'}else{'{0} apps start with Windows' -f $s.Count}) 'Info' ('{0}{1}' -f (($s | Select-Object -First 4 | ForEach-Object Friendly) -join ', '),$(if($mb){'  •  using {0} MB now' -f $mb}else{''})) 'Open Startup apps to see what they do. Turn one off only if you know it and don''t need it.' 'Startup' }
+        elseif(-not $no.Count){ New-YumHealthItem 'Startup' 'No startup apps are on' 'Good' 'Nothing on the Startup apps page starts with Windows.' '' 'Startup' }
     }
     & $add 'Windows bloat' {
         # 5.29.3 (Q-064): no app list from Windows is not "no apps left".
         $bl=Get-YumWindowsBloatList; $a=@($bl.Apps | Where-Object { $_.Suggest -eq 'Remove' })
         if(-not $bl.Read){ New-YumHealthItem 'Windows' 'Preinstalled apps not checked' 'Info' 'Windows gave YUMRAM no list of installed apps.' 'Open Windows bloat and press Check again.' 'WindowsBloat' -NotMade }
         $t=@(Get-YumWindowsBloatTweakRows | Where-Object { $_.Suggest -eq 'Recommended' -and [string]$_.State -ne 'Off' -and -not ($_.Scope -eq 'Machine' -and -not (Test-YumIsElevated)) })
-        if($a.Count -or $t.Count){ New-YumHealthItem 'Windows' $(if($bl.Read){'{0} preinstalled app{1}, {2} ad setting{3} on' -f $a.Count,$(if($a.Count -eq 1){''}else{'s'}),$t.Count,$(if($t.Count -eq 1){''}else{'s'})}else{'{0} ad setting{1} on' -f $t.Count,$(if($t.Count -eq 1){''}else{'s'})}) 'Info' ((@($a | ForEach-Object Name)+@($t | ForEach-Object Name) | Select-Object -First 4) -join ', ') 'Remove the apps and turn off the ads in one go on the Windows bloat page - every setting can be undone exactly; removed apps come back from the Microsoft Store.' 'WindowsBloat' 'Optional' }
+        if($a.Count -or $t.Count){ New-YumHealthItem 'Windows' $(if($bl.Read){'{0} preinstalled app{1}, {2} ad setting{3} on' -f $a.Count,$(if($a.Count -eq 1){''}else{'s'}),$t.Count,$(if($t.Count -eq 1){''}else{'s'})}else{'{0} ad setting{1} on' -f $t.Count,$(if($t.Count -eq 1){''}else{'s'})}) 'Info' ((@($a | ForEach-Object Name)+@($t | ForEach-Object Name) | Select-Object -First 4) -join ', ') 'On the Windows bloat page, you can remove apps you don''t use and turn off ads. Settings can be undone. You can install an app again from the Microsoft Store if it still offers it, but without what was saved in it.' 'WindowsBloat' 'Optional' }
         elseif($bl.Read){ New-YumHealthItem 'Windows' 'No Windows bloat left' 'Good' 'The preinstalled apps and ad settings YUMRAM knows are gone or off.' '' 'WindowsBloat' }
     }
     # 5.24.0 (user: "not bloat but unneeded processes doing nothing"): services for hardware this PC lacks, and
@@ -287,9 +288,9 @@ function Get-YumHealthReport {
         $sv=@(Get-YumWindowsBloatTweakRows -Tweaks @(Get-YumIdleServiceTweaks -Classes $dev) | Where-Object { [string]$_.State -ne 'Off' })
         $ip=@(Get-YumIdleProcesses)
         $mb=0; foreach($x in $ip){ $mb+=[int]$x.MB }   # (Measure-Object on an empty list has no Sum under strict mode)
-        if($sv.Count){ New-YumHealthItem 'Windows' ('{0} service{1} run for nothing on this PC' -f $sv.Count,$(if($sv.Count -eq 1){''}else{'s'})) 'Info' (($sv | Select-Object -First 4 | ForEach-Object Name) -join ', ') 'They start with Windows for hardware or features this PC does not have. On the Windows bloat page each can be set to start only when needed - Windows still starts it if something asks, and Undo puts it back.' 'WindowsBloat' 'Optional' -Count $sv.Count }
+        if($sv.Count){ New-YumHealthItem 'Windows' $(if($sv.Count -eq 1){'1 Windows service could start only when needed'}else{'{0} Windows services could start only when needed' -f $sv.Count}) 'Info' (($sv | Select-Object -First 4 | ForEach-Object Name) -join ', ') 'They start with Windows. On the Windows bloat page, you can read what each one does and set it to start only when needed. Undo puts it back.' 'WindowsBloat' 'Optional' -Count $sv.Count }
         if($ip.Count){ New-YumHealthItem 'Programs' ('{0} background program{1} idle, holding {2:N0} MB' -f $ip.Count,$(if($ip.Count -eq 1){''}else{'s'}),$mb) $(if($mb -ge 500){'Warning'}else{'Info'}) (($ip | Select-Object -First 5 | ForEach-Object { '{0} ({1} MB)' -f $_.Label,$_.MB }) -join ', ') 'No window, and almost no work since they started (under 0.1 % of the processor) - yet they keep their memory. If you do not need them always running, turn off their start with Windows on the Startup apps page, or close them from the tray.' 'Startup' -Count $ip.Count }
-        if($null -ne $dev -and $procs -and -not $sv.Count -and -not $ip.Count){ New-YumHealthItem 'Windows' 'Nothing runs for nothing' 'Good' 'No services for missing hardware, and no idle background programs holding memory.' }
+        if($null -ne $dev -and $procs -and -not $sv.Count -and -not $ip.Count){ New-YumHealthItem 'Windows' 'No idle extras found' 'Good' 'No services for missing hardware, and no idle background programs holding memory.' }
     }
     # 5.27.0: how long after sign-in the PC is ready (YUMRAM times it every time Windows starts).
     & $add 'Start-up speed' {

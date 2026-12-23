@@ -376,25 +376,25 @@ $script:YumKnownApps=@(
     @{M='(?i)^asusptpservice$|asus precision touchpad';L='ASUS Touchpad';C='Drivers / Hardware';R='Protected';A='Keep';W='Makes the touchpad gestures work.'}
     @{M='(?i)^asushotkey$|^asusosd$|^hkeyservice|asus hotkey|^atkosd|^hcontrol$';L='ASUS Fn keys and on-screen display';C='Drivers / Hardware';R='Protected';A='Keep';W='Makes the Fn keys work (volume, brightness, keyboard light) and shows their pop-up on screen.'}
     @{M='(?i)^asusoptimization|asus optimization';L='ASUS Optimization (MyASUS)';C='Drivers / Hardware';R='Protected';A='Keep';W='Battery care, fan profiles and other MyASUS hardware settings.'}
-    @{M='(?i)^asussystemanalysis$|^asussystemdiagnosis$|asus system (analysis|diagnosis)';L='ASUS System Analysis / Diagnosis (MyASUS)';C='Apps';R='Review';A='YourCall';W='MyASUS health checks that run in the background. Optional: the PC works the same without them.'}
-    @{M='(?i)^asussoftwaremanager(agent)?$|asus software manager';L='ASUS Software Manager (MyASUS)';C='Apps';R='Review';A='YourCall';W='Checks for ASUS app and driver updates. Optional: Windows Update also delivers ASUS drivers.'}
-    @{M='(?i)^asusappservice$|asus app service';L='ASUS App Service (MyASUS)';C='Apps';R='Review';A='YourCall';W='Background service for the MyASUS app.'}
-    @{M='(?i)^asusswitch$|asus switch';L='ASUS Switch (MyASUS Link)';C='Apps';R='Review';A='YourCall';W='Connects your phone or another ASUS PC through MyASUS. Optional if you do not use that.'}
-    @{M='(?i)^asuswifismartconnect|wifi smart connect';L='ASUS WiFi SmartConnect';C='Apps';R='Review';A='YourCall';W='Switches to the strongest Wi-Fi automatically. Optional.'}
+    @{M='(?i)^asussystemanalysis$|^asussystemdiagnosis$|asus system (analysis|diagnosis)';L='ASUS System Analysis / Diagnosis (MyASUS)';C='Apps';R='Review';A='YourCall';W='MyASUS health checks that run in the background. Keep it if you use it or aren''t sure.'}
+    @{M='(?i)^asussoftwaremanager(agent)?$|asus software manager';L='ASUS Software Manager (MyASUS)';C='Apps';R='Review';A='YourCall';W='Checks for ASUS app and driver updates. Keep it if you use it or aren''t sure.'}
+    @{M='(?i)^asusappservice$|asus app service';L='ASUS App Service (MyASUS)';C='Apps';R='Review';A='YourCall';W='Background service for the MyASUS app. Keep it if you use it or aren''t sure.'}
+    @{M='(?i)^asusswitch$|asus switch';L='ASUS Switch (MyASUS Link)';C='Apps';R='Review';A='YourCall';W='Connects your phone or another ASUS PC through MyASUS. Keep it if you use it or aren''t sure.'}
+    @{M='(?i)^asuswifismartconnect|wifi smart connect';L='ASUS WiFi SmartConnect';C='Apps';R='Review';A='YourCall';W='Switches to the strongest Wi-Fi automatically. Keep it if you use it or aren''t sure.'}
     @{M='(?i)^refreshrateservice$|asus smart display control|^asussplendid|splendid';L='ASUS display settings';C='Drivers / Hardware';R='Protected';A='Keep';W='Screen colour and refresh-rate switching (for example lower refresh rate on battery).'}
-    @{M='(?i)asuspcassistant|^myasus';L='MyASUS';C='Apps';R='Review';A='YourCall';W='ASUS support app: warranty, updates, battery and fan settings.'}
-    @{M='(?i)^lightingservice$|aura (sync|service)|^asus_framework';L='ASUS Aura lighting';C='Drivers / Hardware';R='Review';A='YourCall';W='Controls RGB lighting. Needed only if you use lighting effects.'}
-    @{M='(?i)^asuscertservice$|^asusupdatecheck|^asusmsgcenter|^asusnotification';L='ASUS helper';C='Apps';R='Review';A='YourCall';W='A small ASUS helper (certificates, update checks or notifications). Optional.'}
-    @{M='(?i)hptouchpointanalytics|hp insights analytics|^hpinsights';L='HP Insights Analytics';C='Apps';R='Review';A='YourCall';W='Sends usage and health data to HP. Optional; turning it off does not affect the PC.'}
-    @{M='(?i)^(sysinfocap|apphelpercap|diagscap|networkcap)$|hp app helper hsa|hp system info hsa|hp diagnostics hsa|hp network hsa';L='HP system info helpers (HSA)';C='Apps';R='Review';A='YourCall';W='HP background helpers that collect system information for HP support apps. Optional.'}
-    @{M='(?i)hpsupportassistant|hp support assistant|^hpsa_service|^hpsupportsolutions';L='HP Support Assistant';C='Apps';R='Review';A='YourCall';W='HP updates and diagnostics. Optional: Windows Update also delivers HP drivers.'}
-    @{M='(?i)^hpaudioswitch|hp audio switch';L='HP Audio Switch';C='Drivers / Hardware';R='Review';A='YourCall';W='Switches between speakers and headsets. Needed only if you use it.'}
+    @{M='(?i)asuspcassistant|^myasus';L='MyASUS';C='Apps';R='Review';A='YourCall';W='ASUS support app: warranty, updates, battery and fan settings. Keep it if you use it or aren''t sure.'}
+    @{M='(?i)^lightingservice$|aura (sync|service)|^asus_framework';L='ASUS Aura lighting';C='Drivers / Hardware';R='Review';A='YourCall';W='Controls RGB lighting. Needed only if you use lighting effects. Keep it if you use it or aren''t sure.'}
+    @{M='(?i)^asuscertservice$|^asusupdatecheck|^asusmsgcenter|^asusnotification';L='ASUS helper';C='Apps';R='Review';A='YourCall';W='A small ASUS helper (certificates, update checks or notifications). Keep it if you use it or aren''t sure.'}
+    @{M='(?i)hptouchpointanalytics|hp insights analytics|^hpinsights';L='HP Insights Analytics';C='Apps';R='Review';A='YourCall';W='Sends usage and health data to HP. Keep it if you use it or aren''t sure.'}
+    @{M='(?i)^(sysinfocap|apphelpercap|diagscap|networkcap)$|hp app helper hsa|hp system info hsa|hp diagnostics hsa|hp network hsa';L='HP system info helpers (HSA)';C='Apps';R='Review';A='YourCall';W='HP background helpers that collect system information for HP support apps. Keep it if you use it or aren''t sure.'}
+    @{M='(?i)hpsupportassistant|hp support assistant|^hpsa_service|^hpsupportsolutions';L='HP Support Assistant';C='Apps';R='Review';A='YourCall';W='HP updates and diagnostics. Keep it if you use it or aren''t sure.'}
+    @{M='(?i)^hpaudioswitch|hp audio switch';L='HP Audio Switch';C='Drivers / Hardware';R='Review';A='YourCall';W='Switches between speakers and headsets. Needed only if you use it. Keep it if you use it or aren''t sure.'}
     @{M='(?i)^hphotkeymonitor|^hotkeyserviceuwp|hp hotkey|^hpqwmiex|hp wmi';L='HP Fn keys';C='Drivers / Hardware';R='Protected';A='Keep';W='Makes the Fn keys work (volume, brightness, keyboard light).'}
     @{M='(?i)^omen(commandcenter|cap|installmonitor)|omen gaming hub|^overlayhelper$|\\hp\\omen';L='OMEN Gaming Hub (HP)';C='Drivers / Hardware';R='Protected';A='Keep';W='HP OMEN control for fans, performance modes and lighting.'}
-    @{M='(?i)hpjumpstart|hp jumpstart';L='HP JumpStart';C='Apps';R='Review';A='YourCall';W='First-start tips and offers from HP. Safe to turn off.'}
-    @{M='(?i)hpprintscandoctor|hp smart|hpprintercontrol|^hpnetworkcommunicator|hp network communicator';L='HP printer software';C='Apps';R='Review';A='YourCall';W='HP printer apps and helpers. Needed only if you print with an HP printer.'}
+    @{M='(?i)hpjumpstart|hp jumpstart';L='HP JumpStart';C='Apps';R='Review';A='YourCall';W='First-start tips and offers from HP. Keep it if you use it or aren''t sure.'}
+    @{M='(?i)hpprintscandoctor|hp smart|hpprintercontrol|^hpnetworkcommunicator|hp network communicator';L='HP printer software';C='Apps';R='Review';A='YourCall';W='HP printer apps and helpers. Needed only if you print with an HP printer. Keep it if you use it or aren''t sure.'}
     @{M='(?i)hp wolf security|^br(service|console|ui)$|bromium|^uiwatchdog';L='HP Wolf Security';C='Security';R='Protected';A='Keep';W='HP security software that isolates risky files and web pages. Keep it unless you remove it on purpose.'}
-    @{M='(?i)^hp (sure|connection optimizer|presence)|^hpcommrecovery|hp comm recovery';L='HP system helper';C='Apps';R='Review';A='YourCall';W='An HP helper for a specific feature (recovery, Wi-Fi optimisation or camera presence). Optional.'}
+    @{M='(?i)^hp (sure|connection optimizer|presence)|^hpcommrecovery|hp comm recovery';L='HP system helper';C='Apps';R='Review';A='YourCall';W='An HP helper for a specific feature (recovery, Wi-Fi optimisation or camera presence). Keep it if you use it or aren''t sure.'}
 )
 function Get-YumKnownApp {
     param([string]$Name,[string]$Path='',[string]$Publisher='',[string]$DisplayName='')
@@ -403,8 +403,8 @@ function Get-YumKnownApp {
         $t=($text -replace '\.exe$','')
         foreach($k in $script:YumKnownApps){ if($t -match $k.M){ return [pscustomobject]@{Label=$k.L;Category=$k.C;Risk=$k.R;Advice=$k.A;What=$k.W} } }
     }
-    if($Publisher -match '(?i)^ASUSTeK'){ return [pscustomobject]@{Label='ASUS software';Category='Drivers / Hardware';Risk='Review';Advice='YourCall';What='Software from ASUS, your PC''s maker. Hardware parts (fans, keys, touchpad) are protected; extras like diagnostics and update checkers are optional.'} }
-    if($Publisher -match '(?i)^(HP Inc|Hewlett[- ]Packard)'){ return [pscustomobject]@{Label='HP software';Category='Drivers / Hardware';Risk='Review';Advice='YourCall';What='Software from HP, your PC''s maker. Hardware parts are protected; extras like analytics and support apps are optional.'} }
+    if($Publisher -match '(?i)^ASUSTeK'){ return [pscustomobject]@{Label='ASUS software';Category='Drivers / Hardware';Risk='Review';Advice='YourCall';What='Software from ASUS, your PC''s maker. Hardware parts (fans, keys, touchpad) are protected. Keep it if you use it or aren''t sure.'} }
+    if($Publisher -match '(?i)^(HP Inc|Hewlett[- ]Packard)'){ return [pscustomobject]@{Label='HP software';Category='Drivers / Hardware';Risk='Review';Advice='YourCall';What='Software from HP, your PC''s maker. Hardware parts are protected. Keep it if you use it or aren''t sure.'} }
     return $null
 }
 $script:YumYourCallText='YUMRAM can''t tell whether you need this. Keep it if you use it or aren''t sure what it does.'
