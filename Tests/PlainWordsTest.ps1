@@ -217,7 +217,7 @@ Test-Plain 'Engine words reach the screen plain' {
     Assert-That ((Get-YumLookupStatusWords -Stage 'Complete' -Message ("Research queue complete: 1 researched; 0 resolved from Review; 1 unresolved {0} Unknown; 0 research errors pending retry." -f [char]0x2192)) -match '^Lookup finished: 1 looked up') 'The arrow the engine writes is read too.'
     Assert-That ((Get-YumLookupStatusWords -Stage 'Research Error' -Message 'Research service failed; item was terminally quarantined for retry/diagnostics: timeout') -ceq 'The lookup did not work this time - it is tried again on the next scan.') 'A lookup error never shows the engine message.'
     Assert-That ((Get-YumLookupActionWords 'Research/review before management') -ceq 'Look it up before YUMRAM manages it') 'Actions in plain words.'
-    Assert-That ((Get-YumLookupActionWords 'Research quarantine queue') -ceq 'YUMRAM leaves it alone until it is sure what it is.') 'An action that cannot be said plainly gets the plain fallback.'
+    Assert-That ((Get-YumLookupActionWords 'Research quarantine queue') -ceq '') 'An action that cannot be said plainly is not shown.'
     Assert-That ((Get-YumLookupDetailWords -Text '') -ceq '' -and (Test-YumLookupWordsPlain 'Lookup finished') -and -not (Test-YumLookupWordsPlain 'Item quarantined') -and -not (Test-YumLookupWordsPlain 'cached research')) 'The family check.'
     Assert-That ((Get-YumLookupDetailWords -Text 'Publisher corroborated by registry; Evidence score: 40 (Weak)') -ceq 'The publisher matches the installed programs list; Match score: 40 (Weak)') 'Clues in plain words.'
     Assert-That ((Get-YumOrganizeLabel -Category 'Unknown / Quarantine for Review') -ceq 'Not identified') 'Never "quarantine" on this page.'

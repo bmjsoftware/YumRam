@@ -1805,7 +1805,7 @@ function Show-YumIntelligence {
                     $r=$s.SelectedItem
                     try{[void](Ensure-YumIntelligenceRecordSchema -Record $r)}catch{Write-YumLogException -Context 'Intelligence selection schema normalization failed' -Exception $_.Exception}
 $stateLabel=if($null -ne $r.StateText){[string]$r.StateText}else{if($r.Live){'LIVE'}else{'Saved'}};$manual=if($null -ne $r.PSObject.Properties['ManualOverride'] -and [bool]$r.ManualOverride){'YES'}else{'NO'};$sources=if($null -ne $r.PSObject.Properties['ResearchSources']){(@($r.ResearchSources) -join ', ')}else{''};$links=if($null -ne $r.PSObject.Properties['ResearchLinks']){(@($r.ResearchLinks) -join '
-')}else{''};$unknownReason=[string]$r.UnknownReason;if([string]::IsNullOrWhiteSpace($unknownReason)){$unknownReason=[string]$r.ResearchReason};$hash='';try{if($null -ne $r.PSObject.Properties['FileHash']){$hash=[string]$r.FileHash}}catch{};if([string]::IsNullOrWhiteSpace($hash)){$hash='Not calculated yet'};$signature='Unknown';try{if($null -ne $r.PSObject.Properties['Signature']){$signature=[string]$r.Signature};if([string]::IsNullOrWhiteSpace($signature) -and $null -ne $r.PSObject.Properties['SignerThumbprint']){$signature=[string]$r.SignerThumbprint}}catch{};if([string]::IsNullOrWhiteSpace($signature)){$signature='Unknown'};$ctx.Details.Text=("State: {0}`nName: {1}`nCategory: {2}`nPlacement: {3}`nPublisher: {4}`n{5}`nSignature: {6}`nSHA-256: {7}`nManual override: {8}`nWhy: {9}`nWhy not identified: {10}`nSources: {11}" -f $stateLabel,$r.Name,(Get-YumOrganizeLabel ([string]$r.Category)),(Get-YumOrganizeLabel ([string]$r.Placement)),$r.Publisher,(Get-YumIdentityText -Record $r),$signature,$hash,$manual,(Get-YumLookupDetailWords -Text ([string]$r.Reason)),(Get-YumLookupDetailWords -Text $unknownReason),(Get-YumLookupDetailWords -Text $sources -Fallback 'YUMRAM''s own list'));if($null -ne $ctx.SelectedResearch){$liveStage=if($null -ne $r.PSObject.Properties['ResearchProgressStage']){[string]$r.ResearchProgressStage}else{''};$liveMessage=if($null -ne $r.PSObject.Properties['ResearchProgressMessage']){[string]$r.ResearchProgressMessage}else{''};$liveLine=if(-not [string]::IsNullOrWhiteSpace($liveStage)){("`nNow: {0}" -f (Get-YumResearchStageWords -Stage $liveStage))}else{''};$ctx.SelectedResearch.Text=((Format-YumResearchSummary -Record $r)+$liveLine)};if($null -ne $ctx.SelectedAction){$ctx.SelectedAction.Text=((@([string]$r.ActionLane,[string]$r.Recommendation) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-YumLookupActionWords $_ } | Select-Object -Unique) -join "`n")}};try{if($null -ne $ctx.ManualOrganizationStatus){$ctx.ManualOrganizationStatus.Text=if([bool]$r.ManualOverride){('Your choice: ' + (Get-YumOrganizeLabel -Category ([string]$r.Category)))}else{'No choice made - YUMRAM decides.'}}}catch{}
+')}else{''};$unknownReason=[string]$r.UnknownReason;if([string]::IsNullOrWhiteSpace($unknownReason)){$unknownReason=[string]$r.ResearchReason};$hash='';try{if($null -ne $r.PSObject.Properties['FileHash']){$hash=[string]$r.FileHash}}catch{};if([string]::IsNullOrWhiteSpace($hash)){$hash='Not calculated yet'};$signature='Unknown';try{if($null -ne $r.PSObject.Properties['Signature']){$signature=[string]$r.Signature};if([string]::IsNullOrWhiteSpace($signature) -and $null -ne $r.PSObject.Properties['SignerThumbprint']){$signature=[string]$r.SignerThumbprint}}catch{};if([string]::IsNullOrWhiteSpace($signature)){$signature='Unknown'};$ctx.Details.Text=("State: {0}`nName: {1}`nCategory: {2}`nPlacement: {3}`nPublisher: {4}`n{5}`nSignature: {6}`nSHA-256: {7}`nManual override: {8}`nWhy: {9}`nWhy not identified: {10}`nSources: {11}" -f $stateLabel,$r.Name,(Get-YumOrganizeLabel ([string]$r.Category)),(Get-YumOrganizeLabel ([string]$r.Placement)),$r.Publisher,(Get-YumIdentityText -Record $r),$signature,$hash,$manual,(Get-YumLookupDetailWords -Text ([string]$r.Reason)),(Get-YumLookupDetailWords -Text $unknownReason),(Get-YumLookupDetailWords -Text $sources -Fallback 'YUMRAM''s own list'));if($null -ne $ctx.SelectedResearch){$liveStage=if($null -ne $r.PSObject.Properties['ResearchProgressStage']){[string]$r.ResearchProgressStage}else{''};$liveMessage=if($null -ne $r.PSObject.Properties['ResearchProgressMessage']){[string]$r.ResearchProgressMessage}else{''};$liveLine=if(-not [string]::IsNullOrWhiteSpace($liveStage)){("`nNow: {0}" -f (Get-YumResearchStageWords -Stage $liveStage))}else{''};$ctx.SelectedResearch.Text=((Format-YumResearchSummary -Record $r)+$liveLine)};if($null -ne $ctx.SelectedAction){$doing=Get-YumRecordActionWords -Record $r;$ctx.SelectedAction.Text=$(if($doing){$doing}else{'—'})}};try{if($null -ne $ctx.ManualOrganizationStatus){$ctx.ManualOrganizationStatus.Text=if([bool]$r.ManualOverride){('Your choice: ' + (Get-YumOrganizeLabel -Category ([string]$r.Category)))}else{'No choice made - YUMRAM decides.'}}}catch{}
             } catch { Write-YumLogException -Context 'Intelligence selection update failed' -Exception $_.Exception }
         })
 
@@ -2532,14 +2532,45 @@ function Get-YumLookupStatusWords {
     if($Stage -eq 'Research Error'){ return 'The lookup did not work this time - it is tried again on the next scan.' }
     return ('Looking up: {0}' -f (Get-YumResearchStageWords -Stage $Stage))
 }
+# Line 166: no stored text that promises to leave something alone is shown. CPU care and freeing memory don't ask this page, and
+# there is nowhere to approve anything.
+$script:YumActionPromise='(?i)\bnever\b|^\s*protect\b|\bdo not manage\b|\bleft alone\b|\bleaves? it alone\b|\buser-approved\b|\bexplicit approval\b'
 function Get-YumLookupActionWords {
     # "What YUMRAM will do" for a stored action (ActionLane / Recommendation). The stored value stays as it is: the
     # engine compares it.
     param([string]$Action)
     if([string]::IsNullOrWhiteSpace($Action)){ return '' }
     $t=ConvertTo-YumPlainLookupText $Action -PhrasesOnly   # whole known phrases only: never a word-swapped half sentence
+    if($t -match $script:YumActionPromise){ return '' }
     if(Test-YumLookupWordsPlain $t){ return $t }
-    return 'YUMRAM leaves it alone until it is sure what it is.'
+    return ''
+}
+function Get-YumRecordActionWords {
+    # Line 166 (QA's words, D-041 notes 3 to 5): what stands under "What YUMRAM will do" for one entry; '' when there is nothing
+    # that is true for it.
+    param($Record)
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }
+    $kind=& $g 'Source'; $rec=& $g 'Recommendation'
+    $said=@(@((& $g 'ActionLane'),$rec) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-YumLookupActionWords $_ })
+    $first=''
+    if($kind -eq 'Service'){
+        # Known by the service's own name, not by the list on the VPN page: YUMRAM stops every "YumTunnel$" when it puts in a new VPN part.
+        # An entry saved before 5.29.3 has no such name: then what Windows calls it and what it starts.
+        $svc=& $g 'ServiceName'; $path=& $g 'Path'
+        if($svc -like 'YumTunnel$*' -or $svc -like 'WireGuardTunnel$yum-*' -or (-not $svc -and ((& $g 'Name') -like 'YUMRAM VPN tunnel*' -or $path -match '(?i)/tunnelservice\b.*\\yum-'))){ return 'This belongs to a VPN connection added in YUMRAM.' }
+        elseif($svc -like 'YumTunnel*' -or $path -match '(?i)\\YumTunnel[^\\]*\.exe'){ }   # the part that takes away a left-over internet block: nothing is said
+        # With "Update automatically while I'm away" on, the setup of an update may stop the service of its program.
+        elseif(-not [bool]$script:Yum.Config['AppAutoUpdate']){ $first='YUMRAM doesn''t stop it by itself.' }
+    }
+    elseif($kind -eq 'Process' -and (& $g 'Live') -eq 'True' -and (& $g 'Name') -and (Test-YumOptionalBackgroundProcess -Name (& $g 'Name'))){
+        $first='YUMRAM may ask it to close when RAM is low, but only if you turned that on in Settings.'
+        $said=@($said | Where-Object { $_ -eq 'Manage only when needed to reach target' })
+    }
+    # Protected only because it was in front during the scan: that ends when another program comes to the front.
+    elseif($kind -eq 'Process' -and (& $g 'Case') -eq 'Front' -and (& $g 'Risk') -eq 'Protected' -and (& $g 'ManualOverride') -ne 'True' -and $rec -eq 'Never manage automatically'){
+        $first='Manage only when needed to reach target'
+    }
+    return (@(@($first)+$said | Where-Object { $_ } | Select-Object -Unique) -join "`n")
 }
 function Get-YumLookupDetailWords {
     # The details box: reasons, the clues list and the sources. Each part is made plain; a part that still has a lookup

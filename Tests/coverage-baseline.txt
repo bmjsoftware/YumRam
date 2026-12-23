@@ -36,10 +36,8 @@ Reset-YumRestoredPermissions
 Set-YumQuarantineItemState
 # Core\Cleanup.ps1
 Get-YumGoalNowGB
-Get-YumIntelligentServiceCandidates
 Get-YumPassLimit
 Invoke-YumCleanup
-Invoke-YumIntelligentServiceStops
 Update-YumSnapshotMemory
 Publish-YumCleanupResult
 # Core\Community.ps1

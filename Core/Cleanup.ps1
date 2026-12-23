@@ -175,7 +175,7 @@ function Get-YumTrimPlan {
 
 function Get-YumIntelligentServiceCandidates {
     param([double]$AvailableGB,[double]$TargetGB,[int]$MaxStops=2)
-    if(-not [bool]$script:Yum.Config.IntelligentServiceCleanupEnabled){return @()}
+    return @()   # 5.29.3 (D-041 note 4): YUMRAM stops no other maker's service by itself; the rest goes after 5.29.3
     if(($TargetGB-$AvailableGB) -lt [double]$script:Yum.Config.IntelligentServiceStopThresholdGB){return @()}
     $rows=New-Object System.Collections.Generic.List[object]
     try {
@@ -198,7 +198,7 @@ function Get-YumIntelligentServiceCandidates {
 function Invoke-YumIntelligentServiceStops {
     param([double]$AvailableGB,[double]$TargetGB)
     $max=2;try{$max=[math]::Max(0,[int]$script:Yum.Config.IntelligentServiceMaxStopsPerSession)}catch{};$count=0
-    if($max -le 0 -or -not [bool]$script:Yum.Config.IntelligentServiceCleanupEnabled){return 0}
+    return 0   # 5.29.3 (D-041 note 4): no longer runs, whatever config.json says
     foreach($item in @(Get-YumIntelligentServiceCandidates -AvailableGB $AvailableGB -TargetGB $TargetGB -MaxStops $max)){
         $result=Invoke-YumIntelligentStopService -Service $item.Service
         if($result.Success){$count++;Write-YumLog ("Intelligent target cleanup stopped service {0} ({1}) — {2}" -f $item.Name,$item.DisplayName,$item.Reason)}
@@ -505,10 +505,7 @@ function Invoke-YumCleanupToTarget {
     $corePassesRun=0
     $skipReason=$null
     $assistRan=$false
-    if(-not $safeOnlyRequested -and [bool]$script:Yum.Config.IntelligentServiceCleanupEnabled -and ($target-$before) -ge [double]$script:Yum.Config.IntelligentServiceStopThresholdGB){
-        $serviceStops=Invoke-YumIntelligentServiceStops -AvailableGB $before -TargetGB $target
-        if($serviceStops -gt 0){$freshSvc=Get-YumMemoryTelemetry;if($freshSvc){Update-YumSnapshotMemory -Memory $freshSvc;$beforeSvc=[double]$freshSvc.AvailableGB}else{$beforeSvc=$before};if($beforeSvc -ge $target){return [pscustomobject]@{Success=$true;Skipped=$false;Preview=$false;Reason='Target reached after intelligent optional-service reclamation';StopReason='Target reached';TargetShortfallGB=0;BeforeAvailableGB=$before;AfterAvailableGB=$beforeSvc;TargetGB=$target;TargetReached=$true;AvailableImprovementGB=(Get-YumGainGB -From $before -To $beforeSvc);WorkingSetReduced=0;Processes=0;ServiceStops=$serviceStops;FallbackUsed=$false;Candidates=@()}}}
-    }
+    # 5.29.3 (D-041 note 4): the cleanup no longer stops services of other makers; 'IntelligentServiceCleanupEnabled' isn't read.
 
     # Phase 1: low-stutter adaptive cleanup.
     for($pass=0;$pass -lt $adaptivePasses;$pass++){

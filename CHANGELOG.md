@@ -241,6 +241,7 @@
   starts and then about every 4 hours, and no page offered a way to turn that off. Settings > Privacy and data now has the
   switch and says what is contacted. It stays on unless you turn it off, and the check installs nothing. Settings and
   About no longer say that every feature that goes online has its own switch.
+- An old setting that no page shows, IntelligentServiceCleanupEnabled, is no longer used.
 - **A Microsoft Defender check before publishing.** Before we publish a version, we now have Microsoft Defender check its
   files on a clean machine, with that day's definitions and Microsoft's cloud check. Defender on your PC can still decide
   differently.
