@@ -1,14 +1,14 @@
-# YUMRAM QA (23 Dec 2026, line 48): Undo for a DNS change made by 5.29.0, after the network adapter got another name.
+# YUMRAM QA (23 Dec 2026, line 151): "Go back to version 5.29.0" after an update inside YUMRAM.
 # GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 3 machines.
-name: qa-dns-undo
+name: qa-go-back
 on:
   workflow_dispatch:
   push:
-    branches: [ 'qa/dns-undo' ]
+    branches: [ 'qa/go-back' ]
 permissions:
   contents: read
 env:
-  APP_COMMIT: 7c70bc0a93cf01820d9122c1be1f474f9942ac0e
+  APP_COMMIT: 0e96b6614e168773b12da4df183da2869aafb809
 jobs:
   test:
     name: ${{ matrix.name }}
@@ -38,18 +38,18 @@ jobs:
           $v=([IO.File]::ReadAllText('app\VERSION')).Trim(); $s=Join-Path $env:RUNNER_TEMP "build\YUMRAM-Setup-$v.exe"
           if(-not (Test-Path -LiteralPath $s)){ throw 'no setup after the build' }
           "SETUP=$s" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
-      - name: Change DNS, rename the adapter, undo
+      - name: Update, use, go back
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/DnsUndo.ps1 -Out "$env:RUNNER_TEMP/qa"
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/GoBack.ps1 -Out "$env:RUNNER_TEMP/qa"
           exit $LASTEXITCODE
       - name: Keep the pictures and text results (30 days)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dns-undo-${{ matrix.name }}
+          name: go-back-${{ matrix.name }}
           retention-days: 30
           if-no-files-found: ignore
           path: |
