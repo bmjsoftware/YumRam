@@ -44,6 +44,22 @@ try{
     $real=$null; foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){ try{ $i=[int]$n.GetIPProperties().GetIPv4Properties().Index; if($i -gt 1){ $real=[pscustomobject]@{Alias='renamed since';Guid=[string]$n.Id}; break } }catch{} }
     if($real){ Assert-That ((Get-YumDnsUndoIndex -Record $real) -eq $i) 'The number Windows uses now.' }
 
+    if($real){
+        # A record of an earlier YUMRAM after the adapter got another name: found by its number, but only while a DNS server set by
+        # hand is there and nothing else was noted for that adapter.
+        $before=[pscustomobject]@{Index=$i;Alias='name it had before';Static=$false;Servers=@()}; $handWas=${function:Test-YumDnsSetByHand}
+        Assert-That ((Test-YumDnsSetByHand -Guid '{no such adapter}') -eq $false) 'No adapter, nothing set by hand.'
+        try{
+            Clear-YumDnsUndo -Record $wifi; Clear-YumDnsUndo -Record $cable
+            Set-Item function:script:Test-YumDnsSetByHand -Value { param([string]$Guid) $true }
+            Assert-That ((Get-YumDnsUndoIndex -Record $before) -eq $i) 'An older record still leads to the renamed adapter.'
+            [void](Save-YumDnsUndo -Adapter ([pscustomobject]@{Index=$i;Alias='x';Guid=$real.Guid;Static=$true;Servers=@('10.0.0.9')}))
+            Assert-That ((Get-YumDnsUndoIndex -Record $before) -eq 0) 'That adapter has its own record: the older one isn''t used on it.'
+            Clear-YumDnsUndo -Record $real; Set-Item function:script:Test-YumDnsSetByHand -Value { param([string]$Guid) $false }
+            Assert-That ((Get-YumDnsUndoIndex -Record $before) -eq 0) 'Nothing set by hand there: left alone.'
+        }finally{ Set-Item function:script:Test-YumDnsSetByHand -Value $handWas; [void](Save-YumDnsUndo -Adapter $wifi); [void](Save-YumDnsUndo -Adapter $cable) }
+    }
+
     # 5. The page: the real branch, with a stand-in for the administrator step.
     $script:Asked=@()
     function Start-YumDnsChange { param([int]$Index,[string[]]$Servers) $script:Asked+=('{0}={1}' -f $Index,($Servers -join ',')); throw 'stop here' }
