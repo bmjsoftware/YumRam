@@ -274,7 +274,7 @@ function Get-YumHealthReport {
     }
     & $add 'Windows bloat' {
         # 5.29.3 (Q-064): no app list from Windows is not "no apps left".
-        $bl=Get-YumWindowsBloatList; $a=@($bl.Apps | Where-Object { $_.Suggest -eq 'Remove' })
+        $bl=Get-YumWindowsBloatList; $a=@($bl.Apps)   # all of them: "none left" is only true without a single one (Q-058)
         if(-not $bl.Read){ New-YumHealthItem 'Windows' 'Preinstalled apps not checked' 'Info' 'Windows gave YUMRAM no list of installed apps.' 'Open Windows bloat and press Check again.' 'WindowsBloat' -NotMade }
         $t=@(Get-YumWindowsBloatTweakRows | Where-Object { $_.Suggest -eq 'Recommended' -and [string]$_.State -ne 'Off' -and -not ($_.Scope -eq 'Machine' -and -not (Test-YumIsElevated)) })
         if($a.Count -or $t.Count){ New-YumHealthItem 'Windows' $(if($bl.Read){'{0} preinstalled app{1}, {2} ad setting{3} on' -f $a.Count,$(if($a.Count -eq 1){''}else{'s'}),$t.Count,$(if($t.Count -eq 1){''}else{'s'})}else{'{0} ad setting{1} on' -f $t.Count,$(if($t.Count -eq 1){''}else{'s'})}) 'Info' ((@($a | ForEach-Object Name)+@($t | ForEach-Object Name) | Select-Object -First 4) -join ', ') 'On the Windows bloat page, you can remove apps you don''t use and turn off ads. Settings can be undone. You can install an app again from the Microsoft Store if it still offers it, but without what was saved in it.' 'WindowsBloat' 'Optional' }

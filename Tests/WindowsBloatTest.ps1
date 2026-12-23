@@ -103,8 +103,17 @@ try{
     $r0=@(ConvertTo-YumBloatAppRows -Packages $pk2 -DataReader $read); Assert-That ((& $adv $r0 'Clipchamp') -eq 'Remove') 'Never used: may go with the rest.'
     [IO.File]::WriteAllText("$box\Clipchamp.Clipchamp_x\LocalState\p\film.json",'my film')
     $r1=@(ConvertTo-YumBloatAppRows -Packages $pk2 -DataReader $read); $c=$r1 | Where-Object { $_.Name -eq 'Clipchamp' }
-    Assert-That ($c.Suggest -eq 'Your call' -and $c.DataFiles -eq 1 -and $c.Why -match 'look inside' -and (& $adv $r1 'Microsoft News') -eq 'Remove') 'Used: never in "Remove all safe ones".'
+    Assert-That ($c.Suggest -eq 'Your call' -and $c.DataFiles -eq 1 -and $c.Why -match 'look inside' -and (& $adv $r1 'Microsoft News') -eq 'Remove') 'Used: never in "Remove several at once".'
     Assert-That ((& $adv @(ConvertTo-YumBloatAppRows -Packages $pk2 -DataReader { throw 'x' }) 'Clipchamp') -eq 'Your call') 'Could not be looked at: never called safe.'
+    # Every kind of app, not only those known to keep something; and the folder where Xbox-type games keep their progress
+    $every=@($script:YumBloatApps | Where-Object { $_.Suggest -eq 'Remove' }); Assert-That ($every.Count -ge 30) ('Apps on the list: {0}' -f $every.Count)
+    $pk3=@($every | ForEach-Object { $n=([string]$_.Id).Replace('*',''); [pscustomobject]@{Name=$n;PackageFullName=$n+'_1';PackageFamilyName=$n+'_y';Version='1';Publisher='CN=M';IsFramework=$false;NonRemovable=$false} })
+    foreach($case in @(@('files',{ param($pfn) [pscustomobject]@{Files=1;Bytes=[long]5;Unread=$false} }),@('unread',{ param($pfn) [pscustomobject]@{Files=0;Bytes=[long]0;Unread=$true} }))){
+        $rows=@(ConvertTo-YumBloatAppRows -Packages $pk3 -DataReader $case[1])
+        Assert-That ($rows.Count -eq $every.Count -and @($rows | Where-Object { $_.Suggest -ne 'Your call' -or $_.Why -notmatch 'look inside it before you remove it' }).Count -eq 0) ('Something saved, or not looked at ({0}): no app is removed together with others.' -f $case[0])
+    }
+    Assert-That (@(ConvertTo-YumBloatAppRows -Packages $pk3 -DataReader { param($pfn) [pscustomobject]@{Files=0;Bytes=[long]0;Unread=$false} } | Where-Object { $_.Suggest -ne 'Remove' }).Count -eq 0) 'Nothing saved: they can go together.'
+    foreach($sub in 'SystemAppData\wgs\1','LocalCache\xy','RoamingState'){ $d=Join-Path $box ('Game_'+$sub.Length+'\'+$sub); New-Item -ItemType Directory -Force -Path $d | Out-Null; [IO.File]::WriteAllText((Join-Path $d 'save'),'level 9'); Assert-That ((Get-YumBloatAppData -PackageFamilyName ('Game_'+$sub.Length) -Root $box).Files -eq 1) ('Saved under {0}: found.' -f $sub) }
     Assert-That ((Get-YumBloatAppData -PackageFamilyName '..\..' -Root $box).Unread -and -not (Get-YumBloatAppData -PackageFamilyName 'None_x' -Root $box).Unread) 'Only a real name is looked up.'
     $txt=Get-YumBloatOwnText -Apps $r1; Assert-That ($txt -match 'NOT coming back' -and $txt -match 'Clipchamp: video projects' -and $txt -match 'Sticky Notes: your notes' -and $txt -notmatch 'Microsoft News') ('The question names it: {0}' -f $txt)
     Assert-That ((Get-YumBloatOwnText -Apps @($r1 | Where-Object { $_.Name -eq 'Microsoft News' })) -eq '') 'Nothing to say about an app that keeps nothing.'

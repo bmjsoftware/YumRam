@@ -266,7 +266,7 @@ function Get-YumBloatAppData {
     param([string]$PackageFamilyName,[string]$Root=(Join-Path $env:LOCALAPPDATA 'Packages'))
     $n=0; $b=[long]0; $unread=$false
     if($PackageFamilyName -notmatch '^[\w\.\-]+$'){ return [pscustomobject]@{Files=0;Bytes=[long]0;Unread=$true} }
-    foreach($sub in 'LocalState','RoamingState','LocalCache\Local','LocalCache\Roaming'){
+    foreach($sub in 'LocalState','RoamingState','LocalCache','SystemAppData\wgs'){   # wgs: saved games of Xbox-type games
         $d=Join-Path (Join-Path $Root $PackageFamilyName) $sub
         if(-not [IO.Directory]::Exists($d)){ continue }
         try{ foreach($f in (New-Object IO.DirectoryInfo($d)).EnumerateFiles('*',[IO.SearchOption]::AllDirectories)){ $n++; $b+=$f.Length; if($n -ge 20000){ $unread=$true; break } } }catch{ $unread=$true }
@@ -284,7 +284,7 @@ function Get-YumBloatOwnText {
 
 function ConvertTo-YumBloatAppRows {
     # Packages (Get-AppxPackage objects, or test objects with the same properties) -> rows for known bloat only.
-    # An app that keeps things of yours and has been used is never 'Remove' (5.29.3, Q-058). -DataReader: for tests.
+    # Only an app in which nothing saved was found is 'Remove' (5.29.3, Q-058): a used one, or one that couldn't be looked at, never is. -DataReader: for tests.
     param([object[]]$Packages,[object[]]$Provisioned=@(),[object[]]$Catalog=$script:YumBloatApps,[scriptblock]$DataReader={ param($pfn) Get-YumBloatAppData -PackageFamilyName $pfn })
     $rows=New-Object System.Collections.Generic.List[object]
     $seen=@{}
@@ -298,7 +298,7 @@ function ConvertTo-YumBloatAppRows {
             $seen[$name]=$true
             $own=$(if($e.ContainsKey('Own')){[string]$e.Own}else{''}); $suggest=[string]$e.Suggest; $why=[string]$e.Why
             $data=[pscustomobject]@{Files=0;Bytes=[long]0;Unread=$true}; try{ $data=& $DataReader ([string]$p.PackageFamilyName) }catch{}
-            if($own -and $suggest -eq 'Remove' -and ($data.Files -gt 0 -or $data.Unread)){ $suggest='Your call'; $why+=' It has saved something on this PC, so look inside it before you remove it.' }
+            if($suggest -eq 'Remove' -and ($data.Files -gt 0 -or $data.Unread)){ $suggest='Your call'; $why+=$(if($data.Files -gt 0){' It has saved something on this PC, so look inside it before you remove it.'}else{' YUMRAM couldn''t check whether it has saved something, so look inside it before you remove it.'}) }
             [void]$rows.Add([pscustomobject]@{Kind='App';Key=('app|'+$name);Name=[string]$e.Name;PackageName=$name;PackageFullName=[string]$p.PackageFullName;PackageFamilyName=[string]$p.PackageFamilyName;Version=[string]$p.Version;Publisher=$(if([string]$p.Publisher -match 'CN=([^,]+)'){$Matches[1]}else{[string]$p.Publisher});Suggest=$suggest;Why=$why;Own=$own;DataFiles=[int]$data.Files;DataBytes=[long]$data.Bytes;Provisioned=($prov.Count -gt 0);ProvisionedName=$(if($prov.Count){[string]$prov[0].PackageName}else{''});State='Installed'})
         }catch{}
     }
