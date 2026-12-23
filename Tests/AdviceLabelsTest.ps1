@@ -138,6 +138,18 @@ foreach($c in @(@('Made-up Audio Driver','D:\x\a.exe','Dell','Drivers / Hardware
     $a=Get-YumRecordAdvice -Record $r; Assert-That ($a.Label -eq 'Careful' -and $a.Why -ceq $t.Unsigned) ('{0} after a look-up: "{1}"' -f $c[0],$a.Label)
 }
 
+# 4c. Q-154: "Not identified" and "Identified" side by side. The cell of the list is built from the page's own XAML.
+Add-Type -AssemblyName PresentationFramework
+$cell=[regex]::Match($xaml,'(?s)<DataTemplate>(?:(?!<DataTemplate>).)*?x:Name="StText".*?</DataTemplate>').Value; Assert-That ($cell.Length -gt 200) 'The "Checked?" column is there.'
+$cell=[Windows.Markup.XamlReader]::Parse($cell.Replace('<DataTemplate>','<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">'))
+foreach($c in @(@('Organized','Review','Identified'),@('Organized','Protected','Identified'),@('Organized','Unknown','Not identified'),@('Unknown','Unknown','Not identified'),@('Review','Unknown','Not looked up yet'),@('Researching','Unknown','Checking now'),@('Research Error','Unknown','Will retry'))){
+    $x=& $rec @{Source='Startup';ResearchStatus=$c[0];Risk=$c[1]}
+    $show=New-Object Windows.Controls.ContentPresenter; $show.ContentTemplate=$cell; $show.Content=$x; $show.Measure((New-Object Windows.Size 400,40)); $show.Arrange((New-Object Windows.Rect 0,0,400,40)); $show.UpdateLayout()
+    $say=[string]$cell.FindName('StText',$show).Text; Assert-That ($say -ceq $c[2]) ('{0}, {1}: the list says "{2}"' -f $c[0],$c[1],$say)
+    Assert-That ((Test-YumLookupIdentified -Record $x) -eq ($c[2] -ceq 'Identified')) ('{0}, {1}: the counter and the filter agree with the list' -f $c[0],$c[1])
+}
+Assert-That ((Format-YumResearchSummary -Record (& $rec @{ResearchStatus='Organized';Risk='Unknown'})) -match '^Lookup: Could not be identified' -and (Format-YumResearchSummary -Record (& $rec @{ResearchStatus='Organized'})) -match '^Lookup: Identified') 'The panel says the same.'
+
 # 5. "What's running".
 foreach($c in @(@('Game',$true,'Your call'),@('Game',$false,'Careful'),@('App',$true,'Your call'),@('App',$false,'Your call'),@('Background',$true,'Your call'),@('Windows',$false,'Keep'),@('Security',$false,'Keep'),@('Hardware',$false,'Keep'),@('Unknown',$true,'Careful'))){
     $say=(Get-YumKindAdvice -Kind $c[0] -Name 'thing' -Path 'D:\x\thing.exe' -Company 'Somebody' -Signed $c[1]).Label; Assert-That ($say -eq $c[2]) ('What''s running, {0}, signed {1}: "{2}"' -f $c[0],$c[1],$say)

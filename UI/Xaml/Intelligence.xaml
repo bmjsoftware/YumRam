@@ -177,6 +177,8 @@
                 <TextBlock x:Name="StText" Text="{Binding ResearchStatus}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                 <DataTemplate.Triggers>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Organized"><Setter TargetName="StText" Property="Text" Value="Identified"/></DataTrigger>
+                  <!-- Q-154: looked up, but nothing shows that it is what it says (Test-YumLookupIdentified) -->
+                  <MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding ResearchStatus}" Value="Organized"/><Condition Binding="{Binding Risk}" Value="Unknown"/></MultiDataTrigger.Conditions><Setter TargetName="StText" Property="Text" Value="Not identified"/></MultiDataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Review"><Setter TargetName="StText" Property="Text" Value="Not looked up yet"/></DataTrigger>
                     <DataTrigger Binding="{Binding ResearchStatus}" Value="Not Researched"><Setter TargetName="StText" Property="Text" Value="Not looked up yet"/></DataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Unknown"><Setter TargetName="StText" Property="Text" Value="Not identified"/></DataTrigger>

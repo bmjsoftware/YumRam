@@ -1306,12 +1306,20 @@ function Show-YumAbout {
 }
 
 
+function Test-YumLookupIdentified {
+    # Q-154: a look-up that is done isn't an answer yet. What nothing shows to be what it says is "Not identified", in the list,
+    # in the panel, in the filter and in the counter.
+    param($Record)
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }
+    return ((& $g 'ResearchStatus') -eq 'Organized' -and (& $g 'Risk') -ne 'Unknown')
+}
 function Format-YumResearchSummary {
     # 5.28.9 (TODO 174): the Research box in plain words, with the names the page's counters use. Never "Complete: True"
     # or an error with its stack trace (those stay in the log).
     param($Record)
     $get={ param($n) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$n]){ $Record.$n }else{ $null } }
     $status=[string](& $get 'ResearchStatus')
+    if($status -eq 'Organized' -and -not (Test-YumLookupIdentified -Record $Record)){ $status='Unknown' }
     $line=switch($status){
         'Organized' {'Identified'}
         'Unknown' {'Could not be identified - YUMRAM leaves it alone'}
@@ -2868,7 +2876,7 @@ function Update-YumIntelligenceList {
         'Researching' {$rows=@($rows|Where-Object {[string]$_.ResearchStatus -eq 'Researching'})}
         'Research Errors' {$rows=@($rows|Where-Object {$_.ResearchStatus -eq 'Research Error'})}
         'Cached / Knowledge' {$rows=@($rows|Where-Object {$null -ne $_.PSObject.Properties['ResearchRunDisposition'] -and [string]$_.ResearchRunDisposition -eq 'Cached'})}
-        'Organized' {$rows=@($rows|Where-Object {$_.ResearchStatus -eq 'Organized'})}
+        'Organized' {$rows=@($rows|Where-Object {Test-YumLookupIdentified -Record $_})}
         'Unknown' {$rows=@($rows|Where-Object {$_.ResearchStatus -eq 'Unknown' -or $_.Risk -eq 'Unknown'})}
         'Protected' {$rows=@($rows|Where-Object {$_.Risk -eq 'Protected'})}
         'Games' {$rows=@($rows|Where-Object {$_.Category -match 'Game' -or $_.Category -match '(?i)gaming'})}
@@ -2896,7 +2904,7 @@ function Update-YumIntelligenceList {
     }
     $live=@($all|Where-Object {$_.Live})
     $needs=@($all|Where-Object {Test-YumResearchUnresolved -Record $_})
-    $resolved=@($all|Where-Object {$_.ResearchStatus -eq 'Organized'})
+    $resolved=@($all|Where-Object {Test-YumLookupIdentified -Record $_})
     $unknown=@($all|Where-Object {$_.ResearchStatus -eq 'Unknown' -or $_.Risk -eq 'Unknown'})
     $protected=@($all|Where-Object {$_.Risk -eq 'Protected'})
     $cached=0;$errors=0;$researching=0
