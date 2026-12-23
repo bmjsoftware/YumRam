@@ -97,6 +97,27 @@ $old=Get-YumProcessPlace -State $st -Process $me -Started 5; $st.Meta['d:\x\powe
 Update-YumProcessFile -State $st -File 'd:\nowhere\x.exe'
 Assert-That (-not $st.Meta.ContainsKey('d:\x\powershell.exe') -and -not $proofs.ContainsKey('d:\x\powershell.exe')) 'A replaced file is looked at again.'
 
+# 4b. Q-160: what a version before 5.29.3 saved doesn't make something a part of Windows, security or a driver here.
+$old={ param([string]$Category,[hashtable]$More=@{}) $o=[ordered]@{Name='qatool';Path='D:\x\qatool.exe';Category=$Category;Risk='Protected'}; foreach($k in $More.Keys){ $o[$k]=$More[$k] }; [pscustomobject]$o }
+$say={ param($Record,[string]$Status) $by=$(if($Status -eq 'Valid'){'Somebody Ltd'}else{''}); $k=Get-YumProcessKind -Name 'qatool' -Path 'D:\x\qatool.exe' -Company 'Somebody Ltd' -HasWindow $true -IsGame $false -Record $Record -Shown 'Yes'
+    $k+': '+(Get-YumKindAdvice -Kind $k -Name 'qatool' -Path 'D:\x\qatool.exe' -Company 'Somebody Ltd' -Signed ($Status -eq 'Valid') -NotSigned ($Status -eq 'NotSigned') -Signer $by).Label }
+foreach($c in @(@('Protected',@{},'Valid','App: Your call'),@('Protected',@{},'NotSigned','App: Careful'),@('Security',@{},'Valid','App: Your call'),@('Security',@{},'NotSigned','App: Careful'),@('Drivers / Hardware',@{},'Valid','App: Your call'),@('Windows System Components',@{},'Valid','App: Your call'),
+    @('Protected',@{ScanRisk=''},'Valid','App: Your call'),@('Security',@{ManualOverride=$true},'Valid','Security: Keep'),@('Games / Gaming',@{},'Valid','Game: Your call'),@('Games / Gaming',@{},'NotSigned','Game: Careful'),@('Drivers / Hardware',@{ScanRisk='Protected'},'Valid','Hardware: Keep'),@('Apps',@{ScanRisk='Protected'},'Valid','App: Your call'))){
+    $x=& $say (& $old $c[0] $c[1]) $c[2]; Assert-That ($x -ceq $c[3]) ('Saved as "{0}" ({1}), {2}: "{3}", expected "{4}"' -f $c[0],(@($c[1].Keys) -join ', '),$c[2],$x,$c[3])
+}
+$x=Get-YumProcessKind -Name 'svchost' -Path "$win\System32\svchost.exe" -Company 'Microsoft Corporation' -HasWindow $false -IsGame $false -Record (& $old 'Protected') -Shown 'Yes'; Assert-That ($x -eq 'Windows' -and (Get-YumKindAdvice -Kind $x -Name 'svchost' -Path "$win\System32\svchost.exe").Label -eq 'Keep') 'The real svchost.exe: still "Keep".'
+$x=Get-YumProcessKind -Name 'qatool' -Path "$win\System32\qatool.exe" -Company 'Microsoft Corporation' -HasWindow $false -IsGame $false -Record (& $old 'Protected') -Shown 'Yes'; Assert-That ($x -eq 'Windows') 'A part of Windows the guide doesn''t name: known by its folder.'
+# The row itself: "End task" can be pressed. This PowerShell plays the program; its name is taken out of the guide meanwhile.
+$guide=$script:YumProcessGuide['powershell']; $protWas=${function:Test-YumProtectedProcess}
+try{
+    $script:YumProcessGuide.Remove('powershell'); Set-Item function:script:Test-YumProtectedProcess -Value { $false }
+    foreach($c in @(@(@{},$false),@(@{ScanRisk='Protected'},$true))){
+        $st3=@{Ui=$ui;Rows=(New-Object 'System.Collections.ObjectModel.ObservableCollection[object]');Meta=@{};ProtectedCache=@{};IntelByName=@{};IntelByPath=@{'d:\x\powershell.exe'=(& $old 'Protected' $c[0])};TotalRamGB=16.0;Shown=@{'d:\x\powershell.exe'='Yes'}}
+        Update-YumProcessRows -State $st3; $row=@($st3.Rows | Where-Object { $_.Path -eq 'D:\x\powershell.exe' })
+        Assert-That ($row.Count -eq 1 -and [bool]$row[0].Protected -eq $c[1] -and ($row[0].Kind -eq 'Windows') -eq $c[1]) ('"End task", saved with {0}: kind {1}, left alone {2}' -f (@($c[0].Keys) -join ', '),$row[0].Kind,$row[0].Protected)
+    }
+}finally{ $script:YumProcessGuide['powershell']=$guide; Set-Item function:script:Test-YumProtectedProcess -Value $protWas }
+
 # 5. "End task": the name protects Windows' own file only.
 Set-Item -Path function:Get-YumProcessImagePath -Value $readPath
 $script:Yum['NotWindowsFiles'].Clear(); $script:Yum.Config.ProtectedProcesses=@('powershell'); $script:Yum.Config.ProtectForegroundProcess=$false

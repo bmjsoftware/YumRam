@@ -176,9 +176,14 @@ function Get-YumProcessKind {
         $cat=''
         try{$cat=[string]$Record.Category}catch{}
         if($cat -match '(?i)game'){return 'Game'}
-        if($cat -match '(?i)security'){return 'Security'}
-        if($cat -match '(?i)driver|hardware'){return 'Hardware'}
-        if($cat -match '(?i)windows system|protected'){return 'Windows'}
+        # Q-160: saved by a version before 5.29.3 (it doesn't say what the scan itself found): anything in front was "Protected" there, and
+        # a name was enough for "Security". Not taken over, unless the person chose it. "Game" is: it only makes this page more careful.
+        $g={param([string]$p) if($null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }
+        if((& $g 'ScanRisk') -or (& $g 'ManualOverride') -eq 'True'){
+            if($cat -match '(?i)security'){return 'Security'}
+            if($cat -match '(?i)driver|hardware'){return 'Hardware'}
+            if($cat -match '(?i)windows system|protected'){return 'Windows'}
+        }
     }
     if($Path -and (Get-YumPartPlace -Path $Path).InWindows){return 'Windows'}
     if($Path -and (Get-YumPartPlace -Path $Path).Path.StartsWith($script:YumDefenderPlace,[StringComparison]::Ordinal)){return 'Security'}   # Q-141: Microsoft Defender's own programs
