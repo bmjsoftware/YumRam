@@ -281,7 +281,7 @@
                 <TextBlock x:Name="MemoryGoalAutoNote" Style="{StaticResource RowHint}" Foreground="{StaticResource Success}" Margin="0,6,20,0" Visibility="Collapsed"/></StackPanel>
               <TextBox x:Name="MinimumAvailable" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Memory goal in GB"/></Grid>
             <Grid Style="{StaticResource Row}" Margin="0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
-              <StackPanel><TextBlock Text="How far it may go" Style="{StaticResource RowLabel}"/><TextBlock Text="Safe: only low-risk idle apps. Balanced (recommended): also signed apps. Aggressive: any identified app." Style="{StaticResource RowHint}"/></StackPanel>
+              <StackPanel><TextBlock Text="How far it may go" Style="{StaticResource RowLabel}"/><TextBlock Text="Safe: only apps rated low-risk. Balanced (recommended): also signed apps. Aggressive: any identified app." Style="{StaticResource RowHint}"/></StackPanel>
               <ComboBox x:Name="Mode" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Mode"><ComboBoxItem Content="Safe — minimal intervention" Tag="Safe"/><ComboBoxItem Content="Balanced — recommended" Tag="Balanced"/><ComboBoxItem Content="Aggressive — maximum reclaim" Tag="Aggressive"/></ComboBox></Grid>
             <!-- 5.15.2: hidden - it only repeated the memory goal and confused people (kept for the code that fills it) -->
             <Grid Style="{StaticResource Row}" Margin="0,14,0,0" Visibility="Collapsed"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>

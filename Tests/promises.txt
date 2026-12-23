@@ -131,12 +131,11 @@ GamePrepTest | README.md | A game started elsewhere is only noticed after it sta
 GameCpuProfilesTest,Release5275Test | README.md | Anti-cheat refusals are reported, never bypassed.
 WifiGameHoldTest,VpnEngineTest | README.md | Connect and disconnect without administrator prompts; YUMRAM checks traffic really flows, can connect by itself on open Wi-Fi, and never switches your connection during a game.
 GamePrepTest,PromiseTrimTest | README.md | Deep looks at more programs, trims more, and also empties memory lists, merges identical pages and, as administrator, empties every program's memory once, but never the cache while a game runs.
-PromiseTrimTest | README.md | Deep reclaim as administrator empties every program's memory once, also programs with the rule "Never trim this program", but not while a game runs.
+PromiseTrimTest | README.md | as administrator it empties every program's memory once, also programs with the rule "Never trim this program", but not while a game runs.
 PromiseMoreTest | README.md | Everything is undone when the program calms down.
 PromiseCleanTest,DiskCleanupTest | README.md | Frees space from caches and leftovers (temp files, browser and app caches (never the browser's cookies or saved passwords), Store app temp files, picture previews, crash reports, old update downloads, game launcher and developer caches (Android Studio and Docker too), Microsoft Defender's old virus-list backup, old installers in Downloads (to the Recycle Bin), Steam libraries and disk-check fragments on every drive, Windows.old, Recycle Bin) — all cleaned by YUMRAM itself, never by Windows' own tools; sizes and a plain explanation first, a progress bar while it works, a list of every deleted file afterwards.
 OneShareSwitchTest [Both off: never sent, never asked again.] | README.md | Game results are sent only if you turn on sharing (see below).
 GamePowerModeTest | README.md | It is also undone after a crash, and changes nothing on battery unless you choose to.
-GamePrepTest | README.md | It never touches the game, its launcher, voice chat, overlays or anti-cheat, and treats programs it cannot identify as protected.
 PromiseHostsTest,StartupInventoryTest | README.md | It only looks, never changes anything, and says when a category could only be partly read.
 PromiseNetworkTest,OneShareSwitchTest | README.md | It sends nothing about you and does not depend on sharing.
 LeftoverCleanupTest | README.md | Leftovers of removed programs* (started by you, never automatic) finds what programs uninstalled earlier — also without YUMRAM — left behind:
@@ -146,24 +145,22 @@ LeftoverCleanupTest | README.md | One tick box in the uninstall question (*Also 
 GameCpuProfilesTest | README.md | Priority is unchanged by default, High asks first and Real-time is never used.
 WindowsBloatTest | README.md | Store, Edge, Windows Update and Defender are never removed; settings can be undone; you can install a removed app again from the Microsoft Store if it still offers it, but without what was saved in it.
 GameCpuProfilesTest | README.md | The layout comes from Windows, never from CPU numbering, and choices your CPU does not have are not offered.
-PromiseTrimTest | README.md | The process whose window is in front and a game YUMRAM recognises are never trimmed, except by Deep reclaim:
+PromiseTrimTest [Automatic care ({0}) leaves {1} alone.], CleanupCoreBehaviorTest [Automatic care looks again right before each program], GamePrepTest [The program that came to the front meanwhile is left alone] | README.md | YUMRAM doesn't trim the process whose window is in front, or a game while it sees that it's running.
 no promise | README.md | We never ask anyone to type a command in a comment, a reply or a message.
 no promise | README.md | We never ask anyone, in a comment, a reply or a message, to paste a command.
 PromiseHostsTest [An address that is on no list. Put it on the privacy page first] | README.md | YUMRAM is free, with no ads, no account and no tracking.
 VpnTermsTest [YUMRAM registers this PC only after Yes to Cloudflare] | README.md | YUMRAM makes the keys on your PC and connects through Cloudflare WARP after you accept Cloudflare's terms.
-Release58CpuBalanceTest | README.md | CPU care only holds back background programs, never a game YUMRAM recognises.
+Release58CpuBalanceTest | README.md | CPU care holds back background programs, and normally not a game while YUMRAM sees that it's running.
 GameCpuProfilesTest [Anti-cheat: reported once, nothing left] | README.md | If the game's anti-cheat refuses that, YUMRAM doesn't try to get around it.
 PromiseMoreTest | README.md | Yes, it is safe, and no data is lost.
 PromiseAskTest | README.md | asking* (set up once; Windows asks again only if YUMRAM has to repair it) or *Never*.
 PromiseAskTest | README.md | program YUMRAM cannot identify locally is sent to Bing search; up to 4 trustworthy result pages (e.g.
-PromiseTrimTest | README.md | there by trimming only idle, identified programs, and never a game it recognises.
 VpnAround5293 [none of the attempts left through the network card], VpnAround5293 [programs still reach the home network], VpnAround5293 [no lookup goes to a DNS server on the home network] | README.md | while the VPN is connected, programs can't open new connections to the internet outside it (your home network, like printers, still works; in 5.29.0, pings to IPv6 addresses can still get out, see [#158]), and DNS lookups go only to the VPN's DNS servers.
 GameResultsTest,CommunityGamesTest | README.md | your PC's model parts (CPU, graphics card, RAM size, laptop/desktop, Windows build), each game's name and how it ran - never your IP address, time of day, user name, file paths or program list.
 PromiseTrimTest,PromiseMoreTest | README.md | | Balanced (default) | Safe + programs with a valid publisher signature | up to 10 |
-PromiseTrimTest,GameCpuProfilesTest | README.md | | Game sessions | While Automatic care is on and you play, YUMRAM keeps the RAM goal it measured with the game running, tops up at most every few minutes, keeps its own background jobs quiet and leaves anti-cheat-protected games alone.
 Release58CpuBalanceTest | README.md | | Never held back | CPU care doesn't slow down Windows services, the core Windows processes it knows, Microsoft Defender, the program whose window is in front, or a game YUMRAM recognises.
-PromiseTrimTest | README.md | | Never trimmed | Windows core processes, what YUMRAM recognises as security software, a driver or a game, the process whose window is in front, and anything unidentified.
-PromiseTrimTest,PromiseMoreTest | README.md | | Safe | Identified, low-risk idle programs | up to 6 |
+PromiseTrimTest [Automatic care ({0}) leaves {1} alone.], CleanupCoreBehaviorTest [Automatic care looks again right before each program], GamePrepTest [The program that came to the front meanwhile is left alone] | README.md | | Not trimmed | Windows core processes, the process whose window is in front, and a game while YUMRAM sees that it's running.
+PromiseTrimTest [{0}: smaller, signed: picked {1}.] | README.md | | Safe | Programs YUMRAM rates as low-risk | up to 6 |
 no promise | README.md | | Security | Is this PC protected?
 UpdateSignatureTest,PromiseMoreTest | README.md | | Tray & updates | Lives in the tray with live RAM %, low-RAM and leak notices; checks GitHub for updates every 15 minutes and installs them by itself (SHA-256 verified, never while you play, short heads-up first; can be turned off).
 PromiseTrimTest,Release58CpuBalanceTest | README.md | | What's running | Live RAM and CPU per program, sortable, explained in plain words, with your own rules (*never trim*, *never hold back*).
@@ -273,7 +270,7 @@ LeftoverCleanupTest | UI/Xaml/DiskCleanup.xaml | You see the list and choose; ne
 LookRemovesNothingTest [Remove with nothing ticked] | UI/Xaml/Duplicates.xaml | Nothing is removed until you choose.
 DuplicatesWindowTest | UI/Xaml/Duplicates.xaml | Windows and program folders are never searched.
 GameCpuProfilesTest | UI/Xaml/GameCpuProfiles.xaml | Games protected by anti-cheat may refuse - YUMRAM then says so and never tries to get around it.
-GamePrepTest | UI/Xaml/GameLaunches.xaml | It never touches the game, its launcher, voice chat, overlays or anti-cheat, and it never empties the whole cache (the game would read it back from disk).
+GamePrepTest | UI/Xaml/GameLaunches.xaml | It never empties the whole cache (the game would read it back from disk).
 PromiseHostsTest | UI/Xaml/GameLaunches.xaml | Your launcher is never changed.
 no promise | UI/Xaml/Intelligence.xaml | Nothing is being checked right now.
 LookRemovesNothingTest [Leftovers of removed programs] | UI/Xaml/Leftovers.xaml | Nothing is removed until you choose.

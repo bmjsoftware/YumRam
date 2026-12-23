@@ -79,7 +79,7 @@ try{
     Assert-That ((& $read 'UI\Xaml\TopProcesses.xaml') -match 'x:Name="RuleNeverTrim"[^>]*Deep reclaim still empties') 'The "never trim" rule says what Deep reclaim does.'
     Assert-That ((& $read 'UI\Xaml\MemoryReclaim.xaml') -match 'Empties every program''s memory at once' -and (& $read 'UI\Xaml\MemoryReclaim.xaml') -notmatch 'Trims active programs too') 'The Deep reclaim card says what it does.'
     $r=& $read 'README.md'
-    Assert-That ($r -match '\*\*Never trimmed\*\*[^\r\n]*Deep reclaim' -and $r -match 'never trimmed, except by Deep reclaim') 'The README names the exception.'
+    Assert-That ($r -match '\*\*Not trimmed\*\*[^\r\n]*Deep reclaim is different' -and $r -match 'doesn''t trim the process[^\r\n]*Deep reclaim is different') 'The README names the exception.'
 
     # ---- 4: "never closes protected programs" (the first question comes only after this check)
     & $reset; $script:Yum.Config.ProtectedProcesses=@('cmd'); $x=Invoke-YumEndTask -Process $p
