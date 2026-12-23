@@ -91,7 +91,9 @@ function Get-YumPartClaim {
 # Programs of Windows that are there to run something else. That one of them is Microsoft's says nothing about what it runs.
 $script:YumRunners='^(cmd|powershell|powershell_ise|pwsh|rundll32|regsvr32|regsvcs|regasm|installutil|msbuild|wscript|cscript|mshta|msiexec|conhost|explorer|forfiles|pcalua|schtasks|at|wmic|dllhost|bash|wsl|wt|control|hh|runas|ftp|curl|certutil|bitsadmin|scriptrunner|cmstp|odbcconf|presentationhost|syncappvpublishingserver|appvlp|mavinject|ie4uinit)\.exe$'
 # Programs of other makers that run whatever file or folder they're given: their signature doesn't say who made that.
-$script:YumHosts='^(javaw?|node|deno|bun|pythonw?[\d.]*|py|pyw|perl|wperl|ruby|rubyw|php|php-cgi|php-win|dotnet|electron|nssm|srvany|winsw|autohotkey\w*|autoit3\w*|lua\w*|tclsh\w*|wish\w*|r|rscript|julia)\.exe$'
+$script:YumHosts='^(javaw?|node|deno|bun|pythonw?[\d.]*|py|pyw|perl|wperl|ruby|rubyw|php|php-cgi|php-win|dotnet|electron|autohotkey\w*|autoit3\w*|lua\w*|tclsh\w*|wish\w*|r|rscript|julia)\.exe$'
+# These start a program that is written somewhere else, so there is often nothing behind them in the command.
+$script:YumStarters='^(nssm|srvany|winsw)[^\\]*\.exe$'
 function Test-YumRunsSomethingElse {
     # Q-141, Q-143: does the command of a service or a start-up entry use a program of Windows to run something else ("cmd /c ...",
     # "rundll32 x.dll,Start"), or hand it another file? Two of Windows' own services look like that and are named here.
@@ -105,7 +107,7 @@ function Test-YumRunsSomethingElse {
     if($file -eq 'dllhost.exe' -and $rest -eq '\Processid:{02D4B3F1-FD88-11D1-960D-00805FC79235}'){ return $false }       # COM+ System Application
     if($file -match '(?i)\.(com|cmd|bat|scr)$' -or $file -match ('(?i)'+$script:YumRunners)){ return $true }
     if($ByWindows){ return $false }
-    if($DataIsFine){ return (($file -match ('(?i)'+$script:YumHosts) -and $rest -ne '') -or $rest -match '(?i)\\\\|https?:|\.(exe|dll|com|cmd|bat|scr|ps1|psm1|vbs|vbe|js|jse|wsf|hta|msi|cpl|lnk|url|jar|py)\b') }
+    if($DataIsFine){ return ($file -match ('(?i)'+$script:YumStarters) -or ($file -match ('(?i)'+$script:YumHosts) -and $rest -ne '') -or $rest -match '(?i)\\\\|https?:|\.(exe|dll|com|cmd|bat|scr|ps1|psm1|vbs|vbe|js|jse|wsf|hta|msi|cpl|lnk|url|jar|py)\b') }
     return ($rest -match '(?i)[a-z]:\\|\\\\|https?:|%[^%\s]+%|\.(exe|dll|com|cmd|bat|scr|ps1|psm1|vbs|vbe|js|jse|wsf|hta|msi|cpl|lnk|url|jar|py)\b')
 }
 # Where Microsoft Defender keeps its programs; only Windows itself can write there.
@@ -162,7 +164,7 @@ function Test-YumServiceOfWindows {
     if($Signature -in '','Unknown'){ $by=Get-YumFileProof -Path $file; $Signature=[string]$by.Status; $Signer=[string]$by.By }
     if(-not (Test-YumWindowsFile -Path $file -Signature $Signature -Signer $Signer)){ return $false }
     if($file -notmatch '\\svchost\.exe$'){ return $true }
-    $dll=Get-YumServiceDllPath -ServiceName $ServiceName; if(-not $dll){ return $true }
+    $dll=Get-YumServiceDllPath -ServiceName $ServiceName; if(-not $dll){ return $false }   # all of Windows' own have one (Q-153)
     $by=Get-YumFileProof -Path $dll
     return [bool](Test-YumWindowsFile -Path $dll -Signature ([string]$by.Status) -Signer ([string]$by.By))
 }
@@ -204,15 +206,22 @@ function Set-YumMicrosoftSigned {
     $Record|Add-Member -NotePropertyName MicrosoftSigned -NotePropertyValue ([bool]($o.Status -eq 'Valid' -and [string]$o.By -match '^Microsoft(?![a-z])')) -Force
     if($null -eq $Record.PSObject.Properties['FileSigned'] -or $null -eq $Record.FileSigned){ $Record|Add-Member -NotePropertyName FileSigned -NotePropertyValue ([bool](Test-YumFileIdentified -Path ([string]$Record.Path) -Status ([string]$o.Status))) -Force }
 }
+function Get-YumServiceOwnFile {
+    # The file a service is really made of. For one inside svchost.exe that is its own DLL, not Microsoft's svchost.exe. '' = not
+    # known: it hides that, or it uses a program of Windows or another starter to run something else.
+    param([string]$ServiceName,[string]$Path)
+    if([string]::IsNullOrWhiteSpace($Path)){ $Path=Get-YumServiceCommand -ServiceName $ServiceName }
+    if([string]::IsNullOrWhiteSpace($Path) -or (Test-YumRunsSomethingElse -Command $Path -DataIsFine)){ return '' }
+    $file=(Get-YumPartPlace -Path $Path).Path
+    if($file -match '\\svchost\.exe$'){ $file=$(if($ServiceName){[string](Get-YumServiceDllPath -ServiceName $ServiceName)}else{''}); if($file -eq '?'){ $file='' } }
+    return $file
+}
 function Test-YumServiceFileSigned {
     # Is the file of a service validly signed, by whoever? For one inside svchost.exe its own file counts, not Microsoft's; a
     # service that uses a program of Windows to run something else shows nothing. Its own log or settings in the command are fine
     # (NVIDIA's and Google's services have them).
     param([string]$ServiceName,[string]$Path)
-    if([string]::IsNullOrWhiteSpace($Path)){ $Path=Get-YumServiceCommand -ServiceName $ServiceName }
-    if([string]::IsNullOrWhiteSpace($Path) -or (Test-YumRunsSomethingElse -Command $Path -DataIsFine)){ return $false }
-    $file=(Get-YumPartPlace -Path $Path).Path
-    if($file -match '\\svchost\.exe$'){ $dll=Get-YumServiceDllPath -ServiceName $ServiceName; if($dll){ $file=$dll } }
+    $file=Get-YumServiceOwnFile -ServiceName $ServiceName -Path $Path; if(-not $file){ return $false }
     return [bool](Test-YumFileIdentified -Path $file -Status ([string](Get-YumFileProof -Path $file).Status))
 }
 function Get-YumAdviceCase {
@@ -457,15 +466,37 @@ function Test-YumPartChoiceOpen {
     if([string](& $g 'PartAnswered') -eq ('answered '+[string](& $g 'ManualOrganizationUpdated'))){ return $false }
     return ((Get-YumRecordAdvice -Record $Record).Label -notin 'Keep','Careful')
 }
+function Test-YumSavedKeepShown {
+    # Q-153: "Keep", saved by a version before 5.29.3, about a service or program that isn't running now. Does anything but its own
+    # word show it: a part of Windows, a valid signature, or being the maker's or the guide's program it says it is?
+    param($Saved,[hashtable]$ServiceNames=@{})
+    $g={param([string]$p) if($null -ne $Saved.PSObject.Properties[$p]){[string]$Saved.$p}else{''} }
+    if(Get-YumSavedPartReason -Saved $Saved -ServiceNames $ServiceNames){ return $true }
+    $name=& $g 'Name'; $path=& $g 'Path'; $by=& $g 'Publisher'; $svc=''
+    if((& $g 'Source') -eq 'Service'){ $svc=[string]$ServiceNames[$name]; $file=Get-YumServiceOwnFile -ServiceName $svc -Path $path; if(-not $file){ return $false } }
+    else{ $file=(Get-YumPartPlace -Path $path).Path }
+    $proof=Get-YumFileProof -Path $file
+    $claim=Get-YumPartClaim -Name $name -Path $file -Company $by -Signature ([string]$proof.Status) -Signer ([string]$proof.By)
+    if($claim.Proven -and $claim.Kind -in 'Security','Hardware'){ return $true }
+    $known=Get-YumKnownApp -Name $(if($svc){$svc}else{$name}) -Path $(if($svc){$name}else{$path}) -Publisher $by   # as in the scan: signed by somebody else isn't enough
+    if($null -ne $known -and ($known.Risk -eq 'Protected' -or $known.Advice -eq 'Keep')){ return [bool](Test-YumKnownAppShown -Label $known.Label -Path $file -Signature ([string]$proof.Status) -Signer ([string]$proof.By)) }
+    return [bool](Test-YumFileIdentified -Path $file -Status ([string]$proof.Status))
+}
 function Repair-YumSavedPart {
     # Q-140: a saved answer from before 5.29.3 about something that isn't running now, so the scan has no say of its own.
     # 'Corrected' = a part of Windows, it says "Keep" again. 'Drop' = it lies in the Windows folder, was called fine to turn off, and
-    # nothing here can check that: it isn't kept, and the scan judges it anew when it runs. 'Stays' = everything else.
+    # nothing here can check that: it isn't kept, and the scan judges it anew when it runs. The same for a saved "Keep" of a service
+    # or program that only its own word shows (Q-153). 'Stays' = everything else.
     # ServiceNames: this PC's services, shown name = its name in Windows.
     param($Saved,[hashtable]$ServiceNames=@{})
     $g={param([string]$p) if($null -ne $Saved.PSObject.Properties[$p]){$Saved.$p}else{$null} }
-    if($null -ne $Saved.PSObject.Properties['ScanRisk'] -or [bool](& $g 'ManualOverride') -or [string](& $g 'Risk') -eq 'Protected'){ return 'Stays' }
-    $src=[string](& $g 'Source'); $path=[string](& $g 'Path'); $why=Get-YumSavedPartReason -Saved $Saved -ServiceNames $ServiceNames
+    if($null -ne $Saved.PSObject.Properties['ScanRisk'] -or [bool](& $g 'ManualOverride')){ return 'Stays' }
+    $src=[string](& $g 'Source')
+    if([string](& $g 'Risk') -eq 'Protected'){
+        if($src -notin 'Service','Process' -or [string](& $g 'Category') -match '(?i)game' -or (Test-YumSavedKeepShown -Saved $Saved -ServiceNames $ServiceNames)){ return 'Stays' }
+        return 'Drop'
+    }
+    $path=[string](& $g 'Path'); $why=Get-YumSavedPartReason -Saved $Saved -ServiceNames $ServiceNames
     if(-not $why){
         if($src -in 'Service','Process' -and [string](& $g 'Risk') -in 'Candidate','Safe to Manage' -and $path -and (Get-YumPartPlace -Path $path).InWindows){ return 'Drop' }
         return 'Stays'

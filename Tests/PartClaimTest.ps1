@@ -127,7 +127,9 @@ foreach($c in @(
 }
 $row=& $new; $row.Risk='Protected'; $row.Reason='Foreground application'; Set-YumScannerKnownApp -Row $row -Name 'voicemeeter' -Path 'D:\x\voicemeeter.exe' -Publisher 'x' -Signature 'NotSigned' -MustShow
 Assert-That ($row.Risk -eq 'Protected') 'The program in front stays protected.'
-$row=& $new; Set-YumScannerKnownApp -Row $row -Name 'AsusHotkey' -Path 'ASUS Hotkey' -Publisher 'ASUSTeK'; Assert-That ($row.Risk -eq 'Protected') 'A service: an administrator put it there.'
+$row=& $new; Set-YumScannerKnownApp -Row $row -Name 'AsusHotkey' -Path 'ASUS Hotkey' -Publisher 'ASUSTeK'; Assert-That ($row.Risk -eq 'Protected') 'Without -MustShow, as for Store apps, the name is enough.'
+$row=& $new; Set-YumScannerKnownApp -Row $row -Name 'AsusHotkey' -Path 'ASUS Hotkey' -Publisher 'ASUSTeK' -File 'D:\x\a.exe' -MustShow; Assert-That ($row.Risk -eq 'Unknown' -and $row.ClaimUnproven) 'A service: its file decides, not its name (Q-153).'
+$row=& $new; Set-YumScannerKnownApp -Row $row -Name 'AsusHotkey' -Path 'ASUS Hotkey' -Publisher 'ASUSTeK' -File 'D:\x\a.exe' -Signature 'Valid' -Signer 'ASUSTeK COMPUTER INC.' -MustShow; Assert-That ($row.Risk -eq 'Protected') 'The real one, by its signature.'
 # 4c. An installed program's entry that any program can write.
 $src=[IO.File]::ReadAllText((Join-Path $root 'Core\Scanner.ps1')); Assert-That ($src.Contains('-Signer ([string]$meta.Signer) -MustShow')) 'The scan asks for it.'
 function Get-ChildItem { param([string]$LiteralPath) if($LiteralPath -like 'HKCU:*'){ foreach($n in 'Microsoft Windows Runtime X','VoiceMeeter X'){ [pscustomobject]@{PSPath=$n} } }elseif($LiteralPath -notlike '*WOW6432Node*'){ [pscustomobject]@{PSPath='Microsoft Windows Runtime Y'} } }

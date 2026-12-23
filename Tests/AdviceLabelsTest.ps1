@@ -102,7 +102,7 @@ Assert-That (-not (Test-YumServiceFileSigned -ServiceName 'yumram-test-none' -Pa
 foreach($c in @(@('"C:\Program Files\NVIDIA Corporation\NvContainer\nvcontainer.exe" -s NvContainerLocalSystem -a -f "C:\ProgramData\NVIDIA Corporation\x.log" -l 3 -d "C:\Program Files\NVIDIA Corporation\NvContainer\plugins" -r',$false),
     @('"C:\Program Files (x86)\Google\Chrome Remote Desktop\1.0\remoting_host.exe" --type=daemon --host-config="C:\ProgramData\Google\host.json"',$false),@('D:\x\a.exe',$false),
     @('D:\x\a.exe D:\y\b.exe',$true),@('D:\x\a.exe -m D:\y\b.dll',$true),@('D:\x\a.exe D:\y\b.js',$true),@('D:\x\a.exe \\pc\share\b',$true),@('D:\x\a.exe https://example.com/b',$true),
-    @('"D:\x\node.exe" D:\app\server',$true),@('D:\x\java.exe -cp D:\app Main',$true),@('D:\x\python3.12.exe -m thing',$true),@('D:\x\java.exe',$false),@("$env:SystemRoot\System32\cmd.exe /c D:\x\a.log",$true))){
+    @('"D:\x\node.exe" D:\app\server',$true),@('D:\x\java.exe -cp D:\app Main',$true),@('D:\x\python3.12.exe -m thing',$true),@('D:\x\java.exe',$false),@('D:\x\nssm.exe',$true),@('"D:\x y\srvany.exe"',$true),@('D:\x\WinSW-x64.exe',$true),@("$env:SystemRoot\System32\cmd.exe /c D:\x\a.log",$true))){
     Assert-That ((Test-YumRunsSomethingElse -Command $c[0] -DataIsFine) -eq $c[1]) ('Does its signature still say who made it? {0}' -f $c[0])
 }
 
@@ -137,6 +137,50 @@ foreach($c in @(@('Made-up Audio Driver','D:\x\a.exe','Dell','Drivers / Hardware
     $r=& $svcNow @{Name=$c[0];Path=$c[1];Publisher=$c[2];Risk='Protected';Category=[string]$p.Placement}; Limit-YumMicrosoftAdvice -Record $r
     $a=Get-YumRecordAdvice -Record $r; Assert-That ($a.Label -eq 'Careful' -and $a.Why -ceq $t.Unsigned) ('{0} after a look-up: "{1}"' -f $c[0],$a.Label)
 }
+
+# The service itself, as the scan sees it: made up, so nothing on this PC is asked or changed.
+$sys="$env:SystemRoot\System32"; $pf=[Environment]::GetFolderPath('ProgramFiles')
+$was=@{}; foreach($f in 'Get-YumFileProof','Get-YumServiceDllPath','Get-YumScannerPublisherInfo'){ $was[$f]=(Get-Item "function:$f").ScriptBlock }
+$script:By=@{}; $script:Dll=''
+try{
+    Set-Item function:script:Get-YumFileProof -Value { param([string]$Path) $x=[string]$script:By[$Path.ToLowerInvariant()]; [pscustomobject]@{Status=$(if($x){'Valid'}else{'NotSigned'});By=$x} }
+    Set-Item function:script:Get-YumServiceDllPath -Value { param([string]$ServiceName) $script:Dll }
+    Set-Item function:script:Get-YumScannerPublisherInfo -Value { param($Path) $s=($Path -match '\\svchost\.exe$'); [pscustomobject]@{Company=$(if($s){'Microsoft Corporation'}else{'HP Inc.'});Publisher='x';Signature=$(if($s){'Valid'}else{'NotSigned'});Signer=$(if($s){'Microsoft Windows Publisher'}else{''})} }
+    function Get-CimInstance { param($ClassName,$Filter,$ErrorAction) [pscustomobject]@{Name='madeup';DisplayName=$script:Shown;State='Running';StartMode='Auto';PathName=$script:Cmd;AcceptStop=$script:Stops} }
+    function Get-Service { param($Name,$ErrorAction) [pscustomobject]@{Name='madeup';DisplayName=$script:Shown;Status='Running';CanStop=$script:Stops;DependentServices=@()} }
+    $guide=@('ASUS Hotkey Service','HP Hotkey Service','ASUS Optimization','HP WMI Service') | Where-Object { $k=Get-YumKnownApp -Name 'madeup' -Path $_ -Publisher 'HP Inc.'; $null -ne $k -and $k.Advice -eq 'Keep' } | Select-Object -First 1
+    Assert-That ([bool]$guide) 'The guide knows a service by its shown name only.'
+    foreach($c in @(
+        @($guide,'D:\x\a.exe','',$true,'','Careful','named like the guide''s, not signed'),
+        @($guide,'D:\x\a.exe','',$true,'ASUSTeK COMPUTER INC.','Keep','the same, signed by the maker'),
+        @($guide,'D:\x\a.exe','',$true,'Somebody Else Ltd','Careful','the same, signed by somebody else'),
+        @($guide,"$pf\Maker\a.exe",'',$true,'','Keep','the same, in Program Files, as for running programs'),
+        @($guide,"$sys\svchost.exe -k x",'D:\x\a.dll',$true,'','Careful','the same inside svchost.exe: Microsoft''s signature there isn''t its own'),
+        @($guide,"$sys\svchost.exe -k x",'?',$true,'','Careful','the same, and it hides its file'),
+        @($guide,"$sys\cmd.exe /c D:\x\a.exe",'',$true,'','Careful','the same, started through cmd.exe'),
+        @('Made-up Defender Guard',"$sys\svchost.exe -k x",'D:\x\a.dll',$false,'','Careful','named like security software, inside svchost.exe, can''t be stopped'),
+        @('Made-up Defender Guard',"$sys\svchost.exe -k x",'D:\x\a.dll',$false,'Bitdefender SRL','Keep','the same, signed by a maker of security software'),
+        @('Made-up Defender Guard','D:\x\a.exe','',$false,'','Careful','named like security software, can''t be stopped'),
+        @('Made-up thing',"$sys\svchost.exe -k x",'',$true,'','Careful','inside svchost.exe without a file of its own'))){
+        $script:Shown=$c[0]; $script:Cmd=$c[1]; $script:Dll=$c[2]; $script:Stops=$c[3]; $script:By=@{}; $script:By["$sys\svchost.exe".ToLowerInvariant()]='Microsoft Windows Publisher'
+        if($c[4]){ $script:By[$(if($c[2]){$c[2]}else{$c[1]}).ToLowerInvariant()]=$c[4] }
+        $rows=@(Get-YumScannerServiceRows); Assert-That ($rows.Count -eq 1) ('One service: {0}' -f $rows.Count); $x=$rows[0]
+        $x|Add-Member -NotePropertyName ScanRisk -NotePropertyValue ([string]$x.Risk) -Force; Limit-YumMicrosoftAdvice -Record $x
+        $say=(Get-YumRecordAdvice -Record $x).Label; Assert-That ($say -eq $c[5]) ('A service {0}: "{1}", expected "{2}" ({3})' -f $c[6],$say,$c[5],$x.Reason)
+        # Saved as "Keep" by 5.29.0 and not running when this version looks for the first time.
+        $old=[pscustomobject]@{Source='Service';Name=$c[0];Path=$c[1];Publisher='HP Inc.';Risk='Protected';Category='Services';ManualOverride=$false;Reason='Saved earlier; not running or installed right now.'}
+        $did=Repair-YumSavedPart -Saved $old -ServiceNames @{$c[0]='madeup'}; Assert-That ($did -eq $(if($c[5] -eq 'Keep'){'Stays'}else{'Drop'})) ('Saved and not running, {0}: {1}' -f $c[6],$did)
+        $old.ManualOverride=$true; Assert-That ((Repair-YumSavedPart -Saved $old -ServiceNames @{$c[0]='madeup'}) -eq 'Stays') 'What the person chose stays.'
+    }
+    # A program that isn't running; a game never says "Keep" by itself, so it stays.
+    foreach($c in @(@('D:\x\tool.exe','','Apps','Drop'),@('D:\x\tool.exe','Somebody','Apps','Stays'),@('D:\x\tool.exe','','Games / Gaming','Stays'))){
+        $script:By=@{}; if($c[1]){ $script:By[$c[0]]=$c[1] }
+        $did=Repair-YumSavedPart -Saved ([pscustomobject]@{Source='Process';Name='tool';Path=$c[0];Publisher='Intel Corporation';Risk='Protected';Category=$c[2];ManualOverride=$false;Reason='x'}); Assert-That ($did -eq $c[3]) ('A saved program, {0} {1}: {2}' -f $c[1],$c[2],$did)
+    }
+    $old=[pscustomobject]@{Source='App';Name='x';Path='';Publisher='x';Risk='Protected';Category='Apps';ManualOverride=$false}; Assert-That ((Repair-YumSavedPart -Saved $old) -eq 'Stays') 'Store apps have a rule of their own.'
+}finally{ foreach($f in $was.Keys){ Set-Item "function:script:$f" -Value $was[$f] }; Remove-Item function:Get-CimInstance,function:Get-Service -ErrorAction SilentlyContinue }
+Assert-That ((Get-YumServiceOwnFile -ServiceName 'EventLog' -Path "$sys\svchost.exe -k LocalServiceNetworkRestricted -p") -match '(?i)\\wevtsvc\.dll$') 'The real thing: the file of a service inside svchost.exe.'
+Assert-That (-not (Test-YumSavedKeepShown -Saved ([pscustomobject]@{Source='Service';Name='YUMRAM test, no service';Path='D:\x\none.exe';Publisher='Microsoft Corporation'}))) 'A service that is gone, with a file that is gone: nothing shows it.'
 
 # 4c. Q-154: "Not identified" and "Identified" side by side. The cell of the list is built from the page's own XAML.
 Add-Type -AssemblyName PresentationFramework

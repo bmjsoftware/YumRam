@@ -288,19 +288,22 @@ function Get-YumScannerServiceRows {
                 if($meta.Company){$company=$meta.Company}
             }
             elseif($starts){ $meta=Get-YumScannerPublisherInfo -Path (Get-YumPartPlace -Path $starts).Path }
+            # What it is made of: inside svchost.exe Microsoft's signature on that file says nothing about the service (Q-153).
+            $own=Get-YumServiceOwnFile -ServiceName ([string]$svc.Name) -Path $path; $ownBy=Get-YumFileProof -Path $own; $ownSays=$company
+            if($own -and $starts -match '(?i)\\svchost(\.exe)?(?=$|[\s"])'){ $ownSays=''; try{ $ownSays=[string][Diagnostics.FileVersionInfo]::GetVersionInfo($own).CompanyName }catch{} }
             $risk='Review';$reason='Running service requires dependency-aware review';$score=20
             if($protectedNames -contains [string]$svc.Name -and -not (Test-YumRunsSomethingElse -Command $starts)){$risk='Protected';$reason='Protected Windows/security service';$score=0}
             # Q-141 (D-047): only the short list above and what can't be stopped was protected; dozens of Windows' own services weren't.
             elseif((Test-YumServiceOfWindows -ServiceName ([string]$svc.Name) -Path $path -Signature $(if($null -ne $meta){[string]$meta.Signature}else{''}) -Signer $(if($null -ne $meta){[string]$meta.Signer}else{''}))){$risk='Protected';$reason='Part of Windows';$score=0}
             # A program decides itself whether its service can be stopped, so that alone isn't a "Keep" (D-047): its maker must be shown.
-            elseif(-not $svc.CanStop -and $(if($null -eq $meta){$false}else{$c=Get-YumPartClaim -Name ([string]$svc.DisplayName) -Path $starts -Company ([string]$meta.Company) -Signature ([string]$meta.Signature) -Signer ([string]$meta.Signer); [bool]($c.Kind -in 'Security','Hardware' -and $c.Proven)})){$risk='Protected';$reason='Service reports it cannot be stopped';$score=0}
+            elseif(-not $svc.CanStop -and $(if(-not $own){$false}else{$c=Get-YumPartClaim -Name ([string]$svc.DisplayName) -Path $own -Company $ownSays -Signature ([string]$ownBy.Status) -Signer ([string]$ownBy.By); [bool]($c.Kind -in 'Security','Hardware' -and $c.Proven)})){$risk='Protected';$reason='Service reports it cannot be stopped';$score=0}
             elseif($dependents.Count -gt 0){$risk='Review';$reason='Running dependent services exist';$score=5}
             # 5.24.0: Windows per-user services ("Clipboard User Service_18fc80") get a new suffix every sign-in, so each
             # session added new records and the old ones stayed in Review forever. Name them after their template.
             $shown=Get-YumServiceStableName -Name ([string]$svc.Name) -DisplayName ([string]$svc.DisplayName) -Known $cimByName
             [void]$rows.Add([pscustomobject]@{Source='Service';Name=$shown;ServiceName=[string]$svc.Name;DisplayName=$shown;StartMode=$startMode;CanStop=[bool]$svc.CanStop;Dependents=$dependents.Count;Path=$path;Publisher=$company;Risk=$risk;Category='Services';Score=$score;Reason=$reason})
             $row=$rows[$rows.Count-1]
-            try{ if($risk -ne 'Protected' -or $reason -notmatch '^(Protected|Part of) Windows'){ Set-YumScannerKnownApp -Row $row -Name ([string]$svc.Name) -Path ([string]$svc.DisplayName) -Publisher ([string]$company) } }catch{}
+            try{ if($risk -ne 'Protected' -or $reason -notmatch '^(Protected|Part of) Windows'){ Set-YumScannerKnownApp -Row $row -Name ([string]$svc.Name) -Path ([string]$svc.DisplayName) -Publisher ([string]$company) -Signature ([string]$ownBy.Status) -Signer ([string]$ownBy.By) -File $own -MustShow } }catch{}
             $noStop=(-not $svc.CanStop -and [string]$row.Risk -ne 'Protected'); $row|Add-Member -NotePropertyName Case -NotePropertyValue $(if($noStop){'NoStop'}else{''}) -Force
             if([string]$row.Risk -ne 'Protected'){ $row|Add-Member -NotePropertyName FileSigned -NotePropertyValue ([bool](Test-YumServiceFileSigned -ServiceName ([string]$svc.Name) -Path $path)) -Force }
         } catch { if($serviceErrors.Count -lt 25){[void]$serviceErrors.Add(('Service {0}: {1}' -f $svc.Name,$_.Exception.Message))} }
@@ -418,7 +421,7 @@ function Get-YumRecordAdvice {
     $g={param([string]$p) try{ if($null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }catch{''} }
     $risk=& $g 'Risk';$cat=& $g 'Category';$advice=& $g 'Advice'
     $hand=((& $g 'ManualOverride') -eq 'True'); $case=Get-YumAdviceCase -Record $Record
-    if(-not $advice -and -not $case -and (& $g 'ClaimUnproven') -ne 'True'){ $k=$null; try{ $k=Get-YumKnownApp -Name (& $g 'Name') -Path (& $g 'Path') -Publisher (& $g 'Publisher') -DisplayName (& $g 'DisplayName') }catch{}; if($null -ne $k -and $risk -ne 'Unknown'){ $advice=$k.Advice } }
+    if(-not $advice -and -not $case -and (& $g 'ClaimUnproven') -ne 'True'){ $k=$null; try{ $k=Get-YumKnownApp -Name (& $g 'Name') -Path (& $g 'Path') -Publisher (& $g 'Publisher') -DisplayName (& $g 'DisplayName') }catch{}; if($null -ne $k -and $risk -ne 'Unknown' -and -not ($k.Advice -eq 'Keep' -and $risk -ne 'Protected' -and (& $g 'Source') -in 'Process','Service' -and (& $g 'FileSigned') -eq 'False')){ $advice=$k.Advice } }
     if($case -in 'NoStop','Front','Game','Service'){
         if((& $g 'FileSigned') -ne 'True' -or $risk -eq 'Unknown' -or $cat -match '(?i)^unknown'){
             return [pscustomobject]@{Label='Careful';Color='#F87171';Why=$(switch($case){
@@ -510,17 +513,18 @@ function Get-YumScannerProgramRows {
 }
 function Set-YumScannerKnownApp {
     # Applies the catalog to a scanner row (keeps Windows-core / foreground / active-game protection).
-    # -MustShow (Q-095): the name is all that is known, so "Keep" also needs a signature or a protected folder. Services and Store
-    # apps don't need it: only an administrator, or the Store, can put them there.
-    param($Row,[string]$Name,[string]$Path,[string]$Publisher,[string]$Signature='',[string]$Signer='',[switch]$MustShow)
+    # -MustShow (Q-095): the name is all that is known, so "Keep" also needs a signature or a protected folder. Store apps
+    # don't need it, the Store checked them. Services do (Q-153): whoever makes one picks its name. -File: the file, when -Path isn't it.
+    param($Row,[string]$Name,[string]$Path,[string]$Publisher,[string]$Signature='',[string]$Signer='',[string]$File='',[switch]$MustShow)
+    $at=$(if($PSBoundParameters.ContainsKey('File')){$File}else{$Path})
     $known=Get-YumKnownApp -Name $Name -Path $Path -Publisher $Publisher
     if($null -eq $known){return}
     # A name alone proves nothing: an unidentified (unsigned / no publisher) file only gets a hint and stays
     # Unknown (never managed automatically, still researched).
     if([string]$Row.Risk -eq 'Unknown' -or ($null -ne $Row.PSObject.Properties['ClaimUnproven'] -and [bool]$Row.ClaimUnproven)){ $Row.Reason=('Named like {0}, but the file''s publisher could not be verified. {1}' -f $known.Label,[string]$Row.Reason); return }
     # In front or in a games folder: its name alone doesn't make it the program from the guide either.
-    if($MustShow -and [string]$Row.Risk -eq 'Protected' -and $null -ne $Row.PSObject.Properties['Case'] -and [string]$Row.Case -and -not (Test-YumKnownAppShown -Label $known.Label -Path $Path -Signature $Signature -Signer $Signer)){ return }
-    if($MustShow -and ($known.Risk -eq 'Protected' -or $known.Advice -eq 'Keep') -and [string]$Row.Risk -ne 'Protected' -and -not (Test-YumKnownAppShown -Label $known.Label -Path $Path -Signature $Signature -Signer $Signer)){
+    if($MustShow -and [string]$Row.Risk -eq 'Protected' -and $null -ne $Row.PSObject.Properties['Case'] -and [string]$Row.Case -and -not (Test-YumKnownAppShown -Label $known.Label -Path $at -Signature $Signature -Signer $Signer)){ return }
+    if($MustShow -and ($known.Risk -eq 'Protected' -or $known.Advice -eq 'Keep') -and [string]$Row.Risk -ne 'Protected' -and -not (Test-YumKnownAppShown -Label $known.Label -Path $at -Signature $Signature -Signer $Signer)){
         $Row.Category='Unknown';$Row.Risk='Unknown';$Row.Score=10
         $Row.Reason=('Named like {0}, but nothing shows that it is: {1}' -f $known.Label,$(if($Signature -eq 'Valid' -and $Signer){'it is signed by '+$Signer}else{'it has no valid signature and is not in Program Files'}))
         foreach($x in @(@('ClaimUnproven',$true),@('UnknownReason',$Row.Reason),@('AutoResearchEligible',$true),@('IdentityConfidence',25),@('IdentityState',$(if($Signature -eq 'NotSigned'){'Unsigned'}else{'Untrusted'})))){ $Row|Add-Member -NotePropertyName $x[0] -NotePropertyValue $x[1] -Force }
