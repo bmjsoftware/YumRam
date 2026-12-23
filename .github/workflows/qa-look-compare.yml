@@ -1,0 +1,53 @@
+# YUMRAM QA (22 Dec 2026), line 111: 5.29.3 as it stands now, next to the published 5.29.0 and a machine without YUMRAM, with
+# Defender on and no exclusion. GitHub's machines only, read-only rights, no repository secrets, nothing published. 8 machines, at most 6 at a time.
+name: qa-look-compare
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/look-compare' ]
+permissions:
+  contents: read
+env:
+  APP_COMMIT: a14d5b0cceaa0074509ead9b2ac1cbd2dec6125c
+jobs:
+  look:
+    name: ${{ matrix.mode }} ${{ matrix.try }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+        mode: [ none, old, new ]
+        try: [ 1, 2 ]
+        exclude:
+          - { mode: none, try: 2 }
+          - { mode: old, try: 2 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.mode == 'new'
+        with:
+          persist-credentials: false
+          ref: ${{ env.APP_COMMIT }}
+          path: app
+      - name: Build the setup from that commit
+        if: matrix.mode == 'new'
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File app\Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\build"
+          if($LASTEXITCODE){ throw 'the build failed' }
+          $v=([IO.File]::ReadAllText('app\VERSION')).Trim(); $s=Join-Path $env:RUNNER_TEMP "build\YUMRAM-Setup-$v.exe"
+          if(-not (Test-Path -LiteralPath $s)){ throw 'no setup after the build' }
+          $h=(Get-FileHash -LiteralPath $s -Algorithm SHA256).Hash; "Built $v from $env:APP_COMMIT, setup SHA-256 $h"
+          "SETUP=$s","SETUPSHA=$h","SETUPVER=$v" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
+      - name: Eleven minutes with Defender on
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/LookCompare5293.ps1 -Mode ${{ matrix.mode }} -Out "$env:RUNNER_TEMP/qa"
+          exit $LASTEXITCODE
