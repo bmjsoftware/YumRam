@@ -70,7 +70,24 @@ try{
     if($u){ Invoke-El (Get-Shown 'Undo'); Start-Sleep 4; $st=(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Spooler').Start; Say ('after Undo: page says "{0}"; Start={1}' -f (Get-ShownText 'Details'),$st)
         & sc.exe config Spooler start= auto | Out-Null; Start-Service Spooler; Start-Sleep 3; $a=Invoke-Print; Say ("after Undo and the service running, as after a restart: $a"); Result 'WAY-BACK' ($st -eq 2 -and $a -match 'file bytes: [1-9]') 'Undo sets the service back to Automatic, and with it running printing works again'
         if(Find-SpoolRow '5.29.0 again'){ Invoke-El (Get-Shown 'Act'); Start-Sleep 4; Say ('button pressed again: Start={0}' -f (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Spooler').Start) } }
-    Stop-Yum; Stop-Spool; Install-Qa $Setup; Start-Yum; $r=Find-SpoolRow '5.29.3 service stopped'; $u=$r -and [bool](Get-Shown 'Undo'); Result 'UNDO-5293' $u '5.29.3 still shows the line with Undo while the print service is stopped'
+    # 5.29.3 over the used 5.29.0, the print service changed by 5.29.0 and stopped. On a Windows without a start rule ($tr = 0) the line must say
+    # "Press Undo" and the Health check must warn; on a Windows with one, neither may appear. The line with Undo must be there on both (D-051, 4).
+    Stop-Yum; Stop-Spool; Install-Qa $Setup; Start-Yum
+    Invoke-El (Get-El 'Health'); Start-Sleep 5; $b=Get-Shown 'Reload'; if(-not $b){ throw 'no button on the Health check' }; if($b.Current.IsEnabled){ Invoke-El $b }
+    for($i=0;$i -lt 60;$i++){ Start-Sleep 5; $b=Get-Shown 'Reload'; if($b -and $b.Current.IsEnabled){ break } }; if($i -ge 60){ throw 'the Health check did not finish in 5 min' }
+    $hc=@{}; foreach($q in $script:Win.FindAll($D,(New-Object Windows.Automation.PropertyCondition($W::ClassNameProperty,'TextBlock')))){ $n=([string]$q.Current.Name).Trim(); if($n){ $hc[$n]=$true } }
+    $sp=$null; foreach($q in $script:Win.FindAll($D,(New-Object Windows.Automation.PropertyCondition($W::IsScrollPatternAvailableProperty,$true)))){ if(-not $q.Current.BoundingRectangle.IsEmpty){ $c=[Windows.Automation.ScrollPattern]$q.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern); if($c.Current.VerticallyScrollable){ $sp=$c
+        for($k=0;$k -le 100;$k+=5){ try{ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,$k) }catch{ break }; Start-Sleep -Milliseconds 400; foreach($q2 in $script:Win.FindAll($D,(New-Object Windows.Automation.PropertyCondition($W::ClassNameProperty,'TextBlock')))){ $n=''; try{ $n=([string]$q2.Current.Name).Trim() }catch{}; if($n){ $hc[$n]=$true } } } } } }
+    $line=@($hc.Keys | Where-Object { $_ -match 'Printing may not work|set the print service to start|could start only when needed|No idle extras|run for nothing' } | Sort-Object); Save-Picture 'health 5.29.3'
+    Say ('SCREEN 5.29.3 Health check, {0} texts read: {1}' -f $hc.Count,($line -join ' / ')); $warn=[bool]@($line | Where-Object { $_ -eq 'Printing may not work' }).Count
+    if($hc.Count -lt 30){ throw 'too few texts, so the Health check was not read' }
+    Result 'HEALTH-5293' ($warn -eq ($tr -eq 0)) $(if($tr -eq 0){'the Health check says "Printing may not work"'}else{'this Windows starts the print service itself, so the Health check does not warn'})
+    $r=Find-SpoolRow '5.29.3 service stopped'; $u=$r -and [bool](Get-Shown 'Undo'); Result 'UNDO-5293' $u '5.29.3 still shows the line with Undo while the print service is stopped'
+    if($r){ $sub=Get-ShownText 'ExplainSub'; $why=Get-ShownText 'ExplainWhy'; $pu=($sub -match 'Press Undo'); Result 'LABEL-5293' ($pu -eq ($tr -eq 0)) $(if($tr -eq 0){'its advice is "Press Undo"'}else{'its advice is not "Press Undo", because this Windows starts the service itself'})
+        Result 'PROMISE-5293' ("$why $(Get-ShownText 'ExplainEffect')" -notmatch 'still starts|the moment a program asks|when you print - also') 'the page no longer promises that the service still starts by itself when you print' }
+    if($u){ $b=Get-Shown 'Undo'; if(-not $b.Current.IsEnabled){ throw 'Undo cannot be pressed' }; Invoke-El $b; Start-Sleep 4; $st=(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Spooler').Start; Say ('after Undo in 5.29.3: page says "{0}"; Start={1}' -f (Get-ShownText 'Details'),$st)
+        & sc.exe config Spooler start= auto | Out-Null; Start-Service Spooler; Start-Sleep 3; $a=Invoke-Print; Say ("after Undo in 5.29.3 and the service running, as after a restart: $a"); Result 'WAY-BACK-5293' ($st -eq 2 -and $a -match 'file bytes: [1-9]') 'Undo in 5.29.3 sets the service back to Automatic, and with it running printing works again'
+        $r=Find-SpoolRow '5.29.3 after Undo'; Result 'OFFER-5293' ([bool]$r -eq ($tr -gt 0)) $(if($tr -eq 0){'without a start rule the print service is not offered any more'}else{'with a start rule the print service is still offered'}) }
     Say ('print service at the end: {0}' -f (Get-Spool))
 }catch{ Result 'RUN' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); try{ Save-Picture 'error' }catch{} }
 Stop-Yum; Finish
