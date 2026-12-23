@@ -8,6 +8,7 @@
 #  4  services, and the services of VPN connections
 #  5  whole cleanups: no service is stopped, also with the old hidden setting on, and no other program is asked to close
 #  6  YUMRAM turns off only VPN connections that were added in YUMRAM
+#  7  line 170 (Q-170): nothing on that page says that YUMRAM leaves alone what isn't identified, also not for an entry saved by an older version
 # Stand-ins only; nothing on this PC is touched.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -34,6 +35,41 @@ Assert-That ($stored.Count -ge 12) ('The stored action texts are found: {0}' -f 
 foreach($t in $stored){ $w=Get-YumLookupActionWords $t; Assert-That ($w -notmatch '(?i)\bnever\b|^\s*protect\b|do not manage|leaves? it alone|left alone|approv') ('"{0}" is shown as "{1}"' -f $t,$w) }
 foreach($t in 'Manage only when needed to reach target','Review before management','Leave available; framework or game package','Leave installed; needed by the PC or a device'){ Assert-That ((Get-YumLookupActionWords $t) -ceq $t) ('The other texts stay: {0}' -f $t) }
 Assert-That ((Read-Code 'UI\Dialogs.ps1').Contains('$doing=Get-YumRecordActionWords -Record $r;$ctx.SelectedAction.Text=$(if($doing){$doing}else{')) 'The page shows exactly these words.'
+
+# ---- 7 (QA's words, WORDS-LEAVES-ALONE-QA-v2.md; D-041 note 9). CPU care can hold back a program that isn't identified.
+$alone='(?i)leaves? (it|them) alone|left alone|set aside|quarantin'
+$saved=[ordered]@{   # every sentence with "quarantine" or "corroborate" that 5.12.0 to 5.29.3 save about such an entry, and what the page makes of it
+    'Research completed but corroboration was insufficient; item was terminally quarantined.'='Looked up, but not sure enough what it is.'
+    'Research completed but corroboration was insufficient; item was terminally quarantined instead of remaining queued.'='Looked up, but not sure enough what it is.'
+    'Research completed but corroboration was insufficient; item was quarantined instead of remaining queued.'='Looked up, but not sure enough what it is.'
+    'Research completed; corroboration insufficient; quarantined'='Looked up; not sure enough'
+    'Online research failed; item was quarantined instead of remaining in the active Review queue.'='The online lookup did not work.'
+    'Online research failed; quarantined'='The online lookup did not work'
+    'Research service failed; item was terminally quarantined for retry/diagnostics: timeout'='The lookup did not work; it is tried again on the next scan: timeout'
+    'terminally quarantined for retry/diagnostics'='tried again on the next scan'
+    'terminally quarantined for diagnostics/retry'='tried again on the next scan'
+    'quarantined'='not identified'; 'quarantine'='not identified'
+    'Research failed in Local [signature]: timeout; item was terminally quarantined for diagnostics/retry.'=$null
+    'Research completed but corroboration remained insufficient. Original placement: Unknown / Quarantine for Review.'=$null
+    'Research completed but corroboration remained insufficient; original placement: Unknown / Quarantine for Review.'=$null
+    'Named like X; Research completed without sufficient corroboration.'=$null
+    'No corroborating research evidence'=$null; 'Weak online corroboration'=$null; 'Unknown / Quarantine for Review'=$null; 'Review until identity is corroborated'=$null
+}
+foreach($t in $saved.Keys){
+    if($null -ne $saved[$t]){ $w=ConvertTo-YumPlainLookupText $t; Assert-That ($w -ceq $saved[$t]) ('"{0}" is shown as "{1}"' -f $t,$w) }
+    $shown=@((Get-YumLookupDetailWords -Text $t),(Get-YumLookupActionWords $t),(Get-YumOrganizeLabel -Category $t),(Get-YumLookupStatusWords -Stage 'Complete' -Message $t),(Get-YumLookupStatusWords -Stage 'QueueComplete' -Message $t))
+    foreach($s in 'Unknown','Research Error','Review','Pending','',$t){
+        $e=& $row 'Process' 'made-up' $t @{ActionLane=$t;Risk='Unknown';Category='Unknown / Quarantine';ResearchStatus=$s;ResearchConfidence=10;IdentityState=$t;IdentityConfidence=25;Reason=$t}
+        $shown+=@((Format-YumResearchSummary -Record $e),(Get-YumIdentityText -Record $e),(Get-YumRecordActionWords -Record $e))
+    }
+    foreach($w in $shown){ Assert-That ([string]$w -notmatch $alone) ('Not identified, saved as "{0}": the page says "{1}"' -f $t,$w) }
+}
+Assert-That ((Format-YumResearchSummary -Record (& $row 'Process' 'made-up' '' @{ResearchStatus='Unknown';Risk='Unknown'})) -ceq 'Lookup: Could not be identified') 'The look-up box.'
+$page=Read-Code 'UI\Xaml\Intelligence.xaml'
+Assert-That ($page.Contains('AutomationProperties.Name="Not identified" ToolTip="Could not be identified. Use Search the web or Open file location to check them. Click to show them."')) 'The hint on the counter "Not identified".'
+# What is left: the counter "Left alone" with its own hint, its entry in the list "Show", and nothing else.
+$left=@([regex]::Matches($page,'(?i)leaves? (these|them|it) alone|left alone')).Count; Assert-That ($left -eq 4) ('"Left alone" on the page: {0} times, only for the counter of that name.' -f $left)
+$words=@($script:YumPlainLookupWords+$script:YumPlainLookupWordSwaps | Where-Object { [string]$_[1] -match $alone } | ForEach-Object { [string]$_[1] }); Assert-That ($words.Count -eq 0) ('No translation says it: {0}' -f ($words -join '; '))
 
 # ---- 2
 foreach($n in 'Widgets','GameBarFTServer','steamwebhelper','EpicWebHelper'){

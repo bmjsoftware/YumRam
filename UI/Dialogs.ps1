@@ -1323,7 +1323,7 @@ function Format-YumResearchSummary {
     $byName=Test-YumKeepByName -Record $Record   # Q-157: nobody checked that, so no number either (WORDS-PANEL-ADDITIONS-QA-v1.md)
     $line=switch($status){
         'Organized' {$(if($byName){'By its name, not checked'}else{'Identified'})}
-        'Unknown' {'Could not be identified - YUMRAM leaves it alone'}
+        'Unknown' {'Could not be identified'}
         'Research Error' {'The lookup did not work this time - it is tried again on the next scan'}
         'Researching' {'Checking now'}
         { $_ -in '','Review','Not Researched','Needs Research','Review Queue','Pending' } {'Not looked up yet'}
@@ -2456,10 +2456,10 @@ $script:YumPlainLookupWords=@(
     @('(?i)Research completed without sufficient corroboration\.','Looked up, but not sure enough to identify it.'),
     @('(?i)Research completed without enough evidence to safely identify the item\.','Looked up, but not sure enough to identify it safely.'),
     @('(?i)Research completed but identity remained unresolved\.','Looked up, but not identified.'),
-    @('(?i)Research completed but corroboration was insufficient; item was (terminally )?quarantined[^.;]*\.?','Looked up, but not sure enough what it is; YUMRAM leaves it alone.'),
-    @('(?i)Research completed; corroboration insufficient; quarantined','Looked up; not sure enough, so YUMRAM leaves it alone'),
+    @('(?i)Research completed but corroboration was insufficient; item was (terminally )?quarantined[^.;]*\.?','Looked up, but not sure enough what it is.'),
+    @('(?i)Research completed; corroboration insufficient; quarantined','Looked up; not sure enough'),
     @('(?i)Research completed; identity unresolved','Looked up; not identified'),
-    @('(?i)Online research failed; item was quarantined[^.;]*\.?','The online lookup did not work; YUMRAM leaves it alone.'),
+    @('(?i)Online research failed; item was quarantined[^.;]*\.?','The online lookup did not work.'),
     @('(?i)Online research failed; quarantined','The online lookup did not work'),
     @('(?i)Online research failed:','The online lookup did not work:'),
     @('(?i)Research item failed','The lookup of this program did not work'),
@@ -2468,7 +2468,6 @@ $script:YumPlainLookupWords=@(
     @('(?i)Research queue complete: (\d+) researched; (\d+) resolved from Review; (\d+) unresolved\s*(?:->|→)\s*Unknown; (\d+) research errors pending retry\.','Lookup finished: $1 looked up, $2 identified, $3 not identified, $4 will be tried again.'),
     @('(?i)Research/review before management','Look it up before YUMRAM manages it'),
     @('(?i)Candidate under memory pressure when research supports it','Can be trimmed when memory runs low, once YUMRAM is sure what it is'),
-    @('(?i)Review until identity is corroborated','Left alone until YUMRAM is sure what it is'),
     @('(?i)Research before automatic cleanup','Looked up before any automatic cleanup'),
     @('(?i)Review Research Queue','programs not identified yet'),
     @('(?i)No researchable records were queued\.','Every program is already checked.'),
@@ -2477,7 +2476,7 @@ $script:YumPlainLookupWords=@(
     @('(?i)\bReview Queue\b','Not looked up yet'),
     @('(?i)\bStartup Inventory\b','Starts with Windows'),
     @('(?i)\bresearchable\b','to look up'),
-    @('(?i)terminally quarantined for retry/diagnostics','left alone and tried again on the next scan'),
+    @('(?i)terminally quarantined for (retry/diagnostics|diagnostics/retry)','tried again on the next scan'),
     @('(?i)Using valid cached research; no new research required\.','Already known - nothing new to look up.'),
     @('(?i)no new research (is )?required','nothing new to look up'),
     @('(?i)web research intentionally skipped','not looked up online on purpose'),
@@ -2488,7 +2487,7 @@ $script:YumPlainLookupWords=@(
 # Single words, lower case; a capital first letter is kept (Research -> Lookup).
 $script:YumPlainLookupWordSwaps=@(
     @('corroboration','confirmation'),@('corroborating','confirming'),@('corroborated','confirmed'),@('corroborates','confirms'),@('corroborate','confirm')
-    @('quarantined','left alone'),@('quarantine','set aside')
+    @('quarantined','not identified'),@('quarantine','not identified')   # line 170: nothing was moved, locked or stopped
     @('researched','looked up'),@('researching','looking up'),@('research','lookup')
     @('unresolved','not identified'),@('cached','already known'),@('cache','saved answers')
     @('queued','waiting'),@('queue','list'),@('classification','sorting'),@('classified','sorted')
