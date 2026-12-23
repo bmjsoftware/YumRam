@@ -73,7 +73,7 @@ function Read-Labels([string]$What,[string[]]$Names){
     foreach($n in $Names){
         $box=Get-El 'Search'; ([Windows.Automation.ValuePattern]$box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)).SetValue($n); Start-Sleep 3
         $list=Get-El 'IntelligenceResults'; $hit=$null; $texts=@()
-        foreach($r in @(Find-All $list ([Windows.Automation.TreeScope]::Children) $any 'the list' $script:Pids)){ $x=@(Get-RowTexts $r); if($x -ccontains $n){ $hit=$r; $texts=$x; break } }
+        foreach($r in @(Find-All $list ([Windows.Automation.TreeScope]::Children) $any 'the list' $script:Pids)){ $x=@(Get-RowTexts $r); if($x -ccontains $n){ if($hit){ Say ('ALSO {0}: another row with that name: {1}' -f $What,(($x -join ' / ') -replace '\s+',' ')) }else{ $hit=$r; $texts=$x } } }
         if(-not $hit){ Say ('SCREEN {0}: "{1}" is not in the list' -f $What,$n); continue }
         ([Windows.Automation.SelectionItemPattern]$hit.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Start-Sleep 2
         $pill=@($texts | Where-Object { $_ -in 'Turn off is fine','Your call','Careful','Keep' })[0]; $sel=Get-Text 'SelectedName'; $adv=Get-Text 'SelectedAdvice'
