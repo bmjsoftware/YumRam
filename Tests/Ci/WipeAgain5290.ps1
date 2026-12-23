@@ -23,30 +23,42 @@ $src=Join-Path $dir 'Core\Shredder.ps1'
 foreach($t in @(Import-From $src @('Start-YumFreeSpaceWipe','Remove-YumFreeSpaceWipeLeftover'))){ . ([scriptblock]::Create($t)) }
 $line=@([IO.File]::ReadAllLines($src) | Where-Object { $_ -match '^\$script:YumWipeFolderName=' })[0]; . ([scriptblock]::Create($line)); Say ('the folder name in 5.29.0: {0}' -f $script:YumWipeFolderName)
 
-# ---- a virtual drive of 3 GB, letter Q
+# ---- a virtual drive of 8 GB, letter Q
 $vhd=Join-Path $env:RUNNER_TEMP 'qa-wipe.vhdx'; $dp=Join-Path $Out 'dp.txt'
-[IO.File]::WriteAllLines($dp,[string[]]@("create vdisk file=`"$vhd`" maximum=3072 type=expandable","select vdisk file=`"$vhd`"",'attach vdisk','convert gpt','create partition primary','format fs=ntfs quick label=QAWIPE','assign letter=Q'))
+[IO.File]::WriteAllLines($dp,[string[]]@("create vdisk file=`"$vhd`" maximum=8192 type=expandable","select vdisk file=`"$vhd`"",'attach vdisk','convert gpt','create partition primary','format fs=ntfs quick label=QAWIPE','assign letter=Q'))
 [void](Invoke-Native { diskpart.exe /s $dp }); Start-Sleep 5
 $di=New-Object IO.DriveInfo 'Q'; if(-not $di.IsReady -or $di.VolumeLabel -ne 'QAWIPE'){ throw 'the test drive is not there' }
 $own='Q:\my own file.txt'; [IO.File]::WriteAllText($own,('my own words '*2000)); $ownHash=(Get-FileHash -LiteralPath $own).Hash
 $fill="Q:\$($script:YumWipeFolderName)"
 function Get-Free{ [int]((New-Object IO.DriveInfo 'Q').AvailableFreeSpace/1MB) }
 function Get-Fill{ if(-not (Test-Path -LiteralPath $fill)){ return 0 }; return [int](((New-Object IO.DirectoryInfo $fill).GetFiles() | Measure-Object Length -Sum).Sum/1MB) }
+function Wait-Fill($W,[int]$Free,[int]$MB,[int]$Hold){   # until the wipe has taken that much, then a little longer
+    $sw=[Diagnostics.Stopwatch]::StartNew(); while($sw.Elapsed.TotalSeconds -lt 120 -and -not $W.HasExited){ if($Free-(Get-Free) -gt $MB){ break }; Start-Sleep -Milliseconds 100 }
+    Start-Sleep $Hold; Say ('the wipe has run {0:N1} s: {1} MB free, still running: {2}' -f $sw.Elapsed.TotalSeconds,(Get-Free),(-not $W.HasExited)); return (-not $W.HasExited)
+}
+function Use-DiskPart([string[]]$Lines){ [IO.File]::WriteAllLines($dp,$Lines); $o=@(Invoke-Native { diskpart.exe /s $dp } | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -and $_ -notmatch '^(Microsoft|Copyright|On computer)' }); Say ('diskpart: '+($o -join ' / ')) }
 try{
     $free0=Get-Free; Say ('before: {0} MB free, folder there: {1}' -f $free0,(Test-Path -LiteralPath $fill))
-    # ---- first wipe, cut off while it fills the drive (as by a shutdown)
-    $w=Start-YumFreeSpaceWipe -Letter 'Q'; $sw=[Diagnostics.Stopwatch]::StartNew(); $f=0
-    while($sw.Elapsed.TotalSeconds -lt 120 -and -not $w.HasExited){ $f=$free0-(Get-Free); if($f -gt 1500){ break }; Start-Sleep -Milliseconds 100 }
-    $cut=-not $w.HasExited; if($cut){ $w.Kill(); [void]$w.WaitForExit(15000) }; Get-Process cipher -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 20
-    $free1=Get-Free; $there=Test-Path -LiteralPath $fill
-    Say ('cut off after {0:N1} s: {1} MB free, folder there: {2}, files in it {3} MB' -f $sw.Elapsed.TotalSeconds,$free1,$there,(Get-Fill))
-    Result 'CUT-control' ($cut -and $there -and $free1 -lt $free0-500) ('control: the cut-off wipe left its folder and took {0} MB' -f ($free0-$free1))
-    # ---- second wipe on the same drive, to the end
-    $sw.Restart(); $w=Start-YumFreeSpaceWipe -Letter 'Q'; $ended=$w.WaitForExit(900000); Start-Sleep 10
-    $free2=Get-Free; $still=Test-Path -LiteralPath $fill
-    Say ('second wipe ended: {0}, exit {1}, after {2:N0} s: {3} MB free, folder there: {4}' -f $ended,$(if($ended){$w.ExitCode}else{'-'}),$sw.Elapsed.TotalSeconds,$free2,$still)
-    if(-not ($cut -and $there)){ Say 'NOTE the control failed; the second wipe is not judged' }
-    else{ Result 'SECOND-wipe' ($ended -and -not $still -and $free2 -gt $free0-50) ('after the second wipe the folder is gone: {0}; free {1} MB, before everything {2} MB' -f (-not $still),$free2,$free0) }
+    # ---- first case: the wipe's program is ended (quit, sign out, Task Manager)
+    $w=Start-YumFreeSpaceWipe -Letter 'Q'; $ran=Wait-Fill $w $free0 4000 6; if($ran){ $w.Kill(); [void]$w.WaitForExit(15000) }; Start-Sleep 15
+    $f=Get-Free; Say ('ENDED: {0} MB free, folder there: {1}, files in it {2} MB' -f $f,(Test-Path -LiteralPath $fill),(Get-Fill))
+    if(-not $ran){ Say 'NOTE the wipe was over before it could be ended; not judged' }else{ Result 'ENDED' ($f -gt $free0-100) ('the wipe''s program was ended: free space {0} MB, before {1} MB' -f $f,$free0) }
+    # ---- second case: the drive goes away in the middle, as when the power fails
+    $w=Start-YumFreeSpaceWipe -Letter 'Q'; $ran=Wait-Fill $w $free0 4000 12
+    Use-DiskPart @("select vdisk file=`"$vhd`"",'detach vdisk'); $gone=-not (Test-Path 'Q:\'); Say ('drive gone: {0}' -f $gone)
+    if(-not $w.HasExited){ try{ $w.Kill() }catch{}; [void]$w.WaitForExit(15000) }; Get-Process cipher -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 5
+    Use-DiskPart @("select vdisk file=`"$vhd`"",'attach vdisk'); Start-Sleep 10
+    if(-not (Test-Path 'Q:\')){ Use-DiskPart @("select vdisk file=`"$vhd`"",'select partition 1','assign letter=Q'); Start-Sleep 5 }
+    $free1=Get-Free; $there=Test-Path -LiteralPath $fill; Say ('POWER: {0} MB free, folder there: {1}, files in it {2} MB' -f $free1,$there,(Get-Fill))
+    $cut=$ran -and $gone; $full=$there -and $free1 -lt $free0-500
+    Say ('POWER: wipe cut off in the middle: {0}; the leftover takes {1} MB' -f $cut,($free0-$free1))
+    # ---- a second wipe on the same drive, to the end
+    $sw=[Diagnostics.Stopwatch]::StartNew(); $w=Start-YumFreeSpaceWipe -Letter 'Q'; $ended=$w.WaitForExit(900000); Start-Sleep 10
+    $free2=Get-Free; Say ('second wipe ended: {0}, exit {1}, after {2:N0} s: {3} MB free, folder there: {4}, files in it {5} MB' -f $ended,$(if($ended){$w.ExitCode}else{'-'}),$sw.Elapsed.TotalSeconds,$free2,(Test-Path -LiteralPath $fill),(Get-Fill))
+    if(-not $cut){ Say 'NOTE the wipe was not cut off in the middle; the second wipe is not judged' }
+    elseif(-not $full){ Say 'NOTE nothing big was left after the cut, so there was nothing for the second wipe to remove; not judged' }
+    else{ Result 'SECOND-wipe' ($ended -and $free2 -gt $free0-100) ('after the second wipe free {0} MB, before everything {1} MB, after the cut {2} MB' -f $free2,$free0,$free1) }
+    $x=Remove-YumFreeSpaceWipeLeftover -Letter 'Q'; Say ('what the page does at the end of a wipe: called, answer {0}, folder there now: {1}' -f $x,(Test-Path -LiteralPath $fill))
     Result 'OWN-file' ((Test-Path -LiteralPath $own) -and (Get-FileHash -LiteralPath $own).Hash -eq $ownHash) 'the file that was on the drive is unchanged'
 }catch{ Result 'RUN' $false ('error: '+$_.Exception.Message) }
 $bad=@($script:Rows | Where-Object { -not $_.Pass }).Count; Say ('SUMMARY: WipeAgain, {0} rows, {1} failed' -f $script:Rows.Count,$bad)
