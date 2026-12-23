@@ -194,9 +194,13 @@ Result 'U13 quarantine with a damaged list: nothing lost' ($d.Count -eq 2 -and @
 foreach($n in $cut.Keys){ [IO.File]::WriteAllBytes($n,$cut[$n]) }; $from=@(Get-LogLines).Count
 Say ('Cut off in the middle: the quarantine list and its copy, {0}' -f (($cut.Keys | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) -join ', '))
 Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
-$open=Wait-Until { Test-Window } 120; Start-Sleep 60; Save-Picture '3-damaged-files'
+# With damaged settings the choice "never ask for administrator rights" is gone too, so on a normal account Windows asks. Nobody
+# answers here: Windows takes that as No after two minutes, and only then does the window come. So the wait is longer than that.
+$clock=[Diagnostics.Stopwatch]::StartNew(); $open=Wait-Until { Test-Window } 240; $took=[int]$clock.Elapsed.TotalSeconds; Start-Sleep 60; Save-Picture '3-damaged-files'
+$asked=@(Get-LogLines | Select-Object -Skip $from | Where-Object { $_ -match 'Requesting elevation for' }).Count; $oldKept=@(Get-ChildItem -LiteralPath $dir -Filter 'config.damaged-*.json' -File).Count
+Say ('Start with damaged files: window after {0} seconds; Windows asked for administrator rights {1} time(s)' -f $took,$asked)
 $kept=@([IO.Directory]::GetFiles([string]$f.QFolder,'*.quarantine')).Count
-$e=Show-NewLines $from; Result 'U12 start with damaged files' ($open -and (Test-Window) -and $e.Count -eq 0 -and $kept -eq 1) ('file in quarantine kept {4}; opened {0}; still open and answering {1}; mistakes of its own in the log {2} {3}' -f $open,(Test-Window),$e.Count,(($e | Select-Object -First 5) -join ' | '),($kept -eq 1))
+$e=Show-NewLines $from; Result 'U12 start with damaged files' ($open -and (Test-Window) -and $e.Count -eq 0 -and $kept -eq 1 -and $oldKept -eq 1) ('damaged settings file kept {5}; file in quarantine kept {4}; opened {0}; still open and answering {1}; mistakes of its own in the log {2} {3}' -f $open,(Test-Window),$e.Count,(($e | Select-Object -First 5) -join ' | '),($kept -eq 1),($oldKept -eq 1))
 foreach($i in Get-Yum){ Stop-Process -Id $i -Force -ErrorAction SilentlyContinue }
 Copy-Item -LiteralPath (Join-Path $dir 'YUMRAM.log') -Destination (Join-Path $Out 'YUMRAM.log') -ErrorAction SilentlyContinue
 
