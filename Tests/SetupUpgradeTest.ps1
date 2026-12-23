@@ -49,9 +49,9 @@ try{
         $path.Text="$t\before 5288"; Assert-That (-not $upd.Checked -and -not $res.Checked) 'A choice made in the window stays when the folder changes.'
         $st=& $f 'status'; $was=$form.ClientSize.Height; $still=[string]$S.GetField('StillOpen',$nps).GetValue($null); [void]$form.GetType().GetMethod('Problem',$npi).Invoke($form,[object[]]@($still))
         $need=[Windows.Forms.TextRenderer]::MeasureText($st.Text,$st.Font,(New-Object Drawing.Size ($st.Width-8),0),[Windows.Forms.TextFormatFlags]::WordBreak).Height
-        Assert-That ($st.Text -eq $still -and $need -gt 52 -and $st.Height -ge $need -and $st.Bottom -le $form.ClientSize.Height -and $form.ClientSize.Height -gt $was) ('The whole message fits: needs {0}, has {1}' -f $need,$st.Height)
+        Assert-That ($st.Text -eq ('Could not install: '+$still) -and $need -gt 52 -and $st.Height -ge $need -and $st.Bottom -le $form.ClientSize.Height -and $form.ClientSize.Height -gt $was) ('The whole message fits: needs {0}, has {1}' -f $need,$st.Height)
         [void]$form.GetType().GetMethod('Problem',$npi).Invoke($form,[object[]]@('The disk is full.')); Assert-That ($st.Text -eq 'Could not install: The disk is full.') 'Every other problem says that it could not install.'
-        Assert-That ($still -match '^YUMRAM couldn''t be updated because it didn''t close\. Nothing was changed, and your old version is still open\.\n\nPlease move the mouse away' -and $still -match 'choose "Exit YUMRAM", and start the setup again\.$') 'The words QA wrote.'
+        Assert-That ($still -match '^YUMRAM didn''t close, so nothing was changed\. Your old version is still open\. Please move the mouse away from YUMRAM''s window, wait a few seconds, and try again\.' -and $still -match 'choose "Exit YUMRAM", and try again\.$') 'The words QA wrote.'
     }finally{ $form.Dispose() }
 
     # 2. Q-131: the note at the pointer can't take the keyboard, isn't in Alt+Tab, and the pointer is always on it. Never shown here.
