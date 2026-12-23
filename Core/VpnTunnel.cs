@@ -26,8 +26,8 @@ using System.Text;
 using System.Threading;
 
 // 5.28.9 (QA): the build in File Properties too - the same text as Tunnel.EngineBuild (VpnEngineTest checks).
-[assembly: System.Reflection.AssemblyFileVersion("5.28.9.4")]
-[assembly: System.Reflection.AssemblyInformationalVersion("5.28.9.4")]
+[assembly: System.Reflection.AssemblyFileVersion("5.29.3.1")]
+[assembly: System.Reflection.AssemblyInformationalVersion("5.29.3.1")]
 [assembly: System.Reflection.AssemblyProduct("YUMRAM VPN engine")]
 
 namespace YumVpn
@@ -378,7 +378,7 @@ namespace YumVpn
         static readonly Guid C_PROTOCOL = new Guid("3971ef2b-623e-4f9a-8cb1-6e79b806b9a7"), C_LOCAL_PORT = new Guid("0c1ba1af-5765-453f-af22-a8f791ac775b");
         static readonly Guid C_REMOTE_PORT = new Guid("c35a604d-d22b-4e1a-91b4-68f674ee674b"), C_APP_ID = new Guid("d78e1e87-8644-4ea5-9437-d809ecefc971");
         static readonly Guid C_FLAGS = new Guid("632ce23b-5167-435c-86d7-e903684aa80c"), C_USER_ID = new Guid("af043a0a-b34d-4f86-979c-c90371af6e66");
-        const uint T_UINT8 = 1, T_UINT16 = 2, T_UINT32 = 3, T_UINT64 = 4, T_ARRAY16 = 11, T_BLOB = 12, T_SD = 14, T_V4MASK = 0x100;
+        const uint T_UINT8 = 1, T_UINT16 = 2, T_UINT32 = 3, T_UINT64 = 4, T_ARRAY16 = 11, T_BLOB = 12, T_SD = 14, T_V4MASK = 0x100, T_V6MASK = 0x101;
         const uint M_EQUAL = 0, M_FLAGS_ALL = 6, PERMIT = 0x1002, BLOCK = 0x1001;
 
         internal static string Sizes() { return string.Format("filter={0} cond={1} session={2} sublayer={3} provider={4} filter.SubLayer={5} filter.Flags={6} sublayer.Flags={7} provider.Flags={8} failure={9} scaction={10}", Marshal.SizeOf(typeof(FILTER)), Marshal.SizeOf(typeof(CONDITION)), Marshal.SizeOf(typeof(SESSION)), Marshal.SizeOf(typeof(SUBLAYER)), Marshal.SizeOf(typeof(PROVIDER)),
@@ -395,6 +395,9 @@ namespace YumVpn
         IntPtr U64(ulong v) { IntPtr p = Alloc(8); Marshal.WriteInt64(p, (long)v); return p; }
         IntPtr V4Mask(uint addrHost, uint maskHost) { IntPtr p = Alloc(8); Marshal.WriteInt32(p, 0, (int)addrHost); Marshal.WriteInt32(p, 4, (int)maskHost); return p; }
 
+        IntPtr V6(string addr) { IntPtr p = Alloc(17); Marshal.Copy(IPAddress.Parse(addr).GetAddressBytes(), 0, p, 16); Marshal.WriteByte(p, 16, 0); return p; }
+        IntPtr V6Mask(string addr, byte prefix) { IntPtr p = V6(addr); Marshal.WriteByte(p, 16, prefix); return p; }
+
         ulong Add(string name, Guid layer, byte weight, uint action, params CONDITION[] conds) { return AddTo(engine, KillSwitch.FilterFlags(action == PERMIT), name, layer, weight, action, conds); }   // PERSISTENT; CLEAR_ACTION_RIGHT on permits
         // 5.28.9 (CEO + QA): the server rule only - on the dynamic session, never persistent (KillSwitch.ServerPermitFlags).
         ulong AddDynamic(string name, Guid layer, byte weight, uint action, params CONDITION[] conds) { return AddTo(DynamicEngine(), KillSwitch.ServerPermitFlags, name, layer, weight, action, conds); }
@@ -410,6 +413,14 @@ namespace YumVpn
         }
         void Both4(string name, byte w, uint act, params CONDITION[] c) { Add(name + " (out, IPv4)", L_CONNECT4, w, act, c); Add(name + " (in, IPv4)", L_ACCEPT4, w, act, c); }
         void Both6(string name, byte w, uint act, params CONDITION[] c) { Add(name + " (out, IPv6)", L_CONNECT6, w, act, c); Add(name + " (in, IPv6)", L_ACCEPT6, w, act, c); }
+
+        // One kind of ICMPv6 message, code 0. For ICMP Windows puts the type where the local port is and the code where the
+        // remote port is (WireGuard's own app reads them there too).
+        void Icmp6(string what, Guid layer, int type, params CONDITION[] more)
+        {
+            var c = new List<CONDITION> { Cond(C_PROTOCOL, M_EQUAL, T_UINT8, (IntPtr)58), Cond(C_LOCAL_PORT, M_EQUAL, T_UINT16, (IntPtr)type), Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)0) };
+            c.AddRange(more); Add("Permit IPv6 neighbour discovery: " + what, layer, 12, PERMIT, c.ToArray());
+        }
 
         static uint HostOrder(IPAddress ip) { byte[] b = ip.GetAddressBytes(); return (uint)(b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]); }
 
@@ -659,7 +670,14 @@ namespace YumVpn
                 Add("Permit DHCP (in, IPv4)", L_ACCEPT4, 12, PERMIT, udp, Cond(C_LOCAL_PORT, M_EQUAL, T_UINT16, (IntPtr)68), Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)67));
                 Add("Permit DHCPv6 (out)", L_CONNECT6, 12, PERMIT, udp, Cond(C_LOCAL_PORT, M_EQUAL, T_UINT16, (IntPtr)546), Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)547));
                 Add("Permit DHCPv6 (in)", L_ACCEPT6, 12, PERMIT, udp, Cond(C_LOCAL_PORT, M_EQUAL, T_UINT16, (IntPtr)546), Cond(C_REMOTE_PORT, M_EQUAL, T_UINT16, (IntPtr)547));
-                Both6("Permit IPv6 neighbour discovery", 12, PERMIT, Cond(C_PROTOCOL, M_EQUAL, T_UINT8, (IntPtr)58));
+                // 5.29.3 (D-044): only the five kinds of messages IPv6 needs to find its router and neighbours, as in WireGuard's
+                // own app. It was every ICMPv6 message, so an IPv6 ping went past the VPN and showed the PC's own IPv6 address.
+                var nearby = Cond(C_REMOTE_ADDR, M_EQUAL, T_V6MASK, V6Mask("fe80::", 10));
+                Icmp6("ask for a router (out)", L_CONNECT6, 133, Cond(C_REMOTE_ADDR, M_EQUAL, T_ARRAY16, V6("ff02::2")));
+                Icmp6("a router answers (in)", L_ACCEPT6, 134, nearby);
+                Icmp6("ask for a neighbour (out)", L_CONNECT6, 135); Icmp6("ask for a neighbour (in)", L_ACCEPT6, 135);
+                Icmp6("a neighbour answers (out)", L_CONNECT6, 136); Icmp6("a neighbour answers (in)", L_ACCEPT6, 136);
+                Icmp6("a router names a better way (in)", L_ACCEPT6, 137, nearby);
                 if (allowLan)
                     foreach (var m in new[] { new uint[] { 0x0A000000, 0xFF000000 }, new uint[] { 0xAC100000, 0xFFF00000 }, new uint[] { 0xC0A80000, 0xFFFF0000 }, new uint[] { 0xA9FE0000, 0xFFFF0000 }, new uint[] { 0xE0000000, 0xF0000000 } })
                         Both4("Permit your local network", 12, PERMIT, Cond(C_REMOTE_ADDR, M_EQUAL, T_V4MASK, V4Mask(m[0], m[1])));
@@ -962,7 +980,7 @@ namespace YumVpn
         // 5.28.8: which engine build runs (status "Engine"). An installed tunnel keeps the YumTunnel.exe it was added
         // with; YUMRAM compares this with the build it ships (Core\VpnTunnel.cs) and updates the engine on Connect.
         // Raise it with every change to this file.
-        public const string EngineBuild = "5.28.9.4";
+        public const string EngineBuild = "5.29.3.1";
         static string KeyId(byte[] publicKey)
         {
             if (publicKey == null || publicKey.Length != 32) return "";
