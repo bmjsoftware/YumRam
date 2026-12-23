@@ -101,7 +101,6 @@ Write-YumDiagJson
 Get-YumCatList
 Get-YumFixedDriveRoots
 Get-YumOpenCacheApps
-Test-YumDiskAutoCleanDue
 # Core\Dns.ps1
 Get-YumDnsBenchmark
 Get-YumHostsPath

@@ -537,6 +537,13 @@ function Get-YumRollbackVersion {
         return [string]$v
     }catch{ return '' }
 }
+function Get-YumRollbackQuestion {
+    # What "Go back to version ..." asks first. Up to 5.29.2 it also says what the older version does (QA's words, version 2; D-051).
+    param([Parameter(Mandatory)][string]$Version)
+    $c=Compare-YumVersion -A $Version -B '5.29.2'; $old=''
+    if($null -eq $c -or $c -le 0){ $old=("`n`nYUMRAM {0} can delete some of your own files when it cleans up. Switch off ""Automatic weekly clean"" before you go back, and don't press ""Clean selected"" there. It also has other problems that are fixed in the version you have now." -f $Version) }
+    return (("Go back to YUMRAM {0}?" -f $Version)+$old+("`n`nYUMRAM closes and opens again as version {0} in a few seconds. Your settings and data stay as they are. The newer version is then only installed when you press Install and restart." -f $Version))
+}
 function Invoke-YumRollback {
     # For a "Go back to the previous version" button: starts YUMRAM.exe --rollback, which closes this YUMRAM (it saves
     # and puts back what it changed), restores the previous version and starts it. Returns @{Success;Message}.
