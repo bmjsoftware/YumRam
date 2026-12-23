@@ -1,0 +1,31 @@
+# YUMRAM QA (23 Dec 2026), line 111: the same single steps from an ORDINARY account (Windows' own runas with the basic-user level). No YUMRAM
+# here. GitHub's machines only, read-only rights, no repository secrets, nothing published. 6 machines.
+name: qa-look-normal
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/look-normal' ]
+permissions:
+  contents: read
+jobs:
+  cause:
+    name: ${{ matrix.step }} ${{ matrix.try }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        step: [ pathonly, both ]
+        try: [ 1, 2 ]
+        os: [ windows-2022, windows-2025 ]
+        exclude:
+          - { step: pathonly, try: 2 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: One step with Defender on
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/LookCause5293.ps1 -Normal -Step ${{ matrix.step }} -Out "$env:PUBLIC/qa"
+          exit $LASTEXITCODE

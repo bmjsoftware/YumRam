@@ -11,9 +11,9 @@
 #   getprocess  Windows' own command Get-Process with Description and Company, as anyone can type it
 # At the first alert the test writes down what Defender says and ends at once, so the log is kept before the machine is lost.
 # No exclusion, no Defender setting other than "on". Nothing reads any program's memory. File names only, no paths, no user names.
-param([Parameter(Mandatory=$true)][ValidateSet('nothing','readone','readall','readothers','pathonly','both','getprocess')][string]$Step,[Parameter(Mandatory=$true)][string]$Out,[switch]$Do)
+param([Parameter(Mandatory=$true)][ValidateSet('nothing','readone','readall','readothers','pathonly','both','getprocess')][string]$Step,[Parameter(Mandatory=$true)][string]$Out,[switch]$Do,[switch]$Normal)
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -ne 'true' -or (-not (Test-Path 'D:\a') -and -not (Test-Path 'C:\a'))){ throw 'GitHub machines only.' }
+if(($env:GITHUB_ACTIONS -ne 'true' -and -not ($Do -and $PSScriptRoot -eq "$env:SystemDrive\Users\Public\qa")) -or (-not (Test-Path 'D:\a') -and -not (Test-Path 'C:\a'))){ throw 'GitHub machines only.' }
 New-Item -ItemType Directory -Path $Out -Force | Out-Null; $Out=(Resolve-Path -LiteralPath $Out).Path
 if($Do){
     $ErrorActionPreference='Continue'; $n=0; $files=0; $one=$false
@@ -30,7 +30,7 @@ if($Do){
         $one=[bool]@($paths | Where-Object { $_ -match '\\provjobd[^\\]*$' }).Count
         if($Step -ne 'pathonly'){ foreach($q in $paths){ try{ Read-One $q; $files++ }catch{} } }
     }
-    [IO.File]::WriteAllText((Join-Path $Out 'did.txt'),("programs asked for their name: {0}; files read: {1}; GitHub's program among them: {2}" -f $n,$files,$one)); exit 0
+    [IO.File]::WriteAllText((Join-Path $Out 'did.txt'),("programs asked for their name: {0}; files read: {1}; GitHub's program among them: {2}; administrator: {3}" -f $n,$files,$one,([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))); exit 0
 }
 $script:Rows=New-Object Collections.Generic.List[object]
 $tk=$null;$er=$null;$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'GuardStatus5290.ps1'),[ref]$tk,[ref]$er); if($er.Count){ throw 'helper does not parse' }
@@ -49,7 +49,7 @@ function Get-Alerts{ @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Window
 function Show-Alert($E,[datetime]$T0){ $v=@{}; try{ foreach($q in ([xml]$E.ToXml()).Event.EventData.Data){ $v[[string]$q.Name]=[string]$q.'#text' } }catch{}
     Say ('ALERT {0:N1} s after the step, event {1}: {2}; file {3}; found by {4}; kind {5}; origin {6}; program that touched it: {7}; action {8}' -f ($E.TimeCreated-$T0).TotalSeconds,$E.Id,$v['Threat Name'],(Leaf $v['Path']),$v['Source Name'],$v['Type Name'],$v['Origin Name'],(Leaf $v['Process Name']),$v['Action Name']) }
 $t0=Get-Date; $early=Get-Alerts; if($early.Count){ foreach($e in $early){ Show-Alert $e $t0 }; Say 'RESULT: alert BEFORE the step, so the step is not judged'; exit 0 }
-$c=$null; if($Step -ne 'nothing'){ $c=Start-Process powershell.exe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -Step {1} -Out "{2}" -Do' -f $PSCommandPath,$Step,$Out) -PassThru -WindowStyle Hidden }
+$c=$null; if($Normal){ $me=Join-Path $Out 'look.ps1'; Copy-Item -LiteralPath $PSCommandPath -Destination $me; & icacls.exe $Out /grant '*S-1-1-0:(OI)(CI)M' /T | Out-Null; & runas.exe /trustlevel:0x20000 ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File {0} -Step {1} -Out {2} -Do' -f $me,$Step,$Out) | Out-Null; Say ('started as an ordinary user, runas answered {0}' -f $LASTEXITCODE) }elseif($Step -ne 'nothing'){ $c=Start-Process powershell.exe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -Step {1} -Out "{2}" -Do' -f $PSCommandPath,$Step,$Out) -PassThru -WindowStyle Hidden }
 $did=Join-Path $Out 'did.txt'; $said=$false
 while(((Get-Date)-$t0).TotalSeconds -lt 240){
     Start-Sleep -Milliseconds 700
