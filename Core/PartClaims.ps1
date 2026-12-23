@@ -111,13 +111,13 @@ function Test-YumOwnEntryShown {
     return [bool](Test-YumKnownAppShown -Label $Label -Path '' -Signature ([string]$Proof.Status) -Signer ([string]$Proof.By))
 }
 function Limit-YumOwnWordPlacement {
-    # Q-095 (QA): what a look-up may say about such an entry: never "part of Windows, a driver or security", because all it has is
+    # Q-095 (QA): what a look-up may say about such an entry: never "part of Windows, a driver, security or a game", because all it has is
     # the entry's own word; and with a name from the guide (Advice 'SaysSo') no more than "Your call". Changes the placement it gets.
     param($Record,$Placement)
     $g={param($o,[string]$p) if($null -ne $o -and $null -ne $o.PSObject.Properties[$p]){$o.$p}else{$null} }
     if([string](& $g $Record 'Source') -ne 'Program' -or -not [bool](& $g $Record 'ClaimUnproven')){ return $Placement }
     $is=[string](& $g $Placement 'Placement'); $says=([string](& $g $Record 'Advice') -eq 'SaysSo')
-    if(-not $is -or $is -eq 'Unknown / Quarantine for Review' -or -not ($says -or $is -in 'Security','Windows System Components','Drivers / Hardware')){ return $Placement }
+    if(-not $is -or $is -eq 'Unknown / Quarantine for Review' -or -not ($says -or $is -in 'Security','Windows System Components','Drivers / Hardware','Games / Gaming')){ return $Placement }
     foreach($x in @(@('Placement','Identified Applications'),@('ActionLane','Review until identity is corroborated'),@('Confidence',[math]::Min(69,[int](& $g $Placement 'Confidence'))))){ $Placement|Add-Member -NotePropertyName $x[0] -NotePropertyValue $x[1] -Force }
     return $Placement
 }

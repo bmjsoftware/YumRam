@@ -145,7 +145,7 @@ foreach($c in @(@('D:\r\RobloxPlayerBeta.exe',$good,$true),@('D:\r\RobloxPlayerB
     Assert-That ((Test-YumOwnEntryShown -Label $rob -File $c[0] -Proof $c[1]) -eq $c[2]) ('The entry''s file "{0}", {1} "{2}"' -f $c[0],$c[1].Status,$c[1].By) }
 $entry={ param([string]$Advice,[bool]$Unproven=$true) [pscustomobject]@{Source='Program';Name='x';Risk='Review';Category='Apps';Advice=$Advice;ClaimUnproven=$Unproven} }
 $found={ param([string]$Place) [pscustomobject]@{Placement=$Place;ActionLane='Protect; never manage automatically';Confidence=99} }
-foreach($c in @(@('SaysSo','Games / Gaming',$true),@('SaysSo','Identified Applications',$true),@('','Security',$true),@('','Drivers / Hardware',$true),@('','Windows System Components',$true),@('','Games / Gaming',$false),@('SaysSo','Unknown / Quarantine for Review',$false))){
+foreach($c in @(@('SaysSo','Games / Gaming',$true),@('SaysSo','Identified Applications',$true),@('','Security',$true),@('','Drivers / Hardware',$true),@('','Windows System Components',$true),@('','Games / Gaming',$true),@('SaysSo','Unknown / Quarantine for Review',$false))){
     $p=Limit-YumOwnWordPlacement -Record (& $entry $c[0]) -Placement (& $found $c[1])
     Assert-That (($p.Placement -eq 'Identified Applications' -and $p.ActionLane -match 'Review' -and $p.Confidence -eq 69) -eq $c[2]) ('A look-up''s "{0}" for an entry ({1}): {2}, {3} %' -f $c[1],$c[0],$p.Placement,$p.Confidence) }
 Assert-That ((Limit-YumOwnWordPlacement -Record (& $entry '' $false) -Placement (& $found 'Security')).Placement -eq 'Security') 'An entry for everyone: the look-up decides as before.'
