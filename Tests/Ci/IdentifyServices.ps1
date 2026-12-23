@@ -107,6 +107,35 @@ function Press-Again([string]$What,[string]$Name){
     if((Get-Text 'SelectedName') -cne $Name){ throw ('the panel shows another item: '+(Get-Text 'SelectedName')) }
     $t=Get-Date; Invoke-El (Get-El 'ResearchSelected'); $done=Wait-Identify "$What $Name" 5; Say ('PRESS {0}: "{1}" looked up again, finished {2}' -f $What,$Name,$done); Show-Look $What $t
 }
+function Read-Running([string]$What,[string[]]$Names){
+    # Q-160: the page "What's running": the row of a program, its explanation, its label and whether it can be closed there
+    Invoke-El (Get-El 'Processes'); Start-Sleep 20; $got=@{}
+    $any=New-Object Windows.Automation.OrCondition((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::DataItem)),(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem)))
+    foreach($n in $Names){
+        $hit=$null; $texts=@()
+        for($try=1;$try -le 6 -and -not $hit;$try++){   # the list moves every 2 s, and a signature is read in the background
+            foreach($l in @($script:Win.FindAll([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,'Items'))))){
+                if($l.Current.BoundingRectangle.IsEmpty){ continue }
+                foreach($r in @(Find-All $l ([Windows.Automation.TreeScope]::Children) $any 'the list of running programs' $script:Pids)){ $x=@(Get-RowTexts $r); if(@($x | Where-Object { $_ -match ('^'+[regex]::Escape($n)+'\.exe') }).Count){ $hit=$r; $texts=$x; break } }
+                if($hit){ break }
+            }
+            if($hit -and ($texts -join ' ') -match 'being checked' -and $try -lt 6){ $hit=$null }; if(-not $hit){ Start-Sleep 5 }
+        }
+        if(-not $hit){ Say ('RUNNING {0}: "{1}" was not found in the list' -f $What,$n); continue }
+        ([Windows.Automation.SelectionItemPattern]$hit.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Start-Sleep 9
+        $e=Get-El 'EndTask'; $sub=Get-Text 'ExplainSub'
+        if($sub -notmatch [regex]::Escape($n+'.exe')){ Say ('RUNNING {0}: the panel shows "{1}", not "{2}"' -f $What,$sub,$n); continue }
+        $got[$n]=[pscustomobject]@{Label=(Get-Text 'ExplainAdviceLabel');What=(Get-Text 'ExplainWhat');Safe=(Get-Text 'ExplainSafe');Close=$(if($e){ [bool]$e.Current.IsEnabled }else{ $null });Sub=$sub}
+        Say ('RUNNING {0}: "{1}": label "{2}", can be closed there: {3}; under the name "{4}"; what: {5}; safe to close: {6}' -f $What,$n,$got[$n].Label,$got[$n].Close,$sub,$got[$n].What,$got[$n].Safe); Save-Picture (('running-{0}-{1}' -f $What,$n) -replace '[^A-Za-z0-9.-]+','_')
+    }
+    return $got
+}
+function Test-Running([string]$Id,$Page){
+    $x=$Page['qafront']; if($n160 -lt 1){ Note "NOT TESTED $Id`: qafront was not in the list 5.29.0 saved" }
+    else{ Result ($Id+'-FRONT') ($x -and $x.Label -eq 'Your call' -and $x.Close -and $x.What -notmatch '(?i)part of Windows') ('a signed program that 5.29.0 saved as "Protected" because it was in front: label "{0}", can be closed there {1}, "{2}"' -f $(if($x){$x.Label}),$(if($x){$x.Close}),$(if($x){$x.What})) }
+    $y=$Page['qacontrol']; Result ($Id+'-CONTROL') ($y -and $y.Label -eq 'Your call' -and $y.Close) ('the same kind of program, not saved as "Protected": label "{0}", can be closed there {1}' -f $(if($y){$y.Label}),$(if($y){$y.Close}))
+    $z=$Page['svchost']; Result ($Id+'-WINDOWS') ($z -and $z.Label -eq 'Keep' -and $z.Close -eq $false) ('svchost, a part of Windows: label "{0}", can be closed there {1}' -f $(if($z){$z.Label}),$(if($z){$z.Close}))
+}
 try{
     $logf=Join-Path $dir 'YUMRAM.log'; Install-Qa $old
     $f=Join-Path $Out 'fine-5.29.0.lst'; $svc=@(); if(Test-Path -LiteralPath $f){ $svc=@([IO.File]::ReadAllLines($f) | Where-Object { $_ }) }
@@ -117,12 +146,14 @@ try{
     # isn't running. Written into its list by the test, because nothing on this machine is in front by itself.
     $dbf=Join-Path $dir 'intelligence-db.json'; $db=[IO.File]::ReadAllText($dbf) | ConvertFrom-Json; $n290=0
     foreach($i in @($db.Items)){ if($i.Source -eq 'Process' -and $i.Name -in 'qasaved','qasavedstop'){ $i.Risk='Protected'; $i.Reason='Saved earlier; not running or installed right now.'; if($i.PSObject.Properties['Advice']){ $i.Advice='' }; $i|Add-Member -NotePropertyName ResearchSources -NotePropertyValue @('YUMRAM program guide: QA (signed file)','Valid Authenticode signature') -Force; $n290++ } }
+    $n160=0; foreach($i in @($db.Items)){ if($i.Source -eq 'Process' -and $i.Name -eq 'qafront'){ Say ('qafront in the list of 5.29.0: "{0}", category "{1}"; now written as in front: "Protected"' -f $i.Risk,$i.Category); $i.Risk='Protected'; $i.Category='Protected'; $n160++ } }
     [IO.File]::WriteAllText($dbf,($db | ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding $true)); Say ('saved as "Protected" in the list of 5.29.0, by the test: {0} programs (2 wanted)' -f $n290); if($n290 -lt 2){ Note 'NOT TESTED: a signed program saved as "Keep"; the entries were not in the list' }
     Stop-Service QaStoppedService,QaNameStopService; Get-Process qamakerstop,qasavedstop -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
     Say ('before the update: {0} {1}, {2} {3}, programs still running: {4}' -f 'QA Stopped Service',(Get-Service QaStoppedService).Status,'QA HP WMI Stopped',(Get-Service QaNameStopService).Status,((Get-Process qamaker,qamakerstop,qasaved,qasavedstop -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName }) -join ', '))
-    Install-Qa $Setup; $t0=Get-Date; Start-Yum; Open-List; for($i=0;$i -lt 48;$i++){ if(@(Get-LogSince $logf $t0 | Where-Object { $_ -match 'Research queue prepared' }).Count){ break }; Start-Sleep 5 }; Start-Sleep 6
+    Install-Qa $Setup; Start-Yum; Test-Running 'RUNNING-FIRST' $(try{ Read-Running 'right after the update' @('qafront','qacontrol','svchost') }catch{ Say ('READER ERROR, "What is running": '+$_.Exception.Message); @{} }); $t0=Get-Date; Open-List; for($i=0;$i -lt 48;$i++){ if(@(Get-LogSince $logf $t0 | Where-Object { $_ -match 'Research queue prepared' }).Count){ break }; Start-Sleep 5 }; Start-Sleep 6
     foreach($l in @(Get-LogSince $logf $t0 | Where-Object { $_ -match 'Saved advice' })){ Say ('LOG new version, first visit: {0}' -f $l) }; Say ('LINE first visit: "{0}"' -f (Get-Shown 'KeepRepaired')); Save-Picture 'first-visit'
     $b=Read-Labels 'new-first-visit' ($svc+$start+$rest); Invoke-Identify 'new version'; $c=Read-Labels 'new-identified' ($svc+$start+$rest); Invoke-Again 'new version'; $z=Read-Labels 'new-all-again' ($svc+$start+$rest)
+    Test-Running 'RUNNING-LAST' $(try{ Read-Running 'after identifying' @('qafront','qacontrol','svchost') }catch{ Say ('READER ERROR, "What is running": '+$_.Exception.Message); @{} })
     foreach($e in @(@('PAGE-SAVED',$b),@('PAGE-IDENTIFY',$c),@('PAGE-AGAIN',$z))){ foreach($q in @($rest | Where-Object { $entry -notcontains $_ })){ $x=$e[1][$q]; $was=$(if($q -eq 'qasavedstop'){ 'Keep (written by the test)' }else{ [string]$a[$q].Pill }); if($was -notmatch '^Keep'){ Say ('SHOWS NOTHING {0}: 5.29.0 said "{1}" for "{2}", so there was no "Keep" to lose' -f $e[0],$was,$q) }; Result ($e[0]+'-STOPPED') (-not $x -or ($x.Pill -ne 'Keep' -and $x.Panel -ne 'Keep')) ('"{0}" doesn''t run any more: 5.29.0 said "{1}", now {2}' -f $q,$was,$(if($x){ 'it says "'+$x.Pill+'"' }else{ 'it is not in the list' })) } }
     # Q-157 (WORDS-KEEP-LINE-QA-v2 part 2): an entry for all users stays "Keep" and says that nobody checked it; one for this user only doesn't say "Keep"
     $by='By its name and maker, Windows, a device or other programs need this. YUMRAM takes that from Windows'' list of installed programs and hasn''t checked it. Keep it installed if you aren''t sure.'
