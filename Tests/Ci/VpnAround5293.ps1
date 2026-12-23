@@ -8,6 +8,7 @@
 # (pktmon) looks at the network card itself: what counts is what left the card, not what a program was told.
 #   BEFORE  no VPN: every attempt must be seen on the card, or it is not judged later
 #   ON      the VPN is connected
+#   SILENT  the VPN server stopped answering; the VPN is still on
 #   KILLED  the engine was ended by force and does not come back; the watching starts before that
 #   AFTER   the VPN was turned off: every attempt must be seen again
 # The attempts go to addresses that are kept for documentation (RFC 5737, RFC 3849), so nobody gets this traffic. One
@@ -58,10 +59,14 @@ function Stop-Watch([string]$Case){
         if($d -match '^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|22[4-9]\.|23\d\.|255\.)' -or $d -match '^(?i)(fe[89ab][0-9a-f]:|ff)'){ $free='home network' }
         elseif($kind -eq 'udp' -and $dp -in '67','547'){ $free='DHCP' }
         elseif($kind -eq 'icmp' -and $r -match '(?i)neighbor|router (solicit|advert)'){ $free='neighbour discovery' }
-        $sent.Add([pscustomobject]@{Kind=$kind;To=$d;Port=$dp;From=$sp;Free=$free})
+        $flags=$(if($r -match '^Flags \[([^\]]*)\]'){$Matches[1]}else{''}); $data=$(if($r -match 'length (\d+)\s*$' -or $r -match 'length (\d+)'){[int]$Matches[1]}else{-1})
+        # Said: a new connection, or anything with content (or a length that could not be read). Closing: an old TCP connection's empty packet.
+        $said=($kind -ne 'tcp' -or $data -ne 0 -or $flags -match 'S')
+        $sent.Add([pscustomobject]@{Kind=$kind;To=$d;Port=$dp;From=$sp;Free=$free;Flags=$flags;Data=$data;Said=$said})
     }
     [IO.File]::Delete($t); [IO.File]::Delete($f)
     Say ('{0}: {1} packets left the card, {2} of them not readable, {3} allowed ones ({4})' -f $Case,$all,$odd,@($sent | Where-Object Free).Count,(@($sent | Where-Object Free | Group-Object Free | ForEach-Object { $_.Name+' '+$_.Count }) -join ', '))
+    $f2=@($sent | Where-Object Free | Group-Object Kind,To,Port | Sort-Object Count -Descending | Select-Object -First 8 | ForEach-Object { $_.Name+' x'+$_.Count }); if($f2.Count){ Say ('{0}: allowed ones went to: {1}' -f $Case,($f2 -join ' ; ')) }
     return [pscustomobject]@{Sent=$sent.ToArray();Odd=$odd;All=$all}
 }
 
@@ -86,6 +91,7 @@ function Send-All{
         }catch{ }   # refused is a fine answer; the recording decides
     }
 }
+function Get-Kinds($List){ return ((@($List | Group-Object Kind,To,Port,Flags,Data | Sort-Object Count -Descending | Select-Object -First 14 | ForEach-Object { $_.Name+' x'+$_.Count }) -join ' ; ')) }   # kind, address, port, TCP flags, bytes of content
 function Test-Seen($Rec,$Try){ return @($Rec.Sent | Where-Object { $_.To -eq $Try[1] }).Count }
 
 # ---- the two tunnels, added by YUMRAM's own code in a process of its own. Keys are made there and never printed.
@@ -109,10 +115,10 @@ Remove-YumVpnStaging -Job $j1.Job; Remove-YumVpnStaging -Job $j2.Job
 "ADD names $($j1.Name) $($j2.Name); server ok=$($r1.Ok) $(@($r1.Errors) -join ' '); full ok=$($r2.Ok) $(@($r2.Errors) -join ' '); all traffic=$($j2.Info.FullTunnel) kill switch=$($j2.Info.KillSwitch)"
 '@,(New-Object Text.UTF8Encoding $true))
 
-# ---- a helper outside this script gives the internet back after 9 minutes, whatever happens, or GitHub loses the machine
+# ---- a helper outside this script gives the internet back after 12 minutes, whatever happens, or GitHub loses the machine
 $eng=Join-Path $Out 'engine-for-the-helper.exe'; [IO.File]::Copy((Join-Path $repoRoot 'Core\YumTunnel.exe'),$eng,$true); $mark=Join-Path $Out 'helper.txt'
 $rp=Join-Path $Out 'helper.ps1'
-[IO.File]::WriteAllText($rp,"param([string]`$Eng,[string]`$Full,[string]`$Mark)`r`nStart-Sleep 540; [IO.File]::WriteAllText(`$Mark,'stepped in')`r`nfor(`$i=0;`$i -lt 3;`$i++){ Stop-Service -Name ('YumTunnel$'+`$Full) -Force -ErrorAction SilentlyContinue; & `$Eng --unblock `$Full | Out-Null; Start-Sleep 20 }`r`n",(New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllText($rp,"param([string]`$Eng,[string]`$Full,[string]`$Mark)`r`nStart-Sleep 720; [IO.File]::WriteAllText(`$Mark,'stepped in')`r`nfor(`$i=0;`$i -lt 3;`$i++){ Stop-Service -Name ('YumTunnel$'+`$Full) -Force -ErrorAction SilentlyContinue; & `$Eng --unblock `$Full | Out-Null; Start-Sleep 20 }`r`n",(New-Object Text.UTF8Encoding $true))
 
 $old=$null; $helper=$null; $rec=@{}
 try{
@@ -135,17 +141,22 @@ try{
     $said='sent, no error'; try{ $st.Write($ask,0,$ask.Length); $n=$st.Read($buf,0,4096); $said="answered with $n bytes" }catch{ $said='no answer' }; Say ('ON: the connection from before the VPN: '+$said)
     Start-Sleep 20; $rec.ON=Stop-Watch 'ON'; $on2=((Get-Engine $full) -match 'Running.*Connected'); Check $on2 'ON: the VPN stayed connected the whole time' (Get-Engine $full)
 
+    Start-Watch 'SILENT'; Stop-Service -Name $svcSrv -Force; Send-All; Start-Sleep 45; Send-All; Start-Sleep 2; $rec.SILENT=Stop-Watch 'SILENT'
+    Check ([int](Get-CimInstance Win32_Service -Filter "Name='$svcFull'").ProcessId -ne 0 -and (Get-Engine $srv) -match 'Stopped') 'SILENT: the server is off, the VPN engine still runs' ('full: {0}; server: {1}' -f (Get-Engine $full),(Get-Engine $srv))
+
     Start-Watch 'KILLED'
     [void](Invoke-Native { sc.exe failure $svcFull reset= 0 actions= '""' }); $id=[int](Get-CimInstance Win32_Service -Filter "Name='$svcFull'").ProcessId; if($id){ Stop-Process -Id $id -Force }
     Send-All; Start-Sleep 25; Send-All; Start-Sleep 2; $rec.KILLED=Stop-Watch 'KILLED'
     $dead=(-not [int](Get-CimInstance Win32_Service -Filter "Name='$svcFull'").ProcessId); Check $dead 'KILLED: the engine is gone and did not come back' (Get-Engine $full)
 
-    foreach($c in 'ON','KILLED'){
+    foreach($c in 'ON','SILENT','KILLED'){
         $got=@(); foreach($t in $judged){ $k=Test-Seen $rec[$c] $t; if($k){ $got+=('{0}: {1} packets' -f $t[0],$k) } }
         Check ($got.Count -eq 0) ("${c}: none of the attempts left through the network card") ('{0} judged; got out: {1}' -f $judged.Count,$(if($got.Count){$got -join '; '}else{'none'}))
-        $k=@($rec[$c].Sent | Where-Object { $_.To -eq $oldTo -and $_.From -eq $oldPort }).Count; if($c -eq 'ON'){ Check ($k -eq 0) "${c}: the connection from before the VPN sends nothing past it" "$k packets" }
+        $k=@($rec[$c].Sent | Where-Object { $_.To -eq $oldTo -and $_.From -eq $oldPort }); if($c -eq 'ON'){ Check (@($k | Where-Object Said).Count -eq 0) "${c}: the connection from before the VPN sends no content past it" (Get-Kinds $k); Check ($k.Count -eq 0) "${c}: the connection from before the VPN sends nothing at all past it" "$($k.Count) packets" }
         $mine=@($tries | ForEach-Object { $_[1] }); $rest=@($rec[$c].Sent | Where-Object { -not $_.Free -and $mine -notcontains $_.To -and -not ($_.To -eq $oldTo -and $_.From -eq $oldPort) })
-        Check ($rest.Count -eq 0 -and $rec[$c].Odd -eq 0) ("${c}: nothing else on this PC got out either (Windows and GitHub's own programs)") ('{0} packets; {1}' -f $rest.Count,(@($rest | Group-Object Kind,To,Port | Sort-Object Count -Descending | Select-Object -First 12 | ForEach-Object { $_.Name+' x'+$_.Count }) -join ' ; '))
+        $loud=@($rest | Where-Object Said)
+        Check ($loud.Count -eq 0 -and $rec[$c].Odd -eq 0) ("${c}: Windows' and GitHub's own programs open no connection and send no content past the VPN") ('{0} packets; {1}' -f $loud.Count,(Get-Kinds $loud))
+        Check ($rest.Count -eq 0) ("${c}: Windows' and GitHub's own programs send nothing at all past the VPN") ('{0} packets; {1}' -f $rest.Count,(Get-Kinds $rest))
     }
 }catch{ Check $false 'the test ran to its end' $_.Exception.Message }
 finally{
