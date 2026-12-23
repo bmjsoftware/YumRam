@@ -113,6 +113,31 @@ foreach($c in @(@('Foreground application','',$false),@('Active game','',$false)
     $was.ManualOverride=$true; Assert-That (Test-YumSavedAnswerFits -Record $now -Saved $was) 'What the person chose stays.'
 }
 
+# 4b. Q-153: a service whose file only says it's Microsoft's. 5.29.0 saved "Protected" for it; today's scan can't confirm that.
+$svcNow={ param([hashtable]$With=@{}) $h=@{Source='Service';Publisher='Microsoft Corporation';Path="$env:SystemRoot\System32\made-up.exe";Category='Services';ScanRisk='Review';ScanKeep=$false;FileSigned=$false}; foreach($k in $With.Keys){ $h[$k]=$With[$k] }; & $rec $h }
+$svcWas={ param([hashtable]$With=@{}) $h=@{Source='Service';Publisher='Microsoft Corporation';Risk='Protected';Category='Services';Reason='Service reports it cannot be stopped'}; foreach($k in $With.Keys){ $h[$k]=$With[$k] }; & $rec $h }
+foreach($c in @(@(@{},@{},$false,'not signed'),@(@{},@{Category='Security'},$false,'not signed, a look-up of 5.29.0'),@(@{Source='Process';Category='Apps'},@{Category='Drivers / Hardware'},$false,'a running program, not signed'),
+    @(@{},@{ManualOverride=$true},$true,'chosen by hand'),@(@{FileSigned=$true},@{},$true,'validly signed'),@(@{Risk='Protected';ScanRisk='Protected';ScanKeep=$true;FileSigned=$null},@{},$true,'a part of Windows'),
+    @(@{FileSigned=$null},@{},$true,'its file wasn''t looked at'),@(@{},@{Risk='Review'},$true,'saved with "Your call"'),@(@{Source='Process'},@{Category='Games / Gaming'},$true,'a game'),@(@{Source='Process';Path=''},@{Category='Security'},$true,'a program that hides its path'))){
+    $r=& $svcNow $c[0]; $s=& $svcWas $c[1]; Assert-That ((Test-YumSavedAnswerFits -Record $r -Saved $s) -eq $c[2]) ('May the saved "Keep" stay? {0}: expected {1}' -f $c[3],$c[2])
+    # and if it got onto the record another way, the page's own limit takes it off
+    $r.Risk=$s.Risk; $r.Category=$s.Category; $r.ManualOverride=$s.ManualOverride; Limit-YumMicrosoftAdvice -Record $r; $say=(Get-YumRecordAdvice -Record $r).Label
+    if(-not $c[2]){ Assert-That ($say -eq 'Careful' -and $r.Category -notmatch 'Security|Driver') ('{0}: "{1}", {2}' -f $c[3],$say,$r.Category) }
+    elseif([string]$s.Risk -eq 'Protected' -and [string]$s.Category -notmatch 'Game'){ Assert-That ($say -eq 'Keep') ('{0}: "{1}"' -f $c[3],$say) }
+}
+# Without the saved "Keep" it is looked up again, and what a look-up makes of names alone isn't "Keep" either.
+$r=& $svcNow @{Placement='';ActionLane='';ResearchStatus='Not Researched';ResearchComplete=$false}; Assert-That (Test-YumResearchUnresolved -Record $r) 'It is looked up again.'
+$r=& $svcNow; Assert-That ((Test-YumKeepNotShown -Record $r -Risk 'Protected' -Category 'Services') -and -not (Test-YumKeepNotShown -Record $r -Risk 'Review' -Category 'Services')) 'Only a "Keep" is asked about.'
+$r=& $svcNow @{Placement='';ActionLane='';ResearchStatus='Not Researched';ResearchComplete=$false}
+$r.Risk='Protected'; Assert-That (-not (Test-YumResearchUnresolved -Record $r)) 'As "Protected" it was left out, also by "Identify all again".'
+$none=[pscustomobject]@{Status='NotSigned';Signer='';Thumbprint=''}
+foreach($c in @(@('Made-up Audio Driver','D:\x\a.exe','Dell','Drivers / Hardware'),@('Made-up thing','D:\x\a.exe','Microsoft Windows','Windows System Components'))){
+    $p=Get-YumResearchPlacement -Name $c[0] -Path $c[1] -Publisher $c[2] -Category 'Services' -Risk 'Review' -Reason 'x' -SignatureEvidence $none -FileEvidence ([pscustomobject]@{Company=$c[2];Product=''}) -ServiceEvidence @([pscustomobject]@{Score=90;StartMode='Auto';PathName=$c[1]})
+    Assert-That ([string]$p.Placement -eq $c[3]) ('The look-up goes by the names: {0} -> {1}' -f $c[0],$p.Placement)
+    $r=& $svcNow @{Name=$c[0];Path=$c[1];Publisher=$c[2];Risk='Protected';Category=[string]$p.Placement}; Limit-YumMicrosoftAdvice -Record $r
+    $a=Get-YumRecordAdvice -Record $r; Assert-That ($a.Label -eq 'Careful' -and $a.Why -ceq $t.Unsigned) ('{0} after a look-up: "{1}"' -f $c[0],$a.Label)
+}
+
 # 5. "What's running".
 foreach($c in @(@('Game',$true,'Your call'),@('Game',$false,'Careful'),@('App',$true,'Your call'),@('App',$false,'Your call'),@('Background',$true,'Your call'),@('Windows',$false,'Keep'),@('Security',$false,'Keep'),@('Hardware',$false,'Keep'),@('Unknown',$true,'Careful'))){
     $say=(Get-YumKindAdvice -Kind $c[0] -Name 'thing' -Path 'D:\x\thing.exe' -Company 'Somebody' -Signed $c[1]).Label; Assert-That ($say -eq $c[2]) ('What''s running, {0}, signed {1}: "{2}"' -f $c[0],$c[1],$say)

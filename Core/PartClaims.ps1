@@ -232,6 +232,17 @@ function Get-YumAdviceCase {
     if($src -eq 'App' -and [string](& $g 'Risk') -ne 'Protected' -and ([string](& $g 'Path') -match '(?i)_(8wekyb3d8bbwe|cw5n1h2txyewy)$' -or [string](& $g 'Publisher') -match '^Microsoft(?![a-z])')){ return 'OwnApp' }
     return ''
 }
+function Test-YumKeepNotShown {
+    # Q-153 (D-047): would "Keep" rest on a service's or program's own word? Today's scan didn't protect it and its file isn't validly
+    # signed, so a "Protected" saved earlier or found by a look-up has only the names in the file behind it. A game isn't meant
+    # here (it never says "Keep" by itself), nor a program that hides its path: a look-up checks that one through Windows.
+    param($Record,[string]$Risk,[string]$Category)
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
+    if($Risk -ne 'Protected' -or $Category -match '(?i)game' -or [string](& $g 'ScanRisk') -in '','Protected'){ return $false }
+    $src=[string](& $g 'Source'); if($src -ne 'Service' -and -not ($src -eq 'Process' -and [string](& $g 'Path'))){ return $false }
+    $signed=& $g 'FileSigned'
+    return ($null -ne $signed -and -not [bool]$signed)
+}
 function Limit-YumMicrosoftAdvice {
     # Q-141 (D-047): what YUMRAM may say about something, whatever a look-up found. What the person chose by hand stays.
     # 1. "Turn off is fine" is never said about something made by Microsoft (by the maker shown, or by the valid signature on its
@@ -242,12 +253,18 @@ function Limit-YumMicrosoftAdvice {
     #    calls a game, security or a driver only by the entry's own words isn't identified by that.
     # 3. An app of Microsoft's that Windows lets people remove says "Your call", not "Keep". For the other apps only the scan can
     #    say "Keep" (it knows the maker the Store checked); a look-up also counts words like "game" in a name.
+    # 4. "Keep" for a service or program only when more than its own word shows it (Test-YumKeepNotShown).
     param($Record)
     if($null -eq $Record){ return }
     $g={param([string]$p) if($null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
     if([bool](& $g 'ManualOverride')){ return }
     $by=([string](& $g 'Publisher')).Trim(); $src=[string](& $g 'Source'); $risk=[string](& $g 'Risk'); $path=[string](& $g 'Path')
     $microsoft=($by -match '^(Microsoft|Windows)(?![a-z])'); $say=''
+    if(Test-YumKeepNotShown -Record $Record -Risk $risk -Category ([string](& $g 'Category'))){
+        $Record.Risk='Review'; $Record|Add-Member -NotePropertyName Advice -NotePropertyValue '' -Force
+        if([string](& $g 'Category') -match '(?i)security|windows|driver|hardware|protected'){ $Record.Category=$(if($src -eq 'Service'){'Services'}else{'Identified Applications'}) }
+        return
+    }
     if($src -eq 'Startup'){
         $keep=([bool](& $g 'ScanKeep') -or ([string](& $g 'ScanRisk') -eq 'Protected' -and [string](& $g 'Reason') -match '^Part of Windows'))
         $is=[string](& $g 'Category'); $named=($is -in 'Startup Inventory','Identified Applications','User Background Apps' -and -not (Test-YumRunsSomethingElse -Command $path -ByWindows))   # knowing cmd.exe says nothing about what it runs
@@ -482,6 +499,8 @@ function Test-YumSavedAnswerFits {
     if([bool](& $g $Record 'ScanKeep') -and [string](& $g $Saved 'Risk') -ne 'Protected'){ return $false }
     # Saved while the program was in front, or the game being played: that isn't so any more.
     if([string](& $g $Saved 'Risk') -eq 'Protected' -and [string](& $g $Record 'ScanRisk') -notin '','Protected' -and ([string](& $g $Saved 'Case') -eq 'Front' -or [string](& $g $Saved 'Reason') -match '^(Foreground application|Active game)')){ return $false }
+    # Q-153: it would stay for good. "Identify all again" leaves out what is protected already.
+    if(Test-YumKeepNotShown -Record $Record -Risk ([string](& $g $Saved 'Risk')) -Category ([string](& $g $Saved 'Category'))){ return $false }
     if(-not [bool](& $g $Record 'ClaimUnproven')){ return $true }
     return ([string](& $g $Saved 'Risk') -ne 'Protected')
 }
