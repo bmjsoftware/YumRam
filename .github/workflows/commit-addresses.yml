@@ -1,6 +1,7 @@
 # Every push and every pull request from this repository: fails when a new commit has an e-mail address other than BMJ
 # Software's or GitHub's no-reply address. It prints the commit's number, never the address. A pull request from someone
 # else's copy is left out: which address they use is their own choice.
+# It also fails when a new commit has a log or another file YUMRAM writes while it runs (check-commit-files.sh).
 name: commit-addresses
 on:
   push:
@@ -31,4 +32,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then set -- "$HEAD_SHA" --not "$BASE_SHA"
           elif [ "$REF" = refs/heads/main ]; then set -- "$AFTER" --not "$BEFORE"
           else set -- "$AFTER" --not origin/main; fi
-          bash .github/check-commit-addresses.sh "$@"
+          bad=0
+          bash .github/check-commit-addresses.sh "$@" || bad=1
+          bash .github/check-commit-files.sh "$@" || bad=1
+          exit $bad
