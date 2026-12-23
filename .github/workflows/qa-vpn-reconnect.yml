@@ -1,0 +1,31 @@
+# YUMRAM QA (23 Dec 2026, Q-138): how often does the PUBLISHED 5.29.0 miss the VPN server's answer after a reconnect, and does Disconnect
+# bring the internet back? GitHub's machines only, read-only rights, no repository secrets, own endpoints on the same machine,
+# no key and no address in the log, nothing published. 4 machines.
+name: qa-vpn-reconnect
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/vpn-reconnect' ]
+permissions:
+  contents: read
+jobs:
+  reconnect:
+    name: ${{ matrix.part }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ Count, Disconnect ]
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Measure on the published 5.29.0
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/VpnReconnect5290.ps1 -Out "$env:RUNNER_TEMP/reconnect" -Part ${{ matrix.part }}
+          exit $LASTEXITCODE
