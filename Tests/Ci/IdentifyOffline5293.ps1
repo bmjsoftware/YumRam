@@ -52,8 +52,22 @@ try{
         $null=Watch-While { & $w.Source list --accept-source-agreements --disable-interactivity 2>$null | Out-Null } 'winget list, a second time'
         $null=Watch-While { & $w.Source list --source winget --accept-source-agreements --disable-interactivity 2>$null | Out-Null } 'winget list, only its own catalogue'
     }
+    # The same programs, identified with and without winget's list (one list, asked once): does anything get another answer?
+    $list=$null; if($w){ $script:Yum.Config.EnableOnlineResearch=$true; $list=Get-YumWinGetInventory; $script:Yum.Config.EnableOnlineResearch=$false }
+    if($null -ne $list -and $list.Count){
+        $set=@($rec | Select-Object -First 120); $ans=@{}; $script:Listed=$list; $empty=New-Object Collections.Generic.List[object]
+        foreach($way in 'without','with'){
+            $d=Join-Path $Out ('data-'+$way); [void][IO.Directory]::CreateDirectory($d); $script:Yum.ConfigDirectory=$d; $script:Give=$(if($way -eq 'with'){ $script:Listed }else{ $empty })
+            Set-Item function:script:Get-YumWinGetInventory -Value { return ,$script:Give }
+            $t=Get-Date; $x=Invoke-YumResearch -Records @($set | ForEach-Object { $_.PSObject.Copy() }) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch
+            $ans[$way]=@($x.Records); Say ('{0} winget: {1} programs looked at in {2:N0} s, {3} not identified' -f $way,$ans[$way].Count,((Get-Date)-$t).TotalSeconds,$x.UnknownCount)
+        }
+        $col=@('ResearchPlacement','Placement','ResearchStatus') | Where-Object { $ans['with'].Count -and $null -ne $ans['with'][0].PSObject.Properties[$_] } | Select-Object -First 1
+        if($col -and $ans['with'].Count -eq $ans['without'].Count){ $n=0; for($i=0;$i -lt $ans['with'].Count;$i++){ $a=[string]$ans['without'][$i].$col; $b=[string]$ans['with'][$i].$col; if($a -cne $b){ $n++; if($n -le 25){ Say ('    {0}: without "{1}", with "{2}"' -f $ans['with'][$i].Name,$a,$b) } } }; Say ('{0} of {1} programs get another answer ({2})' -f $n,$ans['with'].Count,$col) }
+        else{ Say 'the two answers could not be compared' }
+    }
     $own=@(@($scan.Asked)+@($r2.Asked)+@($r3.Asked) | Where-Object { $_ -match '<- (winget|WindowsPackageManagerServer|powershell|process no longer running|AppInstaller\w*)$' } | Sort-Object -Unique)
-    Say ('RESULT: {0}' -f $(if($own.Count){ 'NOT offline. YUMRAM or a program it starts looked up: '+(@($own | ForEach-Object { ($_ -split ' <- ')[0] } | Sort-Object -Unique) -join ', ') }else{ 'nothing looked up by YUMRAM or a program it starts' }))
+    Say ('RESULT: {0}' -f $(if($own.Count){ $bad=$true; 'NOT offline. YUMRAM or a program it starts looked up: '+(@($own | ForEach-Object { ($_ -split ' <- ')[0] } | Sort-Object -Unique) -join ', ') }else{ 'nothing looked up by YUMRAM or a program it starts' }))
 }catch{ Say ('The measurement did not finish: {0}' -f $_.Exception.Message); $bad=$true }
 finally{ [IO.File]::WriteAllLines((Join-Path $Out 'result.txt'),$lines) }
 if(Get-Variable -Name bad -ErrorAction SilentlyContinue){ exit 1 }
