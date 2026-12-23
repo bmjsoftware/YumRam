@@ -87,6 +87,19 @@ New-Item -ItemType Directory -Path $Out | Out-Null
 $script:Results=New-Object System.Collections.Generic.List[object]; $script:LogFile=Join-Path $Out 'used-upgrade-5293.txt'
 function Say([string]$t){ $l=('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'),$t); Write-Host $l; Add-Content -LiteralPath $script:LogFile -Value $l }
 function Result([string]$Id,[bool]$Pass,[string]$Detail){ $script:Results.Add([pscustomobject]@{Id=$Id;Pass=$Pass}); Say ('{0} {1}: {2}' -f $(if($Pass){'PASS'}else{'FAIL'}),$Id,$Detail) }
+# D-052: which exact files Defender saw here and what it said about them. It only writes this down; it changes nothing and fails nothing.
+$script:DefenderFrom=Get-Date
+function Get-Sum([string]$File){ try{ return (Get-FileHash -LiteralPath $File -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() }catch{ return ('not readable: '+$_.Exception.Message) } }
+function Say-Defender([string]$When,[string[]]$Files=@()){
+    try{ $q=Get-MpComputerStatus -ErrorAction Stop; Say ('DEFENDER {0}: definitions {1} ({2}); real-time {3}' -f $When,$q.AntivirusSignatureVersion,$q.AntivirusSignatureLastUpdated,$q.RealTimeProtectionEnabled) }catch{ Say ('DEFENDER {0}: state not readable: {1}' -f $When,$_.Exception.Message) }
+    foreach($x in $Files){ Say ('DEFENDER {0}: {1} SHA-256 {2}' -f $When,(Split-Path $x -Leaf),(Get-Sum $x)) }
+    try{ $hits=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $script:DefenderFrom.AddSeconds(-2) }) }catch{ Say ('DEFENDER {0}: its findings are not readable for this account: {1}' -f $When,$_.Exception.Message); return }
+    Say ('DEFENDER {0}: findings since the test began: {1}' -f $When,$hits.Count)
+    foreach($h in $hits){
+        $name='ThreatID '+$h.ThreatID; try{ $name=[string](Get-MpThreat -ThreatID $h.ThreatID -ErrorAction Stop).ThreatName }catch{}
+        foreach($r in @($h.Resources)){ $path=(([string]$r) -replace '^[a-z]+:_','') -replace '->.*$',''; Say ('DEFENDER {0}: {1} at {2:HH:mm:ss}, {3}, SHA-256 {4}' -f $When,$name,$h.InitialDetectionTime,$r,(Get-Sum $path)) }
+    }
+}
 function Invoke-Native([scriptblock]$Call){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ return @(& $Call 2>&1 | ForEach-Object { [string]$_ }) }finally{ $ErrorActionPreference=$e } }
 function Invoke-Build([string]$Src,[string]$Dir){ $o=Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Src 'Tools\Build-Release.ps1') -OutDir $Dir }; if($LASTEXITCODE){ throw ('Build failed: {0}' -f (($o | Select-Object -Last 5) -join ' | ')) } }
 function Get-Yum{ @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$dir\App\YUMRAM.ps1*" } | ForEach-Object { [int]$_.ProcessId }) }
@@ -134,6 +147,7 @@ if($Step -eq 'normal'){
     foreach($w in 'words.txt','stopped.txt'){ $w=Join-Path $share $w; if(Test-Path -LiteralPath $w){ foreach($l in Get-Content -LiteralPath $w){ Write-Host $l } } }
     foreach($x in 'used-upgrade-5293.txt','YUMRAM.log','*.png'){ Copy-Item -Path (Join-Path $share "run\$x") -Destination $Out -Force -ErrorAction SilentlyContinue }
     if(-not $end){ try{ $p.Kill() }catch{} }; Write-Host ('The run as a normal account ended with: {0}' -f $code)
+    Say-Defender 'after the run as a normal account' @($OldSetup,$NewSetup)
     if([string]$code -ne '0'){ exit 1 }; exit 0
 }
 if(-not $isAdmin){
@@ -150,14 +164,15 @@ Add-Type -OutputType WindowsApplication -OutputAssembly $app -TypeDefinition 'us
 $k=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($run); $k.SetValue($appName,('"{0}" /upn' -f $app)); $k.Close()
 $k=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($approved); $k.SetValue($appName,[byte[]](2,0,0,0,17,34,51,68,85,102,119,1),[Microsoft.Win32.RegistryValueKind]::Binary); $k.Close(); $before=Get-ApprovedText
 
-$p=Start-Process -FilePath $OldSetup -ArgumentList '/S','/NoLaunch' -PassThru; $null=$p.Handle; if(-not $p.WaitForExit(240000) -or $p.ExitCode){ throw '5.29.0 did not install' }
+$p=Start-Process -FilePath $OldSetup -ArgumentList '/S','/NoLaunch' -PassThru; $null=$p.Handle; if(-not $p.WaitForExit(240000) -or $p.ExitCode){ Say-Defender '5.29.0 did not install' @($OldSetup); throw '5.29.0 did not install' }
 Invoke-Inside 'seed'
 $f=[IO.File]::ReadAllText($facts) | ConvertFrom-Json; if($f.Bad){ throw ('5.29.0 could not be used as planned: {0}' -f $f.Bad) }
 $f | Add-Member -NotePropertyName ApprovedBefore -NotePropertyValue $before; [IO.File]::WriteAllText($facts,($f | ConvertTo-Json))
 if($f.ApprovedDelayed -eq $before -or $f.TweakAfter -eq $f.TweakBefore -or -not $f.OwnStart){ throw 'The changes of 5.29.0 did not reach Windows, so undoing them would prove nothing.' }
 $oldTemp=Join-Path ([IO.Path]::GetFullPath($env:TEMP)) 'YUMRAM-update-5.29.0-0123456789ab'; New-Item -ItemType Directory -Path $oldTemp -Force | Out-Null; [IO.File]::WriteAllText((Join-Path $oldTemp 'left.txt'),'left'); (Get-Item -LiteralPath $oldTemp).LastWriteTime=(Get-Date).AddDays(-10)
 Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
-if(-not (Wait-Until { Test-Window } 120)){ throw '5.29.0 did not open' }; Start-Sleep $OpenSeconds; Save-Picture '1-used-5.29.0'
+Say-Defender '5.29.0 started' @($OldSetup,(Join-Path $dir 'YUMRAM.exe'))
+if(-not (Wait-Until { Test-Window } 120)){ Say-Defender '5.29.0 did not open'; throw '5.29.0 did not open' }; Start-Sleep $OpenSeconds; Save-Picture '1-used-5.29.0'
 $old=@(Get-Yum); $from=@(Get-LogLines).Count; Say ('5.29.0 is used and open (process {0}, {1} log lines). Files it left: {2}' -f ($old -join ','),$from,((Get-ChildItem -LiteralPath $dir -File | ForEach-Object Name) -join ', '))
 
 # 5.29.0 hears "please close" only while its window's clock runs; an open help text stops that clock (Q-021). Its guard line shows it ran.
@@ -174,6 +189,7 @@ if($c -ne '0'){
 }
 $again=Wait-Until { (Test-Window) -and @(Get-Yum | Where-Object { $old -contains $_ }).Count -eq 0 } 120
 $v=([IO.File]::ReadAllText((Join-Path $dir 'VERSION'))).Trim()
+Say-Defender 'after the new setup' @($NewSetup,(Join-Path $dir 'YUMRAM.exe'))
 Result 'U1 setup over the open, used 5.29.0' ($c -eq '0' -and $v -eq $ver -and $again) ('exit {0}; version there {1}; YUMRAM open again by itself {2}' -f $c,$v,$again)
 if(-not $again){ Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null; [void](Wait-Until { Test-Window } 120) }
 Start-Sleep 90; Save-Picture '2-new-version'
@@ -215,6 +231,7 @@ $e=Show-NewLines $from; Result 'U12 start with damaged files' ($open -and (Test-
 foreach($i in Get-Yum){ Stop-Process -Id $i -Force -ErrorAction SilentlyContinue }
 Copy-Item -LiteralPath (Join-Path $dir 'YUMRAM.log') -Destination (Join-Path $Out 'YUMRAM.log') -ErrorAction SilentlyContinue
 
+Say-Defender 'at the end' @((Join-Path $dir 'YUMRAM.exe'))
 $fail=@($script:Results | Where-Object { -not $_.Pass })
 Say ('SUMMARY: {0} checks, {1} failed: {2}' -f $script:Results.Count,$fail.Count,(($fail | ForEach-Object Id) -join '; '))
 $should=$(if($isAdmin){13}else{14}); if($isAdmin){ Say 'NOT TESTED here: Start later opening the app (this desktop runs as administrator).' }
