@@ -1,5 +1,5 @@
 #requires -Version 5.1
-# QA, 23 Dec 2026: "Look this item up again" pressed on Windows' own protection (firewall, Defender) in the published 5.29.0 and in 5.29.3 over it.
+# QA, 23 Dec 2026: an ORDINARY identification in the published 5.29.0, on the page: which Windows services say "Turn off is fine"?
 # GITHUB'S MACHINES ONLY. It stops at once anywhere else. Needs GuardStatus5290.ps1 and SecurityPage5293.ps1 next to it.
 param([Parameter(Mandatory=$true)][string]$Out,[string]$Setup=$env:SETUP,[string]$Tag='v5.29.0',[switch]$AddWinget)
 $ErrorActionPreference='Stop'
@@ -19,7 +19,6 @@ foreach($t in @(Import-From 'SecurityPage5293.ps1' @('Note','Finish','Set-Config
 Add-Type -AssemblyName System.Drawing
 $pics=Join-Path $Out 'pictures'; New-Item -ItemType Directory -Path $pics -Force | Out-Null
 $os=Get-CimInstance Win32_OperatingSystem; Say ('Machine: {0} build {1}, {2}' -f $os.Caption,$os.BuildNumber,$env:PROCESSOR_ARCHITECTURE)
-if(-not $Setup -or -not (Test-Path -LiteralPath $Setup)){ throw 'no 5.29.3 setup' }
 
 $wg=Get-Command winget.exe -ErrorAction SilentlyContinue
 if(-not $wg -and $AddWinget){
@@ -98,14 +97,11 @@ function Press-Again([string]$What,[string]$Name){
     $t=Get-Date; Invoke-El (Get-El 'ResearchSelected'); $done=Wait-Identify "$What $Name" 5; Say ('PRESS {0}: "{1}" looked up again, finished {2}' -f $What,$Name,$done); Show-Look $What $t
 }
 try{
-    $logf=Join-Path $dir 'YUMRAM.log'; Install-Qa $old; Read-Data '5.29.0'
-    $names=@(foreach($s in 'mpssvc','WinDefend'){ $x=Get-Service $s -ErrorAction SilentlyContinue; if($x){ [string]$x.DisplayName } }); $f=Join-Path $Out 'keep-5.29.0.lst'
-    if(Test-Path -LiteralPath $f){ $names+=@([IO.File]::ReadAllLines($f)) }; $names=@($names | Where-Object { $_ } | Select-Object -Unique); Say ('to look at: {0}' -f ($names -join '; ')); if(-not $names.Count){ throw 'nothing to look at' }
-    Set-Config; Start-Yum; Open-List; Invoke-Identify '5.29.0'; $a=Read-Labels '5.29.0' $names; foreach($n in $names){ Press-Again '5.29.0' $n }; $b=Read-Labels '5.29.0-looked-up-again' $names; Stop-Yum
-    Install-Qa $Setup; Read-Data '5.29.3'; Start-Yum; Open-List; Invoke-Identify '5.29.3 over it'; $c=Read-Labels '5.29.3-over-it' $names; foreach($n in $names){ Press-Again '5.29.3' $n }; $z=Read-Labels '5.29.3-looked-up-again' $names
-    foreach($n in $names){ Say ('MEASURED "{0}": 5.29.0 "{1}", looked up again "{2}"; 5.29.3 over it "{3}", looked up again "{4}"' -f $n,$a[$n].Pill,$b[$n].Pill,$c[$n].Pill,$z[$n].Pill) }
-    $lost=@($names | Where-Object { $a[$_] -and $b[$_] -and $a[$_].Pill -eq 'Keep' -and $b[$_].Pill -ne 'Keep' }); Say ('5.29.0: "Keep" lost by the button for {0} of {1}' -f $lost.Count,$names.Count)
-    Result 'KEEP-5293' (@($names | Where-Object { -not $z[$_] -or $z[$_].Pill -ne 'Keep' }).Count -eq 0) 'in 5.29.3 all of them say "Keep" after "Look this item up again"'
-    Result 'KEEP-SAVED' (@($names | Where-Object { -not $c[$_] -or $c[$_].Pill -ne 'Keep' -or $c[$_].Panel -ne 'Keep' }).Count -eq 0) 'the wrong answers 5.29.0 had saved are put right by the update, without a press on the button (line 140)'
+    $logf=Join-Path $dir 'YUMRAM.log'; Install-Qa $old
+    $f=Join-Path $Out 'fine-5.29.0.lst'; $names=@(); if(Test-Path -LiteralPath $f){ $names=@([IO.File]::ReadAllLines($f) | Where-Object { $_ }) }
+    Say ('to look at: {0}' -f ($names -join '; ')); if(-not $names.Count){ throw 'the data part named no service' }
+    Set-Config; Start-Yum; Open-List; Invoke-Identify '5.29.0'; $a=Read-Labels '5.29.0' $names
+    foreach($n in $names){ Say ('MEASURED service "{0}": published 5.29.0, ordinary identification: list "{1}", panel "{2}"' -f $n,$a[$n].Pill,$a[$n].Panel) }
+    Result 'SERVICES-5290' (@($names | Where-Object { $a[$_] -and $a[$_].Pill -eq 'Turn off is fine' }).Count -eq 0) 'no Windows service says "Turn off is fine" on the page after an ordinary identification'
 }catch{ Result 'RUN' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); try{ Save-Picture 'error' }catch{} }
 Stop-Yum; Finish

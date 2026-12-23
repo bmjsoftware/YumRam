@@ -1,11 +1,11 @@
 #requires -Version 5.1
-# QA, 23 Dec 2026: does a program or service keep its "Keep" when it is looked up again? First answer against the answer after a new look-up.
+# QA, 23 Dec 2026: which parts of Windows does an ORDINARY identification (no "Look this item up again") call "Turn off is fine"?
 # GITHUB'S MACHINES ONLY. "Look up unknown programs online" is off.
-param([Parameter(Mandatory=$true)][string]$Out,[Parameter(Mandatory=$true)][string]$Root)
+param([Parameter(Mandatory=$true)][string]$Out,[Parameter(Mandatory=$true)][string]$Root,[string]$QaVer="")
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only.' }
 [void][IO.Directory]::CreateDirectory($Out); $script:QaBad=$false
-function Write-Qa([string]$T){ $x=('[{0:HH:mm:ss}] {1}' -f (Get-Date),$T); Write-Host $x; Add-Content -LiteralPath (Join-Path $Out 'direction.txt') -Value $x -Encoding UTF8 }
+function Write-Qa([string]$T){ $x=('[{0:HH:mm:ss}] {1}' -f (Get-Date),$T); Write-Host $x; Add-Content -LiteralPath (Join-Path $Out 'services.txt') -Value $x -Encoding UTF8 }
 function Get-Pill($R){
     # the label in the list, by the rules of UI\Xaml\Intelligence.xaml (the last rule that fits wins)
     $p='Your call'
@@ -43,15 +43,18 @@ function Compare-Direction([object[]]$A,[object[]]$B,[string]$What,[switch]$Name
 try{
     . (Join-Path $Root 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false; . (Join-Path $Root 'Core\Research.ps1')
     if([bool]$script:Yum.Config.EnableOnlineResearch){ throw 'the online switch must be off here' }
-    $v=([IO.File]::ReadAllText((Join-Path $Root 'VERSION'))).Trim(); $d=Join-Path $Out "data-$v"; [void][IO.Directory]::CreateDirectory($d); $script:Yum.ConfigDirectory=$d
-    $rec=@((Invoke-YumNewSystemScan -MaxItems 120).Records); $first=@(Convert-Qa @($rec | ForEach-Object { $_.PSObject.Copy() }))
-    $t=Get-Date; $x=Invoke-YumResearch -Records @($rec | ForEach-Object { $_.PSObject.Copy() }) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch
-    $after=@(Convert-Qa @($x.Records)); Write-Qa ('YUMRAM {0}: programs found {1}, looked up again {2} in {3:N0} s; "Keep" at first: {4}' -f $v,$first.Count,$after.Count,((Get-Date)-$t).TotalSeconds,@($first | Where-Object { $_.Label -eq 'Keep' }).Count)
-    $l=Compare-Direction $first $after "$v first answer -> looked up again"
-    $lost=@($l | Where-Object { $_.X.Label -eq 'Keep' -and $_.Y.Label -ne 'Keep' })
-    Write-Qa ('KEEP LOST {0}: {1} of {2}' -f $v,$lost.Count,@($first | Where-Object { $_.Label -eq 'Keep' }).Count)
-    foreach($e in @($lost | Sort-Object { $_.Y.Label },{ $_.X.Name })){ Write-Qa ('    KEEP -> "{0}": {1} ({2}); risk {3} -> {4}; group {5} -> {6}' -f $e.Y.Label,$e.X.Name,$e.X.Source,$e.X.Risk,$e.Y.Risk,$e.X.Category,$e.Y.Placement) }
-    $pick=@($lost | Where-Object { $_.Y.Label -eq 'Turn off is fine' -and $_.X.Source -eq 'Service' } | ForEach-Object { $_.X.Name } | Select-Object -Unique -First 3)
-    [IO.File]::WriteAllLines((Join-Path $Out "keep-$v.lst"),[string[]]$pick,(New-Object Text.UTF8Encoding $false))
+    $d=Join-Path $Out "data-$QaVer"; [void][IO.Directory]::CreateDirectory($d); $script:Yum.ConfigDirectory=$d
+    $rec=@((Invoke-YumNewSystemScan -MaxItems 400).Records); $first=@(Convert-Qa @($rec | ForEach-Object { $_.PSObject.Copy() }))
+    $x=Invoke-YumResearch -Records @($rec | ForEach-Object { $_.PSObject.Copy() }) -RunId ([guid]::NewGuid().ToString('N'))
+    $all=@($x.Records); $after=@(Convert-Qa $all); $was=@{}; foreach($f in $first){ $was[$f.Key]=$f.Label }
+    $win=@(for($i=0;$i -lt $all.Count;$i++){ $p=[string]$all[$i].Publisher; $q=[string]$all[$i].Path
+        if($p -match '^Microsoft (Corporation|Windows)$' -and ($q -match '(?i)\\Windows\\|svchost\.exe' -or $all[$i].Source -eq 'Service')){ [pscustomobject]@{Name=$after[$i].Name;Source=$after[$i].Source;Label=$after[$i].Label;Was=$was[$after[$i].Key];Place=$after[$i].Placement} } })
+    foreach($s in 'Service','Process'){
+        $w=@($win | Where-Object { $_.Source -eq $s }); $bad=@($w | Where-Object { $_.Label -eq 'Turn off is fine' })
+        Write-Qa ('WINDOWS {0} {1}: {2} found, "Turn off is fine" for {3}, "Your call" for {4}, "Keep" for {5}, "Careful" for {6}' -f $QaVer,$s,$w.Count,$bad.Count,@($w | Where-Object { $_.Label -eq 'Your call' }).Count,@($w | Where-Object { $_.Label -eq 'Keep' }).Count,@($w | Where-Object { $_.Label -eq 'Careful' }).Count)
+        foreach($e in @($bad | Sort-Object Name)){ Write-Qa ('    {0} FINE: {1} (scan said "{2}"; group {3})' -f $s,$e.Name,$e.Was,$e.Place) }
+    }
+    $pick=@($win | Where-Object { $_.Source -eq 'Service' -and $_.Label -eq 'Turn off is fine' -and $_.Name -notmatch '_[0-9a-f]{4,8}$' } | ForEach-Object { $_.Name } | Select-Object -Unique -First 6)
+    [IO.File]::WriteAllLines((Join-Path $Out "fine-$QaVer.lst"),[string[]]$pick,(New-Object Text.UTF8Encoding $false))
 }catch{ $script:QaBad=$true; Write-Qa ('NO RESULT, stopped: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber) }
 if($script:QaBad){ exit 1 }; exit 0
