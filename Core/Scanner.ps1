@@ -240,7 +240,8 @@ function Get-YumServiceStableName {
     return $DisplayName
 }
 
-$script:YumProtectedServices=@('EventLog','RpcSs','DcomLaunch','RpcEptMapper','PlugPlay','Power','ProfSvc','SamSs','Schedule','W32Time','Winmgmt','BITS','wuauserv','WinDefend','mpssvc','BFE','SecurityHealthService','LanmanWorkstation','LanmanServer','Dhcp','Dnscache','NlaSvc','Netman','AudioSrv','Audiosrv','Spooler','CryptSvc','Winlogon')
+# nsi and lmhosts (Q-159): Windows doesn't let an ordinary user read which file they are made of.
+$script:YumProtectedServices=@('nsi','lmhosts','EventLog','RpcSs','DcomLaunch','RpcEptMapper','PlugPlay','Power','ProfSvc','SamSs','Schedule','W32Time','Winmgmt','BITS','wuauserv','WinDefend','mpssvc','BFE','SecurityHealthService','LanmanWorkstation','LanmanServer','Dhcp','Dnscache','NlaSvc','Netman','AudioSrv','Audiosrv','Spooler','CryptSvc','Winlogon')
 function Set-YumScanKeep {
     # Q-140: marks what the scan protects for good (Test-YumScannedPartHolds, with the file's own signature). The page then doesn't
     # let a saved answer that says less replace it.

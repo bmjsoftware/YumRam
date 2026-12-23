@@ -163,8 +163,9 @@ try{
     Set-Item function:script:Get-YumFileProof -Value { param([string]$Path) $x=[string]$script:By[$Path.ToLowerInvariant()]; [pscustomobject]@{Status=$(if($x){'Valid'}else{'NotSigned'});By=$x} }
     Set-Item function:script:Get-YumServiceDllPath -Value { param([string]$ServiceName) $script:Dll }
     Set-Item function:script:Get-YumScannerPublisherInfo -Value { param($Path) $s=($Path -match '\\svchost\.exe$'); [pscustomobject]@{Company=$(if($s){'Microsoft Corporation'}else{$script:Co});Publisher='x';Signature=$(if($s){'Valid'}else{'NotSigned'});Signer=$(if($s){'Microsoft Windows Publisher'}else{''})} }
-    function Get-CimInstance { param($ClassName,$Filter,$ErrorAction) [pscustomobject]@{Name='madeup';DisplayName=$script:Shown;State='Running';StartMode='Auto';PathName=$script:Cmd;AcceptStop=$script:Stops} }
-    function Get-Service { param($Name,$ErrorAction) [pscustomobject]@{Name='madeup';DisplayName=$script:Shown;Status='Running';CanStop=$script:Stops;DependentServices=@()} }
+    $script:Svc='madeup'
+    function Get-CimInstance { param($ClassName,$Filter,$ErrorAction) [pscustomobject]@{Name=$script:Svc;DisplayName=$script:Shown;State='Running';StartMode='Auto';PathName=$script:Cmd;AcceptStop=$script:Stops} }
+    function Get-Service { param($Name,$ErrorAction) [pscustomobject]@{Name=$script:Svc;DisplayName=$script:Shown;Status='Running';CanStop=$script:Stops;DependentServices=@()} }
     $guide=@('ASUS Hotkey Service','HP Hotkey Service','ASUS Optimization','HP WMI Service') | Where-Object { $k=Get-YumKnownApp -Name 'madeup' -Path $_ -Publisher 'HP Inc.'; $null -ne $k -and $k.Advice -eq 'Keep' } | Select-Object -First 1
     Assert-That ([bool]$guide) 'The guide knows a service by its shown name only.'
     foreach($c in @(
@@ -191,6 +192,12 @@ try{
         $old=[pscustomobject]@{Source='Service';Name=$c[0];Path=$c[1];Publisher=$script:Co;Risk='Protected';Category='Services';ManualOverride=$false;Reason='Saved earlier; not running or installed right now.'}
         $did=Repair-YumSavedPart -Saved $old -ServiceNames @{$c[0]='madeup'}; Assert-That ($did -eq $(if($c[5] -eq 'Keep'){'Stays'}else{'Drop'})) ('Saved and not running, {0}: {1}' -f $c[6],$did)
         $old.ManualOverride=$true; Assert-That ((Repair-YumSavedPart -Saved $old -ServiceNames @{$c[0]='madeup'}) -eq 'Stays') 'What the person chose stays.'
+    }
+    # Q-159: Windows hides from an ordinary user which file these two are made of ('?'). For any other service, hiding it is no proof.
+    $script:By=@{}; $script:By["$sys\svchost.exe".ToLowerInvariant()]='Microsoft Windows Publisher'; $script:Dll='?'; $script:Stops=$true; $script:Shown='Made-up name'
+    foreach($c in @(@('nsi',"$sys\svchost.exe -k LocalService -p",'Keep'),@('lmhosts',"$sys\svchost.exe -k LocalServiceNetworkRestricted -p",'Keep'),@('madeup',"$sys\svchost.exe -k LocalService -p",'Careful'),@('nsi',"$sys\cmd.exe /c D:\x\a.exe",'Careful'))){
+        $script:Svc=$c[0]; $script:Cmd=$c[1]; $x=@(Get-YumScannerServiceRows)[0]; $x|Add-Member -NotePropertyName ScanRisk -NotePropertyValue ([string]$x.Risk) -Force; Limit-YumMicrosoftAdvice -Record $x
+        $say=(Get-YumRecordAdvice -Record $x).Label; Assert-That ($say -eq $c[2]) ('Its file can''t be read, {0}, {1}: "{2}"' -f $c[0],$c[1],$say)
     }
     # A program that isn't running; a game never says "Keep" by itself, so it stays.
     # D-047, addenda 8 and 9: a valid signature of somebody isn't enough, it has to be the maker's.
