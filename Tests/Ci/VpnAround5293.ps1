@@ -14,7 +14,8 @@
 # The attempts go to addresses that are kept for documentation (RFC 5737, RFC 3849), so nobody gets this traffic. One
 # connection to our own website is opened before the VPN starts and used while it is on.
 # Not counted, because YUMRAM says so or a network needs it: the home network, DHCP and IPv6 neighbour discovery.
-# No key is ever printed. The recordings are deleted; only counts, addresses and ports are written down.
+# BEFORE and AFTER are the control: only because the monitor sees every attempt there does a zero in between mean something.
+# No key and no address is ever printed. The recordings are deleted; only counts, ports and packet kinds are written down.
 param([Parameter(Mandatory=$true)][string]$Out)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only: this test takes the internet away.' }
@@ -50,7 +51,7 @@ function Stop-Watch([string]$Case){
         if($l -match 'Direction (Tx|Rx)'){ $tx=($Matches[1] -eq 'Tx') }
         if(-not $tx -or $l -notmatch 'ethertype IPv[46]'){ continue }
         $all++
-        if($l -notmatch 'length \d+: (?:\([^)]*\) )?(?:IP6? )?(?<s>[0-9a-fA-F:.]+) > (?<d>[0-9a-fA-F:.]+?): (?<r>.*)$'){ $odd++; if($odd -le 3){ Say ("${Case}: a line that could not be read: "+$l.Trim().Substring(0,[Math]::Min(160,$l.Trim().Length))) }; continue }
+        if($l -notmatch 'length \d+: (?:\([^)]*\) )?(?:IP6? )?(?<s>[0-9a-fA-F:.]+) > (?<d>[0-9a-fA-F:.]+?): (?<r>.*)$'){ $odd++; continue }
         $d=$Matches['d']; $s=$Matches['s']; $r=$Matches['r']; $dp=''; $sp=''
         if($d -match '^(\d+\.\d+\.\d+\.\d+)(?:\.(\d+))?$'){ $d=$Matches[1]; $dp=[string]$Matches[2] }elseif($d -match '^([0-9a-fA-F:]+)\.(\d+)$'){ $d=$Matches[1]; $dp=$Matches[2] }
         if($s -match '^(\d+\.\d+\.\d+\.\d+)(?:\.(\d+))?$'){ $sp=[string]$Matches[2] }elseif($s -match '\.(\d+)$'){ $sp=$Matches[1] }
@@ -66,7 +67,7 @@ function Stop-Watch([string]$Case){
     }
     [IO.File]::Delete($t); [IO.File]::Delete($f)
     Say ('{0}: {1} packets left the card, {2} of them not readable, {3} allowed ones ({4})' -f $Case,$all,$odd,@($sent | Where-Object Free).Count,(@($sent | Where-Object Free | Group-Object Free | ForEach-Object { $_.Name+' '+$_.Count }) -join ', '))
-    $f2=@($sent | Where-Object Free | Group-Object Kind,To,Port | Sort-Object Count -Descending | Select-Object -First 8 | ForEach-Object { $_.Name+' x'+$_.Count }); if($f2.Count){ Say ('{0}: allowed ones went to: {1}' -f $Case,($f2 -join ' ; ')) }
+    $f2=@($sent | Where-Object Free | Group-Object Kind,Port | Sort-Object Count -Descending | Select-Object -First 8 | ForEach-Object { $_.Name+' x'+$_.Count }); if($f2.Count){ Say ('{0}: allowed ones by kind and port: {1}' -f $Case,($f2 -join ' ; ')) }
     return [pscustomobject]@{Sent=$sent.ToArray();Odd=$odd;All=$all}
 }
 
@@ -91,7 +92,7 @@ function Send-All{
         }catch{ }   # refused is a fine answer; the recording decides
     }
 }
-function Get-Kinds($List){ return ((@($List | Group-Object Kind,To,Port,Flags,Data | Sort-Object Count -Descending | Select-Object -First 14 | ForEach-Object { $_.Name+' x'+$_.Count }) -join ' ; ')) }   # kind, address, port, TCP flags, bytes of content
+function Get-Kinds($List){ return ((@($List | Group-Object Kind,Port,Flags,Data | Sort-Object Count -Descending | Select-Object -First 14 | ForEach-Object { $_.Name+' x'+$_.Count }) -join ' ; ')) }   # kind, port, TCP flags, bytes of content
 function Test-Seen($Rec,$Try){ return @($Rec.Sent | Where-Object { $_.To -eq $Try[1] }).Count }
 
 # ---- the two tunnels, added by YUMRAM's own code in a process of its own. Keys are made there and never printed.
