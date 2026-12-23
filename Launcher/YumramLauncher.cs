@@ -543,7 +543,7 @@ static class YumramLauncher
     // request is taken back: otherwise it would close later, when the pointer moves, with nothing to open it again.
     // It says that it gave up only after it has seen, a few seconds later, that YUMRAM really is still open. If it closed in that
     // moment, the update goes on.
-    internal static int NoteAfterMs = 10000, LookAgainMs = 4000;
+    internal static int SetupWaitMs = 45000, NoteAfterMs = 10000, LookAgainMs = 4000, HeardWaitMs = 25000;
     static bool nothingAsked;   // YUMRAM never got the request, or it was taken back
     static List<int> WaitGoneForSetup(string rootFull, List<int> pids, int waitMs, bool asked)
     {
@@ -561,7 +561,7 @@ static class YumramLauncher
         }
         if (alive.Count == 0) return alive;
         nothingAsked = !asked || TakeBackQuit();
-        if (!nothingAsked) return WaitGone(alive, 25000);   // it has heard the request and is closing
+        if (!nothingAsked) return WaitGone(alive, HeardWaitMs);   // it has heard the request and is closing
         Log(rootFull, asked ? "YUMRAM did not answer. The request to close was taken back." : "YUMRAM could not be asked to close.");
         alive = WaitGone(alive, LookAgainMs);
         Log(rootFull, alive.Count == 0 ? "It has closed in the meantime, so the update goes on." : "It stays open, and nothing was changed.");
@@ -629,7 +629,7 @@ static class YumramLauncher
         {
             string rootFull = Path.GetFullPath(target.Trim('"')).TrimEnd('\\');
             if (FindRunningYumram(rootFull).Count == 0) return 6;
-            return CloseRunningYumram(rootFull, false, false, 45000) ? 0 : nothingAsked ? 4 : 7;
+            return CloseRunningYumram(rootFull, false, false, SetupWaitMs) ? 0 : nothingAsked ? 4 : 7;
         }
         catch { return 7; }
     }

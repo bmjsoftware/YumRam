@@ -74,6 +74,10 @@ try{
         Assert-That ([int](& $lc 'CloseForSetup' @([string]"$t\own place")) -eq 6 -and -not $standIn.HasExited) 'A YUMRAM in another folder is left alone.'
         Assert-That ([int](& $lc 'CloseForSetup' @([string]"$t\open")) -eq 0 -and $standIn.WaitForExit(5000)) 'The YUMRAM of this folder is asked and closes.'
         Remove-Item -LiteralPath "$t\up.txt" -Force
+        # The two below never close, and with the real times this test needs more than its 120 s. The real times are checked here
+        # and waited out by Tests\Ci\SetupStuck5293.ps1.
+        $times=@{SetupWaitMs=@(45000,9000);NoteAfterMs=@(10000,3000);LookAgainMs=@(4000,1000);HeardWaitMs=@(25000,3000)}
+        foreach($k in $times.Keys){ $fld=$L.GetField($k,$nps); Assert-That ([int]$fld.GetValue($null) -eq $times[$k][0]) ('Setup waits as decided: {0}' -f $k); $fld.SetValue($null,[int]$times[$k][1]) }
         $standIn=Start-Process -FilePath $ps -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"{0}\open\App\YUMRAM.ps1"' -f $t),'-Deaf') -WindowStyle Hidden -PassThru
         $w=[Diagnostics.Stopwatch]::StartNew(); while(-not (Test-Path -LiteralPath "$t\up.txt") -and $w.Elapsed.TotalSeconds -lt 60){ Start-Sleep -Milliseconds 200 }
         Assert-That ([int](& $lc 'CloseForSetup' @([string]"$t\open")) -eq 4 -and -not $standIn.HasExited) 'One that does not close is not ended, and setup hears it.'
