@@ -279,10 +279,11 @@ function Get-YumScannerServiceRows {
                 if($meta.Company){$company=$meta.Company}
             }
             $risk='Review';$reason='Running service requires dependency-aware review';$score=20
-            if($protectedNames -contains [string]$svc.Name){$risk='Protected';$reason='Protected Windows/security service';$score=0}
+            if($protectedNames -contains [string]$svc.Name -and -not (Test-YumRunsSomethingElse -Command $path)){$risk='Protected';$reason='Protected Windows/security service';$score=0}
             # Q-141 (D-047): only the short list above and what can't be stopped was protected; dozens of Windows' own services weren't.
             elseif($null -ne $cim -and (Test-YumServiceOfWindows -ServiceName ([string]$svc.Name) -Path $path -Company $company -Signature $(if($null -ne $meta){[string]$meta.Signature}else{''}) -Signer $(if($null -ne $meta){[string]$meta.Signer}else{''}))){$risk='Protected';$reason='Part of Windows';$score=0}
-            elseif(-not $svc.CanStop){$risk='Protected';$reason='Service reports it cannot be stopped';$score=0}
+            # A program decides itself whether its service can be stopped, so that alone isn't a "Keep" (D-047): its maker must be shown.
+            elseif(-not $svc.CanStop -and ([string]::IsNullOrWhiteSpace($path) -or $(if($null -eq $meta){$false}else{$c=Get-YumPartClaim -Name ([string]$svc.DisplayName) -Path $path -Company $company -Signature ([string]$meta.Signature) -Signer ([string]$meta.Signer); [bool]($c.Kind -in 'Security','Hardware' -and $c.Proven)}))){$risk='Protected';$reason='Service reports it cannot be stopped';$score=0}
             elseif($dependents.Count -gt 0){$risk='Review';$reason='Running dependent services exist';$score=5}
             # 5.24.0: Windows per-user services ("Clipboard User Service_18fc80") get a new suffix every sign-in, so each
             # session added new records and the old ones stayed in Review forever. Name them after their template.
@@ -328,13 +329,19 @@ function Get-YumScannerAppRows {
                     # GUID-named packages: the install folder carries the readable name (e.g. Microsoft.Windows.FilePicker).
                     $friendly=((Split-Path -Leaf ([string]$app.InstallLocation)) -replace '_[a-z0-9]{13}$','')
                 }
-                $game=(-not $systemPackage) -and ($name -match '(?i)xbox|gaming|gamebar|\bgame|steam|epicgames|riotgames|ubisoft|electronicarts|\bEA\b|battle\.?net|blizzard' -or $publisherName -match '(?i)xbox|valve|epic games|riot games|ubisoft|electronic arts|activision|blizzard')
+                # D-047: Microsoft's own apps that Windows lets people remove say "Your call" (Xbox too). A word like "game" in an app's
+                # name is written by the app; the maker of an app from the Store is checked by the Store.
+                $ofMicrosoft=($publisherId -in '8wekyb3d8bbwe','cw5n1h2txyewy' -or $publisherName -match '^Microsoft( |$)')
+                $game=(-not $systemPackage) -and -not $ofMicrosoft -and $signatureKind -eq 'Store' -and $publisherName -match '(?i)xbox|valve|epic ?games|riot ?games|ubisoft|electronic ?arts|activision|blizzard'
                 $category=if($framework -or $systemPackage){'Protected'}elseif($game){'Games'}else{'Apps'}
                 $risk=if($framework -or $systemPackage -or $game){'Protected'}else{'Review'}
                 $reason=if($systemPackage){'Built-in Windows component ({0}; signature kind {1})' -f $friendly,$signatureKind}elseif($framework){'Windows framework package'}elseif($game){'Gaming package indicators detected'}elseif($signatureKind -eq 'Store'){'Microsoft Store-signed package from {0}' -f $publisherName}else{'Installed application package ({0}-signed)' -f $signatureKind}
                 $confidence=if($framework -or $game -or $systemPackage){96}elseif($signatureKind -eq 'Store' -and $publisherName){88}else{70}
                 [void]$rows.Add([pscustomobject]@{Source='App';Name=$name;DisplayName=$friendly;PackageFullName=$full;PublisherId=$publisherId;Path=$full;Publisher=$publisherName;SignatureKind=$signatureKind;Category=$category;Risk=$risk;Score=if($framework -or $game -or $systemPackage){0}else{20};Confidence=$confidence;Reason=$reason})
-                try{ if(-not $systemPackage -and -not $framework){ Set-YumScannerKnownApp -Row $rows[$rows.Count-1] -Name $name -Path $friendly -Publisher $publisherName } }catch{}
+                try{ if(-not $systemPackage -and -not $framework){
+                    $row=$rows[$rows.Count-1]; Set-YumScannerKnownApp -Row $row -Name $name -Path $friendly -Publisher $publisherName
+                    if($ofMicrosoft -and ([string]$row.Risk -eq 'Protected' -or ($null -ne $row.PSObject.Properties['Advice'] -and [string]$row.Advice -in 'Keep','Game'))){ $row.Risk='Review';$row.Category='Apps';$row|Add-Member -NotePropertyName Advice -NotePropertyValue 'YourCall' -Force }
+                } }catch{}
             } catch { if($appErrors.Count -lt 25){[void]$appErrors.Add(('App {0}: {1}' -f $app.Name,$_.Exception.Message))} }
         }
     } catch { [void]$appErrors.Add(('Reading installed apps: {0}' -f $_.Exception.Message)) }
