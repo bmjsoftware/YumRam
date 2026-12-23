@@ -32,6 +32,7 @@ for($i=1;$i -le 6;$i++){
     try{ Update-MpSignature -ErrorAction Stop }catch{ Say ('NOTE fetching the definitions, try {0}: {1}' -f $i,$_.Exception.Message) }
     if([version](Get-MpComputerStatus).AntivirusSignatureVersion -ge $want){ break }; Start-Sleep 40
 }
+for($i=0;$i -lt 24;$i++){ $q=Get-MpComputerStatus; if($q.RealTimeProtectionEnabled -and $q.BehaviorMonitorEnabled){ break }; Start-Sleep 5 }; Start-Sleep 15   # Defender needs some seconds to switch on (run 51216955578 looked too early)
 $st=Get-MpComputerStatus; $pf=Get-MpPreference; $left=@(@($pf.ExclusionPath)+@($pf.ExclusionProcess)+@($pf.ExclusionExtension) | Where-Object { $_ }).Count; $def=[string]$st.AntivirusSignatureVersion
 Say ('Defender for the test: definitions {0} (newest known {1}: {2}); real-time {3}; behaviour {4}; exclusions {5}' -f $def,$want,([version]$def -ge $want),$st.RealTimeProtectionEnabled,$st.BehaviorMonitorEnabled,$left)
 if(-not $st.RealTimeProtectionEnabled -or $left){ Say 'NO RESULT: Defender is not as on a normal PC'; exit 1 }
