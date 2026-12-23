@@ -45,6 +45,7 @@ function Install-Qa([string]$File){
     Say ('installed: YUMRAM {0}' -f ([IO.File]::ReadAllText((Join-Path $dir 'VERSION'))).Trim())
 }
 function Get-Text([string]$Id){ try{ $e=Get-El $Id; if($e){ return ([string]$e.Current.Name).Trim() } }catch{}; return '' }
+function Get-Shown([string]$Id){ try{ $e=Get-El $Id; if($e -and -not $e.Current.BoundingRectangle.IsEmpty){ return ([string]$e.Current.Name).Trim() } }catch{}; return "" }   # a hidden line is still in the tree, without a place on the screen
 function Wait-Identify([string]$What,[int]$Minutes=20){
     # finished = the page says so and the button can be pressed again, twice in a row
     $t=Get-Date; $ok=0; $last=''; Start-Sleep 8
@@ -106,9 +107,9 @@ try{
     # the first visit after the update: nobody presses anything
     $m=@(); for($i=0;$i -lt 36;$i++){ $m=@(Get-LogSince $logf $t0 | Where-Object { $_ -match 'Saved advice put right|Research queue prepared|Saved advice could not be checked' }); if(@($m | Where-Object { $_ -match 'Research queue prepared' }).Count){ break }; Start-Sleep 5 }
     Start-Sleep 6; foreach($l in $m){ Say ('LOG 5.29.3 first visit: {0}' -f $l) }; if(-not $m.Count){ Say 'first visit: nothing about saved advice or a scan in the log' }
-    $line=Get-Text 'KeepRepaired'; Say ('LINE first visit: "{0}"' -f $line); Save-Picture 'first-visit'
-    $c0=Read-Labels '5.29.3-first-visit' $names; Say ('LINE after looking at the list: "{0}"' -f (Get-Text 'KeepRepaired'))
-    Invoke-El (Get-El 'Security'); Start-Sleep 8; Open-List; $line2=Get-Text 'KeepRepaired'; Say ('LINE second visit: "{0}"' -f $line2)
+    $line=Get-Shown 'KeepRepaired'; Say ('LINE first visit: "{0}"' -f $line); Save-Picture 'first-visit'
+    $c0=Read-Labels '5.29.3-first-visit' $names; Say ('LINE after looking at the list: "{0}"' -f (Get-Shown 'KeepRepaired'))
+    Invoke-El (Get-El 'Security'); Start-Sleep 8; Open-List; $line2=Get-Shown 'KeepRepaired'; Save-Picture 'second-visit'; Say ('LINE second visit: "{0}"' -f $line2)
     Result 'KEEP-LINE' ($line -match '^We corrected wrong advice for (\d+ parts|1 part) of Windows\. (They say|It says) "Keep" again, so please leave (them|it) on\.$') 'the page says once, on the first visit after the update, that wrong advice was corrected'
     Result 'KEEP-LINE-ONCE' ($line -and -not $line2) 'the line is gone on the second visit'
     Invoke-Identify '5.29.3 over it'
