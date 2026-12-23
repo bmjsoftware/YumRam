@@ -287,6 +287,7 @@ PromiseHostsTest | UI/Xaml/GameLaunches.xaml | Your launcher is never changed.
 no promise | UI/Xaml/Intelligence.xaml | Nothing is being checked right now.
 LookRemovesNothingTest [Leftovers of removed programs] | UI/Xaml/Leftovers.xaml | Nothing is removed until you choose.
 UninstallerTest | UI/Xaml/Leftovers.xaml | double-click one to put it back.
+IdentifyOfflineTest [With the online switch off, identifying programs never starts winget.] | UI/Xaml/MainWindow.xaml | It goes online only if "Look up unknown programs online" is on.
 PromiseTrimTest,Release58CpuBalanceTest | UI/Xaml/MainWindow.xaml | It is protected while it runs.
 GameDetectionOffTest | UI/Xaml/MainWindow.xaml | Never trim the active game
 ScanChangesNothingTest [Identifying programs only reads: nothing is changed or removed.] | UI/Xaml/MainWindow.xaml | Nothing is changed or removed.

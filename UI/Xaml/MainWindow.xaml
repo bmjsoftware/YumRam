@@ -239,7 +239,7 @@
           <DockPanel>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
               <Button x:Name="IntelLater" Content="Not now" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Hide this. What's on my PC is always in the menu on the left."/>
-              <Button x:Name="IntelRun" Content="Identify my programs" Style="{StaticResource PrimaryButton}" MinWidth="170" ToolTip="Opens What's on my PC and identifies every program on this PC, offline. Nothing is changed or removed."/>
+              <Button x:Name="IntelRun" Content="Identify my programs" Style="{StaticResource PrimaryButton}" MinWidth="170" ToolTip="Opens What's on my PC and checks every program on this PC. It goes online only if &quot;Look up unknown programs online&quot; is on. Nothing is changed or removed."/>
             </StackPanel>
             <StackPanel VerticalAlignment="Center">
               <TextBlock Text="New here? Let YUMRAM get to know your PC first" FontWeight="SemiBold"/>
