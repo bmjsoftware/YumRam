@@ -76,6 +76,10 @@
 - **The question before a cleanup says what can be lost.** It promised "Your own files are never touched" for everything, also
   for Windows.old, which can hold your old Documents. It now names what goes for good, and starts on No when that can be yours.
   The same promise is gone from the menu, the page's heading, the Health check and "Can I undo it?".
+- **VPN: an IPv6 ping no longer goes past the VPN's block.** On a connection with IPv6, a program that sent a ping could get
+  past the kill switch and show your own IPv6 address. YUMRAM's VPN part now lets out only the messages IPv6 needs to find
+  your router and neighbours. The next time you press Connect, Windows asks once for permission to update the VPN part. Until
+  that is done, the VPN page says so, and also the notice when YUMRAM connects by itself on an open Wi-Fi.
 - **The VPN page no longer says more than is true.** With a VPN file from work or home that carries only part of the traffic,
   it said "You're protected. Everything this PC sends is encrypted". Now it asks YUMRAM's VPN itself how much it carries, says so
   when only part goes through it, and says "to the internet", because your home network stays outside the VPN. While a

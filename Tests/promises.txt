@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 44
+# Without a test, at most: 43
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -120,7 +120,7 @@ no promise | Core/WindowsBloat.ps1 | files and settings it kept on this PC
 ? | Core/WireGuard.ps1 | What goes through this VPN is encrypted.
 PromiseNetworkTest | Core/WireGuard.ps1 | YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent.
 VpnAdminSafetyTest | Core/WireGuard.ps1 | YUMRAM's folder in ProgramData was made by another program and could not be made safe, so nothing was done.
-? | Core/WireGuard.ps1 | Your internet stays blocked, so nothing goes around the VPN.
+? | Core/WireGuard.ps1 | Your internet stays blocked, so programs can't open new connections around the VPN.
 no promise | Core/WireGuard.ps1 | anyone nearby can read what is not encrypted on an open Wi-Fi.
 VirusTotalTest | Core/YumScan.ps1 | Too big to check (over 200 MB) - not read, never called clean:
 ProcessRightsTest | Core/YumScan.ps1 | Windows' sign-in program, protected programs, other accounts' programs and those Windows gave no answer about.
@@ -228,7 +228,6 @@ QuarantineSafetyTest | UI/SecurityPage.ps1 | If you do not know where it came fr
 ? | UI/SecurityPage.ps1 | It runs on Cloudflare WARP (free, no account, no data limit).
 FileGuardTest | UI/SecurityPage.ps1 | Known malware (an exact fingerprint match) goes straight to quarantine, where you can put it back; anything else the scanner finds is shown here with a Quarantine button.
 no promise | UI/SecurityPage.ps1 | Not found" there means nobody has uploaded this exact file yet.
-? | UI/SecurityPage.ps1 | Nothing went around the VPN meanwhile.
 Release5275Test | UI/SecurityPage.ps1 | Only if one of them blocks a program you need, Undo the boost switches off just these extra protections, back to how they were before.
 ? | UI/SecurityPage.ps1 | Press Connect - it's free, with no account.
 BrokenChecksTest | UI/SecurityPage.ps1 | Protected - a few things to look at
@@ -237,7 +236,7 @@ QuarantineSafetyTest | UI/SecurityPage.ps1 | Quarantine (you can put it back lat
 DnsUndoTest | UI/SecurityPage.ps1 | That DNS change is already undone.
 VpnAdminSafetyTest | UI/SecurityPage.ps1 | The config (with its private key) is kept where only administrators can read it, and from then on Connect / Disconnect is one click with no prompt - you never need the file again.
 ? | UI/SecurityPage.ps1 | The kill switch keeps blocking - press Turn VPN off for internet without the VPN.
-? | UI/SecurityPage.ps1 | The kill switch keeps blocking, so nothing goes around the VPN.
+? | UI/SecurityPage.ps1 | The kill switch keeps blocking, so programs can't open new connections around the VPN.
 Release57StartupTest | UI/SecurityPage.ps1 | Turn it off in Startup apps (reversible), then scan the file with YUMRAM (Scan a folder).
 DnsUndoTest | UI/SecurityPage.ps1 | Undo puts back exactly what you have now ({3}).
 DnsUndoTest | UI/SecurityPage.ps1 | Undo the DNS change ({0})
@@ -245,11 +244,11 @@ DnsUndoTest | UI/SecurityPage.ps1 | YUMRAM could not note down what you have now
 no promise | UI/SecurityPage.ps1 | YUMRAM could not read the file (it is in use or protected).
 PromiseNetworkTest | UI/SecurityPage.ps1 | YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent.
 FileGuardTest | UI/SecurityPage.ps1 | YUMRAM moved it to quarantine before it was opened - you can put it back from Security if you are sure it is safe.
-? | UI/SecurityPage.ps1 | YUMRAM repairs it through the VPN itself and the kill switch keeps blocking meanwhile, so nothing goes around the VPN (Windows asks for permission once).
+? | UI/SecurityPage.ps1 | YUMRAM's VPN part gets one straight from Cloudflare, outside the VPN, while the kill switch keeps blocking other programs (Windows asks for permission once).
 no promise | UI/SecurityPage.ps1 | YUMRAM virus scanner - not fully protected yet.
 no promise | UI/SecurityPage.ps1 | You are on an open Wi-Fi (no password) - anyone nearby can read what is not encrypted.
 QuarantineSafetyTest | UI/SecurityPage.ps1 | You can put it back from quarantine later.
-? | UI/SecurityPage.ps1 | Your internet stays blocked, so nothing goes around the VPN.
+? | UI/SecurityPage.ps1 | Your internet stays blocked, so programs can't open new connections around the VPN.
 no promise | UI/SecurityPage.ps1 | a few details are hidden
 ScanCoverageTest,VirusScanTest | UI/SecurityPage.ps1 | it cannot run from there, and you can put it back if it turns out to be a false alarm.
 WindowsBloatTest | UI/Shell.ps1 | Preinstalled Windows apps that are safe to remove are listed here.

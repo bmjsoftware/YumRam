@@ -291,10 +291,10 @@ function Get-YumTunnelLiveness {
     # anything is sent, makes a new one every 2 - so 3 minutes without one while bytes go out and none come back means the
     # server stopped answering. Said then, not after 5 minutes. -Samples is for tests (else the ones kept for the tunnel).
     param($Tunnel,[datetime]$Now=(Get-Date),[object[]]$Samples)
-    $ks=if($Tunnel.KillSwitch){'kill switch on (nothing leaks if the tunnel drops)'}else{'kill switch off (only some traffic goes through it)'}
+    $ks=if($Tunnel.KillSwitch){'kill switch on (if the tunnel drops, programs can''t open new connections around it)'}else{'kill switch off (only some traffic goes through it)'}
     # 5.28.9 (GitHub #61): the engine stopped unexpectedly and its kill switch still blocks (Test-YumTunnelBlockedByStoppedEngine).
     $blocked=$false; try{ if($Tunnel.PSObject.Properties['Blocked']){ $blocked=[bool]$Tunnel.Blocked } }catch{}
-    if($blocked){ return [pscustomobject]@{Level='Warning';StateText='Blocked';Text='The VPN stopped unexpectedly. Your internet stays blocked, so nothing goes around the VPN. Press Reconnect, or turn the VPN off for internet without it.'} }
+    if($blocked){ return [pscustomobject]@{Level='Warning';StateText='Blocked';Text='The VPN stopped unexpectedly. Your internet stays blocked, so programs can''t open new connections around the VPN. Press Reconnect, or turn the VPN off for internet without it.'} }
     if($Tunnel.Error){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Did not connect. {0}' -f (ConvertTo-YumVpnErrorText -Text ([string]$Tunnel.Error)))} }
     if(-not $Tunnel.Running){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Not connected - {0}.' -f $ks)} }
     $hs=$null; try{ if($Tunnel.LastHandshake){ $hs=[datetime]$Tunnel.LastHandshake } }catch{}
@@ -762,7 +762,7 @@ function New-YumWireGuardRows {
     # Security > Network lines for the VPN manager.
     $rows=@()
     $exe=Find-YumWireGuard
-    $why='YUMRAM''s own VPN engine runs it with WireGuard''s signed driver - no VPN app to install - with a kill switch (nothing leaks if the tunnel drops), DNS leak blocking, and your home network (printers, TV) still reachable. The free VPN needs no file. For another country or your own server, add a WireGuard config file (.conf) from any VPN provider: one administrator prompt to add it, then one click to connect - and by itself on open Wi-Fi.'
+    $why='YUMRAM''s own VPN engine runs it with WireGuard''s signed driver - no VPN app to install - with a kill switch (if the tunnel drops, programs can''t open new connections around it), DNS leak blocking, and your home network (printers, TV) still reachable. The free VPN needs no file. For another country or your own server, add a WireGuard config file (.conf) from any VPN provider: one administrator prompt to add it, then one click to connect - and by itself on open Wi-Fi.'
     # 5.27.6: no VPN app needed - YUMRAM's own engine runs WireGuard's signed driver itself (5.28.8: always, for new tunnels).
     $own=((Get-YumVpnEngine) -eq 'YUMRAM')
     # 5.27.7: the free VPN first, then the countries A-Z, each under its display name.
@@ -773,7 +773,7 @@ function New-YumWireGuardRows {
     $tunnels=@(Get-YumWireGuardTunnels | Sort-Object @{e={ try{ -not (Test-YumWarpTunnel $_) }catch{ $true } }},@{e={ Get-YumVpnTunnelDisplayLabel $_ }})
     foreach($t in $tunnels){
         $shown=Get-YumVpnTunnelDisplayLabel $t
-        $ks=if($t.KillSwitch){'kill switch on (nothing leaks if the tunnel drops)'}else{'kill switch off (only some traffic goes through it)'}
+        $ks=if($t.KillSwitch){'kill switch on (if the tunnel drops, programs can''t open new connections around it)'}else{'kill switch off (only some traffic goes through it)'}
         if(-not $t.Installed -and (Test-YumTunnelSessionMarker -Name ([string]$t.Name))){
             # 5.29.3 (Q-048)
             $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $shown) -State 'Warning' -Text 'This tunnel is gone, but its internet block may still be on. Then websites do not load.' -Advice 'Press Remove the block. Windows asks for administrator permission, and your normal internet comes back.' -Action 'wgforget' -ActionText 'Remove the block' -Data $t -StateText 'Block left'
