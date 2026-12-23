@@ -314,6 +314,8 @@ hibernate on a real PC. Both continue in a later update.
 If YUMRAM helps you, a star on GitHub helps other people find it.
 # YUMRAM 5.28.9 — A VPN block that holds, a faster virus scan
 
+Correction, 23 December 2026: pings to IPv6 addresses can go past the VPN, see issue 158.
+
 - **Fixed: after installing with the setup window, YUMRAM 5.28.8 did not open.** If that happened to you, install
   5.28.9; it fixes it.
 - **VPN: when the server stops answering, YUMRAM says so within about 3 minutes, also in the tray, with Reconnect and
@@ -423,6 +425,8 @@ Not in this release: making a first full virus scan faster still (#59). That wor
   single folder check far fewer files and finish much sooner. Faster full scans continue in a later update (#59).
 
 # YUMRAM 5.28.8 — A VPN that repairs itself, clearer pages, more games found
+
+Correction, 23 December 2026: pings to IPv6 addresses can go past the VPN, see issue 158.
 
 - **Free VPN: if it stopped connecting after an earlier update, YUMRAM now notices and repairs it the next time you press Connect.** When
   YUMRAM's VPN part needs updating, the page says so in plain words before Windows asks for permission, once.
@@ -1329,6 +1333,8 @@ Correction, 23 December 2026: setup shows only some of the features that connect
   change). Its error handling is back, with a test.
 
 # YUMRAM 5.27.6 — Free built-in VPN, YUMRAM's own VPN engine, YUMRAM's own scan engine (beta), more themes
+
+Correction, 23 December 2026: pings to IPv6 addresses can go past the VPN, see issue 158.
 
 - **Free built-in VPN** (user: "should be programed in so user doesnt have to feel unconfortable"): *Turn on free
   VPN* on the Security page. YUMRAM makes a WireGuard key pair on this PC (its own X25519, checked against RFC 7748's
