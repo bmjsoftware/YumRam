@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 30
+# Without a test, at most: 29
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -58,7 +58,7 @@ TempCleanOwnFilesTest | Core/DiskCleanup.ps1 | skipExt = file types never touche
 HostsBlockTest | Core/Dns.ps1 | Sites Windows, updates and YUMRAM's VPN need are never blocked.
 DnsUndoTest | Core/Dns.ps1 | Windows asks for administrator permission; Undo puts back exactly what you had.
 no promise | Core/Duplicates.ps1 | {0} (removed for good - Windows could not keep a copy in the Recycle Bin)
-? | Core/Elevation.ps1 | It runs an admin-only copy of its program files (Program Files\BMJ Software) that programs running as you cannot change; settings stay in your YUMRAM folder.
+AdminCopy5293 [A program running as you cannot change the admin-only copy.] | Core/Elevation.ps1 | It runs an admin-only copy of its program files (Program Files\BMJ Software) that programs running as you cannot change; settings stay in your YUMRAM folder.
 no promise | Core/Elevation.ps1 | The admin-only folder is not safe:
 no promise | Core/Elevation.ps1 | the admin-only copy is not safe:
 GameCpuProfilesTest | Core/GameCpuProfiles.ps1 | Real-time priority is never used:
