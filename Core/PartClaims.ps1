@@ -181,6 +181,15 @@ function Test-YumStartupEntryOfWindows {
     if($null -eq $Proof){ $Proof=Get-YumFileProof -Path $file }
     return [bool](Test-YumWindowsFile -Path $file -Signature ([string]$Proof.Status) -Signer ([string]$Proof.By))
 }
+function Test-YumFileIdentified {
+    # Is a file identified by something a program can't fake: a valid signature, or its place in a Store package? Windows checks
+    # the signature of the whole package and closes that folder to everybody, but the files in it often have none of their own.
+    param([string]$Path,[string]$Status)
+    if($Status -eq 'Valid'){ return $true }
+    if($Status -ne 'NotSigned'){ return $false }
+    $dir=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps'
+    return ((Get-YumPartPlace -Path $Path).Path.StartsWith($dir+'\',[StringComparison]::OrdinalIgnoreCase))
+}
 function Set-YumMicrosoftSigned {
     # Is a program's or service's file signed by Microsoft? The scan and the look-ups ask, in the background: a big file takes a
     # while. The window only reads what is written on the record here. -Info: what the scan has read about the file already.
@@ -189,7 +198,7 @@ function Set-YumMicrosoftSigned {
     if($null -ne $Info -and [string]$Info.Signature -notin '','Unknown'){ $o=[pscustomobject]@{Status=[string]$Info.Signature;By=[string]$Info.Signer} }
     else{ $o=Get-YumFileProof -Path (Get-YumPartPlace -Path ([string]$Record.Path)).Path }
     $Record|Add-Member -NotePropertyName MicrosoftSigned -NotePropertyValue ([bool]($o.Status -eq 'Valid' -and [string]$o.By -match '^Microsoft(?![a-z])')) -Force
-    if($null -eq $Record.PSObject.Properties['FileSigned'] -or $null -eq $Record.FileSigned){ $Record|Add-Member -NotePropertyName FileSigned -NotePropertyValue ([bool]($o.Status -eq 'Valid')) -Force }
+    if($null -eq $Record.PSObject.Properties['FileSigned'] -or $null -eq $Record.FileSigned){ $Record|Add-Member -NotePropertyName FileSigned -NotePropertyValue ([bool](Test-YumFileIdentified -Path ([string]$Record.Path) -Status ([string]$o.Status))) -Force }
 }
 function Test-YumServiceFileSigned {
     # Is the file of a service validly signed, by whoever? For one inside svchost.exe its own file counts, not Microsoft's; a
@@ -199,7 +208,7 @@ function Test-YumServiceFileSigned {
     if([string]::IsNullOrWhiteSpace($Path) -or (Test-YumRunsSomethingElse -Command $Path)){ return $false }
     $file=(Get-YumPartPlace -Path $Path).Path
     if($file -match '\\svchost\.exe$'){ $dll=Get-YumServiceDllPath -ServiceName $ServiceName; if($dll){ $file=$dll } }
-    return [bool]((Get-YumFileProof -Path $file).Status -eq 'Valid')
+    return [bool](Test-YumFileIdentified -Path $file -Status ([string](Get-YumFileProof -Path $file).Status))
 }
 function Get-YumAdviceCase {
     # D-047, addendum 4: things that said "Keep" only by their own word: a name, a folder, what they report about themselves, or being

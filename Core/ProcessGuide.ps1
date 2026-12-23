@@ -233,17 +233,17 @@ function Get-YumKindAdvice {
     # 5.15.2: the same four answers as Intelligence / Startup (Keep / Turn off is fine / Your call / Careful) for a
     # running program; specific well-known programs (VoiceMeeter, ASUS / HP extras...) use their own advice.
     # D-047, addendum 4: a game says "Your call" when its file is validly signed (-Signed), else "Careful"; nothing says "Turn off is
-    # fine" by itself.
-    param([string]$Kind,[string]$Name,[string]$Path='',[string]$Company='',[bool]$Signed=$false)
+    # fine" by itself. -NotSigned: its file was read and nothing in it can be relied on, so its maker's name says nothing: "Careful".
+    param([string]$Kind,[string]$Name,[string]$Path='',[string]$Company='',[bool]$Signed=$false,[bool]$NotSigned=$false)
     $k=$null;try{ if(Get-Command Get-YumKnownApp -ErrorAction SilentlyContinue){ $k=Get-YumKnownApp -Name $Name -Path $(if((Get-YumPartPlace -Path $Path).Place){$Path}else{''}) -Publisher $Company } }catch{}   # a folder anyone can make says nothing
     if($Kind -eq 'Unknown'){ return [pscustomobject]@{Label='Careful';Color='#F87171'} }
     if($Kind -eq 'Game' -or ($null -ne $k -and $k.Advice -eq 'Game')){ if($Signed){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC'} }; return [pscustomobject]@{Label='Careful';Color='#F87171'} }
     if($null -ne $k -and $k.Label -notin @('ASUS software','HP software')){
-        if($k.Advice -eq 'YourCall'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC'} }
+        if($k.Advice -eq 'YourCall'){ if($NotSigned){ return [pscustomobject]@{Label='Careful';Color='#F87171'} }; return [pscustomobject]@{Label='Your call';Color='#7DD3FC'} }
         return [pscustomobject]@{Label='Keep';Color='#F9A8D4'}
     }
     switch($Kind){
         {$_ -in @('Windows','Security','Hardware')} { return [pscustomobject]@{Label='Keep';Color='#F9A8D4'} }
-        default { return [pscustomobject]@{Label='Your call';Color='#7DD3FC'} }
+        default { if($NotSigned){ return [pscustomobject]@{Label='Careful';Color='#F87171'} }; return [pscustomobject]@{Label='Your call';Color='#7DD3FC'} }
     }
 }

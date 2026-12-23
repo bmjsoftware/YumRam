@@ -432,6 +432,9 @@ function Get-YumRecordAdvice {
             default{$script:YumYourCallText} })}
     }
     if($risk -eq 'Unknown' -or $cat -eq 'Unknown'){ return [pscustomobject]@{Label='Careful';Color='#F87171';Why='Not identified yet. Leave it alone until YUMRAM has looked it up, or search the web for it / open its file location to see what it is.'} }
+    # A running program or a service whose file has no valid signature: the maker's name in it is its own word, and so is a guide or a
+    # look-up that goes by the name (D-047, rule 3). Not asked yet (an answer saved by an older version) = not said here.
+    if(-not $hand -and $risk -ne 'Protected' -and $advice -ne 'Keep' -and (& $g 'Source') -in 'Process','Service' -and (& $g 'FileSigned') -eq 'False'){ return [pscustomobject]@{Label='Careful';Color='#F87171';Why='Not identified yet. Leave it alone until YUMRAM has looked it up, or search the web for it / open its file location to see what it is.'} }
     if($case -eq 'GameApp'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='By its name, this is a game or belongs to one. YUMRAM can''t check that. Keep it if you play it or aren''t sure.'} }
     if($case -eq 'OwnApp'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='Windows lets you remove this app, but other apps may need it. Keep it if you use it or aren''t sure.'} }
     if($hand -and $cat -match '(?i)game'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='A game or game launcher. Protected while you play.'} }

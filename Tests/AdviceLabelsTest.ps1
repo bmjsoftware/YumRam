@@ -44,6 +44,10 @@ $cases=@(
     @('An app a look-up calls a game',@{Source='App';Path='Best.Game_1.0_x64__abcdefghjkmnp';Risk='Protected';Category='Games / Gaming'},'Your call','GameApp'),
     @('Calculator',@{Source='App';Path='Microsoft.WindowsCalculator_1.0_x64__8wekyb3d8bbwe';Publisher='Microsoft Corporation'},'Your call','OwnApp'),
     @('An ordinary program',@{},'Your call','Else'),
+    @('An ordinary program, its file not signed',@{FileSigned=$false},'Careful','Unsure'),
+    @('An ordinary service, its file not signed',@{Source='Service';FileSigned=$false},'Careful','Unsure'),
+    @('What said "Turn off is fine", its file not signed',@{Risk='Candidate';FileSigned=$false},'Careful','Unsure'),
+    @('An installed program: nothing was read',@{Source='Program';FileSigned=$false},'Your call','Else'),
     @('What said "Turn off is fine"',@{Risk='Candidate'},'Your call','Else'),
     @('The same, from the list of optional programs',@{Risk='Safe to Manage'},'Your call','Else'),
     @('An optional extra from the guide',@{Name='AsusSwitch';Advice='YourCall'},'Your call','Else'),
@@ -66,7 +70,7 @@ Assert-That ($x.AdviceLabel -eq 'Your call') 'The list follows when the signatur
 
 # 2. "Keep" stays for what is shown, and for what the person chose; "Turn off is fine" only for a choice.
 foreach($c in @(@(@{Risk='Protected';Category='Protected';Reason='Part of Windows'},'Keep'),@(@{Source='Service';Risk='Protected';Reason='Protected Windows/security service'},'Keep'),@(@{Risk='Protected';Category='Drivers / Hardware';Advice='Keep'},'Keep'),
-    @(@{Risk='Protected';Category='Games / Gaming';ManualOverride=$true},'Keep'),@(@{Risk='Candidate';ManualOverride=$true},'Turn off is fine'),@(@{Risk='Review';ManualOverride=$true},'Your call'))){
+    @(@{Risk='Protected';Category='Games / Gaming';ManualOverride=$true},'Keep'),@(@{Risk='Candidate';ManualOverride=$true},'Turn off is fine'),@(@{Risk='Review';ManualOverride=$true},'Your call'),@(@{Risk='Candidate';ManualOverride=$true;FileSigned=$false},'Turn off is fine'))){
     $x=& $rec $c[0]; Limit-YumMicrosoftAdvice -Record $x; $say=(Get-YumRecordAdvice -Record $x).Label; Assert-That ($say -eq $c[1]) ('{0}: "{1}"' -f (($c[0].GetEnumerator() | ForEach-Object { '{0}={1}' -f $_.Key,$_.Value }) -join ', '),$say)
 }
 $xaml=[IO.File]::ReadAllText((Join-Path $root 'UI\Xaml\Intelligence.xaml'))
@@ -102,6 +106,11 @@ foreach($c in @(@('Foreground application','',$false),@('Active game','',$false)
 foreach($c in @(@('Game',$true,'Your call'),@('Game',$false,'Careful'),@('App',$true,'Your call'),@('App',$false,'Your call'),@('Background',$true,'Your call'),@('Windows',$false,'Keep'),@('Security',$false,'Keep'),@('Hardware',$false,'Keep'),@('Unknown',$true,'Careful'))){
     $say=(Get-YumKindAdvice -Kind $c[0] -Name 'thing' -Path 'D:\x\thing.exe' -Company 'Somebody' -Signed $c[1]).Label; Assert-That ($say -eq $c[2]) ('What''s running, {0}, signed {1}: "{2}"' -f $c[0],$c[1],$say)
 }
+foreach($c in @(@('App','thing','Careful'),@('Background','AsusSoftwareManager','Careful'),@('Windows','thing','Keep'))){ $say=(Get-YumKindAdvice -Kind $c[0] -Name $c[1] -Path 'D:\x\thing.exe' -Company 'Somebody' -NotSigned $true).Label; Assert-That ($say -eq $c[2]) ('What''s running, {0}, its file not signed: "{1}"' -f $c[1],$say) }
+# A Store package: Windows checked the whole package, its files often have no signature of their own.
+$store=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps\Some.App_1.0_x64__abcdefghjkmnp\app.exe'
+Assert-That ((Test-YumFileIdentified -Path 'D:\x\a.exe' -Status 'Valid') -and (Test-YumFileIdentified -Path $store -Status 'NotSigned')) 'Signed, or in a Store package: identified.'
+Assert-That (-not (Test-YumFileIdentified -Path $store -Status 'HashMismatch') -and -not (Test-YumFileIdentified -Path 'D:\WindowsApps\Some.App\app.exe' -Status 'NotSigned') -and -not (Test-YumFileIdentified -Path 'D:\x\a.exe' -Status 'NotSigned')) 'A changed file, a folder with that name elsewhere, no signature: not identified.'
 $say={ param($Kind) (Get-YumProcessExplanation -Name 'thing' -Description 'Thing' -Company 'Somebody' -Path 'D:\x\thing.exe' -Kind $Kind -Protected $false -MemoryMB 10 -Shown 'Yes').Safe }
 Assert-That ((& $say 'App') -ceq 'Only if you know it and don''t need it right now. Save your work first, then close it the normal way.' -and (& $say 'Background') -ceq 'Only if you know what it is. The app it belongs to may stop working properly until it''s started again.') 'Can I close it?'
 

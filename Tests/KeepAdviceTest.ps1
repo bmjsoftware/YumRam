@@ -179,7 +179,7 @@ Assert-That ((& $label $x) -eq 'Your call') ('A program in the Windows folder th
 # The Azure Guest Agent: another name is shown, but the file is signed by Microsoft (QA, 23 Dec).
 $proofWas=${function:Get-YumFileProof}
 try{
-    foreach($c in @(@('Valid','Microsoft Corporation','Your call'),@('NotSigned','Microsoft Corporation','Your call'),@('Valid','Microsofter Ltd','Your call'),@('','','Your call'))){
+    foreach($c in @(@('Valid','Microsoft Corporation','Your call'),@('NotSigned','Microsoft Corporation','Careful'),@('Valid','Microsofter Ltd','Your call'),@('','','Careful'))){
         $script:madeProof=[pscustomobject]@{Status=$c[0];By=$c[1]}; Set-Item function:script:Get-YumFileProof -Value { param([string]$Path) if($Path -ne 'D:\agent\agent.exe'){ throw "asked about $Path" }; $script:madeProof }
         foreach($src in 'Service','Process'){
             $x=[pscustomobject]@{Name='agent';Source=$src;Publisher='Agent';Risk='Candidate';Category='Identified Applications';Path='"D:\agent\agent.exe" -run'}; $new=& $copy $x
