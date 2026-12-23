@@ -25,10 +25,16 @@ foreach($j in $list){
     $s=@($j.steps | Where-Object { [string]$_.name -eq $step }); if(-not $s.Count -or [string]$s[0].conclusion -ne 'failure'){ continue }
     if(-not @($all | Where-Object { [string]$_.Name -ceq [string]$j.name -and [int]$_.Attempt -eq [int]$j.run_attempt }).Count){ $no.Add(('{0}, try {1} ended red and its written result is missing: read its log' -f $j.name,$j.run_attempt)) }
 }
+# A machine that was lost wrote nothing down. It counts for nothing, and it is named, so nobody has to look for it (QA).
+$lost=@(foreach($j in $list){
+    if(@($all | Where-Object { [string]$_.Name -ceq [string]$j.name -and [int]$_.Attempt -eq [int]$j.run_attempt }).Count){ continue }
+    '{0}, try {1}' -f $j.name,$j.run_attempt; Write-Host ('  {0}, try {1}: no written result (the job ended with {2})' -f $j.name,$j.run_attempt,$j.conclusion)
+})
 foreach($n in 1,2){
     $clean=@($all | Where-Object { [int]$_.Code -eq 0 -and [string]$_.Name -like "round $n (*" } | ForEach-Object { [string]$_.Name } | Sort-Object -Unique)
     if($clean.Count -ne $PerRound){ $no.Add(('round {0}: {1} of {2} machines ended clean' -f $n,$clean.Count,$PerRound)) }
 }
 $text=$(if($no.Count){ 'VERDICT: NOT PUBLISHED. '+($no -join '; ') }else{ 'VERDICT: {0} of {0} machines clean, no report in any try' -f ($PerRound*2) })
+if($lost.Count){ $text+='. Without a written result: '+($lost -join '; ') }
 Write-Host $text; if($env:GITHUB_STEP_SUMMARY){ Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8 -Value $text }
 if($no.Count){ exit 1 }; exit 0

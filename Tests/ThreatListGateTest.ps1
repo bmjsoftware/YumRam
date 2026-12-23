@@ -51,11 +51,11 @@ function Get-Verdict([object[]]$Tries,[string]$Same='a=1;b=2'){
 function New-Try([string]$Name,[int]$Attempt,[int]$Code,[string]$Files='a=1;b=2'){ [pscustomobject]@{Name=$Name;Attempt=$Attempt;Code=$Code;Files=$Files} }
 try{
     $clean=@($names | ForEach-Object { New-Try $_ 1 0 }); $rest=@($clean | Select-Object -Skip 1); $first=$names[0]
-    $v=Get-Verdict $clean; Assert-That $v.Yes ('Twelve clean machines: yes. {0}' -f $v.Text)
+    $v=Get-Verdict $clean; Assert-That ($v.Yes -and $v.Text -notmatch 'Without a written result') ('Twelve clean machines: yes. {0}' -f $v.Text)
     $v=Get-Verdict (@(New-Try $first 1 1; New-Try $first 2 0)+$rest); Assert-That (-not $v.Yes -and $v.Text -match 'Final for this list') ('Reported once, clean on the second try: still not published. {0}' -f $v.Text)
     $v=Get-Verdict (@(New-Try $first 1 3; New-Try $first 2 0)+$rest); Assert-That (-not $v.Yes -and $v.Text -match 'Final for this list') ('A report nobody could place, clean on the second try: not published. {0}' -f $v.Text)
     $v=Get-Verdict (@(New-Try $first 1 2; New-Try $first 2 0)+$rest); Assert-That $v.Yes ('No result, clean on the second try: yes. {0}' -f $v.Text)
-    $v=Get-Verdict (@(New-Try $first 1 -1; New-Try $first 2 0)+$rest); Assert-That $v.Yes ('A lost machine, clean on the second try: yes. {0}' -f $v.Text)
+    $v=Get-Verdict (@(New-Try $first 1 -1; New-Try $first 2 0)+$rest); Assert-That ($v.Yes -and $v.Text.EndsWith('Without a written result: '+$first+', try 1')) ('A lost machine, clean on the second try: yes, and the lost try is named. {0}' -f $v.Text)
     $v=Get-Verdict (@(New-Try $first 1 -2; New-Try $first 2 0)+$rest); Assert-That (-not $v.Yes -and $v.Text -match 'written result is missing') ('A red machine whose result got lost could have been a report: not published. {0}' -f $v.Text)
     $v=Get-Verdict $rest; Assert-That (-not $v.Yes -and $v.Text -match '5 of 6') ('Eleven machines are not twelve. {0}' -f $v.Text)
     $v=Get-Verdict (@(New-Try $names[1] 2 0)+$rest); Assert-That (-not $v.Yes -and $v.Text -match '5 of 6') ('The same machine twice does not count for another. {0}' -f $v.Text)
