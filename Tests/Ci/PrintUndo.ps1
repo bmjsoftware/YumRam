@@ -40,12 +40,16 @@ function Find-SpoolRow([string]$What){
     Invoke-El (Get-El 'WindowsBloat'); Start-Sleep 25; $list=$null
     foreach($e in $script:Win.FindAll($D,(New-Object Windows.Automation.PropertyCondition($W::AutomationIdProperty,'Settings')))){ if($e.Current.ClassName -eq 'ListView' -and -not $e.Current.BoundingRectangle.IsEmpty){ $list=$e } }
     if(-not $list){ throw 'the list of settings was not found' }
+    # WPF gives only the rows that are on the screen, so the list is scrolled from top to bottom (first version of this test missed that)
     $any=New-Object Windows.Automation.OrCondition((New-Object Windows.Automation.PropertyCondition($W::ControlTypeProperty,[Windows.Automation.ControlType]::DataItem)),(New-Object Windows.Automation.PropertyCondition($W::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem)))
-    $rows=@($list.FindAll([Windows.Automation.TreeScope]::Children,$any)); $read=0
-    foreach($r in $rows){ try{ ([Windows.Automation.VirtualizedItemPattern]$r.GetCurrentPattern([Windows.Automation.VirtualizedItemPattern]::Pattern)).Realize() }catch{}; try{ ([Windows.Automation.ScrollItemPattern]$r.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern)).ScrollIntoView() }catch{}; Start-Sleep -Milliseconds 250
-        $x=@(Get-RowTexts $r); if($x.Count){ $read++ }; if(($x -join ' ') -match 'Print Spooler'){ ([Windows.Automation.SelectionItemPattern]$r.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Start-Sleep 2
-            Say ('SCREEN {0}: row "{1}"; {2}; effect: {3}; way back: {4}; button "{5}", Undo shown: {6}' -f $What,($x -join ' / '),(Get-ShownText 'ExplainSub'),(Get-ShownText 'ExplainEffect'),(Get-ShownText 'ExplainUndo'),(Get-ShownText 'Act'),[bool](Get-Shown 'Undo')); Say ('SCREEN {0}: why: {1}' -f $What,(Get-ShownText 'ExplainWhy')); Save-Picture ($What -replace '[^A-Za-z0-9.]+','_'); return $true } }
-    Say ('SCREEN {0}: no row with "Print Spooler" ({1} rows, {2} read)' -f $What,$rows.Count,$read); Save-Picture ($What -replace '[^A-Za-z0-9.]+','_'); if($read -lt $rows.Count){ throw 'not every row could be read' }; return $false
+    $sp=$null; try{ $sp=[Windows.Automation.ScrollPattern]$list.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern) }catch{}; $seen=@{}; $end=$false
+    for($step=0;$step -le 60 -and -not $end;$step++){
+        $can=($sp -and $sp.Current.VerticallyScrollable); if($can){ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,[Math]::Min(100,$step*2.5)); Start-Sleep -Milliseconds 500 }; $end=(-not $can -or $step*2.5 -ge 100)
+        foreach($r in @($list.FindAll([Windows.Automation.TreeScope]::Children,$any))){ $x=@(); try{ $x=@(Get-RowTexts $r) }catch{}; if(-not $x.Count){ continue }; $seen[$x[0]]=$true
+            if(($x -join ' ') -match 'Print Spooler'){ ([Windows.Automation.SelectionItemPattern]$r.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Start-Sleep 2
+                Say ('SCREEN {0}: row "{1}"; {2}; effect: {3}; way back: {4}; button "{5}", Undo shown: {6}' -f $What,($x -join ' / '),(Get-ShownText 'ExplainSub'),(Get-ShownText 'ExplainEffect'),(Get-ShownText 'ExplainUndo'),(Get-ShownText 'Act'),[bool](Get-Shown 'Undo')); Say ('SCREEN {0}: why: {1}' -f $What,(Get-ShownText 'ExplainWhy')); Save-Picture ($What -replace '[^A-Za-z0-9.]+','_'); return $true } }
+    }
+    Say ('SCREEN {0}: no row with "Print Spooler" the list has {1} rows: {2}' -f $What,$seen.Count,(($seen.Keys | Sort-Object) -join '; ')); Save-Picture ($What -replace '[^A-Za-z0-9.]+','_'); if($seen.Count -lt 8){ throw 'fewer rows than this page has, so the list was not read to the end' }; return $false
 }
 function Install-Qa([string]$File){
     $p=Start-Process -FilePath $File -ArgumentList @('/S',"/D=$dir",'/NoLaunch') -PassThru; if(-not $p.WaitForExit(300000)){ throw 'setup did not finish in 5 min' }
