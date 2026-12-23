@@ -1,3 +1,5 @@
+Correction, 23 December 2026: pings to IPv6 addresses can go past the VPN, see issue 158.
+
 ## YUMRAM 5.28.8 - A VPN that repairs itself, clearer pages, more games found
 
 > **Windows may say "Windows protected your PC" when you run the installer. YUMRAM is not a virus.** Windows shows this for new programs that are not code-signed yet (signing is applied for). Click **More info**, then **Run anyway**. You can check the download against `SHA256SUMS.txt` below, and all the code is on this page to read.

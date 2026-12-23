@@ -1,3 +1,5 @@
+Correction, 23 December 2026: pings to IPv6 addresses can go past the VPN, see issue 158.
+
 ## YUMRAM 5.27.6 - Free built-in VPN, YUMRAM's own VPN and scan engines, more themes
 
 - **Free built-in VPN**: press *Turn on free VPN* on the Security page. No account, no config file, no data limit. YUMRAM makes the keys on your PC and connects through Cloudflare WARP once you accept Cloudflare's terms. Your IP is hidden and DNS can't leak. Removing it also removes the device from Cloudflare.
