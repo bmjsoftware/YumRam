@@ -291,12 +291,13 @@ function Get-YumScannerServiceRows {
             # What it is made of: inside svchost.exe Microsoft's signature on that file says nothing about the service (Q-153).
             $own=Get-YumServiceOwnFile -ServiceName ([string]$svc.Name) -Path $path; $ownBy=Get-YumFileProof -Path $own; $ownSays=$company
             if($own -and $starts -match '(?i)\\svchost(\.exe)?(?=$|[\s"])'){ $ownSays=''; try{ $ownSays=[string][Diagnostics.FileVersionInfo]::GetVersionInfo($own).CompanyName }catch{} }
+            $claim=$(if($own){ Get-YumPartClaim -Name ([string]$svc.DisplayName) -Path $own -Company $ownSays -Signature ([string]$ownBy.Status) -Signer ([string]$ownBy.By) }); $makerShown=($null -ne $claim -and $claim.Kind -in 'Security','Hardware' -and [bool]$claim.Proven)
             $risk='Review';$reason='Running service requires dependency-aware review';$score=20
             if($protectedNames -contains [string]$svc.Name -and -not (Test-YumRunsSomethingElse -Command $starts)){$risk='Protected';$reason='Protected Windows/security service';$score=0}
             # Q-141 (D-047): only the short list above and what can't be stopped was protected; dozens of Windows' own services weren't.
             elseif((Test-YumServiceOfWindows -ServiceName ([string]$svc.Name) -Path $path -Signature $(if($null -ne $meta){[string]$meta.Signature}else{''}) -Signer $(if($null -ne $meta){[string]$meta.Signer}else{''}))){$risk='Protected';$reason='Part of Windows';$score=0}
             # A program decides itself whether its service can be stopped, so that alone isn't a "Keep" (D-047): its maker must be shown.
-            elseif(-not $svc.CanStop -and $(if(-not $own){$false}else{$c=Get-YumPartClaim -Name ([string]$svc.DisplayName) -Path $own -Company $ownSays -Signature ([string]$ownBy.Status) -Signer ([string]$ownBy.By); [bool]($c.Kind -in 'Security','Hardware' -and $c.Proven)})){$risk='Protected';$reason='Service reports it cannot be stopped';$score=0}
+            elseif(-not $svc.CanStop -and $makerShown){$risk='Protected';$reason='Service reports it cannot be stopped';$score=0}
             elseif($dependents.Count -gt 0){$risk='Review';$reason='Running dependent services exist';$score=5}
             # 5.24.0: Windows per-user services ("Clipboard User Service_18fc80") get a new suffix every sign-in, so each
             # session added new records and the old ones stayed in Review forever. Name them after their template.
@@ -305,6 +306,7 @@ function Get-YumScannerServiceRows {
             $row=$rows[$rows.Count-1]
             try{ if($risk -ne 'Protected' -or $reason -notmatch '^(Protected|Part of) Windows'){ Set-YumScannerKnownApp -Row $row -Name ([string]$svc.Name) -Path ([string]$svc.DisplayName) -Publisher ([string]$company) -Signature ([string]$ownBy.Status) -Signer ([string]$ownBy.By) -MustShow } }catch{}
             $noStop=(-not $svc.CanStop -and [string]$row.Risk -ne 'Protected'); $row|Add-Member -NotePropertyName Case -NotePropertyValue $(if($noStop){'NoStop'}else{''}) -Force
+            $row|Add-Member -NotePropertyName MakerShown -NotePropertyValue $makerShown -Force
             if([string]$row.Risk -ne 'Protected'){ $row|Add-Member -NotePropertyName FileSigned -NotePropertyValue ([bool](Test-YumServiceFileSigned -ServiceName ([string]$svc.Name) -Path $path)) -Force }
         } catch { if($serviceErrors.Count -lt 25){[void]$serviceErrors.Add(('Service {0}: {1}' -f $svc.Name,$_.Exception.Message))} }
     }
@@ -578,7 +580,7 @@ function Invoke-YumNewSystemScan {
     foreach($s in @($services)){
         try {
             $conf=if($s.Risk -eq 'Protected'){98}else{70}
-            [void]$records.Add([pscustomobject]@{StableIdentityKey=(Get-YumStableIntelligenceKeyFromValues -Source 'Service' -Name ([string]$s.DisplayName) -Path ([string]$s.Path) -Publisher ([string]$s.Publisher));Key=(Get-YumStableIntelligenceKeyFromValues -Source 'Service' -Name ([string]$s.DisplayName) -Path ([string]$s.Path) -Publisher ([string]$s.Publisher));Name=$s.DisplayName;Category='Services';Memory='—';CPU='—';Risk=$s.Risk;ScanRisk=[string]$s.Risk;Confidence=$conf;ConfidenceText=('{0}%' -f $conf);Recommendation=if($s.Risk -eq 'Protected'){'Never manage automatically'}else{'Require explicit approval; check dependencies'};Reason=$s.Reason;Publisher=$s.Publisher;Path=$s.Path;PID='—';Source='Service';Live=$true;LastSeen=(Get-Date).ToString('o');StateText='LIVE';Placement='';ActionLane='';KnownApp=$(if($s.PSObject.Properties['KnownApp']){[string]$s.KnownApp}else{''});Advice=$(if($s.PSObject.Properties['Advice']){[string]$s.Advice}else{''});ResearchReason=$s.Reason;ResearchConfidence=$conf;ResearchSources=@();Case=$(if($s.PSObject.Properties['Case']){[string]$s.Case}else{''});FileSigned=$(if($s.PSObject.Properties['FileSigned']){[bool]$s.FileSigned}else{$null})})
+            [void]$records.Add([pscustomobject]@{StableIdentityKey=(Get-YumStableIntelligenceKeyFromValues -Source 'Service' -Name ([string]$s.DisplayName) -Path ([string]$s.Path) -Publisher ([string]$s.Publisher));Key=(Get-YumStableIntelligenceKeyFromValues -Source 'Service' -Name ([string]$s.DisplayName) -Path ([string]$s.Path) -Publisher ([string]$s.Publisher));Name=$s.DisplayName;Category='Services';Memory='—';CPU='—';Risk=$s.Risk;ScanRisk=[string]$s.Risk;Confidence=$conf;ConfidenceText=('{0}%' -f $conf);Recommendation=if($s.Risk -eq 'Protected'){'Never manage automatically'}else{'Require explicit approval; check dependencies'};Reason=$s.Reason;Publisher=$s.Publisher;Path=$s.Path;PID='—';Source='Service';Live=$true;LastSeen=(Get-Date).ToString('o');StateText='LIVE';Placement='';ActionLane='';KnownApp=$(if($s.PSObject.Properties['KnownApp']){[string]$s.KnownApp}else{''});Advice=$(if($s.PSObject.Properties['Advice']){[string]$s.Advice}else{''});ResearchReason=$s.Reason;ResearchConfidence=$conf;ResearchSources=@();Case=$(if($s.PSObject.Properties['Case']){[string]$s.Case}else{''});FileSigned=$(if($s.PSObject.Properties['FileSigned']){[bool]$s.FileSigned}else{$null});MakerShown=[bool]$s.MakerShown})
         } catch {}
     }
     foreach($a in @($apps)){

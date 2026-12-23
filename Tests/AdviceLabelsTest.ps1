@@ -108,7 +108,7 @@ foreach($c in @(@('"C:\Program Files\NVIDIA Corporation\NvContainer\nvcontainer.
 
 # 4. A saved "Protected" from a moment in front doesn't come back as a "Keep".
 $now=[pscustomobject]@{Name='notes';Risk='Review';ScanRisk='Review';ScanKeep=$false;ClaimUnproven=$false}
-foreach($c in @(@('Foreground application','',$false),@('Active game','',$false),@('x','Front',$false),@('Driver or hardware component','',$true))){
+foreach($c in @(@('Foreground application','',$false),@('Active game','',$false),@('x','Front',$false),@('Driver or hardware component','',$true))){   # this last one has no source, so it isn't a service or program
     $was=[pscustomobject]@{Risk='Protected';Reason=$c[0];Case=$c[1];ManualOverride=$false}; Assert-That ((Test-YumSavedAnswerFits -Record $now -Saved $was) -eq $c[2]) ('Saved "{0}" {1}' -f $c[0],$c[1])
     $was.ManualOverride=$true; Assert-That (Test-YumSavedAnswerFits -Record $now -Saved $was) 'What the person chose stays.'
 }
@@ -117,12 +117,12 @@ foreach($c in @(@('Foreground application','',$false),@('Active game','',$false)
 $svcNow={ param([hashtable]$With=@{}) $h=@{Source='Service';Publisher='Microsoft Corporation';Path="$env:SystemRoot\System32\made-up.exe";Category='Services';ScanRisk='Review';ScanKeep=$false;FileSigned=$false}; foreach($k in $With.Keys){ $h[$k]=$With[$k] }; & $rec $h }
 $svcWas={ param([hashtable]$With=@{}) $h=@{Source='Service';Publisher='Microsoft Corporation';Risk='Protected';Category='Services';Reason='Service reports it cannot be stopped'}; foreach($k in $With.Keys){ $h[$k]=$With[$k] }; & $rec $h }
 foreach($c in @(@(@{},@{},$false,'not signed'),@(@{},@{Category='Security'},$false,'not signed, a look-up of 5.29.0'),@(@{Source='Process';Category='Apps'},@{Category='Drivers / Hardware'},$false,'a running program, not signed'),
-    @(@{},@{ManualOverride=$true},$true,'chosen by hand'),@(@{FileSigned=$true},@{},$true,'validly signed'),@(@{Risk='Protected';ScanRisk='Protected';ScanKeep=$true;FileSigned=$null},@{},$true,'a part of Windows'),
-    @(@{FileSigned=$null},@{},$true,'its file wasn''t looked at'),@(@{},@{Risk='Review'},$true,'saved with "Your call"'),@(@{Source='Process'},@{Category='Games / Gaming'},$true,'a game'),@(@{Source='Process';Path=''},@{Category='Security'},$true,'a program that hides its path'))){
+    @(@{},@{ManualOverride=$true},$true,'chosen by hand'),@(@{FileSigned=$true},@{},$false,'validly signed by somebody'),@(@{Source='Process';FileSigned=$true},@{Category='Drivers / Hardware'},$false,'a running program, validly signed by somebody'),@(@{FileSigned=$true;MakerShown=$true},@{},$true,'signed by a maker of hardware or security software'),@(@{Risk='Protected';ScanRisk='Protected';ScanKeep=$true;FileSigned=$null},@{},$true,'a part of Windows'),
+    @(@{FileSigned=$null},@{},$false,'its file wasn''t looked at'),@(@{},@{Risk='Review'},$true,'saved with "Your call"'),@(@{Source='Process'},@{Category='Games / Gaming'},$true,'a game'),@(@{Source='Process';Path=''},@{Category='Security'},$true,'a program that hides its path'))){
     $r=& $svcNow $c[0]; $s=& $svcWas $c[1]; Assert-That ((Test-YumSavedAnswerFits -Record $r -Saved $s) -eq $c[2]) ('May the saved "Keep" stay? {0}: expected {1}' -f $c[3],$c[2])
     # and if it got onto the record another way, the page's own limit takes it off
     $r.Risk=$s.Risk; $r.Category=$s.Category; $r.ManualOverride=$s.ManualOverride; Limit-YumMicrosoftAdvice -Record $r; $say=(Get-YumRecordAdvice -Record $r).Label
-    if(-not $c[2]){ Assert-That ($say -eq 'Careful' -and $r.Category -notmatch 'Security|Driver') ('{0}: "{1}", {2}' -f $c[3],$say,$r.Category) }
+    if(-not $c[2]){ $want=$(if($null -ne $r.FileSigned -and -not $r.FileSigned){'Careful'}else{'Your call'}); Assert-That ($say -eq $want -and $r.Category -notmatch 'Security|Driver') ('{0}: "{1}", {2}' -f $c[3],$say,$r.Category) }
     elseif([string]$s.Risk -eq 'Protected' -and [string]$s.Category -notmatch 'Game'){ Assert-That ($say -eq 'Keep') ('{0}: "{1}"' -f $c[3],$say) }
 }
 # Without the saved "Keep" it is looked up again, and what a look-up makes of names alone isn't "Keep" either.
@@ -131,6 +131,8 @@ $r=& $svcNow; Assert-That ((Test-YumKeepNotShown -Record $r -Risk 'Protected' -C
 $r=& $svcNow @{Placement='';ActionLane='';ResearchStatus='Not Researched';ResearchComplete=$false}
 $r.Risk='Protected'; Assert-That (-not (Test-YumResearchUnresolved -Record $r)) 'As "Protected" it was left out, also by "Identify all again".'
 $none=[pscustomobject]@{Status='NotSigned';Signer='';Thumbprint=''}
+# A look-up can't bring it back for something that is merely signed (addendum 9); for a hardware maker's own service it can.
+foreach($c in @(@($false,'Your call'),@($true,'Keep'))){ $r=& $svcNow @{Name='Made-up Audio Driver';FileSigned=$true;MakerShown=$c[0];Risk='Protected';Category='Drivers / Hardware'}; Limit-YumMicrosoftAdvice -Record $r; $say=(Get-YumRecordAdvice -Record $r).Label; Assert-That ($say -eq $c[1]) ('A look-up says "driver", the maker shown {0}: "{1}"' -f $c[0],$say) }
 foreach($c in @(@('Made-up Audio Driver','D:\x\a.exe','Dell','Drivers / Hardware'),@('Made-up thing','D:\x\a.exe','Microsoft Windows','Windows System Components'))){
     $p=Get-YumResearchPlacement -Name $c[0] -Path $c[1] -Publisher $c[2] -Category 'Services' -Risk 'Review' -Reason 'x' -SignatureEvidence $none -FileEvidence ([pscustomobject]@{Company=$c[2];Product=''}) -ServiceEvidence @([pscustomobject]@{Score=90;StartMode='Auto';PathName=$c[1]})
     Assert-That ([string]$p.Placement -eq $c[3]) ('The look-up goes by the names: {0} -> {1}' -f $c[0],$p.Placement)
@@ -174,9 +176,9 @@ try{
         $old.ManualOverride=$true; Assert-That ((Repair-YumSavedPart -Saved $old -ServiceNames @{$c[0]='madeup'}) -eq 'Stays') 'What the person chose stays.'
     }
     # A program that isn't running; a game never says "Keep" by itself, so it stays.
-    # D-047, addendum 8: named after a hardware maker, by its folder or its company, and signed by somebody else: "Your call" while it runs, so no "Keep" here.
+    # D-047, addenda 8 and 9: a valid signature of somebody isn't enough, it has to be the maker's.
     foreach($c in @(@('D:\x\tool.exe','','Apps','Drop'),@('D:\x\tool.exe','Somebody','Apps','Drop'),@('D:\x\tool.exe','Intel Corporation','Apps','Stays'),@('D:\x\tool.exe','','Games / Gaming','Stays'),
-        @("$pf\NVIDIA QaTest\tool.exe",'Somebody','Apps','Drop','Somebody'),@("$pf\NVIDIA QaTest\tool.exe",'NVIDIA Corporation','Apps','Stays','Somebody'),@('D:\x\tool.exe','Somebody','Apps','Stays','Somebody'))){
+        @("$pf\NVIDIA QaTest\tool.exe",'Somebody','Apps','Drop','Somebody'),@("$pf\NVIDIA QaTest\tool.exe",'NVIDIA Corporation','Apps','Stays','Somebody'),@('D:\x\tool.exe','Somebody','Apps','Drop','Somebody'))){
         $script:By=@{}; if($c[1]){ $script:By[$c[0]]=$c[1] }
         $did=Repair-YumSavedPart -Saved ([pscustomobject]@{Source='Process';Name='tool';Path=$c[0];Publisher=$(if($c.Count -gt 4){$c[4]}else{'Intel Corporation'});Risk='Protected';Category=$c[2];ManualOverride=$false;Reason='x'}); Assert-That ($did -eq $c[3]) ('A saved program, {0} {1}: {2}' -f $c[1],$c[2],$did)
     }
@@ -194,7 +196,11 @@ Assert-That (-not (Test-YumSavedAnswerFits -Record $x -Saved (& $rec @{Name='too
 $was=(Get-Item function:Test-YumProtectedProcess).ScriptBlock
 try{
     Set-Item function:script:Test-YumProtectedProcess -Value { $false }
-    foreach($c in @(@('Valid','Protected'),@('NotSigned','Protected'),@('Unknown','Protected'))){ $r=Get-YumIntelligenceClassification -Process ([pscustomobject]@{ProcessName='tool';Id=999999}) -Identity ([pscustomobject]@{Path=$at;Company='Somebody';Publisher='Somebody';Product='';Signature=$c[0]}); Assert-That ($r.Risk -eq $c[1]) ('Automatic care and Free RAM now leave it alone, signature {0}: {1}' -f $c[0],$r.Risk) }
+    foreach($dir in 'NVIDIA QaTest','NVIDIA Corporation','AMD','Intel','Realtek','Logitech'){ foreach($c in 'Valid','NotSigned','Unknown'){
+        $r=Get-YumIntelligenceClassification -Process ([pscustomobject]@{ProcessName='tool';Id=999999}) -Identity ([pscustomobject]@{Path="$pf\$dir\tool.exe";Company='Somebody';Publisher='Somebody';Product='';Signature=$c})
+        Assert-That ($r.Risk -eq 'Protected' -and $r.Recommendation -eq 'Never manage automatically') ('Automatic care and Free RAM now leave it alone, {0}, signature {1}: {2}' -f $dir,$c,$r.Risk)
+    } }
+    $r=Get-YumIntelligenceClassification -Process ([pscustomobject]@{ProcessName='tool';Id=999999}) -Identity ([pscustomobject]@{Path="$pf\Somebody\tool.exe";Company='Somebody';Publisher='Somebody';Product='';Signature='Valid'}); Assert-That ($r.Risk -ne 'Protected') 'The test can tell: in an ordinary folder it isn''t protected.'
 }finally{ Set-Item function:script:Test-YumProtectedProcess -Value $was }
 
 # 4c. Q-154: "Not identified" and "Identified" side by side. The cell of the list is built from the page's own XAML.

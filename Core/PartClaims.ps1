@@ -242,15 +242,15 @@ function Get-YumAdviceCase {
     return ''
 }
 function Test-YumKeepNotShown {
-    # Q-153 (D-047): would "Keep" rest on a service's or program's own word? Today's scan didn't protect it and its file isn't validly
-    # signed, so a "Protected" saved earlier or found by a look-up has only the names in the file behind it. A game isn't meant
+    # Q-153 (D-047, addendum 9): "Keep" on a page is earned now, not by an answer saved earlier or by what a look-up makes of a name.
+    # It is earned when today's scan protects the service or program (a part of Windows; the maker's signature for the guide, security
+    # and hardware), or MakerShown: a service of such a maker that can be stopped. Signed by just anybody isn't enough. A game isn't meant
     # here (it never says "Keep" by itself), nor a program that hides its path: a look-up checks that one through Windows.
     param($Record,[string]$Risk,[string]$Category)
     $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
     if($Risk -ne 'Protected' -or $Category -match '(?i)game' -or [string](& $g 'ScanRisk') -in '','Protected'){ return $false }
     $src=[string](& $g 'Source'); if($src -ne 'Service' -and -not ($src -eq 'Process' -and [string](& $g 'Path'))){ return $false }
-    $signed=& $g 'FileSigned'
-    return ($null -ne $signed -and -not [bool]$signed)
+    return (-not [bool](& $g 'MakerShown'))
 }
 function Limit-YumMicrosoftAdvice {
     # Q-141 (D-047): what YUMRAM may say about something, whatever a look-up found. What the person chose by hand stays.
@@ -262,7 +262,7 @@ function Limit-YumMicrosoftAdvice {
     #    calls a game, security or a driver only by the entry's own words isn't identified by that.
     # 3. An app of Microsoft's that Windows lets people remove says "Your call", not "Keep". For the other apps only the scan can
     #    say "Keep" (it knows the maker the Store checked); a look-up also counts words like "game" in a name.
-    # 4. "Keep" for a service or program only when more than its own word shows it (Test-YumKeepNotShown).
+    # 4. "Keep" for a service or program only when today's scan shows it (Test-YumKeepNotShown).
     param($Record)
     if($null -eq $Record){ return }
     $g={param([string]$p) if($null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
@@ -467,7 +467,8 @@ function Test-YumPartChoiceOpen {
 }
 function Test-YumSavedKeepShown {
     # Q-153: "Keep", saved by a version before 5.29.3, about a service or program that isn't running now. Does anything but its own
-    # word show it: a part of Windows, or a valid signature, and by its maker when it's named like a program from the guide?
+    # word show it: a part of Windows, or the signature of the maker it names (security, hardware, a program from the guide)? A valid
+    # signature of just anybody isn't enough (addendum 9): it is judged anew when it runs.
     param($Saved,[hashtable]$ServiceNames=@{})
     $g={param([string]$p) if($null -ne $Saved.PSObject.Properties[$p]){[string]$Saved.$p}else{''} }
     if(Get-YumSavedPartReason -Saved $Saved -ServiceNames $ServiceNames){ return $true }
@@ -479,8 +480,7 @@ function Test-YumSavedKeepShown {
     if($claim.Proven -and $claim.Kind -in 'Security','Hardware'){ return $true }
     $known=Get-YumKnownApp -Name $(if($svc){$svc}else{$name}) -Path $(if($svc){$name}else{$path}) -Publisher $by   # as in the scan: signed by somebody else isn't enough
     if($null -ne $known -and ($known.Risk -eq 'Protected' -or $known.Advice -eq 'Keep')){ return [bool](Test-YumKnownAppShown -Label $known.Label -Signature ([string]$proof.Status) -Signer ([string]$proof.By)) }
-    if($claim.Kind -in 'Security','Hardware'){ return $false }   # it says it is such a maker's, or lies in such a folder, and somebody else signed it (D-047, addendum 8)
-    return [bool](Test-YumFileIdentified -Path $file -Status ([string]$proof.Status))
+    return $false
 }
 function Repair-YumSavedPart {
     # Q-140: a saved answer from before 5.29.3 about something that isn't running now, so the scan has no say of its own.
@@ -530,7 +530,7 @@ function Test-YumSavedAnswerFits {
     if([bool](& $g $Record 'ScanKeep') -and [string](& $g $Saved 'Risk') -ne 'Protected'){ return $false }
     # Saved while the program was in front, or the game being played: that isn't so any more.
     if([string](& $g $Saved 'Risk') -eq 'Protected' -and [string](& $g $Record 'ScanRisk') -notin '','Protected' -and ([string](& $g $Saved 'Case') -eq 'Front' -or [string](& $g $Saved 'Reason') -match '^(Foreground application|Active game)')){ return $false }
-    # Q-153: it would stay for good. "Identify all again" leaves out what is protected already.
+    # Q-153: a saved "Keep" that today's scan doesn't give would stay for good. "Identify all again" leaves out what is protected already.
     if(Test-YumKeepNotShown -Record $Record -Risk ([string](& $g $Saved 'Risk')) -Category ([string](& $g $Saved 'Category'))){ return $false }
     if(-not [bool](& $g $Record 'ClaimUnproven')){ return $true }
     return ([string](& $g $Saved 'Risk') -ne 'Protected')
