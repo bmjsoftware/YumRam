@@ -1,0 +1,44 @@
+# YUMRAM QA (22 Dec 2026), line 80: the drive goes away in the middle of "Wipe free space"; does the new build give the space back at its next start?
+# GitHub's machines only, read-only rights, no repository secrets, nothing published. 4 machines, 2 at a time.
+name: qa-wipe-next-start
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/wipe-next-start' ]
+permissions:
+  contents: read
+env:
+  APP_COMMIT: 0a0d131ae499ef6a6100964363d85a7d88e1bd3b
+jobs:
+  wipe:
+    name: ${{ matrix.mode }} 1 (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        mode: [ function, start ]
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.APP_COMMIT }}
+          path: app
+      - name: Build the setup from that commit
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File app\Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\build"
+          if($LASTEXITCODE){ throw 'the build failed' }
+          $v=([IO.File]::ReadAllText('app\VERSION')).Trim(); $s=Join-Path $env:RUNNER_TEMP "build\YUMRAM-Setup-$v.exe"
+          if(-not (Test-Path -LiteralPath $s)){ throw 'no setup after the build' }
+          "SETUP=$s" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
+      - name: Test
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/WipeNextStart5293.ps1 -Mode ${{ matrix.mode }} -Out "$env:RUNNER_TEMP/qa"
+          exit $LASTEXITCODE
