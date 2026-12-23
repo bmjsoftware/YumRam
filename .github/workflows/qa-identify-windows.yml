@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_COMMIT: f4c08ca129b1807c130a4a246672f53c979a2799
+  APP_COMMIT: 72636a76866c778f98e1e2dc68fe39cec41a0f8e
 jobs:
   test:
     name: ${{ matrix.name }}
@@ -54,7 +54,7 @@ jobs:
           $node=@('C:\Program Files\nodejs\node.exe',(Get-Command node.exe -ErrorAction SilentlyContinue).Source | Where-Object { $_ -and (Test-Path $_) })[0]
           foreach($e in @(@('C:\Games\QaPlay','qaplay'),@('C:\Qa\front','qafront'),@('C:\Qa\control','qacontrol'))){
             New-Item -ItemType Directory $e[0] -Force | Out-Null; $f=Join-Path $e[0] ($e[1]+'.exe'); Copy-Item $node $f -Force
-            Start-Process -FilePath $f -ArgumentList '-e','"const b=Buffer.alloc(3e8,1);setInterval(()=>{b[0]=1},60000)"' -WindowStyle Hidden
+            Start-Process -FilePath $f -ArgumentList '-e','"const b=Buffer.alloc(3e8,1);setInterval(()=>{for(let i=0;i<b.length;i+=4096)b[i]=1},3000)"' -WindowStyle Hidden
           }
           New-Item -ItemType Directory 'C:\Games\QaOwn' -Force | Out-Null
           Add-Type -TypeDefinition 'public class QaIdle{public static void Main(){System.Threading.Thread.Sleep(-1);}}' -OutputAssembly 'C:\Games\QaOwn\qaown.exe' -OutputType ConsoleApplication; Start-Process 'C:\Games\QaOwn\qaown.exe' -WindowStyle Hidden
@@ -68,7 +68,7 @@ jobs:
         shell: powershell
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app290" -QaVer '5.29.0'; $a=$LASTEXITCODE
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer 'f4c08ca' -Judge; $b=$LASTEXITCODE
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer '72636a7' -Judge; $b=$LASTEXITCODE
           if($a -or $b){ exit 1 }
       - name: Automatic care leaves the same programs alone, both versions
         if: success() || failure()

@@ -6,6 +6,8 @@ $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only.' }
 [void][IO.Directory]::CreateDirectory($Out); $script:QaBad=$false
 function Write-Qa([string]$T){ $x=('[{0:HH:mm:ss}] {1}' -f (Get-Date),$T); Write-Host $x; Add-Content -LiteralPath (Join-Path $Out 'services.txt') -Value $x -Encoding UTF8 }
+# From e1ef4d0 on the list shows the panel's answer (Set-YumAdviceLabel); the older rules of the list below hold for 5.29.0 only. Until 23 Dec 13:20 this test used them for both.
+$script:OneAnswer=$null
 function Get-Pill($R){
     # the label in the list, by the rules of UI\Xaml\Intelligence.xaml (the last rule that fits wins)
     $p='Your call'
@@ -23,7 +25,7 @@ function Convert-Qa($Records){
         $g={ param($p) if($null -ne $r.PSObject.Properties[$p]){ [string]$r.$p }else{ '' } }
         $key='{0}|{1}|{2}' -f (& $g 'Source'),(& $g 'Name'),(& $g 'Path'); $n[$key]=1+[int]$n[$key]
         $o=[pscustomobject]@{Key=('{0}#{1}' -f $key,$n[$key]);Name=(& $g 'Name');Source=(& $g 'Source');Risk=(& $g 'Risk');Category=(& $g 'Category');Placement=(& $g 'Placement');ActionLane=(& $g 'ActionLane');Advice=(& $g 'Advice');Label='';Panel='';Maker=(& $g 'Publisher');Why=(& $g 'Reason')}
-        $o.Label=Get-Pill $o; $o.Panel=[string](Get-YumRecordAdvice -Record $r).Label; $o
+        $o.Panel=[string](Get-YumRecordAdvice -Record $r).Label; $o.Label=$(if($script:OneAnswer){ $o.Panel }else{ Get-Pill $o }); $o
     }
 }
 function Compare-Direction([object[]]$A,[object[]]$B,[string]$What,[switch]$Names){
@@ -99,7 +101,7 @@ function Compare-Advice([object[]]$Old,[object[]]$New,[string]$What){
 }
 
 try{
-    . (Join-Path $Root 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false; . (Join-Path $Root 'Core\Research.ps1')
+    . (Join-Path $Root 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false; . (Join-Path $Root 'Core\Research.ps1'); $script:OneAnswer=[bool](Get-Command Set-YumAdviceLabel -ErrorAction SilentlyContinue)
     if([bool]$script:Yum.Config.EnableOnlineResearch){ throw 'the online switch must be off here' }
     $d=Join-Path $Out "data-$QaVer"; [void][IO.Directory]::CreateDirectory($d); $script:Yum.ConfigDirectory=$d
     if($ListOnly){ Write-Yardstick @(Convert-Qa @((Invoke-YumNewSystemScan -MaxItems 400).Records)) 'only the scan'; exit 0 }
