@@ -112,16 +112,18 @@ function Read-Running([string]$What,[string[]]$Names){
     Invoke-El (Get-El 'Processes'); Start-Sleep 20; $got=@{}
     $any=New-Object Windows.Automation.OrCondition((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::DataItem)),(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem)))
     foreach($n in $Names){
-        $hit=$null; $texts=@()
-        for($try=1;$try -le 6 -and -not $hit;$try++){   # the list moves every 2 s, and a signature is read in the background
+        $hit=$null; $texts=@(); $seenRows=@{}
+        for($try=1;$try -le 12 -and -not $hit;$try++){   # the list moves every 2 s, and a signature is read in the background
             foreach($l in @($script:Win.FindAll([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,'Items'))))){
                 if($l.Current.BoundingRectangle.IsEmpty){ continue }
-                foreach($r in @(Find-All $l ([Windows.Automation.TreeScope]::Children) $any 'the list of running programs' $script:Pids)){ $x=@(Get-RowTexts $r); if(@($x | Where-Object { $_ -match ('^'+[regex]::Escape($n)+'\.exe') }).Count){ $hit=$r; $texts=$x; break } }
+                # Windows only hands out the rows near the visible part, so each try looks at another part of the list: top first, then further down.
+                $sp=$null; if($l.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern,[ref]$sp) -and $sp.Current.VerticallyScrollable){ try{ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,[double](20*(($try-1)%6))); Start-Sleep 1 }catch{ Say ('RUNNING: the list could not be scrolled: '+$_.Exception.Message) } }
+                foreach($r in @(Find-All $l ([Windows.Automation.TreeScope]::Children) $any 'the list of running programs' $script:Pids)){ $x=@(Get-RowTexts $r); foreach($y in $x){ if($y -match '^(\S+\.exe)'){ $seenRows[$Matches[1]]=$try } }; if(@($x | Where-Object { $_ -match ('^'+[regex]::Escape($n)+'\.exe') }).Count){ $hit=$r; $texts=$x; break } }
                 if($hit){ break }
             }
-            if($hit -and ($texts -join ' ') -match 'being checked' -and $try -lt 6){ $hit=$null }; if(-not $hit){ Start-Sleep 5 }
+            if($hit -and ($texts -join ' ') -match 'being checked' -and $try -lt 7){ $hit=$null }; if(-not $hit){ Start-Sleep 5 }
         }
-        if(-not $hit){ Say ('RUNNING {0}: "{1}" was not found in the list' -f $What,$n); continue }
+        if(-not $hit){ Say ('RUNNING {0}: "{1}" was not found in the list; rows seen: {2}' -f $What,$n,(@($seenRows.Keys | Sort-Object) -join ', ')); Save-Picture (('running-missing-{0}-{1}' -f $What,$n) -replace '[^A-Za-z0-9.-]+','_'); continue }
         ([Windows.Automation.SelectionItemPattern]$hit.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Start-Sleep 9
         $e=Get-El 'EndTask'; $sub=Get-Text 'ExplainSub'
         if($sub -notmatch [regex]::Escape($n+'.exe')){ Say ('RUNNING {0}: the panel shows "{1}", not "{2}"' -f $What,$sub,$n); continue }
