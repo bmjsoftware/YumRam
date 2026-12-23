@@ -3,11 +3,11 @@
 # With the published 5.29.0: press the button on the page, stop the service (as after a restart), print a page to PDF, look for Undo and press it.
 # Then the same button again, 5.29.3 over it with the service stopped: is the line with Undo still there?
 # GITHUB'S MACHINES ONLY. It stops at once anywhere else. Needs GuardStatus5290.ps1 and SecurityPage5293.ps1 next to it.
-param([Parameter(Mandatory=$true)][string]$Out,[string]$Setup=$env:SETUP,[string]$Tag='v5.29.0')
+param([Parameter(Mandatory=$true)][string]$Out,[string]$Setup=$env:SETUP,[string]$Tag='v5.29.0',[switch]$Rights)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only.' }
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
-$Out=(Resolve-Path -LiteralPath $Out).Path; $Part='PrintUndo'
+$Out=(Resolve-Path -LiteralPath $Out).Path; $Part=$(if($Rights){'UndoRights'}else{'PrintUndo'})
 $script:Rows=New-Object Collections.Generic.List[object]; $script:ReaderErrors=0; $script:WindowSilent=0; $script:Notes=0
 function Import-From([string]$File,[string[]]$Names,[switch]$Types){
     $f=Join-Path $PSScriptRoot $File; $tk=$null; $er=$null
@@ -55,6 +55,18 @@ function Install-Qa([string]$File){
     $p=Start-Process -FilePath $File -ArgumentList @('/S',"/D=$dir",'/NoLaunch') -PassThru; if(-not $p.WaitForExit(300000)){ throw 'setup did not finish in 5 min' }
     if($p.ExitCode -ne 0 -or -not (Test-Path (Join-Path $dir 'YUMRAM.exe'))){ throw ('setup exit {0}' -f $p.ExitCode) }; Say ('installed: YUMRAM {0}' -f ([IO.File]::ReadAllText((Join-Path $dir 'VERSION'))).Trim())
 }
+function Start-YumOrdinary{
+    # the same as Start-Yum, but with the rights of an ordinary user (no new account, no password)
+    Move-PointerToTaskbar; & runas.exe /trustlevel:0x20000 (Join-Path $dir 'YUMRAM.exe') | Out-Null
+    $sw=[Diagnostics.Stopwatch]::StartNew(); $sb=$null
+    while($sw.Elapsed.TotalSeconds -lt 150 -and -not $sb){ Start-Sleep 5; $script:Pids=@(Get-YumProcs $dir | ForEach-Object { [int]$_.ProcessId }); if($script:Pids.Count){ $sb=Find-SecurityButton $script:Pids } }
+    if(-not $sb){ throw 'YUMRAM''s window was not found within 150 s (ordinary rights)' }
+    Start-Sleep 35; $script:Win=$sb.Win; Invoke-El $sb.Btn; Start-Sleep 10
+}
+function Get-UndoState([string]$What){
+    $u=Get-Shown 'Undo'; $e=[bool]($u -and $u.Current.IsEnabled); $tip=''; if($u){ $tip=[string]$u.Current.HelpText }; $pill=Get-ShownText 'AdminText'
+    Say ('SCREEN {0}: Undo shown {1}, can be pressed {2}, its hint "{3}"; the page says about rights: "{4}"' -f $What,[bool]$u,$e,$tip,$pill); return [pscustomobject]@{Shown=[bool]$u;Can=$e;Pill=$pill}
+}
 try{
     $v=$Tag.TrimStart('v'); $n="YUMRAM-Setup-$v.exe"; $o=Invoke-Native { gh api "repos/bmjsoftware/YumRam/releases/tags/$Tag" }; if($LASTEXITCODE){ throw ($o -join ' ') }
     $sha=''; foreach($a in @((($o -join "`n") | ConvertFrom-Json).assets)){ if([string]$a.name -eq $n -and [string]$a.digest -match '^sha256:([0-9a-f]{64})$'){ $sha=$Matches[1] } }; if(-not $sha){ throw 'no published checksum' }
@@ -63,6 +75,17 @@ try{
     $dir=Join-Path $env:LOCALAPPDATA 'QaPrint\YUMRAM'; $logf=Join-Path $dir 'YUMRAM.log'
     Say ('before: print service {0}; a page to PDF: {1}' -f (Get-Spool),(Invoke-Print)); $tr=@(& sc.exe qtriggerinfo Spooler | Where-Object { $_ -match 'NETWORK EVENT|DEVICE INTERFACE' }).Count; Say "start triggers of the print service on this Windows: $tr"
     Install-Qa $file; Set-Config; Start-Yum
+    if($Rights){
+        if(-not (Find-SpoolRow 'as administrator, at first')){ throw 'the page offers no print service here' }
+        Invoke-El (Get-Shown 'Act'); Start-Sleep 4; Say ('after the button: Start={0}' -f (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Spooler').Start); Stop-Yum; Stop-Spool
+        Start-YumOrdinary; if(-not (Find-SpoolRow 'ordinary rights')){ throw 'no row with ordinary rights' }
+        $a=Get-UndoState 'ordinary rights'; if(-not $a.Pill){ throw 'the page does not say that it runs without administrator rights, so this start proves nothing' }
+        Result 'UNDO-ORDINARY' ($a.Shown -and -not $a.Can) 'without administrator rights the line shows Undo, but it can''t be pressed, as point 15 expects'
+        Stop-Yum; Start-Yum; if(-not (Find-SpoolRow 'started as administrator')){ throw 'no row as administrator' }
+        $b=Get-UndoState 'started as administrator'; Result 'UNDO-ADMIN' ($b.Can -and -not $b.Pill) 'started as administrator, Undo can be pressed'
+        if($b.Can){ Invoke-El (Get-Shown 'Undo'); Start-Sleep 4; $st=(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Spooler').Start; Say ('after Undo: page says "{0}"' -f (Get-ShownText 'Details')); Result 'WAY-BACK' ($st -eq 2) "Undo sets the service back to Automatic (Start=$st)" }
+        Stop-Yum; Finish
+    }
     if(-not (Find-SpoolRow '5.29.0 at first')){ throw 'the page offers no print service here' }
     Invoke-El (Get-Shown 'Act'); Start-Sleep 4; Say ('after the button: page says "{0}"; print service in the registry: Start={1}' -f (Get-ShownText 'Details'),(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Spooler').Start); Stop-Yum
     Stop-Spool; $a=Invoke-Print; Say ('MEASURED after the button and a stopped service: {0}; a page to PDF: {1}' -f (Get-Spool),$a); Result 'PRINTS' ($a -match 'file bytes: [1-9]') 'printing still works after "Start only when needed", as the page promises'
