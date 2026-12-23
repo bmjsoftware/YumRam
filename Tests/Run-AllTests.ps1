@@ -49,7 +49,7 @@ try {
         while($queue.Count -and $running.Count -lt $Parallel){ $running.Add((Start-YumTestProcess $queue.Dequeue())) }
         foreach($r in $running.ToArray()){
             $timedOut=($r.Sw.Elapsed.TotalSeconds -gt $TimeoutSeconds)
-            if($r.P.HasExited -or $timedOut){ if(-not $r.P.HasExited){ try{$r.P.Kill()}catch{} }; $r | Add-Member -NotePropertyName Code -NotePropertyValue $(if($timedOut -and -not $r.P.HasExited){'TIMEOUT'}else{$r.P.ExitCode}) -Force; $r.Sw.Stop(); [void]$running.Remove($r); $done.Add($r) }
+            if($r.P.HasExited -or $timedOut){ $cut=(-not $r.P.HasExited); if($cut){ try{$r.P.Kill()}catch{} }; $r | Add-Member -NotePropertyName Code -NotePropertyValue $(if($cut){'TIMEOUT'}else{$r.P.ExitCode}) -Force; $r.Sw.Stop(); [void]$running.Remove($r); $done.Add($r) }
         }
         Start-Sleep -Milliseconds 100
     }

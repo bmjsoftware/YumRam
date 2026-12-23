@@ -549,7 +549,8 @@ static class YumramLauncher
     {
         var sw = Stopwatch.StartNew();
         var alive = WaitGone(pids, Math.Min(NoteAfterMs, waitMs));
-        for (int i = 0; alive.Count > 0 && i < 2 && sw.ElapsedMilliseconds < waitMs; i++)
+        // A YUMRAM before 5.28.6 can't be asked at all: no note then (it would say that YUMRAM is closing), and no longer wait.
+        for (int i = 0; asked && alive.Count > 0 && i < 2 && sw.ElapsedMilliseconds < waitMs; i++)
         {
             if (PointerIsOn(alive))
             {

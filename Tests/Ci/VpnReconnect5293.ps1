@@ -22,7 +22,7 @@ using System; using System.Collections.Generic; using System.Net; using System.N
 public static class YumRelay {
     // One address in the middle: what comes from the server goes to the client, everything else to the server. Copies are kept.
     static UdpClient u; static IPEndPoint server, client; public static readonly List<byte[]> Seen = new List<byte[]>();
-    public static int Port; public static volatile int DelayUs; static volatile bool stop;
+    public static int Port; public static volatile int DelayUs; public static volatile bool Nothing; static volatile bool stop;   // Nothing = nothing gets through
     public static void Start(int serverPort) {
         u = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)); Port = ((IPEndPoint)u.Client.LocalEndPoint).Port; server = new IPEndPoint(IPAddress.Loopback, serverPort);
         u.Client.IOControl(unchecked((int)0x9800000C), new byte[] { 0, 0, 0, 0 }, null);   // a closed port on the other side doesn't end the relay
@@ -33,7 +33,7 @@ public static class YumRelay {
             try {
                 var from = new IPEndPoint(IPAddress.Any, 0); byte[] b = u.Receive(ref from); lock (Seen) Seen.Add(b);
                 IPEndPoint to = server; if (from.Port == server.Port) to = client; else client = from;
-                if (to == null) continue; if (DelayUs == 0) { u.Send(b, b.Length, to); continue; }
+                if (to == null || Nothing) continue; if (DelayUs == 0) { u.Send(b, b.Length, to); continue; }
                 long due = System.Diagnostics.Stopwatch.GetTimestamp() + DelayUs * System.Diagnostics.Stopwatch.Frequency / 1000000;
                 var w = new Thread(delegate() { while (System.Diagnostics.Stopwatch.GetTimestamp() < due) Thread.SpinWait(50); try { u.Send(b, b.Length, to); } catch (Exception) { } }); w.IsBackground = true; w.Start();
             } catch (SocketException) { } catch (ObjectDisposedException) { return; }
@@ -99,6 +99,14 @@ try{
         $all+=$n; $bad+=$hit
         Say ('server {0} ms away: {1} reconnects with an answer, YUMRAM still says "Connecting" in {2}; answer minus start in ms: {3}' -f $ms,$n,$hit,(($gaps | ForEach-Object { '{0:N1}' -f $_ }) -join ' '))
     }
+    # QA: the count above would also be fine if YUMRAM always said "Connected". Nothing gets through now, so it must not say so.
+    [YumRelay]::DelayUs=0; [YumRelay]::Nothing=$true; Start-Sleep -Milliseconds 500; $was=[string](Get-State $cli).Started; $null=sc.exe control $cs 128
+    for($i=0;$i -lt 40;$i++){ Start-Sleep -Milliseconds 100; $j=Get-State $cli; if($j -and [string]$j.Started -ne $was){ break } }
+    $taken=($j -and [string]$j.Started -ne $was); $looks=0; $said=0
+    for($i=0;$taken -and $i -lt 100;$i++){ Start-Sleep -Milliseconds 100; $j=Get-State $cli; if($j){ $looks++; if([string]$j.State -eq 'Connected'){ $said++ } } }
+    Check ($taken -and $looks -ge 50 -and $said -eq 0) 'control: with no answer from the server YUMRAM does not say "Connected"' ('reconnect taken: {0}; "Connected" at {1} of {2} looks in 10 s' -f [bool]$taken,$said,$looks)
+    [YumRelay]::Nothing=$false; for($i=0;$i -lt 300 -and -not ($j -and [string]$j.State -eq 'Connected');$i++){ Start-Sleep -Milliseconds 100; $j=Get-State $cli }
+    Check ($j -and [string]$j.State -eq 'Connected') 'and when the server can be reached again it says "Connected"' ''
     Check ($all -ge 50) 'control: enough reconnects got an answer' ('{0} of 60' -f $all)
     Check ($bad -eq 0) 'After a reconnect YUMRAM notices every answer of the VPN server' ('missed {0} of {1}' -f $bad,$all)
 }catch{ Check $false 'the test ran to its end' $_.Exception.Message }

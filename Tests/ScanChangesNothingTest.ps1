@@ -19,7 +19,8 @@ $writes=@('Move-Item','New-Item','Remove-Item','Set-Content')   # only inside th
 $savers='^(Write|Set|Save|Clear|Add)-YumResearch\w+$'   # a pattern, not the names: this test doesn't test what they save
 # What runs through "& something": the parts file (also by its own background worker, $File), small blocks in the same file, and
 # winget, which is only asked for a list.
-$calls=@('$g','$gv','$cut','$under','$File','$Provider','$cmd.Source',"(Join-Path `$PSScriptRoot 'PartClaims.ps1')")
+$calls=@('$g','$gv','$cut','$Provider','$cmd.Source',"(Join-Path `$PSScriptRoot 'PartClaims.ps1')")
+$callsOnlyIn=@{'$under'='Get-YumPartPlace';'$File'='Start-YumNameProofWork'}   # each allowed in this function and nowhere else (QA)
 $badMethod='^(Kill|Stop|Start|Delete|DeleteValue|DeleteSubKey|DeleteSubKeyTree|SetValue|CreateSubKey|MoveTo|Uninstall|InvokeMethod|Change|SetAccessControl)$'
 function Get-Harm([string]$Text,[string[]]$Own){
     $a=[Management.Automation.Language.Parser]::ParseInput($Text,[ref]$null,[ref]$null)
@@ -27,7 +28,7 @@ function Get-Harm([string]$Text,[string[]]$Own){
         $in=''; $p=$n.Parent; while($p){ if($p -is [Management.Automation.Language.FunctionDefinitionAst]){ $in=$p.Name; break }; $p=$p.Parent }
         if($n -is [Management.Automation.Language.CommandAst]){
             $c=[string]$n.GetCommandName(); $first=$n.CommandElements[0].Extent.Text
-            if(-not $c){ if($first -notin $calls){ "& $first in $in" }; if($first -eq '$cmd.Source' -and $n.Extent.Text -notmatch '^& \$cmd\.Source list '){ "winget is asked for more than a list in $in" } }
+            if(-not $c){ if($first -notin $calls -and -not ($callsOnlyIn.ContainsKey($first) -and $callsOnlyIn[$first] -eq $in)){ "& $first in $in" }; if($first -eq '$cmd.Source' -and $n.Extent.Text -notmatch '^& \$cmd\.Source list '){ "winget is asked for more than a list in $in" } }
             elseif($c -in $writes){ if($in -notmatch $savers){ "$c in $in" } }
             elseif($c -notin $reads -and $c -notin $Own -and $c -notmatch $logs){ "$c in $in" }
         }else{
@@ -44,7 +45,7 @@ foreach($f in 'Scanner','Research','PartClaims'){ $h=@(Get-Harm $src[$f] $own); 
 
 # ---- 2
 $at='function Get-YumScannerServiceRows {'; Assert-That ($src['Scanner'].Contains($at)) 'The place for the added line is there.'
-foreach($line in 'Stop-Service -Name x','Remove-Item C:\x','sc.exe delete x','(Get-Process x).Kill()','[IO.File]::WriteAllText("x","y")','& $env:ComSpec /c x','Set-ItemProperty HKCU:\x y z'){
+foreach($line in 'Stop-Service -Name x','Remove-Item C:\x','sc.exe delete x','(Get-Process x).Kill()','[IO.File]::WriteAllText("x","y")','& $env:ComSpec /c x','& $File','& $under x','Set-ItemProperty HKCU:\x y z'){
     $t=$src['Scanner'].Replace($at,"function Get-Extra { $line }`r`n$at"); Assert-That (@(Get-Harm $t $own).Count -eq 1) ('This check sees "{0}".' -f $line)
 }
 
