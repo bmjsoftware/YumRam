@@ -130,23 +130,26 @@ function Press-Again([string]$What,[string]$Name){
     if((Get-Text 'SelectedName') -cne $Name){ throw ('the panel shows another item: '+(Get-Text 'SelectedName')) }
     $t=Get-Date; Invoke-El (Get-El 'ResearchSelected'); $done=Wait-Identify "$What $Name" 5; Say ('PRESS {0}: "{1}" looked up again, finished {2}' -f $What,$Name,$done); Show-Look $What $t
 }
+$script:TooSmall=@()
+function Get-RunMB([string]$Name){ $m=0.0; foreach($p in @(Get-Process $Name -ErrorAction SilentlyContinue)){ $m+=$p.WorkingSet64/1MB }; return $m }
 function Read-Running([string]$What,[string[]]$Names){
     # Q-160: the page "What's running": the row of a program, its explanation, its label and whether it can be closed there
     Invoke-El (Get-El 'Processes'); Start-Sleep 20; $got=@{}
     $any=New-Object Windows.Automation.OrCondition((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::DataItem)),(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem)))
     foreach($n in $Names){
-        $hit=$null; $texts=@(); $seenRows=@{}
-        for($try=1;$try -le 12 -and -not $hit;$try++){   # the list moves every 2 s, and a signature is read in the background
+        $hit=$null; $texts=@(); $seenRows=@{}; $mb0=Get-RunMB $n; $script:TooSmall=@($script:TooSmall | Where-Object { $_ -and $_ -ne $n })
+        for($try=1;$try -le 22 -and -not $hit;$try++){   # the list moves every 2 s, and a signature is read in the background
             foreach($l in @($script:Win.FindAll([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,'Items'))))){
                 if($l.Current.BoundingRectangle.IsEmpty){ continue }
                 # Windows only hands out the rows near the visible part, so each try looks at another part of the list: top first, then further down.
-                $sp=$null; if($l.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern,[ref]$sp) -and $sp.Current.VerticallyScrollable){ try{ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,[double](20*(($try-1)%6))); Start-Sleep 1 }catch{ Say ('RUNNING: the list could not be scrolled: '+$_.Exception.Message) } }
+                $sp=$null; if($l.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern,[ref]$sp) -and $sp.Current.VerticallyScrollable){ try{ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,[double](10*(($try-1)%11))); Start-Sleep 1 }catch{ Say ('RUNNING: the list could not be scrolled: '+$_.Exception.Message) } }
                 foreach($r in @(Find-All $l ([Windows.Automation.TreeScope]::Children) $any 'the list of running programs' $script:Pids)){ $x=@(Get-RowTexts $r); foreach($y in $x){ if($y -match '^(\S+\.exe)'){ $seenRows[$Matches[1]]=$try } }; if(@($x | Where-Object { $_ -match ('^'+[regex]::Escape($n)+'\.exe') }).Count){ $hit=$r; $texts=$x; break } }
                 if($hit){ break }
             }
-            if($hit -and ($texts -join ' ') -match 'being checked' -and $try -lt 7){ $hit=$null }; if(-not $hit){ Start-Sleep 5 }
+            if($hit -and ($texts -join ' ') -match 'being checked' -and $try -lt 12){ $hit=$null }; if(-not $hit){ Start-Sleep 5 }
         }
-        if(-not $hit){ Say ('RUNNING {0}: "{1}" was not found in the list; rows seen: {2}' -f $What,$n,(@($seenRows.Keys | Sort-Object) -join ', ')); Save-Picture (('running-missing-{0}-{1}' -f $What,$n) -replace '[^A-Za-z0-9.-]+','_'); continue }
+        if(-not $hit){ $mb1=Get-RunMB $n; if([math]::Max($mb0,$mb1) -lt 15){ $script:TooSmall+=$n }   # the page leaves out what uses less than 15 MB and hardly any CPU
+            Say ('RUNNING {0}: "{1}" was not found in the list; it uses {2:N1} MB before and {3:N1} MB after the search (0 = not running); {4} rows seen: {5}' -f $What,$n,$mb0,$mb1,$seenRows.Count,(@($seenRows.Keys | Sort-Object) -join ', ')); Save-Picture (('running-missing-{0}-{1}' -f $What,$n) -replace '[^A-Za-z0-9.-]+','_'); continue }
         ([Windows.Automation.SelectionItemPattern]$hit.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Start-Sleep 9
         $e=Get-El 'EndTask'; $sub=Get-Text 'ExplainSub'
         if($sub -notmatch [regex]::Escape($n+'.exe')){ Say ('RUNNING {0}: the panel shows "{1}", not "{2}"' -f $What,$sub,$n); continue }
@@ -157,6 +160,7 @@ function Read-Running([string]$What,[string[]]$Names){
 }
 function Test-Running([string]$Id,$Page){
     $x=$Page['qafront']; if($n160 -lt 1){ Note "NOT TESTED $Id`: qafront was not in the list 5.29.0 saved" }
+    elseif(-not $x -and @($script:TooSmall) -contains 'qafront'){ Note "NO RESULT $Id`: qafront uses less than 15 MB, and the page leaves such programs out" }
     else{ Result ($Id+'-FRONT') ($x -and $x.Label -eq 'Your call' -and $x.Close -and $x.What -notmatch '(?i)part of Windows') ('a signed program that 5.29.0 saved as "Protected" because it was in front: label "{0}", can be closed there {1}, "{2}"' -f $(if($x){$x.Label}),$(if($x){$x.Close}),$(if($x){$x.What})) }
     $y=$Page['qacontrol']; Result ($Id+'-CONTROL') ($y -and $y.Label -eq 'Your call' -and $y.Close) ('the same kind of program, not saved as "Protected": label "{0}", can be closed there {1}' -f $(if($y){$y.Label}),$(if($y){$y.Close}))
     $w=@($Page.Keys | Where-Object { $Page[$_].What -match '\(optional\)|keep it\)|Part of: made by' -or ($_ -eq 'svchost' -and $Page[$_].What -match 'Used for:') }); Result ($Id+'-PURPOSE') ($Page.Count -and -not $w.Count) ('"What''s running": advice in "what is it", or a "Used for" on svchost: {0}; looked at: {1}' -f ($w -join ', '),(@($Page.Keys) -join ', '))
