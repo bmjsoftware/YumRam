@@ -1,0 +1,25 @@
+# 5.29.3 (D-041): is "Identify my programs" really offline? A measurement on clean Windows machines, nothing else.
+# No secrets, read-only rights.
+name: identify-offline-5293
+on:
+  push:
+    branches: ['pr/check-identify-offline']
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2025, windows-11-arm ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Identify programs with the online switch off, and list every internet name that is looked up
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\IdentifyOffline5293.ps1 -Repo $env:GITHUB_WORKSPACE -Out "$env:RUNNER_TEMP\offline"
+          exit $LASTEXITCODE
