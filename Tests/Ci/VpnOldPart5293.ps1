@@ -12,7 +12,7 @@
 # words Windows uses when somebody presses No. Everything else is the real thing.
 # Two tunnels of YUMRAM on one machine, as in VpnAround5293.ps1; the pinged address is for documentation (RFC 3849).
 # No key and no address of the machine is ever printed.
-param([string]$Repo='',[Parameter(Mandatory=$true)][string]$Out,[ValidateSet('all','add','page')][string]$Step='all',[string]$Installed='',[ValidateSet('look','refuse','allow')][string]$Do='look',[string]$Name='')
+param([string]$Repo='',[Parameter(Mandatory=$true)][string]$Out,[ValidateSet('all','add','page')][string]$Step='all',[string]$Installed='',[ValidateSet('look','refuse','allow')][string]$Do='look',[string]$Name='',[int]$PortFull,[int]$PortServer)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only: this test takes the internet away.' }
 $full='yum-oldpart-full'; $srv='yum-oldpart-server'; $stat=Join-Path $env:ProgramData 'YUMRAM\VpnStatus'
@@ -21,8 +21,8 @@ $full='yum-oldpart-full'; $srv='yum-oldpart-server'; $stat=Join-Path $env:Progra
 if($Step -eq 'add'){
     . (Join-Path $Installed 'App\Bootstrap.ps1'); Initialize-YumConfig
     $a=New-YumWgKeyPair; $b=New-YumWgKeyPair
-    $ca="[Interface]`nPrivateKey = $($a.Private)`nAddress = 10.77.1.2/32`nDNS = 10.77.2.1`nListenPort = 51902`n`n[Peer]`nPublicKey = $($b.Public)`nAllowedIPs = 0.0.0.0/0`nEndpoint = 127.0.0.1:51901`nPersistentKeepalive = 15`n"
-    $cb="[Interface]`nPrivateKey = $($b.Private)`nAddress = 10.77.2.1/32`nListenPort = 51901`n`n[Peer]`nPublicKey = $($a.Public)`nAllowedIPs = 10.77.1.2/32`nEndpoint = 127.0.0.1:51902`nPersistentKeepalive = 15`n"
+    $ca="[Interface]`nPrivateKey = $($a.Private)`nAddress = 10.77.1.2/32`nDNS = 10.77.2.1`nListenPort = $PortFull`n`n[Peer]`nPublicKey = $($b.Public)`nAllowedIPs = 0.0.0.0/0`nEndpoint = 127.0.0.1:$PortServer`nPersistentKeepalive = 15`n"
+    $cb="[Interface]`nPrivateKey = $($b.Private)`nAddress = 10.77.2.1/32`nListenPort = $PortServer`n`n[Peer]`nPublicKey = $($a.Public)`nAllowedIPs = 10.77.1.2/32`nEndpoint = 127.0.0.1:$PortFull`nPersistentKeepalive = 15`n"
     # both at the same time: a tunnel without an answer gives up after 22 s, and only the other one can answer it
     $j1=Start-YumWireGuardAdd -Path (Join-Path $Out 'oldpart-server.conf') -Text $cb
     for($i=0;$i -lt 360;$i++){ if([string](Get-Service -Name ('YumTunnel$'+$j1.Name) -ErrorAction SilentlyContinue | ForEach-Object { $_.Status }) -eq 'Running' -or $null -ne (Read-YumVpnAdminResult -Job $j1.Job)){ break }; Start-Sleep -Milliseconds 500 }
@@ -74,6 +74,18 @@ if($Step -eq 'page'){
 $Repo=(Resolve-Path -LiteralPath $Repo).Path; [void][IO.Directory]::CreateDirectory($Out); $Out=(Resolve-Path -LiteralPath $Out).Path; $fails=0; $lines=New-Object Collections.Generic.List[string]
 function Say([string]$T){ $x=('{0:HH:mm:ss} {1}' -f (Get-Date),$T); $lines.Add($x); Write-Host $x }
 function Check([bool]$Ok,[string]$What,[string]$Detail=''){ if(-not $Ok){ $script:fails++ }; Say ('{0} {1}{2}' -f $(if($Ok){'PASS'}else{'FAIL'}),$What,$(if($Detail){' | '+$Detail}else{''})) }
+# Fixed ports failed once on Server 2022 (run 51448083264): Windows can keep a port for itself, and the VPN then says
+# "could not be switched on (5)" (line 134). So free ones, chosen as in VpnAround5293.ps1.
+function Get-FreePorts{
+    $got=@(); $held=@()
+    try{
+        for($i=0;$i -lt 40 -and $got.Count -lt 2;$i++){
+            $x=$null; $y=$null
+            try{ $x=New-Object Net.Sockets.UdpClient (New-Object Net.IPEndPoint ([Net.IPAddress]::Any),0); $held+=$x; $p=([Net.IPEndPoint]$x.Client.LocalEndPoint).Port; $y=New-Object Net.Sockets.UdpClient (New-Object Net.IPEndPoint ([Net.IPAddress]::IPv6Any),$p); $held+=$y; $got+=$p }catch{}
+        }
+    }finally{ foreach($h in $held){ $h.Close() } }
+    return $got
+}
 function Invoke-Native([scriptblock]$Do){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ & $Do 2>&1 | ForEach-Object { [string]$_ } }finally{ $ErrorActionPreference=$e } }
 function Invoke-Build([string]$Src,[string]$Dir){ $o=Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Src 'Tools\Build-Release.ps1') -OutDir $Dir }; if($LASTEXITCODE){ throw ('Build failed: {0}' -f (($o | Select-Object -Last 5) -join ' | ')) } }
 function Get-Engine{ $j=$null; try{ $j=[IO.File]::ReadAllText((Join-Path $stat ($full+'.json'))) | ConvertFrom-Json }catch{}; $s=Get-Service -Name ('YumTunnel$'+$full) -ErrorAction SilentlyContinue
@@ -130,7 +142,9 @@ try{
     # A helper outside this script gives the internet back after 14 minutes, whatever happens, or GitHub loses the machine.
     [IO.File]::WriteAllText($rp,"param([string]`$Eng,[string]`$Full,[string]`$Mark)`r`nStart-Sleep 840; [IO.File]::WriteAllText(`$Mark,'stepped in')`r`nfor(`$i=0;`$i -lt 3;`$i++){ Stop-Service -Name ('YumTunnel$'+`$Full) -Force -ErrorAction SilentlyContinue; & `$Eng --unblock `$Full | Out-Null; Start-Sleep 20 }`r`n",(New-Object Text.UTF8Encoding $true))
     $helper=Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$rp`"",'-Eng',"`"$eng`"",'-Full',$full,'-Mark',"`"$mark`""
-    foreach($l in @(Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Step add -Installed $dir -Out $Out })){ if($l -match '^ADD |rror'){ Say $l } }
+    $kept=@(Invoke-Native { netsh.exe int ipv4 show excludedportrange protocol=udp } | Where-Object { $_ -match '^\s*\d+\s+\d+' } | ForEach-Object { ($_.Trim() -replace '\s+','-') }); Say ('UDP ports Windows keeps for itself: {0}' -f $(if($kept){$kept -join ', '}else{'none'}))
+    $ports=@(Get-FreePorts); if($ports.Count -ne 2){ throw 'NO RESULT: no two free ports on this machine, so there is no VPN to test' }; Say ('ports: VPN {0}, server {1}' -f $ports[0],$ports[1])
+    foreach($l in @(Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Step add -Installed $dir -Out $Out -PortFull $ports[0] -PortServer $ports[1] })){ if($l -match '^ADD |rror'){ Say $l } }
     for($i=0;$i -lt 20 -and -not (Get-Engine).On;$i++){ Start-Sleep 2 }; $e0=Get-Engine; if(-not $e0.On){ throw ('the VPN of 5.29.0 did not connect here; nothing is judged ('+$e0.Text+')') }
     Say ('5.29.0: '+$e0.Text)
     $p=Start-Process -FilePath $newSetup -ArgumentList '/S','/NoLaunch' -PassThru; $null=$p.Handle; $c=$(if($p.WaitForExit(240000)){ [string]$p.ExitCode }else{ 'no end' })

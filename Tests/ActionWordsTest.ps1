@@ -98,6 +98,9 @@ $reads=@($code | Where-Object { [IO.File]::ReadAllText($_.FullName) -match '(?m)
 Assert-That ($reads -eq 'Config.ps1' -and [regex]::Matches((Read-Code 'Core\Config.ps1'),'IntelligentServiceCleanupEnabled').Count -eq 2 -and (Read-Code 'Core\Config.ps1').Contains('IntelligentServiceCleanupEnabled=$false')) ('Only its default "off" is left in the code: {0}' -f $reads)
 $who=@($code | Where-Object { [IO.File]::ReadAllText($_.FullName) -match '(?i)\bStop-Service\b|\bsc(\.exe)?\s+stop\b|\bnet(\.exe)?\s+stop\b|\bStopService\b' } | ForEach-Object { $_.Name } | Sort-Object) -join ','
 Assert-That ($who -eq 'Bloatware.ps1,VpnAdmin.ps1') ('Nothing else in YUMRAM stops a service: {0}' -f $who)
+# The other way, through .NET: a file that makes a ServiceController, or takes one from Get-Service, and calls Stop() on it (QA).
+$net=@($code | Where-Object { $x=[IO.File]::ReadAllText($_.FullName); $x -match '(?i)ServiceController[^\r\n]*\(' -and $x -match '(?i)\$(sc|svc|service|s)\.Stop\(\)' -or $x -match '(?i)Get-Service[^\r\n]*\.Stop\(\)|-MethodName\s+[''"]?StopService' } | ForEach-Object { $_.Name } | Sort-Object) -join ','
+Assert-That ($net -eq 'WireGuard.ps1') ('Through .NET only the VPN connections added in YUMRAM are stopped: {0}' -f $net)
 
 # ---- 6
 $wg=Read-Code 'Core\WireGuard.ps1'; $va=Read-Code 'Core\Admin\VpnAdmin.ps1'; $sp=Read-Code 'UI\SecurityPage.ps1'
