@@ -24,7 +24,7 @@ function Convert-Qa($Records){
     $n=@{}; foreach($r in $Records){
         $g={ param($p) if($null -ne $r.PSObject.Properties[$p]){ [string]$r.$p }else{ '' } }
         $key='{0}|{1}|{2}' -f (& $g 'Source'),(& $g 'Name'),(& $g 'Path'); $n[$key]=1+[int]$n[$key]
-        $o=[pscustomobject]@{Key=('{0}#{1}' -f $key,$n[$key]);Name=(& $g 'Name');Source=(& $g 'Source');Risk=(& $g 'Risk');Category=(& $g 'Category');Placement=(& $g 'Placement');ActionLane=(& $g 'ActionLane');Advice=(& $g 'Advice');Label='';Panel='';Maker=(& $g 'Publisher');Why=(& $g 'Reason')}
+        $o=[pscustomobject]@{Key=('{0}#{1}' -f $key,$n[$key]);Name=(& $g 'Name');Source=(& $g 'Source');Risk=(& $g 'Risk');Category=(& $g 'Category');Placement=(& $g 'Placement');ActionLane=(& $g 'ActionLane');Advice=(& $g 'Advice');Label='';Panel='';Maker=(& $g 'Publisher');Why=(& $g 'Reason');Sources=$(if($null -ne $r.PSObject.Properties['ResearchSources']){ @($r.ResearchSources) -join ', ' }else{ '' })}
         $o.Panel=[string](Get-YumRecordAdvice -Record $r).Label; $o.Label=$(if($script:OneAnswer){ $o.Panel }else{ Get-Pill $o }); $o
     }
 }
@@ -112,14 +112,14 @@ function Compare-Advice([object[]]$Old,[object[]]$New,[string]$What){
     $rank=@{'Turn off is fine'=0;'Your call'=1;'Careful'=2;'Keep'=2}; $h=@{}; foreach($y in $New){ $h[$y.Key]=$y }; $both=0; $up=0; $kinds=@{}; $bySource=@{}; $lines=@(); $lostAll=@(); $mine=@(Get-ChildItem 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.GetValue('DisplayName') } | Where-Object { $_ })
     foreach($x in $Old){
         $y=$h[$x.Key]; if($null -eq $y){ continue }; $both++; $bySource[$x.Source]=1+[int]$bySource[$x.Source]; $by=''; $lost=($x.Source -in 'Process','Service' -and $x.Label -eq 'Keep' -and $y.Label -in 'Your call','Careful')
-        if($lost){ $by=Get-FileSigner (Get-CaseFile $x.Key); $lostAll+=('    KEEP LOST {0} ({1}, maker "{2}", signed by "{3}", file {4}): "Keep" -> "{5}"; 5.29.0 said: {6}' -f $x.Name,$x.Source,$x.Maker,$by,(Get-CaseFile $x.Key),$y.Label,$x.Why) }
+        if($lost){ $by=Get-FileSigner (Get-CaseFile $x.Key); $lostAll+=('    KEEP LOST {0} ({1}, maker "{2}", signed by "{3}", file {4}): "Keep" -> "{5}"; 5.29.0 said: {6}; its sources: {7}' -f $x.Name,$x.Source,$x.Maker,$by,(Get-CaseFile $x.Key),$y.Label,$x.Why,$(if($x.Sources){$x.Sources}else{'none, the scan alone'})) }
         if($rank[$y.Label] -gt $rank[$x.Label]){ $up++ }; if($rank[$y.Label] -ge $rank[$x.Label]){ continue }
         $k=$(if($x.Source -eq 'App' -and $x.Key -match '(?i)_(8wekyb3d8bbwe|cw5n1h2txyewy)' -and $x.Label -eq 'Keep' -and $y.Label -eq 'Your call'){'decided: removable app of Microsoft'}elseif($x.Label -eq 'Keep' -and $y.Label -eq 'Your call' -and ($x.Source -eq 'Startup' -or $x.Why -match '(?i)cannot be stopped|game|gaming|foreground application' -or $x.Category -match '(?i)game' -or $x.Name -match '(?i)game|steam')){'decided (b): Keep only by its own word'}elseif($x.Source -eq 'Process' -and $x.Label -eq 'Keep' -and $y.Label -eq 'Your call' -and $x.Why -match '^Driver or hardware component' -and $x.Key -match '(?i)\\program files( \(x86\))?\\([^\\]+\\)*?(nvidia|amd|intel|realtek|logitech|corsair)[^\\]*\\'){'decided (addendum 8): in a hardware maker''s folder, signed by somebody else'}elseif($x.Source -eq 'Program' -and $x.Label -eq 'Keep' -and $mine -contains $x.Name){'decided (addendum 13): installed only for this user, any program can write that'}elseif($lost -and $by -notmatch '^Microsoft Windows'){'decided (addenda 9 and 12): not shown by today''s scan or its maker''s signature'}else{'NOT DECIDED'})
         $kinds[$k]=1+[int]$kinds[$k]; $lines+=('    LESS CAREFUL [{0}] {1} ({2}, maker "{3}"): "{4}" -> "{5}"; 5.29.0 said: {6}' -f $k,$x.Name,$x.Source,$x.Maker,$x.Label,$y.Label,$x.Why)
     }
     Write-Qa ('ADVICE {0}: {1} cases in both versions ({2}); more careful {3}, less careful {4} ({5})' -f $What,$both,((@($bySource.GetEnumerator() | Sort-Object Name | ForEach-Object { '{0} {1}' -f $_.Key,$_.Value })) -join ', '),$up,$lines.Count,((@($kinds.GetEnumerator() | ForEach-Object { '{0}: {1}' -f $_.Key,$_.Value })) -join '; '))
     foreach($l in @($lines | Sort-Object)){ Write-Qa $l }
-    Write-Qa ('KEEP LOST {0}: {1} programs and services go from "Keep" to "Your call" or "Careful"' -f $What,$lostAll.Count); foreach($l in @($lostAll | Sort-Object)){ Write-Qa $l }
+    Write-Qa ('KEEP LOST {0}: {1} programs and services go from "Keep" to "Your call" or "Careful"; {2} of them with "Existing protected classification" as a source' -f $What,$lostAll.Count,@($lostAll | Where-Object { $_ -match 'Existing protected classification' }).Count); foreach($l in @($lostAll | Sort-Object)){ Write-Qa $l }
     $open=[int]$kinds['NOT DECIDED']
     Write-Qa ('{0} ADVICE-DIRECTION {1}: {2} less careful outside the decided list' -f $(if($both -lt 100){'NO RESULT'}elseif($open){'FAIL'}else{'PASS'}),$What,$open); if($open -or $both -lt 100){ $script:QaBad=$true }
 }
