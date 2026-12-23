@@ -541,7 +541,8 @@ function Invoke-YumPageRevisit {
 function Invoke-YumUpdatesBackground {
     # 5.24.0: the Updates badge in the sidebar stays current without opening the page - every 4 hours (first one
     # 3 minutes after start) YUMRAM asks winget and Windows Update, read-only, in the background. An open Updates page
-    # re-reads itself every 4 hours too. Never during a game; off with UpdatesAutoCheck=false.
+    # re-reads itself every 4 hours too. Never during a game; off with the switch in Settings > Privacy and data
+    # (UpdatesAutoCheck; 5.29.3, D-046: before, the setting existed but no page offered it).
     # 5.28.4 (GitHub #19): automatic program updates - only when you turned them on (Updates page), at most once a day,
     # only while you are away (Test-YumAutoAppUpdateConditions). Every attempt goes into the history.
     try{
@@ -573,7 +574,6 @@ function Invoke-YumUpdatesBackground {
         }
     }catch{}
     try{
-        if($script:Yum.Config['UpdatesAutoCheck'] -eq $false){ return }
         $bg=$script:Yum['UpdatesBg']
         if($bg -and $bg.Handle){
             if(-not $bg.Handle.IsCompleted){ return }
@@ -582,7 +582,9 @@ function Invoke-YumUpdatesBackground {
             try{ $script:Yum['NavBadgeRefresh']=[datetime]::MinValue; Update-YumNavBadges }catch{}
             return
         }
-        if($null -eq $script:Yum['StartedAt']){ $script:Yum['StartedAt']=Get-Date; return }
+        if($null -eq $script:Yum['StartedAt']){ $script:Yum['StartedAt']=Get-Date }
+        # Off: nothing is asked, and no old number stays next to Updates. Switched on again, it looks at the next turn.
+        if($script:Yum.Config['UpdatesAutoCheck'] -eq $false){ if($bg){ $script:Yum['UpdatesBg']=$null; $script:Yum['NavBadgeRefresh']=[datetime]::MinValue }; return }
         if(((Get-Date)-[datetime]$script:Yum['StartedAt']).TotalMinutes -lt 3){ return }
         if((Get-YumGamePidToProtect -Snapshot $script:Yum.Snapshot) -gt 0){ return }
         $pg=$script:Yum.Pages['Updates']

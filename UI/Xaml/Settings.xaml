@@ -393,6 +393,12 @@
             <CheckBox x:Name="EnableOnlineResearch" Content="Look up unknown programs online" Margin="0" ToolTip="Off unless you turn it on. Only for programs YUMRAM cannot identify on this PC. What's on my PC sends the program's name, publisher and product name to Bing (Microsoft) and opens up to 4 of the most trustworthy result pages. Look it up in Uninstall programs sends the program's name and publisher to Pollinations.ai (a free automated text service) and, if that has none, to Wikipedia. Nothing else is sent: no files, no ID, no account."/>
             <TextBlock Text="Off unless you turn it on. For programs YUMRAM cannot identify on this PC: the program, publisher and product name go to Bing (Microsoft), then up to 4 of the most trustworthy result pages open (for example the publisher's own site) - those sites see a visit from YUMRAM. Look it up in Uninstall programs sends the name and publisher to Pollinations.ai (a free automated text service), then Wikipedia. When off, programs are still identified locally (signatures, installed-software records, services, Store packages)." Style="{StaticResource Detail}"/>
           </StackPanel></Border>
+          <!-- 5.29.3 (D-046): the check existed since 5.25.1, but no page offered its switch. -->
+          <TextBlock Text="Updates for your programs and drivers" Style="{StaticResource GroupTitle}"/>
+          <Border Style="{StaticResource Group}"><StackPanel>
+            <CheckBox x:Name="UpdatesAutoCheck" Content="Look for program, driver and firmware updates by itself" Margin="0"/>
+            <TextBlock Text="On unless you turn it off. About 3 minutes after YUMRAM starts and then about every 4 hours, but not during a game, YUMRAM asks two parts of Windows which updates there are: Windows Package Manager (winget) and Windows Update. They contact their own servers, normally Microsoft's, and those see your internet address. This check itself installs nothing. When off, YUMRAM asks only when you open Updates or Health check. &quot;Update automatically while I'm away&quot; on the Updates page has its own switch." Style="{StaticResource Detail}"/>
+          </StackPanel></Border>
           <TextBlock Text="Game results" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <CheckBox x:Name="CommunityShareResults" Content="Share my game results, to help games run better (opt-in)" Margin="0"/>

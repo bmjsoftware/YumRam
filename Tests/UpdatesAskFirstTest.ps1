@@ -47,6 +47,13 @@ function Start-YumWuInstall { [IO.File]::AppendAllText('MARK','x') }
     $script:Yum.Config['AppAutoUpdate']=$true; Invoke-Rounds 2
     Assert-That ([IO.File]::Exists($mark)) 'With the switch on, the automatic updates start (so the test would have seen them).'
 
+    # 5.29.3 (D-046): "When off, YUMRAM asks only when you open Updates or Health check."
+    $wait={ foreach($k in 'UpdatesBg','AppAutoBg'){ $b=$script:Yum[$k]; if($b -and $b.Handle){ [void]$b.Handle.AsyncWaitHandle.WaitOne(20000) } }; Invoke-YumUpdatesBackground }
+    & $wait; $script:Yum.Config['AppAutoUpdate']=$false; Assert-That ([bool](New-YumConfigFromDefaults)['UpdatesAutoCheck']) 'The check by itself comes switched on.'
+    $script:Yum.Config['UpdatesAutoCheck']=$false; Invoke-Rounds 1; [IO.File]::Delete($asked); Invoke-Rounds 6
+    Assert-That (-not [IO.File]::Exists($asked) -and $null -eq $script:Yum['UpdatesBg']) 'Switched off, YUMRAM asks for no updates by itself, and no old number stays next to Updates.'
+    $script:Yum.Config['UpdatesAutoCheck']=$true; Invoke-Rounds 2; Assert-That ([IO.File]::Exists($asked)) 'Switched on again, it asks again.'
+
     # Who can install at all: the automatic run above, and the functions behind the page's buttons.
     $by=New-Object Collections.Generic.List[string]
     foreach($f in @(Get-ChildItem -LiteralPath (Join-Path $repo 'Core'),(Join-Path $repo 'UI'),(Join-Path $repo 'App') -Filter *.ps1 -Recurse)){

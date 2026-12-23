@@ -28,7 +28,7 @@ try{
     for($i=0;$i -lt 6;$i++){ $sh.Nav.SelectedIndex=$i; Assert-That ($sh.Pages.SelectedIndex -eq $i) "The list opens page $i." }
     Assert-That (@($sh.Pages.ItemContainerStyle.Setters | Where-Object { $_.Property.Name -eq 'Visibility' -and [string]$_.Value -eq 'Collapsed' }).Count -eq 1) 'The old tab headers are hidden (the list on the left is the only navigation).'
     # Where things live now.
-    $expect=@{UpdateCheckEnabled='General';ElevationMode='General';GlobalHotkey='General';ThemeList='Appearance';MinimumAvailable='Memory';Mode='Memory';CpuBalanceEnabled='CPU and gaming';GamePowerMode='CPU and gaming';EnableOnlineResearch='Privacy and data';CommunityShareResults='Privacy and data';CommunityLastShared='Privacy and data';TelemetryInterval='Advanced';CleanInterval='Advanced';CpuSystemPercent='Advanced';SafePressure='Advanced'}
+    $expect=@{UpdateCheckEnabled='General';ElevationMode='General';GlobalHotkey='General';ThemeList='Appearance';MinimumAvailable='Memory';Mode='Memory';CpuBalanceEnabled='CPU and gaming';GamePowerMode='CPU and gaming';EnableOnlineResearch='Privacy and data';UpdatesAutoCheck='Privacy and data';CommunityShareResults='Privacy and data';CommunityLastShared='Privacy and data';TelemetryInterval='Advanced';CleanInterval='Advanced';CpuSystemPercent='Advanced';SafePressure='Advanced'}
     foreach($k in $expect.Keys){ $p=Get-YumSettingsPageOf ($w.FindName($k)); Assert-That ($null -ne $p -and [string]$p.Header -eq $expect[$k]) ("{0} is on {1}, expected {2}" -f $k,$(if($p){$p.Header}else{'nothing'}),$expect[$k]) }
     # Every visible setting can be found by search.
     $idx=@($sh.Index); Assert-That ($idx.Count -ge 40) ('Search index: '+$idx.Count)
@@ -89,6 +89,7 @@ try{
     $info=[string]$a.FindName('SupportInfo').Text
     Assert-That ($info -match [regex]::Escape([string]$script:Yum.Config.Version) -and $info -match 'Windows (10|11)' -and $info -match 'PowerShell 5\.1' -and $info -match 'administrator') ('This copy: '+$info)
     Assert-That (-not ($env:USERNAME -and $info -match [regex]::Escape('\'+$env:USERNAME+'\')) -and $info -notmatch [regex]::Escape([string]$env:COMPUTERNAME)) 'No user name or PC name in the support details.'
+    $script:Yum.Config['UpdatesAutoCheck']=$false; Assert-That ((Get-YumAboutPrivacyText) -match 'looking for program and driver updates off') 'Privacy shows the switch for program and driver updates.'; $script:Yum.Config['UpdatesAutoCheck']=$true
     $script:Yum.Config['EnableOnlineResearch']=$false; Assert-That ((Get-YumAboutPrivacyText) -match 'looking up unknown programs online off') 'Privacy shows the switches as set now.'
     $script:Yum.Config['EnableOnlineResearch']=$true;  Assert-That ((Get-YumAboutPrivacyText) -match 'looking up unknown programs online on' -and (Get-YumAboutPrivacyText) -match 'update checks (on \((with the weekly game tips file|game tips file off)\)|off)  •' -and (Get-YumAboutPrivacyText) -match 'sharing your game results (on|off)\.' -and (Get-YumAboutPrivacyText) -notmatch 'benchmark|how your games run') 'Each purpose separately: the game tips file with the update check, and sharing your own (one switch, 5.28.9).'
     $ax=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\About.xaml'))

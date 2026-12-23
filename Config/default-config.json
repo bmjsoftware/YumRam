@@ -381,6 +381,7 @@
   "GlobalHotkey": "Ctrl+Alt+R",
   "UpdateCheckEnabled": true,
   "UpdateAutoInstall": true,
+  "UpdatesAutoCheck": true,
   "AppAutoUpdate": false,
   "StartHiddenOnce": false,
   "UpdateRepository": "bmjsoftware/YumRam",

@@ -287,7 +287,7 @@ PromiseHostsTest | UI/Xaml/GameLaunches.xaml | Your launcher is never changed.
 no promise | UI/Xaml/Intelligence.xaml | Nothing is being checked right now.
 LookRemovesNothingTest [Leftovers of removed programs] | UI/Xaml/Leftovers.xaml | Nothing is removed until you choose.
 UninstallerTest | UI/Xaml/Leftovers.xaml | double-click one to put it back.
-IdentifyOfflineTest [With the online switch off, identifying programs never starts winget.] | UI/Xaml/MainWindow.xaml | It goes online only if "Look up unknown programs online" is on.
+IdentifyOfflineTest [Identifying programs never starts winget or any other program] | UI/Xaml/MainWindow.xaml | It goes online only if "Look up unknown programs online" is on.
 PromiseTrimTest,Release58CpuBalanceTest | UI/Xaml/MainWindow.xaml | It is protected while it runs.
 GameDetectionOffTest | UI/Xaml/MainWindow.xaml | Never trim the active game
 ScanChangesNothingTest [Identifying programs only reads: nothing is changed or removed.] | UI/Xaml/MainWindow.xaml | Nothing is changed or removed.
@@ -315,6 +315,8 @@ DataPlacesTest [YUMRAM keeps its data in the YUMRAM folder, the VPN in ProgramDa
 Release58CpuBalanceTest | UI/Xaml/Settings.xaml | The app you are using, your game, Windows and services are never touched.
 PromiseHostsTest | UI/Xaml/Settings.xaml | The privacy policy lists every one, what it contacts and what is sent.
 VirusTotalTest | UI/Xaml/Settings.xaml | Then, after each scan, YUMRAM sends only the SHA-256 fingerprint of up to 8 flagged files (never the file, its name or its path) and takes off the list the ones about 70 antivirus engines all call clean.
+UpdatesAskFirstTest [Looking for updates installs nothing.] | UI/Xaml/Settings.xaml | This check itself installs nothing.
+UpdatesAskFirstTest [Switched off, YUMRAM asks for no updates by itself] | UI/Xaml/Settings.xaml | When off, YUMRAM asks only when you open Updates or Health check.
 PromisesKeptTest | UI/Xaml/Settings.xaml | They are asked to close, never killed.
 no promise | UI/Xaml/Settings.xaml | What goes online, local data
 OneShareSwitchTest,CommunityGamesTest | UI/Xaml/Settings.xaml | When you tick it, YUMRAM shows the exact text first; once you say yes, new results are sent by themselves after each game, privately to the YUMRAM results server, and only combined numbers from 3 or more PCs are ever published.
