@@ -22,7 +22,7 @@ function Convert-Qa($Records){
     $n=@{}; foreach($r in $Records){
         $g={ param($p) if($null -ne $r.PSObject.Properties[$p]){ [string]$r.$p }else{ '' } }
         $key='{0}|{1}|{2}' -f (& $g 'Source'),(& $g 'Name'),(& $g 'Path'); $n[$key]=1+[int]$n[$key]
-        $o=[pscustomobject]@{Key=('{0}#{1}' -f $key,$n[$key]);Name=(& $g 'Name');Source=(& $g 'Source');Risk=(& $g 'Risk');Category=(& $g 'Category');Placement=(& $g 'Placement');ActionLane=(& $g 'ActionLane');Advice=(& $g 'Advice');Label='';Panel='';Maker=(& $g 'Publisher')}
+        $o=[pscustomobject]@{Key=('{0}#{1}' -f $key,$n[$key]);Name=(& $g 'Name');Source=(& $g 'Source');Risk=(& $g 'Risk');Category=(& $g 'Category');Placement=(& $g 'Placement');ActionLane=(& $g 'ActionLane');Advice=(& $g 'Advice');Label='';Panel='';Maker=(& $g 'Publisher');Why=(& $g 'Reason')}
         $o.Label=Get-Pill $o; $o.Panel=[string](Get-YumRecordAdvice -Record $r).Label; $o
     }
 }
@@ -70,8 +70,14 @@ function Write-Rest([object[]]$Recs,[object[]]$Shown,[string]$When){
     Write-Qa ('MICROSOFT {0}, {1}: "Turn off is fine" for {2} items made by Microsoft or services without a known maker' -f $QaVer,$When,$fine.Count); if($Judge){ foreach($n in $fine){ Write-Qa ('    FINE: {0}' -f $n) }; $ok=(-not $fine.Count); Write-Qa ('{0} MICROSOFT-FINE {1}, {2}' -f $(if($ok){'PASS'}else{'FAIL'}),$QaVer,$When); if(-not $ok){ $script:QaBad=$true } }
     foreach($s in @($Shown | Where-Object { $_.Source -eq 'Startup' })){ Write-Qa ('    START-UP {0}, {1}: "{2}" says "{3}"' -f $QaVer,$When,$s.Name,$s.Label) }
     if($Judge){   # "Keep" may not rest on something a program writes about itself (D-047, addendum 2)
-        $q=@($Shown | Where-Object { $_.Source -eq 'Startup' -and $_.Name -match '^QA ' }); $no=@($q | Where-Object { ($_.Name -notin 'QA Windows','QA Git','QA Signed' -and $_.Label -ne 'Careful') -or ($_.Name -in 'QA Git','QA Signed' -and $_.Label -notin 'Careful','Your call') } | ForEach-Object { '{0} "{1}"' -f $_.Name,$_.Label }); $k=@($q | Where-Object { $_.Name -eq 'QA Windows' } | ForEach-Object { $_.Label })
-        $ok=($q.Count -eq 8 -and -not $no.Count -and $k[0] -eq 'Keep'); Write-Qa ('{0} START-UP-OWN-WORD {1}, {2}: {3} of 8 entries found; a program of Windows says "{4}"; wrong (not identified must say "Careful"): {5}' -f $(if($ok){'PASS'}else{'FAIL'}),$QaVer,$When,$q.Count,$k[0],($no -join ', ')); if(-not $ok){ $script:QaBad=$true }
+        $q=@($Shown | Where-Object { $_.Source -eq 'Startup' -and $_.Name -match '^QA ' }); $no=@($q | Where-Object { ($_.Name -notin 'QA Windows','QA Git','QA Signed','QA Security Signed' -and $_.Label -ne 'Careful') -or ($_.Name -in 'QA Git','QA Signed' -and $_.Label -notin 'Careful','Your call') } | ForEach-Object { '{0} "{1}"' -f $_.Name,$_.Label }); $k=@($q | Where-Object { $_.Name -eq 'QA Windows' } | ForEach-Object { $_.Label })
+        $ok=($q.Count -eq 9 -and -not $no.Count -and $k[0] -eq 'Keep'); Write-Qa ('{0} START-UP-OWN-WORD {1}, {2}: {3} of 9 entries found; a program of Windows says "{4}"; wrong (not identified must say "Careful"): {5}' -f $(if($ok){'PASS'}else{'FAIL'}),$QaVer,$When,$q.Count,$k[0],($no -join ', ')); if(-not $ok){ $script:QaBad=$true }
+        # the cases made for D-047 addendum 4: "Keep" only by a name, a folder or their own report
+        foreach($m in @(@('Process','qaplay','Your call'),@('Process','qaown','Careful'),@('Program','QA Game Studio','Your call|Careful'),@('Service','QA Hold Service','Careful'),@('Startup','QA Security Signed','Your call'))){
+            $x=@($Shown | Where-Object { $_.Source -eq $m[0] -and $_.Name -eq $m[1] })[0]; $ok=($null -ne $x -and $x.Label -match ('^('+$m[2]+')$'))
+            Write-Qa ('{0} OWN-WORD-CASE {1}, {2}: {3} "{4}" says "{5}", expected {6}' -f $(if(-not $x){'NO RESULT'}elseif($ok){'PASS'}else{'FAIL'}),$QaVer,$When,$m[0],$m[1],$(if($x){$x.Label}else{'not in the list'}),($m[2] -replace '\|',' or ')); if(-not $ok){ $script:QaBad=$true }
+        }
+        $green=@($Shown | Where-Object { $_.Label -eq 'Turn off is fine' }); Write-Qa ('{0} NOTHING-FINE {1}, {2}: "Turn off is fine" by itself: {3} items {4}' -f $(if($green.Count){'FAIL'}else{'PASS'}),$QaVer,$When,$green.Count,(@($green | Select-Object -First 12 | ForEach-Object { '{0} ({1})' -f $_.Name,$_.Source }) -join ', ')); if($green.Count){ $script:QaBad=$true }
         $s=@($Shown | Where-Object { $_.Source -eq 'Service' -and $_.Name -eq 'QA Own Service' })[0]; $ok=($null -ne $s -and $s.Label -ne 'Keep'); Write-Qa ('{0} SERVICE-OWN-WORD {1}, {2}: an unsigned service with Microsoft''s name in its file says "{3}"' -f $(if($ok){'PASS'}elseif(-not $s){'NO RESULT'}else{'FAIL'}),$QaVer,$When,$(if($s){$s.Label}else{'not in the list'})); if(-not $ok){ $script:QaBad=$true }
     }
 }
@@ -83,12 +89,12 @@ function Compare-Advice([object[]]$Old,[object[]]$New,[string]$What){
     foreach($x in $Old){
         $y=$h[$x.Key]; if($null -eq $y){ continue }; $both++; $bySource[$x.Source]=1+[int]$bySource[$x.Source]
         if($rank[$y.Label] -gt $rank[$x.Label]){ $up++ }; if($rank[$y.Label] -ge $rank[$x.Label]){ continue }
-        $k=$(if($x.Source -eq 'App' -and $x.Key -match '(?i)_(8wekyb3d8bbwe|cw5n1h2txyewy)' -and $x.Label -eq 'Keep' -and $y.Label -eq 'Your call'){'decided: removable app of Microsoft'}elseif($x.Label -eq 'Keep' -and $y.Label -eq 'Your call'){'TO READ: Keep that may have rested on its own word'}else{'NOT DECIDED'})
-        $kinds[$k]=1+[int]$kinds[$k]; $lines+=('    LESS CAREFUL [{0}] {1} ({2}, maker "{3}"): "{4}" -> "{5}"' -f $k,$x.Name,$x.Source,$x.Maker,$x.Label,$y.Label)
+        $k=$(if($x.Source -eq 'App' -and $x.Key -match '(?i)_(8wekyb3d8bbwe|cw5n1h2txyewy)' -and $x.Label -eq 'Keep' -and $y.Label -eq 'Your call'){'decided: removable app of Microsoft'}elseif($x.Label -eq 'Keep' -and $y.Label -eq 'Your call' -and ($x.Source -eq 'Startup' -or $x.Why -match '(?i)cannot be stopped|game|gaming|foreground application' -or $x.Category -match '(?i)game' -or $x.Name -match '(?i)game|steam')){'decided (b): Keep only by its own word'}else{'NOT DECIDED'})
+        $kinds[$k]=1+[int]$kinds[$k]; $lines+=('    LESS CAREFUL [{0}] {1} ({2}, maker "{3}"): "{4}" -> "{5}"; 5.29.0 said: {6}' -f $k,$x.Name,$x.Source,$x.Maker,$x.Label,$y.Label,$x.Why)
     }
     Write-Qa ('ADVICE {0}: {1} cases in both versions ({2}); more careful {3}, less careful {4} ({5})' -f $What,$both,((@($bySource.GetEnumerator() | Sort-Object Name | ForEach-Object { '{0} {1}' -f $_.Key,$_.Value })) -join ', '),$up,$lines.Count,((@($kinds.GetEnumerator() | ForEach-Object { '{0}: {1}' -f $_.Key,$_.Value })) -join '; '))
     foreach($l in @($lines | Sort-Object)){ Write-Qa $l }
-    $open=[int]$kinds['NOT DECIDED']+[int]$kinds['TO READ: Keep that may have rested on its own word']
+    $open=[int]$kinds['NOT DECIDED']
     Write-Qa ('{0} ADVICE-DIRECTION {1}: {2} less careful outside the decided list' -f $(if($both -lt 100){'NO RESULT'}elseif($open){'FAIL'}else{'PASS'}),$What,$open); if($open -or $both -lt 100){ $script:QaBad=$true }
 }
 

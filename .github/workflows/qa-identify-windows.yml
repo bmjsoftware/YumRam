@@ -40,7 +40,7 @@ jobs:
         shell: powershell
         run: |
           $k='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; if(-not (Test-Path $k)){ New-Item $k -Force | Out-Null }
-          foreach($e in @(@('QA Sean','C:\Qa\Sean\tool.exe'),@('QA Folder','C:\Qa\Windows\tool.exe'),@('QA Security','C:\Qa\tool.exe'),@('QA Plain','C:\Qa\tool.exe'),@('QA Runner','C:\Windows\System32\cmd.exe /c C:\Qa\tool.exe'),@('QA Windows','C:\Windows\System32\notepad.exe'),@('QA Git','"C:\Program Files\Git\git-cmd.exe"'),@('QA Signed','"C:\Program Files\nodejs\node.exe"'))){ New-ItemProperty -Path $k -Name $e[0] -Value $e[1] -PropertyType String -Force | Out-Null }
+          foreach($e in @(@('QA Sean','C:\Qa\Sean\tool.exe'),@('QA Folder','C:\Qa\Windows\tool.exe'),@('QA Security','C:\Qa\tool.exe'),@('QA Plain','C:\Qa\tool.exe'),@('QA Runner','C:\Windows\System32\cmd.exe /c C:\Qa\tool.exe'),@('QA Windows','C:\Windows\System32\notepad.exe'),@('QA Git','"C:\Program Files\Git\git-cmd.exe"'),@('QA Signed','"C:\Program Files\nodejs\node.exe"'),@('QA Security Signed','"C:\Program Files\nodejs\node.exe"'))){ New-ItemProperty -Path $k -Name $e[0] -Value $e[1] -PropertyType String -Force | Out-Null }
       - name: A service of somebody else that writes Microsoft's name into its own file (not signed, does nothing)
         shell: powershell
         run: |
@@ -48,11 +48,34 @@ jobs:
           $f="$env:SystemRoot\System32\qaownservice.exe"; Add-Type -TypeDefinition $src -ReferencedAssemblies System.ServiceProcess -OutputAssembly $f -OutputType ConsoleApplication
           New-Service -Name QaOwnService -DisplayName 'QA Own Service' -BinaryPathName $f -StartupType Manual | Out-Null; Start-Service QaOwnService
           Write-Host ('[{0:HH:mm:ss}] QA Own Service: {1}, maker in its file "{2}", signature {3}' -f (Get-Date),(Get-Service QaOwnService).Status,(Get-Item $f).VersionInfo.CompanyName,(Get-AuthenticodeSignature $f).Status)
+      - name: Programs, a service and an installed program that look like more than they can show (they do nothing)
+        shell: powershell
+        run: |
+          $node=@('C:\Program Files\nodejs\node.exe',(Get-Command node.exe -ErrorAction SilentlyContinue).Source | Where-Object { $_ -and (Test-Path $_) })[0]
+          foreach($e in @(@('C:\Games\QaPlay','qaplay'),@('C:\Qa\front','qafront'),@('C:\Qa\control','qacontrol'))){
+            New-Item -ItemType Directory $e[0] -Force | Out-Null; $f=Join-Path $e[0] ($e[1]+'.exe'); Copy-Item $node $f -Force
+            Start-Process -FilePath $f -ArgumentList '-e','"const b=Buffer.alloc(3e8,1);setInterval(()=>{b[0]=1},60000)"' -WindowStyle Hidden
+          }
+          New-Item -ItemType Directory 'C:\Games\QaOwn' -Force | Out-Null
+          Add-Type -TypeDefinition 'public class QaIdle{public static void Main(){System.Threading.Thread.Sleep(-1);}}' -OutputAssembly 'C:\Games\QaOwn\qaown.exe' -OutputType ConsoleApplication; Start-Process 'C:\Games\QaOwn\qaown.exe' -WindowStyle Hidden
+          $src='using System.ServiceProcess;public class QaHold:ServiceBase{public QaHold(){ServiceName="QaHoldService";CanStop=false;}public static void Main(){ServiceBase.Run(new QaHold());}}'
+          New-Item -ItemType Directory 'C:\Program Files\QaHold' -Force | Out-Null; $f='C:\Program Files\QaHold\qahold.exe'; Add-Type -TypeDefinition $src -ReferencedAssemblies System.ServiceProcess -OutputAssembly $f -OutputType ConsoleApplication
+          New-Service -Name QaHoldService -DisplayName 'QA Hold Service' -BinaryPathName ('"'+$f+'"') -StartupType Manual | Out-Null; Start-Service QaHoldService
+          $k='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\QaGameStudio'; New-Item $k -Force | Out-Null; foreach($v in @(@('DisplayName','QA Game Studio'),@('Publisher','QA test'),@('DisplayVersion','1.0'),@('InstallLocation','C:\Games\QaOwn'),@('UninstallString','C:\Games\QaOwn\qaown.exe'))){ New-ItemProperty $k -Name $v[0] -Value $v[1] -Force | Out-Null }
+          Start-Sleep 5; foreach($p in Get-Process qaplay,qafront,qacontrol,qaown,qahold -ErrorAction SilentlyContinue){ Write-Host ('[{0:HH:mm:ss}] runs: {1}, {2:N0} MB, signature {3}' -f (Get-Date),$p.ProcessName,($p.WorkingSet64/1MB),(Get-AuthenticodeSignature $p.Path).Status) }
+          Write-Host ('[{0:HH:mm:ss}] QA Hold Service: {1}, can be stopped: {2}' -f (Get-Date),(Get-Service QaHoldService).Status,(Get-Service QaHoldService).CanStop)
       - name: Which services, both versions
         shell: powershell
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app290" -QaVer '5.29.0'; $a=$LASTEXITCODE
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer '33ec706' -Judge; $b=$LASTEXITCODE
+          if($a -or $b){ exit 1 }
+      - name: Automatic care leaves the same programs alone, both versions
+        if: success() || failure()
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/CareSkips.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app290" -QaVer '5.29.0'; $a=$LASTEXITCODE
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/CareSkips.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer 'new'; $b=$LASTEXITCODE
           if($a -or $b){ exit 1 }
       - name: The list without administrator rights
         if: success() || failure()
