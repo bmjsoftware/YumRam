@@ -1,0 +1,37 @@
+# 5.29.3: after a reconnect or a repair, YUMRAM notices the VPN server's answer, however near the server is.
+# No secrets, read-only rights, no outside VPN service. Only text results are kept.
+name: vpn-reconnect-5293
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'pr/check-vpn-reconnect' ]
+  pull_request:
+    branches: [ main ]
+    paths: [ 'Core/VpnTunnel.cs', 'Core/YumTunnel.exe', 'Core/WireGuard.ps1', 'Core/Admin/VpnAdmin.ps1', 'Tests/Ci/VpnReconnect5293.ps1', '.github/workflows/vpn-reconnect-5293.yml' ]
+permissions:
+  contents: read
+jobs:
+  vpn-reconnect:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reconnect again and again, with the server nearer and farther
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\VpnReconnect5293.ps1 -Out "$env:RUNNER_TEMP\reconnect"
+          exit $LASTEXITCODE
+      - name: Keep the text result (14 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vpn-reconnect-${{ matrix.os }}
+          retention-days: 14
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/reconnect/result.txt
