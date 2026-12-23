@@ -179,7 +179,7 @@ Assert-That ((& $label $x) -eq 'Your call') ('A program in the Windows folder th
 # The Azure Guest Agent: another name is shown, but the file is signed by Microsoft (QA, 23 Dec).
 $proofWas=${function:Get-YumFileProof}
 try{
-    foreach($c in @(@('Valid','Microsoft Corporation','Your call'),@('NotSigned','Microsoft Corporation','Turn off is fine'),@('Valid','Microsofter Ltd','Turn off is fine'),@('','','Turn off is fine'))){
+    foreach($c in @(@('Valid','Microsoft Corporation','Your call'),@('NotSigned','Microsoft Corporation','Your call'),@('Valid','Microsofter Ltd','Your call'),@('','','Your call'))){
         $script:madeProof=[pscustomobject]@{Status=$c[0];By=$c[1]}; Set-Item function:script:Get-YumFileProof -Value { param([string]$Path) if($Path -ne 'D:\agent\agent.exe'){ throw "asked about $Path" }; $script:madeProof }
         foreach($src in 'Service','Process'){
             $x=[pscustomobject]@{Name='agent';Source=$src;Publisher='Agent';Risk='Candidate';Category='Identified Applications';Path='"D:\agent\agent.exe" -run'}; $new=& $copy $x
@@ -190,14 +190,14 @@ try{
         }
     }
 }finally{ Set-Item function:script:Get-YumFileProof -Value $proofWas }
-foreach($c in @(@('Service','Microsoft Corporation','Candidate',$false,'Your call'),@('Process','Microsoft Corporation','Safe to Manage',$false,'Your call'),@('Service','Unknown','Candidate',$false,'Your call'),@('Process','Unknown','Candidate',$false,'Turn off is fine'),
-    @('Service','Somebody','Candidate',$false,'Turn off is fine'),@('Service','Microsoft Corporation','Candidate',$true,'Turn off is fine'),@('Process','Microsofter Ltd','Candidate',$false,'Turn off is fine'),@('Service','Microsoft Corporation','Protected',$false,'Keep'))){
+foreach($c in @(@('Service','Microsoft Corporation','Candidate',$false,'Your call'),@('Process','Microsoft Corporation','Safe to Manage',$false,'Your call'),@('Service','Unknown','Candidate',$false,'Your call'),@('Process','Unknown','Candidate',$false,'Your call'),
+    @('Service','Somebody','Candidate',$false,'Your call'),@('Service','Microsoft Corporation','Candidate',$true,'Turn off is fine'),@('Process','Microsofter Ltd','Candidate',$false,'Your call'),@('Service','Microsoft Corporation','Protected',$false,'Keep'))){
     $x=[pscustomobject]@{Name='thing';Source=$c[0];Publisher=$c[1];Risk=$c[2];Category='Identified Applications';ManualOverride=$c[3];MicrosoftSigned=$false}; Limit-YumMicrosoftAdvice -Record $x
     Assert-That ((& $label $x) -eq $c[4]) ('{0} from {1}, {2}, chosen by hand {3}: "{4}"' -f $c[0],$c[1],$c[2],$c[3],(& $label $x))
 }
 $old=& $copy $parts['mpssvc']; foreach($x in 'ScanRisk','ScanKeep'){ $old.PSObject.Properties.Remove($x) }
 foreach($x in @(@('Risk','Candidate'),@('Category','Identified Applications'),@('Placement','Identified Applications'),@('ActionLane','Candidate under memory pressure'),@('ResearchStatus','Organized'),@('ManualOverride',$false))){ $old|Add-Member -NotePropertyName $x[0] -NotePropertyValue $x[1] -Force }
-Assert-That ((& $label $old) -eq 'Turn off is fine') 'That is what 5.29.0 saved.'
+Assert-That ([string]$old.Risk -eq 'Candidate' -and (& $label $old) -eq 'Your call') 'That is what 5.29.0 saved; it said "Turn off is fine" then, and never does by itself now.'
 Assert-That (Test-YumSavedAnswersOld -Items @($parts['WinDefend'],$old)) 'A list from 5.29.0 is recognised.'
 Assert-That (-not (Test-YumSavedAnswersOld -Items @($parts['WinDefend'])) -and -not (Test-YumSavedAnswersOld)) 'A list from this version, or none, is not checked again.'
 Assert-That (-not (Test-YumSavedAnswerFits -Record $parts['mpssvc'] -Saved $old)) 'The wrong answer does not replace the "Keep" of the scan.'

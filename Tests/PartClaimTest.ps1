@@ -121,6 +121,7 @@ foreach($c in @(
     @('RobloxPlayerBeta','C:\Users\a\AppData\Local\Roblox\Versions\v1\RobloxPlayerBeta.exe','Roblox Corporation','Valid','Roblox Corporation',$true))){
     $row=& $new; $row.Name=$c[0]; Set-YumScannerKnownApp -Row $row -Name $c[0] -Path $c[1] -Publisher $c[2] -Signature $c[3] -Signer $c[4] -MustShow
     $say=(Get-YumRecordAdvice -Record $row).Label
+    if($c[0] -like 'Roblox*'){ Assert-That ($row.Risk -eq 'Protected' -and $say -eq 'Your call') ('A game from the guide: left alone, but "{0}"' -f $say); continue }   # D-047, addendum 4
     Assert-That (($say -eq 'Keep') -eq $c[5] -and ($row.Risk -eq 'Protected') -eq $c[5]) ('{0} in {1}, {2} "{3}": {4}, {5}' -f $c[0],$c[1],$c[3],$c[4],$row.Risk,$say)
     if(-not $c[5]){ Assert-That ($say -eq 'Careful' -and $row.ClaimUnproven -and $row.AutoResearchEligible -and $row.Reason -match '^Named like .+ nothing shows that it is') ('Said why, and looked up: {0}' -f $row.Reason) }
 }

@@ -1,0 +1,126 @@
+﻿#requires -Version 5.1
+# Copyright (C) 2026 BMJ Software
+# YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
+# 5.29.3 (D-047, addendum 4): "Keep" only for what was checked by something a program can't fake. What said it only by its own word
+# (a game's name or folder, being in front, a service that reports it can't be stopped) says "Your call" when its file is validly
+# signed, else "Careful", each with QA's words (WORDS-YOUR-CALL-QA-v1.md). Only the label: automatic care leaves the same things
+# alone. Made-up records; nothing on this PC is changed.
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+. (Join-Path $root 'App\Bootstrap.ps1'); Initialize-YumConfig
+. (Join-Path $root 'Core\Research.ps1')
+$script:Yum.Config.Logging=$false; $script:Yum.Config['EnableOnlineResearch']=$false
+function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw $Message } }
+$t=@{
+    NoStop='This service tells Windows that it can''t be stopped. Security programs and drivers often do that. Leave it on if you don''t know what it belongs to.'
+    Startup='This starts together with Windows. Turn it off only if you know what it does and don''t need it.'
+    Front='You were using this program when YUMRAM looked. Closing it can lose work you haven''t saved.'
+    Game='By its name or folder, this is a game or belongs to one. Closing it can lose progress you haven''t saved. YUMRAM''s automatic memory care leaves it alone.'
+    GameApp='By its name, this is a game or belongs to one. YUMRAM can''t check that. Keep it if you play it or aren''t sure.'
+    OwnApp='Windows lets you remove this app, but other apps may need it. Keep it if you use it or aren''t sure.'
+    Else='YUMRAM can''t tell whether you need this. Keep it if you use it or aren''t sure what it does.'
+    GameUnsure='By its name or folder, this may be a game. YUMRAM couldn''t check who made it. Leave it alone if you aren''t sure.'
+    NoStopUnsure='This service tells Windows that it can''t be stopped, and YUMRAM couldn''t check who made it. Leave it alone if you don''t know what it belongs to.'
+    Unsure='Not identified yet. Leave it alone until YUMRAM has looked it up, or search the web for it / open its file location to see what it is.'
+}
+$rec={ param([hashtable]$With) $o=[ordered]@{Name='thing';Source='Process';Publisher='Somebody';Path='D:\x\thing.exe';Risk='Review';Category='Apps';Advice='';Reason='';Case='';FileSigned=$null;MicrosoftSigned=$false;ManualOverride=$false}; foreach($k in $With.Keys){ $o[$k]=$With[$k] }; [pscustomobject]$o }
+
+# 1. Each case, its label and its words, also after the page and a look-up have limited it, and after saving.
+$cases=@(
+    @('A service that can''t be stopped, signed',@{Source='Service';Case='NoStop';FileSigned=$true},'Your call','NoStop'),
+    @('The same, not signed',@{Source='Service';Case='NoStop';FileSigned=$false},'Careful','NoStopUnsure'),
+    @('The same, never asked',@{Source='Service';Case='NoStop'},'Careful','NoStopUnsure'),
+    @('An ordinary service',@{Source='Service';FileSigned=$true},'Your call','Else'),
+    @('A start-up entry, signed, with "security" in it',@{Source='Startup';Category='Security';Risk='Protected';StartSigned=$true},'Your call','Startup'),
+    @('The same, not signed',@{Source='Startup';Category='Security';Risk='Protected';StartSigned=$false},'Careful','Unsure'),
+    @('The program in front, signed',@{Risk='Protected';Case='Front';FileSigned=$true},'Your call','Front'),
+    @('The same, not signed',@{Risk='Protected';Case='Front';FileSigned=$false},'Careful','Unsure'),
+    @('A running game, signed',@{Risk='Protected';Category='Games';Case='Game';FileSigned=$true},'Your call','Game'),
+    @('The same, not signed',@{Risk='Protected';Category='Games';Case='Game';FileSigned=$false},'Careful','GameUnsure'),
+    @('A running game a look-up found, signed',@{Risk='Protected';Category='Games / Gaming';FileSigned=$true},'Your call','Game'),
+    @('A running game as 5.29.0 saved it',@{Risk='Protected';Category='Games / Gaming'},'Careful','GameUnsure'),
+    @('An installed game',@{Source='Program';Risk='Protected';Category='Games';Advice='Game'},'Your call','GameApp'),
+    @('A game from the Store',@{Source='App';Path='Valve.Game_1.0_x64__abcdefghjkmnp';Risk='Protected';ScanRisk='Protected';Category='Games'},'Your call','GameApp'),
+    @('An app a look-up calls a game',@{Source='App';Path='Best.Game_1.0_x64__abcdefghjkmnp';Risk='Protected';Category='Games / Gaming'},'Your call','GameApp'),
+    @('Calculator',@{Source='App';Path='Microsoft.WindowsCalculator_1.0_x64__8wekyb3d8bbwe';Publisher='Microsoft Corporation'},'Your call','OwnApp'),
+    @('An ordinary program',@{},'Your call','Else'),
+    @('What said "Turn off is fine"',@{Risk='Candidate'},'Your call','Else'),
+    @('The same, from the list of optional programs',@{Risk='Safe to Manage'},'Your call','Else'),
+    @('An optional extra from the guide',@{Name='AsusSwitch';Advice='YourCall'},'Your call','Else'),
+    @('Not identified',@{Risk='Unknown';Category='Unknown'},'Careful','Unsure')
+)
+$never='(?i)turn(ing)? (it )?off is fine|safe to|works the same without|with your approval|fine to (turn|close|remove)'
+foreach($c in $cases){
+    $x=& $rec $c[1]
+    foreach($when in 'made','limited','limited again','saved'){
+        if($when -like 'limited*'){ Limit-YumMicrosoftAdvice -Record $x }elseif($when -eq 'saved'){ $x=$x | ConvertTo-Json -Depth 4 | ConvertFrom-Json }
+        if($when -eq 'made' -and [string]$x.Source -in 'Startup','App'){ continue }   # these two are settled by Limit-YumMicrosoftAdvice
+        $a=Get-YumRecordAdvice -Record $x
+        Assert-That ($a.Label -eq $c[2] -and $a.Why -ceq $t[$c[3]]) ('{0} ({1}): "{2}", {3}' -f $c[0],$when,$a.Label,$a.Why)
+        Assert-That ($a.Why -notmatch $never) ('{0}: hints that turning it off is fine' -f $c[0])
+        Set-YumAdviceLabel -Records @($x); Assert-That ($x.AdviceLabel -eq $a.Label) ('{0}: the list says "{1}"' -f $c[0],$x.AdviceLabel)
+    }
+}
+$x=& $rec @{Risk='Protected';Case='Game';Category='Games';FileSigned=$false}; Set-YumAdviceLabel -Records @($x); $x.FileSigned=$true; Set-YumAdviceLabel -Records @($x)
+Assert-That ($x.AdviceLabel -eq 'Your call') 'The list follows when the signature has been read.'
+
+# 2. "Keep" stays for what is shown, and for what the person chose; "Turn off is fine" only for a choice.
+foreach($c in @(@(@{Risk='Protected';Category='Protected';Reason='Part of Windows'},'Keep'),@(@{Source='Service';Risk='Protected';Reason='Protected Windows/security service'},'Keep'),@(@{Risk='Protected';Category='Drivers / Hardware';Advice='Keep'},'Keep'),
+    @(@{Risk='Protected';Category='Games / Gaming';ManualOverride=$true},'Keep'),@(@{Risk='Candidate';ManualOverride=$true},'Turn off is fine'),@(@{Risk='Review';ManualOverride=$true},'Your call'))){
+    $x=& $rec $c[0]; Limit-YumMicrosoftAdvice -Record $x; $say=(Get-YumRecordAdvice -Record $x).Label; Assert-That ($say -eq $c[1]) ('{0}: "{1}"' -f (($c[0].GetEnumerator() | ForEach-Object { '{0}={1}' -f $_.Key,$_.Value }) -join ', '),$say)
+}
+$xaml=[IO.File]::ReadAllText((Join-Path $root 'UI\Xaml\Intelligence.xaml'))
+Assert-That ([regex]::Matches($xaml,'TargetName="PillText" Property="Text"').Count -eq 3 -and [regex]::Matches($xaml,'Binding AdviceLabel\}').Count -eq 3) 'The list has no rule of its own; it shows the panel''s answer.'
+
+# 3. What the scan writes down: in front, a game, both, and what is shown to be hardware software.
+foreach($c in @(@('NotSigned','','Foreground application'),@('Valid','Intel Corporation','Driver or hardware component'))){
+    $s=Test-YumScannerProtectedProcess -Name 'tool' -Path 'D:\x\tool.exe' -Company 'Intel Corporation' -ProcessId 5 -ForegroundPid 5 -GamePid 0 -Signature $c[0] -Signer $c[1]
+    Assert-That ($s.Protected -and $s.Reason -eq $c[2]) ('In front, {0}: {1}' -f $c[0],$s.Reason)
+}
+$row={ [pscustomobject]@{Name='voicemeeter';Risk='Protected';Category='Apps';Reason='Foreground application';ClaimUnproven=$false;Case='Front'} }
+$r=& $row; Set-YumScannerKnownApp -Row $r -Name 'voicemeeter' -Path 'D:\x\voicemeeter.exe' -Publisher 'x' -Signature 'NotSigned' -MustShow
+Assert-That ($null -eq $r.PSObject.Properties['Advice'] -and $r.Risk -eq 'Protected') 'In front and only named like VoiceMeeter: no "Keep" from the guide.'
+$r=& $row; Set-YumScannerKnownApp -Row $r -Name 'voicemeeter' -Path 'D:\x\voicemeeter.exe' -Publisher 'x' -Signature 'Valid' -Signer 'Vincent Burel' -MustShow
+Assert-That ($r.Advice -eq 'Keep') 'The real one keeps it.'
+$scan=Invoke-YumNewSystemScan -MaxItems 500 -SkipParentMap -ForegroundPid $PID -KnownGames @()
+$me=@($scan.Records | Where-Object { [string]$_.PID -eq [string]$PID })[0]
+Assert-That ($null -ne $me -and $null -ne $me.PSObject.Properties['Case']) 'Every running program says which case it is.'
+Assert-That ([string]$me.Case -eq '' -and (Get-YumRecordAdvice -Record $me).Label -eq 'Keep') ('A part of Windows in front stays "Keep": {0}' -f (Get-YumRecordAdvice -Record $me).Label)
+$green=@($scan.Records | Where-Object { (Get-YumRecordAdvice -Record $_).Label -eq 'Turn off is fine' }); Assert-That ($green.Count -eq 0) ('Nothing here says "Turn off is fine" by itself: {0}' -f $green.Count)
+$loose=@($scan.Records | Where-Object { [string]$_.Source -eq 'Service' -and [string]$_.Case -eq 'NoStop' -and (Get-YumRecordAdvice -Record $_).Label -notin 'Your call','Careful' }); Assert-That ($loose.Count -eq 0) 'A service that only says it can''t be stopped isn''t "Keep".'
+Assert-That (Test-YumServiceFileSigned -ServiceName 'EventLog' -Path "$env:SystemRoot\System32\svchost.exe -k LocalServiceNetworkRestricted -p") 'A service inside svchost.exe: its own file is looked at.'
+Assert-That (-not (Test-YumServiceFileSigned -ServiceName 'yumram-test-none' -Path "$env:SystemRoot\System32\cmd.exe /c D:\x\a.exe") -and -not (Test-YumServiceFileSigned -ServiceName 'yumram-test-none' -Path '')) 'A service started through cmd.exe, or without a command, shows nothing.'
+
+# 4. A saved "Protected" from a moment in front doesn't come back as a "Keep".
+$now=[pscustomobject]@{Name='notes';Risk='Review';ScanRisk='Review';ScanKeep=$false;ClaimUnproven=$false}
+foreach($c in @(@('Foreground application','',$false),@('Active game','',$false),@('x','Front',$false),@('Driver or hardware component','',$true))){
+    $was=[pscustomobject]@{Risk='Protected';Reason=$c[0];Case=$c[1];ManualOverride=$false}; Assert-That ((Test-YumSavedAnswerFits -Record $now -Saved $was) -eq $c[2]) ('Saved "{0}" {1}' -f $c[0],$c[1])
+    $was.ManualOverride=$true; Assert-That (Test-YumSavedAnswerFits -Record $now -Saved $was) 'What the person chose stays.'
+}
+
+# 5. "What's running".
+foreach($c in @(@('Game',$true,'Your call'),@('Game',$false,'Careful'),@('App',$true,'Your call'),@('App',$false,'Your call'),@('Background',$true,'Your call'),@('Windows',$false,'Keep'),@('Security',$false,'Keep'),@('Hardware',$false,'Keep'),@('Unknown',$true,'Careful'))){
+    $say=(Get-YumKindAdvice -Kind $c[0] -Name 'thing' -Path 'D:\x\thing.exe' -Company 'Somebody' -Signed $c[1]).Label; Assert-That ($say -eq $c[2]) ('What''s running, {0}, signed {1}: "{2}"' -f $c[0],$c[1],$say)
+}
+$say={ param($Kind) (Get-YumProcessExplanation -Name 'thing' -Description 'Thing' -Company 'Somebody' -Path 'D:\x\thing.exe' -Kind $Kind -Protected $false -MemoryMB 10 -Shown 'Yes').Safe }
+Assert-That ((& $say 'App') -ceq 'Only if you know it and don''t need it right now. Save your work first, then close it the normal way.' -and (& $say 'Background') -ceq 'Only if you know what it is. The app it belongs to may stop working properly until it''s started again.') 'Can I close it?'
+
+# 6. The label only: automatic care and Free RAM leave the same programs alone as before (condition a). They look at the running
+#    program itself, never at the list's label.
+$id={ param($Path,$By) [pscustomobject]@{Path=$Path;Company=$By;Publisher=$By;Product='';Signature='Valid'} }
+$proc={ param($Name,[int]$Id=4242) [pscustomobject]@{ProcessName=$Name;Id=$Id} }
+$real=Get-Process -Id $PID
+Assert-That (Test-YumProtectedProcess -Process $real -ForegroundPid $PID -GamePid 0) 'The program in front is left alone.'
+Assert-That (Test-YumProtectedProcess -Process $real -ForegroundPid 0 -GamePid $PID) 'The game being played is left alone.'
+$protWas=${function:Test-YumProtectedProcess}
+try{
+    Set-Item function:script:Test-YumProtectedProcess -Value { $false }   # so that only the game rules answer below
+    foreach($c in @(@('thing','D:\Games\thing.exe'),@('thing','D:\SteamLibrary\steamapps\common\Thing\thing.exe'),@('EADesktop','D:\x\EADesktop.exe'),@(([string](@($script:Yum.Config.KnownGames)[0]) -replace '\.exe$',''),'D:\x\a.exe'))){
+        $cls=Get-YumIntelligenceClassification -Process (& $proc $c[0]) -Identity (& $id $c[1] 'Somebody') -Cpu 0 -MemoryMB 900
+        Assert-That ($cls.Risk -eq 'Protected') ('{0} at {1}: {2}, {3}' -f $c[0],$c[1],$cls.Risk,$cls.Category)
+    }
+}finally{ Set-Item function:script:Test-YumProtectedProcess -Value $protWas }
+foreach($f in 'Core\Safety.ps1','Core\MemoryReclaim.ps1','Core\Intelligence.ps1'){
+    $src=[IO.File]::ReadAllText((Join-Path $root $f)); Assert-That ($src -notmatch 'Get-YumRecordAdvice|Get-YumAdviceCase|Get-YumKindAdvice|AdviceLabel') ('{0} doesn''t read the label.' -f $f)
+}
+Write-Host ('AdviceLabelsTest passed: {0} cases; {1} things on this PC, none "Turn off is fine" by itself.' -f $cases.Count,$scan.Records.Count)

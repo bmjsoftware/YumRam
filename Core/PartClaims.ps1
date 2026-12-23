@@ -189,6 +189,34 @@ function Set-YumMicrosoftSigned {
     if($null -ne $Info -and [string]$Info.Signature -notin '','Unknown'){ $o=[pscustomobject]@{Status=[string]$Info.Signature;By=[string]$Info.Signer} }
     else{ $o=Get-YumFileProof -Path (Get-YumPartPlace -Path ([string]$Record.Path)).Path }
     $Record|Add-Member -NotePropertyName MicrosoftSigned -NotePropertyValue ([bool]($o.Status -eq 'Valid' -and [string]$o.By -match '^Microsoft(?![a-z])')) -Force
+    if($null -eq $Record.PSObject.Properties['FileSigned'] -or $null -eq $Record.FileSigned){ $Record|Add-Member -NotePropertyName FileSigned -NotePropertyValue ([bool]($o.Status -eq 'Valid')) -Force }
+}
+function Test-YumServiceFileSigned {
+    # Is the file of a service validly signed, by whoever? For one inside svchost.exe its own file counts, not Microsoft's; a
+    # service that uses a program of Windows to run something else shows nothing.
+    param([string]$ServiceName,[string]$Path)
+    if([string]::IsNullOrWhiteSpace($Path)){ $Path=Get-YumServiceCommand -ServiceName $ServiceName }
+    if([string]::IsNullOrWhiteSpace($Path) -or (Test-YumRunsSomethingElse -Command $Path)){ return $false }
+    $file=(Get-YumPartPlace -Path $Path).Path
+    if($file -match '\\svchost\.exe$'){ $dll=Get-YumServiceDllPath -ServiceName $ServiceName; if($dll){ $file=$dll } }
+    return [bool]((Get-YumFileProof -Path $file).Status -eq 'Valid')
+}
+function Get-YumAdviceCase {
+    # D-047, addendum 4: things that said "Keep" only by their own word: a name, a folder, what they report about themselves, or being
+    # in front when YUMRAM looked. '' = none of them. It decides the label and its text only; automatic care never reads it.
+    # NoStop: a service that says it can't be stopped. Front: the program in front. Game: a running program that looks like a game.
+    # GameApp: an installed one. OwnApp: an app of Microsoft's that Windows lets people remove. What a person chose by hand stays.
+    param($Record)
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
+    if([bool](& $g 'ManualOverride')){ return '' }
+    $case=[string](& $g 'Case'); $src=[string](& $g 'Source'); $game=([string](& $g 'Category') -match '(?i)game' -or [string](& $g 'Advice') -eq 'Game')
+    if([string](& $g 'Advice') -eq 'Keep' -and -not $game){ return '' }   # the program guide, shown by its signature or place
+    if($src -eq 'Service'){ return $(if($case -eq 'NoStop' -and [string](& $g 'Risk') -ne 'Protected'){'NoStop'}elseif($game){'Service'}else{''}) }
+    if($src -eq 'Process'){ return $(if($case){$case}elseif($game){'Game'}else{''}) }
+    if($src -eq 'Startup'){ return '' }
+    if($game -or $case -eq 'GameApp'){ return 'GameApp' }
+    if($src -eq 'App' -and [string](& $g 'Risk') -ne 'Protected' -and ([string](& $g 'Path') -match '(?i)_(8wekyb3d8bbwe|cw5n1h2txyewy)$' -or [string](& $g 'Publisher') -match '^Microsoft(?![a-z])')){ return 'OwnApp' }
+    return ''
 }
 function Limit-YumMicrosoftAdvice {
     # Q-141 (D-047): what YUMRAM may say about something, whatever a look-up found. What the person chose by hand stays.
@@ -218,6 +246,7 @@ function Limit-YumMicrosoftAdvice {
     }
     elseif($src -eq 'App' -and [string](& $g 'ScanRisk') -ne 'Protected' -and ($risk -eq 'Protected' -or [string](& $g 'Advice') -in 'Keep','Game' -or
         ($risk -in 'Candidate','Safe','Safe to Manage' -and ($microsoft -or $path -match '(?i)_(8wekyb3d8bbwe|cw5n1h2txyewy)$')))){ $say='YourCall' }
+    if($src -eq 'App' -and $say -eq 'YourCall' -and ([string](& $g 'Category') -match '(?i)game' -or [string](& $g 'Advice') -eq 'Game')){ $Record|Add-Member -NotePropertyName Case -NotePropertyValue 'GameApp' -Force }   # its text says so
     if($say){
         $Record.Risk=$(if($say -eq 'Keep'){'Protected'}else{'Review'})
         $Record|Add-Member -NotePropertyName Advice -NotePropertyValue $say -Force
@@ -416,6 +445,8 @@ function Test-YumSavedAnswerFits {
     $g={param($o,[string]$p) if($null -ne $o -and $null -ne $o.PSObject.Properties[$p]){$o.$p}else{$null} }
     if([bool](& $g $Saved 'ManualOverride')){ return $true }
     if([bool](& $g $Record 'ScanKeep') -and [string](& $g $Saved 'Risk') -ne 'Protected'){ return $false }
+    # Saved while the program was in front, or the game being played: that isn't so any more.
+    if([string](& $g $Saved 'Risk') -eq 'Protected' -and [string](& $g $Record 'ScanRisk') -notin '','Protected' -and ([string](& $g $Saved 'Case') -eq 'Front' -or [string](& $g $Saved 'Reason') -match '^(Foreground application|Active game)')){ return $false }
     if(-not [bool](& $g $Record 'ClaimUnproven')){ return $true }
     return ([string](& $g $Saved 'Risk') -ne 'Protected')
 }

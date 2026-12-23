@@ -144,16 +144,10 @@
                   <TextBlock x:Name="PillText" Text="Your call" FontSize="12" FontWeight="SemiBold" Foreground="#7DD3FC"/>
                 </Border>
                 <DataTemplate.Triggers>
-                  <DataTrigger Binding="{Binding Risk}" Value="Candidate"><Setter TargetName="PillText" Property="Text" Value="Turn off is fine"/><Setter TargetName="PillText" Property="Foreground" Value="#4ADE80"/></DataTrigger>
-                  <DataTrigger Binding="{Binding Risk}" Value="Safe"><Setter TargetName="PillText" Property="Text" Value="Turn off is fine"/><Setter TargetName="PillText" Property="Foreground" Value="#4ADE80"/></DataTrigger>
-                  <DataTrigger Binding="{Binding Risk}" Value="Safe to Manage"><Setter TargetName="PillText" Property="Text" Value="Turn off is fine"/><Setter TargetName="PillText" Property="Foreground" Value="#4ADE80"/></DataTrigger>
-                  <DataTrigger Binding="{Binding Advice}" Value="YourCall"><Setter TargetName="PillText" Property="Text" Value="Your call"/><Setter TargetName="PillText" Property="Foreground" Value="#7DD3FC"/></DataTrigger>
-                  <DataTrigger Binding="{Binding Risk}" Value="Protected"><Setter TargetName="PillText" Property="Text" Value="Keep"/><Setter TargetName="PillText" Property="Foreground" Value="#F9A8D4"/></DataTrigger>
-                  <DataTrigger Binding="{Binding Advice}" Value="Keep"><Setter TargetName="PillText" Property="Text" Value="Keep"/><Setter TargetName="PillText" Property="Foreground" Value="#F9A8D4"/></DataTrigger>
-                  <DataTrigger Binding="{Binding Advice}" Value="Game"><Setter TargetName="PillText" Property="Text" Value="Keep"/><Setter TargetName="PillText" Property="Foreground" Value="#F9A8D4"/></DataTrigger>
-                  <DataTrigger Binding="{Binding Category}" Value="Games / Gaming"><Setter TargetName="PillText" Property="Text" Value="Keep"/><Setter TargetName="PillText" Property="Foreground" Value="#F9A8D4"/></DataTrigger>
-                  <DataTrigger Binding="{Binding Category}" Value="Unknown / Quarantine"><Setter TargetName="PillText" Property="Text" Value="Careful"/><Setter TargetName="PillText" Property="Foreground" Value="#F87171"/></DataTrigger>
-                  <DataTrigger Binding="{Binding Risk}" Value="Unknown"><Setter TargetName="PillText" Property="Text" Value="Careful"/><Setter TargetName="PillText" Property="Foreground" Value="#F87171"/></DataTrigger>
+                  <!-- 5.29.3: the same answer as in the panel (Get-YumRecordAdvice); the list used to work it out by itself -->
+                  <DataTrigger Binding="{Binding AdviceLabel}" Value="Turn off is fine"><Setter TargetName="PillText" Property="Text" Value="Turn off is fine"/><Setter TargetName="PillText" Property="Foreground" Value="#4ADE80"/></DataTrigger>
+                  <DataTrigger Binding="{Binding AdviceLabel}" Value="Keep"><Setter TargetName="PillText" Property="Text" Value="Keep"/><Setter TargetName="PillText" Property="Foreground" Value="#F9A8D4"/></DataTrigger>
+                  <DataTrigger Binding="{Binding AdviceLabel}" Value="Careful"><Setter TargetName="PillText" Property="Text" Value="Careful"/><Setter TargetName="PillText" Property="Foreground" Value="#F87171"/></DataTrigger>
                 </DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
             </GridViewColumn>

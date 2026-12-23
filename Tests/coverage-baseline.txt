@@ -158,7 +158,6 @@ Get-YumHealthKnownPath
 Apply-YumManualOrganizationToRecord
 Get-YumCachedExecutableIdentity
 Get-YumExecutableIdentity
-Get-YumIntelligenceClassification
 Get-YumIntelligenceDbKey
 Get-YumIntelligenceDbPath
 Get-YumManualOrganizationPath

@@ -564,7 +564,8 @@ function Update-YumProcessExplanation {
             elseif($c -ge 0.5){'A little: {0} of your whole CPU.' -f $row.CpuText}
             else{'Resting - it is not using the CPU right now.'}
     }
-    try{ $adv=Get-YumKindAdvice -Kind ([string]$row.Kind) -Name ([string]$row.Name) -Path ([string]$row.Path) -Company ([string]$row.Company); $u.ExplainAdviceLabel.Text=$adv.Label; $u.ExplainAdviceLabel.Foreground=Get-YumBrush $adv.Color; $u.ExplainAdviceBadge.BorderBrush=Get-YumBrush $adv.Color }catch{}   # 5.15.2
+    try{ $proof=Get-YumNameProof -Path ([string]$row.Path)   # read in the background; $null = not yet
+        $adv=Get-YumKindAdvice -Kind ([string]$row.Kind) -Name ([string]$row.Name) -Path ([string]$row.Path) -Company ([string]$row.Company) -Signed ($null -ne $proof -and [string]$proof.Status -eq 'Valid'); $u.ExplainAdviceLabel.Text=$adv.Label; $u.ExplainAdviceLabel.Foreground=Get-YumBrush $adv.Color; $u.ExplainAdviceBadge.BorderBrush=Get-YumBrush $adv.Color }catch{}   # 5.15.2
     $u.ExplainSafe.Text=$x.Safe
     try{ Update-YumProcessVramText -State $State -Row $row }catch{}   # 5.15.2: graphics memory + power-saving chip
     $u.ExplainYum.Text=$x.Yumram
@@ -1632,7 +1633,7 @@ function Update-YumIntelligenceSelectionPanel {
     # 5.15.2 (user report: a friend did not know what things were for / which device): plain "what is it for".
     try{ if($null -ne $State['SelectedPurpose']){
         $pp=Get-YumPurpose -Name (& $get $r 'Name') -Path (& $get $r 'Path') -Publisher (& $get $r 'Publisher') -DisplayName (& $get $r 'DisplayName')
-        $State.SelectedPurpose.Text=if($pp.Text){$pp.Text}elseif((& $get $r 'Risk') -eq 'Protected'){'Part of Windows or your hardware. Windows needs it to work normally.'}else{'No description found on this PC. "Search the web" looks for it in your browser.'} } }catch{}
+        $State.SelectedPurpose.Text=if($pp.Text){$pp.Text}elseif((Get-YumRecordAdvice -Record $r).Label -eq 'Keep'){'Part of Windows or your hardware. Windows needs it to work normally.'}else{'No description found on this PC. "Search the web" looks for it in your browser.'} } }catch{}
     if($null -ne $State.SelectedMeta){$State.SelectedMeta.Text=($meta -join '  •  ')}
     # 5.15.2: one clear piece of advice + open file location / look it up online.
     try{
@@ -2657,7 +2658,7 @@ function Start-YumIntelligenceScanAsync {
                                     if($currentSigner -and $savedSigner -and $currentSigner -ne $savedSigner){$identityCompatible=$false}
                                 }catch{}
                                 $keepLess=($null -ne $record.PSObject.Properties['ScanKeep'] -and [bool]$record.ScanKeep -and [string]$savedProfile.Risk -ne 'Protected' -and -not [bool]$savedProfile.ManualOverride)
-                                if($keepLess -and (Get-YumRecordAdvice -Record $savedProfile).Label -ne 'Keep'){ $keepFixed++; if(Test-YumPartOfWindows -Record $record){ $keepWindows++ } }   # Q-140
+                                if($keepLess -and (Get-YumRecordAdvice -Record $savedProfile).Label -ne 'Keep' -and (Get-YumRecordAdvice -Record $record).Label -eq 'Keep'){ $keepFixed++; if(Test-YumPartOfWindows -Record $record){ $keepWindows++ } }   # Q-140
                                 if($identityCompatible -and -not (Test-YumSavedAnswerFits -Record $record -Saved $savedProfile)){$identityCompatible=$false}   # Q-095
                                 if($identityCompatible){try{foreach($field in @('Category','Risk','Placement','ActionLane','Recommendation','ResearchStatus','ResearchComplete','ResearchPerformed','ResearchExhausted','ResearchConfidence','ResearchSources','ResearchLinks','ResearchReason','ResearchErrorState','ResearchStarted','ResearchCompleted','FileHash','SignerThumbprint','IdentityState','IdentityConfidence','UnknownReason','AutoResearchEligible','ManualOverride','ManualOrganizationUpdated')){if($null -ne $savedProfile.PSObject.Properties[$field]){$record|Add-Member -NotePropertyName $field -NotePropertyValue $savedProfile.$field -Force}}}catch{}}
                             }
@@ -2845,6 +2846,7 @@ function Update-YumIntelligenceList {
     $signature=('{0}|{1}|rev={2}|count={3}' -f $filter,$query,$revision,$rows.Count)
     if($signature -ne [string]$State.LastListSignature){
         $selectedKey=''; try{if($null -ne $State.ListView.SelectedItem){$selectedKey=[string]$State.ListView.SelectedItem.Key}}catch{}
+        Set-YumAdviceLabel -Records @($rows)
         $State.ListView.ItemsSource=[object[]]@($rows)
         try{if($State.ContainsKey('ResultCount') -and $null -ne $State.ResultCount){$State.ResultCount.Text=('{0:N0} of {1:N0} items' -f $rows.Count,$all.Count)}}catch{}
         $State.LastListSignature=$signature

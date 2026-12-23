@@ -215,8 +215,8 @@ function Get-YumProcessExplanation {
         'Security'   {'No. It keeps your PC protected.'}
         'Hardware'   {'Better to leave it. Your device''s extra features (lighting, buttons, overlays) may stop until you restart.'}
         'Game'       {'Close it from inside the game so your progress is saved.'}
-        'App'        {'Yes, if you are not using it. Close it normally and save your work first.'}
-        'Background' {'Usually yes, but the app it belongs to may stop working properly until it is started again.'}
+        'App'        {'Only if you know it and don''t need it right now. Save your work first, then close it the normal way.'}
+        'Background' {'Only if you know what it is. The app it belongs to may stop working properly until it''s started again.'}
         default      {'Only if you know what it is.'}
     }
     $yum=if($Protected){'Protected: automatic care and Free RAM now leave it alone, and YUMRAM never closes it.'}else{'When RAM runs low, YUMRAM may ask Windows to move the memory it is not using out of RAM. The program keeps running normally.'}
@@ -232,16 +232,18 @@ function Get-YumProcessExplanation {
 function Get-YumKindAdvice {
     # 5.15.2: the same four answers as Intelligence / Startup (Keep / Turn off is fine / Your call / Careful) for a
     # running program; specific well-known programs (VoiceMeeter, ASUS / HP extras...) use their own advice.
-    param([string]$Kind,[string]$Name,[string]$Path='',[string]$Company='')
+    # D-047, addendum 4: a game says "Your call" when its file is validly signed (-Signed), else "Careful"; nothing says "Turn off is
+    # fine" by itself.
+    param([string]$Kind,[string]$Name,[string]$Path='',[string]$Company='',[bool]$Signed=$false)
     $k=$null;try{ if(Get-Command Get-YumKnownApp -ErrorAction SilentlyContinue){ $k=Get-YumKnownApp -Name $Name -Path $(if((Get-YumPartPlace -Path $Path).Place){$Path}else{''}) -Publisher $Company } }catch{}   # a folder anyone can make says nothing
     if($Kind -eq 'Unknown'){ return [pscustomobject]@{Label='Careful';Color='#F87171'} }
+    if($Kind -eq 'Game' -or ($null -ne $k -and $k.Advice -eq 'Game')){ if($Signed){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC'} }; return [pscustomobject]@{Label='Careful';Color='#F87171'} }
     if($null -ne $k -and $k.Label -notin @('ASUS software','HP software')){
         if($k.Advice -eq 'YourCall'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC'} }
         return [pscustomobject]@{Label='Keep';Color='#F9A8D4'}
     }
     switch($Kind){
-        {$_ -in @('Windows','Security','Hardware','Game')} { return [pscustomobject]@{Label='Keep';Color='#F9A8D4'} }
-        'App' { return [pscustomobject]@{Label='Turn off is fine';Color='#4ADE80'} }
+        {$_ -in @('Windows','Security','Hardware')} { return [pscustomobject]@{Label='Keep';Color='#F9A8D4'} }
         default { return [pscustomobject]@{Label='Your call';Color='#7DD3FC'} }
     }
 }

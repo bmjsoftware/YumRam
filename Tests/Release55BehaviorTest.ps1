@@ -18,7 +18,7 @@ Assert-That ((Get-YumProcessKind -Name 'ghost' -Path '' -Company '' -HasWindow:$
 $x=Get-YumProcessExplanation -Name 'chrome' -Description '' -Company 'Google LLC' -Path 'C:\x\chrome.exe' -Shown 'Yes' -Kind 'App' -Protected $false -MemoryMB 2048 -Count 12 -TotalRamGB 16
 Assert-That ($x.Title -eq 'Google Chrome') 'Friendly title missing.'
 Assert-That ($x.Memory -match '2\.0 GB' -and $x.Memory -match '12 processes' -and $x.Memory -match 'a lot') "Memory sentence wrong: $($x.Memory)"
-Assert-That ($x.Safe -match '^Yes') 'An app should be safe to close.'
+Assert-That ($x.Safe -match '^Only if you know it') 'An app: no plain yes to closing it (D-047, addendum 5).'
 $w=Get-YumProcessExplanation -Name 'csrss' -Description '' -Company '' -Path '' -Kind 'Windows' -Protected $true -MemoryMB 10 -TotalRamGB 16
 Assert-That ($w.Safe -match '^No' -and $w.Yumram -match 'Free RAM now leave it alone, and YUMRAM never closes it') 'Windows processes must say No, and that YUMRAM leaves them alone and never closes them.'
 

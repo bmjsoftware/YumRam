@@ -34,7 +34,7 @@ Assert-That ($row.Risk -eq 'Protected') 'Active-game / foreground protection is 
 # 3. One advice vocabulary everywhere.
 Assert-That ((Get-YumRecordAdvice -Record ([pscustomobject]@{Risk='Unknown';Category='Unknown';Name='x'})).Label -eq 'Careful') 'Unknown -> Careful.'
 Assert-That ((Get-YumRecordAdvice -Record ([pscustomobject]@{Risk='Protected';Category='Windows System';Name='dwm'})).Label -eq 'Keep') 'Protected -> Keep.'
-Assert-That ((Get-YumRecordAdvice -Record ([pscustomobject]@{Risk='Candidate';Category='Apps';Name='foo'})).Label -eq 'Turn off is fine') 'Candidate -> Turn off is fine.'
+Assert-That ((Get-YumRecordAdvice -Record ([pscustomobject]@{Risk='Candidate';Category='Apps';Name='foo'})).Label -eq 'Your call') 'Candidate -> Your call (D-047: "Turn off is fine" never by itself).'
 Assert-That ((Get-YumRecordAdvice -Record ([pscustomobject]@{Risk='Review';Category='Apps';Name='AsusSwitch';Publisher='ASUSTeK'})).Label -eq 'Your call') 'Optional ASUS helper -> Your call.'
 Assert-That ((Get-YumKindAdvice -Kind 'Hardware' -Name 'voicemeeter8x64').Label -eq 'Keep') "What's running: VoiceMeeter -> Keep."
 Assert-That ((Get-YumKindAdvice -Kind 'Background' -Name 'AsusSoftwareManager').Label -eq 'Your call') "What's running: ASUS updater -> Your call."
