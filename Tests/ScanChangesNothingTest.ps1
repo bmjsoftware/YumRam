@@ -49,7 +49,7 @@ foreach($line in 'Stop-Service -Name x','Remove-Item C:\x','sc.exe delete x','(G
 
 # ---- 3
 if($env:GITHUB_ACTIONS -ne 'true'){ Write-Host 'PASS: ScanChangesNothingTest (the real scan runs on GitHub only)'; return }
-. (Join-Path $repo 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false
+. (Join-Path $repo 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false; . (Join-Path $repo 'Core\Research.ps1')   # the look-up, as the page's worker loads it
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('yum-scan-'+[guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($dir); $was=$script:Yum.ConfigDirectory
 function Get-Now {
     $l=New-Object Collections.Generic.List[string]
