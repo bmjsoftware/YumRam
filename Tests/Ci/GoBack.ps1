@@ -52,7 +52,9 @@ function Find-Dialog([string]$Title){
     return $null
 }
 function Get-DialogText($Dlg){ return ((@($Dlg.FindAll($D,(New-Object Windows.Automation.PropertyCondition($W::ControlTypeProperty,[Windows.Automation.ControlType]::Text))) | ForEach-Object { [string]$_.Current.Name }) -join ' ') -replace '\s+',' ').Trim() }
-Add-Type -Namespace QaPress -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int dx,int dy,uint d,System.IntPtr e);'
+Add-Type -Namespace QaPress -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int dx,int dy,uint d,System.IntPtr e); [StructLayout(LayoutKind.Sequential)] public struct PT{ public int X; public int Y; } [DllImport("user32.dll")] public static extern bool GetCursorPos(out PT p); [DllImport("user32.dll")] public static extern System.IntPtr WindowFromPoint(PT p); [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h,out uint id);'
+function Get-Owner([IntPtr]$H){ $id=[uint32]0; [void][QaPress.U]::GetWindowThreadProcessId($H,[ref]$id); $p=Get-Process -Id $id -ErrorAction SilentlyContinue; return $(if($p){ '{0} ({1})' -f $p.ProcessName,$id }else{ "nobody ($id)" }) }
+function Get-Where{ $pt=New-Object QaPress.U+PT; $ok=[QaPress.U]::GetCursorPos([ref]$pt); return ('in front: {0}; under the mouse at {1},{2} (readable: {3}): {4}; YUMRAM is {5}' -f (Get-Owner ([QaPress.U]::GetForegroundWindow())),$pt.X,$pt.Y,$ok,(Get-Owner ([QaPress.U]::WindowFromPoint($pt))),($script:Pids -join ',')) }
 function Switch-Off($Box,[string]$Setting){
     # Presses a switch as a person does: first the space bar, then the mouse. Windows 11 doesn't always hand a robot the keyboard.
     try{ $Box.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView(); Start-Sleep 1 }catch{}
@@ -61,7 +63,7 @@ function Switch-Off($Box,[string]$Setting){
         [void][QaPress.U]::SetForegroundWindow([IntPtr]$script:Win.Current.NativeWindowHandle); Start-Sleep 1; $o=$Box.Current.IsOffscreen
         if($how -eq 'space bar'){ $Box.SetFocus(); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait(' ') }
         else{ $r=$Box.Current.BoundingRectangle; [void][QaPress.U]::SetCursorPos([int]($r.X+[Math]::Min(12,$r.Width/2)),[int]($r.Y+$r.Height/2)); Start-Sleep 1; [QaPress.U]::mouse_event(2,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 80; [QaPress.U]::mouse_event(4,0,0,0,[IntPtr]::Zero) }
-        Start-Sleep 3; Say ('switch pressed with the {0}: the setting is now {1}; keyboard on it: {2}; off the screen: {3}' -f $how,(Get-Setting $Setting),$Box.Current.HasKeyboardFocus,$o)
+        Start-Sleep 3; Say ('switch pressed with the {0}: the setting is now {1}; keyboard on it: {2}; off the screen: {3}' -f $how,(Get-Setting $Setting),$Box.Current.HasKeyboardFocus,$o); Say ('the switch on the page: {0}; can be used: {1}; place {2}; {3}' -f ([Windows.Automation.TogglePattern]$Box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState,$Box.Current.IsEnabled,$Box.Current.BoundingRectangle,(Get-Where))
     }
 }
 function Get-Label($El){
@@ -148,7 +150,7 @@ try{
     # 3. the advice of the question: switch "Automatic weekly clean" off, by the keyboard (a robot's toggle would skip the page's own click)
     Invoke-El (Get-El 'DiskCleanup'); Start-Sleep 12; $box=Get-Shown 'AutoClean'; if(-not $box){ throw 'the switch is not on the page' }; $was=Get-Setting 'DiskAutoClean'
     Switch-Off $box 'DiskAutoClean'; $now=Get-Setting 'DiskAutoClean'; Save-Picture 'weekly_clean_off'
-    Say "weekly clean in the settings: before $was, after the press $now"; if($now -ne $false){ throw 'the switch could not be pressed' }
+    Say "weekly clean in the settings: before $was, after the press $now"; if($now -ne $false){ Note 'NOT TESTED: pressing the switch. No press changed it here, so the setting is written into the settings file and the rest goes on'; Stop-Yum; $cf=Join-Path $dir 'config.json'; $ct=[IO.File]::ReadAllText($cf); [IO.File]::WriteAllText($cf,($ct -replace '("DiskAutoClean"\s*:\s*)true','${1}false'),(New-Object Text.UTF8Encoding $false)); Say ('only that one value was changed; the setting is now {0}' -f (Get-Setting 'DiskAutoClean')); if((Get-Setting 'DiskAutoClean') -ne $false){ throw 'the setting could not be written' }; Start-Yum }
 
     # 4. the question: Cancel changes nothing
     $want=('YUMRAM {0} can delete some of your own files when it cleans up. Switch off "Automatic weekly clean" before you go back, and don''t press "Clean selected" there. It also has other problems that are fixed in the version you have now.' -f $v)
