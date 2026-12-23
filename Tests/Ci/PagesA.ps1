@@ -103,6 +103,7 @@ function Test-Shred([string]$Ver){
 # ---- START: an updater as a start-up entry, and one as a task that also runs every day (a signed program under another name)
 $node=@('C:\Program Files\nodejs\node.exe',(Get-Command node.exe -ErrorAction SilentlyContinue).Source | Where-Object { $_ -and (Test-Path $_) })[0]
 $upd='C:\Qa\upd\qaupdater.exe'; Copy-Item -LiteralPath $node -Destination $upd -Force
+if(-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run')){ New-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Force | Out-Null }   # a fresh Server 2025 has no such key
 New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'QA Tool Updater' -Value ('"{0}" --version' -f $upd) -PropertyType String -Force | Out-Null
 Register-ScheduledTask -TaskName 'QA Task Updater' -Action (New-ScheduledTaskAction -Execute $upd -Argument '--version') -Trigger @((New-ScheduledTaskTrigger -AtLogOn),(New-ScheduledTaskTrigger -Daily -At '3am')) -Force | Out-Null
 function Test-Start([string]$Ver){
