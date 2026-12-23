@@ -8,6 +8,8 @@
 #   control 1  the relay sees that text when it is sent past the VPN (so it would be noticed)
 #   control 2  the server really got it: its count of received bytes grows by at least as much as was sent
 #   checked    the text is in none of the packets on the way, and every packet is one of WireGuard's four kinds
+#   address    at the VPN server, what comes out of the VPN is read: whose address is on it, the VPN's or this PC's own?
+#              (What a website sees after that is the server's own address; this test has no website on the internet.)
 # What this does not show: that the encryption can't be broken. That rests on WireGuard's driver, whose signature YUMRAM checks.
 # No key and no address is ever printed.
 param([Parameter(Mandatory=$true)][string]$Out)
@@ -69,7 +71,7 @@ Remove-YumVpnStaging -Job $j1.Job; Remove-YumVpnStaging -Job $j2.Job
 "ADD names $($j1.Name) $($j2.Name); server ok=$($r1.Ok) $(@($r1.Errors) -join ' '); client ok=$($r2.Ok) $(@($r2.Errors) -join ' ')"
 '@,(New-Object Text.UTF8Encoding $true))
 $text='YUMRAM-TEST-'+[guid]::NewGuid().ToString('N')+'-can-somebody-read-this'; $say=[Text.Encoding]::ASCII.GetBytes(($text+' ')*8); $mark=[Text.Encoding]::ASCII.GetBytes($text); $plain=[Text.Encoding]::ASCII.GetBytes('can-somebody-read-this')
-$u=$null
+$u=$null; $raw=$null
 try{
     Say ('Machine: {0}' -f (Get-CimInstance Win32_OperatingSystem).Caption)
     [YumRelay]::Start($free[0]); $relay=[YumRelay]::Port
@@ -86,9 +88,19 @@ try{
     Start-Sleep 18   # the relay took that packet for the client; the next keep-alive puts this right
     $null=[YumRelay]::Take(); $rx0=[long](Get-State $srv).RxBytes
 
+    # what comes out at the VPN server: a socket of Windows' own that reads every packet arriving at the server's end
+    $own=@([Net.Dns]::GetHostAddresses([Net.Dns]::GetHostName()) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | ForEach-Object { [string]$_ } | Where-Object { $_ -notlike '10.78.*' -and $_ -ne '127.0.0.1' })
+    [void](New-NetFirewallRule -Name 'yum-enc-read' -DisplayName 'yum-enc-read' -Direction Inbound -Action Allow -Program (Get-Process -Id $PID).Path -Profile Any)
+    $raw=New-Object Net.Sockets.Socket ([Net.Sockets.AddressFamily]::InterNetwork),([Net.Sockets.SocketType]::Raw),([Net.Sockets.ProtocolType]::IP); $raw.Bind((New-Object Net.IPEndPoint ([Net.IPAddress]::Parse('10.78.2.1')),0)); $raw.ReceiveBufferSize=4MB
+    [void]$raw.IOControl([Net.Sockets.IOControlCode]::ReceiveAll,[byte[]](1,0,0,0),$null)
+
     # through the VPN: 300 packets with the text in them
     $to=New-Object Net.IPEndPoint ([Net.IPAddress]::Parse('203.0.113.99')),4500; $sum=0; for($i=0;$i -lt 300;$i++){ $sum+=$u.Send($say,$say.Length,$to); if($i % 20 -eq 0){ Start-Sleep -Milliseconds 100 } }
     $rx1=$rx0; for($i=0;$i -lt 15 -and $rx1-$rx0 -lt $sum;$i++){ Start-Sleep 2; $rx1=[long](Get-State $srv).RxBytes }
+    $from=@{}; $buf=New-Object byte[] 65535; while($raw.Available -gt 0){ $k=$raw.Receive($buf); if($k -gt 28 -and (($buf[16..19]) -join '.') -eq '203.0.113.99'){ $a=(($buf[12..15]) -join '.'); $from[$a]=1+[int]$from[$a] } }; $raw.Close()
+    $n1=[int]$from['10.78.1.2']; $n2=0; foreach($a in $from.Keys){ if($a -ne '10.78.1.2'){ $n2+=$from[$a] } }
+    Check ($n1 -ge 100) 'control: at the VPN server, what comes out can be read' ('{0} packets' -f ($n1+$n2))
+    Check ($own.Count -gt 0 -and $n1 -ge 100 -and $n2 -eq 0) 'What comes out of the VPN carries the VPN address, not the address of this PC' ('the VPN address on {0}, any other address on {1}' -f $n1,$n2)
     $way=[YumRelay]::Take(); $big=@($way | Where-Object { $_.Length -ge $say.Length }).Count
     Check ($rx1-$rx0 -ge $sum) 'control: the VPN server got what was sent' ('{0} bytes sent, its count grew by {1}' -f $sum,($rx1-$rx0))
     Check ($big -ge 270) 'control: the packets went over the relay' ('{0} packets, {1} of them as big as the text' -f $way.Count,$big)
@@ -101,6 +113,7 @@ try{
     Check ($t -gt 50000 -and $top -lt 1.5 -and $topText -gt 3) 'The content looks like noise, not like text' ('most common byte {0:N2} % of {1} bytes; in the text itself {2:N1} %' -f $top,$t,$topText)
 }catch{ Check $false 'the test ran to its end' $_.Exception.Message }
 finally{
+    if($raw){ $raw.Close() }; Remove-NetFirewallRule -Name 'yum-enc-read' -ErrorAction SilentlyContinue
     if($u){ $u.Close() }; foreach($x in $cli,$srv){ Stop-Service -Name ('YumTunnel$'+$x) -Force -ErrorAction SilentlyContinue }
     try{ [YumRelay]::Stop() }catch{}
     foreach($f in @($add)+@([IO.Directory]::GetFiles($Out,'*.conf'))){ try{ [IO.File]::Delete($f) }catch{} }
