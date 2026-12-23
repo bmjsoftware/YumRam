@@ -38,7 +38,13 @@ if($Step -eq 'page'){
         $script:Asked++
         & $script:RealStart -Name $Name -Parameters $Parameters }
     function Set-Phase([string]$P){ $script:Phase=$P; $script:Since=Get-Date }
-    function Push-Big($St){ $script:Pressed.Add([string]$St.Ui.BigPowerText.Text); $St.Ui.BigPower.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+    function Push-Big($St){
+        # The location as a person picks it. Without that and with nothing connected, the button acts on the first one in the list, the
+        # free VPN, and asks about its terms. This test never answers that question, so it stops when the button is for anything else.
+        $pl=$St.Ui.Place; foreach($x in @($pl.ItemsSource)){ if([string]$x -match 'Test VPN'){ $pl.SelectedItem=$x } }
+        if([string]$pl.SelectedItem -notmatch 'Test VPN'){ throw ('the location is not the test VPN; to choose: '+(@($pl.ItemsSource) -join ', ')) }
+        $want=$(if($script:Do -eq 'off'){'Disconnect'}else{'Connect'}); if([string]$St.Ui.BigPowerText.Text -cne $want){ throw ('the button says "{0}", not "{1}"' -f $St.Ui.BigPowerText.Text,$want) }
+        $script:Pressed.Add(('{0} ({1})' -f $St.Ui.BigPowerText.Text,$pl.SelectedItem)); $St.Ui.BigPower.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
     function Get-Row($St){ @($St['Wg'] | Where-Object { $null -ne $_ -and $_.PSObject.Properties['Data'] -and $null -ne $_.Data -and $_.Data.PSObject.Properties['Name'] -and [string]$_.Data.Name -eq $script:Tunnel }) | Select-Object -First 1 }
     function Save-Page($St){
         $w=$St.Window; $w.UpdateLayout(); $r=New-Object Windows.Media.Imaging.RenderTargetBitmap ([int]$w.ActualWidth),([int]$w.ActualHeight),96,96,([Windows.Media.PixelFormats]::Pbgra32); $r.Render($w)
@@ -96,7 +102,7 @@ function Invoke-Page([string]$What){
     $was=Join-Path $Out "page-$What.json"; if([IO.File]::Exists($was)){ [IO.File]::Delete($was) }
     $o=Invoke-Native { powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $PSCommandPath -Step page -Installed $dir -Out $Out -Do $What -Name $full }; $p=Join-Path $Out "page-$What.json"
     if(-not [IO.File]::Exists($p)){ throw ('the page gave no answer: '+(($o | Select-Object -Last 5) -join ' | ')) }
-    $j=[IO.File]::ReadAllText($p) | ConvertFrom-Json; Say ("page ({0}): shows '{1}'; detailed view '{2}'; pressed '{3}'; administrator steps {4}; said '{5}'{6}" -f $What,$j.Shown,$j.Detail,$j.Pressed,$j.Asked,$j.Said,$(if($j.Problem){'; PROBLEM '+$j.Problem}else{''})); if($What -ne 'look'){ Show-Tunnels $What }; return $j
+    $j=[IO.File]::ReadAllText($p) | ConvertFrom-Json; Say ("page ({0}): shows '{1}'; detailed view '{2}'; pressed '{3}'; administrator steps {4}; said '{5}'{6}" -f $What,$j.Shown,$j.Detail,$j.Pressed,$j.Asked,(([string]$j.Said) -replace '\s+',' '),$(if($j.Problem){'; PROBLEM '+$j.Problem}else{''})); if($What -ne 'look'){ Show-Tunnels $What }; return $j
 }
 function Get-Ver([string]$D){ $v=Join-Path $D 'VERSION'; if(Test-Path -LiteralPath $v){ ([IO.File]::ReadAllText($v)).Trim() }else{ '(none)' } }
 $eng=Join-Path $Out 'engine-for-the-helper.exe'; $helper=$null; $web=$null; $mark=Join-Path $Out 'helper.txt'; $rp=Join-Path $Out 'helper.ps1'
@@ -140,7 +146,7 @@ try{
     $j=Invoke-Page 'off'; $n=Send-Pings 'OFF'; Check ($n -ge 8 -and -not $j.Problem) 'OFF: Disconnect in 5.29.0 gives the internet back' "$n of 8 pings leave; administrator steps $($j.Asked)"
     $j=Invoke-Page 'on'; $e=Get-Engine; $n=Send-Pings 'ON-AGAIN'; Check ($e.On -and -not $j.Problem) 'ON: Connect in 5.29.0 works again' ('{0}; administrator steps {1}' -f $e.Text,$j.Asked)
     Check ($n -eq 0 -and $e.Build -eq $newBuild) 'ON: 5.29.0 keeps the newer VPN part, and nothing goes around it' "$n of 8 pings leave; VPN part $($e.Build)"
-    $j=Invoke-Page 'off'; $n=Send-Pings 'OFF-AGAIN'; Check ($n -ge 8 -and -not $j.Problem) 'OFF: and Disconnect once more' "$n of 8 pings leave"
+    if($e.On){ $j=Invoke-Page 'off'; $n=Send-Pings 'OFF-AGAIN'; Check ($n -ge 8 -and -not $j.Problem) 'OFF: and Disconnect once more' "$n of 8 pings leave" }else{ Say 'NOT TESTED: Disconnect once more, because the VPN was not on' }
     foreach($l in @(Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Step remove -Installed $dir -Out $Out -Name $full })){ if($l -match '^REMOVE |rror'){ Say $l; $gone=$l } }
     $left=[bool](Get-Service -Name ('YumTunnel$'+$full) -ErrorAction SilentlyContinue); Check (-not $left -and "$gone" -match '^REMOVE ok=True') 'REMOVE: 5.29.0 can remove the VPN that the new version set up' "service left: $left"
 }catch{ Check $false 'the test ran to its end' $_.Exception.Message }
