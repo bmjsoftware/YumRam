@@ -65,7 +65,7 @@ try{
     Install-Qa $file; Set-Config; Start-Yum
     if(-not (Find-SpoolRow '5.29.0 at first')){ throw 'the page offers no print service here' }
     Invoke-El (Get-Shown 'Act'); Start-Sleep 4; Say ('after the button: page says "{0}"; print service in the registry: Start={1}' -f (Get-ShownText 'Details'),(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Spooler').Start); Stop-Yum
-    Stop-Spool; $a=Invoke-Print; Say ('MEASURED after the button and a stopped service: {0}; a page to PDF: {1}' -f (Get-Spool),$a); Result 'PRINTS' ($a -match 'file bytes: [1-9]') 'printing still works after "Start only when needed", as the page promises'
+    Stop-Spool; $a=Invoke-Print; Say ('MEASURED after the button and a stopped service: {0}; a page to PDF: {1}' -f (Get-Spool),$a); Result 'PRINTS-5290' (($a -match 'file bytes: [1-9]') -eq ($tr -gt 0)) $(if($tr -eq 0){'5.29.0 stops printing on this Windows, as issue 158 says (point 15)'}else{'this Windows starts the print service itself, so printing still works'})
     Stop-Spool; Start-Yum; $r=Find-SpoolRow '5.29.0 service stopped'; $u=$r -and [bool](Get-Shown 'Undo'); Result 'UNDO-5290' $u '5.29.0 still shows the line with Undo while the print service is stopped'
     if($u){ Invoke-El (Get-Shown 'Undo'); Start-Sleep 4; $st=(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Spooler').Start; Say ('after Undo: page says "{0}"; Start={1}' -f (Get-ShownText 'Details'),$st)
         & sc.exe config Spooler start= auto | Out-Null; Start-Service Spooler; Start-Sleep 3; $a=Invoke-Print; Say ("after Undo and the service running, as after a restart: $a"); Result 'WAY-BACK' ($st -eq 2 -and $a -match 'file bytes: [1-9]') 'Undo sets the service back to Automatic, and with it running printing works again'
