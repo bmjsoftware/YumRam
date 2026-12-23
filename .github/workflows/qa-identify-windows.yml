@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_COMMIT: 2fe982e8ea3d235fb11bf49cd7df4a03c1efd8f4
+  APP_COMMIT: bba0952783e1a8226aa9a2cd614f86eb60d4c3bc
 jobs:
   test:
     name: ${{ matrix.name }}
@@ -85,7 +85,7 @@ jobs:
         shell: powershell
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app290" -QaVer '5.29.0'; $a=$LASTEXITCODE
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer '2fe982e' -Judge; $b=$LASTEXITCODE
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer 'bba0952' -Judge; $b=$LASTEXITCODE
           if($a -or $b){ exit 1 }
       - name: Automatic care leaves the same programs alone, both versions
         if: success() || failure()
