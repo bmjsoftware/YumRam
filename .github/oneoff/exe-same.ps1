@@ -6,7 +6,7 @@ $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $built=@()
 foreach($c in '2fe982e','bba0952','d581b2e'){
     $wt=Join-Path $env:RUNNER_TEMP ('src-'+$c); & git -C $root worktree add -q --detach $wt $c; if($LASTEXITCODE){ throw "worktree $c" }
-    $out=Join-Path $env:RUNNER_TEMP ('exe-'+$c+'.bin')
+    $dir=Join-Path $env:RUNNER_TEMP ('out-'+$c); [void](New-Item -ItemType Directory -Path $dir); $out=Join-Path $dir 'YUMRAM.exe'   # the compiler writes this name into the file
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $wt 'Tools\Build-Launcher.ps1') -Out $out | Out-Null
     if($LASTEXITCODE){ throw "build $c" }
     $bytes=[IO.File]::ReadAllBytes($out)
