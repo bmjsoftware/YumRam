@@ -1,0 +1,26 @@
+# YUMRAM QA (23 Dec 2026, line 147): does Windows start its own services when something needs them, once they are set to Manual?
+# GitHub's machines only, read-only rights, no secrets, nothing published but this log. No YUMRAM in it. 3 machines.
+name: qa-service-start
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/service-start' ]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2025, windows-2022, windows-11-arm ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Measure
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/ServiceStart.ps1
+          exit $LASTEXITCODE
