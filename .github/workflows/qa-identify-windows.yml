@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_COMMIT: 4d0f66cc69cc6c70621be9ee5265b939f2287a55
+  APP_COMMIT: 087eb092079a3ed88b025bd854d51da4de890b7c
 jobs:
   test:
     name: ${{ matrix.name }}
@@ -40,7 +40,7 @@ jobs:
         shell: powershell
         run: |
           $k='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; if(-not (Test-Path $k)){ New-Item $k -Force | Out-Null }
-          foreach($e in @(@('QA Sean','C:\Qa\Sean\tool.exe'),@('QA Folder','C:\Qa\Windows\tool.exe'),@('QA Security','C:\Qa\tool.exe'),@('QA Plain','C:\Qa\tool.exe'),@('QA Runner','C:\Windows\System32\cmd.exe /c C:\Qa\tool.exe'),@('QA Windows','C:\Windows\System32\notepad.exe'),@('QA Git','"C:\Program Files\Git\git-cmd.exe"'),@('QA Signed','"C:\Program Files\nodejs\node.exe"'),@('QA Security Signed','"C:\Program Files\nodejs\node.exe"'))){ New-ItemProperty -Path $k -Name $e[0] -Value $e[1] -PropertyType String -Force | Out-Null }
+          foreach($e in @(@('QA Sean','C:\Qa\Sean\tool.exe'),@('QA Folder','C:\Qa\Windows\tool.exe'),@('QA Security','C:\Qa\tool.exe'),@('QA Plain','C:\Qa\tool.exe'),@('QA Runner','C:\Windows\System32\cmd.exe /c C:\Qa\tool.exe'),@('QA Windows','C:\Windows\System32\notepad.exe'),@('Printer QA Windows','C:\Windows\System32\notepad.exe'),@('Printer QA Runner','C:\Windows\System32\cmd.exe /c C:\Qa\tool.exe'),@('QA Git','"C:\Program Files\Git\git-cmd.exe"'),@('QA Signed','"C:\Program Files\nodejs\node.exe"'),@('QA Security Signed','"C:\Program Files\nodejs\node.exe"'))){ New-ItemProperty -Path $k -Name $e[0] -Value $e[1] -PropertyType String -Force | Out-Null }
       - name: A service of somebody else that writes Microsoft's name into its own file (not signed, does nothing)
         shell: powershell
         run: |
@@ -85,7 +85,7 @@ jobs:
         shell: powershell
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app290" -QaVer '5.29.0'; $a=$LASTEXITCODE
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer '4d0f66c' -Judge; $b=$LASTEXITCODE
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer '087eb09' -Judge; $b=$LASTEXITCODE
           if($a -or $b){ exit 1 }
       - name: Automatic care leaves the same programs alone, both versions
         if: success() || failure()

@@ -67,6 +67,28 @@ function Wait-Identify([string]$What,[int]$Minutes=20){
 function Get-RowTexts($Row){ $w=[Windows.Automation.TreeWalker]::RawViewWalker; $st=New-Object Collections.Stack; $st.Push($Row); $r=New-Object Collections.Generic.List[string]
     while($st.Count){ $e=$st.Pop(); if($e.Current.ClassName -eq 'TextBlock'){ $r.Add(([string]$e.Current.Name).Trim()) }; $k=@(); $c=$w.GetFirstChild($e); while($c){ $k+=$c; $c=$w.GetNextSibling($c) }; for($i=$k.Count-1;$i -ge 0;$i--){ $st.Push($k[$i]) } }
     return @($r) }
+function Get-Details{
+    # Q-165: the closed box "Details" on "What's on my PC". Opened by the test; other pages have a "Details" too, so only the visible box counts.
+    $c=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,'Details')
+    foreach($e in @($script:Win.FindAll([Windows.Automation.TreeScope]::Descendants,$c))){
+        $p=$null; if($e.Current.BoundingRectangle.IsEmpty -and -not $e.Current.IsOffscreen){ continue }; if(-not $e.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$p)){ continue }
+        try{ if($p.Current.ExpandCollapseState -ne 'Expanded'){ $p.Expand(); Start-Sleep 1 } }catch{ continue }
+        $x=$e.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,'Details'))); if($x -and [string]$x.Current.Name -match '(?m)^State: '){ return [string]$x.Current.Name }
+    }
+    return ''
+}
+function Read-Startup([string]$What){
+    # Q-161 on "Startup apps": two entries start notepad.exe (a part of Windows), two start another program through cmd.exe; one of each has "Printer" in its name.
+    Invoke-El (Get-El 'Startup'); Start-Sleep 25; $got=@{}
+    $any=New-Object Windows.Automation.OrCondition((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::DataItem)),(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem)))
+    foreach($at in 0,25,50,75,100){ foreach($l in @($script:Win.FindAll([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,'Items'))))){
+        if($l.Current.BoundingRectangle.IsEmpty){ continue }
+        $sp=$null; if($l.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern,[ref]$sp) -and $sp.Current.VerticallyScrollable){ try{ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,[double]$at); Start-Sleep 1 }catch{} }elseif($at){ continue }
+        foreach($r in @(Find-All $l ([Windows.Automation.TreeScope]::Children) $any 'the list of start-up apps' $script:Pids)){
+            try{ if((@(Get-RowTexts $r) -join ' ') -notmatch 'Notepad|Command Processor'){ continue }; ([Windows.Automation.SelectionItemPattern]$r.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Start-Sleep 2 }catch{ continue }
+            $k=('{0} | {1}' -f (Get-Text 'ExplainPath'),((Get-Text 'ExplainAdvice') -replace '\s+',' ')); if(-not $got.ContainsKey($k)){ $got[$k]=1; Say ('STARTUP {0}: {1}' -f $What,$k) } } } }
+    Save-Picture (('startup-{0}' -f $What) -replace '[^A-Za-z0-9.-]+','_'); return $got
+}
 function Read-Labels([string]$What,[string[]]$Names){
     $got=@{}; $c=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::DataItem)
     $c2=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem); $any=New-Object Windows.Automation.OrCondition($c,$c2)
@@ -78,7 +100,7 @@ function Read-Labels([string]$What,[string[]]$Names){
         ([Windows.Automation.SelectionItemPattern]$hit.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Start-Sleep 2
         if($n -match '^Microsoft QA Runtime All' -or $n -eq 'DNS Client'){ $w=[Windows.Automation.TreeWalker]::RawViewWalker; $q=New-Object Collections.Queue; $q.Enqueue($hit); while($q.Count){ $e=$q.Dequeue(); if([string]$e.Current.Name -cin 'Installed program','Part of Windows'){ Say ('KIND {0}: "{1}" has {2:N0} units of room in the list (it needs about {3})' -f $What,$e.Current.Name,$e.Current.BoundingRectangle.Width,$(if($e.Current.Name -ceq 'Part of Windows'){ 94 }else{ 101 })) }; $k=$w.GetFirstChild($e); while($k){ $q.Enqueue($k); $k=$w.GetNextSibling($k) } } }
         $pill=@($texts | Where-Object { $_ -in 'Turn off is fine','Your call','Careful','Keep' })[0]; $sel=Get-Text 'SelectedName'; $adv=Get-Text 'SelectedAdvice'
-        $got[$n]=[pscustomobject]@{Pill=$pill;Panel=$(if($sel -ceq $n){ $adv }else{ '' });Why=(Get-Text 'SelectedAdviceWhy');Meta=(Get-Text 'SelectedMeta');For=(Get-Text 'SelectedPurpose');Lookup=((Get-Text 'SelectedResearch') -replace '\s+',' ');Row=$texts}
+        $got[$n]=[pscustomobject]@{Pill=$pill;Panel=$(if($sel -ceq $n){ $adv }else{ '' });Why=(Get-Text 'SelectedAdviceWhy');Meta=(Get-Text 'SelectedMeta');For=(Get-Text 'SelectedPurpose');Lookup=((Get-Text 'SelectedResearch') -replace '\s+',' ');Row=$texts;Details=(Get-Details)}
         if($n -match '^(Microsoft QA Runtime|qasaved|qamaker|QA HP WMI Stopped)'){ Say ('PANEL {0}: "{1}": under the name "{2}"; what for "{3}"; look-up card "{4}"' -f $What,$n,$got[$n].Meta,$got[$n].For,$got[$n].Lookup) }
         Say ('SCREEN {0}: "{1}": in the list "{2}", in the panel "{3}" (panel shows "{4}"), why: {5}; the row: {6}' -f $What,$n,$pill,$adv,$sel,(Get-Text 'SelectedAdviceWhy'),(($texts -join ' / ') -replace '\s+',' ')); Save-Picture (('{0}-{1}' -f $What,$n) -replace '[^A-Za-z0-9.-]+','_')
     }
@@ -145,7 +167,8 @@ try{
     $f=Join-Path $Out 'fine-5.29.0.lst'; $svc=@(); if(Test-Path -LiteralPath $f){ $svc=@([IO.File]::ReadAllLines($f) | Where-Object { $_ }) }
     foreach($s in 'mpssvc','WinDefend','wuauserv','Dnscache','Spooler','BFE','Dhcp','DPS'){ $x=Get-Service $s -ErrorAction SilentlyContinue; if($x -and $x.Status -eq 'Running'){ $svc+=[string]$x.DisplayName } else{ Say ('{0} is not running here' -f $s) } }
     $svc=@($svc | Select-Object -Unique); $start='QA Sean','QA Folder','QA Security','QA Plain','QA Runner','QA Windows','QA Git','QA Signed','QA Own Service','QA HP WMI Service','QA HP WMI Service Two','QA Folder Service','qamaker','qasaved'; $rest='QA Stopped Service','QA HP WMI Stopped','qamakerstop','qasavedstop'; $entry='Microsoft QA Runtime All','Microsoft QA Runtime Mine'; $rest+=$entry; Say ('to look at: {0}; start-up entries: {1}' -f ($svc -join '; '),($start -join '; ')); if(-not $svc.Count){ throw 'no service to look at' }; if(-not $Setup){ throw 'no new setup' }
-    Set-Config; Start-Yum; Open-List; Invoke-Identify '5.29.0'; $a=Read-Labels '5.29.0' ($svc+$start+$rest); Stop-Yum
+    Set-Config; Start-Yum; Open-List; Invoke-Identify '5.29.0'; $a=Read-Labels '5.29.0' ($svc+$start+$rest); $sa=$(try{ Read-Startup '5.29.0' }catch{ Say ('READER ERROR, "Startup apps": '+$_.Exception.Message); @{} }); Stop-Yum
+    $k=@($a.Keys | Where-Object { $a[$_].Details -match '(?m)^Risk: ' }); Say ('YARDSTICK "Details" in 5.29.0: {0} of {1} boxes show a line "Risk: ..."' -f $k.Count,$a.Count); if(-not $k.Count){ Note 'NOT TESTED: the box "Details"; the reader did not see the line "Risk" in 5.29.0' }
     # What 5.29.0 leaves behind for a signed program that was in front once: "Protected", with the reason it writes when the program
     # isn't running. Written into its list by the test, because nothing on this machine is in front by itself.
     $dbf=Join-Path $dir 'intelligence-db.json'; $db=[IO.File]::ReadAllText($dbf) | ConvertFrom-Json; $n290=0
@@ -171,6 +194,14 @@ try{
         $w=@($h.Keys | Where-Object { $h[$_].For -match '\(optional\)|keep it\)|Part of: made by' }); Result ($e[0]+'-PURPOSE-ENDINGS') ($h.Count -and -not $w.Count) ('{0} rows looked at; advice or "Part of: made by" inside "What is it for?": {1}' -f $h.Count,(@($w | ForEach-Object { $_+' = '+$h[$_].For }) -join ' | '))
         $x=$h[$entry[0]]; Result ($e[0]+'-KIND') ($x -and @($x.Row) -ccontains 'Installed program' -and @($x.Row) -cnotcontains 'Part of Windows') ('an installed program nobody checked, the row: {0}' -f $(if($x){@($x.Row) -join ' / '}))
         Say ('KIND {0}: rows that say "Part of Windows": {1}; "Security": {2}; "Hardware": {3}' -f $e[0],(@($h.Keys | Where-Object { @($h[$_].Row) -ccontains 'Part of Windows' }) -join ', '),(@($h.Keys | Where-Object { @($h[$_].Row) -ccontains 'Security' }) -join ', '),(@($h.Keys | Where-Object { @($h[$_].Row) -ccontains 'Hardware' }) -join ', ')) }
+    # Q-165 (WORDS-GUIDE-OPTIONAL-QA-v1, parts 2 and 3): no "Risk" line and no "optional" in the box "Details"
+    foreach($e in @(@('PAGE-SAVED',$b),@('PAGE-IDENTIFY',$c),@('PAGE-AGAIN',$z))){ $h=$e[1]; $on=@($h.Keys | Where-Object { $h[$_].Details }); $w=@($on | Where-Object { $h[$_].Details -match '(?m)^Risk: |Safe to Manage|Known optional' })
+        Result ($e[0]+'-DETAILS') ($on.Count -and -not $w.Count) ('{0} of {1} boxes "Details" read; with "Risk", "Safe to Manage" or "Known optional": {2}' -f $on.Count,$h.Count,($w -join ', ')) }
+    # Q-161 on "Startup apps"
+    $sb=$(try{ Read-Startup 'new' }catch{ Say ('READER ERROR, "Startup apps": '+$_.Exception.Message); @{} })
+    $oldW=@($sa.Keys | Where-Object { $_ -match 'notepad\.exe \|.*Used for:' }); $newW=@($sb.Keys | Where-Object { $_ -match 'notepad\.exe \|' }); $newC=@($sb.Keys | Where-Object { $_ -match 'cmd\.exe \|.*Used for: printers' })
+    if(-not $oldW.Count -or -not $newW.Count){ Note ('NOT TESTED: "Used for" on "Startup apps"; 5.29.0 showed it on notepad.exe {0} times, the new version listed notepad.exe {1} times' -f $oldW.Count,$newW.Count) }
+    else{ Result 'STARTUP-WINDOWS' (-not @($newW | Where-Object { $_ -match 'Used for:' }).Count) ('a part of Windows (notepad.exe) on "Startup apps": 5.29.0 guessed a use, now: {0}' -f ($newW -join ' || ')); Result 'STARTUP-RUNNER' ($newC.Count -gt 0) ('cmd.exe that only starts another program is no part of Windows, so its use stays: {0}' -f ($newC -join ' || ')) }
     foreach($n in $svc+$start+$rest){ Say ('MEASURED "{0}": 5.29.0 "{1}"; new version: first visit "{2}", identified "{3}", all looked up again "{4}"' -f $n,$a[$n].Pill,$b[$n].Pill,$c[$n].Pill,$z[$n].Pill) }
     foreach($e in @(@('PAGE-SAVED',$b,'right after the update'),@('PAGE-IDENTIFY',$c,'after identifying'),@('PAGE-AGAIN',$z,'after "Identify all again"'))){ $h=$e[1]; $gone=@($svc | Where-Object { -not $h[$_] }); if($gone.Count){ Say ('NO RESULT {0}: not in the list, so not looked at (the list shows only services that run): {1}; running now: {2}' -f $e[0],($gone -join '; '),(@($gone | Where-Object { (Get-Service -DisplayName $_ -ErrorAction SilentlyContinue).Status -eq 'Running' }) -join '; ')) }; $no=@($svc | Where-Object { $h[$_] -and ( $h[$_].Pill -ne 'Keep' -or $h[$_].Panel -ne 'Keep') }); Result $e[0] (-not $no.Count -and $svc.Count -gt $gone.Count) ('{0}: all {1} services that are in the list say "Keep", in the list and in the panel; not: {2}' -f $e[2],($svc.Count-$gone.Count),($no -join '; '))
         $own=@($start | Where-Object { $_ -ne 'QA Windows' -and (-not $h[$_] -or $h[$_].Pill -eq 'Keep' -or $h[$_].Panel -eq 'Keep') }); Result ($e[0]+'-OWN-WORD') (-not $own.Count -and $h['QA Windows'].Pill -eq 'Keep') ('{0}: nothing says "Keep" by its own word; says it anyway or was not found: {1}; a program of Windows says "{2}"' -f $e[2],($own -join '; '),$h['QA Windows'].Pill)
