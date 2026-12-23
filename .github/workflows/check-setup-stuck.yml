@@ -1,0 +1,46 @@
+# One-off, never merged (Q-131): only the setup's tests of this commit.
+name: check-setup-stuck
+on:
+  push:
+    branches: ['pr/check-setup-stuck']
+permissions:
+  contents: read
+jobs:
+  parts:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: |
+          foreach ($t in 'SetupUpgradeTest','AppsEntryVersionTest','ReproducibleBuildTest') { powershell -NoProfile -ExecutionPolicy Bypass -File "Tests\$t.ps1"; if ($LASTEXITCODE) { "$t failed"; exit 1 } }
+  stuck:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, run: 1 }
+          - { os: windows-2022, run: 2 }
+          - { os: windows-2025, run: 1 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\SetupStuck5293.ps1 -Repo $env:GITHUB_WORKSPACE -Out "$env:RUNNER_TEMP\stuck5293"
+          exit $LASTEXITCODE
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-stuck-${{ matrix.os }}-${{ matrix.run }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\stuck5293\help-text.txt
+            ${{ runner.temp }}\stuck5293\*.png
