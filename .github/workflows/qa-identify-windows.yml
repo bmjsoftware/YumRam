@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_COMMIT: 72636a76866c778f98e1e2dc68fe39cec41a0f8e
+  APP_COMMIT: 1f7088bfc8ff962d3ce7442367d71b381c3b6d3c
 jobs:
   test:
     name: ${{ matrix.name }}
@@ -48,6 +48,21 @@ jobs:
           $f="$env:SystemRoot\System32\qaownservice.exe"; Add-Type -TypeDefinition $src -ReferencedAssemblies System.ServiceProcess -OutputAssembly $f -OutputType ConsoleApplication
           New-Service -Name QaOwnService -DisplayName 'QA Own Service' -BinaryPathName $f -StartupType Manual | Out-Null; Start-Service QaOwnService
           Write-Host ('[{0:HH:mm:ss}] QA Own Service: {1}, maker in its file "{2}", signature {3}' -f (Get-Date),(Get-Service QaOwnService).Status,(Get-Item $f).VersionInfo.CompanyName,(Get-AuthenticodeSignature $f).Status)
+      - name: Two more such services, one with a name from the program guide and one that stops before the update; and a signed one with settings in its command
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory 'C:\Program Files\QaName' -Force | Out-Null
+          foreach($e in @(@('QaStoppedService','QA Stopped Service',"$env:SystemRoot\System32\qastoppedservice.exe",'Microsoft Corporation'),@('QaNameService','QA HP WMI Service','C:\Program Files\QaName\qaname.exe','QA test'))){
+            $src='using System.Reflection;using System.ServiceProcess;[assembly:AssemblyCompany("'+$e[3]+'")][assembly:AssemblyProduct("QA test")]public class '+$e[0]+':ServiceBase{public '+$e[0]+'(){ServiceName="'+$e[0]+'";}public static void Main(){ServiceBase.Run(new '+$e[0]+'());}}'
+            Add-Type -TypeDefinition $src -ReferencedAssemblies System.ServiceProcess -OutputAssembly $e[2] -OutputType ConsoleApplication
+            New-Service -Name $e[0] -DisplayName $e[1] -BinaryPathName ('"'+$e[2]+'"') -StartupType Manual | Out-Null; Start-Service $e[0]
+            Write-Host ('[{0:HH:mm:ss}] {1}: {2}, maker in its file "{3}", signature {4}' -f (Get-Date),$e[1],(Get-Service $e[0]).Status,$e[3],(Get-AuthenticodeSignature $e[2]).Status)
+          }
+          foreach($s in @(Get-CimInstance Win32_Service | Where-Object { $_.PathName -match '(?i)\.exe"?\s+\S' -and $_.PathName -notmatch '(?i)\\Windows\\' })){
+            $f=[string]$s.PathName -replace '^"([^"]+)".*$','$1' -replace '(?i)^(\S.*?\.exe)(\s.*)?$','$1'; $g=$(if(Test-Path -LiteralPath $f){ (Get-AuthenticodeSignature -LiteralPath $f).Status }else{ 'no file' })
+            if($s.State -ne 'Running' -and "$g" -eq 'Valid'){ try{ if($s.StartMode -eq 'Disabled'){ Set-Service $s.Name -StartupType Manual }; Start-Service $s.Name -ErrorAction Stop }catch{} }
+            Write-Host ('[{0:HH:mm:ss}] a service with something in its command: {1}, {2}, signature {3}, {4}' -f (Get-Date),$s.DisplayName,(Get-Service $s.Name).Status,$g,$s.PathName)
+          }
       - name: Programs, a service and an installed program that look like more than they can show (they do nothing)
         shell: powershell
         run: |
@@ -68,7 +83,7 @@ jobs:
         shell: powershell
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app290" -QaVer '5.29.0'; $a=$LASTEXITCODE
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer '72636a7' -Judge; $b=$LASTEXITCODE
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer '1f7088b' -Judge; $b=$LASTEXITCODE
           if($a -or $b){ exit 1 }
       - name: Automatic care leaves the same programs alone, both versions
         if: success() || failure()
