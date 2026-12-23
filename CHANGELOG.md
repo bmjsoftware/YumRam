@@ -214,10 +214,11 @@
   "Turn off is fine". "Look this item up again" could also change "Keep" to that, even for the Windows firewall and
   Microsoft Defender. That was wrong. Parts of Windows now say "Keep", and wrong answers from before are corrected after
   the update. If you turned something off because of it, please turn it back on in Windows.
-- **"Keep" now only stands for what YUMRAM could check.** On "What's on my PC" and "What's running", some games, services
-  and start-up programs said "Keep" only because of their name, their folder or what they report about themselves. They
-  now say "Your call" or "Careful". That doesn't mean you should turn them off or remove them. YUMRAM's automatic memory
-  care still leaves the games it recognises alone.
+- **YUMRAM is now stricter about saying "Keep".** On "What's on my PC" and "What's running", some games, services and
+  start-up programs said "Keep" only because of their name, their folder or what they report about themselves. They now say
+  "Your call" or "Careful". That doesn't mean you should turn them off or remove them. For installed programs, "Keep" can
+  still go by the name and maker in Windows' list of installed programs, which YUMRAM doesn't check. YUMRAM's automatic
+  memory care still leaves the games it recognises alone.
 - **"Startup apps" no longer calls programs safe to turn off.** YUMRAM went by names there, so it could say this even
   about virus protection. It now says "Your call" or "Careful" and tells you what to think about first. If you turned off
   a security program or an updater because of it, please select it on that page and press "Turn back on".

@@ -196,6 +196,16 @@ function Test-YumFileIdentified {
     $dir=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps'
     return ((Get-YumPartPlace -Path $Path).Path.StartsWith($dir+'\',[StringComparison]::OrdinalIgnoreCase))
 }
+function Test-YumMakerSigned {
+    # D-047, addenda 13 and 15: is a file validly signed by a maker of hardware that YUMRAM knows? The makers are those the look-up knows.
+    # Read from the signature only, never from a name: it confirms a "Keep" that a look-up found, it doesn't make one. Microsoft's
+    # "Hardware Compatibility Publisher" counts too: it signs the drivers of makers that Microsoft has checked.
+    param([string]$Signature,[string]$Signer)
+    if($Signature -ne 'Valid' -or [string]::IsNullOrWhiteSpace($Signer)){ return $false }
+    $by=@([regex]::Matches($Signer,'(?i)(?:^|,\s*)(?:CN|O)=("[^"]+"|[^,]+)') | ForEach-Object { $_.Groups[1].Value.Trim('"') }) -join ' / '
+    if(-not $by){ $by=$Signer.Trim() }
+    return ($by -match '(?i)(?<![a-z0-9])(nvidia|advanced micro devices|amd|intel|realtek|logitech|corsair|razer|asus|asustek|micro-star|msi|dolby|dts|synaptics|elan micro-?electronics?|qualcomm|broadcom|rivet networks|mediatek|dell|hp inc|hewlett[- ]packard|lenovo|conexant|cirrus logic|Microsoft Windows Hardware Compatibility)(?![a-z0-9])')
+}
 function Set-YumMicrosoftSigned {
     # Is a program's or service's file signed by Microsoft? The scan and the look-ups ask, in the background: a big file takes a
     # while. The window only reads what is written on the record here. -Info: what the scan has read about the file already.
@@ -205,6 +215,8 @@ function Set-YumMicrosoftSigned {
     else{ $o=Get-YumFileProof -Path (Get-YumPartPlace -Path ([string]$Record.Path)).Path }
     $Record|Add-Member -NotePropertyName MicrosoftSigned -NotePropertyValue ([bool]($o.Status -eq 'Valid' -and [string]$o.By -match '^Microsoft(?![a-z])')) -Force
     if($null -eq $Record.PSObject.Properties['FileSigned'] -or $null -eq $Record.FileSigned){ $Record|Add-Member -NotePropertyName FileSigned -NotePropertyValue ([bool](Test-YumFileIdentified -Path ([string]$Record.Path) -Status ([string]$o.Status))) -Force }
+    # A service brings its own answer: inside svchost.exe the file to look at is another one.
+    if([string]$Record.Source -eq 'Process' -and $null -eq $Record.PSObject.Properties['MakerShown']){ $Record|Add-Member -NotePropertyName MakerShown -NotePropertyValue ([bool]((Test-YumMakerSigned -Signature ([string]$o.Status) -Signer ([string]$o.By)) -and -not ($null -ne $Record.PSObject.Properties['ClaimUnproven'] -and [bool]$Record.ClaimUnproven))) -Force }
 }
 function Get-YumServiceOwnFile {
     # The file a service is really made of. For one inside svchost.exe that is its own DLL, not Microsoft's svchost.exe. '' = not
@@ -244,7 +256,7 @@ function Get-YumAdviceCase {
 function Test-YumKeepNotShown {
     # Q-153 (D-047, addendum 9): "Keep" on a page is earned now, not by an answer saved earlier or by what a look-up makes of a name.
     # It is earned when today's scan protects the service or program (a part of Windows; the maker's signature for the guide, security
-    # and hardware), or MakerShown: a service of such a maker that can be stopped. Signed by just anybody isn't enough. A game isn't meant
+    # and hardware), or MakerShown: signed by a maker YUMRAM knows, so a look-up or a saved answer may say it. Just anybody isn't enough. A game isn't meant
     # here (it never says "Keep" by itself), nor a program that hides its path: a look-up checks that one through Windows.
     param($Record,[string]$Risk,[string]$Category)
     $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
@@ -480,7 +492,8 @@ function Test-YumSavedKeepShown {
     if($claim.Proven -and $claim.Kind -in 'Security','Hardware'){ return $true }
     $known=Get-YumKnownApp -Name $(if($svc){$svc}else{$name}) -Path $(if($svc){$name}else{$path}) -Publisher $by   # as in the scan: signed by somebody else isn't enough
     if($null -ne $known -and ($known.Risk -eq 'Protected' -or $known.Advice -eq 'Keep')){ return [bool](Test-YumKnownAppShown -Label $known.Label -Signature ([string]$proof.Status) -Signer ([string]$proof.By)) }
-    return $false
+    if($claim.Kind -in 'Security','Hardware'){ return $false }   # it names a maker, and that one didn't sign it
+    return [bool](Test-YumMakerSigned -Signature ([string]$proof.Status) -Signer ([string]$proof.By))
 }
 function Repair-YumSavedPart {
     # Q-140: a saved answer from before 5.29.3 about something that isn't running now, so the scan has no say of its own.

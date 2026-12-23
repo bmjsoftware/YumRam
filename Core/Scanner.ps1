@@ -291,7 +291,7 @@ function Get-YumScannerServiceRows {
             # What it is made of: inside svchost.exe Microsoft's signature on that file says nothing about the service (Q-153).
             $own=Get-YumServiceOwnFile -ServiceName ([string]$svc.Name) -Path $path; $ownBy=Get-YumFileProof -Path $own; $ownSays=$company
             if($own -and $starts -match '(?i)\\svchost(\.exe)?(?=$|[\s"])'){ $ownSays=''; try{ $ownSays=[string][Diagnostics.FileVersionInfo]::GetVersionInfo($own).CompanyName }catch{} }
-            $claim=$(if($own){ Get-YumPartClaim -Name ([string]$svc.DisplayName) -Path $own -Company $ownSays -Signature ([string]$ownBy.Status) -Signer ([string]$ownBy.By) }); $makerShown=($null -ne $claim -and $claim.Kind -in 'Security','Hardware' -and [bool]$claim.Proven)
+            $claim=$(if($own){ Get-YumPartClaim -Name ([string]$svc.DisplayName) -Path $own -Company $ownSays -Signature ([string]$ownBy.Status) -Signer ([string]$ownBy.By) }); $makerShown=($null -ne $claim -and $(if($claim.Kind -in 'Security','Hardware'){[bool]$claim.Proven}else{Test-YumMakerSigned -Signature ([string]$ownBy.Status) -Signer ([string]$ownBy.By)}))
             $risk='Review';$reason='Running service requires dependency-aware review';$score=20
             if($protectedNames -contains [string]$svc.Name -and -not (Test-YumRunsSomethingElse -Command $starts)){$risk='Protected';$reason='Protected Windows/security service';$score=0}
             # Q-141 (D-047): only the short list above and what can't be stopped was protected; dozens of Windows' own services weren't.
@@ -414,6 +414,25 @@ function Get-YumKnownApp {
 }
 $script:YumYourCallText='YUMRAM can''t tell whether you need this. Keep it if you use it or aren''t sure what it does.'
 $script:YumUnsignedText='YUMRAM couldn''t check who made this. Leave it alone if you don''t know what it belongs to.'   # QA's words; a look-up can't change this one
+function Test-YumKeepByEntry {
+    # Q-157 (D-047, addenda 13 and 14): an installed program says "Keep" by the words in its own entry in Windows' list. That stays for
+    # entries for all users (only a setup program with administrator rights writes them), but nothing may sound as if it was checked.
+    # EntryShown: the file of an entry for one user showed it. Asked only about something that says "Keep".
+    param($Record)
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
+    return ([string](& $g 'Source') -eq 'Program' -and -not [bool](& $g 'ManualOverride') -and -not [bool](& $g 'EntryShown'))
+}
+function Get-YumKeepText {
+    # The words under "Our advice" for "Keep": what it rests on. The words are QA's (WORDS-KEEP-LINE-QA-v2.md).
+    param($Record,[string]$Text)
+    if(Test-YumKeepByEntry -Record $Record){ return 'By its name and maker, Windows, a device or other programs need this. YUMRAM takes that from Windows'' list of installed programs and hasn''t checked it. Keep it installed if you aren''t sure.' }
+    # Q-158: a running program that hides its path, and no look-up found a signed file for it in another way.
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
+    if([string](& $g 'Source') -eq 'Process' -and -not [bool](& $g 'ManualOverride') -and [string]::IsNullOrWhiteSpace([string](& $g 'Path')) -and -not (@(& $g 'ResearchSources') -match 'signed by').Count){
+        return ($Text+' YUMRAM couldn''t see this program''s file, so it goes by the name only. That''s normal for many parts of Windows.')
+    }
+    return $Text
+}
 function Get-YumRecordAdvice {
     # 5.15.2 (user report: "hard to find out what is recommended / your call / keep"). One plain answer per item,
     # same words and colours on every page: Keep (pink) / Turn off is fine (green) / Your call (blue) / Careful (red).
@@ -444,10 +463,10 @@ function Get-YumRecordAdvice {
     if($case -eq 'GameApp'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='By its name, this is a game or belongs to one. YUMRAM can''t check that. Keep it if you play it or aren''t sure.'} }
     if($case -eq 'OwnApp'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='Windows lets you remove this app, but other apps may need it. Keep it if you use it or aren''t sure.'} }
     if($hand -and $cat -match '(?i)game'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='A game or game launcher. Protected while you play.'} }
-    if($advice -eq 'Keep'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='Needed for your devices or the PC to work normally.'} }
+    if($advice -eq 'Keep'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why=(Get-YumKeepText -Record $Record -Text 'Needed for your devices or the PC to work normally.')} }
     if($advice -eq 'YourCall' -and (& $g 'Source') -eq 'Startup'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='This starts together with Windows. Turn it off only if you know what it does and don''t need it.'} }
     if($advice -eq 'YourCall'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why=$script:YumYourCallText} }
-    if($risk -eq 'Protected'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='Part of Windows, your security or your hardware. Automatic care and Free RAM now leave it alone.'} }
+    if($risk -eq 'Protected'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why=(Get-YumKeepText -Record $Record -Text 'Part of Windows, your security or your hardware. Automatic care and Free RAM now leave it alone.')} }
     if($hand -and $risk -in @('Safe to Manage','Candidate')){ return [pscustomobject]@{Label='Turn off is fine';Color='#4ADE80';Why='You can close it when you are not using it (save your work in it first). YUMRAM may trim its memory when RAM is short.'} }
     return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why=$script:YumYourCallText}
 }
@@ -456,9 +475,10 @@ function Set-YumAdviceLabel {
     param([object[]]$Records=@())
     foreach($r in $Records){
         if($null -eq $r){ continue }
-        $on=''; foreach($n in 'Risk','Category','Advice','Case','FileSigned','ManualOverride','ClaimUnproven','Source','Name'){ $p=$r.PSObject.Properties[$n]; $on+='|'+$(if($null -ne $p){[string]$p.Value}) }
-        if($null -ne $r.PSObject.Properties['AdviceLabelOn'] -and [string]$r.AdviceLabelOn -eq $on -and $null -ne $r.PSObject.Properties['AdviceLabel']){ continue }
+        $on=''; foreach($n in 'Risk','Category','Advice','Case','FileSigned','ManualOverride','ClaimUnproven','Source','Name','EntryShown'){ $p=$r.PSObject.Properties[$n]; $on+='|'+$(if($null -ne $p){[string]$p.Value}) }
+        if($null -ne $r.PSObject.Properties['AdviceLabelOn'] -and [string]$r.AdviceLabelOn -eq $on -and $null -ne $r.PSObject.Properties['AdviceLabel'] -and $null -ne $r.PSObject.Properties['KeepByName']){ continue }
         $r|Add-Member -NotePropertyName AdviceLabel -NotePropertyValue ([string](Get-YumRecordAdvice -Record $r).Label) -Force
+        $r|Add-Member -NotePropertyName KeepByName -NotePropertyValue ([bool]($r.AdviceLabel -eq 'Keep' -and (Test-YumKeepByEntry -Record $r))) -Force   # for the column "Checked?"
         $r|Add-Member -NotePropertyName AdviceLabelOn -NotePropertyValue $on -Force
     }
 }
@@ -506,7 +526,7 @@ function Get-YumScannerProgramRows {
                     $category=if($saysSo){'Apps'}elseif($known){$known.Category}elseif($windows){'Protected'}else{'Apps'}
                     $risk=if($saysSo){'Review'}elseif($known){$known.Risk}elseif($windows){'Protected'}else{'Review'}
                     $reason=if($known -and $mine){'It says it is {0}: {1}' -f $known.Label,$known.What}elseif($known){'{0}: {1}' -f $known.Label,$known.What}elseif($mine -and $pub){'Installed only for you. It says it comes from {0}' -f $pub}elseif($windows){'Microsoft runtime or component other programs need'}elseif($pub){'Installed program from {0}' -f $pub}else{'Installed program'}
-                    [void]$rows.Add([pscustomobject]@{Source='Program';Name=$name;DisplayName=$name;Publisher=$(if($pub){$pub}else{'Unknown'});Path=$loc;Version=(& $gv 'DisplayVersion');Scope=$(if($root -like 'HKCU:*'){'User'}else{'Machine'});Category=$category;Risk=$risk;Confidence=$(if($known -and $mine){60}elseif($known -or $windows){95}elseif($pub){80}else{55});Reason=$reason;KnownApp=$(if($saysSo){''}elseif($known){$known.Label}else{''});Advice=$(if($saysSo){'SaysSo'}elseif($known){$known.Advice}else{''});ClaimUnproven=($mine -and ($saysSo -or -not $known -or $known.Risk -ne 'Protected'))})
+                    [void]$rows.Add([pscustomobject]@{Source='Program';Name=$name;DisplayName=$name;Publisher=$(if($pub){$pub}else{'Unknown'});Path=$loc;Version=(& $gv 'DisplayVersion');Scope=$(if($root -like 'HKCU:*'){'User'}else{'Machine'});Category=$category;Risk=$risk;Confidence=$(if($known -and $mine){60}elseif($known -or $windows){95}elseif($pub){80}else{55});Reason=$reason;KnownApp=$(if($saysSo){''}elseif($known){$known.Label}else{''});Advice=$(if($saysSo){'SaysSo'}elseif($known){$known.Advice}else{''});ClaimUnproven=($mine -and ($saysSo -or -not $known -or $known.Risk -ne 'Protected'));EntryShown=[bool]($mine -and -not $saysSo -and $known -and ($known.Risk -eq 'Protected' -or $known.Advice -eq 'Keep'))})
                 }catch{ if($null -ne $ErrorSink -and $ErrorSink.Count -lt 25){[void]$ErrorSink.Add(('Program {0}: {1}' -f $k.PSChildName,$_.Exception.Message))} }
             }
         }catch{}
@@ -591,7 +611,7 @@ function Invoke-YumNewSystemScan {
     foreach($pr in @($programs)){
         try {
             $key=Get-YumStableIntelligenceKeyFromValues -Source 'Program' -Name ([string]$pr.Name) -Path ([string]$pr.Scope) -Publisher ([string]$pr.Publisher)
-            [void]$records.Add([pscustomobject]@{StableIdentityKey=$key;Key=$key;Name=$pr.Name;Category=$pr.Category;Memory='—';CPU='—';Risk=$pr.Risk;ScanRisk=[string]$pr.Risk;Confidence=$pr.Confidence;ConfidenceText=('{0}%' -f $pr.Confidence);Recommendation=if($pr.Risk -eq 'Protected'){'Leave installed; needed by the PC or a device'}else{'Installed program; YUMRAM only acts on it while it runs'};Reason=$pr.Reason;Publisher=$pr.Publisher;DisplayName=$pr.DisplayName;Product=$pr.Name;Version=$pr.Version;Path=$pr.Path;PID='—';Source='Program';Live=$true;LastSeen=(Get-Date).ToString('o');StateText='INSTALLED';Placement='';ActionLane='';ResearchReason=$pr.Reason;ResearchConfidence=$pr.Confidence;ResearchSources=@();KnownApp=$pr.KnownApp;Advice=$pr.Advice;ClaimUnproven=[bool]$pr.ClaimUnproven;IdentityState='Identified';AutoResearchEligible=$false})
+            [void]$records.Add([pscustomobject]@{StableIdentityKey=$key;Key=$key;Name=$pr.Name;Category=$pr.Category;Memory='—';CPU='—';Risk=$pr.Risk;ScanRisk=[string]$pr.Risk;Confidence=$pr.Confidence;ConfidenceText=('{0}%' -f $pr.Confidence);Recommendation=if($pr.Risk -eq 'Protected'){'Leave installed; needed by the PC or a device'}else{'Installed program; YUMRAM only acts on it while it runs'};Reason=$pr.Reason;Publisher=$pr.Publisher;DisplayName=$pr.DisplayName;Product=$pr.Name;Version=$pr.Version;Path=$pr.Path;PID='—';Source='Program';Live=$true;LastSeen=(Get-Date).ToString('o');StateText='INSTALLED';Placement='';ActionLane='';ResearchReason=$pr.Reason;ResearchConfidence=$pr.Confidence;ResearchSources=@();KnownApp=$pr.KnownApp;Advice=$pr.Advice;ClaimUnproven=[bool]$pr.ClaimUnproven;EntryShown=[bool]$pr.EntryShown;IdentityState='Identified';AutoResearchEligible=$false})
         } catch {}
     }    foreach($st in @($startup)) {
         try {

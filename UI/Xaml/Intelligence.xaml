@@ -179,6 +179,8 @@
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Organized"><Setter TargetName="StText" Property="Text" Value="Identified"/></DataTrigger>
                   <!-- Q-154: looked up, but nothing shows that it is what it says (Test-YumLookupIdentified) -->
                   <MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding ResearchStatus}" Value="Organized"/><Condition Binding="{Binding Risk}" Value="Unknown"/></MultiDataTrigger.Conditions><Setter TargetName="StText" Property="Text" Value="Not identified"/></MultiDataTrigger>
+                  <!-- Q-157: "Keep" by the words in the program's own entry (Test-YumKeepByEntry) -->
+                  <MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding ResearchStatus}" Value="Organized"/><Condition Binding="{Binding KeepByName}" Value="True"/></MultiDataTrigger.Conditions><Setter TargetName="StText" Property="Text" Value="By its name"/></MultiDataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Review"><Setter TargetName="StText" Property="Text" Value="Not looked up yet"/></DataTrigger>
                     <DataTrigger Binding="{Binding ResearchStatus}" Value="Not Researched"><Setter TargetName="StText" Property="Text" Value="Not looked up yet"/></DataTrigger>
                   <DataTrigger Binding="{Binding ResearchStatus}" Value="Unknown"><Setter TargetName="StText" Property="Text" Value="Not identified"/></DataTrigger>
