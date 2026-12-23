@@ -77,12 +77,21 @@ try{
     $mp=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'; $cloud=(Invoke-Native { & $mp -ValidateMapsConnection }) -join ' '; $cloudOk=($LASTEXITCODE -eq 0)
     Say ('Defender: definitions {0}, {1} day(s) old; real-time {2}; behaviour {3}; cloud check reached {4}; exclusions {5}' -f $defs,$st.AntivirusSignatureAge,$st.RealTimeProtectionEnabled,$st.BehaviorMonitorEnabled,$cloudOk,$left)
     if(-not $st.RealTimeProtectionEnabled -or $left -or -not $cloudOk -or [int]$st.AntivirusSignatureAge -gt 1){ Stop-Check 2 'Defender is not as on a normal, up-to-date PC' }
-    $since=Get-Date; $script:Last=0; $script:Reports=New-Object Collections.Generic.List[object]
+    $since=Get-Date; $script:Last=0; $script:Known=@{}; $script:Reports=New-Object Collections.Generic.List[object]
     function Read-Reports{   # name, action and file name only, no paths
         foreach($e in @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';StartTime=$since} -ErrorAction SilentlyContinue | Where-Object { $_.RecordId -gt $script:Last -and $_.Id -in 1006,1007,1008,1015,1116,1117,1118,1119,5001 } | Sort-Object RecordId)){
             $script:Last=$e.RecordId; $q=@{}; try{ foreach($z in ([xml]$e.ToXml()).Event.EventData.Data){ $q[[string]$z.Name]=[string]$z.'#text' } }catch{}
             $script:Reports.Add([pscustomobject]@{Id=$e.Id;Threat=[string]$q['Threat Name'];Path=[string]$q['Path']})
             Say ('Defender {0:HH:mm:ss} event {1}: {2}, {3}, {4}' -f $e.TimeCreated,$e.Id,$q['Threat Name'],$q['Action Name'],(([string]$q['Path']) -split '\\' | Select-Object -Last 1))
+        }
+    }
+    $eventsOnly=${function:Read-Reports}
+    function Read-Reports{
+        # Defender's own list as a second source: once (run 51319635084) it had blocked a file and its event log said nothing for 2 minutes.
+        & $eventsOnly
+        foreach($d in @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.InitialDetectionTime -ge $since })){
+            if($script:Known[[string]$d.DetectionID]){ continue }; $script:Known[[string]$d.DetectionID]=$true; $n=''; try{ $n=[string](Get-MpThreat -ThreatID $d.ThreatID -ErrorAction Stop).ThreatName }catch{ $n='ThreatID '+$d.ThreatID }; $p=(@($d.Resources) -join ';')
+            $script:Reports.Add([pscustomobject]@{Id=0;Threat=$(if($p -match 'eicar\.com' -and $n -match '^ThreatID'){'EICAR (by its file name)'}else{$n});Path=$p}); Say ('Defender''s own list: {0}, {1}' -f $n,($p -split '\\' | Select-Object -Last 1))
         }
     }
     function Test-Reports{   # stops the check when Defender reported something
@@ -130,9 +139,11 @@ try{
 
     # ---- is Defender awake? The harmless antivirus test file must be reported, or "nothing reported" means nothing
     try{ Invoke-WebRequest -Uri 'https://secure.eicar.org/eicar.com' -OutFile (Join-Path $share 'eicar.com') -UseBasicParsing; [void][IO.File]::ReadAllBytes((Join-Path $share 'eicar.com')) }catch{ Say ('the test file: {0}' -f $_.Exception.Message) }
-    $seen=$false; for($i=0;$i -lt 24 -and -not $seen;$i++){ Start-Sleep 5; Read-Reports; $seen=@($script:Reports | Where-Object { $_.Threat -match 'EICAR' }).Count -gt 0 }
+    $seen=$false; $t0=Get-Date; for($i=0;$i -lt 60 -and -not $seen;$i++){ Start-Sleep 5; Read-Reports; $seen=@($script:Reports | Where-Object { $_.Threat -match 'EICAR' }).Count -gt 0 }
     $defsEnd=[string](Get-Mp).AntivirusSignatureVersion
     if(@($script:Reports | Where-Object { $_.Threat -notmatch 'EICAR' }).Count){ Test-Reports }
+    if($seen){ Say ('the test file was reported after {0:N0} s' -f ((Get-Date)-$t0).TotalSeconds) }
+    else{ $err=@(); $l=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';StartTime=$since} -ErrorAction SilentlyContinue -ErrorVariable err); Say ('Defender''s event log since the start: {0} entries ({1}); {2}' -f $l.Count,((@($l | Group-Object Id | ForEach-Object { '{0} x{1}' -f $_.Name,$_.Count })) -join ', '),(@($err | Select-Object -First 1) -join '')) }
     if(-not $seen){ Stop-Check 2 'Defender did not report the harmless test file, so it may be asleep' }
     Stop-Check 0 ('the published YUMRAM {0} loaded all {1} files and Defender reported none of them; it did report the test file' -f $rel.tag_name,$files.Count)
 }catch{
