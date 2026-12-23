@@ -160,6 +160,9 @@ function Connect-Again{
     [void](Set-YumWireGuardTunnelState -Name $Full -Connect $true); if(-not (Wait-State $Full "Connected" 40)){ throw "the VPN did not connect again" }; Start-Sleep 2
 }
 try{
+    # the page keeps the tunnel in YUMRAM's own list; its Reconnect and Disconnect look there
+    Add-YumWireGuardListItem -Name $Full -Label $Full -Info ([pscustomobject]@{Server="";Provider="";KillSwitch=$true;Engine="YUMRAM"})
+    if(-not (Get-YumTunnelServiceName (@(Get-YumWireGuardList | Where-Object { [string]$_.Name -eq $Full })[0])).StartsWith("YumTunnel")){ throw "YUMRAM doesn't know the tunnel as its own" }
     Out-Line ("block on: {0}; a website while connected (the server passes nothing on, so False is right): {1}" -f [bool](Get-State $Full).KillSwitch,(Test-Web))
     $missed=0; $asked=0
     for($r=1;$r -le 60 -and $missed -lt 8;$r++){

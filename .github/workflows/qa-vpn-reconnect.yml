@@ -1,6 +1,6 @@
 # YUMRAM QA (23 Dec 2026, Q-138): how often does the PUBLISHED 5.29.0 miss the VPN server's answer after a reconnect, and does Disconnect
 # bring the internet back? GitHub's machines only, read-only rights, no repository secrets, own endpoints on the same machine,
-# no key and no address in the log, nothing published. 4 machines.
+# no key and no address in the log, nothing published. 2 machines (the count ran in the push before).
 name: qa-vpn-reconnect
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [ Count, Disconnect ]
+        part: [ Disconnect ]
         os: [ windows-2022, windows-2025 ]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
