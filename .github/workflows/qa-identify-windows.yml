@@ -40,7 +40,7 @@ jobs:
         shell: powershell
         run: |
           $k='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; if(-not (Test-Path $k)){ New-Item $k -Force | Out-Null }
-          foreach($e in @(@('QA Sean','C:\Qa\Sean\tool.exe'),@('QA Folder','C:\Qa\Windows\tool.exe'),@('QA Security','C:\Qa\tool.exe'),@('QA Plain','C:\Qa\tool.exe'),@('QA Runner','C:\Windows\System32\cmd.exe /c C:\Qa\tool.exe'),@('QA Windows','C:\Windows\System32\notepad.exe'))){ New-ItemProperty -Path $k -Name $e[0] -Value $e[1] -PropertyType String -Force | Out-Null }
+          foreach($e in @(@('QA Sean','C:\Qa\Sean\tool.exe'),@('QA Folder','C:\Qa\Windows\tool.exe'),@('QA Security','C:\Qa\tool.exe'),@('QA Plain','C:\Qa\tool.exe'),@('QA Runner','C:\Windows\System32\cmd.exe /c C:\Qa\tool.exe'),@('QA Windows','C:\Windows\System32\notepad.exe'),@('QA Git','"C:\Program Files\Git\git-cmd.exe"'))){ New-ItemProperty -Path $k -Name $e[0] -Value $e[1] -PropertyType String -Force | Out-Null }
       - name: A service of somebody else that writes Microsoft's name into its own file (not signed, does nothing)
         shell: powershell
         run: |
