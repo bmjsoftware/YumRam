@@ -456,7 +456,6 @@ Start-YumDefenderJob
 Start-YumSecurityLoad
 Test-YumScanMenu
 Update-YumClamPanel
-Update-YumSecurityExplanation
 Update-YumWireGuardRows
 Watch-YumWireGuardJob
 Add-YumVpnConfigFile

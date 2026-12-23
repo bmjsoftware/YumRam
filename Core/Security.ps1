@@ -188,16 +188,18 @@ function Get-YumSecurityChecks {
     # 5.29.3 (D-041): a check that failed used to leave its line out, and Health check then said "Protection is on". Now it says so.
     $none={ param([string]$Area,[string]$Name) [void]$rows.Add((New-YumSecurityRow $Area $Name 'Info' 'Not checked: Windows gave YUMRAM no answer.' 'Press Check again. If it stays like this, restart the PC.' -NotMade)) }
     # --- Firewall
+    # 5.29.3: the switches say "on" even when the firewall's service has been stopped, and then nothing is blocked. With the
+    # service stopped the switches may not answer at all, so it is asked first and counts in both cases (Q-118).
+    $svc=$null; try{ $svc=[string](Get-Service -Name MpsSvc -ErrorAction Stop).Status }catch{}
+    $still={ param([string]$Text) [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' 'Bad' $Text 'Restart the PC. If it says this again, open the firewall settings: they show what is wrong.' 'open:windowsdefender://network' 'Open firewall settings')) }
     try{
         $fw=@(Get-NetFirewallProfile -ErrorAction Stop)
         $off=@($fw | Where-Object { -not $_.Enabled } | ForEach-Object { [string]$_.Name })
-        # 5.29.3: the switches say "on" even when the firewall's service has been stopped, and then nothing is blocked.
-        $svc=$null; try{ $svc=[string](Get-Service -Name MpsSvc -ErrorAction Stop).Status }catch{}
         if(-not $fw.Count){ throw 'no profiles' }
         if(-not $off.Count -and -not $svc){ [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' 'Info' 'Switched on. Windows did not say whether it is running.' 'Press Check again.' 'open:windowsdefender://network' 'Open firewall settings' -NotMade)) }
-        elseif(-not $off.Count -and $svc -ne 'Running'){ [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' 'Bad' 'Not running: it is switched on, but Windows'' firewall service is stopped.' 'Restart the PC. If it says this again, open the firewall settings: they show what is wrong.' 'open:windowsdefender://network' 'Open firewall settings')) } else {
+        elseif(-not $off.Count -and $svc -ne 'Running'){ & $still 'Not running: it is switched on, but Windows'' firewall service is stopped.' } else {
         [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' $(if($off.Count){'Bad'}else{'Good'}) $(if($off.Count){'Off for: '+($off -join ', ')+'.'}else{'On for every network (home, work and public Wi-Fi).'}) $(if($off.Count){'Turn it back on - it blocks attacks from the network.'}else{''}) 'open:windowsdefender://network' 'Open firewall settings')) }
-    }catch{ & $none 'Protection' 'Firewall' }
+    }catch{ if($svc -and $svc -ne 'Running'){ & $still 'Not running: Windows'' firewall service is stopped.' }else{ & $none 'Protection' 'Firewall' } }
     # --- Administrator prompts
     try{
         $sys=Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction Stop

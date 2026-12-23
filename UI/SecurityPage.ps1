@@ -743,7 +743,12 @@ function ConvertTo-YumThreatRow {
 function Update-YumSecurityExplanation {
     param([hashtable]$State)
     $ui=$State.Ui; $r=$ui.Items.SelectedItem
-    if($null -eq $r){ return }
+    if($null -eq $r){
+        # 5.29.3: its line is gone (a block that was just removed): the panel kept the old text and button.
+        $ui.ExplainTitle.Text='Click a line'; $ui.ExplainText.Text='Pick a line to read what it means and what to do about it.'; $ui.ExplainAdvice.Text=''
+        $ui.ExplainAdviceLabel.Visibility='Collapsed'; foreach($b in $ui.Act,$ui.Act2){ $b.Visibility='Collapsed'; $b.Content='' }
+        return
+    }
     $ui.ExplainTitle.Text=[string]$r.Name
     $ui.ExplainText.Text=[string]$r.Text
     $ui.ExplainAdviceLabel.Visibility=$(if([string]$r.Advice){'Visible'}else{'Collapsed'})

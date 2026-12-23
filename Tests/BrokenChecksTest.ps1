@@ -74,6 +74,11 @@ foreach($c in @('Get-NetFirewallProfile','Firewall'),@('Get-ItemProperty','Admin
     $r=@(Invoke-Broken -Source $c[0] -Do { Get-YumSecurityChecks } | Where-Object { $_.Name -eq $c[1] })
     if($r.Count -ne 1 -or -not (& $isNo $r[0]) -or $r[0].State -ne 'Info'){ $bad.Add(('Security: "{0}" without {1} does not say "not checked".' -f $c[1],$c[0])) }
 }
+# The firewall's service is stopped: that is an answer, also when the firewall's own list can't be read.
+foreach($off in @{'Get-Service'={ [pscustomobject]@{Status='Stopped'} };'Get-NetFirewallProfile'=$fwOn},@{'Get-Service'={ [pscustomobject]@{Status='Stopped'} };'Get-NetFirewallProfile'={ throw 'broken on purpose' }}){
+    $r=@(Invoke-Broken -Source @() -With $off -Do { Get-YumSecurityChecks } | Where-Object { $_.Name -eq 'Firewall' })
+    if($r.Count -ne 1 -or $r[0].State -ne 'Bad' -or $r[0].Text -notmatch '^Not running'){ $bad.Add('Security: the firewall''s service is stopped, and its line is not red.') }
+}
 $t=@(Invoke-Broken -Source 'Get-ScheduledTask','Get-CimInstance','Get-ItemProperty' -Do { Get-YumThreatFindings } | Where-Object { $_.Severity -eq 'Unread' })
 if($t.Count -ne 1){ $bad.Add('Threat check: no line for what could not be read.') }else{
     foreach($w in 'programs that start with Windows','scheduled tasks','services','hidden WMI triggers','proxy settings','browser policies'){ if($t[0].What -notmatch [regex]::Escape($w)){ $bad.Add("Threat check: does not name '$w'.") } }
@@ -107,6 +112,13 @@ try{
     if($sui.Details.Text -notmatch '^Not checked: the Startup folder, scheduled tasks\.'){ $bad.Add('Startup apps page: '+$sui.Details.Text) }
     Update-YumStartupList -State @{Ui=$sui;Extras=@()}; if($sui.Details.Text -match 'Not checked'){ $bad.Add('Startup apps page, everything read: '+$sui.Details.Text) }
 }finally{ Set-Item function:script:Update-YumStartupExplanation -Value $explain }
+# The panel next to the list: when its line is gone, its text and buttons go too.
+foreach($n in 'ExplainTitle','ExplainText','ExplainAdvice','ExplainAdviceLabel'){ $ui[$n]=New-Object Windows.Controls.TextBlock }; foreach($n in 'Act','Act2'){ $ui[$n]=New-Object Windows.Controls.Button }
+$gone=New-YumSecurityRow 'VPN' 'Internet block' 'Bad' 'Left behind' 'Press it.' 'wgunblock' 'Remove the block'; $st=@{Ui=$ui}
+$ui.Items.ItemsSource=@($gone); $ui.Items.SelectedItem=$gone; Update-YumSecurityExplanation -State $st
+if($ui.Act.Content -ne 'Remove the block' -or $ui.Act.Visibility -ne 'Visible'){ $bad.Add('Panel: the button of the selected line does not show.') }
+$ui.Items.ItemsSource=$null; $ui.Items.ItemsSource=@($fw); Update-YumSecurityExplanation -State $st
+if([string]$ui.Act.Content -or $ui.Act.Visibility -eq 'Visible' -or $ui.ExplainTitle.Text -ne 'Click a line' -or $ui.ExplainText.Text -match 'Left behind'){ $bad.Add('Panel: it still shows a line that is gone.') }
 'Headlines: done'
 
 # ---- 4. No device list is not "no Bluetooth"
