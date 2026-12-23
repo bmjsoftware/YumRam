@@ -18,6 +18,8 @@ try{
     # --- Settings ---
     $code=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
     $names=@([regex]::Match($code,"\`$names=@\(([^)]*)\)").Groups[1].Value -split ',' | ForEach-Object { $_.Trim().Trim("'") } | Where-Object { $_ })
+    # D-041: "Nothing is saved until you press Apply, and Close without Apply keeps your current settings." Compared at the end.
+    $oldCfgFile=$script:Yum.ConfigFile; $script:Yum.ConfigFile=Join-Path $tmp 'config.json'; [IO.File]::WriteAllText($script:Yum.ConfigFile,'as it was'); $cfgWas=$script:Yum.Config | ConvertTo-Json -Depth 8
     Show-YumSettings
     $w=$global:YumTestWindow; $st=$w.Tag; $sh=$st.Shell; $u=$st.Ui
     foreach($n in $names){ Assert-That ($null -ne $w.FindName($n)) "Settings.xaml lost the control $n (setting keys must not go unreachable)." }
@@ -64,7 +66,14 @@ try{
     $wantGoal='4.0'; $ag=Get-YumAutoMemoryGoalGB -InstalledGB (Get-YumInstalledRamGB) -Mode 'Balanced'; if($ag -gt 0){ $wantGoal=$ag.ToString('0.##',[Globalization.CultureInfo]::InvariantCulture) }
     Assert-That ($u.MinimumAvailable.Text -eq $wantGoal -and [bool]$st.GoalAuto -and $u.ElevationMode.SelectedIndex -eq $elev -and $u.StartWithWindows.IsChecked -eq $sw -and $sh.Unsaved.Visibility -eq 'Visible') 'Full reset: every page, but not the administrator choice or start with Windows; marked unsaved.'
     Assert-That ($code -match 'Update-YumSettingsUnsaved -State \$sender\.Tag') 'Apply clears the marker.'
+    # Everything is changed on every page, and still nothing is saved: not while it is open, not after Close.
+    $turned=0; foreach($k in @($u.Keys)){ $c=$u[$k]; if($c -is [System.Windows.Controls.TextBox]){ $c.Text='77'; $turned++ }elseif($c -is [System.Windows.Controls.CheckBox]){ $c.IsChecked=-not [bool]$c.IsChecked; $turned++ }elseif($c -is [System.Windows.Controls.ComboBox] -and $c.Items.Count -gt 1){ $c.SelectedIndex=($c.SelectedIndex+1) % $c.Items.Count; $turned++ } }
+    Assert-That ($turned -ge 40) ('Boxes changed: '+$turned)
+    $same={ ($script:Yum.Config | ConvertTo-Json -Depth 8) -ceq $cfgWas -and [IO.File]::ReadAllText($script:Yum.ConfigFile) -ceq 'as it was' }
+    Assert-That (& $same) 'Nothing is saved before Apply: not by a change, not by Reset.'
     $st.Asked=$true; $w.Close()
+    Assert-That (& $same) 'Close without Apply keeps the settings as they were.'
+    $script:Yum.ConfigFile=$oldCfgFile
     # Screen readers: every visible text box and choice has a name.
     [xml]$sx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Settings.xaml'))
     $ns=New-Object Xml.XmlNamespaceManager $sx.NameTable; $ns.AddNamespace('p','http://schemas.microsoft.com/winfx/2006/xaml/presentation'); $ns.AddNamespace('x','http://schemas.microsoft.com/winfx/2006/xaml')
