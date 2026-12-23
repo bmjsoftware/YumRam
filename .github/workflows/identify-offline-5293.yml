@@ -23,3 +23,11 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\IdentifyOffline5293.ps1 -Repo $env:GITHUB_WORKSPACE -Out "$env:RUNNER_TEMP\offline"
           exit $LASTEXITCODE
+      - name: The new local tests, once for real
+        if: always()
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\ScanChangesNothingTest.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\DataPlacesTest.ps1
+          exit $LASTEXITCODE
