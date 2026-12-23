@@ -90,11 +90,14 @@ function Get-YumPartClaim {
 }
 # Programs of Windows that are there to run something else. That one of them is Microsoft's says nothing about what it runs.
 $script:YumRunners='^(cmd|powershell|powershell_ise|pwsh|rundll32|regsvr32|regsvcs|regasm|installutil|msbuild|wscript|cscript|mshta|msiexec|conhost|explorer|forfiles|pcalua|schtasks|at|wmic|dllhost|bash|wsl|wt|control|hh|runas|ftp|curl|certutil|bitsadmin|scriptrunner|cmstp|odbcconf|presentationhost|syncappvpublishingserver|appvlp|mavinject|ie4uinit)\.exe$'
+# Programs of other makers that run whatever file or folder they're given: their signature doesn't say who made that.
+$script:YumHosts='^(javaw?|node|deno|bun|pythonw?[\d.]*|py|pyw|perl|wperl|ruby|rubyw|php|php-cgi|php-win|dotnet|electron|nssm|srvany|winsw|autohotkey\w*|autoit3\w*|lua\w*|tclsh\w*|wish\w*|r|rscript|julia)\.exe$'
 function Test-YumRunsSomethingElse {
     # Q-141, Q-143: does the command of a service or a start-up entry use a program of Windows to run something else ("cmd /c ...",
     # "rundll32 x.dll,Start"), or hand it another file? Two of Windows' own services look like that and are named here.
     # -ByWindows: only the first; "Update.exe --processStart App.exe" is a program that starts its own.
-    param([string]$Command,[switch]$ByWindows)
+    # -DataIsFine: a program may be given a folder or a file that isn't a program, such as its settings or its log.
+    param([string]$Command,[switch]$ByWindows,[switch]$DataIsFine)
     $plain=(Get-YumPlainPath -Path $Command).Replace('/','\')
     $m=[regex]::Match($plain,'(?i)^.*?([^\\"]+?\.(exe|com|cmd|bat|scr))(?=$|[\s",])'); if(-not $m.Success){ return $false }
     $file=$m.Groups[1].Value.Trim(); $rest=$plain.Substring($m.Length).Trim(' ','"',',')
@@ -102,6 +105,7 @@ function Test-YumRunsSomethingElse {
     if($file -eq 'dllhost.exe' -and $rest -eq '\Processid:{02D4B3F1-FD88-11D1-960D-00805FC79235}'){ return $false }       # COM+ System Application
     if($file -match '(?i)\.(com|cmd|bat|scr)$' -or $file -match ('(?i)'+$script:YumRunners)){ return $true }
     if($ByWindows){ return $false }
+    if($DataIsFine){ return (($file -match ('(?i)'+$script:YumHosts) -and $rest -ne '') -or $rest -match '(?i)\\\\|https?:|\.(exe|dll|com|cmd|bat|scr|ps1|psm1|vbs|vbe|js|jse|wsf|hta|msi|cpl|lnk|url|jar|py)\b') }
     return ($rest -match '(?i)[a-z]:\\|\\\\|https?:|%[^%\s]+%|\.(exe|dll|com|cmd|bat|scr|ps1|psm1|vbs|vbe|js|jse|wsf|hta|msi|cpl|lnk|url|jar|py)\b')
 }
 # Where Microsoft Defender keeps its programs; only Windows itself can write there.
@@ -202,10 +206,11 @@ function Set-YumMicrosoftSigned {
 }
 function Test-YumServiceFileSigned {
     # Is the file of a service validly signed, by whoever? For one inside svchost.exe its own file counts, not Microsoft's; a
-    # service that uses a program of Windows to run something else shows nothing.
+    # service that uses a program of Windows to run something else shows nothing. Its own log or settings in the command are fine
+    # (NVIDIA's and Google's services have them).
     param([string]$ServiceName,[string]$Path)
     if([string]::IsNullOrWhiteSpace($Path)){ $Path=Get-YumServiceCommand -ServiceName $ServiceName }
-    if([string]::IsNullOrWhiteSpace($Path) -or (Test-YumRunsSomethingElse -Command $Path)){ return $false }
+    if([string]::IsNullOrWhiteSpace($Path) -or (Test-YumRunsSomethingElse -Command $Path -DataIsFine)){ return $false }
     $file=(Get-YumPartPlace -Path $Path).Path
     if($file -match '\\svchost\.exe$'){ $dll=Get-YumServiceDllPath -ServiceName $ServiceName; if($dll){ $file=$dll } }
     return [bool](Test-YumFileIdentified -Path $file -Status ([string](Get-YumFileProof -Path $file).Status))

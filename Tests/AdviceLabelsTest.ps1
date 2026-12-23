@@ -98,6 +98,14 @@ $loose=@($scan.Records | Where-Object { [string]$_.Source -eq 'Service' -and [st
 Assert-That (Test-YumServiceFileSigned -ServiceName 'EventLog' -Path "$env:SystemRoot\System32\svchost.exe -k LocalServiceNetworkRestricted -p") 'A service inside svchost.exe: its own file is looked at.'
 Assert-That (-not (Test-YumServiceFileSigned -ServiceName 'yumram-test-none' -Path "$env:SystemRoot\System32\cmd.exe /c D:\x\a.exe") -and -not (Test-YumServiceFileSigned -ServiceName 'yumram-test-none' -Path '')) 'A service started through cmd.exe, or without a command, shows nothing.'
 
+# The program's own log, settings or folder in the command is no other program; a script, a program or a host such as Java is.
+foreach($c in @(@('"C:\Program Files\NVIDIA Corporation\NvContainer\nvcontainer.exe" -s NvContainerLocalSystem -a -f "C:\ProgramData\NVIDIA Corporation\x.log" -l 3 -d "C:\Program Files\NVIDIA Corporation\NvContainer\plugins" -r',$false),
+    @('"C:\Program Files (x86)\Google\Chrome Remote Desktop\1.0\remoting_host.exe" --type=daemon --host-config="C:\ProgramData\Google\host.json"',$false),@('D:\x\a.exe',$false),
+    @('D:\x\a.exe D:\y\b.exe',$true),@('D:\x\a.exe -m D:\y\b.dll',$true),@('D:\x\a.exe D:\y\b.js',$true),@('D:\x\a.exe \\pc\share\b',$true),@('D:\x\a.exe https://example.com/b',$true),
+    @('"D:\x\node.exe" D:\app\server',$true),@('D:\x\java.exe -cp D:\app Main',$true),@('D:\x\python3.12.exe -m thing',$true),@('D:\x\java.exe',$false),@("$env:SystemRoot\System32\cmd.exe /c D:\x\a.log",$true))){
+    Assert-That ((Test-YumRunsSomethingElse -Command $c[0] -DataIsFine) -eq $c[1]) ('Does its signature still say who made it? {0}' -f $c[0])
+}
+
 # 4. A saved "Protected" from a moment in front doesn't come back as a "Keep".
 $now=[pscustomobject]@{Name='notes';Risk='Review';ScanRisk='Review';ScanKeep=$false;ClaimUnproven=$false}
 foreach($c in @(@('Foreground application','',$false),@('Active game','',$false),@('x','Front',$false),@('Driver or hardware component','',$true))){
