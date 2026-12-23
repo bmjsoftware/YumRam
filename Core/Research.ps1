@@ -267,15 +267,16 @@ function Get-YumStartupRows {
                     $name=[string]$prop.Name
                     $risk='Review';$category='Startup App';$reason='Startup command requires identity review';$confidence=60
                     # Q-143: "\Windows\" somewhere in the command, or a word like "security" or "game", said "Keep" here. A program writes those itself.
-                    if(Test-YumStartupEntryOfWindows -Command $command){ $risk='Protected';$category='Security / System';$reason='Part of Windows: the file it starts is Windows'' own';$confidence=95 }
-                    [void]$rows.Add([pscustomobject]@{Source='Startup';Name=$name;Command=$command;Scope=$loc.Scope;Kind=$loc.Kind;Path=$command;Publisher='Unknown';Category=$category;Risk=$risk;Confidence=$confidence;Reason=$reason;Placement='Startup Inventory';Recommendation=if($risk -eq 'Protected'){'Protect; do not manage automatically'}else{'Review before startup changes'};LastSeen=(Get-Date).ToString('o')})
+                    $by=Get-YumStartupEntryProof -Command $command
+                    if(Test-YumStartupEntryOfWindows -Command $command -Proof $by){ $risk='Protected';$category='Security / System';$reason='Part of Windows: the file it starts is Windows'' own';$confidence=95 }
+                    [void]$rows.Add([pscustomobject]@{Source='Startup';Name=$name;Command=$command;Scope=$loc.Scope;Kind=$loc.Kind;Path=$command;StartSigned=($by.Status -eq 'Valid');Publisher='Unknown';Category=$category;Risk=$risk;Confidence=$confidence;Reason=$reason;Placement='Startup Inventory';Recommendation=if($risk -eq 'Protected'){'Protect; do not manage automatically'}else{'Review before startup changes'};LastSeen=(Get-Date).ToString('o')})
                 }
             } else {
                 if(-not(Test-Path -LiteralPath $loc.Path)){continue}
                 foreach($file in @(Get-ChildItem -LiteralPath $loc.Path -File -ErrorAction SilentlyContinue | Select-Object -First ($MaxItems-$rows.Count))){
                     $ext=$file.Extension.ToLowerInvariant();$risk=if($ext -in @('.exe','.lnk','.cmd','.bat')){'Review'}else{'Unknown'}
                     $reason=if($ext -eq '.lnk'){'Startup shortcut requires target identity review'}else{'Startup file requires identity review'}
-                    [void]$rows.Add([pscustomobject]@{Source='Startup';Name=$file.Name;Command=$file.FullName;Scope=$loc.Scope;Kind=$loc.Kind;Path=$file.FullName;Publisher='Unknown';Category='Startup App';Risk=$risk;Confidence=if($risk -eq 'Review'){55}else{30};Reason=$reason;Placement='Startup Inventory';Recommendation='Review before startup changes';LastSeen=(Get-Date).ToString('o')})
+                    [void]$rows.Add([pscustomobject]@{Source='Startup';Name=$file.Name;Command=$file.FullName;Scope=$loc.Scope;Kind=$loc.Kind;Path=$file.FullName;StartSigned=((Get-YumStartupEntryProof -Command $file.FullName).Status -eq 'Valid');Publisher='Unknown';Category='Startup App';Risk=$risk;Confidence=if($risk -eq 'Review'){55}else{30};Reason=$reason;Placement='Startup Inventory';Recommendation='Review before startup changes';LastSeen=(Get-Date).ToString('o')})
                 }
             }
         } catch { if($errors.Count -lt 15){[void]$errors.Add(('{0}: {1}' -f $loc.Kind,$_.Exception.Message))} }

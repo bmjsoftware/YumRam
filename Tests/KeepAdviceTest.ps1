@@ -86,32 +86,49 @@ if($Scratch){ Write-Host ('KeepAdviceScratchTest passed. The scan protects {0} t
 # 2. The pieces.
 $dirW=[Environment]::GetFolderPath('Windows'); $dirP=[Environment]::GetFolderPath('ProgramFiles'); $dirD=[Environment]::GetFolderPath('CommonApplicationData')+'\Microsoft\Windows Defender\Platform\4.18'
 foreach($c in @(
-    @("$dirW\System32\a.exe",'Microsoft Corporation','','',$true), @("$dirW\System32\a.exe",'Somebody','NotSigned','',$false), @("$dirW\System32\sub\a.exe",'Microsoft Corporation','NotSigned','',$false),
-    @("$dirW\System32\sub\a.exe",'','Valid','Microsoft Windows',$true), @("$dirW\Temp\a.exe",'Microsoft Corporation','Valid','Microsoft Windows',$false), @("$dirW\System32\a.exe",'DTS Inc.','Valid','Microsoft Windows Hardware Compatibility Publisher',$false),
-    @("$dirD\MsMpEng.exe",'Microsoft Corporation','Valid','Microsoft Windows',$true), @("$dirD\MsMpEng.exe",'Microsoft Corporation','NotSigned','',$false), @("$dirP\Microsoft Office\a.exe",'Microsoft Corporation','Valid','Microsoft Corporation',$false),
-    @("$dirP\Windows Defender\a.exe",'Microsoft Corporation','Valid','CN=Microsoft Windows Publisher, O=Microsoft Corporation',$true), @('D:\x\svchost.exe','Microsoft Corporation','Valid','Microsoft Windows',$false), @('','','','',$false))){
-    Assert-That ((Test-YumWindowsFile -Path $c[0] -Company $c[1] -Signature $c[2] -Signer $c[3]) -eq $c[4]) ('A file of Windows? {0}, {1}, {2} {3}' -f $c[0],$c[1],$c[2],$c[3])
+    @("$dirW\System32\a.exe",'','',$false), @("$dirW\System32\a.exe",'NotSigned','',$false), @("$dirW\System32\a.exe",'NotSigned','Microsoft Windows',$false), @("$dirW\System32\a.exe",'Valid','Microsoft Corporation',$true),
+    @("$dirW\System32\sub\a.exe",'Valid','Microsoft Windows',$true), @("$dirW\Temp\a.exe",'Valid','Microsoft Windows',$false), @("$dirW\System32\a.exe",'Valid','Microsoft Windows Hardware Compatibility Publisher',$false),
+    @("$dirD\MsMpEng.exe",'Valid','Microsoft Windows',$true), @("$dirD\MsMpEng.exe",'NotSigned','',$false), @("$dirP\Microsoft Office\a.exe",'Valid','Microsoft Corporation',$false),
+    @("$dirP\Windows Defender\a.exe",'Valid','CN=Microsoft Windows Publisher, O=Microsoft Corporation',$true), @('D:\x\svchost.exe','Valid','Microsoft Windows',$false), @('','','',$false))){
+    Assert-That ((Test-YumWindowsFile -Path $c[0] -Signature $c[1] -Signer $c[2]) -eq $c[3]) ('A file of Windows? {0}, {1} {2}' -f $c[0],$c[1],$c[2])
 }
 Assert-That ((Get-YumServiceDllPath -ServiceName 'Themes') -match '(?i)\\system32\\themeservice\.dll$' -and (Get-YumServiceDllPath -ServiceName 'YUMRAM test, no service') -eq '') 'The file behind a service in svchost.exe is found.'
 $sv="$dirW\System32\svchost.exe -k x"
-Assert-That ((Test-YumServiceOfWindows -ServiceName 'Themes' -Path $sv -Company 'Microsoft Corporation') -and (Test-YumServiceOfWindows -ServiceName 'LSM' -Path '') -and -not (Test-YumServiceOfWindows -ServiceName 'x' -Path "$dirP\Somebody\a.exe" -Company 'Somebody' -Signature 'Valid' -Signer 'Somebody')) 'Services of Windows and of somebody else are told apart.'
+Assert-That ((Test-YumServiceOfWindows -ServiceName 'Themes' -Path $sv) -and (Test-YumServiceOfWindows -ServiceName 'LSM' -Path '') -and -not (Test-YumServiceOfWindows -ServiceName 'x' -Path "$dirP\Somebody\a.exe" -Signature 'Valid' -Signer 'Somebody')) 'Services of Windows and of somebody else are told apart.'
 $p=Test-YumScannerProtectedProcess -Name 'notepad' -Path "$dirW\System32\notepad.exe" -Company 'Microsoft Corporation' -ProcessId 77 -ForegroundPid 77 -GamePid 0
 Assert-That ($p.Protected -and $p.Reason -ne 'Foreground application') ('A program of Windows that is in front: {0}' -f $p.Reason)
 $k=Get-YumProcessKind -Name 'DefenderSessionHelper' -Path "$dirD\DefenderSessionHelper.exe" -Company 'Microsoft Corporation' -HasWindow $true -Shown 'Yes'
 Assert-That ((Get-YumKindAdvice -Kind $k -Name 'DefenderSessionHelper' -Path "$dirD\DefenderSessionHelper.exe" -Company 'Microsoft Corporation').Label -eq 'Keep') ('Defender''s helper on "What''s running": {0}' -f $k)
 $dllWas=${function:Get-YumServiceDllPath}
 try{
-    Set-Item function:script:Get-YumServiceDllPath -Value { param([string]$ServiceName) 'C:\Users\Public\x.dll' }
-    Assert-That (-not (Test-YumServiceOfWindows -ServiceName 'x' -Path $sv -Company 'Microsoft Corporation')) 'Somebody else''s file inside svchost.exe is not a part of Windows.'
+    foreach($dll in 'C:\Users\Public\x.dll','?',"$dirW\System32\YUMRAM test, no file.dll"){   # '?' = who made the service hides it
+        $script:madeDll=$dll; Set-Item function:script:Get-YumServiceDllPath -Value { param([string]$ServiceName) $script:madeDll }
+        Assert-That (-not (Test-YumServiceOfWindows -ServiceName 'x' -Path $sv)) ('Somebody else''s file inside svchost.exe is not a part of Windows: {0}' -f $dll)
+    }
 }finally{ Set-Item function:script:Get-YumServiceDllPath -Value $dllWas }
+# Microsoft's name inside a file is written by whoever makes the file (D-047, addendum 2 b): a service and a program in System32 whose
+# file isn't validly signed. A service that hides its command isn't one of Windows for that.
+$proofWas=${function:Get-YumFileProof}
+try{
+    Set-Item function:script:Get-YumFileProof -Value { param([string]$Path) [pscustomobject]@{Status='NotSigned';By=''} }
+    Assert-That (-not (Test-YumServiceOfWindows -ServiceName 'x' -Path "$dirW\System32\a.exe") -and -not (Test-YumServiceOfWindows -ServiceName 'Themes' -Path $sv)) 'A service whose file isn''t signed is not a part of Windows.'
+    $x=[pscustomobject]@{Name='a';Source='Process';Publisher='Microsoft Corporation';Risk='Candidate';Path="$dirW\System32\a.exe"}
+    Assert-That ((Repair-YumSavedPart -Saved $x) -eq 'Drop') 'A saved answer about an unsigned program in System32 isn''t put right to "Keep".'
+}finally{ Set-Item function:script:Get-YumFileProof -Value $proofWas }
+Assert-That (-not (Test-YumServiceOfWindows -ServiceName 'YUMRAM test, no service' -Path '') -and (Get-YumServiceCommand -ServiceName 'LSM') -match '(?i)svchost\.exe' -and (Get-YumServiceCommand -ServiceName 'YUMRAM test, no service') -eq '') 'A service that hides what it starts is looked up in its registration.'
+$x=Get-YumPartClaim -Name 'a' -Path "$dirW\System32\a.exe" -Company 'Microsoft Corporation' -Signature 'NotSigned'
+$y=Get-YumPartClaim -Name 'a' -Path "$dirW\System32\a.exe" -Company 'Microsoft Corporation' -Signature 'Valid' -Signer 'Microsoft Windows'
+Assert-That (-not $x.Proven -and $x.Text -match 'valid signature' -and $y.Proven) ('An unsigned program in System32 that says it''s Microsoft''s: {0}' -f $x.Text)
 # A program of Windows that runs something else is no proof (QA on Q-141).
 foreach($c in @(@("$dirW\System32\cmd.exe /c C:\x\a.exe",$true),@("`"$dirW\System32\WindowsPowerShell\v1.0\powershell.exe`" -File C:\x\a.ps1",$true),@("$dirW\System32\rundll32.exe shell32.dll,Control_RunDLL",$true),@('%SystemRoot%\System32\wscript.exe //B a.vbs',$true),
     @('cmd.exe /c a',$true),@("$dirW\System32\notepad.exe D:\x\a.txt",$true),@("$dirW\System32\spoolsv.exe",$false),@($sv,$false),@("$dirW\system32\msiexec.exe /V",$false),@("$dirW\system32\msiexec.exe /i \\pc\a.msi",$true),
     @("$dirW\system32\dllhost.exe /Processid:{02D4B3F1-FD88-11D1-960D-00805FC79235}",$false),@("$dirW\system32\dllhost.exe /Processid:{11111111-FD88-11D1-960D-00805FC79235}",$true),@("$dirP\Somebody\a.exe --tray",$false),@('',$false))){
     Assert-That ((Test-YumRunsSomethingElse -Command $c[0]) -eq $c[1]) ('Does it run something else? {0}' -f $c[0])
 }
+$own='"C:\Users\a\AppData\Local\Discord\Update.exe" --processStart Discord.exe'
+Assert-That ((Test-YumRunsSomethingElse -Command $own) -and -not (Test-YumRunsSomethingElse -Command $own -ByWindows) -and (Test-YumRunsSomethingElse -Command 'cmd.exe /c a' -ByWindows)) 'A program that starts its own is not a program of Windows that runs something else.'
 foreach($c in "$dirW\System32\cmd.exe /c C:\x\a.exe","$dirW\System32\rundll32.exe C:\x\a.dll,Start","$dirW\System32\WindowsPowerShell\v1.0\powershell.exe -File a.ps1"){
-    Assert-That (-not (Test-YumServiceOfWindows -ServiceName 'x' -Path $c -Company 'Microsoft Corporation' -Signature 'Valid' -Signer 'Microsoft Windows')) ('A service started through a program of Windows is not a part of Windows: {0}' -f $c)
+    Assert-That (-not (Test-YumServiceOfWindows -ServiceName 'x' -Path $c -Signature 'Valid' -Signer 'Microsoft Windows')) ('A service started through a program of Windows is not a part of Windows: {0}' -f $c)
 }
 # Every service of Windows that is set up here, running or not, looks like one of its own.
 $odd=@(foreach($n in 'msiserver','COMSysApp','EventLog','Spooler','WinDefend','mpssvc','TrustedInstaller','WSearch'){ $ip=''; try{ $ip=[string][Microsoft.Win32.Registry]::GetValue("HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\$n",'ImagePath','') }catch{}; if($ip -and (Test-YumRunsSomethingElse -Command $ip)){ "${n}: $ip" } })
@@ -124,7 +141,7 @@ foreach($c in @(@("$dirW\System32\SecurityHealthSystray.exe",'Valid','Microsoft 
 }
 $madeEntries=[ordered]@{
     'Windows Defender Security'='C:\Users\Public\Windows\System32\a.exe'; 'Steam game helper'='C:\Users\Public\steam\games\a.exe'; 'Antivirus'=("$dirW\System32\cmd.exe /c C:\Users\Public\a.exe"); 'Creative'='D:\Creative\ea\a.exe'
-    'YUMRAM test, real'=("$dirW\System32\notepad.exe")
+    'YUMRAM test, real'=("$dirW\System32\notepad.exe"); 'YUMRAM test, plain'='C:\Users\Public\plain.exe'
 }
 $madeApps=@(
     @{N='Microsoft.WindowsCalculator';Id='8wekyb3d8bbwe';P='CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US';K='Store';No=$false;Say='Your call'}, @{N='Microsoft.GamingApp';Id='8wekyb3d8bbwe';P='CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US';K='Store';No=$false;Say='Your call'},
@@ -134,15 +151,28 @@ try{
     Set-Item function:script:Get-AppxPackage -Value { param($ErrorAction) foreach($a in $madeApps){ [pscustomobject]@{Name=$a.N;PackageFullName=('{0}_1.0.0.0_x64__{1}' -f $a.N,$a.Id);PublisherId=$a.Id;Publisher=$a.P;SignatureKind=$a.K;IsFramework=$false;NonRemovable=$a.No;InstallLocation='C:\Program Files\WindowsApps\x'} } }
     $made=Invoke-YumNewSystemScan -MaxItems 500 -SkipParentMap
 }finally{ Remove-Item function:Get-ItemProperty,function:Get-AppxPackage -ErrorAction SilentlyContinue }
-$want=@{}; foreach($e in $madeEntries.Keys){ $want[$e]=$(if($e -eq 'YUMRAM test, real'){'Keep'}else{'Your call'}) }; foreach($a in $madeApps){ $want[$a.N]=$a.Say }
+$want=@{}; foreach($e in $madeEntries.Keys){ $want[$e]=$(if($e -eq 'YUMRAM test, real'){'Keep'}else{'Careful'}) }; foreach($a in $madeApps){ $want[$a.N]=$a.Say }
 $mine=@($made.Records | Where-Object { $_.Source -in 'Startup','App' -and $want.ContainsKey([string]$_.Name) })
 Assert-That ($mine.Count -eq $madeEntries.Count+$madeApps.Count) ('The made-up entries and apps are in the list: {0}' -f $mine.Count)
 $check={ param($Rows,[string]$When) $no=@($Rows | Where-Object { (& $label $_) -ne $want[[string]$_.Name] } | ForEach-Object { '{0} "{1}"' -f $_.Name,(& $label $_) }); Assert-That (@($Rows).Count -eq $mine.Count -and $no.Count -eq 0) ('{0}: {1}' -f $When,($no -join ', ')) }
 & $check $mine 'Right after the scan'
 foreach($again in $false,$true){ & $check @((Invoke-YumResearch -Records @($mine | ForEach-Object { & $copy $_ }) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch:$again).Records) ('Looked up{0}' -f $(if($again){' from scratch'}else{''})) }
+# D-047, addendum 3: not identified = "Careful", as in 5.29.0; identified, but not a part of Windows = "Your call" with QA's sentence.
+$signed="$dirW\System32\notepad.exe"
+Assert-That ((Get-YumStartupEntryProof -Command "`"$signed`" -x").Status -eq 'Valid' -and (Get-YumStartupEntryProof -Command "$dirW\System32\cmd.exe /c $signed").Status -eq '' -and (Get-YumStartupEntryProof -Command 'C:\Users\Public\a.lnk').Status -eq '' -and
+    (Get-YumFileProof -Path 'C:\Users\Public\YUMRAM test, no file.exe').Status -eq '' -and (Get-YumFileProof -Path $signed).By -match '^Microsoft') 'Who signed the program behind a start-up entry.'
+foreach($c in @(@('Startup App','Review',$true,'Your call'),@('Startup App','Review',$false,'Careful'),@('Startup App','Unknown',$true,'Careful'),@('Identified Applications','Candidate',$false,'Your call'),@('User Background Apps','Review',$false,'Your call'),
+    @('Startup Inventory','Review',$false,'Your call'),@('Unknown / Quarantine','Unknown',$true,'Careful'),@('Games / Gaming','Protected',$true,'Your call'),@('Games / Gaming','Protected',$false,'Careful'),@('Security','Protected',$false,'Careful'),@('Drivers / Hardware','Protected',$true,'Your call'))){
+    $x=[pscustomobject]@{Name='thing';Source='Startup';Publisher='Unknown';Risk=$c[1];Category=$c[0];Reason='';Path='D:\x\thing.exe';StartSigned=$c[2]}
+    foreach($again in 1,2){
+        Limit-YumMicrosoftAdvice -Record $x; $says=Get-YumRecordAdvice -Record $x
+        Assert-That ((& $label $x) -eq $c[3] -and $says.Label -eq $c[3]) ('A start-up entry, {0}, {1}, signed {2}: "{3}"' -f $c[0],$c[1],$c[2],(& $label $x))
+        Assert-That ($says.Why -match $(if($c[3] -eq 'Careful'){'^Not identified yet\. Leave it alone'}else{'^This starts together with Windows\. Turn it off only if you know what it does and don''t need it\.$'})) ('Its text: {0}' -f $says.Why)
+    }
+}
 foreach($c in 'Game / Launcher','Security / System','Games / Gaming','Unknown / Quarantine'){   # as 5.29.0 saved it
     $x=[pscustomobject]@{Name='Creative';Source='Startup';Publisher='Unknown';Risk='Protected';Category=$c;Reason='Gaming startup indicator; protect from automatic management';Path='D:\Creative\a.exe'}; Limit-YumMicrosoftAdvice -Record $x
-    Assert-That ((& $label $x) -eq 'Your call' -and $x.Category -eq 'Startup Inventory') ('A start-up entry saved as {0}: "{1}"' -f $c,(& $label $x))
+    Assert-That ((& $label $x) -eq 'Careful' -and $x.Category -eq 'Unknown / Quarantine') ('A start-up entry saved as {0}: "{1}"' -f $c,(& $label $x))
 }
 $x=[pscustomobject]@{Name='tool';Source='Process';Publisher='';Risk='Candidate';Category='Identified Applications';Path="$dirW\tool.exe"}; Limit-YumMicrosoftAdvice -Record $x
 Assert-That ((& $label $x) -eq 'Your call') ('A program in the Windows folder that doesn''t say who made it: "{0}"' -f (& $label $x))

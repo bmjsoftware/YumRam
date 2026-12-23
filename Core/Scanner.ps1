@@ -104,7 +104,7 @@ function Test-YumScannerProtectedProcess {
     $claim=Get-YumPartClaim -Name $Name -Path $Path -Company $Company -Signature $Signature -Signer $Signer
     if ($claim.Kind -eq 'Windows' -and $claim.Proven) { return @{Protected=$true;Reason='Windows core process';Category='Protected'} }
     if ($claim.Kind -eq 'Microsoft' -and $claim.Proven) { return @{Protected=$true;Reason='Microsoft/Windows component';Category='Protected'} }
-    if ($Path -and (Test-YumWindowsFile -Path $Path -Company $Company -Signature $Signature -Signer $Signer)) { return @{Protected=$true;Reason='Part of Windows';Category='Protected'} }   # Q-141
+    if ($Path -and (Test-YumWindowsFile -Path $Path -Signature $Signature -Signer $Signer)) { return @{Protected=$true;Reason='Part of Windows';Category='Protected'} }   # Q-141
     # A Windows program in front was checked above: it is part of Windows whether it's in front or not.
     if ($ProcessId -gt 0 -and $ProcessId -eq $ForegroundPid) { return @{ Protected=$true; Reason='Foreground application'; Category='Protected' } }
     if ($claim.Kind -and $claim.Proven) { return @{Protected=$true;Reason=$(if($claim.Kind -eq 'Security'){'Security software'}else{'Driver or hardware component'});Category='Protected'} }
@@ -265,7 +265,11 @@ function Get-YumScannerServiceRows {
         foreach($svcCim in @(Get-CimInstance Win32_Service -ErrorAction Stop)){$cimByName[[string]$svcCim.Name]=$svcCim}
     } catch { [void]$serviceErrors.Add(('Reading services: {0}' -f $_.Exception.Message)) }
     try{ Initialize-YumScannerPublisherCache -Paths @($cimByName.Values | Where-Object { [string]$_.State -eq 'Running' } | ForEach-Object { ([string]$_.PathName) -replace '^[\"]*([^\"]+?\.exe).*$','$1' }) }catch{}
-    foreach($svc in @(Get-Service -ErrorAction SilentlyContinue | Where-Object {$_.Status -eq 'Running'})) {
+    $running=New-Object System.Collections.Generic.List[object]; $told=@{}
+    foreach($svc in @(Get-Service -ErrorAction SilentlyContinue)){ $told[[string]$svc.Name]=$true; if($svc.Status -eq 'Running'){ [void]$running.Add($svc) } }
+    # Q-142: Windows leaves a service out of that list when this account may not ask for its state (the Local Session Manager).
+    foreach($c in $cimByName.Values){ if([string]$c.State -eq 'Running' -and -not $told.ContainsKey([string]$c.Name)){ [void]$running.Add([pscustomobject]@{Name=[string]$c.Name;DisplayName=[string]$c.DisplayName;CanStop=[bool]$c.AcceptStop;DependentServices=@()}) } }
+    foreach($svc in $running) {
         if($rows.Count -ge $MaxItems){break}
         try {
             $cim=$null;if($cimByName.ContainsKey([string]$svc.Name)){$cim=$cimByName[[string]$svc.Name]}
@@ -273,17 +277,20 @@ function Get-YumScannerServiceRows {
             $dependents=@($svc.DependentServices | Where-Object {$null -ne $_ -and $_.Status -eq 'Running'})
             $path='';$startMode='Unknown';$company='Unknown';$meta=$null
             if($null -ne $cim){$path=[string]$cim.PathName;$startMode=[string]$cim.StartMode}
+            # What it really starts, also when it hides that from an ordinary user. The row keeps what Windows said.
+            $starts=$path; if([string]::IsNullOrWhiteSpace($starts)){ $starts=Get-YumServiceCommand -ServiceName ([string]$svc.Name) }
             if(-not [string]::IsNullOrWhiteSpace($path)){
                 $exe=$path -replace '^[\"]*([^\"]+?\.exe).*$','$1'
                 $meta=Get-YumScannerPublisherInfo -Path $exe
                 if($meta.Company){$company=$meta.Company}
             }
+            elseif($starts){ $meta=Get-YumScannerPublisherInfo -Path (Get-YumPartPlace -Path $starts).Path }
             $risk='Review';$reason='Running service requires dependency-aware review';$score=20
-            if($protectedNames -contains [string]$svc.Name -and -not (Test-YumRunsSomethingElse -Command $path)){$risk='Protected';$reason='Protected Windows/security service';$score=0}
+            if($protectedNames -contains [string]$svc.Name -and -not (Test-YumRunsSomethingElse -Command $starts)){$risk='Protected';$reason='Protected Windows/security service';$score=0}
             # Q-141 (D-047): only the short list above and what can't be stopped was protected; dozens of Windows' own services weren't.
-            elseif($null -ne $cim -and (Test-YumServiceOfWindows -ServiceName ([string]$svc.Name) -Path $path -Company $company -Signature $(if($null -ne $meta){[string]$meta.Signature}else{''}) -Signer $(if($null -ne $meta){[string]$meta.Signer}else{''}))){$risk='Protected';$reason='Part of Windows';$score=0}
+            elseif((Test-YumServiceOfWindows -ServiceName ([string]$svc.Name) -Path $path -Signature $(if($null -ne $meta){[string]$meta.Signature}else{''}) -Signer $(if($null -ne $meta){[string]$meta.Signer}else{''}))){$risk='Protected';$reason='Part of Windows';$score=0}
             # A program decides itself whether its service can be stopped, so that alone isn't a "Keep" (D-047): its maker must be shown.
-            elseif(-not $svc.CanStop -and ([string]::IsNullOrWhiteSpace($path) -or $(if($null -eq $meta){$false}else{$c=Get-YumPartClaim -Name ([string]$svc.DisplayName) -Path $path -Company $company -Signature ([string]$meta.Signature) -Signer ([string]$meta.Signer); [bool]($c.Kind -in 'Security','Hardware' -and $c.Proven)}))){$risk='Protected';$reason='Service reports it cannot be stopped';$score=0}
+            elseif(-not $svc.CanStop -and $(if($null -eq $meta){$false}else{$c=Get-YumPartClaim -Name ([string]$svc.DisplayName) -Path $starts -Company ([string]$meta.Company) -Signature ([string]$meta.Signature) -Signer ([string]$meta.Signer); [bool]($c.Kind -in 'Security','Hardware' -and $c.Proven)})){$risk='Protected';$reason='Service reports it cannot be stopped';$score=0}
             elseif($dependents.Count -gt 0){$risk='Review';$reason='Running dependent services exist';$score=5}
             # 5.24.0: Windows per-user services ("Clipboard User Service_18fc80") get a new suffix every sign-in, so each
             # session added new records and the old ones stayed in Review forever. Name them after their template.
@@ -404,6 +411,7 @@ function Get-YumRecordAdvice {
     if($risk -eq 'Unknown' -or $cat -eq 'Unknown'){ return [pscustomobject]@{Label='Careful';Color='#F87171';Why='Not identified yet. Leave it alone until YUMRAM has looked it up, or search the web for it / open its file location to see what it is.'} }
     if($advice -eq 'Game' -or $cat -match '(?i)game'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='A game or game launcher. Protected while you play.'} }
     if($advice -eq 'Keep'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='Needed for your devices or the PC to work normally.'} }
+    if($advice -eq 'YourCall' -and (& $g 'Source') -eq 'Startup'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='This starts together with Windows. Turn it off only if you know what it does and don''t need it.'} }
     if($advice -eq 'YourCall'){ return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why='Optional extra. The PC works the same without it; turn it off if you do not use it.'} }
     if($risk -eq 'Protected'){ return [pscustomobject]@{Label='Keep';Color='#F9A8D4';Why='Part of Windows, your security or your hardware. Automatic care and Free RAM now leave it alone.'} }
     if($risk -in @('Safe to Manage','Candidate')){ return [pscustomobject]@{Label='Turn off is fine';Color='#4ADE80';Why='You can close it when you are not using it (save your work in it first). YUMRAM may trim its memory when RAM is short.'} }
@@ -541,7 +549,7 @@ function Invoke-YumNewSystemScan {
     }    foreach($st in @($startup)) {
         try {
             $key=('startup|{0}|{1}' -f [string]$st.Scope,[string]$st.Name).ToLowerInvariant()
-            [void]$records.Add([pscustomobject]@{StableIdentityKey=$key;Key=$key;Name=$st.Name;Category=$st.Category;Memory='—';CPU='—';Risk=$st.Risk;ScanRisk=[string]$st.Risk;Confidence=$st.Confidence;ConfidenceText=('{0}%' -f $st.Confidence);Recommendation=$st.Recommendation;Reason=$st.Reason;Publisher=$st.Publisher;Path=$st.Path;PID='—';Source='Startup';Live=$true;LastSeen=$st.LastSeen;StateText='LIVE';Placement=$st.Placement;ActionLane=$st.Recommendation;ResearchReason=$st.Reason;ResearchConfidence=$st.Confidence;ResearchSources=@()})
+            [void]$records.Add([pscustomobject]@{StableIdentityKey=$key;Key=$key;Name=$st.Name;Category=$st.Category;Memory='—';CPU='—';Risk=$st.Risk;ScanRisk=[string]$st.Risk;Confidence=$st.Confidence;ConfidenceText=('{0}%' -f $st.Confidence);Recommendation=$st.Recommendation;Reason=$st.Reason;Publisher=$st.Publisher;Path=$st.Path;PID='—';Source='Startup';StartSigned=[bool]$st.StartSigned;Live=$true;LastSeen=$st.LastSeen;StateText='LIVE';Placement=$st.Placement;ActionLane=$st.Recommendation;ResearchReason=$st.Reason;ResearchConfidence=$st.Confidence;ResearchSources=@()})
         } catch {}
     }
     foreach($r in $records){ Limit-YumMicrosoftAdvice -Record $r }
