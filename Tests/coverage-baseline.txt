@@ -209,7 +209,6 @@ Test-YumResearchHasDurableIdentity
 # Core\Scanner.ps1
 Get-YumProcessSnapshotRows
 Get-YumScannerAppRows
-Get-YumScannerServiceRows
 Get-YumServiceScanRows
 Get-YumSystemScan
 Initialize-YumScannerPublisherCache
@@ -352,7 +351,6 @@ Update-YumDiagStatusView
 Get-YumResearchStatusForUi
 Get-YumSettingsSearchIndex
 Initialize-YumSettingsShell
-Set-YumIntelligenceFilter
 Show-YumTopProcesses
 Start-YumIntelligenceScanAsync
 Update-YumIntelligenceCardHighlight

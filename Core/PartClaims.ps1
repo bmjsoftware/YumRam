@@ -207,12 +207,55 @@ function Start-YumNameProofWork {
     }).AddArgument($script:Yum['NameProofsWanted']).AddArgument($script:Yum['NameProofs']).AddArgument($script:YumPartClaimsFile)
     $script:Yum['NameProofWork']=@{Ps=$ps;Handle=$ps.BeginInvoke()}
 }
+function Test-YumSavedAnswersOld {
+    # Q-140: are there saved answers from a version before 5.29.3? Those records don't say yet what the scan itself found.
+    param([object[]]$Items=@())
+    foreach($i in $Items){ if($null -ne $i -and $null -eq $i.PSObject.Properties['ScanRisk']){ return $true } }
+    return $false
+}
+function Test-YumPartOfWindows {
+    # Q-140: is something the scan protects a part of Windows itself (not a game, a hardware maker's program or a runtime)?
+    param($Record)
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }
+    $why=& $g 'Reason'
+    if($why -match '^(Protected Windows/security service|Windows core process|Microsoft/Windows component|Built-in Windows component|Windows framework package)'){ return $true }
+    return ((& $g 'Publisher') -match '^Microsoft' -and $why -match '^(Service reports it cannot be stopped|Security software)')
+}
+function Repair-YumSavedPart {
+    # Q-140: a saved answer from before 5.29.3 about something that isn't running now, so the scan has no say of its own.
+    # 'Corrected' = a part of Windows, it says "Keep" again. 'Drop' = it lies in the Windows folder, was called fine to turn off, and
+    # nothing here can check that: it isn't kept, and the scan judges it anew when it runs. 'Stays' = everything else.
+    param($Saved,[string[]]$ProtectedServices=@())
+    $g={param([string]$p) if($null -ne $Saved.PSObject.Properties[$p]){$Saved.$p}else{$null} }
+    if($null -ne $Saved.PSObject.Properties['ScanRisk'] -or [bool](& $g 'ManualOverride') -or [string](& $g 'Risk') -eq 'Protected'){ return 'Stays' }
+    $src=[string](& $g 'Source'); $name=[string](& $g 'Name'); $path=[string](& $g 'Path'); $why=''
+    if($src -eq 'Service'){ if($ProtectedServices -contains $name){ $why='Protected Windows/security service' } }
+    elseif($src -eq 'Process'){
+        $claim=Get-YumPartClaim -Name $name -Path $path -Company ([string](& $g 'Publisher'))
+        if($path -and $claim.Proven -and $claim.Kind -in 'Windows','Microsoft'){ $why=$(if($claim.Kind -eq 'Windows'){'Windows core process'}else{'Microsoft/Windows component'}) }
+    }
+    if(-not $why){
+        if($src -in 'Service','Process' -and [string](& $g 'Risk') -in 'Candidate','Safe to Manage' -and $path -and (Get-YumPartPlace -Path $path).InWindows){ return 'Drop' }
+        return 'Stays'
+    }
+    foreach($x in @(@('Risk','Protected'),@('ScanRisk','Protected'),@('ScanKeep',$true),@('Category','Windows System Components'),@('Placement','Windows System Components'),@('ActionLane','Protect; never manage automatically'),@('Recommendation','Protect; never manage automatically'),@('Reason',$why),@('ResearchReason','Part of Windows or protected - nothing to look up.'),@('ResearchStatus','Organized'),@('ResearchComplete',$true),@('ResearchExhausted',$true),@('ResearchErrorState',''))){ $Saved|Add-Member -NotePropertyName $x[0] -NotePropertyValue $x[1] -Force }
+    return 'Corrected'
+}
+function Get-YumKeepRepairText {
+    # Q-140: the line on "What's on my PC" after the update has put wrong saved advice right. '' = nothing was corrected.
+    param([int]$Count)
+    if($Count -le 0){ return '' }
+    if($Count -eq 1){ return 'We corrected wrong advice for 1 part of Windows. It says "Keep" again, so please leave it on.' }
+    return ('We corrected wrong advice for {0} parts of Windows. They say "Keep" again, so please leave them on.' -f $Count)
+}
 function Test-YumSavedAnswerFits {
     # Q-095: may a saved answer about a program replace what the scan just found? Not when the saved one is "Protected" and
-    # the scan can't confirm that the program is what it says. What the user chose always stays.
+    # the scan can't confirm that the program is what it says. Q-140: and not when the scan protects it (ScanKeep) and the saved
+    # one says less, as 5.29.0 saved for the Windows firewall. What the user chose always stays.
     param($Record,$Saved)
     $g={param($o,[string]$p) if($null -ne $o -and $null -ne $o.PSObject.Properties[$p]){$o.$p}else{$null} }
-    if(-not [bool](& $g $Record 'ClaimUnproven')){ return $true }
     if([bool](& $g $Saved 'ManualOverride')){ return $true }
+    if([bool](& $g $Record 'ScanKeep') -and [string](& $g $Saved 'Risk') -ne 'Protected'){ return $false }
+    if(-not [bool](& $g $Record 'ClaimUnproven')){ return $true }
     return ([string](& $g $Saved 'Risk') -ne 'Protected')
 }

@@ -531,6 +531,7 @@ function Invoke-YumPageRevisit {
     # whose results are old reads them again by itself.
     param([string]$Key)
     if($Key -eq 'Security'){ $sec=$script:Yum.Pages['Security']; if($null -ne $sec){ [void](Update-YumSecurityLive -State $sec.Window.Tag) }; return }   # 5.29.3 (Q-022)
+    if($Key -eq 'Intelligence'){ $ip=$script:Yum.Pages['Intelligence']; if($null -ne $ip){ Show-YumKeepRepair -State $ip.Window.Tag -Count 0 }; return }   # 5.29.3 (Q-140)
     if($Key -ne 'Updates'){ return }
     $pg=$script:Yum.Pages['Updates']; if($null -eq $pg -or $null -eq $pg.Window.Tag){ return }
     $st=$pg.Window.Tag

@@ -235,9 +235,27 @@ function Get-YumServiceStableName {
     return $DisplayName
 }
 
+$script:YumProtectedServices=@('EventLog','RpcSs','DcomLaunch','RpcEptMapper','PlugPlay','Power','ProfSvc','SamSs','Schedule','W32Time','Winmgmt','BITS','wuauserv','WinDefend','mpssvc','BFE','SecurityHealthService','LanmanWorkstation','LanmanServer','Dhcp','Dnscache','NlaSvc','Netman','AudioSrv','Audiosrv','Spooler','CryptSvc','Winlogon')
+function Set-YumScanKeep {
+    # Q-140: marks what the scan protects for good (Test-YumScannedPartHolds, with the file's own signature). The page then doesn't
+    # let a saved answer that says less replace it.
+    param([object[]]$Records=@())
+    foreach($r in $Records){
+        $keep=$false
+        try{
+            if([string]$r.ScanRisk -eq 'Protected'){
+                $m=$null; if([string]$r.Source -in 'Process','Service' -and [string]$r.Path){ $m=Get-YumScannerPublisherInfo -Path ([string]$r.Path -replace '^["]*([^"]+?\.exe).*$','$1') }
+                $says=[string]$r.Publisher; if($null -ne $m -and [string]$m.Company){ $says=[string]$m.Company }
+                $keep=Test-YumScannedPartHolds -Record $r -Company $says -Signature $(if($null -ne $m){[string]$m.Signature}else{''}) -Signer $(if($null -ne $m){[string]$m.Signer}else{''})
+            }
+        }catch{}
+        $r|Add-Member -NotePropertyName ScanKeep -NotePropertyValue ([bool]$keep) -Force
+    }
+}
+
 function Get-YumScannerServiceRows {
     param([int]$MaxItems=80,[System.Collections.Generic.List[string]]$ErrorSink=$null)
-    $protectedNames=@('EventLog','RpcSs','DcomLaunch','RpcEptMapper','PlugPlay','Power','ProfSvc','SamSs','Schedule','W32Time','Winmgmt','BITS','wuauserv','WinDefend','mpssvc','BFE','SecurityHealthService','LanmanWorkstation','LanmanServer','Dhcp','Dnscache','NlaSvc','Netman','AudioSrv','Audiosrv','Spooler','CryptSvc','Winlogon')
+    $protectedNames=$script:YumProtectedServices
     $rows=New-Object System.Collections.Generic.List[object]
     $serviceErrors=New-Object System.Collections.Generic.List[string]
     $cimByName=@{}
@@ -515,6 +533,7 @@ function Invoke-YumNewSystemScan {
             [void]$records.Add([pscustomobject]@{StableIdentityKey=$key;Key=$key;Name=$st.Name;Category=$st.Category;Memory='—';CPU='—';Risk=$st.Risk;ScanRisk=[string]$st.Risk;Confidence=$st.Confidence;ConfidenceText=('{0}%' -f $st.Confidence);Recommendation=$st.Recommendation;Reason=$st.Reason;Publisher=$st.Publisher;Path=$st.Path;PID='—';Source='Startup';Live=$true;LastSeen=$st.LastSeen;StateText='LIVE';Placement=$st.Placement;ActionLane=$st.Recommendation;ResearchReason=$st.Reason;ResearchConfidence=$st.Confidence;ResearchSources=@()})
         } catch {}
     }
+    Set-YumScanKeep -Records $records.ToArray()
     $elapsed=[int]((Get-Date)-$started).TotalMilliseconds
     $nonAppErrorCount=@($errors.ToArray() | Where-Object {$_ -notmatch '^Apps: scanner returned zero'}).Count
     $status=if($processes.Count -eq 0 -and $nonAppErrorCount -gt 0){'Failed'}elseif($errors.Count -gt 0){'CompletedWithWarnings'}else{'Completed'}

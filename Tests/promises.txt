@@ -193,6 +193,7 @@ SettingsAboutLayoutTest [Close without Apply keeps the settings as they were.] |
 OneShareSwitchTest | UI/Dialogs.ps1 | Nothing more is sent; nothing already sent can be linked to you (no ID).
 VirusTotalTest [The VirusTotal key is not readable in what is saved.] | UI/Dialogs.ps1 | On - your VirusTotal key is saved (encrypted).
 no promise | UI/Dialogs.ps1 | Part of Windows or protected - nothing to look up.
+no promise | Core/PartClaims.ps1 | Part of Windows or protected - nothing to look up.
 PromiseTrimTest | UI/Dialogs.ps1 | Protected by YUMRAM safety policy
 no promise | UI/Dialogs.ps1 | Safe - programs per round
 no promise | UI/Dialogs.ps1 | Safe - starts at % RAM used

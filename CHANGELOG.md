@@ -210,6 +210,10 @@
   identifies programs. When YUMRAM identifies a program for the first time, it now says "Your call" more often instead of
   "Turn off is fine", because it has one source less to be sure what the program is. Programs it has already identified
   keep their answer when you update.
+- **"Look this item up again" no longer calls parts of Windows fine to turn off.** On "What's on my PC", this button
+  could change the advice from "Keep" to "Turn off is fine", also for the Windows firewall and Microsoft Defender.
+  That was wrong. The advice now stays "Keep", and wrong answers from before are corrected after the update. If you
+  turned something off because of it, please turn it back on in Windows.
 - **A switch for the update check of your programs and drivers.** YUMRAM looks for these updates about 3 minutes after it
   starts and then about every 4 hours, and no page offered a way to turn that off. Settings > Privacy and data now has the
   switch and says what is contacted. It stays on unless you turn it off, and the check installs nothing. Settings and
