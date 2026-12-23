@@ -110,7 +110,7 @@ try{
     $logf=Join-Path $dir 'YUMRAM.log'; Install-Qa $old
     $f=Join-Path $Out 'fine-5.29.0.lst'; $svc=@(); if(Test-Path -LiteralPath $f){ $svc=@([IO.File]::ReadAllLines($f) | Where-Object { $_ }) }
     foreach($s in 'mpssvc','WinDefend','wuauserv','Dnscache','Spooler','BFE'){ $x=Get-Service $s -ErrorAction SilentlyContinue; if($x -and $x.Status -eq 'Running'){ $svc+=[string]$x.DisplayName } else{ Say ('{0} is not running here' -f $s) } }
-    $svc=@($svc | Select-Object -Unique); $start='QA Sean','QA Folder','QA Security','QA Plain','QA Runner','QA Windows','QA Git','QA Signed','QA Own Service','QA HP WMI Service'; $rest='QA Stopped Service'; Say ('to look at: {0}; start-up entries: {1}' -f ($svc -join '; '),($start -join '; ')); if(-not $svc.Count){ throw 'no service to look at' }; if(-not $Setup){ throw 'no new setup' }
+    $svc=@($svc | Select-Object -Unique); $start='QA Sean','QA Folder','QA Security','QA Plain','QA Runner','QA Windows','QA Git','QA Signed','QA Own Service','QA HP WMI Service','QA HP WMI Service Two'; $rest='QA Stopped Service'; Say ('to look at: {0}; start-up entries: {1}' -f ($svc -join '; '),($start -join '; ')); if(-not $svc.Count){ throw 'no service to look at' }; if(-not $Setup){ throw 'no new setup' }
     Set-Config; Start-Yum; Open-List; Invoke-Identify '5.29.0'; $a=Read-Labels '5.29.0' ($svc+$start+$rest); Stop-Yum
     Stop-Service QaStoppedService; Say ('QA Stopped Service before the update: {0}' -f (Get-Service QaStoppedService).Status)
     Install-Qa $Setup; $t0=Get-Date; Start-Yum; Open-List; for($i=0;$i -lt 48;$i++){ if(@(Get-LogSince $logf $t0 | Where-Object { $_ -match 'Research queue prepared' }).Count){ break }; Start-Sleep 5 }; Start-Sleep 6

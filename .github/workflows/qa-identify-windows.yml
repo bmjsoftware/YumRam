@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_COMMIT: 1f7088bfc8ff962d3ce7442367d71b381c3b6d3c
+  APP_COMMIT: 9545fcdaa20b7e96de1bd2fe4bb462bd7eb4d08a
 jobs:
   test:
     name: ${{ matrix.name }}
@@ -51,8 +51,8 @@ jobs:
       - name: Two more such services, one with a name from the program guide and one that stops before the update; and a signed one with settings in its command
         shell: powershell
         run: |
-          New-Item -ItemType Directory 'C:\Program Files\QaName' -Force | Out-Null
-          foreach($e in @(@('QaStoppedService','QA Stopped Service',"$env:SystemRoot\System32\qastoppedservice.exe",'Microsoft Corporation'),@('QaNameService','QA HP WMI Service','C:\Program Files\QaName\qaname.exe','QA test'))){
+          New-Item -ItemType Directory 'C:\Program Files\QaName','C:\QaName2' -Force | Out-Null
+          foreach($e in @(@('QaStoppedService','QA Stopped Service',"$env:SystemRoot\System32\qastoppedservice.exe",'Microsoft Corporation'),@('QaNameService','QA HP WMI Service','C:\Program Files\QaName\qaname.exe','QA test'),@('QaNameTwoService','QA HP WMI Service Two','C:\QaName2\qaname2.exe','QA test'))){
             $src='using System.Reflection;using System.ServiceProcess;[assembly:AssemblyCompany("'+$e[3]+'")][assembly:AssemblyProduct("QA test")]public class '+$e[0]+':ServiceBase{public '+$e[0]+'(){ServiceName="'+$e[0]+'";}public static void Main(){ServiceBase.Run(new '+$e[0]+'());}}'
             Add-Type -TypeDefinition $src -ReferencedAssemblies System.ServiceProcess -OutputAssembly $e[2] -OutputType ConsoleApplication
             New-Service -Name $e[0] -DisplayName $e[1] -BinaryPathName ('"'+$e[2]+'"') -StartupType Manual | Out-Null; Start-Service $e[0]
@@ -83,7 +83,7 @@ jobs:
         shell: powershell
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app290" -QaVer '5.29.0'; $a=$LASTEXITCODE
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer '1f7088b' -Judge; $b=$LASTEXITCODE
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer '9545fcd' -Judge; $b=$LASTEXITCODE
           if($a -or $b){ exit 1 }
       - name: Automatic care leaves the same programs alone, both versions
         if: success() || failure()
