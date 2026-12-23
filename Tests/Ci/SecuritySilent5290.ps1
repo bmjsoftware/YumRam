@@ -57,6 +57,12 @@ function Read-Security([string]$Case){
     Say ('{0}: headline "{1}" / "{2}"' -f $Case,$r.Head,$r.Fix); Say ('{0}: Protection card "{1}"' -f $Case,$r.Card)
     Say ('{0}: firewall line: {1}' -f $Case,$(if($fw){'"'+$fw+'"'}else{'NOT THERE'})); Say ('{0}: lines found: {1}' -f $Case,($r.Shown -join ', ')); Save-Picture $Case; return $r
 }
+function Restore-Firewall {   # the machine needs its firewall services back, or GitHub loses it
+    Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\MpsSvc' -Name Start -Value 2
+    foreach($s in 'BFE','MpsSvc'){ [void](Invoke-Native { sc.exe start $s }) }
+    Start-Sleep 5; Say ('restored: ' + ((Get-Service BFE,MpsSvc | ForEach-Object { '{0} {1}' -f $_.Name,$_.Status }) -join ', '))
+}
+
 try{
     Set-Config @{ClamAutoUpdate=$false}; Start-Yum
     # ---- NORMAL
@@ -67,11 +73,16 @@ try{
     Result 'OFF-control' ($o.Firewall -match 'Off for') ('control: one network type off, the page says: {0}' -f $o.Firewall)
     [void](Invoke-Native { netsh.exe advfirewall set allprofiles state on })
     # ---- SERVICE
+    # A second safeguard: if this script hangs, another process starts the services again after 4 minutes.
+    $undo="Start-Sleep 240; Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\MpsSvc' Start 2; sc.exe start BFE; sc.exe start MpsSvc"
+    $uf=Join-Path $Out "restore.ps1"; [IO.File]::WriteAllText($uf,$undo); Start-Process powershell.exe -ArgumentList "-NoProfile","-File",$uf
+    $restored=$false
     $svc=Get-CimInstance Win32_Service -Filter "Name='MpsSvc'"; $id=[int]$svc.ProcessId
     Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\MpsSvc' -Name Start -Value 4
     [void](Invoke-Native { sc.exe stop MpsSvc }); Start-Sleep 8
     if((Get-Service MpsSvc).Status -ne 'Stopped' -and $id -gt 4){ Say 'Windows does not stop the service on request; its host process is ended instead'; Stop-Process -Id $id -Force -ErrorAction SilentlyContinue; Start-Sleep 8 }
     $w=Show-Windows 'SERVICE'; $st=[string](Get-Service MpsSvc).Status; $x=Read-Security 'SERVICE'
+    Restore-Firewall; $restored=$true
     if($st -ne 'Stopped'){ Note ('the firewall service could not be stopped ('+$st+'); SERVICE is not judged') }
     elseif(-not $n.Firewall){ Note 'the control failed; SERVICE is not judged' }
     else{
@@ -79,5 +90,5 @@ try{
         Result 'SERVICE-card' ($x.Card -ne 'All on') ('firewall service stopped, the Protection card says: {0}' -f $x.Card)
         Result 'SERVICE-head' ($x.Head -notmatch '(?i)protected') ('firewall service stopped, the headline says: {0}' -f $x.Head)
     }
-}catch{ Result 'RUN' $false ('error: '+$_.Exception.Message) }
+}catch{ Result 'RUN' $false ('error: '+$_.Exception.Message); if($restored -eq $false){ Restore-Firewall } }
 Say ('pictures: {0}; QA looks at each one' -f @(Get-ChildItem $pics).Count); Stop-Yum; Finish
